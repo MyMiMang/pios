@@ -1,0 +1,378 @@
+import type {
+  ChannelDefinition, ChannelKind, ModelDefinition, ModelPick, ModelReceipt, ModelRef,
+  RuntimePlatform, RuntimeView,
+} from "@pios/contracts";
+
+export interface ModelOption {
+  readonly id: string;
+  readonly name: string;
+  readonly shortName: string;
+  readonly desc: string;
+  readonly thinkingLevels: readonly string[];
+  readonly defaultThinking: string | null;
+  readonly supportsFast: boolean;
+}
+
+export interface ChannelOption {
+  readonly id: string;
+  readonly name: string;
+  readonly note: string;
+  readonly models: readonly ModelOption[];
+}
+
+export const CHANNEL_KIND_LABELS: Readonly<Record<ChannelKind, string>> = {
+  openai: "直连 API · OpenAI 标准",
+  "openai-responses": "直连 API · Responses",
+  "openai-compatible": "直连 API · 自定义兼容",
+  anthropic: "直连 API · Anthropic",
+  gemini: "直连 API · Gemini",
+  antigravity: "反重力 · 官方隔离",
+  codex: "Codex · 独立环境",
+  "claude-code": "Claude · 独立环境",
+  opencode: "OpenCode · 独立环境",
+};
+
+export const CHANNEL_KIND_NOTES: Readonly<Record<ChannelKind, string>> = {
+  openai: "填写完整接口地址与密钥，适合标准 OpenAI 接口或本地模拟服务",
+  "openai-responses": "填写完整的 Responses 请求地址与密钥",
+  "openai-compatible": "兼容接口，可选密钥或匿名访问",
+  anthropic: "填写完整的 Messages 接口地址与密钥",
+  gemini: "接口路径中需包含 {model} 占位符，由系统按模型名自动替换",
+  antigravity: "独立官方账号隔离运行，不影响电脑上单独打开的其它软件",
+  codex: "独立运行目录与隔离配置，不读取宿主机个人登录",
+  "claude-code": "独立隔离目录运行，按需读取项目获准材料",
+  opencode: "独立隔离目录运行，受统一安全规则约束",
+};
+
+export const CLI_CHANNEL_KINDS: readonly ChannelKind[] = [
+  "antigravity",
+  "codex",
+  "claude-code",
+  "opencode",
+];
+
+export const API_CHANNEL_KINDS: readonly ChannelKind[] = [
+  "openai",
+  "openai-responses",
+  "openai-compatible",
+  "anthropic",
+  "gemini",
+];
+
+export function isCliChannelKind(kind: ChannelKind): boolean {
+  return CLI_CHANNEL_KINDS.includes(kind);
+}
+
+export function channelSupportsFast(kind: ChannelKind): boolean {
+  return kind === "openai" || kind === "openai-compatible" || kind === "openai-responses" || kind === "codex";
+}
+
+export function detectHostPlatform(): RuntimePlatform {
+  if (typeof navigator === "undefined") return "darwin";
+  const info = `${navigator.platform ?? ""} ${navigator.userAgent ?? ""}`.toLowerCase();
+  if (info.includes("win")) return "win32";
+  if (info.includes("mac") || info.includes("darwin")) return "darwin";
+  return "linux";
+}
+
+const THINKING_LABEL_MAP: Readonly<Record<string, string>> = {
+  low: "低",
+  medium: "中",
+  high: "高",
+  xhigh: "极高",
+  max: "最高",
+  ultra: "深度",
+  persistent: "持久",
+};
+
+export function formatThinkingLabel(level: string | null): string {
+  if (!level) return "默认";
+  return THINKING_LABEL_MAP[level.toLowerCase()] ?? level;
+}
+
+export const CHANNEL_CATALOG: readonly ChannelOption[] = [
+  {
+    id: "api",
+    name: "直连 API",
+    note: "使用已填好的自有接口连接",
+    models: [
+      {
+        id: "claude-opus-4-6",
+        name: "Claude Opus 4.6",
+        shortName: "Claude Opus 4.6",
+        desc: "统筹思路清晰、写长方案和把关最稳",
+        thinkingLevels: ["低", "中", "高", "极高"],
+        defaultThinking: "高",
+        supportsFast: true,
+      },
+      {
+        id: "gpt-5-4",
+        name: "GPT-5.4",
+        shortName: "GPT-5.4",
+        desc: "看表格、核对排期和找漏项特别快",
+        thinkingLevels: ["低", "中", "高", "极高"],
+        defaultThinking: "高",
+        supportsFast: true,
+      },
+      {
+        id: "gemini-2-5-pro",
+        name: "Gemini 2.5 Pro",
+        shortName: "Gemini 2.5 Pro",
+        desc: "适合一次看很多份长文档",
+        thinkingLevels: ["低", "中", "高"],
+        defaultThinking: "中",
+        supportsFast: false,
+      },
+    ],
+  },
+  {
+    id: "antigravity",
+    name: "反重力",
+    note: "独立官方账号隔离运行，不影响电脑上其它软件",
+    models: [
+      {
+        id: "gemini-4-neon",
+        name: "Gemini 4 Neon",
+        shortName: "Gemini 4 Neon",
+        desc: "反应快、适合策划方案和看网页",
+        thinkingLevels: ["低", "中", "高", "极高"],
+        defaultThinking: "极高",
+        supportsFast: true,
+      },
+      {
+        id: "claude-sonnet-4-6",
+        name: "Claude Sonnet 4.6",
+        shortName: "Claude Sonnet 4.6",
+        desc: "速度与中文表达都很均衡",
+        thinkingLevels: ["低", "中", "高"],
+        defaultThinking: "高",
+        supportsFast: false,
+      },
+    ],
+  },
+  {
+    id: "codex",
+    name: "Codex",
+    note: "独立登录环境，每次任务单独隔离",
+    models: [
+      {
+        id: "gpt-5-4-codex",
+        name: "GPT-5.4 Codex",
+        shortName: "GPT-5.4 Codex",
+        desc: "擅长整理复杂表格与数据对比",
+        thinkingLevels: ["中", "高", "极高", "深度"],
+        defaultThinking: "高",
+        supportsFast: true,
+      },
+    ],
+  },
+  {
+    id: "claude",
+    name: "Claude",
+    note: "独立私密环境，按需读取项目文件",
+    models: [
+      {
+        id: "claude-opus-local",
+        name: "Claude · Opus 4.6",
+        shortName: "Claude Opus 4.6",
+        desc: "严谨复核、挑毛病和精修文字很拿手",
+        thinkingLevels: ["低", "中", "高"],
+        defaultThinking: "高",
+        supportsFast: false,
+      },
+    ],
+  },
+  {
+    id: "opencode",
+    name: "OpenCode",
+    note: "已关闭自带高危命令，只在安全范围内干活",
+    models: [
+      {
+        id: "deepseek-r2",
+        name: "OpenCode · DeepSeek R2",
+        shortName: "DeepSeek R2",
+        desc: "清爽好用的中文分析与资料整理",
+        thinkingLevels: ["中", "高"],
+        defaultThinking: "高",
+        supportsFast: false,
+      },
+    ],
+  },
+];
+
+export function deriveExecutiveModelCatalog(
+  runtimeView: RuntimeView,
+  allowedModels: readonly ModelRef[],
+  platform: RuntimePlatform = detectHostPlatform(),
+): readonly ChannelOption[] {
+  const allowedSet = new Set(allowedModels.map(m => `${m.provider}\0${m.model}`));
+  const activeChannels = new Set(runtimeView.accounts.filter(a => a.active).map(a => a.channel));
+  const result: ChannelOption[] = [];
+
+  for (const ch of runtimeView.channels) {
+    const modelsForPlatform = ch.models.filter(m => m.platform === platform);
+    const pool = modelsForPlatform.length > 0 ? modelsForPlatform : ch.models;
+    const matched = pool
+      .filter(m => allowedSet.has(`${ch.id}\0${m.id}`))
+      .map<ModelOption>(m => ({
+        id: m.id,
+        name: m.id,
+        shortName: m.id,
+        desc: activeChannels.has(ch.id)
+          ? `${CHANNEL_KIND_LABELS[ch.kind]} · 账号已就绪`
+          : `${CHANNEL_KIND_LABELS[ch.kind]} · 需先在设置里启用账号`,
+        thinkingLevels: m.capabilities.exactThinkingLevels,
+        defaultThinking: m.capabilities.exactThinkingLevels[0] ?? null,
+        supportsFast: m.capabilities.supportsFast,
+      }));
+    if (matched.length > 0) {
+      result.push({
+        id: ch.id,
+        name: ch.id,
+        note: CHANNEL_KIND_NOTES[ch.kind],
+        models: matched,
+      });
+    }
+  }
+  return result;
+}
+
+export function findCatalogModel(
+  channels: readonly ChannelOption[],
+  provider: string,
+  modelId: string,
+): { readonly channel: ChannelOption; readonly model: ModelOption } {
+  const channel = channels.find(item => item.id === provider);
+  if (channel) {
+    const model = channel.models.find(item => item.id === modelId);
+    if (model) return { channel, model };
+  }
+  const fallback: ModelOption = {
+    id: modelId,
+    name: modelId,
+    shortName: modelId,
+    desc: "已配置模型",
+    thinkingLevels: [],
+    defaultThinking: null,
+    supportsFast: false,
+  };
+  return {
+    channel: channel ?? { id: provider, name: provider, note: "当前渠道", models: [fallback] },
+    model: fallback,
+  };
+}
+
+export function findChannelModel(provider: string, modelId: string): {
+  readonly channel: ChannelOption;
+  readonly model: ModelOption;
+} {
+  return findCatalogModel(CHANNEL_CATALOG, provider, modelId);
+}
+
+export function formatModelDisplay(pick: ModelPick, channels: readonly ChannelOption[] = CHANNEL_CATALOG): string {
+  return findCatalogModel(channels, pick.provider, pick.model).model.name;
+}
+
+export function formatFullModelDisplay(pick: ModelPick, channels: readonly ChannelOption[] = CHANNEL_CATALOG): string {
+  const { channel, model } = findCatalogModel(channels, pick.provider, pick.model);
+  return `${channel.name} · ${model.shortName}`;
+}
+
+export function formatModelWithThinking(pick: ModelPick, channels: readonly ChannelOption[] = CHANNEL_CATALOG): string {
+  const { model } = findCatalogModel(channels, pick.provider, pick.model);
+  return pick.thinking ? `${model.shortName}（${formatThinkingLabel(pick.thinking)}思考）` : model.shortName;
+}
+
+export interface ReceiptSummary {
+  readonly selectedLabel: string;
+  readonly sentLabel: string;
+  readonly reportedLabel: string;
+  readonly fastLabel: string;
+  readonly usageLabel: string;
+  readonly callsLabel: string;
+}
+
+export function formatModelReceiptSummary(receipt: ModelReceipt): ReceiptSummary {
+  const { selected, sent, providerReportedModel, fast } = receipt.route;
+  const formatPick = (p: ModelPick) => {
+    const think = p.thinking ? ` · ${formatThinkingLabel(p.thinking)}思考` : "";
+    return `${p.provider} / ${p.model}${think}`;
+  };
+  let fastLabel = "标准速度";
+  if (fast.observed === "fast") fastLabel = "加速已生效";
+  else if (fast.observed === "standard") fastLabel = fast.requested ? "服务按标准速度返回" : "标准速度";
+  else fastLabel = fast.requested ? "已请求加速（服务未确认）" : "速度未回显确认";
+
+  const { inputTokens, outputTokens } = receipt.usage;
+  let usageLabel = "未知";
+  if (inputTokens !== null || outputTokens !== null) {
+    const inStr = inputTokens !== null ? `输入 ${inputTokens}` : "输入未知";
+    const outStr = outputTokens !== null ? `输出 ${outputTokens}` : "输出未知";
+    usageLabel = `${inStr} · ${outStr}`;
+  }
+
+  return {
+    selectedLabel: formatPick(selected),
+    sentLabel: formatPick(sent),
+    reportedLabel: providerReportedModel ?? "服务未回显确认",
+    fastLabel,
+    usageLabel,
+    callsLabel: `${receipt.calls} 次请求`,
+  };
+}
+
+export function buildChannelDefinition(params: {
+  readonly id: string;
+  readonly kind: ChannelKind;
+  readonly endpoint?: string | undefined;
+  readonly modelIds: readonly string[];
+  readonly thinkingLevels: readonly string[];
+  readonly supportsFast: boolean;
+  readonly platform?: RuntimePlatform | undefined;
+}): ChannelDefinition {
+  const platform = params.platform ?? detectHostPlatform();
+  const cli = isCliChannelKind(params.kind);
+  const fastOk = params.supportsFast && channelSupportsFast(params.kind);
+  const cleanLevels = params.thinkingLevels
+    .map(s => s.trim())
+    .filter(Boolean)
+    .filter((v, idx, arr) => arr.indexOf(v) === idx);
+
+  const models: ModelDefinition[] = params.modelIds
+    .map(m => m.trim())
+    .filter(Boolean)
+    .filter((v, idx, arr) => arr.indexOf(v) === idx)
+    .map(id => {
+      const capabilities = {
+        supportsTools: true,
+        supportsStreaming: true,
+        exactThinkingLevels: params.kind === "antigravity"
+          ? cleanLevels.filter(l => ["low", "medium", "high", "xhigh", "max"].includes(l))
+          : cleanLevels,
+        supportsFast: fastOk,
+        nativeExecution: false,
+        requiresIsolatedHome: cli,
+        supportsAbort: true,
+        supportsImageInput: false,
+        history: "ephemeral" as const,
+      };
+      if (params.kind === "antigravity" && capabilities.exactThinkingLevels.length > 0) {
+        const variants: Record<string, string> = {};
+        for (const lvl of capabilities.exactThinkingLevels) {
+          variants[lvl] = `${id}-${lvl}`;
+        }
+        return { id, platform, capabilities, family: { base: id, variants } };
+      }
+      return { id, platform, capabilities };
+    });
+
+  if (cli) {
+    return { id: params.id.trim(), kind: params.kind, models };
+  }
+  return {
+    id: params.id.trim(),
+    kind: params.kind,
+    endpoint: (params.endpoint ?? "").trim(),
+    models,
+  };
+}

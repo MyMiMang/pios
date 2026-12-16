@@ -1,0 +1,175 @@
+import { useState } from "react";
+import type { ConsoleProjection, GrowthLearning } from "../api/types.ts";
+
+interface GrowthViewProps {
+  readonly isDemo: boolean;
+  readonly data: ConsoleProjection;
+  readonly onSetLearningStatus: (id: string, status: GrowthLearning["status"]) => void;
+  readonly onTestLearning: (id: string) => void;
+  readonly onAddRule: (text: string) => void;
+  readonly onToggleRule: (id: string) => void;
+  readonly onDeleteRule: (id: string) => void;
+}
+
+export function GrowthView({
+  isDemo,
+  data,
+  onSetLearningStatus,
+  onTestLearning,
+  onAddRule,
+  onToggleRule,
+  onDeleteRule,
+}: GrowthViewProps) {
+  const [ruleDraft, setRuleDraft] = useState("");
+
+  const submitRule = () => {
+    const clean = ruleDraft.trim();
+    if (!clean) return;
+    onAddRule(clean);
+    setRuleDraft("");
+  };
+
+  if (!isDemo) {
+    return (
+      <div className="growth-grid">
+        <div className="growth-col scroller">
+          <div className="section-head">
+            <h2>公司最近学到的改进</h2>
+            <p>只有真的遇到过返工或问题才会提改进，不满意随时点一下撤回。</p>
+          </div>
+          <div className="notice-box">
+            基于真实返工记录的改进建议、小范围试用和一键撤回将在记忆与成长模块接入后启用；没有出过问题的项目不会硬凑无意义的建议。
+          </div>
+        </div>
+        <aside className="growth-col right scroller" aria-label="我定过的规矩">
+          <div className="section-head">
+            <h2>我定过的规矩</h2>
+            <p>写下来的长期要求会保存到本机数据库，删除后彻底作废。</p>
+          </div>
+          <div className="notice-box">
+            规矩持久库将在记忆与成长模块接入后启用；目前你可以直接在「聊天」里每次交代具体要求，总经理会原样传递给对应部门。
+          </div>
+        </aside>
+      </div>
+    );
+  }
+
+  return (
+    <div className="growth-grid">
+      <div className="growth-col scroller">
+        <div className="section-head">
+          <h2>公司最近学到的改进</h2>
+          <p>真的吃过亏才提改进，不满意随时点一下撤回。</p>
+        </div>
+
+        {data.learnings.map(lrn => {
+          const isActive = lrn.status === "active";
+          const isPending = lrn.status === "pending";
+          return (
+            <article key={lrn.id} className="learn-card" data-learn-id={lrn.id}>
+              <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                  <strong style={{ fontSize: 15 }}>{lrn.title}</strong>
+                  <span className={`tag ${isActive ? "tag-ok" : (isPending ? "tag-warn" : "")}`}>
+                    {isActive ? "生效中" : (isPending ? "建议试用" : "已撤回")}
+                  </span>
+                </div>
+                {isPending ? (
+                  <button type="button" className="btn btn-sm btn-primary" onClick={() => onSetLearningStatus(lrn.id, "active")}>
+                    试用这条改进
+                  </button>
+                ) : isActive ? (
+                  <button type="button" className="btn btn-sm btn-danger-ghost" onClick={() => onSetLearningStatus(lrn.id, "reverted")}>
+                    已生效 · 撤回
+                  </button>
+                ) : (
+                  <button type="button" className="btn btn-sm btn-soft" onClick={() => onSetLearningStatus(lrn.id, "active")}>
+                    重新启用
+                  </button>
+                )}
+              </div>
+
+              <div className="learn-pair">
+                <div className="learn-box">
+                  <div className="learn-box-label">上次遇到的问题</div>
+                  {lrn.problem}
+                </div>
+                <div className="learn-box next">
+                  <div className="learn-box-label">以后改成怎么做</div>
+                  {lrn.solution}
+                </div>
+              </div>
+
+              {lrn.id === "lrn-overlap" && (
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap", paddingTop: 4 }}>
+                  <span style={{ fontSize: 12.5, color: "var(--text-secondary)" }}>
+                    {lrn.testResult ?? "想确认它是不是真起作用？点右边马上测一份撞车排期表。"}
+                  </span>
+                  <button type="button" id="btn-test-learn" className="btn btn-sm btn-soft" onClick={() => onTestLearning(lrn.id)}>
+                    测一下效果
+                  </button>
+                </div>
+              )}
+            </article>
+          );
+        })}
+
+        <div className="notice-box">
+          最近完成的「供应商资质核查」很顺利，没有出任何问题，就不需要瞎改规矩。
+        </div>
+      </div>
+
+      <aside className="growth-col right scroller" aria-label="我定过的规矩">
+        <div className="section-head">
+          <h2>我定过的规矩</h2>
+          <p>你定下的话马上生效，所有部门照着办。</p>
+        </div>
+
+        <div style={{ display: "flex", gap: 8 }}>
+          <input
+            type="text"
+            id="new-rule-input"
+            className="text-input"
+            style={{ flex: 1 }}
+            value={ruleDraft}
+            onChange={e => setRuleDraft(e.target.value)}
+            onKeyDown={e => {
+              if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                submitRule();
+              }
+            }}
+            placeholder="写一条规矩，马上生效…"
+          />
+          <button type="button" className="btn btn-primary" onClick={submitRule}>加上</button>
+        </div>
+
+        <div style={{ display: "flex", flexDirection: "column", gap: 9 }}>
+          {data.rules.map(rule => (
+            <div key={rule.id} className={`rule-item${rule.enabled ? "" : " off"}`} data-rule-id={rule.id}>
+              <div style={{ fontSize: 13.5, lineHeight: 1.55, flex: 1 }}>{rule.text}</div>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
+                <button
+                  type="button"
+                  className="switch-btn"
+                  role="switch"
+                  aria-checked={rule.enabled}
+                  aria-label="开关这条规矩"
+                  onClick={() => onToggleRule(rule.id)}
+                />
+                <button
+                  type="button"
+                  className="btn btn-sm btn-ghost"
+                  style={{ color: "var(--text-tertiary)", padding: "0 6px" }}
+                  onClick={() => onDeleteRule(rule.id)}
+                >
+                  删除
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </aside>
+    </div>
+  );
+}
