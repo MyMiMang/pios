@@ -115,13 +115,19 @@ export function createEmptyDemoProjection(): ConsoleProjection {
     departments: [],
     missions: [],
     tasks: [],
+    replies: [],
     messages: [],
     running: [],
     waiting: [],
     recent: [],
   };
   return {
+    initialized: true,
+    runtimeView: null,
     snapshot,
+    artifacts: [],
+    missionTrees: {},
+    unresolvedEffects: [],
     chat: [],
     missionNotes: {},
     approvals: [],
@@ -297,7 +303,7 @@ export function createDefaultDemoProjection(): ConsoleProjection {
       ],
       orgRev: 3, rulesEpoch: 2,
     },
-    executive, departments, missions, tasks: [], messages, running: [], waiting, recent,
+    executive, departments, missions, tasks: [], replies: [], messages, running: [], waiting, recent,
   };
 
   const chat: readonly ChatItem[] = [
@@ -342,12 +348,14 @@ export function createDefaultDemoProjection(): ConsoleProjection {
 
   const approvals: readonly ApprovalDisplay[] = [
     {
-      id: cf1Id, missionId: mLaunchId, who: "发布部 · 排期员",
+      id: cf1Id, kind: "computer", missionId: mLaunchId, missionEpoch: 1, targetRev: 1,
+      actionDigest: "d-host-read", who: "发布部 · 排期员",
       what: "想读取你电脑上的《往年发布会参考.xlsx》，只看内容绝不改原文件，也不传给别人。",
       yesText: "仅允许这一次", noText: "不给看", state: "pending", note: "",
     },
     {
-      id: cf2Id, missionId: mLaunchId, who: "发布部 · 策划员",
+      id: cf2Id, kind: "outbound", missionId: mLaunchId, missionEpoch: 1, targetRev: 1,
+      actionDigest: "d-outbound", who: "发布部 · 策划员",
       what: "写好了一封向上海展馆确认档期的邮件，你之前交代过先别往外发，要发出去吗？",
       yesText: "确认发送", noText: "别发，留着我看", state: "pending", note: "",
     },
@@ -507,7 +515,8 @@ export function createDefaultDemoProjection(): ConsoleProjection {
   ];
 
   return {
-    snapshot, chat, missionNotes, approvals, scenes, fileDetails, learnings, rules,
+    initialized: true, runtimeView: null, snapshot, artifacts: recent, missionTrees: {}, unresolvedEffects: [],
+    chat, missionNotes, approvals, scenes, fileDetails, learnings, rules,
     settings: createDemoSettings(), allPaused: false,
   };
 }

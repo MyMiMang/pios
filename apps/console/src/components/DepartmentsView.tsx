@@ -1,5 +1,5 @@
 import type { DepartmentId, MissionId, RoleId } from "@pios/contracts";
-import { findChannelModel, formatFullModelDisplay } from "../api/catalog.ts";
+import { findCatalogModel, formatFullModelDisplay, type ChannelOption } from "../api/catalog.ts";
 import type { ConsoleProjection } from "../api/types.ts";
 
 const BROWSER_SLOTS = [
@@ -8,7 +8,9 @@ const BROWSER_SLOTS = [
 ] as const;
 
 interface DepartmentsViewProps {
+  readonly isDemo: boolean;
   readonly data: ConsoleProjection;
+  readonly channels: readonly ChannelOption[];
   readonly selectedRoleId: RoleId | null;
   readonly mobileDetailOpen: boolean;
   readonly onSelectRole: (id: RoleId) => void;
@@ -21,7 +23,9 @@ interface DepartmentsViewProps {
 }
 
 export function DepartmentsView({
+  isDemo,
   data,
+  channels,
   selectedRoleId,
   mobileDetailOpen,
   onSelectRole,
@@ -42,9 +46,10 @@ export function DepartmentsView({
     ? data.snapshot.missions.find(m => m.id === selectedDept.missionId) ?? null
     : null;
 
-  const gmModel = findChannelModel(
+  const gmModel = findCatalogModel(
+    channels,
     data.snapshot.executive.profile.modelRoute.provider,
-    data.snapshot.executive.profile.modelRoute.model
+    data.snapshot.executive.profile.modelRoute.model,
   ).model.shortName;
 
   return (
@@ -58,15 +63,22 @@ export function DepartmentsView({
           <span className="tag">{data.snapshot.departments.length} 个部门</span>
         </div>
 
+        {!isDemo && (
+          <div className="notice-box">
+            部门与员工由总经理和部门负责人按需动态拉起；手动作业接管与网页旁观将在下一阶段执行工具模块接入后启用。
+          </div>
+        )}
+
         {data.snapshot.departments.length === 0 ? (
           <div className="notice-box" style={{ textAlign: "center", padding: "32px 18px" }}>
             现在还没有建任何部门。<br />回「聊天」给总经理安排一件事，就会自动拉起小组。
           </div>
         ) : (
           data.snapshot.departments.map(dept => {
-            const headModel = findChannelModel(
+            const headModel = findCatalogModel(
+              channels,
               dept.head.profile.modelRoute.provider,
-              dept.head.profile.modelRoute.model
+              dept.head.profile.modelRoute.model,
             ).model.shortName;
 
             return (
@@ -76,31 +88,39 @@ export function DepartmentsView({
                     <div className="dept-name">{dept.name}</div>
                     <div className="dept-lead">负责人：{dept.head.profile.title}（{headModel}）</div>
                   </div>
-                  <button type="button" className="btn btn-sm btn-soft" onClick={() => onOpenHire(dept.id)}>
-                    + 招新员工
-                  </button>
+                  {isDemo && (
+                    <button type="button" className="btn btn-sm btn-soft" onClick={() => onOpenHire(dept.id)}>
+                      + 招新员工
+                    </button>
+                  )}
                 </div>
 
                 <div className="emp-list">
-                  {dept.specialists.map(sp => {
-                    const sc = data.scenes[sp.id];
-                    const isSel = selectedRole?.id === sp.id;
-                    const tagCls = sc?.status === "done" ? "tag-ok" : (sc?.status === "paused" ? "" : "tag-accent");
-                    return (
-                      <button
-                        key={sp.id}
-                        type="button"
-                        className={`emp-row${isSel ? " is-selected" : ""}`}
-                        onClick={() => onSelectRole(sp.id)}
-                      >
-                        <div className="emp-row-left">
-                          <span className="emp-role">{sp.profile.title}</span>
-                          <span className="emp-model">{formatFullModelDisplay(sp.profile.modelRoute)}</span>
-                        </div>
-                        <span className={`tag ${tagCls}`}>{sc?.statusLabel ?? "待命中"}</span>
-                      </button>
-                    );
-                  })}
+                  {dept.specialists.length === 0 ? (
+                    <div style={{ fontSize: 12.5, color: "var(--text-tertiary)", padding: "6px 2px" }}>
+                      负责人正在安排人手，有员工上岗后会实时列在这里。
+                    </div>
+                  ) : (
+                    dept.specialists.map(sp => {
+                      const sc = data.scenes[sp.id];
+                      const isSel = selectedRole?.id === sp.id;
+                      const tagCls = sc?.status === "done" ? "tag-ok" : (sc?.status === "paused" ? "" : "tag-accent");
+                      return (
+                        <button
+                          key={sp.id}
+                          type="button"
+                          className={`emp-row${isSel ? " is-selected" : ""}`}
+                          onClick={() => onSelectRole(sp.id)}
+                        >
+                          <div className="emp-row-left">
+                            <span className="emp-role">{sp.profile.title}</span>
+                            <span className="emp-model">{formatFullModelDisplay(sp.profile.modelRoute, channels)}</span>
+                          </div>
+                          <span className={`tag ${tagCls}`}>{sc?.statusLabel ?? "待命中"}</span>
+                        </button>
+                      );
+                    })
+                  )}
                 </div>
               </section>
             );
@@ -127,11 +147,13 @@ export function DepartmentsView({
                   </span>
                 </div>
                 <div style={{ fontSize: 13, color: "var(--text-secondary)", marginTop: 4 }}>
-                  {selectedDept ? `${selectedDept.name} · ` : ""}{formatFullModelDisplay(selectedRole.profile.modelRoute)}
+                  {selectedDept ? `${selectedDept.name} · ` : ""}{formatFullModelDisplay(selectedRole.profile.modelRoute, channels)}
                 </div>
               </div>
               <div style={{ display: "flex", gap: 8 }}>
-                <button type="button" className="btn btn-sm" onClick={() => onOpenSwap(selectedRole.id)}>换个模型</button>
+                {isDemo && (
+                  <button type="button" className="btn btn-sm" onClick={() => onOpenSwap(selectedRole.id)}>换个模型</button>
+                )}
                 {selectedMission && selectedMission.controlState === "active" && (
                   <button
                     type="button"
@@ -140,6 +162,9 @@ export function DepartmentsView({
                   >
                     暂停这件事
                   </button>
+                )}
+                {selectedMission && selectedMission.controlState === "pausing" && (
+                  <span className="tag tag-warn">正在安全停下…</span>
                 )}
               </div>
             </div>

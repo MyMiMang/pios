@@ -332,10 +332,15 @@ dialog::backdrop {
 
 .toast-host {
   position: fixed;
-  bottom: 20px;
-  right: 20px;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
   z-index: 120;
   pointer-events: none;
+  display: flex;
+  justify-content: center;
+  width: max-content;
+  max-width: calc(100vw - 32px);
 }
 .toast-pill {
   pointer-events: auto;

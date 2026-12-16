@@ -3,7 +3,7 @@ import type { ApprovalId, ArtifactId, DepartmentId, ModelPick, RoleId } from "@p
 import { formatFullModelDisplay } from "../api/catalog.ts";
 import type { ConsoleProjection, HireInput } from "../api/types.ts";
 import type { ActiveModal } from "../state/useConsoleApp.ts";
-import { InlineConfirmCard } from "./ChatView.tsx";
+import { InlineConfirmCard } from "./ChatCards.tsx";
 
 const MODEL_CHOICES: readonly { readonly pick: ModelPick; readonly label: string; readonly desc: string }[] = [
   { pick: { provider: "api", model: "claude-opus-4-6", thinking: "高", fast: true }, label: "直连 API · Claude Opus 4.6", desc: "文字把关与长文复核更稳" },
@@ -18,7 +18,7 @@ interface ActionDialogsProps {
   readonly drawerOpen: boolean;
   readonly onCloseModal: () => void;
   readonly onCloseDrawer: () => void;
-  readonly onRespondApproval: (id: ApprovalId, approve: boolean) => void;
+  readonly onRespondApproval: (id: ApprovalId, approve: boolean, answer?: string) => void;
   readonly onHire: (input: HireInput) => void;
   readonly onSwapModel: (roleId: RoleId, model: ModelPick) => void;
   readonly onRevise: (artifactId: ArtifactId, instructions: string) => void;

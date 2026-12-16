@@ -2,6 +2,7 @@ import type { ArtifactId } from "@pios/contracts";
 import type { ConsoleProjection } from "../api/types.ts";
 
 interface FilesViewProps {
+  readonly isDemo: boolean;
   readonly data: ConsoleProjection;
   readonly selectedArtifactId: ArtifactId | null;
   readonly showDiff: boolean;
@@ -10,10 +11,12 @@ interface FilesViewProps {
   readonly onToggleDiff: () => void;
   readonly onMobileBack: () => void;
   readonly onOpenRevise: (id: ArtifactId) => void;
-  readonly onExport: (title: string) => void;
+  readonly onAcceptArtifact: (id: ArtifactId, note: string) => void;
+  readonly onExport: (id: ArtifactId, title: string, mediaType: string) => void;
 }
 
 export function FilesView({
+  isDemo,
   data,
   selectedArtifactId,
   showDiff,
@@ -22,9 +25,10 @@ export function FilesView({
   onToggleDiff,
   onMobileBack,
   onOpenRevise,
+  onAcceptArtifact,
   onExport,
 }: FilesViewProps) {
-  const list = data.snapshot.recent;
+  const list = data.artifacts;
   const selected = list.find(a => a.id === selectedArtifactId) ?? list[0] ?? null;
   const detail = selected ? data.fileDetails[selected.id] ?? null : null;
 
@@ -38,6 +42,14 @@ export function FilesView({
 
   const hasDiff = Boolean(detail?.diffV1 && detail?.diffV2);
   const showingDiff = hasDiff && showDiff;
+  const selectedMission = selected
+    ? data.snapshot.missions.find(m => m.id === selected.missionId) ?? null
+    : null;
+  const canOwnerAccept = !isDemo && Boolean(
+    selected
+    && selectedMission?.controlState === "active"
+    && (selected.verificationLevel === "checked" || selected.verificationLevel === "peer_reviewed"),
+  );
 
   return (
     <div className={`split-view${mobileDetailOpen ? " mobile-detail" : ""}`}>
@@ -91,10 +103,14 @@ export function FilesView({
                     ← 返回
                   </button>
                   <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>{selected.title}</h2>
-                  <span className="tag tag-ok">第 {selected.version} 版</span>
+                  <span className={`tag ${selected.kind === "deliverable" ? "tag-ok" : "tag-warn"}`}>
+                    第 {selected.version} 版 · {selected.kind === "deliverable" ? "正式交付" : "过程草稿"}
+                  </span>
                 </div>
                 <div style={{ fontSize: 13, color: "var(--text-secondary)", marginTop: 4 }}>
-                  由 {detail.author} 使用 {detail.modelUsed} 完成
+                  {isDemo
+                    ? `由 ${detail.author} 使用 ${detail.modelUsed} 完成`
+                    : `${detail.author} · ${detail.modelUsed} · ${detail.updatedAt}`}
                 </div>
               </div>
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
@@ -108,14 +124,35 @@ export function FilesView({
                     {showingDiff ? "回到正文预览" : `看改了哪里（第 1 版 → 第 ${selected.version} 版）`}
                   </button>
                 )}
-                <button type="button" className="btn btn-sm btn-primary" onClick={() => onOpenRevise(selected.id)}>
-                  让部门接着改
-                </button>
-                <button type="button" className="btn btn-sm" onClick={() => onExport(selected.title)}>
+                {isDemo && (
+                  <button type="button" className="btn btn-sm btn-primary" onClick={() => onOpenRevise(selected.id)}>
+                    让部门接着改
+                  </button>
+                )}
+                {canOwnerAccept && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary"
+                    onClick={() => onAcceptArtifact(selected.id, "老板已确认验收")}
+                  >
+                    确认验收
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => onExport(selected.id, selected.title, selected.mediaType)}
+                >
                   导出
                 </button>
               </div>
             </div>
+
+            {!isDemo && (
+              <div className="notice-box">
+                可点右上角「导出」下载真实核验后的文件内容；基于已有成品直接发起「让部门接着改」将在下一阶段执行工具模块接入后启用。
+              </div>
+            )}
 
             {showingDiff && detail.diffV1 && detail.diffV2 ? (
               <div className="diff-columns">
@@ -151,8 +188,8 @@ export function FilesView({
                       <tr><th>条目</th><th>内容</th><th>备注</th></tr>
                     </thead>
                     <tbody>
-                      {detail.rows.map(row => (
-                        <tr key={row[0]}>
+                      {detail.rows.map((row, idx) => (
+                        <tr key={`${row[0]}-${idx}`}>
                           <td style={{ fontWeight: 550 }}>{row[0]}</td>
                           <td>{row[1]}</td>
                           <td style={{ color: "var(--text-secondary)" }}>{row[2]}</td>

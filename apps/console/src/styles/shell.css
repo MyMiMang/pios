@@ -420,5 +420,5 @@
   .settings-nav-btn { padding: 6px 10px; font-size: 12.5px; flex-shrink: 0; }
   .settings-body { padding: 18px 14px 40px; }
   .set-row { flex-direction: column; align-items: flex-start; gap: 10px; }
-  .toast-host { bottom: 68px; right: 12px; left: 12px; display: flex; justify-content: center; }
+  .toast-host { top: 58px; }
 }

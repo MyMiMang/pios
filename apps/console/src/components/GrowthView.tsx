@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { ConsoleProjection, GrowthLearning } from "../api/types.ts";
 
 interface GrowthViewProps {
+  readonly isDemo: boolean;
   readonly data: ConsoleProjection;
   readonly onSetLearningStatus: (id: string, status: GrowthLearning["status"]) => void;
   readonly onTestLearning: (id: string) => void;
@@ -11,6 +12,7 @@ interface GrowthViewProps {
 }
 
 export function GrowthView({
+  isDemo,
   data,
   onSetLearningStatus,
   onTestLearning,
@@ -26,6 +28,31 @@ export function GrowthView({
     onAddRule(clean);
     setRuleDraft("");
   };
+
+  if (!isDemo) {
+    return (
+      <div className="growth-grid">
+        <div className="growth-col scroller">
+          <div className="section-head">
+            <h2>公司最近学到的改进</h2>
+            <p>只有真的遇到过返工或问题才会提改进，不满意随时点一下撤回。</p>
+          </div>
+          <div className="notice-box">
+            基于真实返工记录的改进建议、小范围试用和一键撤回将在记忆与成长模块接入后启用；没有出过问题的项目不会硬凑无意义的建议。
+          </div>
+        </div>
+        <aside className="growth-col right scroller" aria-label="我定过的规矩">
+          <div className="section-head">
+            <h2>我定过的规矩</h2>
+            <p>写下来的长期要求会保存到本机数据库，删除后彻底作废。</p>
+          </div>
+          <div className="notice-box">
+            规矩持久库将在记忆与成长模块接入后启用；目前你可以直接在「聊天」里每次交代具体要求，总经理会原样传递给对应部门。
+          </div>
+        </aside>
+      </div>
+    );
+  }
 
   return (
     <div className="growth-grid">

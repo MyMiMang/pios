@@ -1,52 +1,27 @@
 import { useEffect, useRef, useState } from "react";
-import type { ApprovalId, MissionId, ModelPick, RoleId } from "@pios/contracts";
-import { findChannelModel } from "../api/catalog.ts";
-import type { ApprovalDisplay, ConsoleProjection } from "../api/types.ts";
+import type { ApprovalId, MissionId, ModelPick, RoleId, RunId } from "@pios/contracts";
+import { findCatalogModel, formatThinkingLabel, type ChannelOption } from "../api/catalog.ts";
+import type { ConsoleProjection, StreamDraft } from "../api/types.ts";
+import { InlineConfirmCard, ModelReceiptBar, StreamingReplyCard, UnresolvedEffectCard } from "./ChatCards.tsx";
 import { ChevronDownIcon, ClipIcon, SplitIcon } from "./Icons.tsx";
 import { ModelPickerPopover } from "./ModelPickerPopover.tsx";
 
 const SAMPLE_FILES = ["春季场馆平面图.pdf", "华东客户名单.xlsx", "去年活动总结.docx"] as const;
 
-export function InlineConfirmCard({
-  approval,
-  onRespond,
-}: {
-  readonly approval: ApprovalDisplay;
-  readonly onRespond: (id: ApprovalId, approve: boolean) => void;
-}) {
-  const isPending = approval.state === "pending";
-  return (
-    <div className={`confirm-inline${isPending ? "" : " is-done"}`} data-confirm-id={approval.id}>
-      <div className="ci-who">
-        {approval.who}
-        {isPending ? " · 需要你点个头" : ""}
-      </div>
-      <div className="ci-what">{approval.what}</div>
-      {isPending ? (
-        <div className="ci-actions">
-          <button type="button" className="btn btn-sm btn-primary" onClick={() => onRespond(approval.id, true)}>
-            {approval.yesText}
-          </button>
-          <button type="button" className="btn btn-sm" onClick={() => onRespond(approval.id, false)}>
-            {approval.noText}
-          </button>
-        </div>
-      ) : (
-        <div style={{ fontSize: 12.5, color: "var(--text-secondary)" }}>{approval.note}</div>
-      )}
-    </div>
-  );
-}
-
 interface ChatViewProps {
+  readonly isDemo: boolean;
   readonly data: ConsoleProjection;
+  readonly activeStreams: readonly StreamDraft[];
+  readonly channels: readonly ChannelOption[];
   readonly replyMissionId: MissionId | null;
   readonly onSelectExecutiveModel: (next: ModelPick) => void;
-  readonly onSend: (text: string, files: readonly string[]) => void;
+  readonly onSend: (text: string, files: readonly string[]) => Promise<boolean>;
   readonly onTurnTopic: () => void;
   readonly onPauseMission: (id: MissionId) => void;
   readonly onResumeMission: (id: MissionId) => void;
-  readonly onRespondApproval: (id: ApprovalId, approve: boolean) => void;
+  readonly onCancelMission: (id: MissionId) => void;
+  readonly onConfirmEffects: (missionId: MissionId, runId: RunId, expectedEpoch: number, note: string) => void;
+  readonly onRespondApproval: (id: ApprovalId, approve: boolean, answer?: string) => void;
   readonly onPeekSpecialist: (roleId: RoleId) => void;
   readonly onGoFiles: () => void;
   readonly onSetReplyMission: (id: MissionId | null) => void;
@@ -54,13 +29,18 @@ interface ChatViewProps {
 }
 
 export function ChatView({
+  isDemo,
   data,
+  activeStreams,
+  channels,
   replyMissionId,
   onSelectExecutiveModel,
   onSend,
   onTurnTopic,
   onPauseMission,
   onResumeMission,
+  onCancelMission,
+  onConfirmEffects,
   onRespondApproval,
   onPeekSpecialist,
   onGoFiles,
@@ -69,6 +49,7 @@ export function ChatView({
 }: ChatViewProps) {
   const [text, setText] = useState("");
   const [attachedFiles, setAttachedFiles] = useState<readonly string[]>([]);
+  const [sending, setSending] = useState(false);
   const [modelPopOpen, setModelPopOpen] = useState(false);
   const [fileMenuOpen, setFileMenuOpen] = useState(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -76,7 +57,7 @@ export function ChatView({
   const composerRef = useRef<HTMLDivElement | null>(null);
 
   const gmRoute = data.snapshot.executive.profile.modelRoute;
-  const gmModelInfo = findChannelModel(gmRoute.provider, gmRoute.model);
+  const gmModelInfo = findCatalogModel(channels, gmRoute.provider, gmRoute.model);
 
   useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
@@ -104,13 +85,24 @@ export function ChatView({
     if (replyMissionId && inputRef.current) inputRef.current.focus();
   }, [replyMissionId]);
 
-  const handleSend = (override?: string) => {
+  useEffect(() => {
+    if (scrollRef.current && (data.chat.length > 0 || activeStreams.length > 0)) {
+      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    }
+  }, [data.chat.length, activeStreams.length]);
+
+  const handleSend = async (override?: string) => {
     const payload = (override ?? text).trim();
-    if (!payload) return;
-    onSend(payload, override ? [] : attachedFiles);
-    if (!override) {
-      setText("");
-      setAttachedFiles([]);
+    if (!payload || sending) return;
+    setSending(true);
+    try {
+      const ok = await onSend(payload, override ? [] : attachedFiles);
+      if (ok && !override) {
+        setText("");
+        setAttachedFiles([]);
+      }
+    } finally {
+      setSending(false);
     }
     requestAnimationFrame(() => {
       if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
@@ -121,11 +113,19 @@ export function ChatView({
     ? data.snapshot.missions.find(m => m.id === replyMissionId) ?? null
     : null;
 
+  const renderedApprovalIds = new Set(
+    data.chat.map(item => item.approvalId).filter((id): id is ApprovalId => Boolean(id)),
+  );
+  const orphanPendingApprovals = data.approvals.filter(
+    a => a.state === "pending" && !renderedApprovalIds.has(a.id),
+  );
+  const streamedMessageIds = new Set(activeStreams.map(s => s.messageId).filter(Boolean));
+
   return (
     <div className="chat-view">
       <div className="chat-scroll scroller" ref={scrollRef}>
         <div className="chat-stream">
-          {data.chat.length === 0 ? (
+          {data.chat.length === 0 && activeStreams.length === 0 ? (
             <div className="welcome-empty">
               <div className="gm-orb" style={{ width: 42, height: 42, borderRadius: 12, fontSize: 16 }}>总</div>
               <h2>你好，我是你的总经理</h2>
@@ -134,141 +134,199 @@ export function ChatView({
                 <button
                   type="button"
                   className="btn btn-primary"
-                  onClick={() => handleSend("帮我新开个项目，做一份春季新品发布会方案和活动排期表，先别往外发。")}
+                  onClick={() => void handleSend("帮我新开个项目，做一份春季新品发布会方案和活动排期表，先别往外发。")}
                 >
                   试试安排第一件事
                 </button>
                 <button
                   type="button"
                   className="btn"
-                  onClick={() => handleSend("帮我把给合作方的开场白润色得自然克制一点。")}
+                  onClick={() => void handleSend("帮我把给合作方的开场白润色得自然克制一点。")}
                 >
                   先随便聊一句
                 </button>
               </div>
             </div>
           ) : (
-            data.chat.map(item => {
-              if (item.role === "divider") {
-                return <div key={item.id} className="topic-divider"><span>{item.text}</span></div>;
-              }
-              if (item.role === "user") {
+            <>
+              {data.chat.map(item => {
+                if (item.isPending && item.messageId && streamedMessageIds.has(item.messageId)) {
+                  return null;
+                }
+                if (item.role === "divider") {
+                  return <div key={item.id} className="topic-divider"><span>{item.text}</span></div>;
+                }
+                if (item.role === "user") {
+                  return (
+                    <div key={item.id} className="msg-user-wrap">
+                      <div className="msg-user">
+                        {item.text}
+                        {item.files && item.files.length > 0 && (
+                          <div className="msg-user-files">
+                            {item.files.map(f => <span key={f} className="tag tag-ok">{f}</span>)}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                }
+
+                const mission = item.missionId
+                  ? data.snapshot.missions.find(m => m.id === item.missionId) ?? null
+                  : null;
+                const dept = mission
+                  ? data.snapshot.departments.find(d => d.missionId === mission.id) ?? null
+                  : null;
+                const note = mission ? data.missionNotes[mission.id] : undefined;
+                const approval = item.approvalId
+                  ? data.approvals.find(a => a.id === item.approvalId) ?? null
+                  : null;
+                const missionUnresolved = mission
+                  ? data.unresolvedEffects.filter(u => u.missionId === mission.id)
+                  : [];
+                const isPausing = mission?.controlState === "pausing";
+                const isPaused = mission?.controlState === "paused";
+                const isDone = mission?.controlState === "completed";
+                const isCancelled = mission?.controlState === "cancelled";
+                const hasUnresolved = missionUnresolved.length > 0;
+                const firstSp = dept?.specialists[0];
+
                 return (
-                  <div key={item.id} className="msg-user-wrap">
-                    <div className="msg-user">
-                      {item.text}
-                      {item.files && item.files.length > 0 && (
-                        <div className="msg-user-files">
-                          {item.files.map(f => <span key={f} className="tag tag-ok">{f}</span>)}
+                  <div key={item.id} className="msg-gm" data-chat-item={item.id}>
+                    <div className="gm-orb" aria-hidden="true">总</div>
+                    <div className="msg-gm-body">
+                      <div className={`msg-gm-prose${item.isError ? " is-error-prose" : ""}`}>{item.text}</div>
+
+                      {mission && (
+                        <div className={`progress-card${isPaused || isPausing ? " is-paused" : ""}`} data-proj-id={mission.id}>
+                          <div className="pc-top">
+                            <div className="pc-title-side">
+                              <span className="pc-title">{mission.title}</span>
+                              <span className="pc-status">
+                                <span
+                                  className={`dot${isDone ? "" : (isPausing ? " warn" : (isPaused || isCancelled ? " muted" : " accent"))}`}
+                                />
+                                {isDone
+                                  ? "已完成，文件已放好"
+                                  : isCancelled
+                                    ? "已取消"
+                                    : isPausing
+                                      ? "正在安全停下…"
+                                      : isPaused
+                                        ? (hasUnresolved ? "已暂停 · 有结果待核实" : "已暂停")
+                                        : `正在做 · ${dept ? dept.specialists.length : 0} 位员工干活中`}
+                              </span>
+                            </div>
+                            <div className="pc-actions">
+                              {firstSp && (
+                                <button type="button" className="btn btn-sm btn-soft" onClick={() => onPeekSpecialist(firstSp.id)}>
+                                  看看现场
+                                </button>
+                              )}
+                              {isDone ? (
+                                <button type="button" className="btn btn-sm btn-soft" onClick={onGoFiles}>看文件</button>
+                              ) : isPausing ? (
+                                <button type="button" className="btn btn-sm" disabled>停下中…</button>
+                              ) : isPaused ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm btn-soft"
+                                    disabled={hasUnresolved}
+                                    onClick={() => onResumeMission(mission.id)}
+                                  >
+                                    继续做
+                                  </button>
+                                  {!isDemo && (
+                                    <button
+                                      type="button"
+                                      className="btn btn-sm btn-danger-ghost"
+                                      disabled={hasUnresolved}
+                                      onClick={() => onCancelMission(mission.id)}
+                                    >
+                                      取消这件事
+                                    </button>
+                                  )}
+                                </>
+                              ) : !isCancelled ? (
+                                <button type="button" className="btn btn-sm" onClick={() => onPauseMission(mission.id)}>暂停</button>
+                              ) : null}
+                            </div>
+                          </div>
+
+                          {dept && (
+                            <div className="pc-team">
+                              <span style={{ fontWeight: 550, color: "var(--text-primary)" }}>{dept.head.profile.title}</span>
+                              <span>→</span>
+                              {dept.specialists.map(sp => {
+                                const spModel = findCatalogModel(channels, sp.profile.modelRoute.provider, sp.profile.modelRoute.model).model.shortName;
+                                return (
+                                  <button
+                                    key={sp.id}
+                                    type="button"
+                                    className="pc-member"
+                                    onClick={() => onPeekSpecialist(sp.id)}
+                                  >
+                                    {sp.profile.title} <span>{spModel}</span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+
+                          {note && <div className="pc-update">{note.latestUpdate}</div>}
+
+                          <div className="pc-foot">
+                            <span>当时由 {note?.gmSnapshotLabel ?? item.gmModelLabel} 安排 · {note?.updatedAt ?? item.time}</span>
+                            {mission.controlState === "active" && (
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-ghost"
+                                style={{ height: 24, padding: "0 6px", fontSize: 12 }}
+                                onClick={() => onSetReplyMission(mission.id)}
+                              >
+                                + 补充一句
+                              </button>
+                            )}
+                          </div>
                         </div>
+                      )}
+
+                      {missionUnresolved.map(u => (
+                        <UnresolvedEffectCard key={u.runId} item={u} onConfirm={onConfirmEffects} />
+                      ))}
+
+                      {approval && <InlineConfirmCard approval={approval} onRespond={onRespondApproval} />}
+
+                      {item.receipt ? (
+                        <ModelReceiptBar receipt={item.receipt} time={item.time} />
+                      ) : (
+                        !mission && item.gmModelLabel && (
+                          <div className="msg-gm-meta">{item.gmModelLabel} · {item.time}</div>
+                        )
                       )}
                     </div>
                   </div>
                 );
-              }
-              const mission = item.missionId
-                ? data.snapshot.missions.find(m => m.id === item.missionId) ?? null
-                : null;
-              const dept = mission
-                ? data.snapshot.departments.find(d => d.missionId === mission.id) ?? null
-                : null;
-              const note = mission ? data.missionNotes[mission.id] : undefined;
-              const approval = item.approvalId
-                ? data.approvals.find(a => a.id === item.approvalId) ?? null
-                : null;
-              const isPaused = mission?.controlState === "paused";
-              const isDone = mission?.controlState === "completed";
-              const firstSp = dept?.specialists[0];
+              })}
 
-              return (
-                <div key={item.id} className="msg-gm">
-                  <div className="gm-orb" aria-hidden="true">总</div>
-                  <div className="msg-gm-body">
-                    <div className="msg-gm-prose">{item.text}</div>
-                    {mission && (
-                      <div className={`progress-card${isPaused ? " is-paused" : ""}`} data-proj-id={mission.id}>
-                        <div className="pc-top">
-                          <div className="pc-title-side">
-                            <span className="pc-title">{mission.title}</span>
-                            <span className="pc-status">
-                              <span className={`dot${isDone ? "" : (isPaused ? " muted" : " accent")}`} />
-                              {isDone
-                                ? "已完成，文件已放好"
-                                : isPaused
-                                  ? "已暂停"
-                                  : `正在做 · ${dept ? dept.specialists.length : 0} 位员工干活中`}
-                            </span>
-                          </div>
-                          <div className="pc-actions">
-                            {firstSp && (
-                              <button type="button" className="btn btn-sm btn-soft" onClick={() => onPeekSpecialist(firstSp.id)}>
-                                看看现场
-                              </button>
-                            )}
-                            {isDone ? (
-                              <button type="button" className="btn btn-sm btn-soft" onClick={onGoFiles}>看文件</button>
-                            ) : isPaused ? (
-                              <button type="button" className="btn btn-sm btn-soft" onClick={() => onResumeMission(mission.id)}>继续做</button>
-                            ) : (
-                              <button type="button" className="btn btn-sm" onClick={() => onPauseMission(mission.id)}>暂停</button>
-                            )}
-                          </div>
-                        </div>
+              {orphanPendingApprovals.map(card => (
+                <InlineConfirmCard key={card.id} approval={card} onRespond={onRespondApproval} />
+              ))}
 
-                        {dept && (
-                          <div className="pc-team">
-                            <span style={{ fontWeight: 550, color: "var(--text-primary)" }}>{dept.head.profile.title}</span>
-                            <span>→</span>
-                            {dept.specialists.map(sp => {
-                              const spModel = findChannelModel(sp.profile.modelRoute.provider, sp.profile.modelRoute.model).model.shortName;
-                              return (
-                                <button
-                                  key={sp.id}
-                                  type="button"
-                                  className="pc-member"
-                                  onClick={() => onPeekSpecialist(sp.id)}
-                                >
-                                  {sp.profile.title} <span>{spModel}</span>
-                                </button>
-                              );
-                            })}
-                          </div>
-                        )}
-
-                        {note && <div className="pc-update">{note.latestUpdate}</div>}
-
-                        <div className="pc-foot">
-                          <span>当时由 {note?.gmSnapshotLabel ?? item.gmModelLabel} 安排 · {note?.updatedAt ?? item.time}</span>
-                          {!isDone && (
-                            <button
-                              type="button"
-                              className="btn btn-sm btn-ghost"
-                              style={{ height: 24, padding: "0 6px", fontSize: 12 }}
-                              onClick={() => onSetReplyMission(mission.id)}
-                            >
-                              + 补充一句
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    )}
-                    {approval && <InlineConfirmCard approval={approval} onRespond={onRespondApproval} />}
-                    {!mission && item.gmModelLabel && (
-                      <div className="msg-gm-meta">{item.gmModelLabel} · {item.time}</div>
-                    )}
-                  </div>
-                </div>
-              );
-            })
+              {activeStreams.map(draft => (
+                <StreamingReplyCard key={draft.key} draft={draft} />
+              ))}
+            </>
           )}
         </div>
       </div>
 
-      {/* Bottom Floating Minimal Composer with Integrated Upward GM Model & Thinking Selector */}
       <div className="composer-shell">
         <div className="composer-box" ref={composerRef}>
           {modelPopOpen && (
             <ModelPickerPopover
+              channels={channels}
               current={gmRoute}
               onSelect={onSelectExecutiveModel}
               onClose={() => setModelPopOpen(false)}
@@ -281,20 +339,41 @@ export function ChatView({
 
           {fileMenuOpen && (
             <div className="file-pick-menu" role="menu" aria-label="选择要传的文件">
-              {SAMPLE_FILES.map(f => (
-                <button
-                  key={f}
-                  type="button"
-                  className="ex-item"
-                  onClick={() => {
-                    if (!attachedFiles.includes(f)) setAttachedFiles(prev => [...prev, f]);
-                    setFileMenuOpen(false);
-                  }}
-                >
-                  <strong>{f}</strong>
-                  <span>只读传给总经理，不会改你的原文件</span>
-                </button>
-              ))}
+              {isDemo ? (
+                SAMPLE_FILES.map(f => (
+                  <button
+                    key={f}
+                    type="button"
+                    className="ex-item"
+                    onClick={() => {
+                      if (!attachedFiles.includes(f)) setAttachedFiles(prev => [...prev, f]);
+                      setFileMenuOpen(false);
+                    }}
+                  >
+                    <strong>{f}</strong>
+                    <span>只读传给总经理，不会改你的原文件</span>
+                  </button>
+                ))
+              ) : data.artifacts.length > 0 ? (
+                data.artifacts.slice(0, 5).map(art => (
+                  <button
+                    key={art.id}
+                    type="button"
+                    className="ex-item"
+                    onClick={() => {
+                      if (!attachedFiles.includes(art.id)) setAttachedFiles(prev => [...prev, art.id]);
+                      setFileMenuOpen(false);
+                    }}
+                  >
+                    <strong>{art.title}</strong>
+                    <span>引用已保存成品 · 第 {art.version} 版</span>
+                  </button>
+                ))
+              ) : (
+                <div className="notice-box" style={{ margin: 4 }}>
+                  本地文件导入将在下一阶段执行工具模块接入后开放；已有成品可直接在这里引用。
+                </div>
+              )}
             </div>
           )}
 
@@ -308,7 +387,7 @@ export function ChatView({
               )}
               {attachedFiles.map(f => (
                 <span key={f} className="c-chip file">
-                  {f}
+                  {data.artifacts.find(a => a.id === f)?.title ?? f}
                   <button
                     type="button"
                     aria-label="移除文件"
@@ -331,7 +410,7 @@ export function ChatView({
             onKeyDown={e => {
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
-                handleSend();
+                void handleSend();
               }
             }}
             placeholder={
@@ -355,7 +434,9 @@ export function ChatView({
                 }}
               >
                 <span className="composer-model-label">{gmModelInfo.model.shortName}</span>
-                {gmRoute.thinking && <span className="composer-model-think">· {gmRoute.thinking}思考</span>}
+                {gmRoute.thinking && (
+                  <span className="composer-model-think">· {formatThinkingLabel(gmRoute.thinking)}思考</span>
+                )}
                 <ChevronDownIcon />
               </button>
               <button
@@ -372,8 +453,14 @@ export function ChatView({
                 <SplitIcon /> 翻篇
               </button>
             </div>
-            <button type="button" id="btn-send" className="btn btn-primary btn-sm" onClick={() => handleSend()}>
-              发送
+            <button
+              type="button"
+              id="btn-send"
+              className="btn btn-primary btn-sm"
+              disabled={sending || !text.trim()}
+              onClick={() => void handleSend()}
+            >
+              {sending ? "发送中…" : "发送"}
             </button>
           </div>
         </div>

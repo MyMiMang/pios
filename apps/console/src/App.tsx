@@ -10,6 +10,7 @@ import {
   BrandIcon, ChatIcon, ChevronDownIcon, DeptIcon, FilesIcon,
   GrowthIcon, MoonIcon, SettingsIcon, SunIcon,
 } from "./components/Icons.tsx";
+import { OnboardingView } from "./components/OnboardingView.tsx";
 import { SettingsWorkbench } from "./components/SettingsWorkbench.tsx";
 import { StartupGate } from "./components/StartupGate.tsx";
 import { useConsoleApp } from "./state/useConsoleApp.ts";
@@ -45,14 +46,43 @@ export function App() {
 
   if (app.gate.state !== "ready" || !app.data) {
     const gateState = app.gate.state === "ready" ? "checking" : app.gate.state;
-    return <StartupGate state={gateState} onRetry={() => void app.verifyHost()} />;
+    return (
+      <>
+        <StartupGate state={gateState} onRetry={() => void app.verifyHost()} />
+        {app.toastMsg && (
+          <div className="toast-host" aria-live="polite" aria-atomic="true">
+            <div className="toast-pill" onClick={app.dismissToast}>{app.toastMsg}</div>
+          </div>
+        )}
+      </>
+    );
   }
 
   const data = app.data;
+  const isDemo = app.gate.transport.mode === "demo";
+
+  if (!data.initialized && data.runtimeView) {
+    return (
+      <>
+        <OnboardingView
+          runtimeView={data.runtimeView}
+          resolvedTheme={app.resolvedTheme}
+          onToggleTheme={app.toggleLightDark}
+          onChangeSettings={(change, msg) => app.changeRuntimeSettings(change, msg)}
+          onInitialize={setup => app.initializeCompany(setup)}
+        />
+        {app.toastMsg && (
+          <div className="toast-host" aria-live="polite" aria-atomic="true">
+            <div className="toast-pill" onClick={app.dismissToast}>{app.toastMsg}</div>
+          </div>
+        )}
+      </>
+    );
+  }
+
   const pendingCount = data.approvals.filter(a => a.state === "pending").length;
   const activeMissionCount = data.snapshot.missions.filter(m => m.controlState === "active").length;
   const pendingLearnCount = data.learnings.filter(l => l.status === "pending").length;
-  const isDemo = app.gate.transport.mode === "demo";
 
   const renderNavIcon = (id: NavView) => {
     if (id === "chat") return <ChatIcon />;
@@ -67,13 +97,19 @@ export function App() {
     <>
       {app.settingsOpen ? (
         <SettingsWorkbench
+          isDemo={isDemo}
           activeTab={app.settingsTab}
           settings={data.settings}
+          runtimeView={data.runtimeView}
+          company={data.snapshot.company}
+          executive={data.snapshot.executive}
           themePref={app.themePref}
           onSelectTab={app.setSettingsTab}
           onClose={() => app.setSettingsOpen(false)}
           onToggleSetting={k => void app.toggleSetting(k)}
           onSwitchAgy={id => void app.switchAgyAccount(id)}
+          onChangeRuntimeSettings={(change, msg) => app.changeRuntimeSettings(change, msg)}
+          onUpdateAllowedModels={models => app.updateAllowedModels(models)}
           onSetTheme={pref => app.setTheme(pref)}
         />
       ) : (
@@ -96,6 +132,9 @@ export function App() {
                     app.setView(item.id);
                     app.setExampleMenuOpen(false);
                     app.setMobileDetailOpen(false);
+                    if (!isDemo && (item.id === "files" || item.id === "departments")) {
+                      void app.refreshProjection();
+                    }
                   }}
                 >
                   {renderNavIcon(item.id)}
@@ -127,6 +166,7 @@ export function App() {
                 onClick={() => {
                   app.setSettingsOpen(true);
                   app.setDrawerOpen(false);
+                  if (!isDemo) void app.refreshProjection();
                 }}
               >
                 <SettingsIcon />
@@ -160,7 +200,7 @@ export function App() {
                   </button>
                 )}
 
-                {app.view === "departments" && (
+                {app.view === "departments" && data.snapshot.missions.length > 0 && (
                   data.allPaused ? (
                     <button type="button" className="btn btn-sm btn-primary" onClick={() => void app.resumeAll()}>
                       恢复全部
@@ -230,14 +270,19 @@ export function App() {
             <main className="workspace">
               {app.view === "chat" && (
                 <ChatView
+                  isDemo={isDemo}
                   data={data}
+                  activeStreams={app.activeStreams}
+                  channels={app.executiveChannels}
                   replyMissionId={app.replyMissionId}
                   onSelectExecutiveModel={pick => void app.configureExecutive(pick)}
-                  onSend={(text, files) => void app.submitChat(text, files)}
+                  onSend={(text, files) => app.submitChat(text, files)}
                   onTurnTopic={() => void app.turnTopic()}
                   onPauseMission={id => void app.pauseMission(id)}
                   onResumeMission={id => void app.resumeMission(id)}
-                  onRespondApproval={(id, ok) => void app.respondApproval(id, ok)}
+                  onCancelMission={id => void app.cancelMission(id)}
+                  onConfirmEffects={(mId, rId, ep, note) => void app.confirmEffects(mId, rId, ep, note)}
+                  onRespondApproval={(id, ok, ans) => void app.respondApproval(id, ok, ans)}
                   onPeekSpecialist={roleId => {
                     app.setSelectedRoleId(roleId);
                     app.setView("departments");
@@ -254,7 +299,9 @@ export function App() {
 
               {app.view === "departments" && (
                 <DepartmentsView
+                  isDemo={isDemo}
                   data={data}
+                  channels={app.executiveChannels}
                   selectedRoleId={app.selectedRoleId}
                   mobileDetailOpen={app.mobileDetailOpen}
                   onSelectRole={roleId => {
@@ -272,6 +319,7 @@ export function App() {
 
               {app.view === "files" && (
                 <FilesView
+                  isDemo={isDemo}
                   data={data}
                   selectedArtifactId={app.selectedArtifactId}
                   showDiff={app.fileShowDiff}
@@ -283,12 +331,14 @@ export function App() {
                   onToggleDiff={() => app.setFileShowDiff(!app.fileShowDiff)}
                   onMobileBack={() => app.setMobileDetailOpen(false)}
                   onOpenRevise={id => app.setModal({ kind: "revise", artifactId: id })}
-                  onExport={title => app.showToast(`已导出 ${title} 到本地下载文件夹`)}
+                  onAcceptArtifact={(id, note) => void app.acceptArtifact(id, note)}
+                  onExport={(id, title, mediaType) => void app.exportArtifact(id, title, mediaType)}
                 />
               )}
 
               {app.view === "growth" && (
                 <GrowthView
+                  isDemo={isDemo}
                   data={data}
                   onSetLearningStatus={(id, st) => void app.setLearningStatus(id, st)}
                   onTestLearning={id => void app.testLearning(id)}
@@ -337,7 +387,7 @@ export function App() {
             drawerOpen={app.drawerOpen}
             onCloseModal={() => app.setModal(null)}
             onCloseDrawer={() => app.setDrawerOpen(false)}
-            onRespondApproval={(id, ok) => void app.respondApproval(id, ok)}
+            onRespondApproval={(id, ok, ans) => void app.respondApproval(id, ok, ans)}
             onHire={input => void app.hireSpecialist(input)}
             onSwapModel={(roleId, model) => void app.swapRoleModel(roleId, model)}
             onRevise={(id, txt) => void app.reviseFile(id, txt)}

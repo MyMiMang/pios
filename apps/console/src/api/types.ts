@@ -1,6 +1,8 @@
 import type {
-  ApprovalId, ArtifactId, CompanyCommand, ConsoleSnapshot, DepartmentId, EventPage,
-  Identity, MissionId, MissionTree, ModelPick, RoleId,
+  ApprovalId, ApprovalKind, ArtifactId, ArtifactSummary, CompanyCommand, CompanySetup,
+  ConsoleSnapshot, DepartmentId, EventPage, Identity, InboxMessage, MessageId, MessageInput,
+  MessageResult, MissionId, MissionTree, ModelPick, ModelReceipt, ModelRef, RoleId, RunId,
+  RuntimeView, SettingsChange, StreamPage,
 } from "@pios/contracts";
 
 export type NavView = "chat" | "departments" | "files" | "growth";
@@ -13,10 +15,23 @@ export interface ChatItem {
   readonly role: "user" | "gm" | "divider";
   readonly time: string;
   readonly text: string;
+  readonly messageId?: MessageId;
   readonly files?: readonly string[];
   readonly gmModelLabel?: string;
+  readonly receipt?: ModelReceipt;
   readonly missionId?: MissionId;
   readonly approvalId?: ApprovalId;
+  readonly isPending?: boolean;
+  readonly isError?: boolean;
+}
+
+export interface StreamDraft {
+  readonly key: string;
+  readonly runId: RunId;
+  readonly attempt: number;
+  readonly messageId: MessageId | null;
+  readonly missionId: MissionId | null;
+  readonly text: string;
 }
 
 export interface MissionProgressNote {
@@ -28,13 +43,25 @@ export interface MissionProgressNote {
 
 export interface ApprovalDisplay {
   readonly id: ApprovalId;
+  readonly kind: ApprovalKind;
   readonly missionId: MissionId;
+  readonly missionEpoch: number;
+  readonly targetRev: number;
+  readonly actionDigest: string;
   readonly who: string;
   readonly what: string;
   readonly yesText: string;
   readonly noText: string;
   readonly state: "pending" | "approved" | "rejected" | "cancelled";
   readonly note: string;
+}
+
+export interface UnresolvedEffectItem {
+  readonly missionId: MissionId;
+  readonly missionTitle: string;
+  readonly missionEpoch: number;
+  readonly runId: RunId;
+  readonly effects: readonly string[];
 }
 
 export interface TableRowItem {
@@ -112,7 +139,12 @@ export interface ConsoleSettings {
 }
 
 export interface ConsoleProjection {
+  readonly initialized: boolean;
+  readonly runtimeView: RuntimeView | null;
   readonly snapshot: ConsoleSnapshot;
+  readonly artifacts: readonly ArtifactSummary[];
+  readonly missionTrees: Readonly<Record<string, MissionTree>>;
+  readonly unresolvedEffects: readonly UnresolvedEffectItem[];
   readonly chat: readonly ChatItem[];
   readonly missionNotes: Readonly<Record<string, MissionProgressNote>>;
   readonly approvals: readonly ApprovalDisplay[];
@@ -134,9 +166,21 @@ export interface HireInput {
 export interface ConsoleTransport {
   readonly mode: "host" | "demo";
   load(): Promise<ConsoleProjection>;
+  refreshRuntimeView?(): Promise<ConsoleProjection>;
+  initializeCompany?(setup: CompanySetup): Promise<ConsoleProjection>;
+  changeSettings?(change: SettingsChange): Promise<ConsoleProjection>;
+  updateAllowedModels?(models: readonly ModelRef[], expectedRulesEpoch: number): Promise<ConsoleProjection>;
+  submitMessage?(message: MessageInput): Promise<{ readonly projection: ConsoleProjection; readonly receipt: InboxMessage }>;
   dispatch(command: CompanyCommand): Promise<ConsoleProjection>;
   missionTree?(missionId: MissionId): Promise<MissionTree | null>;
-  eventsAfter?(cursor: number): Promise<EventPage | null>;
+  eventsAfter?(cursor: number, waitMs?: number): Promise<EventPage>;
+  streamAfter?(cursor: number, bootId?: string, waitMs?: number): Promise<StreamPage>;
+  messageResult?(messageId: MessageId): Promise<MessageResult>;
+  listArtifacts?(missionId?: MissionId): Promise<readonly ArtifactSummary[]>;
+  acceptArtifact?(id: ArtifactId, note: string): Promise<ConsoleProjection>;
+  exportArtifact?(id: ArtifactId): Promise<{ readonly encoding: "base64"; readonly data: string }>;
+  confirmEffects?(missionId: MissionId, runId: RunId, expectedEpoch: number, note: string): Promise<ConsoleProjection>;
+  cancelMission?(missionId: MissionId, expectedEpoch: number): Promise<ConsoleProjection>;
   hireSpecialist(input: HireInput): Promise<{ projection: ConsoleProjection; newRoleId: RoleId }>;
   swapRoleModel(roleId: RoleId, model: ModelPick): Promise<ConsoleProjection>;
   setTakeover(roleId: RoleId, next: TakeoverState, stepNote?: string): Promise<ConsoleProjection>;

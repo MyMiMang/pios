@@ -290,6 +290,7 @@ export function applyPauseMission(
   return {
     ...state,
     snapshot: { ...state.snapshot, missions: nextMissions, recent: nextRecent },
+    artifacts: nextRecent,
     missionNotes: nextNotes,
     approvals: nextApprovals,
     scenes: nextScenes,

@@ -73,7 +73,7 @@ export function createDemoTransport(): ConsoleTransport {
           return state;
         case "decision.respond": {
           const resp = command.response;
-          const approved = resp.decision === "approve";
+          const approved = resp.decision === "approve" || resp.decision === "answer";
           const target = state.approvals.find(a => a.id === resp.id);
           if (!target || target.state !== "pending") return state;
           const nextApprovals = state.approvals.map(a =>
@@ -81,7 +81,9 @@ export function createDemoTransport(): ConsoleTransport {
               ? {
                   ...a,
                   state: approved ? ("approved" as const) : ("rejected" as const),
-                  note: approved ? `你已点「${a.yesText}」` : `你已点「${a.noText}」`,
+                  note: resp.decision === "answer"
+                    ? `你的回答：${resp.answer}`
+                    : (approved ? `你已点「${a.yesText}」` : `你已点「${a.noText}」`),
                 }
               : a
           );
@@ -224,9 +226,11 @@ export function createDemoTransport(): ConsoleTransport {
         parentArtifactId: artifactId,
         createdAt: Date.now(),
       };
+      const nextRecent = [newSummary, ...state.snapshot.recent];
       state = {
         ...state,
-        snapshot: { ...state.snapshot, recent: [newSummary, ...state.snapshot.recent] },
+        snapshot: { ...state.snapshot, recent: nextRecent },
+        artifacts: nextRecent,
         fileDetails: {
           ...state.fileDetails,
           [newId]: {

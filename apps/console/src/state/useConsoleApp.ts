@@ -1,11 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ApprovalId, ArtifactId, DepartmentId, MissionId, ModelPick, RoleId } from "@pios/contracts";
-import { findChannelModel } from "../api/catalog.ts";
-import { bootstrapConsoleHost } from "../api/client.ts";
 import type {
-  ConsoleProjection, ConsoleSettings, GrowthLearning, HireInput,
-  HostGateStatus, NavView, SettingsTab, ThemePref,
+  ApprovalId, ArtifactId, CompanySetup, DepartmentId, MissionId, ModelPick, ModelRef,
+  RoleId, RunId, RuntimeView, SettingsChange,
+} from "@pios/contracts";
+import { CHANNEL_CATALOG, deriveExecutiveModelCatalog, findCatalogModel, formatThinkingLabel } from "../api/catalog.ts";
+import { bootstrapConsoleHost } from "../api/client.ts";
+import { isConsoleApiError } from "../api/ipc-errors.ts";
+import type {
+  ConsoleProjection, HostGateStatus, NavView, SettingsTab, ThemePref,
 } from "../api/types.ts";
+import {
+  makeClientId, readThemePref, resolveTheme, triggerBase64Download, writeThemeToDom,
+} from "./console-helpers.ts";
+import { useDemoActions } from "./useDemoActions.ts";
+import { useHostLiveSync } from "./useHostLiveSync.ts";
 
 export type ActiveModal =
   | null
@@ -13,26 +21,6 @@ export type ActiveModal =
   | { readonly kind: "swap"; readonly roleId: RoleId }
   | { readonly kind: "revise"; readonly artifactId: ArtifactId }
   | { readonly kind: "pauseAll" };
-
-function readThemePref(): ThemePref {
-  const raw = document.documentElement.dataset.themePref;
-  return raw === "dark" || raw === "light" || raw === "system" ? raw : "light";
-}
-
-function resolveTheme(pref: ThemePref): "light" | "dark" {
-  if (pref !== "system") return pref;
-  return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-}
-
-function writeThemeToDom(pref: ThemePref): "light" | "dark" {
-  const resolved = resolveTheme(pref);
-  document.documentElement.dataset.themePref = pref;
-  document.documentElement.dataset.theme = resolved;
-  const meta = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
-  if (meta) meta.content = pref === "system" ? "light dark" : resolved;
-  try { localStorage.setItem("pios-theme", pref); } catch { /* ignore storage errors */ }
-  return resolved;
-}
 
 export function useConsoleApp() {
   const [gate, setGate] = useState<HostGateStatus>({ state: "checking" });
@@ -53,6 +41,7 @@ export function useConsoleApp() {
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   const toastTimerRef = useRef<number | null>(null);
+  const pendingDraftRef = useRef<{ readonly key: string; readonly clientId: string } | null>(null);
 
   const showToast = useCallback((msg: string) => {
     if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
@@ -60,7 +49,7 @@ export function useConsoleApp() {
     toastTimerRef.current = window.setTimeout(() => {
       setToastMsg(null);
       toastTimerRef.current = null;
-    }, 2400);
+    }, 3200);
   }, []);
 
   const dismissToast = useCallback(() => {
@@ -77,8 +66,7 @@ export function useConsoleApp() {
   }, [showToast]);
 
   const toggleLightDark = useCallback(() => {
-    const next: ThemePref = resolvedTheme === "dark" ? "light" : "dark";
-    setTheme(next);
+    setTheme(resolvedTheme === "dark" ? "light" : "dark");
   }, [resolvedTheme, setTheme]);
 
   useEffect(() => {
@@ -93,286 +81,336 @@ export function useConsoleApp() {
 
   const syncSelectionDefaults = useCallback((proj: ConsoleProjection) => {
     const firstSp = proj.snapshot.departments.flatMap(d => d.specialists)[0];
-    setSelectedRoleId(prev => {
-      if (prev && proj.scenes[prev]) return prev;
-      return firstSp ? firstSp.id : null;
-    });
-    const firstArt = proj.snapshot.recent[0];
-    setSelectedArtifactId(prev => {
-      if (prev && proj.snapshot.recent.some(a => a.id === prev)) return prev;
-      return firstArt ? firstArt.id : null;
-    });
+    setSelectedRoleId(prev => (prev && proj.scenes[prev] ? prev : (firstSp ? firstSp.id : null)));
+    const firstArt = proj.artifacts[0] ?? proj.snapshot.recent[0];
+    setSelectedArtifactId(prev =>
+      prev && proj.artifacts.some(a => a.id === prev) ? prev : (firstArt ? firstArt.id : null),
+    );
   }, []);
+
+  const transport = gate.state === "ready" ? gate.transport : null;
+  const identity = gate.state === "ready" ? gate.identity : null;
+
+  const refreshProjection = useCallback(async (): Promise<number> => {
+    if (!transport) return 0;
+    const proj = await transport.load();
+    setData(proj);
+    syncSelectionDefaults(proj);
+    return proj.snapshot.cursor;
+  }, [transport, syncSelectionDefaults]);
+
+  const handleApiError = useCallback(async (err: unknown) => {
+    if (isConsoleApiError(err)) {
+      showToast(err.userMessage);
+      if (err.needsRefresh && transport) {
+        try {
+          const fresh = await transport.load();
+          setData(fresh);
+          syncSelectionDefaults(fresh);
+        } catch {
+          // Ignore follow-up refresh error.
+        }
+      }
+      return;
+    }
+    showToast("操作未能完成，请稍后重试。");
+  }, [transport, showToast, syncSelectionDefaults]);
 
   const verifyHost = useCallback(async () => {
     setGate({ state: "checking" });
     const status = await bootstrapConsoleHost();
     setGate(status);
     if (status.state === "ready") {
-      const proj = await status.transport.load();
-      setData(proj);
-      syncSelectionDefaults(proj);
+      try {
+        const proj = await status.transport.load();
+        setData(proj);
+        syncSelectionDefaults(proj);
+      } catch (err) {
+        setGate({ state: "blocked" });
+        if (isConsoleApiError(err)) showToast(err.userMessage);
+      }
     }
-  }, [syncSelectionDefaults]);
+  }, [syncSelectionDefaults, showToast]);
 
   useEffect(() => {
     void verifyHost();
   }, [verifyHost]);
 
-  const transport = gate.state === "ready" ? gate.transport : null;
+  const activeStreams = useHostLiveSync({
+    transport,
+    identity,
+    initialized: Boolean(data?.initialized),
+    initialCursor: data?.snapshot.cursor ?? 0,
+    onReconcile: refreshProjection,
+  });
+
+  const executiveChannels = data?.runtimeView
+    ? deriveExecutiveModelCatalog(data.runtimeView, data.snapshot.company.allowedModels)
+    : CHANNEL_CATALOG;
+
+  const initializeCompany = useCallback(async (setup: CompanySetup): Promise<boolean> => {
+    if (!transport?.initializeCompany) return false;
+    try {
+      const next = await transport.initializeCompany(setup);
+      setData(next);
+      syncSelectionDefaults(next);
+      showToast("你的 PiOS 公司已经开启，直接和总经理说话吧");
+      return true;
+    } catch (err) {
+      await handleApiError(err);
+      return false;
+    }
+  }, [transport, syncSelectionDefaults, showToast, handleApiError]);
+
+  const changeRuntimeSettings = useCallback(async (
+    change: SettingsChange,
+    successMsg?: string,
+  ): Promise<RuntimeView | null> => {
+    if (!transport?.changeSettings) return null;
+    try {
+      const next = await transport.changeSettings(change);
+      setData(next);
+      if (successMsg) showToast(successMsg);
+      return next.runtimeView;
+    } catch (err) {
+      await handleApiError(err);
+      return null;
+    }
+  }, [transport, showToast, handleApiError]);
+
+  const updateAllowedModels = useCallback(async (models: readonly ModelRef[]): Promise<boolean> => {
+    if (!transport?.updateAllowedModels || !data) return false;
+    try {
+      const next = await transport.updateAllowedModels(models, data.snapshot.company.rulesEpoch);
+      setData(next);
+      showToast("公司允许使用的模型范围已更新");
+      return true;
+    } catch (err) {
+      await handleApiError(err);
+      return false;
+    }
+  }, [transport, data, showToast, handleApiError]);
 
   const configureExecutive = useCallback(async (selection: ModelPick) => {
     if (!transport || !data) return;
-    const next = await transport.dispatch({
-      kind: "executive.configure",
-      expectedRev: data.snapshot.executive.rev,
-      selection,
-    });
-    setData(next);
-    const { model } = findChannelModel(selection.provider, selection.model);
-    const label = selection.thinking ? `${model.shortName}（${selection.thinking}思考）` : model.shortName;
-    showToast(`总经理已换为「${label}」，只对后面的新对话生效`);
-  }, [transport, data, showToast]);
-
-  const submitChat = useCallback(async (content: string, files: readonly string[]) => {
-    if (!transport) return;
-    const trimmed = content.trim();
-    if (!trimmed) return;
-    const target = replyMissionId;
-    const attachments = files.length > 0 ? (files as unknown as readonly ArtifactId[]) : undefined;
-    const next = await transport.dispatch({
-      kind: "message.submit",
-      message: {
-        clientId: `c-${Date.now()}`,
-        content: trimmed,
-        ...(target ? { targetMissionId: target } : {}),
-        ...(attachments ? { attachments } : {}),
-      },
-    });
-    setData(next);
-    syncSelectionDefaults(next);
-    if (target) {
-      setReplyMissionId(null);
-      showToast("已把补充要求转给对应负责人");
-    } else if (/^(以后|从现在起|定条规矩|记住)/.test(trimmed)) {
-      showToast("新规矩已马上生效");
+    try {
+      const next = await transport.dispatch({
+        kind: "executive.configure",
+        expectedRev: data.snapshot.executive.rev,
+        selection,
+      });
+      setData(next);
+      const { model } = findCatalogModel(executiveChannels, selection.provider, selection.model);
+      const label = selection.thinking
+        ? `${model.shortName}（${formatThinkingLabel(selection.thinking)}思考）`
+        : model.shortName;
+      showToast(`总经理已换为「${label}」，只对后面的新对话生效`);
+    } catch (err) {
+      await handleApiError(err);
     }
-  }, [transport, replyMissionId, syncSelectionDefaults, showToast]);
+  }, [transport, data, executiveChannels, showToast, handleApiError]);
+
+  const submitChat = useCallback(async (content: string, files: readonly string[]): Promise<boolean> => {
+    if (!transport || !data) return false;
+    const trimmed = content.trim();
+    if (!trimmed) return false;
+    const targetMission = replyMissionId
+      ? data.snapshot.missions.find(m => m.id === replyMissionId) ?? null
+      : null;
+
+    const draftKey = JSON.stringify([trimmed, targetMission?.id ?? null, targetMission?.epoch ?? null, files]);
+    const clientId = pendingDraftRef.current?.key === draftKey
+      ? pendingDraftRef.current.clientId
+      : makeClientId();
+    pendingDraftRef.current = { key: draftKey, clientId };
+
+    const attachments = files.length > 0 ? (files as unknown as readonly ArtifactId[]) : undefined;
+    const msgInput = {
+      clientId,
+      content: trimmed,
+      ...(targetMission ? { targetMissionId: targetMission.id, expectedEpoch: targetMission.epoch } : {}),
+      ...(attachments ? { attachments } : {}),
+    };
+
+    try {
+      const next = transport.submitMessage
+        ? (await transport.submitMessage(msgInput)).projection
+        : await transport.dispatch({ kind: "message.submit", message: msgInput });
+      pendingDraftRef.current = null;
+      setData(next);
+      syncSelectionDefaults(next);
+      if (targetMission) {
+        setReplyMissionId(null);
+        showToast("已把补充要求转给对应负责人");
+      } else if (transport.mode === "demo" && /^(以后|从现在起|定条规矩|记住)/.test(trimmed)) {
+        showToast("新规矩已马上生效");
+      }
+      return true;
+    } catch (err) {
+      if (isConsoleApiError(err) && err.code === "busy") {
+        pendingDraftRef.current = null;
+        setReplyMissionId(null);
+      }
+      await handleApiError(err);
+      return false;
+    }
+  }, [transport, data, replyMissionId, syncSelectionDefaults, showToast, handleApiError]);
 
   const turnTopic = useCallback(async () => {
     if (!transport) return;
-    const next = await transport.dispatch({ kind: "segment.turn" });
-    setData(next);
-    setReplyMissionId(null);
-    showToast("已翻篇，下面开始新话题");
-  }, [transport, showToast]);
+    try {
+      setData(await transport.dispatch({ kind: "segment.turn" }));
+      setReplyMissionId(null);
+      showToast("已翻篇，下面开始新话题");
+    } catch (err) {
+      await handleApiError(err);
+    }
+  }, [transport, showToast, handleApiError]);
 
   const pauseMission = useCallback(async (missionId: MissionId) => {
     if (!transport || !data) return;
     const mission = data.snapshot.missions.find(m => m.id === missionId);
     if (!mission) return;
-    const next = await transport.dispatch({
-      kind: "mission.pause",
-      missionId,
-      expectedEpoch: mission.epoch,
-    });
-    setData(next);
-    syncSelectionDefaults(next);
-    showToast(`已暂停「${mission.title}」`);
-  }, [transport, data, syncSelectionDefaults, showToast]);
+    try {
+      const next = await transport.dispatch({ kind: "mission.pause", missionId, expectedEpoch: mission.epoch });
+      setData(next);
+      syncSelectionDefaults(next);
+      const updated = next.snapshot.missions.find(m => m.id === missionId);
+      showToast(updated?.controlState === "pausing" ? `正在安全停下「${mission.title}」…` : `已暂停「${mission.title}」`);
+    } catch (err) {
+      await handleApiError(err);
+    }
+  }, [transport, data, syncSelectionDefaults, showToast, handleApiError]);
 
   const resumeMission = useCallback(async (missionId: MissionId) => {
     if (!transport || !data) return;
     const mission = data.snapshot.missions.find(m => m.id === missionId);
     if (!mission) return;
-    const next = await transport.dispatch({
-      kind: "mission.resume",
-      missionId,
-      expectedEpoch: mission.epoch,
-    });
-    setData(next);
-    showToast(`已恢复「${mission.title}」`);
-  }, [transport, data, showToast]);
-
-  const respondApproval = useCallback(async (approvalId: ApprovalId, approve: boolean) => {
-    if (!transport || !data) return;
-    const card = data.snapshot.waiting.find(w => w.id === approvalId);
-    const next = await transport.dispatch({
-      kind: "decision.respond",
-      response: {
-        id: approvalId,
-        expectedEpoch: card?.missionEpoch ?? 1,
-        targetRev: card?.targetRev ?? 1,
-        actionDigest: card?.actionDigest ?? "digest",
-        decision: approve ? "approve" : "reject",
-      },
-    });
-    setData(next);
-    showToast(approve ? "已允许这一次" : "已按你的意思拒绝");
-  }, [transport, data, showToast]);
-
-  const hireSpecialist = useCallback(async (input: HireInput) => {
-    if (!transport) return;
-    const res = await transport.hireSpecialist(input);
-    setData(res.projection);
-    setSelectedRoleId(res.newRoleId);
-    setModal(null);
-    showToast(`已招进新员工「${input.name}」`);
-  }, [transport, showToast]);
-
-  const swapRoleModel = useCallback(async (roleId: RoleId, model: ModelPick) => {
-    if (!transport) return;
-    const next = await transport.swapRoleModel(roleId, model);
-    setData(next);
-    setModal(null);
-    const { model: m } = findChannelModel(model.provider, model.model);
-    showToast(`已切换为 ${m.shortName}`);
-  }, [transport, showToast]);
-
-  const triggerTakeover = useCallback(async (roleId: RoleId) => {
-    if (!transport || !data) return;
-    const sc = data.scenes[roleId];
-    if (!sc || !sc.hasBrowser) return;
-    if (sc.takeover === "idle" || sc.takeover === "returned") {
-      setData(await transport.setTakeover(roleId, "taking"));
-      window.setTimeout(async () => {
-        const taken = await transport.setTakeover(roleId, "taken", "你接手了浏览器画面，员工暂时停手等你操作");
-        setData(taken);
-        showToast("现在由你直接操作网页，弄好点「交回给它继续」就行");
-      }, 320);
-    } else if (sc.takeover === "taken") {
-      setData(await transport.setTakeover(roleId, "returning"));
-      window.setTimeout(async () => {
-        const ret = await transport.setTakeover(
-          roleId,
-          "returned",
-          `你已交回画面，排期员按你刚选好的「${sc.selectedSlot ?? "档期"}」继续处理`
-        );
-        setData(ret);
-        showToast("已交回给它继续往下做");
-      }, 300);
+    try {
+      setData(await transport.dispatch({ kind: "mission.resume", missionId, expectedEpoch: mission.epoch }));
+      showToast(`已恢复「${mission.title}」`);
+    } catch (err) {
+      await handleApiError(err);
     }
-  }, [transport, data, showToast]);
+  }, [transport, data, showToast, handleApiError]);
 
-  const updateBrowserScene = useCallback(async (
-    roleId: RoleId,
-    patch: { selectedSlot?: string; rehearsalIncluded?: boolean }
-  ) => {
+  const cancelMission = useCallback(async (missionId: MissionId) => {
+    if (!transport?.cancelMission || !data) return;
+    const mission = data.snapshot.missions.find(m => m.id === missionId);
+    if (!mission) return;
+    try {
+      const next = await transport.cancelMission(missionId, mission.epoch);
+      setData(next);
+      syncSelectionDefaults(next);
+      showToast(`已取消「${mission.title}」`);
+    } catch (err) {
+      await handleApiError(err);
+    }
+  }, [transport, data, syncSelectionDefaults, showToast, handleApiError]);
+
+  const confirmEffects = useCallback(async (missionId: MissionId, runId: RunId, expectedEpoch: number, note: string) => {
+    if (!transport?.confirmEffects || !note.trim()) return;
+    try {
+      setData(await transport.confirmEffects(missionId, runId, expectedEpoch, note.trim()));
+      showToast("已记下你的核实结果，现在可以决定继续做或取消这件事");
+    } catch (err) {
+      await handleApiError(err);
+    }
+  }, [transport, showToast, handleApiError]);
+
+  const respondApproval = useCallback(async (approvalId: ApprovalId, approve: boolean, answer?: string) => {
+    if (!transport || !data) return;
+    const card = data.approvals.find(w => w.id === approvalId);
+    if (!card) return;
+    try {
+      const isQuestionAnswer = card.kind === "question" && approve;
+      if (isQuestionAnswer && !answer?.trim()) {
+        showToast("请先输入你的回答再发送");
+        return;
+      }
+      const next = await transport.dispatch({
+        kind: "decision.respond",
+        response: isQuestionAnswer
+          ? {
+              id: approvalId, expectedEpoch: card.missionEpoch, targetRev: card.targetRev,
+              actionDigest: card.actionDigest, decision: "answer", answer: answer!.trim(),
+            }
+          : {
+              id: approvalId, expectedEpoch: card.missionEpoch, targetRev: card.targetRev,
+              actionDigest: card.actionDigest, decision: approve ? "approve" : "reject",
+            },
+      });
+      setData(next);
+      showToast(isQuestionAnswer ? "已把你的回答转给团队" : (approve ? "已允许这一次" : "已按你的意思拒绝"));
+    } catch (err) {
+      await handleApiError(err);
+    }
+  }, [transport, data, showToast, handleApiError]);
+
+  const acceptArtifact = useCallback(async (id: ArtifactId, note: string) => {
+    if (!transport?.acceptArtifact) return;
+    try {
+      setData(await transport.acceptArtifact(id, note.trim() || "老板已确认验收"));
+      showToast("已记下你的验收确认");
+    } catch (err) {
+      await handleApiError(err);
+    }
+  }, [transport, showToast, handleApiError]);
+
+  const exportArtifact = useCallback(async (id: ArtifactId, title: string, mediaType: string) => {
     if (!transport) return;
-    const next = await transport.updateBrowserScene(roleId, patch);
-    setData(next);
-    showToast(patch.selectedSlot ? "已切换档期" : (patch.rehearsalIncluded ? "已勾选包含提前彩排" : "已取消提前彩排"));
-  }, [transport, showToast]);
-
-  const reviseFile = useCallback(async (artifactId: ArtifactId, instructions: string) => {
-    if (!transport) return;
-    const res = await transport.reviseFile(artifactId, instructions);
-    setData(res.projection);
-    setSelectedArtifactId(res.newArtifactId);
-    setFileShowDiff(true);
-    setModal(null);
-    showToast("已经生成新版，旧版完整保留可随时对照");
-  }, [transport, showToast]);
-
-  const setLearningStatus = useCallback(async (id: string, status: GrowthLearning["status"]) => {
-    if (!transport) return;
-    const next = await transport.setLearningStatus(id, status);
-    setData(next);
-    showToast(status === "active" ? "已生效，后面遇到同类事会自动用上" : "已一键撤回，恢复原来的做法");
-  }, [transport, showToast]);
-
-  const testLearning = useCallback(async (id: string) => {
-    if (!transport) return;
-    const next = await transport.testLearning(id);
-    setData(next);
-    const item = next.learnings.find(l => l.id === id);
-    showToast(item?.status === "active" ? "新改进真的拦住了撞车排期" : "已确认恢复原来做法");
-  }, [transport, showToast]);
-
-  const addRule = useCallback(async (text: string) => {
-    if (!transport || !text.trim()) return;
-    setData(await transport.addRule(text.trim()));
-    showToast("新规矩马上生效");
-  }, [transport, showToast]);
-
-  const toggleRule = useCallback(async (id: string) => {
-    if (!transport) return;
-    setData(await transport.toggleRule(id));
-    showToast("规矩状态已更新");
-  }, [transport, showToast]);
-
-  const deleteRule = useCallback(async (id: string) => {
-    if (!transport) return;
-    setData(await transport.deleteRule(id));
-    showToast("已删除这条规矩，以后不会再用到它");
-  }, [transport, showToast]);
-
-  const toggleSetting = useCallback(async (
-    key: keyof Pick<ConsoleSettings,
-      "proxyOn" | "builtinBrowser" | "assistantDesktop" | "hostControl"
-      | "askBeforeOutbound" | "askBeforeEditFile" | "deptMemoryOn" | "sharedExpOn"
-    >
-  ) => {
-    if (!transport) return;
-    setData(await transport.toggleSetting(key));
-    showToast("设置已保存");
-  }, [transport, showToast]);
-
-  const switchAgyAccount = useCallback(async (accountId: string) => {
-    if (!transport) return;
-    setData(await transport.switchAgyAccount(accountId));
-    showToast("已切换反重力隔离账号");
-  }, [transport, showToast]);
+    if (transport.mode === "demo" || !transport.exportArtifact) {
+      showToast(`已导出 ${title} 到本地下载文件夹`);
+      return;
+    }
+    try {
+      const file = await transport.exportArtifact(id);
+      triggerBase64Download(title, mediaType, file.data);
+      showToast(`已导出 ${title}`);
+    } catch (err) {
+      await handleApiError(err);
+    }
+  }, [transport, showToast, handleApiError]);
 
   const pauseAll = useCallback(async () => {
     if (!transport) return;
-    setData(await transport.pauseAll());
-    setModal(null);
-    showToast("已暂停所有正在做的事");
-  }, [transport, showToast]);
+    try {
+      setData(await transport.pauseAll());
+      setModal(null);
+      showToast("已发出全部暂停指令");
+    } catch (err) {
+      await handleApiError(err);
+    }
+  }, [transport, showToast, handleApiError]);
 
   const resumeAll = useCallback(async () => {
     if (!transport) return;
-    setData(await transport.resumeAll());
-    showToast("已恢复全部工作");
-  }, [transport, showToast]);
-
-  const runDemoScenario = useCallback(async (scenario: "empty" | "pause" | "dept" | "growth" | "reset") => {
-    setExampleMenuOpen(false);
-    if (!transport?.loadScenario) return;
-    const proj = await transport.loadScenario(scenario === "empty" ? "empty" : "default");
-    setData(proj);
-    syncSelectionDefaults(proj);
-    setReplyMissionId(null);
-    if (scenario === "dept") {
-      setView("departments");
-      showToast("点右边「我来接手操作」试试接管网页");
-    } else if (scenario === "growth") {
-      setView("growth");
-      showToast("点「试用这条改进」再点「测一下效果」看看");
-    } else if (scenario === "empty") {
-      setView("chat");
-      showToast("已切换到空公司，直接跟总经理说话试试");
-    } else if (scenario === "pause") {
-      setView("chat");
-      showToast("点第一张卡片上的「暂停」，看第二件事照常完成");
-    } else {
-      setView("chat");
-      showToast("已恢复默认示例");
+    try {
+      setData(await transport.resumeAll());
+      showToast("已恢复全部工作");
+    } catch (err) {
+      await handleApiError(err);
     }
-  }, [transport, syncSelectionDefaults, showToast]);
+  }, [transport, showToast, handleApiError]);
+
+  const demoActions = useDemoActions({
+    transport, data, executiveChannels, setData, setSelectedRoleId, setSelectedArtifactId,
+    setFileShowDiff, setModal, setExampleMenuOpen, setReplyMissionId, setView,
+    syncSelectionDefaults, showToast,
+  });
 
   return {
-    gate, data, view, setView, settingsOpen, setSettingsOpen, settingsTab, setSettingsTab,
+    gate, data, activeStreams, executiveChannels,
+    view, setView, settingsOpen, setSettingsOpen, settingsTab, setSettingsTab,
     drawerOpen, setDrawerOpen, exampleMenuOpen, setExampleMenuOpen,
     selectedRoleId, setSelectedRoleId, selectedArtifactId, setSelectedArtifactId,
     fileShowDiff, setFileShowDiff, mobileDetailOpen, setMobileDetailOpen,
     replyMissionId, setReplyMissionId, modal, setModal,
     themePref, resolvedTheme, setTheme, toggleLightDark,
-    toastMsg, showToast, dismissToast, verifyHost,
-    configureExecutive, submitChat, turnTopic, pauseMission, resumeMission,
-    respondApproval, hireSpecialist, swapRoleModel, triggerTakeover, updateBrowserScene,
-    reviseFile, setLearningStatus, testLearning, addRule, toggleRule, deleteRule,
-    toggleSetting, switchAgyAccount, pauseAll, resumeAll, runDemoScenario,
+    toastMsg, showToast, dismissToast, verifyHost, refreshProjection,
+    initializeCompany, changeRuntimeSettings, updateAllowedModels,
+    configureExecutive, submitChat, turnTopic, pauseMission, resumeMission, cancelMission, confirmEffects,
+    respondApproval, acceptArtifact, exportArtifact, pauseAll, resumeAll,
+    ...demoActions,
   };
 }

@@ -1,10 +1,18 @@
-import { PRODUCT_MANIFEST as product } from "@pios/contracts";
+import {
+  PRODUCT_MANIFEST as product, type Company, type ModelRef, type RoleView,
+  type RuntimeView, type SettingsChange,
+} from "@pios/contracts";
 import type { ConsoleSettings, SettingsTab, ThemePref } from "../api/types.ts";
 import { ArrowLeftIcon, CpuIcon, DbIcon, InfoIcon, MonitorIcon } from "./Icons.tsx";
+import { SettingsModelsPanel } from "./SettingsModelsPanel.tsx";
 
 interface SettingsWorkbenchProps {
+  readonly isDemo: boolean;
   readonly activeTab: SettingsTab;
   readonly settings: ConsoleSettings;
+  readonly runtimeView: RuntimeView | null;
+  readonly company: Company;
+  readonly executive: RoleView;
   readonly themePref: ThemePref;
   readonly onSelectTab: (tab: SettingsTab) => void;
   readonly onClose: () => void;
@@ -15,17 +23,25 @@ interface SettingsWorkbenchProps {
     >
   ) => void;
   readonly onSwitchAgy: (id: string) => void;
+  readonly onChangeRuntimeSettings: (change: SettingsChange, successMsg?: string) => Promise<RuntimeView | null>;
+  readonly onUpdateAllowedModels: (models: readonly ModelRef[]) => Promise<boolean>;
   readonly onSetTheme: (pref: ThemePref) => void;
 }
 
 export function SettingsWorkbench({
+  isDemo,
   activeTab,
   settings,
+  runtimeView,
+  company,
+  executive,
   themePref,
   onSelectTab,
   onClose,
   onToggleSetting,
   onSwitchAgy,
+  onChangeRuntimeSettings,
+  onUpdateAllowedModels,
   onSetTheme,
 }: SettingsWorkbenchProps) {
   const groups: readonly { readonly id: SettingsTab; readonly label: string; readonly icon: React.ReactNode }[] = [
@@ -60,79 +76,17 @@ export function SettingsWorkbench({
       <div className="settings-body scroller">
         <div className="settings-inner">
           {activeTab === "models" && (
-            <>
-              <div>
-                <h1>模型与账号</h1>
-                <p className="settings-sub">管理总经理和各部门能用到的模型渠道，所有登录与账号都保存在 PiOS 自己的独立空间里。</p>
-              </div>
-              <section className="set-card">
-                <div className="set-card-title"><span>直连 API</span><span className="tag tag-ok">已连通</span></div>
-                <div className="set-row">
-                  <div>
-                    <div className="set-row-name">官方与自定义接口</div>
-                    <div className="set-row-desc">已配置 Claude Opus 4.6、GPT-5.4、Gemini 2.5 Pro，随时可用。</div>
-                  </div>
-                  <span className="tag">已就绪</span>
-                </div>
-              </section>
-              <section className="set-card">
-                <div className="set-card-title"><span>反重力官方多账号隔离</span><span className="tag tag-accent">互不串联</span></div>
-                <div className="notice-box">每个账号都在独立文件夹里登录运行，切换时不会碰你电脑上单独打开的编辑器、终端或其它软件。</div>
-                {settings.agyAccounts.map(acc => {
-                  const active = settings.agyActive === acc.id;
-                  return (
-                    <div key={acc.id} className="set-row">
-                      <div>
-                        <div className="set-row-name">
-                          {acc.name}
-                          {active && <span className="tag tag-ok" style={{ marginLeft: 6 }}>当前使用</span>}
-                        </div>
-                        <div className="set-row-desc">{acc.email} · {acc.note}</div>
-                      </div>
-                      {active ? (
-                        <span className="tag">运行中</span>
-                      ) : (
-                        <button type="button" className="btn btn-sm btn-soft" onClick={() => onSwitchAgy(acc.id)}>
-                          切到这个账号
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
-              </section>
-              <section className="set-card">
-                <div className="set-card-title"><span>Codex / Claude / OpenCode</span><span className="tag tag-ok">独立隔离</span></div>
-                <div className="set-row">
-                  <div><div className="set-row-name">Codex</div><div className="set-row-desc">独立环境运行，适合整理表格和复杂比对。</div></div>
-                  <span className="tag tag-ok">可用</span>
-                </div>
-                <div className="set-row">
-                  <div><div className="set-row-name">Claude</div><div className="set-row-desc">独立私密配置，只读取当前项目获准的材料。</div></div>
-                  <span className="tag tag-ok">可用</span>
-                </div>
-                <div className="set-row">
-                  <div><div className="set-row-name">OpenCode</div><div className="set-row-desc">已关掉自带高危命令，统一受安全规则保护。</div></div>
-                  <span className="tag tag-ok">可用</span>
-                </div>
-              </section>
-              <section className="set-card">
-                <div className="set-card-title">
-                  <span>出口代理</span>
-                  <span className={`tag${settings.proxyOn ? " tag-ok" : ""}`}>{settings.proxyOn ? "已开启" : "未开启"}</span>
-                </div>
-                <div className="set-row">
-                  <div><div className="set-row-name">固定出口代理</div><div className="set-row-desc">{settings.proxyText}</div></div>
-                  <button
-                    type="button"
-                    className="switch-btn"
-                    role="switch"
-                    aria-checked={settings.proxyOn}
-                    aria-label="切换固定出口代理"
-                    onClick={() => onToggleSetting("proxyOn")}
-                  />
-                </div>
-              </section>
-            </>
+            <SettingsModelsPanel
+              isDemo={isDemo}
+              settings={settings}
+              runtimeView={runtimeView}
+              company={company}
+              executive={executive}
+              onToggleSetting={k => onToggleSetting(k)}
+              onSwitchAgy={onSwitchAgy}
+              onChangeRuntimeSettings={onChangeRuntimeSettings}
+              onUpdateAllowedModels={onUpdateAllowedModels}
+            />
           )}
 
           {activeTab === "tools" && (
@@ -141,6 +95,11 @@ export function SettingsWorkbench({
                 <h1>工具与电脑</h1>
                 <p className="settings-sub">决定员工能用哪些工具，以及哪些关键操作必须先问你。</p>
               </div>
+              {!isDemo && (
+                <div className="notice-box">
+                  内置浏览器、助理电脑与本机操控开关将在下一阶段执行工具模块接入后开放配置；当前阶段默认关闭高危操控并全程受单次确认保护。
+                </div>
+              )}
               <section className="set-card">
                 <div className="set-card-title"><span>文件沙箱与技能扩展</span><span className="tag tag-ok">安全保护中</span></div>
                 <div className="set-row">
@@ -148,37 +107,37 @@ export function SettingsWorkbench({
                   <span className="tag tag-ok">始终开启</span>
                 </div>
                 <div className="set-row">
-                  <div><div className="set-row-name">常用技能与扩展</div><div className="set-row-desc">已开启文档整理、表格核对等 6 项常用工具；员工不能自己乱装插件。</div></div>
-                  <span className="tag">已管好</span>
+                  <div><div className="set-row-name">常用技能与扩展</div><div className="set-row-desc">员工只能使用获准登记的安全能力，不能自己乱装插件。</div></div>
+                  <span className="tag">{isDemo ? "已管好" : "待工具模块接入"}</span>
                 </div>
               </section>
               <section className="set-card">
                 <div className="set-card-title"><span>内置浏览器与助理电脑</span></div>
                 <div className="set-row">
                   <div><div className="set-row-name">内置浏览器</div><div className="set-row-desc">员工查资料用的独立浏览器，不碰你平时浏览器的登录和记录；你可以随时接手自己点。</div></div>
-                  <button type="button" className="switch-btn" role="switch" aria-checked={settings.builtinBrowser} aria-label="内置浏览器" onClick={() => onToggleSetting("builtinBrowser")} />
+                  <button type="button" className="switch-btn" role="switch" aria-checked={settings.builtinBrowser} disabled={!isDemo} aria-label="内置浏览器" onClick={() => onToggleSetting("builtinBrowser")} />
                 </div>
                 <div className="set-row">
                   <div><div className="set-row-name">助理电脑</div><div className="set-row-desc">PiOS 自己独立的虚拟电脑桌面，和其它软件完全分开，不用的时候自动休眠。</div></div>
-                  <button type="button" className="switch-btn" role="switch" aria-checked={settings.assistantDesktop} aria-label="助理电脑" onClick={() => onToggleSetting("assistantDesktop")} />
+                  <button type="button" className="switch-btn" role="switch" aria-checked={settings.assistantDesktop} disabled={!isDemo} aria-label="助理电脑" onClick={() => onToggleSetting("assistantDesktop")} />
                 </div>
               </section>
               <section className="set-card">
                 <div className="set-card-title"><span>本机电脑操控与安全确认</span></div>
                 <div className="notice-box warn">
-                  <strong>同机防冲突提醒：</strong>你这台电脑只有一套鼠标和键盘。如果同时开着其它桌面助理软件和 PiOS，建议默认关闭本机操控，避免两款软件争抢鼠标焦点，平时用上面的内置浏览器或助理电脑就够了。
+                  <strong>同机防冲突提醒：</strong>你这台电脑只有一套鼠标和键盘。如果同时开着其它桌面助理软件和 PiOS，建议默认关闭本机操控，避免两款软件争抢鼠标焦点。
                 </div>
                 <div className="set-row">
                   <div><div className="set-row-name">允许经我点头后操作这台电脑</div><div className="set-row-desc">就算打开，每次动手前也必须经过你单次确认，发现鼠标冲突会立刻停手。</div></div>
-                  <button type="button" className="switch-btn" role="switch" aria-checked={settings.hostControl} aria-label="本机电脑操控" onClick={() => onToggleSetting("hostControl")} />
+                  <button type="button" className="switch-btn" role="switch" aria-checked={settings.hostControl} disabled={!isDemo} aria-label="本机电脑操控" onClick={() => onToggleSetting("hostControl")} />
                 </div>
                 <div className="set-row">
                   <div><div className="set-row-name">往外发邮件或消息前必须问我</div><div className="set-row-desc">防止任何部门自作主张替你对外发消息。</div></div>
-                  <button type="button" className="switch-btn" role="switch" aria-checked={settings.askBeforeOutbound} aria-label="外发前先问我" onClick={() => onToggleSetting("askBeforeOutbound")} />
+                  <button type="button" className="switch-btn" role="switch" aria-checked={settings.askBeforeOutbound} disabled={!isDemo} aria-label="外发前先问我" onClick={() => onToggleSetting("askBeforeOutbound")} />
                 </div>
                 <div className="set-row">
                   <div><div className="set-row-name">修改原文件前必须问我</div><div className="set-row-desc">默认只输出新文件，真要动你电脑里的原件先征得你同意。</div></div>
-                  <button type="button" className="switch-btn" role="switch" aria-checked={settings.askBeforeEditFile} aria-label="改原件前先问我" onClick={() => onToggleSetting("askBeforeEditFile")} />
+                  <button type="button" className="switch-btn" role="switch" aria-checked={settings.askBeforeEditFile} disabled={!isDemo} aria-label="改原件前先问我" onClick={() => onToggleSetting("askBeforeEditFile")} />
                 </div>
               </section>
             </>
@@ -190,19 +149,24 @@ export function SettingsWorkbench({
                 <h1>记忆与数据</h1>
                 <p className="settings-sub">你的习惯、各个部门手头的项目资料和共享经验完全分开放，不会串味也不会乱翻。</p>
               </div>
+              {!isDemo && (
+                <div className="notice-box">
+                  三层记忆分区与规矩持久库将在记忆与成长模块接入后启用；外观颜色切换已立即可用。
+                </div>
+              )}
               <section className="set-card">
                 <div className="set-card-title"><span>三层分开记</span></div>
                 <div className="set-row">
                   <div><div className="set-row-name">我的习惯与规矩</div><div className="set-row-desc">你在「成长」里写下的规矩立即生效，删除后彻底作废，不会莫名其妙又冒出来。</div></div>
-                  <span className="tag tag-ok">始终生效</span>
+                  <span className={`tag${isDemo ? " tag-ok" : ""}`}>{isDemo ? "始终生效" : "待成长模块接入"}</span>
                 </div>
                 <div className="set-row">
-                  <div><div className="set-row-name">各部门独立项目记忆</div><div className="set-row-desc">发布部和运营部的资料各自独立存放，互相看不到对方项目的敏感原件。</div></div>
-                  <button type="button" className="switch-btn" role="switch" aria-checked={settings.deptMemoryOn} aria-label="各部门独立记忆" onClick={() => onToggleSetting("deptMemoryOn")} />
+                  <div><div className="set-row-name">各部门独立项目记忆</div><div className="set-row-desc">不同部门的资料各自独立存放，互相看不到对方项目的敏感原件。</div></div>
+                  <button type="button" className="switch-btn" role="switch" aria-checked={settings.deptMemoryOn} disabled={!isDemo} aria-label="各部门独立记忆" onClick={() => onToggleSetting("deptMemoryOn")} />
                 </div>
                 <div className="set-row">
                   <div><div className="set-row-name">共享经验库</div><div className="set-row-desc">把好用、去掉具体客户信息的做法整理成通用模板，方便别的部门复用。</div></div>
-                  <button type="button" className="switch-btn" role="switch" aria-checked={settings.sharedExpOn} aria-label="共享经验库" onClick={() => onToggleSetting("sharedExpOn")} />
+                  <button type="button" className="switch-btn" role="switch" aria-checked={settings.sharedExpOn} disabled={!isDemo} aria-label="共享经验库" onClick={() => onToggleSetting("sharedExpOn")} />
                 </div>
               </section>
               <section className="set-card">
