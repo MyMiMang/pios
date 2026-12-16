@@ -15,10 +15,12 @@ export type EventPage = Readonly<{
 export type ConsoleSnapshot = Readonly<{
   snapshotSeq: Cursor; cursor: Cursor; company: Company; executive: RoleView;
   departments: readonly DepartmentView[]; missions: readonly Mission[]; tasks: readonly Task[];
+  replies: readonly import("./runtime.ts").RunOutput[];
   messages: readonly InboxMessage[]; running: readonly Run[]; waiting: readonly ApprovalCard[];
   recent: readonly ArtifactSummary[];
 }>;
 export type MissionTree = Readonly<{
+  outputs: readonly import("./runtime.ts").RunOutput[];
   root: Mission; tasks: readonly Task[]; dependencies: readonly Dependency[]; runs: readonly Run[];
   approvals: readonly ApprovalCard[]; artifacts: readonly ArtifactSummary[]; cursor: Cursor;
   unresolvedEffects: readonly Readonly<{ runId: RunId; effects: readonly string[] }>[];

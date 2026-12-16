@@ -107,14 +107,17 @@ export function cancelMission(l: Ledger, missionId: MissionId, expectedEpoch: nu
 /** On taking the exclusive writer lock, no old adapter handle can be trusted. Never submit a replacement. */
 export function recoverInterrupted(l: Ledger) {
   write(l, () => {
-    const roots = all(l, `SELECT DISTINCT m.id,m.epoch FROM missions m JOIN runs r ON m.id=r.mission_id
-      WHERE m.control_state='active' AND r.state IN ('running','waiting_approval')`);
+    // After a crash between a supervising yield and the next enqueue there may be no live row.
+    // A new writer has no authority to continue even a clean queue without an explicit resume.
+    const roots = all(l, `SELECT m.id,m.epoch FROM missions m WHERE m.control_state='active' AND
+      (EXISTS (SELECT 1 FROM runs r WHERE r.mission_id=m.id AND r.state IN ('queued','running','waiting_approval'))
+      OR EXISTS (SELECT 1 FROM run_outputs o WHERE o.mission_id=m.id))`);
     for (const row of roots) pauseMission(l, str(row, "id"), Number(row.epoch));
     for (const row of all(l, "SELECT id FROM runs WHERE state='draining'"))
       markRunDrained(l, str(row, "id"), ["服务中断，执行结果和外部状态尚未核实"]);
-    for (const row of all(l, "SELECT * FROM runs WHERE mission_id IS NULL AND state='running'")) {
+    for (const row of all(l, "SELECT * FROM runs WHERE mission_id IS NULL AND state IN ('queued','running')")) {
       const r = runRow(row);
-      change(l, "UPDATE runs SET state='cancelled' WHERE id=? AND state='running'", r.id);
+      change(l, "UPDATE runs SET state='cancelled' WHERE id=? AND state=?", r.id, r.state);
       emit(l, "run", r.id, r.attempt, "run.interrupted", "对话执行已中断");
     }
   });

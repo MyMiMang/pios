@@ -31,7 +31,7 @@ export type RunTarget =
 /** Provider feedback is produced by an adapter, not inferred from the ledger's frozen choice. */
 export type ModelRouteSnapshot = Readonly<{
   selected: ModelPick; sent: ModelPick; transport: string; providerReportedModel: string | null;
-  fastObserved: "accelerated" | "standard" | "unknown";
+  fast: import("./runtime.ts").FastState;
   accountScope: Id<"profile">; accountGeneration: number; endpointRef: Id<"endpoint">;
 }>;
 export type Run = Readonly<{

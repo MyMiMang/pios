@@ -4,7 +4,7 @@ use std::{
     io::{BufRead, BufReader, Read, Write},
     path::Path,
     process::{Child, Command, Stdio},
-    sync::mpsc,
+    sync::{mpsc, Arc},
     thread,
     time::Duration,
 };
@@ -12,7 +12,7 @@ use std::{
 const FAILED: &str = "unavailable";
 pub struct Sidecar {
     child: Child,
-    boot: Option<Bootstrap>,
+    boot: Option<Arc<Bootstrap>>,
 }
 
 impl Sidecar {
@@ -48,13 +48,17 @@ impl Sidecar {
         let (hello, nonce) = p.hello()?;
         owned.child.stdin.as_mut().ok_or(FAILED)?.write_all(hello.as_bytes()).map_err(|_| FAILED)?;
         let boot = rx.recv_timeout(Duration::from_secs(7)).map_err(|_| FAILED)?;
-        owned.boot = Some(boot.verify(&p, &nonce)?);
+        owned.boot = Some(Arc::new(boot.verify(&p, &nonce)?));
         Ok(owned)
     }
 
-    pub fn verify(&mut self) -> Result<Identity, &'static str> {
+    pub fn connection(&mut self) -> Result<Arc<Bootstrap>, &'static str> {
         if self.child.try_wait().map_err(|_| FAILED)?.is_some() { return Err(FAILED); }
-        self.boot.as_ref().ok_or(FAILED)?.verify()
+        self.boot.as_ref().map(Arc::clone).ok_or(FAILED)
+    }
+
+    pub fn verify(&mut self) -> Result<Identity, &'static str> {
+        self.connection()?.verify()
     }
 }
 

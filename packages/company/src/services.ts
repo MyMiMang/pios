@@ -1,13 +1,14 @@
-import type { RunInput } from "../../contracts/src/index.ts";
+import type { MessageInput, RunInput } from "../../contracts/src/index.ts";
 import { consumeApproval, createApproval, expireDue, respondApproval } from "./approvals.ts";
 import { exportArtifact, reviseDeliverable, submitArtifact, verifyArtifact } from "./artifacts.ts";
 import { cancelMission, confirmEffects, markRunDrained, pauseMission, resumeMission } from "./control.ts";
-import { submitMessage, turnPage } from "./inbox.ts";
-import { read, requireThat, write, type Ledger } from "./ledger.ts";
+import { receive, submitMessage, turnPage } from "./inbox.ts";
+import { find, read, requireThat, write, type Ledger } from "./ledger.ts";
 import {
   archiveDepartment, configureExecutive, initializeCompany, publishRoleVersion, retireRole, setAllowedModels,
 } from "./organization.ts";
-import { message, role, run, version } from "./records.ts";
+import { getMessageResult, settleModelRun } from "./outputs.ts";
+import { company, message, mission, role, task, run, version } from "./records.ts";
 import { completeMission, reviewTask } from "./reviews.ts";
 import { dispatchRun, failRun, finishRun, queueRun, saveCheckpoint } from "./runs.ts";
 import { addDependency, assignDepartment, openMission, staffAndAssign } from "./tasks.ts";
@@ -18,7 +19,12 @@ function startRun(l: Ledger, request: RunInput) {
 }
 
 /** Local host surface, not a remote method dispatcher. Identity and owner-only commands stay at the host. */
-export function services(l: Ledger) {
+export function services(base: Ledger) {
+  const listeners = new Set<() => void>();
+  const l: Ledger = { ...base, committed() {
+    // Wake readers after COMMIT, never inside a transaction or on rollback.
+    for (const ready of listeners) queueMicrotask(ready);
+  } };
   function bind<A extends unknown[], R>(op: (ledger: Ledger, ...args: A) => R, mode: "query" | "command" | "file") {
     return (...args: A): R => {
       requireThat(l.db.isOpen && !l.db.isTransaction, "Store closed or reentrant");
@@ -31,6 +37,21 @@ export function services(l: Ledger) {
   const command = <A extends unknown[], R>(op: (l: Ledger, ...args: A) => R) => bind(op, "command");
   const query = <A extends unknown[], R>(op: (l: Ledger, ...args: A) => R) => bind(op, "query");
   return {
+    onCommit(ready: () => void) {
+      listeners.add(ready);
+      return () => { listeners.delete(ready); };
+    },
+    acceptMessage: command((ledger, data: MessageInput) => {
+      const { message, created } = receive(ledger, data);
+      // A question starts no work, but is still bound to this epoch. Do not admit a new
+      // blocker once the executive has claimed the final review; the whole receipt rolls back.
+      if (created && message.targetMissionId) requireThat(!find(ledger,
+        "SELECT 1 FROM runs WHERE mission_id=? AND target_kind='mission' AND state IN ('queued','running','waiting_approval')",
+        message.targetMissionId), "Executive is currently reviewing this project", "busy");
+      // Retrying an old receipt is a read, including a pre-runtime message with no attempt.
+      const queued = created ? queueRun(ledger, { kind: "chat", messageId: message.id }) : null;
+      return { message, queued };
+    }),
     initializeCompany: command(initializeCompany), configureExecutive: command(configureExecutive),
     setAllowedModels: command(setAllowedModels), submitMessage: command(submitMessage), turnPage: command(turnPage),
     openMission: command(openMission), assignDepartment: command(assignDepartment), staffAndAssign: command(staffAndAssign),
@@ -43,6 +64,8 @@ export function services(l: Ledger) {
     createApproval: command(createApproval), respondApproval: command(respondApproval), consumeApproval: command(consumeApproval),
     submitArtifact: bind(submitArtifact, "file"), reviseDeliverable: bind(reviseDeliverable, "file"),
     verifyArtifact: command(verifyArtifact), exportArtifact: query(exportArtifact), listArtifacts: query(listArtifacts),
+    settleModelRun: command(settleModelRun), getMessageResult: query(getMessageResult),
+    getCompany: query(company), getMission: query(mission), getTask: query(task),
     getRole: query(role), getRoleVersion: query(version), getMessage: query(message), getRun: query(run),
     getConsoleSnapshot: query(getConsoleSnapshot), getDepartmentViews: query(getDepartmentViews),
     getMissionTree: query(getMissionTree), getEventsAfter: query(getEventsAfter),

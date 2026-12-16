@@ -5,3 +5,7 @@ export { createHousekeeping } from "./housekeeping.ts";
 export { startIpc } from "./ipc.ts";
 export { verifySidecar } from "./client.ts";
 export { artifactStorage, type ArtifactStorage } from "./artifact-storage.ts";
+
+export { runtimeFiles } from "./runtime-files.ts";
+
+export { commandClient, type CommandHandler } from "./business.ts";

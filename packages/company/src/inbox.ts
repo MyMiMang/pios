@@ -12,6 +12,10 @@ export function turnPage(l: Ledger) {
 }
 
 export function submitMessage(l: Ledger, data: MessageInput) {
+  return receive(l, data).message;
+}
+
+export function receive(l: Ledger, data: MessageInput) {
   shape(data, ["clientId", "content", "ephemeral", "replyToId", "targetMissionId", "segmentId", "expectedEpoch", "expectedProfileRev", "attachments"]);
   const clientId = text(data.clientId, 160);
   const content = text(data.content, 200_000);
@@ -31,7 +35,7 @@ export function submitMessage(l: Ledger, data: MessageInput) {
   const previous = find(l, "SELECT * FROM inbox_messages WHERE client_id=?", clientId);
   if (previous) {
     requireThat(previous.request_hash === requestHash, "Client id already used for another message");
-    return messageRow(previous);
+    return { message: messageRow(previous), created: false };
   }
   const org = company(l);
   const executive = role(l, org.executiveRoleId);
@@ -57,5 +61,5 @@ export function submitMessage(l: Ledger, data: MessageInput) {
   data.replyToId ?? null, target?.id ?? null, target?.epoch ?? null, executive.profileHead, json(executive.profile.modelRoute),
   content, json(attachments), now(l));
   emit(l, "message", messageId, 1, "message.accepted", "已收件", target?.id ?? null, { segmentId: org.segmentId, ephemeral });
-  return message(l, messageId);
+  return { message: message(l, messageId), created: true };
 }

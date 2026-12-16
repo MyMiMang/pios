@@ -1,0 +1,147 @@
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { once } from "node:events";
+import { delimiter, dirname, isAbsolute } from "node:path";
+import { ensure, parse, RuntimeError, type Obj } from "./guard.ts";
+import type { AdapterIO, RunContext } from "./protocol.ts";
+import { withCliEgress } from "./cli-egress.ts";
+import type { McpAccess } from "./mcp.ts";
+
+type Env = Record<string, string>;
+export function privateLaunch(io: AdapterIO) {
+  const { account, files, attempt } = io;
+  const kind = account.channel.kind;
+  const { vendor, ...paths } = files.profile(kind, account.entry.scope);
+  const program = files.program(kind);
+  ensure(isAbsolute(program.file), "unmanaged_program", "denied");
+  const { tmp } = attempt;
+  const env: Env = {
+    ...paths, PATH: [dirname(program.file), dirname(process.execPath)].join(delimiter),
+    LANG: "en_US.UTF-8", TMPDIR: tmp, TEMP: tmp, TMP: tmp, XDG_RUNTIME_DIR: tmp,
+    NO_COLOR: "1", TERM: "dumb", CI: "1", GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never",
+  };
+  if (process.platform === "win32" && process.env.SystemRoot) env.SystemRoot = process.env.SystemRoot;
+  return { env, vendor, program };
+}
+export type Launch = ReturnType<typeof privateLaunch>;
+
+async function* frames(child: ChildProcessWithoutNullStreams) {
+  let buffer = "", total = 0;
+  child.stdout.setEncoding("utf8");
+  for await (const value of child.stdout) {
+    ensure(typeof value === "string" && (total += value.length) <= 16_777_216, "cli_output_limit");
+    buffer += value;
+    for (;;) {
+      const at = buffer.indexOf("\n");
+      if (at < 0) break;
+      const line = buffer.slice(0, at).trim();
+      buffer = buffer.slice(at + 1);
+      if (line) yield parse(line);
+    }
+    ensure(buffer.length < 2_097_152, "cli_frame_limit");
+  }
+  if (buffer.trim()) yield parse(buffer);
+}
+
+function client(child: ChildProcessWithoutNullStreams, io: AdapterIO, signal: AbortSignal) {
+  const input = frames(child);
+  let serial = 0;
+  const write = (row: Obj) => {
+    signal.throwIfAborted();
+    ensure(!child.stdin.destroyed && child.stdin.writable, "cli_disconnected");
+    child.stdin.write(JSON.stringify(row) + "\n");
+  };
+  async function next() {
+    signal.throwIfAborted();
+    let timer: NodeJS.Timeout | undefined;
+    let stop = () => {};
+    try {
+      const closed = new Promise<never>((_, reject) => {
+        stop = () => reject(new RuntimeError("cli_aborted", "unavailable"));
+        signal.addEventListener("abort", stop, { once: true });
+        // ACP and stream-json can be silent while their private HTTP bridge waits for the owner.
+        // Only host-measured tool time can suspend this deadline, at most one decision window per read.
+        const start = performance.now(), prior = io.toolWaitMs();
+        const expire = () => {
+          const credit = Math.min(300_000, io.toolWaitMs() - prior);
+          const remaining = io.timeoutMs + credit - (performance.now() - start);
+          if (remaining > 0) timer = setTimeout(expire, Math.ceil(remaining));
+          else reject(new RuntimeError("cli_timeout", "unavailable"));
+        };
+        timer = setTimeout(expire, io.timeoutMs);
+      });
+      const row = await Promise.race([input.next(), closed]);
+      ensure(!row.done, "cli_closed", "unavailable");
+      signal.throwIfAborted();
+      return row.value;
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", stop);
+    }
+  }
+  const respond = (id: unknown, result: Obj) => write({ jsonrpc: "2.0", id, result });
+  const deny = (id: unknown) => write({ jsonrpc: "2.0", id, error: { code: -32601, message: "Unavailable" } });
+  async function request(method: string, params: Obj, onFrame?: (row: Obj) => Promise<void>) {
+    const id = ++serial;
+    write({ jsonrpc: "2.0", id, method, params });
+    for (;;) {
+      const row = await next();
+      if (row.method === undefined && row.id === id) {
+        ensure(!row.error && row.result !== undefined, "cli_request_rejected", "unavailable");
+        return row.result;
+      }
+      if (onFrame) await onFrame(row);
+      else if (row.id != null) deny(row.id);
+    }
+  }
+  return { next, write, respond, deny, request };
+}
+export type CliClient = ReturnType<typeof client>;
+
+/** One owned child per execution session, never a shared CLI hub. No shell, no ambient account environment. */
+export async function runChild(ctx: RunContext, io: AdapterIO, launch: Launch, args: string[],
+  operate: (c: CliClient) => Promise<void>, access: McpAccess | null = null) {
+  return withCliEgress(ctx, io, launch, access, isolated => childProcess(ctx, io, isolated, args, operate));
+}
+
+async function childProcess(ctx: RunContext, io: AdapterIO, launch: Launch, args: readonly string[],
+  operate: (c: CliClient) => Promise<void>) {
+  io.assertLive();
+  const { program, env } = launch;
+  const child = spawn(program.file, [...program.args, ...args], {
+    cwd: ctx.workspaceRoot, env, windowsHide: true, stdio: ["pipe", "pipe", "pipe"], shell: false,
+    detached: process.platform !== "win32",
+  });
+  const closed = new Promise<void>(resolve => child.once("close", () => resolve()));
+  const stop = (signal: NodeJS.Signals) => {
+    if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
+    if (process.platform !== "win32") {
+      try { process.kill(-child.pid, signal); return; } catch { /* Already exited or isolated single process. */ }
+    }
+    child.kill(signal);
+  };
+  let force: NodeJS.Timeout | undefined;
+  const terminate = () => {
+    if (force) return;
+    stop("SIGTERM");
+    force = setTimeout(() => stop("SIGKILL"), 500);
+    force.unref();
+  };
+  child.stderr.resume(); // Never relay login links, diagnostics or secrets.
+  child.stdin.on("error", terminate);
+  ctx.abortSignal.addEventListener("abort", terminate, { once: true });
+  try {
+    await once(child, "spawn");
+    io.assertLive();
+    await operate(client(child, io, ctx.abortSignal));
+  } catch (err) {
+    ctx.abortSignal.throwIfAborted();
+    if (err instanceof RuntimeError) throw err;
+    throw new RuntimeError("cli_failed", "unavailable");
+  } finally {
+    ctx.abortSignal.removeEventListener("abort", terminate);
+    child.stdin.end();
+    terminate();
+    await closed;
+    clearTimeout(force);
+  }
+}

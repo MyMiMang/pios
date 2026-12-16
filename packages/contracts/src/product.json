@@ -14,6 +14,7 @@
   "vmName": "pios-vm",
   "wslName": "PiOS-Desktop",
   "handshakePath": "/ipc/v1/handshake",
+  "commandPath": "/ipc/v1/command",
   "host": "127.0.0.1",
   "desktopOrigin": "tauri://localhost",
   "windowsOrigin": "http://tauri.localhost",

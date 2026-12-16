@@ -19,3 +19,20 @@
 npm 直接版本和所需传递项的归档元数据来自基线锁文件的依赖子集，保留 registry URL 与完整 integrity，以独立工作区根和本地归档缓存离线安装。不链接旧项目依赖。合并锁文件排版不改变条目内容。没有对上游包打补丁。开发图标由本仓程序绘制，不引用外部品牌素材。
 
 正式分发前必须生成、复核 Rust 锁文件和各平台完整物料清单，锁定独立运行时来源及校验值，随包携带实际许可与第三方声明，验证动态库路径、签名、公证、安装与卸载。此页是工程来源记录，不是全量法律审计或分发许可保证。
+
+## M3 · 渠道纯逻辑与协议出处
+
+下表均以只读基线 `wt-release-beta129@bd9e36ea6c4cc43f4985e68107d5c255872e5654` 为坐标。路径中的 `S/` 表示 `packages/server/src/`，`A/` 表示其中的 `cli-agents/`，`R/` 表示本仓 `packages/runtime/src/`。按功能白名单重新实现，不是目录复制，也不将基线作为运行、构建或测试依赖。
+
+| 对照文件与行段 | 本仓落点与差异 |
+| --- | --- |
+| `S/agent-runtime/model-selection.ts:19–80`、`A/agy-models.ts:16–103`、`packages/shared/src/thinking-levels.ts:4` | `R/catalog.ts`：保留明确选档不降级、旧变体冲突拒绝、无基础款时的偏好序；以显式目录和平台求解，去掉全局默认、名称猜测与旧配置读取 |
+| `S/pi-adapter/fast-mode.ts:1–23,92–117,130–160` | `packages/contracts/src/runtime.ts`、`R/{session,api-response,codex}.ts`：拆分请求、实发、可信终态，逐次计量；混合或缺失证据不臆断 |
+| `A/agy-acp-profile.ts:61–74,100–128`、`A/agy-account-gate.ts:1–22`、`A/agy-acp-candidate.ts:83–116,122–174`、`A/agy-acp-adapter.ts:159–169` | `R/{antigravity,settings,session}.ts`、`packages/platform/src/runtime-files.ts`：仅官方档案，账户代次与租约绑定，隔离创建修订、撤销、60,000 字符边界。没有刷新令牌导入、共用主目录或旧账号迁移 |
+| `A/native-env.ts:21–69`、`A/native-mcp.ts:7–13`、`A/acp-process.ts:277–352,403` | `R/{cli-child,mcp,acp}.ts`：只保留必要协议字段、HTTP 头数组和初始化顺序；反向约束：不继承用户环境、不连接真实钥匙串、不允许原生提权、终端或文件回调。桥令牌只对当次尝试有效 |
+| `S/pi-adapter/cli-models/codex.ts:90–158`、`A/codex-hub.ts:122–144,278–296`、`A/codex-events.ts:67–153` | `R/codex.ts`：参考 app-server 握手、能力查询、扩展档、动态工具与终态字段。一个尝试一个私有进程和线程，不复用共享 Hub，不靠全局重启取消请求 |
+| `A/launch.ts:122–151`、`A/opencode-launch.ts:4–18,34–44,64–107` | `R/{claude-code,opencode}.ts`：参考流式 JSON 与 ACP 参数；临时配置和已授权工具从宿主生成，不发现系统 CLI，不加载项目插件或继承旧目录 |
+
+- 直接 HTTP 协议编解码、固定出口、中继、公司调度、业务命令双向签名及离线协议替身为本仓实现。未引入厂商 SDK、运行时 npm 依赖、Rust 依赖或预制账号。基线为用户指定的内部工程参考，不推定其可按任意开源许可证再分发。
+- 外部程序 agy、Codex、Claude Code、OpenCode 和系统 macOS 沙箱工具均不随本次提交提供；只定义受管启动与通信边界，未下载或运行商业客户端。正式分发如需随包提供，必须分别核对当时授权、版本、来源、签名和完整性。API 使用条款、远端数据留存与可用性由所配服务决定。
+- 自动化验收使用 Node 24 内置 HTTP、TLS、事件、子进程、密码学和 SQLite，服务只监听本地回环；macOS 限网测试只运行由本仓提供的假 CLI。协议测试不等于供应商实机认证。

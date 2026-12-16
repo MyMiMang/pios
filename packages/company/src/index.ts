@@ -1,9 +1,10 @@
 import { DatabaseSync } from "node:sqlite";
-import { acquireWriter, artifactStorage, companyFile, type Fixture } from "../../platform/src/index.ts";
+import { acquireWriter, artifactStorage, companyFile, type Fixture, type Writer } from "../../platform/src/index.ts";
 import { recoverInterrupted } from "./control.ts";
 import { migrate, utcNow } from "./migrations.ts";
 import { services } from "./services.ts";
 
+export type { Disposition } from "./outputs.ts";
 export { CompanyError } from "./ledger.ts";
 export { utcNow } from "./migrations.ts";
 
@@ -17,7 +18,11 @@ type FixtureOptions = Readonly<{ clock?: () => number }>;
 export function openCompany(fixture: Fixture, options?: FixtureOptions): CompanyFixtureStore;
 export function openCompany(fixture?: Fixture): CompanyStore;
 export function openCompany(fixture?: Fixture, options?: FixtureOptions): CompanyStore {
-  const writer = acquireWriter(fixture);
+  return openCompanyWithWriter(acquireWriter(fixture), fixture, options);
+}
+
+/** Composition root owns the exclusive writer; closing the company releases it. */
+export function openCompanyWithWriter(writer: Writer, fixture?: Fixture, options?: FixtureOptions): CompanyStore {
   let opened: DatabaseSync | undefined;
   try {
     const db = opened = new DatabaseSync(companyFile(writer), {

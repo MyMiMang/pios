@@ -1,0 +1,76 @@
+import type {
+  ChannelCapabilities, CompanyId, Id, ModelReceipt, ModelRouteSnapshot, RoleVersion, Run, Usage,
+} from "../../contracts/src/index.ts";
+import type { AccountLease, AttemptFiles, RuntimeFiles } from "./settings.ts";
+import type { Obj } from "./guard.ts";
+
+export type RunContext = Readonly<{
+  instanceId: string; companyId: CompanyId; missionId: Run["missionId"]; missionEpoch: Run["missionEpoch"];
+  target: Run["target"]; targetRev: number; runId: Run["id"]; attempt: number; execSessionId: Run["execSessionId"];
+  roleId: Run["roleId"]; roleVersionId: Run["roleVersionId"]; role: RoleVersion; depth: 0 | 1 | 2;
+  modelRoute: ModelRouteSnapshot; accountGeneration: number; toolWhitelist: readonly string[];
+  workspaceRoot: string; abortSignal: AbortSignal; oneShot: boolean;
+}>;
+export type ToolDefinition = Readonly<{ name: string; description: string; inputSchema: Obj }>;
+export type ToolReply = Readonly<{ value: unknown; terminal?: boolean }>;
+export type RunInput = Readonly<{
+  system: string; prompt: string; images?: readonly Readonly<{ mediaType: string; base64: string }>[];
+  tools: readonly ToolDefinition[];
+  invoke(context: RunContext, tool: string, args: Obj): Promise<ToolReply>;
+  onDelta(text: string): void;
+  /** Optional synchronous ledger acceptance, still fenced by the account and attempt lease. */
+  accept?(result: SessionResult): undefined;
+}>;
+export type SessionResult = Readonly<{ text: string; receipt: ModelReceipt }>;
+export type RunBinding = Readonly<{
+  companyId: CompanyId; run: Run; role: RoleVersion; tools: readonly string[];
+  abortSignal: AbortSignal; oneShot: boolean; ephemeral: boolean; assertLive(): void;
+}>;
+export type ExecutionEvent = Readonly<
+  | { kind: "delta"; text: string }
+  | { kind: "tool_request"; callId: Id<"call">; name: string; payload: unknown }
+  | { kind: "finished"; outcome: "success" | "cancelled" | "failed" | "unknown" }
+>;
+export interface AdapterIO {
+  readonly account: AccountLease;
+  readonly files: RuntimeFiles;
+  readonly attempt: AttemptFiles;
+  readonly tools: readonly ToolDefinition[];
+  readonly system: string;
+  readonly prompt: string;
+  readonly images: NonNullable<RunInput["images"]>;
+  readonly timeoutMs: number;
+  assertLive(): void;
+  delta(text: string): void;
+  terminal(): boolean;
+  /** Monotonic host time, including a still pending private bridge call. */
+  toolWaitMs(): number;
+  disconnect(): void;
+  tool(id: string, wireName: string, args: unknown): Promise<ToolReply>;
+  dispatched(fast: boolean): void;
+  observed(model: unknown, tier: unknown, usage?: Usage): void;
+}
+export interface ExecutionAdapter {
+  readonly id: string;
+  capabilities(route: ModelRouteSnapshot): ChannelCapabilities;
+  execute(context: RunContext, signal: AbortSignal, io: AdapterIO): AsyncIterable<ExecutionEvent>;
+}
+export type Perform = (ctx: RunContext, signal: AbortSignal, io: AdapterIO) => Promise<void>;
+export const wireName = (name: string) => name.replaceAll(".", "__");
+export const AGY_MAX_CHARS = 60_000;
+
+export function createAdapterRegistry() {
+  const entries = new Map<string, ExecutionAdapter>();
+  return Object.freeze({
+    register(adapter: ExecutionAdapter) {
+      if (!/^[a-z][a-z0-9_-]{0,63}$/.test(adapter.id) || entries.has(adapter.id)) throw new Error("Invalid or duplicate adapter");
+      entries.set(adapter.id, adapter);
+    },
+    require(id: string): ExecutionAdapter {
+      const entry = entries.get(id);
+      if (!entry) throw new Error("No such adapter");
+      return entry;
+    },
+    list: () => [...entries.keys()],
+  });
+}

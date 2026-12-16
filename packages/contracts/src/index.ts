@@ -5,3 +5,5 @@ export * from "./learning.ts";
 export * from "./ipc.ts";
 export * from "./commands.ts";
 export * from "./views.ts";
+
+export * from "./runtime.ts";

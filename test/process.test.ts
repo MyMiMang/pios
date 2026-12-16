@@ -10,7 +10,9 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { openCompany } from "@pios/company";
 import { PRODUCT_MANIFEST as product, type ParentFrame } from "@pios/contracts";
-import { verifySidecar } from "@pios/platform";
+import { commandClient, verifySidecar } from "@pios/platform";
+import { ok } from "./runtime-support.ts";
+import { scenario, setup } from "./scenario.ts";
 import { fixture, repo } from "./support.ts";
 
 const staged = join(process.cwd(), "runtime");
@@ -85,9 +87,28 @@ test("父管道 EOF 正常退出，旧启动凭据不可复用", async t => {
 test("桌面暂存 Node + 无开发依赖的侧车副本：建库、父子管道、认证、退出和释放", async t => {
   const f = fixture(t);
   const child = await start(f, true);
-  try { assert.throws(() => openCompany(f), /Writer unavailable/); }
-  finally { assert.equal((await child.stop())[0], 0); }
-  openCompany(f).close();
+  try {
+    assert.throws(() => openCompany(f), /Writer unavailable/);
+    const provider = await scenario(t);
+    const call = commandClient(child.boot);
+    ok(await call({ kind: "channel.put", expectedRevision: 0, channel: provider.definition }));
+    ok(await call({ kind: "account.put", expectedRevision: 1,
+      account: { channel: "loop", id: "owned", auth: "api_key", proxyId: null }, secret: "test-only" }));
+    ok(await call({ kind: "company.initialize", setup }));
+    const receipt = ok(await call({ kind: "message.submit", message: { clientId: "staged", content: "问候" } }));
+    let cursor = 0;
+    for (let i = 0; i < 5; i++) {
+      const page = ok(await call({ kind: "stream.after", cursor, waitMs: 1000 }));
+      cursor = page.nextCursor;
+      if (page.frames.some(e => e.kind === "settled")) break;
+    }
+    const result = ok(await call({ kind: "message.result", messageId: receipt.id }));
+    assert.equal(result.outputs[0]?.text, "主台答复");
+    assert.equal(provider.received.length, 1);
+  } finally { assert.equal((await child.stop())[0], 0); }
+  const reopened = openCompany(f);
+  try { assert.equal(reopened.getConsoleSnapshot().replies.at(-1)?.text, "主台答复"); }
+  finally { reopened.close(); }
 });
 
 test("真实侧车入口拒绝错误、超长或不完整父帧，既不建库也不泄漏引导材料", t => {

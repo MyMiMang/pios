@@ -1,0 +1,88 @@
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import { PRODUCT_MANIFEST as product, validPort } from "../../contracts/src/index.ts";
+import { ensure, object, parse, text, type Obj } from "./guard.ts";
+import type { AdapterIO } from "./protocol.ts";
+
+export type McpAccess = Readonly<{ url: string; authorization: string }>;
+const send = (res: ServerResponse, code: number, data?: Obj) => {
+  res.writeHead(code, { "Content-Type": "application/json", "Cache-Control": "no-store", Connection: "close" });
+  res.end(data ? JSON.stringify(data) : "");
+};
+
+/** A short-lived Streamable HTTP MCP endpoint. A fresh capability, port and whitelisted schema for each attempt. */
+export async function withBridge(io: AdapterIO, execute: (access: McpAccess | null, activate: () => void) => Promise<void>) {
+  if (!io.tools.length) return execute(null, () => {});
+  const authorization = "Bearer " + randomBytes(32).toString("hex");
+  const expected = Buffer.from(authorization);
+  const pending = new Set<Promise<void>>();
+  let port = 0, open = false;
+  async function handle(req: IncomingMessage, res: ServerResponse) {
+    const actual = Buffer.from(req.headers.authorization ?? "");
+    if (req.method !== "POST" || req.url !== "/mcp" || req.socket.remoteAddress !== product.host ||
+      req.headers.host !== product.host + ":" + port || req.headers.origin !== undefined ||
+      req.headersDistinct.authorization?.length !== 1 || actual.length !== expected.length || !timingSafeEqual(actual, expected))
+      return send(res, 403);
+    let value = "";
+    req.setEncoding("utf8");
+    for await (const part of req) {
+      value += String(part);
+      ensure(value.length <= 1_048_576, "bridge_input_limit");
+    }
+    io.assertLive();
+    const row = parse(value);
+    ensure(row.jsonrpc === "2.0");
+    const id = row.id;
+    if (id == null && row.method === "notifications/initialized") return send(res, 202);
+    ensure(typeof id === "string" || Number.isSafeInteger(id));
+    const result = (data: Obj) => send(res, 200, { jsonrpc: "2.0", id, result: data });
+    switch (row.method) {
+      case "initialize": {
+        const requested = object(row.params).protocolVersion;
+        const protocolVersion = requested === "2025-03-26" || requested === "2025-11-25" ? requested : "2025-06-18";
+        return result({ protocolVersion, capabilities: { tools: {} }, serverInfo: { name: product.productId, version: product.buildId } });
+      }
+      case "ping": return result({});
+      case "tools/list": return result({ tools: io.tools });
+      case "tools/call": {
+        ensure(open, "inactive_bridge");
+        const p = object(row.params);
+        try {
+          const reply = await io.tool("mcp:" + typeof id + ":" + String(id), text(p.name), p.arguments ?? {});
+          return result({ content: [{ type: "text", text: JSON.stringify(reply.value) }] });
+        } catch { return result({ isError: true, content: [{ type: "text", text: "Request denied or expired" }] }); }
+      }
+      default: return send(res, 200, { jsonrpc: "2.0", id, error: { code: -32601, message: "Unavailable" } });
+    }
+  }
+  for (let tries = 0; tries < 16; tries++) {
+    const server = createServer({ maxHeaderSize: 4096, requestTimeout: 5000, headersTimeout: 5000 }, (req, res) => {
+      const work = handle(req, res).catch(() => { if (!res.headersSent) send(res, 400); });
+      pending.add(work);
+      void work.finally(() => pending.delete(work));
+    });
+    server.maxConnections = 8;
+    server.setTimeout(310_000, socket => socket.destroy());
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen({ host: product.host, port: 0, exclusive: true }, resolve);
+    });
+    try {
+      const address = server.address();
+      ensure(address && typeof address !== "string");
+      port = address.port;
+      if (!validPort(port)) continue;
+      io.assertLive();
+      await execute({ url: "http://" + product.host + ":" + port + "/mcp", authorization }, () => { open = true; });
+      return;
+    } finally {
+      open = false;
+      io.disconnect();
+      const closed = new Promise<void>(resolve => server.close(() => resolve()));
+      server.closeAllConnections();
+      await closed;
+      await Promise.allSettled([...pending]);
+    }
+  }
+  throw new Error("No permitted port");
+}

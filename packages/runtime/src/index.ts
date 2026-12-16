@@ -1,51 +1,77 @@
-import type {
-  Capability, CompanyId, Id, ModelRouteSnapshot, RoleVersion, Run, VersionId,
-} from "../../contracts/src/index.ts";
+import type { ChannelKind, ModelPick, ModelRef } from "../../contracts/src/index.ts";
+import { antigravity } from "./antigravity.ts";
+import { claudeCode } from "./claude-code.ts";
+import { codex } from "./codex.ts";
+import { directApi } from "./direct.ts";
+import { ensure, RuntimeError } from "./guard.ts";
+import { opencode } from "./opencode.ts";
+import { createAdapterRegistry, type Perform, type RunBinding } from "./protocol.ts";
+import { createRunSession, issue } from "./session.ts";
+import { createAccounts, hash, type RuntimeFiles } from "./settings.ts";
 
-export type { ModelRouteSnapshot } from "../../contracts/src/index.ts";
-export type ChannelCapabilities = Readonly<{
-  execution: "api" | "cli_bridge" | "native_acp";
-  contextOwner: "host" | "provider"; isolatedSessions: boolean;
-  tools: "none" | "brokered" | "native_one_shot" | "uncontrolled";
-  fileBoundary: "none" | "read_only" | "sandbox" | "host";
-  cancellation: "per_run" | "process" | "unsupported";
-  thinkingLevels: readonly string[]; fast: "supported" | "requestable_unverified" | "unsupported";
-  modalities: readonly ("text" | "vision" | "audio")[];
-  accountIsolation: "per_profile" | "shared" | "unknown";
-  dataRegions: readonly string[]; history: "ephemeral" | "retained" | "unknown";
-  resumable: boolean;
-}>;
+export type { ModelRouteSnapshot, ChannelCapabilities } from "../../contracts/src/index.ts";
+export * from "./protocol.ts";
+export { channelDefinition, createCatalog, lookup, solve } from "./catalog.ts";
+export { createAccounts, fixedEgress, type RuntimeFiles } from "./settings.ts";
+export { RuntimeError } from "./guard.ts";
+export { allowedTools, assertTool, validateArguments } from "./policy.ts";
+export { createRunSession } from "./session.ts";
 
-export type RunContext = Readonly<{
-  instanceId: string; companyId: CompanyId; runId: Run["id"]; target: Run["target"];
-  targetRev: number; attempt: number; role: RoleVersion; policyEpoch: number; ruleHead: VersionId;
-  execSessionId: Run["execSessionId"]; route: ModelRouteSnapshot; granted: readonly Capability[];
-  missionEpoch: Run["missionEpoch"]; workspace: Run["workspace"]; inputManifest: VersionId;
-  fences: Readonly<Record<string, number>>;
-}>;
-export type ExecutionEvent = Readonly<
-  | { kind: "delta"; text: string }
-  | { kind: "tool_request"; capability: Capability; callId: Id<"call">; payload: unknown }
-  | { kind: "finished"; outcome: "success" | "cancelled" | "failed" | "unknown" }
->;
-export interface ExecutionAdapter {
-  readonly id: string;
-  capabilities(route: ModelRouteSnapshot): ChannelCapabilities;
-  execute(context: RunContext, signal: AbortSignal): AsyncIterable<ExecutionEvent>;
-}
+const implementations: Readonly<Record<ChannelKind, Perform>> = {
+  openai: directApi, "openai-compatible": directApi, "openai-responses": directApi, anthropic: directApi,
+  gemini: directApi, antigravity, codex, "claude-code": claudeCode, opencode,
+};
 
-export function createAdapterRegistry() {
-  const entries = new Map<string, ExecutionAdapter>();
+/** Only the composition root supplies the writer-bound storage and managed program factories. */
+export function createRuntime(instanceId: string, files: RuntimeFiles, timeoutMs = 120_000) {
+  ensure(Number.isSafeInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= 600_000, "invalid_timeout");
+  const accounts = createAccounts(instanceId, files);
+  const adapters = createAdapterRegistry();
+  for (const [id, perform] of Object.entries(implementations)) {
+    adapters.register({
+      id,
+      capabilities: route => accounts.inspect(route.selected).capabilities,
+      async *execute(ctx, signal, io) {
+        await perform(ctx, signal, io);
+        yield { kind: "finished", outcome: "success" };
+      },
+    });
+  }
+  /** Advertise usable catalog choices, never login material, endpoint details or ungranted models. */
+  function staffingOptions(refs: readonly ModelRef[]) {
+    return refs.flatMap(ref => {
+      try {
+        const { sent, capabilities: c } = accounts.inspect({ ...ref, fast: false, thinking: null });
+        if (!c.supportsTools || !c.supportsAbort) return [];
+        const exactThinkingLevels = sent.model === ref.model && sent.thinking ? [sent.thinking] : c.exactThinkingLevels;
+        return [{ provider: ref.provider, model: ref.model, exactThinkingLevels, supportsFast: c.supportsFast,
+          supportsImageInput: c.supportsImageInput }];
+      } catch (error) {
+        if (error instanceof RuntimeError) return [];
+        throw error;
+      }
+    });
+  }
+  function start(binding: RunBinding) {
+    binding.assertLive();
+    binding.abortSignal.throwIfAborted();
+    const account = accounts.acquire(binding.run.modelSnapshot);
+    try {
+      const adapter = adapters.require(account.channel.kind);
+      const attempt = files.attempt(hash([instanceId, binding.run.execSessionId]));
+      try {
+        const ctx = issue(instanceId, binding, {
+          adapter, account, attempt, files, timeoutMs, assertLive: binding.assertLive, stop: new AbortController(),
+        });
+        return createRunSession(ctx);
+      } catch (err) { attempt.dispose(); throw err; }
+    } catch (err) { account.release(); throw err; }
+  }
   return Object.freeze({
-    register(adapter: ExecutionAdapter) {
-      if (!/^[a-z][a-z0-9_-]{0,63}$/.test(adapter.id) || entries.has(adapter.id)) throw new Error("Invalid or duplicate adapter");
-      entries.set(adapter.id, adapter);
-    },
-    require(id: string): ExecutionAdapter {
-      const entry = entries.get(id);
-      if (!entry) throw new Error("No such adapter");
-      return entry;
-    },
-    list: () => [...entries.keys()],
+    createRunSession: start, view: accounts.view, change: accounts.change, staffingOptions,
+    roleCapabilities: accounts.roleCapabilities, switchBarrier: accounts.barrier,
+    capabilities: (pick: ModelPick) => accounts.inspect(pick).capabilities,
+    checkModel: (ref: ModelRef) => accounts.lookup(ref).capabilities,
   });
 }
+export type Runtime = ReturnType<typeof createRuntime>;

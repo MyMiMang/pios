@@ -9,16 +9,37 @@ use tauri::Manager;
 
 type Session = Mutex<Option<Sidecar>>;
 
-#[tauri::command]
-async fn verify_sidecar(app: tauri::AppHandle, window: tauri::WebviewWindow)
-    -> Result<protocol::Identity, &'static str>
-{
+fn require_local(window: &tauri::WebviewWindow) -> Result<(), &'static str> {
     if window.label() != "main" { return Err("origin_denied"); }
     let source = window.url().map_err(|_| "origin_denied")?;
     let origin = format!("{}://{}", source.scheme(), source.host_str().ok_or("origin_denied")?);
     if !protocol::product().local_window(&origin) || source.port().is_some() {
         return Err("origin_denied");
     }
+    Ok(())
+}
+
+#[tauri::command]
+async fn company_command(app: tauri::AppHandle, window: tauri::WebviewWindow, command: serde_json::Value)
+    -> Result<serde_json::Value, &'static str>
+{
+    require_local(&window)?;
+    // Never hold the lifecycle mutex while waiting for a model account to drain:
+    // an independent pause or decision request must still be able to enter.
+    let boot = {
+        let state = app.state::<Session>();
+        let mut session = state.try_lock().map_err(|_| "unavailable")?;
+        session.as_mut().ok_or("unavailable")?.connection()?
+    };
+    tauri::async_runtime::spawn_blocking(move || boot.command(command))
+        .await.map_err(|_| "unavailable")?
+}
+
+#[tauri::command]
+async fn verify_sidecar(app: tauri::AppHandle, window: tauri::WebviewWindow)
+    -> Result<protocol::Identity, &'static str>
+{
+    require_local(&window)?;
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<Session>();
         let mut session = state.try_lock().map_err(|_| "unavailable")?;
@@ -38,7 +59,7 @@ async fn verify_sidecar(app: tauri::AppHandle, window: tauri::WebviewWindow)
 fn main() {
     tauri::Builder::default()
         .manage(Session::default())
-        .invoke_handler(tauri::generate_handler![verify_sidecar])
+        .invoke_handler(tauri::generate_handler![verify_sidecar, company_command])
         .build(tauri::generate_context!())
         .expect("desktop initialization failed")
         .run(|app, event| {

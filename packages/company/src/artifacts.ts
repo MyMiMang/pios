@@ -113,8 +113,18 @@ export function verifyArtifact(l: Ledger, artifactId: ArtifactId, request: Verif
   const author = run(l, info.runId);
   requireThat(author.missionEpoch !== null && (author.state === "running" || author.state === "succeeded"),
     "Attempt no longer eligible");
-  const root = activeMission(l, info.missionId, author.missionEpoch);
-  requireThat((info.taskId ? task(l, info.taskId).rev : root.rev) === author.targetRev, "Target changed");
+  const source = info.taskId ? task(l, info.taskId) : null;
+  let epoch = author.missionEpoch;
+  // A pause fences actions, not immutable work already handed in for review. Only a currently
+  // running direct superior can attest that exact, still-pending submission in a new epoch.
+  if (request.level === "peer_reviewed" && author.state === "succeeded" && source?.depth === 2 &&
+      source.state === "review" && source.resultArtifactId === info.id && info.kind === "deliverable") {
+    const reviewer = currentRun(l, request.reviewerRunId);
+    if (reviewer.task?.id === source.parentTaskId && reviewer.root?.id === info.missionId)
+      epoch = reviewer.root.epoch;
+  }
+  const root = activeMission(l, info.missionId, epoch);
+  requireThat((source?.rev ?? root.rev) === author.targetRev, "Target changed");
   const check = evidence(l, info, request);
   exportArtifact(l, info.id);
   change(l, "UPDATE artifacts SET checks_json=?,verification_level=? WHERE id=? AND verification_level=?",

@@ -1,0 +1,84 @@
+import { CompanyError, type CompanyStore } from "../../packages/company/src/index.ts";
+import type { BusinessCommand, BusinessReplies, IpcResult } from "../../packages/contracts/src/index.ts";
+import { subscription } from "./subscription.ts";
+import { RuntimeError, type Runtime } from "../../packages/runtime/src/index.ts";
+import type { CompanyOrchestrator } from "./orchestrator.ts";
+
+const fields: Readonly<Record<BusinessCommand["kind"], string>> = {
+  "console.snapshot": "", "department.view": "", "segment.turn": "", "runtime.view": "",
+  "company.initialize": "setup", "message.submit": "message", "message.result": "messageId",
+  "executive.configure": "expectedRev selection", "company.models": "models expectedRulesEpoch",
+  "mission.tree": "missionId", "mission.pause": "missionId expectedEpoch", "mission.resume": "missionId expectedEpoch",
+  "mission.cancel": "missionId expectedEpoch", "decision.respond": "response",
+  "effects.confirm": "runId missionId expectedEpoch note",
+  "artifact.accept": "id note", "artifact.export": "id", "artifact.list": "missionId?",
+  "events.after": "cursor limit? waitMs?", "stream.after": "cursor limit? waitMs? bootId?",
+  "channel.put": "channel expectedRevision", "account.put": "account expectedRevision secret?",
+  "account.select": "channel accountId drain expectedRevision", "account.remove": "channel accountId expectedRevision",
+  "proxy.put": "proxy expectedRevision", "proxy.remove": "proxyId expectedRevision",
+};
+
+function decode(value: unknown): BusinessCommand {
+  if (!value || typeof value !== "object" || Object.getPrototypeOf(value) !== Object.prototype ||
+    !("kind" in value) || typeof value.kind !== "string" || !Object.hasOwn(fields, value.kind))
+    throw new CompanyError("bad_request", "Unknown command");
+  const keys = fields[value.kind as BusinessCommand["kind"]].split(" ").filter(Boolean);
+  for (const k of Object.keys(value)) if (k !== "kind" && (k.endsWith("?") || (!keys.includes(k) && !keys.includes(k + "?"))))
+    throw new CompanyError("bad_request", "Unexpected field");
+  for (const key of keys) {
+    const k = key.replace(/\?$/, "");
+    if (key.endsWith("?") && !Object.hasOwn(value, k)) continue;
+    const v = (value as Record<string, unknown>)[k];
+    if (v == null || (/^(id|.*Id|note)$/.test(k) && typeof v !== "string") ||
+      (k === "bootId" && (typeof v !== "string" || !/^[0-9a-f]{64}$/.test(v))) ||
+      (/^(expected.*|cursor|limit|waitMs)$/.test(k) && !Number.isSafeInteger(v)))
+      throw new CompanyError("bad_request", "Malformed command");
+  }
+  return value as BusinessCommand;
+}
+
+export function companyCommands(store: CompanyStore, runtime: Runtime, host: CompanyOrchestrator) {
+  const wait = subscription();
+  async function execute(c: BusinessCommand, signal?: AbortSignal): Promise<BusinessReplies[BusinessCommand["kind"]]> {
+    switch (c.kind) {
+      case "company.initialize":
+        for (const ref of c.setup.allowedModels) runtime.checkModel(ref);
+        runtime.capabilities(c.setup.executive.modelRoute);
+        return store.initializeCompany(c.setup);
+      case "executive.configure":
+        runtime.capabilities(c.selection);
+        return store.configureExecutive(c.selection, c.expectedRev);
+      case "company.models":
+        for (const ref of c.models) runtime.checkModel(ref);
+        return store.setAllowedModels(c.models, c.expectedRulesEpoch);
+      case "console.snapshot": return store.getConsoleSnapshot();
+      case "department.view": return store.getDepartmentViews();
+      case "segment.turn": return store.turnPage();
+      case "message.submit": return host.submitMessage(c.message);
+      case "message.result": return store.getMessageResult(c.messageId);
+      case "mission.tree": return store.getMissionTree(c.missionId);
+      case "mission.pause": return host.pauseMission(c.missionId, c.expectedEpoch);
+      case "mission.resume": return host.resumeMission(c.missionId, c.expectedEpoch);
+      case "mission.cancel": return store.cancelMission(c.missionId, c.expectedEpoch);
+      case "effects.confirm": return store.confirmEffects(c.missionId, c.expectedEpoch, c.runId, c.note);
+      case "decision.respond": return host.respondApproval(c.response);
+      case "artifact.accept": return store.verifyArtifact(c.id, { level: "owner_accepted", note: c.note });
+      case "artifact.list": return store.listArtifacts(c.missionId);
+      case "artifact.export": return { encoding: "base64", data: Buffer.from(store.exportArtifact(c.id)).toString("base64") };
+      case "events.after": return wait(c.waitMs, signal, store.onCommit,
+        () => store.getEventsAfter(c.cursor, c.limit), page => page.events.length > 0);
+      case "stream.after": return wait(c.waitMs, signal, host.onFrame,
+        () => host.streamAfter(c.cursor, c.limit, c.bootId), page => page.frames.length > 0 || page.gap);
+      case "runtime.view": return runtime.view();
+      case "channel.put": case "account.put": case "account.select": case "account.remove":
+      case "proxy.put": case "proxy.remove": return runtime.change(c);
+    }
+  }
+  return async (input: unknown, signal?: AbortSignal): Promise<IpcResult<unknown>> => {
+    try { return { ok: true, value: await execute(decode(input), signal) }; }
+    catch (error) {
+      if (error instanceof CompanyError || error instanceof RuntimeError) return { ok: false, code: error.code };
+      return { ok: false, code: error instanceof TypeError ? "bad_request" : "unavailable" };
+    }
+  };
+}

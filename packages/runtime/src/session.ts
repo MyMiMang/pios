@@ -1,0 +1,204 @@
+import type { CallObservation, FastState, Id, ModelPick, ModelRouteSnapshot, Usage } from "../../contracts/src/index.ts";
+import { ensure, frozen, object, RuntimeError, text } from "./guard.ts";
+import { allowedTools, assertTool, depthOf, validateArguments } from "./policy.ts";
+import { AGY_MAX_CHARS, wireName, type AdapterIO, type ExecutionAdapter, type RunBinding, type RunContext,
+  type RunInput, type SessionResult } from "./protocol.ts";
+import { hash, type AccountLease, type AttemptFiles, type RuntimeFiles } from "./settings.ts";
+import { isCli } from "./catalog.ts";
+
+type Resources = Readonly<{
+  account: AccountLease; files: RuntimeFiles; attempt: AttemptFiles; adapter: ExecutionAdapter; timeoutMs: number;
+  assertLive(): void; stop: AbortController;
+}>;
+const issued = new WeakMap<RunContext, Resources>();
+const samePick = (a: ModelPick, b: ModelPick) =>
+  a.provider === b.provider && a.model === b.model && a.thinking === b.thinking && a.fast === b.fast;
+
+/** Not exported at the package boundary. Only the holder of a live lease may mint a context. */
+export function issue(instanceId: string, binding: RunBinding, resources: Resources) {
+  const { run, role } = binding, { account, attempt, stop } = resources;
+  ensure(run.state === "running" && role.id === run.roleVersionId && role.roleId === run.roleId &&
+    samePick(run.modelSnapshot, role.modelRoute), "wrong_attempt", "conflict");
+  const channel = account.channel;
+  const caps = account.capabilities;
+  ensure(caps.supportsAbort, "cancellation_unavailable", "denied");
+  ensure(!binding.ephemeral || (binding.oneShot && !isCli(channel.kind) && caps.history === "ephemeral"),
+    "ephemeral_unsupported", "denied");
+  const tools = [...new Set(binding.tools)];
+  ensure(!tools.length || (!binding.oneShot && caps.supportsTools), "tools_unavailable", "denied");
+  ensure(tools.every(n => /^[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_-]*)+$/.test(n) && !n.includes("__") &&
+    wireName(n).length <= 64 && allowedTools(role, run.target, tools).includes(n)), "tool_denied", "denied");
+  const snapshot: ModelRouteSnapshot = {
+    selected: run.modelSnapshot, sent: account.sent, transport: channel.kind, providerReportedModel: null,
+    fast: { requested: run.modelSnapshot.fast, dispatched: false, observed: "unconfirmed" },
+    accountScope: account.entry.scope as Id<"profile">, accountGeneration: account.generation,
+    endpointRef: hash([channel.id, channel.kind, channel.endpoint ?? "", account.proxy ?? ""]) as Id<"endpoint">,
+  };
+  // Signals are live OS handles, deliberately excluded from deep-freezing and serialization.
+  const immutable = frozen(structuredClone<Omit<RunContext, 'abortSignal'>>({
+    instanceId, companyId: binding.companyId, missionId: run.missionId, missionEpoch: run.missionEpoch,
+    runId: run.id, attempt: run.attempt, target: run.target, targetRev: run.targetRev, execSessionId: run.execSessionId,
+    roleId: run.roleId, roleVersionId: run.roleVersionId, role, depth: depthOf(role), modelRoute: snapshot,
+    accountGeneration: account.generation, workspaceRoot: attempt.cwd, toolWhitelist: tools, oneShot: binding.oneShot,
+  }));
+  const abortSignal = AbortSignal.any([binding.abortSignal, account.signal, stop.signal]);
+  const ctx: RunContext = Object.freeze({ ...immutable, abortSignal });
+  issued.set(ctx, resources);
+  return ctx;
+}
+
+function observedTier(tier: unknown): FastState["observed"] {
+  if (tier === "priority" || tier === "fast") return "fast";
+  return tier === "default" || tier === "standard" ? "standard" : "unconfirmed";
+}
+
+function sessionIO(ctx: RunContext, r: Resources, input: RunInput) {
+  const tools = new Map<string, string>(), seen = new Set<string>();
+  const schemas = input.tools.map(t => {
+    assertTool(ctx, t.name);
+    const wire = wireName(t.name);
+    ensure(!tools.has(wire), "duplicate_tool");
+    tools.set(wire, t.name);
+    return { name: wire, description: text(t.description, 2048), inputSchema: structuredClone(object(t.inputSchema)) };
+  });
+  ensure(tools.size === ctx.toolWhitelist.length, "mismatched_whitelist");
+  const images = input.images ?? [];
+  ensure(!images.length || r.account.capabilities.supportsImageInput, "images_unavailable");
+  ensure(images.length <= 4 && images.every(image => /^image\/(png|jpeg|webp|gif)$/.test(image.mediaType) &&
+    image.base64.length <= 4_194_304 && /^[A-Za-z0-9+/]+=*$/.test(image.base64)));
+  let framedChars = 0;
+  function accountPrompt(length: number) {
+    if (r.account.channel.kind !== "antigravity") return;
+    framedChars += length;
+    ensure(framedChars <= AGY_MAX_CHARS, "context_too_long");
+  }
+  accountPrompt(input.system.length + 1 + input.prompt.length + (schemas.length ? JSON.stringify(schemas).length : 0));
+  const observations: CallObservation[] = [];
+  let output = "", calls = 0, terminal = false, busy = false;
+  let hostMs = 0, entered = 0;
+  let fast: FastState = ctx.modelRoute.fast, reported: string | null = null;
+  let usage: Usage = { inputTokens: null, outputTokens: null };
+  const checkLease = () => {
+    ctx.abortSignal.throwIfAborted();
+    r.account.assertCurrent();
+    r.assertLive();
+  };
+  const assertLive = () => {
+    checkLease();
+    ensure(!terminal, "already_settled", "conflict");
+  };
+  const io: AdapterIO = {
+    account: r.account, files: r.files, attempt: r.attempt, tools: frozen(schemas), timeoutMs: r.timeoutMs,
+    images: frozen(structuredClone(images)), system: text(input.system), prompt: text(input.prompt),
+    assertLive, terminal: () => terminal,
+    toolWaitMs: () => hostMs + (busy ? performance.now() - entered : 0),
+    disconnect() { if (busy) r.stop.abort(); },
+    delta(chunk) {
+      assertLive();
+      ensure(typeof chunk === "string" && output.length + chunk.length <= 262_144, "response_too_large");
+      output += chunk;
+      if (chunk) input.onDelta(chunk);
+    },
+    dispatched(priority) {
+      assertLive();
+      ensure(++calls <= 32 && (!priority || fast.requested), "turn_limit");
+      fast = { ...fast, dispatched: priority, observed: "unconfirmed" };
+      reported = null;
+    },
+    observed(model, tier, counts) {
+      checkLease();
+      ensure(calls === observations.length + 1, "duplicate_usage");
+      reported = typeof model === "string" && model.length <= 240 ? model : null;
+      fast = { ...fast, observed: observedTier(tier) };
+      const add = (k: keyof Usage) => {
+        const n = counts?.[k];
+        if (n == null || (observations.length && usage[k] === null)) return null;
+        const sum = (usage[k] ?? 0) + n;
+        return Number.isSafeInteger(sum) && sum >= 0 ? sum : null;
+      };
+      usage = { inputTokens: add("inputTokens"), outputTokens: add("outputTokens") };
+      observations.push({ reportedModel: reported, fast, usage: counts ?? { inputTokens: null, outputTokens: null } });
+    },
+    async tool(id, wire, args) {
+      assertLive();
+      const tool = tools.get(wire);
+      ensure(tool && !busy, "tool_denied", "denied");
+      assertTool(ctx, tool);
+      ensure(!seen.has(text(id, 512)) && seen.size < 64, "duplicate_or_excess_call", "conflict");
+      seen.add(id);
+      const values = object(args);
+      validateArguments(values);
+      const length = JSON.stringify(values).length;
+      ensure(length <= 1_048_576, "tool_input_too_large");
+      accountPrompt(length + wire.length);
+      entered = performance.now();
+      busy = true;
+      try {
+        const reply = await input.invoke(ctx, tool, values);
+        checkLease();
+        if (!reply.terminal && r.account.channel.kind === "antigravity") {
+          try { accountPrompt(JSON.stringify(reply.value).length); }
+          catch (error) { r.stop.abort(); throw error; }
+        }
+        if (reply.terminal) terminal = true;
+        else assertLive();
+        return reply;
+      } finally {
+        hostMs += performance.now() - entered;
+        busy = false;
+      }
+    },
+  };
+  const result = (): SessionResult => {
+    checkLease();
+    ensure(!busy && calls && observations.length === calls, "missing_completion");
+    if (observations.some(o => o.fast.observed !== fast.observed)) fast = { ...fast, observed: "unconfirmed" };
+    if (observations.some(o => o.reportedModel !== reported)) reported = null;
+    return frozen({ text: output, receipt: {
+      calls, observations, route: { ...ctx.modelRoute, providerReportedModel: reported, fast }, usage,
+    } });
+  };
+  return { io, result };
+}
+
+/** The one-shot mint is bound by object identity. A spread clone, stale context or repeated start is invalid. */
+export function createRunSession(ctx: RunContext) {
+  const minted = issued.get(ctx);
+  ensure(minted, "unissued_context", "denied");
+  issued.delete(ctx);
+  const resources = minted;
+  let started = false, disposed = false;
+  const dispose = () => {
+    if (disposed) return;
+    disposed = true;
+    ctx.abortSignal.removeEventListener("abort", releaseIdle);
+    try { resources.attempt.dispose(); } finally { resources.account.release(); }
+  };
+  function releaseIdle() {
+    if (!started) dispose();
+  }
+  // A cancelled admission must not keep account.select(drain=cancel) waiting for an execute that never starts.
+  ctx.abortSignal.addEventListener("abort", releaseIdle, { once: true });
+  if (ctx.abortSignal.aborted) releaseIdle();
+  function abort() { resources.stop.abort(); }
+  async function execute(input: RunInput) {
+    ensure(!started && !disposed, "session_already_used", "conflict");
+    started = true;
+    try {
+      const { io, result } = sessionIO(ctx, resources, input);
+      io.assertLive();
+      let complete = false;
+      for await (const event of resources.adapter.execute(ctx, ctx.abortSignal, io)) {
+        if (event.kind === "delta") io.delta(event.text);
+        else if (event.kind === "finished" && event.outcome === "success") { complete = true; break; }
+        else throw new RuntimeError("adapter_failed", "unavailable");
+      }
+      ensure(complete, "incomplete_stream", "unavailable");
+      // Iterator cleanup may have yielded. Revalidate after it, commit synchronously, only then release.
+      const receipt = result();
+      input.accept?.(receipt);
+      return receipt;
+    } finally { dispose(); }
+  }
+  return Object.freeze({ context: ctx, execute, abort });
+}

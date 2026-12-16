@@ -4,7 +4,7 @@ import type { CompanyEventEnvelope, ErrorCode, Id, MissionId } from "../../contr
 import type { ArtifactStorage } from "../../platform/src/index.ts";
 
 export type Row = Record<string, SQLOutputValue>;
-export type Ledger = Readonly<{ db: DatabaseSync; clock: () => number; storage: ArtifactStorage }>;
+export type Ledger = Readonly<{ db: DatabaseSync; clock: () => number; storage: ArtifactStorage; committed?(): void }>;
 
 export class CompanyError extends Error {
   readonly code: ErrorCode;
@@ -47,7 +47,11 @@ function transaction<T>(l: Ledger, begin: string, fn: () => T): T {
     throw error;
   }
 }
-export function write<T>(l: Ledger, fn: () => T) { return transaction(l, "BEGIN IMMEDIATE", fn); }
+export function write<T>(l: Ledger, fn: () => T) {
+  const result = transaction(l, "BEGIN IMMEDIATE", fn);
+  l.committed?.();
+  return result;
+}
 export function read<T>(l: Ledger, fn: () => T) { return transaction(l, "BEGIN", fn); }
 
 export function find(l: Ledger, sql: string, ...args: SQLInputValue[]): Row | undefined {

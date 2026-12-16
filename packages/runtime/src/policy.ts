@@ -1,0 +1,45 @@
+import type { RoleVersion, Run } from "../../contracts/src/index.ts";
+import { ensure, isObj } from "./guard.ts";
+import type { RunContext } from "./protocol.ts";
+
+const employee = ["artifact.submit", "artifact.revise", "approval.request"];
+const department = ["staffing.assign", "role.configure", "role.retire", "task.depend", "task.review",
+  "artifact.review", "task.report", "task.view"];
+const project = ["department.assign", "role.configure", "task.review", "mission.complete", "mission.view"];
+const executive = ["mission.open", "department.archive", "department.view"];
+const reserved = new Set([...employee, ...department, ...project, ...executive]);
+export const depthOf = (role: RoleVersion) => role.kind === "executive" ? 0 : role.kind === "head" ? 1 : 2;
+
+/** Domain commands are intrinsic to each office. Non-domain tools require an intersected host capability. */
+export function allowedTools(role: RoleVersion, target: Run["target"], available: readonly string[]) {
+  if (role.kind === "executive") {
+    ensure(target.kind !== "task", "wrong_role", "denied");
+    return [...(target.kind === "chat" ? executive : project)];
+  }
+  if (role.kind === "head") {
+    ensure(target.kind === "task", "wrong_role", "denied");
+    return [...department];
+  }
+  ensure(role.kind === "specialist" && target.kind === "task", "wrong_role", "denied");
+  return [...employee, ...available.filter(n => role.toolCaps.includes(n) && !reserved.has(n) &&
+    !/^(mission|task|department|staffing|role|artifact|approval|company|run|account|proxy|channel|runtime|events|console)\./.test(n))];
+}
+
+export function assertTool(ctx: RunContext, name: string) {
+  ensure(!ctx.oneShot && ctx.toolWhitelist.includes(name) &&
+    allowedTools(ctx.role, ctx.target, ctx.toolWhitelist).includes(name), "tool_denied", "denied");
+}
+
+const forged = new Set(["runid", "instanceid", "companyid", "execsessionid", "missionepoch", "targetrev", "accountgeneration",
+  "roleversionid", "actorid", "actorroleid", "requester", "reviewerrunid", "workspace", "workspaceroot", "originpath",
+  "toolwhitelist", "authoredby", "issuer", "prototype", "constructor", "proto"]);
+
+/** Legitimate subject roleId (configure/retire/reuse) is not an actor. Actor fields never come from arguments. */
+export function validateArguments(value: unknown, depth = 0) {
+  ensure(depth < 24, "tool_arguments_too_deep");
+  if (Array.isArray(value)) for (const child of value) validateArguments(child, depth + 1);
+  else if (isObj(value)) for (const [key, child] of Object.entries(value)) {
+    ensure(!forged.has(key.replaceAll(/[-_]/g, "").toLowerCase()), "forged_identity", "denied");
+    validateArguments(child, depth + 1);
+  } else ensure(value === null || ["string", "number", "boolean"].includes(typeof value), "invalid_argument");
+}

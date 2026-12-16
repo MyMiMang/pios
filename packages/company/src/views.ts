@@ -2,6 +2,7 @@ import type {
   ArtifactSummary, CompanyEventEnvelope, ConsoleSnapshot, Cursor, DepartmentId, DepartmentView, EventPage,
   MissionId, MissionTree, RoleView,
 } from "../../contracts/src/index.ts";
+import { outputRow } from "./outputs.ts";
 import { all, decode, input, num, one, optional, requireThat, str, type Ledger, type Row } from "./ledger.ts";
 import {
   approvalQuery, artifactRow, cardRow, company, departmentRow, messageRow, mission, missionRow,
@@ -68,6 +69,7 @@ export function getMissionTree(l: Ledger, missionId: MissionId): MissionTree {
     root.id, root.sourceMessageId).map(runRow);
   return {
     root, runs, cursor: watermark(l),
+    outputs: all(l, "SELECT * FROM run_outputs WHERE mission_id=? ORDER BY rowid", root.id).map(outputRow),
     tasks: all(l, "SELECT * FROM tasks WHERE mission_id=? ORDER BY rowid", root.id).map(taskRow),
     dependencies: all(l, "SELECT * FROM task_deps WHERE mission_id=? ORDER BY rowid", root.id).map(row => ({
       missionId, prerequisite: str(row, "prerequisite"), dependent: str(row, "dependent"),
@@ -89,6 +91,9 @@ export function getConsoleSnapshot(l: Ledger): ConsoleSnapshot {
   return {
     snapshotSeq: cursor, cursor, company: org, executive: role(l, org.executiveRoleId),
     departments: getDepartmentViews(l),
+    replies: all(l, `SELECT * FROM run_outputs WHERE message_id IN
+      (SELECT id FROM inbox_messages WHERE segment_id=? ORDER BY rowid DESC LIMIT 100) ORDER BY rowid`,
+    org.segmentId).map(outputRow),
     messages: all(l, `SELECT * FROM inbox_messages WHERE segment_id=? ORDER BY rowid DESC LIMIT 100`,
       org.segmentId).reverse().map(messageRow),
     missions: all(l, "SELECT * FROM missions WHERE control_state NOT IN ('completed','cancelled') ORDER BY rowid DESC").map(missionRow),

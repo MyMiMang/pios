@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { PRODUCT_MANIFEST as product } from "../../contracts/src/index.ts";
+import { outputSchema } from "./outputs.ts";
 import { v2Statements } from "./schema-v2.ts";
 
 export function utcNow(): number { return Date.now(); }
@@ -9,6 +10,7 @@ const installation = "CREATE TABLE installation (singleton INTEGER PRIMARY KEY C
 const migrations = [
   { version: 1, statements: [installation] },
   { version: 2, statements: v2Statements },
+  { version: 3, statements: outputSchema },
 ] as const;
 function checksum(sql: string) { return createHash("sha256").update(sql).digest("hex"); }
 

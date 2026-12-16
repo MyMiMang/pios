@@ -1,0 +1,100 @@
+use super::{bytes, product, Bootstrap, Client, Policy, Product, Read, Result, MISMATCH, UNAVAILABLE};
+use ring::{digest, hmac};
+use serde_json::Value;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+const RESULT_LIMIT: u64 = 32 * 1024 * 1024;
+
+// Requests and replies are authenticated over their actual wire bytes, not reserialized JSON.
+struct Exchange<'a> {
+    boot: &'a Bootstrap,
+    product: &'a Product,
+    origin: &'a str,
+    nonce: String,
+    stamp: String,
+}
+
+impl Exchange<'_> {
+    fn frame(&self, side: &str, status: u16, bytes: &[u8]) -> String {
+        let prefix = self.boot.frame(side, self.origin, "POST");
+        let hash = hex::encode(digest::digest(&digest::SHA256, bytes).as_ref());
+        format!("{}\n{}\n{}\n{}\n{}\n{}", prefix, self.product.command_path,
+                self.nonce, self.stamp, status, hash)
+    }
+
+    fn auth(&self, body: &[u8]) -> Result<String> {
+        let key = hmac::Key::new(hmac::HMAC_SHA256, &bytes(&self.boot.session_token)?);
+        let frame = self.frame("command", 0, body);
+        Ok(hex::encode(hmac::sign(&key, frame.as_bytes()).as_ref()))
+    }
+
+    fn accept(&self, body: &[u8], proof: &str) -> Result<Value> {
+        let key = hmac::Key::new(hmac::HMAC_SHA256, &bytes(&self.boot.challenge_secret)?);
+        let frame = self.frame("result", 200, body);
+        hmac::verify(&key, frame.as_bytes(), &bytes(proof)?).map_err(|_| MISMATCH)?;
+        let reply: Value = serde_json::from_slice(body).map_err(|_| MISMATCH)?;
+        match reply.get("ok").and_then(Value::as_bool) {
+            Some(true) if reply.get("value").is_some() => Ok(reply),
+            Some(false) if reply.get("code").and_then(Value::as_str).is_some() => Ok(reply),
+            _ => Err(MISMATCH),
+        }
+    }
+}
+
+impl Bootstrap {
+    pub fn command(&self, command: Value) -> Result<Value> {
+        let p = product();
+        self.validate(&p)?;
+        let kind = command.get("kind").and_then(Value::as_str).ok_or("bad_request")?;
+        if kind == "account.put" { self.verify()?; }
+        let body = serde_json::to_vec(&command).map_err(|_| "bad_request")?;
+        if body.len() > 2_097_152 { return Err("bad_request"); }
+        let origin = if cfg!(windows) { &p.windows_origin } else { &p.desktop_origin };
+        let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| UNAVAILABLE)?.as_millis().to_string();
+        let (_, nonce) = p.hello()?;
+        let exchange = Exchange { boot: self, product: &p, origin, nonce, stamp };
+        let url = format!("http://{}:{}{}", p.host, self.port, p.command_path);
+        let limit = match kind {
+            "account.select" => 310,
+            "events.after" | "stream.after" => 30,
+            _ => 10,
+        };
+        let client = Client::builder().timeout(Duration::from_secs(limit))
+            .connect_timeout(Duration::from_secs(3)).no_proxy().redirect(Policy::none())
+            .build().map_err(|_| UNAVAILABLE)?;
+        let res = client.post(url)
+            .header("Content-Type", "application/json")
+            .header("Origin", origin.as_str())
+            .header("Authorization", format!("Pios-HMAC {}", exchange.auth(&body)?))
+            .header("X-Pios-Challenge", exchange.nonce.as_str())
+            .header("X-Pios-Time", exchange.stamp.as_str())
+            .body(body).send().map_err(|_| UNAVAILABLE)?;
+        if res.status().as_u16() != 200 ||
+            res.headers().get("content-type").and_then(|v| v.to_str().ok()) != Some("application/json") ||
+            res.headers().get_all("x-pios-proof").iter().count() != 1 {
+            return Err(MISMATCH);
+        }
+        let proof = res.headers().get("x-pios-proof").and_then(|v| v.to_str().ok()).ok_or(MISMATCH)?.to_owned();
+        let mut data = Vec::new();
+        res.take(RESULT_LIMIT + 1).read_to_end(&mut data).map_err(|_| UNAVAILABLE)?;
+        if data.len() as u64 > RESULT_LIMIT { return Err(MISMATCH); }
+        exchange.accept(&data, &proof)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn business_vectors_match_node() {
+        let p = product();
+        let boot = super::super::tests::sample();
+        let x = Exchange { boot: &boot, product: &p, origin: &p.desktop_origin,
+            nonce: "55".repeat(32), stamp: "1800000000000".into() };
+        let mac = x.auth(br#"{"kind":"runtime.view"}"#).unwrap();
+        assert_eq!(mac, "0f206143260217a437e4958a304f758b231ca1572e279e35fe03aee9003524e6");
+        let proof = "d8441a93a65fd38c1c4c40a003ae4983355c8723cdfef5771d8e5364ec60a3f0";
+        assert!(x.accept(br#"{"ok":true,"value":{}}"#, proof).is_ok());
+        assert!(x.accept(br#"{"ok":true,"value":[]}"#, proof).is_err());
+    }
+}

@@ -1,9 +1,10 @@
 import { randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import {
-  isHex32, isIdentity, PRODUCT_MANIFEST as product, validPort, type ErrorCode, type HandshakeReply,
+  BUSINESS_PATH, isHex32, isIdentity, PRODUCT_MANIFEST as product, validPort, type ErrorCode, type HandshakeReply,
   type Identity, type PrivateBootstrap,
 } from "../../contracts/src/index.ts";
+import { commandRouter, type CommandHandler } from "./business.ts";
 import { equalProof, permittedOrigin, proof } from "./proof.ts";
 
 function answer(res: ServerResponse, status: number, payload: HandshakeReply | { code: ErrorCode }) {
@@ -55,7 +56,8 @@ function listen(server: Server) {
 }
 
 /** Only the parent pipe may receive the returned bootstrap. No discovery port or descriptor file. */
-export async function startIpc(instanceId: string, bootId = randomBytes(32).toString("hex")) {
+export async function startIpc(instanceId: string, bootId = randomBytes(32).toString("hex"), handler?: CommandHandler) {
+  const commands = handler && commandRouter(handler);
   const identity: Identity = Object.freeze({
     productId: product.productId, instanceId, bootId, buildId: product.buildId, protocolVersion: product.protocolVersion,
   });
@@ -65,6 +67,10 @@ export async function startIpc(instanceId: string, bootId = randomBytes(32).toSt
     let boot: PrivateBootstrap | undefined;
     const server = createServer({ maxHeaderSize: 4096, requestTimeout: 3000, headersTimeout: 3000 }, (req, res) => {
       if (!boot) return answer(res, 503, { code: "unavailable" });
+      if (commands && req.method === "POST" && req.url === BUSINESS_PATH) {
+        void commands(req, res, boot).catch(() => res.destroy());
+        return;
+      }
       respond(req, res, boot, used);
     });
     server.setTimeout(3000, socket => socket.destroy());

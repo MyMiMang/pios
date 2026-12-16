@@ -54,7 +54,7 @@ export type VerifyInput = Readonly<
 /** Host commands. Never accept a caller-supplied authority or filesystem path from the console. */
 export type CompanyCommand = Readonly<
   | { kind: "console.snapshot" }
-  | { kind: "events.after"; cursor: Cursor; limit?: number }
+  | { kind: "events.after"; cursor: Cursor; limit?: number; waitMs?: number }
   | { kind: "company.initialize"; setup: CompanySetup }
   | { kind: "message.submit"; message: MessageInput }
   | { kind: "executive.configure"; expectedRev: number; selection: ModelPick }
@@ -80,7 +80,9 @@ export type RoleCommand = Readonly<
   | { kind: "department.archive"; departmentId: DepartmentId; expectedRev: number }
   | { kind: "task.depend"; prerequisite: TaskId; dependent: TaskId }
   | { kind: "task.review"; taskId: TaskId; expectedRev: number; decision: "pass" | "return"; note: string }
-  | { kind: "approval.request"; approval: Omit<ApprovalRequest, "runId"> }
+  | { kind: "approval.request"; approval: Readonly<{ kind: "question"; action: ApprovalAction }> }
+  | { kind: "task.report"; result: ArtifactId }
+  | { kind: "department.view" | "mission.view" | "task.view" }
   | { kind: "artifact.submit"; artifact: ArtifactInput }
   | { kind: "artifact.revise"; parentId: ArtifactId; artifact: ArtifactInput }
   | { kind: "artifact.review"; id: ArtifactId; note: string }

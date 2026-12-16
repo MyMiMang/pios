@@ -30,7 +30,7 @@ for (const { name, text } of entries) {
   const company = name.startsWith("packages/company/");
   function visit(node) {
     assert(node.kind !== ts.SyntaxKind.AnyKeyword, name + ": explicit any");
-    if ((name.startsWith("packages/") || name === "apps/desktop/sidecar.ts") &&
+    if ((name.startsWith("packages/") || /^apps\/desktop\/[^/]+\.ts$/.test(name)) &&
         (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier) {
       const spec = node.moduleSpecifier.text;
       assert(spec.startsWith("node:") || spec.startsWith("."), name + ": undeclared runtime dependency");
@@ -38,8 +38,9 @@ for (const { name, text } of entries) {
         const resolved = posix.normalize(posix.join(posix.dirname(name), spec));
         const allowed = name.split("/")[1];
         const deps = { contracts: [], company: ["contracts", "platform"], platform: ["contracts"],
-          runtime: ["contracts"], desktop: ["company", "contracts", "platform"] };
-        assert([allowed, ...(deps[allowed] ?? [])].some(key => resolved.startsWith("packages/" + key + "/src/")),
+          runtime: ["contracts"], desktop: ["company", "contracts", "platform", "runtime"] };
+        assert((allowed === "desktop" && /^apps\/desktop\/[\w-]+\.ts$/.test(resolved)) ||
+          [allowed, ...(deps[allowed] ?? [])].some(key => resolved.startsWith("packages/" + key + "/src/")),
           name + ": dependency outside layer " + spec);
       }
     }

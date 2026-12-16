@@ -1,0 +1,134 @@
+import { createHash, createHmac, randomBytes } from "node:crypto";
+import { request, type IncomingMessage, type ServerResponse } from "node:http";
+import {
+  BUSINESS_PATH, PRODUCT_MANIFEST as product, isHex32, type BusinessCommand, type BusinessReply,
+  type ErrorCode, type IpcResult, type PrivateBootstrap,
+} from "../../contracts/src/index.ts";
+import { verifySidecar } from "./client.ts";
+import { assertBootstrap, equalProof, permittedOrigin } from "./proof.ts";
+
+export type CommandHandler = (value: unknown, signal: AbortSignal) => Promise<IpcResult<unknown>>;
+const maxInput = 2_097_152, maxOutput = 32 * 1024 * 1024;
+const windowMs = 30_000;
+const timeout = 310_000;
+
+export function commandProof(boot: PrivateBootstrap, side: "command" | "result", origin: string,
+  nonce: string, timestamp: string, body: Buffer, status = 0) {
+  assertBootstrap(boot);
+  if (!permittedOrigin(origin) || !isHex32(nonce) || !/^\d{13}$/.test(timestamp)) throw new Error("bad_request");
+  const i = boot.identity;
+  const components = [side, i.productId, i.instanceId, i.bootId, i.buildId, i.protocolVersion, boot.port, origin,
+    "POST", BUSINESS_PATH, nonce, timestamp, status, createHash("sha256").update(body).digest("hex")];
+  const key = side === "command" ? boot.sessionToken : boot.challengeSecret;
+  return createHmac("sha256", Buffer.from(key, "hex")).update(components.join("\n")).digest("hex");
+}
+function single(req: IncomingMessage, name: string) {
+  const values = req.headersDistinct[name];
+  return values?.length === 1 ? values[0] : undefined;
+}
+
+export function commandRouter(handler: CommandHandler) {
+  const used = new Map<string, number>();
+  let lastTime = Date.now();
+  return async function respond(req: IncomingMessage, res: ServerResponse, boot: PrivateBootstrap) {
+    function reject(status: number, code: ErrorCode) {
+      res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store", Connection: "close" });
+      res.end(JSON.stringify({ ok: false, code }));
+    }
+    const origin = single(req, "origin");
+    if (!origin || !permittedOrigin(origin) || req.socket.remoteAddress !== product.host ||
+      single(req, "host") !== product.host + ":" + boot.port) return reject(403, "origin_denied");
+    const nonce = single(req, "x-pios-challenge"), stamp = single(req, "x-pios-time");
+    const authorization = single(req, "authorization");
+    if (!authorization?.startsWith("Pios-HMAC ") || !isHex32(nonce) || !stamp || !/^\d{13}$/.test(stamp))
+      return reject(401, "unauthorized");
+    const size = Number(single(req, "content-length"));
+    if (single(req, "content-type") !== "application/json" || !Number.isSafeInteger(size) ||
+        size <= 0 || size > maxInput || req.headers["transfer-encoding"] || req.headers.expect)
+      return reject(400, "bad_request");
+    const chunks: Buffer[] = [];
+    let length = 0;
+    for await (const chunk of req) {
+      if (!Buffer.isBuffer(chunk) || (length += chunk.length) > size) return reject(400, "bad_request");
+      chunks.push(chunk);
+    }
+    const body = Buffer.concat(chunks);
+    if (length !== size || !req.complete ||
+        !equalProof(authorization.slice(10), commandProof(boot, "command", origin, nonce, stamp, body)))
+      return reject(401, "unauthorized");
+    const now = Date.now();
+    // A rolled-back clock must not make a previously evicted request valid.
+    lastTime = Math.max(lastTime, now);
+    if (Math.abs(lastTime - Number(stamp)) > windowMs) return reject(401, "unauthorized");
+    for (const [key, until] of used) {
+      if (until >= lastTime) break;
+      used.delete(key);
+    }
+    if (used.has(nonce)) return reject(409, "replay");
+    if (used.size >= 16_384) return reject(503, "unavailable");
+    used.set(nonce, lastTime + windowMs * 2);
+    req.socket.setTimeout(timeout);
+    const connection = new AbortController();
+    const detached = () => connection.abort();
+    res.once("close", detached);
+    let reply: IpcResult<unknown>;
+    try { reply = await handler(JSON.parse(new TextDecoder("utf8", { fatal: true }).decode(body)), connection.signal); }
+    catch { reply = { ok: false, code: "bad_request" }; }
+    finally { res.off("close", detached); }
+    if (connection.signal.aborted) return;
+    let output = Buffer.from(JSON.stringify(reply));
+    if (output.byteLength > maxOutput) output = Buffer.from(JSON.stringify({ ok: false, code: "unavailable" }));
+    const mac = commandProof(boot, "result", origin, nonce, stamp, output, 200);
+    res.writeHead(200, {
+      "Content-Type": "application/json", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+      "Content-Length": output.byteLength, "X-Pios-Proof": mac, Connection: "close",
+    });
+    res.end(output);
+  };
+}
+
+/** Parent-only client. Neither a raw service credential nor the bootstrap is sent on the wire. */
+export function commandClient(boot: PrivateBootstrap, origin = product.desktopOrigin) {
+  assertBootstrap(boot);
+  let verified = false;
+  return async function call<C extends BusinessCommand>(command: C, signal?: AbortSignal): Promise<IpcResult<BusinessReply<C>>> {
+    signal?.throwIfAborted();
+    const body = Buffer.from(JSON.stringify(command));
+    if (!verified || command.kind === "account.put") {
+      await verifySidecar(boot, origin);
+      verified = true;
+    }
+    signal?.throwIfAborted();
+    if (!body.length || body.length > maxInput) throw new Error("bad_request");
+    const nonce = randomBytes(32).toString("hex"), time = String(Date.now());
+    const auth = commandProof(boot, "command", origin, nonce, time, body);
+    const deadline = AbortSignal.timeout(timeout);
+    return new Promise((resolve, reject) => {
+      const req = request({
+        host: product.host, port: boot.port, method: "POST", path: BUSINESS_PATH,
+        agent: false, signal: signal ? AbortSignal.any([deadline, signal]) : deadline, maxHeaderSize: 4096,
+        headers: { Origin: origin, Authorization: "Pios-HMAC " + auth, "X-Pios-Challenge": nonce, "X-Pios-Time": time,
+          "Content-Type": "application/json", "Content-Length": body.length },
+      }, async response => {
+        try {
+          const chunks: Buffer[] = [];
+          let length = 0;
+          for await (const chunk of response) {
+            if (!Buffer.isBuffer(chunk) || (length += chunk.length) > maxOutput) throw new Error();
+            chunks.push(chunk);
+          }
+          const data = Buffer.concat(chunks);
+          if (!response.complete || response.statusCode !== 200 || single(response, "content-type") !== "application/json" ||
+            !equalProof(single(response, "x-pios-proof"), commandProof(boot, "result", origin, nonce, time, data, 200)))
+            throw new Error();
+          const value: unknown = JSON.parse(data.toString("utf8"));
+          if (!value || typeof value !== "object" || !("ok" in value) ||
+            (value.ok === true ? !("value" in value) : value.ok !== false || !("code" in value))) throw new Error();
+          resolve(value as IpcResult<BusinessReply<C>>);
+        } catch { response.destroy(); reject(new Error("identity_mismatch")); }
+      });
+      req.once("error", reject);
+      req.end(body);
+    });
+  };
+}

@@ -17,6 +17,7 @@ pub struct Product {
     desktop_origin: String,
     windows_origin: String,
     handshake_path: String,
+    command_path: String,
 }
 
 pub fn product() -> Product {
@@ -155,10 +156,13 @@ impl Bootstrap {
     }
 }
 
+#[path = "business.rs"]
+mod business;
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn sample() -> Bootstrap {
+    pub(super) fn sample() -> Bootstrap {
         let p = product();
         Bootstrap {
             identity: Identity {

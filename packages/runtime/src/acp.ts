@@ -1,0 +1,86 @@
+import { PRODUCT_MANIFEST as product, type Usage } from "../../contracts/src/index.ts";
+import { runChild, type CliClient, type Launch } from "./cli-child.ts";
+import { count, ensure, isObj, object, text, type Obj } from "./guard.ts";
+import { withBridge, type McpAccess } from "./mcp.ts";
+import type { AdapterIO, RunContext } from "./protocol.ts";
+
+function options(input: unknown) { return Array.isArray(input) ? input.filter(isObj) : []; }
+function values(option: Obj) {
+  return options(option.options).flatMap(row => row.value !== undefined ? [row.value] : options(row.options).map(o => o.value));
+}
+
+async function select(client: CliClient, created: Obj, sessionId: string, ctx: RunContext) {
+  const { model, thinking } = ctx.modelRoute.sent;
+  const native = ctx.modelRoute.transport === "antigravity";
+  let choices = options(created.configOptions);
+  async function set(o: Obj, value: string) {
+    ensure(values(o).includes(value), "unsupported_option", "stale_version");
+    if (o.currentValue === value) return;
+    const res = object(await client.request("session/set_config_option", { sessionId, configId: text(o.id), value }));
+    const refreshed = options(res.configOptions);
+    const echoed = refreshed.find(k => k.id === o.id)?.currentValue;
+    if (echoed != null) ensure(echoed === value, "option_not_applied", "stale_version");
+    if (refreshed.length) choices = refreshed;
+  }
+  const modelOption = choices.find(o => o.category === "model" || o.id === "model");
+  if (modelOption) await set(modelOption, model);
+  else {
+    const models = object(created.models);
+    ensure(options(models.availableModels).some(m => m.modelId === model), "model_unavailable", "unavailable");
+    if (models.currentModelId !== model) await client.request("session/set_model", { sessionId, modelId: model });
+  }
+  const effort = choices.find(o => o.category === "thought_level" || o.id === "effort");
+  // A confirmed full variant id carries its own level; never guess a sibling or a nearest option.
+  if (thinking && (effort || !native)) {
+    ensure(effort, "stale_thinking", "stale_version");
+    await set(effort, thinking);
+  }
+}
+
+function mcp(access: McpAccess) {
+  const { url, authorization } = access;
+  const headers = [{ name: "Authorization", value: authorization }];
+  return { type: "http", name: product.productId, url, headers };
+}
+
+export async function runAcp(ctx: RunContext, io: AdapterIO, launch: Launch, args: string[], native: boolean) {
+  await withBridge(io, async (access, activate) => {
+    await runChild(ctx, io, launch, args, async client => {
+      const init = object(await client.request("initialize", { protocolVersion: 1, clientCapabilities: {} }));
+      ensure(init.protocolVersion === 1, "bad_acp_version");
+      if (access && native) {
+        const caps = object(init.agentCapabilities);
+        ensure(isObj(caps.mcpCapabilities) && caps.mcpCapabilities.http === true, "acp_bridge_unavailable", "denied");
+      }
+      const created = object(await client.request("session/new", {
+        cwd: ctx.workspaceRoot, mcpServers: access ? [mcp(access)] : [],
+      }));
+      const sessionId = text(created.sessionId);
+      await select(client, created, sessionId, ctx);
+      const prompt: Obj[] = [{ type: "text", text: native ? io.system + "\n" + io.prompt : io.prompt }];
+      for (const img of io.images) prompt.push({ type: "image", data: img.base64, mimeType: img.mediaType });
+      let counts: Usage | undefined;
+      activate();
+      io.dispatched(false);
+      const final = object(await client.request("session/prompt", { sessionId, prompt }, async row => {
+        const p = object(row.params ?? {});
+        if (row.id != null) {
+          if (row.method === "session/request_permission")
+            client.respond(row.id, { outcome: { outcome: "cancelled" } });
+          else client.deny(row.id); // no fs, terminal, login or arbitrary callbacks
+          return;
+        }
+        if (row.method !== "session/update" || p.sessionId !== sessionId || io.terminal()) return;
+        const u = object(p.update);
+        if (u.sessionUpdate === "agent_message_chunk" && isObj(u.content) &&
+          u.content.type === "text" && typeof u.content.text === "string") io.delta(u.content.text);
+        if (u.sessionUpdate === "usage_update")
+          counts = { inputTokens: count(u.inputTokens), outputTokens: count(u.outputTokens) };
+      }));
+      ensure(final.stopReason === "end_turn", "acp_incomplete", "unavailable");
+      if (isObj(final.usage))
+        counts = { inputTokens: count(final.usage.inputTokens), outputTokens: count(final.usage.outputTokens) };
+      io.observed(final.modelId, null, counts);
+    }, access);
+  });
+}
