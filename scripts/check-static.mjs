@@ -4,13 +4,14 @@ import ts from "typescript";
 import { PRODUCT_MANIFEST as product, assertProductManifest } from "../packages/contracts/src/index.ts";
 import { files, json, read } from "./files.mjs";
 
+const lockfiles = new Set(["package-lock.json", "apps/desktop/src-tauri/Cargo.lock"]);
 const entries = [...files()];
 for (const file of ["README.md", "AGENTS.md", "docs/ARCHITECTURE.md", "docs/HANDOFF.md",
   "docs/MODULES.md", "docs/THIRD_PARTY_AND_PROVENANCE.md"])
   assert(read(file).trim(), "Required project document: " + file);
 for (const { name, text } of entries) {
   const lines = (text.endsWith("\n") ? text.slice(0, -1) : text).split("\n");
-  assert(lines.length <= 600, name + ": " + lines.length + " lines");
+  if (!lockfiles.has(name)) assert(lines.length <= 600, name + ": " + lines.length + " lines");
   assert(!lines.some(line => /[ \t]$/.test(line)), "Trailing whitespace: " + name);
   assert(!/\.(log|sqlite|pyc|tsbuildinfo)$/.test(name), "Unexpected output: " + name);
 }

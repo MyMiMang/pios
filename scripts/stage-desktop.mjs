@@ -1,7 +1,7 @@
-import { chmodSync, copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { basename, dirname, join } from "node:path";
-import { below, entry, verifyChain } from "../packages/platform/src/hard-guard/index.ts";
+import { basename, dirname, isAbsolute, join } from "node:path";
+import { assertCleanSyntax, below, entry, verifyChain } from "../packages/platform/src/hard-guard/index.ts";
 import { PRODUCT_MANIFEST as product } from "../packages/contracts/src/index.ts";
 import { fileURLToPath } from "node:url";
 import { createIcons } from "./desktop-icons.mjs";
@@ -27,11 +27,47 @@ const files = [
     "business.ts", "runtime-files.ts", "tool-files.ts", "hard-guard/index.ts", "hard-guard/signatures.json"].map(x => "packages/platform/src/" + x),
 ];
 
-/** No environment-selectable destinations. A test may stage under its own repository-local scratch. */
+/** Only the fixed bundle or a runtime child of a repository-local fixture can be cleared. */
+function stagingDirectory(testRoot) {
+  if (testRoot === undefined) return desktopRuntime;
+  if (typeof testRoot !== "string" || !isAbsolute(testRoot) || !below(join(root, ".local", "tmp"), testRoot))
+    throw Error("Invalid fixture destination");
+  assertCleanSyntax(testRoot);
+  return join(testRoot, "runtime");
+}
+
+function clearStaging(base) {
+  verifyChain(base);
+  const original = entry(base);
+  if (!original) return;
+  if (!original.isDirectory() || original.dev !== entry(dirname(base))?.dev) throw Error("Invalid runtime directory");
+
+  // Preflight the entire tree before removing anything. entry uses lstat and rejects links.
+  function inspect(dir) {
+    const names = readdirSync(dir);
+    for (const name of names) {
+      const path = join(dir, name);
+      const item = entry(path);
+      if (!item || item.dev !== original.dev) throw Error("Invalid runtime entry");
+      if (item.isFile()) continue;
+      if (!item.isDirectory() || (dir === base && name === "README.md")) throw Error("Invalid runtime resource");
+      inspect(path);
+    }
+    return names;
+  }
+  for (const name of inspect(base)) {
+    if (name === "README.md") continue;
+    verifyChain(base);
+    const current = entry(base);
+    if (current?.dev !== original.dev || current.ino !== original.ino) throw Error("Runtime directory changed");
+    rmSync(join(base, name), { recursive: true, force: true });
+  }
+}
+
 export function stageRuntime(testRoot) {
-  const base = testRoot ? join(testRoot, "runtime") : desktopRuntime;
-  if (testRoot && !below(join(root, ".local", "tmp"), testRoot)) throw Error("Invalid fixture destination");
   if (!/^24\.(1[2-9]|[2-9]\d)\./.test(process.versions.node)) throw Error("Node 24.12+ required");
+  const base = stagingDirectory(testRoot);
+  clearStaging(base);
   function destination(name) {
     const path = join(base, name);
     verifyChain(path);

@@ -17,13 +17,32 @@ pub struct Sidecar {
 
 impl Sidecar {
     pub fn launch(dir: &Path) -> Result<Self, &'static str> {
+        Self::launch_with_home(dir, None)
+    }
+
+    fn launch_with_home(dir: &Path, home_override: Option<&Path>) -> Result<Self, &'static str> {
         let node = dir.join(if cfg!(windows) { "node.exe" } else { "node" });
         let mut cmd = Command::new(node);
         cmd.arg(dir.join("apps/desktop/sidecar.ts"))
             .current_dir(dir).env_clear()
             .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
-        for key in ["HOME", "USERPROFILE", "LOCALAPPDATA", "XDG_DATA_HOME", "SystemRoot"] {
-            if let Some(v) = env::var_os(key) { cmd.env(key, v); }
+        // Override only this child. Concurrent tests must never change the parent's environment.
+        for key in ["HOME", "USERPROFILE", "LOCALAPPDATA", "XDG_DATA_HOME"] {
+            if let Some(home) = home_override {
+                cmd.env(key, home);
+            } else if let Some(v) = env::var_os(key) {
+                cmd.env(key, v);
+            }
+        }
+        if let Some(home) = home_override {
+            for key in [
+                "TMPDIR", "TMP", "TEMP", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME",
+            ] {
+                cmd.env(key, home);
+            }
+        }
+        if let Some(v) = env::var_os("SystemRoot") {
+            cmd.env("SystemRoot", v);
         }
         #[cfg(windows)]
         {
@@ -72,5 +91,195 @@ impl Drop for Sidecar {
         }
         let _ = self.child.kill();
         let _ = self.child.wait();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Sidecar;
+    use ring::rand::{SecureRandom, SystemRandom};
+    use serde_json::{json, Value};
+    use std::{
+        fs,
+        io::Read,
+        path::{Path, PathBuf},
+    };
+
+    struct TestHome(PathBuf);
+
+    impl TestHome {
+        fn new() -> Self {
+            // A repository-relative TMPDIR can itself be inside a protected product tree.
+            // Use a new, exclusive directory under the canonical OS scratch root.
+            #[cfg(unix)]
+            let tmp = Path::new("/tmp").canonicalize().unwrap();
+            #[cfg(windows)]
+            let tmp = std::env::temp_dir().canonicalize().unwrap();
+            let mut nonce = [0; 16];
+            SystemRandom::new().fill(&mut nonce).unwrap();
+            let path = tmp.join(format!("pios-sidecar-{}", hex::encode(nonce)));
+            let mut builder = fs::DirBuilder::new();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                builder.mode(0o700);
+            }
+            builder.create(&path).expect("create fresh sidecar home");
+            // Install the cleanup guard only after exclusive creation, before any assertions.
+            let home = Self(path);
+            assert_eq!(home.0.canonicalize().unwrap(), home.0);
+            home
+        }
+
+        fn path(&self) -> &Path {
+            // The Node path guard expects an ordinary drive path, not a Windows device prefix.
+            #[cfg(windows)]
+            if let Some(drive_path) = self.0.to_str().unwrap().strip_prefix(r"\\?\") {
+                return Path::new(drive_path);
+            }
+            &self.0
+        }
+    }
+
+    impl Drop for TestHome {
+        fn drop(&mut self) {
+            let result = fs::remove_dir_all(&self.0);
+            if !std::thread::panicking() {
+                result.expect("remove isolated sidecar home");
+            }
+        }
+    }
+
+    fn launch(home: &TestHome) -> Result<Sidecar, &'static str> {
+        let runtime = Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime");
+        Sidecar::launch_with_home(&runtime, Some(home.path()))
+    }
+
+    fn identity(sidecar: &mut Sidecar) -> Value {
+        serde_json::to_value(sidecar.verify().expect("verify staged Node")).unwrap()
+    }
+
+    fn command(sidecar: &mut Sidecar, request: Value) -> Value {
+        let reply = sidecar
+            .connection()
+            .unwrap()
+            .command(request)
+            .expect("signed response");
+        assert_eq!(reply["ok"], true, "command failed: {}", reply["code"]);
+        reply["value"].clone()
+    }
+
+    fn initialize(sidecar: &mut Sidecar) -> Value {
+        let platform = match std::env::consts::OS {
+            "macos" => "darwin",
+            "windows" => "win32",
+            other => other,
+        };
+        // Register only local metadata. No credential, model request, or provider is needed.
+        command(
+            sidecar,
+            json!({
+                "kind": "channel.put", "expectedRevision": 0,
+                "channel": {
+                    "id": "offline", "kind": "openai-compatible", "endpoint": "http://127.0.0.1:1",
+                    "models": [{"id": "test", "platform": platform, "capabilities": {
+                        "supportsTools": true, "supportsStreaming": false, "supportsAbort": true,
+                        "nativeExecution": false, "supportsFast": false, "requiresIsolatedHome": false,
+                        "supportsImageInput": false, "history": "ephemeral", "exactThinkingLevels": []
+                    }}]
+                }
+            }),
+        );
+        command(
+            sidecar,
+            json!({
+                "kind": "account.put", "expectedRevision": 1,
+                "account": {"channel": "offline", "id": "local", "auth": "anonymous", "proxyId": null}
+            }),
+        );
+        command(
+            sidecar,
+            json!({
+                "kind": "company.initialize", "setup": {
+                    "allowedModels": [{"provider": "offline", "model": "test"}],
+                    "executive": {
+                        "title": "总经理", "persona": "核对事实", "responsibilities": ["验收"],
+                        "modelRoute": {"provider": "offline", "model": "test", "thinking": null, "fast": false},
+                        "skillRefs": [], "toolCaps": [], "workspaceTemplate": "private", "hireReason": "测试"
+                    }
+                }
+            }),
+        )
+    }
+
+    #[test]
+    fn staged_node_authenticates_commands_and_reopens_the_same_ledger() {
+        let manifest: Value = serde_json::from_str(include_str!(
+            "../../../../packages/contracts/src/product.json"
+        ))
+        .unwrap();
+        let home = TestHome::new();
+        let mut first = launch(&home).expect("run npm run stage:desktop before cargo test");
+        let initial = identity(&mut first);
+        assert_eq!(initial["productId"], "pios");
+        assert_eq!(initial["protocolVersion"], 1);
+        for key in ["productId", "protocolVersion", "buildId"] {
+            assert_eq!(initial[key], manifest[key]);
+        }
+        let view = command(&mut first, json!({"kind": "runtime.view"}));
+        assert_eq!(
+            view,
+            json!({"revision": 0, "channels": [], "accounts": [], "proxies": []})
+        );
+        let snapshot = json!({"kind": "console.snapshot"});
+        assert_eq!(
+            first
+                .connection()
+                .unwrap()
+                .command(snapshot.clone())
+                .unwrap(),
+            json!({"ok": false, "code": "not_found"})
+        );
+        let company = initialize(&mut first);
+        let console = command(&mut first, snapshot.clone());
+        assert!(company["id"].is_string());
+        assert!(company["executiveRoleId"].is_string());
+        assert_eq!(console["company"], company);
+        assert_eq!(console["executive"]["kind"], "executive");
+        assert_eq!(console["executive"]["id"], company["executiveRoleId"]);
+        assert_eq!(console["messages"], json!([]));
+        assert_eq!(console["missions"], json!([]));
+        assert_eq!(console["snapshotSeq"], console["cursor"]);
+        assert!(console["cursor"].as_u64().unwrap() > 0);
+        drop(first);
+
+        let name = manifest["productName"].as_str().unwrap();
+        let data = match std::env::consts::OS {
+            "macos" => home.path().join("Library/Application Support").join(name),
+            "windows" => home.path().join(name),
+            _ => home.path().join(manifest["productId"].as_str().unwrap()),
+        };
+        let db = data.join(manifest["dbFileName"].as_str().unwrap());
+        let mut header = [0; 16];
+        fs::File::open(db).unwrap().read_exact(&mut header).unwrap();
+        assert_eq!(&header, b"SQLite format 3\0");
+        let mut second = launch(&home).expect("writer lock must be released on drop");
+        let reopened = identity(&mut second);
+        assert_eq!(reopened["instanceId"], initial["instanceId"]);
+        assert_ne!(reopened["bootId"], initial["bootId"]);
+        assert_eq!(command(&mut second, snapshot), console);
+        drop(second);
+    }
+
+    #[test]
+    fn staged_node_refuses_a_second_writer_but_not_an_independent_home() {
+        let home = TestHome::new();
+        let other = TestHome::new();
+        let mut first = launch(&home).unwrap();
+        let initial = identity(&mut first);
+        assert!(launch(&home).is_err(), "concurrent writer admitted");
+        let mut second = launch(&other).unwrap();
+        assert_ne!(identity(&mut second)["instanceId"], initial["instanceId"]);
+        assert_eq!(identity(&mut first), initial);
     }
 }
