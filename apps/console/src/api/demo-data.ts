@@ -3,6 +3,8 @@ import type {
   DepartmentId, DepartmentView, Id, InboxMessage, MessageId, Mission, MissionId,
   ModelPick, RoleId, RoleView, RunId, SegmentId, TaskId, VersionId,
 } from "@pios/contracts";
+import { createDefaultDemoRuntime, createOnboardingDemoRuntime } from "./demo-runtime.ts";
+import { emptyHostSnapshot } from "./host-projection.ts";
 import type {
   ApprovalDisplay, BossRule, ChatItem, ConsoleProjection, ConsoleSettings,
   FileDetail, GrowthLearning, MissionProgressNote, SpecialistScene,
@@ -82,8 +84,37 @@ export function createDemoSettings(): ConsoleSettings {
   };
 }
 
+export function createOnboardingDemoProjection(): ConsoleProjection {
+  const { runtimeView, cliStatus } = createOnboardingDemoRuntime();
+  return {
+    initialized: false,
+    runtimeView,
+    cliStatus,
+    toolPolicy: null,
+    ruleBook: null,
+    evolution: null,
+    privateScopes: [],
+    workerScenes: [],
+    completedFinalArtifactIds: [],
+    snapshot: emptyHostSnapshot(),
+    artifacts: [],
+    missionTrees: {},
+    unresolvedEffects: [],
+    chat: [],
+    missionNotes: {},
+    approvals: [],
+    scenes: {},
+    fileDetails: {},
+    learnings: [],
+    rules: [],
+    settings: createDemoSettings(),
+    allPaused: false,
+  };
+}
+
 export function createEmptyDemoProjection(): ConsoleProjection {
-  const execPick: ModelPick = { provider: "api", model: "claude-opus-4-6", thinking: "高", fast: true };
+  const { runtimeView, cliStatus } = createDefaultDemoRuntime();
+  const execPick: ModelPick = { provider: "api", model: "claude-opus-4-6", thinking: "high", fast: true };
   const executive = makeRole({
     id: "role-gm",
     kind: "executive",
@@ -103,10 +134,11 @@ export function createEmptyDemoProjection(): ConsoleProjection {
       allowedModels: [
         { provider: "api", model: "claude-opus-4-6" },
         { provider: "api", model: "gpt-5-4" },
+        { provider: "deepseek", model: "deepseek-chat" },
         { provider: "antigravity", model: "gemini-4-neon" },
         { provider: "codex", model: "gpt-5-4-codex" },
-        { provider: "claude", model: "claude-opus-local" },
-        { provider: "opencode", model: "deepseek-r2" },
+        { provider: "claude", model: "opus[1m]" },
+        { provider: "claude", model: "sonnet[1m]" },
       ],
       orgRev: 1,
       rulesEpoch: 1,
@@ -123,7 +155,8 @@ export function createEmptyDemoProjection(): ConsoleProjection {
   };
   return {
     initialized: true,
-    runtimeView: null,
+    runtimeView,
+    cliStatus,
     toolPolicy: null,
     ruleBook: null,
     evolution: null,
@@ -150,12 +183,13 @@ export function createEmptyDemoProjection(): ConsoleProjection {
 }
 
 export function createDefaultDemoProjection(): ConsoleProjection {
+  const { runtimeView, cliStatus } = createDefaultDemoRuntime();
   const now = Date.now();
-  const gmPick: ModelPick = { provider: "api", model: "claude-opus-4-6", thinking: "高", fast: true };
-  const agyPick: ModelPick = { provider: "antigravity", model: "gemini-4-neon", thinking: "极高", fast: true };
-  const gptPick: ModelPick = { provider: "api", model: "gpt-5-4", thinking: "高", fast: true };
-  const codexPick: ModelPick = { provider: "codex", model: "gpt-5-4-codex", thinking: "高", fast: true };
-  const claudeLocalPick: ModelPick = { provider: "claude", model: "claude-opus-local", thinking: "高", fast: false };
+  const gmPick: ModelPick = { provider: "api", model: "claude-opus-4-6", thinking: "high", fast: true };
+  const agyPick: ModelPick = { provider: "antigravity", model: "gemini-4-neon", thinking: "xhigh", fast: false };
+  const gptPick: ModelPick = { provider: "api", model: "gpt-5-4", thinking: "high", fast: true };
+  const codexPick: ModelPick = { provider: "codex", model: "gpt-5-4-codex", thinking: "high", fast: true };
+  const claudeLocalPick: ModelPick = { provider: "claude", model: "opus[1m]", thinking: "high", fast: false };
 
   const deptLaunchId = "dept-launch" as DepartmentId;
   const deptOpsId = "dept-ops" as DepartmentId;
@@ -302,10 +336,12 @@ export function createDefaultDemoProjection(): ConsoleProjection {
       allowedModels: [
         { provider: "api", model: "claude-opus-4-6" },
         { provider: "api", model: "gpt-5-4" },
+        { provider: "api", model: "gemini-2-5-pro" },
+        { provider: "deepseek", model: "deepseek-chat" },
         { provider: "antigravity", model: "gemini-4-neon" },
         { provider: "codex", model: "gpt-5-4-codex" },
-        { provider: "claude", model: "claude-opus-local" },
-        { provider: "opencode", model: "deepseek-r2" },
+        { provider: "claude", model: "opus[1m]" },
+        { provider: "claude", model: "sonnet[1m]" },
       ],
       orgRev: 3, rulesEpoch: 2,
     },
@@ -521,7 +557,7 @@ export function createDefaultDemoProjection(): ConsoleProjection {
   ];
 
   return {
-    initialized: true, runtimeView: null, toolPolicy: null, ruleBook: null, evolution: null, privateScopes: [], workerScenes: [],
+    initialized: true, runtimeView, cliStatus, toolPolicy: null, ruleBook: null, evolution: null, privateScopes: [], workerScenes: [],
     completedFinalArtifactIds: recent.map(a => a.id),
     snapshot, artifacts: recent, missionTrees: {}, unresolvedEffects: [],
     chat, missionNotes, approvals, scenes, fileDetails, learnings, rules,

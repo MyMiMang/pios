@@ -1,10 +1,11 @@
 import {
-  PRODUCT_MANIFEST as product, type Company, type MemoryId, type MemoryPartition, type MemoryView,
-  type ModelRef, type PrivateScope, type RoleView, type RuntimeView, type SettingsChange,
-  type ToolPolicy, type ToolSwitches,
+  PRODUCT_MANIFEST as product, type CliStatus, type Company, type MemoryId, type MemoryPartition,
+  type MemoryView, type PrivateScope, type RoleView, type RuntimeView, type ToolPolicy,
+  type ToolSwitches,
 } from "@pios/contracts";
 import type { PrivateScopeOption } from "../api/learning-format.ts";
 import type { ConsoleSettings, SettingsTab, ThemePref } from "../api/types.ts";
+import type { ModelWorkbenchActions } from "../state/useModelWorkbenchActions.ts";
 import { ArrowLeftIcon, CpuIcon, DbIcon, InfoIcon, MonitorIcon } from "./Icons.tsx";
 import { SettingsMemoryPanel } from "./SettingsMemoryPanel.tsx";
 import { SettingsModelsPanel } from "./SettingsModelsPanel.tsx";
@@ -16,6 +17,8 @@ interface SettingsWorkbenchProps {
   readonly activeTab: SettingsTab;
   readonly settings: ConsoleSettings;
   readonly runtimeView: RuntimeView | null;
+  readonly cliStatus: CliStatus | null;
+  readonly modelActions: ModelWorkbenchActions;
   readonly toolPolicy: ToolPolicy | null;
   readonly policySavingKey: keyof ToolSwitches | null;
   readonly privateScopes: readonly PrivateScopeOption[];
@@ -33,9 +36,6 @@ interface SettingsWorkbenchProps {
     >
   ) => void;
   readonly onToggleToolSwitch: (key: keyof ToolSwitches) => void;
-  readonly onSwitchAgy: (id: string) => void;
-  readonly onChangeRuntimeSettings: (change: SettingsChange, successMsg?: string) => Promise<RuntimeView | null>;
-  readonly onUpdateAllowedModels: (models: readonly ModelRef[]) => Promise<boolean>;
   readonly onSetTheme: (pref: ThemePref) => void;
   readonly onSearchMemory: (input: {
     readonly query: string;
@@ -57,6 +57,8 @@ export function SettingsWorkbench({
   activeTab,
   settings,
   runtimeView,
+  cliStatus,
+  modelActions,
   toolPolicy,
   policySavingKey,
   privateScopes,
@@ -69,9 +71,6 @@ export function SettingsWorkbench({
   onClose,
   onToggleSetting,
   onToggleToolSwitch,
-  onSwitchAgy,
-  onChangeRuntimeSettings,
-  onUpdateAllowedModels,
   onSetTheme,
   onSearchMemory,
   onPromoteMemory,
@@ -114,15 +113,11 @@ export function SettingsWorkbench({
         <div className="settings-inner">
           {activeTab === "models" && (
             <SettingsModelsPanel
-              isDemo={isDemo}
-              settings={settings}
               runtimeView={runtimeView}
+              cliStatus={cliStatus}
               company={company}
               executive={executive}
-              onToggleSetting={k => onToggleSetting(k)}
-              onSwitchAgy={onSwitchAgy}
-              onChangeRuntimeSettings={onChangeRuntimeSettings}
-              onUpdateAllowedModels={onUpdateAllowedModels}
+              actions={modelActions}
             />
           )}
 

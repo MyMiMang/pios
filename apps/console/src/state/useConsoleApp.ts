@@ -16,6 +16,7 @@ import {
 import { useDemoActions } from "./useDemoActions.ts";
 import { isLearningTriggerEvent, useHostLiveSync } from "./useHostLiveSync.ts";
 import { useLearningActions } from "./useLearningActions.ts";
+import { useModelWorkbenchActions } from "./useModelWorkbenchActions.ts";
 
 export type ActiveModal =
   | null
@@ -163,12 +164,15 @@ export function useConsoleApp() {
     void verifyHost();
   }, [verifyHost]);
 
+  const cliChangedHandlerRef = useRef<() => Promise<void>>(async () => {});
+
   const activeStreams = useHostLiveSync({
     transport,
     identity,
     initialized: Boolean(data?.initialized),
     initialCursor: data?.snapshot.cursor ?? 0,
     onReconcile: refreshProjection,
+    onCliChanged: () => cliChangedHandlerRef.current(),
   });
 
   const executiveChannels = data?.runtimeView
@@ -550,17 +554,16 @@ export function useConsoleApp() {
   }, []);
 
   const learning = useLearningActions({
-    transport,
-    data,
-    setData,
-    syncSelectionDefaults,
-    showToast,
-    handleApiError,
-    bumpMemorySync,
+    transport, data, setData, syncSelectionDefaults, showToast, handleApiError, bumpMemorySync,
   });
 
+  const modelWorkbench = useModelWorkbenchActions({
+    transport, data, setData, changeRuntimeSettings, updateAllowedModels, showToast, handleApiError,
+  });
+  cliChangedHandlerRef.current = modelWorkbench.handleCliChanged;
+
   return {
-    gate, data, activeStreams, executiveChannels, memorySyncSeq, learning,
+    gate, data, activeStreams, executiveChannels, memorySyncSeq, learning, modelWorkbench,
     view, setView, settingsOpen, setSettingsOpen, settingsTab, setSettingsTab,
     drawerOpen, setDrawerOpen, exampleMenuOpen, setExampleMenuOpen,
     selectedRoleId, setSelectedRoleId, selectedArtifactId, setSelectedArtifactId,

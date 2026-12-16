@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { CompanyEventEnvelope, Identity } from "@pios/contracts";
+import type { CliChannelKind, CompanyEventEnvelope, Identity } from "@pios/contracts";
 import { isConsoleApiError } from "../api/ipc-errors.ts";
 import type { ConsoleTransport, StreamDraft } from "../api/types.ts";
 
@@ -9,6 +9,7 @@ interface HostLiveSyncParams {
   readonly initialized: boolean;
   readonly initialCursor: number;
   readonly onReconcile: (events?: readonly CompanyEventEnvelope[]) => Promise<number>;
+  readonly onCliChanged?: (channelKind: CliChannelKind | "all") => Promise<void>;
 }
 
 const LONG_POLL_MS = 4000;
@@ -39,22 +40,24 @@ export function useHostLiveSync({
   initialized,
   initialCursor,
   onReconcile,
+  onCliChanged,
 }: HostLiveSyncParams): readonly StreamDraft[] {
   const [streams, setStreams] = useState<readonly StreamDraft[]>([]);
   const reconcileRef = useRef(onReconcile);
   reconcileRef.current = onReconcile;
+  const cliChangedRef = useRef(onCliChanged);
+  cliChangedRef.current = onCliChanged;
   const initCursorRef = useRef(initialCursor);
   initCursorRef.current = initialCursor;
+  const initializedRef = useRef(initialized);
+  initializedRef.current = initialized;
 
+  // Durable company event loop: runs only after company initialization.
   useEffect(() => {
-    if (!transport || transport.mode !== "host" || !initialized) {
-      setStreams([]);
+    if (!transport || transport.mode !== "host" || !initialized || !transport.eventsAfter) {
       return;
     }
     const eventsAfter = transport.eventsAfter;
-    const streamAfter = transport.streamAfter;
-    if (!eventsAfter || !streamAfter) return;
-
     let cancelled = false;
     // Keep events.after cursor strictly independent; never jump over unconsumed events with scene watermarks.
     let eventCursor = initCursorRef.current;
@@ -62,12 +65,12 @@ export function useHostLiveSync({
     async function runEventLoop() {
       while (!cancelled) {
         try {
-          let page = await eventsAfter!(eventCursor, LONG_POLL_MS);
+          let page = await eventsAfter(eventCursor, LONG_POLL_MS);
           if (cancelled) return;
           const batch: CompanyEventEnvelope[] = [...page.events];
           eventCursor = page.nextCursor;
           while (page.hasMore && !cancelled) {
-            page = await eventsAfter!(eventCursor, 0);
+            page = await eventsAfter(eventCursor, 0);
             if (cancelled) return;
             eventCursor = page.nextCursor;
             batch.push(...page.events);
@@ -90,6 +93,21 @@ export function useHostLiveSync({
       }
     }
 
+    void runEventLoop();
+    return () => {
+      cancelled = true;
+    };
+  }, [transport, identity, initialized]);
+
+  // Ephemeral stream loop: runs in host mode BEFORE and AFTER initialization so cli.changed works during onboarding.
+  useEffect(() => {
+    if (!transport || transport.mode !== "host" || !transport.streamAfter) {
+      setStreams([]);
+      return;
+    }
+    const streamAfter = transport.streamAfter;
+    let cancelled = false;
+
     async function runStreamLoop() {
       let bootId = identity?.bootId;
       let streamCursor = 0;
@@ -101,7 +119,7 @@ export function useHostLiveSync({
 
       while (!cancelled) {
         try {
-          const page = await streamAfter!(streamCursor, bootId, LONG_POLL_MS);
+          const page = await streamAfter(streamCursor, bootId, LONG_POLL_MS);
           if (cancelled) return;
           const bootChanged = Boolean(bootId && page.bootId !== bootId);
           if (page.gap || bootChanged) {
@@ -110,7 +128,8 @@ export function useHostLiveSync({
             bootId = page.bootId;
             streamCursor = page.nextCursor;
             try {
-              await reconcileRef.current();
+              await cliChangedRef.current?.("all");
+              if (initializedRef.current) await reconcileRef.current();
             } catch {
               // Retry on next cycle.
             }
@@ -120,10 +139,17 @@ export function useHostLiveSync({
           bootId = page.bootId;
           streamCursor = page.nextCursor;
           let sawSettled = false;
+          let touchedDrafts = false;
+          const cliChangedKinds = new Set<CliChannelKind>();
 
           for (const frame of page.frames) {
+            if (frame.kind === "cli.changed") {
+              cliChangedKinds.add(frame.channelKind);
+              continue;
+            }
             const key = `${frame.runId}:${frame.attempt}`;
             if (frame.kind === "started") {
+              touchedDrafts = true;
               drafts.set(key, {
                 key,
                 runId: frame.runId,
@@ -133,6 +159,7 @@ export function useHostLiveSync({
                 text: "",
               });
             } else if (frame.kind === "delta") {
+              touchedDrafts = true;
               const prev = drafts.get(key);
               drafts.set(key, {
                 key,
@@ -143,13 +170,22 @@ export function useHostLiveSync({
                 text: (prev?.text ?? "") + frame.text,
               });
             } else if (frame.kind === "settled") {
+              touchedDrafts = true;
               drafts.delete(key);
               sawSettled = true;
             }
           }
 
-          if (page.frames.length > 0) flush();
-          if (sawSettled && !cancelled) {
+          if (touchedDrafts) flush();
+          if (cliChangedKinds.size > 0 && !cancelled) {
+            const firstKind = cliChangedKinds.size === 1 ? [...cliChangedKinds][0]! : "all";
+            try {
+              await cliChangedRef.current?.(firstKind);
+            } catch {
+              // Follow-up poll will recover.
+            }
+          }
+          if (sawSettled && initializedRef.current && !cancelled) {
             try {
               await reconcileRef.current();
             } catch {
@@ -163,14 +199,12 @@ export function useHostLiveSync({
       }
     }
 
-    void runEventLoop();
     void runStreamLoop();
-
     return () => {
       cancelled = true;
       setStreams([]);
     };
-  }, [transport, identity, initialized]);
+  }, [transport, identity]);
 
   return streams;
 }

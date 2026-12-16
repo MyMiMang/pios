@@ -145,14 +145,17 @@ export function useDemoActions({
     showToast("已切换反重力隔离账号");
   }, [transport, setData, showToast]);
 
-  const runDemoScenario = useCallback(async (scenario: "empty" | "pause" | "dept" | "growth" | "reset") => {
+  const runDemoScenario = useCallback(async (scenario: "empty" | "onboarding" | "pause" | "dept" | "growth" | "reset") => {
     setExampleMenuOpen(false);
     if (!transport?.loadScenario) return;
-    const proj = await transport.loadScenario(scenario === "empty" ? "empty" : "default");
+    const mode = scenario === "onboarding" ? "onboarding" : (scenario === "empty" ? "empty" : "default");
+    const proj = await transport.loadScenario(mode);
     setData(proj);
     syncSelectionDefaults(proj);
     setReplyMissionId(null);
-    if (scenario === "dept") {
+    if (scenario === "onboarding") {
+      showToast("已切入首次引导体验，可预览服务商预设拉取与官方订阅工具安装登录");
+    } else if (scenario === "dept") {
       setView("departments");
       showToast("点右边「我来接手操作」试试接管网页");
     } else if (scenario === "growth") {

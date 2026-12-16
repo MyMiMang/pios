@@ -1,0 +1,499 @@
+import { useState } from "react";
+import type {
+  CliChannelStatus, ModelDefinition, ModelRef, RuntimeView,
+} from "@pios/contracts";
+import { formatCliInlineError } from "../api/ipc-errors.ts";
+import {
+  formatBytesMB, formatCapabilityBadges, formatCheckedTime, formatCliAccountBadge,
+  formatInstallPhaseLabel, suggestUniqueChannelId, type CliToolMeta,
+} from "../api/model-presets.ts";
+import type { ModelWorkbenchActions } from "../state/useModelWorkbenchActions.ts";
+import { CustomProxyPicker } from "./CustomProxyPicker.tsx";
+
+interface CliToolCardProps {
+  readonly meta: CliToolMeta;
+  readonly status: CliChannelStatus | null;
+  readonly runtimeView: RuntimeView;
+  readonly actions: ModelWorkbenchActions;
+  readonly allowedModelKeys?: ReadonlySet<string> | undefined;
+  readonly execModelKey?: string | undefined;
+  readonly onToggleCompanyModel?: ((provider: string, model: string) => Promise<void>) | undefined;
+}
+
+export function CliToolCard({
+  meta,
+  status,
+  runtimeView,
+  actions,
+  allowedModelKeys,
+  execModelKey,
+  onToggleCompanyModel,
+}: CliToolCardProps) {
+  const [installProxyId, setInstallProxyId] = useState<string | null>(null);
+  const [quickProxyId, setQuickProxyId] = useState<string | null>(null);
+  const [showAddAcc, setShowAddAcc] = useState(false);
+  const [newAccId, setNewAccId] = useState("");
+  const [newAccProxyId, setNewAccProxyId] = useState<string | null>(null);
+  const [modelsExpanded, setModelsExpanded] = useState(true);
+  const [togglingKey, setTogglingKey] = useState<string | null>(null);
+
+  const channels = runtimeView.channels.filter(c => c.kind === meta.kind);
+  const channelIds = new Set(channels.map(c => c.id));
+  const accounts = runtimeView.accounts.filter(a => channelIds.has(a.channel));
+  const activeAccount = accounts.find(a => a.active) ?? accounts[0] ?? null;
+  const activeChannel = activeAccount
+    ? channels.find(c => c.id === activeAccount.channel) ?? channels[0] ?? null
+    : channels[0] ?? null;
+
+  const installed = status?.installed ?? false;
+  const op = status?.operation ?? null;
+  const progress = status?.progress ?? null;
+  const isInstalling = op === "install";
+  const isLoggingIn = op === "login";
+  const isProbing = op === "probe";
+  const hasBusyOp = op !== null;
+  const cardBusy = actions.cliBusyKey !== null;
+
+  const activeAccKey = activeAccount ? `${activeAccount.channel}:${activeAccount.id}` : null;
+  const activeAccStatus = activeAccKey ? status?.accounts[activeAccKey] : undefined;
+  const probedModels: readonly ModelDefinition[] = (activeAccStatus?.models?.length
+    ? activeAccStatus.models
+    : activeChannel?.models) ?? [];
+
+  const handleOpenAddAcc = () => {
+    if (!showAddAcc) {
+      const existingAccIds = accounts.map(a => a.id);
+      setNewAccId(suggestUniqueChannelId("work", existingAccIds));
+      setNewAccProxyId(null);
+    }
+    setShowAddAcc(v => !v);
+  };
+
+  const handleCreateAccount = async (startLogin: boolean) => {
+    const ok = await actions.quickAddCliAccount(meta.kind, newAccId, newAccProxyId, startLogin);
+    if (ok) {
+      setShowAddAcc(false);
+      setNewAccId("");
+      setNewAccProxyId(null);
+    }
+  };
+
+  const handleEnableAll = async () => {
+    if (!activeChannel || probedModels.length === 0) return;
+    const refs: ModelRef[] = probedModels.map(m => ({ provider: activeChannel.id, model: m.id }));
+    await actions.enableModelsForCompany(refs);
+  };
+
+  const renderInstallStatusBadge = () => {
+    if (isInstalling) return <span className="tag tag-accent">安装中…</span>;
+    if (installed) {
+      return (
+        <span className="tag tag-ok">
+          已就绪{status?.version ? ` · v${status.version}` : ""}
+        </span>
+      );
+    }
+    if (status && !status.availableVersion) {
+      return <span className="tag tag-warn">暂不支持当前系统</span>;
+    }
+    return (
+      <span className="tag">
+        未安装{status?.availableVersion ? `（官方版本 v${status.availableVersion}）` : ""}
+      </span>
+    );
+  };
+
+  const renderProgress = () => {
+    if (!isInstalling || !progress) return null;
+    const knownTotal = progress.totalBytes !== null && progress.totalBytes > 0;
+    const pct = knownTotal
+      ? Math.min(100, Math.round((progress.downloadedBytes / progress.totalBytes!) * 100))
+      : null;
+
+    return (
+      <div className="cli-progress-box" data-cli-progress={meta.kind} role="status" aria-live="polite">
+        <div className="cli-progress-head">
+          <strong>{formatInstallPhaseLabel(progress.phase)}</strong>
+          <span className="tabular cli-progress-bytes">
+            {knownTotal
+              ? `已下载 ${formatBytesMB(progress.downloadedBytes)} / ${formatBytesMB(progress.totalBytes!)}（${pct}%）`
+              : `已下载 ${formatBytesMB(progress.downloadedBytes)}`}
+          </span>
+        </div>
+        {knownTotal ? (
+          <progress
+            className="cli-progress-bar"
+            value={progress.downloadedBytes}
+            max={progress.totalBytes!}
+            aria-label={`${meta.name} 安装进度`}
+          />
+        ) : (
+          <progress className="cli-progress-bar" aria-label={`${meta.name} 正在安装`} />
+        )}
+        <div style={{ display: "flex", justifyContent: "flex-end" }}>
+          <button
+            type="button"
+            className="btn btn-sm btn-danger-ghost"
+            data-cli-cancel-install={meta.kind}
+            disabled={cardBusy}
+            onClick={() => void actions.cancelCliInstall(meta.kind)}
+          >
+            取消安装
+          </button>
+        </div>
+      </div>
+    );
+  };
+
+  const componentError = !hasBusyOp ? formatCliInlineError(status?.error ?? null) : null;
+
+  return (
+    <article className="cli-tool-card" data-cli-card={meta.kind}>
+      <div className="cli-tool-head">
+        <div className="cli-tool-title-block">
+          <div className="saved-channel-title-row">
+            <h3>{meta.name}</h3>
+            {renderInstallStatusBadge()}
+          </div>
+          <p className="cli-tool-desc">{meta.desc}</p>
+        </div>
+
+        {!installed && !isInstalling && (
+          <div className="cli-install-controls">
+            <CustomProxyPicker
+              compact
+              id={`cli-install-proxy-${meta.kind}`}
+              proxies={runtimeView.proxies}
+              value={installProxyId}
+              placeholder="通过固定代理下载（可选）"
+              onChange={setInstallProxyId}
+            />
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              data-cli-install={meta.kind}
+              disabled={cardBusy || (status !== null && !status.availableVersion)}
+              onClick={() => void actions.installCli(meta.kind, installProxyId)}
+            >
+              一键安装
+            </button>
+          </div>
+        )}
+      </div>
+
+      {renderProgress()}
+
+      {componentError && (
+        <div className="notice-box warn" role="alert" data-cli-error={meta.kind}>
+          {componentError}
+        </div>
+      )}
+
+      {isLoggingIn && status?.channel && status.accountId && (
+        <div className="cli-login-banner" data-cli-login-banner={meta.kind} role="status" aria-live="polite">
+          <div className="cli-login-banner-body">
+            <span className="dot accent stream-dot" />
+            <div>
+              <strong>正在登录账号「{status.accountId}」</strong>
+              <div>{meta.loginGuide}</div>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="btn btn-sm btn-danger-ghost"
+            data-cli-cancel-login={`${status.channel}:${status.accountId}`}
+            disabled={cardBusy}
+            onClick={() => void actions.cancelCliLogin(status.channel!, status.accountId!)}
+          >
+            取消登录
+          </button>
+        </div>
+      )}
+
+      <div className="cli-accounts-section">
+        <div className="cli-accounts-head">
+          <span className="api-section-label">
+            独立隔离账号（{accounts.length}）
+          </span>
+          {accounts.length > 0 && (
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost"
+              data-cli-add-more={meta.kind}
+              onClick={handleOpenAddAcc}
+            >
+              {showAddAcc ? "收起" : "+ 添加更多隔离账号"}
+            </button>
+          )}
+        </div>
+
+        {accounts.length === 0 ? (
+          <div className="cli-empty-acc-bar">
+            <div className="cli-empty-acc-copy">
+              {installed
+                ? "组件已就绪。点右侧按钮立即创建一个独立隔离账号并开始登录，完成后自动同步全部真实模型。"
+                : "安装后即可一键创建独立账号登录；也可以先建好账号并绑定固定代理。"}
+            </div>
+            <div className="cli-empty-acc-actions">
+              {runtimeView.proxies.length > 0 && (
+                <CustomProxyPicker
+                  compact
+                  proxies={runtimeView.proxies}
+                  value={quickProxyId}
+                  placeholder="绑定固定代理（可选）"
+                  onChange={setQuickProxyId}
+                />
+              )}
+              <button
+                type="button"
+                className={`btn btn-sm ${installed ? "btn-primary" : "btn-soft"}`}
+                data-cli-quick-login={meta.kind}
+                disabled={cardBusy || hasBusyOp}
+                onClick={() => void actions.quickAddCliAccount(meta.kind, "main", quickProxyId, installed)}
+              >
+                {installed ? "添加独立账号并登录" : "先添加独立账号"}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="cli-account-list">
+            {accounts.map(acc => {
+              const accKey = `${acc.channel}:${acc.id}`;
+              const accSt = status?.accounts[accKey];
+              const badge = formatCliAccountBadge(meta.kind, accSt);
+              const isThisLoggingIn = isLoggingIn && status?.channel === acc.channel && status.accountId === acc.id;
+              const isThisProbing = isProbing && status?.channel === acc.channel && status.accountId === acc.id;
+              const accErr = !isThisLoggingIn && !isThisProbing ? formatCliInlineError(accSt?.error ?? null) : null;
+              const hasLocalAuth = Boolean(accSt?.loggedIn || acc.configured || accSt?.credentialsPresent);
+
+              return (
+                <div key={accKey} className="cli-account-row" data-cli-account={accKey}>
+                  <div className="cli-account-info">
+                    <div className="saved-channel-title-row">
+                      <strong>{acc.id}</strong>
+                      {acc.active && <span className="tag tag-ok">当前使用</span>}
+                      <span className={`tag${badge.tone === "ok" ? " tag-ok" : badge.tone === "accent" ? " tag-accent" : badge.tone === "warn" ? " tag-warn" : badge.tone === "danger" ? " tag-danger" : ""}`}>
+                        {badge.label}
+                      </span>
+                      <span className="tag">
+                        {acc.proxyId ? `固定代理：${acc.proxyId}` : "直连出口"}
+                      </span>
+                    </div>
+                    <div className="cli-account-meta">
+                      <span>上次检测：{formatCheckedTime(accSt?.lastCheckedAt ?? null)}</span>
+                      {accErr && <span className="cli-account-err">· {accErr}</span>}
+                    </div>
+                  </div>
+
+                  <div className="cli-account-actions">
+                    {isThisLoggingIn ? (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-danger-ghost"
+                        disabled={cardBusy}
+                        onClick={() => void actions.cancelCliLogin(acc.channel, acc.id)}
+                      >
+                        取消登录
+                      </button>
+                    ) : (
+                      <>
+                        {installed && (
+                          <button
+                            type="button"
+                            className={`btn btn-sm ${accSt?.loggedIn ? "btn-ghost" : "btn-primary"}`}
+                            data-cli-login-btn={accKey}
+                            disabled={cardBusy || hasBusyOp}
+                            onClick={() => void actions.startCliLogin(acc.channel, acc.id)}
+                          >
+                            {accSt?.loggedIn ? "重新登录" : "登录"}
+                          </button>
+                        )}
+                        {installed && (
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-soft"
+                            data-cli-probe-btn={accKey}
+                            disabled={cardBusy || hasBusyOp}
+                            onClick={() => void actions.probeCli(acc.channel, acc.id, true)}
+                          >
+                            {isThisProbing ? "检测中…" : (accSt?.loggedIn ? "刷新模型" : "检测状态")}
+                          </button>
+                        )}
+                        {!acc.active && (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            data-cli-select-btn={accKey}
+                            disabled={cardBusy || hasBusyOp}
+                            onClick={() => void actions.changeSettings(
+                              {
+                                kind: "account.select",
+                                expectedRevision: runtimeView.revision,
+                                channel: acc.channel,
+                                accountId: acc.id,
+                                drain: "wait",
+                              },
+                              `已将「${acc.id}」设为当前使用账号`,
+                            )}
+                          >
+                            设为当前使用
+                          </button>
+                        )}
+                        {hasLocalAuth && (
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-ghost"
+                            data-cli-logout-btn={accKey}
+                            disabled={cardBusy || hasBusyOp}
+                            onClick={() => void actions.logoutCli(acc.channel, acc.id)}
+                          >
+                            退出登录
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-danger-ghost"
+                          data-cli-remove-acc={accKey}
+                          disabled={cardBusy || hasBusyOp}
+                          onClick={() => void actions.changeSettings(
+                            {
+                              kind: "account.remove",
+                              expectedRevision: runtimeView.revision,
+                              channel: acc.channel,
+                              accountId: acc.id,
+                            },
+                            `已移除独立账号「${acc.id}」`,
+                          )}
+                        >
+                          移除账号
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {showAddAcc && (
+          <div className="inline-form-box" data-cli-add-form={meta.kind}>
+            <div className="api-section-label">添加新的独立隔离账号（不同账号可绑定不同代理，互不串号）</div>
+            <div className="form-grid-2">
+              <label className="field-label">
+                <span>账号备注</span>
+                <input
+                  type="text"
+                  className="text-input"
+                  autoCorrect="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  value={newAccId}
+                  onChange={e => setNewAccId(e.target.value)}
+                  placeholder="例如 jp-work 或 backup-2"
+                />
+              </label>
+              <div className="field-label">
+                <span>绑定固定代理（可选）</span>
+                <CustomProxyPicker
+                  proxies={runtimeView.proxies}
+                  value={newAccProxyId}
+                  onChange={setNewAccProxyId}
+                />
+              </div>
+            </div>
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, flexWrap: "wrap" }}>
+              <button type="button" className="btn btn-sm btn-ghost" onClick={() => setShowAddAcc(false)}>取消</button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={cardBusy || hasBusyOp}
+                onClick={() => void handleCreateAccount(false)}
+              >
+                仅保存账号
+              </button>
+              {installed && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  disabled={cardBusy || hasBusyOp}
+                  onClick={() => void handleCreateAccount(true)}
+                >
+                  保存并立即登录
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {probedModels.length > 0 && activeChannel && (
+        <div className="cli-models-section" data-cli-models={meta.kind}>
+          <div className="cli-models-head">
+            <button
+              type="button"
+              className="cli-models-toggle"
+              aria-expanded={modelsExpanded}
+              onClick={() => setModelsExpanded(v => !v)}
+            >
+              <span>{modelsExpanded ? "▾" : "▸"} 已同步的真实模型（{probedModels.length}）</span>
+            </button>
+            {allowedModelKeys && (
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost"
+                onClick={() => void handleEnableAll()}
+              >
+                全部启用到公司
+              </button>
+            )}
+          </div>
+
+          {modelsExpanded && (
+            <div className="cli-model-grid">
+              {probedModels.map(m => {
+                const badges = formatCapabilityBadges(m.capabilities);
+                const key = `${activeChannel.id}\0${m.id}`;
+                const enabled = allowedModelKeys?.has(key) ?? false;
+                const isExec = execModelKey === key;
+                const familyCount = m.family ? Object.keys(m.family.variants).length : 0;
+
+                return (
+                  <div key={m.id} className="cli-model-pill-card">
+                    <div className="cli-model-pill-top">
+                      <strong>{m.id}</strong>
+                      {allowedModelKeys && onToggleCompanyModel && (
+                        <button
+                          type="button"
+                          className={`btn btn-sm ${enabled ? "btn-soft" : "btn-ghost"}`}
+                          style={{ height: 24, padding: "0 8px", fontSize: 11.5 }}
+                          disabled={isExec || togglingKey === key}
+                          onClick={async () => {
+                            setTogglingKey(key);
+                            try { await onToggleCompanyModel(activeChannel.id, m.id); }
+                            finally { setTogglingKey(null); }
+                          }}
+                        >
+                          {isExec ? "总经理使用中" : (enabled ? "公司已启用" : "+ 启用到公司")}
+                        </button>
+                      )}
+                    </div>
+                    <div className="cap-badge-row">
+                      {badges.map(b => (
+                        <span key={b.label} className={`tag${b.tone === "ok" ? " tag-ok" : " tag-accent"}`}>
+                          {b.label}
+                        </span>
+                      ))}
+                      {familyCount > 0 && <span className="tag">原生变体 {familyCount} 档</span>}
+                      {badges.length === 0 && familyCount === 0 && <span className="tag">标准对话</span>}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+    </article>
+  );
+}

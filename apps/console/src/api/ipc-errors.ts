@@ -17,6 +17,19 @@ const KNOWN_CODES: ReadonlySet<string> = new Set<ErrorCode>([
   "circuit_open",
   "busy",
   "integrity_error",
+  "proxy_unavailable",
+  "provider_rejected",
+  "transport_failed",
+  "request_timeout",
+  "model_unavailable",
+  "integrity_mismatch",
+  "unsafe_archive",
+  "not_installed",
+  "unsupported_platform",
+  "login_required",
+  "login_failed",
+  "probe_failed",
+  "cancelled",
 ]);
 
 const REFRESH_CODES: ReadonlySet<string> = new Set<ErrorCode>([
@@ -30,6 +43,10 @@ export type CommandErrorContext =
   | "general"
   | "message_submit_mission"
   | "runtime_settings"
+  | "api_discovery"
+  | "api_test"
+  | "channel_remove"
+  | "cli_manage"
   | "approval"
   | "company_models"
   | "onboarding"
@@ -57,13 +74,102 @@ export class ConsoleApiError extends Error {
   }
 }
 
+export function formatCliInlineError(code: ErrorCode | null): string | null {
+  if (!code) return null;
+  switch (code) {
+    case "login_required":
+      return "尚未登录，请先点「登录」完成官方授权。";
+    case "model_unavailable":
+      return "已登录，但这个账号下暂未返回可用模型，请稍后点「刷新模型」重试。";
+    case "login_failed":
+      return "官方授权登录未能完成，请重试或检查网络与固定代理设置。";
+    case "probe_failed":
+      return "暂时无法核实登录状态或模型列表，请稍后点「刷新模型」再试。";
+    case "proxy_unavailable":
+      return "固定代理连不上，已拦截直连，请检查代理服务是否在线。";
+    case "request_timeout":
+      return "连接超时，请检查网络或代理设置后重试。";
+    case "transport_failed":
+      return "网络连接失败，请检查网络状态后重试。";
+    case "provider_rejected":
+      return "对方服务拒绝了请求或返回内容异常，请稍后再试。";
+    case "not_installed":
+      return "该组件尚未安装，请先点「一键安装」。";
+    case "unsupported_platform":
+      return "当前电脑系统暂未提供该组件的官方发布包。";
+    case "integrity_mismatch":
+    case "unsafe_archive":
+    case "integrity_error":
+      return "下载文件校验未通过或压缩包路径不安全，已自动拦截清理，请重试。";
+    case "cancelled":
+      return "已取消本次操作。";
+    case "denied":
+      return "当前网络策略或安全限制拦截了该操作，请检查网络或代理配置。";
+    case "unauthorized":
+      return "认证未通过，请重新登录。";
+    case "busy":
+      return "当前正有任务或维护操作在进行，请稍候再试。";
+    default:
+      return "操作未能完成，请稍后重试。";
+  }
+}
+
 export function mapErrorCodeToChinese(
   code: ErrorCode | "transport_error",
   context: CommandErrorContext = "general",
 ): string {
+  if (code === "proxy_unavailable") {
+    return "固定代理连不上，已拦截直连，请检查代理服务是否在线。";
+  }
+  if (code === "provider_rejected") {
+    return context === "api_discovery" || context === "api_test"
+      ? "地址填错了、接口不兼容，或服务商拒绝了模型列表请求，请核对地址和协议类型。"
+      : "对方服务拒绝了请求或返回的目录无效，请稍后再试。";
+  }
+  if (code === "model_unavailable") {
+    return context === "cli_manage"
+      ? "已登录，但未在这个账号下找到可用模型。"
+      : "服务已连通，但未在模型列表里找到指定型号。";
+  }
+  if (code === "request_timeout") {
+    return "连接超时，请检查网络、服务地址或固定代理后再试。";
+  }
+  if (code === "transport_failed") {
+    return context === "api_discovery" || context === "api_test"
+      ? "连不上这个地址，请检查网址是否填写正确，或本地服务是否已经启动。"
+      : "网络连接失败，请检查网络和代理设置后再试。";
+  }
+  if (code === "not_installed") {
+    return "这个官方组件尚未安装，请先点「一键安装」。";
+  }
+  if (code === "unsupported_platform") {
+    return "当前电脑系统暂未提供该官方组件的发布版本。";
+  }
+  if (code === "integrity_mismatch" || code === "unsafe_archive") {
+    return "下载文件完整性校验未通过或压缩包不安全，已自动拦截清理，请稍后重试。";
+  }
+  if (code === "login_required") {
+    return "这个账号尚未登录，请先完成官方授权登录。";
+  }
+  if (code === "login_failed") {
+    return "官方授权登录未能完成，请重新尝试或检查网络与代理设置。";
+  }
+  if (code === "probe_failed") {
+    return "暂时无法核实登录状态或模型目录，请稍后点「刷新模型」重试。";
+  }
+  if (code === "cancelled") {
+    return "已取消本次操作。";
+  }
+
   if (code === "busy") {
     if (context === "message_submit_mission") {
       return "这个项目已经进入收尾复核，暂时收不进新补充。已帮你刷新最新进度，你可以直接查看结果或另发一条新消息。";
+    }
+    if (context === "channel_remove") {
+      return "这个渠道正有请求在运行中，请稍候片刻再删除。";
+    }
+    if (context === "cli_manage") {
+      return "该组件正有安装、登录、检测或对话任务在运行，请先等它结束或取消当前操作。";
     }
     if (context === "runtime_settings") {
       return "这个渠道正有任务在跑，请先等它干完，或在切账号时选「立刻停下切换」。";
@@ -72,6 +178,15 @@ export function mapErrorCodeToChinese(
   }
 
   if (code === "conflict") {
+    if (context === "channel_remove") {
+      return "这个渠道的模型还有总经理或员工在用，请先给他们换个模型、并取消启用后再删。";
+    }
+    if (context === "api_discovery" || context === "api_test") {
+      return "刷新已存渠道时地址、协议与固定代理必须与原设置一致；如需换新地址或协议，请新建一个渠道。";
+    }
+    if (context === "cli_manage") {
+      return "当前没有正在进行中的对应操作，已为你同步最新状态。";
+    }
     if (context === "approval") {
       return "这张确认卡的状态刚刚变动过，已同步最新进度，请核对后再决定。";
     }
@@ -113,6 +228,12 @@ export function mapErrorCodeToChinese(
   }
 
   if (code === "denied") {
+    if (context === "api_discovery" || context === "api_test") {
+      return "安全保护拦截了这个地址，请确认使用安全的线上网址或本机服务地址，且不要在网址里附带账号密码或参数。";
+    }
+    if (context === "cli_manage") {
+      return "当前网络策略或离线限制阻止了官方组件访问，请检查网络或代理设置。";
+    }
     if (context === "tools_policy") {
       return "当前安全保护边界不允许调整这项开关，已保留现有设置。";
     }
@@ -142,6 +263,12 @@ export function mapErrorCodeToChinese(
   }
 
   if (code === "bad_request") {
+    if (context === "api_discovery" || context === "api_test") {
+      return "请检查填写的服务地址格式和密钥，地址须以安全网址或本机地址开头，且不能带多余参数。";
+    }
+    if (context === "cli_manage") {
+      return "请求信息不完整，请刷新后重试。";
+    }
     if (context === "tools_policy") {
       return "未检测到需要改动的开关项，请重新确认后再保存。";
     }
@@ -163,6 +290,16 @@ export function mapErrorCodeToChinese(
     return "填写的信息格式有误，请检查名称、接口地址、代理格式或必填项后再试。";
   }
 
+  if (code === "unauthorized") {
+    if (context === "api_discovery" || context === "api_test") {
+      return "密钥无效或无权访问，请检查访问密钥后再试。";
+    }
+    if (context === "cli_manage") {
+      return "认证未通过，请重新完成官方登录。";
+    }
+    return "本机安全连接需要重新核验，请回到桌面应用重试。";
+  }
+
   switch (code) {
     case "stale_version":
       return "配置或模型选项刚刚更新过，已帮你同步最新状态，请重新确认。";
@@ -178,7 +315,6 @@ export function mapErrorCodeToChinese(
       return "这一步连续失败太多次，已自动停下来保护，请检查模型渠道后再试。";
     case "integrity_error":
       return "文件校验未通过，为保护数据安全已停止读取。";
-    case "unauthorized":
     case "origin_denied":
     case "replay":
     case "identity_mismatch":
