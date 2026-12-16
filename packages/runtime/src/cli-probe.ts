@@ -1,0 +1,133 @@
+import type { CliChannelKind, ModelDefinition } from "../../contracts/src/index.ts";
+import { requiresLogin, type CliClient } from "./cli-child.ts";
+import { cliModels, googleModels, openCodeModels } from "./cli-models.ts";
+import { probeAuthList, probeRpc, probeText, runLogin, withProfile, type ProcessSpec, type Profile } from "./cli-process.ts";
+import { codexServerArgs, initializeCodex } from "./codex.ts";
+import { ensure, isObj, object, parse, RuntimeError, text, type Obj } from "./guard.ts";
+import type { RuntimeFiles } from "./settings.ts";
+import { terminalLogin, type TerminalAuth } from "./terminal-auth.ts";
+
+const loginArgs: Record<CliChannelKind, readonly string[]> = {
+  antigravity: ["acp", "--login"], codex: ["login"], "claude-code": ["auth", "login"], opencode: ["auth", "login"],
+};
+export async function login(files: RuntimeFiles, profile: Profile, signal: AbortSignal, fake?: TerminalAuth) {
+  await withProfile(files, profile, true, signal, async (spec, area) => {
+    const { kind } = profile;
+    const cmd = spec(loginArgs[kind]);
+    const run = () => terminalLogin(cmd, area.tmp, signal, true);
+    const ok = kind === "antigravity" || kind === "opencode"
+      ? await (fake ? fake({ kind, signal, run }) : terminalLogin(cmd, area.tmp, signal)) : await runLogin(cmd, signal);
+    ensure(ok, "login_failed", "login_failed");
+  });
+}
+
+type Result = Readonly<{ loggedIn: boolean; models: readonly ModelDefinition[] }>;
+type Command = (flags: readonly string[]) => ProcessSpec;
+const absent: Result = { loggedIn: false, models: [] };
+
+function authInfo(data: Obj): boolean | undefined {
+  if (data.authRequired === true || data.loginRequired === true || data.authenticated === false ||
+      data.loggedIn === false || data.isLoggedIn === false || data.account === null) return false;
+  if (data.loggedIn === true || data.authenticated === true || data.isLoggedIn === true) return true;
+  const account = data.account;
+  if (isObj(account)) {
+    if (account.loggedIn === false || account.authenticated === false) return false;
+    if (account.loggedIn === true || account.authenticated === true) return true;
+    return ["email", "organization", "type", "subscriptionType", "tokenSource", "apiKeySource"].some(k =>
+      typeof account[k] === "string" && account[k] && account[k] !== "none") || undefined;
+  }
+}
+
+async function probeCodex(rpc: CliClient): Promise<Result> {
+  await initializeCodex(rpc);
+  const auth = object(await rpc.request("account/read", { refreshToken: false }));
+  if (authInfo(auth) !== true) return absent;
+  const rows: unknown[] = [], seen = new Set<string>();
+  let cursor: string | null = null;
+  for (let page = 0; page < 10; page++) {
+    const result = object(await rpc.request("model/list", cursor ? { cursor } : {}));
+    ensure(Array.isArray(result.data), "bad_catalog", "probe_failed");
+    rows.push(...result.data);
+    if (!result.nextCursor) return { loggedIn: true, models: cliModels("codex", rows) };
+    cursor = text(result.nextCursor, 4096);
+    ensure(!seen.has(cursor), "catalog_loop", "probe_failed");
+    seen.add(cursor);
+  }
+  throw new RuntimeError("incomplete_catalog", "probe_failed");
+}
+
+async function probeClaude(command: Command, signal: AbortSignal): Promise<Result> {
+  const args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+    "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--no-session-persistence"];
+  const info = await probeRpc(command(args), signal, async rpc => {
+    rpc.write({ type: "control_request", request_id: "probe-1", request: { subtype: "initialize" } });
+    for (;;) {
+      const frame = await rpc.next();
+      if (frame.type === "control_request") {
+        rpc.write({ type: "control_response", response: { subtype: "error", request_id: frame.request_id, error: "Denied" } });
+        continue;
+      }
+      if (frame.type !== "control_response") continue;
+      const reply = object(frame.response);
+      if (reply.request_id !== "probe-1") continue;
+      if (requiresLogin(reply.error)) throw new RuntimeError("login_required", "login_required");
+      ensure(reply.subtype === "success", "probe_failed", "probe_failed");
+      const nested = isObj(reply.response) ? reply.response : undefined;
+      const outer = authInfo(reply), inner = nested && authInfo(nested);
+      return { models: nested?.models ?? reply.models,
+        loggedIn: outer === false || inner === false ? false : inner ?? outer };
+    }
+  });
+  // A model menu alone can be returned before sign-in.
+  let known = info.loggedIn;
+  if (known === undefined) known = authInfo(parse(await probeText(command(["auth", "status", "--json"]), signal)));
+  if (!known) return absent;
+  ensure(Array.isArray(info.models), "bad_catalog", "probe_failed");
+  return { loggedIn: true, models: cliModels("claude-code", info.models) };
+}
+
+async function probeAcp(command: Command, native: boolean, signal: AbortSignal): Promise<Result> {
+  const listing = native ? await probeText(command(["models"]), signal).catch((error: unknown) => {
+    if (signal.aborted || !(error instanceof RuntimeError) || error.reason !== "probe_failed") throw error;
+    return "";
+  }) : "";
+  const spec = command(["acp"]);
+  const created = await probeRpc(spec, signal, async rpc => {
+    const init = object(await rpc.request("initialize", { protocolVersion: 1, clientCapabilities: {} }));
+    ensure(init.protocolVersion === 1, "protocol_mismatch", "probe_failed");
+    if (authInfo(init) === false) return null;
+    const session = object(await rpc.request("session/new", { cwd: spec.cwd, mcpServers: [] }));
+    if (authInfo(session) === false) return null;
+    text(session.sessionId);
+    return { session, authenticated: authInfo(session) ?? authInfo(init) };
+  });
+  if (!created) return absent;
+  if (native) {
+    const found = googleModels(listing);
+    return { loggedIn: true, models: found.length ? found :
+      googleModels(openCodeModels(created.session).map(m => m.id).join("\n")) };
+  }
+  // OpenCode can start with only a public catalog and no authorized provider.
+  if (!created.authenticated && !await probeAuthList(command(["auth", "list"]), signal)) return absent;
+  return { loggedIn: true, models: openCodeModels(created.session) };
+}
+
+/** Probe allows metadata and authentication requests only. It never creates a model turn. */
+export async function probe(files: RuntimeFiles, who: Profile, parent: AbortSignal): Promise<Result> {
+  const signal = AbortSignal.any([parent, AbortSignal.timeout(35_000)]);
+  try {
+    return await withProfile(files, who, false, signal, async command => {
+      switch (who.kind) {
+        case "codex": return probeRpc(command(codexServerArgs()), signal, probeCodex);
+        case "claude-code": return probeClaude(command, signal);
+        case "antigravity": return probeAcp(command, true, signal);
+        case "opencode": return probeAcp(command, false, signal);
+      }
+    });
+  } catch (error) {
+    parent.throwIfAborted();
+    if (signal.aborted) throw new RuntimeError("request_timeout", "request_timeout");
+    if (error instanceof RuntimeError && error.code === "login_required") return absent;
+    throw error;
+  }
+}

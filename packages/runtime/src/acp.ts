@@ -29,7 +29,7 @@ async function select(client: CliClient, created: Obj, sessionId: string, ctx: R
     ensure(options(models.availableModels).some(m => m.modelId === model), "model_unavailable", "unavailable");
     if (models.currentModelId !== model) await client.request("session/set_model", { sessionId, modelId: model });
   }
-  const effort = choices.find(o => o.category === "thought_level" || o.id === "effort");
+  const effort = choices.find(o => o.category === "thought_level" || o.id === "effort" || o.id === "thought_level");
   // A confirmed full variant id carries its own level; never guess a sibling or a nearest option.
   if (thinking && (effort || !native)) {
     ensure(effort, "stale_thinking", "stale_version");

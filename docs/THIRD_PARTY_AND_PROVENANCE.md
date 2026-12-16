@@ -52,3 +52,17 @@ npm 直接版本和所需传递项的归档元数据来自基线锁文件的依�
 - `@pios/learning`、v5 迁移、来源过滤、脱敏、反例检查、版本回滚和主台组合为本仓实现。使用 Node 24 内置加密、取消信号、计时器、SQLite 与本仓契约。锁文件仅增加本地学习包、工作区链接和桌面包对其的本地引用；无新增第三方运行时、开发依赖、原生扩展或许可变更。
 - Hindsight 是可选查询服务的对接目标，不是本版随包软件。未引入、复制、修改或加载其 SDK、服务、索引和模型。测试用内存替身提供候选与故障，不访问真实外部服务。实际部署前须另行核对服务版本、许可、数据驻留、独立根目录、鉴权、退出与删除策略。当前接口只读，远端旧副本不可作本地事实源。
 - 软件演进只存结构化人审建议，不下载、安装、生成可运行补丁或改写上游程序。未修改桌面 Rust 工程、上游模型 SDK、设备驱动或依赖目录。
+
+## M7a · 按需获取的官方 CLI 与校验来源
+
+基线 `main@533e166`。仅固化公开发行信息，不将厂商二进制、账号、临时下载物或外部项目源码加入版本库、侧车和开发依赖。入口由实际包内目录核对，不把平台名称当路径。
+
+| 组件 | 固定来源与版本 | 许可核对边界 |
+|---|---|---|
+| Antigravity | `antigravity-cli@1.5.4-5037094733742080`。只读核对 `ctx-v2-main/third-party.json` 的同名公开发布记录；Google Storage 的 6 个地址，SHA-256 由十六进制无损转 SRI。Windows 为独立 exe，其他为 tar.gz | 适用 Google 官方条款，未主张再分发许可 |
+| Codex | `@openai/codex@0.167.0` 的六个原生平台别名，按真实版本 `0.167.0-<os>-<arch>` 查官方 npm 注册表。入口 `package/vendor/<triple>/bin/codex[.exe]` | 注册表标注 Apache-2.0；附带组件仍须单独核对 |
+| Claude Code | `@anthropic-ai/claude-code-<os>-<arch>@2.1.322`，入口 `package/claude[.exe]` | 原生包指向其 LICENSE.md，遵守 Anthropic 条款 |
+| OpenCode | `opencode-<os>-<arch>@1.19.5`（Windows 发布名为 windows），入口 `package/bin/opencode[.exe]` | 主包标注 MIT；原生包及附属内容按供应商实际许可核对 |
+
+- 逐平台核对 macOS/Linux/Windows 的 x64 与 arm64。三个 npm 系列按父包平台映射查询 `https://registry.npmjs.org` 的具体版本，采用各条 `dist.tarball` 和 `dist.integrity`（SHA-512），没有交给 npm 执行安装脚本。只读核对时，24 份公开发布物的实际下载摘要均匹配，未运行其程序。完整细目位于 `packages/platform/src/managed-releases.json`。
+- 安装、归档解析、登录交接及协议探测由本项目基于 Node 24 内置能力实现。仅明确安装时下载对应程序；应用未提供其他来源选择和全局更新。修改固定清单需重新核对来源、摘要、入口和许可。来源核对不等于厂商登录实测、代码签名鉴定或法律许可审计。

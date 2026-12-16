@@ -42,7 +42,8 @@ async function* frames(child: ChildProcessWithoutNullStreams) {
   if (buffer.trim()) yield parse(buffer);
 }
 
-function client(child: ChildProcessWithoutNullStreams, io: AdapterIO, signal: AbortSignal) {
+export function rpcClient(child: ChildProcessWithoutNullStreams, io: Pick<AdapterIO, "timeoutMs" | "toolWaitMs">,
+  signal: AbortSignal) {
   const input = frames(child);
   let serial = 0;
   const write = (row: Obj) => {
@@ -86,6 +87,8 @@ function client(child: ChildProcessWithoutNullStreams, io: AdapterIO, signal: Ab
     for (;;) {
       const row = await next();
       if (row.method === undefined && row.id === id) {
+        if (row.error && requiresLogin(row.error, method === "session/new" || params.protocolVersion === 1))
+          throw new RuntimeError("login_required", "login_required");
         ensure(!row.error && row.result !== undefined, "cli_request_rejected", "unavailable");
         return row.result;
       }
@@ -95,7 +98,15 @@ function client(child: ChildProcessWithoutNullStreams, io: AdapterIO, signal: Ab
   }
   return { next, write, respond, deny, request };
 }
-export type CliClient = ReturnType<typeof client>;
+export type CliClient = ReturnType<typeof rpcClient>;
+
+/** Never pass through CLI diagnostics (they can contain account data or an authorization URL). */
+export function requiresLogin(error: unknown, acp = false) {
+  const detail = error && typeof error === "object" && "message" in error ? error.message : error;
+  const code = error && typeof error === "object" && "code" in error ? error.code : null;
+  return (acp && code === -32000) || code === 401 ||
+    (typeof detail === "string" && /not[ _-]*(?:logged|signed)[ _-]*in|unauth(?:orized|enticated)|auth(?:entication)?[ _-]*required|(?:sign|log)[ _-]*in[ _-]*(?:required|first)|please[ _-]*(?:sign|log)[ _-]*in/i.test(detail));
+}
 
 /** One owned child per execution session, never a shared CLI hub. No shell, no ambient account environment. */
 export async function runChild(ctx: RunContext, io: AdapterIO, launch: Launch, args: string[],
@@ -132,7 +143,7 @@ async function childProcess(ctx: RunContext, io: AdapterIO, launch: Launch, args
   try {
     await once(child, "spawn");
     io.assertLive();
-    await operate(client(child, io, ctx.abortSignal));
+    await operate(rpcClient(child, io, ctx.abortSignal));
   } catch (err) {
     ctx.abortSignal.throwIfAborted();
     if (err instanceof RuntimeError) throw err;

@@ -94,7 +94,7 @@ export function commandClient(boot: PrivateBootstrap, origin = product.desktopOr
   return async function call<C extends BusinessCommand>(command: C, signal?: AbortSignal): Promise<IpcResult<BusinessReply<C>>> {
     signal?.throwIfAborted();
     const body = Buffer.from(JSON.stringify(command));
-    if (!verified || command.kind === "account.put") {
+    if (!verified || ["account.put", "channel.models.discover", "channel.test"].includes(command.kind)) {
       await verifySidecar(boot, origin);
       verified = true;
     }

@@ -1,4 +1,4 @@
-import { isLearningCommandName, type ApprovalAction, type ApprovalKind, type RoleCommand } from "../../packages/contracts/src/index.ts";
+import { isLearningCommandName, isSettingsCommandName, type ApprovalAction, type ApprovalKind, type RoleCommand } from "../../packages/contracts/src/index.ts";
 import type { ExecutionTool } from "../../packages/tools/src/index.ts";
 import type { RunContext, ToolDefinition } from "../../packages/runtime/src/index.ts";
 
@@ -68,7 +68,7 @@ export function installedTools(extra: readonly HostTool[]) {
     },
   };
   for (const tool of [count, ...extra]) {
-    if (isLearningCommandName(tool.name)) throw new Error("Owner command is not an execution tool");
+    if (isLearningCommandName(tool.name) || isSettingsCommandName(tool.name)) throw new Error("Owner command is not an execution tool");
     if (catalog.has(tool.name) || tools.has(tool.name)) throw new Error("Duplicate tool");
     tools.set(tool.name, tool);
   }

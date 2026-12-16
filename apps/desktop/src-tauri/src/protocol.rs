@@ -11,6 +11,7 @@ const UNAVAILABLE: &str = "unavailable";
 #[serde(rename_all = "camelCase")]
 pub struct Product {
     product_id: String,
+    env_prefix: String,
     protocol_version: u32,
     build_id: String,
     host: String,
@@ -26,6 +27,10 @@ pub fn product() -> Product {
 }
 
 impl Product {
+    pub fn offline_key(&self) -> String {
+        format!("{}OFFLINE", self.env_prefix)
+    }
+
     pub fn hello(&self) -> Result<(String, String)> {
         let mut nonce = [0u8; 32];
         SystemRandom::new().fill(&mut nonce).map_err(|_| UNAVAILABLE)?;

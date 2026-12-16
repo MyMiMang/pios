@@ -12,8 +12,9 @@ import { ensure, RuntimeError } from "./guard.ts";
  * A localhost CONNECT relay, never an open proxy. Only this child knows the temporary credential.
  * The host dials the assigned proxy (not the destination). No client headers cross that boundary.
  */
-export async function withCliEgress(ctx: RunContext, io: AdapterIO, launch: Launch, access: McpAccess | null,
-  run: (isolated: Launch) => Promise<void>) {
+type EgressIO = Pick<AdapterIO, "timeoutMs" | "assertLive"> & { account: Pick<AdapterIO["account"], "proxy"> };
+export async function withCliEgress<T>(ctx: Pick<RunContext, "abortSignal">, io: EgressIO,
+  launch: Launch, access: McpAccess | null, run: (isolated: Launch) => Promise<T>) {
   const proxy = io.account.proxy;
   if (!proxy) return run(launch);
   const wrap = launch.program.localPortsOnly;
@@ -81,9 +82,14 @@ export async function withCliEgress(ctx: RunContext, io: AdapterIO, launch: Laun
       for (const k of ["ALL_PROXY", "HTTP_PROXY", "HTTPS_PROXY", "all_proxy", "http_proxy", "https_proxy"])
         Object.assign(env, { [k]: local });
       const args = [...boundary.args, launch.program.file, ...launch.program.args];
-      await run({ ...launch, program: { file: boundary.file, args }, env });
-      ensure(!failure, "proxy_unavailable", "unavailable");
-      return;
+      try {
+        const result = await run({ ...launch, program: { file: boundary.file, args }, env });
+        ensure(!failure, "proxy_unavailable", "unavailable");
+        return result;
+      } catch (error) {
+        if (failure) throw new RuntimeError("proxy_unavailable", "unavailable");
+        throw error;
+      }
     } finally {
       lifetime.abort();
       for (const stream of open) stream.destroy();

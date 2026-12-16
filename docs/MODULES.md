@@ -148,3 +148,20 @@
 | `apps/console/src/components/{GrowthView,GrowthEvolutionColumn,GrowthProposeCard,GrowthRulesColumn}.tsx` | 真实证据改进提案/历史覆盖率回放/限次试用/采纳/一键撤回（软件建议仅人审）与永久墓碑规矩库 |
 | `apps/console/src/components/{SettingsWorkbench,SettingsModelsPanel,SettingsDemoModelsPanel,SettingsMemoryPanel}.tsx` | 全屏左右两栏四组设置：模型/账号/固定代理、工具与电脑开关与冲突提醒、三层记忆检索与脱敏晋升、关于页 |
 | `apps/console/src/{style.css,styles/{tokens,shell,views,integration,learning}.css}` | 浅色/深色主题变量、响应式桌面与移动端布局样式 |
+
+## M7a · 模型发现、受管安装与隔离登录
+
+| 文件 | 职责 |
+|---|---|
+| `packages/contracts/src/{runtime,ipc}.ts` | 发现、连通、删除、安装与账号操作，状态投影、变更帧和安全错误码 |
+| `packages/runtime/src/{discovery,transport}.ts` | POST 地址预览与只读目录推导、固定出口 GET、认证、体积和时间限制；原有 POST/SSE |
+| `packages/runtime/src/{catalog,settings,index}.ts` | 账号与目的地绑定、空 CLI 目录、维护互斥、探测目录和修订原子发布 |
+| `packages/platform/src/managed-releases.json` | 四类官方发布物 × 六个平台：固定来源、版本、摘要、格式、入口 |
+| `packages/platform/src/{managed-install,managed-archive,runtime-files}.ts` | 私有暂存、流式哈希、全包预检与安全提取、激活、兼容解析和账号目录生命周期 |
+| `packages/runtime/src/{cli-lifecycle,cli-process,terminal-auth}.ts` | 安装/登录作业、终止进程组、受控终端交接、隔离环境、按账号退出与重查 |
+| `packages/runtime/src/{cli-probe,cli-models}.ts` | 四种无对话协议探测，登录证据、实测模型、精确思考档与能力投影 |
+| `packages/runtime/src/{cli-child,cli-egress,codex,acp}.ts` | 探测和实际运行共享 RPC、启动约束、出口中继、Codex 初始化与 ACP 档位校验 |
+| `apps/desktop/{host,commands,orchestrator,stream,tool-definitions}.ts`、`packages/runtime/src/policy.ts` | 宿主装配、模型引用保护、进度广播、关闭排空与老板命令保留区 |
+| `packages/platform/src/business.ts`、`apps/desktop/src-tauri/src/{business,protocol,sidecar}.rs` | 携带密钥前复验身份、指令超时、离线开关透传、暂存侧车真实状态测试 |
+| `scripts/stage-desktop.mjs` | 完整复制上述运行模块与固定 JSON 清单，绝不捆绑账号或厂商程序 |
+| `test/runtime-discovery.test.ts`、`test/runtime-cli-lifecycle.test.ts`、`test/runtime-cli-fixtures.ts`、`test/fixtures/managed-cli.mjs` | 受认证回环、行为探测替身、模拟终端、恶意归档、互斥取消和版本切换 |

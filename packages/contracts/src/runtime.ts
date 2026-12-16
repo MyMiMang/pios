@@ -7,6 +7,15 @@ import type { MessageId, MissionId, RunId } from "./organization.ts";
 
 export type ChannelKind = "openai" | "openai-compatible" | "openai-responses" | "anthropic" | "gemini"
   | "antigravity" | "codex" | "claude-code" | "opencode";
+export const CLI_KINDS = Object.freeze(["antigravity", "codex", "claude-code", "opencode"] as const);
+export type CliChannelKind = typeof CLI_KINDS[number];
+export type ApiChannelKind = Exclude<ChannelKind, CliChannelKind>;
+export function isCliKind(kind: unknown): kind is CliChannelKind {
+  return CLI_KINDS.some(k => k === kind);
+}
+export function isSettingsCommandName(name: string) {
+  return /^(?:cli|account|runtime|channel|proxy)(?:\.|__)/i.test(name.normalize("NFKC"));
+}
 export type RuntimePlatform = "linux" | "darwin" | "win32";
 export type ChannelCapabilities = Readonly<{
   supportsTools: boolean; supportsStreaming: boolean; exactThinkingLevels: readonly string[];
@@ -37,13 +46,57 @@ export type RuntimeView = Readonly<{
 }>;
 export type SettingsChange = Readonly<{ expectedRevision: number } & (
   | { kind: "channel.put"; channel: ChannelDefinition }
+  | { kind: "channel.remove"; channelId: string }
   | { kind: "account.put"; account: AccountProfile; secret?: string }
   | { kind: "account.select"; channel: string; accountId: string; drain: "wait" | "cancel" }
   | { kind: "account.remove"; channel: string; accountId: string }
   | { kind: "proxy.put"; proxy: ProxyProfile }
   | { kind: "proxy.remove"; proxyId: string }
 )>;
-export type RuntimeCommand = SettingsChange | Readonly<
+export type ApiDiscoveryInput = Readonly<{
+  channelKind: ApiChannelKind; endpoint: string; channelId?: string; accountId?: string;
+  secret?: string; anonymous?: boolean; proxyId?: string | null;
+}>;
+export type DiscoveredModel = Readonly<{
+  id: string; displayName?: string; supportsImageInput?: boolean;
+  exactThinkingLevels?: readonly string[]; supportsFast?: boolean;
+}>;
+export type DiscoveryResult = Readonly<{
+  resolvedEndpoint: string; modelsUrl: string; models: readonly DiscoveredModel[];
+}>;
+export type ChannelTestResult = Readonly<{
+  ok: true; latencyMs: number; modelCount: number; resolvedEndpoint: string;
+}>;
+export type DiscoveryCommand = ApiDiscoveryInput & Readonly<
+  | { kind: "channel.models.discover" }
+  | { kind: "channel.test"; modelId?: string }
+>;
+export type InstallProgress = Readonly<{
+  phase: "downloading" | "verifying" | "extracting" | "ready" | "error";
+  downloadedBytes: number; totalBytes: number | null;
+}>;
+export type CliAccountStatus = Readonly<{
+  loggedIn: boolean; state: "unknown" | "logging_in" | "probing" | "logged_in" | "logged_out" | "error";
+  lastCheckedAt: number | null; modelCount: number; error: import("./ipc.ts").ErrorCode | null;
+  credentialsPresent?: boolean; models: readonly ModelDefinition[];
+}>;
+export type CliChannelStatus = Readonly<{
+  installed: boolean; version: string | null; availableVersion: string | null;
+  operation: "install" | "login" | "probe" | null; channel: string | null; accountId: string | null;
+  progress: InstallProgress | null; error: import("./ipc.ts").ErrorCode | null;
+  accounts: Readonly<Record<string, CliAccountStatus>>;
+}>;
+export type CliStatus = Readonly<Record<CliChannelKind, CliChannelStatus>>;
+export type CliTarget = Readonly<{ channel: string; accountId: string }>;
+export type CliCommand = Readonly<
+  | { kind: "cli.status" }
+  | { kind: "cli.install"; channelKind: CliChannelKind; proxyId?: string | null }
+  | { kind: "cli.cancel"; channelKind: CliChannelKind; accountId?: string }
+  | ({ kind: "cli.login.start" | "cli.login.cancel" | "cli.logout" } & CliTarget)
+  | ({ kind: "cli.probe"; syncChannel?: boolean } & CliTarget)
+>;
+export type ProbeResult = Readonly<{ status: CliStatus; runtimeView: RuntimeView }>;
+export type RuntimeCommand = SettingsChange | DiscoveryCommand | CliCommand | Readonly<
   | { kind: "runtime.view" }
   | { kind: "stream.after"; cursor: number; limit?: number; waitMs?: number; bootId?: string }
   | { kind: "message.result"; messageId: MessageId }
@@ -63,9 +116,13 @@ export type RunOutput = Readonly<{
   receipt: ModelReceipt; createdAt: number;
 }>;
 /** Short-lived, boot-local deltas; durable reconciliation uses console.snapshot + events.after. */
-export type StreamFrame = Readonly<{
+export type RunFrame = Readonly<{
   seq: number; runId: RunId; attempt: number; missionId: MissionId | null; messageId: MessageId | null;
   kind: "started" | "delta" | "settled"; text: string;
+}>;
+export type StreamFrame = RunFrame | Readonly<{
+  seq: number; kind: "cli.changed"; channelKind: CliChannelKind;
+  runId: null; attempt: 0; missionId: null; messageId: null; text: "";
 }>;
 export type StreamPage = Readonly<{
   bootId: string; frames: readonly StreamFrame[]; nextCursor: number; gap: boolean; watermark: number;
@@ -91,7 +148,11 @@ export type BusinessReplies = {
   "artifact.export": Readonly<{ encoding: "base64"; data: string }>;
   "artifact.list": readonly import("./work.ts").ArtifactSummary[];
   "runtime.view": RuntimeView;
+  "channel.models.discover": DiscoveryResult;
+  "channel.test": ChannelTestResult;
+  "cli.probe": ProbeResult;
   "message.result": MessageResult;
   "stream.after": StreamPage;
-} & Record<SettingsChange["kind"], RuntimeView> & ToolsReplies & LearningReplies;
+} & Record<SettingsChange["kind"], RuntimeView> & Record<Exclude<CliCommand["kind"], "cli.probe">, CliStatus>
+  & ToolsReplies & LearningReplies;
 export type BusinessReply<T extends BusinessCommand> = BusinessReplies[T["kind"]];

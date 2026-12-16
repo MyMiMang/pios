@@ -7,6 +7,7 @@ export { verifySidecar } from "./client.ts";
 export { artifactStorage, type ArtifactStorage } from "./artifact-storage.ts";
 
 export { runtimeFiles } from "./runtime-files.ts";
+export { pinnedRelease, type ManagedRelease, type MirrorFixtures } from "./managed-install.ts";
 
 export { commandClient, type CommandHandler } from "./business.ts";
 

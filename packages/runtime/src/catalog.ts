@@ -1,9 +1,9 @@
 import {
-  validPort, type ChannelDefinition, type ChannelKind, type ModelDefinition, type ModelPick, type ModelRef,
+  isCliKind, validPort, type ChannelDefinition, type ChannelKind, type ModelDefinition, type ModelPick, type ModelRef,
 } from "../../contracts/src/index.ts";
 import { ensure, frozen, modelId, name, shape, text } from "./guard.ts";
 
-export const isCli = (kind: ChannelKind) => ["antigravity", "codex", "claude-code", "opencode"].includes(kind);
+export const isCli = isCliKind;
 const platforms = ["darwin", "linux", "win32"];
 const api = ["openai", "openai-compatible", "openai-responses", "anthropic", "gemini"];
 const flags = ["supportsTools", "supportsStreaming", "supportsFast", "nativeExecution", "requiresIsolatedHome",
@@ -62,7 +62,7 @@ export function channelDefinition(source: ChannelDefinition): ChannelDefinition 
       data.endpoint.split("{model}").length === 2, "missing_model_template");
     else ensure(!data.endpoint.includes("{"), "unexpected_template");
   }
-  ensure(Array.isArray(data.models) && data.models.length > 0 && data.models.length <= 1024, "invalid_catalog");
+  ensure(Array.isArray(data.models) && (isCli(data.kind) || data.models.length > 0) && data.models.length <= 1024, "invalid_catalog");
   const ids = new Set<string>();
   for (const model of data.models) {
     checkModel(data.kind, model);

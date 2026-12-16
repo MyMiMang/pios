@@ -1,0 +1,166 @@
+{
+  "antigravity": {
+    "version": "1.5.4-5037094733742080",
+    "assets": {
+      "darwin-arm64": {
+        "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.4-5037094733742080/darwin-arm/cli_mac_arm64.tar.gz",
+        "integrity": "sha256-GW5ndyegVC8ECpLkoZK++ES/tAvVbYkl3fo4mqrGWDQ=",
+        "archive": "tar.gz",
+        "entry": "antigravity"
+      },
+      "darwin-x64": {
+        "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.4-5037094733742080/darwin-x64/cli_mac_x64.tar.gz",
+        "integrity": "sha256-IU+PvOrMD3n6iGUBkjxqJU7gCAND06gp6hNuUfiz5tM=",
+        "archive": "tar.gz",
+        "entry": "antigravity"
+      },
+      "linux-arm64": {
+        "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.4-5037094733742080/linux-arm/cli_linux_arm64.tar.gz",
+        "integrity": "sha256-qohw0bk7ZG7VL9CGJ1Kz7Ixeka/SLZQ+sqmgsGcf2Tk=",
+        "archive": "tar.gz",
+        "entry": "antigravity"
+      },
+      "linux-x64": {
+        "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.4-5037094733742080/linux-x64/cli_linux_x64.tar.gz",
+        "integrity": "sha256-lszP7G8gXbj6QBZTG9oVZ4J/HQVglSOHNa9ri1Wn99Y=",
+        "archive": "tar.gz",
+        "entry": "antigravity"
+      },
+      "win32-arm64": {
+        "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.4-5037094733742080/windows-arm/cli_windows_arm64.exe",
+        "integrity": "sha256-4n9cPaRmkBy5qIO0bhFGanfa1ZBBMGOk8Eoqp6c0wHo=",
+        "archive": "binary",
+        "entry": "antigravity.exe"
+      },
+      "win32-x64": {
+        "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.4-5037094733742080/windows-x64/cli_windows_x64.exe",
+        "integrity": "sha256-34U2UlGeeiNScVJHdqMQEdMw0MpQ1WglWlByGD/H8Fc=",
+        "archive": "binary",
+        "entry": "antigravity.exe"
+      }
+    }
+  },
+  "codex": {
+    "version": "0.167.0",
+    "assets": {
+      "darwin-arm64": {
+        "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.167.0-darwin-arm64.tgz",
+        "integrity": "sha512-7YtMDZX/jbWH9+fCVQg7BVsov8WvBzu4iuedXJEDlUdZxaTrYX2bEQwHIn3p0gxgSMfm30HGK9+bZm1aGSZaHw==",
+        "archive": "tar.gz",
+        "entry": "package/vendor/aarch64-apple-darwin/bin/codex"
+      },
+      "darwin-x64": {
+        "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.167.0-darwin-x64.tgz",
+        "integrity": "sha512-wKoBiI6SBSg8fqiEYEOJs/NM/ZzKaCgy1cseX9LJbuDq3GCCKkeW9BUGe1ZEkyhhZ5Yfj+HzdUfp698abP2tDA==",
+        "archive": "tar.gz",
+        "entry": "package/vendor/x86_64-apple-darwin/bin/codex"
+      },
+      "linux-arm64": {
+        "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.167.0-linux-arm64.tgz",
+        "integrity": "sha512-5cv+sybRWqpRJL6KCv3YSnIx1GHRmjek997C38n1Zfno4HomKDLkNSjWLDOOc2+ISlVNSRRnySWq4zKmzlY12g==",
+        "archive": "tar.gz",
+        "entry": "package/vendor/aarch64-unknown-linux-musl/bin/codex"
+      },
+      "linux-x64": {
+        "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.167.0-linux-x64.tgz",
+        "integrity": "sha512-FNc7danfUng9Sp6w+Fh7kofNHHZpA6VMyNKWsWrS3OwHly69gywTWeiuwrUPXpJSho8Df4xqRsHfHRPzj7zYQg==",
+        "archive": "tar.gz",
+        "entry": "package/vendor/x86_64-unknown-linux-musl/bin/codex"
+      },
+      "win32-arm64": {
+        "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.167.0-win32-arm64.tgz",
+        "integrity": "sha512-dYeYQZ66LCNnFXyF5vHRsbJQLyfbY3G8vDyn6XG3NxcwMFz4stkgSdC94UPc1NhCxkhpufHlkAm1oe+Z28Pw5Q==",
+        "archive": "tar.gz",
+        "entry": "package/vendor/aarch64-pc-windows-msvc/bin/codex.exe"
+      },
+      "win32-x64": {
+        "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.167.0-win32-x64.tgz",
+        "integrity": "sha512-duPCBwflc8qhQdLekbL8fDYF646tW4gj0/l9BDnsVhEzoqm6OwxMAJXDFwSOLUUJPCmjBeM+eHYAx4fP/hwfjg==",
+        "archive": "tar.gz",
+        "entry": "package/vendor/x86_64-pc-windows-msvc/bin/codex.exe"
+      }
+    }
+  },
+  "claude-code": {
+    "version": "2.1.322",
+    "assets": {
+      "darwin-arm64": {
+        "url": "https://registry.npmjs.org/@anthropic-ai/claude-code-darwin-arm64/-/claude-code-darwin-arm64-2.1.322.tgz",
+        "integrity": "sha512-OAx5Y7V7tGCi0tWuDV3lwcDWmIua512NgpClLbqvwC9m+mbLiaytgVLXf4unTXBjMf+QbQiIUO1Kus90PklDhA==",
+        "archive": "tar.gz",
+        "entry": "package/claude"
+      },
+      "darwin-x64": {
+        "url": "https://registry.npmjs.org/@anthropic-ai/claude-code-darwin-x64/-/claude-code-darwin-x64-2.1.322.tgz",
+        "integrity": "sha512-nGpWAtSEI1OMMVzlMGS4MuXZ6Op0kzXPnTzhbipgEA7Ym3LFHuCWE//9jB20xcy55zx9lagSe4tb9kRfvZ9Xdw==",
+        "archive": "tar.gz",
+        "entry": "package/claude"
+      },
+      "linux-arm64": {
+        "url": "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-arm64/-/claude-code-linux-arm64-2.1.322.tgz",
+        "integrity": "sha512-YYNp1op87WWcBEE6jC1neOjMDPdn4Iy+kUHyFcI1GsLl4IwH7EjZlwVKcpsZqVbE0IXEFaOldmyOHC1y3j18Ag==",
+        "archive": "tar.gz",
+        "entry": "package/claude"
+      },
+      "linux-x64": {
+        "url": "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.322.tgz",
+        "integrity": "sha512-0DoaNAXLWCYYIGachWBCkTUsS8dOOgvk4R2fFKdrLejO9XlRTwaWUMD9ONdDmv0csdpwxj4qLUN6zWMaG2Sz6g==",
+        "archive": "tar.gz",
+        "entry": "package/claude"
+      },
+      "win32-arm64": {
+        "url": "https://registry.npmjs.org/@anthropic-ai/claude-code-win32-arm64/-/claude-code-win32-arm64-2.1.322.tgz",
+        "integrity": "sha512-UTmhBanbWh5/i3a3o2CWfewluw5xWvvSr8TpfZs/XHBKQsWybMorUwDJIJDErkyy+cQ55UklH7foJIqGBMjjGQ==",
+        "archive": "tar.gz",
+        "entry": "package/claude.exe"
+      },
+      "win32-x64": {
+        "url": "https://registry.npmjs.org/@anthropic-ai/claude-code-win32-x64/-/claude-code-win32-x64-2.1.322.tgz",
+        "integrity": "sha512-MCf137rbW8N6PjmF04HHmKfc+yKHu8w3Uq0yqkIj5snr3KHAL4et+H5bMe05DgFmjdnRoXIVcaXg4QXgHNUw4A==",
+        "archive": "tar.gz",
+        "entry": "package/claude.exe"
+      }
+    }
+  },
+  "opencode": {
+    "version": "1.19.5",
+    "assets": {
+      "darwin-arm64": {
+        "url": "https://registry.npmjs.org/opencode-darwin-arm64/-/opencode-darwin-arm64-1.19.5.tgz",
+        "integrity": "sha512-0MbSbKkmwVHtgP31GJyyECe6QVy4T7W4Wp7s2TsmXHTPPyf01ne3dWSX97X9dkNK28Lc6kt+zMPQUP/9GgDLZg==",
+        "archive": "tar.gz",
+        "entry": "package/bin/opencode"
+      },
+      "darwin-x64": {
+        "url": "https://registry.npmjs.org/opencode-darwin-x64/-/opencode-darwin-x64-1.19.5.tgz",
+        "integrity": "sha512-+DO7IMPTCrX12UJXnL4pL3ckcwR6BR6f6tA9QIlVQ5nZx66T5U7FRMJT4n5rsOnJxLM/pZ2vfX1G8vrnvXO8FA==",
+        "archive": "tar.gz",
+        "entry": "package/bin/opencode"
+      },
+      "linux-arm64": {
+        "url": "https://registry.npmjs.org/opencode-linux-arm64/-/opencode-linux-arm64-1.19.5.tgz",
+        "integrity": "sha512-u2HFRI6v1nNMVKiV34An8XrGBxJeZ+RCg2tYu3SqlGODKqKsr5RoEbaX1tnsfGb+rETh9AJVX9kS8dSZXPufsA==",
+        "archive": "tar.gz",
+        "entry": "package/bin/opencode"
+      },
+      "linux-x64": {
+        "url": "https://registry.npmjs.org/opencode-linux-x64/-/opencode-linux-x64-1.19.5.tgz",
+        "integrity": "sha512-i1qh7VooLGML9xX6ud93y0JA8j/1aPeDYRKjsmYXrJX1TjIWHgBBMkEbEJPZthpWbsJg//XfBgR6Kb7+NPaJiQ==",
+        "archive": "tar.gz",
+        "entry": "package/bin/opencode"
+      },
+      "win32-arm64": {
+        "url": "https://registry.npmjs.org/opencode-windows-arm64/-/opencode-windows-arm64-1.19.5.tgz",
+        "integrity": "sha512-aySF/MDji5KO3I5yl9Ec4g8kW/QIx4Jj5FXwBhh/FrDu0w6L8HAOGH7cyjFb3t8TW7pxRkH3Ei3rfkWAE7cScw==",
+        "archive": "tar.gz",
+        "entry": "package/bin/opencode.exe"
+      },
+      "win32-x64": {
+        "url": "https://registry.npmjs.org/opencode-windows-x64/-/opencode-windows-x64-1.19.5.tgz",
+        "integrity": "sha512-xCVbrA8A/qQTAdBIKyhK5tx3/mcq18yF82Mi8phry0MJb2631nnnpxF9m6FFfWAVHyer4qFGrO7hbWXesHQ1Gg==",
+        "archive": "tar.gz",
+        "entry": "package/bin/opencode.exe"
+      }
+    }
+  }
+}

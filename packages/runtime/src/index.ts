@@ -1,4 +1,6 @@
 import type { ChannelKind, ModelPick, ModelRef } from "../../contracts/src/index.ts";
+import { createCliLifecycle } from "./cli-lifecycle.ts";
+import type { TerminalAuth } from "./terminal-auth.ts";
 import { antigravity } from "./antigravity.ts";
 import { claudeCode } from "./claude-code.ts";
 import { codex } from "./codex.ts";
@@ -9,11 +11,13 @@ import { createAdapterRegistry, type Perform, type RunBinding } from "./protocol
 import { createRunSession, issue } from "./session.ts";
 import { createAccounts, hash, type RuntimeFiles } from "./settings.ts";
 
+export type { TerminalAuth } from "./terminal-auth.ts";
 export type { ModelRouteSnapshot, ChannelCapabilities } from "../../contracts/src/index.ts";
 export * from "./protocol.ts";
 export { channelDefinition, createCatalog, lookup, solve } from "./catalog.ts";
 export { createAccounts, fixedEgress, type RuntimeFiles } from "./settings.ts";
 export { RuntimeError } from "./guard.ts";
+export { normalizeApiEndpoint, modelsListUrl } from "./discovery.ts";
 export { allowedTools, assertTool, validateArguments } from "./policy.ts";
 export { createRunSession } from "./session.ts";
 
@@ -23,9 +27,10 @@ const implementations: Readonly<Record<ChannelKind, Perform>> = {
 };
 
 /** Only the composition root supplies the writer-bound storage and managed program factories. */
-export function createRuntime(instanceId: string, files: RuntimeFiles, timeoutMs = 120_000) {
+export function createRuntime(instanceId: string, files: RuntimeFiles, timeoutMs = 120_000, terminal?: TerminalAuth) {
   ensure(Number.isSafeInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= 600_000, "invalid_timeout");
   const accounts = createAccounts(instanceId, files);
+  const cli = createCliLifecycle(accounts, files, terminal);
   const adapters = createAdapterRegistry();
   for (const [id, perform] of Object.entries(implementations)) {
     adapters.register({
@@ -68,6 +73,7 @@ export function createRuntime(instanceId: string, files: RuntimeFiles, timeoutMs
     } catch (err) { account.release(); throw err; }
   }
   return Object.freeze({
+    cli, discovery: accounts.discovery,
     createRunSession: start, view: accounts.view, change: accounts.change, staffingOptions,
     roleCapabilities: accounts.roleCapabilities, switchBarrier: accounts.barrier,
     capabilities: (pick: ModelPick) => accounts.inspect(pick).capabilities,

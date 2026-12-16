@@ -1,5 +1,6 @@
 import { PRODUCT_MANIFEST as product, type Usage } from "../../contracts/src/index.ts";
 import { privateLaunch, runChild, type CliClient } from "./cli-child.ts";
+import { modelMetadata } from "./discovery.ts";
 import { count, ensure, isObj, object, text, type Obj } from "./guard.ts";
 import type { Perform, RunContext } from "./protocol.ts";
 
@@ -7,19 +8,15 @@ import type { Perform, RunContext } from "./protocol.ts";
 async function confirmModel(client: CliClient, ctx: RunContext, image: boolean) {
   const pick = ctx.modelRoute.sent;
   let cursor: string | null = null;
-  const keys = (values: unknown, field: string) =>
-    Array.isArray(values) ? values.map(v => isObj(v) ? v[field] : v) : [];
   for (let page = 0; page < 10; page++) {
     const response = object(await client.request("model/list", cursor ? { cursor } : {}));
     ensure(Array.isArray(response.data), "invalid_catalog");
     const entry = response.data.filter(isObj).find(m => m.hidden !== true && m.id === pick.model);
     if (entry) {
-      if (pick.thinking) ensure(keys(entry.supportedReasoningEfforts, "reasoningEffort").includes(pick.thinking),
-        "stale_thinking", "stale_version");
-      const tiers = entry.serviceTiers ?? entry.additionalSpeedTiers;
-      if (pick.fast && tiers != null) ensure(keys(tiers, "id").some(v => v === "priority" || v === "fast"),
-        "unsupported_fast", "stale_version");
-      if (image) ensure(Array.isArray(entry.inputModalities) && entry.inputModalities.includes("image"), "images_unavailable");
+      const observed = modelMetadata(entry);
+      if (pick.thinking) ensure(observed.exactThinkingLevels?.includes(pick.thinking), "stale_thinking", "stale_version");
+      if (pick.fast) ensure(observed.supportsFast !== false, "unsupported_fast", "stale_version");
+      if (image) ensure(observed.supportsImageInput, "images_unavailable");
       return;
     }
     if (!response.nextCursor) break;
@@ -28,20 +25,27 @@ async function confirmModel(client: CliClient, ctx: RunContext, image: boolean) 
   ensure(false, "model_unavailable", "stale_version");
 }
 
+/** Both discovery and execution start an independent server with native actions disabled. */
+export function codexServerArgs() {
+  return ["app-server", "-c", "features.shell_tool=false", "-c", "features.apply_patch_freeform=false",
+    "-c", "features.multi_agent=false", "-c", 'web_search="disabled"', "-c", "mcp_servers={}",
+    "-c", 'cli_auth_credentials_store="file"'];
+}
+
+export async function initializeCodex(client: CliClient) {
+  await client.request("initialize", {
+    clientInfo: { name: product.productId, title: product.productName, version: product.buildId },
+    capabilities: { experimentalApi: true },
+  });
+  client.write({ jsonrpc: "2.0", method: "initialized", params: {} });
+}
+
 export const codex: Perform = async (ctx, _signal, io) => {
   const launch = privateLaunch(io);
   launch.env.CODEX_HOME = launch.vendor;
   const { model, thinking, fast } = ctx.modelRoute.sent;
-  // Disable native actions and project discovery; dynamic tools go to this host only.
-  const args = ["app-server", "-c", "features.shell_tool=false", "-c", "features.apply_patch_freeform=false",
-    "-c", "features.multi_agent=false", "-c", 'web_search="disabled"', "-c", "mcp_servers={}",
-    "-c", 'cli_auth_credentials_store="file"'];
-  await runChild(ctx, io, launch, args, async client => {
-    await client.request("initialize", {
-      clientInfo: { name: product.productId, title: product.productName, version: product.buildId },
-      capabilities: { experimentalApi: true },
-    });
-    client.write({ jsonrpc: "2.0", method: "initialized", params: {} });
+  await runChild(ctx, io, launch, codexServerArgs(), async client => {
+    await initializeCodex(client);
     await confirmModel(client, ctx, io.images.length > 0);
     const tools = io.tools.map(t => ({ type: "function", ...t }));
     const created = object(await client.request("thread/start", {

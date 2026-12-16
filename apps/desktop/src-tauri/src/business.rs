@@ -46,7 +46,7 @@ impl Bootstrap {
         let p = product();
         self.validate(&p)?;
         let kind = command.get("kind").and_then(Value::as_str).ok_or("bad_request")?;
-        if kind == "account.put" { self.verify()?; }
+        if matches!(kind, "account.put" | "channel.models.discover" | "channel.test") { self.verify()?; }
         let body = serde_json::to_vec(&command).map_err(|_| "bad_request")?;
         if body.len() > 2_097_152 { return Err("bad_request"); }
         let origin = if cfg!(windows) { &p.windows_origin } else { &p.desktop_origin };
@@ -56,6 +56,7 @@ impl Bootstrap {
         let url = format!("http://{}:{}{}", p.host, self.port, p.command_path);
         let limit = match kind {
             "account.select" => 310,
+            "channel.models.discover" | "channel.test" | "cli.probe" | "cli.logout" => 40,
             // Takeover can drain a 30s page operation before the 30s handoff. Neither waits on the user.
             "browser.takeover" => 65,
             "browser.release" => 35,

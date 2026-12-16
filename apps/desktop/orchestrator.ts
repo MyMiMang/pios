@@ -29,6 +29,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
   const queue = new Set<RunId>();
   const barriers = new Set<Promise<void>>();
   const events = createStream(store.bootId);
+  const stopWatchingCli = runtime.cli.onChange(events.cliChanged);
   const idle = new Set<() => void>();
   let scheduled = false, closing = false, fault: unknown;
 
@@ -244,6 +245,8 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
   }
   async function close() {
     closing = true;
+    stopWatchingCli();
+    const stopCli = runtime.cli.close();
     const roots = new Set<MissionId>();
     for (const id of queue) {
       const r = store.getRun(id);
@@ -257,6 +260,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     queue.clear();
     for (const live of active.values()) live.controller.abort();
     await Promise.all([...active.values()].map(l => l.ended));
+    await stopCli;
     await whenIdle();
   }
 

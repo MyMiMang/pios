@@ -1,4 +1,4 @@
-import type { Run, StreamFrame, StreamPage } from "../../packages/contracts/src/index.ts";
+import type { CliChannelKind, Run, RunFrame, StreamFrame, StreamPage } from "../../packages/contracts/src/index.ts";
 import { RuntimeError } from "../../packages/runtime/src/index.ts";
 
 export function createStream(bootId: string) {
@@ -9,13 +9,19 @@ export function createStream(bootId: string) {
   }
   const frames: StreamFrame[] = [];
   let seq = 0, size = 0;
-  function publish(run: Run, kind: StreamFrame["kind"], text = "") {
-    const frame: StreamFrame = Object.freeze({
+  function publish(run: Run, kind: RunFrame["kind"], text = "") {
+    append({
       seq: ++seq, runId: run.id, attempt: run.attempt, missionId: run.missionId, kind, text,
       messageId: run.target.kind === "chat" ? run.target.messageId : null,
     });
-    frames.push(frame);
-    size += text.length;
+  }
+  // Also works before a company has been initialized. No account or authentication details in the stream.
+  function cliChanged(channelKind: CliChannelKind) {
+    append({ seq: ++seq, kind: "cli.changed", channelKind, runId: null, attempt: 0, missionId: null, messageId: null, text: "" });
+  }
+  function append(frame: StreamFrame) {
+    frames.push(Object.freeze(frame));
+    size += frame.text.length;
     while (size > 524_288 || frames.length > 2048) size -= frames.shift()!.text.length;
     for (const ready of listeners) queueMicrotask(ready);
   }
@@ -26,5 +32,5 @@ export function createStream(bootId: string) {
     const page = frames.filter(f => f.seq > (gap ? 0 : cursor)).slice(0, limit);
     return { bootId, frames: page, nextCursor: page.at(-1)?.seq ?? seq, watermark: seq, gap };
   }
-  return Object.freeze({ publish, after, onFrame });
+  return Object.freeze({ publish, after, onFrame, cliChanged });
 }

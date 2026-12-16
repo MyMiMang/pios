@@ -12,7 +12,8 @@ const files = [
   ...["sidecar", "host", "commands", "learning", "orchestrator", "dispatch", "stream", "subscription", "gateway", "tool-dispatch", "tool-definitions", "brief"]
     .map(x => "apps/desktop/" + x + ".ts"),
   ...["index", "catalog", "protocol", "guard", "policy", "settings", "session", "transport", "api-request",
-    "api-response", "direct", "cli-child", "cli-egress", "mcp", "acp", "antigravity", "codex", "claude-code", "opencode"]
+    "api-response", "discovery", "direct", "cli-child", "cli-egress", "cli-lifecycle", "cli-models", "cli-probe",
+    "cli-process", "terminal-auth", "mcp", "acp", "antigravity", "codex", "claude-code", "opencode"]
     .map(x => "packages/runtime/src/" + x + ".ts"),
   ...["index", "core", "workspace", "sandbox", "sandbox-runner", "skills", "mcp-client", "browser", "desktop", "host-cua", "toolkit"]
     .map(x => "packages/tools/src/" + x + ".ts"),
@@ -24,7 +25,7 @@ const files = [
   ...["index.ts", "ipc.ts", "product.ts", "product.json", "organization.ts", "work.ts", "learning.ts", "commands.ts", "views.ts",
     "runtime.ts", "tools.ts", "hard-guard/ports.json"].map(x => "packages/contracts/src/" + x),
   ...["index.ts", "client.ts", "proof.ts", "ipc.ts", "root.ts", "ownership.ts", "writer.ts", "housekeeping.ts", "artifact-storage.ts",
-    "business.ts", "runtime-files.ts", "tool-files.ts", "hard-guard/index.ts", "hard-guard/signatures.json"].map(x => "packages/platform/src/" + x),
+    "managed-releases.json", "managed-archive.ts", "managed-install.ts", "business.ts", "runtime-files.ts", "tool-files.ts", "hard-guard/index.ts", "hard-guard/signatures.json"].map(x => "packages/platform/src/" + x),
 ];
 
 /** Only the fixed bundle or a runtime child of a repository-local fixture can be cleared. */

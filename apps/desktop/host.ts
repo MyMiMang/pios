@@ -1,19 +1,22 @@
 import { openCompanyWithWriter } from "../../packages/company/src/index.ts";
-import { acquireWriter, runtimeFiles, toolFiles, startIpc, type Fixture } from "../../packages/platform/src/index.ts";
+import { acquireWriter, runtimeFiles, toolFiles, startIpc, type Fixture, type MirrorFixtures } from "../../packages/platform/src/index.ts";
 import { createToolKit, type ToolEngines } from "../../packages/tools/src/index.ts";
 import type { SemanticAdapter } from "../../packages/learning/src/index.ts";
 import { createLearning } from "./learning.ts";
-import { createRuntime } from "../../packages/runtime/src/index.ts";
+import { PRODUCT_MANIFEST as product } from "../../packages/contracts/src/index.ts";
+import { createRuntime, type TerminalAuth } from "../../packages/runtime/src/index.ts";
 import { companyCommands } from "./commands.ts";
 import { createCompanyOrchestrator } from "./orchestrator.ts";
 
 /** The only production composition root. No raw company handle or model credential crosses the pipe. */
-export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, semantic?: SemanticAdapter) {
+export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, semantic?: SemanticAdapter,
+  cliFixtures?: { mirrors?: MirrorFixtures; terminal?: TerminalAuth }) {
+  if (cliFixtures && (!fixture || process.env[product.envPrefix + "OFFLINE"] !== "1")) throw Error("Not a fixture");
   const writer = acquireWriter(fixture);
   const store = openCompanyWithWriter(writer);
   let stopExpiry: (() => void) | undefined;
   try {
-    const runtime = createRuntime(store.instanceId, runtimeFiles(writer));
+    const runtime = createRuntime(store.instanceId, runtimeFiles(writer, cliFixtures?.mirrors), undefined, cliFixtures?.terminal);
     const kit = createToolKit(toolFiles(writer), store, engines);
     const learning = createLearning(store, semantic);
     stopExpiry = learning.observeExpiry();

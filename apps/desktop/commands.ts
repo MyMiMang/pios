@@ -5,6 +5,7 @@ import { ToolError } from "../../packages/tools/src/index.ts";
 import { RuntimeError, type Runtime } from "../../packages/runtime/src/index.ts";
 import type { CompanyOrchestrator } from "./orchestrator.ts";
 
+const apiFields = "channelKind endpoint channelId? accountId? secret? anonymous? proxyId?";
 const fields: Readonly<Record<BusinessCommand["kind"], string>> = {
   "rule.list": "", "rule.put": "expectedRulesEpoch id? expectedRev? companyKind title content",
   "rule.toggle": "id expectedRev expectedRulesEpoch enabled", "rule.revoke": "id expectedRev expectedRulesEpoch",
@@ -23,6 +24,11 @@ const fields: Readonly<Record<BusinessCommand["kind"], string>> = {
   "browser.takeover": "runId missionId expectedEpoch", "browser.release": "runId missionId expectedEpoch",
   "artifact.revise.request": "id clientId instruction",
   "events.after": "cursor limit? waitMs?", "stream.after": "cursor limit? waitMs? bootId?",
+  "channel.models.discover": apiFields, "channel.test": apiFields + " modelId?",
+  "channel.remove": "channelId expectedRevision",
+  "cli.status": "", "cli.install": "channelKind proxyId?", "cli.cancel": "channelKind accountId?",
+  "cli.login.start": "channel accountId", "cli.login.cancel": "channel accountId",
+  "cli.probe": "channel accountId syncChannel?", "cli.logout": "channel accountId",
   "channel.put": "channel expectedRevision", "account.put": "account expectedRevision secret?",
   "account.select": "channel accountId drain expectedRevision", "account.remove": "channel accountId expectedRevision",
   "proxy.put": "proxy expectedRevision", "proxy.remove": "proxyId expectedRevision",
@@ -39,12 +45,27 @@ function decode(value: unknown): BusinessCommand {
     const k = key.replace(/\?$/, "");
     if (key.endsWith("?") && !Object.hasOwn(value, k)) continue;
     const v = (value as Record<string, unknown>)[k];
+    if (key === "proxyId?" && v === null) continue;
     if (v == null || (/^(id|.*Id|note)$/.test(k) && typeof v !== "string") ||
       (k === "bootId" && (typeof v !== "string" || !/^[0-9a-f]{64}$/.test(v))) ||
       (/^(expected.*|cursor|limit|waitMs)$/.test(k) && !Number.isSafeInteger(v)))
       throw new CompanyError("bad_request", "Malformed command");
   }
   return value as BusinessCommand;
+}
+
+function checkUnused(store: CompanyStore, channelId: string) {
+  let company;
+  try { company = store.getCompany(); }
+  catch (error) {
+    if (error instanceof CompanyError && error.code === "not_found") return;
+    throw error;
+  }
+  const executive = store.getRoleVersion(store.getRole(company.executiveRoleId).profileHead);
+  const used = company.allowedModels.some(m => m.provider === channelId) || executive.modelRoute.provider === channelId ||
+    store.getDepartmentViews().some(d => d.lifecycle !== "archived" && [d.head, ...d.specialists]
+      .some(r => r.status === "active" && r.profile.modelRoute.provider === channelId));
+  if (used) throw new CompanyError("conflict", "Channel models are still enabled or assigned to a role");
 }
 
 export function companyCommands(store: CompanyStore, runtime: Runtime, host: CompanyOrchestrator) {
@@ -91,6 +112,13 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
       case "browser.release": return host.release(c);
       case "artifact.revise.request": return host.requestRevision({ id: c.id, clientId: c.clientId, instruction: c.instruction });
       case "runtime.view": return runtime.view();
+      case "channel.models.discover": case "channel.test":
+        return runtime.discovery(c, signal ?? new AbortController().signal);
+      case "channel.remove":
+        checkUnused(store, c.channelId);
+        return runtime.change(c);
+      case "cli.install": case "cli.status": case "cli.login.start": case "cli.login.cancel":
+      case "cli.cancel": case "cli.logout": case "cli.probe": return runtime.cli.execute(c, signal);
       case "channel.put": case "account.put": case "account.select": case "account.remove":
       case "proxy.put": case "proxy.remove": return runtime.change(c);
     }

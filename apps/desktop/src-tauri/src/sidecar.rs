@@ -26,6 +26,18 @@ impl Sidecar {
         cmd.arg(dir.join("apps/desktop/sidecar.ts"))
             .current_dir(dir).env_clear()
             .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+        // A host may only restrict the transport; it cannot supply mirrors, CLIs or credentials.
+        let p = protocol::product();
+        let offline = p.offline_key();
+        if home_override.is_some() || env::var(&offline).as_deref() == Ok("1") {
+            cmd.env(&offline, "1");
+        }
+        #[cfg(target_os = "linux")]
+        if home_override.is_none() {
+            if let Some(display) = env::var_os("DISPLAY") {
+                cmd.env("DISPLAY", display);
+            }
+        }
         // Override only this child. Concurrent tests must never change the parent's environment.
         for key in ["HOME", "USERPROFILE", "LOCALAPPDATA", "XDG_DATA_HOME"] {
             if let Some(home) = home_override {
@@ -63,7 +75,6 @@ impl Sidecar {
                 }
             }
         });
-        let p = protocol::product();
         let (hello, nonce) = p.hello()?;
         owned.child.stdin.as_mut().ok_or(FAILED)?.write_all(hello.as_bytes()).map_err(|_| FAILED)?;
         let boot = rx.recv_timeout(Duration::from_secs(7)).map_err(|_| FAILED)?;
@@ -167,6 +178,29 @@ mod tests {
             .expect("signed response");
         assert_eq!(reply["ok"], true, "command failed: {}", reply["code"]);
         reply["value"].clone()
+    }
+
+    #[test]
+    fn staged_node_reports_all_managed_releases_without_an_account() {
+        let home = TestHome::new();
+        let mut sidecar = launch(&home).expect("stage the desktop runtime first");
+        let kinds = ["antigravity", "codex", "claude-code", "opencode"];
+        let status = command(&mut sidecar, json!({"kind": "cli.status"}));
+        assert_eq!(status.as_object().unwrap().len(), kinds.len());
+        for kind in kinds {
+            let item = &status[kind];
+            assert_eq!(item["installed"], false);
+            assert!(item["operation"].is_null());
+            assert_eq!(item["accounts"], json!({}));
+            if cfg!(all(any(target_os = "macos", target_os = "linux", windows),
+                        any(target_arch = "aarch64", target_arch = "x86_64"))) {
+                assert!(item["availableVersion"].as_str().is_some_and(|s| !s.is_empty()));
+            }
+        }
+        let invalid = sidecar.connection().unwrap().command(
+            json!({"kind": "cli.login.start", "channel": "unknown", "accountId": "none"})
+        ).expect("signed rejection");
+        assert_eq!(invalid, json!({"ok": false, "code": "not_found"}));
     }
 
     fn initialize(sidecar: &mut Sidecar) -> Value {

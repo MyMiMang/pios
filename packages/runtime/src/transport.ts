@@ -1,7 +1,9 @@
-import { request as httpRequest, type IncomingMessage } from "node:http";
+import { Agent as HttpAgent, request as httpRequest, type IncomingMessage } from "node:http";
 import { Agent, request as httpsRequest } from "node:https";
+import { pipeline } from "node:stream/promises";
 import { connect as secureConnect } from "node:tls";
 import type { Socket } from "node:net";
+import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
 import { PRODUCT_MANIFEST as product } from "../../contracts/src/index.ts";
 import { endpoint } from "./catalog.ts";
 import { ensure, parse, RuntimeError, type Obj } from "./guard.ts";
@@ -13,7 +15,7 @@ export function checkOffline(url: URL) {
 
 /** Only the chosen proxy is dialled. A refusal, timeout or malformed CONNECT never restarts without it. */
 export function tunnel(proxy: URL, target: URL, signal: AbortSignal) {
-  const host = target.hostname + ":" + (target.port || "443");
+  const host = target.hostname + ":" + (target.port || (target.protocol === "https:" ? "443" : "80"));
   return new Promise<Socket>((resolve, reject) => {
     const req = httpRequest(proxy, { method: "CONNECT", path: host, headers: { Host: host }, agent: false, signal });
     req.once("connect", (response, socket, head) => {
@@ -27,31 +29,88 @@ export function tunnel(proxy: URL, target: URL, signal: AbortSignal) {
     req.end();
   });
 }
-async function post(url: URL, proxy: URL | null, headers: Record<string, string>, data: Buffer, signal: AbortSignal) {
+async function resourceRequest(url: URL, proxy: URL | null, headers: Record<string, string>, data: Buffer | null, signal: AbortSignal) {
+  signal.throwIfAborted();
   checkOffline(url);
   if (proxy) checkOffline(proxy);
   const tls = url.protocol === "https:";
-  let agent: Agent | false = false;
-  if (proxy && tls) {
-    const socket = await tunnel(proxy, url, signal);
-    if (signal.aborted) { socket.destroy(); signal.throwIfAborted(); }
-    agent = new Agent({ keepAlive: false });
-    agent.createConnection = () => secureConnect({
-      socket, servername: url.hostname, rejectUnauthorized: true, ALPNProtocols: ["http/1.1"],
-    });
-  }
-  const through = !tls && proxy;
+  // Keep the legacy absolute-form HTTP POST. New GETs tunnel even to a loopback HTTP fixture.
+  const through = !tls && data !== null && proxy;
+  const socket = proxy && !through ? await tunnel(proxy, url, signal) : null;
+  if (signal.aborted) { socket?.destroy(); signal.throwIfAborted(); }
   const options = {
-    method: "POST", agent, signal,
-    headers: { ...headers, Host: url.host, "Content-Type": "application/json", Accept: "text/event-stream, application/json",
-      "Content-Length": data.byteLength, "Accept-Encoding": "identity", Connection: "close" },
+    method: data === null ? "GET" : "POST", signal,
+    headers: { ...headers, Host: url.host, "Accept-Encoding": "identity", Connection: "close",
+      ...(data ? { "Content-Type": "application/json", Accept: "text/event-stream, application/json",
+        "Content-Length": data.byteLength } : {}) },
     ...(through ? { path: url.href } : {}),
   };
-  return new Promise<IncomingMessage>((resolve, reject) => {
-    const req = tls ? httpsRequest(url, options, resolve) : httpRequest(through || url, { ...options, agent: false }, resolve);
-    req.once("error", reject);
-    req.end(data);
-  });
+  try {
+    return await new Promise<IncomingMessage>((resolve, reject) => {
+      if (tls) {
+        const agent = new Agent({ keepAlive: false });
+        if (socket) agent.createConnection = () => secureConnect({
+          socket, servername: url.hostname, rejectUnauthorized: true, ALPNProtocols: ["http/1.1"],
+        });
+        const req = httpsRequest(url, { ...options, agent, rejectUnauthorized: true }, resolve);
+        req.once("error", reject);
+        req.end(data ?? undefined);
+      } else {
+        const agent = new HttpAgent({ keepAlive: false });
+        if (socket) agent.createConnection = () => socket;
+        const req = httpRequest(through || url, { ...options, agent }, resolve);
+        req.once("error", reject);
+        req.end(data ?? undefined);
+      }
+    });
+  } catch (error) { socket?.destroy(); throw error; }
+}
+
+type ResourceBody = Pick<IncomingMessage, "headers"> & AsyncIterable<unknown>;
+type Consumer<T> = (reply: ResourceBody, signal: AbortSignal) => Promise<T>;
+
+async function consumeResource<T>(reply: IncomingMessage, signal: AbortSignal, consume: Consumer<T>, decompress: boolean) {
+  const encoding = (reply.headers["content-encoding"] ?? "identity").trim().toLowerCase();
+  if (encoding === "identity") return consume(reply, signal);
+  ensure(decompress, "provider_rejected", "provider_rejected");
+  const decoder = encoding === "gzip" || encoding === "x-gzip" ? createGunzip()
+    : encoding === "deflate" ? createInflate() : encoding === "br" ? createBrotliDecompress() : null;
+  ensure(decoder, "unsupported_encoding", "provider_rejected");
+  try {
+    // The consumer counts decoded bytes. Pipeline propagates its early rejection to both
+    // the decoder and the socket, even if the peer has not finished writing the response.
+    return await pipeline(reply, decoder, (body: AsyncIterable<unknown>) => consume({
+      headers: reply.headers, [Symbol.asyncIterator]: () => body[Symbol.asyncIterator](),
+    }, signal), { signal });
+  } catch (error) {
+    if (error instanceof RuntimeError || signal.aborted || !reply.complete) throw error;
+    throw new RuntimeError("invalid_compressed_response", "provider_rejected");
+  }
+}
+
+/** No redirects or ambient proxies. Only catalog requests opt in; pinned releases require exact bytes. */
+export async function getResource<T>(url: string, proxy: string | null, headers: Record<string, string>,
+  parent: AbortSignal, timeout: number, consume: Consumer<T>, decompress = false) {
+  const signal = AbortSignal.any([parent, AbortSignal.timeout(timeout)]);
+  let reply: IncomingMessage | undefined;
+  try {
+    reply = await resourceRequest(endpoint(url), proxy ? endpoint(proxy, true) : null, headers, null, signal);
+    const status = reply.statusCode;
+    if (status === 407) throw new RuntimeError("proxy_unavailable", "proxy_unavailable");
+    if (status === 401 || status === 403) throw new RuntimeError("unauthorized", "unauthorized");
+    if (status === 404 || status === 405) throw new RuntimeError("models_route_missing", "provider_rejected");
+    ensure(status === 200, "provider_rejected", "provider_rejected");
+    const result = await consumeResource(reply, signal, consume, decompress);
+    signal.throwIfAborted();
+    ensure(reply.complete, "incomplete_response", "transport_failed");
+    return result;
+  } catch (err) {
+    parent.throwIfAborted();
+    if (signal.aborted) throw new RuntimeError("request_timeout", "request_timeout");
+    if (err instanceof RuntimeError && err.reason !== "proxy_unavailable") throw err;
+    const reason = proxy ? "proxy_unavailable" : "transport_failed";
+    throw new RuntimeError(reason, reason);
+  } finally { reply?.destroy(); }
 }
 
 const limit = 8 * 1024 * 1024;
@@ -112,7 +171,7 @@ export async function* receive(resource: string, proxy: string | null, headers: 
     signal.throwIfAborted();
     const target = resource.endsWith("?alt=sse") ? endpoint(resource.slice(0, -8)) : endpoint(resource);
     if (resource.endsWith("?alt=sse")) target.search = "?alt=sse";
-    reply = await post(target, proxy ? endpoint(proxy, true) : null, headers, data, signal);
+    reply = await resourceRequest(target, proxy ? endpoint(proxy, true) : null, headers, data, signal);
     ensure(reply.statusCode === 200, reply.statusCode === 407 ? "proxy_unavailable" : "provider_rejected", "unavailable");
     yield* streamRecords(reply);
   } catch (error) {

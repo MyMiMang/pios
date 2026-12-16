@@ -1,10 +1,10 @@
-# PiOS（派司）· M1–M6 核心全栈收口交接
+# PiOS（派司）· M1–M6 与 M7a 后端交接
 
 当前主线已合流完成 **M1 隔离底座 + M2 原生三层公司内核 + M3 多渠道模型运行时 + M4 执行工具链与浏览器/电脑安全适配 + M5 三层记忆与真实证据成长 + M6a–M6d 正式控制台界面全量接线**。原应用标识与开发版本保持不变，零新增第三方依赖，不安装外部服务。执行边界见 [架构](ARCHITECTURE.md)，模块归属见 [模块地图](MODULES.md)，来源与边界见 [来源记录](THIRD_PARTY_AND_PROVENANCE.md)。
 
 ## 正式主台合流状态（M6a–M6d 已全部接入 `main`）
 
-- 正式界面（`apps/console/`）已全面对接全部双向 HMAC 认证业务命令：空库两步引导、实时流式回复与冻结模型回执、底部输入框总经理模型与思考切换、设置页模型/账号/固定代理管理、设置页工具与电脑 5 项策略开关与同机冲突提醒、部门实时现场与独立浏览器人工接管/交回（含挑战未完拦截与脱敏页面摘要）、文件导出与 `artifact.revise.request` 续改、成长页规矩永久撤销与证据驱动改进全生命周期（验证/试用/采纳/一键撤回，软件建议仅人审）、设置页三层记忆检索与脱敏晋升公共经验。
+- 正式界面（`apps/console/`）已对接截至 M6 的双向 HMAC 认证业务命令：空库两步引导、实时流式回复与冻结模型回执、底部输入框总经理模型与思考切换、设置页模型/账号/固定代理管理、设置页工具与电脑 5 项策略开关与同机冲突提醒、部门实时现场与独立浏览器人工接管/交回（含挑战未完拦截与脱敏页面摘要）、文件导出与 `artifact.revise.request` 续改、成长页规矩永久撤销与证据驱动改进全生命周期（验证/试用/采纳/一键撤回，软件建议仅人审）、设置页三层记忆检索与脱敏晋升公共经验。
 - 生产构建无原生桥拒绝 `?demo=1` 回退；离线 Playwright 真侧车桥接验收截图留档于工作区 `artifacts/pios-console-fe-r1..r4/`。
 
 ## M5 接线速查 · 13 条认证命令
@@ -79,9 +79,9 @@
 ## 渠道与档案
 
 - 所有设置写入携带上次 `runtime.view.revision` 作为 `expectedRevision`。`channel.put` 定义实际平台和模型能力；API 给出完整 POST 资源，不自动补路径。支持 OpenAI Chat、Responses、自定义兼容、Anthropic 和 Gemini。Gemini 路径含字面量 `{model}`；按是否流式选择对应生成资源。生产目的地须 HTTPS，明文直接服务只允许明确的本机回环。兼容服务才可选匿名。
-- `proxy.put` 注册固定 HTTP 代理，`account.put` 显式选 `proxyId` 或 null。禁止改写被绑定的代理；先改绑，再 `proxy.remove`。连接失败不传到其他出口。已有渠道的目的地与协议不可重写，换址用新渠道和账号。API 密钥只在设置写入时传入，不进入主台回读、事件和模型回执。不要把原始业务请求打印到日志。
-- `account.select` 的 `drain:wait` 封新准入等待既有尝试，`cancel` 明确中止旧账号下的运行。等候时仍可收件，受影响渠道的新尝试先排队；绑定发生在真实启动时。切换账号不是暂停某一个项目。`account.remove` 去掉设置绑定，重建同名账号会取得新作用域，不自动接管旧登录数据。删除绑定不是擦除第三方档案。`profileRef` 是实例分配的档案散列，不是可由调用方指定的路径。CLI 的 `configured` 不代表已经完成官方登录，不通过读取宿主账号来检测。
-- 本机程序须由可信部署流程预置到本实例受管目录 `managed/{agy,codex,claude,opencode}`（Windows 加 .exe）。没有 PATH 回退、自动装包、刷新令牌导入或第三方共用登录。反重力只接受 `google_official`，其他 CLI 用 `managed`。各自需要独立官方授权；当前不提供登录向导。受管程序缺失、权限不符、工具或选档能力不足时停止，不换型号继续。
+- `proxy.put` 注册固定 HTTP 代理，`account.put` 显式选 `proxyId` 或 null。禁止改写被绑定的代理；先改绑，再 `proxy.remove`。连接失败不传到其他出口。已有渠道的目的地与协议不可重写，换址用新渠道和账号。API 密钥仅在设置写入或用户主动发起本次测试、发现时传入，不进入主台回读、事件和模型回执。不要把原始业务请求打印到日志。
+- `account.select` 的 `drain:wait` 封新准入等待既有尝试，`cancel` 明确中止旧账号下的运行。等候时仍可收件，受影响渠道的新尝试先排队；绑定发生在真实启动时。切换账号不是暂停某一个项目。`account.remove` 去掉设置绑定，重建同名账号会取得新作用域，不自动接管旧登录数据。删除绑定不是擦除第三方档案。`profileRef` 是实例分配的档案散列，不是可由调用方指定的路径。CLI 的 `configured` 以本次启动后最近已确认的认证事实为准；未知时先探测，不读取宿主账号。
+- 优先使用本实例受管安装清单；仍兼容旧的私有单文件 `managed/{agy,codex,claude,opencode}`（Windows 加 .exe）。没有 PATH 回退、刷新令牌导入或第三方共用登录。反重力只接受 `google_official`，其他 CLI 用 `managed`。独立安装与授权见下方 M7a。受管程序缺失、权限不符、工具或选档能力不足时停止，不换型号继续。
 - 本地 `runtime-v1.json` 为所有者私有文件，含 API 访问材料，不是加密保险库。不要提交、复制到诊断或交给前端。账号档案独立不等于恶意二进制隔离，必须核验受管程序来源。绑定代理的 CLI 需要 OS 级限制，当前仅有 macOS 实现，其他平台拒绝该组合。
 
 ## 升级与退出
@@ -100,7 +100,7 @@
 - Node 24.12–24.x，使用本仓已有离线依赖。将 HOME、TMPDIR、TMP、TEMP、XDG、npm 和 Cargo 缓存均定位到本仓 `.local/` 下独立目录。关闭外部请求，禁止借用个人账号。根目录先 `npm run stage:desktop`，再 `npm run check`。默认检查依次运行静态、物理隔离、类型、串行测试、主台构建。`git diff --check` 另做；未跟踪文件另查空白和行数。
 - 原工作树不准写主台目录时，在 `.local/tmp/` 建等字节临时源码副本，主台取基线 Git 对象，核对摘要后用同一离线依赖运行完整门禁，构建产物只进临时副本。原工作树另跑无需写主台产物的门禁。未改默认构建入口或降低任何检查。
 - Rust 在 `apps/desktop/src-tauri` 分别执行 `cargo check --offline` 与 `cargo test --offline`。工具链或离线依赖不可用必须报未验证。Node 侧协议向量不能替代编译结果。
-- 本机未提供 `cargo`、`rustc`。Rust 编译、测试、Tauri 2 原生窗口实机运行以及跨软件同机安装/升级/卸载验收均**未验证**，为进入桌面安装包构建前的下一阶段唯一核心门槛。
+- 当前已具备 Rust 工具链。M7a 实跑 `cargo test --locked -- --nocapture`（包括 Rust 启动暂存侧车、空账号读取四种发布清单）和 `cargo clippy --all-targets -- -D warnings`。这不等于本阶段已真机验证窗口、跨软件同机安装/升级/卸载。
 - **其余未验证边界**：真实 Hindsight 外部进程与检索索引、真实供应商账号与付费模型在线调用、真实浏览器二进制、Docker/VM/WSL、真实 CUA 实体驱动与真机键鼠/锁屏/多显示器/系统授权、跨平台文件权限与限网、签名公证与安装包发布。当前自动化与浏览器验收均使用隔离临时目录、本地回环、离线模拟模型与测试替身，未探测个人数据或生产程序。
 
 ## M5 验收与改动清单
@@ -178,3 +178,50 @@
 | `test/tools-storage.test.ts` | 修改 | 173 |
 | `test/tools-support.ts` | 修改 | 130 |
 | `tsconfig.json` | 修改 | 5 |
+
+## M7a 模型发现与 CLI 安装/登录接线速查
+
+M7a 只交后端。M7b 在首次引导与「设置 › 模型与渠道」共用以下入口。无需先创建公司。沿用 `company_command({ command: { kind, ...字段 } })`；成功解 `{ ok:true, value }`，失败只用 `{ ok:false, code }`。这些是主台专用命令，不能注册为岗位工具。不要传文件路径、命令行、镜像、环境表或任意请求头。
+
+### API 接入
+
+`channelKind` 为 `openai | openai-compatible | openai-responses | anthropic | gemini`。发现和测试共用字段：
+
+| 字段 | 口径 |
+|---|---|
+| `channelKind, endpoint` | 必填。新建填基础地址或完整 POST 资源；HTTPS 或 127.0.0.1 本地 HTTP。禁止用户名、密码、查询串和片段 |
+| `channelId?, accountId?` | 刷新已存渠道时带原渠道 ID，端点和种类必须与已保存值完全一致。未给账号用当前账号；只有给出渠道才可指定账号 |
+| `secret?, anonymous?` | 临时密钥仅用一次，不保存、不回显；不用密钥时 `anonymous:true`，不能同时传密钥。借用已登记密钥时两者都省略。不要在日志、事件、存储或错误提示中回填密钥 |
+| `proxyId?: string \| null` | 新建可指向已登记的固定出口；null 表示不绑定。已存账号省略则继承，不能用 null 绕开其固定出口 |
+
+| kind | 其余字段 | 成功后的 value |
+|---|---|---|
+| `channel.models.discover` | 上表 | `{ resolvedEndpoint, modelsUrl, models }`；每个候选含 `id`，可选 `displayName, supportsImageInput, exactThinkingLevels, supportsFast` |
+| `channel.test` | 上表，可选 `modelId` | `{ ok:true, latencyMs, modelCount, resolvedEndpoint }`。仅测试目录请求和可选型号是否在列，不发模型请求，不代表可实际推理或已取得 Fast |
+| `channel.remove` | `channelId, expectedRevision` | 更新后的 `RuntimeView`。使用中拒绝；成功同步删除账号登记及选择绑定，不删除外部账号，不擅自清档 |
+
+1. 新建时取 `resolvedEndpoint` 作为最终保存地址，别把目录 GET 地址存成 POST。OpenAI 默认补 v1、兼容 v3/v4；Responses 使用 responses，Anthropic 使用 messages，Gemini 使用含字面量 `{model}` 的模板。无版本 OpenAI 路径仅在首选列表路由返回 404/405 时再试次路径。每次 GET 最多 15s、4 MiB，不跟重定向。
+2. 候选不是完整的 `ModelDefinition`。只把用户选择的型号和经确认的能力、平台写入 `channel.put`，再用返回的 revision 执行 `account.put`；临时测试不替代保存。缺少的能力是未知，不凭型号名臆测。兼容渠道才可把账号保存为 anonymous。原有 `channel.put` 仍严格保留输入端点，刷新旧渠道不要改写已有端点。
+3. 修改原渠道的协议或目的地址须新建渠道、显式录入账号。删除遇 `conflict`，先重新读取版本；若版本未过时，提示“该渠道的模型仍在被总经理、岗位或启用清单使用，请先切换模型并取消启用后再删除”。需要删除 CLI 登录态时先对每个账号显式退出。
+
+### 官方 CLI 接入
+
+`channelKind` 指 `antigravity | codex | claude-code | opencode`；`channel` 是用户登记的渠道 ID，**不是类型名**。`accountId` 是该渠道下的账号 ID。安装按类型共用；登录按账号独立。所有命令均只走已认证的主台通道。
+
+| kind | 输入（不含 kind） | 成功后的 value |
+|---|---|---|
+| `cli.status` | 空 | `CliStatus`，四个种类为顶层键，立即返回；不自动启动 CLI |
+| `cli.install` | `channelKind, proxyId?` | `CliStatus`；已受理不等于已就绪，按 progress 展示下载、校验、提取、完成或失败 |
+| `cli.cancel` | `channelKind, accountId?` | 停止该类型当前作业、清理后返回 `CliStatus`；取消安装不要传账号 |
+| `cli.login.start` | `channel, accountId` | 返回受理时的 `CliStatus`。反重力和 OpenCode 使用隔离终端；Codex 和 Claude Code 由官方命令引导浏览器授权。登录成功后自动探测并同步 |
+| `cli.login.cancel` | `channel, accountId` | 仅取消精确匹配的登录作业；跨渠道同名账号优先用此接口 |
+| `cli.probe` | `channel, accountId, syncChannel?` | `{ status, runtimeView }`。不发 prompt，35s 上限。默认 true；false 只探测，不修改清单。即便命令成功，仍要检查 loggedIn |
+| `cli.logout` | `channel, accountId` | `CliStatus`。无活跃租约才清理本实例该账号的独立档案；已安装时另用空档案复查。不执行系统全局退出或删除别的账号 |
+
+- 接线顺序：取 `runtime.view` 和 `cli.status` → 按需安装 → `channel.put { id, kind, models:[] }`（作为 channel 字段；仅 CLI 允许空清单，不传 endpoint）→ `account.put`（反重力 auth 为 google_official，其余 managed，显式 proxyId）→ 登录或探测。首次账号自动选中。探测非活动账号只更新其自己的资料，`account.select` 后才替换当前目录；切换到未探测账号时不借用上个账号的探测清单。写设置始终携带最新 `expectedRevision`。
+- `status[channelKind]` 包含 `installed, version, availableVersion, operation, channel, accountId, progress, error, accounts`。旧式单文件的 version 为 null。operation 是 install、login、probe 或 null；progress 含 `phase, downloadedBytes, totalBytes`，总长度未知为 null，不显示伪百分比。状态改变经 `stream.after` 的 `kind:"cli.changed", channelKind` 通知；该帧 runId 为 null，不进聊天。重连、缺口或收到通知后重新获取状态；作业中可低频轮询，结束后刷新 runtime.view，以最新 revision 为准。
+- `accounts[channel + ":" + accountId]` 含 `loggedIn, state, lastCheckedAt, modelCount, models, error`。时间为 UTC 毫秒或 null；state 为 unknown、logging_in、probing、logged_in、logged_out、error。Codex 额外返回 credentialsPresent，只说明独立文件存在且非空，不证明可用。重启后状态从 unknown 开始。正常探测得到的 `login_required` 或 `model_unavailable` 只展示在该账号，不把其他账号或整个组件标为失败。
+- 目录来自协议，不造思考档；反重力保留 family 与真实变体，切号后重新检查旧选择。Claude Code 的 `sonnet[1m]` 等完整型号原样保存；若服务声明不支持思考，即便附带档位菜单也不展示、不发送。
+- 成功同步登录目录并不自动启用公司模型或更换总经理。继续用 `company.initialize` 或 `company.models`、`executive.configure`。探测失败、未认证、空列表均不覆盖原目录。
+- 错误翻译：`unauthorized` 认证未通过；`provider_rejected` 对方拒绝或目录无效；`model_unavailable` 未找到型号；`proxy_unavailable` 固定出口不可用（不会直连）；`request_timeout / transport_failed` 超时或连接失败；`not_installed / unsupported_platform` 未安装或无当前平台发布；`integrity_mismatch / unsafe_archive / integrity_error` 校验或路径不安全；`login_required / login_failed / probe_failed` 需要登录、授权失败、无法核实；`busy` 等运行或维护排空；`cancelled` 已取消。不要自动重发登录或销毁性操作。
+- 验证边界：官方元数据与发行摘要已只读核实。离线验收使用真实回环 HTTP/CONNECT、受管假程序、模拟终端和 Rust 启动的暂存侧车。未使用真实账号、浏览器 OAuth、系统终端、在线模型；未验证各厂商真实凭据存储、Windows/Linux 实机、正式发布包登录与代理环境。绑定代理的 CLI 目前只在具备强制出口隔离的 macOS 环境支持；浏览器授权属于用户和厂商，不接管浏览器设置。
