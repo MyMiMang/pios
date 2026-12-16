@@ -11,8 +11,8 @@ import { pathToFileURL } from "node:url";
 import { openCompany } from "@pios/company";
 import { PRODUCT_MANIFEST as product, type ParentFrame } from "@pios/contracts";
 import { commandClient, verifySidecar } from "@pios/platform";
-import { ok } from "./runtime-support.ts";
-import { scenario, setup } from "./scenario.ts";
+import { callTool, obj, ok } from "./runtime-support.ts";
+import { artifact, scenario, setup } from "./scenario.ts";
 import { fixture, repo } from "./support.ts";
 
 const staged = join(process.cwd(), "runtime");
@@ -122,4 +122,59 @@ test("真实侧车入口拒绝错误、超长或不完整父帧，既不建库�
     assert.equal(result.stdout, "");
     assert.deepEqual(readdirSync(f.testBase), []);
   }
+});
+
+test("暂存侧车运行在独立进程：认证设置、受控工作区、现场审计及交付重开后仍可核验", async t => {
+  const f = fixture(t);
+  const child = await start(f, true);
+  const title = "隔离打包";
+  let checked = false;
+  try {
+    const fake = await scenario(t, {
+      capabilities: ["workspace.list"],
+      worker(goal, model, res, replies) {
+        if (!replies.length) callTool(res, "workspace.list", {});
+        else {
+          assert.deepEqual(obj(replies[0]).entries, []);
+          checked = true;
+          callTool(res, "artifact.submit", { artifact: artifact(goal + "-" + model) }, "done");
+        }
+        return true;
+      },
+    });
+    const call = commandClient(child.boot);
+    const original = ok(await call({ kind: "tools.policy.get" }));
+    assert.equal(original.hostControl, false);
+    const policy = ok(await call({ kind: "tools.policy.set", expectedRev: original.rev, patch: { builtinBrowser: false } }));
+    assert.equal(policy.builtinBrowser, false);
+    ok(await call({ kind: "channel.put", expectedRevision: 0, channel: fake.definition }));
+    ok(await call({ kind: "account.put", expectedRevision: 1,
+      account: { channel: "loop", id: "fixture", auth: "api_key", proxyId: null }, secret: "local-test-only" }));
+    const company = ok(await call({ kind: "company.initialize", setup }));
+    const initial = ok(await call({ kind: "scene.list" }));
+    assert.deepEqual(initial.policy, policy);
+    assert.deepEqual(initial.scenes, []);
+    ok(await call({ kind: "message.submit", message: { clientId: "isolated-stage", content: title } }));
+    let cursor = initial.cursor;
+    const audit: string[] = [];
+    for (let i = 0; i < 64; i++) {
+      const page = ok(await call({ kind: "events.after", cursor, waitMs: 250 }));
+      assert(page.events.every(e => e.companyId === company.id));
+      for (const e of page.events) if (e.kind.startsWith("tool.")) audit.push(e.kind);
+      cursor = page.nextCursor;
+      if (page.events.some(e => e.kind === "mission.completed")) break;
+    }
+    assert(checked);
+    assert.deepEqual(audit, ["tool.started", "tool.succeeded"]);
+    assert.equal(ok(await call({ kind: "console.snapshot" })).recent.length, 1);
+  } finally { assert.equal((await child.stop())[0], 0); }
+  const reopened = openCompany(f);
+  try {
+    assert.equal(reopened.toolsPolicy().builtinBrowser, false);
+    assert.equal(reopened.db.prepare("SELECT tool_name FROM tool_audit_log WHERE outcome='succeeded'").get()?.tool_name,
+      "workspace.list");
+    const delivery = reopened.getConsoleSnapshot().recent[0];
+    assert(delivery);
+    assert.equal(Buffer.from(reopened.exportArtifact(delivery.id)).toString(), title + "-write");
+  } finally { reopened.close(); }
 });

@@ -34,12 +34,16 @@ const forged = new Set(["runid", "instanceid", "companyid", "execsessionid", "mi
   "roleversionid", "actorid", "actorroleid", "requester", "reviewerrunid", "workspace", "workspaceroot", "originpath",
   "toolwhitelist", "authoredby", "issuer", "prototype", "constructor", "proto"]);
 
+const executionBinding = new Set(["roleid", "missionid", "targetid", "taskid", "approvalid", "approvalkind",
+  "tokenid", "accountid", "policyrev", "expectedepoch", "abortsignal", "modelroute", "sessionid", "actiondigest"]);
+
 /** Legitimate subject roleId (configure/retire/reuse) is not an actor. Actor fields never come from arguments. */
-export function validateArguments(value: unknown, depth = 0) {
+export function validateArguments(value: unknown, depth = 0, external = false) {
   ensure(depth < 24, "tool_arguments_too_deep");
-  if (Array.isArray(value)) for (const child of value) validateArguments(child, depth + 1);
+  if (Array.isArray(value)) for (const child of value) validateArguments(child, depth + 1, external);
   else if (isObj(value)) for (const [key, child] of Object.entries(value)) {
-    ensure(!forged.has(key.replaceAll(/[-_]/g, "").toLowerCase()), "forged_identity", "denied");
-    validateArguments(child, depth + 1);
-  } else ensure(value === null || ["string", "number", "boolean"].includes(typeof value), "invalid_argument");
+    const folded = key.normalize("NFKC").replaceAll(/[-_]/g, "").toLowerCase();
+    ensure(!forged.has(folded) && !(external && executionBinding.has(folded)), "forged_identity", "denied");
+    validateArguments(child, depth + 1, external);
+  } else ensure(value === null || typeof value === "string" || typeof value === "boolean" || Number.isFinite(value), "invalid_argument");
 }

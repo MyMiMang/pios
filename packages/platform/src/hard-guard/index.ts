@@ -4,6 +4,7 @@ import { PRODUCT_MANIFEST as product } from "../../../contracts/src/index.ts";
 import signatures from "./signatures.json" with { type: "json" };
 
 function fold(value: string) { return value.normalize("NFKC").toLowerCase(); }
+export const controlConflictWarning = product.productName + " 操控本机键鼠时，请勿同时使用 " + signatures[0] + " 操控同一台电脑。";
 const foreignNames = new Set(signatures.map(fold));
 const sensitive = new Set([
   ".git", ".credentials", ".pki", "keyrings", ".vault-token", "known_hosts",
@@ -27,7 +28,7 @@ export function assertCleanSyntax(raw: string, windows = process.platform === "w
   for (const part of path.split(/[\\/]/)) {
     if (!part) continue;
     const key = fold(part);
-    if (key === ".." || key === "." || /[\\/\u0000-\u001f]/.test(key) ||
+    if (key === ".." || key === "." || /[\\/\u0000-\u001f\u007f\p{Cf}]/u.test(key) ||
       (windows && (/[. ]$|[:*?"<>|~]/.test(key) || /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/.test(key))))
       throw new Error("Unsafe path component");
   }
@@ -40,6 +41,7 @@ export function assertNamesAllowed(raw: string, internal = false) {
     const base = name.replace(/\.(?:app|exe|plist)$/, "");
     if (foreignNames.has(name) || foreignNames.has(base) || /^\.?pia[-.]/.test(name) ||
         /^\.?pi-assistant(?:$|[-.])/.test(name) || /^com\.piassistant\./.test(name) ||
+        /^(?:credentials?|secrets?|application_default_credentials|logins)\.(?:json|ya?ml|toml)$/.test(name) ||
         sensitive.has(name) || /^\.env\.|\.(?:pem|pfx|p12|key)$|^id_(?:rsa|ed25519|ecdsa)/.test(name))
       throw new Error("Protected path");
     if (!internal && (ownNames.has(name) || ownNames.has(base) || name.startsWith(product.dbFileName + "-") ||

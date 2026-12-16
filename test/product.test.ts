@@ -24,6 +24,10 @@ test("产品标识唯一且冻结；桌面配置和可执行文件不漂移", ()
   assert.equal(p.bundleId, "com.pios.app");
   assert.equal(p.desktopBin, "pios-desktop");
   assert.equal(p.dbFileName, "pios-company.sqlite");
+  assert.equal(p.sandboxPrefix, p.productId + "-sbx-");
+  assert.equal(p.desktopPrefix, p.productId + "-desk-");
+  assert.equal(p.vmName, p.productId + "-vm");
+  assert.equal(p.wslName, p.productName + "-Desktop");
   const tauri = join(repo, "apps/desktop/src-tauri");
   const config: { identifier: string; productName: string; version: string; bundle: { createUpdaterArtifacts: boolean } } =
     JSON.parse(readFileSync(join(tauri, "tauri.conf.json"), "utf8"));
@@ -55,7 +59,7 @@ test("污染的旧变量不能接管三平台目录；生产忽略测试覆盖",
 
 test("原生 TS 包和侧车入口单纯 import 不落盘、不启动服务", t => {
   const { testBase, env } = fixture(t);
-  const files = ["company", "runtime", "platform", "contracts"].map(name => "packages/" + name + "/src/index.ts");
+  const files = ["company", "runtime", "platform", "contracts", "tools"].map(name => "packages/" + name + "/src/index.ts");
   files.push("apps/desktop/sidecar.ts");
   const code = files.map(path => "await import(" + JSON.stringify(pathToFileURL(join(repo, path)).href) + ");").join("\n");
   const result = spawnSync(process.execPath, ["--input-type=module", "-e", code], {

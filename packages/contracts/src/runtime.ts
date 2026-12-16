@@ -1,4 +1,5 @@
 import { PRODUCT_MANIFEST } from "./product.ts";
+import type { ToolsCommand, ToolsReplies } from "./tools.ts";
 import type { CompanyCommand } from "./commands.ts";
 import type { ModelRouteSnapshot, Run } from "./work.ts";
 import type { MessageId, MissionId, RunId } from "./organization.ts";
@@ -46,7 +47,7 @@ export type RuntimeCommand = SettingsChange | Readonly<
   | { kind: "stream.after"; cursor: number; limit?: number; waitMs?: number; bootId?: string }
   | { kind: "message.result"; messageId: MessageId }
 >;
-export type BusinessCommand = CompanyCommand | RuntimeCommand;
+export type BusinessCommand = CompanyCommand | RuntimeCommand | ToolsCommand;
 export const BUSINESS_PATH = PRODUCT_MANIFEST.commandPath;
 export type FastState = Readonly<{
   requested: boolean; dispatched: boolean; observed: "fast" | "standard" | "unconfirmed";
@@ -91,5 +92,5 @@ export type BusinessReplies = {
   "runtime.view": RuntimeView;
   "message.result": MessageResult;
   "stream.after": StreamPage;
-} & Record<SettingsChange["kind"], RuntimeView>;
+} & Record<SettingsChange["kind"], RuntimeView> & ToolsReplies;
 export type BusinessReply<T extends BusinessCommand> = BusinessReplies[T["kind"]];

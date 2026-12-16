@@ -4,6 +4,7 @@ import {
   all, change, emit, find, json, now, requireThat, str, write, type Ledger,
 } from "./ledger.ts";
 import { activeMission, company, mission, run, runRow, taskRow } from "./records.ts";
+import { closeBrowsers, settleInterruptedTool } from "./tools.ts";
 import { strings, text } from "./validate.ts";
 
 const inFlight = "('running','waiting_approval','draining')";
@@ -27,6 +28,7 @@ export function pauseMission(l: Ledger, missionId: MissionId, expectedEpoch: num
   const state = live.length ? "pausing" : "paused";
   change(l, `UPDATE missions SET control_state=?,epoch=epoch+1,rev=rev+1
     WHERE id=? AND control_state='active' AND epoch=?`, state, missionId, expectedEpoch);
+  closeBrowsers(l, missionId);
   cancelRootCards(l, missionId);
   clearQueue(l, missionId);
   const draining: DrainHandle[] = live.map(r => {
@@ -47,7 +49,9 @@ export function markRunDrained(l: Ledger, runId: RunId, unknownEffects?: readonl
   requireThat(root.controlState === "pausing" && root.epoch === r.missionEpoch + 1, "Late stop acknowledgement");
   // If a single-use authorization was redeemed, absence of a report is not evidence of no effect.
   const used = find(l, "SELECT 1 FROM approvals WHERE run_id=? AND consumed_at IS NOT NULL", runId);
-  const effects = unknownEffects === undefined ? (used ? ["已使用一次授权，外部结果尚未核实"] : []) : strings(unknownEffects);
+  const pending = settleInterruptedTool(l, runId);
+  const effects = unknownEffects === undefined ? (used && !pending ? ["已使用一次授权，外部结果尚未核实"] : []) : strings(unknownEffects);
+  if (pending && !effects.includes(pending)) effects.push(pending);
   change(l, "UPDATE runs SET state='paused',pending_unknown_effects_json=? WHERE id=? AND state='draining'", json(effects), runId);
   if (r.target.kind === "task") {
     change(l, "UPDATE tasks SET state='queued' WHERE id=? AND rev=? AND state='running'", r.target.taskId, r.targetRev);
@@ -93,6 +97,7 @@ export function cancelMission(l: Ledger, missionId: MissionId, expectedEpoch: nu
     "Stop and reconcile running work first");
   change(l, `UPDATE missions SET control_state='cancelled',epoch=epoch+1,rev=rev+1
     WHERE id=? AND control_state IN ('paused','active') AND epoch=?`, missionId, expectedEpoch);
+  closeBrowsers(l, missionId);
   cancelRootCards(l, missionId);
   clearQueue(l, missionId);
   for (const row of all(l, "SELECT * FROM tasks WHERE mission_id=? AND state NOT IN ('passed','cancelled')", missionId)) {
@@ -107,6 +112,7 @@ export function cancelMission(l: Ledger, missionId: MissionId, expectedEpoch: nu
 /** On taking the exclusive writer lock, no old adapter handle can be trusted. Never submit a replacement. */
 export function recoverInterrupted(l: Ledger) {
   write(l, () => {
+    closeBrowsers(l);
     // After a crash between a supervising yield and the next enqueue there may be no live row.
     // A new writer has no authority to continue even a clean queue without an explicit resume.
     const roots = all(l, `SELECT m.id,m.epoch FROM missions m WHERE m.control_state='active' AND

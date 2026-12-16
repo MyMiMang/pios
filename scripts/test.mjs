@@ -21,7 +21,7 @@ try {
   stageRuntime(cwd);
   const tests = readdirSync(join(root, "test")).filter(name => name.endsWith(".test.ts")).sort();
   if (!tests.length) throw Error("Missing tests");
-  const args = ["--test", "--test-concurrency=1", "--test-timeout=15000", ...tests.map(name => join(root, "test", name))];
+  const args = ["--import", new URL("./test-workspaces.mjs", import.meta.url).href, "--test", "--test-concurrency=1", "--test-timeout=15000", ...tests.map(name => join(root, "test", name))];
   const child = spawnSync(process.execPath, args, { cwd, env, stdio: "inherit", windowsHide: true });
   if (child.error) throw child.error;
   process.exitCode = child.status ?? 1;

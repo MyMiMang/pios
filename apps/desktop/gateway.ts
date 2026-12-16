@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { toolDispatcher } from "./tool-dispatch.ts";
 import { CompanyError, type CompanyStore, type Disposition } from "../../packages/company/src/index.ts";
 import type {
   ApprovalCard, ApprovalId, ModelPick, RoleCommand, Run, TaskId,
@@ -38,6 +38,7 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
     ctx.abortSignal.throwIfAborted();
     if (ctx.runId !== actor || ctx.execSessionId !== run.execSessionId || ctx.instanceId !== store.instanceId ||
       ctx.companyId !== store.getCompany().id || ctx.roleId !== run.roleId || ctx.targetRev !== run.targetRev ||
+      ctx.missionId !== run.missionId ||
       ctx.missionEpoch !== run.missionEpoch || ctx.roleVersionId !== run.roleVersionId || ctx.attempt !== run.attempt ||
       disposition) throw new CompanyError("denied", "Wrong session");
     checkAttempt(store, run);
@@ -56,31 +57,7 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
       if (ctx.abortSignal.aborted) stop();
     });
   }
-  async function hostTool(ctx: RunContext, tool: HostTool, args: Record<string, unknown>): Promise<ToolReply> {
-    if (ctx.depth !== 2 || !ctx.role.toolCaps.includes(tool.name))
-      throw new CompanyError("denied", "Not a granted specialist capability");
-    const action = Object.freeze(structuredClone(args));
-    let token: string | null = null;
-    if (tool.authorization !== "read") {
-      const details = tool.authorization(action);
-      const hash = createHash("sha256").update(JSON.stringify([tool.name, action])).digest("hex");
-      const request = { ...details.action, parameters: { ...details.action.parameters, operation: tool.name, inputs: hash } };
-      const card = store.createApproval({ runId: actor, kind: details.kind, action: request, expiresAt: Date.now() + 300_000 });
-      const decision = await wait(ctx, card);
-      if (decision.state !== "approved") return { value: { denied: true } };
-      check(ctx);
-      store.consumeApproval(decision.id, actor, details.kind, request);
-      token = tool.name + ":" + decision.id;
-      active.pending.add(token);
-    }
-    // No asynchronous gap between validating the live identity, consuming the ticket, and dispatch.
-    check(ctx);
-    assertTool(ctx, tool.name);
-    const value = await tool.execute(ctx, action);
-    if (token) active.pending.delete(token); // successful terminal acknowledgement only
-    check(ctx);
-    return { value };
-  }
+  const hostTool = toolDispatcher(store, active, check, wait);
   function end(result: Disposition): ToolReply {
     disposition = result;
     return { terminal: true, value: { accepted: true } };
@@ -92,11 +69,20 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
       requireTools(runtime, dept.head.profile.modelRoute);
     } else requireTools(runtime, d.department.head.modelRoute);
   }
+  // One action at a time per attempt, including reads. Owner takeover/stop use a separate control lane.
+  // A reentrant or parallel adapter must not interleave a second call with a still-open audit record.
+  let invoking = false;
   async function invoke(ctx: RunContext, name: string, args: Record<string, unknown>): Promise<ToolReply> {
+    if (invoking) throw new CompanyError("busy", "Action in progress");
+    invoking = true;
+    try { return await perform(ctx, name, args); }
+    finally { invoking = false; }
+  }
+  async function perform(ctx: RunContext, name: string, args: Record<string, unknown>): Promise<ToolReply> {
     check(ctx);
     if (active.pending.size) throw new CompanyError("conflict", "Unconfirmed prior action");
     assertTool(ctx, name);
-    validateArguments(args);
+    validateArguments(args, 0, installed.has(name));
     const spec = allowed.get(name);
     if (!spec) throw new CompanyError("denied", "Tool not advertised");
     assertFields(spec, args);
@@ -169,9 +155,12 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
   }
 
   function conclude(): Disposition {
-    if (active.pending.size) throw new CompanyError("conflict", "Unconfirmed action");
+    if (invoking || active.pending.size) throw new CompanyError("conflict", "Unconfirmed action");
     if (disposition) return disposition;
-    if (run.target.kind === "chat") return { type: "finish" };
+    if (run.target.kind === "chat") {
+      if (store.revisionSource(run.target.messageId)) throw new RuntimeError("revision_not_assigned", "conflict");
+      return { type: "finish" };
+    }
     const parent: TaskId | null = run.target.kind === "task" ? run.target.taskId : null;
     const children = store.getMissionTree(run.missionId!).tasks.filter(t => t.parentTaskId === parent);
     if (changed && children.some(c => c.state !== "passed" && c.state !== "review")) return { type: "yield" };

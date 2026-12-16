@@ -17,7 +17,7 @@ export type Scenario = {
   opening?: (send: () => void) => void;
   final?: (goal: string, res: ServerResponse, artifact: string) => boolean;
   returnFirst?: boolean;
-  capability?: string;
+  capability?: string; capabilities?: string[]; skillRefs?: string[];
   worker?: (goal: string, model: string, res: ServerResponse, output: unknown[], prompt: Json) => boolean;
 };
 function task(title: string) { return { title, instructions: "整理成品", criteriaIds: ["facts"] }; }
@@ -69,7 +69,8 @@ export async function scenario(t: TestContext, opts: Scenario = {}) {
       if (!results.length) {
         const assignments = (opts.two ? ["design", "write"] : ["write"]).map(model => {
           const employee = existing.find(e => e.title === model);
-          const hire = { ...profile(model, selection({ model })), toolCaps: [opts.capability ?? "text.count"] };
+          const hire = { ...profile(model, selection({ model })), toolCaps: opts.capabilities ?? [opts.capability ?? "text.count"],
+            ...(opts.skillRefs ? { skillRefs: opts.skillRefs } : {}) };
           return { task: task(model), ...(employee ? { roleId: employee.id } : { hire }) };
         });
         return callTool(res, "staffing.assign", { assignments });

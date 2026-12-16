@@ -1,4 +1,5 @@
 import type { ApprovalAction, ApprovalKind, RoleCommand } from "../../packages/contracts/src/index.ts";
+import type { ExecutionTool } from "../../packages/tools/src/index.ts";
 import type { RunContext, ToolDefinition } from "../../packages/runtime/src/index.ts";
 
 type Fields = Record<string, unknown>;
@@ -48,10 +49,10 @@ add("approval.request", "向老板提问，回复不授权工具。实际工具�
   approval: schema({ kind: choice("question"), action: schema({ summary: string, parameters: schema({}) }) }),
 });
 
-export type HostTool = ToolDefinition & Readonly<{
+export type HostTool = ExecutionTool | ToolDefinition & Readonly<{
   /** No registered side effect may start without a host-classified, single-use approval. */
   authorization: "read" | ((args: Readonly<Fields>) => {
-    kind: Exclude<ApprovalKind, "question">; action: ApprovalAction;
+    kind: Exclude<ApprovalKind, "question" | "org">; action: ApprovalAction;
   });
   execute(ctx: RunContext, args: Readonly<Fields>): Promise<unknown>;
 }>;

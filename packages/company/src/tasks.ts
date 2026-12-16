@@ -5,6 +5,7 @@ import { currentRun, executiveChat, executiveMission, headTask } from "./access.
 import { change, denyUnless, emit, find, id, input, json, requireThat, type Ledger } from "./ledger.ts";
 import { formDepartment, hire } from "./organization.ts";
 import { company, department, mission, role, run, task } from "./records.ts";
+import { revisionSource } from "./revisions.ts";
 import { succeed } from "./runs.ts";
 import { allowed, key, list, shape, strings, text } from "./validate.ts";
 
@@ -51,11 +52,17 @@ export function openMission(l: Ledger, chatId: RunId, data: MissionInput) {
   });
   input(new Set(criteria.map(c => c.id)).size === criteria.length, "Duplicate criterion");
   const org = company(l);
+  const original = revisionSource(l, source);
+  const constraints = strings(data.hardConstraints);
+  if (original) {
+    input(data.assignments?.length, "A revision must have an assigned department");
+    for (const rule of original.hardConstraints) if (!constraints.includes(rule)) constraints.push(rule);
+  }
   const rootId = id<"mission">();
   change(l, `INSERT INTO missions(id,company_id,executive_role_id,source_message_id,depth,title,goal,
     hard_constraints_json,acceptance_json,control_state,epoch,rev) VALUES(?,?,?,?,0,?,?,?,?,'active',1,1)`,
   rootId, org.id, org.executiveRoleId, source, text(data.title, 200), text(data.goal, 32_768),
-  json(strings(data.hardConstraints)), json(criteria));
+  json(strings(constraints)), json(criteria));
   emit(l, "mission", rootId, 1, "mission.opened", "项目已建立", rootId, { source });
   const root = mission(l, rootId);
   for (const assignment of list(data.assignments ?? [])) delegate(l, chatId, root, assignment);

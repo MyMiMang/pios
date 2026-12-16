@@ -56,6 +56,9 @@ impl Bootstrap {
         let url = format!("http://{}:{}{}", p.host, self.port, p.command_path);
         let limit = match kind {
             "account.select" => 310,
+            // Takeover can drain a 30s page operation before the 30s handoff. Neither waits on the user.
+            "browser.takeover" => 65,
+            "browser.release" => 35,
             "events.after" | "stream.after" => 30,
             _ => 10,
         };

@@ -9,18 +9,20 @@ import { createIcons } from "./desktop-icons.mjs";
 const root = fileURLToPath(new URL("../", import.meta.url));
 const desktopRuntime = join(root, "apps/desktop/src-tauri/runtime");
 const files = [
-  ...["sidecar", "host", "commands", "orchestrator", "dispatch", "stream", "subscription", "gateway", "tool-definitions", "brief"]
+  ...["sidecar", "host", "commands", "orchestrator", "dispatch", "stream", "subscription", "gateway", "tool-dispatch", "tool-definitions", "brief"]
     .map(x => "apps/desktop/" + x + ".ts"),
   ...["index", "catalog", "protocol", "guard", "policy", "settings", "session", "transport", "api-request",
     "api-response", "direct", "cli-child", "cli-egress", "mcp", "acp", "antigravity", "codex", "claude-code", "opencode"]
     .map(x => "packages/runtime/src/" + x + ".ts"),
-  ...["index.ts", "migrations.ts", "schema-v2.ts", "ledger.ts", "validate.ts", "records.ts", "access.ts",
+  ...["index", "core", "workspace", "sandbox", "sandbox-runner", "skills", "mcp-client", "browser", "desktop", "host-cua", "toolkit"]
+    .map(x => "packages/tools/src/" + x + ".ts"),
+  ...["index.ts", "migrations.ts", "schema-v4.ts", "tools.ts", "revisions.ts", "schema-v2.ts", "ledger.ts", "validate.ts", "records.ts", "access.ts",
     "inbox.ts", "organization.ts", "tasks.ts", "reviews.ts", "runs.ts", "control.ts", "approvals.ts",
     "artifacts.ts", "views.ts", "services.ts", "outputs.ts"].map(x => "packages/company/src/" + x),
   ...["index.ts", "ipc.ts", "product.ts", "product.json", "organization.ts", "work.ts", "learning.ts", "commands.ts", "views.ts",
-    "runtime.ts", "hard-guard/ports.json"].map(x => "packages/contracts/src/" + x),
+    "runtime.ts", "tools.ts", "hard-guard/ports.json"].map(x => "packages/contracts/src/" + x),
   ...["index.ts", "client.ts", "proof.ts", "ipc.ts", "root.ts", "ownership.ts", "writer.ts", "housekeeping.ts", "artifact-storage.ts",
-    "business.ts", "runtime-files.ts", "hard-guard/index.ts", "hard-guard/signatures.json"].map(x => "packages/platform/src/" + x),
+    "business.ts", "runtime-files.ts", "tool-files.ts", "hard-guard/index.ts", "hard-guard/signatures.json"].map(x => "packages/platform/src/" + x),
 ];
 
 /** No environment-selectable destinations. A test may stage under its own repository-local scratch. */

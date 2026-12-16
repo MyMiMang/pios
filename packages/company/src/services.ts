@@ -10,6 +10,8 @@ import {
 import { getMessageResult, settleModelRun } from "./outputs.ts";
 import { company, message, mission, role, task, run, version } from "./records.ts";
 import { completeMission, reviewTask } from "./reviews.ts";
+import { requestRevision, revisionSource } from "./revisions.ts";
+import { askTool, beginTool, browserView, endTool, recordBrowser, scenes, setToolsPolicy, toolsPolicy } from "./tools.ts";
 import { dispatchRun, failRun, finishRun, queueRun, saveCheckpoint } from "./runs.ts";
 import { addDependency, assignDepartment, openMission, staffAndAssign } from "./tasks.ts";
 import { getConsoleSnapshot, getDepartmentViews, getEventsAfter, getMissionTree, listArtifacts } from "./views.ts";
@@ -52,6 +54,10 @@ export function services(base: Ledger) {
       const queued = created ? queueRun(ledger, { kind: "chat", messageId: message.id }) : null;
       return { message, queued };
     }),
+    requestRevision: command(requestRevision), revisionSource: query(revisionSource),
+    toolsPolicy: query(toolsPolicy), setToolsPolicy: command(setToolsPolicy), scenes: query(scenes),
+    askTool: command(askTool), beginTool: command(beginTool), endTool: command(endTool),
+    browserView: query(browserView), recordBrowser: command(recordBrowser),
     initializeCompany: command(initializeCompany), configureExecutive: command(configureExecutive),
     setAllowedModels: command(setAllowedModels), submitMessage: command(submitMessage), turnPage: command(turnPage),
     openMission: command(openMission), assignDepartment: command(assignDepartment), staffAndAssign: command(staffAndAssign),

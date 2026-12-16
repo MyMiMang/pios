@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { PRODUCT_MANIFEST as product } from "../../contracts/src/index.ts";
 import { outputSchema } from "./outputs.ts";
 import { v2Statements } from "./schema-v2.ts";
+import { v4Statements } from "./schema-v4.ts";
 
 export function utcNow(): number { return Date.now(); }
 const ledger = "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, checksum TEXT NOT NULL, applied_at INTEGER NOT NULL) STRICT";
@@ -11,6 +12,7 @@ const migrations = [
   { version: 1, statements: [installation] },
   { version: 2, statements: v2Statements },
   { version: 3, statements: outputSchema },
+  { version: 4, statements: v4Statements },
 ] as const;
 function checksum(sql: string) { return createHash("sha256").update(sql).digest("hex"); }
 
@@ -53,6 +55,7 @@ export function migrate(db: DatabaseSync, instanceId: string) {
       }
       db.exec(sql);
       db.prepare("INSERT INTO schema_migrations VALUES(?,?,?)").run(migration.version, hash, utcNow());
+      if (migration.version === 4) db.exec("INSERT INTO tool_policies VALUES(1,1,0,0,1,1,1)");
       if (migration.version === 1)
         db.prepare("INSERT INTO installation VALUES(1,?,?,?)").run(product.productId, instanceId, migration.version);
     }

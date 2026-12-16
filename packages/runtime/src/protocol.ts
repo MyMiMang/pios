@@ -20,6 +20,8 @@ export type RunInput = Readonly<{
   onDelta(text: string): void;
   /** Optional synchronous ledger acceptance, still fenced by the account and attempt lease. */
   accept?(result: SessionResult): undefined;
+  /** The account lease lasts until all attempt-local resources have stopped. */
+  drain?(): Promise<void>;
 }>;
 export type SessionResult = Readonly<{ text: string; receipt: ModelReceipt }>;
 export type RunBinding = Readonly<{

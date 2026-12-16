@@ -4,7 +4,7 @@
 
 | 目录或文件 | 责任与依赖 |
 | --- | --- |
-| `package.json`、`package-lock.json`、`.npmrc`、`tsconfig*.json` | 六个工作区、依赖闭包、安装行为和严格类型配置 |
+| `package.json`、`package-lock.json`、`.npmrc`、`tsconfig*.json` | 七个工作区、依赖闭包、安装行为和严格类型配置 |
 | `packages/contracts/src/product.json`、`product.ts`、`hard-guard/ports.json` | 产品事实、配置校验、禁止端口及冻结入口 |
 | `packages/contracts/src/organization.ts` | 品牌化 ID、模型池、技术保护常量、部门、岗位及不可变版本 |
 | `packages/contracts/src/work.ts` | 收件、根项目、验收、责任树与 DAG、尝试、排空、确认卡和成品 |
@@ -45,7 +45,7 @@
 | `test/company-invariants.test.ts` | 越权、隐式环、验收追溯、运行隔离、熔断、在岗保护、已交付投影 |
 | `test/company-control.test.ts` | 同人并行、精准暂停、失败回滚、重开核实、显式恢复 |
 | `test/company-approvals.test.ts` | 穿透路径、权限与回答分离、动作绑定、过期、单次领用与外发禁止 |
-| `test/company-storage.test.ts` | 真实 v1、在用 v2 库升级到 v3、DDL 漂移、增量分页、文件校验、失败补偿、版本归属 |
+| `test/company-storage.test.ts` | 真实 v1、在用 v2 库逐版升级至 v4、DDL 漂移、增量分页、文件校验、失败补偿、版本归属 |
 
 ## M3 新增模块
 
@@ -73,3 +73,38 @@
 | `test/fixtures/model-cli.mjs` | 独立离线协议子进程，不启动真实厂商程序 |
 | `test/runtime-{api,cli}.test.ts` | 流、工具、计量、错误、账号切换、代理、CLI 隔离与终止 |
 | `test/runtime-{company,ipc}.test.ts` | 贯通真实账本、并行、暂停、签名、命令、游标与归档导出 |
+
+## M4 · 工具、现场和不可变交付
+
+只由桌面宿主同时持有公司账本、模型会话和工具实现；不从工具层反向依赖公司或模型。以下包含新增模块和关键改动点。
+
+| 目录或文件 | 责任与边界 |
+| --- | --- |
+| `packages/contracts/src/{tools,runtime,index}.ts` | 策略、现场、页面控制、审计与续改；六条命令及其返回类型 |
+| `packages/platform/src/tool-files.ts` | 按持锁实例和会话验证工作根；有界读、独占写、原件备份、外部选择、挂载、档案与私有登记能力 |
+| `packages/platform/src/{index,writer,hard-guard/index}.ts` | 仅从真实写锁取得测试根，复用路径检查；平台持有跨产品冲突提醒 |
+| `packages/company/src/schema-v4.ts`、`migrations.ts` | 仅追加 v4 三张 STRICT 表、索引、触发器与策略初值 |
+| `packages/company/src/tools.ts` | 策略版本、工具卡/领用/审计同事务、恢复不明结果、页面状态、现场一致读 |
+| `packages/company/src/{approvals,services,control,views}.ts` | 沿用一次性决定与外发约束；开关、单停、重启、关闸与事件水位 |
+| `packages/company/src/{revisions,inbox,tasks}.ts` | 结项后续改意图、来源对账、独立的幂等摘要和原项目约束继承 |
+| `packages/runtime/src/{policy,protocol,session}.ts` | 递归防伪造、宿主专用固定出口、资源回收先于终态接受 |
+| `packages/tools/package.json`、`src/{index,core}.ts` | 私有工作区包、执行工具公共接口、校验、动作计划、驱动超时与中止 |
+| `packages/tools/src/toolkit.ts` | 每宿主独立目录、每尝试绑定、策略门禁、作业追踪与定向回收 |
+| `packages/tools/src/workspace.ts` | 按尝试列举、分段读取、写入、差异和宿主一次性文件选择 |
+| `packages/tools/src/{sandbox,sandbox-runner}.ts` | 固定命令、强制出口、挂载复核、macOS 沙箱、独立进程组和输出限制 |
+| `packages/tools/src/{skills,mcp-client}.ts` | 技能摘要链、版本冻结；实例私有扩展、显式风险、回环 HTTP/SSE、结束回收 |
+| `packages/tools/src/browser.ts` | 专用档案、页面版本、登录挑战、人工交接、过期操作拒绝、脱敏摘要 |
+| `packages/tools/src/desktop.ts` | 助理桌面命名空间、按真实创建句柄登记和释放，不使用本机兜底 |
+| `packages/tools/src/host-cua.ts` | 设备适配接口、单动作验证、焦点与屏幕绑定、锁屏/敏感窗口保护、全局键鼠租约 |
+| `apps/desktop/{host,commands,orchestrator}.ts` | 工具组装、认证分派、策略撤销、页面控制和单停收尾 |
+| `apps/desktop/{gateway,tool-definitions,tool-dispatch}.ts` | 公司动作与执行工具分离；操作准入、串行、规范摘要、领票、派发及待核实集合 |
+| `apps/desktop/brief.ts` | 员工读取钉住的技能；上级只见候选引用；续改材料按来源限量提供 |
+| `apps/desktop/src-tauri/src/business.rs` | 为接管预留在途动作和驱动交接的双重响应时间；交回只等待一次驱动响应 |
+| `apps/desktop/package.json`、`package-lock.json`、`tsconfig.json` | 一方工作区链接、显式包依赖、严格源码类型映射 |
+| `scripts/{check-static,files,stage-desktop}.mjs` | 静态层次与命名空间、侧车暂存白名单及文件内容一致性 |
+| `scripts/{test,test-workspaces}.mjs` | 离线串行测试；原生解析钩子只将五个私有包入口绑定到当前测试副本 |
+| `test/{scenario,tools-support}.ts` | 按角色生成确定性协议回合、独立临时宿主、真实网关与认证客户 |
+| `test/{company-storage,storage,product,process}.test.ts` | 旧版迁移夹具、清单与导入无副作用、独立暂存进程验收 |
+| `test/tools-{workspace,storage,gates}.test.ts` | 文件硬闸和授权、旧版原位升级与失败回滚、审计与续改、真实静态检查反证 |
+| `test/tools-{sandbox,extensions}.test.ts` | OS 限网、进程组与单停；技能固定、扩展协议、风险分级和换版拒绝 |
+| `test/tools-{browser,computer}.test.ts` | 页面接管、六条签名命令、设备闸门、键鼠并发、驱动失联与回收失败 |

@@ -1,0 +1,11 @@
+{
+  "name": "@pios/tools",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "sideEffects": false,
+  "dependencies": {
+    "@pios/contracts": "*",
+    "@pios/platform": "*"
+  }
+}

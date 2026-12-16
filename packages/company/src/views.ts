@@ -9,7 +9,7 @@ import {
   role, roleRow, runRow, taskRow, versionRow,
 } from "./records.ts";
 
-function watermark(l: Ledger) { return num(one(l, "SELECT COALESCE(MAX(seq),0) AS seq FROM events"), "seq"); }
+export function watermark(l: Ledger) { return num(one(l, "SELECT COALESCE(MAX(seq),0) AS seq FROM events"), "seq"); }
 function eventRow(row: Row): CompanyEventEnvelope {
   return {
     seq: num(row, "seq"), eventId: str(row, "event_id"), companyId: str(row, "company_id"),

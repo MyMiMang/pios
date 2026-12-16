@@ -184,6 +184,7 @@ export function createRunSession(ctx: RunContext) {
   async function execute(input: RunInput) {
     ensure(!started && !disposed, "session_already_used", "conflict");
     started = true;
+    let drained = false;
     try {
       const { io, result } = sessionIO(ctx, resources, input);
       io.assertLive();
@@ -194,11 +195,27 @@ export function createRunSession(ctx: RunContext) {
         else throw new RuntimeError("adapter_failed", "unavailable");
       }
       ensure(complete, "incomplete_stream", "unavailable");
-      // Iterator cleanup may have yielded. Revalidate after it, commit synchronously, only then release.
+      // A browser/desktop may still own live resources after the terminal tool frame.
+      // Closing it must succeed before publication, while the account lease is still held.
+      if (input.drain) {
+        drained = true;
+        await input.drain();
+      }
       const receipt = result();
       input.accept?.(receipt);
       return receipt;
-    } finally { dispose(); }
+    } catch (error) {
+      if (input.drain) resources.stop.abort();
+      throw error;
+    } finally {
+      try { if (!drained && input.drain) await input.drain(); } finally { dispose(); }
+    }
   }
-  return Object.freeze({ context: ctx, execute, abort });
+  // Only the host receives the bound exit. Credentials and process details stay out of the model context.
+  function fixedEgress() {
+    ensure(!disposed && !ctx.abortSignal.aborted, "inactive_session", "conflict");
+    resources.account.assertCurrent();
+    return resources.account.proxy;
+  }
+  return Object.freeze({ context: ctx, execute, abort, fixedEgress });
 }

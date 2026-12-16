@@ -1,9 +1,10 @@
 import { CompanyError, type CompanyStore } from "../../packages/company/src/index.ts";
 import {
-  type ApprovalCard, type ApprovalId, type ApprovalResponse, type MessageInput, type MissionId, type Run,
+  type ApprovalCard, type ApprovalId, type BrowserTarget, type RevisionRequest, type ToolSwitches, type ApprovalResponse, type MessageInput, type MissionId, type Run,
   type RunId, RUN_LIMITS,
 } from "../../packages/contracts/src/index.ts";
 import { allowedTools, RuntimeError, type Runtime } from "../../packages/runtime/src/index.ts";
+import { enabled, ToolError, type ToolKit } from "../../packages/tools/src/index.ts";
 import { briefing } from "./brief.ts";
 import { ready } from "./dispatch.ts";
 import { checkAttempt, createGateway, type ActiveAttempt } from "./gateway.ts";
@@ -12,12 +13,15 @@ import { definitions, installedTools, type HostTool } from "./tool-definitions.t
 
 function cause(error: unknown) {
   if (error instanceof RuntimeError) return error.reason;
+  if (error instanceof ToolError) return "tools." + error.code;
   if (error instanceof CompanyError) return "domain." + error.code;
   return "execution_failed";
 }
 
-export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime, extra: readonly HostTool[] = []) {
-  const tools = installedTools(extra);
+export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime, extra: readonly HostTool[] = [], kit?: ToolKit) {
+  if (extra.some(t => /^(host|desktop|browser|workspace|sandbox|mcp)\./.test(t.name)))
+    throw new ToolError("denied", "reserved_tool_namespace");
+  installedTools(extra);
   const active = new Map<string, ActiveAttempt>();
   const waiters = new Map<ApprovalId, (card: ApprovalCard) => void>();
   const queue = new Set<RunId>();
@@ -76,6 +80,41 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     return message;
   }
 
+  function requestRevision(input: RevisionRequest) {
+    if (closing) throw new RuntimeError("closing", "unavailable");
+    const { message, queued } = store.requestRevision(input);
+    if (queued) { queue.add(queued.id); wake(); }
+    return message;
+  }
+  function scenes() {
+    const snapshot = store.scenes();
+    return { ...snapshot, scenes: snapshot.scenes.map(s => ({
+      ...s, screenshotIndex: s.browser && s.browser.state !== "agent_active" ? null : kit?.screenshot(s.runId) ?? null,
+    })) };
+  }
+  function setToolsPolicy(rev: number, patch: Partial<ToolSwitches>) {
+    const { policy, invalidated } = store.setToolsPolicy(rev, patch);
+    for (const card of invalidated) waiters.get(card.id)?.(card);
+    const affected = new Map<MissionId, number>();
+    for (const s of store.scenes().scenes) {
+      if (s.state === "draining") continue;
+      if ((s.lastTool?.outcome === "started" && !enabled(s.lastTool.toolName, policy)) ||
+        (!policy.builtinBrowser && s.browser && s.browser.state !== "closed") ||
+        (!policy.assistantDesktop && kit?.hasDesktop(s.runId))) affected.set(s.missionId, s.missionEpoch);
+    }
+    for (const [id, epoch] of affected) pauseMission(id, epoch);
+    return policy;
+  }
+  function controlled(target: BrowserTarget) {
+    if (!kit) throw new ToolError("unavailable", "browser_unavailable");
+    const r = store.getRun(target.runId);
+    if (r.missionId !== target.missionId || r.missionEpoch !== target.expectedEpoch ||
+      !["running", "waiting_approval"].includes(r.state) || !active.has(r.execSessionId) ||
+      store.getMission(target.missionId).epoch !== target.expectedEpoch)
+      throw new ToolError("conflict", "wrong_browser");
+    return kit;
+  }
+
   function respondApproval(response: ApprovalResponse) {
     const card = store.respondApproval(response);
     waiters.get(card.id)?.(card);
@@ -90,17 +129,30 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
       const chat = r.target.kind === "chat" ? store.getMessage(r.target.messageId) : null;
       const caps = runtime.capabilities(r.modelSnapshot);
       const ephemeral = !!chat?.ephemeral;
-      if (!chat && !caps.supportsTools) throw new RuntimeError("role_requires_tools", "denied");
+      if (!caps.supportsTools && (!chat || store.revisionSource(chat.id)))
+        throw new RuntimeError("role_requires_tools", "denied");
       const oneShot = ephemeral || !!chat?.targetMissionId || !caps.supportsTools;
+      const tools = installedTools(oneShot ? [] : [...extra, ...(kit?.catalog() ?? [])]);
       const names = oneShot ? [] : allowedTools(role, r.target, [...tools.keys()]);
       const specs = definitions(names, tools);
       const gateway = createGateway(store, runtime, live, waiters, specs, tools);
-      const brief = briefing(store, r, role, names, runtime, [...tools.keys()]);
+      const brief = briefing(store, r, role, names, runtime, [...tools.keys()], kit?.skills);
       const session = runtime.createRunSession({
         run: r, companyId: store.getCompany().id, role, tools: names, oneShot, ephemeral,
         abortSignal: live.controller.signal, assertLive: () => checkAttempt(store, r),
       });
+      if (kit && role.kind === "specialist") {
+        try { kit.attach(session.context, session.fixedEgress()); }
+        catch (error) { session.abort(); throw error; }
+      }
       await session.execute({
+        ...(kit && role.kind === "specialist" ? { async drain() {
+          try { await kit.finish(r.id); }
+          catch (error) {
+            live.pending.add("tool.cleanup:" + r.execSessionId);
+            throw error;
+          }
+        } } : {}),
         ...brief, tools: specs, invoke: gateway.invoke, onDelta: text => events.publish(r, "delta", text),
         accept(result) {
           checkAttempt(store, r);
@@ -207,7 +259,9 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
   }
 
   return Object.freeze({
-    submitMessage, pauseMission, resumeMission, respondApproval, whenIdle, close, streamAfter: events.after, onFrame: events.onFrame,
+    submitMessage, requestRevision, pauseMission, resumeMission, respondApproval, whenIdle, close,
+    scenes, setToolsPolicy, takeover: (target: BrowserTarget) => controlled(target).takeover(target),
+    release: (target: BrowserTarget) => controlled(target).release(target), streamAfter: events.after, onFrame: events.onFrame,
   });
 }
 export type CompanyOrchestrator = ReturnType<typeof createCompanyOrchestrator>;

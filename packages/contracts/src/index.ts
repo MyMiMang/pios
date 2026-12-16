@@ -7,3 +7,4 @@ export * from "./commands.ts";
 export * from "./views.ts";
 
 export * from "./runtime.ts";
+export * from "./tools.ts";

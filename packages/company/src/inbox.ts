@@ -15,7 +15,7 @@ export function submitMessage(l: Ledger, data: MessageInput) {
   return receive(l, data).message;
 }
 
-export function receive(l: Ledger, data: MessageInput) {
+export function receive(l: Ledger, data: MessageInput, intent?: "revision") {
   shape(data, ["clientId", "content", "ephemeral", "replyToId", "targetMissionId", "segmentId", "expectedEpoch", "expectedProfileRev", "attachments"]);
   const clientId = text(data.clientId, 160);
   const content = text(data.content, 200_000);
@@ -31,7 +31,7 @@ export function receive(l: Ledger, data: MessageInput) {
   if (data.expectedProfileRev !== undefined) input(Number.isSafeInteger(data.expectedProfileRev));
   // Hash the requested values, not the current defaults. Retrying after a page/model switch is safe.
   const requestHash = digest(json([content, ephemeral, data.replyToId ?? null, data.targetMissionId ?? null,
-    data.segmentId ?? null, data.expectedEpoch ?? null, data.expectedProfileRev ?? null, attachments]));
+    data.segmentId ?? null, data.expectedEpoch ?? null, data.expectedProfileRev ?? null, attachments, ...(intent ? [intent] : [])]));
   const previous = find(l, "SELECT * FROM inbox_messages WHERE client_id=?", clientId);
   if (previous) {
     requireThat(previous.request_hash === requestHash, "Client id already used for another message");

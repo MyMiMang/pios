@@ -32,6 +32,13 @@ function pathFor(l: Ledger, actor: ReturnType<typeof currentRun>, summary: strin
   return path;
 }
 
+export function requireOutboundAllowed(rules: readonly string[]) {
+  // Exact, standalone root constraints. Free-form text is never permission to send.
+  const blocked = rules.some(rule =>
+    /^(?:no_outbound|先不要外发|禁止外发|不得外发|不要外发)[。.!！]?$/i.test(rule.normalize("NFKC").trim()));
+  denyUnless(!blocked, "Project forbids sending");
+}
+
 const outstanding = "(state='pending' OR (state='approved' AND kind!='question' AND consumed_at IS NULL))";
 export function createApproval(l: Ledger, request: ApprovalRequest) {
   shape(request, ["runId", "kind", "action", "expiresAt"]);
@@ -40,12 +47,7 @@ export function createApproval(l: Ledger, request: ApprovalRequest) {
   const { root, task, run } = actor;
   denyUnless(root && run.target.kind !== "chat", "Only project work may request a decision");
   input(["tool", "computer", "outbound", "question", "org"].includes(kind));
-  // These standalone root rules forbid even requesting a forwarding ticket. Free-form text is not a permission.
-  if (kind === "outbound") {
-    const blocked = root.hardConstraints.some(rule =>
-      /^(?:no_outbound|先不要外发|禁止外发|不得外发|不要外发)[。.!！]?$/i.test(rule.normalize("NFKC").trim()));
-    denyUnless(!blocked, "Project forbids sending");
-  }
+  if (kind === "outbound") requireOutboundAllowed(root.hardConstraints);
   const time = now(l);
   input(Number.isSafeInteger(expiresAt) && expiresAt > time, "Expiry must be in the future");
   requireThat(!find(l, "SELECT id FROM approvals WHERE run_id=? AND " + outstanding, runId), "Outstanding decision");

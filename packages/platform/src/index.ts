@@ -1,6 +1,6 @@
 export { resolveDataRoot, type Fixture } from "./root.ts";
 export { acquireWriter, assertWriter, companyFile, type Writer, type WriterInfo } from "./writer.ts";
-export { guardPath, type GuardContext } from "./hard-guard/index.ts";
+export { controlConflictWarning, guardPath, type GuardContext } from "./hard-guard/index.ts";
 export { createHousekeeping } from "./housekeeping.ts";
 export { startIpc } from "./ipc.ts";
 export { verifySidecar } from "./client.ts";
@@ -9,3 +9,5 @@ export { artifactStorage, type ArtifactStorage } from "./artifact-storage.ts";
 export { runtimeFiles } from "./runtime-files.ts";
 
 export { commandClient, type CommandHandler } from "./business.ts";
+
+export { toolFiles, type ToolFiles, type AttemptPaths, type SelectedFile } from "./tool-files.ts";

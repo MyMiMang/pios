@@ -17,6 +17,11 @@ for (const { name, text } of entries) {
 console.log("✓ source size and hygiene:", entries.length, "files");
 
 const internal = ["@pios/contracts", "@pios/platform"];
+// Tool logic has no database/config loader. Keep OS launch and transport imports at their adapter edges.
+const toolBuiltins = new Map([
+  ["node:child_process", "sandbox-runner.ts"], ["node:fs", "sandbox-runner.ts"],
+  ["node:http", "mcp-client.ts"],
+]);
 function checkDependency(file, specifier) {
   if (/^node:(sqlite|crypto|path|util|events|assert|buffer|timers|stream|async_hooks)(\/|$)/.test(specifier)) return;
   if (internal.includes(specifier)) return;
@@ -28,22 +33,31 @@ for (const { name, text } of entries) {
   if (!/\.[cm]?[tj]sx?$/.test(name)) continue;
   const ast = ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true);
   const company = name.startsWith("packages/company/");
+  const tools = name.startsWith("packages/tools/");
   function visit(node) {
     assert(node.kind !== ts.SyntaxKind.AnyKeyword, name + ": explicit any");
     if ((name.startsWith("packages/") || /^apps\/desktop\/[^/]+\.ts$/.test(name)) &&
         (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier) {
       const spec = node.moduleSpecifier.text;
       assert(spec.startsWith("node:") || spec.startsWith("."), name + ": undeclared runtime dependency");
+      if (tools && spec.startsWith("node:")) {
+        assert(spec === "node:crypto" || spec === "node:path" || toolBuiltins.get(spec) === posix.basename(name),
+          name + ": platform adapter required for " + spec);
+      }
       if (spec.startsWith(".")) {
+        assert(!/[\\%?#:]/.test(spec), name + ": ambiguous module path " + spec);
         const resolved = posix.normalize(posix.join(posix.dirname(name), spec));
         const allowed = name.split("/")[1];
         const deps = { contracts: [], company: ["contracts", "platform"], platform: ["contracts"],
-          runtime: ["contracts"], desktop: ["company", "contracts", "platform", "runtime"] };
+          runtime: ["contracts"], tools: ["contracts", "platform"], desktop: ["company", "contracts", "platform", "runtime", "tools"] };
         assert((allowed === "desktop" && /^apps\/desktop\/[\w-]+\.ts$/.test(resolved)) ||
           [allowed, ...(deps[allowed] ?? [])].some(key => resolved.startsWith("packages/" + key + "/src/")),
           name + ": dependency outside layer " + spec);
       }
     }
+    if (tools && (ts.isImportEqualsDeclaration(node) || ts.isImportTypeNode(node) ||
+      (ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+        node.expression.getText(ast) === "require")))) throw Error(name + ": tools require explicit static ES imports");
     if (company) {
       if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier)
         checkDependency(name, node.moduleSpecifier.text);
@@ -59,11 +73,13 @@ for (const { name, text } of entries) {
   }
   visit(ast);
 }
-const company = json("packages/company/package.json");
-for (const key of ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"])
-  for (const dep of Object.keys(company[key] ?? {})) assert(internal.includes(dep), "Company dependency: " + dep);
+for (const layer of ["company", "tools"]) {
+  const pkg = json("packages/" + layer + "/package.json");
+  for (const key of ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"])
+    for (const dep of Object.keys(pkg[key] ?? {})) assert(internal.includes(dep), layer + " dependency: " + dep);
+}
 assert.equal(json("tsconfig.base.json").compilerOptions.strict, true);
-console.log("✓ strict TypeScript and company import boundary");
+console.log("✓ strict TypeScript and company/tools import boundaries");
 
 const conf = json("apps/desktop/src-tauri/tauri.conf.json");
 const cargo = read("apps/desktop/src-tauri/Cargo.toml");
@@ -75,6 +91,16 @@ assert.equal(root.name, product.productId);
 assert.equal(product.envPrefix, product.productId.toUpperCase() + "_");
 assert.equal(product.host, "127.0.0.1");
 assert.equal(product.updater, false);
+assert.equal(product.sandboxPrefix, product.productId + "-sbx-");
+assert.equal(product.desktopPrefix, product.productId + "-desk-");
+assert.equal(product.vmName, product.productId + "-vm");
+assert.equal(product.wslName, product.productName + "-Desktop");
+const lock = json("package-lock.json").packages;
+for (const dir of ["packages/tools", "apps/desktop"]) {
+  const pkg = json(dir + "/package.json");
+  assert.deepEqual(pkg.dependencies, lock[dir].dependencies, "Workspace lock drift: " + dir);
+  assert.deepEqual(lock["node_modules/" + pkg.name], { resolved: dir, link: true });
+}
 assert.equal(conf.identifier, product.bundleId);
 assert.equal(conf.productName, product.productName);
 assert.equal(conf.version, product.buildId);
@@ -85,7 +111,7 @@ assert.equal(conf.build.frontendDist, "../../console/dist");
 assert(read("apps/console/index.html").includes("<title>" + product.productName + "</title>"));
 assert.deepEqual([...cargo.matchAll(/^name\s*=\s*"([^"]+)"/gm)].map(match => match[1]), [product.desktopBin, product.desktopBin]);
 assert.equal(cargo.match(/^version\s*=\s*"([^"]+)"/m)?.[1], product.buildId);
-for (const key of ["packages/company", "packages/platform", "packages/runtime", "packages/contracts", "apps/desktop", "apps/console"]) {
+for (const key of ["packages/company", "packages/platform", "packages/runtime", "packages/tools", "packages/contracts", "apps/desktop", "apps/console"]) {
   const pkg = json(key + "/package.json");
   assert(pkg.private && pkg.name === "@" + product.productId + "/" + posix.basename(key), key);
 }

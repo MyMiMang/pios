@@ -10,7 +10,7 @@ export type WriterInfo = Readonly<{
   instanceId: string; bootNonce: string; pid: number; startedAt: number;
 }>;
 export type Writer = Readonly<{ info: WriterInfo; root: string; close(): void }>;
-type Lock = { dir: Stats; file: string; inode: Stats; handle: DatabaseSync };
+type Lock = { dir: Stats; file: string; inode: Stats; handle: DatabaseSync; fixtureBase?: string };
 const active = new WeakMap<Writer, Lock>();
 
 export function assertWriter(writer: Writer) {
@@ -22,6 +22,12 @@ export function assertWriter(writer: Writer) {
     if (!current || current.dev !== orig.dev || current.ino !== orig.ino) throw new Error("Writer path replaced");
     checkOwner(path, current, true);
   }
+}
+
+/** Only the factory that acquired this live writer can establish a fixture boundary. */
+export function writerFixtureBase(writer: Writer) {
+  assertWriter(writer);
+  return active.get(writer)?.fixtureBase;
 }
 
 /** A separate SQLite file holds the OS byte-range lock for this handle's lifetime.
@@ -43,7 +49,7 @@ export function acquireWriter(fixture?: Fixture): Writer {
     const writer: Writer = Object.freeze({ info, root, close() {
       if (active.has(writer)) { handle.close(); active.delete(writer); }
     } });
-    active.set(writer, { dir: st, file, inode, handle });
+    active.set(writer, { dir: st, file, inode, handle, ...(fixture ? { fixtureBase: fixture.testBase } : {}) });
     return writer;
   } catch (cause) {
     handle.close();

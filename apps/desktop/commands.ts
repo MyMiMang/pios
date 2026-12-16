@@ -1,6 +1,7 @@
 import { CompanyError, type CompanyStore } from "../../packages/company/src/index.ts";
 import type { BusinessCommand, BusinessReplies, IpcResult } from "../../packages/contracts/src/index.ts";
 import { subscription } from "./subscription.ts";
+import { ToolError } from "../../packages/tools/src/index.ts";
 import { RuntimeError, type Runtime } from "../../packages/runtime/src/index.ts";
 import type { CompanyOrchestrator } from "./orchestrator.ts";
 
@@ -12,6 +13,9 @@ const fields: Readonly<Record<BusinessCommand["kind"], string>> = {
   "mission.cancel": "missionId expectedEpoch", "decision.respond": "response",
   "effects.confirm": "runId missionId expectedEpoch note",
   "artifact.accept": "id note", "artifact.export": "id", "artifact.list": "missionId?",
+  "tools.policy.get": "", "tools.policy.set": "expectedRev patch", "scene.list": "",
+  "browser.takeover": "runId missionId expectedEpoch", "browser.release": "runId missionId expectedEpoch",
+  "artifact.revise.request": "id clientId instruction",
   "events.after": "cursor limit? waitMs?", "stream.after": "cursor limit? waitMs? bootId?",
   "channel.put": "channel expectedRevision", "account.put": "account expectedRevision secret?",
   "account.select": "channel accountId drain expectedRevision", "account.remove": "channel accountId expectedRevision",
@@ -69,6 +73,12 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
         () => store.getEventsAfter(c.cursor, c.limit), page => page.events.length > 0);
       case "stream.after": return wait(c.waitMs, signal, host.onFrame,
         () => host.streamAfter(c.cursor, c.limit, c.bootId), page => page.frames.length > 0 || page.gap);
+      case "tools.policy.get": return store.toolsPolicy();
+      case "tools.policy.set": return host.setToolsPolicy(c.expectedRev, c.patch);
+      case "scene.list": return host.scenes();
+      case "browser.takeover": return host.takeover(c);
+      case "browser.release": return host.release(c);
+      case "artifact.revise.request": return host.requestRevision({ id: c.id, clientId: c.clientId, instruction: c.instruction });
       case "runtime.view": return runtime.view();
       case "channel.put": case "account.put": case "account.select": case "account.remove":
       case "proxy.put": case "proxy.remove": return runtime.change(c);
@@ -77,7 +87,7 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
   return async (input: unknown, signal?: AbortSignal): Promise<IpcResult<unknown>> => {
     try { return { ok: true, value: await execute(decode(input), signal) }; }
     catch (error) {
-      if (error instanceof CompanyError || error instanceof RuntimeError) return { ok: false, code: error.code };
+      if (error instanceof CompanyError || error instanceof RuntimeError || error instanceof ToolError) return { ok: false, code: error.code };
       return { ok: false, code: error instanceof TypeError ? "bad_request" : "unavailable" };
     }
   };

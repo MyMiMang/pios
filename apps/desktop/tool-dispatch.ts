@@ -1,0 +1,77 @@
+import { createHash } from "node:crypto";
+import { CompanyError, type CompanyStore } from "../../packages/company/src/index.ts";
+import type { ApprovalCard, ApprovalId } from "../../packages/contracts/src/index.ts";
+import { assertTool, type RunContext, type ToolReply } from "../../packages/runtime/src/index.ts";
+import { enabled, ToolError, type Operation } from "../../packages/tools/src/index.ts";
+import type { ActiveAttempt } from "./gateway.ts";
+import type { HostTool } from "./tool-definitions.ts";
+
+function normalized(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(normalized);
+  if (value && typeof value === "object") return Object.fromEntries(
+    Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([key, child]) => [key, normalized(child)]));
+  return value;
+}
+function planFor(tool: HostTool, ctx: RunContext, args: Readonly<Record<string, unknown>>): Operation {
+  if ("prepare" in tool) return tool.prepare(ctx, args);
+  return {
+    authorization: tool.authorization === "read" ? "read" : tool.authorization(args),
+    dispatch: () => tool.execute(ctx, args),
+  };
+}
+
+/** Model input never carries a principal, approval kind, reusable token, trusted file path or adapter. */
+export function toolDispatcher(store: CompanyStore, active: ActiveAttempt, check: (ctx: RunContext) => void,
+  wait: (ctx: RunContext, card: ApprovalCard) => Promise<ApprovalCard>) {
+  return async (ctx: RunContext, tool: HostTool, args: Record<string, unknown>): Promise<ToolReply> => {
+    const { name } = tool, actor = active.run.id;
+    if (ctx.depth !== 2 || ctx.role.kind !== "specialist" || !ctx.role.toolCaps.includes(name))
+      throw new CompanyError("denied", "Not a granted specialist capability");
+    check(ctx);
+    assertTool(ctx, name);
+    const action = Object.freeze(structuredClone(args));
+    const policy = store.toolsPolicy();
+    let ticket: ApprovalId | null = null, token: string | null = null, started = false;
+    try {
+      if (!enabled(name, policy)) throw new ToolError("denied", "tool_disabled");
+      const plan = planFor(tool, ctx, action);
+      const auth = plan.authorization;
+      const hash = createHash("sha256").update(JSON.stringify([name, normalized(action)])).digest("hex");
+      const details = auth === "read" ? null : {
+        kind: auth.kind, action: { summary: auth.action.summary, parameters: {
+          ...auth.action.parameters, operation: name, inputs: hash, policyRev: String(policy.rev),
+        } },
+      };
+      if (details) {
+        const card = store.askTool(actor, name, policy.rev, details);
+        ticket = card.id;
+        const decision = await wait(ctx, card);
+        if (decision.id !== ticket || decision.state !== "approved") {
+          store.endTool(actor, name, ticket, "denied");
+          return { value: { denied: true } };
+        }
+      }
+      check(ctx);
+      assertTool(ctx, name);
+      plan.validate?.();
+      // No await here: ticket redemption and the start audit share a single transaction.
+      store.beginTool(actor, name, policy.rev, details && ticket ? { ...details, id: ticket } : null);
+      started = true;
+      if (ticket) {
+        token = name + ":" + ticket;
+        active.pending.add(token);
+      }
+      const value = await plan.dispatch();
+      check(ctx);
+      store.endTool(actor, name, ticket, "succeeded");
+      if (token) active.pending.delete(token);
+      return { value };
+    } catch (error) {
+      // A redeemed ticket without a confirmed terminal result stays outstanding until owner reconciliation.
+      store.endTool(actor, name, ticket, started ? token ? "unknown" : "failed" : "denied");
+      if (!token && !ctx.abortSignal.aborted && error instanceof ToolError)
+        return { value: { denied: true, code: error.code, reason: error.message } };
+      throw error;
+    }
+  };
+}
