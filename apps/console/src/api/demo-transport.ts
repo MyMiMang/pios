@@ -1,0 +1,336 @@
+import type {
+  ArtifactId, ArtifactSummary, CompanyCommand, ModelPick, RoleId, RoleView, SegmentId, VersionId,
+} from "@pios/contracts";
+import { findChannelModel, formatFullModelDisplay } from "./catalog.ts";
+import { applyPauseMission, applyResumeMission, applySubmitMessage } from "./demo-actions.ts";
+import { createDefaultDemoProjection, createEmptyDemoProjection } from "./demo-data.ts";
+import type {
+  ConsoleProjection, ConsoleTransport, GrowthLearning, HireInput, SpecialistScene, TakeoverState,
+} from "./types.ts";
+
+let idCounter = 500;
+function nextId(prefix: string): string {
+  idCounter += 1;
+  return `${prefix}-${idCounter}`;
+}
+
+function nowHHMM(): string {
+  const d = new Date();
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+export function createDemoTransport(): ConsoleTransport {
+  let state: ConsoleProjection = createDefaultDemoProjection();
+  const prevStatusLabels = new Map<string, string>();
+  const prePauseAllMissions = new Set<string>();
+  const ctx = { nextId, nowHHMM, prevStatusLabels };
+
+  function updateExecutive(selection: ModelPick): ConsoleProjection {
+    const prevExec = state.snapshot.executive;
+    const nextVer = (`ver-gm-${prevExec.rev + 1}`) as VersionId;
+    const nextExec: RoleView = {
+      ...prevExec,
+      rev: prevExec.rev + 1,
+      profileHead: nextVer,
+      profile: { ...prevExec.profile, id: nextVer, version: prevExec.profile.version + 1, modelRoute: selection },
+    };
+    state = { ...state, snapshot: { ...state.snapshot, executive: nextExec } };
+    return state;
+  }
+
+  return {
+    mode: "demo",
+    async load() { return state; },
+    async dispatch(command: CompanyCommand) {
+      switch (command.kind) {
+        case "console.snapshot":
+          return state;
+        case "executive.configure":
+          return updateExecutive(command.selection);
+        case "message.submit": {
+          const files = command.message.attachments?.map(String);
+          state = applySubmitMessage(state, ctx, command.message.content, command.message.targetMissionId, files);
+          return state;
+        }
+        case "segment.turn":
+          state = {
+            ...state,
+            snapshot: {
+              ...state.snapshot,
+              company: { ...state.snapshot.company, segmentId: nextId("seg") as SegmentId },
+            },
+            chat: [
+              ...state.chat,
+              { id: nextId("div"), role: "divider", time: nowHHMM(), text: "翻篇了 · 下面开始聊新话题（后台正在做的事不受影响）" },
+            ],
+          };
+          return state;
+        case "mission.pause":
+          state = applyPauseMission(state, ctx, command.missionId);
+          return state;
+        case "mission.resume":
+          state = applyResumeMission(state, ctx, command.missionId);
+          return state;
+        case "decision.respond": {
+          const resp = command.response;
+          const approved = resp.decision === "approve";
+          const target = state.approvals.find(a => a.id === resp.id);
+          if (!target || target.state !== "pending") return state;
+          const nextApprovals = state.approvals.map(a =>
+            a.id === resp.id
+              ? {
+                  ...a,
+                  state: approved ? ("approved" as const) : ("rejected" as const),
+                  note: approved ? `你已点「${a.yesText}」` : `你已点「${a.noText}」`,
+                }
+              : a
+          );
+          const nextNotes = { ...state.missionNotes };
+          const curNote = nextNotes[target.missionId];
+          if (curNote) {
+            nextNotes[target.missionId] = {
+              ...curNote,
+              latestUpdate: approved
+                ? `你已允许「${target.who}」的请求，他们正在接着往下做。`
+                : `已按你的意思拒绝，${target.who}继续用现有资料处理。`,
+              updatedAt: nowHHMM(),
+            };
+          }
+          state = { ...state, approvals: nextApprovals, missionNotes: nextNotes };
+          return state;
+        }
+        default:
+          return state;
+      }
+    },
+    async hireSpecialist(input: HireInput) {
+      const dept = state.snapshot.departments.find(d => d.id === input.departmentId);
+      const newRoleId = nextId("emp") as RoleId;
+      if (!dept) return { projection: state, newRoleId };
+      const verId = (`ver-${newRoleId}-1`) as VersionId;
+      const newRole: RoleView = {
+        companyId: state.snapshot.company.id,
+        id: newRoleId,
+        kind: "specialist",
+        departmentId: dept.id,
+        profileHead: verId,
+        rev: 1,
+        status: "active",
+        profile: {
+          id: verId, roleId: newRoleId, kind: "specialist", parentId: null, version: 1,
+          authoredBy: state.snapshot.company.ownerPrincipal, createdAt: Date.now(),
+          title: input.name, responsibilities: [input.task], persona: input.task,
+          modelRoute: input.model, skillRefs: [], toolCaps: [], workspaceTemplate: "specialist",
+          hireReason: input.task,
+        },
+      };
+      state = {
+        ...state,
+        snapshot: {
+          ...state.snapshot,
+          departments: state.snapshot.departments.map(d =>
+            d.id === dept.id ? { ...d, specialists: [...d.specialists, newRole] } : d
+          ),
+        },
+        scenes: {
+          ...state.scenes,
+          [newRoleId]: {
+            roleId: newRoleId, status: "working", statusLabel: "刚上岗处理中",
+            task: input.task, hasBrowser: false, takeover: "idle",
+            docPreview: [`刚上岗，正在按你的要求处理：${input.task}`],
+            steps: [`${nowHHMM()} 由负责人新招进「${dept.name}」，开始干活`],
+          },
+        },
+      };
+      return { projection: state, newRoleId };
+    },
+    async swapRoleModel(roleId: RoleId, model: ModelPick) {
+      const fullLabel = formatFullModelDisplay(model);
+      const sc = state.scenes[roleId];
+      state = {
+        ...state,
+        snapshot: {
+          ...state.snapshot,
+          departments: state.snapshot.departments.map(d => ({
+            ...d,
+            specialists: d.specialists.map(sp =>
+              sp.id === roleId
+                ? { ...sp, rev: sp.rev + 1, profile: { ...sp.profile, modelRoute: model } }
+                : sp
+            ),
+          })),
+        },
+        scenes: sc
+          ? { ...state.scenes, [roleId]: { ...sc, steps: [...sc.steps, `${nowHHMM()} 已换成 ${fullLabel} 继续干活`] } }
+          : state.scenes,
+      };
+      return state;
+    },
+    async setTakeover(roleId: RoleId, next: TakeoverState, stepNote?: string) {
+      const sc = state.scenes[roleId];
+      if (!sc) return state;
+      const statusMap: Record<TakeoverState, string> = {
+        idle: "核对排期中",
+        taking: "正在把画面交给你…",
+        taken: "正在由你操作",
+        returning: "正在交回给它…",
+        returned: "已交回继续处理",
+      };
+      state = {
+        ...state,
+        scenes: {
+          ...state.scenes,
+          [roleId]: {
+            ...sc,
+            takeover: next,
+            statusLabel: statusMap[next],
+            steps: stepNote ? [...sc.steps, `${nowHHMM()} ${stepNote}`] : sc.steps,
+          },
+        },
+      };
+      return state;
+    },
+    async updateBrowserScene(roleId: RoleId, patch) {
+      const sc = state.scenes[roleId];
+      if (!sc) return state;
+      state = {
+        ...state,
+        scenes: {
+          ...state.scenes,
+          [roleId]: {
+            ...sc,
+            ...(patch.selectedSlot !== undefined ? { selectedSlot: patch.selectedSlot } : {}),
+            ...(patch.rehearsalIncluded !== undefined ? { rehearsalIncluded: patch.rehearsalIncluded } : {}),
+          },
+        },
+      };
+      return state;
+    },
+    async reviseFile(artifactId: ArtifactId, instructions: string) {
+      const origSummary = state.snapshot.recent.find(a => a.id === artifactId);
+      const origDetail = state.fileDetails[artifactId];
+      if (!origSummary || !origDetail) return { projection: state, newArtifactId: artifactId };
+      const newId = nextId("file") as ArtifactId;
+      const nextVer = origSummary.version + 1;
+      const cleanNote = instructions.trim() || "已按最新要求完成修改";
+      const gmName = findChannelModel(
+        state.snapshot.executive.profile.modelRoute.provider,
+        state.snapshot.executive.profile.modelRoute.model
+      ).model.shortName;
+      const newSummary: ArtifactSummary = {
+        ...origSummary,
+        id: newId,
+        version: nextVer,
+        parentArtifactId: artifactId,
+        createdAt: Date.now(),
+      };
+      state = {
+        ...state,
+        snapshot: { ...state.snapshot, recent: [newSummary, ...state.snapshot.recent] },
+        fileDetails: {
+          ...state.fileDetails,
+          [newId]: {
+            artifactId: newId,
+            projectTitle: origDetail.projectTitle,
+            author: `${origDetail.author}（新改版）`,
+            modelUsed: gmName,
+            updatedAt: nowHHMM(),
+            summary: `按你的最新要求改好了：${cleanNote}`,
+            rows: [...origDetail.rows, ["新加调整", cleanNote, `第 ${nextVer} 版新增`]],
+            diffV1: [{ label: "上一版内容", text: origDetail.summary, changed: true }],
+            diffV2: [{ label: "按你的新要求调整", text: cleanNote, changed: true }],
+          },
+        },
+      };
+      return { projection: state, newArtifactId: newId };
+    },
+    async setLearningStatus(id: string, status: GrowthLearning["status"]) {
+      state = {
+        ...state,
+        learnings: state.learnings.map(l => (l.id === id ? { ...l, status, testResult: null } : l)),
+      };
+      return state;
+    },
+    async testLearning(id: string) {
+      state = {
+        ...state,
+        learnings: state.learnings.map(l => {
+          if (l.id !== id) return l;
+          return {
+            ...l,
+            testResult: l.status === "active"
+              ? "实测结果：刚塞了一份时间撞车的排期表，新规矩立刻拦下来提醒改顺了！"
+              : "实测结果：因为已经撤回，刚才塞进去的排期表按老办法直接放过了。",
+          };
+        }),
+      };
+      return state;
+    },
+    async addRule(text: string) {
+      state = { ...state, rules: [{ id: nextId("r"), text, enabled: true }, ...state.rules] };
+      return state;
+    },
+    async toggleRule(id: string) {
+      state = { ...state, rules: state.rules.map(r => (r.id === id ? { ...r, enabled: !r.enabled } : r)) };
+      return state;
+    },
+    async deleteRule(id: string) {
+      state = { ...state, rules: state.rules.filter(r => r.id !== id) };
+      return state;
+    },
+    async toggleSetting(key) {
+      state = { ...state, settings: { ...state.settings, [key]: !state.settings[key] } };
+      return state;
+    },
+    async switchAgyAccount(accountId: string) {
+      state = {
+        ...state,
+        settings: {
+          ...state.settings,
+          agyActive: accountId,
+          agyAccounts: state.settings.agyAccounts.map(acc => ({
+            ...acc,
+            note: acc.id === accountId ? "当前使用中 · 与电脑上其它软件完全隔离" : "空闲待命 · 需要时随时切过来",
+          })),
+        },
+      };
+      return state;
+    },
+    async pauseAll() {
+      prePauseAllMissions.clear();
+      const nextScenes: Record<string, SpecialistScene> = { ...state.scenes };
+      for (const [k, sc] of Object.entries(nextScenes)) {
+        if (sc.status === "working") {
+          prevStatusLabels.set(k, sc.statusLabel);
+          nextScenes[k] = { ...sc, status: "paused", statusLabel: "已暂停" };
+        }
+      }
+      const nextMissions = state.snapshot.missions.map(m => {
+        if (m.controlState === "active") {
+          prePauseAllMissions.add(m.id);
+          return { ...m, controlState: "paused" as const, epoch: m.epoch + 1 };
+        }
+        return m;
+      });
+      state = { ...state, allPaused: true, snapshot: { ...state.snapshot, missions: nextMissions }, scenes: nextScenes };
+      return state;
+    },
+    async resumeAll() {
+      const nextScenes: Record<string, SpecialistScene> = { ...state.scenes };
+      for (const [k, sc] of Object.entries(nextScenes)) {
+        if (sc.status === "paused") {
+          nextScenes[k] = { ...sc, status: "working", statusLabel: prevStatusLabels.get(k) ?? "继续处理中" };
+        }
+      }
+      const nextMissions = state.snapshot.missions.map(m =>
+        prePauseAllMissions.has(m.id) ? { ...m, controlState: "active" as const, epoch: m.epoch + 1 } : m
+      );
+      state = { ...state, allPaused: false, snapshot: { ...state.snapshot, missions: nextMissions }, scenes: nextScenes };
+      return state;
+    },
+    async loadScenario(scenario) {
+      state = scenario === "empty" ? createEmptyDemoProjection() : createDefaultDemoProjection();
+      return state;
+    },
+  };
+}

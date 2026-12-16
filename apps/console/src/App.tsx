@@ -1,0 +1,356 @@
+import { useEffect, useRef } from "react";
+import { PRODUCT_MANIFEST as product } from "@pios/contracts";
+import type { NavView } from "./api/types.ts";
+import { ActionDialogs } from "./components/ActionDialogs.tsx";
+import { ChatView } from "./components/ChatView.tsx";
+import { DepartmentsView } from "./components/DepartmentsView.tsx";
+import { FilesView } from "./components/FilesView.tsx";
+import { GrowthView } from "./components/GrowthView.tsx";
+import {
+  BrandIcon, ChatIcon, ChevronDownIcon, DeptIcon, FilesIcon,
+  GrowthIcon, MoonIcon, SettingsIcon, SunIcon,
+} from "./components/Icons.tsx";
+import { SettingsWorkbench } from "./components/SettingsWorkbench.tsx";
+import { StartupGate } from "./components/StartupGate.tsx";
+import { useConsoleApp } from "./state/useConsoleApp.ts";
+
+const NAV_ITEMS: readonly { readonly id: NavView; readonly label: string }[] = [
+  { id: "chat", label: "聊天" },
+  { id: "departments", label: "部门" },
+  { id: "files", label: "文件" },
+  { id: "growth", label: "成长" },
+];
+
+export function App() {
+  const app = useConsoleApp();
+  const exRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!app.exampleMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (exRef.current && e.target instanceof Node && !exRef.current.contains(e.target)) {
+        app.setExampleMenuOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") app.setExampleMenuOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [app.exampleMenuOpen, app]);
+
+  if (app.gate.state !== "ready" || !app.data) {
+    const gateState = app.gate.state === "ready" ? "checking" : app.gate.state;
+    return <StartupGate state={gateState} onRetry={() => void app.verifyHost()} />;
+  }
+
+  const data = app.data;
+  const pendingCount = data.approvals.filter(a => a.state === "pending").length;
+  const activeMissionCount = data.snapshot.missions.filter(m => m.controlState === "active").length;
+  const pendingLearnCount = data.learnings.filter(l => l.status === "pending").length;
+  const isDemo = app.gate.transport.mode === "demo";
+
+  const renderNavIcon = (id: NavView) => {
+    if (id === "chat") return <ChatIcon />;
+    if (id === "departments") return <DeptIcon />;
+    if (id === "files") return <FilesIcon />;
+    return <GrowthIcon />;
+  };
+
+  const viewTitle = NAV_ITEMS.find(n => n.id === app.view)?.label ?? "聊天";
+
+  return (
+    <>
+      {app.settingsOpen ? (
+        <SettingsWorkbench
+          activeTab={app.settingsTab}
+          settings={data.settings}
+          themePref={app.themePref}
+          onSelectTab={app.setSettingsTab}
+          onClose={() => app.setSettingsOpen(false)}
+          onToggleSetting={k => void app.toggleSetting(k)}
+          onSwitchAgy={id => void app.switchAgyAccount(id)}
+          onSetTheme={pref => app.setTheme(pref)}
+        />
+      ) : (
+        <div className="app-shell">
+          <aside className="sidebar" aria-label="主导航">
+            <div className="brand">
+              <span className="brand-mark"><BrandIcon /></span>
+              <span className="brand-name">{product.productName}</span>
+            </div>
+
+            <nav className="nav-list" aria-label="主要页面">
+              {NAV_ITEMS.map(item => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className="nav-item"
+                  data-nav={item.id}
+                  aria-current={app.view === item.id ? "page" : undefined}
+                  onClick={() => {
+                    app.setView(item.id);
+                    app.setExampleMenuOpen(false);
+                    app.setMobileDetailOpen(false);
+                  }}
+                >
+                  {renderNavIcon(item.id)}
+                  <span>{item.label}</span>
+                  {item.id === "chat" && pendingCount > 0 && <span className="nav-dot warn" />}
+                  {item.id === "departments" && activeMissionCount > 0 && <span className="nav-dot" />}
+                  {item.id === "growth" && pendingLearnCount > 0 && <span className="nav-dot warn" />}
+                </button>
+              ))}
+            </nav>
+
+            <div className="sidebar-spacer" />
+
+            <div className="sidebar-bottom">
+              <button
+                type="button"
+                id="btn-theme-toggle"
+                className="nav-item"
+                aria-label="切换浅色或深色外观"
+                onClick={app.toggleLightDark}
+              >
+                {app.resolvedTheme === "dark" ? <SunIcon /> : <MoonIcon />}
+                <span>{app.resolvedTheme === "dark" ? "浅色外观" : "深色外观"}</span>
+              </button>
+              <button
+                type="button"
+                id="btn-open-settings"
+                className="nav-item"
+                onClick={() => {
+                  app.setSettingsOpen(true);
+                  app.setDrawerOpen(false);
+                }}
+              >
+                <SettingsIcon />
+                <span>设置</span>
+              </button>
+            </div>
+          </aside>
+
+          <div className="main-area">
+            <header className="topbar">
+              <div className="topbar-left">
+                <span className="mobile-logo">
+                  <span className="brand-mark" style={{ width: 22, height: 22, borderRadius: 6 }}>
+                    <BrandIcon size={12} />
+                  </span>
+                  {product.productName}
+                </span>
+                <span className="topbar-heading">{viewTitle}</span>
+              </div>
+
+              <div className="topbar-right">
+                {pendingCount > 0 && (
+                  <button
+                    type="button"
+                    id="btn-top-pending"
+                    className="pending-pill tabular"
+                    onClick={() => app.setDrawerOpen(!app.drawerOpen)}
+                  >
+                    <span className="dot warn" />
+                    <span>{pendingCount} 件等你确认</span>
+                  </button>
+                )}
+
+                {app.view === "departments" && (
+                  data.allPaused ? (
+                    <button type="button" className="btn btn-sm btn-primary" onClick={() => void app.resumeAll()}>
+                      恢复全部
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      id="btn-pause-all"
+                      className="btn btn-sm btn-danger-ghost hide-mobile"
+                      onClick={() => app.setModal({ kind: "pauseAll" })}
+                    >
+                      全部暂停
+                    </button>
+                  )
+                )}
+
+                {isDemo && app.view === "chat" && (
+                  <div ref={exRef} style={{ position: "relative" }}>
+                    <button
+                      type="button"
+                      id="btn-examples"
+                      className="subtle-btn hide-mobile"
+                      aria-expanded={app.exampleMenuOpen}
+                      onClick={() => app.setExampleMenuOpen(!app.exampleMenuOpen)}
+                    >
+                      体验示例 <ChevronDownIcon />
+                    </button>
+                    {app.exampleMenuOpen && (
+                      <div className="example-popover" role="menu">
+                        <button type="button" className="ex-item" onClick={() => void app.runDemoScenario("empty")}>
+                          <strong>从零开始体验（空公司）</strong>
+                          <span>清空示例，直接说第一句话就能起步</span>
+                        </button>
+                        <button type="button" className="ex-item" onClick={() => void app.runDemoScenario("pause")}>
+                          <strong>体验：暂停第一件事，第二件继续完成</strong>
+                          <span>两件事同时跑互不串台，单独停掉一件</span>
+                        </button>
+                        <button type="button" className="ex-item" onClick={() => void app.runDemoScenario("dept")}>
+                          <strong>去「部门」体验招员工、换模型和接管</strong>
+                          <span>点进排期员现场，亲手接管网页再交回</span>
+                        </button>
+                        <button type="button" className="ex-item" onClick={() => void app.runDemoScenario("growth")}>
+                          <strong>去「成长」试用新改进再一键撤回</strong>
+                          <span>亲眼看新规矩生效和撤回的效果</span>
+                        </button>
+                        <button type="button" className="ex-item" onClick={() => void app.runDemoScenario("reset")}>
+                          <strong>恢复默认示例</strong>
+                          <span>回到最初的两项进行中示例</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  id="btn-mobile-theme"
+                  className="subtle-btn mobile-theme-btn"
+                  aria-label="切换外观"
+                  onClick={app.toggleLightDark}
+                >
+                  {app.resolvedTheme === "dark" ? <SunIcon /> : <MoonIcon />}
+                </button>
+              </div>
+            </header>
+
+            <main className="workspace">
+              {app.view === "chat" && (
+                <ChatView
+                  data={data}
+                  replyMissionId={app.replyMissionId}
+                  onSelectExecutiveModel={pick => void app.configureExecutive(pick)}
+                  onSend={(text, files) => void app.submitChat(text, files)}
+                  onTurnTopic={() => void app.turnTopic()}
+                  onPauseMission={id => void app.pauseMission(id)}
+                  onResumeMission={id => void app.resumeMission(id)}
+                  onRespondApproval={(id, ok) => void app.respondApproval(id, ok)}
+                  onPeekSpecialist={roleId => {
+                    app.setSelectedRoleId(roleId);
+                    app.setView("departments");
+                    app.setMobileDetailOpen(true);
+                  }}
+                  onGoFiles={() => app.setView("files")}
+                  onSetReplyMission={app.setReplyMissionId}
+                  onOpenModelSettings={() => {
+                    app.setSettingsTab("models");
+                    app.setSettingsOpen(true);
+                  }}
+                />
+              )}
+
+              {app.view === "departments" && (
+                <DepartmentsView
+                  data={data}
+                  selectedRoleId={app.selectedRoleId}
+                  mobileDetailOpen={app.mobileDetailOpen}
+                  onSelectRole={roleId => {
+                    app.setSelectedRoleId(roleId);
+                    app.setMobileDetailOpen(true);
+                  }}
+                  onMobileBack={() => app.setMobileDetailOpen(false)}
+                  onOpenHire={deptId => app.setModal({ kind: "hire", departmentId: deptId })}
+                  onOpenSwap={roleId => app.setModal({ kind: "swap", roleId })}
+                  onPauseMission={id => void app.pauseMission(id)}
+                  onTakeover={roleId => void app.triggerTakeover(roleId)}
+                  onUpdateBrowser={(roleId, patch) => void app.updateBrowserScene(roleId, patch)}
+                />
+              )}
+
+              {app.view === "files" && (
+                <FilesView
+                  data={data}
+                  selectedArtifactId={app.selectedArtifactId}
+                  showDiff={app.fileShowDiff}
+                  mobileDetailOpen={app.mobileDetailOpen}
+                  onSelectArtifact={id => {
+                    app.setSelectedArtifactId(id);
+                    app.setMobileDetailOpen(true);
+                  }}
+                  onToggleDiff={() => app.setFileShowDiff(!app.fileShowDiff)}
+                  onMobileBack={() => app.setMobileDetailOpen(false)}
+                  onOpenRevise={id => app.setModal({ kind: "revise", artifactId: id })}
+                  onExport={title => app.showToast(`已导出 ${title} 到本地下载文件夹`)}
+                />
+              )}
+
+              {app.view === "growth" && (
+                <GrowthView
+                  data={data}
+                  onSetLearningStatus={(id, st) => void app.setLearningStatus(id, st)}
+                  onTestLearning={id => void app.testLearning(id)}
+                  onAddRule={txt => void app.addRule(txt)}
+                  onToggleRule={id => void app.toggleRule(id)}
+                  onDeleteRule={id => void app.deleteRule(id)}
+                />
+              )}
+            </main>
+          </div>
+
+          <nav className="mobile-nav" aria-label="移动端导航">
+            {NAV_ITEMS.map(item => (
+              <button
+                key={item.id}
+                type="button"
+                className="mobile-nav-btn"
+                data-nav={item.id}
+                aria-current={app.view === item.id ? "page" : undefined}
+                onClick={() => {
+                  app.setView(item.id);
+                  app.setMobileDetailOpen(false);
+                }}
+              >
+                {renderNavIcon(item.id)}
+                <span>{item.label}</span>
+              </button>
+            ))}
+            <button
+              type="button"
+              id="btn-mobile-settings"
+              className="mobile-nav-btn"
+              onClick={() => {
+                app.setSettingsOpen(true);
+                app.setDrawerOpen(false);
+              }}
+            >
+              <SettingsIcon />
+              <span>设置</span>
+            </button>
+          </nav>
+
+          <ActionDialogs
+            data={data}
+            modal={app.modal}
+            drawerOpen={app.drawerOpen}
+            onCloseModal={() => app.setModal(null)}
+            onCloseDrawer={() => app.setDrawerOpen(false)}
+            onRespondApproval={(id, ok) => void app.respondApproval(id, ok)}
+            onHire={input => void app.hireSpecialist(input)}
+            onSwapModel={(roleId, model) => void app.swapRoleModel(roleId, model)}
+            onRevise={(id, txt) => void app.reviseFile(id, txt)}
+            onPauseAll={() => void app.pauseAll()}
+          />
+        </div>
+      )}
+
+      {app.toastMsg && (
+        <div className="toast-host" aria-live="polite" aria-atomic="true">
+          <div className="toast-pill" onClick={app.dismissToast}>{app.toastMsg}</div>
+        </div>
+      )}
+    </>
+  );
+}
