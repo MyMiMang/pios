@@ -29,7 +29,7 @@
 | `packages/company/src/artifacts.ts` | 版本链、同源续改、独立复核、校验与导出；文件访问委托平台层 |
 | `packages/company/src/views.ts` | 快照、组织、项目树、历史成品与增量游标投影 |
 | `packages/runtime/src/index.ts` | 按实例组合目录、账号、适配器和会话；显式工厂 |
-| `apps/console/{index.html,src/main.tsx,src/handshake.ts,src/style.css}` | 启动检查、桥接验证、错误和重试；独立 Vite 构建 |
+| `apps/console/{index.html,src/main.tsx,src/handshake.ts,src/App.tsx}` | 启动门禁、桥接验证与正式主台入口；完整模块见下方 M6 表 |
 | `apps/desktop/sidecar.ts` | 接收父随机帧，明确启动、认证、退出 |
 | `apps/desktop/src-tauri/{Cargo.toml,build.rs,tauri.conf.json}` | 应用身份、编译期一致性、资源与 CSP |
 | `apps/desktop/src-tauri/src/{main,sidecar,protocol}.rs` | 壳命令、私有进程生命周期、身份验证和 Rust 负测 |
@@ -130,3 +130,21 @@
 | `test/learning-support.ts`、`test/learning-{memory,promotion,lineage}.test.ts` | 真实项目与复核夹具；规矩、分区、撤销、外部返回、公开闸门和来源链 |
 | `test/learning-{evolution,storage,gates,ipc}.test.ts` | 版本、试用、反例、审计、迁移、依赖反证及全部签名命令 |
 | `test/{company-storage,storage,tools-storage,process,product}.test.ts`、`test/tools-support.ts` | 旧版升级样本及原断言、独立侧车、无副作用导入和可注入测试宿主 |
+
+## M6 · 正式控制台界面（`apps/console`）
+
+纯 React 19 + TypeScript 静态构建（Vite 8），生产模式严格校验原生壳桥与双向签名通道；仅开发期 `?demo=1` 开放本地离线演示。全界面零预算模块、零原生 `<select>`。
+
+| 位置 | 单一职责 |
+| --- | --- |
+| `apps/console/src/{handshake,App,main}.tsx`、`components/StartupGate.tsx` | 启动验签门禁、外链拦截、主导航壳（聊天 / 部门 / 文件 / 成长）与全屏设置入口 |
+| `apps/console/src/api/{client,ipc-errors,host-projection,types}.ts` | `IpcResult` 严解包、按场景通俗中文错误映射、M1–M5 全量业务命令封装与实时状态投影 |
+| `apps/console/src/api/{catalog,tools-format,learning-format}.ts` | 允许模型池派生、工具/浏览器状态与接管原因译文、规矩/证据/回放/记忆层级格式化 |
+| `apps/console/src/api/{demo-data,demo-transport,demo-actions}.ts` | 仅限开发态 `?demo=1` 的离线交互演示传输层（不进入真实宿主路径） |
+| `apps/console/src/state/{useConsoleApp,useHostLiveSync,useLearningActions,useDemoActions,console-helpers}.ts` | 主台状态管理、`events.after` + `stream.after` 独立双游标长轮询对账与学习动作封装 |
+| `apps/console/src/components/{OnboardingView,OnboardingChannelStep}.tsx` | 空库首次启动两步引导（渠道/账号/代理登记 → 初始化公司与总经理） |
+| `apps/console/src/components/{ChatView,ChatCards,ModelPickerPopover,ActionDialogs}.tsx` | 聊天流、冻结模型回执与流式回复、底部输入框总经理模型/思考切换、穿透确认与待核实卡片 |
+| `apps/console/src/components/{DepartmentsView,HostBrowserPanel,FilesView}.tsx` | 部门实时现场、独立浏览器接管/交回与脱敏页面摘要、成品核验导出与 `artifact.revise.request` 续改 |
+| `apps/console/src/components/{GrowthView,GrowthEvolutionColumn,GrowthProposeCard,GrowthRulesColumn}.tsx` | 真实证据改进提案/历史覆盖率回放/限次试用/采纳/一键撤回（软件建议仅人审）与永久墓碑规矩库 |
+| `apps/console/src/components/{SettingsWorkbench,SettingsModelsPanel,SettingsDemoModelsPanel,SettingsMemoryPanel}.tsx` | 全屏左右两栏四组设置：模型/账号/固定代理、工具与电脑开关与冲突提醒、三层记忆检索与脱敏晋升、关于页 |
+| `apps/console/src/{style.css,styles/{tokens,shell,views,integration,learning}.css}` | 浅色/深色主题变量、响应式桌面与移动端布局样式 |
