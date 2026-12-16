@@ -1,12 +1,22 @@
 import { CompanyError, type CompanyStore } from "../../packages/company/src/index.ts";
-import type { BusinessCommand, BusinessReplies, IpcResult } from "../../packages/contracts/src/index.ts";
+import { isMcpInvocation, isToolsAdminCommandName, type BusinessCommand, type BusinessReplies,
+  type IpcResult, type RoleProfile } from "../../packages/contracts/src/index.ts";
+import { ImportError, textPreview } from "../../packages/platform/src/index.ts";
+import { requireTools } from "./gateway.ts";
 import { subscription } from "./subscription.ts";
-import { ToolError } from "../../packages/tools/src/index.ts";
+import { ToolError, type ToolKit } from "../../packages/tools/src/index.ts";
 import { RuntimeError, type Runtime } from "../../packages/runtime/src/index.ts";
 import type { CompanyOrchestrator } from "./orchestrator.ts";
 
 const apiFields = "channelKind endpoint channelId? accountId? secret? anonymous? proxyId?";
 const fields: Readonly<Record<BusinessCommand["kind"], string>> = {
+  "tools.capabilities": "", "artifact.read": "id",
+  "import.put": "name mediaType encoding data", "import.list": "", "import.read": "id", "import.remove": "id",
+  "skills.list": "", "skills.get": "id version?", "skills.publish": "id body expectedVersion",
+  "mcp.list": "", "mcp.put": "id endpoint token? tools", "mcp.remove": "id", "mcp.test": "id? endpoint token?",
+  "department.create": "name charter head", "department.archive": "departmentId expectedRev",
+  "role.hire": "departmentId expectedDepartmentRev profile", "role.update": "roleId expectedRev profile",
+  "role.retire": "roleId expectedRev",
   "rule.list": "", "rule.put": "expectedRulesEpoch id? expectedRev? companyKind title content",
   "rule.toggle": "id expectedRev expectedRulesEpoch enabled", "rule.revoke": "id expectedRev expectedRulesEpoch",
   "memory.search": "query layer? runId? scope? limit?", "memory.promote": "id expectedRev title content",
@@ -68,10 +78,44 @@ function checkUnused(store: CompanyStore, channelId: string) {
   if (used) throw new CompanyError("conflict", "Channel models are still enabled or assigned to a role");
 }
 
-export function companyCommands(store: CompanyStore, runtime: Runtime, host: CompanyOrchestrator) {
+export function companyCommands(store: CompanyStore, runtime: Runtime, host: CompanyOrchestrator, kit: ToolKit) {
   const wait = subscription();
+  function validated(profile: RoleProfile) {
+    const route = profile.modelRoute;
+    if (!route || !Array.isArray(profile.toolCaps) || !Array.isArray(profile.skillRefs) ||
+      !profile.skillRefs.every(ref => typeof ref === "string") || !profile.toolCaps.every(name => typeof name === "string"))
+      throw new CompanyError("bad_request", "Invalid profile");
+    if (!store.getCompany().allowedModels.some(ref => ref.provider === route.provider && ref.model === route.model))
+      throw new CompanyError("denied", "Model not allowed");
+    if (profile.toolCaps.some(name => isToolsAdminCommandName(name) && !isMcpInvocation(name)))
+      throw new CompanyError("denied", "Owner-only tool");
+    requireTools(runtime, route);
+    kit.skills.freeze(profile.skillRefs);
+    return profile;
+  }
   async function execute(c: BusinessCommand, signal?: AbortSignal): Promise<BusinessReplies[BusinessCommand["kind"]]> {
     switch (c.kind) {
+      case "tools.capabilities": return kit.capabilities();
+      case "artifact.read": {
+        const { id, title, mediaType, sizeBytes, contentHash } = store.getArtifact(c.id);
+        return { id, title, mediaType, sizeBytes, contentHash, ...textPreview(mediaType, store.exportArtifact(id)) };
+      }
+      case "import.put": return kit.imports.put(c);
+      case "import.list": return kit.imports.list();
+      case "import.read": return kit.imports.read(c.id);
+      case "import.remove": return kit.imports.remove(c.id);
+      case "skills.list": return kit.skills.list();
+      case "skills.get": return kit.skills.get(c.id, c.version);
+      case "skills.publish": return kit.skills.publish(c.id, c.body, c.expectedVersion);
+      case "mcp.list": return kit.mcp.list();
+      case "mcp.put": return kit.mcp.put(c.id, c.endpoint, c.tools, c.token);
+      case "mcp.remove": return kit.mcp.remove(c.id);
+      case "mcp.test": return kit.mcp.test(c.id, c.endpoint, c.token, signal);
+      case "department.create": return store.ownerCreateDepartment(c.name, c.charter, validated(c.head));
+      case "department.archive": return store.ownerArchiveDepartment(c.departmentId, c.expectedRev);
+      case "role.hire": return store.ownerHireRole(c.departmentId, c.expectedDepartmentRev, validated(c.profile));
+      case "role.update": return store.ownerUpdateRole(c.roleId, c.expectedRev, validated(c.profile));
+      case "role.retire": return store.ownerRetireRole(c.roleId, c.expectedRev);
       case "rule.list": case "rule.put": case "rule.toggle": case "rule.revoke":
       case "memory.search": case "memory.promote": case "evolution.list": case "evolution.propose":
       case "evolution.verify": case "evolution.trial": case "evolution.adopt":
@@ -126,7 +170,8 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
   return async (input: unknown, signal?: AbortSignal): Promise<IpcResult<unknown>> => {
     try { return { ok: true, value: await execute(decode(input), signal) }; }
     catch (error) {
-      if (error instanceof CompanyError || error instanceof RuntimeError || error instanceof ToolError) return { ok: false, code: error.code };
+      if (error instanceof CompanyError || error instanceof RuntimeError || error instanceof ToolError ||
+        error instanceof ImportError) return { ok: false, code: error.code };
       return { ok: false, code: error instanceof TypeError ? "bad_request" : "unavailable" };
     }
   };

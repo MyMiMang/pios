@@ -203,6 +203,35 @@ mod tests {
         assert_eq!(invalid, json!({"ok": false, "code": "not_found"}));
     }
 
+    #[test]
+    fn staged_node_authenticates_large_imports_without_lifting_other_limits() {
+        let home = TestHome::new();
+        let mut sidecar = launch(&home).expect("stage the desktop runtime first");
+        let caps = command(&mut sidecar, json!({"kind": "tools.capabilities"}));
+        assert!(caps["builtinBrowser"]["available"].is_boolean());
+        assert_eq!(caps["assistantDesktop"]["reason"], "desktop_engine_missing");
+        assert_eq!(caps["hostControl"]["reason"], "host_driver_not_installed");
+        // This crosses the normal 2 MiB IPC ceiling and exercises both HMACs on the actual wire.
+        let content = "测".repeat(800_000);
+        let file = command(&mut sidecar, json!({
+            "kind": "import.put", "name": "资料.txt", "mediaType": "text/plain",
+            "encoding": "utf8", "data": content
+        }));
+        assert_eq!(file["sizeBytes"], content.len());
+        assert_eq!(file["isText"], true);
+        let preview = command(&mut sidecar, json!({"kind": "import.read", "id": file["id"]}));
+        assert_eq!(preview["sha256"], file["sha256"]);
+        assert_eq!(preview["truncated"], true);
+        assert_eq!(preview["content"].as_str().unwrap().len(), 262_143);
+        let other = sidecar.connection().unwrap().command(json!({
+            "kind": "skills.publish", "id": "oversized", "expectedVersion": 0, "body": content
+        }));
+        assert_eq!(other.unwrap_err(), "bad_request");
+        let removed = command(&mut sidecar, json!({"kind": "import.remove", "id": file["id"]}));
+        assert_eq!(removed["removed"], true);
+        assert_eq!(command(&mut sidecar, json!({"kind": "import.list"})), json!([]));
+    }
+
     fn initialize(sidecar: &mut Sidecar) -> Value {
         let platform = match std::env::consts::OS {
             "macos" => "darwin",

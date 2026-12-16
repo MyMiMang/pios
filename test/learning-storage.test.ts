@@ -5,7 +5,6 @@ import { test } from "node:test";
 import { openCompany } from "@pios/company";
 import { PRODUCT_MANIFEST } from "@pios/contracts";
 import { acquireWriter, artifactStorage, companyFile } from "@pios/platform";
-import { submitMessage } from "../packages/company/src/inbox.ts";
 import { write } from "../packages/company/src/ledger.ts";
 import { migrate } from "../packages/company/src/migrations.ts";
 import { initializeCompany } from "../packages/company/src/organization.ts";
@@ -26,6 +25,15 @@ const old = [
 const install = "CREATE TABLE installation (singleton INTEGER PRIMARY KEY CHECK(singleton=1), product TEXT NOT NULL, instance TEXT NOT NULL, created_schema INTEGER NOT NULL REFERENCES schema_migrations(version)) STRICT";
 const checksum = (ddl: readonly string[]) => createHash("sha256").update(ddl.join(";\n")).digest("hex");
 
+// A frozen, pre-v6 insert (including the original request digest). Never use the new writer on old DDL.
+function oldMessage(db: DatabaseSync, clientId: string, content: string, ephemeral: boolean) {
+  const hash = createHash("sha256").update(JSON.stringify([content, ephemeral, null, null, null, null, null, []])).digest("hex");
+  db.prepare(`INSERT INTO inbox_messages
+    SELECT ?,?,?,c.segment_id,?,NULL,NULL,NULL,v.id,v.model_route_json,?,'[]',3456
+    FROM company c JOIN roles r ON r.id=c.executive_role_id JOIN role_versions v ON v.id=r.profile_head`)
+    .run(clientId, clientId, hash, Number(ephemeral), content);
+}
+
 test("在用 M4 原库直接升级：旧版 DDL 和时间戳不动，末条失败回滚所有 v5 对象，重试与重开不倒入旧对话", t => {
   const f = fixture(t), writer = acquireWriter(f), instanceId = writer.info.instanceId;
   const db = new DatabaseSync(companyFile(writer));
@@ -44,8 +52,8 @@ test("在用 M4 原库直接升级：旧版 DDL 和时间戳不动，末条失�
     const l = { db, clock: () => 3456, storage: artifactStorage(writer) };
     write(l, () => {
       initializeCompany(l, { executive: profile("总经理"), allowedModels: pool });
-      submitMessage(l, request);
-      submitMessage(l, { clientId: "once", content: "只交流一次", ephemeral: true });
+      oldMessage(db, request.clientId, request.content, false);
+      oldMessage(db, "once", "只交流一次", true);
     });
     const schema = () => db.prepare("SELECT name,type,sql FROM sqlite_schema ORDER BY rowid").all();
     const versions = () => db.prepare("SELECT * FROM schema_migrations ORDER BY version").all();
@@ -63,10 +71,12 @@ test("在用 M4 原库直接升级：旧版 DDL 和时间戳不动，末条失�
     migrate(db, instanceId);
     const once = versions(), current = schema();
     assert.deepEqual(once.slice(0, 4), saved);
-    assert.equal(once.length, 5);
+    assert.equal(once.length, 6);
     assert.equal(once[4]?.checksum, checksum(v5Statements));
     assert.equal(once[4]?.checksum, "25b590af20b901a4cdce821dffbfecb7cb62423e22718b5106bb1518a611aecc");
-    assert.deepEqual(current.slice(0, before.length), before);
+    assert.deepEqual(current.slice(0, before.length).map(row => ({ ...row, sql: String(row.sql).replace(
+      ", imported_files_json TEXT NOT NULL DEFAULT '[]' CHECK(json_type(imported_files_json)='array')", "") })),
+    before.map(row => ({ ...row, sql: String(row.sql) })));
     assert.deepEqual(current.slice(before.length).filter(r => !String(r.name).startsWith("sqlite_")).map(r => r.sql), [...v5Statements]);
     migrate(db, instanceId);
     assert.deepEqual(schema(), current);
@@ -89,6 +99,59 @@ test("在用 M4 原库直接升级：旧版 DDL 和时间戳不动，末条失�
     assert.deepEqual(ledger(s).rules(), { rulesEpoch: 1, rules: [] });
     assert.deepEqual(ledger(s).proposals(), { proposals: [], evidence: [] });
     put(s);
+  } finally { s.close(); }
+});
+
+test("真实 v5 在用收件原地升 v6：登记失败整版回滚；历史请求幂等、新列约束、摘要和重开校验", t => {
+  const f = fixture(t), writer = acquireWriter(f), instance = writer.info.instanceId;
+  const db = new DatabaseSync(companyFile(writer));
+  const request = { clientId: "before-imports", content: "旧消息" };
+  try {
+    db.exec("PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON; PRAGMA recursive_triggers=ON");
+    db.exec("CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, checksum TEXT NOT NULL, applied_at INTEGER NOT NULL) STRICT");
+    const released = [...old, "25b590af20b901a4cdce821dffbfecb7cb62423e22718b5106bb1518a611aecc"];
+    for (const [i, ddl] of [[install], v2Statements, outputSchema, v4Statements, v5Statements].entries()) {
+      assert.equal(checksum(ddl), released[i]);
+      db.exec(ddl.join(";\n"));
+      db.prepare("INSERT INTO schema_migrations VALUES(?,?,?)").run(i + 1, checksum(ddl), 1234 + i);
+    }
+    db.prepare("INSERT INTO installation VALUES(1,?,?,1)").run(PRODUCT_MANIFEST.productId, instance);
+    db.exec("INSERT INTO tool_policies VALUES(1,1,0,0,1,1,1)");
+    const l = { db, clock: () => 2345, storage: artifactStorage(writer) };
+    write(l, () => {
+      initializeCompany(l, { executive: profile("总经理"), allowedModels: pool });
+      oldMessage(db, request.clientId, request.content, false);
+    });
+    const objects = () => db.prepare("SELECT * FROM sqlite_schema ORDER BY rowid").all();
+    const messages = () => db.prepare("SELECT * FROM inbox_messages").all();
+    const migrations = () => db.prepare("SELECT * FROM schema_migrations ORDER BY version").all();
+    const before = [objects(), messages(), migrations()];
+    db.exec(`CREATE TEMP TRIGGER reject_six BEFORE INSERT ON main.schema_migrations WHEN NEW.version=6
+      BEGIN SELECT RAISE(ABORT,'interrupted sixth'); END`);
+    assert.throws(() => migrate(db, instance), /interrupted sixth/);
+    assert(!db.isTransaction);
+    assert.deepEqual([objects(), messages(), migrations()], before);
+    db.exec("DROP TRIGGER temp.reject_six");
+    migrate(db, instance);
+    assert.equal(messages()[0]?.imported_files_json, "[]");
+    const once = migrations();
+    assert.equal(once.length, 6);
+    assert.deepEqual(once.slice(0, 5), before[2]);
+    assert.equal(once[5]?.checksum, "1c02ed517fe933f81b2f665f8e0dd4dc3dfb8a890b53ef84e754a762f673a128");
+    assert.throws(() => db.exec(`INSERT INTO inbox_messages
+      SELECT 'bad','bad',request_hash,segment_id,0,NULL,NULL,NULL,executive_role_version_id,
+      executive_model_snapshot_json,'bad','[]',3456,'{}' FROM inbox_messages`), /CHECK/);
+    migrate(db, instance);
+    assert.deepEqual(migrations(), once);
+  } finally { db.close(); writer.close(); }
+  const s = openCompany(f);
+  try {
+    const result = s.acceptMessage(request);
+    assert.equal(result.queued, null);
+    assert.deepEqual(result.message.importedFiles, []);
+    assert.equal(result.message.createdAt, 3456);
+    s.db.exec("ALTER TABLE inbox_messages DROP COLUMN imported_files_json");
+    assert.throws(() => migrate(s.db, instance), /DDL drift/);
   } finally { s.close(); }
 });
 

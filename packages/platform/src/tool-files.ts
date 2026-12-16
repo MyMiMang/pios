@@ -5,6 +5,8 @@ import {
 import { createHash, randomBytes } from "node:crypto";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { PRODUCT_MANIFEST as product } from "../../contracts/src/index.ts";
+import type { ErrorCode, ImportedFileRef, ImportedFileSummary, ImportInput } from "../../contracts/src/index.ts";
+import { textPreview } from "./preview.ts";
 import { assertCleanSyntax, assertNamesAllowed, below, entry, guardPath, verifyChain } from "./hard-guard/index.ts";
 import { checkOwner } from "./ownership.ts";
 import { privateDirectory } from "./root.ts";
@@ -94,6 +96,130 @@ function replace(location: Resolve, bytes: Uint8Array, check: () => void) {
   } finally { if (same(st, entry(tmp))) unlinkSync(tmp); }
 }
 
+export class ImportError extends Error {
+  readonly code: ErrorCode;
+  constructor(code: ErrorCode) { super(code); this.code = code; }
+}
+const maxFile = 4 * 1024 * 1024;
+const importKey = /^[a-f0-9]{32}$/;
+function validName(name: unknown, media: unknown) {
+  if (typeof name !== "string" || !name || name !== name.trim() || Buffer.byteLength(name) > 255 ||
+    Buffer.from(name).toString() !== name || /[\\/:\p{Cc}\p{Cf}]/u.test(name.normalize("NFKC")) ||
+    typeof media !== "string" || media.length > 160 ||
+    !/^[a-z0-9][\w.+-]*\/[a-z0-9][\w.+-]*(?:;[ \t]*charset=[\w-]+)?$/i.test(media))
+    throw new ImportError("bad_request");
+  try { assertCleanSyntax(name, true); assertNamesAllowed(name); }
+  catch { throw new ImportError("denied"); }
+}
+function decodeImport({ name, mediaType, encoding, data }: ImportInput) {
+  validName(name, mediaType);
+  if (typeof data !== "string" || (encoding !== "base64" && encoding !== "utf8") ||
+    data.length > Math.ceil(maxFile / 3) * 4) throw new ImportError("bad_request");
+  const value = Buffer.from(data, encoding);
+  if (value.length > maxFile || value.toString(encoding) !== data) throw new ImportError("bad_request");
+  return value;
+}
+function checkedImport<T>(op: () => T) {
+  try { return op(); }
+  catch (error) {
+    if (error instanceof ImportError) throw error;
+    throw new ImportError("integrity_error");
+  }
+}
+
+/** User filenames never become paths. The JSON record is published last, as the commit marker. */
+function referenceLibrary(root: Resolve, instance: string) {
+  const folder = () => directory(join(root(), "imports"), true);
+  const stamp = (file: ImportedFileSummary) => digest(Buffer.from(JSON.stringify([instance, file])));
+  function paths(dir: Resolve, id: string) {
+    if (typeof id !== "string" || !importKey.test(id)) throw new ImportError("bad_request");
+    return { meta: () => join(dir(), id + ".json"), blob: () => join(dir(), id + ".bin") };
+  }
+  function get(dir: Resolve, id: string) {
+    const { meta, blob } = paths(dir, id);
+    if (!entry(meta())) throw new ImportError("not_found");
+    const record = readBytes(meta, 4096, true);
+    if (record.truncated) throw new ImportError("integrity_error");
+    const parsed: unknown = JSON.parse(record.bytes.toString());
+    if (!parsed || typeof parsed !== "object" || !("file" in parsed) || !("hash" in parsed))
+      throw new ImportError("integrity_error");
+    const { name, mediaType, sizeBytes, sha256, isText, createdAt } = parsed.file as ImportedFileSummary;
+    const file = { id, name, mediaType, sizeBytes, sha256, isText, createdAt };
+    verifyChain(blob());
+    const stat = entry(blob());
+    if (!stat?.isFile() || stat.size !== sizeBytes || sizeBytes > maxFile ||
+      !Number.isSafeInteger(createdAt) || createdAt < 0 || typeof isText !== "boolean" ||
+      typeof sha256 !== "string" || !/^[a-f0-9]{64}$/.test(sha256) ||
+      parsed.hash !== stamp(file) || JSON.stringify(parsed.file) !== JSON.stringify(file))
+      throw new ImportError("integrity_error");
+    checkOwner(blob(), stat, true);
+    validName(name, mediaType);
+    return { file, meta, blob, stat, identity: record.identity };
+  }
+  function ids(dir: Resolve) {
+    const names = scan(dir(), 1024);
+    return names.filter(n => /^[a-f0-9]{32}\.json$/.test(n)).map(n => n.slice(0, -5));
+  }
+  function put(input: ImportInput): ImportedFileSummary {
+    const bytes = decodeImport(input);
+    const dir = folder();
+    if (ids(dir).length >= 200) throw new ImportError("conflict");
+    const id = random(), { name, mediaType } = input, { meta, blob } = paths(dir, id);
+    const file = { id, name, mediaType, sizeBytes: bytes.length, sha256: digest(bytes),
+      isText: textPreview(mediaType, bytes, 0).isText, createdAt: Date.now() };
+    const created = createExclusive(blob(), bytes);
+    try {
+      if (!same(created, entry(blob()))) throw new ImportError("integrity_error");
+      replace(meta, Buffer.from(JSON.stringify({ file, hash: stamp(file) })), () => {
+        if (entry(meta()) || !same(created, entry(blob()))) throw new ImportError("integrity_error");
+      });
+    } catch (error) {
+      if (same(created, entry(blob()))) unlinkSync(blob());
+      throw error;
+    }
+    return file;
+  }
+  function read(id: string, limit?: number) {
+    const { file, blob } = get(folder(), id);
+    const { bytes, truncated } = readBytes(blob, maxFile, true);
+    if (truncated || bytes.length !== file.sizeBytes || digest(bytes) !== file.sha256)
+      throw new ImportError("integrity_error");
+    const preview = textPreview(file.mediaType, bytes, limit);
+    if (preview.isText !== file.isText) throw new ImportError("integrity_error");
+    return { ...file, ...preview };
+  }
+  function reference(input: ImportedFileRef, limit = 0) {
+    if (!input || typeof input !== "object" || Array.isArray(input) ||
+      Object.keys(input).some(k => !["id", "name", "mediaType", "sizeBytes", "sha256", "isText", "createdAt"].includes(k)))
+      throw new ImportError("bad_request");
+    const file = read(input.id, limit);
+    const { id, name, mediaType, sizeBytes, sha256 } = file;
+    if (input.name !== name || input.mediaType !== mediaType || input.sizeBytes !== sizeBytes || input.sha256 !== sha256 ||
+      ("isText" in input && input.isText !== file.isText) || ("createdAt" in input && input.createdAt !== file.createdAt))
+      throw new ImportError("conflict");
+    return { ref: { id, name, mediaType, sizeBytes, sha256 }, file };
+  }
+  function remove(id: string) {
+    const { meta, blob, stat, identity } = get(folder(), id);
+    if (identity !== readBytes(meta, 4096, true).identity || !same(stat, entry(blob())))
+      throw new ImportError("integrity_error");
+    unlinkSync(meta());
+    if (!same(stat, entry(blob()))) throw new ImportError("integrity_error");
+    unlinkSync(blob());
+    return { id, removed: true } as const;
+  }
+  return Object.freeze({
+    list: () => checkedImport(() => {
+      const dir = folder();
+      return ids(dir).map(id => get(dir, id).file).sort((a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id));
+    }),
+    put: (input: ImportInput) => checkedImport(() => put(input)),
+    read: (id: string) => checkedImport(() => read(id)),
+    reference: (input: ImportedFileRef, limit?: number) => checkedImport(() => reference(input, limit)),
+    remove: (id: string) => checkedImport(() => remove(id)),
+  });
+}
+
 /** A host-selected file is an exact capability, never a directory search or a model-supplied path. */
 export type SelectedFile = Readonly<{
   directory: string; name: string; mode: "import" | "export";
@@ -121,6 +247,12 @@ export function toolFiles(writer: Writer) {
     }
     return {
       load,
+      remove() {
+        if (category !== "extensions") throw Error("Immutable registry");
+        const original = readBytes(path, 2_097_152, true);
+        if (original.identity !== readBytes(path, 2_097_152, true).identity) throw Error("Registry changed");
+        unlinkSync(path());
+      },
       save(value: unknown, immutable = false) {
         const bytes = Buffer.from(JSON.stringify(value));
         if (bytes.length > 2_097_152) throw Error("Oversized registry");
@@ -311,7 +443,8 @@ export function toolFiles(writer: Writer) {
     }
     return Object.freeze({ check, file: (key: string) => file(() => local(key), false), selected, list, scratch, verifyMounts, mountDigest, snapshotMount, browserProfile });
   }
-  return Object.freeze({ instanceId: writer.info.instanceId, registry, records, bind });
+  const imports = referenceLibrary(root, writer.info.instanceId);
+  return Object.freeze({ instanceId: writer.info.instanceId, registry, records, bind, imports });
 }
 export type ToolFiles = ReturnType<typeof toolFiles>;
 export type AttemptPaths = ReturnType<ToolFiles["bind"]>;

@@ -16,7 +16,8 @@ export function submitMessage(l: Ledger, data: MessageInput) {
 }
 
 export function receive(l: Ledger, data: MessageInput, intent?: "revision") {
-  shape(data, ["clientId", "content", "ephemeral", "replyToId", "targetMissionId", "segmentId", "expectedEpoch", "expectedProfileRev", "attachments"]);
+  shape(data, ["clientId", "content", "ephemeral", "replyToId", "targetMissionId", "segmentId", "expectedEpoch",
+    "expectedProfileRev", "attachments", "importedFiles"]);
   const clientId = text(data.clientId, 160);
   const content = text(data.content, 200_000);
   input(data.ephemeral === undefined || typeof data.ephemeral === "boolean");
@@ -24,6 +25,14 @@ export function receive(l: Ledger, data: MessageInput, intent?: "revision") {
   const attachments = list(data.attachments ?? []);
   for (const value of attachments) key(value);
   input(new Set(attachments).size === attachments.length);
+  const refs = list(data.importedFiles === undefined ? [] : data.importedFiles, 0, 200).map(item => {
+    shape(item, ["id", "name", "mediaType", "sizeBytes", "sha256"]);
+    const { id, name, mediaType, sizeBytes, sha256 } = item;
+    input(/^[a-f0-9]{32}$/.test(key(id)) && /^[a-f0-9]{64}$/.test(key(sha256)));
+    input(Number.isSafeInteger(sizeBytes) && sizeBytes >= 0 && sizeBytes <= 4_194_304);
+    return { id, name: text(name, 255), mediaType: text(mediaType, 160), sizeBytes, sha256 };
+  });
+  input(new Set(refs.map(ref => ref.id)).size === refs.length, "Duplicate import");
   if (data.replyToId !== undefined) key(data.replyToId);
   if (data.targetMissionId !== undefined) key(data.targetMissionId);
   if (data.segmentId !== undefined) key(data.segmentId);
@@ -31,7 +40,8 @@ export function receive(l: Ledger, data: MessageInput, intent?: "revision") {
   if (data.expectedProfileRev !== undefined) input(Number.isSafeInteger(data.expectedProfileRev));
   // Hash the requested values, not the current defaults. Retrying after a page/model switch is safe.
   const requestHash = digest(json([content, ephemeral, data.replyToId ?? null, data.targetMissionId ?? null,
-    data.segmentId ?? null, data.expectedEpoch ?? null, data.expectedProfileRev ?? null, attachments, ...(intent ? [intent] : [])]));
+    data.segmentId ?? null, data.expectedEpoch ?? null, data.expectedProfileRev ?? null, attachments,
+    ...(intent ? [intent] : []), ...(refs.length ? [refs] : [])]));
   const previous = find(l, "SELECT * FROM inbox_messages WHERE client_id=?", clientId);
   if (previous) {
     requireThat(previous.request_hash === requestHash, "Client id already used for another message");
@@ -56,10 +66,10 @@ export function receive(l: Ledger, data: MessageInput, intent?: "revision") {
   requireThat(data.expectedEpoch === undefined || target?.epoch === data.expectedEpoch, "Project has changed");
   const messageId = id<"message">();
   change(l, `INSERT INTO inbox_messages(id,client_id,request_hash,segment_id,ephemeral,reply_to_id,target_mission_id,target_epoch,
-    executive_role_version_id,executive_model_snapshot_json,content,attachments_json,created_at)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`, messageId, clientId, requestHash, org.segmentId, Number(ephemeral),
+    executive_role_version_id,executive_model_snapshot_json,content,attachments_json,created_at,imported_files_json)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, messageId, clientId, requestHash, org.segmentId, Number(ephemeral),
   data.replyToId ?? null, target?.id ?? null, target?.epoch ?? null, executive.profileHead, json(executive.profile.modelRoute),
-  content, json(attachments), now(l));
+  content, json(attachments), now(l), json(refs));
   emit(l, "message", messageId, 1, "message.accepted", "已收件", target?.id ?? null, { segmentId: org.segmentId, ephemeral });
   return { message: message(l, messageId), created: true };
 }

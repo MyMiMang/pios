@@ -76,6 +76,39 @@ test("逐请求验证：错令牌、篡改正文、错来源/主机、超窗、�
   } finally { await service.close(); }
 });
 
+test("大包导入只放行双签指定长度和用途：单凭原始请求签名、换长度、换命令均不能执行", async () => {
+  let handled = 0;
+  const service = await startIpc(nonce(), nonce(), async () => ({ ok: true, value: ++handled }));
+  try {
+    const boot = service.bootstrap;
+    const payload = "x".repeat(2_097_152);
+    const data = JSON.stringify({ kind: "import.put", data: payload });
+    function headers(body: string, extraBytes = 0) {
+      const challenge = nonce(), stamp = String(Date.now());
+      const sign = (text: string) => commandProof(boot, "command", p.desktopOrigin, challenge, stamp, Buffer.from(text));
+      return {
+        Origin: p.desktopOrigin, "X-Pios-Challenge": challenge, "X-Pios-Time": stamp,
+        Authorization: "Pios-HMAC " + sign(body),
+        "X-Pios-Import-Proof": sign("import.put:" + (Buffer.byteLength(body) + extraBytes)),
+      };
+    }
+    // Send only the headers: an unauthenticated large allocation must be refused before the body.
+    const missing: Record<string, string> = headers(data);
+    delete missing["X-Pios-Import-Proof"];
+    for (const h of [missing, headers(data, 1)]) {
+      const requestHeaders = { ...h, "Content-Length": String(Buffer.byteLength(data)) };
+      assert.equal((await send(boot, "", requestHeaders)).code, 400);
+    }
+    const other = JSON.stringify({ kind: "skills.publish", body: payload });
+    const bad = await send(boot, other, headers(other));
+    assert.deepEqual(JSON.parse(bad.output), { ok: false, code: "bad_request" });
+    assert.equal(handled, 0);
+    const good = await send(boot, data, headers(data));
+    assert.equal(good.code, 200);
+    assert.equal(handled, 1);
+  } finally { await service.close(); }
+});
+
 test("错误产品在发送业务正文之前即被拒绝；通过握手后伪造结果仍不可信", async t => {
   let bodies = 0, impersonate = true;
   const fake = await server(t, (_payload, res, req) => {

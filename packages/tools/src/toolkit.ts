@@ -1,4 +1,4 @@
-import type { BrowserTarget, RunId, ToolPolicy } from "../../contracts/src/index.ts";
+import { isMcpInvocation, type BrowserTarget, type RunId, type ToolCapabilities, type ToolPolicy } from "../../contracts/src/index.ts";
 import type { SelectedFile, ToolFiles } from "../../platform/src/index.ts";
 import { browsers, type BrowserEngine, type SaveBrowser } from "./browser.ts";
 import { guard, safe, type Attempt, type ExecutionTool, type ToolContext } from "./core.ts";
@@ -14,6 +14,9 @@ export type ToolEngines = Readonly<{
   browser?: BrowserEngine; desktop?: DesktopEngine; host?: CuaDriver; sandbox?: SandboxRunner;
 }>;
 export type ToolLedger = Readonly<{ toolsPolicy(): ToolPolicy; recordBrowser: SaveBrowser }>;
+// A lookalike name (or a copy of an installed tool) is not a registry capability.
+const registryTools = new WeakSet<object>();
+export function isRegistryTool(tool: object) { return registryTools.has(tool); }
 type Binding = {
   attempt: Attempt; jobs: Set<Promise<unknown>>; closing?: Promise<void>; sealed: boolean; abort(): void;
 };
@@ -80,7 +83,7 @@ export function createToolKit(files: ToolFiles, ledger: ToolLedger, drivers: Too
   }
   function catalog(): ExecutionTool[] {
     const policy = ledger.toolsPolicy();
-    return [...base, ...mcp.tools(false)].filter(s => enabled(s.name, policy)).map(s => ({
+    const tools = [...base, ...mcp.tools(false)].filter(s => enabled(s.name, policy)).map<ExecutionTool>(s => ({
       name: s.name, description: s.description, inputSchema: s.inputSchema,
       prepare(ctx, args) {
         const binding = attempts.get(ctx.runId);
@@ -113,6 +116,18 @@ export function createToolKit(files: ToolFiles, ledger: ToolLedger, drivers: Too
         };
       },
     }));
+    for (const tool of tools) if (isMcpInvocation(tool.name)) registryTools.add(Object.freeze(tool));
+    return tools;
+  }
+  function capabilities(): ToolCapabilities {
+    const browser = !!drivers.browser && (drivers.browser.available?.() ?? true);
+    const describe = (available: boolean, detail: string, reason: string, missing: string) =>
+      ({ available, detail: available ? detail : missing, reason: available ? null : reason });
+    return {
+      builtinBrowser: describe(browser, "独立浏览器可用", "browser_not_found", "未找到支持的浏览器"),
+      assistantDesktop: describe(!!drivers.desktop, "已接入独立桌面", "desktop_engine_missing", "未接入独立桌面引擎"),
+      hostControl: describe(!!drivers.host, "已接入本机操控驱动", "host_driver_not_installed", "未接入本机操控驱动"),
+    };
   }
   function selectFile(runId: RunId, selection: SelectedFile) {
     const bound = attempts.get(runId);
@@ -135,7 +150,7 @@ export function createToolKit(files: ToolFiles, ledger: ToolLedger, drivers: Too
     return job;
   }
   return Object.freeze({
-    attach, finish, catalog, selectFile, skills, mcp,
+    attach, finish, catalog, selectFile, skills, mcp, imports: files.imports, capabilities,
     takeover: (target: BrowserTarget) => movement(target, browser.takeover),
     release: (target: BrowserTarget) => movement(target, browser.release),
     hasDesktop: desktop.has,

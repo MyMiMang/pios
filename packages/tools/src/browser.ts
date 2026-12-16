@@ -13,6 +13,8 @@ export type BrowserAction = Readonly<
   | { kind: "type"; ref: string; text: string }
 >;
 export interface BrowserPort {
+  /** A lost driver must unblock a suspended challenge, even if no further tool call is made. */
+  readonly disconnected?: AbortSignal;
   /** Driver must atomically compare revision, refuse challenges/sensitive fields, and not retry input. */
   perform(action: BrowserAction, expectedRevision: string | null, signal: AbortSignal): Promise<BrowserFrame>;
   handToOwner(signal: AbortSignal): Promise<void>;
@@ -21,6 +23,7 @@ export interface BrowserPort {
   close(): Promise<void>;
 }
 export interface BrowserEngine {
+  available?(): boolean;
   /** A fresh profile only. No default user-data path, external debugger or inherited login. */
   launch(options: Readonly<{ dataDir: string; signal: AbortSignal; fixedProxy: string | null; offline: boolean }>): BrowserPort;
 }
@@ -41,7 +44,7 @@ function url(raw: string) {
   guard(process.env[product.envPrefix + "OFFLINE"] !== "1" || result.hostname === product.host, "offline_only");
   return result;
 }
-function challenge(frame: BrowserFrame): TakeoverReason | null {
+export function challenge(frame: BrowserFrame): TakeoverReason | null {
   if (frame.challenge) return frame.challenge;
   if (frame.elements.length > 2048) return "challenge";
   const sample = [frame.title, frame.url.split(/[?#]/)[0], ...frame.elements.map(e => e.role + " " + e.label)]
@@ -177,7 +180,10 @@ function session(a: Attempt, engine: BrowserEngine, save: SaveBrowser) {
   function close() {
     if (closing) return closing;
     sealed = true;
-    waiter?.reject(new ToolError("paused", "browser_closed"));
+    port.disconnected?.removeEventListener("abort", lost);
+    waiter?.reject(port.disconnected?.aborted ? new ToolError("unavailable", "browser_disconnected") :
+      new ToolError("paused", "browser_closed"));
+    screenshot = null;
     closing = (async () => {
       try { change("closed"); }
       finally {
@@ -188,8 +194,11 @@ function session(a: Attempt, engine: BrowserEngine, save: SaveBrowser) {
     })();
     return closing;
   }
+  function lost() { void close().catch(() => {}); } // finish() will still observe any cleanup failure.
   try { change("agent_active"); }
   catch (error) { void close().catch(() => {}); throw error; }
+  port.disconnected?.addEventListener("abort", lost, { once: true });
+  if (port.disconnected?.aborted) lost();
   return { takeover, release, close, perform, checkAgent,
     revision: () => revision, generation: () => generation, page: () => page, screenshot: () => screenshot };
 }
@@ -213,6 +222,8 @@ export function browsers(engine: BrowserEngine | undefined, save: SaveBrowser) {
         const gen = before?.generation();
         const validate = () => {
           guard(a.policy().builtinBrowser && live.get(id) === before, "browser_changed", "conflict");
+          // Missing at preparation or removed during the confirmation wait: do not claim a ticket.
+          if (!before && engine.available) guard(engine.available(), "browser_not_found", "unavailable");
           before?.checkAgent(gen);
         };
         validate();

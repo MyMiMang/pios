@@ -1,11 +1,10 @@
 import type { ToolFiles } from "../../platform/src/index.ts";
-import { digest, fields, guard, safe, string, ToolError } from "./core.ts";
+import type { SkillSummary, SkillVersion } from "../../contracts/src/index.ts";
+import { digest, fields, guard, integer, safe, string, ToolError } from "./core.ts";
 
-export type SkillVersion = Readonly<{
-  id: string; version: number; previous: string | null; body: string; sha256: string; ref: string;
-}>;
+export type { SkillVersion } from "../../contracts/src/index.ts";
 function validId(name: string) {
-  guard(/^[a-z][a-z0-9-]{0,31}$/.test(name) && !name.includes("--"), "invalid_skill", "bad_request");
+  guard(typeof name === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(name) && !name.includes("--"), "invalid_skill", "bad_request");
   return name;
 }
 export function skillRegistry(files: ToolFiles) {
@@ -33,6 +32,7 @@ export function skillRegistry(files: ToolFiles) {
     return through(id, names.length);
   }
   function publish(id: string, body: string, expectedVersion: number) {
+    integer(expectedVersion, 0, 4096);
     const last = head(id);
     guard((last?.version ?? 0) === expectedVersion, "stale_skill", "conflict");
     guard(expectedVersion < 4096, "skill_registry_full", "conflict");
@@ -49,6 +49,16 @@ export function skillRegistry(files: ToolFiles) {
     guard(ref === version.ref, "skill_digest_mismatch", "integrity_error");
     return version;
   }
+  function get(id: string, version?: number): SkillVersion {
+    validId(id);
+    if (version !== undefined) {
+      integer(version, 1, 4096);
+      guard(safe(() => files.records("skills")).includes(id + "--" + version), "skill_not_found", "not_found");
+    }
+    const result = version === undefined ? head(id) : through(id, version);
+    guard(result, "skill_not_found", "not_found");
+    return result;
+  }
   function freeze(refs: readonly string[]) {
     const loaded: SkillVersion[] = [], inactive: string[] = [];
     let size = 0;
@@ -60,7 +70,7 @@ export function skillRegistry(files: ToolFiles) {
     }
     return Object.freeze({ loaded: Object.freeze(loaded), inactive: Object.freeze(inactive) });
   }
-  function catalog() {
+  function heads() {
     // A corrupt unrelated version may not block the main chat or unpinned employees.
     const counts = new Map<string, number>();
     try {
@@ -69,12 +79,15 @@ export function skillRegistry(files: ToolFiles) {
         counts.set(id, (counts.get(id) ?? 0) + 1);
       }
     } catch (error) { if (error instanceof ToolError) return []; throw error; }
-    const refs: string[] = [];
+    const versions: SkillVersion[] = [];
     for (const [id, length] of counts) {
-      try { refs.push(through(validId(id), length)!.ref); }
+      try { versions.push(through(validId(id), length)!); }
       catch (error) { if (!(error instanceof ToolError)) throw error; }
     }
-    return refs;
+    return versions;
   }
-  return Object.freeze({ publish, resolve, head, freeze, catalog });
+  const catalog = () => heads().map(v => v.ref);
+  const list = (): SkillSummary[] => heads().map(({ id, version, ref, sha256, body }) =>
+    ({ id, version, ref, sha256, body, preview: Array.from(body).slice(0, 160).join(""), totalVersions: version }));
+  return Object.freeze({ publish, resolve, head, freeze, catalog, get, list });
 }

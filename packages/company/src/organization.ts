@@ -6,6 +6,7 @@ import { currentRun, executiveChat, headTask } from "./access.ts";
 import { change, denyUnless, emit, execute, find, id, json, now, requireThat, type Ledger } from "./ledger.ts";
 import { company, department, role } from "./records.ts";
 import { allowed, model, modelPool, profile, shape, text } from "./validate.ts";
+import { getDepartmentViews } from "./views.ts";
 
 function insertVersion(
   l: Ledger, profileId: VersionId, roleId: RoleId, kind: Role["kind"], previous: RoleVersion | null,
@@ -82,9 +83,9 @@ export function setAllowedModels(l: Ledger, models: readonly ModelRef[], expecte
   return company(l);
 }
 
-export function formDepartment(
-  l: Ledger, root: MissionId, definition: { name: string; charter: string; kind: Department["kind"]; head: RoleProfile },
-) {
+type Formation = { name: string; charter: string; kind: Department["kind"]; head: RoleProfile };
+
+function establish(l: Ledger, root: MissionId | null, definition: Formation) {
   shape(definition, ["name", "charter", "kind", "head"]);
   const { name, charter, kind, head } = definition;
   denyUnless(kind === "project" || kind === "standing");
@@ -92,10 +93,16 @@ export function formDepartment(
   const dept = id<"department">(), lead = id<"role">();
   change(l, `INSERT INTO departments(id,company_id,name,charter,head_role_id,kind,mission_id,lifecycle,rev)
     VALUES(?,?,?,?,?,?,?,'active',1)`, dept, org.id, text(name, 120), text(charter), lead, kind, kind === "project" ? root : null);
-  emit(l, "department", dept, 1, "department.formed", "部门已建立", root, { headRoleId: lead });
-  appoint(l, lead, "head", dept, head, org.executiveRoleId, root);
+  const author = root === null ? org.ownerPrincipal : org.executiveRoleId;
+  emit(l, "department", dept, 1, "department.formed", "部门已建立", root, { headRoleId: lead, author });
+  appoint(l, lead, "head", dept, head, author, root);
   bump(l, null);
   return department(l, dept);
+}
+
+export function formDepartment(l: Ledger, root: MissionId, definition: Formation) {
+  denyUnless(root, "Mission required");
+  return establish(l, root, definition);
 }
 
 /** Internal to the validated head-task transaction; an appointment without work never commits. */
@@ -123,19 +130,30 @@ export function retireRole(l: Ledger, actorId: RunId, roleId: RoleId, expectedRe
   const { parent, root } = headTask(l, actorId);
   const target = role(l, roleId);
   denyUnless(target.kind === "specialist" && target.departmentId === parent.departmentId);
-  requireThat(target.rev === expectedRev, "Role changed");
+  return retire(l, target, expectedRev, parent.ownerRoleId, root.id);
+}
+
+function retire(l: Ledger, target: RoleView, expectedRev: number, author: RoleVersion["authoredBy"], root: MissionId | null) {
+  denyUnless(target.kind === "specialist");
+  const roleId = target.id;
+  requireThat(target.status === "active" && target.rev === expectedRev &&
+    department(l, target.departmentId).lifecycle === "active", "Role changed");
   requireThat(!find(l, "SELECT 1 FROM tasks WHERE owner_role_id=? AND state NOT IN ('passed','cancelled')", roleId) &&
     !find(l, `SELECT 1 FROM runs WHERE role_id=? AND
       (state IN ('queued','running','waiting_approval','draining') OR pending_unknown_effects_json!='[]')`, roleId),
   "Role still occupied");
   change(l, "UPDATE roles SET status='retired',rev=rev+1 WHERE id=? AND rev=? AND status='active'", roleId, expectedRev);
-  bump(l, parent.departmentId);
-  emit(l, "role", roleId, expectedRev + 1, "role.retired", "聘任已结束", root.id);
+  bump(l, target.departmentId);
+  emit(l, "role", roleId, expectedRev + 1, "role.retired", "聘任已结束", root, { author });
   return role(l, roleId);
 }
 
 export function archiveDepartment(l: Ledger, actorId: RunId, deptId: DepartmentId, expectedRev: number) {
   executiveChat(l, actorId);
+  return archive(l, deptId, expectedRev, company(l).executiveRoleId);
+}
+
+function archive(l: Ledger, deptId: DepartmentId, expectedRev: number, author: RoleVersion["authoredBy"]) {
   const dept = department(l, deptId);
   requireThat(dept.lifecycle === "active" && dept.rev === expectedRev, "Department changed");
   const unfinished = find(l, `SELECT 1 FROM tasks t JOIN missions m ON m.id=t.mission_id
@@ -148,6 +166,39 @@ export function archiveDepartment(l: Ledger, actorId: RunId, deptId: DepartmentI
   change(l, "UPDATE departments SET lifecycle='archived',rev=rev+1 WHERE id=? AND rev=?", deptId, expectedRev);
   const retired = execute(l, "UPDATE roles SET status='retired',rev=rev+1 WHERE department_id=? AND status='active'", deptId);
   bump(l, null);
-  emit(l, "department", deptId, expectedRev + 1, "department.archived", "部门已归档", dept.missionId, { retired });
+  emit(l, "department", deptId, expectedRev + 1, "department.archived", "部门已归档", dept.missionId, { retired, author });
   return department(l, deptId);
+}
+
+// Owner-only entry points. No actor or run identifier is accepted from an IPC caller.
+function view(l: Ledger, deptId: DepartmentId) {
+  const result = getDepartmentViews(l, deptId)[0];
+  requireThat(result, "Missing department", "integrity_error");
+  return result;
+}
+export function ownerCreateDepartment(l: Ledger, name: string, charter: string, head: RoleProfile) {
+  const result = establish(l, null, { name, charter, head, kind: "standing" });
+  return view(l, result.id);
+}
+export function ownerHireRole(l: Ledger, deptId: DepartmentId, expectedDepartmentRev: number, data: RoleProfile) {
+  const dept = department(l, deptId);
+  requireThat(dept.lifecycle === "active" && dept.rev === expectedDepartmentRev, "Department changed");
+  const worker = id<"role">();
+  appoint(l, worker, "specialist", deptId, data, company(l).ownerPrincipal, dept.missionId);
+  bump(l, deptId);
+  return role(l, worker);
+}
+export function ownerUpdateRole(l: Ledger, roleId: RoleId, expectedRev: number, data: RoleProfile) {
+  const org = company(l), target = role(l, roleId);
+  denyUnless(target.kind !== "executive", "Use executive.configure");
+  const dept = department(l, target.departmentId);
+  requireThat(dept.lifecycle === "active", "Inactive department");
+  return publish(l, target, expectedRev, profile(org, data), org.ownerPrincipal, dept.missionId);
+}
+export function ownerRetireRole(l: Ledger, roleId: RoleId, expectedRev: number) {
+  return retire(l, role(l, roleId), expectedRev, company(l).ownerPrincipal, null);
+}
+export function ownerArchiveDepartment(l: Ledger, deptId: DepartmentId, expectedRev: number) {
+  archive(l, deptId, expectedRev, company(l).ownerPrincipal);
+  return view(l, deptId);
 }

@@ -1,0 +1,79 @@
+import type { ArtifactId, DepartmentId, DepartmentView, RoleId, RoleProfile, RoleView, UtcMillis } from "./organization.ts";
+
+export type EngineCapability = Readonly<{ available: boolean; detail: string; reason: string | null }>;
+export type ToolCapabilities = Readonly<{
+  builtinBrowser: EngineCapability; assistantDesktop: EngineCapability; hostControl: EngineCapability;
+}>;
+export type TextPreview = Readonly<{ isText: boolean; content: string | null; truncated: boolean }>;
+export type ArtifactPreview = TextPreview & Readonly<{
+  id: ArtifactId; title: string; mediaType: string; sizeBytes: number; contentHash: string;
+}>;
+export type ImportedFileRef = Readonly<{
+  id: string; name: string; mediaType: string; sizeBytes: number; sha256: string;
+}>;
+export type ImportedFileSummary = ImportedFileRef & Readonly<{ isText: boolean; createdAt: UtcMillis }>;
+export type ImportInput = Readonly<{ name: string; mediaType: string; encoding: "utf8" | "base64"; data: string }>;
+
+export type SkillVersion = Readonly<{
+  id: string; version: number; previous: string | null; body: string; sha256: string; ref: string;
+}>;
+export type SkillSummary = Omit<SkillVersion, "previous"> & Readonly<{ preview: string; totalVersions: number }>;
+export type McpToolBinding = Readonly<{ alias: string; remote: string; risk: "read" | "write" | "outbound" }>;
+export type McpExtensionView = Readonly<{
+  id: string; endpoint: string; tokenConfigured: true; tools: readonly McpToolBinding[];
+}>;
+export type McpProbe = Readonly<{
+  ok: true; latencyMs: number; protocolVersion: string;
+  remoteTools: readonly Readonly<{ name: string; description: string }>[];
+}>;
+
+export type ToolsAdminCommand = Readonly<
+  | { kind: "tools.capabilities" }
+  | { kind: "artifact.read"; id: ArtifactId }
+  | ({ kind: "import.put" } & ImportInput)
+  | { kind: "import.list" }
+  | { kind: "import.read"; id: string }
+  | { kind: "import.remove"; id: string }
+  | { kind: "skills.list" }
+  | { kind: "skills.get"; id: string; version?: number }
+  | { kind: "skills.publish"; id: string; body: string; expectedVersion: number }
+  | { kind: "mcp.list" }
+  | { kind: "mcp.put"; id: string; endpoint: string; token?: string; tools: readonly McpToolBinding[] }
+  | { kind: "mcp.remove"; id: string }
+  | { kind: "mcp.test"; id?: string; endpoint: string; token?: string }
+  | { kind: "department.create"; name: string; charter: string; head: RoleProfile }
+  | { kind: "role.hire"; departmentId: DepartmentId; expectedDepartmentRev: number; profile: RoleProfile }
+  | { kind: "role.update"; roleId: RoleId; expectedRev: number; profile: RoleProfile }
+  | { kind: "role.retire"; roleId: RoleId; expectedRev: number }
+  | { kind: "department.archive"; departmentId: DepartmentId; expectedRev: number }
+>;
+type Removed = Readonly<{ id: string; removed: true }>;
+export type ToolsAdminReplies = {
+  "tools.capabilities": ToolCapabilities;
+  "artifact.read": ArtifactPreview;
+  "import.put": ImportedFileSummary;
+  "import.list": readonly ImportedFileSummary[];
+  "import.read": ImportedFileSummary & TextPreview;
+  "import.remove": Removed;
+  "skills.list": readonly SkillSummary[];
+  "skills.get": SkillVersion;
+  "skills.publish": SkillVersion;
+  "mcp.list": readonly McpExtensionView[];
+  "mcp.put": McpExtensionView;
+  "mcp.remove": Removed;
+  "mcp.test": McpProbe;
+  "department.create": DepartmentView;
+  "role.hire": RoleView;
+  "role.update": RoleView;
+  "role.retire": RoleView;
+  "department.archive": DepartmentView;
+};
+
+/** Only a private registry binding may grant a three-part MCP invocation, never its management surface. */
+export function isToolsAdminCommandName(name: string) {
+  const normalized = name.normalize("NFKC").replaceAll("__", ".").toLowerCase();
+  return /^(?:import|skills|mcp|tools|scene)\.|^(?:department\.(?:create|archive)|role\.(?:hire|update|retire)|artifact\.(?:read|revise\.request)|browser\.(?:takeover|release))(?:\.|$)/.test(normalized);
+}
+export function isMcpInvocation(name: string) {
+  return /^mcp\.[a-z][a-z0-9-]{0,23}\.[a-z][a-z0-9-]{0,23}$/.test(name);
+}

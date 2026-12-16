@@ -15,17 +15,19 @@ const files = [
     "api-response", "discovery", "direct", "cli-child", "cli-egress", "cli-lifecycle", "cli-models", "cli-probe",
     "cli-process", "terminal-auth", "mcp", "acp", "antigravity", "codex", "claude-code", "opencode"]
     .map(x => "packages/runtime/src/" + x + ".ts"),
-  ...["index", "core", "workspace", "sandbox", "sandbox-runner", "skills", "mcp-client", "browser", "desktop", "host-cua", "toolkit"]
+  ...["index", "core", "workspace", "sandbox", "sandbox-runner", "skills", "mcp-client", "browser",
+    "cdp-browser", "cdp-client", "cdp-dom", "desktop", "host-cua", "toolkit"]
     .map(x => "packages/tools/src/" + x + ".ts"),
   ...["index", "sanitize", "invariants", "semantic", "replay"].map(x => "packages/learning/src/" + x + ".ts"),
-  ...["schema-v5.ts", "memory.ts", "memory-query.ts", "evidence.ts", "evolution-records.ts", "evolution.ts", "version-heads.ts",
+  ...["schema-v6.ts", "schema-v5.ts", "memory.ts", "memory-query.ts", "evidence.ts", "evolution-records.ts", "evolution.ts", "version-heads.ts",
     "learning-ledger.ts", "learning-sources.ts", "trials.ts", "index.ts", "migrations.ts", "schema-v4.ts", "tools.ts", "revisions.ts", "schema-v2.ts", "ledger.ts", "validate.ts", "records.ts", "access.ts",
     "inbox.ts", "organization.ts", "tasks.ts", "reviews.ts", "runs.ts", "control.ts", "approvals.ts",
     "artifacts.ts", "views.ts", "services.ts", "outputs.ts"].map(x => "packages/company/src/" + x),
   ...["index.ts", "ipc.ts", "product.ts", "product.json", "organization.ts", "work.ts", "learning.ts", "commands.ts", "views.ts",
-    "runtime.ts", "tools.ts", "hard-guard/ports.json"].map(x => "packages/contracts/src/" + x),
+    "runtime.ts", "tools.ts", "tools-admin.ts", "hard-guard/ports.json"].map(x => "packages/contracts/src/" + x),
   ...["index.ts", "client.ts", "proof.ts", "ipc.ts", "root.ts", "ownership.ts", "writer.ts", "housekeeping.ts", "artifact-storage.ts",
-    "managed-releases.json", "managed-archive.ts", "managed-install.ts", "business.ts", "runtime-files.ts", "tool-files.ts", "hard-guard/index.ts", "hard-guard/signatures.json"].map(x => "packages/platform/src/" + x),
+    "managed-releases.json", "managed-archive.ts", "managed-install.ts", "business.ts", "runtime-files.ts", "tool-files.ts",
+    "preview.ts", "chromium.ts", "hard-guard/index.ts", "hard-guard/signatures.json"].map(x => "packages/platform/src/" + x),
 ];
 
 /** Only the fixed bundle or a runtime child of a repository-local fixture can be cleared. */

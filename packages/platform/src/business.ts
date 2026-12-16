@@ -9,6 +9,10 @@ import { assertBootstrap, equalProof, permittedOrigin } from "./proof.ts";
 
 export type CommandHandler = (value: unknown, signal: AbortSignal) => Promise<IpcResult<unknown>>;
 const maxInput = 2_097_152, maxOutput = 32 * 1024 * 1024;
+// A 4 MiB UTF-8 file may occupy six bytes per control character after JSON escaping.
+// Only an authenticated import may reserve this much space. All other limits stay unchanged.
+const importLimit = 6 * 4_194_304 + 4096;
+const importEnvelope = (size: number) => Buffer.from("import.put:" + size);
 const windowMs = 30_000;
 const timeout = 310_000;
 
@@ -44,7 +48,10 @@ export function commandRouter(handler: CommandHandler) {
       return reject(401, "unauthorized");
     const size = Number(single(req, "content-length"));
     if (single(req, "content-type") !== "application/json" || !Number.isSafeInteger(size) ||
-        size <= 0 || size > maxInput || req.headers["transfer-encoding"] || req.headers.expect)
+        size <= 0 || size > importLimit || req.headers["transfer-encoding"] || req.headers.expect)
+      return reject(400, "bad_request");
+    if (size > maxInput && (used.has(nonce) || Math.abs(Math.max(Date.now(), lastTime) - Number(stamp)) > windowMs ||
+      !equalProof(single(req, "x-pios-import-proof"), commandProof(boot, "command", origin, nonce, stamp, importEnvelope(size)))))
       return reject(400, "bad_request");
     const chunks: Buffer[] = [];
     let length = 0;
@@ -72,7 +79,12 @@ export function commandRouter(handler: CommandHandler) {
     const detached = () => connection.abort();
     res.once("close", detached);
     let reply: IpcResult<unknown>;
-    try { reply = await handler(JSON.parse(new TextDecoder("utf8", { fatal: true }).decode(body)), connection.signal); }
+    try {
+      const command: unknown = JSON.parse(new TextDecoder("utf8", { fatal: true }).decode(body));
+      if (size > maxInput && (!command || typeof command !== "object" || !("kind" in command) || command.kind !== "import.put"))
+        throw new Error("bad_request");
+      reply = await handler(command, connection.signal);
+    }
     catch { reply = { ok: false, code: "bad_request" }; }
     finally { res.off("close", detached); }
     if (connection.signal.aborted) return;
@@ -94,12 +106,12 @@ export function commandClient(boot: PrivateBootstrap, origin = product.desktopOr
   return async function call<C extends BusinessCommand>(command: C, signal?: AbortSignal): Promise<IpcResult<BusinessReply<C>>> {
     signal?.throwIfAborted();
     const body = Buffer.from(JSON.stringify(command));
-    if (!verified || ["account.put", "channel.models.discover", "channel.test"].includes(command.kind)) {
+    if (!verified || ["account.put", "channel.models.discover", "channel.test", "mcp.put", "mcp.test", "import.put"].includes(command.kind)) {
       await verifySidecar(boot, origin);
       verified = true;
     }
     signal?.throwIfAborted();
-    if (!body.length || body.length > maxInput) throw new Error("bad_request");
+    if (!body.length || body.length > (command.kind === "import.put" ? importLimit : maxInput)) throw new Error("bad_request");
     const nonce = randomBytes(32).toString("hex"), time = String(Date.now());
     const auth = commandProof(boot, "command", origin, nonce, time, body);
     const deadline = AbortSignal.timeout(timeout);
@@ -108,6 +120,8 @@ export function commandClient(boot: PrivateBootstrap, origin = product.desktopOr
         host: product.host, port: boot.port, method: "POST", path: BUSINESS_PATH,
         agent: false, signal: signal ? AbortSignal.any([deadline, signal]) : deadline, maxHeaderSize: 4096,
         headers: { Origin: origin, Authorization: "Pios-HMAC " + auth, "X-Pios-Challenge": nonce, "X-Pios-Time": time,
+          ...(body.length > maxInput ? { "X-Pios-Import-Proof":
+            commandProof(boot, "command", origin, nonce, time, importEnvelope(body.length)) } : {}),
           "Content-Type": "application/json", "Content-Length": body.length },
       }, async response => {
         try {

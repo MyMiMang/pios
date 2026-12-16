@@ -32,7 +32,7 @@ function m1(t: TestContext, drift = false) {
   } finally { writer.close(); }
 }
 
-test("真实 M1 库原地升 v2、v3、v4、v5：安装身份、旧摘要与时间不变；STRICT 全表、校验和、索引和触发器漂移受保护", t => {
+test("真实 M1 库原地升至 v6：安装身份、旧摘要与时间不变；STRICT 全表、校验和、索引和触发器漂移受保护", t => {
   const { f, original } = m1(t);
   const s = openCompany(f);
   let digest: string;
@@ -41,14 +41,16 @@ test("真实 M1 库原地升 v2、v3、v4、v5：安装身份、旧摘要与时�
     assert.equal(s.instanceId, original);
     assert.equal(db.prepare("SELECT created_schema FROM installation").get()?.created_schema, 1);
     const migrations = db.prepare("SELECT * FROM schema_migrations ORDER BY version").all();
-    assert.equal(migrations.length, 5);
+    assert.equal(migrations.length, 6);
     assert.deepEqual({ ...migrations[0] }, { version: 1, checksum: firstDigest, applied_at: 1234 });
     digest = String(migrations[1]?.checksum);
     assert.equal(digest, "77a93a0add78df17561dc60d2528c266ba58518573dd3264ed3568a28e091708");
     const ddl = db.prepare(`SELECT sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'
       AND name NOT IN ('schema_migrations','installation') AND rowid < (SELECT rowid FROM sqlite_schema WHERE name='run_outputs')
       ORDER BY rowid`).all().map(r => r.sql).join(";\n");
-    assert.equal(createHash("sha256").update(ddl).digest("hex"), digest);
+    const added = ", imported_files_json TEXT NOT NULL DEFAULT '[]' CHECK(json_type(imported_files_json)='array')";
+    assert.equal(ddl.split(added).length, 2);
+    assert.equal(createHash("sha256").update(ddl.replace(added, "")).digest("hex"), digest);
     const v3 = db.prepare(`SELECT sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'
       AND rowid >= (SELECT rowid FROM sqlite_schema WHERE name='run_outputs')
       AND rowid < (SELECT rowid FROM sqlite_schema WHERE name='tool_audit_log') ORDER BY rowid`).all().map(r => r.sql).join(";\n");
@@ -242,7 +244,7 @@ test("写入迁移记录时突发失败：整版 DDL 连同索引和触发器一
   } finally { writer.close(); }
   const next = openCompany(f);
   try {
-    assert.equal(next.db.prepare("SELECT COUNT(*) n FROM schema_migrations").get()?.n, 5);
+    assert.equal(next.db.prepare("SELECT COUNT(*) n FROM schema_migrations").get()?.n, 6);
     assert.equal(next.instanceId, original);
   } finally { next.close(); }
 });

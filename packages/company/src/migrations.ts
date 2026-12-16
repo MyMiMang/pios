@@ -5,6 +5,7 @@ import { outputSchema } from "./outputs.ts";
 import { v2Statements } from "./schema-v2.ts";
 import { v4Statements } from "./schema-v4.ts";
 import { v5Statements } from "./schema-v5.ts";
+import { expectedV6Object, v6Statements } from "./schema-v6.ts";
 
 export function utcNow(): number { return Date.now(); }
 const ledger = "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, checksum TEXT NOT NULL, applied_at INTEGER NOT NULL) STRICT";
@@ -15,6 +16,7 @@ const migrations = [
   { version: 3, statements: outputSchema },
   { version: 4, statements: v4Statements },
   { version: 5, statements: v5Statements },
+  { version: 6, statements: v6Statements },
 ] as const;
 function checksum(sql: string) { return createHash("sha256").update(sql).digest("hex"); }
 
@@ -25,11 +27,12 @@ function objects(db: DatabaseSync) {
 
 function verify(db: DatabaseSync, instanceId: string, through: number) {
   const actual = objects(db);
-  const ddl = [ledger, ...migrations.slice(0, through).flatMap(m => [...m.statements])];
+  const ddl = [ledger, ...migrations.slice(0, through).flatMap(m => m.version === 6 ? [] : [...m.statements])];
   if (actual.size !== ddl.length) throw new Error("Unsupported schema or DDL drift");
   for (const sql of ddl) {
     const name = /^CREATE (?:UNIQUE )?(?:TABLE|INDEX|TRIGGER) (\w+)\b/.exec(sql)?.[1];
-    if (!name || actual.get(name) !== sql) throw new Error("DDL drift: " + name);
+    if (!name || actual.get(name) !== (through >= 6 ? expectedV6Object(sql) : sql))
+      throw new Error("DDL drift: " + name);
   }
   const row = db.prepare("SELECT * FROM installation WHERE singleton=1").get();
   if (row?.product !== product.productId || row.instance !== instanceId || row.created_schema !== 1)

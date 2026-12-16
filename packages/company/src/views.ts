@@ -30,10 +30,11 @@ export function getEventsAfter(l: Ledger, cursor: Cursor, limit = 100): EventPag
   return { events, nextCursor: events.at(-1)?.seq ?? cursor, hasMore: rows.length > limit, watermark: end };
 }
 
-export function getDepartmentViews(l: Ledger): DepartmentView[] {
+export function getDepartmentViews(l: Ledger, selected?: DepartmentId): DepartmentView[] {
   const teams = new Map<DepartmentId, RoleView[]>();
   for (const row of all(l, `SELECT r.company_id,r.department_id,r.status,r.rev,r.profile_head,v.*
-    FROM roles r JOIN role_versions v ON v.id=r.profile_head WHERE r.department_id IS NOT NULL ORDER BY r.rowid`)) {
+    FROM roles r JOIN role_versions v ON v.id=r.profile_head WHERE r.department_id IS NOT NULL
+      AND (? IS NULL OR r.department_id=?) ORDER BY r.rowid`, selected ?? null, selected ?? null)) {
     const person = roleRow({ ...row, id: str(row, "role_id") });
     requireThat(person.departmentId, "Invalid department member", "integrity_error");
     const members = teams.get(person.departmentId) ?? [];
@@ -45,7 +46,7 @@ export function getDepartmentViews(l: Ledger): DepartmentView[] {
     (SELECT COUNT(*) FROM runs r JOIN roles p ON p.id=r.role_id WHERE p.department_id=d.id
       AND r.state IN ('running','waiting_approval','draining')) live_runs,
     (SELECT COUNT(*) FROM approvals a WHERE a.department_id=d.id AND a.state='pending') waiting
-    FROM departments d ORDER BY d.rowid`).map(row => {
+    FROM departments d WHERE (? IS NULL OR d.id=?) ORDER BY d.rowid`, selected ?? null, selected ?? null).map(row => {
     const dept = departmentRow(row);
     const members = teams.get(dept.id) ?? [];
     const head = members.find(person => person.id === dept.headRoleId && person.kind === "head");

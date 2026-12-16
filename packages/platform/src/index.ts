@@ -11,4 +11,6 @@ export { pinnedRelease, type ManagedRelease, type MirrorFixtures } from "./manag
 
 export { commandClient, type CommandHandler } from "./business.ts";
 
-export { toolFiles, type ToolFiles, type AttemptPaths, type SelectedFile } from "./tool-files.ts";
+export { toolFiles, ImportError, type ToolFiles, type AttemptPaths, type SelectedFile } from "./tool-files.ts";
+export { textPreview } from "./preview.ts";
+export { chromiumLauncher, type ChromiumFixture, type ChromiumChild } from "./chromium.ts";

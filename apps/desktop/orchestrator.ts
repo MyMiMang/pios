@@ -75,6 +75,18 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
 
   function submitMessage(data: MessageInput) {
     if (closing) throw new RuntimeError("closing", "unavailable");
+    if (data.importedFiles !== undefined) {
+      if (!Array.isArray(data.importedFiles) || data.importedFiles.length > 200) throw new TypeError("Invalid imports");
+      const library = kit?.imports;
+      if (!library) throw new ToolError("unavailable", "imports_unavailable");
+      const ids = new Set<string>();
+      const importedFiles = data.importedFiles.map(value => {
+        if (ids.has(value.id)) throw new TypeError("Duplicate import");
+        ids.add(value.id);
+        return library.reference(value).ref;
+      });
+      data = { ...data, importedFiles };
+    }
     const { message, queued } = store.acceptMessage(data);
     if (queued) {
       queue.add(queued.id);
@@ -139,7 +151,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
       const names = oneShot ? [] : allowedTools(role, r.target, [...tools.keys()]);
       const specs = definitions(names, tools);
       const gateway = createGateway(store, runtime, live, waiters, specs, tools);
-      const brief = briefing(store, r, role, names, runtime, [...tools.keys()], kit?.skills, learning);
+      const brief = briefing(store, r, role, names, runtime, [...tools.keys()], kit, learning);
       const session = runtime.createRunSession({
         run: r, companyId: store.getCompany().id, role, tools: names, oneShot, ephemeral,
         abortSignal: live.controller.signal, assertLive: () => checkAttempt(store, r),

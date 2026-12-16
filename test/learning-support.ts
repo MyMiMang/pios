@@ -6,7 +6,8 @@ import { first, project, worker, file, start, type Store } from "./company-suppo
 
 /** Only for existing v2/v3 downgrade fixtures. The real v4 fixture is built directly from released DDL. */
 export function omitFifth(db: DatabaseSync) {
-  db.exec("DROP TABLE evolution_events; DROP TABLE evolution_proposals; DROP TABLE memory_tombstones;" +
+  db.exec("ALTER TABLE inbox_messages DROP COLUMN imported_files_json; DELETE FROM schema_migrations WHERE version=6;" +
+    "DROP TABLE evolution_events; DROP TABLE evolution_proposals; DROP TABLE memory_tombstones;" +
     "DROP TABLE memory_entries; DROP TABLE version_heads; DROP TABLE version_history;" +
     "DELETE FROM schema_migrations WHERE version=5");
 }

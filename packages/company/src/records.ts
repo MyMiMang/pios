@@ -53,6 +53,7 @@ export function messageRow(r: Row): InboxMessage {
     targetMissionId: optional(r, "target_mission_id"), targetEpoch: r.target_epoch === null ? null : num(r, "target_epoch"),
     executiveRoleVersionId: str(r, "executive_role_version_id"), executiveModelSnapshot: decode(r, "executive_model_snapshot_json"),
     attachments: decode(r, "attachments_json"), createdAt: num(r, "created_at"),
+    importedFiles: decode(r, "imported_files_json"),
   };
 }
 export function message(l: Ledger, id: MessageId) { return messageRow(one(l, "SELECT * FROM inbox_messages WHERE id=?", id)); }

@@ -8,7 +8,7 @@ import {
 import { activeMission, artifactRow, company, run, task } from "./records.ts";
 import { shape, text } from "./validate.ts";
 
-function metadata(l: Ledger, artifactId: ArtifactId) {
+export function metadata(l: Ledger, artifactId: ArtifactId) {
   return artifactRow(one(l, "SELECT * FROM artifacts WHERE id=?", artifactId));
 }
 function tip(l: Ledger, artifactId: ArtifactId) {

@@ -46,9 +46,11 @@ impl Bootstrap {
         let p = product();
         self.validate(&p)?;
         let kind = command.get("kind").and_then(Value::as_str).ok_or("bad_request")?;
-        if matches!(kind, "account.put" | "channel.models.discover" | "channel.test") { self.verify()?; }
+        if matches!(kind, "account.put" | "channel.models.discover" | "channel.test"
+            | "mcp.put" | "mcp.test" | "import.put") { self.verify()?; }
         let body = serde_json::to_vec(&command).map_err(|_| "bad_request")?;
-        if body.len() > 2_097_152 { return Err("bad_request"); }
+        let max_input = if kind == "import.put" { 6 * 4_194_304 + 4096 } else { 2_097_152 };
+        if body.len() > max_input { return Err("bad_request"); }
         let origin = if cfg!(windows) { &p.windows_origin } else { &p.desktop_origin };
         let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| UNAVAILABLE)?.as_millis().to_string();
         let (_, nonce) = p.hello()?;
@@ -57,6 +59,7 @@ impl Bootstrap {
         let limit = match kind {
             "account.select" => 310,
             "channel.models.discover" | "channel.test" | "cli.probe" | "cli.logout" => 40,
+            "mcp.test" => 20,
             // Takeover can drain a 30s page operation before the 30s handoff. Neither waits on the user.
             "browser.takeover" => 65,
             "browser.release" => 35,
@@ -66,7 +69,12 @@ impl Bootstrap {
         let client = Client::builder().timeout(Duration::from_secs(limit))
             .connect_timeout(Duration::from_secs(3)).no_proxy().redirect(Policy::none())
             .build().map_err(|_| UNAVAILABLE)?;
-        let res = client.post(url)
+        let mut request = client.post(url);
+        if body.len() > 2_097_152 {
+            let envelope = format!("import.put:{}", body.len());
+            request = request.header("X-Pios-Import-Proof", exchange.auth(envelope.as_bytes())?);
+        }
+        let res = request
             .header("Content-Type", "application/json")
             .header("Origin", origin.as_str())
             .header("Authorization", format!("Pios-HMAC {}", exchange.auth(&body)?))

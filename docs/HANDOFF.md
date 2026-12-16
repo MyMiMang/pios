@@ -1,4 +1,4 @@
-# PiOS（派司）· M1–M6 与 M7a 后端交接
+# PiOS（派司）· M1–M6 与 M7a、M8a 后端交接
 
 当前主线已合流完成 **M1 隔离底座 + M2 原生三层公司内核 + M3 多渠道模型运行时 + M4 执行工具链与浏览器/电脑安全适配 + M5 三层记忆与真实证据成长 + M6a–M6d 正式控制台界面全量接线**。原应用标识与开发版本保持不变，零新增第三方依赖，不安装外部服务。执行边界见 [架构](ARCHITECTURE.md)，模块归属见 [模块地图](MODULES.md)，来源与边界见 [来源记录](THIRD_PARTY_AND_PROVENANCE.md)。
 
@@ -74,7 +74,7 @@
 6. `events.after` 从快照 `cursor` 开始，按 `nextCursor` 翻页，`hasMore` 为真时先读完；`stream.after` 独立维护 `bootId + nextCursor`，按 `runId + attempt` 拼接文本。两者都支持 `waitMs:0..25000`（不传立即返回），一次请求一个带签名的页面。断连或 `gap` 先以快照、项目树、收件结果重新对账，勿把不同启动代次拼到一起。`settled` 是停止显示流，不等同于业务成功。
 7. `mission.pause` 带 `expectedEpoch`。界面显示 pausing，待目标运行实际排空后再显示 paused。已有 `pendingUnknownEffects` 时，老板逐个核实并调 `effects.confirm`，再明确 `mission.resume` 或 `mission.cancel`。不能用恢复旧连接代替恢复任务。半程恢复时已交待审成品仍由现任主管核对，未交任务才续跑。
 8. `decision.respond` 原样带卡片 ID、项目代次、目标版和动作摘要；提问可 answer 或 reject，工具只能 approve 或 reject。无需向模型回发“同意”。`artifact.accept` 限项目活动期；结项后读 `artifact.list` 与 `artifact.export`（校验后的 base64 字节，非宿主文件路径）。草稿不当成最终交付。
-9. 命令字段以 `packages/contracts/src/{commands,runtime,tools,learning}.ts` 为准，受认证端到端调用范例见 `test/runtime-ipc.test.ts`。宿主的角色／调度命令不对主台开放。
+9. 命令字段以 `packages/contracts/src/{commands,runtime,tools,tools-admin,learning}.ts` 为准，受认证端到端调用范例见 `test/runtime-ipc.test.ts`。主台组织管理使用老板身份，不开放模型的派单和调度入口。
 
 ## 渠道与档案
 
@@ -86,12 +86,13 @@
 
 ## 升级与退出
 
-- 在 v4 基础上仅追加 v5 `memory_entries`、`memory_tombstones`、`version_heads`、`version_history`、`evolution_proposals`、`evolution_events` 和对应约束、索引、触发器。迁移摘要（按版本依次）：
+- v5 新增三层记忆和演进账本；v6 只追加 `inbox_messages.imported_files_json`，旧收件读作空数组，原请求摘要不重算。迁移摘要（按版本依次）：
   - v1 `82a9b3e73843acd1afd0fb3dd5ef997388c9f02241ed71462be0ae2552ca1860`
   - v2 `77a93a0add78df17561dc60d2528c266ba58518573dd3264ed3568a28e091708`
   - v3 `61be947484ad47a6120cb83b885ff5c877af09f9d1994d67539138ffe5944b82`
   - v4 `443f99b3060b92f72094ffa72ed386b24668026b754805e66a2ebcf28b1a99f7`
   - v5 `25b590af20b901a4cdce821dffbfecb7cb62423e22718b5106bb1518a611aecc`
+  - v6 `1c02ed517fe933f81b2f665f8e0dd4dc3dfb8a890b53ef84e754a762f673a128`
 - 迁移失败整版回滚，不重写旧身份和时间，不为旧消息补发模型请求或伪造回执。升级前先安全关闭并做受控备份；下行恢复用匹配备份，不能让旧程序回写新结构。安装标记、公司库、私有成品、账号和运行配置同属实例；含敏感资料的内容按受控数据处理。
 - 退出按宿主关闭协议执行。异常重开时不自动重派、不复用线程；未获外部确认的尝试保守处理。异常掉电可能留下无引用的文件，禁止用宽泛递归清理代替归属校验。
 
@@ -225,3 +226,62 @@ M7a 只交后端。M7b 在首次引导与「设置 › 模型与渠道」共用�
 - 成功同步登录目录并不自动启用公司模型或更换总经理。继续用 `company.initialize` 或 `company.models`、`executive.configure`。探测失败、未认证、空列表均不覆盖原目录。
 - 错误翻译：`unauthorized` 认证未通过；`provider_rejected` 对方拒绝或目录无效；`model_unavailable` 未找到型号；`proxy_unavailable` 固定出口不可用（不会直连）；`request_timeout / transport_failed` 超时或连接失败；`not_installed / unsupported_platform` 未安装或无当前平台发布；`integrity_mismatch / unsafe_archive / integrity_error` 校验或路径不安全；`login_required / login_failed / probe_failed` 需要登录、授权失败、无法核实；`busy` 等运行或维护排空；`cancelled` 已取消。不要自动重发登录或销毁性操作。
 - 验证边界：官方元数据与发行摘要已只读核实。离线验收使用真实回环 HTTP/CONNECT、受管假程序、模拟终端和 Rust 启动的暂存侧车。未使用真实账号、浏览器 OAuth、系统终端、在线模型；未验证各厂商真实凭据存储、Windows/Linux 实机、正式发布包登录与代理环境。绑定代理的 CLI 目前只在具备强制出口隔离的 macOS 环境支持；浏览器授权属于用户和厂商，不接管浏览器设置。
+
+## M8a 浏览器/文件/技能/MCP/部门接线速查
+
+供 M8b 接线。新增 **18 条**老板主台命令，契约见 `packages/contracts/src/tools-admin.ts`。沿用 `verify_sidecar` 与 `company_command({command:{kind,…字段}})`：成功为 `{ok:true,value}`，失败为 `{ok:false,code}`；桥本身拒绝或断线也要处理。下表是 `value`，问号表示可省略，不传 `null` 代替省略。不要把原始请求、令牌、文件内容或响应明文落日志。
+
+### 能力与网页
+
+| kind | 入参 | 成功值 |
+|---|---|---|
+| `tools.capabilities` | 无 | `{builtinBrowser,assistantDesktop,hostControl}`，每项 `{available:boolean,detail:string,reason:string或null}` |
+
+- 探测不启动程序、不检查用户登录，不代表已开权限。与 `tools.policy.get` 的开关分开展示；即使开关为真，驱动缺失也不可用。三项缺失原因依次为 `browser_not_found`、`desktop_engine_missing`、`host_driver_not_installed`。
+- 仍用 `scene.list` 获取现场；`browser.takeover` 和 `browser.release` 均传 `runId,missionId,expectedEpoch`，不传浏览器路径或调试地址。接管成功返回浏览器状态；交回成功返回脱敏的 `{url,title,elements}`。登录、多因素验证、验证码或人机挑战需要人工接管；交回仍有挑战返回 `conflict`，重新读取现场，不能自动点按或重放旧动作。
+- 系统标准路径有可执行 Chromium 系浏览器时使用本次尝试的独立档案。切窗会重启并恢复当前 URL，不能承诺保留页面内存、未提交表单、所有站点的会话 Cookie 或新开的其他标签页。暂停/结束会关闭并回收本尝试档案。无驱动不回退到用户已有浏览器、桌面或键鼠。
+
+### 成品预览和参考资料
+
+| kind | 入参 | 成功值 |
+|---|---|---|
+| `artifact.read` | `id:ArtifactId` | `{id,title,mediaType,sizeBytes,contentHash,isText,content,truncated}` |
+| `import.put` | `name,mediaType,encoding,data` | `ImportedFileSummary` |
+| `import.list` | 无 | `ImportedFileSummary[]`，新到旧 |
+| `import.read` | `id` | 摘要再加 `{content,truncated}` |
+| `import.remove` | `id` | `{id,removed:true}`，只移除本实例副本 |
+
+- `ImportedFileSummary` 是 `{id,name,mediaType,sizeBytes,sha256,isText,createdAt}`。`createdAt` 为 UTC 毫秒。只给文件名（不带路径，最多 255 字节）和合法 MIME；未知类型可用 `application/octet-stream`。`encoding` 为 `utf8`（原文）或 `base64`（规范补位、没有 data URL 前缀或换行）。每份解码后 ≤ 4 MiB，每实例最多 200 份。只有 `import.put` 支持大包预签，其他请求仍限 2 MiB。
+- 完整验哈希、字节和 UTF-8 后，安全文本最多读 262144 字节，`truncated` 指示截断。非文本或无效编码返回 `isText:false,content:null,truncated:false`；预览区只渲染纯文本，绝不把 HTML、XML 或脚本作为页面执行。下载原件仍用 `artifact.export`。
+- `message.submit` 的 `message.importedFiles?` 传摘要中 **id、name、mediaType、sizeBytes、sha256** 五项组成的数组；勿放入成品 `attachments`。收件重新核实文件，顺序和摘要都参与 `clientId` 幂等；同条消息不能重复引用同一份。只把本条/本项目的参考文本放在用户资料区，单份最多 16 KiB、合计 48 KiB，二进制只给名称/类型/大小。后续各层运行会再次核实，开工后不要在仍需引用时移除副本；丢失或篡改时拒读，绝不去原路径补取。移除不撤销已经发给模型的内容。
+
+### 技能和私有扩展
+
+| kind | 入参 | 成功值 |
+|---|---|---|
+| `skills.list` | 无 | 健康版本头 `{id,version,ref,sha256,preview,body,totalVersions}[]` |
+| `skills.publish` | `id,body,expectedVersion` | `SkillVersion`；首版传 0，后续用当前版本号 |
+| `skills.get` | `id,version?` | `SkillVersion = {id,version,previous,body,sha256,ref}`，省略版本取最新 |
+| `mcp.list` | 无 | `McpExtensionView[]` |
+| `mcp.put` | `id,endpoint,token?,tools` | `McpExtensionView = {id,endpoint,tokenConfigured:true,tools}` |
+| `mcp.remove` | `id` | `{id,removed:true}` |
+| `mcp.test` | `id?,endpoint,token?` | `{ok:true,latencyMs,protocolVersion,remoteTools:[{name,description}]}`；此处内层 `ok` 与外层应答分开 |
+
+- 技能标识是小写字母开头、仅小写字母/数字/短横线，不含连续短横线，最长 32；正文非空、最多 32768 个 UTF-16 单元。`previous` 是前版哈希或 `null`。给员工分配时完整保留 `ref`（`id@版本:摘要`），不要自行拼接；升级不覆盖旧版。坏链不在列表展示，明确读取坏版本则失败。
+- 扩展仅限规范的 `http://127.0.0.1:端口/路径`，不接受用户信息、查询串、片段、重定向或任意域名。扩展标识和别名均须小写字母开头，最多 24 位小写字母、数字或短横线。`tools` 逐项写 `{alias,remote,risk}`，风险仅 `read`、`write`、`outbound`；1–48 项、别名与远端名各自去重。岗位可用的是已登记的 `mcp.扩展标识.别名`，不是管理命令。
+- 新建需要 16–1024 字符的可打印非空白 ASCII 令牌；保存和探测只有同标识、同地址逐字相等才可省略，改址必须重填。界面只显示是否已配置；不要把占位符当令牌回传。每次保存都产生新代次，同名重建也不能兑现旧确认。探测只握手、通知、列出工具并释放已分配的会话，不调用工具。返回描述仅作不可信文本；显示列表不表示已授权。Rust 探测超时 20 秒。
+
+### 老板管理部门和岗位
+
+| kind | 入参 | 成功值 |
+|---|---|---|
+| `department.create` | `name,charter,head:RoleProfile` | `DepartmentView`，常设部和主管同时创建，不立项 |
+| `role.hire` | `departmentId,expectedDepartmentRev,profile:RoleProfile` | 在岗员工 `RoleView` |
+| `role.update` | `roleId,expectedRev,profile:RoleProfile` | 新版主管或员工 `RoleView`；总经理用 `executive.configure` |
+| `role.retire` | `roleId,expectedRev` | `status:retired` 的员工 `RoleView`，不接受主管或总经理 |
+| `department.archive` | `departmentId,expectedRev` | `lifecycle:archived` 的 `DepartmentView`，同步停用活跃岗位，历史和成品保留 |
+
+- 先初始化公司，读取 `department.view`。`DepartmentView` 含 `id,name,charter,kind,lifecycle,rev,head,specialists,activeTasks,liveRuns,waiting` 等；`RoleView` 含 `id,kind,status,departmentId,rev,profileHead,profile` 等。招聘/归档用部门 `rev`，更新/停用用岗位 `rev`。写入后刷新部门及公司快照，不从总人数推算版本。任务占用、在途或未知副作用不可强行撤人；项目未结清、仍有待决或未消费确认也不能归档。
+- `RoleProfile` 为完整对象 `{title,responsibilities:string[],persona,modelRoute:{provider,model,thinking:string或null,fast:boolean},skillRefs:string[],toolCaps:string[],workspaceTemplate,hireReason}`。只填这些字段，不把历史版本号、作者、路径等带回；模型须已在公司启用、支持工具和中止，思考档位与 Fast 按真实能力填写。老板身份由宿主确定，不能传运行身份或借员工通道操作。更新不修改旧尝试锁定的岗位版本。
+- 错误处理：`bad_request` 核对字段、大小和编码；`denied` 检查权限、模型、路径或回环限制；`not_found` 刷新目录；`conflict` 刷新版本、检查占用、容量、摘要或改址凭据；`integrity_error` 停止使用损坏数据；`busy` 等当前操作完成；`unavailable` 检查驱动/协议或连接。断线后先查最新状态，尤其建部、导入等操作禁止盲目重试。
+- 验收范围：真实 Rust 到暂存 Node 的签名大包与独立临时库，回环 WebSocket/HTTP 子进程及 DOM 替身、模拟模型和私有扩展服务。未启动真实浏览器或登录外站；第三方浏览器/扩展实机兼容、Windows/Linux 进程回收与界面接线仍需分别验证。独立桌面和本机驱动仅报告实际注入情况。

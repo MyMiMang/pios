@@ -1,6 +1,6 @@
 import type { LearningPolicy, MessageInput, RunInput } from "../../contracts/src/index.ts";
 import { consumeApproval, createApproval, expireDue, respondApproval } from "./approvals.ts";
-import { exportArtifact, reviseDeliverable, submitArtifact, verifyArtifact } from "./artifacts.ts";
+import { exportArtifact, metadata, reviseDeliverable, submitArtifact, verifyArtifact } from "./artifacts.ts";
 import { cancelMission, confirmEffects, markRunDrained, pauseMission, resumeMission } from "./control.ts";
 import { learningLedger } from "./learning-ledger.ts";
 import { expireTrials } from "./trials.ts";
@@ -8,6 +8,7 @@ import { receive, submitMessage, turnPage } from "./inbox.ts";
 import { find, read, requireThat, write, type Ledger } from "./ledger.ts";
 import {
   archiveDepartment, configureExecutive, initializeCompany, publishRoleVersion, retireRole, setAllowedModels,
+  ownerCreateDepartment, ownerHireRole, ownerUpdateRole, ownerRetireRole, ownerArchiveDepartment,
 } from "./organization.ts";
 import { getMessageResult, settleModelRun } from "./outputs.ts";
 import { company, message, mission, role, task, run, version } from "./records.ts";
@@ -63,6 +64,9 @@ export function services(base: Ledger) {
     askTool: command(askTool), beginTool: command(beginTool), endTool: command(endTool),
     browserView: query(browserView), recordBrowser: command(recordBrowser),
     initializeCompany: command(initializeCompany), configureExecutive: command(configureExecutive),
+    ownerCreateDepartment: command(ownerCreateDepartment), ownerHireRole: command(ownerHireRole),
+    ownerUpdateRole: command(ownerUpdateRole), ownerRetireRole: command(ownerRetireRole),
+    ownerArchiveDepartment: command(ownerArchiveDepartment),
     setAllowedModels: command(setAllowedModels), submitMessage: command(submitMessage), turnPage: command(turnPage),
     openMission: command(openMission), assignDepartment: command(assignDepartment), staffAndAssign: command(staffAndAssign),
     addDependency: command(addDependency), publishRoleVersion: command(publishRoleVersion), retireRole: command(retireRole),
@@ -73,7 +77,8 @@ export function services(base: Ledger) {
     resumeMission: command(resumeMission), cancelMission: command(cancelMission),
     createApproval: command(createApproval), respondApproval: command(respondApproval), consumeApproval: command(consumeApproval),
     submitArtifact: bind(submitArtifact, "file"), reviseDeliverable: bind(reviseDeliverable, "file"),
-    verifyArtifact: command(verifyArtifact), exportArtifact: query(exportArtifact), listArtifacts: query(listArtifacts),
+    verifyArtifact: command(verifyArtifact), exportArtifact: query(exportArtifact), getArtifact: query(metadata),
+    listArtifacts: query(listArtifacts),
     settleModelRun: command(settleModelRun), getMessageResult: query(getMessageResult),
     getCompany: query(company), getMission: query(mission), getTask: query(task),
     getRole: query(role), getRoleVersion: query(version), getMessage: query(message), getRun: query(run),

@@ -8,6 +8,7 @@ export type InboxMessage = Readonly<{
   replyToId: MessageId | null; targetMissionId: MissionId | null; targetEpoch: number | null;
   executiveRoleVersionId: VersionId; executiveModelSnapshot: ModelPick;
   content: string; attachments: readonly ArtifactId[]; createdAt: UtcMillis;
+  importedFiles?: readonly import("./tools-admin.ts").ImportedFileRef[];
 }>;
 export type Criterion = Readonly<{ id: string; requirement: string; check: string }>;
 export type Mission = Readonly<{

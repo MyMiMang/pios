@@ -1,6 +1,6 @@
 import { openCompanyWithWriter } from "../../packages/company/src/index.ts";
 import { acquireWriter, runtimeFiles, toolFiles, startIpc, type Fixture, type MirrorFixtures } from "../../packages/platform/src/index.ts";
-import { createToolKit, type ToolEngines } from "../../packages/tools/src/index.ts";
+import { createCdpBrowserEngine, createToolKit, type ToolEngines } from "../../packages/tools/src/index.ts";
 import type { SemanticAdapter } from "../../packages/learning/src/index.ts";
 import { createLearning } from "./learning.ts";
 import { PRODUCT_MANIFEST as product } from "../../packages/contracts/src/index.ts";
@@ -17,11 +17,13 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
   let stopExpiry: (() => void) | undefined;
   try {
     const runtime = createRuntime(store.instanceId, runtimeFiles(writer, cliFixtures?.mirrors), undefined, cliFixtures?.terminal);
-    const kit = createToolKit(toolFiles(writer), store, engines);
+    // A fixture without an explicit driver must never start a real browser during an offline test.
+    const drivers = !fixture && !engines.browser ? { ...engines, browser: createCdpBrowserEngine() } : engines;
+    const kit = createToolKit(toolFiles(writer), store, drivers);
     const learning = createLearning(store, semantic);
     stopExpiry = learning.observeExpiry();
     const orchestrator = createCompanyOrchestrator(store, runtime, [], kit, learning);
-    const handle = companyCommands(store, runtime, orchestrator);
+    const handle = companyCommands(store, runtime, orchestrator, kit);
     const pending = new Set<Promise<unknown>>();
     let closing: Promise<void> | undefined;
     const service = await startIpc(store.instanceId, store.bootId, async (command, signal) => {

@@ -8,3 +8,4 @@ export * from "./views.ts";
 
 export * from "./runtime.ts";
 export * from "./tools.ts";
+export * from "./tools-admin.ts";

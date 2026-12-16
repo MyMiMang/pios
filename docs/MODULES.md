@@ -45,7 +45,7 @@
 | `test/company-invariants.test.ts` | 越权、隐式环、验收追溯、运行隔离、熔断、在岗保护、已交付投影 |
 | `test/company-control.test.ts` | 同人并行、精准暂停、失败回滚、重开核实、显式恢复 |
 | `test/company-approvals.test.ts` | 穿透路径、权限与回答分离、动作绑定、过期、单次领用与外发禁止 |
-| `test/company-storage.test.ts` | 真实 v1、在用 v2 库逐版升级至 v5、DDL 漂移、增量分页、文件校验、失败补偿、版本归属 |
+| `test/company-storage.test.ts` | 真实 v1、在用 v2 库逐版升级至 v6、DDL 漂移、增量分页、文件校验、失败补偿、版本归属 |
 
 ## M3 新增模块
 
@@ -165,3 +165,21 @@
 | `packages/platform/src/business.ts`、`apps/desktop/src-tauri/src/{business,protocol,sidecar}.rs` | 携带密钥前复验身份、指令超时、离线开关透传、暂存侧车真实状态测试 |
 | `scripts/stage-desktop.mjs` | 完整复制上述运行模块与固定 JSON 清单，绝不捆绑账号或厂商程序 |
 | `test/runtime-discovery.test.ts`、`test/runtime-cli-lifecycle.test.ts`、`test/runtime-cli-fixtures.ts`、`test/fixtures/managed-cli.mjs` | 受认证回环、行为探测替身、模拟终端、恶意归档、互斥取消和版本切换 |
+
+## M8a · 独立网页、只读资料、技能与扩展、老板组织管理
+
+| 文件 | 职责 |
+|---|---|
+| `packages/contracts/src/{tools-admin,runtime,index,commands,work}.ts` | 18 条主台命令与应答、工具保留名、消息引用和预览类型 |
+| `packages/platform/src/{chromium,preview,tool-files,index}.ts` | 标准系统路径探测、按尝试绑定进程与独立档案、完整 UTF-8 验证、私有副本读写及受管扩展删除 |
+| `packages/tools/src/{cdp-browser,cdp-client,cdp-dom,browser}.ts` | 模式切换、CDP 回环通信、隔离页面引用与动作复核、挑战暂停及人工交接 |
+| `packages/tools/src/{toolkit,skills,mcp-client,index}.ts` | 三项能力、可用版本目录、扩展视图及有界只读探测、已登记调用的身份校验 |
+| `packages/company/src/{schema-v6,migrations,inbox,records,artifacts}.ts` | 仅追加导入引用列、迁移前后结构核对、幂等收件和成品元数据 |
+| `packages/company/src/{organization,services,views}.ts` | 老板身份直管常设部门与岗位，复用三层组织校验、版本、占用保护、事务事件和按部门投影 |
+| `apps/desktop/{host,commands,orchestrator,brief,tool-definitions}.ts`、`packages/runtime/src/policy.ts` | 生产装配、管理命令分派、消息与各层运行复核资料、隔离模型工具面 |
+| `packages/platform/src/business.ts`、`apps/desktop/src-tauri/src/{business,sidecar}.rs` | 仅导入使用大包预签、私有请求复验、探测和切窗超时、原生跨进程导入测试 |
+| `scripts/stage-desktop.mjs` | 显式收录上述运行模块；不带测试浏览器或用户档案 |
+| `test/tools-cdp-browser.test.ts`、`test/fixtures/cdp-peer.mjs` | 回环 WebSocket 子进程、隔离 DOM 脚本、挑战、接管、取消与残留检查 |
+| `test/tools-admin-and-imports.test.ts`、`test/company-owner-org.test.ts` | 签名预览与文件、三层资料、技能和扩展、组织冲突、模型越权反例 |
+| `test/runtime-ipc.test.ts` | 传正文前核对导入长度签名，拒绝用导入签名放宽其他命令 |
+| `test/{storage,company-storage,tools-storage,learning-storage}.test.ts`、`test/learning-support.ts` | 历史库、在用 v5 原地升级、故障回滚及重复重开 |

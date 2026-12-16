@@ -1,4 +1,5 @@
-import { isLearningCommandName, isSettingsCommandName, type RoleVersion, type Run } from "../../contracts/src/index.ts";
+import { isLearningCommandName, isMcpInvocation, isSettingsCommandName, isToolsAdminCommandName,
+  type RoleVersion, type Run } from "../../contracts/src/index.ts";
 import { ensure, isObj } from "./guard.ts";
 import type { RunContext } from "./protocol.ts";
 
@@ -22,6 +23,7 @@ export function allowedTools(role: RoleVersion, target: Run["target"], available
   }
   ensure(role.kind === "specialist" && target.kind === "task", "wrong_role", "denied");
   return [...employee, ...available.filter(n => role.toolCaps.includes(n) && !reserved.has(n) && !isLearningCommandName(n) && !isSettingsCommandName(n) &&
+    (!isToolsAdminCommandName(n) || isMcpInvocation(n)) &&
     !/^(mission|task|department|staffing|role|artifact|approval|company|run|account|proxy|channel|runtime|events|console)\./.test(n))];
 }
 
