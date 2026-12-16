@@ -82,7 +82,9 @@ export function App() {
 
   const pendingCount = data.approvals.filter(a => a.state === "pending").length;
   const activeMissionCount = data.snapshot.missions.filter(m => m.controlState === "active").length;
-  const pendingLearnCount = data.learnings.filter(l => l.status === "pending").length;
+  const pendingLearnCount = isDemo
+    ? data.learnings.filter(l => l.status === "pending").length
+    : (data.evolution?.proposals.filter(p => p.status === "proposed" || p.status === "verified").length ?? 0);
   const awaitingTakeoverRoles = Object.values(data.scenes).filter(s => s.awaitingTakeover);
   const awaitingTakeoverCount = awaitingTakeoverRoles.length;
 
@@ -105,6 +107,9 @@ export function App() {
           runtimeView={data.runtimeView}
           toolPolicy={data.toolPolicy}
           policySavingKey={app.policySavingKey}
+          privateScopes={data.privateScopes}
+          memorySyncSeq={app.memorySyncSeq}
+          memoryBusyId={app.learning.ruleBusyId}
           company={data.snapshot.company}
           executive={data.snapshot.executive}
           themePref={app.themePref}
@@ -116,6 +121,9 @@ export function App() {
           onChangeRuntimeSettings={(change, msg) => app.changeRuntimeSettings(change, msg)}
           onUpdateAllowedModels={models => app.updateAllowedModels(models)}
           onSetTheme={pref => app.setTheme(pref)}
+          onSearchMemory={app.learning.searchHostMemory}
+          onPromoteMemory={app.learning.promoteHostMemory}
+          onRevokeMemory={app.learning.revokeHostMemory}
         />
       ) : (
         <div className="app-shell">
@@ -137,7 +145,7 @@ export function App() {
                     app.setView(item.id);
                     app.setExampleMenuOpen(false);
                     app.setMobileDetailOpen(false);
-                    if (!isDemo && (item.id === "files" || item.id === "departments")) {
+                    if (!isDemo && (item.id === "files" || item.id === "departments" || item.id === "growth")) {
                       void app.refreshProjection();
                     }
                   }}
@@ -377,6 +385,7 @@ export function App() {
                 <GrowthView
                   isDemo={isDemo}
                   data={data}
+                  hostLearning={app.learning}
                   onSetLearningStatus={(id, st) => void app.setLearningStatus(id, st)}
                   onTestLearning={id => void app.testLearning(id)}
                   onAddRule={txt => void app.addRule(txt)}
@@ -398,7 +407,7 @@ export function App() {
                 onClick={() => {
                   app.setView(item.id);
                   app.setMobileDetailOpen(false);
-                  if (!isDemo && (item.id === "files" || item.id === "departments")) {
+                  if (!isDemo && (item.id === "files" || item.id === "departments" || item.id === "growth")) {
                     void app.refreshProjection();
                   }
                 }}

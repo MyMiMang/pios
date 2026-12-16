@@ -1,9 +1,10 @@
 import type {
-  ArtifactId, ArtifactSummary, CompanyId, ConsoleSnapshot, Id, MessageId, MessageResult, Mission,
-  MissionTree, ModelPick, PageSummary, RoleId, Run, RuntimeView, SegmentId, ToolPolicy, VersionId,
-  WorkerScene,
+  ArtifactId, ArtifactSummary, CompanyId, ConsoleSnapshot, EvolutionView, Id, MessageId,
+  MessageResult, Mission, MissionTree, ModelPick, PageSummary, RoleId, RuleBook, Run, RuntimeView,
+  SegmentId, ToolPolicy, VersionId, WorkerScene,
 } from "@pios/contracts";
 import { deriveExecutiveModelCatalog, formatModelWithThinking } from "./catalog.ts";
+import { collectPrivateScopeOptions } from "./learning-format.ts";
 import {
   formatBrowserStateInfo, formatLastToolSummary, formatWorkerStatusTag, formatWorkerStepText,
 } from "./tools-format.ts";
@@ -140,6 +141,8 @@ export function projectHostSnapshot(params: {
   readonly snapshot: ConsoleSnapshot;
   readonly runtimeView: RuntimeView | null;
   readonly toolPolicy: ToolPolicy | null;
+  readonly ruleBook: RuleBook | null;
+  readonly evolution: EvolutionView | null;
   readonly workerScenes: readonly WorkerScene[];
   readonly releasedSummaries: Readonly<Record<string, PageSummary>>;
   readonly artifacts: readonly ArtifactSummary[];
@@ -148,8 +151,8 @@ export function projectHostSnapshot(params: {
   readonly messageResults: Readonly<Record<string, MessageResult>>;
 }): ConsoleProjection {
   const {
-    initialized, snapshot, runtimeView, toolPolicy, workerScenes, releasedSummaries,
-    artifacts, missionTrees, completedTrees, messageResults,
+    initialized, snapshot, runtimeView, toolPolicy, ruleBook, evolution, workerScenes,
+    releasedSummaries, artifacts, missionTrees, completedTrees, messageResults,
   } = params;
   const catalog = runtimeView
     ? deriveExecutiveModelCatalog(runtimeView, snapshot.company.allowedModels)
@@ -467,10 +470,20 @@ export function projectHostSnapshot(params: {
     };
   }
 
+  const privateScopes = collectPrivateScopeOptions({
+    snapshot,
+    missionTrees,
+    completedTrees,
+    evidence: evolution?.evidence ?? [],
+  });
+
   return {
     initialized,
     runtimeView,
     toolPolicy,
+    ruleBook,
+    evolution,
+    privateScopes,
     workerScenes,
     completedFinalArtifactIds: [...completedFinalSet],
     snapshot,

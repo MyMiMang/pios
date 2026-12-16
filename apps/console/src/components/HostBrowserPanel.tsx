@@ -132,6 +132,7 @@ export function HostBrowserPanel({
 
             {isHumanControl ? (
               <button
+                key="host-release"
                 type="button"
                 id="btn-host-release"
                 className="btn btn-sm btn-primary"
@@ -142,6 +143,7 @@ export function HostBrowserPanel({
               </button>
             ) : (isTakeoverRequested || isAgentActive) ? (
               <button
+                key="host-takeover"
                 type="button"
                 id="btn-host-takeover"
                 className={`btn btn-sm ${isTakeoverRequested ? "btn-primary" : "btn-soft"}`}
@@ -151,7 +153,7 @@ export function HostBrowserPanel({
                 {isBusy ? "正在交给你…" : "我来接手操作"}
               </button>
             ) : isReturning ? (
-              <button type="button" className="btn btn-sm" disabled>
+              <button key="host-returning" type="button" className="btn btn-sm" disabled>
                 正在交回…
               </button>
             ) : null}

@@ -37,7 +37,10 @@ export type CommandErrorContext =
   | "tools_policy"
   | "browser_control"
   | "browser_release"
-  | "artifact_revise";
+  | "artifact_revise"
+  | "learning_rule"
+  | "learning_memory"
+  | "learning_evolution";
 
 export class ConsoleApiError extends Error {
   readonly code: ErrorCode | "transport_error";
@@ -90,6 +93,15 @@ export function mapErrorCodeToChinese(
     if (context === "artifact_revise") {
       return "这份文件当前不能按该请求续改，或同一条改版要求已提交过不同内容。已同步最新列表，请确认后再试。";
     }
+    if (context === "learning_rule") {
+      return "规矩库刚刚有变动，或这条内容与现有规矩重复、已永久撤销过不可复活。已为你刷新最新规矩列表。";
+    }
+    if (context === "learning_memory") {
+      return "这条记录刚刚更新、已被晋升过，或所属部门已归档。已为你同步最新列表。";
+    }
+    if (context === "learning_evolution") {
+      return "这条改进建议的状态刚刚变化（例如试用已计次或已到期），或同主题已有更新版本。已为你刷新最新状态。";
+    }
     return "当前状态刚刚有新变化，已帮你同步到最新内容，请核对后再操作。";
   }
 
@@ -110,6 +122,15 @@ export function mapErrorCodeToChinese(
     if (context === "artifact_revise") {
       return "当前安全规则或所选模型能力不允许直接续改这份文件，请确认总经理模型支持完整调度能力后再试。";
     }
+    if (context === "learning_rule") {
+      return "规矩内容包含敏感凭据或安全保护词，未予保存，请改成常规工作要求后再试。";
+    }
+    if (context === "learning_memory") {
+      return "内容包含文件路径、联系方式、敏感信息或私有原文摘录，请改写为通用做法后再发布。";
+    }
+    if (context === "learning_evolution") {
+      return "这条建议触及安全保护红线、包含敏感信息或属于仅限人工审阅的软件建议，不能直接试用或生效。";
+    }
     return "当前安全规则不允许执行这一步，请检查填写的认证方式、权限或限制条件。";
   }
 
@@ -129,6 +150,15 @@ export function mapErrorCodeToChinese(
     }
     if (context === "browser_control" || context === "browser_release") {
       return "当前现场信息不完整，已为你刷新最新状态。";
+    }
+    if (context === "learning_rule") {
+      return "请检查规矩标题（不超过 120 字）与正文（不超过 2048 字）是否填写完整。";
+    }
+    if (context === "learning_memory") {
+      return "请检查标题（不超过 120 字）与脱敏概括（不超过 1024 字）是否填写完整。";
+    }
+    if (context === "learning_evolution") {
+      return "请检查主题代号、问题与做法说明、至少勾选一条真实记录与一项核查要点，或核对试用次数（1–100 次）与有效期（1–30 天）。";
     }
     return "填写的信息格式有误，请检查名称、接口地址、代理格式或必填项后再试。";
   }
