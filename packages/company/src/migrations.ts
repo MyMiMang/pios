@@ -4,6 +4,7 @@ import { PRODUCT_MANIFEST as product } from "../../contracts/src/index.ts";
 import { outputSchema } from "./outputs.ts";
 import { v2Statements } from "./schema-v2.ts";
 import { v4Statements } from "./schema-v4.ts";
+import { v5Statements } from "./schema-v5.ts";
 
 export function utcNow(): number { return Date.now(); }
 const ledger = "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, checksum TEXT NOT NULL, applied_at INTEGER NOT NULL) STRICT";
@@ -13,6 +14,7 @@ const migrations = [
   { version: 2, statements: v2Statements },
   { version: 3, statements: outputSchema },
   { version: 4, statements: v4Statements },
+  { version: 5, statements: v5Statements },
 ] as const;
 function checksum(sql: string) { return createHash("sha256").update(sql).digest("hex"); }
 

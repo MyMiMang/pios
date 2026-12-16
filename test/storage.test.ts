@@ -136,7 +136,7 @@ test("WAL、UTC、外键实际拒绝非法写入；重复迁移不增行且保�
   const second = openCompany(f);
   try {
     const rows = second.db.prepare("SELECT * FROM schema_migrations ORDER BY version").all();
-    assert.deepEqual(rows.map(r => r.version), [1, 2, 3, 4]);
+    assert.deepEqual(rows.map(r => r.version), [1, 2, 3, 4, 5]);
     assert.equal(rows[0]?.checksum, "82a9b3e73843acd1afd0fb3dd5ef997388c9f02241ed71462be0ae2552ca1860");
     assert.equal(rows[0]?.applied_at, timestamp);
     assert.equal(second.instanceId, first.instanceId);
@@ -147,7 +147,7 @@ test("WAL、UTC、外键实际拒绝非法写入；重复迁移不增行且保�
 
 test("拒绝未知版本、校验和漂移、身份漂移与缺失初始表，错误后能释放写锁", t => {
   for (const change of [
-    "INSERT INTO schema_migrations VALUES(5,'bad',0)", "UPDATE schema_migrations SET checksum='bad'",
+    "INSERT INTO schema_migrations VALUES(6,'bad',0)", "UPDATE schema_migrations SET checksum='bad'",
     "UPDATE installation SET instance='bad'", "DROP TABLE installation",
   ]) {
     const f = fixture(t);

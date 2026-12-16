@@ -1,7 +1,9 @@
-import type { MessageInput, RunInput } from "../../contracts/src/index.ts";
+import type { LearningPolicy, MessageInput, RunInput } from "../../contracts/src/index.ts";
 import { consumeApproval, createApproval, expireDue, respondApproval } from "./approvals.ts";
 import { exportArtifact, reviseDeliverable, submitArtifact, verifyArtifact } from "./artifacts.ts";
 import { cancelMission, confirmEffects, markRunDrained, pauseMission, resumeMission } from "./control.ts";
+import { learningLedger } from "./learning-ledger.ts";
+import { expireTrials } from "./trials.ts";
 import { receive, submitMessage, turnPage } from "./inbox.ts";
 import { find, read, requireThat, write, type Ledger } from "./ledger.ts";
 import {
@@ -27,6 +29,7 @@ export function services(base: Ledger) {
     // Wake readers after COMMIT, never inside a transaction or on rollback.
     for (const ready of listeners) queueMicrotask(ready);
   } };
+  expireTrials(l);
   function bind<A extends unknown[], R>(op: (ledger: Ledger, ...args: A) => R, mode: "query" | "command" | "file") {
     return (...args: A): R => {
       requireThat(l.db.isOpen && !l.db.isTransaction, "Store closed or reentrant");
@@ -39,6 +42,7 @@ export function services(base: Ledger) {
   const command = <A extends unknown[], R>(op: (l: Ledger, ...args: A) => R) => bind(op, "command");
   const query = <A extends unknown[], R>(op: (l: Ledger, ...args: A) => R) => bind(op, "query");
   return {
+    learning: (policy: LearningPolicy) => learningLedger(l, policy),
     onCommit(ready: () => void) {
       listeners.add(ready);
       return () => { listeners.delete(ready); };

@@ -63,6 +63,22 @@ export function createApproval(l: Ledger, request: ApprovalRequest) {
   return card(l, approvalId);
 }
 
+/** Revoke only outstanding decisions. The host releases waiters with the returned cards after COMMIT. */
+export function invalidatePolicyCards(l: Ledger, source: "tools" | "rules") {
+  const filter = source === "tools"
+    ? " AND EXISTS (SELECT 1 FROM tool_audit_log x WHERE x.approval_id=a.id AND x.outcome='waiting')" : "";
+  const reason = source === "tools" ? "工具设置已变，本次确认已作废" : "规矩版本已变，这张卡已失效";
+  return all(l, approvalQuery + " WHERE a.consumed_at IS NULL AND " +
+    "(a.state='pending' OR (a.state='approved' AND a.kind!='question'))" + filter).map(row => {
+    const a = cardRow(row);
+    change(l, "UPDATE approvals SET state='cancelled' WHERE id=? AND state=? AND consumed_at IS NULL", a.id, a.state);
+    if (a.state === "pending")
+      change(l, "UPDATE runs SET state='running' WHERE id=? AND state='waiting_approval'", a.runId);
+    emit(l, "approval", a.id, a.state === "pending" ? 2 : 3, "approval.cancelled", reason, a.missionId, { runId: a.runId });
+    return { ...a, state: "cancelled" as const };
+  });
+}
+
 function closeCards(l: Ledger, state: "expired" | "cancelled", where: string, parameter: string | number) {
   for (const row of all(l, "SELECT id,run_id,state,mission_id FROM approvals WHERE " + outstanding + " AND " + where, parameter)) {
     const runId = str(row, "run_id");

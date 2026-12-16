@@ -2,6 +2,7 @@ import type { ArtifactId, RunId, TaskId } from "../../contracts/src/index.ts";
 import { currentRun, executiveMission } from "./access.ts";
 import { checkedResult } from "./artifacts.ts";
 import { all, change, decode, denyUnless, emit, find, input, now, requireThat, type Ledger } from "./ledger.ts";
+import { captureReview } from "./memory.ts";
 import { mission, run, task } from "./records.ts";
 import { requirePassedChildren, succeed } from "./runs.ts";
 import { text } from "./validate.ts";
@@ -23,6 +24,7 @@ export function reviewTask(
   const passed = decision === "pass";
   change(l, `INSERT INTO task_reviews(mission_id,task_id,target_rev,reviewer_run_id,decision,note,artifact_id,created_at)
     VALUES(?,?,?,?,?,?,?,?)`, target.missionId, taskId, target.rev, reviewerId, decision, text(note), target.resultArtifactId, now(l));
+  if (target.depth === 2) captureReview(l, reviewerId, taskId, expectedRev);
   const nextRev = passed ? expectedRev : expectedRev + 1;
   change(l, `UPDATE tasks SET state=?,review_note=?,result_artifact_id=?,rev=? WHERE id=? AND rev=? AND state='review'`,
     passed ? "passed" : "returned", note, passed ? target.resultArtifactId : null, nextRev, taskId, expectedRev);

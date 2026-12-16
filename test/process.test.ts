@@ -151,6 +151,9 @@ test("暂存侧车运行在独立进程：认证设置、受控工作区、现�
     ok(await call({ kind: "account.put", expectedRevision: 1,
       account: { channel: "loop", id: "fixture", auth: "api_key", proxyId: null }, secret: "local-test-only" }));
     const company = ok(await call({ kind: "company.initialize", setup }));
+    const book = ok(await call({ kind: "rule.put", expectedRulesEpoch: company.rulesEpoch, companyKind: "rule",
+      title: "复核", content: "落款标明月份" }));
+    assert.equal(book.rules.length, 1);
     const initial = ok(await call({ kind: "scene.list" }));
     assert.deepEqual(initial.policy, policy);
     assert.deepEqual(initial.scenes, []);
@@ -166,11 +169,19 @@ test("暂存侧车运行在独立进程：认证设置、受控工作区、现�
     }
     assert(checked);
     assert.deepEqual(audit, ["tool.started", "tool.succeeded"]);
-    assert.equal(ok(await call({ kind: "console.snapshot" })).recent.length, 1);
+    const recent = ok(await call({ kind: "console.snapshot" })).recent;
+    assert.equal(recent.length, 1);
+    const tree = ok(await call({ kind: "mission.tree", missionId: recent[0]!.missionId }));
+    const memory = ok(await call({ kind: "memory.search", query: "", scope: {
+      departmentId: tree.tasks[0]!.departmentId, missionId: tree.root.id,
+    } }));
+    assert.equal(memory[0]?.scope.layer, "private");
+    assert(fake.received.every(row => JSON.stringify(row.messages).includes("落款标明月份")));
   } finally { assert.equal((await child.stop())[0], 0); }
   const reopened = openCompany(f);
   try {
     assert.equal(reopened.toolsPolicy().builtinBrowser, false);
+    assert.equal(reopened.db.prepare("SELECT content FROM memory_entries WHERE layer='company'").get()?.content, "落款标明月份");
     assert.equal(reopened.db.prepare("SELECT tool_name FROM tool_audit_log WHERE outcome='succeeded'").get()?.tool_name,
       "workspace.list");
     const delivery = reopened.getConsoleSnapshot().recent[0];

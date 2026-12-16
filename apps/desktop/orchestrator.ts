@@ -1,10 +1,11 @@
 import { CompanyError, type CompanyStore } from "../../packages/company/src/index.ts";
 import {
-  type ApprovalCard, type ApprovalId, type BrowserTarget, type RevisionRequest, type ToolSwitches, type ApprovalResponse, type MessageInput, type MissionId, type Run,
+  type ApprovalCard, type ApprovalId, type LearningCommand, type BrowserTarget, type RevisionRequest, type ToolSwitches, type ApprovalResponse, type MessageInput, type MissionId, type Run,
   type RunId, RUN_LIMITS,
 } from "../../packages/contracts/src/index.ts";
 import { allowedTools, RuntimeError, type Runtime } from "../../packages/runtime/src/index.ts";
 import { enabled, ToolError, type ToolKit } from "../../packages/tools/src/index.ts";
+import { createLearning } from "./learning.ts";
 import { briefing } from "./brief.ts";
 import { ready } from "./dispatch.ts";
 import { checkAttempt, createGateway, type ActiveAttempt } from "./gateway.ts";
@@ -18,7 +19,8 @@ function cause(error: unknown) {
   return "execution_failed";
 }
 
-export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime, extra: readonly HostTool[] = [], kit?: ToolKit) {
+export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime, extra: readonly HostTool[] = [],
+  kit?: ToolKit, learning = createLearning(store)) {
   if (extra.some(t => /^(host|desktop|browser|workspace|sandbox|mcp)\./.test(t.name)))
     throw new ToolError("denied", "reserved_tool_namespace");
   installedTools(extra);
@@ -136,7 +138,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
       const names = oneShot ? [] : allowedTools(role, r.target, [...tools.keys()]);
       const specs = definitions(names, tools);
       const gateway = createGateway(store, runtime, live, waiters, specs, tools);
-      const brief = briefing(store, r, role, names, runtime, [...tools.keys()], kit?.skills);
+      const brief = briefing(store, r, role, names, runtime, [...tools.keys()], kit?.skills, learning);
       const session = runtime.createRunSession({
         run: r, companyId: store.getCompany().id, role, tools: names, oneShot, ephemeral,
         abortSignal: live.controller.signal, assertLive: () => checkAttempt(store, r),
@@ -260,6 +262,8 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
 
   return Object.freeze({
     submitMessage, requestRevision, pauseMission, resumeMission, respondApproval, whenIdle, close,
+    learn: (command: LearningCommand, signal?: AbortSignal) => learning.execute(command,
+      card => waiters.get(card.id)?.(card), signal),
     scenes, setToolsPolicy, takeover: (target: BrowserTarget) => controlled(target).takeover(target),
     release: (target: BrowserTarget) => controlled(target).release(target), streamAfter: events.after, onFrame: events.onFrame,
   });

@@ -59,7 +59,7 @@ test("污染的旧变量不能接管三平台目录；生产忽略测试覆盖",
 
 test("原生 TS 包和侧车入口单纯 import 不落盘、不启动服务", t => {
   const { testBase, env } = fixture(t);
-  const files = ["company", "runtime", "platform", "contracts", "tools"].map(name => "packages/" + name + "/src/index.ts");
+  const files = ["company", "runtime", "platform", "contracts", "tools", "learning"].map(name => "packages/" + name + "/src/index.ts");
   files.push("apps/desktop/sidecar.ts");
   const code = files.map(path => "await import(" + JSON.stringify(pathToFileURL(join(repo, path)).href) + ");").join("\n");
   const result = spawnSync(process.execPath, ["--input-type=module", "-e", code], {

@@ -1,13 +1,37 @@
-# PiOS · M4 评审交接
+# PiOS（派司）· M5 后端交接
 
-基线 `main@f355b9f`（M3），本次为未提交的 M4 后端改动。原应用标识与开发版本保持不变。执行边界见 [架构](ARCHITECTURE.md)，模块归属见 [模块地图](MODULES.md)，依赖与适配器来源见 [来源记录](THIRD_PARTY_AND_PROVENANCE.md)。
+基线：`main@16a1233`，沿用 M1–M4 和已合流的主台。此次只交后端能力及接线契约，未实现或修改主台画面。保留原有工作区和渠道边界；无新增第三方依赖，不安装外部服务。
 
-## 可以验收的变化
+## M5 接线速查 · 13 条认证命令
 
-- 实际员工会话可在获准范围内处理文件、运行隔离 Node、锁定技能版本或调用本实例的 MCP 扩展。总经理与主管不直接拥有执行工具。模型编造操作者、审批种类或尝试号无效。设备驱动按宿主注入，不是内置可用的真实设备。
-- 领票和启动审计是一个事务。未消费授权不能借策略变更继续使用，已消费但未确认的动作进入待核实；主台先停本项目、排空真实尝试，再由老板核实。关闭或中断不能冒充成功，不能因有成品草稿就提前结项。
-- 内置浏览器使用独立档案。员工遇到本人验证会等待，不解题、不提交、不重放。助理桌面与本机电脑不相互替代；本机总开关初始关闭。已验 macOS 系统沙箱与真实本地进程组，不等于验证了真实浏览器、容器或键鼠。
-- 六条新命令均沿原双向签名通道接入。`apps/console/` 没有改动；正式主台须另行合流。现有开发壳能通过构建，不代表正式 UI 已接通。
+先完成本地壳身份验证并初始化公司。用现有 `company_command({ command: { kind, ...字段 } })`，由宿主逐请求双向验签。成功取 `value`；失败只使用 `code`，不要向模型转交修改建议或把自然语言当作确认。以下访问是老板主台权限，**不是岗位工具**。
+
+| kind | 请求字段（问号为选填） | 成功值和交互 |
+| --- | --- | --- |
+| `rule.list` | 无 | `{rulesEpoch,rules}`，含停用项，不含已撤项。展示开关时保存行 `rev`。 |
+| `rule.put` | `expectedRulesEpoch, companyKind, title, content, id?, expectedRev?` | 新建不带后两项，编辑两项都带，类别不变。返回完整规矩簿；正文换版会换 ID，不能沿用旧行。 |
+| `rule.toggle` | `id, expectedRev, expectedRulesEpoch, enabled` | 返回规矩簿。仅公司层可停用、再启用。 |
+| `rule.revoke` | `id, expectedRev, expectedRulesEpoch` | 永久撤销并返回规矩簿；三层均用此命令。撤销私有源连带撤销其晋升项；归档私库不可改。 |
+| `memory.search` | `query, layer?, scope?, runId?, limit?` | `MemoryView[]`。查询可为空；默认 40，范围 1–100。无范围查公司和公共；明确范围仅查私库；运行身份由宿主反查。 |
+| `memory.promote` | `id, expectedRev, title, content` | 从本人选定的已核验私有记录晋升。新概括须脱敏，返回 `{entry,head}`；原记录版本前进，重新读取。 |
+| `evolution.list` | 无 | `{proposals,evidence}`。证据为最近至多 100 条可核实事件；空列表正常，不生成示例。 |
+| `evolution.propose` | `clientId, proposal` | 返回 `ProposalView`。同一动作重试保留原键和内容，撞键异参拒绝。不要传提议人或自填验证结果。 |
+| `evolution.verify` | `id, expectedRev` | 返回新提案视图。对照失败也可能是命令成功：仍为 `proposed`，查看 `evaluation.counterexamples` 和 `cases[].missing`。 |
+| `evolution.trial` | `id, expectedRev, limit, expiresAt` | 已验证时试用，1–100 次，截止为未来不超过 30 天的 UTC 毫秒时间戳。 |
+| `evolution.adopt` | `id, expectedRev` | 已验证或试用后正式采纳；重新检查安全、来源、回放、目标头。 |
+| `evolution.revert` | `id, expectedRev` | 试用或采纳后撤回，恢复原版本；不得覆盖后来生效的另一个头。 |
+| `evolution.dismiss` | `id, expectedRev` | 待验证或已验证时忽略，不改变运行行为。 |
+
+### 字段与显示规则
+
+- `companyKind` 为 `rule / preference / verified`。标题最多 120 字符；规矩正文最多 2,048，晋升概括最多 1,024。规矩改动会取消旧的待答和未领票确认，主台应同步更新审批列表。已消费动作仍需真实终态。
+- `layer` 为 `company / private / published`；`scope` 必须同时给出 `{departmentId,missionId}`。检索的 `scope` 和 `runId` 互斥。别在公共库展示私有来源或将原文自动填入公开概括。私库由真实主管复核生成；无数据时不创建空记录。一次性对话不进入三层记忆、外部检索、反例和试用。
+- `proposal` 包含 `kind, subject, title, problemSummary, proposedChange, patch:{checks}, evidence, scope?`。主题键 `^[a-z][a-z0-9-]{0,47}$` 固定不跟标题改；两段说明各不超过 512 字符。`scope` 缺省为公司级，指定后只对该部门的该项目生效。`evidence` 必须从真实证据选取 1–32 个不重复的 `id`，不是传整条记录或一段解释。
+- 种类为 `rule / skill / sop / role / model / organization / software_proposal`。`checks` 为不重复的非空列表：`sources` 依据、`format` 格式、`criteria` 验收项、`numbers` 数字、`review` 复核、`execution` 执行前提、`reconcile` 结果核实、`revision` 版本差异。没有可执行代码字段。前六类在非临时岗位简报中使用检查建议，不直接改角色权限、模型路由、技能文件或老板规矩。软件建议只能人审、核验或忽略，不给试用、采纳按钮。
+- 回放用真实退回、运行失败、已核实的待确认结果、前后成品差异。`baseline` 和 `passRate` 是 0–1 的必要检查覆盖率，展示为“已覆盖 X/Y 条历史案例”，**不是**未来任务成功率。未覆盖案例需另提修改后的新建议。
+- 用 `active` 判断是否实际生效，而非只看 `status`。试用按真实简报命中计次，同一尝试去重。最后一次照常使用，之后停止。`status=trial` 且 `trial.closed=expired / exhausted` 时显示“已到期 / 已用完”，头已复原，可重新读取再决定采纳或撤回。`target.version` 可恢复，`target.rev` 不会倒退。撤销来源会让相关旧提案失效，历史仍可查。
+- `events.after` 收到 `entityType=memory / proposal`、审批作废或相关版本事件后，分别重取规矩、检索、提案和审批。没有新消息时仍能收到试用到期通知。任何计次都可能改变提案 `rev`；始终提交最新返回的 `expectedRev`。`conflict` 先刷新，不盲重试；`denied` 不尝试绕过；`bad_request` 核对字段和边界。参见 `packages/contracts/src/learning.ts` 和 `test/learning-ipc.test.ts`。
+- 检索默认纯本地。宿主可注入只读 `SemanticAdapter`；只发送合规显式查询到实例专属分区，最长等待 800 ms，其余交给本地。仅取本地核实后的内容，普通简报不发语义请求。外部进程、数据根和数据保留政策必须另外核验；撤销不表示已物理抹除审计或第三方历史副本。
 
 ## M4 接线速查
 
@@ -30,7 +54,7 @@
 
 ## 宿主接入要点
 
-1. `startHost(fixture?, engines?)` 统一装配。设备实现通过 `ToolEngines` 提供；应用源代码、模型参数和网页不能自行注册新能力。操作只在本次 `RunContext` 内有效。模型侧点号按 M3 编码为双下划线，审批与审计保留原名。
+1. `startHost(fixture?, engines?, semantic?)` 统一装配。设备实现通过 `ToolEngines` 提供；应用源代码、模型参数和网页不能自行注册新能力。操作只在本次 `RunContext` 内有效。模型侧点号按 M3 编码为双下划线，审批与审计保留原名。
 2. 文件选择能力由可信宿主调用 `kit.selectFile` 定向签发，不向主台开放任意路径接口。私有目录 `skills/` 和 `extensions/` 不依赖宿主全局设置。由可信部署方通过 `skillRegistry(files).publish`、`mcpRegistry(files).install` 配置；只有精确版本引用和明确风险生效。签发选择、安装扩展和管理技能没有独立 UI。
 3. 内置沙箱只接受 `node` 和 `node-check`，默认无网，不是通用 shell。可写执行会备份本尝试工作文件，网络只能是具备系统级限制的固定回环代理。无受管运行器拒绝。终止仅面向本次拥有的进程组，不做全机扫描。
 4. 真实浏览器必须按尝试给定的数据目录启动，支持动作代次比对与原子转交。设备实现必须保证锁屏、敏感窗口、系统安全输入与前台目标在真正发出动作时依然安全。助理桌面只关闭登记的句柄。适配器失联需保守处置，不能把中止请求当成操作已撤销。
@@ -45,7 +69,7 @@
 6. `events.after` 从快照 `cursor` 开始，按 `nextCursor` 翻页，`hasMore` 为真时先读完；`stream.after` 独立维护 `bootId + nextCursor`，按 `runId + attempt` 拼接文本。两者都支持 `waitMs:0..25000`（不传立即返回），一次请求一个带签名的页面。断连或 `gap` 先以快照、项目树、收件结果重新对账，勿把不同启动代次拼到一起。`settled` 是停止显示流，不等同于业务成功。
 7. `mission.pause` 带 `expectedEpoch`。界面显示 pausing，待目标运行实际排空后再显示 paused。已有 `pendingUnknownEffects` 时，老板逐个核实并调 `effects.confirm`，再明确 `mission.resume` 或 `mission.cancel`。不能用恢复旧连接代替恢复任务。半程恢复时已交待审成品仍由现任主管核对，未交任务才续跑。
 8. `decision.respond` 原样带卡片 ID、项目代次、目标版和动作摘要；提问可 answer 或 reject，工具只能 approve 或 reject。无需向模型回发“同意”。`artifact.accept` 限项目活动期；结项后读 `artifact.list` 与 `artifact.export`（校验后的 base64 字节，非宿主文件路径）。草稿不当成最终交付。
-9. 命令字段以 `packages/contracts/src/{commands,runtime,tools}.ts` 为准，受认证端到端调用范例见 `test/runtime-ipc.test.ts`。宿主的角色／调度命令不对主台开放。
+9. 命令字段以 `packages/contracts/src/{commands,runtime,tools,learning}.ts` 为准，受认证端到端调用范例见 `test/runtime-ipc.test.ts`。宿主的角色／调度命令不对主台开放。
 
 ## 渠道与档案
 
@@ -57,11 +81,12 @@
 
 ## 升级与退出
 
-- 在 v3 基础上仅追加 v4 `tool_audit_log`、`browser_sessions`、`tool_policies` 及对应索引、触发器和初值。迁移摘要（按版本依次）：
+- 在 v4 基础上仅追加 v5 `memory_entries`、`memory_tombstones`、`version_heads`、`version_history`、`evolution_proposals`、`evolution_events` 和对应约束、索引、触发器。迁移摘要（按版本依次）：
   - v1 `82a9b3e73843acd1afd0fb3dd5ef997388c9f02241ed71462be0ae2552ca1860`
   - v2 `77a93a0add78df17561dc60d2528c266ba58518573dd3264ed3568a28e091708`
   - v3 `61be947484ad47a6120cb83b885ff5c877af09f9d1994d67539138ffe5944b82`
   - v4 `443f99b3060b92f72094ffa72ed386b24668026b754805e66a2ebcf28b1a99f7`
+  - v5 `25b590af20b901a4cdce821dffbfecb7cb62423e22718b5106bb1518a611aecc`
 - 迁移失败整版回滚，不重写旧身份和时间，不为旧消息补发模型请求或伪造回执。升级前先安全关闭并做受控备份；下行恢复用匹配备份，不能让旧程序回写新结构。安装标记、公司库、私有成品、账号和运行配置同属实例；含敏感资料的内容按受控数据处理。
 - 退出按宿主关闭协议执行。异常重开时不自动重派、不复用线程；未获外部确认的尝试保守处理。异常掉电可能留下无引用的文件，禁止用宽泛递归清理代替归属校验。
 
@@ -70,94 +95,81 @@
 - Node 24.12–24.x，使用本仓已有离线依赖。将 HOME、TMPDIR、TMP、TEMP、XDG、npm 和 Cargo 缓存均定位到本仓 `.local/` 下独立目录。关闭外部请求，禁止借用个人账号。根目录先 `npm run stage:desktop`，再 `npm run check`。默认检查依次运行静态、物理隔离、类型、串行测试、主台构建。`git diff --check` 另做；未跟踪文件另查空白和行数。
 - 原工作树不准写主台目录时，在 `.local/tmp/` 建等字节临时源码副本，主台取基线 Git 对象，核对摘要后用同一离线依赖运行完整门禁，构建产物只进临时副本。原工作树另跑无需写主台产物的门禁。未改默认构建入口或降低任何检查。
 - Rust 在 `apps/desktop/src-tauri` 分别执行 `cargo check --offline` 与 `cargo test --offline`。工具链或离线依赖不可用必须报未验证。Node 侧协议向量不能替代编译结果。
-- 本机未提供 `cargo`、`rustc`。仅调整 Rust 侧接管及交回请求的等待时限，未验证 Rust 编译、测试或真实原生窗口。没有新增 Rust 依赖。
-- **未验证**：真实浏览器二进制、Docker/VM/WSL、真实 CUA 与键鼠、锁屏/多显示器/系统授权、跨平台文件权限与限网、正式主台集成、供应商真账号与联网、安装包签名发布。当前验证使用隔离临时目录、真实本地回环与测试驱动，没有探测个人数据或生产程序。
+- 本机未提供 `cargo`、`rustc`。M5 未改动 Rust 工程；Rust 编译、测试和原生窗口到侧车的实际联调未验证。
+- **未验证**：M5 正式页面接线、真实 Hindsight 进程与检索索引、真实模型账号、真实浏览器二进制、Docker/VM/WSL、真实 CUA 与键鼠、锁屏/多显示器/系统授权、跨平台文件权限与限网、正式主台集成、供应商真账号与联网、安装包签名发布。当前验证使用隔离临时目录、真实本地回环与测试驱动，没有探测个人数据或生产程序。
 
-## M4 验收记录
+## M5 验收与改动清单
 
-主工作树使用 Node `v24.20.0`，执行 `git diff --check`、`npm run stage:desktop`、`npm run check:static`、`npm run check:isolation`、`npm run typecheck`、`npm test`。下列是主工作树串行测试的原始统计，完整构建另在同源临时副本执行。
+主工作树使用 Node v24.20.0、独立临时数据库、本机回环与内存语义适配器。`git diff --check`、`npm run stage:desktop`、`npm run check:static`、`npm run check:isolation`、`npm run typecheck`、`npm test` 串行退出 0。新增 M5 独立用例 33 条；另扩展原有迁移、暂存进程和无副作用检查。以下为主工作树测试原始末尾；含正式主台构建的完整 `npm run check` 另在同源临时副本验收，以对应原始记录为准。
 
 ```text
-ℹ tests 132
+ℹ tests 165
 ℹ suites 0
-ℹ pass 132
+ℹ pass 165
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 24491.164458
+ℹ duration_ms 32856.105375
 ```
 
-复核要点：单项目停止不影响并行项目；先批准再撤权仍不能领票；父进程先退出的后代也会被收回；扩展握手期间换配置不能再发实际动作；页面交回没有自动点击；驱动迟到不能重新登记现场；领票、迁移失败整体回滚。文件和数据库确认的是不同事实，异常后不使用自动重试掩盖不明结果。
-
-## 文件清单（相对仓库根）
-
-共 65 个文件：新增 27 个，修改 38 个。行数包括空行；不含忽略的暂存资源和测试产物。
+共 56 个文件：新增 25 个，修改 31 个。行数包括空行；不含忽略的暂存资源和测试产物。
 
 | 文件 | 变化 | 行数 |
 | --- | --- | ---: |
-| `apps/desktop/brief.ts` | 修改 | 104 |
-| `apps/desktop/commands.ts` | 修改 | 94 |
-| `apps/desktop/gateway.ts` | 修改 | 170 |
-| `apps/desktop/host.ts` | 修改 | 34 |
-| `apps/desktop/orchestrator.ts` | 修改 | 267 |
+| `apps/desktop/brief.ts` | 修改 | 109 |
+| `apps/desktop/commands.ts` | 修改 | 105 |
+| `apps/desktop/host.ts` | 修改 | 40 |
+| `apps/desktop/learning.ts` | 新增 | 68 |
+| `apps/desktop/orchestrator.ts` | 修改 | 271 |
 | `apps/desktop/package.json` | 修改 | 4 |
-| `apps/desktop/src-tauri/src/business.rs` | 修改 | 103 |
-| `apps/desktop/tool-definitions.ts` | 修改 | 91 |
-| `apps/desktop/tool-dispatch.ts` | 新增 | 77 |
-| `docs/ARCHITECTURE.md` | 修改 | 143 |
-| `docs/HANDOFF.md` | 修改 | 163 |
-| `docs/MODULES.md` | 修改 | 110 |
-| `docs/THIRD_PARTY_AND_PROVENANCE.md` | 修改 | 47 |
-| `package-lock.json` | 修改 | 72 |
-| `packages/company/src/approvals.ts` | 修改 | 124 |
-| `packages/company/src/control.ts` | 修改 | 130 |
-| `packages/company/src/inbox.ts` | 修改 | 65 |
-| `packages/company/src/migrations.ts` | 修改 | 68 |
-| `packages/company/src/revisions.ts` | 新增 | 37 |
-| `packages/company/src/schema-v4.ts` | 新增 | 46 |
-| `packages/company/src/services.ts` | 修改 | 79 |
-| `packages/company/src/tasks.ts` | 修改 | 108 |
-| `packages/company/src/tools.ts` | 新增 | 197 |
-| `packages/company/src/views.ts` | 修改 | 109 |
-| `packages/contracts/src/index.ts` | 修改 | 10 |
-| `packages/contracts/src/runtime.ts` | 修改 | 96 |
-| `packages/contracts/src/tools.ts` | 新增 | 47 |
-| `packages/platform/src/hard-guard/index.ts` | 修改 | 103 |
-| `packages/platform/src/index.ts` | 修改 | 13 |
-| `packages/platform/src/tool-files.ts` | 新增 | 317 |
-| `packages/platform/src/writer.ts` | 修改 | 63 |
+| `apps/desktop/tool-definitions.ts` | 修改 | 92 |
+| `docs/ARCHITECTURE.md` | 修改 | 179 |
+| `docs/HANDOFF.md` | 修改 | 175 |
+| `docs/MODULES.md` | 修改 | 132 |
+| `docs/THIRD_PARTY_AND_PROVENANCE.md` | 修改 | 54 |
+| `package-lock.json` | 修改 | 74 |
+| `packages/company/src/approvals.ts` | 修改 | 140 |
+| `packages/company/src/evidence.ts` | 新增 | 83 |
+| `packages/company/src/evolution-records.ts` | 新增 | 109 |
+| `packages/company/src/evolution.ts` | 新增 | 114 |
+| `packages/company/src/learning-ledger.ts` | 新增 | 33 |
+| `packages/company/src/learning-sources.ts` | 新增 | 79 |
+| `packages/company/src/memory-query.ts` | 新增 | 113 |
+| `packages/company/src/memory.ts` | 新增 | 139 |
+| `packages/company/src/migrations.ts` | 修改 | 70 |
+| `packages/company/src/reviews.ts` | 修改 | 60 |
+| `packages/company/src/schema-v5.ts` | 新增 | 177 |
+| `packages/company/src/services.ts` | 修改 | 83 |
+| `packages/company/src/tools.ts` | 修改 | 188 |
+| `packages/company/src/trials.ts` | 新增 | 87 |
+| `packages/company/src/version-heads.ts` | 新增 | 56 |
+| `packages/contracts/src/learning.ts` | 修改 | 129 |
+| `packages/contracts/src/runtime.ts` | 修改 | 97 |
+| `packages/contracts/src/views.ts` | 修改 | 31 |
+| `packages/learning/package.json` | 新增 | 11 |
+| `packages/learning/src/index.ts` | 新增 | 7 |
+| `packages/learning/src/invariants.ts` | 新增 | 37 |
+| `packages/learning/src/replay.ts` | 新增 | 30 |
+| `packages/learning/src/sanitize.ts` | 新增 | 47 |
+| `packages/learning/src/semantic.ts` | 新增 | 65 |
 | `packages/runtime/src/policy.ts` | 修改 | 49 |
-| `packages/runtime/src/protocol.ts` | 修改 | 78 |
-| `packages/runtime/src/session.ts` | 修改 | 221 |
-| `packages/tools/package.json` | 新增 | 11 |
-| `packages/tools/src/browser.ts` | 新增 | 251 |
-| `packages/tools/src/core.ts` | 新增 | 101 |
-| `packages/tools/src/desktop.ts` | 新增 | 107 |
-| `packages/tools/src/host-cua.ts` | 新增 | 151 |
-| `packages/tools/src/index.ts` | 新增 | 8 |
-| `packages/tools/src/mcp-client.ts` | 新增 | 188 |
-| `packages/tools/src/sandbox-runner.ts` | 新增 | 161 |
-| `packages/tools/src/sandbox.ts` | 新增 | 55 |
-| `packages/tools/src/skills.ts` | 新增 | 80 |
-| `packages/tools/src/toolkit.ts` | 新增 | 145 |
-| `packages/tools/src/workspace.ts` | 新增 | 107 |
-| `scripts/check-static.mjs` | 修改 | 118 |
+| `scripts/check-static.mjs` | 修改 | 126 |
 | `scripts/files.mjs` | 修改 | 30 |
-| `scripts/stage-desktop.mjs` | 修改 | 67 |
-| `scripts/test-workspaces.mjs` | 新增 | 19 |
-| `scripts/test.mjs` | 修改 | 28 |
-| `test/company-storage.test.ts` | 修改 | 295 |
-| `test/process.test.ts` | 修改 | 180 |
+| `scripts/stage-desktop.mjs` | 修改 | 69 |
+| `scripts/test-workspaces.mjs` | 修改 | 19 |
+| `test/company-storage.test.ts` | 修改 | 298 |
+| `test/learning-evolution.test.ts` | 新增 | 246 |
+| `test/learning-gates.test.ts` | 新增 | 48 |
+| `test/learning-ipc.test.ts` | 新增 | 228 |
+| `test/learning-lineage.test.ts` | 新增 | 130 |
+| `test/learning-memory.test.ts` | 新增 | 210 |
+| `test/learning-promotion.test.ts` | 新增 | 82 |
+| `test/learning-storage.test.ts` | 新增 | 125 |
+| `test/learning-support.ts` | 新增 | 47 |
+| `test/process.test.ts` | 修改 | 191 |
 | `test/product.test.ts` | 修改 | 100 |
-| `test/scenario.ts` | 修改 | 105 |
 | `test/storage.test.ts` | 修改 | 159 |
-| `test/tools-browser.test.ts` | 新增 | 281 |
-| `test/tools-computer.test.ts` | 新增 | 251 |
-| `test/tools-extensions.test.ts` | 新增 | 220 |
-| `test/tools-gates.test.ts` | 新增 | 34 |
-| `test/tools-sandbox.test.ts` | 新增 | 232 |
-| `test/tools-storage.test.ts` | 新增 | 170 |
-| `test/tools-support.ts` | 新增 | 130 |
-| `test/tools-workspace.test.ts` | 新增 | 179 |
+| `test/tools-storage.test.ts` | 修改 | 173 |
+| `test/tools-support.ts` | 修改 | 130 |
 | `tsconfig.json` | 修改 | 5 |

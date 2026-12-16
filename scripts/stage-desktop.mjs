@@ -9,14 +9,16 @@ import { createIcons } from "./desktop-icons.mjs";
 const root = fileURLToPath(new URL("../", import.meta.url));
 const desktopRuntime = join(root, "apps/desktop/src-tauri/runtime");
 const files = [
-  ...["sidecar", "host", "commands", "orchestrator", "dispatch", "stream", "subscription", "gateway", "tool-dispatch", "tool-definitions", "brief"]
+  ...["sidecar", "host", "commands", "learning", "orchestrator", "dispatch", "stream", "subscription", "gateway", "tool-dispatch", "tool-definitions", "brief"]
     .map(x => "apps/desktop/" + x + ".ts"),
   ...["index", "catalog", "protocol", "guard", "policy", "settings", "session", "transport", "api-request",
     "api-response", "direct", "cli-child", "cli-egress", "mcp", "acp", "antigravity", "codex", "claude-code", "opencode"]
     .map(x => "packages/runtime/src/" + x + ".ts"),
   ...["index", "core", "workspace", "sandbox", "sandbox-runner", "skills", "mcp-client", "browser", "desktop", "host-cua", "toolkit"]
     .map(x => "packages/tools/src/" + x + ".ts"),
-  ...["index.ts", "migrations.ts", "schema-v4.ts", "tools.ts", "revisions.ts", "schema-v2.ts", "ledger.ts", "validate.ts", "records.ts", "access.ts",
+  ...["index", "sanitize", "invariants", "semantic", "replay"].map(x => "packages/learning/src/" + x + ".ts"),
+  ...["schema-v5.ts", "memory.ts", "memory-query.ts", "evidence.ts", "evolution-records.ts", "evolution.ts", "version-heads.ts",
+    "learning-ledger.ts", "learning-sources.ts", "trials.ts", "index.ts", "migrations.ts", "schema-v4.ts", "tools.ts", "revisions.ts", "schema-v2.ts", "ledger.ts", "validate.ts", "records.ts", "access.ts",
     "inbox.ts", "organization.ts", "tasks.ts", "reviews.ts", "runs.ts", "control.ts", "approvals.ts",
     "artifacts.ts", "views.ts", "services.ts", "outputs.ts"].map(x => "packages/company/src/" + x),
   ...["index.ts", "ipc.ts", "product.ts", "product.json", "organization.ts", "work.ts", "learning.ts", "commands.ts", "views.ts",

@@ -4,12 +4,12 @@ import type {
 } from "../../contracts/src/index.ts";
 import { controlConflictWarning } from "../../platform/src/index.ts";
 import { currentRun } from "./access.ts";
-import { cancelRunCards, consumeApproval, createApproval, requireOutboundAllowed } from "./approvals.ts";
+import { cancelRunCards, consumeApproval, createApproval, invalidatePolicyCards, requireOutboundAllowed } from "./approvals.ts";
 import {
   all, change, denyUnless, emit, find, input, now, num, one, optional, requireThat, str,
   type Ledger, type Row,
 } from "./ledger.ts";
-import { approvalQuery, cardRow, company, run, runRow, version } from "./records.ts";
+import { company, run, runRow, version } from "./records.ts";
 import { shape } from "./validate.ts";
 import { watermark } from "./views.ts";
 
@@ -33,16 +33,7 @@ export function setToolsPolicy(l: Ledger, expected: number, patch: Partial<ToolS
   Number(next.builtinBrowser), Number(next.assistantDesktop), Number(next.hostControl),
   Number(next.askBeforeOutbound), Number(next.askBeforeEditFile), expected);
   // A ticket is bound to a policy revision. Do not affect questions or business decisions.
-  const invalidated = all(l, approvalQuery + ` WHERE a.consumed_at IS NULL AND a.state IN ('pending','approved')
-    AND EXISTS (SELECT 1 FROM tool_audit_log x WHERE x.approval_id=a.id AND x.outcome='waiting')`).map(row => {
-    const card = cardRow(row);
-    change(l, "UPDATE approvals SET state='cancelled' WHERE id=? AND state=? AND consumed_at IS NULL", card.id, card.state);
-    if (card.state === "pending")
-      change(l, "UPDATE runs SET state='running' WHERE id=? AND state='waiting_approval'", card.runId);
-    emit(l, "approval", card.id, card.state === "pending" ? 2 : 3,
-      "approval.cancelled", "工具设置已变，本次确认已作废", card.missionId, { runId: card.runId });
-    return { ...card, state: "cancelled" as const };
-  });
+  const invalidated = invalidatePolicyCards(l, "tools");
   const policy = toolsPolicy(l);
   if (find(l, "SELECT id FROM company"))
     emit(l, "company", company(l).id, policy.rev, "tools.policy.changed", "工具设置已更新", null, { policyRev: policy.rev });

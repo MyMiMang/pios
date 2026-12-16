@@ -87,7 +87,7 @@ export async function poll<T>(fn: () => Promise<T | undefined>, timeout = 6000) 
   throw Error("Condition not reached");
 }
 export async function connected(t: TestContext, options: Scenario, engines: ToolEngines = {},
-  provision?: (files: ReturnType<typeof toolFiles>) => void) {
+  provision?: (files: ReturnType<typeof toolFiles>) => void, semantic?: Parameters<typeof startHost>[2]) {
   let close: (() => Promise<void>) | undefined;
   t.after(async () => { await close?.(); });
   const f = fixture(t);
@@ -96,7 +96,7 @@ export async function connected(t: TestContext, options: Scenario, engines: Tool
     try { provision(toolFiles(writer)); } finally { writer.close(); }
   }
   const provider = await scenario(t, options);
-  const host = await startHost(f, engines);
+  const host = await startHost(f, engines, semantic);
   close = host.close;
   const call = commandClient(host.bootstrap);
   ok(await call({ kind: "channel.put", channel: provider.definition, expectedRevision: 0 }));

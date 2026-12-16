@@ -6,6 +6,12 @@ import { RuntimeError, type Runtime } from "../../packages/runtime/src/index.ts"
 import type { CompanyOrchestrator } from "./orchestrator.ts";
 
 const fields: Readonly<Record<BusinessCommand["kind"], string>> = {
+  "rule.list": "", "rule.put": "expectedRulesEpoch id? expectedRev? companyKind title content",
+  "rule.toggle": "id expectedRev expectedRulesEpoch enabled", "rule.revoke": "id expectedRev expectedRulesEpoch",
+  "memory.search": "query layer? runId? scope? limit?", "memory.promote": "id expectedRev title content",
+  "evolution.list": "", "evolution.propose": "clientId proposal", "evolution.verify": "id expectedRev",
+  "evolution.trial": "id expectedRev limit expiresAt", "evolution.adopt": "id expectedRev",
+  "evolution.revert": "id expectedRev", "evolution.dismiss": "id expectedRev",
   "console.snapshot": "", "department.view": "", "segment.turn": "", "runtime.view": "",
   "company.initialize": "setup", "message.submit": "message", "message.result": "messageId",
   "executive.configure": "expectedRev selection", "company.models": "models expectedRulesEpoch",
@@ -45,6 +51,11 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
   const wait = subscription();
   async function execute(c: BusinessCommand, signal?: AbortSignal): Promise<BusinessReplies[BusinessCommand["kind"]]> {
     switch (c.kind) {
+      case "rule.list": case "rule.put": case "rule.toggle": case "rule.revoke":
+      case "memory.search": case "memory.promote": case "evolution.list": case "evolution.propose":
+      case "evolution.verify": case "evolution.trial": case "evolution.adopt":
+      case "evolution.revert": case "evolution.dismiss":
+        return host.learn(c, signal);
       case "company.initialize":
         for (const ref of c.setup.allowedModels) runtime.checkModel(ref);
         runtime.capabilities(c.setup.executive.modelRoute);

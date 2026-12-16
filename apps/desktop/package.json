@@ -1,4 +1,4 @@
 {
   "name": "@pios/desktop", "private": true, "type": "module",
-  "dependencies": { "@pios/platform":"*", "@pios/company":"*", "@pios/contracts":"*", "@pios/runtime":"*", "@pios/tools":"*" }
+  "dependencies": { "@pios/platform":"*", "@pios/company":"*", "@pios/contracts":"*", "@pios/runtime":"*", "@pios/tools":"*", "@pios/learning":"*" }
 }

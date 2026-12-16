@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { omitFifth } from "./learning-support.ts";
 import { test } from "node:test";
 import { existsSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -18,6 +19,7 @@ test("存量 v3 原位升 v4：中断连同索引触发器全部回滚，重试�
   const p = project(s, "存量公司");
   const item = deliver(s, p, worker(s, p), "不能覆盖");
   const snapshot = s.getConsoleSnapshot();
+  omitFifth(db);
   db.exec("DROP TABLE browser_sessions; DROP TABLE tool_audit_log; DROP TABLE tool_policies; " +
     "DELETE FROM schema_migrations WHERE version=4");
   const records = db.prepare("SELECT * FROM schema_migrations ORDER BY version").all();
@@ -35,7 +37,8 @@ test("存量 v3 原位升 v4：中断连同索引触发器全部回滚，重试�
   assert.equal(Buffer.from(up.exportArtifact(item.id)).toString(), "不能覆盖");
   const accepted = up.db.prepare("SELECT * FROM schema_migrations ORDER BY version").all();
   assert.deepEqual(accepted.slice(0, 3), records);
-  assert.deepEqual(accepted.map(r => r.checksum), [...prior, fourth]);
+  assert.equal(accepted.length, 5);
+  assert.deepEqual(accepted.slice(0, 4).map(r => r.checksum), [...prior, fourth]);
   for (const table of ["tool_audit_log", "tool_policies", "browser_sessions"]) {
     assert.equal(up.db.prepare("SELECT strict FROM pragma_table_list WHERE name=?").get(table)?.strict, 1);
   }

@@ -4,7 +4,7 @@
 
 | 目录或文件 | 责任与依赖 |
 | --- | --- |
-| `package.json`、`package-lock.json`、`.npmrc`、`tsconfig*.json` | 七个工作区、依赖闭包、安装行为和严格类型配置 |
+| `package.json`、`package-lock.json`、`.npmrc`、`tsconfig*.json` | 八个工作区、依赖闭包、安装行为和严格类型配置 |
 | `packages/contracts/src/product.json`、`product.ts`、`hard-guard/ports.json` | 产品事实、配置校验、禁止端口及冻结入口 |
 | `packages/contracts/src/organization.ts` | 品牌化 ID、模型池、技术保护常量、部门、岗位及不可变版本 |
 | `packages/contracts/src/work.ts` | 收件、根项目、验收、责任树与 DAG、尝试、排空、确认卡和成品 |
@@ -45,7 +45,7 @@
 | `test/company-invariants.test.ts` | 越权、隐式环、验收追溯、运行隔离、熔断、在岗保护、已交付投影 |
 | `test/company-control.test.ts` | 同人并行、精准暂停、失败回滚、重开核实、显式恢复 |
 | `test/company-approvals.test.ts` | 穿透路径、权限与回答分离、动作绑定、过期、单次领用与外发禁止 |
-| `test/company-storage.test.ts` | 真实 v1、在用 v2 库逐版升级至 v4、DDL 漂移、增量分页、文件校验、失败补偿、版本归属 |
+| `test/company-storage.test.ts` | 真实 v1、在用 v2 库逐版升级至 v5、DDL 漂移、增量分页、文件校验、失败补偿、版本归属 |
 
 ## M3 新增模块
 
@@ -102,9 +102,31 @@
 | `apps/desktop/src-tauri/src/business.rs` | 为接管预留在途动作和驱动交接的双重响应时间；交回只等待一次驱动响应 |
 | `apps/desktop/package.json`、`package-lock.json`、`tsconfig.json` | 一方工作区链接、显式包依赖、严格源码类型映射 |
 | `scripts/{check-static,files,stage-desktop}.mjs` | 静态层次与命名空间、侧车暂存白名单及文件内容一致性 |
-| `scripts/{test,test-workspaces}.mjs` | 离线串行测试；原生解析钩子只将五个私有包入口绑定到当前测试副本 |
+| `scripts/{test,test-workspaces}.mjs` | 离线串行测试；原生解析钩子只将六个私有包入口绑定到当前测试副本 |
 | `test/{scenario,tools-support}.ts` | 按角色生成确定性协议回合、独立临时宿主、真实网关与认证客户 |
 | `test/{company-storage,storage,product,process}.test.ts` | 旧版迁移夹具、清单与导入无副作用、独立暂存进程验收 |
 | `test/tools-{workspace,storage,gates}.test.ts` | 文件硬闸和授权、旧版原位升级与失败回滚、审计与续改、真实静态检查反证 |
 | `test/tools-{sandbox,extensions}.test.ts` | OS 限网、进程组与单停；技能固定、扩展协议、风险分级和换版拒绝 |
 | `test/tools-{browser,computer}.test.ts` | 页面接管、六条签名命令、设备闸门、键鼠并发、驱动失联与回收失败 |
+
+## M5 · 三层记忆和改进
+
+| 位置 | 单一职责 |
+| --- | --- |
+| `packages/contracts/src/{learning,runtime,views}.ts` | 三层作用域、规矩、提案、证据与回放视图、可用命令/答复、策略端口、保留工具名和事件类型 |
+| `packages/learning/{package.json,src/index.ts}` | 无资源副作用的私有工作区包，组合确定性策略并导出可选语义适配器 |
+| `packages/learning/src/{invariants,sanitize}.ts` | 安全核、声明式变更白名单、凭据与隐私过滤、原件规范化比对 |
+| `packages/learning/src/{replay,semantic}.ts` | 真实案例清单对照；隔离命名空间、短截止时间和仅返回键的异步查询 |
+| `packages/company/src/{schema-v5,migrations}.ts` | v5 追加式 DDL、分区与封存约束、版本历史/头一致性和审计防改删 |
+| `packages/company/src/{services,learning-ledger}.ts` | 在既有数据库与事务边界内装配同步学习端口，读写前处理过期 |
+| `packages/company/src/{memory,memory-query,learning-sources}.ts` | 规矩与撤销、可信复核摘要、晋升、三键可见性、墓碑过滤、对照关联原件 |
+| `packages/company/src/{reviews,approvals,tools}.ts` | 复核事务内采集私有摘要；复用规矩或工具设置变更的未领票失效路径 |
+| `packages/company/src/{evidence,evolution-records,evolution}.ts` | 核实证据、不可变提案和指纹、回放、状态转换、必要时解除旧版本 |
+| `packages/company/src/{trials,version-heads}.ts` | 按尝试计次、过期收口、简报、主体历史、单调头与准确撤回 |
+| `apps/desktop/{host,learning,commands,orchestrator,brief}.ts` | 装配策略和可选检索、有效期唤醒、签名命令、等待者释放和实际上下文 |
+| `apps/desktop/tool-definitions.ts`、`packages/runtime/src/policy.ts` | 老板命令不可伪装为岗位工具，注册和执行同时检查 |
+| `tsconfig.json`、`apps/desktop/package.json`、`package-lock.json` | 严格类型与本仓私有工作区链接，不增第三方依赖 |
+| `scripts/{check-static,files,stage-desktop,test-workspaces}.mjs` | 层次与依赖清单、侧车副本一致性、暂存、离线同源解析 |
+| `test/learning-support.ts`、`test/learning-{memory,promotion,lineage}.test.ts` | 真实项目与复核夹具；规矩、分区、撤销、外部返回、公开闸门和来源链 |
+| `test/learning-{evolution,storage,gates,ipc}.test.ts` | 版本、试用、反例、审计、迁移、依赖反证及全部签名命令 |
+| `test/{company-storage,storage,tools-storage,process,product}.test.ts`、`test/tools-support.ts` | 旧版升级样本及原断言、独立侧车、无副作用导入和可注入测试宿主 |

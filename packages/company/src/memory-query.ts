@@ -1,0 +1,113 @@
+import {
+  normalizeMemoryText, type CompanyKind, type LearningPolicy, type MemoryId, type MemorySearch,
+  type MemoryView, type PrivateScope, type RecallHit, type RecallPlan, type RuleBook, type RuleView, type RunId,
+} from "../../contracts/src/index.ts";
+import { currentRun } from "./access.ts";
+import { denyUnless, digest, find, input, num, one, requireThat, str, type Ledger, type Row } from "./ledger.ts";
+import { company, department, message, mission } from "./records.ts";
+import { key, shape } from "./validate.ts";
+
+export const normalizedDigest = (value: string) => digest(normalizeMemoryText(value));
+export function blocked(l: Ledger, hash: string, scope?: PrivateScope | null, source?: MemoryId) {
+  return !!find(l, `SELECT 1 FROM memory_tombstones WHERE company_id=? AND
+    (source_memory_id=? OR (normalized_digest=? AND (layer!='private' OR (department_id=? AND mission_id=?)))) LIMIT 1`,
+  company(l).id, source ?? null, hash, scope?.departmentId ?? null, scope?.missionId ?? null);
+}
+export function privateScope(l: Ledger, scope: PrivateScope, writing: boolean) {
+  shape(scope, ["departmentId", "missionId"]);
+  key(scope.departmentId); key(scope.missionId);
+  const d = department(l, scope.departmentId), m = mission(l, scope.missionId);
+  denyUnless(m.companyId === d.companyId && (!writing || d.lifecycle === "active") &&
+    !message(l, m.sourceMessageId).ephemeral && find(l, "SELECT 1 FROM tasks WHERE department_id=? AND mission_id=?",
+      d.id, m.id), "Not a writable or visible partition");
+  return { departmentId: d.id, missionId: m.id };
+}
+export function runScope(l: Ledger, runId: RunId) {
+  key(runId);
+  const actor = currentRun(l, runId);
+  if (actor.run.target.kind === "chat") denyUnless(!message(l, actor.run.target.messageId).ephemeral, "Temporary turn");
+  if (actor.root) denyUnless(!message(l, actor.root.sourceMessageId).ephemeral, "Temporary project");
+  return actor.task ? { departmentId: actor.task.departmentId, missionId: actor.task.missionId } : null;
+}
+
+export function recallPlan(l: Ledger, request: MemorySearch): RecallPlan {
+  shape(request, ["kind", "scope", "layer", "query", "runId", "limit"]);
+  input(request.kind === "memory.search" && typeof request.query === "string" && request.query.length <= 256 &&
+    !request.query.includes("\0") && !(request.scope !== undefined && request.runId !== undefined));
+  const limit = request.limit === undefined ? 40 : request.limit;
+  input(Number.isSafeInteger(limit) && limit >= 1 && limit <= 100);
+  const scope = request.runId !== undefined ? runScope(l, request.runId) :
+    request.scope !== undefined ? privateScope(l, request.scope, false) : null;
+  const layers: RecallHit["layer"][] = request.scope ? ["private"] :
+    (scope ? ["company", "published", "private"] : ["company", "published"]);
+  input(request.layer === undefined || ["company", "published", "private"].includes(request.layer));
+  return { companyId: company(l).id, scope, query: request.query.trim(), limit,
+    layers: layers.filter(value => request.layer === undefined || request.layer === value) };
+}
+
+export function memoryRow(l: Ledger, id: MemoryId) {
+  return one(l, "SELECT * FROM memory_entries WHERE company_id=? AND id=?", company(l).id, key(id));
+}
+export function projectMemory(row: Row): MemoryView {
+  const companyId = str<MemoryView["scope"]["companyId"]>(row, "company_id");
+  const scope: MemoryView["scope"] = row.layer === "company" ?
+    { layer: "company", companyId, kind: str<CompanyKind>(row, "company_kind") } : row.layer === "published" ?
+      { layer: "published", companyId, promotion: str(row, "promotion_version_id") } :
+      { layer: "private", companyId, departmentId: str(row, "department_id"), missionId: str(row, "mission_id") };
+  return { id: str(row, "id"), scope, version: str(row, "version"), title: str(row, "title"), content: str(row, "content"),
+    rev: num(row, "rev"), enabled: !!num(row, "enabled"), createdAt: num(row, "created_at"), updatedAt: num(row, "updated_at") };
+}
+
+/** Literal SQL aliases only. Apply the same source and partition-aware digest check to derived records. */
+export function liveSource(alias: "m" | "src") {
+  return `${alias}.status='verified' AND NOT EXISTS (
+    SELECT 1 FROM memory_tombstones tomb WHERE tomb.company_id=${alias}.company_id AND
+      (tomb.source_memory_id=${alias}.id OR (tomb.normalized_digest=${alias}.normalized_digest AND
+        (tomb.layer!='private' OR (tomb.department_id=${alias}.department_id AND tomb.mission_id=${alias}.mission_id)))))`;
+}
+
+// Partition first; stop scanning when the caller has enough safe rows. Remote text never enters this query.
+export function* visible(l: Ledger, layer: RecallHit["layer"], scope: PrivateScope | null, disabled = false) {
+  if (layer === "private" && !scope) return;
+  const partition = layer === "private" ? scope : null;
+  const rows = l.db.prepare(`SELECT m.* FROM memory_entries m WHERE company_id=? AND layer=? AND
+    department_id IS ? AND mission_id IS ? AND ${liveSource("m")} ${disabled ? "" : "AND m.enabled=1"}
+    AND (m.layer!='published' OR EXISTS(
+      SELECT 1 FROM memory_entries src JOIN version_heads h ON h.version_id=m.promotion_version_id
+      WHERE src.id=m.source_memory_id AND src.company_id=m.company_id AND src.enabled=1 AND ${liveSource("src")}))
+    ORDER BY m.updated_at DESC,m.rowid DESC`).iterate(company(l).id, layer,
+      partition?.departmentId ?? null, partition?.missionId ?? null);
+  for (const row of rows) if (normalizedDigest(str(row, "content")) === row.normalized_digest) yield row;
+}
+export function ruleBook(l: Ledger): RuleBook {
+  const rules = [...visible(l, "company", null, true)].map(projectMemory)
+    .filter((r): r is RuleView => r.scope.layer === "company");
+  return { rulesEpoch: company(l).rulesEpoch, rules };
+}
+
+export function localSearch(l: Ledger, request: MemorySearch, hits: readonly RecallHit[], policy: LearningPolicy) {
+  const plan = recallPlan(l, request);
+  const query = normalizeMemoryText(plan.query);
+  input(!plan.query || query.length > 0);
+  const results: MemoryView[] = [];
+  for (const layer of plan.layers) for (const row of visible(l, layer, plan.scope)) {
+    const entry = projectMemory(row);
+    if (!policy.safeText(entry.content) || !policy.safeText(entry.title)) continue;
+    const lexical = normalizeMemoryText(entry.title + " " + entry.content).includes(query);
+    if (lexical || hits.some(hit => hit.layer === row.layer && hit.sourceMemoryId === row.id &&
+      hit.version === row.version && hit.normalizedDigest === row.normalized_digest)) results.push(entry);
+    if (results.length >= plan.limit) return results;
+  }
+  return results;
+}
+
+export function permittedSource(l: Ledger, id: MemoryId, expectedRev: number) {
+  const src = memoryRow(l, id);
+  requireThat(src.rev === expectedRev && src.enabled === 1 && src.status === "verified", "Stale source");
+  const source = projectMemory(src);
+  denyUnless(source.scope.layer === "private", "Only a verified private fact may be promoted");
+  const scope = privateScope(l, { departmentId: source.scope.departmentId, missionId: source.scope.missionId }, true);
+  requireThat(normalizedDigest(source.content) === src.normalized_digest &&
+    !blocked(l, str(src, "normalized_digest"), scope, source.id), "Withdrawn source");
+  return src;
+}

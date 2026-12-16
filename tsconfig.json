@@ -1,5 +1,5 @@
 {
   "extends": "./tsconfig.base.json",
-  "compilerOptions": { "types": ["node"], "lib": ["ES2023", "ES2024.Promise"], "paths": { "@pios/*": ["./packages/*/src/index.ts"] } },
+  "compilerOptions": { "types": ["node"], "lib": ["ES2023", "ES2024.Promise"], "paths": { "@pios/learning": ["./packages/learning/src/index.ts"], "@pios/*": ["./packages/*/src/index.ts"] } },
   "include": ["packages/**/*.ts","apps/desktop/*.ts","test/**/*.ts"]
 }

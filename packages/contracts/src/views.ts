@@ -4,7 +4,7 @@ import type { ApprovalCard, ArtifactSummary, Dependency, InboxMessage, Mission, 
 export type Cursor = number;
 export type CompanyEventEnvelope = Readonly<{
   seq: Cursor; eventId: Id<"event">; companyId: CompanyId; missionId: MissionId | null;
-  entityType: "company" | "role" | "department" | "message" | "mission" | "task" | "run" | "approval" | "artifact";
+  entityType: "company" | "role" | "department" | "message" | "mission" | "task" | "run" | "approval" | "artifact" | "memory" | "proposal";
   entityId: string; entityRev: number; kind: string; safeSummary: string;
   payload: Readonly<Record<string, string | number | boolean | null>>; createdAt: UtcMillis;
 }>;
