@@ -1,8 +1,8 @@
 import type {
-  ApprovalId, ArtifactId, ArtifactSummary, BusinessCommand, BusinessReply, CompanyCommand,
-  CompanySetup, ConsoleSnapshot, DepartmentId, EventPage, Identity, InboxMessage, MessageId,
-  MessageInput, MessageResult, MissionId, MissionTree, ModelPick, ModelRef, RoleId, RunId,
-  RuntimeView, SettingsChange, StreamPage,
+  ApprovalId, ArtifactId, ArtifactSummary, BrowserSessionView, BusinessCommand, BusinessReply,
+  CompanyCommand, CompanySetup, ConsoleSnapshot, DepartmentId, EventPage, Identity, InboxMessage,
+  MessageId, MessageInput, MessageResult, MissionId, MissionTree, ModelPick, ModelRef, PageSummary,
+  RoleId, RunId, RuntimeView, SettingsChange, StreamPage, ToolPolicy, ToolSwitches, WorkerScene,
 } from "@pios/contracts";
 import { connect } from "../handshake.ts";
 import { emptyHostSnapshot, projectHostSnapshot } from "./host-projection.ts";
@@ -28,19 +28,27 @@ function resolveHostInvoke(): HostCommandInvoke | undefined {
 
 function createHostTransport(invokeRaw: HostCommandInvoke): ConsoleTransport {
   let runtimeView: RuntimeView | null = null;
+  let toolPolicy: ToolPolicy | null = null;
+  let workerScenes: readonly WorkerScene[] = [];
   let initialized = false;
   let snapshot: ConsoleSnapshot = emptyHostSnapshot();
   let artifacts: readonly ArtifactSummary[] = [];
   let missionTrees: Record<string, MissionTree> = {};
+  const completedTrees: Record<string, MissionTree> = {};
   const messageResults: Record<string, MessageResult> = {};
+  const releasedSummaries: Record<string, PageSummary> = {};
 
   function buildProjection(): ConsoleProjection {
     return projectHostSnapshot({
       initialized,
       snapshot,
       runtimeView,
+      toolPolicy,
+      workerScenes,
+      releasedSummaries,
       artifacts,
       missionTrees,
+      completedTrees,
       messageResults,
     });
   }
@@ -65,6 +73,21 @@ function createHostTransport(invokeRaw: HostCommandInvoke): ConsoleTransport {
     return envelope.value;
   }
 
+  async function fetchScenes(): Promise<void> {
+    try {
+      const list = await callBusiness({ kind: "scene.list" }, "browser_control");
+      workerScenes = list.scenes;
+      toolPolicy = list.policy;
+      for (const sc of list.scenes) {
+        if (sc.browser?.state === "takeover_requested" || sc.browser?.state === "human_control") {
+          delete releasedSummaries[sc.roleId];
+        }
+      }
+    } catch {
+      // Preserve last observed scenes if scene polling transiently fails.
+    }
+  }
+
   async function hydrateAuxiliary(): Promise<void> {
     if (!initialized) return;
     const nextTrees: Record<string, MissionTree> = {};
@@ -82,6 +105,22 @@ function createHostTransport(invokeRaw: HostCommandInvoke): ConsoleTransport {
     } catch {
       artifacts = snapshot.recent;
     }
+
+    const deliverableMissions = new Set<MissionId>();
+    for (const art of snapshot.recent) deliverableMissions.add(art.missionId);
+    for (const art of artifacts) {
+      if (art.kind === "deliverable") deliverableMissions.add(art.missionId);
+    }
+    for (const mId of deliverableMissions) {
+      if (completedTrees[mId] || missionTrees[mId]) continue;
+      try {
+        completedTrees[mId] = await callBusiness({ kind: "mission.tree", missionId: mId });
+      } catch {
+        // Ignore optional completed-mission title hydration failure.
+      }
+    }
+
+    await fetchScenes();
 
     const repliedIds = new Set(snapshot.replies.map(r => r.messageId).filter((x): x is MessageId => x !== null));
     const liveMsgIds = new Set(
@@ -104,12 +143,18 @@ function createHostTransport(invokeRaw: HostCommandInvoke): ConsoleTransport {
   async function syncAll(): Promise<ConsoleProjection> {
     runtimeView = await callBusiness({ kind: "runtime.view" }, "runtime_settings");
     try {
+      toolPolicy = await callBusiness({ kind: "tools.policy.get" }, "tools_policy");
+    } catch {
+      // Keep prior toolPolicy if temporarily unavailable.
+    }
+    try {
       snapshot = await callBusiness({ kind: "console.snapshot" }, "onboarding");
       initialized = true;
     } catch (err) {
       if (err instanceof ConsoleApiError && err.code === "not_found") {
         initialized = false;
         snapshot = emptyHostSnapshot();
+        workerScenes = [];
         artifacts = [];
         missionTrees = {};
         return buildProjection();
@@ -118,6 +163,13 @@ function createHostTransport(invokeRaw: HostCommandInvoke): ConsoleTransport {
     }
     await hydrateAuxiliary();
     return buildProjection();
+  }
+
+  function findRoleIdForRun(runId: RunId): RoleId | null {
+    const sc = workerScenes.find(s => s.runId === runId);
+    if (sc) return sc.roleId;
+    const run = snapshot.running.find(r => r.id === runId);
+    return run?.roleId ?? null;
   }
 
   return {
@@ -129,12 +181,22 @@ function createHostTransport(invokeRaw: HostCommandInvoke): ConsoleTransport {
       runtimeView = await callBusiness({ kind: "runtime.view" }, "runtime_settings");
       return buildProjection();
     },
+    async refreshScenes() {
+      if (!initialized) return buildProjection();
+      await fetchScenes();
+      return buildProjection();
+    },
     async initializeCompany(setup: CompanySetup) {
       await callBusiness({ kind: "company.initialize", setup }, "onboarding");
       return syncAll();
     },
     async changeSettings(change: SettingsChange) {
       runtimeView = await callBusiness(change, "runtime_settings");
+      if (initialized) return syncAll();
+      return buildProjection();
+    },
+    async setToolPolicy(expectedRev: number, patch: Partial<ToolSwitches>) {
+      toolPolicy = await callBusiness({ kind: "tools.policy.set", expectedRev, patch }, "tools_policy");
       if (initialized) return syncAll();
       return buildProjection();
     },
@@ -196,6 +258,38 @@ function createHostTransport(invokeRaw: HostCommandInvoke): ConsoleTransport {
     },
     async exportArtifact(id: ArtifactId) {
       return callBusiness({ kind: "artifact.export", id }, "artifact");
+    },
+    async requestArtifactRevision(id: ArtifactId, clientId: string, instruction: string) {
+      const receipt = await callBusiness(
+        { kind: "artifact.revise.request", id, clientId, instruction },
+        "artifact_revise",
+      );
+      const projection = await syncAll();
+      return { projection, receipt };
+    },
+    async takeoverBrowser(runId: RunId, missionId: MissionId, expectedEpoch: number) {
+      const roleId = findRoleIdForRun(runId);
+      const session: BrowserSessionView = await callBusiness(
+        { kind: "browser.takeover", runId, missionId, expectedEpoch },
+        "browser_control",
+      );
+      if (session.state === "human_control" && roleId) {
+        delete releasedSummaries[roleId];
+      }
+      const projection = await syncAll();
+      return { projection, session };
+    },
+    async releaseBrowser(runId: RunId, missionId: MissionId, expectedEpoch: number) {
+      const roleId = findRoleIdForRun(runId);
+      const summary: PageSummary = await callBusiness(
+        { kind: "browser.release", runId, missionId, expectedEpoch },
+        "browser_release",
+      );
+      if (roleId) {
+        releasedSummaries[roleId] = summary;
+      }
+      const projection = await syncAll();
+      return { projection, summary };
     },
     async confirmEffects(missionId: MissionId, runId: RunId, expectedEpoch: number, note: string) {
       await callBusiness({ kind: "effects.confirm", missionId, runId, expectedEpoch, note });

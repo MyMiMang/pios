@@ -124,6 +124,9 @@ export function createEmptyDemoProjection(): ConsoleProjection {
   return {
     initialized: true,
     runtimeView: null,
+    toolPolicy: null,
+    workerScenes: [],
+    completedFinalArtifactIds: [],
     snapshot,
     artifacts: [],
     missionTrees: {},
@@ -515,7 +518,9 @@ export function createDefaultDemoProjection(): ConsoleProjection {
   ];
 
   return {
-    initialized: true, runtimeView: null, snapshot, artifacts: recent, missionTrees: {}, unresolvedEffects: [],
+    initialized: true, runtimeView: null, toolPolicy: null, workerScenes: [],
+    completedFinalArtifactIds: recent.map(a => a.id),
+    snapshot, artifacts: recent, missionTrees: {}, unresolvedEffects: [],
     chat, missionNotes, approvals, scenes, fileDetails, learnings, rules,
     settings: createDemoSettings(), allPaused: false,
   };

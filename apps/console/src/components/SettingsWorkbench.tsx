@@ -1,16 +1,20 @@
 import {
   PRODUCT_MANIFEST as product, type Company, type ModelRef, type RoleView,
-  type RuntimeView, type SettingsChange,
+  type RuntimeView, type SettingsChange, type ToolPolicy, type ToolSwitches,
 } from "@pios/contracts";
 import type { ConsoleSettings, SettingsTab, ThemePref } from "../api/types.ts";
 import { ArrowLeftIcon, CpuIcon, DbIcon, InfoIcon, MonitorIcon } from "./Icons.tsx";
 import { SettingsModelsPanel } from "./SettingsModelsPanel.tsx";
+
+const FALLBACK_CONFLICT_WARNING = "你这台电脑只有一套鼠标和键盘。如果同时开着其它桌面助理软件和 PiOS，建议默认关闭本机操控，避免两款软件争抢鼠标焦点。";
 
 interface SettingsWorkbenchProps {
   readonly isDemo: boolean;
   readonly activeTab: SettingsTab;
   readonly settings: ConsoleSettings;
   readonly runtimeView: RuntimeView | null;
+  readonly toolPolicy: ToolPolicy | null;
+  readonly policySavingKey: keyof ToolSwitches | null;
   readonly company: Company;
   readonly executive: RoleView;
   readonly themePref: ThemePref;
@@ -22,6 +26,7 @@ interface SettingsWorkbenchProps {
       | "askBeforeOutbound" | "askBeforeEditFile" | "deptMemoryOn" | "sharedExpOn"
     >
   ) => void;
+  readonly onToggleToolSwitch: (key: keyof ToolSwitches) => void;
   readonly onSwitchAgy: (id: string) => void;
   readonly onChangeRuntimeSettings: (change: SettingsChange, successMsg?: string) => Promise<RuntimeView | null>;
   readonly onUpdateAllowedModels: (models: readonly ModelRef[]) => Promise<boolean>;
@@ -33,17 +38,24 @@ export function SettingsWorkbench({
   activeTab,
   settings,
   runtimeView,
+  toolPolicy,
+  policySavingKey,
   company,
   executive,
   themePref,
   onSelectTab,
   onClose,
   onToggleSetting,
+  onToggleToolSwitch,
   onSwitchAgy,
   onChangeRuntimeSettings,
   onUpdateAllowedModels,
   onSetTheme,
 }: SettingsWorkbenchProps) {
+  const toolSwitchDisabled = (!isDemo && !toolPolicy) || policySavingKey !== null;
+  const conflictWarningText = (!isDemo && toolPolicy?.conflictWarning)
+    ? toolPolicy.conflictWarning
+    : FALLBACK_CONFLICT_WARNING;
   const groups: readonly { readonly id: SettingsTab; readonly label: string; readonly icon: React.ReactNode }[] = [
     { id: "models", label: "模型与账号", icon: <CpuIcon /> },
     { id: "tools", label: "工具与电脑", icon: <MonitorIcon /> },
@@ -95,11 +107,9 @@ export function SettingsWorkbench({
                 <h1>工具与电脑</h1>
                 <p className="settings-sub">决定员工能用哪些工具，以及哪些关键操作必须先问你。</p>
               </div>
-              {!isDemo && (
-                <div className="notice-box">
-                  内置浏览器、助理电脑与本机操控开关将在下一阶段执行工具模块接入后开放配置；当前阶段默认关闭高危操控并全程受单次确认保护。
-                </div>
-              )}
+              <div className="notice-box" data-tool-safety-note="true">
+                即使关闭下方的询问偏好，涉及文件写入、对外发送和设备输入的关键动作仍受单次安全确认保护；打开开关不会自动安装外部驱动，也不会越权放行全部岗位。
+              </div>
               <section className="set-card">
                 <div className="set-card-title"><span>文件沙箱与技能扩展</span><span className="tag tag-ok">安全保护中</span></div>
                 <div className="set-row">
@@ -108,36 +118,84 @@ export function SettingsWorkbench({
                 </div>
                 <div className="set-row">
                   <div><div className="set-row-name">常用技能与扩展</div><div className="set-row-desc">员工只能使用获准登记的安全能力，不能自己乱装插件。</div></div>
-                  <span className="tag">{isDemo ? "已管好" : "待工具模块接入"}</span>
+                  <span className="tag tag-ok">{isDemo ? "已管好" : "受控启用"}</span>
                 </div>
               </section>
               <section className="set-card">
-                <div className="set-card-title"><span>内置浏览器与助理电脑</span></div>
+                <div className="set-card-title">
+                  <span>内置浏览器与助理电脑</span>
+                  {policySavingKey && <span className="tag">保存中…</span>}
+                </div>
                 <div className="set-row">
                   <div><div className="set-row-name">内置浏览器</div><div className="set-row-desc">员工查资料用的独立浏览器，不碰你平时浏览器的登录和记录；你可以随时接手自己点。</div></div>
-                  <button type="button" className="switch-btn" role="switch" aria-checked={settings.builtinBrowser} disabled={!isDemo} aria-label="内置浏览器" onClick={() => onToggleSetting("builtinBrowser")} />
+                  <button
+                    type="button"
+                    className="switch-btn"
+                    role="switch"
+                    data-tool-switch="builtinBrowser"
+                    aria-checked={settings.builtinBrowser}
+                    disabled={toolSwitchDisabled}
+                    aria-label="内置浏览器"
+                    onClick={() => onToggleToolSwitch("builtinBrowser")}
+                  />
                 </div>
                 <div className="set-row">
                   <div><div className="set-row-name">助理电脑</div><div className="set-row-desc">PiOS 自己独立的虚拟电脑桌面，和其它软件完全分开，不用的时候自动休眠。</div></div>
-                  <button type="button" className="switch-btn" role="switch" aria-checked={settings.assistantDesktop} disabled={!isDemo} aria-label="助理电脑" onClick={() => onToggleSetting("assistantDesktop")} />
+                  <button
+                    type="button"
+                    className="switch-btn"
+                    role="switch"
+                    data-tool-switch="assistantDesktop"
+                    aria-checked={settings.assistantDesktop}
+                    disabled={toolSwitchDisabled}
+                    aria-label="助理电脑"
+                    onClick={() => onToggleToolSwitch("assistantDesktop")}
+                  />
                 </div>
               </section>
               <section className="set-card">
                 <div className="set-card-title"><span>本机电脑操控与安全确认</span></div>
-                <div className="notice-box warn">
-                  <strong>同机防冲突提醒：</strong>你这台电脑只有一套鼠标和键盘。如果同时开着其它桌面助理软件和 PiOS，建议默认关闭本机操控，避免两款软件争抢鼠标焦点。
+                <div className="notice-box warn" data-conflict-warning="true">
+                  <strong>同机防冲突提醒：</strong>{conflictWarningText}
                 </div>
                 <div className="set-row">
                   <div><div className="set-row-name">允许经我点头后操作这台电脑</div><div className="set-row-desc">就算打开，每次动手前也必须经过你单次确认，发现鼠标冲突会立刻停手。</div></div>
-                  <button type="button" className="switch-btn" role="switch" aria-checked={settings.hostControl} disabled={!isDemo} aria-label="本机电脑操控" onClick={() => onToggleSetting("hostControl")} />
+                  <button
+                    type="button"
+                    className="switch-btn"
+                    role="switch"
+                    data-tool-switch="hostControl"
+                    aria-checked={settings.hostControl}
+                    disabled={toolSwitchDisabled}
+                    aria-label="本机电脑操控"
+                    onClick={() => onToggleToolSwitch("hostControl")}
+                  />
                 </div>
                 <div className="set-row">
                   <div><div className="set-row-name">往外发邮件或消息前必须问我</div><div className="set-row-desc">防止任何部门自作主张替你对外发消息。</div></div>
-                  <button type="button" className="switch-btn" role="switch" aria-checked={settings.askBeforeOutbound} disabled={!isDemo} aria-label="外发前先问我" onClick={() => onToggleSetting("askBeforeOutbound")} />
+                  <button
+                    type="button"
+                    className="switch-btn"
+                    role="switch"
+                    data-tool-switch="askBeforeOutbound"
+                    aria-checked={settings.askBeforeOutbound}
+                    disabled={toolSwitchDisabled}
+                    aria-label="外发前先问我"
+                    onClick={() => onToggleToolSwitch("askBeforeOutbound")}
+                  />
                 </div>
                 <div className="set-row">
                   <div><div className="set-row-name">修改原文件前必须问我</div><div className="set-row-desc">默认只输出新文件，真要动你电脑里的原件先征得你同意。</div></div>
-                  <button type="button" className="switch-btn" role="switch" aria-checked={settings.askBeforeEditFile} disabled={!isDemo} aria-label="改原件前先问我" onClick={() => onToggleSetting("askBeforeEditFile")} />
+                  <button
+                    type="button"
+                    className="switch-btn"
+                    role="switch"
+                    data-tool-switch="askBeforeEditFile"
+                    aria-checked={settings.askBeforeEditFile}
+                    disabled={toolSwitchDisabled}
+                    aria-label="改原件前先问我"
+                    onClick={() => onToggleToolSwitch("askBeforeEditFile")}
+                  />
                 </div>
               </section>
             </>

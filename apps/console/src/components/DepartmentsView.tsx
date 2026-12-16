@@ -1,6 +1,8 @@
-import type { DepartmentId, MissionId, RoleId } from "@pios/contracts";
+import type { DepartmentId, MissionId, RoleId, RunId } from "@pios/contracts";
 import { findCatalogModel, formatFullModelDisplay, type ChannelOption } from "../api/catalog.ts";
+import { formatTakeoverReason } from "../api/tools-format.ts";
 import type { ConsoleProjection } from "../api/types.ts";
+import { HostBrowserPanel } from "./HostBrowserPanel.tsx";
 
 const BROWSER_SLOTS = [
   "4 月 18 日 · 下午场（含上午搭建）",
@@ -13,12 +15,16 @@ interface DepartmentsViewProps {
   readonly channels: readonly ChannelOption[];
   readonly selectedRoleId: RoleId | null;
   readonly mobileDetailOpen: boolean;
+  readonly browserBusyRunId: RunId | null;
+  readonly browserReleaseNotice: { readonly roleId: RoleId; readonly text: string } | null;
   readonly onSelectRole: (id: RoleId) => void;
   readonly onMobileBack: () => void;
   readonly onOpenHire: (deptId: DepartmentId) => void;
   readonly onOpenSwap: (roleId: RoleId) => void;
   readonly onPauseMission: (missionId: MissionId) => void;
   readonly onTakeover: (roleId: RoleId) => void;
+  readonly onHostTakeover: (roleId: RoleId) => void;
+  readonly onHostRelease: (roleId: RoleId) => void;
   readonly onUpdateBrowser: (roleId: RoleId, patch: { selectedSlot?: string; rehearsalIncluded?: boolean }) => void;
 }
 
@@ -28,12 +34,16 @@ export function DepartmentsView({
   channels,
   selectedRoleId,
   mobileDetailOpen,
+  browserBusyRunId,
+  browserReleaseNotice,
   onSelectRole,
   onMobileBack,
   onOpenHire,
   onOpenSwap,
   onPauseMission,
   onTakeover,
+  onHostTakeover,
+  onHostRelease,
   onUpdateBrowser,
 }: DepartmentsViewProps) {
   const allSpecs = data.snapshot.departments.flatMap(d => d.specialists);
@@ -42,8 +52,11 @@ export function DepartmentsView({
   const selectedDept = selectedRole
     ? data.snapshot.departments.find(d => d.id === selectedRole.departmentId) ?? null
     : null;
-  const selectedMission = selectedDept?.missionId
-    ? data.snapshot.missions.find(m => m.id === selectedDept.missionId) ?? null
+  const activeMissionId = selectedScene?.liveWorker?.missionId
+    ?? selectedDept?.missionId
+    ?? (selectedRole ? data.snapshot.tasks.find(t => t.ownerRoleId === selectedRole.id)?.missionId ?? null : null);
+  const selectedMission = activeMissionId
+    ? data.snapshot.missions.find(m => m.id === activeMissionId) ?? null
     : null;
 
   const gmModel = findCatalogModel(
@@ -51,6 +64,12 @@ export function DepartmentsView({
     data.snapshot.executive.profile.modelRoute.provider,
     data.snapshot.executive.profile.modelRoute.model,
   ).model.shortName;
+
+  const isPendingOwnerAction = (roleId: RoleId) => {
+    const sc = data.scenes[roleId];
+    return Boolean(sc?.awaitingTakeover) && sc?.liveBrowser?.state !== "human_control";
+  };
+  const awaitingList = allSpecs.filter(sp => isPendingOwnerAction(sp.id));
 
   return (
     <div className={`split-view${mobileDetailOpen ? " mobile-detail" : ""}`}>
@@ -63,9 +82,10 @@ export function DepartmentsView({
           <span className="tag">{data.snapshot.departments.length} 个部门</span>
         </div>
 
-        {!isDemo && (
-          <div className="notice-box">
-            部门与员工由总经理和部门负责人按需动态拉起；手动作业接管与网页旁观将在下一阶段执行工具模块接入后启用。
+        {!isDemo && awaitingList.length > 0 && (
+          <div className="notice-box warn" data-dept-takeover-alert="true">
+            <strong>有 {awaitingList.length} 位员工在等你接手网页：</strong>
+            点击下方标有「待你接手」的员工即可亲手完成登录或验证，再交回继续处理。
           </div>
         )}
 
@@ -104,17 +124,30 @@ export function DepartmentsView({
                     dept.specialists.map(sp => {
                       const sc = data.scenes[sp.id];
                       const isSel = selectedRole?.id === sp.id;
-                      const tagCls = sc?.status === "done" ? "tag-ok" : (sc?.status === "paused" ? "" : "tag-accent");
+                      const isWaitingOwner = isPendingOwnerAction(sp.id);
+                      const tagCls = isWaitingOwner
+                        ? "tag-warn"
+                        : sc?.status === "done"
+                          ? "tag-ok"
+                          : (sc?.status === "paused" ? "" : "tag-accent");
+                      const reasonText = isWaitingOwner
+                        ? formatTakeoverReason(sc?.liveBrowser?.takeoverReason ?? null)
+                        : null;
                       return (
                         <button
                           key={sp.id}
                           type="button"
-                          className={`emp-row${isSel ? " is-selected" : ""}`}
+                          className={`emp-row${isSel ? " is-selected" : ""}${isWaitingOwner ? " is-awaiting" : ""}`}
+                          data-role-id={sp.id}
                           onClick={() => onSelectRole(sp.id)}
                         >
                           <div className="emp-row-left">
                             <span className="emp-role">{sp.profile.title}</span>
-                            <span className="emp-model">{formatFullModelDisplay(sp.profile.modelRoute, channels)}</span>
+                            <span className="emp-model">
+                              {reasonText
+                                ? `${reasonText} · ${formatFullModelDisplay(sp.profile.modelRoute, channels)}`
+                                : formatFullModelDisplay(sp.profile.modelRoute, channels)}
+                            </span>
                           </div>
                           <span className={`tag ${tagCls}`}>{sc?.statusLabel ?? "待命中"}</span>
                         </button>
@@ -142,7 +175,15 @@ export function DepartmentsView({
                     ← 返回
                   </button>
                   <h2 style={{ margin: 0, fontSize: 17, fontWeight: 700 }}>{selectedRole.profile.title}</h2>
-                  <span className={`tag ${selectedScene.status === "done" ? "tag-ok" : (selectedScene.status === "paused" ? "" : "tag-accent")}`}>
+                  <span
+                    className={`tag ${
+                      isPendingOwnerAction(selectedRole.id)
+                        ? "tag-warn"
+                        : selectedScene.status === "done"
+                          ? "tag-ok"
+                          : (selectedScene.status === "paused" ? "" : "tag-accent")
+                    }`}
+                  >
                     {selectedScene.statusLabel}
                   </span>
                 </div>
@@ -171,7 +212,27 @@ export function DepartmentsView({
 
             <div style={{ fontSize: 14, color: "var(--text-primary)", lineHeight: 1.6 }}>{selectedScene.task}</div>
 
-            {selectedScene.hasBrowser ? (
+            {!isDemo ? (
+              <>
+                <HostBrowserPanel
+                  roleId={selectedRole.id}
+                  worker={selectedScene.liveWorker}
+                  browser={selectedScene.liveBrowser ?? null}
+                  pageSummary={selectedScene.lastPageSummary ?? null}
+                  screenshotIndex={selectedScene.screenshotIndex ?? null}
+                  busyRunId={browserBusyRunId}
+                  releaseNotice={
+                    browserReleaseNotice?.roleId === selectedRole.id ? browserReleaseNotice.text : null
+                  }
+                  onTakeover={onHostTakeover}
+                  onRelease={onHostRelease}
+                />
+
+                <div className="notice-box" style={{ display: "flex", flexDirection: "column", gap: 8, color: "var(--text-primary)" }}>
+                  {(selectedScene.docPreview ?? []).map(line => <div key={line}>{line}</div>)}
+                </div>
+              </>
+            ) : selectedScene.hasBrowser ? (
               <>
                 <div className={`browser-box${selectedScene.takeover === "taken" ? " is-taken" : ""}`}>
                   <div className="browser-top">

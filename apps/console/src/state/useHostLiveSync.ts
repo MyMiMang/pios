@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { Identity } from "@pios/contracts";
+import type { CompanyEventEnvelope, Identity } from "@pios/contracts";
 import { isConsoleApiError } from "../api/ipc-errors.ts";
 import type { ConsoleTransport, StreamDraft } from "../api/types.ts";
 
@@ -8,13 +8,20 @@ interface HostLiveSyncParams {
   readonly identity: Identity | null;
   readonly initialized: boolean;
   readonly initialCursor: number;
-  readonly onReconcile: () => Promise<number>;
+  readonly onReconcile: (events?: readonly CompanyEventEnvelope[]) => Promise<number>;
 }
 
 const LONG_POLL_MS = 4000;
 
 function sleep(ms: number): Promise<void> {
   return new Promise(resolve => { window.setTimeout(resolve, ms); });
+}
+
+export function isSceneTriggerEvent(kind: string): boolean {
+  return kind.startsWith("tool.")
+    || kind.startsWith("browser.")
+    || kind === "tools.policy.changed"
+    || kind === "artifact.revision_requested";
 }
 
 export function useHostLiveSync({
@@ -27,8 +34,8 @@ export function useHostLiveSync({
   const [streams, setStreams] = useState<readonly StreamDraft[]>([]);
   const reconcileRef = useRef(onReconcile);
   reconcileRef.current = onReconcile;
-  const cursorRef = useRef(initialCursor);
-  if (initialCursor > cursorRef.current) cursorRef.current = initialCursor;
+  const initCursorRef = useRef(initialCursor);
+  initCursorRef.current = initialCursor;
 
   useEffect(() => {
     if (!transport || transport.mode !== "host" || !initialized) {
@@ -40,30 +47,30 @@ export function useHostLiveSync({
     if (!eventsAfter || !streamAfter) return;
 
     let cancelled = false;
-    cursorRef.current = initialCursor;
+    // Keep events.after cursor strictly independent; never jump over unconsumed events with scene watermarks.
+    let eventCursor = initCursorRef.current;
 
     async function runEventLoop() {
       while (!cancelled) {
         try {
-          let page = await eventsAfter!(cursorRef.current, LONG_POLL_MS);
+          let page = await eventsAfter!(eventCursor, LONG_POLL_MS);
           if (cancelled) return;
-          let gotEvents = page.events.length > 0;
-          cursorRef.current = page.nextCursor;
+          const batch: CompanyEventEnvelope[] = [...page.events];
+          eventCursor = page.nextCursor;
           while (page.hasMore && !cancelled) {
-            page = await eventsAfter!(cursorRef.current, 0);
+            page = await eventsAfter!(eventCursor, 0);
             if (cancelled) return;
-            cursorRef.current = page.nextCursor;
-            if (page.events.length > 0) gotEvents = true;
+            eventCursor = page.nextCursor;
+            batch.push(...page.events);
           }
-          if (gotEvents && !cancelled) {
-            const syncedCursor = await reconcileRef.current();
-            if (syncedCursor > cursorRef.current) cursorRef.current = syncedCursor;
+          if (batch.length > 0 && !cancelled) {
+            await reconcileRef.current(batch);
           }
         } catch (err) {
           if (cancelled) return;
           if (isConsoleApiError(err) && err.code === "cursor_expired") {
             try {
-              cursorRef.current = await reconcileRef.current();
+              eventCursor = await reconcileRef.current();
             } catch {
               await sleep(1000);
             }
@@ -94,8 +101,7 @@ export function useHostLiveSync({
             bootId = page.bootId;
             streamCursor = page.nextCursor;
             try {
-              const syncedCursor = await reconcileRef.current();
-              if (syncedCursor > cursorRef.current) cursorRef.current = syncedCursor;
+              await reconcileRef.current();
             } catch {
               // Retry on next cycle.
             }
@@ -136,10 +142,9 @@ export function useHostLiveSync({
           if (page.frames.length > 0) flush();
           if (sawSettled && !cancelled) {
             try {
-              const syncedCursor = await reconcileRef.current();
-              if (syncedCursor > cursorRef.current) cursorRef.current = syncedCursor;
+              await reconcileRef.current();
             } catch {
-              // Next event loop will also reconcile.
+              // Event loop will also reconcile.
             }
           }
         } catch {

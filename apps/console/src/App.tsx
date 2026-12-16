@@ -83,6 +83,8 @@ export function App() {
   const pendingCount = data.approvals.filter(a => a.state === "pending").length;
   const activeMissionCount = data.snapshot.missions.filter(m => m.controlState === "active").length;
   const pendingLearnCount = data.learnings.filter(l => l.status === "pending").length;
+  const awaitingTakeoverRoles = Object.values(data.scenes).filter(s => s.awaitingTakeover);
+  const awaitingTakeoverCount = awaitingTakeoverRoles.length;
 
   const renderNavIcon = (id: NavView) => {
     if (id === "chat") return <ChatIcon />;
@@ -101,12 +103,15 @@ export function App() {
           activeTab={app.settingsTab}
           settings={data.settings}
           runtimeView={data.runtimeView}
+          toolPolicy={data.toolPolicy}
+          policySavingKey={app.policySavingKey}
           company={data.snapshot.company}
           executive={data.snapshot.executive}
           themePref={app.themePref}
           onSelectTab={app.setSettingsTab}
           onClose={() => app.setSettingsOpen(false)}
           onToggleSetting={k => void app.toggleSetting(k)}
+          onToggleToolSwitch={k => void app.toggleToolPolicySwitch(k)}
           onSwitchAgy={id => void app.switchAgyAccount(id)}
           onChangeRuntimeSettings={(change, msg) => app.changeRuntimeSettings(change, msg)}
           onUpdateAllowedModels={models => app.updateAllowedModels(models)}
@@ -140,7 +145,12 @@ export function App() {
                   {renderNavIcon(item.id)}
                   <span>{item.label}</span>
                   {item.id === "chat" && pendingCount > 0 && <span className="nav-dot warn" />}
-                  {item.id === "departments" && activeMissionCount > 0 && <span className="nav-dot" />}
+                  {item.id === "departments" && awaitingTakeoverCount > 0 && (
+                    <span className="nav-dot warn" title="有员工等你接手网页" />
+                  )}
+                  {item.id === "departments" && awaitingTakeoverCount === 0 && activeMissionCount > 0 && (
+                    <span className="nav-dot" />
+                  )}
                   {item.id === "growth" && pendingLearnCount > 0 && <span className="nav-dot warn" />}
                 </button>
               ))}
@@ -188,6 +198,24 @@ export function App() {
               </div>
 
               <div className="topbar-right">
+                {!isDemo && awaitingTakeoverCount > 0 && app.view !== "departments" && (
+                  <button
+                    type="button"
+                    id="btn-top-takeover"
+                    className="pending-pill tabular"
+                    onClick={() => {
+                      const firstWaiting = awaitingTakeoverRoles[0];
+                      if (firstWaiting) app.setSelectedRoleId(firstWaiting.roleId);
+                      app.setView("departments");
+                      app.setMobileDetailOpen(true);
+                      void app.refreshScenes();
+                    }}
+                  >
+                    <span className="dot warn" />
+                    <span>{awaitingTakeoverCount} 位等你接手网页</span>
+                  </button>
+                )}
+
                 {pendingCount > 0 && (
                   <button
                     type="button"
@@ -287,12 +315,17 @@ export function App() {
                     app.setSelectedRoleId(roleId);
                     app.setView("departments");
                     app.setMobileDetailOpen(true);
+                    if (!isDemo) void app.refreshScenes();
                   }}
-                  onGoFiles={() => app.setView("files")}
+                  onGoFiles={() => {
+                    app.setView("files");
+                    if (!isDemo) void app.refreshProjection();
+                  }}
                   onSetReplyMission={app.setReplyMissionId}
                   onOpenModelSettings={() => {
                     app.setSettingsTab("models");
                     app.setSettingsOpen(true);
+                    if (!isDemo) void app.refreshProjection();
                   }}
                 />
               )}
@@ -304,6 +337,8 @@ export function App() {
                   channels={app.executiveChannels}
                   selectedRoleId={app.selectedRoleId}
                   mobileDetailOpen={app.mobileDetailOpen}
+                  browserBusyRunId={app.browserBusyRunId}
+                  browserReleaseNotice={app.browserReleaseNotice}
                   onSelectRole={roleId => {
                     app.setSelectedRoleId(roleId);
                     app.setMobileDetailOpen(true);
@@ -313,6 +348,8 @@ export function App() {
                   onOpenSwap={roleId => app.setModal({ kind: "swap", roleId })}
                   onPauseMission={id => void app.pauseMission(id)}
                   onTakeover={roleId => void app.triggerTakeover(roleId)}
+                  onHostTakeover={roleId => void app.takeoverHostBrowser(roleId)}
+                  onHostRelease={roleId => void app.releaseHostBrowser(roleId)}
                   onUpdateBrowser={(roleId, patch) => void app.updateBrowserScene(roleId, patch)}
                 />
               )}
@@ -361,6 +398,9 @@ export function App() {
                 onClick={() => {
                   app.setView(item.id);
                   app.setMobileDetailOpen(false);
+                  if (!isDemo && (item.id === "files" || item.id === "departments")) {
+                    void app.refreshProjection();
+                  }
                 }}
               >
                 {renderNavIcon(item.id)}
@@ -374,6 +414,7 @@ export function App() {
               onClick={() => {
                 app.setSettingsOpen(true);
                 app.setDrawerOpen(false);
+                if (!isDemo) void app.refreshProjection();
               }}
             >
               <SettingsIcon />
@@ -382,15 +423,17 @@ export function App() {
           </nav>
 
           <ActionDialogs
+            isDemo={isDemo}
             data={data}
             modal={app.modal}
             drawerOpen={app.drawerOpen}
+            revisingBusy={app.revisingBusy}
             onCloseModal={() => app.setModal(null)}
             onCloseDrawer={() => app.setDrawerOpen(false)}
             onRespondApproval={(id, ok, ans) => void app.respondApproval(id, ok, ans)}
             onHire={input => void app.hireSpecialist(input)}
             onSwapModel={(roleId, model) => void app.swapRoleModel(roleId, model)}
-            onRevise={(id, txt) => void app.reviseFile(id, txt)}
+            onRevise={(id, txt) => void app.requestRevision(id, txt)}
             onPauseAll={() => void app.pauseAll()}
           />
         </div>

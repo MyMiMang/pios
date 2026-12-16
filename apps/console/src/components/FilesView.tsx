@@ -50,6 +50,9 @@ export function FilesView({
     && selectedMission?.controlState === "active"
     && (selected.verificationLevel === "checked" || selected.verificationLevel === "peer_reviewed"),
   );
+  const canRevise = Boolean(
+    selected && (isDemo || data.completedFinalArtifactIds.includes(selected.id)),
+  );
 
   return (
     <div className={`split-view${mobileDetailOpen ? " mobile-detail" : ""}`}>
@@ -124,8 +127,13 @@ export function FilesView({
                     {showingDiff ? "回到正文预览" : `看改了哪里（第 1 版 → 第 ${selected.version} 版）`}
                   </button>
                 )}
-                {isDemo && (
-                  <button type="button" className="btn btn-sm btn-primary" onClick={() => onOpenRevise(selected.id)}>
+                {canRevise && (
+                  <button
+                    type="button"
+                    id="btn-file-revise"
+                    className="btn btn-sm btn-primary"
+                    onClick={() => onOpenRevise(selected.id)}
+                  >
                     让部门接着改
                   </button>
                 )}
@@ -140,6 +148,7 @@ export function FilesView({
                 )}
                 <button
                   type="button"
+                  id="btn-file-export"
                   className="btn btn-sm"
                   onClick={() => onExport(selected.id, selected.title, selected.mediaType)}
                 >
@@ -150,7 +159,9 @@ export function FilesView({
 
             {!isDemo && (
               <div className="notice-box">
-                可点右上角「导出」下载真实核验后的文件内容；基于已有成品直接发起「让部门接着改」将在下一阶段执行工具模块接入后启用。
+                {canRevise
+                  ? "这是已结项的最终正式交付：可点右上角「导出」下载核验后的原件，或点「让部门接着改」让总经理另开项目按新要求改一版，原版仍完整保留。"
+                  : "可点右上角「导出」下载核验后的文件内容；待所属项目结项并形成最终正式交付后，可直接在这里点「让部门接着改」。"}
               </div>
             )}
 

@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   ApprovalId, ArtifactId, CompanySetup, DepartmentId, MissionId, ModelPick, ModelRef,
-  RoleId, RunId, RuntimeView, SettingsChange,
+  RoleId, RunId, RuntimeView, SettingsChange, ToolSwitches,
 } from "@pios/contracts";
 import { CHANNEL_CATALOG, deriveExecutiveModelCatalog, findCatalogModel, formatThinkingLabel } from "../api/catalog.ts";
 import { bootstrapConsoleHost } from "../api/client.ts";
 import { isConsoleApiError } from "../api/ipc-errors.ts";
+import { formatToolSwitchName } from "../api/tools-format.ts";
 import type {
   ConsoleProjection, HostGateStatus, NavView, SettingsTab, ThemePref,
 } from "../api/types.ts";
@@ -39,9 +40,17 @@ export function useConsoleApp() {
   const [themePref, setThemePref] = useState<ThemePref>(() => readThemePref());
   const [resolvedTheme, setResolvedTheme] = useState<"light" | "dark">(() => resolveTheme(readThemePref()));
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [policySavingKey, setPolicySavingKey] = useState<keyof ToolSwitches | null>(null);
+  const [browserBusyRunId, setBrowserBusyRunId] = useState<RunId | null>(null);
+  const [browserReleaseNotice, setBrowserReleaseNotice] = useState<{
+    readonly roleId: RoleId;
+    readonly text: string;
+  } | null>(null);
+  const [revisingBusy, setRevisingBusy] = useState(false);
 
   const toastTimerRef = useRef<number | null>(null);
   const pendingDraftRef = useRef<{ readonly key: string; readonly clientId: string } | null>(null);
+  const pendingReviseRef = useRef<{ readonly key: string; readonly clientId: string } | null>(null);
 
   const showToast = useCallback((msg: string) => {
     if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
@@ -49,7 +58,7 @@ export function useConsoleApp() {
     toastTimerRef.current = window.setTimeout(() => {
       setToastMsg(null);
       toastTimerRef.current = null;
-    }, 3200);
+    }, 3600);
   }, []);
 
   const dismissToast = useCallback(() => {
@@ -80,7 +89,9 @@ export function useConsoleApp() {
   }, []);
 
   const syncSelectionDefaults = useCallback((proj: ConsoleProjection) => {
-    const firstSp = proj.snapshot.departments.flatMap(d => d.specialists)[0];
+    const allSpecs = proj.snapshot.departments.flatMap(d => d.specialists);
+    const awaitingSp = allSpecs.find(sp => proj.scenes[sp.id]?.awaitingTakeover);
+    const firstSp = awaitingSp ?? allSpecs[0];
     setSelectedRoleId(prev => (prev && proj.scenes[prev] ? prev : (firstSp ? firstSp.id : null)));
     const firstArt = proj.artifacts[0] ?? proj.snapshot.recent[0];
     setSelectedArtifactId(prev =>
@@ -97,6 +108,17 @@ export function useConsoleApp() {
     setData(proj);
     syncSelectionDefaults(proj);
     return proj.snapshot.cursor;
+  }, [transport, syncSelectionDefaults]);
+
+  const refreshScenes = useCallback(async () => {
+    if (!transport) return;
+    try {
+      const proj = transport.refreshScenes ? await transport.refreshScenes() : await transport.load();
+      setData(proj);
+      syncSelectionDefaults(proj);
+    } catch {
+      // Keep current view if transient scene refresh fails.
+    }
   }, [transport, syncSelectionDefaults]);
 
   const handleApiError = useCallback(async (err: unknown) => {
@@ -341,11 +363,12 @@ export function useConsoleApp() {
             },
       });
       setData(next);
+      syncSelectionDefaults(next);
       showToast(isQuestionAnswer ? "已把你的回答转给团队" : (approve ? "已允许这一次" : "已按你的意思拒绝"));
     } catch (err) {
       await handleApiError(err);
     }
-  }, [transport, data, showToast, handleApiError]);
+  }, [transport, data, syncSelectionDefaults, showToast, handleApiError]);
 
   const acceptArtifact = useCallback(async (id: ArtifactId, note: string) => {
     if (!transport?.acceptArtifact) return;
@@ -399,6 +422,124 @@ export function useConsoleApp() {
     syncSelectionDefaults, showToast,
   });
 
+  const toggleToolPolicySwitch = useCallback(async (key: keyof ToolSwitches) => {
+    if (!transport || !data) return;
+    if (transport.mode === "demo" || !transport.setToolPolicy) {
+      await demoActions.toggleSetting(key);
+      return;
+    }
+    const policy = data.toolPolicy;
+    if (!policy) {
+      await refreshProjection();
+      showToast("正在同步工具设置，请稍后再试");
+      return;
+    }
+    const nextVal = !policy[key];
+    setPolicySavingKey(key);
+    try {
+      const next = await transport.setToolPolicy(policy.rev, { [key]: nextVal });
+      setData(next);
+      syncSelectionDefaults(next);
+      const label = formatToolSwitchName(key);
+      showToast(nextVal ? `已开启「${label}」` : `已关闭「${label}」，相关任务与确认已同步更新`);
+    } catch (err) {
+      await handleApiError(err);
+    } finally {
+      setPolicySavingKey(null);
+    }
+  }, [transport, data, demoActions, refreshProjection, syncSelectionDefaults, showToast, handleApiError]);
+
+  const takeoverHostBrowser = useCallback(async (roleId: RoleId) => {
+    if (!transport?.takeoverBrowser || !data) return;
+    const worker = data.scenes[roleId]?.liveWorker;
+    if (!worker) {
+      await refreshScenes();
+      return;
+    }
+    setBrowserBusyRunId(worker.runId);
+    setBrowserReleaseNotice(prev => (prev?.roleId === roleId ? null : prev));
+    try {
+      const res = await transport.takeoverBrowser(worker.runId, worker.missionId, worker.missionEpoch);
+      setData(res.projection);
+      syncSelectionDefaults(res.projection);
+      if (res.session.state === "human_control") {
+        showToast("现在由你亲自操作独立网页，完成后点「交回给它继续」");
+      } else {
+        showToast("已同步独立浏览器最新状态");
+      }
+    } catch (err) {
+      await handleApiError(err);
+    } finally {
+      setBrowserBusyRunId(null);
+    }
+  }, [transport, data, refreshScenes, syncSelectionDefaults, showToast, handleApiError]);
+
+  const releaseHostBrowser = useCallback(async (roleId: RoleId) => {
+    if (!transport?.releaseBrowser || !data) return;
+    const worker = data.scenes[roleId]?.liveWorker;
+    if (!worker) {
+      await refreshScenes();
+      return;
+    }
+    setBrowserBusyRunId(worker.runId);
+    try {
+      const res = await transport.releaseBrowser(worker.runId, worker.missionId, worker.missionEpoch);
+      setBrowserReleaseNotice(null);
+      setData(res.projection);
+      syncSelectionDefaults(res.projection);
+      showToast("已交回给员工继续推进，并收到最新页面摘要");
+    } catch (err) {
+      if (isConsoleApiError(err) && err.code === "conflict") {
+        setBrowserReleaseNotice({
+          roleId,
+          text: "页面上的验证或登录还没完成，完成后再点交回。",
+        });
+      }
+      await handleApiError(err);
+    } finally {
+      setBrowserBusyRunId(null);
+    }
+  }, [transport, data, refreshScenes, syncSelectionDefaults, showToast, handleApiError]);
+
+  const requestRevision = useCallback(async (artifactId: ArtifactId, instructions: string): Promise<boolean> => {
+    if (!transport) return false;
+    if (transport.mode === "demo" || !transport.requestArtifactRevision) {
+      await demoActions.reviseFile(artifactId, instructions);
+      return true;
+    }
+    const trimmed = instructions.trim();
+    if (!trimmed) {
+      showToast("请先写明想怎么修改这份文件");
+      return false;
+    }
+    const draftKey = JSON.stringify([artifactId, trimmed]);
+    const clientId = pendingReviseRef.current?.key === draftKey
+      ? pendingReviseRef.current.clientId
+      : makeClientId();
+    pendingReviseRef.current = { key: draftKey, clientId };
+
+    setRevisingBusy(true);
+    try {
+      const res = await transport.requestArtifactRevision(artifactId, clientId, trimmed);
+      pendingReviseRef.current = null;
+      setData(res.projection);
+      syncSelectionDefaults(res.projection);
+      setModal(null);
+      setMobileDetailOpen(false);
+      setView("chat");
+      showToast("已交给总经理另开项目安排部门按新要求改一版，原版仍完整保留随时可导出");
+      return true;
+    } catch (err) {
+      if (isConsoleApiError(err) && (err.code === "conflict" || err.code === "bad_request")) {
+        pendingReviseRef.current = null;
+      }
+      await handleApiError(err);
+      return false;
+    } finally {
+      setRevisingBusy(false);
+    }
+  }, [transport, demoActions, syncSelectionDefaults, showToast, handleApiError]);
+
   return {
     gate, data, activeStreams, executiveChannels,
     view, setView, settingsOpen, setSettingsOpen, settingsTab, setSettingsTab,
@@ -407,10 +548,12 @@ export function useConsoleApp() {
     fileShowDiff, setFileShowDiff, mobileDetailOpen, setMobileDetailOpen,
     replyMissionId, setReplyMissionId, modal, setModal,
     themePref, resolvedTheme, setTheme, toggleLightDark,
-    toastMsg, showToast, dismissToast, verifyHost, refreshProjection,
+    toastMsg, showToast, dismissToast, verifyHost, refreshProjection, refreshScenes,
+    policySavingKey, browserBusyRunId, browserReleaseNotice, revisingBusy,
     initializeCompany, changeRuntimeSettings, updateAllowedModels,
     configureExecutive, submitChat, turnTopic, pauseMission, resumeMission, cancelMission, confirmEffects,
     respondApproval, acceptArtifact, exportArtifact, pauseAll, resumeAll,
+    toggleToolPolicySwitch, takeoverHostBrowser, releaseHostBrowser, requestRevision,
     ...demoActions,
   };
 }
