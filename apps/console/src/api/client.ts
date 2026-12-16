@@ -1,10 +1,11 @@
 import type {
-  ApprovalId, ArtifactId, ArtifactSummary, BrowserSessionView, BusinessCommand, BusinessReply,
-  CompanyCommand, CompanyKind, CompanySetup, ConsoleSnapshot, DepartmentId, EventPage,
-  EvolutionView, Identity, InboxMessage, MemoryId, MemoryPartition, MemoryView, MessageId,
-  MessageInput, MessageResult, MissionId, MissionTree, ModelPick, ModelRef, PageSummary,
-  PrivateScope, PromotionView, ProposalId, ProposalInput, ProposalView, RoleId, RuleBook, RunId,
-  RuntimeView, SettingsChange, StreamPage, ToolPolicy, ToolSwitches, WorkerScene,
+  ApiDiscoveryInput, ApprovalId, ArtifactId, ArtifactSummary, BrowserSessionView, BusinessCommand,
+  BusinessReply, ChannelTestResult, CliChannelKind, CliStatus, CompanyCommand, CompanyKind,
+  CompanySetup, ConsoleSnapshot, DepartmentId, DiscoveryResult, EventPage, EvolutionView, Identity,
+  InboxMessage, MemoryId, MemoryPartition, MemoryView, MessageId, MessageInput, MessageResult,
+  MissionId, MissionTree, ModelPick, ModelRef, PageSummary, PrivateScope, PromotionView, ProposalId,
+  ProposalInput, ProposalView, RoleId, RuleBook, RunId, RuntimeView, SettingsChange, StreamPage,
+  ToolPolicy, ToolSwitches, WorkerScene,
 } from "@pios/contracts";
 import { connect } from "../handshake.ts";
 import { emptyHostSnapshot, projectHostSnapshot } from "./host-projection.ts";
@@ -30,6 +31,7 @@ function resolveHostInvoke(): HostCommandInvoke | undefined {
 
 function createHostTransport(invokeRaw: HostCommandInvoke): ConsoleTransport {
   let runtimeView: RuntimeView | null = null;
+  let cliStatus: CliStatus | null = null;
   let toolPolicy: ToolPolicy | null = null;
   let ruleBook: RuleBook | null = null;
   let evolution: EvolutionView | null = null;
@@ -47,6 +49,7 @@ function createHostTransport(invokeRaw: HostCommandInvoke): ConsoleTransport {
       initialized,
       snapshot,
       runtimeView,
+      cliStatus,
       toolPolicy,
       ruleBook,
       evolution,
@@ -164,6 +167,11 @@ function createHostTransport(invokeRaw: HostCommandInvoke): ConsoleTransport {
   async function syncAll(): Promise<ConsoleProjection> {
     runtimeView = await callBusiness({ kind: "runtime.view" }, "runtime_settings");
     try {
+      cliStatus = await callBusiness({ kind: "cli.status" }, "cli_manage");
+    } catch {
+      // Keep prior cliStatus if temporarily unavailable.
+    }
+    try {
       toolPolicy = await callBusiness({ kind: "tools.policy.get" }, "tools_policy");
     } catch {
       // Keep prior toolPolicy if temporarily unavailable.
@@ -202,6 +210,11 @@ function createHostTransport(invokeRaw: HostCommandInvoke): ConsoleTransport {
     },
     async refreshRuntimeView() {
       runtimeView = await callBusiness({ kind: "runtime.view" }, "runtime_settings");
+      try {
+        cliStatus = await callBusiness({ kind: "cli.status" }, "cli_manage");
+      } catch {
+        // Keep last observed cliStatus on transient error.
+      }
       return buildProjection();
     },
     async refreshScenes() {
@@ -214,9 +227,65 @@ function createHostTransport(invokeRaw: HostCommandInvoke): ConsoleTransport {
       return syncAll();
     },
     async changeSettings(change: SettingsChange) {
-      runtimeView = await callBusiness(change, "runtime_settings");
+      runtimeView = await callBusiness(change, change.kind === "channel.remove" ? "channel_remove" : "runtime_settings");
+      try {
+        cliStatus = await callBusiness({ kind: "cli.status" }, "cli_manage");
+      } catch {
+        // Keep prior cliStatus if unavailable.
+      }
       if (initialized) return syncAll();
       return buildProjection();
+    },
+    async discoverChannelModels(input: ApiDiscoveryInput): Promise<DiscoveryResult> {
+      return callBusiness({ kind: "channel.models.discover", ...input }, "api_discovery");
+    },
+    async testChannel(input: ApiDiscoveryInput & { readonly modelId?: string }): Promise<ChannelTestResult> {
+      return callBusiness({ kind: "channel.test", ...input }, "api_test");
+    },
+    async removeChannel(channelId: string, expectedRevision: number) {
+      runtimeView = await callBusiness({ kind: "channel.remove", channelId, expectedRevision }, "channel_remove");
+      try { cliStatus = await callBusiness({ kind: "cli.status" }, "cli_manage"); } catch { /* keep prior */ }
+      return initialized ? syncAll() : buildProjection();
+    },
+    async getCliStatus(): Promise<CliStatus> {
+      cliStatus = await callBusiness({ kind: "cli.status" }, "cli_manage");
+      return cliStatus;
+    },
+    async installCli(channelKind: CliChannelKind, proxyId?: string | null): Promise<CliStatus> {
+      cliStatus = await callBusiness(
+        { kind: "cli.install", channelKind, ...(proxyId !== undefined ? { proxyId } : {}) },
+        "cli_manage",
+      );
+      return cliStatus;
+    },
+    async cancelCli(channelKind: CliChannelKind, accountId?: string): Promise<CliStatus> {
+      cliStatus = await callBusiness(
+        { kind: "cli.cancel", channelKind, ...(accountId ? { accountId } : {}) },
+        "cli_manage",
+      );
+      return cliStatus;
+    },
+    async startCliLogin(channel: string, accountId: string): Promise<CliStatus> {
+      cliStatus = await callBusiness({ kind: "cli.login.start", channel, accountId }, "cli_manage");
+      return cliStatus;
+    },
+    async cancelCliLogin(channel: string, accountId: string): Promise<CliStatus> {
+      cliStatus = await callBusiness({ kind: "cli.login.cancel", channel, accountId }, "cli_manage");
+      return cliStatus;
+    },
+    async probeCli(channel: string, accountId: string, syncChannel?: boolean) {
+      const res = await callBusiness(
+        { kind: "cli.probe", channel, accountId, ...(syncChannel !== undefined ? { syncChannel } : {}) },
+        "cli_manage",
+      );
+      cliStatus = res.status;
+      runtimeView = res.runtimeView;
+      return { status: res.status, projection: initialized ? await syncAll() : buildProjection() };
+    },
+    async logoutCli(channel: string, accountId: string): Promise<CliStatus> {
+      cliStatus = await callBusiness({ kind: "cli.logout", channel, accountId }, "cli_manage");
+      try { runtimeView = await callBusiness({ kind: "runtime.view" }, "runtime_settings"); } catch { /* keep prior */ }
+      return cliStatus;
     },
     async setToolPolicy(expectedRev: number, patch: Partial<ToolSwitches>) {
       toolPolicy = await callBusiness({ kind: "tools.policy.set", expectedRev, patch }, "tools_policy");
@@ -486,7 +555,9 @@ export function isDevDemoRequested(): boolean {
 export async function bootstrapConsoleHost(): Promise<HostGateStatus> {
   if (import.meta.env.DEV && isDevDemoRequested()) {
     const mod = await import("./demo-transport.ts");
-    return { state: "ready", identity: null, transport: mod.createDemoTransport() };
+    const scenario = new URLSearchParams(window.location.search).get("scenario");
+    const initial = scenario === "onboarding" ? "onboarding" : scenario === "empty" ? "empty" : "default";
+    return { state: "ready", identity: null, transport: mod.createDemoTransport(initial) };
   }
   const invoke = resolveHostInvoke();
   if (!invoke) return { state: "external" };

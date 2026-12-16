@@ -66,9 +66,10 @@ export function App() {
       <>
         <OnboardingView
           runtimeView={data.runtimeView}
+          cliStatus={app.modelWorkbench.cliStatus}
           resolvedTheme={app.resolvedTheme}
           onToggleTheme={app.toggleLightDark}
-          onChangeSettings={(change, msg) => app.changeRuntimeSettings(change, msg)}
+          modelActions={app.modelWorkbench}
           onInitialize={setup => app.initializeCompany(setup)}
         />
         {app.toastMsg && (
@@ -105,6 +106,8 @@ export function App() {
           activeTab={app.settingsTab}
           settings={data.settings}
           runtimeView={data.runtimeView}
+          cliStatus={app.modelWorkbench.cliStatus}
+          modelActions={app.modelWorkbench}
           toolPolicy={data.toolPolicy}
           policySavingKey={app.policySavingKey}
           privateScopes={data.privateScopes}
@@ -117,9 +120,6 @@ export function App() {
           onClose={() => app.setSettingsOpen(false)}
           onToggleSetting={k => void app.toggleSetting(k)}
           onToggleToolSwitch={k => void app.toggleToolPolicySwitch(k)}
-          onSwitchAgy={id => void app.switchAgyAccount(id)}
-          onChangeRuntimeSettings={(change, msg) => app.changeRuntimeSettings(change, msg)}
-          onUpdateAllowedModels={models => app.updateAllowedModels(models)}
           onSetTheme={pref => app.setTheme(pref)}
           onSearchMemory={app.learning.searchHostMemory}
           onPromoteMemory={app.learning.promoteHostMemory}
@@ -266,6 +266,10 @@ export function App() {
                     </button>
                     {app.exampleMenuOpen && (
                       <div className="example-popover" role="menu">
+                        <button type="button" className="ex-item" onClick={() => void app.runDemoScenario("onboarding")}>
+                          <strong>体验：首次冷启动引导</strong>
+                          <span>预览服务商预设一键拉模型与四大官方工具安装登录</span>
+                        </button>
                         <button type="button" className="ex-item" onClick={() => void app.runDemoScenario("empty")}>
                           <strong>从零开始体验（空公司）</strong>
                           <span>清空示例，直接说第一句话就能起步</span>

@@ -1,9 +1,14 @@
 import type {
-  ArtifactId, ArtifactSummary, CompanyCommand, ModelPick, RoleId, RoleView, SegmentId, VersionId,
+  ApiDiscoveryInput, ArtifactId, ArtifactSummary, CliChannelKind, CompanyCommand, CompanySetup,
+  ModelPick, ModelRef, RoleId, RoleView, SegmentId, SettingsChange, VersionId,
 } from "@pios/contracts";
 import { findChannelModel, formatFullModelDisplay } from "./catalog.ts";
 import { applyPauseMission, applyResumeMission, applySubmitMessage } from "./demo-actions.ts";
-import { createDefaultDemoProjection, createEmptyDemoProjection } from "./demo-data.ts";
+import { createDemoCliSim } from "./demo-cli-sim.ts";
+import {
+  createDefaultDemoProjection, createEmptyDemoProjection, createOnboardingDemoProjection,
+} from "./demo-data.ts";
+import { applyDemoSettingsChange, simulateDemoDiscover, simulateDemoTest } from "./demo-runtime.ts";
 import type {
   ConsoleProjection, ConsoleTransport, GrowthLearning, HireInput, SpecialistScene, TakeoverState,
 } from "./types.ts";
@@ -19,11 +24,30 @@ function nowHHMM(): string {
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
-export function createDemoTransport(): ConsoleTransport {
-  let state: ConsoleProjection = createDefaultDemoProjection();
+export function createDemoTransport(
+  initialScenario: "default" | "empty" | "onboarding" = "default",
+): ConsoleTransport {
+  let state: ConsoleProjection = initialScenario === "onboarding"
+    ? createOnboardingDemoProjection()
+    : initialScenario === "empty"
+      ? createEmptyDemoProjection()
+      : createDefaultDemoProjection();
   const prevStatusLabels = new Map<string, string>();
   const prePauseAllMissions = new Set<string>();
   const ctx = { nextId, nowHHMM, prevStatusLabels };
+  const cliSim = createDemoCliSim({ get: () => state, set: next => { state = next; } });
+
+  function collectInUseChannels(): Set<string> {
+    const used = new Set<string>();
+    if (!state.initialized) return used;
+    used.add(state.snapshot.executive.profile.modelRoute.provider);
+    for (const ref of state.snapshot.company.allowedModels) used.add(ref.provider);
+    for (const d of state.snapshot.departments) {
+      used.add(d.head.profile.modelRoute.provider);
+      for (const sp of d.specialists) used.add(sp.profile.modelRoute.provider);
+    }
+    return used;
+  }
 
   function updateExecutive(selection: ModelPick): ConsoleProjection {
     const prevExec = state.snapshot.executive;
@@ -41,12 +65,76 @@ export function createDemoTransport(): ConsoleTransport {
   return {
     mode: "demo",
     async load() { return state; },
+    async refreshRuntimeView() { return state; },
+    async initializeCompany(setup: CompanySetup) {
+      const base = createEmptyDemoProjection();
+      const nextExec: RoleView = {
+        ...base.snapshot.executive,
+        profile: { ...base.snapshot.executive.profile, modelRoute: setup.executive.modelRoute },
+      };
+      state = {
+        ...base,
+        initialized: true,
+        runtimeView: state.runtimeView,
+        cliStatus: state.cliStatus,
+        snapshot: {
+          ...base.snapshot,
+          company: { ...base.snapshot.company, allowedModels: setup.allowedModels },
+          executive: nextExec,
+        },
+      };
+      return state;
+    },
+    async changeSettings(change: SettingsChange) {
+      if (!state.runtimeView || !state.cliStatus) return state;
+      const next = applyDemoSettingsChange(state.runtimeView, state.cliStatus, change, collectInUseChannels());
+      state = { ...state, runtimeView: next.runtimeView, cliStatus: next.cliStatus };
+      return state;
+    },
+    async discoverChannelModels(input: ApiDiscoveryInput) {
+      return simulateDemoDiscover(input);
+    },
+    async testChannel(input: ApiDiscoveryInput & { readonly modelId?: string }) {
+      return simulateDemoTest(input);
+    },
+    async removeChannel(channelId: string, expectedRevision: number) {
+      if (!state.runtimeView || !state.cliStatus) return state;
+      const next = applyDemoSettingsChange(
+        state.runtimeView,
+        state.cliStatus,
+        { kind: "channel.remove", channelId, expectedRevision },
+        collectInUseChannels(),
+      );
+      state = { ...state, runtimeView: next.runtimeView, cliStatus: next.cliStatus };
+      return state;
+    },
+    async updateAllowedModels(models: readonly ModelRef[]) {
+      state = {
+        ...state,
+        snapshot: {
+          ...state.snapshot,
+          company: {
+            ...state.snapshot.company,
+            allowedModels: [...models],
+            rulesEpoch: state.snapshot.company.rulesEpoch + 1,
+          },
+        },
+      };
+      return state;
+    },
+    async getCliStatus() { return cliSim.getStatus(); },
+    async installCli(channelKind: CliChannelKind) { return cliSim.install(channelKind); },
+    async cancelCli(channelKind: CliChannelKind) { return cliSim.cancel(channelKind); },
+    async startCliLogin(channel: string, accountId: string) { return cliSim.startLogin(channel, accountId); },
+    async cancelCliLogin(channel: string, accountId: string) { return cliSim.cancelLogin(channel, accountId); },
+    async probeCli(channel: string, accountId: string, syncChannel?: boolean) {
+      return cliSim.probe(channel, accountId, syncChannel);
+    },
+    async logoutCli(channel: string, accountId: string) { return cliSim.logout(channel, accountId); },
     async dispatch(command: CompanyCommand) {
       switch (command.kind) {
-        case "console.snapshot":
-          return state;
-        case "executive.configure":
-          return updateExecutive(command.selection);
+        case "console.snapshot": return state;
+        case "executive.configure": return updateExecutive(command.selection);
         case "message.submit": {
           const files = command.message.attachments?.map(String);
           state = applySubmitMessage(state, ctx, command.message.content, command.message.targetMissionId, files);
@@ -85,7 +173,7 @@ export function createDemoTransport(): ConsoleTransport {
                     ? `你的回答：${resp.answer}`
                     : (approved ? `你已点「${a.yesText}」` : `你已点「${a.noText}」`),
                 }
-              : a
+              : a,
           );
           const nextNotes = { ...state.missionNotes };
           const curNote = nextNotes[target.missionId];
@@ -101,8 +189,7 @@ export function createDemoTransport(): ConsoleTransport {
           state = { ...state, approvals: nextApprovals, missionNotes: nextNotes };
           return state;
         }
-        default:
-          return state;
+        default: return state;
       }
     },
     async hireSpecialist(input: HireInput) {
@@ -111,13 +198,8 @@ export function createDemoTransport(): ConsoleTransport {
       if (!dept) return { projection: state, newRoleId };
       const verId = (`ver-${newRoleId}-1`) as VersionId;
       const newRole: RoleView = {
-        companyId: state.snapshot.company.id,
-        id: newRoleId,
-        kind: "specialist",
-        departmentId: dept.id,
-        profileHead: verId,
-        rev: 1,
-        status: "active",
+        companyId: state.snapshot.company.id, id: newRoleId, kind: "specialist",
+        departmentId: dept.id, profileHead: verId, rev: 1, status: "active",
         profile: {
           id: verId, roleId: newRoleId, kind: "specialist", parentId: null, version: 1,
           authoredBy: state.snapshot.company.ownerPrincipal, createdAt: Date.now(),
@@ -131,7 +213,7 @@ export function createDemoTransport(): ConsoleTransport {
         snapshot: {
           ...state.snapshot,
           departments: state.snapshot.departments.map(d =>
-            d.id === dept.id ? { ...d, specialists: [...d.specialists, newRole] } : d
+            d.id === dept.id ? { ...d, specialists: [...d.specialists, newRole] } : d,
           ),
         },
         scenes: {
@@ -156,9 +238,7 @@ export function createDemoTransport(): ConsoleTransport {
           departments: state.snapshot.departments.map(d => ({
             ...d,
             specialists: d.specialists.map(sp =>
-              sp.id === roleId
-                ? { ...sp, rev: sp.rev + 1, profile: { ...sp.profile, modelRoute: model } }
-                : sp
+              sp.id === roleId ? { ...sp, rev: sp.rev + 1, profile: { ...sp.profile, modelRoute: model } } : sp,
             ),
           })),
         },
@@ -172,20 +252,15 @@ export function createDemoTransport(): ConsoleTransport {
       const sc = state.scenes[roleId];
       if (!sc) return state;
       const statusMap: Record<TakeoverState, string> = {
-        idle: "核对排期中",
-        taking: "正在把画面交给你…",
-        taken: "正在由你操作",
-        returning: "正在交回给它…",
-        returned: "已交回继续处理",
+        idle: "核对排期中", taking: "正在把画面交给你…", taken: "正在由你操作",
+        returning: "正在交回给它…", returned: "已交回继续处理",
       };
       state = {
         ...state,
         scenes: {
           ...state.scenes,
           [roleId]: {
-            ...sc,
-            takeover: next,
-            statusLabel: statusMap[next],
+            ...sc, takeover: next, statusLabel: statusMap[next],
             steps: stepNote ? [...sc.steps, `${nowHHMM()} ${stepNote}`] : sc.steps,
           },
         },
@@ -217,14 +292,10 @@ export function createDemoTransport(): ConsoleTransport {
       const cleanNote = instructions.trim() || "已按最新要求完成修改";
       const gmName = findChannelModel(
         state.snapshot.executive.profile.modelRoute.provider,
-        state.snapshot.executive.profile.modelRoute.model
+        state.snapshot.executive.profile.modelRoute.model,
       ).model.shortName;
       const newSummary: ArtifactSummary = {
-        ...origSummary,
-        id: newId,
-        version: nextVer,
-        parentArtifactId: artifactId,
-        createdAt: Date.now(),
+        ...origSummary, id: newId, version: nextVer, parentArtifactId: artifactId, createdAt: Date.now(),
       };
       const nextRecent = [newSummary, ...state.snapshot.recent];
       state = {
@@ -234,12 +305,8 @@ export function createDemoTransport(): ConsoleTransport {
         fileDetails: {
           ...state.fileDetails,
           [newId]: {
-            artifactId: newId,
-            projectTitle: origDetail.projectTitle,
-            author: `${origDetail.author}（新改版）`,
-            modelUsed: gmName,
-            updatedAt: nowHHMM(),
-            summary: `按你的最新要求改好了：${cleanNote}`,
+            artifactId: newId, projectTitle: origDetail.projectTitle, author: `${origDetail.author}（新改版）`,
+            modelUsed: gmName, updatedAt: nowHHMM(), summary: `按你的最新要求改好了：${cleanNote}`,
             rows: [...origDetail.rows, ["新加调整", cleanNote, `第 ${nextVer} 版新增`]],
             diffV1: [{ label: "上一版内容", text: origDetail.summary, changed: true }],
             diffV2: [{ label: "按你的新要求调整", text: cleanNote, changed: true }],
@@ -249,24 +316,20 @@ export function createDemoTransport(): ConsoleTransport {
       return { projection: state, newArtifactId: newId };
     },
     async setLearningStatus(id: string, status: GrowthLearning["status"]) {
-      state = {
-        ...state,
-        learnings: state.learnings.map(l => (l.id === id ? { ...l, status, testResult: null } : l)),
-      };
+      state = { ...state, learnings: state.learnings.map(l => (l.id === id ? { ...l, status, testResult: null } : l)) };
       return state;
     },
     async testLearning(id: string) {
       state = {
         ...state,
-        learnings: state.learnings.map(l => {
-          if (l.id !== id) return l;
-          return {
-            ...l,
-            testResult: l.status === "active"
-              ? "实测结果：刚塞了一份时间撞车的排期表，新规矩立刻拦下来提醒改顺了！"
-              : "实测结果：因为已经撤回，刚才塞进去的排期表按老办法直接放过了。",
-          };
-        }),
+        learnings: state.learnings.map(l => (l.id === id
+          ? {
+              ...l,
+              testResult: l.status === "active"
+                ? "实测结果：刚塞了一份时间撞车的排期表，新规矩立刻拦下来提醒改顺了！"
+                : "实测结果：因为已经撤回，刚才塞进去的排期表按老办法直接放过了。",
+            }
+          : l)),
       };
       return state;
     },
@@ -327,13 +390,18 @@ export function createDemoTransport(): ConsoleTransport {
         }
       }
       const nextMissions = state.snapshot.missions.map(m =>
-        prePauseAllMissions.has(m.id) ? { ...m, controlState: "active" as const, epoch: m.epoch + 1 } : m
+        prePauseAllMissions.has(m.id) ? { ...m, controlState: "active" as const, epoch: m.epoch + 1 } : m,
       );
       state = { ...state, allPaused: false, snapshot: { ...state.snapshot, missions: nextMissions }, scenes: nextScenes };
       return state;
     },
     async loadScenario(scenario) {
-      state = scenario === "empty" ? createEmptyDemoProjection() : createDefaultDemoProjection();
+      cliSim.clearAll();
+      state = scenario === "onboarding"
+        ? createOnboardingDemoProjection()
+        : scenario === "empty"
+          ? createEmptyDemoProjection()
+          : createDefaultDemoProjection();
       return state;
     },
   };

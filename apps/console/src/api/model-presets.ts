@@ -1,0 +1,315 @@
+import type {
+  ApiChannelKind, CliAccountStatus, CliChannelKind, DiscoveredModel, InstallProgress,
+  ModelDefinition, RuntimePlatform,
+} from "@pios/contracts";
+import { channelSupportsFast, detectHostPlatform, formatThinkingLabel } from "./catalog.ts";
+
+export interface ApiProviderPreset {
+  readonly id: string;
+  readonly name: string;
+  readonly badge: string;
+  readonly kind: ApiChannelKind;
+  readonly defaultChannelId: string;
+  readonly defaultEndpoint: string;
+  readonly anonymousDefault: boolean;
+  readonly note: string;
+}
+
+export const API_PROVIDER_PRESETS: readonly ApiProviderPreset[] = [
+  {
+    id: "openai",
+    name: "OpenAI",
+    badge: "官方直连",
+    kind: "openai",
+    defaultChannelId: "openai",
+    defaultEndpoint: "https://api.openai.com/v1",
+    anonymousDefault: false,
+    note: "使用 OpenAI 官方密钥，一键拉取可用对话与推理模型。",
+  },
+  {
+    id: "anthropic",
+    name: "Claude（Anthropic）",
+    badge: "官方直连",
+    kind: "anthropic",
+    defaultChannelId: "anthropic",
+    defaultEndpoint: "https://api.anthropic.com/v1",
+    anonymousDefault: false,
+    note: "使用 Anthropic 官方密钥，适合长方案写作与严谨把关。",
+  },
+  {
+    id: "gemini",
+    name: "Gemini",
+    badge: "官方直连",
+    kind: "gemini",
+    defaultChannelId: "gemini",
+    defaultEndpoint: "https://generativelanguage.googleapis.com/v1beta",
+    anonymousDefault: false,
+    note: "使用 Google Gemini 官方密钥，系统自动补齐模型调用地址。",
+  },
+  {
+    id: "deepseek",
+    name: "DeepSeek",
+    badge: "兼容接口",
+    kind: "openai-compatible",
+    defaultChannelId: "deepseek",
+    defaultEndpoint: "https://api.deepseek.com/v1",
+    anonymousDefault: false,
+    note: "深度求索官方兼容接口，填入密钥后直接拉取全部可用型号。",
+  },
+  {
+    id: "openrouter",
+    name: "OpenRouter",
+    badge: "聚合服务",
+    kind: "openai-compatible",
+    defaultChannelId: "openrouter",
+    defaultEndpoint: "https://openrouter.ai/api/v1",
+    anonymousDefault: false,
+    note: "一次接入多家主流模型，搜索筛选后按需勾选启用。",
+  },
+  {
+    id: "siliconflow",
+    name: "硅基流动（SiliconFlow）",
+    badge: "国内直连",
+    kind: "openai-compatible",
+    defaultChannelId: "siliconflow",
+    defaultEndpoint: "https://api.siliconflow.cn/v1",
+    anonymousDefault: false,
+    note: "国内直连模型平台，支持一键拉取和连通测速。",
+  },
+  {
+    id: "ollama",
+    name: "本地 Ollama",
+    badge: "本机免密",
+    kind: "openai-compatible",
+    defaultChannelId: "ollama",
+    defaultEndpoint: "http://127.0.0.1:11434/v1",
+    anonymousDefault: true,
+    note: "连接你这台电脑上的本地 Ollama 服务，默认勾选本地免密钥。",
+  },
+  {
+    id: "custom",
+    name: "自定义中转 / 兼容接口",
+    badge: "自由配置",
+    kind: "openai-compatible",
+    defaultChannelId: "custom-api",
+    defaultEndpoint: "",
+    anonymousDefault: false,
+    note: "适配各类中转站或自建服务，可按需切换协议类型。",
+  },
+];
+
+export interface CliToolMeta {
+  readonly kind: CliChannelKind;
+  readonly name: string;
+  readonly shortName: string;
+  readonly defaultChannelId: string;
+  readonly authType: "google_official" | "managed";
+  readonly loginMode: "terminal" | "browser";
+  readonly desc: string;
+  readonly loginGuide: string;
+}
+
+export const CLI_TOOL_LIST: readonly CliToolMeta[] = [
+  {
+    kind: "antigravity",
+    name: "反重力（Antigravity）",
+    shortName: "反重力",
+    defaultChannelId: "antigravity",
+    authType: "google_official",
+    loginMode: "terminal",
+    desc: "用你自己的 Google 账号独立登录，互不干扰电脑里的其他程序。",
+    loginGuide: "已为你打开独立终端窗口，请在终端里按提示完成登录，完成后这里会自动同步模型。",
+  },
+  {
+    kind: "codex",
+    name: "Codex",
+    shortName: "Codex",
+    defaultChannelId: "codex",
+    authType: "managed",
+    loginMode: "browser",
+    desc: "用 ChatGPT 官方账号独立登录，擅长整理表格、复杂比对与高速推理。",
+    loginGuide: "正在打开浏览器完成官方授权，登录完成后这里会自动同步模型。",
+  },
+  {
+    kind: "claude-code",
+    name: "Claude Code",
+    shortName: "Claude Code",
+    defaultChannelId: "claude-code",
+    authType: "managed",
+    loginMode: "browser",
+    desc: "用 Claude 官方账号独立登录，适合严谨复核、长文档分析与精修文字。",
+    loginGuide: "正在打开浏览器完成官方授权，登录完成后这里会自动同步模型。",
+  },
+  {
+    kind: "opencode",
+    name: "OpenCode",
+    shortName: "OpenCode",
+    defaultChannelId: "opencode",
+    authType: "managed",
+    loginMode: "terminal",
+    desc: "在独立安全目录里登录使用，关闭高危系统命令，全程受统一安全规则约束。",
+    loginGuide: "已为你打开独立终端窗口，请在终端里按提示完成登录，完成后这里会自动同步模型。",
+  },
+];
+
+export const API_PROTOCOL_OPTIONS: readonly { readonly kind: ApiChannelKind; readonly label: string }[] = [
+  { kind: "openai-compatible", label: "OpenAI 兼容" },
+  { kind: "openai", label: "OpenAI 标准" },
+  { kind: "openai-responses", label: "Responses" },
+  { kind: "anthropic", label: "Anthropic" },
+  { kind: "gemini", label: "Gemini" },
+];
+
+export function suggestUniqueChannelId(base: string, existingIds: readonly string[]): string {
+  const taken = new Set(existingIds);
+  if (!taken.has(base)) return base;
+  for (let i = 2; i < 100; i += 1) {
+    const candidate = `${base}-${i}`;
+    if (!taken.has(candidate)) return candidate;
+  }
+  return `${base}-${Date.now().toString(36).slice(-4)}`;
+}
+
+export function normalizeEndpointPreview(kind: ApiChannelKind, rawInput: string): string | null {
+  const trimmed = rawInput.trim();
+  if (!/^https?:\/\//i.test(trimmed)) return null;
+  let url: URL;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (url.username || url.password || url.search || url.hash) return null;
+  if (url.protocol === "http:" && url.hostname !== "127.0.0.1") return null;
+  const path = url.pathname.replace(/\/+$/, "").replace(/%7Bmodel%7D/gi, "{model}");
+  const base = url.origin + path;
+  if (kind === "gemini") {
+    if (path.includes("{model}")) return base;
+    return base + (path.endsWith("/v1beta") ? "" : "/v1beta") + "/models/{model}:streamGenerateContent";
+  }
+  const suffix = kind === "anthropic" ? "/messages" : kind === "openai-responses" ? "/responses" : "/chat/completions";
+  if (path.endsWith(suffix)) return base;
+  const hasVer = kind === "anthropic" ? path.endsWith("/v1") : /\/v(?:1|3|4)$/.test(path);
+  return base + (hasVer ? "" : "/v1") + suffix;
+}
+
+export function buildModelsFromSelection(params: {
+  readonly kind: ApiChannelKind;
+  readonly discoveredMap: ReadonlyMap<string, DiscoveredModel>;
+  readonly selectedIds: readonly string[];
+  readonly existingModels?: readonly ModelDefinition[];
+  readonly platform?: RuntimePlatform;
+}): ModelDefinition[] {
+  const platform = params.platform ?? detectHostPlatform();
+  const fastAllowed = channelSupportsFast(params.kind);
+  const existingById = new Map<string, ModelDefinition>();
+  for (const m of params.existingModels ?? []) existingById.set(m.id, m);
+
+  const uniqueIds = [...new Set(params.selectedIds.map(s => s.trim()).filter(Boolean))];
+  return uniqueIds.map(id => {
+    const disc = params.discoveredMap.get(id);
+    if (disc) {
+      return {
+        id: disc.id,
+        platform,
+        capabilities: {
+          supportsTools: true,
+          supportsStreaming: true,
+          exactThinkingLevels: disc.exactThinkingLevels ? [...disc.exactThinkingLevels] : [],
+          supportsFast: disc.supportsFast === true && fastAllowed,
+          nativeExecution: false,
+          requiresIsolatedHome: false,
+          supportsAbort: true,
+          supportsImageInput: disc.supportsImageInput === true,
+          history: "ephemeral",
+        },
+      };
+    }
+    const prev = existingById.get(id);
+    if (prev) return prev;
+    return {
+      id,
+      platform,
+      capabilities: {
+        supportsTools: true,
+        supportsStreaming: true,
+        exactThinkingLevels: [],
+        supportsFast: false,
+        nativeExecution: false,
+        requiresIsolatedHome: false,
+        supportsAbort: true,
+        supportsImageInput: false,
+        history: "ephemeral",
+      },
+    };
+  });
+}
+
+export function formatBytesMB(bytes: number): string {
+  const mb = bytes / (1024 * 1024);
+  if (mb < 0.1) return bytes > 0 ? "< 0.1 MB" : "0 MB";
+  return `${mb.toFixed(1)} MB`;
+}
+
+export function formatInstallPhaseLabel(phase: InstallProgress["phase"]): string {
+  switch (phase) {
+    case "downloading": return "正在下载组件…";
+    case "verifying": return "正在校验完整性…";
+    case "extracting": return "正在安全解压…";
+    case "ready": return "安装已完成";
+    case "error": return "安装未完成";
+  }
+}
+
+export function formatCheckedTime(ts: number | null): string {
+  if (!ts) return "尚未检测";
+  const diff = Date.now() - ts;
+  if (diff >= 0 && diff < 45_000) return "刚刚检测";
+  return new Date(ts).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
+}
+
+export interface AccountBadgeInfo {
+  readonly label: string;
+  readonly tone: "ok" | "accent" | "warn" | "danger" | "muted";
+}
+
+export function formatCliAccountBadge(kind: CliChannelKind, st: CliAccountStatus | undefined): AccountBadgeInfo {
+  if (!st) return { label: "待检测", tone: "muted" };
+  switch (st.state) {
+    case "logging_in":
+      return { label: "登录中…", tone: "accent" };
+    case "probing":
+      return { label: "检测中…", tone: "accent" };
+    case "logged_in":
+      return { label: `已登录 · ${st.modelCount} 个模型`, tone: "ok" };
+    case "logged_out":
+      return { label: "未登录", tone: "muted" };
+    case "error":
+      return { label: "检测异常", tone: "danger" };
+    case "unknown":
+    default:
+      if (kind === "codex" && st.credentialsPresent) {
+        return { label: "待检测（本地有历史登录文件，点检测确认）", tone: "warn" };
+      }
+      return { label: "待检测", tone: "muted" };
+  }
+}
+
+export function formatCapabilityBadges(cap: {
+  readonly supportsImageInput?: boolean;
+  readonly exactThinkingLevels?: readonly string[];
+  readonly supportsFast?: boolean;
+}): readonly { readonly label: string; readonly tone: "accent" | "ok" | "muted" }[] {
+  const list: { readonly label: string; readonly tone: "accent" | "ok" | "muted" }[] = [];
+  if (cap.supportsImageInput === true) {
+    list.push({ label: "看图", tone: "ok" });
+  }
+  if (cap.exactThinkingLevels && cap.exactThinkingLevels.length > 0) {
+    const names = cap.exactThinkingLevels.map(l => formatThinkingLabel(l)).join(" / ");
+    list.push({ label: `支持思考（${names}）`, tone: "accent" });
+  }
+  if (cap.supportsFast === true) {
+    list.push({ label: "极速模式", tone: "ok" });
+  }
+  return list;
+}

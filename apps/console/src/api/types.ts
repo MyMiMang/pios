@@ -1,10 +1,11 @@
 import type {
-  ApprovalId, ApprovalKind, ArtifactId, ArtifactSummary, BrowserSessionView, CompanyCommand,
-  CompanyKind, CompanySetup, ConsoleSnapshot, DepartmentId, EventPage, EvolutionView, Identity,
-  InboxMessage, MemoryId, MemoryPartition, MemoryView, MessageId, MessageInput, MessageResult,
-  MissionId, MissionTree, ModelPick, ModelReceipt, ModelRef, PageSummary, PrivateScope,
-  PromotionView, ProposalId, ProposalInput, ProposalView, RoleId, RuleBook, RunId, RuntimeView,
-  SettingsChange, StreamPage, ToolPolicy, ToolSwitches, WorkerScene,
+  ApiDiscoveryInput, ApprovalId, ApprovalKind, ArtifactId, ArtifactSummary, BrowserSessionView,
+  ChannelTestResult, CliChannelKind, CliStatus, CompanyCommand, CompanyKind, CompanySetup,
+  ConsoleSnapshot, DepartmentId, DiscoveryResult, EventPage, EvolutionView, Identity, InboxMessage,
+  MemoryId, MemoryPartition, MemoryView, MessageId, MessageInput, MessageResult, MissionId,
+  MissionTree, ModelPick, ModelReceipt, ModelRef, PageSummary, PrivateScope, PromotionView,
+  ProposalId, ProposalInput, ProposalView, RoleId, RuleBook, RunId, RuntimeView, SettingsChange,
+  StreamPage, ToolPolicy, ToolSwitches, WorkerScene,
 } from "@pios/contracts";
 import type { PrivateScopeOption } from "./learning-format.ts";
 
@@ -149,6 +150,7 @@ export interface ConsoleSettings {
 export interface ConsoleProjection {
   readonly initialized: boolean;
   readonly runtimeView: RuntimeView | null;
+  readonly cliStatus: CliStatus | null;
   readonly toolPolicy: ToolPolicy | null;
   readonly ruleBook: RuleBook | null;
   readonly evolution: EvolutionView | null;
@@ -184,6 +186,20 @@ export interface ConsoleTransport {
   refreshScenes?(): Promise<ConsoleProjection>;
   initializeCompany?(setup: CompanySetup): Promise<ConsoleProjection>;
   changeSettings?(change: SettingsChange): Promise<ConsoleProjection>;
+  discoverChannelModels?(input: ApiDiscoveryInput): Promise<DiscoveryResult>;
+  testChannel?(input: ApiDiscoveryInput & { readonly modelId?: string }): Promise<ChannelTestResult>;
+  removeChannel?(channelId: string, expectedRevision: number): Promise<ConsoleProjection>;
+  getCliStatus?(): Promise<CliStatus>;
+  installCli?(channelKind: CliChannelKind, proxyId?: string | null): Promise<CliStatus>;
+  cancelCli?(channelKind: CliChannelKind, accountId?: string): Promise<CliStatus>;
+  startCliLogin?(channel: string, accountId: string): Promise<CliStatus>;
+  cancelCliLogin?(channel: string, accountId: string): Promise<CliStatus>;
+  probeCli?(
+    channel: string,
+    accountId: string,
+    syncChannel?: boolean,
+  ): Promise<{ readonly status: CliStatus; readonly projection: ConsoleProjection }>;
+  logoutCli?(channel: string, accountId: string): Promise<CliStatus>;
   setToolPolicy?(expectedRev: number, patch: Partial<ToolSwitches>): Promise<ConsoleProjection>;
   updateAllowedModels?(models: readonly ModelRef[], expectedRulesEpoch: number): Promise<ConsoleProjection>;
   submitMessage?(message: MessageInput): Promise<{ readonly projection: ConsoleProjection; readonly receipt: InboxMessage }>;
@@ -286,7 +302,7 @@ export interface ConsoleTransport {
   switchAgyAccount(accountId: string): Promise<ConsoleProjection>;
   pauseAll(): Promise<ConsoleProjection>;
   resumeAll(): Promise<ConsoleProjection>;
-  loadScenario?(scenario: "default" | "empty"): Promise<ConsoleProjection>;
+  loadScenario?(scenario: "default" | "empty" | "onboarding"): Promise<ConsoleProjection>;
 }
 
 export type HostGateStatus =

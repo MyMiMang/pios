@@ -1,5 +1,5 @@
 import type {
-  ArtifactId, ArtifactSummary, CompanyId, ConsoleSnapshot, EvolutionView, Id, MessageId,
+  ArtifactId, ArtifactSummary, CliStatus, CompanyId, ConsoleSnapshot, EvolutionView, Id, MessageId,
   MessageResult, Mission, MissionTree, ModelPick, PageSummary, RoleId, RuleBook, Run, RuntimeView,
   SegmentId, ToolPolicy, VersionId, WorkerScene,
 } from "@pios/contracts";
@@ -140,6 +140,7 @@ export function projectHostSnapshot(params: {
   readonly initialized: boolean;
   readonly snapshot: ConsoleSnapshot;
   readonly runtimeView: RuntimeView | null;
+  readonly cliStatus: CliStatus | null;
   readonly toolPolicy: ToolPolicy | null;
   readonly ruleBook: RuleBook | null;
   readonly evolution: EvolutionView | null;
@@ -151,7 +152,7 @@ export function projectHostSnapshot(params: {
   readonly messageResults: Readonly<Record<string, MessageResult>>;
 }): ConsoleProjection {
   const {
-    initialized, snapshot, runtimeView, toolPolicy, ruleBook, evolution, workerScenes,
+    initialized, snapshot, runtimeView, cliStatus, toolPolicy, ruleBook, evolution, workerScenes,
     releasedSummaries, artifacts, missionTrees, completedTrees, messageResults,
   } = params;
   const catalog = runtimeView
@@ -480,6 +481,7 @@ export function projectHostSnapshot(params: {
   return {
     initialized,
     runtimeView,
+    cliStatus,
     toolPolicy,
     ruleBook,
     evolution,

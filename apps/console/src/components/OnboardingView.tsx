@@ -1,25 +1,29 @@
 import { useMemo, useState } from "react";
 import {
-  PRODUCT_MANIFEST as product, type ChannelKind, type CompanySetup, type ModelRef,
-  type RuntimeView, type SettingsChange,
+  PRODUCT_MANIFEST as product, type ChannelKind, type CliStatus, type CompanySetup, type ModelRef,
+  type RuntimeView,
 } from "@pios/contracts";
 import { CHANNEL_KIND_LABELS, detectHostPlatform, formatThinkingLabel } from "../api/catalog.ts";
+import { formatCapabilityBadges } from "../api/model-presets.ts";
+import type { ModelWorkbenchActions } from "../state/useModelWorkbenchActions.ts";
 import { BrandIcon, MoonIcon, SunIcon } from "./Icons.tsx";
 import { OnboardingChannelStep } from "./OnboardingChannelStep.tsx";
 
 interface OnboardingViewProps {
   readonly runtimeView: RuntimeView;
+  readonly cliStatus: CliStatus | null;
   readonly resolvedTheme: "light" | "dark";
   readonly onToggleTheme: () => void;
-  readonly onChangeSettings: (change: SettingsChange, successMsg?: string) => Promise<RuntimeView | null>;
+  readonly modelActions: ModelWorkbenchActions;
   readonly onInitialize: (setup: CompanySetup) => Promise<boolean>;
 }
 
 export function OnboardingView({
   runtimeView,
+  cliStatus,
   resolvedTheme,
   onToggleTheme,
-  onChangeSettings,
+  modelActions,
   onInitialize,
 }: OnboardingViewProps) {
   const [selectedGmKey, setSelectedGmKey] = useState<string>("");
@@ -39,6 +43,7 @@ export function OnboardingView({
       readonly kind: ChannelKind;
       readonly thinkingLevels: readonly string[];
       readonly supportsFast: boolean;
+      readonly supportsImageInput: boolean;
     }[] = [];
     for (const ch of runtimeView.channels) {
       if (!activeChannels.has(ch.id)) continue;
@@ -52,6 +57,7 @@ export function OnboardingView({
           kind: ch.kind,
           thinkingLevels: m.capabilities.exactThinkingLevels,
           supportsFast: m.capabilities.supportsFast,
+          supportsImageInput: m.capabilities.supportsImageInput,
         });
       }
     }
@@ -111,34 +117,48 @@ export function OnboardingView({
       <main className="onboard-main">
         <div className="onboard-hero">
           <h1>开启你的 {product.productName} 公司</h1>
-          <p>不用预先建部门，也不用填繁琐表格。只需两步：连上一个模型渠道和账号，再给总经理挑好默认模型，马上就能聊天干活。</p>
+          <p>
+            不用预先建部门，也不用背接口地址。先选直连 API 一键拉取模型，或一键安装登录官方订阅工具，再挑一个模型给总经理，马上就能聊天干活。
+          </p>
         </div>
 
         <OnboardingChannelStep
           runtimeView={runtimeView}
+          cliStatus={cliStatus}
           readyCount={readyModels.length}
-          onChangeSettings={onChangeSettings}
+          actions={modelActions}
           onFirstModelSaved={key => { if (!selectedGmKey) setSelectedGmKey(key); }}
         />
 
         <section className="set-card" aria-label="第二步：选择总经理默认模型并开启公司">
           <div className="set-card-title">
             <span>第二步 · 为总经理选好默认模型</span>
-            <span className="tag">{readyModels.length > 0 ? "就差这一步" : "请先完成第一步"}</span>
+            <span className={`tag${readyModels.length > 0 ? " tag-ok" : ""}`}>
+              {readyModels.length > 0 ? `可选 ${readyModels.length} 个模型` : "请先完成第一步"}
+            </span>
           </div>
 
           {readyModels.length === 0 ? (
-            <div className="notice-box">先在上面保存至少一个渠道和账号，这里就会自动列出可供总经理挑选的模型。</div>
+            <div className="notice-box">
+              先在上面保存一个 API 渠道，或完成任一官方订阅工具的独立登录，这里就会自动列出可供总经理挑选的真实模型。
+            </div>
           ) : (
             <>
               <div className="model-grid">
                 {readyModels.map(item => {
                   const isGm = activeGm?.key === item.key;
                   const isAllowed = isGm || !excludedModels.includes(item.key);
+                  const badges = formatCapabilityBadges({
+                    supportsImageInput: item.supportsImageInput,
+                    exactThinkingLevels: item.thinkingLevels,
+                    supportsFast: item.supportsFast,
+                  });
                   return (
                     <div key={item.key} className={`model-card${isGm ? " is-selected" : ""}`}>
                       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                        <strong style={{ fontSize: 13.5 }}>{item.provider} · {item.model}</strong>
+                        <strong style={{ fontSize: 13.5, overflowWrap: "anywhere" }}>
+                          {item.provider} · {item.model}
+                        </strong>
                         {isGm ? (
                           <span className="tag tag-accent">总经理默认</span>
                         ) : (
@@ -156,6 +176,15 @@ export function OnboardingView({
                           </button>
                         )}
                       </div>
+                      {badges.length > 0 && (
+                        <div className="cap-badge-row">
+                          {badges.map(b => (
+                            <span key={b.label} className={`tag${b.tone === "ok" ? " tag-ok" : " tag-accent"}`}>
+                              {b.label}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 12, color: "var(--text-secondary)" }}>
                         <span>{CHANNEL_KIND_LABELS[item.kind]}</span>
                         {!isGm && (
@@ -181,9 +210,9 @@ export function OnboardingView({
               {activeGm && (activeGm.thinkingLevels.length > 0 || activeGm.supportsFast) && (
                 <div style={{ display: "flex", alignItems: "center", gap: 16, flexWrap: "wrap", fontSize: 12.5, color: "var(--text-secondary)" }}>
                   {activeGm.thinkingLevels.length > 0 && (
-                    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                       <span>默认思考深度</span>
-                      <div className="seg-group">
+                      <div className="seg-group" style={{ flexWrap: "wrap" }}>
                         {activeGm.thinkingLevels.map(lvl => (
                           <button
                             key={lvl}
