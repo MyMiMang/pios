@@ -13,9 +13,11 @@ const MODEL_CHOICES: readonly { readonly pick: ModelPick; readonly label: string
 ];
 
 interface ActionDialogsProps {
+  readonly isDemo: boolean;
   readonly data: ConsoleProjection;
   readonly modal: ActiveModal;
   readonly drawerOpen: boolean;
+  readonly revisingBusy: boolean;
   readonly onCloseModal: () => void;
   readonly onCloseDrawer: () => void;
   readonly onRespondApproval: (id: ApprovalId, approve: boolean, answer?: string) => void;
@@ -26,9 +28,11 @@ interface ActionDialogsProps {
 }
 
 export function ActionDialogs({
+  isDemo,
   data,
   modal,
   drawerOpen,
+  revisingBusy,
   onCloseModal,
   onCloseDrawer,
   onRespondApproval,
@@ -42,7 +46,7 @@ export function ActionDialogs({
   const [hireTask, setHireTask] = useState("逐段通读最终方案，把拗口和太像官话的句子全改成自然顺口的大白话");
   const [hireModelIdx, setHireModelIdx] = useState(0);
   const [swapIdx, setSwapIdx] = useState(0);
-  const [reviseText, setReviseText] = useState("在开场前多加一个 15 分钟嘉宾自由寒暄环节，整体往后微调顺一下");
+  const [reviseText, setReviseText] = useState("");
 
   useEffect(() => {
     const dlg = dlgRef.current;
@@ -58,13 +62,13 @@ export function ActionDialogs({
         const firstOther = MODEL_CHOICES.findIndex(c => c.label !== curLabel);
         setSwapIdx(firstOther >= 0 ? firstOther : 0);
       } else if (modal.kind === "revise") {
-        setReviseText("在开场前多加一个 15 分钟嘉宾自由寒暄环节，整体往后微调顺一下");
+        setReviseText(isDemo ? "在开场前多加一个 15 分钟嘉宾自由寒暄环节，整体往后微调顺一下" : "");
       }
       if (!dlg.open) dlg.showModal();
     } else if (dlg.open) {
       dlg.close();
     }
-  }, [modal, data.snapshot.departments]);
+  }, [modal, isDemo, data.snapshot.departments]);
 
   useEffect(() => {
     const dlg = dlgRef.current;
@@ -97,7 +101,9 @@ export function ActionDialogs({
     ? data.snapshot.departments.flatMap(d => d.specialists).find(s => s.id === modal.roleId) ?? null
     : null;
   const reviseArtifact = modal?.kind === "revise"
-    ? data.snapshot.recent.find(a => a.id === modal.artifactId) ?? null
+    ? (data.artifacts.find(a => a.id === modal.artifactId)
+      ?? data.snapshot.recent.find(a => a.id === modal.artifactId)
+      ?? null)
     : null;
 
   const dialogTitle = modal?.kind === "hire"
@@ -237,21 +243,39 @@ export function ActionDialogs({
               <>
                 <div className="dlg-body scroller">
                   <div className="notice-box">
-                    改完会生成全新一版，原来的「第 {reviseArtifact.version} 版」会完整保留，随时能对照看改了哪里。
+                    {isDemo
+                      ? `改完会生成全新一版，原来的「第 ${reviseArtifact.version} 版」会完整保留，随时能对照看改了哪里。`
+                      : `总经理会另开一个新项目安排部门按新要求改一版，原来的「第 ${reviseArtifact.version} 版」会完整保留，随时可导出。`}
                   </div>
                   <label style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                     <span style={{ fontWeight: 600, color: "var(--text-primary)" }}>想怎么改</span>
-                    <input type="text" className="text-input" value={reviseText} onChange={e => setReviseText(e.target.value)} />
+                    <textarea
+                      id="input-revise-instruction"
+                      className="text-input text-area"
+                      rows={3}
+                      value={reviseText}
+                      disabled={revisingBusy}
+                      placeholder="写清楚想补充、精简或调整的地方，例如：补充关键时间节点并把语气改得更简洁直接…"
+                      onChange={e => setReviseText(e.target.value)}
+                      onKeyDown={e => {
+                        if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
+                          e.preventDefault();
+                          if (!revisingBusy && reviseText.trim()) onRevise(reviseArtifact.id, reviseText);
+                        }
+                      }}
+                    />
                   </label>
                 </div>
                 <div className="dlg-foot">
-                  <button type="button" className="btn" onClick={onCloseModal}>取消</button>
+                  <button type="button" className="btn" disabled={revisingBusy} onClick={onCloseModal}>取消</button>
                   <button
                     type="button"
+                    id="btn-confirm-revise"
                     className="btn btn-primary"
+                    disabled={revisingBusy || !reviseText.trim()}
                     onClick={() => onRevise(reviseArtifact.id, reviseText)}
                   >
-                    发给部门改新版
+                    {revisingBusy ? "提交中…" : "发给部门改新版"}
                   </button>
                 </div>
               </>

@@ -1,24 +1,28 @@
 import type {
-  ArtifactSummary, CompanyId, ConsoleSnapshot, Id, MessageId, MessageResult, Mission,
-  MissionTree, ModelPick, RoleId, Run, RuntimeView, SegmentId, VersionId,
+  ArtifactId, ArtifactSummary, CompanyId, ConsoleSnapshot, Id, MessageId, MessageResult, Mission,
+  MissionTree, ModelPick, PageSummary, RoleId, Run, RuntimeView, SegmentId, ToolPolicy, VersionId,
+  WorkerScene,
 } from "@pios/contracts";
 import { deriveExecutiveModelCatalog, formatModelWithThinking } from "./catalog.ts";
+import {
+  formatBrowserStateInfo, formatLastToolSummary, formatWorkerStatusTag, formatWorkerStepText,
+} from "./tools-format.ts";
 import type {
   ApprovalDisplay, ChatItem, ConsoleProjection, ConsoleSettings, FileDetail,
   MissionProgressNote, SpecialistScene, UnresolvedEffectItem,
 } from "./types.ts";
 
-export function defaultHostSettings(): ConsoleSettings {
+export function defaultHostSettings(toolPolicy: ToolPolicy | null = null): ConsoleSettings {
   return {
     agyActive: "",
     agyAccounts: [],
     proxyOn: false,
     proxyText: "在「模型与账号」里管理固定出口代理",
-    builtinBrowser: false,
-    assistantDesktop: false,
-    hostControl: false,
-    askBeforeOutbound: true,
-    askBeforeEditFile: true,
+    builtinBrowser: toolPolicy ? toolPolicy.builtinBrowser : true,
+    assistantDesktop: toolPolicy ? toolPolicy.assistantDesktop : false,
+    hostControl: toolPolicy ? toolPolicy.hostControl : false,
+    askBeforeOutbound: toolPolicy ? toolPolicy.askBeforeOutbound : true,
+    askBeforeEditFile: toolPolicy ? toolPolicy.askBeforeEditFile : true,
     deptMemoryOn: true,
     sharedExpOn: false,
   };
@@ -123,18 +127,54 @@ function missionUpdateText(mission: Mission, runs: readonly Run[], unresolvedCou
     : "已立项，正在协调对应部门推进。";
 }
 
+function pickLiveSceneForRole(scenes: readonly WorkerScene[], roleId: RoleId): WorkerScene | undefined {
+  const matched = scenes.filter(s => s.roleId === roleId);
+  if (matched.length === 0) return undefined;
+  return matched.find(s => s.awaitingTakeover)
+    ?? matched.find(s => s.browser && s.browser.state !== "closed")
+    ?? matched[matched.length - 1];
+}
+
 export function projectHostSnapshot(params: {
   readonly initialized: boolean;
   readonly snapshot: ConsoleSnapshot;
   readonly runtimeView: RuntimeView | null;
+  readonly toolPolicy: ToolPolicy | null;
+  readonly workerScenes: readonly WorkerScene[];
+  readonly releasedSummaries: Readonly<Record<string, PageSummary>>;
   readonly artifacts: readonly ArtifactSummary[];
   readonly missionTrees: Readonly<Record<string, MissionTree>>;
+  readonly completedTrees: Readonly<Record<string, MissionTree>>;
   readonly messageResults: Readonly<Record<string, MessageResult>>;
 }): ConsoleProjection {
-  const { initialized, snapshot, runtimeView, artifacts, missionTrees, messageResults } = params;
+  const {
+    initialized, snapshot, runtimeView, toolPolicy, workerScenes, releasedSummaries,
+    artifacts, missionTrees, completedTrees, messageResults,
+  } = params;
   const catalog = runtimeView
     ? deriveExecutiveModelCatalog(runtimeView, snapshot.company.allowedModels)
     : [];
+
+  const mergedArtifacts = artifacts.length > 0 ? artifacts : snapshot.recent;
+  const artifactById = new Map<string, ArtifactSummary>();
+  for (const a of mergedArtifacts) artifactById.set(a.id, a);
+  for (const a of snapshot.recent) artifactById.set(a.id, a);
+
+  const completedFinalSet = new Set<ArtifactId>();
+  for (const a of snapshot.recent) {
+    if (a.kind === "deliverable" && a.verificationLevel !== "unverified") {
+      completedFinalSet.add(a.id);
+    }
+  }
+  for (const tree of Object.values(completedTrees)) {
+    const resId = tree.root.resultArtifactId;
+    if (tree.root.controlState === "completed" && resId) {
+      const art = artifactById.get(resId);
+      if (art && art.kind === "deliverable" && art.verificationLevel !== "unverified") {
+        completedFinalSet.add(art.id);
+      }
+    }
+  }
 
   const approvals: ApprovalDisplay[] = snapshot.waiting.map(card => ({
     id: card.id,
@@ -186,8 +226,11 @@ export function projectHostSnapshot(params: {
   }
 
   const missionBySourceMsg = new Map<MessageId, Mission>();
-  for (const m of snapshot.missions) {
-    missionBySourceMsg.set(m.sourceMessageId, m);
+  for (const m of snapshot.missions) missionBySourceMsg.set(m.sourceMessageId, m);
+  for (const tree of Object.values(completedTrees)) {
+    if (!missionBySourceMsg.has(tree.root.sourceMessageId)) {
+      missionBySourceMsg.set(tree.root.sourceMessageId, tree.root);
+    }
   }
 
   const missionNotes: Record<string, MissionProgressNote> = {};
@@ -220,13 +263,17 @@ export function projectHostSnapshot(params: {
   const chat: ChatItem[] = [];
 
   for (const msg of snapshot.messages) {
+    const fileLabels = msg.attachments.map(attId => {
+      const art = artifactById.get(attId);
+      return art ? `${art.title}（第 ${art.version} 版）` : `附件 ${attId.slice(0, 8)}`;
+    });
     chat.push({
       id: msg.id,
       messageId: msg.id,
       role: "user",
       time: fmtHHMM(msg.createdAt),
       text: msg.content,
-      ...(msg.attachments.length > 0 ? { files: msg.attachments.map(a => `附件 ${a.slice(0, 8)}`) } : {}),
+      ...(fileLabels.length > 0 ? { files: fileLabels } : {}),
     });
 
     const msgReplies = repliesByMsg.get(msg.id) ?? [];
@@ -274,14 +321,17 @@ export function projectHostSnapshot(params: {
           a => a.missionId === linkedMission.id && a.state === "pending" && !attachedApprovalIds.has(a.id),
         );
         if (pendingApproval) attachedApprovalIds.add(pendingApproval.id);
+        const doneText = linkedMission.controlState === "completed"
+          ? `「${linkedMission.title}」已完成并交付，请前往「文件」查看或导出成品。`
+          : `已开启「${linkedMission.title}」并交给团队推进。`;
         chat.push({
           id: `mission-${linkedMission.id}`,
           messageId: msg.id,
           role: "gm",
           time: fmtHHMM(msg.createdAt),
-          text: `已开启「${linkedMission.title}」并交给团队推进。`,
+          text: doneText,
           gmModelLabel: formatModelWithThinking(msg.executiveModelSnapshot, catalog),
-          missionId: linkedMission.id,
+          ...(snapshot.missions.some(m => m.id === linkedMission.id) ? { missionId: linkedMission.id } : {}),
           ...(pendingApproval ? { approvalId: pendingApproval.id } : {}),
         });
       } else if (liveRun) {
@@ -331,36 +381,71 @@ export function projectHostSnapshot(params: {
     for (const sp of dept.specialists) {
       const spTask = snapshot.tasks.find(t => t.ownerRoleId === sp.id);
       const spRun = snapshot.running.find(r => r.roleId === sp.id);
-      const st = spRun
-        ? runStateLabel(spRun.state)
-        : (spTask?.state === "passed"
-          ? { status: "done" as const, label: "已完成" }
-          : { status: "working" as const, label: spTask ? "待推进" : "待命中" });
+      const liveWorker = pickLiveSceneForRole(workerScenes, sp.id);
+      const liveBrowser = liveWorker?.browser ?? null;
+      const inTakeoverFlow = liveBrowser?.state === "takeover_requested" || liveBrowser?.state === "human_control";
+      const lastPageSummary = inTakeoverFlow ? null : (releasedSummaries[sp.id] ?? null);
+
+      const st = liveWorker
+        ? formatWorkerStatusTag(liveWorker)
+        : spRun
+          ? runStateLabel(spRun.state)
+          : (spTask?.state === "passed"
+            ? { status: "done" as const, label: "已完成" }
+            : { status: "working" as const, label: spTask ? "待推进" : "待命中" });
+
+      const stepLines: string[] = [`岗位已任命：${sp.profile.title}`];
+      if (spTask) stepLines.push(`已分配任务：${spTask.spec.title}`);
+      if (liveWorker) {
+        stepLines.push(`当前进展：${formatWorkerStepText(liveWorker)}`);
+        const toolSummary = formatLastToolSummary(liveWorker.lastTool);
+        if (toolSummary) stepLines.push(toolSummary);
+        if (liveBrowser) {
+          stepLines.push(`独立浏览器状态：${formatBrowserStateInfo(liveBrowser.state).label}`);
+        }
+      } else if (spRun) {
+        stepLines.push(`最新状态：${st.label}`);
+      }
+      if (lastPageSummary) {
+        stepLines.push(`已交回独立网页：${lastPageSummary.title || lastPageSummary.url}`);
+      }
+
+      const previewLines: string[] = [
+        `当前职责：${sp.profile.responsibilities.join("；") || sp.profile.hireReason}`,
+        liveWorker
+          ? `当前步骤：${formatWorkerStepText(liveWorker)}`
+          : (spTask ? `手头任务：${spTask.spec.title}` : "当前没有进行中的操作，等待负责人安排下一项任务。"),
+      ];
+      const recentToolLine = liveWorker ? formatLastToolSummary(liveWorker.lastTool) : null;
+      if (recentToolLine) previewLines.push(recentToolLine);
+
       scenes[sp.id] = {
         roleId: sp.id,
         status: st.status,
         statusLabel: st.label,
         task: spTask?.spec.instructions ?? sp.profile.responsibilities.join("；") ?? sp.profile.hireReason,
-        hasBrowser: false,
-        takeover: "idle",
-        docPreview: [
-          `当前职责：${sp.profile.responsibilities.join("；")}`,
-          spTask ? `手头任务：${spTask.spec.title}` : "当前没有待办任务，等待负责人派活。",
-          "提示：实时内置浏览器画面与人工接管将在下一阶段执行工具模块接入后启用。",
-        ],
-        steps: [
-          `岗位已任命：${sp.profile.title}`,
-          ...(spTask ? [`已分配任务：${spTask.spec.title}`] : []),
-          ...(spRun ? [`最新运行状态：${st.label}`] : []),
-        ],
+        hasBrowser: Boolean(liveBrowser || lastPageSummary),
+        ...(liveBrowser?.currentUrl ? { browserUrl: liveBrowser.currentUrl } : {}),
+        takeover: liveBrowser?.state === "human_control"
+          ? "taken"
+          : (liveBrowser?.state === "returning" ? "returning" : "idle"),
+        docPreview: previewLines,
+        steps: stepLines,
+        ...(liveWorker ? { liveWorker } : {}),
+        liveBrowser,
+        lastPageSummary,
+        awaitingTakeover: Boolean(liveWorker?.awaitingTakeover),
+        screenshotIndex: liveWorker?.screenshotIndex ?? null,
       };
     }
   }
 
-  const mergedArtifacts = artifacts.length > 0 ? artifacts : snapshot.recent;
   const fileDetails: Record<string, FileDetail> = {};
   for (const art of mergedArtifacts) {
-    const mTitle = snapshot.missions.find(m => m.id === art.missionId)?.title
+    const activeMission = snapshot.missions.find(m => m.id === art.missionId);
+    const doneTree = completedTrees[art.missionId];
+    const mTitle = activeMission?.title
+      ?? doneTree?.root.title
       ?? (art.kind === "deliverable" ? "已交付成品" : "进行中草稿");
     const kindText = art.kind === "deliverable" ? "正式交付" : "过程草稿";
     fileDetails[art.id] = {
@@ -385,6 +470,9 @@ export function projectHostSnapshot(params: {
   return {
     initialized,
     runtimeView,
+    toolPolicy,
+    workerScenes,
+    completedFinalArtifactIds: [...completedFinalSet],
     snapshot,
     artifacts: mergedArtifacts,
     missionTrees,
@@ -396,7 +484,7 @@ export function projectHostSnapshot(params: {
     fileDetails,
     learnings: [],
     rules: [],
-    settings: defaultHostSettings(),
+    settings: defaultHostSettings(toolPolicy),
     allPaused: snapshot.missions.length > 0 && snapshot.missions.every(m => m.controlState === "paused"),
   };
 }

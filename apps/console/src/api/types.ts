@@ -1,8 +1,9 @@
 import type {
-  ApprovalId, ApprovalKind, ArtifactId, ArtifactSummary, CompanyCommand, CompanySetup,
-  ConsoleSnapshot, DepartmentId, EventPage, Identity, InboxMessage, MessageId, MessageInput,
-  MessageResult, MissionId, MissionTree, ModelPick, ModelReceipt, ModelRef, RoleId, RunId,
-  RuntimeView, SettingsChange, StreamPage,
+  ApprovalId, ApprovalKind, ArtifactId, ArtifactSummary, BrowserSessionView, CompanyCommand,
+  CompanySetup, ConsoleSnapshot, DepartmentId, EventPage, Identity, InboxMessage, MessageId,
+  MessageInput, MessageResult, MissionId, MissionTree, ModelPick, ModelReceipt, ModelRef,
+  PageSummary, RoleId, RunId, RuntimeView, SettingsChange, StreamPage, ToolPolicy, ToolSwitches,
+  WorkerScene,
 } from "@pios/contracts";
 
 export type NavView = "chat" | "departments" | "files" | "growth";
@@ -82,6 +83,11 @@ export interface SpecialistScene {
   readonly tableRows?: readonly TableRowItem[];
   readonly docPreview?: readonly string[];
   readonly steps: readonly string[];
+  readonly liveWorker?: WorkerScene;
+  readonly liveBrowser?: BrowserSessionView | null;
+  readonly lastPageSummary?: PageSummary | null;
+  readonly awaitingTakeover?: boolean;
+  readonly screenshotIndex?: number | null;
 }
 
 export interface DiffEntry {
@@ -141,6 +147,9 @@ export interface ConsoleSettings {
 export interface ConsoleProjection {
   readonly initialized: boolean;
   readonly runtimeView: RuntimeView | null;
+  readonly toolPolicy: ToolPolicy | null;
+  readonly workerScenes: readonly WorkerScene[];
+  readonly completedFinalArtifactIds: readonly ArtifactId[];
   readonly snapshot: ConsoleSnapshot;
   readonly artifacts: readonly ArtifactSummary[];
   readonly missionTrees: Readonly<Record<string, MissionTree>>;
@@ -167,8 +176,10 @@ export interface ConsoleTransport {
   readonly mode: "host" | "demo";
   load(): Promise<ConsoleProjection>;
   refreshRuntimeView?(): Promise<ConsoleProjection>;
+  refreshScenes?(): Promise<ConsoleProjection>;
   initializeCompany?(setup: CompanySetup): Promise<ConsoleProjection>;
   changeSettings?(change: SettingsChange): Promise<ConsoleProjection>;
+  setToolPolicy?(expectedRev: number, patch: Partial<ToolSwitches>): Promise<ConsoleProjection>;
   updateAllowedModels?(models: readonly ModelRef[], expectedRulesEpoch: number): Promise<ConsoleProjection>;
   submitMessage?(message: MessageInput): Promise<{ readonly projection: ConsoleProjection; readonly receipt: InboxMessage }>;
   dispatch(command: CompanyCommand): Promise<ConsoleProjection>;
@@ -179,6 +190,21 @@ export interface ConsoleTransport {
   listArtifacts?(missionId?: MissionId): Promise<readonly ArtifactSummary[]>;
   acceptArtifact?(id: ArtifactId, note: string): Promise<ConsoleProjection>;
   exportArtifact?(id: ArtifactId): Promise<{ readonly encoding: "base64"; readonly data: string }>;
+  requestArtifactRevision?(
+    id: ArtifactId,
+    clientId: string,
+    instruction: string,
+  ): Promise<{ readonly projection: ConsoleProjection; readonly receipt: InboxMessage }>;
+  takeoverBrowser?(
+    runId: RunId,
+    missionId: MissionId,
+    expectedEpoch: number,
+  ): Promise<{ readonly projection: ConsoleProjection; readonly session: BrowserSessionView }>;
+  releaseBrowser?(
+    runId: RunId,
+    missionId: MissionId,
+    expectedEpoch: number,
+  ): Promise<{ readonly projection: ConsoleProjection; readonly summary: PageSummary }>;
   confirmEffects?(missionId: MissionId, runId: RunId, expectedEpoch: number, note: string): Promise<ConsoleProjection>;
   cancelMission?(missionId: MissionId, expectedEpoch: number): Promise<ConsoleProjection>;
   hireSpecialist(input: HireInput): Promise<{ projection: ConsoleProjection; newRoleId: RoleId }>;

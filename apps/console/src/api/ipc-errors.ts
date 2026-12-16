@@ -33,7 +33,11 @@ export type CommandErrorContext =
   | "approval"
   | "company_models"
   | "onboarding"
-  | "artifact";
+  | "artifact"
+  | "tools_policy"
+  | "browser_control"
+  | "browser_release"
+  | "artifact_revise";
 
 export class ConsoleApiError extends Error {
   readonly code: ErrorCode | "transport_error";
@@ -74,7 +78,59 @@ export function mapErrorCodeToChinese(
     if (context === "runtime_settings") {
       return "设置刚刚被更新过，或目标代理仍绑定着账号（请先改绑再删）。已为你同步最新配置。";
     }
+    if (context === "tools_policy") {
+      return "工具与电脑设置刚刚变动过，已同步最新配置，请核对后再切换。";
+    }
+    if (context === "browser_release") {
+      return "页面上的验证或登录还没完成，完成后再点交回；若网页控制权已变动，已为你同步最新现场。";
+    }
+    if (context === "browser_control") {
+      return "网页控制权或当前项目状态刚刚变动过，已为你同步最新现场，请查看后再操作。";
+    }
+    if (context === "artifact_revise") {
+      return "这份文件当前不能按该请求续改，或同一条改版要求已提交过不同内容。已同步最新列表，请确认后再试。";
+    }
     return "当前状态刚刚有新变化，已帮你同步到最新内容，请核对后再操作。";
+  }
+
+  if (code === "unavailable") {
+    if (context === "tools_policy" || context === "browser_control" || context === "browser_release") {
+      return "本机尚未配备可用的独立浏览器或桌面引擎，当前不可开启使用。";
+    }
+    return "暂时连不上本机服务或所选模型渠道，请检查网络、代理或桌面服务状态后再试。";
+  }
+
+  if (code === "denied") {
+    if (context === "tools_policy") {
+      return "当前安全保护边界不允许调整这项开关，已保留现有设置。";
+    }
+    if (context === "browser_control" || context === "browser_release") {
+      return "独立内置浏览器当前未开启或不在可接管状态，已同步最新现场。";
+    }
+    if (context === "artifact_revise") {
+      return "当前安全规则或所选模型能力不允许直接续改这份文件，请确认总经理模型支持完整调度能力后再试。";
+    }
+    return "当前安全规则不允许执行这一步，请检查填写的认证方式、权限或限制条件。";
+  }
+
+  if (code === "paused") {
+    if (context === "browser_control" || context === "browser_release") {
+      return "这件事当前处于暂停状态，对应的独立浏览器已安全关闭，不能再接管或交回。";
+    }
+    return "这件事当前处于暂停状态，如需继续请先点恢复。";
+  }
+
+  if (code === "bad_request") {
+    if (context === "tools_policy") {
+      return "未检测到需要改动的开关项，请重新确认后再保存。";
+    }
+    if (context === "artifact_revise") {
+      return "请先写明想怎么修改这份文件，再发给部门。";
+    }
+    if (context === "browser_control" || context === "browser_release") {
+      return "当前现场信息不完整，已为你刷新最新状态。";
+    }
+    return "填写的信息格式有误，请检查名称、接口地址、代理格式或必填项后再试。";
   }
 
   switch (code) {
@@ -86,14 +142,8 @@ export function mapErrorCodeToChinese(
       return context === "onboarding"
         ? "还没有建立公司，请先完成首次设置。"
         : "找不到这条记录，可能已经被更新或移除。";
-    case "denied":
-      return "当前安全规则不允许执行这一步，请检查填写的认证方式、权限或限制条件。";
-    case "bad_request":
-      return "填写的信息格式有误，请检查名称、接口地址、代理格式或必填项后再试。";
     case "forbidden_port":
       return "这个地址使用了受保护端口，请更换其它可用端口。";
-    case "paused":
-      return "这件事当前处于暂停状态，如需继续请先点恢复。";
     case "circuit_open":
       return "这一步连续失败太多次，已自动停下来保护，请检查模型渠道后再试。";
     case "integrity_error":
@@ -103,7 +153,6 @@ export function mapErrorCodeToChinese(
     case "replay":
     case "identity_mismatch":
       return "本机安全连接需要重新核验，请回到桌面应用重试。";
-    case "unavailable":
     case "transport_error":
     default:
       return "暂时连不上本机服务或所选模型渠道，请检查网络、代理或桌面服务状态后再试。";

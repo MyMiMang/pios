@@ -175,7 +175,13 @@ export function ChatView({
                   ? data.snapshot.missions.find(m => m.id === item.missionId) ?? null
                   : null;
                 const dept = mission
-                  ? data.snapshot.departments.find(d => d.missionId === mission.id) ?? null
+                  ? (data.snapshot.departments.find(d => d.missionId === mission.id)
+                    ?? (() => {
+                      const taskDeptId = data.snapshot.tasks.find(t => t.missionId === mission.id)?.departmentId;
+                      return taskDeptId
+                        ? data.snapshot.departments.find(d => d.id === taskDeptId) ?? null
+                        : null;
+                    })())
                   : null;
                 const note = mission ? data.missionNotes[mission.id] : undefined;
                 const approval = item.approvalId
@@ -314,9 +320,11 @@ export function ChatView({
                 <InlineConfirmCard key={card.id} approval={card} onRespond={onRespondApproval} />
               ))}
 
-              {activeStreams.map(draft => (
-                <StreamingReplyCard key={draft.key} draft={draft} />
-              ))}
+              {activeStreams
+                .filter(draft => draft.messageId !== null || draft.text.trim().length > 0)
+                .map(draft => (
+                  <StreamingReplyCard key={draft.key} draft={draft} />
+                ))}
             </>
           )}
         </div>
@@ -371,7 +379,7 @@ export function ChatView({
                 ))
               ) : (
                 <div className="notice-box" style={{ margin: 4 }}>
-                  本地文件导入将在下一阶段执行工具模块接入后开放；已有成品可直接在这里引用。
+                  当前可直接引用「文件」里已保存的成品作为附件；本机直接导入文件暂未开放。
                 </div>
               )}
             </div>
