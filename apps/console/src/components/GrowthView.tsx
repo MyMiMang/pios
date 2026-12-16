@@ -1,9 +1,33 @@
 import { useState } from "react";
+import type { CompanyKind, MemoryId, ProposalId, ProposalInput } from "@pios/contracts";
 import type { ConsoleProjection, GrowthLearning } from "../api/types.ts";
+import { GrowthEvolutionColumn } from "./GrowthEvolutionColumn.tsx";
+import { GrowthRulesColumn } from "./GrowthRulesColumn.tsx";
+
+export interface HostGrowthHandlers {
+  readonly ruleBusyId: string | null;
+  readonly proposalBusyId: string | null;
+  readonly saveRule: (input: {
+    readonly companyKind: CompanyKind;
+    readonly title: string;
+    readonly content: string;
+    readonly id?: MemoryId;
+    readonly expectedRev?: number;
+  }) => Promise<boolean>;
+  readonly toggleHostRule: (id: MemoryId, expectedRev: number, enabled: boolean) => Promise<void>;
+  readonly revokeHostMemory: (id: MemoryId, expectedRev: number, isPrivateSource?: boolean) => Promise<boolean>;
+  readonly submitProposal: (proposal: ProposalInput) => Promise<boolean>;
+  readonly verifyProposal: (id: ProposalId, expectedRev: number) => Promise<void>;
+  readonly startProposalTrial: (id: ProposalId, expectedRev: number, limit: number, days: number) => Promise<boolean>;
+  readonly adoptProposal: (id: ProposalId, expectedRev: number) => Promise<void>;
+  readonly revertProposal: (id: ProposalId, expectedRev: number) => Promise<void>;
+  readonly dismissProposal: (id: ProposalId, expectedRev: number) => Promise<void>;
+}
 
 interface GrowthViewProps {
   readonly isDemo: boolean;
   readonly data: ConsoleProjection;
+  readonly hostLearning: HostGrowthHandlers;
   readonly onSetLearningStatus: (id: string, status: GrowthLearning["status"]) => void;
   readonly onTestLearning: (id: string) => void;
   readonly onAddRule: (text: string) => void;
@@ -14,6 +38,7 @@ interface GrowthViewProps {
 export function GrowthView({
   isDemo,
   data,
+  hostLearning,
   onSetLearningStatus,
   onTestLearning,
   onAddRule,
@@ -32,24 +57,24 @@ export function GrowthView({
   if (!isDemo) {
     return (
       <div className="growth-grid">
-        <div className="growth-col scroller">
-          <div className="section-head">
-            <h2>公司最近学到的改进</h2>
-            <p>只有真的遇到过返工或问题才会提改进，不满意随时点一下撤回。</p>
-          </div>
-          <div className="notice-box">
-            基于真实返工记录的改进建议、小范围试用和一键撤回将在记忆与成长模块接入后启用；没有出过问题的项目不会硬凑无意义的建议。
-          </div>
-        </div>
-        <aside className="growth-col right scroller" aria-label="我定过的规矩">
-          <div className="section-head">
-            <h2>我定过的规矩</h2>
-            <p>写下来的长期要求会保存到本机数据库，删除后彻底作废。</p>
-          </div>
-          <div className="notice-box">
-            规矩持久库将在记忆与成长模块接入后启用；目前你可以直接在「聊天」里每次交代具体要求，总经理会原样传递给对应部门。
-          </div>
-        </aside>
+        <GrowthEvolutionColumn
+          evolution={data.evolution}
+          privateScopes={data.privateScopes}
+          busyId={hostLearning.proposalBusyId}
+          onPropose={hostLearning.submitProposal}
+          onVerify={hostLearning.verifyProposal}
+          onTrial={hostLearning.startProposalTrial}
+          onAdopt={hostLearning.adoptProposal}
+          onRevert={hostLearning.revertProposal}
+          onDismiss={hostLearning.dismissProposal}
+        />
+        <GrowthRulesColumn
+          ruleBook={data.ruleBook}
+          busyId={hostLearning.ruleBusyId}
+          onSaveRule={hostLearning.saveRule}
+          onToggleRule={hostLearning.toggleHostRule}
+          onRevokeRule={(id, rev) => hostLearning.revokeHostMemory(id, rev, false)}
+        />
       </div>
     );
   }

@@ -1,10 +1,12 @@
 import type {
   ApprovalId, ApprovalKind, ArtifactId, ArtifactSummary, BrowserSessionView, CompanyCommand,
-  CompanySetup, ConsoleSnapshot, DepartmentId, EventPage, Identity, InboxMessage, MessageId,
-  MessageInput, MessageResult, MissionId, MissionTree, ModelPick, ModelReceipt, ModelRef,
-  PageSummary, RoleId, RunId, RuntimeView, SettingsChange, StreamPage, ToolPolicy, ToolSwitches,
-  WorkerScene,
+  CompanyKind, CompanySetup, ConsoleSnapshot, DepartmentId, EventPage, EvolutionView, Identity,
+  InboxMessage, MemoryId, MemoryPartition, MemoryView, MessageId, MessageInput, MessageResult,
+  MissionId, MissionTree, ModelPick, ModelReceipt, ModelRef, PageSummary, PrivateScope,
+  PromotionView, ProposalId, ProposalInput, ProposalView, RoleId, RuleBook, RunId, RuntimeView,
+  SettingsChange, StreamPage, ToolPolicy, ToolSwitches, WorkerScene,
 } from "@pios/contracts";
+import type { PrivateScopeOption } from "./learning-format.ts";
 
 export type NavView = "chat" | "departments" | "files" | "growth";
 export type SettingsTab = "models" | "tools" | "memory" | "about";
@@ -148,6 +150,9 @@ export interface ConsoleProjection {
   readonly initialized: boolean;
   readonly runtimeView: RuntimeView | null;
   readonly toolPolicy: ToolPolicy | null;
+  readonly ruleBook: RuleBook | null;
+  readonly evolution: EvolutionView | null;
+  readonly privateScopes: readonly PrivateScopeOption[];
   readonly workerScenes: readonly WorkerScene[];
   readonly completedFinalArtifactIds: readonly ArtifactId[];
   readonly snapshot: ConsoleSnapshot;
@@ -207,6 +212,63 @@ export interface ConsoleTransport {
   ): Promise<{ readonly projection: ConsoleProjection; readonly summary: PageSummary }>;
   confirmEffects?(missionId: MissionId, runId: RunId, expectedEpoch: number, note: string): Promise<ConsoleProjection>;
   cancelMission?(missionId: MissionId, expectedEpoch: number): Promise<ConsoleProjection>;
+  putRule?(input: {
+    readonly expectedRulesEpoch: number;
+    readonly companyKind: CompanyKind;
+    readonly title: string;
+    readonly content: string;
+    readonly id?: MemoryId;
+    readonly expectedRev?: number;
+  }): Promise<ConsoleProjection>;
+  toggleRuleEntry?(input: {
+    readonly id: MemoryId;
+    readonly expectedRev: number;
+    readonly expectedRulesEpoch: number;
+    readonly enabled: boolean;
+  }): Promise<ConsoleProjection>;
+  revokeMemory?(input: {
+    readonly id: MemoryId;
+    readonly expectedRev: number;
+    readonly expectedRulesEpoch: number;
+  }): Promise<ConsoleProjection>;
+  searchMemory?(input: {
+    readonly query: string;
+    readonly layer?: MemoryPartition["layer"];
+    readonly scope?: PrivateScope;
+    readonly limit?: number;
+  }): Promise<readonly MemoryView[]>;
+  promoteMemory?(input: {
+    readonly id: MemoryId;
+    readonly expectedRev: number;
+    readonly title: string;
+    readonly content: string;
+  }): Promise<{ readonly projection: ConsoleProjection; readonly promotion: PromotionView }>;
+  proposeEvolution?(
+    clientId: string,
+    proposal: ProposalInput,
+  ): Promise<{ readonly projection: ConsoleProjection; readonly proposal: ProposalView }>;
+  verifyEvolution?(
+    id: ProposalId,
+    expectedRev: number,
+  ): Promise<{ readonly projection: ConsoleProjection; readonly proposal: ProposalView }>;
+  trialEvolution?(
+    id: ProposalId,
+    expectedRev: number,
+    limit: number,
+    expiresAt: number,
+  ): Promise<{ readonly projection: ConsoleProjection; readonly proposal: ProposalView }>;
+  adoptEvolution?(
+    id: ProposalId,
+    expectedRev: number,
+  ): Promise<{ readonly projection: ConsoleProjection; readonly proposal: ProposalView }>;
+  revertEvolution?(
+    id: ProposalId,
+    expectedRev: number,
+  ): Promise<{ readonly projection: ConsoleProjection; readonly proposal: ProposalView }>;
+  dismissEvolution?(
+    id: ProposalId,
+    expectedRev: number,
+  ): Promise<{ readonly projection: ConsoleProjection; readonly proposal: ProposalView }>;
   hireSpecialist(input: HireInput): Promise<{ projection: ConsoleProjection; newRoleId: RoleId }>;
   swapRoleModel(roleId: RoleId, model: ModelPick): Promise<ConsoleProjection>;
   setTakeover(roleId: RoleId, next: TakeoverState, stepNote?: string): Promise<ConsoleProjection>;

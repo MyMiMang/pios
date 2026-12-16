@@ -24,6 +24,15 @@ export function isSceneTriggerEvent(kind: string): boolean {
     || kind === "artifact.revision_requested";
 }
 
+export function isLearningTriggerEvent(ev: CompanyEventEnvelope): boolean {
+  return ev.entityType === "memory"
+    || ev.entityType === "proposal"
+    || ev.kind === "approval.cancelled"
+    || ev.kind.startsWith("rule.")
+    || ev.kind.startsWith("memory.")
+    || ev.kind.startsWith("evolution.");
+}
+
 export function useHostLiveSync({
   transport,
   identity,

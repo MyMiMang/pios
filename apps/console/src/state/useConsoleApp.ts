@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
-  ApprovalId, ArtifactId, CompanySetup, DepartmentId, MissionId, ModelPick, ModelRef,
-  RoleId, RunId, RuntimeView, SettingsChange, ToolSwitches,
+  ApprovalId, ArtifactId, CompanyEventEnvelope, CompanySetup, DepartmentId, MissionId, ModelPick,
+  ModelRef, RoleId, RunId, RuntimeView, SettingsChange, ToolSwitches,
 } from "@pios/contracts";
 import { CHANNEL_CATALOG, deriveExecutiveModelCatalog, findCatalogModel, formatThinkingLabel } from "../api/catalog.ts";
 import { bootstrapConsoleHost } from "../api/client.ts";
@@ -14,7 +14,8 @@ import {
   makeClientId, readThemePref, resolveTheme, triggerBase64Download, writeThemeToDom,
 } from "./console-helpers.ts";
 import { useDemoActions } from "./useDemoActions.ts";
-import { useHostLiveSync } from "./useHostLiveSync.ts";
+import { isLearningTriggerEvent, useHostLiveSync } from "./useHostLiveSync.ts";
+import { useLearningActions } from "./useLearningActions.ts";
 
 export type ActiveModal =
   | null
@@ -47,6 +48,7 @@ export function useConsoleApp() {
     readonly text: string;
   } | null>(null);
   const [revisingBusy, setRevisingBusy] = useState(false);
+  const [memorySyncSeq, setMemorySyncSeq] = useState(0);
 
   const toastTimerRef = useRef<number | null>(null);
   const pendingDraftRef = useRef<{ readonly key: string; readonly clientId: string } | null>(null);
@@ -102,11 +104,14 @@ export function useConsoleApp() {
   const transport = gate.state === "ready" ? gate.transport : null;
   const identity = gate.state === "ready" ? gate.identity : null;
 
-  const refreshProjection = useCallback(async (): Promise<number> => {
+  const refreshProjection = useCallback(async (events?: readonly CompanyEventEnvelope[]): Promise<number> => {
     if (!transport) return 0;
     const proj = await transport.load();
     setData(proj);
     syncSelectionDefaults(proj);
+    if (events?.some(isLearningTriggerEvent)) {
+      setMemorySyncSeq(n => n + 1);
+    }
     return proj.snapshot.cursor;
   }, [transport, syncSelectionDefaults]);
 
@@ -540,8 +545,22 @@ export function useConsoleApp() {
     }
   }, [transport, demoActions, syncSelectionDefaults, showToast, handleApiError]);
 
+  const bumpMemorySync = useCallback(() => {
+    setMemorySyncSeq(n => n + 1);
+  }, []);
+
+  const learning = useLearningActions({
+    transport,
+    data,
+    setData,
+    syncSelectionDefaults,
+    showToast,
+    handleApiError,
+    bumpMemorySync,
+  });
+
   return {
-    gate, data, activeStreams, executiveChannels,
+    gate, data, activeStreams, executiveChannels, memorySyncSeq, learning,
     view, setView, settingsOpen, setSettingsOpen, settingsTab, setSettingsTab,
     drawerOpen, setDrawerOpen, exampleMenuOpen, setExampleMenuOpen,
     selectedRoleId, setSelectedRoleId, selectedArtifactId, setSelectedArtifactId,

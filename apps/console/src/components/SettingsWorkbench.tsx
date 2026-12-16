@@ -1,9 +1,12 @@
 import {
-  PRODUCT_MANIFEST as product, type Company, type ModelRef, type RoleView,
-  type RuntimeView, type SettingsChange, type ToolPolicy, type ToolSwitches,
+  PRODUCT_MANIFEST as product, type Company, type MemoryId, type MemoryPartition, type MemoryView,
+  type ModelRef, type PrivateScope, type RoleView, type RuntimeView, type SettingsChange,
+  type ToolPolicy, type ToolSwitches,
 } from "@pios/contracts";
+import type { PrivateScopeOption } from "../api/learning-format.ts";
 import type { ConsoleSettings, SettingsTab, ThemePref } from "../api/types.ts";
 import { ArrowLeftIcon, CpuIcon, DbIcon, InfoIcon, MonitorIcon } from "./Icons.tsx";
+import { SettingsMemoryPanel } from "./SettingsMemoryPanel.tsx";
 import { SettingsModelsPanel } from "./SettingsModelsPanel.tsx";
 
 const FALLBACK_CONFLICT_WARNING = "你这台电脑只有一套鼠标和键盘。如果同时开着其它桌面助理软件和 PiOS，建议默认关闭本机操控，避免两款软件争抢鼠标焦点。";
@@ -15,6 +18,9 @@ interface SettingsWorkbenchProps {
   readonly runtimeView: RuntimeView | null;
   readonly toolPolicy: ToolPolicy | null;
   readonly policySavingKey: keyof ToolSwitches | null;
+  readonly privateScopes: readonly PrivateScopeOption[];
+  readonly memorySyncSeq: number;
+  readonly memoryBusyId: string | null;
   readonly company: Company;
   readonly executive: RoleView;
   readonly themePref: ThemePref;
@@ -31,6 +37,19 @@ interface SettingsWorkbenchProps {
   readonly onChangeRuntimeSettings: (change: SettingsChange, successMsg?: string) => Promise<RuntimeView | null>;
   readonly onUpdateAllowedModels: (models: readonly ModelRef[]) => Promise<boolean>;
   readonly onSetTheme: (pref: ThemePref) => void;
+  readonly onSearchMemory: (input: {
+    readonly query: string;
+    readonly layer?: MemoryPartition["layer"];
+    readonly scope?: PrivateScope;
+    readonly limit?: number;
+  }) => Promise<readonly MemoryView[] | null>;
+  readonly onPromoteMemory: (input: {
+    readonly id: MemoryId;
+    readonly expectedRev: number;
+    readonly title: string;
+    readonly content: string;
+  }) => Promise<boolean>;
+  readonly onRevokeMemory: (id: MemoryId, expectedRev: number, isPrivateSource?: boolean) => Promise<boolean>;
 }
 
 export function SettingsWorkbench({
@@ -40,6 +59,9 @@ export function SettingsWorkbench({
   runtimeView,
   toolPolicy,
   policySavingKey,
+  privateScopes,
+  memorySyncSeq,
+  memoryBusyId,
   company,
   executive,
   themePref,
@@ -51,6 +73,9 @@ export function SettingsWorkbench({
   onChangeRuntimeSettings,
   onUpdateAllowedModels,
   onSetTheme,
+  onSearchMemory,
+  onPromoteMemory,
+  onRevokeMemory,
 }: SettingsWorkbenchProps) {
   const toolSwitchDisabled = (!isDemo && !toolPolicy) || policySavingKey !== null;
   const conflictWarningText = (!isDemo && toolPolicy?.conflictWarning)
@@ -202,43 +227,19 @@ export function SettingsWorkbench({
           )}
 
           {activeTab === "memory" && (
-            <>
-              <div>
-                <h1>记忆与数据</h1>
-                <p className="settings-sub">你的习惯、各个部门手头的项目资料和共享经验完全分开放，不会串味也不会乱翻。</p>
-              </div>
-              {!isDemo && (
-                <div className="notice-box">
-                  三层记忆分区与规矩持久库将在记忆与成长模块接入后启用；外观颜色切换已立即可用。
-                </div>
-              )}
-              <section className="set-card">
-                <div className="set-card-title"><span>三层分开记</span></div>
-                <div className="set-row">
-                  <div><div className="set-row-name">我的习惯与规矩</div><div className="set-row-desc">你在「成长」里写下的规矩立即生效，删除后彻底作废，不会莫名其妙又冒出来。</div></div>
-                  <span className={`tag${isDemo ? " tag-ok" : ""}`}>{isDemo ? "始终生效" : "待成长模块接入"}</span>
-                </div>
-                <div className="set-row">
-                  <div><div className="set-row-name">各部门独立项目记忆</div><div className="set-row-desc">不同部门的资料各自独立存放，互相看不到对方项目的敏感原件。</div></div>
-                  <button type="button" className="switch-btn" role="switch" aria-checked={settings.deptMemoryOn} disabled={!isDemo} aria-label="各部门独立记忆" onClick={() => onToggleSetting("deptMemoryOn")} />
-                </div>
-                <div className="set-row">
-                  <div><div className="set-row-name">共享经验库</div><div className="set-row-desc">把好用、去掉具体客户信息的做法整理成通用模板，方便别的部门复用。</div></div>
-                  <button type="button" className="switch-btn" role="switch" aria-checked={settings.sharedExpOn} disabled={!isDemo} aria-label="共享经验库" onClick={() => onToggleSetting("sharedExpOn")} />
-                </div>
-              </section>
-              <section className="set-card">
-                <div className="set-card-title"><span>外观</span></div>
-                <div className="set-row">
-                  <div><div className="set-row-name">界面颜色</div><div className="set-row-desc">默认清爽浅色，随时可以切到深色或跟着电脑自动变。</div></div>
-                  <div className="seg-group">
-                    <button type="button" className="seg-btn" aria-pressed={themePref === "light"} onClick={() => onSetTheme("light")}>浅色</button>
-                    <button type="button" className="seg-btn" aria-pressed={themePref === "dark"} onClick={() => onSetTheme("dark")}>深色</button>
-                    <button type="button" className="seg-btn" aria-pressed={themePref === "system"} onClick={() => onSetTheme("system")}>跟随系统</button>
-                  </div>
-                </div>
-              </section>
-            </>
+            <SettingsMemoryPanel
+              isDemo={isDemo}
+              settings={settings}
+              themePref={themePref}
+              privateScopes={privateScopes}
+              memorySyncSeq={memorySyncSeq}
+              memoryBusyId={memoryBusyId}
+              onToggleSetting={k => onToggleSetting(k)}
+              onSetTheme={onSetTheme}
+              onSearchMemory={onSearchMemory}
+              onPromoteMemory={onPromoteMemory}
+              onRevokeMemory={onRevokeMemory}
+            />
           )}
 
           {activeTab === "about" && (
