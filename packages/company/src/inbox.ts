@@ -1,0 +1,61 @@
+import type { MessageInput } from "../../contracts/src/index.ts";
+import { change, denyUnless, digest, emit, find, id, input, json, now, one, requireThat, type Ledger } from "./ledger.ts";
+import { company, message, messageRow, mission, role } from "./records.ts";
+import { key, list, shape, text } from "./validate.ts";
+
+export function turnPage(l: Ledger) {
+  const org = company(l);
+  const next = id<"segment">();
+  change(l, "UPDATE company SET segment_id=? WHERE segment_id=?", next, org.segmentId);
+  emit(l, "company", org.id, org.orgRev, "segment.opened", "已翻篇", null, { segmentId: next });
+  return next;
+}
+
+export function submitMessage(l: Ledger, data: MessageInput) {
+  shape(data, ["clientId", "content", "ephemeral", "replyToId", "targetMissionId", "segmentId", "expectedEpoch", "expectedProfileRev", "attachments"]);
+  const clientId = text(data.clientId, 160);
+  const content = text(data.content, 200_000);
+  input(data.ephemeral === undefined || typeof data.ephemeral === "boolean");
+  const ephemeral = data.ephemeral ?? false;
+  const attachments = list(data.attachments ?? []);
+  for (const value of attachments) key(value);
+  input(new Set(attachments).size === attachments.length);
+  if (data.replyToId !== undefined) key(data.replyToId);
+  if (data.targetMissionId !== undefined) key(data.targetMissionId);
+  if (data.segmentId !== undefined) key(data.segmentId);
+  if (data.expectedEpoch !== undefined) input(data.targetMissionId && Number.isSafeInteger(data.expectedEpoch));
+  if (data.expectedProfileRev !== undefined) input(Number.isSafeInteger(data.expectedProfileRev));
+  // Hash the requested values, not the current defaults. Retrying after a page/model switch is safe.
+  const requestHash = digest(json([content, ephemeral, data.replyToId ?? null, data.targetMissionId ?? null,
+    data.segmentId ?? null, data.expectedEpoch ?? null, data.expectedProfileRev ?? null, attachments]));
+  const previous = find(l, "SELECT * FROM inbox_messages WHERE client_id=?", clientId);
+  if (previous) {
+    requireThat(previous.request_hash === requestHash, "Client id already used for another message");
+    return messageRow(previous);
+  }
+  const org = company(l);
+  const executive = role(l, org.executiveRoleId);
+  requireThat(data.segmentId === undefined || org.segmentId === data.segmentId, "Segment changed");
+  requireThat(data.expectedProfileRev === undefined || data.expectedProfileRev === executive.rev, "Executive changed");
+  denyUnless(!ephemeral || (!data.replyToId && !data.targetMissionId), "Temporary turns are independent");
+  if (data.replyToId) {
+    const prior = message(l, data.replyToId);
+    denyUnless(!prior.ephemeral && prior.segmentId === org.segmentId, "Invalid reply anchor");
+    if (data.targetMissionId) {
+      const from = prior.targetMissionId ?? find(l, "SELECT id FROM missions WHERE source_message_id=?", prior.id)?.id;
+      denyUnless(!from || from === data.targetMissionId, "Reply and target refer to different projects");
+    }
+  }
+  for (const artifact of attachments) one(l, "SELECT id FROM artifacts WHERE id=?", artifact);
+  const target = data.targetMissionId ? mission(l, data.targetMissionId) : null;
+  requireThat(!target || target.controlState === "active", "Project not accepting input");
+  requireThat(data.expectedEpoch === undefined || target?.epoch === data.expectedEpoch, "Project has changed");
+  const messageId = id<"message">();
+  change(l, `INSERT INTO inbox_messages(id,client_id,request_hash,segment_id,ephemeral,reply_to_id,target_mission_id,target_epoch,
+    executive_role_version_id,executive_model_snapshot_json,content,attachments_json,created_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`, messageId, clientId, requestHash, org.segmentId, Number(ephemeral),
+  data.replyToId ?? null, target?.id ?? null, target?.epoch ?? null, executive.profileHead, json(executive.profile.modelRoute),
+  content, json(attachments), now(l));
+  emit(l, "message", messageId, 1, "message.accepted", "已收件", target?.id ?? null, { segmentId: org.segmentId, ephemeral });
+  return message(l, messageId);
+}

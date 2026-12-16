@@ -13,15 +13,15 @@ export type ChannelCapabilities = Readonly<{
   modalities: readonly ("text" | "vision" | "audio")[];
   accountIsolation: "per_profile" | "shared" | "unknown";
   dataRegions: readonly string[]; history: "ephemeral" | "retained" | "unknown";
-  billing: "bounded" | "reported" | "unknown"; resumable: boolean;
+  resumable: boolean;
 }>;
 
 export type RunContext = Readonly<{
   instanceId: string; companyId: CompanyId; runId: Run["id"]; target: Run["target"];
   targetRev: number; attempt: number; role: RoleVersion; policyEpoch: number; ruleHead: VersionId;
   execSessionId: Run["execSessionId"]; route: ModelRouteSnapshot; granted: readonly Capability[];
-  workspace: Run["workspace"]; inputManifest: VersionId;
-  fences: Readonly<Record<string, number>>; budgetReservation: Id<"reservation">;
+  missionEpoch: Run["missionEpoch"]; workspace: Run["workspace"]; inputManifest: VersionId;
+  fences: Readonly<Record<string, number>>;
 }>;
 export type ExecutionEvent = Readonly<
   | { kind: "delta"; text: string }

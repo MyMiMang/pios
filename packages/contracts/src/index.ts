@@ -3,3 +3,5 @@ export * from "./organization.ts";
 export * from "./work.ts";
 export * from "./learning.ts";
 export * from "./ipc.ts";
+export * from "./commands.ts";
+export * from "./views.ts";

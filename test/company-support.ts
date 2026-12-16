@@ -1,0 +1,114 @@
+import assert from "node:assert/strict";
+import type { TestContext } from "node:test";
+import { CompanyError, openCompany, type CompanyFixtureStore } from "@pios/company";
+import type {
+  ApprovalCard, ArtifactInput, DepartmentAssignment, DepartmentId, ErrorCode, Mission, MissionInput, ModelPick,
+  RoleProfile, Run, RunInput, Task, TaskInput,
+} from "@pios/contracts";
+import type { Fixture } from "@pios/platform";
+import { fixture } from "./support.ts";
+
+export type Store = CompanyFixtureStore;
+export const base = { provider: "mock-api", model: "plain", thinking: null, fast: false } satisfies ModelPick;
+export const engineer = { provider: "mock-cli", model: "code", thinking: "high", fast: true } satisfies ModelPick;
+export const designer = { provider: "mock-team", model: "image", thinking: "medium", fast: false } satisfies ModelPick;
+export const pool = [base, engineer, designer].map(({ provider, model }) => ({ provider, model }));
+export function profile(title: string, modelRoute: ModelPick = base): RoleProfile {
+  return { title, persona: "只按事实报告", responsibilities: ["核对要求"], modelRoute, hireReason: "项目需要",
+    skillRefs: ["checks.v1"], toolCaps: ["file.read"], workspaceTemplate: "private" };
+}
+export function harness(t: TestContext, initialize = true) {
+  let store: Store;
+  t.after(() => store?.close());
+  const f = fixture(t);
+  let instant = 1_800_000_000_000;
+  const clock = () => instant;
+  store = openCompany(f, { clock });
+  if (initialize) store.initializeCompany({ executive: profile("总经理"), allowedModels: pool });
+  return {
+    f, clock, tick(ms: number) { instant += ms; },
+    get store() { return store; },
+    reopen() { store.close(); store = openCompany(f, { clock }); return store; },
+  };
+}
+export function first<T>(list: readonly T[]) {
+  assert(list[0], "missing record");
+  return list[0];
+}
+export function rejects(code: ErrorCode, work: () => unknown) {
+  assert.throws(work, (err: unknown) => {
+    assert(err instanceof CompanyError, String(err));
+    assert.equal(err.code, code, err.message);
+    return true;
+  });
+}
+export function chat(s: Store, clientId: string) {
+  const msg = s.submitMessage({ clientId, content: "安排 " + clientId });
+  return s.startRun({ kind: "chat", messageId: msg.id });
+}
+export function instruction(title: string, criteriaIds: readonly string[] = ["facts"]): TaskInput {
+  return { title, instructions: "核实数据并提交", criteriaIds };
+}
+export function formation(name = "材料部", kind: "project" | "standing" = "standing"): DepartmentAssignment {
+  return { department: { name, charter: "交付资料", kind, head: profile("材料主管", engineer) }, task: instruction("统筹") };
+}
+export function brief(title: string, assignments: readonly DepartmentAssignment[] = [formation()]): MissionInput {
+  return { title, goal: "交付一份材料", hardConstraints: ["先不要外发", "不得覆盖原件"],
+    acceptance: [{ id: "facts", requirement: "逐项有据", check: "独立核对" }], assignments };
+}
+export function start(s: Store, root: Mission, target?: Task): Run {
+  return s.startRun(target ? taskRequest(root, target) : {
+    kind: "mission", missionId: root.id, expectedEpoch: root.epoch, expectedRev: root.rev,
+  });
+}
+export function taskRequest(root: Mission, t: Task): RunInput {
+  return { kind: "task", taskId: t.id, expectedEpoch: root.epoch, expectedRev: t.rev };
+}
+export function project(s: Store, title: string, reuse?: DepartmentId) {
+  const assignments = reuse ? [{ department: { reuse }, task: instruction("统筹") }] : [formation()];
+  const root = s.openMission(chat(s, title).id, brief(title, assignments));
+  const parent = first(s.getMissionTree(root.id).tasks);
+  const head = start(s, root, parent);
+  return { root, parent, head };
+}
+export function worker(s: Store, p: ReturnType<typeof project>, reuse?: Task["ownerRoleId"]) {
+  const task = instruction("核对");
+  const child = first(s.staffAndAssign(p.head.id, [reuse ? { roleId: reuse, task } : { hire: profile("编辑", designer), task }]));
+  return { child, employee: start(s, p.root, child) };
+}
+export const action = { summary: "查看指定屏幕", parameters: { device: "isolated", scope: "this-window" } };
+export function binding(card: ApprovalCard) {
+  return { id: card.id, targetRev: card.targetRev, expectedEpoch: card.missionEpoch, actionDigest: card.actionDigest };
+}
+export function file(content: string | Uint8Array): ArtifactInput {
+  return { title: "核对结果", kind: "deliverable", mediaType: "text/plain", content };
+}
+export function deliver(s: Store, p: ReturnType<typeof project>, w: ReturnType<typeof worker>, content: string) {
+  const result = s.submitArtifact(w.employee.id, file(content));
+  s.verifyArtifact(result.id, { level: "checked" });
+  s.finishRun(w.employee.id, result.id);
+  s.reviewTask(p.head.id, w.child.id, w.child.rev, "pass", "已核对");
+  s.finishRun(p.head.id, result.id);
+  const gm = start(s, p.root);
+  s.reviewTask(gm.id, p.parent.id, p.parent.rev, "pass", "符合要求");
+  const done = s.completeMission(gm.id, result.id);
+  assert.equal(done.controlState, "completed");
+  return result;
+}
+
+/** Invoked only in a throwaway child. Leave the SQLite handles open for the abrupt exit test. */
+export function prepareInterruptedStore(f: Fixture) {
+  const s = openCompany(f);
+  s.initializeCompany({ executive: profile("总经理"), allowedModels: pool });
+  const a = project(s, "A");
+  const wa = worker(s, a);
+  const b = project(s, "B", a.parent.departmentId);
+  const wb = worker(s, b, wa.employee.roleId);
+  s.createApproval({ runId: wa.employee.id, action, kind: "computer", expiresAt: Date.now() + 60_000 });
+  s.pauseMission(a.root.id, 1);
+  s.markRunDrained(a.head.id);
+  deliver(s, b, wb, "跨进程保留的 B");
+  assert.equal(s.getMissionTree(a.root.id).root.controlState, "pausing");
+  // An unrelated, uncommitted mutation must disappear on recovery.
+  s.db.exec("BEGIN IMMEDIATE; UPDATE company SET org_rev=50000");
+}

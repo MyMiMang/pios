@@ -1,0 +1,131 @@
+import type {
+  ArtifactCheck, ArtifactId, ArtifactInput, ArtifactSummary, MissionId, RunId, VerifyInput,
+} from "../../contracts/src/index.ts";
+import { currentRun } from "./access.ts";
+import {
+  change, CompanyError, denyUnless, digest, emit, find, id, input, json, now, one, requireThat, str, write, type Ledger,
+} from "./ledger.ts";
+import { activeMission, artifactRow, company, run, task } from "./records.ts";
+import { shape, text } from "./validate.ts";
+
+function metadata(l: Ledger, artifactId: ArtifactId) {
+  return artifactRow(one(l, "SELECT * FROM artifacts WHERE id=?", artifactId));
+}
+function tip(l: Ledger, artifactId: ArtifactId) {
+  const info = metadata(l, artifactId);
+  requireThat(!find(l, "SELECT 1 FROM artifacts WHERE parent_artifact_id=?", info.id), "A newer version exists");
+  return info;
+}
+
+function store(l: Ledger, runId: RunId, parentId: ArtifactId | null, data: ArtifactInput) {
+  shape(data, ["title", "kind", "mediaType", "content"]);
+  input(data.kind === "draft" || data.kind === "deliverable");
+  const title = text(data.title, 240);
+  const mediaType = text(data.mediaType, 160);
+  input(/^[\w.+-]+\/[\w.+-]+(?:;[ \t]*charset=[\w-]+)?$/i.test(mediaType), "Invalid media type");
+  input(typeof data.content === "string" || data.content instanceof Uint8Array);
+  const bytes = typeof data.content === "string" ? Buffer.from(data.content, "utf8") : Buffer.from(data.content);
+  input(bytes.byteLength > 0, "Empty artifact");
+  const hash = digest(bytes);
+  const artifactId = id<"artifact">();
+  let undo: (() => void) | undefined;
+  try {
+    return write(l, () => {
+      const actor = currentRun(l, runId);
+      denyUnless(actor.root && actor.run.target.kind !== "chat", "Project execution required");
+      const rootId = actor.root.id;
+      const taskId = actor.task?.id ?? null;
+      const parent = parentId === null ? null : tip(l, parentId);
+      if (parent) {
+        denyUnless(parent.missionId === rootId && parent.taskId === taskId, "Cannot revise another assignment");
+        requireThat(parent.kind === "deliverable" && data.kind === "deliverable", "Only deliveries have revision chains");
+        exportArtifact(l, parent.id); // never extend a damaged chain silently
+      }
+      const logicalId = parent?.logicalId ?? id<"asset">();
+      const version = (parent?.version ?? 0) + 1;
+      // File first, commit last. If the transaction (including COMMIT) fails, remove only our new inode.
+      const file = l.storage.put(artifactId, bytes);
+      undo = file.rollback;
+      change(l, `INSERT INTO artifacts(id,mission_id,task_id,run_id,logical_id,version,parent_artifact_id,title,kind,
+        media_type,content_hash,size_bytes,storage_rel_path,checks_json,verification_level,created_at)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'[]','unverified',?)`,
+      artifactId, rootId, taskId, runId, logicalId, version, parentId, title, data.kind, mediaType, hash,
+      bytes.byteLength, file.relative, now(l));
+      emit(l, "artifact", artifactId, version, parent ? "artifact.revised" : "artifact.submitted",
+        parent ? "新版已保存" : "文件已保存", rootId, { logicalId, parentId, runId });
+      return metadata(l, artifactId);
+    });
+  } catch (error) {
+    undo?.();
+    throw error;
+  }
+}
+
+export function submitArtifact(l: Ledger, runId: RunId, data: ArtifactInput) {
+  return store(l, runId, null, data);
+}
+export function reviseDeliverable(l: Ledger, runId: RunId, parentId: ArtifactId, data: ArtifactInput) {
+  input(typeof parentId === "string" && parentId.length > 0);
+  return store(l, runId, parentId, data);
+}
+
+export function exportArtifact(l: Ledger, artifactId: ArtifactId): Uint8Array {
+  const row = one(l, "SELECT * FROM artifacts WHERE id=?", artifactId);
+  const info = artifactRow(row);
+  try {
+    return l.storage.read(info.id, str(row, "storage_rel_path"), info.sizeBytes, info.contentHash);
+  } catch {
+    throw new CompanyError("integrity_error", "Cannot verify stored artifact");
+  }
+}
+
+/** Verification adds evidence, never rewrites content. Only the service computes a deterministic check. */
+function evidence(l: Ledger, info: ArtifactSummary, request: VerifyInput): ArtifactCheck {
+  const level = request.level;
+  const at = now(l);
+  if (level === "checked") {
+    shape(request, ["level"]);
+    requireThat(info.verificationLevel === "unverified", "Already checked");
+    return { level, actor: "system", reviewerRunId: null, note: "SHA-256 与字节数一致", at };
+  }
+  requireThat(info.verificationLevel === "checked" || info.verificationLevel === "peer_reviewed", "Check the file first");
+  const note = text(request.note);
+  if (level === "owner_accepted") {
+    shape(request, ["level", "note"]);
+    return { level, actor: company(l).ownerPrincipal, reviewerRunId: null, note, at };
+  }
+  input(level === "peer_reviewed");
+  shape(request, ["level", "note", "reviewerRunId"]);
+  requireThat(info.verificationLevel === "checked", "Already reviewed");
+  const reviewer = currentRun(l, request.reviewerRunId);
+  const author = run(l, info.runId);
+  denyUnless(reviewer.root?.id === info.missionId && author.roleId !== reviewer.owner.id &&
+    reviewer.run.target.kind !== "chat", "Independent reviewer on the same project required");
+  const source = info.taskId && task(l, info.taskId);
+  denyUnless(source && (source.depth === 1 ? reviewer.run.target.kind === "mission" :
+    reviewer.task && (reviewer.task.id === source.parentTaskId || reviewer.task.parentTaskId === source.parentTaskId)),
+  "Review outside the assigned branch");
+  return { level, actor: reviewer.owner.id, reviewerRunId: reviewer.run.id, note, at };
+}
+
+export function verifyArtifact(l: Ledger, artifactId: ArtifactId, request: VerifyInput) {
+  const info = tip(l, artifactId);
+  const author = run(l, info.runId);
+  requireThat(author.missionEpoch !== null && (author.state === "running" || author.state === "succeeded"),
+    "Attempt no longer eligible");
+  const root = activeMission(l, info.missionId, author.missionEpoch);
+  requireThat((info.taskId ? task(l, info.taskId).rev : root.rev) === author.targetRev, "Target changed");
+  const check = evidence(l, info, request);
+  exportArtifact(l, info.id);
+  change(l, "UPDATE artifacts SET checks_json=?,verification_level=? WHERE id=? AND verification_level=?",
+    json([...info.checks, check]), check.level, artifactId, info.verificationLevel);
+  emit(l, "artifact", info.id, info.version, "artifact.verified", "已追加核验记录", root.id, { level: check.level });
+  return metadata(l, info.id);
+}
+
+export function checkedResult(l: Ledger, missionId: MissionId, artifactId: ArtifactId) {
+  const info = tip(l, artifactId);
+  requireThat(info.missionId === missionId && info.verificationLevel !== "unverified", "No verified result");
+  exportArtifact(l, info.id);
+  return info;
+}

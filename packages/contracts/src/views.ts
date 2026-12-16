@@ -1,0 +1,29 @@
+import type { ArtifactId, Company, CompanyId, DepartmentView, Id, MissionId, RoleView, RunId, TaskId, UtcMillis } from "./organization.ts";
+import type { ApprovalCard, ArtifactSummary, Dependency, InboxMessage, Mission, Run, Task } from "./work.ts";
+
+export type Cursor = number;
+export type CompanyEventEnvelope = Readonly<{
+  seq: Cursor; eventId: Id<"event">; companyId: CompanyId; missionId: MissionId | null;
+  entityType: "company" | "role" | "department" | "message" | "mission" | "task" | "run" | "approval" | "artifact";
+  entityId: string; entityRev: number; kind: string; safeSummary: string;
+  payload: Readonly<Record<string, string | number | boolean | null>>; createdAt: UtcMillis;
+}>;
+export type EventEnvelope = CompanyEventEnvelope;
+export type EventPage = Readonly<{
+  events: readonly CompanyEventEnvelope[]; nextCursor: Cursor; hasMore: boolean; watermark: Cursor;
+}>;
+export type ConsoleSnapshot = Readonly<{
+  snapshotSeq: Cursor; cursor: Cursor; company: Company; executive: RoleView;
+  departments: readonly DepartmentView[]; missions: readonly Mission[]; tasks: readonly Task[];
+  messages: readonly InboxMessage[]; running: readonly Run[]; waiting: readonly ApprovalCard[];
+  recent: readonly ArtifactSummary[];
+}>;
+export type MissionTree = Readonly<{
+  root: Mission; tasks: readonly Task[]; dependencies: readonly Dependency[]; runs: readonly Run[];
+  approvals: readonly ApprovalCard[]; artifacts: readonly ArtifactSummary[]; cursor: Cursor;
+  unresolvedEffects: readonly Readonly<{ runId: RunId; effects: readonly string[] }>[];
+  reviews: readonly Readonly<{
+    taskId: TaskId; targetRev: number; reviewer: RunId; decision: "pass" | "return";
+    note: string; artifactId: ArtifactId | null; createdAt: UtcMillis;
+  }>[];
+}>;

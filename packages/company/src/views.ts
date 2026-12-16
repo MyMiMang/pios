@@ -1,0 +1,104 @@
+import type {
+  ArtifactSummary, CompanyEventEnvelope, ConsoleSnapshot, Cursor, DepartmentId, DepartmentView, EventPage,
+  MissionId, MissionTree, RoleView,
+} from "../../contracts/src/index.ts";
+import { all, decode, input, num, one, optional, requireThat, str, type Ledger, type Row } from "./ledger.ts";
+import {
+  approvalQuery, artifactRow, cardRow, company, departmentRow, messageRow, mission, missionRow,
+  role, roleRow, runRow, taskRow, versionRow,
+} from "./records.ts";
+
+function watermark(l: Ledger) { return num(one(l, "SELECT COALESCE(MAX(seq),0) AS seq FROM events"), "seq"); }
+function eventRow(row: Row): CompanyEventEnvelope {
+  return {
+    seq: num(row, "seq"), eventId: str(row, "event_id"), companyId: str(row, "company_id"),
+    missionId: optional(row, "mission_id"), entityId: str(row, "entity_id"), entityType: str(row, "entity_type"),
+    entityRev: num(row, "entity_rev"), kind: str(row, "kind"), safeSummary: str(row, "safe_summary"),
+    payload: decode(row, "payload_json"), createdAt: num(row, "created_at"),
+  };
+}
+
+/** Advance to the last item actually returned; never advance a partial page to its high-water mark. */
+export function getEventsAfter(l: Ledger, cursor: Cursor, limit = 100): EventPage {
+  input(Number.isSafeInteger(cursor) && cursor >= 0 && Number.isSafeInteger(limit) && limit > 0 && limit <= 500,
+    "Invalid event page");
+  const end = watermark(l);
+  requireThat(cursor <= end, "Cursor is ahead of this store", "cursor_expired");
+  const rows = all(l, "SELECT * FROM events WHERE seq>? AND seq<=? ORDER BY seq LIMIT ?", cursor, end, limit + 1);
+  const events = rows.slice(0, limit).map(eventRow);
+  return { events, nextCursor: events.at(-1)?.seq ?? cursor, hasMore: rows.length > limit, watermark: end };
+}
+
+export function getDepartmentViews(l: Ledger): DepartmentView[] {
+  const teams = new Map<DepartmentId, RoleView[]>();
+  for (const row of all(l, `SELECT r.company_id,r.department_id,r.status,r.rev,r.profile_head,v.*
+    FROM roles r JOIN role_versions v ON v.id=r.profile_head WHERE r.department_id IS NOT NULL ORDER BY r.rowid`)) {
+    const person = roleRow({ ...row, id: str(row, "role_id") });
+    requireThat(person.departmentId, "Invalid department member", "integrity_error");
+    const members = teams.get(person.departmentId) ?? [];
+    members.push({ ...person, profile: versionRow(row) });
+    teams.set(person.departmentId, members);
+  }
+  return all(l, `SELECT d.*,
+    (SELECT COUNT(*) FROM tasks t WHERE t.department_id=d.id AND t.state NOT IN ('passed','cancelled')) active_tasks,
+    (SELECT COUNT(*) FROM runs r JOIN roles p ON p.id=r.role_id WHERE p.department_id=d.id
+      AND r.state IN ('running','waiting_approval','draining')) live_runs,
+    (SELECT COUNT(*) FROM approvals a WHERE a.department_id=d.id AND a.state='pending') waiting
+    FROM departments d ORDER BY d.rowid`).map(row => {
+    const dept = departmentRow(row);
+    const members = teams.get(dept.id) ?? [];
+    const head = members.find(person => person.id === dept.headRoleId && person.kind === "head");
+    requireThat(head, "Head missing", "integrity_error");
+    return {
+      ...dept, head, specialists: members.filter(p => p.kind === "specialist"),
+      activeTasks: num(row, "active_tasks"), liveRuns: num(row, "live_runs"), waiting: num(row, "waiting"),
+    };
+  });
+}
+
+export function listArtifacts(l: Ledger, missionId?: MissionId): ArtifactSummary[] {
+  if (missionId === undefined) return all(l, "SELECT * FROM artifacts ORDER BY rowid DESC").map(artifactRow);
+  mission(l, missionId);
+  return all(l, "SELECT * FROM artifacts WHERE mission_id=? ORDER BY rowid DESC", missionId).map(artifactRow);
+}
+
+export function getMissionTree(l: Ledger, missionId: MissionId): MissionTree {
+  const root = mission(l, missionId);
+  const runs = all(l, "SELECT * FROM runs WHERE mission_id=? OR message_id=? ORDER BY rowid",
+    root.id, root.sourceMessageId).map(runRow);
+  return {
+    root, runs, cursor: watermark(l),
+    tasks: all(l, "SELECT * FROM tasks WHERE mission_id=? ORDER BY rowid", root.id).map(taskRow),
+    dependencies: all(l, "SELECT * FROM task_deps WHERE mission_id=? ORDER BY rowid", root.id).map(row => ({
+      missionId, prerequisite: str(row, "prerequisite"), dependent: str(row, "dependent"),
+    })),
+    approvals: all(l, approvalQuery + " WHERE a.mission_id=? ORDER BY a.rowid", root.id).map(cardRow),
+    artifacts: listArtifacts(l, root.id),
+    unresolvedEffects: runs.filter(r => r.pendingUnknownEffects.length).map(r => ({ runId: r.id, effects: r.pendingUnknownEffects })),
+    reviews: all(l, "SELECT * FROM task_reviews WHERE mission_id=? ORDER BY rowid", root.id).map(row => ({
+      taskId: str(row, "task_id"), targetRev: num(row, "target_rev"), reviewer: str(row, "reviewer_run_id"),
+      decision: str(row, "decision"), note: str(row, "note"),
+      artifactId: optional(row, "artifact_id"), createdAt: num(row, "created_at"),
+    })),
+  };
+}
+
+export function getConsoleSnapshot(l: Ledger): ConsoleSnapshot {
+  const org = company(l);
+  const cursor = watermark(l);
+  return {
+    snapshotSeq: cursor, cursor, company: org, executive: role(l, org.executiveRoleId),
+    departments: getDepartmentViews(l),
+    messages: all(l, `SELECT * FROM inbox_messages WHERE segment_id=? ORDER BY rowid DESC LIMIT 100`,
+      org.segmentId).reverse().map(messageRow),
+    missions: all(l, "SELECT * FROM missions WHERE control_state NOT IN ('completed','cancelled') ORDER BY rowid DESC").map(missionRow),
+    tasks: all(l, `SELECT t.* FROM tasks t JOIN missions m ON m.id=t.mission_id
+      WHERE m.control_state NOT IN ('completed','cancelled') ORDER BY t.rowid`).map(taskRow),
+    running: all(l, "SELECT * FROM runs WHERE state IN ('running','waiting_approval','draining','queued') ORDER BY rowid").map(runRow),
+    waiting: all(l, approvalQuery + " WHERE a.state='pending' ORDER BY a.rowid").map(cardRow),
+    // Work in progress and rejected versions belong in the project library, not in recent deliveries.
+    recent: all(l, `SELECT a.* FROM events e JOIN missions m ON m.id=e.mission_id
+      JOIN artifacts a ON a.id=m.result_artifact_id WHERE e.kind='mission.completed' AND m.control_state='completed'
+      ORDER BY e.seq DESC LIMIT 20`).map(artifactRow),
+  };
+}

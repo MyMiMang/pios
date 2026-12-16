@@ -1,49 +1,60 @@
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { PRODUCT_MANIFEST as product } from "../../contracts/src/index.ts";
+import { v2Statements } from "./schema-v2.ts";
 
 export function utcNow(): number { return Date.now(); }
 const ledger = "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, checksum TEXT NOT NULL, applied_at INTEGER NOT NULL) STRICT";
 const installation = "CREATE TABLE installation (singleton INTEGER PRIMARY KEY CHECK(singleton=1), product TEXT NOT NULL, instance TEXT NOT NULL, created_schema INTEGER NOT NULL REFERENCES schema_migrations(version)) STRICT";
-const migrations = [{ version: 1, sql: installation }] as const;
+const migrations = [
+  { version: 1, statements: [installation] },
+  { version: 2, statements: v2Statements },
+] as const;
 function checksum(sql: string) { return createHash("sha256").update(sql).digest("hex"); }
 
-function tables(db: DatabaseSync) {
-  return new Map(db.prepare("SELECT name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'").all()
+function objects(db: DatabaseSync) {
+  return new Map(db.prepare("SELECT name,sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'").all()
     .map(row => [row.name, row.sql] as const));
 }
-function verifyInstallation(db: DatabaseSync, instanceId: string) {
-  const schema = tables(db);
-  if (schema.size !== 2 || schema.get("schema_migrations") !== ledger || schema.get("installation") !== installation)
-    throw new Error("Unsupported schema or DDL drift");
+
+function verify(db: DatabaseSync, instanceId: string, through: number) {
+  const actual = objects(db);
+  const ddl = [ledger, ...migrations.slice(0, through).flatMap(m => [...m.statements])];
+  if (actual.size !== ddl.length) throw new Error("Unsupported schema or DDL drift");
+  for (const sql of ddl) {
+    const name = /^CREATE (?:UNIQUE )?(?:TABLE|INDEX|TRIGGER) (\w+)\b/.exec(sql)?.[1];
+    if (!name || actual.get(name) !== sql) throw new Error("DDL drift: " + name);
+  }
   const row = db.prepare("SELECT * FROM installation WHERE singleton=1").get();
   if (row?.product !== product.productId || row.instance !== instanceId || row.created_schema !== 1)
     throw new Error("Foreign database");
   if (db.prepare("PRAGMA foreign_key_check").get()) throw new Error("Broken foreign keys");
 }
 
-/** One transaction; schema changes and their checksums either both persist or neither does. */
+/** Validate the installed version *before* applying the next one. Never rewrite a published digest. */
 export function migrate(db: DatabaseSync, instanceId: string) {
   db.exec("BEGIN IMMEDIATE");
   try {
-    const before = tables(db);
+    const before = objects(db);
     if (!before.size) db.exec(ledger);
     else if (before.get("schema_migrations") !== ledger) throw new Error("Unrecognized database");
     const done = db.prepare("SELECT version,checksum FROM schema_migrations ORDER BY version").all();
     if (done.length > migrations.length || (before.size && !done.length)) throw new Error("Unsupported schema");
+    if (done.length) verify(db, instanceId, done.length);
     for (const [index, migration] of migrations.entries()) {
       const recorded = done[index];
-      const hash = checksum(migration.sql);
+      const sql = migration.statements.join(";\n");
+      const hash = checksum(sql);
       if (recorded) {
         if (recorded.version !== migration.version || recorded.checksum !== hash) throw new Error("Migration drift");
         continue;
       }
-      db.exec(migration.sql);
+      db.exec(sql);
       db.prepare("INSERT INTO schema_migrations VALUES(?,?,?)").run(migration.version, hash, utcNow());
       if (migration.version === 1)
         db.prepare("INSERT INTO installation VALUES(1,?,?,?)").run(product.productId, instanceId, migration.version);
     }
-    verifyInstallation(db, instanceId);
+    if (done.length !== migrations.length) verify(db, instanceId, migrations.length);
     db.exec("COMMIT");
   } catch (error) {
     if (db.isTransaction) db.exec("ROLLBACK");

@@ -1,4 +1,4 @@
-/** References are opaque IDs, never filesystem paths or mutable chat names. */
+/** Identifiers are not user-facing names, credentials or filesystem paths. */
 export type Id<Kind extends string> = string & { readonly __id: Kind };
 export type UtcMillis = number;
 export type CompanyId = Id<"company">;
@@ -11,38 +11,37 @@ export type RunId = Id<"run">;
 export type ArtifactId = Id<"artifact">;
 export type ApprovalId = Id<"approval">;
 export type EvidenceId = Id<"evidence">;
-export type Money = Readonly<{ currency: string; minorUnits: number }>;
+export type MessageId = Id<"message">;
+export type SegmentId = Id<"segment">;
 export type Capability = Id<"capability">;
-export type ModelPick = Readonly<{
-  provider: string; model: string; thinking: string | null; fast: boolean;
-}>;
-export type AutonomyEnvelope = Readonly<{
-  version: VersionId; modelPool: readonly ModelPick[]; permitted: readonly Capability[];
-  requireOwner: readonly Capability[]; denied: readonly Capability[];
-  spendLimit: Money; period: "mission" | "day"; concurrentRuns: number;
-  departmentLimit: number; activeRoleLimit: number; cumulativeHireLimit: number;
-  calls: number; maxDurationMs: number; allowedDataDestinations: readonly string[];
-}>;
+export type ModelRef = Readonly<{ provider: string; model: string }>;
+export type ModelPick = ModelRef & Readonly<{ thinking: string | null; fast: boolean }>;
+
+export const RUN_LIMITS = Object.freeze({ depth: 2, consecutiveFailures: 3, failedAttemptsPerVersion: 8, concurrent: 12 });
 export type Company = Readonly<{
-  id: CompanyId; ownerPrincipal: Id<"owner">; executiveRoleId: RoleId;
-  policyHead: VersionId; orgRev: number; rulesEpoch: number;
+  id: CompanyId; ownerPrincipal: Id<"owner">; executiveRoleId: RoleId; segmentId: SegmentId;
+  allowedModels: readonly ModelRef[]; orgRev: number; rulesEpoch: number;
 }>;
 export type Department = Readonly<{
-  companyId: CompanyId; id: DepartmentId; charter: string; headRoleId: RoleId;
-  envelopeRef: VersionId; lifecycle: "forming" | "active" | "closing" | "archived";
-  term: "standing" | "mission"; rev: number;
+  companyId: CompanyId; id: DepartmentId; name: string; charter: string; headRoleId: RoleId;
+  kind: "project" | "standing"; missionId: MissionId | null;
+  lifecycle: "active" | "closing" | "archived"; rev: number;
 }>;
 export type Role = Readonly<{
-  companyId: CompanyId; id: RoleId; profileHead: VersionId; rev: number;
-  status: "appointed" | "active" | "draining" | "retired";
-  sponsorRoot: MissionId | null; termEndsAt: UtcMillis | null;
+  companyId: CompanyId; id: RoleId; profileHead: VersionId; rev: number; status: "active" | "retired";
 } & (
   | { kind: "executive"; departmentId: null }
   | { kind: "head" | "specialist"; departmentId: DepartmentId }
 )>;
-export type RoleVersion = Readonly<{
-  id: VersionId; roleId: RoleId; parentId: VersionId | null;
-  title: string; duties: readonly string[]; persona: string; selection: ModelPick;
-  skills: readonly VersionId[]; tools: readonly Capability[]; workspaceTemplate: VersionId;
-  envelope: VersionId; reason: string; authoredBy: RoleId | Id<"owner">; createdAt: UtcMillis;
+export type RoleProfile = Readonly<{
+  title: string; responsibilities: readonly string[]; persona: string; modelRoute: ModelPick;
+  skillRefs: readonly string[]; toolCaps: readonly string[]; workspaceTemplate: string; hireReason: string;
+}>;
+export type RoleVersion = RoleProfile & Readonly<{
+  id: VersionId; roleId: RoleId; kind: Role["kind"]; parentId: VersionId | null;
+  version: number; authoredBy: RoleId | Id<"owner">; createdAt: UtcMillis;
+}>;
+export type RoleView = Role & Readonly<{ profile: RoleVersion }>;
+export type DepartmentView = Department & Readonly<{
+  head: RoleView; specialists: readonly RoleView[]; activeTasks: number; liveRuns: number; waiting: number;
 }>;

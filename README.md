@@ -1,6 +1,6 @@
 # PiOS · 派司
 
-独立桌面产品的 M1 工程底座。现阶段可验证本机服务、公司的独立数据根、独占写入和最小数据库；不提供模拟公司或假业务数据。模型、执行、真实审批和完整主台不在本阶段。
+独立桌面产品。M2 已实现本地公司内核：收件、任命、分派、验收、暂停、单次确认、归档与事件查询。入口为 `@pios/company` 的 `openCompany`；不开默认公司、不自动运行模型。桌面主台仍只做启动核验，未开放业务接口。
 
 ## 环境与复验
 
@@ -10,8 +10,8 @@
 
 ```sh
 npm ci --offline --ignore-scripts --no-audit --no-fund
-npm run check
 npm run stage:desktop
+npm run check
 ```
 
 `npm run check` 串行执行 `check:static`、`check:isolation`、`typecheck`、`test`、`build`。测试创建自己的临时数据根、短命子进程和真实 IPv4 回环服务；不调用模型。控制台可单独执行 `npm run typecheck -w @pios/console` 和 `npm run build -w @pios/console`。

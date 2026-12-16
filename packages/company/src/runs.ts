@@ -1,0 +1,137 @@
+import {
+  RUN_LIMITS, type ArtifactId, type Mission, type Run, type RunId, type RunInput, type Task,
+} from "../../contracts/src/index.ts";
+import { currentRun } from "./access.ts";
+import { cancelRunCards } from "./approvals.ts";
+import { change, emit, find, id, input, json, now, num, one, requireThat, type Ledger } from "./ledger.ts";
+import { activeMission, company, message, role, run, task, version } from "./records.ts";
+import { allowed, key, record, shape } from "./validate.ts";
+
+function dependenciesReady(l: Ledger, t: Task) {
+  requireThat(!find(l, `SELECT 1 FROM task_deps d JOIN tasks p ON p.id=d.prerequisite
+    WHERE d.dependent=? AND p.state!='passed'`, t.id), "Waiting for prerequisite");
+}
+function resolveTarget(l: Ledger, request: RunInput) {
+  input(request && typeof request === "object");
+  if (request.kind === "chat") {
+    shape(request, ["kind", "messageId"]);
+    const msg = message(l, request.messageId);
+    const root = msg.targetMissionId && msg.targetEpoch !== null ? activeMission(l, msg.targetMissionId, msg.targetEpoch) : null;
+    requireThat(!find(l, "SELECT 1 FROM runs WHERE message_id=? AND state='succeeded'", msg.id), "Message already handled");
+    return { root, targetId: msg.id, targetRev: 1, profile: version(l, msg.executiveRoleVersionId) };
+  }
+  input(request.kind === "mission" || request.kind === "task");
+  shape(request, ["kind", request.kind === "task" ? "taskId" : "missionId", "expectedEpoch", "expectedRev"]);
+  const targetRef = request.kind === "task" ? task(l, request.taskId) : request;
+  const root = activeMission(l, targetRef.missionId, request.expectedEpoch);
+  const t = "depth" in targetRef ? targetRef : null;
+  const target = t ?? root;
+  requireThat(target.rev === request.expectedRev, "Target changed");
+  if (t) {
+    requireThat(["queued", "failed", "returned"].includes(t.state), "Task already submitted or active");
+    dependenciesReady(l, t);
+  }
+  const owner = role(l, t?.ownerRoleId ?? root.executiveRoleId);
+  requireThat(owner.status === "active", "Inactive assignment");
+  // Changing the executive only affects new receipts, including when a project is started much later.
+  const profile = t ? owner.profile : version(l, message(l, root.sourceMessageId).executiveRoleVersionId);
+  return { root, targetId: target.id, targetRev: target.rev, profile };
+}
+
+export function queueRun(l: Ledger, request: RunInput) {
+  const { root, targetId, targetRev, profile } = resolveTarget(l, request);
+  allowed(company(l).allowedModels, profile.modelRoute);
+  const last = find(l, "SELECT * FROM runs WHERE target_kind=? AND target_id=? ORDER BY attempt DESC LIMIT 1", request.kind, targetId);
+  const attempt = last ? num(last, "attempt") + 1 : 1;
+  const epoch = root?.epoch ?? null;
+  if (last) {
+    requireThat(!["queued", "running", "waiting_approval", "draining"].includes(String(last.state)), "Target occupied");
+    if (last.mission_epoch === epoch && last.target_rev === targetRev) {
+      const failed = one(l, `SELECT COUNT(*) n FROM runs WHERE target_kind=? AND target_id=? AND
+        mission_epoch IS ? AND target_rev=? AND state='failed'`, request.kind, targetId, epoch, targetRev);
+      requireThat(num(last, "consecutive_failures") < RUN_LIMITS.consecutiveFailures &&
+        num(failed, "n") < RUN_LIMITS.failedAttemptsPerVersion, "Retry fuse open", "circuit_open");
+    }
+  }
+  const runId = id<"run">();
+  change(l, `INSERT INTO runs(id,target_kind,target_id,mission_id,task_id,message_id,role_id,role_version_id,attempt,
+    exec_session_id,workspace_id,mission_epoch,target_rev,model_snapshot_json,state,created_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,'queued',?)`,
+  runId, request.kind, targetId, root?.id ?? null, request.kind === "task" ? targetId : null,
+  request.kind === "chat" ? targetId : null, profile.roleId, profile.id, attempt,
+  id<"session">(), id<"workspace">(), epoch, targetRev, json(profile.modelRoute), now(l));
+  emit(l, "run", runId, attempt, "run.queued", "准备执行", root?.id ?? null, { targetId, targetRev, epoch });
+  return run(l, runId);
+}
+
+export function dispatchRun(l: Ledger, runId: RunId) {
+  const actor = currentRun(l, runId, "queued");
+  const slots = one(l, "SELECT COUNT(*) n FROM runs WHERE state IN ('running','waiting_approval','draining')");
+  requireThat(num(slots, "n") < RUN_LIMITS.concurrent, "Execution slots occupied", "busy");
+  if (actor.task) {
+    dependenciesReady(l, actor.task);
+    change(l, `UPDATE tasks SET state='running' WHERE id=? AND rev=? AND state IN ('queued','failed','returned')`,
+      actor.task.id, actor.task.rev);
+  }
+  change(l, "UPDATE runs SET state='running' WHERE id=? AND state='queued'", runId);
+  emit(l, "run", runId, actor.run.attempt, "run.started", "开始执行", actor.run.missionId, { roleId: actor.run.roleId });
+  return run(l, runId);
+}
+
+export function saveCheckpoint(l: Ledger, runId: RunId, checkpoint: Readonly<Record<string, string>>) {
+  const actor = currentRun(l, runId);
+  change(l, "UPDATE runs SET checkpoint_json=? WHERE id=? AND state='running'", json(record(checkpoint)), runId);
+  emit(l, "run", runId, actor.run.attempt, "run.checkpoint", "已保存进度", actor.run.missionId);
+  return run(l, runId);
+}
+
+export function failRun(l: Ledger, runId: RunId, reasonKey: string) {
+  const { run: r, task: t } = currentRun(l, runId);
+  input(typeof reasonKey === "string");
+  const cause = key(reasonKey.normalize("NFKC").trim().toLowerCase());
+  const prev = find(l, `SELECT failure_key,consecutive_failures FROM runs WHERE target_kind=? AND
+    target_id=(SELECT target_id FROM runs WHERE id=?) AND attempt=? AND target_rev=? AND mission_epoch IS ? AND state='failed'`,
+  r.target.kind, runId, r.attempt - 1, r.targetRev, r.missionEpoch);
+  const streak = prev?.failure_key === cause ? num(prev, "consecutive_failures") + 1 : 1;
+  cancelRunCards(l, runId);
+  change(l, "UPDATE runs SET state='failed',failure_key=?,consecutive_failures=? WHERE id=? AND state='running'", cause, streak, runId);
+  if (t) change(l, "UPDATE tasks SET state='failed' WHERE id=? AND state='running'", t.id);
+  emit(l, "run", runId, r.attempt, "run.failed", "本次执行失败", r.missionId, { streak });
+  const failed = one(l, `SELECT COUNT(*) n FROM runs WHERE target_kind=? AND target_id=(SELECT target_id FROM runs WHERE id=?)
+    AND state='failed' AND mission_epoch IS ? AND target_rev=?`, r.target.kind, runId, r.missionEpoch, r.targetRev);
+  const repeated = streak >= RUN_LIMITS.consecutiveFailures;
+  if (repeated || num(failed, "n") >= RUN_LIMITS.failedAttemptsPerVersion)
+    emit(l, "run", runId, r.attempt, "run.circuit_open", repeated ? "连续遇到相同问题，已停止重试" : "失败次数达到安全上限",
+      r.missionId, { streak });
+  return run(l, runId);
+}
+
+export function succeed(l: Ledger, r: Run) {
+  cancelRunCards(l, r.id);
+  change(l, "UPDATE runs SET state='succeeded' WHERE id=? AND state='running'", r.id);
+  emit(l, "run", r.id, r.attempt, "run.succeeded", "本次执行已结束", r.missionId);
+  return run(l, r.id);
+}
+
+export function requirePassedChildren(l: Ledger, parent: Task | Mission) {
+  const children = parent.depth === 0 ? "mission_id" : "parent_task_id";
+  requireThat(!find(l, "SELECT 1 FROM tasks WHERE " + children + "=? AND state!='passed'", parent.id), "Children unfinished");
+}
+
+export function finishRun(l: Ledger, runId: RunId, result?: ArtifactId) {
+  const { run: r, task: t } = currentRun(l, runId);
+  if (t) {
+    requirePassedChildren(l, t);
+    if (result !== undefined) {
+      key(result);
+      const artifact = one(l, "SELECT * FROM artifacts WHERE id=?", result);
+      const fromChild = find(l, "SELECT 1 FROM tasks WHERE parent_task_id=? AND result_artifact_id=? AND state='passed'", t.id, result);
+      requireThat(artifact.mission_id === t.missionId && (artifact.run_id === r.id || fromChild) &&
+        !find(l, "SELECT 1 FROM artifacts WHERE parent_artifact_id=?", result), "Result is not from this attempt or a passed child");
+    }
+    change(l, "UPDATE tasks SET state='review',result_artifact_id=? WHERE id=? AND state='running' AND rev=?",
+      result ?? null, t.id, t.rev);
+    emit(l, "task", t.id, t.rev, "task.submitted", "已提交验收", t.missionId, { runId });
+  } else input(result === undefined, "Only tasks submit results for review");
+  return succeed(l, r);
+}

@@ -1,0 +1,122 @@
+import type {
+  ApprovalAction, ApprovalCard, ApprovalId, ApprovalKind, ApprovalRequest, ApprovalResponse, MissionId, RunId,
+} from "../../contracts/src/index.ts";
+import { currentRun } from "./access.ts";
+import { all, change, denyUnless, digest, emit, find, id, input, json, now, one, requireThat, str, write, type Ledger } from "./ledger.ts";
+import { approvalQuery, cardRow, company, department, version } from "./records.ts";
+import { action, shape, text } from "./validate.ts";
+
+function card(l: Ledger, id: ApprovalId) {
+  return cardRow(one(l, approvalQuery + " WHERE a.id=?", id));
+}
+function signature(l: Ledger, runId: RunId, kind: ApprovalKind, details: ApprovalAction) {
+  const binding = one(l, "SELECT mission_epoch,target_rev,role_version_id FROM runs WHERE id=?", runId);
+  return digest(json([runId, binding.mission_epoch, binding.target_rev, binding.role_version_id, kind, action(details)]));
+}
+function pathFor(l: Ledger, actor: ReturnType<typeof currentRun>, summary: string) {
+  const { root, run, task } = actor;
+  denyUnless(root, "Approval needs a project");
+  const path = [root.title];
+  const source = version(l, run.roleVersionId);
+  if (task) {
+    const dept = department(l, task.departmentId);
+    path.push(dept.name);
+    if (task.depth === 2) {
+      const parent = one(l, "SELECT role_version_id FROM runs WHERE id=? AND task_id=? AND role_id=?",
+        task.assignedByRunId, task.parentTaskId, dept.headRoleId);
+      path.push(version(l, str(parent, "role_version_id")).title);
+    }
+  }
+  const model = run.modelSnapshot;
+  path.push(source.title, model.provider + " / " + model.model, summary);
+  return path;
+}
+
+const outstanding = "(state='pending' OR (state='approved' AND kind!='question' AND consumed_at IS NULL))";
+export function createApproval(l: Ledger, request: ApprovalRequest) {
+  shape(request, ["runId", "kind", "action", "expiresAt"]);
+  const { runId, kind, expiresAt } = request;
+  const actor = currentRun(l, runId);
+  const { root, task, run } = actor;
+  denyUnless(root && run.target.kind !== "chat", "Only project work may request a decision");
+  input(["tool", "computer", "outbound", "question", "org"].includes(kind));
+  // These standalone root rules forbid even requesting a forwarding ticket. Free-form text is not a permission.
+  if (kind === "outbound") {
+    const blocked = root.hardConstraints.some(rule =>
+      /^(?:no_outbound|先不要外发|禁止外发|不得外发|不要外发)[。.!！]?$/i.test(rule.normalize("NFKC").trim()));
+    denyUnless(!blocked, "Project forbids sending");
+  }
+  const time = now(l);
+  input(Number.isSafeInteger(expiresAt) && expiresAt > time, "Expiry must be in the future");
+  requireThat(!find(l, "SELECT id FROM approvals WHERE run_id=? AND " + outstanding, runId), "Outstanding decision");
+  const details = action(request.action);
+  const path = pathFor(l, actor, details.summary);
+  const approvalId = id<"approval">();
+  change(l, `INSERT INTO approvals(id,kind,mission_id,task_id,run_id,department_id,origin_path_json,action,action_digest,
+    mission_epoch,target_rev,rules_epoch,expires_at,state,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'pending',?)`,
+  approvalId, kind, root.id, task?.id ?? null, runId, task?.departmentId ?? null, json(path), details.summary,
+  signature(l, runId, kind, details), root.epoch, run.targetRev, company(l).rulesEpoch, expiresAt, time);
+  change(l, "UPDATE runs SET state='waiting_approval' WHERE id=? AND state='running'", runId);
+  emit(l, "approval", approvalId, 1, "approval.requested", "等你确认", root.id, { runId, kind });
+  return card(l, approvalId);
+}
+
+function closeCards(l: Ledger, state: "expired" | "cancelled", where: string, parameter: string | number) {
+  for (const row of all(l, "SELECT id,run_id,state,mission_id FROM approvals WHERE " + outstanding + " AND " + where, parameter)) {
+    const runId = str(row, "run_id");
+    change(l, "UPDATE approvals SET state=? WHERE id=? AND " + outstanding, state, str(row, "id"));
+    if (row.state === "pending" && state === "expired")
+      change(l, "UPDATE runs SET state='running' WHERE id=? AND state='waiting_approval'", runId);
+    emit(l, "approval", str(row, "id"), row.state === "pending" ? 2 : 3, "approval." + state,
+      state === "expired" ? "确认已过期" : "确认已作废", str<MissionId>(row, "mission_id"), { runId });
+  }
+}
+export function cancelRunCards(l: Ledger, runId: RunId) { closeCards(l, "cancelled", "run_id=?", runId); }
+export function cancelRootCards(l: Ledger, root: string) { closeCards(l, "cancelled", "mission_id=?", root); }
+
+/** Expirations must survive a rejected late click. Never commit a partial reply or start a timer. */
+export function expireDue(l: Ledger) {
+  const time = now(l);
+  if (find(l, "SELECT id FROM approvals WHERE " + outstanding + " AND expires_at<=? LIMIT 1", time))
+    write(l, () => closeCards(l, "expired", "expires_at<=?", time));
+}
+
+function confirmBinding(l: Ledger, a: ApprovalCard, state: "waiting_approval" | "running") {
+  const actor = currentRun(l, a.runId, state);
+  requireThat(actor.root?.id === a.missionId && actor.root.epoch === a.missionEpoch &&
+    actor.run.targetRev === a.targetRev && company(l).rulesEpoch === a.rulesEpoch, "Approval was superseded");
+}
+
+export function respondApproval(l: Ledger, response: ApprovalResponse) {
+  const a = card(l, response.id);
+  const time = now(l);
+  requireThat(a.state === "pending" && a.expiresAt > time && a.missionEpoch === response.expectedEpoch &&
+    a.targetRev === response.targetRev && a.actionDigest === response.actionDigest, "Approval is stale or already answered");
+  confirmBinding(l, a, "waiting_approval");
+  const answer = response.decision === "answer";
+  shape(response, ["id", "decision", "targetRev", "expectedEpoch", "actionDigest", answer ? "answer" : "note"]);
+  input(["answer", "approve", "reject"].includes(response.decision));
+  denyUnless(response.decision === "reject" || (a.kind === "question") === answer, "Answer and authorization are distinct");
+  const note = answer ? text(response.answer) : response.note === undefined ? null : text(response.note);
+  const state = response.decision === "reject" ? "rejected" : "approved";
+  change(l, `UPDATE approvals SET state=?,decision_note=? WHERE id=? AND state='pending' AND expires_at>?
+    AND mission_epoch=? AND target_rev=? AND action_digest=? AND rules_epoch=?`, state, note,
+  a.id, time, response.expectedEpoch, response.targetRev, response.actionDigest, a.rulesEpoch);
+  change(l, "UPDATE runs SET state='running' WHERE id=? AND state='waiting_approval'", a.runId);
+  emit(l, "approval", a.id, 2, answer ? "question.answered" : "approval." + state, "已收到决定", a.missionId, { runId: a.runId });
+  return card(l, a.id);
+}
+
+/** A card response is not itself a reusable permission. The eventual gateway must redeem this exact action once. */
+export function consumeApproval(l: Ledger, id: ApprovalId, runId: RunId, kind: ApprovalKind, details: ApprovalAction) {
+  const approved = card(l, id);
+  const time = now(l);
+  requireThat(approved.kind !== "question" && approved.kind === kind && approved.runId === runId &&
+    approved.state === "approved" && approved.consumedAt === null && approved.expiresAt > time, "No matching permission");
+  confirmBinding(l, approved, "running");
+  change(l, `UPDATE approvals SET consumed_at=? WHERE id=? AND run_id=? AND kind=? AND kind!='question'
+    AND action_digest=? AND state='approved' AND consumed_at IS NULL AND expires_at>?`,
+  time, id, runId, kind, signature(l, runId, kind, details), time);
+  emit(l, "approval", id, 3, "approval.consumed", "本次授权已使用", approved.missionId, { runId });
+  return card(l, id);
+}

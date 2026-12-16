@@ -4,3 +4,4 @@ export { guardPath, type GuardContext } from "./hard-guard/index.ts";
 export { createHousekeeping } from "./housekeeping.ts";
 export { startIpc } from "./ipc.ts";
 export { verifySidecar } from "./client.ts";
+export { artifactStorage, type ArtifactStorage } from "./artifact-storage.ts";
