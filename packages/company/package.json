@@ -1,0 +1,11 @@
+{
+  "name": "@pios/company",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "sideEffects": false,
+  "dependencies": {
+    "@pios/contracts": "*",
+    "@pios/platform": "*"
+  }
+}

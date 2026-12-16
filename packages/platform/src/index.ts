@@ -1,0 +1,6 @@
+export { resolveDataRoot, type Fixture } from "./root.ts";
+export { acquireWriter, assertWriter, companyFile, type Writer, type WriterInfo } from "./writer.ts";
+export { guardPath, type GuardContext } from "./hard-guard/index.ts";
+export { createHousekeeping } from "./housekeeping.ts";
+export { startIpc } from "./ipc.ts";
+export { verifySidecar } from "./client.ts";

@@ -1,0 +1,158 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { chmodSync, existsSync, linkSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { join, sep } from "node:path";
+import { openCompany, utcNow } from "@pios/company";
+import { PRODUCT_MANIFEST as product } from "@pios/contracts";
+import { acquireWriter, assertWriter, createHousekeeping, guardPath, resolveDataRoot } from "@pios/platform";
+import { legacy } from "./fixtures/legacy.ts";
+import { fixture, dataKey } from "./support.ts";
+
+function dirLink(target: string, destination: string) {
+  symlinkSync(target, destination, process.platform === "win32" ? "junction" : "dir");
+}
+
+test("受控测试覆盖不能越过临时边界，拒绝根、越界、穿越和既有非空目录", t => {
+  const f = fixture(t);
+  assert.equal(resolveDataRoot(f), f.root);
+  for (const path of [f.testBase, f.testBase + "-other", f.root + sep + ".." + sep + "x", "."]) {
+    assert.throws(() => acquireWriter({ testBase: f.testBase, env: { [dataKey]: path } }));
+  }
+  mkdirSync(f.root, { mode: 0o700 });
+  writeFileSync(join(f.root, "unrelated"), "preserve");
+  assert.throws(() => openCompany(f), /adopt/);
+  assert(!existsSync(join(f.root, product.dbFileName)));
+});
+
+test("数据根拒绝链接/伪造标识和非私有权限；SQLite 伴生文件也受保护", t => {
+  const f = fixture(t);
+  const other = join(f.testBase, "dir");
+  mkdirSync(other, { mode: 0o700 });
+  dirLink(other, f.root);
+  assert.throws(() => acquireWriter(f), /Link|canonical/);
+  assert(!existsSync(join(other, "instance.json")));
+  const g = fixture(t);
+  mkdirSync(g.root, { mode: 0o700 });
+  if (process.getuid) {
+    chmodSync(g.root, 0o755);
+    assert.throws(() => acquireWriter(g), /permissions/);
+    chmodSync(g.root, 0o700);
+  }
+  writeFileSync(join(g.root, "instance.json"), JSON.stringify(legacy.payload), { mode: 0o600 });
+  assert.throws(() => openCompany(g), /mismatch/);
+  const h = fixture(t);
+  openCompany(h).close();
+  const outside = join(h.testBase, "untouchable");
+  writeFileSync(outside, "safe");
+  linkSync(outside, join(h.root, product.dbFileName + "-wal"));
+  assert.throws(() => openCompany(h), /Link/);
+  assert.equal(readFileSync(outside, "utf8"), "safe");
+});
+
+test("硬闸拒绝凭据、双产品、路径穿越、硬链接、目录链接和保护根的祖先", t => {
+  const f = fixture(t);
+  const workspace = join(f.testBase, "work");
+  mkdirSync(workspace);
+  const protectedRoots = [join(workspace, "external", "store")];
+  const ctx = { workspace, protectedRoots, testBase: f.testBase };
+  assert.equal(guardPath("draft.md", ctx), join(workspace, "draft.md"));
+  for (const path of [
+    ...legacy.paths, ".ssh/key", ".aws/config", ".env.local", "id_ed25519", "credentials/data",
+    "private.pem", ".profile", ".git/config", product.desktopPrefix + "a", product.sandboxPrefix + "b", "auth.json", "Keychains/login", "PiOS.app/app", "pios/secret", product.dbFileName,
+    product.dbFileName + "-shm", "external", "external/store/private", "x/../ok", "../sibling",
+    "nested/．．/test", "dir\0name", f.root, workspace,
+  ]) assert.throws(() => guardPath(path, ctx), path);
+  mkdirSync(f.root);
+  const victim = join(f.root, "data");
+  writeFileSync(victim, "important");
+  dirLink(f.root, join(workspace, "alias"));
+  linkSync(victim, join(workspace, "hard"));
+  assert.throws(() => guardPath("alias/data", ctx));
+  assert.throws(() => guardPath("hard", ctx));
+  assert.equal(readFileSync(victim, "utf8"), "important");
+});
+
+test("清理仅认登记的独占文件；拒绝外部、换名替身、链接和失效句柄", t => {
+  const f = fixture(t);
+  const writer = acquireWriter(f);
+  const a = createHousekeeping(writer);
+  const b = createHousekeeping(writer);
+  try {
+    const path = a.create("tmp", "discard");
+    const log = a.create("logs", "audit");
+    const other = join(f.testBase, "other");
+    writeFileSync(other, "keep");
+    for (const target of [writer.root, other, join(writer.root, "instance.json"), path + sep + ".."]) {
+      assert.throws(() => a.remove(target), /registered/);
+    }
+    assert.throws(() => b.remove(path), /registered/);
+    a.remove(log);
+    assert(!existsSync(log));
+    assert.throws(() => a.remove(log));
+    renameSync(path, path + ".old");
+    writeFileSync(path, "other");
+    assert.throws(() => a.remove(path), /replaced/);
+    renameSync(path, path + ".new");
+    dirLink(f.testBase, path);
+    assert.throws(() => a.remove(path), /Link|canonical/);
+    assert.equal(readFileSync(other, "utf8"), "keep");
+  } finally { a.dispose(); b.dispose(); writer.close(); }
+  assert.throws(() => assertWriter(writer), /Inactive/);
+  assert.throws(() => a.create("logs", "x"));
+});
+
+test("同库第二写者失败，两个独立实例互不干扰；重开保留实例但更换代次", t => {
+  const f = fixture(t);
+  const a = acquireWriter(f);
+  const b = acquireWriter(fixture(t));
+  try {
+    assert.equal(a.info.pid, process.pid);
+    assert(a.info.startedAt <= Date.now());
+    assert.notEqual(a.info.instanceId, b.info.instanceId);
+    assert.throws(() => openCompany(f), /Writer unavailable/);
+  } finally { b.close(); a.close(); }
+  a.close();
+  const next = acquireWriter(f);
+  try {
+    assert.equal(a.info.instanceId, next.info.instanceId);
+    assert.notEqual(a.info.bootNonce, next.info.bootNonce);
+  } finally { next.close(); }
+});
+
+test("WAL、UTC、外键实际拒绝非法写入；重复迁移不增行且保留时间戳", t => {
+  const f = fixture(t);
+  const before = utcNow();
+  const first = openCompany(f);
+  let timestamp: number;
+  try {
+    const { db } = first;
+    assert.equal(db.prepare("PRAGMA journal_mode").get()?.journal_mode, "wal");
+    assert.equal(db.prepare("PRAGMA foreign_keys").get()?.foreign_keys, 1);
+    assert.throws(() => db.exec("UPDATE installation SET created_schema=99"), /FOREIGN KEY/);
+    timestamp = Number(db.prepare("SELECT applied_at FROM schema_migrations").get()?.applied_at);
+    assert(Number.isSafeInteger(timestamp) && timestamp >= before && timestamp <= utcNow());
+    assert.throws(() => openCompany(f), /Writer unavailable/);
+  } finally { first.close(); }
+  const second = openCompany(f);
+  try {
+    const rows = second.db.prepare("SELECT * FROM schema_migrations").all();
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0]?.applied_at, timestamp);
+    assert.equal(second.instanceId, first.instanceId);
+    assert.notEqual(second.bootId, first.bootId);
+    assert.equal(second.db.prepare("PRAGMA integrity_check").get()?.integrity_check, "ok");
+  } finally { second.close(); }
+});
+
+test("拒绝未知版本、校验和漂移、身份漂移与缺失初始表，错误后能释放写锁", t => {
+  for (const change of [
+    "INSERT INTO schema_migrations VALUES(2,'bad',0)", "UPDATE schema_migrations SET checksum='bad'",
+    "UPDATE installation SET instance='bad'", "DROP TABLE installation",
+  ]) {
+    const f = fixture(t);
+    const store = openCompany(f);
+    try { store.db.exec(change); } finally { store.close(); }
+    assert.throws(() => openCompany(f), /Unsupported|drift|Foreign/);
+    acquireWriter(f).close();
+  }
+});

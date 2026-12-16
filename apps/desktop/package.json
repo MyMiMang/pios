@@ -1,0 +1,4 @@
+{
+  "name": "@pios/desktop", "private": true, "type": "module",
+  "dependencies": { "@pios/platform":"*", "@pios/company":"*", "@pios/contracts":"*" }
+}

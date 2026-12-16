@@ -1,0 +1,7 @@
+{
+  "name": "@pios/contracts",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "sideEffects": false
+}

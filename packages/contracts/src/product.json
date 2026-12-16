@@ -1,0 +1,21 @@
+{
+  "productName": "PiOS",
+  "zhName": "派司",
+  "productId": "pios",
+  "bundleId": "com.pios.app",
+  "desktopBin": "pios-desktop",
+  "envPrefix": "PIOS_",
+  "dbFileName": "pios-company.sqlite",
+  "buildId": "1.0.0-m1.1",
+  "protocolVersion": 1,
+  "lockFile": "writer.lock",
+  "desktopPrefix": "pios-desk-",
+  "sandboxPrefix": "pios-sbx-",
+  "vmName": "pios-vm",
+  "wslName": "PiOS-Desktop",
+  "handshakePath": "/ipc/v1/handshake",
+  "host": "127.0.0.1",
+  "desktopOrigin": "tauri://localhost",
+  "windowsOrigin": "http://tauri.localhost",
+  "updater": false
+}
