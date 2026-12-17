@@ -53,6 +53,7 @@ function createHostTransport(invokeRaw: HostCommandInvoke): ConsoleTransport {
       cliStatus,
       toolPolicy,
       toolCapabilities: toolsAdmin.state.toolCapabilities,
+      hostDriverStatus: toolsAdmin.state.hostDriverStatus,
       importedFiles: toolsAdmin.state.importedFiles,
       skills: toolsAdmin.state.skills,
       mcpExtensions: toolsAdmin.state.mcpExtensions,

@@ -1,8 +1,8 @@
 import type {
-  ArtifactId, ArtifactSummary, CliStatus, CompanyId, ConsoleSnapshot, EvolutionView, Id,
-  ImportedFileSummary, McpExtensionView, MessageId, MessageResult, Mission, MissionTree, ModelPick,
-  PageSummary, RoleId, RuleBook, Run, RuntimeView, SegmentId, SkillSummary, ToolCapabilities,
-  ToolPolicy, VersionId, WorkerScene,
+  ArtifactId, ArtifactSummary, CliStatus, CompanyId, ConsoleSnapshot, EvolutionView,
+  HostDriverStatus, Id, ImportedFileSummary, McpExtensionView, MessageId, MessageResult, Mission,
+  MissionTree, ModelPick, PageSummary, RoleId, RuleBook, Run, RuntimeView, SegmentId, SkillSummary,
+  ToolCapabilities, ToolPolicy, VersionId, WorkerScene,
 } from "@pios/contracts";
 import { deriveExecutiveModelCatalog, formatModelWithThinking } from "./catalog.ts";
 import { collectPrivateScopeOptions } from "./learning-format.ts";
@@ -144,6 +144,7 @@ export function projectHostSnapshot(params: {
   readonly cliStatus: CliStatus | null;
   readonly toolPolicy: ToolPolicy | null;
   readonly toolCapabilities: ToolCapabilities | null;
+  readonly hostDriverStatus: HostDriverStatus | null;
   readonly importedFiles: readonly ImportedFileSummary[];
   readonly skills: readonly SkillSummary[];
   readonly mcpExtensions: readonly McpExtensionView[];
@@ -157,9 +158,9 @@ export function projectHostSnapshot(params: {
   readonly messageResults: Readonly<Record<string, MessageResult>>;
 }): ConsoleProjection {
   const {
-    initialized, snapshot, runtimeView, cliStatus, toolPolicy, toolCapabilities, importedFiles,
-    skills, mcpExtensions, ruleBook, evolution, workerScenes, releasedSummaries, artifacts,
-    missionTrees, completedTrees, messageResults,
+    initialized, snapshot, runtimeView, cliStatus, toolPolicy, toolCapabilities, hostDriverStatus,
+    importedFiles, skills, mcpExtensions, ruleBook, evolution, workerScenes, releasedSummaries,
+    artifacts, missionTrees, completedTrees, messageResults,
   } = params;
   const catalog = runtimeView
     ? deriveExecutiveModelCatalog(runtimeView, snapshot.company.allowedModels)
@@ -511,6 +512,7 @@ export function projectHostSnapshot(params: {
     cliStatus,
     toolPolicy,
     toolCapabilities,
+    hostDriverStatus,
     importedFiles,
     skills,
     mcpExtensions,

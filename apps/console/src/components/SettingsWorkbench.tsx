@@ -1,7 +1,8 @@
 import {
-  PRODUCT_MANIFEST as product, type CliStatus, type Company, type McpExtensionView,
-  type MemoryId, type MemoryPartition, type MemoryView, type PrivateScope, type RoleView,
-  type RuntimeView, type SkillSummary, type ToolCapabilities, type ToolPolicy, type ToolSwitches,
+  PRODUCT_MANIFEST as product, type CliStatus, type Company, type HostDriverStatus,
+  type McpExtensionView, type MemoryId, type MemoryPartition, type MemoryView, type PrivateScope,
+  type RoleView, type RuntimeView, type SkillSummary, type ToolCapabilities, type ToolPolicy,
+  type ToolSwitches,
 } from "@pios/contracts";
 import type { PrivateScopeOption } from "../api/learning-format.ts";
 import type { ConsoleSettings, SettingsTab, ThemePref } from "../api/types.ts";
@@ -21,6 +22,7 @@ interface SettingsWorkbenchProps {
   readonly modelActions: ModelWorkbenchActions;
   readonly toolPolicy: ToolPolicy | null;
   readonly toolCapabilities: ToolCapabilities | null;
+  readonly hostDriverStatus: HostDriverStatus | null;
   readonly skills: readonly SkillSummary[];
   readonly mcpExtensions: readonly McpExtensionView[];
   readonly policySavingKey: keyof ToolSwitches | null;
@@ -65,6 +67,7 @@ export function SettingsWorkbench({
   modelActions,
   toolPolicy,
   toolCapabilities,
+  hostDriverStatus,
   skills,
   mcpExtensions,
   policySavingKey,
@@ -131,6 +134,8 @@ export function SettingsWorkbench({
               settings={settings}
               toolPolicy={toolPolicy}
               toolCapabilities={toolCapabilities}
+              hostDriverStatus={hostDriverStatus}
+              proxies={runtimeView?.proxies ?? []}
               skills={skills}
               mcpExtensions={mcpExtensions}
               policySavingKey={policySavingKey}

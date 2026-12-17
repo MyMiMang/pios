@@ -170,6 +170,7 @@ export function useConsoleApp() {
   }, [verifyHost]);
 
   const cliChangedHandlerRef = useRef<() => Promise<void>>(async () => {});
+  const driverChangedHandlerRef = useRef<() => Promise<void>>(async () => {});
 
   const activeStreams = useHostLiveSync({
     transport,
@@ -178,6 +179,7 @@ export function useConsoleApp() {
     initialCursor: data?.snapshot.cursor ?? 0,
     onReconcile: refreshProjection,
     onCliChanged: () => cliChangedHandlerRef.current(),
+    onDriverChanged: () => driverChangedHandlerRef.current(),
   });
 
   const executiveChannels = data?.runtimeView
@@ -515,6 +517,7 @@ export function useConsoleApp() {
     onSelectRoleAfterChange: setSelectedRoleId,
     onSelectImportAfterAdd: setSelectedImportId,
   });
+  driverChangedHandlerRef.current = toolsAdmin.handleDriverChanged;
 
   const openImportInFiles = useCallback((importId: string) => {
     setFilesTab("imports");

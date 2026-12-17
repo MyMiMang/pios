@@ -111,6 +111,7 @@ export function App() {
           modelActions={app.modelWorkbench}
           toolPolicy={data.toolPolicy}
           toolCapabilities={data.toolCapabilities}
+          hostDriverStatus={data.hostDriverStatus}
           skills={data.skills}
           mcpExtensions={data.mcpExtensions}
           policySavingKey={app.policySavingKey}

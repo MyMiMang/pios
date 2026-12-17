@@ -10,6 +10,7 @@ interface HostLiveSyncParams {
   readonly initialCursor: number;
   readonly onReconcile: (events?: readonly CompanyEventEnvelope[]) => Promise<number>;
   readonly onCliChanged?: (channelKind: CliChannelKind | "all") => Promise<void>;
+  readonly onDriverChanged?: () => Promise<void>;
 }
 
 const LONG_POLL_MS = 4000;
@@ -41,12 +42,15 @@ export function useHostLiveSync({
   initialCursor,
   onReconcile,
   onCliChanged,
+  onDriverChanged,
 }: HostLiveSyncParams): readonly StreamDraft[] {
   const [streams, setStreams] = useState<readonly StreamDraft[]>([]);
   const reconcileRef = useRef(onReconcile);
   reconcileRef.current = onReconcile;
   const cliChangedRef = useRef(onCliChanged);
   cliChangedRef.current = onCliChanged;
+  const driverChangedRef = useRef(onDriverChanged);
+  driverChangedRef.current = onDriverChanged;
   const initCursorRef = useRef(initialCursor);
   initCursorRef.current = initialCursor;
   const initializedRef = useRef(initialized);
@@ -129,6 +133,7 @@ export function useHostLiveSync({
             streamCursor = page.nextCursor;
             try {
               await cliChangedRef.current?.("all");
+              await driverChangedRef.current?.();
               if (initializedRef.current) await reconcileRef.current();
             } catch {
               // Retry on next cycle.
@@ -140,11 +145,16 @@ export function useHostLiveSync({
           streamCursor = page.nextCursor;
           let sawSettled = false;
           let touchedDrafts = false;
+          let sawDriverChanged = false;
           const cliChangedKinds = new Set<CliChannelKind>();
 
           for (const frame of page.frames) {
             if (frame.kind === "cli.changed") {
               cliChangedKinds.add(frame.channelKind);
+              continue;
+            }
+            if (frame.kind === "driver.changed") {
+              sawDriverChanged = true;
               continue;
             }
             const key = `${frame.runId}:${frame.attempt}`;
@@ -181,6 +191,13 @@ export function useHostLiveSync({
             const firstKind = cliChangedKinds.size === 1 ? [...cliChangedKinds][0]! : "all";
             try {
               await cliChangedRef.current?.(firstKind);
+            } catch {
+              // Follow-up poll will recover.
+            }
+          }
+          if (sawDriverChanged && !cancelled) {
+            try {
+              await driverChangedRef.current?.();
             } catch {
               // Follow-up poll will recover.
             }

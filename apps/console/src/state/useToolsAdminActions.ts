@@ -1,9 +1,10 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type {
-  ArtifactId, ArtifactPreview, DepartmentId, ImportedFileSummary, McpProbe, McpToolBinding,
-  RoleId, RoleProfile, RunId, SkillVersion, TextPreview, ToolCapabilities, ToolSwitches,
+  ArtifactId, ArtifactPreview, DepartmentId, HostDriverStatus, ImportedFileSummary, McpProbe,
+  McpToolBinding, RoleId, RoleProfile, RunId, SkillVersion, TextPreview, ToolCapabilities,
+  ToolSwitches,
 } from "@pios/contracts";
-import { isConsoleApiError } from "../api/ipc-errors.ts";
+import { formatHostDriverInlineError, isConsoleApiError } from "../api/ipc-errors.ts";
 import { readLocalFileForImport } from "../api/tools-admin-format.ts";
 import { formatToolSwitchName } from "../api/tools-format.ts";
 import type { ConsoleProjection, ConsoleTransport } from "../api/types.ts";
@@ -37,12 +38,28 @@ export function useToolsAdminActions({
 }: UseToolsAdminActionsParams) {
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [liveCapabilities, setLiveCapabilities] = useState<ToolCapabilities | null>(null);
+  const [liveHostDriver, setLiveHostDriver] = useState<HostDriverStatus | null>(null);
+  const prevDriverOpRef = useRef<HostDriverStatus["operation"]>(null);
   const [policySavingKey, setPolicySavingKey] = useState<keyof ToolSwitches | null>(null);
   const [browserBusyRunId, setBrowserBusyRunId] = useState<RunId | null>(null);
   const [browserReleaseNotice, setBrowserReleaseNotice] = useState<{
     readonly roleId: RoleId;
     readonly text: string;
   } | null>(null);
+
+  const effectiveHostDriver = liveHostDriver ?? data?.hostDriverStatus ?? null;
+
+  useEffect(() => {
+    if (data?.hostDriverStatus) {
+      setLiveHostDriver(data.hostDriverStatus);
+    }
+  }, [data?.hostDriverStatus]);
+
+  useEffect(() => {
+    if (data?.toolCapabilities) {
+      setLiveCapabilities(data.toolCapabilities);
+    }
+  }, [data?.toolCapabilities]);
 
   const toggleToolPolicySwitch = useCallback(async (key: keyof ToolSwitches) => {
     if (!transport || !data) return;
@@ -130,6 +147,115 @@ export function useToolsAdminActions({
       return null;
     }
   }, [transport]);
+
+  const applyDriverUpdate = useCallback((next: HostDriverStatus, announceTransition: boolean) => {
+    const prevOp = prevDriverOpRef.current;
+    prevDriverOpRef.current = next.operation;
+    setLiveHostDriver(next);
+    if (announceTransition && prevOp !== null && next.operation === null) {
+      void refreshCapabilities();
+      if (next.error === "cancelled") {
+        showToast("已取消本机驱动安装");
+      } else if (next.error) {
+        showToast(formatHostDriverInlineError(next.error) ?? "独立本机驱动操作未能完成");
+      } else if (prevOp === "install" && next.installed) {
+        showToast("独立本机驱动已安装并校验通过（默认仍关闭，请按需配置系统权限与开关）");
+      } else if (prevOp === "uninstall") {
+        showToast("已安全卸载独立本机驱动");
+      }
+    }
+  }, [refreshCapabilities, showToast]);
+
+  const refreshHostDriverStatus = useCallback(async (announce = true): Promise<HostDriverStatus | null> => {
+    if (!transport?.getHostDriverStatus) return null;
+    try {
+      const next = await transport.getHostDriverStatus();
+      applyDriverUpdate(next, announce);
+      return next;
+    } catch {
+      return null;
+    }
+  }, [transport, applyDriverUpdate]);
+
+  const handleDriverChanged = useCallback(async () => {
+    await refreshHostDriverStatus(true);
+    await refreshCapabilities();
+  }, [refreshHostDriverStatus, refreshCapabilities]);
+
+  const driverBusyOp = effectiveHostDriver?.operation ?? null;
+  useEffect(() => {
+    prevDriverOpRef.current = driverBusyOp;
+    if (!driverBusyOp || !transport?.getHostDriverStatus) return;
+    const timer = window.setInterval(() => {
+      void refreshHostDriverStatus(true);
+    }, 600);
+    return () => window.clearInterval(timer);
+  }, [driverBusyOp, transport, refreshHostDriverStatus]);
+
+  const installHostDriver = useCallback(async (proxyId: string | null): Promise<boolean> => {
+    if (!transport?.installHostDriver) return false;
+    setBusyKey("driver-install");
+    try {
+      const accepted = await transport.installHostDriver(proxyId);
+      applyDriverUpdate(accepted, false);
+      if (accepted.operation === "install") {
+        showToast("已受理安装请求，正在下载并校验官方独立驱动…");
+      } else if (accepted.error) {
+        showToast(formatHostDriverInlineError(accepted.error) ?? "独立驱动安装未能启动");
+      } else if (accepted.installed) {
+        await refreshCapabilities();
+        showToast("独立本机驱动已安装并校验通过");
+      }
+      return true;
+    } catch (err) {
+      await handleApiError(err);
+      return false;
+    } finally {
+      setBusyKey(null);
+    }
+  }, [transport, applyDriverUpdate, refreshCapabilities, showToast, handleApiError]);
+
+  const cancelHostDriver = useCallback(async (): Promise<boolean> => {
+    if (!transport?.cancelHostDriver) return false;
+    setBusyKey("driver-cancel");
+    try {
+      const next = await transport.cancelHostDriver();
+      prevDriverOpRef.current = next.operation;
+      setLiveHostDriver(next);
+      await refreshCapabilities();
+      showToast("已取消本机驱动安装并清理暂存文件");
+      return true;
+    } catch (err) {
+      await handleApiError(err);
+      return false;
+    } finally {
+      setBusyKey(null);
+    }
+  }, [transport, refreshCapabilities, showToast, handleApiError]);
+
+  const uninstallHostDriver = useCallback(async (): Promise<boolean> => {
+    if (!transport?.uninstallHostDriver) return false;
+    setBusyKey("driver-uninstall");
+    try {
+      const next = await transport.uninstallHostDriver();
+      prevDriverOpRef.current = next.operation;
+      setLiveHostDriver(next);
+      await refreshCapabilities();
+      if (next.operation === "uninstall") {
+        showToast("正在安全停止并卸载独立本机驱动…");
+      } else if (next.error) {
+        showToast(formatHostDriverInlineError(next.error) ?? "卸载独立驱动失败");
+      } else {
+        showToast("已安全卸载独立本机驱动");
+      }
+      return true;
+    } catch (err) {
+      await handleApiError(err);
+      return false;
+    } finally {
+      setBusyKey(null);
+    }
+  }, [transport, refreshCapabilities, showToast, handleApiError]);
 
   const readArtifactPreview = useCallback(async (id: ArtifactId): Promise<ArtifactPreview | null> => {
     if (!transport?.readArtifact) return null;
@@ -389,6 +515,7 @@ export function useToolsAdminActions({
   return {
     busyKey,
     liveCapabilities,
+    hostDriverStatus: effectiveHostDriver,
     policySavingKey,
     browserBusyRunId,
     browserReleaseNotice,
@@ -396,6 +523,11 @@ export function useToolsAdminActions({
     takeoverHostBrowser,
     releaseHostBrowser,
     refreshCapabilities,
+    refreshHostDriverStatus,
+    handleDriverChanged,
+    installHostDriver,
+    cancelHostDriver,
+    uninstallHostDriver,
     readArtifactPreview,
     importLocalFile,
     readImportPreview,

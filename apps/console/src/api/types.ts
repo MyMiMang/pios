@@ -2,7 +2,7 @@ import type {
   ApiDiscoveryInput, ApprovalId, ApprovalKind, ArtifactId, ArtifactPreview, ArtifactSummary,
   BrowserSessionView, ChannelTestResult, CliChannelKind, CliStatus, CompanyCommand, CompanyKind,
   CompanySetup, ConsoleSnapshot, DepartmentId, DepartmentView, DiscoveryResult, EventPage,
-  EvolutionView, Identity, ImportedFileSummary, ImportInput, InboxMessage, McpExtensionView,
+  EvolutionView, HostDriverStatus, Identity, ImportedFileSummary, ImportInput, InboxMessage, McpExtensionView,
   McpProbe, McpToolBinding, MemoryId, MemoryPartition, MemoryView, MessageId, MessageInput,
   MessageResult, MissionId, MissionTree, ModelPick, ModelReceipt, ModelRef, PageSummary,
   PrivateScope, PromotionView, ProposalId, ProposalInput, ProposalView, RoleId, RoleProfile,
@@ -156,6 +156,7 @@ export interface ConsoleProjection {
   readonly cliStatus: CliStatus | null;
   readonly toolPolicy: ToolPolicy | null;
   readonly toolCapabilities: ToolCapabilities | null;
+  readonly hostDriverStatus: HostDriverStatus | null;
   readonly importedFiles: readonly ImportedFileSummary[];
   readonly skills: readonly SkillSummary[];
   readonly mcpExtensions: readonly McpExtensionView[];
@@ -209,6 +210,10 @@ export interface ConsoleTransport {
   logoutCli?(channel: string, accountId: string): Promise<CliStatus>;
   setToolPolicy?(expectedRev: number, patch: Partial<ToolSwitches>): Promise<ConsoleProjection>;
   getToolCapabilities?(): Promise<ToolCapabilities>;
+  getHostDriverStatus?(): Promise<HostDriverStatus>;
+  installHostDriver?(proxyId?: string | null): Promise<HostDriverStatus>;
+  cancelHostDriver?(): Promise<HostDriverStatus>;
+  uninstallHostDriver?(): Promise<HostDriverStatus>;
   readArtifact?(id: ArtifactId): Promise<ArtifactPreview>;
   putImport?(input: ImportInput): Promise<{ readonly item: ImportedFileSummary; readonly projection: ConsoleProjection }>;
   listImports?(): Promise<readonly ImportedFileSummary[]>;

@@ -93,7 +93,7 @@ export function createOnboardingDemoProjection(): ConsoleProjection {
     runtimeView,
     cliStatus,
     toolPolicy: null,
-    toolCapabilities: toolsAdmin.toolCapabilities,
+    toolCapabilities: toolsAdmin.toolCapabilities, hostDriverStatus: toolsAdmin.hostDriverStatus,
     importedFiles: [],
     skills: [],
     mcpExtensions: [],
@@ -165,7 +165,7 @@ export function createEmptyDemoProjection(): ConsoleProjection {
     runtimeView,
     cliStatus,
     toolPolicy: null,
-    toolCapabilities: toolsAdmin.toolCapabilities,
+    toolCapabilities: toolsAdmin.toolCapabilities, hostDriverStatus: toolsAdmin.hostDriverStatus,
     importedFiles: toolsAdmin.importedFiles,
     skills: toolsAdmin.skills,
     mcpExtensions: toolsAdmin.mcpExtensions,
@@ -584,7 +584,7 @@ export function createDefaultDemoProjection(): ConsoleProjection {
 
   return {
     initialized: true, runtimeView, cliStatus, toolPolicy: null,
-    toolCapabilities: toolsAdmin.toolCapabilities, importedFiles: toolsAdmin.importedFiles,
+    toolCapabilities: toolsAdmin.toolCapabilities, hostDriverStatus: toolsAdmin.hostDriverStatus, importedFiles: toolsAdmin.importedFiles,
     skills: toolsAdmin.skills, mcpExtensions: toolsAdmin.mcpExtensions,
     ruleBook: null, evolution: null, privateScopes: [], workerScenes: [],
     completedFinalArtifactIds: recent.map(a => a.id),
