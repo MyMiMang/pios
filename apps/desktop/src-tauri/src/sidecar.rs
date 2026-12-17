@@ -34,8 +34,11 @@ impl Sidecar {
         }
         #[cfg(target_os = "linux")]
         if home_override.is_none() {
-            if let Some(display) = env::var_os("DISPLAY") {
-                cmd.env("DISPLAY", display);
+            // Only the host's credential helper needs the user session bus, never the managed Python process.
+            for key in ["DISPLAY", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"] {
+                if let Some(value) = env::var_os(key) {
+                    cmd.env(key, value);
+                }
             }
         }
         // Override only this child. Concurrent tests must never change the parent's environment.
@@ -96,9 +99,9 @@ impl Drop for Sidecar {
     fn drop(&mut self) {
         // EOF releases the ledger normally. Never find or signal a process by name/PID file.
         drop(self.child.stdin.take());
-        // Node closes both private driver process groups on EOF. Allow the TERM/KILL
-        // escalation and bounded tree waits to finish before the hard parent fallback.
-        for _ in 0..320 {
+        // Allow the private memory daemon stop command (15s), group escalation and
+        // driver drains to finish before the bounded parent fallback.
+        for _ in 0..1000 {
             if let Ok(Some(_)) = self.child.try_wait() { return; }
             thread::sleep(Duration::from_millis(25));
         }
@@ -203,6 +206,26 @@ mod tests {
             json!({"kind": "cli.login.start", "channel": "unknown", "accountId": "none"})
         ).expect("signed rejection");
         assert_eq!(invalid, json!({"ok": false, "code": "not_found"}));
+    }
+
+    #[test]
+    fn staged_memory_service_is_opt_in_and_signed() {
+        let home = TestHome::new();
+        let mut sidecar = launch(&home).unwrap();
+        let status = command(&mut sidecar, json!({"kind":"memory.hindsight.status"}));
+        assert_eq!(status["version"], "1.3.0");
+        assert_eq!(status["config"]["enabled"], false);
+        assert_eq!(status["installed"], false);
+        assert!(status["operation"].is_null());
+        for invalid in [
+            json!({"kind":"memory.hindsight.install","url":"invalid"}),
+            json!({"kind":"memory.hindsight.configure","patch":{"command":"invalid"}}),
+            json!({"kind":"memory.hindsight.exec"}),
+            json!({"kind":"host.driver.install","mirror":"http://127.0.0.1:1/"})
+        ] {
+            let res = sidecar.connection().unwrap().command(invalid).expect("signed rejection");
+            assert_eq!(res, json!({"ok":false,"code":"bad_request"}));
+        }
     }
 
     #[test]

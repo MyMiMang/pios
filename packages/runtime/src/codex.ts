@@ -3,10 +3,10 @@ import { classifyQuotaSignal } from "./failover.ts";
 import { privateLaunch, requiresLogin, runChild, type CliClient } from "./cli-child.ts";
 import { modelMetadata } from "./discovery.ts";
 import { RuntimeError, count, ensure, isObj, object, text, type Obj } from "./guard.ts";
-import type { Perform, RunContext } from "./protocol.ts";
+import type { Perform, ModelContext } from "./protocol.ts";
 
 /** Validate the selected profile's live catalog before starting any thread or paid turn. */
-async function confirmModel(client: CliClient, ctx: RunContext, image: boolean) {
+async function confirmModel(client: CliClient, ctx: ModelContext, image: boolean) {
   const pick = ctx.modelRoute.sent;
   let cursor: string | null = null;
   for (let page = 0; page < 10; page++) {

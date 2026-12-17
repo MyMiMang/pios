@@ -62,7 +62,7 @@ test("Claude Code 作用域安装；坏路径、禁用端口、断线和离线�
       assert.equal(result.error, error);
       assert.equal(result.installed, false);
     }
-    assert.deepEqual(got, [scope, "/lost"]);
+    assert.deepEqual(got, [scope, "/lost", "/lost", "/lost"]);
   } finally { await host.close(); }
   assert.equal(process.env[PRODUCT_MANIFEST.envPrefix + "OFFLINE"], "1");
   const pinned = await startHost(fixture(t));

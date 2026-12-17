@@ -6,18 +6,21 @@ import { requireTools } from "./gateway.ts";
 import { subscription } from "./subscription.ts";
 import { ToolError, type ToolKit } from "../../packages/tools/src/index.ts";
 import { RuntimeError, type Runtime } from "../../packages/runtime/src/index.ts";
+import type { ManagedHindsight } from "./hindsight.ts";
 import type { CompanyOrchestrator } from "./orchestrator.ts";
 
 const apiFields = "channelKind endpoint channelId? accountId? secret? anonymous? proxyId? confirmEndpointChange?";
 const fields: Readonly<Record<BusinessCommand["kind"], string>> = {
   "tools.capabilities": "", "artifact.read": "id",
-  "host.driver.status": "", "host.driver.install": "proxyId?", "host.driver.cancel": "", "host.driver.uninstall": "",
+  "host.driver.status": "", "host.driver.install": "proxyId? mirror?", "host.driver.cancel": "", "host.driver.uninstall": "",
   "import.put": "name mediaType encoding data", "import.list": "", "import.read": "id", "import.remove": "id",
   "skills.list": "", "skills.get": "id version?", "skills.publish": "id body expectedVersion",
   "mcp.list": "", "mcp.put": "id endpoint token? tools", "mcp.remove": "id", "mcp.test": "id? endpoint token?",
   "department.create": "name charter head", "department.archive": "departmentId expectedRev",
   "role.hire": "departmentId expectedDepartmentRev profile", "role.update": "roleId expectedRev profile",
   "role.retire": "roleId expectedRev",
+  "memory.hindsight.status": "", "memory.hindsight.configure": "patch", "memory.hindsight.install": "",
+  "memory.hindsight.cancel": "", "memory.hindsight.start": "", "memory.hindsight.stop": "", "memory.hindsight.rebuild": "",
   "rule.list": "", "rule.put": "expectedRulesEpoch id? expectedRev? companyKind title content",
   "rule.toggle": "id expectedRev expectedRulesEpoch enabled", "rule.revoke": "id expectedRev expectedRulesEpoch",
   "memory.search": "query layer? runId? scope? limit?", "memory.promote": "id expectedRev title content",
@@ -59,7 +62,7 @@ function decode(value: unknown): BusinessCommand {
     const k = key.replace(/\?$/, "");
     if (key.endsWith("?") && !Object.hasOwn(value, k)) continue;
     const v = (value as Record<string, unknown>)[k];
-    if (key === "proxyId?" && v === null) continue;
+    if ((key === "proxyId?" || key === "mirror?") && v === null) continue;
     if (v == null || (/^(id|.*Id|note)$/.test(k) && typeof v !== "string") ||
       (k === "bootId" && (typeof v !== "string" || !/^[0-9a-f]{64}$/.test(v))) ||
       (/^(expected.*|cursor|limit|waitMs)$/.test(k) && !Number.isSafeInteger(v)))
@@ -84,7 +87,8 @@ function checkUnused(store: CompanyStore, channelId: string, removed?: ReadonlyS
   if (used) throw new CompanyError("conflict", "Channel models are still enabled or assigned to a role");
 }
 
-export function companyCommands(store: CompanyStore, runtime: Runtime, host: CompanyOrchestrator, kit: ToolKit) {
+export function companyCommands(store: CompanyStore, runtime: Runtime, host: CompanyOrchestrator, kit: ToolKit,
+  hindsight: ManagedHindsight) {
   const wait = subscription();
   function driver() {
     if (!kit.driverManager) throw new ToolError("unavailable", "missing_driver_manager");
@@ -107,7 +111,10 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
     switch (c.kind) {
       case "tools.capabilities": return kit.capabilities();
       case "host.driver.status": return driver().status();
-      case "host.driver.install": return driver().install(runtime.driverDownload(c.proxyId));
+      case "host.driver.install": return driver().install(runtime.driverDownload(c.proxyId, c.mirror));
+      case "memory.hindsight.status": case "memory.hindsight.configure": case "memory.hindsight.install":
+      case "memory.hindsight.cancel": case "memory.hindsight.start": case "memory.hindsight.stop":
+      case "memory.hindsight.rebuild": return hindsight.execute(c);
       case "host.driver.cancel": return driver().cancel();
       case "host.driver.uninstall": return driver().uninstall();
       case "artifact.read": {

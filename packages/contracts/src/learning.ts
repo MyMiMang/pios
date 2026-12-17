@@ -1,6 +1,32 @@
+import type { ErrorCode } from "./ipc.ts";
+import type { InstallProgress } from "./runtime.ts";
 import type {
-  CompanyId, DepartmentId, EvidenceId, Id, MissionId, RoleId, RunId, UtcMillis, VersionId,
+  ModelRef, CompanyId, DepartmentId, EvidenceId, Id, MissionId, RoleId, RunId, UtcMillis, VersionId,
 } from "./organization.ts";
+
+export type HindsightMode = "local" | "remote";
+export type HindsightMirror = "auto" | "official" | "china";
+export type HindsightEmbeddingModel = "intfloat/multilingual-e5-small" | "BAAI/bge-m3";
+export type HindsightReranker = "ms-marco-MultiBERT-L-12" | "ms-marco-MiniLM-L-12-v2" | "off";
+export type HindsightConfig = Readonly<{
+  enabled: boolean; mode: HindsightMode; mirror: HindsightMirror; proxyId: string | null;
+  embeddingModel: HindsightEmbeddingModel; reranker: HindsightReranker; llmModel: ModelRef | null;
+  remoteUrl: string | null; hasRemoteKey: boolean;
+}>;
+export type HindsightState = "off" | "not_installed" | "installing" | "starting" | "ready" | "down" | "error";
+export type HindsightStatus = Readonly<{
+  version: "1.3.0"; state: HindsightState; installed: boolean; uvInstalled: boolean; envInstalled: boolean;
+  embeddingReady: boolean; rerankerReady: boolean; operation: "install" | "start" | "stop" | "rebuild" | null;
+  detail: string; progress: InstallProgress | null; pendingSync: number; syncedCount: number;
+  lastError: ErrorCode | null; lastErrorDetail: string | null; config: HindsightConfig;
+}>;
+export type HindsightPatch = Partial<Omit<HindsightConfig, "hasRemoteKey"> & { readonly remoteKey: string }>;
+export type HindsightCommand = Readonly<
+  | { kind: "memory.hindsight.configure"; patch: HindsightPatch }
+  | { kind: "memory.hindsight.status" | "memory.hindsight.install" | "memory.hindsight.cancel"
+      | "memory.hindsight.start" | "memory.hindsight.stop" | "memory.hindsight.rebuild" }
+>;
+export type HindsightReplies = Record<HindsightCommand["kind"], HindsightStatus>;
 
 export type CompanyKind = "rule" | "preference" | "verified";
 export type PrivateScope = Readonly<{ departmentId: DepartmentId; missionId: MissionId }>;

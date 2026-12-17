@@ -46,7 +46,7 @@ impl Bootstrap {
         let p = product();
         self.validate(&p)?;
         let kind = command.get("kind").and_then(Value::as_str).ok_or("bad_request")?;
-        if matches!(kind, "account.put" | "channel.update" | "channel.models.discover" | "channel.test"
+        if kind.starts_with("memory.hindsight.") || matches!(kind, "account.put" | "channel.update" | "channel.models.discover" | "channel.test"
             | "channel.failover.set" | "account.cooldown.clear"
             | "mcp.put" | "mcp.test" | "import.put"
             | "host.driver.status" | "host.driver.install" | "host.driver.cancel"
@@ -61,6 +61,8 @@ impl Bootstrap {
         let url = format!("http://{}:{}{}", p.host, self.port, p.command_path);
         let limit = match kind {
             "account.select" => 310,
+            "memory.hindsight.start" | "memory.hindsight.stop" | "memory.hindsight.configure"
+            | "memory.hindsight.cancel" | "memory.hindsight.rebuild" => 180,
             "channel.models.discover" | "channel.test" | "cli.probe" | "cli.logout" => 40,
             "mcp.test" | "host.driver.cancel" | "host.driver.uninstall" => 20,
             // Takeover can drain a 30s page operation before the 30s handoff. Neither waits on the user.

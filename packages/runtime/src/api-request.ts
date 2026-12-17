@@ -1,4 +1,4 @@
-import type { AdapterIO, RunContext } from "./protocol.ts";
+import type { AdapterIO, ModelContext } from "./protocol.ts";
 import { ensure, type Obj } from "./guard.ts";
 import type { ApiTurn } from "./api-response.ts";
 
@@ -19,7 +19,7 @@ export function startDialog(io: AdapterIO) {
   return dialog;
 }
 
-export function requestBody(ctx: RunContext, io: AdapterIO, dialog: Obj[]) {
+export function requestBody(ctx: ModelContext, io: AdapterIO, dialog: Obj[]) {
   const { channel, capabilities, entry } = io.account;
   const { model, thinking, fast } = ctx.modelRoute.sent;
   const { kind } = channel;

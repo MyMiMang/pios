@@ -38,7 +38,7 @@ export type McpProbe = Readonly<{
 export type ToolsAdminCommand = Readonly<
   | { kind: "tools.capabilities" }
   | { kind: "host.driver.status" }
-  | { kind: "host.driver.install"; proxyId?: string | null }
+  | { kind: "host.driver.install"; proxyId?: string | null; mirror?: string | null }
   | { kind: "host.driver.cancel" }
   | { kind: "host.driver.uninstall" }
   | { kind: "artifact.read"; id: ArtifactId }

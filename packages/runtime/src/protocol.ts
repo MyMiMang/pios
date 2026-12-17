@@ -57,7 +57,11 @@ export interface ExecutionAdapter {
   capabilities(route: ModelRouteSnapshot): ChannelCapabilities;
   execute(context: RunContext, signal: AbortSignal, io: AdapterIO): AsyncIterable<ExecutionEvent>;
 }
-export type Perform = (ctx: RunContext, signal: AbortSignal, io: AdapterIO) => Promise<void>;
+/** Transport-only context. Internal one-shot extraction cannot impersonate a ledger role. */
+export type ModelContext = Pick<RunContext, "abortSignal" | "workspaceRoot" | "oneShot"> & {
+  readonly modelRoute: Pick<ModelRouteSnapshot, "sent" | "transport">;
+};
+export type Perform = (ctx: ModelContext, signal: AbortSignal, io: AdapterIO) => Promise<void>;
 export const wireName = (name: string) => name.replaceAll(".", "__");
 export const AGY_MAX_CHARS = 60_000;
 

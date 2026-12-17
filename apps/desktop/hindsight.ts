@@ -1,0 +1,330 @@
+import { createHash } from "node:crypto";
+import type { CompanyStore } from "../../packages/company/src/index.ts";
+import { isCliKind, type ErrorCode, type HindsightCommand, type HindsightConfig, type HindsightPatch,
+  type HindsightStatus, type ModelPick } from "../../packages/contracts/src/index.ts";
+import { learningPolicy, type SemanticAdapter } from "../../packages/learning/src/index.ts";
+import { hindsightIndex } from "../../packages/learning/src/hindsight-adapter.ts";
+import { daemon } from "../../packages/platform/src/hindsight-daemon.ts";
+import { hindsightHttp } from "../../packages/platform/src/hindsight-http.ts";
+import { hindsightInstaller, type HindsightFixture } from "../../packages/platform/src/hindsight-install.ts";
+import { hindsightStore } from "../../packages/platform/src/hindsight-store.ts";
+import type { Writer } from "../../packages/platform/src/index.ts";
+import { endpoint, resourceRequest, RuntimeError, type Runtime } from "../../packages/runtime/src/index.ts";
+
+const defaults: HindsightConfig = {
+  enabled: false, mode: "local", mirror: "auto", proxyId: null, embeddingModel: "intfloat/multilingual-e5-small",
+  reranker: "ms-marco-MultiBERT-L-12", llmModel: null, remoteUrl: null, hasRemoteKey: false,
+};
+function check(condition: unknown, code: ErrorCode = "bad_request"): asserts condition {
+  if (!condition) throw new RuntimeError(code, code);
+}
+function validate(config: HindsightConfig) {
+  check(typeof config.enabled === "boolean" && typeof config.hasRemoteKey === "boolean" &&
+    ["local","remote"].includes(config.mode) && ["auto","official","china"].includes(config.mirror) &&
+    ["intfloat/multilingual-e5-small","BAAI/bge-m3"].includes(config.embeddingModel) &&
+    ["ms-marco-MultiBERT-L-12","ms-marco-MiniLM-L-12-v2","off"].includes(config.reranker));
+  const id = (v: unknown) => typeof v === "string" && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$/.test(v);
+  check(config.proxyId === null || id(config.proxyId));
+  const model = config.llmModel;
+  if (model !== null) check(model && Object.keys(model).length === 2 && id(model.provider) &&
+    typeof model.model === "string" && model.model.length > 0 && model.model.length <= 240 &&
+    !/[\s\\?#{}\p{Cc}]/u.test(model.model));
+  if (config.remoteUrl !== null) endpoint(config.remoteUrl);
+  check(!config.hasRemoteKey || config.remoteUrl);
+  check(Object.keys(config).every(k => Object.hasOwn(defaults, k)));
+  return Object.freeze(config);
+}
+function reason(error: unknown): ErrorCode {
+  if (error instanceof RuntimeError) return error.reason === "proxy_unavailable" ? "proxy_unavailable" : error.code;
+  if (error instanceof Error) switch (error.message) {
+    case "forbidden_port": case "identity_mismatch": case "transport_failed": case "proxy_unavailable":
+    case "denied": case "cancelled": case "request_timeout": case "bad_request": case "provider_rejected":
+    case "not_installed": case "integrity_error": case "unsafe_archive": case "integrity_mismatch":
+    case "unsupported_platform": case "unauthorized": return error.message;
+  }
+  return error instanceof Error && error.name === "TimeoutError" ? "request_timeout" : "unavailable";
+}
+
+export function createManagedHindsight(writer: Writer, store: CompanyStore, runtime: Runtime, fixture?: HindsightFixture) {
+  const disk = hindsightStore(writer), installer = hindsightInstaller(disk, fixture);
+  const ledger = store.learning(learningPolicy);
+  const observers = new Set<() => void>();
+  let closed = false, paused = false, cursor = 0;
+  let config = defaults, state: HindsightStatus["state"] = "off", detail = "未启用";
+  let operation: HindsightStatus["operation"] = null, progress: HindsightStatus["progress"] = null;
+  let lastError: ErrorCode | null = null;
+  let damaged = false;
+  try {
+    const raw = disk.load("config.json");
+    if (raw !== null) config = validate(raw as HindsightConfig);
+  } catch { damaged = true; state = "error"; detail = "配置校验失败"; lastError = "integrity_error"; }
+  const notify = () => {
+    if (!closed) for (const listener of observers) {
+      try { listener(); } catch { /* Notification cannot invalidate a committed change. */ }
+    }
+  };
+  function set(next: HindsightStatus["state"], message: string, error: ErrorCode | null = null) {
+    state = next; detail = message; lastError = error; notify();
+  }
+  function queues() {
+    const data = disk.load("sync-queue.json");
+    const saved = data === null ? {} : data as Record<string,unknown>;
+    check(saved && typeof saved === "object" && !Array.isArray(saved), "integrity_error");
+    check(data === null || saved.instance === store.instanceId, "integrity_error");
+    return { ...saved, instance: store.instanceId } as Record<string,unknown>;
+  }
+  function makeIndex() {
+    const target = config.mode === "local" ? "local" : createHash("sha256").update(config.remoteUrl ?? "").digest("hex");
+    const saved = queues(), name = "queue-" + target;
+    return hindsightIndex(store.instanceId, config.embeddingModel, {
+      read: () => saved[name] ?? null,
+      write(q) { disk.save("sync-queue.json", { ...saved, [name]: q }); },
+    }, ledger.indexEntries, notify);
+  }
+  let index: ReturnType<typeof makeIndex> | undefined;
+  function refresh(force = false) {
+    index ??= makeIndex();
+    index.reconcile(force);
+  }
+  const adapter: SemanticAdapter = {
+    recall: input => state === "ready" && config.enabled && index ? index.adapter.recall(input) : Promise.resolve([]),
+  };
+  function status(): HindsightStatus {
+    let flags;
+    try { flags = installer.ready(config); }
+    catch {
+      flags = { installed: false, uvInstalled: false, envInstalled: false, embeddingReady: false, rerankerReady: false };
+      state = "error"; lastError = "integrity_error"; detail = "安装文件校验失败";
+    }
+    return { version: "1.3.0", state, ...flags, operation, detail, progress, pendingSync: index?.pending() ?? 0,
+      syncedCount: index?.synced() ?? 0, lastError, lastErrorDetail: lastError ? detail : null, config };
+  }
+  function choose(): ModelPick | null {
+    const usable = (pick: ModelPick) => {
+      try { runtime.capabilities(pick); return pick; } catch { return null; }
+    };
+    if (config.llmModel) return usable({ ...config.llmModel, fast: false, thinking: null });
+    try {
+      const executive = store.getRole(store.getCompany().executiveRoleId);
+      const pick = usable(store.getRoleVersion(executive.profileHead).modelRoute);
+      if (pick) return pick;
+    } catch { /* No company yet. */ }
+    for (const c of runtime.view().channels) {
+      if (isCliKind(c.kind)) continue;
+      for (const m of c.models) {
+        const pick = usable({ provider: c.id, model: m.id, fast: false, thinking: null });
+        if (pick) return pick;
+      }
+    }
+    return null;
+  }
+  function network() {
+    const proxy = runtime.proxyUrl(config.proxyId);
+    const http = hindsightHttp(resourceRequest, proxy, fixture?.origin);
+    return { proxy, http };
+  }
+  let connection: ReturnType<typeof daemon> | undefined;
+  let controller = new AbortController(), drain: Promise<void> | undefined;
+  let batch: AbortController | undefined;
+  let retry: NodeJS.Timeout | undefined, syncTimer: NodeJS.Timeout | undefined, health: NodeJS.Timeout | undefined;
+  let attempts = 0;
+  function sync() {
+    if (closed || !index || !index.pending() || state !== "ready" || drain || controller.signal.aborted) return;
+    clearTimeout(syncTimer);
+    batch = new AbortController();
+    const signal = AbortSignal.any([controller.signal, batch.signal]);
+    drain = index.drain(signal, () => config.mode === "remote" || !!choose()).then(() => {
+      if (!signal.aborted && state === "ready") {
+        const label = index?.pending() ? "等待可用的记忆模型" : "语义检索就绪";
+        if (detail !== label) set("ready", label);
+      }
+    }).catch(error => {
+      if (!signal.aborted && state === "ready") set("ready", "同步未完成，保留本地队列", reason(error));
+    }).finally(() => {
+      batch = undefined; drain = undefined;
+      if (!signal.aborted && index?.pending()) syncTimer = setTimeout(sync, 3000).unref();
+    });
+  }
+  const unsubscribe = store.onCommit(() => {
+    if (closed || damaged) return;
+    try {
+      const result = ledger.indexChanged(cursor);
+      if (result.changed) { refresh(); sync(); }
+      cursor = result.cursor;
+    } catch { set("error", "本地同步队列不可用", "integrity_error"); }
+  });
+  async function halt() {
+    clearTimeout(retry); clearTimeout(health); clearTimeout(syncTimer);
+    controller.abort();
+    index?.connect();
+    await drain;
+    await connection?.close();
+    connection = undefined;
+  }
+  function reconnect() {
+    if (closed || paused || !config.enabled) return;
+    clearTimeout(retry);
+    retry = setTimeout(() => {
+      if (!operation && !closed && !paused && config.enabled) void launch().catch(() => {});
+    }, fixture ? 300 : Math.min(120000, 2000 * 2 ** Math.min(attempts++, 6))).unref();
+  }
+  async function connect() {
+    await halt();
+    if (closed || paused || !config.enabled) return;
+    if (config.mode === "local" && !installer.ready(config).installed) {
+      set("not_installed", "请先安装所选本地环境与模型", "not_installed"); return;
+    }
+    controller = new AbortController();
+    const { signal } = controller;
+    const { proxy, http } = network();
+    set("starting", "正在核验语义引擎");
+    refresh();
+    connection = daemon(disk, installer, config, http, proxy, async (system, prompt, signal) => {
+      const pick = choose();
+      check(pick, "model_unavailable");
+      return runtime.memoryModel(pick, system, prompt, signal);
+    });
+    const client = await connection.start(signal);
+    signal.throwIfAborted();
+    index!.connect(client.send);
+    attempts = 0;
+    set("ready", "语义检索就绪");
+    sync();
+    let failures = 0;
+    async function inspect() {
+      if (signal.aborted || closed) return;
+      try { await client.health(signal); failures = 0; sync(); }
+      catch { failures++; }
+      if (signal.aborted || closed) return;
+      if (failures >= 2 && !operation) {
+        controller.abort();
+        set("down", "服务不可用，已切回本地检索", "transport_failed");
+        index?.connect();
+        reconnect();
+      } else health = setTimeout(() => void inspect(), fixture?.healthMs ?? 20000).unref();
+    }
+    health = setTimeout(() => void inspect(), fixture?.healthMs ?? 20000).unref();
+  }
+  let task: Promise<void> | undefined;
+  function work(op: NonNullable<HindsightStatus["operation"]>, fn: () => Promise<void>) {
+    check(!closed && !operation, "busy");
+    operation = op;
+    const run = Promise.resolve().then(fn).catch(async error => {
+      const code = controller.signal.aborted && op === "install" ? "cancelled" : reason(error);
+      if (op === "install" && progress) progress = { ...progress, phase: "error" };
+      if (op === "start" || state === "starting") {
+        await halt().catch(() => {});
+        set("down", "语义服务启动或身份核验失败", code);
+        if (["transport_failed","request_timeout","proxy_unavailable","unavailable","provider_rejected"].includes(code)) reconnect();
+      } else set(code === "cancelled" ? "off" : "error", code === "cancelled" ? "已取消" : "操作未完成", code);
+    }).finally(() => { operation = null; task = undefined; notify(); });
+    task = run;
+    notify();
+    return run;
+  }
+  const launch = () => work("start", connect);
+  async function configure(patch: HindsightPatch) {
+    check(patch && typeof patch === "object" && !Array.isArray(patch) && Object.keys(patch).length &&
+      Object.keys(patch).every(k => k === "remoteKey" || (k !== "hasRemoteKey" && Object.hasOwn(defaults, k))));
+    const { remoteKey, ...fields } = structuredClone(patch);
+    check(remoteKey === undefined || (typeof remoteKey === "string" && /^[\x21-\x7e]{0,8192}$/.test(remoteKey)));
+    const next = validate({ ...config, ...fields, hasRemoteKey: remoteKey === undefined ? config.hasRemoteKey : !!remoteKey });
+    if (next.remoteUrl !== config.remoteUrl && config.hasRemoteKey) check(remoteKey !== undefined, "conflict");
+    if (next.proxyId) runtime.proxyUrl(next.proxyId);
+    if (next.llmModel) runtime.checkModel(next.llmModel);
+    const replace = config.embeddingModel !== next.embeddingModel;
+    const restart = state === "ready" && next.enabled;
+    await work("stop", async () => {
+      await halt();
+      if (remoteKey !== undefined) await disk.credentials(next.remoteUrl, remoteKey);
+      if (replace) {
+        // Invalidate the local signature before removing vectors, even while configuring a remote bank.
+        const data = queues();
+        delete data["queue-local"];
+        disk.save("sync-queue.json", data);
+        index = undefined;
+        disk.resetVectors();
+      }
+      disk.save("config.json", next);
+      config = next;
+      paused = !config.enabled;
+      progress = null;
+      index = undefined;
+      refresh(replace);
+      set(config.enabled && config.mode === "local" && !installer.ready(config).installed ? "not_installed" : "off",
+        config.enabled ? "已配置，尚未启动" : "未启用");
+    });
+    if (restart && !lastError && !closed) await launch();
+  }
+  async function execute(command: HindsightCommand) {
+    if (command.kind === "memory.hindsight.status") return status();
+    check(!damaged, "integrity_error");
+    if (command.kind === "memory.hindsight.cancel") {
+      check(operation === "install", "conflict");
+      controller.abort(); await task; return status();
+    }
+    check(!closed && !operation, "busy");
+    switch (command.kind) {
+      case "memory.hindsight.configure": await configure(command.patch); break;
+      case "memory.hindsight.install": {
+        check(config.mode === "local" && !connection, "busy");
+        const { proxy, http } = network();
+        controller = new AbortController();
+        const { signal } = controller;
+        progress = { phase: "downloading", downloadedBytes: 0, totalBytes: null };
+        set("installing", "准备安装隔离环境");
+        void work("install", async () => {
+          let last = 0;
+          await installer.install(config, http, proxy, signal, (message, p) => {
+            progress = p;
+            if (message !== detail || p.phase !== "downloading" || performance.now() - last >= 150) {
+              last = performance.now(); detail = message; notify();
+            }
+          });
+          signal.throwIfAborted();
+          set("off", "安装完成");
+        }).then(() => {
+          if (!closed && !paused && !signal.aborted && !lastError && config.enabled && !operation) void launch();
+        });
+        break;
+      }
+      case "memory.hindsight.start":
+        check(config.enabled && (config.mode !== "remote" || config.remoteUrl), "conflict");
+        paused = false;
+        if (state !== "ready") await launch();
+        break;
+      case "memory.hindsight.stop":
+        paused = true;
+        await work("stop", async () => { await halt(); set("off", "已停止"); });
+        break;
+      case "memory.hindsight.rebuild":
+        await work("rebuild", async () => {
+          batch?.abort();
+          await drain;
+          refresh(true);
+          sync();
+        });
+        break;
+    }
+    return status();
+  }
+  function boot() {
+    if (closed || damaged || operation) return;
+    try {
+      refresh();
+      cursor = ledger.indexChanged(cursor).cursor;
+      if (config.enabled && !paused) {
+        if (config.mode === "local" && !installer.ready(config).installed) set("not_installed", "请先安装本地环境");
+        else void launch();
+      }
+    } catch { set("error", "本地索引状态异常", "integrity_error"); }
+  }
+  async function close() {
+    closed = true;
+    unsubscribe(); observers.clear(); controller.abort();
+    await task;
+    await halt();
+  }
+  return { adapter, execute, boot, close, onChange(fn: () => void) { observers.add(fn); return () => observers.delete(fn); } };
+}
+export type ManagedHindsight = ReturnType<typeof createManagedHindsight>;

@@ -1,6 +1,8 @@
 import { workspaceSession, type ChannelKind, type ModelPick, type ModelRef } from "../../contracts/src/index.ts";
 import { createCliLifecycle } from "./cli-lifecycle.ts";
 import { driverDownloader } from "./transport.ts";
+import { memoryModel } from "./memory-model.ts";
+export { resourceRequest } from "./transport.ts";
 import type { TerminalAuth } from "./terminal-auth.ts";
 import { antigravity } from "./antigravity.ts";
 import { claudeCode } from "./claude-code.ts";
@@ -15,7 +17,7 @@ import { createAccounts, hash, type RuntimeFiles } from "./settings.ts";
 export type { TerminalAuth } from "./terminal-auth.ts";
 export type { ModelRouteSnapshot, ChannelCapabilities } from "../../contracts/src/index.ts";
 export * from "./protocol.ts";
-export { channelDefinition, createCatalog, lookup, solve } from "./catalog.ts";
+export { endpoint, channelDefinition, createCatalog, lookup, solve } from "./catalog.ts";
 export { createAccounts, fixedEgress, type RuntimeFiles } from "./settings.ts";
 export { RuntimeError } from "./guard.ts";
 export { normalizeApiEndpoint, modelsListUrl } from "./discovery.ts";
@@ -78,7 +80,8 @@ export function createRuntime(instanceId: string, files: RuntimeFiles, timeoutMs
     cli, discovery: accounts.discovery, onChange: accounts.onChange,
     markCooldown: accounts.markCooldown, clearCooldown: accounts.clearCooldown, promoteAccount: accounts.promoteAccount,
     hasCandidate: accounts.hasCandidate, autoFailover: accounts.autoFailover, accountCount: accounts.accountCount,
-    driverDownload: (proxyId?: string | null) => driverDownloader(accounts.proxyUrl(proxyId)),
+    driverDownload: (proxyId?: string | null, mirror?: string | null) => driverDownloader(accounts.proxyUrl(proxyId), mirror),
+    proxyUrl: accounts.proxyUrl, memoryModel: memoryModel(accounts, files, instanceId, implementations),
     createRunSession: start, view: accounts.view, change: accounts.change, staffingOptions,
     roleCapabilities: accounts.roleCapabilities, switchBarrier: accounts.barrier,
     capabilities: (pick: ModelPick) => accounts.inspect(pick).capabilities,

@@ -2,6 +2,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { chmodSync, closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync,
   rmdirSync, writeFileSync, type Stats } from "node:fs";
 import { open } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
 import { join, relative, sep } from "node:path";
 import { isCliKind, PRODUCT_MANIFEST as product, type CliChannelKind, type InstallProgress } from "../../contracts/src/index.ts";
 import { below, entry, verifyChain } from "./hard-guard/index.ts";
@@ -75,6 +76,29 @@ export function syncPointer(path: string, data: object) {
 
 export async function downloadAsset(release: Pick<ManagedRelease, "url" | "integrity">, dest: string, download: Download,
   signal: AbortSignal, progress: (p: InstallProgress) => void) {
+  for (let attempt = 0;; attempt++) {
+    signal.throwIfAborted();
+    let stamp: Stats | undefined;
+    try {
+      progress({ phase: "downloading", downloadedBytes: 0, totalBytes: null });
+      return await downloadOnce(release, dest, download, signal, progress, st => { stamp = st; });
+    } catch (error) {
+      if (stamp) {
+        verifyChain(dest);
+        const st = entry(dest);
+        if (!st?.isFile() || st.dev !== stamp.dev || st.ino !== stamp.ino || st.nlink !== 1) throw Error("integrity_error");
+        rmSync(dest);
+      }
+      signal.throwIfAborted();
+      const code = error instanceof Error && "code" in error ? error.code : error instanceof Error ? error.message : error;
+      if (attempt >= 2 || !["transport_failed", "request_timeout", "incomplete_response"].includes(String(code))) throw error;
+      await delay(process.env[product.envPrefix + "OFFLINE"] === "1" ? 15 : attempt ? 2500 : 1000, undefined, { signal });
+    }
+  }
+}
+
+async function downloadOnce(release: Pick<ManagedRelease, "url" | "integrity">, dest: string, download: Download,
+  signal: AbortSignal, progress: (p: InstallProgress) => void, created: (stamp: Stats) => void) {
   const [algorithm, base64] = release.integrity.split("-");
   const h = createHash(algorithm!);
   let downloadedBytes = 0, totalBytes: number | null = null;
@@ -83,6 +107,7 @@ export async function downloadAsset(release: Pick<ManagedRelease, "url" | "integ
     totalBytes = size;
     const out = await open(dest, "wx", 0o600);
     try {
+      created(await out.stat());
       for await (const chunk of stream) {
         active.throwIfAborted();
         if (!Buffer.isBuffer(chunk) || (downloadedBytes += chunk.length) > maxDownload) throw Error("integrity_mismatch");
