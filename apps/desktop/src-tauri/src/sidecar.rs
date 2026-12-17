@@ -319,7 +319,7 @@ mod tests {
         let view = command(&mut first, json!({"kind": "runtime.view"}));
         assert_eq!(
             view,
-            json!({"revision": 0, "channels": [], "accounts": [], "proxies": []})
+            json!({"revision": 0, "channels": [], "accounts": [], "proxies": [], "failover": {}})
         );
         let snapshot = json!({"kind": "console.snapshot"});
         assert_eq!(
@@ -331,6 +331,18 @@ mod tests {
             json!({"ok": false, "code": "not_found"})
         );
         let company = initialize(&mut first);
+        let updated = command(&mut first, json!({
+            "kind": "channel.failover.set", "expectedRevision": 2, "channel": "offline",
+            "autoFailover": false, "order": ["local"]
+        }));
+        assert_eq!(updated["revision"], 3);
+        assert_eq!(updated["failover"]["offline"], false);
+        assert_eq!(updated["accounts"][0].get("cooldownUntil"), Some(&Value::Null));
+        assert_eq!(updated["accounts"][0].get("cooldownReason"), Some(&Value::Null));
+        let cleared = command(&mut first, json!({
+            "kind": "account.cooldown.clear", "channel": "offline", "accountId": "local"
+        }));
+        assert_eq!(cleared, updated);
         let console = command(&mut first, snapshot.clone());
         assert!(company["id"].is_string());
         assert!(company["executiveRoleId"].is_string());
@@ -355,6 +367,7 @@ mod tests {
         assert_eq!(&header, b"SQLite format 3\0");
         let mut second = launch(&home).expect("writer lock must be released on drop");
         let reopened = identity(&mut second);
+        assert_eq!(command(&mut second, json!({"kind":"runtime.view"})), updated);
         assert_eq!(reopened["instanceId"], initial["instanceId"]);
         assert_ne!(reopened["bootId"], initial["bootId"]);
         assert_eq!(command(&mut second, snapshot), console);

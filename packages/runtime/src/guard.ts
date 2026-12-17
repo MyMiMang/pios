@@ -3,9 +3,11 @@ import type { ErrorCode } from "../../contracts/src/index.ts";
 export class RuntimeError extends Error {
   readonly code: ErrorCode;
   readonly reason: string;
-  constructor(reason: string, code: ErrorCode = "bad_request") {
+  readonly retryAfterMs: number | null;
+  constructor(reason: string, code: ErrorCode = "bad_request", retryAfterMs: number | null = null) {
     super(reason);
     this.code = code;
+    this.retryAfterMs = retryAfterMs;
     this.reason = reason;
   }
 }

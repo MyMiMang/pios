@@ -1,6 +1,7 @@
 import { PRODUCT_MANIFEST as product, type Usage } from "../../contracts/src/index.ts";
 import { runChild, type CliClient, type Launch } from "./cli-child.ts";
-import { count, ensure, isObj, object, text, type Obj } from "./guard.ts";
+import { classifyQuotaSignal } from "./failover.ts";
+import { RuntimeError, count, ensure, isObj, object, text, type Obj } from "./guard.ts";
 import { withBridge, type McpAccess } from "./mcp.ts";
 import type { AdapterIO, RunContext } from "./protocol.ts";
 
@@ -77,7 +78,8 @@ export async function runAcp(ctx: RunContext, io: AdapterIO, launch: Launch, arg
         if (u.sessionUpdate === "usage_update")
           counts = { inputTokens: count(u.inputTokens), outputTokens: count(u.outputTokens) };
       }));
-      ensure(final.stopReason === "end_turn", "acp_incomplete", "unavailable");
+      if (final.stopReason !== "end_turn")
+        throw classifyQuotaSignal(final.error) ?? new RuntimeError("acp_incomplete", "unavailable");
       if (isObj(final.usage))
         counts = { inputTokens: count(final.usage.inputTokens), outputTokens: count(final.usage.outputTokens) };
       io.observed(final.modelId, null, counts);

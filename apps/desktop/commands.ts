@@ -37,6 +37,8 @@ const fields: Readonly<Record<BusinessCommand["kind"], string>> = {
   "events.after": "cursor limit? waitMs?", "stream.after": "cursor limit? waitMs? bootId?",
   "channel.models.discover": apiFields, "channel.test": apiFields + " modelId?",
   "channel.remove": "channelId expectedRevision",
+  "channel.failover.set": "expectedRevision channel autoFailover order?",
+  "account.cooldown.clear": "channel accountId?",
   "cli.status": "", "cli.install": "channelKind proxyId?", "cli.cancel": "channelKind accountId?",
   "cli.login.start": "channel accountId", "cli.login.cancel": "channel accountId",
   "cli.probe": "channel accountId syncChannel?", "cli.logout": "channel accountId",
@@ -165,6 +167,8 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
       case "browser.release": return host.release(c);
       case "artifact.revise.request": return host.requestRevision({ id: c.id, clientId: c.clientId, instruction: c.instruction });
       case "runtime.view": return runtime.view();
+      case "account.cooldown.clear": return runtime.clearCooldown(c.channel, c.accountId);
+      case "channel.failover.set": return runtime.change(c);
       case "channel.models.discover": case "channel.test":
         return runtime.discovery(c, signal ?? new AbortController().signal);
       case "channel.remove":

@@ -40,12 +40,18 @@ export type AccountProfile = Readonly<{
   proxyId: string | null;
 }>;
 export type ProxyProfile = Readonly<{ id: string; url: string }>;
+export type AccountCooldownReason = "quota_exhausted" | "rate_limited";
 export type RuntimeView = Readonly<{
   revision: number; channels: readonly ChannelDefinition[];
-  accounts: readonly (AccountProfile & { active: boolean; generation: number; configured: boolean; profileRef: string })[];
+  failover: Readonly<Record<string, boolean>>;
+  accounts: readonly (AccountProfile & Readonly<{
+    active: boolean; generation: number; configured: boolean; profileRef: string;
+    cooldownUntil: number | null; cooldownReason: AccountCooldownReason | null;
+  }>)[];
   proxies: readonly ProxyProfile[];
 }>;
 export type SettingsChange = Readonly<{ expectedRevision: number } & (
+  | { kind: "channel.failover.set"; channel: string; autoFailover: boolean; order?: readonly string[] }
   | { kind: "channel.put"; channel: ChannelDefinition }
   | { kind: "channel.remove"; channelId: string }
   | { kind: "account.put"; account: AccountProfile; secret?: string }
@@ -99,6 +105,7 @@ export type CliCommand = Readonly<
 export type ProbeResult = Readonly<{ status: CliStatus; runtimeView: RuntimeView }>;
 export type RuntimeCommand = SettingsChange | DiscoveryCommand | CliCommand | Readonly<
   | { kind: "runtime.view" }
+  | { kind: "account.cooldown.clear"; channel: string; accountId?: string }
   | { kind: "stream.after"; cursor: number; limit?: number; waitMs?: number; bootId?: string }
   | { kind: "message.result"; messageId: MessageId }
 >;
@@ -122,6 +129,9 @@ export type RunFrame = Readonly<{
   kind: "started" | "delta" | "settled"; text: string;
 }>;
 export type StreamFrame = RunFrame | Readonly<{
+  seq: number; kind: "runtime.changed"; channel: string;
+  runId: null; attempt: 0; missionId: null; messageId: null; text: "";
+}> | Readonly<{
   seq: number; kind: "driver.changed";
   runId: null; attempt: 0; missionId: null; messageId: null; text: "";
 }> | Readonly<{
@@ -152,6 +162,7 @@ export type BusinessReplies = {
   "artifact.export": Readonly<{ encoding: "base64"; data: string }>;
   "artifact.list": readonly import("./work.ts").ArtifactSummary[];
   "runtime.view": RuntimeView;
+  "account.cooldown.clear": RuntimeView;
   "channel.models.discover": DiscoveryResult;
   "channel.test": ChannelTestResult;
   "cli.probe": ProbeResult;

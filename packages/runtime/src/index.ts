@@ -1,4 +1,4 @@
-import type { ChannelKind, ModelPick, ModelRef } from "../../contracts/src/index.ts";
+import { workspaceSession, type ChannelKind, type ModelPick, type ModelRef } from "../../contracts/src/index.ts";
 import { createCliLifecycle } from "./cli-lifecycle.ts";
 import { driverDownloader } from "./transport.ts";
 import type { TerminalAuth } from "./terminal-auth.ts";
@@ -58,23 +58,26 @@ export function createRuntime(instanceId: string, files: RuntimeFiles, timeoutMs
       }
     });
   }
-  function start(binding: RunBinding) {
+  function start(binding: RunBinding, excludeScopes?: ReadonlySet<string>, failoverFrom?: readonly string[]) {
     binding.assertLive();
     binding.abortSignal.throwIfAborted();
-    const account = accounts.acquire(binding.run.modelSnapshot);
+    const account = accounts.acquire(binding.run.modelSnapshot, excludeScopes, binding.tools.length > 0);
     try {
       const adapter = adapters.require(account.channel.kind);
-      const attempt = files.attempt(hash([instanceId, binding.run.execSessionId]));
+      const key = workspaceSession(binding.run.execSessionId, failoverFrom?.length);
+      const attempt = files.attempt(hash([instanceId, key]));
       try {
         const ctx = issue(instanceId, binding, {
           adapter, account, attempt, files, timeoutMs, assertLive: binding.assertLive, stop: new AbortController(),
-        });
+        }, failoverFrom);
         return createRunSession(ctx);
       } catch (err) { attempt.dispose(); throw err; }
     } catch (err) { account.release(); throw err; }
   }
   return Object.freeze({
-    cli, discovery: accounts.discovery,
+    cli, discovery: accounts.discovery, onChange: accounts.onChange,
+    markCooldown: accounts.markCooldown, clearCooldown: accounts.clearCooldown, promoteAccount: accounts.promoteAccount,
+    hasCandidate: accounts.hasCandidate, autoFailover: accounts.autoFailover, accountCount: accounts.accountCount,
     driverDownload: (proxyId?: string | null) => driverDownloader(accounts.proxyUrl(proxyId)),
     createRunSession: start, view: accounts.view, change: accounts.change, staffingOptions,
     roleCapabilities: accounts.roleCapabilities, switchBarrier: accounts.barrier,

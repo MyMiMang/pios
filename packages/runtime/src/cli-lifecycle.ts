@@ -118,7 +118,7 @@ export function createCliLifecycle(accounts: Accounts, files: RuntimeFiles, term
       job.failure = code;
       if (op === "install") progress.set(kind, { ...progress.get(kind)!, phase: "error" });
       if (target) {
-        lease.publish(target.scope, false);
+        lease.publish(target.scope, null); // Failure is not proof of logout.
         states.set(target.scope, { ...empty, state: "error", error: code, lastCheckedAt: Date.now() });
       }
     }).finally(() => {

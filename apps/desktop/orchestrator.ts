@@ -29,6 +29,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
   const queue = new Set<RunId>();
   const barriers = new Set<Promise<void>>();
   const events = createStream(store.bootId);
+  const stopWatchingRuntime = runtime.onChange(events.runtimeChanged);
   const stopWatchingCli = runtime.cli.onChange(events.cliChanged);
   const stopWatchingDriver = kit?.driverManager?.onChange(events.driverChanged);
   const idle = new Set<() => void>();
@@ -154,31 +155,68 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
       const specs = definitions(names, tools);
       const gateway = createGateway(store, runtime, live, waiters, specs, tools);
       const brief = briefing(store, r, role, names, runtime, [...tools.keys()], kit, learning);
-      const session = runtime.createRunSession({
+      const binding = {
         run: r, companyId: store.getCompany().id, role, tools: names, oneShot, ephemeral,
         abortSignal: live.controller.signal, assertLive: () => checkAttempt(store, r),
-      });
-      if (kit && role.kind === "specialist") {
-        try { kit.attach(session.context, session.fixedEgress()); }
-        catch (error) { session.abort(); throw error; }
-      }
-      await session.execute({
-        ...(kit && role.kind === "specialist" ? { async drain() {
-          try { await kit.finish(r.id); }
-          catch (error) {
-            live.pending.add("tool.cleanup:" + r.execSessionId);
-            throw error;
+      };
+      const pick = r.modelSnapshot, provider = pick.provider;
+      const triedScopes = new Set<string>(), skippedIds: string[] = [];
+      const limit = Math.min(16, runtime.accountCount(provider));
+      let emittedDelta = false, invokedTool = false, limited: RuntimeError | undefined;
+      // Keep one ledger attempt, brief, gateway and stream. Every transport gets a fresh lease and workspace.
+      for (;;) {
+        const session = runtime.createRunSession(binding, triedScopes, skippedIds);
+        const route = session.context.modelRoute;
+        if (kit && role.kind === "specialist") {
+          try { kit.attach(session.context, session.fixedEgress()); }
+          catch (error) { session.abort(); throw error; }
+        }
+        try {
+          await session.execute({
+            ...(kit && role.kind === "specialist" ? { async drain() {
+              try { await kit.finish(r.id); }
+              catch (error) {
+                live.pending.add("tool.cleanup:" + r.execSessionId);
+                throw error;
+              }
+            } } : {}),
+            ...brief, tools: specs,
+            invoke(ctx, name, args) {
+              invokedTool = true;
+              return gateway.invoke(ctx, name, args);
+            },
+            onDelta(text) {
+              if (text) emittedDelta = true;
+              events.publish(r, "delta", text);
+            },
+            accept(result) {
+              checkAttempt(store, r);
+              const decision = gateway.conclude();
+              if (chat && !result.text.trim() && decision.type === "finish") throw new RuntimeError("empty_response");
+              const output = store.settleModelRun(r.id, result, decision);
+              if (output.missionId) scheduleRoot(output.missionId, !!chat?.targetMissionId);
+            },
+          });
+        } catch (error) {
+          // execute() has awaited drain and released the lease, even on transport failure.
+          const code = error instanceof RuntimeError ? error.code : null;
+          if (error instanceof RuntimeError && (code === "quota_exhausted" || code === "rate_limited")) {
+            runtime.markCooldown(provider, route.accountScope, code, error.retryAfterMs);
+            if (limited?.code !== "quota_exhausted") limited = error;
           }
-        } } : {}),
-        ...brief, tools: specs, invoke: gateway.invoke, onDelta: text => events.publish(r, "delta", text),
-        accept(result) {
-          checkAttempt(store, r);
-          const decision = gateway.conclude();
-          if (chat && !result.text.trim() && decision.type === "finish") throw new RuntimeError("empty_response");
-          const output = store.settleModelRun(r.id, result, decision);
-          if (output.missionId) scheduleRoot(output.missionId, !!chat?.targetMissionId);
-        },
-      });
+          if (live.controller.signal.aborted || live.pending.size || store.getRun(r.id).state !== "running") throw error;
+          triedScopes.add(route.accountScope);
+          if (emittedDelta || invokedTool || triedScopes.size >= limit ||
+            !(code === "quota_exhausted" || code === "rate_limited" || code === "login_required" || code === "unauthorized") ||
+            !runtime.autoFailover(provider, route.accountGeneration) || !route.accountId ||
+            !runtime.hasCandidate(pick, triedScopes, names.length > 0))
+            throw limited ?? error;
+          skippedIds.push(route.accountId);
+          continue;
+        }
+        runtime.promoteAccount(provider, route.accountScope, route.accountGeneration);
+        break;
+      }
     } catch (error) {
       const observed = store.getRun(r.id);
       if (observed.state === "succeeded") throw error;
@@ -259,6 +297,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
   }
   async function close() {
     closing = true;
+    stopWatchingRuntime();
     stopWatchingCli();
     stopWatchingDriver?.();
     const stopCli = runtime.cli.close();

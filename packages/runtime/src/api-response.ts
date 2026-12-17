@@ -1,5 +1,6 @@
 import type { Usage } from "../../contracts/src/index.ts";
-import { count, ensure, isObj, object, parse, text, type Obj } from "./guard.ts";
+import { classifyQuotaSignal } from "./failover.ts";
+import { RuntimeError, count, ensure, isObj, object, parse, text, type Obj } from "./guard.ts";
 import type { AdapterIO } from "./protocol.ts";
 
 type Call = { id: string; name: string; args: Obj; remoteId?: string };
@@ -134,12 +135,17 @@ export function readTurn(io: AdapterIO, round: number) {
   }
   function push(event: string, p: Obj) {
     io.assertLive();
-    ensure(!ended && !p.error && event !== "error", "provider_rejected", "unavailable");
+    ensure(!ended, "provider_rejected", "unavailable");
+    if (p.error || event === "error" || event === "response.failed" || p.type === "error" || p.type === "response.failed" ||
+      (kind === "openai-responses" && (p.status === "failed" || (isObj(p.response) && p.response.error)))) {
+      const nested = isObj(p.response) ? p.response.error : null;
+      throw classifyQuotaSignal(p.error ?? nested ?? p, p) ?? new RuntimeError("provider_rejected", "unavailable");
+    }
     if (event === "done") { ended = true; return; }
     // "json" is an HTTP decoder marker, never a provider-defined streaming event.
     ensure(event === "json" || p.type !== "json", "invalid_frame");
     const type = event === "json" ? event : str(p.type) || event;
-    ensure(!["error", "response.failed", "response.incomplete"].includes(type), "provider_rejected", "unavailable");
+    ensure(type !== "response.incomplete", "provider_rejected", "unavailable");
     ensure(!complete || kind === "gemini" || kind === "openai" || kind === "openai-compatible", "unexpected_frame");
     if (kind === "anthropic") anthropic(type, p);
     else if (kind === "gemini") gemini(p);

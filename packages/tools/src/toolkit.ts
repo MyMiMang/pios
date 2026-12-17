@@ -1,4 +1,4 @@
-import { isMcpInvocation, type BrowserTarget, type RunId, type ToolCapabilities, type ToolPolicy } from "../../contracts/src/index.ts";
+import { isMcpInvocation, workspaceSession, type ModelRouteSnapshot, type BrowserTarget, type RunId, type ToolCapabilities, type ToolPolicy } from "../../contracts/src/index.ts";
 import { missingDesktop, type SelectedFile, type ToolFiles } from "../../platform/src/index.ts";
 import { browsers, type BrowserEngine, type SaveBrowser } from "./browser.ts";
 import { driverCall, fields, guard, safe, type Attempt, type ExecutionTool, type ToolContext } from "./core.ts";
@@ -55,12 +55,13 @@ export function createToolKit(files: ToolFiles, ledger: ToolLedger, drivers: Too
     })();
     return binding.closing;
   }
-  function attach(context: ToolContext, fixedProxy: string | null) {
+  function attach(context: ToolContext & { modelRoute: ModelRouteSnapshot }, fixedProxy: string | null) {
     const { runId, missionEpoch, missionId, abortSignal } = context;
     guard(context.depth === 2 && context.role.kind === "specialist" && context.instanceId === files.instanceId &&
       missionId && missionEpoch !== null && !attempts.has(runId), "wrong_attempt");
     abortSignal.throwIfAborted();
-    const paths = safe(() => files.bind(context.execSessionId, context.workspaceRoot));
+    const session = workspaceSession(context.execSessionId, context.modelRoute.failoverFrom?.length);
+    const paths = safe(() => files.bind(session, context.workspaceRoot));
     const target = Object.freeze({ runId, missionId, expectedEpoch: missionEpoch });
     function check() {
       abortSignal.throwIfAborted();

@@ -1,12 +1,13 @@
 import { createHash } from "node:crypto";
 import {
-  PRODUCT_MANIFEST as product, type AccountProfile, type ChannelDefinition, type ChannelKind, type ModelPick,
+  PRODUCT_MANIFEST as product, type AccountCooldownReason, type AccountProfile, type ChannelDefinition, type ChannelKind, type ModelPick,
   type ProxyProfile, type RuntimeView, type SettingsChange, type CliChannelKind, type CliTarget,
   type DiscoveryCommand, type InstallProgress, type ModelDefinition,
 } from "../../contracts/src/index.ts";
 import { createCatalog, endpoint, isCli, lookup, solve } from "./catalog.ts";
 import { discover } from "./discovery.ts";
-import { deferred, ensure, frozen, name, shape, text } from "./guard.ts";
+import { DEFAULT_QUOTA_COOLDOWN_MS, DEFAULT_RATE_LIMIT_COOLDOWN_MS, parseRetryAfterMs } from "./failover.ts";
+import { deferred, ensure, frozen, name, RuntimeError, shape, text } from "./guard.ts";
 
 export type AttemptFiles = Readonly<{
   cwd: string; tmp: string; config(name: string, contents: string): string; dispose(): void;
@@ -36,7 +37,7 @@ export interface RuntimeFiles {
 }
 type Account = { profile: AccountProfile; secret: string | null; createdRevision: number; scope: string;
   catalog?: readonly ModelDefinition[] };
-type Slot = { id: string; current: string | null; generation: number };
+type Slot = { id: string; current: string | null; generation: number; autoFailover?: boolean };
 type Settings = {
   productId: string; instanceId: string; revision: number; channels: ChannelDefinition[];
   accounts: Account[]; bindings: Slot[]; proxies: ProxyProfile[];
@@ -91,7 +92,8 @@ function validate(candidate: Settings, instance: string) {
   for (const channel of candidate.channels) {
     const slot = candidate.bindings.find(x => x.id === channel.id);
     ensure(slot && Number.isSafeInteger(slot.generation) && slot.generation > 0);
-    shape(slot, ["id", "current", "generation"]);
+    shape(slot, ["id", "current", "generation", "autoFailover"]);
+    ensure(slot.autoFailover === undefined || typeof slot.autoFailover === "boolean");
     ensure(slot.current === null || candidate.accounts.some(a => a.profile.channel === slot.id && a.profile.id === slot.current));
   }
   return frozen(candidate);
@@ -118,6 +120,23 @@ function update(s: Settings, input: SettingsChange) {
       replace(s.channels, c, x => x.id === c.id);
       if (!old) s.bindings.push({ id: c.id, generation: revision, current: null });
       return c.id;
+    }
+    case "channel.failover.set": {
+      shape(input, ["kind", "expectedRevision", "channel", "autoFailover", "order"]);
+      const id = name(input.channel);
+      const b = s.bindings.find(x => x.id === id);
+      ensure(b, "unknown_channel", "not_found");
+      ensure(typeof input.autoFailover === "boolean");
+      b.autoFailover = input.autoFailover;
+      const order = input.order;
+      if (order !== undefined) {
+        const members = new Map(s.accounts.filter(a => a.profile.channel === id).map(a => [a.profile.id, a]));
+        ensure(Array.isArray(order) && order.length === members.size && new Set(order).size === order.length &&
+          Array.from(order).every(key => members.has(key)), "invalid_account_order");
+        let i = 0;
+        s.accounts = s.accounts.map(a => a.profile.channel === id ? members.get(order[i++]!)! : a);
+      }
+      return id;
     }
     case "channel.remove": {
       shape(input, ["kind", "expectedRevision", "channelId"]);
@@ -190,7 +209,43 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
   let saving = false;
   let gate: { channel: string; opened: Promise<void> } | null = null;
   const maintenance = new Map<CliChannelKind, ReturnType<typeof deferred<void>>>();
-  const verified = new Set<string>();
+  const verified = new Set<string>(), loggedOut = new Set<string>();
+  const cooldowns = new Map<string, { until: number; reason: AccountCooldownReason }>();
+  const listeners = new Set<(channel: string) => void>();
+  function onChange(listener: (channel: string) => void) {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  }
+  function notify(channel: string) {
+    for (const listener of listeners) {
+      try { listener(channel); } catch { /* An observer cannot roll back a lease or a committed change. */ }
+    }
+  }
+  function cooldown(scope: string, now: number) {
+    const current = cooldowns.get(scope);
+    if (current && current.until > now) return current;
+    if (current) cooldowns.delete(scope);
+    return null;
+  }
+  function markCooldown(channel: string, scope: string, reason: AccountCooldownReason, retryAfterMs?: number | null) {
+    if (!value.accounts.some(a => a.profile.channel === channel && a.scope === scope)) return;
+    const fallback = reason === "quota_exhausted" ? DEFAULT_QUOTA_COOLDOWN_MS : DEFAULT_RATE_LIMIT_COOLDOWN_MS;
+    const now = Date.now(), prior = cooldown(scope, now);
+    const until = now + (parseRetryAfterMs({ retryAfterMs }) ?? fallback);
+    cooldowns.set(scope, { until: Math.max(until, prior?.until ?? 0),
+      reason: prior?.reason === "quota_exhausted" ? prior.reason : reason });
+    notify(channel);
+  }
+  function clearCooldown(channel: string, accountId?: string) {
+    slot(name(channel));
+    if (accountId !== undefined) name(accountId);
+    const targets = value.accounts.filter(a => a.profile.channel === channel &&
+      (accountId === undefined || a.profile.id === accountId));
+    ensure(accountId === undefined || targets.length, "unknown_account", "not_found");
+    for (const entry of targets) cooldowns.delete(entry.scope);
+    notify(channel);
+    return view();
+  }
   const providerKind = (id: string) => value.channels.find(c => c.id === id)?.kind;
   const barrier = (provider: string) => {
     const kind = providerKind(provider);
@@ -203,10 +258,13 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
     return b;
   };
   function view(): RuntimeView {
+    const now = Date.now();
     return frozen({ revision: value.revision, channels: value.channels, proxies: value.proxies,
+      failover: Object.fromEntries(value.bindings.map(b => [b.id, b.autoFailover !== false])),
       accounts: value.accounts.map(a => {
-        const b = slot(a.profile.channel);
+        const b = slot(a.profile.channel), state = cooldown(a.scope, now);
         return { ...a.profile, generation: b.generation, profileRef: a.scope, active: a.profile.id === b.current,
+          cooldownUntil: state?.until ?? null, cooldownReason: state?.reason ?? null,
           configured: a.secret !== null || a.profile.auth === "anonymous" || verified.has(a.scope) };
       }) });
   }
@@ -220,13 +278,15 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
       const kind = providerKind(channel) ?? next.channels.find(c => c.id === channel)?.kind;
       ensure(!kind || !isCli(kind) || !maintenance.has(kind), "cli_busy", "busy");
     }
-    if (channel && input.kind !== "channel.remove") {
+    // Reordering or disabling failover cannot invalidate a lease already in flight.
+    const policyOnly = input.kind === "channel.failover.set";
+    if (channel && !policyOnly && input.kind !== "channel.remove") {
       const b = next.bindings.find(x => x.id === channel);
       ensure(b);
       b.generation = next.revision;
     }
     validate(next, instanceId);
-    const active = channel ? [...(live.get(channel) ?? [])] : [];
+    const active = channel && !policyOnly ? [...(live.get(channel) ?? [])] : [];
     ensure(!active.length || input.kind === "account.select", "channel_busy", "busy");
     saving = true;
     const release = deferred<void>();
@@ -236,7 +296,11 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
       if (active.length) await Promise.all(active.map(l => l.finished));
       files.save(JSON.stringify(next));
       value = next;
-      for (const scope of verified) if (!value.accounts.some(a => a.scope === scope)) verified.delete(scope);
+      const kept = new Set(value.accounts.map(a => a.scope));
+      for (const group of [verified, loggedOut, cooldowns])
+        for (const scope of group.keys()) if (!kept.has(scope)) group.delete(scope);
+      if (input.kind === "account.select") return clearCooldown(input.channel, input.accountId);
+      if (policyOnly) notify(input.channel);
       return view();
     } finally {
       saving = false;
@@ -244,19 +308,79 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
       release.resolve();
     }
   }
-  function route(pick: ModelPick) {
-    const provider = pick.provider;
-    const b = slot(provider);
-    const channel = value.channels.find(c => c.id === provider);
-    const entry = value.accounts.find(a => a.profile.channel === provider && a.profile.id === b.current);
-    ensure(channel && entry, "account_unavailable", "unavailable");
-    const { sent, capabilities } = solve(channel, pick);
-    const proxy = fixedEgress(provider, entry.profile, value.proxies);
-    return { channel, generation: b.generation, entry, proxy, sent, capabilities };
+  function route(pick: ModelPick, excludeScopes?: ReadonlySet<string>, admission = true, needsTools = false) {
+    const provider = pick.provider, b = slot(provider);
+    const base = value.channels.find(c => c.id === provider);
+    ensure(base, "unknown_channel", "not_found");
+    const pool = value.accounts.filter(a => a.profile.channel === provider);
+    const start = pool.findIndex(a => a.profile.id === b.current);
+    const auto = b.autoFailover !== false;
+    const now = Date.now();
+    let cooling: AccountCooldownReason | undefined, unsupported: RuntimeError | undefined, unsigned = false;
+    for (let i = 0; i < pool.length; i++) {
+      const entry = pool[(Math.max(0, start) + i) % pool.length]!;
+      if (!auto && b.current !== entry.profile.id) break;
+      if (excludeScopes?.has(entry.scope)) continue;
+      if (!isCli(base.kind) && entry.profile.auth === "api_key" && !entry.secret) continue;
+      if (auto && admission) {
+        const state = cooldown(entry.scope, now);
+        if (state) {
+          if (cooling !== "quota_exhausted") cooling = state.reason;
+          continue;
+        }
+        if (loggedOut.has(entry.scope)) { unsigned = true; continue; }
+      }
+      const channel = entry.catalog ? Object.freeze({ ...base, models: entry.catalog }) : base;
+      let solved;
+      try {
+        solved = solve(channel, pick);
+        if (admission) ensure(solved.capabilities.supportsAbort, "cancellation_unavailable", "denied");
+        if (needsTools) ensure(solved.capabilities.supportsTools, "tools_unavailable", "denied");
+      } catch (err) {
+        if (!auto || !(err instanceof RuntimeError)) throw err;
+        unsupported ??= err;
+        continue;
+      }
+      const proxy = fixedEgress(provider, entry.profile, value.proxies);
+      return { channel, generation: b.generation, entry, proxy, ...solved };
+    }
+    if (cooling) throw new RuntimeError(cooling, cooling);
+    if (unsupported) throw unsupported;
+    if (unsigned) throw new RuntimeError("login_required", "login_required");
+    throw new RuntimeError("account_unavailable", "unavailable");
   }
-  function inspect(pick: ModelPick) {
+  function inspect(pick: ModelPick, excludeScopes?: ReadonlySet<string>, needsTools = false) {
     ensure(!barrier(pick.provider), "account_switching", "busy");
-    return route(pick);
+    return route(pick, excludeScopes, true, needsTools);
+  }
+  function hasCandidate(pick: ModelPick, excludeScopes: ReadonlySet<string>, needsTools = false) {
+    try { inspect(pick, excludeScopes, needsTools); return true; }
+    catch (error) { if (error instanceof RuntimeError) return false; throw error; }
+  }
+  // Publication has already succeeded. Preference persistence must never fail or replay that run.
+  function promoteAccount(channel: string, scope: string, generation?: number) {
+    const b = value.bindings.find(x => x.id === channel);
+    const entry = value.accounts.find(a => a.profile.channel === channel && a.scope === scope);
+    if (!b || !entry || b.autoFailover === false || b.current === entry.profile.id ||
+      (generation !== undefined && generation !== b.generation) || cooldown(scope, Date.now())) return;
+    if (live.get(channel)?.size || saving || maintenance.size || barrier(channel)) { notify(channel); return; }
+    saving = true;
+    try {
+      const next = structuredClone(value);
+      const binding = next.bindings.find(x => x.id === channel)!;
+      binding.current = entry.profile.id;
+      binding.generation++;
+      next.revision++;
+      if (entry.catalog) {
+        const current = next.channels.find(c => c.id === channel)!;
+        replace(next.channels, { ...current, models: entry.catalog }, c => c.id === channel);
+      }
+      validate(next, instanceId);
+      files.save(JSON.stringify(next));
+      value = next;
+    } catch { /* Keep the last atomic snapshot and in-memory cooldowns. */ }
+    finally { saving = false; }
+    notify(channel);
   }
   function lease(key: string, generation: number) {
     const leases = live.get(key) ?? new Set<Lease>();
@@ -278,8 +402,8 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
       },
     };
   }
-  function acquire(pick: ModelPick) {
-    const route = inspect(pick);
+  function acquire(pick: ModelPick, excludeScopes?: ReadonlySet<string>, needsTools = false) {
+    const route = inspect(pick, excludeScopes, needsTools);
     return { ...route, ...lease(route.channel.id, route.generation) };
   }
   function proxyUrl(id: string | null | undefined) {
@@ -338,7 +462,7 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
       !value.channels.some(c => c.kind === kind && live.get(c.id)?.size), "cli_busy", "busy");
     const done = deferred<void>();
     maintenance.set(kind, done);
-    function publish(scope: string, loggedIn: boolean, models?: readonly ModelDefinition[]) {
+    function publish(scope: string, loggedIn: boolean | null, models?: readonly ModelDefinition[]) {
       ensure(maintenance.get(kind) === done, "stale_cli", "conflict");
       const next = structuredClone(value);
       const account = next.accounts.find(a => a.scope === scope);
@@ -360,6 +484,7 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
         value = next;
       }
       if (loggedIn) verified.add(scope); else verified.delete(scope);
+      if (loggedIn) loggedOut.delete(scope); else if (loggedIn === false) loggedOut.add(scope);
     }
     function release() {
       if (maintenance.get(kind) === done) maintenance.delete(kind);
@@ -369,8 +494,14 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
   }
   // Checking a proposed role is not a new execution. Do not expose the underlying
   // credential or permit a new lease via this projection while the old account drains.
-  const roleCapabilities = (pick: ModelPick) => route(pick).capabilities;
-  return Object.freeze({ view, change, acquire, inspect, roleCapabilities, barrier, discovery, proxyUrl, cliAccount, reserve, lookup: (ref: Pick<ModelPick, "provider" | "model">) =>
+  const roleCapabilities = (pick: ModelPick) => route(pick, undefined, false).capabilities;
+  const autoFailover = (provider: string, generation?: number) => {
+    const b = slot(provider);
+    return b.autoFailover !== false && (generation === undefined || generation === b.generation);
+  };
+  const accountCount = (provider: string) => value.accounts.filter(a => a.profile.channel === provider).length;
+  return Object.freeze({ view, change, acquire, inspect, roleCapabilities, barrier, discovery, proxyUrl, cliAccount, reserve,
+    onChange, autoFailover, accountCount, markCooldown, clearCooldown, promoteAccount, hasCandidate, lookup: (ref: Pick<ModelPick, "provider" | "model">) =>
     lookup(createCatalog(value.channels).get(ref.provider), ref) });
 }
 export type AccountLease = ReturnType<ReturnType<typeof createAccounts>["acquire"]>;

@@ -5,6 +5,7 @@ import { connect as secureConnect } from "node:tls";
 import type { Socket } from "node:net";
 import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
 import { PRODUCT_MANIFEST as product } from "../../contracts/src/index.ts";
+import { classifyQuotaSignal, parseRetryAfterMs } from "./failover.ts";
 import { endpoint } from "./catalog.ts";
 import { ensure, parse, RuntimeError, type Obj } from "./guard.ts";
 import type { ManagedDownload } from "./settings.ts";
@@ -184,6 +185,15 @@ export async function* streamRecords(response: IncomingMessage): AsyncGenerator<
   function record(): Event | null {
     if (!data.length) { event = ""; return null; }
     const body = data.join("\n");
+    if (event === "error" || event === "response.failed") {
+      // Some SSE providers send plain text rather than a JSON error object.
+      let payload: Obj;
+      try { payload = parse(body); } catch { payload = { error: body.slice(0, 8192) }; }
+      const failure = { event, data: payload };
+      data = [];
+      event = "";
+      return failure;
+    }
     const result = body.trim() === "[DONE]" ? { event: "done", data: {} } : { event, data: parse(body) };
     data = [];
     event = "";
@@ -221,6 +231,44 @@ export async function* streamRecords(response: IncomingMessage): AsyncGenerator<
   if (end) yield end;
 }
 
+/** Inspect only a short prefix. A stalled or truncated peer cannot hide the HTTP status. */
+async function checkRejection(reply: IncomingMessage, signal: AbortSignal) {
+  const status = reply.statusCode;
+  if (status === 401) throw new RuntimeError("unauthorized", "unauthorized");
+  if (status !== 429 && status !== 402 && status !== 403 && status !== 529) return;
+  signal.throwIfAborted();
+  const prefix = Buffer.alloc(8192);
+  let used = 0;
+  await new Promise<void>(resolve => {
+    const timer = setTimeout(done, 350);
+    function done() {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", done);
+      reply.off("readable", read).off("end", done).off("close", done).off("error", done);
+      resolve();
+    }
+    function read() {
+      while (used < prefix.length && reply.readableLength) {
+        const chunk: unknown = reply.read(Math.min(reply.readableLength, prefix.length - used));
+        if (!Buffer.isBuffer(chunk) || !chunk.length) break;
+        used += chunk.copy(prefix, used);
+      }
+      if (used === prefix.length || reply.readableEnded || reply.destroyed || reply.complete) done();
+      else reply.read(0);
+    }
+    signal.addEventListener("abort", done, { once: true });
+    reply.on("readable", read).once("end", done).once("close", done).once("error", done);
+    read();
+  });
+  signal.throwIfAborted();
+  const raw = prefix.toString("utf8", 0, used);
+  let detail: unknown = raw;
+  try { detail = JSON.parse(raw); } catch { /* Plain text or truncated JSON. */ }
+  const found = classifyQuotaSignal({ status, detail });
+  if (found) throw new RuntimeError(found.reason, found.code,
+    parseRetryAfterMs(reply.headers["retry-after"]) ?? found.retryAfterMs);
+}
+
 export async function* receive(resource: string, proxy: string | null, headers: Record<string, string>,
   body: Obj, parent: AbortSignal, timeout: number) {
   const signal = AbortSignal.any([parent, AbortSignal.timeout(timeout)]);
@@ -232,6 +280,7 @@ export async function* receive(resource: string, proxy: string | null, headers: 
     const target = resource.endsWith("?alt=sse") ? endpoint(resource.slice(0, -8)) : endpoint(resource);
     if (resource.endsWith("?alt=sse")) target.search = "?alt=sse";
     reply = await resourceRequest(target, proxy ? endpoint(proxy, true) : null, headers, data, signal);
+    if (reply.statusCode !== 200) await checkRejection(reply, signal);
     ensure(reply.statusCode === 200, reply.statusCode === 407 ? "proxy_unavailable" : "provider_rejected", "unavailable");
     yield* streamRecords(reply);
   } catch (error) {

@@ -33,8 +33,15 @@ export type RunTarget =
 export type ModelRouteSnapshot = Readonly<{
   selected: ModelPick; sent: ModelPick; transport: string; providerReportedModel: string | null;
   fast: import("./runtime.ts").FastState;
+  accountId?: string; failoverFrom?: readonly string[];
   accountScope: Id<"profile">; accountGeneration: number; endpointRef: Id<"endpoint">;
 }>;
+/** A retry keeps its ledger identity, but must never reopen a previous process's workspace. */
+export function workspaceSession(session: string, retries = 0) {
+  if (!Number.isInteger(retries) || retries < 0 || retries >= 16) throw Error("Invalid retry index");
+  return retries ? JSON.stringify([session, "failover", retries]) : session;
+}
+
 export type Run = Readonly<{
   id: RunId; target: RunTarget; targetRev: number; missionId: MissionId | null; missionEpoch: number | null;
   roleId: RoleId; roleVersionId: VersionId; attempt: number; execSessionId: Id<"session">;

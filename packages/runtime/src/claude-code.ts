@@ -1,5 +1,6 @@
-import { privateLaunch, runChild } from "./cli-child.ts";
-import { count, ensure, isObj } from "./guard.ts";
+import { classifyQuotaSignal } from "./failover.ts";
+import { privateLaunch, requiresLogin, runChild } from "./cli-child.ts";
+import { count, RuntimeError, isObj } from "./guard.ts";
 import { withBridge } from "./mcp.ts";
 import type { Perform } from "./protocol.ts";
 
@@ -37,7 +38,12 @@ export const claudeCode: Perform = async (ctx, _signal, io) => {
           streamed = true;
         } else if (row.type === "assistant" && isObj(row.message)) reported = row.message.model;
         else if (row.type === "result") {
-          ensure(row.subtype === "success" && !row.is_error, "claude_failed", "unavailable");
+          if (row.is_error || row.subtype !== "success") {
+            const details = [row.error, row.result, row.errors];
+            if (details.some(value => requiresLogin(value))) throw new RuntimeError("login_required", "login_required");
+            throw classifyQuotaSignal(details, row) ??
+              new RuntimeError("claude_failed", "unavailable");
+          }
           if (!streamed && !io.terminal() && typeof row.result === "string") io.delta(row.result);
           const usage = isObj(row.usage) ? row.usage : {};
           io.observed(reported, null, { inputTokens: count(usage.input_tokens), outputTokens: count(usage.output_tokens) });

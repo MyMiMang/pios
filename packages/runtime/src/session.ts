@@ -15,7 +15,7 @@ const samePick = (a: ModelPick, b: ModelPick) =>
   a.provider === b.provider && a.model === b.model && a.thinking === b.thinking && a.fast === b.fast;
 
 /** Not exported at the package boundary. Only the holder of a live lease may mint a context. */
-export function issue(instanceId: string, binding: RunBinding, resources: Resources) {
+export function issue(instanceId: string, binding: RunBinding, resources: Resources, failoverFrom?: readonly string[]) {
   const { run, role } = binding, { account, attempt, stop } = resources;
   ensure(run.state === "running" && role.id === run.roleVersionId && role.roleId === run.roleId &&
     samePick(run.modelSnapshot, role.modelRoute), "wrong_attempt", "conflict");
@@ -31,6 +31,7 @@ export function issue(instanceId: string, binding: RunBinding, resources: Resour
   const snapshot: ModelRouteSnapshot = {
     selected: run.modelSnapshot, sent: account.sent, transport: channel.kind, providerReportedModel: null,
     fast: { requested: run.modelSnapshot.fast, dispatched: false, observed: "unconfirmed" },
+    accountId: account.entry.profile.id, ...(failoverFrom?.length ? { failoverFrom: [...failoverFrom] } : {}),
     accountScope: account.entry.scope as Id<"profile">, accountGeneration: account.generation,
     endpointRef: hash([channel.id, channel.kind, channel.endpoint ?? "", account.proxy ?? ""]) as Id<"endpoint">,
   };

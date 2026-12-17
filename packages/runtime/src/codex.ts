@@ -1,7 +1,8 @@
 import { PRODUCT_MANIFEST as product, type Usage } from "../../contracts/src/index.ts";
-import { privateLaunch, runChild, type CliClient } from "./cli-child.ts";
+import { classifyQuotaSignal } from "./failover.ts";
+import { privateLaunch, requiresLogin, runChild, type CliClient } from "./cli-child.ts";
 import { modelMetadata } from "./discovery.ts";
-import { count, ensure, isObj, object, text, type Obj } from "./guard.ts";
+import { RuntimeError, count, ensure, isObj, object, text, type Obj } from "./guard.ts";
 import type { Perform, RunContext } from "./protocol.ts";
 
 /** Validate the selected profile's live catalog before starting any thread or paid turn. */
@@ -89,7 +90,11 @@ export const codex: Perform = async (ctx, _signal, io) => {
       }
       if (row.method === "turn/completed") {
         const turn = object(p.turn);
-        ensure(turn.status === "completed" && (!turnId || turn.id === turnId), "turn_failed", "unavailable");
+        ensure(!turnId || turn.id === turnId, "turn_failed", "unavailable");
+        if (turn.status !== "completed") {
+          if (requiresLogin(turn.error)) throw new RuntimeError("login_required", "login_required");
+          throw classifyQuotaSignal(turn.error) ?? new RuntimeError("turn_failed", "unavailable");
+        }
         io.observed(turn.model ?? created.model, turn.serviceTier ?? turn.service_tier, counts);
         done = true;
       }

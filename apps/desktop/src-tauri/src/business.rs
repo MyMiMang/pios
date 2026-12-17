@@ -47,6 +47,7 @@ impl Bootstrap {
         self.validate(&p)?;
         let kind = command.get("kind").and_then(Value::as_str).ok_or("bad_request")?;
         if matches!(kind, "account.put" | "channel.models.discover" | "channel.test"
+            | "channel.failover.set" | "account.cooldown.clear"
             | "mcp.put" | "mcp.test" | "import.put"
             | "host.driver.status" | "host.driver.install" | "host.driver.cancel"
             | "host.driver.uninstall") { self.verify()?; }

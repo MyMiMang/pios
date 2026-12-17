@@ -201,3 +201,18 @@
 | `apps/desktop/src-tauri/src/{business,sidecar}.rs`、`scripts/stage-desktop.mjs` | 写操作前认证、关停排空、暂存后真实 Rust ↔ Node 验证；不随包分发驱动 |
 | `test/tools-host-driver.test.ts`、`test/tools-driver-support.ts`、`test/fixtures/cua-peer.mjs` | 只用回环镜像、隔离进程及独立端点验证安装、拒绝、取消、授权、排空和卸载 |
 | `test/{tools-support.ts,tools-cdp-browser.test.ts,company-owner-org.test.ts}` | 签名宿主离线注入、容器状态分级、岗位目录和执行权限负测 |
+
+## M10a 多账号额度用完自动切换接线速查
+
+| 文件 | 职责 |
+| --- | --- |
+| `packages/contracts/src/{ipc,runtime,work}.ts` | 两种限额错误；`RuntimeView.failover[channelId]`、账号 `cooldownUntil / cooldownReason`；主台命令、变更帧、可选账号审计和重试工作目录派生 |
+| `packages/runtime/src/{guard,failover}.ts` | 只保留分类和有界重试间隔；HTTP 日期、秒数、结构化重试字段、嵌套错误分类 |
+| `packages/runtime/src/{transport,api-response,cli-child,acp,codex,claude-code}.ts` | 五种直接 API 的 HTTP / SSE / JSON 错误和四种受管 CLI 协议错误；不转交原文 |
+| `packages/runtime/src/{settings,cli-lifecycle,index,session}.ts` | 同渠道顺序、独立目录求解、登录事实、作用域冷却与租约；空闲时原子晋升；重试会话及冻结回执 |
+| `apps/desktop/{commands,orchestrator,stream}.ts` | `channel.failover.set`、`account.cooldown.clear`、单次运行上限与无重放窗口、`stream.after` 的 `runtime.changed` |
+| `packages/tools/src/toolkit.ts`、`packages/company/src/outputs.ts` | 工具绑定校验本轮独立工作目录；按原 SQLite 回执 JSON 校验读写 `ModelRouteSnapshot.accountId / failoverFrom`，不回填旧记录 |
+| `packages/platform/src/business.ts`、`apps/desktop/src-tauri/src/{business,sidecar}.rs` | 主台验签、真实暂存侧车空视图与新命令重开验证 |
+| `scripts/stage-desktop.mjs`、`test/runtime-account-failover.test.ts`、`test/fixtures/failover-cli.mjs` | 暂存限额模块；回环 HTTP、独立 CLI 替身、真实工具与并发回归 |
+
+前端收到变更帧只重取视图，不拼入聊天；按截止时间显示倒计时，到期刷新。回执按实际尝试顺序显示“从 A 切换到 B”，不用当前首选推断旧记录。字段与异常处理见 [交接](HANDOFF.md) 末尾。

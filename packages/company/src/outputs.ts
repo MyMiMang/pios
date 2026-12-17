@@ -27,11 +27,20 @@ export type Disposition = Readonly<
   | { type: "finish"; result?: ArtifactId }
 >;
 
+function checkedReceipt(receipt: ModelReceipt) {
+  const { accountId, failoverFrom } = receipt.route;
+  const valid = (id: unknown) => typeof id === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$/.test(id);
+  input(accountId === undefined || valid(accountId));
+  input(failoverFrom === undefined || (Array.isArray(failoverFrom) && failoverFrom.length < 16 &&
+    failoverFrom.every(valid) && new Set(failoverFrom).size === failoverFrom.length && !failoverFrom.includes(accountId)));
+  return receipt;
+}
+
 /** Commit the user-visible response and the true domain transition together, never from a stale callback. */
 export function settleModelRun(l: Ledger, runId: RunId, output: { text: string; receipt: ModelReceipt }, decision: Disposition) {
   const { run: r, task, root } = currentRun(l, runId);
   const messageId = r.target.kind === "chat" ? r.target.messageId : null;
-  const { receipt } = output;
+  const receipt = checkedReceipt(output.receipt);
   input(typeof output.text === "string" && output.text.length <= 262144 && Number.isSafeInteger(receipt.calls) &&
     receipt.calls >= 1 && receipt.calls <= 32 && receipt.calls === receipt.observations.length);
   const { selected, sent, fast } = receipt.route;
@@ -73,7 +82,7 @@ export function settleModelRun(l: Ledger, runId: RunId, output: { text: string; 
 export function outputRow(row: Row): RunOutput {
   return {
     runId: str(row, "run_id"), messageId: optional(row, "message_id"), missionId: optional(row, "mission_id"),
-    text: str(row, "text"), receipt: decode(row, "receipt_json"), createdAt: num(row, "created_at"),
+    text: str(row, "text"), receipt: checkedReceipt(decode(row, "receipt_json")), createdAt: num(row, "created_at"),
   };
 }
 export function getMessageResult(l: Ledger, id: MessageId): MessageResult {

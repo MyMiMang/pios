@@ -11,7 +11,7 @@ const desktopRuntime = join(root, "apps/desktop/src-tauri/runtime");
 const files = [
   ...["sidecar", "host", "commands", "learning", "orchestrator", "dispatch", "stream", "subscription", "gateway", "tool-dispatch", "tool-definitions", "brief"]
     .map(x => "apps/desktop/" + x + ".ts"),
-  ...["index", "catalog", "protocol", "guard", "policy", "settings", "session", "transport", "api-request",
+  ...["index", "catalog", "protocol", "guard", "failover", "policy", "settings", "session", "transport", "api-request",
     "api-response", "discovery", "direct", "cli-child", "cli-egress", "cli-lifecycle", "cli-models", "cli-probe",
     "cli-process", "terminal-auth", "mcp", "acp", "antigravity", "codex", "claude-code", "opencode"]
     .map(x => "packages/runtime/src/" + x + ".ts"),

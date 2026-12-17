@@ -1,0 +1,56 @@
+import assert from "node:assert/strict";
+import { appendFileSync } from "node:fs";
+import { basename, dirname } from "node:path";
+import { createInterface } from "node:readline";
+
+const [kind, plan, trace] = process.argv.slice(2);
+const scope = basename(dirname(process.env.HOME));
+assert.match(scope, /^[a-f0-9]{64}$/);
+const { mode, account } = JSON.parse(plan)[scope];
+appendFileSync(trace, JSON.stringify({ account, cwd: process.cwd(), home: process.env.HOME }) + "\n");
+const send = row => process.stdout.write(JSON.stringify(row) + "\n");
+const secret = "private-error-canary";
+const threadId = "thread", turnId = "turn", sessionId = "acp";
+for await (const raw of createInterface({ input: process.stdin })) {
+  const { method, id, type } = JSON.parse(raw);
+  const ok = result => send({ jsonrpc: "2.0", id, result });
+  const fail = error => send({ jsonrpc: "2.0", id, error: { message: secret, ...error } });
+  if (kind === "claude-code") {
+    assert.equal(type, "user");
+    if (mode === "claude") send({ type: "result", subtype: "success", is_error: true,
+      result: secret, errors: [{ type: "overloaded_error", retry_after_ms: 34000 }] });
+    else send({ type: "result", subtype: "success", result: "ok" });
+  } else if (kind === "codex") {
+    if (method === "initialize") ok({});
+    if (method === "account/read") ok({ loggedIn: mode !== "logged-out" });
+    if (method === "model/list") {
+      if (mode === "login") fail({ code: 401, message: "login required rate_limit " + secret });
+      else if (mode === "rpc") fail({ code: 429, data: { retryAfterMs: 34000 } });
+      else ok({ data: [{ id: mode === "other" ? "other" : "chat", supportsTools: mode !== "no-tools", supportsImageInput: true }] });
+    }
+    if (method === "thread/start") ok({ thread: { id: threadId }, model: "chat" });
+    if (method === "turn/start") {
+      ok({ turn: { id: turnId } });
+      const failed = mode === "codex" || mode === "rate";
+      if (!failed) send({ method: "item/agentMessage/delta", params: { threadId, turnId, delta: "ok" } });
+      const error = { message: secret, codexErrorInfo: mode === "rate" ? "rate_limit" : "UsageLimitExceeded",
+        additionalDetails: { resetsInSeconds: 34 } };
+      send({ method: "turn/completed", params: { threadId,
+        turn: { id: turnId, status: failed ? "failed" : "completed", ...(failed ? { error } : {}) } } });
+    }
+  } else {
+    if (method === "initialize") ok({ protocolVersion: 1, agentCapabilities: { mcpCapabilities: { http: true } } });
+    if (method === "session/new") {
+      if (mode === "grpc") fail({ code: 8, data: { status: "RESOURCE_EXHAUSTED", retry_after: 34 } });
+      else ok({ sessionId, models: { currentModelId: "chat", availableModels: [{ modelId: "chat" }] } });
+    }
+    if (method === "session/prompt") {
+      if (mode === "acp") fail({ code: 429, data: { retryAfterMs: 34000 } });
+      else {
+        send({ method: "session/update", params: { sessionId,
+          update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ok" } } } });
+        ok({ stopReason: "end_turn" });
+      }
+    }
+  }
+}
