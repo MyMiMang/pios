@@ -122,6 +122,9 @@ export type RunFrame = Readonly<{
   kind: "started" | "delta" | "settled"; text: string;
 }>;
 export type StreamFrame = RunFrame | Readonly<{
+  seq: number; kind: "driver.changed";
+  runId: null; attempt: 0; missionId: null; messageId: null; text: "";
+}> | Readonly<{
   seq: number; kind: "cli.changed"; channelKind: CliChannelKind;
   runId: null; attempt: 0; missionId: null; messageId: null; text: "";
 }>;

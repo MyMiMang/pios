@@ -15,7 +15,7 @@ export type ManagedRelease = Readonly<{
   version: string; url: string; integrity: string; archive: "tar.gz" | "binary"; entry: string;
 }>;
 export type MirrorFixtures = Partial<Record<CliChannelKind, ManagedRelease>>;
-type Download = (url: string,
+export type Download = (url: string,
   consume: (stream: AsyncIterable<unknown>, total: number | null, signal: AbortSignal) => Promise<void>) => Promise<void>;
 const maxDownload = 384 * 1024 * 1024;
 const legacyNames = { antigravity: "agy", "claude-code": "claude", codex: "codex", opencode: "opencode" };
@@ -41,7 +41,7 @@ export function pinnedRelease(kind: CliChannelKind, platform = process.platform 
 }
 
 /** Check owner and write permissions on each component, not just the executable leaf. */
-function owned(writer: Writer, path: string, privateFile = false) {
+export function owned(writer: Writer, path: string, privateFile = false) {
   assertWriter(writer);
   if (!below(writer.root, path)) throw Error("Invalid managed path");
   verifyChain(path);
@@ -57,18 +57,23 @@ function owned(writer: Writer, path: string, privateFile = false) {
   return stat;
 }
 
-function executable(writer: Writer, path: string) {
+export function executableInfo(writer: Writer, path: string) {
   const st = owned(writer, path);
   if (!st?.isFile() || !st.size || (process.platform !== "win32" && !(st.mode & 0o100))) throw Error("not_installed");
+  return st;
+}
+
+export function executable(writer: Writer, path: string) {
+  executableInfo(writer, path);
   return path;
 }
 
-function syncPointer(path: string, data: object) {
+export function syncPointer(path: string, data: object) {
   const fd = openSync(path, "wx", 0o600);
   try { writeFileSync(fd, JSON.stringify(data)); fsyncSync(fd); } finally { closeSync(fd); }
 }
 
-async function downloadAsset(release: ManagedRelease, dest: string, download: Download,
+export async function downloadAsset(release: Pick<ManagedRelease, "url" | "integrity">, dest: string, download: Download,
   signal: AbortSignal, progress: (p: InstallProgress) => void) {
   const [algorithm, base64] = release.integrity.split("-");
   const h = createHash(algorithm!);

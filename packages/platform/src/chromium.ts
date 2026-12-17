@@ -1,7 +1,7 @@
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { spawn } from "node:child_process";
 import { accessSync, constants, readdirSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
+import { stopGroup } from "./process-group.ts";
 import { PRODUCT_MANIFEST as product, validPort } from "../../contracts/src/index.ts";
 import { below, entry, verifyChain } from "./hard-guard/index.ts";
 import { checkOwner } from "./ownership.ts";
@@ -88,45 +88,6 @@ function environment(dir: string, visible: boolean) {
   if (visible && process.platform === "linux" && /^:\d+(\.\d+)?$/.test(process.env.DISPLAY ?? ""))
     env.DISPLAY = process.env.DISPLAY!;
   return env;
-}
-
-/** A detached leader exiting does not mean its renderer, GPU and network children have exited. */
-async function stopGroup(child: ChildProcess, grace: boolean) {
-  const pid = child.pid;
-  if (!pid || pid <= 1) return;
-  const ended = () => child.exitCode !== null || child.signalCode !== null;
-  function alive() {
-    if (windows) return !ended();
-    try { return process.kill(-pid!, 0); }
-    catch (e) { return (e as NodeJS.ErrnoException).code !== "ESRCH"; }
-  }
-  async function wait(ms: number) {
-    const until = performance.now() + ms;
-    while (alive() && performance.now() < until) await delay(12);
-    return !alive();
-  }
-  if (grace && await wait(600)) return;
-  if (!alive()) return;
-  if (windows) {
-    const result = spawnSync("C:\\Windows\\System32\\taskkill.exe", ["/pid", String(pid), "/T", "/F"], {
-      shell: false, stdio: "ignore", windowsHide: true, env: { SystemRoot: "C:\\Windows" }, timeout: 1800,
-    });
-    if (result.status !== 0 && !ended()) throw Error("Browser tree stop unconfirmed");
-  } else {
-    const signal = (sig: NodeJS.Signals) => {
-      try { process.kill(-pid, sig); }
-      catch (error) {
-        const code = (error as NodeJS.ErrnoException).code;
-        // On Darwin the window can exit between the liveness check and the signal.
-        // EPERM during reaping is not confirmation: wait() below must still observe ESRCH.
-        if (code !== "ESRCH" && code !== "EPERM") throw error;
-      }
-    };
-    signal("SIGTERM");
-    if (await wait(500)) return;
-    signal("SIGKILL");
-  }
-  if (!await wait(1000)) throw Error("Browser tree stop unconfirmed");
 }
 
 function start(file: string, args: string[], dir: string, visible: boolean) {

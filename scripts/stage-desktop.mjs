@@ -16,7 +16,7 @@ const files = [
     "cli-process", "terminal-auth", "mcp", "acp", "antigravity", "codex", "claude-code", "opencode"]
     .map(x => "packages/runtime/src/" + x + ".ts"),
   ...["index", "core", "workspace", "sandbox", "sandbox-runner", "skills", "mcp-client", "browser",
-    "cdp-browser", "cdp-client", "cdp-dom", "desktop", "host-cua", "toolkit"]
+    "cdp-browser", "cdp-client", "cdp-dom", "desktop", "host-cua", "cua-observation", "cua-host", "toolkit"]
     .map(x => "packages/tools/src/" + x + ".ts"),
   ...["index", "sanitize", "invariants", "semantic", "replay"].map(x => "packages/learning/src/" + x + ".ts"),
   ...["schema-v6.ts", "schema-v5.ts", "memory.ts", "memory-query.ts", "evidence.ts", "evolution-records.ts", "evolution.ts", "version-heads.ts",
@@ -27,6 +27,8 @@ const files = [
     "runtime.ts", "tools.ts", "tools-admin.ts", "hard-guard/ports.json"].map(x => "packages/contracts/src/" + x),
   ...["index.ts", "client.ts", "proof.ts", "ipc.ts", "root.ts", "ownership.ts", "writer.ts", "housekeeping.ts", "artifact-storage.ts",
     "managed-releases.json", "managed-archive.ts", "managed-install.ts", "business.ts", "runtime-files.ts", "tool-files.ts",
+    "cua-releases.json", "cua-install.ts", "managed-zip.ts", "cua-focus.ts", "cua-channel.ts", "cua-session.ts",
+    "containers.ts", "process-group.ts",
     "preview.ts", "chromium.ts", "hard-guard/index.ts", "hard-guard/signatures.json"].map(x => "packages/platform/src/" + x),
 ];
 

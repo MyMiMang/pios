@@ -30,6 +30,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
   const barriers = new Set<Promise<void>>();
   const events = createStream(store.bootId);
   const stopWatchingCli = runtime.cli.onChange(events.cliChanged);
+  const stopWatchingDriver = kit?.driverManager?.onChange(events.driverChanged);
   const idle = new Set<() => void>();
   let scheduled = false, closing = false, fault: unknown;
 
@@ -107,7 +108,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
       ...s, screenshotIndex: s.browser && s.browser.state !== "agent_active" ? null : kit?.screenshot(s.runId) ?? null,
     })) };
   }
-  function setToolsPolicy(rev: number, patch: Partial<ToolSwitches>) {
+  async function setToolsPolicy(rev: number, patch: Partial<ToolSwitches>) {
     const { policy, invalidated } = store.setToolsPolicy(rev, patch);
     for (const card of invalidated) waiters.get(card.id)?.(card);
     const affected = new Map<MissionId, number>();
@@ -118,6 +119,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
         (!policy.assistantDesktop && kit?.hasDesktop(s.runId))) affected.set(s.missionId, s.missionEpoch);
     }
     for (const [id, epoch] of affected) pauseMission(id, epoch);
+    if (!policy.hostControl) await kit?.driverManager?.stop();
     return policy;
   }
   function controlled(target: BrowserTarget) {
@@ -258,6 +260,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
   async function close() {
     closing = true;
     stopWatchingCli();
+    stopWatchingDriver?.();
     const stopCli = runtime.cli.close();
     const roots = new Set<MissionId>();
     for (const id of queue) {
@@ -271,7 +274,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     }
     queue.clear();
     for (const live of active.values()) live.controller.abort();
-    await Promise.all([...active.values()].map(l => l.ended));
+    await Promise.all([kit?.driverManager?.close(), ...[...active.values()].map(l => l.ended)]);
     await stopCli;
     await whenIdle();
   }

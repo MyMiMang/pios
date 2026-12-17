@@ -183,3 +183,20 @@
 | `test/tools-admin-and-imports.test.ts`、`test/company-owner-org.test.ts` | 签名预览与文件、三层资料、技能和扩展、组织冲突、模型越权反例 |
 | `test/runtime-ipc.test.ts` | 传正文前核对导入长度签名，拒绝用导入签名放宽其他命令 |
 | `test/{storage,company-storage,tools-storage,learning-storage}.test.ts`、`test/learning-support.ts` | 历史库、在用 v5 原地升级、故障回滚及重复重开 |
+
+## M9a · 受管本机驱动与独立桌面探测
+
+| 文件 | 职责 |
+| --- | --- |
+| `packages/contracts/src/{tools-admin,runtime}.ts` | 四条老板命令、安装状态、不可冒用的管理前缀、空内容驱动更新帧 |
+| `packages/platform/src/{cua-releases.json,cua-install.ts,managed-install.ts}` | 五份官方固定源、版本目录、校验、受管指针、所有者和安装树复核、安全移除 |
+| `packages/platform/src/{managed-archive,managed-zip}.ts` | 先审完整归档再按计划创建普通文件；受限 PAX、Windows ZIP 目录及本地头、CRC 和解压总量 |
+| `packages/platform/src/{cua-session,cua-channel,cua-focus}.ts` | 每次启动独立端点和最小清单，版本、就绪、MCP 通道与前台只读见证，不使用全局服务 |
+| `packages/platform/src/{process-group,chromium,containers,index}.ts` | 复用浏览器整组退出流程；只查标准容器程序位置；平台出口 |
+| `packages/runtime/src/{transport,index,policy}.ts` | 驱动专用 HTTPS 三域两跳下载，复用固定代理隧道；岗位禁注册、禁调用 |
+| `packages/tools/src/{cua-host,cua-observation,host-cua}.ts` | 受管安装与会话互斥、焦点代次和权限、屏幕安全摘要、精确窗口单发及终态核实 |
+| `packages/tools/src/{core,toolkit,index}.ts` | 策略、授权员工、尝试校验后的前置核验和占用；能力视图，不提供电脑回退 |
+| `apps/desktop/{host,commands,orchestrator,stream,tool-dispatch,tool-definitions}.ts` | 生产组装、管理命令、关闸与退出、进度通知、确认前后复核与领票执行 |
+| `apps/desktop/src-tauri/src/{business,sidecar}.rs`、`scripts/stage-desktop.mjs` | 写操作前认证、关停排空、暂存后真实 Rust ↔ Node 验证；不随包分发驱动 |
+| `test/tools-host-driver.test.ts`、`test/tools-driver-support.ts`、`test/fixtures/cua-peer.mjs` | 只用回环镜像、隔离进程及独立端点验证安装、拒绝、取消、授权、排空和卸载 |
+| `test/{tools-support.ts,tools-cdp-browser.test.ts,company-owner-org.test.ts}` | 签名宿主离线注入、容器状态分级、岗位目录和执行权限负测 |

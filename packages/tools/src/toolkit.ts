@@ -1,9 +1,10 @@
 import { isMcpInvocation, type BrowserTarget, type RunId, type ToolCapabilities, type ToolPolicy } from "../../contracts/src/index.ts";
-import type { SelectedFile, ToolFiles } from "../../platform/src/index.ts";
+import { missingDesktop, type SelectedFile, type ToolFiles } from "../../platform/src/index.ts";
 import { browsers, type BrowserEngine, type SaveBrowser } from "./browser.ts";
-import { guard, safe, type Attempt, type ExecutionTool, type ToolContext } from "./core.ts";
+import { driverCall, fields, guard, safe, type Attempt, type ExecutionTool, type ToolContext } from "./core.ts";
+import type { HostDriverManager } from "./cua-host.ts";
 import { desktops, type DesktopEngine } from "./desktop.ts";
-import { hostTools, type CuaDriver } from "./host-cua.ts";
+import { hostTools, parseInput, type CuaDriver } from "./host-cua.ts";
 import { mcpRegistry } from "./mcp-client.ts";
 import { sandboxTool } from "./sandbox.ts";
 import type { SandboxRunner } from "./sandbox-runner.ts";
@@ -29,7 +30,7 @@ export function enabled(name: string, policy: ToolPolicy) {
 }
 
 /** No configuration on the model surface. Each host owns its registries; no ambient workspace discovery. */
-export function createToolKit(files: ToolFiles, ledger: ToolLedger, drivers: ToolEngines = {}) {
+export function createToolKit(files: ToolFiles, ledger: ToolLedger, drivers: ToolEngines = {}, driverManager?: HostDriverManager) {
   const attempts = new Map<RunId, Binding>();
   const shots = new Map<RunId, number>();
   const capture = (id: RunId, index: number) => { if (attempts.get(id)?.sealed === false) shots.set(id, index); };
@@ -81,14 +82,34 @@ export function createToolKit(files: ToolFiles, ledger: ToolLedger, drivers: Too
       attempts.delete(id);
     }
   }
+  function granted(ctx: ToolContext, name: string) {
+    const binding = attempts.get(ctx.runId);
+    guard(binding?.attempt.context === ctx && ctx.depth === 2 && ctx.role.kind === "specialist" &&
+      ctx.role.toolCaps.includes(name) && ctx.toolWhitelist.includes(name), "not_granted");
+    binding.attempt.check();
+    guard(enabled(name, ledger.toolsPolicy()), "tool_disabled");
+    return binding;
+  }
   function catalog(): ExecutionTool[] {
     const policy = ledger.toolsPolicy();
     const tools = [...base, ...mcp.tools(false)].filter(s => enabled(s.name, policy)).map<ExecutionTool>(s => ({
       name: s.name, description: s.description, inputSchema: s.inputSchema,
+      ...(drivers.host?.refresh && (s.name === "host.screen" || s.name === "host.input") ? {
+        preflight(ctx, values) {
+          const binding = granted(ctx, s.name);
+          if (s.name === "host.input") parseInput(values); else fields(values, []);
+          const driver = drivers.host!;
+          const release = driver.reserve?.() ?? (() => {});
+          return { release, async refresh(recheck: boolean) {
+            granted(ctx, s.name);
+            const job = driverCall(ctx.abortSignal, signal => driver.refresh!(signal, recheck));
+            binding.jobs.add(job);
+            try { await job; granted(ctx, s.name); } finally { binding.jobs.delete(job); }
+          } };
+        },
+      } : {}),
       prepare(ctx, args) {
-        const binding = attempts.get(ctx.runId);
-        guard(binding?.attempt.context === ctx && ctx.depth === 2 && ctx.role.kind === "specialist" &&
-          ctx.role.toolCaps.includes(s.name) && ctx.toolWhitelist.includes(s.name), "not_granted");
+        const binding = granted(ctx, s.name);
         const a = binding.attempt;
         function check() {
           a.check();
@@ -125,8 +146,10 @@ export function createToolKit(files: ToolFiles, ledger: ToolLedger, drivers: Too
       ({ available, detail: available ? detail : missing, reason: available ? null : reason });
     return {
       builtinBrowser: describe(browser, "独立浏览器可用", "browser_not_found", "未找到支持的浏览器"),
-      assistantDesktop: describe(!!drivers.desktop, "已接入独立桌面", "desktop_engine_missing", "未接入独立桌面引擎"),
-      hostControl: describe(!!drivers.host, "已接入本机操控驱动", "host_driver_not_installed", "未接入本机操控驱动"),
+      assistantDesktop: drivers.desktop ? { available: true, detail: "已接入独立桌面", reason: null } : missingDesktop(),
+      hostControl: describe(!!drivers.host && (drivers.host.available?.() ?? true),
+        "已安装独立本机驱动 v0.76.3（默认关闭，每次动作前需单次确认）",
+        "host_driver_not_installed", "尚未安装独立本机驱动，可按需一键安装"),
     };
   }
   function selectFile(runId: RunId, selection: SelectedFile) {
@@ -150,7 +173,7 @@ export function createToolKit(files: ToolFiles, ledger: ToolLedger, drivers: Too
     return job;
   }
   return Object.freeze({
-    attach, finish, catalog, selectFile, skills, mcp, imports: files.imports, capabilities,
+    attach, finish, catalog, selectFile, skills, mcp, imports: files.imports, capabilities, driverManager,
     takeover: (target: BrowserTarget) => movement(target, browser.takeover),
     release: (target: BrowserTarget) => movement(target, browser.release),
     hasDesktop: desktop.has,

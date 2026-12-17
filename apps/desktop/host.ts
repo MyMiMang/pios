@@ -1,6 +1,6 @@
 import { openCompanyWithWriter } from "../../packages/company/src/index.ts";
-import { acquireWriter, runtimeFiles, toolFiles, startIpc, type Fixture, type MirrorFixtures } from "../../packages/platform/src/index.ts";
-import { createCdpBrowserEngine, createToolKit, type ToolEngines } from "../../packages/tools/src/index.ts";
+import { acquireWriter, runtimeFiles, toolFiles, startIpc, type CuaFixture, type Fixture, type MirrorFixtures } from "../../packages/platform/src/index.ts";
+import { createCdpBrowserEngine, createManagedHostControl, createToolKit, type ToolEngines } from "../../packages/tools/src/index.ts";
 import type { SemanticAdapter } from "../../packages/learning/src/index.ts";
 import { createLearning } from "./learning.ts";
 import { PRODUCT_MANIFEST as product } from "../../packages/contracts/src/index.ts";
@@ -10,8 +10,8 @@ import { createCompanyOrchestrator } from "./orchestrator.ts";
 
 /** The only production composition root. No raw company handle or model credential crosses the pipe. */
 export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, semantic?: SemanticAdapter,
-  cliFixtures?: { mirrors?: MirrorFixtures; terminal?: TerminalAuth }) {
-  if (cliFixtures && (!fixture || process.env[product.envPrefix + "OFFLINE"] !== "1")) throw Error("Not a fixture");
+  cliFixtures?: { mirrors?: MirrorFixtures; terminal?: TerminalAuth }, driverFixture?: CuaFixture) {
+  if ((cliFixtures || driverFixture) && (!fixture || process.env[product.envPrefix + "OFFLINE"] !== "1")) throw Error("Not a fixture");
   const writer = acquireWriter(fixture);
   const store = openCompanyWithWriter(writer);
   let stopExpiry: (() => void) | undefined;
@@ -19,7 +19,10 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     const runtime = createRuntime(store.instanceId, runtimeFiles(writer, cliFixtures?.mirrors), undefined, cliFixtures?.terminal);
     // A fixture without an explicit driver must never start a real browser during an offline test.
     const drivers = !fixture && !engines.browser ? { ...engines, browser: createCdpBrowserEngine() } : engines;
-    const kit = createToolKit(toolFiles(writer), store, drivers);
+    const managed = engines.host ? undefined :
+      createManagedHostControl(writer, () => store.toolsPolicy().hostControl, driverFixture);
+    const kit = createToolKit(toolFiles(writer), store, managed ? { ...drivers, host: managed.driver } : drivers,
+      managed?.driverManager);
     const learning = createLearning(store, semantic);
     stopExpiry = learning.observeExpiry();
     const orchestrator = createCompanyOrchestrator(store, runtime, [], kit, learning);
@@ -38,7 +41,9 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
         await service.close();
         await orchestrator.close();
         await Promise.allSettled([...pending]);
-      } finally { store.close(); }
+      } finally {
+        try { await managed?.driverManager.close(); } finally { store.close(); }
+      }
     }
     return { bootstrap: service.bootstrap, close: () => closing ??= close() };
   } catch (error) { stopExpiry?.(); store.close(); throw error; }

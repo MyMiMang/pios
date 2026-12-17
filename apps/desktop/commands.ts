@@ -11,6 +11,7 @@ import type { CompanyOrchestrator } from "./orchestrator.ts";
 const apiFields = "channelKind endpoint channelId? accountId? secret? anonymous? proxyId?";
 const fields: Readonly<Record<BusinessCommand["kind"], string>> = {
   "tools.capabilities": "", "artifact.read": "id",
+  "host.driver.status": "", "host.driver.install": "proxyId?", "host.driver.cancel": "", "host.driver.uninstall": "",
   "import.put": "name mediaType encoding data", "import.list": "", "import.read": "id", "import.remove": "id",
   "skills.list": "", "skills.get": "id version?", "skills.publish": "id body expectedVersion",
   "mcp.list": "", "mcp.put": "id endpoint token? tools", "mcp.remove": "id", "mcp.test": "id? endpoint token?",
@@ -80,6 +81,10 @@ function checkUnused(store: CompanyStore, channelId: string) {
 
 export function companyCommands(store: CompanyStore, runtime: Runtime, host: CompanyOrchestrator, kit: ToolKit) {
   const wait = subscription();
+  function driver() {
+    if (!kit.driverManager) throw new ToolError("unavailable", "missing_driver_manager");
+    return kit.driverManager;
+  }
   function validated(profile: RoleProfile) {
     const route = profile.modelRoute;
     if (!route || !Array.isArray(profile.toolCaps) || !Array.isArray(profile.skillRefs) ||
@@ -96,6 +101,10 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
   async function execute(c: BusinessCommand, signal?: AbortSignal): Promise<BusinessReplies[BusinessCommand["kind"]]> {
     switch (c.kind) {
       case "tools.capabilities": return kit.capabilities();
+      case "host.driver.status": return driver().status();
+      case "host.driver.install": return driver().install(runtime.driverDownload(c.proxyId));
+      case "host.driver.cancel": return driver().cancel();
+      case "host.driver.uninstall": return driver().uninstall();
       case "artifact.read": {
         const { id, title, mediaType, sizeBytes, contentHash } = store.getArtifact(c.id);
         return { id, title, mediaType, sizeBytes, contentHash, ...textPreview(mediaType, store.exportArtifact(id)) };

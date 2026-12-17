@@ -14,11 +14,12 @@ function valid(condition: unknown): asserts condition {
 }
 
 /** Never delegate path interpretation to an extractor. Only deterministic, portable names are accepted. */
-export function assetPath(value: string) {
+export function assetPath(value: string, bundle = false) {
   valid(typeof value === "string" && value.length > 0 && value.length <= 640 && !value.startsWith("/"));
   assertCleanSyntax(value, true);
   const parts = value.split("/");
-  valid(parts.length <= 24 && parts.every(s => /^[a-zA-Z0-9_+.@-][a-zA-Z0-9_+.@-]{0,190}$/.test(s)
+  const segment = bundle ? /^[a-zA-Z0-9_+.@-][a-zA-Z0-9_+.@ -]{0,190}$/ : /^[a-zA-Z0-9_+.@-]{1,191}$/;
+  valid(parts.length <= 24 && parts.every(s => segment.test(s)
     && !s.endsWith(".") && s !== ".git" && s !== ".env"));
   return value;
 }
@@ -44,26 +45,37 @@ function octal(header: Buffer, at: number, size: number) {
   valid(/^[0-7]+$/.test(n));
   return Number.parseInt(n, 8);
 }
-function clean(raw: string, directory: boolean) {
+function clean(raw: string, directory: boolean, bundle: boolean) {
   const s = raw.replace(/^(?:\.\/)+/, "");
   if (directory && (s === "." || !s)) return "";
-  return assetPath(directory ? s.replace(/\/$/, "") : s);
+  return assetPath(directory ? s.replace(/\/$/, "") : s, bundle);
 }
-function pax(buffer: Buffer) {
+function pax(buffer: Buffer, bundle: boolean) {
   let path: string | undefined;
   for (let i = 0; i < buffer.length;) {
     const space = buffer.indexOf(32, i);
     valid(space > i && space - i <= 6);
-    const size = Number(buffer.subarray(i, space).toString("latin1"));
+    const digits = buffer.subarray(i, space).toString("latin1");
+    valid(/^[1-9][0-9]*$/.test(digits));
+    const size = Number(digits);
     const next = i + size;
     valid(Number.isSafeInteger(size) && next > space + 2 && next <= buffer.length && buffer[next - 1] === 10);
-    const record = str(buffer, space + 1, next - space - 2);
-    const divider = record.indexOf("=");
-    const key = record.slice(0, divider);
-    valid(divider > 0 && ["path", "mtime", "atime", "ctime", "uid", "gid", "uname", "gname"].includes(key));
+    const record = buffer.subarray(space + 1, next - 1);
+    const divider = record.indexOf(61);
+    valid(divider > 0 && divider < 256 && !record.subarray(0, divider).includes(0));
+    const key = str(record, 0, divider);
+    // Apple bsdtar may annotate signed bundles. Only path changes the extraction plan;
+    // never restore xattrs, links, file flags or permissions from PAX.
+    const metadata = bundle && (["LIBARCHIVE.creationtime", "SCHILY.dev", "SCHILY.ino", "SCHILY.nlink",
+      "SCHILY.fflags", "hdrcharset"].includes(key) || /^(LIBARCHIVE|SCHILY)\.xattr\.com\.apple\.[\w.-]+$/.test(key));
+    if (metadata) { i = next; continue; } // xattr values can be binary. Never interpret/restore them.
+    valid(["path", "mtime", "atime", "ctime", "uid", "gid", "uname", "gname"].includes(key));
+    valid(!record.includes(0));
+    const value = str(record, divider + 1);
     if (key === "path") {
       valid(path === undefined);
-      path = clean(record.slice(divider + 1), false);
+      path = clean(value, bundle && value.endsWith("/"), bundle);
+      valid(path);
     }
     i = next;
   }
@@ -71,7 +83,7 @@ function pax(buffer: Buffer) {
 }
 
 /** Complete first pass, including entries after the executable, duplicate paths, and end-of-archive padding. */
-async function inspect(file: FileHandle, entry: string, signal: AbortSignal) {
+async function inspect(file: FileHandle, entry: string, signal: AbortSignal, bundle: boolean) {
   const { size: length } = await file.stat();
   valid(length <= maxExpanded && length % block === 0);
   const files: FilePart[] = [];
@@ -104,11 +116,11 @@ async function inspect(file: FileHandle, entry: string, signal: AbortSignal) {
     // GNU/PAX may truncate an already checked extended name at byte 100, even mid-extension.
     // Only that exact prefix is redundant; unrelated fallback names still require full validation.
     const name = !prefix && raw.length === 100 && nextName?.startsWith(raw)
-      ? nextName : clean(raw, type === 53);
+      ? nextName : clean(raw, type === 53, bundle);
     if (type === 76 || type === 120) { // GNU long name or limited per-file PAX metadata, never a link.
       valid(!extended && size > 0 && size <= 16_384);
       const data = await read(file, offset, size);
-      nextName = type === 76 ? clean(str(data), false) : pax(data);
+      nextName = type === 76 ? clean(str(data), false, bundle) : pax(data, bundle);
       extended = true;
       continue;
     }
@@ -134,7 +146,7 @@ async function inspect(file: FileHandle, entry: string, signal: AbortSignal) {
 }
 
 /** Inflate into a bounded private spool; no archive-derived directory or file exists until inspection succeeds. */
-export async function unpack(source: string, spool: string, dest: string, entry: string, signal: AbortSignal) {
+export async function unpack(source: string, spool: string, dest: string, entry: string, signal: AbortSignal, bundle = false) {
   const sink = createWriteStream(spool, { flags: "wx", mode: 0o600 });
   let bytes = 0;
   await pipeline(createReadStream(source), createGunzip(), async function* (input) {
@@ -146,7 +158,7 @@ export async function unpack(source: string, spool: string, dest: string, entry:
   verifyChain(spool);
   const file = await open(spool, "r");
   try {
-    const files = await inspect(file, entry, signal);
+    const files = await inspect(file, entry, signal, bundle);
     const buffer = Buffer.allocUnsafe(256 * 1024);
     for (const part of files) {
       signal.throwIfAborted();

@@ -66,3 +66,9 @@ npm 直接版本和所需传递项的归档元数据来自基线锁文件的依�
 
 - 逐平台核对 macOS/Linux/Windows 的 x64 与 arm64。三个 npm 系列按父包平台映射查询 `https://registry.npmjs.org` 的具体版本，采用各条 `dist.tarball` 和 `dist.integrity`（SHA-512），没有交给 npm 执行安装脚本。只读核对时，24 份公开发布物的实际下载摘要均匹配，未运行其程序。完整细目位于 `packages/platform/src/managed-releases.json`。
 - 安装、归档解析、登录交接及协议探测由本项目基于 Node 24 内置能力实现。仅明确安装时下载对应程序；应用未提供其他来源选择和全局更新。修改固定清单需重新核对来源、摘要、入口和许可。来源核对不等于厂商登录实测、代码签名鉴定或法律许可审计。
+
+## M9a · 本机驱动（明确安装时才下载）
+
+- 固定上游 [trycua/cua 的 cua-driver-rs-v0.76.3 发布](https://github.com/trycua/cua/releases/tag/cua-driver-rs-v0.76.3)，MIT，Copyright © Cua AI, Inc. 本仓只携带描述清单、协议适配代码与自写离线替身；没有修改、分叉、内嵌或重新签名上游驱动。实际发行物及附属组件以对应许可和 NOTICE 为准。
+- `packages/platform/src/cua-releases.json` 为五份固定资源的唯一生产来源。对照官方 [SHA256SUMS](https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.76.3/SHA256SUMS) 与该标签的 [发布工作流](https://github.com/trycua/cua/blob/cua-driver-rs-v0.76.3/.github/workflows/cd-rust-cua-driver.yml)。macOS 两架构共用 universal，选择版本目录中的 `CuaDriver.app/Contents/MacOS/cua-driver`；Linux 两个 binary tar 取根下 `cua-driver`，Windows 两个 binary ZIP 取根下 `cua-driver.exe`。旧需求里的 macOS 短摘要缺位，以官方完整 64 位十六进制摘要为准。没有下载这五份二进制实物或验证其公证票据。
+- 协议核对同标签 `libs/cua-driver/contract/{README.md,manifest.json}`、`docs/action-result-contract.md` 以及 Rust 的会话清单和启动语义。只读对照上文基线 `bd9e36ea6c4cc43f4985e68107d5c255872e5654` 的 `third-party.json`、`S/host-control-install.ts:57–65`、`S/host-control-daemon.ts:37–72,194–210` 与 `S/host-control.ts:107–136,263–266`。本仓自行实现固定下载、进程归属、状态核对和权限证明；每次只发给当前实例的随机私有端点，权限取守护进程归属的无提示答复，不使用默认端点的权限命令、旧应用路径、进程清扫或无限制模式。

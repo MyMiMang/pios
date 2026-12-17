@@ -4,6 +4,7 @@ export type { BrowserAction, BrowserEngine, BrowserFrame, BrowserPort, SaveBrows
 export { createCdpBrowserEngine } from "./cdp-browser.ts";
 export type { DesktopEngine, DesktopIdentity, DesktopHandle } from "./desktop.ts";
 export type { CuaDriver, InputAction, Focus, Screen } from "./host-cua.ts";
+export { createManagedHostControl, type HostDriverManager } from "./cua-host.ts";
 export type { SandboxLaunch, SandboxRunner, IsolatedProgram } from "./sandbox-runner.ts";
 export { skillRegistry, type SkillVersion } from "./skills.ts";
 export { mcpRegistry, type McpExtension } from "./mcp-client.ts";

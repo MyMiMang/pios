@@ -1,4 +1,4 @@
-import { isLearningCommandName, isMcpInvocation, isSettingsCommandName, isToolsAdminCommandName,
+import { isHostDriverCommandName, isLearningCommandName, isMcpInvocation, isSettingsCommandName, isToolsAdminCommandName,
   type RoleVersion, type Run } from "../../contracts/src/index.ts";
 import { ensure, isObj } from "./guard.ts";
 import type { RunContext } from "./protocol.ts";
@@ -28,7 +28,7 @@ export function allowedTools(role: RoleVersion, target: Run["target"], available
 }
 
 export function assertTool(ctx: RunContext, name: string) {
-  ensure(!ctx.oneShot && ctx.toolWhitelist.includes(name) &&
+  ensure(!ctx.oneShot && !isHostDriverCommandName(name) && ctx.toolWhitelist.includes(name) &&
     allowedTools(ctx.role, ctx.target, ctx.toolWhitelist).includes(name), "tool_denied", "denied");
 }
 

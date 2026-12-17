@@ -96,7 +96,9 @@ impl Drop for Sidecar {
     fn drop(&mut self) {
         // EOF releases the ledger normally. Never find or signal a process by name/PID file.
         drop(self.child.stdin.take());
-        for _ in 0..40 {
+        // Node closes both private driver process groups on EOF. Allow the TERM/KILL
+        // escalation and bounded tree waits to finish before the hard parent fallback.
+        for _ in 0..320 {
             if let Ok(Some(_)) = self.child.try_wait() { return; }
             thread::sleep(Duration::from_millis(25));
         }
@@ -204,12 +206,37 @@ mod tests {
     }
 
     #[test]
+    fn staged_host_driver_is_opt_in_and_owner_commands_are_signed() {
+        let home = TestHome::new();
+        let mut sidecar = launch(&home).expect("stage the desktop runtime first");
+        let status = command(&mut sidecar, json!({"kind":"host.driver.status"}));
+        assert_eq!(status["installed"], false);
+        assert_eq!(status["daemonRunning"], false);
+        assert!(status["operation"].is_null() && status["progress"].is_null());
+        assert!(status["permissionsGuide"].as_str().is_some_and(|text| !text.is_empty()));
+        if cfg!(all(any(target_os = "macos", target_os = "linux", windows),
+                    any(target_arch = "aarch64", target_arch = "x86_64"))) {
+            assert_eq!(status["availableVersion"], "0.76.3");
+        }
+        for (invalid, code) in [
+            (json!({"kind":"host.driver.install","url":"invalid"}), "bad_request"),
+            (json!({"kind":"host.driver.cancel"}), "conflict"),
+        ] {
+            let reply = sidecar.connection().unwrap().command(invalid).expect("signed rejection");
+            assert_eq!(reply, json!({"ok":false,"code":code}));
+        }
+        assert_eq!(command(&mut sidecar, json!({"kind":"host.driver.uninstall"})), status);
+    }
+
+    #[test]
     fn staged_node_authenticates_large_imports_without_lifting_other_limits() {
         let home = TestHome::new();
         let mut sidecar = launch(&home).expect("stage the desktop runtime first");
         let caps = command(&mut sidecar, json!({"kind": "tools.capabilities"}));
         assert!(caps["builtinBrowser"]["available"].is_boolean());
-        assert_eq!(caps["assistantDesktop"]["reason"], "desktop_engine_missing");
+        assert_eq!(caps["assistantDesktop"]["available"], false);
+        assert!(matches!(caps["assistantDesktop"]["reason"].as_str(),
+            Some("desktop_runtime_missing" | "desktop_image_not_configured")));
         assert_eq!(caps["hostControl"]["reason"], "host_driver_not_installed");
         // This crosses the normal 2 MiB IPC ceiling and exercises both HMACs on the actual wire.
         let content = "测".repeat(800_000);

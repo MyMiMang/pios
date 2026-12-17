@@ -14,3 +14,8 @@ export { commandClient, type CommandHandler } from "./business.ts";
 export { toolFiles, ImportError, type ToolFiles, type AttemptPaths, type SelectedFile } from "./tool-files.ts";
 export { textPreview } from "./preview.ts";
 export { chromiumLauncher, type ChromiumFixture, type ChromiumChild } from "./chromium.ts";
+export { cuaInstaller, cuaRelease, type CuaAsset, type CuaDownload } from "./cua-install.ts";
+export { missingDesktop } from "./containers.ts";
+export { cuaSystem, type CuaFixture, type CuaSession } from "./cua-session.ts";
+export type { Foreground } from "./cua-focus.ts";
+export type { CuaMethod, CuaRecord } from "./cua-channel.ts";

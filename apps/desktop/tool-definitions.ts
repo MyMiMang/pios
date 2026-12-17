@@ -1,4 +1,4 @@
-import { isLearningCommandName, isSettingsCommandName, isToolsAdminCommandName,
+import { isHostDriverCommandName, isLearningCommandName, isSettingsCommandName, isToolsAdminCommandName,
   type ApprovalAction, type ApprovalKind, type RoleCommand } from "../../packages/contracts/src/index.ts";
 import { isRegistryTool, type ExecutionTool } from "../../packages/tools/src/index.ts";
 import type { RunContext, ToolDefinition } from "../../packages/runtime/src/index.ts";
@@ -80,6 +80,7 @@ export function installedTools(extra: readonly HostTool[]) {
 export function definitions(names: readonly string[], host: ReadonlyMap<string, HostTool>): ToolDefinition[] {
   return names.map(name => {
     const tool = catalog.get(name) ?? host.get(name);
+    if (isHostDriverCommandName(name)) throw new Error("Owner command is not an execution tool");
     if (!tool) throw new Error("Unregistered tool");
     return { name, description: tool.description, inputSchema: tool.inputSchema };
   });

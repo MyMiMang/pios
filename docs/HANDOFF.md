@@ -237,7 +237,7 @@ M7a 只交后端。M7b 在首次引导与「设置 › 模型与渠道」共用�
 |---|---|---|
 | `tools.capabilities` | 无 | `{builtinBrowser,assistantDesktop,hostControl}`，每项 `{available:boolean,detail:string,reason:string或null}` |
 
-- 探测不启动程序、不检查用户登录，不代表已开权限。与 `tools.policy.get` 的开关分开展示；即使开关为真，驱动缺失也不可用。三项缺失原因依次为 `browser_not_found`、`desktop_engine_missing`、`host_driver_not_installed`。
+- 探测不启动浏览器、容器或操控驱动，不检查用户登录，不代表已开权限。与 `tools.policy.get` 的开关分开展示；即使开关为真，驱动缺失也不可用。浏览器未找到为 `browser_not_found`，独立桌面按 M9a 区分 `desktop_runtime_missing` / `desktop_image_not_configured`，本机缺驱动为 `host_driver_not_installed`。
 - 仍用 `scene.list` 获取现场；`browser.takeover` 和 `browser.release` 均传 `runId,missionId,expectedEpoch`，不传浏览器路径或调试地址。接管成功返回浏览器状态；交回成功返回脱敏的 `{url,title,elements}`。登录、多因素验证、验证码或人机挑战需要人工接管；交回仍有挑战返回 `conflict`，重新读取现场，不能自动点按或重放旧动作。
 - 系统标准路径有可执行 Chromium 系浏览器时使用本次尝试的独立档案。切窗会重启并恢复当前 URL，不能承诺保留页面内存、未提交表单、所有站点的会话 Cookie 或新开的其他标签页。暂停/结束会关闭并回收本尝试档案。无驱动不回退到用户已有浏览器、桌面或键鼠。
 
@@ -284,4 +284,33 @@ M7a 只交后端。M7b 在首次引导与「设置 › 模型与渠道」共用�
 - 先初始化公司，读取 `department.view`。`DepartmentView` 含 `id,name,charter,kind,lifecycle,rev,head,specialists,activeTasks,liveRuns,waiting` 等；`RoleView` 含 `id,kind,status,departmentId,rev,profileHead,profile` 等。招聘/归档用部门 `rev`，更新/停用用岗位 `rev`。写入后刷新部门及公司快照，不从总人数推算版本。任务占用、在途或未知副作用不可强行撤人；项目未结清、仍有待决或未消费确认也不能归档。
 - `RoleProfile` 为完整对象 `{title,responsibilities:string[],persona,modelRoute:{provider,model,thinking:string或null,fast:boolean},skillRefs:string[],toolCaps:string[],workspaceTemplate,hireReason}`。只填这些字段，不把历史版本号、作者、路径等带回；模型须已在公司启用、支持工具和中止，思考档位与 Fast 按真实能力填写。老板身份由宿主确定，不能传运行身份或借员工通道操作。更新不修改旧尝试锁定的岗位版本。
 - 错误处理：`bad_request` 核对字段、大小和编码；`denied` 检查权限、模型、路径或回环限制；`not_found` 刷新目录；`conflict` 刷新版本、检查占用、容量、摘要或改址凭据；`integrity_error` 停止使用损坏数据；`busy` 等当前操作完成；`unavailable` 检查驱动/协议或连接。断线后先查最新状态，尤其建部、导入等操作禁止盲目重试。
-- 验收范围：真实 Rust 到暂存 Node 的签名大包与独立临时库，回环 WebSocket/HTTP 子进程及 DOM 替身、模拟模型和私有扩展服务。未启动真实浏览器或登录外站；第三方浏览器/扩展实机兼容、Windows/Linux 进程回收与界面接线仍需分别验证。独立桌面和本机驱动仅报告实际注入情况。
+- 验收范围：真实 Rust 到暂存 Node 的签名大包与独立临时库，回环 WebSocket/HTTP 子进程及 DOM 替身、模拟模型和私有扩展服务。未启动真实浏览器或登录外站；第三方浏览器/扩展实机兼容、Windows/Linux 进程回收与界面接线仍需分别验证。电脑能力状态以 M9a 说明为准。
+
+## M9a 本机驱动与容器检测接线速查
+
+### 主台命令
+
+只走桌面壳的双向认证 `/ipc/v1/command`。四条命令均在发送前重新核验实例，成功为 `{ok:true,value:HostDriverStatus}`，拒绝为 `{ok:false,code}`。不接收 URL、目录、程序、启动参数、环境、目标窗口或系统权限设置。整个 `host.driver.*` 命名空间只属于老板，不属于模型工具。
+
+| kind | 其余字段 | 返回与交互 |
+| --- | --- | --- |
+| `host.driver.status` | 无 | 立即读当前实例状态；未初始化公司也可查。不安装、不启动、不询问系统权限。 |
+| `host.driver.install` | 可选 `proxyId: string \| null` | 只在用户明确点安装时调用。已登记代理每一跳固定 CONNECT，空值或省略表示不指定代理。先返回受理状态；不要把受理当安装成功。 |
+| `host.driver.cancel` | 无 | 仅取消正在安装的作业，等待中断与暂存清理后返回状态。无安装任务返回 `conflict`，不用于取消操控。 |
+| `host.driver.uninstall` | 无 | 有前置检查、确认等待、动作或安装作业时返回 `busy`。空闲时先停本实例守护进程与通信子进程，再移除已登记安装；未安装可重复调用。 |
+
+- `HostDriverStatus`：`installed:boolean`、`version:string|null`、`availableVersion:string|null`、`operation:"install"|"uninstall"|null`、`progress:InstallProgress|null`、`error:ErrorCode|null`、`daemonRunning:boolean`、`permissionsGuide:string`。可用发行版为 0.76.3，不支持的平台无可用版本。进度含 `phase`（`downloading / verifying / extracting / ready / error`）、`downloadedBytes`、`totalBytes`（未知为 null，不估百分比）。
+- 复用已有 `stream.after` 游标。收到 `{seq,kind:"driver.changed",runId:null,attempt:0,missionId:null,messageId:null,text:""}` 后合并刷新状态和 `tools.capabilities`，绝不绘制聊天气泡。首次打开、断线重连或 `gap` 后重新读取；前端不要补发写命令。操作结束看 `operation === null` 和 `error`，失败或取消时之前的正常版本可能仍在。
+- 参数错误 `bad_request`；不支持 `unsupported_platform`；代理失效 `proxy_unavailable`；拒绝跳转或离线外连 `denied`；网络 `transport_failed / provider_rejected / request_timeout`；主动中止 `cancelled`。摘要不符 `integrity_mismatch`、危险归档 `unsafe_archive`、本地安装异常 `integrity_error`、程序版本不符 `identity_mismatch` 均不得绕过或自动重试。未知文件、链接和归属不明的目录不扫除。
+
+### 安装、授权与启动分开显示
+
+1. `tools.capabilities.hostControl.available` 只表示已安装或有注入的驱动。缺失为 `host_driver_not_installed`；启动、查询、打开策略开关均不会下载。安装器只取固定官方发布，最多两跳 HTTPS 白名单。入口与校验值来源见 `THIRD_PARTY_AND_PROVENANCE.md`。
+2. 总开关仍走 `tools.policy.get` / `tools.policy.set {expectedRev,patch:{hostControl}}`，默认关闭。展示 `permissionsGuide` 及同机冲突提示，不代用户更改系统权限。macOS 需本人在「系统设置 › 隐私与安全性」分别允许独立 CuaDriver 的「辅助功能」与「屏幕录制」。启动状态不等于授权成功。
+3. 仅获准员工调用 `host.screen` / `host.input` 时按需启动，严格验版本、私有端点、限权清单和前台窗口。只返回当前可核验主屏和元素摘要，不返回屏幕原图、文本框值或底层句柄。写入逐次走 `computer` 确认，复核窗口、布局、屏幕、锁屏与安全输入。无法证明安全时拒绝；关开关、卸载或宿主退出回收本实例进程。已领票却无明确回执须先核实，不能重放。
+4. `tools.capabilities.assistantDesktop`：接入独立桌面引擎才为真。标准位置有容器工具但缺镜像时为 `desktop_image_not_configured`，未找到为 `desktop_runtime_missing`。只检查程序文件，不运行命令、不探服务或登录态，不把本机当成独立桌面。
+
+### 验证边界
+
+- 离线验收使用回环发布镜像、私有端点和真实子进程协议替身，另跑 Rust ↔ 暂存 Node 认证命令。每个临时实例独立，测试不触发真实键鼠、剪贴板或系统授权。
+- 未下载或运行真实驱动；官方发布物实际解压及签名、外网下载链、macOS 权限归属及前台见证、Windows 安全桌面与进程树、Linux X11/辅助功能、跨屏缩放和真机输入仍需经用户授权的实机验证。无法核实的图形会话（包括仅 Wayland）不放行。独立桌面镜像、容器启动及 M9b 界面接线不在本次交付范围。

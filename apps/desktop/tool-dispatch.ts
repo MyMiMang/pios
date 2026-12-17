@@ -32,8 +32,15 @@ export function toolDispatcher(store: CompanyStore, active: ActiveAttempt, check
     const action = Object.freeze(structuredClone(args));
     const policy = store.toolsPolicy();
     let ticket: ApprovalId | null = null, token: string | null = null, started = false;
+    let release: (() => void) | undefined;
     try {
       if (!enabled(name, policy)) throw new ToolError("denied", "tool_disabled");
+      const lease = "preflight" in tool && tool.preflight ? tool.preflight(ctx, action) : null;
+      if (lease) {
+        release = lease.release;
+        await lease.refresh(false);
+        check(ctx);
+      }
       const plan = planFor(tool, ctx, action);
       const auth = plan.authorization;
       const hash = createHash("sha256").update(JSON.stringify([name, normalized(action)])).digest("hex");
@@ -50,6 +57,8 @@ export function toolDispatcher(store: CompanyStore, active: ActiveAttempt, check
           store.endTool(actor, name, ticket, "denied");
           return { value: { denied: true } };
         }
+        // Confirm the native focus again before the one-shot ticket is consumed.
+        if (lease) await lease.refresh(true);
       }
       check(ctx);
       assertTool(ctx, name);
@@ -72,6 +81,6 @@ export function toolDispatcher(store: CompanyStore, active: ActiveAttempt, check
       if (!token && !ctx.abortSignal.aborted && error instanceof ToolError)
         return { value: { denied: true, code: error.code, reason: error.message } };
       throw error;
-    }
+    } finally { release?.(); }
   };
 }

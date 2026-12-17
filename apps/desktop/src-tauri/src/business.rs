@@ -47,7 +47,9 @@ impl Bootstrap {
         self.validate(&p)?;
         let kind = command.get("kind").and_then(Value::as_str).ok_or("bad_request")?;
         if matches!(kind, "account.put" | "channel.models.discover" | "channel.test"
-            | "mcp.put" | "mcp.test" | "import.put") { self.verify()?; }
+            | "mcp.put" | "mcp.test" | "import.put"
+            | "host.driver.status" | "host.driver.install" | "host.driver.cancel"
+            | "host.driver.uninstall") { self.verify()?; }
         let body = serde_json::to_vec(&command).map_err(|_| "bad_request")?;
         let max_input = if kind == "import.put" { 6 * 4_194_304 + 4096 } else { 2_097_152 };
         if body.len() > max_input { return Err("bad_request"); }
@@ -59,7 +61,7 @@ impl Bootstrap {
         let limit = match kind {
             "account.select" => 310,
             "channel.models.discover" | "channel.test" | "cli.probe" | "cli.logout" => 40,
-            "mcp.test" => 20,
+            "mcp.test" | "host.driver.cancel" | "host.driver.uninstall" => 20,
             // Takeover can drain a 30s page operation before the 30s handoff. Neither waits on the user.
             "browser.takeover" => 65,
             "browser.release" => 35,

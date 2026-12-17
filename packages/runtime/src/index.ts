@@ -1,5 +1,6 @@
 import type { ChannelKind, ModelPick, ModelRef } from "../../contracts/src/index.ts";
 import { createCliLifecycle } from "./cli-lifecycle.ts";
+import { driverDownloader } from "./transport.ts";
 import type { TerminalAuth } from "./terminal-auth.ts";
 import { antigravity } from "./antigravity.ts";
 import { claudeCode } from "./claude-code.ts";
@@ -74,6 +75,7 @@ export function createRuntime(instanceId: string, files: RuntimeFiles, timeoutMs
   }
   return Object.freeze({
     cli, discovery: accounts.discovery,
+    driverDownload: (proxyId?: string | null) => driverDownloader(accounts.proxyUrl(proxyId)),
     createRunSession: start, view: accounts.view, change: accounts.change, staffingOptions,
     roleCapabilities: accounts.roleCapabilities, switchBarrier: accounts.barrier,
     capabilities: (pick: ModelPick) => accounts.inspect(pick).capabilities,

@@ -140,6 +140,8 @@ test("双向签名老板管理五条命令：无任务建部、技能锁版、�
 
 test("员工注册、岗位投影与执行网关三道封口；伪造的扩展调用也不能注册", async t => {
   const forbidden = ["import.put", "import.list", "import.read", "import.remove", "skills.get", "skills.list",
+    "host.driver.status", "host.driver.install", "host.driver.cancel", "host.driver.uninstall",
+    "ＨＯＳＴ__driver__install", "host.driver.future", "host__driver.status",
     "skills.publish", "mcp.test", "mcp.remove", "mcp.put", "mcp.list", "tools.capabilities", "department.create",
     "department.archive", "role.hire", "role.update", "role.retire", "artifact.read", "ＭＣＰ__put", "IMPORT.read"];
   const h = await lab(t);

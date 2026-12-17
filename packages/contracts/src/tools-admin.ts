@@ -1,4 +1,12 @@
 import type { ArtifactId, DepartmentId, DepartmentView, RoleId, RoleProfile, RoleView, UtcMillis } from "./organization.ts";
+import type { ErrorCode } from "./ipc.ts";
+import type { InstallProgress } from "./runtime.ts";
+
+export type HostDriverStatus = Readonly<{
+  installed: boolean; version: string | null; availableVersion: string | null;
+  operation: "install" | "uninstall" | null; progress: InstallProgress | null;
+  error: ErrorCode | null; daemonRunning: boolean; permissionsGuide: string;
+}>;
 
 export type EngineCapability = Readonly<{ available: boolean; detail: string; reason: string | null }>;
 export type ToolCapabilities = Readonly<{
@@ -29,6 +37,10 @@ export type McpProbe = Readonly<{
 
 export type ToolsAdminCommand = Readonly<
   | { kind: "tools.capabilities" }
+  | { kind: "host.driver.status" }
+  | { kind: "host.driver.install"; proxyId?: string | null }
+  | { kind: "host.driver.cancel" }
+  | { kind: "host.driver.uninstall" }
   | { kind: "artifact.read"; id: ArtifactId }
   | ({ kind: "import.put" } & ImportInput)
   | { kind: "import.list" }
@@ -50,6 +62,10 @@ export type ToolsAdminCommand = Readonly<
 type Removed = Readonly<{ id: string; removed: true }>;
 export type ToolsAdminReplies = {
   "tools.capabilities": ToolCapabilities;
+  "host.driver.status": HostDriverStatus;
+  "host.driver.install": HostDriverStatus;
+  "host.driver.cancel": HostDriverStatus;
+  "host.driver.uninstall": HostDriverStatus;
   "artifact.read": ArtifactPreview;
   "import.put": ImportedFileSummary;
   "import.list": readonly ImportedFileSummary[];
@@ -69,8 +85,13 @@ export type ToolsAdminReplies = {
   "department.archive": DepartmentView;
 };
 
+export function isHostDriverCommandName(name: string) {
+  return /^host\.driver(?:\.|$)/.test(name.normalize("NFKC").replaceAll("__", ".").toLowerCase());
+}
+
 /** Only a private registry binding may grant a three-part MCP invocation, never its management surface. */
 export function isToolsAdminCommandName(name: string) {
+  if (isHostDriverCommandName(name)) return true;
   const normalized = name.normalize("NFKC").replaceAll("__", ".").toLowerCase();
   return /^(?:import|skills|mcp|tools|scene)\.|^(?:department\.(?:create|archive)|role\.(?:hire|update|retire)|artifact\.(?:read|revise\.request)|browser\.(?:takeover|release))(?:\.|$)/.test(normalized);
 }

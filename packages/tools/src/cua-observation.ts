@@ -1,0 +1,143 @@
+import type { CuaRecord, CuaSession, Foreground } from "../../platform/src/index.ts";
+import { digest, guard, integer, object, string } from "./core.ts";
+import { checkFocus, protectedText, type Focus, type InputAction, type Screen } from "./host-cua.ts";
+
+function safeState(row: CuaRecord) {
+  guard(!row.locked && !row.is_locked && !row.screen_locked && !row.sensitive && !row.secure_input &&
+    !row.secureInput && !row.is_password && !row.isPassword && !row.secure_text_entry && row.permissions_granted !== false,
+  "protected_screen");
+}
+
+export function sameWindow(session: CuaSession, actual: Foreground) {
+  guard(!actual.locked && actual.secureInput !== true, "protected_screen");
+  guard(session.first.pid === actual.pid && session.first.windowId === actual.windowId &&
+    session.first.secureInput === actual.secureInput, "focus_changed", "conflict");
+}
+
+function bounds(raw: unknown) {
+  guard(object(raw), "window_bounds_unavailable", "unavailable");
+  const { x, y, width, height } = raw;
+  guard(typeof x === "number" && Number.isFinite(x) && typeof y === "number" && Number.isFinite(y) &&
+    typeof width === "number" && width > 0 && Number.isFinite(width) &&
+    typeof height === "number" && height > 0 && Number.isFinite(height), "window_bounds_unavailable");
+  return { x, y, width, height };
+}
+function usable(rows: unknown, key: string): readonly CuaRecord[] {
+  guard(Array.isArray(rows) && rows.length <= 4096 && rows.every(object), key, "unavailable");
+  return rows;
+}
+function unique(rows: readonly CuaRecord[]) {
+  guard(rows.length === 1 && rows[0], "focus_changed", "conflict");
+  safeState(rows[0]);
+  return rows[0];
+}
+function visibleElements(state: CuaRecord, needsSecureEvidence: boolean) {
+  guard(!state.degraded && !state.truncated && state.elements_complete !== false, "incomplete_accessibility", "unavailable");
+  const rows = usable(state.elements, "incomplete_accessibility");
+  guard(rows.length && (state.total_element_count == null || state.total_element_count === rows.length),
+    "incomplete_accessibility", "unavailable");
+  if (needsSecureEvidence) {
+    const editable = rows.filter(e => typeof e.role === "string" && /text|input|edit|entry|combo.?box/i.test(e.role));
+    const complete = state.elements_complete === true && editable.length > 0 && editable.every(e => e.is_password === false);
+    guard(state.secure_input === false || complete || rows.some(e => e.focused === true && e.is_password === false),
+      "secure_input_unknown", "unavailable");
+  }
+  const elements: Screen["elements"][number][] = [];
+  const geometry = [];
+  for (const item of rows) {
+    safeState(item);
+    const role = string(item.role, 64), label = string(item.label ?? "", 65_536, true);
+    guard(!protectedText.test((role + " " + label).normalize("NFKC")), "protected_screen");
+    // Never return values, URLs, screenshots, token handles, or a provider's raw result object.
+    if (item.hidden === true || item.visible === false) continue;
+    geometry.push([role, label, item.enabled, item.focused, item.frame]);
+    if (elements.length < 256) elements.push({ role, label: label.slice(0, 512) });
+  }
+  return { elements, layout: digest(JSON.stringify(geometry)) };
+}
+
+async function permissions(session: CuaSession, signal: AbortSignal) {
+  if (!session.needsPermissions) return;
+  const row = await session.call("check_permissions", { prompt: false, probe_direct_capture: false }, signal);
+  safeState(row);
+  guard(object(row.source) && row.source.attribution === "driver-daemon" &&
+    row.accessibility === true && row.screen_recording === true && row.screen_recording_capturable !== false,
+  "permissions_missing");
+}
+
+/** Bind to the OS foreground, not the first enumerated window. Neither a null z-index
+ * nor a model-supplied display/element constitutes proof of foreground ownership. */
+export async function observe(session: CuaSession, signal: AbortSignal) {
+  sameWindow(session, await session.witness(signal));
+  const { pid, windowId: window_id } = session.first;
+  await permissions(session, signal);
+  const applications = await session.call("list_apps", {}, signal);
+  safeState(applications);
+  const front = unique(usable(applications.apps, "application_unavailable").filter(row => row.active === true));
+  guard(front.pid === pid && front.running === true, "focus_changed", "conflict");
+  const application = string(front.name, 512);
+  const listing = await session.call("list_windows", { pid, on_screen_only: true }, signal);
+  safeState(listing);
+  const windows = usable(listing.windows, "window_unavailable").filter(w => w.pid === pid &&
+    w.is_on_screen === true && w.on_current_space !== false && w.minimized !== true);
+  const window = unique(windows.filter(w => w.window_id === window_id));
+  guard(window.app_name === application && !windows.some(w => w !== window &&
+    typeof w.z_index === "number" && typeof window.z_index === "number" && w.z_index > window.z_index),
+  "focus_changed", "conflict");
+  const title = string(window.title, 4096, true), box = bounds(window.bounds);
+  guard(!protectedText.test((application + " " + title).normalize("NFKC")), "protected_screen");
+  const size = await session.call("get_screen_size", {}, signal);
+  safeState(size);
+  const width = integer(size.width, 1, 131072), height = integer(size.height, 1, 131072);
+  const scale = size.scale_factor;
+  guard(typeof scale === "number" && scale > 0 && scale <= 10 && box.x < width && box.y < height &&
+    box.x + box.width > 0 && box.y + box.height > 0, "unknown_display");
+  const displays = Object.freeze([Object.freeze({ id: "primary", width, height, scale })]);
+  const state = await session.call("get_window_state", { pid, window_id, include_screenshot: false,
+    include_accessibility_tree: true, tree_format: "elements", max_elements: 1024, timeout_ms: 2400 }, signal);
+  safeState(state);
+  guard(state.pid === pid && state.window_id === window_id && (state.app_name == null || state.app_name === application) &&
+    (state.window_title == null || state.window_title === title) && (state.window_bounds == null ||
+      JSON.stringify(bounds(state.window_bounds)) === JSON.stringify(box)), "focus_changed", "conflict");
+  const { elements, layout } = visibleElements(state, session.first.secureInput === "accessibility");
+  const target = { kind: "window", pid, window_id };
+  const generation = digest(JSON.stringify([session.id, target, application, title, box, displays, layout]));
+  const focus: Focus = Object.freeze({ locked: false, secureInput: false, sensitive: false,
+    application, title, generation, displays });
+  checkFocus(focus);
+  sameWindow(session, await session.witness(signal));
+  return { focus, target, box, elements };
+}
+export type Observation = Awaited<ReturnType<typeof observe>>;
+
+export function validateAction(view: Observation, action: InputAction) {
+  checkFocus(view.focus, action);
+  if (action.kind === "click") {
+    const { x, y, width, height } = view.box;
+    guard(Number.isSafeInteger(action.x) && Number.isSafeInteger(action.y) &&
+      action.x >= Math.max(0, x) && action.y >= Math.max(0, y) &&
+      action.x < x + width && action.y < y + height, "outside_window");
+  }
+}
+
+/** Each branch issues exactly one native effect. Partial/unverifiable is not a receipt. */
+export async function sendInput(session: CuaSession, view: Observation, action: InputAction, signal: AbortSignal) {
+  validateAction(view, action);
+  const { target, box } = view;
+  const send = session.call;
+  if (action.kind === "clipboard") {
+    const reply = await send("clipboard_write", { text: action.text }, signal);
+    guard(reply.supported === true && reply.written_type === "text" && Array.isArray(reply.types) &&
+      !reply.error, "input_unconfirmed", "unavailable");
+    return;
+  }
+  const reply = action.kind === "click"
+    ? await send("click", { target, x: action.x - box.x, y: action.y - box.y,
+      button: "left", count: 1, delivery_mode: "foreground" }, signal)
+    : action.kind === "hotkey"
+      ? action.keys.length === 1 ? await send("press_key", { target, key: action.keys[0] }, signal)
+        : await send("hotkey", { target, keys: action.keys }, signal)
+      : await send("type_text", { target, text: action.text }, signal);
+  guard(reply.effect === "confirmed" && (reply.committed == null || reply.committed === "committed") &&
+    !reply.error, "input_unconfirmed", "unavailable");
+}
