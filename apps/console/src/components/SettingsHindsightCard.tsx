@@ -1,0 +1,207 @@
+import { useEffect, useState } from "react";
+import type { HindsightStatus, ModelRef, ProxyProfile } from "@pios/contracts";
+import {
+  FALLBACK_NOTICE, formatSyncCounts, hindsightErrorIsNetwork, hindsightErrorText, hindsightOperationLabel,
+  hindsightStateInfo,
+} from "../api/hindsight-format.ts";
+import { formatBytesMB, formatInstallPhaseLabel } from "../api/model-presets.ts";
+import type { HindsightActions } from "../state/useHindsightActions.ts";
+import { HindsightConfigFields } from "./HindsightConfigFields.tsx";
+import { HindsightInstallPanel } from "./HindsightInstallPanel.tsx";
+import { GoToProxyButton } from "./NetworkRetryHint.tsx";
+
+interface SettingsHindsightCardProps {
+  readonly status: HindsightStatus | null;
+  readonly actions: HindsightActions;
+  readonly proxies: readonly ProxyProfile[];
+  readonly allowedModels: readonly ModelRef[];
+}
+
+const TONE_CLASS: Readonly<Record<string, string>> = {
+  ok: " tag-ok", accent: " tag-accent", warn: " tag-warn", danger: " tag-danger", muted: "",
+};
+
+function Description() {
+  return (
+    <div className="set-row-desc hs-desc">
+      让员工按「意思」找回记忆，而不只是对关键词。个人习惯、部门项目、共享经验三层记忆仍然互相隔离；
+      临时聊天不会写进来；你删掉的记忆也不会被它再找回来。
+    </div>
+  );
+}
+
+export function SettingsHindsightCard({ status, actions, proxies, allowedModels }: SettingsHindsightCardProps) {
+  const [confirmRebuild, setConfirmRebuild] = useState(false);
+  const { refresh } = actions;
+
+  useEffect(() => { void refresh(); }, [refresh]);
+
+  if (!status) {
+    return (
+      <section className="set-card hs-card" id="settings-hindsight-card" data-hs-state="loading">
+        <div className="set-card-title"><span>语义记忆引擎</span></div>
+        <Description />
+        <div className="notice-box">
+          {actions.loadFailed ? "暂时读不到引擎状态，记忆照常用本机检索。" : "正在读取引擎状态…"}
+        </div>
+        {actions.loadFailed && (
+          <div><button type="button" className="btn btn-sm" onClick={() => void refresh()}>重新读取</button></div>
+        )}
+      </section>
+    );
+  }
+
+  const cfg = status.config;
+  const info = hindsightStateInfo(status.state);
+  const isLocal = cfg.mode === "local";
+  const installing = status.operation === "install" || status.state === "installing";
+  const otherOp = status.operation !== null && !installing ? status.operation : null;
+  const idle = status.operation === null && !installing && status.state !== "starting";
+  const errorText = status.state === "error" ? hindsightErrorText(status) : null;
+  const wasCancelled = status.lastError === "cancelled" && status.state !== "error" && !installing;
+  const needsInstall = cfg.enabled && isLocal && !status.installed && !installing;
+  const busy = actions.busyKey !== null;
+  const showRebuild = status.state === "ready" && idle;
+  const progress = status.progress;
+  const knownTotal = progress !== null && progress.totalBytes !== null && progress.totalBytes > 0;
+  const pct = knownTotal && progress ? Math.min(100, Math.round((progress.downloadedBytes / progress.totalBytes!) * 100)) : null;
+
+  return (
+    <section className="set-card hs-card" id="settings-hindsight-card" data-hs-state={status.state}>
+      <div className="set-card-title">
+        <span>语义记忆引擎</span>
+        <span className={`tag${TONE_CLASS[info.tone] ?? ""}`} data-hs-badge="true">{info.label}</span>
+      </div>
+      <Description />
+
+      <div className="set-row">
+        <div>
+          <div className="set-row-name">启用语义记忆引擎</div>
+          <div className="set-row-desc">开了才会考虑安装；关掉后记忆照常用本机检索，不删任何东西。</div>
+        </div>
+        <button
+          type="button"
+          id="switch-hs-enabled"
+          className="switch-btn"
+          role="switch"
+          aria-checked={cfg.enabled}
+          aria-label="启用语义记忆引擎"
+          disabled={busy || status.operation !== null}
+          onClick={() => void actions.configure({ enabled: !cfg.enabled })}
+        />
+      </div>
+
+      {!cfg.enabled && <div className="notice-box" data-hs-fallback="true">未开启。{FALLBACK_NOTICE}</div>}
+
+      {cfg.enabled && (
+        <>
+          {status.state !== "ready" && (
+            <div className="notice-box" data-hs-fallback="true">{FALLBACK_NOTICE}</div>
+          )}
+
+          <div className="hs-status-row">
+            {status.detail.trim() !== "" && <span className="field-help" data-hs-detail="true">{status.detail}</span>}
+            <span className="tag tabular" data-hs-counts="true">{formatSyncCounts(status)}</span>
+          </div>
+
+          {installing && (
+            <div className="cli-progress-box" data-hs-progress="install" role="status" aria-live="polite">
+              <div className="cli-progress-head">
+                <strong>{progress ? formatInstallPhaseLabel(progress.phase) : hindsightOperationLabel("install")}</strong>
+                {progress && (
+                  <span className="tabular cli-progress-bytes">
+                    {knownTotal
+                      ? `已下载 ${formatBytesMB(progress.downloadedBytes)} / ${formatBytesMB(progress.totalBytes!)}（${pct}%）`
+                      : `已下载 ${formatBytesMB(progress.downloadedBytes)}`}
+                  </span>
+                )}
+              </div>
+              {knownTotal && progress ? (
+                <progress className="cli-progress-bar" value={progress.downloadedBytes} max={progress.totalBytes!} aria-label="安装进度" />
+              ) : (
+                <progress className="cli-progress-bar" aria-label="正在安装" />
+              )}
+              <div className="hs-progress-foot">
+                <button
+                  type="button"
+                  className="btn btn-sm btn-danger-ghost"
+                  id="btn-hs-cancel"
+                  disabled={busy}
+                  onClick={() => void actions.cancel()}
+                >
+                  取消安装
+                </button>
+              </div>
+            </div>
+          )}
+
+          {(otherOp !== null || status.state === "starting") && !installing && (
+            <div className="cli-progress-box" data-hs-progress="op" role="status" aria-live="polite">
+              <div className="cli-progress-head">
+                <strong>{hindsightOperationLabel(otherOp ?? "start")}</strong>
+              </div>
+              <progress className="cli-progress-bar" aria-label="处理中" />
+            </div>
+          )}
+
+          {errorText && (
+            <div className="release-warn-box" role="alert" data-hs-error="true">{errorText}</div>
+          )}
+          {wasCancelled && <div className="notice-box" data-hs-cancelled="true">已取消安装，没有改动任何东西。</div>}
+
+          {needsInstall && (
+            <HindsightInstallPanel status={status} actions={actions} proxies={proxies} variant={errorText ? "retry" : "first"} />
+          )}
+
+          {idle && (showRebuild || (isLocal && status.installed)) && (
+            <div className="hs-actions" data-hs-actions="true">
+              {isLocal && status.installed && (
+                status.state === "ready" ? (
+                  <button type="button" className="btn btn-sm" id="btn-hs-stop" disabled={busy} onClick={() => void actions.stop()}>
+                    停止引擎
+                  </button>
+                ) : (
+                  <button type="button" className="btn btn-sm btn-primary" id="btn-hs-start" disabled={busy} onClick={() => void actions.start()}>
+                    {status.state === "error" ? "重新启动" : "启动引擎"}
+                  </button>
+                )
+              )}
+              {showRebuild && !confirmRebuild && (
+                <button type="button" className="btn btn-sm btn-soft" id="btn-hs-rebuild" disabled={busy} onClick={() => setConfirmRebuild(true)}>
+                  重建索引
+                </button>
+              )}
+              {errorText && hindsightErrorIsNetwork(status.lastError) && proxies.length === 0 && (
+                <GoToProxyButton scope="hindsight" />
+              )}
+            </div>
+          )}
+
+          {showRebuild && confirmRebuild && (
+            <div className="revoke-confirm-bar" data-hs-rebuild-confirm="true">
+              <span>
+                重建索引会按这台电脑上现有的记忆重新同步一遍，你的记忆不会丢，期间照常可用；耗时看记忆数量，多的话要等一会儿。
+              </span>
+              <div className="learning-inline-actions">
+                <button type="button" className="btn btn-sm" onClick={() => setConfirmRebuild(false)}>再想想</button>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  id="btn-hs-rebuild-confirm"
+                  disabled={busy}
+                  onClick={() => { void actions.rebuild().then(() => setConfirmRebuild(false)); }}
+                >
+                  确认重建
+                </button>
+              </div>
+            </div>
+          )}
+
+          {actions.actionError && <div className="notice-box warn" role="alert" data-hs-action-error="true">{actions.actionError}</div>}
+
+          <HindsightConfigFields status={status} actions={actions} allowedModels={allowedModels} />
+        </>
+      )}
+    </section>
+  );
+}

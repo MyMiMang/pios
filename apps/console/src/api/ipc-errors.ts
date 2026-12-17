@@ -66,7 +66,8 @@ export type CommandErrorContext =
   | "file_import"
   | "artifact_read"
   | "owner_org"
-  | "host_driver";
+  | "host_driver"
+  | "hindsight";
 
 export class ConsoleApiError extends Error {
   readonly code: ErrorCode | "transport_error";
@@ -182,6 +183,25 @@ export function formatHostDriverInlineError(code: ErrorCode | null): string | nu
   }
 }
 
+function hindsightErrorText(code: ErrorCode): string | null {
+  switch (code) {
+    case "busy":
+      return "语义记忆引擎正在安装、启动或重建索引，请等它结束后再操作。";
+    case "conflict":
+      return "现在的状态不适合这个操作（比如还没开启，或没有进行中的安装），已为你刷新最新状态。";
+    case "bad_request":
+      return "设置内容没有通过检查，请核对远程服务地址（须以 https:// 开头，或是本机地址）后再保存。";
+    case "denied":
+      return "安全保护拦截了这次操作，请检查服务地址和网络设置。";
+    case "proxy_unavailable":
+      return "所选固定代理不存在或连不上，请换一个，或选「不设代理」。";
+    case "not_installed":
+      return "还没有安装，请先点「一键安装」。";
+    default:
+      return cliSpecificText(code);
+  }
+}
+
 function channelUpdateErrorText(code: ErrorCode | "transport_error"): string | null {
   switch (code) {
     case "conflict":
@@ -216,6 +236,10 @@ export function mapErrorCodeToChinese(
   if (context === "cli_manage" && code !== "transport_error") {
     const specific = cliSpecificText(code);
     if (specific) return specific;
+  }
+  if (context === "hindsight" && code !== "transport_error") {
+    const text = hindsightErrorText(code);
+    if (text) return text;
   }
   if (context === "channel_update") {
     const text = channelUpdateErrorText(code);

@@ -12,6 +12,7 @@ interface HostLiveSyncParams {
   readonly onCliChanged?: (channelKind: CliChannelKind | "all") => Promise<void>;
   readonly onDriverChanged?: () => Promise<void>;
   readonly onRuntimeChanged?: () => Promise<void>;
+  readonly onHindsightChanged?: () => Promise<void>;
 }
 
 const LONG_POLL_MS = 4000;
@@ -45,6 +46,7 @@ export function useHostLiveSync({
   onCliChanged,
   onDriverChanged,
   onRuntimeChanged,
+  onHindsightChanged,
 }: HostLiveSyncParams): readonly StreamDraft[] {
   const [streams, setStreams] = useState<readonly StreamDraft[]>([]);
   const reconcileRef = useRef(onReconcile);
@@ -55,6 +57,8 @@ export function useHostLiveSync({
   driverChangedRef.current = onDriverChanged;
   const runtimeChangedRef = useRef(onRuntimeChanged);
   runtimeChangedRef.current = onRuntimeChanged;
+  const hindsightChangedRef = useRef(onHindsightChanged);
+  hindsightChangedRef.current = onHindsightChanged;
   const initCursorRef = useRef(initialCursor);
   initCursorRef.current = initialCursor;
   const initializedRef = useRef(initialized);
@@ -139,6 +143,7 @@ export function useHostLiveSync({
               await cliChangedRef.current?.("all");
               await driverChangedRef.current?.();
               await runtimeChangedRef.current?.();
+              await hindsightChangedRef.current?.();
               if (initializedRef.current) await reconcileRef.current();
             } catch {
               // Retry on next cycle.
@@ -152,6 +157,7 @@ export function useHostLiveSync({
           let touchedDrafts = false;
           let sawDriverChanged = false;
           let sawRuntimeChanged = false;
+          let sawHindsightChanged = false;
           const cliChangedKinds = new Set<CliChannelKind>();
 
           for (const frame of page.frames) {
@@ -165,6 +171,11 @@ export function useHostLiveSync({
             }
             if (frame.kind === "runtime.changed") {
               sawRuntimeChanged = true;
+              continue;
+            }
+            // Engine status changes never become chat drafts or bubbles.
+            if (frame.kind === "hindsight.changed") {
+              sawHindsightChanged = true;
               continue;
             }
             const key = `${frame.runId}:${frame.attempt}`;
@@ -215,6 +226,13 @@ export function useHostLiveSync({
           if (sawRuntimeChanged && !cancelled) {
             try {
               await runtimeChangedRef.current?.();
+            } catch {
+              // Follow-up poll will recover.
+            }
+          }
+          if (sawHindsightChanged && !cancelled) {
+            try {
+              await hindsightChangedRef.current?.();
             } catch {
               // Follow-up poll will recover.
             }

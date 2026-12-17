@@ -116,6 +116,7 @@ export function App() {
           mcpExtensions={data.mcpExtensions}
           policySavingKey={app.policySavingKey}
           toolsAdmin={app.toolsAdmin}
+          hindsight={app.hindsight}
           privateScopes={data.privateScopes}
           memorySyncSeq={app.memorySyncSeq}
           memoryBusyId={app.learning.ruleBusyId}

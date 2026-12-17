@@ -2,7 +2,7 @@ import type {
   ApiDiscoveryInput, ApprovalId, ApprovalKind, ArtifactId, ArtifactPreview, ArtifactSummary,
   BrowserSessionView, ChannelTestResult, CliChannelKind, CliStatus, CompanyCommand, CompanyKind,
   CompanySetup, ConsoleSnapshot, DepartmentId, DepartmentView, DiscoveryResult, EventPage,
-  EvolutionView, HostDriverStatus, Identity, ImportedFileSummary, ImportInput, InboxMessage, McpExtensionView,
+  EvolutionView, HindsightPatch, HindsightStatus, HostDriverStatus, Identity, ImportedFileSummary, ImportInput, InboxMessage, McpExtensionView,
   McpProbe, McpToolBinding, MemoryId, MemoryPartition, MemoryView, MessageId, MessageInput,
   MessageResult, MissionId, MissionTree, ModelPick, ModelReceipt, ModelRef, PageSummary,
   PrivateScope, PromotionView, ProposalId, ProposalInput, ProposalView, RoleId, RoleProfile,
@@ -187,10 +187,21 @@ export interface HireInput {
   readonly task: string;
 }
 
+export interface HindsightTransport {
+  status(): Promise<HindsightStatus>;
+  configure(patch: HindsightPatch): Promise<HindsightStatus>;
+  install(): Promise<HindsightStatus>;
+  cancel(): Promise<HindsightStatus>;
+  start(): Promise<HindsightStatus>;
+  stop(): Promise<HindsightStatus>;
+  rebuild(): Promise<HindsightStatus>;
+}
+
 export type ChannelUpdateChange = Extract<SettingsChange, { kind: "channel.update" }>;
 
 export interface ConsoleTransport {
   readonly mode: "host" | "demo";
+  readonly hindsight?: HindsightTransport;
   load(): Promise<ConsoleProjection>;
   refreshRuntimeView?(): Promise<ConsoleProjection>;
   refreshScenes?(): Promise<ConsoleProjection>;

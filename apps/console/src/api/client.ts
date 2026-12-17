@@ -9,6 +9,7 @@ import type {
 } from "@pios/contracts";
 import { connect } from "../handshake.ts";
 import { emptyHostSnapshot, projectHostSnapshot } from "./host-projection.ts";
+import { createHostHindsight } from "./host-hindsight.ts";
 import { createHostToolsAdmin } from "./host-tools-admin.ts";
 import { ConsoleApiError, parseIpcEnvelope, type CommandErrorContext } from "./ipc-errors.ts";
 import type {
@@ -220,6 +221,7 @@ function createHostTransport(invokeRaw: HostCommandInvoke): ConsoleTransport {
 
   return {
     mode: "host",
+    hindsight: createHostHindsight(callBusiness),
     async load() {
       return syncAll();
     },

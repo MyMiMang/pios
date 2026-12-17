@@ -15,6 +15,7 @@ import {
 import { useDemoActions } from "./useDemoActions.ts";
 import { isLearningTriggerEvent, useHostLiveSync } from "./useHostLiveSync.ts";
 import { useLearningActions } from "./useLearningActions.ts";
+import { useHindsightActions } from "./useHindsightActions.ts";
 import { useModelWorkbenchActions } from "./useModelWorkbenchActions.ts";
 import { useToolsAdminActions } from "./useToolsAdminActions.ts";
 
@@ -172,6 +173,7 @@ export function useConsoleApp() {
   const cliChangedHandlerRef = useRef<() => Promise<void>>(async () => {});
   const driverChangedHandlerRef = useRef<() => Promise<void>>(async () => {});
   const runtimeChangedHandlerRef = useRef<() => Promise<void>>(async () => {});
+  const hindsightChangedHandlerRef = useRef<() => Promise<void>>(async () => {});
 
   const activeStreams = useHostLiveSync({
     transport,
@@ -182,6 +184,7 @@ export function useConsoleApp() {
     onCliChanged: () => cliChangedHandlerRef.current(),
     onDriverChanged: () => driverChangedHandlerRef.current(),
     onRuntimeChanged: () => runtimeChangedHandlerRef.current(),
+    onHindsightChanged: () => hindsightChangedHandlerRef.current(),
   });
 
   const executiveChannels = data?.runtimeView
@@ -522,6 +525,9 @@ export function useConsoleApp() {
   });
   driverChangedHandlerRef.current = toolsAdmin.handleDriverChanged;
 
+  const hindsight = useHindsightActions({ transport, showToast });
+  hindsightChangedHandlerRef.current = hindsight.handleChanged;
+
   const openImportInFiles = useCallback((importId: string) => {
     setFilesTab("imports");
     setSelectedImportId(importId);
@@ -530,7 +536,7 @@ export function useConsoleApp() {
   }, []);
 
   return {
-    gate, data, activeStreams, executiveChannels, memorySyncSeq, learning, modelWorkbench, toolsAdmin,
+    gate, data, activeStreams, executiveChannels, memorySyncSeq, learning, modelWorkbench, toolsAdmin, hindsight,
     view, setView, settingsOpen, setSettingsOpen, settingsTab, setSettingsTab,
     drawerOpen, setDrawerOpen, exampleMenuOpen, setExampleMenuOpen,
     selectedRoleId, setSelectedRoleId, selectedArtifactId, setSelectedArtifactId,

@@ -6,6 +6,7 @@ import { findChannelModel, formatFullModelDisplay } from "./catalog.ts";
 import { applyPauseMission, applyResumeMission, applySubmitMessage } from "./demo-actions.ts";
 import { applyDemoChannelUpdate } from "./demo-channel-update.ts";
 import { createDemoCliSim } from "./demo-cli-sim.ts";
+import { createDemoHindsight } from "./demo-hindsight.ts";
 import {
   createDefaultDemoProjection, createEmptyDemoProjection, createOnboardingDemoProjection,
 } from "./demo-data.ts";
@@ -41,6 +42,7 @@ export function createDemoTransport(
   const prePauseAllMissions = new Set<string>();
   const ctx = { nextId, nowHHMM, prevStatusLabels };
   const cliSim = createDemoCliSim({ get: () => state, set: next => { state = next; } });
+  const hindsightSim = createDemoHindsight();
   const toolsAdminSim = createDemoToolsAdmin({
     get: () => state, set: next => { state = next; }, nextId, nowHHMM,
   });
@@ -86,6 +88,7 @@ export function createDemoTransport(
 
   return {
     mode: "demo",
+    hindsight: hindsightSim.api,
     async load() { return state; },
     async refreshRuntimeView() {
       if (state.runtimeView) {
@@ -444,6 +447,7 @@ export function createDemoTransport(
     async loadScenario(scenario) {
       cliSim.clearAll();
       toolsAdminSim.resetBodies();
+      hindsightSim.reset();
       state = scenario === "onboarding"
         ? createOnboardingDemoProjection()
         : scenario === "empty"

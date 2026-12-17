@@ -9,6 +9,7 @@ import type { PrivateScopeOption } from "../api/learning-format.ts";
 import type { ConsoleSettings, SettingsTab, ThemePref } from "../api/types.ts";
 import { subscribeProxySetup } from "../state/proxy-shortcut.ts";
 import type { ModelWorkbenchActions } from "../state/useModelWorkbenchActions.ts";
+import type { HindsightActions } from "../state/useHindsightActions.ts";
 import type { ToolsAdminActions } from "../state/useToolsAdminActions.ts";
 import { ArrowLeftIcon, CpuIcon, DbIcon, InfoIcon, MonitorIcon } from "./Icons.tsx";
 import { SettingsMemoryPanel } from "./SettingsMemoryPanel.tsx";
@@ -29,6 +30,7 @@ interface SettingsWorkbenchProps {
   readonly mcpExtensions: readonly McpExtensionView[];
   readonly policySavingKey: keyof ToolSwitches | null;
   readonly toolsAdmin: ToolsAdminActions;
+  readonly hindsight: HindsightActions;
   readonly privateScopes: readonly PrivateScopeOption[];
   readonly memorySyncSeq: number;
   readonly memoryBusyId: string | null;
@@ -74,6 +76,7 @@ export function SettingsWorkbench({
   mcpExtensions,
   policySavingKey,
   toolsAdmin,
+  hindsight,
   privateScopes,
   memorySyncSeq,
   memoryBusyId,
@@ -159,6 +162,9 @@ export function SettingsWorkbench({
               privateScopes={privateScopes}
               memorySyncSeq={memorySyncSeq}
               memoryBusyId={memoryBusyId}
+              hindsight={hindsight}
+              proxies={runtimeView?.proxies ?? []}
+              allowedModels={company.allowedModels}
               onToggleSetting={k => onToggleSetting(k)}
               onSetTheme={onSetTheme}
               onSearchMemory={onSearchMemory}
@@ -185,6 +191,10 @@ export function SettingsWorkbench({
                 <div className="set-row">
                   <div><div className="set-row-name">独立存储边界</div><div className="set-row-desc">独享独立数据目录与本机私有通道，不导入旧软件聊天记录，也不共享端口。</div></div>
                   <span className="tag tag-ok">已隔离</span>
+                </div>
+                <div className="set-row">
+                  <div><div className="set-row-name">开源组件</div><div className="set-row-desc">语义记忆引擎基于开源 Hindsight 1.3.0。</div></div>
+                  <span className="tag">开源</span>
                 </div>
               </section>
             </>

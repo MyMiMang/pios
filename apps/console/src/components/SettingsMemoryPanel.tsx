@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { MemoryId, MemoryPartition, MemoryView, PrivateScope } from "@pios/contracts";
+import type { MemoryId, MemoryPartition, MemoryView, ModelRef, PrivateScope, ProxyProfile } from "@pios/contracts";
 import {
   formatMemoryLayerLabel, formatShortDateTime, type PrivateScopeOption,
 } from "../api/learning-format.ts";
 import type { ConsoleSettings, ThemePref } from "../api/types.ts";
+import type { HindsightActions } from "../state/useHindsightActions.ts";
+import { SettingsHindsightCard } from "./SettingsHindsightCard.tsx";
 
 interface SettingsMemoryPanelProps {
   readonly isDemo: boolean;
@@ -12,6 +14,9 @@ interface SettingsMemoryPanelProps {
   readonly privateScopes: readonly PrivateScopeOption[];
   readonly memorySyncSeq: number;
   readonly memoryBusyId: string | null;
+  readonly hindsight: HindsightActions;
+  readonly proxies: readonly ProxyProfile[];
+  readonly allowedModels: readonly ModelRef[];
   readonly onToggleSetting: (key: "deptMemoryOn" | "sharedExpOn") => void;
   readonly onSetTheme: (pref: ThemePref) => void;
   readonly onSearchMemory: (input: {
@@ -38,6 +43,9 @@ export function SettingsMemoryPanel({
   privateScopes,
   memorySyncSeq,
   memoryBusyId,
+  hindsight,
+  proxies,
+  allowedModels,
   onToggleSetting,
   onSetTheme,
   onSearchMemory,
@@ -134,6 +142,13 @@ export function SettingsMemoryPanel({
         <h1>记忆与数据</h1>
         <p className="settings-sub">你的习惯、各个部门手头的项目资料和共享经验完全分开放，不会串味也不会乱翻。</p>
       </div>
+
+      <SettingsHindsightCard
+        status={hindsight.status}
+        actions={hindsight}
+        proxies={proxies}
+        allowedModels={allowedModels}
+      />
 
       {isDemo ? (
         <section className="set-card">
