@@ -138,15 +138,15 @@
 | 位置 | 单一职责 |
 | --- | --- |
 | `apps/console/src/{handshake,App,main}.tsx`、`components/StartupGate.tsx` | 启动验签门禁、外链拦截、主导航壳（聊天 / 部门 / 文件 / 成长）与全屏设置入口 |
-| `apps/console/src/api/{client,ipc-errors,host-projection,types}.ts` | `IpcResult` 严解包、按场景通俗中文错误映射、M1–M9 全量业务命令封装与实时状态投影 |
-| `apps/console/src/api/{catalog,provider-presets,host-tools-admin,tools-format,tools-admin-format,learning-format}.ts` | 允许模型池派生、厂商预设、18+4 条工具/驱动管理 IPC、工具/浏览器/驱动状态译文、文件导入编码、规矩与记忆格式化 |
-| `apps/console/src/api/{demo-data,demo-transport,demo-actions,demo-tools-admin}.ts` | 仅限开发态 `?demo=1` 的离线交互演示传输层与工具/驱动模拟（不进入真实宿主路径） |
-| `apps/console/src/state/{useConsoleApp,useHostLiveSync,useModelWorkbenchActions,useToolsAdminActions,useLearningActions,useDemoActions,console-helpers}.ts` | 主台状态管理、`events.after` + `stream.after`（含 `cli.changed` / `driver.changed`）双游标长轮询对账与各业务动作 Hook |
+| `apps/console/src/api/{client,ipc-errors,host-projection,types}.ts` | `IpcResult` 严解包、按场景通俗中文错误映射（含限额/限流）、M1–M10 全量业务命令封装与实时状态投影 |
+| `apps/console/src/api/{catalog,provider-presets,host-tools-admin,tools-format,tools-admin-format,learning-format}.ts` | 允许模型池派生、回执切号轨迹格式化、厂商预设、工具/驱动管理 IPC、文件导入编码、规矩与记忆格式化 |
+| `apps/console/src/api/{demo-data,demo-runtime,demo-transport,demo-actions,demo-tools-admin}.ts` | 仅限开发态 `?demo=1` 的离线交互演示传输层与运行/工具/驱动模拟（不进入真实宿主路径） |
+| `apps/console/src/state/{useConsoleApp,useHostLiveSync,useModelWorkbenchActions,useToolsAdminActions,useLearningActions,useDemoActions,console-helpers}.ts` | 主台状态管理、`events.after` + `stream.after`（含 `cli.changed` / `driver.changed` / `runtime.changed`）双游标长轮询对账与各业务动作 Hook |
 | `apps/console/src/components/{OnboardingView,OnboardingChannelStep}.tsx` | 空库首次启动两步引导（厂商预设/拉模型/测通/CLI 安装登录 → 初始化公司与总经理） |
-| `apps/console/src/components/{ChatView,ChatCards,ChatImportPicker,ModelPickerPopover,ActionDialogs}.tsx` | 聊天流、冻结模型回执与流式回复、本机参考资料导入与双色附件胶囊、底部模型/思考切换、穿透确认与待核实卡片 |
+| `apps/console/src/components/{ChatView,ChatCards,ChatImportPicker,ModelPickerPopover,ActionDialogs}.tsx` | 聊天流、冻结模型回执与自动切号轨迹、本机参考资料导入与双色附件胶囊、底部模型/思考切换、穿透确认与待核实卡片 |
 | `apps/console/src/components/{DepartmentsView,DepartmentManageDialogs,RoleProfileFormFields,HostBrowserPanel,FilesView,FilePreviewPane}.tsx` | 部门实时现场与老板建部/招人/换模/停用/归档、独立浏览器接管/交回、成品与导入资料纯文本安全阅读、续改与导出 |
 | `apps/console/src/components/{GrowthView,GrowthEvolutionColumn,GrowthProposeCard,GrowthRulesColumn}.tsx` | 真实证据改进提案/历史覆盖率回放/限次试用/采纳/一键撤回（软件建议仅人审）与永久墓碑规矩库 |
-| `apps/console/src/components/{SettingsWorkbench,SettingsModelsPanel,ApiChannelComposer,ApiChannelsManager,DiscoveredModelsPicker,CliToolsSection,CliToolCard,CustomProxyPicker,SettingsProxiesCard,SettingsAllowedModelsCard}.tsx` | 全屏左右两栏「设置 › 模型与账号」完整工作台（8 厂商预设、发现测通删改、4 大 CLI 安装登录探测、固定代理与模型池） |
+| `apps/console/src/components/{SettingsWorkbench,SettingsModelsPanel,ApiChannelComposer,ApiChannelsManager,ChannelFailoverPanel,DiscoveredModelsPicker,CliToolsSection,CliToolCard,CustomProxyPicker,SettingsProxiesCard,SettingsAllowedModelsCard}.tsx` | 全屏左右两栏「设置 › 模型与账号」完整工作台（8 厂商预设、发现测通删改、4 大 CLI 安装登录探测、同渠道多账号自动切号与冷却管理、固定代理与模型池） |
 | `apps/console/src/components/{SettingsToolsPanel,SettingsHostDriverCard,SettingsSkillsSection,SettingsMcpSection,SettingsMemoryPanel}.tsx` | 「设置 › 工具与电脑」（三大引擎能力、独立本机驱动安装/进度/取消/卸载与权限指引、版本化技能库、私有 MCP 管理）与三层记忆设置 |
 | `apps/console/src/{style.css,styles/{tokens,shell,views,integration,learning,models,tools-admin}.css}` | 浅色/深色主题变量、响应式桌面与移动端布局样式 |
 
