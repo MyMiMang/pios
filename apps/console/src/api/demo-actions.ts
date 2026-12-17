@@ -16,7 +16,8 @@ export function applySubmitMessage(
   ctx: DemoActionContext,
   content: string,
   targetMissionId?: MissionId,
-  attachedFiles?: readonly string[]
+  attachedFiles?: readonly string[],
+  importedFileNames?: readonly string[],
 ): ConsoleProjection {
   const text = content.trim();
   if (!text) return state;
@@ -29,6 +30,7 @@ export function applySubmitMessage(
     time,
     text,
     ...(attachedFiles && attachedFiles.length > 0 ? { files: attachedFiles } : {}),
+    ...(importedFileNames && importedFileNames.length > 0 ? { importedFileNames } : {}),
   };
 
   if (/^(以后|从现在起|定条规矩|记住)/.test(text) && !targetMissionId) {

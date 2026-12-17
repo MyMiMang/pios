@@ -57,7 +57,12 @@ export type CommandErrorContext =
   | "artifact_revise"
   | "learning_rule"
   | "learning_memory"
-  | "learning_evolution";
+  | "learning_evolution"
+  | "tools_skills"
+  | "tools_mcp"
+  | "file_import"
+  | "artifact_read"
+  | "owner_org";
 
 export class ConsoleApiError extends Error {
   readonly code: ErrorCode | "transport_error";
@@ -132,9 +137,15 @@ export function mapErrorCodeToChinese(
       : "服务已连通，但未在模型列表里找到指定型号。";
   }
   if (code === "request_timeout") {
+    if (context === "tools_mcp") {
+      return "连接这个本地扩展超时，请确认扩展服务已经在本机启动运行。";
+    }
     return "连接超时，请检查网络、服务地址或固定代理后再试。";
   }
   if (code === "transport_failed") {
+    if (context === "tools_mcp") {
+      return "连不上这个本地扩展服务，请检查服务是否已启动以及端口和路径是否填写正确。";
+    }
     return context === "api_discovery" || context === "api_test"
       ? "连不上这个地址，请检查网址是否填写正确，或本地服务是否已经启动。"
       : "网络连接失败，请检查网络和代理设置后再试。";
@@ -217,10 +228,25 @@ export function mapErrorCodeToChinese(
     if (context === "learning_evolution") {
       return "这条改进建议的状态刚刚变化（例如试用已计次或已到期），或同主题已有更新版本。已为你刷新最新状态。";
     }
+    if (context === "tools_skills") {
+      return "这个技能刚刚发布了新版本，已帮你刷新到最新版，请核对后再发布。";
+    }
+    if (context === "tools_mcp") {
+      return "更换扩展地址必须重新填写访问令牌，系统绝不把旧令牌发给新地址；或当前配置已更新，请确认后再试。";
+    }
+    if (context === "file_import") {
+      return "参考资料库已达上限（最多 200 份），请先移除不再需要的旧资料后再导入。";
+    }
+    if (context === "owner_org") {
+      return "这个部门还有没做完的工作或待你确认的卡片（或岗位状态刚变动），请先处理完再操作；已为你同步最新状态。";
+    }
     return "当前状态刚刚有新变化，已帮你同步到最新内容，请核对后再操作。";
   }
 
   if (code === "unavailable") {
+    if (context === "tools_mcp") {
+      return "暂时连不上这个本地扩展服务，请确认扩展已启动且接口协议兼容。";
+    }
     if (context === "tools_policy" || context === "browser_control" || context === "browser_release") {
       return "本机尚未配备可用的独立浏览器或桌面引擎，当前不可开启使用。";
     }
@@ -228,6 +254,12 @@ export function mapErrorCodeToChinese(
   }
 
   if (code === "denied") {
+    if (context === "tools_mcp") {
+      return "安全保护拦截了这个地址：私有扩展仅限本机回环地址（127.0.0.1），禁止外部域名或附带参数。";
+    }
+    if (context === "owner_org") {
+      return "所选模型或工具能力不在公司允许范围内，或该岗位不可直接停用（总经理与部门负责人不可单独停用）。";
+    }
     if (context === "api_discovery" || context === "api_test") {
       return "安全保护拦截了这个地址，请确认使用安全的线上网址或本机服务地址，且不要在网址里附带账号密码或参数。";
     }
@@ -287,10 +319,25 @@ export function mapErrorCodeToChinese(
     if (context === "learning_evolution") {
       return "请检查主题代号、问题与做法说明、至少勾选一条真实记录与一项核查要点，或核对试用次数（1–100 次）与有效期（1–30 天）。";
     }
+    if (context === "tools_skills") {
+      return "请检查技能标识（小写字母开头、仅含字母数字和单个短横线，最多 32 字）与正文是否填写完整。";
+    }
+    if (context === "tools_mcp") {
+      return "请检查扩展标识、本机回环地址（如 http://127.0.0.1:端口/路径）、访问令牌（16 位以上字符）以及工具映射是否填写正确。";
+    }
+    if (context === "file_import") {
+      return "文件大小不能超过 4 MB，且文件名不能包含路径符号，请检查后重试。";
+    }
+    if (context === "owner_org") {
+      return "请把部门或岗位的名称、职责、人设和模型信息填写完整后再提交。";
+    }
     return "填写的信息格式有误，请检查名称、接口地址、代理格式或必填项后再试。";
   }
 
   if (code === "unauthorized") {
+    if (context === "tools_mcp") {
+      return "本地扩展拒绝了这个访问令牌，请核对后重试。";
+    }
     if (context === "api_discovery" || context === "api_test") {
       return "密钥无效或无权访问，请检查访问密钥后再试。";
     }
@@ -314,6 +361,12 @@ export function mapErrorCodeToChinese(
     case "circuit_open":
       return "这一步连续失败太多次，已自动停下来保护，请检查模型渠道后再试。";
     case "integrity_error":
+      if (context === "artifact_read" || context === "file_import") {
+        return "文件完整性校验未通过，为保护数据安全已停止读取。";
+      }
+      if (context === "tools_skills") {
+        return "该技能历史版本校验异常，为保障安全已停止读取。";
+      }
       return "文件校验未通过，为保护数据安全已停止读取。";
     case "origin_denied":
     case "replay":

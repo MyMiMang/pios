@@ -4,6 +4,7 @@ import type {
   ModelPick, RoleId, RoleView, RunId, SegmentId, TaskId, VersionId,
 } from "@pios/contracts";
 import { createDefaultDemoRuntime, createOnboardingDemoRuntime } from "./demo-runtime.ts";
+import { createInitialDemoToolsAdmin } from "./demo-tools-admin.ts";
 import { emptyHostSnapshot } from "./host-projection.ts";
 import type {
   ApprovalDisplay, BossRule, ChatItem, ConsoleProjection, ConsoleSettings,
@@ -86,11 +87,16 @@ export function createDemoSettings(): ConsoleSettings {
 
 export function createOnboardingDemoProjection(): ConsoleProjection {
   const { runtimeView, cliStatus } = createOnboardingDemoRuntime();
+  const toolsAdmin = createInitialDemoToolsAdmin();
   return {
     initialized: false,
     runtimeView,
     cliStatus,
     toolPolicy: null,
+    toolCapabilities: toolsAdmin.toolCapabilities,
+    importedFiles: [],
+    skills: [],
+    mcpExtensions: [],
     ruleBook: null,
     evolution: null,
     privateScopes: [],
@@ -114,6 +120,7 @@ export function createOnboardingDemoProjection(): ConsoleProjection {
 
 export function createEmptyDemoProjection(): ConsoleProjection {
   const { runtimeView, cliStatus } = createDefaultDemoRuntime();
+  const toolsAdmin = createInitialDemoToolsAdmin();
   const execPick: ModelPick = { provider: "api", model: "claude-opus-4-6", thinking: "high", fast: true };
   const executive = makeRole({
     id: "role-gm",
@@ -158,6 +165,10 @@ export function createEmptyDemoProjection(): ConsoleProjection {
     runtimeView,
     cliStatus,
     toolPolicy: null,
+    toolCapabilities: toolsAdmin.toolCapabilities,
+    importedFiles: toolsAdmin.importedFiles,
+    skills: toolsAdmin.skills,
+    mcpExtensions: toolsAdmin.mcpExtensions,
     ruleBook: null,
     evolution: null,
     privateScopes: [],
@@ -184,6 +195,7 @@ export function createEmptyDemoProjection(): ConsoleProjection {
 
 export function createDefaultDemoProjection(): ConsoleProjection {
   const { runtimeView, cliStatus } = createDefaultDemoRuntime();
+  const toolsAdmin = createInitialDemoToolsAdmin();
   const now = Date.now();
   const gmPick: ModelPick = { provider: "api", model: "claude-opus-4-6", thinking: "high", fast: true };
   const agyPick: ModelPick = { provider: "antigravity", model: "gemini-4-neon", thinking: "xhigh", fast: false };
@@ -404,6 +416,20 @@ export function createDefaultDemoProjection(): ConsoleProjection {
   ];
 
   const scenes: Record<string, SpecialistScene> = {
+    [headLaunch.id]: {
+      roleId: headLaunch.id, status: "working", statusLabel: "统筹把关中",
+      task: "统筹春季新品发布会全案与排期，审阅员工交付并把控外发红线。",
+      hasBrowser: false, takeover: "idle",
+      docPreview: ["当前统筹 3 位员工：排期员、策划员、复核员。", "严格执行「先别往外发」要求，把关所有草稿。"],
+      steps: ["14:05 由总经理任命为发布部负责人", "14:20 发现排期撞车后临时加派复核员"],
+    },
+    [headOps.id]: {
+      roleId: headOps.id, status: "working", statusLabel: "常设统筹中",
+      task: "统筹华东客户续费复盘，确保结论有出处、一页讲清。",
+      hasBrowser: false, takeover: "idle",
+      docPreview: ["常设运营部负责人，负责日常客户复盘与经营简报。", "当前统筹分析员与撰稿员 2 位员工。"],
+      steps: ["14:16 接收 Q1 华东客户续费复盘任务"],
+    },
     [empSched.id]: {
       roleId: empSched.id, status: "working", statusLabel: "核对排期中",
       task: "对照原始排期表和上海展馆公开档期，把搭建、彩排和开场时间全部理顺不撞车。",
@@ -557,7 +583,10 @@ export function createDefaultDemoProjection(): ConsoleProjection {
   ];
 
   return {
-    initialized: true, runtimeView, cliStatus, toolPolicy: null, ruleBook: null, evolution: null, privateScopes: [], workerScenes: [],
+    initialized: true, runtimeView, cliStatus, toolPolicy: null,
+    toolCapabilities: toolsAdmin.toolCapabilities, importedFiles: toolsAdmin.importedFiles,
+    skills: toolsAdmin.skills, mcpExtensions: toolsAdmin.mcpExtensions,
+    ruleBook: null, evolution: null, privateScopes: [], workerScenes: [],
     completedFinalArtifactIds: recent.map(a => a.id),
     snapshot, artifacts: recent, missionTrees: {}, unresolvedEffects: [],
     chat, missionNotes, approvals, scenes, fileDetails, learnings, rules,

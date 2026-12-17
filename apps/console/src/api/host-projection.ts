@@ -1,7 +1,8 @@
 import type {
-  ArtifactId, ArtifactSummary, CliStatus, CompanyId, ConsoleSnapshot, EvolutionView, Id, MessageId,
-  MessageResult, Mission, MissionTree, ModelPick, PageSummary, RoleId, RuleBook, Run, RuntimeView,
-  SegmentId, ToolPolicy, VersionId, WorkerScene,
+  ArtifactId, ArtifactSummary, CliStatus, CompanyId, ConsoleSnapshot, EvolutionView, Id,
+  ImportedFileSummary, McpExtensionView, MessageId, MessageResult, Mission, MissionTree, ModelPick,
+  PageSummary, RoleId, RuleBook, Run, RuntimeView, SegmentId, SkillSummary, ToolCapabilities,
+  ToolPolicy, VersionId, WorkerScene,
 } from "@pios/contracts";
 import { deriveExecutiveModelCatalog, formatModelWithThinking } from "./catalog.ts";
 import { collectPrivateScopeOptions } from "./learning-format.ts";
@@ -142,6 +143,10 @@ export function projectHostSnapshot(params: {
   readonly runtimeView: RuntimeView | null;
   readonly cliStatus: CliStatus | null;
   readonly toolPolicy: ToolPolicy | null;
+  readonly toolCapabilities: ToolCapabilities | null;
+  readonly importedFiles: readonly ImportedFileSummary[];
+  readonly skills: readonly SkillSummary[];
+  readonly mcpExtensions: readonly McpExtensionView[];
   readonly ruleBook: RuleBook | null;
   readonly evolution: EvolutionView | null;
   readonly workerScenes: readonly WorkerScene[];
@@ -152,8 +157,9 @@ export function projectHostSnapshot(params: {
   readonly messageResults: Readonly<Record<string, MessageResult>>;
 }): ConsoleProjection {
   const {
-    initialized, snapshot, runtimeView, cliStatus, toolPolicy, ruleBook, evolution, workerScenes,
-    releasedSummaries, artifacts, missionTrees, completedTrees, messageResults,
+    initialized, snapshot, runtimeView, cliStatus, toolPolicy, toolCapabilities, importedFiles,
+    skills, mcpExtensions, ruleBook, evolution, workerScenes, releasedSummaries, artifacts,
+    missionTrees, completedTrees, messageResults,
   } = params;
   const catalog = runtimeView
     ? deriveExecutiveModelCatalog(runtimeView, snapshot.company.allowedModels)
@@ -271,6 +277,7 @@ export function projectHostSnapshot(params: {
       const art = artifactById.get(attId);
       return art ? `${art.title}（第 ${art.version} 版）` : `附件 ${attId.slice(0, 8)}`;
     });
+    const importedFileNames = (msg.importedFiles ?? []).map(f => f.name);
     chat.push({
       id: msg.id,
       messageId: msg.id,
@@ -278,6 +285,7 @@ export function projectHostSnapshot(params: {
       time: fmtHHMM(msg.createdAt),
       text: msg.content,
       ...(fileLabels.length > 0 ? { files: fileLabels } : {}),
+      ...(importedFileNames.length > 0 ? { importedFileNames } : {}),
     });
 
     const msgReplies = repliesByMsg.get(msg.id) ?? [];
@@ -382,6 +390,25 @@ export function projectHostSnapshot(params: {
 
   const scenes: Record<string, SpecialistScene> = {};
   for (const dept of snapshot.departments) {
+    const headRun = snapshot.running.find(r => r.roleId === dept.head.id);
+    const headSt = dept.lifecycle === "archived"
+      ? { status: "paused" as const, label: "已归档" }
+      : headRun
+        ? runStateLabel(headRun.state)
+        : { status: "done" as const, label: dept.kind === "standing" ? "常设待命" : "统筹中" };
+    scenes[dept.head.id] = {
+      roleId: dept.head.id,
+      status: headSt.status,
+      statusLabel: headSt.label,
+      task: dept.charter || dept.head.profile.responsibilities.join("；"),
+      hasBrowser: false,
+      takeover: "idle",
+      docPreview: [
+        `部门职责：${dept.charter}`,
+        `负责人风格：${dept.head.profile.persona}`,
+      ],
+      steps: [`负责人已任命：${dept.head.profile.title}`, `旗下员工：${dept.specialists.length} 位`],
+    };
     for (const sp of dept.specialists) {
       const spTask = snapshot.tasks.find(t => t.ownerRoleId === sp.id);
       const spRun = snapshot.running.find(r => r.roleId === sp.id);
@@ -483,6 +510,10 @@ export function projectHostSnapshot(params: {
     runtimeView,
     cliStatus,
     toolPolicy,
+    toolCapabilities,
+    importedFiles,
+    skills,
+    mcpExtensions,
     ruleBook,
     evolution,
     privateScopes,

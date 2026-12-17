@@ -1,36 +1,63 @@
-import type { ArtifactId } from "@pios/contracts";
+import { useRef } from "react";
+import type {
+  ArtifactId, ArtifactPreview, ImportedFileSummary, TextPreview,
+} from "@pios/contracts";
+import { formatFileSize, formatShortDateTime } from "../api/tools-admin-format.ts";
 import type { ConsoleProjection } from "../api/types.ts";
+import { ArtifactPreviewPane, ImportPreviewPane } from "./FilePreviewPane.tsx";
 
 interface FilesViewProps {
   readonly isDemo: boolean;
   readonly data: ConsoleProjection;
+  readonly filesTab: "artifacts" | "imports";
   readonly selectedArtifactId: ArtifactId | null;
+  readonly selectedImportId: string | null;
   readonly showDiff: boolean;
   readonly mobileDetailOpen: boolean;
+  readonly busyKey: string | null;
+  readonly onChangeTab: (tab: "artifacts" | "imports") => void;
   readonly onSelectArtifact: (id: ArtifactId) => void;
+  readonly onSelectImport: (id: string) => void;
   readonly onToggleDiff: () => void;
   readonly onMobileBack: () => void;
   readonly onOpenRevise: (id: ArtifactId) => void;
   readonly onAcceptArtifact: (id: ArtifactId, note: string) => void;
   readonly onExport: (id: ArtifactId, title: string, mediaType: string) => void;
+  readonly onReadArtifact: (id: ArtifactId) => Promise<ArtifactPreview | null>;
+  readonly onReadImport: (id: string) => Promise<(ImportedFileSummary & TextPreview) | null>;
+  readonly onImportLocalFile: (file: File) => Promise<ImportedFileSummary | null>;
+  readonly onRemoveImport: (id: string, name?: string) => Promise<boolean>;
 }
 
 export function FilesView({
   isDemo,
   data,
+  filesTab,
   selectedArtifactId,
+  selectedImportId,
   showDiff,
   mobileDetailOpen,
+  busyKey,
+  onChangeTab,
   onSelectArtifact,
+  onSelectImport,
   onToggleDiff,
   onMobileBack,
   onOpenRevise,
   onAcceptArtifact,
   onExport,
+  onReadArtifact,
+  onReadImport,
+  onImportLocalFile,
+  onRemoveImport,
 }: FilesViewProps) {
+  const uploadInputRef = useRef<HTMLInputElement | null>(null);
   const list = data.artifacts;
   const selected = list.find(a => a.id === selectedArtifactId) ?? list[0] ?? null;
   const detail = selected ? data.fileDetails[selected.id] ?? null : null;
+
+  const imports = data.importedFiles;
+  const selectedImport = imports.find(f => f.id === selectedImportId) ?? imports[0] ?? null;
 
   const groups: { title: string; items: typeof list[number][] }[] = [];
   for (const item of list) {
@@ -40,8 +67,6 @@ export function FilesView({
     else groups.push({ title: projectTitle, items: [item] });
   }
 
-  const hasDiff = Boolean(detail?.diffV1 && detail?.diffV2);
-  const showingDiff = hasDiff && showDiff;
   const selectedMission = selected
     ? data.snapshot.missions.find(m => m.id === selected.missionId) ?? null
     : null;
@@ -54,164 +79,161 @@ export function FilesView({
     selected && (isDemo || data.completedFinalArtifactIds.includes(selected.id)),
   );
 
+  const handleUploadImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    const saved = await onImportLocalFile(file);
+    if (saved) {
+      onChangeTab("imports");
+      onSelectImport(saved.id);
+    }
+  };
+
   return (
     <div className={`split-view${mobileDetailOpen ? " mobile-detail" : ""}`}>
       <div className="split-left scroller">
-        {groups.length === 0 ? (
-          <div className="notice-box" style={{ textAlign: "center", padding: "32px 18px" }}>
-            还没有做好的文件。<br />部门交付完都会干干净净放在这里。
-          </div>
+        <div className="files-seg-bar" role="tablist" aria-label="文件分类">
+          <button
+            type="button"
+            role="tab"
+            id="tab-files-artifacts"
+            className="files-seg-btn"
+            aria-selected={filesTab === "artifacts"}
+            onClick={() => onChangeTab("artifacts")}
+          >
+            部门交付文件（{list.length}）
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="tab-files-imports"
+            className="files-seg-btn"
+            aria-selected={filesTab === "imports"}
+            onClick={() => onChangeTab("imports")}
+          >
+            我导入的参考资料（{imports.length}）
+          </button>
+        </div>
+
+        {filesTab === "artifacts" ? (
+          groups.length === 0 ? (
+            <div className="notice-box" style={{ textAlign: "center", padding: "32px 18px" }}>
+              还没有做好的文件。<br />部门交付完都会干干净净放在这里。
+            </div>
+          ) : (
+            groups.map(group => (
+              <div key={group.title}>
+                <div className="file-group-label">{group.title}</div>
+                <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 6 }}>
+                  {group.items.map(item => {
+                    const meta = data.fileDetails[item.id];
+                    const active = selected?.id === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        className={`file-item${active ? " is-selected" : ""}`}
+                        onClick={() => onSelectArtifact(item.id)}
+                      >
+                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                          <strong style={{ fontSize: 14 }}>{item.title}</strong>
+                          <span className="tag">第 {item.version} 版</span>
+                        </div>
+                        <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>
+                          {meta ? `${meta.author} · ${meta.updatedAt}` : "已完成"}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))
+          )
         ) : (
-          groups.map(group => (
-            <div key={group.title}>
-              <div className="file-group-label">{group.title}</div>
-              <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 6 }}>
-                {group.items.map(item => {
-                  const meta = data.fileDetails[item.id];
-                  const active = selected?.id === item.id;
+          <>
+            <input
+              ref={uploadInputRef}
+              id="input-files-local-upload"
+              type="file"
+              style={{ display: "none" }}
+              onChange={e => void handleUploadImport(e)}
+            />
+            <button
+              type="button"
+              id="btn-files-upload-import"
+              className="btn btn-sm btn-soft"
+              disabled={busyKey === "import-put"}
+              onClick={() => uploadInputRef.current?.click()}
+            >
+              {busyKey === "import-put" ? "正在保存只读副本…" : "+ 从电脑导入新参考资料（≤ 4 MB）"}
+            </button>
+            {imports.length === 0 ? (
+              <div className="notice-box" style={{ textAlign: "center", padding: "28px 16px" }}>
+                还没有导入参考资料。<br />导入后只存只读副本，在聊天里可以随时附带给部门。
+              </div>
+            ) : (
+              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                {imports.map(item => {
+                  const active = selectedImport?.id === item.id;
                   return (
                     <button
                       key={item.id}
                       type="button"
                       className={`file-item${active ? " is-selected" : ""}`}
-                      onClick={() => onSelectArtifact(item.id)}
+                      data-import-item={item.id}
+                      onClick={() => onSelectImport(item.id)}
                     >
                       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                        <strong style={{ fontSize: 14 }}>{item.title}</strong>
-                        <span className="tag">第 {item.version} 版</span>
+                        <strong style={{ fontSize: 14, overflowWrap: "anywhere" }}>{item.name}</strong>
+                        <span className={`tag${item.isText ? " tag-ok" : ""}`}>{item.isText ? "文本" : "附件"}</span>
                       </div>
                       <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>
-                        {meta ? `${meta.author} · ${meta.updatedAt}` : "已完成"}
+                        {formatFileSize(item.sizeBytes)} · {formatShortDateTime(item.createdAt)}
                       </div>
                     </button>
                   );
                 })}
               </div>
-            </div>
-          ))
+            )}
+          </>
         )}
       </div>
 
       <section className="split-right scroller" aria-label="文件预览">
-        {!selected || !detail ? (
+        {filesTab === "artifacts" ? (
+          !selected ? (
+            <div className="notice-box" style={{ textAlign: "center", marginTop: 40 }}>
+              选左边任意一份文件，直接在这里看正文内容。
+            </div>
+          ) : (
+            <ArtifactPreviewPane
+              isDemo={isDemo}
+              selected={selected}
+              detail={detail}
+              showDiff={showDiff}
+              canRevise={canRevise}
+              canOwnerAccept={canOwnerAccept}
+              onToggleDiff={onToggleDiff}
+              onMobileBack={onMobileBack}
+              onOpenRevise={onOpenRevise}
+              onAcceptArtifact={onAcceptArtifact}
+              onExport={onExport}
+              onReadArtifact={onReadArtifact}
+            />
+          )
+        ) : !selectedImport ? (
           <div className="notice-box" style={{ textAlign: "center", marginTop: 40 }}>
-            选左边任意一份文件，直接在这里看内容。
+            选左边任意一份参考资料，直接在这里看正文或管理副本。
           </div>
         ) : (
-          <>
-            <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
-              <div>
-                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                  <button type="button" className="btn btn-sm btn-ghost mobile-back-btn" onClick={onMobileBack}>
-                    ← 返回
-                  </button>
-                  <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>{selected.title}</h2>
-                  <span className={`tag ${selected.kind === "deliverable" ? "tag-ok" : "tag-warn"}`}>
-                    第 {selected.version} 版 · {selected.kind === "deliverable" ? "正式交付" : "过程草稿"}
-                  </span>
-                </div>
-                <div style={{ fontSize: 13, color: "var(--text-secondary)", marginTop: 4 }}>
-                  {isDemo
-                    ? `由 ${detail.author} 使用 ${detail.modelUsed} 完成`
-                    : `${detail.author} · ${detail.modelUsed} · ${detail.updatedAt}`}
-                </div>
-              </div>
-              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                {hasDiff && (
-                  <button
-                    type="button"
-                    id="btn-toggle-diff"
-                    className={`btn btn-sm${showingDiff ? " btn-soft" : ""}`}
-                    onClick={onToggleDiff}
-                  >
-                    {showingDiff ? "回到正文预览" : `看改了哪里（第 1 版 → 第 ${selected.version} 版）`}
-                  </button>
-                )}
-                {canRevise && (
-                  <button
-                    type="button"
-                    id="btn-file-revise"
-                    className="btn btn-sm btn-primary"
-                    onClick={() => onOpenRevise(selected.id)}
-                  >
-                    让部门接着改
-                  </button>
-                )}
-                {canOwnerAccept && (
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-primary"
-                    onClick={() => onAcceptArtifact(selected.id, "老板已确认验收")}
-                  >
-                    确认验收
-                  </button>
-                )}
-                <button
-                  type="button"
-                  id="btn-file-export"
-                  className="btn btn-sm"
-                  onClick={() => onExport(selected.id, selected.title, selected.mediaType)}
-                >
-                  导出
-                </button>
-              </div>
-            </div>
-
-            {!isDemo && (
-              <div className="notice-box">
-                {canRevise
-                  ? "这是已结项的最终正式交付：可点右上角「导出」下载核验后的原件，或点「让部门接着改」让总经理另开项目按新要求改一版，原版仍完整保留。"
-                  : "可点右上角「导出」下载核验后的文件内容；待所属项目结项并形成最终正式交付后，可直接在这里点「让部门接着改」。"}
-              </div>
-            )}
-
-            {showingDiff && detail.diffV1 && detail.diffV2 ? (
-              <div className="diff-columns">
-                <div className="diff-card">
-                  <div className="diff-card-head" style={{ color: "var(--danger)" }}>改之前（第 1 版）</div>
-                  <div className="diff-card-body">
-                    {detail.diffV1.map(ln => (
-                      <div key={ln.label} className={`diff-row ${ln.changed ? "del" : "same"}`}>
-                        <div style={{ fontSize: 11.5, color: "var(--text-tertiary)", marginBottom: 2 }}>{ln.label}</div>
-                        <div>{ln.text}</div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-                <div className="diff-card">
-                  <div className="diff-card-head" style={{ color: "var(--ok)" }}>改之后（第 {selected.version} 版）</div>
-                  <div className="diff-card-body">
-                    {detail.diffV2.map(ln => (
-                      <div key={ln.label} className={`diff-row ${ln.changed ? "add" : "same"}`}>
-                        <div style={{ fontSize: 11.5, color: "var(--text-tertiary)", marginBottom: 2 }}>{ln.label}</div>
-                        <div>{ln.text}</div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            ) : (
-              <>
-                <div className="notice-box">{detail.summary}</div>
-                <div style={{ border: "1px solid var(--border-hairline)", borderRadius: "var(--r-md)", overflow: "hidden" }}>
-                  <table className="clean-table">
-                    <thead>
-                      <tr><th>条目</th><th>内容</th><th>备注</th></tr>
-                    </thead>
-                    <tbody>
-                      {detail.rows.map((row, idx) => (
-                        <tr key={`${row[0]}-${idx}`}>
-                          <td style={{ fontWeight: 550 }}>{row[0]}</td>
-                          <td>{row[1]}</td>
-                          <td style={{ color: "var(--text-secondary)" }}>{row[2]}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </>
-            )}
-          </>
+          <ImportPreviewPane
+            item={selectedImport}
+            busyKey={busyKey}
+            onMobileBack={onMobileBack}
+            onReadImport={onReadImport}
+            onRemoveImport={onRemoveImport}
+          />
         )}
       </section>
     </div>
