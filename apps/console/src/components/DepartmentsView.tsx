@@ -1,7 +1,8 @@
-import type { DepartmentId, MissionId, RoleId, RunId } from "@pios/contracts";
+import type { DepartmentId, DepartmentView, MissionId, RoleId, RoleView, RunId } from "@pios/contracts";
 import { findCatalogModel, formatFullModelDisplay, type ChannelOption } from "../api/catalog.ts";
+import { formatRoleToolCapLabel, formatSkillRefLabel } from "../api/tools-admin-format.ts";
 import { formatTakeoverReason } from "../api/tools-format.ts";
-import type { ConsoleProjection } from "../api/types.ts";
+import type { ConsoleProjection, SpecialistScene } from "../api/types.ts";
 import { HostBrowserPanel } from "./HostBrowserPanel.tsx";
 
 const BROWSER_SLOTS = [
@@ -19,13 +20,39 @@ interface DepartmentsViewProps {
   readonly browserReleaseNotice: { readonly roleId: RoleId; readonly text: string } | null;
   readonly onSelectRole: (id: RoleId) => void;
   readonly onMobileBack: () => void;
+  readonly onOpenCreateDept: () => void;
   readonly onOpenHire: (deptId: DepartmentId) => void;
-  readonly onOpenSwap: (roleId: RoleId) => void;
+  readonly onOpenEditRole: (roleId: RoleId) => void;
+  readonly onOpenRetireRole: (roleId: RoleId) => void;
+  readonly onOpenArchiveDept: (deptId: DepartmentId) => void;
   readonly onPauseMission: (missionId: MissionId) => void;
   readonly onTakeover: (roleId: RoleId) => void;
   readonly onHostTakeover: (roleId: RoleId) => void;
   readonly onHostRelease: (roleId: RoleId) => void;
   readonly onUpdateBrowser: (roleId: RoleId, patch: { selectedSlot?: string; rehearsalIncluded?: boolean }) => void;
+}
+
+function buildFallbackScene(dept: DepartmentView, role: RoleView): SpecialistScene {
+  const isArchived = dept.lifecycle === "archived" || role.status === "retired";
+  return {
+    roleId: role.id,
+    status: isArchived ? "paused" : "done",
+    statusLabel: isArchived ? (dept.lifecycle === "archived" ? "已归档" : "已停用") : (role.kind === "head" ? "负责统筹" : "待命中"),
+    task: role.kind === "head"
+      ? (dept.charter || role.profile.responsibilities.join("；"))
+      : (role.profile.responsibilities.join("；") || role.profile.hireReason),
+    hasBrowser: false,
+    takeover: "idle",
+    docPreview: [
+      role.kind === "head" ? `部门职责：${dept.charter}` : `岗位职责：${role.profile.responsibilities.join("；")}`,
+      `工作风格：${role.profile.persona}`,
+    ],
+    steps: [
+      role.kind === "head"
+        ? `担任「${dept.name}」负责人，旗下现有 ${dept.specialists.length} 位员工`
+        : `岗位「${role.profile.title}」已登记在「${dept.name}」`,
+    ],
+  };
 }
 
 export function DepartmentsView({
@@ -38,20 +65,33 @@ export function DepartmentsView({
   browserReleaseNotice,
   onSelectRole,
   onMobileBack,
+  onOpenCreateDept,
   onOpenHire,
-  onOpenSwap,
+  onOpenEditRole,
+  onOpenRetireRole,
+  onOpenArchiveDept,
   onPauseMission,
   onTakeover,
   onHostTakeover,
   onHostRelease,
   onUpdateBrowser,
 }: DepartmentsViewProps) {
-  const allSpecs = data.snapshot.departments.flatMap(d => d.specialists);
-  const selectedRole = allSpecs.find(sp => sp.id === selectedRoleId) ?? allSpecs[0] ?? null;
-  const selectedScene = selectedRole ? data.scenes[selectedRole.id] ?? null : null;
-  const selectedDept = selectedRole
-    ? data.snapshot.departments.find(d => d.id === selectedRole.departmentId) ?? null
+  const activeDepts = data.snapshot.departments.filter(d => d.lifecycle !== "archived");
+  const archivedDepts = data.snapshot.departments.filter(d => d.lifecycle === "archived");
+
+  const allEntries = data.snapshot.departments.flatMap(dept => [
+    { dept, role: dept.head },
+    ...dept.specialists.map(sp => ({ dept, role: sp })),
+  ]);
+  const defaultEntry = activeDepts.flatMap(d => d.specialists.filter(s => s.status === "active").map(s => ({ dept: d, role: s })))[0]
+    ?? (activeDepts[0] ? { dept: activeDepts[0], role: activeDepts[0].head } : allEntries[0] ?? null);
+  const selectedEntry = allEntries.find(e => e.role.id === selectedRoleId) ?? defaultEntry;
+  const selectedRole = selectedEntry?.role ?? null;
+  const selectedDept = selectedEntry?.dept ?? null;
+  const selectedScene = selectedRole && selectedDept
+    ? (data.scenes[selectedRole.id] ?? buildFallbackScene(selectedDept, selectedRole))
     : null;
+
   const activeMissionId = selectedScene?.liveWorker?.missionId
     ?? selectedDept?.missionId
     ?? (selectedRole ? data.snapshot.tasks.find(t => t.ownerRoleId === selectedRole.id)?.missionId ?? null : null);
@@ -69,7 +109,112 @@ export function DepartmentsView({
     const sc = data.scenes[roleId];
     return Boolean(sc?.awaitingTakeover) && sc?.liveBrowser?.state !== "human_control";
   };
-  const awaitingList = allSpecs.filter(sp => isPendingOwnerAction(sp.id));
+  const awaitingList = activeDepts.flatMap(d => d.specialists).filter(sp => isPendingOwnerAction(sp.id));
+
+  const renderDeptCard = (dept: DepartmentView, archived: boolean) => {
+    const headModel = formatFullModelDisplay(dept.head.profile.modelRoute, channels);
+    const headSelected = selectedRole?.id === dept.head.id;
+    return (
+      <section key={dept.id} className="dept-box" data-dept-id={dept.id}>
+        <div className="dept-head">
+          <div style={{ minWidth: 0 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+              <span className="dept-name">{dept.name}</span>
+              <span className={`tag${archived ? "" : (dept.kind === "standing" ? " tag-ok" : " tag-accent")}`}>
+                {archived ? "已归档" : (dept.kind === "standing" ? "常设部门" : "项目部门")}
+              </span>
+            </div>
+            <div className="dept-lead">{dept.charter}</div>
+          </div>
+          {!archived && (
+            <div className="dept-actions-bar">
+              <button
+                type="button"
+                className="btn btn-sm btn-soft"
+                data-dept-hire={dept.id}
+                onClick={() => onOpenHire(dept.id)}
+              >
+                + 招新员工
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-danger-ghost"
+                data-dept-archive={dept.id}
+                onClick={() => onOpenArchiveDept(dept.id)}
+              >
+                归档部门
+              </button>
+            </div>
+          )}
+        </div>
+
+        <button
+          type="button"
+          className={`dept-head-row${headSelected ? " is-selected" : ""}`}
+          data-role-id={dept.head.id}
+          onClick={() => onSelectRole(dept.head.id)}
+        >
+          <div className="emp-row-left">
+            <span className="emp-role">负责人：{dept.head.profile.title}</span>
+            <span className="emp-model">{headModel}</span>
+          </div>
+          <span className={`tag${archived ? "" : " tag-ok"}`}>{archived ? "已归档" : "主管"}</span>
+        </button>
+
+        <div className="emp-list">
+          {dept.specialists.length === 0 ? (
+            <div style={{ fontSize: 12.5, color: "var(--text-tertiary)", padding: "4px 2px" }}>
+              {archived ? "该部门归档时无在岗员工。" : "还没有专职员工，点上方「+ 招新员工」可以直接安排人手上岗。"}
+            </div>
+          ) : (
+            dept.specialists.map(sp => {
+              const sc = data.scenes[sp.id];
+              const isSel = selectedRole?.id === sp.id;
+              const isRetired = sp.status === "retired" || archived;
+              const isWaitingOwner = !isRetired && isPendingOwnerAction(sp.id);
+              const tagCls = isRetired
+                ? ""
+                : isWaitingOwner
+                  ? "tag-warn"
+                  : sc?.status === "done"
+                    ? "tag-ok"
+                    : (sc?.status === "paused" ? "" : "tag-accent");
+              const reasonText = isWaitingOwner
+                ? formatTakeoverReason(sc?.liveBrowser?.takeoverReason ?? null)
+                : null;
+              return (
+                <button
+                  key={sp.id}
+                  type="button"
+                  className={`emp-row${isSel ? " is-selected" : ""}${isWaitingOwner ? " is-awaiting" : ""}`}
+                  style={isRetired ? { opacity: 0.68 } : undefined}
+                  data-role-id={sp.id}
+                  onClick={() => onSelectRole(sp.id)}
+                >
+                  <div className="emp-row-left">
+                    <span className="emp-role">{sp.profile.title}</span>
+                    <span className="emp-model">
+                      {reasonText
+                        ? `${reasonText} · ${formatFullModelDisplay(sp.profile.modelRoute, channels)}`
+                        : formatFullModelDisplay(sp.profile.modelRoute, channels)}
+                    </span>
+                  </div>
+                  <span className={`tag ${tagCls}`}>
+                    {isRetired ? "已停用" : (sc?.statusLabel ?? "待命中")}
+                  </span>
+                </button>
+              );
+            })
+          )}
+        </div>
+      </section>
+    );
+  };
+
+  const canEditSelectedRole = Boolean(
+    selectedRole && selectedDept && selectedDept.lifecycle !== "archived" && selectedRole.status === "active",
+  );
+  const canRetireSelectedRole = Boolean(canEditSelectedRole && selectedRole?.kind === "specialist");
 
   return (
     <div className={`split-view${mobileDetailOpen ? " mobile-detail" : ""}`}>
@@ -77,9 +222,18 @@ export function DepartmentsView({
         <div className="gm-strip-card">
           <div>
             <strong style={{ fontSize: 14 }}>总经理 · {gmModel}</strong>
-            <div style={{ fontSize: 12.5, color: "var(--text-secondary)" }}>负责听你吩咐、建部门和最后把关</div>
+            <div style={{ fontSize: 12.5, color: "var(--text-secondary)" }}>
+              现有 {activeDepts.length} 个活跃部门{archivedDepts.length > 0 ? ` · ${archivedDepts.length} 个已归档` : ""}
+            </div>
           </div>
-          <span className="tag">{data.snapshot.departments.length} 个部门</span>
+          <button
+            type="button"
+            id="btn-create-dept"
+            className="btn btn-sm btn-primary"
+            onClick={onOpenCreateDept}
+          >
+            + 新建常设部门
+          </button>
         </div>
 
         {!isDemo && awaitingList.length > 0 && (
@@ -89,82 +243,31 @@ export function DepartmentsView({
           </div>
         )}
 
-        {data.snapshot.departments.length === 0 ? (
-          <div className="notice-box" style={{ textAlign: "center", padding: "32px 18px" }}>
-            现在还没有建任何部门。<br />回「聊天」给总经理安排一件事，就会自动拉起小组。
+        {activeDepts.length === 0 ? (
+          <div className="notice-box" style={{ textAlign: "center", padding: "30px 18px", display: "flex", flexDirection: "column", gap: 10, alignItems: "center" }}>
+            <div>现在还没有活跃部门。你可以直接新建常设部门，或回「聊天」安排总经理自动拉起小组。</div>
+            <button type="button" className="btn btn-sm btn-primary" onClick={onOpenCreateDept}>
+              + 新建常设部门
+            </button>
           </div>
         ) : (
-          data.snapshot.departments.map(dept => {
-            const headModel = findCatalogModel(
-              channels,
-              dept.head.profile.modelRoute.provider,
-              dept.head.profile.modelRoute.model,
-            ).model.shortName;
+          activeDepts.map(dept => renderDeptCard(dept, false))
+        )}
 
-            return (
-              <section key={dept.id} className="dept-box" data-dept-id={dept.id}>
-                <div className="dept-head">
-                  <div>
-                    <div className="dept-name">{dept.name}</div>
-                    <div className="dept-lead">负责人：{dept.head.profile.title}（{headModel}）</div>
-                  </div>
-                  {isDemo && (
-                    <button type="button" className="btn btn-sm btn-soft" onClick={() => onOpenHire(dept.id)}>
-                      + 招新员工
-                    </button>
-                  )}
-                </div>
-
-                <div className="emp-list">
-                  {dept.specialists.length === 0 ? (
-                    <div style={{ fontSize: 12.5, color: "var(--text-tertiary)", padding: "6px 2px" }}>
-                      负责人正在安排人手，有员工上岗后会实时列在这里。
-                    </div>
-                  ) : (
-                    dept.specialists.map(sp => {
-                      const sc = data.scenes[sp.id];
-                      const isSel = selectedRole?.id === sp.id;
-                      const isWaitingOwner = isPendingOwnerAction(sp.id);
-                      const tagCls = isWaitingOwner
-                        ? "tag-warn"
-                        : sc?.status === "done"
-                          ? "tag-ok"
-                          : (sc?.status === "paused" ? "" : "tag-accent");
-                      const reasonText = isWaitingOwner
-                        ? formatTakeoverReason(sc?.liveBrowser?.takeoverReason ?? null)
-                        : null;
-                      return (
-                        <button
-                          key={sp.id}
-                          type="button"
-                          className={`emp-row${isSel ? " is-selected" : ""}${isWaitingOwner ? " is-awaiting" : ""}`}
-                          data-role-id={sp.id}
-                          onClick={() => onSelectRole(sp.id)}
-                        >
-                          <div className="emp-row-left">
-                            <span className="emp-role">{sp.profile.title}</span>
-                            <span className="emp-model">
-                              {reasonText
-                                ? `${reasonText} · ${formatFullModelDisplay(sp.profile.modelRoute, channels)}`
-                                : formatFullModelDisplay(sp.profile.modelRoute, channels)}
-                            </span>
-                          </div>
-                          <span className={`tag ${tagCls}`}>{sc?.statusLabel ?? "待命中"}</span>
-                        </button>
-                      );
-                    })
-                  )}
-                </div>
-              </section>
-            );
-          })
+        {archivedDepts.length > 0 && (
+          <details className="archived-depts-fold" data-archived-depts="true">
+            <summary>已归档部门（{archivedDepts.length}）</summary>
+            <div className="archived-depts-list">
+              {archivedDepts.map(dept => renderDeptCard(dept, true))}
+            </div>
+          </details>
         )}
       </div>
 
-      <section className="split-right scroller" aria-label="员工实时现场">
-        {!selectedRole || !selectedScene ? (
+      <section className="split-right scroller" aria-label="员工实时现场与岗位管理">
+        {!selectedRole || !selectedScene || !selectedDept ? (
           <div className="notice-box" style={{ textAlign: "center", marginTop: 40 }}>
-            点左边任意一位员工，就能直接看到它现在在干什么。
+            点左边任意一位负责人或员工，即可查看现场进展、调整岗位与模型。
           </div>
         ) : (
           <>
@@ -175,25 +278,45 @@ export function DepartmentsView({
                     ← 返回
                   </button>
                   <h2 style={{ margin: 0, fontSize: 17, fontWeight: 700 }}>{selectedRole.profile.title}</h2>
+                  <span className="tag">{selectedRole.kind === "head" ? "部门负责人" : "专职员工"}</span>
                   <span
                     className={`tag ${
-                      isPendingOwnerAction(selectedRole.id)
-                        ? "tag-warn"
-                        : selectedScene.status === "done"
-                          ? "tag-ok"
-                          : (selectedScene.status === "paused" ? "" : "tag-accent")
+                      selectedRole.status === "retired" || selectedDept.lifecycle === "archived"
+                        ? ""
+                        : isPendingOwnerAction(selectedRole.id)
+                          ? "tag-warn"
+                          : selectedScene.status === "done"
+                            ? "tag-ok"
+                            : (selectedScene.status === "paused" ? "" : "tag-accent")
                     }`}
                   >
-                    {selectedScene.statusLabel}
+                    {selectedRole.status === "retired" ? "已停用" : selectedScene.statusLabel}
                   </span>
                 </div>
                 <div style={{ fontSize: 13, color: "var(--text-secondary)", marginTop: 4 }}>
-                  {selectedDept ? `${selectedDept.name} · ` : ""}{formatFullModelDisplay(selectedRole.profile.modelRoute, channels)}
+                  {selectedDept.name} · {formatFullModelDisplay(selectedRole.profile.modelRoute, channels)}
                 </div>
               </div>
-              <div style={{ display: "flex", gap: 8 }}>
-                {isDemo && (
-                  <button type="button" className="btn btn-sm" onClick={() => onOpenSwap(selectedRole.id)}>换个模型</button>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                {canEditSelectedRole && (
+                  <button
+                    type="button"
+                    id="btn-edit-role"
+                    className="btn btn-sm btn-soft"
+                    onClick={() => onOpenEditRole(selectedRole.id)}
+                  >
+                    调整岗位与模型
+                  </button>
+                )}
+                {canRetireSelectedRole && (
+                  <button
+                    type="button"
+                    id="btn-retire-role"
+                    className="btn btn-sm btn-danger-ghost"
+                    onClick={() => onOpenRetireRole(selectedRole.id)}
+                  >
+                    停用岗位
+                  </button>
                 )}
                 {selectedMission && selectedMission.controlState === "active" && (
                   <button
@@ -211,6 +334,27 @@ export function DepartmentsView({
             </div>
 
             <div style={{ fontSize: 14, color: "var(--text-primary)", lineHeight: 1.6 }}>{selectedScene.task}</div>
+
+            {(selectedRole.profile.skillRefs.length > 0 || selectedRole.profile.toolCaps.length > 0) && (
+              <div className="role-cap-box" data-role-grants="true">
+                {selectedRole.profile.skillRefs.length > 0 && (
+                  <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                    <span className="role-cap-group-title">已分配技能：</span>
+                    {selectedRole.profile.skillRefs.map(ref => (
+                      <span key={ref} className="tag tag-ok">{formatSkillRefLabel(ref)}</span>
+                    ))}
+                  </div>
+                )}
+                {selectedRole.profile.toolCaps.length > 0 && (
+                  <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                    <span className="role-cap-group-title">已开放工具：</span>
+                    {selectedRole.profile.toolCaps.map(cap => (
+                      <span key={cap} className="tag">{formatRoleToolCapLabel(cap)}</span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
 
             {!isDemo ? (
               <>

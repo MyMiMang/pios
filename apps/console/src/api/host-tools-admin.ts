@@ -1,0 +1,188 @@
+import type {
+  ArtifactId, ArtifactPreview, BusinessCommand, BusinessReply, DepartmentId, DepartmentView,
+  ImportedFileSummary, ImportInput, McpExtensionView, McpProbe, McpToolBinding, RoleId,
+  RoleProfile, RoleView, SkillSummary, SkillVersion, TextPreview, ToolCapabilities,
+} from "@pios/contracts";
+import type { CommandErrorContext } from "./ipc-errors.ts";
+import type { ConsoleProjection } from "./types.ts";
+
+export type CallBusinessFn = <C extends BusinessCommand>(
+  command: C,
+  context?: CommandErrorContext,
+) => Promise<BusinessReply<C>>;
+
+export interface HostToolsAdminState {
+  toolCapabilities: ToolCapabilities | null;
+  importedFiles: readonly ImportedFileSummary[];
+  skills: readonly SkillSummary[];
+  mcpExtensions: readonly McpExtensionView[];
+}
+
+export function createHostToolsAdmin(deps: {
+  readonly callBusiness: CallBusinessFn;
+  readonly syncAll: () => Promise<ConsoleProjection>;
+  readonly buildProjection: () => ConsoleProjection;
+  readonly isInitialized: () => boolean;
+}) {
+  const state: HostToolsAdminState = {
+    toolCapabilities: null,
+    importedFiles: [],
+    skills: [],
+    mcpExtensions: [],
+  };
+
+  async function hydrateAlways(): Promise<void> {
+    try {
+      state.toolCapabilities = await deps.callBusiness({ kind: "tools.capabilities" }, "tools_policy");
+    } catch { /* Preserve prior capabilities on transient poll error. */ }
+    try {
+      state.importedFiles = await deps.callBusiness({ kind: "import.list" }, "file_import");
+    } catch { /* Preserve prior imported files list. */ }
+    try {
+      state.skills = await deps.callBusiness({ kind: "skills.list" }, "tools_skills");
+    } catch { /* Preserve prior skills list. */ }
+    try {
+      state.mcpExtensions = await deps.callBusiness({ kind: "mcp.list" }, "tools_mcp");
+    } catch { /* Preserve prior MCP list. */ }
+  }
+
+  const methods = {
+    async getToolCapabilities(): Promise<ToolCapabilities> {
+      state.toolCapabilities = await deps.callBusiness({ kind: "tools.capabilities" }, "tools_policy");
+      return state.toolCapabilities;
+    },
+    async readArtifact(id: ArtifactId): Promise<ArtifactPreview> {
+      return deps.callBusiness({ kind: "artifact.read", id }, "artifact_read");
+    },
+    async putImport(input: ImportInput): Promise<{ readonly item: ImportedFileSummary; readonly projection: ConsoleProjection }> {
+      const item = await deps.callBusiness({ kind: "import.put", ...input }, "file_import");
+      try {
+        state.importedFiles = await deps.callBusiness({ kind: "import.list" }, "file_import");
+      } catch {
+        state.importedFiles = [item, ...state.importedFiles.filter(f => f.id !== item.id)];
+      }
+      const projection = deps.isInitialized() ? await deps.syncAll() : deps.buildProjection();
+      return { item, projection };
+    },
+    async listImports(): Promise<readonly ImportedFileSummary[]> {
+      state.importedFiles = await deps.callBusiness({ kind: "import.list" }, "file_import");
+      return state.importedFiles;
+    },
+    async readImport(id: string): Promise<ImportedFileSummary & TextPreview> {
+      return deps.callBusiness({ kind: "import.read", id }, "file_import");
+    },
+    async removeImport(id: string): Promise<ConsoleProjection> {
+      await deps.callBusiness({ kind: "import.remove", id }, "file_import");
+      state.importedFiles = state.importedFiles.filter(f => f.id !== id);
+      return deps.isInitialized() ? deps.syncAll() : deps.buildProjection();
+    },
+    async listSkills(): Promise<readonly SkillSummary[]> {
+      state.skills = await deps.callBusiness({ kind: "skills.list" }, "tools_skills");
+      return state.skills;
+    },
+    async getSkill(id: string, version?: number): Promise<SkillVersion> {
+      return deps.callBusiness(
+        version !== undefined ? { kind: "skills.get", id, version } : { kind: "skills.get", id },
+        "tools_skills",
+      );
+    },
+    async publishSkill(
+      id: string,
+      body: string,
+      expectedVersion: number,
+    ): Promise<{ readonly version: SkillVersion; readonly projection: ConsoleProjection }> {
+      const version = await deps.callBusiness({ kind: "skills.publish", id, body, expectedVersion }, "tools_skills");
+      state.skills = await deps.callBusiness({ kind: "skills.list" }, "tools_skills");
+      const projection = deps.isInitialized() ? await deps.syncAll() : deps.buildProjection();
+      return { version, projection };
+    },
+    async listMcp(): Promise<readonly McpExtensionView[]> {
+      state.mcpExtensions = await deps.callBusiness({ kind: "mcp.list" }, "tools_mcp");
+      return state.mcpExtensions;
+    },
+    async putMcp(input: {
+      readonly id: string;
+      readonly endpoint: string;
+      readonly token?: string;
+      readonly tools: readonly McpToolBinding[];
+    }): Promise<{ readonly extension: McpExtensionView; readonly projection: ConsoleProjection }> {
+      const extension = await deps.callBusiness(
+        {
+          kind: "mcp.put",
+          id: input.id,
+          endpoint: input.endpoint,
+          ...(input.token !== undefined ? { token: input.token } : {}),
+          tools: input.tools,
+        },
+        "tools_mcp",
+      );
+      state.mcpExtensions = await deps.callBusiness({ kind: "mcp.list" }, "tools_mcp");
+      const projection = deps.isInitialized() ? await deps.syncAll() : deps.buildProjection();
+      return { extension, projection };
+    },
+    async removeMcp(id: string): Promise<ConsoleProjection> {
+      await deps.callBusiness({ kind: "mcp.remove", id }, "tools_mcp");
+      state.mcpExtensions = state.mcpExtensions.filter(m => m.id !== id);
+      return deps.isInitialized() ? deps.syncAll() : deps.buildProjection();
+    },
+    async testMcp(input: { readonly id?: string; readonly endpoint: string; readonly token?: string }): Promise<McpProbe> {
+      return deps.callBusiness(
+        {
+          kind: "mcp.test",
+          ...(input.id ? { id: input.id } : {}),
+          endpoint: input.endpoint,
+          ...(input.token !== undefined ? { token: input.token } : {}),
+        },
+        "tools_mcp",
+      );
+    },
+    async createDepartment(
+      name: string,
+      charter: string,
+      head: RoleProfile,
+    ): Promise<{ readonly department: DepartmentView; readonly projection: ConsoleProjection }> {
+      const department = await deps.callBusiness({ kind: "department.create", name, charter, head }, "owner_org");
+      const projection = await deps.syncAll();
+      return { department, projection };
+    },
+    async hireRole(
+      departmentId: DepartmentId,
+      expectedDepartmentRev: number,
+      profile: RoleProfile,
+    ): Promise<{ readonly role: RoleView; readonly projection: ConsoleProjection }> {
+      const role = await deps.callBusiness(
+        { kind: "role.hire", departmentId, expectedDepartmentRev, profile },
+        "owner_org",
+      );
+      const projection = await deps.syncAll();
+      return { role, projection };
+    },
+    async updateRole(
+      roleId: RoleId,
+      expectedRev: number,
+      profile: RoleProfile,
+    ): Promise<{ readonly role: RoleView; readonly projection: ConsoleProjection }> {
+      const role = await deps.callBusiness({ kind: "role.update", roleId, expectedRev, profile }, "owner_org");
+      const projection = await deps.syncAll();
+      return { role, projection };
+    },
+    async retireRole(
+      roleId: RoleId,
+      expectedRev: number,
+    ): Promise<{ readonly role: RoleView; readonly projection: ConsoleProjection }> {
+      const role = await deps.callBusiness({ kind: "role.retire", roleId, expectedRev }, "owner_org");
+      const projection = await deps.syncAll();
+      return { role, projection };
+    },
+    async archiveDepartment(
+      departmentId: DepartmentId,
+      expectedRev: number,
+    ): Promise<{ readonly department: DepartmentView; readonly projection: ConsoleProjection }> {
+      const department = await deps.callBusiness({ kind: "department.archive", departmentId, expectedRev }, "owner_org");
+      const projection = await deps.syncAll();
+      return { department, projection };
+    },
+  };
+
+  return { state, hydrateAlways, methods };
+}

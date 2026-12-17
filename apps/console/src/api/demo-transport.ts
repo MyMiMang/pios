@@ -9,6 +9,7 @@ import {
   createDefaultDemoProjection, createEmptyDemoProjection, createOnboardingDemoProjection,
 } from "./demo-data.ts";
 import { applyDemoSettingsChange, simulateDemoDiscover, simulateDemoTest } from "./demo-runtime.ts";
+import { createDemoToolsAdmin } from "./demo-tools-admin.ts";
 import type {
   ConsoleProjection, ConsoleTransport, GrowthLearning, HireInput, SpecialistScene, TakeoverState,
 } from "./types.ts";
@@ -36,6 +37,9 @@ export function createDemoTransport(
   const prePauseAllMissions = new Set<string>();
   const ctx = { nextId, nowHHMM, prevStatusLabels };
   const cliSim = createDemoCliSim({ get: () => state, set: next => { state = next; } });
+  const toolsAdminSim = createDemoToolsAdmin({
+    get: () => state, set: next => { state = next; }, nextId, nowHHMM,
+  });
 
   function collectInUseChannels(): Set<string> {
     const used = new Set<string>();
@@ -131,13 +135,15 @@ export function createDemoTransport(
       return cliSim.probe(channel, accountId, syncChannel);
     },
     async logoutCli(channel: string, accountId: string) { return cliSim.logout(channel, accountId); },
+    ...toolsAdminSim.methods,
     async dispatch(command: CompanyCommand) {
       switch (command.kind) {
         case "console.snapshot": return state;
         case "executive.configure": return updateExecutive(command.selection);
         case "message.submit": {
-          const files = command.message.attachments?.map(String);
-          state = applySubmitMessage(state, ctx, command.message.content, command.message.targetMissionId, files);
+          const files = command.message.attachments?.map(id => state.artifacts.find(a => a.id === id)?.title ?? String(id));
+          const importedNames = command.message.importedFiles?.map(f => f.name);
+          state = applySubmitMessage(state, ctx, command.message.content, command.message.targetMissionId, files, importedNames);
           return state;
         }
         case "segment.turn":
@@ -397,6 +403,7 @@ export function createDemoTransport(
     },
     async loadScenario(scenario) {
       cliSim.clearAll();
+      toolsAdminSim.resetBodies();
       state = scenario === "onboarding"
         ? createOnboardingDemoProjection()
         : scenario === "empty"

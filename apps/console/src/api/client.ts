@@ -9,6 +9,7 @@ import type {
 } from "@pios/contracts";
 import { connect } from "../handshake.ts";
 import { emptyHostSnapshot, projectHostSnapshot } from "./host-projection.ts";
+import { createHostToolsAdmin } from "./host-tools-admin.ts";
 import { ConsoleApiError, parseIpcEnvelope, type CommandErrorContext } from "./ipc-errors.ts";
 import type {
   ConsoleProjection, ConsoleTransport, GrowthLearning, HireInput, HostGateStatus, TakeoverState,
@@ -51,6 +52,10 @@ function createHostTransport(invokeRaw: HostCommandInvoke): ConsoleTransport {
       runtimeView,
       cliStatus,
       toolPolicy,
+      toolCapabilities: toolsAdmin.state.toolCapabilities,
+      importedFiles: toolsAdmin.state.importedFiles,
+      skills: toolsAdmin.state.skills,
+      mcpExtensions: toolsAdmin.state.mcpExtensions,
       ruleBook,
       evolution,
       workerScenes,
@@ -176,6 +181,7 @@ function createHostTransport(invokeRaw: HostCommandInvoke): ConsoleTransport {
     } catch {
       // Keep prior toolPolicy if temporarily unavailable.
     }
+    await toolsAdmin.hydrateAlways();
     try {
       snapshot = await callBusiness({ kind: "console.snapshot" }, "onboarding");
       initialized = true;
@@ -195,6 +201,13 @@ function createHostTransport(invokeRaw: HostCommandInvoke): ConsoleTransport {
     await hydrateAuxiliary();
     return buildProjection();
   }
+
+  const toolsAdmin = createHostToolsAdmin({
+    callBusiness,
+    syncAll,
+    buildProjection,
+    isInitialized: () => initialized,
+  });
 
   function findRoleIdForRun(runId: RunId): RoleId | null {
     const sc = workerScenes.find(s => s.runId === runId);
@@ -292,6 +305,7 @@ function createHostTransport(invokeRaw: HostCommandInvoke): ConsoleTransport {
       if (initialized) return syncAll();
       return buildProjection();
     },
+    ...toolsAdmin.methods,
     async updateAllowedModels(models: readonly ModelRef[], expectedRulesEpoch: number) {
       await callBusiness({ kind: "company.models", models, expectedRulesEpoch }, "company_models");
       return syncAll();
@@ -391,124 +405,51 @@ function createHostTransport(invokeRaw: HostCommandInvoke): ConsoleTransport {
       await callBusiness({ kind: "mission.cancel", missionId, expectedEpoch });
       return syncAll();
     },
-    async putRule(input: {
-      readonly expectedRulesEpoch: number;
-      readonly companyKind: CompanyKind;
-      readonly title: string;
-      readonly content: string;
-      readonly id?: MemoryId;
-      readonly expectedRev?: number;
-    }) {
+    async putRule(input: { readonly expectedRulesEpoch: number; readonly companyKind: CompanyKind; readonly title: string; readonly content: string; readonly id?: MemoryId; readonly expectedRev?: number }) {
       const cmd = input.id !== undefined && input.expectedRev !== undefined
-        ? {
-            kind: "rule.put" as const,
-            expectedRulesEpoch: input.expectedRulesEpoch,
-            companyKind: input.companyKind,
-            title: input.title,
-            content: input.content,
-            id: input.id,
-            expectedRev: input.expectedRev,
-          }
-        : {
-            kind: "rule.put" as const,
-            expectedRulesEpoch: input.expectedRulesEpoch,
-            companyKind: input.companyKind,
-            title: input.title,
-            content: input.content,
-          };
+        ? { kind: "rule.put" as const, expectedRulesEpoch: input.expectedRulesEpoch, companyKind: input.companyKind, title: input.title, content: input.content, id: input.id, expectedRev: input.expectedRev }
+        : { kind: "rule.put" as const, expectedRulesEpoch: input.expectedRulesEpoch, companyKind: input.companyKind, title: input.title, content: input.content };
       ruleBook = await callBusiness(cmd, "learning_rule");
       return syncAll();
     },
-    async toggleRuleEntry(input: {
-      readonly id: MemoryId;
-      readonly expectedRev: number;
-      readonly expectedRulesEpoch: number;
-      readonly enabled: boolean;
-    }) {
+    async toggleRuleEntry(input: { readonly id: MemoryId; readonly expectedRev: number; readonly expectedRulesEpoch: number; readonly enabled: boolean }) {
       ruleBook = await callBusiness({ kind: "rule.toggle", ...input }, "learning_rule");
       return syncAll();
     },
-    async revokeMemory(input: {
-      readonly id: MemoryId;
-      readonly expectedRev: number;
-      readonly expectedRulesEpoch: number;
-    }) {
+    async revokeMemory(input: { readonly id: MemoryId; readonly expectedRev: number; readonly expectedRulesEpoch: number }) {
       ruleBook = await callBusiness({ kind: "rule.revoke", ...input }, "learning_rule");
       return syncAll();
     },
-    async searchMemory(input: {
-      readonly query: string;
-      readonly layer?: MemoryPartition["layer"];
-      readonly scope?: PrivateScope;
-      readonly limit?: number;
-    }): Promise<readonly MemoryView[]> {
-      return callBusiness({
-        kind: "memory.search",
-        query: input.query,
-        ...(input.layer ? { layer: input.layer } : {}),
-        ...(input.scope ? { scope: input.scope } : {}),
-        ...(input.limit !== undefined ? { limit: input.limit } : {}),
-      }, "learning_memory");
+    async searchMemory(input: { readonly query: string; readonly layer?: MemoryPartition["layer"]; readonly scope?: PrivateScope; readonly limit?: number }): Promise<readonly MemoryView[]> {
+      return callBusiness({ kind: "memory.search", query: input.query, ...(input.layer ? { layer: input.layer } : {}), ...(input.scope ? { scope: input.scope } : {}), ...(input.limit !== undefined ? { limit: input.limit } : {}) }, "learning_memory");
     },
-    async promoteMemory(input: {
-      readonly id: MemoryId;
-      readonly expectedRev: number;
-      readonly title: string;
-      readonly content: string;
-    }): Promise<{ readonly projection: ConsoleProjection; readonly promotion: PromotionView }> {
+    async promoteMemory(input: { readonly id: MemoryId; readonly expectedRev: number; readonly title: string; readonly content: string }): Promise<{ readonly projection: ConsoleProjection; readonly promotion: PromotionView }> {
       const promotion = await callBusiness({ kind: "memory.promote", ...input }, "learning_memory");
-      const projection = await syncAll();
-      return { projection, promotion };
+      return { projection: await syncAll(), promotion };
     },
-    async proposeEvolution(
-      clientId: string,
-      proposal: ProposalInput,
-    ): Promise<{ readonly projection: ConsoleProjection; readonly proposal: ProposalView }> {
+    async proposeEvolution(clientId: string, proposal: ProposalInput): Promise<{ readonly projection: ConsoleProjection; readonly proposal: ProposalView }> {
       const created = await callBusiness({ kind: "evolution.propose", clientId, proposal }, "learning_evolution");
-      const projection = await syncAll();
-      return { projection, proposal: created };
+      return { projection: await syncAll(), proposal: created };
     },
-    async verifyEvolution(
-      id: ProposalId,
-      expectedRev: number,
-    ): Promise<{ readonly projection: ConsoleProjection; readonly proposal: ProposalView }> {
+    async verifyEvolution(id: ProposalId, expectedRev: number): Promise<{ readonly projection: ConsoleProjection; readonly proposal: ProposalView }> {
       const next = await callBusiness({ kind: "evolution.verify", id, expectedRev }, "learning_evolution");
-      const projection = await syncAll();
-      return { projection, proposal: next };
+      return { projection: await syncAll(), proposal: next };
     },
-    async trialEvolution(
-      id: ProposalId,
-      expectedRev: number,
-      limit: number,
-      expiresAt: number,
-    ): Promise<{ readonly projection: ConsoleProjection; readonly proposal: ProposalView }> {
+    async trialEvolution(id: ProposalId, expectedRev: number, limit: number, expiresAt: number): Promise<{ readonly projection: ConsoleProjection; readonly proposal: ProposalView }> {
       const next = await callBusiness({ kind: "evolution.trial", id, expectedRev, limit, expiresAt }, "learning_evolution");
-      const projection = await syncAll();
-      return { projection, proposal: next };
+      return { projection: await syncAll(), proposal: next };
     },
-    async adoptEvolution(
-      id: ProposalId,
-      expectedRev: number,
-    ): Promise<{ readonly projection: ConsoleProjection; readonly proposal: ProposalView }> {
+    async adoptEvolution(id: ProposalId, expectedRev: number): Promise<{ readonly projection: ConsoleProjection; readonly proposal: ProposalView }> {
       const next = await callBusiness({ kind: "evolution.adopt", id, expectedRev }, "learning_evolution");
-      const projection = await syncAll();
-      return { projection, proposal: next };
+      return { projection: await syncAll(), proposal: next };
     },
-    async revertEvolution(
-      id: ProposalId,
-      expectedRev: number,
-    ): Promise<{ readonly projection: ConsoleProjection; readonly proposal: ProposalView }> {
+    async revertEvolution(id: ProposalId, expectedRev: number): Promise<{ readonly projection: ConsoleProjection; readonly proposal: ProposalView }> {
       const next = await callBusiness({ kind: "evolution.revert", id, expectedRev }, "learning_evolution");
-      const projection = await syncAll();
-      return { projection, proposal: next };
+      return { projection: await syncAll(), proposal: next };
     },
-    async dismissEvolution(
-      id: ProposalId,
-      expectedRev: number,
-    ): Promise<{ readonly projection: ConsoleProjection; readonly proposal: ProposalView }> {
+    async dismissEvolution(id: ProposalId, expectedRev: number): Promise<{ readonly projection: ConsoleProjection; readonly proposal: ProposalView }> {
       const next = await callBusiness({ kind: "evolution.dismiss", id, expectedRev }, "learning_evolution");
-      const projection = await syncAll();
-      return { projection, proposal: next };
+      return { projection: await syncAll(), proposal: next };
     },
     async hireSpecialist(_input: HireInput) {
       return { projection: buildProjection(), newRoleId: snapshot.executive.id };

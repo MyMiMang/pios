@@ -1,11 +1,13 @@
 import type {
-  ApiDiscoveryInput, ApprovalId, ApprovalKind, ArtifactId, ArtifactSummary, BrowserSessionView,
-  ChannelTestResult, CliChannelKind, CliStatus, CompanyCommand, CompanyKind, CompanySetup,
-  ConsoleSnapshot, DepartmentId, DiscoveryResult, EventPage, EvolutionView, Identity, InboxMessage,
-  MemoryId, MemoryPartition, MemoryView, MessageId, MessageInput, MessageResult, MissionId,
-  MissionTree, ModelPick, ModelReceipt, ModelRef, PageSummary, PrivateScope, PromotionView,
-  ProposalId, ProposalInput, ProposalView, RoleId, RuleBook, RunId, RuntimeView, SettingsChange,
-  StreamPage, ToolPolicy, ToolSwitches, WorkerScene,
+  ApiDiscoveryInput, ApprovalId, ApprovalKind, ArtifactId, ArtifactPreview, ArtifactSummary,
+  BrowserSessionView, ChannelTestResult, CliChannelKind, CliStatus, CompanyCommand, CompanyKind,
+  CompanySetup, ConsoleSnapshot, DepartmentId, DepartmentView, DiscoveryResult, EventPage,
+  EvolutionView, Identity, ImportedFileSummary, ImportInput, InboxMessage, McpExtensionView,
+  McpProbe, McpToolBinding, MemoryId, MemoryPartition, MemoryView, MessageId, MessageInput,
+  MessageResult, MissionId, MissionTree, ModelPick, ModelReceipt, ModelRef, PageSummary,
+  PrivateScope, PromotionView, ProposalId, ProposalInput, ProposalView, RoleId, RoleProfile,
+  RoleView, RuleBook, RunId, RuntimeView, SettingsChange, SkillSummary, SkillVersion, StreamPage,
+  TextPreview, ToolCapabilities, ToolPolicy, ToolSwitches, WorkerScene,
 } from "@pios/contracts";
 import type { PrivateScopeOption } from "./learning-format.ts";
 
@@ -21,6 +23,7 @@ export interface ChatItem {
   readonly text: string;
   readonly messageId?: MessageId;
   readonly files?: readonly string[];
+  readonly importedFileNames?: readonly string[];
   readonly gmModelLabel?: string;
   readonly receipt?: ModelReceipt;
   readonly missionId?: MissionId;
@@ -152,6 +155,10 @@ export interface ConsoleProjection {
   readonly runtimeView: RuntimeView | null;
   readonly cliStatus: CliStatus | null;
   readonly toolPolicy: ToolPolicy | null;
+  readonly toolCapabilities: ToolCapabilities | null;
+  readonly importedFiles: readonly ImportedFileSummary[];
+  readonly skills: readonly SkillSummary[];
+  readonly mcpExtensions: readonly McpExtensionView[];
   readonly ruleBook: RuleBook | null;
   readonly evolution: EvolutionView | null;
   readonly privateScopes: readonly PrivateScopeOption[];
@@ -201,6 +208,29 @@ export interface ConsoleTransport {
   ): Promise<{ readonly status: CliStatus; readonly projection: ConsoleProjection }>;
   logoutCli?(channel: string, accountId: string): Promise<CliStatus>;
   setToolPolicy?(expectedRev: number, patch: Partial<ToolSwitches>): Promise<ConsoleProjection>;
+  getToolCapabilities?(): Promise<ToolCapabilities>;
+  readArtifact?(id: ArtifactId): Promise<ArtifactPreview>;
+  putImport?(input: ImportInput): Promise<{ readonly item: ImportedFileSummary; readonly projection: ConsoleProjection }>;
+  listImports?(): Promise<readonly ImportedFileSummary[]>;
+  readImport?(id: string): Promise<ImportedFileSummary & TextPreview>;
+  removeImport?(id: string): Promise<ConsoleProjection>;
+  listSkills?(): Promise<readonly SkillSummary[]>;
+  getSkill?(id: string, version?: number): Promise<SkillVersion>;
+  publishSkill?(id: string, body: string, expectedVersion: number): Promise<{ readonly version: SkillVersion; readonly projection: ConsoleProjection }>;
+  listMcp?(): Promise<readonly McpExtensionView[]>;
+  putMcp?(input: {
+    readonly id: string;
+    readonly endpoint: string;
+    readonly token?: string;
+    readonly tools: readonly McpToolBinding[];
+  }): Promise<{ readonly extension: McpExtensionView; readonly projection: ConsoleProjection }>;
+  removeMcp?(id: string): Promise<ConsoleProjection>;
+  testMcp?(input: { readonly id?: string; readonly endpoint: string; readonly token?: string }): Promise<McpProbe>;
+  createDepartment?(name: string, charter: string, head: RoleProfile): Promise<{ readonly department: DepartmentView; readonly projection: ConsoleProjection }>;
+  hireRole?(departmentId: DepartmentId, expectedDepartmentRev: number, profile: RoleProfile): Promise<{ readonly role: RoleView; readonly projection: ConsoleProjection }>;
+  updateRole?(roleId: RoleId, expectedRev: number, profile: RoleProfile): Promise<{ readonly role: RoleView; readonly projection: ConsoleProjection }>;
+  retireRole?(roleId: RoleId, expectedRev: number): Promise<{ readonly role: RoleView; readonly projection: ConsoleProjection }>;
+  archiveDepartment?(departmentId: DepartmentId, expectedRev: number): Promise<{ readonly department: DepartmentView; readonly projection: ConsoleProjection }>;
   updateAllowedModels?(models: readonly ModelRef[], expectedRulesEpoch: number): Promise<ConsoleProjection>;
   submitMessage?(message: MessageInput): Promise<{ readonly projection: ConsoleProjection; readonly receipt: InboxMessage }>;
   dispatch(command: CompanyCommand): Promise<ConsoleProjection>;

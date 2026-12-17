@@ -1,0 +1,416 @@
+import { useCallback, useState } from "react";
+import type {
+  ArtifactId, ArtifactPreview, DepartmentId, ImportedFileSummary, McpProbe, McpToolBinding,
+  RoleId, RoleProfile, RunId, SkillVersion, TextPreview, ToolCapabilities, ToolSwitches,
+} from "@pios/contracts";
+import { isConsoleApiError } from "../api/ipc-errors.ts";
+import { readLocalFileForImport } from "../api/tools-admin-format.ts";
+import { formatToolSwitchName } from "../api/tools-format.ts";
+import type { ConsoleProjection, ConsoleTransport } from "../api/types.ts";
+
+interface UseToolsAdminActionsParams {
+  readonly transport: ConsoleTransport | null;
+  readonly data: ConsoleProjection | null;
+  readonly setData: (next: ConsoleProjection) => void;
+  readonly syncSelectionDefaults: (proj: ConsoleProjection) => void;
+  readonly refreshProjection: () => Promise<number>;
+  readonly refreshScenes: () => Promise<void>;
+  readonly toggleDemoSetting: (key: keyof ToolSwitches) => Promise<void>;
+  readonly showToast: (msg: string) => void;
+  readonly handleApiError: (err: unknown) => Promise<void>;
+  readonly onSelectRoleAfterChange: (roleId: RoleId) => void;
+  readonly onSelectImportAfterAdd: (importId: string) => void;
+}
+
+export function useToolsAdminActions({
+  transport,
+  data,
+  setData,
+  syncSelectionDefaults,
+  refreshProjection,
+  refreshScenes,
+  toggleDemoSetting,
+  showToast,
+  handleApiError,
+  onSelectRoleAfterChange,
+  onSelectImportAfterAdd,
+}: UseToolsAdminActionsParams) {
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [liveCapabilities, setLiveCapabilities] = useState<ToolCapabilities | null>(null);
+  const [policySavingKey, setPolicySavingKey] = useState<keyof ToolSwitches | null>(null);
+  const [browserBusyRunId, setBrowserBusyRunId] = useState<RunId | null>(null);
+  const [browserReleaseNotice, setBrowserReleaseNotice] = useState<{
+    readonly roleId: RoleId;
+    readonly text: string;
+  } | null>(null);
+
+  const toggleToolPolicySwitch = useCallback(async (key: keyof ToolSwitches) => {
+    if (!transport || !data) return;
+    if (transport.mode === "demo" || !transport.setToolPolicy) {
+      await toggleDemoSetting(key);
+      return;
+    }
+    const policy = data.toolPolicy;
+    if (!policy) {
+      await refreshProjection();
+      showToast("正在同步工具设置，请稍后再试");
+      return;
+    }
+    const nextVal = !policy[key];
+    setPolicySavingKey(key);
+    try {
+      const next = await transport.setToolPolicy(policy.rev, { [key]: nextVal });
+      setData(next);
+      syncSelectionDefaults(next);
+      const label = formatToolSwitchName(key);
+      showToast(nextVal ? `已开启「${label}」` : `已关闭「${label}」，相关任务与确认已同步更新`);
+    } catch (err) {
+      await handleApiError(err);
+    } finally {
+      setPolicySavingKey(null);
+    }
+  }, [transport, data, toggleDemoSetting, refreshProjection, setData, syncSelectionDefaults, showToast, handleApiError]);
+
+  const takeoverHostBrowser = useCallback(async (roleId: RoleId) => {
+    if (!transport?.takeoverBrowser || !data) return;
+    const worker = data.scenes[roleId]?.liveWorker;
+    if (!worker) {
+      await refreshScenes();
+      return;
+    }
+    setBrowserBusyRunId(worker.runId);
+    setBrowserReleaseNotice(prev => (prev?.roleId === roleId ? null : prev));
+    try {
+      const res = await transport.takeoverBrowser(worker.runId, worker.missionId, worker.missionEpoch);
+      setData(res.projection);
+      syncSelectionDefaults(res.projection);
+      showToast(
+        res.session.state === "human_control"
+          ? "现在由你亲自操作独立网页，完成后点「交回给它继续」"
+          : "已同步独立浏览器最新状态",
+      );
+    } catch (err) {
+      await handleApiError(err);
+    } finally {
+      setBrowserBusyRunId(null);
+    }
+  }, [transport, data, refreshScenes, setData, syncSelectionDefaults, showToast, handleApiError]);
+
+  const releaseHostBrowser = useCallback(async (roleId: RoleId) => {
+    if (!transport?.releaseBrowser || !data) return;
+    const worker = data.scenes[roleId]?.liveWorker;
+    if (!worker) {
+      await refreshScenes();
+      return;
+    }
+    setBrowserBusyRunId(worker.runId);
+    try {
+      const res = await transport.releaseBrowser(worker.runId, worker.missionId, worker.missionEpoch);
+      setBrowserReleaseNotice(null);
+      setData(res.projection);
+      syncSelectionDefaults(res.projection);
+      showToast("已交回给员工继续推进，并收到最新页面摘要");
+    } catch (err) {
+      if (isConsoleApiError(err) && err.code === "conflict") {
+        setBrowserReleaseNotice({ roleId, text: "页面上的验证或登录还没完成，完成后再点交回。" });
+      }
+      await handleApiError(err);
+    } finally {
+      setBrowserBusyRunId(null);
+    }
+  }, [transport, data, refreshScenes, setData, syncSelectionDefaults, showToast, handleApiError]);
+
+  const refreshCapabilities = useCallback(async (): Promise<ToolCapabilities | null> => {
+    if (!transport?.getToolCapabilities) return null;
+    try {
+      const caps = await transport.getToolCapabilities();
+      setLiveCapabilities(caps);
+      return caps;
+    } catch {
+      return null;
+    }
+  }, [transport]);
+
+  const readArtifactPreview = useCallback(async (id: ArtifactId): Promise<ArtifactPreview | null> => {
+    if (!transport?.readArtifact) return null;
+    try {
+      return await transport.readArtifact(id);
+    } catch (err) {
+      await handleApiError(err);
+      return null;
+    }
+  }, [transport, handleApiError]);
+
+  const importLocalFile = useCallback(async (file: File): Promise<ImportedFileSummary | null> => {
+    if (!transport?.putImport) {
+      showToast("当前环境暂不支持导入文件");
+      return null;
+    }
+    setBusyKey("import-put");
+    try {
+      const prepared = await readLocalFileForImport(file);
+      if (!prepared.ok) {
+        showToast(prepared.error);
+        return null;
+      }
+      const res = await transport.putImport(prepared.input);
+      setData(res.projection);
+      onSelectImportAfterAdd(res.item.id);
+      showToast(`已保存只读副本「${res.item.name}」，绝不改动原件`);
+      return res.item;
+    } catch (err) {
+      await handleApiError(err);
+      return null;
+    } finally {
+      setBusyKey(null);
+    }
+  }, [transport, setData, onSelectImportAfterAdd, showToast, handleApiError]);
+
+  const readImportPreview = useCallback(async (
+    id: string,
+  ): Promise<(ImportedFileSummary & TextPreview) | null> => {
+    if (!transport?.readImport) return null;
+    try {
+      return await transport.readImport(id);
+    } catch (err) {
+      await handleApiError(err);
+      return null;
+    }
+  }, [transport, handleApiError]);
+
+  const removeImportFile = useCallback(async (id: string, name?: string): Promise<boolean> => {
+    if (!transport?.removeImport) return false;
+    setBusyKey(`import-rm-${id}`);
+    try {
+      const next = await transport.removeImport(id);
+      setData(next);
+      showToast(name ? `已移除副本「${name}」（不影响你的原文件）` : "已移除该参考资料副本");
+      return true;
+    } catch (err) {
+      await handleApiError(err);
+      return false;
+    } finally {
+      setBusyKey(null);
+    }
+  }, [transport, setData, showToast, handleApiError]);
+
+  const getSkillDetail = useCallback(async (id: string, version?: number): Promise<SkillVersion | null> => {
+    if (!transport?.getSkill) return null;
+    try {
+      return await transport.getSkill(id, version);
+    } catch (err) {
+      await handleApiError(err);
+      return null;
+    }
+  }, [transport, handleApiError]);
+
+  const publishSkill = useCallback(async (
+    id: string,
+    body: string,
+    expectedVersion: number,
+  ): Promise<SkillVersion | null> => {
+    if (!transport?.publishSkill) return null;
+    setBusyKey(`skill-${id || "new"}`);
+    try {
+      const res = await transport.publishSkill(id.trim(), body.trim(), expectedVersion);
+      setData(res.projection);
+      showToast(
+        expectedVersion === 0
+          ? `已发布新技能「${res.version.id}」（第 1 版）`
+          : `已发布技能「${res.version.id}」第 ${res.version.version} 版，旧版保留不变`,
+      );
+      return res.version;
+    } catch (err) {
+      await handleApiError(err);
+      return null;
+    } finally {
+      setBusyKey(null);
+    }
+  }, [transport, setData, showToast, handleApiError]);
+
+  const testMcpConnection = useCallback(async (input: {
+    readonly id?: string;
+    readonly endpoint: string;
+    readonly token?: string;
+  }): Promise<McpProbe | null> => {
+    if (!transport?.testMcp) return null;
+    setBusyKey("mcp-test");
+    try {
+      const probe = await transport.testMcp(input);
+      showToast(`连接成功（延迟 ${probe.latencyMs} 毫秒），发现 ${probe.remoteTools.length} 个可用工具`);
+      return probe;
+    } catch (err) {
+      await handleApiError(err);
+      return null;
+    } finally {
+      setBusyKey(null);
+    }
+  }, [transport, showToast, handleApiError]);
+
+  const saveMcpExtension = useCallback(async (input: {
+    readonly id: string;
+    readonly endpoint: string;
+    readonly token?: string;
+    readonly tools: readonly McpToolBinding[];
+  }): Promise<boolean> => {
+    if (!transport?.putMcp) return false;
+    setBusyKey(`mcp-save-${input.id}`);
+    try {
+      const res = await transport.putMcp(input);
+      setData(res.projection);
+      showToast(`私有扩展「${res.extension.id}」已保存，现在可以在部门页授权给员工使用`);
+      return true;
+    } catch (err) {
+      await handleApiError(err);
+      return false;
+    } finally {
+      setBusyKey(null);
+    }
+  }, [transport, setData, showToast, handleApiError]);
+
+  const removeMcpExtension = useCallback(async (id: string): Promise<boolean> => {
+    if (!transport?.removeMcp) return false;
+    setBusyKey(`mcp-rm-${id}`);
+    try {
+      const next = await transport.removeMcp(id);
+      setData(next);
+      showToast(`已删除私有扩展「${id}」`);
+      return true;
+    } catch (err) {
+      await handleApiError(err);
+      return false;
+    } finally {
+      setBusyKey(null);
+    }
+  }, [transport, setData, showToast, handleApiError]);
+
+  const createDepartment = useCallback(async (
+    name: string,
+    charter: string,
+    head: RoleProfile,
+  ): Promise<boolean> => {
+    if (!transport?.createDepartment) return false;
+    setBusyKey("dept-create");
+    try {
+      const res = await transport.createDepartment(name.trim(), charter.trim(), head);
+      setData(res.projection);
+      syncSelectionDefaults(res.projection);
+      onSelectRoleAfterChange(res.department.head.id);
+      showToast(`常设部门「${res.department.name}」已成立，负责人已就位`);
+      return true;
+    } catch (err) {
+      await handleApiError(err);
+      return false;
+    } finally {
+      setBusyKey(null);
+    }
+  }, [transport, setData, syncSelectionDefaults, onSelectRoleAfterChange, showToast, handleApiError]);
+
+  const hireRole = useCallback(async (
+    departmentId: DepartmentId,
+    expectedDepartmentRev: number,
+    profile: RoleProfile,
+  ): Promise<boolean> => {
+    if (!transport?.hireRole) return false;
+    setBusyKey(`role-hire-${departmentId}`);
+    try {
+      const res = await transport.hireRole(departmentId, expectedDepartmentRev, profile);
+      setData(res.projection);
+      syncSelectionDefaults(res.projection);
+      onSelectRoleAfterChange(res.role.id);
+      showToast(`新员工「${res.role.profile.title}」已上岗`);
+      return true;
+    } catch (err) {
+      await handleApiError(err);
+      return false;
+    } finally {
+      setBusyKey(null);
+    }
+  }, [transport, setData, syncSelectionDefaults, onSelectRoleAfterChange, showToast, handleApiError]);
+
+  const updateRole = useCallback(async (
+    roleId: RoleId,
+    expectedRev: number,
+    profile: RoleProfile,
+  ): Promise<boolean> => {
+    if (!transport?.updateRole) return false;
+    setBusyKey(`role-update-${roleId}`);
+    try {
+      const res = await transport.updateRole(roleId, expectedRev, profile);
+      setData(res.projection);
+      syncSelectionDefaults(res.projection);
+      showToast(`「${res.role.profile.title}」的岗位与模型配置已更新，新步骤立即生效`);
+      return true;
+    } catch (err) {
+      await handleApiError(err);
+      return false;
+    } finally {
+      setBusyKey(null);
+    }
+  }, [transport, setData, syncSelectionDefaults, showToast, handleApiError]);
+
+  const retireRole = useCallback(async (roleId: RoleId, expectedRev: number): Promise<boolean> => {
+    if (!transport?.retireRole) return false;
+    setBusyKey(`role-retire-${roleId}`);
+    try {
+      const res = await transport.retireRole(roleId, expectedRev);
+      setData(res.projection);
+      syncSelectionDefaults(res.projection);
+      showToast(`岗位「${res.role.profile.title}」已停用，历史工作记录完整保留`);
+      return true;
+    } catch (err) {
+      await handleApiError(err);
+      return false;
+    } finally {
+      setBusyKey(null);
+    }
+  }, [transport, setData, syncSelectionDefaults, showToast, handleApiError]);
+
+  const archiveDepartment = useCallback(async (
+    departmentId: DepartmentId,
+    expectedRev: number,
+  ): Promise<boolean> => {
+    if (!transport?.archiveDepartment) return false;
+    setBusyKey(`dept-archive-${departmentId}`);
+    try {
+      const res = await transport.archiveDepartment(departmentId, expectedRev);
+      setData(res.projection);
+      syncSelectionDefaults(res.projection);
+      showToast(`部门「${res.department.name}」已归档，所有历史成品与记录均保留可查`);
+      return true;
+    } catch (err) {
+      await handleApiError(err);
+      return false;
+    } finally {
+      setBusyKey(null);
+    }
+  }, [transport, setData, syncSelectionDefaults, showToast, handleApiError]);
+
+  return {
+    busyKey,
+    liveCapabilities,
+    policySavingKey,
+    browserBusyRunId,
+    browserReleaseNotice,
+    toggleToolPolicySwitch,
+    takeoverHostBrowser,
+    releaseHostBrowser,
+    refreshCapabilities,
+    readArtifactPreview,
+    importLocalFile,
+    readImportPreview,
+    removeImportFile,
+    getSkillDetail,
+    publishSkill,
+    testMcpConnection,
+    saveMcpExtension,
+    removeMcpExtension,
+    createDepartment,
+    hireRole,
+    updateRole,
+    retireRole,
+    archiveDepartment,
+  };
+}
+
+export type ToolsAdminActions = ReturnType<typeof useToolsAdminActions>;

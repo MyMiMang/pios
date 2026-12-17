@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from "react";
-import type { ApprovalId, MissionId, ModelPick, RoleId, RunId } from "@pios/contracts";
+import type {
+  ApprovalId, ArtifactId, ImportedFileRef, ImportedFileSummary, MissionId, ModelPick, RoleId, RunId,
+} from "@pios/contracts";
 import { findCatalogModel, formatThinkingLabel, type ChannelOption } from "../api/catalog.ts";
+import { toImportedFileRef } from "../api/tools-admin-format.ts";
 import type { ConsoleProjection, StreamDraft } from "../api/types.ts";
 import { InlineConfirmCard, ModelReceiptBar, StreamingReplyCard, UnresolvedEffectCard } from "./ChatCards.tsx";
+import { ChatImportPicker } from "./ChatImportPicker.tsx";
 import { ChevronDownIcon, ClipIcon, SplitIcon } from "./Icons.tsx";
 import { ModelPickerPopover } from "./ModelPickerPopover.tsx";
-
-const SAMPLE_FILES = ["春季场馆平面图.pdf", "华东客户名单.xlsx", "去年活动总结.docx"] as const;
 
 interface ChatViewProps {
   readonly isDemo: boolean;
@@ -14,8 +16,16 @@ interface ChatViewProps {
   readonly activeStreams: readonly StreamDraft[];
   readonly channels: readonly ChannelOption[];
   readonly replyMissionId: MissionId | null;
+  readonly importBusyKey: string | null;
   readonly onSelectExecutiveModel: (next: ModelPick) => void;
-  readonly onSend: (text: string, files: readonly string[]) => Promise<boolean>;
+  readonly onSend: (
+    text: string,
+    artifactIds: readonly ArtifactId[],
+    importedFiles: readonly ImportedFileRef[],
+  ) => Promise<boolean>;
+  readonly onImportLocalFile: (file: File) => Promise<ImportedFileSummary | null>;
+  readonly onRemoveImport: (id: string, name?: string) => Promise<boolean>;
+  readonly onPreviewImport: (id: string) => void;
   readonly onTurnTopic: () => void;
   readonly onPauseMission: (id: MissionId) => void;
   readonly onResumeMission: (id: MissionId) => void;
@@ -34,8 +44,12 @@ export function ChatView({
   activeStreams,
   channels,
   replyMissionId,
+  importBusyKey,
   onSelectExecutiveModel,
   onSend,
+  onImportLocalFile,
+  onRemoveImport,
+  onPreviewImport,
   onTurnTopic,
   onPauseMission,
   onResumeMission,
@@ -48,7 +62,8 @@ export function ChatView({
   onOpenModelSettings,
 }: ChatViewProps) {
   const [text, setText] = useState("");
-  const [attachedFiles, setAttachedFiles] = useState<readonly string[]>([]);
+  const [selectedArtifactIds, setSelectedArtifactIds] = useState<readonly ArtifactId[]>([]);
+  const [selectedImportIds, setSelectedImportIds] = useState<readonly string[]>([]);
   const [sending, setSending] = useState(false);
   const [modelPopOpen, setModelPopOpen] = useState(false);
   const [fileMenuOpen, setFileMenuOpen] = useState(false);
@@ -91,15 +106,40 @@ export function ChatView({
     }
   }, [data.chat.length, activeStreams.length]);
 
+  const validSelectedImports = selectedImportIds
+    .map(id => data.importedFiles.find(f => f.id === id))
+    .filter((f): f is ImportedFileSummary => Boolean(f));
+
+  const validSelectedArtifacts = selectedArtifactIds
+    .filter(id => data.artifacts.some(a => a.id === id));
+
+  const handleToggleImport = (id: string) => {
+    setSelectedImportIds(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]));
+  };
+
+  const handleToggleArtifact = (id: ArtifactId) => {
+    setSelectedArtifactIds(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]));
+  };
+
+  const handleRemoveImport = async (id: string, name: string): Promise<boolean> => {
+    const ok = await onRemoveImport(id, name);
+    if (ok) setSelectedImportIds(prev => prev.filter(x => x !== id));
+    return ok;
+  };
+
   const handleSend = async (override?: string) => {
     const payload = (override ?? text).trim();
     if (!payload || sending) return;
     setSending(true);
     try {
-      const ok = await onSend(payload, override ? [] : attachedFiles);
+      const importRefs = override ? [] : validSelectedImports.map(toImportedFileRef);
+      const artIds = override ? [] : validSelectedArtifacts;
+      const ok = await onSend(payload, artIds, importRefs);
       if (ok && !override) {
         setText("");
-        setAttachedFiles([]);
+        setSelectedArtifactIds([]);
+        setSelectedImportIds([]);
+        setFileMenuOpen(false);
       }
     } finally {
       setSending(false);
@@ -157,13 +197,20 @@ export function ChatView({
                   return <div key={item.id} className="topic-divider"><span>{item.text}</span></div>;
                 }
                 if (item.role === "user") {
+                  const hasImports = Boolean(item.importedFileNames && item.importedFileNames.length > 0);
+                  const hasFiles = Boolean(item.files && item.files.length > 0);
                   return (
                     <div key={item.id} className="msg-user-wrap">
                       <div className="msg-user">
                         {item.text}
-                        {item.files && item.files.length > 0 && (
+                        {(hasImports || hasFiles) && (
                           <div className="msg-user-files">
-                            {item.files.map(f => <span key={f} className="tag tag-ok">{f}</span>)}
+                            {item.importedFileNames?.map(name => (
+                              <span key={`imp-${name}`} className="tag tag-ok">参考资料：{name}</span>
+                            ))}
+                            {item.files?.map(f => (
+                              <span key={`art-${f}`} className="tag">已有成品：{f}</span>
+                            ))}
                           </div>
                         )}
                       </div>
@@ -346,46 +393,22 @@ export function ChatView({
           )}
 
           {fileMenuOpen && (
-            <div className="file-pick-menu" role="menu" aria-label="选择要传的文件">
-              {isDemo ? (
-                SAMPLE_FILES.map(f => (
-                  <button
-                    key={f}
-                    type="button"
-                    className="ex-item"
-                    onClick={() => {
-                      if (!attachedFiles.includes(f)) setAttachedFiles(prev => [...prev, f]);
-                      setFileMenuOpen(false);
-                    }}
-                  >
-                    <strong>{f}</strong>
-                    <span>只读传给总经理，不会改你的原文件</span>
-                  </button>
-                ))
-              ) : data.artifacts.length > 0 ? (
-                data.artifacts.slice(0, 5).map(art => (
-                  <button
-                    key={art.id}
-                    type="button"
-                    className="ex-item"
-                    onClick={() => {
-                      if (!attachedFiles.includes(art.id)) setAttachedFiles(prev => [...prev, art.id]);
-                      setFileMenuOpen(false);
-                    }}
-                  >
-                    <strong>{art.title}</strong>
-                    <span>引用已保存成品 · 第 {art.version} 版</span>
-                  </button>
-                ))
-              ) : (
-                <div className="notice-box" style={{ margin: 4 }}>
-                  当前可直接引用「文件」里已保存的成品作为附件；本机直接导入文件暂未开放。
-                </div>
-              )}
-            </div>
+            <ChatImportPicker
+              importedFiles={data.importedFiles}
+              artifacts={data.artifacts}
+              selectedImportIds={selectedImportIds}
+              selectedArtifactIds={selectedArtifactIds}
+              busyKey={importBusyKey}
+              onImportLocalFile={onImportLocalFile}
+              onToggleImport={handleToggleImport}
+              onPreviewImport={onPreviewImport}
+              onRemoveImport={handleRemoveImport}
+              onToggleArtifact={handleToggleArtifact}
+              onClose={() => setFileMenuOpen(false)}
+            />
           )}
 
-          {(replyMission || attachedFiles.length > 0) && (
+          {(replyMission || validSelectedImports.length > 0 || validSelectedArtifacts.length > 0) && (
             <div className="composer-chips">
               {replyMission && (
                 <span className="c-chip">
@@ -393,18 +416,33 @@ export function ChatView({
                   <button type="button" aria-label="取消补充" onClick={() => onSetReplyMission(null)}>×</button>
                 </span>
               )}
-              {attachedFiles.map(f => (
-                <span key={f} className="c-chip file">
-                  {data.artifacts.find(a => a.id === f)?.title ?? f}
+              {validSelectedImports.map(imp => (
+                <span key={imp.id} className="c-chip import" data-attached-import={imp.id}>
+                  参考资料：{imp.name}
                   <button
                     type="button"
-                    aria-label="移除文件"
-                    onClick={() => setAttachedFiles(prev => prev.filter(x => x !== f))}
+                    aria-label={`移除参考资料 ${imp.name}`}
+                    onClick={() => handleToggleImport(imp.id)}
                   >
                     ×
                   </button>
                 </span>
               ))}
+              {validSelectedArtifacts.map(artId => {
+                const title = data.artifacts.find(a => a.id === artId)?.title ?? artId;
+                return (
+                  <span key={artId} className="c-chip file" data-attached-artifact={artId}>
+                    已有成品：{title}
+                    <button
+                      type="button"
+                      aria-label={`移除成品 ${title}`}
+                      onClick={() => handleToggleArtifact(artId)}
+                    >
+                      ×
+                    </button>
+                  </span>
+                );
+              })}
             </div>
           )}
 
@@ -449,7 +487,9 @@ export function ChatView({
               </button>
               <button
                 type="button"
+                id="btn-chat-attach"
                 className="icon-action"
+                aria-expanded={fileMenuOpen}
                 onClick={() => {
                   setFileMenuOpen(prev => !prev);
                   setModelPopOpen(false);

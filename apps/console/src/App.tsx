@@ -3,6 +3,7 @@ import { PRODUCT_MANIFEST as product } from "@pios/contracts";
 import type { NavView } from "./api/types.ts";
 import { ActionDialogs } from "./components/ActionDialogs.tsx";
 import { ChatView } from "./components/ChatView.tsx";
+import { DepartmentManageDialogs } from "./components/DepartmentManageDialogs.tsx";
 import { DepartmentsView } from "./components/DepartmentsView.tsx";
 import { FilesView } from "./components/FilesView.tsx";
 import { GrowthView } from "./components/GrowthView.tsx";
@@ -109,7 +110,11 @@ export function App() {
           cliStatus={app.modelWorkbench.cliStatus}
           modelActions={app.modelWorkbench}
           toolPolicy={data.toolPolicy}
+          toolCapabilities={data.toolCapabilities}
+          skills={data.skills}
+          mcpExtensions={data.mcpExtensions}
           policySavingKey={app.policySavingKey}
+          toolsAdmin={app.toolsAdmin}
           privateScopes={data.privateScopes}
           memorySyncSeq={app.memorySyncSeq}
           memoryBusyId={app.learning.ruleBusyId}
@@ -315,8 +320,12 @@ export function App() {
                   activeStreams={app.activeStreams}
                   channels={app.executiveChannels}
                   replyMissionId={app.replyMissionId}
+                  importBusyKey={app.toolsAdmin.busyKey}
                   onSelectExecutiveModel={pick => void app.configureExecutive(pick)}
-                  onSend={(text, files) => app.submitChat(text, files)}
+                  onSend={(text, artifactIds, importedFiles) => app.submitChat(text, artifactIds, importedFiles)}
+                  onImportLocalFile={app.toolsAdmin.importLocalFile}
+                  onRemoveImport={app.toolsAdmin.removeImportFile}
+                  onPreviewImport={app.openImportInFiles}
                   onTurnTopic={() => void app.turnTopic()}
                   onPauseMission={id => void app.pauseMission(id)}
                   onResumeMission={id => void app.resumeMission(id)}
@@ -330,6 +339,7 @@ export function App() {
                     if (!isDemo) void app.refreshScenes();
                   }}
                   onGoFiles={() => {
+                    app.setFilesTab("artifacts");
                     app.setView("files");
                     if (!isDemo) void app.refreshProjection();
                   }}
@@ -356,8 +366,11 @@ export function App() {
                     app.setMobileDetailOpen(true);
                   }}
                   onMobileBack={() => app.setMobileDetailOpen(false)}
+                  onOpenCreateDept={() => app.setModal({ kind: "createDept" })}
                   onOpenHire={deptId => app.setModal({ kind: "hire", departmentId: deptId })}
-                  onOpenSwap={roleId => app.setModal({ kind: "swap", roleId })}
+                  onOpenEditRole={roleId => app.setModal({ kind: "editRole", roleId })}
+                  onOpenRetireRole={roleId => app.setModal({ kind: "retireRole", roleId })}
+                  onOpenArchiveDept={deptId => app.setModal({ kind: "archiveDept", departmentId: deptId })}
                   onPauseMission={id => void app.pauseMission(id)}
                   onTakeover={roleId => void app.triggerTakeover(roleId)}
                   onHostTakeover={roleId => void app.takeoverHostBrowser(roleId)}
@@ -370,11 +383,19 @@ export function App() {
                 <FilesView
                   isDemo={isDemo}
                   data={data}
+                  filesTab={app.filesTab}
                   selectedArtifactId={app.selectedArtifactId}
+                  selectedImportId={app.selectedImportId}
                   showDiff={app.fileShowDiff}
                   mobileDetailOpen={app.mobileDetailOpen}
+                  busyKey={app.toolsAdmin.busyKey}
+                  onChangeTab={app.setFilesTab}
                   onSelectArtifact={id => {
                     app.setSelectedArtifactId(id);
+                    app.setMobileDetailOpen(true);
+                  }}
+                  onSelectImport={id => {
+                    app.setSelectedImportId(id);
                     app.setMobileDetailOpen(true);
                   }}
                   onToggleDiff={() => app.setFileShowDiff(!app.fileShowDiff)}
@@ -382,6 +403,10 @@ export function App() {
                   onOpenRevise={id => app.setModal({ kind: "revise", artifactId: id })}
                   onAcceptArtifact={(id, note) => void app.acceptArtifact(id, note)}
                   onExport={(id, title, mediaType) => void app.exportArtifact(id, title, mediaType)}
+                  onReadArtifact={app.toolsAdmin.readArtifactPreview}
+                  onReadImport={app.toolsAdmin.readImportPreview}
+                  onImportLocalFile={app.toolsAdmin.importLocalFile}
+                  onRemoveImport={app.toolsAdmin.removeImportFile}
                 />
               )}
 
@@ -444,10 +469,16 @@ export function App() {
             onCloseModal={() => app.setModal(null)}
             onCloseDrawer={() => app.setDrawerOpen(false)}
             onRespondApproval={(id, ok, ans) => void app.respondApproval(id, ok, ans)}
-            onHire={input => void app.hireSpecialist(input)}
-            onSwapModel={(roleId, model) => void app.swapRoleModel(roleId, model)}
             onRevise={(id, txt) => void app.requestRevision(id, txt)}
             onPauseAll={() => void app.pauseAll()}
+          />
+
+          <DepartmentManageDialogs
+            data={data}
+            channels={app.executiveChannels}
+            modal={app.modal}
+            toolsAdmin={app.toolsAdmin}
+            onCloseModal={() => app.setModal(null)}
           />
         </div>
       )}

@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
-  ApprovalId, ArtifactId, CompanyEventEnvelope, CompanySetup, DepartmentId, MissionId, ModelPick,
-  ModelRef, RoleId, RunId, RuntimeView, SettingsChange, ToolSwitches,
+  ApprovalId, ArtifactId, CompanyEventEnvelope, CompanySetup, DepartmentId, ImportedFileRef,
+  MissionId, ModelPick, ModelRef, RoleId, RunId, RuntimeView, SettingsChange,
 } from "@pios/contracts";
 import { CHANNEL_CATALOG, deriveExecutiveModelCatalog, findCatalogModel, formatThinkingLabel } from "../api/catalog.ts";
 import { bootstrapConsoleHost } from "../api/client.ts";
 import { isConsoleApiError } from "../api/ipc-errors.ts";
-import { formatToolSwitchName } from "../api/tools-format.ts";
 import type {
   ConsoleProjection, HostGateStatus, NavView, SettingsTab, ThemePref,
 } from "../api/types.ts";
@@ -17,11 +16,15 @@ import { useDemoActions } from "./useDemoActions.ts";
 import { isLearningTriggerEvent, useHostLiveSync } from "./useHostLiveSync.ts";
 import { useLearningActions } from "./useLearningActions.ts";
 import { useModelWorkbenchActions } from "./useModelWorkbenchActions.ts";
+import { useToolsAdminActions } from "./useToolsAdminActions.ts";
 
 export type ActiveModal =
   | null
+  | { readonly kind: "createDept" }
   | { readonly kind: "hire"; readonly departmentId: DepartmentId }
-  | { readonly kind: "swap"; readonly roleId: RoleId }
+  | { readonly kind: "editRole"; readonly roleId: RoleId }
+  | { readonly kind: "retireRole"; readonly roleId: RoleId }
+  | { readonly kind: "archiveDept"; readonly departmentId: DepartmentId }
   | { readonly kind: "revise"; readonly artifactId: ArtifactId }
   | { readonly kind: "pauseAll" };
 
@@ -35,19 +38,15 @@ export function useConsoleApp() {
   const [exampleMenuOpen, setExampleMenuOpen] = useState(false);
   const [selectedRoleId, setSelectedRoleId] = useState<RoleId | null>(null);
   const [selectedArtifactId, setSelectedArtifactId] = useState<ArtifactId | null>(null);
-  const [fileShowDiff, setFileShowDiff] = useState(true);
+  const [filesTab, setFilesTab] = useState<"artifacts" | "imports">("artifacts");
+  const [selectedImportId, setSelectedImportId] = useState<string | null>(null);
+  const [fileShowDiff, setFileShowDiff] = useState(false);
   const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
   const [replyMissionId, setReplyMissionId] = useState<MissionId | null>(null);
   const [modal, setModal] = useState<ActiveModal>(null);
   const [themePref, setThemePref] = useState<ThemePref>(() => readThemePref());
   const [resolvedTheme, setResolvedTheme] = useState<"light" | "dark">(() => resolveTheme(readThemePref()));
   const [toastMsg, setToastMsg] = useState<string | null>(null);
-  const [policySavingKey, setPolicySavingKey] = useState<keyof ToolSwitches | null>(null);
-  const [browserBusyRunId, setBrowserBusyRunId] = useState<RunId | null>(null);
-  const [browserReleaseNotice, setBrowserReleaseNotice] = useState<{
-    readonly roleId: RoleId;
-    readonly text: string;
-  } | null>(null);
   const [revisingBusy, setRevisingBusy] = useState(false);
   const [memorySyncSeq, setMemorySyncSeq] = useState(0);
 
@@ -92,13 +91,19 @@ export function useConsoleApp() {
   }, []);
 
   const syncSelectionDefaults = useCallback((proj: ConsoleProjection) => {
-    const allSpecs = proj.snapshot.departments.flatMap(d => d.specialists);
-    const awaitingSp = allSpecs.find(sp => proj.scenes[sp.id]?.awaitingTakeover);
-    const firstSp = awaitingSp ?? allSpecs[0];
-    setSelectedRoleId(prev => (prev && proj.scenes[prev] ? prev : (firstSp ? firstSp.id : null)));
+    const activeDepts = proj.snapshot.departments.filter(d => d.lifecycle !== "archived");
+    const allRoles = proj.snapshot.departments.flatMap(d => [d.head, ...d.specialists]);
+    const activeSpecs = activeDepts.flatMap(d => d.specialists.filter(s => s.status === "active"));
+    const awaitingSp = activeSpecs.find(sp => proj.scenes[sp.id]?.awaitingTakeover);
+    const defaultRole = awaitingSp ?? activeSpecs[0] ?? activeDepts[0]?.head ?? allRoles[0] ?? null;
+    setSelectedRoleId(prev => (prev && allRoles.some(r => r.id === prev) ? prev : (defaultRole?.id ?? null)));
     const firstArt = proj.artifacts[0] ?? proj.snapshot.recent[0];
     setSelectedArtifactId(prev =>
       prev && proj.artifacts.some(a => a.id === prev) ? prev : (firstArt ? firstArt.id : null),
+    );
+    const firstImp = proj.importedFiles[0];
+    setSelectedImportId(prev =>
+      prev && proj.importedFiles.some(f => f.id === prev) ? prev : (firstImp ? firstImp.id : null),
     );
   }, []);
 
@@ -241,7 +246,11 @@ export function useConsoleApp() {
     }
   }, [transport, data, executiveChannels, showToast, handleApiError]);
 
-  const submitChat = useCallback(async (content: string, files: readonly string[]): Promise<boolean> => {
+  const submitChat = useCallback(async (
+    content: string,
+    artifactIds: readonly ArtifactId[],
+    importedFiles: readonly ImportedFileRef[] = [],
+  ): Promise<boolean> => {
     if (!transport || !data) return false;
     const trimmed = content.trim();
     if (!trimmed) return false;
@@ -249,18 +258,28 @@ export function useConsoleApp() {
       ? data.snapshot.missions.find(m => m.id === replyMissionId) ?? null
       : null;
 
-    const draftKey = JSON.stringify([trimmed, targetMission?.id ?? null, targetMission?.epoch ?? null, files]);
-    const clientId = pendingDraftRef.current?.key === draftKey
-      ? pendingDraftRef.current.clientId
-      : makeClientId();
+    const seenImports = new Set<string>();
+    const dedupImports = importedFiles.filter(f => {
+      if (seenImports.has(f.id)) return false;
+      seenImports.add(f.id);
+      return true;
+    });
+    const draftKey = JSON.stringify([
+      trimmed,
+      targetMission?.id ?? null,
+      targetMission?.epoch ?? null,
+      artifactIds,
+      dedupImports.map(f => [f.id, f.sha256]),
+    ]);
+    const clientId = pendingDraftRef.current?.key === draftKey ? pendingDraftRef.current.clientId : makeClientId();
     pendingDraftRef.current = { key: draftKey, clientId };
 
-    const attachments = files.length > 0 ? (files as unknown as readonly ArtifactId[]) : undefined;
     const msgInput = {
       clientId,
       content: trimmed,
       ...(targetMission ? { targetMissionId: targetMission.id, expectedEpoch: targetMission.epoch } : {}),
-      ...(attachments ? { attachments } : {}),
+      ...(artifactIds.length > 0 ? { attachments: artifactIds } : {}),
+      ...(dedupImports.length > 0 ? { importedFiles: dedupImports } : {}),
     };
 
     try {
@@ -431,85 +450,6 @@ export function useConsoleApp() {
     syncSelectionDefaults, showToast,
   });
 
-  const toggleToolPolicySwitch = useCallback(async (key: keyof ToolSwitches) => {
-    if (!transport || !data) return;
-    if (transport.mode === "demo" || !transport.setToolPolicy) {
-      await demoActions.toggleSetting(key);
-      return;
-    }
-    const policy = data.toolPolicy;
-    if (!policy) {
-      await refreshProjection();
-      showToast("正在同步工具设置，请稍后再试");
-      return;
-    }
-    const nextVal = !policy[key];
-    setPolicySavingKey(key);
-    try {
-      const next = await transport.setToolPolicy(policy.rev, { [key]: nextVal });
-      setData(next);
-      syncSelectionDefaults(next);
-      const label = formatToolSwitchName(key);
-      showToast(nextVal ? `已开启「${label}」` : `已关闭「${label}」，相关任务与确认已同步更新`);
-    } catch (err) {
-      await handleApiError(err);
-    } finally {
-      setPolicySavingKey(null);
-    }
-  }, [transport, data, demoActions, refreshProjection, syncSelectionDefaults, showToast, handleApiError]);
-
-  const takeoverHostBrowser = useCallback(async (roleId: RoleId) => {
-    if (!transport?.takeoverBrowser || !data) return;
-    const worker = data.scenes[roleId]?.liveWorker;
-    if (!worker) {
-      await refreshScenes();
-      return;
-    }
-    setBrowserBusyRunId(worker.runId);
-    setBrowserReleaseNotice(prev => (prev?.roleId === roleId ? null : prev));
-    try {
-      const res = await transport.takeoverBrowser(worker.runId, worker.missionId, worker.missionEpoch);
-      setData(res.projection);
-      syncSelectionDefaults(res.projection);
-      if (res.session.state === "human_control") {
-        showToast("现在由你亲自操作独立网页，完成后点「交回给它继续」");
-      } else {
-        showToast("已同步独立浏览器最新状态");
-      }
-    } catch (err) {
-      await handleApiError(err);
-    } finally {
-      setBrowserBusyRunId(null);
-    }
-  }, [transport, data, refreshScenes, syncSelectionDefaults, showToast, handleApiError]);
-
-  const releaseHostBrowser = useCallback(async (roleId: RoleId) => {
-    if (!transport?.releaseBrowser || !data) return;
-    const worker = data.scenes[roleId]?.liveWorker;
-    if (!worker) {
-      await refreshScenes();
-      return;
-    }
-    setBrowserBusyRunId(worker.runId);
-    try {
-      const res = await transport.releaseBrowser(worker.runId, worker.missionId, worker.missionEpoch);
-      setBrowserReleaseNotice(null);
-      setData(res.projection);
-      syncSelectionDefaults(res.projection);
-      showToast("已交回给员工继续推进，并收到最新页面摘要");
-    } catch (err) {
-      if (isConsoleApiError(err) && err.code === "conflict") {
-        setBrowserReleaseNotice({
-          roleId,
-          text: "页面上的验证或登录还没完成，完成后再点交回。",
-        });
-      }
-      await handleApiError(err);
-    } finally {
-      setBrowserBusyRunId(null);
-    }
-  }, [transport, data, refreshScenes, syncSelectionDefaults, showToast, handleApiError]);
-
   const requestRevision = useCallback(async (artifactId: ArtifactId, instructions: string): Promise<boolean> => {
     if (!transport) return false;
     if (transport.mode === "demo" || !transport.requestArtifactRevision) {
@@ -562,20 +502,48 @@ export function useConsoleApp() {
   });
   cliChangedHandlerRef.current = modelWorkbench.handleCliChanged;
 
+  const toolsAdmin = useToolsAdminActions({
+    transport,
+    data,
+    setData,
+    syncSelectionDefaults,
+    refreshProjection,
+    refreshScenes,
+    toggleDemoSetting: demoActions.toggleSetting,
+    showToast,
+    handleApiError,
+    onSelectRoleAfterChange: setSelectedRoleId,
+    onSelectImportAfterAdd: setSelectedImportId,
+  });
+
+  const openImportInFiles = useCallback((importId: string) => {
+    setFilesTab("imports");
+    setSelectedImportId(importId);
+    setView("files");
+    setMobileDetailOpen(true);
+  }, []);
+
   return {
-    gate, data, activeStreams, executiveChannels, memorySyncSeq, learning, modelWorkbench,
+    gate, data, activeStreams, executiveChannels, memorySyncSeq, learning, modelWorkbench, toolsAdmin,
     view, setView, settingsOpen, setSettingsOpen, settingsTab, setSettingsTab,
     drawerOpen, setDrawerOpen, exampleMenuOpen, setExampleMenuOpen,
     selectedRoleId, setSelectedRoleId, selectedArtifactId, setSelectedArtifactId,
+    filesTab, setFilesTab, selectedImportId, setSelectedImportId, openImportInFiles,
     fileShowDiff, setFileShowDiff, mobileDetailOpen, setMobileDetailOpen,
     replyMissionId, setReplyMissionId, modal, setModal,
     themePref, resolvedTheme, setTheme, toggleLightDark,
     toastMsg, showToast, dismissToast, verifyHost, refreshProjection, refreshScenes,
-    policySavingKey, browserBusyRunId, browserReleaseNotice, revisingBusy,
+    policySavingKey: toolsAdmin.policySavingKey,
+    browserBusyRunId: toolsAdmin.browserBusyRunId,
+    browserReleaseNotice: toolsAdmin.browserReleaseNotice,
+    revisingBusy,
     initializeCompany, changeRuntimeSettings, updateAllowedModels,
     configureExecutive, submitChat, turnTopic, pauseMission, resumeMission, cancelMission, confirmEffects,
     respondApproval, acceptArtifact, exportArtifact, pauseAll, resumeAll,
-    toggleToolPolicySwitch, takeoverHostBrowser, releaseHostBrowser, requestRevision,
+    toggleToolPolicySwitch: toolsAdmin.toggleToolPolicySwitch,
+    takeoverHostBrowser: toolsAdmin.takeoverHostBrowser,
+    releaseHostBrowser: toolsAdmin.releaseHostBrowser,
+    requestRevision,
     ...demoActions,
   };
 }
