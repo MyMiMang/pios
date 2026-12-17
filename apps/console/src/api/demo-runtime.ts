@@ -1,6 +1,7 @@
 import type {
   ApiDiscoveryInput, ChannelDefinition, ChannelTestResult, CliAccountStatus, CliChannelKind,
-  CliChannelStatus, CliStatus, DiscoveredModel, ModelDefinition, RuntimeView, SettingsChange,
+  CliChannelStatus, CliStatus, DiscoveredModel, Id, ModelDefinition, ModelPick, ModelReceipt,
+  RuntimeView, SettingsChange,
 } from "@pios/contracts";
 import { detectHostPlatform, isCliChannelKind } from "./catalog.ts";
 import { ConsoleApiError } from "./ipc-errors.ts";
@@ -93,8 +94,16 @@ export function createDefaultDemoRuntime(): { readonly runtimeView: RuntimeView;
   const codexModels = demoModelsForCliKind("codex");
   const claudeModels = demoModelsForCliKind("claude-code");
 
+  const nowMs = Date.now();
   const runtimeView: RuntimeView = {
     revision: 8,
+    failover: {
+      api: true,
+      deepseek: true,
+      antigravity: true,
+      codex: true,
+      claude: true,
+    },
     proxies: [
       { id: "sg-node", url: "http://127.0.0.1:7890" },
       { id: "jp-node", url: "http://127.0.0.1:7891" },
@@ -127,26 +136,42 @@ export function createDefaultDemoRuntime(): { readonly runtimeView: RuntimeView;
       {
         channel: "api", id: "main", auth: "api_key", proxyId: "sg-node",
         active: true, generation: 1, configured: true, profileRef: "demo-api-main",
+        cooldownUntil: null, cooldownReason: null,
+      },
+      {
+        channel: "api", id: "backup-key", auth: "api_key", proxyId: "jp-node",
+        active: false, generation: 1, configured: true, profileRef: "demo-api-backup",
+        cooldownUntil: nowMs + 255_000, cooldownReason: "rate_limited",
       },
       {
         channel: "deepseek", id: "main", auth: "api_key", proxyId: null,
         active: true, generation: 1, configured: true, profileRef: "demo-ds-main",
+        cooldownUntil: null, cooldownReason: null,
       },
       {
         channel: "antigravity", id: "work-main", auth: "google_official", proxyId: "jp-node",
-        active: true, generation: 2, configured: true, profileRef: "demo-agy-1",
+        active: false, generation: 2, configured: true, profileRef: "demo-agy-1",
+        cooldownUntil: nowMs + 1_062_000, cooldownReason: "quota_exhausted",
       },
       {
         channel: "antigravity", id: "backup-sg", auth: "google_official", proxyId: "sg-node",
-        active: false, generation: 1, configured: true, profileRef: "demo-agy-2",
+        active: true, generation: 2, configured: true, profileRef: "demo-agy-2",
+        cooldownUntil: null, cooldownReason: null,
       },
       {
         channel: "codex", id: "main", auth: "managed", proxyId: "sg-node",
         active: true, generation: 1, configured: true, profileRef: "demo-codex-1",
+        cooldownUntil: null, cooldownReason: null,
+      },
+      {
+        channel: "codex", id: "backup-pro", auth: "managed", proxyId: "jp-node",
+        active: false, generation: 1, configured: true, profileRef: "demo-codex-2",
+        cooldownUntil: null, cooldownReason: null,
       },
       {
         channel: "claude", id: "main", auth: "managed", proxyId: null,
         active: true, generation: 1, configured: true, profileRef: "demo-claude-1",
+        cooldownUntil: null, cooldownReason: null,
       },
     ],
   };
@@ -174,6 +199,10 @@ export function createDefaultDemoRuntime(): { readonly runtimeView: RuntimeView;
           loggedIn: true, state: "logged_in", lastCheckedAt: now,
           modelCount: codexModels.length, error: null, credentialsPresent: true, models: codexModels,
         },
+        "codex:backup-pro": {
+          loggedIn: true, state: "logged_in", lastCheckedAt: now - 180_000,
+          modelCount: codexModels.length, error: null, credentialsPresent: true, models: codexModels,
+        },
       },
     },
     "claude-code": {
@@ -199,6 +228,7 @@ export function createDefaultDemoRuntime(): { readonly runtimeView: RuntimeView;
 export function createOnboardingDemoRuntime(): { readonly runtimeView: RuntimeView; readonly cliStatus: CliStatus } {
   const runtimeView: RuntimeView = {
     revision: 1,
+    failover: {},
     proxies: [{ id: "sg-node", url: "http://127.0.0.1:7890" }],
     channels: [],
     accounts: [],
@@ -316,6 +346,32 @@ export function applyDemoSettingsChange(
         cliStatus: cli,
       };
     }
+    case "channel.failover.set": {
+      if (!rv.channels.some(c => c.id === change.channel)) {
+        throw new ConsoleApiError("not_found", "runtime_settings");
+      }
+      let accounts = rv.accounts;
+      if (change.order) {
+        const chAccs = rv.accounts.filter(a => a.channel === change.channel);
+        const byId = new Map(chAccs.map(a => [a.id, a]));
+        if (change.order.length !== chAccs.length || new Set(change.order).size !== chAccs.length
+          || change.order.some(id => !byId.has(id))) {
+          throw new ConsoleApiError("bad_request", "runtime_settings");
+        }
+        const ordered = change.order.map(id => byId.get(id)!);
+        let cursor = 0;
+        accounts = rv.accounts.map(a => (a.channel === change.channel ? ordered[cursor++]! : a));
+      }
+      return {
+        runtimeView: {
+          ...rv,
+          revision: rev,
+          failover: { ...rv.failover, [change.channel]: change.autoFailover },
+          accounts,
+        },
+        cliStatus: cli,
+      };
+    }
     case "channel.put": {
       const exists = rv.channels.some(c => c.id === change.channel.id);
       const channels: readonly ChannelDefinition[] = exists
@@ -337,10 +393,13 @@ export function applyDemoSettingsChange(
         }
         nextCli[k] = { ...nextCli[k], accounts: filtered };
       }
+      const nextFailover = { ...rv.failover };
+      delete nextFailover[change.channelId];
       return {
         runtimeView: {
           ...rv,
           revision: rev,
+          failover: nextFailover,
           channels: rv.channels.filter(c => c.id !== change.channelId),
           accounts: rv.accounts.filter(a => a.channel !== change.channelId),
         },
@@ -359,6 +418,8 @@ export function applyDemoSettingsChange(
         generation: (existing?.generation ?? 0) + 1,
         configured: !isCliChannelKind(ch.kind),
         profileRef: existing?.profileRef ?? `demo-${acc.channel}-${acc.id}`,
+        cooldownUntil: existing?.cooldownUntil ?? null,
+        cooldownReason: existing?.cooldownReason ?? null,
       };
       const accounts = existing
         ? rv.accounts.map(a => (a.channel === acc.channel && a.id === acc.id ? nextEntry : a))
@@ -381,9 +442,13 @@ export function applyDemoSettingsChange(
     }
     case "account.select": {
       const ch = rv.channels.find(c => c.id === change.channel);
-      const accounts = rv.accounts.map(a =>
-        a.channel === change.channel ? { ...a, active: a.id === change.accountId } : a,
-      );
+      const accounts = rv.accounts.map(a => {
+        if (a.channel !== change.channel) return a;
+        const selected = a.id === change.accountId;
+        return selected
+          ? { ...a, active: true, cooldownUntil: null, cooldownReason: null }
+          : { ...a, active: false };
+      });
       let channels = rv.channels;
       if (ch && isCliChannelKind(ch.kind)) {
         const k = ch.kind as CliChannelKind;
@@ -406,4 +471,59 @@ export function applyDemoSettingsChange(
       return { runtimeView: { ...rv, revision: rev, accounts: remaining }, cliStatus: nextCli };
     }
   }
+}
+
+export function clearDemoAccountCooldown(
+  rv: RuntimeView,
+  channel: string,
+  accountId?: string,
+): RuntimeView {
+  if (!rv.channels.some(c => c.id === channel)) {
+    throw new ConsoleApiError("not_found", "runtime_settings");
+  }
+  const accounts = rv.accounts.map(a => {
+    if (a.channel !== channel) return a;
+    if (accountId !== undefined && a.id !== accountId) return a;
+    return { ...a, cooldownUntil: null, cooldownReason: null };
+  });
+  return { ...rv, accounts };
+}
+
+export function pruneExpiredDemoCooldowns(rv: RuntimeView): RuntimeView {
+  const now = Date.now();
+  let changed = false;
+  const accounts = rv.accounts.map(a => {
+    if (a.cooldownUntil !== null && a.cooldownUntil <= now) {
+      changed = true;
+      return { ...a, cooldownUntil: null, cooldownReason: null };
+    }
+    return a;
+  });
+  return changed ? { ...rv, accounts } : rv;
+}
+
+export function createDemoFailoverReceipt(pick: ModelPick): ModelReceipt {
+  return {
+    route: {
+      selected: pick,
+      sent: pick,
+      transport: "antigravity",
+      providerReportedModel: "gemini-4-neon-xhigh",
+      fast: { requested: false, dispatched: false, observed: "standard" },
+      accountId: "backup-sg",
+      failoverFrom: ["work-main"],
+      accountScope: "demo-agy-2" as Id<"profile">,
+      accountGeneration: 2,
+      endpointRef: "demo-ep-agy" as Id<"endpoint">,
+    },
+    usage: { inputTokens: 1240, outputTokens: 318 },
+    calls: 1,
+    observations: [
+      {
+        reportedModel: "gemini-4-neon-xhigh",
+        fast: { requested: false, dispatched: false, observed: "standard" },
+        usage: { inputTokens: 1240, outputTokens: 318 },
+      },
+    ],
+  };
 }

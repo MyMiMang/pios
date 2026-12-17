@@ -79,6 +79,11 @@ export function ModelReceiptBar({
   return (
     <details className="receipt-fold" data-receipt-sent={receipt.route.sent.model}>
       <summary className="receipt-bar">
+        {info.failoverLabel && info.accountLabel && (
+          <span className="tag tag-warn receipt-failover-tag" data-receipt-failover={info.accountLabel}>
+            已自动切号：{info.accountLabel}
+          </span>
+        )}
         <span>发送：{info.sentLabel}</span>
         <span>·</span>
         <span>服务确认：{info.reportedLabel}</span>
@@ -100,6 +105,18 @@ export function ModelReceiptBar({
         <div><span>加速状态</span><strong>{info.fastLabel}</strong></div>
         <div><span>本次用量</span><strong>{info.usageLabel}</strong></div>
         <div><span>往返次数</span><strong>{info.callsLabel}</strong></div>
+        {info.accountLabel && (
+          <div data-receipt-account={info.accountLabel}>
+            <span>实际账号</span>
+            <strong>{info.accountLabel}</strong>
+          </div>
+        )}
+        {info.failoverLabel && (
+          <div className="receipt-span-wide" data-receipt-failover-trace="true">
+            <span>自动切换轨迹</span>
+            <strong>{info.failoverLabel}</strong>
+          </div>
+        )}
       </div>
     </details>
   );

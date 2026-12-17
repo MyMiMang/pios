@@ -18,6 +18,14 @@ export interface ModelWorkbenchActions {
   readonly testChannel: (input: ApiDiscoveryInput & { readonly modelId?: string }) => Promise<ApiCallOutcome<ChannelTestResult>>;
   readonly removeChannel: (channelId: string) => Promise<{ readonly ok: boolean; readonly message?: string }>;
   readonly changeSettings: (change: SettingsChange, successMsg?: string) => Promise<RuntimeView | null>;
+  readonly setChannelFailover: (
+    channel: string,
+    autoFailover: boolean,
+    order?: readonly string[],
+  ) => Promise<boolean>;
+  readonly clearAccountCooldown: (channel: string, accountId?: string) => Promise<boolean>;
+  readonly refreshRuntimeView: () => Promise<void>;
+  readonly handleRuntimeChanged: () => Promise<void>;
   readonly enableModelsForCompany: (refs: readonly ModelRef[]) => Promise<boolean>;
   readonly updateAllowedModels: (models: readonly ModelRef[]) => Promise<boolean>;
   readonly refreshCliStatus: (syncRuntime?: boolean) => Promise<void>;
@@ -107,6 +115,62 @@ export function useModelWorkbenchActions({
   const handleCliChanged = useCallback(async () => {
     await refreshCliStatus(false);
   }, [refreshCliStatus]);
+
+  const handleRuntimeChanged = useCallback(async () => {
+    await refreshRuntimeAndProjection();
+  }, [refreshRuntimeAndProjection]);
+
+  const setChannelFailover = useCallback(async (
+    channel: string,
+    autoFailover: boolean,
+    order?: readonly string[],
+  ): Promise<boolean> => {
+    if (!data?.runtimeView) return false;
+    setCliBusyKey(`failover:${channel}`);
+    try {
+      const msg = order
+        ? `已更新「${channel}」账号轮换优先级（不打断当前对话，也不改变当前首选）`
+        : (autoFailover
+          ? `已开启「${channel}」额度用完自动切换下一个账号`
+          : `已关闭「${channel}」自动切换，将严格只使用当前首选账号`);
+      const next = await changeRuntimeSettings(
+        {
+          kind: "channel.failover.set",
+          expectedRevision: data.runtimeView.revision,
+          channel,
+          autoFailover,
+          ...(order !== undefined ? { order } : {}),
+        },
+        msg,
+      );
+      return Boolean(next);
+    } finally {
+      setCliBusyKey(null);
+    }
+  }, [data?.runtimeView, changeRuntimeSettings]);
+
+  const clearAccountCooldown = useCallback(async (
+    channel: string,
+    accountId?: string,
+  ): Promise<boolean> => {
+    if (!transport?.clearAccountCooldown) return false;
+    setCliBusyKey(`cooldown:${channel}:${accountId ?? "all"}`);
+    try {
+      const next = await transport.clearAccountCooldown(channel, accountId);
+      setData(next);
+      showToast(
+        accountId
+          ? `已清除账号「${accountId}」的冷却状态（仅恢复尝试，不代表服务商额度已恢复）`
+          : `已清除「${channel}」全部账号的冷却状态（仅恢复尝试，不代表服务商额度已恢复）`,
+      );
+      return true;
+    } catch (err) {
+      await handleApiError(err);
+      return false;
+    } finally {
+      setCliBusyKey(null);
+    }
+  }, [transport, setData, showToast, handleApiError]);
 
   // Low-frequency 1.5s backup polling whenever any CLI install/login/probe job is active.
   const isJobRunning = hasActiveCliJob(effectiveCliStatus);
@@ -377,6 +441,10 @@ export function useModelWorkbenchActions({
     testChannel,
     removeChannel,
     changeSettings: changeRuntimeSettings,
+    setChannelFailover,
+    clearAccountCooldown,
+    refreshRuntimeView: refreshRuntimeAndProjection,
+    handleRuntimeChanged,
     enableModelsForCompany,
     updateAllowedModels,
     refreshCliStatus,

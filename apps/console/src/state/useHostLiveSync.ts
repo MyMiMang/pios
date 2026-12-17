@@ -11,6 +11,7 @@ interface HostLiveSyncParams {
   readonly onReconcile: (events?: readonly CompanyEventEnvelope[]) => Promise<number>;
   readonly onCliChanged?: (channelKind: CliChannelKind | "all") => Promise<void>;
   readonly onDriverChanged?: () => Promise<void>;
+  readonly onRuntimeChanged?: () => Promise<void>;
 }
 
 const LONG_POLL_MS = 4000;
@@ -43,6 +44,7 @@ export function useHostLiveSync({
   onReconcile,
   onCliChanged,
   onDriverChanged,
+  onRuntimeChanged,
 }: HostLiveSyncParams): readonly StreamDraft[] {
   const [streams, setStreams] = useState<readonly StreamDraft[]>([]);
   const reconcileRef = useRef(onReconcile);
@@ -51,6 +53,8 @@ export function useHostLiveSync({
   cliChangedRef.current = onCliChanged;
   const driverChangedRef = useRef(onDriverChanged);
   driverChangedRef.current = onDriverChanged;
+  const runtimeChangedRef = useRef(onRuntimeChanged);
+  runtimeChangedRef.current = onRuntimeChanged;
   const initCursorRef = useRef(initialCursor);
   initCursorRef.current = initialCursor;
   const initializedRef = useRef(initialized);
@@ -134,6 +138,7 @@ export function useHostLiveSync({
             try {
               await cliChangedRef.current?.("all");
               await driverChangedRef.current?.();
+              await runtimeChangedRef.current?.();
               if (initializedRef.current) await reconcileRef.current();
             } catch {
               // Retry on next cycle.
@@ -146,6 +151,7 @@ export function useHostLiveSync({
           let sawSettled = false;
           let touchedDrafts = false;
           let sawDriverChanged = false;
+          let sawRuntimeChanged = false;
           const cliChangedKinds = new Set<CliChannelKind>();
 
           for (const frame of page.frames) {
@@ -155,6 +161,10 @@ export function useHostLiveSync({
             }
             if (frame.kind === "driver.changed") {
               sawDriverChanged = true;
+              continue;
+            }
+            if (frame.kind === "runtime.changed") {
+              sawRuntimeChanged = true;
               continue;
             }
             const key = `${frame.runId}:${frame.attempt}`;
@@ -198,6 +208,13 @@ export function useHostLiveSync({
           if (sawDriverChanged && !cancelled) {
             try {
               await driverChangedRef.current?.();
+            } catch {
+              // Follow-up poll will recover.
+            }
+          }
+          if (sawRuntimeChanged && !cancelled) {
+            try {
+              await runtimeChangedRef.current?.();
             } catch {
               // Follow-up poll will recover.
             }

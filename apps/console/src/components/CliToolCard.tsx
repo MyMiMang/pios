@@ -8,6 +8,7 @@ import {
   formatInstallPhaseLabel, suggestUniqueChannelId, type CliToolMeta,
 } from "../api/model-presets.ts";
 import type { ModelWorkbenchActions } from "../state/useModelWorkbenchActions.ts";
+import { ChannelFailoverPanel } from "./ChannelFailoverPanel.tsx";
 import { CustomProxyPicker } from "./CustomProxyPicker.tsx";
 
 interface CliToolCardProps {
@@ -271,7 +272,12 @@ export function CliToolCard({
                   <div className="cli-account-info">
                     <div className="saved-channel-title-row">
                       <strong>{acc.id}</strong>
-                      {acc.active && <span className="tag tag-ok">当前使用</span>}
+                      {acc.active && <span className="tag tag-ok">当前首选</span>}
+                      {acc.cooldownUntil !== null && acc.cooldownUntil > Date.now() && (
+                        <span className={`tag ${acc.cooldownReason === "quota_exhausted" ? "tag-danger" : "tag-warn"}`}>
+                          {acc.cooldownReason === "quota_exhausted" ? "额度冷却中" : "限流冷却中"}
+                        </span>
+                      )}
                       <span className={`tag${badge.tone === "ok" ? " tag-ok" : badge.tone === "accent" ? " tag-accent" : badge.tone === "warn" ? " tag-warn" : badge.tone === "danger" ? " tag-danger" : ""}`}>
                         {badge.label}
                       </span>
@@ -374,6 +380,15 @@ export function CliToolCard({
               );
             })}
           </div>
+        )}
+
+        {activeChannel && accounts.length > 0 && (
+          <ChannelFailoverPanel
+            channelId={activeChannel.id}
+            runtimeView={runtimeView}
+            actions={actions}
+            disabled={hasBusyOp}
+          />
         )}
 
         {showAddAcc && (

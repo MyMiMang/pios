@@ -1,0 +1,212 @@
+import { useEffect, useRef, useState } from "react";
+import type { AccountCooldownReason, RuntimeView } from "@pios/contracts";
+import type { ModelWorkbenchActions } from "../state/useModelWorkbenchActions.ts";
+
+interface ChannelFailoverPanelProps {
+  readonly channelId: string;
+  readonly runtimeView: RuntimeView;
+  readonly actions: ModelWorkbenchActions;
+  readonly disabled?: boolean;
+}
+
+function formatRemainingTime(totalSec: number): string {
+  const sec = Math.max(0, totalSec);
+  if (sec >= 3600) {
+    const h = Math.floor(sec / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    return `${h} 小时 ${m} 分`;
+  }
+  if (sec >= 60) {
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return `${m} 分 ${s} 秒`;
+  }
+  return `${sec} 秒`;
+}
+
+function formatCooldownBadge(reason: AccountCooldownReason | null, remainingSec: number): string {
+  const label = reason === "quota_exhausted" ? "额度用尽" : "请求受限";
+  return `${label} · 冷却剩 ${formatRemainingTime(remainingSec)}`;
+}
+
+export function ChannelFailoverPanel({
+  channelId,
+  runtimeView,
+  actions,
+  disabled = false,
+}: ChannelFailoverPanelProps) {
+  const channelAccounts = runtimeView.accounts.filter(a => a.channel === channelId);
+  const autoFailover = runtimeView.failover[channelId] !== false;
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const expiredKeysRef = useRef<Set<string>>(new Set());
+
+  const hasAnyCooldownField = channelAccounts.some(a => a.cooldownUntil !== null);
+  const hasActiveCooldown = channelAccounts.some(a => a.cooldownUntil !== null && a.cooldownUntil > nowMs);
+
+  useEffect(() => {
+    if (!hasAnyCooldownField) return;
+    setNowMs(Date.now());
+    if (!hasActiveCooldown) return;
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [hasAnyCooldownField, hasActiveCooldown]);
+
+  useEffect(() => {
+    let needsRefresh = false;
+    for (const acc of channelAccounts) {
+      if (acc.cooldownUntil !== null && acc.cooldownUntil <= nowMs) {
+        const key = `${channelId}:${acc.id}:${acc.cooldownUntil}`;
+        if (!expiredKeysRef.current.has(key)) {
+          expiredKeysRef.current.add(key);
+          needsRefresh = true;
+        }
+      }
+    }
+    if (needsRefresh) {
+      void actions.refreshRuntimeView();
+    }
+  }, [channelAccounts, channelId, nowMs, actions]);
+
+  if (channelAccounts.length === 0) return null;
+
+  const busy = disabled || actions.cliBusyKey !== null;
+  const coolingIds = channelAccounts
+    .filter(a => a.cooldownUntil !== null && Math.ceil((a.cooldownUntil - nowMs) / 1000) > 0)
+    .map(a => a.id);
+  const showPriorityList = channelAccounts.length >= 2 || coolingIds.length > 0;
+
+  const handleMove = (index: number, delta: -1 | 1) => {
+    const target = index + delta;
+    if (target < 0 || target >= channelAccounts.length) return;
+    const order = channelAccounts.map(a => a.id);
+    const moved = order[index]!;
+    order[index] = order[target]!;
+    order[target] = moved;
+    void actions.setChannelFailover(channelId, autoFailover, order);
+  };
+
+  return (
+    <div className="failover-panel" data-failover-panel={channelId}>
+      <div className="failover-head">
+        <div className="failover-head-copy">
+          <strong>额度用完自动切下一个账号</strong>
+          <span>
+            只在当前渠道自己的账号之间轮换，绝不会擅自切到其它渠道或付费接口；单账号额度用尽或受限时自动避开。
+          </span>
+        </div>
+        <button
+          type="button"
+          className="switch-btn"
+          role="switch"
+          data-failover-switch={channelId}
+          aria-checked={autoFailover}
+          aria-label={`${channelId} 额度用完自动切下一个账号`}
+          disabled={busy}
+          onClick={() => void actions.setChannelFailover(channelId, !autoFailover)}
+        />
+      </div>
+
+      {coolingIds.length > 0 && (
+        <div className="failover-cool-banner" data-failover-cool-banner={channelId}>
+          <span>
+            当前有 {coolingIds.length} 个账号冷却中 · 清除冷却仅恢复尝试，不代表服务商额度已恢复。
+          </span>
+          <button
+            type="button"
+            className="btn btn-sm"
+            data-failover-clear-all={channelId}
+            disabled={busy}
+            onClick={() => void actions.clearAccountCooldown(channelId)}
+          >
+            全部清除冷却
+          </button>
+        </div>
+      )}
+
+      {showPriorityList && (
+        <div className="failover-order-wrap">
+          {channelAccounts.length >= 2 && (
+            <div className="failover-order-hint">
+              轮换优先级顺序（调整顺序不会打断正在进行的对话，也不立刻替换当前首选）
+            </div>
+          )}
+          <div className="failover-order-list" data-failover-order-list={channelId}>
+            {channelAccounts.map((acc, idx) => {
+              const remSec = acc.cooldownUntil !== null
+                ? Math.max(0, Math.ceil((acc.cooldownUntil - nowMs) / 1000))
+                : 0;
+              const isCooling = acc.cooldownUntil !== null && remSec > 0;
+              const coolCls = acc.cooldownReason === "quota_exhausted" ? "tag-danger" : "tag-warn";
+
+              return (
+                <div
+                  key={acc.id}
+                  className={`failover-order-row${isCooling ? " is-cooling" : ""}`}
+                  data-failover-row={`${channelId}:${acc.id}`}
+                >
+                  <div className="failover-order-main">
+                    {channelAccounts.length >= 2 && (
+                      <span className="failover-rank tabular">#{idx + 1}</span>
+                    )}
+                    <strong className="failover-acc-id">{acc.id}</strong>
+                    {acc.active && <span className="tag tag-ok">当前首选</span>}
+                    {isCooling ? (
+                      <span
+                        className={`tag ${coolCls} tabular`}
+                        data-cooldown-badge={`${channelId}:${acc.id}`}
+                      >
+                        {formatCooldownBadge(acc.cooldownReason, remSec)}
+                      </span>
+                    ) : !acc.active ? (
+                      <span className="tag">备用可用</span>
+                    ) : null}
+                  </div>
+
+                  <div className="failover-order-actions">
+                    {isCooling && (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-soft"
+                        data-failover-clear={`${channelId}:${acc.id}`}
+                        disabled={busy}
+                        onClick={() => void actions.clearAccountCooldown(channelId, acc.id)}
+                      >
+                        清除冷却
+                      </button>
+                    )}
+                    {channelAccounts.length >= 2 && (
+                      <>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-ghost"
+                          data-failover-up={`${channelId}:${acc.id}`}
+                          aria-label={`上移 ${acc.id}`}
+                          disabled={busy || idx === 0}
+                          onClick={() => handleMove(idx, -1)}
+                        >
+                          ↑ 上移
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-ghost"
+                          data-failover-down={`${channelId}:${acc.id}`}
+                          aria-label={`下移 ${acc.id}`}
+                          disabled={busy || idx === channelAccounts.length - 1}
+                          onClick={() => handleMove(idx, 1)}
+                        >
+                          ↓ 下移
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
