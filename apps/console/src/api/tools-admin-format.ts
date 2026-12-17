@@ -1,5 +1,5 @@
 import type {
-  EngineCapability, ImportedFileRef, ImportedFileSummary, ImportInput, McpToolBinding,
+  EngineCapability, ImportedFileRef, ImportedFileSummary, ImportInput, InstallProgress, McpToolBinding,
 } from "@pios/contracts";
 
 export const MAX_IMPORT_BYTES = 4 * 1024 * 1024;
@@ -134,21 +134,85 @@ export function formatShortDateTime(ts: number): string {
 export function formatEngineCapabilityText(
   key: "builtinBrowser" | "assistantDesktop" | "hostControl",
   cap: EngineCapability | null,
-): { readonly available: boolean; readonly badge: string; readonly detail: string } {
+): {
+  readonly available: boolean;
+  readonly tone: "ok" | "warn" | "muted";
+  readonly badge: string;
+  readonly detail: string;
+} {
   const ok = Boolean(cap?.available);
   if (key === "builtinBrowser") {
     return ok
-      ? { available: true, badge: "已就绪", detail: "检测到本机浏览器（独立隔离运行）" }
-      : { available: false, badge: "未就绪", detail: "未检测到兼容浏览器（需安装 Chrome / Edge / Brave）" };
+      ? { available: true, tone: "ok", badge: "已就绪", detail: "检测到本机浏览器（独立隔离运行）" }
+      : { available: false, tone: "muted", badge: "未就绪", detail: "未检测到兼容浏览器（需安装 Chrome / Edge / Brave）" };
   }
   if (key === "assistantDesktop") {
-    return ok
-      ? { available: true, badge: "已就绪", detail: "独立虚拟桌面已就绪" }
-      : { available: false, badge: "未配备", detail: "未配备独立虚拟桌面引擎，不会借用你的本机代替" };
+    if (ok) {
+      return { available: true, tone: "ok", badge: "已就绪", detail: "独立虚拟桌面已就绪" };
+    }
+    if (cap?.reason === "desktop_image_not_configured") {
+      return {
+        available: false,
+        tone: "warn",
+        badge: "缺桌面镜像",
+        detail: cap.detail.trim() || "已检测到本机容器工具，但尚未配置独立虚拟桌面镜像；绝不借用你的本机代替",
+      };
+    }
+    if (cap?.reason === "desktop_runtime_missing") {
+      return {
+        available: false,
+        tone: "muted",
+        badge: "缺容器工具",
+        detail: "未检测到容器运行时（如 Docker / OrbStack / Lima），暂无法开启独立助理桌面；不会借用你的本机代替",
+      };
+    }
+    return {
+      available: false,
+      tone: "muted",
+      badge: "未配备",
+      detail: "未配备独立虚拟桌面引擎，不会借用你的本机代替",
+    };
   }
   return ok
-    ? { available: true, badge: "已就绪", detail: "本机驱动已就绪（需开启开关并逐次确认）" }
-    : { available: false, badge: "未安装", detail: "尚未安装本机驱动（默认关闭，不会自动下载）" };
+    ? {
+        available: true,
+        tone: "ok",
+        badge: "已安装",
+        detail: "已安装独立本机驱动（默认关闭，每次动作前需你单次确认）",
+      }
+    : {
+        available: false,
+        tone: "muted",
+        badge: "未安装",
+        detail: "尚未安装独立本机驱动，可在下方按需一键安装（绝不自动下载）",
+      };
+}
+
+export function formatDriverPhaseLabel(
+  operation: "install" | "uninstall" | null,
+  phase: InstallProgress["phase"] | null,
+): string {
+  if (operation === "uninstall") return "正在安全停止并卸载独立驱动…";
+  switch (phase) {
+    case "downloading": return "下载中";
+    case "verifying": return "校验官方签名与摘要中";
+    case "extracting": return "安全解压到独立目录中";
+    case "ready": return "安装校验完成";
+    case "error": return "安装未能完成";
+    default: return "正在准备安装…";
+  }
+}
+
+export function formatDriverProgressBytes(progress: InstallProgress | null): string {
+  if (!progress) return "";
+  if (progress.totalBytes !== null && progress.totalBytes > 0) {
+    const pct = Math.min(100, Math.max(0, Math.round((progress.downloadedBytes / progress.totalBytes) * 100)));
+    return `已下载 ${formatFileSize(progress.downloadedBytes)} / ${formatFileSize(progress.totalBytes)}（${pct}%）`;
+  }
+  if (progress.downloadedBytes > 0) {
+    return `已下载 ${formatFileSize(progress.downloadedBytes)}`;
+  }
+  return "";
 }
 
 export function formatMcpRiskBadge(risk: McpToolBinding["risk"]): {

@@ -1,10 +1,12 @@
 import { useEffect } from "react";
 import type {
-  McpExtensionView, SkillSummary, ToolCapabilities, ToolPolicy, ToolSwitches,
+  HostDriverStatus, McpExtensionView, ProxyProfile, SkillSummary, ToolCapabilities, ToolPolicy,
+  ToolSwitches,
 } from "@pios/contracts";
 import { formatEngineCapabilityText } from "../api/tools-admin-format.ts";
 import type { ConsoleSettings } from "../api/types.ts";
 import type { ToolsAdminActions } from "../state/useToolsAdminActions.ts";
+import { SettingsHostDriverCard } from "./SettingsHostDriverCard.tsx";
 import { SettingsMcpSection } from "./SettingsMcpSection.tsx";
 import { SettingsSkillsSection } from "./SettingsSkillsSection.tsx";
 
@@ -15,6 +17,8 @@ interface SettingsToolsPanelProps {
   readonly settings: ConsoleSettings;
   readonly toolPolicy: ToolPolicy | null;
   readonly toolCapabilities: ToolCapabilities | null;
+  readonly hostDriverStatus: HostDriverStatus | null;
+  readonly proxies: readonly ProxyProfile[];
   readonly skills: readonly SkillSummary[];
   readonly mcpExtensions: readonly McpExtensionView[];
   readonly policySavingKey: keyof ToolSwitches | null;
@@ -27,22 +31,31 @@ export function SettingsToolsPanel({
   settings,
   toolPolicy,
   toolCapabilities,
+  hostDriverStatus,
+  proxies,
   skills,
   mcpExtensions,
   policySavingKey,
   toolsAdmin,
   onToggleToolSwitch,
 }: SettingsToolsPanelProps) {
-  const { refreshCapabilities } = toolsAdmin;
+  const { refreshCapabilities, refreshHostDriverStatus } = toolsAdmin;
 
   useEffect(() => {
     void refreshCapabilities();
-  }, [refreshCapabilities]);
+    void refreshHostDriverStatus(false);
+  }, [refreshCapabilities, refreshHostDriverStatus]);
 
   const caps = toolsAdmin.liveCapabilities ?? toolCapabilities;
+  const driverStatus = toolsAdmin.hostDriverStatus ?? hostDriverStatus;
   const browserCap = formatEngineCapabilityText("builtinBrowser", caps?.builtinBrowser ?? null);
   const desktopCap = formatEngineCapabilityText("assistantDesktop", caps?.assistantDesktop ?? null);
   const hostCap = formatEngineCapabilityText("hostControl", caps?.hostControl ?? null);
+
+  const capCardCls = (tone: "ok" | "warn" | "muted") =>
+    tone === "ok" ? " is-ready" : (tone === "warn" ? " is-warn" : "");
+  const capTagCls = (tone: "ok" | "warn" | "muted") =>
+    tone === "ok" ? " tag-ok" : (tone === "warn" ? " tag-warn" : "");
 
   const toolSwitchDisabled = (!isDemo && !toolPolicy) || policySavingKey !== null;
   const conflictWarningText = (!isDemo && toolPolicy?.conflictWarning)
@@ -62,7 +75,10 @@ export function SettingsToolsPanel({
           <button
             type="button"
             className="btn btn-sm"
-            onClick={() => void refreshCapabilities()}
+            onClick={() => {
+              void refreshCapabilities();
+              void refreshHostDriverStatus(false);
+            }}
           >
             重新检测
           </button>
@@ -71,24 +87,24 @@ export function SettingsToolsPanel({
           这里只检测电脑上实际安装了哪些引擎，不会自动启动或下载程序，也和下方的权限开关相互独立。
         </div>
         <div className="engine-cap-grid">
-          <div className={`engine-cap-card${browserCap.available ? " is-ready" : ""}`} data-cap-card="builtinBrowser">
+          <div className={`engine-cap-card${capCardCls(browserCap.tone)}`} data-cap-card="builtinBrowser">
             <div className="engine-cap-head">
               <strong>内置浏览器</strong>
-              <span className={`tag${browserCap.available ? " tag-ok" : ""}`}>{browserCap.badge}</span>
+              <span className={`tag${capTagCls(browserCap.tone)}`}>{browserCap.badge}</span>
             </div>
             <div className="engine-cap-desc">{browserCap.detail}</div>
           </div>
-          <div className={`engine-cap-card${desktopCap.available ? " is-ready" : ""}`} data-cap-card="assistantDesktop">
+          <div className={`engine-cap-card${capCardCls(desktopCap.tone)}`} data-cap-card="assistantDesktop">
             <div className="engine-cap-head">
               <strong>助理电脑</strong>
-              <span className={`tag${desktopCap.available ? " tag-ok" : ""}`}>{desktopCap.badge}</span>
+              <span className={`tag${capTagCls(desktopCap.tone)}`}>{desktopCap.badge}</span>
             </div>
             <div className="engine-cap-desc">{desktopCap.detail}</div>
           </div>
-          <div className={`engine-cap-card${hostCap.available ? " is-ready" : ""}`} data-cap-card="hostControl">
+          <div className={`engine-cap-card${capCardCls(hostCap.tone)}`} data-cap-card="hostControl">
             <div className="engine-cap-head">
               <strong>本机操控</strong>
-              <span className={`tag${hostCap.available ? " tag-ok" : ""}`}>{hostCap.badge}</span>
+              <span className={`tag${capTagCls(hostCap.tone)}`}>{hostCap.badge}</span>
             </div>
             <div className="engine-cap-desc">{hostCap.detail}</div>
           </div>
@@ -143,6 +159,14 @@ export function SettingsToolsPanel({
         <div className="notice-box warn" data-conflict-warning="true">
           <strong>同机防冲突提醒：</strong>{conflictWarningText}
         </div>
+        <SettingsHostDriverCard
+          status={driverStatus}
+          proxies={proxies}
+          busyKey={toolsAdmin.busyKey}
+          onInstall={toolsAdmin.installHostDriver}
+          onCancel={toolsAdmin.cancelHostDriver}
+          onUninstall={toolsAdmin.uninstallHostDriver}
+        />
         <div className="set-row">
           <div>
             <div className="set-row-name">允许经我点头后操作这台电脑</div>

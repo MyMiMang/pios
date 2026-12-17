@@ -1,7 +1,7 @@
 import type {
   ArtifactId, ArtifactPreview, BusinessCommand, BusinessReply, DepartmentId, DepartmentView,
-  ImportedFileSummary, ImportInput, McpExtensionView, McpProbe, McpToolBinding, RoleId,
-  RoleProfile, RoleView, SkillSummary, SkillVersion, TextPreview, ToolCapabilities,
+  HostDriverStatus, ImportedFileSummary, ImportInput, McpExtensionView, McpProbe, McpToolBinding,
+  RoleId, RoleProfile, RoleView, SkillSummary, SkillVersion, TextPreview, ToolCapabilities,
 } from "@pios/contracts";
 import type { CommandErrorContext } from "./ipc-errors.ts";
 import type { ConsoleProjection } from "./types.ts";
@@ -13,6 +13,7 @@ export type CallBusinessFn = <C extends BusinessCommand>(
 
 export interface HostToolsAdminState {
   toolCapabilities: ToolCapabilities | null;
+  hostDriverStatus: HostDriverStatus | null;
   importedFiles: readonly ImportedFileSummary[];
   skills: readonly SkillSummary[];
   mcpExtensions: readonly McpExtensionView[];
@@ -26,6 +27,7 @@ export function createHostToolsAdmin(deps: {
 }) {
   const state: HostToolsAdminState = {
     toolCapabilities: null,
+    hostDriverStatus: null,
     importedFiles: [],
     skills: [],
     mcpExtensions: [],
@@ -35,6 +37,9 @@ export function createHostToolsAdmin(deps: {
     try {
       state.toolCapabilities = await deps.callBusiness({ kind: "tools.capabilities" }, "tools_policy");
     } catch { /* Preserve prior capabilities on transient poll error. */ }
+    try {
+      state.hostDriverStatus = await deps.callBusiness({ kind: "host.driver.status" }, "host_driver");
+    } catch { /* Preserve prior driver status on transient poll error. */ }
     try {
       state.importedFiles = await deps.callBusiness({ kind: "import.list" }, "file_import");
     } catch { /* Preserve prior imported files list. */ }
@@ -50,6 +55,28 @@ export function createHostToolsAdmin(deps: {
     async getToolCapabilities(): Promise<ToolCapabilities> {
       state.toolCapabilities = await deps.callBusiness({ kind: "tools.capabilities" }, "tools_policy");
       return state.toolCapabilities;
+    },
+    async getHostDriverStatus(): Promise<HostDriverStatus> {
+      state.hostDriverStatus = await deps.callBusiness({ kind: "host.driver.status" }, "host_driver");
+      return state.hostDriverStatus;
+    },
+    async installHostDriver(proxyId?: string | null): Promise<HostDriverStatus> {
+      state.hostDriverStatus = await deps.callBusiness(
+        { kind: "host.driver.install", ...(proxyId !== undefined ? { proxyId } : {}) },
+        "host_driver",
+      );
+      return state.hostDriverStatus;
+    },
+    async cancelHostDriver(): Promise<HostDriverStatus> {
+      state.hostDriverStatus = await deps.callBusiness({ kind: "host.driver.cancel" }, "host_driver");
+      return state.hostDriverStatus;
+    },
+    async uninstallHostDriver(): Promise<HostDriverStatus> {
+      state.hostDriverStatus = await deps.callBusiness({ kind: "host.driver.uninstall" }, "host_driver");
+      try {
+        state.toolCapabilities = await deps.callBusiness({ kind: "tools.capabilities" }, "tools_policy");
+      } catch { /* Preserve prior capabilities on transient poll error. */ }
+      return state.hostDriverStatus;
     },
     async readArtifact(id: ArtifactId): Promise<ArtifactPreview> {
       return deps.callBusiness({ kind: "artifact.read", id }, "artifact_read");

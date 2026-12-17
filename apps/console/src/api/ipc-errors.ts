@@ -62,7 +62,8 @@ export type CommandErrorContext =
   | "tools_mcp"
   | "file_import"
   | "artifact_read"
-  | "owner_org";
+  | "owner_org"
+  | "host_driver";
 
 export class ConsoleApiError extends Error {
   readonly code: ErrorCode | "transport_error";
@@ -119,10 +120,52 @@ export function formatCliInlineError(code: ErrorCode | null): string | null {
   }
 }
 
+export function formatHostDriverInlineError(code: ErrorCode | null): string | null {
+  if (!code) return null;
+  switch (code) {
+    case "unsupported_platform":
+      return "当前电脑系统平台暂不支持本机操控独立驱动。";
+    case "integrity_mismatch":
+      return "下载的安装包官方校验值不匹配，已自动丢弃并拦截安装，请检查网络或固定代理后再试。";
+    case "unsafe_archive":
+      return "检测到安装包内容或压缩路径不安全，已自动拦截并清理暂存文件。";
+    case "identity_mismatch":
+      return "检测到本机驱动程序或版本身份核验不一致，为保障安全已停止加载，请尝试重新安装。";
+    case "integrity_error":
+      return "本地驱动目录状态异常，已停止覆盖未知文件，请检查本机环境后再试。";
+    case "proxy_unavailable":
+      return "指定的固定代理连不上，已拦截直连，请检查代理服务是否在线或改选不设代理。";
+    case "transport_failed":
+      return "下载独立驱动时网络连接失败，请检查网络或固定代理设置后再试。";
+    case "provider_rejected":
+      return "官方下载源拒绝了请求或返回内容异常，请稍后再试。";
+    case "request_timeout":
+      return "下载独立驱动超时，请检查网络或固定代理设置后重试。";
+    case "cancelled":
+      return "已取消本机驱动安装。";
+    case "busy":
+      return "当前正有本机操控任务、待确认动作或安装作业在进行，请先等它结束或暂停后再操作。";
+    case "conflict":
+      return "当前没有正在进行的安装任务，已为你同步最新状态。";
+    case "denied":
+      return "安全保护拦截了本次访问（禁止非官方跳转或当前处于离线限制），请检查网络与固定代理配置。";
+    case "bad_request":
+      return "所选固定代理或安装参数无效，请重新选择后再试。";
+    default:
+      return "独立驱动操作未能完成，请稍后重试。";
+  }
+}
+
 export function mapErrorCodeToChinese(
   code: ErrorCode | "transport_error",
   context: CommandErrorContext = "general",
 ): string {
+  if (context === "host_driver") {
+    if (code === "transport_error") {
+      return "暂时连不上本机服务，请稍后重试。";
+    }
+    return formatHostDriverInlineError(code) ?? "独立驱动操作未能完成，请稍后重试。";
+  }
   if (code === "proxy_unavailable") {
     return "固定代理连不上，已拦截直连，请检查代理服务是否在线。";
   }

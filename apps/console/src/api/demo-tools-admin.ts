@@ -1,7 +1,7 @@
 import type {
-  ArtifactId, ArtifactPreview, DepartmentId, DepartmentView, ImportedFileSummary, ImportInput,
-  McpExtensionView, McpProbe, McpToolBinding, RoleId, RoleProfile, RoleView, SkillSummary,
-  SkillVersion, TextPreview, ToolCapabilities, VersionId,
+  ArtifactId, ArtifactPreview, DepartmentId, DepartmentView, HostDriverStatus, ImportedFileSummary,
+  ImportInput, McpExtensionView, McpProbe, McpToolBinding, RoleId, RoleProfile, RoleView,
+  SkillSummary, SkillVersion, TextPreview, ToolCapabilities, VersionId,
 } from "@pios/contracts";
 import { ConsoleApiError } from "./ipc-errors.ts";
 import { isValidLoopbackEndpoint, isValidMcpSlug, isValidMcpToken, isValidSkillId } from "./tools-admin-format.ts";
@@ -21,6 +21,7 @@ function pseudoSha256(seed: string): string {
 
 export function createInitialDemoToolsAdmin(): {
   readonly toolCapabilities: ToolCapabilities;
+  readonly hostDriverStatus: HostDriverStatus;
   readonly importedFiles: readonly ImportedFileSummary[];
   readonly skills: readonly SkillSummary[];
   readonly mcpExtensions: readonly McpExtensionView[];
@@ -98,8 +99,22 @@ export function createInitialDemoToolsAdmin(): {
   return {
     toolCapabilities: {
       builtinBrowser: { available: true, detail: "检测到本机 Chrome（独立隔离运行）", reason: null },
-      assistantDesktop: { available: false, detail: "未配备独立虚拟桌面引擎", reason: "desktop_engine_missing" },
-      hostControl: { available: false, detail: "尚未安装本机驱动", reason: "host_driver_not_installed" },
+      assistantDesktop: {
+        available: false,
+        detail: "已检测到本机容器工具（OrbStack），但尚未配置独立虚拟桌面镜像；绝不借用你的本机代替",
+        reason: "desktop_image_not_configured",
+      },
+      hostControl: { available: false, detail: "尚未安装独立本机驱动", reason: "host_driver_not_installed" },
+    },
+    hostDriverStatus: {
+      installed: false,
+      version: null,
+      availableVersion: "0.76.3",
+      operation: null,
+      progress: null,
+      error: null,
+      daemonRunning: false,
+      permissionsGuide: "macOS 请打开「系统设置 › 隐私与安全性」，分别为「辅助功能」和「屏幕录制」允许 PiOS 独立的 CuaDriver；装好驱动不等于已授权系统权限，也不会自动开启总开关。",
     },
     importedFiles: [imp1, imp2],
     skills,
@@ -118,8 +133,32 @@ export function createDemoToolsAdmin(deps: {
   const init = createInitialDemoToolsAdmin();
   const importBodies: Record<string, string | null> = { ...init.importBodies };
   const artifactBodies: Record<string, string> = { ...init.artifactBodies };
+  let driverTimers: number[] = [];
+
+  function clearDriverTimers() {
+    for (const id of driverTimers) window.clearTimeout(id);
+    driverTimers = [];
+  }
+
+  function patchDriver(patch: Partial<HostDriverStatus>, hostAvailable?: boolean) {
+    const latest = deps.get();
+    const baseDriver = latest.hostDriverStatus ?? init.hostDriverStatus;
+    const nextDriver: HostDriverStatus = { ...baseDriver, ...patch };
+    const baseCaps = latest.toolCapabilities ?? init.toolCapabilities;
+    const nextCaps: ToolCapabilities = hostAvailable === undefined
+      ? baseCaps
+      : {
+          ...baseCaps,
+          hostControl: hostAvailable
+            ? { available: true, detail: `已安装独立本机驱动 v${nextDriver.version ?? "0.76.3"}`, reason: null }
+            : { available: false, detail: "尚未安装独立本机驱动", reason: "host_driver_not_installed" },
+        };
+    deps.set({ ...latest, hostDriverStatus: nextDriver, toolCapabilities: nextCaps });
+    return nextDriver;
+  }
 
   function resetBodies() {
+    clearDriverTimers();
     for (const k of Object.keys(importBodies)) delete importBodies[k];
     Object.assign(importBodies, init.importBodies);
     for (const k of Object.keys(artifactBodies)) delete artifactBodies[k];
@@ -131,6 +170,60 @@ export function createDemoToolsAdmin(deps: {
     methods: {
       async getToolCapabilities(): Promise<ToolCapabilities> {
         return deps.get().toolCapabilities ?? init.toolCapabilities;
+      },
+      async getHostDriverStatus(): Promise<HostDriverStatus> {
+        return deps.get().hostDriverStatus ?? init.hostDriverStatus;
+      },
+      async installHostDriver(_proxyId?: string | null): Promise<HostDriverStatus> {
+        const cur = deps.get().hostDriverStatus ?? init.hostDriverStatus;
+        if (cur.operation) throw new ConsoleApiError("busy", "host_driver");
+        clearDriverTimers();
+        const total = 38_400_000;
+        const accepted = patchDriver({
+          operation: "install",
+          error: null,
+          progress: { phase: "downloading", downloadedBytes: 11_520_000, totalBytes: total },
+        });
+        driverTimers.push(window.setTimeout(() => {
+          patchDriver({ progress: { phase: "downloading", downloadedBytes: 28_800_000, totalBytes: total } });
+        }, 700));
+        driverTimers.push(window.setTimeout(() => {
+          patchDriver({ progress: { phase: "verifying", downloadedBytes: total, totalBytes: total } });
+        }, 1400));
+        driverTimers.push(window.setTimeout(() => {
+          patchDriver({ progress: { phase: "extracting", downloadedBytes: total, totalBytes: total } });
+        }, 2000));
+        driverTimers.push(window.setTimeout(() => {
+          clearDriverTimers();
+          patchDriver({
+            installed: true,
+            version: cur.availableVersion ?? "0.76.3",
+            operation: null,
+            error: null,
+            daemonRunning: false,
+            progress: { phase: "ready", downloadedBytes: total, totalBytes: total },
+          }, true);
+        }, 2600));
+        return accepted;
+      },
+      async cancelHostDriver(): Promise<HostDriverStatus> {
+        const cur = deps.get().hostDriverStatus ?? init.hostDriverStatus;
+        if (cur.operation !== "install") throw new ConsoleApiError("conflict", "host_driver");
+        clearDriverTimers();
+        return patchDriver({ operation: null, progress: null, error: "cancelled" });
+      },
+      async uninstallHostDriver(): Promise<HostDriverStatus> {
+        const cur = deps.get().hostDriverStatus ?? init.hostDriverStatus;
+        if (cur.operation) throw new ConsoleApiError("busy", "host_driver");
+        clearDriverTimers();
+        return patchDriver({
+          installed: false,
+          version: null,
+          operation: null,
+          progress: null,
+          error: null,
+          daemonRunning: false,
+        }, false);
       },
       async readArtifact(id: ArtifactId): Promise<ArtifactPreview> {
         const st = deps.get();
