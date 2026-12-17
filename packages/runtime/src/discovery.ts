@@ -10,7 +10,7 @@ const version = /\/v\d+(?:\.\d+)?$/i;
 const apiKinds = ["openai", "openai-compatible", "openai-responses", "anthropic", "gemini"];
 function address(kind: ApiChannelKind, input: string | URL) {
   ensure(apiKinds.includes(kind), "invalid_channel");
-  const raw = input instanceof URL ? input.href : text(input, 2048).trim();
+  const raw = input instanceof URL ? input.href : text(input, 2048);
   ensure(/^https?:\/\//i.test(raw), "invalid_endpoint");
   const url = endpoint(raw);
   const path = url.pathname.replace(/\/+$/, "").replace(/%7Bmodel%7D/gi, "{model}");

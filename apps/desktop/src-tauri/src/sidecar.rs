@@ -343,6 +343,28 @@ mod tests {
             "kind": "account.cooldown.clear", "channel": "offline", "accountId": "local"
         }));
         assert_eq!(cleared, updated);
+        let mut channel = cleared["channels"][0].clone();
+        channel["endpoint"] = json!("http://127.0.0.1:1/@team/v1/responses");
+        channel["kind"] = json!("openai-responses");
+        let edited = command(&mut first, json!({
+            "kind": "channel.update", "channelId": "offline", "expectedRevision": 3, "channel": channel,
+            "accountUpdates": [{"id":"local","auth":"api_key","proxyId":null,"secret":"fixture-key"}]
+        }));
+        assert_eq!(edited["revision"], 4);
+        assert_eq!(edited["accounts"][0]["profileRef"], cleared["accounts"][0]["profileRef"]);
+        assert_eq!(edited["accounts"][0]["auth"], "api_key");
+        assert!(!edited.to_string().contains("fixture-key"));
+        channel["endpoint"] = json!("http://127.0.0.1:1/@other/v1/responses");
+        let mut change = json!({
+            "kind":"channel.update", "channelId":"offline", "expectedRevision":4, "channel":channel
+        });
+        let denied = first.connection().unwrap().command(change.clone()).expect("signed rejection");
+        assert_eq!(denied, json!({"ok":false, "code":"conflict"}));
+        change["confirmEndpointChange"] = json!(true);
+        let updated = command(&mut first, change);
+        assert_eq!(updated["revision"], 5);
+        assert_eq!(updated["channels"][0], channel);
+        assert_eq!(updated["failover"]["offline"], false);
         let console = command(&mut first, snapshot.clone());
         assert!(company["id"].is_string());
         assert!(company["executiveRoleId"].is_string());

@@ -79,7 +79,7 @@
 ## 渠道与档案
 
 - 所有设置写入携带上次 `runtime.view.revision` 作为 `expectedRevision`。`channel.put` 定义实际平台和模型能力；API 给出完整 POST 资源，不自动补路径。支持 OpenAI Chat、Responses、自定义兼容、Anthropic 和 Gemini。Gemini 路径含字面量 `{model}`；按是否流式选择对应生成资源。生产目的地须 HTTPS，明文直接服务只允许明确的本机回环。兼容服务才可选匿名。
-- `proxy.put` 注册固定 HTTP 代理，`account.put` 显式选 `proxyId` 或 null。禁止改写被绑定的代理；先改绑，再 `proxy.remove`。连接失败不传到其他出口。已有渠道的目的地与协议不可重写，换址用新渠道和账号。API 密钥仅在设置写入或用户主动发起本次测试、发现时传入，不进入主台回读、事件和模型回执。不要把原始业务请求打印到日志。
+- `proxy.put` 注册固定 HTTP 代理，`account.put` 显式选 `proxyId` 或 null。禁止改写被绑定的代理；先改绑，再 `proxy.remove`。连接失败不传到其他出口。`channel.put` 不可重写已有渠道的目的地与协议；API 原地编辑见末尾 M11a。API 密钥仅在设置写入或用户主动发起本次测试、发现时传入，不进入主台回读、事件和模型回执。不要把原始业务请求打印到日志。
 - `account.select` 的 `drain:wait` 封新准入等待既有尝试，`cancel` 明确中止旧账号下的运行。等候时仍可收件，受影响渠道的新尝试先排队；绑定发生在真实启动时。切换账号不是暂停某一个项目。`account.remove` 去掉设置绑定，重建同名账号会取得新作用域，不自动接管旧登录数据。删除绑定不是擦除第三方档案。`profileRef` 是实例分配的档案散列，不是可由调用方指定的路径。CLI 的 `configured` 以本次启动后最近已确认的认证事实为准；未知时先探测，不读取宿主账号。
 - 优先使用本实例受管安装清单；仍兼容旧的私有单文件 `managed/{agy,codex,claude,opencode}`（Windows 加 .exe）。没有 PATH 回退、刷新令牌导入或第三方共用登录。反重力只接受 `google_official`，其他 CLI 用 `managed`。独立安装与授权见下方 M7a。受管程序缺失、权限不符、工具或选档能力不足时停止，不换型号继续。
 - 本地 `runtime-v1.json` 为所有者私有文件，含 API 访问材料，不是加密保险库。不要提交、复制到诊断或交给前端。账号档案独立不等于恶意二进制隔离，必须核验受管程序来源。绑定代理的 CLI 需要 OS 级限制，当前仅有 macOS 实现，其他平台拒绝该组合。
@@ -191,7 +191,7 @@ M7a 只交后端。M7b 在首次引导与「设置 › 模型与渠道」共用�
 | 字段 | 口径 |
 |---|---|
 | `channelKind, endpoint` | 必填。新建填基础地址或完整 POST 资源；HTTPS 或 127.0.0.1 本地 HTTP。禁止用户名、密码、查询串和片段 |
-| `channelId?, accountId?` | 刷新已存渠道时带原渠道 ID，端点和种类必须与已保存值完全一致。未给账号用当前账号；只有给出渠道才可指定账号 |
+| `channelId?, accountId?` | 刷新已存渠道时带原渠道 ID；改址/改协议探测的凭据规则见 M11a。未给账号用当前账号；只有给出渠道才可指定账号 |
 | `secret?, anonymous?` | 临时密钥仅用一次，不保存、不回显；不用密钥时 `anonymous:true`，不能同时传密钥。借用已登记密钥时两者都省略。不要在日志、事件、存储或错误提示中回填密钥 |
 | `proxyId?: string \| null` | 新建可指向已登记的固定出口；null 表示不绑定。已存账号省略则继承，不能用 null 绕开其固定出口 |
 
@@ -203,7 +203,7 @@ M7a 只交后端。M7b 在首次引导与「设置 › 模型与渠道」共用�
 
 1. 新建时取 `resolvedEndpoint` 作为最终保存地址，别把目录 GET 地址存成 POST。OpenAI 默认补 v1、兼容 v3/v4；Responses 使用 responses，Anthropic 使用 messages，Gemini 使用含字面量 `{model}` 的模板。无版本 OpenAI 路径仅在首选列表路由返回 404/405 时再试次路径。每次 GET 最多 15s、4 MiB，不跟重定向。
 2. 候选不是完整的 `ModelDefinition`。只把用户选择的型号和经确认的能力、平台写入 `channel.put`，再用返回的 revision 执行 `account.put`；临时测试不替代保存。缺少的能力是未知，不凭型号名臆测。兼容渠道才可把账号保存为 anonymous。原有 `channel.put` 仍严格保留输入端点，刷新旧渠道不要改写已有端点。
-3. 修改原渠道的协议或目的地址须新建渠道、显式录入账号。删除遇 `conflict`，先重新读取版本；若版本未过时，提示“该渠道的模型仍在被总经理、岗位或启用清单使用，请先切换模型并取消启用后再删除”。需要删除 CLI 登录态时先对每个账号显式退出。
+3. 原地编辑 API 渠道请用 M11a 的 `channel.update`，不要先删再建。删除遇 `conflict`，先重新读取版本；若版本未过时，提示“该渠道的模型仍在被总经理、岗位或启用清单使用，请先切换模型并取消启用后再删除”。需要删除 CLI 登录态时先对每个账号显式退出。
 
 ### 官方 CLI 接入
 
@@ -335,3 +335,21 @@ M7a 只交后端。M7b 在首次引导与「设置 › 模型与渠道」共用�
 - 切号成功且同渠道已无在途租约、不在保存或维护期间，才可原子晋升首选；并发时保留冷却，不强推代次。若全部冷却，优先展示 `quota_exhausted`（额度耗尽），否则 `rate_limited`（请求受限）。不要显示原始供应商错误或密钥。
 - 通过 `message.result` 或 `mission.tree` 的 `outputs[].receipt.route` 读取 `ModelRouteSnapshot.accountId`（本次实际账号）和 `failoverFrom`（本轮实际失败后换掉的账号 ID，按先后顺序）。例如 `["a","b"]` 和 `"c"` 显示“本次从 a → b → c，最终使用 c”。未发请求就被跳过的账号不列入。旧记录缺字段则隐藏，不能用当前配置补造历史。
 - 验证使用仓内独立临时实例、回环 HTTP 和模拟官方 CLI，没有使用真实登录或付费请求。在线供应商错误格式、实际额度恢复、真实双账号与跨平台表现须另验。
+
+## M11a 中转站编辑与 CLI 下载修复接线速查
+
+### 编辑已有 API 渠道（M11b）
+
+- 读取 `runtime.view`，保存时通过认证主台发送 `channel.update`。它和 `channel.put` 不同：只编辑已存在的 API 渠道，不新建、不改 ID、不转换 CLI。旧命令仍可用于新建或原址刷新目录。Rust 和 Node 主台在发出编辑前都复验实例；模型岗位无此权限。
+- 必填 `expectedRevision, channelId, channel`。传完整 `ChannelDefinition`，`channel.id` 等于原 ID，`endpoint` 是实发 POST 资源（不是目录 GET 地址），Gemini 保留字面量 `{model}`。协议切换后重核平台、能力和模型列表。允许新增和移除未引用型号；本平台仍在公司启用清单或绑定总经理、在岗主管/员工的型号不能移除，先改绑定和启用清单。保留型号时，公司引用不阻止换地址、协议、密钥或代理。
+- 可选 `accountUpdates` 仅列有改动的已登记账号，每项 `{id,auth,proxyId,secret?}`，同一渠道内 ID 不得重复。必须带当前或新固定代理 ID，解除填 null。代理先用 `proxy.put` 登记。选 `api_key` 时，空白输入应**省略** secret（保留原密钥），从匿名转回必须重填。仅 `openai-compatible` 可保存 `anonymous`，这会清掉密钥，切换到其他协议前须同时更新所有匿名账号。不要回填占位符、回显或记录密钥。
+- **确认只对当前操作生效**。协议或完整地址逐字不同（包括只改路径），若任何一个密钥账号没有重填密钥，包括未编辑的备用账号，先展示旧、新目的地、协议及受影响账号，用户明确同意后才带 `confirmEndpointChange:true`；否则后端以 `conflict` 拒绝。全部重填或不再使用旧密钥无需确认。每次改变目的地、账号、配置版本或重新打开表单都要重置确认，不能收到冲突就自动补 true。
+- `channel.models.discover` 和 `channel.test` 在编辑时同样带 `channelId`、可选 `accountId`（默认首选）。使用新 `secret` 或 `anonymous:true` 时绝不借用存量密钥；两者互斥。改址/改协议借旧密钥必须在**发出探测前**单独确认并传 `confirmEndpointChange:true`。探测继承原账号出口，确认改址不能覆盖绑定的代理。仅 GET 模型目录，不改配置，不替代保存确认；需要试新出口可不带渠道和账号 ID，仅用新凭据或匿名及已登记的代理。
+- 成功只返回脱敏 `RuntimeView` 并发一条 `runtime.changed`，按 M10a 刷新，不进聊天。修订与该渠道账号代次各加一；保留账号作用域、顺序、首选和自动切换策略。换址或改协议只在成功落盘后清除该渠道全部旧冷却。在途执行或目录请求返回 `busy`，等结束后再保存。遇 `conflict` 先重取版本，再查绑定和确认；主台只收到错误码，不依赖内部原因字符串。
+- 前端除真实表单还需在 `apps/console/src/api/demo-runtime.ts` 的设置分支中处理 `channel.update`，演示数据不存真实密钥。
+
+### 官方 CLI 安装
+
+- 仍只调用 `cli.install {channelKind,proxyId?}`，不可提供下载地址。允许官方 npm 作用域路径及 API 路径中的 @；仍拒绝主机段的 @（包括空用户信息）、代理中的 @、控制字符、空白、反斜杠、查询串、片段、穿越和禁用端口。来源、SHA 校验、安全解压及激活流程不变。
+- 受理后按 `cli.changed` 重取 `cli.status`。结束时检查 `operation / progress.phase / installed / error`，不把受理或残留的旧版当作成功。区分 `bad_request`（地址/参数）、`denied`（策略或隔离）、`forbidden_port`、代理、传输、服务拒绝、超时和校验/解压错误，不能统一提示稍后重试。
+- 离线覆盖 24 份官方清单地址解析，Codex 与 Claude Code 都走本地回环模拟归档安装。未使用生产密钥，未联网下载真实发行包或做真机登录。

@@ -53,6 +53,13 @@ export type RuntimeView = Readonly<{
 export type SettingsChange = Readonly<{ expectedRevision: number } & (
   | { kind: "channel.failover.set"; channel: string; autoFailover: boolean; order?: readonly string[] }
   | { kind: "channel.put"; channel: ChannelDefinition }
+  | {
+      kind: "channel.update"; channelId: string; channel: ChannelDefinition;
+      confirmEndpointChange?: boolean;
+      accountUpdates?: readonly Readonly<{
+        id: string; auth: "api_key" | "anonymous"; proxyId: string | null; secret?: string;
+      }>[];
+    }
   | { kind: "channel.remove"; channelId: string }
   | { kind: "account.put"; account: AccountProfile; secret?: string }
   | { kind: "account.select"; channel: string; accountId: string; drain: "wait" | "cancel" }
@@ -62,7 +69,7 @@ export type SettingsChange = Readonly<{ expectedRevision: number } & (
 )>;
 export type ApiDiscoveryInput = Readonly<{
   channelKind: ApiChannelKind; endpoint: string; channelId?: string; accountId?: string;
-  secret?: string; anonymous?: boolean; proxyId?: string | null;
+  secret?: string; anonymous?: boolean; proxyId?: string | null; confirmEndpointChange?: boolean;
 }>;
 export type DiscoveredModel = Readonly<{
   id: string; displayName?: string; supportsImageInput?: boolean;

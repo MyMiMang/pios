@@ -215,4 +215,16 @@
 | `packages/platform/src/business.ts`、`apps/desktop/src-tauri/src/{business,sidecar}.rs` | 主台验签、真实暂存侧车空视图与新命令重开验证 |
 | `scripts/stage-desktop.mjs`、`test/runtime-account-failover.test.ts`、`test/fixtures/failover-cli.mjs` | 暂存限额模块；回环 HTTP、独立 CLI 替身、真实工具与并发回归 |
 
-前端收到变更帧只重取视图，不拼入聊天；按截止时间显示倒计时，到期刷新。回执按实际尝试顺序显示“从 A 切换到 B”，不用当前首选推断旧记录。字段与异常处理见 [交接](HANDOFF.md) 末尾。
+前端收到变更帧只重取视图，不拼入聊天；按截止时间显示倒计时，到期刷新。回执按实际尝试顺序显示“从 A 切换到 B”，不用当前首选推断旧记录。字段与异常处理见 [交接](HANDOFF.md) 的 M10a 节。
+
+## M11a 中转站编辑与 CLI 下载修复接线速查
+
+| 文件 | 职责 |
+| --- | --- |
+| `packages/runtime/src/{catalog,discovery,cli-lifecycle}.ts` | 区分 URL 的主机段、路径与代理，规范化前拒绝穿越及控制符；保留安装失败的具体错误码 |
+| `packages/contracts/src/runtime.ts`、`packages/runtime/src/settings.ts` | API 渠道原地编辑、账号批量改绑、旧密钥转发确认、目录探测、在途保护、原子保存与冷却通知 |
+| `apps/desktop/commands.ts` | 编辑/探测字段白名单；复用删除保护，仅核对本平台真正移除的模型引用 |
+| `packages/platform/src/business.ts`、`apps/desktop/src-tauri/src/{business,sidecar}.rs` | 两端敏感命令复验；签名编辑、拒绝未确认换址、重开持久化 |
+| `test/runtime-{cli-lifecycle,discovery,channel-edit}.test.ts` | 官方地址、作用域回环安装、协议与凭据切换、真实签名服务、岗位隔离、失败回滚和重开实发 |
+
+主台接线、一次性确认和错误提示见 [交接](HANDOFF.md) 的 M11a 节。

@@ -54,6 +54,11 @@ export function fixedEgress(channel: string, account: AccountProfile, pool: read
   return endpoint(proxy.url, true).href;
 }
 
+function accessKey(value: unknown) {
+  ensure(typeof value === "string" && value.length <= 8192 && /^[\x21-\x7e]+$/.test(value), "invalid_access_key");
+  return value;
+}
+
 function validate(candidate: Settings, instance: string) {
   shape(candidate, ["productId", "instanceId", "revision", "channels", "accounts", "proxies", "bindings"]);
   ensure(candidate.productId === product.productId && candidate.instanceId === instance, "wrong_settings_owner");
@@ -85,7 +90,7 @@ function validate(candidate: Settings, instance: string) {
       ensure(a.auth === (channel.kind === "antigravity" ? "google_official" : "managed") && secret === null,
         "private_login_required", "denied");
     } else if (a.auth === "api_key") {
-      ensure(/^[\x21-\x7e]+$/.test(text(secret, 8192)), "invalid_access_key");
+      accessKey(secret);
     } else ensure(channel.kind === "openai-compatible" && a.auth === "anonymous" && secret === null);
   }
   ensure(candidate.bindings.length === candidate.channels.length);
@@ -102,7 +107,50 @@ function replace<T>(list: T[], item: T, match: (other: T) => boolean) {
   const i = list.findIndex(match);
   if (i < 0) list.push(item); else list[i] = item;
 }
-function update(s: Settings, input: SettingsChange) {
+type ChannelUpdate = Extract<SettingsChange, { kind: "channel.update" }>;
+function destinationChanged(old: ChannelDefinition, kind: ChannelKind, endpoint: string | undefined) {
+  return old.kind !== kind || old.endpoint !== endpoint;
+}
+
+// Edit the private draft only. An untouched backup account can also be selected by failover.
+function updateApi(s: Settings, input: ChannelUpdate) {
+  shape(input, ["kind", "expectedRevision", "channelId", "channel", "confirmEndpointChange", "accountUpdates"]);
+  const { channelId, channel, accountUpdates, confirmEndpointChange } = input;
+  const old = s.channels.find(c => c.id === channelId);
+  ensure(old, "unknown_channel", "not_found");
+  ensure(channel && channel.id === channelId, "wrong_channel");
+  ensure(!isCli(old.kind) && !isCli(channel.kind), "api_channel_required", "denied");
+  ensure(confirmEndpointChange === undefined || typeof confirmEndpointChange === "boolean");
+  const changed = destinationChanged(old, channel.kind, channel.endpoint);
+  const accounts = s.accounts.filter(a => a.profile.channel === channelId);
+  ensure(accountUpdates === undefined || (Array.isArray(accountUpdates) && accountUpdates.length <= 512));
+  const seen = new Set<string>(), supplied = new Set<string>();
+  for (const patch of accountUpdates ?? []) {
+    shape(patch, ["id", "auth", "proxyId", "secret"]);
+    const id = name(patch.id);
+    ensure(!seen.has(id), "duplicate_account");
+    seen.add(id);
+    const entry = accounts.find(a => a.profile.id === id);
+    ensure(entry, "unknown_account", "not_found");
+    const { auth, proxyId, secret } = patch;
+    if (proxyId !== null) name(proxyId);
+    ensure(secret === undefined || typeof secret === "string", "invalid_access_key");
+    ensure(auth === "api_key" || (auth === "anonymous" && channel.kind === "openai-compatible"), "invalid_auth");
+    if (auth === "anonymous") entry.secret = null;
+    else {
+      entry.secret = accessKey(secret === undefined ? entry.secret : secret);
+      if (secret !== undefined) supplied.add(id);
+    }
+    entry.profile = { ...entry.profile, auth, proxyId };
+  }
+  if (changed && confirmEndpointChange !== true)
+    ensure(accounts.every(a => a.profile.auth !== "api_key" || supplied.has(a.profile.id)),
+      "endpoint_change_confirmation_required", "conflict");
+  replace(s.channels, channel, c => c.id === channelId);
+  return changed;
+}
+
+function update(s: Settings, input: Exclude<SettingsChange, ChannelUpdate>) {
   const revision = s.revision + 1;
   switch (input.kind) {
     case "channel.put": {
@@ -272,7 +320,13 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
     ensure(!saving, "switch_pending", "busy");
     ensure(input.expectedRevision === value.revision, "stale_settings", "conflict");
     const next = structuredClone(value);
-    const channel = update(next, structuredClone(input));
+    let channel: string | null;
+    let resetCooldowns = false;
+    if (input.kind === "channel.update") {
+      channel = name(input.channelId);
+      ensure(!live.get(channel)?.size, "channel_busy", "busy");
+      resetCooldowns = updateApi(next, structuredClone(input));
+    } else channel = update(next, structuredClone(input));
     next.revision++;
     if (channel) {
       const kind = providerKind(channel) ?? next.channels.find(c => c.id === channel)?.kind;
@@ -283,7 +337,7 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
     if (channel && !policyOnly && input.kind !== "channel.remove") {
       const b = next.bindings.find(x => x.id === channel);
       ensure(b);
-      b.generation = next.revision;
+      b.generation = input.kind === "channel.update" ? b.generation + 1 : next.revision;
     }
     validate(next, instanceId);
     const active = channel && !policyOnly ? [...(live.get(channel) ?? [])] : [];
@@ -300,6 +354,10 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
       for (const group of [verified, loggedOut, cooldowns])
         for (const scope of group.keys()) if (!kept.has(scope)) group.delete(scope);
       if (input.kind === "account.select") return clearCooldown(input.channel, input.accountId);
+      if (input.kind === "channel.update") {
+        if (resetCooldowns) return clearCooldown(input.channelId);
+        notify(input.channelId);
+      }
       if (policyOnly) notify(input.channel);
       return view();
     } finally {
@@ -417,6 +475,7 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
     const input = structuredClone(command);
     const { channelId, accountId, anonymous, channelKind } = input;
     ensure(anonymous === undefined || typeof anonymous === "boolean");
+    ensure(input.confirmEndpointChange === undefined || typeof input.confirmEndpointChange === "boolean");
     ensure(!anonymous || input.secret === undefined, "mixed_auth");
     let secret = input.secret === undefined ? null : text(input.secret, 8192);
     let proxy = proxyUrl(input.proxyId);
@@ -426,8 +485,10 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
       const key = name(channelId);
       const b = slot(key);
       const channel = value.channels.find(c => c.id === key);
-      // Do not compare only hosts or normalized paths. No borrowed key may change protocol, resource or egress.
-      ensure(channel && channel.kind === channelKind && channel.endpoint === input.endpoint, "immutable_channel", "conflict");
+      ensure(channel && !isCli(channel.kind), "immutable_channel", "conflict");
+      // Compare the complete unnormalized resource before borrowing a stored credential.
+      if (destinationChanged(channel, channelKind, input.endpoint) && secret === null && !anonymous)
+        ensure(input.confirmEndpointChange === true, "immutable_channel", "conflict");
       ensure(!barrier(key), "channel_busy", "busy");
       const account = accountId === undefined ? b.current : name(accountId);
       const entry = value.accounts.find(a => a.profile.channel === key && a.profile.id === account);

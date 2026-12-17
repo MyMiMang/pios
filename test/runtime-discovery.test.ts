@@ -231,7 +231,49 @@ test("分块压缩响应没有长度和结束帧：读超限、主动取消、�
   }
 });
 
-test("已存账号只能发往原渠道、原协议和绑定出口；真实 CONNECT 成功/断线，绝不尝试直连", async t => {
+test("编辑中拉模型与测连通：改址或改协议不默借旧密钥，新密钥和匿名只用于这一次", async t => {
+  const requests: { path: string; bearer?: string; key?: string }[] = [];
+  const serve = () => server(t, (_body, res, req) => {
+    assert.equal(req.method, "GET");
+    const { authorization, "x-api-key": key } = req.headers;
+    requests.push({ path: req.url!, ...(authorization ? { bearer: authorization } : {}), ...(key ? { key: String(key) } : {}) });
+    res.end('{"data":[{"id":"chat"}]}');
+  });
+  const old = await serve(), target = await serve();
+  await run(t, async (call, root) => {
+    const stored = await channel(call, api(old.url, "openai-compatible"), "stored-only");
+    const path = join(root, "runtime-v1.json");
+    const initial = readFileSync(path);
+    for (const kind of ["channel.models.discover", "channel.test"] as const) {
+      const input = { kind, channelId: "loop", accountId: "first", endpoint: target.url + "/@relay",
+        channelKind: "openai-compatible" } as const;
+      const protocol = { ...input, channelKind: "anthropic", endpoint: old.url } as const;
+      for (const request of [input, protocol]) {
+        assert.deepEqual(await call(request), { ok: false, code: "conflict" });
+        assert.deepEqual(await call({ ...request, confirmEndpointChange: false }), { ok: false, code: "conflict" });
+        assert.deepEqual(await call({ ...request, secret: "" }), { ok: false, code: "bad_request" });
+      }
+      assert.deepEqual(requests, []);
+      for (const request of [
+        { ...input, secret: "new-only" }, { ...input, anonymous: true, confirmEndpointChange: true },
+        { ...input, confirmEndpointChange: true }, { ...protocol, secret: "new-only", confirmEndpointChange: true },
+        { ...protocol, confirmEndpointChange: true }, { ...input, endpoint: old.url },
+      ]) {
+        const result = ok(await call(request));
+        assert(!/stored-only|new-only/.test(JSON.stringify(result)));
+      }
+      assert.deepEqual(requests.splice(0), [
+        { path: "/@relay/v1/models", bearer: "Bearer new-only" }, { path: "/@relay/v1/models" },
+        { path: "/@relay/v1/models", bearer: "Bearer stored-only" }, { path: "/v1/models", key: "new-only" },
+        { path: "/v1/models", key: "stored-only" }, { path: "/v1/models", bearer: "Bearer stored-only" },
+      ]);
+    }
+    assert.deepEqual(ok(await call({ kind: "runtime.view" })), stored);
+    assert.deepEqual(readFileSync(path), initial);
+  });
+});
+
+test("已存账号默认只发往原渠道、原协议和绑定出口；真实 CONNECT 成功/断线，绝不尝试直连", async t => {
   let direct = 0, tunnels = 0, enabled = true, compressed = false;
   const provider = await server(t, (_body, res) => { direct++; res.end('{"data":[]}'); });
   const proxy = await server(t, () => { assert.fail("not CONNECT"); });
@@ -266,6 +308,8 @@ test("已存账号只能发往原渠道、原协议和绑定出口；真实 CONN
       { channelKind: "anthropic" as const }]) {
       assert.deepEqual(await call({ ...req, ...change }), { ok: false, code: "conflict" });
     }
+    assert.deepEqual(await call({ ...req, proxyId: null, confirmEndpointChange: true, endpoint: provider.url + "/new" }),
+      { ok: false, code: "conflict" });
     assert.deepEqual(await call({ ...req, accountId: "ghost" }), { ok: false, code: "not_found" });
     assert.equal(tunnels, 0);
     assert.equal(ok(await call({ ...req, accountId: "first" })).modelCount, 1);
@@ -296,6 +340,8 @@ test("请求在途不能删渠道；完成后安全移除账号及绑定，同�
     try {
       await until(() => !first);
       assert.deepEqual(await call(remove), { ok: false, code: "busy" });
+      assert.deepEqual(await call({ ...remove, kind: "channel.update", channel: api(provider.url + "/new"),
+        confirmEndpointChange: true }), { ok: false, code: "busy" });
     } finally { unblock.resolve(); }
     ok(await pending);
     const result = ok(await call(remove));
@@ -344,8 +390,12 @@ test("仅被在岗主管或员工占用的渠道：移出启用清单仍禁止�
       const saved = await channel(call, {
         id: provider, kind: "openai", endpoint: "http://127.0.0.1:11434", models: [model(id)],
       }, "local-only");
+      const edit = { kind: "channel.update", channelId: provider, expectedRevision: saved.revision } as const;
+      const def = { ...api("http://127.0.0.1:11434/@other"), id: provider };
+      assert.deepEqual(await call({ ...edit, channel: def, confirmEndpointChange: true }), { ok: false, code: "conflict" });
       assert.deepEqual(await call({ kind: "channel.remove", channelId: provider, expectedRevision: saved.revision }),
         { ok: false, code: "conflict" });
+      ok(await call({ ...edit, channel: { ...def, models: [model(id), model()] }, confirmEndpointChange: true }));
     }
   } finally { await before.close(); }
   const reopened = openCompany(f);
@@ -370,7 +420,7 @@ test("主台专有渠道命令：岗位工具表和真实网关都不能用同�
   const store = harness(t).store;
   const run = worker(store, project(store, "渠道控制保护")).employee;
   const role = store.getRoleVersion(run.roleVersionId);
-  const names = ["cli.install", "cli__login__start", "ｃｌｉ．logout", "channel.remove", "channel.models.discover",
+  const names = ["cli.install", "cli__login__start", "ｃｌｉ．logout", "channel.remove", "channel.update", "channel.models.discover",
     "channel.test", "runtime.view", "account.put", "proxy.remove"];
   for (const name of names) {
     assert.throws(() => installedTools([{ name, description: "替身", authorization: "read",

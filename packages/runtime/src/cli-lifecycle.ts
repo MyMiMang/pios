@@ -20,8 +20,8 @@ const empty: CliAccountStatus = Object.freeze({
 });
 function failure(input: unknown, fallback: ErrorCode): ErrorCode {
   if (input instanceof RuntimeError) {
-    if (input.reason.includes("proxy")) return "proxy_unavailable";
-    if (input.code !== "bad_request" && input.code !== "unavailable") return input.code;
+    if (input.code === "unavailable" && input.reason === "proxy_unavailable") return "proxy_unavailable";
+    return input.code;
   }
   if (input instanceof Error) {
     switch (input.message) {

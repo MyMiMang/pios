@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { CLI_KINDS, type CliChannelKind } from "@pios/contracts";
 import { acquireWriter, commandClient, pinnedRelease, runtimeFiles } from "@pios/platform";
 import { solve } from "@pios/runtime";
+import { endpoint } from "../packages/runtime/src/catalog.ts";
 import { openCodeModels, googleModels } from "../packages/runtime/src/cli-models.ts";
 import { shouldDetach } from "../packages/runtime/src/cli-process.ts";
 import { windowsAuthLauncher } from "../packages/runtime/src/terminal-auth.ts";
@@ -28,7 +29,8 @@ test("24 份发布针脚：版本、官方来源、哈希长度、Windows 原始
       const r = pinnedRelease(kind, platform)!;
       const google = kind === "antigravity", windows = platform.startsWith("win32");
       assert.equal(r.version, versions[kind]);
-      const url = new URL(r.url);
+      const url = endpoint(r.url);
+      assert.equal(url.href, r.url);
       assert.equal(url.origin, google ? "https://storage.googleapis.com" : "https://registry.npmjs.org");
       assert(url.pathname.includes(r.version));
       assert.equal(r.archive, google && windows ? "binary" : "tar.gz");
@@ -43,15 +45,19 @@ test("24 份发布针脚：版本、官方来源、哈希长度、Windows 原始
     assert.equal(pinnedRelease(kind, "other"), null);
   }
   assert.equal(seen.size, 24);
+  for (const bad of ["https://user@registry.npmjs.org/@openai/codex", "https://user:pass@example.com/v1",
+    "https://@example.com/v1", "http://user@127.0.0.1:8080/"]) assert.throws(() => endpoint(bad), /invalid_endpoint/);
+  assert.throws(() => endpoint("http://user@127.0.0.1:8080/", true), /invalid_endpoint/);
 });
 
-test("先验摘要再检查全包；篡改一字节不覆盖旧版，后置穿越、硬链接、软链接及重复名全部拒绝", async t => {
+test("Codex 作用域路径安装：先验摘要再检查全包；篡改一字节不覆盖旧版，后置穿越、硬链接、软链接及重复名全部拒绝", async t => {
   const f = fixture(t);
   const good = archive({ name: entry, content: "mock" });
   const tampered = Buffer.from(good);
   tampered[10] = tampered[10]! ^ 1;
   let body = good;
-  const { url } = await server(t, (_b, res) => { res.end(body); });
+  const pathName = "/@openai/codex/-/codex.tgz";
+  const { url } = await server(t, (_b, res, req) => { assert.equal(req.url, pathName); res.end(body); });
   const path = join(f.root, "managed", "codex");
   const pointer = join(path, "current.json");
   let original = "";
@@ -66,13 +72,14 @@ test("先验摘要再检查全包；篡改一字节不覆盖旧版，后置穿�
   ] as const) {
     body = item;
     const trial = key === "unsafe_archive" ? fixture(t) : f;
-    const host = await startHost(trial, {}, undefined, { mirrors: { codex: asset(item === tampered ? good : item, url) } });
+    const host = await startHost(trial, {}, undefined, { mirrors: { codex: asset(item === tampered ? good : item, url + pathName) } });
     try {
       const call = commandClient(host.bootstrap);
       ok(await call({ kind: "cli.install", channelKind: "codex" }));
       const result = (await finished(call, "codex")).codex;
       if (key === "ok") {
         assert.equal(result.error, null);
+        assert(result.installed && result.progress?.phase === "ready");
         original = readFileSync(pointer, "utf8");
         assert.equal(result.progress?.downloadedBytes, good.length);
       } else {
@@ -504,7 +511,7 @@ test("登录与探测均走该账号的强制出口包装；配置及账号文�
       assert.equal(log.split("private-relay").length - 1, 2);
       assert(!JSON.stringify(result).includes(proxy.url));
     } else {
-      assert.equal(result.codex.error, "proxy_unavailable");
+      assert.equal(result.codex.error, "denied"); // No OS isolation: preserve the launcher's explicit refusal.
       assert(!existsSync(join(dir, "observed")));
     }
     const targetPath = join(f.testBase, "other-profile");

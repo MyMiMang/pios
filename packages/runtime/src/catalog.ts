@@ -12,9 +12,15 @@ const agyOrder = ["medium", "high", "low", "xhigh", "max"];
 
 export function endpoint(raw: string, proxy = false) {
   text(raw, 2048);
+  // Check raw authority (even empty userinfo) and traversal before URL normalizes either away.
+  const parts = /^https?:\/\/([^/]+)(\/.*)?$/i.exec(raw);
+  ensure(parts && !/[\s\\?#\p{Cc}]/u.test(raw) && !parts[1]!.endsWith(":") &&
+    !(proxy ? raw : parts[1]!).includes("@"), "invalid_endpoint");
+  const path = (parts[2] ?? "").replace(/%(?:25)*2e/gi, ".").replace(/%(?:25)*(?:2f|5c)/gi, "/");
+  ensure(!path.split("/").includes(".."), "invalid_endpoint");
   let url: URL | undefined;
   try { url = new URL(raw); } catch { /* Do not forward the input URL in errors. */ }
-  ensure(url && !url.hash && !url.search && !url.password && !url.username && !/[\s\\@?#]/.test(raw), "invalid_endpoint");
+  ensure(url && !url.hash && !url.search && !url.password && !url.username, "invalid_endpoint");
   ensure(validPort(Number(url.port || (url.protocol === "https:" ? 443 : 80))), "forbidden_port", "forbidden_port");
   ensure(proxy ? url.protocol === "http:" && url.pathname === "/" :
     url.protocol === "https:" || url.protocol === "http:" && url.hostname === "127.0.0.1", "invalid_endpoint");

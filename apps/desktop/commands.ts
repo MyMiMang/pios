@@ -1,6 +1,6 @@
 import { CompanyError, type CompanyStore } from "../../packages/company/src/index.ts";
 import { isMcpInvocation, isToolsAdminCommandName, type BusinessCommand, type BusinessReplies,
-  type IpcResult, type RoleProfile } from "../../packages/contracts/src/index.ts";
+  type IpcResult, type ModelRef, type RoleProfile } from "../../packages/contracts/src/index.ts";
 import { ImportError, textPreview } from "../../packages/platform/src/index.ts";
 import { requireTools } from "./gateway.ts";
 import { subscription } from "./subscription.ts";
@@ -8,7 +8,7 @@ import { ToolError, type ToolKit } from "../../packages/tools/src/index.ts";
 import { RuntimeError, type Runtime } from "../../packages/runtime/src/index.ts";
 import type { CompanyOrchestrator } from "./orchestrator.ts";
 
-const apiFields = "channelKind endpoint channelId? accountId? secret? anonymous? proxyId?";
+const apiFields = "channelKind endpoint channelId? accountId? secret? anonymous? proxyId? confirmEndpointChange?";
 const fields: Readonly<Record<BusinessCommand["kind"], string>> = {
   "tools.capabilities": "", "artifact.read": "id",
   "host.driver.status": "", "host.driver.install": "proxyId?", "host.driver.cancel": "", "host.driver.uninstall": "",
@@ -37,6 +37,7 @@ const fields: Readonly<Record<BusinessCommand["kind"], string>> = {
   "events.after": "cursor limit? waitMs?", "stream.after": "cursor limit? waitMs? bootId?",
   "channel.models.discover": apiFields, "channel.test": apiFields + " modelId?",
   "channel.remove": "channelId expectedRevision",
+  "channel.update": "expectedRevision channelId channel confirmEndpointChange? accountUpdates?",
   "channel.failover.set": "expectedRevision channel autoFailover order?",
   "account.cooldown.clear": "channel accountId?",
   "cli.status": "", "cli.install": "channelKind proxyId?", "cli.cancel": "channelKind accountId?",
@@ -67,7 +68,8 @@ function decode(value: unknown): BusinessCommand {
   return value as BusinessCommand;
 }
 
-function checkUnused(store: CompanyStore, channelId: string) {
+function checkUnused(store: CompanyStore, channelId: string, removed?: ReadonlySet<string>) {
+  if (removed?.size === 0) return;
   let company;
   try { company = store.getCompany(); }
   catch (error) {
@@ -75,9 +77,10 @@ function checkUnused(store: CompanyStore, channelId: string) {
     throw error;
   }
   const executive = store.getRoleVersion(store.getRole(company.executiveRoleId).profileHead);
-  const used = company.allowedModels.some(m => m.provider === channelId) || executive.modelRoute.provider === channelId ||
+  const affected = (ref: ModelRef) => ref.provider === channelId && (!removed || removed.has(ref.model));
+  const used = company.allowedModels.some(affected) || affected(executive.modelRoute) ||
     store.getDepartmentViews().some(d => d.lifecycle !== "archived" && [d.head, ...d.specialists]
-      .some(r => r.status === "active" && r.profile.modelRoute.provider === channelId));
+      .some(r => r.status === "active" && affected(r.profile.modelRoute)));
   if (used) throw new CompanyError("conflict", "Channel models are still enabled or assigned to a role");
 }
 
@@ -171,6 +174,16 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
       case "channel.failover.set": return runtime.change(c);
       case "channel.models.discover": case "channel.test":
         return runtime.discovery(c, signal ?? new AbortController().signal);
+      case "channel.update": {
+        if (c.channel.id !== c.channelId || !Array.isArray(c.channel.models))
+          throw new CompanyError("bad_request", "Invalid channel");
+        const old = runtime.view().channels.find(ch => ch.id === c.channelId);
+        // Only actual removals on this platform can invalidate an existing company reference.
+        const kept = new Set(c.channel.models.filter(m => m.platform === process.platform).map(m => m.id));
+        const removed = old?.models.filter(m => m.platform === process.platform && !kept.has(m.id)).map(m => m.id);
+        checkUnused(store, c.channelId, new Set(removed));
+        return runtime.change(c);
+      }
       case "channel.remove":
         checkUnused(store, c.channelId);
         return runtime.change(c);
