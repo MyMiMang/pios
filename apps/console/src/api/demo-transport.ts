@@ -4,6 +4,7 @@ import type {
 } from "@pios/contracts";
 import { findChannelModel, formatFullModelDisplay } from "./catalog.ts";
 import { applyPauseMission, applyResumeMission, applySubmitMessage } from "./demo-actions.ts";
+import { applyDemoChannelUpdate } from "./demo-channel-update.ts";
 import { createDemoCliSim } from "./demo-cli-sim.ts";
 import {
   createDefaultDemoProjection, createEmptyDemoProjection, createOnboardingDemoProjection,
@@ -14,7 +15,7 @@ import {
 } from "./demo-runtime.ts";
 import { createDemoToolsAdmin } from "./demo-tools-admin.ts";
 import type {
-  ConsoleProjection, ConsoleTransport, GrowthLearning, HireInput, SpecialistScene, TakeoverState,
+  ChannelUpdateChange, ConsoleProjection, ConsoleTransport, GrowthLearning, HireInput, SpecialistScene, TakeoverState,
 } from "./types.ts";
 
 let idCounter = 500;
@@ -52,6 +53,20 @@ export function createDemoTransport(
     for (const d of state.snapshot.departments) {
       used.add(d.head.profile.modelRoute.provider);
       for (const sp of d.specialists) used.add(sp.profile.modelRoute.provider);
+    }
+    return used;
+  }
+
+  /** `provider\0model` pairs that the company allow-list or any role currently relies on. */
+  function collectInUseModelKeys(): Set<string> {
+    const used = new Set<string>();
+    if (!state.initialized) return used;
+    const add = (r: { readonly provider: string; readonly model: string }) => used.add(`${r.provider}\0${r.model}`);
+    add(state.snapshot.executive.profile.modelRoute);
+    for (const ref of state.snapshot.company.allowedModels) add(ref);
+    for (const d of state.snapshot.departments) {
+      add(d.head.profile.modelRoute);
+      for (const sp of d.specialists) add(sp.profile.modelRoute);
     }
     return used;
   }
@@ -99,8 +114,18 @@ export function createDemoTransport(
     },
     async changeSettings(change: SettingsChange) {
       if (!state.runtimeView || !state.cliStatus) return state;
-      const next = applyDemoSettingsChange(state.runtimeView, state.cliStatus, change, collectInUseChannels());
+      const next = applyDemoSettingsChange(
+        state.runtimeView, state.cliStatus, change, collectInUseChannels(), collectInUseModelKeys(),
+      );
       state = { ...state, runtimeView: next.runtimeView, cliStatus: next.cliStatus };
+      return state;
+    },
+    async updateChannel(change: ChannelUpdateChange) {
+      if (!state.runtimeView) return state;
+      state = {
+        ...state,
+        runtimeView: applyDemoChannelUpdate(state.runtimeView, change, collectInUseModelKeys()),
+      };
       return state;
     },
     async clearAccountCooldown(channel: string, accountId?: string) {
@@ -140,7 +165,9 @@ export function createDemoTransport(
       return state;
     },
     async getCliStatus() { return cliSim.getStatus(); },
-    async installCli(channelKind: CliChannelKind) { return cliSim.install(channelKind); },
+    async installCli(channelKind: CliChannelKind, proxyId?: string | null) {
+      return cliSim.install(channelKind, proxyId);
+    },
     async cancelCli(channelKind: CliChannelKind) { return cliSim.cancel(channelKind); },
     async startCliLogin(channel: string, accountId: string) { return cliSim.startLogin(channel, accountId); },
     async cancelCliLogin(channel: string, accountId: string) { return cliSim.cancelLogin(channel, accountId); },

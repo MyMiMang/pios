@@ -1,8 +1,9 @@
 import { useState } from "react";
 import type { HostDriverStatus, ProxyProfile } from "@pios/contracts";
-import { formatHostDriverInlineError } from "../api/ipc-errors.ts";
+import { formatHostDriverInlineError, isNetworkFailureCode } from "../api/ipc-errors.ts";
 import { formatDriverPhaseLabel, formatDriverProgressBytes } from "../api/tools-admin-format.ts";
 import { CustomProxyPicker } from "./CustomProxyPicker.tsx";
+import { GoToProxyButton, NetworkRetryHint } from "./NetworkRetryHint.tsx";
 
 interface SettingsHostDriverCardProps {
   readonly status: HostDriverStatus | null;
@@ -147,16 +148,20 @@ export function SettingsHostDriverCard({
       {!isInstalled && !isWorking && (
         <div className="driver-install-bar" data-driver-install-controls="true">
           <div className="driver-proxy-slot">
-            <CustomProxyPicker
-              id="picker-driver-proxy"
-              label="下载可选固定代理（默认直连）"
-              proxies={proxies}
-              value={proxyId}
-              disabled={!availableVersion || actionBusy}
-              placeholder="不设代理（直接下载）"
-              compact
-              onChange={setProxyId}
-            />
+            {proxies.length > 0 ? (
+              <CustomProxyPicker
+                id="picker-driver-proxy"
+                label="下载可选固定代理（默认直连）"
+                proxies={proxies}
+                value={proxyId}
+                disabled={!availableVersion || actionBusy}
+                placeholder="不设代理（直接下载）"
+                compact
+                onChange={setProxyId}
+              />
+            ) : (
+              <GoToProxyButton scope="driver" />
+            )}
           </div>
           <button
             type="button"
@@ -180,6 +185,15 @@ export function SettingsHostDriverCard({
         ) : (
           <div className="release-warn-box" data-driver-error="true">{errorText}</div>
         )
+      )}
+
+      {errorText && !isWorking && !isInstalled && isNetworkFailureCode(status?.error ?? null) && (
+        <NetworkRetryHint
+          scope="driver"
+          proxies={proxies}
+          disabled={!availableVersion || actionBusy}
+          onRetry={onInstall}
+        />
       )}
 
       <div className="driver-guide-box" data-driver-permissions-guide="true">

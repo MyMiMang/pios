@@ -12,7 +12,8 @@ import { emptyHostSnapshot, projectHostSnapshot } from "./host-projection.ts";
 import { createHostToolsAdmin } from "./host-tools-admin.ts";
 import { ConsoleApiError, parseIpcEnvelope, type CommandErrorContext } from "./ipc-errors.ts";
 import type {
-  ConsoleProjection, ConsoleTransport, GrowthLearning, HireInput, HostGateStatus, TakeoverState,
+  ChannelUpdateChange, ConsoleProjection, ConsoleTransport, GrowthLearning, HireInput, HostGateStatus,
+  TakeoverState,
 } from "./types.ts";
 
 type HostCommandInvoke = (command: string, args?: Readonly<Record<string, unknown>>) => Promise<unknown>;
@@ -241,7 +242,10 @@ function createHostTransport(invokeRaw: HostCommandInvoke): ConsoleTransport {
       return syncAll();
     },
     async changeSettings(change: SettingsChange) {
-      runtimeView = await callBusiness(change, change.kind === "channel.remove" ? "channel_remove" : "runtime_settings");
+      runtimeView = await callBusiness(
+        change,
+        change.kind === "channel.remove" ? "channel_remove" : change.kind === "channel.update" ? "channel_update" : "runtime_settings",
+      );
       try {
         cliStatus = await callBusiness({ kind: "cli.status" }, "cli_manage");
       } catch {
@@ -249,6 +253,10 @@ function createHostTransport(invokeRaw: HostCommandInvoke): ConsoleTransport {
       }
       if (initialized) return syncAll();
       return buildProjection();
+    },
+    async updateChannel(change: ChannelUpdateChange) {
+      runtimeView = await callBusiness(change, "channel_update");
+      return initialized ? syncAll() : buildProjection();
     },
     async clearAccountCooldown(channel: string, accountId?: string) {
       runtimeView = await callBusiness(

@@ -4,7 +4,7 @@ import type {
   McpToolBinding, RoleId, RoleProfile, RunId, SkillVersion, TextPreview, ToolCapabilities,
   ToolSwitches,
 } from "@pios/contracts";
-import { formatHostDriverInlineError, isConsoleApiError } from "../api/ipc-errors.ts";
+import { formatHostDriverInlineError, isConsoleApiError, persistentFailureCode } from "../api/ipc-errors.ts";
 import { readLocalFileForImport } from "../api/tools-admin-format.ts";
 import { formatToolSwitchName } from "../api/tools-format.ts";
 import type { ConsoleProjection, ConsoleTransport } from "../api/types.ts";
@@ -209,11 +209,17 @@ export function useToolsAdminActions({
       return true;
     } catch (err) {
       await handleApiError(err);
+      // Keep the precise reason on the card instead of leaving only a passing toast.
+      const failure = persistentFailureCode(err);
+      if (failure && effectiveHostDriver) {
+        prevDriverOpRef.current = null;
+        setLiveHostDriver({ ...effectiveHostDriver, operation: null, progress: null, error: failure });
+      }
       return false;
     } finally {
       setBusyKey(null);
     }
-  }, [transport, applyDriverUpdate, refreshCapabilities, showToast, handleApiError]);
+  }, [transport, effectiveHostDriver, applyDriverUpdate, refreshCapabilities, showToast, handleApiError]);
 
   const cancelHostDriver = useCallback(async (): Promise<boolean> => {
     if (!transport?.cancelHostDriver) return false;

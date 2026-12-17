@@ -3,6 +3,7 @@ import type {
   ImportInput, McpExtensionView, McpProbe, McpToolBinding, RoleId, RoleProfile, RoleView,
   SkillSummary, SkillVersion, TextPreview, ToolCapabilities, VersionId,
 } from "@pios/contracts";
+import { demoNetworkFailureActive } from "./demo-flags.ts";
 import { ConsoleApiError } from "./ipc-errors.ts";
 import { isValidLoopbackEndpoint, isValidMcpSlug, isValidMcpToken, isValidSkillId } from "./tools-admin-format.ts";
 import type { ConsoleProjection } from "./types.ts";
@@ -174,7 +175,7 @@ export function createDemoToolsAdmin(deps: {
       async getHostDriverStatus(): Promise<HostDriverStatus> {
         return deps.get().hostDriverStatus ?? init.hostDriverStatus;
       },
-      async installHostDriver(_proxyId?: string | null): Promise<HostDriverStatus> {
+      async installHostDriver(proxyId?: string | null): Promise<HostDriverStatus> {
         const cur = deps.get().hostDriverStatus ?? init.hostDriverStatus;
         if (cur.operation) throw new ConsoleApiError("busy", "host_driver");
         clearDriverTimers();
@@ -184,6 +185,13 @@ export function createDemoToolsAdmin(deps: {
           error: null,
           progress: { phase: "downloading", downloadedBytes: 11_520_000, totalBytes: total },
         });
+        if (demoNetworkFailureActive() && !proxyId) {
+          driverTimers.push(window.setTimeout(() => {
+            clearDriverTimers();
+            patchDriver({ operation: null, progress: null, error: "request_timeout" });
+          }, 1200));
+          return accepted;
+        }
         driverTimers.push(window.setTimeout(() => {
           patchDriver({ progress: { phase: "downloading", downloadedBytes: 28_800_000, totalBytes: total } });
         }, 700));

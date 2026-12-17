@@ -3,12 +3,16 @@ import {
   CLI_KINDS, type ApiDiscoveryInput, type ChannelTestResult, type CliChannelKind, type CliStatus,
   type DiscoveryResult, type ModelRef, type RuntimeView, type SettingsChange,
 } from "@pios/contracts";
-import { isConsoleApiError } from "../api/ipc-errors.ts";
+import { isConsoleApiError, persistentFailureCode } from "../api/ipc-errors.ts";
 import { CLI_TOOL_LIST, suggestUniqueChannelId } from "../api/model-presets.ts";
-import type { ConsoleProjection, ConsoleTransport } from "../api/types.ts";
+import type { ChannelUpdateChange, ConsoleProjection, ConsoleTransport } from "../api/types.ts";
 
 export type ApiCallOutcome<T> =
   | { readonly ok: true; readonly value: T }
+  | { readonly ok: false; readonly message: string };
+
+export type ChannelUpdateOutcome =
+  | { readonly ok: true }
   | { readonly ok: false; readonly message: string };
 
 export interface ModelWorkbenchActions {
@@ -17,6 +21,7 @@ export interface ModelWorkbenchActions {
   readonly discoverModels: (input: ApiDiscoveryInput) => Promise<ApiCallOutcome<DiscoveryResult>>;
   readonly testChannel: (input: ApiDiscoveryInput & { readonly modelId?: string }) => Promise<ApiCallOutcome<ChannelTestResult>>;
   readonly removeChannel: (channelId: string) => Promise<{ readonly ok: boolean; readonly message?: string }>;
+  readonly updateChannel: (change: ChannelUpdateChange) => Promise<ChannelUpdateOutcome>;
   readonly changeSettings: (change: SettingsChange, successMsg?: string) => Promise<RuntimeView | null>;
   readonly setChannelFailover: (
     channel: string,
@@ -250,6 +255,36 @@ export function useModelWorkbenchActions({
     }
   }, [transport, data?.runtimeView, setData, showToast, handleApiError]);
 
+  const updateChannel = useCallback(async (change: ChannelUpdateChange): Promise<ChannelUpdateOutcome> => {
+    if (!transport) return { ok: false, message: "配置尚未加载完成，请稍后重试。" };
+    try {
+      const next = transport.updateChannel
+        ? await transport.updateChannel(change)
+        : await transport.changeSettings?.(change);
+      if (!next) return { ok: false, message: "当前环境暂不支持编辑渠道。" };
+      setData(next);
+      if (next.cliStatus) setCliStatus(next.cliStatus);
+      showToast(`已保存渠道「${change.channelId}」的修改`);
+      return { ok: true };
+    } catch (err) {
+      if (!isConsoleApiError(err)) return { ok: false, message: "保存渠道失败，请稍后重试。" };
+      // Never retry with a confirmation on the user's behalf; just show the newest settings.
+      if (err.needsRefresh && err.code !== "busy") {
+        try {
+          const fresh = transport.refreshRuntimeView ? await transport.refreshRuntimeView() : await transport.load();
+          setData(fresh);
+          if (fresh.cliStatus) setCliStatus(fresh.cliStatus);
+          if (fresh.runtimeView && fresh.runtimeView.revision !== change.expectedRevision) {
+            return { ok: false, message: "配置刚刚更新过，已为你刷新到最新内容，请重新核对后再保存。" };
+          }
+        } catch {
+          // Keep the original explanation below.
+        }
+      }
+      return { ok: false, message: err.userMessage };
+    }
+  }, [transport, setData, showToast]);
+
   const enableModelsForCompany = useCallback(async (refs: readonly ModelRef[]): Promise<boolean> => {
     if (!data?.initialized || refs.length === 0) return false;
     const existing = new Set(data.snapshot.company.allowedModels.map(m => `${m.provider}\0${m.model}`));
@@ -276,11 +311,19 @@ export function useModelWorkbenchActions({
       return true;
     } catch (err) {
       await handleApiError(err);
+      // Keep the precise reason on the card instead of leaving only a passing toast.
+      const failure = persistentFailureCode(err);
+      if (failure && effectiveCliStatus) {
+        applyCliStatus({
+          ...effectiveCliStatus,
+          [kind]: { ...effectiveCliStatus[kind], operation: null, progress: null, error: failure },
+        });
+      }
       return false;
     } finally {
       setCliBusyKey(null);
     }
-  }, [transport, applyCliStatus, showToast, handleApiError]);
+  }, [transport, effectiveCliStatus, applyCliStatus, showToast, handleApiError]);
 
   const cancelCliInstall = useCallback(async (kind: CliChannelKind): Promise<boolean> => {
     if (!transport?.cancelCli) return false;
@@ -440,6 +483,7 @@ export function useModelWorkbenchActions({
     discoverModels,
     testChannel,
     removeChannel,
+    updateChannel,
     changeSettings: changeRuntimeSettings,
     setChannelFailover,
     clearAccountCooldown,

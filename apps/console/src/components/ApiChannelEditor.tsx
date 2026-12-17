@@ -1,0 +1,325 @@
+import { useMemo, useState } from "react";
+import type { ApiChannelKind, ChannelDefinition, DiscoveredModel, DiscoveryResult, RuntimeView } from "@pios/contracts";
+import { detectHostPlatform } from "../api/catalog.ts";
+import {
+  analyzeEndpointChange, buildEditProbe, buildUpdateChange, resolveEditEndpoint, splitModelIds,
+  stripEndpointSuffix, syncDrafts, validateDrafts, type EditAccountDraft, type ResolvedHint,
+} from "../api/channel-edit.ts";
+import { API_PROTOCOL_OPTIONS, buildModelsFromSelection } from "../api/model-presets.ts";
+import type { ModelWorkbenchActions } from "../state/useModelWorkbenchActions.ts";
+import { DiscoveredModelsPicker } from "./DiscoveredModelsPicker.tsx";
+import { EditAccountRows, EndpointChangeConfirm } from "./ApiChannelEditParts.tsx";
+
+interface ApiChannelEditorProps {
+  readonly channel: ChannelDefinition;
+  readonly runtimeView: RuntimeView;
+  readonly actions: ModelWorkbenchActions;
+  readonly onClose: () => void;
+}
+
+type Busy = "discover" | "test" | "save" | null;
+type Banner = { readonly ok: boolean; readonly text: string } | null;
+
+/**
+ * In-place editor for one saved API channel (protocol, address, model catalog, accounts).
+ * It is mounted fresh every time it opens, so the safety confirmation always starts unticked.
+ */
+export function ApiChannelEditor({ channel, runtimeView, actions, onClose }: ApiChannelEditorProps) {
+  const [kind, setKind] = useState<ApiChannelKind>(channel.kind as ApiChannelKind);
+  const [rawEndpoint, setRawEndpoint] = useState(channel.endpoint ?? "");
+  const [draftEdits, setDraftEdits] = useState<readonly EditAccountDraft[]>([]);
+  const [selectedIds, setSelectedIds] = useState<readonly string[]>(() => channel.models.map(m => m.id));
+  const [discovery, setDiscovery] = useState<DiscoveryResult | null>(null);
+  const [hint, setHint] = useState<ResolvedHint | null>(null);
+  const [searchText, setSearchText] = useState("");
+  const [manualInput, setManualInput] = useState("");
+  const [busy, setBusy] = useState<Busy>(null);
+  const [banner, setBanner] = useState<Banner>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [confirmedKey, setConfirmedKey] = useState<string | null>(null);
+
+  const drafts = useMemo(
+    () => syncDrafts(draftEdits, runtimeView, channel.id),
+    [draftEdits, runtimeView, channel.id],
+  );
+  const endpoint = resolveEditEndpoint(channel, kind, rawEndpoint, hint);
+  const info = analyzeEndpointChange(channel, kind, endpoint, drafts);
+
+  // The confirmation is only valid for exactly this destination, protocol, credentials and config version.
+  const confirmKey = JSON.stringify([
+    runtimeView.revision, kind, endpoint,
+    drafts.map(d => [d.id, d.auth, d.proxyId, d.secret.trim() !== ""]),
+  ]);
+  const confirmed = confirmedKey === confirmKey;
+  const working = busy !== null;
+  const protocolLabel = API_PROTOCOL_OPTIONS.find(o => o.kind === kind)?.label ?? kind;
+
+  const discoveredMap = useMemo(() => {
+    const map = new Map<string, DiscoveredModel>();
+    for (const m of discovery?.models ?? []) map.set(m.id, m);
+    return map;
+  }, [discovery]);
+
+  const patchDraft = (id: string, patch: Partial<Pick<EditAccountDraft, "auth" | "proxyId" | "secret">>) => {
+    setFormError(null);
+    setDraftEdits(prev => syncDrafts(prev, runtimeView, channel.id).map(d => (d.id === id ? { ...d, ...patch } : d)));
+  };
+
+  const changeKind = (next: ApiChannelKind) => {
+    if (next === kind) return;
+    setKind(next);
+    setRawEndpoint(prev => stripEndpointSuffix(prev));
+    setDiscovery(null);
+    setHint(null);
+    setBanner(null);
+    setFormError(null);
+  };
+
+  const probe = async (mode: "discover" | "test") => {
+    setFormError(null);
+    setBanner(null);
+    const built = buildEditProbe({ original: channel, kind, rawEndpoint, info, drafts, confirmed });
+    if (!built.ok) {
+      setBanner({ ok: false, text: built.message });
+      return;
+    }
+    setBusy(mode);
+    try {
+      if (mode === "test") {
+        const res = await actions.testChannel(built.input);
+        if (res.ok) {
+          setHint({ kind, raw: rawEndpoint.trim(), resolved: res.value.resolvedEndpoint });
+          setBanner({ ok: true, text: `连接正常 · 延迟 ${res.value.latencyMs} 毫秒 · 发现 ${res.value.modelCount} 个可用模型` });
+        } else {
+          setBanner({ ok: false, text: res.message });
+        }
+        return;
+      }
+      const res = await actions.discoverModels(built.input);
+      if (res.ok) {
+        setDiscovery(res.value);
+        setHint({ kind, raw: rawEndpoint.trim(), resolved: res.value.resolvedEndpoint });
+        setSearchText("");
+        setBanner({
+          ok: res.value.models.length > 0,
+          text: res.value.models.length > 0
+            ? `已拉取 ${res.value.models.length} 个模型，勾选想保留或新增的型号后点「保存修改」。`
+            : "已连通服务，但对方没有返回公开模型列表，你可以在下方手动补充型号。",
+        });
+      } else {
+        setBanner({ ok: false, text: res.message });
+      }
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const toggleModel = (id: string) => setSelectedIds(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]));
+  const addManual = () => {
+    const parts = splitModelIds(manualInput);
+    if (parts.length === 0) return;
+    setSelectedIds(prev => [...new Set([...prev, ...parts])]);
+    setManualInput("");
+    setFormError(null);
+  };
+
+  const save = async () => {
+    setFormError(null);
+    if (!endpoint) {
+      setFormError("服务地址格式无效：请使用安全网址（https://）或本机地址（http://127.0.0.1:端口），不要附带账号密码或参数。");
+      return;
+    }
+    const draftProblem = validateDrafts(kind, drafts);
+    if (draftProblem) {
+      setFormError(draftProblem);
+      return;
+    }
+    const chosen = [...new Set([...selectedIds, ...splitModelIds(manualInput)])];
+    if (chosen.length === 0) {
+      setFormError("至少保留一个模型型号，可以先拉取列表勾选，或手动补充。");
+      return;
+    }
+    if (info.needsConfirm && !confirmed) {
+      setFormError("你改了地址或协议，请先勾选上方的安全确认，或为沿用旧密钥的账号填写新密钥。");
+      return;
+    }
+    const models = buildModelsFromSelection({
+      kind, discoveredMap, selectedIds: chosen, existingModels: channel.models, platform: detectHostPlatform(),
+    });
+    setBusy("save");
+    try {
+      const res = await actions.updateChannel(buildUpdateChange({
+        revision: runtimeView.revision,
+        original: channel,
+        kind,
+        endpoint,
+        models,
+        drafts,
+        sendConfirm: info.needsConfirm && confirmed,
+      }));
+      if (res.ok) onClose();
+      else setFormError(res.message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <div className="channel-subpanel channel-editor" data-edit-panel={channel.id}>
+      <div className="edit-head">
+        <strong>编辑渠道「{channel.id}」</strong>
+        <span className="field-help">渠道名称创建后不能改名；想换名字请新建一个渠道。修改只影响之后发起的对话。</span>
+      </div>
+
+      <div className="field-label">
+        <span>接口协议类型</span>
+        <div className="seg-group" role="group" aria-label="接口协议类型" style={{ flexWrap: "wrap" }}>
+          {API_PROTOCOL_OPTIONS.map(opt => (
+            <button
+              key={opt.kind}
+              type="button"
+              className="seg-btn"
+              data-edit-protocol={opt.kind}
+              aria-pressed={kind === opt.kind}
+              disabled={working}
+              onClick={() => changeKind(opt.kind)}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+        <span className="field-help">换协议后，系统会按「{protocolLabel}」重新核对模型能力，并重新规范化地址。</span>
+      </div>
+
+      <label className="field-label">
+        <span>服务地址（基础地址或完整接口地址均可）</span>
+        <input
+          type="url"
+          className="text-input"
+          data-edit-endpoint="true"
+          autoCorrect="off"
+          autoCapitalize="none"
+          spellCheck={false}
+          disabled={working}
+          value={rawEndpoint}
+          onChange={e => {
+            setRawEndpoint(e.target.value);
+            setDiscovery(null);
+            setHint(null);
+            setFormError(null);
+          }}
+          placeholder="https://api.example.com/v1"
+        />
+        {endpoint ? (
+          <span className="resolved-addr-note" data-edit-resolved="true">将保存的完整地址：{endpoint}</span>
+        ) : (
+          <span className="field-help" role="alert">
+            地址格式暂不可用：请使用安全网址（https://）或本机地址（http://127.0.0.1:端口），不要附带账号密码或参数。
+          </span>
+        )}
+      </label>
+
+      <div className="api-section-label">已登记账号（{drafts.length}）</div>
+      <EditAccountRows
+        kind={kind}
+        drafts={drafts}
+        proxies={runtimeView.proxies}
+        disabled={working}
+        onPatch={patchDraft}
+      />
+
+      {info.changed && info.needsConfirm && endpoint && channel.endpoint && (
+        <EndpointChangeConfirm
+          originalKind={channel.kind as ApiChannelKind}
+          originalEndpoint={channel.endpoint}
+          kind={kind}
+          endpoint={endpoint}
+          info={info}
+          confirmed={confirmed}
+          disabled={working}
+          onChange={next => setConfirmedKey(next ? confirmKey : null)}
+        />
+      )}
+
+      <div className="api-probe-bar">
+        <button type="button" className="btn btn-sm" data-edit-test="true" disabled={working} onClick={() => void probe("test")}>
+          {busy === "test" ? "正在测试…" : "测试连接"}
+        </button>
+        <button type="button" className="btn btn-sm btn-soft" data-edit-discover="true" disabled={working} onClick={() => void probe("discover")}>
+          {busy === "discover" ? "正在拉取模型…" : "拉取模型列表"}
+        </button>
+        <span className="field-help">用上面第一个账号（优先当前首选）去试；只读取模型目录，不会改动任何设置。</span>
+      </div>
+      {banner && (
+        <div className={`notice-box ${banner.ok ? "ok" : "warn"}`} role="status" aria-live="polite">{banner.text}</div>
+      )}
+
+      <div className="api-section-label">模型目录（已选 {new Set([...selectedIds, ...splitModelIds(manualInput)]).size} 个）</div>
+      {discovery && discovery.models.length > 0 && (
+        <DiscoveredModelsPicker
+          models={discovery.models}
+          searchText={searchText}
+          selectedIds={selectedIds}
+          onSearchChange={setSearchText}
+          onToggleId={toggleModel}
+          onSelectAllFiltered={ids => setSelectedIds(prev => [...new Set([...prev, ...ids])])}
+          onClearAll={() => setSelectedIds([])}
+        />
+      )}
+      <div className="selected-model-chips scroller" data-edit-selected-models="true">
+        {selectedIds.length === 0 ? (
+          <span className="field-help">还没有保留任何型号。</span>
+        ) : (
+          selectedIds.map(id => (
+            <button
+              key={id}
+              type="button"
+              className="pill-choice is-selected"
+              disabled={working}
+              title="点一下移除这个型号"
+              onClick={() => toggleModel(id)}
+            >
+              {id} ×
+            </button>
+          ))
+        )}
+      </div>
+      <div className="manual-model-row">
+        <input
+          type="text"
+          className="text-input"
+          style={{ flex: 1, minWidth: 0 }}
+          autoCorrect="off"
+          autoCapitalize="none"
+          spellCheck={false}
+          disabled={working}
+          value={manualInput}
+          onChange={e => setManualInput(e.target.value)}
+          onKeyDown={e => {
+            if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              addManual();
+            }
+          }}
+          placeholder="手动补充型号（多个用逗号隔开），回车或点添加"
+        />
+        <button type="button" className="btn btn-sm" disabled={working} onClick={addManual}>添加</button>
+      </div>
+      <span className="field-help">
+        正被公司启用清单或员工使用的型号不能直接移除；请先给相关岗位换个模型、并取消启用，再回来移除。
+      </span>
+
+      {formError && <div className="notice-box warn" role="alert" data-edit-error="true">{formError}</div>}
+
+      <div className="api-save-foot">
+        <span className="field-help">保存后会自动刷新设置并关闭这里。</span>
+        <div className="learning-inline-actions">
+          <button type="button" className="btn btn-sm btn-ghost" disabled={busy === "save"} onClick={onClose}>取消</button>
+          <button type="button" className="btn btn-primary" data-edit-save="true" disabled={working} onClick={() => void save()}>
+            {busy === "save" ? "保存中…" : "保存修改"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

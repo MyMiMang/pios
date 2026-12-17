@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import {
   PRODUCT_MANIFEST as product, type CliStatus, type Company, type HostDriverStatus,
   type McpExtensionView, type MemoryId, type MemoryPartition, type MemoryView, type PrivateScope,
@@ -6,6 +7,7 @@ import {
 } from "@pios/contracts";
 import type { PrivateScopeOption } from "../api/learning-format.ts";
 import type { ConsoleSettings, SettingsTab, ThemePref } from "../api/types.ts";
+import { subscribeProxySetup } from "../state/proxy-shortcut.ts";
 import type { ModelWorkbenchActions } from "../state/useModelWorkbenchActions.ts";
 import type { ToolsAdminActions } from "../state/useToolsAdminActions.ts";
 import { ArrowLeftIcon, CpuIcon, DbIcon, InfoIcon, MonitorIcon } from "./Icons.tsx";
@@ -87,6 +89,11 @@ export function SettingsWorkbench({
   onPromoteMemory,
   onRevokeMemory,
 }: SettingsWorkbenchProps) {
+  // Download-failure shortcuts live on other tabs; bring the user to the fixed-proxy area.
+  useEffect(() => subscribeProxySetup(() => {
+    if (activeTab !== "models") onSelectTab("models");
+  }), [activeTab, onSelectTab]);
+
   const groups: readonly { readonly id: SettingsTab; readonly label: string; readonly icon: React.ReactNode }[] = [
     { id: "models", label: "模型与账号", icon: <CpuIcon /> },
     { id: "tools", label: "工具与电脑", icon: <MonitorIcon /> },

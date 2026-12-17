@@ -2,7 +2,7 @@ import { useState } from "react";
 import type {
   CliChannelStatus, ModelDefinition, ModelRef, RuntimeView,
 } from "@pios/contracts";
-import { formatCliInlineError } from "../api/ipc-errors.ts";
+import { formatCliInlineError, isNetworkFailureCode } from "../api/ipc-errors.ts";
 import {
   formatBytesMB, formatCapabilityBadges, formatCheckedTime, formatCliAccountBadge,
   formatInstallPhaseLabel, suggestUniqueChannelId, type CliToolMeta,
@@ -10,6 +10,7 @@ import {
 import type { ModelWorkbenchActions } from "../state/useModelWorkbenchActions.ts";
 import { ChannelFailoverPanel } from "./ChannelFailoverPanel.tsx";
 import { CustomProxyPicker } from "./CustomProxyPicker.tsx";
+import { GoToProxyButton, NetworkRetryHint } from "./NetworkRetryHint.tsx";
 
 interface CliToolCardProps {
   readonly meta: CliToolMeta;
@@ -161,14 +162,18 @@ export function CliToolCard({
 
         {!installed && !isInstalling && (
           <div className="cli-install-controls">
-            <CustomProxyPicker
-              compact
-              id={`cli-install-proxy-${meta.kind}`}
-              proxies={runtimeView.proxies}
-              value={installProxyId}
-              placeholder="通过固定代理下载（可选）"
-              onChange={setInstallProxyId}
-            />
+            {runtimeView.proxies.length > 0 ? (
+              <CustomProxyPicker
+                compact
+                id={`cli-install-proxy-${meta.kind}`}
+                proxies={runtimeView.proxies}
+                value={installProxyId}
+                placeholder="通过固定代理下载（可选）"
+                onChange={setInstallProxyId}
+              />
+            ) : (
+              <GoToProxyButton scope={`cli-${meta.kind}`} />
+            )}
             <button
               type="button"
               className="btn btn-sm btn-primary"
@@ -188,6 +193,19 @@ export function CliToolCard({
         <div className="notice-box warn" role="alert" data-cli-error={meta.kind}>
           {componentError}
         </div>
+      )}
+
+      {componentError && isNetworkFailureCode(status?.error ?? null) && (
+        installed ? (
+          <div className="net-retry-actions"><GoToProxyButton scope={`cli-${meta.kind}`} /></div>
+        ) : (
+          <NetworkRetryHint
+            scope={`cli-${meta.kind}`}
+            proxies={runtimeView.proxies}
+            disabled={cardBusy || hasBusyOp}
+            onRetry={proxyId => actions.installCli(meta.kind, proxyId)}
+          />
+        )
       )}
 
       {isLoggingIn && status?.channel && status.accountId && (
@@ -288,6 +306,9 @@ export function CliToolCard({
                     <div className="cli-account-meta">
                       <span>上次检测：{formatCheckedTime(accSt?.lastCheckedAt ?? null)}</span>
                       {accErr && <span className="cli-account-err">· {accErr}</span>}
+                      {accErr && isNetworkFailureCode(accSt?.error ?? null) && (
+                        <GoToProxyButton scope={`cli-${accKey}`} ghost label="配置固定代理" />
+                      )}
                     </div>
                   </div>
 

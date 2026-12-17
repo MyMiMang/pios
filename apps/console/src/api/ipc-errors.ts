@@ -48,6 +48,7 @@ export type CommandErrorContext =
   | "api_discovery"
   | "api_test"
   | "channel_remove"
+  | "channel_update"
   | "cli_manage"
   | "approval"
   | "company_models"
@@ -82,8 +83,12 @@ export class ConsoleApiError extends Error {
   }
 }
 
-export function formatCliInlineError(code: ErrorCode | null): string | null {
-  if (!code) return null;
+/** Network-class failures where a fixed proxy is the natural next thing to try. */
+export function isNetworkFailureCode(code: ErrorCode | null | undefined): boolean {
+  return code === "transport_failed" || code === "request_timeout" || code === "proxy_unavailable";
+}
+
+function cliSpecificText(code: ErrorCode): string | null {
   switch (code) {
     case "login_required":
       return "尚未登录，请先点「登录」完成官方授权。";
@@ -97,33 +102,46 @@ export function formatCliInlineError(code: ErrorCode | null): string | null {
       return "官方授权登录未能完成，请重试或检查网络与固定代理设置。";
     case "probe_failed":
       return "暂时无法核实登录状态或模型列表，请稍后点「刷新模型」再试。";
+    case "bad_request":
+      return "官方下载地址或安装请求没有通过检查，已自动停下，请刷新页面后重试。";
+    case "denied":
+      return "安全限制拦截了这次访问：当前网络策略或隔离规则不允许连接该地址，请检查网络或固定代理设置。";
+    case "forbidden_port":
+      return "这个地址使用了受保护的端口，已被拦截，请检查固定代理的地址或网络设置。";
     case "proxy_unavailable":
-      return "固定代理连不上，已拦截直连，请检查代理服务是否在线。";
-    case "request_timeout":
-      return "连接超时，请检查网络或代理设置后重试。";
+      return "固定代理连不上，已拦截直连，请检查代理服务是否在线，或换一个固定代理再试。";
     case "transport_failed":
-      return "网络连接失败，请检查网络状态后重试。";
+      return "网络连接失败，请检查网络；访问官方站点不稳定时，可配置固定代理后重试。";
     case "provider_rejected":
-      return "对方服务拒绝了请求或返回内容异常，请稍后再试。";
+      return "官方服务拒绝了请求或返回的内容异常，请稍后再试。";
+    case "request_timeout":
+      return "连接超时，请检查网络；必要时配置固定代理后重试。";
+    case "integrity_mismatch":
+      return "下载的文件没有通过官方完整性校验，已自动丢弃，请重试。";
+    case "unsafe_archive":
+      return "下载的压缩包内容不安全，已自动拦截并清理，请重试。";
+    case "integrity_error":
+      return "本地组件文件状态异常，已停止使用，请重新安装。";
     case "not_installed":
       return "该组件尚未安装，请先点「一键安装」。";
     case "unsupported_platform":
       return "当前电脑系统暂未提供该组件的官方发布包。";
-    case "integrity_mismatch":
-    case "unsafe_archive":
-    case "integrity_error":
-      return "下载文件校验未通过或压缩包路径不安全，已自动拦截清理，请重试。";
+    case "busy":
+      return "当前正有安装、登录、检测或对话任务在进行，请先等它结束或取消当前操作。";
     case "cancelled":
       return "已取消本次操作。";
-    case "denied":
-      return "当前网络策略或安全限制拦截了该操作，请检查网络或代理配置。";
+    case "conflict":
+      return "当前没有正在进行中的对应操作，已为你同步最新状态。";
     case "unauthorized":
-      return "认证未通过，请重新登录。";
-    case "busy":
-      return "当前正有任务或维护操作在进行，请稍候再试。";
+      return "认证未通过，请重新完成官方登录。";
     default:
-      return "操作未能完成，请稍后重试。";
+      return null;
   }
+}
+
+export function formatCliInlineError(code: ErrorCode | null): string | null {
+  if (!code) return null;
+  return cliSpecificText(code) ?? "操作未能完成，请稍后重试。";
 }
 
 export function formatHostDriverInlineError(code: ErrorCode | null): string | null {
@@ -157,8 +175,31 @@ export function formatHostDriverInlineError(code: ErrorCode | null): string | nu
       return "安全保护拦截了本次访问（禁止非官方跳转或当前处于离线限制），请检查网络与固定代理配置。";
     case "bad_request":
       return "所选固定代理或安装参数无效，请重新选择后再试。";
+    case "forbidden_port":
+      return "这个下载地址或代理使用了受保护的端口，已被拦截，请检查固定代理设置。";
     default:
       return "独立驱动操作未能完成，请稍后重试。";
+  }
+}
+
+function channelUpdateErrorText(code: ErrorCode | "transport_error"): string | null {
+  switch (code) {
+    case "conflict":
+      return "保存被拦下了：如果你去掉了某个型号，请先给用到它的岗位换个模型、并取消公司启用后再移除；如果改了地址或协议，请先核对并勾选安全确认。";
+    case "busy":
+      return "这个渠道正有对话或模型请求在运行，请等它结束后再保存。";
+    case "bad_request":
+      return "请检查服务地址（须是安全网址或本机地址，不带账号密码和参数）、协议、模型清单与账号设置后再保存。";
+    case "denied":
+      return "安全保护拦截了这次修改：请确认地址安全，免密钥只限「OpenAI 兼容」协议，官方订阅工具不能在这里编辑。";
+    case "not_found":
+      return "这个渠道或账号已经不存在，已为你刷新最新列表。";
+    case "proxy_unavailable":
+      return "所选固定代理不存在或连不上，请换一个固定代理，或选「不设代理」。";
+    case "stale_version":
+      return "配置刚刚被更新过，已为你刷新最新内容，请重新核对后再保存。";
+    default:
+      return null;
   }
 }
 
@@ -171,6 +212,14 @@ export function mapErrorCodeToChinese(
       return "暂时连不上本机服务，请稍后重试。";
     }
     return formatHostDriverInlineError(code) ?? "独立驱动操作未能完成，请稍后重试。";
+  }
+  if (context === "cli_manage" && code !== "transport_error") {
+    const specific = cliSpecificText(code);
+    if (specific) return specific;
+  }
+  if (context === "channel_update") {
+    const text = channelUpdateErrorText(code);
+    if (text) return text;
   }
   if (code === "proxy_unavailable") {
     return "固定代理连不上，已拦截直连，请检查代理服务是否在线。";
@@ -248,7 +297,7 @@ export function mapErrorCodeToChinese(
       return "这个渠道的模型还有总经理或员工在用，请先给他们换个模型、并取消启用后再删。";
     }
     if (context === "api_discovery" || context === "api_test") {
-      return "刷新已存渠道时地址、协议与固定代理必须与原设置一致；如需换新地址或协议，请新建一个渠道。";
+      return "更改地址或协议并沿用旧密钥时，请先确认允许将旧密钥发往新地址后再试。";
     }
     if (context === "cli_manage") {
       return "当前没有正在进行中的对应操作，已为你同步最新状态。";
@@ -443,6 +492,13 @@ export function parseIpcEnvelope<T>(raw: unknown): IpcResult<T> | null {
     return { ok: false, code: obj.code as ErrorCode };
   }
   return null;
+}
+
+/** The failure code worth pinning on a card; busy/conflict mean "something else is running", so no. */
+export function persistentFailureCode(err: unknown): ErrorCode | null {
+  if (!(err instanceof ConsoleApiError)) return null;
+  if (err.code === "transport_error" || err.code === "busy" || err.code === "conflict") return null;
+  return err.code;
 }
 
 export function isConsoleApiError(err: unknown): err is ConsoleApiError {

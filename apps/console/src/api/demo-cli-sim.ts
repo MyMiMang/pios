@@ -1,5 +1,6 @@
 import type { CliChannelKind, CliStatus, RuntimeView } from "@pios/contracts";
 import { isCliChannelKind } from "./catalog.ts";
+import { demoNetworkFailureActive } from "./demo-flags.ts";
 import { demoModelsForCliKind } from "./demo-runtime.ts";
 import { ConsoleApiError } from "./ipc-errors.ts";
 import type { ConsoleProjection } from "./types.ts";
@@ -40,7 +41,7 @@ export function createDemoCliSim(access: DemoStateAccess) {
       if (!cli) throw new ConsoleApiError("unavailable", "cli_manage");
       return cli;
     },
-    install(channelKind: CliChannelKind): CliStatus {
+    install(channelKind: CliChannelKind, proxyId?: string | null): CliStatus {
       const st = access.get();
       if (!st.cliStatus) throw new ConsoleApiError("unavailable", "cli_manage");
       const cur = st.cliStatus[channelKind];
@@ -60,6 +61,13 @@ export function createDemoCliSim(access: DemoStateAccess) {
         error: null,
         progress: { phase: "downloading", downloadedBytes: 12_600_000, totalBytes: total },
       });
+      if (demoNetworkFailureActive() && !proxyId) {
+        schedule(channelKind, 1200, () => {
+          clearKind(channelKind);
+          patchKind({ operation: null, channel: null, accountId: null, progress: null, error: "transport_failed" });
+        });
+        return access.get().cliStatus!;
+      }
       schedule(channelKind, 900, () => patchKind({
         progress: { phase: "downloading", downloadedBytes: 31_500_000, totalBytes: total },
       }));

@@ -5,6 +5,7 @@ import type {
 import { CHANNEL_KIND_LABELS, detectHostPlatform, isCliChannelKind } from "../api/catalog.ts";
 import { buildModelsFromSelection } from "../api/model-presets.ts";
 import type { ModelWorkbenchActions } from "../state/useModelWorkbenchActions.ts";
+import { ApiChannelEditor } from "./ApiChannelEditor.tsx";
 import { ChannelFailoverPanel } from "./ChannelFailoverPanel.tsx";
 import { CustomProxyPicker } from "./CustomProxyPicker.tsx";
 import { DiscoveredModelsPicker } from "./DiscoveredModelsPicker.tsx";
@@ -14,7 +15,7 @@ interface ApiChannelsManagerProps {
   readonly actions: ModelWorkbenchActions;
 }
 
-type ExpandedMode = "rediscover" | "accounts" | "delete" | null;
+type ExpandedMode = "edit" | "rediscover" | "accounts" | "delete" | null;
 
 export function ApiChannelsManager({ runtimeView, actions }: ApiChannelsManagerProps) {
   const apiChannels = runtimeView.channels.filter(c => !isCliChannelKind(c.kind));
@@ -221,6 +222,15 @@ export function ApiChannelsManager({ runtimeView, actions }: ApiChannelsManagerP
               <div className="saved-channel-actions">
                 <button
                   type="button"
+                  className="btn btn-sm btn-primary"
+                  data-edit-channel={ch.id}
+                  disabled={busyId !== null}
+                  onClick={() => setExpanded(isMode("edit") ? null : { channelId: ch.id, mode: "edit" })}
+                >
+                  {isMode("edit") ? "收起编辑" : "编辑渠道"}
+                </button>
+                <button
+                  type="button"
                   className="btn btn-sm"
                   data-test-channel={ch.id}
                   disabled={busyId !== null}
@@ -262,10 +272,19 @@ export function ApiChannelsManager({ runtimeView, actions }: ApiChannelsManagerP
               </div>
             )}
 
+            {isMode("edit") && (
+              <ApiChannelEditor
+                channel={ch}
+                runtimeView={runtimeView}
+                actions={actions}
+                onClose={() => setExpanded(null)}
+              />
+            )}
+
             {isMode("rediscover") && (
               <div className="channel-subpanel" data-rediscover-panel={ch.id}>
                 <div className="api-helper-note">
-                  直接复用本渠道已存密钥拉取最新模型清单，无需重输密钥。如需换一个全新的接口地址或服务协议，请新建一个渠道，系统不会把旧密钥发给新地址。
+                  直接复用本渠道已存密钥拉取最新模型清单，无需重输密钥。想换接口地址或协议？点「编辑渠道」，系统会先请你确认，才会把旧密钥发往新地址。
                 </div>
                 {busyId === `discover:${ch.id}` && <div className="notice-box">正在从服务商拉取最新模型清单…</div>}
                 {rediscoverError && <div className="notice-box warn" role="alert">{rediscoverError}</div>}

@@ -4,6 +4,7 @@ import type {
   RuntimeView, SettingsChange,
 } from "@pios/contracts";
 import { detectHostPlatform, isCliChannelKind } from "./catalog.ts";
+import { applyDemoChannelUpdate } from "./demo-channel-update.ts";
 import { ConsoleApiError } from "./ipc-errors.ts";
 import { normalizeEndpointPreview } from "./model-presets.ts";
 
@@ -327,6 +328,7 @@ export function applyDemoSettingsChange(
   cli: CliStatus,
   change: SettingsChange,
   inUseChannels: ReadonlySet<string>,
+  inUseModelKeys: ReadonlySet<string> = new Set<string>(),
 ): { readonly runtimeView: RuntimeView; readonly cliStatus: CliStatus } {
   const rev = rv.revision + 1;
   switch (change.kind) {
@@ -379,6 +381,8 @@ export function applyDemoSettingsChange(
         : [...rv.channels, change.channel];
       return { runtimeView: { ...rv, revision: rev, channels }, cliStatus: cli };
     }
+    case "channel.update":
+      return { runtimeView: applyDemoChannelUpdate(rv, change, inUseModelKeys), cliStatus: cli };
     case "channel.remove": {
       if (inUseChannels.has(change.channelId)) {
         throw new ConsoleApiError("conflict", "channel_remove");

@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { RuntimeView } from "@pios/contracts";
+import { consumeProxySetupRequest, subscribeProxySetup } from "../state/proxy-shortcut.ts";
 import type { ModelWorkbenchActions } from "../state/useModelWorkbenchActions.ts";
 
 interface SettingsProxiesCardProps {
@@ -14,6 +15,31 @@ export function SettingsProxiesCard({ runtimeView, actions, collapsible = false 
   const [proxyUrl, setProxyUrl] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [flash, setFlash] = useState(false);
+  const cardRef = useRef<HTMLElement | null>(null);
+
+  // "前往配置固定代理" shortcuts: open the add form, scroll here and focus the first field.
+  useEffect(() => {
+    const timers: number[] = [];
+    const focusHere = () => {
+      consumeProxySetupRequest();
+      setShowAdd(true);
+      if (cardRef.current instanceof HTMLDetailsElement) cardRef.current.open = true;
+      setFlash(true);
+      const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      timers.push(window.setTimeout(() => {
+        cardRef.current?.scrollIntoView({ behavior: calm ? "auto" : "smooth", block: "start" });
+        document.getElementById("input-proxy-id")?.focus({ preventScroll: true });
+      }, 80));
+      timers.push(window.setTimeout(() => setFlash(false), 2200));
+    };
+    if (consumeProxySetupRequest()) focusHere();
+    const off = subscribeProxySetup(focusHere);
+    return () => {
+      off();
+      timers.forEach(t => window.clearTimeout(t));
+    };
+  }, []);
 
   const submitAdd = async () => {
     setError(null);
@@ -134,7 +160,7 @@ export function SettingsProxiesCard({ runtimeView, actions, collapsible = false 
 
   if (collapsible) {
     return (
-      <details className="fold-steps" id="onboard-proxies-fold">
+      <details ref={el => { cardRef.current = el; }} className="fold-steps" id="onboard-proxies-fold">
         <summary>
           固定出口代理（已登记 {runtimeView.proxies.length} 个 · 可选，供 API 连接或官方组件下载/独立账号绑定）
         </summary>
@@ -151,7 +177,7 @@ export function SettingsProxiesCard({ runtimeView, actions, collapsible = false 
   }
 
   return (
-    <section className="set-card" id="settings-proxies-card">
+    <section ref={cardRef} className={`set-card${flash ? " is-flash" : ""}`} id="settings-proxies-card">
       <div className="set-card-title">
         <span>固定出口代理</span>
         <button type="button" id="btn-add-proxy" className="btn btn-sm btn-soft" onClick={() => setShowAdd(v => !v)}>

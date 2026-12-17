@@ -1,0 +1,117 @@
+/* M11b In-place API channel editing, endpoint safety confirm, download-failure proxy shortcut */
+.channel-editor { gap: 12px; }
+.edit-head { display: flex; flex-direction: column; gap: 3px; }
+.edit-head strong { font-size: 14px; font-weight: 650; overflow-wrap: anywhere; }
+
+.edit-acc-list { display: flex; flex-direction: column; gap: 10px; }
+.edit-acc-row {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--r-md);
+  background: var(--bg-canvas);
+  min-width: 0;
+}
+.edit-acc-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+.edit-acc-grid .field-label { min-width: 0; }
+
+.selected-model-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 132px;
+  overflow-y: auto;
+  padding: 2px 2px 2px 0;
+}
+.selected-model-chips .pill-choice { max-width: 100%; overflow-wrap: anywhere; text-align: left; }
+
+.endpoint-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 13px 14px;
+  border: 1px solid var(--warn-border);
+  border-radius: var(--r-md);
+  background: var(--warn-soft);
+  color: var(--text-primary);
+  min-width: 0;
+}
+.endpoint-confirm > strong { color: var(--warn); font-size: 13.5px; }
+.endpoint-confirm p { margin: 0; font-size: 12.5px; line-height: 1.55; color: var(--text-secondary); }
+.endpoint-confirm-route {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+}
+.endpoint-confirm-route > div:not(.endpoint-confirm-arrow) {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 9px 11px;
+  border-radius: var(--r-sm, 8px);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  font-size: 12.5px;
+  min-width: 0;
+}
+.endpoint-confirm-route code {
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+  color: var(--text-secondary);
+}
+.endpoint-confirm-arrow { font-size: 18px; color: var(--warn); }
+.endpoint-confirm-tag {
+  align-self: flex-start;
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--text-tertiary);
+}
+.endpoint-confirm-tag.is-new { color: var(--warn); }
+.endpoint-confirm-accounts {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+.endpoint-confirm .inline-check { font-size: 13px; font-weight: 600; color: var(--text-primary); }
+
+.net-retry-hint {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 11px 13px;
+  border: 1px dashed var(--warn-border);
+  border-radius: var(--r-md);
+  background: var(--bg-canvas);
+  min-width: 0;
+}
+.net-retry-copy { display: flex; flex-direction: column; gap: 2px; font-size: 12.5px; color: var(--text-secondary); line-height: 1.5; }
+.net-retry-copy strong { color: var(--text-primary); font-size: 13px; }
+.net-retry-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+
+.set-card.is-flash { animation: proxy-card-flash 2s ease-out 1; }
+@keyframes proxy-card-flash {
+  0% { box-shadow: 0 0 0 3px var(--accent-soft, rgba(80, 120, 255, 0.25)); border-color: var(--accent); }
+  100% { box-shadow: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .set-card.is-flash { animation: none; border-color: var(--accent); }
+}
+
+@media (max-width: 768px) {
+  .edit-acc-grid { grid-template-columns: minmax(0, 1fr); }
+  .endpoint-confirm-route { grid-template-columns: minmax(0, 1fr); }
+  .endpoint-confirm-arrow { transform: rotate(90deg); justify-self: center; }
+  .net-retry-actions .btn { flex: 1 1 auto; }
+}
