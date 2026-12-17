@@ -324,6 +324,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
       card => waiters.get(card.id)?.(card), signal),
     scenes, setToolsPolicy, takeover: (target: BrowserTarget) => controlled(target).takeover(target),
     release: (target: BrowserTarget) => controlled(target).release(target), streamAfter: events.after, onFrame: events.onFrame,
+    hindsightChanged: events.hindsightChanged,
   });
 }
 export type CompanyOrchestrator = ReturnType<typeof createCompanyOrchestrator>;

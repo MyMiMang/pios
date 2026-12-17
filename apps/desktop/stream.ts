@@ -22,6 +22,9 @@ export function createStream(bootId: string) {
   function runtimeChanged(channel: string) {
     append({ seq: ++seq, kind: "runtime.changed", channel, runId: null, attempt: 0, missionId: null, messageId: null, text: "" });
   }
+  function hindsightChanged() {
+    append({ seq: ++seq, kind: "hindsight.changed", runId: null, attempt: 0, missionId: null, messageId: null, text: "" });
+  }
   function driverChanged() {
     append({ seq: ++seq, kind: "driver.changed", runId: null, attempt: 0, missionId: null, messageId: null, text: "" });
   }
@@ -38,5 +41,5 @@ export function createStream(bootId: string) {
     const page = frames.filter(f => f.seq > (gap ? 0 : cursor)).slice(0, limit);
     return { bootId, frames: page, nextCursor: page.at(-1)?.seq ?? seq, watermark: seq, gap };
   }
-  return Object.freeze({ publish, after, onFrame, cliChanged, driverChanged, runtimeChanged });
+  return Object.freeze({ publish, after, onFrame, cliChanged, driverChanged, runtimeChanged, hindsightChanged });
 }

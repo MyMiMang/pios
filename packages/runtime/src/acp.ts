@@ -3,14 +3,14 @@ import { runChild, type CliClient, type Launch } from "./cli-child.ts";
 import { classifyQuotaSignal } from "./failover.ts";
 import { RuntimeError, count, ensure, isObj, object, text, type Obj } from "./guard.ts";
 import { withBridge, type McpAccess } from "./mcp.ts";
-import type { AdapterIO, RunContext } from "./protocol.ts";
+import type { AdapterIO, ModelContext } from "./protocol.ts";
 
 function options(input: unknown) { return Array.isArray(input) ? input.filter(isObj) : []; }
 function values(option: Obj) {
   return options(option.options).flatMap(row => row.value !== undefined ? [row.value] : options(row.options).map(o => o.value));
 }
 
-async function select(client: CliClient, created: Obj, sessionId: string, ctx: RunContext) {
+async function select(client: CliClient, created: Obj, sessionId: string, ctx: ModelContext) {
   const { model, thinking } = ctx.modelRoute.sent;
   const native = ctx.modelRoute.transport === "antigravity";
   let choices = options(created.configOptions);
@@ -44,7 +44,7 @@ function mcp(access: McpAccess) {
   return { type: "http", name: product.productId, url, headers };
 }
 
-export async function runAcp(ctx: RunContext, io: AdapterIO, launch: Launch, args: string[], native: boolean) {
+export async function runAcp(ctx: ModelContext, io: AdapterIO, launch: Launch, args: string[], native: boolean) {
   await withBridge(io, async (access, activate) => {
     await runChild(ctx, io, launch, args, async client => {
       const init = object(await client.request("initialize", { protocolVersion: 1, clientCapabilities: {} }));

@@ -1,5 +1,5 @@
 import { PRODUCT_MANIFEST } from "./product.ts";
-import type { LearningCommand, LearningReplies } from "./learning.ts";
+import type { HindsightCommand, HindsightReplies, LearningCommand, LearningReplies } from "./learning.ts";
 import type { ToolsCommand, ToolsReplies } from "./tools.ts";
 import type { ToolsAdminCommand, ToolsAdminReplies } from "./tools-admin.ts";
 import type { CompanyCommand } from "./commands.ts";
@@ -116,7 +116,7 @@ export type RuntimeCommand = SettingsChange | DiscoveryCommand | CliCommand | Re
   | { kind: "stream.after"; cursor: number; limit?: number; waitMs?: number; bootId?: string }
   | { kind: "message.result"; messageId: MessageId }
 >;
-export type BusinessCommand = CompanyCommand | RuntimeCommand | ToolsCommand | LearningCommand | ToolsAdminCommand;
+export type BusinessCommand = CompanyCommand | RuntimeCommand | ToolsCommand | LearningCommand | HindsightCommand | ToolsAdminCommand;
 export const BUSINESS_PATH = PRODUCT_MANIFEST.commandPath;
 export type FastState = Readonly<{
   requested: boolean; dispatched: boolean; observed: "fast" | "standard" | "unconfirmed";
@@ -137,6 +137,9 @@ export type RunFrame = Readonly<{
 }>;
 export type StreamFrame = RunFrame | Readonly<{
   seq: number; kind: "runtime.changed"; channel: string;
+  runId: null; attempt: 0; missionId: null; messageId: null; text: "";
+}> | Readonly<{
+  seq: number; kind: "hindsight.changed";
   runId: null; attempt: 0; missionId: null; messageId: null; text: "";
 }> | Readonly<{
   seq: number; kind: "driver.changed";
@@ -176,5 +179,5 @@ export type BusinessReplies = {
   "message.result": MessageResult;
   "stream.after": StreamPage;
 } & Record<SettingsChange["kind"], RuntimeView> & Record<Exclude<CliCommand["kind"], "cli.probe">, CliStatus>
-  & ToolsReplies & LearningReplies & ToolsAdminReplies;
+  & ToolsReplies & LearningReplies & HindsightReplies & ToolsAdminReplies;
 export type BusinessReply<T extends BusinessCommand> = BusinessReplies[T["kind"]];

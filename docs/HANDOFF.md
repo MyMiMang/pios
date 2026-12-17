@@ -353,3 +353,33 @@ M7a 只交后端。M7b 在首次引导与「设置 › 模型与渠道」共用�
 - 仍只调用 `cli.install {channelKind,proxyId?}`，不可提供下载地址。允许官方 npm 作用域路径及 API 路径中的 @；仍拒绝主机段的 @（包括空用户信息）、代理中的 @、控制字符、空白、反斜杠、查询串、片段、穿越和禁用端口。来源、SHA 校验、安全解压及激活流程不变。
 - 受理后按 `cli.changed` 重取 `cli.status`。结束时检查 `operation / progress.phase / installed / error`，不把受理或残留的旧版当作成功。区分 `bad_request`（地址/参数）、`denied`（策略或隔离）、`forbidden_port`、代理、传输、服务拒绝、超时和校验/解压错误，不能统一提示稍后重试。
 - 离线覆盖 24 份官方清单地址解析，Codex 与 Claude Code 都走本地回环模拟归档安装。未使用生产密钥，未联网下载真实发行包或做真机登录。
+
+## M12a 下载韧性与 Hindsight 1.3.0 记忆引擎接线速查
+
+### 下载与镜像
+
+- `host.driver.install {proxyId?, mirror?}`：镜像是用户显式输入的 HTTPS 前缀（如 `https://ghfast.top/`），省略或 null 使用官方地址，不是任意包 URL。不得附加用户信息、查询、片段、空白、控制字符、穿越或禁用端口。镜像仅适用于本机驱动，不是 CLI 或语义引擎设置。不默认启用第三方镜像。
+- CLI、驱动和 uv 受管归档只对传输故障、超时和不完整响应最多尝试三次，间隔 1 秒、2.5 秒。镜像传输失败后，下一次请求改为官方来源，仍使用绑定代理；代理不可用绝不改直连。每次重新创建文件、进度和摘要，已下载字节数可能回到零。拒绝、取消、错误摘要、危险归档不靠重试掩盖。所有驱动字节按同一官方 SHA-256 核验。
+- 原有 `driver.changed`、`cli.changed` 和状态查询不变。镜像跳转仅限同源或官方 GitHub 资源域；不要把镜像地址、下载签名或密钥写入日志。
+
+### 七条主台命令
+
+全部通过标准认证业务通道调用；返回脱敏的 `HindsightStatus`。不属于运行时设置修订或学习命令，不给岗位工具授权。前端只存脱敏视图，不将 patch 写入持久状态、聊天或报错。
+
+| 命令（共同前缀 memory.hindsight.） | 参数和结果 |
+|---|---|
+| status | 无。先查询；默认 off、enabled=false，首次启动不下载、不起子进程、不联网。 |
+| configure | 仅传 `patch`，可部分修改下列字段。先停旧连接再保存；运行中的服务若仍启用会重连。初次配置后显式 start，缺本地环境只提示安装。 |
+| install | 无。仅本地、未连接时使用，异步受理；不要把 installing 当成功。安装完成且 enabled=true 时可自动启动。 |
+| cancel | 无。仅取消安装，等待进程组及暂存清理；不会卸掉已校验激活的 uv。 |
+| start | 无。须 enabled=true；本地缺环境不自动安装；远程需地址。观察 ready 或 down 与错误码。 |
+| stop | 无。断开、停止巡检及重试，关闭本机守护进程和桥。只停止本次；下次宿主启动仍按 enabled 异步连接。长期停用须配置 enabled=false。 |
+| rebuild | 无。从 SQLite 重新安排清库、建库和写入，不删除本地记忆；未连接时保留待办。须提示用户只重建当前目的地的本实例索引。 |
+
+- `enabled` 布尔；`mode` 为 local（默认）/remote；`mirror` 为 auto（默认，官方失败后尝试国内源）/official/china；`proxyId` 为已登记代理 ID 或 null。固定代理的本地子进程须有可强制执行的限网能力，目前仅支持 macOS IPv4 代理；不能强制时拒绝启动，不降级直连。
+- `embeddingModel` 默认 intfloat/multilingual-e5-small，可选 BAAI/bge-m3；`reranker` 默认 ms-marco-MultiBERT-L-12，可选 ms-marco-MiniLM-L-12-v2 或 off（RRF）。切换向量模型会停机，清除本实例 home/.pg0 和旧向量签名后重建；缺模型须再点安装。操作前提示用户耗时和下载量。
+- `remoteUrl` 仅 HTTPS 或 127.0.0.1 回环 HTTP，不能带认证、查询、片段或禁用端口。`remoteKey` 省略保留，空串清除，换目的地且原来有密钥必须重填或显式清除；视图只有 `hasRemoteKey`。远程模式不依赖本机 uv、Python 和模型。使用带密钥的服务时无密钥访问银行列表必须返回 401/403。
+- `llmModel` 为 {provider,model} 或 null。默认尝试当前总经理路线，再选可用 API；没有可用模型时本地服务仍可就绪，事实抽取暂存，补配后再试。私有桥只在回环接收一次性无工具请求；模型供应商密钥由运行时持有。**告知用户**：本地向量计算不表示整个流程离线。事实抽取可能调用已配置的付费模型；远程模式会把合规的记忆文本和显式检索词发给所选服务。
+- `stream.after` 收到 `hindsight.changed` 仅合并刷新 status，不进入聊天。重连或断档重取；不要用帧数量推断进度。状态看 state（off/not_installed/installing/starting/ready/down/error）、operation、detail、progress、lastError、lastErrorDetail；本机安装看 installed、uvInstalled、envInstalled、embeddingReady、rerankerReady。安装可能长时间没有确定总字节数。忙时防重复操作。
+- pendingSync 是待删除库、待删文档和待写记录数，syncedCount 是已被服务接受的有效记录数，不代表异步抽取已经完成。约每 20 秒探活，两次失败退回 SQLite 并退避重连。三层库严格隔离，私有查询不去共享库。查询总上限仍为 800 ms，候选只取标识、版本和摘要，最终以 SQLite 活体和墓碑为准；临时聊天不读写记忆。撤销不会让过期命中复活，但不承诺物理抹除第三方备份。
+- 本机数据只在实例私有 hindsight/ 下。远端与租户密钥通过系统保管的包装密钥及 AES-256-GCM 保存；系统凭据服务不可用时不写明文。离线验证使用一次性私有测试密钥、回环 HTTP、模拟发行包和真实测试子进程，不等同于上游实包、系统钥匙串或跨平台真机验收。

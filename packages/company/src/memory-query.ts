@@ -3,7 +3,7 @@ import {
   type MemoryView, type PrivateScope, type RecallHit, type RecallPlan, type RuleBook, type RuleView, type RunId,
 } from "../../contracts/src/index.ts";
 import { currentRun } from "./access.ts";
-import { denyUnless, digest, find, input, num, one, requireThat, str, type Ledger, type Row } from "./ledger.ts";
+import { all, denyUnless, digest, find, input, num, one, requireThat, str, type Ledger, type Row } from "./ledger.ts";
 import { company, department, message, mission } from "./records.ts";
 import { key, shape } from "./validate.ts";
 
@@ -79,6 +79,19 @@ export function* visible(l: Ledger, layer: RecallHit["layer"], scope: PrivateSco
       partition?.departmentId ?? null, partition?.missionId ?? null);
   for (const row of rows) if (normalizedDigest(str(row, "content")) === row.normalized_digest) yield row;
 }
+/** Host-only snapshot. Reuse the same partition, promotion lineage, digest and tombstone filters as search. */
+export function indexEntries(l: Ledger, policy: LearningPolicy) {
+  if (!find(l, "SELECT id FROM company LIMIT 1")) return [];
+  const rows = [...visible(l, "company", null), ...visible(l, "published", null)];
+  const scopes = all(l, `SELECT DISTINCT department_id,mission_id FROM memory_entries
+    WHERE company_id=? AND layer='private' AND status='verified' AND enabled=1`, company(l).id);
+  for (const row of scopes) {
+    const scope = privateScope(l, { departmentId: str(row, "department_id"), missionId: str(row, "mission_id") }, false);
+    for (const item of visible(l, "private", scope)) rows.push(item);
+  }
+  return rows.map(projectMemory).filter(item => policy.publishable(item.title, item.content, []));
+}
+
 export function ruleBook(l: Ledger): RuleBook {
   const rules = [...visible(l, "company", null, true)].map(projectMemory)
     .filter((r): r is RuleView => r.scope.layer === "company");

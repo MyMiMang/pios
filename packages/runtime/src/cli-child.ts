@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { delimiter, dirname, isAbsolute } from "node:path";
 import { classifyQuotaSignal } from "./failover.ts";
 import { ensure, parse, RuntimeError, type Obj } from "./guard.ts";
-import type { AdapterIO, RunContext } from "./protocol.ts";
+import type { AdapterIO, ModelContext } from "./protocol.ts";
 import { withCliEgress } from "./cli-egress.ts";
 import type { McpAccess } from "./mcp.ts";
 
@@ -111,12 +111,12 @@ export function requiresLogin(error: unknown, acp = false) {
 }
 
 /** One owned child per execution session, never a shared CLI hub. No shell, no ambient account environment. */
-export async function runChild(ctx: RunContext, io: AdapterIO, launch: Launch, args: string[],
+export async function runChild(ctx: ModelContext, io: AdapterIO, launch: Launch, args: string[],
   operate: (c: CliClient) => Promise<void>, access: McpAccess | null = null) {
   return withCliEgress(ctx, io, launch, access, isolated => childProcess(ctx, io, isolated, args, operate));
 }
 
-async function childProcess(ctx: RunContext, io: AdapterIO, launch: Launch, args: readonly string[],
+async function childProcess(ctx: ModelContext, io: AdapterIO, launch: Launch, args: readonly string[],
   operate: (c: CliClient) => Promise<void>) {
   io.assertLive();
   const { program, env } = launch;

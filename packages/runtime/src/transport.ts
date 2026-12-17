@@ -31,19 +31,20 @@ export function tunnel(proxy: URL, target: URL, signal: AbortSignal) {
     req.end();
   });
 }
-async function resourceRequest(url: URL, proxy: URL | null, headers: Record<string, string>, data: Buffer | null, signal: AbortSignal) {
+export async function resourceRequest(url: URL, proxy: URL | null, headers: Record<string, string>, data: Buffer | null,
+  signal: AbortSignal, method?: string) {
   signal.throwIfAborted();
   checkOffline(url);
   if (proxy) checkOffline(proxy);
   const tls = url.protocol === "https:";
   // Keep the legacy absolute-form HTTP POST. New GETs tunnel even to a loopback HTTP fixture.
-  const through = !tls && data !== null && proxy;
+  const through = !method && !tls && data !== null && proxy;
   const socket = proxy && !through ? await tunnel(proxy, url, signal) : null;
   if (signal.aborted) { socket?.destroy(); signal.throwIfAborted(); }
   const options = {
-    method: data === null ? "GET" : "POST", signal,
+    method: method ?? (data === null ? "GET" : "POST"), signal,
     headers: { ...headers, Host: url.host, "Accept-Encoding": "identity", Connection: "close",
-      ...(data ? { "Content-Type": "application/json", Accept: "text/event-stream, application/json",
+      ...(data ? { "Content-Type": "application/json", Accept: headers.Accept ?? "text/event-stream, application/json",
         "Content-Length": data.byteLength } : {}) },
     ...(through ? { path: url.href } : {}),
   };
@@ -119,58 +120,74 @@ const assetHosts = new Set(["github.com", "objects.githubusercontent.com", "rele
 
 /** The signed query on a release asset is opaque. Never copy it, credentials or response
  * headers into another request. A local fixture can only redirect within its own origin. */
-export function driverTarget(initial: URL, location: string) {
-  ensure(location.length <= 8192 && !/[\s\\#]/.test(location), "invalid_redirect", "denied");
-  const next = new URL(location, initial);
+export function driverTarget(initial: URL, location: string, mirrorOrigin?: string) {
+  ensure(location.length <= 8192 && !/[\s\\#\p{Cc}]/u.test(location) &&
+    !/^(?:https?:)?\/{2,}[^/?#]*@/i.test(location), "invalid_redirect", "denied");
+  let next: URL;
+  try { next = new URL(location, initial); } catch { throw new RuntimeError("invalid_redirect", "denied"); }
   ensure(!next.username && !next.password && !next.hash, "invalid_redirect", "denied");
   if (initial.protocol === "http:" && initial.hostname === product.host &&
       process.env[product.envPrefix + "OFFLINE"] === "1") {
     ensure(next.origin === initial.origin, "invalid_fixture_redirect", "denied");
   } else {
-    ensure(next.protocol === "https:" && !next.port && assetHosts.has(next.hostname), "invalid_redirect", "denied");
+    ensure(next.protocol === "https:" && (next.origin === mirrorOrigin || (!next.port && assetHosts.has(next.hostname))),
+      "invalid_redirect", "denied");
   }
   return next;
 }
 
 /** Only the pinned driver installer receives this factory. It cannot be used for API/CLI redirects. */
-export function driverDownloader(proxy: string | null): (parent: AbortSignal) => ManagedDownload {
+export function driverDownloader(proxy: string | null, mirror?: string | null): (parent: AbortSignal) => ManagedDownload {
   const bound = proxy ? endpoint(proxy, true) : null;
-  return parent => async (url, consume) => {
-    let target = new URL(url);
-    const fixture = target.protocol === "http:" && target.hostname === product.host &&
-      process.env[product.envPrefix + "OFFLINE"] === "1";
-    ensure(fixture || (target.origin === "https://github.com" &&
-      target.pathname.startsWith("/trycua/cua/releases/download/cua-driver-rs-v")), "invalid_release", "denied");
-    target = driverTarget(target, url);
-    const active = AbortSignal.any([parent, AbortSignal.timeout(600_000)]);
-    try {
-      for (let hops = 0;; hops++) {
-        const res = await resourceRequest(target, bound, {}, null, active);
-        try {
-          if ([301, 302, 303, 307, 308].includes(res.statusCode ?? 0)) {
-            const locations = res.headersDistinct.location;
-            ensure(hops < 2 && locations?.length === 1 && locations[0], "invalid_redirect", "denied");
-            target = driverTarget(target, locations[0]);
-            continue;
-          }
-          if (res.statusCode === 407) throw new RuntimeError("proxy_unavailable", "proxy_unavailable");
-          ensure(res.statusCode === 200, "release_rejected", "provider_rejected");
-          const length = res.headers["content-length"];
-          await consumeResource(res, active, (stream, signal) =>
-            consume(stream, length === undefined ? null : Number(length), signal), false);
-          active.throwIfAborted();
-          ensure(res.complete, "incomplete_response", "transport_failed");
-          return;
-        } finally { res.destroy(); }
+  const prefix = mirror == null ? null : endpoint(mirror);
+  ensure(!prefix || prefix.protocol === "https:", "invalid_mirror");
+  return parent => {
+    let tryMirror = !!prefix;
+    return async (url, consume) => {
+      let target = new URL(url);
+      const fixture = target.protocol === "http:" && target.hostname === product.host &&
+        process.env[product.envPrefix + "OFFLINE"] === "1";
+      ensure(fixture || (target.origin === "https://github.com" &&
+        target.pathname.startsWith("/trycua/cua/releases/download/cua-driver-rs-v")), "invalid_release", "denied");
+      target = driverTarget(target, url);
+      // A retry after a broken mirror stream must go through downloadAsset's fresh file + hash.
+      const mirrorOrigin = tryMirror ? prefix?.origin : undefined;
+      if (tryMirror && prefix) {
+        const path = prefix.pathname.replace(/\/?$/, "/") + url;
+        target = new URL(path, fixture ? target.origin : prefix.origin);
+        ensure(target.origin === (fixture ? new URL(url).origin : prefix.origin), "invalid_mirror", "denied");
       }
-    } catch (err) {
-      parent.throwIfAborted();
-      if (active.aborted) throw new RuntimeError("request_timeout", "request_timeout");
-      if (err instanceof Error && err.message === "integrity_mismatch") throw err;
-      if (err instanceof RuntimeError && err.reason !== "proxy_unavailable") throw err;
-      const code = bound ? "proxy_unavailable" : "transport_failed";
-      throw new RuntimeError(code, code);
-    }
+      const active = AbortSignal.any([parent, AbortSignal.timeout(600_000)]);
+      try {
+        for (let hops = 0;; hops++) {
+          const res = await resourceRequest(target, bound, {}, null, active);
+          try {
+            if ([301, 302, 303, 307, 308].includes(res.statusCode ?? 0)) {
+              const locations = res.headersDistinct.location;
+              ensure(hops < 2 && locations?.length === 1 && locations[0], "invalid_redirect", "denied");
+              target = driverTarget(target, locations[0], mirrorOrigin);
+              continue;
+            }
+            if (res.statusCode === 407) throw new RuntimeError("proxy_unavailable", "proxy_unavailable");
+            ensure(res.statusCode === 200, "release_rejected", "provider_rejected");
+            const length = res.headers["content-length"];
+            await consumeResource(res, active, (stream, signal) =>
+              consume(stream, length === undefined ? null : Number(length), signal), false);
+            active.throwIfAborted();
+            ensure(res.complete, "incomplete_response", "transport_failed");
+            return;
+          } finally { res.destroy(); }
+        }
+      } catch (err) {
+        parent.throwIfAborted();
+        tryMirror = false;
+        if (active.aborted) throw new RuntimeError("request_timeout", "request_timeout");
+        if (err instanceof Error && err.message === "integrity_mismatch") throw err;
+        if (err instanceof RuntimeError && err.reason !== "proxy_unavailable") throw err;
+        const code = bound ? "proxy_unavailable" : "transport_failed";
+        throw new RuntimeError(code, code);
+      }
+    };
   };
 }
 

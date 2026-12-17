@@ -12,10 +12,31 @@ function valid(value: unknown): asserts value {
 
 // Only the plain, single-disk ZIP subset used by Compress-Archive. No ZIP64,
 // alternate names, Unix link records, encryption, reparse points or shell extraction.
-export async function unpackZip(file: string, dest: string, entry: string, signal: AbortSignal) {
+export async function unpackZip(file: string, dest: string, entry: string | ((path: string) => boolean), signal: AbortSignal) {
   verifyChain(file);
   const b = await readFile(file, { signal });
   const u16 = (i: number) => b.readUInt16LE(i), u32 = (i: number) => b.readUInt32LE(i);
+  // Info-ZIP model bundles can carry times and Unix IDs. Never apply them, accept a second
+  // name, or change the literal-entry policy for drivers and wheels.
+  function metadata(at: number, length: number) {
+    if (!length) return;
+    valid(typeof entry === "function" && at + length <= b.length);
+    const seen = new Set<number>();
+    for (const stop = at + length; at < stop;) {
+      valid(at + 4 <= stop);
+      const tag = u16(at), n = u16(at + 2);
+      at += 4;
+      valid(at + n <= stop && !seen.has(tag));
+      seen.add(tag);
+      if (tag === 0x5455) valid([5, 9, 13].includes(n) && !(b[at]! & ~7));
+      else {
+        valid(tag === 0x7875 && n >= 5 && n <= 19 && b[at] === 1);
+        const uid = b[at + 1]!, gid = b[at + 2 + uid]!;
+        valid(uid > 0 && uid <= 8 && gid > 0 && gid <= 8 && n === uid + gid + 3);
+      }
+      at += n;
+    }
+  }
   const end = b.length - 22;
   valid(end > 0 && b.length <= limit && u32(end) === 0x06054b50 && !u32(end + 4) && !u16(end + 20));
   const count = u16(end + 10), start = u32(end + 16);
@@ -30,7 +51,9 @@ export async function unpackZip(file: string, dest: string, entry: string, signa
     const compressed = u32(p + 20), size = u32(p + 24), n = u16(p + 28);
     const attr = u32(p + 38), local = u32(p + 42);
     valid(!(flags & ~0x80e) && (method === 8 || method === 0 && compressed === size));
-    valid(!u16(p + 30) && !u16(p + 32) && n > 0 && n <= 640 && p + 46 + n <= end);
+    const extra = u16(p + 30);
+    valid(!u16(p + 32) && n > 0 && n <= 640 && p + 46 + n + extra <= end);
+    metadata(p + 46 + n, extra);
     const raw = b.subarray(p + 46, p + 46 + n);
     const name = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(raw);
     const dir = name.endsWith("/"), mode = attr >>> 28;
@@ -47,9 +70,12 @@ export async function unpackZip(file: string, dest: string, entry: string, signa
       dirs.add(parent);
     }
     (dir ? dirs : files).add(key);
-    const from = local + 30 + n, to = from + compressed;
+    valid(local + 30 + n <= start);
+    const attrs = u16(local + 28);
+    const from = local + 30 + n + attrs, to = from + compressed;
+    metadata(local + 30 + n, attrs);
     valid(to <= start && u32(local) === 0x04034b50 && u16(local + 6) === flags && u16(local + 8) === method &&
-      u16(local + 26) === n && !u16(local + 28) && raw.equals(b.subarray(local + 30, from)));
+      u16(local + 26) === n && raw.equals(b.subarray(local + 30, local + 30 + n)));
     const matches = (at: number) => u32(at) === sum && u32(at + 4) === compressed && u32(at + 8) === size;
     let next = to;
     if (flags & 8) {
@@ -60,9 +86,9 @@ export async function unpackZip(file: string, dest: string, entry: string, signa
     } else valid(matches(local + 14));
     offsets.push([local, next]);
     if (!dir) rows.push({ path, data: b.subarray(from, to), size, sum, method });
-    p += 46 + n;
+    p += 46 + n + extra;
   }
-  valid(p === end && rows.some(r => r.path === entry && r.size));
+  valid(p === end && rows.some(r => r.size && (typeof entry === "string" ? r.path === entry : entry(r.path))));
   let edge = 0;
   for (const [a, z] of offsets.sort(([a], [b]) => a - b)) { valid(a === edge); edge = z; }
   valid(edge === start);

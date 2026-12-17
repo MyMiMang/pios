@@ -228,3 +228,19 @@
 | `test/runtime-{cli-lifecycle,discovery,channel-edit}.test.ts` | 官方地址、作用域回环安装、协议与凭据切换、真实签名服务、岗位隔离、失败回滚和重开实发 |
 
 主台接线、一次性确认和错误提示见 [交接](HANDOFF.md) 的 M11a 节。
+
+## M12a 下载韧性与 Hindsight 1.3.0 记忆引擎接线速查
+
+| 位置 | 职责 |
+|---|---|
+| `packages/platform/src/{managed-install,managed-zip}.ts`、`packages/runtime/src/transport.ts` | 三次有界重试、半包身份清理、镜像与官方重定向白名单、CONNECT；模型 ZIP 仅额外识别时间和 Unix 标识，不应用其中权限 |
+| `packages/contracts/src/{learning,runtime,tools-admin}.ts`、`packages/platform/src/business.ts` | 独立主台命令、状态、通知与镜像选项；敏感命令复验 |
+| `packages/platform/src/hindsight-{releases.json,install.ts,process.ts}` | uv 双通道五平台固定清单、Python 项目、模型暂存与激活、隔离环境和进程控制 |
+| `packages/platform/src/hindsight-{store,http,daemon}.ts` | 私有目录和系统密钥、原生 HTTP、回环桥接、正反握手及关停 |
+| `packages/runtime/src/memory-model.ts`、`{index,protocol,api-request,cli-child,acp,codex}.ts` | 不签发岗位身份的传输上下文，复用账号、模型协议、一次性工作区和取消 |
+| `packages/company/src/{learning-ledger,memory-query}.ts`、`packages/learning/src/hindsight-adapter.ts` | 提交水位、活体投影、分库、可恢复删除及写入、重建与召回候选；不改变 SQLite 最终核验 |
+| `apps/desktop/{host,hindsight,commands,stream,orchestrator}.ts` | 装配、管理命令、首选模型、健康巡检、失败退避及无正文刷新帧 |
+| `apps/desktop/src-tauri/src/{business,sidecar}.rs`、`scripts/stage-desktop.mjs` | 身份复验、有限时长、父通道退出排空、真实暂存侧车与模块清单 |
+| `test/{learning-hindsight,managed-download-retry,runtime-channel-edit}.test.ts`、`test/fixtures/hindsight-uv.mjs` | 离线断流重试、代理和镜像、真实子进程替身、记忆全链路、隔离及降级 |
+
+M12b 的状态、参数、密钥处理和倒退进度展示见 [交接](HANDOFF.md) M12a。

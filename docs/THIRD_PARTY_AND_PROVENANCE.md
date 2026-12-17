@@ -72,3 +72,16 @@ npm 直接版本和所需传递项的归档元数据来自基线锁文件的依�
 - 固定上游 [trycua/cua 的 cua-driver-rs-v0.76.3 发布](https://github.com/trycua/cua/releases/tag/cua-driver-rs-v0.76.3)，MIT，Copyright © Cua AI, Inc. 本仓只携带描述清单、协议适配代码与自写离线替身；没有修改、分叉、内嵌或重新签名上游驱动。实际发行物及附属组件以对应许可和 NOTICE 为准。
 - `packages/platform/src/cua-releases.json` 为五份固定资源的唯一生产来源。对照官方 [SHA256SUMS](https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.76.3/SHA256SUMS) 与该标签的 [发布工作流](https://github.com/trycua/cua/blob/cua-driver-rs-v0.76.3/.github/workflows/cd-rust-cua-driver.yml)。macOS 两架构共用 universal，选择版本目录中的 `CuaDriver.app/Contents/MacOS/cua-driver`；Linux 两个 binary tar 取根下 `cua-driver`，Windows 两个 binary ZIP 取根下 `cua-driver.exe`。旧需求里的 macOS 短摘要缺位，以官方完整 64 位十六进制摘要为准。没有下载这五份二进制实物或验证其公证票据。
 - 协议核对同标签 `libs/cua-driver/contract/{README.md,manifest.json}`、`docs/action-result-contract.md` 以及 Rust 的会话清单和启动语义。只读对照上文基线 `bd9e36ea6c4cc43f4985e68107d5c255872e5654` 的 `third-party.json`、`S/host-control-install.ts:57–65`、`S/host-control-daemon.ts:37–72,194–210` 与 `S/host-control.ts:107–136,263–266`。本仓自行实现固定下载、进程归属、状态核对和权限证明；每次只发给当前实例的随机私有端点，权限取守护进程归属的无提示答复，不使用默认端点的权限命令、旧应用路径、进程清扫或无限制模式。
+
+## M12a · 可选语义服务及受管下载
+
+未内嵌上游软件、SDK 或模型，未改动上游源码。Node 24 自有适配器只在主台要求安装时下载本地环境；远程模式不安装这些组件。以下许可按上游项目标识登记，离线验收未复核各实际发行包内的 LICENSE、NOTICE、模型卡与传递依赖，不作为再分发授权结论。
+
+| 组件 | 来源、版本与许可 | 接入边界 |
+|---|---|---|
+| uv 0.13.7 | [astral-sh/uv](https://github.com/astral-sh/uv/releases/tag/0.13.7)、[PyPI](https://pypi.org/project/uv/0.13.7/)，MIT OR Apache-2.0 | 按本单提供的五平台十个 SHA-256 固化在 `packages/platform/src/hindsight-releases.json`。GitHub 归档优先，失败从允许的简单索引解析固定名称的 wheel，两个通道独立校验；没有使用全局 uv |
+| Hindsight 1.3.0 | [vectorize-io/hindsight](https://github.com/vectorize-io/hindsight)，MIT；[hindsight-embed](https://pypi.org/project/hindsight-embed/1.3.0/)、[hindsight-api-slim](https://pypi.org/project/hindsight-api-slim/1.3.0/) | 独立 Python 3.12 项目，启用 local-onnx、embedded-db，固定 exclude-newer；通过命令行和 REST 对接，不依赖 npm SDK |
+| FlashRank 0.2.10 | [PrithivirajDamodaran/FlashRank](https://github.com/PrithivirajDamodaran/FlashRank)、[PyPI](https://pypi.org/project/FlashRank/0.2.10/)，Apache-2.0 | 从 [模型仓](https://huggingface.co/PrithivirajDamodaran/FlashRank) 取所选重排 ZIP，自有解析器校验路径、大小、类型和 CRC；off 使用 RRF |
+| 向量模型 | [intfloat/multilingual-e5-small](https://huggingface.co/intfloat/multilingual-e5-small)、[BAAI/bge-m3](https://huggingface.co/BAAI/bge-m3) | 只取所选本地 ONNX 数据与分词配置。权重、分词器、重排模型、Python 运行时和嵌入数据库须分别核验许可；不把 uv 的哈希保证延伸到动态模型仓 |
+
+可选源包括清华、阿里 PyPI 镜像、hf-mirror 和 npmmirror 的 Python 发行镜像。受管驱动允许用户显式填写 HTTPS GitHub 前缀，但始终复用 M9a 官方固定摘要。未将第三方镜像当作新的可信签名源。离线测试只使用自写替身和临时包，没有下载、启动或重新签名上游实物。

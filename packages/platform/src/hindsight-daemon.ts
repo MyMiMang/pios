@@ -1,0 +1,155 @@
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import { once } from "node:events";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import type { ChildProcess } from "node:child_process";
+import { setTimeout as delay } from "node:timers/promises";
+import { PRODUCT_MANIFEST as product, validPort, type HindsightConfig } from "../../contracts/src/index.ts";
+import { stopGroup } from "./process-group.ts";
+import { valid, type HindsightStore } from "./hindsight-store.ts";
+import { modelPath, privateEnv, runArgs, runUv } from "./hindsight-process.ts";
+import type { Installer } from "./hindsight-install.ts";
+import type { HindsightHttp } from "./hindsight-http.ts";
+
+type Complete = (system: string, prompt: string, signal: AbortSignal) => Promise<string>;
+async function listen(server: ReturnType<typeof createServer>) {
+  for (let n = 0; n < 16; n++) {
+    server.listen({ host: product.host, port: 0, exclusive: true });
+    await once(server, "listening");
+    const addr = server.address();
+    if (addr && typeof addr === "object" && validPort(addr.port)) return addr.port;
+    await new Promise<void>(done => server.close(() => done()));
+  }
+  throw Error("forbidden_port");
+}
+async function freePort() {
+  const socket = createServer();
+  const port = await listen(socket);
+  await new Promise<void>(done => socket.close(() => done()));
+  return port;
+}
+function reply(res: ServerResponse, status: number, body: object) {
+  if (res.destroyed || res.headersSent) return;
+  res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store", Connection: "close" });
+  res.end(JSON.stringify(body));
+}
+export async function memoryBridge(complete: Complete) {
+  const token = randomBytes(32).toString("hex"), expected = Buffer.from("Bearer " + token);
+  const stop = new AbortController(), pending = new Set<Promise<void>>();
+  async function handle(req: IncomingMessage, res: ServerResponse) {
+    const auth = Buffer.from(req.headers.authorization ?? "");
+    if (req.method !== "POST" || req.url !== "/v1/chat/completions" || req.headers.host !== product.host + ":" + port ||
+        req.socket.remoteAddress !== product.host || req.headers.origin || req.headersDistinct.authorization?.length !== 1 ||
+        auth.length !== expected.length || !timingSafeEqual(auth, expected)) return reply(res, 401, { error: "unauthorized" });
+    if (pending.size >= 4) return reply(res, 429, { error: "busy" });
+    const disconnect = new AbortController();
+    res.once("close", () => disconnect.abort());
+    const signal = AbortSignal.any([stop.signal, disconnect.signal, AbortSignal.timeout(120000)]);
+    const parts: Buffer[] = [];
+    let size = 0;
+    for await (const part of req) {
+      if (!Buffer.isBuffer(part) || (size += part.length) > 524288) return reply(res, 413, { error: "too_large" });
+      parts.push(part);
+    }
+    const input: unknown = JSON.parse(Buffer.concat(parts).toString());
+    valid(input && typeof input === "object" && "messages" in input && Array.isArray(input.messages) &&
+      input.messages.length > 0 && input.messages.length <= 64 && !("tools" in input) &&
+      (!("stream" in input) || input.stream === false) && (!("model" in input) || input.model === "memory"));
+    const system: string[] = [], messages: string[] = [];
+    for (const msg of input.messages as unknown[]) {
+      valid(msg && typeof msg === "object" && "role" in msg && "content" in msg && typeof msg.content === "string" &&
+        ["system","developer","user","assistant"].includes(String(msg.role)));
+      if (msg.role === "system" || msg.role === "developer") system.push(msg.content);
+      else messages.push(msg.role === "user" ? msg.content : "assistant: " + msg.content);
+    }
+    if ("response_format" in input && input.response_format) system.push("只返回合法 JSON，遵循以下格式：" +
+      JSON.stringify(input.response_format));
+    try {
+      const content = await complete(system.join("\n") || "提取记忆，只返回请求的结果。", messages.join("\n"), signal);
+      reply(res, 200, { id: "chatcmpl-" + randomBytes(12).toString("hex"), created: Math.floor(Date.now()/1000),
+        object: "chat.completion", model: "memory", choices: [{ index: 0, message: { role: "assistant", content },
+          finish_reason: "stop" }] });
+    } catch { reply(res, 503, { error: { message: "记忆模型未配置或暂不可用", type: "model_unavailable" } }); }
+  }
+  const server = createServer({ requestTimeout: 15000, headersTimeout: 5000, maxHeaderSize: 8192 }, (req,res) => {
+    const job = handle(req,res).catch(() => reply(res, 400, { error: "invalid_request" }));
+    pending.add(job);
+    void job.finally(() => pending.delete(job));
+  });
+  server.maxConnections = 12;
+  const port = await listen(server);
+  return { token, base: "http://" + product.host + ":" + port + "/v1", async close() {
+    stop.abort();
+    const closed = new Promise<void>(done => server.close(() => done()));
+    server.closeAllConnections();
+    await Promise.allSettled([closed, ...pending]);
+  } };
+}
+
+export function daemon(store: HindsightStore, installer: Installer, config: HindsightConfig, http: HindsightHttp,
+  proxy: string | null, complete: Complete) {
+  let bridge: Awaited<ReturnType<typeof memoryBridge>> | undefined;
+  let leader: ChildProcess | undefined;
+  let terminate: (() => Promise<void>) | undefined;
+  const life = new AbortController();
+  async function start(parent: AbortSignal) {
+    const signal = AbortSignal.any([life.signal, parent, AbortSignal.timeout(120000)]);
+    if (config.mode === "remote") {
+      valid(config.remoteUrl, "bad_request");
+      const key = config.hasRemoteKey ? (await store.credentials(config.remoteUrl, undefined, signal)).remoteKey : "";
+      valid(!config.hasRemoteKey || key, "unauthorized");
+      const api = http.service(config.remoteUrl, key, false, life.signal);
+      await api.handshake(signal);
+      return api;
+    }
+    const runner = installer.binary();
+    valid(runner && installer.ready(config).installed, "not_installed");
+    const { tenantKey } = await store.credentials(null, undefined, signal);
+    bridge = await memoryBridge(complete);
+    signal.throwIfAborted();
+    const port = await freePort();
+    const api = http.service("http://" + product.host + ":" + port, tenantKey, true, life.signal);
+    const env = privateEnv(store, config, proxy);
+    const settings = {
+      HINDSIGHT_API_HOST: product.host, HINDSIGHT_EMBED_DAEMON_IDLE_TIMEOUT: "0",
+      HINDSIGHT_API_TENANT_EXTENSION: "hindsight_api.extensions.builtin.tenant:ApiKeyTenantExtension",
+      HINDSIGHT_API_MCP_ENABLED: "false", HINDSIGHT_API_LLM_PROVIDER: "openai",
+      HINDSIGHT_API_LLM_BASE_URL: bridge.base, HINDSIGHT_API_LLM_MODEL: "memory",
+      HINDSIGHT_API_LLM_OPENAI_COMPATIBLE_JSON_MODE: "true", HINDSIGHT_API_LLM_STRICT_SCHEMA: "false",
+      HINDSIGHT_API_SKIP_LLM_VERIFICATION: "true", HINDSIGHT_API_EMBEDDINGS_PROVIDER: "local",
+      HINDSIGHT_API_EMBEDDINGS_LOCAL_BACKEND: "onnx", HINDSIGHT_API_EMBEDDINGS_LOCAL_MODEL: modelPath(store, config),
+      HINDSIGHT_API_RERANKER_PROVIDER: config.reranker === "off" ? "rrf" : "local",
+      HINDSIGHT_API_RERANKER_LOCAL_BACKEND: "flashrank", HINDSIGHT_API_RERANKER_LOCAL_MODEL: config.reranker,
+      HINDSIGHT_API_RERANKER_LOCAL_CACHE_DIR: env.PIOS_RANK!, FLASHRANK_CACHE_DIR: env.PIOS_RANK!,
+    };
+    // Persist only non-secret profile settings. Both capabilities are inherited through the isolated environment.
+    Object.assign(env, settings, { HINDSIGHT_API_TENANT_API_KEY: tenantKey, HINDSIGHT_API_LLM_API_KEY: bridge.token,
+      HF_HUB_OFFLINE: "1", TRANSFORMERS_OFFLINE: "1", UV_OFFLINE: "1" });
+    const args = (...args: string[]) => runArgs(installer.project, "hindsight-embed", ...args);
+    await runUv(store, runner, env, args("profile","create","pios","--merge","--port",String(port),
+      ...Object.entries(settings).flatMap(([k,v]) => ["--env", k + "=" + v])), signal, 30000);
+    signal.throwIfAborted();
+    const control = (action: string) => args("daemon","--profile","pios",action);
+    terminate = async () => {
+      valid(installer.binary() === runner);
+      await runUv(store, runner, env, control("stop"), AbortSignal.timeout(15000), 15000);
+    };
+    await runUv(store, runner, env, control("start"), signal, 90000, child => { leader = child; });
+    for (;;) {
+      signal.throwIfAborted();
+      try { await api.handshake(signal); return api; }
+      catch (error) {
+        if (error instanceof Error && ["identity_mismatch", "unauthorized"].includes(error.message)) throw error;
+        await delay(250, undefined, { signal });
+      }
+    }
+  }
+  async function close() {
+    life.abort();
+    try { await terminate?.(); }
+    finally {
+      try { if (leader) await stopGroup(leader, false); }
+      finally { await bridge?.close(); }
+    }
+  }
+  return { start, close };
+}
