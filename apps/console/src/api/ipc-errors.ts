@@ -27,6 +27,8 @@ const KNOWN_CODES: ReadonlySet<string> = new Set<ErrorCode>([
   "not_installed",
   "unsupported_platform",
   "login_required",
+  "quota_exhausted",
+  "rate_limited",
   "login_failed",
   "probe_failed",
   "cancelled",
@@ -85,6 +87,10 @@ export function formatCliInlineError(code: ErrorCode | null): string | null {
   switch (code) {
     case "login_required":
       return "尚未登录，请先点「登录」完成官方授权。";
+    case "quota_exhausted":
+      return "当前渠道可用账号的额度已全部用完，已自动标记冷却。你可以补充新账号，或等冷却结束后再试。";
+    case "rate_limited":
+      return "当前渠道请求触发了频率限制，已自动标记短暂冷却，稍后再试或补充同渠道备用账号。";
     case "model_unavailable":
       return "已登录，但这个账号下暂未返回可用模型，请稍后点「刷新模型」重试。";
     case "login_failed":
@@ -204,6 +210,12 @@ export function mapErrorCodeToChinese(
   }
   if (code === "login_required") {
     return "这个账号尚未登录，请先完成官方授权登录。";
+  }
+  if (code === "quota_exhausted") {
+    return "当前渠道可用账号的额度已全部用完，已自动标记冷却。你可以补充新账号，或等冷却结束后再试。";
+  }
+  if (code === "rate_limited") {
+    return "当前渠道请求触发了频率限制，已自动标记短暂冷却，稍后再试或补充同渠道备用账号。";
   }
   if (code === "login_failed") {
     return "官方授权登录未能完成，请重新尝试或检查网络与代理设置。";

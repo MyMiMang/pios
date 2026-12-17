@@ -194,6 +194,7 @@ export interface ConsoleTransport {
   refreshScenes?(): Promise<ConsoleProjection>;
   initializeCompany?(setup: CompanySetup): Promise<ConsoleProjection>;
   changeSettings?(change: SettingsChange): Promise<ConsoleProjection>;
+  clearAccountCooldown?(channel: string, accountId?: string): Promise<ConsoleProjection>;
   discoverChannelModels?(input: ApiDiscoveryInput): Promise<DiscoveryResult>;
   testChannel?(input: ApiDiscoveryInput & { readonly modelId?: string }): Promise<ChannelTestResult>;
   removeChannel?(channelId: string, expectedRevision: number): Promise<ConsoleProjection>;

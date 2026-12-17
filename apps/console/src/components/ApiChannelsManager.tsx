@@ -5,6 +5,7 @@ import type {
 import { CHANNEL_KIND_LABELS, detectHostPlatform, isCliChannelKind } from "../api/catalog.ts";
 import { buildModelsFromSelection } from "../api/model-presets.ts";
 import type { ModelWorkbenchActions } from "../state/useModelWorkbenchActions.ts";
+import { ChannelFailoverPanel } from "./ChannelFailoverPanel.tsx";
 import { CustomProxyPicker } from "./CustomProxyPicker.tsx";
 import { DiscoveredModelsPicker } from "./DiscoveredModelsPicker.tsx";
 
@@ -191,6 +192,8 @@ export function ApiChannelsManager({ runtimeView, actions }: ApiChannelsManagerP
         const isMode = (m: ExpandedMode) => expanded?.channelId === ch.id && expanded.mode === m;
         const testMsg = testMessages[ch.id];
         const delErr = deleteError[ch.id];
+        const hasCoolingAcc = accounts.some(a => a.cooldownUntil !== null && a.cooldownUntil > Date.now());
+        const failoverOn = runtimeView.failover[ch.id] !== false;
 
         return (
           <article key={ch.id} className="saved-channel-card" data-saved-api-channel={ch.id}>
@@ -200,7 +203,13 @@ export function ApiChannelsManager({ runtimeView, actions }: ApiChannelsManagerP
                   <strong>{ch.id}</strong>
                   <span className="tag">{CHANNEL_KIND_LABELS[ch.kind].replace("直连 API · ", "")}</span>
                   <span className="tag tag-ok">{ch.models.length} 个模型</span>
-                  {activeAcc && <span className="tag tag-accent">当前账号：{activeAcc.id}</span>}
+                  {activeAcc && <span className="tag tag-accent">首选账号：{activeAcc.id}</span>}
+                  {accounts.length >= 2 && (
+                    <span className={`tag${failoverOn ? " tag-ok" : ""}`}>
+                      {failoverOn ? "自动切号已开" : "仅用首选"}
+                    </span>
+                  )}
+                  {hasCoolingAcc && <span className="tag tag-warn">有账号冷却中</span>}
                   {activeAcc?.proxyId && <span className="tag">代理：{activeAcc.proxyId}</span>}
                 </div>
                 <div className="saved-channel-addr">{ch.endpoint ?? "未设置地址"}</div>
@@ -296,6 +305,14 @@ export function ApiChannelsManager({ runtimeView, actions }: ApiChannelsManagerP
 
             {isMode("accounts") && (
               <div className="channel-subpanel" data-accounts-panel={ch.id}>
+                {accounts.length > 0 && (
+                  <ChannelFailoverPanel
+                    channelId={ch.id}
+                    runtimeView={runtimeView}
+                    actions={actions}
+                    disabled={busyId !== null}
+                  />
+                )}
                 <div className="api-section-label">已绑定账号</div>
                 {accounts.length === 0 ? (
                   <div className="notice-box">暂未绑定账号，请在下方添加一个访问账号。</div>
@@ -305,7 +322,12 @@ export function ApiChannelsManager({ runtimeView, actions }: ApiChannelsManagerP
                       <div className="cli-account-info">
                         <div className="saved-channel-title-row">
                           <strong>{acc.id}</strong>
-                          {acc.active && <span className="tag tag-ok">当前使用</span>}
+                          {acc.active && <span className="tag tag-ok">当前首选</span>}
+                          {acc.cooldownUntil !== null && acc.cooldownUntil > Date.now() && (
+                            <span className={`tag ${acc.cooldownReason === "quota_exhausted" ? "tag-danger" : "tag-warn"}`}>
+                              {acc.cooldownReason === "quota_exhausted" ? "额度冷却中" : "限流冷却中"}
+                            </span>
+                          )}
                           <span className="tag">{acc.auth === "anonymous" ? "本地免密钥" : "密钥已安全保存"}</span>
                           {acc.proxyId && <span className="tag">代理：{acc.proxyId}</span>}
                         </div>

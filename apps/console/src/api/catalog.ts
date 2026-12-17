@@ -290,10 +290,12 @@ export interface ReceiptSummary {
   readonly fastLabel: string;
   readonly usageLabel: string;
   readonly callsLabel: string;
+  readonly accountLabel: string | null;
+  readonly failoverLabel: string | null;
 }
 
 export function formatModelReceiptSummary(receipt: ModelReceipt): ReceiptSummary {
-  const { selected, sent, providerReportedModel, fast } = receipt.route;
+  const { selected, sent, providerReportedModel, fast, accountId, failoverFrom } = receipt.route;
   const formatPick = (p: ModelPick) => {
     const think = p.thinking ? ` · ${formatThinkingLabel(p.thinking)}思考` : "";
     return `${p.provider} / ${p.model}${think}`;
@@ -311,6 +313,14 @@ export function formatModelReceiptSummary(receipt: ModelReceipt): ReceiptSummary
     usageLabel = `${inStr} · ${outStr}`;
   }
 
+  const cleanAccount = typeof accountId === "string" && accountId.trim() ? accountId.trim() : null;
+  const hops = Array.isArray(failoverFrom)
+    ? failoverFrom.map(h => h.trim()).filter(Boolean)
+    : [];
+  const failoverLabel = cleanAccount && hops.length > 0
+    ? `从 ${[...hops, cleanAccount].join(" → ")} 自动切换，最终使用 ${cleanAccount}`
+    : null;
+
   return {
     selectedLabel: formatPick(selected),
     sentLabel: formatPick(sent),
@@ -318,6 +328,8 @@ export function formatModelReceiptSummary(receipt: ModelReceipt): ReceiptSummary
     fastLabel,
     usageLabel,
     callsLabel: `${receipt.calls} 次请求`,
+    accountLabel: cleanAccount,
+    failoverLabel,
   };
 }
 

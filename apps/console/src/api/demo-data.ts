@@ -3,7 +3,9 @@ import type {
   DepartmentId, DepartmentView, Id, InboxMessage, MessageId, Mission, MissionId,
   ModelPick, RoleId, RoleView, RunId, SegmentId, TaskId, VersionId,
 } from "@pios/contracts";
-import { createDefaultDemoRuntime, createOnboardingDemoRuntime } from "./demo-runtime.ts";
+import {
+  createDefaultDemoRuntime, createDemoFailoverReceipt, createOnboardingDemoRuntime,
+} from "./demo-runtime.ts";
 import { createInitialDemoToolsAdmin } from "./demo-tools-admin.ts";
 import { emptyHostSnapshot } from "./host-projection.ts";
 import type {
@@ -382,6 +384,7 @@ export function createDefaultDemoProjection(): ConsoleProjection {
       gmModelLabel: "Gemini 4 Neon（极高思考）",
       text: "没问题，这件事交给「运营部」单独处理，和发布会完全分开跑、不会串在一起。整理好直接放到「文件」里给你。",
       missionId: mQ1Id,
+      receipt: createDemoFailoverReceipt(agyPick),
     },
   ];
 

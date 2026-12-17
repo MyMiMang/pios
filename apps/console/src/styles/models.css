@@ -341,3 +341,133 @@
   .saved-channel-actions { width: 100%; }
   .proxy-picker-menu { left: 0; right: 0; min-width: 0; max-width: 100%; }
 }
+
+/* M10b Same-Channel Auto-Failover & Cooldown Panel */
+.failover-panel {
+  margin-top: 4px;
+  padding: 12px 14px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--border-default);
+  background: var(--bg-canvas);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.failover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.failover-head-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+.failover-head-copy strong {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--text-primary);
+}
+.failover-head-copy span {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+.failover-cool-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 11px;
+  border-radius: var(--r-sm);
+  background: var(--warn-soft);
+  border: 1px solid var(--warn-border);
+  font-size: 12px;
+  color: var(--text-primary);
+}
+.failover-order-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.failover-order-hint {
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+}
+.failover-order-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.failover-order-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-surface);
+}
+.failover-order-row.is-cooling {
+  border-color: var(--warn-border);
+  background: var(--warn-soft);
+}
+.failover-order-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+  flex: 1;
+}
+.failover-rank {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-tertiary);
+  min-width: 22px;
+}
+.failover-acc-id {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+.failover-order-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.receipt-failover-tag {
+  font-size: 11.5px;
+  padding: 1px 7px;
+}
+.receipt-span-wide {
+  grid-column: span 2;
+}
+@media (max-width: 768px) {
+  .failover-order-row {
+    align-items: flex-start;
+  }
+  .failover-order-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+  .channel-subpanel .cli-account-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .channel-subpanel .learning-inline-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+  .receipt-span-wide {
+    grid-column: auto;
+  }
+}

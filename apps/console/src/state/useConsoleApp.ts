@@ -171,6 +171,7 @@ export function useConsoleApp() {
 
   const cliChangedHandlerRef = useRef<() => Promise<void>>(async () => {});
   const driverChangedHandlerRef = useRef<() => Promise<void>>(async () => {});
+  const runtimeChangedHandlerRef = useRef<() => Promise<void>>(async () => {});
 
   const activeStreams = useHostLiveSync({
     transport,
@@ -180,6 +181,7 @@ export function useConsoleApp() {
     onReconcile: refreshProjection,
     onCliChanged: () => cliChangedHandlerRef.current(),
     onDriverChanged: () => driverChangedHandlerRef.current(),
+    onRuntimeChanged: () => runtimeChangedHandlerRef.current(),
   });
 
   const executiveChannels = data?.runtimeView
@@ -503,6 +505,7 @@ export function useConsoleApp() {
     transport, data, setData, changeRuntimeSettings, updateAllowedModels, showToast, handleApiError,
   });
   cliChangedHandlerRef.current = modelWorkbench.handleCliChanged;
+  runtimeChangedHandlerRef.current = modelWorkbench.handleRuntimeChanged;
 
   const toolsAdmin = useToolsAdminActions({
     transport,

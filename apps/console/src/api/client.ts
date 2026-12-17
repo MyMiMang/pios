@@ -250,6 +250,13 @@ function createHostTransport(invokeRaw: HostCommandInvoke): ConsoleTransport {
       if (initialized) return syncAll();
       return buildProjection();
     },
+    async clearAccountCooldown(channel: string, accountId?: string) {
+      runtimeView = await callBusiness(
+        { kind: "account.cooldown.clear", channel, ...(accountId !== undefined ? { accountId } : {}) },
+        "runtime_settings",
+      );
+      return buildProjection();
+    },
     async discoverChannelModels(input: ApiDiscoveryInput): Promise<DiscoveryResult> {
       return callBusiness({ kind: "channel.models.discover", ...input }, "api_discovery");
     },

@@ -8,7 +8,10 @@ import { createDemoCliSim } from "./demo-cli-sim.ts";
 import {
   createDefaultDemoProjection, createEmptyDemoProjection, createOnboardingDemoProjection,
 } from "./demo-data.ts";
-import { applyDemoSettingsChange, simulateDemoDiscover, simulateDemoTest } from "./demo-runtime.ts";
+import {
+  applyDemoSettingsChange, clearDemoAccountCooldown, pruneExpiredDemoCooldowns,
+  simulateDemoDiscover, simulateDemoTest,
+} from "./demo-runtime.ts";
 import { createDemoToolsAdmin } from "./demo-tools-admin.ts";
 import type {
   ConsoleProjection, ConsoleTransport, GrowthLearning, HireInput, SpecialistScene, TakeoverState,
@@ -69,7 +72,12 @@ export function createDemoTransport(
   return {
     mode: "demo",
     async load() { return state; },
-    async refreshRuntimeView() { return state; },
+    async refreshRuntimeView() {
+      if (state.runtimeView) {
+        state = { ...state, runtimeView: pruneExpiredDemoCooldowns(state.runtimeView) };
+      }
+      return state;
+    },
     async initializeCompany(setup: CompanySetup) {
       const base = createEmptyDemoProjection();
       const nextExec: RoleView = {
@@ -93,6 +101,11 @@ export function createDemoTransport(
       if (!state.runtimeView || !state.cliStatus) return state;
       const next = applyDemoSettingsChange(state.runtimeView, state.cliStatus, change, collectInUseChannels());
       state = { ...state, runtimeView: next.runtimeView, cliStatus: next.cliStatus };
+      return state;
+    },
+    async clearAccountCooldown(channel: string, accountId?: string) {
+      if (!state.runtimeView) return state;
+      state = { ...state, runtimeView: clearDemoAccountCooldown(state.runtimeView, channel, accountId) };
       return state;
     },
     async discoverChannelModels(input: ApiDiscoveryInput) {
