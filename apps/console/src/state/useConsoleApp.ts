@@ -17,6 +17,7 @@ import { isLearningTriggerEvent, useHostLiveSync } from "./useHostLiveSync.ts";
 import { useLearningActions } from "./useLearningActions.ts";
 import { useDesktopActions } from "./useDesktopActions.ts";
 import { usePermissionsActions } from "./usePermissionsActions.ts";
+import { usePhase3Actions } from "./usePhase3Actions.ts";
 import { usePiSessionActions } from "./usePiSessionActions.ts";
 import { usePiSettingsActions } from "./usePiSettingsActions.ts";
 import { useHindsightActions } from "./useHindsightActions.ts";
@@ -556,6 +557,9 @@ export function useConsoleApp() {
   chatApprovalHandlerRef.current = piSession.refreshChatApprovals;
 
   const piSettings = usePiSettingsActions({ transport, setData, showToast, handleApiError });
+  const phase3 = usePhase3Actions({
+    transport, initialized: Boolean(data?.initialized), setData, syncSelectionDefaults, showToast, handleApiError,
+  });
 
   const openImportInFiles = useCallback((importId: string) => {
     setFilesTab("imports");
@@ -565,7 +569,7 @@ export function useConsoleApp() {
   }, []);
 
   return {
-    gate, data, activeStreams, executiveChannels, memorySyncSeq, learning, modelWorkbench, toolsAdmin, hindsight, permissions, desktop, piSession, piSettings,
+    gate, data, activeStreams, executiveChannels, memorySyncSeq, learning, modelWorkbench, toolsAdmin, hindsight, permissions, desktop, piSession, piSettings, phase3,
     view, setView, settingsOpen, setSettingsOpen, settingsTab, setSettingsTab,
     drawerOpen, setDrawerOpen, exampleMenuOpen, setExampleMenuOpen,
     selectedRoleId, setSelectedRoleId, selectedArtifactId, setSelectedArtifactId,

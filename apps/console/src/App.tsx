@@ -133,6 +133,8 @@ export function App() {
           permissions={app.permissions}
           desktop={app.desktop}
           piSettings={app.piSettings}
+          phase3={app.phase3}
+          departments={data.snapshot.departments}
           privateScopes={data.privateScopes}
           memorySyncSeq={app.memorySyncSeq}
           memoryBusyId={app.learning.ruleBusyId}
@@ -358,6 +360,7 @@ export function App() {
                   data={data}
                   activeStreams={app.activeStreams}
                   piSession={app.piSession}
+                  phase3={app.phase3}
                   channels={app.executiveChannels}
                   replyMissionId={app.replyMissionId}
                   importBusyKey={app.toolsAdmin.busyKey}
@@ -397,6 +400,8 @@ export function App() {
                 <DepartmentsView
                   isDemo={isDemo}
                   data={data}
+                  activeStreams={app.activeStreams}
+                  phase3={app.phase3}
                   channels={app.executiveChannels}
                   selectedRoleId={app.selectedRoleId}
                   mobileDetailOpen={app.mobileDetailOpen}
@@ -458,6 +463,7 @@ export function App() {
                   isDemo={isDemo}
                   data={data}
                   hostLearning={app.learning}
+                  phase3={app.phase3}
                   onSetLearningStatus={(id, st) => void app.setLearningStatus(id, st)}
                   onTestLearning={id => void app.testLearning(id)}
                   onAddRule={txt => void app.addRule(txt)}

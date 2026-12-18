@@ -9,6 +9,12 @@ import {
 } from "../../runtime/src/index.ts";
 
 const MAX_STEER_BYTES = 32_768;
+const MAX_TOOL_RESULT_BYTES = 32_768;
+const TOOL_RESULT_HEAD_BYTES = 18_432;
+const TOOL_RESULT_TAIL_BYTES = 12_288;
+const PSEUDO_TOOL_RE = /\[Archived tool records|调用参数原文[:：]|等待你的回复[，,]\s*你可以考虑是否需要继续调用工具/i;
+const PSEUDO_TOOL_RETRY_PROMPT =
+  "刚才输出了纯文本工具记录或占位提示，并未真正调用工具。如需使用工具请直接通过标准工具接口调用，否则直接给出最终结论。";
 
 export type BridgeState = {
   dialog: Obj[] | null;
@@ -16,6 +22,7 @@ export type BridgeState = {
   lastTurn: ApiTurn | null;
   processedResults: number;
   seenMessages: number;
+  pseudoToolRetried: boolean;
   fatalError: unknown;
   terminated: boolean;
 };
@@ -23,7 +30,7 @@ export type BridgeState = {
 export function createBridgeState(): BridgeState {
   return {
     dialog: null, turn: 0, lastTurn: null, processedResults: 0, seenMessages: 0,
-    fatalError: undefined, terminated: false,
+    pseudoToolRetried: false, fatalError: undefined, terminated: false,
   };
 }
 
@@ -36,9 +43,36 @@ function toPiUsage(usage: ApiTurn["usage"]): Usage {
   };
 }
 
+function sliceUtf8Head(buf: Buffer, maxBytes: number): string {
+  let end = Math.min(maxBytes, buf.byteLength);
+  while (end > 0 && (buf[end - 1]! & 0xc0) === 0x80) end--;
+  if (end > 0) {
+    const lead = buf[end - 1]!;
+    const need = lead < 0x80 ? 1 : lead < 0xe0 ? 2 : lead < 0xf0 ? 3 : 4;
+    if (end - 1 + need > maxBytes) end--;
+  }
+  return buf.subarray(0, end).toString("utf8");
+}
+
+function sliceUtf8Tail(buf: Buffer, maxBytes: number): string {
+  let start = Math.max(0, buf.byteLength - maxBytes);
+  while (start < buf.byteLength && (buf[start]! & 0xc0) === 0x80) start++;
+  return buf.subarray(start).toString("utf8");
+}
+
+function clampToolResult(raw: string): string {
+  const buf = Buffer.from(raw, "utf8");
+  if (buf.byteLength <= MAX_TOOL_RESULT_BYTES) return raw;
+  const notice = `\n... [输出过长已截断，原始约 ${buf.byteLength} 字节，仅保留首尾片段] ...\n`;
+  const budget = MAX_TOOL_RESULT_BYTES - Buffer.byteLength(notice, "utf8");
+  const headBytes = Math.min(TOOL_RESULT_HEAD_BYTES, Math.floor(budget * 0.6));
+  const tailBytes = Math.min(TOOL_RESULT_TAIL_BYTES, budget - headBytes);
+  return sliceUtf8Head(buf, headBytes) + notice + sliceUtf8Tail(buf, tailBytes);
+}
+
 function toolResultText(message: ToolResultMessage): string {
   const text = message.content.map(part => part.type === "text" ? part.text : "").join("");
-  return text || "null";
+  return text ? clampToolResult(text) : "null";
 }
 
 function textOfMessage(message: Message): string {
@@ -186,7 +220,15 @@ export function createPiStreamSimple(ctx: ModelContext, signal: AbortSignal, io:
           : io;
 
         const mergedSignal = options?.signal ? AbortSignal.any([signal, options.signal]) : signal;
-        const apiTurn = await executeDirectTurn(ctx, mergedSignal, turnIo, state.dialog, state.turn);
+        let apiTurn = await executeDirectTurn(ctx, mergedSignal, turnIo, state.dialog, state.turn);
+        if (turnIo.tools.length > 0 && apiTurn.calls.length === 0 && !state.pseudoToolRetried &&
+          state.turn + 1 < 32 && PSEUDO_TOOL_RE.test(apiTurn.text)) {
+          state.pseudoToolRetried = true;
+          state.turn++;
+          state.dialog.push(vendorMessage(kind, "assistant", apiTurn.text));
+          state.dialog.push(vendorMessage(kind, "user", PSEUDO_TOOL_RETRY_PROMPT));
+          apiTurn = await executeDirectTurn(ctx, mergedSignal, turnIo, state.dialog, state.turn);
+        }
         if (apiTurn.calls.length > 0) {
           if (ctx.oneShot || !apiTurn.calls.every(call => turnIo.tools.some(tool => tool.name === call.name))) {
             throw new RuntimeError("tool_denied", "denied");

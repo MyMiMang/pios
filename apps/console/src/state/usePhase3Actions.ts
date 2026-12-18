@@ -1,0 +1,419 @@
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import type {
+  EvolutionEffectView, ExtChannelInput, ExtChannelView, MessageId, RoleId, RoutineInput,
+  RoutineView, VoiceConfigPatch, VoiceConfigView,
+} from "@pios/contracts";
+import { isConsoleApiError } from "../api/ipc-errors.ts";
+import type { ConsoleProjection, ConsoleTransport } from "../api/types.ts";
+import { makeClientId } from "./console-helpers.ts";
+import type { ActionResult } from "./usePiSettingsActions.ts";
+
+export interface DirectChatTurn {
+  readonly id: string;
+  readonly roleId: RoleId;
+  readonly messageId: MessageId | null;
+  readonly prompt: string;
+  readonly reply: string | null;
+  readonly createdAt: number;
+  readonly pending: boolean;
+}
+
+interface UsePhase3ActionsParams {
+  readonly transport: ConsoleTransport | null;
+  readonly initialized: boolean;
+  readonly setData: Dispatch<SetStateAction<ConsoleProjection | null>>;
+  readonly syncSelectionDefaults: (proj: ConsoleProjection) => void;
+  readonly showToast: (msg: string) => void;
+  readonly handleApiError: (err: unknown) => Promise<void>;
+}
+
+const SAFE_AUDIO_MIME_RE = /^audio\/(?:mpeg|mp3|wav|x-wav|webm|ogg|mp4|m4a|aac|flac)$/i;
+const VALID_BASE64_RE = /^[A-Za-z0-9+/=\s]+$/;
+
+export function usePhase3Actions({
+  transport,
+  initialized,
+  setData,
+  syncSelectionDefaults,
+  showToast,
+  handleApiError,
+}: UsePhase3ActionsParams) {
+  const [routines, setRoutines] = useState<readonly RoutineView[]>([]);
+  const [routineBusyKey, setRoutineBusyKey] = useState<string | null>(null);
+
+  const [voiceConfig, setVoiceConfig] = useState<VoiceConfigView | null>(null);
+  const [voiceBusyKey, setVoiceBusyKey] = useState<string | null>(null);
+  const [speakingId, setSpeakingId] = useState<string | null>(null);
+
+  const [extChannels, setExtChannels] = useState<readonly ExtChannelView[]>([]);
+  const [channelBusyKey, setChannelBusyKey] = useState<string | null>(null);
+
+  const [evolutionEffects, setEvolutionEffects] = useState<readonly EvolutionEffectView[]>([]);
+  const [reflectBusy, setReflectBusy] = useState(false);
+
+  const [directTurns, setDirectTurns] = useState<readonly DirectChatTurn[]>([]);
+  const [directSendingRoleId, setDirectSendingRoleId] = useState<RoleId | null>(null);
+
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const p3 = transport?.phase3 ?? null;
+
+  const stopAudio = useCallback(() => {
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current = null;
+    }
+    setSpeakingId(null);
+  }, []);
+
+  const refreshVoiceConfig = useCallback(async (): Promise<VoiceConfigView | null> => {
+    if (!p3) return null;
+    try {
+      const cfg = await p3.getVoiceConfig();
+      setVoiceConfig(cfg);
+      return cfg;
+    } catch {
+      return null;
+    }
+  }, [p3]);
+
+  const refreshRoutines = useCallback(async (): Promise<readonly RoutineView[]> => {
+    if (!p3) return [];
+    setRoutineBusyKey("list");
+    try {
+      const list = await p3.listRoutines();
+      setRoutines(list);
+      return list;
+    } catch {
+      return [];
+    } finally {
+      setRoutineBusyKey(null);
+    }
+  }, [p3]);
+
+  const refreshExtChannels = useCallback(async (): Promise<readonly ExtChannelView[]> => {
+    if (!p3) return [];
+    setChannelBusyKey("list");
+    try {
+      const list = await p3.listExtChannels();
+      setExtChannels(list);
+      return list;
+    } catch {
+      return [];
+    } finally {
+      setChannelBusyKey(null);
+    }
+  }, [p3]);
+
+  const refreshEvolutionEffects = useCallback(async (): Promise<readonly EvolutionEffectView[]> => {
+    if (!p3 || !initialized) return [];
+    try {
+      const list = await p3.listEvolutionEffects();
+      setEvolutionEffects(list);
+      return list;
+    } catch {
+      return [];
+    }
+  }, [p3, initialized]);
+
+  // Hydrate voice config & effects once transport is ready so ChatView knows whether to show voice actions.
+  useEffect(() => {
+    if (!p3) return;
+    void refreshVoiceConfig();
+    if (initialized) void refreshEvolutionEffects();
+  }, [p3, initialized, refreshVoiceConfig, refreshEvolutionEffects]);
+
+  useEffect(() => () => { stopAudio(); }, [stopAudio]);
+
+  const saveRoutine = useCallback(async (input: RoutineInput): Promise<ActionResult<RoutineView>> => {
+    if (!p3) return { ok: false, message: "当前环境暂不支持定时任务。" };
+    setRoutineBusyKey(input.id ? `save:${input.id}` : "save:new");
+    try {
+      const saved = await p3.putRoutine(input);
+      const list = await p3.listRoutines();
+      setRoutines(list);
+      showToast(input.id ? `已更新定时任务「${saved.name}」` : `已新建定时任务「${saved.name}」`);
+      return { ok: true, value: saved };
+    } catch (err) {
+      await handleApiError(err);
+      return { ok: false, message: isConsoleApiError(err) ? err.userMessage : "保存定时任务失败，请检查周期和指令。" };
+    } finally {
+      setRoutineBusyKey(null);
+    }
+  }, [p3, showToast, handleApiError]);
+
+  const toggleRoutine = useCallback(async (id: string, enabled: boolean): Promise<boolean> => {
+    if (!p3) return false;
+    setRoutineBusyKey(`toggle:${id}`);
+    try {
+      const next = await p3.toggleRoutine(id, enabled);
+      setRoutines(prev => prev.map(r => (r.id === id ? next : r)));
+      showToast(enabled ? `已启用定时任务「${next.name}」` : `已暂停定时任务「${next.name}」`);
+      return true;
+    } catch (err) {
+      await handleApiError(err);
+      return false;
+    } finally {
+      setRoutineBusyKey(null);
+    }
+  }, [p3, showToast, handleApiError]);
+
+  const removeRoutine = useCallback(async (id: string, name?: string): Promise<boolean> => {
+    if (!p3) return false;
+    setRoutineBusyKey(`rm:${id}`);
+    try {
+      await p3.removeRoutine(id);
+      setRoutines(prev => prev.filter(r => r.id !== id));
+      showToast(name ? `已删除定时任务「${name}」` : "已删除该定时任务");
+      return true;
+    } catch (err) {
+      await handleApiError(err);
+      return false;
+    } finally {
+      setRoutineBusyKey(null);
+    }
+  }, [p3, showToast, handleApiError]);
+
+  const runRoutineNow = useCallback(async (id: string): Promise<boolean> => {
+    if (!p3) return false;
+    setRoutineBusyKey(`run:${id}`);
+    try {
+      const res = await p3.runRoutineNow(id);
+      setRoutines(prev => prev.map(r => (r.id === id ? res.routine : r)));
+      showToast(`已立即触发「${res.routine.name}」`);
+      return true;
+    } catch (err) {
+      await handleApiError(err);
+      return false;
+    } finally {
+      setRoutineBusyKey(null);
+    }
+  }, [p3, showToast, handleApiError]);
+
+  const saveVoiceConfig = useCallback(async (patch: VoiceConfigPatch, toastText?: string): Promise<ActionResult<VoiceConfigView>> => {
+    if (!p3) return { ok: false, message: "当前环境暂不支持语音设置。" };
+    setVoiceBusyKey("save");
+    try {
+      const next = await p3.setVoiceConfig(patch);
+      setVoiceConfig(next);
+      if (toastText) showToast(toastText);
+      return { ok: true, value: next };
+    } catch (err) {
+      await handleApiError(err);
+      return { ok: false, message: isConsoleApiError(err) ? err.userMessage : "保存语音设置失败，请检查接口地址与参数。" };
+    } finally {
+      setVoiceBusyKey(null);
+    }
+  }, [p3, showToast, handleApiError]);
+
+  const speakText = useCallback(async (text: string, itemId = "preview"): Promise<boolean> => {
+    if (!p3) return false;
+    const clean = text.trim().slice(0, 1900);
+    if (!clean) return false;
+    if (speakingId === itemId) {
+      stopAudio();
+      return true;
+    }
+    stopAudio();
+    setSpeakingId(itemId);
+    setVoiceBusyKey(`speak:${itemId}`);
+    try {
+      const res = await p3.speakVoice(clean);
+      if (res.audioBase64 && res.mediaType && SAFE_AUDIO_MIME_RE.test(res.mediaType) && VALID_BASE64_RE.test(res.audioBase64)) {
+        const audio = new Audio(`data:${res.mediaType};base64,${res.audioBase64.replace(/\s+/g, "")}`);
+        audioRef.current = audio;
+        audio.onended = () => { if (audioRef.current === audio) stopAudio(); };
+        audio.onerror = () => { if (audioRef.current === audio) stopAudio(); };
+        await audio.play();
+      } else {
+        setSpeakingId(null);
+        if (transport?.mode === "demo") {
+          showToast("演示模式已模拟语音朗读；桌面端将使用系统语音或你配置的语音接口朗读");
+        }
+      }
+      return true;
+    } catch (err) {
+      stopAudio();
+      await handleApiError(err);
+      return false;
+    } finally {
+      setVoiceBusyKey(null);
+    }
+  }, [p3, speakingId, stopAudio, transport?.mode, showToast, handleApiError]);
+
+  const transcribeAudio = useCallback(async (audioBase64: string, mediaType: string): Promise<string | null> => {
+    if (!p3) return null;
+    setVoiceBusyKey("transcribe");
+    try {
+      const res = await p3.transcribeVoice(audioBase64, mediaType);
+      const out = res.text.trim();
+      if (!out) showToast("没有识别到清晰语音，请再试一次");
+      return out || null;
+    } catch (err) {
+      await handleApiError(err);
+      return null;
+    } finally {
+      setVoiceBusyKey(null);
+    }
+  }, [p3, showToast, handleApiError]);
+
+  const saveExtChannel = useCallback(async (channel: ExtChannelInput): Promise<ActionResult<ExtChannelView>> => {
+    if (!p3) return { ok: false, message: "当前环境暂不支持外部渠道。" };
+    setChannelBusyKey(channel.id ? `save:${channel.id}` : "save:new");
+    try {
+      const saved = await p3.putExtChannel(channel);
+      const list = await p3.listExtChannels();
+      setExtChannels(list);
+      showToast(channel.id ? `已更新外部渠道「${saved.name}」` : `已添加外部渠道「${saved.name}」`);
+      return { ok: true, value: saved };
+    } catch (err) {
+      await handleApiError(err);
+      return { ok: false, message: isConsoleApiError(err) ? err.userMessage : "保存外部渠道失败，请核对地址或凭据。" };
+    } finally {
+      setChannelBusyKey(null);
+    }
+  }, [p3, showToast, handleApiError]);
+
+  const removeExtChannel = useCallback(async (id: string, name?: string): Promise<boolean> => {
+    if (!p3) return false;
+    setChannelBusyKey(`rm:${id}`);
+    try {
+      await p3.removeExtChannel(id);
+      setExtChannels(prev => prev.filter(c => c.id !== id));
+      showToast(name ? `已删除外部渠道「${name}」` : "已删除该外部渠道");
+      return true;
+    } catch (err) {
+      await handleApiError(err);
+      return false;
+    } finally {
+      setChannelBusyKey(null);
+    }
+  }, [p3, showToast, handleApiError]);
+
+  const testExtChannel = useCallback(async (id: string): Promise<ExtChannelView | null> => {
+    if (!p3) return null;
+    setChannelBusyKey(`test:${id}`);
+    try {
+      const updated = await p3.testExtChannel(id);
+      setExtChannels(prev => prev.map(c => (c.id === id ? updated : c)));
+      showToast(updated.lastTestOk ? `渠道「${updated.name}」连通测试成功` : `渠道「${updated.name}」未连通，请检查地址与网络`);
+      return updated;
+    } catch (err) {
+      await handleApiError(err);
+      return null;
+    } finally {
+      setChannelBusyKey(null);
+    }
+  }, [p3, showToast, handleApiError]);
+
+  const sendExtChannelMessage = useCallback(async (id: string, text: string): Promise<boolean> => {
+    if (!p3) return false;
+    setChannelBusyKey(`send:${id}`);
+    try {
+      await p3.sendExtChannel(id, text);
+      showToast("测试消息已发送成功");
+      return true;
+    } catch (err) {
+      await handleApiError(err);
+      return false;
+    } finally {
+      setChannelBusyKey(null);
+    }
+  }, [p3, showToast, handleApiError]);
+
+  const runEvolutionReflect = useCallback(async (): Promise<void> => {
+    if (!p3 || reflectBusy) return;
+    setReflectBusy(true);
+    try {
+      const { result, projection } = await p3.reflectEvolution();
+      if (projection) {
+        setData(projection);
+        syncSelectionDefaults(projection);
+      }
+      if (result.created.length > 0) {
+        showToast(`已根据真实退回/异常记录起草 ${result.created.length} 条改进建议，请先验证再决定是否生效`);
+      } else if (result.skippedReason === "no_new_evidence") {
+        showToast("最近没有新增返工或失败记录，暂不需要生成改进建议");
+      } else {
+        showToast("本次复盘未产生新的改进建议");
+      }
+      void refreshEvolutionEffects();
+    } catch (err) {
+      await handleApiError(err);
+    } finally {
+      setReflectBusy(false);
+    }
+  }, [p3, reflectBusy, setData, syncSelectionDefaults, showToast, handleApiError, refreshEvolutionEffects]);
+
+  const sendDirectRoleMessage = useCallback(async (
+    roleId: RoleId,
+    roleTitle: string,
+    text: string,
+  ): Promise<boolean> => {
+    const clean = text.trim();
+    if (!transport || !clean || directSendingRoleId !== null) return false;
+    setDirectSendingRoleId(roleId);
+    const localId = `direct-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    try {
+      if (transport.mode === "demo" || !transport.submitMessage) {
+        const reply = `收到，我是「${roleTitle}」。关于「${clean.slice(0, 48)}${clean.length > 48 ? "…" : ""}」，我已记下并结合手头职责优先核对，有进展会第一时间同步在这里。`;
+        setDirectTurns(prev => [
+          ...prev.slice(-29),
+          { id: localId, roleId, messageId: null, prompt: clean, reply, createdAt: Date.now(), pending: false },
+        ]);
+        showToast(`已向「${roleTitle}」发送直聊消息`);
+        return true;
+      }
+      const res = await transport.submitMessage({
+        clientId: makeClientId(),
+        content: clean,
+        targetRoleId: roleId,
+      });
+      setData(res.projection);
+      syncSelectionDefaults(res.projection);
+      setDirectTurns(prev => [
+        ...prev.slice(-29),
+        { id: localId, roleId, messageId: res.receipt.id, prompt: clean, reply: null, createdAt: Date.now(), pending: true },
+      ]);
+      return true;
+    } catch (err) {
+      await handleApiError(err);
+      return false;
+    } finally {
+      setDirectSendingRoleId(null);
+    }
+  }, [transport, directSendingRoleId, setData, syncSelectionDefaults, showToast, handleApiError]);
+
+  return {
+    routines,
+    routineBusyKey,
+    refreshRoutines,
+    saveRoutine,
+    toggleRoutine,
+    removeRoutine,
+    runRoutineNow,
+    voiceConfig,
+    voiceBusyKey,
+    speakingId,
+    refreshVoiceConfig,
+    saveVoiceConfig,
+    speakText,
+    stopAudio,
+    transcribeAudio,
+    extChannels,
+    channelBusyKey,
+    refreshExtChannels,
+    saveExtChannel,
+    removeExtChannel,
+    testExtChannel,
+    sendExtChannelMessage,
+    evolutionEffects,
+    reflectBusy,
+    refreshEvolutionEffects,
+    runEvolutionReflect,
+    directTurns,
+    directSendingRoleId,
+    sendDirectRoleMessage,
+  };
+}
+
+export type Phase3Actions = ReturnType<typeof usePhase3Actions>;

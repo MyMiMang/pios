@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { crc32, deflateRawSync } from "node:zlib";
 import { PRODUCT_MANIFEST } from "@pios/contracts";
 import { commandClient } from "@pios/platform";
 import { RuntimeError } from "@pios/runtime";
 import { startHost } from "../apps/desktop/host.ts";
 import { downloadAsset } from "../packages/platform/src/managed-install.ts";
+import { unpackZip } from "../packages/platform/src/managed-zip.ts";
 import { driverTarget } from "../packages/runtime/src/transport.ts";
 import { archive, asset, entry, finished, installed } from "./runtime-cli-fixtures.ts";
 import { ok, server } from "./runtime-support.ts";
@@ -156,4 +158,65 @@ test("指定固定代理后镜像也必须走 CONNECT，拒绝后不尝试任何
   ok(await call({ ...admin, proxyId: "bound" }));
   assert.equal((await settled(call)).error, "proxy_unavailable");
   assert.equal(tunnels, 1);
+});
+
+function buildDataDescriptorZip(name: string, content: Buffer, localCrc: number, localComp: number, localSize: number) {
+  const nameBuf = Buffer.from(name, "utf8");
+  const compressed = deflateRawSync(content);
+  const sum = crc32(content) >>> 0;
+  const comp = compressed.length;
+  const size = content.length;
+  // Info-ZIP Extended Timestamp (0x5455, 5B payload) + Info-ZIP New Unix (0x7875, 11B payload)
+  const extra = Buffer.alloc(9 + 15);
+  extra.writeUInt16LE(0x5455, 0); extra.writeUInt16LE(5, 2); extra[4] = 1; extra.writeUInt32LE(1_766_000_000, 5);
+  extra.writeUInt16LE(0x7875, 9); extra.writeUInt16LE(11, 11); extra[13] = 1;
+  extra[14] = 4; extra.writeUInt32LE(501, 15); extra[19] = 4; extra.writeUInt32LE(20, 20);
+
+  const lfh = Buffer.alloc(30);
+  lfh.writeUInt32LE(0x04034b50, 0); lfh.writeUInt16LE(20, 4); lfh.writeUInt16LE(8, 6); lfh.writeUInt16LE(8, 8);
+  lfh.writeUInt32LE(localCrc >>> 0, 14); lfh.writeUInt32LE(localComp >>> 0, 18); lfh.writeUInt32LE(localSize >>> 0, 22);
+  lfh.writeUInt16LE(nameBuf.length, 26); lfh.writeUInt16LE(extra.length, 28);
+
+  const dd = Buffer.alloc(16);
+  dd.writeUInt32LE(0x08074b50, 0); dd.writeUInt32LE(sum, 4); dd.writeUInt32LE(comp, 8); dd.writeUInt32LE(size, 12);
+
+  const localRecord = Buffer.concat([lfh, nameBuf, extra, compressed, dd]);
+  const cdh = Buffer.alloc(46);
+  cdh.writeUInt32LE(0x02014b50, 0); cdh.writeUInt16LE((3 << 8) | 20, 4); cdh.writeUInt16LE(20, 6);
+  cdh.writeUInt16LE(8, 8); cdh.writeUInt16LE(8, 10);
+  cdh.writeUInt32LE(sum, 16); cdh.writeUInt32LE(comp, 20); cdh.writeUInt32LE(size, 24);
+  cdh.writeUInt16LE(nameBuf.length, 28); cdh.writeUInt16LE(extra.length, 30);
+  cdh.writeUInt32LE((0o100644 << 16) >>> 0, 38); cdh.writeUInt32LE(0, 42);
+  const cd = Buffer.concat([cdh, nameBuf, extra]);
+
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0); eocd.writeUInt16LE(1, 8); eocd.writeUInt16LE(1, 10);
+  eocd.writeUInt32LE(cd.length, 12); eocd.writeUInt32LE(localRecord.length, 16);
+  return Buffer.concat([localRecord, cd, eocd]);
+}
+
+test("unpackZip 兼容 macOS FlashRank data descriptor（local crc=0, comp=0, size=真实大小），仍严格拒绝冲突与伪造 crc", async t => {
+  const base = fixture(t).testBase;
+  const payload = Buffer.from("flashrank-onnx-model-bytes-payload-1234567890", "utf8");
+  const entryName = "ms-marco-MiniLM-L-12-v2/flashrank-MiniLM-L-12-v2_Q.onnx";
+  const match = (p: string) => p.startsWith("ms-marco-MiniLM-L-12-v2/") && p.endsWith(".onnx");
+
+  const validZip = join(base, "valid.zip");
+  const validDest = join(base, "out-valid");
+  mkdirSync(validDest, { mode: 0o700 });
+  writeFileSync(validZip, buildDataDescriptorZip(entryName, payload, 0, 0, payload.length), { mode: 0o600 });
+  await unpackZip(validZip, validDest, match, signal());
+  assert.deepEqual(readFileSync(join(validDest, entryName)), payload);
+
+  const badSizeZip = join(base, "bad-size.zip");
+  const badSizeDest = join(base, "out-bad-size");
+  mkdirSync(badSizeDest, { mode: 0o700 });
+  writeFileSync(badSizeZip, buildDataDescriptorZip(entryName, payload, 0, 0, payload.length + 1), { mode: 0o600 });
+  await assert.rejects(unpackZip(badSizeZip, badSizeDest, match, signal()), /unsafe_archive/);
+
+  const badCrcZip = join(base, "bad-crc.zip");
+  const badCrcDest = join(base, "out-bad-crc");
+  mkdirSync(badCrcDest, { mode: 0o700 });
+  writeFileSync(badCrcZip, buildDataDescriptorZip(entryName, payload, 1, 0, payload.length), { mode: 0o600 });
+  await assert.rejects(unpackZip(badCrcZip, badCrcDest, match, signal()), /unsafe_archive/);
 });

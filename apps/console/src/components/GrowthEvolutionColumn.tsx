@@ -1,5 +1,7 @@
 import { useState } from "react";
-import type { EvolutionView, ProposalId, ProposalInput, ProposalView } from "@pios/contracts";
+import type {
+  EvolutionEffectView, EvolutionView, ProposalId, ProposalInput, ProposalView,
+} from "@pios/contracts";
 import {
   formatCheckLabel, formatProposalKindLabel, formatProposalStatusInfo, formatShortDateTime,
   type PrivateScopeOption,
@@ -8,14 +10,32 @@ import { GrowthProposeCard } from "./GrowthProposeCard.tsx";
 
 interface GrowthEvolutionColumnProps {
   readonly evolution: EvolutionView | null;
+  readonly effects: readonly EvolutionEffectView[];
+  readonly reflectBusy: boolean;
   readonly privateScopes: readonly PrivateScopeOption[];
   readonly busyId: string | null;
+  readonly onReflect: () => Promise<void>;
   readonly onPropose: (proposal: ProposalInput) => Promise<boolean>;
   readonly onVerify: (id: ProposalId, expectedRev: number) => Promise<void>;
   readonly onTrial: (id: ProposalId, expectedRev: number, limit: number, days: number) => Promise<boolean>;
   readonly onAdopt: (id: ProposalId, expectedRev: number) => Promise<void>;
   readonly onRevert: (id: ProposalId, expectedRev: number) => Promise<void>;
   readonly onDismiss: (id: ProposalId, expectedRev: number) => Promise<void>;
+}
+
+function formatEffectText(effect: EvolutionEffectView): { readonly tone: "ok" | "muted"; readonly label: string } {
+  if (effect.status === "reverted") {
+    const at = effect.revertedAt ? `（${formatShortDateTime(effect.revertedAt)}）` : "";
+    return { tone: "muted", label: `已撤回停用${at}` };
+  }
+  if (effect.skillId) {
+    const ver = effect.skillVersion ? ` v${effect.skillVersion}` : "";
+    return { tone: "ok", label: `已发布为技能「${effect.skillId}」${ver}` };
+  }
+  if (effect.ruleId) {
+    return { tone: "ok", label: "已生效为长期规矩" };
+  }
+  return { tone: "ok", label: "已实际生效" };
 }
 
 const TRIAL_PRESETS = [
@@ -26,8 +46,11 @@ const TRIAL_PRESETS = [
 
 export function GrowthEvolutionColumn({
   evolution,
+  effects,
+  reflectBusy,
   privateScopes,
   busyId,
+  onReflect,
   onPropose,
   onVerify,
   onTrial,
@@ -41,6 +64,8 @@ export function GrowthEvolutionColumn({
 
   const proposals = evolution?.proposals ?? [];
   const evidence = evolution?.evidence ?? [];
+  const effectByProposal = new Map<ProposalId, EvolutionEffectView>();
+  for (const ef of effects) effectByProposal.set(ef.proposalId, ef);
 
   const renderProposalCard = (p: ProposalView) => {
     const statusInfo = formatProposalStatusInfo(p);
@@ -56,6 +81,8 @@ export function GrowthEvolutionColumn({
           : "";
     const evalInfo = p.evaluation;
     const uncovCases = evalInfo ? evalInfo.cases.filter(c => c.missing.length > 0) : [];
+    const effect = effectByProposal.get(p.id) ?? null;
+    const effectBadge = effect ? formatEffectText(effect) : null;
 
     return (
       <article
@@ -193,6 +220,14 @@ export function GrowthEvolutionColumn({
 
         <div className="proposal-meta-bar">
           <div className="chip-group">
+            {effectBadge && (
+              <span
+                className={`tag ${effectBadge.tone === "ok" ? "tag-ok" : ""}`}
+                data-proposal-effect={p.id}
+              >
+                {effectBadge.label}
+              </span>
+            )}
             {p.checks.map(c => (
               <span key={c} className="tag">核查：{formatCheckLabel(c)}</span>
             ))}
@@ -303,9 +338,20 @@ export function GrowthEvolutionColumn({
 
   return (
     <div className="growth-col scroller" data-host-evolution="true">
-      <div className="section-head">
-        <h2>派司最近学到的改进</h2>
-        <p>只有真的遇到过返工或问题才会提改进，先回放核验、再小范围试用，不满意随时一键撤回。</p>
+      <div className="section-head growth-head-row">
+        <div>
+          <h2>派司最近学到的改进</h2>
+          <p>只有真的遇到过返工或问题才会提改进，先回放核验、再小范围试用，不满意随时一键撤回。</p>
+        </div>
+        <button
+          type="button"
+          id="btn-evolution-reflect"
+          className="btn btn-sm btn-soft"
+          disabled={reflectBusy || busyId !== null}
+          onClick={() => void onReflect()}
+        >
+          {reflectBusy ? "正在复盘…" : "AI 自动复盘"}
+        </button>
       </div>
 
       {evidence.length > 0 && (

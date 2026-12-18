@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-  PRODUCT_MANIFEST as product, type CliStatus, type Company, type HostDriverStatus,
-  type McpExtensionView, type MemoryId, type MemoryPartition, type MemoryView, type PiSkillCatalog,
-  type PrivateScope, type RoleView, type RuntimeView, type SkillSummary, type ToolCapabilities,
-  type ToolPolicy, type ToolSwitches,
+  PRODUCT_MANIFEST as product, type CliStatus, type Company, type DepartmentView,
+  type HostDriverStatus, type McpExtensionView, type MemoryId, type MemoryPartition,
+  type MemoryView, type PiSkillCatalog, type PrivateScope, type RoleView, type RuntimeView,
+  type SkillSummary, type ToolCapabilities, type ToolPolicy, type ToolSwitches,
 } from "@pios/contracts";
 import type { PrivateScopeOption } from "../api/learning-format.ts";
 import type { JumpTarget } from "../api/permissions-format.ts";
@@ -14,6 +14,7 @@ import type { DesktopActions } from "../state/useDesktopActions.ts";
 import type { HindsightActions } from "../state/useHindsightActions.ts";
 import type { ModelWorkbenchActions } from "../state/useModelWorkbenchActions.ts";
 import type { PermissionsActions } from "../state/usePermissionsActions.ts";
+import type { Phase3Actions } from "../state/usePhase3Actions.ts";
 import type { PiSettingsActions } from "../state/usePiSettingsActions.ts";
 import type { ToolsAdminActions } from "../state/useToolsAdminActions.ts";
 import { FullAccessBadge } from "./FullAccessBadge.tsx";
@@ -47,6 +48,8 @@ interface SettingsWorkbenchProps {
   readonly permissions: PermissionsActions;
   readonly desktop: DesktopActions;
   readonly piSettings: PiSettingsActions;
+  readonly phase3: Phase3Actions;
+  readonly departments: readonly DepartmentView[];
   readonly privateScopes: readonly PrivateScopeOption[];
   readonly memorySyncSeq: number;
   readonly memoryBusyId: string | null;
@@ -96,8 +99,8 @@ const NAV_GROUPS: readonly NavGroupDef[] = [
   {
     heading: "应用",
     items: [
-      { id: "general", label: "常规", keywords: "外观 主题 浅色 深色 工作目录 workspace 权限 完全权限 完整访问 能力 浏览器 助理电脑 本机操控 确认 外发 文件", icon: <SlidersIcon /> },
-      { id: "models", label: "模型与连接", keywords: "模型 渠道 账号 api 反重力 antigravity codex claude opencode 额度 切号 固定代理 代理 proxy 出口 节点", icon: <CpuIcon /> },
+      { id: "general", label: "常规", keywords: "外观 主题 浅色 深色 工作目录 workspace 权限 完全权限 完整访问 能力 浏览器 助理电脑 本机操控 确认 外发 文件 定时任务 定时 例行 routine 语音 朗读 识别 tts stt", icon: <SlidersIcon /> },
+      { id: "models", label: "模型与连接", keywords: "模型 渠道 账号 api 反重力 antigravity codex claude opencode 额度 切号 固定代理 代理 proxy 出口 节点 外部渠道 飞书 telegram webhook 通知", icon: <CpuIcon /> },
       { id: "tools", label: "工具与电脑", keywords: "助理电脑 桌面 镜像 画面 开机 接管 文件互传 本机 操控 驱动 macos 辅助功能 屏幕录制 外部扩展 mcp stdio http", icon: <WrenchIcon /> },
       { id: "skills", label: "技能与模板", keywords: "技能 skill.md 文件夹 zip 导入 /skill 目录 提示词 模板 prompt 规范 清单", icon: <BookIcon /> },
       { id: "memory", label: "记忆与数据", keywords: "记忆 数据 hindsight 语义 检索 脱敏 经验 规矩 镜像 向量 模型", icon: <DbIcon /> },
@@ -130,6 +133,8 @@ export function SettingsWorkbench({
   permissions,
   desktop,
   piSettings,
+  phase3,
+  departments,
   privateScopes,
   memorySyncSeq,
   memoryBusyId,
@@ -196,6 +201,21 @@ export function SettingsWorkbench({
       }))
       .filter(group => group.items.length > 0);
   }, [navQuery]);
+
+  const roleOptions = useMemo(
+    () => departments
+      .filter(d => d.lifecycle !== "archived")
+      .flatMap(d => [d.head, ...d.specialists])
+      .filter(r => r.status === "active")
+      .map(r => {
+        const dept = departments.find(d => d.id === r.departmentId);
+        return {
+          id: r.id,
+          label: dept ? `${dept.name} · ${r.profile.title}` : r.profile.title,
+        };
+      }),
+    [departments],
+  );
 
   const handleNavigateTools = (target: JumpTarget) => {
     setToolsSubTab(target === "driver" ? "host" : "computer");
@@ -286,6 +306,9 @@ export function SettingsWorkbench({
               policySavingKey={policySavingKey}
               permissions={permissions}
               piSettings={piSettings}
+              phase3={phase3}
+              roleOptions={roleOptions}
+              proxies={runtimeView?.proxies ?? []}
               themePref={themePref}
               onSetTheme={onSetTheme}
               onToggleToolSwitch={onToggleToolSwitch}
@@ -302,6 +325,7 @@ export function SettingsWorkbench({
               company={company}
               executive={executive}
               actions={modelActions}
+              phase3={phase3}
             />
           )}
 

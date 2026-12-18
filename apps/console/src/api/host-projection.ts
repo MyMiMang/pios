@@ -270,11 +270,20 @@ export function projectHostSnapshot(params: {
     }
   }
 
+  const deptProfileHeads = new Set<VersionId>();
+  for (const dept of snapshot.departments) {
+    deptProfileHeads.add(dept.head.profileHead);
+    for (const sp of dept.specialists) deptProfileHeads.add(sp.profileHead);
+  }
   const attachedMissionIds = new Set<string>();
   const attachedApprovalIds = new Set<string>();
   const chat: ChatItem[] = [];
 
   for (const msg of snapshot.messages) {
+    // Keep direct role-targeted messages in the department direct-chat panel instead of main chat.
+    if (deptProfileHeads.has(msg.executiveRoleVersionId) && msg.executiveRoleVersionId !== snapshot.executive.profileHead) {
+      continue;
+    }
     const fileLabels = msg.attachments.map(attId => {
       const art = artifactById.get(attId);
       return art ? `${art.title}（第 ${art.version} 版）` : `附件 ${attId.slice(0, 8)}`;

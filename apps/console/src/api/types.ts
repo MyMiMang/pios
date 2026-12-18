@@ -11,6 +11,7 @@ import type {
   ToolPolicy, ToolSwitches, WorkerScene,
 } from "@pios/contracts";
 import type { PrivateScopeOption } from "./learning-format.ts";
+import type { Phase3Transport } from "./phase3-types.ts";
 import type { PiExtrasTransport } from "./pi-extras-types.ts";
 
 export type NavView = "chat" | "departments" | "files" | "growth";
@@ -40,6 +41,8 @@ export interface StreamDraft {
   readonly attempt: number;
   readonly messageId: MessageId | null;
   readonly missionId: MissionId | null;
+  readonly roleId?: RoleId;
+  readonly roleTitle?: string;
   readonly text: string;
 }
 
@@ -223,6 +226,7 @@ export interface ConsoleTransport {
   readonly hindsight?: HindsightTransport;
   readonly permissions?: PermissionsTransport;
   readonly pi?: PiExtrasTransport;
+  readonly phase3?: Phase3Transport;
   load(): Promise<ConsoleProjection>;
   refreshRuntimeView?(): Promise<ConsoleProjection>;
   refreshScenes?(): Promise<ConsoleProjection>;

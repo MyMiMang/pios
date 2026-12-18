@@ -4,13 +4,15 @@ import {
 } from "@pios/contracts";
 import { isCliChannelKind } from "../api/catalog.ts";
 import type { ModelWorkbenchActions } from "../state/useModelWorkbenchActions.ts";
+import type { Phase3Actions } from "../state/usePhase3Actions.ts";
 import { ApiChannelComposer } from "./ApiChannelComposer.tsx";
 import { ApiChannelsManager } from "./ApiChannelsManager.tsx";
 import { CliToolsSection } from "./CliToolsSection.tsx";
+import { ExtChannelsSection } from "./ExtChannelsSection.tsx";
 import { SettingsAllowedModelsCard } from "./SettingsAllowedModelsCard.tsx";
 import { SettingsProxiesCard } from "./SettingsProxiesCard.tsx";
 
-export type ModelsTopSegment = "models" | "proxies";
+export type ModelsTopSegment = "models" | "proxies" | "channels";
 type ModelsSubTab = "api" | "cli";
 
 interface SettingsModelsPanelProps {
@@ -21,6 +23,7 @@ interface SettingsModelsPanelProps {
   readonly company: Company;
   readonly executive: RoleView;
   readonly actions: ModelWorkbenchActions;
+  readonly phase3: Phase3Actions;
 }
 
 export function SettingsModelsPanel({
@@ -31,6 +34,7 @@ export function SettingsModelsPanel({
   company,
   executive,
   actions,
+  phase3,
 }: SettingsModelsPanelProps) {
   const [activeTab, setActiveTab] = useState<ModelsSubTab>("api");
   const [showAddApi, setShowAddApi] = useState(false);
@@ -47,7 +51,7 @@ export function SettingsModelsPanel({
         <div>
           <h1>模型与连接</h1>
           <p className="settings-sub">
-            一站管理 API 渠道、官方订阅工具与固定出口代理；所有密钥写入后均不回显。
+            一站管理 API 渠道、官方订阅工具、固定代理与外部通知渠道；所有密钥写入后均不回显。
           </p>
         </div>
       </div>
@@ -75,9 +79,29 @@ export function SettingsModelsPanel({
         >
           固定代理{runtimeView && runtimeView.proxies.length > 0 ? ` (${runtimeView.proxies.length})` : ""}
         </button>
+        <button
+          type="button"
+          role="tab"
+          className="seg-btn"
+          aria-selected={subTab === "channels"}
+          aria-pressed={subTab === "channels"}
+          data-models-top-tab="channels"
+          onClick={() => onChangeSubTab("channels")}
+        >
+          外部渠道{phase3.extChannels.length > 0 ? ` (${phase3.extChannels.length})` : ""}
+        </button>
       </div>
     </>
   );
+
+  if (subTab === "channels") {
+    return (
+      <>
+        {topHeader}
+        <ExtChannelsSection phase3={phase3} proxies={runtimeView?.proxies ?? []} />
+      </>
+    );
+  }
 
   if (!runtimeView) {
     return (

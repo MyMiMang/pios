@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { CompanyKind, MemoryId, ProposalId, ProposalInput } from "@pios/contracts";
 import type { ConsoleProjection, GrowthLearning } from "../api/types.ts";
+import type { Phase3Actions } from "../state/usePhase3Actions.ts";
 import { GrowthEvolutionColumn } from "./GrowthEvolutionColumn.tsx";
 import { GrowthRulesColumn } from "./GrowthRulesColumn.tsx";
 
@@ -28,6 +29,7 @@ interface GrowthViewProps {
   readonly isDemo: boolean;
   readonly data: ConsoleProjection;
   readonly hostLearning: HostGrowthHandlers;
+  readonly phase3: Phase3Actions;
   readonly onSetLearningStatus: (id: string, status: GrowthLearning["status"]) => void;
   readonly onTestLearning: (id: string) => void;
   readonly onAddRule: (text: string) => void;
@@ -39,6 +41,7 @@ export function GrowthView({
   isDemo,
   data,
   hostLearning,
+  phase3,
   onSetLearningStatus,
   onTestLearning,
   onAddRule,
@@ -46,6 +49,11 @@ export function GrowthView({
   onDeleteRule,
 }: GrowthViewProps) {
   const [ruleDraft, setRuleDraft] = useState("");
+  const { refreshEvolutionEffects } = phase3;
+
+  useEffect(() => {
+    void refreshEvolutionEffects();
+  }, [refreshEvolutionEffects, data.evolution?.proposals.length, data.learnings]);
 
   const submitRule = () => {
     const clean = ruleDraft.trim();
@@ -59,13 +67,26 @@ export function GrowthView({
       <div className="growth-grid">
         <GrowthEvolutionColumn
           evolution={data.evolution}
+          effects={phase3.evolutionEffects}
+          reflectBusy={phase3.reflectBusy}
           privateScopes={data.privateScopes}
           busyId={hostLearning.proposalBusyId}
+          onReflect={phase3.runEvolutionReflect}
           onPropose={hostLearning.submitProposal}
           onVerify={hostLearning.verifyProposal}
-          onTrial={hostLearning.startProposalTrial}
-          onAdopt={hostLearning.adoptProposal}
-          onRevert={hostLearning.revertProposal}
+          onTrial={async (id, rev, limit, days) => {
+            const ok = await hostLearning.startProposalTrial(id, rev, limit, days);
+            if (ok) void refreshEvolutionEffects();
+            return ok;
+          }}
+          onAdopt={async (id, rev) => {
+            await hostLearning.adoptProposal(id, rev);
+            void refreshEvolutionEffects();
+          }}
+          onRevert={async (id, rev) => {
+            await hostLearning.revertProposal(id, rev);
+            void refreshEvolutionEffects();
+          }}
           onDismiss={hostLearning.dismissProposal}
         />
         <GrowthRulesColumn
@@ -82,14 +103,26 @@ export function GrowthView({
   return (
     <div className="growth-grid">
       <div className="growth-col scroller">
-        <div className="section-head">
-          <h2>派司最近学到的改进</h2>
-          <p>真的吃过亏才提改进，不满意随时点一下撤回。</p>
+        <div className="section-head growth-head-row">
+          <div>
+            <h2>派司最近学到的改进</h2>
+            <p>真的吃过亏才提改进，不满意随时点一下撤回。</p>
+          </div>
+          <button
+            type="button"
+            id="btn-evolution-reflect"
+            className="btn btn-sm btn-soft"
+            disabled={phase3.reflectBusy}
+            onClick={() => void phase3.runEvolutionReflect()}
+          >
+            {phase3.reflectBusy ? "正在复盘…" : "AI 自动复盘"}
+          </button>
         </div>
 
         {data.learnings.map(lrn => {
           const isActive = lrn.status === "active";
           const isPending = lrn.status === "pending";
+          const effect = phase3.evolutionEffects.find(e => e.proposalId === lrn.id);
           return (
             <article key={lrn.id} className="learn-card" data-learn-id={lrn.id}>
               <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
@@ -98,6 +131,15 @@ export function GrowthView({
                   <span className={`tag ${isActive ? "tag-ok" : (isPending ? "tag-warn" : "")}`}>
                     {isActive ? "生效中" : (isPending ? "建议试用" : "已撤回")}
                   </span>
+                  {effect && (
+                    <span className={`tag ${effect.status === "active" ? "tag-ok" : ""}`} data-proposal-effect={lrn.id}>
+                      {effect.status === "reverted"
+                        ? "已撤回停用"
+                        : effect.skillId
+                          ? `已发布为技能 v${effect.skillVersion ?? 1}`
+                          : "已生效为长期规矩"}
+                    </span>
+                  )}
                 </div>
                 {isPending ? (
                   <button type="button" className="btn btn-sm btn-primary" onClick={() => onSetLearningStatus(lrn.id, "active")}>

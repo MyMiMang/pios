@@ -21,6 +21,7 @@ dependencies = [
   "hindsight-embed==1.3.0",
   "hindsight-api-slim[local-onnx,embedded-db]==1.3.0",
   "flashrank==0.2.10",
+  "openai>=2.0,<3.0",
 ]
 [tool.uv]
 package = false
@@ -38,7 +39,7 @@ if not (dest / "onnx" / "model.onnx").is_file() or any(p.is_symlink() for p in d
     raise ValueError("Invalid local snapshot")
 name = os.environ["PIOS_RERANKER"]
 if name != "off":
-    hf_hub_download(repo_id="PrithivirajDamodaran/FlashRank",filename=name+".zip",local_dir=os.environ["PIOS_ARCHIVE"])
+    hf_hub_download(repo_id="prithivida/flashrank",filename=name+".zip",local_dir=os.environ["PIOS_ARCHIVE"])
 `;
 
 export function hindsightInstaller(store: HindsightStore, fixture?: HindsightFixture) {
@@ -145,12 +146,16 @@ export function hindsightInstaller(store: HindsightStore, fixture?: HindsightFix
       const snapshot = join(stage, "snapshot");
       privateDirectory(snapshot);
       const modes = c.mirror === "auto" ? [false, true] : [c.mirror === "china"];
+      let envSynced = false;
       for (const china of modes) {
         const env = privateEnv(store, c, proxy, china);
         try {
-          progress("正在安装隔离 Python 环境");
-          await runUv(store, runner, env, ["sync", "--directory", project, "--no-progress"], signal, 1800000);
-          write(".pios-installed", fingerprint);
+          if (!envSynced) {
+            progress("正在安装隔离 Python 环境");
+            await runUv(store, runner, env, ["sync", "--directory", project, "--no-progress"], signal, 1800000);
+            write(".pios-installed", fingerprint);
+            envSynced = true;
+          }
           progress("正在下载本地向量模型和重排器");
           await runUv(store, runner, { ...env, PIOS_ARCHIVE: stage, PIOS_ONNX: snapshot },
             runArgs(project, "python", "-I", "-c", fetchModels), signal, 3600000);

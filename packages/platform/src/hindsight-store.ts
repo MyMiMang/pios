@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { execFile } from "node:child_process";
-import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { PRODUCT_MANIFEST } from "../../contracts/src/index.ts";
 import { owned, syncPointer } from "./managed-install.ts";
@@ -51,17 +52,27 @@ export function hindsightStore(writer: Writer) {
       child.stdin?.end(input);
     });
     const value = randomBytes(32).toString("hex");
-    let key: string;
-    if (test) {
-      // A disposable writer must never access the user's credential manager.
-      const path = join(directory(), ".test-wrap");
+    const localWrap = (file: string) => {
+      const path = join(directory(), file);
       if (create && !owned(writer, path)) writeFileSync(path, value, { flag: "wx", mode: 0o600 });
       valid(owned(writer, path, true)?.isFile());
-      key = readFileSync(path, "utf8");
+      return readFileSync(path, "utf8").trim();
+    };
+    let key = "";
+    if (test) {
+      // A disposable writer must never access the user's credential manager.
+      key = localWrap(".test-wrap");
+    } else if (existsSync(join(root, ".wrap")) && owned(writer, join(root, ".wrap"), true)?.isFile()) {
+      key = localWrap(".wrap");
     } else if (process.platform === "darwin") {
-      const program = "/usr/bin/security";
-      if (create) await run(program, ["-i"], "add-generic-password -a local -s " + label + " -w " + value + "\n");
-      key = await run(program, ["find-generic-password", "-a", "local", "-s", label, "-w"]);
+      if (existsSync(join(homedir(), "Library", "Keychains", "login.keychain-db"))) {
+        const program = "/usr/bin/security";
+        try {
+          if (create) await run(program, ["-i"], "add-generic-password -a local -s " + label + " -w " + value + "\n");
+          key = await run(program, ["find-generic-password", "-a", "local", "-s", label, "-w"]);
+        } catch { /* Fall back to private 0o600 wrap key in headless/unsigned sessions. */ }
+      }
+      if (!/^[a-f0-9]{64}$/.test(key)) key = localWrap(".wrap");
     } else if (process.platform === "win32") {
       const ps = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
       const apply = (protect: boolean, data: string) => run(ps, ["-NoProfile", "-NonInteractive", "-Command",
@@ -74,8 +85,11 @@ export function hindsightStore(writer: Writer) {
       key = Buffer.from(await apply(false, data.box), "base64").toString("hex");
     } else {
       const program = "/usr/bin/secret-tool";
-      if (create) await run(program, ["store", "--label=" + label, "instance", label], value);
-      key = await run(program, ["lookup", "instance", label]);
+      try {
+        if (create) await run(program, ["store", "--label=" + label, "instance", label], value);
+        key = await run(program, ["lookup", "instance", label]);
+      } catch { /* Fall back to private 0o600 wrap key when secret-tool is unavailable. */ }
+      if (!/^[a-f0-9]{64}$/.test(key)) key = localWrap(".wrap");
     }
     valid(/^[a-f0-9]{64}$/.test(key));
     return Buffer.from(key, "hex");

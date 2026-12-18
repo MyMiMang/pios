@@ -79,7 +79,7 @@ export async function unpackZip(file: string, dest: string, entry: string | ((pa
     const matches = (at: number) => u32(at) === sum && u32(at + 4) === compressed && u32(at + 8) === size;
     let next = to;
     if (flags & 8) {
-      valid(matches(local + 14) || !u32(local + 14) && !u32(local + 18) && !u32(local + 22));
+      valid(matches(local + 14) || !u32(local + 14) && !u32(local + 18) && (!u32(local + 22) || u32(local + 22) === size));
       if (u32(next) === 0x08074b50) next += 4;
       valid(next + 12 <= start && matches(next));
       next += 12;

@@ -1,0 +1,82 @@
+import type {
+  ExtChannelInput, RoutineInput, VoiceConfigPatch,
+} from "@pios/contracts";
+import type { CallBusinessFn } from "./host-tools-admin.ts";
+import type { Phase3Transport } from "./phase3-types.ts";
+import type { ConsoleProjection } from "./types.ts";
+
+export function createHostPhase3(deps: {
+  readonly callBusiness: CallBusinessFn;
+  readonly syncAll: () => Promise<ConsoleProjection>;
+  readonly isInitialized: () => boolean;
+}): Phase3Transport {
+  const { callBusiness, syncAll, isInitialized } = deps;
+
+  return {
+    async reflectEvolution() {
+      const result = await callBusiness({ kind: "evolution.reflect" }, "learning_evolution");
+      const projection = result.created.length > 0 && isInitialized() ? await syncAll() : null;
+      return { result, projection };
+    },
+    async listEvolutionEffects() {
+      return callBusiness({ kind: "evolution.effects" }, "learning_evolution");
+    },
+
+    async listRoutines() {
+      return callBusiness({ kind: "routine.list" }, "general");
+    },
+    async putRoutine(input: RoutineInput) {
+      return callBusiness(
+        {
+          kind: "routine.put",
+          ...(input.id ? { id: input.id } : {}),
+          name: input.name,
+          prompt: input.prompt,
+          ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
+          schedule: input.schedule,
+          ...(input.targetRoleId !== undefined ? { targetRoleId: input.targetRoleId } : {}),
+          ...(input.notifyChannelId !== undefined ? { notifyChannelId: input.notifyChannelId } : {}),
+        },
+        "general",
+      );
+    },
+    async toggleRoutine(id: string, enabled: boolean) {
+      return callBusiness({ kind: "routine.toggle", id, enabled }, "general");
+    },
+    async removeRoutine(id: string) {
+      return callBusiness({ kind: "routine.remove", id }, "general");
+    },
+    async runRoutineNow(id: string) {
+      return callBusiness({ kind: "routine.run_now", id }, "general");
+    },
+
+    async getVoiceConfig() {
+      return callBusiness({ kind: "voice.config.get" }, "general");
+    },
+    async setVoiceConfig(patch: VoiceConfigPatch) {
+      return callBusiness({ kind: "voice.config.set", patch }, "general");
+    },
+    async speakVoice(text: string) {
+      return callBusiness({ kind: "voice.speak", text }, "general");
+    },
+    async transcribeVoice(audioBase64: string, mediaType: string) {
+      return callBusiness({ kind: "voice.transcribe", audioBase64, mediaType }, "general");
+    },
+
+    async listExtChannels() {
+      return callBusiness({ kind: "ext.channels.list" }, "general");
+    },
+    async putExtChannel(channel: ExtChannelInput) {
+      return callBusiness({ kind: "ext.channels.put", channel }, "general");
+    },
+    async removeExtChannel(id: string) {
+      return callBusiness({ kind: "ext.channels.remove", id }, "general");
+    },
+    async testExtChannel(id: string) {
+      return callBusiness({ kind: "ext.channels.test", id }, "general");
+    },
+    async sendExtChannel(id: string, text: string) {
+      return callBusiness({ kind: "ext.channels.send", id, text }, "general");
+    },
+  };
+}

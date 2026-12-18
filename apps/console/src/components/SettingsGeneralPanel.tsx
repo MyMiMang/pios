@@ -1,9 +1,12 @@
-import type { ToolPolicy, ToolSwitches } from "@pios/contracts";
+import type { ProxyProfile, ToolPolicy, ToolSwitches } from "@pios/contracts";
 import type { ConsoleSettings, ThemePref } from "../api/types.ts";
 import type { JumpTarget } from "../api/permissions-format.ts";
 import type { PermissionsActions } from "../state/usePermissionsActions.ts";
+import type { Phase3Actions } from "../state/usePhase3Actions.ts";
 import type { PiSettingsActions } from "../state/usePiSettingsActions.ts";
+import { RoutinesSection, type RoutineRoleOption } from "./RoutinesSection.tsx";
 import { SettingsFullAccessCard } from "./SettingsFullAccessCard.tsx";
+import { VoiceSettingsCard } from "./VoiceSettingsCard.tsx";
 import { WorkspaceDirCard } from "./WorkspaceDirCard.tsx";
 
 interface SettingsGeneralPanelProps {
@@ -13,6 +16,9 @@ interface SettingsGeneralPanelProps {
   readonly policySavingKey: keyof ToolSwitches | null;
   readonly permissions: PermissionsActions;
   readonly piSettings: PiSettingsActions;
+  readonly phase3: Phase3Actions;
+  readonly roleOptions: readonly RoutineRoleOption[];
+  readonly proxies: readonly ProxyProfile[];
   readonly themePref: ThemePref;
   readonly onSetTheme: (pref: ThemePref) => void;
   readonly onToggleToolSwitch: (key: keyof ToolSwitches) => void;
@@ -26,6 +32,9 @@ export function SettingsGeneralPanel({
   policySavingKey,
   permissions,
   piSettings,
+  phase3,
+  roleOptions,
+  proxies,
   themePref,
   onSetTheme,
   onToggleToolSwitch,
@@ -38,7 +47,7 @@ export function SettingsGeneralPanel({
       <div>
         <h1>常规</h1>
         <p className="settings-sub">
-          界面外观、默认工作目录与全部权限开关都集中在这里管理。
+          界面外观、默认工作目录、全局权限、定时任务与语音都在这里集中管理。
         </p>
       </div>
 
@@ -152,6 +161,10 @@ export function SettingsGeneralPanel({
           />
         </div>
       </section>
+
+      <RoutinesSection phase3={phase3} roleOptions={roleOptions} />
+
+      <VoiceSettingsCard phase3={phase3} proxies={proxies} />
     </>
   );
 }

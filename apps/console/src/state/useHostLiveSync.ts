@@ -214,17 +214,23 @@ export function useHostLiveSync({
                 attempt: frame.attempt,
                 messageId: frame.messageId,
                 missionId: frame.missionId,
+                ...(frame.roleId ? { roleId: frame.roleId } : {}),
+                ...(frame.roleTitle ? { roleTitle: frame.roleTitle } : {}),
                 text: "",
               });
             } else if (frame.kind === "delta") {
               touchedDrafts = true;
               const prev = drafts.get(key);
+              const roleId = frame.roleId ?? prev?.roleId;
+              const roleTitle = frame.roleTitle ?? prev?.roleTitle;
               drafts.set(key, {
                 key,
                 runId: frame.runId,
                 attempt: frame.attempt,
                 messageId: frame.messageId ?? prev?.messageId ?? null,
                 missionId: frame.missionId ?? prev?.missionId ?? null,
+                ...(roleId ? { roleId } : {}),
+                ...(roleTitle ? { roleTitle } : {}),
                 text: (prev?.text ?? "") + frame.text,
               });
             } else if (frame.kind === "settled") {

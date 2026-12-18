@@ -4,12 +4,14 @@ import type {
 } from "@pios/contracts";
 import { findCatalogModel, type ChannelOption } from "../api/catalog.ts";
 import type { ConsoleProjection, StreamDraft } from "../api/types.ts";
+import type { Phase3Actions } from "../state/usePhase3Actions.ts";
 import type { PiSessionActions } from "../state/usePiSessionActions.ts";
 import { ChatApprovalInline } from "./ChatApprovalInline.tsx";
 import {
   InlineConfirmCard, ModelReceiptBar, StreamingReplyCard, ThinkingIndicator, UnresolvedEffectCard,
 } from "./ChatCards.tsx";
 import { ChatComposer } from "./ChatComposer.tsx";
+import { VolumeIcon } from "./Icons.tsx";
 import { MarkdownText } from "./MarkdownText.tsx";
 import { PixelCatAvatar } from "./PixelCatAvatar.tsx";
 
@@ -19,6 +21,7 @@ interface ChatViewProps {
   readonly onOpenDesktop: () => void;
   readonly activeStreams: readonly StreamDraft[];
   readonly piSession: PiSessionActions;
+  readonly phase3: Phase3Actions;
   readonly channels: readonly ChannelOption[];
   readonly replyMissionId: MissionId | null;
   readonly importBusyKey: string | null;
@@ -50,6 +53,7 @@ export function ChatView({
   data,
   activeStreams,
   piSession,
+  phase3,
   channels,
   replyMissionId,
   importBusyKey,
@@ -74,16 +78,19 @@ export function ChatView({
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
   const gmRoute = data.snapshot.executive.profile.modelRoute;
+  const execRoleId = data.snapshot.executive.id;
+  const executiveStreams = activeStreams.filter(s => !s.roleId || s.roleId === execRoleId);
+  const voiceTtsEnabled = Boolean(phase3.voiceConfig?.enabled && phase3.voiceConfig.ttsMode !== "off");
   const activeChatRunId: RunId | null =
-    activeStreams.find(s => s.missionId === null)?.runId
-    ?? data.snapshot.running.find(r => r.target.kind === "chat" && (r.state === "running" || r.state === "queued"))?.id
+    executiveStreams.find(s => s.missionId === null)?.runId
+    ?? data.snapshot.running.find(r => r.target.kind === "chat" && r.roleId === execRoleId && (r.state === "running" || r.state === "queued"))?.id
     ?? null;
 
   useEffect(() => {
-    if (scrollRef.current && (data.chat.length > 0 || activeStreams.length > 0 || piSession.chatApprovals.length > 0)) {
+    if (scrollRef.current && (data.chat.length > 0 || executiveStreams.length > 0 || piSession.chatApprovals.length > 0)) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
-  }, [data.chat.length, activeStreams.length, piSession.chatApprovals.length]);
+  }, [data.chat.length, executiveStreams.length, piSession.chatApprovals.length]);
 
   const handleSend = async (
     payload: string,
@@ -115,7 +122,7 @@ export function ChatView({
   const orphanPendingApprovals = data.approvals.filter(
     a => a.state === "pending" && !renderedApprovalIds.has(a.id),
   );
-  const streamedMessageIds = new Set(activeStreams.map(s => s.messageId).filter(Boolean));
+  const streamedMessageIds = new Set(executiveStreams.map(s => s.messageId).filter(Boolean));
 
   return (
     <div className="chat-view">
@@ -124,7 +131,7 @@ export function ChatView({
       </button>
       <div className="chat-scroll scroller" ref={scrollRef}>
         <div className="chat-stream">
-          {data.chat.length === 0 && activeStreams.length === 0 ? (
+          {data.chat.length === 0 && executiveStreams.length === 0 ? (
             <div className="welcome-empty">
               <PixelCatAvatar variant="pios" size="lg" />
               <h2>你好，我是派司</h2>
@@ -318,13 +325,29 @@ export function ChatView({
 
                       {approval && <InlineConfirmCard approval={approval} onRespond={onRespondApproval} />}
 
-                      {item.receipt ? (
-                        <ModelReceiptBar receipt={item.receipt} time={item.time} />
-                      ) : (
-                        !mission && item.gmModelLabel && (
-                          <div className="msg-gm-meta">{item.gmModelLabel} · {item.time}</div>
-                        )
-                      )}
+                      <div className="msg-gm-foot-row">
+                        <div className="msg-gm-foot-main">
+                          {item.receipt ? (
+                            <ModelReceiptBar receipt={item.receipt} time={item.time} />
+                          ) : (
+                            !mission && item.gmModelLabel && (
+                              <div className="msg-gm-meta">{item.gmModelLabel} · {item.time}</div>
+                            )
+                          )}
+                        </div>
+                        {voiceTtsEnabled && !item.isPending && !item.isError && item.text.trim() && (
+                          <button
+                            type="button"
+                            className={`msg-speak-btn${phase3.speakingId === item.id ? " is-speaking" : ""}`}
+                            data-speak-msg={item.id}
+                            disabled={phase3.voiceBusyKey === `speak:${item.id}`}
+                            onClick={() => void phase3.speakText(item.text, item.id)}
+                          >
+                            <VolumeIcon />
+                            <span>{phase3.speakingId === item.id ? "停止" : "朗读"}</span>
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
                 );
@@ -334,7 +357,7 @@ export function ChatView({
                 <InlineConfirmCard key={card.id} approval={card} onRespond={onRespondApproval} />
               ))}
 
-              {activeStreams
+              {executiveStreams
                 .filter(draft => draft.messageId !== null || draft.text.trim().length > 0)
                 .map(draft => (
                   <StreamingReplyCard key={draft.key} draft={draft} />
@@ -360,6 +383,7 @@ export function ChatView({
         importBusyKey={importBusyKey}
         sending={sending}
         piSession={piSession}
+        phase3={phase3}
         onSelectExecutiveModel={onSelectExecutiveModel}
         onSend={handleSend}
         onImportLocalFile={onImportLocalFile}

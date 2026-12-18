@@ -4,7 +4,9 @@ import type {
 import { findCatalogModel, formatFullModelDisplay, type ChannelOption } from "../api/catalog.ts";
 import { formatRoleToolCapLabel, formatSkillRefLabel } from "../api/tools-admin-format.ts";
 import { formatTakeoverReason } from "../api/tools-format.ts";
-import type { ConsoleProjection, SpecialistScene } from "../api/types.ts";
+import type { ConsoleProjection, SpecialistScene, StreamDraft } from "../api/types.ts";
+import type { Phase3Actions } from "../state/usePhase3Actions.ts";
+import { DepartmentDirectChat, DepartmentLiveStream } from "./DepartmentDirectChat.tsx";
 import { HostBrowserPanel } from "./HostBrowserPanel.tsx";
 import { PixelCatAvatar } from "./PixelCatAvatar.tsx";
 
@@ -16,6 +18,8 @@ const BROWSER_SLOTS = [
 interface DepartmentsViewProps {
   readonly isDemo: boolean;
   readonly data: ConsoleProjection;
+  readonly activeStreams: readonly StreamDraft[];
+  readonly phase3: Phase3Actions;
   readonly channels: readonly ChannelOption[];
   readonly selectedRoleId: RoleId | null;
   readonly mobileDetailOpen: boolean;
@@ -62,6 +66,8 @@ function buildFallbackScene(dept: DepartmentView, role: RoleView): SpecialistSce
 export function DepartmentsView({
   isDemo,
   data,
+  activeStreams,
+  phase3,
   channels,
   selectedRoleId,
   mobileDetailOpen,
@@ -350,6 +356,8 @@ export function DepartmentsView({
 
             <div style={{ fontSize: 14, color: "var(--text-primary)", lineHeight: 1.6 }}>{selectedScene.task}</div>
 
+            <DepartmentLiveStream role={selectedRole} streams={activeStreams} />
+
             {(selectedRole.profile.skillRefs.length > 0 || selectedRole.profile.toolCaps.length > 0) && (
               <div className="role-cap-box" data-role-grants="true">
                 {selectedRole.profile.skillRefs.length > 0 && (
@@ -498,6 +506,14 @@ export function DepartmentsView({
                 {selectedScene.steps.map(step => <div key={step}>· {step}</div>)}
               </div>
             </details>
+
+            <DepartmentDirectChat
+              role={selectedRole}
+              departmentArchived={selectedDept.lifecycle === "archived"}
+              snapshot={data.snapshot}
+              streams={activeStreams}
+              phase3={phase3}
+            />
           </>
         )}
       </section>

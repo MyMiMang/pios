@@ -2,6 +2,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { once } from "node:events";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { ChildProcess } from "node:child_process";
+import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { PRODUCT_MANIFEST as product, validPort, type HindsightConfig } from "../../contracts/src/index.ts";
 import { stopGroup } from "./process-group.ts";
@@ -109,6 +110,8 @@ export function daemon(store: HindsightStore, installer: Installer, config: Hind
     const port = await freePort();
     const api = http.service("http://" + product.host + ":" + port, tenantKey, true, life.signal);
     const env = privateEnv(store, config, proxy);
+    const onnxDir = modelPath(store, config);
+    const bgeM3 = config.embeddingModel === "BAAI/bge-m3";
     const settings = {
       HINDSIGHT_API_HOST: product.host, HINDSIGHT_EMBED_DAEMON_IDLE_TIMEOUT: "0",
       HINDSIGHT_API_TENANT_EXTENSION: "hindsight_api.extensions.builtin.tenant:ApiKeyTenantExtension",
@@ -117,11 +120,19 @@ export function daemon(store: HindsightStore, installer: Installer, config: Hind
       HINDSIGHT_API_LLM_TRACE_ENABLED: "false", HINDSIGHT_API_LLM_TRACE_DELETE_WITH_DOCUMENT: "true",
       HINDSIGHT_API_LLM_BASE_URL: bridge.base, HINDSIGHT_API_LLM_MODEL: "memory",
       HINDSIGHT_API_LLM_OPENAI_COMPATIBLE_JSON_MODE: "true", HINDSIGHT_API_LLM_STRICT_SCHEMA: "false",
-      HINDSIGHT_API_SKIP_LLM_VERIFICATION: "true", HINDSIGHT_API_EMBEDDINGS_PROVIDER: "local",
-      HINDSIGHT_API_EMBEDDINGS_LOCAL_BACKEND: "onnx", HINDSIGHT_API_EMBEDDINGS_LOCAL_MODEL: modelPath(store, config),
-      HINDSIGHT_API_RERANKER_PROVIDER: config.reranker === "off" ? "rrf" : "local",
-      HINDSIGHT_API_RERANKER_LOCAL_BACKEND: "flashrank", HINDSIGHT_API_RERANKER_LOCAL_MODEL: config.reranker,
-      HINDSIGHT_API_RERANKER_LOCAL_CACHE_DIR: env.PIOS_RANK!, FLASHRANK_CACHE_DIR: env.PIOS_RANK!,
+      HINDSIGHT_API_SKIP_LLM_VERIFICATION: "true",
+      HINDSIGHT_API_EMBEDDINGS_PROVIDER: "onnx",
+      HINDSIGHT_API_EMBEDDINGS_ONNX_MODEL_ID: config.embeddingModel,
+      HINDSIGHT_API_EMBEDDINGS_ONNX_MODEL_PATH: join(onnxDir, "onnx", "model.onnx"),
+      HINDSIGHT_API_EMBEDDINGS_ONNX_TOKENIZER_NAME_OR_PATH: onnxDir,
+      ...(bgeM3 ? {
+        HINDSIGHT_API_EMBEDDINGS_ONNX_POOLING: "cls",
+        HINDSIGHT_API_EMBEDDINGS_ONNX_QUERY_PREFIX: "",
+        HINDSIGHT_API_EMBEDDINGS_ONNX_PASSAGE_PREFIX: "",
+      } : {}),
+      HINDSIGHT_API_RERANKER_PROVIDER: config.reranker === "off" ? "rrf" : "flashrank",
+      HINDSIGHT_API_RERANKER_FLASHRANK_MODEL: config.reranker,
+      HINDSIGHT_API_RERANKER_FLASHRANK_CACHE_DIR: env.PIOS_RANK!, FLASHRANK_CACHE_DIR: env.PIOS_RANK!,
     };
     // Persist only non-secret profile settings. Both capabilities are inherited through the isolated environment.
     Object.assign(env, settings, { HINDSIGHT_API_TENANT_API_KEY: tenantKey, HINDSIGHT_API_LLM_API_KEY: bridge.token,

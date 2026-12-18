@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { execFile } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { PRODUCT_MANIFEST } from "../../contracts/src/index.ts";
 import { verifyChain } from "./hard-guard/index.ts";
@@ -57,12 +58,14 @@ export function createSecretBox(writer: Writer, namespace: "voice" | "ext-channe
   }
 
   async function wrappingKey(create: boolean, signal?: AbortSignal): Promise<Buffer> {
-    if (test) return localWrapKey(create);
+    const existingLocal = join(writer.root, ".secrets", `${namespace}.wrap`);
+    if (test || (existsSync(existingLocal) && owned(writer, existingLocal, true)?.isFile())) return localWrapKey(create);
     const label = `${PRODUCT_MANIFEST.productId}.${namespace}.${instance}`;
     const candidate = randomBytes(32).toString("hex");
     try {
       let hex = "";
       if (process.platform === "darwin") {
+        if (!existsSync(join(homedir(), "Library", "Keychains", "login.keychain-db"))) return localWrapKey(create);
         if (create) {
           await runExternal("/usr/bin/security", ["-i"],
             `add-generic-password -a local -s ${label} -w ${candidate}\n`, signal).catch(() => {});

@@ -73,8 +73,13 @@ export function continueDialog(io: AdapterIO, dialog: Obj[], turn: ApiTurn, resu
     dialog.push({ role: "model", parts: turn.blocks }, { role: "user", parts: calls.map((c, i) =>
       ({ functionResponse: { name: c.name, ...(c.remoteId ? { id: c.remoteId } : {}), response: { result: results[i] } } })) });
   } else {
-    dialog.push({ role: "assistant", content: turn.text || null, tool_calls: calls.map(c => ({
-      type: "function", id: c.id, function: { name: c.name, arguments: JSON.stringify(c.args) },
-    })) }, ...calls.map((c, i) => ({ role: "tool", tool_call_id: c.id, content: results[i] })));
+    dialog.push({
+      role: "assistant",
+      content: turn.text || null,
+      ...(turn.reasoning ? { reasoning_content: turn.reasoning } : {}),
+      tool_calls: calls.map(c => ({
+        type: "function", id: c.id, function: { name: c.name, arguments: JSON.stringify(c.args) },
+      })),
+    }, ...calls.map((c, i) => ({ role: "tool", tool_call_id: c.id, content: results[i] })));
   }
 }

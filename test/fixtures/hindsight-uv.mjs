@@ -46,8 +46,15 @@ if (args[0] === "sync") {
   assert.equal(e.HINDSIGHT_API_LLM_MODEL, "memory");
   assert.equal(e.HINDSIGHT_API_LLM_TRACE_ENABLED, "false");
   assert.equal(e.HINDSIGHT_API_LLM_TRACE_DELETE_WITH_DOCUMENT, "true");
-  assert.equal(e.HINDSIGHT_API_EMBEDDINGS_LOCAL_MODEL, e.PIOS_ONNX);
-  assert.equal(e.HINDSIGHT_API_EMBEDDINGS_LOCAL_BACKEND, "onnx");
+  assert.equal(e.HINDSIGHT_API_EMBEDDINGS_PROVIDER, "onnx");
+  assert.equal(e.HINDSIGHT_API_EMBEDDINGS_ONNX_MODEL_ID, e.PIOS_EMBEDDING);
+  assert.equal(e.HINDSIGHT_API_EMBEDDINGS_ONNX_MODEL_PATH, join(e.PIOS_ONNX, "onnx", "model.onnx"));
+  assert.equal(e.HINDSIGHT_API_EMBEDDINGS_ONNX_TOKENIZER_NAME_OR_PATH, e.PIOS_ONNX);
+  if (e.PIOS_RERANKER !== "off") {
+    assert.equal(e.HINDSIGHT_API_RERANKER_PROVIDER, "flashrank");
+    assert.equal(e.HINDSIGHT_API_RERANKER_FLASHRANK_MODEL, e.PIOS_RERANKER);
+    assert.equal(e.HINDSIGHT_API_RERANKER_FLASHRANK_CACHE_DIR, e.PIOS_RANK);
+  }
   assert.equal(e.HF_HUB_OFFLINE, "1");
   const key = e.HINDSIGHT_API_TENANT_API_KEY, token = e.HINDSIGHT_API_LLM_API_KEY;
   assert(key && token && key !== token && !args.join().includes(key) && !args.join().includes(token));

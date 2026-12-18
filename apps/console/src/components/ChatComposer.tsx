@@ -4,9 +4,11 @@ import type {
 } from "@pios/contracts";
 import { findCatalogModel, formatThinkingLabel, type ChannelOption } from "../api/catalog.ts";
 import { toImportedFileRef } from "../api/tools-admin-format.ts";
+import type { Phase3Actions } from "../state/usePhase3Actions.ts";
 import type { PiSessionActions } from "../state/usePiSessionActions.ts";
 import { ChatImageBar, MAX_CHAT_IMAGES, useChatImageUpload } from "./ChatImageBar.tsx";
 import { ChatImportPicker } from "./ChatImportPicker.tsx";
+import { ChatVoiceInputBtn } from "./ChatVoiceInputBtn.tsx";
 import { ChevronDownIcon, ClipIcon, ImageIcon, SplitIcon, StopIcon } from "./Icons.tsx";
 import { ModelPickerPopover } from "./ModelPickerPopover.tsx";
 
@@ -20,6 +22,7 @@ interface ChatComposerProps {
   readonly importBusyKey: string | null;
   readonly sending: boolean;
   readonly piSession: PiSessionActions;
+  readonly phase3: Phase3Actions;
   readonly onSelectExecutiveModel: (next: ModelPick) => void;
   readonly onSend: (
     text: string,
@@ -45,6 +48,7 @@ export function ChatComposer({
   importBusyKey,
   sending,
   piSession,
+  phase3,
   onSelectExecutiveModel,
   onSend,
   onImportLocalFile,
@@ -67,6 +71,7 @@ export function ChatComposer({
   const gmModelInfo = findCatalogModel(channels, gmRoute.provider, gmRoute.model);
   const modelSupportsImage = gmModelInfo.model.supportsImageInput !== false;
   const imgUpload = useChatImageUpload({ onImportLocalFile, onNotify: onShowToast });
+  const voiceSttEnabled = Boolean(phase3.voiceConfig?.enabled && phase3.voiceConfig.sttMode === "openai_compat");
 
   useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
@@ -282,6 +287,17 @@ export function ChatComposer({
             >
               <ImageIcon /> 图片{imgUpload.images.length > 0 ? ` (${imgUpload.images.length})` : ""}
             </button>
+            {voiceSttEnabled && (
+              <ChatVoiceInputBtn
+                busy={phase3.voiceBusyKey === "transcribe"}
+                onTranscribe={phase3.transcribeAudio}
+                onResult={spoken => {
+                  setText(prev => (prev.trim() ? `${prev.trim()} ${spoken}` : spoken));
+                  inputRef.current?.focus();
+                }}
+                onNotify={onShowToast}
+              />
+            )}
             <button
               type="button"
               id="btn-chat-attach"

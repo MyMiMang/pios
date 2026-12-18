@@ -10,6 +10,7 @@ import { createDemoBrowserFrame } from "./demo-desktop-extras.ts";
 import { createDemoDesktop } from "./demo-desktop.ts";
 import { createDemoHindsight } from "./demo-hindsight.ts";
 import { createDemoPermissions } from "./demo-permissions.ts";
+import { createDemoPhase3 } from "./demo-phase3.ts";
 import { createDemoPiExtras } from "./demo-pi-extras.ts";
 import {
   createDefaultDemoProjection, createEmptyDemoProjection, createOnboardingDemoProjection,
@@ -60,6 +61,9 @@ export function createDemoTransport(
   const piExtrasSim = createDemoPiExtras({
     get: () => state, set: next => { state = next; }, nextId, nowHHMM,
   });
+  const phase3Sim = createDemoPhase3({
+    get: () => state, set: next => { state = next; }, nextId,
+  });
 
   function collectInUseChannels(): Set<string> {
     const used = new Set<string>();
@@ -106,6 +110,7 @@ export function createDemoTransport(
     hindsight: hindsightSim.api,
     get permissions() { return permissionsSim; },
     pi: piExtrasSim,
+    phase3: phase3Sim,
     async load() { return state; },
     async refreshRuntimeView() {
       if (state.runtimeView) {
@@ -474,6 +479,7 @@ export function createDemoTransport(
       cliSim.clearAll();
       toolsAdminSim.resetBodies();
       piExtrasSim.reset();
+      phase3Sim.reset();
       hindsightSim.reset();
       desktopSim = newDesktop();
       permissionsSim = createDemoPermissions(() => state.toolCapabilities);

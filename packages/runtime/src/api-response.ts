@@ -4,7 +4,9 @@ import { RuntimeError, count, ensure, isObj, object, parse, text, type Obj } fro
 import type { AdapterIO } from "./protocol.ts";
 
 type Call = { id: string; name: string; args: Obj; remoteId?: string };
-export type ApiTurn = { text: string; blocks: Obj[]; calls: Call[]; usage: Usage; model: unknown; tier: unknown };
+export type ApiTurn = {
+  text: string; blocks: Obj[]; calls: Call[]; usage: Usage; model: unknown; tier: unknown; reasoning?: string;
+};
 type Fragment = { id: string; name: string; json: string };
 const list = (v: unknown) => Array.isArray(v) ? v.map(object) : [];
 const str = (v: unknown) => typeof v === "string" ? v : "";
@@ -47,14 +49,19 @@ export function readTurn(io: AdapterIO, round: number) {
     ensure(!complete, "unexpected_frame");
     const msg = choice.delta ?? choice.message;
     if (isObj(msg)) {
+      const thought = typeof msg.reasoning_content === "string" ? msg.reasoning_content
+        : typeof msg.reasoning === "string" ? msg.reasoning : "";
+      if (thought) result.reasoning = (result.reasoning ?? "") + thought;
       delta(msg.content);
       for (const [pos, tc] of list(msg.tool_calls).entries()) {
         const index = idx(tc.index ?? pos);
         const prev = fragments.get(index) ?? { id: "", name: "", json: "" };
-        const fn = object(tc.function);
+        const fn = isObj(tc.function) ? tc.function : null;
         prev.id += str(tc.id);
-        prev.name += str(fn.name);
-        prev.json += str(fn.arguments);
+        if (fn) {
+          prev.name += str(fn.name);
+          prev.json += str(fn.arguments);
+        }
         fragments.set(index, prev);
       }
     }
@@ -173,9 +180,11 @@ export function readTurn(io: AdapterIO, round: number) {
       }
       ensure((stop === "tool_use") === !!result.calls.length, "invalid_tool_stop");
     } else if (kind !== "gemini" && kind !== "openai-responses") {
-      ensure((stop === "tool_calls") === !!fragments.size, "invalid_tool_stop");
-      for (const [, f] of [...fragments].sort(([a], [b]) => a - b))
-        result.calls.push({ id: text(f.id), name: text(f.name), args: parse(f.json) });
+      if (stop === "tool_calls") ensure(fragments.size > 0, "invalid_tool_stop");
+      else ensure(stop === "stop", "invalid_tool_stop");
+      for (const [, f] of [...fragments].sort(([a], [b]) => a - b)) {
+        result.calls.push({ id: text(f.id), name: text(f.name), args: parse(f.json.trim() || "{}") });
+      }
     }
     ensure(result.text || result.calls.length, "empty_response");
     ensure(result.calls.length <= 32 && new Set(result.calls.map(c => c.id)).size === result.calls.length, "invalid_tool_calls");

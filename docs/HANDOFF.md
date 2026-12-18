@@ -424,4 +424,23 @@ M7a 只交后端。M7b 在首次引导与「设置 › 模型与渠道」共用�
 
 - **官方 CLI 加固**：适配真实 Antigravity ACP 1.6.0 拆分 `model` / `thought_level`；所有 Antigravity 子进程注入 `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` 消除 macOS 孤立环境钥匙串弹窗；自动采集真实登录账号 ID（`identity`）与官方只读实时额度（`antigravity usage --json` + `_meta.antigravity.tier.name`、Codex `account/rateLimits/read`，仅驻内存不落盘不进流）。
 - **独立助理电脑按需自动开机**：当状态为 `ready` 或 `unchecked` 且未被接管时，`desktop.attach` 经确认或完全权限放行后自动拉起容器并建立实时通道（绝不静默拉取缺失镜像、绝不越过老板接管、保持并发 `desktop_busy` 单租约防重入）。
-- **控制台体验升级**：设置页重构为清爽平铺双栏（返回应用 + 搜索 + 3 分组 8 单一职责页 + 细分隔线）；CLI 账号卡片接入实时额度进度条与套餐徽标；全站统一「派司 / 小组」自然口吻与三套配色像素小猫头像；零依赖 XSS 安全 Markdown 聊天排版与轻量思考态；「设置 › 技能库」支持导入标准 `SKILL.md`、查看版本库与隔离目录技能及一键复制 `/skill:名称`。
+- **控制台体验升级**：设置页重构为清爽平铺双栏（返回应用 + 搜索 + 2 分组 6 顶层清晰入口 + 细分隔线）；CLI 账号卡片接入实时额度进度条与套餐徽标；全站统一「派司 / 小组」自然口吻与三套配色像素小猫头像；零依赖 XSS 安全 Markdown 聊天排版与轻量思考态；「设置 › 技能与模板」支持导入标准 `SKILL.md`/多文件技能包/ZIP、文件树查看与 `/skill:名称` 一键复制。
+
+## Phase 1–4 · 全量能力补齐、6 项清爽设置与稳定性加固
+
+### 完整 Pi SDK 能力与聊天工作台
+
+- **持久化会话与运行控制**：直连 API 与官方 CLI 渠道共用隔离 `pi-sessions/`（官方 `SessionManager` 持久化、自动压缩、话题列表/切换/新建 `segment.list/select/create`）；支持运行中即时停止（`run.abort`）、运行中插话纠偏（`run.steer`）与排队追问（`run.follow_up`），以及聊天粘贴/拖拽多模态图片附件与内联只读/写操作实时审批（`chat.approvals.list/respond`）。
+- **主助理直达工具、工作区与真 Diff**：主助理「派司」可直接安全调用无改版 Pi 内置读写搜索终端工具（`pi.read/write/edit/grep/find/ls/bash`，严格限定在用户选定的安全工作目录并遵守权限底线）、记忆读写、独立浏览器/助理电脑/本机操控与官方 stdio MCP（`mcp.stdio.*` + `tool_search`）；自动读取工作区 `AGENTS.md`/`CLAUDE.md`；文件页支持成品版本间真实统一 Diff（`artifact.diff`）与图片预览。
+- **多文件技能与提示词模板**：支持导入整个技能文件夹（`skills.import.bundle`）或 ZIP 包（`skills.import.zip`，自动过滤系统垃圾目录与单层包壳、拦截链接/穿越/炸弹）、只读浏览包内文件（`skills.files`/`skills.file.read`）及移除隔离技能；提供独立提示词模板管理（`prompts.list/put/remove`）与 `/模板名` 展开。
+
+### 助理电脑画面修复、文件互传、浏览器预览与 macOS 权限
+
+- **画面与互传**：修复 macOS WKWebView `tauri://localhost` 缺失 `crypto.subtle` 与 WebKit `ancestorOrigins` 导致的助理电脑画面卡死问题（纯 TS FIPS 180-4 SHA-256 兜底 + 兼容帧校验）；零 Docker 宿主目录挂载实现容器 `/home/kasm-user/Desktop/PiOS-Exchange` 双向文件互传（`desktop.files.{list,push,pull,remove}`）。
+- **实时网页画面与系统权限**：独立浏览器在无登录/验证码挑战且代理活跃时提供内存态实时 JPEG 画面（`browser.frame`），遇挑战或接管立刻清空；Rust 侧零新增依赖实现 macOS 辅助功能与屏幕录制只读权限探测（`host_macos_permissions`）与系统设置直达（`open_macos_privacy_pane`）。
+
+### 小组直聊、定时任务、语音、外部渠道与底层加固
+
+- **协作与自动化**：小组页支持向任意在岗组长/专职成员直发消息（`targetRoleId`）并查看成员级实时流式输出；成长页支持一键有依据复盘（`evolution.reflect`）与实际生效映射（`evolution.effects`）；新增定时例行任务（`routine.*`）、加密语音设置与播报转写（`voice.*`，支持本机 `say` 与 OpenAI 兼容接口）及 Webhook/飞书/Telegram 外部渠道通知（`ext.channels.*`，全走固定代理且凭据加密不回显）。
+- **6 项极简设置重组**：左侧导航精简为「常规」「模型与连接（模型与账号 / 固定代理 / 外部通知）」「工具与电脑（助理电脑 / 本机操控与权限 / 外部扩展 MCP）」「技能与模板」「记忆与数据」「关于 PiOS」共 6 个顶层入口，权限与定时/语音集中收口，高阶项默认折叠。
+- **DeepSeek 工具调用与 Hindsight 实机修复**：OpenAI 兼容协议层捕获并在多轮工具往返中原样回传 `reasoning_content`（不泄正文）、兼容中转站 `finish_reason:"stop"` + 空串参数、工具输出按 UTF-8 边界截断 ≤ 32 KiB、彻底杜绝伪工具归档文本注入并设 1 次有界自纠偏；Hindsight 1.3.0 修复官方 `prithivida/flashrank` 模型源、镜像重试不重跑已完成的 `uv sync`、`managed-zip.ts` 兼容 macOS 归档 data descriptor 本地头、对齐真实 Hindsight 1.3.0 的 `onnx`/`flashrank` 启动环境变量与 `openai>=2.0,<3.0` 依赖约束，以及 macOS 无钥匙串/未签名环境私有包装密钥降级兜底。

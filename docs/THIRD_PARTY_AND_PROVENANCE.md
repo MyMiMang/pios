@@ -81,7 +81,7 @@ npm 直接版本和所需传递项的归档元数据来自基线锁文件的依�
 |---|---|---|
 | uv 0.13.7 | [astral-sh/uv](https://github.com/astral-sh/uv/releases/tag/0.13.7)、[PyPI](https://pypi.org/project/uv/0.13.7/)，MIT OR Apache-2.0 | 按本单提供的五平台十个 SHA-256 固化在 `packages/platform/src/hindsight-releases.json`。GitHub 归档优先，失败从允许的简单索引解析固定名称的 wheel，两个通道独立校验；没有使用全局 uv |
 | Hindsight 1.3.0 | [vectorize-io/hindsight](https://github.com/vectorize-io/hindsight)，MIT；[hindsight-embed](https://pypi.org/project/hindsight-embed/1.3.0/)、[hindsight-api-slim](https://pypi.org/project/hindsight-api-slim/1.3.0/) | 独立 Python 3.12 项目，启用 local-onnx、embedded-db，固定 exclude-newer；通过命令行和 REST 对接，不依赖 npm SDK |
-| FlashRank 0.2.10 | [PrithivirajDamodaran/FlashRank](https://github.com/PrithivirajDamodaran/FlashRank)、[PyPI](https://pypi.org/project/FlashRank/0.2.10/)，Apache-2.0 | 从 [模型仓](https://huggingface.co/PrithivirajDamodaran/FlashRank) 取所选重排 ZIP，自有解析器校验路径、大小、类型和 CRC；off 使用 RRF |
+| FlashRank 0.2.10 | [PrithivirajDamodaran/FlashRank](https://github.com/PrithivirajDamodaran/FlashRank)、[PyPI](https://pypi.org/project/FlashRank/0.2.10/)，Apache-2.0 | 从官方公开 [模型仓](https://huggingface.co/prithivida/flashrank) 取所选重排 ZIP，自有解析器校验路径、大小、类型、data descriptor 与 CRC；off 使用 RRF |
 | 向量模型 | [intfloat/multilingual-e5-small](https://huggingface.co/intfloat/multilingual-e5-small)、[BAAI/bge-m3](https://huggingface.co/BAAI/bge-m3) | 只取所选本地 ONNX 数据与分词配置。权重、分词器、重排模型、Python 运行时和嵌入数据库须分别核验许可；不把 uv 的哈希保证延伸到动态模型仓 |
 
 可选源包括清华、阿里 PyPI 镜像、hf-mirror 和 npmmirror 的 Python 发行镜像。受管驱动允许用户显式填写 HTTPS GitHub 前缀，但始终复用 M9a 官方固定摘要。未将第三方镜像当作新的可信签名源。离线测试只使用自写替身和临时包，没有下载、启动或重新签名上游实物。

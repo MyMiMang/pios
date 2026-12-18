@@ -11,6 +11,11 @@ const MAX_PREVIEW_LEN = 160;
 const MAX_SUMMARY_BYTES = 24_576;
 const SEGMENT_ID_RE = /^[a-zA-Z0-9_-]{1,80}$/;
 const DEFAULT_TITLE = "新话题";
+const PSEUDO_TOOL_LINE_RE = /\[Archived tool records|调用参数原文[:：]|等待你的回复[，,]\s*你可以考虑是否需要继续调用工具/i;
+
+function sanitizeHistoryText(raw: string): string {
+  return raw.split(/\r?\n/).filter(line => !PSEUDO_TOOL_LINE_RE.test(line)).join("\n").trim();
+}
 
 type SegmentRecord = {
   id: SegmentId;
@@ -286,12 +291,13 @@ export function createPiSessionStore(writer: Pick<Writer, "root">): PiSessionSto
       const lines: string[] = [];
       for (const msg of ctx.messages) {
         if (msg.role === "compactionSummary" && "summary" in msg && typeof msg.summary === "string") {
-          lines.push(`[先前对话摘要] ${msg.summary.trim()}`);
+          const cleaned = sanitizeHistoryText(msg.summary);
+          if (cleaned) lines.push(`[先前对话摘要] ${cleaned}`);
         } else if (msg.role === "user") {
-          const text = extractUserDisplay(extractMessageText(msg.content)).trim();
+          const text = sanitizeHistoryText(extractUserDisplay(extractMessageText(msg.content)));
           if (text) lines.push(`用户: ${text}`);
         } else if (msg.role === "assistant") {
-          const text = extractMessageText(msg.content).trim();
+          const text = sanitizeHistoryText(extractMessageText(msg.content));
           if (text) lines.push(`派司: ${text}`);
         }
       }

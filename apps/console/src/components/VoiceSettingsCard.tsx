@@ -1,0 +1,286 @@
+import { useEffect, useState } from "react";
+import type { ProxyProfile, VoiceSttMode, VoiceTtsMode } from "@pios/contracts";
+import type { Phase3Actions } from "../state/usePhase3Actions.ts";
+import { CustomProxyPicker } from "./CustomProxyPicker.tsx";
+
+interface VoiceSettingsCardProps {
+  readonly phase3: Phase3Actions;
+  readonly proxies: readonly ProxyProfile[];
+}
+
+const PREVIEW_TEXT = "你好，我是派司，语音朗读已经准备好了。";
+
+export function VoiceSettingsCard({ phase3, proxies }: VoiceSettingsCardProps) {
+  const { voiceConfig, refreshVoiceConfig } = phase3;
+  const [ttsVoice, setTtsVoice] = useState("Ting-Ting");
+  const [sttMode, setSttMode] = useState<VoiceSttMode>("off");
+  const [endpoint, setEndpoint] = useState("https://api.openai.com/v1");
+  const [ttsModel, setTtsModel] = useState("tts-1");
+  const [sttModel, setSttModel] = useState("whisper-1");
+  const [proxyId, setProxyId] = useState<string | null>(null);
+  const [apiKeyDraft, setApiKeyDraft] = useState("");
+  const [formErr, setFormErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    void refreshVoiceConfig();
+  }, [refreshVoiceConfig]);
+
+  useEffect(() => {
+    if (!voiceConfig) return;
+    setTtsVoice(voiceConfig.ttsVoice);
+    setSttMode(voiceConfig.sttMode);
+    setEndpoint(voiceConfig.endpoint);
+    setTtsModel(voiceConfig.ttsModel);
+    setSttModel(voiceConfig.sttModel);
+    setProxyId(voiceConfig.proxyId);
+  }, [voiceConfig]);
+
+  const busy = phase3.voiceBusyKey !== null;
+  const enabled = voiceConfig?.enabled === true;
+  const ttsMode: VoiceTtsMode = voiceConfig?.ttsMode ?? "macos_say";
+  const canPreview = enabled && ttsMode !== "off" && !busy;
+
+  const handleToggleEnabled = () => {
+    if (!voiceConfig || busy) return;
+    const next = !voiceConfig.enabled;
+    void phase3.saveVoiceConfig(
+      { enabled: next },
+      next ? "已开启语音功能，聊天页已按需显示语音按钮" : "已关闭语音功能，聊天页保持极简",
+    );
+  };
+
+  const handleSetTtsMode = (nextMode: VoiceTtsMode) => {
+    if (!voiceConfig || busy || voiceConfig.ttsMode === nextMode) return;
+    const label = nextMode === "macos_say" ? "macOS 系统语音" : nextMode === "openai_compat" ? "自定义语音接口" : "关闭朗读";
+    void phase3.saveVoiceConfig({ ttsMode: nextMode }, `朗读方式已切换为「${label}」`);
+  };
+
+  const handleSaveAdvanced = async () => {
+    setFormErr(null);
+    const cleanVoice = ttsVoice.trim();
+    const cleanEndpoint = endpoint.trim();
+    if (!cleanVoice || !/^[A-Za-z0-9 _()-]{1,48}$/.test(cleanVoice)) {
+      setFormErr("音色名仅支持英文字母、数字、空格或短横线（如 Ting-Ting、alloy）。");
+      return;
+    }
+    if ((ttsMode === "openai_compat" || sttMode === "openai_compat") && !/^https?:\/\//i.test(cleanEndpoint)) {
+      setFormErr("自定义语音接口地址须以 https:// 或 http:// 开头。");
+      return;
+    }
+    const res = await phase3.saveVoiceConfig(
+      {
+        ttsVoice: cleanVoice,
+        sttMode,
+        endpoint: cleanEndpoint,
+        ttsModel: ttsModel.trim() || "tts-1",
+        sttModel: sttModel.trim() || "whisper-1",
+        proxyId,
+        ...(apiKeyDraft.trim() ? { apiKey: apiKeyDraft.trim() } : {}),
+      },
+      "语音接口高级配置已保存",
+    );
+    if (res.ok) {
+      setApiKeyDraft("");
+    } else {
+      setFormErr(res.message);
+    }
+  };
+
+  const handleClearKey = async () => {
+    setFormErr(null);
+    const res = await phase3.saveVoiceConfig({ clearApiKey: true }, "已清除已保存的语音接口密钥");
+    if (!res.ok) setFormErr(res.message);
+  };
+
+  return (
+    <section className="set-card" id="settings-voice-card" data-settings-voice="true">
+      <div className="set-card-title">
+        <span>语音</span>
+        <span className={`tag ${enabled ? "tag-ok" : ""}`}>{enabled ? "已开启" : "未开启"}</span>
+      </div>
+
+      <div className="set-row">
+        <div>
+          <div className="set-row-name">启用语音朗读与识别</div>
+          <div className="set-row-desc">关闭时聊天页保持极简不出现任何语音按钮；开启后按需显示朗读或语音输入。</div>
+        </div>
+        <button
+          type="button"
+          id="switch-voice-enabled"
+          className="switch-btn"
+          role="switch"
+          aria-checked={enabled}
+          aria-label="启用语音朗读与识别"
+          disabled={!voiceConfig || busy}
+          onClick={handleToggleEnabled}
+        />
+      </div>
+
+      <div className="set-row">
+        <div>
+          <div className="set-row-name">朗读方式</div>
+          <div className="set-row-desc">默认使用本机 macOS 系统语音，免费无延迟；也可切换到兼容接口。</div>
+        </div>
+        <div className="p3-voice-controls">
+          <div className="seg-group" role="group" aria-label="朗读方式">
+            <button
+              type="button"
+              className="seg-btn"
+              aria-pressed={ttsMode === "macos_say"}
+              disabled={!voiceConfig || busy}
+              onClick={() => handleSetTtsMode("macos_say")}
+            >
+              macOS 系统语音
+            </button>
+            <button
+              type="button"
+              className="seg-btn"
+              aria-pressed={ttsMode === "openai_compat"}
+              disabled={!voiceConfig || busy}
+              onClick={() => handleSetTtsMode("openai_compat")}
+            >
+              自定义语音接口
+            </button>
+            <button
+              type="button"
+              className="seg-btn"
+              aria-pressed={ttsMode === "off"}
+              disabled={!voiceConfig || busy}
+              onClick={() => handleSetTtsMode("off")}
+            >
+              关闭
+            </button>
+          </div>
+          <button
+            type="button"
+            id="btn-voice-preview"
+            className="btn btn-sm btn-soft"
+            disabled={!canPreview}
+            onClick={() => void phase3.speakText(PREVIEW_TEXT, "settings-preview")}
+          >
+            {phase3.speakingId === "settings-preview" ? "停止试听" : "试听一句"}
+          </button>
+        </div>
+      </div>
+
+      <details className="fold-steps" data-voice-advanced="true">
+        <summary>语音接口高级配置</summary>
+        <div className="p3-fold-form">
+          <div className="p3-form-row">
+            <label className="field-label" style={{ flex: 1 }}>
+              <span>朗读音色名</span>
+              <input
+                type="text"
+                className="text-input"
+                value={ttsVoice}
+                placeholder="例如：Ting-Ting 或 alloy"
+                onChange={e => setTtsVoice(e.target.value)}
+              />
+            </label>
+            <div className="field-label" style={{ flex: 1 }}>
+              <span>语音输入转文字（STT）</span>
+              <div className="seg-group" role="group" aria-label="语音识别方式">
+                <button type="button" className="seg-btn" aria-pressed={sttMode === "off"} onClick={() => setSttMode("off")}>
+                  关闭
+                </button>
+                <button type="button" className="seg-btn" aria-pressed={sttMode === "openai_compat"} onClick={() => setSttMode("openai_compat")}>
+                  自定义接口
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <label className="field-label">
+            <span>自定义语音接口地址（OpenAI 兼容 `/v1`）</span>
+            <input
+              type="url"
+              className="text-input"
+              value={endpoint}
+              placeholder="https://api.openai.com/v1"
+              onChange={e => setEndpoint(e.target.value)}
+            />
+          </label>
+
+          <div className="p3-form-row">
+            <label className="field-label" style={{ flex: 1 }}>
+              <span>朗读模型</span>
+              <input
+                type="text"
+                className="text-input"
+                value={ttsModel}
+                placeholder="tts-1"
+                onChange={e => setTtsModel(e.target.value)}
+              />
+            </label>
+            <label className="field-label" style={{ flex: 1 }}>
+              <span>识别模型</span>
+              <input
+                type="text"
+                className="text-input"
+                value={sttModel}
+                placeholder="whisper-1"
+                onChange={e => setSttModel(e.target.value)}
+              />
+            </label>
+          </div>
+
+          <div className="field-label">
+            <div className="p3-key-label-row">
+              <span>API 密钥（写入后绝不回显）</span>
+              {voiceConfig?.hasApiKey && (
+                <div className="p3-key-badge-row">
+                  <span className="tag tag-ok">已保存密钥</span>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-danger-ghost"
+                    disabled={busy}
+                    onClick={() => void handleClearKey()}
+                  >
+                    清除密钥
+                  </button>
+                </div>
+              )}
+            </div>
+            <input
+              type="password"
+              className="text-input"
+              autoComplete="new-password"
+              value={apiKeyDraft}
+              placeholder={voiceConfig?.hasApiKey ? "留空保持现有密钥；填写新密钥将替换" : "填写自定义语音接口的 API 密钥"}
+              onChange={e => setApiKeyDraft(e.target.value)}
+            />
+          </div>
+
+          {proxies.length > 0 && (
+            <div className="field-label">
+              <span>固定代理（可选）</span>
+              <CustomProxyPicker
+                compact
+                id="voice-proxy-picker"
+                proxies={proxies}
+                value={proxyId}
+                disabled={busy}
+                placeholder="不设代理（直接连接）"
+                onChange={setProxyId}
+              />
+            </div>
+          )}
+
+          {formErr && <div className="release-warn-box" role="alert">{formErr}</div>}
+
+          <div className="skill-form-foot">
+            <button
+              type="button"
+              id="btn-voice-save-adv"
+              className="btn btn-sm btn-primary"
+              disabled={!voiceConfig || busy}
+              onClick={() => void handleSaveAdvanced()}
+            >
+              {phase3.voiceBusyKey === "save" ? "保存中…" : "保存接口配置"}
+            </button>
+          </div>
+        </div>
+      </details>
+    </section>
+  );
+}

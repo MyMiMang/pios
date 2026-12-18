@@ -13,7 +13,7 @@ export function privateEnv(store: HindsightStore, config: HindsightConfig, proxy
   const dir = store.directory, home = dir("home"), tmp = dir("tmp"), win = process.platform === "win32";
   const env: Env = {
     HOME: home, USERPROFILE: home, TMP: tmp, TEMP: tmp, TMPDIR: tmp, LANG: "en_US.UTF-8",
-    PATH: win ? "C:\\Windows\\System32" : "/usr/bin:/bin", PYTHONNOUSERSITE: "1", PYTHONUTF8: "1",
+    PATH: win ? "C:\\Windows\\System32" : "/usr/bin:/bin:/usr/sbin:/sbin", PYTHONNOUSERSITE: "1", PYTHONUTF8: "1",
     XDG_CONFIG_HOME: dir("xdg","config"), XDG_CACHE_HOME: dir("xdg","cache"), XDG_DATA_HOME: dir("xdg","data"),
     XDG_STATE_HOME: dir("xdg","state"), XDG_RUNTIME_DIR: dir("xdg","runtime"),
     UV_CACHE_DIR: dir("uv-cache"), UV_PYTHON_INSTALL_DIR: dir("python"), UV_TOOL_DIR: dir("uv-tools"),
