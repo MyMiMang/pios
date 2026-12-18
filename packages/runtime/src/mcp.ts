@@ -6,6 +6,7 @@ import type { AdapterIO } from "./protocol.ts";
 
 export type McpAccess = Readonly<{ url: string; authorization: string }>;
 const send = (res: ServerResponse, code: number, data?: Obj, extra?: Record<string, string>) => {
+  if (res.destroyed || res.writableEnded) return;
   res.writeHead(code, { "Content-Type": "application/json", "Cache-Control": "no-store", Connection: "close", ...extra });
   res.end(data ? JSON.stringify(data) : "");
 };
@@ -23,6 +24,12 @@ export async function withBridge(io: AdapterIO, execute: (access: McpAccess | nu
   const expected = Buffer.from(authorization);
   const pending = new Set<Promise<void>>();
   let port = 0, open = false;
+  let toolQueue: Promise<void> = Promise.resolve();
+  function enqueueTool<T>(work: () => Promise<T>): Promise<T> {
+    const next = toolQueue.then(work, work);
+    toolQueue = next.then(() => {}, () => {});
+    return next;
+  }
   async function handle(req: IncomingMessage, res: ServerResponse) {
     const actual = Buffer.from(req.headers.authorization ?? "");
     if (req.url !== "/mcp" || req.socket.remoteAddress !== product.host ||
@@ -41,7 +48,8 @@ export async function withBridge(io: AdapterIO, execute: (access: McpAccess | nu
     const row = parse(value);
     ensure(row.jsonrpc === "2.0");
     const id = row.id;
-    if (id == null && row.method === "notifications/initialized") return send(res, 202);
+    if (id == null && typeof row.method === "string" && row.method.length <= 128 &&
+      /^notifications\/[a-z0-9_./-]+$/i.test(row.method)) return send(res, 202);
     ensure(typeof id === "string" || Number.isSafeInteger(id));
     const result = (data: Obj) => send(res, 200, { jsonrpc: "2.0", id, result: data });
     switch (row.method) {
@@ -55,10 +63,24 @@ export async function withBridge(io: AdapterIO, execute: (access: McpAccess | nu
       case "tools/call": {
         ensure(open, "inactive_bridge");
         const p = object(row.params);
-        try {
-          const reply = await io.tool("mcp:" + typeof id + ":" + String(id), text(p.name), p.arguments ?? {});
-          return result({ content: [{ type: "text", text: JSON.stringify(reply.value) }] });
-        } catch (error) { return result({ isError: true, content: [{ type: "text", text: safeToolError(error) }] }); }
+        const toolName = text(p.name);
+        const toolArgs = p.arguments ?? {};
+        const callId = "mcp:" + typeof id + ":" + String(id);
+        const outcome = await enqueueTool(async () => {
+          ensure(open, "inactive_bridge");
+          io.assertLive();
+          if (typeof io.terminal === "function" && io.terminal()) {
+            return { ok: true as const, value: { skipped: true, reason: "turn_completed" } };
+          }
+          try {
+            const reply = await io.tool(callId, toolName, toolArgs);
+            return { ok: true as const, value: reply.value };
+          } catch (error) {
+            return { ok: false as const, text: safeToolError(error) };
+          }
+        });
+        if (outcome.ok) return result({ content: [{ type: "text", text: JSON.stringify(outcome.value) }] });
+        return result({ isError: true, content: [{ type: "text", text: outcome.text }] });
       }
       default: return send(res, 200, { jsonrpc: "2.0", id, error: { code: -32601, message: "Unavailable" } });
     }

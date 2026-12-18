@@ -54,6 +54,53 @@ function mcp(access: McpAccess) {
   return { type: "http", name: product.productId, url, headers };
 }
 
+const MAX_CACHED_TOOL_CALLS = 256;
+const MAX_RECOVERY_TURNS = 2;
+const BUILTIN_CLI_TOOLS = new Set([
+  "run_command", "read_file", "write_file", "edit_file", "search_web",
+  "invoke_subagent", "define_subagent", "manage_subagents", "send_message",
+  "run_workflow", "manage_task", "schedule", "swarm", "ask_question",
+  "update_steps", "list_resources", "read_resource",
+  "grep_search", "find_by_name", "list_dir", "view_file",
+  "replace_file_content", "multi_replace_file_content", "write_to_file",
+  "command_status", "send_command_input",
+]);
+
+function hasAntigravityMeta(init: Obj): boolean {
+  const caps = isObj(init.agentCapabilities) ? init.agentCapabilities : null;
+  const meta = caps && isObj(caps._meta) ? caps._meta : null;
+  return Boolean(meta && isObj(meta.antigravity));
+}
+
+function supportsAppendSystemPrompt(init: Obj): boolean {
+  const caps = isObj(init.agentCapabilities) ? init.agentCapabilities : null;
+  const meta = caps && isObj(caps._meta) ? caps._meta : null;
+  const agy = meta && isObj(meta.antigravity) ? meta.antigravity : null;
+  const sp = agy && isObj(agy.systemPrompt) ? agy.systemPrompt : null;
+  return sp?.append === true;
+}
+
+function nativeToolRoutingRule(tools: readonly { name: string }[]): string {
+  const prefix = `mcp_${product.productId}_`;
+  const names = tools.map(t => `${prefix}${t.name}`).join(", ");
+  const rawNames = tools.map(t => t.name).join(", ");
+  return [
+    `【宿主 MCP 工具路由规则】当前会话已挂载宿主 MCP 服务「${product.productId}」，优先直接调用 ${prefix}* 工具（本次可用：${names}）。`,
+    `如当前环境通过 call_mcp_tool 延迟暴露「${product.productId}」工具，仅允许对 ServerName="${product.productId}" 且 ToolName 在本次白名单（${rawNames}）内的工具调用 call_mcp_tool。`,
+    "严禁调用任何 CLI 自带内置工具（如 run_command、read_file、write_file、edit_file、search_web、invoke_subagent、run_workflow、manage_task、schedule、swarm）；调用自带内置工具会被宿主拒绝并中断本轮。",
+  ].join("\n");
+}
+
+function buildRecoveryPrompt(tools: readonly { name: string }[], rejectedName: string): string {
+  const prefix = `mcp_${product.productId}_`;
+  const names = tools.map(t => `${prefix}${t.name}`).join(", ");
+  const rawNames = tools.map(t => t.name).join(", ");
+  const label = rejectedName || "CLI 内置工具";
+  return tools.length > 0
+    ? `刚才调用的工具（${label}）已被宿主拒绝。请严禁再调用任何 CLI 自带内置工具（run_command/read_file/write_file/edit_file 等），优先改用已挂载的 ${prefix}* 工具（${names}），或在延迟加载模式下仅对 ServerName="${product.productId}" 且 ToolName 在白名单（${rawNames}）内调用 call_mcp_tool 继续完成请求，或直接用简体中文回复。`
+    : `刚才调用的工具（${label}）已被宿主拒绝。当前轮次无可用工具，请不要再调用任何工具，直接用简体中文回答用户的请求。`;
+}
+
 export function matchesWhitelistedTool(candidate: string, allowed: ReadonlySet<string>): boolean {
   const trimmed = candidate.trim();
   if (!trimmed) return false;
@@ -70,37 +117,118 @@ export function matchesWhitelistedTool(candidate: string, allowed: ReadonlySet<s
   return false;
 }
 
-function isWhitelistedMcpPermission(params: Obj, allowed: ReadonlySet<string>) {
-  if (!allowed.size || !isObj(params.toolCall)) return false;
-  const tc = params.toolCall;
-  const meta = isObj(tc._meta) ? tc._meta : null;
-  const nestedMeta = meta && isObj(meta.claudeCode) ? meta.claudeCode : null;
-  const structured: string[] = [];
-  for (const value of [tc.toolName, tc.name, meta?.toolName, meta?.mcpToolName, meta?.tool, nestedMeta?.toolName]) {
-    if (typeof value === "string" && value.trim()) structured.push(value);
+function matchesWhitelistedToolTitle(title: string, allowed: ReadonlySet<string>): boolean {
+  if (matchesWhitelistedTool(title, allowed)) return true;
+  const p = product.productId;
+  const tokenRe = new RegExp(`(?:^|[\\s:(\\[/])(?:mcp__${p}__|mcp_${p}_|${p}[:/])([A-Za-z0-9_.-]+)(?=$|[\\s)\\]},;:])`, "g");
+  for (const match of title.matchAll(tokenRe)) {
+    if (match[1] && allowed.has(match[1])) return true;
   }
-  if (structured.length) {
-    const server = typeof meta?.serverName === "string" ? meta.serverName.trim() : "";
-    return structured.some(name =>
-      matchesWhitelistedTool(name, allowed) || (server === product.productId && allowed.has(name.trim())),
-    );
-  }
-  return typeof tc.title === "string" && matchesWhitelistedTool(tc.title, allowed);
+  return false;
 }
 
-function permissionOutcome(params: Obj, allowed: ReadonlySet<string>) {
+function cacheToolCall(cachedCalls: Map<string, Obj>, update: Obj): void {
+  const callId = typeof update.toolCallId === "string" ? update.toolCallId.trim() : "";
+  if (!callId) return;
+  const prev = cachedCalls.get(callId);
+  const merged: Obj = prev ? { ...prev, ...update } : { ...update };
+  if (isObj(prev?._meta) && isObj(update._meta)) merged._meta = { ...prev._meta, ...update._meta };
+  if (!prev && cachedCalls.size >= MAX_CACHED_TOOL_CALLS) {
+    const oldest = cachedCalls.keys().next().value;
+    if (oldest !== undefined) cachedCalls.delete(oldest);
+  }
+  cachedCalls.set(callId, merged);
+}
+
+function collectStructuredMeta(src: Obj | null): { names: string[]; servers: string[]; kind: string; rawCommandLine: boolean } {
+  const names: string[] = [];
+  const servers: string[] = [];
+  if (!src) return { names, servers, kind: "", rawCommandLine: false };
+  const kind = typeof src.kind === "string" ? src.kind.trim().toLowerCase() : "";
+  const rawCommandLine = (isObj(src.rawInput) && typeof src.rawInput.CommandLine === "string") ||
+    (isObj(src.args) && typeof src.args.CommandLine === "string");
+  const meta = isObj(src._meta) ? src._meta : null;
+  const agyMeta = meta && isObj(meta.antigravity) ? meta.antigravity : null;
+  const claudeMeta = meta && isObj(meta.claudeCode) ? meta.claudeCode : null;
+  for (const value of [
+    src.toolName, src.name,
+    meta?.toolName, meta?.mcpToolName, meta?.tool,
+    agyMeta?.toolName, agyMeta?.mcpToolName, agyMeta?.tool,
+    claudeMeta?.toolName,
+  ]) {
+    if (typeof value === "string" && value.trim()) names.push(value.trim());
+  }
+  for (const srv of [meta?.serverName, agyMeta?.serverName, claudeMeta?.serverName]) {
+    if (typeof srv === "string" && srv.trim()) servers.push(srv.trim());
+  }
+  return { names, servers, kind, rawCommandLine };
+}
+
+function isWhitelistedMcpPermission(params: Obj, allowed: ReadonlySet<string>, cachedCalls: ReadonlyMap<string, Obj>): boolean {
+  if (!allowed.size || !isObj(params.toolCall)) return false;
+  const tc = params.toolCall;
+  const callId = typeof tc.toolCallId === "string" ? tc.toolCallId.trim() : "";
+  const cached = callId ? cachedCalls.get(callId) ?? null : null;
+  const cur = collectStructuredMeta(tc);
+  const prev = collectStructuredMeta(cached);
+  const structured = [...cur.names, ...prev.names];
+  // Antigravity 1.6 lazy MCP wrapper: call_mcp_tool arrives with kind="execute" and ServerName/ToolName in rawInput/args.
+  if (structured.some(name => name.toLowerCase() === "call_mcp_tool")) {
+    if (structured.some(name => BUILTIN_CLI_TOOLS.has(name.toLowerCase())) || cur.rawCommandLine || prev.rawCommandLine) {
+      return false;
+    }
+    const curInputs = [tc.rawInput, tc.args].filter(isObj);
+    const targets = curInputs.length > 0 ? curInputs : [cached?.rawInput, cached?.args].filter(isObj);
+    if (!targets.length) return false;
+    return targets.every(input => {
+      const server = input.ServerName ?? input.serverName;
+      const tool = input.ToolName ?? input.toolName;
+      return typeof server === "string" && server.trim() === product.productId &&
+        typeof tool === "string" && (allowed.has(tool.trim()) || matchesWhitelistedTool(tool, allowed));
+    });
+  }
+  // Hard safety line: never allow shell execution or CLI built-in tools even if text mentions mcp_pios_*.
+  if (cur.kind === "execute" || prev.kind === "execute") return false;
+  if (structured.length) {
+    if (structured.some(name => BUILTIN_CLI_TOOLS.has(name.toLowerCase()))) return false;
+    const isPiosServer = [...cur.servers, ...prev.servers].includes(product.productId);
+    return structured.some(name =>
+      matchesWhitelistedTool(name, allowed) || (isPiosServer && allowed.has(name)),
+    );
+  }
+  if (cur.rawCommandLine || prev.rawCommandLine) return false;
+  const title = typeof tc.title === "string" && tc.title.trim()
+    ? tc.title
+    : (typeof cached?.title === "string" ? cached.title : "");
+  return Boolean(title) && matchesWhitelistedToolTitle(title, allowed);
+}
+
+function rejectedToolLabel(params: Obj, cachedCalls: ReadonlyMap<string, Obj>): string {
+  const tc = isObj(params.toolCall) ? params.toolCall : null;
+  const callId = tc && typeof tc.toolCallId === "string" ? tc.toolCallId.trim() : "";
+  const cached = callId ? cachedCalls.get(callId) ?? null : null;
+  const cur = collectStructuredMeta(tc);
+  const prev = collectStructuredMeta(cached);
+  const candidate = cur.names[0] ?? prev.names[0] ??
+    (typeof tc?.title === "string" && tc.title.trim() ? tc.title : "") ??
+    (typeof cached?.title === "string" ? cached.title : "");
+  const clean = candidate.replace(/[\r\n\p{Cc}]+/gu, " ").trim().slice(0, 64);
+  return clean || "CLI 内置工具";
+}
+
+function permissionDecision(params: Obj, allowed: ReadonlySet<string>, cachedCalls: ReadonlyMap<string, Obj>) {
   const choices = options(params.options);
   const pick = (target: string) => {
     const match = choices.find(o => o.kind === target || o.optionId === target);
     return match && typeof match.optionId === "string" && match.optionId ? match.optionId : null;
   };
-  if (isWhitelistedMcpPermission(params, allowed)) {
+  if (isWhitelistedMcpPermission(params, allowed, cachedCalls)) {
     const allow = pick("allow_once");
-    if (allow) return { outcome: "selected", optionId: allow };
+    if (allow) return { allowed: true as const, outcome: { outcome: "selected", optionId: allow } };
   }
   const reject = pick("reject_once");
-  if (reject) return { outcome: "selected", optionId: reject };
-  return { outcome: "cancelled" };
+  if (reject) return { allowed: false as const, outcome: { outcome: "selected", optionId: reject } };
+  return { allowed: false as const, outcome: { outcome: "cancelled" } };
 }
 
 export async function runAcp(ctx: ModelContext, io: AdapterIO, launch: Launch, args: string[], native: boolean) {
@@ -112,32 +240,68 @@ export async function runAcp(ctx: ModelContext, io: AdapterIO, launch: Launch, a
         const caps = object(init.agentCapabilities);
         ensure(isObj(caps.mcpCapabilities) && caps.mcpCapabilities.http === true, "acp_bridge_unavailable", "denied");
       }
+      const systemText = native && io.tools.length > 0
+        ? `${io.system}\n\n${nativeToolRoutingRule(io.tools)}`
+        : io.system;
+      const appendSystem = native && supportsAppendSystemPrompt(init);
+      const agyMeta: Obj = {};
+      if (appendSystem) agyMeta.systemPrompt = { append: systemText };
+      if (native && access && hasAntigravityMeta(init)) agyMeta.eagerMcpServers = [product.productId];
       const created = object(await client.request("session/new", {
-        cwd: ctx.workspaceRoot, mcpServers: access ? [mcp(access)] : [],
+        cwd: ctx.workspaceRoot,
+        mcpServers: access ? [mcp(access)] : [],
+        ...(Object.keys(agyMeta).length > 0 ? { _meta: { antigravity: agyMeta } } : {}),
       }));
       const sessionId = text(created.sessionId);
       await select(client, created, sessionId, ctx, io.account.channel);
-      const prompt: Obj[] = [{ type: "text", text: native ? io.system + "\n" + io.prompt : io.prompt }];
-      for (const img of io.images) prompt.push({ type: "image", data: img.base64, mimeType: img.mediaType });
+      const initialPrompt: Obj[] = [{
+        type: "text",
+        text: appendSystem ? io.prompt : (native ? systemText + "\n" + io.prompt : io.prompt),
+      }];
+      for (const img of io.images) initialPrompt.push({ type: "image", data: img.base64, mimeType: img.mediaType });
       let counts: Usage | undefined;
       activate();
       io.dispatched(false);
       const allowedTools = new Set(io.tools.map(t => t.name));
-      const final = object(await client.request("session/prompt", { sessionId, prompt }, async row => {
-        const p = object(row.params ?? {});
-        if (row.id != null) {
-          if (row.method === "session/request_permission")
-            client.respond(row.id, { outcome: permissionOutcome(p, allowedTools) });
-          else client.deny(row.id); // no fs, terminal, login or arbitrary callbacks
-          return;
-        }
-        if (row.method !== "session/update" || p.sessionId !== sessionId || io.terminal()) return;
-        const u = object(p.update);
-        if (u.sessionUpdate === "agent_message_chunk" && isObj(u.content) &&
-          u.content.type === "text" && typeof u.content.text === "string") io.delta(u.content.text);
-        if (u.sessionUpdate === "usage_update")
-          counts = { inputTokens: count(u.inputTokens), outputTokens: count(u.outputTokens) };
-      }));
+      const cachedCalls = new Map<string, Obj>();
+      let currentPrompt: Obj[] = initialPrompt;
+      let final: Obj = {};
+      for (let attempt = 0; attempt <= MAX_RECOVERY_TURNS; attempt++) {
+        let emittedText = false;
+        let rejectedBuiltin = false;
+        let lastRejectedName = "";
+        final = object(await client.request("session/prompt", { sessionId, prompt: currentPrompt }, async row => {
+          const p = object(row.params ?? {});
+          if (row.id != null) {
+            if (row.method === "session/request_permission") {
+              const decision = permissionDecision(p, allowedTools, cachedCalls);
+              if (!decision.allowed && isObj(p.toolCall)) {
+                rejectedBuiltin = true;
+                lastRejectedName = rejectedToolLabel(p, cachedCalls);
+              }
+              client.respond(row.id, { outcome: decision.outcome });
+            } else client.deny(row.id); // no fs, terminal, login or arbitrary callbacks
+            return;
+          }
+          if (row.method !== "session/update" || p.sessionId !== sessionId || io.terminal()) return;
+          const u = object(p.update);
+          if (u.sessionUpdate === "tool_call" || u.sessionUpdate === "tool_call_update") {
+            cacheToolCall(cachedCalls, u);
+          }
+          if (u.sessionUpdate === "agent_message_chunk" && isObj(u.content) &&
+            u.content.type === "text" && typeof u.content.text === "string") {
+            if (u.content.text.trim().length > 0) emittedText = true;
+            io.delta(u.content.text);
+          }
+          if (u.sessionUpdate === "usage_update")
+            counts = { inputTokens: count(u.inputTokens), outputTokens: count(u.outputTokens) };
+        }));
+        const shouldRecover = native && attempt < MAX_RECOVERY_TURNS && !emittedText && rejectedBuiltin &&
+          !io.terminal() && !ctx.abortSignal.aborted &&
+          (final.stopReason === "end_turn" || final.stopReason === "cancelled");
+        if (!shouldRecover) break;
+        currentPrompt = [{ type: "text", text: buildRecoveryPrompt(io.tools, lastRejectedName) }];
+      }
       if (final.stopReason !== "end_turn")
         throw classifyQuotaSignal(final.error) ?? new RuntimeError("acp_incomplete", "unavailable");
       if (isObj(final.usage))
