@@ -5,9 +5,10 @@ import type {
   DesktopCommand, DesktopStatus, DesktopView, EvolutionView, FullAccessState, HindsightPatch, HindsightStatus, HostDriverStatus, Identity, ImportedFileSummary, ImportInput, InboxMessage, McpExtensionView,
   McpProbe, McpToolBinding, MemoryId, MemoryPartition, MemoryView, MessageId, MessageInput,
   MessageResult, MissionId, MissionTree, ModelPick, ModelReceipt, ModelRef, PageSummary,
-  PrivateScope, PromotionView, ProposalId, ProposalInput, ProposalView, RoleId, RoleProfile,
-  RoleView, RuleBook, RunId, RuntimeView, SettingsChange, SkillSummary, SkillVersion, StreamPage,
-  TextPreview, ToolCapabilities, ToolPolicy, ToolSwitches, WorkerScene,
+  PiSkillCatalog, PrivateScope, PromotionView, ProposalId, ProposalInput, ProposalView, RoleId,
+  RoleProfile, RoleView, RuleBook, RunId, RuntimeView, SettingsChange, SkillImportInput,
+  SkillImportResult, SkillSummary, SkillVersion, StreamPage, TextPreview, ToolCapabilities,
+  ToolPolicy, ToolSwitches, WorkerScene,
 } from "@pios/contracts";
 import type { PrivateScopeOption } from "./learning-format.ts";
 
@@ -159,6 +160,7 @@ export interface ConsoleProjection {
   readonly hostDriverStatus: HostDriverStatus | null;
   readonly importedFiles: readonly ImportedFileSummary[];
   readonly skills: readonly SkillSummary[];
+  readonly skillCatalog: PiSkillCatalog | null;
   readonly mcpExtensions: readonly McpExtensionView[];
   readonly ruleBook: RuleBook | null;
   readonly evolution: EvolutionView | null;
@@ -250,6 +252,8 @@ export interface ConsoleTransport {
   listSkills?(): Promise<readonly SkillSummary[]>;
   getSkill?(id: string, version?: number): Promise<SkillVersion>;
   publishSkill?(id: string, body: string, expectedVersion: number): Promise<{ readonly version: SkillVersion; readonly projection: ConsoleProjection }>;
+  getSkillCatalog?(): Promise<PiSkillCatalog>;
+  importSkill?(input: SkillImportInput): Promise<{ readonly result: SkillImportResult; readonly projection: ConsoleProjection }>;
   listMcp?(): Promise<readonly McpExtensionView[]>;
   putMcp?(input: {
     readonly id: string;

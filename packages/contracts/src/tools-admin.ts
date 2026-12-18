@@ -26,6 +26,18 @@ export type SkillVersion = Readonly<{
   id: string; version: number; previous: string | null; body: string; sha256: string; ref: string;
 }>;
 export type SkillSummary = Omit<SkillVersion, "previous"> & Readonly<{ preview: string; totalVersions: number }>;
+export type PiSkillView = Readonly<{
+  name: string; description: string; source: "registry" | "directory";
+  disableModelInvocation: boolean; version: number | null; ref: string | null; location: string;
+}>;
+export type PiSkillDiagnostic = Readonly<{
+  type: "warning" | "collision"; message: string; path: string;
+}>;
+export type PiSkillCatalog = Readonly<{
+  skills: readonly PiSkillView[]; diagnostics: readonly PiSkillDiagnostic[]; skillsDir: string;
+}>;
+export type SkillImportInput = Readonly<{ content: string; id?: string; expectedVersion?: number }>;
+export type SkillImportResult = Readonly<{ skill: SkillVersion; name: string; description: string }>;
 export type McpToolBinding = Readonly<{ alias: string; remote: string; risk: "read" | "write" | "outbound" }>;
 export type McpExtensionView = Readonly<{
   id: string; endpoint: string; tokenConfigured: true; tools: readonly McpToolBinding[];
@@ -49,6 +61,8 @@ export type ToolsAdminCommand = Readonly<
   | { kind: "skills.list" }
   | { kind: "skills.get"; id: string; version?: number }
   | { kind: "skills.publish"; id: string; body: string; expectedVersion: number }
+  | { kind: "skills.catalog" }
+  | ({ kind: "skills.import" } & SkillImportInput)
   | { kind: "mcp.list" }
   | { kind: "mcp.put"; id: string; endpoint: string; token?: string; tools: readonly McpToolBinding[] }
   | { kind: "mcp.remove"; id: string }
@@ -74,6 +88,8 @@ export type ToolsAdminReplies = {
   "skills.list": readonly SkillSummary[];
   "skills.get": SkillVersion;
   "skills.publish": SkillVersion;
+  "skills.catalog": PiSkillCatalog;
+  "skills.import": SkillImportResult;
   "mcp.list": readonly McpExtensionView[];
   "mcp.put": McpExtensionView;
   "mcp.remove": Removed;

@@ -19,20 +19,24 @@ export type { ModelRouteSnapshot, ChannelCapabilities } from "../../contracts/sr
 export * from "./protocol.ts";
 export { endpoint, channelDefinition, createCatalog, lookup, solve } from "./catalog.ts";
 export { createAccounts, fixedEgress, type RuntimeFiles } from "./settings.ts";
-export { accountIdentity, RuntimeError } from "./guard.ts";
+export { accountIdentity, RuntimeError, type Obj } from "./guard.ts";
+export { continueDialog, executeDirectTurn, startDialog, type ApiTurn } from "./direct.ts";
 export { parseAntigravityQuota, parseCodexQuota } from "./cli-quota.ts";
 export { normalizeApiEndpoint, modelsListUrl } from "./discovery.ts";
 export { allowedTools, assertTool, validateArguments } from "./policy.ts";
 export { createRunSession } from "./session.ts";
 
-const implementations: Readonly<Record<ChannelKind, Perform>> = {
-  openai: directApi, "openai-compatible": directApi, "openai-responses": directApi, anthropic: directApi,
-  gemini: directApi, antigravity, codex, "claude-code": claudeCode, opencode,
-};
+export type RuntimeOptions = Readonly<{ directPerform?: Perform }>;
 
 /** Only the composition root supplies the writer-bound storage and managed program factories. */
-export function createRuntime(instanceId: string, files: RuntimeFiles, timeoutMs = 120_000, terminal?: TerminalAuth) {
+export function createRuntime(instanceId: string, files: RuntimeFiles, timeoutMs = 120_000, terminal?: TerminalAuth,
+  options?: RuntimeOptions) {
   ensure(Number.isSafeInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= 600_000, "invalid_timeout");
+  const direct = options?.directPerform ?? directApi;
+  const implementations: Readonly<Record<ChannelKind, Perform>> = {
+    openai: direct, "openai-compatible": direct, "openai-responses": direct, anthropic: direct,
+    gemini: direct, antigravity, codex, "claude-code": claudeCode, opencode,
+  };
   const accounts = createAccounts(instanceId, files);
   const cli = createCliLifecycle(accounts, files, terminal);
   const adapters = createAdapterRegistry();

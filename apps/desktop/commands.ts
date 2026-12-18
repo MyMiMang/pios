@@ -6,6 +6,7 @@ import { requireTools } from "./gateway.ts";
 import { subscription } from "./subscription.ts";
 import { ToolError, type ToolKit } from "../../packages/tools/src/index.ts";
 import { RuntimeError, type Runtime } from "../../packages/runtime/src/index.ts";
+import type { PiSkillsAdapter } from "../../packages/pi-adapter/src/index.ts";
 import type { ManagedHindsight } from "./hindsight.ts";
 import type { CompanyOrchestrator } from "./orchestrator.ts";
 
@@ -19,6 +20,7 @@ const fields: Readonly<Record<BusinessCommand["kind"], string>> = {
   "host.driver.status": "", "host.driver.install": "proxyId? mirror?", "host.driver.cancel": "", "host.driver.uninstall": "",
   "import.put": "name mediaType encoding data", "import.list": "", "import.read": "id", "import.remove": "id",
   "skills.list": "", "skills.get": "id version?", "skills.publish": "id body expectedVersion",
+  "skills.catalog": "", "skills.import": "content id? expectedVersion?",
   "mcp.list": "", "mcp.put": "id endpoint token? tools", "mcp.remove": "id", "mcp.test": "id? endpoint token?",
   "department.create": "name charter head", "department.archive": "departmentId expectedRev",
   "role.hire": "departmentId expectedDepartmentRev profile", "role.update": "roleId expectedRev profile",
@@ -68,7 +70,7 @@ function decode(value: unknown): BusinessCommand {
     const v = (value as Record<string, unknown>)[k];
     if ((key === "proxyId?" || key === "mirror?") && v === null) continue;
     if (v == null || (k === "confirm" && v !== true) || (k === "mirror" && typeof v !== "string") ||
-      ((k === "check" || k === "takenOver" || k === "enabled") && typeof v !== "boolean") || (/^(id|.*Id|note)$/.test(k) && typeof v !== "string") ||
+      ((k === "check" || k === "takenOver" || k === "enabled") && typeof v !== "boolean") || (/^(id|.*Id|note|content)$/.test(k) && typeof v !== "string") ||
       (k === "bootId" && (typeof v !== "string" || !/^[0-9a-f]{64}$/.test(v))) ||
       (/^(expected.*|cursor|limit|waitMs)$/.test(k) && !Number.isSafeInteger(v)))
       throw new CompanyError("bad_request", "Malformed command");
@@ -93,7 +95,7 @@ function checkUnused(store: CompanyStore, channelId: string, removed?: ReadonlyS
 }
 
 export function companyCommands(store: CompanyStore, runtime: Runtime, host: CompanyOrchestrator, kit: ToolKit,
-  hindsight: ManagedHindsight, desktop: DesktopLifecycle) {
+  hindsight: ManagedHindsight, desktop: DesktopLifecycle, piSkills: PiSkillsAdapter) {
   const wait = subscription();
   function driver() {
     if (!kit.driverManager) throw new ToolError("unavailable", "missing_driver_manager");
@@ -138,6 +140,8 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
       case "skills.list": return kit.skills.list();
       case "skills.get": return kit.skills.get(c.id, c.version);
       case "skills.publish": return kit.skills.publish(c.id, c.body, c.expectedVersion);
+      case "skills.catalog": return piSkills.catalog();
+      case "skills.import": return piSkills.importMarkdown(c);
       case "mcp.list": return kit.mcp.list();
       case "mcp.put": return kit.mcp.put(c.id, c.endpoint, c.tools, c.token);
       case "mcp.remove": return kit.mcp.remove(c.id);

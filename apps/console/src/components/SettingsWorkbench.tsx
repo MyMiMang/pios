@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   PRODUCT_MANIFEST as product, type CliStatus, type Company, type HostDriverStatus,
-  type McpExtensionView, type MemoryId, type MemoryPartition, type MemoryView, type PrivateScope,
-  type RoleView, type RuntimeView, type SkillSummary, type ToolCapabilities, type ToolPolicy,
-  type ToolSwitches,
+  type McpExtensionView, type MemoryId, type MemoryPartition, type MemoryView, type PiSkillCatalog,
+  type PrivateScope, type RoleView, type RuntimeView, type SkillSummary, type ToolCapabilities,
+  type ToolPolicy, type ToolSwitches,
 } from "@pios/contracts";
 import type { PrivateScopeOption } from "../api/learning-format.ts";
 import type { JumpTarget } from "../api/permissions-format.ts";
@@ -39,6 +39,7 @@ interface SettingsWorkbenchProps {
   readonly toolCapabilities: ToolCapabilities | null;
   readonly hostDriverStatus: HostDriverStatus | null;
   readonly skills: readonly SkillSummary[];
+  readonly skillCatalog: PiSkillCatalog | null;
   readonly mcpExtensions: readonly McpExtensionView[];
   readonly policySavingKey: keyof ToolSwitches | null;
   readonly toolsAdmin: ToolsAdminActions;
@@ -95,7 +96,7 @@ const NAV_GROUPS: readonly NavGroupDef[] = [
       { id: "general", label: "常规与权限", keywords: "外观 主题 浅色 深色 权限 完全权限 完整访问 确认 外发 文件 底线", icon: <SlidersIcon /> },
       { id: "tools", label: "工具与本机", keywords: "工具 浏览器 本机 操控 驱动 扩展 mcp 引擎", icon: <WrenchIcon /> },
       { id: "computer", label: "助理电脑", keywords: "电脑 桌面 虚拟 镜像 画面 开机 接管", icon: <MonitorIcon /> },
-      { id: "skills", label: "技能库", keywords: "技能 规范 清单 版本 模板", icon: <BookIcon /> },
+      { id: "skills", label: "技能库", keywords: "技能 skill.md 导入 /skill 目录 规范 清单 版本 模板", icon: <BookIcon /> },
     ],
   },
   {
@@ -125,6 +126,7 @@ export function SettingsWorkbench({
   toolCapabilities,
   hostDriverStatus,
   skills,
+  skillCatalog,
   mcpExtensions,
   policySavingKey,
   toolsAdmin,
@@ -296,13 +298,16 @@ export function SettingsWorkbench({
             <>
               <div>
                 <h1>技能库</h1>
-                <p className="settings-sub">把常用标准做法写成带版本的技能，随时分配给指定小组成员复用。</p>
+                <p className="settings-sub">支持标准 SKILL.md 技能与版本管理；派司和小组会自动识别按需调用，也可以在聊天里直接输入 /skill:技能名 触发。</p>
               </div>
               <SettingsSkillsSection
                 skills={skills}
+                skillCatalog={skillCatalog}
                 busyKey={toolsAdmin.busyKey}
                 onGetSkill={toolsAdmin.getSkillDetail}
                 onPublishSkill={toolsAdmin.publishSkill}
+                onImportSkill={toolsAdmin.importSkill}
+                onRefreshCatalog={toolsAdmin.refreshSkillCatalog}
               />
             </>
           )}
@@ -380,7 +385,7 @@ export function SettingsWorkbench({
                 <div className="set-row">
                   <div>
                     <div className="set-row-name">开源组件</div>
-                    <div className="set-row-desc">语义记忆引擎基于开源 Hindsight 1.3.0。</div>
+                    <div className="set-row-desc">Agent 底座基于开源 Pi SDK（@earendil-works/pi-coding-agent），语义记忆引擎基于开源 Hindsight 1.3.0。</div>
                   </div>
                   <span className="tag">开源</span>
                 </div>

@@ -1,6 +1,6 @@
-import { chmodSync, copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { basename, dirname, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join, relative } from "node:path";
 import { assertCleanSyntax, below, entry, verifyChain } from "../packages/platform/src/hard-guard/index.ts";
 import { PRODUCT_MANIFEST as product } from "../packages/contracts/src/index.ts";
 import { fileURLToPath } from "node:url";
@@ -19,6 +19,7 @@ const files = [
     "cdp-browser", "cdp-client", "cdp-dom", "desktop", "desktop-driver", "host-cua", "cua-observation", "cua-host", "toolkit"]
     .map(x => "packages/tools/src/" + x + ".ts"),
   ...["index", "sanitize", "invariants", "semantic", "hindsight-adapter", "replay"].map(x => "packages/learning/src/" + x + ".ts"),
+  ...["index", "skills", "stream-bridge", "session-runner"].map(x => "packages/pi-adapter/src/" + x + ".ts"),
   ...["schema-v7.ts", "permissions.ts", "schema-v6.ts", "schema-v5.ts", "memory.ts", "memory-query.ts", "evidence.ts", "evolution-records.ts", "evolution.ts", "version-heads.ts",
     "learning-ledger.ts", "learning-sources.ts", "trials.ts", "index.ts", "migrations.ts", "schema-v4.ts", "tools.ts", "revisions.ts", "schema-v2.ts", "ledger.ts", "validate.ts", "records.ts", "access.ts",
     "inbox.ts", "organization.ts", "tasks.ts", "reviews.ts", "runs.ts", "control.ts", "approvals.ts",
@@ -73,6 +74,69 @@ function clearStaging(base) {
   }
 }
 
+const piSdkSeeds = ["@earendil-works/pi-coding-agent", "@earendil-works/pi-ai"];
+const skipDirs = new Set(["node_modules", "docs", "examples", "test", "tests", "__tests__", ".bin"]);
+const skipFile = /\.(?:map|d\.[cm]?ts)$/;
+
+function resolvePackageDir(name, fromDir) {
+  let cur = fromDir;
+  for (;;) {
+    const pkgJson = join(cur, "node_modules", name, "package.json");
+    if (existsSync(pkgJson)) return dirname(pkgJson);
+    if (cur === root) return null;
+    cur = dirname(cur);
+  }
+}
+
+function collectPiRuntimePackages() {
+  const seen = new Set();
+  const queue = [];
+  for (const seed of piSdkSeeds) {
+    const dir = resolvePackageDir(seed, root);
+    if (!dir) throw Error("Missing Pi SDK runtime package: " + seed);
+    if (!seen.has(dir)) { seen.add(dir); queue.push(dir); }
+  }
+  while (queue.length) {
+    const dir = queue.shift();
+    const pkg = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
+    for (const dep of [...Object.keys(pkg.dependencies ?? {}), ...Object.keys(pkg.optionalDependencies ?? {})]) {
+      const target = resolvePackageDir(dep, dir);
+      if (target && !seen.has(target)) { seen.add(target); queue.push(target); }
+    }
+  }
+  return [...seen].sort();
+}
+
+function copyPackageTree(srcDir, dstDir, depth = 0) {
+  mkdirSync(dstDir, { recursive: true, mode: 0o700 });
+  for (const item of readdirSync(srcDir, { withFileTypes: true })) {
+    const srcPath = join(srcDir, item.name);
+    const stat = lstatSync(srcPath);
+    if (stat.isSymbolicLink()) continue;
+    if (stat.isDirectory()) {
+      if (item.name === "node_modules") continue;
+      if (depth === 0 && skipDirs.has(item.name)) continue;
+      if (depth === 1 && basename(srcDir) === "dist" && item.name === "bundle") continue;
+      copyPackageTree(srcPath, join(dstDir, item.name), depth + 1);
+    } else if (stat.isFile()) {
+      if (skipFile.test(item.name)) continue;
+      copyFileSync(srcPath, join(dstDir, item.name));
+    }
+  }
+}
+
+function stagePiSdk(base) {
+  const packages = collectPiRuntimePackages();
+  const rootModules = join(base, "node_modules");
+  mkdirSync(rootModules, { recursive: true, mode: 0o700 });
+  verifyChain(rootModules);
+  for (const srcDir of packages) {
+    const rel = relative(root, srcDir);
+    if (!rel.startsWith("node_modules/") && !rel.startsWith("node_modules\\")) throw Error("Unexpected dependency path: " + rel);
+    copyPackageTree(srcDir, join(base, rel));
+  }
+}
+
 export function stageRuntime(testRoot) {
   if (!/^24\.(1[2-9]|[2-9]\d)\./.test(process.versions.node)) throw Error("Node 24.12+ required");
   const base = stagingDirectory(testRoot);
@@ -90,6 +154,7 @@ export function stageRuntime(testRoot) {
     verifyChain(source);
     copyFileSync(source, destination(name));
   }
+  stagePiSdk(base);
   const bin = destination(process.platform === "win32" ? "node.exe" : "node");
   copyFileSync(process.execPath, bin);
   chmodSync(bin, 0o755);

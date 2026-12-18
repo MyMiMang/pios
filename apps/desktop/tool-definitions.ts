@@ -29,6 +29,7 @@ function add(name: RoleCommand["kind"],
 add("department.view", "列出部门、负责人和在岗员工的简要资料。");
 add("mission.view", "查看本项目目标和部门任务进度。");
 add("task.view", "查看本部本次交办的员工工作和待审结果。");
+add("skill.read", "按名称只读加载已安装技能的完整说明正文。", { name: string });
 add("mission.open", "按老板目标开项目并一次分派给部门。原样保留硬约束和验收项；调用后本轮结束。",
   { mission: schema({ title: string, goal: string, hardConstraints: list(string), acceptance, assignments: list(assignment) }) });
 add("department.assign", "给当前项目任命或增派部门。", { assignment });

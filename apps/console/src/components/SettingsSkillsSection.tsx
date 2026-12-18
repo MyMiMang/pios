@@ -1,34 +1,101 @@
-import { useState } from "react";
-import type { SkillSummary, SkillVersion } from "@pios/contracts";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { PiSkillCatalog, SkillImportInput, SkillSummary, SkillVersion } from "@pios/contracts";
+import {
+  MAX_SKILL_IMPORT_BYTES, mergeSkillCatalogEntries, utf8ByteLength,
+} from "../api/skill-catalog-helpers.ts";
 import { isValidSkillId } from "../api/tools-admin-format.ts";
+import type { SkillImportOutcome } from "../state/useSkillActions.ts";
+import { SkillImportForm } from "./SkillImportForm.tsx";
 
 interface SettingsSkillsSectionProps {
   readonly skills: readonly SkillSummary[];
+  readonly skillCatalog: PiSkillCatalog | null;
   readonly busyKey: string | null;
   readonly onGetSkill: (id: string, version?: number) => Promise<SkillVersion | null>;
   readonly onPublishSkill: (id: string, body: string, expectedVersion: number) => Promise<SkillVersion | null>;
+  readonly onImportSkill: (input: SkillImportInput) => Promise<SkillImportOutcome>;
+  readonly onRefreshCatalog: () => Promise<PiSkillCatalog | null>;
 }
 
-const MAX_SKILL_BODY_LEN = 32_768;
+async function copySlashCommand(text: string): Promise<boolean> {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fall through to temporary field copy when clipboard permissions are unavailable.
+    }
+  }
+  const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const field = document.createElement("textarea");
+  field.value = text;
+  field.setAttribute("readonly", "");
+  field.style.cssText = "position:fixed;inset-block-start:0;opacity:0";
+  document.body.append(field);
+  field.select();
+  try {
+    return document.execCommand("copy");
+  } catch {
+    return false;
+  } finally {
+    field.remove();
+    previousFocus?.focus({ preventScroll: true });
+  }
+}
 
 export function SettingsSkillsSection({
   skills,
+  skillCatalog,
   busyKey,
   onGetSkill,
   onPublishSkill,
+  onImportSkill,
+  onRefreshCatalog,
 }: SettingsSkillsSectionProps) {
-  const [creating, setCreating] = useState(false);
+  const [activeForm, setActiveForm] = useState<"none" | "import" | "create">("none");
   const [newId, setNewId] = useState("");
   const [newBody, setNewBody] = useState("");
   const [createErr, setCreateErr] = useState<string | null>(null);
 
   const [viewingId, setViewingId] = useState<string | null>(null);
-  const [viewingBody, setViewingBody] = useState<string>("");
+  const [viewingBody, setViewingBody] = useState("");
   const [viewingLoading, setViewingLoading] = useState(false);
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editBody, setEditBody] = useState("");
   const [editErr, setEditErr] = useState<string | null>(null);
+
+  const [copyFeedback, setCopyFeedback] = useState<{ readonly key: string; readonly ok: boolean } | null>(null);
+  const [liveStatus, setLiveStatus] = useState("");
+  const copyTimerRef = useRef<number | null>(null);
+  const lastAnnouncementRef = useRef("");
+
+  useEffect(() => () => {
+    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+  }, []);
+
+  const unifiedItems = useMemo(
+    () => mergeSkillCatalogEntries(skills, skillCatalog),
+    [skills, skillCatalog],
+  );
+  const diagnostics = skillCatalog?.diagnostics ?? [];
+  const refreshing = busyKey === "skill-catalog";
+
+  const handleCopyCommand = async (itemKey: string, skillName: string) => {
+    const cmd = `/skill:${skillName}`;
+    const ok = await copySlashCommand(cmd);
+    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    setCopyFeedback({ key: itemKey, ok });
+    let msg = ok ? `已复制 ${cmd}` : `复制 ${cmd} 失败`;
+    if (msg === lastAnnouncementRef.current) msg += "\u00A0";
+    lastAnnouncementRef.current = msg;
+    setLiveStatus(msg);
+    copyTimerRef.current = window.setTimeout(() => {
+      setCopyFeedback(null);
+      setLiveStatus("");
+      copyTimerRef.current = null;
+    }, 2000);
+  };
 
   const handleToggleView = async (sk: SkillSummary) => {
     if (viewingId === sk.id) {
@@ -69,14 +136,14 @@ export function SettingsSkillsSection({
       setCreateErr("这个技能标识已经存在，请直接点下方卡片里的「发布新版」升级。");
       return;
     }
-    if (!cleanBody || cleanBody.length > MAX_SKILL_BODY_LEN) {
-      setCreateErr("请填写技能操作规范正文（不能为空，且不超过 32000 字）。");
+    if (!cleanBody || utf8ByteLength(cleanBody) > MAX_SKILL_IMPORT_BYTES) {
+      setCreateErr("请填写技能操作规范正文（不能为空，且不超过 32 KB）。");
       return;
     }
     setCreateErr(null);
     const created = await onPublishSkill(cleanId, cleanBody, 0);
     if (created) {
-      setCreating(false);
+      setActiveForm("none");
       setNewId("");
       setNewBody("");
     }
@@ -84,8 +151,8 @@ export function SettingsSkillsSection({
 
   const handlePublishNewVersion = async (sk: SkillSummary) => {
     const cleanBody = editBody.trim();
-    if (!cleanBody || cleanBody.length > MAX_SKILL_BODY_LEN) {
-      setEditErr("技能正文不能为空，且不能超过 32000 字。");
+    if (!cleanBody || utf8ByteLength(cleanBody) > MAX_SKILL_IMPORT_BYTES) {
+      setEditErr("技能正文不能为空，且不能超过 32 KB。");
       return;
     }
     setEditErr(null);
@@ -100,24 +167,59 @@ export function SettingsSkillsSection({
   return (
     <section className="set-card" id="settings-skills-section">
       <div className="set-card-title">
-        <span>技能库（{skills.length} 项已登记）</span>
-        <button
-          type="button"
-          id="btn-skill-new-toggle"
-          className={`btn btn-sm${creating ? "" : " btn-soft"}`}
-          onClick={() => {
-            setCreating(prev => !prev);
-            setCreateErr(null);
-          }}
-        >
-          {creating ? "收起表单" : "+ 新建技能"}
-        </button>
-      </div>
-      <div className="set-row-desc" style={{ marginTop: -4 }}>
-        把小组反复要用的标准做法写进技能库，再在「小组」页按版本分配给成员。每次升级都会保留旧版，已分配旧版的成员不会被暗中改动。
+        <span>技能库（{unifiedItems.length} 项可用）</span>
+        <div className="skill-toolbar-actions">
+          <button
+            type="button"
+            id="btn-skill-import-toggle"
+            className={`btn btn-sm${activeForm === "import" ? "" : " btn-primary"}`}
+            onClick={() => {
+              setActiveForm(prev => (prev === "import" ? "none" : "import"));
+              setCreateErr(null);
+            }}
+          >
+            {activeForm === "import" ? "收起导入" : "导入 SKILL.md"}
+          </button>
+          <button
+            type="button"
+            id="btn-skill-new-toggle"
+            className={`btn btn-sm${activeForm === "create" ? "" : " btn-soft"}`}
+            onClick={() => {
+              setActiveForm(prev => (prev === "create" ? "none" : "create"));
+              setCreateErr(null);
+            }}
+          >
+            {activeForm === "create" ? "收起表单" : "+ 新建技能"}
+          </button>
+          <button
+            type="button"
+            id="btn-skill-catalog-refresh"
+            className="btn btn-sm btn-ghost"
+            disabled={refreshing}
+            onClick={() => void onRefreshCatalog()}
+          >
+            {refreshing ? "刷新中…" : "刷新目录"}
+          </button>
+        </div>
       </div>
 
-      {creating && (
+      <div className="set-row-desc" style={{ marginTop: -4 }}>
+        支持标准 SKILL.md 技能。派司和小组会自动识别并在需要时按需读取，你也可以在聊天框输入 <code>/skill:技能名</code> 直接调用；版本库技能每次升级都会完整保留旧版。
+      </div>
+
+      <span className="sr-only-live" role="status">{liveStatus}</span>
+
+      {activeForm === "import" && (
+        <SkillImportForm
+          existingSkills={skills}
+          busy={busyKey === "skill-import"}
+          onImport={onImportSkill}
+          onCancel={() => setActiveForm("none")}
+          onImported={() => setActiveForm("none")}
+        />
+      )}
+
+      {activeForm === "create" && (
         <div className="inline-form-box" data-skill-create-form="true">
           <label className="field-label">
             <span>技能标识（英文小写、数字和短横线，如 weekly-report）</span>
@@ -137,13 +239,13 @@ export function SettingsSkillsSection({
               className="text-input text-area"
               rows={4}
               value={newBody}
-              placeholder="写清楚成员拿到这项技能后要按哪几步检查、注意哪些红线和输出格式…"
+              placeholder="写清楚派司或成员拿到这项技能后要按哪几步检查、注意哪些红线和输出格式…"
               onChange={e => setNewBody(e.target.value)}
             />
           </label>
-          {createErr && <div className="release-warn-box">{createErr}</div>}
-          <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-            <button type="button" className="btn btn-sm" onClick={() => setCreating(false)}>取消</button>
+          {createErr && <div className="release-warn-box" role="alert">{createErr}</div>}
+          <div className="skill-form-foot">
+            <button type="button" className="btn btn-sm" onClick={() => setActiveForm("none")}>取消</button>
             <button
               type="button"
               id="btn-skill-create-submit"
@@ -157,45 +259,86 @@ export function SettingsSkillsSection({
         </div>
       )}
 
-      {skills.length === 0 ? (
+      {unifiedItems.length === 0 ? (
         <div className="notice-box" style={{ textAlign: "center" }}>
-          还没有登记任何技能。点右上角「+ 新建技能」把常用核对清单或写作标准存进来。
+          还没有任何技能。点上方「导入 SKILL.md」导入标准技能，或点「+ 新建技能」写下常用标准做法。
         </div>
       ) : (
         <div className="admin-item-list">
-          {skills.map(sk => {
-            const isViewing = viewingId === sk.id;
-            const isEditing = editingId === sk.id;
-            const savingThis = busyKey === `skill-${sk.id}`;
+          {unifiedItems.map(item => {
+            const sk = item.summary;
+            const isViewing = Boolean(sk && viewingId === sk.id);
+            const isEditing = Boolean(sk && editingId === sk.id);
+            const savingThis = Boolean(sk && busyKey === `skill-${sk.id}`);
+            const copiedState = copyFeedback?.key === item.key ? copyFeedback : null;
+            const slashText = `/skill:${item.name}`;
+
             return (
-              <div key={sk.id} className="admin-item-card" data-skill-card={sk.id}>
+              <div
+                key={item.key}
+                className="admin-item-card"
+                data-skill-card={item.name}
+                data-skill-source={item.source}
+              >
                 <div className="admin-item-head">
                   <div className="admin-item-title">
-                    <strong>{sk.id}</strong>
-                    <span className="tag tag-ok">v{sk.version} · 共 {sk.totalVersions} 版</span>
+                    <strong>{item.name}</strong>
+                    {item.source === "registry" ? (
+                      <span className="tag tag-ok">
+                        版本库 v{item.version ?? 1}
+                        {item.totalVersions && item.totalVersions > 1 ? ` · 共 ${item.totalVersions} 版` : ""}
+                      </span>
+                    ) : (
+                      <span className="tag tag-accent">目录 SKILL.md</span>
+                    )}
+                    {item.disableModelInvocation && <span className="tag tag-warn">仅手动触发</span>}
                   </div>
                   <div className="admin-item-actions">
                     <button
                       type="button"
-                      className={`btn btn-sm${isViewing ? " btn-soft" : ""}`}
-                      onClick={() => void handleToggleView(sk)}
+                      className={`btn btn-sm${copiedState?.ok ? " btn-soft" : ""}`}
+                      data-skill-copy={item.name}
+                      data-copied={copiedState?.ok ? "" : undefined}
+                      data-failed={copiedState && !copiedState.ok ? "" : undefined}
+                      onClick={() => void handleCopyCommand(item.key, item.name)}
                     >
-                      {isViewing ? "收起正文" : "查看正文"}
+                      {copiedState
+                        ? (copiedState.ok ? "已复制" : "复制失败")
+                        : `复制 ${slashText}`}
                     </button>
-                    <button
-                      type="button"
-                      className={`btn btn-sm${isEditing ? " btn-soft" : ""}`}
-                      onClick={() => handleOpenEdit(sk)}
-                    >
-                      {isEditing ? "取消编辑" : "发布新版"}
-                    </button>
+                    {sk && (
+                      <>
+                        <button
+                          type="button"
+                          className={`btn btn-sm${isViewing ? " btn-soft" : ""}`}
+                          onClick={() => void handleToggleView(sk)}
+                        >
+                          {isViewing ? "收起正文" : "查看正文"}
+                        </button>
+                        <button
+                          type="button"
+                          className={`btn btn-sm${isEditing ? " btn-soft" : ""}`}
+                          onClick={() => handleOpenEdit(sk)}
+                        >
+                          {isEditing ? "取消编辑" : "发布新版"}
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
-                {!isViewing && !isEditing && (
-                  <div className="admin-item-preview">{sk.preview}</div>
+
+                {!isViewing && !isEditing && item.description && (
+                  <div className="admin-item-preview">{item.description}</div>
                 )}
 
-                {isViewing && (
+                {item.source === "directory" && (
+                  <div className="skill-dir-readonly">
+                    <span>只读目录技能：放入 PiOS 独立技能目录后自动发现生效。</span>
+                    {item.location && <code className="skill-path-code">{item.location}</code>}
+                  </div>
+                )}
+
+                {sk && isViewing && (
                   <div className="doc-preview-card">
                     <div className="doc-preview-bar">
                       <span>当前最新版本（第 {sk.version} 版）</span>
@@ -205,7 +348,7 @@ export function SettingsSkillsSection({
                   </div>
                 )}
 
-                {isEditing && (
+                {sk && isEditing && (
                   <div className="inline-form-box">
                     <div className="notice-box">
                       本次将发布 <strong>第 {sk.version + 1} 版</strong>。旧版会完整保留不变，已分配旧版技能的成员不会被暗中改动。
@@ -219,8 +362,8 @@ export function SettingsSkillsSection({
                         onChange={e => setEditBody(e.target.value)}
                       />
                     </label>
-                    {editErr && <div className="release-warn-box">{editErr}</div>}
-                    <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+                    {editErr && <div className="release-warn-box" role="alert">{editErr}</div>}
+                    <div className="skill-form-foot">
                       <button type="button" className="btn btn-sm" onClick={() => setEditingId(null)}>取消</button>
                       <button
                         type="button"
@@ -237,6 +380,35 @@ export function SettingsSkillsSection({
             );
           })}
         </div>
+      )}
+
+      {skillCatalog?.skillsDir && (
+        <div className="skill-dir-footer" data-skill-dir-box="true">
+          <div className="skill-dir-label">PiOS 独立技能目录</div>
+          <code className="skill-path-code">{skillCatalog.skillsDir}</code>
+          <div className="field-help">
+            放入包含 SKILL.md 的文件夹后点右上角「刷新目录」即可生效，不读写电脑全局配置。
+          </div>
+        </div>
+      )}
+
+      {diagnostics.length > 0 && (
+        <details className="fold-steps" data-skill-diagnostics="true">
+          <summary>发现 {diagnostics.length} 条目录诊断告警</summary>
+          <div className="skill-diag-list">
+            {diagnostics.map((d, idx) => (
+              <div key={`${d.type}-${idx}-${d.path}`} className="skill-diag-row">
+                <div className="skill-diag-head">
+                  <span className={`tag ${d.type === "collision" ? "tag-warn" : ""}`}>
+                    {d.type === "collision" ? "同名覆盖" : "跳过告警"}
+                  </span>
+                  <span className="skill-diag-msg">{d.message}</span>
+                </div>
+                {d.path && <code className="skill-path-code">{d.path}</code>}
+              </div>
+            ))}
+          </div>
+        </details>
       )}
     </section>
   );

@@ -1,8 +1,8 @@
 import type {
   ArtifactId, ArtifactSummary, CliStatus, CompanyId, ConsoleSnapshot, EvolutionView,
   HostDriverStatus, Id, ImportedFileSummary, McpExtensionView, MessageId, MessageResult, Mission,
-  MissionTree, ModelPick, PageSummary, RoleId, RuleBook, Run, RuntimeView, SegmentId, SkillSummary,
-  ToolCapabilities, ToolPolicy, VersionId, WorkerScene,
+  MissionTree, ModelPick, PageSummary, PiSkillCatalog, RoleId, RuleBook, Run, RuntimeView, SegmentId,
+  SkillSummary, ToolCapabilities, ToolPolicy, VersionId, WorkerScene,
 } from "@pios/contracts";
 import { deriveExecutiveModelCatalog, formatModelWithThinking } from "./catalog.ts";
 import { collectPrivateScopeOptions } from "./learning-format.ts";
@@ -147,6 +147,7 @@ export function projectHostSnapshot(params: {
   readonly hostDriverStatus: HostDriverStatus | null;
   readonly importedFiles: readonly ImportedFileSummary[];
   readonly skills: readonly SkillSummary[];
+  readonly skillCatalog: PiSkillCatalog | null;
   readonly mcpExtensions: readonly McpExtensionView[];
   readonly ruleBook: RuleBook | null;
   readonly evolution: EvolutionView | null;
@@ -159,7 +160,7 @@ export function projectHostSnapshot(params: {
 }): ConsoleProjection {
   const {
     initialized, snapshot, runtimeView, cliStatus, toolPolicy, toolCapabilities, hostDriverStatus,
-    importedFiles, skills, mcpExtensions, ruleBook, evolution, workerScenes, releasedSummaries,
+    importedFiles, skills, skillCatalog, mcpExtensions, ruleBook, evolution, workerScenes, releasedSummaries,
     artifacts, missionTrees, completedTrees, messageResults,
   } = params;
   const catalog = runtimeView
@@ -515,6 +516,7 @@ export function projectHostSnapshot(params: {
     hostDriverStatus,
     importedFiles,
     skills,
+    skillCatalog,
     mcpExtensions,
     ruleBook,
     evolution,

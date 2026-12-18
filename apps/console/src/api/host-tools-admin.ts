@@ -1,7 +1,8 @@
 import type {
   ArtifactId, ArtifactPreview, BusinessCommand, BusinessReply, DepartmentId, DepartmentView,
   HostDriverStatus, ImportedFileSummary, ImportInput, McpExtensionView, McpProbe, McpToolBinding,
-  RoleId, RoleProfile, RoleView, SkillSummary, SkillVersion, TextPreview, ToolCapabilities,
+  PiSkillCatalog, RoleId, RoleProfile, RoleView, SkillImportInput, SkillImportResult, SkillSummary,
+  SkillVersion, TextPreview, ToolCapabilities,
 } from "@pios/contracts";
 import { ConsoleApiError, type CommandErrorContext } from "./ipc-errors.ts";
 import { isSafeServiceAddress } from "./tools-admin-format.ts";
@@ -17,6 +18,7 @@ export interface HostToolsAdminState {
   hostDriverStatus: HostDriverStatus | null;
   importedFiles: readonly ImportedFileSummary[];
   skills: readonly SkillSummary[];
+  skillCatalog: PiSkillCatalog | null;
   mcpExtensions: readonly McpExtensionView[];
 }
 
@@ -31,6 +33,7 @@ export function createHostToolsAdmin(deps: {
     hostDriverStatus: null,
     importedFiles: [],
     skills: [],
+    skillCatalog: null,
     mcpExtensions: [],
   };
 
@@ -59,6 +62,9 @@ export function createHostToolsAdmin(deps: {
     try {
       state.skills = await deps.callBusiness({ kind: "skills.list" }, "tools_skills");
     } catch { /* Preserve prior skills list. */ }
+    try {
+      state.skillCatalog = await deps.callBusiness({ kind: "skills.catalog" }, "tools_skills");
+    } catch { /* Preserve prior skill catalog. */ }
     try {
       state.mcpExtensions = await deps.callBusiness({ kind: "mcp.list" }, "tools_mcp");
     } catch { /* Preserve prior MCP list. */ }
@@ -134,8 +140,34 @@ export function createHostToolsAdmin(deps: {
     ): Promise<{ readonly version: SkillVersion; readonly projection: ConsoleProjection }> {
       const version = await deps.callBusiness({ kind: "skills.publish", id, body, expectedVersion }, "tools_skills");
       state.skills = await deps.callBusiness({ kind: "skills.list" }, "tools_skills");
+      try {
+        state.skillCatalog = await deps.callBusiness({ kind: "skills.catalog" }, "tools_skills");
+      } catch { /* Preserve prior skill catalog. */ }
       const projection = deps.isInitialized() ? await deps.syncAll() : deps.buildProjection();
       return { version, projection };
+    },
+    async getSkillCatalog(): Promise<PiSkillCatalog> {
+      state.skillCatalog = await deps.callBusiness({ kind: "skills.catalog" }, "tools_skills");
+      return state.skillCatalog;
+    },
+    async importSkill(
+      input: SkillImportInput,
+    ): Promise<{ readonly result: SkillImportResult; readonly projection: ConsoleProjection }> {
+      const result = await deps.callBusiness(
+        {
+          kind: "skills.import",
+          content: input.content,
+          ...(input.id !== undefined ? { id: input.id } : {}),
+          ...(input.expectedVersion !== undefined ? { expectedVersion: input.expectedVersion } : {}),
+        },
+        "tools_skills",
+      );
+      state.skills = await deps.callBusiness({ kind: "skills.list" }, "tools_skills");
+      try {
+        state.skillCatalog = await deps.callBusiness({ kind: "skills.catalog" }, "tools_skills");
+      } catch { /* Preserve prior skill catalog. */ }
+      const projection = deps.isInitialized() ? await deps.syncAll() : deps.buildProjection();
+      return { result, projection };
     },
     async listMcp(): Promise<readonly McpExtensionView[]> {
       state.mcpExtensions = await deps.callBusiness({ kind: "mcp.list" }, "tools_mcp");

@@ -411,3 +411,17 @@ M7a 只交后端。M7b 在首次引导与「设置 › 模型与渠道」共用�
 
 - **精准分类与有界重连**：`transport.ts` 识别 HTTP `500 / 502 / 503 / 504 / 529`（含中转站 `502 upstream_error`）为 `upstream_unavailable`，识别连接重置/断流/超时为 `transport_failed / incomplete_stream / request_timeout`。`direct.ts` 在每个逻辑轮次（`io.dispatched` 仅计 1 次）尚未吐字且未触发本轮工具副作用时，按有界退避最多原地重试 **2 次**，始终监听 `AbortSignal`；多步任务第 N 轮断线只重连第 N 轮模型请求，绝不重放已执行工具；已吐字断流和 4xx 请求错绝不重连。
 - **同渠道切号与固定代理红线**：原地重试耗尽且本尝试未吐字、未调工具、开启 `autoFailover` 且有健康备用号时，`orchestrator.ts` 将故障号标为 `upstream_unavailable` 短暂冷却（默认 60 秒，前端显示「上游波动」并支持手动清除）并切至同渠道下一备用账号；所有账号耗尽即有界停机。代理不可达或 `407`（`proxy_unavailable`）绝不重试、绝不借切号绕过固定代理改直连。
+
+## Milestone C · 官方原版 Pi SDK 底座、Agent Skills 与体验全面升级
+
+### 官方无改版 Pi SDK 模块化接入（`@pios/pi-adapter`）
+
+- **底座与边界**：全仓新增独立工作区包 `packages/pi-adapter/`，严格锁定官方无改版 `@earendil-works/pi-coding-agent@1.10.0` 与 `@earendil-works/pi-ai@1.10.0`（MIT），零修改 `node_modules`，`scripts/check-static.mjs` 强制仅允许 `packages/pi-adapter/src/*.ts` 导入 Pi SDK，其余业务包保持零第三方运行时依赖。
+- **执行与隔离**：`apps/desktop/host.ts` 将 `createPiDirectPerform` 注入 `createRuntime`，直连 API 渠道运行在真实无改版 `AgentSession` 内，使用纯内存 `InMemoryCredentialStore`、`modelsPath: null`、`allowModelNetwork: false`、`refreshOnCreate: false`、`noTools: "builtin"` 与独立隔离 `agentDir`，绝不读写 `~/.pi`、`~/.agents/skills` 或其它旧助理路径；固定代理、5xx 有界重连、同渠道自动切号、单次审批与四条底线 100% 保留。
+- **Agent Skills（`SKILL.md`）全链路**：统一合并 PiOS 版本化技能库与隔离 `<dataRoot>/pi-skills/` 目录（官方 `loadSkillsFromDir` / `parseFrontmatter` / `stripFrontmatter` / `formatSkillsForPrompt` / `parseSkillBlock`）；新增管理命令 `skills.catalog` 与 `skills.import`（保留既有 `skills.list` 返回结构 100% 兼容）；新增只读领域命令 `skill.read` 开放给主助理「派司」、小组长与执行成员；聊天输入 `/skill:<name>` 在直连 API 与四大官方 CLI 渠道统一展开。
+
+### 官方 CLI 体验、助理电脑自动开机与控制台升级
+
+- **官方 CLI 加固**：适配真实 Antigravity ACP 1.6.0 拆分 `model` / `thought_level`；所有 Antigravity 子进程注入 `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` 消除 macOS 孤立环境钥匙串弹窗；自动采集真实登录账号 ID（`identity`）与官方只读实时额度（`antigravity usage --json` + `_meta.antigravity.tier.name`、Codex `account/rateLimits/read`，仅驻内存不落盘不进流）。
+- **独立助理电脑按需自动开机**：当状态为 `ready` 或 `unchecked` 且未被接管时，`desktop.attach` 经确认或完全权限放行后自动拉起容器并建立实时通道（绝不静默拉取缺失镜像、绝不越过老板接管、保持并发 `desktop_busy` 单租约防重入）。
+- **控制台体验升级**：设置页重构为清爽平铺双栏（返回应用 + 搜索 + 3 分组 8 单一职责页 + 细分隔线）；CLI 账号卡片接入实时额度进度条与套餐徽标；全站统一「派司 / 小组」自然口吻与三套配色像素小猫头像；零依赖 XSS 安全 Markdown 聊天排版与轻量思考态；「设置 › 技能库」支持导入标准 `SKILL.md`、查看版本库与隔离目录技能及一键复制 `/skill:名称`。

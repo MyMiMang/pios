@@ -124,6 +124,7 @@ export function App() {
           toolCapabilities={data.toolCapabilities}
           hostDriverStatus={data.hostDriverStatus}
           skills={data.skills}
+          skillCatalog={data.skillCatalog}
           mcpExtensions={data.mcpExtensions}
           policySavingKey={app.policySavingKey}
           toolsAdmin={app.toolsAdmin}

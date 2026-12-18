@@ -360,7 +360,7 @@ export function mapErrorCodeToChinese(
       return "这条改进建议的状态刚刚变化（例如试用已计次或已到期），或同主题已有更新版本。已为你刷新最新状态。";
     }
     if (context === "tools_skills") {
-      return "这个技能刚刚发布了新版本，已帮你刷新到最新版，请核对后再发布。";
+      return "这个技能刚刚发布了新版本，已帮你刷新到最新版，请核对后再发布或导入。";
     }
     if (context === "tools_mcp") {
       return "更换扩展地址必须重新填写访问令牌，系统绝不把旧令牌发给新地址；或当前配置已更新，请确认后再试。";
@@ -451,7 +451,7 @@ export function mapErrorCodeToChinese(
       return "请检查主题代号、问题与做法说明、至少勾选一条真实记录与一项核查要点，或核对试用次数（1–100 次）与有效期（1–30 天）。";
     }
     if (context === "tools_skills") {
-      return "请检查技能标识（小写字母开头、仅含字母数字和单个短横线，最多 32 字）与正文是否填写完整。";
+      return "请检查技能标识与 SKILL.md 内容：标识需以小写字母开头、仅含小写字母数字和单个短横线（最多 32 字）；带头部信息的 SKILL.md 需包含有效的 name 和 description，正文不能为空且不超过 32 KB。";
     }
     if (context === "tools_mcp") {
       return "请检查扩展标识、本机回环地址（如 http://127.0.0.1:端口/路径）、访问令牌（16 位以上字符）以及工具映射是否填写正确。";

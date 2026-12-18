@@ -85,3 +85,13 @@ npm 直接版本和所需传递项的归档元数据来自基线锁文件的依�
 | 向量模型 | [intfloat/multilingual-e5-small](https://huggingface.co/intfloat/multilingual-e5-small)、[BAAI/bge-m3](https://huggingface.co/BAAI/bge-m3) | 只取所选本地 ONNX 数据与分词配置。权重、分词器、重排模型、Python 运行时和嵌入数据库须分别核验许可；不把 uv 的哈希保证延伸到动态模型仓 |
 
 可选源包括清华、阿里 PyPI 镜像、hf-mirror 和 npmmirror 的 Python 发行镜像。受管驱动允许用户显式填写 HTTPS GitHub 前缀，但始终复用 M9a 官方固定摘要。未将第三方镜像当作新的可信签名源。离线测试只使用自写替身和临时包，没有下载、启动或重新签名上游实物。
+
+## Milestone C · 官方无改版 Pi SDK 与 Agent Skills 适配边界
+
+- 规格：`pios-pi-sdk-adapter-spec.md`（v1.0-pi-sdk-r1）。
+- 直接依赖：官方原版 `@earendil-works/pi-coding-agent@1.10.0` 与 `@earendil-works/pi-ai@1.10.0`（MIT），通过工作区包 `@pios/pi-adapter`（`packages/pi-adapter/package.json`）声明并由根 `package-lock.json` 锁定。零修改、零补丁、零分叉上游 `node_modules/@earendil-works/*` 内容。
+- 分层与隔离边界：
+  - 全仓仅允许 `packages/pi-adapter/src/*.ts` 导入 `@earendil-works/pi-coding-agent` 与 `@earendil-works/pi-ai`（由 `scripts/check-static.mjs` 强制校验）；`packages/{contracts,platform,runtime,company,tools,learning}` 保持零第三方运行时依赖。
+  - 直连 API 渠道经 `packages/pi-adapter` 驱动无改版 `createAgentSession` / `AgentSession` / `ModelRuntime`，固定使用纯内存 `InMemoryCredentialStore`、`modelsPath: null`、`allowModelNetwork: false`、`refreshOnCreate: false`、`noTools: "builtin"` 与独立隔离 `agentDir`，绝不读写 `~/.pi`、`~/.agents/skills` 或旧版 Pi Assistant 路径。
+  - 技能发现与格式化复用官方 `loadSkillsFromDir` / `parseFrontmatter` / `stripFrontmatter` / `formatSkillsForPrompt` / `parseSkillBlock`，严格限定在 `<writer.root>/pi-skills/` 与 PiOS 版本化技能注册表内。
+  - 桌面暂存（`scripts/stage-desktop.mjs`）仅复制运行期传递依赖中的常规文件与目录（零符号链接、不改写上游字节、跳过文档与源码映射）。正式分发前须另行核对全部传递依赖的完整 LICENSE/NOTICE 物料清单。

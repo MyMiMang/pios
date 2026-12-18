@@ -278,3 +278,15 @@ M12b 的状态、参数、密钥处理和倒退进度展示见 [交接](HANDOFF.
 | `apps/desktop/{commands,orchestrator,stream,tool-dispatch,host}.ts`、`apps/desktop/src-tauri/src/business.rs`、`scripts/{stage-desktop,files}.mjs` | 权限命令分发与白名单复验、`reconcilePolicy` 收口、流式广播、5xx 瞬态自动切号与冷却标记、运行包显式资产与源码打包清单 |
 | `apps/console/src/{api/host-permissions,api/permissions-format,components/SettingsFullAccessCard,components/FullAccessBadge,components/FullAccessConfirmDialog,components/ChannelFailoverPanel,components/ApiChannelsManager,components/CliToolCard,state/usePermissionsActions}.tsx` | 全权卡片与二次确认弹窗、顶栏常驻警示与一键关回、冲突与未确认恢复、`describeAccountCooldown` 统一「上游波动」冷却标签 |
 | `test/permissions-full-access.test.ts`、`test/runtime-upstream-reconnect.test.ts` | v6→v7 迁移、8 组初值还原、三类自动放行与四条底线、暂存侧车读写、502/断连重连零工具重放、自动切号冷却与固定代理保护回归 |
+
+## Milestone C · 官方无改版 Pi SDK 适配层、CLI 额度与体验升级
+
+| 位置 | 职责 |
+|---|---|
+| `packages/pi-adapter/{package.json,src/index.ts,src/skills.ts,src/stream-bridge.ts,src/session-runner.ts}` | 唯一允许导入 `@earendil-works/pi-coding-agent@1.10.0` 与 `@earendil-works/pi-ai@1.10.0` 的私有适配层；驱动无改版 Pi `AgentSession`（纯内存 `ModelRuntime`、`noTools: "builtin"`、隔离 `agentDir`、固定出口代理与 5xx 重连切号无损透传）并统一 Agent Skills 发现/解析/导入/`/skill:<name>` 展开 |
+| `packages/contracts/src/{commands,runtime,tools-admin}.ts` | `skill.read` 只读领域命令、`skills.catalog` / `skills.import` 管理命令及 `PiSkillCatalog` 契约、CLI 真实账号 `identity` 与实时官方额度 `CliAccountQuota` 类型 |
+| `packages/runtime/src/{acp,antigravity,cli-process,cli-probe,cli-lifecycle,cli-quota,direct,policy,index}.ts` | Antigravity ACP 1.6.0 拆分 `model`/`thought_level` 适配、强制文件令牌隔离（`AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` 根除 macOS 钥匙串弹窗）、官方只读实时额度解析与注入可选 `directPerform` 执行器 |
+| `packages/platform/src/desktop-lifecycle.ts`、`packages/tools/src/{desktop-driver,desktop,toolkit}.ts`、`apps/desktop/{brief,commands,gateway,host,orchestrator,tool-definitions}.ts` | 独立助理电脑 `ready`/`unchecked` 按需自动开机与单租约并发防重入、自然「派司 / 小组」人设、Pi 适配层宿主装配与 `skill.read` 网关执行 |
+| `scripts/{check-static,files,stage-desktop,test-workspaces}.mjs` | 放行且仅放行 `packages/pi-adapter/src/*.ts` 导入官方 Pi SDK；桌面暂存复制无符号链接的 Pi 运行时依赖闭包到 `runtime/node_modules/` |
+| `apps/console/src/{components/SettingsWorkbench,SettingsGeneralPanel,SettingsSkillsSection,SkillImportForm,CliAccountQuotaBar,PixelCatAvatar,MarkdownText,ChatCards,ChatView}.tsx`、`apps/console/src/{api/markdown-parse,api/skill-catalog-helpers,state/useSkillActions}.ts`、`apps/console/src/styles/{settings-clean,markdown}.css` | 清爽平铺设置页（搜索/分组/细分隔线）、实时 CLI 额度条与套餐徽标、像素小猫头像、零依赖 XSS 安全 Markdown 排版与思考态、「派司 / 小组」统一文案、标准 `SKILL.md` 导入与 `/skill:` 技能库界面 |
+| `test/{pi-sdk-adapter,runtime-cli-identity,runtime-cli-quota,desktop-autostart}.test.ts` | Pi SDK 会话/隔离/技能/切号全链路、CLI 真实账号与实时额度、助理电脑按需自动开机离线回归 |

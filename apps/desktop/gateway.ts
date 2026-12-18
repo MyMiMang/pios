@@ -5,6 +5,7 @@ import type {
 } from "../../packages/contracts/src/index.ts";
 import { assertTool, RuntimeError, validateArguments, type RunContext, type Runtime,
   type ToolDefinition, type ToolReply } from "../../packages/runtime/src/index.ts";
+import type { PiSkillsAdapter } from "../../packages/pi-adapter/src/index.ts";
 import { branch, teams } from "./brief.ts";
 import { assertFields, type HostTool } from "./tool-definitions.ts";
 
@@ -28,7 +29,7 @@ export function requireTools(runtime: Runtime, selection: ModelPick) {
 }
 
 export function createGateway(store: CompanyStore, runtime: Runtime, active: ActiveAttempt, waiters: Waiters,
-  advertised: readonly ToolDefinition[], installed: ReadonlyMap<string, HostTool>) {
+  advertised: readonly ToolDefinition[], installed: ReadonlyMap<string, HostTool>, piSkills?: PiSkillsAdapter) {
   const { run } = active;
   const actor = run.id;
   let disposition: Disposition | undefined;
@@ -96,6 +97,10 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
       case "task.view": {
         if (run.target.kind !== "task") throw new CompanyError("denied", "Wrong target");
         return { value: branch(store, run.missionId!, run.target.taskId) };
+      }
+      case "skill.read": {
+        if (!piSkills) throw new CompanyError("not_found", "Skills unavailable");
+        return { value: piSkills.readSkill(cmd.name) };
       }
       case "mission.open":
         for (const d of cmd.mission.assignments ?? []) validateDepartment(d);

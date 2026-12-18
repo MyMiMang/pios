@@ -1,10 +1,12 @@
 import type {
   ArtifactId, ArtifactPreview, DepartmentId, DepartmentView, HostDriverStatus, ImportedFileSummary,
-  ImportInput, McpExtensionView, McpProbe, McpToolBinding, RoleId, RoleProfile, RoleView,
-  SkillSummary, SkillVersion, TextPreview, ToolCapabilities, VersionId,
+  ImportInput, McpExtensionView, McpProbe, McpToolBinding, PiSkillCatalog, RoleId, RoleProfile,
+  RoleView, SkillImportInput, SkillImportResult, SkillSummary, SkillVersion, TextPreview,
+  ToolCapabilities, VersionId,
 } from "@pios/contracts";
 import { demoNetworkFailureActive } from "./demo-flags.ts";
 import { ConsoleApiError } from "./ipc-errors.ts";
+import { buildDemoSkillCatalog, normalizeDemoSkillImport } from "./skill-catalog-helpers.ts";
 import { isSafeServiceAddress, isValidLoopbackEndpoint, isValidMcpSlug, isValidMcpToken, isValidSkillId } from "./tools-admin-format.ts";
 import type { ConsoleProjection } from "./types.ts";
 
@@ -25,6 +27,7 @@ export function createInitialDemoToolsAdmin(): {
   readonly hostDriverStatus: HostDriverStatus;
   readonly importedFiles: readonly ImportedFileSummary[];
   readonly skills: readonly SkillSummary[];
+  readonly skillCatalog: PiSkillCatalog;
   readonly mcpExtensions: readonly McpExtensionView[];
   readonly importBodies: Record<string, string | null>;
   readonly artifactBodies: Record<string, string>;
@@ -119,6 +122,7 @@ export function createInitialDemoToolsAdmin(): {
     },
     importedFiles: [imp1, imp2],
     skills,
+    skillCatalog: buildDemoSkillCatalog(skills),
     mcpExtensions,
     importBodies: { [imp1.id]: body1, [imp2.id]: body2 },
     artifactBodies,
@@ -312,12 +316,53 @@ export function createDemoToolsAdmin(deps: {
         const nextSkills = existing
           ? st.skills.map(s => (s.id === id ? summary : s))
           : [summary, ...st.skills];
-        const nextProj: ConsoleProjection = { ...st, skills: nextSkills };
+        const nextProj: ConsoleProjection = {
+          ...st,
+          skills: nextSkills,
+          skillCatalog: buildDemoSkillCatalog(nextSkills),
+        };
         deps.set(nextProj);
         return {
           version: { id, version: nextVer, previous: existing?.sha256 ?? null, body: summary.body, sha256: hash, ref },
           projection: nextProj,
         };
+      },
+      async getSkillCatalog(): Promise<PiSkillCatalog> {
+        const st = deps.get();
+        const catalog = buildDemoSkillCatalog(st.skills);
+        deps.set({ ...st, skillCatalog: catalog });
+        return catalog;
+      },
+      async importSkill(
+        input: SkillImportInput,
+      ): Promise<{ readonly result: SkillImportResult; readonly projection: ConsoleProjection }> {
+        const st = deps.get();
+        const { id, description, normalized, expectedVersion, existing } = normalizeDemoSkillImport(input, st.skills);
+        const nextVer = expectedVersion + 1;
+        const hash = pseudoSha256(`${id}@${nextVer}:${normalized}`);
+        const ref = `${id}@${nextVer}:${hash}`;
+        const summary: SkillSummary = {
+          id,
+          version: nextVer,
+          ref,
+          sha256: hash,
+          body: normalized,
+          preview: description || normalized.split("\n").slice(0, 2).join(" "),
+          totalVersions: nextVer,
+        };
+        const nextSkills = existing
+          ? st.skills.map(s => (s.id === id ? summary : s))
+          : [summary, ...st.skills];
+        const nextProj: ConsoleProjection = {
+          ...st,
+          skills: nextSkills,
+          skillCatalog: buildDemoSkillCatalog(nextSkills),
+        };
+        deps.set(nextProj);
+        const skill: SkillVersion = {
+          id, version: nextVer, previous: existing?.sha256 ?? null, body: normalized, sha256: hash, ref,
+        };
+        return { result: { skill, name: id, description }, projection: nextProj };
       },
       async listMcp() { return deps.get().mcpExtensions; },
       async testMcp(input: { readonly id?: string; readonly endpoint: string; readonly token?: string }): Promise<McpProbe> {

@@ -36,12 +36,15 @@ for (const { name, text } of entries) {
   const company = name.startsWith("packages/company/");
   const tools = name.startsWith("packages/tools/");
   const learning = name.startsWith("packages/learning/");
+  const piAdapter = name.startsWith("packages/pi-adapter/");
+  const allowedPiSdk = /^@earendil-works\/pi-(?:coding-agent|ai)(?:\/[a-z0-9._/-]+)?$/;
   function visit(node) {
     assert(node.kind !== ts.SyntaxKind.AnyKeyword, name + ": explicit any");
     if ((name.startsWith("packages/") || /^apps\/desktop\/[^/]+\.ts$/.test(name)) &&
         (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier) {
       const spec = node.moduleSpecifier.text;
-      assert(spec.startsWith("node:") || spec.startsWith("."), name + ": undeclared runtime dependency");
+      assert(spec.startsWith("node:") || spec.startsWith(".") || (piAdapter && allowedPiSdk.test(spec)),
+        name + ": undeclared runtime dependency");
       if (learning && spec.startsWith("node:"))
         assert(spec === "node:crypto", name + ": platform adapter required for " + spec);
       if (tools && spec.startsWith("node:")) {
@@ -54,7 +57,8 @@ for (const { name, text } of entries) {
         const allowed = name.split("/")[1];
         const deps = { contracts: [], company: ["contracts", "platform"], platform: ["contracts"],
           runtime: ["contracts"], tools: ["contracts", "platform"], learning: ["contracts", "platform"],
-          desktop: ["company", "contracts", "platform", "runtime", "tools", "learning"] };
+          "pi-adapter": ["contracts", "platform", "runtime"],
+          desktop: ["company", "contracts", "platform", "runtime", "tools", "learning", "pi-adapter"] };
         assert((allowed === "desktop" && /^apps\/desktop\/[\w-]+\.ts$/.test(resolved)) ||
           [allowed, ...(deps[allowed] ?? [])].some(key => resolved.startsWith("packages/" + key + "/src/")),
           name + ": dependency outside layer " + spec);
@@ -105,7 +109,7 @@ assert.equal(product.desktopPrefix, product.productId + "-desk-");
 assert.equal(product.vmName, product.productId + "-vm");
 assert.equal(product.wslName, product.productName + "-Desktop");
 const lock = json("package-lock.json").packages;
-for (const dir of ["packages/tools", "packages/learning", "apps/desktop"]) {
+for (const dir of ["packages/tools", "packages/learning", "packages/pi-adapter", "apps/desktop"]) {
   const pkg = json(dir + "/package.json");
   assert.deepEqual(pkg.dependencies, lock[dir].dependencies, "Workspace lock drift: " + dir);
   assert.deepEqual(lock["node_modules/" + pkg.name], { resolved: dir, link: true });
@@ -120,7 +124,7 @@ assert.equal(conf.build.frontendDist, "../../console/dist");
 assert(read("apps/console/index.html").includes("<title>" + product.productName + "</title>"));
 assert.deepEqual([...cargo.matchAll(/^name\s*=\s*"([^"]+)"/gm)].map(match => match[1]), [product.desktopBin, product.desktopBin]);
 assert.equal(cargo.match(/^version\s*=\s*"([^"]+)"/m)?.[1], product.buildId);
-for (const key of ["packages/company", "packages/platform", "packages/runtime", "packages/tools", "packages/learning", "packages/contracts", "apps/desktop", "apps/console"]) {
+for (const key of ["packages/company", "packages/platform", "packages/runtime", "packages/tools", "packages/learning", "packages/pi-adapter", "packages/contracts", "apps/desktop", "apps/console"]) {
   const pkg = json(key + "/package.json");
   assert(pkg.private && pkg.name === "@" + product.productId + "/" + posix.basename(key), key);
 }

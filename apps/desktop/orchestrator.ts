@@ -6,6 +6,7 @@ import {
 } from "../../packages/contracts/src/index.ts";
 import { allowedTools, RuntimeError, type Runtime } from "../../packages/runtime/src/index.ts";
 import { enabled, ToolError, type ToolKit } from "../../packages/tools/src/index.ts";
+import type { PiSkillsAdapter } from "../../packages/pi-adapter/src/index.ts";
 import { createLearning } from "./learning.ts";
 import { briefing } from "./brief.ts";
 import { ready } from "./dispatch.ts";
@@ -21,7 +22,7 @@ function cause(error: unknown) {
 }
 
 export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime, extra: readonly HostTool[] = [],
-  kit?: ToolKit, learning = createLearning(store)) {
+  kit?: ToolKit, learning = createLearning(store), piSkills?: PiSkillsAdapter) {
   if (extra.some(t => /^(host|desktop|browser|workspace|sandbox|mcp)\./.test(t.name)))
     throw new ToolError("denied", "reserved_tool_namespace");
   installedTools(extra);
@@ -175,8 +176,8 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
       const tools = installedTools(oneShot ? [] : [...extra, ...(kit?.catalog() ?? [])]);
       const names = oneShot ? [] : allowedTools(role, r.target, [...tools.keys()]);
       const specs = definitions(names, tools);
-      const gateway = createGateway(store, runtime, live, waiters, specs, tools);
-      const brief = briefing(store, r, role, names, runtime, [...tools.keys()], kit, learning);
+      const gateway = createGateway(store, runtime, live, waiters, specs, tools, piSkills);
+      const brief = briefing(store, r, role, names, runtime, [...tools.keys()], kit, learning, piSkills);
       const binding = {
         run: r, companyId: store.getCompany().id, role, tools: names, oneShot, ephemeral,
         abortSignal: live.controller.signal, assertLive: () => checkAttempt(store, r),

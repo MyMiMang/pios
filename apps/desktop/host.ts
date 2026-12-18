@@ -3,6 +3,7 @@ import { acquireWriter, createDesktopLifecycle, runtimeFiles, toolFiles, startIp
   type DesktopCli, type DesktopLifecycle, type DesktopLifecycleFixture, type Fixture, type MirrorFixtures } from "../../packages/platform/src/index.ts";
 import { createCdpBrowserEngine, createManagedDesktopEngine, createManagedHostControl, createToolKit,
   type ToolEngines } from "../../packages/tools/src/index.ts";
+import { createPiDirectPerform, createPiSkillsAdapter } from "../../packages/pi-adapter/src/index.ts";
 import type { SemanticAdapter } from "../../packages/learning/src/index.ts";
 import { createManagedHindsight, type ManagedHindsight } from "./hindsight.ts";
 import type { HindsightFixture } from "../../packages/platform/src/hindsight-install.ts";
@@ -27,7 +28,6 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
   try {
     // null explicitly disables discovery; only a production writer can select the real CLI.
     const desktop = lifecycle = createDesktopLifecycle(writer, fixture ? desktopCli ?? null : undefined);
-    const runtime = createRuntime(store.instanceId, runtimeFiles(writer, cliFixtures?.mirrors), undefined, cliFixtures?.terminal);
     // A fixture without an explicit driver must never start a real browser during an offline test.
     const drivers = !fixture && !engines.browser ? { ...engines, browser: createCdpBrowserEngine() } : engines;
     const withDesktop = drivers.desktop ? drivers : { ...drivers, desktop: createManagedDesktopEngine(desktop) };
@@ -35,13 +35,16 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
       createManagedHostControl(writer, () => store.toolsPolicy().hostControl, driverFixture);
     const kit = createToolKit(toolFiles(writer), store, managed ? { ...withDesktop, host: managed.driver } : withDesktop,
       managed?.driverManager);
+    const piSkills = createPiSkillsAdapter(writer, kit.skills);
+    const runtime = createRuntime(store.instanceId, runtimeFiles(writer, cliFixtures?.mirrors), undefined, cliFixtures?.terminal,
+      { directPerform: createPiDirectPerform({ getSkills: () => piSkills.promptSkills() }) });
     const hindsight = memory = createManagedHindsight(writer, store, runtime, hindsightFixture);
     const learning = createLearning(store, semantic ?? hindsight.adapter);
     stopExpiry = learning.observeExpiry();
-    const orchestrator = controller = createCompanyOrchestrator(store, runtime, [], kit, learning);
+    const orchestrator = controller = createCompanyOrchestrator(store, runtime, [], kit, learning, piSkills);
     hindsight.onChange(orchestrator.hindsightChanged);
     desktop.onChange(orchestrator.desktopChanged);
-    const handle = companyCommands(store, runtime, orchestrator, kit, hindsight, desktop);
+    const handle = companyCommands(store, runtime, orchestrator, kit, hindsight, desktop, piSkills);
     const pending = new Set<Promise<unknown>>();
     let closing = false, release: Promise<void> | undefined;
     let drained: Promise<PromiseSettledResult<unknown>[]> | undefined;

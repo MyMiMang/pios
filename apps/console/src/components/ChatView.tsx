@@ -477,7 +477,7 @@ export function ChatView({
             placeholder={
               replyMission
                 ? "输入想补充给这个项目的要求…"
-                : "直接跟派司说，聊想法、安排做事，或记下偏好…"
+                : "直接跟派司说，聊想法、安排做事，或输入 /skill:技能名 调用技能…"
             }
           />
 

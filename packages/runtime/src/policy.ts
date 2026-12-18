@@ -3,11 +3,11 @@ import { isHostDriverCommandName, isLearningCommandName, isMcpInvocation, isSett
 import { ensure, isObj } from "./guard.ts";
 import type { RunContext } from "./protocol.ts";
 
-const employee = ["artifact.submit", "artifact.revise", "approval.request"];
+const employee = ["artifact.submit", "artifact.revise", "approval.request", "skill.read"];
 const department = ["staffing.assign", "role.configure", "role.retire", "task.depend", "task.review",
-  "artifact.review", "task.report", "task.view"];
-const project = ["department.assign", "role.configure", "task.review", "mission.complete", "mission.view"];
-const executive = ["mission.open", "department.archive", "department.view"];
+  "artifact.review", "task.report", "task.view", "skill.read"];
+const project = ["department.assign", "role.configure", "task.review", "mission.complete", "mission.view", "skill.read"];
+const executive = ["mission.open", "department.archive", "department.view", "skill.read"];
 const reserved = new Set([...employee, ...department, ...project, ...executive]);
 export const depthOf = (role: RoleVersion) => role.kind === "executive" ? 0 : role.kind === "head" ? 1 : 2;
 

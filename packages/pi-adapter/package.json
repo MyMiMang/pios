@@ -1,0 +1,13 @@
+{
+  "name": "@pios/pi-adapter",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "dependencies": {
+    "@earendil-works/pi-coding-agent": "1.10.0",
+    "@earendil-works/pi-ai": "1.10.0",
+    "@pios/contracts": "*",
+    "@pios/platform": "*",
+    "@pios/runtime": "*"
+  }
+}

@@ -85,6 +85,7 @@ export type RoleCommand = Readonly<
   | { kind: "approval.request"; approval: Readonly<{ kind: "question"; action: ApprovalAction }> }
   | { kind: "task.report"; result: ArtifactId }
   | { kind: "department.view" | "mission.view" | "task.view" }
+  | { kind: "skill.read"; name: string }
   | { kind: "artifact.submit"; artifact: ArtifactInput }
   | { kind: "artifact.revise"; parentId: ArtifactId; artifact: ArtifactInput }
   | { kind: "artifact.review"; id: ArtifactId; note: string }

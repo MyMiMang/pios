@@ -1,18 +1,18 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import type {
   ArtifactId, ArtifactPreview, DepartmentId, HostDriverStatus, ImportedFileSummary, McpProbe,
-  McpToolBinding, RoleId, RoleProfile, RunId, SkillVersion, TextPreview, ToolCapabilities,
-  ToolSwitches,
+  McpToolBinding, RoleId, RoleProfile, RunId, TextPreview, ToolCapabilities, ToolSwitches,
 } from "@pios/contracts";
 import { formatHostDriverInlineError, isConsoleApiError, persistentFailureCode } from "../api/ipc-errors.ts";
 import { readLocalFileForImport } from "../api/tools-admin-format.ts";
 import { formatToolSwitchName } from "../api/tools-format.ts";
 import type { ConsoleProjection, ConsoleTransport } from "../api/types.ts";
+import { useSkillActions } from "./useSkillActions.ts";
 
 interface UseToolsAdminActionsParams {
   readonly transport: ConsoleTransport | null;
   readonly data: ConsoleProjection | null;
-  readonly setData: (next: ConsoleProjection) => void;
+  readonly setData: Dispatch<SetStateAction<ConsoleProjection | null>>;
   readonly syncSelectionDefaults: (proj: ConsoleProjection) => void;
   readonly refreshProjection: () => Promise<number>;
   readonly refreshScenes: () => Promise<void>;
@@ -340,39 +340,7 @@ export function useToolsAdminActions({
     }
   }, [transport, setData, showToast, handleApiError]);
 
-  const getSkillDetail = useCallback(async (id: string, version?: number): Promise<SkillVersion | null> => {
-    if (!transport?.getSkill) return null;
-    try {
-      return await transport.getSkill(id, version);
-    } catch (err) {
-      await handleApiError(err);
-      return null;
-    }
-  }, [transport, handleApiError]);
-
-  const publishSkill = useCallback(async (
-    id: string,
-    body: string,
-    expectedVersion: number,
-  ): Promise<SkillVersion | null> => {
-    if (!transport?.publishSkill) return null;
-    setBusyKey(`skill-${id || "new"}`);
-    try {
-      const res = await transport.publishSkill(id.trim(), body.trim(), expectedVersion);
-      setData(res.projection);
-      showToast(
-        expectedVersion === 0
-          ? `已发布新技能「${res.version.id}」（第 1 版）`
-          : `已发布技能「${res.version.id}」第 ${res.version.version} 版，旧版保留不变`,
-      );
-      return res.version;
-    } catch (err) {
-      await handleApiError(err);
-      return null;
-    } finally {
-      setBusyKey(null);
-    }
-  }, [transport, setData, showToast, handleApiError]);
+  const skillActions = useSkillActions({ transport, setData, setBusyKey, showToast, handleApiError });
 
   const testMcpConnection = useCallback(async (input: {
     readonly id?: string;
@@ -552,8 +520,10 @@ export function useToolsAdminActions({
     importLocalFile,
     readImportPreview,
     removeImportFile,
-    getSkillDetail,
-    publishSkill,
+    getSkillDetail: skillActions.getSkillDetail,
+    publishSkill: skillActions.publishSkill,
+    importSkill: skillActions.importSkill,
+    refreshSkillCatalog: skillActions.refreshSkillCatalog,
     testMcpConnection,
     saveMcpExtension,
     removeMcpExtension,
