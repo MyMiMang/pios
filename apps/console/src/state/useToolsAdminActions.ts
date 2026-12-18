@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import type {
-  ArtifactId, ArtifactPreview, DepartmentId, HostDriverStatus, ImportedFileSummary, McpProbe,
-  McpToolBinding, RoleId, RoleProfile, RunId, TextPreview, ToolCapabilities, ToolSwitches,
+  ArtifactId, ArtifactPreview, BrowserLiveFrame, BrowserTarget, DepartmentId, HostDriverStatus,
+  ImportedFileSummary, McpProbe, McpToolBinding, RoleId, RoleProfile, RunId, TextPreview,
+  ToolCapabilities, ToolSwitches,
 } from "@pios/contracts";
 import { formatHostDriverInlineError, isConsoleApiError, persistentFailureCode } from "../api/ipc-errors.ts";
 import { readLocalFileForImport } from "../api/tools-admin-format.ts";
@@ -138,6 +139,15 @@ export function useToolsAdminActions({
       setBrowserBusyRunId(null);
     }
   }, [transport, data, refreshScenes, setData, syncSelectionDefaults, showToast, handleApiError]);
+
+  const getBrowserFrame = useCallback(async (target: BrowserTarget): Promise<BrowserLiveFrame | null> => {
+    if (!transport?.getBrowserFrame) return null;
+    try {
+      return await transport.getBrowserFrame(target);
+    } catch {
+      return null;
+    }
+  }, [transport]);
 
   const refreshCapabilities = useCallback(async (): Promise<ToolCapabilities | null> => {
     if (!transport?.getToolCapabilities) return null;
@@ -510,6 +520,7 @@ export function useToolsAdminActions({
     toggleToolPolicySwitch,
     takeoverHostBrowser,
     releaseHostBrowser,
+    getBrowserFrame,
     refreshCapabilities,
     refreshHostDriverStatus,
     handleDriverChanged,

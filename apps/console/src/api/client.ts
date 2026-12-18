@@ -1,11 +1,11 @@
 import type {
-  ApiDiscoveryInput, ApprovalId, ArtifactId, ArtifactSummary, BrowserSessionView, BusinessCommand,
-  BusinessReply, ChannelTestResult, CliChannelKind, CliStatus, CompanyCommand, CompanyKind,
-  CompanySetup, ConsoleSnapshot, DepartmentId, DiscoveryResult, EventPage, EvolutionView, Identity,
-  InboxMessage, MemoryId, MemoryPartition, MemoryView, MessageId, MessageInput, MessageResult,
-  MissionId, MissionTree, ModelPick, ModelRef, PageSummary, PrivateScope, PromotionView, ProposalId,
-  ProposalInput, ProposalView, RoleId, RuleBook, RunId, RuntimeView, SettingsChange, StreamPage,
-  ToolPolicy, ToolSwitches, WorkerScene,
+  ApiDiscoveryInput, ApprovalId, ArtifactId, ArtifactSummary, BrowserLiveFrame, BrowserSessionView,
+  BrowserTarget, BusinessCommand, BusinessReply, ChannelTestResult, CliChannelKind, CliStatus,
+  CompanyCommand, CompanyKind, CompanySetup, ConsoleSnapshot, DepartmentId, DiscoveryResult,
+  EventPage, EvolutionView, Identity, InboxMessage, MemoryId, MemoryPartition, MemoryView,
+  MessageId, MessageInput, MessageResult, MissionId, MissionTree, ModelPick, ModelRef, PageSummary,
+  PrivateScope, PromotionView, ProposalId, ProposalInput, ProposalView, RoleId, RuleBook, RunId,
+  RuntimeView, SettingsChange, StreamPage, ToolPolicy, ToolSwitches, WorkerScene,
 } from "@pios/contracts";
 import { connect } from "../handshake.ts";
 import { emptyHostSnapshot, projectHostSnapshot } from "./host-projection.ts";
@@ -227,6 +227,10 @@ function createHostTransport(invokeRaw: HostCommandInvoke): ConsoleTransport {
     desktop: {
       execute: command => callBusiness(command),
       view: () => callBusiness({ kind: "desktop.view" }),
+      listFiles: () => callBusiness({ kind: "desktop.files.list" }),
+      pushFile: (name, dataBase64) => callBusiness({ kind: "desktop.files.push", name, dataBase64 }),
+      pullFile: name => callBusiness({ kind: "desktop.files.pull", name }),
+      removeFile: name => callBusiness({ kind: "desktop.files.remove", name }),
     },
     hindsight: createHostHindsight(callBusiness),
     permissions: createHostPermissions(callBusiness),
@@ -429,6 +433,12 @@ function createHostTransport(invokeRaw: HostCommandInvoke): ConsoleTransport {
       }
       const projection = await syncAll();
       return { projection, summary };
+    },
+    async getBrowserFrame(target: BrowserTarget): Promise<BrowserLiveFrame | null> {
+      return callBusiness(
+        { kind: "browser.frame", runId: target.runId, missionId: target.missionId, expectedEpoch: target.expectedEpoch },
+        "browser_control",
+      );
     },
     async confirmEffects(missionId: MissionId, runId: RunId, expectedEpoch: number, note: string) {
       await callBusiness({ kind: "effects.confirm", missionId, runId, expectedEpoch, note });

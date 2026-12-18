@@ -18,17 +18,15 @@ import type { PiSettingsActions } from "../state/usePiSettingsActions.ts";
 import type { ToolsAdminActions } from "../state/useToolsAdminActions.ts";
 import { FullAccessBadge } from "./FullAccessBadge.tsx";
 import {
-  ArrowLeftIcon, BookIcon, CpuIcon, DbIcon, GlobeIcon, InfoIcon,
-  MonitorIcon, SearchIcon, SlidersIcon, WrenchIcon,
+  ArrowLeftIcon, BookIcon, CpuIcon, DbIcon, InfoIcon,
+  SearchIcon, SlidersIcon, WrenchIcon,
 } from "./Icons.tsx";
 import { PromptTemplatesSection } from "./PromptTemplatesSection.tsx";
-import { SettingsDesktopPanel } from "./SettingsDesktopPanel.tsx";
 import { SettingsGeneralPanel } from "./SettingsGeneralPanel.tsx";
 import { SettingsMemoryPanel } from "./SettingsMemoryPanel.tsx";
-import { SettingsModelsPanel } from "./SettingsModelsPanel.tsx";
-import { SettingsProxiesCard } from "./SettingsProxiesCard.tsx";
+import { SettingsModelsPanel, type ModelsTopSegment } from "./SettingsModelsPanel.tsx";
 import { SettingsSkillsSection } from "./SettingsSkillsSection.tsx";
-import { SettingsToolsPanel } from "./SettingsToolsPanel.tsx";
+import { SettingsToolsPanel, type ToolsSubTab } from "./SettingsToolsPanel.tsx";
 
 interface SettingsWorkbenchProps {
   readonly isDemo: boolean;
@@ -80,8 +78,10 @@ interface SettingsWorkbenchProps {
   readonly onRevokeMemory: (id: MemoryId, expectedRev: number, isPrivateSource?: boolean) => Promise<boolean>;
 }
 
+type PrimarySettingsTab = "general" | "models" | "tools" | "skills" | "memory" | "about";
+
 interface NavItemDef {
-  readonly id: SettingsTab;
+  readonly id: PrimarySettingsTab;
   readonly label: string;
   readonly keywords: string;
   readonly icon: React.ReactNode;
@@ -94,25 +94,18 @@ interface NavGroupDef {
 
 const NAV_GROUPS: readonly NavGroupDef[] = [
   {
-    heading: "常规与能力",
+    heading: "应用",
     items: [
-      { id: "general", label: "常规与权限", keywords: "外观 主题 浅色 深色 工作目录 目录 workspace 权限 完全权限 完整访问 确认 外发 文件 底线", icon: <SlidersIcon /> },
-      { id: "tools", label: "工具与本机", keywords: "工具 浏览器 本机 操控 驱动 扩展 mcp stdio http 引擎", icon: <WrenchIcon /> },
-      { id: "computer", label: "助理电脑", keywords: "电脑 桌面 虚拟 镜像 画面 开机 接管", icon: <MonitorIcon /> },
-      { id: "skills", label: "技能库", keywords: "技能 skill.md 文件夹 zip 导入 /skill 目录 提示词 模板 prompt 规范 清单 版本", icon: <BookIcon /> },
+      { id: "general", label: "常规", keywords: "外观 主题 浅色 深色 工作目录 workspace 权限 完全权限 完整访问 能力 浏览器 助理电脑 本机操控 确认 外发 文件", icon: <SlidersIcon /> },
+      { id: "models", label: "模型与连接", keywords: "模型 渠道 账号 api 反重力 antigravity codex claude opencode 额度 切号 固定代理 代理 proxy 出口 节点", icon: <CpuIcon /> },
+      { id: "tools", label: "工具与电脑", keywords: "助理电脑 桌面 镜像 画面 开机 接管 文件互传 本机 操控 驱动 macos 辅助功能 屏幕录制 外部扩展 mcp stdio http", icon: <WrenchIcon /> },
+      { id: "skills", label: "技能与模板", keywords: "技能 skill.md 文件夹 zip 导入 /skill 目录 提示词 模板 prompt 规范 清单", icon: <BookIcon /> },
+      { id: "memory", label: "记忆与数据", keywords: "记忆 数据 hindsight 语义 检索 脱敏 经验 规矩 镜像 向量 模型", icon: <DbIcon /> },
     ],
   },
   {
-    heading: "模型与连接",
+    heading: "系统",
     items: [
-      { id: "models", label: "模型与账号", keywords: "模型 渠道 账号 api 反重力 antigravity codex claude opencode 额度 切号", icon: <CpuIcon /> },
-      { id: "proxies", label: "固定代理", keywords: "代理 proxy 出口 节点 网络", icon: <GlobeIcon /> },
-    ],
-  },
-  {
-    heading: "数据与系统",
-    items: [
-      { id: "memory", label: "记忆与数据", keywords: "记忆 数据 hindsight 语义 检索 脱敏 经验 规矩", icon: <DbIcon /> },
       { id: "about", label: "关于 PiOS", keywords: "关于 版本 隔离 开源 更新", icon: <InfoIcon /> },
     ],
   },
@@ -153,10 +146,36 @@ export function SettingsWorkbench({
   onRevokeMemory,
 }: SettingsWorkbenchProps) {
   const [navQuery, setNavQuery] = useState("");
+  const [modelsSubTab, setModelsSubTab] = useState<ModelsTopSegment>(
+    activeTab === "proxies" ? "proxies" : "models",
+  );
+  const [toolsSubTab, setToolsSubTab] = useState<ToolsSubTab>(
+    activeTab === "computer" ? "computer" : "computer",
+  );
   const [skillsSubTab, setSkillsSubTab] = useState<"skills" | "prompts">("skills");
 
+  // Backward-compatible routing for internal jumps to "proxies" or "computer".
+  const effectiveTab: PrimarySettingsTab = activeTab === "proxies"
+    ? "models"
+    : activeTab === "computer"
+      ? "tools"
+      : activeTab;
+  const effectiveModelsSub: ModelsTopSegment = activeTab === "proxies" ? "proxies" : modelsSubTab;
+  const effectiveToolsSub: ToolsSubTab = activeTab === "computer" ? "computer" : toolsSubTab;
+
+  useEffect(() => {
+    if (activeTab === "proxies") {
+      setModelsSubTab("proxies");
+      onSelectTab("models");
+    } else if (activeTab === "computer") {
+      setToolsSubTab("computer");
+      onSelectTab("tools");
+    }
+  }, [activeTab, onSelectTab]);
+
   useEffect(() => subscribeProxySetup(() => {
-    if (activeTab !== "proxies") onSelectTab("proxies");
+    setModelsSubTab("proxies");
+    if (activeTab !== "models") onSelectTab("models");
   }), [activeTab, onSelectTab]);
 
   useEffect(() => subscribeFullAccessFocus(() => {
@@ -179,11 +198,12 @@ export function SettingsWorkbench({
   }, [navQuery]);
 
   const handleNavigateTools = (target: JumpTarget) => {
+    setToolsSubTab(target === "driver" ? "host" : "computer");
     onSelectTab("tools");
     window.setTimeout(() => {
       const el = target === "driver"
         ? document.getElementById("host-driver-panel")
-        : document.querySelector("[data-engine-capabilities]");
+        : document.querySelector("[data-engine-capabilities], [data-tools-panel]");
       const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
       el?.scrollIntoView({ behavior: calm ? "auto" : "smooth", block: "center" });
     }, 80);
@@ -233,7 +253,7 @@ export function SettingsWorkbench({
                     key={item.id}
                     type="button"
                     className="settings-nav-btn"
-                    aria-current={activeTab === item.id ? "true" : undefined}
+                    aria-current={effectiveTab === item.id ? "true" : undefined}
                     data-tab={item.id}
                     onClick={() => onSelectTab(item.id)}
                   >
@@ -247,9 +267,9 @@ export function SettingsWorkbench({
         </div>
       </nav>
 
-      <div className="settings-body scroller" key={activeTab}>
+      <div className="settings-body scroller" key={effectiveTab}>
         <div className="settings-inner">
-          {activeTab !== "general" && (
+          {effectiveTab !== "general" && (
             <div className="fa-strip">
               <FullAccessBadge
                 actions={permissions}
@@ -258,7 +278,7 @@ export function SettingsWorkbench({
             </div>
           )}
 
-          {activeTab === "general" && (
+          {effectiveTab === "general" && (
             <SettingsGeneralPanel
               isDemo={isDemo}
               settings={settings}
@@ -273,41 +293,41 @@ export function SettingsWorkbench({
             />
           )}
 
-          {activeTab === "tools" && (
+          {effectiveTab === "models" && (
+            <SettingsModelsPanel
+              subTab={effectiveModelsSub}
+              onChangeSubTab={setModelsSubTab}
+              runtimeView={runtimeView}
+              cliStatus={cliStatus}
+              company={company}
+              executive={executive}
+              actions={modelActions}
+            />
+          )}
+
+          {effectiveTab === "tools" && (
             <SettingsToolsPanel
-              desktop={desktop}
-              onComputer={() => onSelectTab("computer")}
+              subTab={effectiveToolsSub}
+              onChangeSubTab={setToolsSubTab}
               isDemo={isDemo}
-              settings={settings}
+              desktop={desktop}
               toolPolicy={toolPolicy}
               toolCapabilities={toolCapabilities}
               hostDriverStatus={hostDriverStatus}
               proxies={runtimeView?.proxies ?? []}
               mcpExtensions={mcpExtensions}
-              policySavingKey={policySavingKey}
               toolsAdmin={toolsAdmin}
               piSettings={piSettings}
-              onToggleToolSwitch={onToggleToolSwitch}
             />
           )}
 
-          {activeTab === "computer" && (
-            <SettingsDesktopPanel
-              actions={desktop}
-              proxies={runtimeView?.proxies ?? []}
-              allowed={permissions.unconfirmed || (!isDemo && !toolPolicy) ? null
-                : Boolean(permissions.full?.enabled || settings.assistantDesktop)}
-              onTools={() => onSelectTab("tools")}
-            />
-          )}
-
-          {activeTab === "skills" && (
+          {effectiveTab === "skills" && (
             <>
               <div>
-                <h1>技能库与提示词模板</h1>
-                <p className="settings-sub">支持文件夹、.zip 与标准 SKILL.md 技能导入，并可配置常用 /快捷模板；派司和小组会自动按需选用。</p>
+                <h1>技能与模板</h1>
+                <p className="settings-sub">导入标准 SKILL.md 技能包或整理常用 /快捷模板，派司与小组会自动按需选用。</p>
               </div>
-              <div className="seg-group" role="tablist" aria-label="技能库分类">
+              <div className="seg-group settings-top-seg" role="tablist" aria-label="技能与模板分类">
                 <button
                   type="button"
                   role="tab"
@@ -358,31 +378,7 @@ export function SettingsWorkbench({
             </>
           )}
 
-          {activeTab === "models" && (
-            <SettingsModelsPanel
-              runtimeView={runtimeView}
-              cliStatus={cliStatus}
-              company={company}
-              executive={executive}
-              actions={modelActions}
-            />
-          )}
-
-          {activeTab === "proxies" && (
-            <>
-              <div>
-                <h1>固定代理</h1>
-                <p className="settings-sub">登记固定出口代理节点，可单独绑定到模型账号、组件下载或助理电脑镜像下载；代理离线时绝不偷偷直连。</p>
-              </div>
-              {runtimeView ? (
-                <SettingsProxiesCard runtimeView={runtimeView} actions={modelActions} />
-              ) : (
-                <div className="notice-box">正在读取固定代理配置，请稍候片刻…</div>
-              )}
-            </>
-          )}
-
-          {activeTab === "memory" && (
+          {effectiveTab === "memory" && (
             <SettingsMemoryPanel
               isDemo={isDemo}
               settings={settings}
@@ -399,7 +395,7 @@ export function SettingsWorkbench({
             />
           )}
 
-          {activeTab === "about" && (
+          {effectiveTab === "about" && (
             <>
               <div>
                 <h1>关于 {product.productName} · {product.zhName}</h1>

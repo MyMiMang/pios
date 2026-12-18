@@ -1,0 +1,164 @@
+import type { EvolutionProposal, MemoryId, ProposalId, ProposalView } from "./learning.ts";
+import type { MessageId, RoleId, UtcMillis } from "./organization.ts";
+
+export type EvolutionReflectResult = Readonly<{
+  created: readonly ProposalView[];
+  skippedReason: "no_new_evidence" | null;
+}>;
+export type EvolutionEffectView = Readonly<{
+  proposalId: ProposalId;
+  kind: EvolutionProposal["kind"];
+  subject: string;
+  title: string;
+  status: "active" | "reverted";
+  ruleId: MemoryId | null;
+  skillId: string | null;
+  skillVersion: number | null;
+  appliedAt: UtcMillis;
+  revertedAt: UtcMillis | null;
+}>;
+
+export type RoutineSchedule = Readonly<
+  | { kind: "interval"; everyMinutes: number }
+  | { kind: "daily"; hour: number; minute: number }
+  | { kind: "weekly"; weekday: number; hour: number; minute: number }
+>;
+export type RoutineHistoryEntry = Readonly<{
+  runAt: UtcMillis;
+  status: "ok" | "error";
+  messageId: MessageId | null;
+  detail: string;
+}>;
+export type RoutineView = Readonly<{
+  id: string;
+  name: string;
+  prompt: string;
+  enabled: boolean;
+  schedule: RoutineSchedule;
+  targetRoleId: RoleId | null;
+  notifyChannelId: string | null;
+  createdAt: UtcMillis;
+  updatedAt: UtcMillis;
+  lastRunAt: UtcMillis | null;
+  nextRunAt: UtcMillis | null;
+  lastStatus: "idle" | "ok" | "error";
+  history: readonly RoutineHistoryEntry[];
+}>;
+export type RoutineInput = Readonly<{
+  id?: string;
+  name: string;
+  prompt: string;
+  enabled?: boolean;
+  schedule: RoutineSchedule;
+  targetRoleId?: RoleId | null;
+  notifyChannelId?: string | null;
+}>;
+export type RoutineRunResult = Readonly<{
+  routine: RoutineView;
+  messageId: MessageId | null;
+}>;
+
+export type VoiceTtsMode = "off" | "macos_say" | "openai_compat";
+export type VoiceSttMode = "off" | "openai_compat";
+export type VoiceConfigView = Readonly<{
+  enabled: boolean;
+  ttsMode: VoiceTtsMode;
+  ttsVoice: string;
+  sttMode: VoiceSttMode;
+  endpoint: string;
+  ttsModel: string;
+  sttModel: string;
+  proxyId: string | null;
+  hasApiKey: boolean;
+}>;
+export type VoiceConfigPatch = Readonly<
+  Partial<Omit<VoiceConfigView, "hasApiKey">> & {
+    apiKey?: string;
+    clearApiKey?: boolean;
+  }
+>;
+export type VoiceSpeakResult = Readonly<{
+  mode: VoiceTtsMode;
+  ok: true;
+  audioBase64?: string;
+  mediaType?: string;
+}>;
+export type VoiceTranscribeResult = Readonly<{
+  text: string;
+  model: string;
+}>;
+
+export type ExtChannelKind = "webhook" | "feishu" | "telegram";
+export type ExtChannelView = Readonly<{
+  id: string;
+  name: string;
+  kind: ExtChannelKind;
+  enabled: boolean;
+  endpoint: string | null;
+  chatId: string | null;
+  proxyId: string | null;
+  hasSecret: boolean;
+  lastTestAt: UtcMillis | null;
+  lastTestOk: boolean | null;
+  lastError: string | null;
+}>;
+export type ExtChannelInput = Readonly<{
+  id?: string;
+  name: string;
+  kind: ExtChannelKind;
+  enabled?: boolean;
+  endpoint?: string | null;
+  chatId?: string | null;
+  proxyId?: string | null;
+  secret?: string;
+  clearSecret?: boolean;
+}>;
+export type ExtChannelSendResult = Readonly<{
+  id: string;
+  ok: true;
+  statusCode: number;
+  detail: string;
+}>;
+
+export type Phase3Command = Readonly<
+  | { kind: "evolution.reflect" }
+  | { kind: "evolution.effects" }
+  | { kind: "routine.list" }
+  | ({ kind: "routine.put" } & RoutineInput)
+  | { kind: "routine.toggle"; id: string; enabled: boolean }
+  | { kind: "routine.remove"; id: string }
+  | { kind: "routine.run_now"; id: string }
+  | { kind: "voice.config.get" }
+  | { kind: "voice.config.set"; patch: VoiceConfigPatch }
+  | { kind: "voice.speak"; text: string }
+  | { kind: "voice.transcribe"; audioBase64: string; mediaType: string }
+  | { kind: "ext.channels.list" }
+  | { kind: "ext.channels.put"; channel: ExtChannelInput }
+  | { kind: "ext.channels.remove"; id: string }
+  | { kind: "ext.channels.test"; id: string }
+  | { kind: "ext.channels.send"; id: string; text: string }
+>;
+
+export type Phase3Replies = {
+  "evolution.reflect": EvolutionReflectResult;
+  "evolution.effects": readonly EvolutionEffectView[];
+  "routine.list": readonly RoutineView[];
+  "routine.put": RoutineView;
+  "routine.toggle": RoutineView;
+  "routine.remove": Readonly<{ id: string; removed: true }>;
+  "routine.run_now": RoutineRunResult;
+  "voice.config.get": VoiceConfigView;
+  "voice.config.set": VoiceConfigView;
+  "voice.speak": VoiceSpeakResult;
+  "voice.transcribe": VoiceTranscribeResult;
+  "ext.channels.list": readonly ExtChannelView[];
+  "ext.channels.put": ExtChannelView;
+  "ext.channels.remove": Readonly<{ id: string; removed: true }>;
+  "ext.channels.test": ExtChannelView;
+  "ext.channels.send": ExtChannelSendResult;
+};
+
+export function isPhase3CommandName(name: string): boolean {
+  const normalized = name.normalize("NFKC").replaceAll("__", ".").toLowerCase();
+  return /^(?:routine|voice|ext\.channels|evolution\.(?:reflect|effects))(?:\.|$)/.test(normalized);
+}

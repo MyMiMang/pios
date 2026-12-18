@@ -9,8 +9,9 @@ import { createIcons } from "./desktop-icons.mjs";
 const root = fileURLToPath(new URL("../", import.meta.url));
 const desktopRuntime = join(root, "apps/desktop/src-tauri/runtime");
 const files = [
-  ...["sidecar", "host", "hindsight", "commands", "learning", "orchestrator", "dispatch", "stream", "subscription",
-    "gateway", "tool-dispatch", "tool-definitions", "brief", "chat-approvals", "chat-tools", "diff"]
+  ...["sidecar", "host", "hindsight", "commands", "learning", "evolution-reflect", "orchestrator", "dispatch", "stream",
+    "subscription", "gateway", "tool-dispatch", "tool-definitions", "brief", "chat-approvals", "chat-tools", "diff",
+    "routines", "voice", "ext-channels"]
     .map(x => "apps/desktop/" + x + ".ts"),
   ...["index", "catalog", "protocol", "guard", "memory-model", "failover", "policy", "settings", "session", "transport", "api-request",
     "api-response", "discovery", "direct", "cli-child", "cli-egress", "cli-lifecycle", "cli-models", "cli-probe",
@@ -28,7 +29,7 @@ const files = [
     "inbox.ts", "organization.ts", "tasks.ts", "reviews.ts", "runs.ts", "control.ts", "approvals.ts",
     "artifacts.ts", "views.ts", "services.ts", "outputs.ts"].map(x => "packages/company/src/" + x),
   ...["index.ts", "ipc.ts", "product.ts", "product.json", "organization.ts", "work.ts", "learning.ts", "commands.ts", "views.ts",
-    "runtime.ts", "desktop.ts", "permissions.ts", "pi-features.ts", "tools.ts", "tools-admin.ts", "hard-guard/ports.json"].map(x => "packages/contracts/src/" + x),
+    "runtime.ts", "desktop.ts", "permissions.ts", "pi-features.ts", "phase3.ts", "tools.ts", "tools-admin.ts", "hard-guard/ports.json"].map(x => "packages/contracts/src/" + x),
   ...["desktop-viewer.html", "desktop-viewer.js", "desktop-rfb.js"].map(x => "packages/platform/assets/" + x),
   ...["index.ts", "client.ts", "proof.ts", "ipc.ts", "root.ts", "ownership.ts", "writer.ts", "housekeeping.ts", "artifact-storage.ts",
     "managed-releases.json", "managed-archive.ts", "managed-install.ts", "business.ts", "runtime-files.ts", "tool-files.ts",
@@ -37,7 +38,7 @@ const files = [
     "desktop-boot.ts", "desktop-kasm.ts", "desktop-viewer.ts", "desktop-guest.ts", "desktop-exchange.ts", "desktop-lifecycle.ts",
     "process-group.ts", "hindsight-releases.json", "hindsight-store.ts", "hindsight-daemon.ts",
     "hindsight-http.ts", "hindsight-install.ts", "hindsight-process.ts",
-    "preview.ts", "chromium.ts", "hard-guard/index.ts", "hard-guard/signatures.json"].map(x => "packages/platform/src/" + x),
+    "preview.ts", "chromium.ts", "secret-box.ts", "hard-guard/index.ts", "hard-guard/signatures.json"].map(x => "packages/platform/src/" + x),
 ];
 
 /** Only the fixed bundle or a runtime child of a repository-local fixture can be cleared. */

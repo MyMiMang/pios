@@ -1,21 +1,63 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { claimViewOrigin, screenSignal } from "../api/desktop-view.ts";
+import { isConsoleApiError } from "../api/ipc-errors.ts";
 import type { DesktopActions } from "../state/useDesktopActions.ts";
 import { MonitorIcon } from "./Icons.tsx";
 
 const delays = [900, 2400] as const;
 type Phase = "waiting" | "live" | "retrying" | "failed";
+type FailureReason =
+  | "ticket_unavailable"
+  | "ticket_conflict"
+  | "ticket_timeout"
+  | "ticket_failed"
+  | "origin_invalid"
+  | "state_mismatch"
+  | "ticket_expired"
+  | "connect_timeout"
+  | "disconnected"
+  | "unexpected_navigation";
+
 const labels: Record<Phase, string> = {
   waiting: "正在等待画面确认…", live: "画面已连接", retrying: "连接中断，正在重连…", failed: "还没连上，请重新连接。",
 };
 
+const reasonNotes: Record<FailureReason, string> = {
+  ticket_unavailable: "当前无法获取画面票据，请先确认助理电脑已开机。",
+  ticket_conflict: "电脑或接管状态刚刚变化，请稍候或重新连接。",
+  ticket_timeout: "获取实时画面票据超时，请检查本机桌面运行工具是否响应正常。",
+  ticket_failed: "获取实时画面票据失败，请确认桌面运行工具正常工作。",
+  origin_invalid: "画面地址安全核验未通过，已拦截不安全连接。",
+  state_mismatch: "接管状态正在同步中，已重新请求匹配画面。",
+  ticket_expired: "本次画面票据已过期，请重新连接获取新票据。",
+  connect_timeout: "连接助理桌面超时，桌面服务可能还在启动中。",
+  disconnected: "助理桌面实时画面连接已断开。",
+  unexpected_navigation: "画面页面发生异常跳转，已安全断开。",
+};
+
+function classifyViewError(err: unknown): FailureReason {
+  if (isConsoleApiError(err)) {
+    if (err.code === "unavailable") return "ticket_unavailable";
+    if (err.code === "conflict") return "ticket_conflict";
+    if (err.code === "request_timeout") return "ticket_timeout";
+  }
+  return "ticket_failed";
+}
+
 function useScreen(view: DesktopActions["view"], enabled: boolean, taken: boolean, interactive: boolean) {
   const target = useRef<HTMLDivElement>(null);
-  const [state, setState] = useState<{ phase: Phase; taken: boolean; attempt: number }>({
-    phase: "waiting", taken, attempt: 0,
+  const [state, setState] = useState<{
+    phase: Phase;
+    reason: FailureReason | null;
+    taken: boolean;
+    attempt: number;
+  }>({
+    phase: "waiting", reason: null, taken, attempt: 0,
   });
   const [attempt, setAttempt] = useState(0);
-  const phase: Phase = enabled && state.taken === taken && state.attempt === attempt ? state.phase : "waiting";
+  const matched = enabled && state.taken === taken && state.attempt === attempt;
+  const phase: Phase = matched ? state.phase : "waiting";
+  const reason: FailureReason | null = matched ? state.reason : null;
   useLayoutEffect(() => {
     const root = target.current;
     if (!root || !enabled) return;
@@ -23,9 +65,10 @@ function useScreen(view: DesktopActions["view"], enabled: boolean, taken: boolea
     let timer: number | undefined;
     let release = () => {};
     let retries = 0;
-    const setPhase = (next: Phase) =>
-      setState(prev => (prev.phase === next && prev.taken === taken && prev.attempt === attempt
-        ? prev : { phase: next, taken, attempt }));
+    const setPhase = (next: Phase, nextReason: FailureReason | null = null) =>
+      setState(prev => (prev.phase === next && prev.reason === nextReason
+        && prev.taken === taken && prev.attempt === attempt
+        ? prev : { phase: next, reason: nextReason, taken, attempt }));
     const dispose = () => {
       const current = release;
       release = () => {};
@@ -37,12 +80,12 @@ function useScreen(view: DesktopActions["view"], enabled: boolean, taken: boolea
       dispose();
     };
 
-    function retry() {
+    function retry(why: FailureReason) {
       if (!active) return;
       clearTimeout(timer);
       dispose();
       const delay = delays[retries++];
-      setPhase(delay ? "retrying" : "failed");
+      setPhase(delay ? "retrying" : "failed", why);
       if (delay) timer = window.setTimeout(() => void connect(), delay);
     }
     async function connect() {
@@ -52,7 +95,9 @@ function useScreen(view: DesktopActions["view"], enabled: boolean, taken: boolea
         if (!active) return;
         const origin = await claimViewOrigin(reply, location.origin);
         if (!active) return;
-        if (!origin || reply.takenOver !== taken || reply.expiresAt <= Date.now()) { retry(); return; }
+        if (!origin) { retry("origin_invalid"); return; }
+        if (reply.takenOver !== taken) { retry("state_mismatch"); return; }
+        if (reply.expiresAt <= Date.now()) { retry("ticket_expired"); return; }
         const frame = document.createElement("iframe");
         frame.title = "助理电脑实时画面";
         frame.referrerPolicy = "no-referrer";
@@ -64,20 +109,20 @@ function useScreen(view: DesktopActions["view"], enabled: boolean, taken: boolea
         // the previous document's ready signal or interactive state.
         let loaded = false;
         const onLoad = () => {
-          if (loaded) retry();
+          if (loaded) retry("unexpected_navigation");
           loaded = true;
         };
         let ready = false;
         const receive = (event: MessageEvent<unknown>) => {
           if (!active) return;
           const signal = screenSignal(event, frame, origin);
-          if (signal === "pios.desktop.disconnected") { retry(); return; }
+          if (signal === "pios.desktop.disconnected") { retry("disconnected"); return; }
           if (!ready && signal === "pios.desktop.ready") {
-            if (Date.now() >= reply.expiresAt) { retry(); return; }
+            if (Date.now() >= reply.expiresAt) { retry("ticket_expired"); return; }
             ready = true;
             retries = 0;
             clearTimeout(timer);
-            setPhase("live");
+            setPhase("live", null);
           }
         };
         release = () => {
@@ -88,17 +133,17 @@ function useScreen(view: DesktopActions["view"], enabled: boolean, taken: boolea
         };
         frame.addEventListener("load", onLoad);
         window.addEventListener("message", receive);
-        timer = window.setTimeout(retry, Math.min(10000, reply.expiresAt - Date.now()));
+        timer = window.setTimeout(() => retry("connect_timeout"), Math.min(10000, reply.expiresAt - Date.now()));
         frame.src = reply.url;
         root.replaceChildren(frame);
-      } catch {
-        retry();
+      } catch (err) {
+        retry(classifyViewError(err));
       }
     }
 
-    function hide() { stop(); setPhase("failed"); }
+    function hide() { stop(); setPhase("failed", "disconnected"); }
     window.addEventListener("pagehide", hide);
-    setPhase("waiting");
+    setPhase("waiting", null);
     queueMicrotask(() => void connect());
     return () => { window.removeEventListener("pagehide", hide); stop(); };
   }, [enabled, view, taken, attempt]);
@@ -107,7 +152,7 @@ function useScreen(view: DesktopActions["view"], enabled: boolean, taken: boolea
     const frame = target.current?.querySelector("iframe");
     if (frame) frame.tabIndex = phase === "live" && interactive ? 0 : -1;
   }, [interactive, phase]);
-  return { target, phase, reconnect: () => setAttempt(n => n + 1) };
+  return { target, phase, reason, reconnect: () => setAttempt(n => n + 1) };
 }
 
 export function DesktopScreen({ actions, compact = false }: {
@@ -116,8 +161,9 @@ export function DesktopScreen({ actions, compact = false }: {
   const { status, demo, pending, run, view } = actions;
   const taken = Boolean(status?.takenOver);
   const busy = Boolean(pending || status?.operation || actions.uncertain);
-  const { target, phase, reconnect } = useScreen(view, !demo, taken, taken && !busy);
+  const { target, phase, reason, reconnect } = useScreen(view, !demo, taken, taken && !busy);
   const locked = busy || !taken || phase !== "live";
+  const detailText = reason && (phase === "retrying" || phase === "failed") ? reasonNotes[reason] : null;
   return (
     <section className="ds-screen" aria-label="实时画面">
       <div className="ds-row">
@@ -130,7 +176,15 @@ export function DesktopScreen({ actions, compact = false }: {
         ) : (
           <>
             <div ref={target} className="ds-frame" inert={locked} />
-            {phase !== "live" && <div className="ds-overlay"><MonitorIcon /><span>{labels[phase]}</span></div>}
+            {phase !== "live" && (
+              <div className="ds-overlay">
+                <MonitorIcon />
+                <span>{labels[phase]}</span>
+                {detailText && (
+                  <span className="ds-overlay-detail" data-ds-reason={reason ?? undefined}>{detailText}</span>
+                )}
+              </div>
+            )}
           </>
         )}
       </div>

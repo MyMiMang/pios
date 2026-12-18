@@ -85,7 +85,7 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
     check(ctx);
     if (active.pending.size) throw new CompanyError("conflict", "Unconfirmed prior action");
     assertTool(ctx, name);
-    const isChatDirect = ctx.role.kind === "executive" && ctx.target.kind === "chat" && Boolean(chatTools?.hasChatTool(name));
+    const isChatDirect = ctx.target.kind === "chat" && Boolean(chatTools?.hasChatTool(name));
     validateArguments(args, 0, installed.has(name) || isChatDirect);
     const spec = allowed.get(name);
     if (!spec) throw new CompanyError("denied", "Tool not advertised");

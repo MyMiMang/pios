@@ -19,10 +19,11 @@ export function currentRun(l: Ledger, runId: RunId, state: Run["state"] = "runni
     if (state !== "queued") requireThat(t.state === "running", "Task no longer running");
     return { run: r, owner, root, task: t };
   }
-  denyUnless(owner.kind === "executive");
   if (target.kind === "mission") {
+    denyUnless(owner.kind === "executive");
     requireThat(root?.id === target.missionId && root.rev === r.targetRev, "Stale project attempt");
   } else {
+    if (owner.departmentId !== null) requireThat(department(l, owner.departmentId).lifecycle === "active", "Department archived");
     const msg = message(l, target.messageId);
     requireThat(msg.executiveRoleVersionId === r.roleVersionId && msg.targetEpoch === r.missionEpoch &&
       msg.targetMissionId === r.missionId, "Stale message attempt");
@@ -33,7 +34,8 @@ export function currentRun(l: Ledger, runId: RunId, state: Run["state"] = "runni
 export function executiveChat(l: Ledger, runId: RunId) {
   const actor = currentRun(l, runId);
   const target = actor.run.target;
-  denyUnless(target.kind === "chat" && !actor.root && !message(l, target.messageId).ephemeral, "Independent permanent turn required");
+  denyUnless(actor.owner.kind === "executive" && target.kind === "chat" && !actor.root &&
+    !message(l, target.messageId).ephemeral, "Independent permanent turn required");
   return target.messageId;
 }
 

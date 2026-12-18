@@ -1,8 +1,8 @@
 import type {
   ApiDiscoveryInput, ApprovalId, ApprovalKind, ArtifactId, ArtifactPreview, ArtifactSummary,
-  BrowserSessionView, ChannelTestResult, CliChannelKind, CliStatus, CompanyCommand, CompanyKind,
+  BrowserLiveFrame, BrowserSessionView, BrowserTarget, ChannelTestResult, CliChannelKind, CliStatus, CompanyCommand, CompanyKind,
   CompanySetup, ConsoleSnapshot, DepartmentId, DepartmentView, DiscoveryResult, EventPage,
-  DesktopCommand, DesktopStatus, DesktopView, EvolutionView, FullAccessState, HindsightPatch, HindsightStatus, HostDriverStatus, Identity, ImportedFileSummary, ImportInput, InboxMessage, McpExtensionView,
+  DesktopCommand, DesktopExchangeFile, DesktopFileList, DesktopFilePull, DesktopFileRemove, DesktopStatus, DesktopView, EvolutionView, FullAccessState, HindsightPatch, HindsightStatus, HostDriverStatus, Identity, ImportedFileSummary, ImportInput, InboxMessage, McpExtensionView,
   McpProbe, McpToolBinding, MemoryId, MemoryPartition, MemoryView, MessageId, MessageInput,
   MessageResult, MissionId, MissionTree, ModelPick, ModelReceipt, ModelRef, PageSummary,
   PiSkillCatalog, PrivateScope, PromotionView, ProposalId, ProposalInput, ProposalView, RoleId,
@@ -194,6 +194,10 @@ export type DesktopAction = DesktopCommand & { kind: Exclude<DesktopCommand["kin
 export interface DesktopTransport {
   execute(command: DesktopAction): Promise<DesktopStatus>;
   view(): Promise<DesktopView>;
+  listFiles?(): Promise<DesktopFileList>;
+  pushFile?(name: string, dataBase64: string): Promise<DesktopExchangeFile>;
+  pullFile?(name: string): Promise<DesktopFilePull>;
+  removeFile?(name: string): Promise<DesktopFileRemove>;
 }
 
 export interface HindsightTransport {
@@ -295,6 +299,7 @@ export interface ConsoleTransport {
     missionId: MissionId,
     expectedEpoch: number,
   ): Promise<{ readonly projection: ConsoleProjection; readonly summary: PageSummary }>;
+  getBrowserFrame?(target: BrowserTarget): Promise<BrowserLiveFrame | null>;
   confirmEffects?(missionId: MissionId, runId: RunId, expectedEpoch: number, note: string): Promise<ConsoleProjection>;
   cancelMission?(missionId: MissionId, expectedEpoch: number): Promise<ConsoleProjection>;
   putRule?(input: {

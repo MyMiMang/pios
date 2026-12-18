@@ -106,6 +106,7 @@ export type ToolsAdminReplies = {
 import { isDesktopCommandName } from "./desktop.ts";
 import { isPermissionsCommandName } from "./permissions.ts";
 import { isPiAdminCommandName } from "./pi-features.ts";
+import { isPhase3CommandName } from "./phase3.ts";
 
 export function isHostDriverCommandName(name: string) {
   return /^host\.driver(?:\.|$)/.test(name.normalize("NFKC").replaceAll("__", ".").toLowerCase());
@@ -113,7 +114,8 @@ export function isHostDriverCommandName(name: string) {
 
 /** Only a private registry binding may grant a three-part MCP invocation, never its management surface. */
 export function isToolsAdminCommandName(name: string) {
-  if (isHostDriverCommandName(name) || isDesktopCommandName(name) || isPermissionsCommandName(name) || isPiAdminCommandName(name)) return true;
+  if (isHostDriverCommandName(name) || isDesktopCommandName(name) || isPermissionsCommandName(name) ||
+    isPiAdminCommandName(name) || isPhase3CommandName(name)) return true;
   const normalized = name.normalize("NFKC").replaceAll("__", ".").toLowerCase();
   return /^(?:import|skills|mcp|tools|scene)\.|^(?:department\.(?:create|archive)|role\.(?:hire|update|retire)|artifact\.(?:read|revise\.request)|browser\.(?:takeover|release|frame))(?:\.|$)/.test(normalized);
 }

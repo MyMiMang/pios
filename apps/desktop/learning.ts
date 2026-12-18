@@ -1,10 +1,16 @@
 import { CompanyError, type CompanyStore } from "../../packages/company/src/index.ts";
 import type { ApprovalCard, LearningCommand, LearningReplies, MemorySearch, RunId } from "../../packages/contracts/src/index.ts";
 import { learningPolicy, recall, type SemanticAdapter } from "../../packages/learning/src/index.ts";
+import type { Writer } from "../../packages/platform/src/index.ts";
+import type { ToolKit } from "../../packages/tools/src/index.ts";
+import { createEvolutionEffects, reflectProposals } from "./evolution-reflect.ts";
+
+export type LearningOptions = Readonly<{ writer?: Writer; kit?: ToolKit }>;
 
 /** Only the authenticated owner and the host's own prompt builder can reach these operations. */
-export function createLearning(store: CompanyStore, semantic?: SemanticAdapter) {
+export function createLearning(store: CompanyStore, semantic?: SemanticAdapter, options: LearningOptions = {}) {
   const local = store.learning(learningPolicy);
+  const effectTracker = createEvolutionEffects(options.writer, local, options.kit);
 
   // At most one unreferenced timer per explicitly started host. Dormant stores and imports start nothing.
   let watching = false;
@@ -59,10 +65,14 @@ export function createLearning(store: CompanyStore, semantic?: SemanticAdapter) 
       case "evolution.verify": case "evolution.trial": case "evolution.adopt":
       case "evolution.revert": case "evolution.dismiss": {
         const record = local.transition(c);
+        if (c.kind === "evolution.adopt") effectTracker.onAdopt(record, invalidate);
+        if (c.kind === "evolution.revert") effectTracker.onRevert(record, invalidate);
         if (c.kind === "evolution.trial" || c.kind === "evolution.revert" || c.kind === "evolution.adopt") schedule();
         return record;
       }
     }
   }
-  return Object.freeze({ brief, search, execute, observeExpiry });
+  const reflect = () => reflectProposals(local);
+  const effects = () => effectTracker.list();
+  return Object.freeze({ brief, search, execute, observeExpiry, reflect, effects });
 }

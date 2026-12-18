@@ -163,6 +163,10 @@ export function useDesktopActions(transport: ConsoleTransport | null, identity: 
   return {
     ...snapshot, run: session.run, refresh: session.refresh, handleChanged: session.handleChanged,
     view: session.view, demo: transport?.mode === "demo",
+    listFiles: api?.listFiles,
+    pushFile: api?.pushFile,
+    pullFile: api?.pullFile,
+    removeFile: api?.removeFile,
   };
 }
 

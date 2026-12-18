@@ -6,6 +6,7 @@ import { channelName, findChannelModel, formatFullModelDisplay } from "./catalog
 import { applyPauseMission, applyResumeMission, applySubmitMessage } from "./demo-actions.ts";
 import { applyDemoChannelUpdate } from "./demo-channel-update.ts";
 import { createDemoCliSim } from "./demo-cli-sim.ts";
+import { createDemoBrowserFrame } from "./demo-desktop-extras.ts";
 import { createDemoDesktop } from "./demo-desktop.ts";
 import { createDemoHindsight } from "./demo-hindsight.ts";
 import { createDemoPermissions } from "./demo-permissions.ts";
@@ -194,6 +195,13 @@ export function createDemoTransport(
       return cliSim.probe(channel, accountId, syncChannel);
     },
     async logoutCli(channel: string, accountId: string) { return cliSim.logout(channel, accountId); },
+    async getBrowserFrame(target) {
+      const match = Object.values(state.scenes).find(
+        sc => sc.liveWorker?.runId === target.runId && sc.liveBrowser?.state === "agent_active",
+      );
+      if (!match || match.screenshotIndex == null) return null;
+      return createDemoBrowserFrame(match.screenshotIndex);
+    },
     ...toolsAdminSim.methods,
     async dispatch(command: CompanyCommand) {
       switch (command.kind) {

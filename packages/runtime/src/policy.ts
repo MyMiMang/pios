@@ -8,6 +8,7 @@ const department = ["staffing.assign", "role.configure", "role.retire", "task.de
   "artifact.review", "task.report", "task.view", "skill.read"];
 const project = ["department.assign", "role.configure", "task.review", "mission.complete", "mission.view", "skill.read"];
 const executive = ["mission.open", "department.archive", "department.view", "skill.read"];
+const directChatReadOnlyPi = new Set(["pi.read", "pi.grep", "pi.find", "pi.ls", "pi.memory_recall"]);
 const reserved = new Set([...employee, ...department, ...project, ...executive]);
 export const depthOf = (role: RoleVersion) => role.kind === "executive" ? 0 : role.kind === "head" ? 1 : 2;
 
@@ -22,8 +23,14 @@ export function allowedTools(role: RoleVersion, target: Run["target"], available
     return [...project];
   }
   if (role.kind === "head") {
+    if (target.kind === "chat") {
+      return ["skill.read", ...available.filter(n => directChatReadOnlyPi.has(n))];
+    }
     ensure(target.kind === "task", "wrong_role", "denied");
     return [...department];
+  }
+  if (role.kind === "specialist" && target.kind === "chat") {
+    return ["skill.read", ...available.filter(n => directChatReadOnlyPi.has(n))];
   }
   ensure(role.kind === "specialist" && target.kind === "task", "wrong_role", "denied");
   return [...employee, ...available.filter(n => role.toolCaps.includes(n) && !reserved.has(n) && !isLearningCommandName(n) && !isSettingsCommandName(n) &&

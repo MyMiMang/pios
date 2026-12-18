@@ -31,15 +31,14 @@ export function SettingsGeneralPanel({
   onToggleToolSwitch,
   onNavigateTools,
 }: SettingsGeneralPanelProps) {
-  const fullOn = permissions.full?.enabled === true;
   const toolSwitchDisabled = (!isDemo && !toolPolicy) || policySavingKey !== null;
 
   return (
     <>
       <div>
-        <h1>常规与权限</h1>
+        <h1>常规</h1>
         <p className="settings-sub">
-          调整外观风格与授权范围；文件沙箱与四条不可绕过安全底线始终有效。
+          界面外观、默认工作目录与全部权限开关都集中在这里管理。
         </p>
       </div>
 
@@ -65,32 +64,65 @@ export function SettingsGeneralPanel({
         onSave={piSettings.saveWorkspaceDir}
       />
 
-      <section className="set-card">
-        <div className="set-card-title"><span>权限模式</span></div>
-        <div className="set-row">
-          <div>
-            <div className="set-row-name">默认权限说明</div>
-            <div className="set-row-desc">
-              默认按需确认：文件沙箱始终开启，导入的资料只存只读副本，做好的成品另存新文件；工具与设备能力按「工具与本机」中的开关运行。
-            </div>
-          </div>
-          <span className={`tag${fullOn ? " tag-warn" : " tag-ok"}`}>
-            {fullOn ? "完整访问已开" : "按需确认"}
-          </span>
-        </div>
-      </section>
-
       <SettingsFullAccessCard actions={permissions} onNavigateTools={onNavigateTools} />
 
-      <section className="set-card">
+      <section className="set-card" data-permissions-unified="true">
         <div className="set-card-title">
-          <span>操作前确认</span>
+          <span>能力与操作确认</span>
           {policySavingKey && <span className="tag">保存中…</span>}
         </div>
         <div className="set-row">
           <div>
+            <div className="set-row-name">内置浏览器</div>
+            <div className="set-row-desc">派司与成员查资料用的独立浏览器，不碰你的个人记录，随时可以接手自己点。</div>
+          </div>
+          <button
+            type="button"
+            className="switch-btn"
+            role="switch"
+            data-tool-switch="builtinBrowser"
+            aria-checked={settings.builtinBrowser}
+            disabled={toolSwitchDisabled}
+            aria-label="内置浏览器"
+            onClick={() => onToggleToolSwitch("builtinBrowser")}
+          />
+        </div>
+        <div className="set-row">
+          <div>
+            <div className="set-row-name">助理电脑</div>
+            <div className="set-row-desc">PiOS 自己独立的虚拟电脑桌面，未就绪时绝不借用你的本机代替。</div>
+          </div>
+          <button
+            type="button"
+            className="switch-btn"
+            role="switch"
+            data-tool-switch="assistantDesktop"
+            aria-checked={settings.assistantDesktop}
+            disabled={toolSwitchDisabled}
+            aria-label="助理电脑"
+            onClick={() => onToggleToolSwitch("assistantDesktop")}
+          />
+        </div>
+        <div className="set-row">
+          <div>
+            <div className="set-row-name">本机操控</div>
+            <div className="set-row-desc">允许经你确认后操作这台电脑；发现鼠标冲突会自动停手。</div>
+          </div>
+          <button
+            type="button"
+            className="switch-btn"
+            role="switch"
+            data-tool-switch="hostControl"
+            aria-checked={settings.hostControl}
+            disabled={toolSwitchDisabled}
+            aria-label="本机操控"
+            onClick={() => onToggleToolSwitch("hostControl")}
+          />
+        </div>
+        <div className="set-row">
+          <div>
             <div className="set-row-name">往外发邮件或消息前必须问我</div>
-            <div className="set-row-desc">防止任何小组自作主张替你对外发消息，即使开启完整访问权限也会先等你点头。</div>
+            <div className="set-row-desc">防止任何小组自作主张对外发送消息，即使开启完整访问权限也会先等你确认。</div>
           </div>
           <button
             type="button"
@@ -106,7 +138,7 @@ export function SettingsGeneralPanel({
         <div className="set-row">
           <div>
             <div className="set-row-name">修改原文件前必须问我</div>
-            <div className="set-row-desc">默认只输出新文件，真要动你电脑里的原件先征得你同意。</div>
+            <div className="set-row-desc">默认另存新文件；确需改动电脑里的原件时，必须先征得你同意。</div>
           </div>
           <button
             type="button"

@@ -1,4 +1,5 @@
 import type { DesktopStatus, EngineCapability } from "@pios/contracts";
+import { createDemoDesktopFiles } from "./demo-desktop-extras.ts";
 import { demoNetworkFailureActive } from "./demo-flags.ts";
 import { ConsoleApiError } from "./ipc-errors.ts";
 import type { DesktopTransport } from "./types.ts";
@@ -37,6 +38,7 @@ export function createDemoDesktop(onCapability: (cap: EngineCapability) => void)
       }
     }
   }
+  const exchange = createDemoDesktopFiles(() => current.state === "running");
   return {
     async execute(command) {
       advance();
@@ -67,5 +69,9 @@ export function createDemoDesktop(onCapability: (cap: EngineCapability) => void)
       throw new ConsoleApiError("conflict");
     },
     async view() { throw new ConsoleApiError("unavailable"); },
+    listFiles: exchange.listFiles,
+    pushFile: exchange.pushFile,
+    pullFile: exchange.pullFile,
+    removeFile: exchange.removeFile,
   };
 }

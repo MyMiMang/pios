@@ -9,10 +9,12 @@ export function createStream(bootId: string) {
   }
   const frames: StreamFrame[] = [];
   let seq = 0, size = 0;
-  function publish(run: Run, kind: RunFrame["kind"], text = "") {
+  function publish(run: Run, kind: RunFrame["kind"], text = "", roleTitle?: string) {
     append({
       seq: ++seq, runId: run.id, attempt: run.attempt, missionId: run.missionId, kind, text,
       messageId: run.target.kind === "chat" ? run.target.messageId : null,
+      roleId: run.roleId,
+      ...(roleTitle ? { roleTitle } : {}),
     });
   }
   // Also works before a company has been initialized. No account or authentication details in the stream.

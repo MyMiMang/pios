@@ -12,8 +12,11 @@ import type {
 } from "../../packages/pi-adapter/src/index.ts";
 import type { ChatApprovals } from "./chat-approvals.ts";
 import { artifactDiff } from "./diff.ts";
+import type { ExtChannelsService } from "./ext-channels.ts";
 import type { ManagedHindsight } from "./hindsight.ts";
 import type { CompanyOrchestrator } from "./orchestrator.ts";
+import type { RoutinesService } from "./routines.ts";
+import type { VoiceService } from "./voice.ts";
 
 export type PiCommandServices = Readonly<{
   skills: PiSkillsAdapter;
@@ -22,6 +25,9 @@ export type PiCommandServices = Readonly<{
   mcp: PiMcpHub;
   prompts: PiPromptsStore;
   approvals: ChatApprovals;
+  routines: RoutinesService;
+  voice: VoiceService;
+  extChannels: ExtChannelsService;
 }>;
 
 const apiFields = "channelKind endpoint channelId? accountId? secret? anonymous? proxyId? confirmEndpointChange?";
@@ -58,6 +64,13 @@ const fields: Readonly<Record<BusinessCommand["kind"], string>> = {
   "evolution.list": "", "evolution.propose": "clientId proposal", "evolution.verify": "id expectedRev",
   "evolution.trial": "id expectedRev limit expiresAt", "evolution.adopt": "id expectedRev",
   "evolution.revert": "id expectedRev", "evolution.dismiss": "id expectedRev",
+  "evolution.reflect": "", "evolution.effects": "",
+  "routine.list": "", "routine.put": "id? name prompt enabled? schedule targetRoleId? notifyChannelId?",
+  "routine.toggle": "id enabled", "routine.remove": "id", "routine.run_now": "id",
+  "voice.config.get": "", "voice.config.set": "patch",
+  "voice.speak": "text", "voice.transcribe": "audioBase64 mediaType",
+  "ext.channels.list": "", "ext.channels.put": "channel",
+  "ext.channels.remove": "id", "ext.channels.test": "id", "ext.channels.send": "id text",
   "console.snapshot": "", "department.view": "", "segment.turn": "", "runtime.view": "",
   "company.initialize": "setup", "message.submit": "message", "message.result": "messageId",
   "executive.configure": "expectedRev selection", "company.models": "models expectedRulesEpoch",
@@ -94,11 +107,11 @@ function decode(value: unknown): BusinessCommand {
     const k = key.replace(/\?$/, "");
     if (key.endsWith("?") && !Object.hasOwn(value, k)) continue;
     const v = (value as Record<string, unknown>)[k];
-    if ((key === "proxyId?" || key === "mirror?") && v === null) continue;
+    if ((key === "proxyId?" || key === "mirror?" || key === "targetRoleId?" || key === "notifyChannelId?") && v === null) continue;
     if (value.kind === "workspace.dir.set" && k === "path" && v === null) continue;
     if (v == null || (k === "confirm" && v !== true) || (k === "mirror" && typeof v !== "string") ||
       ((k === "check" || k === "takenOver" || k === "enabled" || k === "overwrite") && typeof v !== "boolean") ||
-      (/^(id|.*Id|name|note|content|text|dataBase64|decision)$/.test(k) && typeof v !== "string") ||
+      (/^(id|.*Id|name|note|content|text|prompt|dataBase64|audioBase64|mediaType|decision)$/.test(k) && typeof v !== "string") ||
       (k === "path" && typeof v !== "string") ||
       (k === "bootId" && (typeof v !== "string" || !/^[0-9a-f]{64}$/.test(v))) ||
       (/^(expected.*|cursor|limit|waitMs)$/.test(k) && !Number.isSafeInteger(v)))
@@ -227,6 +240,22 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
       case "evolution.verify": case "evolution.trial": case "evolution.adopt":
       case "evolution.revert": case "evolution.dismiss":
         return host.learn(c, signal);
+      case "evolution.reflect": return host.reflectEvolution();
+      case "evolution.effects": return host.evolutionEffects();
+      case "routine.list": return pi.routines.list();
+      case "routine.put": return pi.routines.put(c);
+      case "routine.toggle": return pi.routines.toggle(c.id, c.enabled);
+      case "routine.remove": return pi.routines.remove(c.id);
+      case "routine.run_now": return pi.routines.runNow(c.id);
+      case "voice.config.get": return pi.voice.getConfig(signal);
+      case "voice.config.set": return pi.voice.setConfig(c.patch, signal);
+      case "voice.speak": return pi.voice.speak(c.text, signal);
+      case "voice.transcribe": return pi.voice.transcribe(c.audioBase64, c.mediaType, signal);
+      case "ext.channels.list": return pi.extChannels.list(signal);
+      case "ext.channels.put": return pi.extChannels.put(c.channel, signal);
+      case "ext.channels.remove": return pi.extChannels.remove(c.id, signal);
+      case "ext.channels.test": return pi.extChannels.test(c.id, signal);
+      case "ext.channels.send": return pi.extChannels.send(c.id, c.text, signal);
       case "company.initialize":
         for (const ref of c.setup.allowedModels) runtime.checkModel(ref);
         runtime.capabilities(c.setup.executive.modelRoute);

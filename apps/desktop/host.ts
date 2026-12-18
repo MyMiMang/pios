@@ -12,11 +12,14 @@ import { createManagedHindsight, type ManagedHindsight } from "./hindsight.ts";
 import type { HindsightFixture } from "../../packages/platform/src/hindsight-install.ts";
 import { createChatApprovals } from "./chat-approvals.ts";
 import { createChatTools } from "./chat-tools.ts";
+import { createExtChannelsService } from "./ext-channels.ts";
 import { createLearning } from "./learning.ts";
 import { PRODUCT_MANIFEST as product } from "../../packages/contracts/src/index.ts";
 import { createRuntime, validateArguments, type TerminalAuth } from "../../packages/runtime/src/index.ts";
 import { companyCommands } from "./commands.ts";
 import { createCompanyOrchestrator } from "./orchestrator.ts";
+import { createRoutines, type RoutinesService } from "./routines.ts";
+import { createVoiceService } from "./voice.ts";
 
 const MCP_BLOCKED_TEXT = /(?:~|\/|\$HOME)(?:\/|\\)?\.(?:ssh|aws|gnupg|pi|agents)|library\/keychains|\/etc\/shadow|\bid_(?:rsa|ed25519|ecdsa)\b|\.env(?:\.[a-z0-9_-]+)?/i;
 
@@ -40,6 +43,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
   let stopExpiry: (() => void) | undefined;
   let lifecycle: DesktopLifecycle | undefined;
   let controller: ReturnType<typeof createCompanyOrchestrator> | undefined;
+  let routinesService: RoutinesService | undefined;
   try {
     // null explicitly disables discovery; only a production writer can select the real CLI.
     const desktop = lifecycle = createDesktopLifecycle(writer, fixture ? desktopCli ?? null : undefined);
@@ -65,8 +69,8 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
       directPerform: createPiDirectPerform({
         getSkills: () => piSkills.promptSkills(),
         getPrompts: () => piPrompts.promptTemplates(),
-        getWorkspaceDir: ctx => ctx.role?.kind === "specialist" ? ctx.workspaceRoot : piWorkspace.resolvedDir(),
-        getAgentsFiles: ctx => ctx.role?.kind === "specialist" ? [] : piWorkspace.readAgentsFiles(),
+        getWorkspaceDir: ctx => ctx.role?.kind === "specialist" && ctx.target?.kind === "task" ? ctx.workspaceRoot : piWorkspace.resolvedDir(),
+        getAgentsFiles: ctx => ctx.role?.kind === "specialist" && ctx.target?.kind === "task" ? [] : piWorkspace.readAgentsFiles(),
         getSessionTarget: ctx => {
           if (ctx.oneShot || ctx.role?.kind !== "executive" || ctx.target?.kind !== "chat") return null;
           const msg = store.getMessage(ctx.target.messageId);
@@ -98,17 +102,21 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     });
 
     const hindsight = memory = createManagedHindsight(writer, store, runtime, hindsightFixture);
-    const learning = createLearning(store, semantic ?? hindsight.adapter);
+    const learning = createLearning(store, semantic ?? hindsight.adapter, { writer, kit });
     stopExpiry = learning.observeExpiry();
     const chatTools = createChatTools(writer.root, store, piWorkspace, approvals, learning, resolvedEngines);
 
     const orchestrator = controller = createCompanyOrchestrator(store, runtime, [], kit, learning, piSkills, {
       prompts: piPrompts, sessions: piSessions, workspace: piWorkspace, chatTools,
     });
+    const routines = routinesService = createRoutines(writer, store, input => orchestrator.submitMessage(input));
+    const voice = createVoiceService(writer, runtime);
+    const extChannels = createExtChannelsService(writer, runtime);
     hindsight.onChange(orchestrator.hindsightChanged);
     desktop.onChange(orchestrator.desktopChanged);
     const handle = companyCommands(store, runtime, orchestrator, kit, hindsight, desktop, {
       skills: piSkills, sessions: piSessions, workspace: piWorkspace, mcp: piMcp, prompts: piPrompts, approvals,
+      routines, voice, extChannels,
     });
     const pending = new Set<Promise<unknown>>();
     let closing = false, release: Promise<void> | undefined;
@@ -124,6 +132,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
       closing = true;
       desktop.seal();
       stopExpiry?.();
+      routines.close();
       approvals.clearAll();
       const results = await Promise.allSettled([service.close(), hindsight.close(), orchestrator.close()]);
       await Promise.allSettled([...pending]);
@@ -142,6 +151,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
   } catch (error) {
     lifecycle?.seal();
     stopExpiry?.();
+    routinesService?.close();
     try {
       await Promise.allSettled([controller?.close(), memory?.close()]);
       await lifecycle?.close();

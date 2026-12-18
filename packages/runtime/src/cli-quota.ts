@@ -138,3 +138,58 @@ export function parseCodexQuota(rawRpc: unknown, now = Date.now()): CliAccountQu
   if (!groups.length) return null;
   return frozen({ tier, fetchedAt: now, groups });
 }
+
+function claudeBucket(raw: Obj, id: string, defaultWin: CliQuotaWindow, fallbackLabel: string): CliQuotaBucket | null {
+  const remainingPercent = percentFromUsed(raw.usedPercent ?? raw.used_percent ?? raw.utilization)
+    ?? percentFromFraction(raw.remainingFraction ?? raw.remaining_fraction);
+  if (remainingPercent === null) return null;
+  const win = raw.window !== undefined ? windowFromString(raw.window)
+    : raw.windowDurationMins !== undefined || raw.window_duration_mins !== undefined
+      ? windowFromMinutes(raw.windowDurationMins ?? raw.window_duration_mins)
+      : defaultWin;
+  const label = cleanText(raw.label ?? raw.name) ?? fallbackLabel;
+  const resetAt = parseResetAt(raw.resetsAt ?? raw.resets_at ?? raw.resetAt ?? raw.reset_time);
+  return { id, window: win, label, remainingPercent, resetAt };
+}
+
+/** Parse official Claude Code rateLimits/quota fields when present; returns null if absent (never fabricates). */
+export function parseClaudeQuota(raw: unknown, now = Date.now()): CliAccountQuota | null {
+  if (!isObj(raw)) return null;
+  const container = isObj(raw.rateLimits) ? raw.rateLimits
+    : isObj(raw.rate_limits) ? raw.rate_limits
+      : isObj(raw.quota) ? raw.quota
+        : isObj(raw.limits) ? raw.limits : null;
+  if (!container) return null;
+  const account = isObj(raw.account) ? raw.account : null;
+  const tier = cleanText(container.planType ?? container.plan_type ?? container.tier
+    ?? account?.subscriptionType ?? account?.subscription_type ?? raw.subscriptionType);
+  const buckets: CliQuotaBucket[] = [];
+  const slots: ReadonlyArray<readonly [string, CliQuotaWindow, string]> = [
+    ["fiveHour", "5h", "Five Hour Limit Remaining"],
+    ["five_hour", "5h", "Five Hour Limit Remaining"],
+    ["daily", "daily", "Daily Limit Remaining"],
+    ["weekly", "weekly", "Weekly Limit Remaining"],
+    ["sevenDay", "weekly", "Weekly Limit Remaining"],
+    ["seven_day", "weekly", "Weekly Limit Remaining"],
+    ["primary", "5h", "Primary Limit Remaining"],
+    ["secondary", "weekly", "Secondary Limit Remaining"],
+  ];
+  for (const [key, win, label] of slots) {
+    if (buckets.length >= MAX_BUCKETS) break;
+    const item = container[key];
+    if (!isObj(item)) continue;
+    const parsed = claudeBucket(item, "claude-" + key.replaceAll("_", "-"), win, label);
+    if (parsed) buckets.push(parsed);
+  }
+  if (!buckets.length && Array.isArray(container.buckets)) {
+    for (const rawBucket of container.buckets) {
+      if (buckets.length >= MAX_BUCKETS) break;
+      if (!isObj(rawBucket)) continue;
+      const id = cleanText(rawBucket.id) ?? `claude-${buckets.length + 1}`;
+      const parsed = claudeBucket(rawBucket, id, "other", id);
+      if (parsed) buckets.push(parsed);
+    }
+  }
+  if (!buckets.length) return null;
+  return frozen({ tier, fetchedAt: now, groups: [{ name: "Claude", buckets }] });
+}

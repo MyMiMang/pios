@@ -1,4 +1,6 @@
-import type { DepartmentId, DepartmentView, MissionId, RoleId, RoleView, RunId } from "@pios/contracts";
+import type {
+  BrowserLiveFrame, BrowserTarget, DepartmentId, DepartmentView, MissionId, RoleId, RoleView, RunId,
+} from "@pios/contracts";
 import { findCatalogModel, formatFullModelDisplay, type ChannelOption } from "../api/catalog.ts";
 import { formatRoleToolCapLabel, formatSkillRefLabel } from "../api/tools-admin-format.ts";
 import { formatTakeoverReason } from "../api/tools-format.ts";
@@ -30,6 +32,7 @@ interface DepartmentsViewProps {
   readonly onTakeover: (roleId: RoleId) => void;
   readonly onHostTakeover: (roleId: RoleId) => void;
   readonly onHostRelease: (roleId: RoleId) => void;
+  readonly onFetchBrowserFrame?: (target: BrowserTarget) => Promise<BrowserLiveFrame | null>;
   readonly onUpdateBrowser: (roleId: RoleId, patch: { selectedSlot?: string; rehearsalIncluded?: boolean }) => void;
 }
 
@@ -75,6 +78,7 @@ export function DepartmentsView({
   onTakeover,
   onHostTakeover,
   onHostRelease,
+  onFetchBrowserFrame,
   onUpdateBrowser,
 }: DepartmentsViewProps) {
   const activeDepts = data.snapshot.departments.filter(d => d.lifecycle !== "archived");
@@ -381,6 +385,7 @@ export function DepartmentsView({
                   }
                   onTakeover={onHostTakeover}
                   onRelease={onHostRelease}
+                  onFetchFrame={onFetchBrowserFrame}
                 />
 
                 <div className="notice-box" style={{ display: "flex", flexDirection: "column", gap: 8, color: "var(--text-primary)" }}>

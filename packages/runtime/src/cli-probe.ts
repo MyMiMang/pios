@@ -3,7 +3,7 @@ import type { CliAccountQuota, CliChannelKind, ModelDefinition } from "../../con
 import { requiresLogin, type CliClient } from "./cli-child.ts";
 import { cliModels, googleModels, openCodeModels } from "./cli-models.ts";
 import { probeAuthList, probeRpc, probeText, runLogin, withProfile, type ProcessSpec, type Profile } from "./cli-process.ts";
-import { parseAntigravityQuota, parseCodexQuota } from "./cli-quota.ts";
+import { parseAntigravityQuota, parseClaudeQuota, parseCodexQuota } from "./cli-quota.ts";
 import { codexServerArgs, initializeCodex } from "./codex.ts";
 import { accountIdentity, ensure, isObj, object, parse, RuntimeError, text, type Obj } from "./guard.ts";
 import type { RuntimeFiles } from "./settings.ts";
@@ -96,20 +96,22 @@ async function probeClaude(command: Command, signal: AbortSignal): Promise<Resul
       const nested = isObj(reply.response) ? reply.response : undefined;
       const outer = authInfo(reply), inner = nested && authInfo(nested);
       const identity = (nested && identityFrom(nested)) ?? identityFrom(reply);
-      return { models: nested?.models ?? reply.models, identity,
+      const quota = (nested && parseClaudeQuota(nested)) ?? parseClaudeQuota(reply);
+      return { models: nested?.models ?? reply.models, identity, quota,
         loggedIn: outer === false || inner === false ? false : inner ?? outer };
     }
   });
   // A model menu alone can be returned before sign-in.
-  let known = info.loggedIn, identity = info.identity;
+  let known = info.loggedIn, identity = info.identity, quota = info.quota;
   if (known === undefined) {
     const status = parse(await probeText(command(["auth", "status", "--json"]), signal));
     known = authInfo(status);
     identity ??= identityFrom(status);
+    quota ??= parseClaudeQuota(status);
   }
   if (!known) return absent;
   ensure(Array.isArray(info.models), "bad_catalog", "probe_failed");
-  return { loggedIn: true, models: cliModels("claude-code", info.models), identity, quota: null };
+  return { loggedIn: true, models: cliModels("claude-code", info.models), identity, quota };
 }
 
 async function probeAcp(command: Command, native: boolean, signal: AbortSignal): Promise<Result> {
@@ -147,8 +149,14 @@ async function probeAcp(command: Command, native: boolean, signal: AbortSignal):
       models: found.length ? found : googleModels(openCodeModels(created.session).map(m => m.id).join("\n")) };
   }
   // OpenCode can start with only a public catalog and no authorized provider.
-  if (!created.authenticated && !await probeAuthList(command(["auth", "list"]), signal)) return absent;
-  return { loggedIn: true, models: openCodeModels(created.session), identity: null, quota: null };
+  const auth = created.authenticated
+    ? await probeAuthList(command(["auth", "list"]), signal).catch((error: unknown) => {
+      if (signal.aborted) throw error;
+      return { loggedIn: true, identity: null };
+    })
+    : await probeAuthList(command(["auth", "list"]), signal);
+  if (!created.authenticated && !auth.loggedIn) return absent;
+  return { loggedIn: true, models: openCodeModels(created.session), identity: auth.identity, quota: null };
 }
 
 /** Probe allows metadata and authentication requests only. It never creates a model turn. */

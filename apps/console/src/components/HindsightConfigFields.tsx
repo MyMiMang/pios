@@ -45,6 +45,7 @@ interface HindsightConfigFieldsProps {
   readonly status: HindsightStatus;
   readonly actions: HindsightActions;
   readonly allowedModels: readonly ModelRef[];
+  readonly flatPrecision?: boolean;
 }
 
 type DestinationProps = Omit<HindsightConfigFieldsProps, "allowedModels">;
@@ -223,21 +224,55 @@ function Destination({ status, actions }: DestinationProps) {
   );
 }
 
-/** Everyday settings stay in view; the two precision choices sit in a folded section. */
-export function HindsightConfigFields({ status, actions, allowedModels }: HindsightConfigFieldsProps) {
+/** Technical Hindsight settings (mode, remote endpoint, LLM, embedding & reranker). */
+export function HindsightConfigFields({
+  status, actions, allowedModels, flatPrecision = false,
+}: HindsightConfigFieldsProps) {
   const cfg = status.config;
   const locked = actions.busyKey !== null || hindsightIsBusy(status);
 
   return (
     <div className="hs-fields" data-hs-fields="true">
       <Destination key={cfg.mode + ":" + (cfg.remoteUrl ?? "")} status={status} actions={actions} />
-      {cfg.enabled && <ModelFields status={status} actions={actions} allowedModels={allowedModels} disabled={locked} />}
+      {cfg.enabled && (
+        <ModelFields
+          status={status}
+          actions={actions}
+          allowedModels={allowedModels}
+          disabled={locked}
+          flatPrecision={flatPrecision}
+        />
+      )}
     </div>
   );
 }
 
-function ModelFields({ status, actions, allowedModels, disabled: locked }: HindsightConfigFieldsProps & { readonly disabled: boolean }) {
+function ModelFields({
+  status, actions, allowedModels, disabled: locked, flatPrecision = false,
+}: HindsightConfigFieldsProps & { readonly disabled: boolean }) {
   const cfg = status.config;
+  const precisionContent = (
+    <div className="hs-fold-body" data-hs-precision="true">
+      <Seg
+        label="语义理解模型（向量模型）"
+        choices={EMBEDDING_CHOICES}
+        value={cfg.embeddingModel}
+        disabled={locked}
+        dataKey="embedding"
+        onPick={embeddingModel => void actions.configure({ embeddingModel })}
+      />
+      <Seg
+        label="结果精排（重排器）"
+        choices={RERANKER_CHOICES}
+        value={cfg.reranker}
+        disabled={locked}
+        dataKey="reranker"
+        onPick={reranker => void actions.configure({ reranker })}
+      />
+      <span className="field-help">更换后，建议点「重建索引」，让已有记忆按新设置重新整理。</span>
+    </div>
+  );
+
   return (
     <>
       <div className="field-label">
@@ -254,30 +289,14 @@ function ModelFields({ status, actions, allowedModels, disabled: locked }: Hinds
         </span>
       </div>
 
-      <details className="fold-steps hs-fold" data-hs-precision="true">
-        <summary>
-          检索精度（{choiceLabel(EMBEDDING_CHOICES, cfg.embeddingModel)} · {choiceLabel(RERANKER_CHOICES, cfg.reranker)}）
-        </summary>
-        <div className="hs-fold-body">
-          <Seg
-            label="语义理解模型"
-            choices={EMBEDDING_CHOICES}
-            value={cfg.embeddingModel}
-            disabled={locked}
-            dataKey="embedding"
-            onPick={embeddingModel => void actions.configure({ embeddingModel })}
-          />
-          <Seg
-            label="结果精排"
-            choices={RERANKER_CHOICES}
-            value={cfg.reranker}
-            disabled={locked}
-            dataKey="reranker"
-            onPick={reranker => void actions.configure({ reranker })}
-          />
-          <span className="field-help">更换后，建议点「重建索引」，让已有记忆按新设置重新整理。</span>
-        </div>
-      </details>
+      {flatPrecision ? precisionContent : (
+        <details className="fold-steps hs-fold" data-hs-precision="true">
+          <summary>
+            检索精度（{choiceLabel(EMBEDDING_CHOICES, cfg.embeddingModel)} · {choiceLabel(RERANKER_CHOICES, cfg.reranker)}）
+          </summary>
+          {precisionContent}
+        </details>
+      )}
     </>
   );
 }

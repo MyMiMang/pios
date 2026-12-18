@@ -13,6 +13,7 @@ const maxInput = 2_097_152, maxOutput = 32 * 1024 * 1024;
 // Only an authenticated import may reserve this much space. All other limits stay unchanged.
 const importLimit = 6 * 4_194_304 + 4096;
 const skillImportLimit = 10 * 1024 * 1024;
+const voiceTranscribeLimit = 16 * 1024 * 1024;
 const desktopPushLimit = 18 * 1024 * 1024;
 const skillImportKinds = new Set(["skills.import.bundle", "skills.import.zip"]);
 const importEnvelope = (size: number) => Buffer.from("import.put:" + size);
@@ -88,6 +89,7 @@ export function commandRouter(handler: CommandHandler) {
         const kind = command && typeof command === "object" && "kind" in command && typeof command.kind === "string" ? command.kind : "";
         const allowedLarge = kind === "import.put"
           || (skillImportKinds.has(kind) && size <= skillImportLimit)
+          || (kind === "voice.transcribe" && size <= voiceTranscribeLimit)
           || (kind === "desktop.files.push" && size <= desktopPushLimit);
         if (!allowedLarge) throw new Error("bad_request");
       }
@@ -119,14 +121,17 @@ export function commandClient(boot: PrivateBootstrap, origin = product.desktopOr
       ["account.put", "channel.update", "channel.failover.set", "account.cooldown.clear",
       "channel.models.discover", "channel.test", "mcp.put", "mcp.test", "import.put",
       "skills.import.bundle", "skills.import.zip", "skills.remove", "workspace.dir.set",
-      "mcp.stdio.put", "mcp.stdio.remove"].includes(command.kind)) {
+      "mcp.stdio.put", "mcp.stdio.remove", "routine.put", "routine.remove", "routine.run_now",
+      "voice.config.set", "voice.speak", "voice.transcribe", "ext.channels.put", "ext.channels.remove",
+      "ext.channels.test", "ext.channels.send", "evolution.reflect"].includes(command.kind)) {
       await verifySidecar(boot, origin);
       verified = true;
     }
     signal?.throwIfAborted();
     const limit = command.kind === "import.put" ? importLimit
       : command.kind === "desktop.files.push" ? desktopPushLimit
-        : skillImportKinds.has(command.kind) ? skillImportLimit : maxInput;
+        : command.kind === "voice.transcribe" ? voiceTranscribeLimit
+          : skillImportKinds.has(command.kind) ? skillImportLimit : maxInput;
     if (!body.length || body.length > limit) throw new Error("bad_request");
     const nonce = randomBytes(32).toString("hex"), time = String(Date.now());
     const auth = commandProof(boot, "command", origin, nonce, time, body);

@@ -21,7 +21,8 @@ export { endpoint, channelDefinition, createCatalog, lookup, solve } from "./cat
 export { createAccounts, fixedEgress, type RuntimeFiles } from "./settings.ts";
 export { accountIdentity, RuntimeError, type Obj } from "./guard.ts";
 export { continueDialog, executeDirectTurn, startDialog, type ApiTurn } from "./direct.ts";
-export { parseAntigravityQuota, parseCodexQuota } from "./cli-quota.ts";
+export { parseAntigravityQuota, parseClaudeQuota, parseCodexQuota } from "./cli-quota.ts";
+export { parseOpenCodeAuthOutput } from "./cli-process.ts";
 export { normalizeApiEndpoint, modelsListUrl } from "./discovery.ts";
 export { allowedTools, assertTool, validateArguments } from "./policy.ts";
 export { createRunSession } from "./session.ts";

@@ -186,9 +186,9 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
 
   async function execute(live: ActiveAttempt) {
     const r = live.run;
-    events.publish(r, "started");
+    const role = store.getRoleVersion(r.roleVersionId);
+    events.publish(r, "started", "", role.title);
     try {
-      const role = store.getRoleVersion(r.roleVersionId);
       const chat = r.target.kind === "chat" ? store.getMessage(r.target.messageId) : null;
       const caps = runtime.capabilities(r.modelSnapshot);
       const ephemeral = !!chat?.ephemeral;
@@ -196,14 +196,15 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
         throw new RuntimeError("role_requires_tools", "denied");
       const oneShot = ephemeral || !!chat?.targetMissionId || !caps.supportsTools;
       const chatTools = piServices.chatTools;
-      const specialistExtra = !oneShot && role.kind === "specialist" && chatTools ? chatTools.specialistHostTools : [];
+      const isSpecialistTask = role.kind === "specialist" && r.target.kind === "task";
+      const specialistExtra = !oneShot && isSpecialistTask && chatTools ? chatTools.specialistHostTools : [];
       const tools = installedTools(oneShot ? [] : [...extra, ...(kit?.catalog() ?? []), ...specialistExtra]);
-      const chatDefs = !oneShot && role.kind === "executive" && r.target.kind === "chat" && chatTools
+      const chatDefs = !oneShot && r.target.kind === "chat" && chatTools
         ? chatTools.chatDefinitionsFor(store.toolsPolicy()) : [];
       const names = oneShot ? [] : allowedTools(role, r.target, [...tools.keys(), ...chatDefs.map(d => d.name)]);
       const specs = [
-        ...definitions(names.filter(n => !chatTools?.hasChatTool(n) || role.kind === "specialist"), tools),
-        ...(role.kind === "executive" ? chatDefs.filter(d => names.includes(d.name)) : []),
+        ...definitions(names.filter(n => !chatTools?.hasChatTool(n) || isSpecialistTask), tools),
+        ...(r.target.kind === "chat" ? chatDefs.filter(d => names.includes(d.name)) : []),
       ];
       let currentProxy: string | null = null;
       const gateway = createGateway(store, runtime, live, waiters, specs, tools, piSkills, chatTools, () => currentProxy);
@@ -225,13 +226,13 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
         const session = runtime.createRunSession(binding, triedScopes, skippedIds);
         const route = session.context.modelRoute;
         currentProxy = session.fixedEgress();
-        if (kit && role.kind === "specialist") {
+        if (kit && isSpecialistTask) {
           try { kit.attach(session.context, currentProxy); }
           catch (error) { session.abort(); throw error; }
         }
         try {
           await session.execute({
-            ...(kit && role.kind === "specialist" ? { async drain() {
+            ...(kit && isSpecialistTask ? { async drain() {
               try { await kit.finish(r.id); }
               catch (error) {
                 live.pending.add("tool.cleanup:" + r.execSessionId);
@@ -245,7 +246,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
             },
             onDelta(text) {
               if (text) emittedDelta = true;
-              events.publish(r, "delta", text);
+              events.publish(r, "delta", text, role.title);
             },
             accept(result) {
               checkAttempt(store, r);
@@ -304,7 +305,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     } finally {
       await piServices.chatTools?.finishRun(r.id).catch(() => {});
       if (store.getRun(r.id).state === "draining") store.markRunDrained(r.id, [...live.pending]);
-      events.publish(r, "settled");
+      events.publish(r, "settled", "", role.title);
       const queuedTexts = cliFollowUps.get(r.id);
       if (queuedTexts?.length) {
         cliFollowUps.delete(r.id);
@@ -468,6 +469,8 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     registerSessionControl, activeRun, abortRun, steerRun, followUpRun,
     learn: (command: LearningCommand, signal?: AbortSignal) => learning.execute(command,
       card => waiters.get(card.id)?.(card), signal),
+    reflectEvolution: learning.reflect,
+    evolutionEffects: learning.effects,
     scenes, setToolsPolicy, getFullAccess, setFullAccess, takeover: (target: BrowserTarget) => controlled(target).takeover(target),
     release: (target: BrowserTarget) => controlled(target).release(target), browserFrame, streamAfter: events.after, onFrame: events.onFrame,
     hindsightChanged: events.hindsightChanged, desktopChanged: events.desktopChanged, chatApproval: events.chatApproval,

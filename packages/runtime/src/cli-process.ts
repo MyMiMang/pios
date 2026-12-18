@@ -5,7 +5,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { CliChannelKind } from "../../contracts/src/index.ts";
 import { requiresLogin, rpcClient, type CliClient, type Launch } from "./cli-child.ts";
 import { withCliEgress } from "./cli-egress.ts";
-import { ensure, RuntimeError } from "./guard.ts";
+import { accountIdentity, ensure, RuntimeError } from "./guard.ts";
 import type { LoginArea, RuntimeFiles } from "./settings.ts";
 
 export type Profile = Readonly<{ kind: CliChannelKind; scope: string; proxy: string | null }>;
@@ -161,25 +161,69 @@ export function probeText(spec: ProcessSpec, signal: AbortSignal) {
   });
 }
 
-/** OpenCode prints its terminal UI to stderr on some releases. Keep only the positive count, not
- * account names or auth diagnostics, and do not treat a pre-login public model menu as a credential. */
+const ANSI_ESCAPE = /\x1b(?:\[[0-9;?]*[A-Za-z]|\][^\x07]*(?:\x07|\x1b\\))/g;
+const EMAIL_RE = /\b([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})\b/;
+const AUTH_METHOD_WORDS = new Set([
+  "oauth", "api", "apikey", "api-key", "token", "wellknown", "well-known", "env",
+  "authenticated", "active", "logged", "in", "credential", "credentials", "default", "key",
+]);
+const HEADER_LINE = /^(?:credentials?|environment|providers?|auth|accounts?|method|status|source)\b/i;
+
+/** Parse OpenCode `auth list` output cleanly: strips ANSI, never leaks tokens/paths, validates via accountIdentity. */
+export function parseOpenCodeAuthOutput(raw: string): Readonly<{ loggedIn: boolean; identity: string | null }> {
+  const clean = raw.replace(ANSI_ESCAPE, "");
+  const loggedIn = /(?:^|\s)[1-9]\d*\s+credentials?\s*$/im.test(clean);
+  if (!loggedIn) return Object.freeze({ loggedIn: false, identity: null });
+  const providers: string[] = [];
+  for (const rawLine of clean.split(/\r?\n/)) {
+    const line = rawLine.replace(/^[\s┌┐└┘├┤│─●○◆◇•*+-]+/, "").trim();
+    if (!line || /^\d+\s+credentials?\b/i.test(line) || HEADER_LINE.test(line)) continue;
+    if (/[\\/~]|auth\.json|https?:\/\//i.test(line)) continue;
+    const email = EMAIL_RE.exec(line)?.[1];
+    if (email) {
+      const checked = accountIdentity(email);
+      if (checked) return Object.freeze({ loggedIn: true, identity: checked });
+    }
+    const tokens = line.replace(/[()[\],:;]+/g, " ").split(/\s+/).filter(Boolean);
+    for (const tok of tokens) {
+      if (AUTH_METHOD_WORDS.has(tok.toLowerCase())) continue;
+      // Reject long opaque hex/base64-like strings that could be tokens.
+      if (tok.length > 32 || /^[A-Za-z0-9+/=_-]{24,}$/.test(tok)) continue;
+      if (!/^[A-Za-z][A-Za-z0-9._-]{1,31}$/.test(tok)) continue;
+      const checked = accountIdentity(tok);
+      if (checked && !providers.includes(checked)) {
+        providers.push(checked);
+        break;
+      }
+    }
+    if (providers.length >= 3) break;
+  }
+  const identity = providers.length ? accountIdentity(providers.join(",")) : null;
+  return Object.freeze({ loggedIn: true, identity });
+}
+
+/** OpenCode prints its terminal UI to stderr on some releases. Verify positive count and safely extract
+ * provider/account identity without exposing tokens or file paths. */
 export function probeAuthList(spec: ProcessSpec, signal: AbortSignal) {
   const { child, detached } = pipe(spec, signal);
-  async function positive(stream: NodeJS.ReadableStream) {
-    let length = 0, tail = "", found = false;
+  async function collect(stream: NodeJS.ReadableStream) {
+    let length = 0;
+    const parts: Buffer[] = [];
     for await (const part of stream) {
       ensure(Buffer.isBuffer(part) && (length += part.length) < 262_144, "cli_output_limit");
-      const value = (tail + part.toString("utf8")).replace(/\x1b\[[0-9;]*m/g, "");
-      found ||= /(?:^|\s)[1-9]\d*\s+credentials?\s*$/im.test(value);
-      tail = value.slice(-128);
+      parts.push(part);
     }
-    return found;
+    return Buffer.concat(parts).toString("utf8");
   }
   return manage(child, detached, signal, async exit => {
     child.stdin.end();
-    const [out, err, code] = await Promise.all([positive(child.stdout), positive(child.stderr), exit]);
+    const [out, err, code] = await Promise.all([collect(child.stdout), collect(child.stderr), exit]);
     ensure(code === 0, "auth_list_failed", "probe_failed");
-    return out || err;
+    const parsedOut = parseOpenCodeAuthOutput(out);
+    const parsedErr = parseOpenCodeAuthOutput(err);
+    const loggedIn = parsedOut.loggedIn || parsedErr.loggedIn;
+    const identity = parsedOut.identity ?? parsedErr.identity;
+    return Object.freeze({ loggedIn, identity: loggedIn ? identity : null });
   });
 }
 

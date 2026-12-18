@@ -1,0 +1,167 @@
+/* Phase 2 UI styles: Desktop diagnostics, Desktop File Exchange, Browser Live Frame, Unified Settings Segments */
+
+.settings-top-seg {
+  align-self: flex-start;
+  margin-top: -8px;
+}
+
+.settings-subpanel {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.ds-overlay-detail {
+  max-width: 380px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: rgba(244, 246, 250, 0.78);
+  text-align: center;
+  padding: 0 16px;
+}
+
+.ds-exchange-drop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--r-md);
+  background: var(--bg-subtle);
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.ds-exchange-drop.is-dragging {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.ds-exchange-drop-text {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.ds-exchange-list {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--border-hairline);
+}
+
+.ds-exchange-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 2px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.ds-exchange-meta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ds-exchange-name-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.ds-exchange-name {
+  font-size: 13.5px;
+  font-weight: 550;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 340px;
+}
+
+.ds-exchange-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--r-md);
+  background: var(--bg-subtle);
+}
+
+.ds-exchange-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ds-exchange-pre {
+  margin: 0;
+  padding: 10px 12px;
+  max-height: 260px;
+  overflow: auto;
+  border-radius: var(--r-sm);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--text-primary);
+}
+
+.ds-exchange-img-wrap {
+  display: flex;
+  justify-content: center;
+  padding: 8px;
+  background: var(--bg-surface);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border-hairline);
+}
+
+.ds-exchange-img {
+  max-width: 100%;
+  max-height: 320px;
+  object-fit: contain;
+  border-radius: 4px;
+}
+
+.browser-live-frame {
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--r-md);
+  overflow: hidden;
+  background: var(--bg-subtle);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+
+.browser-live-frame-img {
+  display: block;
+  width: 100%;
+  max-height: 380px;
+  object-fit: contain;
+}
+
+.mcp-unified-probe {
+  font-size: 12px;
+  padding: 6px 10px;
+  border-radius: var(--r-sm);
+  line-height: 1.45;
+}
+
+.mcp-unified-probe.is-ok {
+  background: var(--ok-soft, rgba(34, 197, 94, 0.1));
+  color: var(--ok, #16a34a);
+}
+
+.mcp-unified-probe.is-err {
+  background: var(--danger-soft, rgba(239, 68, 68, 0.1));
+  color: var(--danger, #dc2626);
+}

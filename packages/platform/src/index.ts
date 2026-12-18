@@ -24,6 +24,7 @@ export { createDesktopGuestClient, guestTools, type DesktopGuestClient, type Des
 export { createDesktopLifecycle, type DesktopBootCredentials, type DesktopGuestBridge, type DesktopLifecycle,
   type DesktopLifecycleFixture, type DesktopViewerFixture } from "./desktop-lifecycle.ts";
 export { DesktopError, type DesktopCli } from "./desktop-cli.ts";
+export { createSecretBox, type SecretBox } from "./secret-box.ts";
 export { cuaSystem, type CuaFixture, type CuaSession } from "./cua-session.ts";
 export type { Foreground } from "./cua-focus.ts";
 export type { CuaMethod, CuaRecord } from "./cua-channel.ts";

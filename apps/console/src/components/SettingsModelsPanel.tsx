@@ -8,10 +8,14 @@ import { ApiChannelComposer } from "./ApiChannelComposer.tsx";
 import { ApiChannelsManager } from "./ApiChannelsManager.tsx";
 import { CliToolsSection } from "./CliToolsSection.tsx";
 import { SettingsAllowedModelsCard } from "./SettingsAllowedModelsCard.tsx";
+import { SettingsProxiesCard } from "./SettingsProxiesCard.tsx";
 
+export type ModelsTopSegment = "models" | "proxies";
 type ModelsSubTab = "api" | "cli";
 
 interface SettingsModelsPanelProps {
+  readonly subTab: ModelsTopSegment;
+  readonly onChangeSubTab: (tab: ModelsTopSegment) => void;
   readonly runtimeView: RuntimeView | null;
   readonly cliStatus: CliStatus | null;
   readonly company: Company;
@@ -20,6 +24,8 @@ interface SettingsModelsPanelProps {
 }
 
 export function SettingsModelsPanel({
+  subTab,
+  onChangeSubTab,
   runtimeView,
   cliStatus,
   company,
@@ -35,14 +41,49 @@ export function SettingsModelsPanel({
   );
   const execModelKey = `${executive.profile.modelRoute.provider}\0${executive.profile.modelRoute.model}`;
 
+  const topHeader = (
+    <>
+      <div className="models-header-row">
+        <div>
+          <h1>模型与连接</h1>
+          <p className="settings-sub">
+            一站管理 API 渠道、官方订阅工具与固定出口代理；所有密钥写入后均不回显。
+          </p>
+        </div>
+      </div>
+
+      <div className="seg-group settings-top-seg" role="tablist" aria-label="模型与连接分类">
+        <button
+          type="button"
+          role="tab"
+          className="seg-btn"
+          aria-selected={subTab === "models"}
+          aria-pressed={subTab === "models"}
+          data-models-top-tab="models"
+          onClick={() => onChangeSubTab("models")}
+        >
+          模型与账号
+        </button>
+        <button
+          type="button"
+          role="tab"
+          className="seg-btn"
+          aria-selected={subTab === "proxies"}
+          aria-pressed={subTab === "proxies"}
+          data-models-top-tab="proxies"
+          onClick={() => onChangeSubTab("proxies")}
+        >
+          固定代理{runtimeView && runtimeView.proxies.length > 0 ? ` (${runtimeView.proxies.length})` : ""}
+        </button>
+      </div>
+    </>
+  );
+
   if (!runtimeView) {
     return (
       <>
-        <div>
-          <h1>模型与账号</h1>
-          <p className="settings-sub">正在同步本机模型渠道与官方组件状态…</p>
-        </div>
-        <div className="notice-box">请稍候片刻，配置加载完成后即可管理渠道、账号与官方订阅工具。</div>
+        {topHeader}
+        <div className="notice-box">正在同步本机模型渠道与代理配置，请稍候片刻…</div>
       </>
     );
   }
@@ -63,92 +104,91 @@ export function SettingsModelsPanel({
 
   return (
     <>
-      <div className="models-header-row">
-        <div>
-          <h1>模型与账号</h1>
-          <p className="settings-sub">
-            一站管理直连 API、四大官方订阅工具、独立隔离账号与已启用模型；所有密钥写入后均不回显。
-          </p>
-        </div>
-      </div>
+      {topHeader}
 
-      <div className="models-subtabs" role="tablist" aria-label="模型来源分类">
-        <button
-          type="button"
-          role="tab"
-          id="tab-models-api"
-          className="models-subtab"
-          aria-selected={activeTab === "api"}
-          onClick={() => setActiveTab("api")}
-        >
-          <span>直连 / 自定义 API</span>
-          <span className="tag tabular">{apiCount} 个渠道</span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          id="tab-models-cli"
-          className="models-subtab"
-          aria-selected={activeTab === "cli"}
-          onClick={() => setActiveTab("cli")}
-        >
-          <span>官方订阅工具</span>
-          <span className={`tag tabular${readyCliCount > 0 ? " tag-ok" : ""}`}>
-            {readyCliCount} / 4 已就绪
-          </span>
-        </button>
-      </div>
+      {subTab === "proxies" ? (
+        <SettingsProxiesCard runtimeView={runtimeView} actions={actions} />
+      ) : (
+        <>
+          <div className="models-subtabs" role="tablist" aria-label="模型来源分类">
+            <button
+              type="button"
+              role="tab"
+              id="tab-models-api"
+              className="models-subtab"
+              aria-selected={activeTab === "api"}
+              onClick={() => setActiveTab("api")}
+            >
+              <span>直连 / 自定义 API</span>
+              <span className="tag tabular">{apiCount} 个渠道</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              id="tab-models-cli"
+              className="models-subtab"
+              aria-selected={activeTab === "cli"}
+              onClick={() => setActiveTab("cli")}
+            >
+              <span>官方订阅工具</span>
+              <span className={`tag tabular${readyCliCount > 0 ? " tag-ok" : ""}`}>
+                {readyCliCount} / 4 已就绪
+              </span>
+            </button>
+          </div>
 
-      {activeTab === "api" && (
-        <div role="tabpanel" aria-labelledby="tab-models-api" className="models-tabpanel">
-          <section className="set-card" id="settings-channels-card">
-            <div className="set-card-title">
-              <span>已保存的 API 渠道</span>
-              <button
-                type="button"
-                id="btn-add-channel"
-                className={`btn btn-sm ${showAddApi ? "btn-ghost" : "btn-primary"}`}
-                onClick={() => setShowAddApi(v => !v)}
-              >
-                {showAddApi ? "收起新增面板" : "+ 新增 API 渠道"}
-              </button>
+          {activeTab === "api" && (
+            <div role="tabpanel" aria-labelledby="tab-models-api" className="models-tabpanel">
+              <section className="set-card" id="settings-channels-card">
+                <div className="set-card-title">
+                  <span>已保存的 API 渠道</span>
+                  <button
+                    type="button"
+                    id="btn-add-channel"
+                    className={`btn btn-sm ${showAddApi ? "btn-ghost" : "btn-primary"}`}
+                    onClick={() => setShowAddApi(v => !v)}
+                  >
+                    {showAddApi ? "收起新增面板" : "+ 新增 API 渠道"}
+                  </button>
+                </div>
+
+                {showAddApi && (
+                  <div className="inline-form-box" style={{ padding: 16 }}>
+                    <ApiChannelComposer
+                      runtimeView={runtimeView}
+                      actions={actions}
+                      showEnableToggle
+                      onSaved={() => setShowAddApi(false)}
+                      onCancel={() => setShowAddApi(false)}
+                    />
+                  </div>
+                )}
+
+                <ApiChannelsManager runtimeView={runtimeView} actions={actions} />
+              </section>
+
+              <SettingsAllowedModelsCard
+                runtimeView={runtimeView}
+                company={company}
+                executive={executive}
+                actions={actions}
+              />
             </div>
+          )}
 
-            {showAddApi && (
-              <div className="inline-form-box" style={{ padding: 16 }}>
-                <ApiChannelComposer
-                  runtimeView={runtimeView}
-                  actions={actions}
-                  showEnableToggle
-                  onSaved={() => setShowAddApi(false)}
-                  onCancel={() => setShowAddApi(false)}
-                />
-              </div>
-            )}
-
-            <ApiChannelsManager runtimeView={runtimeView} actions={actions} />
-          </section>
-
-          <SettingsAllowedModelsCard
-            runtimeView={runtimeView}
-            company={company}
-            executive={executive}
-            actions={actions}
-          />
-        </div>
-      )}
-
-      {activeTab === "cli" && (
-        <div role="tabpanel" aria-labelledby="tab-models-cli" className="models-tabpanel">
-          <CliToolsSection
-            runtimeView={runtimeView}
-            cliStatus={cliStatus}
-            actions={actions}
-            allowedModelKeys={allowedModelKeys}
-            execModelKey={execModelKey}
-            onToggleCompanyModel={toggleCompanyModel}
-          />
-        </div>
+          {activeTab === "cli" && (
+            <div role="tabpanel" aria-labelledby="tab-models-cli" className="models-tabpanel">
+              <CliToolsSection
+                runtimeView={runtimeView}
+                cliStatus={cliStatus}
+                actions={actions}
+                allowedModelKeys={allowedModelKeys}
+                execModelKey={execModelKey}
+                onToggleCompanyModel={toggleCompanyModel}
+              />
+            </div>
+          )}
+        </>
       )}
     </>
   );

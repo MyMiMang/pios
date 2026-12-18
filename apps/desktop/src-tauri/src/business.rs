@@ -51,12 +51,17 @@ impl Bootstrap {
             | "mcp.put" | "mcp.test" | "import.put"
             | "skills.import.bundle" | "skills.import.zip" | "skills.remove"
             | "workspace.dir.set" | "mcp.stdio.put" | "mcp.stdio.remove"
+            | "routine.put" | "routine.remove" | "routine.run_now"
+            | "voice.config.set" | "voice.speak" | "voice.transcribe"
+            | "ext.channels.put" | "ext.channels.remove" | "ext.channels.test" | "ext.channels.send"
+            | "evolution.reflect"
             | "host.driver.status" | "host.driver.install" | "host.driver.cancel"
             | "host.driver.uninstall") { self.verify()?; }
         let body = serde_json::to_vec(&command).map_err(|_| "bad_request")?;
         let max_input = match kind {
             "import.put" => 6 * 4_194_304 + 4096,
             "desktop.files.push" => 18 * 1024 * 1024,
+            "voice.transcribe" => 16 * 1024 * 1024,
             "skills.import.bundle" | "skills.import.zip" => 10 * 1024 * 1024,
             _ => 2_097_152,
         };
@@ -76,7 +81,11 @@ impl Bootstrap {
             | "memory.hindsight.cancel" | "memory.hindsight.rebuild" => 180,
             "channel.models.discover" | "channel.test" | "cli.probe" | "cli.logout" => 40,
             "mcp.test" | "host.driver.cancel" | "host.driver.uninstall" => 20,
-            "skills.import.bundle" | "skills.import.zip" | "mcp.stdio.test" => 30,
+            "skills.import.bundle" | "skills.import.zip" | "mcp.stdio.test"
+            | "routine.put" | "routine.remove" | "routine.run_now"
+            | "voice.config.set" | "voice.speak" | "voice.transcribe"
+            | "ext.channels.put" | "ext.channels.remove" | "ext.channels.test" | "ext.channels.send"
+            | "evolution.reflect" => 30,
             // Takeover can drain a 30s page operation before the 30s handoff. Neither waits on the user.
             "browser.takeover" => 65,
             "browser.release" => 35,

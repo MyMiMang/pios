@@ -164,28 +164,9 @@ export function SettingsMemoryPanel({
         </section>
       ) : (
         <>
-          <section className="set-card" data-host-memory-layers="true">
-            <div className="set-card-title">
-              <span>三层分开记</span>
-              <span className="tag tag-ok">本机隔离存储</span>
-            </div>
-            <div className="set-row">
-              <div><div className="set-row-name">我的习惯与规矩</div><div className="set-row-desc">在「成长」里写下的长期偏好与规矩立即全局生效，撤销后永久作废；一次性聊天绝不留痕。</div></div>
-              <span className="tag tag-ok">全局生效</span>
-            </div>
-            <div className="set-row">
-              <div><div className="set-row-name">小组私有核对记录</div><div className="set-row-desc">由组长真实核验与退回自动沉淀，严格按小组与项目隔离，绝不串给其它项目。</div></div>
-              <span className="tag tag-warn">按项目隔离</span>
-            </div>
-            <div className="set-row">
-              <div><div className="set-row-name">脱敏共享经验库</div><div className="set-row-desc">仅收录你亲手改写脱敏后的通用做法，不带私有来源或客户原文，方便跨小组复用。</div></div>
-              <span className="tag tag-accent">脱敏共享</span>
-            </div>
-          </section>
-
           <section className="set-card" data-host-memory-search="true">
             <div className="set-card-title">
-              <span>检索与管理本机记忆</span>
+              <span>记忆搜索</span>
               <span className="tag">{loading ? "检索中…" : `${results.length} 条记录`}</span>
             </div>
 
@@ -361,6 +342,24 @@ export function SettingsMemoryPanel({
               </div>
             )}
           </section>
+
+          <details className="fold-steps" data-host-memory-layers="true">
+            <summary>了解三层隔离存储说明（本机隔离存储）</summary>
+            <div className="set-card" style={{ marginTop: 10 }}>
+              <div className="set-row">
+                <div><div className="set-row-name">我的习惯与规矩</div><div className="set-row-desc">在「成长」里写下的长期偏好立即全局生效，撤销后永久作废；临时聊天不留痕。</div></div>
+                <span className="tag tag-ok">全局生效</span>
+              </div>
+              <div className="set-row">
+                <div><div className="set-row-name">小组私有核对记录</div><div className="set-row-desc">严格按小组与项目隔离，绝不串给其它项目。</div></div>
+                <span className="tag tag-warn">按项目隔离</span>
+              </div>
+              <div className="set-row">
+                <div><div className="set-row-name">脱敏共享经验库</div><div className="set-row-desc">仅收录你亲手脱敏改写的通用做法，不含客户原文。</div></div>
+                <span className="tag tag-accent">脱敏共享</span>
+              </div>
+            </div>
+          </details>
 
           <dialog
             ref={dlgRef}

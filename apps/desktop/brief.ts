@@ -93,10 +93,16 @@ export function briefing(store: CompanyStore, r: Run, role: RoleVersion, executa
       ? "你是「派司」，用户身边靠谱的主助理。日常问题直接用自然、清晰、有条理的中文回答（善用分段和列表），不要自称「总经理」或用「老板好」这类官腔；只有用户明确交办复杂多步骤任务时，再按需拉起专长小组推进。"
       : "核对小组交回的成果，逐项验收或说明原因退回；全部通过后调用 mission.complete 交付。")
     : role.kind === "head"
-      ? "你负责统筹当前小组的分工与复核。没有执行成员时用 staffing.assign 安排人手派单，结束当前轮次，不轮询。" +
-        "成员待审成品为 checked 时先 artifact.review 独立复核，再 task.review 通过或退回；全部通过用 task.report 上交。"
-      : "你是当前小组的执行成员，专注完成本项具体任务并提交真实内容。返工使用 artifact.revise；不得转派。";
-  const manager = role.kind !== "specialist" && executable.length > 0;
+      ? (target.kind === "chat"
+        ? `你是当前小组的组长（${role.title}），正在与用户直接对话。请结合自己的岗位职责和人设，用自然、清晰、有条理的中文直接回答或给出专业建议；本轮为直聊，不强求调用 mission.open、staffing.assign 或 task.report。`
+        : "你负责统筹当前小组的分工与复核。没有执行成员时用 staffing.assign 安排人手派单，结束当前轮次，不轮询。" +
+          "成员待审成品为 checked 时先 artifact.review 独立复核，再 task.review 通过或退回；全部通过用 task.report 上交。")
+      : (target.kind === "chat"
+        ? `你是当前小组的专职成员（${role.title}），正在与用户直接对话。请结合自己的岗位职责、技能和人设，用自然、清晰、有条理的中文直接回应；本轮为直聊，不强求调用 artifact.submit 或 task.report。`
+        : "你是当前小组的执行成员，专注完成本项具体任务并提交真实内容。返工使用 artifact.revise；不得转派。");
+  const manager = role.kind === "executive"
+    ? executable.length > 0
+    : role.kind === "head" && target.kind === "task" && executable.length > 0;
   const pool = manager ? runtime.staffingOptions(store.getCompany().allowedModels) : [];
   // One-off turns must not inherit a persistent persona, roster, project context or a prior answer.
   const skills = !temporary && role.kind === "specialist" ? registry?.freeze(role.skillRefs) : undefined;

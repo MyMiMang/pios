@@ -1,7 +1,22 @@
-import type { BrowserSessionView, PageSummary, RoleId, RunId, WorkerScene } from "@pios/contracts";
+import { useEffect, useState } from "react";
+import type {
+  BrowserLiveFrame, BrowserSessionView, BrowserTarget, PageSummary, RoleId, RunId, WorkerScene,
+} from "@pios/contracts";
 import {
   formatBrowserStateInfo, formatPageElementRole, formatTakeoverReason,
 } from "../api/tools-format.ts";
+
+const VALID_BASE64_RE = /^[A-Za-z0-9+/=\s]+$/;
+
+function isSafeJpegFrame(frame: BrowserLiveFrame | null): frame is BrowserLiveFrame {
+  return Boolean(
+    frame
+    && frame.mediaType === "image/jpeg"
+    && typeof frame.dataBase64 === "string"
+    && frame.dataBase64.length > 0
+    && VALID_BASE64_RE.test(frame.dataBase64),
+  );
+}
 
 interface HostBrowserPanelProps {
   readonly roleId: RoleId;
@@ -13,6 +28,7 @@ interface HostBrowserPanelProps {
   readonly releaseNotice: string | null;
   readonly onTakeover: (roleId: RoleId) => void;
   readonly onRelease: (roleId: RoleId) => void;
+  readonly onFetchFrame?: ((target: BrowserTarget) => Promise<BrowserLiveFrame | null>) | undefined;
 }
 
 export function HostBrowserPanel({
@@ -25,21 +41,54 @@ export function HostBrowserPanel({
   releaseNotice,
   onTakeover,
   onRelease,
+  onFetchFrame,
 }: HostBrowserPanelProps) {
+  const [liveFrame, setLiveFrame] = useState<BrowserLiveFrame | null>(null);
+  const [frameLoading, setFrameLoading] = useState(false);
+
+  const state = browser?.state ?? null;
+  const isAgentActive = state === "agent_active";
+  const workerRunId = worker?.runId ?? null;
+  const workerMissionId = worker?.missionId ?? null;
+  const workerEpoch = worker?.missionEpoch ?? null;
+
+  useEffect(() => {
+    if (!isAgentActive || !workerRunId || !workerMissionId || workerEpoch === null || screenshotIndex === null || !onFetchFrame) {
+      setLiveFrame(null);
+      setFrameLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setFrameLoading(true);
+    void onFetchFrame({ runId: workerRunId, missionId: workerMissionId, expectedEpoch: workerEpoch })
+      .then(frame => {
+        if (cancelled) return;
+        setLiveFrame(isSafeJpegFrame(frame) ? frame : null);
+      })
+      .catch(() => {
+        if (!cancelled) setLiveFrame(null);
+      })
+      .finally(() => {
+        if (!cancelled) setFrameLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [isAgentActive, workerRunId, workerMissionId, workerEpoch, screenshotIndex, onFetchFrame]);
+
   if (!browser && !pageSummary) return null;
 
   const isBusy = Boolean(worker && busyRunId === worker.runId);
-  const state = browser?.state ?? null;
   const stateInfo = state ? formatBrowserStateInfo(state) : null;
   const isTakeoverRequested = state === "takeover_requested";
   const isHumanControl = state === "human_control";
   const isReturning = state === "returning";
-  const isAgentActive = state === "agent_active";
   const isClosed = state === "closed";
 
   const canTakeover = Boolean(worker && (isTakeoverRequested || isAgentActive) && !isBusy);
   const canRelease = Boolean(worker && isHumanControl && !isBusy);
   const addrText = browser?.currentUrl || pageSummary?.url || "独立浏览器已隔离启动";
+  const frameSrc = isAgentActive && liveFrame
+    ? `data:${liveFrame.mediaType};base64,${liveFrame.dataBase64.replace(/\s+/g, "")}`
+    : null;
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
@@ -64,7 +113,7 @@ export function HostBrowserPanel({
               <div className="takeover-banner" data-takeover-reason={browser.takeoverReason ?? "owner"}>
                 <strong>等待你亲自处理：{formatTakeoverReason(browser.takeoverReason)}</strong>
                 <span>
-                  员工已自动停手并保持独立档案隔离，不会代你登录、填写密码或处理任何验证码。点下方「我来接手操作」后再亲自处理。
+                  成员已自动停手并保持独立档案隔离，不会代你登录、填写密码或处理任何验证码。点下方「我来接手操作」后再亲自处理。
                 </span>
               </div>
             )}
@@ -73,7 +122,7 @@ export function HostBrowserPanel({
               <div className="notice-box ok" data-human-control="true">
                 <strong>当前正由你操作独立浏览器</strong>
                 {browser.takeoverReason ? `（原因：${formatTakeoverReason(browser.takeoverReason)}）` : ""}
-                ：员工的所有网页动作已完全封锁。完成登录或验证后，点击下方「交回给它继续」。
+                ：成员的所有网页动作已完全封锁。完成登录或验证后，点击下方「交回给它继续」。
               </div>
             )}
 
@@ -85,7 +134,7 @@ export function HostBrowserPanel({
 
             {isReturning && (
               <div className="notice-box warn">
-                正在把网页控制权交回给员工，并自动检查页面上是否还有未完成的验证步骤…
+                正在把网页控制权交回给成员，并自动检查页面上是否还有未完成的验证步骤…
               </div>
             )}
 
@@ -97,16 +146,32 @@ export function HostBrowserPanel({
               <div>
                 <span className="browser-meta-label">实时画面</span>
                 <strong>
-                  {screenshotIndex === null ? "暂无实时画面预览" : `实时画面已同步（第 ${screenshotIndex} 帧）`}
+                  {screenshotIndex === null
+                    ? "暂无实时画面预览"
+                    : isAgentActive
+                      ? `实时画面已同步（第 ${liveFrame?.screenshotIndex ?? screenshotIndex} 帧）`
+                      : "接管或关闭期间已隐藏画面以保护隐私"}
                 </strong>
               </div>
             </div>
 
-            {screenshotIndex === null && !isClosed && (
-              <div className="browser-empty-preview" data-no-screenshot="true">
-                暂无实时画面预览 · 当前独立浏览器仅在受控范围内同步脱敏页面状态，不伪造预览图。
+            {frameSrc ? (
+              <div className="browser-live-frame" data-browser-live-frame="true">
+                <img
+                  src={frameSrc}
+                  alt={browser.title ? `内置浏览器画面：${browser.title}` : "内置浏览器实时画面"}
+                  className="browser-live-frame-img"
+                />
               </div>
-            )}
+            ) : isAgentActive && screenshotIndex !== null && frameLoading ? (
+              <div className="browser-empty-preview" data-browser-frame-loading="true">
+                正在加载最新实时画面…
+              </div>
+            ) : screenshotIndex === null && !isClosed ? (
+              <div className="browser-empty-preview" data-no-screenshot="true">
+                暂无实时画面预览 · 当前独立浏览器仅在受控范围内同步页面画面，不伪造预览图。
+              </div>
+            ) : null}
           </div>
 
           <div className={`takeover-strip${isHumanControl ? " is-live" : ""}`}>
@@ -127,7 +192,7 @@ export function HostBrowserPanel({
                     ? "正在交回并校验页面状态…"
                     : isClosed
                       ? "本次独立浏览器会话已安全关闭并回收档案"
-                      : "员工正在使用独立内置浏览器，不碰你的个人浏览器记录"}
+                      : "成员正在使用独立内置浏览器，不碰你的个人浏览器记录"}
             </span>
 
             {isHumanControl ? (
@@ -165,7 +230,7 @@ export function HostBrowserPanel({
         <section className="page-summary-card" data-page-summary="true" aria-label="交回后的脱敏页面摘要">
           <div className="page-summary-head">
             <strong>交回后的页面摘要</strong>
-            <span className="tag tag-ok">已交回给员工</span>
+            <span className="tag tag-ok">已交回给成员</span>
           </div>
           <div className="browser-meta-row">
             <div>

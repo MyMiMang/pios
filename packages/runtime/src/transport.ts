@@ -44,7 +44,8 @@ export async function resourceRequest(url: URL, proxy: URL | null, headers: Reco
   const options = {
     method: method ?? (data === null ? "GET" : "POST"), signal,
     headers: { ...headers, Host: url.host, "Accept-Encoding": "identity", Connection: "close",
-      ...(data ? { "Content-Type": "application/json", Accept: headers.Accept ?? "text/event-stream, application/json",
+      ...(data ? { "Content-Type": headers["Content-Type"] ?? "application/json",
+        Accept: headers.Accept ?? "text/event-stream, application/json",
         "Content-Length": data.byteLength } : {}) },
     ...(through ? { path: url.href } : {}),
   };

@@ -10,10 +10,13 @@ interface HindsightInstallPanelProps {
   readonly proxies: readonly ProxyProfile[];
   /** "retry" is shown after a failed install and nudges towards a mirror or a fixed proxy. */
   readonly variant: "first" | "retry";
+  readonly showInstallButton?: boolean;
 }
 
-/** Where to download from, through which fixed proxy, and the one button that starts the download. */
-export function HindsightInstallPanel({ status, actions, proxies, variant }: HindsightInstallPanelProps) {
+/** Where to download from, through which fixed proxy, and optionally the install button. */
+export function HindsightInstallPanel({
+  status, actions, proxies, variant, showInstallButton = true,
+}: HindsightInstallPanelProps) {
   const cfg = status.config;
   const busy = actions.busyKey !== null;
   const picked = MIRROR_CHOICES.find(c => c.value === cfg.mirror);
@@ -21,14 +24,16 @@ export function HindsightInstallPanel({ status, actions, proxies, variant }: Hin
 
   return (
     <div className="hs-install" data-hs-install={variant}>
-      <div className="hs-install-copy">
-        <strong>{variant === "retry" ? "换个来源或配代理，再试一次" : "一键安装到这台电脑"}</strong>
-        <span>
-          {variant === "retry"
-            ? "常见原因是访问官方下载站不稳定。选「国内镜像」，或配一个固定代理，然后重新安装。"
-            : "需要联网下载运行环境和语义模型，体积较大，只有你点下面的按钮才会开始下载。"}
-        </span>
-      </div>
+      {showInstallButton && (
+        <div className="hs-install-copy">
+          <strong>{variant === "retry" ? "换个来源或配代理，再试一次" : "一键安装到这台电脑"}</strong>
+          <span>
+            {variant === "retry"
+              ? "常见原因是访问官方下载站不稳定。选「国内镜像」，或配一个固定代理，然后重新安装。"
+              : "需要联网下载运行环境和语义模型，体积较大，只有你点下面的按钮才会开始下载。"}
+          </span>
+        </div>
+      )}
 
       <div className="field-label">
         <span>安装来源</span>
@@ -70,17 +75,19 @@ export function HindsightInstallPanel({ status, actions, proxies, variant }: Hin
         )}
       </div>
 
-      <div className="hs-install-actions">
-        <button
-          type="button"
-          className="btn btn-primary"
-          id="btn-hs-install"
-          disabled={busy}
-          onClick={() => void actions.install()}
-        >
-          {actions.busyKey === "install" ? "正在受理…" : variant === "retry" ? "用当前设置重新安装" : "一键安装"}
-        </button>
-      </div>
+      {showInstallButton && (
+        <div className="hs-install-actions">
+          <button
+            type="button"
+            className="btn btn-primary"
+            id="btn-hs-install"
+            disabled={busy}
+            onClick={() => void actions.install()}
+          >
+            {actions.busyKey === "install" ? "正在受理…" : variant === "retry" ? "用当前设置重新安装" : "一键安装"}
+          </button>
+        </div>
+      )}
     </div>
   );
 }

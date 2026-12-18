@@ -160,9 +160,14 @@ export function createChatTools(
     return res.approved;
   }
 
+  const readOnlyDirectChat = new Set(["pi.read", "pi.grep", "pi.find", "pi.ls", "pi.memory_recall"]);
+
   async function invokeChatTool(ctx: RunContext, run: Run, name: string, args: Obj, fixedProxy: string | null): Promise<ToolReply> {
-    if (ctx.role.kind !== "executive" || ctx.target.kind !== "chat") {
-      throw new CompanyError("denied", "Chat direct tool requires executive chat run");
+    if (ctx.target.kind !== "chat") {
+      throw new CompanyError("denied", "Chat direct tool requires chat run");
+    }
+    if (ctx.role.kind !== "executive" && !readOnlyDirectChat.has(name)) {
+      throw new CompanyError("denied", "Direct role chat only permits read-only tools");
     }
 
     const wsSpec = wsMap.get(name);

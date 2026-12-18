@@ -9,8 +9,8 @@ import type { ImportedFileRef } from "./tools-admin.ts";
 export type CompanySetup = Readonly<{ executive: RoleProfile; allowedModels: readonly ModelRef[] }>;
 export type MessageInput = Readonly<{
   clientId: string; content: string; segmentId?: SegmentId; ephemeral?: boolean; replyToId?: MessageId;
-  targetMissionId?: MissionId; expectedEpoch?: number; expectedProfileRev?: number; attachments?: readonly ArtifactId[];
-  importedFiles?: readonly ImportedFileRef[];
+  targetMissionId?: MissionId; targetRoleId?: RoleId; expectedEpoch?: number; expectedProfileRev?: number;
+  attachments?: readonly ArtifactId[]; importedFiles?: readonly ImportedFileRef[];
 }>;
 export type TaskInput = Readonly<{
   title: string; instructions: string; criteriaIds: readonly string[];

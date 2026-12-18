@@ -1,15 +1,17 @@
 import { useEffect, useState } from "react";
 import type {
-  PiMcpExposure, PiMcpServerInput, PiMcpServerView, PiMcpTestResult,
+  McpExtensionView, PiMcpExposure, PiMcpServerInput, PiMcpServerView, PiMcpTestResult,
 } from "@pios/contracts";
 import type { ActionResult } from "../state/usePiSettingsActions.ts";
 
 interface McpStdioSectionProps {
   readonly servers: readonly PiMcpServerView[];
+  readonly legacyExtensions?: readonly McpExtensionView[];
   readonly busyKey: string | null;
   readonly onRefresh: () => Promise<readonly PiMcpServerView[]>;
   readonly onSave: (input: PiMcpServerInput) => Promise<ActionResult<PiMcpServerView>>;
   readonly onRemove: (id: string) => Promise<boolean>;
+  readonly onRemoveLegacy?: (id: string) => Promise<boolean>;
   readonly onTest: (input: PiMcpServerInput) => Promise<ActionResult<PiMcpTestResult>>;
 }
 
@@ -32,10 +34,12 @@ function parseArgsLines(raw: string): readonly string[] {
 
 export function McpStdioSection({
   servers,
+  legacyExtensions = [],
   busyKey,
   onRefresh,
   onSave,
   onRemove,
+  onRemoveLegacy,
   onTest,
 }: McpStdioSectionProps) {
   const [formOpen, setFormOpen] = useState(false);
@@ -54,6 +58,8 @@ export function McpStdioSection({
 
   const [formErr, setFormErr] = useState<string | null>(null);
   const [probeResult, setProbeResult] = useState<PiMcpTestResult | null>(null);
+  const [rowProbes, setRowProbes] = useState<Readonly<Record<string, { readonly ok: boolean; readonly text: string }>>>({});
+  const [rowTestingId, setRowTestingId] = useState<string | null>(null);
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -193,13 +199,47 @@ export function McpStdioSection({
     }
   };
 
+  const handleRowTest = async (srv: PiMcpServerView) => {
+    setRowTestingId(srv.id);
+    try {
+      const input: PiMcpServerInput = srv.transport === "stdio"
+        ? {
+            id: srv.id,
+            transport: "stdio",
+            command: srv.command ?? "",
+            ...(srv.args && srv.args.length > 0 ? { args: srv.args } : {}),
+            exposure: srv.exposure,
+            enabled: srv.enabled,
+            ...(srv.description ? { description: srv.description } : {}),
+          }
+        : {
+            id: srv.id,
+            transport: "http",
+            url: srv.url ?? "",
+            exposure: srv.exposure,
+            enabled: srv.enabled,
+            ...(srv.description ? { description: srv.description } : {}),
+          };
+      const res = await onTest(input);
+      setRowProbes(prev => ({
+        ...prev,
+        [srv.id]: res.ok
+          ? { ok: true, text: `连接正常（${res.value.latencyMs}ms · ${res.value.tools.length} 个工具）` }
+          : { ok: false, text: res.message },
+      }));
+    } finally {
+      setRowTestingId(null);
+    }
+  };
+
   const testing = busyKey === "test";
   const saving = Boolean(busyKey?.startsWith("save:"));
+  const totalCount = servers.length + legacyExtensions.length;
 
   return (
     <div className="mcp-stdio-block" data-mcp-stdio-section="true">
       <div className="set-card-title">
-        <span>本地命令 / 远程扩展服务（{servers.length} 项）</span>
+        <span>外部扩展（MCP · {totalCount} 项）</span>
         <div className="skill-toolbar-actions">
           <button
             type="button"
@@ -207,7 +247,7 @@ export function McpStdioSection({
             className={`btn btn-sm${formOpen ? "" : " btn-primary"}`}
             onClick={() => (formOpen ? setFormOpen(false) : openCreate())}
           >
-            {formOpen ? "收起表单" : "+ 添加扩展服务"}
+            {formOpen ? "收起表单" : "+ 添加扩展"}
           </button>
           <button
             type="button"
@@ -221,7 +261,7 @@ export function McpStdioSection({
       </div>
 
       <div className="set-row-desc" style={{ marginTop: -4 }}>
-        接入本机命令行工具（stdio）或远程 HTTP 接口型 MCP 服务。推荐设为「按需搜索」，需要时由派司自动查找启用，不占用日常对话上下文；所有调用均受权限底线保护。
+        统一接入本地命令行（stdio）或远程 HTTP 接口型 MCP 扩展。默认「按需搜索」，需要时由派司自动启用，不占用日常对话空间。
       </div>
 
       {formOpen && (
@@ -242,7 +282,7 @@ export function McpStdioSection({
                 aria-pressed={transport === "http"}
                 onClick={() => { setTransport("http"); setProbeResult(null); setFormErr(null); }}
               >
-                远程接口 (HTTP)
+                远程地址 (HTTP)
               </button>
             </div>
             <label className="inline-check">
@@ -419,67 +459,128 @@ export function McpStdioSection({
         </div>
       )}
 
-      {servers.length === 0 ? (
+      {totalCount === 0 ? (
         <div className="notice-box" style={{ textAlign: "center" }}>
-          还没有配置本地命令或远程 MCP 扩展。点右上角「+ 添加扩展服务」即可接入。
+          还没有配置外部 MCP 扩展。点右上角「+ 添加扩展」即可接入本地命令或远程 HTTP 服务。
         </div>
       ) : (
-        <div className="admin-item-list">
-          {servers.map(srv => (
-            <div key={srv.id} className="admin-item-card" data-mcp-stdio-card={srv.id}>
-              <div className="admin-item-head">
-                <div className="admin-item-title">
-                  <strong>{srv.id}</strong>
-                  <span className="tag tag-accent">{srv.transport === "stdio" ? "本地命令" : "HTTP"}</span>
-                  <span className="tag">{srv.exposure === "direct" ? "直接可用" : "按需搜索"}</span>
-                  <span className={`tag ${srv.enabled ? "tag-ok" : ""}`}>{srv.enabled ? "已启用" : "已停用"}</span>
-                </div>
-                <div className="admin-item-actions">
-                  <button type="button" className="btn btn-sm" onClick={() => openEdit(srv)}>编辑</button>
-                  {confirmRemoveId === srv.id ? (
-                    <>
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-danger"
-                        disabled={busyKey === `rm:${srv.id}`}
-                        onClick={() => {
-                          void onRemove(srv.id).then(ok => {
-                            if (ok) setConfirmRemoveId(null);
-                          });
-                        }}
-                      >
-                        确认删除
-                      </button>
-                      <button type="button" className="btn btn-sm" onClick={() => setConfirmRemoveId(null)}>取消</button>
-                    </>
-                  ) : (
+        <div className="admin-item-list" data-mcp-unified-list="true">
+          {servers.map(srv => {
+            const rowProbe = rowProbes[srv.id];
+            return (
+              <div key={srv.id} className="admin-item-card" data-mcp-stdio-card={srv.id}>
+                <div className="admin-item-head">
+                  <div className="admin-item-title">
+                    <strong>{srv.id}</strong>
+                    <span className="tag tag-accent">{srv.transport === "stdio" ? "本地命令" : "HTTP"}</span>
+                    <span className="tag">{srv.exposure === "direct" ? "直接可用" : "按需搜索"}</span>
+                    <span className={`tag ${srv.enabled ? "tag-ok" : ""}`}>{srv.enabled ? "已启用" : "已停用"}</span>
+                  </div>
+                  <div className="admin-item-actions">
                     <button
                       type="button"
-                      className="btn btn-sm btn-danger-ghost"
-                      onClick={() => setConfirmRemoveId(srv.id)}
+                      className="btn btn-sm btn-soft"
+                      disabled={rowTestingId !== null || busyKey === "test"}
+                      onClick={() => void handleRowTest(srv)}
                     >
-                      删除
+                      {rowTestingId === srv.id ? "测试中…" : "测试连接"}
                     </button>
-                  )}
+                    <button type="button" className="btn btn-sm" onClick={() => openEdit(srv)}>编辑</button>
+                    {confirmRemoveId === srv.id ? (
+                      <>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-danger"
+                          disabled={busyKey === `rm:${srv.id}`}
+                          onClick={() => {
+                            void onRemove(srv.id).then(ok => {
+                              if (ok) setConfirmRemoveId(null);
+                            });
+                          }}
+                        >
+                          确认删除
+                        </button>
+                        <button type="button" className="btn btn-sm" onClick={() => setConfirmRemoveId(null)}>取消</button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-danger-ghost"
+                        onClick={() => setConfirmRemoveId(srv.id)}
+                      >
+                        删除
+                      </button>
+                    )}
+                  </div>
                 </div>
+
+                {srv.description && <div className="admin-item-preview">{srv.description}</div>}
+
+                <code className="skill-path-code">
+                  {srv.transport === "stdio"
+                    ? [srv.command ?? "", ...(srv.args ?? [])].filter(Boolean).join(" ")
+                    : (srv.url ?? "")}
+                </code>
+
+                {srv.envKeys && srv.envKeys.length > 0 && (
+                  <div className="skill-fm-tags">
+                    <span className="field-help">已配凭据键：</span>
+                    {srv.envKeys.map(k => <span key={k} className="tag">{k}</span>)}
+                  </div>
+                )}
+
+                {rowProbe && (
+                  <div className={`mcp-unified-probe${rowProbe.ok ? " is-ok" : " is-err"}`} role="status">
+                    {rowProbe.text}
+                  </div>
+                )}
               </div>
+            );
+          })}
 
-              {srv.description && <div className="admin-item-preview">{srv.description}</div>}
-
-              <code className="skill-path-code">
-                {srv.transport === "stdio"
-                  ? [srv.command ?? "", ...(srv.args ?? [])].filter(Boolean).join(" ")
-                  : (srv.url ?? "")}
-              </code>
-
-              {srv.envKeys && srv.envKeys.length > 0 && (
-                <div className="skill-fm-tags">
-                  <span className="field-help">已配环境变量：</span>
-                  {srv.envKeys.map(k => <span key={k} className="tag">{k}</span>)}
+          {legacyExtensions.map(ext => {
+            const rmKey = `legacy:${ext.id}`;
+            return (
+              <div key={rmKey} className="admin-item-card" data-mcp-card={ext.id}>
+                <div className="admin-item-head">
+                  <div className="admin-item-title">
+                    <strong>{ext.id}</strong>
+                    <span className="tag tag-accent">HTTP</span>
+                    <span className="tag">本机回环</span>
+                    <span className="tag tag-ok">{ext.tools.length} 个工具</span>
+                  </div>
+                  <div className="admin-item-actions">
+                    {onRemoveLegacy && (confirmRemoveId === rmKey ? (
+                      <>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-danger"
+                          disabled={busyKey === `mcp-rm-${ext.id}`}
+                          onClick={() => {
+                            void onRemoveLegacy(ext.id).then(ok => {
+                              if (ok) setConfirmRemoveId(null);
+                            });
+                          }}
+                        >
+                          确认删除
+                        </button>
+                        <button type="button" className="btn btn-sm" onClick={() => setConfirmRemoveId(null)}>取消</button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-danger-ghost"
+                        onClick={() => setConfirmRemoveId(rmKey)}
+                      >
+                        删除
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              )}
-            </div>
-          ))}
+                <code className="skill-path-code">{ext.endpoint}</code>
+              </div>
+            );
+          })}
         </div>
       )}
     </div>

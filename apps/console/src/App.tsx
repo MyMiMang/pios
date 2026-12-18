@@ -416,6 +416,7 @@ export function App() {
                   onTakeover={roleId => void app.triggerTakeover(roleId)}
                   onHostTakeover={roleId => void app.takeoverHostBrowser(roleId)}
                   onHostRelease={roleId => void app.releaseHostBrowser(roleId)}
+                  onFetchBrowserFrame={app.toolsAdmin.getBrowserFrame}
                   onUpdateBrowser={(roleId, patch) => void app.updateBrowserScene(roleId, patch)}
                 />
               )}

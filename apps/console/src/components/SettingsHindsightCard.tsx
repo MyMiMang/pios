@@ -161,7 +161,27 @@ export function SettingsHindsightCard({ status, actions, proxies, allowedModels 
           {wasCancelled && <div className="notice-box" data-hs-cancelled="true">已取消安装，没有改动任何东西。</div>}
 
           {needsInstall && (
-            <HindsightInstallPanel status={status} actions={actions} proxies={proxies} variant={errorText ? "retry" : "first"} />
+            <div className="set-row" data-hs-install={errorText ? "retry" : "first"}>
+              <div>
+                <div className="set-row-name">
+                  {errorText ? "重新安装语义记忆引擎" : "一键安装语义记忆引擎"}
+                </div>
+                <div className="set-row-desc">
+                  {errorText
+                    ? "下载失败时可在下方「高级设置」切换国内镜像或固定代理后重试。"
+                    : "首次使用需下载运行环境与本地语义模型；默认走官方源，也可在下方高级设置调整镜像或代理。"}
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                id="btn-hs-install"
+                disabled={busy}
+                onClick={() => void actions.install()}
+              >
+                {actions.busyKey === "install" ? "正在受理…" : errorText ? "重新安装" : "一键安装"}
+              </button>
+            </div>
           )}
 
           {idle && (showRebuild || showEngineControl) && (
@@ -211,7 +231,26 @@ export function SettingsHindsightCard({ status, actions, proxies, allowedModels 
         </>
       )}
       {(cfg.enabled || cfg.hasRemoteKey || !isLocal) && (
-        <HindsightConfigFields status={status} actions={actions} allowedModels={allowedModels} />
+        <details className="fold-steps hs-fold" data-hs-advanced="true">
+          <summary>高级设置（镜像源、本地模型与远程引擎）</summary>
+          <div className="hs-fold-body">
+            {isLocal && (
+              <HindsightInstallPanel
+                status={status}
+                actions={actions}
+                proxies={proxies}
+                variant={errorText ? "retry" : "first"}
+                showInstallButton={false}
+              />
+            )}
+            <HindsightConfigFields
+              status={status}
+              actions={actions}
+              allowedModels={allowedModels}
+              flatPrecision
+            />
+          </div>
+        </details>
       )}
     </section>
   );
