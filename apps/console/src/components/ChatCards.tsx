@@ -1,8 +1,10 @@
-import { ChannelDirectory } from "./ChannelDirectory.ts";
 import { useContext, useState } from "react";
 import type { ApprovalId, MissionId, ModelReceipt, RunId } from "@pios/contracts";
-import { formatModelReceiptSummary } from "../api/catalog.ts";
+import { formatModelReceiptSummary, formatThinkingLabel } from "../api/catalog.ts";
 import type { ApprovalDisplay, StreamDraft, UnresolvedEffectItem } from "../api/types.ts";
+import { ChannelDirectory } from "./ChannelDirectory.ts";
+import { MarkdownText } from "./MarkdownText.tsx";
+import { PixelCatAvatar } from "./PixelCatAvatar.tsx";
 
 export function InlineConfirmCard({
   approval,
@@ -77,26 +79,30 @@ export function ModelReceiptBar({
   readonly time: string;
 }) {
   const info = formatModelReceiptSummary(receipt, useContext(ChannelDirectory));
+  const modelShort = receipt.route.sent.model || receipt.route.selected.model;
+  const thinking = receipt.route.sent.thinking ?? receipt.route.selected.thinking;
+  const thinkingLabel = thinking ? `${formatThinkingLabel(thinking)}思考` : null;
+
   return (
     <details className="receipt-fold" data-receipt-sent={receipt.route.sent.model}>
       <summary className="receipt-bar">
-        {info.failoverLabel && info.accountLabel && (
-          <span className="tag tag-warn receipt-failover-tag" data-receipt-failover={info.accountLabel}>
-            已自动切号：{info.accountLabel}
-          </span>
+        <span>{modelShort}</span>
+        {thinkingLabel && (
+          <>
+            <span>·</span>
+            <span>{thinkingLabel}</span>
+          </>
         )}
-        <span>发送：{info.sentLabel}</span>
-        <span>·</span>
-        <span>服务确认：{info.reportedLabel}</span>
-        <span>·</span>
-        <span>{info.fastLabel}</span>
-        <span>·</span>
-        <span>用量：{info.usageLabel}</span>
         {time && (
           <>
             <span>·</span>
             <span>{time}</span>
           </>
+        )}
+        {info.failoverLabel && info.accountLabel && (
+          <span className="tag tag-warn receipt-failover-tag" data-receipt-failover={info.accountLabel}>
+            已切号：{info.accountLabel}
+          </span>
         )}
       </summary>
       <div className="receipt-grid">
@@ -162,19 +168,29 @@ export function UnresolvedEffectCard({
   );
 }
 
+export function ThinkingIndicator() {
+  return (
+    <div className="thinking-row">
+      <span className="thinking-dots" aria-hidden="true"><i /><i /><i /></span>
+      <span className="thinking-shimmer">派司正在思考…</span>
+    </div>
+  );
+}
+
 export function StreamingReplyCard({ draft }: { readonly draft: StreamDraft }) {
+  const hasText = draft.text.trim().length > 0;
   return (
     <div className="msg-gm stream-live-card" aria-live="polite" data-stream-run={draft.runId}>
-      <div className="gm-orb" aria-hidden="true">总</div>
+      <PixelCatAvatar variant="pios" size="md" thinking />
       <div className="msg-gm-body">
-        <div className="msg-gm-prose">
-          {draft.text ? draft.text : "正在思考并生成回复…"}
-          <span className="stream-cursor" aria-hidden="true" />
-        </div>
-        <div className="msg-gm-meta" style={{ display: "flex", alignItems: "center", gap: 6 }}>
-          <span className="dot accent stream-dot" />
-          <span>实时输出中（最终结果以保存后的完整回执为准）</span>
-        </div>
+        {hasText ? (
+          <div className="msg-gm-prose stream-inline-wrap">
+            <MarkdownText text={draft.text} />
+            <span className="stream-cursor" aria-hidden="true" />
+          </div>
+        ) : (
+          <ThinkingIndicator />
+        )}
       </div>
     </div>
   );

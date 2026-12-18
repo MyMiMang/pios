@@ -23,7 +23,10 @@ assert.equal(env.ANTHROPIC_API_KEY, undefined);
 assert(binary.startsWith(dirname(dirname(base)) + sep + "managed" + sep));
 assert.equal(env.PATH, dirname(binary) + ":/usr/bin:/bin");
 const vendor = join(base, "vendor");
-if (kind === "antigravity") assert.equal(dirname(base).split(sep).at(-1), "agy-acp");
+if (kind === "antigravity") {
+  assert.equal(dirname(base).split(sep).at(-1), "agy-acp");
+  assert.equal(env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE, "1");
+}
 if (kind === "codex") {
   assert.equal(env.CODEX_HOME, vendor);
   assert.match(readFileSync(join(vendor, "config.toml"), "utf8"), /^cli_auth_credentials_store = "file"/m);
@@ -73,6 +76,34 @@ if (kind === "antigravity" && args.join(" ") === "login --status") {
   console.log(`Signed in as ${mode("bad-identity") ? "sk-leaked-secret" : "agy-user@example.invalid"} (Google OAuth).`);
   process.exit(0);
 }
+if (kind === "antigravity" && args.join(" ") === "usage --json") {
+  if (!loggedIn || mode("usage-fail")) process.exit(1);
+  console.log(JSON.stringify({
+    status: "SUCCESS",
+    command: {
+      name: "usage",
+      data: {
+        groups: [
+          {
+            name: "Gemini Models",
+            buckets: [
+              { id: "gemini-weekly", name: "Weekly Limit Remaining", window: "weekly", remaining_fraction: 0.9124775528907776, reset_time: "2026-12-24T17:53:51Z" },
+              { id: "gemini-5h", name: "Five Hour Limit Remaining", window: "5h", remaining_fraction: 0.9321492314338684, reset_time: "2026-12-18T07:08:29Z" },
+            ],
+          },
+          {
+            name: "Claude and GPT models",
+            buckets: [
+              { id: "3p-weekly", name: "Weekly Limit Remaining", window: "weekly", remaining_fraction: 0.5, reset_time: "2026-12-24T06:33:55Z" },
+              { id: "3p-5h", name: "Five Hour Limit Remaining", window: "5h", remaining_fraction: 1 },
+            ],
+          },
+        ],
+      },
+    },
+  }));
+  process.exit(0);
+}
 if (kind === "opencode" && args.join(" ") === "auth list") {
   console.error(loggedIn ? "└  \x1b[32m1 credential\x1b[0m" : "└  0 credentials");
   process.exit(0);
@@ -114,6 +145,15 @@ for await (const line of createInterface({ input: process.stdin })) {
     if (method === "account/read") {
       assert.equal(params.refreshToken, false);
       ok({ account: loggedIn ? { type: "chatgpt", email: "private@example.invalid" } : null });
+    } else if (method === "account/rateLimits/read") {
+      if (mode("no-quota")) send({ jsonrpc: "2.0", id, error: { code: -32601, message: "Method not found" } });
+      else ok({
+        rateLimits: {
+          limitId: "codex", limitName: "Codex", planType: "plus",
+          primary: { usedPercent: 25, windowDurationMins: 300, resetsAt: 1798134831 },
+          secondary: { usedPercent: 40, windowDurationMins: 10080, resetsAt: 1798653231 },
+        },
+      });
     } else {
       assert.equal(method, "model/list");
       if (mode("loop")) ok({ data: [], nextCursor: "cursor" });
@@ -129,7 +169,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     assert.deepEqual(params.mcpServers, []);
     assert.equal(params.cwd, process.cwd());
     if (kind === "antigravity") {
-      if (loggedIn) ok({ sessionId: "test" });
+      if (loggedIn) ok({ sessionId: "test", _meta: { antigravity: { tier: { name: "Google AI Ultra" } } } });
       else send({ jsonrpc: "2.0", id, error: { code: -32000, message: "Authentication required" } });
     } else ok({ sessionId: "local", configOptions: [
       { category: "model", currentValue: "local/model-a", options: [

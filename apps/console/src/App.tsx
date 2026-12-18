@@ -22,7 +22,7 @@ import { useConsoleApp } from "./state/useConsoleApp.ts";
 
 const NAV_ITEMS: readonly { readonly id: NavView; readonly label: string }[] = [
   { id: "chat", label: "聊天" },
-  { id: "departments", label: "部门" },
+  { id: "departments", label: "小组" },
   { id: "files", label: "文件" },
   { id: "growth", label: "成长" },
 ];
@@ -174,7 +174,7 @@ export function App() {
                   <span>{item.label}</span>
                   {item.id === "chat" && pendingCount > 0 && <span className="nav-dot warn" />}
                   {item.id === "departments" && awaitingTakeoverCount > 0 && (
-                    <span className="nav-dot warn" title="有员工等你接手网页" />
+                    <span className="nav-dot warn" title="有成员等你接手网页" />
                   )}
                   {item.id === "departments" && awaitingTakeoverCount === 0 && activeMissionCount > 0 && (
                     <span className="nav-dot" />
@@ -230,7 +230,7 @@ export function App() {
                 <FullAccessBadge
                   actions={app.permissions}
                   onJump={() => {
-                    app.setSettingsTab("tools");
+                    app.setSettingsTab("general");
                     app.setSettingsOpen(true);
                     app.setDrawerOpen(false);
                     requestFullAccessFocus();
@@ -301,15 +301,15 @@ export function App() {
                           <span>预览服务商预设一键拉模型与四大官方工具安装登录</span>
                         </button>
                         <button type="button" className="ex-item" onClick={() => void app.runDemoScenario("empty")}>
-                          <strong>从零开始体验（空公司）</strong>
-                          <span>清空示例，直接说第一句话就能起步</span>
+                          <strong>从零开始体验（空白工作区）</strong>
+                          <span>清空示例，直接跟派司说第一句话就能起步</span>
                         </button>
                         <button type="button" className="ex-item" onClick={() => void app.runDemoScenario("pause")}>
                           <strong>体验：暂停第一件事，第二件继续完成</strong>
                           <span>两件事同时跑互不串台，单独停掉一件</span>
                         </button>
                         <button type="button" className="ex-item" onClick={() => void app.runDemoScenario("dept")}>
-                          <strong>去「部门」体验招员工、换模型和接管</strong>
+                          <strong>去「小组」体验添加成员、换模型和接管</strong>
                           <span>点进排期员现场，亲手接管网页再交回</span>
                         </button>
                         <button type="button" className="ex-item" onClick={() => void app.runDemoScenario("growth")}>

@@ -207,7 +207,7 @@ function hindsightErrorText(code: ErrorCode): string | null {
 function channelUpdateErrorText(code: ErrorCode | "transport_error"): string | null {
   switch (code) {
     case "conflict":
-      return "保存被拦下了：如果你去掉了某个型号，请先给用到它的岗位换个模型、并取消公司启用后再移除；如果改了地址或协议，请先核对并勾选安全确认。";
+      return "保存被拦下了：如果你去掉了某个型号，请先给用到它的成员换个模型、并取消启用后再移除；如果改了地址或协议，请先核对并勾选安全确认。";
     case "busy":
       return "这个渠道正有对话或模型请求在运行，请等它结束后再保存。";
     case "bad_request":
@@ -321,7 +321,7 @@ export function mapErrorCodeToChinese(
 
   if (code === "conflict") {
     if (context === "channel_remove") {
-      return "这个渠道的模型还有总经理或员工在用，请先给他们换个模型、并取消启用后再删。";
+      return "这个渠道的模型还有派司或成员在用，请先给他们换个模型、并取消启用后再删。";
     }
     if (context === "api_discovery" || context === "api_test") {
       return "更改地址或协议并沿用旧密钥时，请先确认允许将旧密钥发往新地址后再试。";
@@ -333,7 +333,7 @@ export function mapErrorCodeToChinese(
       return "这张确认卡的状态刚刚变动过，已同步最新进度，请核对后再决定。";
     }
     if (context === "company_models") {
-      return "请先等正在运行的任务结束或暂停，再调整公司可用模型范围。";
+      return "请先等正在运行的任务结束或暂停，再调整已启用模型范围。";
     }
     if (context === "runtime_settings") {
       return "设置刚刚被更新过，或目标代理仍绑定着账号（请先改绑再删）。已为你同步最新配置。";
@@ -354,7 +354,7 @@ export function mapErrorCodeToChinese(
       return "规矩库刚刚有变动，或这条内容与现有规矩重复、已永久撤销过不可复活。已为你刷新最新规矩列表。";
     }
     if (context === "learning_memory") {
-      return "这条记录刚刚更新、已被晋升过，或所属部门已归档。已为你同步最新列表。";
+      return "这条记录刚刚更新、已被晋升过，或所属小组已归档。已为你同步最新列表。";
     }
     if (context === "learning_evolution") {
       return "这条改进建议的状态刚刚变化（例如试用已计次或已到期），或同主题已有更新版本。已为你刷新最新状态。";
@@ -369,7 +369,7 @@ export function mapErrorCodeToChinese(
       return "参考资料库已达上限（最多 200 份），请先移除不再需要的旧资料后再导入。";
     }
     if (context === "owner_org") {
-      return "这个部门还有没做完的工作或待你确认的卡片（或岗位状态刚变动），请先处理完再操作；已为你同步最新状态。";
+      return "这个小组还有没做完的工作或待你确认的卡片（或成员状态刚变动），请先处理完再操作；已为你同步最新状态。";
     }
     return "当前状态刚刚有新变化，已帮你同步到最新内容，请核对后再操作。";
   }
@@ -389,7 +389,7 @@ export function mapErrorCodeToChinese(
       return "安全保护拦截了这个地址：私有扩展仅限本机回环地址（127.0.0.1），禁止外部域名或附带参数。";
     }
     if (context === "owner_org") {
-      return "所选模型或工具能力不在公司允许范围内，或该岗位不可直接停用（总经理与部门负责人不可单独停用）。";
+      return "所选模型或工具能力不在已启用范围内，或该角色不可直接停用（派司与小组组长不可单独停用）。";
     }
     if (context === "api_discovery" || context === "api_test") {
       return "安全保护拦截了这个地址，请确认使用安全的线上网址或本机服务地址，且不要在网址里附带账号密码或参数。";
@@ -404,7 +404,7 @@ export function mapErrorCodeToChinese(
       return "独立内置浏览器当前未开启或不在可接管状态，已同步最新现场。";
     }
     if (context === "artifact_revise") {
-      return "当前安全规则或所选模型能力不允许直接续改这份文件，请确认总经理模型支持完整调度能力后再试。";
+      return "当前安全规则或所选模型能力不允许直接续改这份文件，请确认派司模型支持完整调度能力后再试。";
     }
     if (context === "learning_rule") {
       return "规矩内容包含敏感凭据或安全保护词，未予保存，请改成常规工作要求后再试。";
@@ -436,7 +436,7 @@ export function mapErrorCodeToChinese(
       return "未检测到需要改动的开关项，请重新确认后再保存。";
     }
     if (context === "artifact_revise") {
-      return "请先写明想怎么修改这份文件，再发给部门。";
+      return "请先写明想怎么修改这份文件，再发给小组。";
     }
     if (context === "browser_control" || context === "browser_release") {
       return "当前现场信息不完整，已为你刷新最新状态。";
@@ -460,7 +460,7 @@ export function mapErrorCodeToChinese(
       return "文件大小不能超过 4 MB，且文件名不能包含路径符号，请检查后重试。";
     }
     if (context === "owner_org") {
-      return "请把部门或岗位的名称、职责、人设和模型信息填写完整后再提交。";
+      return "请把小组或成员的名称、职责、人设和模型信息填写完整后再提交。";
     }
     return "填写的信息格式有误，请检查名称、接口地址、代理格式或必填项后再试。";
   }
@@ -485,7 +485,7 @@ export function mapErrorCodeToChinese(
       return "消息进度需要重新对齐，正在为你拉取最新记录。";
     case "not_found":
       return context === "onboarding"
-        ? "还没有建立公司，请先完成首次设置。"
+        ? "还没有完成初始设置，请先完成首次配置。"
         : "找不到这条记录，可能已经被更新或移除。";
     case "forbidden_port":
       return "这个地址使用了受保护端口，请更换其它可用端口。";

@@ -5,17 +5,17 @@ import type {
 /** Plain-words wording for the one-switch "full access" feature. No field names ever reach the screen. */
 
 export const COVER_TEXT: Readonly<Record<FullAccessCover, { readonly name: string; readonly help: string }>> = {
-  builtinBrowser: { name: "内置浏览器", help: "员工查资料、操作网页，不用再单独批准" },
-  assistantDesktop: { name: "助理电脑", help: "员工在 PiOS 自己的虚拟桌面里干活" },
-  hostControl: { name: "操作你这台电脑", help: "员工可以代替你动鼠标键盘" },
+  builtinBrowser: { name: "内置浏览器", help: "派司和成员查资料、操作网页，不用再单独批准" },
+  assistantDesktop: { name: "助理电脑", help: "派司和成员在 PiOS 自己的虚拟桌面里干活" },
+  hostControl: { name: "操作你这台电脑", help: "派司和成员可以代替你动鼠标键盘" },
   toolApprovals: { name: "工具类的确认", help: "平时要你点头的工具操作，自动放行" },
   computerApprovals: { name: "电脑类的确认", help: "操作电脑前要你点头的步骤，自动放行" },
-  orgApprovals: { name: "公司内部调整的确认", help: "调整部门和岗位前要你点头的步骤，自动放行" },
+  orgApprovals: { name: "小组与成员调整的确认", help: "调整小组和成员前要你点头的步骤，自动放行" },
 };
 
 export const ASK_TEXT: Readonly<Record<FullAccessAsk, { readonly name: string; readonly help: string }>> = {
-  outbound: { name: "对外发送", help: "给公司以外的人发邮件、消息，每次仍等你点头" },
-  question: { name: "向你提问", help: "员工需要你拿主意时，仍会停下来问你" },
+  outbound: { name: "对外发送", help: "给外部联系人发邮件、消息，每次仍等你点头" },
+  question: { name: "向你提问", help: "派司或成员需要你拿主意时，仍会停下来问你" },
 };
 
 export const GUARD_TEXT: Readonly<Record<FullAccessGuard, { readonly name: string; readonly help: string }>> = {
@@ -49,7 +49,7 @@ export function describeUnavailable(cover: FullAccessCover): UnavailableInfo {
 
 export function permissionErrorText(code: ErrorCode | "transport_error"): string {
   switch (code) {
-    case "denied": return "请先完成公司初始化，再来设置完全权限。";
+    case "denied": return "请先完成 PiOS 初始化，再来设置完全权限。";
     case "conflict":
     case "stale_version": return "完全权限刚刚有变动，请重新读取后再试。";
     case "busy": return "还有操作正在进行，请稍后再切换完全权限。";

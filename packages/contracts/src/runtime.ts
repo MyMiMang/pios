@@ -92,10 +92,28 @@ export type InstallProgress = Readonly<{
   phase: "downloading" | "verifying" | "extracting" | "ready" | "error";
   downloadedBytes: number; totalBytes: number | null;
 }>;
+export type CliQuotaWindow = "5h" | "weekly" | "daily" | "other";
+export type CliQuotaBucket = Readonly<{
+  id: string;
+  window: CliQuotaWindow;
+  label: string;
+  remainingPercent: number;
+  resetAt: string | null;
+}>;
+export type CliQuotaGroup = Readonly<{
+  name: string;
+  buckets: readonly CliQuotaBucket[];
+}>;
+export type CliAccountQuota = Readonly<{
+  tier: string | null;
+  fetchedAt: number;
+  groups: readonly CliQuotaGroup[];
+}>;
 export type CliAccountStatus = Readonly<{
   loggedIn: boolean; state: "unknown" | "logging_in" | "probing" | "logged_in" | "logged_out" | "error";
   lastCheckedAt: number | null; modelCount: number; error: import("./ipc.ts").ErrorCode | null;
-  readonly identity?: string | null; credentialsPresent?: boolean; models: readonly ModelDefinition[];
+  readonly identity?: string | null; readonly quota?: CliAccountQuota | null;
+  credentialsPresent?: boolean; models: readonly ModelDefinition[];
 }>;
 export type CliChannelStatus = Readonly<{
   installed: boolean; version: string | null; availableVersion: string | null;

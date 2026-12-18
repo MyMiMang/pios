@@ -23,6 +23,7 @@ for await (const raw of createInterface({ input: process.stdin })) {
   } else if (kind === "codex") {
     if (method === "initialize") ok({});
     if (method === "account/read") ok({ loggedIn: mode !== "logged-out" });
+    if (method === "account/rateLimits/read") fail({ code: -32601 });
     if (method === "model/list") {
       if (mode === "login") fail({ code: 401, message: "login required rate_limit " + secret });
       else if (mode === "rpc") fail({ code: 429, data: { retryAfterMs: 34000 } });

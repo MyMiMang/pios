@@ -250,7 +250,7 @@ function ModelFields({ status, actions, allowedModels, disabled: locked }: Hinds
           onChange={llmModel => void actions.configure({ llmModel })}
         />
         <span className="field-help">
-          自动选择会先试总经理的模型，再试已配置的其他可用 API 模型，可能产生费用。没有可用模型时，暂缓整理。
+          自动选择会先试派司的模型，再试已配置的其他可用 API 模型，可能产生费用。没有可用模型时，暂缓整理。
         </span>
       </div>
 

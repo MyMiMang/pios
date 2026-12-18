@@ -68,7 +68,7 @@ export function ChatImportPicker({
           {importing ? "正在安全保存副本…" : "+ 选择本机文件导入（单文件 ≤ 4 MB）"}
         </button>
         <div className="set-row-desc">
-          仅保存独立只读副本给部门参考，绝不修改你电脑里的原件；支持文本、Markdown、CSV、表格及常见小文档。
+          仅保存独立只读副本给派司和小组参考，绝不修改你电脑里的原件；支持文本、Markdown、CSV、表格及常见小文档。
         </div>
       </div>
 

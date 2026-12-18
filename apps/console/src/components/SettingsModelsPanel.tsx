@@ -8,7 +8,6 @@ import { ApiChannelComposer } from "./ApiChannelComposer.tsx";
 import { ApiChannelsManager } from "./ApiChannelsManager.tsx";
 import { CliToolsSection } from "./CliToolsSection.tsx";
 import { SettingsAllowedModelsCard } from "./SettingsAllowedModelsCard.tsx";
-import { SettingsProxiesCard } from "./SettingsProxiesCard.tsx";
 
 type ModelsSubTab = "api" | "cli";
 
@@ -68,7 +67,7 @@ export function SettingsModelsPanel({
         <div>
           <h1>模型与账号</h1>
           <p className="settings-sub">
-            一站管理直连 API、四大官方订阅工具、独立隔离账号与固定出口代理；所有密钥写入后均不回显。
+            一站管理直连 API、四大官方订阅工具、独立隔离账号与已启用模型；所有密钥写入后均不回显。
           </p>
         </div>
       </div>
@@ -136,8 +135,6 @@ export function SettingsModelsPanel({
             executive={executive}
             actions={actions}
           />
-
-          <SettingsProxiesCard runtimeView={runtimeView} actions={actions} />
         </div>
       )}
 
@@ -151,8 +148,6 @@ export function SettingsModelsPanel({
             execModelKey={execModelKey}
             onToggleCompanyModel={toggleCompanyModel}
           />
-
-          <SettingsProxiesCard runtimeView={runtimeView} actions={actions} />
         </div>
       )}
     </>

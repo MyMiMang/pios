@@ -64,7 +64,7 @@ export function FullAccessConfirmDialog({ open, state, actions, onClose }: FullA
       </div>
       <div className="dlg-body scroller" tabIndex={0} role="region" aria-label="权限范围与限制">
         <div id={summary} className="notice-box warn">
-          打开后，员工可以不再逐项问你，直接动手。你随时能在任何页面一键关回，关回后各项开关恢复到开启前的样子。
+          打开后，派司和各小组成员可以不再逐项问你，直接动手。你随时能在任何页面一键关回，关回后各项开关恢复到开启前的样子。
         </div>
         <section className="fa-group" data-fa-group="covers">
           <h2>会自动放行的</h2>

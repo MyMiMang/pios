@@ -52,7 +52,7 @@ export function createInitialDemoToolsAdmin(): {
     createdAt: now - 3_600_000,
   };
 
-  const sk1Body = "1. 所有活动排期必须逐项核对起止时间，严禁搭建、彩排与正式开场出现时间重叠。\n2. 涉及对外发送的邮件或联络文案，必须先核对是否标记「仅内部看」，未经老板确认绝不外发。\n3. 交付前在文末附一段三行以内的核心结论，方便老板 30 秒看完。";
+  const sk1Body = "1. 所有活动排期必须逐项核对起止时间，严禁搭建、彩排与正式开场出现时间重叠。\n2. 涉及对外发送的邮件或联络文案，必须先核对是否标记「仅内部看」，未经你确认绝不外发。\n3. 交付前在文末附一段三行以内的核心结论，方便你 30 秒看完。";
   const sk2Body = "1. 全文使用自然顺口的简体中文大白话，每句不超过 35 字。\n2. 不确定或未查证的数字必须直接标「待确认」，绝不自行估算编造。";
   const sk1Hash = pseudoSha256("publish-checklist@2:" + sk1Body);
   const sk2Hash = pseudoSha256("plain-chinese-style@1:" + sk2Body);
@@ -93,7 +93,7 @@ export function createInitialDemoToolsAdmin(): {
 
   const artifactBodies: Record<string, string> = {
     "file-schedule": `# 春季新品闭门品鉴会 · 活动排期核对表（第 2 版）\n\n> 已核对无时间冲突；所有对外通知均保留草稿未发送。\n\n| 时间节点 | 环节名称 | 执行安排与缓冲 |\n| --- | --- | --- |\n| 4 月 17 日 18:00 - 21:30 | 主舞台与视听进场搭建 | 提前一晚完工，彻底错开次日彩排 |\n| 4 月 18 日 10:00 - 13:00 | 全场灯光音响与动线彩排 | 留足 3 小时，现场问题当场修正 |\n| 4 月 18 日 13:30 - 14:00 | 180 位受邀伙伴签到体验 | 体验区提前 30 分钟开放 |\n| 4 月 18 日 14:00 - 16:00 | 新品闭门品鉴会正式开场 | 25 分钟主讲 + 实机体验 + 面对面交流 |`,
-    "file-plan": `# 「把复杂留给后台，把顺手还给你」春季新品闭门品鉴会全案（第 2 版）\n\n## 一、核心定位\n面向 180 位华东核心渠道与老客户代表，打造不浮夸、可上手体验的闭门品鉴会。\n\n## 二、流程节奏\n1. 13:30 签到与实机上手体验区开放\n2. 14:00 主题分享（25 分钟，讲清 3 个真实解决痛点的新能力）\n3. 14:40 分组深度体验与现场答疑\n4. 15:30 重点客户一对一交流与合作意向登记\n\n## 三、外发控制\n严格按老板要求，本案及展馆沟通文案全部仅存内部，未对外发出任何邮件或消息。`,
+    "file-plan": `# 「把复杂留给后台，把顺手还给你」春季新品闭门品鉴会全案（第 2 版）\n\n## 一、核心定位\n面向 180 位华东核心渠道与老客户代表，打造不浮夸、可上手体验的闭门品鉴会。\n\n## 二、流程节奏\n1. 13:30 签到与实机上手体验区开放\n2. 14:00 主题分享（25 分钟，讲清 3 个真实解决痛点的新能力）\n3. 14:40 分组深度体验与现场答疑\n4. 15:30 重点客户一对一交流与合作意向登记\n\n## 三、外发控制\n严格按你的要求，本案及展馆沟通文案全部仅存内部，未对外发出任何邮件或消息。`,
     "file-supply": `供应商名称,证照状态,剩余有效期,建议动作\n华盛印务,即将到期,18 天,本周提醒续期并补交回执\n星河搭建,即将到期,26 天,同步备选一家备用搭建方\n青蓝视听,正常有效,14 个月,正常合作\n明光舞美,正常有效,11 个月,正常合作`,
   };
 
@@ -402,8 +402,8 @@ export function createDemoToolsAdmin(deps: {
             [headId]: {
               roleId: headId, status: "done", statusLabel: "常设待命",
               task: head.responsibilities.join("；") || charter, hasBrowser: false, takeover: "idle",
-              docPreview: [`部门职责：${charter}`, `岗位人设：${head.persona}`],
-              steps: [`${deps.nowHHMM()} 由老板亲手成立常设部门「${dept.name}」并任命负责人`],
+              docPreview: [`小组职责：${charter}`, `组长风格：${head.persona}`],
+              steps: [`${deps.nowHHMM()} 由你创建专长小组「${dept.name}」并指定组长`],
             },
           },
         };
@@ -441,8 +441,8 @@ export function createDemoToolsAdmin(deps: {
               roleId, status: "working", statusLabel: "待命中",
               task: profile.responsibilities.join("；") || profile.hireReason,
               hasBrowser: false, takeover: "idle",
-              docPreview: [`已按老板配置就位，等待下发任务。`, `岗位风格：${profile.persona}`],
-              steps: [`${deps.nowHHMM()} 由老板直接招进「${dept.name}」`],
+              docPreview: [`已按你的配置就位，等待下发任务。`, `成员风格：${profile.persona}`],
+              steps: [`${deps.nowHHMM()} 由你直接加入「${dept.name}」`],
             },
           },
         };
@@ -486,7 +486,7 @@ export function createDemoToolsAdmin(deps: {
           ...st,
           snapshot: { ...st.snapshot, departments: nextDepts },
           scenes: sc
-            ? { ...st.scenes, [roleId]: { ...sc, task: profile.responsibilities.join("；") || sc.task, steps: [...sc.steps, `${deps.nowHHMM()} 老板调整了岗位职责与模型配置`] } }
+            ? { ...st.scenes, [roleId]: { ...sc, task: profile.responsibilities.join("；") || sc.task, steps: [...sc.steps, `${deps.nowHHMM()} 你调整了成员职责与模型配置`] } }
             : st.scenes,
         };
         deps.set(nextProj);

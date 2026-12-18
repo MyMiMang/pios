@@ -42,7 +42,7 @@ export function useDemoActions({
     setData(res.projection);
     setSelectedRoleId(res.newRoleId);
     setModal(null);
-    showToast(`已招进新员工「${input.name}」`);
+    showToast(`已添加成员「${input.name}」`);
   }, [transport, setData, setSelectedRoleId, setModal, showToast]);
 
   const swapRoleModel = useCallback(async (roleId: RoleId, model: ModelPick) => {
@@ -61,7 +61,7 @@ export function useDemoActions({
     if (sc.takeover === "idle" || sc.takeover === "returned") {
       setData(await transport.setTakeover(roleId, "taking"));
       window.setTimeout(async () => {
-        const taken = await transport.setTakeover(roleId, "taken", "你接手了浏览器画面，员工暂时停手等你操作");
+        const taken = await transport.setTakeover(roleId, "taken", "你接手了浏览器画面，成员暂时停手等你操作");
         setData(taken);
         showToast("现在由你直接操作网页，弄好点「交回给它继续」就行");
       }, 320);
@@ -163,7 +163,7 @@ export function useDemoActions({
       showToast("点「试用这条改进」再点「测一下效果」看看");
     } else if (scenario === "empty") {
       setView("chat");
-      showToast("已切换到空公司，直接跟总经理说话试试");
+      showToast("已切换到空白工作区，直接跟派司说话试试");
     } else if (scenario === "pause") {
       setView("chat");
       showToast("点第一张卡片上的「暂停」，看第二件事照常完成");

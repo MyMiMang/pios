@@ -47,7 +47,7 @@ export function HindsightModelPicker({ id, models, value, disabled = false, onCh
             onClick={() => pick(null)}
           >
             <strong>自动选择（默认）</strong>
-            <span>优先用总经理的模型，可能产生费用</span>
+            <span>优先用派司的模型，可能产生费用</span>
           </button>
           {models.map(m => {
             const active = same(value, m);

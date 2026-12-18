@@ -20,6 +20,7 @@ export * from "./protocol.ts";
 export { endpoint, channelDefinition, createCatalog, lookup, solve } from "./catalog.ts";
 export { createAccounts, fixedEgress, type RuntimeFiles } from "./settings.ts";
 export { accountIdentity, RuntimeError } from "./guard.ts";
+export { parseAntigravityQuota, parseCodexQuota } from "./cli-quota.ts";
 export { normalizeApiEndpoint, modelsListUrl } from "./discovery.ts";
 export { allowedTools, assertTool, validateArguments } from "./policy.ts";
 export { createRunSession } from "./session.ts";

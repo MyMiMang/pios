@@ -1,0 +1,168 @@
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { parseMarkdownBlocks, safeHttpUrl } from "../api/markdown-parse.ts";
+
+interface MarkdownTextProps {
+  readonly text: string;
+}
+
+const INLINE_PATTERN = /(`[^`\n]+`|\[[^\]\n]+\]\([^)\n]+\)|\*\*[^*\n]+?\*\*|~~[^~\n]+?~~|\*(?!\s)[^*\n]+?(?<!\s)\*)/;
+
+function renderInline(text: string, depth = 0): ReactNode {
+  if (!text || depth > 4) return text;
+  const nodes: ReactNode[] = [];
+  let rest = text;
+  let seq = 0;
+
+  while (rest.length > 0) {
+    const match = INLINE_PATTERN.exec(rest);
+    if (!match || match.index === undefined) {
+      nodes.push(rest);
+      break;
+    }
+    if (match.index > 0) nodes.push(rest.slice(0, match.index));
+    const token = match[0];
+    const key = `in-${depth}-${seq++}`;
+
+    if (token.startsWith("`") && token.endsWith("`")) {
+      nodes.push(<code key={key} className="md-inline-code">{token.slice(1, -1)}</code>);
+    } else if (token.startsWith("[")) {
+      const linkMatch = /^\[([^\]\n]+)\]\(([^)\n]+)\)$/.exec(token);
+      const href = linkMatch ? safeHttpUrl(linkMatch[2]!) : null;
+      if (linkMatch && href) {
+        nodes.push(
+          <a key={key} className="md-link" href={href} target="_blank" rel="noopener noreferrer">
+            {renderInline(linkMatch[1]!, depth + 1)}
+          </a>,
+        );
+      } else {
+        nodes.push(token);
+      }
+    } else if (token.startsWith("**") && token.endsWith("**")) {
+      nodes.push(<strong key={key}>{renderInline(token.slice(2, -2), depth + 1)}</strong>);
+    } else if (token.startsWith("~~") && token.endsWith("~~")) {
+      nodes.push(<del key={key}>{renderInline(token.slice(2, -2), depth + 1)}</del>);
+    } else if (token.startsWith("*") && token.endsWith("*")) {
+      nodes.push(<em key={key}>{renderInline(token.slice(1, -1), depth + 1)}</em>);
+    } else {
+      nodes.push(token);
+    }
+    rest = rest.slice(match.index + token.length);
+  }
+
+  return nodes.length === 1 ? nodes[0] : nodes;
+}
+
+function CodeFence({ lang, code }: { readonly lang: string; readonly code: string }) {
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<number | null>(null);
+
+  useEffect(() => () => {
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+  }, []);
+
+  const handleCopy = () => {
+    if (!navigator.clipboard?.writeText) return;
+    void navigator.clipboard.writeText(code).then(() => {
+      setCopied(true);
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+      timerRef.current = window.setTimeout(() => {
+        setCopied(false);
+        timerRef.current = null;
+      }, 1800);
+    }).catch(() => {});
+  };
+
+  return (
+    <div className="md-code-block">
+      <div className="md-code-head">
+        <span className="md-code-lang">{lang || "text"}</span>
+        <button type="button" className="md-copy-btn" onClick={handleCopy}>
+          {copied ? "已复制" : "复制"}
+        </button>
+      </div>
+      <pre className="md-code-pre scroller"><code>{code}</code></pre>
+    </div>
+  );
+}
+
+function renderLinesWithBreaks(lines: readonly string[]): ReactNode {
+  return lines.map((line, idx) => (
+    <Fragment key={idx}>
+      {idx > 0 && <br />}
+      {renderInline(line)}
+    </Fragment>
+  ));
+}
+
+export function MarkdownText({ text }: MarkdownTextProps) {
+  const blocks = parseMarkdownBlocks(text);
+  if (blocks.length === 0) return null;
+
+  return (
+    <div className="md-root">
+      {blocks.map((block, idx) => {
+        const key = `b-${idx}`;
+        switch (block.kind) {
+          case "heading": {
+            const cls = `md-h md-h${block.level}`;
+            if (block.level === 1) return <h3 key={key} className={cls}>{renderInline(block.text)}</h3>;
+            if (block.level === 2) return <h4 key={key} className={cls}>{renderInline(block.text)}</h4>;
+            if (block.level === 3) return <h5 key={key} className={cls}>{renderInline(block.text)}</h5>;
+            return <h6 key={key} className={cls}>{renderInline(block.text)}</h6>;
+          }
+          case "code":
+            return <CodeFence key={key} lang={block.lang} code={block.code} />;
+          case "hr":
+            return <hr key={key} className="md-hr" />;
+          case "quote":
+            return <blockquote key={key} className="md-quote">{renderLinesWithBreaks(block.lines)}</blockquote>;
+          case "table":
+            return (
+              <div key={key} className="md-table-wrap scroller" tabIndex={0} role="region" aria-label="表格内容">
+                <table className="md-table">
+                  <thead>
+                    <tr>
+                      {block.headers.map((h, ci) => (
+                        <th key={ci} scope="col" style={{ textAlign: block.aligns[ci] }}>{renderInline(h)}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {block.rows.map((row, ri) => (
+                      <tr key={ri}>
+                        {row.map((cell, ci) => (
+                          <td key={ci} style={{ textAlign: block.aligns[ci] }}>{renderInline(cell)}</td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            );
+          case "list": {
+            const ListTag = block.ordered ? "ol" : "ul";
+            return (
+              <ListTag key={key} className={block.ordered ? "md-ol" : "md-ul"}>
+                {block.items.map((item, li) => {
+                  const SubTag = item.childOrdered ? "ol" : "ul";
+                  return (
+                    <li key={li}>
+                      {renderInline(item.text)}
+                      {item.children.length > 0 && (
+                        <SubTag className={item.childOrdered ? "md-ol" : "md-ul"}>
+                          {item.children.map((sub, si) => <li key={si}>{renderInline(sub)}</li>)}
+                        </SubTag>
+                      )}
+                    </li>
+                  );
+                })}
+              </ListTag>
+            );
+          }
+          case "paragraph":
+            return <p key={key} className="md-p">{renderLinesWithBreaks(block.lines)}</p>;
+        }
+      })}
+    </div>
+  );
+}

@@ -8,6 +8,7 @@ export type DesktopHandle = Readonly<{
   ready(signal: AbortSignal): Promise<void>; close(): Promise<void>;
 }>;
 export interface DesktopEngine {
+  readonly managed?: boolean;
   available?(): boolean;
   busy?(): boolean;
   /** Return an owned handle at launch, not an arbitrary resource lookup by a supplied name. */
@@ -45,7 +46,7 @@ export function desktops(engine: DesktopEngine | undefined, capture: (runId: Run
     return record.handle.driver;
   }
   const tools: Specification[] = [
-    spec("desktop.attach", "经确认后连接老板已开启的助理电脑，仅限本次尝试。不能开机或使用本机。", {}, [], a => {
+    spec("desktop.attach", "经确认后连接或按需启动独立助理电脑，仅限本次尝试，不使用本机。", {}, [], a => {
       const current = requireEngine(a);
       const { instanceId, execSessionId } = a.context;
       const identity = Object.freeze({
@@ -55,13 +56,13 @@ export function desktops(engine: DesktopEngine | undefined, capture: (runId: Run
       const runId = a.target.runId;
       const validate = () => {
         requireEngine(a);
-        guard(current.available?.() ?? true, "desktop_unavailable", "unavailable");
         guard(!owned.has(runId), "desktop_exists", "conflict");
         guard(!current.busy?.(), "desktop_busy", "conflict");
+        guard(current.available?.() ?? true, "desktop_unavailable", "unavailable");
       };
       validate();
       return {
-        authorization: approval("tool", "连接本次独立助理桌面", { resource: identity.name }),
+        authorization: approval("tool", "启动并连接独立助理桌面", { resource: identity.name }),
         validate,
         async dispatch() {
           validate();
@@ -71,7 +72,7 @@ export function desktops(engine: DesktopEngine | undefined, capture: (runId: Run
           const record = { handle, session: execSessionId, ready: false };
           owned.set(runId, record);
           try {
-            await driverCall(a.context.abortSignal, signal => handle.ready(signal));
+            await driverCall(a.context.abortSignal, signal => handle.ready(signal), 60_000);
             requireEngine(a);
             guard(handle.driver.version === "0.76.3" && owned.get(runId) === record, "wrong_desktop");
             record.ready = true;

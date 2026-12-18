@@ -1,0 +1,417 @@
+/* Clean flat Codex/ChatGPT-desktop inspired Settings Workbench */
+:root {
+  --line-subtle: rgba(20, 22, 26, 0.08);
+  --switch-blue: #007AFF;
+  --switch-track-off: rgba(20, 22, 26, 0.16);
+  --nav-pill-active: rgba(20, 22, 26, 0.075);
+}
+
+:root[data-theme="dark"],
+:root:has(> head > meta[name="color-scheme"][content="dark"]) {
+  --line-subtle: rgba(255, 255, 255, 0.085);
+  --switch-blue: #0A84FF;
+  --switch-track-off: rgba(255, 255, 255, 0.18);
+  --nav-pill-active: rgba(255, 255, 255, 0.09);
+}
+
+.settings-shell {
+  grid-template-columns: 248px minmax(0, 1fr);
+  background: var(--bg-surface);
+}
+
+.settings-nav {
+  background: var(--bg-sidebar);
+  border-right: 1px solid var(--line-subtle);
+  padding: 14px 12px 24px;
+  gap: 2px;
+}
+.settings-nav-top-mobile {
+  display: flex;
+  flex-direction: column;
+}
+.settings-nav-scroll {
+  display: flex;
+  flex-direction: column;
+}
+
+.settings-back {
+  height: 34px;
+  padding: 0 10px;
+  margin-bottom: 10px;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  border-radius: 9px;
+  color: var(--text-secondary);
+  font-size: 13.5px;
+  font-weight: 550;
+  transition: background 120ms ease, color 120ms ease;
+}
+.settings-back:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.settings-search-box {
+  position: relative;
+  margin-bottom: 14px;
+}
+.settings-search-box svg {
+  position: absolute;
+  left: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 14px;
+  height: 14px;
+  color: var(--text-tertiary);
+  pointer-events: none;
+}
+.settings-search-input {
+  width: 100%;
+  height: 33px;
+  padding: 0 28px 0 30px;
+  border-radius: 9px;
+  border: 1px solid var(--line-subtle);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 13px;
+  outline: none;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+.settings-search-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.settings-search-input::placeholder {
+  color: var(--text-tertiary);
+}
+.settings-search-clear {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: var(--text-tertiary);
+  font-size: 13px;
+}
+.settings-search-clear:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.settings-nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 12px;
+}
+.settings-nav-group-label {
+  padding: 4px 10px 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-tertiary);
+  letter-spacing: 0.01em;
+}
+.settings-nav-btn {
+  padding: 8px 10px;
+  border-radius: 9px;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  transition: background 120ms ease, color 120ms ease;
+}
+.settings-nav-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.settings-nav-btn[aria-current="true"] {
+  background: var(--nav-pill-active);
+  color: var(--text-primary);
+  font-weight: 600;
+  box-shadow: none;
+}
+.settings-nav-btn[aria-current="true"] svg {
+  color: var(--text-primary);
+  opacity: 1;
+}
+.settings-nav-empty {
+  padding: 16px 10px;
+  font-size: 12.5px;
+  color: var(--text-tertiary);
+  text-align: center;
+}
+
+.settings-body {
+  background: var(--bg-surface);
+  padding: 36px 40px 72px;
+}
+
+.settings-inner {
+  max-width: 720px;
+  margin: 0 auto;
+  gap: 26px;
+}
+.settings-inner:has(> .ds-page) {
+  max-width: 840px;
+}
+.settings-inner:has(> .models-tabpanel) {
+  max-width: 760px;
+}
+
+.settings-inner h1 {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 650;
+  letter-spacing: -0.025em;
+  line-height: 1.25;
+}
+.settings-sub {
+  margin: 6px 0 0;
+  font-size: 13.5px;
+  color: var(--text-secondary);
+  line-height: 1.6;
+}
+
+/* Flatten heavy nested outer cards inside Settings into calm horizontal sections */
+.settings-inner > .set-card,
+.settings-inner .models-tabpanel > .set-card,
+.settings-inner .ds-page > .set-card,
+.settings-inner .set-section {
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 20px 0 0;
+  border-top: 1px solid var(--line-subtle);
+  gap: 14px;
+}
+
+.settings-inner .set-card-title,
+.settings-inner .set-section-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  letter-spacing: 0.01em;
+}
+
+.settings-inner .set-row {
+  padding: 14px 0;
+  border-top: 1px solid var(--line-subtle);
+  gap: 20px;
+}
+.settings-inner .set-row:first-of-type {
+  border-top: none;
+  padding-top: 2px;
+}
+.settings-inner .set-row-name {
+  font-size: 14px;
+  font-weight: 550;
+  color: var(--text-primary);
+}
+.settings-inner .set-row-desc {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  margin-top: 3px;
+  line-height: 1.55;
+}
+
+/* Clean macOS/iOS-style toggle switches in Settings */
+.settings-inner .switch-btn {
+  width: 40px;
+  height: 24px;
+  border: none;
+  background: var(--switch-track-off);
+}
+.settings-inner .switch-btn::after {
+  top: 2px;
+  left: 2px;
+  width: 20px;
+  height: 20px;
+}
+.settings-inner .switch-btn[aria-checked="true"] {
+  background: var(--switch-blue);
+}
+.settings-inner .switch-btn[aria-checked="true"]::after {
+  transform: translateX(16px);
+}
+
+/* Flat Full Access row inside General settings */
+.settings-inner .fa-card {
+  background: transparent;
+  border: none;
+  border-top: 1px solid var(--line-subtle);
+  border-radius: 0;
+  box-shadow: none;
+  padding: 18px 0 0;
+}
+.settings-inner .fa-card.is-on {
+  background: transparent;
+  border-top-color: var(--warn-border);
+}
+.settings-inner .fa-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+.settings-inner .fa-desc {
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+.settings-inner .fa-switch {
+  width: 44px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  background: var(--switch-track-off);
+  color: transparent;
+  overflow: hidden;
+}
+.settings-inner .fa-switch::after {
+  top: 3px;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  transition: transform 160ms ease;
+}
+.settings-inner .fa-switch[aria-checked="true"] {
+  background: var(--switch-blue);
+  padding: 0;
+  color: transparent;
+}
+.settings-inner .fa-switch[aria-checked="true"]::after {
+  left: 3px;
+  transform: translateX(18px);
+}
+.settings-inner .fa-switch-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Engine capability flat rows */
+.engine-flat-list {
+  display: flex;
+  flex-direction: column;
+}
+.engine-flat-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line-subtle);
+}
+.engine-flat-row:first-child {
+  border-top: none;
+  padding-top: 2px;
+}
+.engine-flat-main {
+  min-width: 0;
+  flex: 1;
+}
+.engine-flat-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.engine-flat-head strong {
+  font-size: 14px;
+  font-weight: 550;
+}
+
+/* Keep crisp separation on inner item cards inside flat sections */
+.settings-inner .saved-channel-card,
+.settings-inner .cli-tool-card,
+.settings-inner .admin-item-card,
+.settings-inner .memory-item-card,
+.settings-inner .inline-form-box {
+  background: var(--bg-canvas);
+  border-color: var(--line-subtle);
+  box-shadow: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-inner .switch-btn,
+  .settings-inner .switch-btn::after,
+  .settings-inner .fa-switch,
+  .settings-inner .fa-switch::after {
+    transition: none;
+  }
+}
+
+@media (max-width: 768px) {
+  .settings-shell {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .settings-nav {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 10px 12px;
+    gap: 8px;
+    overflow: visible;
+    border-right: none;
+    border-bottom: 1px solid var(--line-subtle);
+  }
+  .settings-nav-top-mobile {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .settings-back {
+    margin-bottom: 0;
+    height: 32px;
+    padding: 0 8px;
+    flex-shrink: 0;
+  }
+  .settings-search-box {
+    margin-bottom: 0;
+    flex: 1;
+    min-width: 0;
+  }
+  .settings-nav-scroll {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    overflow-x: auto;
+    padding-bottom: 2px;
+  }
+  .settings-nav-group {
+    display: contents;
+  }
+  .settings-nav-group-label {
+    display: none;
+  }
+  .settings-nav-btn {
+    padding: 6px 10px;
+    font-size: 12.5px;
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+  .settings-body {
+    padding: 20px 16px 48px;
+  }
+  .settings-inner h1 {
+    font-size: 20px;
+  }
+  .settings-inner .fa-head {
+    flex-direction: row;
+    align-items: center;
+  }
+  .settings-inner .fa-switch {
+    width: 44px;
+  }
+  .engine-flat-row {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+  }
+}

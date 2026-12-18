@@ -10,6 +10,7 @@ import {
 } from "../api/model-presets.ts";
 import type { ModelWorkbenchActions } from "../state/useModelWorkbenchActions.ts";
 import { ChannelFailoverPanel, describeAccountCooldown } from "./ChannelFailoverPanel.tsx";
+import { CliAccountQuotaBar } from "./CliAccountQuotaBar.tsx";
 import { CustomProxyPicker } from "./CustomProxyPicker.tsx";
 import { GoToProxyButton, NetworkRetryHint } from "./NetworkRetryHint.tsx";
 
@@ -312,6 +313,7 @@ export function CliToolCard({
                   <div className="cli-account-info">
                     <div className="saved-channel-title-row">
                       <strong>{displayName}</strong>
+                      {accSt?.quota?.tier && <span className="tag tag-accent">{accSt.quota.tier}</span>}
                       {showNoteTag && <span className="tag">备注：{acc.id}</span>}
                       {acc.active && <span className="tag tag-ok">当前首选</span>}
                       {cool && (
@@ -367,7 +369,7 @@ export function CliToolCard({
                             disabled={cardBusy || hasBusyOp}
                             onClick={() => void actions.probeCli(acc.channel, acc.id, true)}
                           >
-                            {isThisProbing ? "检测中…" : (accSt?.loggedIn ? "刷新模型" : "检测状态")}
+                            {isThisProbing ? "刷新中…" : (accSt?.loggedIn ? "刷新模型与额度" : "检测状态")}
                           </button>
                         )}
                         {!acc.active && (
@@ -421,6 +423,9 @@ export function CliToolCard({
                       </>
                     )}
                   </div>
+                  {accSt?.quota && accSt.quota.groups.length > 0 && (
+                    <CliAccountQuotaBar accKey={accKey} quota={accSt.quota} />
+                  )}
                 </div>
               );
             })}
@@ -504,7 +509,7 @@ export function CliToolCard({
                 className="btn btn-sm btn-ghost"
                 onClick={() => void handleEnableAll()}
               >
-                全部启用到公司
+                全部启用
               </button>
             )}
           </div>
@@ -534,7 +539,7 @@ export function CliToolCard({
                             finally { setTogglingKey(null); }
                           }}
                         >
-                          {isExec ? "总经理使用中" : (enabled ? "公司已启用" : "+ 启用到公司")}
+                          {isExec ? "派司使用中" : (enabled ? "已启用" : "+ 启用")}
                         </button>
                       )}
                     </div>

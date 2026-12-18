@@ -93,11 +93,11 @@ export function RoleProfileFormFields({
     <>
       <div className="role-cap-box" data-role-model-picker="true">
         <span className="field-label" style={{ gap: 2 }}>
-          <span>选用模型（仅限公司已启用模型）</span>
+          <span>选用模型（仅限已启用模型）</span>
         </span>
         {flatModels.length === 0 ? (
           <div className="notice-box warn">
-            公司还没有启用的模型，请先去「设置 › 模型与账号」勾选启用至少一个模型后再创建或修改岗位。
+            还没有启用的模型，请先去「设置 › 模型与账号」勾选启用至少一个模型后再创建或修改成员。
           </div>
         ) : (
           <>

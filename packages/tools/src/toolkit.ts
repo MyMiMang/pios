@@ -161,7 +161,7 @@ export function createToolKit(files: ToolFiles, ledger: ToolLedger, drivers: Too
       ({ available, detail: available ? detail : missing, reason: available ? null : reason });
     const status = desktopStatus ? desktopStatus() : missingDesktop();
     const assistantDesktop = status.available ? status :
-      drivers.desktop && (drivers.desktop.available?.() ?? true)
+      drivers.desktop && !(desktopStatus && drivers.desktop.managed) && (drivers.desktop.available?.() ?? true)
         ? { available: true, detail: "已接入独立桌面", reason: null }
         : status;
     return {

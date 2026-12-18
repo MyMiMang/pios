@@ -46,7 +46,7 @@ export function applySubmitMessage(
           role: "gm",
           time,
           gmModelLabel: gmLabel,
-          text: "记下了！我已经写进「成长 › 我定过的规矩」里，从现在开始所有部门照着办，不合适随时可以关掉或删掉。",
+          text: "记下了！我已经写进「成长 › 我定过的规矩」里，从现在开始派司和所有小组照着办，不合适随时可以关掉或删掉。",
         },
       ],
     };
@@ -62,7 +62,7 @@ export function applySubmitMessage(
           ...state.missionNotes,
           [targetMissionId]: {
             missionId: targetMissionId,
-            latestUpdate: `刚收到你的补充：「${text}」，负责人已经转给团队按新要求调整。`,
+            latestUpdate: `刚收到你的补充：「${text}」，组长已经转给成员按新要求调整。`,
             updatedAt: time,
             gmSnapshotLabel: oldNote?.gmSnapshotLabel ?? gmLabel,
           },
@@ -269,7 +269,7 @@ export function applyPauseMission(
         [doneId]: {
           artifactId: doneId,
           projectTitle: other.title,
-          author: "运营部 · 分析员 & 撰稿员",
+          author: "运营小组 · 分析员 & 撰稿员",
           modelUsed: "GPT-5.4 Codex + Claude Opus 4.6",
           updatedAt: time,
           summary: "核心结论：Q1 华东客户续费波动主要出在售后响应和定制确认偏慢，已附上 3 条下季度可直接执行的改进办法。",

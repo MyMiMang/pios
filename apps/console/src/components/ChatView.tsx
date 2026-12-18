@@ -5,10 +5,12 @@ import type {
 import { findCatalogModel, formatThinkingLabel, type ChannelOption } from "../api/catalog.ts";
 import { toImportedFileRef } from "../api/tools-admin-format.ts";
 import type { ConsoleProjection, StreamDraft } from "../api/types.ts";
-import { InlineConfirmCard, ModelReceiptBar, StreamingReplyCard, UnresolvedEffectCard } from "./ChatCards.tsx";
+import { InlineConfirmCard, ModelReceiptBar, StreamingReplyCard, ThinkingIndicator, UnresolvedEffectCard } from "./ChatCards.tsx";
 import { ChatImportPicker } from "./ChatImportPicker.tsx";
 import { ChevronDownIcon, ClipIcon, SplitIcon } from "./Icons.tsx";
+import { MarkdownText } from "./MarkdownText.tsx";
 import { ModelPickerPopover } from "./ModelPickerPopover.tsx";
+import { PixelCatAvatar } from "./PixelCatAvatar.tsx";
 
 interface ChatViewProps {
   readonly isDemo: boolean;
@@ -172,9 +174,9 @@ export function ChatView({
         <div className="chat-stream">
           {data.chat.length === 0 && activeStreams.length === 0 ? (
             <div className="welcome-empty">
-              <div className="gm-orb" style={{ width: 42, height: 42, borderRadius: 12, fontSize: 16 }}>总</div>
-              <h2>你好，我是你的总经理</h2>
-              <p>不用预先建部门，也不用管怎么分工。想聊什么直接说；有事要落地，我来建部门、挑合适的员工同步做完交给你。</p>
+              <PixelCatAvatar variant="pios" size="lg" />
+              <h2>你好，我是派司</h2>
+              <p>想聊什么直接说；有复杂的事要落地，我来按需拉起专长小组一起做完交给你。</p>
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "center", marginTop: 6 }}>
                 <button
                   type="button"
@@ -251,9 +253,17 @@ export function ChatView({
 
                 return (
                   <div key={item.id} className="msg-gm" data-chat-item={item.id}>
-                    <div className="gm-orb" aria-hidden="true">总</div>
+                    <PixelCatAvatar variant="pios" size="md" thinking={Boolean(item.isPending)} />
                     <div className="msg-gm-body">
-                      <div className={`msg-gm-prose${item.isError ? " is-error-prose" : ""}`}>{item.text}</div>
+                      {item.isPending ? (
+                        <ThinkingIndicator />
+                      ) : item.isError ? (
+                        <div className="msg-gm-prose is-error-prose">{item.text}</div>
+                      ) : (
+                        <div className="msg-gm-prose">
+                          <MarkdownText text={item.text} />
+                        </div>
+                      )}
 
                       {mission && (
                         <div className={`progress-card${isPaused || isPausing ? " is-paused" : ""}`} data-proj-id={mission.id}>
@@ -272,7 +282,7 @@ export function ChatView({
                                       ? "正在安全停下…"
                                       : isPaused
                                         ? (hasUnresolved ? "已暂停 · 有结果待核实" : "已暂停")
-                                        : `正在做 · ${dept ? dept.specialists.length : 0} 位员工干活中`}
+                                        : `正在做 · ${dept ? dept.specialists.length : 0} 位成员协作中`}
                               </span>
                             </div>
                             <div className="pc-actions">
@@ -467,7 +477,7 @@ export function ChatView({
             placeholder={
               replyMission
                 ? "输入想补充给这个项目的要求…"
-                : "直接跟总经理说，聊想法、安排做事，或定条规矩…"
+                : "直接跟派司说，聊想法、安排做事，或记下偏好…"
             }
           />
 

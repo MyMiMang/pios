@@ -12,7 +12,7 @@ import type {
 import type { PrivateScopeOption } from "./learning-format.ts";
 
 export type NavView = "chat" | "departments" | "files" | "growth";
-export type SettingsTab = "models" | "tools" | "computer" | "memory" | "about";
+export type SettingsTab = "general" | "models" | "proxies" | "tools" | "computer" | "skills" | "memory" | "about";
 export type ThemePref = "light" | "dark" | "system";
 export type TakeoverState = "idle" | "taking" | "taken" | "returning" | "returned";
 

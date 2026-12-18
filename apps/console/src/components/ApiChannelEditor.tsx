@@ -313,7 +313,7 @@ export function ApiChannelEditor({ channel, runtimeView, actions, onClose }: Api
         <button type="button" className="btn btn-sm" disabled={working} onClick={addManual}>添加</button>
       </div>
       <span className="field-help">
-        正被公司启用清单或员工使用的型号不能直接移除；请先给相关岗位换个模型、并取消启用，再回来移除。
+        正被已启用清单、派司或成员使用的型号不能直接移除；请先给相关成员换个模型、并取消启用，再回来移除。
       </span>
 
       {formError && <div className="notice-box warn" role="alert" data-edit-error="true">{formError}</div>}

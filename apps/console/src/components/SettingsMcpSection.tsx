@@ -401,7 +401,7 @@ export function SettingsMcpSection({
 
       {extensions.length === 0 ? (
         <div className="notice-box" style={{ textAlign: "center" }}>
-          还没有登记本机私有扩展。需要让部门读取本地业务系统数据时，点右上角「+ 新增私有扩展」即可接入。
+          还没有登记本机私有扩展。需要让小组读取本地业务系统数据时，点右上角「+ 新增私有扩展」即可接入。
         </div>
       ) : (
         <div className="admin-item-list">

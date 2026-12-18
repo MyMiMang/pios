@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   PRODUCT_MANIFEST as product, type CliStatus, type Company, type HostDriverStatus,
   type McpExtensionView, type MemoryId, type MemoryPartition, type MemoryView, type PrivateScope,
@@ -6,19 +6,26 @@ import {
   type ToolSwitches,
 } from "@pios/contracts";
 import type { PrivateScopeOption } from "../api/learning-format.ts";
+import type { JumpTarget } from "../api/permissions-format.ts";
 import type { ConsoleSettings, SettingsTab, ThemePref } from "../api/types.ts";
 import { requestFullAccessFocus, subscribeFullAccessFocus } from "../state/full-access-focus.ts";
 import { subscribeProxySetup } from "../state/proxy-shortcut.ts";
+import type { DesktopActions } from "../state/useDesktopActions.ts";
+import type { HindsightActions } from "../state/useHindsightActions.ts";
 import type { ModelWorkbenchActions } from "../state/useModelWorkbenchActions.ts";
 import type { PermissionsActions } from "../state/usePermissionsActions.ts";
-import type { HindsightActions } from "../state/useHindsightActions.ts";
 import type { ToolsAdminActions } from "../state/useToolsAdminActions.ts";
 import { FullAccessBadge } from "./FullAccessBadge.tsx";
-import { ArrowLeftIcon, CpuIcon, DbIcon, InfoIcon, MonitorIcon } from "./Icons.tsx";
-import type { DesktopActions } from "../state/useDesktopActions.ts";
+import {
+  ArrowLeftIcon, BookIcon, CpuIcon, DbIcon, GlobeIcon, InfoIcon,
+  MonitorIcon, SearchIcon, SlidersIcon, WrenchIcon,
+} from "./Icons.tsx";
 import { SettingsDesktopPanel } from "./SettingsDesktopPanel.tsx";
+import { SettingsGeneralPanel } from "./SettingsGeneralPanel.tsx";
 import { SettingsMemoryPanel } from "./SettingsMemoryPanel.tsx";
 import { SettingsModelsPanel } from "./SettingsModelsPanel.tsx";
+import { SettingsProxiesCard } from "./SettingsProxiesCard.tsx";
+import { SettingsSkillsSection } from "./SettingsSkillsSection.tsx";
 import { SettingsToolsPanel } from "./SettingsToolsPanel.tsx";
 
 interface SettingsWorkbenchProps {
@@ -69,6 +76,44 @@ interface SettingsWorkbenchProps {
   readonly onRevokeMemory: (id: MemoryId, expectedRev: number, isPrivateSource?: boolean) => Promise<boolean>;
 }
 
+interface NavItemDef {
+  readonly id: SettingsTab;
+  readonly label: string;
+  readonly keywords: string;
+  readonly icon: React.ReactNode;
+}
+
+interface NavGroupDef {
+  readonly heading: string;
+  readonly items: readonly NavItemDef[];
+}
+
+const NAV_GROUPS: readonly NavGroupDef[] = [
+  {
+    heading: "常规与能力",
+    items: [
+      { id: "general", label: "常规与权限", keywords: "外观 主题 浅色 深色 权限 完全权限 完整访问 确认 外发 文件 底线", icon: <SlidersIcon /> },
+      { id: "tools", label: "工具与本机", keywords: "工具 浏览器 本机 操控 驱动 扩展 mcp 引擎", icon: <WrenchIcon /> },
+      { id: "computer", label: "助理电脑", keywords: "电脑 桌面 虚拟 镜像 画面 开机 接管", icon: <MonitorIcon /> },
+      { id: "skills", label: "技能库", keywords: "技能 规范 清单 版本 模板", icon: <BookIcon /> },
+    ],
+  },
+  {
+    heading: "模型与连接",
+    items: [
+      { id: "models", label: "模型与账号", keywords: "模型 渠道 账号 api 反重力 antigravity codex claude opencode 额度 切号", icon: <CpuIcon /> },
+      { id: "proxies", label: "固定代理", keywords: "代理 proxy 出口 节点 网络", icon: <GlobeIcon /> },
+    ],
+  },
+  {
+    heading: "数据与系统",
+    items: [
+      { id: "memory", label: "记忆与数据", keywords: "记忆 数据 hindsight 语义 检索 脱敏 经验 规矩", icon: <DbIcon /> },
+      { id: "about", label: "关于 PiOS", keywords: "关于 版本 隔离 开源 更新", icon: <InfoIcon /> },
+    ],
+  },
+];
+
 export function SettingsWorkbench({
   isDemo,
   activeTab,
@@ -101,63 +146,122 @@ export function SettingsWorkbench({
   onPromoteMemory,
   onRevokeMemory,
 }: SettingsWorkbenchProps) {
-  // Download-failure shortcuts live on other tabs; bring the user to the fixed-proxy area.
+  const [navQuery, setNavQuery] = useState("");
+
   useEffect(() => subscribeProxySetup(() => {
-    if (activeTab !== "models") onSelectTab("models");
+    if (activeTab !== "proxies") onSelectTab("proxies");
   }), [activeTab, onSelectTab]);
 
-  // A request from the strip below may arrive while another tab is showing.
   useEffect(() => subscribeFullAccessFocus(() => {
-    if (activeTab !== "tools") onSelectTab("tools");
+    if (activeTab !== "general") onSelectTab("general");
   }), [activeTab, onSelectTab]);
 
-  const groups: readonly { readonly id: SettingsTab; readonly label: string; readonly icon: React.ReactNode }[] = [
-    { id: "models", label: "模型与账号", icon: <CpuIcon /> },
-    { id: "tools", label: "工具与电脑", icon: <MonitorIcon /> },
-    { id: "computer", label: "电脑", icon: <MonitorIcon /> },
-    { id: "memory", label: "记忆与数据", icon: <DbIcon /> },
-    { id: "about", label: "关于 PiOS", icon: <InfoIcon /> },
-  ];
+  const filteredGroups = useMemo(() => {
+    const q = navQuery.trim().toLowerCase();
+    if (!q) return NAV_GROUPS;
+    return NAV_GROUPS
+      .map(group => ({
+        ...group,
+        items: group.items.filter(
+          item => item.label.toLowerCase().includes(q)
+            || item.keywords.toLowerCase().includes(q)
+            || group.heading.toLowerCase().includes(q),
+        ),
+      }))
+      .filter(group => group.items.length > 0);
+  }, [navQuery]);
+
+  const handleNavigateTools = (target: JumpTarget) => {
+    onSelectTab("tools");
+    window.setTimeout(() => {
+      const el = target === "driver"
+        ? document.getElementById("host-driver-panel")
+        : document.querySelector("[data-engine-capabilities]");
+      const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      el?.scrollIntoView({ behavior: calm ? "auto" : "smooth", block: "center" });
+    }, 80);
+  };
 
   return (
     <section className="settings-shell" id="settings-shell" aria-label="PiOS 设置">
       <nav className="settings-nav scroller" aria-label="设置分组">
-        <button type="button" id="btn-settings-back" className="settings-back" onClick={onClose}>
-          <ArrowLeftIcon />
-          <span>返回聊天</span>
-        </button>
-        {groups.map(g => (
-          <button
-            key={g.id}
-            type="button"
-            className="settings-nav-btn"
-            aria-current={activeTab === g.id ? "true" : undefined}
-            data-tab={g.id}
-            onClick={() => onSelectTab(g.id)}
-          >
-            {g.icon}
-            <span>{g.label}</span>
+        <div className="settings-nav-top-mobile">
+          <button type="button" id="btn-settings-back" className="settings-back" onClick={onClose}>
+            <ArrowLeftIcon />
+            <span>返回应用</span>
           </button>
-        ))}
+          <search className="settings-search-box">
+            <SearchIcon />
+            <input
+              type="search"
+              id="settings-nav-search"
+              className="settings-search-input"
+              value={navQuery}
+              onChange={e => setNavQuery(e.target.value)}
+              placeholder="搜索设置…"
+              aria-label="搜索设置"
+            />
+            {navQuery && (
+              <button
+                type="button"
+                className="settings-search-clear"
+                aria-label="清空搜索"
+                onClick={() => setNavQuery("")}
+              >
+                ×
+              </button>
+            )}
+          </search>
+        </div>
+
+        <div className="settings-nav-scroll">
+          {filteredGroups.length === 0 ? (
+            <div className="settings-nav-empty">没有找到匹配的设置项</div>
+          ) : (
+            filteredGroups.map(group => (
+              <div key={group.heading} className="settings-nav-group">
+                <div className="settings-nav-group-label">{group.heading}</div>
+                {group.items.map(item => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className="settings-nav-btn"
+                    aria-current={activeTab === item.id ? "true" : undefined}
+                    data-tab={item.id}
+                    onClick={() => onSelectTab(item.id)}
+                  >
+                    {item.icon}
+                    <span>{item.label}</span>
+                  </button>
+                ))}
+              </div>
+            ))
+          )}
+        </div>
       </nav>
 
       <div className="settings-body scroller" key={activeTab}>
         <div className="settings-inner">
-          {activeTab !== "tools" && (
+          {activeTab !== "general" && (
             <div className="fa-strip">
               <FullAccessBadge
                 actions={permissions}
-                onJump={() => { onSelectTab("tools"); requestFullAccessFocus(); }}
+                onJump={() => { onSelectTab("general"); requestFullAccessFocus(); }}
               />
             </div>
           )}
-          {activeTab === "models" && (
-            <SettingsModelsPanel
-              runtimeView={runtimeView}
-              cliStatus={cliStatus}
-              company={company}
-              executive={executive}
-              actions={modelActions}
+
+          {activeTab === "general" && (
+            <SettingsGeneralPanel
+              isDemo={isDemo}
+              settings={settings}
+              toolPolicy={toolPolicy}
+              policySavingKey={policySavingKey}
+              permissions={permissions}
+              themePref={themePref}
+              onSetTheme={onSetTheme}
+              onToggleToolSwitch={onToggleToolSwitch}
+              onNavigateTools={handleNavigateTools}
             />
           )}
 
@@ -171,11 +275,9 @@ export function SettingsWorkbench({
               toolCapabilities={toolCapabilities}
               hostDriverStatus={hostDriverStatus}
               proxies={runtimeView?.proxies ?? []}
-              skills={skills}
               mcpExtensions={mcpExtensions}
               policySavingKey={policySavingKey}
               toolsAdmin={toolsAdmin}
-              permissions={permissions}
               onToggleToolSwitch={onToggleToolSwitch}
             />
           )}
@@ -190,11 +292,49 @@ export function SettingsWorkbench({
             />
           )}
 
+          {activeTab === "skills" && (
+            <>
+              <div>
+                <h1>技能库</h1>
+                <p className="settings-sub">把常用标准做法写成带版本的技能，随时分配给指定小组成员复用。</p>
+              </div>
+              <SettingsSkillsSection
+                skills={skills}
+                busyKey={toolsAdmin.busyKey}
+                onGetSkill={toolsAdmin.getSkillDetail}
+                onPublishSkill={toolsAdmin.publishSkill}
+              />
+            </>
+          )}
+
+          {activeTab === "models" && (
+            <SettingsModelsPanel
+              runtimeView={runtimeView}
+              cliStatus={cliStatus}
+              company={company}
+              executive={executive}
+              actions={modelActions}
+            />
+          )}
+
+          {activeTab === "proxies" && (
+            <>
+              <div>
+                <h1>固定代理</h1>
+                <p className="settings-sub">登记固定出口代理节点，可单独绑定到模型账号、组件下载或助理电脑镜像下载；代理离线时绝不偷偷直连。</p>
+              </div>
+              {runtimeView ? (
+                <SettingsProxiesCard runtimeView={runtimeView} actions={modelActions} />
+              ) : (
+                <div className="notice-box">正在读取固定代理配置，请稍候片刻…</div>
+              )}
+            </>
+          )}
+
           {activeTab === "memory" && (
             <SettingsMemoryPanel
               isDemo={isDemo}
               settings={settings}
-              themePref={themePref}
               privateScopes={privateScopes}
               memorySyncSeq={memorySyncSeq}
               memoryBusyId={memoryBusyId}
@@ -202,7 +342,6 @@ export function SettingsWorkbench({
               proxies={runtimeView?.proxies ?? []}
               allowedModels={company.allowedModels}
               onToggleSetting={k => onToggleSetting(k)}
-              onSetTheme={onSetTheme}
               onSearchMemory={onSearchMemory}
               onPromoteMemory={onPromoteMemory}
               onRevokeMemory={onRevokeMemory}
@@ -213,23 +352,36 @@ export function SettingsWorkbench({
             <>
               <div>
                 <h1>关于 {product.productName} · {product.zhName}</h1>
-                <p className="settings-sub">属于你个人的 AI 公司桌面软件。</p>
+                <p className="settings-sub">属于你个人的 AI 桌面协作空间，独立安装、互不干扰。</p>
               </div>
               <section className="set-card">
-                <div className="set-card-title"><span>完全独立，互不干扰</span><span className="tag tag-ok">独立安装</span></div>
-                <div className="notice-box ok">
-                  <strong>与电脑上原有的旧版桌面助理完全独立：</strong>PiOS（派司）拥有自己单独的安装包、单独的文件和数据目录、单独的账号空间。不管你怎么安装、升级、使用或卸载 PiOS，都绝不会碰到、覆盖或影响电脑上已有的其它助理软件。
+                <div className="set-card-title"><span>独立物理隔离与版本说明</span><span className="tag tag-ok">独立版</span></div>
+                <div className="set-row">
+                  <div>
+                    <div className="set-row-name">当前版本</div>
+                    <div className="set-row-desc">{product.productName}（{product.zhName}） · {product.buildId}</div>
+                  </div>
+                  <span className="tag">本地运行</span>
                 </div>
                 <div className="set-row">
-                  <div><div className="set-row-name">当前版本</div><div className="set-row-desc">{product.productName}（{product.zhName}） · {product.buildId}</div></div>
-                  <span className="tag">独立版</span>
-                </div>
-                <div className="set-row">
-                  <div><div className="set-row-name">独立存储边界</div><div className="set-row-desc">独享独立数据目录与本机私有通道，不导入旧软件聊天记录，也不共享端口。</div></div>
+                  <div>
+                    <div className="set-row-name">独立存储边界</div>
+                    <div className="set-row-desc">拥有独立安装包、数据目录、账号空间与私有通道，不触碰、不覆盖电脑上其它助理软件。</div>
+                  </div>
                   <span className="tag tag-ok">已隔离</span>
                 </div>
                 <div className="set-row">
-                  <div><div className="set-row-name">开源组件</div><div className="set-row-desc">语义记忆引擎基于开源 Hindsight 1.3.0。</div></div>
+                  <div>
+                    <div className="set-row-name">自动更新</div>
+                    <div className="set-row-desc">默认不启用后台静默自动更新，版本变更完全由你本人决定。</div>
+                  </div>
+                  <span className="tag">已禁用</span>
+                </div>
+                <div className="set-row">
+                  <div>
+                    <div className="set-row-name">开源组件</div>
+                    <div className="set-row-desc">语义记忆引擎基于开源 Hindsight 1.3.0。</div>
+                  </div>
                   <span className="tag">开源</span>
                 </div>
               </section>

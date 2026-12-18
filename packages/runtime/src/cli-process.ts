@@ -26,6 +26,7 @@ function privateProfile(files: RuntimeFiles, profile: Profile, area: LoginArea, 
     ...(login ? { TERM: "xterm-256color" } : { TERM: "dumb", CI: "1" }),
   };
   if (win) env.SystemRoot = process.env.SystemRoot ?? "C:\\Windows";
+  if (kind === "antigravity") env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE = "1";
   if (kind === "codex") env.CODEX_HOME = vendor;
   if (kind === "claude-code") Object.assign(env, {
     CLAUDE_CONFIG_DIR: vendor, DISABLE_AUTOUPDATER: "1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",

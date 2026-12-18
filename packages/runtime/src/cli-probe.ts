@@ -1,7 +1,9 @@
-import type { CliChannelKind, ModelDefinition } from "../../contracts/src/index.ts";
+import { setTimeout as delay } from "node:timers/promises";
+import type { CliAccountQuota, CliChannelKind, ModelDefinition } from "../../contracts/src/index.ts";
 import { requiresLogin, type CliClient } from "./cli-child.ts";
 import { cliModels, googleModels, openCodeModels } from "./cli-models.ts";
 import { probeAuthList, probeRpc, probeText, runLogin, withProfile, type ProcessSpec, type Profile } from "./cli-process.ts";
+import { parseAntigravityQuota, parseCodexQuota } from "./cli-quota.ts";
 import { codexServerArgs, initializeCodex } from "./codex.ts";
 import { accountIdentity, ensure, isObj, object, parse, RuntimeError, text, type Obj } from "./guard.ts";
 import type { RuntimeFiles } from "./settings.ts";
@@ -21,9 +23,11 @@ export async function login(files: RuntimeFiles, profile: Profile, signal: Abort
   });
 }
 
-type Result = Readonly<{ loggedIn: boolean; models: readonly ModelDefinition[]; identity: string | null }>;
+type Result = Readonly<{
+  loggedIn: boolean; models: readonly ModelDefinition[]; identity: string | null; quota: CliAccountQuota | null;
+}>;
 type Command = (flags: readonly string[]) => ProcessSpec;
-const absent: Result = { loggedIn: false, models: [], identity: null };
+const absent: Result = { loggedIn: false, models: [], identity: null, quota: null };
 function identityFrom(data: Obj): string | null {
   return accountIdentity((isObj(data.account) ? data.account.email : undefined) ?? data.email);
 }
@@ -41,7 +45,7 @@ function authInfo(data: Obj): boolean | undefined {
   }
 }
 
-async function probeCodex(rpc: CliClient): Promise<Result> {
+async function probeCodex(rpc: CliClient, signal: AbortSignal): Promise<Result> {
   await initializeCodex(rpc);
   const auth = object(await rpc.request("account/read", { refreshToken: false }));
   if (authInfo(auth) !== true) return absent;
@@ -52,7 +56,20 @@ async function probeCodex(rpc: CliClient): Promise<Result> {
     const result = object(await rpc.request("model/list", cursor ? { cursor } : {}));
     ensure(Array.isArray(result.data), "bad_catalog", "probe_failed");
     rows.push(...result.data);
-    if (!result.nextCursor) return { loggedIn: true, models: cliModels("codex", rows), identity };
+    if (!result.nextCursor) {
+      const stop = new AbortController();
+      const rawQuota = await Promise.race([
+        rpc.request("account/rateLimits/read", {}).catch((error: unknown) => {
+          if (signal.aborted) throw error;
+          return null;
+        }),
+        delay(3_000, null, { signal: AbortSignal.any([signal, stop.signal]) }).catch((error: unknown) => {
+          if (signal.aborted) throw error;
+          return null;
+        }),
+      ]).finally(() => stop.abort());
+      return { loggedIn: true, models: cliModels("codex", rows), identity, quota: parseCodexQuota(rawQuota) };
+    }
     cursor = text(result.nextCursor, 4096);
     ensure(!seen.has(cursor), "catalog_loop", "probe_failed");
     seen.add(cursor);
@@ -92,7 +109,7 @@ async function probeClaude(command: Command, signal: AbortSignal): Promise<Resul
   }
   if (!known) return absent;
   ensure(Array.isArray(info.models), "bad_catalog", "probe_failed");
-  return { loggedIn: true, models: cliModels("claude-code", info.models), identity };
+  return { loggedIn: true, models: cliModels("claude-code", info.models), identity, quota: null };
 }
 
 async function probeAcp(command: Command, native: boolean, signal: AbortSignal): Promise<Result> {
@@ -117,22 +134,30 @@ async function probeAcp(command: Command, native: boolean, signal: AbortSignal):
       if (signal.aborted) throw error;
       return "";
     });
+    const usage = await probeText(command(["usage", "--json"]),
+      AbortSignal.any([signal, AbortSignal.timeout(10_000)])).catch((error: unknown) => {
+      if (signal.aborted) throw error;
+      return "";
+    });
+    const meta = isObj(created.session._meta) ? created.session._meta : null;
+    const agyMeta = meta && isObj(meta.antigravity) ? meta.antigravity : null;
+    const tierName = agyMeta && isObj(agyMeta.tier) ? agyMeta.tier.name : undefined;
     const match = /Signed in as\s+([^\s()]+)/i.exec(status);
-    return { loggedIn: true, identity: accountIdentity(match?.[1]),
+    return { loggedIn: true, identity: accountIdentity(match?.[1]), quota: parseAntigravityQuota(usage, tierName),
       models: found.length ? found : googleModels(openCodeModels(created.session).map(m => m.id).join("\n")) };
   }
   // OpenCode can start with only a public catalog and no authorized provider.
   if (!created.authenticated && !await probeAuthList(command(["auth", "list"]), signal)) return absent;
-  return { loggedIn: true, models: openCodeModels(created.session), identity: null };
+  return { loggedIn: true, models: openCodeModels(created.session), identity: null, quota: null };
 }
 
 /** Probe allows metadata and authentication requests only. It never creates a model turn. */
 export async function probe(files: RuntimeFiles, who: Profile, parent: AbortSignal): Promise<Result> {
-  const signal = AbortSignal.any([parent, AbortSignal.timeout(35_000)]);
+  const signal = AbortSignal.any([parent, AbortSignal.timeout(45_000)]);
   try {
     return await withProfile(files, who, false, signal, async command => {
       switch (who.kind) {
-        case "codex": return probeRpc(command(codexServerArgs()), signal, probeCodex);
+        case "codex": return probeRpc(command(codexServerArgs()), signal, rpc => probeCodex(rpc, signal));
         case "claude-code": return probeClaude(command, signal);
         case "antigravity": return probeAcp(command, true, signal);
         case "opencode": return probeAcp(command, false, signal);

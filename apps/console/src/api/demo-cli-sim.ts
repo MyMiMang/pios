@@ -1,7 +1,7 @@
 import type { CliChannelKind, CliStatus, RuntimeView } from "@pios/contracts";
 import { isCliChannelKind } from "./catalog.ts";
 import { demoNetworkFailureActive } from "./demo-flags.ts";
-import { demoModelsForCliKind } from "./demo-runtime.ts";
+import { demoModelsForCliKind, demoQuotaForCli } from "./demo-runtime.ts";
 import { ConsoleApiError } from "./ipc-errors.ts";
 import type { ConsoleProjection } from "./types.ts";
 
@@ -140,6 +140,7 @@ export function createDemoCliSim(access: DemoStateAccess) {
                 modelCount: prev?.modelCount ?? 0,
                 error: null,
                 identity: prev?.identity ?? null,
+                quota: prev?.quota ?? null,
                 models: prev?.models ?? [],
                 ...(kind === "codex" ? { credentialsPresent: prev?.credentialsPresent ?? false } : {}),
               },
@@ -152,6 +153,7 @@ export function createDemoCliSim(access: DemoStateAccess) {
         if (!latest.cliStatus || !latest.runtimeView) return;
         const models = demoModelsForCliKind(kind);
         const identity = demoIdentityForCli(kind);
+        const quota = demoQuotaForCli(kind);
         const isActive = latest.runtimeView.accounts.some(a => a.channel === channel && a.id === accountId && a.active);
         access.set({
           ...latest,
@@ -174,7 +176,7 @@ export function createDemoCliSim(access: DemoStateAccess) {
                 ...latest.cliStatus[kind].accounts,
                 [key]: {
                   loggedIn: true, state: "logged_in", lastCheckedAt: Date.now(),
-                  modelCount: models.length, error: null, identity, models,
+                  modelCount: models.length, error: null, identity, quota, models,
                   ...(kind === "codex" ? { credentialsPresent: true } : {}),
                 },
               },
@@ -210,6 +212,7 @@ export function createDemoCliSim(access: DemoStateAccess) {
                 modelCount: prev?.modelCount ?? 0,
                 error: "cancelled",
                 identity: prev?.identity ?? null,
+                quota: prev?.quota ?? null,
                 models: prev?.models ?? [],
               },
             },
@@ -239,7 +242,7 @@ export function createDemoCliSim(access: DemoStateAccess) {
                 ...cur.accounts,
                 [key]: {
                   loggedIn: false, state: "logged_out", lastCheckedAt: now,
-                  modelCount: 0, error: "login_required", identity: null, models: [],
+                  modelCount: 0, error: "login_required", identity: null, quota: null, models: [],
                 },
               },
             },
@@ -249,6 +252,7 @@ export function createDemoCliSim(access: DemoStateAccess) {
       }
       const models = demoModelsForCliKind(kind);
       const identity = prev.identity ?? demoIdentityForCli(kind);
+      const quota = demoQuotaForCli(kind);
       const isActive = st.runtimeView.accounts.some(a => a.channel === channel && a.id === accountId && a.active);
       const nextAccounts = st.runtimeView.accounts.map(a =>
         a.channel === channel && a.id === accountId ? { ...a, identity } : a,
@@ -271,7 +275,7 @@ export function createDemoCliSim(access: DemoStateAccess) {
               ...cur.accounts,
               [key]: {
                 loggedIn: true, state: "logged_in", lastCheckedAt: now,
-                modelCount: models.length, error: null, identity, models,
+                modelCount: models.length, error: null, identity, quota, models,
                 ...(kind === "codex" ? { credentialsPresent: true } : {}),
               },
             },
@@ -304,7 +308,7 @@ export function createDemoCliSim(access: DemoStateAccess) {
               ...cur.accounts,
               [key]: {
                 loggedIn: false, state: "logged_out", lastCheckedAt: Date.now(),
-                modelCount: 0, error: null, identity: null, models: [],
+                modelCount: 0, error: null, identity: null, quota: null, models: [],
                 ...(kind === "codex" ? { credentialsPresent: false } : {}),
               },
             },

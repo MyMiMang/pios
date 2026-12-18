@@ -166,7 +166,10 @@ export function SettingsDesktopPanel({ actions, proxies, allowed, onTools }: Pan
     <div className="ds-page">
       <div>
         <h1>助理电脑</h1>
-        <p className="settings-sub">独立的桌面和文件，不会借用你的电脑操作。{demo && "这是演示，不会真实下载或开机。"}</p>
+        <p className="settings-sub">
+          独立的桌面和文件，不会借用你的电脑操作；镜像就绪后，派司需要用到桌面时可按需自动开机。
+          {demo && " 这是演示，不会真实下载或开机。"}
+        </p>
       </div>
       {error && <div className="notice-box ds-row" role="alert">
         <span>{error}</span>
@@ -193,8 +196,8 @@ export function SettingsDesktopPanel({ actions, proxies, allowed, onTools }: Pan
       <section className="set-card">
         <div className="set-row">
           <div>
-            <div className="set-row-name">员工使用权限 · {allowed === null ? "待确认" : allowed ? "已允许" : "未允许"}</div>
-            <div className="set-row-desc">开机不等于授权。员工还需要岗位许可；你接管时，员工不能操作。</div>
+            <div className="set-row-name">成员使用权限 · {allowed === null ? "待确认" : allowed ? "已允许" : "未允许"}</div>
+            <div className="set-row-desc">开机不等于授权。成员还需要对应许可；你接管时，派司与成员都不能操作。</div>
           </div>
           <button type="button" className="btn btn-sm" onClick={onTools}>管理权限</button>
         </div>

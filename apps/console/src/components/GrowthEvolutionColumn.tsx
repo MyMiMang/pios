@@ -304,7 +304,7 @@ export function GrowthEvolutionColumn({
   return (
     <div className="growth-col scroller" data-host-evolution="true">
       <div className="section-head">
-        <h2>公司最近学到的改进</h2>
+        <h2>派司最近学到的改进</h2>
         <p>只有真的遇到过返工或问题才会提改进，先回放核验、再小范围试用，不满意随时一键撤回。</p>
       </div>
 

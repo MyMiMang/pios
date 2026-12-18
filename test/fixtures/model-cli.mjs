@@ -139,7 +139,10 @@ for await (const raw of line) {
     assert.equal(cfg.autoupdate, false);
     assert.equal(cfg.share, "disabled");
     assert.equal(value("--cwd"), process.cwd());
-  } else assert.equal(env.XDG_CONFIG_HOME, join(env.HOME, ".config"));
+  } else {
+    assert.equal(env.XDG_CONFIG_HOME, join(env.HOME, ".config"));
+    assert.equal(env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE, "1");
+  }
   const split = scenario.startsWith("split");
   let currentModel = scenario === "split-current" ? "family" : "other";
   let currentLevel = "low";

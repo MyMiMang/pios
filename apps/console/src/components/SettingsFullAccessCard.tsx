@@ -9,6 +9,7 @@ import { FullAccessConfirmDialog, PermissionFeedback } from "./FullAccessConfirm
 
 interface SettingsFullAccessCardProps {
   readonly actions: PermissionsActions;
+  readonly onNavigateTools?: (target: JumpTarget) => void;
 }
 
 function jumpTo(target: JumpTarget): void {
@@ -33,7 +34,7 @@ function Lists({ state }: { readonly state: FullAccessState }) {
 }
 
 /** Opening requires confirmation. Closing sends a single request without a prompt. */
-export function SettingsFullAccessCard({ actions }: SettingsFullAccessCardProps) {
+export function SettingsFullAccessCard({ actions, onNavigateTools }: SettingsFullAccessCardProps) {
   const { full, busy, unconfirmed, setFull } = actions;
   const on = full?.enabled === true;
   const label = useId();
@@ -80,11 +81,11 @@ export function SettingsFullAccessCard({ actions }: SettingsFullAccessCardProps)
       <div className="fa-head">
         <div className="fa-head-copy">
           <div className="fa-title">
-            <h2 id={label}>完全权限</h2>
+            <h2 id={label}>完整访问权限（一键完全权限）</h2>
             {full && <span className={`tag${on ? " tag-warn" : ""}`} data-fa-badge="true">{unconfirmed ? "未确认" : on ? "已开" : "未开"}</span>}
           </div>
           <p className="fa-desc">
-            打开后，员工用浏览器、助理电脑、操作本机，以及平时需要你点头的操作都会自动放行。随时可以一键关回。
+            打开后，派司与成员用浏览器、助理电脑、操作本机，以及平时需要你点头的操作都会自动放行，随时可以一键关回。
           </p>
         </div>
         {full && (
@@ -123,7 +124,13 @@ export function SettingsFullAccessCard({ actions }: SettingsFullAccessCardProps)
                     <li key={c} data-fa-unavailable-item={c}>
                       <span>{info.text}</span>
                       {info.target && info.actionLabel && (
-                        <button type="button" className="btn btn-sm" onClick={() => jumpTo(info.target!)}>{info.actionLabel}</button>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() => (onNavigateTools ? onNavigateTools(info.target!) : jumpTo(info.target!))}
+                        >
+                          {info.actionLabel}
+                        </button>
                       )}
                     </li>
                   );

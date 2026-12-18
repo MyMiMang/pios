@@ -54,11 +54,11 @@ export function SettingsAllowedModelsCard({
   return (
     <section className="set-card" id="settings-allowed-models-card">
       <div className="set-card-title">
-        <span>公司允许使用的模型</span>
+        <span>已启用的模型</span>
         <span className="tag tag-ok tabular">{company.allowedModels.length} 个已启用</span>
       </div>
       <div className="notice-box">
-        开启后，总经理和各部门员工才能在聊天和工作中选用对应模型；总经理当前正在使用的模型受保护，需先换模型才能停用。
+        开启后，派司和各小组成员才能在聊天和工作中选用对应模型；派司当前正在使用的模型受保护，需先换模型才能停用。
       </div>
 
       {runtimeView.channels.reduce((n, c) => n + c.models.length, 0) > 6 && (
@@ -87,7 +87,7 @@ export function SettingsAllowedModelsCard({
                 <div>
                   <div className="saved-channel-title-row">
                     <span className="set-row-name">{channelName(runtimeView, ch.id)} · {m.id}</span>
-                    {isExec && <span className="tag tag-accent">总经理使用中</span>}
+                    {isExec && <span className="tag tag-accent">派司使用中</span>}
                     {badges.map(b => (
                       <span key={b.label} className={`tag${b.tone === "ok" ? " tag-ok" : " tag-accent"}`}>
                         {b.label}

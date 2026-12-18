@@ -114,7 +114,7 @@ export function SettingsSkillsSection({
         </button>
       </div>
       <div className="set-row-desc" style={{ marginTop: -4 }}>
-        把部门反复要用的标准做法写进技能库，再在「部门」页按版本分配给员工。每次升级都会保留旧版，已分配旧版的员工不会被暗中改动。
+        把小组反复要用的标准做法写进技能库，再在「小组」页按版本分配给成员。每次升级都会保留旧版，已分配旧版的成员不会被暗中改动。
       </div>
 
       {creating && (
@@ -137,7 +137,7 @@ export function SettingsSkillsSection({
               className="text-input text-area"
               rows={4}
               value={newBody}
-              placeholder="写清楚员工拿到这项技能后要按哪几步检查、注意哪些红线和输出格式…"
+              placeholder="写清楚成员拿到这项技能后要按哪几步检查、注意哪些红线和输出格式…"
               onChange={e => setNewBody(e.target.value)}
             />
           </label>
@@ -208,7 +208,7 @@ export function SettingsSkillsSection({
                 {isEditing && (
                   <div className="inline-form-box">
                     <div className="notice-box">
-                      本次将发布 <strong>第 {sk.version + 1} 版</strong>。旧版会完整保留不变，已分配旧版技能的员工不会被暗中改动。
+                      本次将发布 <strong>第 {sk.version + 1} 版</strong>。旧版会完整保留不变，已分配旧版技能的成员不会被暗中改动。
                     </div>
                     <label className="field-label">
                       <span>新版技能正文</span>

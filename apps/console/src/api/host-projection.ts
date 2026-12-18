@@ -19,7 +19,7 @@ export function defaultHostSettings(toolPolicy: ToolPolicy | null = null): Conso
     agyActive: "",
     agyAccounts: [],
     proxyOn: false,
-    proxyText: "在「模型与账号」里管理固定出口代理",
+    proxyText: "在「固定代理」里管理固定出口代理",
     builtinBrowser: toolPolicy ? toolPolicy.builtinBrowser : true,
     assistantDesktop: toolPolicy ? toolPolicy.assistantDesktop : false,
     hostControl: toolPolicy ? toolPolicy.hostControl : false,
@@ -64,14 +64,14 @@ export function emptyHostSnapshot(): ConsoleSnapshot {
         version: 1,
         authoredBy: "owner" as Id<"owner">,
         createdAt: 0,
-        title: "总经理",
-        responsibilities: ["与老板对话、统筹安排与把关交付"],
+        title: "派司",
+        responsibilities: ["与你对话、统筹安排与把关交付"],
         persona: "直接、靠谱、清晰",
         modelRoute: placeholderPick,
         skillRefs: [],
         toolCaps: [],
         workspaceTemplate: "executive",
-        hireReason: "默认总经理",
+        hireReason: "主助理派司",
       },
     },
     departments: [],
@@ -93,7 +93,7 @@ function fmtHHMM(ts: number): string {
 function verificationLabel(level: ArtifactSummary["verificationLevel"]): string {
   switch (level) {
     case "owner_accepted": return "你已确认验收";
-    case "peer_reviewed": return "主管已审阅通过";
+    case "peer_reviewed": return "组长已审阅通过";
     case "checked": return "系统已核验完整";
     default: return "待核验";
   }
@@ -126,7 +126,7 @@ function missionUpdateText(mission: Mission, runs: readonly Run[], unresolvedCou
   const activeCount = runs.filter(r => r.state === "running" || r.state === "queued").length;
   return activeCount > 0
     ? `当前有 ${activeCount} 个执行步骤正在推进中。`
-    : "已立项，正在协调对应部门推进。";
+    : "已立项，正在协调对应小组推进。";
 }
 
 function pickLiveSceneForRole(scenes: readonly WorkerScene[], roleId: RoleId): WorkerScene | undefined {
@@ -194,7 +194,7 @@ export function projectHostSnapshot(params: {
     missionEpoch: card.missionEpoch,
     targetRev: card.targetRev,
     actionDigest: card.actionDigest,
-    who: card.originPath.slice(0, 3).join(" · ") || "部门员工",
+    who: card.originPath.slice(0, 3).join(" · ") || "小组成员",
     what: card.action,
     yesText: card.kind === "question" ? "发送回答" : (card.kind === "outbound" ? "确认发送" : "仅允许这一次"),
     noText: card.kind === "question" ? "暂不回答" : (card.kind === "outbound" ? "别发，留着我看" : "拒绝"),
@@ -253,7 +253,7 @@ export function projectHostSnapshot(params: {
       missionId: m.id,
       latestUpdate: missionUpdateText(m, mRuns, unresolvedCount),
       updatedAt: fmtHHMM(sourceMsg?.createdAt ?? Date.now()),
-      gmSnapshotLabel: sourceMsg ? formatModelWithThinking(sourceMsg.executiveModelSnapshot, catalog) : "总经理",
+      gmSnapshotLabel: sourceMsg ? formatModelWithThinking(sourceMsg.executiveModelSnapshot, catalog) : "派司",
     };
   }
 
@@ -305,7 +305,7 @@ export function projectHostSnapshot(params: {
           messageId: msg.id,
           role: "gm",
           time: fmtHHMM(rep.createdAt),
-          text: rep.text || (missionId ? "已安排对应部门开始推进这件事。" : "已收到并处理完成。"),
+          text: rep.text || (missionId ? "已安排对应小组开始推进这件事。" : "已收到并处理完成。"),
           gmModelLabel: formatModelWithThinking(rep.receipt.route.selected, catalog),
           receipt: rep.receipt,
           ...(missionId ? { missionId } : {}),
@@ -405,10 +405,10 @@ export function projectHostSnapshot(params: {
       hasBrowser: false,
       takeover: "idle",
       docPreview: [
-        `部门职责：${dept.charter}`,
-        `负责人风格：${dept.head.profile.persona}`,
+        `小组职责：${dept.charter}`,
+        `组长风格：${dept.head.profile.persona}`,
       ],
-      steps: [`负责人已任命：${dept.head.profile.title}`, `旗下员工：${dept.specialists.length} 位`],
+      steps: [`组长已就位：${dept.head.profile.title}`, `组内成员：${dept.specialists.length} 位`],
     };
     for (const sp of dept.specialists) {
       const spTask = snapshot.tasks.find(t => t.ownerRoleId === sp.id);
@@ -426,7 +426,7 @@ export function projectHostSnapshot(params: {
             ? { status: "done" as const, label: "已完成" }
             : { status: "working" as const, label: spTask ? "待推进" : "待命中" });
 
-      const stepLines: string[] = [`岗位已任命：${sp.profile.title}`];
+      const stepLines: string[] = [`成员已加入：${sp.profile.title}`];
       if (spTask) stepLines.push(`已分配任务：${spTask.spec.title}`);
       if (liveWorker) {
         stepLines.push(`当前进展：${formatWorkerStepText(liveWorker)}`);
@@ -446,7 +446,7 @@ export function projectHostSnapshot(params: {
         `当前职责：${sp.profile.responsibilities.join("；") || sp.profile.hireReason}`,
         liveWorker
           ? `当前步骤：${formatWorkerStepText(liveWorker)}`
-          : (spTask ? `手头任务：${spTask.spec.title}` : "当前没有进行中的操作，等待负责人安排下一项任务。"),
+          : (spTask ? `手头任务：${spTask.spec.title}` : "当前没有进行中的操作，等待组长安排下一项任务。"),
       ];
       const recentToolLine = liveWorker ? formatLastToolSummary(liveWorker.lastTool) : null;
       if (recentToolLine) previewLines.push(recentToolLine);
@@ -491,7 +491,7 @@ export function projectHostSnapshot(params: {
         ["文件类型", kindText, art.mediaType],
         ["核验状态", verificationLabel(art.verificationLevel), `第 ${art.version} 版`],
         ...art.checks.map<[string, string, string]>(c => [
-          c.level === "owner_accepted" ? "老板验收" : (c.level === "peer_reviewed" ? "主管审阅" : "系统校验"),
+          c.level === "owner_accepted" ? "你的验收" : (c.level === "peer_reviewed" ? "组长审阅" : "系统校验"),
           c.note,
           fmtHHMM(c.at),
         ]),

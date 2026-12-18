@@ -4,6 +4,7 @@ import { formatRoleToolCapLabel, formatSkillRefLabel } from "../api/tools-admin-
 import { formatTakeoverReason } from "../api/tools-format.ts";
 import type { ConsoleProjection, SpecialistScene } from "../api/types.ts";
 import { HostBrowserPanel } from "./HostBrowserPanel.tsx";
+import { PixelCatAvatar } from "./PixelCatAvatar.tsx";
 
 const BROWSER_SLOTS = [
   "4 月 18 日 · 下午场（含上午搭建）",
@@ -44,13 +45,13 @@ function buildFallbackScene(dept: DepartmentView, role: RoleView): SpecialistSce
     hasBrowser: false,
     takeover: "idle",
     docPreview: [
-      role.kind === "head" ? `部门职责：${dept.charter}` : `岗位职责：${role.profile.responsibilities.join("；")}`,
+      role.kind === "head" ? `小组职责：${dept.charter}` : `成员职责：${role.profile.responsibilities.join("；")}`,
       `工作风格：${role.profile.persona}`,
     ],
     steps: [
       role.kind === "head"
-        ? `担任「${dept.name}」负责人，旗下现有 ${dept.specialists.length} 位员工`
-        : `岗位「${role.profile.title}」已登记在「${dept.name}」`,
+        ? `担任「${dept.name}」组长，组内现有 ${dept.specialists.length} 位成员`
+        : `成员「${role.profile.title}」已加入「${dept.name}」`,
     ],
   };
 }
@@ -121,7 +122,7 @@ export function DepartmentsView({
             <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
               <span className="dept-name">{dept.name}</span>
               <span className={`tag${archived ? "" : (dept.kind === "standing" ? " tag-ok" : " tag-accent")}`}>
-                {archived ? "已归档" : (dept.kind === "standing" ? "常设部门" : "项目部门")}
+                {archived ? "已归档" : (dept.kind === "standing" ? "常设小组" : "专项小组")}
               </span>
             </div>
             <div className="dept-lead">{dept.charter}</div>
@@ -134,7 +135,7 @@ export function DepartmentsView({
                 data-dept-hire={dept.id}
                 onClick={() => onOpenHire(dept.id)}
               >
-                + 招新员工
+                + 添加成员
               </button>
               <button
                 type="button"
@@ -142,7 +143,7 @@ export function DepartmentsView({
                 data-dept-archive={dept.id}
                 onClick={() => onOpenArchiveDept(dept.id)}
               >
-                归档部门
+                归档小组
               </button>
             </div>
           )}
@@ -154,17 +155,20 @@ export function DepartmentsView({
           data-role-id={dept.head.id}
           onClick={() => onSelectRole(dept.head.id)}
         >
-          <div className="emp-row-left">
-            <span className="emp-role">负责人：{dept.head.profile.title}</span>
-            <span className="emp-model">{headModel}</span>
+          <div className="emp-row-identity">
+            <PixelCatAvatar variant="lead" size="sm" />
+            <div className="emp-row-left">
+              <span className="emp-role">组长：{dept.head.profile.title}</span>
+              <span className="emp-model">{headModel}</span>
+            </div>
           </div>
-          <span className={`tag${archived ? "" : " tag-ok"}`}>{archived ? "已归档" : "主管"}</span>
+          <span className={`tag${archived ? "" : " tag-ok"}`}>{archived ? "已归档" : "组长"}</span>
         </button>
 
         <div className="emp-list">
           {dept.specialists.length === 0 ? (
             <div style={{ fontSize: 12.5, color: "var(--text-tertiary)", padding: "4px 2px" }}>
-              {archived ? "该部门归档时无在岗员工。" : "还没有专职员工，点上方「+ 招新员工」可以直接安排人手上岗。"}
+              {archived ? "该小组归档时无在岗成员。" : "还没有小组成员，点上方「+ 添加成员」可以直接安排人手加入。"}
             </div>
           ) : (
             dept.specialists.map(sp => {
@@ -191,13 +195,16 @@ export function DepartmentsView({
                   data-role-id={sp.id}
                   onClick={() => onSelectRole(sp.id)}
                 >
-                  <div className="emp-row-left">
-                    <span className="emp-role">{sp.profile.title}</span>
-                    <span className="emp-model">
-                      {reasonText
-                        ? `${reasonText} · ${formatFullModelDisplay(sp.profile.modelRoute, channels)}`
-                        : formatFullModelDisplay(sp.profile.modelRoute, channels)}
-                    </span>
+                  <div className="emp-row-identity">
+                    <PixelCatAvatar variant="member" size="sm" />
+                    <div className="emp-row-left">
+                      <span className="emp-role">{sp.profile.title}</span>
+                      <span className="emp-model">
+                        {reasonText
+                          ? `${reasonText} · ${formatFullModelDisplay(sp.profile.modelRoute, channels)}`
+                          : formatFullModelDisplay(sp.profile.modelRoute, channels)}
+                      </span>
+                    </div>
                   </div>
                   <span className={`tag ${tagCls}`}>
                     {isRetired ? "已停用" : (sc?.statusLabel ?? "待命中")}
@@ -220,10 +227,13 @@ export function DepartmentsView({
     <div className={`split-view${mobileDetailOpen ? " mobile-detail" : ""}`}>
       <div className="split-left scroller">
         <div className="gm-strip-card">
-          <div>
-            <strong style={{ fontSize: 14 }}>总经理 · {gmModel}</strong>
-            <div style={{ fontSize: 12.5, color: "var(--text-secondary)" }}>
-              现有 {activeDepts.length} 个活跃部门{archivedDepts.length > 0 ? ` · ${archivedDepts.length} 个已归档` : ""}
+          <div className="gm-strip-identity">
+            <PixelCatAvatar variant="pios" size="md" />
+            <div>
+              <strong style={{ fontSize: 14 }}>派司 · {gmModel}</strong>
+              <div style={{ fontSize: 12.5, color: "var(--text-secondary)" }}>
+                现有 {activeDepts.length} 个活跃小组{archivedDepts.length > 0 ? ` · ${archivedDepts.length} 个已归档` : ""}
+              </div>
             </div>
           </div>
           <button
@@ -232,22 +242,22 @@ export function DepartmentsView({
             className="btn btn-sm btn-primary"
             onClick={onOpenCreateDept}
           >
-            + 新建常设部门
+            + 新建专长小组
           </button>
         </div>
 
         {!isDemo && awaitingList.length > 0 && (
           <div className="notice-box warn" data-dept-takeover-alert="true">
-            <strong>有 {awaitingList.length} 位员工在等你接手网页：</strong>
-            点击下方标有「待你接手」的员工即可亲手完成登录或验证，再交回继续处理。
+            <strong>有 {awaitingList.length} 位成员在等你接手网页：</strong>
+            点击下方标有「待你接手」的成员即可亲手完成登录或验证，再交回继续处理。
           </div>
         )}
 
         {activeDepts.length === 0 ? (
           <div className="notice-box" style={{ textAlign: "center", padding: "30px 18px", display: "flex", flexDirection: "column", gap: 10, alignItems: "center" }}>
-            <div>现在还没有活跃部门。你可以直接新建常设部门，或回「聊天」安排总经理自动拉起小组。</div>
+            <div>现在还没有活跃小组。你可以直接新建专长小组，或回「聊天」让派司按需自动拉起。</div>
             <button type="button" className="btn btn-sm btn-primary" onClick={onOpenCreateDept}>
-              + 新建常设部门
+              + 新建专长小组
             </button>
           </div>
         ) : (
@@ -256,7 +266,7 @@ export function DepartmentsView({
 
         {archivedDepts.length > 0 && (
           <details className="archived-depts-fold" data-archived-depts="true">
-            <summary>已归档部门（{archivedDepts.length}）</summary>
+            <summary>已归档小组（{archivedDepts.length}）</summary>
             <div className="archived-depts-list">
               {archivedDepts.map(dept => renderDeptCard(dept, true))}
             </div>
@@ -264,10 +274,10 @@ export function DepartmentsView({
         )}
       </div>
 
-      <section className="split-right scroller" aria-label="员工实时现场与岗位管理">
+      <section className="split-right scroller" aria-label="成员实时现场与配置">
         {!selectedRole || !selectedScene || !selectedDept ? (
           <div className="notice-box" style={{ textAlign: "center", marginTop: 40 }}>
-            点左边任意一位负责人或员工，即可查看现场进展、调整岗位与模型。
+            点左边任意一位组长或成员，即可查看现场进展、调整角色与模型。
           </div>
         ) : (
           <>
@@ -277,8 +287,9 @@ export function DepartmentsView({
                   <button type="button" className="btn btn-sm btn-ghost mobile-back-btn" onClick={onMobileBack}>
                     ← 返回
                   </button>
+                  <PixelCatAvatar variant={selectedRole.kind === "head" ? "lead" : "member"} size="md" />
                   <h2 style={{ margin: 0, fontSize: 17, fontWeight: 700 }}>{selectedRole.profile.title}</h2>
-                  <span className="tag">{selectedRole.kind === "head" ? "部门负责人" : "专职员工"}</span>
+                  <span className="tag">{selectedRole.kind === "head" ? "小组组长" : "小组成员"}</span>
                   <span
                     className={`tag ${
                       selectedRole.status === "retired" || selectedDept.lifecycle === "archived"
@@ -305,7 +316,7 @@ export function DepartmentsView({
                     className="btn btn-sm btn-soft"
                     onClick={() => onOpenEditRole(selectedRole.id)}
                   >
-                    调整岗位与模型
+                    调整角色与模型
                   </button>
                 )}
                 {canRetireSelectedRole && (
@@ -315,7 +326,7 @@ export function DepartmentsView({
                     className="btn btn-sm btn-danger-ghost"
                     onClick={() => onOpenRetireRole(selectedRole.id)}
                   >
-                    停用岗位
+                    停用成员
                   </button>
                 )}
                 {selectedMission && selectedMission.controlState === "active" && (
@@ -428,9 +439,9 @@ export function DepartmentsView({
                       }}
                     >
                       {selectedScene.takeover === "taken"
-                        ? "正在由你操作 · 员工已停手等你，直接点上面网页即可"
+                        ? "正在由你操作 · 成员已停手等你，直接点上面网页即可"
                         : selectedScene.takeover === "returned"
-                          ? "已交回 · 员工正按你刚选的结果继续处理"
+                          ? "已交回 · 成员正按你刚选的结果继续处理"
                           : "它在用内置浏览器看网页，你随时可以接手自己点"}
                     </span>
                     <button

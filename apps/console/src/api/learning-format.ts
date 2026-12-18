@@ -15,7 +15,7 @@ export const COMPANY_KIND_OPTIONS: readonly {
   readonly label: string;
   readonly desc: string;
 }[] = [
-  { id: "rule", label: "规矩", desc: "所有部门必须遵守的硬性工作要求" },
+  { id: "rule", label: "规矩", desc: "派司和所有小组必须遵守的硬性工作要求" },
   { id: "preference", label: "偏好", desc: "语气、格式或称呼等常用习惯" },
   { id: "verified", label: "已核验事实", desc: "经过你确认的背景事实与口径" },
 ];
@@ -27,10 +27,10 @@ export const PROPOSAL_KIND_OPTIONS: readonly {
 }[] = [
   { id: "sop", label: "标准做法", defaultSubject: "delivery-check" },
   { id: "rule", label: "工作规矩", defaultSubject: "work-rule" },
-  { id: "skill", label: "岗位技能", defaultSubject: "role-skill" },
-  { id: "role", label: "岗位要求", defaultSubject: "role-brief" },
+  { id: "skill", label: "成员技能", defaultSubject: "role-skill" },
+  { id: "role", label: "成员要求", defaultSubject: "role-brief" },
   { id: "model", label: "模型建议", defaultSubject: "model-guide" },
-  { id: "organization", label: "部门协作", defaultSubject: "team-collab" },
+  { id: "organization", label: "小组协作", defaultSubject: "team-collab" },
   { id: "software_proposal", label: "软件功能建议", defaultSubject: "app-idea" },
 ];
 
@@ -64,7 +64,7 @@ export function formatCheckLabel(check: LearningCheck): string {
 export function formatEvidenceKindLabel(kind: EvidenceSummary["kind"]): string {
   switch (kind) {
     case "task_return":
-      return "主管退回返工";
+      return "组长退回返工";
     case "run_failure":
       return "执行中途失败";
     case "confirmed_effect":
@@ -79,12 +79,12 @@ export function formatMemoryLayerLabel(scope: MemoryPartition): {
   readonly tone: "accent" | "ok" | "warn" | "muted";
 } {
   if (scope.layer === "company") {
-    return { label: `公司 · ${formatCompanyKindLabel(scope.kind)}`, tone: "accent" };
+    return { label: `全局 · ${formatCompanyKindLabel(scope.kind)}`, tone: "accent" };
   }
   if (scope.layer === "published") {
     return { label: "脱敏共享经验", tone: "ok" };
   }
-  return { label: "部门私有核对", tone: "warn" };
+  return { label: "小组私有核对", tone: "warn" };
 }
 
 export function formatProposalStatusInfo(p: ProposalView): {

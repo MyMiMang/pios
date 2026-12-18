@@ -40,6 +40,8 @@ export type DesktopGuestBridge = Readonly<{
   current(): Readonly<{ launch: string; client: DesktopGuestClient }> | null;
   isTakenOver(): boolean;
   isAvailable(): boolean;
+  canAutoStart(): boolean;
+  ensureRunning(signal: AbortSignal): Promise<Readonly<{ launch: string; client: DesktopGuestClient }>>;
   beginInput(launch: string): (() => void) | null;
 }>;
 
@@ -133,6 +135,34 @@ export function createDesktopLifecycle(writer: Writer, fixture?: DesktopCli | De
     },
     isTakenOver() { return value.takenOver || !inputGateOpen; },
     isAvailable() { return channelsReady() && !value.takenOver && inputGateOpen; },
+    canAutoStart() {
+      return present && !closed && !value.takenOver && !active && !controlActive &&
+        (value.state === "ready" || value.state === "unchecked");
+    },
+    async ensureRunning(signal: AbortSignal) {
+      requireDesktop(!signal.aborted, "cancelled");
+      if (channelsReady() && !value.takenOver && inputGateOpen && guestClient && activeLaunch) {
+        return { launch: activeLaunch, client: guestClient };
+      }
+      if (value.takenOver) throw new DesktopError("conflict");
+      if (closed || !present || value.state === "runtime_missing" || value.state === "image_missing" ||
+        value.state === "daemon_unavailable" || value.state === "running") {
+        throw new DesktopError("unavailable");
+      }
+      if (active || controlActive) throw new DesktopError("busy");
+      const onAbort = () => { bootCancel?.(); };
+      signal.addEventListener("abort", onAbort, { once: true });
+      try {
+        await run("start", undefined, signal);
+      } finally {
+        signal.removeEventListener("abort", onAbort);
+      }
+      if (signal.aborted) throw new DesktopError("cancelled");
+      if (channelsReady() && !value.takenOver && inputGateOpen && guestClient && activeLaunch) {
+        return { launch: activeLaunch, client: guestClient };
+      }
+      throw new DesktopError(value.error ?? "unavailable");
+    },
     beginInput(launch: string) {
       if (!channelsReady() || value.takenOver || !inputGateOpen || activeLaunch !== launch) return null;
       inflightInputs++;
@@ -220,7 +250,7 @@ export function createDesktopLifecycle(writer: Writer, fixture?: DesktopCli | De
     update({ hasData: true });
     requireDesktop(!closed, "cancelled");
     try {
-      const next = await owner.start(cli, daemon, reg, image, () => !closed);
+      const next = await owner.start(cli, daemon, reg, image, () => !closed && !signal?.aborted);
       responsible = next.container?.id;
       const box = next.container;
       requireDesktop(box, "unavailable");
@@ -228,7 +258,7 @@ export function createDesktopLifecycle(writer: Writer, fixture?: DesktopCli | De
       const cancelBoot = () => bootCtrl.abort();
       bootCancel = cancelBoot;
       signal?.addEventListener("abort", cancelBoot, { once: true });
-      if (closed) bootCtrl.abort();
+      if (closed || signal?.aborted) bootCtrl.abort();
       let nextViewer: DesktopViewer | undefined;
       let nextGuest: DesktopGuestClient | undefined;
       try {
@@ -268,15 +298,17 @@ export function createDesktopLifecycle(writer: Writer, fixture?: DesktopCli | De
       throw error;
     }
   }
-  function run(op: Operation, preparation?: Prepare) {
+  function run(op: Operation, preparation?: Prepare, externalSignal?: AbortSignal) {
     requireDesktop(!active && !controlActive, "busy");
     const controller = preparation ? new AbortController() : undefined;
     abort = controller;
-    const job = Promise.resolve().then(() => perform(op, preparation, controller?.signal)).catch(error => {
-      const code: ErrorCode = controller?.signal.aborted ? "cancelled" : error instanceof DesktopError ? error.code : "unavailable";
+    const opSignal = controller?.signal ?? externalSignal;
+    const job = Promise.resolve().then(() => perform(op, preparation, opSignal)).catch(error => {
+      const aborted = Boolean(controller?.signal.aborted || externalSignal?.aborted);
+      const code: ErrorCode = aborted ? "cancelled" : error instanceof DesktopError ? error.code : "unavailable";
       if (code !== "cancelled" && value.state !== "daemon_unavailable" && code !== "not_installed" && !preparation)
         project("unchecked", value.hasData);
-      update({ error: code, detail: code === "cancelled" ? "已取消准备" : code === "identity_mismatch" ?
+      update({ error: code, detail: code === "cancelled" ? (preparation ? "已取消准备" : details[value.state]) : code === "identity_mismatch" ?
         "桌面资源归属核验失败，已拒绝操作" : code === "integrity_mismatch" ? "镜像校验失败" :
           code === "not_installed" ? details.image_missing : "操作未完成，请检查本机容器服务和桌面状态",
         progress: value.progress ? { ...value.progress, phase: "error" } : null });

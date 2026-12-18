@@ -128,9 +128,9 @@ export function createEmptyDemoProjection(): ConsoleProjection {
     id: "role-gm",
     kind: "executive",
     deptId: null,
-    title: "总经理",
+    title: "派司",
     modelRoute: execPick,
-    hireReason: "负责听你吩咐、建部门和最后把关",
+    hireReason: "负责听你安排、按需拉起专长小组并把关交付",
   });
   const snapshot: ConsoleSnapshot = {
     snapshotSeq: 1,
@@ -213,11 +213,11 @@ export function createDefaultDemoProjection(): ConsoleProjection {
   const msg2Id = "msg-2" as MessageId;
 
   const executive = makeRole({
-    id: "role-gm", kind: "executive", deptId: null, title: "总经理", modelRoute: gmPick,
-    hireReason: "负责听你吩咐、建部门和最后把关",
+    id: "role-gm", kind: "executive", deptId: null, title: "派司", modelRoute: gmPick,
+    hireReason: "负责听你安排、按需拉起专长小组并把关交付",
   });
   const headLaunch = makeRole({
-    id: "role-head-launch", kind: "head", deptId: deptLaunchId, title: "发布负责人", modelRoute: gmPick,
+    id: "role-head-launch", kind: "head", deptId: deptLaunchId, title: "发布组长", modelRoute: gmPick,
     hireReason: "统筹春季新品发布会全案与排期",
   });
   const empSched = makeRole({
@@ -234,7 +234,7 @@ export function createDefaultDemoProjection(): ConsoleProjection {
   });
 
   const headOps = makeRole({
-    id: "role-head-ops", kind: "head", deptId: deptOpsId, title: "运营负责人", modelRoute: gptPick,
+    id: "role-head-ops", kind: "head", deptId: deptOpsId, title: "运营组长", modelRoute: gptPick,
     hireReason: "统筹华东客户续费复盘",
   });
   const empOps1 = makeRole({
@@ -243,17 +243,17 @@ export function createDefaultDemoProjection(): ConsoleProjection {
   });
   const empOps2 = makeRole({
     id: "emp-ops-2", kind: "specialist", deptId: deptOpsId, title: "撰稿员", modelRoute: gmPick,
-    hireReason: "输出一页老板能快速看完的复盘简报",
+    hireReason: "输出一页你能快速看完的复盘简报",
   });
 
   const departments: readonly DepartmentView[] = [
     {
-      companyId: COMPANY_ID, id: deptLaunchId, name: "发布部", charter: "春季新品发布会方案与排期",
+      companyId: COMPANY_ID, id: deptLaunchId, name: "发布小组", charter: "春季新品发布会方案与排期",
       headRoleId: headLaunch.id, kind: "project", missionId: mLaunchId, lifecycle: "active", rev: 2,
       head: headLaunch, specialists: [empSched, empPlan, empReview], activeTasks: 2, liveRuns: 2, waiting: 1,
     },
     {
-      companyId: COMPANY_ID, id: deptOpsId, name: "运营部", charter: "Q1 华东客户续费复盘",
+      companyId: COMPANY_ID, id: deptOpsId, name: "运营小组", charter: "Q1 华东客户续费复盘",
       headRoleId: headOps.id, kind: "standing", missionId: mQ1Id, lifecycle: "active", rev: 1,
       head: headOps, specialists: [empOps1, empOps2], activeTasks: 2, liveRuns: 2, waiting: 0,
     },
@@ -300,7 +300,7 @@ export function createDefaultDemoProjection(): ConsoleProjection {
     {
       id: cf1Id, kind: "computer", missionId: mLaunchId, taskId: null, runId: "run-1" as RunId,
       requester: empSched.id, roleVersionId: empSched.profileHead, departmentId: deptLaunchId,
-      originPath: ["发布部", "排期员"], model: gptPick,
+      originPath: ["发布小组", "排期员"], model: gptPick,
       action: "想读取你电脑上的《往年发布会参考.xlsx》，只看内容绝不改原文件，也不传给别人。",
       actionDigest: "d-host-read", missionEpoch: 1, targetRev: 1, rulesEpoch: 1,
       expiresAt: now + 3_600_000, state: "pending", decisionNote: null, consumedAt: null,
@@ -308,7 +308,7 @@ export function createDefaultDemoProjection(): ConsoleProjection {
     {
       id: cf2Id, kind: "outbound", missionId: mLaunchId, taskId: null, runId: "run-2" as RunId,
       requester: empPlan.id, roleVersionId: empPlan.profileHead, departmentId: deptLaunchId,
-      originPath: ["发布部", "策划员"], model: agyPick,
+      originPath: ["发布小组", "策划员"], model: agyPick,
       action: "写好了一封向上海展馆确认档期的邮件，你之前交代过先别往外发，要发出去吗？",
       actionDigest: "d-outbound", missionEpoch: 1, targetRev: 1, rulesEpoch: 1,
       expiresAt: now + 3_600_000, state: "pending", decisionNote: null, consumedAt: null,
@@ -371,7 +371,7 @@ export function createDefaultDemoProjection(): ConsoleProjection {
     {
       id: "chat-g1", role: "gm", time: "14:05",
       gmModelLabel: "Claude Opus 4.6（高思考）",
-      text: "好，我刚建了个「发布部」，安排负责人带着 3 位员工同步开工了。放心，已经叮嘱全员只做内部文件、绝不往外发，做完我检查过发你。",
+      text: "好，我刚拉起一个「发布小组」，安排组长带着 3 位成员同步开工了。放心，已经叮嘱全员只做内部文件、绝不往外发，做完我检查过发你。",
       missionId: mLaunchId,
       approvalId: cf1Id,
     },
@@ -382,7 +382,7 @@ export function createDefaultDemoProjection(): ConsoleProjection {
     {
       id: "chat-g2", role: "gm", time: "14:16",
       gmModelLabel: "Gemini 4 Neon（极高思考）",
-      text: "没问题，这件事交给「运营部」单独处理，和发布会完全分开跑、不会串在一起。整理好直接放到「文件」里给你。",
+      text: "没问题，这件事交给「运营小组」单独处理，和发布会完全分开跑、不会串在一起。整理好直接放到「文件」里给你。",
       missionId: mQ1Id,
       receipt: createDemoFailoverReceipt(agyPick),
     },
@@ -391,7 +391,7 @@ export function createDefaultDemoProjection(): ConsoleProjection {
   const missionNotes: Record<string, MissionProgressNote> = {
     [mLaunchId]: {
       missionId: mLaunchId,
-      latestUpdate: "刚发现场馆搭建和彩排时间撞车了，负责人临时加了位复核员正在重排核对。",
+      latestUpdate: "刚发现场馆搭建和彩排时间撞车了，组长临时加了位复核员正在重排核对。",
       updatedAt: "14:22",
       gmSnapshotLabel: "Claude Opus 4.6（高思考）",
     },
@@ -406,13 +406,13 @@ export function createDefaultDemoProjection(): ConsoleProjection {
   const approvals: readonly ApprovalDisplay[] = [
     {
       id: cf1Id, kind: "computer", missionId: mLaunchId, missionEpoch: 1, targetRev: 1,
-      actionDigest: "d-host-read", who: "发布部 · 排期员",
+      actionDigest: "d-host-read", who: "发布小组 · 排期员",
       what: "想读取你电脑上的《往年发布会参考.xlsx》，只看内容绝不改原文件，也不传给别人。",
       yesText: "仅允许这一次", noText: "不给看", state: "pending", note: "",
     },
     {
       id: cf2Id, kind: "outbound", missionId: mLaunchId, missionEpoch: 1, targetRev: 1,
-      actionDigest: "d-outbound", who: "发布部 · 策划员",
+      actionDigest: "d-outbound", who: "发布小组 · 策划员",
       what: "写好了一封向上海展馆确认档期的邮件，你之前交代过先别往外发，要发出去吗？",
       yesText: "确认发送", noText: "别发，留着我看", state: "pending", note: "",
     },
@@ -421,16 +421,16 @@ export function createDefaultDemoProjection(): ConsoleProjection {
   const scenes: Record<string, SpecialistScene> = {
     [headLaunch.id]: {
       roleId: headLaunch.id, status: "working", statusLabel: "统筹把关中",
-      task: "统筹春季新品发布会全案与排期，审阅员工交付并把控外发红线。",
+      task: "统筹春季新品发布会全案与排期，审阅成员交付并把控外发红线。",
       hasBrowser: false, takeover: "idle",
-      docPreview: ["当前统筹 3 位员工：排期员、策划员、复核员。", "严格执行「先别往外发」要求，把关所有草稿。"],
-      steps: ["14:05 由总经理任命为发布部负责人", "14:20 发现排期撞车后临时加派复核员"],
+      docPreview: ["当前统筹 3 位成员：排期员、策划员、复核员。", "严格执行「先别往外发」要求，把关所有草稿。"],
+      steps: ["14:05 由派司安排为发布小组组长", "14:20 发现排期撞车后临时加派复核员"],
     },
     [headOps.id]: {
       roleId: headOps.id, status: "working", statusLabel: "常设统筹中",
       task: "统筹华东客户续费复盘，确保结论有出处、一页讲清。",
       hasBrowser: false, takeover: "idle",
-      docPreview: ["常设运营部负责人，负责日常客户复盘与经营简报。", "当前统筹分析员与撰稿员 2 位员工。"],
+      docPreview: ["常设运营小组组长，负责日常客户复盘与经营简报。", "当前统筹分析员与撰稿员 2 位成员。"],
       steps: ["14:16 接收 Q1 华东客户续费复盘任务"],
     },
     [empSched.id]: {
@@ -460,13 +460,13 @@ export function createDefaultDemoProjection(): ConsoleProjection {
       ],
       steps: [
         "14:07 整理新品核心亮点与嘉宾分层清单",
-        "14:15 写出《发布会全案》第 1 版并交给负责人审阅",
-        "14:18 负责人审阅通过，已同步更新至第 2 版",
+        "14:15 写出《发布会全案》第 1 版并交给组长审阅",
+        "14:18 组长审阅通过，已同步更新至第 2 版",
       ],
     },
     [empReview.id]: {
       roleId: empReview.id, status: "working", statusLabel: "核对冲突中",
-      task: "负责人因为发现排期时间撞车临时招进来的独立复核员，负责逐行检查方案和排期表有没有对不上的地方。",
+      task: "组长因为发现排期时间撞车临时加派进来的独立复核员，负责逐行检查方案和排期表有没有对不上的地方。",
       hasBrowser: false, takeover: "idle",
       docPreview: [
         "已确认修复：主舞台进场搭建已前移至 4 月 17 日晚间，彻底错开彩排时段。",
@@ -474,7 +474,7 @@ export function createDefaultDemoProjection(): ConsoleProjection {
         "正在核对：方案第 3 页的嘉宾签到时间和排期表第 5 行是否完全一致。",
       ],
       steps: [
-        "14:20 由发布负责人临时招进来，独立重新审阅排期与全案",
+        "14:20 由发布组长临时加派，独立重新审阅排期与全案",
         "14:22 确认时间冲突已解开，正在做最后一遍逐页对照",
       ],
     },
@@ -495,7 +495,7 @@ export function createDefaultDemoProjection(): ConsoleProjection {
     },
     [empOps2.id]: {
       roleId: empOps2.id, status: "working", statusLabel: "撰写一页简报中",
-      task: "把分析员整理好的原因浓缩成一页老板 2 分钟就能看完的复盘简报。",
+      task: "把分析员整理好的原因浓缩成一页你 2 分钟就能看完的复盘简报。",
       hasBrowser: false, takeover: "idle",
       docPreview: [
         "一句话核心结论：Q1 华东续费波动不是产品不行，主要是交付和响应慢了半拍。",
@@ -511,7 +511,7 @@ export function createDefaultDemoProjection(): ConsoleProjection {
   const fileDetails: Record<string, FileDetail> = {
     [astSchedId]: {
       artifactId: astSchedId, projectTitle: "春季新品发布会方案与排期",
-      author: "发布部 · 排期员 & 复核员", modelUsed: "GPT-5.4 + Claude Opus 4.6", updatedAt: "14:22",
+      author: "发布小组 · 排期员 & 复核员", modelUsed: "GPT-5.4 + Claude Opus 4.6", updatedAt: "14:22",
       summary: "已经把撞车的搭建和彩排时间错开，每个环节前后都留足了缓冲空档。",
       rows: [
         ["4 月 17 日 18:00", "主舞台与视听进场搭建", "提前一晚完工，不占当天时间"],
@@ -532,7 +532,7 @@ export function createDefaultDemoProjection(): ConsoleProjection {
     },
     [astPlanId]: {
       artifactId: astPlanId, projectTitle: "春季新品发布会方案与排期",
-      author: "发布部 · 策划员", modelUsed: "Gemini 4 Neon", updatedAt: "14:21",
+      author: "发布小组 · 策划员", modelUsed: "Gemini 4 Neon", updatedAt: "14:21",
       summary: "面向 180 位核心伙伴的闭门品鉴会全案，已同步最新版排期，全程仅内部保存。",
       rows: [
         ["活动主题", "「把复杂留给后台，把顺手还给你」春季新品闭门品鉴会", "已敲定"],

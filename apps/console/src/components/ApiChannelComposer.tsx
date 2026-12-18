@@ -502,9 +502,9 @@ export function ApiChannelComposer({
               checked={enableAfterSave}
               onChange={e => setEnableAfterSave(e.target.checked)}
             />
-            <span>保存后同时启用所选模型给公司使用</span>
+            <span>保存后同时启用所选模型</span>
           </label>
-        ) : <span className="field-help">保存后立刻进入第二步，挑选总经理默认模型。</span>}
+        ) : <span className="field-help">保存后立刻进入第二步，挑选派司默认模型。</span>}
         <div className="learning-inline-actions">
           {onCancel && (
             <button type="button" className="btn btn-sm btn-ghost" onClick={onCancel}>

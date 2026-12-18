@@ -24,7 +24,7 @@ const TONE_CLASS: Readonly<Record<string, string>> = {
 function Description() {
   return (
     <div className="set-row-desc hs-desc">
-      让员工按「意思」找回记忆，而不只是对关键词。个人习惯、部门项目、共享经验三层记忆仍然互相隔离；
+      让派司和成员按「意思」找回记忆，而不只是对关键词。个人习惯、小组项目、共享经验三层记忆仍然互相隔离；
       临时聊天不会写进来；删掉的记忆不会再被找回。
     </div>
   );

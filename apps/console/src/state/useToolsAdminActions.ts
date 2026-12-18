@@ -128,7 +128,7 @@ export function useToolsAdminActions({
       setBrowserReleaseNotice(null);
       setData(res.projection);
       syncSelectionDefaults(res.projection);
-      showToast("已交回给员工继续推进，并收到最新页面摘要");
+      showToast("已交回给成员继续推进，并收到最新页面摘要");
     } catch (err) {
       if (isConsoleApiError(err) && err.code === "conflict") {
         setBrowserReleaseNotice({ roleId, text: "页面上的验证或登录还没完成，完成后再点交回。" });
@@ -404,7 +404,7 @@ export function useToolsAdminActions({
     try {
       const res = await transport.putMcp(input);
       setData(res.projection);
-      showToast(`私有扩展「${res.extension.id}」已保存，现在可以在部门页授权给员工使用`);
+      showToast(`私有扩展「${res.extension.id}」已保存，现在可以在小组页授权给成员使用`);
       return true;
     } catch (err) {
       await handleApiError(err);
@@ -442,7 +442,7 @@ export function useToolsAdminActions({
       setData(res.projection);
       syncSelectionDefaults(res.projection);
       onSelectRoleAfterChange(res.department.head.id);
-      showToast(`常设部门「${res.department.name}」已成立，负责人已就位`);
+      showToast(`专长小组「${res.department.name}」已成立，组长已就位`);
       return true;
     } catch (err) {
       await handleApiError(err);
@@ -464,7 +464,7 @@ export function useToolsAdminActions({
       setData(res.projection);
       syncSelectionDefaults(res.projection);
       onSelectRoleAfterChange(res.role.id);
-      showToast(`新员工「${res.role.profile.title}」已上岗`);
+      showToast(`新成员「${res.role.profile.title}」已加入`);
       return true;
     } catch (err) {
       await handleApiError(err);
@@ -485,7 +485,7 @@ export function useToolsAdminActions({
       const res = await transport.updateRole(roleId, expectedRev, profile);
       setData(res.projection);
       syncSelectionDefaults(res.projection);
-      showToast(`「${res.role.profile.title}」的岗位与模型配置已更新，新步骤立即生效`);
+      showToast(`「${res.role.profile.title}」的职责与模型配置已更新，新步骤立即生效`);
       return true;
     } catch (err) {
       await handleApiError(err);
@@ -502,7 +502,7 @@ export function useToolsAdminActions({
       const res = await transport.retireRole(roleId, expectedRev);
       setData(res.projection);
       syncSelectionDefaults(res.projection);
-      showToast(`岗位「${res.role.profile.title}」已停用，历史工作记录完整保留`);
+      showToast(`成员「${res.role.profile.title}」已停用，历史工作记录完整保留`);
       return true;
     } catch (err) {
       await handleApiError(err);
@@ -522,7 +522,7 @@ export function useToolsAdminActions({
       const res = await transport.archiveDepartment(departmentId, expectedRev);
       setData(res.projection);
       syncSelectionDefaults(res.projection);
-      showToast(`部门「${res.department.name}」已归档，所有历史成品与记录均保留可查`);
+      showToast(`小组「${res.department.name}」已归档，所有历史成品与记录均保留可查`);
       return true;
     } catch (err) {
       await handleApiError(err);

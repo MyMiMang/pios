@@ -3,14 +3,13 @@ import type { MemoryId, MemoryPartition, MemoryView, ModelRef, PrivateScope, Pro
 import {
   formatMemoryLayerLabel, formatShortDateTime, type PrivateScopeOption,
 } from "../api/learning-format.ts";
-import type { ConsoleSettings, ThemePref } from "../api/types.ts";
+import type { ConsoleSettings } from "../api/types.ts";
 import type { HindsightActions } from "../state/useHindsightActions.ts";
 import { SettingsHindsightCard } from "./SettingsHindsightCard.tsx";
 
 interface SettingsMemoryPanelProps {
   readonly isDemo: boolean;
   readonly settings: ConsoleSettings;
-  readonly themePref: ThemePref;
   readonly privateScopes: readonly PrivateScopeOption[];
   readonly memorySyncSeq: number;
   readonly memoryBusyId: string | null;
@@ -18,7 +17,6 @@ interface SettingsMemoryPanelProps {
   readonly proxies: readonly ProxyProfile[];
   readonly allowedModels: readonly ModelRef[];
   readonly onToggleSetting: (key: "deptMemoryOn" | "sharedExpOn") => void;
-  readonly onSetTheme: (pref: ThemePref) => void;
   readonly onSearchMemory: (input: {
     readonly query: string;
     readonly layer?: MemoryPartition["layer"];
@@ -39,7 +37,6 @@ type SearchTarget = "public_all" | "published" | "company" | `private:${string}`
 export function SettingsMemoryPanel({
   isDemo,
   settings,
-  themePref,
   privateScopes,
   memorySyncSeq,
   memoryBusyId,
@@ -47,7 +44,6 @@ export function SettingsMemoryPanel({
   proxies,
   allowedModels,
   onToggleSetting,
-  onSetTheme,
   onSearchMemory,
   onPromoteMemory,
   onRevokeMemory,
@@ -140,7 +136,7 @@ export function SettingsMemoryPanel({
     <>
       <div>
         <h1>记忆与数据</h1>
-        <p className="settings-sub">你的习惯、各个部门手头的项目资料和共享经验完全分开放，不会串味也不会乱翻。</p>
+        <p className="settings-sub">你的偏好、各个小组手头的项目资料和共享经验完全分开放，不会串味也不会乱翻。</p>
       </div>
 
       <SettingsHindsightCard
@@ -158,11 +154,11 @@ export function SettingsMemoryPanel({
             <span className="tag tag-ok">始终生效</span>
           </div>
           <div className="set-row">
-            <div><div className="set-row-name">各部门独立项目记忆</div><div className="set-row-desc">不同部门的资料各自独立存放，互相看不到对方项目的敏感原件。</div></div>
-            <button type="button" className="switch-btn" role="switch" aria-checked={settings.deptMemoryOn} aria-label="各部门独立记忆" onClick={() => onToggleSetting("deptMemoryOn")} />
+            <div><div className="set-row-name">各小组独立项目记忆</div><div className="set-row-desc">不同小组的资料各自独立存放，互相看不到对方项目的敏感原件。</div></div>
+            <button type="button" className="switch-btn" role="switch" aria-checked={settings.deptMemoryOn} aria-label="各小组独立记忆" onClick={() => onToggleSetting("deptMemoryOn")} />
           </div>
           <div className="set-row">
-            <div><div className="set-row-name">共享经验库</div><div className="set-row-desc">把好用、去掉具体客户信息的做法整理成通用模板，方便别的部门复用。</div></div>
+            <div><div className="set-row-name">共享经验库</div><div className="set-row-desc">把好用、去掉具体客户信息的做法整理成通用模板，方便别的小组复用。</div></div>
             <button type="button" className="switch-btn" role="switch" aria-checked={settings.sharedExpOn} aria-label="共享经验库" onClick={() => onToggleSetting("sharedExpOn")} />
           </div>
         </section>
@@ -174,15 +170,15 @@ export function SettingsMemoryPanel({
               <span className="tag tag-ok">本机隔离存储</span>
             </div>
             <div className="set-row">
-              <div><div className="set-row-name">我的习惯与规矩</div><div className="set-row-desc">在「成长」里定下的规矩立即全公司生效，撤销后永久作废；一次性聊天绝不留痕。</div></div>
-              <span className="tag tag-ok">全公司生效</span>
+              <div><div className="set-row-name">我的习惯与规矩</div><div className="set-row-desc">在「成长」里写下的长期偏好与规矩立即全局生效，撤销后永久作废；一次性聊天绝不留痕。</div></div>
+              <span className="tag tag-ok">全局生效</span>
             </div>
             <div className="set-row">
-              <div><div className="set-row-name">部门私有核对记录</div><div className="set-row-desc">由主管真实核验与退回自动沉淀，严格按部门与项目隔离，绝不串给其它项目。</div></div>
+              <div><div className="set-row-name">小组私有核对记录</div><div className="set-row-desc">由组长真实核验与退回自动沉淀，严格按小组与项目隔离，绝不串给其它项目。</div></div>
               <span className="tag tag-warn">按项目隔离</span>
             </div>
             <div className="set-row">
-              <div><div className="set-row-name">脱敏共享经验库</div><div className="set-row-desc">仅收录你亲手改写脱敏后的通用做法，不带私有来源或客户原文，方便跨部门复用。</div></div>
+              <div><div className="set-row-name">脱敏共享经验库</div><div className="set-row-desc">仅收录你亲手改写脱敏后的通用做法，不带私有来源或客户原文，方便跨小组复用。</div></div>
               <span className="tag tag-accent">脱敏共享</span>
             </div>
           </section>
@@ -228,7 +224,7 @@ export function SettingsMemoryPanel({
                 aria-pressed={target === "public_all"}
                 onClick={() => setTarget("public_all")}
               >
-                全部公开（公司与共享）
+                全部公开（全局与共享）
               </button>
               <button
                 type="button"
@@ -246,7 +242,7 @@ export function SettingsMemoryPanel({
                 aria-pressed={target === "company"}
                 onClick={() => setTarget("company")}
               >
-                仅公司规矩
+                仅我的规矩与偏好
               </button>
               {privateScopes.map(sc => {
                 const key = `private:${sc.key}` as const;
@@ -269,7 +265,7 @@ export function SettingsMemoryPanel({
             {hasSearched && results.length === 0 ? (
               <div className="notice-box" data-memory-empty="true">
                 {target.startsWith("private:")
-                  ? "这个部门项目下目前没有可显示的私有核对记录。"
+                  ? "这个小组项目下目前没有可显示的私有核对记录。"
                   : "当前范围还没有匹配的记忆记录。"}
               </div>
             ) : (
@@ -382,7 +378,7 @@ export function SettingsMemoryPanel({
                 </div>
                 <div className="dlg-body scroller">
                   <div className="notice-box warn">
-                    <strong>为保护隐私，这里不会自动带入私有原文：</strong>请用你自己的话写一条去掉具体项目、客户信息、邮箱、路径与引号的通用做法，发布后所有部门都可复用。
+                    <strong>为保护隐私，这里不会自动带入私有原文：</strong>请用你自己的话写一条去掉具体项目、客户信息、邮箱、路径与引号的通用做法，发布后所有小组都可复用。
                   </div>
                   {promoteInlineErr && (
                     <div className="release-warn-box" role="alert" data-promote-error="true">
@@ -431,18 +427,6 @@ export function SettingsMemoryPanel({
           </dialog>
         </>
       )}
-
-      <section className="set-card">
-        <div className="set-card-title"><span>外观</span></div>
-        <div className="set-row">
-          <div><div className="set-row-name">界面颜色</div><div className="set-row-desc">默认清爽浅色，随时可以切到深色或跟着电脑自动变。</div></div>
-          <div className="seg-group">
-            <button type="button" className="seg-btn" aria-pressed={themePref === "light"} onClick={() => onSetTheme("light")}>浅色</button>
-            <button type="button" className="seg-btn" aria-pressed={themePref === "dark"} onClick={() => onSetTheme("dark")}>深色</button>
-            <button type="button" className="seg-btn" aria-pressed={themePref === "system"} onClick={() => onSetTheme("system")}>跟随系统</button>
-          </div>
-        </div>
-      </section>
     </>
   );
 }

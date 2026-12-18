@@ -83,7 +83,7 @@ export function GrowthView({
     <div className="growth-grid">
       <div className="growth-col scroller">
         <div className="section-head">
-          <h2>公司最近学到的改进</h2>
+          <h2>派司最近学到的改进</h2>
           <p>真的吃过亏才提改进，不满意随时点一下撤回。</p>
         </div>
 
@@ -147,7 +147,7 @@ export function GrowthView({
       <aside className="growth-col right scroller" aria-label="我定过的规矩">
         <div className="section-head">
           <h2>我定过的规矩</h2>
-          <p>你定下的话马上生效，所有部门照着办。</p>
+          <p>你定下的话马上生效，派司和所有小组照着办。</p>
         </div>
 
         <div style={{ display: "flex", gap: 8 }}>

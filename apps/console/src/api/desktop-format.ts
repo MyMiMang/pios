@@ -44,7 +44,7 @@ export function desktopError(code: ErrorCode | "transport_error"): string {
     case "forbidden_port": return "该地址使用了受保护的网络入口，请换一个。";
     case "integrity_error": case "integrity_mismatch": case "unsafe_archive":
       return "镜像未通过安全校验，不能使用。请改用官方来源。";
-    case "denied": case "unauthorized": return "现在没有操作权限，请确认公司已完成初始化。";
+    case "denied": case "unauthorized": return "现在没有操作权限，请确认已完成初始设置。";
     default: return "暂时无法确认助理电脑的状态，请检查运行工具后再读取。";
   }
 }

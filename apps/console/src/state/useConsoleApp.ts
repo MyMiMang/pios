@@ -36,7 +36,7 @@ export function useConsoleApp() {
   const [data, setData] = useState<ConsoleProjection | null>(null);
   const [view, setView] = useState<NavView>("chat");
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<SettingsTab>("models");
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>("general");
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [exampleMenuOpen, setExampleMenuOpen] = useState(false);
   const [selectedRoleId, setSelectedRoleId] = useState<RoleId | null>(null);
@@ -215,7 +215,7 @@ export function useConsoleApp() {
       const next = await transport.initializeCompany(setup);
       setData(next);
       syncSelectionDefaults(next);
-      showToast("你的 PiOS 公司已经开启，直接和总经理说话吧");
+      showToast("派司已准备就绪，直接聊天吧");
       return true;
     } catch (err) {
       await handleApiError(err);
@@ -244,7 +244,7 @@ export function useConsoleApp() {
     try {
       const next = await transport.updateAllowedModels(models, data.snapshot.company.rulesEpoch);
       setData(next);
-      showToast("公司允许使用的模型范围已更新");
+      showToast("已启用模型范围已更新");
       return true;
     } catch (err) {
       await handleApiError(err);
@@ -265,7 +265,7 @@ export function useConsoleApp() {
       const label = selection.thinking
         ? `${model.shortName}（${formatThinkingLabel(selection.thinking)}思考）`
         : model.shortName;
-      showToast(`总经理已换为「${label}」，只对后面的新对话生效`);
+      showToast(`派司已换为「${label}」，只对后面的新对话生效`);
     } catch (err) {
       await handleApiError(err);
     }
@@ -316,7 +316,7 @@ export function useConsoleApp() {
       syncSelectionDefaults(next);
       if (targetMission) {
         setReplyMissionId(null);
-        showToast("已把补充要求转给对应负责人");
+        showToast("已把补充要求转给对应组长");
       } else if (transport.mode === "demo" && /^(以后|从现在起|定条规矩|记住)/.test(trimmed)) {
         showToast("新规矩已马上生效");
       }
@@ -426,7 +426,7 @@ export function useConsoleApp() {
   const acceptArtifact = useCallback(async (id: ArtifactId, note: string) => {
     if (!transport?.acceptArtifact) return;
     try {
-      setData(await transport.acceptArtifact(id, note.trim() || "老板已确认验收"));
+      setData(await transport.acceptArtifact(id, note.trim() || "已确认验收"));
       showToast("已记下你的验收确认");
     } catch (err) {
       await handleApiError(err);
@@ -501,7 +501,7 @@ export function useConsoleApp() {
       setModal(null);
       setMobileDetailOpen(false);
       setView("chat");
-      showToast("已交给总经理另开项目安排部门按新要求改一版，原版仍完整保留随时可导出");
+      showToast("已交给派司安排小组按新要求改一版，原版仍完整保留随时可导出");
       return true;
     } catch (err) {
       if (isConsoleApiError(err) && (err.code === "conflict" || err.code === "bad_request")) {

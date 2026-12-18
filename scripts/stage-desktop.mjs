@@ -13,7 +13,7 @@ const files = [
     .map(x => "apps/desktop/" + x + ".ts"),
   ...["index", "catalog", "protocol", "guard", "memory-model", "failover", "policy", "settings", "session", "transport", "api-request",
     "api-response", "discovery", "direct", "cli-child", "cli-egress", "cli-lifecycle", "cli-models", "cli-probe",
-    "cli-process", "terminal-auth", "mcp", "acp", "antigravity", "codex", "claude-code", "opencode"]
+    "cli-process", "cli-quota", "terminal-auth", "mcp", "acp", "antigravity", "codex", "claude-code", "opencode"]
     .map(x => "packages/runtime/src/" + x + ".ts"),
   ...["index", "core", "workspace", "sandbox", "sandbox-runner", "skills", "mcp-client", "browser",
     "cdp-browser", "cdp-client", "cdp-dom", "desktop", "desktop-driver", "host-cua", "cua-observation", "cua-host", "toolkit"]

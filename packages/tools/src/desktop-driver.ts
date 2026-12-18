@@ -10,7 +10,7 @@ const blocked: Focus = Object.freeze({
 });
 const freshWindowMs = 5000;
 
-type Lease = { launch: string; identity: DesktopIdentity; closed: boolean };
+type Lease = { launch: string; identity: DesktopIdentity; closed: boolean; booting: boolean };
 type Observation = {
   launch: string; focus: Focus; display: string;
   elements: Screen["elements"]; captureId: string | undefined; captureUsed: boolean; sampled: number;
@@ -81,19 +81,24 @@ export function createManagedDesktopEngine(lifecycle: DesktopLifecycle): Desktop
   let lease: Lease | undefined;
 
   return {
-    available: () => lifecycle.guest.isAvailable(),
-    busy: () => !!(lease && !lease.closed && lease.launch === lifecycle.guest.current()?.launch),
+    managed: true,
+    available: () => lifecycle.guest.isAvailable() || Boolean(lifecycle.guest.canAutoStart?.()),
+    busy: () => !!(lease && !lease.closed && (lease.booting || lease.launch === lifecycle.guest.current()?.launch)),
     create(identity: DesktopIdentity, signal: AbortSignal): DesktopHandle {
       signal.throwIfAborted();
       const live = lifecycle.guest.current();
-      guard(live && !live.client.closed, "desktop_unavailable", "unavailable");
-      guard(!lifecycle.guest.isTakenOver(), "desktop_taken_over", "conflict");
+      const alreadyLive = Boolean(live && !live.client.closed);
+      if (alreadyLive) {
+        guard(!lifecycle.guest.isTakenOver(), "desktop_taken_over", "conflict");
+      } else {
+        guard(lifecycle.guest.canAutoStart?.(), "desktop_unavailable", "unavailable");
+      }
       if (lease && !lease.closed) {
-        if (lease.launch === live.launch) throw new ToolError("conflict", "desktop_busy");
+        if (lease.booting || (live && lease.launch === live.launch)) throw new ToolError("conflict", "desktop_busy");
         lease.closed = true;
         lease = undefined;
       }
-      const mine: Lease = { launch: live.launch, identity, closed: false };
+      const mine: Lease = { launch: live?.launch ?? "", identity, closed: false, booting: !alreadyLive };
       lease = mine;
 
       let cached: Observation | undefined;
@@ -223,14 +228,35 @@ export function createManagedDesktopEngine(lifecycle: DesktopLifecycle): Desktop
         identity,
         driver,
         async ready(readySignal: AbortSignal) {
-          readySignal.throwIfAborted();
-          const now = currentLive();
-          try { await now.client.ready(readySignal); }
-          catch (error) { mapGuestError(error, "desktop_unavailable"); }
-          currentLive();
+          try {
+            readySignal.throwIfAborted();
+            guard(!mine.closed && lease === mine, "desktop_changed", "conflict");
+            if (mine.booting) {
+              const ensure = lifecycle.guest.ensureRunning;
+              guard(ensure, "desktop_unavailable", "unavailable");
+              let started: Readonly<{ launch: string; client: DesktopGuestClient }>;
+              try { started = await ensure(readySignal); }
+              catch (error) { mapGuestError(error, "desktop_unavailable"); }
+              guard(!mine.closed && lease === mine, "desktop_changed", "conflict");
+              mine.launch = started.launch;
+              mine.booting = false;
+            }
+            const now = currentLive();
+            try { await now.client.ready(readySignal); }
+            catch (error) { mapGuestError(error, "desktop_unavailable"); }
+            await observe(readySignal);
+            currentLive();
+          } catch (error) {
+            mine.booting = false;
+            mine.closed = true;
+            cached = undefined;
+            if (lease === mine) lease = undefined;
+            throw error;
+          }
         },
         async close() {
           // Only release the specialist lease; never stop or modify the shared container.
+          mine.booting = false;
           mine.closed = true;
           cached = undefined;
           if (lease === mine) lease = undefined;

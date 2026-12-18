@@ -16,7 +16,7 @@ type Job = {
   done: Promise<void>; failure: ErrorCode | null;
 };
 const empty: CliAccountStatus = Object.freeze({
-  state: "unknown", loggedIn: false, lastCheckedAt: null, modelCount: 0, models: [], error: null, identity: null,
+  state: "unknown", loggedIn: false, lastCheckedAt: null, modelCount: 0, models: [], error: null, identity: null, quota: null,
 });
 function failure(input: unknown, fallback: ErrorCode): ErrorCode {
   if (input instanceof RuntimeError) {
@@ -150,11 +150,12 @@ export function createCliLifecycle(accounts: Accounts, files: RuntimeFiles, term
     signal.throwIfAborted();
     const { models, loggedIn } = found;
     const identity = loggedIn ? found.identity : null;
+    const quota = loggedIn ? found.quota : null;
     lease.publish(target.scope, loggedIn, sync ? models : undefined, sync ? identity : undefined);
     const error = !loggedIn ? "login_required" : !models.length ? "model_unavailable" : null;
     // A successful probe can report an unsigned account or an empty menu. Neither is a CLI failure.
     states.set(target.scope, { loggedIn, state: loggedIn ? "logged_in" : "logged_out", models, error,
-      identity, lastCheckedAt: Date.now(), modelCount: models.length });
+      identity, quota, lastCheckedAt: Date.now(), modelCount: models.length });
   }
   async function logout(target: Target, parent?: AbortSignal) {
     const { kind, scope } = target;

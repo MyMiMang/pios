@@ -135,7 +135,7 @@ export function DesktopScreen({ actions, compact = false }: {
         )}
       </div>
       <div className="ds-row">
-        <span className="field-help">{taken ? "你已接管，员工不能操作。关闭画面不会交回。" : "仅查看，接管后才能操作。"}</span>
+        <span className="field-help">{taken ? "你已接管，派司和成员不能操作。关闭画面不会交回。" : "仅查看，接管后才能操作。"}</span>
         {!demo && phase !== "live" && (
           <button className="btn btn-sm btn-soft" type="button" disabled={busy} onClick={reconnect}>重新连接</button>
         )}

@@ -272,7 +272,7 @@ export function GrowthProposeCard({
                   aria-pressed={scopeKey === "company"}
                   onClick={() => setScopeKey("company")}
                 >
-                  全公司通用
+                  全局通用
                 </button>
                 {privateScopes.slice(0, 6).map(sc => (
                   <button

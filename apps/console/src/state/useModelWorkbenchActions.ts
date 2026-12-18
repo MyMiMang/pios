@@ -247,7 +247,7 @@ export function useModelWorkbenchActions({
           // Keep default conflict message.
         }
         const msg = stillSameRev
-          ? "这个渠道的模型还有总经理或员工在用，请先给他们换个模型、并取消启用后再删。"
+          ? "这个渠道的模型还有派司或成员在用，请先给他们换个模型、并取消启用后再删。"
           : "配置刚刚更新过，已为你刷新最新列表，请再次确认删除。";
         showToast(msg);
         return { ok: false, message: msg };

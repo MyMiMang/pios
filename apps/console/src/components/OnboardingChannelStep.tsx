@@ -40,7 +40,7 @@ export function OnboardingChannelStep({
         <div className="notice-box ok" data-onboard-ready-summary="true">
           已连通模型来源：
           {channelsWithModels.map(ch => ` ${channelName(runtimeView, ch.id)}（${ch.models.length} 个模型）`).join("；")}
-          。你可以继续添加更多来源，或直接滑到第二步开启公司。
+          。你可以继续添加更多来源，或直接滑到第二步开始使用派司。
         </div>
       )}
 

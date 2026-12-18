@@ -9,7 +9,7 @@ interface GoToProxyButtonProps {
   readonly scope: string;
 }
 
-/** One click: jump to 「设置 › 模型与账号」and focus the fixed-proxy area. */
+/** One click: jump to 「设置 › 固定代理」and focus the fixed-proxy area. */
 export function GoToProxyButton({ label = "前往配置固定代理", ghost = false, scope }: GoToProxyButtonProps) {
   return (
     <button

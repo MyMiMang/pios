@@ -102,7 +102,7 @@ export function FilesView({
             aria-selected={filesTab === "artifacts"}
             onClick={() => onChangeTab("artifacts")}
           >
-            部门交付文件（{list.length}）
+            小组交付文件（{list.length}）
           </button>
           <button
             type="button"
@@ -119,7 +119,7 @@ export function FilesView({
         {filesTab === "artifacts" ? (
           groups.length === 0 ? (
             <div className="notice-box" style={{ textAlign: "center", padding: "32px 18px" }}>
-              还没有做好的文件。<br />部门交付完都会干干净净放在这里。
+              还没有做好的文件。<br />小组交付完都会干干净净放在这里。
             </div>
           ) : (
             groups.map(group => (
@@ -170,7 +170,7 @@ export function FilesView({
             </button>
             {imports.length === 0 ? (
               <div className="notice-box" style={{ textAlign: "center", padding: "28px 16px" }}>
-                还没有导入参考资料。<br />导入后只存只读副本，在聊天里可以随时附带给部门。
+                还没有导入参考资料。<br />导入后只存只读副本，在聊天里可以随时附带给派司或小组。
               </div>
             ) : (
               <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>

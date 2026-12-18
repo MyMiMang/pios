@@ -51,12 +51,12 @@ export function ModelPickerPopover({
   };
 
   return (
-    <div className="composer-popover" id="gm-model-popover" role="dialog" aria-label="切换总经理模型与思考">
+    <div className="composer-popover" id="gm-model-popover" role="dialog" aria-label="切换派司模型与思考">
       <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 10 }}>
         <div>
-          <strong style={{ fontSize: 14.5 }}>总经理模型与思考</strong>
+          <strong style={{ fontSize: 14.5 }}>派司模型与思考</strong>
           <div style={{ fontSize: 12.5, color: "var(--text-tertiary)", marginTop: 2 }}>
-            {activeChannel?.note ?? "先在「设置 › 模型与账号」里登记渠道并允许公司使用。"}
+            {activeChannel?.note ?? "先在「设置 › 模型与账号」里登记渠道并启用模型。"}
           </div>
         </div>
         <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>完成</button>
@@ -147,7 +147,7 @@ export function ModelPickerPopover({
           </div>
         </>
       ) : (
-        <div className="notice-box">目前还没有可用的公司模型，请点右下角「账号设置」添加并开启。</div>
+        <div className="notice-box">目前还没有已启用的模型，请点右下角「账号设置」添加并开启。</div>
       )}
 
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 12, color: "var(--text-tertiary)" }}>

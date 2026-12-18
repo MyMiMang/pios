@@ -77,7 +77,7 @@ export function ActionDialogs({
     : null;
 
   const dialogTitle = modal?.kind === "revise"
-    ? `让部门接着改 ${reviseArtifact?.title ?? "文件"}`
+    ? `让小组接着改 ${reviseArtifact?.title ?? "文件"}`
     : modal?.kind === "pauseAll"
       ? "暂停所有正在做的事？"
       : "";
@@ -122,7 +122,7 @@ export function ActionDialogs({
                   <div className="notice-box">
                     {isDemo
                       ? `改完会生成全新一版，原来的「第 ${reviseArtifact.version} 版」会完整保留，随时能对照看改了哪里。`
-                      : `总经理会另开一个新项目安排部门按新要求改一版，原来的「第 ${reviseArtifact.version} 版」会完整保留，随时可导出。`}
+                      : `派司会另开一个新项目安排小组按新要求改一版，原来的「第 ${reviseArtifact.version} 版」会完整保留，随时可导出。`}
                   </div>
                   <label style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                     <span style={{ fontWeight: 600, color: "var(--text-primary)" }}>想怎么改</span>
@@ -152,7 +152,7 @@ export function ActionDialogs({
                     disabled={revisingBusy || !reviseText.trim()}
                     onClick={() => onRevise(reviseArtifact.id, reviseText)}
                   >
-                    {revisingBusy ? "提交中…" : "发给部门改新版"}
+                    {revisingBusy ? "提交中…" : "发给小组改新版"}
                   </button>
                 </div>
               </>
@@ -161,7 +161,7 @@ export function ActionDialogs({
             {modal.kind === "pauseAll" && (
               <>
                 <div className="dlg-body">
-                  <p style={{ margin: 0 }}>所有部门会立刻停下手里的活，未处理的确认卡片也会暂时失效。之后随时可以点恢复继续。</p>
+                  <p style={{ margin: 0 }}>所有小组会立刻停下手里的活，未处理的确认卡片也会暂时失效。之后随时可以点恢复继续。</p>
                 </div>
                 <div className="dlg-foot">
                   <button type="button" className="btn" autoFocus onClick={onCloseModal}>取消</button>

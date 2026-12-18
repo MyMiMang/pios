@@ -124,7 +124,7 @@ export function GrowthRulesColumn({
               void handleAdd();
             }
           }}
-          placeholder="写一条规矩、习惯偏好或已核验的事实，保存后所有部门马上照办…"
+          placeholder="写一条规矩、习惯偏好或已核验的事实，保存后派司和所有小组马上照办…"
         />
 
         <div className="learning-form-foot">
@@ -143,7 +143,7 @@ export function GrowthRulesColumn({
 
       {rules.length === 0 ? (
         <div className="notice-box" data-rules-empty="true">
-          还没有定过长期规矩。在上面写下一条，所有部门和总经理都会立刻按你的要求执行。
+          还没有定过长期规矩。在上面写下一条，派司和所有小组都会立刻按你的要求执行。
         </div>
       ) : (
         <div className="learning-stack">
