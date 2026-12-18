@@ -4,6 +4,7 @@ import type { PermissionsCommand, PermissionsReplies } from "./permissions.ts";
 import type { DesktopCommand, DesktopReplies } from "./desktop.ts";
 import type { ToolsCommand, ToolsReplies } from "./tools.ts";
 import type { ToolsAdminCommand, ToolsAdminReplies } from "./tools-admin.ts";
+import type { PiFeaturesCommand, PiFeaturesReplies } from "./pi-features.ts";
 import type { CompanyCommand } from "./commands.ts";
 import type { ModelRouteSnapshot, Run } from "./work.ts";
 import type { MessageId, MissionId, RunId } from "./organization.ts";
@@ -137,7 +138,7 @@ export type RuntimeCommand = SettingsChange | DiscoveryCommand | CliCommand | Re
   | { kind: "stream.after"; cursor: number; limit?: number; waitMs?: number; bootId?: string }
   | { kind: "message.result"; messageId: MessageId }
 >;
-export type BusinessCommand = CompanyCommand | RuntimeCommand | ToolsCommand | LearningCommand | HindsightCommand | PermissionsCommand | ToolsAdminCommand | DesktopCommand;
+export type BusinessCommand = CompanyCommand | RuntimeCommand | ToolsCommand | LearningCommand | HindsightCommand | PermissionsCommand | ToolsAdminCommand | DesktopCommand | PiFeaturesCommand;
 export const BUSINESS_PATH = PRODUCT_MANIFEST.commandPath;
 export type FastState = Readonly<{
   requested: boolean; dispatched: boolean; observed: "fast" | "standard" | "unconfirmed";
@@ -171,6 +172,9 @@ export type StreamFrame = RunFrame | Readonly<{
 }> | Readonly<{
   seq: number; kind: "cli.changed"; channelKind: CliChannelKind;
   runId: null; attempt: 0; missionId: null; messageId: null; text: "";
+}> | Readonly<{
+  seq: number; kind: "chat.approval"; approvalId: string; tool: string; summary: string;
+  runId: RunId; attempt: number; missionId: null; messageId: MessageId | null; text: string;
 }>;
 export type StreamPage = Readonly<{
   bootId: string; frames: readonly StreamFrame[]; nextCursor: number; gap: boolean; watermark: number;
@@ -203,5 +207,5 @@ export type BusinessReplies = {
   "message.result": MessageResult;
   "stream.after": StreamPage;
 } & Record<SettingsChange["kind"], RuntimeView> & Record<Exclude<CliCommand["kind"], "cli.probe">, CliStatus>
-  & ToolsReplies & LearningReplies & HindsightReplies & PermissionsReplies & ToolsAdminReplies & DesktopReplies;
+  & ToolsReplies & LearningReplies & HindsightReplies & PermissionsReplies & ToolsAdminReplies & DesktopReplies & PiFeaturesReplies;
 export type BusinessReply<T extends BusinessCommand> = BusinessReplies[T["kind"]];

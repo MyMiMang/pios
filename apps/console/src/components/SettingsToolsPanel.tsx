@@ -4,6 +4,7 @@ import type {
   ToolSwitches,
 } from "@pios/contracts";
 import type { DesktopActions } from "../state/useDesktopActions.ts";
+import type { PiSettingsActions } from "../state/usePiSettingsActions.ts";
 import { desktopText } from "../api/desktop-format.ts";
 import { formatEngineCapabilityText } from "../api/tools-admin-format.ts";
 import type { ConsoleSettings } from "../api/types.ts";
@@ -25,6 +26,7 @@ interface SettingsToolsPanelProps {
   readonly mcpExtensions: readonly McpExtensionView[];
   readonly policySavingKey: keyof ToolSwitches | null;
   readonly toolsAdmin: ToolsAdminActions;
+  readonly piSettings: PiSettingsActions;
   readonly onToggleToolSwitch: (key: keyof ToolSwitches) => void;
 }
 
@@ -40,6 +42,7 @@ export function SettingsToolsPanel({
   mcpExtensions,
   policySavingKey,
   toolsAdmin,
+  piSettings,
   onToggleToolSwitch,
 }: SettingsToolsPanelProps) {
   const { refreshCapabilities, refreshHostDriverStatus } = toolsAdmin;
@@ -198,6 +201,7 @@ export function SettingsToolsPanel({
       <SettingsMcpSection
         extensions={mcpExtensions}
         busyKey={toolsAdmin.busyKey}
+        piSettings={piSettings}
         onTestMcp={toolsAdmin.testMcpConnection}
         onSaveMcp={toolsAdmin.saveMcpExtension}
         onRemoveMcp={toolsAdmin.removeMcpExtension}

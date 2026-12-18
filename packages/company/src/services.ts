@@ -4,7 +4,7 @@ import { exportArtifact, metadata, reviseDeliverable, submitArtifact, verifyArti
 import { cancelMission, confirmEffects, markRunDrained, pauseMission, resumeMission } from "./control.ts";
 import { learningLedger } from "./learning-ledger.ts";
 import { expireTrials } from "./trials.ts";
-import { receive, submitMessage, turnPage } from "./inbox.ts";
+import { receive, selectSegment, submitMessage, turnPage } from "./inbox.ts";
 import { find, read, requireThat, write, type Ledger } from "./ledger.ts";
 import {
   archiveDepartment, configureExecutive, initializeCompany, publishRoleVersion, retireRole, setAllowedModels,
@@ -69,7 +69,8 @@ export function services(base: Ledger) {
     ownerCreateDepartment: command(ownerCreateDepartment), ownerHireRole: command(ownerHireRole),
     ownerUpdateRole: command(ownerUpdateRole), ownerRetireRole: command(ownerRetireRole),
     ownerArchiveDepartment: command(ownerArchiveDepartment),
-    setAllowedModels: command(setAllowedModels), submitMessage: command(submitMessage), turnPage: command(turnPage),
+    setAllowedModels: command(setAllowedModels), submitMessage: command(submitMessage),
+    turnPage: command(turnPage), selectSegment: command(selectSegment),
     openMission: command(openMission), assignDepartment: command(assignDepartment), staffAndAssign: command(staffAndAssign),
     addDependency: command(addDependency), publishRoleVersion: command(publishRoleVersion), retireRole: command(retireRole),
     archiveDepartment: command(archiveDepartment), reviewTask: command(reviewTask), completeMission: command(completeMission),

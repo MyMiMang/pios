@@ -60,6 +60,9 @@ export interface ExecutionAdapter {
 /** Transport-only context. Internal one-shot extraction cannot impersonate a ledger role. */
 export type ModelContext = Pick<RunContext, "abortSignal" | "workspaceRoot" | "oneShot"> & {
   readonly modelRoute: Pick<ModelRouteSnapshot, "sent" | "transport">;
+  readonly runId?: RunContext["runId"];
+  readonly target?: RunContext["target"];
+  readonly role?: RunContext["role"];
 };
 export type Perform = (ctx: ModelContext, signal: AbortSignal, io: AdapterIO) => Promise<void>;
 export const wireName = (name: string) => name.replaceAll(".", "__");

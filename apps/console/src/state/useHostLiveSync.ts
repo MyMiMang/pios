@@ -15,6 +15,7 @@ interface HostLiveSyncParams {
   readonly onHindsightChanged?: () => Promise<void>;
   readonly onDesktopChanged?: (bootChanged?: boolean) => Promise<void>;
   readonly onPermissionsChanged?: (bootChanged?: boolean) => Promise<void>;
+  readonly onChatApproval?: () => Promise<void>;
 }
 
 const LONG_POLL_MS = 4000;
@@ -51,6 +52,7 @@ export function useHostLiveSync({
   onHindsightChanged,
   onDesktopChanged,
   onPermissionsChanged,
+  onChatApproval,
 }: HostLiveSyncParams): readonly StreamDraft[] {
   const [streams, setStreams] = useState<readonly StreamDraft[]>([]);
   const reconcileRef = useRef(onReconcile);
@@ -63,6 +65,8 @@ export function useHostLiveSync({
   runtimeChangedRef.current = onRuntimeChanged;
   const hindsightChangedRef = useRef(onHindsightChanged);
   hindsightChangedRef.current = onHindsightChanged;
+  const chatApprovalRef = useRef(onChatApproval);
+  chatApprovalRef.current = onChatApproval;
   const initCursorRef = useRef(initialCursor);
   initCursorRef.current = initialCursor;
   const initializedRef = useRef(initialized);
@@ -146,6 +150,7 @@ export function useHostLiveSync({
             // Never let an unrelated failed or slow refresh swallow a permission notice.
             void onDesktopChanged?.(bootChanged);
             void onPermissionsChanged?.(bootChanged);
+            void chatApprovalRef.current?.();
             try {
               await cliChangedRef.current?.("all");
               await driverChangedRef.current?.();
@@ -167,6 +172,7 @@ export function useHostLiveSync({
           let sawHindsightChanged = false;
           let sawDesktopChanged = false;
           let sawPermissionsChanged = false;
+          let sawChatApproval = false;
           const cliChangedKinds = new Set<CliChannelKind>();
 
           for (const frame of page.frames) {
@@ -193,6 +199,10 @@ export function useHostLiveSync({
             }
             if (frame.kind === "permissions.changed") {
               sawPermissionsChanged = true;
+              continue;
+            }
+            if (frame.kind === "chat.approval") {
+              sawChatApproval = true;
               continue;
             }
             const key = `${frame.runId}:${frame.attempt}`;
@@ -226,6 +236,7 @@ export function useHostLiveSync({
 
           if (sawDesktopChanged) void onDesktopChanged?.();
           if (sawPermissionsChanged) void onPermissionsChanged?.();
+          if (sawChatApproval) void chatApprovalRef.current?.();
           if (touchedDrafts) flush();
           if (cliChangedKinds.size > 0 && !cancelled) {
             const firstKind = cliChangedKinds.size === 1 ? [...cliChangedKinds][0]! : "all";

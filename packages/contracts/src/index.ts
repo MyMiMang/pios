@@ -11,3 +11,4 @@ export * from "./desktop.ts";
 export * from "./tools.ts";
 export * from "./tools-admin.ts";
 export * from "./permissions.ts";
+export * from "./pi-features.ts";

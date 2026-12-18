@@ -15,7 +15,11 @@ export const depthOf = (role: RoleVersion) => role.kind === "executive" ? 0 : ro
 export function allowedTools(role: RoleVersion, target: Run["target"], available: readonly string[]) {
   if (role.kind === "executive") {
     ensure(target.kind !== "task", "wrong_role", "denied");
-    return [...(target.kind === "chat" ? executive : project)];
+    if (target.kind === "chat") {
+      return [...executive, ...available.filter(n => n.startsWith("pi.") && !reserved.has(n) &&
+        !isLearningCommandName(n) && !isSettingsCommandName(n) && !isToolsAdminCommandName(n))];
+    }
+    return [...project];
   }
   if (role.kind === "head") {
     ensure(target.kind === "task", "wrong_role", "denied");

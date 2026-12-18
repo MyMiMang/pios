@@ -4,6 +4,7 @@ import type { NavView } from "./api/types.ts";
 import { ActionDialogs } from "./components/ActionDialogs.tsx";
 import { DesktopSidebar } from "./components/DesktopSidebar.tsx";
 import { ChannelDirectory } from "./components/ChannelDirectory.ts";
+import { ChatTopicPicker } from "./components/ChatTopicPicker.tsx";
 import { ChatView } from "./components/ChatView.tsx";
 import { DepartmentManageDialogs } from "./components/DepartmentManageDialogs.tsx";
 import { DepartmentsView } from "./components/DepartmentsView.tsx";
@@ -131,6 +132,7 @@ export function App() {
           hindsight={app.hindsight}
           permissions={app.permissions}
           desktop={app.desktop}
+          piSettings={app.piSettings}
           privateScopes={data.privateScopes}
           memorySyncSeq={app.memorySyncSeq}
           memoryBusyId={app.learning.ruleBusyId}
@@ -225,6 +227,16 @@ export function App() {
                   {product.productName}
                 </span>
                 <span className="topbar-heading">{viewTitle}</span>
+                {app.view === "chat" && (
+                  <ChatTopicPicker
+                    segments={app.piSession.segments}
+                    loading={app.piSession.segmentsLoading}
+                    busy={app.piSession.segmentBusy}
+                    onRefresh={app.piSession.refreshSegments}
+                    onSelect={app.piSession.selectSegment}
+                    onCreate={app.piSession.createSegment}
+                  />
+                )}
               </div>
 
               <div className="topbar-right">
@@ -345,6 +357,7 @@ export function App() {
                   isDemo={isDemo}
                   data={data}
                   activeStreams={app.activeStreams}
+                  piSession={app.piSession}
                   channels={app.executiveChannels}
                   replyMissionId={app.replyMissionId}
                   importBusyKey={app.toolsAdmin.busyKey}
@@ -376,6 +389,7 @@ export function App() {
                     app.setSettingsOpen(true);
                     if (!isDemo) void app.refreshProjection();
                   }}
+                  onShowToast={app.showToast}
                 />
               )}
 
@@ -431,6 +445,7 @@ export function App() {
                   onAcceptArtifact={(id, note) => void app.acceptArtifact(id, note)}
                   onExport={(id, title, mediaType) => void app.exportArtifact(id, title, mediaType)}
                   onReadArtifact={app.toolsAdmin.readArtifactPreview}
+                  onDiffArtifact={app.piSession.diffArtifact}
                   onReadImport={app.toolsAdmin.readImportPreview}
                   onImportLocalFile={app.toolsAdmin.importLocalFile}
                   onRemoveImport={app.toolsAdmin.removeImportFile}

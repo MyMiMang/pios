@@ -1,0 +1,129 @@
+import type { ArtifactId, RunId, SegmentId } from "./organization.ts";
+
+export type SkillBundleFile = Readonly<{
+  path: string; content: string; encoding?: "utf8" | "base64";
+}>;
+export type SkillBundleImportInput = Readonly<{
+  id?: string; files: readonly SkillBundleFile[]; overwrite?: boolean;
+}>;
+export type SkillZipImportInput = Readonly<{
+  id?: string; dataBase64: string; overwrite?: boolean;
+}>;
+export type SkillDirectoryImportResult = Readonly<{
+  name: string; description: string; files: readonly string[]; location: string;
+}>;
+export type SkillFilesResult = Readonly<{
+  name: string; source: "registry" | "directory"; files: readonly string[];
+}>;
+export type SkillFileContent = Readonly<{
+  name: string; path: string; content: string; sizeBytes: number;
+}>;
+export type SkillRemoveResult = Readonly<{ name: string; removed: true }>;
+
+export type SegmentSummary = Readonly<{
+  id: SegmentId; title: string; createdAt: number; updatedAt: number;
+  messageCount: number; lastPreview: string; active: boolean;
+}>;
+export type RunControlResult = Readonly<{
+  ok: true; runId: RunId | null; action: "aborted" | "steered" | "followed_up" | "queued" | "idle";
+}>;
+
+export type WorkspaceDirView = Readonly<{
+  path: string; defaultPath: string; isCustom: boolean; agentsFiles: readonly string[];
+}>;
+
+export type ChatApprovalCard = Readonly<{
+  id: string; runId: RunId; tool: string; summary: string;
+  parameters: Readonly<Record<string, string>>;
+  createdAt: number; expiresAt: number;
+  state: "pending" | "approved" | "denied" | "expired";
+}>;
+
+export type PiMcpExposure = "direct" | "deferred";
+export type PiMcpServerView = Readonly<{
+  id: string; transport: "stdio" | "http";
+  command?: string; args?: readonly string[]; envKeys?: readonly string[];
+  url?: string; exposure: PiMcpExposure; enabled: boolean; description?: string;
+}>;
+export type PiMcpServerInput = Readonly<{
+  id: string; transport: "stdio" | "http";
+  command?: string; args?: readonly string[]; env?: Readonly<Record<string, string>>;
+  url?: string; headers?: Readonly<Record<string, string>>;
+  exposure?: PiMcpExposure; enabled?: boolean; description?: string;
+}>;
+export type PiMcpTestResult = Readonly<{
+  ok: true; latencyMs: number;
+  tools: readonly Readonly<{ name: string; description: string }>[];
+}>;
+
+export type PromptTemplateView = Readonly<{
+  name: string; description: string; argumentHint?: string; content: string; filePath: string;
+}>;
+export type PromptTemplateInput = Readonly<{
+  name: string; description?: string; argumentHint?: string; content: string;
+}>;
+export type PromptTemplateRemoveResult = Readonly<{ name: string; removed: true }>;
+
+export type DiffLine = Readonly<{ kind: "same" | "add" | "del"; text: string }>;
+export type ArtifactDiff = Readonly<{
+  fromId: ArtifactId | null; fromVersion: number;
+  toId: ArtifactId; toVersion: number;
+  added: number; removed: number; hunks: readonly DiffLine[];
+}>;
+
+export type PiFeaturesCommand = Readonly<
+  | ({ kind: "skills.import.bundle" } & SkillBundleImportInput)
+  | ({ kind: "skills.import.zip" } & SkillZipImportInput)
+  | { kind: "skills.files"; name: string }
+  | { kind: "skills.file.read"; name: string; path: string }
+  | { kind: "skills.remove"; name: string }
+  | { kind: "run.abort"; runId?: RunId }
+  | { kind: "run.steer"; runId: RunId; text: string }
+  | { kind: "run.follow_up"; runId: RunId; text: string }
+  | { kind: "segment.list" }
+  | { kind: "segment.select"; segmentId: SegmentId }
+  | { kind: "segment.create"; title?: string }
+  | { kind: "workspace.dir.get" }
+  | { kind: "workspace.dir.set"; path: string | null }
+  | { kind: "chat.approvals.list" }
+  | { kind: "chat.approval.respond"; id: string; decision: "approved" | "denied"; note?: string }
+  | { kind: "mcp.stdio.list" }
+  | ({ kind: "mcp.stdio.put" } & PiMcpServerInput)
+  | { kind: "mcp.stdio.remove"; id: string }
+  | ({ kind: "mcp.stdio.test" } & PiMcpServerInput)
+  | { kind: "prompts.list" }
+  | ({ kind: "prompts.put" } & PromptTemplateInput)
+  | { kind: "prompts.remove"; name: string }
+  | { kind: "artifact.diff"; id: ArtifactId; compareToId?: ArtifactId }
+>;
+
+export type PiFeaturesReplies = {
+  "skills.import.bundle": SkillDirectoryImportResult;
+  "skills.import.zip": SkillDirectoryImportResult;
+  "skills.files": SkillFilesResult;
+  "skills.file.read": SkillFileContent;
+  "skills.remove": SkillRemoveResult;
+  "run.abort": RunControlResult;
+  "run.steer": RunControlResult;
+  "run.follow_up": RunControlResult;
+  "segment.list": readonly SegmentSummary[];
+  "segment.select": SegmentSummary;
+  "segment.create": SegmentSummary;
+  "workspace.dir.get": WorkspaceDirView;
+  "workspace.dir.set": WorkspaceDirView;
+  "chat.approvals.list": readonly ChatApprovalCard[];
+  "chat.approval.respond": ChatApprovalCard;
+  "mcp.stdio.list": readonly PiMcpServerView[];
+  "mcp.stdio.put": PiMcpServerView;
+  "mcp.stdio.remove": Readonly<{ id: string; removed: true }>;
+  "mcp.stdio.test": PiMcpTestResult;
+  "prompts.list": readonly PromptTemplateView[];
+  "prompts.put": PromptTemplateView;
+  "prompts.remove": PromptTemplateRemoveResult;
+  "artifact.diff": ArtifactDiff;
+};
+
+export function isPiAdminCommandName(name: string) {
+  const normalized = name.normalize("NFKC").replaceAll("__", ".").toLowerCase();
+  return /^(?:workspace\.dir|chat\.approval(?:s)?|prompts|segment|run)(?:\.|$)|^artifact\.diff(?:\.|$)|^mcp\.stdio(?:\.|$)/.test(normalized);
+}

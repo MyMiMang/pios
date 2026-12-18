@@ -14,12 +14,14 @@ import type { DesktopActions } from "../state/useDesktopActions.ts";
 import type { HindsightActions } from "../state/useHindsightActions.ts";
 import type { ModelWorkbenchActions } from "../state/useModelWorkbenchActions.ts";
 import type { PermissionsActions } from "../state/usePermissionsActions.ts";
+import type { PiSettingsActions } from "../state/usePiSettingsActions.ts";
 import type { ToolsAdminActions } from "../state/useToolsAdminActions.ts";
 import { FullAccessBadge } from "./FullAccessBadge.tsx";
 import {
   ArrowLeftIcon, BookIcon, CpuIcon, DbIcon, GlobeIcon, InfoIcon,
   MonitorIcon, SearchIcon, SlidersIcon, WrenchIcon,
 } from "./Icons.tsx";
+import { PromptTemplatesSection } from "./PromptTemplatesSection.tsx";
 import { SettingsDesktopPanel } from "./SettingsDesktopPanel.tsx";
 import { SettingsGeneralPanel } from "./SettingsGeneralPanel.tsx";
 import { SettingsMemoryPanel } from "./SettingsMemoryPanel.tsx";
@@ -46,6 +48,7 @@ interface SettingsWorkbenchProps {
   readonly hindsight: HindsightActions;
   readonly permissions: PermissionsActions;
   readonly desktop: DesktopActions;
+  readonly piSettings: PiSettingsActions;
   readonly privateScopes: readonly PrivateScopeOption[];
   readonly memorySyncSeq: number;
   readonly memoryBusyId: string | null;
@@ -93,10 +96,10 @@ const NAV_GROUPS: readonly NavGroupDef[] = [
   {
     heading: "常规与能力",
     items: [
-      { id: "general", label: "常规与权限", keywords: "外观 主题 浅色 深色 权限 完全权限 完整访问 确认 外发 文件 底线", icon: <SlidersIcon /> },
-      { id: "tools", label: "工具与本机", keywords: "工具 浏览器 本机 操控 驱动 扩展 mcp 引擎", icon: <WrenchIcon /> },
+      { id: "general", label: "常规与权限", keywords: "外观 主题 浅色 深色 工作目录 目录 workspace 权限 完全权限 完整访问 确认 外发 文件 底线", icon: <SlidersIcon /> },
+      { id: "tools", label: "工具与本机", keywords: "工具 浏览器 本机 操控 驱动 扩展 mcp stdio http 引擎", icon: <WrenchIcon /> },
       { id: "computer", label: "助理电脑", keywords: "电脑 桌面 虚拟 镜像 画面 开机 接管", icon: <MonitorIcon /> },
-      { id: "skills", label: "技能库", keywords: "技能 skill.md 导入 /skill 目录 规范 清单 版本 模板", icon: <BookIcon /> },
+      { id: "skills", label: "技能库", keywords: "技能 skill.md 文件夹 zip 导入 /skill 目录 提示词 模板 prompt 规范 清单 版本", icon: <BookIcon /> },
     ],
   },
   {
@@ -133,6 +136,7 @@ export function SettingsWorkbench({
   hindsight,
   permissions,
   desktop,
+  piSettings,
   privateScopes,
   memorySyncSeq,
   memoryBusyId,
@@ -149,6 +153,7 @@ export function SettingsWorkbench({
   onRevokeMemory,
 }: SettingsWorkbenchProps) {
   const [navQuery, setNavQuery] = useState("");
+  const [skillsSubTab, setSkillsSubTab] = useState<"skills" | "prompts">("skills");
 
   useEffect(() => subscribeProxySetup(() => {
     if (activeTab !== "proxies") onSelectTab("proxies");
@@ -260,6 +265,7 @@ export function SettingsWorkbench({
               toolPolicy={toolPolicy}
               policySavingKey={policySavingKey}
               permissions={permissions}
+              piSettings={piSettings}
               themePref={themePref}
               onSetTheme={onSetTheme}
               onToggleToolSwitch={onToggleToolSwitch}
@@ -280,6 +286,7 @@ export function SettingsWorkbench({
               mcpExtensions={mcpExtensions}
               policySavingKey={policySavingKey}
               toolsAdmin={toolsAdmin}
+              piSettings={piSettings}
               onToggleToolSwitch={onToggleToolSwitch}
             />
           )}
@@ -297,18 +304,57 @@ export function SettingsWorkbench({
           {activeTab === "skills" && (
             <>
               <div>
-                <h1>技能库</h1>
-                <p className="settings-sub">支持标准 SKILL.md 技能与版本管理；派司和小组会自动识别按需调用，也可以在聊天里直接输入 /skill:技能名 触发。</p>
+                <h1>技能库与提示词模板</h1>
+                <p className="settings-sub">支持文件夹、.zip 与标准 SKILL.md 技能导入，并可配置常用 /快捷模板；派司和小组会自动按需选用。</p>
               </div>
-              <SettingsSkillsSection
-                skills={skills}
-                skillCatalog={skillCatalog}
-                busyKey={toolsAdmin.busyKey}
-                onGetSkill={toolsAdmin.getSkillDetail}
-                onPublishSkill={toolsAdmin.publishSkill}
-                onImportSkill={toolsAdmin.importSkill}
-                onRefreshCatalog={toolsAdmin.refreshSkillCatalog}
-              />
+              <div className="seg-group" role="tablist" aria-label="技能库分类">
+                <button
+                  type="button"
+                  role="tab"
+                  className="seg-btn"
+                  aria-selected={skillsSubTab === "skills"}
+                  aria-pressed={skillsSubTab === "skills"}
+                  data-skills-subtab="skills"
+                  onClick={() => setSkillsSubTab("skills")}
+                >
+                  技能库
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  className="seg-btn"
+                  aria-selected={skillsSubTab === "prompts"}
+                  aria-pressed={skillsSubTab === "prompts"}
+                  data-skills-subtab="prompts"
+                  onClick={() => setSkillsSubTab("prompts")}
+                >
+                  提示词模板
+                </button>
+              </div>
+              {skillsSubTab === "skills" ? (
+                <SettingsSkillsSection
+                  skills={skills}
+                  skillCatalog={skillCatalog}
+                  busyKey={piSettings.skillExtraBusyKey ?? toolsAdmin.busyKey}
+                  onGetSkill={toolsAdmin.getSkillDetail}
+                  onPublishSkill={toolsAdmin.publishSkill}
+                  onImportSkill={toolsAdmin.importSkill}
+                  onImportBundle={piSettings.importSkillBundle}
+                  onImportZip={piSettings.importSkillZip}
+                  onListSkillFiles={piSettings.listSkillFiles}
+                  onReadSkillFile={piSettings.readSkillFile}
+                  onRemoveDirectorySkill={piSettings.removeDirectorySkill}
+                  onRefreshCatalog={toolsAdmin.refreshSkillCatalog}
+                />
+              ) : (
+                <PromptTemplatesSection
+                  prompts={piSettings.prompts}
+                  busyKey={piSettings.promptBusyKey}
+                  onRefresh={piSettings.refreshPrompts}
+                  onSave={piSettings.savePrompt}
+                  onRemove={piSettings.removePrompt}
+                />
+              )}
             </>
           )}
 

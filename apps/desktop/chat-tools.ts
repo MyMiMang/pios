@@ -1,0 +1,358 @@
+import { createHash } from "node:crypto";
+import { mkdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { CompanyError, type CompanyStore } from "../../packages/company/src/index.ts";
+import { PRODUCT_MANIFEST as product, type CompanyKind, type RuleBook, type Run, type RunId } from "../../packages/contracts/src/index.ts";
+import { learningPolicy } from "../../packages/learning/src/index.ts";
+import {
+  createPiWorkspaceTools, type PiWorkspaceConfig, type PiWorkspaceToolSpec,
+} from "../../packages/pi-adapter/src/index.ts";
+import { RuntimeError, type Obj, type RunContext, type ToolDefinition, type ToolReply } from "../../packages/runtime/src/index.ts";
+import {
+  challenge, checkFocus, desktopInputSchema, inputSchema, parseDesktopInput, parseInput, ToolError,
+  type BrowserPort, type DesktopHandle, type ToolEngines,
+} from "../../packages/tools/src/index.ts";
+import type { ChatApprovals } from "./chat-approvals.ts";
+import type { createLearning } from "./learning.ts";
+import type { HostTool } from "./tool-definitions.ts";
+
+type LearningService = ReturnType<typeof createLearning>;
+
+export interface ChatToolsService {
+  readonly specialistHostTools: readonly HostTool[];
+  chatDefinitionsFor(policy: Readonly<{ builtinBrowser: boolean; assistantDesktop: boolean; hostControl: boolean }>): readonly ToolDefinition[];
+  hasChatTool(name: string): boolean;
+  invokeChatTool(ctx: RunContext, run: Run, name: string, args: Obj, fixedProxy: string | null): Promise<ToolReply>;
+  finishRun(runId: RunId): Promise<void>;
+  close(): Promise<void>;
+}
+
+const VALID_RULE_KINDS = new Set<CompanyKind>(["rule", "preference", "verified"]);
+
+function schema(properties: Obj, required = Object.keys(properties)): Obj {
+  return { type: "object", properties, required, additionalProperties: false };
+}
+
+function summarizeArgs(tool: string, args: Obj): { summary: string; parameters: Record<string, string> } {
+  const params: Record<string, string> = {};
+  for (const [k, v] of Object.entries(args)) {
+    if (k === "content" || k === "newText" || k === "text") {
+      params[k] = typeof v === "string" ? `(${v.length} 字符)` : "...";
+    } else if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") {
+      params[k] = String(v).slice(0, 160);
+    }
+  }
+  const target = params.path ?? params.command ?? params.url ?? params.kind ?? "";
+  return { summary: target ? `执行 ${tool}: ${target}` : `执行 ${tool}`, parameters: params };
+}
+
+function asText(value: unknown, field: string, maxLen = 4096): string {
+  if (typeof value !== "string" || !value.trim() || value.length > maxLen) {
+    throw new RuntimeError("invalid_" + field, "bad_request");
+  }
+  return value.trim();
+}
+
+export function createChatTools(
+  writerRoot: string,
+  store: CompanyStore,
+  workspaceConfig: PiWorkspaceConfig,
+  approvals: ChatApprovals,
+  learning: LearningService,
+  engines: ToolEngines,
+): ChatToolsService {
+  const wsTools = createPiWorkspaceTools();
+  const wsMap = new Map<string, PiWorkspaceToolSpec>(wsTools.map(t => [t.name, t]));
+  const browsers = new Map<RunId, { port: BrowserPort; revision: string | null; dir: string }>();
+  const desktops = new Map<RunId, DesktopHandle>();
+
+  const extraChatDefs: ToolDefinition[] = [
+    {
+      name: "pi.memory_remember",
+      description: "将用户长期偏好、约定或规则写入公司规矩（立即生效，可在「成长」页查看和撤销）。",
+      inputSchema: schema({
+        title: { type: "string" },
+        content: { type: "string" },
+        kind: { type: "string", enum: ["rule", "preference", "verified"] },
+      }, ["title", "content"]),
+    },
+    {
+      name: "pi.memory_recall",
+      description: "按关键词检索已记录的公司规矩与长期记忆。",
+      inputSchema: schema({ query: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 20 } }, ["query"]),
+    },
+    {
+      name: "pi.browser.open",
+      description: "在独立内置浏览器中打开指定网页（受内置浏览器开关与确认门禁约束）。",
+      inputSchema: schema({ url: { type: "string" } }),
+    },
+    {
+      name: "pi.browser.snapshot",
+      description: "只读获取当前聊天内置浏览器页面的安全摘要与可交互元素。",
+      inputSchema: schema({}),
+    },
+    {
+      name: "pi.browser.act",
+      description: "在已打开的聊天内置浏览器中点击或输入（受确认门禁与防验证码/密码框守卫约束）。",
+      inputSchema: schema({
+        kind: { type: "string", enum: ["click", "type"] },
+        ref: { type: "string" },
+        text: { type: "string" },
+      }, ["kind", "ref"]),
+    },
+    {
+      name: "pi.desktop.screen",
+      description: "查看独立助理电脑屏幕状态（受助理电脑开关约束，停机时可经确认按需启动）。",
+      inputSchema: schema({}),
+    },
+    {
+      name: "pi.desktop.input",
+      description: "向独立助理电脑发送点击、输入、快捷键或滚动动作（受确认门禁与安全窗口守卫约束）。",
+      inputSchema: schema(desktopInputSchema, ["kind"]),
+    },
+    {
+      name: "pi.host.screen",
+      description: "只读获取本机当前前台窗口摘要（受本机操控开关与隐私窗口守卫约束）。",
+      inputSchema: schema({}),
+    },
+    {
+      name: "pi.host.input",
+      description: "向本机前台窗口发送单次受控键鼠动作（受本机操控开关、确认门禁与安全底线约束）。",
+      inputSchema: schema(inputSchema, ["kind"]),
+    },
+  ];
+
+  const allChatDefinitions: readonly ToolDefinition[] = Object.freeze([
+    ...wsTools.map(t => ({ name: t.name, description: t.description, inputSchema: t.inputSchema })),
+    ...extraChatDefs,
+  ]);
+  const chatToolNames = new Set(allChatDefinitions.map(d => d.name));
+
+  function chatDefinitionsFor(policy: Readonly<{ builtinBrowser: boolean; assistantDesktop: boolean; hostControl: boolean }>): readonly ToolDefinition[] {
+    return Object.freeze(allChatDefinitions.filter(d => {
+      if (d.name.startsWith("pi.browser.")) return policy.builtinBrowser;
+      if (d.name.startsWith("pi.desktop.")) return policy.assistantDesktop;
+      if (d.name.startsWith("pi.host.")) return policy.hostControl;
+      return true;
+    }));
+  }
+
+  // Allow specialists to use pi.read/write/edit/grep/find/ls/bash bound strictly to their own attempt workspaceRoot.
+  const specialistHostTools: readonly HostTool[] = Object.freeze(wsTools.map(spec => ({
+    name: spec.name,
+    description: spec.description,
+    inputSchema: spec.inputSchema,
+    authorization: spec.sideEffect
+      ? (args: Readonly<Record<string, unknown>>) => ({
+          kind: "tool" as const,
+          action: summarizeArgs(spec.name, args),
+        })
+      : "read" as const,
+    execute(ctx: RunContext, args: Readonly<Record<string, unknown>>) {
+      const tmp = join(writerRoot, "pi-tmp", ctx.execSessionId);
+      return spec.execute(ctx.workspaceRoot, args, ctx.abortSignal, tmp);
+    },
+  })));
+
+  async function requireApproval(run: Run, tool: string, args: Obj, signal: AbortSignal): Promise<boolean> {
+    const { summary, parameters } = summarizeArgs(tool, args);
+    const res = await approvals.gate({ run, tool, summary, parameters, signal });
+    return res.approved;
+  }
+
+  async function invokeChatTool(ctx: RunContext, run: Run, name: string, args: Obj, fixedProxy: string | null): Promise<ToolReply> {
+    if (ctx.role.kind !== "executive" || ctx.target.kind !== "chat") {
+      throw new CompanyError("denied", "Chat direct tool requires executive chat run");
+    }
+
+    const wsSpec = wsMap.get(name);
+    if (wsSpec) {
+      if (wsSpec.sideEffect) {
+        const ok = await requireApproval(run, name, args, ctx.abortSignal);
+        if (!ok) return { value: { denied: true, reason: "owner_denied" } };
+      }
+      const boundRoot = workspaceConfig.resolvedDir();
+      const tmp = join(writerRoot, "pi-tmp", ctx.execSessionId);
+      try {
+        const value = await wsSpec.execute(boundRoot, args, ctx.abortSignal, tmp);
+        return { value };
+      } catch (error) {
+        if (error instanceof RuntimeError || error instanceof ToolError) {
+          return { value: { denied: true, code: error.code, reason: error.message } };
+        }
+        throw error;
+      }
+    }
+
+    if (name === "pi.memory_remember") {
+      const title = asText(args.title, "title", 120);
+      const content = asText(args.content, "content", 4000);
+      const rawKind = args.kind === undefined ? "preference" : String(args.kind);
+      if (!VALID_RULE_KINDS.has(rawKind as CompanyKind)) throw new RuntimeError("invalid_kind", "bad_request");
+      if (!learningPolicy.publishable(title, content, [])) {
+        return { value: { denied: true, reason: "contains_sensitive_or_unpublishable_content" } };
+      }
+      const book = await learning.execute({ kind: "rule.list" }, () => {}, ctx.abortSignal) as RuleBook;
+      const updated = await learning.execute({
+        kind: "rule.put",
+        expectedRulesEpoch: book.rulesEpoch,
+        companyKind: rawKind as CompanyKind,
+        title,
+        content,
+      }, () => {}, ctx.abortSignal) as RuleBook;
+      const created = updated.rules.find(r => r.title === title && r.content === content);
+      return { value: { saved: true, ruleId: created?.id ?? null, rulesEpoch: updated.rulesEpoch } };
+    }
+
+    if (name === "pi.memory_recall") {
+      const query = asText(args.query, "query", 400);
+      const limit = typeof args.limit === "number" && Number.isSafeInteger(args.limit) ? Math.min(Math.max(args.limit, 1), 20) : 8;
+      const results = await learning.search({ kind: "memory.search", query, limit }, ctx.abortSignal);
+      return { value: { results } };
+    }
+
+    if (name === "pi.browser.open" || name === "pi.browser.snapshot" || name === "pi.browser.act") {
+      if (!store.toolsPolicy().builtinBrowser) return { value: { denied: true, reason: "browser_disabled" } };
+      if (!engines.browser) return { value: { denied: true, reason: "browser_unavailable" } };
+      if (name === "pi.browser.open") {
+        const url = asText(args.url, "url", 2048);
+        if (!(await requireApproval(run, name, args, ctx.abortSignal))) return { value: { denied: true, reason: "owner_denied" } };
+        let rec = browsers.get(run.id);
+        if (!rec) {
+          const dir = join(writerRoot, "pi-tmp", "browser-" + ctx.execSessionId);
+          mkdirSync(dir, { recursive: true, mode: 0o700 });
+          const offline = process.env[product.envPrefix + "OFFLINE"] === "1";
+          const port = engines.browser.launch({ dataDir: dir, signal: ctx.abortSignal, fixedProxy, offline });
+          rec = { port, revision: null, dir };
+          browsers.set(run.id, rec);
+        }
+        const frame = await rec.port.perform({ kind: "open", url }, null, ctx.abortSignal);
+        rec.revision = frame.revision;
+        const blocked = challenge(frame);
+        if (blocked) return { value: { blocked: true, reason: blocked, title: frame.title } };
+        return { value: { url: frame.url, title: frame.title, elements: frame.elements.slice(0, 80) } };
+      }
+      const rec = browsers.get(run.id);
+      if (!rec) return { value: { denied: true, reason: "no_browser_open" } };
+      if (name === "pi.browser.snapshot") {
+        const frame = await rec.port.perform({ kind: "snapshot" }, rec.revision, ctx.abortSignal);
+        rec.revision = frame.revision;
+        const blocked = challenge(frame);
+        if (blocked) return { value: { blocked: true, reason: blocked, title: frame.title } };
+        return { value: { url: frame.url, title: frame.title, elements: frame.elements.slice(0, 80) } };
+      }
+      if (!(await requireApproval(run, name, args, ctx.abortSignal))) return { value: { denied: true, reason: "owner_denied" } };
+      const kind = args.kind === "click" || args.kind === "type" ? args.kind : null;
+      if (!kind) throw new RuntimeError("invalid_browser_action", "bad_request");
+      const ref = asText(args.ref, "ref", 128);
+      const action = kind === "click"
+        ? { kind: "click" as const, ref }
+        : { kind: "type" as const, ref, text: asText(args.text, "text", 2048) };
+      const frame = await rec.port.perform(action, rec.revision, ctx.abortSignal);
+      rec.revision = frame.revision;
+      return { value: { url: frame.url, title: frame.title, elements: frame.elements.slice(0, 80) } };
+    }
+
+    if (name === "pi.desktop.screen" || name === "pi.desktop.input") {
+      if (!store.toolsPolicy().assistantDesktop) return { value: { denied: true, reason: "desktop_disabled" } };
+      if (!engines.desktop) return { value: { denied: true, reason: "desktop_unavailable" } };
+      let handle = desktops.get(run.id);
+      if (!handle) {
+        if (!(await requireApproval(run, name, args, ctx.abortSignal))) return { value: { denied: true, reason: "owner_denied" } };
+        const identity = Object.freeze({
+          name: product.desktopPrefix + createHash("sha256").update(JSON.stringify([store.instanceId, ctx.execSessionId])).digest("hex").slice(0, 32),
+          vmName: product.vmName, wslName: product.wslName,
+        });
+        handle = engines.desktop.create(identity, ctx.abortSignal);
+        desktops.set(run.id, handle);
+        try { await handle.ready(ctx.abortSignal); } catch (error) {
+          desktops.delete(run.id);
+          await handle.close().catch(() => {});
+          if (error instanceof ToolError) return { value: { denied: true, code: error.code, reason: error.message } };
+          throw error;
+        }
+      }
+      const driver = handle.driver;
+      try {
+        if (driver.refresh) await driver.refresh(ctx.abortSignal, false);
+        const focus = driver.inspect();
+        if (name === "pi.desktop.screen") {
+          checkFocus(focus);
+          const screen = await driver.screen(focus.generation, ctx.abortSignal);
+          return { value: { display: screen.display, elements: screen.elements } };
+        }
+        const action = parseDesktopInput(args);
+        checkFocus(focus, action);
+        if (!(await requireApproval(run, name, args, ctx.abortSignal))) return { value: { denied: true, reason: "owner_denied" } };
+        if (driver.refresh) await driver.refresh(ctx.abortSignal, true);
+        const rechecked = driver.inspect();
+        checkFocus(rechecked, action);
+        if (rechecked.generation !== focus.generation) return { value: { denied: true, reason: "focus_changed" } };
+        return { value: await driver.input(action, rechecked.generation, ctx.abortSignal) };
+      } catch (error) {
+        if (error instanceof ToolError) return { value: { denied: true, code: error.code, reason: error.message } };
+        throw error;
+      }
+    }
+
+    if (name === "pi.host.screen" || name === "pi.host.input") {
+      if (!store.toolsPolicy().hostControl) return { value: { denied: true, reason: "host_disabled" } };
+      if (!engines.host) return { value: { denied: true, reason: "host_unavailable" } };
+      const driver = engines.host;
+      const release = driver.reserve?.() ?? (() => {});
+      try {
+        if (driver.refresh) await driver.refresh(ctx.abortSignal, false);
+        const focus = driver.inspect();
+        if (name === "pi.host.screen") {
+          checkFocus(focus);
+          const screen = await driver.screen(focus.generation, ctx.abortSignal);
+          return { value: { application: focus.application, title: focus.title, display: screen.display, elements: screen.elements } };
+        }
+        const action = parseInput(args);
+        checkFocus(focus, action);
+        if (!(await requireApproval(run, name, args, ctx.abortSignal))) return { value: { denied: true, reason: "owner_denied" } };
+        if (driver.refresh) await driver.refresh(ctx.abortSignal, true);
+        const rechecked = driver.inspect();
+        checkFocus(rechecked, action);
+        if (rechecked.generation !== focus.generation) return { value: { denied: true, reason: "focus_changed" } };
+        return { value: await driver.input(action, rechecked.generation, ctx.abortSignal) };
+      } catch (error) {
+        if (error instanceof ToolError) return { value: { denied: true, code: error.code, reason: error.message } };
+        throw error;
+      } finally {
+        release();
+      }
+    }
+
+    throw new CompanyError("denied", "Unknown chat tool");
+  }
+
+  async function finishRun(runId: RunId) {
+    const b = browsers.get(runId);
+    if (b) {
+      browsers.delete(runId);
+      await b.port.close().catch(() => {});
+      rmSync(b.dir, { recursive: true, force: true });
+    }
+    const d = desktops.get(runId);
+    if (d) {
+      desktops.delete(runId);
+      await d.close().catch(() => {});
+    }
+  }
+
+  async function close() {
+    approvals.clearAll();
+    const ids = new Set<RunId>([...browsers.keys(), ...desktops.keys()]);
+    await Promise.allSettled([...ids].map(id => finishRun(id)));
+  }
+
+  return Object.freeze({
+    chatDefinitionsFor,
+    specialistHostTools,
+    hasChatTool: (name: string) => chatToolNames.has(name),
+    invokeChatTool,
+    finishRun,
+    close,
+  });
+}

@@ -1,0 +1,205 @@
+import { useCallback, useEffect, useState, type Dispatch, type SetStateAction } from "react";
+import type {
+  ArtifactDiff, ArtifactId, ChatApprovalCard, RunId, SegmentId, SegmentSummary,
+} from "@pios/contracts";
+import type { ConsoleProjection, ConsoleTransport } from "../api/types.ts";
+
+interface UsePiSessionActionsParams {
+  readonly transport: ConsoleTransport | null;
+  readonly initialized: boolean;
+  readonly setData: Dispatch<SetStateAction<ConsoleProjection | null>>;
+  readonly syncSelectionDefaults: (proj: ConsoleProjection) => void;
+  readonly showToast: (msg: string) => void;
+  readonly handleApiError: (err: unknown) => Promise<void>;
+}
+
+export function usePiSessionActions({
+  transport,
+  initialized,
+  setData,
+  syncSelectionDefaults,
+  showToast,
+  handleApiError,
+}: UsePiSessionActionsParams) {
+  const [segments, setSegments] = useState<readonly SegmentSummary[]>([]);
+  const [segmentsLoading, setSegmentsLoading] = useState(false);
+  const [segmentBusy, setSegmentBusy] = useState(false);
+
+  const [chatApprovals, setChatApprovals] = useState<readonly ChatApprovalCard[]>([]);
+  const [approvalBusyId, setApprovalBusyId] = useState<string | null>(null);
+  const [runControlBusy, setRunControlBusy] = useState(false);
+
+  const pi = transport?.pi ?? null;
+
+  const refreshSegments = useCallback(async (): Promise<readonly SegmentSummary[]> => {
+    if (!pi) return [];
+    setSegmentsLoading(true);
+    try {
+      const list = await pi.listSegments();
+      setSegments(list);
+      return list;
+    } catch {
+      return [];
+    } finally {
+      setSegmentsLoading(false);
+    }
+  }, [pi]);
+
+  const refreshChatApprovals = useCallback(async (): Promise<void> => {
+    if (!pi) {
+      setChatApprovals([]);
+      return;
+    }
+    try {
+      const list = await pi.listChatApprovals();
+      setChatApprovals(list);
+    } catch {
+      // Keep prior approvals on transient poll error.
+    }
+  }, [pi]);
+
+  useEffect(() => {
+    if (!pi || !initialized) {
+      setSegments([]);
+      setChatApprovals([]);
+      return;
+    }
+    void refreshSegments();
+    void refreshChatApprovals();
+  }, [pi, initialized, refreshSegments, refreshChatApprovals]);
+
+  const selectSegment = useCallback(async (segmentId: SegmentId): Promise<boolean> => {
+    if (!pi) return false;
+    setSegmentBusy(true);
+    try {
+      const res = await pi.selectSegment(segmentId);
+      setData(res.projection);
+      syncSelectionDefaults(res.projection);
+      await refreshSegments();
+      showToast(`已切换到话题「${res.segment.title || "历史话题"}」`);
+      return true;
+    } catch (err) {
+      await handleApiError(err);
+      return false;
+    } finally {
+      setSegmentBusy(false);
+    }
+  }, [pi, setData, syncSelectionDefaults, refreshSegments, showToast, handleApiError]);
+
+  const createSegment = useCallback(async (title?: string): Promise<boolean> => {
+    if (!pi) return false;
+    setSegmentBusy(true);
+    try {
+      const res = await pi.createSegment(title);
+      setData(res.projection);
+      syncSelectionDefaults(res.projection);
+      await refreshSegments();
+      showToast("已开启全新话题，历史对话均完整保留");
+      return true;
+    } catch (err) {
+      await handleApiError(err);
+      return false;
+    } finally {
+      setSegmentBusy(false);
+    }
+  }, [pi, setData, syncSelectionDefaults, refreshSegments, showToast, handleApiError]);
+
+  const respondChatApproval = useCallback(async (
+    id: string,
+    decision: "approved" | "denied",
+    note?: string,
+  ): Promise<boolean> => {
+    if (!pi) return false;
+    setApprovalBusyId(id);
+    try {
+      const updated = await pi.respondChatApproval(id, decision, note);
+      setChatApprovals(prev => prev.map(item => (item.id === id ? updated : item)));
+      showToast(decision === "approved" ? "已允许这次操作，派司正在继续执行" : "已拒绝这次操作");
+      void refreshChatApprovals();
+      return true;
+    } catch (err) {
+      await handleApiError(err);
+      void refreshChatApprovals();
+      return false;
+    } finally {
+      setApprovalBusyId(null);
+    }
+  }, [pi, showToast, handleApiError, refreshChatApprovals]);
+
+  const abortActiveRun = useCallback(async (runId?: RunId): Promise<boolean> => {
+    if (!pi) return false;
+    setRunControlBusy(true);
+    try {
+      const res = await pi.abortRun(runId);
+      showToast(res.action === "idle" ? "当前没有正在运行的回复" : "已发送停止指令");
+      return true;
+    } catch (err) {
+      await handleApiError(err);
+      return false;
+    } finally {
+      setRunControlBusy(false);
+    }
+  }, [pi, showToast, handleApiError]);
+
+  const steerActiveRun = useCallback(async (runId: RunId, text: string): Promise<boolean> => {
+    const clean = text.trim();
+    if (!pi || !clean) return false;
+    setRunControlBusy(true);
+    try {
+      await pi.steerRun(runId, clean);
+      showToast("已插话发给派司，会马上按新要求调整");
+      return true;
+    } catch (err) {
+      await handleApiError(err);
+      return false;
+    } finally {
+      setRunControlBusy(false);
+    }
+  }, [pi, showToast, handleApiError]);
+
+  const followUpActiveRun = useCallback(async (runId: RunId, text: string): Promise<boolean> => {
+    const clean = text.trim();
+    if (!pi || !clean) return false;
+    setRunControlBusy(true);
+    try {
+      await pi.followUpRun(runId, clean);
+      showToast("已加入排队，当前一步完成后会接着处理");
+      return true;
+    } catch (err) {
+      await handleApiError(err);
+      return false;
+    } finally {
+      setRunControlBusy(false);
+    }
+  }, [pi, showToast, handleApiError]);
+
+  const diffArtifact = useCallback(async (id: ArtifactId): Promise<ArtifactDiff | null> => {
+    if (!pi) return null;
+    try {
+      return await pi.diffArtifact(id);
+    } catch (err) {
+      await handleApiError(err);
+      return null;
+    }
+  }, [pi, handleApiError]);
+
+  return {
+    segments,
+    segmentsLoading,
+    segmentBusy,
+    refreshSegments,
+    selectSegment,
+    createSegment,
+    chatApprovals,
+    approvalBusyId,
+    refreshChatApprovals,
+    respondChatApproval,
+    runControlBusy,
+    abortActiveRun,
+    steerActiveRun,
+    followUpActiveRun,
+    diffArtifact,
+  };
+}
+
+export type PiSessionActions = ReturnType<typeof usePiSessionActions>;

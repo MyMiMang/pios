@@ -17,6 +17,8 @@ import { isLearningTriggerEvent, useHostLiveSync } from "./useHostLiveSync.ts";
 import { useLearningActions } from "./useLearningActions.ts";
 import { useDesktopActions } from "./useDesktopActions.ts";
 import { usePermissionsActions } from "./usePermissionsActions.ts";
+import { usePiSessionActions } from "./usePiSessionActions.ts";
+import { usePiSettingsActions } from "./usePiSettingsActions.ts";
 import { useHindsightActions } from "./useHindsightActions.ts";
 import { useModelWorkbenchActions } from "./useModelWorkbenchActions.ts";
 import { useToolsAdminActions } from "./useToolsAdminActions.ts";
@@ -179,6 +181,7 @@ export function useConsoleApp() {
   const driverChangedHandlerRef = useRef<() => Promise<void>>(async () => {});
   const runtimeChangedHandlerRef = useRef<() => Promise<void>>(async () => {});
   const hindsightChangedHandlerRef = useRef<() => Promise<void>>(async () => {});
+  const chatApprovalHandlerRef = useRef<() => Promise<void>>(async () => {});
 
   const permissions = usePermissionsActions({
     transport: data?.initialized ? transport : null,
@@ -203,6 +206,7 @@ export function useConsoleApp() {
     onHindsightChanged: () => hindsightChangedHandlerRef.current(),
     onDesktopChanged: desktop.handleChanged,
     onPermissionsChanged: permissions.handleChanged,
+    onChatApproval: () => chatApprovalHandlerRef.current(),
   });
 
   const executiveChannels = data?.runtimeView
@@ -546,6 +550,13 @@ export function useConsoleApp() {
   const hindsight = useHindsightActions({ transport, showToast });
   hindsightChangedHandlerRef.current = hindsight.handleChanged;
 
+  const piSession = usePiSessionActions({
+    transport, initialized: Boolean(data?.initialized), setData, syncSelectionDefaults, showToast, handleApiError,
+  });
+  chatApprovalHandlerRef.current = piSession.refreshChatApprovals;
+
+  const piSettings = usePiSettingsActions({ transport, setData, showToast, handleApiError });
+
   const openImportInFiles = useCallback((importId: string) => {
     setFilesTab("imports");
     setSelectedImportId(importId);
@@ -554,7 +565,7 @@ export function useConsoleApp() {
   }, []);
 
   return {
-    gate, data, activeStreams, executiveChannels, memorySyncSeq, learning, modelWorkbench, toolsAdmin, hindsight, permissions, desktop,
+    gate, data, activeStreams, executiveChannels, memorySyncSeq, learning, modelWorkbench, toolsAdmin, hindsight, permissions, desktop, piSession, piSettings,
     view, setView, settingsOpen, setSettingsOpen, settingsTab, setSettingsTab,
     drawerOpen, setDrawerOpen, exampleMenuOpen, setExampleMenuOpen,
     selectedRoleId, setSelectedRoleId, selectedArtifactId, setSelectedArtifactId,

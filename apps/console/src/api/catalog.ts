@@ -11,6 +11,7 @@ export interface ModelOption {
   readonly thinkingLevels: readonly string[];
   readonly defaultThinking: string | null;
   readonly supportsFast: boolean;
+  readonly supportsImageInput?: boolean;
 }
 
 export interface ChannelOption {
@@ -257,6 +258,7 @@ export function deriveExecutiveModelCatalog(
         thinkingLevels: m.capabilities.exactThinkingLevels,
         defaultThinking: m.capabilities.exactThinkingLevels[0] ?? null,
         supportsFast: m.capabilities.supportsFast,
+        supportsImageInput: m.capabilities.supportsImageInput,
       }));
     if (matched.length > 0) {
       result.push({

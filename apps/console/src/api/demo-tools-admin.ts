@@ -269,7 +269,9 @@ export function createDemoToolsAdmin(deps: {
           isText,
           createdAt: Date.now(),
         };
-        importBodies[id] = isText ? input.data : null;
+        importBodies[id] = isText
+          ? input.data
+          : (input.mediaType.startsWith("image/") ? `data:${input.mediaType};base64,${input.data}` : null);
         const next: ConsoleProjection = { ...st, importedFiles: [item, ...st.importedFiles] };
         deps.set(next);
         return { item, projection: next };
@@ -278,8 +280,11 @@ export function createDemoToolsAdmin(deps: {
       async readImport(id: string): Promise<ImportedFileSummary & TextPreview> {
         const item = deps.get().importedFiles.find(f => f.id === id);
         if (!item) throw new ConsoleApiError("not_found", "file_import");
-        const content = item.isText ? (importBodies[id] ?? "") : null;
-        return { ...item, content, truncated: false };
+        const stored = importBodies[id] ?? null;
+        if (!item.isText && stored?.startsWith("data:image/")) {
+          return { ...item, content: null, truncated: false, imageDataUrl: stored };
+        }
+        return { ...item, content: item.isText ? (stored ?? "") : null, truncated: false };
       },
       async removeImport(id: string) {
         const st = deps.get();

@@ -1,4 +1,4 @@
-import type { MessageInput } from "../../contracts/src/index.ts";
+import type { MessageInput, SegmentId } from "../../contracts/src/index.ts";
 import { change, denyUnless, digest, emit, find, id, input, json, now, one, requireThat, type Ledger } from "./ledger.ts";
 import { company, message, messageRow, mission, role } from "./records.ts";
 import { key, list, shape, text } from "./validate.ts";
@@ -9,6 +9,15 @@ export function turnPage(l: Ledger) {
   change(l, "UPDATE company SET segment_id=? WHERE segment_id=?", next, org.segmentId);
   emit(l, "company", org.id, org.orgRev, "segment.opened", "已翻篇", null, { segmentId: next });
   return next;
+}
+
+export function selectSegment(l: Ledger, segmentId: SegmentId) {
+  const target = key(segmentId) as SegmentId;
+  const org = company(l);
+  if (org.segmentId === target) return target;
+  change(l, "UPDATE company SET segment_id=? WHERE segment_id=?", target, org.segmentId);
+  emit(l, "company", org.id, org.orgRev, "segment.selected", "已切换话题", null, { segmentId: target });
+  return target;
 }
 
 export function submitMessage(l: Ledger, data: MessageInput) {

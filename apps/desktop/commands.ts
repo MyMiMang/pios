@@ -1,18 +1,32 @@
+import { randomUUID } from "node:crypto";
 import { CompanyError, type CompanyStore } from "../../packages/company/src/index.ts";
 import { isMcpInvocation, isToolsAdminCommandName, type BusinessCommand, type BusinessReplies,
-  type IpcResult, type ModelRef, type RoleProfile } from "../../packages/contracts/src/index.ts";
-import { DesktopError, ImportError, textPreview, type DesktopLifecycle } from "../../packages/platform/src/index.ts";
+  type IpcResult, type ModelRef, type RoleProfile, type SegmentId } from "../../packages/contracts/src/index.ts";
+import { DesktopError, imagePreviewDataUrl, ImportError, textPreview, type DesktopLifecycle } from "../../packages/platform/src/index.ts";
 import { requireTools } from "./gateway.ts";
 import { subscription } from "./subscription.ts";
 import { ToolError, type ToolKit } from "../../packages/tools/src/index.ts";
 import { RuntimeError, type Runtime } from "../../packages/runtime/src/index.ts";
-import type { PiSkillsAdapter } from "../../packages/pi-adapter/src/index.ts";
+import type {
+  PiMcpHub, PiPromptsStore, PiSessionStore, PiSkillsAdapter, PiWorkspaceConfig,
+} from "../../packages/pi-adapter/src/index.ts";
+import type { ChatApprovals } from "./chat-approvals.ts";
+import { artifactDiff } from "./diff.ts";
 import type { ManagedHindsight } from "./hindsight.ts";
 import type { CompanyOrchestrator } from "./orchestrator.ts";
 
+export type PiCommandServices = Readonly<{
+  skills: PiSkillsAdapter;
+  sessions: PiSessionStore;
+  workspace: PiWorkspaceConfig;
+  mcp: PiMcpHub;
+  prompts: PiPromptsStore;
+  approvals: ChatApprovals;
+}>;
+
 const apiFields = "channelKind endpoint channelId? accountId? secret? anonymous? proxyId? confirmEndpointChange?";
 const fields: Readonly<Record<BusinessCommand["kind"], string>> = {
-  "tools.capabilities": "", "artifact.read": "id",
+  "tools.capabilities": "", "artifact.read": "id", "artifact.diff": "id compareToId?",
   "permissions.full.get": "", "permissions.full.set": "enabled expectedRev",
   "desktop.status": "check?", "desktop.prepare": "proxyId? mirror?", "desktop.cancel": "",
   "desktop.start": "", "desktop.stop": "", "desktop.reset": "confirm", "desktop.remove": "confirm",
@@ -21,7 +35,16 @@ const fields: Readonly<Record<BusinessCommand["kind"], string>> = {
   "import.put": "name mediaType encoding data", "import.list": "", "import.read": "id", "import.remove": "id",
   "skills.list": "", "skills.get": "id version?", "skills.publish": "id body expectedVersion",
   "skills.catalog": "", "skills.import": "content id? expectedVersion?",
+  "skills.import.bundle": "id? files overwrite?", "skills.import.zip": "id? dataBase64 overwrite?",
+  "skills.files": "name", "skills.file.read": "name path", "skills.remove": "name",
+  "run.abort": "runId?", "run.steer": "runId text", "run.follow_up": "runId text",
+  "segment.list": "", "segment.select": "segmentId", "segment.create": "title?",
+  "workspace.dir.get": "", "workspace.dir.set": "path",
+  "chat.approvals.list": "", "chat.approval.respond": "id decision note?",
   "mcp.list": "", "mcp.put": "id endpoint token? tools", "mcp.remove": "id", "mcp.test": "id? endpoint token?",
+  "mcp.stdio.list": "", "mcp.stdio.put": "id transport command? args? env? url? headers? exposure? enabled? description?",
+  "mcp.stdio.remove": "id", "mcp.stdio.test": "id transport command? args? env? url? headers? exposure? enabled? description?",
+  "prompts.list": "", "prompts.put": "name description? argumentHint? content", "prompts.remove": "name",
   "department.create": "name charter head", "department.archive": "departmentId expectedRev",
   "role.hire": "departmentId expectedDepartmentRev profile", "role.update": "roleId expectedRev profile",
   "role.retire": "roleId expectedRev",
@@ -69,8 +92,11 @@ function decode(value: unknown): BusinessCommand {
     if (key.endsWith("?") && !Object.hasOwn(value, k)) continue;
     const v = (value as Record<string, unknown>)[k];
     if ((key === "proxyId?" || key === "mirror?") && v === null) continue;
+    if (value.kind === "workspace.dir.set" && k === "path" && v === null) continue;
     if (v == null || (k === "confirm" && v !== true) || (k === "mirror" && typeof v !== "string") ||
-      ((k === "check" || k === "takenOver" || k === "enabled") && typeof v !== "boolean") || (/^(id|.*Id|note|content)$/.test(k) && typeof v !== "string") ||
+      ((k === "check" || k === "takenOver" || k === "enabled" || k === "overwrite") && typeof v !== "boolean") ||
+      (/^(id|.*Id|note|content|text|dataBase64|decision)$/.test(k) && typeof v !== "string") ||
+      (k === "path" && typeof v !== "string") ||
       (k === "bootId" && (typeof v !== "string" || !/^[0-9a-f]{64}$/.test(v))) ||
       (/^(expected.*|cursor|limit|waitMs)$/.test(k) && !Number.isSafeInteger(v)))
       throw new CompanyError("bad_request", "Malformed command");
@@ -95,8 +121,12 @@ function checkUnused(store: CompanyStore, channelId: string, removed?: ReadonlyS
 }
 
 export function companyCommands(store: CompanyStore, runtime: Runtime, host: CompanyOrchestrator, kit: ToolKit,
-  hindsight: ManagedHindsight, desktop: DesktopLifecycle, piSkills: PiSkillsAdapter) {
+  hindsight: ManagedHindsight, desktop: DesktopLifecycle, pi: PiCommandServices) {
   const wait = subscription();
+  function currentCompanySegment(): SegmentId | null {
+    try { return store.getCompany().segmentId; }
+    catch { return null; }
+  }
   function driver() {
     if (!kit.driverManager) throw new ToolError("unavailable", "missing_driver_manager");
     return kit.driverManager;
@@ -131,8 +161,15 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
       case "host.driver.uninstall": return driver().uninstall();
       case "artifact.read": {
         const { id, title, mediaType, sizeBytes, contentHash } = store.getArtifact(c.id);
-        return { id, title, mediaType, sizeBytes, contentHash, ...textPreview(mediaType, store.exportArtifact(id)) };
+        const raw = store.exportArtifact(id);
+        const imageDataUrl = imagePreviewDataUrl(mediaType, raw);
+        return {
+          id, title, mediaType, sizeBytes, contentHash,
+          ...textPreview(mediaType, raw),
+          ...(imageDataUrl ? { imageDataUrl } : {}),
+        };
       }
+      case "artifact.diff": return artifactDiff(store, c.id, c.compareToId);
       case "import.put": return kit.imports.put(c);
       case "import.list": return kit.imports.list();
       case "import.read": return kit.imports.read(c.id);
@@ -140,12 +177,42 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
       case "skills.list": return kit.skills.list();
       case "skills.get": return kit.skills.get(c.id, c.version);
       case "skills.publish": return kit.skills.publish(c.id, c.body, c.expectedVersion);
-      case "skills.catalog": return piSkills.catalog();
-      case "skills.import": return piSkills.importMarkdown(c);
+      case "skills.catalog": return pi.skills.catalog();
+      case "skills.import": return pi.skills.importMarkdown(c);
+      case "skills.import.bundle": return pi.skills.importBundle(c);
+      case "skills.import.zip": return pi.skills.importZip(c);
+      case "skills.files": return pi.skills.listFiles(c.name);
+      case "skills.file.read": return pi.skills.readFile(c.name, c.path);
+      case "skills.remove": return pi.skills.removeSkill(c.name);
+      case "run.abort": return host.abortRun(c.runId);
+      case "run.steer": return host.steerRun(c.runId, c.text);
+      case "run.follow_up": return host.followUpRun(c.runId, c.text);
+      case "segment.list": return pi.sessions.list(currentCompanySegment());
+      case "segment.create": {
+        const segId = currentCompanySegment() !== null ? store.turnPage() : (randomUUID() as SegmentId);
+        return pi.sessions.create(segId, c.title);
+      }
+      case "segment.select": {
+        const companySeg = currentCompanySegment();
+        const selected = pi.sessions.select(c.segmentId, companySeg === c.segmentId);
+        if (companySeg !== null) store.selectSegment(selected.id);
+        return selected;
+      }
+      case "workspace.dir.get": return pi.workspace.get();
+      case "workspace.dir.set": return pi.workspace.set(c.path);
+      case "chat.approvals.list": return pi.approvals.list();
+      case "chat.approval.respond": return pi.approvals.respond(c.id, c.decision, c.note);
       case "mcp.list": return kit.mcp.list();
       case "mcp.put": return kit.mcp.put(c.id, c.endpoint, c.tools, c.token);
       case "mcp.remove": return kit.mcp.remove(c.id);
       case "mcp.test": return kit.mcp.test(c.id, c.endpoint, c.token, signal);
+      case "mcp.stdio.list": return pi.mcp.list();
+      case "mcp.stdio.put": return pi.mcp.put(c);
+      case "mcp.stdio.remove": return pi.mcp.remove(c.id);
+      case "mcp.stdio.test": return pi.mcp.test(c, signal);
+      case "prompts.list": return pi.prompts.list();
+      case "prompts.put": return pi.prompts.put(c);
+      case "prompts.remove": return pi.prompts.remove(c.name);
       case "department.create": return store.ownerCreateDepartment(c.name, c.charter, validated(c.head));
       case "department.archive": return store.ownerArchiveDepartment(c.departmentId, c.expectedRev);
       case "role.hire": return store.ownerHireRole(c.departmentId, c.expectedDepartmentRev, validated(c.profile));

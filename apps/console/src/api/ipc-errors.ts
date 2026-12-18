@@ -69,7 +69,10 @@ export type CommandErrorContext =
   | "owner_org"
   | "host_driver"
   | "hindsight"
-  | "permissions";
+  | "permissions"
+  | "workspace_dir"
+  | "pi_mcp"
+  | "pi_prompts";
 
 export class ConsoleApiError extends Error {
   readonly code: ErrorCode | "transport_error";
@@ -360,7 +363,7 @@ export function mapErrorCodeToChinese(
       return "这条改进建议的状态刚刚变化（例如试用已计次或已到期），或同主题已有更新版本。已为你刷新最新状态。";
     }
     if (context === "tools_skills") {
-      return "这个技能刚刚发布了新版本，已帮你刷新到最新版，请核对后再发布或导入。";
+      return "同名技能已存在或刚有新版本；导入文件夹/压缩包如需替换请勾选「覆盖更新」，发布新版请先刷新核对。";
     }
     if (context === "tools_mcp") {
       return "更换扩展地址必须重新填写访问令牌，系统绝不把旧令牌发给新地址；或当前配置已更新，请确认后再试。";
@@ -375,8 +378,8 @@ export function mapErrorCodeToChinese(
   }
 
   if (code === "unavailable") {
-    if (context === "tools_mcp") {
-      return "暂时连不上这个本地扩展服务，请确认扩展已启动且接口协议兼容。";
+    if (context === "tools_mcp" || context === "pi_mcp") {
+      return "暂时连不上这个扩展服务，请确认命令或服务地址可用且接口协议兼容。";
     }
     if (context === "tools_policy" || context === "browser_control" || context === "browser_release") {
       return "本机尚未配备可用的独立浏览器或桌面引擎，当前不可开启使用。";
@@ -385,6 +388,12 @@ export function mapErrorCodeToChinese(
   }
 
   if (code === "denied") {
+    if (context === "workspace_dir") {
+      return "安全保护拦截了这个路径：不能绑定系统目录、家目录根路径、密钥目录或受保护路径，请选择具体的项目文件夹。";
+    }
+    if (context === "pi_mcp") {
+      return "安全保护拦截了这次扩展访问（例如离线模式仅允许本机地址或路径不合规），请检查配置。";
+    }
     if (context === "tools_mcp") {
       return "安全保护拦截了这个地址：私有扩展仅限本机回环地址（127.0.0.1），禁止外部域名或附带参数。";
     }
@@ -450,6 +459,15 @@ export function mapErrorCodeToChinese(
     if (context === "learning_evolution") {
       return "请检查主题代号、问题与做法说明、至少勾选一条真实记录与一项核查要点，或核对试用次数（1–100 次）与有效期（1–30 天）。";
     }
+    if (context === "workspace_dir") {
+      return "请输入完整的本机文件夹绝对路径（例如 /Users/你的名字/Projects/demo）。";
+    }
+    if (context === "pi_mcp") {
+      return "请检查扩展标识（小写字母开头、字母数字短横线）、执行命令或接口地址及环境变量名格式是否正确。";
+    }
+    if (context === "pi_prompts") {
+      return "请检查模板名称（小写字母开头、字母数字和单个短横线，最多 48 字）与模板正文是否完整。";
+    }
     if (context === "tools_skills") {
       return "请检查技能标识与 SKILL.md 内容：标识需以小写字母开头、仅含小写字母数字和单个短横线（最多 32 字）；带头部信息的 SKILL.md 需包含有效的 name 和 description，正文不能为空且不超过 32 KB。";
     }
@@ -484,6 +502,9 @@ export function mapErrorCodeToChinese(
     case "cursor_expired":
       return "消息进度需要重新对齐，正在为你拉取最新记录。";
     case "not_found":
+      if (context === "workspace_dir") {
+        return "找不到这个文件夹，请确认路径存在且是一个真实文件夹后再保存。";
+      }
       return context === "onboarding"
         ? "还没有完成初始设置，请先完成首次配置。"
         : "找不到这条记录，可能已经被更新或移除。";

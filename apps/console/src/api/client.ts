@@ -11,6 +11,7 @@ import { connect } from "../handshake.ts";
 import { emptyHostSnapshot, projectHostSnapshot } from "./host-projection.ts";
 import { createHostHindsight } from "./host-hindsight.ts";
 import { createHostPermissions } from "./host-permissions.ts";
+import { createHostPiExtras } from "./host-pi-extras.ts";
 import { createHostToolsAdmin } from "./host-tools-admin.ts";
 import { ConsoleApiError, parseIpcEnvelope, type CommandErrorContext } from "./ipc-errors.ts";
 import type {
@@ -229,6 +230,13 @@ function createHostTransport(invokeRaw: HostCommandInvoke): ConsoleTransport {
     },
     hindsight: createHostHindsight(callBusiness),
     permissions: createHostPermissions(callBusiness),
+    pi: createHostPiExtras({
+      callBusiness,
+      syncAll,
+      buildProjection,
+      isInitialized: () => initialized,
+      refreshSkills: toolsAdmin.refreshSkills,
+    }),
     async load() {
       return syncAll();
     },

@@ -12,6 +12,8 @@ const maxInput = 2_097_152, maxOutput = 32 * 1024 * 1024;
 // A 4 MiB UTF-8 file may occupy six bytes per control character after JSON escaping.
 // Only an authenticated import may reserve this much space. All other limits stay unchanged.
 const importLimit = 6 * 4_194_304 + 4096;
+const skillImportLimit = 10 * 1024 * 1024;
+const skillImportKinds = new Set(["skills.import.bundle", "skills.import.zip"]);
 const importEnvelope = (size: number) => Buffer.from("import.put:" + size);
 const windowMs = 30_000;
 const timeout = 310_000;
@@ -81,8 +83,11 @@ export function commandRouter(handler: CommandHandler) {
     let reply: IpcResult<unknown>;
     try {
       const command: unknown = JSON.parse(new TextDecoder("utf8", { fatal: true }).decode(body));
-      if (size > maxInput && (!command || typeof command !== "object" || !("kind" in command) || command.kind !== "import.put"))
-        throw new Error("bad_request");
+      if (size > maxInput) {
+        const kind = command && typeof command === "object" && "kind" in command && typeof command.kind === "string" ? command.kind : "";
+        const allowedLarge = kind === "import.put" || (skillImportKinds.has(kind) && size <= skillImportLimit);
+        if (!allowedLarge) throw new Error("bad_request");
+      }
       reply = await handler(command, connection.signal);
     }
     catch { reply = { ok: false, code: "bad_request" }; }
@@ -108,12 +113,15 @@ export function commandClient(boot: PrivateBootstrap, origin = product.desktopOr
     const body = Buffer.from(JSON.stringify(command));
     if (!verified || command.kind.startsWith("memory.hindsight.") || command.kind === "host.driver.install" ||
       ["account.put", "channel.update", "channel.failover.set", "account.cooldown.clear",
-      "channel.models.discover", "channel.test", "mcp.put", "mcp.test", "import.put"].includes(command.kind)) {
+      "channel.models.discover", "channel.test", "mcp.put", "mcp.test", "import.put",
+      "skills.import.bundle", "skills.import.zip", "skills.remove", "workspace.dir.set",
+      "mcp.stdio.put", "mcp.stdio.remove"].includes(command.kind)) {
       await verifySidecar(boot, origin);
       verified = true;
     }
     signal?.throwIfAborted();
-    if (!body.length || body.length > (command.kind === "import.put" ? importLimit : maxInput)) throw new Error("bad_request");
+    const limit = command.kind === "import.put" ? importLimit : skillImportKinds.has(command.kind) ? skillImportLimit : maxInput;
+    if (!body.length || body.length > limit) throw new Error("bad_request");
     const nonce = randomBytes(32).toString("hex"), time = String(Date.now());
     const auth = commandProof(boot, "command", origin, nonce, time, body);
     const deadline = AbortSignal.timeout(timeout);

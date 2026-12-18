@@ -2,7 +2,9 @@ import type { ToolPolicy, ToolSwitches } from "@pios/contracts";
 import type { ConsoleSettings, ThemePref } from "../api/types.ts";
 import type { JumpTarget } from "../api/permissions-format.ts";
 import type { PermissionsActions } from "../state/usePermissionsActions.ts";
+import type { PiSettingsActions } from "../state/usePiSettingsActions.ts";
 import { SettingsFullAccessCard } from "./SettingsFullAccessCard.tsx";
+import { WorkspaceDirCard } from "./WorkspaceDirCard.tsx";
 
 interface SettingsGeneralPanelProps {
   readonly isDemo: boolean;
@@ -10,6 +12,7 @@ interface SettingsGeneralPanelProps {
   readonly toolPolicy: ToolPolicy | null;
   readonly policySavingKey: keyof ToolSwitches | null;
   readonly permissions: PermissionsActions;
+  readonly piSettings: PiSettingsActions;
   readonly themePref: ThemePref;
   readonly onSetTheme: (pref: ThemePref) => void;
   readonly onToggleToolSwitch: (key: keyof ToolSwitches) => void;
@@ -22,6 +25,7 @@ export function SettingsGeneralPanel({
   toolPolicy,
   policySavingKey,
   permissions,
+  piSettings,
   themePref,
   onSetTheme,
   onToggleToolSwitch,
@@ -53,6 +57,13 @@ export function SettingsGeneralPanel({
           </div>
         </div>
       </section>
+
+      <WorkspaceDirCard
+        workspaceDir={piSettings.workspaceDir}
+        busy={piSettings.workspaceBusy}
+        onRefresh={piSettings.refreshWorkspaceDir}
+        onSave={piSettings.saveWorkspaceDir}
+      />
 
       <section className="set-card">
         <div className="set-card-title"><span>权限模式</span></div>

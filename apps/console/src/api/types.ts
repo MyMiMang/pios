@@ -11,6 +11,7 @@ import type {
   ToolPolicy, ToolSwitches, WorkerScene,
 } from "@pios/contracts";
 import type { PrivateScopeOption } from "./learning-format.ts";
+import type { PiExtrasTransport } from "./pi-extras-types.ts";
 
 export type NavView = "chat" | "departments" | "files" | "growth";
 export type SettingsTab = "general" | "models" | "proxies" | "tools" | "computer" | "skills" | "memory" | "about";
@@ -217,6 +218,7 @@ export interface ConsoleTransport {
   readonly desktop?: DesktopTransport;
   readonly hindsight?: HindsightTransport;
   readonly permissions?: PermissionsTransport;
+  readonly pi?: PiExtrasTransport;
   load(): Promise<ConsoleProjection>;
   refreshRuntimeView?(): Promise<ConsoleProjection>;
   refreshScenes?(): Promise<ConsoleProjection>;

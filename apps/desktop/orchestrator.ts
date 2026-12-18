@@ -1,18 +1,29 @@
+import { randomUUID } from "node:crypto";
 import { CompanyError, type CompanyStore } from "../../packages/company/src/index.ts";
 import {
-  type ApprovalCard, type ApprovalId, type LearningCommand, type BrowserTarget, type FullAccessCover, type FullAccessState,
-  type RevisionRequest, type ToolCapabilities, type ToolPolicy, type ToolSwitches, type ApprovalResponse,
-  type MessageInput, type MissionId, type Run, type RunId, RUN_LIMITS,
+  isCliKind, type ApprovalCard, type ApprovalId, type LearningCommand, type BrowserTarget, type FullAccessCover,
+  type FullAccessState, type RevisionRequest, type ToolCapabilities, type ToolPolicy, type ToolSwitches,
+  type ApprovalResponse, type MessageInput, type MissionId, type Run, type RunControlResult, type RunId, RUN_LIMITS,
 } from "../../packages/contracts/src/index.ts";
 import { allowedTools, RuntimeError, type Runtime } from "../../packages/runtime/src/index.ts";
 import { enabled, ToolError, type ToolKit } from "../../packages/tools/src/index.ts";
-import type { PiSkillsAdapter } from "../../packages/pi-adapter/src/index.ts";
+import type {
+  ActiveSessionControl, PiPromptsStore, PiSessionStore, PiSkillsAdapter, PiWorkspaceConfig,
+} from "../../packages/pi-adapter/src/index.ts";
 import { createLearning } from "./learning.ts";
 import { briefing } from "./brief.ts";
+import type { ChatToolsService } from "./chat-tools.ts";
 import { ready } from "./dispatch.ts";
 import { checkAttempt, createGateway, type ActiveAttempt } from "./gateway.ts";
 import { createStream } from "./stream.ts";
 import { definitions, installedTools, type HostTool } from "./tool-definitions.ts";
+
+export type PiOrchestratorServices = Readonly<{
+  prompts?: PiPromptsStore;
+  sessions?: PiSessionStore;
+  workspace?: PiWorkspaceConfig;
+  chatTools?: ChatToolsService;
+}>;
 
 function cause(error: unknown) {
   if (error instanceof RuntimeError) return error.reason;
@@ -22,11 +33,13 @@ function cause(error: unknown) {
 }
 
 export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime, extra: readonly HostTool[] = [],
-  kit?: ToolKit, learning = createLearning(store), piSkills?: PiSkillsAdapter) {
+  kit?: ToolKit, learning = createLearning(store), piSkills?: PiSkillsAdapter, piServices: PiOrchestratorServices = {}) {
   if (extra.some(t => /^(host|desktop|browser|workspace|sandbox|mcp)\./.test(t.name)))
     throw new ToolError("denied", "reserved_tool_namespace");
   installedTools(extra);
   const active = new Map<string, ActiveAttempt>();
+  const controls = new Map<RunId, ActiveSessionControl>();
+  const cliFollowUps = new Map<RunId, string[]>();
   const waiters = new Map<ApprovalId, (card: ApprovalCard) => void>();
   const queue = new Set<RunId>();
   const barriers = new Set<Promise<void>>();
@@ -173,11 +186,23 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
       if (!caps.supportsTools && (!chat || store.revisionSource(chat.id)))
         throw new RuntimeError("role_requires_tools", "denied");
       const oneShot = ephemeral || !!chat?.targetMissionId || !caps.supportsTools;
-      const tools = installedTools(oneShot ? [] : [...extra, ...(kit?.catalog() ?? [])]);
-      const names = oneShot ? [] : allowedTools(role, r.target, [...tools.keys()]);
-      const specs = definitions(names, tools);
-      const gateway = createGateway(store, runtime, live, waiters, specs, tools, piSkills);
-      const brief = briefing(store, r, role, names, runtime, [...tools.keys()], kit, learning, piSkills);
+      const chatTools = piServices.chatTools;
+      const specialistExtra = !oneShot && role.kind === "specialist" && chatTools ? chatTools.specialistHostTools : [];
+      const tools = installedTools(oneShot ? [] : [...extra, ...(kit?.catalog() ?? []), ...specialistExtra]);
+      const chatDefs = !oneShot && role.kind === "executive" && r.target.kind === "chat" && chatTools
+        ? chatTools.chatDefinitionsFor(store.toolsPolicy()) : [];
+      const names = oneShot ? [] : allowedTools(role, r.target, [...tools.keys(), ...chatDefs.map(d => d.name)]);
+      const specs = [
+        ...definitions(names.filter(n => !chatTools?.hasChatTool(n) || role.kind === "specialist"), tools),
+        ...(role.kind === "executive" ? chatDefs.filter(d => names.includes(d.name)) : []),
+      ];
+      let currentProxy: string | null = null;
+      const gateway = createGateway(store, runtime, live, waiters, specs, tools, piSkills, chatTools, () => currentProxy);
+      const brief = briefing(store, r, role, names, runtime, [...tools.keys()], kit, learning, piSkills, {
+        ...(piServices.prompts ? { piPrompts: piServices.prompts } : {}),
+        ...(piServices.sessions ? { piSessions: piServices.sessions } : {}),
+        supportsImageInput: caps.supportsImageInput,
+      });
       const binding = {
         run: r, companyId: store.getCompany().id, role, tools: names, oneShot, ephemeral,
         abortSignal: live.controller.signal, assertLive: () => checkAttempt(store, r),
@@ -190,8 +215,9 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
       for (;;) {
         const session = runtime.createRunSession(binding, triedScopes, skippedIds);
         const route = session.context.modelRoute;
+        currentProxy = session.fixedEgress();
         if (kit && role.kind === "specialist") {
-          try { kit.attach(session.context, session.fixedEgress()); }
+          try { kit.attach(session.context, currentProxy); }
           catch (error) { session.abort(); throw error; }
         }
         try {
@@ -217,6 +243,13 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
               const decision = gateway.conclude();
               if (chat && !result.text.trim() && decision.type === "finish") throw new RuntimeError("empty_response");
               const output = store.settleModelRun(r.id, result, decision);
+              if (chat && !ephemeral && piServices.sessions) {
+                const cwd = piServices.workspace?.resolvedDir();
+                piServices.sessions.recordTurn(chat.segmentId, chat.content, result.text, {
+                  appendJsonl: isCliKind(result.receipt.route.transport),
+                  ...(cwd ? { cwd } : {}),
+                });
+              }
               if (output.missionId) scheduleRoot(output.missionId, !!chat?.targetMissionId);
             },
           });
@@ -260,9 +293,80 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
         pauseMission(r.missionId, r.missionEpoch);
       } else if (observed.state === "running") store.failRun(r.id, cause(error));
     } finally {
+      await piServices.chatTools?.finishRun(r.id).catch(() => {});
       if (store.getRun(r.id).state === "draining") store.markRunDrained(r.id, [...live.pending]);
       events.publish(r, "settled");
+      const queuedTexts = cliFollowUps.get(r.id);
+      if (queuedTexts?.length) {
+        cliFollowUps.delete(r.id);
+        if (!closing && r.target.kind === "chat") {
+          const orig = store.getMessage(r.target.messageId);
+          for (const nextText of queuedTexts) {
+            try {
+              submitMessage({ clientId: "followup-" + randomUUID(), content: nextText, segmentId: orig.segmentId });
+            } catch { /* ignore if segment switched or closed */ }
+          }
+        }
+      }
     }
+  }
+
+  function registerSessionControl(runId: RunId, control: ActiveSessionControl) {
+    controls.set(runId, control);
+    return () => { if (controls.get(runId) === control) controls.delete(runId); };
+  }
+
+  function findActive(runId?: RunId): ActiveAttempt | undefined {
+    const entries = [...active.values()];
+    if (runId !== undefined) return entries.find(a => a.run.id === runId);
+    return entries.find(a => a.run.target.kind === "chat") ?? entries[0];
+  }
+
+  function activeRun(runId: RunId): Run | undefined {
+    return findActive(runId)?.run;
+  }
+
+  function abortRun(runId?: RunId): RunControlResult {
+    const target = findActive(runId);
+    if (!target) return Object.freeze({ ok: true, runId: null, action: "idle" });
+    void controls.get(target.run.id)?.abort();
+    target.controller.abort();
+    return Object.freeze({ ok: true, runId: target.run.id, action: "aborted" });
+  }
+
+  async function steerRun(runId: RunId, text: string): Promise<RunControlResult> {
+    if (typeof text !== "string" || !text.trim() || text.length > 40_000) {
+      throw new CompanyError("bad_request", "Invalid steer text");
+    }
+    const target = findActive(runId);
+    if (!target) throw new CompanyError("not_found", "Run not active");
+    const control = controls.get(target.run.id);
+    if (control) {
+      await control.steer(text.trim());
+      return Object.freeze({ ok: true, runId: target.run.id, action: "steered" });
+    }
+    const list = cliFollowUps.get(target.run.id) ?? [];
+    list.push(text.trim());
+    cliFollowUps.set(target.run.id, list);
+    target.controller.abort();
+    return Object.freeze({ ok: true, runId: target.run.id, action: "queued" });
+  }
+
+  async function followUpRun(runId: RunId, text: string): Promise<RunControlResult> {
+    if (typeof text !== "string" || !text.trim() || text.length > 40_000) {
+      throw new CompanyError("bad_request", "Invalid follow-up text");
+    }
+    const target = findActive(runId);
+    if (!target) throw new CompanyError("not_found", "Run not active");
+    const control = controls.get(target.run.id);
+    if (control) {
+      await control.followUp(text.trim());
+      return Object.freeze({ ok: true, runId: target.run.id, action: "followed_up" });
+    }
+    const list = cliFollowUps.get(target.run.id) ?? [];
+    list.push(text.trim());
+    cliFollowUps.set(target.run.id, list);
+    return Object.freeze({ ok: true, runId: target.run.id, action: "queued" });
   }
 
   function dispatch(r: Run) {
@@ -342,19 +446,22 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
       if (root.controlState === "active") pauseMission(id, root.epoch);
     }
     queue.clear();
+    cliFollowUps.clear();
+    for (const control of controls.values()) void control.abort();
     for (const live of active.values()) live.controller.abort();
-    await Promise.all([kit?.driverManager?.close(), ...[...active.values()].map(l => l.ended)]);
+    await Promise.all([kit?.driverManager?.close(), piServices.chatTools?.close(), ...[...active.values()].map(l => l.ended)]);
     await stopCli;
     await whenIdle();
   }
 
   return Object.freeze({
     submitMessage, requestRevision, pauseMission, resumeMission, respondApproval, whenIdle, close,
+    registerSessionControl, activeRun, abortRun, steerRun, followUpRun,
     learn: (command: LearningCommand, signal?: AbortSignal) => learning.execute(command,
       card => waiters.get(card.id)?.(card), signal),
     scenes, setToolsPolicy, getFullAccess, setFullAccess, takeover: (target: BrowserTarget) => controlled(target).takeover(target),
     release: (target: BrowserTarget) => controlled(target).release(target), streamAfter: events.after, onFrame: events.onFrame,
-    hindsightChanged: events.hindsightChanged, desktopChanged: events.desktopChanged,
+    hindsightChanged: events.hindsightChanged, desktopChanged: events.desktopChanged, chatApproval: events.chatApproval,
   });
 }
 export type CompanyOrchestrator = ReturnType<typeof createCompanyOrchestrator>;

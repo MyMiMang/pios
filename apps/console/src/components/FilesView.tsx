@@ -1,6 +1,6 @@
 import { useRef } from "react";
 import type {
-  ArtifactId, ArtifactPreview, ImportedFileSummary, TextPreview,
+  ArtifactDiff, ArtifactId, ArtifactPreview, ImportedFileSummary, TextPreview,
 } from "@pios/contracts";
 import { formatFileSize, formatShortDateTime } from "../api/tools-admin-format.ts";
 import type { ConsoleProjection } from "../api/types.ts";
@@ -24,6 +24,7 @@ interface FilesViewProps {
   readonly onAcceptArtifact: (id: ArtifactId, note: string) => void;
   readonly onExport: (id: ArtifactId, title: string, mediaType: string) => void;
   readonly onReadArtifact: (id: ArtifactId) => Promise<ArtifactPreview | null>;
+  readonly onDiffArtifact: (id: ArtifactId) => Promise<ArtifactDiff | null>;
   readonly onReadImport: (id: string) => Promise<(ImportedFileSummary & TextPreview) | null>;
   readonly onImportLocalFile: (file: File) => Promise<ImportedFileSummary | null>;
   readonly onRemoveImport: (id: string, name?: string) => Promise<boolean>;
@@ -47,6 +48,7 @@ export function FilesView({
   onAcceptArtifact,
   onExport,
   onReadArtifact,
+  onDiffArtifact,
   onReadImport,
   onImportLocalFile,
   onRemoveImport,
@@ -220,6 +222,7 @@ export function FilesView({
               onAcceptArtifact={onAcceptArtifact}
               onExport={onExport}
               onReadArtifact={onReadArtifact}
+              onDiffArtifact={onDiffArtifact}
             />
           )
         ) : !selectedImport ? (

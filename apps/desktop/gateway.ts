@@ -7,6 +7,7 @@ import { assertTool, RuntimeError, validateArguments, type RunContext, type Runt
   type ToolDefinition, type ToolReply } from "../../packages/runtime/src/index.ts";
 import type { PiSkillsAdapter } from "../../packages/pi-adapter/src/index.ts";
 import { branch, teams } from "./brief.ts";
+import type { ChatToolsService } from "./chat-tools.ts";
 import { assertFields, type HostTool } from "./tool-definitions.ts";
 
 type Waiters = Map<ApprovalId, (reply: ApprovalCard) => void>;
@@ -29,7 +30,8 @@ export function requireTools(runtime: Runtime, selection: ModelPick) {
 }
 
 export function createGateway(store: CompanyStore, runtime: Runtime, active: ActiveAttempt, waiters: Waiters,
-  advertised: readonly ToolDefinition[], installed: ReadonlyMap<string, HostTool>, piSkills?: PiSkillsAdapter) {
+  advertised: readonly ToolDefinition[], installed: ReadonlyMap<string, HostTool>, piSkills?: PiSkillsAdapter,
+  chatTools?: ChatToolsService, fixedProxy?: () => string | null) {
   const { run } = active;
   const actor = run.id;
   let disposition: Disposition | undefined;
@@ -83,10 +85,12 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
     check(ctx);
     if (active.pending.size) throw new CompanyError("conflict", "Unconfirmed prior action");
     assertTool(ctx, name);
-    validateArguments(args, 0, installed.has(name));
+    const isChatDirect = ctx.role.kind === "executive" && ctx.target.kind === "chat" && Boolean(chatTools?.hasChatTool(name));
+    validateArguments(args, 0, installed.has(name) || isChatDirect);
     const spec = allowed.get(name);
     if (!spec) throw new CompanyError("denied", "Tool not advertised");
     assertFields(spec, args);
+    if (isChatDirect && chatTools) return chatTools.invokeChatTool(ctx, run, name, args, fixedProxy?.() ?? null);
     const tool = installed.get(name);
     if (tool) return hostTool(ctx, tool, args);
     // Only schema-approved argument names flow into the domain validators. No actor argument is accepted.
@@ -100,7 +104,7 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
       }
       case "skill.read": {
         if (!piSkills) throw new CompanyError("not_found", "Skills unavailable");
-        return { value: piSkills.readSkill(cmd.name) };
+        return { value: piSkills.readSkill(cmd.name, cmd.path) };
       }
       case "mission.open":
         for (const d of cmd.mission.assignments ?? []) validateDepartment(d);

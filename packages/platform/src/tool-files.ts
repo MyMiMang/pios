@@ -6,7 +6,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { PRODUCT_MANIFEST as product } from "../../contracts/src/index.ts";
 import type { ErrorCode, ImportedFileRef, ImportedFileSummary, ImportInput } from "../../contracts/src/index.ts";
-import { textPreview } from "./preview.ts";
+import { imagePreviewDataUrl, textPreview } from "./preview.ts";
 import { assertCleanSyntax, assertNamesAllowed, below, entry, guardPath, verifyChain } from "./hard-guard/index.ts";
 import { checkOwner } from "./ownership.ts";
 import { privateDirectory } from "./root.ts";
@@ -186,7 +186,19 @@ function referenceLibrary(root: Resolve, instance: string) {
       throw new ImportError("integrity_error");
     const preview = textPreview(file.mediaType, bytes, limit);
     if (preview.isText !== file.isText) throw new ImportError("integrity_error");
-    return { ...file, ...preview };
+    const imageDataUrl = imagePreviewDataUrl(file.mediaType, bytes);
+    return { ...file, ...preview, ...(imageDataUrl ? { imageDataUrl } : {}) };
+  }
+  function readRaw(input: ImportedFileRef) {
+    if (!input || typeof input !== "object" || Array.isArray(input)) throw new ImportError("bad_request");
+    const { file, blob } = get(folder(), input.id);
+    if (input.name !== file.name || input.mediaType !== file.mediaType ||
+      input.sizeBytes !== file.sizeBytes || input.sha256 !== file.sha256)
+      throw new ImportError("conflict");
+    const { bytes, truncated } = readBytes(blob, maxFile, true);
+    if (truncated || bytes.length !== file.sizeBytes || digest(bytes) !== file.sha256)
+      throw new ImportError("integrity_error");
+    return { ref: { id: file.id, name: file.name, mediaType: file.mediaType, sizeBytes: file.sizeBytes, sha256: file.sha256 }, bytes, mediaType: file.mediaType };
   }
   function reference(input: ImportedFileRef, limit = 0) {
     if (!input || typeof input !== "object" || Array.isArray(input) ||
@@ -215,6 +227,7 @@ function referenceLibrary(root: Resolve, instance: string) {
     }),
     put: (input: ImportInput) => checkedImport(() => put(input)),
     read: (id: string) => checkedImport(() => read(id)),
+    readRaw: (input: ImportedFileRef) => checkedImport(() => readRaw(input)),
     reference: (input: ImportedFileRef, limit?: number) => checkedImport(() => reference(input, limit)),
     remove: (id: string) => checkedImport(() => remove(id)),
   });

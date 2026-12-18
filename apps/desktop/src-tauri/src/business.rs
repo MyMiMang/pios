@@ -49,10 +49,16 @@ impl Bootstrap {
         if kind.starts_with("desktop.") || kind.starts_with("permissions.") || kind.starts_with("memory.hindsight.") || matches!(kind, "account.put" | "channel.update" | "channel.models.discover" | "channel.test"
             | "channel.failover.set" | "account.cooldown.clear"
             | "mcp.put" | "mcp.test" | "import.put"
+            | "skills.import.bundle" | "skills.import.zip" | "skills.remove"
+            | "workspace.dir.set" | "mcp.stdio.put" | "mcp.stdio.remove"
             | "host.driver.status" | "host.driver.install" | "host.driver.cancel"
             | "host.driver.uninstall") { self.verify()?; }
         let body = serde_json::to_vec(&command).map_err(|_| "bad_request")?;
-        let max_input = if kind == "import.put" { 6 * 4_194_304 + 4096 } else { 2_097_152 };
+        let max_input = match kind {
+            "import.put" => 6 * 4_194_304 + 4096,
+            "skills.import.bundle" | "skills.import.zip" => 10 * 1024 * 1024,
+            _ => 2_097_152,
+        };
         if body.len() > max_input { return Err("bad_request"); }
         let origin = if cfg!(windows) { &p.windows_origin } else { &p.desktop_origin };
         let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| UNAVAILABLE)?.as_millis().to_string();
@@ -68,6 +74,7 @@ impl Bootstrap {
             | "memory.hindsight.cancel" | "memory.hindsight.rebuild" => 180,
             "channel.models.discover" | "channel.test" | "cli.probe" | "cli.logout" => 40,
             "mcp.test" | "host.driver.cancel" | "host.driver.uninstall" => 20,
+            "skills.import.bundle" | "skills.import.zip" | "mcp.stdio.test" => 30,
             // Takeover can drain a 30s page operation before the 30s handoff. Neither waits on the user.
             "browser.takeover" => 65,
             "browser.release" => 35,

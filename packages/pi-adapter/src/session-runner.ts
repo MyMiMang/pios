@@ -1,26 +1,55 @@
 import { join } from "node:path";
 import {
-  createAgentSession, createExtensionRuntime, ModelRuntime, SessionManager, SettingsManager,
-  type AgentSession, type LoadExtensionsResult, type ResourceLoader, type Skill, type ToolDefinition,
+  createAgentSession, createExtensionRuntime, createMcpExtension, createToolSearchExtension,
+  DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager,
+  type AgentSession, type ExtensionFactory, type LoadedMcpConfig, type LoadExtensionsResult,
+  type PromptTemplate, type ResourceLoader, type Skill, type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import { InMemoryCredentialStore, type ImageContent } from "@earendil-works/pi-ai";
-import { RuntimeError, type Perform } from "../../runtime/src/index.ts";
+import { RuntimeError, type ModelContext, type Perform } from "../../runtime/src/index.ts";
+import type { SessionFileTarget } from "./session-store.ts";
 import { createBridgeState, createPiStreamSimple } from "./stream-bridge.ts";
+
+export type ActiveSessionControl = Readonly<{
+  abort(): Promise<void> | void;
+  steer(text: string, images?: ImageContent[]): Promise<void>;
+  followUp(text: string, images?: ImageContent[]): Promise<void>;
+}>;
+
+export type McpToolGate = (
+  ctx: ModelContext,
+  toolName: string,
+  args: Readonly<Record<string, unknown>>,
+  signal: AbortSignal,
+) => Promise<Readonly<{ allow: boolean; reason?: string }>>;
 
 export type PiDirectPerformOptions = Readonly<{
   getSkills?: () => Skill[];
+  getPrompts?: () => PromptTemplate[];
+  getAgentsFiles?: (ctx: ModelContext) => Array<{ path: string; content: string }>;
+  getWorkspaceDir?: (ctx: ModelContext) => string;
+  getSessionTarget?: (ctx: ModelContext) => SessionFileTarget | null;
+  getMcpConfig?: () => LoadedMcpConfig;
+  mcpLogPath?: string;
+  onMcpToolCall?: McpToolGate;
+  onSessionReady?: (ctx: ModelContext, control: ActiveSessionControl) => () => void;
 }>;
 
 const passthroughParams = { type: "object", additionalProperties: true } as unknown as ToolDefinition["parameters"];
 
-function createStaticResourceLoader(systemPrompt: string, skills: Skill[]): ResourceLoader {
+function createStaticResourceLoader(
+  systemPrompt: string,
+  skills: Skill[],
+  prompts: PromptTemplate[],
+  agentsFiles: Array<{ path: string; content: string }>,
+): ResourceLoader {
   const extensionsResult: LoadExtensionsResult = { extensions: [], errors: [], runtime: createExtensionRuntime() };
   return {
     getExtensions: () => extensionsResult,
     getSkills: () => ({ skills, diagnostics: [] }),
-    getPrompts: () => ({ prompts: [], diagnostics: [] }),
+    getPrompts: () => ({ prompts, diagnostics: [] }),
     getThemes: () => ({ themes: [], diagnostics: [] }),
-    getAgentsFiles: () => ({ agentsFiles: [] }),
+    getAgentsFiles: () => ({ agentsFiles }),
     getSystemPrompt: () => systemPrompt,
     getSystemPromptSource: () => undefined,
     getAppendSystemPrompt: () => [],
@@ -30,9 +59,23 @@ function createStaticResourceLoader(systemPrompt: string, skills: Skill[]): Reso
   };
 }
 
+function createMcpGuardExtension(ctx: ModelContext, signal: AbortSignal, gate?: McpToolGate): ExtensionFactory {
+  return pi => {
+    pi.on("tool_call", async event => {
+      if (!event.toolName.startsWith("mcp__")) return;
+      if (!gate) return { block: true, reason: "mcp_gate_unavailable" };
+      const input = event.input && typeof event.input === "object"
+        ? (event.input as Readonly<Record<string, unknown>>) : {};
+      const decision = await gate(ctx, event.toolName, input, signal);
+      if (!decision.allow) return { block: true, reason: decision.reason ?? "denied" };
+      return undefined;
+    });
+  };
+}
+
 /**
  * Drives direct API runs through unmodified official Pi SDK AgentSession.
- * Strictly isolated in memory: never touches ~/.pi, ~/.agents/skills, or Pi built-in tools.
+ * Strictly isolated: never touches ~/.pi, ~/.agents/skills, or Pi built-in unguarded tools.
  */
 export function createPiDirectPerform(options: PiDirectPerformOptions = {}): Perform {
   return async (ctx, signal, io) => {
@@ -41,6 +84,7 @@ export function createPiDirectPerform(options: PiDirectPerformOptions = {}): Per
     const state = createBridgeState();
     const providerId = "pios-" + io.account.channel.id;
     const modelId = ctx.modelRoute.sent.model;
+    const boundCwd = options.getWorkspaceDir?.(ctx) ?? ctx.workspaceRoot;
 
     const modelRuntime = await ModelRuntime.create({
       credentials: new InMemoryCredentialStore(),
@@ -97,10 +141,54 @@ export function createPiDirectPerform(options: PiDirectPerformOptions = {}): Per
     }));
 
     const skills = ctx.oneShot ? [] : (options.getSkills?.() ?? []);
-    const resourceLoader = createStaticResourceLoader(io.system, skills);
+    const prompts = ctx.oneShot ? [] : (options.getPrompts?.() ?? []);
+    const agentsFiles = ctx.oneShot ? [] : (options.getAgentsFiles?.(ctx) ?? []);
     const agentDir = join(io.attempt.tmp, "pi-agent");
+    const settingsManager = SettingsManager.inMemory({ compaction: { enabled: true }, retry: { enabled: false } });
+
+    const mcpConfig = !ctx.oneShot && ctx.role?.kind === "executive" && ctx.target?.kind === "chat"
+      ? options.getMcpConfig?.() : undefined;
+    const hasMcp = Boolean(mcpConfig && mcpConfig.servers.some(s => s.config.enabled !== false));
+
+    let resourceLoader: ResourceLoader;
+    if (hasMcp && mcpConfig) {
+      const loader = new DefaultResourceLoader({
+        cwd: boundCwd,
+        agentDir,
+        settingsManager,
+        noExtensions: true,
+        noSkills: true,
+        noPromptTemplates: true,
+        noThemes: true,
+        noContextFiles: true,
+        extensionFactories: [
+          createMcpExtension({
+            loadConfig: () => mcpConfig,
+            ...(options.mcpLogPath ? { logPath: options.mcpLogPath } : {}),
+            startupWaitMs: 8_000,
+          }),
+          createToolSearchExtension(),
+          createMcpGuardExtension(ctx, signal, options.onMcpToolCall),
+        ],
+        skillsOverride: () => ({ skills, diagnostics: [] }),
+        promptsOverride: () => ({ prompts, diagnostics: [] }),
+        agentsFilesOverride: () => ({ agentsFiles }),
+        systemPromptOverride: () => io.system,
+        appendSystemPromptOverride: () => [],
+      });
+      await loader.reload();
+      resourceLoader = loader;
+    } else {
+      resourceLoader = createStaticResourceLoader(io.system, skills, prompts, agentsFiles);
+    }
+
+    const sessionTarget = !ctx.oneShot ? (options.getSessionTarget?.(ctx) ?? null) : null;
+    const sessionManager = sessionTarget
+      ? SessionManager.open(sessionTarget.filePath, sessionTarget.sessionsDir, boundCwd)
+      : SessionManager.inMemory(boundCwd);
+
     const { session } = await createAgentSession({
-      cwd: ctx.workspaceRoot,
+      cwd: boundCwd,
       agentDir,
       modelRuntime,
       model,
@@ -108,25 +196,37 @@ export function createPiDirectPerform(options: PiDirectPerformOptions = {}): Per
       noTools: "builtin",
       customTools,
       resourceLoader,
-      sessionManager: SessionManager.inMemory(ctx.workspaceRoot),
-      settingsManager: SettingsManager.inMemory({ compaction: { enabled: true }, retry: { enabled: false } }),
+      sessionManager,
+      settingsManager,
     });
     activeSession = session;
+
+    if (hasMcp) {
+      await session.bindExtensions({});
+    }
+
+    const unregister = options.onSessionReady?.(ctx, {
+      abort: () => session.abort(),
+      steer: async (text, images) => { await session.steer(text, images); },
+      followUp: async (text, images) => { await session.followUp(text, images); },
+    });
 
     const onAbort = () => { void session.abort(); };
     signal.addEventListener("abort", onAbort, { once: true });
     try {
       const images: ImageContent[] = io.images.map(img => ({
-        type: "image",
-        data: img.base64,
-        mimeType: img.mediaType,
+        type: "image", data: img.base64, mimeType: img.mediaType,
       }));
       await session.prompt(io.prompt, {
         expandPromptTemplates: false,
         ...(images.length ? { images } : {}),
       });
     } finally {
+      unregister?.();
       signal.removeEventListener("abort", onAbort);
+      if (hasMcp) {
+        try { await session.extensionRunner?.emit({ type: "session_shutdown", reason: "quit" }); } catch { /* ignore shutdown errors */ }
+      }
       session.dispose();
     }
 

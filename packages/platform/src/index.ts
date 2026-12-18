@@ -1,6 +1,9 @@
 export { resolveDataRoot, type Fixture } from "./root.ts";
-export { acquireWriter, assertWriter, companyFile, type Writer, type WriterInfo } from "./writer.ts";
-export { below, controlConflictWarning, guardPath, verifyChain, type GuardContext } from "./hard-guard/index.ts";
+export { acquireWriter, assertWriter, companyFile, writerFixtureBase, type Writer, type WriterInfo } from "./writer.ts";
+export {
+  assertCleanSyntax, assertNamesAllowed, below, controlConflictWarning, entry, guardPath, verifyChain,
+  type GuardContext,
+} from "./hard-guard/index.ts";
 export { createHousekeeping } from "./housekeeping.ts";
 export { startIpc } from "./ipc.ts";
 export { verifySidecar } from "./client.ts";
@@ -12,7 +15,7 @@ export { pinnedRelease, type ManagedRelease, type MirrorFixtures } from "./manag
 export { commandClient, type CommandHandler } from "./business.ts";
 
 export { toolFiles, ImportError, type ToolFiles, type AttemptPaths, type SelectedFile } from "./tool-files.ts";
-export { textPreview } from "./preview.ts";
+export { imagePreviewDataUrl, textPreview } from "./preview.ts";
 export { chromiumLauncher, type ChromiumFixture, type ChromiumChild } from "./chromium.ts";
 export { cuaInstaller, cuaRelease, type CuaAsset, type CuaDownload } from "./cua-install.ts";
 export { missingDesktop } from "./containers.ts";

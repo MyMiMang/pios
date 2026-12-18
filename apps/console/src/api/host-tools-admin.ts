@@ -257,5 +257,10 @@ export function createHostToolsAdmin(deps: {
     },
   };
 
-  return { state, hydrateAlways, methods };
+  async function refreshSkills(): Promise<void> {
+    try { state.skills = await deps.callBusiness({ kind: "skills.list" }, "tools_skills"); } catch { /* keep prior */ }
+    try { state.skillCatalog = await deps.callBusiness({ kind: "skills.catalog" }, "tools_skills"); } catch { /* keep prior */ }
+  }
+
+  return { state, hydrateAlways, refreshSkills, methods };
 }

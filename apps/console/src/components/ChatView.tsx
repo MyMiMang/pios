@@ -2,14 +2,15 @@ import { useEffect, useRef, useState } from "react";
 import type {
   ApprovalId, ArtifactId, ImportedFileRef, ImportedFileSummary, MissionId, ModelPick, RoleId, RunId,
 } from "@pios/contracts";
-import { findCatalogModel, formatThinkingLabel, type ChannelOption } from "../api/catalog.ts";
-import { toImportedFileRef } from "../api/tools-admin-format.ts";
+import { findCatalogModel, type ChannelOption } from "../api/catalog.ts";
 import type { ConsoleProjection, StreamDraft } from "../api/types.ts";
-import { InlineConfirmCard, ModelReceiptBar, StreamingReplyCard, ThinkingIndicator, UnresolvedEffectCard } from "./ChatCards.tsx";
-import { ChatImportPicker } from "./ChatImportPicker.tsx";
-import { ChevronDownIcon, ClipIcon, SplitIcon } from "./Icons.tsx";
+import type { PiSessionActions } from "../state/usePiSessionActions.ts";
+import { ChatApprovalInline } from "./ChatApprovalInline.tsx";
+import {
+  InlineConfirmCard, ModelReceiptBar, StreamingReplyCard, ThinkingIndicator, UnresolvedEffectCard,
+} from "./ChatCards.tsx";
+import { ChatComposer } from "./ChatComposer.tsx";
 import { MarkdownText } from "./MarkdownText.tsx";
-import { ModelPickerPopover } from "./ModelPickerPopover.tsx";
 import { PixelCatAvatar } from "./PixelCatAvatar.tsx";
 
 interface ChatViewProps {
@@ -17,6 +18,7 @@ interface ChatViewProps {
   readonly data: ConsoleProjection;
   readonly onOpenDesktop: () => void;
   readonly activeStreams: readonly StreamDraft[];
+  readonly piSession: PiSessionActions;
   readonly channels: readonly ChannelOption[];
   readonly replyMissionId: MissionId | null;
   readonly importBusyKey: string | null;
@@ -39,6 +41,7 @@ interface ChatViewProps {
   readonly onGoFiles: () => void;
   readonly onSetReplyMission: (id: MissionId | null) => void;
   readonly onOpenModelSettings: () => void;
+  readonly onShowToast: (msg: string) => void;
 }
 
 export function ChatView({
@@ -46,6 +49,7 @@ export function ChatView({
   onOpenDesktop,
   data,
   activeStreams,
+  piSession,
   channels,
   replyMissionId,
   importBusyKey,
@@ -64,93 +68,41 @@ export function ChatView({
   onGoFiles,
   onSetReplyMission,
   onOpenModelSettings,
+  onShowToast,
 }: ChatViewProps) {
-  const [text, setText] = useState("");
-  const [selectedArtifactIds, setSelectedArtifactIds] = useState<readonly ArtifactId[]>([]);
-  const [selectedImportIds, setSelectedImportIds] = useState<readonly string[]>([]);
   const [sending, setSending] = useState(false);
-  const [modelPopOpen, setModelPopOpen] = useState(false);
-  const [fileMenuOpen, setFileMenuOpen] = useState(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const inputRef = useRef<HTMLTextAreaElement | null>(null);
-  const composerRef = useRef<HTMLDivElement | null>(null);
 
   const gmRoute = data.snapshot.executive.profile.modelRoute;
-  const gmModelInfo = findCatalogModel(channels, gmRoute.provider, gmRoute.model);
+  const activeChatRunId: RunId | null =
+    activeStreams.find(s => s.missionId === null)?.runId
+    ?? data.snapshot.running.find(r => r.target.kind === "chat" && (r.state === "running" || r.state === "queued"))?.id
+    ?? null;
 
   useEffect(() => {
-    const onDocClick = (e: MouseEvent) => {
-      if (!composerRef.current) return;
-      if (e.target instanceof Node && !composerRef.current.contains(e.target)) {
-        setModelPopOpen(false);
-        setFileMenuOpen(false);
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setModelPopOpen(false);
-        setFileMenuOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", onDocClick);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDocClick);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, []);
-
-  useEffect(() => {
-    if (replyMissionId && inputRef.current) inputRef.current.focus();
-  }, [replyMissionId]);
-
-  useEffect(() => {
-    if (scrollRef.current && (data.chat.length > 0 || activeStreams.length > 0)) {
+    if (scrollRef.current && (data.chat.length > 0 || activeStreams.length > 0 || piSession.chatApprovals.length > 0)) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
-  }, [data.chat.length, activeStreams.length]);
+  }, [data.chat.length, activeStreams.length, piSession.chatApprovals.length]);
 
-  const validSelectedImports = selectedImportIds
-    .map(id => data.importedFiles.find(f => f.id === id))
-    .filter((f): f is ImportedFileSummary => Boolean(f));
-
-  const validSelectedArtifacts = selectedArtifactIds
-    .filter(id => data.artifacts.some(a => a.id === id));
-
-  const handleToggleImport = (id: string) => {
-    setSelectedImportIds(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]));
-  };
-
-  const handleToggleArtifact = (id: ArtifactId) => {
-    setSelectedArtifactIds(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]));
-  };
-
-  const handleRemoveImport = async (id: string, name: string): Promise<boolean> => {
-    const ok = await onRemoveImport(id, name);
-    if (ok) setSelectedImportIds(prev => prev.filter(x => x !== id));
-    return ok;
-  };
-
-  const handleSend = async (override?: string) => {
-    const payload = (override ?? text).trim();
-    if (!payload || sending) return;
+  const handleSend = async (
+    payload: string,
+    artIds: readonly ArtifactId[] = [],
+    importRefs: readonly ImportedFileRef[] = [],
+  ): Promise<boolean> => {
+    if (!payload.trim() || sending) return false;
     setSending(true);
     try {
-      const importRefs = override ? [] : validSelectedImports.map(toImportedFileRef);
-      const artIds = override ? [] : validSelectedArtifacts;
-      const ok = await onSend(payload, artIds, importRefs);
-      if (ok && !override) {
-        setText("");
-        setSelectedArtifactIds([]);
-        setSelectedImportIds([]);
-        setFileMenuOpen(false);
+      const ok = await onSend(payload.trim(), artIds, importRefs);
+      if (ok) {
+        requestAnimationFrame(() => {
+          if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+        });
       }
+      return ok;
     } finally {
       setSending(false);
     }
-    requestAnimationFrame(() => {
-      if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-    });
   };
 
   const replyMission = replyMissionId
@@ -213,7 +165,7 @@ export function ChatView({
                         {(hasImports || hasFiles) && (
                           <div className="msg-user-files">
                             {item.importedFileNames?.map(name => (
-                              <span key={`imp-${name}`} className="tag tag-ok">参考资料：{name}</span>
+                              <span key={`imp-${name}`} className="tag tag-ok">附件：{name}</span>
                             ))}
                             {item.files?.map(f => (
                               <span key={`art-${f}`} className="tag">已有成品：{f}</span>
@@ -387,147 +339,37 @@ export function ChatView({
                 .map(draft => (
                   <StreamingReplyCard key={draft.key} draft={draft} />
                 ))}
+
+              <ChatApprovalInline
+                approvals={piSession.chatApprovals}
+                busyId={piSession.approvalBusyId}
+                onRespond={piSession.respondChatApproval}
+              />
             </>
           )}
         </div>
       </div>
 
-      <div className="composer-shell">
-        <div className="composer-box" ref={composerRef}>
-          {modelPopOpen && (
-            <ModelPickerPopover
-              channels={channels}
-              current={gmRoute}
-              onSelect={onSelectExecutiveModel}
-              onClose={() => setModelPopOpen(false)}
-              onOpenSettings={() => {
-                setModelPopOpen(false);
-                onOpenModelSettings();
-              }}
-            />
-          )}
-
-          {fileMenuOpen && (
-            <ChatImportPicker
-              importedFiles={data.importedFiles}
-              artifacts={data.artifacts}
-              selectedImportIds={selectedImportIds}
-              selectedArtifactIds={selectedArtifactIds}
-              busyKey={importBusyKey}
-              onImportLocalFile={onImportLocalFile}
-              onToggleImport={handleToggleImport}
-              onPreviewImport={onPreviewImport}
-              onRemoveImport={handleRemoveImport}
-              onToggleArtifact={handleToggleArtifact}
-              onClose={() => setFileMenuOpen(false)}
-            />
-          )}
-
-          {(replyMission || validSelectedImports.length > 0 || validSelectedArtifacts.length > 0) && (
-            <div className="composer-chips">
-              {replyMission && (
-                <span className="c-chip">
-                  补充到：{replyMission.title}
-                  <button type="button" aria-label="取消补充" onClick={() => onSetReplyMission(null)}>×</button>
-                </span>
-              )}
-              {validSelectedImports.map(imp => (
-                <span key={imp.id} className="c-chip import" data-attached-import={imp.id}>
-                  参考资料：{imp.name}
-                  <button
-                    type="button"
-                    aria-label={`移除参考资料 ${imp.name}`}
-                    onClick={() => handleToggleImport(imp.id)}
-                  >
-                    ×
-                  </button>
-                </span>
-              ))}
-              {validSelectedArtifacts.map(artId => {
-                const title = data.artifacts.find(a => a.id === artId)?.title ?? artId;
-                return (
-                  <span key={artId} className="c-chip file" data-attached-artifact={artId}>
-                    已有成品：{title}
-                    <button
-                      type="button"
-                      aria-label={`移除成品 ${title}`}
-                      onClick={() => handleToggleArtifact(artId)}
-                    >
-                      ×
-                    </button>
-                  </span>
-                );
-              })}
-            </div>
-          )}
-
-          <textarea
-            ref={inputRef}
-            id="chat-input"
-            className="composer-input"
-            rows={1}
-            value={text}
-            onChange={e => setText(e.target.value)}
-            onKeyDown={e => {
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                e.preventDefault();
-                void handleSend();
-              }
-            }}
-            placeholder={
-              replyMission
-                ? "输入想补充给这个项目的要求…"
-                : "直接跟派司说，聊想法、安排做事，或输入 /skill:技能名 调用技能…"
-            }
-          />
-
-          <div className="composer-foot">
-            <div className="composer-left">
-              <button
-                type="button"
-                id="btn-composer-model"
-                className="composer-model-btn"
-                aria-expanded={modelPopOpen}
-                aria-haspopup="dialog"
-                onClick={() => {
-                  setModelPopOpen(prev => !prev);
-                  setFileMenuOpen(false);
-                }}
-              >
-                <span className="composer-model-label">{gmModelInfo.model.shortName}</span>
-                {gmRoute.thinking && (
-                  <span className="composer-model-think">· {formatThinkingLabel(gmRoute.thinking)}思考</span>
-                )}
-                <ChevronDownIcon />
-              </button>
-              <button
-                type="button"
-                id="btn-chat-attach"
-                className="icon-action"
-                aria-expanded={fileMenuOpen}
-                onClick={() => {
-                  setFileMenuOpen(prev => !prev);
-                  setModelPopOpen(false);
-                }}
-              >
-                <ClipIcon /> 传文件
-              </button>
-              <button type="button" className="icon-action" onClick={onTurnTopic}>
-                <SplitIcon /> 翻篇
-              </button>
-            </div>
-            <button
-              type="button"
-              id="btn-send"
-              className="btn btn-primary btn-sm"
-              disabled={sending || !text.trim()}
-              onClick={() => void handleSend()}
-            >
-              {sending ? "发送中…" : "发送"}
-            </button>
-          </div>
-        </div>
-      </div>
+      <ChatComposer
+        channels={channels}
+        gmRoute={gmRoute}
+        importedFiles={data.importedFiles}
+        artifacts={data.artifacts}
+        replyMission={replyMission}
+        activeChatRunId={activeChatRunId}
+        importBusyKey={importBusyKey}
+        sending={sending}
+        piSession={piSession}
+        onSelectExecutiveModel={onSelectExecutiveModel}
+        onSend={handleSend}
+        onImportLocalFile={onImportLocalFile}
+        onRemoveImport={onRemoveImport}
+        onPreviewImport={onPreviewImport}
+        onTurnTopic={onTurnTopic}
+        onSetReplyMission={onSetReplyMission}
+        onOpenModelSettings={onOpenModelSettings}
+        onShowToast={onShowToast}
+      />
     </div>
   );
 }

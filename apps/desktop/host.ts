@@ -3,15 +3,30 @@ import { acquireWriter, createDesktopLifecycle, runtimeFiles, toolFiles, startIp
   type DesktopCli, type DesktopLifecycle, type DesktopLifecycleFixture, type Fixture, type MirrorFixtures } from "../../packages/platform/src/index.ts";
 import { createCdpBrowserEngine, createManagedDesktopEngine, createManagedHostControl, createToolKit,
   type ToolEngines } from "../../packages/tools/src/index.ts";
-import { createPiDirectPerform, createPiSkillsAdapter } from "../../packages/pi-adapter/src/index.ts";
+import {
+  createPiDirectPerform, createPiMcpHub, createPiPromptsStore, createPiSessionStore, createPiSkillsAdapter,
+  createPiWorkspaceConfig,
+} from "../../packages/pi-adapter/src/index.ts";
 import type { SemanticAdapter } from "../../packages/learning/src/index.ts";
 import { createManagedHindsight, type ManagedHindsight } from "./hindsight.ts";
 import type { HindsightFixture } from "../../packages/platform/src/hindsight-install.ts";
+import { createChatApprovals } from "./chat-approvals.ts";
+import { createChatTools } from "./chat-tools.ts";
 import { createLearning } from "./learning.ts";
 import { PRODUCT_MANIFEST as product } from "../../packages/contracts/src/index.ts";
-import { createRuntime, type TerminalAuth } from "../../packages/runtime/src/index.ts";
+import { createRuntime, validateArguments, type TerminalAuth } from "../../packages/runtime/src/index.ts";
 import { companyCommands } from "./commands.ts";
 import { createCompanyOrchestrator } from "./orchestrator.ts";
+
+const MCP_BLOCKED_TEXT = /(?:~|\/|\$HOME)(?:\/|\\)?\.(?:ssh|aws|gnupg|pi|agents)|library\/keychains|\/etc\/shadow|\bid_(?:rsa|ed25519|ecdsa)\b|\.env(?:\.[a-z0-9_-]+)?/i;
+
+function hasBlockedMcpArg(value: unknown, depth = 0): boolean {
+  if (depth > 12) return true;
+  if (typeof value === "string") return MCP_BLOCKED_TEXT.test(value);
+  if (Array.isArray(value)) return value.some(v => hasBlockedMcpArg(v, depth + 1));
+  if (value && typeof value === "object") return Object.values(value).some(v => hasBlockedMcpArg(v, depth + 1));
+  return false;
+}
 
 /** The only production composition root. No raw company handle or model credential crosses the pipe. */
 export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, semantic?: SemanticAdapter,
@@ -33,18 +48,68 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     const withDesktop = drivers.desktop ? drivers : { ...drivers, desktop: createManagedDesktopEngine(desktop) };
     const managed = engines.host ? undefined :
       createManagedHostControl(writer, () => store.toolsPolicy().hostControl, driverFixture);
-    const kit = createToolKit(toolFiles(writer), store, managed ? { ...withDesktop, host: managed.driver } : withDesktop,
-      managed?.driverManager);
+    const resolvedEngines: ToolEngines = managed ? { ...withDesktop, host: managed.driver } : withDesktop;
+    const kit = createToolKit(toolFiles(writer), store, resolvedEngines, managed?.driverManager);
+
     const piSkills = createPiSkillsAdapter(writer, kit.skills);
-    const runtime = createRuntime(store.instanceId, runtimeFiles(writer, cliFixtures?.mirrors), undefined, cliFixtures?.terminal,
-      { directPerform: createPiDirectPerform({ getSkills: () => piSkills.promptSkills() }) });
+    const piSessions = createPiSessionStore(writer);
+    const piWorkspace = createPiWorkspaceConfig(writer);
+    const piMcp = createPiMcpHub(writer);
+    const piPrompts = createPiPromptsStore(writer);
+
+    const approvals = createChatApprovals(store, (card, attempt, messageId) => {
+      controller?.chatApproval(card, attempt, messageId);
+    });
+
+    const runtime = createRuntime(store.instanceId, runtimeFiles(writer, cliFixtures?.mirrors), undefined, cliFixtures?.terminal, {
+      directPerform: createPiDirectPerform({
+        getSkills: () => piSkills.promptSkills(),
+        getPrompts: () => piPrompts.promptTemplates(),
+        getWorkspaceDir: ctx => ctx.role?.kind === "specialist" ? ctx.workspaceRoot : piWorkspace.resolvedDir(),
+        getAgentsFiles: ctx => ctx.role?.kind === "specialist" ? [] : piWorkspace.readAgentsFiles(),
+        getSessionTarget: ctx => {
+          if (ctx.oneShot || ctx.role?.kind !== "executive" || ctx.target?.kind !== "chat") return null;
+          const msg = store.getMessage(ctx.target.messageId);
+          if (msg.ephemeral) return null;
+          return piSessions.sessionTarget(msg.segmentId);
+        },
+        getMcpConfig: () => piMcp.loadPiMcpConfig(),
+        mcpLogPath: piMcp.logPath,
+        onMcpToolCall: async (ctx, toolName, args, signal) => {
+          try { validateArguments(args, 0, true); }
+          catch { return { allow: false, reason: "forged_identity" }; }
+          if (hasBlockedMcpArg(args)) return { allow: false, reason: "protected_path" };
+          const liveRun = ctx.runId ? controller?.activeRun(ctx.runId) : undefined;
+          if (!liveRun) return { allow: false, reason: "run_not_active" };
+          const params: Record<string, string> = {};
+          for (const [k, v] of Object.entries(args)) {
+            if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") params[k] = String(v).slice(0, 120);
+          }
+          const decision = await approvals.gate({
+            run: liveRun, tool: toolName, summary: `调用 MCP 工具 ${toolName}`, parameters: params, signal,
+          });
+          return decision.approved ? { allow: true } : { allow: false, reason: "owner_denied" };
+        },
+        onSessionReady: (ctx, control) => {
+          if (!ctx.runId || !controller) return () => {};
+          return controller.registerSessionControl(ctx.runId, control);
+        },
+      }),
+    });
+
     const hindsight = memory = createManagedHindsight(writer, store, runtime, hindsightFixture);
     const learning = createLearning(store, semantic ?? hindsight.adapter);
     stopExpiry = learning.observeExpiry();
-    const orchestrator = controller = createCompanyOrchestrator(store, runtime, [], kit, learning, piSkills);
+    const chatTools = createChatTools(writer.root, store, piWorkspace, approvals, learning, resolvedEngines);
+
+    const orchestrator = controller = createCompanyOrchestrator(store, runtime, [], kit, learning, piSkills, {
+      prompts: piPrompts, sessions: piSessions, workspace: piWorkspace, chatTools,
+    });
     hindsight.onChange(orchestrator.hindsightChanged);
     desktop.onChange(orchestrator.desktopChanged);
-    const handle = companyCommands(store, runtime, orchestrator, kit, hindsight, desktop, piSkills);
+    const handle = companyCommands(store, runtime, orchestrator, kit, hindsight, desktop, {
+      skills: piSkills, sessions: piSessions, workspace: piWorkspace, mcp: piMcp, prompts: piPrompts, approvals,
+    });
     const pending = new Set<Promise<unknown>>();
     let closing = false, release: Promise<void> | undefined;
     let drained: Promise<PromiseSettledResult<unknown>[]> | undefined;
@@ -59,6 +124,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
       closing = true;
       desktop.seal();
       stopExpiry?.();
+      approvals.clearAll();
       const results = await Promise.allSettled([service.close(), hindsight.close(), orchestrator.close()]);
       await Promise.allSettled([...pending]);
       return results;

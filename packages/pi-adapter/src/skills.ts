@@ -5,12 +5,18 @@ import {
   stripFrontmatter, type ResourceDiagnostic, type Skill, type SkillFrontmatter,
 } from "@earendil-works/pi-coding-agent";
 import type {
-  PiSkillCatalog, PiSkillDiagnostic, PiSkillView, SkillImportInput, SkillImportResult, SkillSummary, SkillVersion,
+  PiSkillCatalog, PiSkillDiagnostic, PiSkillView, SkillBundleImportInput, SkillDirectoryImportResult,
+  SkillFileContent, SkillFilesResult, SkillImportInput, SkillImportResult, SkillRemoveResult,
+  SkillSummary, SkillVersion, SkillZipImportInput,
 } from "../../contracts/src/index.ts";
 import { below, verifyChain, type Writer } from "../../platform/src/index.ts";
 import { RuntimeError } from "../../runtime/src/index.ts";
+import {
+  decodeBundleFiles, listSkillDirFiles, MAX_SKILL_READ_BYTES, readSkillDirFile, removeSkillDir, writeSkillDirAtomic,
+} from "./skills-bundle.ts";
+import { MAX_SKILL_ZIP_BYTES, unpackSkillZip } from "./skills-zip.ts";
 
-const MAX_READ_BYTES = 65_536;
+const MAX_READ_BYTES = MAX_SKILL_READ_BYTES;
 const MAX_IMPORT_BYTES = 32_768;
 const MAX_DESC_LEN = 1024;
 const CONTROL = /[\p{Cc}\p{Cf}\u202a-\u202e\u2066-\u2069]/gu;
@@ -28,6 +34,9 @@ export type PiSkillDocument = Readonly<{
   version: number | null;
   ref: string | null;
   body: string;
+  files: readonly string[];
+  baseDir: string;
+  path?: string;
 }>;
 
 export interface PiSkillsAdapter {
@@ -35,13 +44,19 @@ export interface PiSkillsAdapter {
   promptSkills(): Skill[];
   promptSection(): string;
   expandSlashSkill(input: string): string;
-  readSkill(name: string): PiSkillDocument;
+  readSkill(name: string, relPath?: string): PiSkillDocument;
+  listFiles(name: string): SkillFilesResult;
+  readFile(name: string, relPath: string): SkillFileContent;
   importMarkdown(input: SkillImportInput): SkillImportResult;
+  importBundle(input: SkillBundleImportInput): SkillDirectoryImportResult;
+  importZip(input: SkillZipImportInput): SkillDirectoryImportResult;
+  removeSkill(name: string): SkillRemoveResult;
 }
 
 type ResolvedSkill = Readonly<{
   view: PiSkillView;
   promptSkill: Skill | null;
+  dirPath: string | null;
   readRaw: () => string;
 }>;
 
@@ -130,6 +145,7 @@ export function createPiSkillsAdapter(writer: Pick<Writer, "root">, registry: Sk
       entries.push(Object.freeze({
         view,
         promptSkill: skill,
+        dirPath: dirname(filePath),
         readRaw: () => {
           verifyChain(filePath);
           if (!below(skillsDir, filePath)) throw new RuntimeError("invalid_skill", "denied");
@@ -177,6 +193,7 @@ export function createPiSkillsAdapter(writer: Pick<Writer, "root">, registry: Sk
       entries.push(Object.freeze({
         view,
         promptSkill,
+        dirPath: null,
         readRaw: () => body,
       }));
     }
@@ -230,11 +247,28 @@ export function createPiSkillsAdapter(writer: Pick<Writer, "root">, registry: Sk
     return formatted ? formatted.trimStart() : "";
   }
 
-  function readSkill(name: string): PiSkillDocument {
+  function readSkill(name: string, relPath?: string): PiSkillDocument {
     if (!validName(name)) throw new RuntimeError("invalid_skill", "bad_request");
     const { byName } = collect();
     const entry = byName.get(name);
     if (!entry) throw new RuntimeError("skill_not_found", "not_found");
+    const files = entry.dirPath ? listSkillDirFiles(entry.dirPath) : [];
+    const baseDir = entry.dirPath ? `pi-skills/${entry.view.name}` : entry.view.location;
+    if (relPath !== undefined) {
+      if (!entry.dirPath) throw new RuntimeError("skill_file_not_found", "not_found");
+      const sub = readSkillDirFile(entry.dirPath, relPath);
+      return Object.freeze({
+        name: entry.view.name,
+        description: entry.view.description,
+        source: entry.view.source,
+        version: entry.view.version,
+        ref: entry.view.ref,
+        path: sub.path,
+        body: sub.content,
+        files: Object.freeze(files),
+        baseDir,
+      });
+    }
     const raw = entry.readRaw();
     const body = stripFrontmatter(raw).trim();
     if (Buffer.byteLength(body, "utf8") > MAX_READ_BYTES) {
@@ -247,7 +281,27 @@ export function createPiSkillsAdapter(writer: Pick<Writer, "root">, registry: Sk
       version: entry.view.version,
       ref: entry.view.ref,
       body,
+      files: Object.freeze(files),
+      baseDir,
     });
+  }
+
+  function listFiles(name: string): SkillFilesResult {
+    if (!validName(name)) throw new RuntimeError("invalid_skill", "bad_request");
+    const { byName } = collect();
+    const entry = byName.get(name);
+    if (!entry) throw new RuntimeError("skill_not_found", "not_found");
+    const files = entry.dirPath ? listSkillDirFiles(entry.dirPath) : [];
+    return Object.freeze({ name: entry.view.name, source: entry.view.source, files: Object.freeze(files) });
+  }
+
+  function readFile(name: string, relPath: string): SkillFileContent {
+    if (!validName(name)) throw new RuntimeError("invalid_skill", "bad_request");
+    const { byName } = collect();
+    const entry = byName.get(name);
+    if (!entry || !entry.dirPath) throw new RuntimeError("skill_file_not_found", "not_found");
+    const sub = readSkillDirFile(entry.dirPath, relPath);
+    return Object.freeze({ name: entry.view.name, path: sub.path, content: sub.content, sizeBytes: sub.sizeBytes });
   }
 
   function expandSlashSkill(input: string): string {
@@ -274,27 +328,17 @@ export function createPiSkillsAdapter(writer: Pick<Writer, "root">, registry: Sk
     return parseSkillBlock(expanded) ? expanded : input;
   }
 
-  function importMarkdown(input: SkillImportInput): SkillImportResult {
-    if (!input || typeof input.content !== "string") throw new RuntimeError("invalid_skill", "bad_request");
-    const raw = input.content.trim();
-    if (!raw || Buffer.byteLength(raw, "utf8") > MAX_IMPORT_BYTES) {
-      throw new RuntimeError("invalid_skill", "bad_request");
-    }
+  function normalizeSkillMarkdown(rawInput: string, suppliedId: string | undefined, maxNameLen: number) {
+    const raw = rawInput.trim();
+    if (!raw || Buffer.byteLength(raw, "utf8") > MAX_READ_BYTES) throw new RuntimeError("invalid_skill", "bad_request");
     const explicit = hasYamlFrontmatter(raw);
     const parsed = explicit ? parseFrontmatter<SkillFrontmatter>(raw) : { frontmatter: {} as SkillFrontmatter, body: raw };
     const fmName = typeof parsed.frontmatter.name === "string" ? parsed.frontmatter.name.trim() : "";
-    const suppliedId = input.id !== undefined ? input.id.trim() : undefined;
-    if (suppliedId !== undefined && !validName(suppliedId, 32)) {
-      throw new RuntimeError("invalid_skill", "bad_request");
-    }
-    if (fmName && !validName(fmName, 32)) {
-      throw new RuntimeError("invalid_skill", "bad_request");
-    }
+    if (suppliedId !== undefined && !validName(suppliedId, maxNameLen)) throw new RuntimeError("invalid_skill", "bad_request");
+    if (fmName && !validName(fmName, maxNameLen)) throw new RuntimeError("invalid_skill", "bad_request");
     const id = suppliedId ?? fmName;
-    if (!id || !validName(id, 32)) throw new RuntimeError("invalid_skill", "bad_request");
-    if (suppliedId && fmName && suppliedId !== fmName) {
-      throw new RuntimeError("invalid_skill", "bad_request");
-    }
+    if (!id || !validName(id, maxNameLen)) throw new RuntimeError("invalid_skill", "bad_request");
+    if (suppliedId && fmName && suppliedId !== fmName) throw new RuntimeError("invalid_skill", "bad_request");
 
     let description = cleanDescription(parsed.frontmatter.description);
     let normalized = raw;
@@ -304,23 +348,26 @@ export function createPiSkillsAdapter(writer: Pick<Writer, "root">, registry: Sk
       if (!description) throw new RuntimeError("invalid_skill", "bad_request");
       normalized = `---\nname: ${id}\ndescription: ${yamlQuote(description)}\n---\n\n${raw}`;
     } else {
-      if (!description || description.length > MAX_DESC_LEN) {
-        throw new RuntimeError("invalid_skill", "bad_request");
-      }
+      if (!description || description.length > MAX_DESC_LEN) throw new RuntimeError("invalid_skill", "bad_request");
       if (!fmName) {
         const restBody = stripFrontmatter(raw).trim();
         const disabled = parsed.frontmatter["disable-model-invocation"] === true;
         normalized = [
-          "---",
-          `name: ${id}`,
-          `description: ${yamlQuote(description)}`,
-          ...(disabled ? ["disable-model-invocation: true"] : []),
-          "---",
-          "",
-          restBody,
+          "---", `name: ${id}`, `description: ${yamlQuote(description)}`,
+          ...(disabled ? ["disable-model-invocation: true"] : []), "---", "", restBody,
         ].join("\n");
       }
     }
+    return { id, description, normalized };
+  }
+
+  function importMarkdown(input: SkillImportInput): SkillImportResult {
+    if (!input || typeof input.content !== "string") throw new RuntimeError("invalid_skill", "bad_request");
+    if (Buffer.byteLength(input.content.trim(), "utf8") > MAX_IMPORT_BYTES) {
+      throw new RuntimeError("invalid_skill", "bad_request");
+    }
+    const suppliedId = input.id !== undefined ? input.id.trim() : undefined;
+    const { id, description, normalized } = normalizeSkillMarkdown(input.content, suppliedId, 32);
     if (Buffer.byteLength(normalized, "utf8") > MAX_IMPORT_BYTES) {
       throw new RuntimeError("invalid_skill", "bad_request");
     }
@@ -337,5 +384,67 @@ export function createPiSkillsAdapter(writer: Pick<Writer, "root">, registry: Sk
     return Object.freeze({ skill, name: id, description });
   }
 
-  return Object.freeze({ catalog, promptSkills, promptSection, expandSlashSkill, readSkill, importMarkdown });
+  function importBundle(input: SkillBundleImportInput): SkillDirectoryImportResult {
+    if (!input || typeof input !== "object") throw new RuntimeError("invalid_skill", "bad_request");
+    const decoded = decodeBundleFiles(input.files);
+    const skillIndex = decoded.findIndex(f => f.path === "SKILL.md");
+    if (skillIndex < 0) throw new RuntimeError("missing_skill_md", "bad_request");
+    let rawSkillMd: string;
+    try {
+      rawSkillMd = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(decoded[skillIndex]!.bytes);
+    } catch {
+      throw new RuntimeError("invalid_skill", "bad_request");
+    }
+    const suppliedId = input.id !== undefined ? input.id.trim() : undefined;
+    const { id, description, normalized } = normalizeSkillMarkdown(rawSkillMd, suppliedId, 64);
+    const finalFiles = decoded.map((f, idx) => idx === skillIndex
+      ? Object.freeze({ path: "SKILL.md", bytes: Buffer.from(normalized, "utf8") })
+      : f);
+    const { targetDir, companionFiles } = writeSkillDirAtomic(skillsDir, id, finalFiles, input.overwrite === true);
+    return Object.freeze({
+      name: id,
+      description,
+      files: Object.freeze(companionFiles),
+      location: safeLocation(join(targetDir, "SKILL.md")),
+    });
+  }
+
+  function importZip(input: SkillZipImportInput): SkillDirectoryImportResult {
+    if (!input || typeof input.dataBase64 !== "string" || !input.dataBase64.trim()) {
+      throw new RuntimeError("invalid_skill", "bad_request");
+    }
+    const cleanB64 = input.dataBase64.replace(/\s+/g, "");
+    const rawZip = Buffer.from(cleanB64, "base64");
+    if (!rawZip.length || rawZip.length > MAX_SKILL_ZIP_BYTES || rawZip.toString("base64") !== cleanB64) {
+      throw new RuntimeError("unsafe_archive", "unsafe_archive");
+    }
+    const unpacked = unpackSkillZip(rawZip);
+    const skillFile = unpacked.files.find(f => f.path === "SKILL.md");
+    if (!skillFile) throw new RuntimeError("missing_skill_md", "bad_request");
+    let fallbackId = input.id?.trim();
+    if (!fallbackId) {
+      const rawText = skillFile.bytes.toString("utf8").trim();
+      const parsed = hasYamlFrontmatter(rawText) ? parseFrontmatter<SkillFrontmatter>(rawText) : { frontmatter: {} as SkillFrontmatter };
+      const fmName = typeof parsed.frontmatter.name === "string" ? parsed.frontmatter.name.trim() : "";
+      if (!fmName && unpacked.topDirName && validName(unpacked.topDirName, 64)) {
+        fallbackId = unpacked.topDirName;
+      }
+    }
+    return importBundle({
+      ...(fallbackId ? { id: fallbackId } : {}),
+      ...(input.overwrite !== undefined ? { overwrite: input.overwrite } : {}),
+      files: unpacked.files.map(f => ({ path: f.path, content: f.bytes.toString("base64"), encoding: "base64" as const })),
+    });
+  }
+
+  function removeSkill(name: string): SkillRemoveResult {
+    if (!validName(name)) throw new RuntimeError("invalid_skill", "bad_request");
+    removeSkillDir(skillsDir, name);
+    return Object.freeze({ name, removed: true });
+  }
+
+  return Object.freeze({
+    catalog, promptSkills, promptSection, expandSlashSkill, readSkill, listFiles, readFile,
+    importMarkdown, importBundle, importZip, removeSkill,
+  });
 }

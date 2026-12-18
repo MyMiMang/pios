@@ -3,6 +3,8 @@ import type { McpExtensionView, McpProbe, McpToolBinding } from "@pios/contracts
 import {
   formatMcpRiskBadge, isValidLoopbackEndpoint, isValidMcpSlug, isValidMcpToken, suggestMcpAlias,
 } from "../api/tools-admin-format.ts";
+import type { PiSettingsActions } from "../state/usePiSettingsActions.ts";
+import { McpStdioSection } from "./McpStdioSection.tsx";
 
 interface DraftToolRow {
   readonly key: string;
@@ -17,6 +19,7 @@ interface DraftToolRow {
 interface SettingsMcpSectionProps {
   readonly extensions: readonly McpExtensionView[];
   readonly busyKey: string | null;
+  readonly piSettings?: PiSettingsActions;
   readonly onTestMcp: (input: { readonly id?: string; readonly endpoint: string; readonly token?: string }) => Promise<McpProbe | null>;
   readonly onSaveMcp: (input: {
     readonly id: string;
@@ -42,6 +45,7 @@ function nextRowKey(): string {
 export function SettingsMcpSection({
   extensions,
   busyKey,
+  piSettings,
   onTestMcp,
   onSaveMcp,
   onRemoveMcp,
@@ -240,8 +244,18 @@ export function SettingsMcpSection({
 
   return (
     <section className="set-card" id="settings-mcp-section">
-      <div className="set-card-title">
-        <span>私有扩展（本机 MCP · {extensions.length} 个已登记）</span>
+      {piSettings && (
+        <McpStdioSection
+          servers={piSettings.piMcpServers}
+          busyKey={piSettings.piMcpBusyKey}
+          onRefresh={piSettings.refreshPiMcp}
+          onSave={piSettings.savePiMcp}
+          onRemove={piSettings.removePiMcp}
+          onTest={piSettings.testPiMcp}
+        />
+      )}
+      <div className="set-card-title" style={piSettings ? { marginTop: 14, paddingTop: 14, borderTop: "1px solid var(--line-subtle)" } : undefined}>
+        <span>私有扩展（本机回环 MCP · {extensions.length} 个已登记）</span>
         <button
           type="button"
           id="btn-mcp-new-toggle"

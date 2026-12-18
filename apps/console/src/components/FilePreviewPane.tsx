@@ -1,9 +1,22 @@
 import { useEffect, useState } from "react";
 import type {
-  ArtifactId, ArtifactPreview, ArtifactSummary, ImportedFileSummary, TextPreview,
+  ArtifactDiff, ArtifactId, ArtifactPreview, ArtifactSummary, ImportedFileSummary, TextPreview,
 } from "@pios/contracts";
 import { formatFileSize, formatShortDateTime } from "../api/tools-admin-format.ts";
 import type { FileDetail } from "../api/types.ts";
+import { ArtifactDiffView } from "./ArtifactDiffView.tsx";
+import { MarkdownText } from "./MarkdownText.tsx";
+
+const SAFE_IMAGE_DATA_URL_RE = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/i;
+
+function isMarkdownFile(mediaType: string, name: string): boolean {
+  return mediaType.toLowerCase() === "text/markdown" || /\.(?:md|markdown)$/i.test(name.trim());
+}
+
+function safeImagePreviewUrl(raw: string | null | undefined): string | null {
+  if (!raw || typeof raw !== "string") return null;
+  return SAFE_IMAGE_DATA_URL_RE.test(raw) ? raw : null;
+}
 
 interface ArtifactPreviewPaneProps {
   readonly isDemo: boolean;
@@ -18,6 +31,7 @@ interface ArtifactPreviewPaneProps {
   readonly onAcceptArtifact: (id: ArtifactId, note: string) => void;
   readonly onExport: (id: ArtifactId, title: string, mediaType: string) => void;
   readonly onReadArtifact: (id: ArtifactId) => Promise<ArtifactPreview | null>;
+  readonly onDiffArtifact: (id: ArtifactId) => Promise<ArtifactDiff | null>;
 }
 
 export function ArtifactPreviewPane({
@@ -33,26 +47,49 @@ export function ArtifactPreviewPane({
   onAcceptArtifact,
   onExport,
   onReadArtifact,
+  onDiffArtifact,
 }: ArtifactPreviewPaneProps) {
   const [preview, setPreview] = useState<ArtifactPreview | null>(null);
   const [loading, setLoading] = useState(true);
+  const [mdMode, setMdMode] = useState<"rendered" | "source">("rendered");
+  const [diffData, setDiffData] = useState<ArtifactDiff | null>(null);
+  const [diffLoading, setDiffLoading] = useState(false);
 
   useEffect(() => {
     let active = true;
     setLoading(true);
     setPreview(null);
+    setMdMode("rendered");
+    setDiffData(null);
     void onReadArtifact(selected.id).then(res => {
       if (!active) return;
       setPreview(res);
       setLoading(false);
     });
-    return () => {
-      active = false;
-    };
+    return () => { active = false; };
   }, [selected.id, selected.contentHash, onReadArtifact]);
 
-  const hasDiff = Boolean(detail?.diffV1 && detail?.diffV2);
-  const showingDiff = hasDiff && showDiff;
+  const canDiff = Boolean(
+    selected.version > 1
+    || selected.parentArtifactId
+    || (detail?.diffV1 && detail?.diffV2),
+  );
+  const showingDiff = canDiff && showDiff;
+
+  useEffect(() => {
+    if (!showingDiff) return;
+    let active = true;
+    setDiffLoading(true);
+    void onDiffArtifact(selected.id).then(res => {
+      if (!active) return;
+      setDiffData(res);
+      setDiffLoading(false);
+    });
+    return () => { active = false; };
+  }, [showingDiff, selected.id, onDiffArtifact]);
+
+  const imageUrl = safeImagePreviewUrl(preview?.imageDataUrl);
+  const isMd = Boolean(preview?.isText && isMarkdownFile(preview.mediaType || selected.mediaType, selected.title));
 
   return (
     <>
@@ -76,14 +113,14 @@ export function ArtifactPreviewPane({
           </div>
         </div>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-          {hasDiff && (
+          {canDiff && (
             <button
               type="button"
               id="btn-toggle-diff"
               className={`btn btn-sm${showingDiff ? " btn-soft" : ""}`}
               onClick={onToggleDiff}
             >
-              {showingDiff ? "回到正文预览" : `看改了哪里（第 1 版 → 第 ${selected.version} 版）`}
+              {showingDiff ? "回到正文预览" : `看改了哪里（至第 ${selected.version} 版）`}
             </button>
           )}
           {canRevise && (
@@ -116,44 +153,49 @@ export function ArtifactPreviewPane({
         </div>
       </div>
 
-      {showingDiff && detail?.diffV1 && detail?.diffV2 ? (
-        <div className="diff-columns">
-          <div className="diff-card">
-            <div className="diff-card-head" style={{ color: "var(--danger)" }}>改之前（第 1 版）</div>
-            <div className="diff-card-body">
-              {detail.diffV1.map(ln => (
-                <div key={ln.label} className={`diff-row ${ln.changed ? "del" : "same"}`}>
-                  <div style={{ fontSize: 11.5, color: "var(--text-tertiary)", marginBottom: 2 }}>{ln.label}</div>
-                  <div>{ln.text}</div>
-                </div>
-              ))}
-            </div>
-          </div>
-          <div className="diff-card">
-            <div className="diff-card-head" style={{ color: "var(--ok)" }}>改之后（第 {selected.version} 版）</div>
-            <div className="diff-card-body">
-              {detail.diffV2.map(ln => (
-                <div key={ln.label} className={`diff-row ${ln.changed ? "add" : "same"}`}>
-                  <div style={{ fontSize: 11.5, color: "var(--text-tertiary)", marginBottom: 2 }}>{ln.label}</div>
-                  <div>{ln.text}</div>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
+      {showingDiff ? (
+        <ArtifactDiffView loading={diffLoading} diff={diffData} />
       ) : (
         <>
           {loading ? (
             <div className="notice-box" data-preview-loading="true">
               正在安全核验并读取文件正文…
             </div>
+          ) : imageUrl ? (
+            <div className="doc-preview-card" data-artifact-image-preview="true">
+              <div className="doc-preview-bar">
+                <span>图片预览</span>
+                <span>{preview?.mediaType ?? selected.mediaType} · {formatFileSize(preview?.sizeBytes ?? selected.sizeBytes)}</span>
+              </div>
+              <div className="file-image-stage">
+                <img className="file-image-preview" src={imageUrl} alt={selected.title} />
+              </div>
+            </div>
           ) : preview && preview.isText ? (
             <div className="doc-preview-card" data-artifact-text-preview="true">
               <div className="doc-preview-bar">
-                <span>正文预览（纯文本安全阅读）</span>
-                <span>{preview.mediaType} · {formatFileSize(preview.sizeBytes)}</span>
+                <span>{isMd && mdMode === "rendered" ? "Markdown 排版预览" : "正文预览（纯文本安全阅读）"}</span>
+                <div className="doc-preview-bar-right">
+                  {isMd && (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-ghost"
+                      data-md-mode-toggle="true"
+                      onClick={() => setMdMode(prev => (prev === "rendered" ? "source" : "rendered"))}
+                    >
+                      {mdMode === "rendered" ? "查看源码" : "排版预览"}
+                    </button>
+                  )}
+                  <span>{preview.mediaType} · {formatFileSize(preview.sizeBytes)}</span>
+                </div>
               </div>
-              <pre className="doc-preview-pre">{preview.content ?? ""}</pre>
+              {isMd && mdMode === "rendered" ? (
+                <div className="doc-preview-md scroller" data-artifact-md-preview="true">
+                  <MarkdownText text={preview.content ?? ""} />
+                </div>
+              ) : (
+                <pre className="doc-preview-pre">{preview.content ?? ""}</pre>
+              )}
               {preview.truncated && (
                 <div className="notice-box" style={{ margin: 10 }}>
                   文件较长，当前已安全展示前 256 KB 正文，如需查看全部内容请点右上角「导出」保存。
@@ -226,21 +268,24 @@ export function ImportPreviewPane({
   const [preview, setPreview] = useState<(ImportedFileSummary & TextPreview) | null>(null);
   const [loading, setLoading] = useState(true);
   const [confirmRemove, setConfirmRemove] = useState(false);
+  const [mdMode, setMdMode] = useState<"rendered" | "source">("rendered");
 
   useEffect(() => {
     let active = true;
     setLoading(true);
     setPreview(null);
     setConfirmRemove(false);
+    setMdMode("rendered");
     void onReadImport(item.id).then(res => {
       if (!active) return;
       setPreview(res);
       setLoading(false);
     });
-    return () => {
-      active = false;
-    };
+    return () => { active = false; };
   }, [item.id, onReadImport]);
+
+  const imageUrl = safeImagePreviewUrl(preview?.imageDataUrl);
+  const isMd = Boolean(preview?.isText && isMarkdownFile(item.mediaType, item.name));
 
   return (
     <>
@@ -252,7 +297,7 @@ export function ImportPreviewPane({
             </button>
             <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>{item.name}</h2>
             <span className="tag tag-ok">只读参考副本</span>
-            <span className="tag">{item.isText ? "可读文本" : "附件"}</span>
+            <span className="tag">{imageUrl ? "图片" : (item.isText ? "可读文本" : "附件")}</span>
           </div>
           <div style={{ fontSize: 13, color: "var(--text-secondary)", marginTop: 4 }}>
             大小：{formatFileSize(item.sizeBytes)} · 导入于 {formatShortDateTime(item.createdAt)} · 类型：{item.mediaType}
@@ -291,13 +336,40 @@ export function ImportPreviewPane({
 
       {loading ? (
         <div className="notice-box">正在安全读取参考资料内容…</div>
+      ) : imageUrl ? (
+        <div className="doc-preview-card" data-import-image-preview="true">
+          <div className="doc-preview-bar">
+            <span>图片预览</span>
+            <span>{item.mediaType} · {formatFileSize(item.sizeBytes)}</span>
+          </div>
+          <div className="file-image-stage">
+            <img className="file-image-preview" src={imageUrl} alt={item.name} />
+          </div>
+        </div>
       ) : preview && preview.isText ? (
         <div className="doc-preview-card" data-import-text-preview="true">
           <div className="doc-preview-bar">
-            <span>参考资料正文（纯文本安全阅读）</span>
-            <span>{formatFileSize(preview.sizeBytes)}</span>
+            <span>{isMd && mdMode === "rendered" ? "Markdown 排版预览" : "参考资料正文（纯文本安全阅读）"}</span>
+            <div className="doc-preview-bar-right">
+              {isMd && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-ghost"
+                  onClick={() => setMdMode(prev => (prev === "rendered" ? "source" : "rendered"))}
+                >
+                  {mdMode === "rendered" ? "查看源码" : "排版预览"}
+                </button>
+              )}
+              <span>{formatFileSize(preview.sizeBytes)}</span>
+            </div>
           </div>
-          <pre className="doc-preview-pre">{preview.content ?? ""}</pre>
+          {isMd && mdMode === "rendered" ? (
+            <div className="doc-preview-md scroller">
+              <MarkdownText text={preview.content ?? ""} />
+            </div>
+          ) : (
+            <pre className="doc-preview-pre">{preview.content ?? ""}</pre>
+          )}
           {preview.truncated && (
             <div className="notice-box" style={{ margin: 10 }}>
               文件较长，当前已安全展示前 256 KB 正文。
@@ -311,7 +383,7 @@ export function ImportPreviewPane({
             <span className="tag">{item.mediaType}</span>
           </div>
           <div className="set-row-desc">
-            已核验完整性并安全存档（{formatFileSize(item.sizeBytes)}）。当前文件不是纯文本格式，无法直接展示正文，可在聊天里作为参考附件引用。
+            已核验完整性并安全存档（{formatFileSize(item.sizeBytes)}）。当前文件不是纯文本或图片格式，无法直接展示正文，可在聊天里作为参考附件引用。
           </div>
         </div>
       )}

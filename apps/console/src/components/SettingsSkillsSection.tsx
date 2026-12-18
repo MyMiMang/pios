@@ -1,10 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { PiSkillCatalog, SkillImportInput, SkillSummary, SkillVersion } from "@pios/contracts";
+import type {
+  PiSkillCatalog, SkillBundleImportInput, SkillDirectoryImportResult, SkillFileContent,
+  SkillFilesResult, SkillImportInput, SkillSummary, SkillVersion, SkillZipImportInput,
+} from "@pios/contracts";
+import { copyTextWithFallback } from "../api/skill-bundle-helpers.ts";
 import {
   MAX_SKILL_IMPORT_BYTES, mergeSkillCatalogEntries, utf8ByteLength,
 } from "../api/skill-catalog-helpers.ts";
 import { isValidSkillId } from "../api/tools-admin-format.ts";
+import type { ActionResult } from "../state/usePiSettingsActions.ts";
 import type { SkillImportOutcome } from "../state/useSkillActions.ts";
+import { SkillFilesBrowser } from "./SkillFilesBrowser.tsx";
 import { SkillImportForm } from "./SkillImportForm.tsx";
 
 interface SettingsSkillsSectionProps {
@@ -14,33 +20,12 @@ interface SettingsSkillsSectionProps {
   readonly onGetSkill: (id: string, version?: number) => Promise<SkillVersion | null>;
   readonly onPublishSkill: (id: string, body: string, expectedVersion: number) => Promise<SkillVersion | null>;
   readonly onImportSkill: (input: SkillImportInput) => Promise<SkillImportOutcome>;
+  readonly onImportBundle: (input: SkillBundleImportInput) => Promise<ActionResult<SkillDirectoryImportResult>>;
+  readonly onImportZip: (input: SkillZipImportInput) => Promise<ActionResult<SkillDirectoryImportResult>>;
+  readonly onListSkillFiles: (name: string) => Promise<SkillFilesResult | null>;
+  readonly onReadSkillFile: (name: string, path: string) => Promise<SkillFileContent | null>;
+  readonly onRemoveDirectorySkill: (name: string) => Promise<boolean>;
   readonly onRefreshCatalog: () => Promise<PiSkillCatalog | null>;
-}
-
-async function copySlashCommand(text: string): Promise<boolean> {
-  if (navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } catch {
-      // Fall through to temporary field copy when clipboard permissions are unavailable.
-    }
-  }
-  const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-  const field = document.createElement("textarea");
-  field.value = text;
-  field.setAttribute("readonly", "");
-  field.style.cssText = "position:fixed;inset-block-start:0;opacity:0";
-  document.body.append(field);
-  field.select();
-  try {
-    return document.execCommand("copy");
-  } catch {
-    return false;
-  } finally {
-    field.remove();
-    previousFocus?.focus({ preventScroll: true });
-  }
 }
 
 export function SettingsSkillsSection({
@@ -50,6 +35,11 @@ export function SettingsSkillsSection({
   onGetSkill,
   onPublishSkill,
   onImportSkill,
+  onImportBundle,
+  onImportZip,
+  onListSkillFiles,
+  onReadSkillFile,
+  onRemoveDirectorySkill,
   onRefreshCatalog,
 }: SettingsSkillsSectionProps) {
   const [activeForm, setActiveForm] = useState<"none" | "import" | "create">("none");
@@ -64,6 +54,9 @@ export function SettingsSkillsSection({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editBody, setEditBody] = useState("");
   const [editErr, setEditErr] = useState<string | null>(null);
+
+  const [browsingFilesName, setBrowsingFilesName] = useState<string | null>(null);
+  const [confirmRemoveName, setConfirmRemoveName] = useState<string | null>(null);
 
   const [copyFeedback, setCopyFeedback] = useState<{ readonly key: string; readonly ok: boolean } | null>(null);
   const [liveStatus, setLiveStatus] = useState("");
@@ -83,7 +76,7 @@ export function SettingsSkillsSection({
 
   const handleCopyCommand = async (itemKey: string, skillName: string) => {
     const cmd = `/skill:${skillName}`;
-    const ok = await copySlashCommand(cmd);
+    const ok = await copyTextWithFallback(cmd);
     if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
     setCopyFeedback({ key: itemKey, ok });
     let msg = ok ? `已复制 ${cmd}` : `复制 ${cmd} 失败`;
@@ -178,7 +171,7 @@ export function SettingsSkillsSection({
               setCreateErr(null);
             }}
           >
-            {activeForm === "import" ? "收起导入" : "导入 SKILL.md"}
+            {activeForm === "import" ? "收起导入" : "导入技能"}
           </button>
           <button
             type="button"
@@ -204,7 +197,7 @@ export function SettingsSkillsSection({
       </div>
 
       <div className="set-row-desc" style={{ marginTop: -4 }}>
-        支持标准 SKILL.md 技能。派司和小组会自动识别并在需要时按需读取，你也可以在聊天框输入 <code>/skill:技能名</code> 直接调用；版本库技能每次升级都会完整保留旧版。
+        支持导入整个技能文件夹、.zip 技能包或单个 SKILL.md。派司和小组会自动识别并在需要时按需读取，你也可以在聊天框输入 <code>/skill:技能名</code> 直接调用。
       </div>
 
       <span className="sr-only-live" role="status">{liveStatus}</span>
@@ -214,6 +207,8 @@ export function SettingsSkillsSection({
           existingSkills={skills}
           busy={busyKey === "skill-import"}
           onImport={onImportSkill}
+          onImportBundle={onImportBundle}
+          onImportZip={onImportZip}
           onCancel={() => setActiveForm("none")}
           onImported={() => setActiveForm("none")}
         />
@@ -261,7 +256,7 @@ export function SettingsSkillsSection({
 
       {unifiedItems.length === 0 ? (
         <div className="notice-box" style={{ textAlign: "center" }}>
-          还没有任何技能。点上方「导入 SKILL.md」导入标准技能，或点「+ 新建技能」写下常用标准做法。
+          还没有任何技能。点上方「导入技能」导入文件夹 / .zip / SKILL.md，或点「+ 新建技能」写下常用标准做法。
         </div>
       ) : (
         <div className="admin-item-list">
@@ -269,7 +264,10 @@ export function SettingsSkillsSection({
             const sk = item.summary;
             const isViewing = Boolean(sk && viewingId === sk.id);
             const isEditing = Boolean(sk && editingId === sk.id);
+            const isBrowsingFiles = item.source === "directory" && browsingFilesName === item.name;
+            const isConfirmRemove = item.source === "directory" && confirmRemoveName === item.name;
             const savingThis = Boolean(sk && busyKey === `skill-${sk.id}`);
+            const removingThis = busyKey === `skill-rm:${item.name}`;
             const copiedState = copyFeedback?.key === item.key ? copyFeedback : null;
             const slashText = `/skill:${item.name}`;
 
@@ -302,10 +300,9 @@ export function SettingsSkillsSection({
                       data-failed={copiedState && !copiedState.ok ? "" : undefined}
                       onClick={() => void handleCopyCommand(item.key, item.name)}
                     >
-                      {copiedState
-                        ? (copiedState.ok ? "已复制" : "复制失败")
-                        : `复制 ${slashText}`}
+                      {copiedState ? (copiedState.ok ? "已复制" : "复制失败") : `复制 ${slashText}`}
                     </button>
+
                     {sk && (
                       <>
                         <button
@@ -324,6 +321,50 @@ export function SettingsSkillsSection({
                         </button>
                       </>
                     )}
+
+                    {item.source === "directory" && (
+                      <>
+                        <button
+                          type="button"
+                          className={`btn btn-sm${isBrowsingFiles ? " btn-soft" : ""}`}
+                          data-skill-files-toggle={item.name}
+                          onClick={() => setBrowsingFilesName(prev => (prev === item.name ? null : item.name))}
+                        >
+                          {isBrowsingFiles ? "收起文件" : "查看附属文件"}
+                        </button>
+                        {isConfirmRemove ? (
+                          <>
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-danger"
+                              disabled={removingThis}
+                              onClick={() => {
+                                void onRemoveDirectorySkill(item.name).then(ok => {
+                                  if (ok) {
+                                    setConfirmRemoveName(null);
+                                    if (browsingFilesName === item.name) setBrowsingFilesName(null);
+                                  }
+                                });
+                              }}
+                            >
+                              {removingThis ? "删除中…" : "确认删除"}
+                            </button>
+                            <button type="button" className="btn btn-sm" onClick={() => setConfirmRemoveName(null)}>
+                              取消
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-danger-ghost"
+                            data-skill-remove={item.name}
+                            onClick={() => setConfirmRemoveName(item.name)}
+                          >
+                            删除技能
+                          </button>
+                        )}
+                      </>
+                    )}
                   </div>
                 </div>
 
@@ -333,9 +374,17 @@ export function SettingsSkillsSection({
 
                 {item.source === "directory" && (
                   <div className="skill-dir-readonly">
-                    <span>只读目录技能：放入 PiOS 独立技能目录后自动发现生效。</span>
+                    <span>独立目录技能：支持多文件结构，派司按需查阅附属文件。</span>
                     {item.location && <code className="skill-path-code">{item.location}</code>}
                   </div>
+                )}
+
+                {isBrowsingFiles && (
+                  <SkillFilesBrowser
+                    skillName={item.name}
+                    onListFiles={onListSkillFiles}
+                    onReadFile={onReadSkillFile}
+                  />
                 )}
 
                 {sk && isViewing && (

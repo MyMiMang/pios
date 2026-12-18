@@ -9,6 +9,7 @@ import { createDemoCliSim } from "./demo-cli-sim.ts";
 import { createDemoDesktop } from "./demo-desktop.ts";
 import { createDemoHindsight } from "./demo-hindsight.ts";
 import { createDemoPermissions } from "./demo-permissions.ts";
+import { createDemoPiExtras } from "./demo-pi-extras.ts";
 import {
   createDefaultDemoProjection, createEmptyDemoProjection, createOnboardingDemoProjection,
 } from "./demo-data.ts";
@@ -53,6 +54,9 @@ export function createDemoTransport(
   let desktopSim = newDesktop();
   let permissionsSim = createDemoPermissions(() => state.toolCapabilities);
   const toolsAdminSim = createDemoToolsAdmin({
+    get: () => state, set: next => { state = next; }, nextId, nowHHMM,
+  });
+  const piExtrasSim = createDemoPiExtras({
     get: () => state, set: next => { state = next; }, nextId, nowHHMM,
   });
 
@@ -100,6 +104,7 @@ export function createDemoTransport(
     get desktop() { return desktopSim; },
     hindsight: hindsightSim.api,
     get permissions() { return permissionsSim; },
+    pi: piExtrasSim,
     async load() { return state; },
     async refreshRuntimeView() {
       if (state.runtimeView) {
@@ -460,6 +465,7 @@ export function createDemoTransport(
     async loadScenario(scenario) {
       cliSim.clearAll();
       toolsAdminSim.resetBodies();
+      piExtrasSim.reset();
       hindsightSim.reset();
       desktopSim = newDesktop();
       permissionsSim = createDemoPermissions(() => state.toolCapabilities);

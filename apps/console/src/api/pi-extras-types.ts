@@ -1,0 +1,54 @@
+import type {
+  ArtifactDiff, ArtifactId, ChatApprovalCard, PiMcpServerInput, PiMcpServerView, PiMcpTestResult,
+  PromptTemplateInput, PromptTemplateRemoveResult, PromptTemplateView, RunControlResult, RunId,
+  SegmentId, SegmentSummary, SkillBundleImportInput, SkillDirectoryImportResult, SkillFileContent,
+  SkillFilesResult, SkillRemoveResult, SkillZipImportInput, WorkspaceDirView,
+} from "@pios/contracts";
+import type { ConsoleProjection } from "./types.ts";
+
+export interface PiExtrasTransport {
+  importSkillBundle(
+    input: SkillBundleImportInput,
+  ): Promise<{ readonly result: SkillDirectoryImportResult; readonly projection: ConsoleProjection }>;
+  importSkillZip(
+    input: SkillZipImportInput,
+  ): Promise<{ readonly result: SkillDirectoryImportResult; readonly projection: ConsoleProjection }>;
+  listSkillFiles(name: string): Promise<SkillFilesResult>;
+  readSkillFile(name: string, path: string): Promise<SkillFileContent>;
+  removeSkill(
+    name: string,
+  ): Promise<{ readonly result: SkillRemoveResult; readonly projection: ConsoleProjection }>;
+
+  listPrompts(): Promise<readonly PromptTemplateView[]>;
+  putPrompt(input: PromptTemplateInput): Promise<PromptTemplateView>;
+  removePrompt(name: string): Promise<PromptTemplateRemoveResult>;
+
+  abortRun(runId?: RunId): Promise<RunControlResult>;
+  steerRun(runId: RunId, text: string): Promise<RunControlResult>;
+  followUpRun(runId: RunId, text: string): Promise<RunControlResult>;
+
+  listSegments(): Promise<readonly SegmentSummary[]>;
+  selectSegment(
+    segmentId: SegmentId,
+  ): Promise<{ readonly segment: SegmentSummary; readonly projection: ConsoleProjection }>;
+  createSegment(
+    title?: string,
+  ): Promise<{ readonly segment: SegmentSummary; readonly projection: ConsoleProjection }>;
+
+  getWorkspaceDir(): Promise<WorkspaceDirView>;
+  setWorkspaceDir(path: string | null): Promise<WorkspaceDirView>;
+
+  listChatApprovals(): Promise<readonly ChatApprovalCard[]>;
+  respondChatApproval(
+    id: string,
+    decision: "approved" | "denied",
+    note?: string,
+  ): Promise<ChatApprovalCard>;
+
+  listPiMcp(): Promise<readonly PiMcpServerView[]>;
+  putPiMcp(input: PiMcpServerInput): Promise<PiMcpServerView>;
+  removePiMcp(id: string): Promise<Readonly<{ id: string; removed: true }>>;
+  testPiMcp(input: PiMcpServerInput): Promise<PiMcpTestResult>;
+
+  diffArtifact(id: ArtifactId, compareToId?: ArtifactId): Promise<ArtifactDiff>;
+}

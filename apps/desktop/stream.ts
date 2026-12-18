@@ -1,4 +1,4 @@
-import type { CliChannelKind, Run, RunFrame, StreamFrame, StreamPage } from "../../packages/contracts/src/index.ts";
+import type { ChatApprovalCard, CliChannelKind, MessageId, Run, RunFrame, StreamFrame, StreamPage } from "../../packages/contracts/src/index.ts";
 import { RuntimeError } from "../../packages/runtime/src/index.ts";
 
 export function createStream(bootId: string) {
@@ -34,6 +34,12 @@ export function createStream(bootId: string) {
   function permissionsChanged() {
     append({ seq: ++seq, kind: "permissions.changed", runId: null, attempt: 0, missionId: null, messageId: null, text: "" });
   }
+  function chatApproval(card: ChatApprovalCard, attempt: number, messageId: MessageId | null) {
+    append({
+      seq: ++seq, kind: "chat.approval", approvalId: card.id, tool: card.tool, summary: card.summary,
+      runId: card.runId, attempt, missionId: null, messageId, text: card.state,
+    });
+  }
   function append(frame: StreamFrame) {
     frames.push(Object.freeze(frame));
     size += frame.text.length;
@@ -48,6 +54,7 @@ export function createStream(bootId: string) {
     return { bootId, frames: page, nextCursor: page.at(-1)?.seq ?? seq, watermark: seq, gap };
   }
   return Object.freeze({
-    publish, after, onFrame, cliChanged, driverChanged, runtimeChanged, hindsightChanged, desktopChanged, permissionsChanged,
+    publish, after, onFrame, cliChanged, driverChanged, runtimeChanged, hindsightChanged,
+    desktopChanged, permissionsChanged, chatApproval,
   });
 }
