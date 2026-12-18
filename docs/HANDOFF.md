@@ -450,7 +450,7 @@ M7a 只交后端。M7b 在首次引导与「设置 › 模型与渠道」共用�
 ## 当前交付状态、实测证据与接手清单（2026-12-18）
 
 ### 1. 发布与分支状态
-- **本地主线**：`main` 分支已完成 Phase 1–4 全部实现、真机实测抓出的 3 项修复（Hindsight 进度 0 MB 假卡死、同步中停机超时残留 postgres、本机驱动目录完整性异常文案）与文档同步；**当前已安装 `/Applications/PiOS.app` 仍为上一版构建，待用户确认后重打替换**（不擅自重启或覆盖运行中的 App）。
+- **本地主线**：`main` 分支已完成 Phase 1–4 全部实现、真机实测抓出的 3 项修复（Hindsight 进度 0 MB 假卡死、同步中停机超时残留 postgres、本机驱动目录完整性异常文案）与文档同步；本地已重新离线构建并原子替换本机 `/Applications/PiOS.app`（`146 MB`，二进制 SHA-256 `b99d0aa33bbdd457b2ac679524f13d4843f8b11a101dfd303004eae3cbe3ab15` 与构建产物一致，`runtime/node_modules/` 零符号链接，内嵌无改版 `@earendil-works/pi-coding-agent@1.10.0`，脱离仓库独立运行时冒烟通过，常规本机签名、未做 Apple 公证）。
 - **数据库与隔离红线**：SQLite 保持 v7 迁移（7 张迁移记录不可改动）；`node_modules/@earendil-works/*` 零修改；仅 `packages/pi-adapter/src/*.ts` 允许导入 Pi SDK；零新增运行期 npm/Cargo 依赖；单文件均 ≤ 600 行、零 `any`、零遗留产品标识。
 
 ### 2. 已验证项与实测证据
