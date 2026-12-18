@@ -59,7 +59,24 @@ export const API_CHANNEL_KINDS: readonly ChannelKind[] = [
   "gemini",
 ];
 
-type ChannelNames = Pick<RuntimeView, "channels">;
+export type AccountDirectory = Partial<Pick<RuntimeView, "accounts">>;
+export type ChannelNames = Pick<RuntimeView, "channels"> & AccountDirectory;
+
+export function accountDisplayName(
+  account: { readonly id: string; readonly identity?: string | null },
+  liveIdentity?: string | null,
+): string {
+  return account.identity?.trim() || liveIdentity?.trim() || account.id;
+}
+
+export function resolveAccountLabel(
+  directory: AccountDirectory | null | undefined,
+  channelId: string,
+  accountId: string,
+): string {
+  const found = directory?.accounts?.find(a => a.channel === channelId && a.id === accountId);
+  return found ? accountDisplayName(found) : accountId;
+}
 
 export function channelName(view: ChannelNames | null | undefined, id: string): string {
   if (!view) return id;
@@ -330,11 +347,12 @@ export function formatModelReceiptSummary(receipt: ModelReceipt, directory?: Cha
   }
 
   const cleanAccount = typeof accountId === "string" && accountId.trim() ? accountId.trim() : null;
+  const resolvedAccount = cleanAccount ? resolveAccountLabel(directory, selected.provider, cleanAccount) : null;
   const hops = Array.isArray(failoverFrom)
-    ? failoverFrom.map(h => h.trim()).filter(Boolean)
+    ? failoverFrom.map(h => h.trim()).filter(Boolean).map(h => resolveAccountLabel(directory, selected.provider, h))
     : [];
-  const failoverLabel = cleanAccount && hops.length > 0
-    ? `从 ${[...hops, cleanAccount].join(" → ")} 自动切换，最终使用 ${cleanAccount}`
+  const failoverLabel = resolvedAccount && hops.length > 0
+    ? `从 ${[...hops, resolvedAccount].join(" → ")} 自动切换，最终使用 ${resolvedAccount}`
     : null;
 
   return {
@@ -344,7 +362,7 @@ export function formatModelReceiptSummary(receipt: ModelReceipt, directory?: Cha
     fastLabel,
     usageLabel,
     callsLabel: `${receipt.calls} 次请求`,
-    accountLabel: cleanAccount,
+    accountLabel: resolvedAccount,
     failoverLabel,
   };
 }

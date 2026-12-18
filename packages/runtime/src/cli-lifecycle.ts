@@ -16,7 +16,7 @@ type Job = {
   done: Promise<void>; failure: ErrorCode | null;
 };
 const empty: CliAccountStatus = Object.freeze({
-  state: "unknown", loggedIn: false, lastCheckedAt: null, modelCount: 0, models: [], error: null,
+  state: "unknown", loggedIn: false, lastCheckedAt: null, modelCount: 0, models: [], error: null, identity: null,
 });
 function failure(input: unknown, fallback: ErrorCode): ErrorCode {
   if (input instanceof RuntimeError) {
@@ -67,7 +67,7 @@ export function createCliLifecycle(accounts: Accounts, files: RuntimeFiles, term
       for (const profile of view.accounts) {
         if (!view.channels.some(c => c.id === profile.channel && c.kind === kind)) continue;
         const key = profile.channel + ":" + profile.id;
-        const last = states.get(profile.profileRef) ?? empty;
+        const last = states.get(profile.profileRef) ?? { ...empty, identity: profile.identity ?? null };
         try {
           entries[key] = kind === "codex"
             ? { ...last, credentialsPresent: files.managed.credentials(profile.profileRef) } : last;
@@ -149,11 +149,12 @@ export function createCliLifecycle(accounts: Accounts, files: RuntimeFiles, term
     const found = await probe(files, target, signal);
     signal.throwIfAborted();
     const { models, loggedIn } = found;
-    lease.publish(target.scope, loggedIn, sync ? models : undefined);
+    const identity = loggedIn ? found.identity : null;
+    lease.publish(target.scope, loggedIn, sync ? models : undefined, sync ? identity : undefined);
     const error = !loggedIn ? "login_required" : !models.length ? "model_unavailable" : null;
     // A successful probe can report an unsigned account or an empty menu. Neither is a CLI failure.
     states.set(target.scope, { loggedIn, state: loggedIn ? "logged_in" : "logged_out", models, error,
-      lastCheckedAt: Date.now(), modelCount: models.length });
+      identity, lastCheckedAt: Date.now(), modelCount: models.length });
   }
   async function logout(target: Target, parent?: AbortSignal) {
     const { kind, scope } = target;

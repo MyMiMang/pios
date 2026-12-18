@@ -140,7 +140,19 @@ for await (const raw of line) {
     assert.equal(cfg.share, "disabled");
     assert.equal(value("--cwd"), process.cwd());
   } else assert.equal(env.XDG_CONFIG_HOME, join(env.HOME, ".config"));
-  const options = [{ id: "model", category: "model", currentValue: "different", options: [
+  const split = scenario.startsWith("split");
+  let currentModel = scenario === "split-current" ? "family" : "other";
+  let currentLevel = "low";
+  const splitOptions = () => {
+    const modelOpt = { id: "model", category: "model", currentValue: currentModel, options: [
+      { value: "other" }, { value: "family" }, { value: "solo" },
+    ] };
+    if (currentModel === "solo" || (currentModel === "family" && scenario === "split-no-effort")) return [modelOpt];
+    const levels = currentModel === "family" && scenario !== "split-stale-effort"
+      ? [{ value: "low" }, { value: "high" }] : [{ value: "low" }];
+    return [modelOpt, { id: "thought_level", category: "thought_level", currentValue: currentLevel, options: levels }];
+  };
+  const options = split ? splitOptions() : [{ id: "model", category: "model", currentValue: "different", options: [
     { value: "chat" }, { value: "family-wire-h" },
   ] }, { id: "effort", category: "thought_level", options: [{ value: scenario === "stale" ? "low" : "high" }] }];
   if (method === "initialize") rpc(id, { protocolVersion: 1, agentCapabilities: { mcpCapabilities: { http: true } } });
@@ -148,12 +160,19 @@ for await (const raw of line) {
     assert.equal(p.cwd, process.cwd());
     bridge = p.mcpServers[0];
     if (bridge) assert(Array.isArray(bridge.headers) && bridge.headers[0].name === "Authorization");
-    rpc(id, { sessionId, configOptions: options });
+    const extra = split ? { models: { currentModelId: currentModel === "family" ? "family-wire-l" : "other-low",
+      availableModels: [{ modelId: "family-wire-l" }, { modelId: "family-wire-h" }, { modelId: "solo" }] } } : {};
+    rpc(id, { sessionId, configOptions: options, ...extra });
   }
   if (method === "session/set_config_option") {
     assert.equal(p.sessionId, sessionId);
     snapshot[p.configId] = p.value;
-    rpc(id, {});
+    snapshot.steps = [...(snapshot.steps ?? []), [p.configId, p.value]];
+    if (split) {
+      if (p.configId === "model") { currentModel = p.value; currentLevel = "low"; }
+      if (p.configId === "thought_level") currentLevel = p.value;
+      rpc(id, { configOptions: splitOptions() });
+    } else rpc(id, {});
   }
   if (method === "session/prompt") {
     assert.equal(p.sessionId, sessionId);

@@ -7,7 +7,7 @@ import {
 import { createCatalog, endpoint, isCli, lookup, solve } from "./catalog.ts";
 import { discover } from "./discovery.ts";
 import { DEFAULT_QUOTA_COOLDOWN_MS, DEFAULT_RATE_LIMIT_COOLDOWN_MS, DEFAULT_UPSTREAM_COOLDOWN_MS, parseRetryAfterMs } from "./failover.ts";
-import { deferred, ensure, frozen, name, RuntimeError, shape, text } from "./guard.ts";
+import { accountIdentity, deferred, ensure, frozen, name, RuntimeError, shape, text } from "./guard.ts";
 
 export type AttemptFiles = Readonly<{
   cwd: string; tmp: string; config(name: string, contents: string): string; dispose(): void;
@@ -36,7 +36,7 @@ export interface RuntimeFiles {
   profile(kind: ChannelKind, scope: string): Readonly<Record<string, string> & { HOME: string; vendor: string }>;
 }
 type Account = { profile: AccountProfile; secret: string | null; createdRevision: number; scope: string;
-  catalog?: readonly ModelDefinition[] };
+  catalog?: readonly ModelDefinition[]; identity?: string };
 type Slot = { id: string; current: string | null; generation: number; autoFailover?: boolean };
 type Settings = {
   productId: string; instanceId: string; revision: number; channels: ChannelDefinition[];
@@ -75,7 +75,7 @@ function validate(candidate: Settings, instance: string) {
   }
   const keys = new Set<string>();
   for (const entry of candidate.accounts) {
-    shape(entry, ["profile", "secret", "scope", "createdRevision", "catalog"]);
+    shape(entry, ["profile", "secret", "scope", "createdRevision", "catalog", "identity"]);
     const { profile: a, secret } = entry;
     shape(a, ["channel", "id", "auth", "proxyId"]);
     const channel = catalog.get(a.channel);
@@ -88,6 +88,7 @@ function validate(candidate: Settings, instance: string) {
       ensure(isCli(channel.kind));
       createCatalog([{ ...channel, models: entry.catalog }]);
     }
+    if (entry.identity !== undefined) ensure(isCli(channel.kind) && accountIdentity(entry.identity) === entry.identity);
     if (isCli(channel.kind)) {
       ensure(a.auth === (channel.kind === "antigravity" ? "google_official" : "managed") && secret === null,
         "private_login_required", "denied");
@@ -318,7 +319,7 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
       accounts: value.accounts.map(a => {
         const b = slot(a.profile.channel), state = cooldown(a.scope, now);
         return { ...a.profile, generation: b.generation, profileRef: a.scope, active: a.profile.id === b.current,
-          cooldownUntil: state?.until ?? null, cooldownReason: state?.reason ?? null,
+          identity: a.identity ?? null, cooldownUntil: state?.until ?? null, cooldownReason: state?.reason ?? null,
           configured: a.secret !== null || a.profile.auth === "anonymous" || verified.has(a.scope) };
       }) });
   }
@@ -529,26 +530,35 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
       !value.channels.some(c => c.kind === kind && live.get(c.id)?.size), "cli_busy", "busy");
     const done = deferred<void>();
     maintenance.set(kind, done);
-    function publish(scope: string, loggedIn: boolean | null, models?: readonly ModelDefinition[]) {
+    function publish(scope: string, loggedIn: boolean | null, models?: readonly ModelDefinition[], identity?: string | null) {
       ensure(maintenance.get(kind) === done, "stale_cli", "conflict");
       const next = structuredClone(value);
       const account = next.accounts.find(a => a.scope === scope);
       ensure(account && providerKind(account.profile.channel) === kind, "stale_account", "conflict");
-      if (models?.length && loggedIn) {
+      const clean = loggedIn ? accountIdentity(identity) : null;
+      const syncModels = Boolean(loggedIn && models?.length);
+      const syncIdentity = Boolean(loggedIn && models !== undefined && clean && account.identity !== clean);
+      const clearIdentity = loggedIn === false && account.identity !== undefined;
+      if (syncModels || syncIdentity || clearIdentity) {
         ensure(!saving, "switch_pending", "busy");
-        const binding = next.bindings.find(b => b.id === account.profile.channel);
-        const channel = next.channels.find(c => c.id === account.profile.channel);
-        ensure(binding && channel);
-        // Probing another profile must not change the active account's capabilities.
-        account.catalog = models;
         next.revision++;
-        if (binding.current === account.profile.id) {
-          binding.generation = next.revision;
-          replace(next.channels, { ...channel, models }, c => c.id === channel.id);
+        if (syncModels && models) {
+          const binding = next.bindings.find(b => b.id === account.profile.channel);
+          const channel = next.channels.find(c => c.id === account.profile.channel);
+          ensure(binding && channel);
+          // Probing another profile must not change the active account's capabilities.
+          account.catalog = models;
+          if (binding.current === account.profile.id) {
+            binding.generation = next.revision;
+            replace(next.channels, { ...channel, models }, c => c.id === channel.id);
+          }
         }
+        if (syncIdentity && clean) account.identity = clean;
+        if (clearIdentity) delete account.identity;
         validate(next, instanceId);
         files.save(JSON.stringify(next));
         value = next;
+        notify(account.profile.channel);
       }
       if (loggedIn) verified.add(scope); else verified.delete(scope);
       if (loggedIn) loggedOut.delete(scope); else if (loggedIn === false) loggedOut.add(scope);

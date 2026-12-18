@@ -10,6 +10,13 @@ interface DemoStateAccess {
   readonly set: (next: ConsoleProjection) => void;
 }
 
+function demoIdentityForCli(kind: CliChannelKind): string | null {
+  if (kind === "antigravity") return "demo-google@example.com";
+  if (kind === "codex") return "demo-openai@example.com";
+  if (kind === "claude-code") return "demo-claude@example.com";
+  return null;
+}
+
 export function createDemoCliSim(access: DemoStateAccess) {
   const timers = new Map<CliChannelKind, number[]>();
 
@@ -132,6 +139,7 @@ export function createDemoCliSim(access: DemoStateAccess) {
                 lastCheckedAt: prev?.lastCheckedAt ?? null,
                 modelCount: prev?.modelCount ?? 0,
                 error: null,
+                identity: prev?.identity ?? null,
                 models: prev?.models ?? [],
                 ...(kind === "codex" ? { credentialsPresent: prev?.credentialsPresent ?? false } : {}),
               },
@@ -143,6 +151,7 @@ export function createDemoCliSim(access: DemoStateAccess) {
         const latest = access.get();
         if (!latest.cliStatus || !latest.runtimeView) return;
         const models = demoModelsForCliKind(kind);
+        const identity = demoIdentityForCli(kind);
         const isActive = latest.runtimeView.accounts.some(a => a.channel === channel && a.id === accountId && a.active);
         access.set({
           ...latest,
@@ -150,7 +159,7 @@ export function createDemoCliSim(access: DemoStateAccess) {
             ...latest.runtimeView,
             revision: latest.runtimeView.revision + 1,
             accounts: latest.runtimeView.accounts.map(a =>
-              a.channel === channel && a.id === accountId ? { ...a, configured: true } : a,
+              a.channel === channel && a.id === accountId ? { ...a, configured: true, identity } : a,
             ),
             channels: isActive
               ? latest.runtimeView.channels.map(c => (c.id === channel ? { ...c, models } : c))
@@ -165,7 +174,7 @@ export function createDemoCliSim(access: DemoStateAccess) {
                 ...latest.cliStatus[kind].accounts,
                 [key]: {
                   loggedIn: true, state: "logged_in", lastCheckedAt: Date.now(),
-                  modelCount: models.length, error: null, models,
+                  modelCount: models.length, error: null, identity, models,
                   ...(kind === "codex" ? { credentialsPresent: true } : {}),
                 },
               },
@@ -200,6 +209,7 @@ export function createDemoCliSim(access: DemoStateAccess) {
                 lastCheckedAt: Date.now(),
                 modelCount: prev?.modelCount ?? 0,
                 error: "cancelled",
+                identity: prev?.identity ?? null,
                 models: prev?.models ?? [],
               },
             },
@@ -229,7 +239,7 @@ export function createDemoCliSim(access: DemoStateAccess) {
                 ...cur.accounts,
                 [key]: {
                   loggedIn: false, state: "logged_out", lastCheckedAt: now,
-                  modelCount: 0, error: "login_required", models: [],
+                  modelCount: 0, error: "login_required", identity: null, models: [],
                 },
               },
             },
@@ -238,16 +248,21 @@ export function createDemoCliSim(access: DemoStateAccess) {
         return { status: access.get().cliStatus!, projection: access.get() };
       }
       const models = demoModelsForCliKind(kind);
+      const identity = prev.identity ?? demoIdentityForCli(kind);
       const isActive = st.runtimeView.accounts.some(a => a.channel === channel && a.id === accountId && a.active);
+      const nextAccounts = st.runtimeView.accounts.map(a =>
+        a.channel === channel && a.id === accountId ? { ...a, identity } : a,
+      );
       access.set({
         ...st,
-        runtimeView: syncChannel && isActive
-          ? {
-              ...st.runtimeView,
-              revision: st.runtimeView.revision + 1,
-              channels: st.runtimeView.channels.map(c => (c.id === channel ? { ...c, models } : c)),
-            }
-          : st.runtimeView,
+        runtimeView: {
+          ...st.runtimeView,
+          revision: st.runtimeView.revision + 1,
+          accounts: nextAccounts,
+          channels: syncChannel && isActive
+            ? st.runtimeView.channels.map(c => (c.id === channel ? { ...c, models } : c))
+            : st.runtimeView.channels,
+        },
         cliStatus: {
           ...st.cliStatus,
           [kind]: {
@@ -256,7 +271,7 @@ export function createDemoCliSim(access: DemoStateAccess) {
               ...cur.accounts,
               [key]: {
                 loggedIn: true, state: "logged_in", lastCheckedAt: now,
-                modelCount: models.length, error: null, models,
+                modelCount: models.length, error: null, identity, models,
                 ...(kind === "codex" ? { credentialsPresent: true } : {}),
               },
             },
@@ -278,7 +293,7 @@ export function createDemoCliSim(access: DemoStateAccess) {
           ...st.runtimeView,
           revision: st.runtimeView.revision + 1,
           accounts: st.runtimeView.accounts.map(a =>
-            a.channel === channel && a.id === accountId ? { ...a, configured: false } : a,
+            a.channel === channel && a.id === accountId ? { ...a, configured: false, identity: null } : a,
           ),
         },
         cliStatus: {
@@ -289,7 +304,7 @@ export function createDemoCliSim(access: DemoStateAccess) {
               ...cur.accounts,
               [key]: {
                 loggedIn: false, state: "logged_out", lastCheckedAt: Date.now(),
-                modelCount: 0, error: null, models: [],
+                modelCount: 0, error: null, identity: null, models: [],
                 ...(kind === "codex" ? { credentialsPresent: false } : {}),
               },
             },

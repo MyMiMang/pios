@@ -68,6 +68,11 @@ if (kind === "antigravity" && args[0] === "models") {
   console.log("reason-xhigh\tReason (xhigh)\nreason-max\tReason (Max)\nsingle-high\tUnrelated");
   process.exit(0);
 }
+if (kind === "antigravity" && args.join(" ") === "login --status") {
+  if (!loggedIn) process.exit(1);
+  console.log(`Signed in as ${mode("bad-identity") ? "sk-leaked-secret" : "agy-user@example.invalid"} (Google OAuth).`);
+  process.exit(0);
+}
 if (kind === "opencode" && args.join(" ") === "auth list") {
   console.error(loggedIn ? "└  \x1b[32m1 credential\x1b[0m" : "└  0 credentials");
   process.exit(0);

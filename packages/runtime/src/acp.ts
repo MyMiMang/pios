@@ -1,4 +1,4 @@
-import { PRODUCT_MANIFEST as product, type Usage } from "../../contracts/src/index.ts";
+import { PRODUCT_MANIFEST as product, type ChannelDefinition, type Usage } from "../../contracts/src/index.ts";
 import { runChild, type CliClient, type Launch } from "./cli-child.ts";
 import { classifyQuotaSignal } from "./failover.ts";
 import { RuntimeError, count, ensure, isObj, object, text, type Obj } from "./guard.ts";
@@ -10,7 +10,7 @@ function values(option: Obj) {
   return options(option.options).flatMap(row => row.value !== undefined ? [row.value] : options(row.options).map(o => o.value));
 }
 
-async function select(client: CliClient, created: Obj, sessionId: string, ctx: ModelContext) {
+async function select(client: CliClient, created: Obj, sessionId: string, ctx: ModelContext, channel: ChannelDefinition) {
   const { model, thinking } = ctx.modelRoute.sent;
   const native = ctx.modelRoute.transport === "antigravity";
   let choices = options(created.configOptions);
@@ -23,16 +23,26 @@ async function select(client: CliClient, created: Obj, sessionId: string, ctx: M
     if (echoed != null) ensure(echoed === value, "option_not_applied", "stale_version");
     if (refreshed.length) choices = refreshed;
   }
+  let usedFamilyId = false;
   const modelOption = choices.find(o => o.category === "model" || o.id === "model");
-  if (modelOption) await set(modelOption, model);
-  else {
+  if (modelOption) {
+    const allowed = values(modelOption);
+    if (allowed.includes(model)) await set(modelOption, model);
+    else if (native && thinking) {
+      const def = channel.models.find(m => m.platform === process.platform &&
+        m.family && Object.hasOwn(m.family.variants, thinking) && m.family.variants[thinking] === model);
+      ensure(def && allowed.includes(def.id), "unsupported_option", "stale_version");
+      usedFamilyId = true;
+      await set(modelOption, def.id);
+    } else throw new RuntimeError("unsupported_option", "stale_version");
+  } else {
     const models = object(created.models);
     ensure(options(models.availableModels).some(m => m.modelId === model), "model_unavailable", "unavailable");
     if (models.currentModelId !== model) await client.request("session/set_model", { sessionId, modelId: model });
   }
   const effort = choices.find(o => o.category === "thought_level" || o.id === "effort" || o.id === "thought_level");
-  // A confirmed full variant id carries its own level; never guess a sibling or a nearest option.
-  if (thinking && (effort || !native)) {
+  // A confirmed full variant id carries its own level; a split family id requires an explicit thought_level option.
+  if (thinking && (usedFamilyId || effort || !native)) {
     ensure(effort, "stale_thinking", "stale_version");
     await set(effort, thinking);
   }
@@ -57,7 +67,7 @@ export async function runAcp(ctx: ModelContext, io: AdapterIO, launch: Launch, a
         cwd: ctx.workspaceRoot, mcpServers: access ? [mcp(access)] : [],
       }));
       const sessionId = text(created.sessionId);
-      await select(client, created, sessionId, ctx);
+      await select(client, created, sessionId, ctx, io.account.channel);
       const prompt: Obj[] = [{ type: "text", text: native ? io.system + "\n" + io.prompt : io.prompt }];
       for (const img of io.images) prompt.push({ type: "image", data: img.base64, mimeType: img.mediaType });
       let counts: Usage | undefined;

@@ -283,8 +283,9 @@ for (const channel of CLI_KINDS) test(channel + "：空目录开户、独立登�
     const log = readFileSync(join(tmp, "observed"), "utf8");
     assert(!/session\/prompt|thread\/start|turn\/start|^user$/m.test(log));
     assert.deepEqual(pending(tmp), []);
-    assert([final, view, ok(await call({ kind: "stream.after", cursor: 0 }))].every(item =>
-      !/simulated-credential|private@example|auth\.json|private-relay/.test(JSON.stringify(item))));
+    const stream = ok(await call({ kind: "stream.after", cursor: 0 }));
+    assert([final, view, stream].every(item => !/simulated-credential|auth\.json|private-relay/.test(JSON.stringify(item))));
+    assert(!/example\.invalid/.test(JSON.stringify(stream)));
     assert.deepEqual(terminals, ["opencode", "antigravity"].includes(channel) ? [channel] : []);
     const peek = ok(await call({ kind: "cli.probe", ...target, syncChannel: false }));
     assert.equal(peek.runtimeView.revision, view.revision);

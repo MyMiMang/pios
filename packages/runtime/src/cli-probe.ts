@@ -3,7 +3,7 @@ import { requiresLogin, type CliClient } from "./cli-child.ts";
 import { cliModels, googleModels, openCodeModels } from "./cli-models.ts";
 import { probeAuthList, probeRpc, probeText, runLogin, withProfile, type ProcessSpec, type Profile } from "./cli-process.ts";
 import { codexServerArgs, initializeCodex } from "./codex.ts";
-import { ensure, isObj, object, parse, RuntimeError, text, type Obj } from "./guard.ts";
+import { accountIdentity, ensure, isObj, object, parse, RuntimeError, text, type Obj } from "./guard.ts";
 import type { RuntimeFiles } from "./settings.ts";
 import { terminalLogin, type TerminalAuth } from "./terminal-auth.ts";
 
@@ -21,9 +21,12 @@ export async function login(files: RuntimeFiles, profile: Profile, signal: Abort
   });
 }
 
-type Result = Readonly<{ loggedIn: boolean; models: readonly ModelDefinition[] }>;
+type Result = Readonly<{ loggedIn: boolean; models: readonly ModelDefinition[]; identity: string | null }>;
 type Command = (flags: readonly string[]) => ProcessSpec;
-const absent: Result = { loggedIn: false, models: [] };
+const absent: Result = { loggedIn: false, models: [], identity: null };
+function identityFrom(data: Obj): string | null {
+  return accountIdentity((isObj(data.account) ? data.account.email : undefined) ?? data.email);
+}
 
 function authInfo(data: Obj): boolean | undefined {
   if (data.authRequired === true || data.loginRequired === true || data.authenticated === false ||
@@ -42,13 +45,14 @@ async function probeCodex(rpc: CliClient): Promise<Result> {
   await initializeCodex(rpc);
   const auth = object(await rpc.request("account/read", { refreshToken: false }));
   if (authInfo(auth) !== true) return absent;
+  const identity = identityFrom(auth);
   const rows: unknown[] = [], seen = new Set<string>();
   let cursor: string | null = null;
   for (let page = 0; page < 10; page++) {
     const result = object(await rpc.request("model/list", cursor ? { cursor } : {}));
     ensure(Array.isArray(result.data), "bad_catalog", "probe_failed");
     rows.push(...result.data);
-    if (!result.nextCursor) return { loggedIn: true, models: cliModels("codex", rows) };
+    if (!result.nextCursor) return { loggedIn: true, models: cliModels("codex", rows), identity };
     cursor = text(result.nextCursor, 4096);
     ensure(!seen.has(cursor), "catalog_loop", "probe_failed");
     seen.add(cursor);
@@ -74,16 +78,21 @@ async function probeClaude(command: Command, signal: AbortSignal): Promise<Resul
       ensure(reply.subtype === "success", "probe_failed", "probe_failed");
       const nested = isObj(reply.response) ? reply.response : undefined;
       const outer = authInfo(reply), inner = nested && authInfo(nested);
-      return { models: nested?.models ?? reply.models,
+      const identity = (nested && identityFrom(nested)) ?? identityFrom(reply);
+      return { models: nested?.models ?? reply.models, identity,
         loggedIn: outer === false || inner === false ? false : inner ?? outer };
     }
   });
   // A model menu alone can be returned before sign-in.
-  let known = info.loggedIn;
-  if (known === undefined) known = authInfo(parse(await probeText(command(["auth", "status", "--json"]), signal)));
+  let known = info.loggedIn, identity = info.identity;
+  if (known === undefined) {
+    const status = parse(await probeText(command(["auth", "status", "--json"]), signal));
+    known = authInfo(status);
+    identity ??= identityFrom(status);
+  }
   if (!known) return absent;
   ensure(Array.isArray(info.models), "bad_catalog", "probe_failed");
-  return { loggedIn: true, models: cliModels("claude-code", info.models) };
+  return { loggedIn: true, models: cliModels("claude-code", info.models), identity };
 }
 
 async function probeAcp(command: Command, native: boolean, signal: AbortSignal): Promise<Result> {
@@ -104,12 +113,17 @@ async function probeAcp(command: Command, native: boolean, signal: AbortSignal):
   if (!created) return absent;
   if (native) {
     const found = googleModels(listing);
-    return { loggedIn: true, models: found.length ? found :
-      googleModels(openCodeModels(created.session).map(m => m.id).join("\n")) };
+    const status = await probeText(command(["login", "--status"]), signal).catch((error: unknown) => {
+      if (signal.aborted) throw error;
+      return "";
+    });
+    const match = /Signed in as\s+([^\s()]+)/i.exec(status);
+    return { loggedIn: true, identity: accountIdentity(match?.[1]),
+      models: found.length ? found : googleModels(openCodeModels(created.session).map(m => m.id).join("\n")) };
   }
   // OpenCode can start with only a public catalog and no authorized provider.
   if (!created.authenticated && !await probeAuthList(command(["auth", "list"]), signal)) return absent;
-  return { loggedIn: true, models: openCodeModels(created.session) };
+  return { loggedIn: true, models: openCodeModels(created.session), identity: null };
 }
 
 /** Probe allows metadata and authentication requests only. It never creates a model turn. */

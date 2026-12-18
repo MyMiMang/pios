@@ -48,6 +48,7 @@ export type RuntimeView = Readonly<{
   failover: Readonly<Record<string, boolean>>;
   accounts: readonly (AccountProfile & Readonly<{
     active: boolean; generation: number; configured: boolean; profileRef: string;
+    readonly identity?: string | null;
     cooldownUntil: number | null; cooldownReason: AccountCooldownReason | null;
   }>)[];
   proxies: readonly ProxyProfile[];
@@ -94,7 +95,7 @@ export type InstallProgress = Readonly<{
 export type CliAccountStatus = Readonly<{
   loggedIn: boolean; state: "unknown" | "logging_in" | "probing" | "logged_in" | "logged_out" | "error";
   lastCheckedAt: number | null; modelCount: number; error: import("./ipc.ts").ErrorCode | null;
-  credentialsPresent?: boolean; models: readonly ModelDefinition[];
+  readonly identity?: string | null; credentialsPresent?: boolean; models: readonly ModelDefinition[];
 }>;
 export type CliChannelStatus = Readonly<{
   installed: boolean; version: string | null; availableVersion: string | null;

@@ -5,7 +5,7 @@ import {
 } from "@pios/contracts";
 import { isConsoleApiError, persistentFailureCode } from "../api/ipc-errors.ts";
 import { CLI_TOOL_LIST, suggestUniqueChannelId } from "../api/model-presets.ts";
-import { channelName } from "../api/catalog.ts";
+import { channelName, resolveAccountLabel } from "../api/catalog.ts";
 import type { ChannelUpdateChange, ConsoleProjection, ConsoleTransport } from "../api/types.ts";
 
 export type ApiCallOutcome<T> =
@@ -167,7 +167,7 @@ export function useModelWorkbenchActions({
       setData(next);
       showToast(
         accountId
-          ? `已清除账号「${accountId}」的冷却状态（仅恢复尝试，不代表服务商额度已恢复）`
+          ? `已清除账号「${resolveAccountLabel(next.runtimeView ?? data?.runtimeView, channel, accountId)}」的冷却状态（仅恢复尝试，不代表服务商额度已恢复）`
           : `已清除「${channelName(next.runtimeView, channel)}」全部账号的冷却状态（仅恢复尝试，不代表服务商额度已恢复）`,
       );
       return true;
@@ -177,7 +177,7 @@ export function useModelWorkbenchActions({
     } finally {
       setCliBusyKey(null);
     }
-  }, [transport, setData, showToast, handleApiError]);
+  }, [transport, data?.runtimeView, setData, showToast, handleApiError]);
 
   // Low-frequency 1.5s backup polling whenever any CLI install/login/probe job is active.
   const isJobRunning = hasActiveCliJob(effectiveCliStatus);
@@ -405,13 +405,16 @@ export function useModelWorkbenchActions({
         rv = afterCh;
         targetChannel = nextId;
       }
+      const existingLabel = resolveAccountLabel(rv, targetChannel, cleanAcc);
+      const isDefaultSlot = cleanAcc === "main" || cleanAcc === "account" || cleanAcc.startsWith("account-");
+      const toastLabel = existingLabel !== cleanAcc ? existingLabel : (isDefaultSlot ? null : cleanAcc);
       const afterAcc = await changeRuntimeSettings(
         {
           kind: "account.put",
           expectedRevision: rv.revision,
           account: { channel: targetChannel, id: cleanAcc, auth: meta.authType, proxyId },
         },
-        startLogin ? undefined : `已添加独立账号「${cleanAcc}」`,
+        startLogin ? undefined : (toastLabel ? `已添加独立账号「${toastLabel}」` : "已添加独立隔离账号"),
       );
       if (!afterAcc) return false;
       if (startLogin && effectiveCliStatus?.[kind].installed && transport?.startCliLogin) {
@@ -447,8 +450,15 @@ export function useModelWorkbenchActions({
       const accEntry = ch && CLI_KINDS.includes(ch.kind as CliChannelKind)
         ? res.status[ch.kind as CliChannelKind].accounts[`${channel}:${accountId}`]
         : undefined;
+      const probedIdentity = accEntry?.identity?.trim()
+        || res.projection.runtimeView?.accounts.find(a => a.channel === channel && a.id === accountId)?.identity?.trim()
+        || null;
       if (accEntry?.loggedIn) {
-        showToast(`已核实登录，同步到 ${accEntry.modelCount} 个可用模型。`);
+        showToast(
+          probedIdentity
+            ? `已核实账号「${probedIdentity}」，同步到 ${accEntry.modelCount} 个可用模型。`
+            : `已核实登录，同步到 ${accEntry.modelCount} 个可用模型。`,
+        );
       } else {
         showToast("当前账号尚未登录，请先点「登录」完成官方授权。");
       }
@@ -463,13 +473,19 @@ export function useModelWorkbenchActions({
 
   const logoutCli = useCallback(async (channel: string, accountId: string): Promise<boolean> => {
     if (!transport?.logoutCli) return false;
+    const ch = data?.runtimeView?.channels.find(c => c.id === channel);
+    const liveId = ch && CLI_KINDS.includes(ch.kind as CliChannelKind)
+      ? effectiveCliStatus?.[ch.kind as CliChannelKind].accounts[`${channel}:${accountId}`]?.identity?.trim()
+      : null;
+    const resolved = resolveAccountLabel(data?.runtimeView, channel, accountId);
+    const label = resolved !== accountId ? resolved : (liveId || accountId);
     setCliBusyKey(`logout:${channel}:${accountId}`);
     try {
       const next = await transport.logoutCli(channel, accountId);
       prevActiveRef.current = hasActiveCliJob(next);
       applyCliStatus(next);
       await refreshRuntimeAndProjection();
-      showToast(`已退出账号「${accountId}」的独立登录，不影响电脑里的其它程序。`);
+      showToast(`已退出账号「${label}」的独立登录，不影响电脑里的其它程序。`);
       return true;
     } catch (err) {
       await handleApiError(err);
@@ -477,7 +493,7 @@ export function useModelWorkbenchActions({
     } finally {
       setCliBusyKey(null);
     }
-  }, [transport, applyCliStatus, refreshRuntimeAndProjection, showToast, handleApiError]);
+  }, [transport, data?.runtimeView, effectiveCliStatus, applyCliStatus, refreshRuntimeAndProjection, showToast, handleApiError]);
 
   return {
     cliStatus: effectiveCliStatus,

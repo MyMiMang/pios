@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { AccountCooldownReason, RuntimeView } from "@pios/contracts";
-import { channelName } from "../api/catalog.ts";
+import { accountDisplayName, channelName } from "../api/catalog.ts";
 import type { ModelWorkbenchActions } from "../state/useModelWorkbenchActions.ts";
 
 interface ChannelFailoverPanelProps {
@@ -159,6 +159,7 @@ export function ChannelFailoverPanel({
                 : 0;
               const isCooling = acc.cooldownUntil !== null && remSec > 0;
               const coolCls = describeAccountCooldown(acc.cooldownReason).tagClass;
+              const displayName = accountDisplayName(acc);
 
               return (
                 <div
@@ -170,7 +171,7 @@ export function ChannelFailoverPanel({
                     {channelAccounts.length >= 2 && (
                       <span className="failover-rank tabular">#{idx + 1}</span>
                     )}
-                    <strong className="failover-acc-id">{acc.id}</strong>
+                    <strong className="failover-acc-id">{displayName}</strong>
                     {acc.active && <span className="tag tag-ok">当前首选</span>}
                     {isCooling ? (
                       <span
@@ -202,7 +203,7 @@ export function ChannelFailoverPanel({
                           type="button"
                           className="btn btn-sm btn-ghost"
                           data-failover-up={`${channelId}:${acc.id}`}
-                          aria-label={`上移 ${acc.id}`}
+                          aria-label={`上移 ${displayName}`}
                           disabled={busy || idx === 0}
                           onClick={() => handleMove(idx, -1)}
                         >
@@ -212,7 +213,7 @@ export function ChannelFailoverPanel({
                           type="button"
                           className="btn btn-sm btn-ghost"
                           data-failover-down={`${channelId}:${acc.id}`}
-                          aria-label={`下移 ${acc.id}`}
+                          aria-label={`下移 ${displayName}`}
                           disabled={busy || idx === channelAccounts.length - 1}
                           onClick={() => handleMove(idx, 1)}
                         >

@@ -305,3 +305,45 @@ test("子进程等待私有工具回包不计为模型卡死；真实空转仍�
   const third = turn(silent, chooseAgy, ["department.view"]);
   await assert.rejects(third.session.execute(third.input), /cli_timeout/);
 });
+
+test("反重力 1.6.0 拆分 configOptions：按目录精确映射主家族 ID 后设 thought_level，缺档或移除思考项绝不降档", async t => {
+  const solo = model("solo", { requiresIsolatedHome: true, nativeExecution: true, history: "unknown" });
+  const splitChannel: ChannelDefinition = { id: "loop", kind: "antigravity", models: [agy, solo] };
+
+  const h = cli(t, "split");
+  await configure(h.runtime, splitChannel);
+  const { session, input } = turn(h, chooseAgy, ["department.view"]);
+  const got = await session.execute(input);
+  const raw = obj(JSON.parse(got.text));
+  assert.deepEqual(raw.steps, [["model", "family"], ["thought_level", "high"]]);
+  assert.equal(raw.model, "family");
+  assert.equal(raw.thought_level, "high");
+  assert.equal(raw.bridge, true);
+
+  // Independent model without family/thinking still selects directly when thought_level is removed.
+  const soloEnv = cli(t, "split");
+  await configure(soloEnv.runtime, splitChannel);
+  const soloRun = turn(soloEnv, selection({ model: "solo" }), ["department.view"]);
+  const soloOut = await soloRun.session.execute(soloRun.input);
+  assert.deepEqual(obj(JSON.parse(soloOut.text)).steps, [["model", "solo"]]);
+
+  // Even when modelOption.currentValue already matches family id, thought_level must still be applied.
+  const same = cli(t, "split-current");
+  await configure(same.runtime, splitChannel);
+  const cur = turn(same, chooseAgy, ["department.view"]);
+  const curOut = obj(JSON.parse((await cur.session.execute(cur.input)).text));
+  assert.deepEqual(curOut.steps, [["thought_level", "high"]]);
+  assert.equal(curOut.thought_level, "high");
+
+  // Missing thought_level after switching to family id must fail closed with stale_thinking.
+  const missing = cli(t, "split-no-effort");
+  await configure(missing.runtime, splitChannel);
+  const noEffort = turn(missing, chooseAgy);
+  await assert.rejects(noEffort.session.execute(noEffort.input), /stale_thinking/);
+
+  // Target level absent from refreshed thought_level options must fail closed with unsupported_option.
+  const stale = cli(t, "split-stale-effort");
+  await configure(stale.runtime, splitChannel);
+  const badLevel = turn(stale, chooseAgy);
+  await assert.rejects(badLevel.session.execute(badLevel.input), /unsupported_option/);
+});

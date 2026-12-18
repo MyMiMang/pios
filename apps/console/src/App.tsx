@@ -111,7 +111,7 @@ export function App() {
   const viewTitle = NAV_ITEMS.find(n => n.id === app.view)?.label ?? "聊天";
 
   return (
-    <ChannelDirectory.Provider value={data.runtimeView ? { channels: data.runtimeView.channels } : null}>
+    <ChannelDirectory.Provider value={data.runtimeView ? { channels: data.runtimeView.channels, accounts: data.runtimeView.accounts } : null}>
       {app.settingsOpen ? (
         <SettingsWorkbench
           isDemo={isDemo}

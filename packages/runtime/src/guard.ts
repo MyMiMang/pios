@@ -50,6 +50,15 @@ export const modelId = (value: unknown) => {
 };
 export const count = (v: unknown): number | null => Number.isSafeInteger(v) && typeof v === "number" && v >= 0 ? v : null;
 
+const BAD_IDENTITY = /[\s\p{Cc}\p{Cf}\u202a-\u202e\u2066-\u2069/\\]/u;
+const SECRET_IDENTITY = /^(?:sk-|ya29\.|eyJ|gh[pousr]_|xox[baprs]-|bearer$)/i;
+export function accountIdentity(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const clean = value.trim();
+  if (!clean || clean.length > 160 || BAD_IDENTITY.test(clean) || SECRET_IDENTITY.test(clean)) return null;
+  return clean;
+}
+
 export function deferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (reason?: unknown) => void;

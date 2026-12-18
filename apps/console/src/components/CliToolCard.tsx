@@ -2,6 +2,7 @@ import { useState } from "react";
 import type {
   CliChannelStatus, ModelDefinition, ModelRef, RuntimeView,
 } from "@pios/contracts";
+import { accountDisplayName } from "../api/catalog.ts";
 import { formatCliInlineError, isNetworkFailureCode } from "../api/ipc-errors.ts";
 import {
   formatBytesMB, formatCapabilityBadges, formatCheckedTime, formatCliAccountBadge,
@@ -20,6 +21,11 @@ interface CliToolCardProps {
   readonly allowedModelKeys?: ReadonlySet<string> | undefined;
   readonly execModelKey?: string | undefined;
   readonly onToggleCompanyModel?: ((provider: string, model: string) => Promise<void>) | undefined;
+}
+
+function isDefaultSlotId(id: string): boolean {
+  const lower = id.toLowerCase();
+  return lower === "main" || lower === "account" || lower.startsWith("account-") || lower.startsWith("work");
 }
 
 export function CliToolCard({
@@ -64,15 +70,15 @@ export function CliToolCard({
 
   const handleOpenAddAcc = () => {
     if (!showAddAcc) {
-      const existingAccIds = accounts.map(a => a.id);
-      setNewAccId(suggestUniqueChannelId("work", existingAccIds));
+      setNewAccId("");
       setNewAccProxyId(null);
     }
     setShowAddAcc(v => !v);
   };
 
   const handleCreateAccount = async (startLogin: boolean) => {
-    const ok = await actions.quickAddCliAccount(meta.kind, newAccId, newAccProxyId, startLogin);
+    const slotId = newAccId.trim() || suggestUniqueChannelId("account", accounts.map(a => a.id));
+    const ok = await actions.quickAddCliAccount(meta.kind, slotId, newAccProxyId, startLogin);
     if (ok) {
       setShowAddAcc(false);
       setNewAccId("");
@@ -148,6 +154,13 @@ export function CliToolCard({
   };
 
   const componentError = !hasBusyOp ? formatCliInlineError(status?.error ?? null) : null;
+  const supportsIdentity = meta.kind === "antigravity" || meta.kind === "codex" || meta.kind === "claude-code";
+  const loggingInAcc = isLoggingIn && status?.channel && status.accountId
+    ? accounts.find(a => a.channel === status.channel && a.id === status.accountId)
+    : undefined;
+  const loggingInIdentity = loggingInAcc?.identity?.trim()
+    || (status?.channel && status.accountId ? status.accounts[`${status.channel}:${status.accountId}`]?.identity?.trim() : "")
+    || null;
 
   return (
     <article className="cli-tool-card" data-cli-card={meta.kind}>
@@ -213,7 +226,7 @@ export function CliToolCard({
           <div className="cli-login-banner-body">
             <span className="dot accent stream-dot" />
             <div>
-              <strong>正在登录账号「{status.accountId}」</strong>
+              <strong>{loggingInIdentity ? `正在登录账号「${loggingInIdentity}」` : "正在登录独立隔离账号"}</strong>
               <div>{meta.loginGuide}</div>
             </div>
           </div>
@@ -284,6 +297,12 @@ export function CliToolCard({
               const isThisProbing = isProbing && status?.channel === acc.channel && status.accountId === acc.id;
               const accErr = !isThisLoggingIn && !isThisProbing ? formatCliInlineError(accSt?.error ?? null) : null;
               const hasLocalAuth = Boolean(accSt?.loggedIn || acc.configured || accSt?.credentialsPresent);
+              const realIdentity = acc.identity?.trim() || accSt?.identity?.trim() || null;
+              const displayName = accountDisplayName(acc, accSt?.identity);
+              const showNoteTag = Boolean(realIdentity && acc.id !== realIdentity && !isDefaultSlotId(acc.id));
+              const identityHint = !realIdentity && supportsIdentity
+                ? (hasLocalAuth ? "点「刷新模型」或「检测状态」即可自动读取真实账号 ID" : "登录完成后自动显示真实账号 ID")
+                : null;
               const cool = acc.cooldownUntil !== null && acc.cooldownUntil > Date.now()
                 ? describeAccountCooldown(acc.cooldownReason)
                 : null;
@@ -292,7 +311,8 @@ export function CliToolCard({
                 <div key={accKey} className="cli-account-row" data-cli-account={accKey}>
                   <div className="cli-account-info">
                     <div className="saved-channel-title-row">
-                      <strong>{acc.id}</strong>
+                      <strong>{displayName}</strong>
+                      {showNoteTag && <span className="tag">备注：{acc.id}</span>}
                       {acc.active && <span className="tag tag-ok">当前首选</span>}
                       {cool && (
                         <span className={`tag ${cool.tagClass}`}>
@@ -308,6 +328,7 @@ export function CliToolCard({
                     </div>
                     <div className="cli-account-meta">
                       <span>上次检测：{formatCheckedTime(accSt?.lastCheckedAt ?? null)}</span>
+                      {identityHint && <span>· {identityHint}</span>}
                       {accErr && <span className="cli-account-err">· {accErr}</span>}
                       {accErr && isNetworkFailureCode(accSt?.error ?? null) && (
                         <GoToProxyButton scope={`cli-${accKey}`} ghost label="配置固定代理" />
@@ -363,7 +384,7 @@ export function CliToolCard({
                                 accountId: acc.id,
                                 drain: "wait",
                               },
-                              `已将「${acc.id}」设为当前使用账号`,
+                              `已将「${displayName}」设为当前使用账号`,
                             )}
                           >
                             设为当前使用
@@ -392,7 +413,7 @@ export function CliToolCard({
                               channel: acc.channel,
                               accountId: acc.id,
                             },
-                            `已移除独立账号「${acc.id}」`,
+                            `已移除独立账号「${displayName}」`,
                           )}
                         >
                           移除账号
@@ -420,7 +441,7 @@ export function CliToolCard({
             <div className="api-section-label">添加新的独立隔离账号（不同账号可绑定不同代理，互不串号）</div>
             <div className="form-grid-2">
               <label className="field-label">
-                <span>账号备注</span>
+                <span>账号备注（可选，登录后自动显示真实账号 ID）</span>
                 <input
                   type="text"
                   className="text-input"
@@ -429,7 +450,7 @@ export function CliToolCard({
                   spellCheck={false}
                   value={newAccId}
                   onChange={e => setNewAccId(e.target.value)}
-                  placeholder="例如 jp-work 或 backup-2"
+                  placeholder="可留空，或填简短备注如 work-2"
                 />
               </label>
               <div className="field-label">

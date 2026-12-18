@@ -1,5 +1,5 @@
 import { createContext } from "react";
-import type { RuntimeView } from "@pios/contracts";
+import type { ChannelNames } from "../api/catalog.ts";
 
-/** Only channel labels are needed by nested receipts and the memory model picker. */
-export const ChannelDirectory = createContext<Pick<RuntimeView, "channels"> | null>(null);
+/** Channel and account display labels for nested receipts and the memory model picker. */
+export const ChannelDirectory = createContext<ChannelNames | null>(null);

@@ -19,7 +19,7 @@ export type { ModelRouteSnapshot, ChannelCapabilities } from "../../contracts/sr
 export * from "./protocol.ts";
 export { endpoint, channelDefinition, createCatalog, lookup, solve } from "./catalog.ts";
 export { createAccounts, fixedEgress, type RuntimeFiles } from "./settings.ts";
-export { RuntimeError } from "./guard.ts";
+export { accountIdentity, RuntimeError } from "./guard.ts";
 export { normalizeApiEndpoint, modelsListUrl } from "./discovery.ts";
 export { allowedTools, assertTool, validateArguments } from "./policy.ts";
 export { createRunSession } from "./session.ts";
