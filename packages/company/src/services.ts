@@ -18,7 +18,7 @@ import { requestRevision, revisionSource } from "./revisions.ts";
 import { askTool, beginTool, browserView, endTool, recordBrowser, scenes, setToolsPolicy, toolsPolicy } from "./tools.ts";
 import { dispatchRun, failRun, finishRun, queueRun, saveCheckpoint } from "./runs.ts";
 import { addDependency, assignDepartment, openMission, staffAndAssign } from "./tasks.ts";
-import { getConsoleSnapshot, getDepartmentViews, getEventsAfter, getMissionTree, listArtifacts } from "./views.ts";
+import { getConsoleSnapshot, getDepartmentViews, getEventsAfter, getMissionTree, listArtifacts, listSegmentMessages } from "./views.ts";
 
 function startRun(l: Ledger, request: RunInput) {
   return dispatchRun(l, queueRun(l, request).id);
@@ -89,5 +89,6 @@ export function services(base: Ledger) {
     getRole: query(role), getRoleVersion: query(version), getMessage: query(message), getRun: query(run),
     getConsoleSnapshot: query(getConsoleSnapshot), getDepartmentViews: query(getDepartmentViews),
     getMissionTree: query(getMissionTree), getEventsAfter: query(getEventsAfter),
+    listSegmentMessages: query(listSegmentMessages),
   };
 }

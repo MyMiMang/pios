@@ -8,7 +8,7 @@ const department = ["staffing.assign", "role.configure", "role.retire", "task.de
   "artifact.review", "task.report", "task.view", "skill.read"];
 const project = ["department.assign", "role.configure", "task.review", "mission.complete", "mission.view", "skill.read"];
 const executive = ["mission.open", "department.archive", "department.view", "skill.read"];
-const directChatReadOnlyPi = new Set(["pi.read", "pi.grep", "pi.find", "pi.ls", "pi.memory_recall"]);
+const directChatReadOnlyPi = new Set(["pi.read", "pi.grep", "pi.find", "pi.ls", "pi.memory_recall", "pi.attachment.read"]);
 const reserved = new Set([...employee, ...department, ...project, ...executive]);
 export const depthOf = (role: RoleVersion) => role.kind === "executive" ? 0 : role.kind === "head" ? 1 : 2;
 

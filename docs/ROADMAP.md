@@ -14,7 +14,7 @@
 | 本地主线与装机候选版 | `main` 分支已完成 **M1–M14 + Milestone C + Phase 1–4 + 真机验收修复 + 全栈深度审计根治修复**；本机已离线构建并原子替换 `/Applications/PiOS.app`（`146 MB`，arm64 本地 ad-hoc 签名），与远端 `origin/main` 完全同步 |
 | 核心执行底座 | 官方无改版 `@earendil-works/pi-coding-agent@1.10.0` + `@earendil-works/pi-ai@1.10.0`，统一收口于 `packages/pi-adapter/` |
 | 数据库模式版本 | SQLite `v7`（7 个不可变迁移校验和，含 `full_access_state` STRICT 表） |
-| 自动化门禁状态 | Node `v24.20.0` 全量单测 **422/422**、Rust 侧车 **17/17**、Clippy 0 警告、静态（457 文件）/隔离（452 文件）/类型/前端构建全绿；真实 Antigravity 1.6.0 20 工具并发在线 E2E 通过 |
+| 自动化门禁状态 | Node `v24.20.0` 全量单测 **425/425**、Rust 侧车 **17/17**、Clippy 0 警告、静态（458 文件）/隔离（453 文件）/类型/前端构建全绿；真实 Antigravity 1.6.0 20 工具并发与 140 KB 大附件分段读取在线 E2E 通过 |
 
 ---
 
@@ -30,7 +30,7 @@
 - 上游 5xx / 断流精准有界重连（单轮未吐字且无本轮工具副作用时最多原地重试 2 次、零工具重放、绝不绕过固定代理）。
 - DeepSeek / OpenAI 兼容多轮工具调用根治加固：`reasoning_content` 捕获回传不泄正文、网关怪癖容错、工具输出 ≤ 32 KiB 截断与有界 1 次伪工具纠偏。
 - 四大官方 CLI（Antigravity / Codex / Claude Code / OpenCode）独立受管安装、隔离档案登录、真实账号识别与官方只读额度展示（Antigravity 全路径注入 `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` 根除 macOS 钥匙串弹窗；MCP 桥放行全部合法 JSON-RPC `notifications/*` 返回 `202` 根除断连，并对单轮并发 `tools/call` 串行排队防 `!busy` 撞锁；ACP `session/new` 注入 `_meta.antigravity.systemPrompt.append` 与 `eagerMcpServers: ["pios"]`，`session/request_permission` 同时精确放行 Eager `mcp_pios_*` 与 Lazy `call_mcp_tool` 的 `pios` 白名单调用并严拒 CLI 内置工具，空回时同会话最多自动纠偏 2 次，60k 字符预算动态裁剪历史与附件）。
-- 官方无改版 Pi SDK 全能力：持久化会话话题管理（含重命名/删除与翻篇同步）、运行中停止/插话/排队追问、全对话区文件与图片拖拽导入、`/` 技能与模板自动补全、派司直达工作区安全工具（含 Finder 极简 `PATH` 补齐）、工作区 `AGENTS.md`/`CLAUDE.md` 自动识别、多文件技能包/ZIP 导入与源码文本预览、提示词模板与私有 stdio MCP + `tool_search`。
+- 官方无改版 Pi SDK 全能力：持久化会话话题管理（含重命名/删除与翻篇同步）、运行中停止/插话/排队追问、全对话区文件与图片拖拽导入、聊天附件首屏放宽（非反重力 128 KiB/192 KiB、反重力 64 KiB/96 KiB 且严守 42k 动态上限）+ 免审批分段只读工具 `pi.attachment.read`（未绑工作目录亦可分页读完大文档并严格按话题/角色隔离）、`/` 技能与模板自动补全、派司直达工作区安全工具（含 Finder 极简 `PATH` 补齐）、工作区 `AGENTS.md`/`CLAUDE.md` 自动识别、多文件技能包/ZIP 导入与源码文本预览、提示词模板与私有 stdio MCP + `tool_search`。
 
 ### 3. 电脑能力、记忆引擎与协作界面（M5、M6、M9a、M12–M13、Phase 2–4）
 - 独立内置浏览器（隔离档案、挑战挂起与人工接管、内存态实时 JPEG 预览 `browser.frame`）。

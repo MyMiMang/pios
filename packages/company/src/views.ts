@@ -1,6 +1,6 @@
 import type {
   ArtifactSummary, CompanyEventEnvelope, ConsoleSnapshot, Cursor, DepartmentId, DepartmentView, EventPage,
-  MissionId, MissionTree, RoleId, RoleView,
+  InboxMessage, MissionId, MissionTree, RoleId, RoleView, SegmentId,
 } from "../../contracts/src/index.ts";
 import { outputRow } from "./outputs.ts";
 import { all, decode, input, num, one, optional, requireThat, str, type Ledger, type Row } from "./ledger.ts";
@@ -62,6 +62,13 @@ export function listArtifacts(l: Ledger, missionId?: MissionId): ArtifactSummary
   if (missionId === undefined) return all(l, "SELECT * FROM artifacts ORDER BY rowid DESC").map(artifactRow);
   mission(l, missionId);
   return all(l, "SELECT * FROM artifacts WHERE mission_id=? ORDER BY rowid DESC", missionId).map(artifactRow);
+}
+
+export function listSegmentMessages(l: Ledger, segmentId: SegmentId, limit = 100): InboxMessage[] {
+  input(typeof segmentId === "string" && segmentId.length > 0 && Number.isSafeInteger(limit) && limit >= 1 && limit <= 200,
+    "Invalid segment message page");
+  return all(l, "SELECT * FROM inbox_messages WHERE segment_id=? ORDER BY rowid DESC LIMIT ?",
+    segmentId, limit).reverse().map(messageRow);
 }
 
 export function getMissionTree(l: Ledger, missionId: MissionId): MissionTree {

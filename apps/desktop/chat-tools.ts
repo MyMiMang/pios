@@ -2,15 +2,18 @@ import { createHash } from "node:crypto";
 import { mkdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { CompanyError, type CompanyStore } from "../../packages/company/src/index.ts";
-import { PRODUCT_MANIFEST as product, type CompanyKind, type RuleBook, type Run, type RunId } from "../../packages/contracts/src/index.ts";
+import {
+  PRODUCT_MANIFEST as product, type CompanyKind, type ImportedFileRef, type RoleId, type RuleBook, type Run, type RunId,
+} from "../../packages/contracts/src/index.ts";
 import { learningPolicy } from "../../packages/learning/src/index.ts";
+import { ImportError } from "../../packages/platform/src/index.ts";
 import {
   createPiWorkspaceTools, type PiWorkspaceConfig, type PiWorkspaceToolSpec,
 } from "../../packages/pi-adapter/src/index.ts";
 import { RuntimeError, type Obj, type RunContext, type ToolDefinition, type ToolReply } from "../../packages/runtime/src/index.ts";
 import {
   challenge, checkFocus, desktopInputSchema, inputSchema, parseDesktopInput, parseInput, ToolError,
-  type BrowserFrame, type BrowserPort, type DesktopHandle, type ToolEngines,
+  type BrowserFrame, type BrowserPort, type DesktopHandle, type ToolEngines, type ToolKit,
 } from "../../packages/tools/src/index.ts";
 import type { ChatApprovals } from "./chat-approvals.ts";
 import type { createLearning } from "./learning.ts";
@@ -106,6 +109,7 @@ export function createChatTools(
   approvals: ChatApprovals,
   learning: LearningService,
   engines: ToolEngines,
+  imports?: ToolKit["imports"],
 ): ChatToolsService {
   const wsTools = createPiWorkspaceTools();
   const wsMap = new Map<string, PiWorkspaceToolSpec>(wsTools.map(t => [t.name, t]));
@@ -127,6 +131,15 @@ export function createChatTools(
       description: "按关键词检索已记录的公司规矩与长期记忆。",
       inputSchema: schema({ query: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 20 } }, ["query"]),
     },
+    ...(imports ? [{
+      name: "pi.attachment.read",
+      description: "只读分段读取当前对话话题中用户上传的文本附件完整内容（支持大文档按字符偏移分页读取，无需绑定工作目录）。",
+      inputSchema: schema({
+        id: { type: "string" },
+        offsetChars: { type: "integer", minimum: 0 },
+        maxChars: { type: "integer", minimum: 1, maximum: 24_000 },
+      }, ["id"]),
+    }] : []),
     {
       name: "pi.browser.open",
       description: "在独立内置浏览器中打开指定网页（受内置浏览器开关与确认门禁约束）。",
@@ -206,7 +219,7 @@ export function createChatTools(
     return res.approved;
   }
 
-  const readOnlyDirectChat = new Set(["pi.read", "pi.grep", "pi.find", "pi.ls", "pi.memory_recall"]);
+  const readOnlyDirectChat = new Set(["pi.read", "pi.grep", "pi.find", "pi.ls", "pi.memory_recall", "pi.attachment.read"]);
 
   async function invokeChatTool(ctx: RunContext, run: Run, name: string, args: Obj, fixedProxy: string | null): Promise<ToolReply> {
     if (ctx.target.kind !== "chat") {
@@ -261,6 +274,101 @@ export function createChatTools(
       const limit = typeof args.limit === "number" && Number.isSafeInteger(args.limit) ? Math.min(Math.max(args.limit, 1), 20) : 8;
       const results = await learning.search({ kind: "memory.search", query, limit }, ctx.abortSignal);
       return { value: { results } };
+    }
+
+    if (name === "pi.attachment.read") {
+      if (run.target.kind !== "chat" || !imports) {
+        return { value: { ok: false, denied: true, reason: "imports_unavailable" } };
+      }
+      const rawId = typeof args.id === "string" ? args.id.trim() : "";
+      if (!/^[a-f0-9]{32}$/.test(rawId)) {
+        return { value: { ok: false, denied: true, reason: "invalid_attachment_id" } };
+      }
+      const rawOffset = args.offsetChars === undefined ? 0 : args.offsetChars;
+      const rawMax = args.maxChars === undefined ? 12_000 : args.maxChars;
+      if (typeof rawOffset !== "number" || !Number.isSafeInteger(rawOffset) || rawOffset < 0) {
+        return { value: { ok: false, denied: true, reason: "invalid_offset_chars" } };
+      }
+      if (typeof rawMax !== "number" || !Number.isSafeInteger(rawMax) || rawMax < 1) {
+        return { value: { ok: false, denied: true, reason: "invalid_max_chars" } };
+      }
+      const maxChars = Math.min(rawMax, 24_000);
+      try {
+        const currentMsg = store.getMessage(run.target.messageId);
+        const scopedRefs = new Map<string, ImportedFileRef>();
+        if (currentMsg.ephemeral) {
+          for (const ref of currentMsg.importedFiles ?? []) scopedRefs.set(ref.id, ref);
+        } else {
+          const currentRoleId = store.getRoleVersion(currentMsg.executiveRoleVersionId).roleId;
+          const roleCache = new Map<string, RoleId>([[currentMsg.executiveRoleVersionId, currentRoleId]]);
+          for (const m of store.listSegmentMessages(currentMsg.segmentId, 100)) {
+            if (!m.importedFiles?.length) continue;
+            if (m.id !== currentMsg.id) {
+              if (m.ephemeral) continue;
+              let ownerRoleId = roleCache.get(m.executiveRoleVersionId);
+              if (!ownerRoleId) {
+                ownerRoleId = store.getRoleVersion(m.executiveRoleVersionId).roleId;
+                roleCache.set(m.executiveRoleVersionId, ownerRoleId);
+              }
+              if (ownerRoleId !== currentRoleId) continue;
+            }
+            for (const ref of m.importedFiles) scopedRefs.set(ref.id, ref);
+          }
+          for (const ref of currentMsg.importedFiles ?? []) scopedRefs.set(ref.id, ref);
+        }
+        const ref = scopedRefs.get(rawId);
+        if (!ref) {
+          return { value: { ok: false, denied: true, reason: "attachment_not_in_conversation" } };
+        }
+        const checked = imports.reference(ref, 0);
+        if (!checked.file.isText) {
+          return { value: { ok: false, denied: true, reason: "binary_attachment" } };
+        }
+        const raw = imports.readRaw(ref);
+        const fullText = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(raw.bytes);
+        let start = Math.min(Math.max(0, rawOffset), fullText.length);
+        if (start > 0 && start < fullText.length) {
+          const ch = fullText.charCodeAt(start);
+          if (ch >= 0xdc00 && ch <= 0xdfff) start += 1;
+        }
+        // Keep each page safely under stream-bridge's 32 KiB UTF-8 tool-result limit so pagination never loses chars.
+        const maxChunkJsonBytes = 26_000;
+        let end = Math.min(fullText.length, start + maxChars);
+        let content = fullText.slice(start, end);
+        while (end > start + 1 && Buffer.byteLength(JSON.stringify(content), "utf8") > maxChunkJsonBytes) {
+          const curBytes = Buffer.byteLength(JSON.stringify(content), "utf8");
+          const shrink = Math.max(1, Math.floor((end - start) * (maxChunkJsonBytes / curBytes) * 0.94));
+          end = Math.min(end - 1, start + shrink);
+          content = fullText.slice(start, end);
+        }
+        if (end > start && end < fullText.length) {
+          const prev = fullText.charCodeAt(end - 1);
+          if (prev >= 0xd800 && prev <= 0xdbff) {
+            end = end > start + 1 ? end - 1 : Math.min(fullText.length, end + 1);
+            content = fullText.slice(start, end);
+          }
+        }
+        return {
+          value: {
+            id: ref.id,
+            name: ref.name,
+            mediaType: ref.mediaType,
+            sizeBytes: ref.sizeBytes,
+            totalChars: fullText.length,
+            offsetChars: start,
+            returnedChars: content.length,
+            hasMore: end < fullText.length,
+            nextOffsetChars: end < fullText.length ? end : null,
+            content,
+          },
+        };
+      } catch (error) {
+        if (ctx.abortSignal.aborted) throw error;
+        if (error instanceof RuntimeError || error instanceof ToolError || error instanceof ImportError || error instanceof CompanyError) {
+          return { value: { ok: false, denied: true, code: error.code, reason: error.message, error: safeErrorText(error) } };
+        }
+        return { value: { ok: false, error: safeErrorText(error) } };
+      }
     }
 
     if (name === "pi.browser.open" || name === "pi.browser.snapshot" || name === "pi.browser.act") {
