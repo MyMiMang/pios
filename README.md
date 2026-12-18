@@ -37,7 +37,8 @@ cargo test --offline
 ## 阅读顺序
 
 1. [工程规则](AGENTS.md)
-2. [系统边界及握手](docs/ARCHITECTURE.md)
-3. [模块与测试索引](docs/MODULES.md)
-4. [交接记录](docs/HANDOFF.md)
-5. [来源与许可](docs/THIRD_PARTY_AND_PROVENANCE.md)
+2. [产品现状、路线图与红线](docs/ROADMAP.md)
+3. [交接记录与实操手册](docs/HANDOFF.md)
+4. [系统边界及握手](docs/ARCHITECTURE.md)
+5. [模块与测试索引](docs/MODULES.md)
+6. [来源与许可](docs/THIRD_PARTY_AND_PROVENANCE.md)

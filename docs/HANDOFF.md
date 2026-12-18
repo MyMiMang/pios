@@ -1,8 +1,13 @@
-# PiOS（派司）· 全栈交接与接线索引（截至 Phase 1–4）
+# PiOS（派司）· 全栈交接与接线索引（截至 2026-12-18）
 
-当前主线已完成 **M1–M14 + Milestone C（官方无改版 Pi SDK 1.10.0 适配层）+ Phase 1–4 全部核心能力与 6 项极简设置工作台**。原应用标识（`com.pios.app`）与开发版本（`1.0.0-m1.1`）保持不变，仅 `@pios/pi-adapter` 锁定引入未修改的官方 Pi SDK，其余业务包保持零第三方运行时依赖，不启用静默自动更新。执行边界见 [架构](ARCHITECTURE.md)，模块归属见 [模块地图](MODULES.md)，来源与边界见 [来源记录](THIRD_PARTY_AND_PROVENANCE.md)。
+## 接手速览（新开发者 / Agent 必读第一屏）
 
-> 注：下文早期的 M5/M6/M10 阶段说明作为历史接线细节保留；关于设置页结构（已收敛为 6 项顶层入口）、Hindsight 1.3.0 真机一键安装与启停闭环、独立助理电脑真机闭环、以及离线/真机验证边界，均以本文末尾「当前交付状态、实测证据与接手清单」为准（覆盖旧段落中「待补齐 Rust 工具链」「未验真机 Hindsight/Docker」等历史描述）。
+- **仓库与分支**：`https://github.com/MyMiMang/pios.git`，主分支 `main` 已与远端完全同步；产品标识 `com.pios.app`，开发版本号 `1.0.0-m1.1`（不启用自动更新）。
+- **交付状态**：**M1–M14 + Milestone C（官方无改版 Pi SDK 1.10.0）+ Phase 1–4 + 真机验收三项修复**全部合流；本机已离线打包并原子替换 `/Applications/PiOS.app`（`146 MB`，arm64 本地签名，未做 Apple 公证），后台服务与 Hindsight 1.3.0 记忆引擎均已核验健康运行。公开/未验/后续规划与永久取消项详见 [产品现状与路线图](ROADMAP.md)。
+- **最新全量门禁（Node `v24.20.0`、`PIOS_OFFLINE=1`）**：Node 单测 **403/403**、Rust 侧车 **12/12**、Clippy **0 警告**、静态检查（446 文件 ≤ 600 行、零 `any`）、物理隔离检查（441 文件/19 签名/10 禁用端口）、全仓类型检查、前端构建、`stage:desktop`（零符号链接）、M12 隐私核心 7 项 SHA-256 与 `git diff --check` 全绿。
+- **硬红线速查**：仅 `packages/pi-adapter/src/*.ts` 允许导入未修改的官方 Pi SDK，其余业务包零第三方运行期依赖；设置页严守 6 个一级入口；SQLite 保持 v7 不可变历史仅允许追加新版本；永久取消预算/花销控制与 Gemini 网页逆向；所有测试严守隔离临时目录、绝不碰真实生产数据。
+
+> 注：下文早期的 M5/M4/M3/M7a 阶段说明作为历史协议与接线契约保留；凡涉及当前产品形态、设置页结构、工具链就绪度、真机验证证据与实操步骤，均以本节「接手速览」、[路线图](ROADMAP.md) 与文末「当前交付状态、实测证据与接手清单」为准（覆盖旧段落中「待补齐 Rust 工具链」「未验真机 Hindsight/Docker」等历史表述）。执行边界见 [架构](ARCHITECTURE.md)，模块归属见 [模块地图](MODULES.md)，来源与边界见 [来源记录](THIRD_PARTY_AND_PROVENANCE.md)。
 
 ## 正式主台合流状态（M6a–M10b 已全部接入 `main`）
 
@@ -464,11 +469,18 @@ M7a 只交后端。M7b 在首次引导与「设置 › 模型与渠道」共用�
   - **Hindsight 1.3.0 从零一键安装进度与同步中停机复测**：真实下载 `uv 0.13.7`（0 → 13.7 MB）→ 隔离 Python 3.12 环境（23 次单调递增上报至 811.1 MB）→ `intfloat/multilingual-e5-small` ONNX + `prithivida/flashrank/ms-marco-MultiBERT-L-12.zip`（62 次单调递增上报至 589.4 MB）→ `extracting` 解压重排器 → 启动通过 `/v1/version`（`1.3.0`、`llm_trace:false`）就绪 → 写入记忆触发后台 worker 真实挂起调用 `memoryBridge` 后立即停机：0 ms 切断桥接、2.89 秒零报错干净退出、1.5 秒后全机进程复查 **0 残留**（内嵌 `postgres` 与 `hindsight-api` 全部退净）。
 
 ### 3. 未验证边界与后续待办
-- **尚未验证**：真实 macOS GUI 窗口下目检视觉/深浅色与 WKWebView 实连助理电脑画面点击、本机麦克风实录转写与扬声器播报、macOS 系统隐私弹窗实点跳转、真实付费 API/四大官方 CLI 线上账号与飞书/Telegram 真机外发、Windows/Linux 实机以及 Apple Developer 正式签名与公证分发。
+- **尚未验证**：真实 macOS GUI 窗口下鼠标实点助理电脑画面接管与系统隐私设置弹窗跳转、本机麦克风实录转写与扬声器实际播报、DeepSeek 线上真实工具调用（验收当天中转站上游池 502，同渠道工具闭环已由 `gpt-6.3-astra` 实测通过）、Codex/Claude Code/OpenCode 真实在线账号调用、飞书/Telegram 外网实发、Windows/Linux 实机、以及 Apple Developer 正式签名与公证分发；前端构建存在 Vite >500 kB chunk 提示（当前约 767 kB，待按需拆包）。完整路线图与永久取消项见 [ROADMAP.md](ROADMAP.md)。
 
-### 4. 新接手开发者 / Agent 复验与打包命令
-1. 全量验证（使用本仓 `.local/` 离线 Node/Rust 工具链，绝不触碰用户个人目录）：
-   - 根目录依次运行 `npm run build -w @pios/console`、`npm run stage:desktop`、`npm run check:static`、`npm run check:isolation`、`npm run typecheck`、`PIOS_OFFLINE=1 npm test`、`git diff --check`；
-   - 进入 `apps/desktop/src-tauri` 运行 `cargo test --offline` 与 `cargo clippy --all-targets --offline -- -D warnings`。
-2. 离线构建 macOS 应用包（需在 `apps/desktop/` 目录执行）：
-   - `../../.local/tauri-cli/node_modules/.bin/tauri build --bundles app -- --offline`。
+### 4. 新接手开发者 / Agent 复验、打包与推送操作手册
+1. **工具链路径（避免版本踩坑）**：
+   - 必须显式使用 Node 24（macOS Homebrew 常驻版本可能为 Node 25，需将 `/opt/homebrew/opt/node@24/bin` 置于 `PATH` 最前，确认 `node -v` 为 `v24.12–v24.x`）。
+   - 本仓自带离线 Rust 与 Tauri CLI：`CARGO_HOME="<repo>/.local/rust/cargo"`、`RUSTUP_HOME="<repo>/.local/rust/rustup"`、Tauri CLI 位于 `<repo>/.local/tauri-cli/node_modules/.bin/tauri`。
+2. **全量离线门禁**（绝不触碰用户个人目录）：
+   - 根目录依次运行：`npm run build -w @pios/console`、`npm run stage:desktop`、`npm run check:static`、`npm run check:isolation`、`npm run typecheck`、`PIOS_OFFLINE=1 npm test`、`git diff --check`；
+   - 进入 `apps/desktop/src-tauri` 运行：`cargo test --offline` 与 `cargo clippy --all-targets --offline -- -D warnings`。
+3. **离线构建、原子替换与干净环境启动 `/Applications/PiOS.app`**：
+   - 在 `apps/desktop/` 目录执行：`../../.local/tauri-cli/node_modules/.bin/tauri build --bundles app -- --offline`；
+   - 校验构建产物 `runtime/node_modules/` 零符号链接后，先用 `osascript -e 'tell application id "com.pios.app" to quit'` 优雅退出旧版，再通过 `ditto` 到临时目录后原子 `mv` 替换 `/Applications/PiOS.app` 并核对 `pios-desktop` SHA-256；
+   - **重要避坑**：若在隔离沙箱 shell 下通过命令行重开 `/Applications/PiOS.app`，**切勿继承含受保护路径的沙箱 `HOME`**（否则会触发 hard-guard 双产品物理隔离门禁导致侧车拒启），须用干净用户环境 `env -i HOME="$REAL_USER_HOME" ... /usr/bin/open -a /Applications/PiOS.app` 启动并复查主进程、侧车和 `writer.lock`。
+4. **交付与推送纪律**：
+   - 常规功能或修复经代码审查与全量门禁通过后，须同步更新 `docs/HANDOFF.md`、`docs/MODULES.md`、`docs/ROADMAP.md`（如有变更）并直接完成本地打包替换与 `git pull --rebase origin main && git push origin main`；提交时勿纳入未跟踪临时目录（如 `artifacts/`）。
