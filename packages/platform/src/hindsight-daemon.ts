@@ -114,6 +114,7 @@ export function daemon(store: HindsightStore, installer: Installer, config: Hind
     const bgeM3 = config.embeddingModel === "BAAI/bge-m3";
     const settings = {
       HINDSIGHT_API_HOST: product.host, HINDSIGHT_EMBED_DAEMON_IDLE_TIMEOUT: "0",
+      HINDSIGHT_API_WORKER_SHUTDOWN_DRAIN_SECONDS: "2",
       HINDSIGHT_API_TENANT_EXTENSION: "hindsight_api.extensions.builtin.tenant:ApiKeyTenantExtension",
       HINDSIGHT_API_MCP_ENABLED: "false", HINDSIGHT_API_LLM_PROVIDER: "openai",
       // 1.3.0 otherwise persists prompts and responses, even after a document is revoked.
@@ -143,8 +144,16 @@ export function daemon(store: HindsightStore, installer: Installer, config: Hind
     signal.throwIfAborted();
     const control = (action: string) => args("daemon","--profile","pios",action);
     terminate = async () => {
-      valid(installer.binary() === runner);
-      await runUv(store, runner, env, control("stop"), AbortSignal.timeout(15000), 15000);
+      for (let attempt = 0;; attempt++) {
+        valid(installer.binary() === runner);
+        try {
+          await runUv(store, runner, env, control("stop"), AbortSignal.timeout(15000), 15000);
+          return;
+        } catch (error) {
+          if (attempt >= 2 || !(error instanceof Error) || error.message !== "unavailable") throw error;
+          await delay(1000);
+        }
+      }
     };
     await runUv(store, runner, env, control("start"), signal, 90000, child => { leader = child; });
     for (;;) {
@@ -158,10 +167,11 @@ export function daemon(store: HindsightStore, installer: Installer, config: Hind
   }
   async function close() {
     life.abort();
-    try { await terminate?.(); }
-    finally {
-      try { if (leader) await stopGroup(leader, false); }
-      finally { await bridge?.close(); }
+    try {
+      try { await bridge?.close(); }
+      finally { await terminate?.(); }
+    } finally {
+      if (leader) await stopGroup(leader, false);
     }
   }
   return { start, close };

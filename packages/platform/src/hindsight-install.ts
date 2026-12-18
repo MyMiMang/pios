@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PRODUCT_MANIFEST as product, type HindsightConfig, type InstallProgress } from "../../contracts/src/index.ts";
 import { downloadAsset, executable, owned } from "./managed-install.ts";
@@ -41,6 +41,52 @@ name = os.environ["PIOS_RERANKER"]
 if name != "off":
     hf_hub_download(repo_id="prithivida/flashrank",filename=name+".zip",local_dir=os.environ["PIOS_ARCHIVE"])
 `;
+const maxScanEntries = 16000;
+const progressPollMs = 600;
+function safeStat(path: string) {
+  try {
+    const st = lstatSync(path);
+    return st.isSymbolicLink() ? null : st;
+  } catch { return null; }
+}
+function measureTrees(roots: readonly string[], stageDir?: string) {
+  let bytes = 0, seen = 0;
+  const stack: string[] = [];
+  if (stageDir && safeStat(stageDir)?.isDirectory()) {
+    try {
+      for (const entry of readdirSync(stageDir, { withFileTypes: true })) {
+        if (seen++ >= maxScanEntries) return bytes;
+        if (entry.isSymbolicLink() || !entry.isFile()) continue;
+        if (!entry.name.endsWith(".zip") && !entry.name.endsWith(".incomplete")) continue;
+        const st = safeStat(join(stageDir, entry.name));
+        if (st?.isFile()) bytes += st.size;
+      }
+    } catch { /* Stage files may change during concurrent writes. */ }
+  }
+  for (const dir of roots) {
+    const st = safeStat(dir);
+    if (!st) continue;
+    if (st.isFile()) bytes += st.size;
+    else if (st.isDirectory()) stack.push(dir);
+  }
+  while (stack.length && seen < maxScanEntries) {
+    const dir = stack.pop()!;
+    if (!safeStat(dir)?.isDirectory()) continue;
+    let entries;
+    try { entries = readdirSync(dir, { withFileTypes: true }); }
+    catch { continue; }
+    for (const entry of entries) {
+      if (seen++ >= maxScanEntries) break;
+      if (entry.isSymbolicLink()) continue;
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) { stack.push(full); continue; }
+      if (!entry.isFile()) continue;
+      const st = safeStat(full);
+      if (st?.isFile()) bytes += st.size;
+    }
+  }
+  return bytes;
+}
 
 export function hindsightInstaller(store: HindsightStore, fixture?: HindsightFixture) {
   const { writer, root } = store;
@@ -86,7 +132,26 @@ export function hindsightInstaller(store: HindsightStore, fixture?: HindsightFix
     const stage = join(store.directory(), ".install-" + nonce);
     mkdirSync(stage, { mode: 0o700 });
     const stamp = privateDirectory(stage);
-    const progress = (detail: string) => report(detail, { phase: "downloading", downloadedBytes: 0, totalBytes: null });
+    async function watch(detail: string, measure: () => number, base: number,
+      state: { best: number }, run: () => Promise<void>) {
+      report(detail, { phase: "downloading", downloadedBytes: state.best, totalBytes: null });
+      const sample = () => {
+        if (signal.aborted) return;
+        const delta = Math.max(0, measure() - base);
+        if (delta > state.best) {
+          state.best = delta;
+          report(detail, { phase: "downloading", downloadedBytes: state.best, totalBytes: null });
+        }
+      };
+      const timer = setInterval(sample, progressPollMs);
+      timer.unref();
+      try {
+        await run();
+        sample();
+      } finally {
+        clearInterval(timer);
+      }
+    }
     try {
       if (!binary()) {
         const file = join(stage, "source"), dest = join(stage, "payload");
@@ -145,20 +210,26 @@ export function hindsightInstaller(store: HindsightStore, fixture?: HindsightFix
       // Never expose an unfinished snapshot at the runtime path (even if model.onnx was the first file).
       const snapshot = join(stage, "snapshot");
       privateDirectory(snapshot);
+      const measureEnv = () => measureTrees([join(project, ".venv"), join(root, "python")]);
+      const measureModels = () => measureTrees([snapshot, join(stage, ".cache"), join(root, "models", "hf")], stage);
+      const envBase = measureEnv();
+      const envProgress = { best: 0 }, modelProgress = { best: 0 };
+      let modelsBase: number | undefined;
       const modes = c.mirror === "auto" ? [false, true] : [c.mirror === "china"];
       let envSynced = false;
       for (const china of modes) {
         const env = privateEnv(store, c, proxy, china);
         try {
           if (!envSynced) {
-            progress("正在安装隔离 Python 环境");
-            await runUv(store, runner, env, ["sync", "--directory", project, "--no-progress"], signal, 1800000);
+            await watch("正在安装隔离 Python 环境", measureEnv, envBase, envProgress,
+              () => runUv(store, runner, env, ["sync", "--directory", project, "--no-progress"], signal, 1800000));
             write(".pios-installed", fingerprint);
             envSynced = true;
           }
-          progress("正在下载本地向量模型和重排器");
-          await runUv(store, runner, { ...env, PIOS_ARCHIVE: stage, PIOS_ONNX: snapshot },
-            runArgs(project, "python", "-I", "-c", fetchModels), signal, 3600000);
+          modelsBase ??= measureModels();
+          await watch("正在下载本地向量模型和重排器", measureModels, modelsBase, modelProgress,
+            () => runUv(store, runner, { ...env, PIOS_ARCHIVE: stage, PIOS_ONNX: snapshot },
+              runArgs(project, "python", "-I", "-c", fetchModels), signal, 3600000));
           break;
         } catch (err) {
           signal.throwIfAborted();
@@ -166,9 +237,11 @@ export function hindsightInstaller(store: HindsightStore, fixture?: HindsightFix
             !["unavailable","request_timeout"].includes(err.message)) throw err;
         }
       }
+      const lastDownloaded = modelProgress.best;
       valid(isFile(join(snapshot, "onnx", "model.onnx")), "not_installed");
       const replacements = [[snapshot, modelPath(store,c)]] as [string, string][];
       if (c.reranker !== "off") {
+        report("正在解压本地重排器", { phase: "extracting", downloadedBytes: lastDownloaded, totalBytes: null });
         const zip = join(stage, c.reranker + ".zip"), payload = join(stage, "rank");
         valid(isFile(zip) && owned(writer, zip)!.size <= 384 * 1024 * 1024, "unsafe_archive");
         try { await unpackZip(zip, payload, name => name.startsWith(c.reranker + "/") && name.endsWith(".onnx"), signal); }

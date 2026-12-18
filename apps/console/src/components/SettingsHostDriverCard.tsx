@@ -35,13 +35,15 @@ export function SettingsHostDriverCard({
   const isInstalling = status?.operation === "install";
   const isInstalled = Boolean(status?.installed);
   const availableVersion = status?.availableVersion ?? null;
+  const hasIntegrityError = status?.error === "integrity_error" || status?.error === "integrity_mismatch";
+  const blockedByIntegrity = hasIntegrityError && (!availableVersion || status?.error === "integrity_error");
   const actionBusy = busyKey === "driver-install" || busyKey === "driver-cancel" || busyKey === "driver-uninstall";
   const errorText = status?.error ? formatHostDriverInlineError(status.error) : null;
   const isCancelledError = status?.error === "cancelled";
 
   const invalid = blockedPaste || (mirror !== "" && !isSafeServiceAddress(mirror, "driver"));
   const proxyMissing = proxyId != null && !proxies.some(p => p.id === proxyId);
-  const canInstall = Boolean(availableVersion) && !isWorking && !actionBusy && !isInstalled && !invalid;
+  const canInstall = Boolean(availableVersion) && !blockedByIntegrity && !isWorking && !actionBusy && !isInstalled && !invalid;
   const install = (selected: string | null) => {
     if (!canInstall || (selected !== null && !proxies.some(p => p.id === selected))) return;
     if (selected !== null || proxyId !== undefined) setProxyId(selected);
@@ -78,6 +80,8 @@ export function SettingsHostDriverCard({
                   {status?.daemonRunning ? "运行中" : "按需待命中"}
                 </span>
               </>
+            ) : blockedByIntegrity ? (
+              <span className="tag tag-danger">驱动状态异常</span>
             ) : availableVersion ? (
               <>
                 <span className="tag">未安装独立驱动</span>
@@ -174,7 +178,7 @@ export function SettingsHostDriverCard({
         >{errorText}</div>
       )}
 
-      {availableVersion && !isInstalled && !isWorking && (
+      {availableVersion && !blockedByIntegrity && !isInstalled && !isWorking && (
         <details
           className="fold-steps driver-advanced"
           open={advanced} onToggle={event => setAdvanced(event.currentTarget.open)}
@@ -225,7 +229,7 @@ export function SettingsHostDriverCard({
                 label="下载用的固定代理（可选）"
                 proxies={proxies}
                 value={proxyId ?? null}
-                disabled={!availableVersion || actionBusy}
+                disabled={!availableVersion || blockedByIntegrity || actionBusy}
                 placeholder="不设代理（直接下载）"
                 compact
                 onChange={setProxyId}
@@ -243,9 +247,11 @@ export function SettingsHostDriverCard({
           >
             {busyKey === "driver-install"
               ? "正在受理…"
-              : availableVersion
-                ? `安装独立驱动（v${availableVersion}）`
-                : "当前平台暂不支持"}
+              : blockedByIntegrity
+                ? "驱动状态异常"
+                : availableVersion
+                  ? `安装独立驱动（v${availableVersion}）`
+                  : "当前平台暂不支持"}
           </button>
         </div>
       )}

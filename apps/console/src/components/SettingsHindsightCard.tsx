@@ -66,7 +66,18 @@ export function SettingsHindsightCard({ status, actions, proxies, allowedModels 
   const showRebuild = status.state === "ready" && idle;
   const progress = status.progress;
   const knownTotal = progress !== null && progress.totalBytes !== null && progress.totalBytes > 0;
-  const pct = knownTotal && progress ? Math.min(100, Math.round((progress.downloadedBytes / progress.totalBytes!) * 100)) : null;
+  const pct = knownTotal && progress && progress.totalBytes !== null
+    ? Math.max(0, Math.min(100, Math.round((progress.downloadedBytes / progress.totalBytes) * 100)))
+    : null;
+  const detailText = status.detail.trim();
+  const installTitle = detailText || (progress ? formatInstallPhaseLabel(progress.phase) : hindsightOperationLabel("install"));
+  const progressBytesLabel = progress === null
+    ? null
+    : knownTotal && progress.totalBytes !== null
+      ? `已下载 ${formatBytesMB(progress.downloadedBytes)} / ${formatBytesMB(progress.totalBytes)}（${pct}%）`
+      : progress.downloadedBytes > 0
+        ? `已写入 ${formatBytesMB(progress.downloadedBytes)}`
+        : "处理中…";
 
   return (
     <section className="set-card hs-card" id="settings-hindsight-card" data-hs-state={status.state}>
@@ -111,24 +122,20 @@ export function SettingsHindsightCard({ status, actions, proxies, allowedModels 
           )}
 
           <div className="hs-status-row">
-            {status.detail.trim() !== "" && <span className="field-help" data-hs-detail="true">{status.detail}</span>}
+            {!installing && detailText !== "" && <span className="field-help" data-hs-detail="true">{detailText}</span>}
             <span className="tag tabular" data-hs-counts="true">{formatSyncCounts(status)}</span>
           </div>
 
           {installing && (
             <div className="cli-progress-box" data-hs-progress="install" role="status" aria-live="polite">
               <div className="cli-progress-head">
-                <strong>{progress ? formatInstallPhaseLabel(progress.phase) : hindsightOperationLabel("install")}</strong>
-                {progress && (
-                  <span className="tabular cli-progress-bytes">
-                    {knownTotal
-                      ? `已下载 ${formatBytesMB(progress.downloadedBytes)} / ${formatBytesMB(progress.totalBytes!)}（${pct}%）`
-                      : `已下载 ${formatBytesMB(progress.downloadedBytes)}`}
-                  </span>
+                <strong>{installTitle}</strong>
+                {progressBytesLabel && (
+                  <span className="tabular cli-progress-bytes">{progressBytesLabel}</span>
                 )}
               </div>
-              {knownTotal && progress ? (
-                <progress className="cli-progress-bar" value={progress.downloadedBytes} max={progress.totalBytes!} aria-label="安装进度" />
+              {knownTotal && progress && progress.totalBytes !== null ? (
+                <progress className="cli-progress-bar" value={progress.downloadedBytes} max={progress.totalBytes} aria-label="安装进度" />
               ) : (
                 <progress className="cli-progress-bar" aria-label="正在安装" />
               )}

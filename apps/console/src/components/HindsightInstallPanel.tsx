@@ -1,5 +1,5 @@
 import type { HindsightPatch, HindsightStatus, ProxyProfile } from "@pios/contracts";
-import { MIRROR_CHOICES } from "../api/hindsight-format.ts";
+import { MIRROR_CHOICES, hindsightIsBusy } from "../api/hindsight-format.ts";
 import type { HindsightActions } from "../state/useHindsightActions.ts";
 import { CustomProxyPicker } from "./CustomProxyPicker.tsx";
 import { GoToProxyButton } from "./NetworkRetryHint.tsx";
@@ -18,7 +18,7 @@ export function HindsightInstallPanel({
   status, actions, proxies, variant, showInstallButton = true,
 }: HindsightInstallPanelProps) {
   const cfg = status.config;
-  const busy = actions.busyKey !== null;
+  const busy = actions.busyKey !== null || hindsightIsBusy(status);
   const picked = MIRROR_CHOICES.find(c => c.value === cfg.mirror);
   const save = (patch: HindsightPatch) => { void actions.configure(patch); };
 
@@ -46,7 +46,7 @@ export function HindsightInstallPanel({
               data-hs-mirror={c.value}
               aria-pressed={cfg.mirror === c.value}
               disabled={busy}
-              onClick={() => { if (cfg.mirror !== c.value) save({ mirror: c.value }); }}
+              onClick={() => { if (!busy && cfg.mirror !== c.value) save({ mirror: c.value }); }}
             >
               {c.label}
             </button>
@@ -65,7 +65,7 @@ export function HindsightInstallPanel({
             value={cfg.proxyId}
             disabled={busy}
             placeholder="不设代理（直接下载）"
-            onChange={proxyId => { if (proxyId !== cfg.proxyId) save({ proxyId }); }}
+            onChange={proxyId => { if (!busy && proxyId !== cfg.proxyId) save({ proxyId }); }}
           />
         ) : (
           <div className="hs-no-proxy">
