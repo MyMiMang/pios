@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { ChannelDirectory } from "./ChannelDirectory.ts";
+import { useContext, useState } from "react";
 import type { ApprovalId, MissionId, ModelReceipt, RunId } from "@pios/contracts";
 import { formatModelReceiptSummary } from "../api/catalog.ts";
 import type { ApprovalDisplay, StreamDraft, UnresolvedEffectItem } from "../api/types.ts";
@@ -75,7 +76,7 @@ export function ModelReceiptBar({
   readonly receipt: ModelReceipt;
   readonly time: string;
 }) {
-  const info = formatModelReceiptSummary(receipt);
+  const info = formatModelReceiptSummary(receipt, useContext(ChannelDirectory));
   return (
     <details className="receipt-fold" data-receipt-sent={receipt.route.sent.model}>
       <summary className="receipt-bar">

@@ -244,3 +244,37 @@
 | `test/{learning-hindsight,managed-download-retry,runtime-channel-edit}.test.ts`、`test/fixtures/hindsight-uv.mjs` | 离线断流重试、代理和镜像、真实子进程替身、记忆全链路、隔离及降级 |
 
 M12b 的状态、参数、密钥处理和倒退进度展示见 [交接](HANDOFF.md) M12a。
+
+### M12 记忆专修：完成确认和撤销清理
+
+| 位置 | 责任与核验点 |
+|---|---|
+| `packages/learning/src/hindsight-adapter.ts` | 发前持久化操作与版本身份；按库等待终态，读回文档、清理含正文的批次子任务与父任务；撤销续删、缺失复查、重建屏障。 |
+| `packages/company/src/memory-query.ts` | SQLite 活体、墓碑、层及版本/摘要校验；同层保持语义顺序，词搜补位，最后截断。 |
+| `packages/platform/src/hindsight-{daemon,http}.ts` | 受管 profile 与进程环境关闭原文轨迹并启用随文删除；精确方法/路径，握手和远端 POST 前核验版本及隐私声明。 |
+| `apps/desktop/hindsight.ts` | 按目的地隔离队列、停止时中止并等待在途请求，主台区分待同步、隐私拒绝和故障。 |
+| `test/learning-hindsight-sync.test.ts`、`test/learning-hindsight.test.ts`、`test/fixtures/hindsight-uv.mjs` | 离线表与回环服务替身、丢回执、撤销重开、批次中断、重建、排序、路由与隐私拒绝；非一键安装验收。 |
+
+真实隔离服务验证、远程部署前提、历史轨迹和中文相关性限制见 [交接](HANDOFF.md)「M12 记忆专修」。
+
+## M13 独立助理电脑模块地图
+
+| 位置 | 职责 |
+|---|---|
+| `packages/contracts/src/desktop.ts` | 桌面状态、视图票据与 9 条主台认证命令契约，`isDesktopCommandName` 隔离岗位注册 |
+| `packages/platform/src/desktop-{releases.json,cli,image,owner,boot,kasm,viewer,guest,lifecycle}.ts` | 固定镜像摘要、私有 CLI、意图日志与精确归属恢复、一次性易失凭据读取与叶证书指纹校验、回环画面代理与 pinned `webutil` SHA-256 核验、纯 Node 回环 HTTP MCP 客体客户端、共享接管输入闸与 20 秒在途排空 |
+| `packages/platform/assets/desktop-{viewer.html,viewer.js,rfb.js}` | 零内联脚本画面包装页与上游 noVNC 模块只读/可写适配层 |
+| `packages/tools/src/{desktop-driver,desktop,host-cua,toolkit}.ts` | 生产 `createManagedDesktopEngine`（单租约 `busy()` 前置拦截、全可见窗口 `protectedText` 拦截、`scroll` 支持、`clipboard` 硬拒）、`desktop.screen/input` 对称 `preflight` 与真实 `capabilities(desktopStatus)` |
+| `apps/console/src/{api/desktop-*,components/Desktop*,components/SettingsDesktopPanel.tsx,state/useDesktopActions.ts}` | 助理电脑设置工作台、侧边栏实时画面、一次性票据与接管/交回状态同步 |
+| `test/desktop-{recovery,viewer-proxy,live-channels,status-format}.test.ts`、`test/desktop-{viewer,rfb}.browser.mjs` | 断点恢复、画面安全代理、真实宿主通道/接管排空/单租约/客体 MCP 与浏览器离线回归 |
+
+## M14 一键完全权限与上游 5xx 自动重连切号模块地图
+
+| 位置 | 职责 |
+|---|---|
+| `packages/contracts/src/{permissions,runtime,tools-admin}.ts` | `FullAccessState` 与 `permissions.full.get/set` 契约、`permissions.changed` 流帧、`permissions.*` 岗位禁授、`AccountCooldownReason` 新增 `upstream_unavailable` |
+| `packages/company/src/{schema-v7,permissions,migrations,approvals,tools,services}.ts` | v7 增量迁移（`full_access_state` STRICT 表）、原子开关快照与损坏拒扩权、`tool/computer/org` 合规自动放行与 `approval.auto_approved` 审计、关回作废未消费自动许可、外发/提问硬保留 |
+| `packages/runtime/src/{failover,transport,api-response,direct,settings}.ts` | 5xx/断连/超时精准分类、`DEFAULT_UPSTREAM_COOLDOWN_MS`（60 秒）、单轮未吐字有界重试（最多 2 次，不重放工具、不绕过固定代理）与冷却路由 |
+| `apps/desktop/{commands,orchestrator,stream,tool-dispatch,host}.ts`、`apps/desktop/src-tauri/src/business.rs`、`scripts/{stage-desktop,files}.mjs` | 权限命令分发与白名单复验、`reconcilePolicy` 收口、流式广播、5xx 瞬态自动切号与冷却标记、运行包显式资产与源码打包清单 |
+| `apps/console/src/{api/host-permissions,api/permissions-format,components/SettingsFullAccessCard,components/FullAccessBadge,components/FullAccessConfirmDialog,components/ChannelFailoverPanel,components/ApiChannelsManager,components/CliToolCard,state/usePermissionsActions}.tsx` | 全权卡片与二次确认弹窗、顶栏常驻警示与一键关回、冲突与未确认恢复、`describeAccountCooldown` 统一「上游波动」冷却标签 |
+| `test/permissions-full-access.test.ts`、`test/runtime-upstream-reconnect.test.ts` | v6→v7 迁移、8 组初值还原、三类自动放行与四条底线、暂存侧车读写、502/断连重连零工具重放、自动切号冷却与固定代理保护回归 |

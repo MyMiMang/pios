@@ -3,7 +3,7 @@ import {
   PRODUCT_MANIFEST as product, type ChannelKind, type CliStatus, type CompanySetup, type ModelRef,
   type RuntimeView,
 } from "@pios/contracts";
-import { CHANNEL_KIND_LABELS, detectHostPlatform, formatThinkingLabel } from "../api/catalog.ts";
+import { channelName, CHANNEL_KIND_LABELS, detectHostPlatform, formatThinkingLabel } from "../api/catalog.ts";
 import { formatCapabilityBadges } from "../api/model-presets.ts";
 import type { ModelWorkbenchActions } from "../state/useModelWorkbenchActions.ts";
 import { BrandIcon, MoonIcon, SunIcon } from "./Icons.tsx";
@@ -157,7 +157,7 @@ export function OnboardingView({
                     <div key={item.key} className={`model-card${isGm ? " is-selected" : ""}`}>
                       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
                         <strong style={{ fontSize: 13.5, overflowWrap: "anywhere" }}>
-                          {item.provider} · {item.model}
+                          {channelName(runtimeView, item.provider)} · {item.model}
                         </strong>
                         {isGm ? (
                           <span className="tag tag-accent">总经理默认</span>

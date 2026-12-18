@@ -52,10 +52,12 @@ export function toolDispatcher(store: CompanyStore, active: ActiveAttempt, check
       if (details) {
         const card = store.askTool(actor, name, policy.rev, details);
         ticket = card.id;
-        const decision = await wait(ctx, card);
-        if (decision.id !== ticket || decision.state !== "approved") {
-          store.endTool(actor, name, ticket, "denied");
-          return { value: { denied: true } };
+        if (card.state !== "approved") {
+          const decision = await wait(ctx, card);
+          if (decision.id !== ticket || decision.state !== "approved") {
+            store.endTool(actor, name, ticket, "denied");
+            return { value: { denied: true } };
+          }
         }
         // Confirm the native focus again before the one-shot ticket is consumed.
         if (lease) await lease.refresh(true);

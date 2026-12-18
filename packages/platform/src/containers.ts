@@ -10,8 +10,7 @@ function executable(path: string) {
   } catch { return false; }
 }
 
-/** A binary at a known location is only a hint. Never run it, query its daemon, or use PATH. */
-export function containerRuntime(os: NodeJS.Platform = process.platform, exists = executable) {
+function candidates(os: NodeJS.Platform) {
   const paths: [string, string][] = [];
   if (os === "darwin") {
     paths.push(["OrbStack", "/Applications/OrbStack.app/Contents/MacOS/bin/orbctl"],
@@ -27,7 +26,17 @@ export function containerRuntime(os: NodeJS.Platform = process.platform, exists 
   if (os === "win32") paths.push(
     ["Docker", "C:\\Program Files\\Docker\\Docker\\resources\\bin\\docker.exe"],
     ["Podman", "C:\\Program Files\\RedHat\\Podman\\podman.exe"]);
-  return paths.find(([, path]) => exists(path))?.[0] ?? null;
+  return paths;
+}
+
+/** A binary at a known location is only a hint. Never run it, query its daemon, or use PATH. */
+export function containerRuntime(os: NodeJS.Platform = process.platform, exists = executable) {
+  return candidates(os).find(([, path]) => exists(path))?.[0] ?? null;
+}
+
+/** Docker Desktop and Docker-compatible local sockets. Other CLIs are not interchangeable. */
+export function desktopBinary() {
+  return candidates(process.platform).find(([name, path]) => name === "Docker" && executable(path))?.[1];
 }
 
 export function missingDesktop(runtime = containerRuntime()): EngineCapability {

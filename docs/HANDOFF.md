@@ -93,6 +93,7 @@
   - v4 `443f99b3060b92f72094ffa72ed386b24668026b754805e66a2ebcf28b1a99f7`
   - v5 `25b590af20b901a4cdce821dffbfecb7cb62423e22718b5106bb1518a611aecc`
   - v6 `1c02ed517fe933f81b2f665f8e0dd4dc3dfb8a890b53ef84e754a762f673a128`
+  - v7 `6dec2d0237feaf0d76a8566ad60811c424d4b465ff8b4e3e660cd8bf21a19123`（新增 `full_access_state` STRICT 单行表，默认关闭 `enabled=0, rev=1`，不改任何既有 `tool_policies`）
 - 迁移失败整版回滚，不重写旧身份和时间，不为旧消息补发模型请求或伪造回执。升级前先安全关闭并做受控备份；下行恢复用匹配备份，不能让旧程序回写新结构。安装标记、公司库、私有成品、账号和运行配置同属实例；含敏感资料的内容按受控数据处理。
 - 退出按宿主关闭协议执行。异常重开时不自动重派、不复用线程；未获外部确认的尝试保守处理。异常掉电可能留下无引用的文件，禁止用宽泛递归清理代替归属校验。
 
@@ -381,5 +382,32 @@ M7a 只交后端。M7b 在首次引导与「设置 › 模型与渠道」共用�
 - `remoteUrl` 仅 HTTPS 或 127.0.0.1 回环 HTTP，不能带认证、查询、片段或禁用端口。`remoteKey` 省略保留，空串清除，换目的地且原来有密钥必须重填或显式清除；视图只有 `hasRemoteKey`。远程模式不依赖本机 uv、Python 和模型。使用带密钥的服务时无密钥访问银行列表必须返回 401/403。
 - `llmModel` 为 {provider,model} 或 null。默认尝试当前总经理路线，再选可用 API；没有可用模型时本地服务仍可就绪，事实抽取暂存，补配后再试。私有桥只在回环接收一次性无工具请求；模型供应商密钥由运行时持有。**告知用户**：本地向量计算不表示整个流程离线。事实抽取可能调用已配置的付费模型；远程模式会把合规的记忆文本和显式检索词发给所选服务。
 - `stream.after` 收到 `hindsight.changed` 仅合并刷新 status，不进入聊天。重连或断档重取；不要用帧数量推断进度。状态看 state（off/not_installed/installing/starting/ready/down/error）、operation、detail、progress、lastError、lastErrorDetail；本机安装看 installed、uvInstalled、envInstalled、embeddingReady、rerankerReady。安装可能长时间没有确定总字节数。忙时防重复操作。
-- pendingSync 是待删除库、待删文档和待写记录数，syncedCount 是已被服务接受的有效记录数，不代表异步抽取已经完成。约每 20 秒探活，两次失败退回 SQLite 并退避重连。三层库严格隔离，私有查询不去共享库。查询总上限仍为 800 ms，候选只取标识、版本和摘要，最终以 SQLite 活体和墓碑为准；临时聊天不读写记忆。撤销不会让过期命中复活，但不承诺物理抹除第三方备份。
+- `pendingSync` 统计待删库和按文档去重的待写、在途、待清理项；`syncedCount` 不再把异步受理算完成。新写入需等父子任务终结成功、读回同库同文档原文一致并清除任务记录，且仍是 SQLite 活体。约每 20 秒探活，两次失败退回 SQLite 并退避重连。三层库严格隔离，私有查询不去共享库；临时聊天不读写记忆。查询共用 800 ms 上限。
 - 本机数据只在实例私有 hindsight/ 下。远端与租户密钥通过系统保管的包装密钥及 AES-256-GCM 保存；系统凭据服务不可用时不写明文。离线验证使用一次性私有测试密钥、回环 HTTP、模拟发行包和真实测试子进程，不等同于上游实包、系统钥匙串或跨平台真机验收。
+
+### M12 记忆专修：部署前提与验收记录
+
+- **服务端要求**：Hindsight 1.3.0 启动前设 `HINDSIGHT_API_LLM_TRACE_ENABLED=false`、`HINDSIGHT_API_LLM_TRACE_DELETE_WITH_DOCUMENT=true`。PiOS 受管启动同时写入 profile 和进程环境。远程部署由服务管理员配置所有实例；不是单库设置，PiOS 不替远端改全局配置。仅开启随文删除不足以防其他 worker 晚写。握手及远程每次写入/召回 POST 前检查 `GET /v1/version`：`api_version` 必须为 `1.3.0` 且 `features.llm_trace` 必须是布尔 `false`。版本、字段缺失或轨迹开启时禁止发送记忆/检索词，握手状态为 `down` / `denied`；修正并重启服务后重新连接。该接口不能证明随文删除开关、历史记录或备份状态。
+- **撤销与补偿**：SQLite 立即隐藏。保留无正文的在途身份，等待原写入终结，再清子任务、父任务和旧版本文档，读回文档 404 才完成清理。早到的 404 不能清账。停止、断线或切换目的地时，原端点的未完成工作须在原端点恢复后续清；任务状态永久不可查时不能宣称已清除。新配置不追溯清空历史 `llm_requests`、旧版无操作编号的任务或外部备份，不直接写引擎库、不做全服务清理。
+- **查询**：保留公司层优先及分区权限。每层对账本核验后的语义结果按引擎顺序去重，词搜补位后再截断；空查询用原顺序。PiOS 不保证引擎相关性：真实中文问法“针叶树种子放在哪里？”仍由引擎把会议记忆排第一。
+- **证据与进度**（本机未跟踪路径）：总管冻结副本 `.local/memory-check.Gap2eo8m/check.log` 全量 309/309、静态/隔离/类型与前端构建通过。独立预装 1.3.0 隔离服务、远程模式、关闭原文轨迹、无付费调用：`.local/tmp/ipc-real.ruNcLJgu/review.PsggThbt/privacy.YIeH3EeZ/real-engine.log`。总管复验写入中撤销并关宿主、两次完整重启，七表中被撤销的测试标记为 0，对照保留，同步计数和同层排序与引擎一致。此前默认开启轨迹的失败记录保留。不是产品一键安装或整包验收；真实远程账号、生产模型、受管实包安装启动闭环和桌面整包均未验。后续回归差异见 `.local/memory-fix-progress.md`。
+
+## M13 独立助理电脑、M14 一键完全权限与上游 5xx 自动重连切号
+
+### M13 独立助理电脑（固定镜像 + 实时画面代理 + 客体驱动）
+
+- **主台九条认证命令**：`desktop.status {check?}`、`desktop.prepare {proxyId?,mirror?}`、`desktop.cancel`、`desktop.start`、`desktop.stop`、`desktop.reset {confirm:true}`、`desktop.remove {confirm:true}`、`desktop.view`、`desktop.control {takenOver}`。全部经双向 HMAC 验签，前端仅收状态与一次性回环地址 `http://127.0.0.1:<合规端口>/view/<64-hex>`（120 秒有效、单次消费、仅内存），不暴露上游密码或容器端点；状态变化经 `stream.after` 推送 `desktop.changed`（`runId:null`，不进聊天）。
+- **固定镜像与凭据安全**：锁定 `trycua/cua-ubuntu:0.2.0` 双架构摘要，`--network=bridge` 仅向 `127.0.0.1` 随机映射 6901（KasmVNC）和 3211（`cua-spacesd`），无宿主目录挂载、非特权、`no-new-privileges`。每次开机在容器 `/dev/shm/pios-boot` 生成随机 `VNC_PW` 与 `CUA_ENV_TOKEN`，宿主一次性读取并立即 unlink 销毁，同时核验 `$HOME/.vnc/self.pem` 公钥叶证书指纹；冷重启恢复运行中容器绝不猜旧密码，`capability()` 准确报 `available:false, reason:"desktop_running"`。
+- **画面隔离与接管排空**：回环画面代理按角色注入 Kasm 鉴权（`kasm_viewer` 只读 / `kasm_user` 可写）并校验固定上游脚本 `webutil-DUkojxeL.js` SHA-256。`desktop.control(true)` 先关闭员工输入闸门并等待在途客体动作排空（20 秒上限），再吊销只读会话切换可写；`desktop.control(false)` 立即吊销可写会话并恢复员工资格（旧观察与审批不可复用）。
+- **单租约与客体工具**：岗位通过 `desktop.attach / screen / input / detach` 经纯 Node 回环 HTTP MCP 客户端访问白名单 5 工具（`get_desktop_state / click / type_text / press_key / scroll`），明确拒收 `clipboard`，对全部可见窗口执行 `protectedText` 拦截；同桌面单租约并发 `attach` 在审批/领票前干净返回 `conflict / desktop_busy`；`detach`/暂停/结项仅释租不关机。真实 Docker 全链路验收日志位于仓内 `.local/tmp/m13-real-e2e-clean.vD5au7/verified.log`。
+
+### M14 一键完全权限（`permissions.full.get / set`）
+
+- **读写契约**：`permissions.full.get` 在初始化前可读（返回默认关闭 `enabled:false, rev:1, changedAt:null, unavailable:[]`）；`permissions.full.set {enabled,expectedRev}` 未初始化公司拒收 `denied`，严格校验布尔值、版本号、未知字段与并发乐观锁（旧版报 `conflict`）；所有 `permissions.*` 命名空间被 `isToolsAdminCommandName` 禁止授予岗位，Rust 侧 `business.rs` 强制执行身份复验；提交后广播 `stream.after` 帧 `permissions.changed`（不进聊天）。
+- **原子快照与还原**：首次开启（`false -> true`）同事务保存 `tool_policies` 原三项开关 `{builtinBrowser,assistantDesktop,hostControl}` 并开启三项，作废旧工具待批卡（不批量重放旧卡）；重复开启绝不覆写原快照；关回（`true -> false`）校验快照完整性（损坏报 `integrity_error` 不静默扩权）、逐项还原原值、保留 `askBeforeOutbound / askBeforeEditFile` 等无关设置，并作废全部未消费自动许可；开启态按真实引擎就绪情况实时回报 `unavailable`，绝不自动安装、开机或申请系统权限。
+- **合规自动放行与四条硬底线**：开启后仅对宿主识别为合规 `tool / computer / org` 类的新审批在同一事务自动批准并记录 `approval.auto_approved` 审计事件，仍须走完整一次性消费与临门焦点复核；**外发**（含 `outbound` MCP、外站浏览器写、非 offline 沙箱）与**提问**（`question`）仍须老板确认（项目硬约束禁止外发时继续硬拒绝）；系统锁屏/密码框、敏感凭据、双产品物理隔离、网站登录与验证码四条底线保持硬拦截。打包主台真实 Chrome + 真实宿主端到端验收日志位于 `.local/tmp/m14-console-e2e-run.Uho7Jm/verified.log`。
+
+### 模型上游 5xx / 断线有界自动重连与自动切号
+
+- **精准分类与有界重连**：`transport.ts` 识别 HTTP `500 / 502 / 503 / 504 / 529`（含中转站 `502 upstream_error`）为 `upstream_unavailable`，识别连接重置/断流/超时为 `transport_failed / incomplete_stream / request_timeout`。`direct.ts` 在每个逻辑轮次（`io.dispatched` 仅计 1 次）尚未吐字且未触发本轮工具副作用时，按有界退避最多原地重试 **2 次**，始终监听 `AbortSignal`；多步任务第 N 轮断线只重连第 N 轮模型请求，绝不重放已执行工具；已吐字断流和 4xx 请求错绝不重连。
+- **同渠道切号与固定代理红线**：原地重试耗尽且本尝试未吐字、未调工具、开启 `autoFailover` 且有健康备用号时，`orchestrator.ts` 将故障号标为 `upstream_unavailable` 短暂冷却（默认 60 秒，前端显示「上游波动」并支持手动清除）并切至同渠道下一备用账号；所有账号耗尽即有界停机。代理不可达或 `407`（`proxy_unavailable`）绝不重试、绝不借切号绕过固定代理改直连。

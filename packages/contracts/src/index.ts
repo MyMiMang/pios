@@ -7,5 +7,7 @@ export * from "./commands.ts";
 export * from "./views.ts";
 
 export * from "./runtime.ts";
+export * from "./desktop.ts";
 export * from "./tools.ts";
 export * from "./tools-admin.ts";
+export * from "./permissions.ts";

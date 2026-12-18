@@ -5,7 +5,7 @@ import type {
 } from "@pios/contracts";
 import { demoNetworkFailureActive } from "./demo-flags.ts";
 import { ConsoleApiError } from "./ipc-errors.ts";
-import { isValidLoopbackEndpoint, isValidMcpSlug, isValidMcpToken, isValidSkillId } from "./tools-admin-format.ts";
+import { isSafeServiceAddress, isValidLoopbackEndpoint, isValidMcpSlug, isValidMcpToken, isValidSkillId } from "./tools-admin-format.ts";
 import type { ConsoleProjection } from "./types.ts";
 
 function pseudoSha256(seed: string): string {
@@ -175,7 +175,8 @@ export function createDemoToolsAdmin(deps: {
       async getHostDriverStatus(): Promise<HostDriverStatus> {
         return deps.get().hostDriverStatus ?? init.hostDriverStatus;
       },
-      async installHostDriver(proxyId?: string | null): Promise<HostDriverStatus> {
+      async installHostDriver(proxyId?: string | null, mirror?: string | null): Promise<HostDriverStatus> {
+        if (mirror && !isSafeServiceAddress(mirror, "driver")) throw new ConsoleApiError("bad_request", "host_driver");
         const cur = deps.get().hostDriverStatus ?? init.hostDriverStatus;
         if (cur.operation) throw new ConsoleApiError("busy", "host_driver");
         clearDriverTimers();
@@ -183,9 +184,9 @@ export function createDemoToolsAdmin(deps: {
         const accepted = patchDriver({
           operation: "install",
           error: null,
-          progress: { phase: "downloading", downloadedBytes: 11_520_000, totalBytes: total },
+          progress: { phase: "downloading", downloadedBytes: 11_520_000, totalBytes: mirror ? null : total },
         });
-        if (demoNetworkFailureActive() && !proxyId) {
+        if (demoNetworkFailureActive() && !proxyId && !mirror) {
           driverTimers.push(window.setTimeout(() => {
             clearDriverTimers();
             patchDriver({ operation: null, progress: null, error: "request_timeout" });

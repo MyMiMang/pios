@@ -6,7 +6,6 @@ import { commandClient } from "@pios/platform";
 import { createCdpBrowserEngine, type BrowserEngine, type BrowserPort } from "@pios/tools";
 import { startHost } from "../apps/desktop/host.ts";
 import { trustedChromiumMode } from "../packages/platform/src/chromium.ts";
-import { containerRuntime } from "../packages/platform/src/containers.ts";
 import { fixture, repo } from "./support.ts";
 import { array, obj, ok } from "./runtime-support.ts";
 import { lab, poll } from "./tools-support.ts";
@@ -268,10 +267,12 @@ test("签名能力只读探测：缺驱动明确报缺失；注入后不查屏�
   const none = await startHost(f);
   try {
     const call = commandClient(none.bootstrap);
+    const status = ok(await call({ kind: "desktop.status", check: true }));
+    assert.equal(status.state, "runtime_missing");
     const caps = ok(await call({ kind: "tools.capabilities" }));
+    assert.equal(caps.assistantDesktop.detail, status.detail);
     assert.deepEqual(Object.values(caps).map(v => v.reason),
-      ["browser_not_found", containerRuntime() ? "desktop_image_not_configured" : "desktop_runtime_missing",
-        "host_driver_not_installed"]);
+      ["browser_not_found", "desktop_runtime_missing", "host_driver_not_installed"]);
     assert(Object.values(caps).every(v => !v.available && v.detail));
   } finally { await none.close(); }
   const fail = (): never => { throw Error("probe may not execute a driver"); };
@@ -283,6 +284,8 @@ test("签名能力只读探测：缺驱动明确报缺失；注入后不查屏�
     assert.equal(policy.hostControl, false);
     const caps = ok(await call({ kind: "tools.capabilities" }));
     assert(Object.values(caps).every(v => v.available && v.reason === null && v.detail));
+    assert.equal(ok(await call({ kind: "desktop.status" })).state, "runtime_missing");
+    assert.equal(caps.assistantDesktop.available, true);
     assert.deepEqual(ok(await call({ kind: "tools.policy.get" })), policy);
     assert(!existsSync(join(f.root, "attempts")));
   } finally { await available.close(); }

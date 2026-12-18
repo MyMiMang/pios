@@ -10,6 +10,7 @@ import type {
 import { connect } from "../handshake.ts";
 import { emptyHostSnapshot, projectHostSnapshot } from "./host-projection.ts";
 import { createHostHindsight } from "./host-hindsight.ts";
+import { createHostPermissions } from "./host-permissions.ts";
 import { createHostToolsAdmin } from "./host-tools-admin.ts";
 import { ConsoleApiError, parseIpcEnvelope, type CommandErrorContext } from "./ipc-errors.ts";
 import type {
@@ -221,7 +222,12 @@ function createHostTransport(invokeRaw: HostCommandInvoke): ConsoleTransport {
 
   return {
     mode: "host",
+    desktop: {
+      execute: command => callBusiness(command),
+      view: () => callBusiness({ kind: "desktop.view" }),
+    },
     hindsight: createHostHindsight(callBusiness),
+    permissions: createHostPermissions(callBusiness),
     async load() {
       return syncAll();
     },

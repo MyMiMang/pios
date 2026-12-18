@@ -41,7 +41,7 @@ test("真实 M1 库原地升至 v6：安装身份、旧摘要与时间不变；S
     assert.equal(s.instanceId, original);
     assert.equal(db.prepare("SELECT created_schema FROM installation").get()?.created_schema, 1);
     const migrations = db.prepare("SELECT * FROM schema_migrations ORDER BY version").all();
-    assert.equal(migrations.length, 6);
+    assert.equal(migrations.length, 7);
     assert.deepEqual({ ...migrations[0] }, { version: 1, checksum: firstDigest, applied_at: 1234 });
     digest = String(migrations[1]?.checksum);
     assert.equal(digest, "77a93a0add78df17561dc60d2528c266ba58518573dd3264ed3568a28e091708");
@@ -62,7 +62,7 @@ test("真实 M1 库原地升至 v6：安装身份、旧摘要与时间不变；S
       "schema_migrations", "installation", "company", "departments", "roles", "role_versions", "inbox_messages",
       "missions", "tasks", "task_deps", "runs", "approvals", "artifacts", "task_reviews", "events", "run_outputs",
       "tool_audit_log", "browser_sessions", "tool_policies", "memory_entries", "memory_tombstones",
-      "version_heads", "version_history", "evolution_proposals", "evolution_events",
+      "version_heads", "version_history", "evolution_proposals", "evolution_events", "full_access_state",
     ].sort());
     assert.deepEqual(s.getDepartmentViews(), []);
     assert.equal(s.getEventsAfter(0).watermark, 0);
@@ -244,7 +244,7 @@ test("写入迁移记录时突发失败：整版 DDL 连同索引和触发器一
   } finally { writer.close(); }
   const next = openCompany(f);
   try {
-    assert.equal(next.db.prepare("SELECT COUNT(*) n FROM schema_migrations").get()?.n, 6);
+    assert.equal(next.db.prepare("SELECT COUNT(*) n FROM schema_migrations").get()?.n, 7);
     assert.equal(next.instanceId, original);
   } finally { next.close(); }
 });

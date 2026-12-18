@@ -85,13 +85,16 @@ export type ToolsAdminReplies = {
   "department.archive": DepartmentView;
 };
 
+import { isDesktopCommandName } from "./desktop.ts";
+import { isPermissionsCommandName } from "./permissions.ts";
+
 export function isHostDriverCommandName(name: string) {
   return /^host\.driver(?:\.|$)/.test(name.normalize("NFKC").replaceAll("__", ".").toLowerCase());
 }
 
 /** Only a private registry binding may grant a three-part MCP invocation, never its management surface. */
 export function isToolsAdminCommandName(name: string) {
-  if (isHostDriverCommandName(name)) return true;
+  if (isHostDriverCommandName(name) || isDesktopCommandName(name) || isPermissionsCommandName(name)) return true;
   const normalized = name.normalize("NFKC").replaceAll("__", ".").toLowerCase();
   return /^(?:import|skills|mcp|tools|scene)\.|^(?:department\.(?:create|archive)|role\.(?:hire|update|retire)|artifact\.(?:read|revise\.request)|browser\.(?:takeover|release))(?:\.|$)/.test(normalized);
 }

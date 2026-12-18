@@ -3,6 +3,7 @@ export { ToolError, type ToolContext, type Operation, type ExecutionTool } from 
 export type { BrowserAction, BrowserEngine, BrowserFrame, BrowserPort, SaveBrowser } from "./browser.ts";
 export { createCdpBrowserEngine } from "./cdp-browser.ts";
 export type { DesktopEngine, DesktopIdentity, DesktopHandle } from "./desktop.ts";
+export { createManagedDesktopEngine } from "./desktop-driver.ts";
 export type { CuaDriver, InputAction, Focus, Screen } from "./host-cua.ts";
 export { createManagedHostControl, type HostDriverManager } from "./cua-host.ts";
 export type { SandboxLaunch, SandboxRunner, IsolatedProgram } from "./sandbox-runner.ts";

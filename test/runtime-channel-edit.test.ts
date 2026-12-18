@@ -22,6 +22,30 @@ const key = (id: string, secret?: string, proxyId: string | null = null) =>
   ({ id, auth: "api_key", proxyId, ...(secret === undefined ? {} : { secret }) } as const);
 const anonymous = { id: "one", auth: "anonymous", proxyId: null } as const;
 
+test("渠道标题向后兼容，改名和旧表单不改变 ID、密钥归属或改址确认", async t => {
+  const f = fixture(t);
+  const host = await startHost(f);
+  try {
+    const call = commandClient(host.bootstrap);
+    const first = ok(await call({ kind: "channel.put", expectedRevision: 0, channel: initial }));
+    assert.equal(first.channels[0]!.title, channelId);
+    const old = ok(await call({ kind: "account.put", expectedRevision: 1, account: { channel: channelId,
+      id: "one", auth: "api_key", proxyId: null }, secret: "never-forward" }));
+    const titled = { ...initial, title: "自选线路" };
+    for (const title of [null, 1, "  ", "a\nb", "\u202e", "x".repeat(97)])
+      assert.deepEqual(await call({ ...update(initial, 2), channel: { ...initial, title } } as never), { ok: false, code: "bad_request" });
+    const next = ok(await call(update(titled, 2)));
+    assert.deepEqual(next.channels, [titled]);
+    assert.equal(old.accounts[0]!.profileRef, next.accounts[0]!.profileRef);
+    assert.deepEqual(await call(update({ ...replacement, title: "新名称" }, 3)), { ok: false, code: "conflict" });
+    assert.deepEqual(await call(update({ ...initial, id: "other" }, 3)), { ok: false, code: "bad_request" });
+    assert.deepEqual(ok(await call(update(initial, 3))).channels, [titled]);
+  } finally { await host.close(); }
+  const again = await startHost(f);
+  try { assert.equal(ok(await commandClient(again.bootstrap)({ kind: "runtime.view" })).channels[0]!.title, "自选线路"); }
+  finally { await again.close(); }
+});
+
 test("地址只允许路径含 @；解析器清洗前就拒绝空认证、控制符、穿越、非法端口及代理中的 @", () => {
   const valid = "https://user.example/@tenant/team@name/v1";
   assert.equal(endpoint(valid).href, valid);
@@ -109,7 +133,7 @@ test("主台签名编辑在用渠道：拒绝静默转发旧密钥和移除总�
     assert.deepEqual(ok(await call({ kind: "stream.after", cursor: 0 })).frames, []);
     saved = ok(await call({ ...edit, accountUpdates: [key("one", "new-private-key")] }));
     assert.equal(saved.revision, old.revision + 1);
-    assert.deepEqual(saved.channels, [channel]);
+    assert.deepEqual(saved.channels, [{ ...channel, title: channel.id }]);
     assert.deepEqual(saved.accounts, [{ ...old.accounts[0], generation: old.accounts[0]!.generation + 1 }]);
     assert.deepEqual(await call({ ...edit, confirmEndpointChange: true }), conflict);
     const frames = ok(await call({ kind: "stream.after", cursor: 0 })).frames;
@@ -217,7 +241,7 @@ test("仅改协议也必须确认旧密钥；兼容、Messages、Responses 和 G
       await assert.rejects(runtime.change(edit), { code: "conflict", reason: "endpoint_change_confirmation_required" });
       const saved = await runtime.change({ ...edit, confirmEndpointChange: true });
       assert.equal(saved.accounts[0]!.cooldownUntil, null);
-      assert.deepEqual(saved.channels, [channel]);
+      assert.deepEqual(saved.channels, [{ ...channel, title: channel.id }]);
       const channelKind = channel === base ? "openai-compatible" : kind;
       await runtime.discovery({ kind: "channel.test", channelId, channelKind, endpoint: channel.endpoint!,
         modelId: "chat" }, new AbortController().signal);

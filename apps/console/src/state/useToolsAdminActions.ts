@@ -39,6 +39,8 @@ export function useToolsAdminActions({
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [liveCapabilities, setLiveCapabilities] = useState<ToolCapabilities | null>(null);
   const [liveHostDriver, setLiveHostDriver] = useState<HostDriverStatus | null>(null);
+  const driverRequest = useRef(0);
+  const driverWriting = useRef(false);
   const prevDriverOpRef = useRef<HostDriverStatus["operation"]>(null);
   const [policySavingKey, setPolicySavingKey] = useState<keyof ToolSwitches | null>(null);
   const [browserBusyRunId, setBrowserBusyRunId] = useState<RunId | null>(null);
@@ -167,9 +169,12 @@ export function useToolsAdminActions({
   }, [refreshCapabilities, showToast]);
 
   const refreshHostDriverStatus = useCallback(async (announce = true): Promise<HostDriverStatus | null> => {
-    if (!transport?.getHostDriverStatus) return null;
+    if (!transport?.getHostDriverStatus || driverWriting.current) return null;
+    const start = driverRequest.current;
     try {
       const next = await transport.getHostDriverStatus();
+      if (start !== driverRequest.current) return null;
+      driverRequest.current += 1;
       applyDriverUpdate(next, announce);
       return next;
     } catch {
@@ -192,16 +197,19 @@ export function useToolsAdminActions({
     return () => window.clearInterval(timer);
   }, [driverBusyOp, transport, refreshHostDriverStatus]);
 
-  const installHostDriver = useCallback(async (proxyId: string | null): Promise<boolean> => {
-    if (!transport?.installHostDriver) return false;
+  const installHostDriver = useCallback(async (proxyId: string | null, mirror?: string): Promise<boolean> => {
+    if (!transport?.installHostDriver || driverWriting.current || effectiveHostDriver?.operation) return false;
+    driverWriting.current = true;
+    driverRequest.current += 1;
     setBusyKey("driver-install");
     try {
-      const accepted = await transport.installHostDriver(proxyId);
+      const accepted = await transport.installHostDriver(proxyId, mirror);
       applyDriverUpdate(accepted, false);
       if (accepted.operation === "install") {
         showToast("已受理安装请求，正在下载并校验官方独立驱动…");
       } else if (accepted.error) {
         showToast(formatHostDriverInlineError(accepted.error) ?? "独立驱动安装未能启动");
+        return false;
       } else if (accepted.installed) {
         await refreshCapabilities();
         showToast("独立本机驱动已安装并校验通过");
@@ -217,30 +225,35 @@ export function useToolsAdminActions({
       }
       return false;
     } finally {
+      driverWriting.current = false;
       setBusyKey(null);
     }
   }, [transport, effectiveHostDriver, applyDriverUpdate, refreshCapabilities, showToast, handleApiError]);
 
   const cancelHostDriver = useCallback(async (): Promise<boolean> => {
-    if (!transport?.cancelHostDriver) return false;
+    if (!transport?.cancelHostDriver || driverWriting.current) return false;
+    driverWriting.current = true;
+    driverRequest.current += 1;
     setBusyKey("driver-cancel");
     try {
       const next = await transport.cancelHostDriver();
-      prevDriverOpRef.current = next.operation;
-      setLiveHostDriver(next);
-      await refreshCapabilities();
-      showToast("已取消本机驱动安装并清理暂存文件");
+      applyDriverUpdate(next, true);
+      if (next.operation !== null) showToast("正在取消安装，请稍候…");
+      if (next.error && next.error !== "cancelled") return false;
       return true;
     } catch (err) {
       await handleApiError(err);
       return false;
     } finally {
+      driverWriting.current = false;
       setBusyKey(null);
     }
-  }, [transport, refreshCapabilities, showToast, handleApiError]);
+  }, [transport, applyDriverUpdate, showToast, handleApiError]);
 
   const uninstallHostDriver = useCallback(async (): Promise<boolean> => {
-    if (!transport?.uninstallHostDriver) return false;
+    if (!transport?.uninstallHostDriver || driverWriting.current) return false;
+    driverWriting.current = true;
+    driverRequest.current += 1;
     setBusyKey("driver-uninstall");
     try {
       const next = await transport.uninstallHostDriver();
@@ -259,6 +272,7 @@ export function useToolsAdminActions({
       await handleApiError(err);
       return false;
     } finally {
+      driverWriting.current = false;
       setBusyKey(null);
     }
   }, [transport, refreshCapabilities, showToast, handleApiError]);

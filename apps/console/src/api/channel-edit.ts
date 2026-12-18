@@ -21,12 +21,6 @@ export interface EditAccountDraft {
   readonly secret: string;
 }
 
-export interface ResolvedHint {
-  readonly kind: ApiChannelKind;
-  readonly raw: string;
-  readonly resolved: string;
-}
-
 export interface EndpointChangeInfo {
   readonly changed: boolean;
   /** api_key accounts that would keep sending their stored key to the new destination. */
@@ -77,12 +71,10 @@ export function resolveEditEndpoint(
   original: ChannelDefinition,
   kind: ApiChannelKind,
   raw: string,
-  hint: ResolvedHint | null,
 ): string | null {
   const clean = raw.trim();
   if (!clean) return null;
   if (kind === original.kind && clean === original.endpoint) return original.endpoint;
-  if (hint && hint.kind === kind && hint.raw === clean) return hint.resolved;
   return normalizeEndpointPreview(kind, clean);
 }
 
@@ -138,6 +130,7 @@ export function sanitizeModelsForKind(
 
 export function buildUpdateChange(params: {
   readonly revision: number;
+  readonly title: string;
   readonly original: ChannelDefinition;
   readonly kind: ApiChannelKind;
   readonly endpoint: string;
@@ -152,9 +145,10 @@ export function buildUpdateChange(params: {
     channelId: params.original.id,
     channel: {
       id: params.original.id,
+      title: params.title,
       kind: params.kind,
       endpoint: params.endpoint,
-      models: sanitizeModelsForKind(params.models, params.kind),
+      models: params.models === params.original.models ? params.models : sanitizeModelsForKind(params.models, params.kind),
     },
     ...(params.sendConfirm ? { confirmEndpointChange: true } : {}),
     ...(updates.length > 0 ? { accountUpdates: updates } : {}),

@@ -62,7 +62,7 @@ export type Specification = Readonly<{
   plan(attempt: Attempt, values: Fields): Operation;
 }>;
 export type ExecutionTool = Omit<Specification, "plan"> & Readonly<{
-  preflight?(ctx: ToolContext, values: Fields): { refresh(recheck: boolean): Promise<void>; release(): void };
+  preflight?(ctx: ToolContext, values: Fields): { refresh(recheck: boolean): Promise<void>; release(): void } | undefined;
   prepare(ctx: ToolContext, values: Fields): Operation;
 }>;
 export function spec(name: string, description: string, properties: Fields, required: string[],

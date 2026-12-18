@@ -1,8 +1,9 @@
 import { useMemo, useState } from "react";
 import type {
-  ApiChannelKind, ChannelTestResult, DiscoveredModel, DiscoveryResult, ModelRef, RuntimeView,
+  ApiChannelKind, DiscoveredModel, DiscoveryResult, ModelRef, RuntimeView,
 } from "@pios/contracts";
-import { detectHostPlatform } from "../api/catalog.ts";
+import { ChannelTitleField } from "./ChannelTitleField.tsx";
+import { channelName, channelTitleProblem, detectHostPlatform } from "../api/catalog.ts";
 import {
   API_PROTOCOL_OPTIONS, API_PROVIDER_PRESETS, buildModelsFromSelection, normalizeEndpointPreview,
   suggestUniqueChannelId, type ApiProviderPreset,
@@ -31,6 +32,7 @@ export function ApiChannelComposer({
 
   const [presetId, setPresetId] = useState(initialPreset.id);
   const [apiKind, setApiKind] = useState<ApiChannelKind>(initialPreset.kind);
+  const [title, setTitle] = useState<string | null>(null);
   const [channelId, setChannelId] = useState(() => suggestUniqueChannelId(initialPreset.defaultChannelId, existingIds));
   const [accountId, setAccountId] = useState("main");
   const [endpoint, setEndpoint] = useState(initialPreset.defaultEndpoint);
@@ -44,7 +46,7 @@ export function ApiChannelComposer({
   const [discovering, setDiscovering] = useState(false);
   const [saving, setSaving] = useState(false);
   const [testBanner, setTestBanner] = useState<{ readonly ok: boolean; readonly text: string } | null>(null);
-  const [testResult, setTestResult] = useState<ChannelTestResult | null>(null);
+  const preview = normalizeEndpointPreview(apiKind, endpoint);
   const [discovery, setDiscovery] = useState<DiscoveryResult | null>(null);
   const [searchText, setSearchText] = useState("");
   const [selectedIds, setSelectedIds] = useState<readonly string[]>([]);
@@ -64,12 +66,12 @@ export function ApiChannelComposer({
 
   const applyPreset = (preset: ApiProviderPreset) => {
     setPresetId(preset.id);
+    setTitle(null);
     setApiKind(preset.kind);
     setChannelId(suggestUniqueChannelId(preset.defaultChannelId, existingIds));
     setEndpoint(preset.defaultEndpoint);
     setAnonymous(preset.anonymousDefault);
     setTestBanner(null);
-    setTestResult(null);
     setDiscovery(null);
     setSelectedIds([]);
     setManualIds([]);
@@ -78,7 +80,7 @@ export function ApiChannelComposer({
   };
 
   const buildProbeInput = () => {
-    const cleanUrl = endpoint.trim();
+    const cleanUrl = preview;
     if (!cleanUrl) {
       setFormError("请先填写服务商基础地址，例如 https://api.openai.com/v1。");
       return null;
@@ -104,13 +106,11 @@ export function ApiChannelComposer({
     try {
       const res = await actions.testChannel(input);
       if (res.ok) {
-        setTestResult(res.value);
         setTestBanner({
           ok: true,
           text: `连接正常 · 延迟 ${res.value.latencyMs} 毫秒 · 发现 ${res.value.modelCount} 个可用模型`,
         });
       } else {
-        setTestResult(null);
         setTestBanner({ ok: false, text: res.message });
       }
     } finally {
@@ -176,8 +176,14 @@ export function ApiChannelComposer({
     setFormError(null);
     const cleanCh = channelId.trim();
     const cleanAcc = accountId.trim();
+    const name = title ?? cleanCh;
+    const problem = channelTitleProblem(name);
+    if (problem || existingIds.includes(cleanCh)) {
+      setFormError(problem ?? "这个固定代号已经用过，请换一个，或到原渠道添加账号。");
+      return;
+    }
     if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$/.test(cleanCh)) {
-      setFormError("渠道名称请用英文字母或数字开头，例如 openai、deepseek 或 my-relay。");
+      setFormError("固定代号请用英文字母或数字开头，例如 openai、deepseek 或 my-relay。");
       return;
     }
     if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$/.test(cleanAcc)) {
@@ -200,9 +206,7 @@ export function ApiChannelComposer({
       return;
     }
 
-    const finalEndpoint = discovery?.resolvedEndpoint
-      ?? testResult?.resolvedEndpoint
-      ?? normalizeEndpointPreview(apiKind, cleanEndpoint);
+    const finalEndpoint = preview;
     if (!finalEndpoint) {
       setFormError("服务地址格式无效：请使用安全网址（https://）或本机地址（http://127.0.0.1:端口），不要附带账号密码或参数。");
       return;
@@ -219,7 +223,7 @@ export function ApiChannelComposer({
       const afterCh = await actions.changeSettings({
         kind: "channel.put",
         expectedRevision: runtimeView.revision,
-        channel: { id: cleanCh, kind: apiKind, endpoint: finalEndpoint, models },
+        channel: { id: cleanCh, title: name.trim(), kind: apiKind, endpoint: finalEndpoint, models },
       });
       if (!afterCh) return;
 
@@ -231,7 +235,7 @@ export function ApiChannelComposer({
           account: { channel: cleanCh, id: cleanAcc, auth: effectiveAnon ? "anonymous" : "api_key", proxyId },
           ...(rawSecret !== undefined ? { secret: rawSecret } : {}),
         },
-        `已保存渠道「${cleanCh}」（${models.length} 个模型）`,
+        `已保存渠道「${channelName(afterCh, cleanCh)}」（${models.length} 个模型）`,
       );
       if (!afterAcc) return;
 
@@ -285,7 +289,6 @@ export function ApiChannelComposer({
                   setApiKind(opt.kind);
                   if (opt.kind !== "openai-compatible") setAnonymous(false);
                   setDiscovery(null);
-                  setTestResult(null);
                   setTestBanner(null);
                 }}
               >
@@ -296,9 +299,10 @@ export function ApiChannelComposer({
         </div>
       )}
 
+      <ChannelTitleField value={title ?? channelId} disabled={saving} onChange={setTitle} />
       <div className="form-grid-2">
         <label className="field-label">
-          <span>渠道名称</span>
+          <span>固定代号（已自动填写）</span>
           <input
             id="api-input-channel-id"
             type="text"
@@ -340,7 +344,6 @@ export function ApiChannelComposer({
           onChange={e => {
             setEndpoint(e.target.value);
             setDiscovery(null);
-            setTestResult(null);
           }}
           placeholder="https://api.openai.com/v1"
         />
@@ -424,9 +427,9 @@ export function ApiChannelComposer({
         >
           {discovering ? "正在拉取模型…" : "拉取模型列表"}
         </button>
-        {(discovery?.resolvedEndpoint || testResult?.resolvedEndpoint) && (
+        {preview && (
           <span className="resolved-addr-note">
-            将保存的完整地址：{discovery?.resolvedEndpoint ?? testResult?.resolvedEndpoint}
+            将保存的完整地址：{preview}
           </span>
         )}
       </div>

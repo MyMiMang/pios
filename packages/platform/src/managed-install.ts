@@ -224,7 +224,14 @@ export function managedPrograms(writer: Writer, mirrors?: MirrorFixtures) {
     pending.add(kind);
     try {
       const asset = join(stage, "download"), payload = join(stage, "payload");
-      await downloadAsset(release, asset, download, signal, progress);
+      // Only the platform can select an alternate, and only for a manifest npm tarball.
+      // downloadAsset owns the single retry budget, file identity, hash and cancellation.
+      const npm = "https://registry.npmjs.org/";
+      const alternate = !tests.has(kind) && release.url.startsWith(npm) && release.integrity.startsWith("sha512-")
+        ? "https://registry.npmmirror.com/" + release.url.slice(npm.length) : null;
+      let attempt = 0;
+      await downloadAsset(release, asset, (url, consume) =>
+        download(alternate && ++attempt === 2 ? alternate : url, consume), signal, progress);
       signal.throwIfAborted();
       const binary = join(payload, release.entry);
       if (release.archive === "binary") {

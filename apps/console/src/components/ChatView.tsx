@@ -13,6 +13,7 @@ import { ModelPickerPopover } from "./ModelPickerPopover.tsx";
 interface ChatViewProps {
   readonly isDemo: boolean;
   readonly data: ConsoleProjection;
+  readonly onOpenDesktop: () => void;
   readonly activeStreams: readonly StreamDraft[];
   readonly channels: readonly ChannelOption[];
   readonly replyMissionId: MissionId | null;
@@ -40,6 +41,7 @@ interface ChatViewProps {
 
 export function ChatView({
   isDemo,
+  onOpenDesktop,
   data,
   activeStreams,
   channels,
@@ -163,6 +165,9 @@ export function ChatView({
 
   return (
     <div className="chat-view">
+      <button className="ds-mobile-link btn btn-sm btn-soft" type="button" onClick={onOpenDesktop}>
+        助理电脑 · 实时画面
+      </button>
       <div className="chat-scroll scroller" ref={scrollRef}>
         <div className="chat-stream">
           {data.chat.length === 0 && activeStreams.length === 0 ? (

@@ -3,7 +3,7 @@ import type {
   CliChannelStatus, CliStatus, DiscoveredModel, Id, ModelDefinition, ModelPick, ModelReceipt,
   RuntimeView, SettingsChange,
 } from "@pios/contracts";
-import { detectHostPlatform, isCliChannelKind } from "./catalog.ts";
+import { channelTitleProblem, detectHostPlatform, isCliChannelKind } from "./catalog.ts";
 import { applyDemoChannelUpdate } from "./demo-channel-update.ts";
 import { ConsoleApiError } from "./ipc-errors.ts";
 import { normalizeEndpointPreview } from "./model-presets.ts";
@@ -375,10 +375,13 @@ export function applyDemoSettingsChange(
       };
     }
     case "channel.put": {
-      const exists = rv.channels.some(c => c.id === change.channel.id);
-      const channels: readonly ChannelDefinition[] = exists
-        ? rv.channels.map(c => (c.id === change.channel.id ? change.channel : c))
-        : [...rv.channels, change.channel];
+      const old = rv.channels.find(c => c.id === change.channel.id);
+      const title = change.channel.title ?? old?.title;
+      if (title !== undefined && channelTitleProblem(title)) throw new ConsoleApiError("bad_request");
+      const next = { ...change.channel, ...(title !== undefined ? { title: title.trim() } : {}) };
+      const channels: readonly ChannelDefinition[] = old
+        ? rv.channels.map(c => (c.id === old.id ? next : c))
+        : [...rv.channels, next];
       return { runtimeView: { ...rv, revision: rev, channels }, cliStatus: cli };
     }
     case "channel.update":

@@ -3,7 +3,8 @@ import type {
   HostDriverStatus, ImportedFileSummary, ImportInput, McpExtensionView, McpProbe, McpToolBinding,
   RoleId, RoleProfile, RoleView, SkillSummary, SkillVersion, TextPreview, ToolCapabilities,
 } from "@pios/contracts";
-import type { CommandErrorContext } from "./ipc-errors.ts";
+import { ConsoleApiError, type CommandErrorContext } from "./ipc-errors.ts";
+import { isSafeServiceAddress } from "./tools-admin-format.ts";
 import type { ConsoleProjection } from "./types.ts";
 
 export type CallBusinessFn = <C extends BusinessCommand>(
@@ -33,12 +34,24 @@ export function createHostToolsAdmin(deps: {
     mcpExtensions: [],
   };
 
+  // A slow status poll must not put pre-cancel or pre-install data back into later projections.
+  let driverVersion = 0;
+  async function readDriver(): Promise<HostDriverStatus> {
+    const before = driverVersion;
+    const next = await deps.callBusiness({ kind: "host.driver.status" }, "host_driver");
+    if (before === driverVersion) {
+      state.hostDriverStatus = next;
+      driverVersion += 1;
+    }
+    return state.hostDriverStatus ?? next;
+  }
+
   async function hydrateAlways(): Promise<void> {
     try {
       state.toolCapabilities = await deps.callBusiness({ kind: "tools.capabilities" }, "tools_policy");
     } catch { /* Preserve prior capabilities on transient poll error. */ }
     try {
-      state.hostDriverStatus = await deps.callBusiness({ kind: "host.driver.status" }, "host_driver");
+      await readDriver();
     } catch { /* Preserve prior driver status on transient poll error. */ }
     try {
       state.importedFiles = await deps.callBusiness({ kind: "import.list" }, "file_import");
@@ -56,23 +69,24 @@ export function createHostToolsAdmin(deps: {
       state.toolCapabilities = await deps.callBusiness({ kind: "tools.capabilities" }, "tools_policy");
       return state.toolCapabilities;
     },
-    async getHostDriverStatus(): Promise<HostDriverStatus> {
-      state.hostDriverStatus = await deps.callBusiness({ kind: "host.driver.status" }, "host_driver");
-      return state.hostDriverStatus;
-    },
-    async installHostDriver(proxyId?: string | null): Promise<HostDriverStatus> {
+    getHostDriverStatus: readDriver,
+    async installHostDriver(proxyId?: string | null, mirror?: string | null): Promise<HostDriverStatus> {
+      if (mirror && !isSafeServiceAddress(mirror, "driver")) throw new ConsoleApiError("bad_request", "host_driver");
       state.hostDriverStatus = await deps.callBusiness(
-        { kind: "host.driver.install", ...(proxyId !== undefined ? { proxyId } : {}) },
+        { kind: "host.driver.install", ...(proxyId != null ? { proxyId } : {}), ...(mirror ? { mirror } : {}) },
         "host_driver",
       );
+      driverVersion += 1;
       return state.hostDriverStatus;
     },
     async cancelHostDriver(): Promise<HostDriverStatus> {
       state.hostDriverStatus = await deps.callBusiness({ kind: "host.driver.cancel" }, "host_driver");
+      driverVersion += 1;
       return state.hostDriverStatus;
     },
     async uninstallHostDriver(): Promise<HostDriverStatus> {
       state.hostDriverStatus = await deps.callBusiness({ kind: "host.driver.uninstall" }, "host_driver");
+      driverVersion += 1;
       try {
         state.toolCapabilities = await deps.callBusiness({ kind: "tools.capabilities" }, "tools_policy");
       } catch { /* Preserve prior capabilities on transient poll error. */ }

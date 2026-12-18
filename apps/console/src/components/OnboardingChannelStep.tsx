@@ -3,6 +3,7 @@ import type { CliStatus, RuntimeView } from "@pios/contracts";
 import type { ModelWorkbenchActions } from "../state/useModelWorkbenchActions.ts";
 import { ApiChannelComposer } from "./ApiChannelComposer.tsx";
 import { CliToolsSection } from "./CliToolsSection.tsx";
+import { channelName } from "../api/catalog.ts";
 import { SettingsProxiesCard } from "./SettingsProxiesCard.tsx";
 
 type OnboardingSourceTab = "api" | "cli";
@@ -38,7 +39,7 @@ export function OnboardingChannelStep({
       {channelsWithModels.length > 0 && (
         <div className="notice-box ok" data-onboard-ready-summary="true">
           已连通模型来源：
-          {channelsWithModels.map(ch => ` ${ch.id}（${ch.models.length} 个模型）`).join("；")}
+          {channelsWithModels.map(ch => ` ${channelName(runtimeView, ch.id)}（${ch.models.length} 个模型）`).join("；")}
           。你可以继续添加更多来源，或直接滑到第二步开启公司。
         </div>
       )}

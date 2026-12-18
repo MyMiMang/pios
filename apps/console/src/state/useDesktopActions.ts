@@ -1,0 +1,169 @@
+import { useEffect, useLayoutEffect, useMemo, useSyncExternalStore } from "react";
+import type { DesktopStatus, Identity } from "@pios/contracts";
+import { desktopError, validDesktopStatus, validRegistryPrefix } from "../api/desktop-format.ts";
+import { ConsoleApiError, isConsoleApiError } from "../api/ipc-errors.ts";
+import type { ConsoleTransport, DesktopAction, DesktopTransport } from "../api/types.ts";
+
+type Snapshot = {
+  readonly status: DesktopStatus | null;
+  readonly pending: DesktopAction["kind"] | null;
+  readonly uncertain: boolean;
+  readonly error: string;
+  readonly screen: number;
+};
+
+const INITIAL: Snapshot = { status: null, pending: null, uncertain: false, error: "", screen: 0 };
+const UNKNOWN = "结果还没确认，正在重新读取状态。不会重复执行。";
+
+async function bounded<T>(task: Promise<T>, ms: number, onLate?: () => void): Promise<T> {
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      task,
+      new Promise<never>((_, reject) => {
+        timeout = setTimeout(() => {
+          // The first reconciliation can precede a slow write. Its late reply
+          // is only a prompt to read again, never a reason to replay the write.
+          if (onLate) void task.then(onLate, onLate);
+          reject(new ConsoleApiError("request_timeout"));
+        }, ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+// One state owner per host boot. Pushes/polls queue one trailing cache read, not another write.
+function sessionFor(api: DesktopTransport | undefined, onAvailability: () => Promise<void>) {
+  let snapshot = INITIAL;
+  let epoch = 0;
+  let active = false;
+  let reading = false;
+  let queued = false;
+  const listeners = new Set<() => void>();
+  const publish = (patch: Partial<Snapshot>) => {
+    snapshot = { ...snapshot, ...patch };
+    listeners.forEach(notify => notify());
+  };
+
+  function accept(next: DesktopStatus) {
+    const { status, uncertain, error, screen } = snapshot;
+    const changed = status?.state !== next.state;
+    const invalidate = changed || status?.takenOver !== next.takenOver;
+    publish({ status: next, pending: null, uncertain: false, screen: screen + Number(invalidate),
+      error: uncertain ? "已重新读取，请以当前状态为准。" : error });
+    if (changed && (status || next.state !== "unchecked")) void onAvailability().catch(() => {});
+  }
+
+  const refresh = async () => {
+    if (!active || !api) return;
+    if (reading || snapshot.pending) { queued = true; return; }
+    const own = epoch;
+    reading = true;
+    queued = false;
+    try {
+      const value = await bounded(api.execute({ kind: "desktop.status" }), 8000);
+      if (!active || own !== epoch) return;
+      if (!validDesktopStatus(value)) throw new ConsoleApiError("identity_mismatch");
+      accept(value);
+    } catch {
+      if (!active || own !== epoch) return;
+      publish({ uncertain: true, screen: snapshot.screen + 1,
+        error: "还没确认当前状态，请重新读取。不会重复执行操作。" });
+    } finally {
+      if (active && own === epoch) {
+        reading = false;
+        if (queued) void refresh();
+      }
+    }
+  };
+
+  async function run(command: DesktopAction) {
+    const { status, pending, uncertain } = snapshot;
+    if (!active || !api || pending || uncertain) return;
+    if (status?.operation && !(command.kind === "desktop.cancel" && status.operation === "prepare")) return;
+    if (command.kind === "desktop.control"
+      && (status?.state !== "running" || command.takenOver === status.takenOver)) return;
+    if (command.kind === "desktop.prepare" && !validRegistryPrefix(command.mirror ?? "")) return;
+    const own = ++epoch; // invalidate pre-write reads
+    reading = false;
+    publish({ pending: command.kind, error: "" });
+    try {
+      const result = await bounded(api.execute(command), command.kind === "desktop.control" ? 10000 : 45000, () => {
+        if (active && own === epoch) void refresh();
+      });
+      if (!active || own !== epoch) return;
+      if (!validDesktopStatus(result) || (command.kind === "desktop.control"
+        && (result.state !== "running" || result.takenOver !== command.takenOver))) {
+        throw new ConsoleApiError("identity_mismatch");
+      }
+      accept(result);
+    } catch (err) {
+      if (!active || own !== epoch) return;
+      const code = isConsoleApiError(err) ? err.code : "transport_error";
+      const unknown = ["transport_error", "request_timeout", "identity_mismatch", "transport_failed"].includes(code);
+      publish({ pending: null, uncertain: unknown, screen: snapshot.screen + Number(unknown),
+        error: unknown ? UNKNOWN : desktopError(code) });
+      queued = true;
+    }
+    if (queued && active && own === epoch) await refresh();
+  }
+
+  function invalidate() {
+    ++epoch;
+    queued = false;
+    reading = false;
+  }
+
+  return {
+    subscribe(notify: () => void) { listeners.add(notify); return () => { listeners.delete(notify); }; },
+    read: () => snapshot,
+    mount() {
+      active = true;
+      if (api) void refresh();
+      else publish({ error: "当前版本还不能管理助理电脑。", uncertain: true });
+      return () => { active = false; invalidate(); };
+    },
+    handleChanged(boot = false) {
+      if (boot && active) {
+        invalidate();
+        publish({ ...INITIAL, screen: snapshot.screen + 1 });
+      }
+      return refresh();
+    },
+    async view() {
+      if (!api || !active || snapshot.uncertain || snapshot.pending || snapshot.status?.state !== "running"
+        || snapshot.status.operation) throw new ConsoleApiError("unavailable");
+      const generation = snapshot.screen;
+      const ticket = await bounded(api.view(), 7000);
+      if (!active || generation !== snapshot.screen || snapshot.status?.takenOver !== ticket.takenOver) {
+        if (active && generation === snapshot.screen) void refresh();
+        throw new ConsoleApiError("conflict");
+      }
+      return ticket;
+    },
+    run, refresh,
+  };
+}
+
+export function useDesktopActions(transport: ConsoleTransport | null, identity: Identity | null,
+  onAvailability: () => Promise<void>) {
+  const api = transport?.desktop;
+  const session = useMemo(() => sessionFor(api, onAvailability),
+    [transport, api, identity?.instanceId, identity?.bootId, onAvailability]);
+  const snapshot = useSyncExternalStore(session.subscribe, session.read);
+  useLayoutEffect(session.mount, [session]);
+  const operation = snapshot.status?.operation;
+  useEffect(() => {
+    if (!operation || snapshot.uncertain) return;
+    const timer = setInterval(() => void session.refresh(), 600);
+    return () => clearInterval(timer);
+  }, [session, operation, snapshot.uncertain]);
+  return {
+    ...snapshot, run: session.run, refresh: session.refresh, handleChanged: session.handleChanged,
+    view: session.view, demo: transport?.mode === "demo",
+  };
+}
+
+export type DesktopActions = ReturnType<typeof useDesktopActions>;

@@ -15,6 +15,8 @@ import {
 import { useDemoActions } from "./useDemoActions.ts";
 import { isLearningTriggerEvent, useHostLiveSync } from "./useHostLiveSync.ts";
 import { useLearningActions } from "./useLearningActions.ts";
+import { useDesktopActions } from "./useDesktopActions.ts";
+import { usePermissionsActions } from "./usePermissionsActions.ts";
 import { useHindsightActions } from "./useHindsightActions.ts";
 import { useModelWorkbenchActions } from "./useModelWorkbenchActions.ts";
 import { useToolsAdminActions } from "./useToolsAdminActions.ts";
@@ -111,9 +113,12 @@ export function useConsoleApp() {
   const transport = gate.state === "ready" ? gate.transport : null;
   const identity = gate.state === "ready" ? gate.identity : null;
 
-  const refreshProjection = useCallback(async (events?: readonly CompanyEventEnvelope[]): Promise<number> => {
+  const refreshProjection = useCallback(async (
+    events?: readonly CompanyEventEnvelope[], isCurrent?: () => boolean,
+  ): Promise<number> => {
     if (!transport) return 0;
     const proj = await transport.load();
+    if (isCurrent && !isCurrent()) return 0;
     setData(proj);
     syncSelectionDefaults(proj);
     if (events?.some(isLearningTriggerEvent)) {
@@ -175,6 +180,17 @@ export function useConsoleApp() {
   const runtimeChangedHandlerRef = useRef<() => Promise<void>>(async () => {});
   const hindsightChangedHandlerRef = useRef<() => Promise<void>>(async () => {});
 
+  const permissions = usePermissionsActions({
+    transport: data?.initialized ? transport : null,
+    identity,
+    showToast,
+    onApplied: async isCurrent => {
+      // Host load includes both tools.policy.get and tools.capabilities.
+      if (transport?.mode === "host") await refreshProjection(undefined, isCurrent);
+    },
+  });
+
+  const desktop = useDesktopActions(data?.initialized ? transport : null, identity, permissions.refresh);
   const activeStreams = useHostLiveSync({
     transport,
     identity,
@@ -185,6 +201,8 @@ export function useConsoleApp() {
     onDriverChanged: () => driverChangedHandlerRef.current(),
     onRuntimeChanged: () => runtimeChangedHandlerRef.current(),
     onHindsightChanged: () => hindsightChangedHandlerRef.current(),
+    onDesktopChanged: desktop.handleChanged,
+    onPermissionsChanged: permissions.handleChanged,
   });
 
   const executiveChannels = data?.runtimeView
@@ -536,7 +554,7 @@ export function useConsoleApp() {
   }, []);
 
   return {
-    gate, data, activeStreams, executiveChannels, memorySyncSeq, learning, modelWorkbench, toolsAdmin, hindsight,
+    gate, data, activeStreams, executiveChannels, memorySyncSeq, learning, modelWorkbench, toolsAdmin, hindsight, permissions, desktop,
     view, setView, settingsOpen, setSettingsOpen, settingsTab, setSettingsTab,
     drawerOpen, setDrawerOpen, exampleMenuOpen, setExampleMenuOpen,
     selectedRoleId, setSelectedRoleId, selectedArtifactId, setSelectedArtifactId,

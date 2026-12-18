@@ -27,6 +27,28 @@ async function read(res: IncomingMessage, limit = 4 * 1024 * 1024) {
   valid(res.complete, "transport_failed");
   return Buffer.concat(parts).toString("utf8");
 }
+// Strict method/route pairs. In particular, DELETE /operations/{id} would cancel a running writer.
+function serviceRoute(path: string, method: string) {
+  if (method === "GET" && (path === "/health" || path === "/v1/default/banks" || path === "/v1/version")) return "probe";
+  const prefix = "/v1/default/banks/" + product.productId + "-";
+  if (!path.startsWith(prefix) || /[\s\\?#%]/.test(path)) return;
+  const [bank, ...segments] = path.slice(prefix.length).split("/");
+  if (!bank || !/^(company|published|private)-[a-f0-9]{64}$/.test(bank)) return;
+  if (!segments.length && (method === "PUT" || method === "DELETE")) return "bank";
+  const tail = segments.join("/");
+  if (method === "POST" && (tail === "memories" || tail === "memories/recall")) return "memories";
+  if ((method === "GET" || method === "DELETE") && /^documents\/[a-f0-9]{64}$/.test(tail)) return "document";
+  if (segments[0] !== "operations" || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(segments[1] ?? "")) return;
+  if (method === "GET" && segments.length === 2) return "operation";
+  if (method === "DELETE" && segments.length === 3 && segments[2] === "delete") return "operation";
+}
+export class HindsightPrivacyError extends Error {
+  readonly retryable: boolean;
+  constructor(retryable = false) {
+    super("hindsight_privacy_unverified");
+    this.retryable = retryable;
+  }
+}
 export function hindsightHttp(open: OpenHttp, proxyUrl: string | null, fixture?: string) {
   const proxy = proxyUrl ? new URL(proxyUrl) : null;
   async function fetchAsset(url: string, parent: AbortSignal, consume: (res: IncomingMessage, signal: AbortSignal) => Promise<void>) {
@@ -78,10 +100,13 @@ export function hindsightHttp(open: OpenHttp, proxyUrl: string | null, fixture?:
   }
   function service(base: string, key: string, local: boolean, lifetime: AbortSignal) {
     const root = base.replace(/\/+$/, "");
-    async function send(path: string, method: string, data: unknown, parent: AbortSignal, negative = false) {
+    let verified = false;
+    async function exchange(path: string, method: string, data: unknown, parent: AbortSignal, negative = false) {
       const signal = AbortSignal.any([parent, lifetime, AbortSignal.timeout(8000)]);
       const url = new URL(root + path);
-      valid(url.origin === new URL(root).origin && (path === "/health" || path.startsWith("/v1/default/banks")), "denied");
+      const route = serviceRoute(path, method);
+      valid(url.origin === new URL(root).origin && route && (!negative || route === "probe") &&
+        ((method !== "GET" && method !== "DELETE") || data === undefined), "denied");
       const headers: Record<string,string> = { Accept: "application/json" };
       if (key && !negative) headers.Authorization = "Bearer " + key;
       const res = await open(url, local ? null : proxy, headers, data === undefined ? null : Buffer.from(JSON.stringify(data)),
@@ -89,25 +114,56 @@ export function hindsightHttp(open: OpenHttp, proxyUrl: string | null, fixture?:
       try {
         const status = res.statusCode ?? 0;
         if (negative) { valid(status === 401 || status === 403, "identity_mismatch"); return; }
-        if (status === 404 && method === "DELETE") return;
+        if (path === "/v1/version" && status !== 200) throw new HindsightPrivacyError(status >= 500 || status === 408);
+        if (status === 404 && (method === "DELETE" || route === "document" || route === "operation")) return;
         valid(status !== 407, "proxy_unavailable");
         valid(status !== 401 && status !== 403, "unauthorized");
         valid(method === "GET" ? status === 200 : status >= 200 && status < 300, "provider_rejected");
         const body = await read(res);
-        return body ? JSON.parse(body) as unknown : null;
+        try { return body ? JSON.parse(body) as unknown : null; }
+        catch {
+          if (path === "/v1/version") throw new HindsightPrivacyError();
+          throw Error("provider_rejected");
+        }
       } finally { res.destroy(); }
     }
+    // 1.3.0 exposes a global flag, not a bank override. Never change the server's policy.
+    async function privacy(signal: AbortSignal) {
+      try {
+        const version = await exchange("/v1/version", "GET", undefined, signal);
+        if (!version || typeof version !== "object" || !("api_version" in version) || version.api_version !== "1.3.0" ||
+          !("features" in version) || !version.features || typeof version.features !== "object" ||
+          !("llm_trace" in version.features) || version.features.llm_trace !== false) throw new HindsightPrivacyError();
+      } catch (error) {
+        verified = false;
+        lifetime.throwIfAborted();
+        // Scope the translation to the probe: ordinary POST errors do not revoke a verified connection.
+        throw error instanceof HindsightPrivacyError ? error : new HindsightPrivacyError(true);
+      }
+    }
+    async function send(path: string, method: string, data: unknown, signal: AbortSignal, beforePost?: () => void) {
+      valid(verified && serviceRoute(path, method), "denied");
+      // A remote peer can restart behind the same address between two health checks.
+      if (!local && method === "POST") await privacy(signal);
+      signal.throwIfAborted(); lifetime.throwIfAborted();
+      valid(verified, "denied"); // another concurrent probe may have invalidated this session
+      if (method === "POST") beforePost?.();
+      return exchange(path, method, data, signal);
+    }
     const health = async (signal: AbortSignal) => {
-      const result = await send("/health", "GET", undefined, signal);
+      const result = await exchange("/health", "GET", undefined, signal);
       valid(result && typeof result === "object" && (!("status" in result) ||
         ["ok","healthy","ready","up"].includes(String(result.status).toLowerCase())), "identity_mismatch");
     };
     async function handshake(signal: AbortSignal) {
-      if (key) await send("/v1/default/banks", "GET", undefined, signal, true);
+      verified = false;
+      if (key) await exchange("/v1/default/banks", "GET", undefined, signal, true);
       await health(signal);
-      const banks = await send("/v1/default/banks", "GET", undefined, signal);
+      await privacy(signal);
+      const banks = await exchange("/v1/default/banks", "GET", undefined, signal);
       valid(Array.isArray(banks) || (banks && typeof banks === "object" && "banks" in banks && Array.isArray(banks.banks)),
         "identity_mismatch");
+      verified = true;
     }
     return { send, handshake, health };
   }

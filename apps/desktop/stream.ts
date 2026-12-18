@@ -25,8 +25,14 @@ export function createStream(bootId: string) {
   function hindsightChanged() {
     append({ seq: ++seq, kind: "hindsight.changed", runId: null, attempt: 0, missionId: null, messageId: null, text: "" });
   }
+  function desktopChanged() {
+    append({ seq: ++seq, kind: "desktop.changed", runId: null, attempt: 0, missionId: null, messageId: null, text: "" });
+  }
   function driverChanged() {
     append({ seq: ++seq, kind: "driver.changed", runId: null, attempt: 0, missionId: null, messageId: null, text: "" });
+  }
+  function permissionsChanged() {
+    append({ seq: ++seq, kind: "permissions.changed", runId: null, attempt: 0, missionId: null, messageId: null, text: "" });
   }
   function append(frame: StreamFrame) {
     frames.push(Object.freeze(frame));
@@ -41,5 +47,7 @@ export function createStream(bootId: string) {
     const page = frames.filter(f => f.seq > (gap ? 0 : cursor)).slice(0, limit);
     return { bootId, frames: page, nextCursor: page.at(-1)?.seq ?? seq, watermark: seq, gap };
   }
-  return Object.freeze({ publish, after, onFrame, cliChanged, driverChanged, runtimeChanged, hindsightChanged });
+  return Object.freeze({
+    publish, after, onFrame, cliChanged, driverChanged, runtimeChanged, hindsightChanged, desktopChanged, permissionsChanged,
+  });
 }

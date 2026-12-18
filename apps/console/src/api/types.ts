@@ -2,7 +2,7 @@ import type {
   ApiDiscoveryInput, ApprovalId, ApprovalKind, ArtifactId, ArtifactPreview, ArtifactSummary,
   BrowserSessionView, ChannelTestResult, CliChannelKind, CliStatus, CompanyCommand, CompanyKind,
   CompanySetup, ConsoleSnapshot, DepartmentId, DepartmentView, DiscoveryResult, EventPage,
-  EvolutionView, HindsightPatch, HindsightStatus, HostDriverStatus, Identity, ImportedFileSummary, ImportInput, InboxMessage, McpExtensionView,
+  DesktopCommand, DesktopStatus, DesktopView, EvolutionView, FullAccessState, HindsightPatch, HindsightStatus, HostDriverStatus, Identity, ImportedFileSummary, ImportInput, InboxMessage, McpExtensionView,
   McpProbe, McpToolBinding, MemoryId, MemoryPartition, MemoryView, MessageId, MessageInput,
   MessageResult, MissionId, MissionTree, ModelPick, ModelReceipt, ModelRef, PageSummary,
   PrivateScope, PromotionView, ProposalId, ProposalInput, ProposalView, RoleId, RoleProfile,
@@ -12,7 +12,7 @@ import type {
 import type { PrivateScopeOption } from "./learning-format.ts";
 
 export type NavView = "chat" | "departments" | "files" | "growth";
-export type SettingsTab = "models" | "tools" | "memory" | "about";
+export type SettingsTab = "models" | "tools" | "computer" | "memory" | "about";
 export type ThemePref = "light" | "dark" | "system";
 export type TakeoverState = "idle" | "taking" | "taken" | "returning" | "returned";
 
@@ -187,6 +187,12 @@ export interface HireInput {
   readonly task: string;
 }
 
+export type DesktopAction = DesktopCommand & { kind: Exclude<DesktopCommand["kind"], "desktop.view"> };
+export interface DesktopTransport {
+  execute(command: DesktopAction): Promise<DesktopStatus>;
+  view(): Promise<DesktopView>;
+}
+
 export interface HindsightTransport {
   status(): Promise<HindsightStatus>;
   configure(patch: HindsightPatch): Promise<HindsightStatus>;
@@ -197,11 +203,18 @@ export interface HindsightTransport {
   rebuild(): Promise<HindsightStatus>;
 }
 
+export interface PermissionsTransport {
+  get(): Promise<FullAccessState>;
+  set(enabled: boolean, expectedRev: number): Promise<FullAccessState>;
+}
+
 export type ChannelUpdateChange = Extract<SettingsChange, { kind: "channel.update" }>;
 
 export interface ConsoleTransport {
   readonly mode: "host" | "demo";
+  readonly desktop?: DesktopTransport;
   readonly hindsight?: HindsightTransport;
+  readonly permissions?: PermissionsTransport;
   load(): Promise<ConsoleProjection>;
   refreshRuntimeView?(): Promise<ConsoleProjection>;
   refreshScenes?(): Promise<ConsoleProjection>;
@@ -226,7 +239,7 @@ export interface ConsoleTransport {
   setToolPolicy?(expectedRev: number, patch: Partial<ToolSwitches>): Promise<ConsoleProjection>;
   getToolCapabilities?(): Promise<ToolCapabilities>;
   getHostDriverStatus?(): Promise<HostDriverStatus>;
-  installHostDriver?(proxyId?: string | null): Promise<HostDriverStatus>;
+  installHostDriver?(proxyId?: string | null, mirror?: string | null): Promise<HostDriverStatus>;
   cancelHostDriver?(): Promise<HostDriverStatus>;
   uninstallHostDriver?(): Promise<HostDriverStatus>;
   readArtifact?(id: ArtifactId): Promise<ArtifactPreview>;

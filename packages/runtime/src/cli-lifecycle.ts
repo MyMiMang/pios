@@ -4,9 +4,9 @@ import {
 } from "../../contracts/src/index.ts";
 import { login, probe } from "./cli-probe.ts";
 import { ensure, frozen, name, RuntimeError } from "./guard.ts";
-import type { createAccounts, ManagedDownload, RuntimeFiles } from "./settings.ts";
+import type { createAccounts, RuntimeFiles } from "./settings.ts";
 import type { TerminalAuth } from "./terminal-auth.ts";
-import { getResource } from "./transport.ts";
+import { cliDownloader } from "./transport.ts";
 
 type Accounts = ReturnType<typeof createAccounts>;
 type Target = ReturnType<Accounts["cliAccount"]>;
@@ -31,18 +31,6 @@ function failure(input: unknown, fallback: ErrorCode): ErrorCode {
     }
   }
   return fallback;
-}
-function downloader(proxy: string | null, signal: AbortSignal): ManagedDownload {
-  return (url, consume) => getResource(url, proxy, { Accept: "application/octet-stream" }, signal, 600_000,
-    async (response, active) => {
-      const size = response.headers["content-length"];
-      try { await consume(response, size === undefined ? null : Number(size), active); }
-      catch (error) {
-        if (error instanceof Error && error.message === "integrity_mismatch")
-          throw new RuntimeError("integrity_mismatch", "integrity_mismatch");
-        throw error;
-      }
-    });
 }
 
 /** Ephemeral operations are per binary; credentials and catalogs are per immutable profile scope. */
@@ -136,7 +124,7 @@ export function createCliLifecycle(accounts: Accounts, files: RuntimeFiles, term
     ensure(files.managed.describe(kind).availableVersion, "unsupported_platform", "unsupported_platform");
     begin(kind, "install", null, async (_lease, signal) => {
       let last = 0;
-      await files.managed.install(kind, downloader(url, signal), signal, update => {
+      await files.managed.install(kind, cliDownloader(url, signal), signal, update => {
         const before = progress.get(kind);
         progress.set(kind, update);
         if (before?.phase !== update.phase || performance.now() - last >= 150) {

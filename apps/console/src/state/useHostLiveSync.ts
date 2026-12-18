@@ -13,6 +13,8 @@ interface HostLiveSyncParams {
   readonly onDriverChanged?: () => Promise<void>;
   readonly onRuntimeChanged?: () => Promise<void>;
   readonly onHindsightChanged?: () => Promise<void>;
+  readonly onDesktopChanged?: (bootChanged?: boolean) => Promise<void>;
+  readonly onPermissionsChanged?: (bootChanged?: boolean) => Promise<void>;
 }
 
 const LONG_POLL_MS = 4000;
@@ -47,6 +49,8 @@ export function useHostLiveSync({
   onDriverChanged,
   onRuntimeChanged,
   onHindsightChanged,
+  onDesktopChanged,
+  onPermissionsChanged,
 }: HostLiveSyncParams): readonly StreamDraft[] {
   const [streams, setStreams] = useState<readonly StreamDraft[]>([]);
   const reconcileRef = useRef(onReconcile);
@@ -139,6 +143,9 @@ export function useHostLiveSync({
             flush();
             bootId = page.bootId;
             streamCursor = page.nextCursor;
+            // Never let an unrelated failed or slow refresh swallow a permission notice.
+            void onDesktopChanged?.(bootChanged);
+            void onPermissionsChanged?.(bootChanged);
             try {
               await cliChangedRef.current?.("all");
               await driverChangedRef.current?.();
@@ -158,6 +165,8 @@ export function useHostLiveSync({
           let sawDriverChanged = false;
           let sawRuntimeChanged = false;
           let sawHindsightChanged = false;
+          let sawDesktopChanged = false;
+          let sawPermissionsChanged = false;
           const cliChangedKinds = new Set<CliChannelKind>();
 
           for (const frame of page.frames) {
@@ -176,6 +185,14 @@ export function useHostLiveSync({
             // Engine status changes never become chat drafts or bubbles.
             if (frame.kind === "hindsight.changed") {
               sawHindsightChanged = true;
+              continue;
+            }
+            if (frame.kind === "desktop.changed") {
+              sawDesktopChanged = true;
+              continue;
+            }
+            if (frame.kind === "permissions.changed") {
+              sawPermissionsChanged = true;
               continue;
             }
             const key = `${frame.runId}:${frame.attempt}`;
@@ -207,6 +224,8 @@ export function useHostLiveSync({
             }
           }
 
+          if (sawDesktopChanged) void onDesktopChanged?.();
+          if (sawPermissionsChanged) void onPermissionsChanged?.();
           if (touchedDrafts) flush();
           if (cliChangedKinds.size > 0 && !cancelled) {
             const firstKind = cliChangedKinds.size === 1 ? [...cliChangedKinds][0]! : "all";
@@ -256,7 +275,7 @@ export function useHostLiveSync({
       cancelled = true;
       setStreams([]);
     };
-  }, [transport, identity]);
+  }, [transport, identity, onPermissionsChanged, onDesktopChanged]);
 
   return streams;
 }

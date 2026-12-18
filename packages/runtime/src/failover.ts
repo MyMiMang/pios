@@ -3,6 +3,7 @@ import { isObj, RuntimeError } from "./guard.ts";
 
 export const DEFAULT_QUOTA_COOLDOWN_MS = 30 * 60 * 1000;
 export const DEFAULT_RATE_LIMIT_COOLDOWN_MS = 5 * 60 * 1000;
+export const DEFAULT_UPSTREAM_COOLDOWN_MS = 60 * 1000;
 
 function bounded(ms: number) {
   return Math.max(1_000, Math.min(ms, 86_400_000));
@@ -86,5 +87,29 @@ export function classifyQuotaSignal(input: unknown, envelope?: unknown): Runtime
     }
   }
   visit(input, "", 0);
-  return reason === null ? null : new RuntimeError(reason, reason, retry ?? parseRetryAfterMs(envelope));
+  return reason === null ? null : new RuntimeError(reason, reason === "upstream_unavailable" ? "unavailable" : reason,
+    retry ?? parseRetryAfterMs(envelope));
+}
+
+const transientStatuses = new Set([500, 502, 503, 504, 529]);
+const transientText = /upstream[_ ]error|upstream[_ ]unavailable|upstream service temporarily unavailable|upstream access forbidden|temporarily unavailable|bad gateway|service unavailable|gateway timeout|internal server error|\bserver[_ ]error\b/i;
+
+export function isUpstreamTransientSignal(input: unknown): boolean {
+  let remaining = 128;
+  function visit(value: unknown, key: string, depth: number): boolean {
+    if (--remaining < 0 || depth > 8) return false;
+    if (Array.isArray(value)) return value.some(item => visit(item, "", depth + 1));
+    if (isObj(value)) {
+      for (const field in value) {
+        if (remaining <= 0) break;
+        if (!Object.hasOwn(value, field) || /^(?:retry.*|request_?id|trace_?id)$/i.test(field)) continue;
+        if (visit(value[field], field, depth + 1)) return true;
+      }
+      return false;
+    }
+    if (typeof value === "number" && (depth === 0 || /^(?:(?:http|grpc)_?)?(?:code|status|status_?code)$/i.test(key)))
+      return transientStatuses.has(value);
+    return typeof value === "string" && transientText.test(value.slice(0, 8192));
+  }
+  return visit(input, "", 0);
 }

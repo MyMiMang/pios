@@ -1,4 +1,5 @@
 import { isCliKind, type ChannelDefinition, type RuntimeView, type SettingsChange } from "@pios/contracts";
+import { channelTitleProblem } from "./catalog.ts";
 import { ConsoleApiError } from "./ipc-errors.ts";
 import { normalizeEndpointPreview } from "./model-presets.ts";
 
@@ -15,7 +16,9 @@ export function applyDemoChannelUpdate(
 ): RuntimeView {
   const old = rv.channels.find(c => c.id === change.channelId);
   if (!old) throw new ConsoleApiError("not_found", "channel_update");
-  const next = change.channel;
+  const title = change.channel.title ?? old.title;
+  if (title !== undefined && channelTitleProblem(title)) throw new ConsoleApiError("bad_request", "channel_update");
+  const next = { ...change.channel, ...(title !== undefined ? { title: title.trim() } : {}) };
   if (next.id !== change.channelId) throw new ConsoleApiError("bad_request", "channel_update");
   if (isCliKind(old.kind) || isCliKind(next.kind)) {
     throw new ConsoleApiError("denied", "channel_update");

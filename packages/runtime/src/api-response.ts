@@ -1,5 +1,5 @@
 import type { Usage } from "../../contracts/src/index.ts";
-import { classifyQuotaSignal } from "./failover.ts";
+import { classifyQuotaSignal, isUpstreamTransientSignal, parseRetryAfterMs } from "./failover.ts";
 import { RuntimeError, count, ensure, isObj, object, parse, text, type Obj } from "./guard.ts";
 import type { AdapterIO } from "./protocol.ts";
 
@@ -18,10 +18,11 @@ export function readTurn(io: AdapterIO, round: number) {
   const kind = io.account.channel.kind;
   const result: ApiTurn = { text: "", blocks: [], calls: [], model: null, tier: null,
     usage: { inputTokens: null, outputTokens: null } };
-  let complete = false, ended = false, stop: unknown;
+  let complete = false, ended = false, sentDelta = false, receivedTool = false, stop: unknown;
   const fragments = new Map<number, Fragment>();
   function delta(t: unknown) {
     if (typeof t === "string" && t) {
+      sentDelta = true;
       result.text += t;
       io.delta(t);
     }
@@ -65,6 +66,8 @@ export function readTurn(io: AdapterIO, round: number) {
   }
   function responses(type: string, p: Obj) {
     if (type === "response.output_text.delta") delta(p.delta);
+    if (type === "response.function_call_arguments.delta" ||
+      (type === "response.output_item.added" && isObj(p.item) && p.item.type === "function_call")) receivedTool = true;
     if (type !== "response.completed" && type !== "response.done" && type !== "json") return;
     const root = type === "json" ? p : object(p.response);
     ensure(root.status === "completed" && !root.error, "incomplete_response");
@@ -139,7 +142,13 @@ export function readTurn(io: AdapterIO, round: number) {
     if (p.error || event === "error" || event === "response.failed" || p.type === "error" || p.type === "response.failed" ||
       (kind === "openai-responses" && (p.status === "failed" || (isObj(p.response) && p.response.error)))) {
       const nested = isObj(p.response) ? p.response.error : null;
-      throw classifyQuotaSignal(p.error ?? nested ?? p, p) ?? new RuntimeError("provider_rejected", "unavailable");
+      const errPayload = p.error ?? nested ?? p;
+      const quota = classifyQuotaSignal(errPayload, p);
+      if (quota) throw quota;
+      if (isUpstreamTransientSignal(errPayload)) {
+        throw new RuntimeError("upstream_unavailable", "unavailable", parseRetryAfterMs(p));
+      }
+      throw new RuntimeError("provider_rejected", "unavailable");
     }
     if (event === "done") { ended = true; return; }
     // "json" is an HTTP decoder marker, never a provider-defined streaming event.
@@ -172,5 +181,9 @@ export function readTurn(io: AdapterIO, round: number) {
     ensure(result.calls.length <= 32 && new Set(result.calls.map(c => c.id)).size === result.calls.length, "invalid_tool_calls");
     return result;
   }
-  return { push, finish };
+  return {
+    push,
+    finish,
+    emitted: () => sentDelta || receivedTool || fragments.size > 0 || result.calls.length > 0 || result.blocks.length > 0,
+  };
 }

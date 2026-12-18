@@ -1,5 +1,7 @@
 import { PRODUCT_MANIFEST } from "./product.ts";
 import type { HindsightCommand, HindsightReplies, LearningCommand, LearningReplies } from "./learning.ts";
+import type { PermissionsCommand, PermissionsReplies } from "./permissions.ts";
+import type { DesktopCommand, DesktopReplies } from "./desktop.ts";
 import type { ToolsCommand, ToolsReplies } from "./tools.ts";
 import type { ToolsAdminCommand, ToolsAdminReplies } from "./tools-admin.ts";
 import type { CompanyCommand } from "./commands.ts";
@@ -31,7 +33,7 @@ export type ModelDefinition = Readonly<{
   family?: Readonly<{ base: string | null; variants: Readonly<Record<string, string>> }>;
 }>;
 export type ChannelDefinition = Readonly<{
-  id: string; kind: ChannelKind; models: readonly ModelDefinition[];
+  id: string; title?: string; kind: ChannelKind; models: readonly ModelDefinition[];
   /** Complete POST resource. For Gemini use the literal {model} in the path. */
   endpoint?: string;
 }>;
@@ -40,7 +42,7 @@ export type AccountProfile = Readonly<{
   proxyId: string | null;
 }>;
 export type ProxyProfile = Readonly<{ id: string; url: string }>;
-export type AccountCooldownReason = "quota_exhausted" | "rate_limited";
+export type AccountCooldownReason = "quota_exhausted" | "rate_limited" | "upstream_unavailable";
 export type RuntimeView = Readonly<{
   revision: number; channels: readonly ChannelDefinition[];
   failover: Readonly<Record<string, boolean>>;
@@ -116,7 +118,7 @@ export type RuntimeCommand = SettingsChange | DiscoveryCommand | CliCommand | Re
   | { kind: "stream.after"; cursor: number; limit?: number; waitMs?: number; bootId?: string }
   | { kind: "message.result"; messageId: MessageId }
 >;
-export type BusinessCommand = CompanyCommand | RuntimeCommand | ToolsCommand | LearningCommand | HindsightCommand | ToolsAdminCommand;
+export type BusinessCommand = CompanyCommand | RuntimeCommand | ToolsCommand | LearningCommand | HindsightCommand | PermissionsCommand | ToolsAdminCommand | DesktopCommand;
 export const BUSINESS_PATH = PRODUCT_MANIFEST.commandPath;
 export type FastState = Readonly<{
   requested: boolean; dispatched: boolean; observed: "fast" | "standard" | "unconfirmed";
@@ -139,7 +141,10 @@ export type StreamFrame = RunFrame | Readonly<{
   seq: number; kind: "runtime.changed"; channel: string;
   runId: null; attempt: 0; missionId: null; messageId: null; text: "";
 }> | Readonly<{
-  seq: number; kind: "hindsight.changed";
+  seq: number; kind: "hindsight.changed" | "desktop.changed";
+  runId: null; attempt: 0; missionId: null; messageId: null; text: "";
+}> | Readonly<{
+  seq: number; kind: "permissions.changed";
   runId: null; attempt: 0; missionId: null; messageId: null; text: "";
 }> | Readonly<{
   seq: number; kind: "driver.changed";
@@ -179,5 +184,5 @@ export type BusinessReplies = {
   "message.result": MessageResult;
   "stream.after": StreamPage;
 } & Record<SettingsChange["kind"], RuntimeView> & Record<Exclude<CliCommand["kind"], "cli.probe">, CliStatus>
-  & ToolsReplies & LearningReplies & HindsightReplies & ToolsAdminReplies;
+  & ToolsReplies & LearningReplies & HindsightReplies & PermissionsReplies & ToolsAdminReplies & DesktopReplies;
 export type BusinessReply<T extends BusinessCommand> = BusinessReplies[T["kind"]];

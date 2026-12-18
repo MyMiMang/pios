@@ -1,4 +1,4 @@
-import type { LearningPolicy, MessageInput, RunInput } from "../../contracts/src/index.ts";
+import type { ApprovalRequest, LearningPolicy, MessageInput, RunInput } from "../../contracts/src/index.ts";
 import { consumeApproval, createApproval, expireDue, respondApproval } from "./approvals.ts";
 import { exportArtifact, metadata, reviseDeliverable, submitArtifact, verifyArtifact } from "./artifacts.ts";
 import { cancelMission, confirmEffects, markRunDrained, pauseMission, resumeMission } from "./control.ts";
@@ -11,6 +11,7 @@ import {
   ownerCreateDepartment, ownerHireRole, ownerUpdateRole, ownerRetireRole, ownerArchiveDepartment,
 } from "./organization.ts";
 import { getMessageResult, settleModelRun } from "./outputs.ts";
+import { fullAccessState, setFullAccess } from "./permissions.ts";
 import { company, message, mission, role, task, run, version } from "./records.ts";
 import { completeMission, reviewTask } from "./reviews.ts";
 import { requestRevision, revisionSource } from "./revisions.ts";
@@ -61,6 +62,7 @@ export function services(base: Ledger) {
     }),
     requestRevision: command(requestRevision), revisionSource: query(revisionSource),
     toolsPolicy: query(toolsPolicy), setToolsPolicy: command(setToolsPolicy), scenes: query(scenes),
+    fullAccessState: query(fullAccessState), setFullAccess: command(setFullAccess),
     askTool: command(askTool), beginTool: command(beginTool), endTool: command(endTool),
     browserView: query(browserView), recordBrowser: command(recordBrowser),
     initializeCompany: command(initializeCompany), configureExecutive: command(configureExecutive),
@@ -75,7 +77,8 @@ export function services(base: Ledger) {
     finishRun: command(finishRun), failRun: command(failRun), saveCheckpoint: command(saveCheckpoint),
     pauseMission: command(pauseMission), markRunDrained: command(markRunDrained), confirmEffects: command(confirmEffects),
     resumeMission: command(resumeMission), cancelMission: command(cancelMission),
-    createApproval: command(createApproval), respondApproval: command(respondApproval), consumeApproval: command(consumeApproval),
+    createApproval: command((ledger, request: ApprovalRequest) => createApproval(ledger, request)),
+    respondApproval: command(respondApproval), consumeApproval: command(consumeApproval),
     submitArtifact: bind(submitArtifact, "file"), reviseDeliverable: bind(reviseDeliverable, "file"),
     verifyArtifact: command(verifyArtifact), exportArtifact: query(exportArtifact), getArtifact: query(metadata),
     listArtifacts: query(listArtifacts),

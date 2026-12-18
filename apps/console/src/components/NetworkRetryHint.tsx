@@ -27,12 +27,17 @@ interface NetworkRetryHintProps {
   readonly scope: string;
   readonly proxies: readonly ProxyProfile[];
   readonly disabled?: boolean;
+  readonly selectedProxy?: string | null | undefined;
+  readonly onSelectProxy?: (id: string | null) => void;
   readonly onRetry: (proxyId: string | null) => Promise<unknown> | void;
 }
 
 /** Shown under a failed download: pick a fixed proxy and retry, or go and add one first. */
-export function NetworkRetryHint({ scope, proxies, disabled = false, onRetry }: NetworkRetryHintProps) {
-  const [picked, setPicked] = useState<string | null>(proxies[0]?.id ?? null);
+export function NetworkRetryHint({
+  scope, proxies, disabled = false, selectedProxy, onSelectProxy, onRetry,
+}: NetworkRetryHintProps) {
+  const [suggestion, setSuggestion] = useState<string | null>(proxies[0]?.id ?? null);
+  const picked = selectedProxy === undefined ? suggestion : selectedProxy;
   const effective = picked !== null && proxies.some(p => p.id === picked) ? picked : null;
 
   return (
@@ -41,8 +46,8 @@ export function NetworkRetryHint({ scope, proxies, disabled = false, onRetry }: 
         <strong>配固定代理后重试</strong>
         <span>
           {proxies.length === 0
-            ? "访问官方下载站不稳定时，换一条固定代理通常就能装上。你还没有登记固定代理，先去配置一个。"
-            : "访问官方下载站不稳定时，换一条固定代理通常就能装上。选一个代理，点右边按钮再试一次。"}
+            ? "下载不稳定时可以试试固定代理。你还没添加代理，请先配置一个。"
+            : "下载不稳定时，可以选一个固定代理再试。"}
         </span>
       </div>
       <div className="net-retry-actions">
@@ -56,16 +61,16 @@ export function NetworkRetryHint({ scope, proxies, disabled = false, onRetry }: 
               proxies={proxies}
               value={effective}
               disabled={disabled}
-              onChange={setPicked}
+              onChange={onSelectProxy ?? setSuggestion}
             />
             <button
               type="button"
               className="btn btn-sm btn-primary"
               data-net-retry-btn={scope}
-              disabled={disabled}
+              disabled={disabled || (picked !== null && effective === null)}
               onClick={() => void onRetry(effective)}
             >
-              用这个代理重试
+              {effective ? "用这个代理重试" : "不设代理，重新下载"}
             </button>
             <GoToProxyButton scope={scope} ghost label="管理固定代理" />
           </>

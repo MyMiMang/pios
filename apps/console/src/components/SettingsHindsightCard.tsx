@@ -25,7 +25,7 @@ function Description() {
   return (
     <div className="set-row-desc hs-desc">
       让员工按「意思」找回记忆，而不只是对关键词。个人习惯、部门项目、共享经验三层记忆仍然互相隔离；
-      临时聊天不会写进来；你删掉的记忆也不会被它再找回来。
+      临时聊天不会写进来；删掉的记忆不会再被找回。
     </div>
   );
 }
@@ -57,7 +57,9 @@ export function SettingsHindsightCard({ status, actions, proxies, allowedModels 
   const installing = status.operation === "install" || status.state === "installing";
   const otherOp = status.operation !== null && !installing ? status.operation : null;
   const idle = status.operation === null && !installing && status.state !== "starting";
-  const errorText = status.state === "error" ? hindsightErrorText(status) : null;
+  const showEngineControl = isLocal ? status.installed : status.state === "ready";
+  const errorText = status.state === "error" || (status.state === "down" && status.lastError)
+    ? hindsightErrorText(status) : null;
   const wasCancelled = status.lastError === "cancelled" && status.state !== "error" && !installing;
   const needsInstall = cfg.enabled && isLocal && !status.installed && !installing;
   const busy = actions.busyKey !== null;
@@ -77,7 +79,10 @@ export function SettingsHindsightCard({ status, actions, proxies, allowedModels 
       <div className="set-row">
         <div>
           <div className="set-row-name">启用语义记忆引擎</div>
-          <div className="set-row-desc">开了才会考虑安装；关掉后记忆照常用本机检索，不删任何东西。</div>
+          <div className="set-row-desc" id="hs-disclosure">
+            整理记忆可能调用收费模型，即使选本机，内容也可能发给模型服务。
+            {!isLocal && "当前选了远程服务，连接后会发送记忆内容和检索词。"}
+          </div>
         </div>
         <button
           type="button"
@@ -85,13 +90,19 @@ export function SettingsHindsightCard({ status, actions, proxies, allowedModels 
           className="switch-btn"
           role="switch"
           aria-checked={cfg.enabled}
-          aria-label="启用语义记忆引擎"
+          aria-label="启用语义记忆引擎" aria-describedby="hs-disclosure"
           disabled={busy || status.operation !== null}
           onClick={() => void actions.configure({ enabled: !cfg.enabled })}
         />
       </div>
 
       {!cfg.enabled && <div className="notice-box" data-hs-fallback="true">未开启。{FALLBACK_NOTICE}</div>}
+      {actions.actionError && (
+        <div className="notice-box warn hs-message" data-hs-action-error="true">
+          <span role="alert">{actions.actionError}</span>
+          <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void refresh()}>重新读取</button>
+        </div>
+      )}
 
       {cfg.enabled && (
         <>
@@ -153,12 +164,12 @@ export function SettingsHindsightCard({ status, actions, proxies, allowedModels 
             <HindsightInstallPanel status={status} actions={actions} proxies={proxies} variant={errorText ? "retry" : "first"} />
           )}
 
-          {idle && (showRebuild || (isLocal && status.installed)) && (
+          {idle && (showRebuild || showEngineControl) && (
             <div className="hs-actions" data-hs-actions="true">
-              {isLocal && status.installed && (
+              {showEngineControl && (
                 status.state === "ready" ? (
                   <button type="button" className="btn btn-sm" id="btn-hs-stop" disabled={busy} onClick={() => void actions.stop()}>
-                    停止引擎
+                    {isLocal ? "停止引擎" : "断开远程服务"}
                   </button>
                 ) : (
                   <button type="button" className="btn btn-sm btn-primary" id="btn-hs-start" disabled={busy} onClick={() => void actions.start()}>
@@ -180,7 +191,8 @@ export function SettingsHindsightCard({ status, actions, proxies, allowedModels 
           {showRebuild && confirmRebuild && (
             <div className="revoke-confirm-bar" data-hs-rebuild-confirm="true">
               <span>
-                重建索引会按这台电脑上现有的记忆重新同步一遍，你的记忆不会丢，期间照常可用；耗时看记忆数量，多的话要等一会儿。
+                {isLocal ? "会在本机重建索引。" : "会把允许同步的记忆重新发给已保存的远程服务。"}
+                本机记忆不会丢，记忆越多，耗时越长。
               </span>
               <div className="learning-inline-actions">
                 <button type="button" className="btn btn-sm" onClick={() => setConfirmRebuild(false)}>再想想</button>
@@ -196,11 +208,10 @@ export function SettingsHindsightCard({ status, actions, proxies, allowedModels 
               </div>
             </div>
           )}
-
-          {actions.actionError && <div className="notice-box warn" role="alert" data-hs-action-error="true">{actions.actionError}</div>}
-
-          <HindsightConfigFields status={status} actions={actions} allowedModels={allowedModels} />
         </>
+      )}
+      {(cfg.enabled || cfg.hasRemoteKey || !isLocal) && (
+        <HindsightConfigFields status={status} actions={actions} allowedModels={allowedModels} />
       )}
     </section>
   );

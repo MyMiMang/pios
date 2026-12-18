@@ -58,8 +58,10 @@ function checkModel(kind: ChannelKind, model: ModelDefinition) {
 
 export function channelDefinition(source: ChannelDefinition): ChannelDefinition {
   const data = structuredClone(source);
-  shape(data, ["id", "kind", "models", "endpoint"]);
+  shape(data, ["id", "title", "kind", "models", "endpoint"]);
   name(data.id);
+  if (data.title !== undefined) ensure(typeof data.title === "string" && data.title.length <= 96 &&
+    data.title.trim().length > 0 && !/[\p{Cc}\p{Zl}\p{Zp}\u202a-\u202e\u2066-\u2069]/u.test(data.title), "invalid_channel_title");
   if (isCli(data.kind)) ensure(data.endpoint === undefined, "unexpected_endpoint");
   else {
     ensure(api.includes(data.kind) && data.endpoint);

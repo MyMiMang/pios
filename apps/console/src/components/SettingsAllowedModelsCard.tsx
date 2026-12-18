@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import type { Company, ModelRef, RoleView, RuntimeView } from "@pios/contracts";
-import { CHANNEL_KIND_LABELS } from "../api/catalog.ts";
+import { channelName, CHANNEL_KIND_LABELS } from "../api/catalog.ts";
 import { formatCapabilityBadges } from "../api/model-presets.ts";
 import type { ModelWorkbenchActions } from "../state/useModelWorkbenchActions.ts";
 
@@ -30,7 +30,7 @@ export function SettingsAllowedModelsCard({
     const q = query.trim().toLowerCase();
     return runtimeView.channels.flatMap(ch =>
       ch.models
-        .filter(m => !q || m.id.toLowerCase().includes(q) || ch.id.toLowerCase().includes(q))
+        .filter(m => !q || m.id.toLowerCase().includes(q) || ch.id.toLowerCase().includes(q) || ch.title?.toLowerCase().includes(q))
         .map(m => ({ channel: ch, model: m, key: `${ch.id}\0${m.id}` })),
     );
   }, [runtimeView.channels, query]);
@@ -84,9 +84,9 @@ export function SettingsAllowedModelsCard({
             const badges = formatCapabilityBadges(m.capabilities);
             return (
               <div key={key} className="set-row" data-allowed-model={`${ch.id}:${m.id}`}>
-                <div style={{ minWidth: 0 }}>
+                <div>
                   <div className="saved-channel-title-row">
-                    <span className="set-row-name">{ch.id} · {m.id}</span>
+                    <span className="set-row-name">{channelName(runtimeView, ch.id)} · {m.id}</span>
                     {isExec && <span className="tag tag-accent">总经理使用中</span>}
                     {badges.map(b => (
                       <span key={b.label} className={`tag${b.tone === "ok" ? " tag-ok" : " tag-accent"}`}>
@@ -102,7 +102,7 @@ export function SettingsAllowedModelsCard({
                   role="switch"
                   aria-checked={enabled}
                   disabled={isExec || busyKey !== null}
-                  aria-label={`启用或停用 ${ch.id} 的 ${m.id}`}
+                  aria-label={`启用或停用 ${channelName(runtimeView, ch.id)} 的 ${m.id}`}
                   onClick={() => void toggleCompanyModel(ch.id, m.id)}
                 />
               </div>

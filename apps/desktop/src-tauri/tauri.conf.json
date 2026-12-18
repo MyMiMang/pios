@@ -13,7 +13,7 @@
       { "label": "main", "title": "PiOS", "width": 1180, "height": 760, "minWidth": 440, "minHeight": 480 }
     ],
     "security": {
-      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-src 'none'; form-action 'none'",
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-src http://127.0.0.1:*; form-action 'none'",
       "capabilities": []
     }
   },

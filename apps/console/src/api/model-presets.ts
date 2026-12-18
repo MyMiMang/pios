@@ -172,7 +172,8 @@ export function suggestUniqueChannelId(base: string, existingIds: readonly strin
 
 export function normalizeEndpointPreview(kind: ApiChannelKind, rawInput: string): string | null {
   const trimmed = rawInput.trim();
-  if (!/^https?:\/\//i.test(trimmed)) return null;
+  if (!/^https?:\/\//i.test(trimmed) || /[\s\\@?#\p{Cc}\p{Cf}]/u.test(trimmed)
+    || /\/(?:\.|%2e){1,2}(?:\/|$)/i.test(trimmed)) return null;
   let url: URL;
   try {
     url = new URL(trimmed);
@@ -183,13 +184,13 @@ export function normalizeEndpointPreview(kind: ApiChannelKind, rawInput: string)
   if (url.protocol === "http:" && url.hostname !== "127.0.0.1") return null;
   const path = url.pathname.replace(/\/+$/, "").replace(/%7Bmodel%7D/gi, "{model}");
   const base = url.origin + path;
+  const hasVer = /\/v\d+(?:\.\d+)?$/i.test(path);
   if (kind === "gemini") {
     if (path.includes("{model}")) return base;
-    return base + (path.endsWith("/v1beta") ? "" : "/v1beta") + "/models/{model}:streamGenerateContent";
+    return base + (hasVer || path.endsWith("/v1beta") ? "" : "/v1beta") + "/models/{model}:streamGenerateContent";
   }
   const suffix = kind === "anthropic" ? "/messages" : kind === "openai-responses" ? "/responses" : "/chat/completions";
   if (path.endsWith(suffix)) return base;
-  const hasVer = kind === "anthropic" ? path.endsWith("/v1") : /\/v(?:1|3|4)$/.test(path);
   return base + (hasVer ? "" : "/v1") + suffix;
 }
 

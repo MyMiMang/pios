@@ -123,6 +123,7 @@ export function validateAction(view: Observation, action: InputAction) {
 /** Each branch issues exactly one native effect. Partial/unverifiable is not a receipt. */
 export async function sendInput(session: CuaSession, view: Observation, action: InputAction, signal: AbortSignal) {
   validateAction(view, action);
+  guard(action.kind !== "scroll", "invalid_input", "bad_request");
   const { target, box } = view;
   const send = session.call;
   if (action.kind === "clipboard") {

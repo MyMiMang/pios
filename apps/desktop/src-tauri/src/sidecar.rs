@@ -259,7 +259,7 @@ mod tests {
         assert!(caps["builtinBrowser"]["available"].is_boolean());
         assert_eq!(caps["assistantDesktop"]["available"], false);
         assert!(matches!(caps["assistantDesktop"]["reason"].as_str(),
-            Some("desktop_runtime_missing" | "desktop_image_not_configured")));
+            Some("desktop_runtime_missing" | "desktop_image_not_configured" | "desktop_unchecked")));
         assert_eq!(caps["hostControl"]["reason"], "host_driver_not_installed");
         // This crosses the normal 2 MiB IPC ceiling and exercises both HMACs on the actual wire.
         let content = "测".repeat(800_000);

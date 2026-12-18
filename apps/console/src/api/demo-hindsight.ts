@@ -1,5 +1,7 @@
 import type { HindsightConfig, HindsightPatch, HindsightStatus } from "@pios/contracts";
 import { demoNetworkFailureActive } from "./demo-flags.ts";
+import { validRemoteKey } from "./hindsight-format.ts";
+import { isSafeServiceAddress } from "./tools-admin-format.ts";
 import { ConsoleApiError } from "./ipc-errors.ts";
 import type { HindsightTransport } from "./types.ts";
 
@@ -42,10 +44,10 @@ export function createDemoHindsight(): { readonly api: HindsightTransport; reado
       return set({ state: "off", operation: null, progress: null, detail: "尚未开启", lastError: null, lastErrorDetail: null });
     }
     if (c.mode === "remote") {
-      const ready = Boolean(c.remoteUrl);
+      const ready = status.state === "ready" && Boolean(c.remoteUrl);
       return set({
         state: ready ? "ready" : "down", operation: null, progress: null,
-        detail: ready ? "已连接远程服务" : "还没有填写远程服务地址",
+        detail: ready ? "已连接远程服务" : (c.remoteUrl ? "已保存，尚未连接" : "还没有填写远程服务地址"),
       });
     }
     if (!status.installed) {
@@ -67,17 +69,23 @@ export function createDemoHindsight(): { readonly api: HindsightTransport; reado
     async configure(patch: HindsightPatch) {
       requireIdle();
       const { remoteKey, ...rest } = patch;
-      if (rest.remoteUrl && !/^https:\/\/|^http:\/\/127\.0\.0\.1/i.test(rest.remoteUrl.trim())) {
+      const current = status.config;
+      const address = rest.remoteUrl === undefined ? current.remoteUrl : rest.remoteUrl;
+      if ((address !== null && !isSafeServiceAddress(address, "memory"))
+        || (remoteKey && (!validRemoteKey(remoteKey) || !address))) {
         throw new ConsoleApiError("bad_request", "hindsight");
+      }
+      if (current.hasRemoteKey && current.remoteUrl !== address && remoteKey === undefined) {
+        throw new ConsoleApiError("conflict", "hindsight");
       }
       if (rest.proxyId && rest.proxyId !== "sg-node" && rest.proxyId !== "jp-node") {
         throw new ConsoleApiError("proxy_unavailable", "hindsight");
       }
       const config: HindsightConfig = {
         ...status.config, ...rest,
-        hasRemoteKey: remoteKey !== undefined ? remoteKey.trim() !== "" : status.config.hasRemoteKey,
+        hasRemoteKey: remoteKey === undefined ? current.hasRemoteKey : remoteKey !== "",
       };
-      set({ config });
+      set({ config, lastError: null, lastErrorDetail: null });
       return settle();
     },
     async install() {
@@ -117,7 +125,9 @@ export function createDemoHindsight(): { readonly api: HindsightTransport; reado
     },
     async start() {
       requireIdle();
-      if (!status.installed) throw new ConsoleApiError("conflict", "hindsight");
+      if (!status.config.enabled || (status.config.mode === "remote" ? !status.config.remoteUrl : !status.installed)) {
+        throw new ConsoleApiError("conflict", "hindsight");
+      }
       set({ state: "starting", operation: "start", detail: "正在启动", lastError: null, lastErrorDetail: null });
       later(1400, () => becomeReady({ syncedCount: status.syncedCount || 128, pendingSync: 0 }));
       return status;

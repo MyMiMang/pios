@@ -178,7 +178,7 @@ test("本机随机回环端口、正反鉴权、无模型 503、宿主重开自�
   assert(validPort(Number(bridge.port)) && Number(bridge.port) !== port);
   assert.deepEqual(rows.filter(r => r.bridgeCode).map(r => r.bridgeCode),[401,503]);
   assert(rows.some(r => r.denied === "/v1/default/banks"));
-  for (const path of ["/health","/v1/default/banks"]) assert(rows.some(r => r.path === path));
+  for (const path of ["/health","/v1/version","/v1/default/banks"]) assert(rows.some(r => r.path === path));
   const pid = Number(rows.find(r => r.serving)?.serving);
   await close();
   assert(gone(pid) && trace(root).some(r => r.stopped === port));
@@ -241,7 +241,9 @@ async function peer(t: TestContext) {
   const key = "REMOTE_TEST_CAPABILITY";
   const calls: { path: string; method: string; auth: boolean; data: Json }[] = [];
   const items: Json[] = [];
-  const behavior = { offline: false, insecure: false, stale: false, metadata: false, hold: false, cut: false };
+  const documents = new Map<string, Json>(), operations = new Set<string>();
+  const behavior = { offline: false, insecure: false, stale: false, metadata: false, hold: false, cut: false,
+    version: { api_version: "1.3.0", features: { llm_trace: false } } as Json };
   let release: (() => void) | undefined;
   const { url } = await server(t, async (data, res, req) => {
     const path = req.url!, method = req.method!, auth = req.headers.authorization === "Bearer " + key;
@@ -250,8 +252,25 @@ async function peer(t: TestContext) {
     if (!auth && !behavior.insecure) { res.writeHead(403).end(); return; }
     res.setHeader("Content-Type","application/json");
     if (path === "/health") res.end('{"status":"ok"}');
+    else if (path === "/v1/version") res.end(JSON.stringify(behavior.version));
     else if (path === "/v1/default/banks") res.end('{"banks":[]}');
-    else if (method === "DELETE") res.writeHead(404).end();
+    else if (path.includes("/operations/")) {
+      const operation_id = path.split("/")[6];
+      assert(operation_id && operations.has(operation_id));
+      if (method === "DELETE") {
+        assert(path.endsWith("/delete")); operations.delete(operation_id);
+        res.end(JSON.stringify({ operation_id, success: true }));
+      } else {
+        assert.equal(method, "GET");
+        res.end(JSON.stringify({ operation_id, operation_type: "retain", status: "completed" }));
+      }
+    } else if (method === "DELETE") {
+      documents.delete(path);
+      res.writeHead(404).end();
+    } else if (method === "GET" && path.includes("/documents/")) {
+      if (documents.has(path)) res.end(JSON.stringify(documents.get(path)));
+      else res.writeHead(404).end();
+    }
     else if (method === "PUT") {
       assert(data.retain_mission && data.reflect_mission);
       res.end("{}");
@@ -264,7 +283,12 @@ async function peer(t: TestContext) {
       assert.deepEqual(Object.keys(meta).sort(), ["layer","normalizedDigest","sourceMemoryId","version"]);
       assert.deepEqual(item.tags, [meta.layer]);
       items.push(item);
-      res.end('{"success":true}');
+      assert(typeof data.operation_id === "string");
+      operations.add(data.operation_id);
+      documents.set(path.replace(/memories$/, "documents/" + item.document_id), {
+        id: item.document_id, bank_id: path.split("/")[4], original_text: item.content,
+      });
+      res.end(JSON.stringify({ operation_id: data.operation_id }));
     } else {
       assert(path.endsWith("/memories/recall") && method === "POST");
       assert(data.query && data.max_tokens && data.budget);
@@ -312,6 +336,24 @@ async function seeded(t: TestContext, privateData = false) {
 }
 const synced = (call: Client, count: number) => wait(call, s =>
   s.state === "ready" && s.syncedCount === count && !s.pendingSync);
+
+test("远端未证明 1.3.0 已禁用原文轨迹时，主台说明拒绝原因且不发任何记忆或查询", async t => {
+  const { call, remote } = await seeded(t);
+  await patch(call, remote.patch);
+  for (const version of [{}, { api_version: "1.3.0" }, { api_version: "1.3.0", features: {} },
+    { api_version: "1.3.0", features: { llm_trace: true } },
+    { api_version: "1.3.0", features: { llm_trace: "false" } }, { api_version: "1.2.0", features: { llm_trace: false } }]) {
+    remote.behavior.version = version;
+    const result = await start(call);
+    assert.equal(result.state, "down"); assert.equal(result.lastError, "denied");
+    assert.match(result.lastErrorDetail ?? "", /轨迹/);
+    assert.equal(result.pendingSync, 1); assert.equal(result.syncedCount, 0);
+    ok(await call(query));
+    assert(remote.calls.every(c => c.method === "GET"));
+  }
+  remote.behavior.version = { api_version: "1.3.0", features: { llm_trace: false } };
+  assert.equal((await start(call)).state, "ready"); await synced(call, 1);
+});
 
 test("远程密钥加密且绑定地址，关闭不联网，重开保留；拒绝非法配置和不鉴权的服务", async t => {
   const { call, remote, root, open, close } = await seeded(t);

@@ -59,6 +59,22 @@ export const API_CHANNEL_KINDS: readonly ChannelKind[] = [
   "gemini",
 ];
 
+type ChannelNames = Pick<RuntimeView, "channels">;
+
+export function channelName(view: ChannelNames | null | undefined, id: string): string {
+  if (!view) return id;
+  const name = view.channels.find(c => c.id === id)?.title ?? id;
+  const duplicate = view.channels.some(c => c.id !== id && (c.title ?? c.id) === name);
+  return duplicate ? name + "（" + id + "）" : name;
+}
+
+export function channelTitleProblem(title: string): string | null {
+  if (!title.trim()) return "请填写渠道名称。";
+  if (title.length > 96) return "渠道名称最多 96 个字，请稍微缩短一点。";
+  if (/[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]/u.test(title)) return "渠道名称里有看不见的特殊字符，请重新输入。";
+  return null;
+}
+
 export function isCliChannelKind(kind: ChannelKind): boolean {
   return CLI_CHANNEL_KINDS.includes(kind);
 }
@@ -228,7 +244,7 @@ export function deriveExecutiveModelCatalog(
     if (matched.length > 0) {
       result.push({
         id: ch.id,
-        name: ch.id,
+        name: channelName(runtimeView, ch.id),
         note: CHANNEL_KIND_NOTES[ch.kind],
         models: matched,
       });
@@ -294,11 +310,11 @@ export interface ReceiptSummary {
   readonly failoverLabel: string | null;
 }
 
-export function formatModelReceiptSummary(receipt: ModelReceipt): ReceiptSummary {
+export function formatModelReceiptSummary(receipt: ModelReceipt, directory?: ChannelNames | null): ReceiptSummary {
   const { selected, sent, providerReportedModel, fast, accountId, failoverFrom } = receipt.route;
   const formatPick = (p: ModelPick) => {
     const think = p.thinking ? ` · ${formatThinkingLabel(p.thinking)}思考` : "";
-    return `${p.provider} / ${p.model}${think}`;
+    return `${channelName(directory, p.provider)} / ${p.model}${think}`;
   };
   let fastLabel = "标准速度";
   if (fast.observed === "fast") fastLabel = "加速已生效";

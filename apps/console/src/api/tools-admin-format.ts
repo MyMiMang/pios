@@ -1,3 +1,4 @@
+import { validPort } from "@pios/contracts";
 import type {
   EngineCapability, ImportedFileRef, ImportedFileSummary, ImportInput, InstallProgress, McpToolBinding,
 } from "@pios/contracts";
@@ -147,31 +148,33 @@ export function formatEngineCapabilityText(
       : { available: false, tone: "muted", badge: "未就绪", detail: "未检测到兼容浏览器（需安装 Chrome / Edge / Brave）" };
   }
   if (key === "assistantDesktop") {
-    if (ok) {
-      return { available: true, tone: "ok", badge: "已就绪", detail: "独立虚拟桌面已就绪" };
+    // Power state alone does not establish tool availability. Never echo host diagnostics.
+    if (cap?.available === true) {
+      return { available: true, tone: "ok", badge: "已就绪", detail: "已获授权的员工可以使用助理电脑。" };
     }
-    if (cap?.reason === "desktop_image_not_configured") {
-      return {
-        available: false,
-        tone: "warn",
-        badge: "缺桌面镜像",
-        detail: cap.detail.trim() || "已检测到本机容器工具，但尚未配置独立虚拟桌面镜像；绝不借用你的本机代替",
-      };
+    switch (cap?.reason) {
+      case "desktop_runtime_missing":
+        return { available: false, tone: "muted", badge: "缺少运行工具",
+          detail: "没找到运行助理电脑所需的工具，请先安装 Docker Desktop。" };
+      case "desktop_unchecked":
+        return { available: false, tone: "muted", badge: "尚未检查",
+          detail: "请在「管理助理电脑」中点「检查环境」，不会自动下载或开机。" };
+      case "desktop_daemon_unavailable":
+        return { available: false, tone: "warn", badge: "服务不可用",
+          detail: "连不上本机的桌面服务，请打开运行工具，等它启动后再检查。" };
+      case "desktop_image_not_configured":
+        return { available: false, tone: "warn", badge: "缺桌面镜像",
+          detail: "请先下载桌面镜像。员工不会改用你的电脑。" };
+      case "desktop_ready":
+        return { available: false, tone: "muted", badge: "可以开机",
+          detail: "桌面镜像已准备好，请在「管理助理电脑」中点「开机」。" };
+      case "desktop_running":
+        return { available: false, tone: "warn", badge: "已开机",
+          detail: "员工暂时无法操作这台助理电脑。" };
+      default:
+        return { available: false, tone: "muted", badge: "暂不可用",
+          detail: "暂时无法确认助理电脑的状态，请在「管理助理电脑」中检查环境。" };
     }
-    if (cap?.reason === "desktop_runtime_missing") {
-      return {
-        available: false,
-        tone: "muted",
-        badge: "缺容器工具",
-        detail: "未检测到容器运行时（如 Docker / OrbStack / Lima），暂无法开启独立助理桌面；不会借用你的本机代替",
-      };
-    }
-    return {
-      available: false,
-      tone: "muted",
-      badge: "未配备",
-      detail: "未配备独立虚拟桌面引擎，不会借用你的本机代替",
-    };
   }
   return ok
     ? {
@@ -188,6 +191,35 @@ export function formatEngineCapabilityText(
       };
 }
 
+/** Inspect the original string before URL normalizes away credentials, dots or invisible characters.
+ * Validation is local: do not contact the address to see whether it works. */
+export function isSafeServiceAddress(raw: string, use: "driver" | "memory"): boolean {
+  if (!raw || raw.length > 2048 || /[\s\\@?#%\p{Cc}\p{Cf}]/u.test(raw)) return false;
+  const match = /^(https?):\/\/([^/]+)(\/.*)?$/i.exec(raw);
+  if (!match) return false;
+  const authority = match[2]!;
+  const path = match[3] ?? "";
+  if (authority.endsWith(":") || path.includes("//") || !/^[/\w.~-]*$/.test(path)) return false;
+  if (path.split("/").some(part => part === ".." || part === ".")) return false;
+  // Public service addresses only, never a signed link, embedded URL or credential.
+  if (/(?:^|[/.])(?:sk-|gh[pousr]_|github_pat_|api[_-]?key[./_-]|token[./_-]|bearer[./_-]|[a-z0-9_-]{40,}(?:[./]|$))/i.test(raw)) return false;
+  let url: URL;
+  try { url = new URL(raw); } catch { return false; }
+  const host = url.hostname;
+  if (url.username || url.password || !host || !validPort(Number(url.port || (url.protocol === "https:" ? 443 : 80)))) return false;
+  if (!host.startsWith("[")) {
+    if (host.length > 253 || host !== authority.split(":")[0]?.toLowerCase()) return false;
+    if (!host.split(".").every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))) return false;
+  }
+  if (use === "memory") return url.protocol === "https:" || (url.protocol === "http:" && host === "127.0.0.1");
+  if (url.protocol !== "https:" || !host.includes(".") || /\.(?:localhost|invalid)$/.test(host)) return false;
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(host)) {
+    const first = Number(host.split(".")[0]);
+    if (first === 0 || first === 127 || first >= 224 || host.startsWith("169.254.")) return false;
+  }
+  return !/\.(?:zip|tar|gz|tgz|xz|bz2|zst|7z|dmg|pkg|exe|msi|deb|rpm|bin|html?)\/?$/i.test(path);
+}
+
 export function formatDriverPhaseLabel(
   operation: "install" | "uninstall" | null,
   phase: InstallProgress["phase"] | null,
@@ -195,7 +227,7 @@ export function formatDriverPhaseLabel(
   if (operation === "uninstall") return "正在安全停止并卸载独立驱动…";
   switch (phase) {
     case "downloading": return "下载中";
-    case "verifying": return "校验官方签名与摘要中";
+    case "verifying": return "正在核对官方校验值";
     case "extracting": return "安全解压到独立目录中";
     case "ready": return "安装校验完成";
     case "error": return "安装未能完成";

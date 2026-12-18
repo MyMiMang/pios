@@ -1,7 +1,7 @@
 import { CompanyError, type CompanyStore } from "../../packages/company/src/index.ts";
 import { isMcpInvocation, isToolsAdminCommandName, type BusinessCommand, type BusinessReplies,
   type IpcResult, type ModelRef, type RoleProfile } from "../../packages/contracts/src/index.ts";
-import { ImportError, textPreview } from "../../packages/platform/src/index.ts";
+import { DesktopError, ImportError, textPreview, type DesktopLifecycle } from "../../packages/platform/src/index.ts";
 import { requireTools } from "./gateway.ts";
 import { subscription } from "./subscription.ts";
 import { ToolError, type ToolKit } from "../../packages/tools/src/index.ts";
@@ -12,6 +12,10 @@ import type { CompanyOrchestrator } from "./orchestrator.ts";
 const apiFields = "channelKind endpoint channelId? accountId? secret? anonymous? proxyId? confirmEndpointChange?";
 const fields: Readonly<Record<BusinessCommand["kind"], string>> = {
   "tools.capabilities": "", "artifact.read": "id",
+  "permissions.full.get": "", "permissions.full.set": "enabled expectedRev",
+  "desktop.status": "check?", "desktop.prepare": "proxyId? mirror?", "desktop.cancel": "",
+  "desktop.start": "", "desktop.stop": "", "desktop.reset": "confirm", "desktop.remove": "confirm",
+  "desktop.view": "", "desktop.control": "takenOver",
   "host.driver.status": "", "host.driver.install": "proxyId? mirror?", "host.driver.cancel": "", "host.driver.uninstall": "",
   "import.put": "name mediaType encoding data", "import.list": "", "import.read": "id", "import.remove": "id",
   "skills.list": "", "skills.get": "id version?", "skills.publish": "id body expectedVersion",
@@ -63,7 +67,8 @@ function decode(value: unknown): BusinessCommand {
     if (key.endsWith("?") && !Object.hasOwn(value, k)) continue;
     const v = (value as Record<string, unknown>)[k];
     if ((key === "proxyId?" || key === "mirror?") && v === null) continue;
-    if (v == null || (/^(id|.*Id|note)$/.test(k) && typeof v !== "string") ||
+    if (v == null || (k === "confirm" && v !== true) || (k === "mirror" && typeof v !== "string") ||
+      ((k === "check" || k === "takenOver" || k === "enabled") && typeof v !== "boolean") || (/^(id|.*Id|note)$/.test(k) && typeof v !== "string") ||
       (k === "bootId" && (typeof v !== "string" || !/^[0-9a-f]{64}$/.test(v))) ||
       (/^(expected.*|cursor|limit|waitMs)$/.test(k) && !Number.isSafeInteger(v)))
       throw new CompanyError("bad_request", "Malformed command");
@@ -88,7 +93,7 @@ function checkUnused(store: CompanyStore, channelId: string, removed?: ReadonlyS
 }
 
 export function companyCommands(store: CompanyStore, runtime: Runtime, host: CompanyOrchestrator, kit: ToolKit,
-  hindsight: ManagedHindsight) {
+  hindsight: ManagedHindsight, desktop: DesktopLifecycle) {
   const wait = subscription();
   function driver() {
     if (!kit.driverManager) throw new ToolError("unavailable", "missing_driver_manager");
@@ -109,7 +114,12 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
   }
   async function execute(c: BusinessCommand, signal?: AbortSignal): Promise<BusinessReplies[BusinessCommand["kind"]]> {
     switch (c.kind) {
-      case "tools.capabilities": return kit.capabilities();
+      case "tools.capabilities": return kit.capabilities(desktop.capability);
+      case "permissions.full.get": return host.getFullAccess(desktop.capability);
+      case "permissions.full.set": return host.setFullAccess(c.expectedRev, c.enabled, desktop.capability);
+      case "desktop.status": case "desktop.prepare": case "desktop.cancel": case "desktop.start": case "desktop.stop":
+      case "desktop.view": case "desktop.control": case "desktop.reset": case "desktop.remove":
+        return desktop.execute(c);
       case "host.driver.status": return driver().status();
       case "host.driver.install": return driver().install(runtime.driverDownload(c.proxyId, c.mirror));
       case "memory.hindsight.status": case "memory.hindsight.configure": case "memory.hindsight.install":
@@ -204,7 +214,7 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
     try { return { ok: true, value: await execute(decode(input), signal) }; }
     catch (error) {
       if (error instanceof CompanyError || error instanceof RuntimeError || error instanceof ToolError ||
-        error instanceof ImportError) return { ok: false, code: error.code };
+        error instanceof ImportError || error instanceof DesktopError) return { ok: false, code: error.code };
       return { ok: false, code: error instanceof TypeError ? "bad_request" : "unavailable" };
     }
   };

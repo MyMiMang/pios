@@ -1,0 +1,16 @@
+{
+  "repository": "trycua/cua-ubuntu",
+  "version": "0.2.0",
+  "manifest": "sha256:d0787a87a64a0dc0d70e9e6576d7aacffdbc3c1268af94a7a83e3c2204964bd0",
+  "digests": {
+    "arm64": "sha256:bc7d57c054c0b90d0fd377f8f72614de126df2114b4a33e2993609e24e69b92e",
+    "amd64": "sha256:440d7998df6bb0c1dff168aad2d543af644a3d87cdc952632cb1a44190608d75"
+  },
+  "home": "/home/kasm-user",
+  "vnc": 6901,
+  "driver": 3211,
+  "viewer": {
+    "path": "/assets/webutil-DUkojxeL.js",
+    "sha256": { "arm64": "7cd8a81a91c7a19c7eca5e88445d45c858377d6d15955c3e185e9672fd27b04c" }
+  }
+}

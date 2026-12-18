@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { AccountCooldownReason, RuntimeView } from "@pios/contracts";
+import { channelName } from "../api/catalog.ts";
 import type { ModelWorkbenchActions } from "../state/useModelWorkbenchActions.ts";
 
 interface ChannelFailoverPanelProps {
@@ -24,9 +25,28 @@ function formatRemainingTime(totalSec: number): string {
   return `${sec} 秒`;
 }
 
+export interface CooldownDisplay {
+  readonly shortLabel: string;
+  readonly badgeLabel: string;
+  readonly tagClass: "tag-danger" | "tag-warn";
+}
+
+export function describeAccountCooldown(reason: AccountCooldownReason | null): CooldownDisplay {
+  switch (reason) {
+    case "quota_exhausted":
+      return { shortLabel: "额度用尽", badgeLabel: "额度冷却中", tagClass: "tag-danger" };
+    case "rate_limited":
+      return { shortLabel: "请求受限", badgeLabel: "限流冷却中", tagClass: "tag-warn" };
+    case "upstream_unavailable":
+      return { shortLabel: "上游波动", badgeLabel: "上游波动冷却", tagClass: "tag-warn" };
+    default:
+      return { shortLabel: "暂时冷却", badgeLabel: "冷却中", tagClass: "tag-warn" };
+  }
+}
+
 function formatCooldownBadge(reason: AccountCooldownReason | null, remainingSec: number): string {
-  const label = reason === "quota_exhausted" ? "额度用尽" : "请求受限";
-  return `${label} · 冷却剩 ${formatRemainingTime(remainingSec)}`;
+  const { shortLabel } = describeAccountCooldown(reason);
+  return `${shortLabel} · 冷却剩 ${formatRemainingTime(remainingSec)}`;
 }
 
 export function ChannelFailoverPanel({
@@ -93,7 +113,7 @@ export function ChannelFailoverPanel({
         <div className="failover-head-copy">
           <strong>额度用完自动切下一个账号</strong>
           <span>
-            只在当前渠道自己的账号之间轮换，绝不会擅自切到其它渠道或付费接口；单账号额度用尽或受限时自动避开。
+            只在当前渠道自己的账号之间轮换，绝不会擅自切到其它渠道或付费接口；单账号额度用尽、受限或上游暂时波动时自动避开。
           </span>
         </div>
         <button
@@ -102,7 +122,7 @@ export function ChannelFailoverPanel({
           role="switch"
           data-failover-switch={channelId}
           aria-checked={autoFailover}
-          aria-label={`${channelId} 额度用完自动切下一个账号`}
+          aria-label={`${channelName(runtimeView, channelId)} 额度用完自动切下一个账号`}
           disabled={busy}
           onClick={() => void actions.setChannelFailover(channelId, !autoFailover)}
         />
@@ -138,7 +158,7 @@ export function ChannelFailoverPanel({
                 ? Math.max(0, Math.ceil((acc.cooldownUntil - nowMs) / 1000))
                 : 0;
               const isCooling = acc.cooldownUntil !== null && remSec > 0;
-              const coolCls = acc.cooldownReason === "quota_exhausted" ? "tag-danger" : "tag-warn";
+              const coolCls = describeAccountCooldown(acc.cooldownReason).tagClass;
 
               return (
                 <div

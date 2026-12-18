@@ -103,13 +103,23 @@ export function localSearch(l: Ledger, request: MemorySearch, hits: readonly Rec
   const query = normalizeMemoryText(plan.query);
   input(!plan.query || query.length > 0);
   const results: MemoryView[] = [];
-  for (const layer of plan.layers) for (const row of visible(l, layer, plan.scope)) {
-    const entry = projectMemory(row);
-    if (!policy.safeText(entry.content) || !policy.safeText(entry.title)) continue;
-    const lexical = normalizeMemoryText(entry.title + " " + entry.content).includes(query);
-    if (lexical || hits.some(hit => hit.layer === row.layer && hit.sourceMemoryId === row.id &&
-      hit.version === row.version && hit.normalizedDigest === row.normalized_digest)) results.push(entry);
-    if (results.length >= plan.limit) return results;
+  for (const layer of plan.layers) {
+    // Only the position of a fully verified hit matters. Never rank a different layer above this one.
+    const candidates = query ? hits.filter(hit => hit.layer === layer) : [];
+    const ranked: MemoryView[] = [], lexical: MemoryView[] = [];
+    const remaining = plan.limit - results.length;
+    for (const row of visible(l, layer, plan.scope)) {
+      const entry = projectMemory(row);
+      if (!policy.safeText(entry.content) || !policy.safeText(entry.title)) continue;
+      const rank = candidates.findIndex(hit => hit.sourceMemoryId === entry.id && hit.version === entry.version &&
+        hit.normalizedDigest === row.normalized_digest);
+      if (rank >= 0) ranked[rank] = entry;
+      else if (lexical.length < remaining && (!query || normalizeMemoryText(entry.title + " " + entry.content).includes(query)))
+        lexical.push(entry);
+      if (!candidates.length && lexical.length === remaining) break;
+    }
+    results.push(...ranked.filter(Boolean).concat(lexical).slice(0, remaining));
+    if (results.length === plan.limit) break;
   }
   return results;
 }

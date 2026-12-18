@@ -44,6 +44,8 @@ if (args[0] === "sync") {
   assert.equal(e.HINDSIGHT_API_HOST,"127.0.0.1");
   assert.equal(e.HINDSIGHT_API_MCP_ENABLED,"false");
   assert.equal(e.HINDSIGHT_API_LLM_MODEL, "memory");
+  assert.equal(e.HINDSIGHT_API_LLM_TRACE_ENABLED, "false");
+  assert.equal(e.HINDSIGHT_API_LLM_TRACE_DELETE_WITH_DOCUMENT, "true");
   assert.equal(e.HINDSIGHT_API_EMBEDDINGS_LOCAL_MODEL, e.PIOS_ONNX);
   assert.equal(e.HINDSIGHT_API_EMBEDDINGS_LOCAL_BACKEND, "onnx");
   assert.equal(e.HF_HUB_OFFLINE, "1");
@@ -53,6 +55,8 @@ if (args[0] === "sync") {
   assert.match(bridge, /^http:\/\/127\.0\.0\.1:\d+\/v1$/);
   if (args.includes("create")) {
     assert(args.includes("--merge") && args.includes("pios"));
+    assert(args.includes("HINDSIGHT_API_LLM_TRACE_ENABLED=false"));
+    assert(args.includes("HINDSIGHT_API_LLM_TRACE_DELETE_WITH_DOCUMENT=true"));
     const port = Number(args[args.indexOf("--port") + 1]);
     write(disk("port"), String(port));
     log({ port, bridge, rank: e.HINDSIGHT_API_RERANKER_PROVIDER });
@@ -77,6 +81,7 @@ if (args[0] === "sync") {
       await ask("invalid");
       await ask(token);
       log({ serving: process.pid });
+      const docs = new Map();
       const service = createServer(async (req,res) => {
         if (req.headers.authorization !== "Bearer " + key && !flag("public")) {
           log({ denied: req.url });
@@ -85,7 +90,27 @@ if (args[0] === "sync") {
         log({ path: req.url, method: req.method });
         if (req.url === "/shutdown") { res.end("ok"); service.close(); return; }
         if (req.url === "/health") { res.end('{"status":"healthy"}'); return; }
+        if (req.url === "/v1/version") {
+          res.end(JSON.stringify({ api_version: "1.3.0", features: { llm_trace: e.HINDSIGHT_API_LLM_TRACE_ENABLED !== "false" } }));
+          return;
+        }
         if (req.url === "/v1/default/banks") { res.end('{"banks":[]}'); return; }
+        const [,bank,resource,id] = req.url.split("/banks/").at(-1).match(/^([^/]+)(?:\/([^/]+)(?:\/([^/]+).*)?)?$/);
+        if (resource === "memories" && req.method === "POST") {
+          let text = "";
+          for await (const chunk of req) text += chunk;
+          const { items: [item], operation_id } = JSON.parse(text);
+          docs.set(item.document_id, { id: item.document_id, bank_id: bank, original_text: item.content });
+          res.end(JSON.stringify({ operation_id })); return;
+        }
+        if (resource === "operations") {
+          res.end(JSON.stringify({ operation_id: id, success: true, operation_type: "retain", status: "completed" })); return;
+        }
+        if (resource === "documents") {
+          if (req.method === "DELETE") docs.delete(id);
+          if (!docs.has(id)) { res.writeHead(404).end(); return; }
+          res.end(JSON.stringify(docs.get(id))); return;
+        }
         res.end("{}");
       });
       service.listen(port, "127.0.0.1");

@@ -5,6 +5,7 @@ import {
 } from "@pios/contracts";
 import { isConsoleApiError, persistentFailureCode } from "../api/ipc-errors.ts";
 import { CLI_TOOL_LIST, suggestUniqueChannelId } from "../api/model-presets.ts";
+import { channelName } from "../api/catalog.ts";
 import type { ChannelUpdateChange, ConsoleProjection, ConsoleTransport } from "../api/types.ts";
 
 export type ApiCallOutcome<T> =
@@ -133,11 +134,12 @@ export function useModelWorkbenchActions({
     if (!data?.runtimeView) return false;
     setCliBusyKey(`failover:${channel}`);
     try {
+      const name = channelName(data.runtimeView, channel);
       const msg = order
-        ? `已更新「${channel}」账号轮换优先级（不打断当前对话，也不改变当前首选）`
+        ? `已更新「${name}」账号轮换优先级（不打断当前对话，也不改变当前首选）`
         : (autoFailover
-          ? `已开启「${channel}」额度用完自动切换下一个账号`
-          : `已关闭「${channel}」自动切换，将严格只使用当前首选账号`);
+          ? `已开启「${name}」额度用完自动切换下一个账号`
+          : `已关闭「${name}」自动切换，将严格只使用当前首选账号`);
       const next = await changeRuntimeSettings(
         {
           kind: "channel.failover.set",
@@ -166,7 +168,7 @@ export function useModelWorkbenchActions({
       showToast(
         accountId
           ? `已清除账号「${accountId}」的冷却状态（仅恢复尝试，不代表服务商额度已恢复）`
-          : `已清除「${channel}」全部账号的冷却状态（仅恢复尝试，不代表服务商额度已恢复）`,
+          : `已清除「${channelName(next.runtimeView, channel)}」全部账号的冷却状态（仅恢复尝试，不代表服务商额度已恢复）`,
       );
       return true;
     } catch (err) {
@@ -231,7 +233,7 @@ export function useModelWorkbenchActions({
         setData(next);
         if (next.cliStatus) setCliStatus(next.cliStatus);
       }
-      showToast(`已删除渠道「${channelId}」`);
+      showToast(`已删除渠道「${channelName(data.runtimeView, channelId)}」`);
       return { ok: true };
     } catch (err) {
       if (isConsoleApiError(err) && err.code === "conflict") {
@@ -264,7 +266,7 @@ export function useModelWorkbenchActions({
       if (!next) return { ok: false, message: "当前环境暂不支持编辑渠道。" };
       setData(next);
       if (next.cliStatus) setCliStatus(next.cliStatus);
-      showToast(`已保存渠道「${change.channelId}」的修改`);
+      showToast(`已保存渠道「${channelName(next.runtimeView, change.channelId)}」的修改`);
       return { ok: true };
     } catch (err) {
       if (!isConsoleApiError(err)) return { ok: false, message: "保存渠道失败，请稍后重试。" };

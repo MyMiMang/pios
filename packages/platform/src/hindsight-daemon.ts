@@ -113,6 +113,8 @@ export function daemon(store: HindsightStore, installer: Installer, config: Hind
       HINDSIGHT_API_HOST: product.host, HINDSIGHT_EMBED_DAEMON_IDLE_TIMEOUT: "0",
       HINDSIGHT_API_TENANT_EXTENSION: "hindsight_api.extensions.builtin.tenant:ApiKeyTenantExtension",
       HINDSIGHT_API_MCP_ENABLED: "false", HINDSIGHT_API_LLM_PROVIDER: "openai",
+      // 1.3.0 otherwise persists prompts and responses, even after a document is revoked.
+      HINDSIGHT_API_LLM_TRACE_ENABLED: "false", HINDSIGHT_API_LLM_TRACE_DELETE_WITH_DOCUMENT: "true",
       HINDSIGHT_API_LLM_BASE_URL: bridge.base, HINDSIGHT_API_LLM_MODEL: "memory",
       HINDSIGHT_API_LLM_OPENAI_COMPATIBLE_JSON_MODE: "true", HINDSIGHT_API_LLM_STRICT_SCHEMA: "false",
       HINDSIGHT_API_SKIP_LLM_VERIFICATION: "true", HINDSIGHT_API_EMBEDDINGS_PROVIDER: "local",
@@ -138,7 +140,7 @@ export function daemon(store: HindsightStore, installer: Installer, config: Hind
       signal.throwIfAborted();
       try { await api.handshake(signal); return api; }
       catch (error) {
-        if (error instanceof Error && ["identity_mismatch", "unauthorized"].includes(error.message)) throw error;
+        if (error instanceof Error && ["identity_mismatch", "unauthorized", "hindsight_privacy_unverified"].includes(error.message)) throw error;
         await delay(250, undefined, { signal });
       }
     }

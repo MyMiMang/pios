@@ -74,7 +74,8 @@ function idleLane(prior: ToolAuditEntry | null) {
     "Previous tool call is still unresolved");
 }
 function confirmPolicy(rules: readonly string[], name: string, detail: Permission) {
-  if (name.startsWith("workspace.") || name === "desktop.start" || name === "desktop.stop") denyUnless(detail.kind === "tool");
+  if (name.startsWith("workspace.") || ["desktop.start", "desktop.stop", "desktop.attach", "desktop.detach"].includes(name))
+    denyUnless(detail.kind === "tool");
   if (name === "host.input" || name === "desktop.input") denyUnless(detail.kind === "computer");
   if (name === "sandbox.exec") {
     denyUnless(detail.kind === "tool");
@@ -85,7 +86,8 @@ export function askTool(l: Ledger, runId: RunId, name: string, rev: number, deta
   const actor = liveTool(l, runId, name, rev);
   idleLane(latest(l, runId));
   confirmPolicy(actor.root!.hardConstraints, name, details);
-  const ticket = createApproval(l, { runId, ...details, expiresAt: now(l) + 300_000 });
+  const sandboxEgress = name === "sandbox.exec" && details.action.parameters.egress !== "offline";
+  const ticket = createApproval(l, { runId, ...details, expiresAt: now(l) + 300_000 }, { allowAuto: !sandboxEgress });
   audit(l, runId, name, ticket.id, "waiting");
   return ticket;
 }
@@ -101,7 +103,7 @@ export function beginTool(l: Ledger, runId: RunId, name: string, rev: number, ti
     consumeApproval(l, ticket.id, runId, ticket.kind, ticket.action);
   } else {
     idleLane(prior);
-    denyUnless(!["host.input", "desktop.input", "desktop.start", "desktop.stop",
+    denyUnless(!["host.input", "desktop.input", "desktop.start", "desktop.stop", "desktop.attach", "desktop.detach",
       "workspace.write", "browser.open", "browser.type", "browser.click"].includes(name));
   }
   audit(l, runId, name, ticket?.id ?? null, "started");

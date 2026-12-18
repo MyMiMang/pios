@@ -377,7 +377,7 @@ test("两轮并发：A 正常回调不被 B 成功承接打断；空闲后才晋
   } finally { held?.destroy(); await host.close(); }
 });
 
-test("403、402、529 无限额信号时拒绝；最多 8 KiB，卡住的 429 有小超时", async t => {
+test("403、402 无限额信号时拒绝；529 归类上游暂不可用而不误读超限正文；卡住的 429 有小超时", async t => {
   let scenario = 0;
   const { ask, seen, runtime, host } = await http(t, (id, res) => {
     if (id === "b") return chatReply(res, "ok");
@@ -390,16 +390,24 @@ test("403、402、529 无限额信号时拒绝；最多 8 KiB，卡住的 429 �
     }
   });
   try {
-    for (; scenario < 3; scenario++) {
+    for (; scenario < 2; scenario++) {
       failed(await ask(), "provider_rejected");
       assert.equal(entry(runtime.view(), "a").cooldownReason, null);
     }
+    // 529 without quota signal inside 8 KiB retries and fails over as upstream_unavailable (never quota_exhausted).
+    scenario = 2;
+    success(await ask());
+    assert.equal(entry(runtime.view(), "a").cooldownReason, "upstream_unavailable");
+    runtime.clearCooldown(channel);
+    await runtime.change({ kind: "account.select", channel, accountId: "a", drain: "wait", expectedRevision: runtime.view().revision });
+    seen.length = 0;
+    scenario = 3;
     const now = Date.now();
     success(await ask());
     const a = entry(runtime.view(), "a");
     assert.equal(a.cooldownReason, rate);
     assert(a.cooldownUntil && a.cooldownUntil >= now + DEFAULT_RATE_LIMIT_COOLDOWN_MS);
-    assert.deepEqual(seen, ["a", "a", "a", "a", "b"]);
+    assert.deepEqual(seen, ["a", "b"]);
   } finally { await host.close(); }
 });
 

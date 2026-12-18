@@ -5,7 +5,7 @@ import { isCliKind, type ErrorCode, type HindsightCommand, type HindsightConfig,
 import { learningPolicy, type SemanticAdapter } from "../../packages/learning/src/index.ts";
 import { hindsightIndex } from "../../packages/learning/src/hindsight-adapter.ts";
 import { daemon } from "../../packages/platform/src/hindsight-daemon.ts";
-import { hindsightHttp } from "../../packages/platform/src/hindsight-http.ts";
+import { hindsightHttp, HindsightPrivacyError } from "../../packages/platform/src/hindsight-http.ts";
 import { hindsightInstaller, type HindsightFixture } from "../../packages/platform/src/hindsight-install.ts";
 import { hindsightStore } from "../../packages/platform/src/hindsight-store.ts";
 import type { Writer } from "../../packages/platform/src/index.ts";
@@ -34,7 +34,9 @@ function validate(config: HindsightConfig) {
   check(Object.keys(config).every(k => Object.hasOwn(defaults, k)));
   return Object.freeze(config);
 }
+const privacyNotice = "无法确认删除保障：语义服务须为 1.3.0，且必须关闭模型请求原文轨迹（LLM_TRACE_ENABLED=false）。已暂停发送。";
 function reason(error: unknown): ErrorCode {
+  if (error instanceof HindsightPrivacyError) return error.retryable ? "transport_failed" : "denied";
   if (error instanceof RuntimeError) return error.reason === "proxy_unavailable" ? "proxy_unavailable" : error.code;
   if (error instanceof Error) switch (error.message) {
     case "forbidden_port": case "identity_mismatch": case "transport_failed": case "proxy_unavailable":
@@ -127,7 +129,16 @@ export function createManagedHindsight(writer: Writer, store: CompanyStore, runt
   let controller = new AbortController(), drain: Promise<void> | undefined;
   let batch: AbortController | undefined;
   let retry: NodeJS.Timeout | undefined, syncTimer: NodeJS.Timeout | undefined, health: NodeJS.Timeout | undefined;
-  let attempts = 0;
+  let attempts = 0, privacyRetries = 0;
+  const privacyLimit = 3;
+  function privacyFailure(error: HindsightPrivacyError) {
+    clearTimeout(health); clearTimeout(syncTimer);
+    controller.abort(); index?.connect();
+    const retry = error.retryable && privacyRetries < privacyLimit;
+    set("down", error.retryable ? "隐私核验暂时不可用，已停止发送，使用本地检索。" +
+      (retry ? "将重新握手。" : "请检查服务后手动启动。") : privacyNotice, reason(error));
+    if (retry) reconnect(true);
+  }
   function sync() {
     if (closed || !index || !index.pending() || state !== "ready" || drain || controller.signal.aborted) return;
     clearTimeout(syncTimer);
@@ -135,11 +146,13 @@ export function createManagedHindsight(writer: Writer, store: CompanyStore, runt
     const signal = AbortSignal.any([controller.signal, batch.signal]);
     drain = index.drain(signal, () => config.mode === "remote" || !!choose()).then(() => {
       if (!signal.aborted && state === "ready") {
-        const label = index?.pending() ? "等待可用的记忆模型" : "语义检索就绪";
+        const label = index?.pending() ? (config.mode === "local" && !choose() ? "等待可用的记忆模型" : "等待语义引擎完成同步") : "语义检索就绪";
         if (detail !== label) set("ready", label);
       }
     }).catch(error => {
-      if (!signal.aborted && state === "ready") set("ready", "同步未完成，保留本地队列", reason(error));
+      if (!signal.aborted && state === "ready") {
+        set("ready", "同步未完成，保留本地队列", reason(error));
+      }
     }).finally(() => {
       batch = undefined; drain = undefined;
       if (!signal.aborted && index?.pending()) syncTimer = setTimeout(sync, 3000).unref();
@@ -161,12 +174,13 @@ export function createManagedHindsight(writer: Writer, store: CompanyStore, runt
     await connection?.close();
     connection = undefined;
   }
-  function reconnect() {
-    if (closed || paused || !config.enabled) return;
+  function reconnect(privacy = false) {
+    if (closed || paused || !config.enabled || (privacy && privacyRetries >= privacyLimit)) return;
     clearTimeout(retry);
+    const backoff = privacy ? privacyRetries++ : attempts++;
     retry = setTimeout(() => {
       if (!operation && !closed && !paused && config.enabled) void launch().catch(() => {});
-    }, fixture ? 300 : Math.min(120000, 2000 * 2 ** Math.min(attempts++, 6))).unref();
+    }, fixture ? 300 : Math.min(120000, 2000 * 2 ** Math.min(backoff, 6))).unref();
   }
   async function connect() {
     await halt();
@@ -186,7 +200,17 @@ export function createManagedHindsight(writer: Writer, store: CompanyStore, runt
     });
     const client = await connection.start(signal);
     signal.throwIfAborted();
-    index!.connect(client.send);
+    // Revoke the whole session here, before recall can swallow the error or a drain can retry it.
+    index!.connect(async (path, method, body, requestSignal, beforePost) => {
+      try {
+        const result = await client.send(path, method, body, requestSignal, beforePost);
+        if (method === "POST" && !signal.aborted) privacyRetries = 0;
+        return result;
+      } catch (error) {
+        if (error instanceof HindsightPrivacyError && !signal.aborted && !closed) privacyFailure(error);
+        throw error;
+      }
+    });
     attempts = 0;
     set("ready", "语义检索就绪");
     sync();
@@ -214,8 +238,10 @@ export function createManagedHindsight(writer: Writer, store: CompanyStore, runt
       if (op === "install" && progress) progress = { ...progress, phase: "error" };
       if (op === "start" || state === "starting") {
         await halt().catch(() => {});
+        if (error instanceof HindsightPrivacyError) { privacyFailure(error); return; }
         set("down", "语义服务启动或身份核验失败", code);
-        if (["transport_failed","request_timeout","proxy_unavailable","unavailable","provider_rejected"].includes(code)) reconnect();
+        if (["transport_failed","request_timeout","proxy_unavailable","unavailable","provider_rejected"].includes(code))
+          reconnect(privacyRetries > 0);
       } else set(code === "cancelled" ? "off" : "error", code === "cancelled" ? "已取消" : "操作未完成", code);
     }).finally(() => { operation = null; task = undefined; notify(); });
     task = run;
@@ -247,6 +273,7 @@ export function createManagedHindsight(writer: Writer, store: CompanyStore, runt
       }
       disk.save("config.json", next);
       config = next;
+      privacyRetries = 0;
       paused = !config.enabled;
       progress = null;
       index = undefined;
@@ -291,6 +318,7 @@ export function createManagedHindsight(writer: Writer, store: CompanyStore, runt
       case "memory.hindsight.start":
         check(config.enabled && (config.mode !== "remote" || config.remoteUrl), "conflict");
         paused = false;
+        privacyRetries = 0;
         if (state !== "ready") await launch();
         break;
       case "memory.hindsight.stop":

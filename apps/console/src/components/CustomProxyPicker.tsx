@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { ProxyProfile } from "@pios/contracts";
 import { ChevronDownIcon } from "./Icons.tsx";
 
@@ -13,6 +13,53 @@ interface CustomProxyPickerProps {
   readonly onChange: (next: string | null) => void;
 }
 
+/** Shared keyboard and focus handling for the two settings listboxes. */
+export function useSettingsPicker(disabled: boolean) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const listId = useId();
+  const close = () => {
+    setOpen(false);
+    trigger.current?.focus({ preventScroll: true });
+  };
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    if (disabled) { setOpen(false); return; }
+    const selected = rootRef.current?.querySelector<HTMLButtonElement>('[role="option"][aria-selected="true"]');
+    (selected ?? rootRef.current?.querySelector<HTMLButtonElement>('[role="option"]'))?.focus();
+    const outside = (e: Event) => {
+      if (e.target instanceof Node && !rootRef.current?.contains(e.target)) setOpen(false);
+    };
+    document.addEventListener("mousedown", outside);
+    document.addEventListener("focusin", outside);
+    return () => {
+      document.removeEventListener("mousedown", outside);
+      document.removeEventListener("focusin", outside);
+    };
+  }, [open, disabled]);
+
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (disabled || event.nativeEvent.isComposing) return;
+    if (event.key === "Escape" && open) {
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+      return;
+    }
+    if (!["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    if (!open) { setOpen(true); return; }
+    const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="option"]'));
+    const at = items.findIndex(item => item === document.activeElement);
+    const index = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1
+      : at + (event.key === "ArrowDown" ? 1 : -1);
+    items[Math.max(0, Math.min(index, items.length - 1))]?.focus();
+  };
+  return { rootRef, trigger, listId, open, setOpen, close, onKeyDown };
+}
+
 export function CustomProxyPicker({
   id,
   label,
@@ -23,34 +70,14 @@ export function CustomProxyPicker({
   compact = false,
   onChange,
 }: CustomProxyPickerProps) {
-  const [open, setOpen] = useState(false);
-  const rootRef = useRef<HTMLDivElement | null>(null);
-  const listId = useId();
+  const { rootRef, trigger, listId, open, setOpen, close, onKeyDown } = useSettingsPicker(disabled);
   const current = value ? proxies.find(p => p.id === value) ?? null : null;
 
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (rootRef.current && e.target instanceof Node && !rootRef.current.contains(e.target)) {
-        setOpen(false);
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
-
   return (
-    <div ref={rootRef} className={`proxy-picker${compact ? " is-compact" : ""}`}>
+    <div ref={rootRef} onKeyDown={onKeyDown} className={`proxy-picker${compact ? " is-compact" : ""}`}>
       {label && <span className="proxy-picker-label">{label}</span>}
       <button
-        id={id}
+        id={id} ref={trigger}
         type="button"
         className="proxy-picker-btn"
         aria-haspopup="listbox"
@@ -68,12 +95,12 @@ export function CustomProxyPicker({
         <div id={listId} className="proxy-picker-menu scroller" role="listbox" aria-label={label ?? "选择固定代理"}>
           <button
             type="button"
-            role="option"
+            role="option" tabIndex={-1}
             className={`proxy-picker-opt${value === null ? " is-selected" : ""}`}
             aria-selected={value === null}
             onClick={() => {
+              close();
               onChange(null);
-              setOpen(false);
             }}
           >
             <strong>不设代理</strong>
@@ -85,12 +112,12 @@ export function CustomProxyPicker({
               <button
                 key={px.id}
                 type="button"
-                role="option"
+                role="option" tabIndex={-1}
                 className={`proxy-picker-opt${active ? " is-selected" : ""}`}
                 aria-selected={active}
                 onClick={() => {
+                  close();
                   onChange(px.id);
-                  setOpen(false);
                 }}
               >
                 <strong>{px.id}</strong>

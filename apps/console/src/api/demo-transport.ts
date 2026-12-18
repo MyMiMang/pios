@@ -2,11 +2,13 @@ import type {
   ApiDiscoveryInput, ArtifactId, ArtifactSummary, CliChannelKind, CompanyCommand, CompanySetup,
   ModelPick, ModelRef, RoleId, RoleView, SegmentId, SettingsChange, VersionId,
 } from "@pios/contracts";
-import { findChannelModel, formatFullModelDisplay } from "./catalog.ts";
+import { channelName, findChannelModel, formatFullModelDisplay } from "./catalog.ts";
 import { applyPauseMission, applyResumeMission, applySubmitMessage } from "./demo-actions.ts";
 import { applyDemoChannelUpdate } from "./demo-channel-update.ts";
 import { createDemoCliSim } from "./demo-cli-sim.ts";
+import { createDemoDesktop } from "./demo-desktop.ts";
 import { createDemoHindsight } from "./demo-hindsight.ts";
+import { createDemoPermissions } from "./demo-permissions.ts";
 import {
   createDefaultDemoProjection, createEmptyDemoProjection, createOnboardingDemoProjection,
 } from "./demo-data.ts";
@@ -43,6 +45,13 @@ export function createDemoTransport(
   const ctx = { nextId, nowHHMM, prevStatusLabels };
   const cliSim = createDemoCliSim({ get: () => state, set: next => { state = next; } });
   const hindsightSim = createDemoHindsight();
+  function newDesktop() {
+    return createDemoDesktop(assistantDesktop => {
+      if (state.toolCapabilities) state = { ...state, toolCapabilities: { ...state.toolCapabilities, assistantDesktop } };
+    });
+  }
+  let desktopSim = newDesktop();
+  let permissionsSim = createDemoPermissions(() => state.toolCapabilities);
   const toolsAdminSim = createDemoToolsAdmin({
     get: () => state, set: next => { state = next; }, nextId, nowHHMM,
   });
@@ -88,7 +97,9 @@ export function createDemoTransport(
 
   return {
     mode: "demo",
+    get desktop() { return desktopSim; },
     hindsight: hindsightSim.api,
+    get permissions() { return permissionsSim; },
     async load() { return state; },
     async refreshRuntimeView() {
       if (state.runtimeView) {
@@ -278,7 +289,9 @@ export function createDemoTransport(
       return { projection: state, newRoleId };
     },
     async swapRoleModel(roleId: RoleId, model: ModelPick) {
-      const fullLabel = formatFullModelDisplay(model);
+      const fullLabel = state.runtimeView
+        ? channelName(state.runtimeView, model.provider) + " · " + model.model
+        : formatFullModelDisplay(model);
       const sc = state.scenes[roleId];
       state = {
         ...state,
@@ -448,6 +461,8 @@ export function createDemoTransport(
       cliSim.clearAll();
       toolsAdminSim.resetBodies();
       hindsightSim.reset();
+      desktopSim = newDesktop();
+      permissionsSim = createDemoPermissions(() => state.toolCapabilities);
       state = scenario === "onboarding"
         ? createOnboardingDemoProjection()
         : scenario === "empty"

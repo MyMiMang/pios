@@ -1,4 +1,5 @@
 import type { ErrorCode, IpcResult } from "@pios/contracts";
+import { permissionErrorText } from "./permissions-format.ts";
 
 const KNOWN_CODES: ReadonlySet<string> = new Set<ErrorCode>([
   "unauthorized",
@@ -67,7 +68,8 @@ export type CommandErrorContext =
   | "artifact_read"
   | "owner_org"
   | "host_driver"
-  | "hindsight";
+  | "hindsight"
+  | "permissions";
 
 export class ConsoleApiError extends Error {
   readonly code: ErrorCode | "transport_error";
@@ -163,7 +165,7 @@ export function formatHostDriverInlineError(code: ErrorCode | null): string | nu
     case "transport_failed":
       return "下载独立驱动时网络连接失败，请检查网络或固定代理设置后再试。";
     case "provider_rejected":
-      return "官方下载源拒绝了请求或返回内容异常，请稍后再试。";
+      return "下载站拒绝了请求或返回的内容不对，请检查加速前缀，或稍后再试。";
     case "request_timeout":
       return "下载独立驱动超时，请检查网络或固定代理设置后重试。";
     case "cancelled":
@@ -175,9 +177,9 @@ export function formatHostDriverInlineError(code: ErrorCode | null): string | nu
     case "denied":
       return "安全保护拦截了本次访问（禁止非官方跳转或当前处于离线限制），请检查网络与固定代理配置。";
     case "bad_request":
-      return "所选固定代理或安装参数无效，请重新选择后再试。";
+      return "请检查下载加速前缀和固定代理，修改后再试。";
     case "forbidden_port":
-      return "这个下载地址或代理使用了受保护的端口，已被拦截，请检查固定代理设置。";
+      return "这个下载地址或代理使用了受保护的端口，请换一个加速前缀或代理。";
     default:
       return "独立驱动操作未能完成，请稍后重试。";
   }
@@ -237,6 +239,7 @@ export function mapErrorCodeToChinese(
     const specific = cliSpecificText(code);
     if (specific) return specific;
   }
+  if (context === "permissions") return permissionErrorText(code);
   if (context === "hindsight" && code !== "transport_error") {
     const text = hindsightErrorText(code);
     if (text) return text;

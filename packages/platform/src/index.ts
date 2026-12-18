@@ -16,6 +16,11 @@ export { textPreview } from "./preview.ts";
 export { chromiumLauncher, type ChromiumFixture, type ChromiumChild } from "./chromium.ts";
 export { cuaInstaller, cuaRelease, type CuaAsset, type CuaDownload } from "./cua-install.ts";
 export { missingDesktop } from "./containers.ts";
+export { createDesktopGuestClient, guestTools, type DesktopGuestClient, type DesktopGuestConfig,
+  type DesktopGuestFixture, type DesktopGuestRecord, type DesktopGuestTool } from "./desktop-guest.ts";
+export { createDesktopLifecycle, type DesktopBootCredentials, type DesktopGuestBridge, type DesktopLifecycle,
+  type DesktopLifecycleFixture, type DesktopViewerFixture } from "./desktop-lifecycle.ts";
+export { DesktopError, type DesktopCli } from "./desktop-cli.ts";
 export { cuaSystem, type CuaFixture, type CuaSession } from "./cua-session.ts";
 export type { Foreground } from "./cua-focus.ts";
 export type { CuaMethod, CuaRecord } from "./cua-channel.ts";

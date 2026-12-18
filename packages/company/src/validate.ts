@@ -1,4 +1,4 @@
-import type { ApprovalAction, Company, ModelPick, ModelRef, RoleProfile } from "../../contracts/src/index.ts";
+import { isPermissionsCommandName, type ApprovalAction, type Company, type ModelPick, type ModelRef, type RoleProfile } from "../../contracts/src/index.ts";
 import { denyUnless, input } from "./ledger.ts";
 
 export function text(value: unknown, max = 4096): string {
@@ -48,10 +48,12 @@ export function profile(company: Company, source: RoleProfile): RoleProfile {
   shape(source, ["title", "responsibilities", "persona", "modelRoute", "skillRefs", "toolCaps", "workspaceTemplate", "hireReason"]);
   const template = key(source.workspaceTemplate);
   input(!/[/:]/.test(template), "Template must be an identifier");
+  const toolCaps = strings(source.toolCaps, 0, key);
+  denyUnless(!toolCaps.some(isPermissionsCommandName), "Owner-only tool");
   return {
     title: text(source.title, 120), responsibilities: strings(source.responsibilities, 1),
     persona: text(source.persona, 16_384), modelRoute: model(company.allowedModels, source.modelRoute),
-    skillRefs: strings(source.skillRefs, 0, key), toolCaps: strings(source.toolCaps, 0, key),
+    skillRefs: strings(source.skillRefs, 0, key), toolCaps,
     workspaceTemplate: template, hireReason: text(source.hireReason),
   };
 }

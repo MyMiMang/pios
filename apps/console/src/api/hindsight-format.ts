@@ -1,5 +1,5 @@
 import type {
-  ErrorCode, HindsightConfig, HindsightEmbeddingModel, HindsightMirror, HindsightMode,
+  ErrorCode, HindsightEmbeddingModel, HindsightMirror, HindsightMode,
   HindsightPatch, HindsightReranker, HindsightState, HindsightStatus,
 } from "@pios/contracts";
 import { formatCliInlineError, isNetworkFailureCode } from "./ipc-errors.ts";
@@ -59,8 +59,8 @@ export interface Choice<T extends string> {
 }
 
 export const MODE_CHOICES: readonly Choice<HindsightMode>[] = [
-  { value: "local", label: "本机运行", help: "装在这台电脑上，记忆不出门。" },
-  { value: "remote", label: "连接远程服务", help: "连到你自己架设的服务，需要填地址和密钥。" },
+  { value: "local", label: "本机运行", help: "在本机检索。整理记忆时仍可能把内容发给模型服务。" },
+  { value: "remote", label: "连接远程服务", help: "会把允许同步的记忆内容和你输入的检索词发给该服务。请只使用你信任的服务。" },
 ];
 
 export const MIRROR_CHOICES: readonly Choice<HindsightMirror>[] = [
@@ -86,13 +86,18 @@ export function choiceLabel<T extends string>(choices: readonly Choice<T>[], val
 
 /** What the screen should show immediately while a settings change is in flight. */
 export function applyPatchOptimistically(status: HindsightStatus, patch: HindsightPatch): HindsightStatus {
-  const { remoteKey, ...rest } = patch;
-  const config: HindsightConfig = {
-    ...status.config,
-    ...rest,
-    hasRemoteKey: remoteKey !== undefined ? remoteKey.trim() !== "" : status.config.hasRemoteKey,
-  };
-  return { ...status, config };
+  // Never project a draft destination or infer that a credential was saved or removed.
+  if (changesDestination(patch)) return status;
+  const { remoteKey: _private, ...fields } = patch;
+  return { ...status, config: { ...status.config, ...fields } };
+}
+
+export function changesDestination(patch: HindsightPatch): boolean {
+  return "remoteKey" in patch || "remoteUrl" in patch || "mode" in patch;
+}
+
+export function validRemoteKey(key: string): boolean {
+  return /^[\x21-\x7e]{1,8192}$/.test(key);
 }
 
 export function formatSyncCounts(status: HindsightStatus): string {

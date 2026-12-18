@@ -1,7 +1,8 @@
 import { CompanyError, type CompanyStore } from "../../packages/company/src/index.ts";
 import {
-  type ApprovalCard, type ApprovalId, type LearningCommand, type BrowserTarget, type RevisionRequest, type ToolSwitches, type ApprovalResponse, type MessageInput, type MissionId, type Run,
-  type RunId, RUN_LIMITS,
+  type ApprovalCard, type ApprovalId, type LearningCommand, type BrowserTarget, type FullAccessCover, type FullAccessState,
+  type RevisionRequest, type ToolCapabilities, type ToolPolicy, type ToolSwitches, type ApprovalResponse,
+  type MessageInput, type MissionId, type Run, type RunId, RUN_LIMITS,
 } from "../../packages/contracts/src/index.ts";
 import { allowedTools, RuntimeError, type Runtime } from "../../packages/runtime/src/index.ts";
 import { enabled, ToolError, type ToolKit } from "../../packages/tools/src/index.ts";
@@ -109,8 +110,15 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
       ...s, screenshotIndex: s.browser && s.browser.state !== "agent_active" ? null : kit?.screenshot(s.runId) ?? null,
     })) };
   }
-  async function setToolsPolicy(rev: number, patch: Partial<ToolSwitches>) {
-    const { policy, invalidated } = store.setToolsPolicy(rev, patch);
+  function withUnavailable(state: FullAccessState, caps?: ToolCapabilities): FullAccessState {
+    if (!state.enabled || !caps) return state;
+    const unavailable: FullAccessCover[] = [];
+    if (!caps.builtinBrowser.available) unavailable.push("builtinBrowser");
+    if (!caps.assistantDesktop.available) unavailable.push("assistantDesktop");
+    if (!caps.hostControl.available) unavailable.push("hostControl");
+    return Object.freeze({ ...state, unavailable: Object.freeze(unavailable) });
+  }
+  async function reconcilePolicy(policy: ToolPolicy, invalidated: readonly ApprovalCard[]) {
     for (const card of invalidated) waiters.get(card.id)?.(card);
     const affected = new Map<MissionId, number>();
     for (const s of store.scenes().scenes) {
@@ -121,7 +129,21 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     }
     for (const [id, epoch] of affected) pauseMission(id, epoch);
     if (!policy.hostControl) await kit?.driverManager?.stop();
+  }
+  async function setToolsPolicy(rev: number, patch: Partial<ToolSwitches>) {
+    const { policy, invalidated } = store.setToolsPolicy(rev, patch);
+    await reconcilePolicy(policy, invalidated);
     return policy;
+  }
+  function getFullAccess(desktopStatus?: () => ToolCapabilities["assistantDesktop"]): FullAccessState {
+    return withUnavailable(store.fullAccessState(), kit?.capabilities(desktopStatus));
+  }
+  async function setFullAccess(expectedRev: number, nextEnabled: boolean,
+    desktopStatus?: () => ToolCapabilities["assistantDesktop"]): Promise<FullAccessState> {
+    const { state, policy, invalidated } = store.setFullAccess(expectedRev, nextEnabled);
+    await reconcilePolicy(policy, invalidated);
+    events.permissionsChanged();
+    return withUnavailable(state, kit?.capabilities(desktopStatus));
   }
   function controlled(target: BrowserTarget) {
     if (!kit) throw new ToolError("unavailable", "browser_unavailable");
@@ -200,14 +222,21 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
         } catch (error) {
           // execute() has awaited drain and released the lease, even on transport failure.
           const code = error instanceof RuntimeError ? error.code : null;
+          const reason = error instanceof RuntimeError ? error.reason : null;
+          const isTransient = error instanceof RuntimeError && (reason === "upstream_unavailable" ||
+            reason === "transport_failed" || reason === "request_timeout" || reason === "incomplete_stream");
           if (error instanceof RuntimeError && (code === "quota_exhausted" || code === "rate_limited")) {
             runtime.markCooldown(provider, route.accountScope, code, error.retryAfterMs);
             if (limited?.code !== "quota_exhausted") limited = error;
+          } else if (isTransient) {
+            runtime.markCooldown(provider, route.accountScope, "upstream_unavailable", error.retryAfterMs);
+            if (!limited) limited = error;
           }
           if (live.controller.signal.aborted || live.pending.size || store.getRun(r.id).state !== "running") throw error;
           triedScopes.add(route.accountScope);
           if (emittedDelta || invokedTool || triedScopes.size >= limit ||
-            !(code === "quota_exhausted" || code === "rate_limited" || code === "login_required" || code === "unauthorized") ||
+            !(code === "quota_exhausted" || code === "rate_limited" || code === "login_required" ||
+              code === "unauthorized" || isTransient) ||
             !runtime.autoFailover(provider, route.accountGeneration) || !route.accountId ||
             !runtime.hasCandidate(pick, triedScopes, names.length > 0))
             throw limited ?? error;
@@ -322,9 +351,9 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     submitMessage, requestRevision, pauseMission, resumeMission, respondApproval, whenIdle, close,
     learn: (command: LearningCommand, signal?: AbortSignal) => learning.execute(command,
       card => waiters.get(card.id)?.(card), signal),
-    scenes, setToolsPolicy, takeover: (target: BrowserTarget) => controlled(target).takeover(target),
+    scenes, setToolsPolicy, getFullAccess, setFullAccess, takeover: (target: BrowserTarget) => controlled(target).takeover(target),
     release: (target: BrowserTarget) => controlled(target).release(target), streamAfter: events.after, onFrame: events.onFrame,
-    hindsightChanged: events.hindsightChanged,
+    hindsightChanged: events.hindsightChanged, desktopChanged: events.desktopChanged,
   });
 }
 export type CompanyOrchestrator = ReturnType<typeof createCompanyOrchestrator>;

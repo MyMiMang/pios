@@ -3,9 +3,13 @@ import type {
   HostDriverStatus, McpExtensionView, ProxyProfile, SkillSummary, ToolCapabilities, ToolPolicy,
   ToolSwitches,
 } from "@pios/contracts";
+import type { DesktopActions } from "../state/useDesktopActions.ts";
+import { desktopText } from "../api/desktop-format.ts";
 import { formatEngineCapabilityText } from "../api/tools-admin-format.ts";
 import type { ConsoleSettings } from "../api/types.ts";
+import type { PermissionsActions } from "../state/usePermissionsActions.ts";
 import type { ToolsAdminActions } from "../state/useToolsAdminActions.ts";
+import { SettingsFullAccessCard } from "./SettingsFullAccessCard.tsx";
 import { SettingsHostDriverCard } from "./SettingsHostDriverCard.tsx";
 import { SettingsMcpSection } from "./SettingsMcpSection.tsx";
 import { SettingsSkillsSection } from "./SettingsSkillsSection.tsx";
@@ -14,6 +18,8 @@ const FALLBACK_CONFLICT_WARNING = "你这台电脑只有一套鼠标和键盘。
 
 interface SettingsToolsPanelProps {
   readonly isDemo: boolean;
+  readonly desktop: DesktopActions;
+  readonly onComputer: () => void;
   readonly settings: ConsoleSettings;
   readonly toolPolicy: ToolPolicy | null;
   readonly toolCapabilities: ToolCapabilities | null;
@@ -23,11 +29,14 @@ interface SettingsToolsPanelProps {
   readonly mcpExtensions: readonly McpExtensionView[];
   readonly policySavingKey: keyof ToolSwitches | null;
   readonly toolsAdmin: ToolsAdminActions;
+  readonly permissions: PermissionsActions;
   readonly onToggleToolSwitch: (key: keyof ToolSwitches) => void;
 }
 
 export function SettingsToolsPanel({
   isDemo,
+  desktop,
+  onComputer,
   settings,
   toolPolicy,
   toolCapabilities,
@@ -37,6 +46,7 @@ export function SettingsToolsPanel({
   mcpExtensions,
   policySavingKey,
   toolsAdmin,
+  permissions,
   onToggleToolSwitch,
 }: SettingsToolsPanelProps) {
   const { refreshCapabilities, refreshHostDriverStatus } = toolsAdmin;
@@ -49,7 +59,11 @@ export function SettingsToolsPanel({
   const caps = toolsAdmin.liveCapabilities ?? toolCapabilities;
   const driverStatus = toolsAdmin.hostDriverStatus ?? hostDriverStatus;
   const browserCap = formatEngineCapabilityText("builtinBrowser", caps?.builtinBrowser ?? null);
-  const desktopCap = formatEngineCapabilityText("assistantDesktop", caps?.assistantDesktop ?? null);
+  const machine = desktop.uncertain ? null : desktop.status;
+  const desktopCap = machine
+    ? { badge: desktopText(machine).badge, detail: desktopText(machine).help,
+        tone: machine.state === "running" || machine.state === "ready" ? "ok" as const : "muted" as const }
+    : formatEngineCapabilityText("assistantDesktop", caps?.assistantDesktop ?? null);
   const hostCap = formatEngineCapabilityText("hostControl", caps?.hostControl ?? null);
 
   const capCardCls = (tone: "ok" | "warn" | "muted") =>
@@ -68,6 +82,8 @@ export function SettingsToolsPanel({
         <h1>工具与电脑</h1>
         <p className="settings-sub">查看本机三大引擎的真实就绪状态，管好权限开关、技能库与本机私有扩展。</p>
       </div>
+
+      <SettingsFullAccessCard actions={permissions} />
 
       <section className="set-card" data-engine-capabilities="true">
         <div className="set-card-title">
@@ -100,6 +116,9 @@ export function SettingsToolsPanel({
               <span className={`tag${capTagCls(desktopCap.tone)}`}>{desktopCap.badge}</span>
             </div>
             <div className="engine-cap-desc">{desktopCap.detail}</div>
+            <button type="button" className="btn btn-sm btn-soft" onClick={onComputer}>
+              {machine?.state === "running" ? "查看实时画面" : "管理助理电脑"}
+            </button>
           </div>
           <div className={`engine-cap-card${capCardCls(hostCap.tone)}`} data-cap-card="hostControl">
             <div className="engine-cap-head">

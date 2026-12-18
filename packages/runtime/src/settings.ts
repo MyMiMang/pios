@@ -6,7 +6,7 @@ import {
 } from "../../contracts/src/index.ts";
 import { createCatalog, endpoint, isCli, lookup, solve } from "./catalog.ts";
 import { discover } from "./discovery.ts";
-import { DEFAULT_QUOTA_COOLDOWN_MS, DEFAULT_RATE_LIMIT_COOLDOWN_MS, parseRetryAfterMs } from "./failover.ts";
+import { DEFAULT_QUOTA_COOLDOWN_MS, DEFAULT_RATE_LIMIT_COOLDOWN_MS, DEFAULT_UPSTREAM_COOLDOWN_MS, parseRetryAfterMs } from "./failover.ts";
 import { deferred, ensure, frozen, name, RuntimeError, shape, text } from "./guard.ts";
 
 export type AttemptFiles = Readonly<{
@@ -66,6 +66,8 @@ function validate(candidate: Settings, instance: string) {
   for (const list of [candidate.channels, candidate.accounts, candidate.proxies, candidate.bindings])
     ensure(Array.isArray(list) && list.length <= 512);
   const catalog = createCatalog(candidate.channels);
+  // M11c: migrate without changing the stable routing identity or touching the on-disk revision on read.
+  candidate.channels = candidate.channels.map(c => ({ ...c, title: c.title?.trim() ?? c.id }));
   ensure(new Set(candidate.proxies.map(p => name(p.id))).size === candidate.proxies.length);
   for (const p of candidate.proxies) {
     shape(p, ["id", "url"]);
@@ -146,7 +148,7 @@ function updateApi(s: Settings, input: ChannelUpdate) {
   if (changed && confirmEndpointChange !== true)
     ensure(accounts.every(a => a.profile.auth !== "api_key" || supplied.has(a.profile.id)),
       "endpoint_change_confirmation_required", "conflict");
-  replace(s.channels, channel, c => c.id === channelId);
+  replace(s.channels, channel.title === undefined ? { ...channel, title: old.title ?? old.id } : channel, c => c.id === channelId);
   return changed;
 }
 
@@ -165,7 +167,7 @@ function update(s: Settings, input: Exclude<SettingsChange, ChannelUpdate>) {
         const active = s.accounts.find(a => a.profile.channel === c.id && a.profile.id === selected);
         if (active) delete active.catalog;
       }
-      replace(s.channels, c, x => x.id === c.id);
+      replace(s.channels, old && c.title === undefined ? { ...c, title: old.title ?? old.id } : c, x => x.id === c.id);
       if (!old) s.bindings.push({ id: c.id, generation: revision, current: null });
       return c.id;
     }
@@ -275,13 +277,17 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
     if (current) cooldowns.delete(scope);
     return null;
   }
+  function cooldownRank(reason: AccountCooldownReason | undefined) {
+    return reason === "quota_exhausted" ? 3 : reason === "rate_limited" ? 2 : reason === "upstream_unavailable" ? 1 : 0;
+  }
   function markCooldown(channel: string, scope: string, reason: AccountCooldownReason, retryAfterMs?: number | null) {
     if (!value.accounts.some(a => a.profile.channel === channel && a.scope === scope)) return;
-    const fallback = reason === "quota_exhausted" ? DEFAULT_QUOTA_COOLDOWN_MS : DEFAULT_RATE_LIMIT_COOLDOWN_MS;
+    const fallback = reason === "quota_exhausted" ? DEFAULT_QUOTA_COOLDOWN_MS
+      : reason === "rate_limited" ? DEFAULT_RATE_LIMIT_COOLDOWN_MS : DEFAULT_UPSTREAM_COOLDOWN_MS;
     const now = Date.now(), prior = cooldown(scope, now);
     const until = now + (parseRetryAfterMs({ retryAfterMs }) ?? fallback);
     cooldowns.set(scope, { until: Math.max(until, prior?.until ?? 0),
-      reason: prior?.reason === "quota_exhausted" ? prior.reason : reason });
+      reason: cooldownRank(prior?.reason) >= cooldownRank(reason) ? prior!.reason : reason });
     notify(channel);
   }
   function clearCooldown(channel: string, accountId?: string) {
@@ -383,7 +389,7 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
       if (auto && admission) {
         const state = cooldown(entry.scope, now);
         if (state) {
-          if (cooling !== "quota_exhausted") cooling = state.reason;
+          if (cooldownRank(state.reason) > cooldownRank(cooling)) cooling = state.reason;
           continue;
         }
         if (loggedOut.has(entry.scope)) { unsigned = true; continue; }
@@ -402,7 +408,7 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
       const proxy = fixedEgress(provider, entry.profile, value.proxies);
       return { channel, generation: b.generation, entry, proxy, ...solved };
     }
-    if (cooling) throw new RuntimeError(cooling, cooling);
+    if (cooling) throw new RuntimeError(cooling, cooling === "upstream_unavailable" ? "unavailable" : cooling);
     if (unsupported) throw unsupported;
     if (unsigned) throw new RuntimeError("login_required", "login_required");
     throw new RuntimeError("account_unavailable", "unavailable");

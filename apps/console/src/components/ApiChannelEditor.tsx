@@ -1,9 +1,10 @@
 import { useMemo, useState } from "react";
 import type { ApiChannelKind, ChannelDefinition, DiscoveredModel, DiscoveryResult, RuntimeView } from "@pios/contracts";
-import { detectHostPlatform } from "../api/catalog.ts";
+import { ChannelTitleField } from "./ChannelTitleField.tsx";
+import { channelName, channelTitleProblem, detectHostPlatform } from "../api/catalog.ts";
 import {
   analyzeEndpointChange, buildEditProbe, buildUpdateChange, resolveEditEndpoint, splitModelIds,
-  stripEndpointSuffix, syncDrafts, validateDrafts, type EditAccountDraft, type ResolvedHint,
+  stripEndpointSuffix, syncDrafts, validateDrafts, type EditAccountDraft,
 } from "../api/channel-edit.ts";
 import { API_PROTOCOL_OPTIONS, buildModelsFromSelection } from "../api/model-presets.ts";
 import type { ModelWorkbenchActions } from "../state/useModelWorkbenchActions.ts";
@@ -30,7 +31,7 @@ export function ApiChannelEditor({ channel, runtimeView, actions, onClose }: Api
   const [draftEdits, setDraftEdits] = useState<readonly EditAccountDraft[]>([]);
   const [selectedIds, setSelectedIds] = useState<readonly string[]>(() => channel.models.map(m => m.id));
   const [discovery, setDiscovery] = useState<DiscoveryResult | null>(null);
-  const [hint, setHint] = useState<ResolvedHint | null>(null);
+  const [title, setTitle] = useState(channel.title ?? channel.id);
   const [searchText, setSearchText] = useState("");
   const [manualInput, setManualInput] = useState("");
   const [busy, setBusy] = useState<Busy>(null);
@@ -42,7 +43,7 @@ export function ApiChannelEditor({ channel, runtimeView, actions, onClose }: Api
     () => syncDrafts(draftEdits, runtimeView, channel.id),
     [draftEdits, runtimeView, channel.id],
   );
-  const endpoint = resolveEditEndpoint(channel, kind, rawEndpoint, hint);
+  const endpoint = resolveEditEndpoint(channel, kind, rawEndpoint);
   const info = analyzeEndpointChange(channel, kind, endpoint, drafts);
 
   // The confirmation is only valid for exactly this destination, protocol, credentials and config version.
@@ -62,15 +63,16 @@ export function ApiChannelEditor({ channel, runtimeView, actions, onClose }: Api
 
   const patchDraft = (id: string, patch: Partial<Pick<EditAccountDraft, "auth" | "proxyId" | "secret">>) => {
     setFormError(null);
+    setConfirmedKey(null);
     setDraftEdits(prev => syncDrafts(prev, runtimeView, channel.id).map(d => (d.id === id ? { ...d, ...patch } : d)));
   };
 
   const changeKind = (next: ApiChannelKind) => {
     if (next === kind) return;
+    setConfirmedKey(null);
     setKind(next);
     setRawEndpoint(prev => stripEndpointSuffix(prev));
     setDiscovery(null);
-    setHint(null);
     setBanner(null);
     setFormError(null);
   };
@@ -78,17 +80,18 @@ export function ApiChannelEditor({ channel, runtimeView, actions, onClose }: Api
   const probe = async (mode: "discover" | "test") => {
     setFormError(null);
     setBanner(null);
-    const built = buildEditProbe({ original: channel, kind, rawEndpoint, info, drafts, confirmed });
+    if (!endpoint) { setFormError("请先检查服务地址。"); return; }
+    const built = buildEditProbe({ original: channel, kind, rawEndpoint: endpoint, info, drafts, confirmed });
     if (!built.ok) {
       setBanner({ ok: false, text: built.message });
       return;
     }
+    setConfirmedKey(null);
     setBusy(mode);
     try {
       if (mode === "test") {
         const res = await actions.testChannel(built.input);
         if (res.ok) {
-          setHint({ kind, raw: rawEndpoint.trim(), resolved: res.value.resolvedEndpoint });
           setBanner({ ok: true, text: `连接正常 · 延迟 ${res.value.latencyMs} 毫秒 · 发现 ${res.value.modelCount} 个可用模型` });
         } else {
           setBanner({ ok: false, text: res.message });
@@ -98,7 +101,6 @@ export function ApiChannelEditor({ channel, runtimeView, actions, onClose }: Api
       const res = await actions.discoverModels(built.input);
       if (res.ok) {
         setDiscovery(res.value);
-        setHint({ kind, raw: rawEndpoint.trim(), resolved: res.value.resolvedEndpoint });
         setSearchText("");
         setBanner({
           ok: res.value.models.length > 0,
@@ -129,7 +131,7 @@ export function ApiChannelEditor({ channel, runtimeView, actions, onClose }: Api
       setFormError("服务地址格式无效：请使用安全网址（https://）或本机地址（http://127.0.0.1:端口），不要附带账号密码或参数。");
       return;
     }
-    const draftProblem = validateDrafts(kind, drafts);
+    const draftProblem = channelTitleProblem(title) ?? validateDrafts(kind, drafts);
     if (draftProblem) {
       setFormError(draftProblem);
       return;
@@ -143,14 +145,18 @@ export function ApiChannelEditor({ channel, runtimeView, actions, onClose }: Api
       setFormError("你改了地址或协议，请先勾选上方的安全确认，或为沿用旧密钥的账号填写新密钥。");
       return;
     }
-    const models = buildModelsFromSelection({
+    const keepModels = kind === channel.kind && !discovery && chosen.length === channel.models.length
+      && chosen.every((id, i) => channel.models[i]?.id === id);
+    const models = keepModels ? channel.models : buildModelsFromSelection({
       kind, discoveredMap, selectedIds: chosen, existingModels: channel.models, platform: detectHostPlatform(),
     });
+    setConfirmedKey(null);
     setBusy("save");
     try {
       const res = await actions.updateChannel(buildUpdateChange({
         revision: runtimeView.revision,
         original: channel,
+        title: title.trim(),
         kind,
         endpoint,
         models,
@@ -167,9 +173,10 @@ export function ApiChannelEditor({ channel, runtimeView, actions, onClose }: Api
   return (
     <div className="channel-subpanel channel-editor" data-edit-panel={channel.id}>
       <div className="edit-head">
-        <strong>编辑渠道「{channel.id}」</strong>
-        <span className="field-help">渠道名称创建后不能改名；想换名字请新建一个渠道。修改只影响之后发起的对话。</span>
+        <strong>编辑渠道「{channelName(runtimeView, channel.id)}」</strong>
+        <span className="field-help">固定代号：{channel.id}。修改只影响之后发起的对话。</span>
       </div>
+      <ChannelTitleField value={title} disabled={working} onChange={setTitle} />
 
       <div className="field-label">
         <span>接口协议类型</span>
@@ -203,9 +210,9 @@ export function ApiChannelEditor({ channel, runtimeView, actions, onClose }: Api
           disabled={working}
           value={rawEndpoint}
           onChange={e => {
+            setConfirmedKey(null);
             setRawEndpoint(e.target.value);
             setDiscovery(null);
-            setHint(null);
             setFormError(null);
           }}
           placeholder="https://api.example.com/v1"

@@ -40,8 +40,9 @@ test("本机总开关默认关闭：未注册、不能越权补注册；没有�
   assert.equal(h.s.toolsPolicy().hostControl, false);
   h.policy({ hostControl: true, assistantDesktop: true });
   await assert.rejects(a.call("host.screen"), /tool_denied/);
-  const b = h.open("无桌面", ["desktop.start", "desktop.input", "desktop.screen"]);
-  assert.equal((await b.call("desktop.start")).reason, "desktop_unavailable");
+  const b = h.open("无桌面", ["desktop.attach", "desktop.input", "desktop.screen", "desktop.start", "desktop.stop"]);
+  assert(!b.names.includes("desktop.start") && !b.names.includes("desktop.stop"));
+  assert.equal((await b.call("desktop.attach")).reason, "desktop_unavailable");
   assert.equal((await b.call("desktop.input", click)).reason, "desktop_unavailable");
   assert.equal(localOnly.reads(), 0);
   assert.deepEqual(localOnly.actions, []);
@@ -166,11 +167,11 @@ test("助理电脑命名空间独立：同名岗位各自登记、精准关闭�
   } };
   const h = await lab(t, { host: native.driver, desktop: engine });
   h.policy({ assistantDesktop: true });
-  const names = ["desktop.start", "desktop.screen", "desktop.input", "desktop.stop"];
+  const names = ["desktop.attach", "desktop.screen", "desktop.input", "desktop.detach"];
   const a = h.open("A", names), b = h.open("B", names);
   assert.equal((await a.call("desktop.screen")).code, "conflict");
   for (const user of [a, b]) {
-    const job = user.call("desktop.start");
+    const job = user.call("desktop.attach");
     user.decide();
     assert.equal((await job).ready, true);
     assert.equal((await user.call("desktop.screen")).display, "two");
@@ -182,7 +183,7 @@ test("助理电脑命名空间独立：同名岗位各自登记、精准关闭�
   const act = b.call("desktop.input", click);
   assert.equal(b.decide().kind, "computer");
   assert.equal((await act).confirmed, true);
-  const stop = b.call("desktop.stop");
+  const stop = b.call("desktop.detach");
   b.decide();
   await stop;
   assert.deepEqual(stopped, started);
@@ -223,8 +224,8 @@ test("桌面回收未确认不得提前结项：先封本次尝试，登记待�
     return { identity, driver: fake.driver, async ready() {},
       async close() { closed++; throw Error("missing close acknowledgement"); } };
   } };
-  const h = await connected(t, { capability: "desktop.start", worker(goal, model, res, replies) {
-    if (!replies.length) callTool(res, "desktop.start", {});
+  const h = await connected(t, { capability: "desktop.attach", worker(goal, model, res, replies) {
+    if (!replies.length) callTool(res, "desktop.attach", {});
     else {
       assert.equal(obj(replies[0]).ready, true);
       callTool(res, "artifact.submit", { artifact: artifact(goal + "-" + model) }, "commit");

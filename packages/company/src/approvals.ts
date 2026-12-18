@@ -2,7 +2,7 @@ import type {
   ApprovalAction, ApprovalCard, ApprovalId, ApprovalKind, ApprovalRequest, ApprovalResponse, MissionId, RunId,
 } from "../../contracts/src/index.ts";
 import { currentRun } from "./access.ts";
-import { all, change, denyUnless, digest, emit, find, id, input, json, now, one, requireThat, str, write, type Ledger } from "./ledger.ts";
+import { all, change, denyUnless, digest, emit, find, id, input, json, now, num, one, requireThat, str, write, type Ledger } from "./ledger.ts";
 import { approvalQuery, cardRow, company, department, version } from "./records.ts";
 import { action, shape, text } from "./validate.ts";
 
@@ -40,7 +40,7 @@ export function requireOutboundAllowed(rules: readonly string[]) {
 }
 
 const outstanding = "(state='pending' OR (state='approved' AND kind!='question' AND consumed_at IS NULL))";
-export function createApproval(l: Ledger, request: ApprovalRequest) {
+export function createApproval(l: Ledger, request: ApprovalRequest, options: { allowAuto?: boolean } = {}) {
   shape(request, ["runId", "kind", "action", "expiresAt"]);
   const { runId, kind, expiresAt } = request;
   const actor = currentRun(l, runId);
@@ -58,16 +58,36 @@ export function createApproval(l: Ledger, request: ApprovalRequest) {
     mission_epoch,target_rev,rules_epoch,expires_at,state,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'pending',?)`,
   approvalId, kind, root.id, task?.id ?? null, runId, task?.departmentId ?? null, json(path), details.summary,
   signature(l, runId, kind, details), root.epoch, run.targetRev, company(l).rulesEpoch, expiresAt, time);
+  const fullRow = find(l, "SELECT enabled,rev FROM full_access_state WHERE singleton=1");
+  const fullEnabled = !!fullRow && num(fullRow, "enabled") === 1;
+  const egressParam = details.parameters.egress;
+  const autoKind = kind === "tool" || kind === "computer" || kind === "org";
+  const autoAllowed = options.allowAuto !== false && (egressParam === undefined || egressParam === "offline");
+  if (fullEnabled && autoKind && autoAllowed) {
+    const fullRev = num(fullRow, "rev");
+    const policyRev = num(one(l, "SELECT rev FROM tool_policies WHERE singleton=1"), "rev");
+    const instanceId = str(one(l, "SELECT instance FROM installation WHERE singleton=1"), "instance");
+    const note = `auto:full_access:rev=${fullRev}:policy=${policyRev}:instance=${instanceId}`;
+    change(l, "UPDATE approvals SET state='approved',decision_note=? WHERE id=? AND state='pending' AND consumed_at IS NULL",
+      note, approvalId);
+    emit(l, "approval", approvalId, 2, "approval.auto_approved", "完全权限已自动放行", root.id,
+      { runId, kind, action: details.summary, fullAccessRev: fullRev, policyRev, instanceId, source: "full_access" });
+    return card(l, approvalId);
+  }
   change(l, "UPDATE runs SET state='waiting_approval' WHERE id=? AND state='running'", runId);
   emit(l, "approval", approvalId, 1, "approval.requested", "等你确认", root.id, { runId, kind });
   return card(l, approvalId);
 }
 
 /** Revoke only outstanding decisions. The host releases waiters with the returned cards after COMMIT. */
-export function invalidatePolicyCards(l: Ledger, source: "tools" | "rules") {
+export function invalidatePolicyCards(l: Ledger, source: "tools" | "rules" | "full_access") {
   const filter = source === "tools"
-    ? " AND EXISTS (SELECT 1 FROM tool_audit_log x WHERE x.approval_id=a.id AND x.outcome='waiting')" : "";
-  const reason = source === "tools" ? "工具设置已变，本次确认已作废" : "规矩版本已变，这张卡已失效";
+    ? " AND EXISTS (SELECT 1 FROM tool_audit_log x WHERE x.approval_id=a.id AND x.outcome='waiting')"
+    : source === "full_access"
+      ? " AND (a.kind IN ('tool','computer','org') OR EXISTS (SELECT 1 FROM tool_audit_log x WHERE x.approval_id=a.id AND x.outcome='waiting'))"
+      : "";
+  const reason = source === "tools" ? "工具设置已变，本次确认已作废"
+    : source === "full_access" ? "完全权限已关闭，本次未用授权已作废" : "规矩版本已变，这张卡已失效";
   return all(l, approvalQuery + " WHERE a.consumed_at IS NULL AND " +
     "(a.state='pending' OR (a.state='approved' AND a.kind!='question'))" + filter).map(row => {
     const a = cardRow(row);

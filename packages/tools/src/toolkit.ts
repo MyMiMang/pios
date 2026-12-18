@@ -4,7 +4,7 @@ import { browsers, type BrowserEngine, type SaveBrowser } from "./browser.ts";
 import { driverCall, fields, guard, safe, type Attempt, type ExecutionTool, type ToolContext } from "./core.ts";
 import type { HostDriverManager } from "./cua-host.ts";
 import { desktops, type DesktopEngine } from "./desktop.ts";
-import { hostTools, parseInput, type CuaDriver } from "./host-cua.ts";
+import { hostTools, parseDesktopInput, parseInput, type CuaDriver } from "./host-cua.ts";
 import { mcpRegistry } from "./mcp-client.ts";
 import { sandboxTool } from "./sandbox.ts";
 import type { SandboxRunner } from "./sandbox-runner.ts";
@@ -108,6 +108,20 @@ export function createToolKit(files: ToolFiles, ledger: ToolLedger, drivers: Too
             try { await job; granted(ctx, s.name); } finally { binding.jobs.delete(job); }
           } };
         },
+      } : s.name === "desktop.screen" || s.name === "desktop.input" ? {
+        preflight(ctx, values) {
+          const binding = granted(ctx, s.name);
+          const driver = desktop.driverFor(ctx.runId, ctx.execSessionId);
+          if (!driver?.refresh) return undefined;
+          if (s.name === "desktop.input") parseDesktopInput(values); else fields(values, []);
+          const release = driver.reserve?.() ?? (() => {});
+          return { release, async refresh(recheck: boolean) {
+            granted(ctx, s.name);
+            const job = driverCall(ctx.abortSignal, signal => driver.refresh!(signal, recheck));
+            binding.jobs.add(job);
+            try { await job; granted(ctx, s.name); } finally { binding.jobs.delete(job); }
+          } };
+        },
       } : {}),
       prepare(ctx, args) {
         const binding = granted(ctx, s.name);
@@ -141,13 +155,18 @@ export function createToolKit(files: ToolFiles, ledger: ToolLedger, drivers: Too
     for (const tool of tools) if (isMcpInvocation(tool.name)) registryTools.add(Object.freeze(tool));
     return tools;
   }
-  function capabilities(): ToolCapabilities {
+  function capabilities(desktopStatus?: () => ToolCapabilities["assistantDesktop"]): ToolCapabilities {
     const browser = !!drivers.browser && (drivers.browser.available?.() ?? true);
     const describe = (available: boolean, detail: string, reason: string, missing: string) =>
       ({ available, detail: available ? detail : missing, reason: available ? null : reason });
+    const status = desktopStatus ? desktopStatus() : missingDesktop();
+    const assistantDesktop = status.available ? status :
+      drivers.desktop && (drivers.desktop.available?.() ?? true)
+        ? { available: true, detail: "已接入独立桌面", reason: null }
+        : status;
     return {
       builtinBrowser: describe(browser, "独立浏览器可用", "browser_not_found", "未找到支持的浏览器"),
-      assistantDesktop: drivers.desktop ? { available: true, detail: "已接入独立桌面", reason: null } : missingDesktop(),
+      assistantDesktop,
       hostControl: describe(!!drivers.host && (drivers.host.available?.() ?? true),
         "已安装独立本机驱动 v0.76.3（默认关闭，每次动作前需单次确认）",
         "host_driver_not_installed", "尚未安装独立本机驱动，可按需一键安装"),

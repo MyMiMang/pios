@@ -8,7 +8,7 @@ import {
   formatInstallPhaseLabel, suggestUniqueChannelId, type CliToolMeta,
 } from "../api/model-presets.ts";
 import type { ModelWorkbenchActions } from "../state/useModelWorkbenchActions.ts";
-import { ChannelFailoverPanel } from "./ChannelFailoverPanel.tsx";
+import { ChannelFailoverPanel, describeAccountCooldown } from "./ChannelFailoverPanel.tsx";
 import { CustomProxyPicker } from "./CustomProxyPicker.tsx";
 import { GoToProxyButton, NetworkRetryHint } from "./NetworkRetryHint.tsx";
 
@@ -284,6 +284,9 @@ export function CliToolCard({
               const isThisProbing = isProbing && status?.channel === acc.channel && status.accountId === acc.id;
               const accErr = !isThisLoggingIn && !isThisProbing ? formatCliInlineError(accSt?.error ?? null) : null;
               const hasLocalAuth = Boolean(accSt?.loggedIn || acc.configured || accSt?.credentialsPresent);
+              const cool = acc.cooldownUntil !== null && acc.cooldownUntil > Date.now()
+                ? describeAccountCooldown(acc.cooldownReason)
+                : null;
 
               return (
                 <div key={accKey} className="cli-account-row" data-cli-account={accKey}>
@@ -291,9 +294,9 @@ export function CliToolCard({
                     <div className="saved-channel-title-row">
                       <strong>{acc.id}</strong>
                       {acc.active && <span className="tag tag-ok">当前首选</span>}
-                      {acc.cooldownUntil !== null && acc.cooldownUntil > Date.now() && (
-                        <span className={`tag ${acc.cooldownReason === "quota_exhausted" ? "tag-danger" : "tag-warn"}`}>
-                          {acc.cooldownReason === "quota_exhausted" ? "额度冷却中" : "限流冷却中"}
+                      {cool && (
+                        <span className={`tag ${cool.tagClass}`}>
+                          {cool.badgeLabel}
                         </span>
                       )}
                       <span className={`tag${badge.tone === "ok" ? " tag-ok" : badge.tone === "accent" ? " tag-accent" : badge.tone === "warn" ? " tag-warn" : badge.tone === "danger" ? " tag-danger" : ""}`}>

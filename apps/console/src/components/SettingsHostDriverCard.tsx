@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { HostDriverStatus, ProxyProfile } from "@pios/contracts";
 import { formatHostDriverInlineError, isNetworkFailureCode } from "../api/ipc-errors.ts";
-import { formatDriverPhaseLabel, formatDriverProgressBytes } from "../api/tools-admin-format.ts";
+import { formatDriverPhaseLabel, formatDriverProgressBytes, isSafeServiceAddress } from "../api/tools-admin-format.ts";
 import { CustomProxyPicker } from "./CustomProxyPicker.tsx";
 import { GoToProxyButton, NetworkRetryHint } from "./NetworkRetryHint.tsx";
 
@@ -9,7 +9,7 @@ interface SettingsHostDriverCardProps {
   readonly status: HostDriverStatus | null;
   readonly proxies: readonly ProxyProfile[];
   readonly busyKey: string | null;
-  readonly onInstall: (proxyId: string | null) => Promise<boolean>;
+  readonly onInstall: (proxyId: string | null, mirror?: string) => Promise<boolean>;
   readonly onCancel: () => Promise<boolean>;
   readonly onUninstall: () => Promise<boolean>;
 }
@@ -24,7 +24,11 @@ export function SettingsHostDriverCard({
   onCancel,
   onUninstall,
 }: SettingsHostDriverCardProps) {
-  const [proxyId, setProxyId] = useState<string | null>(null);
+  const [proxyId, setProxyId] = useState<string | null>();
+  const [mirror, setMirror] = useState("");
+  const [advanced, setAdvanced] = useState(false);
+  const [showIssue, setShowIssue] = useState(false);
+  const [blockedPaste, setBlockedPaste] = useState(false);
   const [confirmUninstall, setConfirmUninstall] = useState(false);
 
   const isWorking = status?.operation === "install" || status?.operation === "uninstall";
@@ -34,6 +38,24 @@ export function SettingsHostDriverCard({
   const actionBusy = busyKey === "driver-install" || busyKey === "driver-cancel" || busyKey === "driver-uninstall";
   const errorText = status?.error ? formatHostDriverInlineError(status.error) : null;
   const isCancelledError = status?.error === "cancelled";
+
+  const invalid = blockedPaste || (mirror !== "" && !isSafeServiceAddress(mirror, "driver"));
+  const proxyMissing = proxyId != null && !proxies.some(p => p.id === proxyId);
+  const canInstall = Boolean(availableVersion) && !isWorking && !actionBusy && !isInstalled && !invalid;
+  const install = (selected: string | null) => {
+    if (!canInstall || (selected !== null && !proxies.some(p => p.id === selected))) return;
+    if (selected !== null || proxyId !== undefined) setProxyId(selected);
+    return onInstall(selected, mirror || undefined);
+  };
+  useEffect(() => {
+    if (isInstalled) {
+      setMirror("");
+      setAdvanced(false);
+      setBlockedPaste(false);
+    } else if (errorText && !isCancelledError) {
+      setAdvanced(true);
+    }
+  }, [isInstalled, errorText, isCancelledError]);
 
   const progress = status?.progress ?? null;
   const hasKnownTotal = Boolean(progress && progress.totalBytes !== null && progress.totalBytes > 0);
@@ -114,7 +136,7 @@ export function SettingsHostDriverCard({
       </div>
 
       {isWorking && (
-        <div className="cli-progress-box" data-driver-progress="true">
+        <div className="cli-progress-box" data-driver-progress="true" role="status">
           <div className="cli-progress-head">
             <strong style={{ color: "var(--accent)" }}>{phaseLabel}</strong>
             <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
@@ -145,15 +167,64 @@ export function SettingsHostDriverCard({
         </div>
       )}
 
+      {errorText && !isWorking && (
+        <div
+          className={isCancelledError ? "notice-box" : "release-warn-box"}
+          role={isCancelledError ? "status" : "alert"} data-driver-error={isCancelledError ? "cancelled" : "true"}
+        >{errorText}</div>
+      )}
+
+      {availableVersion && !isInstalled && !isWorking && (
+        <details
+          className="fold-steps driver-advanced"
+          open={advanced} onToggle={event => setAdvanced(event.currentTarget.open)}
+        >
+          <summary>
+            高级 · 下载加速{invalid ? "（请检查前缀）" : mirror ? "（已选自定义前缀）" : "（默认用官方地址）"}
+          </summary>
+          <div className="field-label">
+            <label htmlFor="driver-mirror">HTTPS 加速前缀（可留空）</label>
+            <input
+              id="driver-mirror" className="text-input" inputMode="url" autoComplete="off"
+              autoCorrect="off" autoCapitalize="none" spellCheck={false} placeholder="https://mirror.example.com/"
+              disabled={actionBusy} value={mirror}
+              aria-invalid={invalid && showIssue} aria-describedby="driver-mirror-help driver-mirror-error"
+              onBlur={() => setShowIssue(true)}
+              onPaste={event => {
+                if (!isSafeServiceAddress(event.clipboardData.getData("text"), "driver")) {
+                  event.preventDefault();
+                  setBlockedPaste(true);
+                  setShowIssue(true);
+                }
+              }}
+              onChange={event => { setBlockedPaste(false); setMirror(event.currentTarget.value); }}
+            />
+            <span id="driver-mirror-help" className="field-help">
+              只填你信任的加速服务前缀，别填安装包链接或密钥。系统会在后面拼上官方下载地址。
+              网络不通时可能改从官方下载，仍用所选代理。无论从哪里下载，都会核对官方发布的校验值。
+            </span>
+            <span id="driver-mirror-error" role="alert">
+              {invalid && showIssue && "请填有效的 HTTPS 加速前缀，不能带账号密码、空格、参数或 #。也可以恢复官方下载。"}
+            </span>
+            {(mirror || blockedPaste) && (
+              <button
+                type="button" className="btn btn-sm" disabled={actionBusy}
+                onClick={() => { setMirror(""); setBlockedPaste(false); setShowIssue(false); }}
+              >恢复官方下载</button>
+            )}
+          </div>
+        </details>
+      )}
+
       {!isInstalled && !isWorking && (
         <div className="driver-install-bar" data-driver-install-controls="true">
           <div className="driver-proxy-slot">
             {proxies.length > 0 ? (
               <CustomProxyPicker
                 id="picker-driver-proxy"
-                label="下载可选固定代理（默认直连）"
+                label="下载用的固定代理（可选）"
                 proxies={proxies}
-                value={proxyId}
+                value={proxyId ?? null}
                 disabled={!availableVersion || actionBusy}
                 placeholder="不设代理（直接下载）"
                 compact
@@ -167,8 +238,8 @@ export function SettingsHostDriverCard({
             type="button"
             id="btn-driver-install"
             className="btn btn-sm btn-primary"
-            disabled={!availableVersion || actionBusy}
-            onClick={() => void onInstall(proxyId)}
+            disabled={!canInstall || proxyMissing}
+            onClick={() => void install(proxyId ?? null)}
           >
             {busyKey === "driver-install"
               ? "正在受理…"
@@ -179,20 +250,21 @@ export function SettingsHostDriverCard({
         </div>
       )}
 
-      {errorText && !isWorking && (
-        isCancelledError ? (
-          <div className="notice-box" data-driver-error="cancelled">{errorText}</div>
-        ) : (
-          <div className="release-warn-box" data-driver-error="true">{errorText}</div>
-        )
+      {proxyMissing && !isWorking && !isInstalled && (
+        <div className="notice-box warn" role="alert">
+          原来的代理已不可用，请重新选择。
+          <button type="button" className="btn btn-sm" onClick={() => setProxyId(null)}>改为不设代理</button>
+        </div>
       )}
 
       {errorText && !isWorking && !isInstalled && isNetworkFailureCode(status?.error ?? null) && (
         <NetworkRetryHint
           scope="driver"
           proxies={proxies}
-          disabled={!availableVersion || actionBusy}
-          onRetry={onInstall}
+          selectedProxy={proxyId}
+          onSelectProxy={setProxyId}
+          disabled={!canInstall}
+          onRetry={install}
         />
       )}
 

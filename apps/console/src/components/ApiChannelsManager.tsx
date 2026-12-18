@@ -2,11 +2,11 @@ import { useState } from "react";
 import type {
   ApiChannelKind, ChannelDefinition, DiscoveredModel, DiscoveryResult, RuntimeView,
 } from "@pios/contracts";
-import { CHANNEL_KIND_LABELS, detectHostPlatform, isCliChannelKind } from "../api/catalog.ts";
+import { channelName, CHANNEL_KIND_LABELS, detectHostPlatform, isCliChannelKind } from "../api/catalog.ts";
 import { buildModelsFromSelection } from "../api/model-presets.ts";
 import type { ModelWorkbenchActions } from "../state/useModelWorkbenchActions.ts";
 import { ApiChannelEditor } from "./ApiChannelEditor.tsx";
-import { ChannelFailoverPanel } from "./ChannelFailoverPanel.tsx";
+import { ChannelFailoverPanel, describeAccountCooldown } from "./ChannelFailoverPanel.tsx";
 import { CustomProxyPicker } from "./CustomProxyPicker.tsx";
 import { DiscoveredModelsPicker } from "./DiscoveredModelsPicker.tsx";
 
@@ -105,14 +105,9 @@ export function ApiChannelsManager({ runtimeView, actions }: ApiChannelsManagerP
         {
           kind: "channel.put",
           expectedRevision: runtimeView.revision,
-          channel: {
-            id: ch.id,
-            kind: ch.kind,
-            ...(ch.endpoint !== undefined ? { endpoint: ch.endpoint } : {}),
-            models: nextModels,
-          },
+          channel: { ...ch, models: nextModels },
         },
-        `已更新渠道「${ch.id}」的模型清单（共 ${nextModels.length} 个）`,
+        `已更新渠道「${channelName(runtimeView, ch.id)}」的模型清单（共 ${nextModels.length} 个）`,
       );
       if (res) {
         setExpanded(null);
@@ -145,7 +140,7 @@ export function ApiChannelsManager({ runtimeView, actions }: ApiChannelsManagerP
           account: { channel: ch.id, id: cleanId, auth: useAnon ? "anonymous" : "api_key", proxyId: newAccProxy },
           ...(rawSecret !== undefined ? { secret: rawSecret } : {}),
         },
-        `已为「${ch.id}」添加账号「${cleanId}」`,
+        `已为「${channelName(runtimeView, ch.id)}」添加账号「${cleanId}」`,
       );
       if (res) {
         setNewAccId("");
@@ -201,7 +196,7 @@ export function ApiChannelsManager({ runtimeView, actions }: ApiChannelsManagerP
             <div className="saved-channel-head">
               <div className="saved-channel-meta">
                 <div className="saved-channel-title-row">
-                  <strong>{ch.id}</strong>
+                  <strong>{channelName(runtimeView, ch.id)}</strong>
                   <span className="tag">{CHANNEL_KIND_LABELS[ch.kind].replace("直连 API · ", "")}</span>
                   <span className="tag tag-ok">{ch.models.length} 个模型</span>
                   {activeAcc && <span className="tag tag-accent">首选账号：{activeAcc.id}</span>}
@@ -336,15 +331,19 @@ export function ApiChannelsManager({ runtimeView, actions }: ApiChannelsManagerP
                 {accounts.length === 0 ? (
                   <div className="notice-box">暂未绑定账号，请在下方添加一个访问账号。</div>
                 ) : (
-                  accounts.map(acc => (
+                  accounts.map(acc => {
+                    const cool = acc.cooldownUntil !== null && acc.cooldownUntil > Date.now()
+                      ? describeAccountCooldown(acc.cooldownReason)
+                      : null;
+                    return (
                     <div key={acc.id} className="cli-account-row">
                       <div className="cli-account-info">
                         <div className="saved-channel-title-row">
                           <strong>{acc.id}</strong>
                           {acc.active && <span className="tag tag-ok">当前首选</span>}
-                          {acc.cooldownUntil !== null && acc.cooldownUntil > Date.now() && (
-                            <span className={`tag ${acc.cooldownReason === "quota_exhausted" ? "tag-danger" : "tag-warn"}`}>
-                              {acc.cooldownReason === "quota_exhausted" ? "额度冷却中" : "限流冷却中"}
+                          {cool && (
+                            <span className={`tag ${cool.tagClass}`}>
+                              {cool.badgeLabel}
                             </span>
                           )}
                           <span className="tag">{acc.auth === "anonymous" ? "本地免密钥" : "密钥已安全保存"}</span>
@@ -391,7 +390,8 @@ export function ApiChannelsManager({ runtimeView, actions }: ApiChannelsManagerP
                         </button>
                       </div>
                     </div>
-                  ))
+                    );
+                  })
                 )}
 
                 <div className="inline-form-box" style={{ marginTop: 4 }}>
@@ -454,7 +454,7 @@ export function ApiChannelsManager({ runtimeView, actions }: ApiChannelsManagerP
 
             {isMode("delete") && (
               <div className="revoke-confirm-bar" data-delete-confirm={ch.id}>
-                <span>确认删除渠道「{ch.id}」及其已存密钥绑定？此操作不可撤销。</span>
+                <span>确认删除渠道「{channelName(runtimeView, ch.id)}」及其已存密钥绑定？此操作不可撤销。</span>
                 <div className="learning-inline-actions">
                   <button type="button" className="btn btn-sm" onClick={() => setExpanded(null)}>再想想</button>
                   <button

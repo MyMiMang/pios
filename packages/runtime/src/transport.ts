@@ -23,11 +23,11 @@ export function tunnel(proxy: URL, target: URL, signal: AbortSignal) {
     req.once("connect", (response, socket, head) => {
       if (signal.aborted || response.statusCode !== 200 || head.length) {
         socket.destroy();
-        reject(new RuntimeError("proxy_unavailable", "unavailable"));
+        reject(new RuntimeError("proxy_unavailable", "proxy_unavailable"));
       } else resolve(socket as Socket);
     });
-    req.once("response", res => { res.destroy(); reject(new RuntimeError("proxy_unavailable", "unavailable")); });
-    req.once("error", reject);
+    req.once("response", res => { res.destroy(); reject(new RuntimeError("proxy_unavailable", "proxy_unavailable")); });
+    req.once("error", () => reject(new RuntimeError("proxy_unavailable", "proxy_unavailable")));
     req.end();
   });
 }
@@ -116,6 +116,85 @@ export async function getResource<T>(url: string, proxy: string | null, headers:
   } finally { reply?.destroy(); }
 }
 
+const redirects = new Set([301, 302, 303, 307, 308]);
+const npmRegistry = "https://registry.npmjs.org";
+const npmMirror = "https://registry.npmmirror.com";
+
+/** Exact byte-for-byte Location, derived from the original manifest path, not the redirect.
+ * No URL normalization of credentials, traversal, alternate ports or encoded separators. */
+export function npmCdnTarget(path: string, location: string) {
+  const parts = /^\/(?:@([a-z0-9-]+)\/)?([a-z0-9-]+)\/-\/([a-z0-9.-]+)\.tgz$/.exec(path);
+  ensure(parts && parts[3]!.startsWith(parts[2] + "-"), "invalid_package", "denied");
+  const version = parts[3]!.slice(parts[2]!.length + 1);
+  ensure(/^\d+\.\d+\.\d+(?:-[a-z0-9-]+)?$/.test(version), "invalid_version", "denied");
+  const scope = parts[1] ? "%40" + parts[1] + "/" : "";
+  const expected = `https://cdn.npmmirror.com/packages/${scope}${parts[2]}/${version}/${parts[3]}.tgz`;
+  ensure(location === expected, "invalid_redirect", "denied");
+  return new URL(expected);
+}
+
+function releaseFailure(error: unknown, parent: AbortSignal, active: AbortSignal, proxy: URL | null): never {
+  parent.throwIfAborted();
+  if (error instanceof RuntimeError && error.reason !== "proxy_unavailable") throw error;
+  if (error instanceof Error && error.message === "integrity_mismatch") throw error;
+  if (active.aborted) throw new RuntimeError("request_timeout", "request_timeout");
+  const code = error instanceof Error && "code" in error ? String(error.code) : "";
+  if (/^(?:CERT_|ERR_TLS_|ERR_SSL_|DEPTH_|UNABLE_TO_|SELF_SIGNED|EACCES|EPERM)/.test(code))
+    throw new RuntimeError("release_denied", "denied");
+  if (proxy) throw new RuntimeError("proxy_unavailable", "proxy_unavailable");
+  if (["ECONNRESET", "ECONNREFUSED", "EPIPE", "ETIMEDOUT", "ENETUNREACH", "EHOSTUNREACH", "EAI_AGAIN",
+    "ENOTFOUND", "ERR_STREAM_PREMATURE_CLOSE"].includes(code)) throw new RuntimeError("transport_failed", "transport_failed");
+  throw new RuntimeError("release_io_failed", "unavailable");
+}
+
+async function releaseBody(reply: IncomingMessage, active: AbortSignal, consume: Parameters<ManagedDownload>[1]) {
+  if (reply.statusCode === 407) throw new RuntimeError("proxy_unavailable", "proxy_unavailable");
+  ensure(reply.statusCode === 200, "release_rejected", "provider_rejected");
+  const size = reply.headers["content-length"];
+  await consumeResource(reply, active, (stream, signal) =>
+    consume(stream, size === undefined ? null : Number(size), signal), false);
+  active.throwIfAborted();
+  ensure(reply.complete, "incomplete_response", "transport_failed");
+}
+
+/** A fresh closure per install. Only the platform's pinned second attempt can use the mirror.
+ * Never reuse discovery/API headers or follow redirects on the official registry. */
+export function cliDownloader(proxy: string | null, parent: AbortSignal): ManagedDownload {
+  const bound = proxy ? endpoint(proxy, true) : null;
+  let first: string | undefined, attempts = 0;
+  return async (url, consume) => {
+    const target = endpoint(url);
+    const fixture = target.protocol === "http:" && target.hostname === product.host && process.env[product.envPrefix + "OFFLINE"] === "1";
+    const mirrored = target.origin === npmMirror;
+    if (mirrored) {
+      ensure(attempts === 1 && first === npmRegistry + target.pathname && url === npmMirror + target.pathname,
+        "invalid_release", "denied");
+    } else {
+      ensure(fixture || target.origin === npmRegistry || target.origin === "https://storage.googleapis.com", "invalid_release", "denied");
+      first ??= url;
+      ensure(url === first, "invalid_release", "denied");
+    }
+    ensure(++attempts <= 3, "retry_budget", "denied");
+    const active = AbortSignal.any([parent, AbortSignal.timeout(600_000)]);
+    let next = target;
+    try {
+      for (;;) {
+        const reply = await resourceRequest(next, bound, { Accept: "application/octet-stream" }, null, active);
+        try {
+          if (redirects.has(reply.statusCode ?? 0)) {
+            const locations = reply.headersDistinct.location;
+            ensure(mirrored && next === target && locations?.length === 1, "invalid_redirect", "denied");
+            next = npmCdnTarget(target.pathname, locations[0]!);
+            continue;
+          }
+          if (reply.statusCode === 401 || reply.statusCode === 403) throw new RuntimeError("unauthorized", "unauthorized");
+          return await releaseBody(reply, active, consume);
+        } finally { reply.destroy(); }
+      }
+    } catch (error) { releaseFailure(error, parent, active, bound); }
+  };
+}
+
 const assetHosts = new Set(["github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"]);
 
 /** The signed query on a release asset is opaque. Never copy it, credentials or response
@@ -162,30 +241,18 @@ export function driverDownloader(proxy: string | null, mirror?: string | null): 
         for (let hops = 0;; hops++) {
           const res = await resourceRequest(target, bound, {}, null, active);
           try {
-            if ([301, 302, 303, 307, 308].includes(res.statusCode ?? 0)) {
+            if (redirects.has(res.statusCode ?? 0)) {
               const locations = res.headersDistinct.location;
               ensure(hops < 2 && locations?.length === 1 && locations[0], "invalid_redirect", "denied");
               target = driverTarget(target, locations[0], mirrorOrigin);
               continue;
             }
-            if (res.statusCode === 407) throw new RuntimeError("proxy_unavailable", "proxy_unavailable");
-            ensure(res.statusCode === 200, "release_rejected", "provider_rejected");
-            const length = res.headers["content-length"];
-            await consumeResource(res, active, (stream, signal) =>
-              consume(stream, length === undefined ? null : Number(length), signal), false);
-            active.throwIfAborted();
-            ensure(res.complete, "incomplete_response", "transport_failed");
-            return;
+            return await releaseBody(res, active, consume);
           } finally { res.destroy(); }
         }
       } catch (err) {
-        parent.throwIfAborted();
         tryMirror = false;
-        if (active.aborted) throw new RuntimeError("request_timeout", "request_timeout");
-        if (err instanceof Error && err.message === "integrity_mismatch") throw err;
-        if (err instanceof RuntimeError && err.reason !== "proxy_unavailable") throw err;
-        const code = bound ? "proxy_unavailable" : "transport_failed";
-        throw new RuntimeError(code, code);
+        releaseFailure(err, parent, active, bound);
       }
     };
   };
@@ -241,18 +308,22 @@ export async function* streamRecords(response: IncomingMessage): AsyncGenerator<
     buffer = buffer.slice(at);
   }
   buffer += decode.decode();
-  ensure(response.complete, "incomplete_stream");
+  ensure(response.complete, "incomplete_stream", "transport_failed");
   if (mime === "application/json") { yield { event: "json", data: parse(buffer) }; return; }
   if (buffer) line(buffer.replace(/\r$/, ""));
   const end = record();
   if (end) yield end;
 }
 
+const transientStatuses = new Set([500, 502, 503, 504, 529]);
+const inspectedStatuses = new Set([402, 403, 429, 500, 502, 503, 504, 529]);
+
 /** Inspect only a short prefix. A stalled or truncated peer cannot hide the HTTP status. */
 async function checkRejection(reply: IncomingMessage, signal: AbortSignal) {
   const status = reply.statusCode;
   if (status === 401) throw new RuntimeError("unauthorized", "unauthorized");
-  if (status !== 429 && status !== 402 && status !== 403 && status !== 529) return;
+  if (status === 407) throw new RuntimeError("proxy_unavailable", "proxy_unavailable");
+  if (!status || !inspectedStatuses.has(status)) return;
   signal.throwIfAborted();
   const prefix = Buffer.alloc(8192);
   let used = 0;
@@ -281,9 +352,10 @@ async function checkRejection(reply: IncomingMessage, signal: AbortSignal) {
   const raw = prefix.toString("utf8", 0, used);
   let detail: unknown = raw;
   try { detail = JSON.parse(raw); } catch { /* Plain text or truncated JSON. */ }
+  const retryAfter = parseRetryAfterMs(reply.headers["retry-after"]);
   const found = classifyQuotaSignal({ status, detail });
-  if (found) throw new RuntimeError(found.reason, found.code,
-    parseRetryAfterMs(reply.headers["retry-after"]) ?? found.retryAfterMs);
+  if (found) throw new RuntimeError(found.reason, found.code, retryAfter ?? found.retryAfterMs);
+  if (transientStatuses.has(status)) throw new RuntimeError("upstream_unavailable", "unavailable", retryAfter);
 }
 
 export async function* receive(resource: string, proxy: string | null, headers: Record<string, string>,
@@ -298,12 +370,14 @@ export async function* receive(resource: string, proxy: string | null, headers: 
     if (resource.endsWith("?alt=sse")) target.search = "?alt=sse";
     reply = await resourceRequest(target, proxy ? endpoint(proxy, true) : null, headers, data, signal);
     if (reply.statusCode !== 200) await checkRejection(reply, signal);
-    ensure(reply.statusCode === 200, reply.statusCode === 407 ? "proxy_unavailable" : "provider_rejected", "unavailable");
+    ensure(reply.statusCode === 200, reply.statusCode === 407 ? "proxy_unavailable" : "provider_rejected",
+      reply.statusCode === 407 ? "proxy_unavailable" : "unavailable");
     yield* streamRecords(reply);
   } catch (error) {
     parent.throwIfAborted();
-    if (signal.aborted) throw new RuntimeError("request_timeout", "unavailable");
+    if (signal.aborted) throw new RuntimeError("request_timeout", "request_timeout");
     if (error instanceof RuntimeError) throw error;
-    throw new RuntimeError(proxy ? "proxy_unavailable" : "transport_failed", "unavailable");
+    if (proxy && !reply) throw new RuntimeError("proxy_unavailable", "proxy_unavailable");
+    throw new RuntimeError("transport_failed", "transport_failed");
   } finally { reply?.destroy(); }
 }

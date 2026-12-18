@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { ensure, RuntimeError } from "./guard.ts";
 import { continueDialog, requestBody, startDialog } from "./api-request.ts";
 import { readTurn } from "./api-response.ts";
@@ -5,18 +6,46 @@ import type { Perform } from "./protocol.ts";
 import { receive } from "./transport.ts";
 import { validateArguments } from "./policy.ts";
 
+const MAX_RETRIES = 2;
+const RETRY_BASE_MS = [400, 1200] as const;
+const RETRYABLE_REASONS = new Set([
+  "upstream_unavailable", "transport_failed", "request_timeout", "incomplete_stream",
+]);
+
+function backoffMs(attempt: number, retryAfterMs?: number | null) {
+  if (typeof retryAfterMs === "number" && Number.isFinite(retryAfterMs) && retryAfterMs > 0) {
+    return Math.max(100, Math.min(retryAfterMs, 5_000));
+  }
+  const base = RETRY_BASE_MS[attempt] ?? RETRY_BASE_MS[RETRY_BASE_MS.length - 1]!;
+  return base + Math.floor(Math.random() * 150);
+}
+
 export const directApi: Perform = async (ctx, signal, io) => {
   const dialog = startDialog(io);
   for (let turn = 0; turn < 32; turn++) {
     io.assertLive();
     const { url, headers, body } = requestBody(ctx, io, dialog);
-    const reader = readTurn(io, turn);
+    // Count each logical turn once outside transient retries so session.observed() stays aligned.
     io.dispatched(body.service_tier === "priority");
-    for await (const frame of receive(url, io.account.proxy, headers, body, signal, io.timeoutMs)) {
-      reader.push(frame.event, frame.data);
-      if (frame.event === "done") break;
+    let result;
+    for (let attempt = 0; ; attempt++) {
+      io.assertLive();
+      const reader = readTurn(io, turn);
+      try {
+        // Always pass the bound io.account.proxy unmodified; never bypass a fixed proxy.
+        for await (const frame of receive(url, io.account.proxy, headers, body, signal, io.timeoutMs)) {
+          reader.push(frame.event, frame.data);
+          if (frame.event === "done") break;
+        }
+        result = reader.finish();
+        break;
+      } catch (error) {
+        const retryable = attempt < MAX_RETRIES && !signal.aborted && !io.terminal() && !reader.emitted() &&
+          error instanceof RuntimeError && RETRYABLE_REASONS.has(error.reason);
+        if (!retryable) throw error;
+        await sleep(backoffMs(attempt, error.retryAfterMs), undefined, { signal });
+      }
     }
-    const result = reader.finish();
     io.observed(result.model, result.tier, result.usage);
     if (!result.calls.length) return;
     ensure(!ctx.oneShot && result.calls.every(c => io.tools.some(t => t.name === c.name)), "tool_denied", "denied");

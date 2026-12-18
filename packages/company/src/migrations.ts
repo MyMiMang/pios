@@ -6,6 +6,7 @@ import { v2Statements } from "./schema-v2.ts";
 import { v4Statements } from "./schema-v4.ts";
 import { v5Statements } from "./schema-v5.ts";
 import { expectedV6Object, v6Statements } from "./schema-v6.ts";
+import { v7Statements } from "./schema-v7.ts";
 
 export function utcNow(): number { return Date.now(); }
 const ledger = "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, checksum TEXT NOT NULL, applied_at INTEGER NOT NULL) STRICT";
@@ -17,6 +18,7 @@ const migrations = [
   { version: 4, statements: v4Statements },
   { version: 5, statements: v5Statements },
   { version: 6, statements: v6Statements },
+  { version: 7, statements: v7Statements },
 ] as const;
 function checksum(sql: string) { return createHash("sha256").update(sql).digest("hex"); }
 
@@ -61,6 +63,7 @@ export function migrate(db: DatabaseSync, instanceId: string) {
       db.exec(sql);
       db.prepare("INSERT INTO schema_migrations VALUES(?,?,?)").run(migration.version, hash, utcNow());
       if (migration.version === 4) db.exec("INSERT INTO tool_policies VALUES(1,1,0,0,1,1,1)");
+      if (migration.version === 7) db.exec("INSERT INTO full_access_state VALUES(1,0,1,NULL,NULL)");
       if (migration.version === 1)
         db.prepare("INSERT INTO installation VALUES(1,?,?,?)").run(product.productId, instanceId, migration.version);
     }

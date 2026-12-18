@@ -343,10 +343,11 @@ dialog::backdrop {
   max-width: calc(100vw - 32px);
 }
 .toast-pill {
+  overflow-wrap: anywhere;
   pointer-events: auto;
   cursor: pointer;
   padding: 10px 15px;
-  border-radius: var(--r-pill);
+  border-radius: 19px;
   background: var(--text-primary);
   color: var(--bg-surface);
   font-size: 13px;

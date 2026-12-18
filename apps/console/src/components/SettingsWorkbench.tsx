@@ -7,11 +7,16 @@ import {
 } from "@pios/contracts";
 import type { PrivateScopeOption } from "../api/learning-format.ts";
 import type { ConsoleSettings, SettingsTab, ThemePref } from "../api/types.ts";
+import { requestFullAccessFocus, subscribeFullAccessFocus } from "../state/full-access-focus.ts";
 import { subscribeProxySetup } from "../state/proxy-shortcut.ts";
 import type { ModelWorkbenchActions } from "../state/useModelWorkbenchActions.ts";
+import type { PermissionsActions } from "../state/usePermissionsActions.ts";
 import type { HindsightActions } from "../state/useHindsightActions.ts";
 import type { ToolsAdminActions } from "../state/useToolsAdminActions.ts";
+import { FullAccessBadge } from "./FullAccessBadge.tsx";
 import { ArrowLeftIcon, CpuIcon, DbIcon, InfoIcon, MonitorIcon } from "./Icons.tsx";
+import type { DesktopActions } from "../state/useDesktopActions.ts";
+import { SettingsDesktopPanel } from "./SettingsDesktopPanel.tsx";
 import { SettingsMemoryPanel } from "./SettingsMemoryPanel.tsx";
 import { SettingsModelsPanel } from "./SettingsModelsPanel.tsx";
 import { SettingsToolsPanel } from "./SettingsToolsPanel.tsx";
@@ -31,6 +36,8 @@ interface SettingsWorkbenchProps {
   readonly policySavingKey: keyof ToolSwitches | null;
   readonly toolsAdmin: ToolsAdminActions;
   readonly hindsight: HindsightActions;
+  readonly permissions: PermissionsActions;
+  readonly desktop: DesktopActions;
   readonly privateScopes: readonly PrivateScopeOption[];
   readonly memorySyncSeq: number;
   readonly memoryBusyId: string | null;
@@ -77,6 +84,8 @@ export function SettingsWorkbench({
   policySavingKey,
   toolsAdmin,
   hindsight,
+  permissions,
+  desktop,
   privateScopes,
   memorySyncSeq,
   memoryBusyId,
@@ -97,9 +106,15 @@ export function SettingsWorkbench({
     if (activeTab !== "models") onSelectTab("models");
   }), [activeTab, onSelectTab]);
 
+  // A request from the strip below may arrive while another tab is showing.
+  useEffect(() => subscribeFullAccessFocus(() => {
+    if (activeTab !== "tools") onSelectTab("tools");
+  }), [activeTab, onSelectTab]);
+
   const groups: readonly { readonly id: SettingsTab; readonly label: string; readonly icon: React.ReactNode }[] = [
     { id: "models", label: "模型与账号", icon: <CpuIcon /> },
     { id: "tools", label: "工具与电脑", icon: <MonitorIcon /> },
+    { id: "computer", label: "电脑", icon: <MonitorIcon /> },
     { id: "memory", label: "记忆与数据", icon: <DbIcon /> },
     { id: "about", label: "关于 PiOS", icon: <InfoIcon /> },
   ];
@@ -126,8 +141,16 @@ export function SettingsWorkbench({
         ))}
       </nav>
 
-      <div className="settings-body scroller">
+      <div className="settings-body scroller" key={activeTab}>
         <div className="settings-inner">
+          {activeTab !== "tools" && (
+            <div className="fa-strip">
+              <FullAccessBadge
+                actions={permissions}
+                onJump={() => { onSelectTab("tools"); requestFullAccessFocus(); }}
+              />
+            </div>
+          )}
           {activeTab === "models" && (
             <SettingsModelsPanel
               runtimeView={runtimeView}
@@ -140,6 +163,8 @@ export function SettingsWorkbench({
 
           {activeTab === "tools" && (
             <SettingsToolsPanel
+              desktop={desktop}
+              onComputer={() => onSelectTab("computer")}
               isDemo={isDemo}
               settings={settings}
               toolPolicy={toolPolicy}
@@ -150,7 +175,18 @@ export function SettingsWorkbench({
               mcpExtensions={mcpExtensions}
               policySavingKey={policySavingKey}
               toolsAdmin={toolsAdmin}
+              permissions={permissions}
               onToggleToolSwitch={onToggleToolSwitch}
+            />
+          )}
+
+          {activeTab === "computer" && (
+            <SettingsDesktopPanel
+              actions={desktop}
+              proxies={runtimeView?.proxies ?? []}
+              allowed={permissions.unconfirmed || (!isDemo && !toolPolicy) ? null
+                : Boolean(permissions.full?.enabled || settings.assistantDesktop)}
+              onTools={() => onSelectTab("tools")}
             />
           )}
 

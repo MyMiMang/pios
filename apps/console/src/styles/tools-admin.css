@@ -410,6 +410,12 @@
   font-weight: 650;
   color: var(--text-primary);
 }
+.driver-advanced { min-width: 0; overflow-wrap: anywhere; }
+.driver-advanced .field-label { margin-top: 10px; }
+.driver-advanced .text-input { min-width: 0; width: 100%; }
+.driver-advanced [role="alert"] { color: var(--danger); }
+.driver-advanced [role="alert"]:empty { display: none; }
+.driver-advanced .btn { align-self: flex-start; }
 .driver-install-bar {
   display: flex;
   align-items: flex-end;

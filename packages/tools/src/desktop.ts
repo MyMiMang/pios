@@ -1,6 +1,6 @@
 import { PRODUCT_MANIFEST as product, type RunId } from "../../contracts/src/index.ts";
 import { approval, digest, driverCall, guard, spec, type Attempt, type Specification } from "./core.ts";
-import { checkFocus, inputSchema, inputSummary, parseInput, summarizeScreen, type CuaDriver } from "./host-cua.ts";
+import { checkFocus, desktopInputSchema, inputSummary, parseDesktopInput, summarizeScreen, type CuaDriver } from "./host-cua.ts";
 
 export type DesktopIdentity = Readonly<{ name: string; vmName: string; wslName: string }>;
 export type DesktopHandle = Readonly<{
@@ -8,12 +8,14 @@ export type DesktopHandle = Readonly<{
   ready(signal: AbortSignal): Promise<void>; close(): Promise<void>;
 }>;
 export interface DesktopEngine {
+  available?(): boolean;
+  busy?(): boolean;
   /** Return an owned handle at launch, not an arbitrary resource lookup by a supplied name. */
   create(identity: DesktopIdentity, signal: AbortSignal): DesktopHandle;
 }
 
 export function desktops(engine: DesktopEngine | undefined, capture: (runId: RunId, index: number) => void) {
-  const owned = new Map<RunId, { handle: DesktopHandle; session: string; ready: boolean; closing?: Promise<void> }>();
+  const owned = new Map<RunId, { handle: DesktopHandle; session: string; ready: boolean; closing?: Promise<void> | undefined }>();
   function requireEngine(a: Attempt) {
     a.check();
     guard(a.policy().assistantDesktop, "desktop_disabled");
@@ -30,10 +32,20 @@ export function desktops(engine: DesktopEngine | undefined, capture: (runId: Run
     const record = owned.get(runId);
     if (!record) return;
     record.ready = false;
-    return record.closing ??= driverCall(undefined, () => record.handle.close(), 5000).then(() => { owned.delete(runId); });
+    return record.closing ??= driverCall(undefined, () => record.handle.close(), 5000).then(() => {
+      owned.delete(runId);
+    }, error => {
+      record.closing = undefined;
+      throw error;
+    });
+  }
+  function driverFor(runId: RunId, session: string) {
+    const record = owned.get(runId);
+    if (!record || record.session !== session || !record.ready || record.closing) return undefined;
+    return record.handle.driver;
   }
   const tools: Specification[] = [
-    spec("desktop.start", "申请启动本次独立助理桌面。无引擎时不能使用本机代替。", {}, [], a => {
+    spec("desktop.attach", "经确认后连接老板已开启的助理电脑，仅限本次尝试。不能开机或使用本机。", {}, [], a => {
       const current = requireEngine(a);
       const { instanceId, execSessionId } = a.context;
       const identity = Object.freeze({
@@ -41,10 +53,15 @@ export function desktops(engine: DesktopEngine | undefined, capture: (runId: Run
         vmName: product.vmName, wslName: product.wslName,
       });
       const runId = a.target.runId;
-      const validate = () => { requireEngine(a); guard(!owned.has(runId), "desktop_exists", "conflict"); };
+      const validate = () => {
+        requireEngine(a);
+        guard(current.available?.() ?? true, "desktop_unavailable", "unavailable");
+        guard(!owned.has(runId), "desktop_exists", "conflict");
+        guard(!current.busy?.(), "desktop_busy", "conflict");
+      };
       validate();
       return {
-        authorization: approval("tool", "启动本次独立助理桌面", { resource: identity.name }),
+        authorization: approval("tool", "连接本次独立助理桌面", { resource: identity.name }),
         validate,
         async dispatch() {
           validate();
@@ -75,15 +92,17 @@ export function desktops(engine: DesktopEngine | undefined, capture: (runId: Run
         return view;
       } };
     }),
-    spec("desktop.input", "确认后向本次助理桌面执行单个动作，不回落本机。", inputSchema, ["kind"], (a, args) => {
+    spec("desktop.input", "确认后向本次助理桌面执行单个动作，不回落本机。", desktopInputSchema, ["kind"], (a, args) => {
       const { driver, identity } = lookup(a);
-      const input = parseInput(args), focus = structuredClone(driver.inspect());
+      const input = parseDesktopInput(args), focus = structuredClone(driver.inspect());
       checkFocus(focus, input);
+      driver.validate?.(input);
       const stamp = digest(JSON.stringify(focus));
       const validate = () => {
         const now = lookup(a).driver.inspect();
         checkFocus(now, input);
         guard(driver === lookup(a).driver && digest(JSON.stringify(now)) === stamp, "desktop_changed", "conflict");
+        driver.validate?.(input);
       };
       return {
         authorization: approval("computer", "助理桌面：" + inputSummary(input), { name: identity.name, focus: stamp }),
@@ -96,12 +115,12 @@ export function desktops(engine: DesktopEngine | undefined, capture: (runId: Run
         },
       };
     }),
-    spec("desktop.stop", "关闭本次尝试登记的助理桌面。", {}, [], a => {
+    spec("desktop.detach", "经确认后断开本次尝试的连接，不关闭助理电脑。", {}, [], a => {
       const handle = lookup(a);
       const validate = () => guard(lookup(a) === handle, "desktop_changed", "conflict");
-      return { authorization: approval("tool", "关闭本次独立助理桌面", { name: handle.identity.name }), validate,
+      return { authorization: approval("tool", "断开本次独立助理桌面", { name: handle.identity.name }), validate,
         async dispatch() { validate(); await close(a.target.runId); return { closed: true }; } };
     }),
   ];
-  return { tools, close, has: (id: RunId) => owned.has(id) };
+  return { tools, close, driverFor, has: (id: RunId) => owned.has(id) };
 }

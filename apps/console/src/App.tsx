@@ -2,6 +2,8 @@ import { useEffect, useRef } from "react";
 import { PRODUCT_MANIFEST as product } from "@pios/contracts";
 import type { NavView } from "./api/types.ts";
 import { ActionDialogs } from "./components/ActionDialogs.tsx";
+import { DesktopSidebar } from "./components/DesktopSidebar.tsx";
+import { ChannelDirectory } from "./components/ChannelDirectory.ts";
 import { ChatView } from "./components/ChatView.tsx";
 import { DepartmentManageDialogs } from "./components/DepartmentManageDialogs.tsx";
 import { DepartmentsView } from "./components/DepartmentsView.tsx";
@@ -12,6 +14,8 @@ import {
   GrowthIcon, MoonIcon, SettingsIcon, SunIcon,
 } from "./components/Icons.tsx";
 import { OnboardingView } from "./components/OnboardingView.tsx";
+import { FullAccessBadge } from "./components/FullAccessBadge.tsx";
+import { requestFullAccessFocus } from "./state/full-access-focus.ts";
 import { SettingsWorkbench } from "./components/SettingsWorkbench.tsx";
 import { StartupGate } from "./components/StartupGate.tsx";
 import { useConsoleApp } from "./state/useConsoleApp.ts";
@@ -90,6 +94,13 @@ export function App() {
   const awaitingTakeoverRoles = Object.values(data.scenes).filter(s => s.awaitingTakeover);
   const awaitingTakeoverCount = awaitingTakeoverRoles.length;
 
+  const openDesktop = () => {
+    app.setSettingsTab("computer");
+    app.setSettingsOpen(true);
+    app.setDrawerOpen(false);
+    app.setExampleMenuOpen(false);
+  };
+
   const renderNavIcon = (id: NavView) => {
     if (id === "chat") return <ChatIcon />;
     if (id === "departments") return <DeptIcon />;
@@ -100,7 +111,7 @@ export function App() {
   const viewTitle = NAV_ITEMS.find(n => n.id === app.view)?.label ?? "聊天";
 
   return (
-    <>
+    <ChannelDirectory.Provider value={data.runtimeView ? { channels: data.runtimeView.channels } : null}>
       {app.settingsOpen ? (
         <SettingsWorkbench
           isDemo={isDemo}
@@ -117,6 +128,8 @@ export function App() {
           policySavingKey={app.policySavingKey}
           toolsAdmin={app.toolsAdmin}
           hindsight={app.hindsight}
+          permissions={app.permissions}
+          desktop={app.desktop}
           privateScopes={data.privateScopes}
           memorySyncSeq={app.memorySyncSeq}
           memoryBusyId={app.learning.ruleBusyId}
@@ -171,6 +184,7 @@ export function App() {
               ))}
             </nav>
 
+            <DesktopSidebar actions={app.desktop} onOpen={openDesktop} />
             <div className="sidebar-spacer" />
 
             <div className="sidebar-bottom">
@@ -213,6 +227,15 @@ export function App() {
               </div>
 
               <div className="topbar-right">
+                <FullAccessBadge
+                  actions={app.permissions}
+                  onJump={() => {
+                    app.setSettingsTab("tools");
+                    app.setSettingsOpen(true);
+                    app.setDrawerOpen(false);
+                    requestFullAccessFocus();
+                  }}
+                />
                 {!isDemo && awaitingTakeoverCount > 0 && app.view !== "departments" && (
                   <button
                     type="button"
@@ -317,6 +340,7 @@ export function App() {
             <main className="workspace">
               {app.view === "chat" && (
                 <ChatView
+                  onOpenDesktop={openDesktop}
                   isDemo={isDemo}
                   data={data}
                   activeStreams={app.activeStreams}
@@ -490,6 +514,6 @@ export function App() {
           <div className="toast-pill" onClick={app.dismissToast}>{app.toastMsg}</div>
         </div>
       )}
-    </>
+    </ChannelDirectory.Provider>
   );
 }

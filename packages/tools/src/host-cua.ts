@@ -6,6 +6,7 @@ export type InputAction = Readonly<
   | { kind: "click"; display: string; x: number; y: number }
   | { kind: "type" | "clipboard"; text: string }
   | { kind: "hotkey"; keys: readonly string[] }
+  | { kind: "scroll"; display: string; x: number; y: number; direction: "up" | "down" | "left" | "right"; amount: number }
 >;
 export type Focus = Readonly<{
   locked: boolean; sensitive: boolean; secureInput: boolean; application: string; title: string;
@@ -41,7 +42,7 @@ export function checkFocus(v: Focus, action?: InputAction) {
     guard(/^[\w-]{1,80}$/.test(d.id) && Number.isFinite(d.scale) && d.scale > 0 && d.scale <= 10, "unknown_display");
     integer(d.width, 1, 131072); integer(d.height, 1, 131072);
   }
-  if (action?.kind === "click") {
+  if (action?.kind === "click" || action?.kind === "scroll") {
     const d = v.displays.find(row => row.id === action.display);
     guard(d && action.x < d.width && action.y < d.height, "display_changed");
   }
@@ -50,11 +51,27 @@ export const inputSchema = {
   kind: { type: "string", enum: ["click", "type", "hotkey", "clipboard"] },
   x: numberSchema, y: numberSchema, display: textSchema, text: textSchema, keys: { type: "array", items: textSchema },
 };
-export function parseInput(args: Fields): InputAction {
+export const desktopInputSchema = {
+  kind: { type: "string", enum: ["click", "type", "hotkey", "scroll"] },
+  x: numberSchema, y: numberSchema, display: textSchema, text: textSchema, keys: { type: "array", items: textSchema },
+  direction: { type: "string", enum: ["up", "down", "left", "right"] }, amount: numberSchema,
+};
+export function parseInput(args: Fields, options: { allowScroll?: boolean; allowClipboard?: boolean } = {}): InputAction {
+  const { allowScroll = false, allowClipboard = true } = options;
   const kind = args.kind;
   if (kind === "click") {
     fields(args, ["kind", "x", "y", "display"]);
     return { kind, display: string(args.display, 80), x: integer(args.x, 0, 131071), y: integer(args.y, 0, 131071) };
+  }
+  if (kind === "scroll") {
+    guard(allowScroll, "invalid_input", "bad_request");
+    fields(args, ["kind", "x", "y", "display", "direction"], ["amount"]);
+    const direction = args.direction;
+    guard(direction === "up" || direction === "down" || direction === "left" || direction === "right",
+      "invalid_direction", "bad_request");
+    const amount = args.amount === undefined ? 3 : integer(args.amount, 1, 50);
+    return { kind, display: string(args.display, 80), x: integer(args.x, 0, 131071), y: integer(args.y, 0, 131071),
+      direction, amount };
   }
   if (kind === "hotkey") {
     fields(args, ["kind", "keys"]);
@@ -65,13 +82,22 @@ export function parseInput(args: Fields): InputAction {
       new Set(keys).size === keys.length, "invalid_keys", "bad_request");
     return { kind, keys };
   }
-  guard(kind === "type" || kind === "clipboard", "invalid_input", "bad_request");
+  if (kind === "clipboard") {
+    guard(allowClipboard, "clipboard_unsupported", "bad_request");
+    fields(args, ["kind", "text"]);
+    return { kind, text: string(args.text, 8192) };
+  }
+  guard(kind === "type", "invalid_input", "bad_request");
   fields(args, ["kind", "text"]);
   return { kind, text: string(args.text, 8192) };
+}
+export function parseDesktopInput(args: Fields): InputAction {
+  return parseInput(args, { allowScroll: true, allowClipboard: false });
 }
 export function inputSummary(action: InputAction) {
   switch (action.kind) {
     case "click": return "点击 " + action.display + " (" + action.x + ", " + action.y + ")";
+    case "scroll": return "滚动 " + action.display + " (" + action.x + ", " + action.y + ") " + action.direction + " × " + action.amount;
     case "hotkey": return "按键 " + action.keys.join("+");
     default: return (action.kind === "type" ? "输入 " : "写入剪贴板 ") + [...action.text].length + " 个字符";
   }
