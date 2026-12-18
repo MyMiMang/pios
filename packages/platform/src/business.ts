@@ -13,6 +13,7 @@ const maxInput = 2_097_152, maxOutput = 32 * 1024 * 1024;
 // Only an authenticated import may reserve this much space. All other limits stay unchanged.
 const importLimit = 6 * 4_194_304 + 4096;
 const skillImportLimit = 10 * 1024 * 1024;
+const desktopPushLimit = 18 * 1024 * 1024;
 const skillImportKinds = new Set(["skills.import.bundle", "skills.import.zip"]);
 const importEnvelope = (size: number) => Buffer.from("import.put:" + size);
 const windowMs = 30_000;
@@ -85,7 +86,9 @@ export function commandRouter(handler: CommandHandler) {
       const command: unknown = JSON.parse(new TextDecoder("utf8", { fatal: true }).decode(body));
       if (size > maxInput) {
         const kind = command && typeof command === "object" && "kind" in command && typeof command.kind === "string" ? command.kind : "";
-        const allowedLarge = kind === "import.put" || (skillImportKinds.has(kind) && size <= skillImportLimit);
+        const allowedLarge = kind === "import.put"
+          || (skillImportKinds.has(kind) && size <= skillImportLimit)
+          || (kind === "desktop.files.push" && size <= desktopPushLimit);
         if (!allowedLarge) throw new Error("bad_request");
       }
       reply = await handler(command, connection.signal);
@@ -111,7 +114,8 @@ export function commandClient(boot: PrivateBootstrap, origin = product.desktopOr
   return async function call<C extends BusinessCommand>(command: C, signal?: AbortSignal): Promise<IpcResult<BusinessReply<C>>> {
     signal?.throwIfAborted();
     const body = Buffer.from(JSON.stringify(command));
-    if (!verified || command.kind.startsWith("memory.hindsight.") || command.kind === "host.driver.install" ||
+    if (!verified || command.kind.startsWith("memory.hindsight.") || command.kind.startsWith("desktop.") ||
+      command.kind === "host.driver.install" ||
       ["account.put", "channel.update", "channel.failover.set", "account.cooldown.clear",
       "channel.models.discover", "channel.test", "mcp.put", "mcp.test", "import.put",
       "skills.import.bundle", "skills.import.zip", "skills.remove", "workspace.dir.set",
@@ -120,7 +124,9 @@ export function commandClient(boot: PrivateBootstrap, origin = product.desktopOr
       verified = true;
     }
     signal?.throwIfAborted();
-    const limit = command.kind === "import.put" ? importLimit : skillImportKinds.has(command.kind) ? skillImportLimit : maxInput;
+    const limit = command.kind === "import.put" ? importLimit
+      : command.kind === "desktop.files.push" ? desktopPushLimit
+        : skillImportKinds.has(command.kind) ? skillImportLimit : maxInput;
     if (!body.length || body.length > limit) throw new Error("bad_request");
     const nonce = randomBytes(32).toString("hex"), time = String(Date.now());
     const auth = commandProof(boot, "command", origin, nonce, time, body);

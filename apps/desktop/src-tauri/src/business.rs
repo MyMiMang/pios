@@ -56,6 +56,7 @@ impl Bootstrap {
         let body = serde_json::to_vec(&command).map_err(|_| "bad_request")?;
         let max_input = match kind {
             "import.put" => 6 * 4_194_304 + 4096,
+            "desktop.files.push" => 18 * 1024 * 1024,
             "skills.import.bundle" | "skills.import.zip" => 10 * 1024 * 1024,
             _ => 2_097_152,
         };
@@ -69,6 +70,7 @@ impl Bootstrap {
             "account.select" => 310,
             "desktop.control" => 65,
             "desktop.view" => 15,
+            "desktop.files.list" | "desktop.files.push" | "desktop.files.pull" | "desktop.files.remove" => 45,
             "desktop.status" | "desktop.start" | "desktop.stop" | "desktop.reset" | "desktop.remove" | "desktop.cancel" |
             "memory.hindsight.start" | "memory.hindsight.stop" | "memory.hindsight.configure"
             | "memory.hindsight.cancel" | "memory.hindsight.rebuild" => 180,

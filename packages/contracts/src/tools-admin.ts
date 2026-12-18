@@ -115,7 +115,7 @@ export function isHostDriverCommandName(name: string) {
 export function isToolsAdminCommandName(name: string) {
   if (isHostDriverCommandName(name) || isDesktopCommandName(name) || isPermissionsCommandName(name) || isPiAdminCommandName(name)) return true;
   const normalized = name.normalize("NFKC").replaceAll("__", ".").toLowerCase();
-  return /^(?:import|skills|mcp|tools|scene)\.|^(?:department\.(?:create|archive)|role\.(?:hire|update|retire)|artifact\.(?:read|revise\.request)|browser\.(?:takeover|release))(?:\.|$)/.test(normalized);
+  return /^(?:import|skills|mcp|tools|scene)\.|^(?:department\.(?:create|archive)|role\.(?:hire|update|retire)|artifact\.(?:read|revise\.request)|browser\.(?:takeover|release|frame))(?:\.|$)/.test(normalized);
 }
 export function isMcpInvocation(name: string) {
   return /^mcp\.[a-z][a-z0-9-]{0,23}\.[a-z][a-z0-9-]{0,23}$/.test(name);

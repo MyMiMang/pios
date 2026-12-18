@@ -1,4 +1,5 @@
-import { isMcpInvocation, workspaceSession, type ModelRouteSnapshot, type BrowserTarget, type RunId, type ToolCapabilities, type ToolPolicy } from "../../contracts/src/index.ts";
+import { isMcpInvocation, workspaceSession, type BrowserLiveFrame, type BrowserTarget, type ModelRouteSnapshot,
+  type RunId, type ToolCapabilities, type ToolPolicy } from "../../contracts/src/index.ts";
 import { missingDesktop, type SelectedFile, type ToolFiles } from "../../platform/src/index.ts";
 import { browsers, type BrowserEngine, type SaveBrowser } from "./browser.ts";
 import { driverCall, fields, guard, safe, type Attempt, type ExecutionTool, type ToolContext } from "./core.ts";
@@ -192,10 +193,19 @@ export function createToolKit(files: ToolFiles, ledger: ToolLedger, drivers: Too
     void job.then(done, done);
     return job;
   }
+  function browserFrame(target: BrowserTarget): BrowserLiveFrame | null {
+    const binding = attempts.get(target.runId);
+    if (!binding) return null;
+    guard(target.missionId === binding.attempt.target.missionId &&
+      target.expectedEpoch === binding.attempt.target.expectedEpoch, "wrong_browser", "conflict");
+    if (binding.sealed) return null;
+    return browser.frame(target);
+  }
   return Object.freeze({
     attach, finish, catalog, selectFile, skills, mcp, imports: files.imports, capabilities, driverManager,
     takeover: (target: BrowserTarget) => movement(target, browser.takeover),
     release: (target: BrowserTarget) => movement(target, browser.release),
+    browserFrame,
     hasDesktop: desktop.has,
     screenshot: (id: RunId) => browser.screenshot(id) ?? shots.get(id) ?? null,
   });

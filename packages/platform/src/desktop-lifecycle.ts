@@ -1,9 +1,10 @@
 import { join } from "node:path";
-import { PRODUCT_MANIFEST as product, type DesktopCommand, type DesktopReplies, type DesktopState,
-  type DesktopStatus, type DesktopView, type EngineCapability, type ErrorCode } from "../../contracts/src/index.ts";
+import { PRODUCT_MANIFEST as product, type AnyDesktopCommand, type AnyDesktopReplies, type DesktopState,
+  type DesktopStatus, type EngineCapability, type ErrorCode } from "../../contracts/src/index.ts";
 import { desktopBinary } from "./containers.ts";
 import { readDesktopBoot } from "./desktop-boot.ts";
 import { createDesktopCli, DesktopError, desktopImage, requireDesktop, type DesktopCli } from "./desktop-cli.ts";
+import { createDesktopExchange, type RunningDesktopTarget } from "./desktop-exchange.ts";
 import { createDesktopGuestClient, type DesktopGuestClient, type DesktopGuestFixture } from "./desktop-guest.ts";
 import { imageReference, inspectDesktopImage, pullDesktopImage } from "./desktop-image.ts";
 import { desktopOwner } from "./desktop-owner.ts";
@@ -25,7 +26,7 @@ const reasons: Record<DesktopState, string> = {
   image_missing: "desktop_image_not_configured", ready: "desktop_ready", running: "desktop_running",
 };
 type Operation = NonNullable<DesktopStatus["operation"]>;
-type Prepare = Extract<DesktopCommand, { kind: "desktop.prepare" }>;
+type Prepare = Extract<AnyDesktopCommand, { kind: "desktop.prepare" }>;
 type DesktopViewer = Awaited<ReturnType<typeof createDesktopViewer>>;
 export type DesktopBootCredentials = Awaited<ReturnType<typeof readDesktopBoot>>;
 export type DesktopViewerFixture = Parameters<typeof createDesktopViewer>[1];
@@ -56,6 +57,7 @@ export function createDesktopLifecycle(writer: Writer, fixture?: DesktopCli | De
   requireDesktop(Number.isFinite(drainTimeoutMs) && drainTimeoutMs > 0, "bad_request");
   const cliFixture = typeof fixture === "function" || fixture === null ? fixture : options?.cli;
   const owner = desktopOwner(writer);
+  const exchange = createDesktopExchange(writer);
   const binary = cliFixture === undefined ? desktopBinary() : undefined;
   const present = !!binary || !!cliFixture;
   const state = present ? "unchecked" : "runtime_missing";
@@ -211,6 +213,7 @@ export function createDesktopLifecycle(writer: Writer, fixture?: DesktopCli | De
       if (reg) await owner.remove(cli, daemon, reg);
       reg = null;
       running = false;
+      exchange.clearStaged();
       update({ hasData: false, takenOver: false });
       if (op === "reset") reg = await owner.createVolume(cli, daemon);
     }
@@ -279,6 +282,7 @@ export function createDesktopLifecycle(writer: Writer, fixture?: DesktopCli | De
         activeLaunch = box.launch;
         inputGateOpen = true;
         update({ state: "running", detail: readyDetail, hasData: true, takenOver: false });
+        await exchange.syncStagedToContainer(cli, box.id).catch(() => {});
       } catch (error) {
         await Promise.allSettled([nextGuest?.close(), nextViewer?.close()]);
         throw error;
@@ -347,8 +351,15 @@ export function createDesktopLifecycle(writer: Writer, fixture?: DesktopCli | De
       controlActive = false;
     }
   }
-  function execute<T extends DesktopCommand>(c: T): Promise<DesktopReplies[T["kind"]]>;
-  async function execute(c: DesktopCommand): Promise<DesktopStatus | DesktopView> {
+  async function runningExchangeTarget(): Promise<RunningDesktopTarget | null> {
+    if (value.state !== "running" || !present) return null;
+    const containerId = responsible ?? owner.registered()?.container?.id;
+    if (!containerId) return null;
+    const { cli } = await connect();
+    return { cli, containerId };
+  }
+  function execute<T extends AnyDesktopCommand>(c: T): Promise<AnyDesktopReplies[T["kind"]]>;
+  async function execute(c: AnyDesktopCommand): Promise<AnyDesktopReplies[AnyDesktopCommand["kind"]]> {
     requireDesktop(!closed, "unavailable");
     switch (c.kind) {
       case "desktop.status": if (c.check && !active) await run("check"); break;
@@ -373,6 +384,18 @@ export function createDesktopLifecycle(writer: Writer, fixture?: DesktopCli | De
         catch { throw new DesktopError("unavailable"); }
       }
       case "desktop.control": return control(c.takenOver);
+      case "desktop.files.list":
+        requireDesktop(!active, "busy");
+        return exchange.list(await runningExchangeTarget());
+      case "desktop.files.push":
+        requireDesktop(!active, "busy");
+        return exchange.push(c.name, c.dataBase64, await runningExchangeTarget());
+      case "desktop.files.pull":
+        requireDesktop(!active, "busy");
+        return exchange.pull(c.name, await runningExchangeTarget());
+      case "desktop.files.remove":
+        requireDesktop(!active, "busy");
+        return exchange.remove(c.name, await runningExchangeTarget());
       default: throw new DesktopError("unavailable");
     }
     return value;

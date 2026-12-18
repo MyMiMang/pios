@@ -31,8 +31,9 @@ function trustedParent(origin) {
   if (typeof origin !== "string" || origin === location.origin) return false;
   if (origin !== "tauri://localhost" && origin !== "http://tauri.localhost" && !isLoopback(origin)) return false;
   // Where ancestorOrigins is absent, frame-ancestors and postMessage still require the exact parent.
+  // WKWebView reports "null" for custom-scheme parents (tauri://localhost); postMessage still targets origin.
   const ancestors = location.ancestorOrigins;
-  return !ancestors?.length || ancestors[0] === origin;
+  return !ancestors?.length || ancestors[0] === origin || (origin === "tauri://localhost" && ancestors[0] === "null");
 }
 
 function readConfig() {

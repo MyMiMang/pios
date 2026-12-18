@@ -168,6 +168,15 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
       throw new ToolError("conflict", "wrong_browser");
     return kit;
   }
+  function browserFrame(target: BrowserTarget) {
+    if (!kit) return null;
+    const r = store.getRun(target.runId);
+    if (r.missionId !== target.missionId || r.missionEpoch !== target.expectedEpoch)
+      throw new ToolError("conflict", "wrong_browser");
+    if (!["running", "waiting_approval"].includes(r.state) || !active.has(r.execSessionId)) return null;
+    if (store.getMission(target.missionId).epoch !== target.expectedEpoch) return null;
+    return kit.browserFrame(target);
+  }
 
   function respondApproval(response: ApprovalResponse) {
     const card = store.respondApproval(response);
@@ -460,7 +469,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     learn: (command: LearningCommand, signal?: AbortSignal) => learning.execute(command,
       card => waiters.get(card.id)?.(card), signal),
     scenes, setToolsPolicy, getFullAccess, setFullAccess, takeover: (target: BrowserTarget) => controlled(target).takeover(target),
-    release: (target: BrowserTarget) => controlled(target).release(target), streamAfter: events.after, onFrame: events.onFrame,
+    release: (target: BrowserTarget) => controlled(target).release(target), browserFrame, streamAfter: events.after, onFrame: events.onFrame,
     hindsightChanged: events.hindsightChanged, desktopChanged: events.desktopChanged, chatApproval: events.chatApproval,
   });
 }

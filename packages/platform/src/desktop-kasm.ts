@@ -84,7 +84,7 @@ export class DesktopKasm {
         req.destroy();
         reject(fail());
       };
-      const deadline = setTimeout(cancel, 5000);
+      const deadline = setTimeout(cancel, 10_000);
       this.#pending.add(cancel);
       signal?.addEventListener("abort", cancel, { once: true });
       req.on("error", cancel).once("close", cancel);

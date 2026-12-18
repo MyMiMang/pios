@@ -17,6 +17,9 @@ export type BrowserSessionView = Readonly<{
   takeoverReason: TakeoverReason | null; updatedAt: UtcMillis;
 }>;
 export type BrowserTarget = Readonly<{ runId: RunId; missionId: MissionId; expectedEpoch: number }>;
+export type BrowserLiveFrame = Readonly<{
+  screenshotIndex: number; mediaType: "image/jpeg"; dataBase64: string;
+}>;
 export type ToolOutcome = "waiting" | "started" | "succeeded" | "denied" | "failed" | "unknown";
 export type ToolAuditEntry = Readonly<{
   seq: number; runId: RunId; toolName: string; approvalId: ApprovalId | null; outcome: ToolOutcome; createdAt: UtcMillis;
@@ -35,6 +38,7 @@ export type ToolsCommand = Readonly<
   | { kind: "tools.policy.set"; expectedRev: number; patch: Partial<ToolSwitches> }
   | ({ kind: "browser.takeover" } & BrowserTarget)
   | ({ kind: "browser.release" } & BrowserTarget)
+  | ({ kind: "browser.frame" } & BrowserTarget)
   | ({ kind: "artifact.revise.request" } & RevisionRequest)
 >;
 export type ToolsReplies = {
@@ -43,5 +47,6 @@ export type ToolsReplies = {
   "scene.list": SceneList;
   "browser.takeover": BrowserSessionView;
   "browser.release": PageSummary;
+  "browser.frame": BrowserLiveFrame | null;
   "artifact.revise.request": InboxMessage;
 };

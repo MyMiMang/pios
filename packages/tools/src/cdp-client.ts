@@ -3,6 +3,8 @@ import { guard, object, ToolError, type Fields } from "./core.ts";
 
 const unavailable = () => new ToolError("unavailable", "browser_disconnected");
 const maxFrame = 1024 * 1024;
+const maxSocketFrame = 3 * 1024 * 1024;
+const maxScreenshotBase64 = 2_800_000;
 export function pause(ms: number, signal: AbortSignal) {
   signal.throwIfAborted();
   return new Promise<void>((resolve, reject) => {
@@ -134,7 +136,7 @@ export async function connectPage(port: number, offline: boolean, lifetime: Abor
   socket.addEventListener("message", event => {
     try {
       const raw: unknown = event.data;
-      guard(typeof raw === "string" && Buffer.byteLength(raw) <= maxFrame, "malformed_cdp");
+      guard(typeof raw === "string" && Buffer.byteLength(raw) <= maxSocketFrame, "malformed_cdp");
       accept(JSON.parse(raw));
     } catch { close(); }
   });
@@ -186,7 +188,18 @@ export async function connectPage(port: number, offline: boolean, lifetime: Abor
       "browser_evaluation_failed", "unavailable");
     return response.result.value;
   }
-  return { port, navigate, isolated, evaluate, close, closed: closed.signal, generation: () => generation,
+  async function captureScreenshot(stop: AbortSignal): Promise<string | null> {
+    if (stop.aborted || closed.signal.aborted || socket.readyState !== WebSocket.OPEN) return null;
+    try {
+      const response = await call("Page.captureScreenshot", { format: "jpeg", quality: 68 }, stop, 4000);
+      const data = response.data;
+      if (typeof data !== "string" || !data || data.length > maxScreenshotBase64) return null;
+      return /^[A-Za-z0-9+/]+=*$/.test(data) ? data : null;
+    } catch {
+      return null;
+    }
+  }
+  return { port, navigate, isolated, evaluate, captureScreenshot, close, closed: closed.signal, generation: () => generation,
     shutdown: (signal: AbortSignal) => call("Browser.close", {}, signal, 400) };
 }
 export type PageClient = Awaited<ReturnType<typeof connectPage>>;

@@ -1,9 +1,12 @@
-import { PRODUCT_MANIFEST as product, validPort, type BrowserSessionView, type BrowserState, type BrowserTarget,
-  type PageSummary, type RunId, type TakeoverReason } from "../../contracts/src/index.ts";
+import { PRODUCT_MANIFEST as product, validPort, type BrowserLiveFrame, type BrowserSessionView, type BrowserState,
+  type BrowserTarget, type PageSummary, type RunId, type TakeoverReason } from "../../contracts/src/index.ts";
 import { approval, digest, driverCall, guard, safe, spec, string, textSchema, type Attempt, type Specification, ToolError } from "./core.ts";
+
+const MAX_SCREENSHOT_BASE64 = 2_800_000;
 
 export type BrowserFrame = Omit<PageSummary, "elements"> & Readonly<{
   revision: string; challenge?: Exclude<TakeoverReason, "owner">; screenshotIndex?: number;
+  screenshotBase64?: string;
   elements: readonly Readonly<{ ref: string; role: string; label: string; sensitive?: boolean }>[];
 }>;
 export type BrowserAction = Readonly<
@@ -88,6 +91,7 @@ function session(a: Attempt, engine: BrowserEngine, save: SaveBrowser) {
   }
   let page: PageSummary | null = null, revision: string | null = null, generation = 0;
   let screenshot: number | null = null;
+  let liveFrame: BrowserLiveFrame | null = null;
   let current: Promise<BrowserFrame> | undefined, moving = false, sealed = false;
   let waiter: ReturnType<typeof Promise.withResolvers<PageSummary>> | undefined;
   let closing: Promise<void> | undefined;
@@ -97,6 +101,7 @@ function session(a: Attempt, engine: BrowserEngine, save: SaveBrowser) {
   };
   function change(state: BrowserState, takeoverReason: TakeoverReason | null = null) {
     if (state !== "closed") ensureLive();
+    if (state !== "agent_active") liveFrame = null;
     view = save(target, view.state, state === "closed" ? { state, ...blank } :
       { state, takeoverReason, currentUrl: page?.url ?? "", title: page?.title ?? "" });
     generation++;
@@ -106,6 +111,12 @@ function session(a: Attempt, engine: BrowserEngine, save: SaveBrowser) {
     page = sanitize(frame);
     const n = frame.screenshotIndex;
     screenshot = n !== undefined && Number.isSafeInteger(n) && n > 0 ? n : null;
+    const data = frame.screenshotBase64;
+    liveFrame = screenshot !== null && !challenge(frame) &&
+      typeof data === "string" && data.length > 0 && data.length <= MAX_SCREENSHOT_BASE64 &&
+      /^[A-Za-z0-9+/]+=*$/.test(data)
+      ? Object.freeze({ screenshotIndex: screenshot, mediaType: "image/jpeg" as const, dataBase64: data })
+      : null;
     return page;
   }
   function checkOwner(command: BrowserTarget) {
@@ -171,6 +182,7 @@ function session(a: Attempt, engine: BrowserEngine, save: SaveBrowser) {
     if (reason) {
       page = { url: url(frame.url).origin + "/", title: "需要本人验证", elements: [] };
       screenshot = null;
+      liveFrame = null;
       return request(reason);
     }
     const result = setFrame(frame);
@@ -184,6 +196,7 @@ function session(a: Attempt, engine: BrowserEngine, save: SaveBrowser) {
     waiter?.reject(port.disconnected?.aborted ? new ToolError("unavailable", "browser_disconnected") :
       new ToolError("paused", "browser_closed"));
     screenshot = null;
+    liveFrame = null;
     closing = (async () => {
       try { change("closed"); }
       finally {
@@ -199,7 +212,13 @@ function session(a: Attempt, engine: BrowserEngine, save: SaveBrowser) {
   catch (error) { void close().catch(() => {}); throw error; }
   port.disconnected?.addEventListener("abort", lost, { once: true });
   if (port.disconnected?.aborted) lost();
-  return { takeover, release, close, perform, checkAgent,
+  function frame(command: BrowserTarget): BrowserLiveFrame | null {
+    guard(command.runId === target.runId && command.missionId === target.missionId &&
+      command.expectedEpoch === target.expectedEpoch, "wrong_browser", "conflict");
+    if (sealed || !a.policy().builtinBrowser || view.state !== "agent_active") return null;
+    return liveFrame;
+  }
+  return { takeover, release, close, perform, checkAgent, frame,
     revision: () => revision, generation: () => generation, page: () => page, screenshot: () => screenshot };
 }
 
@@ -256,6 +275,7 @@ export function browsers(engine: BrowserEngine | undefined, save: SaveBrowser) {
   return {
     tools, takeover: (target: BrowserTarget) => requirePage(target.runId).takeover(target),
     release: (target: BrowserTarget) => requirePage(target.runId).release(target),
+    frame: (target: BrowserTarget) => live.get(target.runId)?.frame(target) ?? null,
     screenshot: (id: RunId) => live.get(id)?.screenshot() ?? null,
     close(id: RunId) { const page = live.get(id); live.delete(id); return page?.close(); },
   };

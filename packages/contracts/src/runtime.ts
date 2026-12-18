@@ -1,7 +1,7 @@
 import { PRODUCT_MANIFEST } from "./product.ts";
 import type { HindsightCommand, HindsightReplies, LearningCommand, LearningReplies } from "./learning.ts";
 import type { PermissionsCommand, PermissionsReplies } from "./permissions.ts";
-import type { DesktopCommand, DesktopReplies } from "./desktop.ts";
+import type { DesktopCommand, DesktopFilesCommand, DesktopFilesReplies, DesktopReplies } from "./desktop.ts";
 import type { ToolsCommand, ToolsReplies } from "./tools.ts";
 import type { ToolsAdminCommand, ToolsAdminReplies } from "./tools-admin.ts";
 import type { PiFeaturesCommand, PiFeaturesReplies } from "./pi-features.ts";
@@ -138,7 +138,7 @@ export type RuntimeCommand = SettingsChange | DiscoveryCommand | CliCommand | Re
   | { kind: "stream.after"; cursor: number; limit?: number; waitMs?: number; bootId?: string }
   | { kind: "message.result"; messageId: MessageId }
 >;
-export type BusinessCommand = CompanyCommand | RuntimeCommand | ToolsCommand | LearningCommand | HindsightCommand | PermissionsCommand | ToolsAdminCommand | DesktopCommand | PiFeaturesCommand;
+export type BusinessCommand = CompanyCommand | RuntimeCommand | ToolsCommand | LearningCommand | HindsightCommand | PermissionsCommand | ToolsAdminCommand | DesktopCommand | DesktopFilesCommand | PiFeaturesCommand;
 export const BUSINESS_PATH = PRODUCT_MANIFEST.commandPath;
 export type FastState = Readonly<{
   requested: boolean; dispatched: boolean; observed: "fast" | "standard" | "unconfirmed";
@@ -207,5 +207,5 @@ export type BusinessReplies = {
   "message.result": MessageResult;
   "stream.after": StreamPage;
 } & Record<SettingsChange["kind"], RuntimeView> & Record<Exclude<CliCommand["kind"], "cli.probe">, CliStatus>
-  & ToolsReplies & LearningReplies & HindsightReplies & PermissionsReplies & ToolsAdminReplies & DesktopReplies & PiFeaturesReplies;
+  & ToolsReplies & LearningReplies & HindsightReplies & PermissionsReplies & ToolsAdminReplies & DesktopReplies & DesktopFilesReplies & PiFeaturesReplies;
 export type BusinessReply<T extends BusinessCommand> = BusinessReplies[T["kind"]];

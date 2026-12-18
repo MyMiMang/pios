@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod macos_perms;
 mod protocol;
 mod sidecar;
 
@@ -56,10 +57,29 @@ async fn verify_sidecar(app: tauri::AppHandle, window: tauri::WebviewWindow)
     }).await.map_err(|_| "unavailable")?
 }
 
+#[tauri::command]
+fn host_macos_permissions(window: tauri::WebviewWindow)
+    -> Result<macos_perms::MacosPermissions, &'static str>
+{
+    require_local(&window)?;
+    Ok(macos_perms::probe_permissions())
+}
+
+#[tauri::command]
+async fn open_macos_privacy_pane(window: tauri::WebviewWindow, pane: String)
+    -> Result<(), &'static str>
+{
+    require_local(&window)?;
+    tauri::async_runtime::spawn_blocking(move || macos_perms::open_privacy_pane(&pane))
+        .await.map_err(|_| "unavailable")?
+}
+
 fn main() {
     tauri::Builder::default()
         .manage(Session::default())
-        .invoke_handler(tauri::generate_handler![verify_sidecar, company_command])
+        .invoke_handler(tauri::generate_handler![
+            verify_sidecar, company_command, host_macos_permissions, open_macos_privacy_pane
+        ])
         .build(tauri::generate_context!())
         .expect("desktop initialization failed")
         .run(|app, event| {

@@ -37,7 +37,9 @@ export async function freeDesktopPort(exclude?: number): Promise<number> {
   }
   throw new DesktopError("forbidden_port");
 }
-export type CallOptions = { signal?: AbortSignal; timeout?: number; stdin?: string; line?: (line: string) => void };
+export type CallOptions = {
+  signal?: AbortSignal; timeout?: number; stdin?: string | Buffer; maxOutputBytes?: number; line?: (line: string) => void;
+};
 export type DesktopCli = (args: string[], options?: CallOptions) => Promise<string>;
 
 // Only local engine sockets. No user context, registry logins, plugins or inherited proxy settings.
@@ -69,13 +71,14 @@ export function createDesktopCli(directory: string, binary = desktopBinary(), fi
     const abort = () => stop("cancelled");
     const timer = setTimeout(() => stop("request_timeout"), opts.timeout ?? 15_000);
     opts.signal?.addEventListener("abort", abort, { once: true });
+    const maxOut = opts.maxOutputBytes ?? 1024 * 1024;
     child.stdout.setEncoding("utf8").on("data", (part: string) => {
       out += part;
       if (opts.line) {
         const rows = out.split(/[\r\n]/); out = rows.pop() ?? "";
         for (const row of rows) if (row) opts.line(row);
       }
-      if (out.length > 1024 * 1024) stop("unavailable");
+      if (out.length > maxOut) stop("unavailable");
     });
     child.stderr.setEncoding("utf8").on("data", (part: string) => { err = (err + part).slice(-8192); });
     child.stdin.on("error", () => {});

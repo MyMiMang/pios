@@ -43,7 +43,7 @@ function get(url: URL, path = url.pathname, headers: Record<string, string> = {}
       res.on("error", reject).on("data", (data: Buffer) => chunks.push(data));
       res.once("end", () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(chunks) }));
     });
-    req.setTimeout(7500, () => req.destroy(Error("viewer response timeout")));
+    req.setTimeout(12_500, () => req.destroy(Error("viewer response timeout")));
     req.on("error", reject).end();
   });
 }
@@ -363,7 +363,7 @@ test("viewer bounds stalled upstream exchanges and permits retry after a failed 
   guest.responses.socket = "hold";
   guest.responses.script = "hold";
   const a = await claim(viewer.issue(), guest.parentOrigin), b = await claim(viewer.issue(), guest.parentOrigin);
-  const [reply] = await Promise.all([get(a.url, a.kasm), dial(b).response(502, 7500)]);
+  const [reply] = await Promise.all([get(a.url, a.kasm), dial(b).response(502, 12_500)]);
   denied(reply, 502);
   await until(() => !guest.connections);
   guest.responses.script = "ok";

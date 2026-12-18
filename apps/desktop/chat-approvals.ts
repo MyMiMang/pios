@@ -7,6 +7,8 @@ const MAX_HISTORY = 100;
 
 type PendingEntry = {
   card: ChatApprovalCard;
+  attempt: number;
+  messageId: MessageId | null;
   resolve: (decision: "approved" | "denied") => void;
   timer: ReturnType<typeof setTimeout>;
   cleanupAbort?: () => void;
@@ -65,6 +67,7 @@ export function createChatApprovals(
         pending.delete(id);
         const expired: ChatApprovalCard = Object.freeze({ ...entry.card, state: "expired" });
         pushCard(expired);
+        emitApproval(expired, entry.attempt, entry.messageId);
         entry.resolve("denied");
       }
     }
@@ -114,6 +117,8 @@ export function createChatApprovals(
       timer.unref();
       pending.set(id, {
         card,
+        attempt: req.run.attempt,
+        messageId,
         resolve,
         timer,
         cleanupAbort: () => req.signal.removeEventListener("abort", onAbort),
@@ -140,6 +145,7 @@ export function createChatApprovals(
     pending.delete(id);
     const updated: ChatApprovalCard = Object.freeze({ ...entry.card, state: decision });
     pushCard(updated);
+    emitApproval(updated, entry.attempt, entry.messageId);
     entry.resolve(decision);
     return updated;
   }

@@ -31,6 +31,8 @@ const fields: Readonly<Record<BusinessCommand["kind"], string>> = {
   "desktop.status": "check?", "desktop.prepare": "proxyId? mirror?", "desktop.cancel": "",
   "desktop.start": "", "desktop.stop": "", "desktop.reset": "confirm", "desktop.remove": "confirm",
   "desktop.view": "", "desktop.control": "takenOver",
+  "desktop.files.list": "", "desktop.files.push": "name dataBase64",
+  "desktop.files.pull": "name", "desktop.files.remove": "name",
   "host.driver.status": "", "host.driver.install": "proxyId? mirror?", "host.driver.cancel": "", "host.driver.uninstall": "",
   "import.put": "name mediaType encoding data", "import.list": "", "import.read": "id", "import.remove": "id",
   "skills.list": "", "skills.get": "id version?", "skills.publish": "id body expectedVersion",
@@ -65,6 +67,7 @@ const fields: Readonly<Record<BusinessCommand["kind"], string>> = {
   "artifact.accept": "id note", "artifact.export": "id", "artifact.list": "missionId?",
   "tools.policy.get": "", "tools.policy.set": "expectedRev patch", "scene.list": "",
   "browser.takeover": "runId missionId expectedEpoch", "browser.release": "runId missionId expectedEpoch",
+  "browser.frame": "runId missionId expectedEpoch",
   "artifact.revise.request": "id clientId instruction",
   "events.after": "cursor limit? waitMs?", "stream.after": "cursor limit? waitMs? bootId?",
   "channel.models.discover": apiFields, "channel.test": apiFields + " modelId?",
@@ -95,7 +98,7 @@ function decode(value: unknown): BusinessCommand {
     if (value.kind === "workspace.dir.set" && k === "path" && v === null) continue;
     if (v == null || (k === "confirm" && v !== true) || (k === "mirror" && typeof v !== "string") ||
       ((k === "check" || k === "takenOver" || k === "enabled" || k === "overwrite") && typeof v !== "boolean") ||
-      (/^(id|.*Id|note|content|text|dataBase64|decision)$/.test(k) && typeof v !== "string") ||
+      (/^(id|.*Id|name|note|content|text|dataBase64|decision)$/.test(k) && typeof v !== "string") ||
       (k === "path" && typeof v !== "string") ||
       (k === "bootId" && (typeof v !== "string" || !/^[0-9a-f]{64}$/.test(v))) ||
       (/^(expected.*|cursor|limit|waitMs)$/.test(k) && !Number.isSafeInteger(v)))
@@ -151,6 +154,7 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
       case "permissions.full.set": return host.setFullAccess(c.expectedRev, c.enabled, desktop.capability);
       case "desktop.status": case "desktop.prepare": case "desktop.cancel": case "desktop.start": case "desktop.stop":
       case "desktop.view": case "desktop.control": case "desktop.reset": case "desktop.remove":
+      case "desktop.files.list": case "desktop.files.push": case "desktop.files.pull": case "desktop.files.remove":
         return desktop.execute(c);
       case "host.driver.status": return driver().status();
       case "host.driver.install": return driver().install(runtime.driverDownload(c.proxyId, c.mirror));
@@ -256,6 +260,7 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
       case "scene.list": return host.scenes();
       case "browser.takeover": return host.takeover(c);
       case "browser.release": return host.release(c);
+      case "browser.frame": return host.browserFrame(c);
       case "artifact.revise.request": return host.requestRevision({ id: c.id, clientId: c.clientId, instruction: c.instruction });
       case "runtime.view": return runtime.view();
       case "account.cooldown.clear": return runtime.clearCooldown(c.channel, c.accountId);

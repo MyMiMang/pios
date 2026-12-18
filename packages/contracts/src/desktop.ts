@@ -8,6 +8,22 @@ export type DesktopStatus = Readonly<{
   progress: InstallProgress | null; error: ErrorCode | null; takenOver: boolean; hasData: boolean;
 }>;
 export type DesktopView = Readonly<{ url: string; expiresAt: number; takenOver: boolean }>;
+
+export type DesktopExchangeLocation = "desktop" | "staged";
+export type DesktopExchangeFile = Readonly<{
+  name: string; sizeBytes: number; updatedAt: number; location: DesktopExchangeLocation;
+}>;
+export type DesktopFileList = Readonly<{
+  running: boolean; exchangeDir: "/home/kasm-user/Desktop/PiOS-Exchange";
+  files: readonly DesktopExchangeFile[];
+}>;
+export type DesktopFilePull = Readonly<{
+  name: string; sizeBytes: number; mediaType: string; dataBase64: string;
+  isText: boolean; content: string | null; truncated: boolean;
+  readonly imageDataUrl?: string;
+}>;
+export type DesktopFileRemove = Readonly<{ name: string; removed: true }>;
+
 export type DesktopCommand = Readonly<
   | { kind: "desktop.status"; check?: boolean }
   | { kind: "desktop.prepare"; proxyId?: string | null; mirror?: string | null }
@@ -15,9 +31,32 @@ export type DesktopCommand = Readonly<
   | { kind: "desktop.reset" | "desktop.remove"; confirm: true }
   | { kind: "desktop.control"; takenOver: boolean }
 >;
-export type DesktopReplies = Record<Exclude<DesktopCommand["kind"], "desktop.view">, DesktopStatus> & {
+export type DesktopFilesCommand = Readonly<
+  | { kind: "desktop.files.list" }
+  | { kind: "desktop.files.push"; name: string; dataBase64: string }
+  | { kind: "desktop.files.pull"; name: string }
+  | { kind: "desktop.files.remove"; name: string }
+>;
+export type AnyDesktopCommand = DesktopCommand | DesktopFilesCommand;
+export type DesktopReplies = {
+  "desktop.status": DesktopStatus;
+  "desktop.prepare": DesktopStatus;
+  "desktop.cancel": DesktopStatus;
+  "desktop.start": DesktopStatus;
+  "desktop.stop": DesktopStatus;
+  "desktop.reset": DesktopStatus;
+  "desktop.remove": DesktopStatus;
+  "desktop.control": DesktopStatus;
   "desktop.view": DesktopView;
 };
+export type DesktopFilesReplies = {
+  "desktop.files.list": DesktopFileList;
+  "desktop.files.push": DesktopExchangeFile;
+  "desktop.files.pull": DesktopFilePull;
+  "desktop.files.remove": DesktopFileRemove;
+};
+export type AnyDesktopReplies = DesktopReplies & DesktopFilesReplies;
 export function isDesktopCommandName(name: string) {
-  return /^desktop(?:\.|__)(?:status|prepare|cancel|start|stop|reset|remove|view|control)$/i.test(name.normalize("NFKC"));
+  return /^desktop(?:\.|__)(?:status|prepare|cancel|start|stop|reset|remove|view|control|files(?:\.|__)(?:list|push|pull|remove))$/i
+    .test(name.normalize("NFKC"));
 }

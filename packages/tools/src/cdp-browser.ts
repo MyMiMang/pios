@@ -80,9 +80,17 @@ function port(start: Start, options: Options): BrowserPort {
     guard(generation === page.generation() && active?.page === page && !active.closing &&
       !page.closed.aborted && next >= seed, "page_changed", "conflict");
     signal.throwIfAborted();
+    let finalFrame = frame;
+    if (!challenge(frame)) {
+      const screenshotBase64 = await page.captureScreenshot(signal);
+      guard(!page.closed.aborted && active?.page === page && !active.closing, "browser_disconnected", "unavailable");
+      guard(generation === page.generation(), "page_changed", "conflict");
+      signal.throwIfAborted();
+      if (screenshotBase64) finalFrame = Object.freeze({ ...frame, screenshotBase64 });
+    }
     seed = next;
-    current = { frame, context, generation };
-    return frame;
+    current = { frame: finalFrame, context, generation };
+    return finalFrame;
   }
   async function transfer(visible: boolean, signal: AbortSignal) {
     const previous = active;
