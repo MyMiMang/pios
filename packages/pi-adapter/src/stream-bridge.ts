@@ -97,6 +97,29 @@ function vendorMessage(kind: AdapterIO["account"]["channel"]["kind"], role: "use
   return { role, content: text };
 }
 
+function appendUserMessage(kind: AdapterIO["account"]["channel"]["kind"], dialog: Obj[], text: string): void {
+  const last = dialog[dialog.length - 1];
+  if (last && last.role === "user") {
+    if (kind === "anthropic" && Array.isArray(last.content)) {
+      dialog[dialog.length - 1] = { ...last, content: [...last.content, { type: "text", text }] };
+      return;
+    }
+    if (kind === "gemini" && Array.isArray(last.parts)) {
+      dialog[dialog.length - 1] = { ...last, parts: [...last.parts, { text }] };
+      return;
+    }
+    if (kind === "openai-responses" && Array.isArray(last.content)) {
+      dialog[dialog.length - 1] = { ...last, content: [...last.content, { type: "input_text", text }] };
+      return;
+    }
+    if (typeof last.content === "string") {
+      dialog[dialog.length - 1] = { ...last, content: `${last.content}\n\n${text}` };
+      return;
+    }
+  }
+  dialog.push(vendorMessage(kind, "user", text));
+}
+
 function clampText(text: string): string {
   return Buffer.byteLength(text, "utf8") <= MAX_STEER_BYTES ? text : Buffer.from(text, "utf8").subarray(0, MAX_STEER_BYTES).toString("utf8");
 }
@@ -204,7 +227,7 @@ export function createPiStreamSimple(ctx: ModelContext, signal: AbortSignal, io:
             const msg = context.messages[i]!;
             if (msg.role !== "user") continue;
             const text = textOfMessage(msg).trim();
-            if (text) state.dialog.push(vendorMessage(kind, "user", clampText(text)));
+            if (text) appendUserMessage(kind, state.dialog, clampText(text));
           }
           state.seenMessages = context.messages.length;
         }
@@ -220,20 +243,46 @@ export function createPiStreamSimple(ctx: ModelContext, signal: AbortSignal, io:
           : io;
 
         const mergedSignal = options?.signal ? AbortSignal.any([signal, options.signal]) : signal;
-        let apiTurn = await executeDirectTurn(ctx, mergedSignal, turnIo, state.dialog, state.turn);
-        if (turnIo.tools.length > 0 && apiTurn.calls.length === 0 && !state.pseudoToolRetried &&
-          state.turn + 1 < 32 && PSEUDO_TOOL_RE.test(apiTurn.text)) {
-          state.pseudoToolRetried = true;
-          state.turn++;
-          state.dialog.push(vendorMessage(kind, "assistant", apiTurn.text));
-          state.dialog.push(vendorMessage(kind, "user", PSEUDO_TOOL_RETRY_PROMPT));
+        const canRetryPseudo = turnIo.tools.length > 0 && !state.pseudoToolRetried && state.turn + 1 < 32;
+        let apiTurn: ApiTurn;
+        if (canRetryPseudo) {
+          let buffered = "";
+          let flushed = false;
+          let matchedPseudo = false;
+          const bufferedIo: AdapterIO = {
+            ...turnIo,
+            delta(chunk) {
+              if (flushed) { turnIo.delta(chunk); return; }
+              buffered += chunk;
+              if (PSEUDO_TOOL_RE.test(buffered)) { matchedPseudo = true; return; }
+              if (!matchedPseudo && buffered.length > 512 && !/\[Archived|调用参数|等待你的/i.test(buffered)) {
+                flushed = true;
+                turnIo.delta(buffered);
+                buffered = "";
+              }
+            },
+          };
+          apiTurn = await executeDirectTurn(ctx, mergedSignal, bufferedIo, state.dialog, state.turn);
+          if (apiTurn.calls.length === 0 && !flushed && PSEUDO_TOOL_RE.test(apiTurn.text)) {
+            buffered = "";
+            state.pseudoToolRetried = true;
+            state.turn++;
+            state.dialog.push(vendorMessage(kind, "assistant", apiTurn.text));
+            appendUserMessage(kind, state.dialog, PSEUDO_TOOL_RETRY_PROMPT);
+            apiTurn = await executeDirectTurn(ctx, mergedSignal, turnIo, state.dialog, state.turn);
+          } else if (!flushed && buffered) {
+            turnIo.delta(buffered);
+          }
+        } else {
           apiTurn = await executeDirectTurn(ctx, mergedSignal, turnIo, state.dialog, state.turn);
         }
         if (apiTurn.calls.length > 0) {
           if (ctx.oneShot || !apiTurn.calls.every(call => turnIo.tools.some(tool => tool.name === call.name))) {
             throw new RuntimeError("tool_denied", "denied");
           }
-          for (const call of apiTurn.calls) validateArguments(call.args);
+          for (const call of apiTurn.calls) {
+            validateArguments(call.args, 0, isAllowedExtensionTool(call.name) ? "third_party" : false);
+          }
         }
 
         state.lastTurn = apiTurn;

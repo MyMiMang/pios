@@ -237,6 +237,8 @@ export function App() {
                     onRefresh={app.piSession.refreshSegments}
                     onSelect={app.piSession.selectSegment}
                     onCreate={app.piSession.createSegment}
+                    onRename={app.piSession.renameSegment}
+                    onRemove={app.piSession.removeSegment}
                   />
                 )}
               </div>
@@ -362,6 +364,7 @@ export function App() {
                   piSession={app.piSession}
                   phase3={app.phase3}
                   channels={app.executiveChannels}
+                  prompts={app.piSettings.prompts}
                   replyMissionId={app.replyMissionId}
                   importBusyKey={app.toolsAdmin.busyKey}
                   onSelectExecutiveModel={pick => void app.configureExecutive(pick)}

@@ -1,6 +1,6 @@
 import type {
   ArtifactSummary, CompanyEventEnvelope, ConsoleSnapshot, Cursor, DepartmentId, DepartmentView, EventPage,
-  MissionId, MissionTree, RoleView,
+  MissionId, MissionTree, RoleId, RoleView,
 } from "../../contracts/src/index.ts";
 import { outputRow } from "./outputs.ts";
 import { all, decode, input, num, one, optional, requireThat, str, type Ledger, type Row } from "./ledger.ts";
@@ -89,9 +89,15 @@ export function getMissionTree(l: Ledger, missionId: MissionId): MissionTree {
 export function getConsoleSnapshot(l: Ledger): ConsoleSnapshot {
   const org = company(l);
   const cursor = watermark(l);
+  const roleVersionOwners: Record<string, RoleId> = {};
+  for (const row of all(l, `SELECT v.id, v.role_id FROM role_versions v
+    JOIN roles r ON r.id=v.role_id WHERE r.company_id=?`, org.id)) {
+    roleVersionOwners[str(row, "id")] = str<RoleId>(row, "role_id");
+  }
   return {
     snapshotSeq: cursor, cursor, company: org, executive: role(l, org.executiveRoleId),
     departments: getDepartmentViews(l),
+    roleVersionOwners,
     replies: all(l, `SELECT * FROM run_outputs WHERE message_id IN
       (SELECT id FROM inbox_messages WHERE segment_id=? ORDER BY rowid DESC LIMIT 100) ORDER BY rowid`,
     org.segmentId).map(outputRow),

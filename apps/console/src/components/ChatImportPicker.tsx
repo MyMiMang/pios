@@ -33,12 +33,16 @@ export function ChatImportPicker({
   const importing = busyKey === "import-put";
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const files = e.target.files ? Array.from(e.target.files) : [];
     e.target.value = "";
-    if (!file) return;
-    const saved = await onImportLocalFile(file);
-    if (saved && !selectedImportIds.includes(saved.id)) {
-      onToggleImport(saved.id);
+    if (files.length === 0) return;
+    const picked = new Set(selectedImportIds);
+    for (const file of files) {
+      const saved = await onImportLocalFile(file);
+      if (saved && !picked.has(saved.id)) {
+        picked.add(saved.id);
+        onToggleImport(saved.id);
+      }
     }
   };
 
@@ -55,6 +59,7 @@ export function ChatImportPicker({
           ref={fileInputRef}
           id="input-chat-local-file"
           type="file"
+          multiple
           style={{ display: "none" }}
           onChange={e => void handleFileChange(e)}
         />

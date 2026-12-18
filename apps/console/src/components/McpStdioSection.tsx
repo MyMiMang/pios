@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import type {
-  McpExtensionView, PiMcpExposure, PiMcpServerInput, PiMcpServerView, PiMcpTestResult,
+  McpExtensionView, PiMcpExposure, PiMcpServerInput, PiMcpServerView, PiMcpTestInput, PiMcpTestResult,
 } from "@pios/contracts";
+import { buildMcpSaveInput, buildMcpTestInput, type McpKvRow } from "../api/mcp-form-helpers.ts";
 import type { ActionResult } from "../state/usePiSettingsActions.ts";
 
 interface McpStdioSectionProps {
@@ -12,24 +13,7 @@ interface McpStdioSectionProps {
   readonly onSave: (input: PiMcpServerInput) => Promise<ActionResult<PiMcpServerView>>;
   readonly onRemove: (id: string) => Promise<boolean>;
   readonly onRemoveLegacy?: (id: string) => Promise<boolean>;
-  readonly onTest: (input: PiMcpServerInput) => Promise<ActionResult<PiMcpTestResult>>;
-}
-
-interface KvRow {
-  readonly rowId: number;
-  readonly key: string;
-  readonly value: string;
-}
-
-const SERVER_ID_RE = /^[a-z][a-z0-9-]{0,31}$/;
-const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
-const HEADER_KEY_RE = /^[A-Za-z0-9-]{1,64}$/;
-
-function parseArgsLines(raw: string): readonly string[] {
-  return raw
-    .split(/\r?\n/)
-    .map(line => line.trim())
-    .filter(Boolean);
+  readonly onTest: (input: PiMcpTestInput) => Promise<ActionResult<PiMcpTestResult>>;
 }
 
 export function McpStdioSection({
@@ -45,6 +29,7 @@ export function McpStdioSection({
   const [formOpen, setFormOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingEnvKeys, setEditingEnvKeys] = useState<readonly string[]>([]);
+  const [editingHeaderKeys, setEditingHeaderKeys] = useState<readonly string[]>([]);
   const [id, setId] = useState("");
   const [transport, setTransport] = useState<"stdio" | "http">("stdio");
   const [command, setCommand] = useState("");
@@ -53,7 +38,7 @@ export function McpStdioSection({
   const [exposure, setExposure] = useState<PiMcpExposure>("deferred");
   const [enabled, setEnabled] = useState(true);
   const [description, setDescription] = useState("");
-  const [kvRows, setKvRows] = useState<readonly KvRow[]>([]);
+  const [kvRows, setKvRows] = useState<readonly McpKvRow[]>([]);
   const [nextRowId, setNextRowId] = useState(1);
 
   const [formErr, setFormErr] = useState<string | null>(null);
@@ -69,6 +54,7 @@ export function McpStdioSection({
   const openCreate = () => {
     setEditingId(null);
     setEditingEnvKeys([]);
+    setEditingHeaderKeys([]);
     setId("");
     setTransport("stdio");
     setCommand("");
@@ -86,6 +72,7 @@ export function McpStdioSection({
   const openEdit = (srv: PiMcpServerView) => {
     setEditingId(srv.id);
     setEditingEnvKeys(srv.envKeys ?? []);
+    setEditingHeaderKeys(srv.headerKeys ?? []);
     setId(srv.id);
     setTransport(srv.transport);
     setCommand(srv.command ?? "");
@@ -105,7 +92,7 @@ export function McpStdioSection({
     setNextRowId(n => n + 1);
   };
 
-  const updateKvRow = (rowId: number, patch: Partial<Pick<KvRow, "key" | "value">>) => {
+  const updateKvRow = (rowId: number, patch: Partial<Pick<McpKvRow, "key" | "value">>) => {
     setKvRows(prev => prev.map(r => (r.rowId === rowId ? { ...r, ...patch } : r)));
   };
 
@@ -113,64 +100,10 @@ export function McpStdioSection({
     setKvRows(prev => prev.filter(r => r.rowId !== rowId));
   };
 
-  const buildInput = (): { readonly ok: true; readonly input: PiMcpServerInput } | { readonly ok: false; readonly error: string } => {
-    const cleanId = id.trim();
-    if (!SERVER_ID_RE.test(cleanId)) {
-      return { ok: false, error: "扩展名称需以小写字母开头，仅含小写字母、数字和短横线（最长 32 位）。" };
-    }
-    const kvMap: Record<string, string> = {};
-    for (const row of kvRows) {
-      const k = row.key.trim();
-      if (!k && !row.value) continue;
-      if (transport === "stdio" && !ENV_KEY_RE.test(k)) {
-        return { ok: false, error: `环境变量名「${k || "空"}」不合法，只能包含字母、数字和下划线。` };
-      }
-      if (transport === "http" && !HEADER_KEY_RE.test(k)) {
-        return { ok: false, error: `请求头名称「${k || "空"}」不合法，只能包含字母、数字和短横线。` };
-      }
-      kvMap[k] = row.value;
-    }
-    const hasKv = Object.keys(kvMap).length > 0;
-
-    if (transport === "stdio") {
-      const cleanCmd = command.trim();
-      if (!cleanCmd) return { ok: false, error: "请填写要启动的本地命令（例如 npx、node 或 python3）。" };
-      const args = parseArgsLines(argsText);
-      return {
-        ok: true,
-        input: {
-          id: cleanId,
-          transport: "stdio",
-          command: cleanCmd,
-          ...(args.length > 0 ? { args } : {}),
-          ...(hasKv ? { env: kvMap } : {}),
-          exposure,
-          enabled,
-          ...(description.trim() ? { description: description.trim() } : {}),
-        },
-      };
-    }
-
-    const cleanUrl = url.trim();
-    if (!/^https?:\/\//i.test(cleanUrl)) {
-      return { ok: false, error: "远程接口地址须以 https:// 或 http:// 开头。" };
-    }
-    return {
-      ok: true,
-      input: {
-        id: cleanId,
-        transport: "http",
-        url: cleanUrl,
-        ...(hasKv ? { headers: kvMap } : {}),
-        exposure,
-        enabled,
-        ...(description.trim() ? { description: description.trim() } : {}),
-      },
-    };
-  };
+  const formFields = { id, transport, command, argsText, url, exposure, enabled, description, kvRows };
 
   const handleTest = async () => {
-    const built = buildInput();
+    const built = buildMcpTestInput(formFields);
     if (!built.ok) {
       setFormErr(built.error);
       return;
@@ -183,7 +116,7 @@ export function McpStdioSection({
   };
 
   const handleSave = async () => {
-    const built = buildInput();
+    const built = buildMcpSaveInput(formFields);
     if (!built.ok) {
       setFormErr(built.error);
       return;
@@ -388,9 +321,9 @@ export function McpStdioSection({
                 + 添加一项
               </button>
             </div>
-            {editingId && editingEnvKeys.length > 0 && kvRows.length === 0 && (
+            {editingId && (transport === "http" ? editingHeaderKeys : editingEnvKeys).length > 0 && kvRows.length === 0 && (
               <div className="field-help">
-                已安全保存：{editingEnvKeys.join("、")}。留空将保留原配置，填写新项将覆盖。
+                已安全保存：{(transport === "http" ? editingHeaderKeys : editingEnvKeys).join("、")}。留空将保留原配置，填写新项将覆盖。
               </div>
             )}
             {kvRows.map(row => (
@@ -524,8 +457,15 @@ export function McpStdioSection({
 
                 {srv.envKeys && srv.envKeys.length > 0 && (
                   <div className="skill-fm-tags">
-                    <span className="field-help">已配凭据键：</span>
+                    <span className="field-help">已配环境变量键：</span>
                     {srv.envKeys.map(k => <span key={k} className="tag">{k}</span>)}
+                  </div>
+                )}
+
+                {srv.headerKeys && srv.headerKeys.length > 0 && (
+                  <div className="skill-fm-tags" data-mcp-header-keys={srv.id}>
+                    <span className="field-help">已配请求头键：</span>
+                    {srv.headerKeys.map(k => <span key={k} className="tag">{k}</span>)}
                   </div>
                 )}
 

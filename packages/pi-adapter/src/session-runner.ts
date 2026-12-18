@@ -59,10 +59,14 @@ function createStaticResourceLoader(
   };
 }
 
+const GUARDED_MCP_TOOLS = new Set([
+  "read_mcp_resource", "list_mcp_resources", "list_mcp_resource_templates",
+]);
+
 function createMcpGuardExtension(ctx: ModelContext, signal: AbortSignal, gate?: McpToolGate): ExtensionFactory {
   return pi => {
     pi.on("tool_call", async event => {
-      if (!event.toolName.startsWith("mcp__")) return;
+      if (!event.toolName.startsWith("mcp__") && !GUARDED_MCP_TOOLS.has(event.toolName)) return;
       if (!gate) return { block: true, reason: "mcp_gate_unavailable" };
       const input = event.input && typeof event.input === "object"
         ? (event.input as Readonly<Record<string, unknown>>) : {};
@@ -144,7 +148,7 @@ export function createPiDirectPerform(options: PiDirectPerformOptions = {}): Per
     const prompts = ctx.oneShot ? [] : (options.getPrompts?.() ?? []);
     const agentsFiles = ctx.oneShot ? [] : (options.getAgentsFiles?.(ctx) ?? []);
     const agentDir = join(io.attempt.tmp, "pi-agent");
-    const settingsManager = SettingsManager.inMemory({ compaction: { enabled: true }, retry: { enabled: false } });
+    const settingsManager = SettingsManager.inMemory({ compaction: { enabled: false }, retry: { enabled: false } });
 
     const mcpConfig = !ctx.oneShot && ctx.role?.kind === "executive" && ctx.target?.kind === "chat"
       ? options.getMcpConfig?.() : undefined;
@@ -182,10 +186,9 @@ export function createPiDirectPerform(options: PiDirectPerformOptions = {}): Per
       resourceLoader = createStaticResourceLoader(io.system, skills, prompts, agentsFiles);
     }
 
-    const sessionTarget = !ctx.oneShot ? (options.getSessionTarget?.(ctx) ?? null) : null;
-    const sessionManager = sessionTarget
-      ? SessionManager.open(sessionTarget.filePath, sessionTarget.sessionsDir, boundCwd)
-      : SessionManager.inMemory(boundCwd);
+    // Keep Pi SDK sessions in memory; session-store.ts writes compact turn summaries to <segmentId>.jsonl
+    // so large attachment JSON or base64 images never overflow the 8 MiB session file cap.
+    const sessionManager = SessionManager.inMemory(boundCwd);
 
     const { session } = await createAgentSession({
       cwd: boundCwd,

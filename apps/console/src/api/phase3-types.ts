@@ -21,6 +21,7 @@ export interface Phase3Transport {
   getVoiceConfig(): Promise<VoiceConfigView>;
   setVoiceConfig(patch: VoiceConfigPatch): Promise<VoiceConfigView>;
   speakVoice(text: string): Promise<VoiceSpeakResult>;
+  stopVoice(): Promise<Readonly<{ stopped: boolean }>>;
   transcribeVoice(audioBase64: string, mediaType: string): Promise<VoiceTranscribeResult>;
 
   listExtChannels(): Promise<readonly ExtChannelView[]>;

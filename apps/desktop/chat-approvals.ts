@@ -9,7 +9,7 @@ type PendingEntry = {
   card: ChatApprovalCard;
   attempt: number;
   messageId: MessageId | null;
-  resolve: (decision: "approved" | "denied") => void;
+  resolve: (result: Readonly<{ decision: "approved" | "denied"; note?: string }>) => void;
   timer: ReturnType<typeof setTimeout>;
   cleanupAbort?: () => void;
 };
@@ -24,8 +24,9 @@ export type ChatApprovalRequest = Readonly<{
 
 export interface ChatApprovals {
   list(): readonly ChatApprovalCard[];
-  gate(req: ChatApprovalRequest): Promise<Readonly<{ approved: boolean; auto: boolean; card?: ChatApprovalCard }>>;
+  gate(req: ChatApprovalRequest): Promise<Readonly<{ approved: boolean; auto: boolean; card?: ChatApprovalCard; note?: string }>>;
   respond(id: string, decision: "approved" | "denied", note?: string): ChatApprovalCard;
+  autoApprovePending(): void;
   clearAll(): void;
 }
 
@@ -68,7 +69,7 @@ export function createChatApprovals(
         const expired: ChatApprovalCard = Object.freeze({ ...entry.card, state: "expired" });
         pushCard(expired);
         emitApproval(expired, entry.attempt, entry.messageId);
-        entry.resolve("denied");
+        entry.resolve({ decision: "denied" });
       }
     }
   }
@@ -78,7 +79,7 @@ export function createChatApprovals(
     return Object.freeze([...cards]);
   }
 
-  async function gate(req: ChatApprovalRequest): Promise<Readonly<{ approved: boolean; auto: boolean; card?: ChatApprovalCard }>> {
+  async function gate(req: ChatApprovalRequest): Promise<Readonly<{ approved: boolean; auto: boolean; card?: ChatApprovalCard; note?: string }>> {
     req.signal.throwIfAborted();
     if (store.fullAccessState().enabled) {
       return Object.freeze({ approved: true, auto: true });
@@ -99,8 +100,8 @@ export function createChatApprovals(
     const messageId = req.run.target.kind === "chat" ? req.run.target.messageId : null;
     emitApproval(card, req.run.attempt, messageId);
 
-    const decision = await new Promise<"approved" | "denied">(resolve => {
-      const finish = (outcome: "approved" | "denied", nextState: ChatApprovalCard["state"]) => {
+    const outcome = await new Promise<Readonly<{ decision: "approved" | "denied"; note?: string }>>(resolve => {
+      const finish = (decision: "approved" | "denied", nextState: ChatApprovalCard["state"]) => {
         const entry = pending.get(id);
         if (!entry) return;
         clearTimeout(entry.timer);
@@ -109,7 +110,7 @@ export function createChatApprovals(
         const updated: ChatApprovalCard = Object.freeze({ ...entry.card, state: nextState });
         pushCard(updated);
         emitApproval(updated, req.run.attempt, messageId);
-        resolve(outcome);
+        resolve({ decision });
       };
       const onAbort = () => finish("denied", "denied");
       req.signal.addEventListener("abort", onAbort, { once: true });
@@ -126,14 +127,20 @@ export function createChatApprovals(
       if (req.signal.aborted) onAbort();
     });
     const latest = cards.find(c => c.id === id) ?? card;
-    return Object.freeze({ approved: decision === "approved", auto: false, card: latest });
+    return Object.freeze({
+      approved: outcome.decision === "approved",
+      auto: false,
+      card: latest,
+      ...(outcome.note ? { note: outcome.note } : {}),
+    });
   }
 
-  function respond(id: string, decision: "approved" | "denied", _note?: string): ChatApprovalCard {
+  function respond(id: string, decision: "approved" | "denied", note?: string): ChatApprovalCard {
     sweepExpired();
     if (decision !== "approved" && decision !== "denied") {
       throw new CompanyError("bad_request", "Invalid chat approval decision");
     }
+    const cleanNote = typeof note === "string" ? note.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 400) : "";
     const entry = pending.get(id);
     if (!entry) {
       const existing = cards.find(c => c.id === id);
@@ -146,8 +153,21 @@ export function createChatApprovals(
     const updated: ChatApprovalCard = Object.freeze({ ...entry.card, state: decision });
     pushCard(updated);
     emitApproval(updated, entry.attempt, entry.messageId);
-    entry.resolve(decision);
+    entry.resolve(cleanNote ? { decision, note: cleanNote } : { decision });
     return updated;
+  }
+
+  function autoApprovePending() {
+    sweepExpired();
+    for (const [id, entry] of pending) {
+      clearTimeout(entry.timer);
+      entry.cleanupAbort?.();
+      pending.delete(id);
+      const updated: ChatApprovalCard = Object.freeze({ ...entry.card, state: "approved" });
+      pushCard(updated);
+      emitApproval(updated, entry.attempt, entry.messageId);
+      entry.resolve({ decision: "approved" });
+    }
   }
 
   function clearAll() {
@@ -156,9 +176,9 @@ export function createChatApprovals(
       entry.cleanupAbort?.();
       pending.delete(id);
       pushCard(Object.freeze({ ...entry.card, state: "denied" }));
-      entry.resolve("denied");
+      entry.resolve({ decision: "denied" });
     }
   }
 
-  return Object.freeze({ list, gate, respond, clearAll });
+  return Object.freeze({ list, gate, respond, autoApprovePending, clearAll });
 }

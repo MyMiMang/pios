@@ -43,20 +43,23 @@ export function assertTool(ctx: RunContext, name: string) {
     allowedTools(ctx.role, ctx.target, ctx.toolWhitelist).includes(name), "tool_denied", "denied");
 }
 
-const forged = new Set(["runid", "instanceid", "companyid", "execsessionid", "missionepoch", "targetrev", "accountgeneration",
-  "roleversionid", "actorid", "actorroleid", "requester", "reviewerrunid", "workspace", "workspaceroot", "originpath",
-  "toolwhitelist", "authoredby", "issuer", "prototype", "constructor", "proto"]);
+const protoKeys = new Set(["prototype", "constructor", "proto"]);
 
-const executionBinding = new Set(["roleid", "missionid", "targetid", "taskid", "approvalid", "approvalkind",
-  "tokenid", "accountid", "policyrev", "expectedepoch", "abortsignal", "modelroute", "sessionid", "actiondigest"]);
+const forged = new Set(["runid", "instanceid", "companyid", "execsessionid", "missionepoch", "targetrev", "accountgeneration",
+  "roleversionid", "actorid", "actorroleid", "reviewerrunid", "workspaceroot", "originpath",
+  "toolwhitelist", "authoredby"]);
+
+const executionBinding = new Set(["roleid", "missionid", "approvalid", "approvalkind",
+  "policyrev", "expectedepoch", "abortsignal", "modelroute", "actiondigest"]);
 
 /** Legitimate subject roleId (configure/retire/reuse) is not an actor. Actor fields never come from arguments. */
-export function validateArguments(value: unknown, depth = 0, external = false) {
+export function validateArguments(value: unknown, depth = 0, external: boolean | "third_party" = false) {
   ensure(depth < 24, "tool_arguments_too_deep");
   if (Array.isArray(value)) for (const child of value) validateArguments(child, depth + 1, external);
   else if (isObj(value)) for (const [key, child] of Object.entries(value)) {
     const folded = key.normalize("NFKC").replaceAll(/[-_]/g, "").toLowerCase();
-    ensure(!forged.has(folded) && !(external && executionBinding.has(folded)), "forged_identity", "denied");
+    const blocked = protoKeys.has(folded) || (external !== "third_party" && (forged.has(folded) || (external && executionBinding.has(folded))));
+    ensure(!blocked, "forged_identity", "denied");
     validateArguments(child, depth + 1, external);
   } else ensure(value === null || typeof value === "string" || typeof value === "boolean" || Number.isFinite(value), "invalid_argument");
 }

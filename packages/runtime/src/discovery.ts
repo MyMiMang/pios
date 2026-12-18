@@ -58,6 +58,13 @@ export function discoveredId(raw: unknown, secret: string | null = null) {
   try { return modelId(raw); } catch { return null; }
 }
 const array = (input: unknown) => Array.isArray(input) ? input as unknown[] : [];
+const nonVisionModelRe = /(?:^|[-_/.:])(?:embed|embedding|embeddings|rerank|reranker|whisper|tts|moderation|babbage|davinci)(?:$|[-_/.:\d])/i;
+const visionFamilyRe = /(?:^|[/:-])(?:gemini-|gpt-4o|gpt-4\.1|gpt-4\.5|gpt-5|gpt-6|o3(?=$|[-_.])|o4(?=$|[-_.])|claude-3|claude-4|claude-sonnet|claude-opus|claude-haiku|qwen-vl|qwen2\.?5-vl|qwen3-vl|glm-4v|glm-4\.5v)/i;
+export function inferImageInput(id: string): boolean | undefined {
+  if (nonVisionModelRe.test(id)) return false;
+  if (visionFamilyRe.test(id)) return true;
+  return undefined;
+}
 export function modelMetadata(row: Obj, secret: string | null = null) {
   const image = row.input_modalities ?? row.inputModalities ?? (isObj(row.modalities) ? row.modalities.input : undefined)
     ?? (isObj(row.architecture) ? row.architecture.input_modalities : undefined);
@@ -86,7 +93,14 @@ function parseCatalog(data: Obj, secret: string | null): DiscoveredModel[] {
     const id = discoveredId(typeof value === "string" && !row.id ? value.replace(/^models\//, "") : value, secret);
     if (!id || models.has(id)) continue;
     const label = row.displayName ?? row.display_name ?? (row.id ? row.name : null);
-    models.set(id, { id, ...(safe(label, secret) && label !== id ? { displayName: label } : {}), ...modelMetadata(row, secret) });
+    const meta = modelMetadata(row, secret);
+    const inferredImage = meta.supportsImageInput === undefined ? inferImageInput(id) : undefined;
+    models.set(id, {
+      id,
+      ...(safe(label, secret) && label !== id ? { displayName: label } : {}),
+      ...meta,
+      ...(inferredImage !== undefined ? { supportsImageInput: inferredImage } : {}),
+    });
   }
   ensure(!rows.length || models.size, "invalid_catalog", "provider_rejected");
   return [...models.values()].sort((a, b) => a.id < b.id ? -1 : a.id === b.id ? 0 : 1);

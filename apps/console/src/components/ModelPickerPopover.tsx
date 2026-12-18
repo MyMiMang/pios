@@ -56,7 +56,7 @@ export function ModelPickerPopover({
         <div>
           <strong style={{ fontSize: 14.5 }}>派司模型与思考</strong>
           <div style={{ fontSize: 12.5, color: "var(--text-tertiary)", marginTop: 2 }}>
-            {activeChannel?.note ?? "先在「设置 › 模型与账号」里登记渠道并启用模型。"}
+            {activeChannel?.note ?? "先在「设置 › 模型与连接」里登记渠道并启用模型。"}
           </div>
         </div>
         <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>完成</button>

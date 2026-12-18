@@ -53,6 +53,53 @@ function observedTier(tier: unknown): FastState["observed"] {
   return tier === "default" || tier === "standard" ? "standard" : "unconfirmed";
 }
 
+const maxImageBase64Chars = Math.ceil(4_194_304 / 3) * 4;
+
+function fitJsonString(textValue: string, maxJsonLen: number, suffix: string) {
+  if (maxJsonLen <= 2) return "";
+  const cap = Math.max(0, maxJsonLen - JSON.stringify(suffix).length);
+  let hi = Math.min(textValue.length, cap);
+  let out = textValue.slice(0, hi) + suffix;
+  while (hi > 0 && JSON.stringify(out).length > maxJsonLen) {
+    hi = Math.floor(hi * 0.75);
+    out = textValue.slice(0, hi) + suffix;
+  }
+  if (JSON.stringify(out).length <= maxJsonLen) return out;
+  return suffix.slice(0, Math.max(0, maxJsonLen - 2));
+}
+
+function truncateAgyValue(value: unknown, remaining: number): unknown {
+  const serialized = JSON.stringify(value) ?? "null";
+  if (serialized.length <= remaining) return value;
+  if (remaining < 48) return remaining >= 14 ? "[truncated]" : "";
+  const notice = "...[结果过长已截断]";
+  if (typeof value === "string") return fitJsonString(value, remaining, notice);
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    const clone: Record<string, unknown> = { ...(value as Record<string, unknown>), truncated: true };
+    const stringKeys = Object.keys(clone)
+      .filter(k => typeof clone[k] === "string")
+      .sort((a, b) => (clone[b] as string).length - (clone[a] as string).length);
+    if (stringKeys.length) {
+      const key = stringKeys[0]!;
+      const orig = clone[key] as string;
+      clone[key] = "";
+      const overhead = JSON.stringify(clone).length - 2;
+      const fieldBudget = remaining - overhead;
+      if (fieldBudget >= 32) {
+        clone[key] = fitJsonString(orig, fieldBudget, notice);
+        if (JSON.stringify(clone).length <= remaining) return clone;
+      }
+    }
+  }
+  const shell = JSON.stringify({ truncated: true, preview: "" }).length - 2;
+  const previewBudget = remaining - shell;
+  if (previewBudget >= 20) {
+    const fallback = { truncated: true, preview: fitJsonString(serialized, previewBudget, notice) };
+    if (JSON.stringify(fallback).length <= remaining) return fallback;
+  }
+  return { truncated: true };
+}
+
 function sessionIO(ctx: RunContext, r: Resources, input: RunInput) {
   const tools = new Map<string, string>(), seen = new Set<string>();
   const schemas = input.tools.map(t => {
@@ -66,7 +113,7 @@ function sessionIO(ctx: RunContext, r: Resources, input: RunInput) {
   const images = input.images ?? [];
   ensure(!images.length || r.account.capabilities.supportsImageInput, "images_unavailable");
   ensure(images.length <= 4 && images.every(image => /^image\/(png|jpeg|webp|gif)$/.test(image.mediaType) &&
-    image.base64.length <= 4_194_304 && /^[A-Za-z0-9+/]+=*$/.test(image.base64)));
+    image.base64.length <= maxImageBase64Chars && /^[A-Za-z0-9+/]+=*$/.test(image.base64)));
   let framedChars = 0;
   function accountPrompt(length: number) {
     if (r.account.channel.kind !== "antigravity") return;
@@ -137,13 +184,17 @@ function sessionIO(ctx: RunContext, r: Resources, input: RunInput) {
       try {
         const reply = await input.invoke(ctx, tool, values);
         checkLease();
+        let fitted = reply;
         if (!reply.terminal && r.account.channel.kind === "antigravity") {
-          try { accountPrompt(JSON.stringify(reply.value).length); }
-          catch (error) { r.stop.abort(); throw error; }
+          const remaining = Math.max(0, AGY_MAX_CHARS - framedChars);
+          const nextValue = truncateAgyValue(reply.value, remaining);
+          const nextLen = (JSON.stringify(nextValue) ?? "null").length;
+          framedChars = Math.min(AGY_MAX_CHARS, framedChars + nextLen);
+          if (nextValue !== reply.value) fitted = { ...reply, value: nextValue };
         }
-        if (reply.terminal) terminal = true;
+        if (fitted.terminal) terminal = true;
         else assertLive();
-        return reply;
+        return fitted;
       } finally {
         hostMs += performance.now() - entered;
         busy = false;

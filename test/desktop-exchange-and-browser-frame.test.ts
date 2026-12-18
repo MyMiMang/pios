@@ -292,11 +292,11 @@ test("独立助理电脑隔离文件互传：停机暂存、开机自动同步�
   assert(!containerFiles.has("staged.txt"));
   assert.deepEqual(await call({ kind: "desktop.files.remove", name: "staged.txt" }), { ok: false, code: "not_found" });
 
-  // Stop desktop -> staged list has chart.png (pushed while running also updated staged copy), staged.txt is gone.
+  // Stop desktop -> staged list is empty because live-pushed and synced files are not kept staged to resurrect later.
   ok(await call({ kind: "desktop.stop" }));
   const afterStop = ok(await call({ kind: "desktop.files.list" }));
   assert.equal(afterStop.running, false);
-  assert.deepEqual(afterStop.files.map(x => x.name), ["chart.png"]);
+  assert.deepEqual(afterStop.files.map(x => x.name), []);
 });
 
 test("内置浏览器实时 CDP 截图：CDP 仅对非验证页抓图；browser.frame 仅在 agent_active 返回且绝不落库或进事件流", async t => {

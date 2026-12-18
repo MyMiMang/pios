@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod macos_perms;
+mod native_ui;
 mod protocol;
 mod sidecar;
 
@@ -27,13 +28,15 @@ async fn company_command(app: tauri::AppHandle, window: tauri::WebviewWindow, co
     require_local(&window)?;
     // Never hold the lifecycle mutex while waiting for a model account to drain:
     // an independent pause or decision request must still be able to enter.
-    let boot = {
-        let state = app.state::<Session>();
-        let mut session = state.try_lock().map_err(|_| "unavailable")?;
-        session.as_mut().ok_or("unavailable")?.connection()?
-    };
-    tauri::async_runtime::spawn_blocking(move || boot.command(command))
-        .await.map_err(|_| "unavailable")?
+    tauri::async_runtime::spawn_blocking(move || {
+        let boot = {
+            let state = app.state::<Session>();
+            let mut session = state.lock().map_err(|_| "unavailable")?;
+            session.as_mut().ok_or("unavailable")?.connection()?
+        };
+        boot.command(command)
+    })
+    .await.map_err(|_| "unavailable")?
 }
 
 #[tauri::command]
@@ -74,11 +77,39 @@ async fn open_macos_privacy_pane(window: tauri::WebviewWindow, pane: String)
         .await.map_err(|_| "unavailable")?
 }
 
+#[tauri::command]
+async fn open_external_url(window: tauri::WebviewWindow, url: String)
+    -> Result<(), &'static str>
+{
+    require_local(&window)?;
+    tauri::async_runtime::spawn_blocking(move || native_ui::open_external_url(&url))
+        .await.map_err(|_| "unavailable")?
+}
+
+#[tauri::command]
+async fn pick_directory(window: tauri::WebviewWindow)
+    -> Result<Option<String>, &'static str>
+{
+    require_local(&window)?;
+    tauri::async_runtime::spawn_blocking(native_ui::pick_directory)
+        .await.map_err(|_| "unavailable")?
+}
+
+#[tauri::command]
+async fn save_base64_file(window: tauri::WebviewWindow, default_name: String, base64: String)
+    -> Result<native_ui::SaveFileResult, &'static str>
+{
+    require_local(&window)?;
+    tauri::async_runtime::spawn_blocking(move || native_ui::save_base64_file(&default_name, &base64))
+        .await.map_err(|_| "unavailable")?
+}
+
 fn main() {
     tauri::Builder::default()
         .manage(Session::default())
         .invoke_handler(tauri::generate_handler![
-            verify_sidecar, company_command, host_macos_permissions, open_macos_privacy_pane
+            verify_sidecar, company_command, host_macos_permissions, open_macos_privacy_pane,
+            open_external_url, pick_directory, save_base64_file
         ])
         .build(tauri::generate_context!())
         .expect("desktop initialization failed")

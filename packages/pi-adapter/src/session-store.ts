@@ -39,10 +39,12 @@ export interface PiSessionStore {
   ensure(segmentId: SegmentId, title?: string): SegmentSummary;
   create(segmentId: SegmentId, title?: string): SegmentSummary;
   select(segmentId: SegmentId, allowImplicit?: boolean): SegmentSummary;
+  rename(segmentId: SegmentId, title: string): SegmentSummary;
+  remove(segmentId: SegmentId): Readonly<{ id: SegmentId; removed: true }>;
   activeId(fallback?: SegmentId | null): SegmentId | null;
   sessionTarget(segmentId: SegmentId): SessionFileTarget;
   recordTurn(segmentId: SegmentId, userText: string, assistantText: string,
-    options?: { appendJsonl?: boolean; cwd?: string }): void;
+    options?: { appendJsonl?: boolean; cwd?: string; assistantLabel?: string; indexEntry?: boolean }): void;
   historySummary(segmentId: SegmentId, maxBytes?: number): string;
 }
 
@@ -220,6 +222,42 @@ export function createPiSessionStore(writer: Pick<Writer, "root">): PiSessionSto
     return toSummary(rec, index.activeId);
   }
 
+  function rename(segmentId: SegmentId, title: string): SegmentSummary {
+    if (!validSegmentId(segmentId)) throw new RuntimeError("invalid_segment", "bad_request");
+    if (typeof title !== "string") throw new RuntimeError("invalid_title", "bad_request");
+    const clean = cleanText(title, MAX_TITLE_LEN);
+    if (!clean) throw new RuntimeError("invalid_title", "bad_request");
+    const index = loadIndex();
+    const rec = index.segments.find(s => s.id === segmentId);
+    if (!rec) throw new RuntimeError("segment_not_found", "not_found");
+    rec.title = clean;
+    rec.updatedAt = Date.now();
+    saveIndex(index);
+    return toSummary(rec, index.activeId);
+  }
+
+  function remove(segmentId: SegmentId): Readonly<{ id: SegmentId; removed: true }> {
+    if (!validSegmentId(segmentId)) throw new RuntimeError("invalid_segment", "bad_request");
+    const index = loadIndex();
+    const next = index.segments.filter(s => s.id !== segmentId);
+    if (next.length === index.segments.length) throw new RuntimeError("segment_not_found", "not_found");
+    index.segments = next;
+    if (index.activeId === segmentId) {
+      const sorted = [...next].sort((a, b) => b.updatedAt - a.updatedAt || b.createdAt - a.createdAt);
+      index.activeId = sorted[0]?.id ?? null;
+    }
+    saveIndex(index);
+    const filePath = join(sessionsDir, `${segmentId}.jsonl`);
+    if (existsSync(filePath) && below(sessionsDir, filePath)) {
+      try {
+        verifyChain(filePath);
+        const st = lstatSync(filePath);
+        if (!st.isSymbolicLink() && st.isFile()) unlinkSync(filePath);
+      } catch { /* ignore unremovable orphan file */ }
+    }
+    return Object.freeze({ id: segmentId, removed: true });
+  }
+
   function activeId(fallback?: SegmentId | null): SegmentId | null {
     const index = loadIndex();
     return index.activeId ?? fallback ?? null;
@@ -235,39 +273,48 @@ export function createPiSessionStore(writer: Pick<Writer, "root">): PiSessionSto
   }
 
   function recordTurn(segmentId: SegmentId, userText: string, assistantText: string,
-    options?: { appendJsonl?: boolean; cwd?: string }): void {
+    options?: { appendJsonl?: boolean; cwd?: string; assistantLabel?: string; indexEntry?: boolean }): void {
     if (!validSegmentId(segmentId)) return;
-    const index = loadIndex();
     const now = Date.now();
-    let rec = index.segments.find(s => s.id === segmentId);
-    if (!rec) {
-      rec = { id: segmentId, title: DEFAULT_TITLE, createdAt: now, updatedAt: now, messageCount: 0, lastPreview: "" };
-      index.segments.push(rec);
-    }
     const cleanUser = cleanText(userText, MAX_PREVIEW_LEN);
     const cleanAssistant = cleanText(assistantText, MAX_PREVIEW_LEN);
-    if ((rec.title === DEFAULT_TITLE || rec.title === "当前对话") && cleanUser) {
-      rec.title = cleanUser.slice(0, 36);
+    const shouldIndex = options?.indexEntry !== false && !segmentId.startsWith("direct-");
+    if (shouldIndex) {
+      const index = loadIndex();
+      let rec = index.segments.find(s => s.id === segmentId);
+      if (!rec) {
+        rec = { id: segmentId, title: DEFAULT_TITLE, createdAt: now, updatedAt: now, messageCount: 0, lastPreview: "" };
+        index.segments.push(rec);
+      }
+      if ((rec.title === DEFAULT_TITLE || rec.title === "当前对话") && cleanUser) {
+        rec.title = cleanUser.slice(0, 36);
+      }
+      rec.updatedAt = now;
+      rec.messageCount += 2;
+      rec.lastPreview = cleanAssistant || cleanUser || rec.lastPreview;
+      index.activeId = segmentId;
+      saveIndex(index);
     }
-    rec.updatedAt = now;
-    rec.messageCount += 2;
-    rec.lastPreview = cleanAssistant || cleanUser || rec.lastPreview;
-    index.activeId = segmentId;
-    saveIndex(index);
 
-    if (options?.appendJsonl && (cleanUser || cleanAssistant)) {
+    // Compact turn text is always persisted here so Pi SDK stays inMemory without bloating JSONL.
+    if (cleanUser || cleanAssistant) {
       const target = sessionTarget(segmentId);
-      const sm = SessionManager.open(target.filePath, target.sessionsDir, options.cwd ?? writer.root);
+      const sm = SessionManager.open(target.filePath, target.sessionsDir, options?.cwd ?? writer.root);
+      const speaker = options?.assistantLabel ? (cleanText(options.assistantLabel, 40) || "派司") : "派司";
       if (userText.trim()) {
-        sm.appendMessage({ role: "user", content: userText, timestamp: now });
+        const clippedUser = Buffer.byteLength(userText, "utf8") <= MAX_SUMMARY_BYTES
+          ? userText : Buffer.from(userText, "utf8").subarray(0, MAX_SUMMARY_BYTES).toString("utf8");
+        sm.appendMessage({ role: "user", content: clippedUser, timestamp: now });
       }
       if (assistantText.trim()) {
+        const clippedAssistant = Buffer.byteLength(assistantText, "utf8") <= MAX_SUMMARY_BYTES
+          ? assistantText : Buffer.from(assistantText, "utf8").subarray(0, MAX_SUMMARY_BYTES).toString("utf8");
         sm.appendMessage({
           role: "assistant",
-          content: [{ type: "text", text: assistantText }],
+          content: [{ type: "text", text: clippedAssistant }],
           api: "openai-completions",
-          provider: "pios-cli",
-          model: "cli",
+          provider: "pios-turn",
+          model: speaker,
           usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
           stopReason: "stop",
           timestamp: now + 1,
@@ -298,7 +345,9 @@ export function createPiSessionStore(writer: Pick<Writer, "root">): PiSessionSto
           if (text) lines.push(`用户: ${text}`);
         } else if (msg.role === "assistant") {
           const text = sanitizeHistoryText(extractMessageText(msg.content));
-          if (text) lines.push(`派司: ${text}`);
+          const speaker = ("provider" in msg && msg.provider === "pios-turn" && "model" in msg &&
+            typeof msg.model === "string" && msg.model.trim()) ? (cleanText(msg.model, 40) || "派司") : "派司";
+          if (text) lines.push(`${speaker}: ${text}`);
         }
       }
       if (!lines.length) return "";
@@ -323,6 +372,6 @@ export function createPiSessionStore(writer: Pick<Writer, "root">): PiSessionSto
   }
 
   return Object.freeze({
-    sessionsDir, list, ensure, create, select, activeId, sessionTarget, recordTurn, historySummary,
+    sessionsDir, list, ensure, create, select, rename, remove, activeId, sessionTarget, recordTurn, historySummary,
   });
 }

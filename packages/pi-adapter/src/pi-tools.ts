@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { constants as fsConstants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { constants as fsConstants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { access as fsAccess, mkdir as fsMkdir, readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { isUtf8 } from "node:buffer";
@@ -9,7 +9,7 @@ import {
   type BashOperations, type EditOperations, type FindOperations, type LsOperations, type ReadOperations,
   type ToolDefinition, type WriteOperations,
 } from "@earendil-works/pi-coding-agent";
-import { assertCleanSyntax, assertNamesAllowed, below, entry, verifyChain } from "../../platform/src/index.ts";
+import { assertCleanSyntax, below, isForeignProductName, verifyChain } from "../../platform/src/index.ts";
 import { RuntimeError, type Obj } from "../../runtime/src/index.ts";
 
 const MAX_READ_BYTES = 2 * 1024 * 1024;
@@ -37,6 +37,15 @@ export type PiWorkspaceToolSpec = Readonly<{
   execute(boundRoot: string, args: Readonly<Record<string, unknown>>, signal: AbortSignal, isolatedTmp: string): Promise<unknown>;
 }>;
 
+const BLOCKED_WORKSPACE_DIRS = new Set([
+  ".ssh", ".aws", ".gnupg", ".kube", ".docker", ".pi", ".agents", ".codex", ".claude", ".gemini",
+  "keychains", ".password-store", ".git-credentials",
+]);
+const BLOCKED_WORKSPACE_FILES = new Set([
+  ".env", ".npmrc", ".netrc", ".git-credentials", ".vault-token", "known_hosts", "authorized_keys",
+  "application_default_credentials.json",
+]);
+
 function cleanRel(root: string, absTarget: string, allowRoot: boolean): string {
   const rel = relative(root, absTarget);
   if (!rel) {
@@ -48,29 +57,49 @@ function cleanRel(root: string, absTarget: string, allowRoot: boolean): string {
   }
   const posixRel = rel.split("\\").join("/");
   try {
-    assertCleanSyntax(posixRel, true);
-    assertNamesAllowed(posixRel);
+    assertCleanSyntax(posixRel, process.platform === "win32");
   } catch {
     throw new RuntimeError("protected_path", "denied");
   }
-  for (const part of posixRel.split("/")) {
+  const parts = posixRel.split("/");
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i]!;
     const f = part.normalize("NFKC").toLowerCase();
-    if (f === ".agents" || f === ".pi" || f === ".env" || f.startsWith(".env.")) {
+    const isLeaf = i === parts.length - 1;
+    if (isForeignProductName(part) || BLOCKED_WORKSPACE_DIRS.has(f)) {
+      throw new RuntimeError("protected_path", "denied");
+    }
+    if (f === ".env" || f.startsWith(".env.") || BLOCKED_WORKSPACE_FILES.has(f) ||
+      /^id_(?:rsa|ed25519|ecdsa)$/.test(f) || (isLeaf && /\.(?:pem|pfx|p12|key)$/.test(f))) {
       throw new RuntimeError("protected_path", "denied");
     }
   }
   return posixRel;
 }
 
-function guardWorkspacePath(root: string, candidate: string, allowRoot = false): string {
+function guardWorkspacePath(root: string, candidate: string, allowRoot = false, writable = false): string {
   verifyChain(root);
   const abs = isAbsolute(candidate) ? resolve(candidate) : resolve(root, candidate);
   if (!allowRoot && abs === root) throw new RuntimeError("outside_workspace", "denied");
   if (abs !== root && !below(root, abs)) throw new RuntimeError("outside_workspace", "denied");
-  cleanRel(root, abs, allowRoot);
+  const posixRel = cleanRel(root, abs, allowRoot);
   try {
-    verifyChain(abs);
-    if (existsSync(abs)) entry(abs);
+    if (posixRel) {
+      let current = root;
+      for (const part of posixRel.split("/")) {
+        current = resolve(current, part);
+        const st = lstatSync(current, { throwIfNoEntry: false });
+        if (!st) break;
+        if (st.isSymbolicLink()) throw new Error("Symlink denied");
+        if (current !== abs && !st.isDirectory()) throw new Error("Not a directory");
+        if (current === abs && st.isFile() && writable && st.nlink !== 1) throw new Error("Hardlink write denied");
+      }
+      if (existsSync(abs)) {
+        const realRoot = realpathSync.native(root);
+        const realAbs = realpathSync.native(abs);
+        if (realAbs !== realRoot && !below(realRoot, realAbs)) throw new Error("Outside workspace");
+      }
+    }
   } catch {
     throw new RuntimeError("protected_path", "denied");
   }
@@ -122,7 +151,20 @@ function extractTextResult(result: { content: readonly { type: string; text?: st
 
 function safeBashEnv(boundRoot: string, isolatedTmp: string): NodeJS.ProcessEnv {
   mkdirSync(isolatedTmp, { recursive: true, mode: 0o700 });
-  const basePath = process.env.PATH || "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin";
+  const sep = process.platform === "win32" ? ";" : ":";
+  const defaults = process.platform === "win32"
+    ? [dirname(process.execPath)]
+    : [
+      dirname(process.execPath),
+      "/opt/homebrew/opt/node@24/bin",
+      "/opt/homebrew/bin",
+      "/usr/local/bin",
+      "/usr/bin",
+      "/bin",
+      "/usr/sbin",
+      "/sbin",
+    ];
+  const basePath = [...new Set([...defaults, ...(process.env.PATH ?? "").split(sep)].filter(Boolean))].join(sep);
   return {
     PATH: basePath,
     HOME: isolatedTmp,
@@ -274,9 +316,9 @@ export function createPiWorkspaceTools(): readonly PiWorkspaceToolSpec[] {
             await fsMkdir(safe, { recursive: true, mode: 0o700 });
           },
           async writeFile(absPath, content) {
-            const safe = guardWorkspacePath(boundRoot, absPath, false);
+            const safe = guardWorkspacePath(boundRoot, absPath, false, true);
             if (Buffer.byteLength(content, "utf8") > MAX_WRITE_BYTES) throw new RuntimeError("file_too_large", "bad_request");
-            const parent = guardWorkspacePath(boundRoot, dirname(safe), true);
+            const parent = guardWorkspacePath(boundRoot, dirname(safe), true, true);
             mkdirSync(parent, { recursive: true, mode: 0o700 });
             await fsWriteFile(safe, content, "utf8");
           },
@@ -294,23 +336,24 @@ export function createPiWorkspaceTools(): readonly PiWorkspaceToolSpec[] {
       async execute(boundRoot, args, signal) {
         const ops: EditOperations = {
           async access(absPath) {
-            const safe = guardWorkspacePath(boundRoot, absPath, false);
+            const safe = guardWorkspacePath(boundRoot, absPath, false, true);
             await fsAccess(safe, fsConstants.R_OK | fsConstants.W_OK);
           },
           async readFile(absPath) {
-            const safe = guardWorkspacePath(boundRoot, absPath, false);
+            const safe = guardWorkspacePath(boundRoot, absPath, false, true);
             const st = lstatSync(safe);
             if (st.size > MAX_READ_BYTES) throw new RuntimeError("file_too_large", "bad_request");
             return fsReadFile(safe);
           },
           async writeFile(absPath, content) {
-            const safe = guardWorkspacePath(boundRoot, absPath, false);
+            const safe = guardWorkspacePath(boundRoot, absPath, false, true);
             if (Buffer.byteLength(content, "utf8") > MAX_WRITE_BYTES) throw new RuntimeError("file_too_large", "bad_request");
             await fsWriteFile(safe, content, "utf8");
           },
         };
         const def = createEditToolDefinition(boundRoot, { operations: ops });
-        const res = await def.execute("pi-edit", args as Parameters<typeof def.execute>[1], signal, undefined, dummyExtCtx);
+        const prepared = def.prepareArguments ? def.prepareArguments(args) : args;
+        const res = await def.execute("pi-edit", prepared as Parameters<typeof def.execute>[1], signal, undefined, dummyExtCtx);
         return extractTextResult(res);
       },
     },
@@ -383,6 +426,8 @@ export function createPiWorkspaceTools(): readonly PiWorkspaceToolSpec[] {
           ? guardWorkspacePath(boundRoot, args.path, true) : guardWorkspacePath(boundRoot, boundRoot, true);
         const limit = typeof args.limit === "number" && Number.isFinite(args.limit) && args.limit > 0
           ? Math.min(Math.floor(args.limit), 200) : 100;
+        const context = typeof args.context === "number" && Number.isFinite(args.context) && args.context > 0
+          ? Math.min(Math.floor(args.context), 20) : 0;
         const globRx = typeof args.glob === "string" && args.glob.trim() ? globToRegex(args.glob.trim()) : null;
         const flags = args.ignoreCase === true ? "i" : "";
         const literal = args.literal === true;
@@ -391,7 +436,8 @@ export function createPiWorkspaceTools(): readonly PiWorkspaceToolSpec[] {
 
         const st = lstatSync(target);
         const files = st.isDirectory() ? walkWorkspaceFiles(boundRoot, target, 1024) : [target];
-        const matches: string[] = [];
+        const output: string[] = [];
+        let matchCount = 0;
         for (const file of files) {
           signal.throwIfAborted();
           const rel = relative(boundRoot, file).split("\\").join("/");
@@ -401,17 +447,36 @@ export function createPiWorkspaceTools(): readonly PiWorkspaceToolSpec[] {
           const raw = readFileSync(file);
           if (!isUtf8(raw)) continue;
           const lines = raw.toString("utf8").split(/\r?\n/);
+          const hitIndices: number[] = [];
           for (let i = 0; i < lines.length; i++) {
             const line = lines[i]!;
             const hit = regex ? regex.test(line) : (args.ignoreCase === true ? line.toLowerCase().includes(needle) : line.includes(needle));
             if (hit) {
-              matches.push(`${rel}:${i + 1}: ${line.slice(0, 500)}`);
-              if (matches.length >= limit) break;
+              hitIndices.push(i);
+              matchCount++;
+              if (matchCount >= limit) break;
             }
           }
-          if (matches.length >= limit) break;
+          if (!hitIndices.length) continue;
+          if (context === 0) {
+            for (const idx of hitIndices) output.push(`${rel}:${idx + 1}: ${lines[idx]!.slice(0, 500)}`);
+          } else {
+            const hitSet = new Set(hitIndices);
+            let lastEmitted = -2;
+            for (const idx of hitIndices) {
+              const from = Math.max(0, idx - context);
+              const to = Math.min(lines.length - 1, idx + context);
+              if (lastEmitted >= 0 && from > lastEmitted + 1) output.push("--");
+              for (let j = Math.max(from, lastEmitted + 1); j <= to; j++) {
+                const sep = hitSet.has(j) ? ":" : "-";
+                output.push(`${rel}${sep}${j + 1}${sep} ${lines[j]!.slice(0, 500)}`);
+                lastEmitted = j;
+              }
+            }
+          }
+          if (matchCount >= limit) break;
         }
-        return { text: matches.length ? matches.join("\n") : "No matches found.", matchCount: matches.length };
+        return { text: output.length ? output.join("\n") : "No matches found.", matchCount };
       },
     },
     {

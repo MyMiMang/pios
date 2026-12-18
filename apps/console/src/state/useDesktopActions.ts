@@ -90,7 +90,7 @@ function sessionFor(api: DesktopTransport | undefined, onAvailability: () => Pro
     reading = false;
     publish({ pending: command.kind, error: "" });
     try {
-      const result = await bounded(api.execute(command), command.kind === "desktop.control" ? 10000 : 45000, () => {
+      const result = await bounded(api.execute(command), command.kind === "desktop.control" ? 65000 : 45000, () => {
         if (active && own === epoch) void refresh();
       });
       if (!active || own !== epoch) return;

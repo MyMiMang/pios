@@ -51,6 +51,8 @@ export function ArtifactPreviewPane({
 }: ArtifactPreviewPaneProps) {
   const [preview, setPreview] = useState<ArtifactPreview | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [reloadTick, setReloadTick] = useState(0);
   const [mdMode, setMdMode] = useState<"rendered" | "source">("rendered");
   const [diffData, setDiffData] = useState<ArtifactDiff | null>(null);
   const [diffLoading, setDiffLoading] = useState(false);
@@ -58,16 +60,25 @@ export function ArtifactPreviewPane({
   useEffect(() => {
     let active = true;
     setLoading(true);
+    setLoadFailed(false);
     setPreview(null);
     setMdMode("rendered");
     setDiffData(null);
-    void onReadArtifact(selected.id).then(res => {
-      if (!active) return;
-      setPreview(res);
-      setLoading(false);
-    });
+    void onReadArtifact(selected.id)
+      .then(res => {
+        if (!active) return;
+        setPreview(res);
+        setLoadFailed(res === null);
+        setLoading(false);
+      })
+      .catch(() => {
+        if (!active) return;
+        setPreview(null);
+        setLoadFailed(true);
+        setLoading(false);
+      });
     return () => { active = false; };
-  }, [selected.id, selected.contentHash, onReadArtifact]);
+  }, [selected.id, selected.contentHash, reloadTick, onReadArtifact]);
 
   const canDiff = Boolean(
     selected.version > 1
@@ -221,6 +232,25 @@ export function ArtifactPreviewPane({
                 </button>
               </div>
             </div>
+          ) : loadFailed || !preview ? (
+            <div className="set-card" data-artifact-load-error="true">
+              <div className="set-card-title">
+                <span>暂时读取不到这份文件内容</span>
+                <span className="tag tag-danger">读取失败</span>
+              </div>
+              <div className="set-row-desc">
+                可能正在同步或完整性校验未通过；你可以点击重试，或尝试右上角「导出」检查。
+              </div>
+              <div>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  onClick={() => setReloadTick(n => n + 1)}
+                >
+                  重新读取
+                </button>
+              </div>
+            </div>
           ) : null}
 
           {detail && detail.rows.length > 0 && (
@@ -267,22 +297,33 @@ export function ImportPreviewPane({
 }: ImportPreviewPaneProps) {
   const [preview, setPreview] = useState<(ImportedFileSummary & TextPreview) | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [reloadTick, setReloadTick] = useState(0);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [mdMode, setMdMode] = useState<"rendered" | "source">("rendered");
 
   useEffect(() => {
     let active = true;
     setLoading(true);
+    setLoadFailed(false);
     setPreview(null);
     setConfirmRemove(false);
     setMdMode("rendered");
-    void onReadImport(item.id).then(res => {
-      if (!active) return;
-      setPreview(res);
-      setLoading(false);
-    });
+    void onReadImport(item.id)
+      .then(res => {
+        if (!active) return;
+        setPreview(res);
+        setLoadFailed(res === null);
+        setLoading(false);
+      })
+      .catch(() => {
+        if (!active) return;
+        setPreview(null);
+        setLoadFailed(true);
+        setLoading(false);
+      });
     return () => { active = false; };
-  }, [item.id, onReadImport]);
+  }, [item.id, reloadTick, onReadImport]);
 
   const imageUrl = safeImagePreviewUrl(preview?.imageDataUrl);
   const isMd = Boolean(preview?.isText && isMarkdownFile(item.mediaType, item.name));
@@ -376,8 +417,27 @@ export function ImportPreviewPane({
             </div>
           )}
         </div>
+      ) : loadFailed || !preview ? (
+        <div className="set-card" data-import-load-error="true">
+          <div className="set-card-title">
+            <span>暂时读取不到参考资料内容</span>
+            <span className="tag tag-danger">读取失败</span>
+          </div>
+          <div className="set-row-desc">
+            读取这份只读副本时出了问题（并非文件格式问题）。请点击下方重试；若副本已损坏，可删除后重新导入。
+          </div>
+          <div>
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              onClick={() => setReloadTick(n => n + 1)}
+            >
+              重新读取
+            </button>
+          </div>
+        </div>
       ) : (
-        <div className="set-card">
+        <div className="set-card" data-import-binary-preview="true">
           <div className="set-card-title">
             <span>非纯文本附件副本</span>
             <span className="tag">{item.mediaType}</span>

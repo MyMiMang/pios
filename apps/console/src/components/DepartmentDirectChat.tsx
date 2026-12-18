@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { ConsoleSnapshot, MessageId, RoleView } from "@pios/contracts";
+import type { ConsoleSnapshot, MessageId, MessageResult, RoleView } from "@pios/contracts";
+import { formatRunFailureText, isCancelledRun, resolveMessageOwnerRoleId } from "../api/chat-format.ts";
 import type { StreamDraft } from "../api/types.ts";
 import type { Phase3Actions } from "../state/usePhase3Actions.ts";
 import { MarkdownText } from "./MarkdownText.tsx";
@@ -9,11 +10,11 @@ interface DepartmentLiveStreamProps {
   readonly streams: readonly StreamDraft[];
 }
 
-/** Displays live streaming text for the currently selected head or specialist as they work. */
+/** Displays live streaming text for mission tasks of the selected role (direct chat streams render below). */
 export function DepartmentLiveStream({ role, streams }: DepartmentLiveStreamProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const roleStreams = useMemo(
-    () => streams.filter(s => s.roleId === role.id),
+    () => streams.filter(s => s.roleId === role.id && s.missionId !== null),
     [streams, role.id],
   );
 
@@ -54,6 +55,7 @@ interface DepartmentDirectChatProps {
   readonly role: RoleView;
   readonly departmentArchived: boolean;
   readonly snapshot: ConsoleSnapshot;
+  readonly messageResults?: Readonly<Record<string, MessageResult>> | undefined;
   readonly streams: readonly StreamDraft[];
   readonly phase3: Phase3Actions;
 }
@@ -63,6 +65,8 @@ interface MergedDirectItem {
   readonly messageId: MessageId | null;
   readonly prompt: string;
   readonly reply: string | null;
+  readonly errorText: string | null;
+  readonly isError: boolean;
   readonly streamingText: string | null;
   readonly createdAt: number;
   readonly pending: boolean;
@@ -78,6 +82,7 @@ export function DepartmentDirectChat({
   role,
   departmentArchived,
   snapshot,
+  messageResults,
   streams,
   phase3,
 }: DepartmentDirectChatProps) {
@@ -103,36 +108,65 @@ export function DepartmentDirectChat({
     const standalone: MergedDirectItem[] = [];
 
     for (const msg of snapshot.messages) {
-      if (msg.executiveRoleVersionId !== role.profileHead) continue;
-      const repText = replyByMsgId.get(msg.id) ?? null;
+      if (resolveMessageOwnerRoleId(msg, snapshot) !== role.id) continue;
+      const resInfo = messageResults?.[msg.id];
+      const repText = replyByMsgId.get(msg.id)
+        ?? (resInfo?.outputs.length ? resInfo.outputs.map(o => o.text).filter(Boolean).join("\n\n") : null);
       const liveStream = streamByMsgId.get(msg.id) ?? null;
-      const isRunning = snapshot.running.some(
-        r => r.target.kind === "chat" && r.target.messageId === msg.id && (r.state === "running" || r.state === "queued"),
-      );
+      const liveRun = snapshot.running.find(r => r.target.kind === "chat" && r.target.messageId === msg.id);
+      const latestRun = liveRun ?? resInfo?.runs.at(-1);
+      const isRunning = Boolean(liveRun && (liveRun.state === "running" || liveRun.state === "queued"));
+      let errorText: string | null = null;
+      let isError = false;
+      if (!repText && !liveStream && latestRun && (latestRun.state === "failed" || latestRun.state === "cancelled")) {
+        const cancelled = isCancelledRun(latestRun);
+        errorText = cancelled ? "这条回复已中途停下。" : formatRunFailureText(latestRun.failureKey);
+        isError = !cancelled;
+      }
       byMsgId.set(msg.id, {
         key: msg.id,
         messageId: msg.id,
         prompt: msg.content,
         reply: repText,
+        errorText,
+        isError,
         streamingText: !repText && liveStream ? liveStream.text : null,
         createdAt: msg.createdAt,
-        pending: !repText && (Boolean(liveStream) || isRunning),
+        pending: !repText && !errorText && (Boolean(liveStream) || isRunning),
       });
     }
 
     for (const turn of phase3.directTurns) {
       if (turn.roleId !== role.id) continue;
       if (turn.messageId && byMsgId.has(turn.messageId)) continue;
-      const repText = turn.messageId ? (replyByMsgId.get(turn.messageId) ?? turn.reply) : turn.reply;
+      const resInfo = turn.messageId ? messageResults?.[turn.messageId] : undefined;
+      const repText = turn.messageId
+        ? (replyByMsgId.get(turn.messageId)
+          ?? (resInfo?.outputs.length ? resInfo.outputs.map(o => o.text).filter(Boolean).join("\n\n") : null)
+          ?? turn.reply)
+        : turn.reply;
       const liveStream = turn.messageId ? (streamByMsgId.get(turn.messageId) ?? null) : null;
+      const liveRun = turn.messageId
+        ? snapshot.running.find(r => r.target.kind === "chat" && r.target.messageId === turn.messageId)
+        : undefined;
+      const latestRun = liveRun ?? resInfo?.runs.at(-1);
+      let errorText = turn.errorText ?? null;
+      let isError = Boolean(turn.isError);
+      if (!repText && !liveStream && !errorText && latestRun && (latestRun.state === "failed" || latestRun.state === "cancelled")) {
+        const cancelled = isCancelledRun(latestRun);
+        errorText = cancelled ? "这条回复已中途停下。" : formatRunFailureText(latestRun.failureKey);
+        isError = !cancelled;
+      }
       const merged: MergedDirectItem = {
         key: turn.id,
         messageId: turn.messageId,
         prompt: turn.prompt,
         reply: repText,
+        errorText,
+        isError,
         streamingText: !repText && liveStream ? liveStream.text : null,
         createdAt: turn.createdAt,
-        pending: !repText && (Boolean(liveStream) || turn.pending),
+        pending: !repText && !errorText && (Boolean(liveStream) || turn.pending),
       };
       if (turn.messageId) byMsgId.set(turn.messageId, merged);
       else standalone.push(merged);
@@ -141,7 +175,7 @@ export function DepartmentDirectChat({
     return [...byMsgId.values(), ...standalone]
       .sort((a, b) => a.createdAt - b.createdAt)
       .slice(-8);
-  }, [snapshot.messages, snapshot.replies, snapshot.running, role.profileHead, role.id, phase3.directTurns, streams]);
+  }, [snapshot, messageResults, role.id, phase3.directTurns, streams]);
 
   useEffect(() => {
     if (listRef.current && items.length > 0) {
@@ -185,6 +219,10 @@ export function DepartmentDirectChat({
                   ) : (
                     <span className="field-help">正在组织回复…</span>
                   )}
+                </div>
+              ) : turn.errorText ? (
+                <div className={`dept-direct-a${turn.isError ? " is-error" : ""}`} role={turn.isError ? "alert" : "status"}>
+                  {turn.errorText}
                 </div>
               ) : turn.pending ? (
                 <div className="dept-direct-a is-streaming">

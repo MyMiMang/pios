@@ -1,8 +1,9 @@
 import type {
-  ArtifactDiff, ArtifactId, ChatApprovalCard, PiMcpServerInput, PiMcpServerView, PiMcpTestResult,
-  PromptTemplateInput, PromptTemplateRemoveResult, PromptTemplateView, RunControlResult, RunId,
-  SegmentId, SegmentSummary, SkillBundleImportInput, SkillDirectoryImportResult, SkillFileContent,
-  SkillFilesResult, SkillRemoveResult, SkillZipImportInput, WorkspaceDirView,
+  ArtifactDiff, ArtifactId, ChatApprovalCard, PiMcpServerInput, PiMcpServerView, PiMcpTestInput,
+  PiMcpTestResult, PromptTemplateInput, PromptTemplateRemoveResult, PromptTemplateView,
+  RunControlResult, RunId, SegmentId, SegmentSummary, SkillBundleImportInput,
+  SkillDirectoryImportResult, SkillFileContent, SkillFilesResult, SkillRemoveResult,
+  SkillZipImportInput, WorkspaceDirView,
 } from "@pios/contracts";
 import type { ConsoleProjection } from "./types.ts";
 
@@ -34,6 +35,10 @@ export interface PiExtrasTransport {
   createSegment(
     title?: string,
   ): Promise<{ readonly segment: SegmentSummary; readonly projection: ConsoleProjection }>;
+  renameSegment(segmentId: SegmentId, title: string): Promise<SegmentSummary>;
+  removeSegment(
+    segmentId: SegmentId,
+  ): Promise<{ readonly id: SegmentId; readonly removed: true; readonly projection: ConsoleProjection }>;
 
   getWorkspaceDir(): Promise<WorkspaceDirView>;
   setWorkspaceDir(path: string | null): Promise<WorkspaceDirView>;
@@ -48,7 +53,7 @@ export interface PiExtrasTransport {
   listPiMcp(): Promise<readonly PiMcpServerView[]>;
   putPiMcp(input: PiMcpServerInput): Promise<PiMcpServerView>;
   removePiMcp(id: string): Promise<Readonly<{ id: string; removed: true }>>;
-  testPiMcp(input: PiMcpServerInput): Promise<PiMcpTestResult>;
+  testPiMcp(input: PiMcpTestInput): Promise<PiMcpTestResult>;
 
   diffArtifact(id: ArtifactId, compareToId?: ArtifactId): Promise<ArtifactDiff>;
 }

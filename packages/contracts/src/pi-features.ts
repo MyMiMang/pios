@@ -43,7 +43,7 @@ export type PiMcpExposure = "direct" | "deferred";
 export type PiMcpServerView = Readonly<{
   id: string; transport: "stdio" | "http";
   command?: string; args?: readonly string[]; envKeys?: readonly string[];
-  url?: string; exposure: PiMcpExposure; enabled: boolean; description?: string;
+  url?: string; headerKeys?: readonly string[]; exposure: PiMcpExposure; enabled: boolean; description?: string;
 }>;
 export type PiMcpServerInput = Readonly<{
   id: string; transport: "stdio" | "http";
@@ -51,6 +51,7 @@ export type PiMcpServerInput = Readonly<{
   url?: string; headers?: Readonly<Record<string, string>>;
   exposure?: PiMcpExposure; enabled?: boolean; description?: string;
 }>;
+export type PiMcpTestInput = Readonly<Omit<PiMcpServerInput, "id"> & { id?: string }>;
 export type PiMcpTestResult = Readonly<{
   ok: true; latencyMs: number;
   tools: readonly Readonly<{ name: string; description: string }>[];
@@ -83,6 +84,8 @@ export type PiFeaturesCommand = Readonly<
   | { kind: "segment.list" }
   | { kind: "segment.select"; segmentId: SegmentId }
   | { kind: "segment.create"; title?: string }
+  | { kind: "segment.rename"; segmentId: SegmentId; title: string }
+  | { kind: "segment.remove"; segmentId: SegmentId }
   | { kind: "workspace.dir.get" }
   | { kind: "workspace.dir.set"; path: string | null }
   | { kind: "chat.approvals.list" }
@@ -90,7 +93,7 @@ export type PiFeaturesCommand = Readonly<
   | { kind: "mcp.stdio.list" }
   | ({ kind: "mcp.stdio.put" } & PiMcpServerInput)
   | { kind: "mcp.stdio.remove"; id: string }
-  | ({ kind: "mcp.stdio.test" } & PiMcpServerInput)
+  | ({ kind: "mcp.stdio.test" } & PiMcpTestInput)
   | { kind: "prompts.list" }
   | ({ kind: "prompts.put" } & PromptTemplateInput)
   | { kind: "prompts.remove"; name: string }
@@ -109,6 +112,8 @@ export type PiFeaturesReplies = {
   "segment.list": readonly SegmentSummary[];
   "segment.select": SegmentSummary;
   "segment.create": SegmentSummary;
+  "segment.rename": SegmentSummary;
+  "segment.remove": Readonly<{ id: SegmentId; removed: true }>;
   "workspace.dir.get": WorkspaceDirView;
   "workspace.dir.set": WorkspaceDirView;
   "chat.approvals.list": readonly ChatApprovalCard[];

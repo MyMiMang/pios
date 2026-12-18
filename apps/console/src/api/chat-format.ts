@@ -1,0 +1,239 @@
+import type {
+  ConsoleSnapshot, InboxMessage, PiSkillView, PromptTemplateView, RoleId, Run,
+} from "@pios/contracts";
+
+const CHAT_IMAGE_MIMES: ReadonlySet<string> = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/gif",
+]);
+
+const CHAT_IMAGE_EXT_RE = /\.(?:png|jpe?g|webp|gif)$/i;
+
+const AUDIO_MIME_EXT: Readonly<Record<string, string>> = {
+  "audio/mp4": "audio/mp4",
+  "audio/x-m4a": "audio/x-m4a",
+  "audio/m4a": "audio/m4a",
+  "audio/webm": "audio/webm",
+  "audio/ogg": "audio/ogg",
+  "audio/wav": "audio/wav",
+  "audio/x-wav": "audio/wav",
+  "audio/mpeg": "audio/mpeg",
+  "audio/mp3": "audio/mpeg",
+  "audio/aac": "audio/aac",
+  "audio/flac": "audio/flac",
+};
+
+const IMAGE_MIME_TO_EXT: Readonly<Record<string, string>> = {
+  "image/png": "png",
+  "image/jpeg": "jpg",
+  "image/webp": "webp",
+  "image/gif": "gif",
+};
+
+export function normalizeAudioMime(raw: string): string {
+  const base = raw.split(";")[0]?.trim().toLowerCase() ?? "";
+  return AUDIO_MIME_EXT[base] ?? "audio/webm";
+}
+
+export function isCancelledRun(run: Pick<Run, "state" | "failureKey"> | null | undefined): boolean {
+  return Boolean(run && (run.state === "cancelled" || run.failureKey === "cancelled"));
+}
+
+export function formatRunFailureText(failureKey: string | null | undefined): string {
+  switch (failureKey) {
+    case "cancelled":
+      return "这条回复已中途停下。";
+    case "empty_response":
+      return "模型渠道返回了空白回复，请重试一次；若多次出现，建议换一个模型或渠道。";
+    case "context_too_long":
+      return "当前对话和附件内容超过了模型上下文上限，请点「翻篇」开启新话题，或减少附带文件后再试。";
+    case "quota_exhausted":
+      return "当前账号或渠道额度已用完，请前往「设置 › 模型与连接」补充备用账号或切换模型后再试。";
+    case "rate_limited":
+      return "当前模型渠道触发了频率限制，请稍等片刻再试，或前往「设置 › 模型与连接」切换渠道。";
+    case "login_required":
+      return "当前模型工具尚未登录或授权已过期，请前往「设置 › 模型与连接」重新登录后再试。";
+    case "unauthorized":
+      return "当前模型渠道认证未通过（密钥无效或无权访问），请前往「设置 › 模型与连接」核对配置。";
+    case "unsupported_option":
+      return "当前所选模型不支持本次思考深度或响应加速选项，请点左下角调整选项后再发送。";
+    case "stale_thinking":
+      return "思考模式配置刚刚变更，请重新确认左下角的模型与思考深度后再发送。";
+    case "model_unavailable":
+      return "当前所选模型暂不可用或未在渠道中开放，请点左下角切换其他已启用模型后再试。";
+    case "proxy_unavailable":
+      return "指定的固定出口代理连不上，请前往「设置 › 模型与连接 › 固定代理」检查代理状态或改选直连。";
+    case "request_timeout":
+      return "等待模型服务响应超时，请检查网络连接或固定代理设置后重试。";
+    case "upstream_unavailable":
+      return "上游模型服务暂时不可用，请稍后重试或切换其他可用渠道。";
+    case "transport_failed":
+      return "连接模型渠道时网络中断，请检查本机网络或固定代理设置后再试。";
+    case "acp_incomplete":
+      return "本地模型工具会话中途异常结束，未拿到完整回复，请重试或前往「设置 › 模型与连接」检测状态。";
+    case "execution_failed":
+      return "本次处理在执行阶段发生异常中断，请重试一次或调整指令后再试。";
+    case "role_requires_tools":
+      return "当前所选模型不支持调用工具，无法完成需要操作文件或网页的任务，请改选支持工具的模型后再试。";
+    default:
+      return "刚才连接模型渠道时没能拿到完整回复，请前往「设置 › 模型与连接」检查渠道或账号状态后再试。";
+  }
+}
+
+export function resolveMessageOwnerRoleId(
+  msg: Pick<InboxMessage, "executiveRoleVersionId">,
+  snapshot: Pick<ConsoleSnapshot, "executive" | "departments" | "roleVersionOwners">,
+): RoleId | null {
+  const fromMap = snapshot.roleVersionOwners?.[msg.executiveRoleVersionId];
+  if (fromMap) return fromMap;
+  if (msg.executiveRoleVersionId === snapshot.executive.profileHead) {
+    return snapshot.executive.id;
+  }
+  for (const dept of snapshot.departments) {
+    if (dept.head.profileHead === msg.executiveRoleVersionId) return dept.head.id;
+    for (const sp of dept.specialists) {
+      if (sp.profileHead === msg.executiveRoleVersionId) return sp.id;
+    }
+  }
+  return null;
+}
+
+export function isDirectDepartmentMessage(
+  msg: Pick<InboxMessage, "executiveRoleVersionId">,
+  snapshot: Pick<ConsoleSnapshot, "executive" | "departments" | "roleVersionOwners">,
+): boolean {
+  const owner = resolveMessageOwnerRoleId(msg, snapshot);
+  return owner !== null && owner !== snapshot.executive.id;
+}
+
+export function isImageUploadFile(file: Pick<File, "name" | "type">): boolean {
+  const mime = file.type.split(";")[0]?.trim().toLowerCase() ?? "";
+  return CHAT_IMAGE_MIMES.has(mime) || CHAT_IMAGE_EXT_RE.test(file.name);
+}
+
+export function splitDroppedFiles(files: readonly File[]): {
+  readonly images: readonly File[];
+  readonly documents: readonly File[];
+} {
+  const images: File[] = [];
+  const documents: File[] = [];
+  for (const file of files) {
+    if (isImageUploadFile(file)) images.push(file);
+    else documents.push(file);
+  }
+  return { images, documents };
+}
+
+export function normalizeClipboardFile(file: File, now = Date.now()): File {
+  const cleanName = file.name?.trim() ?? "";
+  if (cleanName && cleanName !== "." && cleanName !== "..") return file;
+  const mime = file.type.split(";")[0]?.trim().toLowerCase() ?? "";
+  const imgExt = IMAGE_MIME_TO_EXT[mime];
+  const fallbackName = imgExt ? `screenshot-${now}.${imgExt}` : `clipboard-${now}.txt`;
+  return new File([file], fallbackName, {
+    type: file.type || (imgExt ? mime : "text/plain"),
+    lastModified: file.lastModified || now,
+  });
+}
+
+export function resolveAttachmentFallbackPrompt(counts: {
+  readonly imageCount: number;
+  readonly fileCount: number;
+}): string {
+  if (counts.imageCount > 0 && counts.fileCount > 0) return "请查看我发送的图片和附带的文件";
+  if (counts.imageCount > 0) return "请查看我发送的图片";
+  return "请查看我附带的文件";
+}
+
+export interface SlashCommandItem {
+  readonly id: string;
+  readonly kind: "skill" | "prompt";
+  readonly insertText: string;
+  readonly label: string;
+  readonly description: string;
+  readonly hint?: string;
+}
+
+export interface SlashQueryRange {
+  readonly start: number;
+  readonly end: number;
+  readonly query: string;
+}
+
+export function buildSlashCandidates(
+  skills: readonly PiSkillView[],
+  prompts: readonly PromptTemplateView[],
+): readonly SlashCommandItem[] {
+  const items: SlashCommandItem[] = [];
+  for (const sk of skills) {
+    items.push({
+      id: `skill:${sk.name}`,
+      kind: "skill",
+      insertText: `/skill:${sk.name} `,
+      label: `/skill:${sk.name}`,
+      description: sk.description || "调用该技能完成任务",
+    });
+  }
+  for (const pt of prompts) {
+    items.push({
+      id: `prompt:${pt.name}`,
+      kind: "prompt",
+      insertText: `/${pt.name} `,
+      label: `/${pt.name}`,
+      description: pt.description || "展开该提示词模板",
+      ...(pt.argumentHint ? { hint: pt.argumentHint } : {}),
+    });
+  }
+  return items;
+}
+
+export function detectSlashQuery(text: string, caret: number): SlashQueryRange | null {
+  const pos = Math.max(0, Math.min(caret, text.length));
+  const before = text.slice(0, pos);
+  const match = /(?:^|\s)(\/[^\s]*)$/.exec(before);
+  if (!match) return null;
+  const token = match[1]!;
+  const start = pos - token.length;
+  return { start, end: pos, query: token.slice(1) };
+}
+
+export function filterSlashCandidates(
+  items: readonly SlashCommandItem[],
+  query: string,
+): readonly SlashCommandItem[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return items.slice(0, 16);
+  const scored: { readonly item: SlashCommandItem; readonly rank: number }[] = [];
+  for (const item of items) {
+    const labelNoSlash = item.label.slice(1).toLowerCase();
+    const shortName = item.kind === "skill" ? labelNoSlash.replace(/^skill:/, "") : labelNoSlash;
+    const desc = item.description.toLowerCase();
+    if (labelNoSlash.startsWith(q) || shortName.startsWith(q)) {
+      scored.push({ item, rank: 0 });
+    } else if (labelNoSlash.includes(q) || shortName.includes(q)) {
+      scored.push({ item, rank: 1 });
+    } else if (desc.includes(q)) {
+      scored.push({ item, rank: 2 });
+    }
+  }
+  return scored
+    .sort((a, b) => a.rank - b.rank || a.item.label.localeCompare(b.item.label))
+    .slice(0, 16)
+    .map(s => s.item);
+}
+
+export function applySlashSelection(
+  text: string,
+  range: Pick<SlashQueryRange, "start" | "end">,
+  item: SlashCommandItem,
+): { readonly nextText: string; readonly nextCaret: number } {
+  const before = text.slice(0, range.start);
+  const after = text.slice(range.end);
+  const insert = after.startsWith(" ") && item.insertText.endsWith(" ")
+    ? item.insertText.slice(0, -1)
+    : item.insertText;
+  const nextText = `${before}${insert}${after}`;
+  return { nextText, nextCaret: before.length + insert.length };
+}

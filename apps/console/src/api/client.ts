@@ -165,9 +165,10 @@ function createHostTransport(invokeRaw: HostCommandInvoke): ConsoleTransport {
         .map(r => (r.target.kind === "chat" ? r.target.messageId : null))
         .filter((x): x is MessageId => x !== null),
     );
-    const tail = snapshot.messages.slice(-6);
-    for (const msg of tail) {
-      if (repliedIds.has(msg.id) || liveMsgIds.has(msg.id)) continue;
+    const unreplied = snapshot.messages
+      .filter(msg => !repliedIds.has(msg.id) && !liveMsgIds.has(msg.id))
+      .slice(-20);
+    for (const msg of unreplied) {
       try {
         messageResults[msg.id] = await callBusiness({ kind: "message.result", messageId: msg.id });
       } catch {

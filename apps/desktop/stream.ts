@@ -1,4 +1,4 @@
-import type { ChatApprovalCard, CliChannelKind, MessageId, Run, RunFrame, StreamFrame, StreamPage } from "../../packages/contracts/src/index.ts";
+import type { ChatApprovalCard, CliChannelKind, MessageId, Run, RunFrame, SegmentId, StreamFrame, StreamPage } from "../../packages/contracts/src/index.ts";
 import { RuntimeError } from "../../packages/runtime/src/index.ts";
 
 export function createStream(bootId: string) {
@@ -9,12 +9,13 @@ export function createStream(bootId: string) {
   }
   const frames: StreamFrame[] = [];
   let seq = 0, size = 0;
-  function publish(run: Run, kind: RunFrame["kind"], text = "", roleTitle?: string) {
+  function publish(run: Run, kind: RunFrame["kind"], text = "", roleTitle?: string, segmentId?: SegmentId | null) {
     append({
       seq: ++seq, runId: run.id, attempt: run.attempt, missionId: run.missionId, kind, text,
       messageId: run.target.kind === "chat" ? run.target.messageId : null,
       roleId: run.roleId,
       ...(roleTitle ? { roleTitle } : {}),
+      ...(segmentId !== undefined ? { segmentId } : {}),
     });
   }
   // Also works before a company has been initialized. No account or authentication details in the stream.

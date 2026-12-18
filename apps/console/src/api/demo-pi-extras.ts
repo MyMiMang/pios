@@ -1,8 +1,8 @@
 import type {
   ArtifactDiff, ArtifactId, ChatApprovalCard, DiffLine, PiMcpServerInput, PiMcpServerView,
-  PiMcpTestResult, PiSkillCatalog, PiSkillDiagnostic, PiSkillView, PromptTemplateInput,
-  PromptTemplateRemoveResult, PromptTemplateView, RunControlResult, RunId, SegmentId,
-  SegmentSummary, SkillBundleImportInput, SkillDirectoryImportResult, SkillFileContent,
+  PiMcpTestInput, PiMcpTestResult, PiSkillCatalog, PiSkillDiagnostic, PiSkillView,
+  PromptTemplateInput, PromptTemplateRemoveResult, PromptTemplateView, RunControlResult, RunId,
+  SegmentId, SegmentSummary, SkillBundleImportInput, SkillDirectoryImportResult, SkillFileContent,
   SkillFilesResult, SkillRemoveResult, SkillZipImportInput, WorkspaceDirView,
 } from "@pios/contracts";
 import { ConsoleApiError } from "./ipc-errors.ts";
@@ -106,6 +106,7 @@ function toMcpView(s: StoredDemoMcp): PiMcpServerView {
     ...(s.args !== undefined ? { args: [...s.args] } : {}),
     ...(s.env && Object.keys(s.env).length > 0 ? { envKeys: Object.keys(s.env).sort() } : {}),
     ...(s.url !== undefined ? { url: s.url } : {}),
+    ...(s.headers && Object.keys(s.headers).length > 0 ? { headerKeys: Object.keys(s.headers).sort() } : {}),
     exposure: s.exposure,
     enabled: s.enabled,
     ...(s.description ? { description: s.description } : {}),
@@ -385,6 +386,55 @@ export function createDemoPiExtras(deps: {
       return { segment: created, projection: nextProj };
     },
 
+    async renameSegment(segmentId: SegmentId, title: string): Promise<SegmentSummary> {
+      ensureSegments();
+      const clean = title.trim();
+      if (!clean) throw new ConsoleApiError("bad_request", "general");
+      const found = segments.find(s => s.id === segmentId);
+      if (!found) throw new ConsoleApiError("not_found", "general");
+      const updated: SegmentSummary = { ...found, title: clean, updatedAt: Date.now() };
+      segments = segments.map(s => (s.id === segmentId ? updated : s));
+      return updated;
+    },
+
+    async removeSegment(
+      segmentId: SegmentId,
+    ): Promise<{ readonly id: SegmentId; readonly removed: true; readonly projection: ConsoleProjection }> {
+      ensureSegments();
+      const target = segments.find(s => s.id === segmentId);
+      if (!target) throw new ConsoleApiError("not_found", "general");
+      segments = segments.filter(s => s.id !== segmentId);
+      segmentChats.delete(segmentId);
+      let st = deps.get();
+      if (target.active) {
+        let nextActive = segments[0];
+        if (!nextActive) {
+          const freshId = deps.nextId("seg") as SegmentId;
+          const now = Date.now();
+          nextActive = {
+            id: freshId,
+            title: "新话题",
+            createdAt: now,
+            updatedAt: now,
+            messageCount: 0,
+            lastPreview: "",
+            active: true,
+          };
+          segments = [nextActive];
+          segmentChats.set(freshId, []);
+        } else {
+          segments = segments.map((s, idx) => ({ ...s, active: idx === 0 }));
+        }
+        st = {
+          ...st,
+          chat: segmentChats.get(nextActive.id) ?? [],
+          snapshot: { ...st.snapshot, company: { ...st.snapshot.company, segmentId: nextActive.id } },
+        };
+        deps.set(st);
+      }
+      return { id: segmentId, removed: true, projection: st };
+    },
+
     async getWorkspaceDir(): Promise<WorkspaceDirView> {
       return workspaceDir;
     },
@@ -453,8 +503,9 @@ export function createDemoPiExtras(deps: {
       return { id, removed: true };
     },
 
-    async testPiMcp(input: PiMcpServerInput): Promise<PiMcpTestResult> {
-      if (!MCP_ID_RE.test(input.id.trim())) throw new ConsoleApiError("bad_request", "pi_mcp");
+    async testPiMcp(input: PiMcpTestInput): Promise<PiMcpTestResult> {
+      const cleanId = input.id?.trim();
+      if (cleanId && !MCP_ID_RE.test(cleanId)) throw new ConsoleApiError("bad_request", "pi_mcp");
       if (input.transport === "stdio" && !input.command?.trim()) throw new ConsoleApiError("bad_request", "pi_mcp");
       if (input.transport === "http" && !/^https?:\/\//i.test(input.url?.trim() ?? "")) {
         throw new ConsoleApiError("bad_request", "pi_mcp");

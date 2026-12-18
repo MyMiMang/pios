@@ -208,7 +208,8 @@ export function createEvolutionEffects(writer: Writer | undefined, local: Learni
     let skillVersion: number | null = null;
     let previousSkillBody: string | null = null;
 
-    if (record.kind === "skill" && kit?.skills) {
+    if (record.kind === "skill") {
+      if (!kit?.skills) return;
       const id = sanitizeSkillId(record.subject);
       let expectedVersion = 0;
       try {
@@ -217,11 +218,15 @@ export function createEvolutionEffects(writer: Writer | undefined, local: Learni
         previousSkillBody = existing.body;
       } catch { /* first version */ }
       try {
-        const body = `---\nname: ${id}\ndescription: ${record.title.replace(/[\r\n]+/g, " ").slice(0, 120)}\n---\n\n# ${record.title}\n\n${record.proposedChange}\n`;
+        const safeDescription = JSON.stringify(record.title.replace(/[\r\n]+/g, " ").slice(0, 120));
+        const body = `---\nname: ${id}\ndescription: ${safeDescription}\n---\n\n# ${record.title}\n\n${record.proposedChange}\n`;
         const published = kit.skills.publish(id, body, expectedVersion);
         skillId = id;
         skillVersion = published.version;
-      } catch { /* keep adopt atomic in ledger even if skill registry full */ }
+      } catch {
+        // Side effect failed; do not record a fabricated active effect entry.
+        return;
+      }
     } else {
       try {
         const book = local.rules();
@@ -246,9 +251,13 @@ export function createEvolutionEffects(writer: Writer | undefined, local: Learni
           const createdRule = res.book.rules.find(r => normalizeMemoryText(r.content) === targetNorm);
           ruleId = createdRule?.id ?? null;
         }
-      } catch { /* never break adopt if rule already withdrawn/conflicted */ }
+      } catch {
+        // Side effect failed; do not record a fabricated active effect entry.
+        return;
+      }
     }
 
+    if (ruleId === null && skillId === null) return;
     const items = loadAll().filter(i => i.proposalId !== record.id);
     items.push({
       proposalId: record.id,

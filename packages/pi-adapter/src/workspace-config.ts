@@ -1,10 +1,10 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, parse, relative, resolve } from "node:path";
 import type { WorkspaceDirView } from "../../contracts/src/index.ts";
 import {
-  assertCleanSyntax, assertNamesAllowed, below, entry, verifyChain, writerFixtureBase, type Writer,
+  assertCleanSyntax, below, entry, isForeignProductName, verifyChain, writerFixtureBase, type Writer,
 } from "../../platform/src/index.ts";
 import { RuntimeError } from "../../runtime/src/index.ts";
 
@@ -33,7 +33,7 @@ function isProtectedSystemDir(absPath: string): boolean {
   return /^\/(system|applications|etc|usr|bin|sbin|boot|dev|proc|sys|private\/etc|private\/var\/db|library\/keychains)(\/|$)/i.test(lowered);
 }
 
-function isBlockedExtraSegment(absPath: string): boolean {
+function isBlockedCredentialSegment(absPath: string): boolean {
   for (const part of absPath.split(/[\\/]/)) {
     const f = fold(part);
     if (f === ".agents" || f === ".pi" || f === ".ssh" || f === ".aws" || f === ".gnupg" || f === "keychains") {
@@ -41,6 +41,14 @@ function isBlockedExtraSegment(absPath: string): boolean {
     }
   }
   return false;
+}
+
+function hasForeignProductSegment(targetPath: string): boolean {
+  return targetPath.split(/[\\/]/).some(part => Boolean(part) && isForeignProductName(part));
+}
+
+function canonicalOrResolve(path: string): string {
+  try { return realpathSync.native(path); } catch { return resolve(path); }
 }
 
 export function createPiWorkspaceConfig(writer: Pick<Writer, "root">): PiWorkspaceConfig {
@@ -63,54 +71,67 @@ export function createPiWorkspaceConfig(writer: Pick<Writer, "root">): PiWorkspa
     const trimmed = rawPath.trim();
     if (!isAbsolute(trimmed)) throw new RuntimeError("invalid_workspace_dir", "bad_request");
     try {
-      assertCleanSyntax(trimmed);
+      assertCleanSyntax(trimmed, process.platform === "win32");
     } catch {
       throw new RuntimeError("invalid_workspace_dir", "bad_request");
     }
     const abs = resolve(trimmed);
     if (abs === parse(abs).root) throw new RuntimeError("protected_workspace_dir", "denied");
 
-    // Never allow binding user home root directly.
     const home = homedir();
-    if (home && fold(abs) === fold(resolve(home))) {
+    const homeResolved = home ? canonicalOrResolve(home) : "";
+    if (isProtectedSystemDir(abs) || isBlockedCredentialSegment(abs)) {
       throw new RuntimeError("protected_workspace_dir", "denied");
     }
-    if (isProtectedSystemDir(abs) || isBlockedExtraSegment(abs)) {
-      throw new RuntimeError("protected_workspace_dir", "denied");
-    }
+    if (!existsSync(abs)) throw new RuntimeError("workspace_not_found", "not_found");
 
-    // Check names on relative path if inside home, or whole path.
-    const rootResolved = resolve(writer.root);
-    const absFold = fold(abs);
-    const rootFold = fold(rootResolved);
-    if (absFold === rootFold || below(absFold, rootFold)) {
-      throw new RuntimeError("protected_workspace_dir", "denied");
-    }
-    const isUnderDefault = absFold === fold(defaultPath) || below(fold(defaultPath), absFold);
-    if (below(rootFold, absFold) && !isUnderDefault) {
-      throw new RuntimeError("protected_workspace_dir", "denied");
-    }
+    const leafStat = lstatSync(abs);
+    if (leafStat.isSymbolicLink()) throw new RuntimeError("protected_workspace_dir", "denied");
+    if (!leafStat.isDirectory()) throw new RuntimeError("invalid_workspace_dir", "bad_request");
 
-    // Check segment allowlist against relative-to-fixtureBase (in tests), relative-to-defaultPath, or full path.
+    let real: string;
     try {
-      const checkTarget = isUnderDefault
-        ? relative(defaultPath, abs)
-        : (fixtureBase && below(fixtureBase, abs) ? relative(fixtureBase, abs) : abs);
-      if (checkTarget) assertNamesAllowed(checkTarget, isUnderDefault);
+      real = realpathSync.native(abs);
     } catch {
       throw new RuntimeError("protected_workspace_dir", "denied");
     }
+    if (real === parse(real).root) throw new RuntimeError("protected_workspace_dir", "denied");
+    if (homeResolved && fold(real) === fold(homeResolved)) {
+      throw new RuntimeError("protected_workspace_dir", "denied");
+    }
+    if (isProtectedSystemDir(real) || isBlockedCredentialSegment(real)) {
+      throw new RuntimeError("protected_workspace_dir", "denied");
+    }
 
-    if (!existsSync(abs)) throw new RuntimeError("workspace_not_found", "not_found");
+    const rootResolved = canonicalOrResolve(writer.root);
+    const defaultResolved = canonicalOrResolve(defaultPath);
+    const fixtureResolved = fixtureBase ? canonicalOrResolve(fixtureBase) : undefined;
+    const realFold = fold(real);
+    const rootFold = fold(rootResolved);
+    if (realFold === rootFold || below(realFold, rootFold)) {
+      throw new RuntimeError("protected_workspace_dir", "denied");
+    }
+    const isUnderDefault = realFold === fold(defaultResolved) || below(fold(defaultResolved), realFold);
+    if (below(rootFold, realFold) && !isUnderDefault) {
+      throw new RuntimeError("protected_workspace_dir", "denied");
+    }
+
+    const checkTarget = isUnderDefault
+      ? relative(defaultResolved, real)
+      : (fixtureResolved && below(fixtureResolved, real) ? relative(fixtureResolved, real) : real);
+    if (checkTarget && hasForeignProductSegment(checkTarget)) {
+      throw new RuntimeError("protected_workspace_dir", "denied");
+    }
+
     try {
-      verifyChain(abs);
-      const st = entry(abs);
+      verifyChain(real);
+      const st = entry(real);
       if (!st?.isDirectory()) throw new RuntimeError("invalid_workspace_dir", "bad_request");
     } catch (error) {
       if (error instanceof RuntimeError) throw error;
       throw new RuntimeError("protected_workspace_dir", "denied");
     }
-    return abs;
+    return real;
   }
 
   function loadCustom(): string | null {

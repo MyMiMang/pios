@@ -7,6 +7,8 @@ import type {
   RoutineHistoryEntry, RoutineInput, RoutineRunResult, RoutineSchedule, RoutineView,
 } from "../../packages/contracts/src/phase3.ts";
 import { assertWriter, verifyChain, type Writer } from "../../packages/platform/src/index.ts";
+import { RuntimeError } from "../../packages/runtime/src/index.ts";
+import type { ChatSettledEvent } from "./orchestrator.ts";
 
 const MAX_ROUTINES = 32;
 const MAX_HISTORY = 30;
@@ -89,10 +91,21 @@ function cleanOptionalId(value: unknown, max = 128): string | null {
 }
 
 export type RoutineSubmitter = (input: MessageInput) => Readonly<{ id: MessageId }>;
+export type RoutineNotifier = (channelId: string, text: string, signal?: AbortSignal) => Promise<unknown>;
+export type RoutineDeps = Readonly<{
+  notifyChannel?: RoutineNotifier;
+  onChatSettled?: (messageId: MessageId, listener: (event: ChatSettledEvent) => void) => () => void;
+}>;
 
-export function createRoutines(writer: Writer, store: CompanyStore, submitMessage: RoutineSubmitter) {
+function cleanDetail(raw: string, max = 220): string {
+  return raw.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
+}
+
+export function createRoutines(writer: Writer, store: CompanyStore, submitMessage: RoutineSubmitter, deps: RoutineDeps = {}) {
   let closed = false;
   const running = new Set<string>();
+  const pendingUnsub = new Map<MessageId, () => void>();
+  const notifyAbort = new AbortController();
 
   function filePath(): string {
     assertWriter(writer);
@@ -232,6 +245,64 @@ export function createRoutines(writer: Writer, store: CompanyStore, submitMessag
     return Object.freeze({ id, removed: true });
   }
 
+  async function handleSettled(routineId: string, runAt: number, event: ChatSettledEvent): Promise<void> {
+    pendingUnsub.delete(event.messageId);
+    if (closed) return;
+    let notifyTarget: { channelId: string; name: string } | null = null;
+    try {
+      const items = loadAll();
+      const item = items.find(r => r.id === routineId);
+      if (!item) return;
+      const preview = event.status === "ok"
+        ? cleanDetail(event.text ?? "", 120)
+        : cleanDetail(event.error ?? "execution_failed", 120);
+      const baseDetail = event.status === "ok"
+        ? (preview ? `执行成功：${preview}` : "执行成功")
+        : `执行失败：${preview || "execution_failed"}`;
+      const idx = item.history.findIndex(h => h.messageId === event.messageId || h.runAt === runAt);
+      if (idx >= 0) {
+        const cur = item.history[idx]!;
+        item.history[idx] = { ...cur, status: event.status, detail: baseDetail };
+      } else {
+        item.history = [{ runAt, status: event.status, messageId: event.messageId, detail: baseDetail }, ...item.history]
+          .slice(0, MAX_HISTORY);
+      }
+      item.lastStatus = event.status;
+      item.updatedAt = Date.now();
+      saveAll(items);
+      if (item.notifyChannelId && deps.notifyChannel) {
+        notifyTarget = { channelId: item.notifyChannelId, name: item.name };
+      }
+    } catch {
+      return;
+    }
+    if (!notifyTarget || !deps.notifyChannel || closed) return;
+    const body = event.status === "ok"
+      ? (event.text?.trim() || "（无文本回复）")
+      : `执行失败（${event.error ?? "execution_failed"}）`;
+    const payload = `【定时任务：${notifyTarget.name}】\n${body}`.slice(0, 3800);
+    let suffix = "；已推送通知渠道";
+    try {
+      await deps.notifyChannel(notifyTarget.channelId, payload, notifyAbort.signal);
+    } catch (error) {
+      const code = error instanceof RuntimeError || error instanceof CompanyError ? error.code : "unavailable";
+      suffix = `；渠道推送失败：${code}`;
+    }
+    if (closed) return;
+    try {
+      const items = loadAll();
+      const item = items.find(r => r.id === routineId);
+      if (!item) return;
+      const idx = item.history.findIndex(h => h.messageId === event.messageId || h.runAt === runAt);
+      if (idx >= 0) {
+        const cur = item.history[idx]!;
+        item.history[idx] = { ...cur, detail: cleanDetail(`${cur.detail}${suffix}`, 240) };
+        item.updatedAt = Date.now();
+        saveAll(items);
+      }
+    } catch { /* ignore late shutdown store failure */ }
+  }
+
   function trigger(id: string, manual: boolean): RoutineRunResult {
     if (closed) throw new CompanyError("unavailable", "Host closing");
     if (typeof id !== "string" || !ID_RE.test(id)) throw new CompanyError("bad_request", "Invalid routine id");
@@ -272,6 +343,10 @@ export function createRoutines(writer: Writer, store: CompanyStore, submitMessag
     if (item.enabled) item.nextRunAt = computeNextRunAt(item.schedule, runAt);
     item.history = [{ runAt, status, messageId, detail }, ...item.history].slice(0, MAX_HISTORY);
     saveAll(items);
+    if (messageId && deps.onChatSettled) {
+      const unsub = deps.onChatSettled(messageId, event => { void handleSettled(item.id, runAt, event); });
+      pendingUnsub.set(messageId, unsub);
+    }
     return Object.freeze({ routine: toView(item), messageId });
   }
 
@@ -293,6 +368,9 @@ export function createRoutines(writer: Writer, store: CompanyStore, submitMessag
   function close() {
     closed = true;
     clearInterval(timer);
+    notifyAbort.abort();
+    for (const unsub of pendingUnsub.values()) unsub();
+    pendingUnsub.clear();
   }
 
   return Object.freeze({ list, put, toggle, remove, runNow: (id: string) => trigger(id, true), close });

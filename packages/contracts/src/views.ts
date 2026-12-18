@@ -1,4 +1,4 @@
-import type { ArtifactId, Company, CompanyId, DepartmentView, Id, MissionId, RoleView, RunId, TaskId, UtcMillis } from "./organization.ts";
+import type { ArtifactId, Company, CompanyId, DepartmentView, Id, MissionId, RoleId, RoleView, RunId, TaskId, UtcMillis } from "./organization.ts";
 import type { ApprovalCard, ArtifactSummary, Dependency, InboxMessage, Mission, Run, Task } from "./work.ts";
 
 export type Cursor = number;
@@ -18,6 +18,7 @@ export type ConsoleSnapshot = Readonly<{
   replies: readonly import("./runtime.ts").RunOutput[];
   messages: readonly InboxMessage[]; running: readonly Run[]; waiting: readonly ApprovalCard[];
   recent: readonly ArtifactSummary[];
+  readonly roleVersionOwners?: Readonly<Record<string, RoleId>>;
 }>;
 export type MissionTree = Readonly<{
   outputs: readonly import("./runtime.ts").RunOutput[];

@@ -1,6 +1,6 @@
 import type { CliChannelKind, ModelDefinition } from "../../contracts/src/index.ts";
 import { channelDefinition } from "./catalog.ts";
-import { discoveredId, modelMetadata } from "./discovery.ts";
+import { discoveredId, inferImageInput, modelMetadata } from "./discovery.ts";
 import { ensure, isObj, type Obj } from "./guard.ts";
 
 const objects = (data: unknown) => Array.isArray(data) ? data.filter(isObj) : [];
@@ -14,10 +14,16 @@ function definition(kind: CliChannelKind, id: string, row: Obj, family?: ModelDe
   const advertised = row.supportsEffort === false ? [] : details.exactThinkingLevels ?? [];
   const levels = family ? order.filter(level => Object.hasOwn(family.variants, level))
     : advertised.filter(s => kind === "codex" || (s !== "ultra" && s !== "persistent"));
+  const inferredImage = inferImageInput(id);
+  const supportsImageInput = details.supportsImageInput !== undefined
+    ? details.supportsImageInput
+    : (kind === "antigravity" || kind === "claude-code")
+      ? inferredImage !== false
+      : inferredImage === true;
   return { id, platform, ...(family ? { family } : {}), capabilities: {
     supportsTools: row.supportsTools !== false, supportsStreaming: true, supportsAbort: true,
     nativeExecution: true, requiresIsolatedHome: true, history: "unknown", exactThinkingLevels: levels,
-    supportsFast: kind === "codex" && details.supportsFast === true, supportsImageInput: details.supportsImageInput === true,
+    supportsFast: kind === "codex" && details.supportsFast === true, supportsImageInput,
   } };
 }
 

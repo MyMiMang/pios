@@ -8,7 +8,7 @@ import type { PiFeaturesCommand, PiFeaturesReplies } from "./pi-features.ts";
 import type { Phase3Command, Phase3Replies } from "./phase3.ts";
 import type { CompanyCommand } from "./commands.ts";
 import type { ModelRouteSnapshot, Run } from "./work.ts";
-import type { MessageId, MissionId, RoleId, RunId } from "./organization.ts";
+import type { MessageId, MissionId, RoleId, RunId, SegmentId } from "./organization.ts";
 
 export type ChannelKind = "openai" | "openai-compatible" | "openai-responses" | "anthropic" | "gemini"
   | "antigravity" | "codex" | "claude-code" | "opencode";
@@ -157,7 +157,7 @@ export type RunOutput = Readonly<{
 export type RunFrame = Readonly<{
   seq: number; runId: RunId; attempt: number; missionId: MissionId | null; messageId: MessageId | null;
   kind: "started" | "delta" | "settled"; text: string;
-  readonly roleId?: RoleId; readonly roleTitle?: string;
+  readonly roleId?: RoleId; readonly roleTitle?: string; readonly segmentId?: SegmentId | null;
 }>;
 export type StreamFrame = RunFrame | Readonly<{
   seq: number; kind: "runtime.changed"; channel: string;

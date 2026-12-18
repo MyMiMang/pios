@@ -97,7 +97,7 @@ export function RoleProfileFormFields({
         </span>
         {flatModels.length === 0 ? (
           <div className="notice-box warn">
-            还没有启用的模型，请先去「设置 › 模型与账号」勾选启用至少一个模型后再创建或修改成员。
+            还没有启用的模型，请先去「设置 › 模型与连接」勾选启用至少一个模型后再创建或修改成员。
           </div>
         ) : (
           <>
@@ -163,7 +163,7 @@ export function RoleProfileFormFields({
           <span>分配技能（锁定当前版本）</span>
         </span>
         {skills.length === 0 && pinnedExtraSkillRefs.length === 0 ? (
-          <div className="set-row-desc">技能库暂无已发布技能，可先去「设置 › 工具与电脑」新建。</div>
+          <div className="set-row-desc">技能库暂无已发布技能，可先去「设置 › 技能与模板」新建。</div>
         ) : (
           <div className="role-check-grid">
             {skills.map(sk => {

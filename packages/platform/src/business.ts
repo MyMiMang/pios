@@ -12,8 +12,8 @@ const maxInput = 2_097_152, maxOutput = 32 * 1024 * 1024;
 // A 4 MiB UTF-8 file may occupy six bytes per control character after JSON escaping.
 // Only an authenticated import may reserve this much space. All other limits stay unchanged.
 const importLimit = 6 * 4_194_304 + 4096;
-const skillImportLimit = 10 * 1024 * 1024;
-const voiceTranscribeLimit = 16 * 1024 * 1024;
+const skillImportLimit = 16 * 1024 * 1024;
+const voiceTranscribeLimit = 18 * 1024 * 1024;
 const desktopPushLimit = 18 * 1024 * 1024;
 const skillImportKinds = new Set(["skills.import.bundle", "skills.import.zip"]);
 const importEnvelope = (size: number) => Buffer.from("import.put:" + size);
@@ -122,7 +122,7 @@ export function commandClient(boot: PrivateBootstrap, origin = product.desktopOr
       "channel.models.discover", "channel.test", "mcp.put", "mcp.test", "import.put",
       "skills.import.bundle", "skills.import.zip", "skills.remove", "workspace.dir.set",
       "mcp.stdio.put", "mcp.stdio.remove", "routine.put", "routine.remove", "routine.run_now",
-      "voice.config.set", "voice.speak", "voice.transcribe", "ext.channels.put", "ext.channels.remove",
+      "voice.config.set", "voice.speak", "voice.stop", "voice.transcribe", "ext.channels.put", "ext.channels.remove",
       "ext.channels.test", "ext.channels.send", "evolution.reflect"].includes(command.kind)) {
       await verifySidecar(boot, origin);
       verified = true;

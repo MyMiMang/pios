@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import type {
   ArtifactDiff, ArtifactId, ArtifactPreview, ImportedFileSummary, TextPreview,
 } from "@pios/contracts";
@@ -54,6 +54,7 @@ export function FilesView({
   onRemoveImport,
 }: FilesViewProps) {
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
+  const [dragOver, setDragOver] = useState(false);
   const list = data.artifacts;
   const selected = list.find(a => a.id === selectedArtifactId) ?? list[0] ?? null;
   const detail = selected ? data.fileDetails[selected.id] ?? null : null;
@@ -81,15 +82,23 @@ export function FilesView({
     selected && (isDemo || data.completedFinalArtifactIds.includes(selected.id)),
   );
 
-  const handleUploadImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
-    const saved = await onImportLocalFile(file);
-    if (saved) {
-      onChangeTab("imports");
-      onSelectImport(saved.id);
+  const importFilesBatch = async (rawFiles: readonly File[]) => {
+    if (rawFiles.length === 0) return;
+    let lastSaved: ImportedFileSummary | null = null;
+    for (const file of rawFiles) {
+      const saved = await onImportLocalFile(file);
+      if (saved) lastSaved = saved;
     }
+    if (lastSaved) {
+      onChangeTab("imports");
+      onSelectImport(lastSaved.id);
+    }
+  };
+
+  const handleUploadImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files ? Array.from(e.target.files) : [];
+    e.target.value = "";
+    await importFilesBatch(files);
   };
 
   return (
@@ -158,18 +167,41 @@ export function FilesView({
               ref={uploadInputRef}
               id="input-files-local-upload"
               type="file"
+              multiple
               style={{ display: "none" }}
               onChange={e => void handleUploadImport(e)}
             />
-            <button
-              type="button"
-              id="btn-files-upload-import"
-              className="btn btn-sm btn-soft"
-              disabled={busyKey === "import-put"}
-              onClick={() => uploadInputRef.current?.click()}
+            <div
+              className={`files-drop-zone${dragOver ? " is-drag-over" : ""}`}
+              data-files-drop-zone="true"
+              onDragOver={e => {
+                e.preventDefault();
+                if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+                setDragOver(true);
+              }}
+              onDragLeave={e => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragOver(false);
+              }}
+              onDrop={e => {
+                e.preventDefault();
+                setDragOver(false);
+                const dropped = e.dataTransfer?.files ? Array.from(e.dataTransfer.files) : [];
+                void importFilesBatch(dropped);
+              }}
             >
-              {busyKey === "import-put" ? "正在保存只读副本…" : "+ 从电脑导入新参考资料（≤ 4 MB）"}
-            </button>
+              <div className="files-drop-text">
+                {busyKey === "import-put" ? "正在保存只读副本…" : "拖入任意文件，或点击下方多选导入（单文件 ≤ 4 MB）"}
+              </div>
+              <button
+                type="button"
+                id="btn-files-upload-import"
+                className="btn btn-sm btn-soft"
+                disabled={busyKey === "import-put"}
+                onClick={() => uploadInputRef.current?.click()}
+              >
+                {busyKey === "import-put" ? "正在保存只读副本…" : "+ 选择本机文件导入"}
+              </button>
+            </div>
             {imports.length === 0 ? (
               <div className="notice-box" style={{ textAlign: "center", padding: "28px 16px" }}>
                 还没有导入参考资料。<br />导入后只存只读副本，在聊天里可以随时附带给派司或小组。

@@ -26,28 +26,3 @@ export function makeClientId(): string {
   }
   return `msg-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
-
-export function triggerBase64Download(title: string, mediaType: string, base64: string): void {
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-  const blob = new Blob([bytes], { type: mediaType || "application/octet-stream" });
-  const url = URL.createObjectURL(blob);
-  const cleanName = title.replace(/[《》\\/:*?"<>|]/g, "").trim() || "pios-file";
-  const ext = mediaType.includes("csv")
-    ? ".csv"
-    : mediaType.includes("markdown")
-      ? ".md"
-      : mediaType.includes("json")
-        ? ".json"
-        : mediaType.includes("plain")
-          ? ".txt"
-          : "";
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = ext && !cleanName.endsWith(ext) ? `${cleanName}${ext}` : cleanName;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-}

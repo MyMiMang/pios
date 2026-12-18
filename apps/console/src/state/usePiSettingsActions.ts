@@ -1,8 +1,8 @@
-import { useCallback, useState, type Dispatch, type SetStateAction } from "react";
+import { useCallback, useEffect, useState, type Dispatch, type SetStateAction } from "react";
 import type {
-  PiMcpServerInput, PiMcpServerView, PiMcpTestResult, PromptTemplateInput, PromptTemplateView,
-  SkillBundleImportInput, SkillDirectoryImportResult, SkillFileContent, SkillFilesResult,
-  SkillZipImportInput, WorkspaceDirView,
+  PiMcpServerInput, PiMcpServerView, PiMcpTestInput, PiMcpTestResult, PromptTemplateInput,
+  PromptTemplateView, SkillBundleImportInput, SkillDirectoryImportResult, SkillFileContent,
+  SkillFilesResult, SkillZipImportInput, WorkspaceDirView,
 } from "@pios/contracts";
 import { isConsoleApiError } from "../api/ipc-errors.ts";
 import type { ConsoleProjection, ConsoleTransport } from "../api/types.ts";
@@ -13,6 +13,7 @@ export type ActionResult<T> =
 
 interface UsePiSettingsActionsParams {
   readonly transport: ConsoleTransport | null;
+  readonly initialized?: boolean;
   readonly setData: Dispatch<SetStateAction<ConsoleProjection | null>>;
   readonly showToast: (msg: string) => void;
   readonly handleApiError: (err: unknown) => Promise<void>;
@@ -20,6 +21,7 @@ interface UsePiSettingsActionsParams {
 
 export function usePiSettingsActions({
   transport,
+  initialized = false,
   setData,
   showToast,
   handleApiError,
@@ -119,7 +121,7 @@ export function usePiSettingsActions({
     }
   }, [pi, showToast, handleApiError]);
 
-  const testPiMcp = useCallback(async (input: PiMcpServerInput): Promise<ActionResult<PiMcpTestResult>> => {
+  const testPiMcp = useCallback(async (input: PiMcpTestInput): Promise<ActionResult<PiMcpTestResult>> => {
     if (!pi) return { ok: false, message: "当前环境暂不支持连通测试。" };
     setPiMcpBusyKey("test");
     try {
@@ -151,6 +153,14 @@ export function usePiSettingsActions({
       setPromptBusyKey(null);
     }
   }, [pi]);
+
+  useEffect(() => {
+    if (!pi || !initialized) {
+      setPrompts([]);
+      return;
+    }
+    void refreshPrompts();
+  }, [pi, initialized, refreshPrompts]);
 
   const savePrompt = useCallback(async (input: PromptTemplateInput): Promise<ActionResult<PromptTemplateView>> => {
     if (!pi) return { ok: false, message: "当前环境暂不支持保存提示词模板。" };

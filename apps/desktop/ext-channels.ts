@@ -3,6 +3,7 @@ import { existsSync, lstatSync, readFileSync, renameSync, unlinkSync, writeFileS
 import type { IncomingMessage } from "node:http";
 import { join } from "node:path";
 import { CompanyError } from "../../packages/company/src/index.ts";
+import { validPort } from "../../packages/contracts/src/index.ts";
 import type {
   ExtChannelInput, ExtChannelKind, ExtChannelSendResult, ExtChannelView,
 } from "../../packages/contracts/src/phase3.ts";
@@ -44,6 +45,34 @@ function safeErrorLabel(error: unknown): string {
   if (error instanceof RuntimeError) return error.code;
   if (error instanceof CompanyError) return error.code;
   return "unavailable";
+}
+
+export function validateWebhookUrl(raw: string): URL {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 2048 || /[\s\\#\p{Cc}]/u.test(trimmed)) {
+    throw new CompanyError("bad_request", "Invalid webhook endpoint");
+  }
+  const parts = /^https?:\/\/([^/?]+)(\/[^?]*)?(\?.*)?$/i.exec(trimmed);
+  if (!parts || parts[1]!.endsWith(":") || parts[1]!.includes("@")) {
+    throw new CompanyError("bad_request", "Invalid webhook endpoint");
+  }
+  const path = (parts[2] ?? "").replace(/%(?:25)*2e/gi, ".").replace(/%(?:25)*(?:2f|5c)/gi, "/");
+  if (path.split("/").includes("..")) {
+    throw new CompanyError("bad_request", "Invalid webhook endpoint");
+  }
+  let url: URL;
+  try { url = new URL(trimmed); }
+  catch { throw new CompanyError("bad_request", "Invalid webhook endpoint"); }
+  if (url.hash || url.username || url.password) {
+    throw new CompanyError("bad_request", "Invalid webhook endpoint");
+  }
+  const port = Number(url.port || (url.protocol === "https:" ? 443 : 80));
+  if (!validPort(port)) throw new RuntimeError("forbidden_port", "forbidden_port");
+  const loopbackHttp = url.protocol === "http:" && (url.hostname === "127.0.0.1" || url.hostname === "localhost");
+  if (url.protocol !== "https:" && !loopbackHttp) {
+    throw new CompanyError("bad_request", "Invalid webhook endpoint");
+  }
+  return url;
 }
 
 export function createExtChannelsService(writer: Writer, runtime: Runtime) {
@@ -129,7 +158,9 @@ export function createExtChannelsService(writer: Writer, runtime: Runtime) {
     let normalizedEndpoint: string | null = null;
     if (input.endpoint !== undefined && input.endpoint !== null && input.endpoint.trim() !== "") {
       if (typeof input.endpoint !== "string") throw new CompanyError("bad_request", "Invalid endpoint");
-      normalizedEndpoint = endpoint(input.endpoint.trim()).href;
+      normalizedEndpoint = input.kind === "telegram"
+        ? endpoint(input.endpoint.trim()).href
+        : validateWebhookUrl(input.endpoint.trim()).href;
     } else if (input.kind === "webhook" || input.kind === "feishu") {
       throw new CompanyError("bad_request", "Endpoint is required for webhook/feishu");
     }
@@ -203,11 +234,11 @@ export function createExtChannelsService(writer: Writer, runtime: Runtime) {
 
     if (channel.kind === "webhook") {
       if (!channel.endpoint) throw new CompanyError("bad_request", "Missing webhook endpoint");
-      targetUrl = endpoint(channel.endpoint);
+      targetUrl = validateWebhookUrl(channel.endpoint);
       payload = { event: "pios.message", channelId: channel.id, text, timestamp: Date.now() };
     } else if (channel.kind === "feishu") {
       if (!channel.endpoint) throw new CompanyError("bad_request", "Missing feishu endpoint");
-      targetUrl = endpoint(channel.endpoint);
+      targetUrl = validateWebhookUrl(channel.endpoint);
       if (secret) {
         const ts = String(Math.floor(Date.now() / 1000));
         const sign = createHmac("sha256", `${ts}\n${secret}`).update("").digest("base64");
@@ -231,10 +262,26 @@ export function createExtChannelsService(writer: Writer, runtime: Runtime) {
     const res = await resourceRequest(targetUrl, proxy, headers, body, stop, "POST");
     try {
       const code = res.statusCode ?? 0;
-      await drainBounded(res, MAX_REPLY_BYTES);
+      const replyText = await drainBounded(res, MAX_REPLY_BYTES);
       if (code === 407) throw new RuntimeError("proxy_unavailable", "proxy_unavailable");
       if (code === 401 || code === 403) throw new RuntimeError("unauthorized", "unauthorized");
       if (code < 200 || code >= 300) throw new RuntimeError("provider_rejected", "provider_rejected");
+      if (channel.kind === "feishu" && replyText.trim()) {
+        let parsed: unknown = null;
+        try { parsed = JSON.parse(replyText); } catch { /* non-json body */ }
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          const obj = parsed as Record<string, unknown>;
+          const badCode = typeof obj.code === "number" && obj.code !== 0;
+          const badStatus = typeof obj.StatusCode === "number" && obj.StatusCode !== 0;
+          if (badCode || badStatus) throw new RuntimeError("provider_rejected", "provider_rejected");
+        }
+      } else if (channel.kind === "telegram") {
+        let parsed: unknown = null;
+        try { parsed = JSON.parse(replyText); } catch { /* invalid json */ }
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || (parsed as Record<string, unknown>).ok !== true) {
+          throw new RuntimeError("provider_rejected", "provider_rejected");
+        }
+      }
       return Object.freeze({ id: channel.id, ok: true, statusCode: code, detail: `HTTP ${code}` });
     } finally {
       res.destroy();

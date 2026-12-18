@@ -11,10 +11,10 @@
 | 维度 | 当前事实 |
 | --- | --- |
 | 公开正式分发版 | **暂无公开签名/公证安装包**（未开启自动更新，未配置 Apple Developer 公证与 GitHub Release 分发） |
-| 本地主线与装机候选版 | `main` 分支已完成 **M1–M14 + Milestone C + Phase 1–4 + 真机验收三项修复**；本机已离线构建并原子替换 `/Applications/PiOS.app`（`146 MB`，arm64 本地 ad-hoc 签名），与远端 `origin/main` 完全同步 |
+| 本地主线与装机候选版 | `main` 分支已完成 **M1–M14 + Milestone C + Phase 1–4 + 真机验收修复 + 全栈深度审计根治修复**；本机已离线构建并原子替换 `/Applications/PiOS.app`（`146 MB`，arm64 本地 ad-hoc 签名），与远端 `origin/main` 完全同步 |
 | 核心执行底座 | 官方无改版 `@earendil-works/pi-coding-agent@1.10.0` + `@earendil-works/pi-ai@1.10.0`，统一收口于 `packages/pi-adapter/` |
 | 数据库模式版本 | SQLite `v7`（7 个不可变迁移校验和，含 `full_access_state` STRICT 表） |
-| 自动化门禁状态 | Node `v24.20.0` 全量单测 **403/403**、Rust 侧车 **12/12**、Clippy 0 警告、静态/隔离/类型/前端构建全绿 |
+| 自动化门禁状态 | Node `v24.20.0` 全量单测 **419/419**、Rust 侧车 **17/17**、Clippy 0 警告、静态（456 文件）/隔离（451 文件）/类型/前端构建全绿 |
 
 ---
 
@@ -29,24 +29,24 @@
 - 8 厂商直连 API 预设 + 自定义中转站原地编辑/模型发现/连通测试；同渠道多账号自动切号、冷却倒计时与手动清冷却。
 - 上游 5xx / 断流精准有界重连（单轮未吐字且无本轮工具副作用时最多原地重试 2 次、零工具重放、绝不绕过固定代理）。
 - DeepSeek / OpenAI 兼容多轮工具调用根治加固：`reasoning_content` 捕获回传不泄正文、网关怪癖容错、工具输出 ≤ 32 KiB 截断与有界 1 次伪工具纠偏。
-- 四大官方 CLI（Antigravity / Codex / Claude Code / OpenCode）独立受管安装、隔离档案登录、真实账号识别与官方只读额度展示（Antigravity 全路径注入 `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` 根除 macOS 钥匙串弹窗）。
-- 官方无改版 Pi SDK 全能力：持久化会话话题管理、运行中停止/插话/排队追问、聊天发图与内联审批、派司直达工作区安全工具（`read/write/edit/grep/find/ls/bash`）、工作区 `AGENTS.md`/`CLAUDE.md` 自动识别、多文件技能包/ZIP 导入与文件树预览、提示词 `/模板` 与私有 stdio MCP + `tool_search`。
+- 四大官方 CLI（Antigravity / Codex / Claude Code / OpenCode）独立受管安装、隔离档案登录、真实账号识别与官方只读额度展示（Antigravity 全路径注入 `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` 根除 macOS 钥匙串弹窗；ACP `session/request_permission` 按白名单放行 `pios` MCP 工具并单次拒绝 CLI 内置工具避免整轮空回，60k 字符预算动态裁剪历史与附件）。
+- 官方无改版 Pi SDK 全能力：持久化会话话题管理（含重命名/删除与翻篇同步）、运行中停止/插话/排队追问、全对话区文件与图片拖拽导入、`/` 技能与模板自动补全、派司直达工作区安全工具（含 Finder 极简 `PATH` 补齐）、工作区 `AGENTS.md`/`CLAUDE.md` 自动识别、多文件技能包/ZIP 导入与源码文本预览、提示词模板与私有 stdio MCP + `tool_search`。
 
 ### 3. 电脑能力、记忆引擎与协作界面（M5、M6、M9a、M12–M13、Phase 2–4）
 - 独立内置浏览器（隔离档案、挑战挂起与人工接管、内存态实时 JPEG 预览 `browser.frame`）。
 - 独立助理电脑（固定 Docker 镜像 `trycua/cua-ubuntu:0.2.0`、按需自动开机、回环画面代理与 WKWebView 纯 TS SHA-256 兼容修复、零宿主目录挂载双向文件互传 `desktop.files.*`）。
 - 本机操控独立驱动（`CuaDriver 0.76.3` 受管安装与完整性异常准确文案）+ macOS 辅助功能/屏幕录制原生只读权限探测与系统设置深链。
 - Hindsight 1.3.0 本地/远程语义记忆引擎：三层记忆与永久墓碑撤销、隐私声明硬核验（`1.3.0` + `llm_trace:false`）、安装期间 600ms 真实目录字节上报与「处理中…」防假卡死、安装中锁定来源与代理、同步中先断桥接 + `drain=2` + 有限重试停机零残留。
-- 6 项极简全屏设置工作台（常规 / 模型与连接 / 工具与电脑 / 技能与模板 / 记忆与数据 / 关于 PiOS），深浅色全页面验收通过；支持小组直聊、成长一键有依据复盘、定时例行任务、加密语音设置与 Webhook/飞书/Telegram 外部通知渠道。
+- 6 项极简全屏设置工作台（常规 / 模型与连接 / 工具与电脑 / 技能与模板 / 记忆与数据 / 关于 PiOS），深浅色全页面验收通过；支持原生目录选择/原生保存文件/外链打开系统浏览器、17 种精细中文错误提示与中性取消态、小组直聊持久化与稳定归属、成长一键有依据复盘、定时任务结算自动推送带 query 的 Webhook/飞书/Telegram、以及真实 macOS `say`（`Tingting` + 冷启动防竞态即时停止）。
 
 ---
 
 ## 三、明确未验证边界（诚实标注，不可宣称已验证）
 
-1. **原生 macOS 桌面交互细节**：真实 GUI 窗口内鼠标实点助理电脑画面接管、跳转系统隐私设置弹窗、本机麦克风实录转写与扬声器实际发声。
-2. **线上特定通道**：DeepSeek 真实工具调用因验收当天中转站上游池持续 502 未能直接跑通（同渠道直连与工具闭环已由 `gpt-6.3-astra` 真机验通）；飞书/Telegram 外网实机投递未实发；Codex / Claude Code / OpenCode 真实付费在线账号登录与扣费调用未实测。
+1. **原生 macOS GUI 手动交互细节**：真实 WKWebView 窗口内手点原生选目录/保存对话框、鼠标实点助理电脑画面接管、跳转系统隐私设置弹窗、本机麦克风实录转写（已通过打包运行时验证真实 macOS `/usr/bin/say` 播报与冷启动/活跃态 2ms 打断，以及无头 Chrome CDP 验证全对话区拖放 `.md`、防跳转与 `/` 自动补全）。
+2. **线上特定通道**：Antigravity / DeepSeek / Codex / Claude Code / OpenCode 真实付费在线多轮工具会话（最新修补已装入 `/Applications/PiOS.app` 待用户直接点测）；钉钉/飞书/Telegram 外网实机投递未实发。
 3. **跨平台与分发**：Windows 与 Linux 真机未验；Apple Developer 正式代码签名、公证（Notarization）、DMG/安装器与多平台 CI 分发未做。
-4. **前端构建告警**：Vite 主包约 `767 kB`（gzip `225 kB`），存在 >500 kB chunk 提示，尚未做路由/面板懒加载拆包（不影响运行）。
+4. **前端构建告警**：Vite 主包约 `792 kB`（gzip `232 kB`），存在 >500 kB chunk 提示，尚未做路由/面板懒加载拆包（不影响运行）。
 
 ---
 

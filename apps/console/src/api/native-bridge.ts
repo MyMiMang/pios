@@ -1,0 +1,187 @@
+type TauriInvokeFn = (command: string, args?: Readonly<Record<string, unknown>>) => Promise<unknown>;
+
+interface BridgeLinkElement {
+  href: string;
+  download: string;
+  click(): void;
+  remove(): void;
+}
+
+interface BridgeDocument {
+  createElement(tag: "a"): BridgeLinkElement;
+  readonly body: { appendChild(node: BridgeLinkElement): unknown };
+}
+
+interface BridgeWindow {
+  readonly __TAURI__?: { readonly core?: { readonly invoke?: TauriInvokeFn } };
+  readonly __TAURI_INTERNALS__?: { readonly invoke?: TauriInvokeFn };
+  readonly open?: (url?: string, target?: string, features?: string) => unknown;
+  readonly setTimeout: (fn: () => void, ms: number) => unknown;
+}
+
+interface BridgeGlobal {
+  readonly window?: BridgeWindow;
+  readonly document?: BridgeDocument;
+}
+
+export interface SaveFileOutcome {
+  readonly saved: boolean;
+  readonly cancelled: boolean;
+  readonly path?: string;
+}
+
+const MIME_EXT_MAP: Readonly<Record<string, string>> = {
+  "text/markdown": ".md",
+  "text/x-markdown": ".md",
+  "text/plain": ".txt",
+  "application/json": ".json",
+  "text/csv": ".csv",
+  "image/png": ".png",
+  "image/jpeg": ".jpg",
+  "image/jpg": ".jpg",
+  "image/webp": ".webp",
+  "image/gif": ".gif",
+  "application/pdf": ".pdf",
+  "application/zip": ".zip",
+  "application/x-zip-compressed": ".zip",
+  "text/html": ".html",
+};
+
+const EXT_ALIASES: Readonly<Record<string, readonly string[]>> = {
+  ".md": [".md", ".markdown"],
+  ".jpg": [".jpg", ".jpeg"],
+  ".html": [".html", ".htm"],
+};
+
+function getGlobal(): BridgeGlobal {
+  return globalThis as unknown as BridgeGlobal;
+}
+
+function getTauriInvoke(): TauriInvokeFn | undefined {
+  const win = getGlobal().window;
+  if (!win) return undefined;
+  const core = win.__TAURI__?.core?.invoke;
+  if (typeof core === "function") return core;
+  const internals = win.__TAURI_INTERNALS__?.invoke;
+  return typeof internals === "function" ? internals : undefined;
+}
+
+export function hasNativeShell(): boolean {
+  return typeof getTauriInvoke() === "function";
+}
+
+function normalizeHttpUrl(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 4096 || /[\s\u0000-\u001f\u007f]/.test(trimmed)) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    if (parsed.username || parsed.password || !parsed.hostname) return null;
+    return parsed.href;
+  } catch {
+    return null;
+  }
+}
+
+export async function openExternalUrl(url: string): Promise<boolean> {
+  const safe = normalizeHttpUrl(url);
+  if (!safe) return false;
+  const invoke = getTauriInvoke();
+  if (invoke) {
+    try {
+      await invoke("open_external_url", { url: safe });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  const win = getGlobal().window;
+  if (win && typeof win.open === "function") {
+    try {
+      win.open(safe, "_blank", "noopener,noreferrer");
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+export async function pickNativeDirectory(): Promise<string | null> {
+  const invoke = getTauriInvoke();
+  if (!invoke) return null;
+  try {
+    const raw = await invoke("pick_directory");
+    return typeof raw === "string" && raw.trim() ? raw.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+export function buildSafeDownloadName(title: string, mediaType: string): string {
+  const cleaned = title
+    .replace(/[\u0000-\u001f\u007f《》\\/:*?"<>|]/g, "")
+    .trim()
+    .replace(/^\.+/, "")
+    .slice(0, 180)
+    .trim();
+  const baseName = cleaned && cleaned !== "." && cleaned !== ".." ? cleaned : "pios-file";
+  const mime = mediaType.split(";")[0]?.trim().toLowerCase() ?? "";
+  let ext = MIME_EXT_MAP[mime] ?? "";
+  if (!ext && mime.endsWith("+json")) ext = ".json";
+  if (!ext) return baseName;
+  const lower = baseName.toLowerCase();
+  const aliases = EXT_ALIASES[ext] ?? [ext];
+  if (aliases.some(suffix => lower.endsWith(suffix))) return baseName;
+  return `${baseName}${ext}`;
+}
+
+function parseSaveResult(raw: unknown): SaveFileOutcome | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const rec = raw as Record<string, unknown>;
+  if (typeof rec.saved !== "boolean" || typeof rec.cancelled !== "boolean") return null;
+  return {
+    saved: rec.saved,
+    cancelled: rec.cancelled,
+    ...(typeof rec.path === "string" && rec.path.trim() ? { path: rec.path.trim() } : {}),
+  };
+}
+
+export async function saveBase64File(
+  title: string,
+  mediaType: string,
+  base64: string,
+): Promise<SaveFileOutcome> {
+  const defaultName = buildSafeDownloadName(title, mediaType);
+  const invoke = getTauriInvoke();
+  if (invoke) {
+    try {
+      const raw = await invoke("save_base64_file", { defaultName, base64 });
+      const parsed = parseSaveResult(raw);
+      return parsed ?? { saved: false, cancelled: false };
+    } catch {
+      return { saved: false, cancelled: false };
+    }
+  }
+  const { document: doc, window: win } = getGlobal();
+  if (!doc || !win || typeof URL === "undefined") {
+    return { saved: false, cancelled: false };
+  }
+  try {
+    const binary = atob(base64.replace(/\s+/g, ""));
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    const blob = new Blob([bytes], { type: mediaType || "application/octet-stream" });
+    const url = URL.createObjectURL(blob);
+    const link = doc.createElement("a");
+    link.href = url;
+    link.download = defaultName;
+    doc.body.appendChild(link);
+    link.click();
+    link.remove();
+    win.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return { saved: true, cancelled: false };
+  } catch {
+    return { saved: false, cancelled: false };
+  }
+}

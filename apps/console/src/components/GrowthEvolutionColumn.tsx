@@ -59,8 +59,9 @@ export function GrowthEvolutionColumn({
   onDismiss,
 }: GrowthEvolutionColumnProps) {
   const [trialOpenId, setTrialOpenId] = useState<ProposalId | null>(null);
-  const [trialLimit, setTrialLimit] = useState(3);
-  const [trialDays, setTrialDays] = useState(7);
+  const [trialLimitDraft, setTrialLimitDraft] = useState("3");
+  const [trialDaysDraft, setTrialDaysDraft] = useState("7");
+  const [trialErr, setTrialErr] = useState<string | null>(null);
 
   const proposals = evolution?.proposals ?? [];
   const evidence = evolution?.evidence ?? [];
@@ -135,8 +136,9 @@ export function GrowthEvolutionColumn({
                       disabled={isBusy}
                       onClick={() => {
                         setTrialOpenId(isTrialOpen ? null : p.id);
-                        setTrialLimit(3);
-                        setTrialDays(7);
+                        setTrialLimitDraft("3");
+                        setTrialDaysDraft("7");
+                        setTrialErr(null);
                       }}
                     >
                       先小范围试用
@@ -280,10 +282,11 @@ export function GrowthEvolutionColumn({
                   <button
                     key={pre.label}
                     type="button"
-                    className={`pill-choice${trialLimit === pre.limit && trialDays === pre.days ? " is-selected" : ""}`}
+                    className={`pill-choice${trialLimitDraft.trim() === String(pre.limit) && trialDaysDraft.trim() === String(pre.days) ? " is-selected" : ""}`}
                     onClick={() => {
-                      setTrialLimit(pre.limit);
-                      setTrialDays(pre.days);
+                      setTrialLimitDraft(String(pre.limit));
+                      setTrialDaysDraft(String(pre.days));
+                      setTrialErr(null);
                     }}
                   >
                     {pre.label}
@@ -295,23 +298,49 @@ export function GrowthEvolutionColumn({
               <label className="trial-num-field">
                 <span>最多使用次数（1–100）</span>
                 <input
-                  type="number"
-                  min={1}
-                  max={100}
+                  type="text"
+                  inputMode="numeric"
                   className="text-input"
-                  value={trialLimit}
-                  onChange={e => setTrialLimit(Number(e.target.value) || 1)}
+                  value={trialLimitDraft}
+                  placeholder="1–100"
+                  onChange={e => {
+                    setTrialLimitDraft(e.target.value);
+                    if (trialErr) setTrialErr(null);
+                  }}
+                  onBlur={() => {
+                    const raw = trialLimitDraft.trim();
+                    if (!raw) return;
+                    const n = /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
+                    if (!Number.isSafeInteger(n) || n < 1 || n > 100) {
+                      setTrialErr("最多使用次数需在 1 到 100 之间。");
+                    } else {
+                      setTrialLimitDraft(String(n));
+                    }
+                  }}
                 />
               </label>
               <label className="trial-num-field">
                 <span>有效天数（1–30 天）</span>
                 <input
-                  type="number"
-                  min={1}
-                  max={30}
+                  type="text"
+                  inputMode="numeric"
                   className="text-input"
-                  value={trialDays}
-                  onChange={e => setTrialDays(Number(e.target.value) || 1)}
+                  value={trialDaysDraft}
+                  placeholder="1–30"
+                  onChange={e => {
+                    setTrialDaysDraft(e.target.value);
+                    if (trialErr) setTrialErr(null);
+                  }}
+                  onBlur={() => {
+                    const raw = trialDaysDraft.trim();
+                    if (!raw) return;
+                    const n = /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
+                    if (!Number.isSafeInteger(n) || n < 1 || n > 30) {
+                      setTrialErr("有效天数需在 1 到 30 天之间。");
+                    } else {
+                      setTrialDaysDraft(String(n));
+                    }
+                  }}
                 />
               </label>
               <div className="learning-inline-actions" style={{ alignSelf: "flex-end" }}>
@@ -322,7 +351,18 @@ export function GrowthEvolutionColumn({
                   data-proposal-trial-confirm={p.id}
                   disabled={isBusy}
                   onClick={async () => {
-                    const ok = await onTrial(p.id, p.rev, trialLimit, trialDays);
+                    const lim = /^\d+$/.test(trialLimitDraft.trim()) ? Number(trialLimitDraft.trim()) : Number.NaN;
+                    const days = /^\d+$/.test(trialDaysDraft.trim()) ? Number(trialDaysDraft.trim()) : Number.NaN;
+                    if (!Number.isSafeInteger(lim) || lim < 1 || lim > 100) {
+                      setTrialErr("最多使用次数需在 1 到 100 之间。");
+                      return;
+                    }
+                    if (!Number.isSafeInteger(days) || days < 1 || days > 30) {
+                      setTrialErr("有效天数需在 1 到 30 天之间。");
+                      return;
+                    }
+                    setTrialErr(null);
+                    const ok = await onTrial(p.id, p.rev, lim, days);
                     if (ok) setTrialOpenId(null);
                   }}
                 >
@@ -330,6 +370,7 @@ export function GrowthEvolutionColumn({
                 </button>
               </div>
             </div>
+            {trialErr && <div className="release-warn-box" role="alert">{trialErr}</div>}
           </div>
         )}
       </article>

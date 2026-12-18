@@ -131,6 +131,7 @@ export type Phase3Command = Readonly<
   | { kind: "voice.config.get" }
   | { kind: "voice.config.set"; patch: VoiceConfigPatch }
   | { kind: "voice.speak"; text: string }
+  | { kind: "voice.stop" }
   | { kind: "voice.transcribe"; audioBase64: string; mediaType: string }
   | { kind: "ext.channels.list" }
   | { kind: "ext.channels.put"; channel: ExtChannelInput }
@@ -150,6 +151,7 @@ export type Phase3Replies = {
   "voice.config.get": VoiceConfigView;
   "voice.config.set": VoiceConfigView;
   "voice.speak": VoiceSpeakResult;
+  "voice.stop": Readonly<{ stopped: boolean }>;
   "voice.transcribe": VoiceTranscribeResult;
   "ext.channels.list": readonly ExtChannelView[];
   "ext.channels.put": ExtChannelView;

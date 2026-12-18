@@ -53,7 +53,7 @@ export function RoutinesSection({ phase3, roleOptions }: RoutinesSectionProps) {
   const [name, setName] = useState("");
   const [prompt, setPrompt] = useState("");
   const [schedKind, setSchedKind] = useState<RoutineSchedule["kind"]>("daily");
-  const [everyMinutes, setEveryMinutes] = useState(30);
+  const [everyMinutesDraft, setEveryMinutesDraft] = useState("30");
   const [timeStr, setTimeStr] = useState("09:00");
   const [weekday, setWeekday] = useState(1);
   const [targetRoleId, setTargetRoleId] = useState<string>("");
@@ -71,7 +71,7 @@ export function RoutinesSection({ phase3, roleOptions }: RoutinesSectionProps) {
     setName("");
     setPrompt("");
     setSchedKind("daily");
-    setEveryMinutes(30);
+    setEveryMinutesDraft("30");
     setTimeStr("09:00");
     setWeekday(1);
     setTargetRoleId("");
@@ -86,7 +86,7 @@ export function RoutinesSection({ phase3, roleOptions }: RoutinesSectionProps) {
     setPrompt(rt.prompt);
     setSchedKind(rt.schedule.kind);
     if (rt.schedule.kind === "interval") {
-      setEveryMinutes(rt.schedule.everyMinutes);
+      setEveryMinutesDraft(String(rt.schedule.everyMinutes));
     } else if (rt.schedule.kind === "daily") {
       setTimeStr(`${pad2(rt.schedule.hour)}:${pad2(rt.schedule.minute)}`);
     } else {
@@ -112,7 +112,8 @@ export function RoutinesSection({ phase3, roleOptions }: RoutinesSectionProps) {
     }
     let schedule: RoutineSchedule;
     if (schedKind === "interval") {
-      const mins = Math.round(Number(everyMinutes));
+      const rawMins = everyMinutesDraft.trim();
+      const mins = /^\d+$/.test(rawMins) ? Number(rawMins) : Number.NaN;
       if (!Number.isSafeInteger(mins) || mins < 5 || mins > 10080) {
         setFormErr("间隔分钟数需在 5 到 10080 分钟之间。");
         return;
@@ -208,12 +209,25 @@ export function RoutinesSection({ phase3, roleOptions }: RoutinesSectionProps) {
               <label className="field-label" style={{ flex: 1 }}>
                 <span>间隔分钟（5–10080）</span>
                 <input
-                  type="number"
-                  min={5}
-                  max={10080}
+                  type="text"
+                  inputMode="numeric"
                   className="text-input"
-                  value={everyMinutes}
-                  onChange={e => setEveryMinutes(Number(e.target.value) || 5)}
+                  value={everyMinutesDraft}
+                  placeholder="5–10080"
+                  onChange={e => {
+                    setEveryMinutesDraft(e.target.value);
+                    if (formErr) setFormErr(null);
+                  }}
+                  onBlur={() => {
+                    const raw = everyMinutesDraft.trim();
+                    if (!raw) return;
+                    const n = /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
+                    if (!Number.isSafeInteger(n) || n < 5 || n > 10080) {
+                      setFormErr("间隔分钟数需在 5 到 10080 分钟之间。");
+                    } else {
+                      setEveryMinutesDraft(String(n));
+                    }
+                  }}
                 />
               </label>
             ) : (

@@ -3,8 +3,8 @@
 ## 接手速览（新开发者 / Agent 必读第一屏）
 
 - **仓库与分支**：`https://github.com/MyMiMang/pios.git`，主分支 `main` 已与远端完全同步；产品标识 `com.pios.app`，开发版本号 `1.0.0-m1.1`（不启用自动更新）。
-- **交付状态**：**M1–M14 + Milestone C（官方无改版 Pi SDK 1.10.0）+ Phase 1–4 + 真机验收三项修复**全部合流；本机已离线打包并原子替换 `/Applications/PiOS.app`（`146 MB`，arm64 本地签名，未做 Apple 公证），后台服务与 Hindsight 1.3.0 记忆引擎均已核验健康运行。公开/未验/后续规划与永久取消项详见 [产品现状与路线图](ROADMAP.md)。
-- **最新全量门禁（Node `v24.20.0`、`PIOS_OFFLINE=1`）**：Node 单测 **403/403**、Rust 侧车 **12/12**、Clippy **0 警告**、静态检查（446 文件 ≤ 600 行、零 `any`）、物理隔离检查（441 文件/19 签名/10 禁用端口）、全仓类型检查、前端构建、`stage:desktop`（零符号链接）、M12 隐私核心 7 项 SHA-256 与 `git diff --check` 全绿。
+- **交付状态**：**M1–M14 + Milestone C（官方无改版 Pi SDK 1.10.0）+ Phase 1–4 + 真机验收三项修复 + 全栈深度审计根治修复**全部合流；本机已离线打包并原子替换 `/Applications/PiOS.app`（`146 MB`，arm64 本地签名，未做 Apple 公证），后台服务与 Hindsight 1.3.0 记忆引擎均已核验健康运行。公开/未验/后续规划与永久取消项详见 [产品现状与路线图](ROADMAP.md)。
+- **最新全量门禁（Node `v24.20.0`、`PIOS_OFFLINE=1`）**：Node 单测 **419/419**、Rust 侧车 **17/17**、Clippy **0 警告**、静态检查（456 文件 ≤ 600 行、零 `any`）、物理隔离检查（451 文件/19 签名/10 禁用端口）、全仓类型检查、前端构建、`stage:desktop`（零符号链接）、M12 未改隐私/同步核心 6 项 SHA-256 与 `git diff --check` 全绿。
 - **硬红线速查**：仅 `packages/pi-adapter/src/*.ts` 允许导入未修改的官方 Pi SDK，其余业务包零第三方运行期依赖；设置页严守 6 个一级入口；SQLite 保持 v7 不可变历史仅允许追加新版本；永久取消预算/花销控制与 Gemini 网页逆向；所有测试严守隔离临时目录、绝不碰真实生产数据。
 
 > 注：下文早期的 M5/M4/M3/M7a 阶段说明作为历史协议与接线契约保留；凡涉及当前产品形态、设置页结构、工具链就绪度、真机验证证据与实操步骤，均以本节「接手速览」、[路线图](ROADMAP.md) 与文末「当前交付状态、实测证据与接手清单」为准（覆盖旧段落中「待补齐 Rust 工具链」「未验真机 Hindsight/Docker」等历史表述）。执行边界见 [架构](ARCHITECTURE.md)，模块归属见 [模块地图](MODULES.md)，来源与边界见 [来源记录](THIRD_PARTY_AND_PROVENANCE.md)。
@@ -452,24 +452,33 @@ M7a 只交后端。M7b 在首次引导与「设置 › 模型与渠道」共用�
 - **6 项极简设置重组**：左侧导航精简为「常规」「模型与连接（模型与账号 / 固定代理 / 外部通知）」「工具与电脑（助理电脑 / 本机操控与权限 / 外部扩展 MCP）」「技能与模板」「记忆与数据」「关于 PiOS」共 6 个顶层入口，权限与定时/语音集中收口，高阶项默认折叠。
 - **DeepSeek 工具调用与 Hindsight 实机修复**：OpenAI 兼容协议层捕获并在多轮工具往返中原样回传 `reasoning_content`（不泄正文）、兼容中转站 `finish_reason:"stop"` + 空串参数、工具输出按 UTF-8 边界截断 ≤ 32 KiB、彻底杜绝伪工具归档文本注入并设 1 次有界自纠偏；Hindsight 1.3.0 修复官方 `prithivida/flashrank` 模型源、镜像重试不重跑已完成的 `uv sync`、`managed-zip.ts` 兼容 macOS 归档 data descriptor 本地头、对齐真实 Hindsight 1.3.0 的 `onnx`/`flashrank` 启动环境变量与 `openai>=2.0,<3.0` 依赖约束、macOS 无钥匙串/未签名环境私有包装密钥降级兜底，以及**安装期间非符号链接目录真实字节 600ms 轮询上报 / 0 字节显示「处理中…」 / 安装中锁定来源与代理 / 同步中停机先断模型桥接 + `HINDSIGHT_API_WORKER_SHUTDOWN_DRAIN_SECONDS=2` + `daemon stop` 有界重试**（并修正本机操控驱动目录完整性异常时误报平台不支持的文案）。
 
+## 全栈深度审计根治修复（2026-12-18）
+
+围绕真机暴露的 Antigravity 渠道空回复、桌面壳拖放失效以及全链路隐患，完成了覆盖 Tauri 壳、运行时、Pi 适配层、后台服务与 React 主台的系统性根治修复：
+
+- **Tauri 桌面壳与原生体验**：主窗口关闭内置原生拖放拦截（`dragDropEnabled: false`）并扩展 CSP 支持 `img-src/media-src data: blob:`；补充 `Info.plist` 麦克风权限声明（`NSMicrophoneUsageDescription`）；新增 `src/native_ui.rs`（零新增依赖）提供受局部源校验的 `open_external_url`、`pick_directory`（原生文件夹选择器）与 `save_base64_file`（原生保存弹窗）；`company_command` 改用阻塞互斥锁消除并发 IPC 误报；放宽多文件技能包/ZIP（16 MiB）与语音转写（18 MiB）载荷上限。
+- **CLI / 运行时与 Pi SDK 适配层**：修复 ACP `session/request_permission` 回调——对白名单 `pios` MCP 工具放行 `allow_once`、对非白名单 CLI 内置工具回 `reject_once`（不再回 `cancelled` 杀死整轮导致 `empty_response`）；MCP 桥 `GET/DELETE` 返回 `405`；修复 Codex 并行工具异常与视觉默认推断；提高图片 base64 上限并在 Antigravity 60k 字符预算内动态裁剪历史/附件/工具结果；修复 `pi.bash` Finder 极简 `PATH` 找不到 Node/Homebrew、工作区路径误拦、Pi SDK 自动压缩英文串台、直接 API 双重落盘、`mcp.stdio` 环境变量与无 `id` 测试、`skills` 合法文件误拒，以及 `.rs/.go/.sh/.swift/.toml/.vue/.md` 源码文本预览识别。
+- **后台服务与安全防呆**：`pi.browser.open` 合规目录与脱敏、普通工具报错不炸整轮并接入 `reconcilePolicy`；`orchestrator.ts` 区分主动取消 `cancelled`、按 `segmentId` 标流、统一落盘含小组直聊（`direct-<roleId>`）与 CLI 追问保留目标角色/项目；`console.snapshot` 返回 `roleVersionOwners`；打通 `routine` 结算回写并推送外部渠道；`ext-channels` 支持带 `?query` 的 Webhook 并校验飞书/Telegram JSON 业务错；`voice.ts` 修复 macOS 默认音色 `Tingting`、新增 `voice.stop` 及冷启动音色探测期 `speakGen` 防竞态中断与音色缓存；`hindsight.ts` 跳过 CLI 默认记忆模型；`evolution-reflect.ts` 防假激活与 YAML 转义；`desktop-exchange.ts` 同步后清理暂存防复活。
+- **控制台交互全面补齐**：全对话区（`.chat-view` + 输入框）支持图片与文档混合拖拽、全局 `window` 拖放防跳转与仅附件直接发送；输入框自适应高度并新增 `/` 技能与提示词模板自动补全菜单；按 17 种 `failureKey` 精准翻译中文错误并将主动取消中性展示；修复助理电脑文件导出错参、外链系统浏览器打开、原生目录选择与原生保存对话框；补齐话题重命名/删除、小组直聊稳定归属与防重流、Safari/WKWebView 语音 MIME 与可点击停止朗读、文件预览区分报错与二进制及设置页多项交互细节。
+
 ## 当前交付状态、实测证据与接手清单（2026-12-18）
 
 ### 1. 发布与分支状态
-- **本地主线**：`main` 分支已完成 Phase 1–4 全部实现、真机实测抓出的 3 项修复（Hindsight 进度 0 MB 假卡死、同步中停机超时残留 postgres、本机驱动目录完整性异常文案）与文档同步；本地已重新离线构建并原子替换本机 `/Applications/PiOS.app`（`146 MB`，二进制 SHA-256 `b99d0aa33bbdd457b2ac679524f13d4843f8b11a101dfd303004eae3cbe3ab15` 与构建产物一致，`runtime/node_modules/` 零符号链接，内嵌无改版 `@earendil-works/pi-coding-agent@1.10.0`，脱离仓库独立运行时冒烟通过，常规本机签名、未做 Apple 公证）。
-- **数据库与隔离红线**：SQLite 保持 v7 迁移（7 张迁移记录不可改动）；`node_modules/@earendil-works/*` 零修改；仅 `packages/pi-adapter/src/*.ts` 允许导入 Pi SDK；零新增运行期 npm/Cargo 依赖；单文件均 ≤ 600 行、零 `any`、零遗留产品标识。
+- **本地主线**：`main` 分支已完成 Phase 1–4、首轮真机三项修复与全栈深度审计根治修复；本地已重新离线构建并原子替换本机 `/Applications/PiOS.app`（`146 MB` / `128.39 MiB`，`pios-desktop` 二进制 SHA-256 `7e29b83634dc6be9cda1de4d16821d224830ed573a3ebf5b685c5f053bd0376f` 与构建产物一致，`Info.plist` 含麦克风权限声明，`runtime/node_modules/` 零符号链接，内嵌无改版 `@earendil-works/pi-coding-agent@1.10.0`，常规本机签名、未做 Apple 公证），并已用干净用户环境重拉验证主进程、侧车、`writer.lock` 与 Hindsight 1.3.0 / Postgres 全部健康运行。
+- **数据库与隔离红线**：SQLite 保持 v7 迁移（7 张迁移记录不可改动）；`node_modules/@earendil-works/*` 零修改；仅 `packages/pi-adapter/src/*.ts` 允许导入 Pi SDK；零新增运行期 npm/Cargo 依赖；单文件均 ≤ 600 行、零 `any`、零 `dangerouslySetInnerHTML`、零遗留产品标识。
 
 ### 2. 已验证项与实测证据
 - **全量离线自动化门禁（Node `v24.20.0`、`PIOS_OFFLINE=1`）**：
-  - `npm run build -w @pios/console`（202 ms，144 modules）、`npm run stage:desktop`（`1.0.0-m1.1 v24.20.0`，`runtime/node_modules/` 0 符号链接）、`npm run check:static`（446 文件）、`npm run check:isolation`（441 文件；19 签名；10 禁用端口）、`npm run typecheck`、`git diff --check` 全绿；M12 隐私/同步核心 7 个冻结文件 SHA-256 7/7 `OK`。
-  - `PIOS_OFFLINE=1 npm test`：**403 / 403 通过**（0 失败、0 跳过；含新增 `test/console-settings-cards.test.ts` 4 项与 `test/hindsight-progress-and-stop.test.ts` 3 项）。
-  - Rust 离线门禁（`apps/desktop/src-tauri`）：`cargo test --offline` **12 / 12 通过**、`cargo clippy --all-targets --offline -- -D warnings` **0 警告**。
-  - 独立打包冒烟：使用上一版打包产物 `PiOS.app/Contents/Resources/runtime/node` 在空白 `/private/tmp` 隔离目录脱离开发依赖直跑 20+ 主台命令（含多文件技能包与提示词模板读写删）全绿，零创建 `~/.pi` / `~/.agents`。
+  - `npm run build -w @pios/console`（198 ms，148 modules）、`npm run stage:desktop`（`1.0.0-m1.1 v24.20.0`，`runtime/node_modules/` 0 符号链接）、`npm run check:static`（456 文件）、`npm run check:isolation`（451 文件；19 签名；10 禁用端口）、`npm run typecheck`、`git diff --check` 全绿；M12 未改隐私/同步核心 6 个冻结文件 SHA-256 6/6 `OK`（`apps/desktop/hindsight.ts` 仅新增跳过 CLI 默认记忆模型 2 行并已逐行核验）。
+  - `PIOS_OFFLINE=1 npm test`：**419 / 419 通过**（0 失败、0 跳过；含新增 `test/audit-batch1-hardening.test.ts` 5 项、`test/audit-batch2-services.test.ts` 5 项、`test/console-deep-audit-fixes.test.ts` 6 项）。
+  - Rust 离线门禁（`apps/desktop/src-tauri`）：`cargo test --offline` **17 / 17 通过**（含 `native_ui` 5 项单测）、`cargo clippy --all-targets --offline -- -D warnings` **0 警告**。
 - **真实本机隔离环境实测（全部在 `/private/tmp` 空白 `HOME` 完成，零触碰个人目录）**：
-  - **独立助理电脑闭环**：真实拉起 Docker `trycua/cua-ubuntu:0.2.0`（3.7–5 秒就绪）→ 回环画面代理校验固定 Kasm 脚本 SHA-256 → WebSocket 实连 `RFB 003.008` → 零挂载双向互传中英文文件 → 清理测试容器与卷。
-  - **Hindsight 1.3.0 从零一键安装进度与同步中停机复测**：真实下载 `uv 0.13.7`（0 → 13.7 MB）→ 隔离 Python 3.12 环境（23 次单调递增上报至 811.1 MB）→ `intfloat/multilingual-e5-small` ONNX + `prithivida/flashrank/ms-marco-MultiBERT-L-12.zip`（62 次单调递增上报至 589.4 MB）→ `extracting` 解压重排器 → 启动通过 `/v1/version`（`1.3.0`、`llm_trace:false`）就绪 → 写入记忆触发后台 worker 真实挂起调用 `memoryBridge` 后立即停机：0 ms 切断桥接、2.89 秒零报错干净退出、1.5 秒后全机进程复查 **0 残留**（内嵌 `postgres` 与 `hindsight-api` 全部退净）。
+  - **独立打包运行时实测**：直用 `/Applications/PiOS.app/Contents/Resources/runtime/node` 实跑 ACP 白名单匹配、`.rs/.md` 文本预览、Finder 极简 `PATH` 下 `pi.bash` 调起自带 Node 24、真实 macOS `/usr/bin/say` 冷启动 100ms 竞态打断（2ms）与活跃播报打断（2ms，0 残留 `say`）、目录名含 `pios` 的工作区配置、`.md` 导入读回、带 `?access_token` Webhook 保存、`roleVersionOwners`、话题翻篇/改名/删除，且零创建 `~/.pi` / `~/.agents`。
+  - **编译态控制台无头 Chrome CDP 联调**：用真实编译产物 `apps/console/dist` 对接已打包 `startHost`，实测将 `.md` 文档直接拖入 `.chat-view` 自动上传并显示胶囊与点亮发送按钮、窗口外误拖防跳走、输入 `/` 弹出模板自动补全、全屏设置 6 项入口与原生「选择文件夹」按钮就位，全程 **0 页面异常、0 控制台报错**。
+  - **独立助理电脑与 Hindsight 1.3.0 实机闭环**：前序已验真机 Docker `trycua/cua-ubuntu:0.2.0` 3.7s 开机/RFB 画面/零挂载双向传文件，以及 Hindsight 1.3.0 从零安装单调字节上报与同步中 2.89s 停机零残留。
 
 ### 3. 未验证边界与后续待办
-- **尚未验证**：真实 macOS GUI 窗口下鼠标实点助理电脑画面接管与系统隐私设置弹窗跳转、本机麦克风实录转写与扬声器实际播报、DeepSeek 线上真实工具调用（验收当天中转站上游池 502，同渠道工具闭环已由 `gpt-6.3-astra` 实测通过）、Codex/Claude Code/OpenCode 真实在线账号调用、飞书/Telegram 外网实发、Windows/Linux 实机、以及 Apple Developer 正式签名与公证分发；前端构建存在 Vite >500 kB chunk 提示（当前约 767 kB，待按需拆包）。完整路线图与永久取消项见 [ROADMAP.md](ROADMAP.md)。
+- **尚未验证**：真实 macOS WKWebView 窗口内手点 `osascript` 选目录/保存对话框、系统隐私设置深链跳转、真实麦克风录音转写、Antigravity / DeepSeek / Codex / Claude Code / OpenCode 真实在线多轮工具调用（已更新本地运行中的 `/Applications/PiOS.app` 待用户直接实测）、钉钉/飞书/Telegram 外网实发、Windows/Linux 实机、Apple Developer 正式签名公证，以及前端 Vite >500 kB chunk 拆包（当前 `792 kB` / gzip `232 kB`）。完整路线图与永久取消项见 [ROADMAP.md](ROADMAP.md)。
 
 ### 4. 新接手开发者 / Agent 复验、打包与推送操作手册
 1. **工具链路径（避免版本踩坑）**：

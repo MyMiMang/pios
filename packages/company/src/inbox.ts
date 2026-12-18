@@ -20,6 +20,23 @@ export function selectSegment(l: Ledger, segmentId: SegmentId) {
   return target;
 }
 
+export function hasSegment(l: Ledger, segmentId: SegmentId): boolean {
+  const target = key(segmentId) as SegmentId;
+  const org = company(l);
+  if (org.segmentId === target) return true;
+  return Boolean(find(l, "SELECT 1 FROM inbox_messages WHERE segment_id=? LIMIT 1", target));
+}
+
+export function hasRunningInSegment(l: Ledger, segmentId: SegmentId): boolean {
+  const target = key(segmentId) as SegmentId;
+  return Boolean(find(l, `SELECT 1 FROM runs r
+    LEFT JOIN inbox_messages m ON m.id=r.message_id
+    LEFT JOIN missions ms ON ms.id=r.mission_id
+    LEFT JOIN inbox_messages mm ON mm.id=ms.source_message_id
+    WHERE (m.segment_id=? OR mm.segment_id=?) AND r.state IN ('queued','running','waiting_approval','draining')
+    LIMIT 1`, target, target));
+}
+
 export function submitMessage(l: Ledger, data: MessageInput) {
   return receive(l, data).message;
 }

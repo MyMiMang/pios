@@ -108,7 +108,9 @@ export function createManagedHindsight(writer: Writer, store: CompanyStore, runt
     if (config.llmModel) return usable({ ...config.llmModel, fast: false, thinking: null });
     try {
       const executive = store.getRole(store.getCompany().executiveRoleId);
-      const pick = usable(store.getRoleVersion(executive.profileHead).modelRoute);
+      const route = store.getRoleVersion(executive.profileHead).modelRoute;
+      const channel = runtime.view().channels.find(c => c.id === route.provider);
+      const pick = channel && !isCliKind(channel.kind) ? usable(route) : null;
       if (pick) return pick;
     } catch { /* No company yet. */ }
     for (const c of runtime.view().channels) {

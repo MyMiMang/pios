@@ -210,14 +210,27 @@ export function createDesktopExchange(writer: Pick<Writer, "root">) {
     return Object.freeze({ running: true, exchangeDir: DESKTOP_EXCHANGE_DIR, files: Object.freeze(files) });
   }
 
+  function removeStagedIfExists(name: string): boolean {
+    if (!existsSync(stagedDir)) return false;
+    verifyChain(stagedDir);
+    const full = stagedPath(name);
+    if (!existsSync(full)) return false;
+    verifyChain(full);
+    const st = lstatSync(full);
+    if (st.isSymbolicLink() || !st.isFile()) throw new DesktopError("denied");
+    unlinkSync(full);
+    return true;
+  }
+
   async function push(rawName: string, dataBase64: string, target: RunningDesktopTarget | null): Promise<DesktopExchangeFile> {
     const name = validateExchangeName(rawName);
     const bytes = decodeBase64Payload(dataBase64);
-    const updatedAt = writeStagedAtomic(name, bytes);
     if (target) {
       await pushToContainer(target, name, bytes);
+      removeStagedIfExists(name);
       return Object.freeze({ name, sizeBytes: bytes.byteLength, updatedAt: Date.now(), location: "desktop" });
     }
+    const updatedAt = writeStagedAtomic(name, bytes);
     return Object.freeze({ name, sizeBytes: bytes.byteLength, updatedAt, location: "staged" });
   }
 
@@ -243,7 +256,7 @@ export function createDesktopExchange(writer: Pick<Writer, "root">) {
       bytes = readFileSync(full);
     }
     const mediaType = inferMediaType(name);
-    const preview = textPreview(mediaType, bytes);
+    const preview = textPreview(mediaType, bytes, undefined, name);
     const imageDataUrl = imagePreviewDataUrl(mediaType, bytes);
     return Object.freeze({
       name,
@@ -267,17 +280,7 @@ export function createDesktopExchange(writer: Pick<Writer, "root">) {
       );
       if (out.trim() === "__PIOS_REMOVED__") removedAny = true;
     }
-    if (existsSync(stagedDir)) {
-      verifyChain(stagedDir);
-      const full = stagedPath(name);
-      if (existsSync(full)) {
-        verifyChain(full);
-        const st = lstatSync(full);
-        if (st.isSymbolicLink() || !st.isFile()) throw new DesktopError("denied");
-        unlinkSync(full);
-        removedAny = true;
-      }
-    }
+    if (removeStagedIfExists(name)) removedAny = true;
     if (!removedAny) throw new DesktopError("not_found");
     return Object.freeze({ name, removed: true });
   }
@@ -292,6 +295,7 @@ export function createDesktopExchange(writer: Pick<Writer, "root">) {
       const st = lstatSync(full);
       if (st.isSymbolicLink() || !st.isFile() || st.size > MAX_DESKTOP_FILE_BYTES) continue;
       await pushToContainer(target, item.name, readFileSync(full));
+      removeStagedIfExists(item.name);
     }
   }
 

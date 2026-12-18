@@ -511,6 +511,7 @@ export function DepartmentsView({
               role={selectedRole}
               departmentArchived={selectedDept.lifecycle === "archived"}
               snapshot={data.snapshot}
+              messageResults={data.messageResults}
               streams={activeStreams}
               phase3={phase3}
             />

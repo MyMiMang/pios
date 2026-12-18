@@ -80,7 +80,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
         getMcpConfig: () => piMcp.loadPiMcpConfig(),
         mcpLogPath: piMcp.logPath,
         onMcpToolCall: async (ctx, toolName, args, signal) => {
-          try { validateArguments(args, 0, true); }
+          try { validateArguments(args, 0, "third_party"); }
           catch { return { allow: false, reason: "forged_identity" }; }
           if (hasBlockedMcpArg(args)) return { allow: false, reason: "protected_path" };
           const liveRun = ctx.runId ? controller?.activeRun(ctx.runId) : undefined;
@@ -107,11 +107,14 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     const chatTools = createChatTools(writer.root, store, piWorkspace, approvals, learning, resolvedEngines);
 
     const orchestrator = controller = createCompanyOrchestrator(store, runtime, [], kit, learning, piSkills, {
-      prompts: piPrompts, sessions: piSessions, workspace: piWorkspace, chatTools,
+      prompts: piPrompts, sessions: piSessions, workspace: piWorkspace, chatTools, approvals,
     });
-    const routines = routinesService = createRoutines(writer, store, input => orchestrator.submitMessage(input));
     const voice = createVoiceService(writer, runtime);
     const extChannels = createExtChannelsService(writer, runtime);
+    const routines = routinesService = createRoutines(writer, store, input => orchestrator.submitMessage(input), {
+      notifyChannel: (channelId, text, signal) => extChannels.send(channelId, text, signal),
+      onChatSettled: orchestrator.onChatSettled,
+    });
     hindsight.onChange(orchestrator.hindsightChanged);
     desktop.onChange(orchestrator.desktopChanged);
     const handle = companyCommands(store, runtime, orchestrator, kit, hindsight, desktop, {
@@ -133,6 +136,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
       desktop.seal();
       stopExpiry?.();
       routines.close();
+      voice.stop();
       approvals.clearAll();
       const results = await Promise.allSettled([service.close(), hindsight.close(), orchestrator.close()]);
       await Promise.allSettled([...pending]);

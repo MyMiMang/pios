@@ -9,6 +9,7 @@ interface UsePiSessionActionsParams {
   readonly initialized: boolean;
   readonly setData: Dispatch<SetStateAction<ConsoleProjection | null>>;
   readonly syncSelectionDefaults: (proj: ConsoleProjection) => void;
+  readonly onSegmentChanged?: () => void;
   readonly showToast: (msg: string) => void;
   readonly handleApiError: (err: unknown) => Promise<void>;
 }
@@ -18,6 +19,7 @@ export function usePiSessionActions({
   initialized,
   setData,
   syncSelectionDefaults,
+  onSegmentChanged,
   showToast,
   handleApiError,
 }: UsePiSessionActionsParams) {
@@ -75,6 +77,7 @@ export function usePiSessionActions({
       const res = await pi.selectSegment(segmentId);
       setData(res.projection);
       syncSelectionDefaults(res.projection);
+      onSegmentChanged?.();
       await refreshSegments();
       showToast(`已切换到话题「${res.segment.title || "历史话题"}」`);
       return true;
@@ -84,7 +87,7 @@ export function usePiSessionActions({
     } finally {
       setSegmentBusy(false);
     }
-  }, [pi, setData, syncSelectionDefaults, refreshSegments, showToast, handleApiError]);
+  }, [pi, setData, syncSelectionDefaults, onSegmentChanged, refreshSegments, showToast, handleApiError]);
 
   const createSegment = useCallback(async (title?: string): Promise<boolean> => {
     if (!pi) return false;
@@ -93,6 +96,7 @@ export function usePiSessionActions({
       const res = await pi.createSegment(title);
       setData(res.projection);
       syncSelectionDefaults(res.projection);
+      onSegmentChanged?.();
       await refreshSegments();
       showToast("已开启全新话题，历史对话均完整保留");
       return true;
@@ -102,7 +106,43 @@ export function usePiSessionActions({
     } finally {
       setSegmentBusy(false);
     }
-  }, [pi, setData, syncSelectionDefaults, refreshSegments, showToast, handleApiError]);
+  }, [pi, setData, syncSelectionDefaults, onSegmentChanged, refreshSegments, showToast, handleApiError]);
+
+  const renameSegment = useCallback(async (segmentId: SegmentId, title: string): Promise<boolean> => {
+    const clean = title.trim();
+    if (!pi || !clean) return false;
+    setSegmentBusy(true);
+    try {
+      const updated = await pi.renameSegment(segmentId, clean);
+      setSegments(prev => prev.map(s => (s.id === segmentId ? updated : s)));
+      showToast(`已重命名话题为「${updated.title}」`);
+      return true;
+    } catch (err) {
+      await handleApiError(err);
+      return false;
+    } finally {
+      setSegmentBusy(false);
+    }
+  }, [pi, showToast, handleApiError]);
+
+  const removeSegment = useCallback(async (segmentId: SegmentId): Promise<boolean> => {
+    if (!pi) return false;
+    setSegmentBusy(true);
+    try {
+      const res = await pi.removeSegment(segmentId);
+      setData(res.projection);
+      syncSelectionDefaults(res.projection);
+      onSegmentChanged?.();
+      await refreshSegments();
+      showToast("已删除该话题");
+      return true;
+    } catch (err) {
+      await handleApiError(err);
+      return false;
+    } finally {
+      setSegmentBusy(false);
+    }
+  }, [pi, setData, syncSelectionDefaults, onSegmentChanged, refreshSegments, showToast, handleApiError]);
 
   const respondChatApproval = useCallback(async (
     id: string,
@@ -190,6 +230,8 @@ export function usePiSessionActions({
     refreshSegments,
     selectSegment,
     createSegment,
+    renameSegment,
+    removeSegment,
     chatApprovals,
     approvalBusyId,
     refreshChatApprovals,

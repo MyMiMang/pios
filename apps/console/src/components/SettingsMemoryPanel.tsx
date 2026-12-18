@@ -60,11 +60,16 @@ export function SettingsMemoryPanel({
   const [promoteContent, setPromoteContent] = useState("");
   const [promoteInlineErr, setPromoteInlineErr] = useState<string | null>(null);
   const dlgRef = useRef<HTMLDialogElement | null>(null);
+  const searchSeqRef = useRef(0);
+  const queryRef = useRef(queryText);
+  queryRef.current = queryText;
+  const didMountQueryRef = useRef(false);
 
   const runSearch = useCallback(async (overrideTarget?: SearchTarget, overrideQuery?: string) => {
     if (isDemo) return;
+    const seq = ++searchSeqRef.current;
     const activeTarget = overrideTarget ?? target;
-    const q = (overrideQuery ?? queryText).trim();
+    const q = (overrideQuery ?? queryRef.current).trim();
     setLoading(true);
     try {
       let req: {
@@ -81,25 +86,40 @@ export function SettingsMemoryPanel({
         const key = activeTarget.slice("private:".length);
         const found = privateScopes.find(s => s.key === key);
         if (!found) {
-          setResults([]);
-          setHasSearched(true);
+          if (seq === searchSeqRef.current) {
+            setResults([]);
+            setHasSearched(true);
+          }
           return;
         }
         req = { query: q, scope: { departmentId: found.departmentId, missionId: found.missionId }, limit: 40 };
       }
       const list = await onSearchMemory(req);
+      if (seq !== searchSeqRef.current) return;
       if (list) setResults(list);
       setHasSearched(true);
     } finally {
-      setLoading(false);
+      if (seq === searchSeqRef.current) setLoading(false);
     }
-  }, [isDemo, target, queryText, privateScopes, onSearchMemory]);
+  }, [isDemo, target, privateScopes, onSearchMemory]);
 
   useEffect(() => {
     if (!isDemo) {
       void runSearch();
     }
   }, [isDemo, target, memorySyncSeq, runSearch]);
+
+  useEffect(() => {
+    if (isDemo) return;
+    if (!didMountQueryRef.current) {
+      didMountQueryRef.current = true;
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void runSearch(undefined, queryText);
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [isDemo, queryText, runSearch]);
 
   useEffect(() => {
     const dlg = dlgRef.current;

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { CompanyError, type CompanyStore } from "../../packages/company/src/index.ts";
 import { PRODUCT_MANIFEST as product, type CompanyKind, type RuleBook, type Run, type RunId } from "../../packages/contracts/src/index.ts";
 import { learningPolicy } from "../../packages/learning/src/index.ts";
@@ -10,7 +10,7 @@ import {
 import { RuntimeError, type Obj, type RunContext, type ToolDefinition, type ToolReply } from "../../packages/runtime/src/index.ts";
 import {
   challenge, checkFocus, desktopInputSchema, inputSchema, parseDesktopInput, parseInput, ToolError,
-  type BrowserPort, type DesktopHandle, type ToolEngines,
+  type BrowserFrame, type BrowserPort, type DesktopHandle, type ToolEngines,
 } from "../../packages/tools/src/index.ts";
 import type { ChatApprovals } from "./chat-approvals.ts";
 import type { createLearning } from "./learning.ts";
@@ -23,11 +23,57 @@ export interface ChatToolsService {
   chatDefinitionsFor(policy: Readonly<{ builtinBrowser: boolean; assistantDesktop: boolean; hostControl: boolean }>): readonly ToolDefinition[];
   hasChatTool(name: string): boolean;
   invokeChatTool(ctx: RunContext, run: Run, name: string, args: Obj, fixedProxy: string | null): Promise<ToolReply>;
+  reconcilePolicy(policy: Readonly<{ builtinBrowser: boolean; assistantDesktop: boolean }>): Promise<void>;
   finishRun(runId: RunId): Promise<void>;
   close(): Promise<void>;
 }
 
 const VALID_RULE_KINDS = new Set<CompanyKind>(["rule", "preference", "verified"]);
+const SENSITIVE_ERR_RE = /(?:\/(?:Users|home|var|etc|private)\/|[A-Za-z]:\\|Bearer\s|sk-[\w-]{8,}|AIza[\w-]{16,}|ya29\.|eyJ[\w-]+\.|-----BEGIN|password|secret|token=)/i;
+const PROTECTED_BROWSER_LABEL_RE = /pass(word|code)|secret|token|verification code|credential|密码|验证码|密钥|口令|凭据|助记词/i;
+
+function safeErrorText(error: unknown): string {
+  const raw = error instanceof Error ? error.message.replace(/[\r\n\p{Cc}]+/gu, " ").trim() : "";
+  if (!raw) return "tool_failed";
+  if (SENSITIVE_ERR_RE.test(raw)) {
+    return error instanceof RuntimeError || error instanceof ToolError ? error.code : "tool_failed";
+  }
+  return raw.slice(0, 240);
+}
+
+function cleanBrowserText(text: string): string {
+  const value = text.normalize("NFKC").replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, " ").trim();
+  if (PROTECTED_BROWSER_LABEL_RE.test(value) || /[\w.+-]+@[\w.-]+|\b\d{6,}\b|[a-z0-9_-]{28,}|https?:\/\//i.test(value)) {
+    return "（已隐藏）";
+  }
+  return value.slice(0, 160);
+}
+
+function sanitizeBrowserUrl(raw: string): string {
+  try {
+    const parsed = new URL(raw);
+    const safePath = parsed.pathname.split("/").map(seg =>
+      seg.length >= 28 && /^[a-zA-Z0-9_-]+$/.test(seg) ? "[redacted]" : seg,
+    ).join("/");
+    return parsed.origin + (safePath || "/");
+  } catch {
+    return "";
+  }
+}
+
+function sanitizeBrowserFrame(frame: BrowserFrame) {
+  const refs = new Set<string>(), duplicates = new Set<string>();
+  for (const e of frame.elements) {
+    if (refs.has(e.ref)) duplicates.add(e.ref);
+    refs.add(e.ref);
+  }
+  const elements = frame.elements.slice(0, 80).flatMap(e => {
+    if (e.sensitive || PROTECTED_BROWSER_LABEL_RE.test((e.role + " " + e.label).normalize("NFKC")) ||
+      !/^[\w-]{1,40}$/.test(e.ref) || !/^[a-z-]{1,32}$/i.test(e.role) || duplicates.has(e.ref)) return [];
+    return [{ ref: e.ref, role: e.role, label: cleanBrowserText(e.label) }];
+  });
+  return { url: sanitizeBrowserUrl(frame.url), title: cleanBrowserText(frame.title), elements };
+}
 
 function schema(properties: Obj, required = Object.keys(properties)): Obj {
   return { type: "object", properties, required, additionalProperties: false };
@@ -182,10 +228,11 @@ export function createChatTools(
         const value = await wsSpec.execute(boundRoot, args, ctx.abortSignal, tmp);
         return { value };
       } catch (error) {
+        if (ctx.abortSignal.aborted) throw error;
         if (error instanceof RuntimeError || error instanceof ToolError) {
-          return { value: { denied: true, code: error.code, reason: error.message } };
+          return { value: { ok: false, denied: true, code: error.code, reason: error.message, error: safeErrorText(error) } };
         }
-        throw error;
+        return { value: { ok: false, error: safeErrorText(error) } };
       }
     }
 
@@ -217,92 +264,127 @@ export function createChatTools(
     }
 
     if (name === "pi.browser.open" || name === "pi.browser.snapshot" || name === "pi.browser.act") {
-      if (!store.toolsPolicy().builtinBrowser) return { value: { denied: true, reason: "browser_disabled" } };
-      if (!engines.browser) return { value: { denied: true, reason: "browser_unavailable" } };
-      if (name === "pi.browser.open") {
-        const url = asText(args.url, "url", 2048);
-        if (!(await requireApproval(run, name, args, ctx.abortSignal))) return { value: { denied: true, reason: "owner_denied" } };
-        let rec = browsers.get(run.id);
-        if (!rec) {
-          const dir = join(writerRoot, "pi-tmp", "browser-" + ctx.execSessionId);
-          mkdirSync(dir, { recursive: true, mode: 0o700 });
-          const offline = process.env[product.envPrefix + "OFFLINE"] === "1";
-          const port = engines.browser.launch({ dataDir: dir, signal: ctx.abortSignal, fixedProxy, offline });
-          rec = { port, revision: null, dir };
-          browsers.set(run.id, rec);
+      if (!store.toolsPolicy().builtinBrowser) return { value: { ok: false, denied: true, reason: "browser_disabled" } };
+      if (!engines.browser) return { value: { ok: false, denied: true, reason: "browser_unavailable" } };
+      let createdHere = false;
+      try {
+        if (name === "pi.browser.open") {
+          const url = asText(args.url, "url", 2048);
+          if (!(await requireApproval(run, name, args, ctx.abortSignal))) return { value: { ok: false, denied: true, reason: "owner_denied" } };
+          let rec = browsers.get(run.id);
+          if (!rec) {
+            const dir = join(dirname(ctx.workspaceRoot), "browser");
+            rmSync(dir, { recursive: true, force: true });
+            mkdirSync(dir, { recursive: true, mode: 0o700 });
+            const offline = process.env[product.envPrefix + "OFFLINE"] === "1";
+            const port = engines.browser.launch({ dataDir: dir, signal: ctx.abortSignal, fixedProxy, offline });
+            rec = { port, revision: null, dir };
+            browsers.set(run.id, rec);
+            createdHere = true;
+          }
+          const frame = await rec.port.perform({ kind: "open", url }, null, ctx.abortSignal);
+          rec.revision = frame.revision;
+          const blocked = challenge(frame);
+          if (blocked) return { value: { blocked: true, reason: blocked, title: cleanBrowserText(frame.title) } };
+          return { value: sanitizeBrowserFrame(frame) };
         }
-        const frame = await rec.port.perform({ kind: "open", url }, null, ctx.abortSignal);
+        const rec = browsers.get(run.id);
+        if (!rec) return { value: { ok: false, denied: true, reason: "no_browser_open" } };
+        if (name === "pi.browser.snapshot") {
+          const frame = await rec.port.perform({ kind: "snapshot" }, rec.revision, ctx.abortSignal);
+          rec.revision = frame.revision;
+          const blocked = challenge(frame);
+          if (blocked) return { value: { blocked: true, reason: blocked, title: cleanBrowserText(frame.title) } };
+          return { value: sanitizeBrowserFrame(frame) };
+        }
+        if (!(await requireApproval(run, name, args, ctx.abortSignal))) return { value: { ok: false, denied: true, reason: "owner_denied" } };
+        const kind = args.kind === "click" || args.kind === "type" ? args.kind : null;
+        if (!kind) throw new RuntimeError("invalid_browser_action", "bad_request");
+        const ref = asText(args.ref, "ref", 128);
+        const action = kind === "click"
+          ? { kind: "click" as const, ref }
+          : { kind: "type" as const, ref, text: asText(args.text, "text", 2048) };
+        const frame = await rec.port.perform(action, rec.revision, ctx.abortSignal);
         rec.revision = frame.revision;
         const blocked = challenge(frame);
-        if (blocked) return { value: { blocked: true, reason: blocked, title: frame.title } };
-        return { value: { url: frame.url, title: frame.title, elements: frame.elements.slice(0, 80) } };
+        if (blocked) return { value: { blocked: true, reason: blocked, title: cleanBrowserText(frame.title) } };
+        return { value: sanitizeBrowserFrame(frame) };
+      } catch (error) {
+        if (createdHere) {
+          const b = browsers.get(run.id);
+          if (b) {
+            browsers.delete(run.id);
+            await b.port.close().catch(() => {});
+            rmSync(b.dir, { recursive: true, force: true });
+          }
+        }
+        if (ctx.abortSignal.aborted) throw error;
+        if (error instanceof RuntimeError || error instanceof ToolError) {
+          return { value: { ok: false, denied: true, code: error.code, reason: error.message, error: safeErrorText(error) } };
+        }
+        return { value: { ok: false, error: safeErrorText(error) } };
       }
-      const rec = browsers.get(run.id);
-      if (!rec) return { value: { denied: true, reason: "no_browser_open" } };
-      if (name === "pi.browser.snapshot") {
-        const frame = await rec.port.perform({ kind: "snapshot" }, rec.revision, ctx.abortSignal);
-        rec.revision = frame.revision;
-        const blocked = challenge(frame);
-        if (blocked) return { value: { blocked: true, reason: blocked, title: frame.title } };
-        return { value: { url: frame.url, title: frame.title, elements: frame.elements.slice(0, 80) } };
-      }
-      if (!(await requireApproval(run, name, args, ctx.abortSignal))) return { value: { denied: true, reason: "owner_denied" } };
-      const kind = args.kind === "click" || args.kind === "type" ? args.kind : null;
-      if (!kind) throw new RuntimeError("invalid_browser_action", "bad_request");
-      const ref = asText(args.ref, "ref", 128);
-      const action = kind === "click"
-        ? { kind: "click" as const, ref }
-        : { kind: "type" as const, ref, text: asText(args.text, "text", 2048) };
-      const frame = await rec.port.perform(action, rec.revision, ctx.abortSignal);
-      rec.revision = frame.revision;
-      return { value: { url: frame.url, title: frame.title, elements: frame.elements.slice(0, 80) } };
     }
 
     if (name === "pi.desktop.screen" || name === "pi.desktop.input") {
-      if (!store.toolsPolicy().assistantDesktop) return { value: { denied: true, reason: "desktop_disabled" } };
-      if (!engines.desktop) return { value: { denied: true, reason: "desktop_unavailable" } };
+      if (!store.toolsPolicy().assistantDesktop) return { value: { ok: false, denied: true, reason: "desktop_disabled" } };
+      if (!engines.desktop) return { value: { ok: false, denied: true, reason: "desktop_unavailable" } };
       let handle = desktops.get(run.id);
-      if (!handle) {
-        if (!(await requireApproval(run, name, args, ctx.abortSignal))) return { value: { denied: true, reason: "owner_denied" } };
-        const identity = Object.freeze({
-          name: product.desktopPrefix + createHash("sha256").update(JSON.stringify([store.instanceId, ctx.execSessionId])).digest("hex").slice(0, 32),
-          vmName: product.vmName, wslName: product.wslName,
-        });
-        handle = engines.desktop.create(identity, ctx.abortSignal);
-        desktops.set(run.id, handle);
-        try { await handle.ready(ctx.abortSignal); } catch (error) {
-          desktops.delete(run.id);
-          await handle.close().catch(() => {});
-          if (error instanceof ToolError) return { value: { denied: true, code: error.code, reason: error.message } };
-          throw error;
-        }
-      }
-      const driver = handle.driver;
+      let approvedThisCall = false;
       try {
+        const parsedAction = name === "pi.desktop.input" ? parseDesktopInput(args) : null;
+        if (!handle) {
+          if (!(await requireApproval(run, name, args, ctx.abortSignal))) return { value: { ok: false, denied: true, reason: "owner_denied" } };
+          approvedThisCall = true;
+          const identity = Object.freeze({
+            name: product.desktopPrefix + createHash("sha256").update(JSON.stringify([store.instanceId, ctx.execSessionId])).digest("hex").slice(0, 32),
+            vmName: product.vmName, wslName: product.wslName,
+          });
+          handle = engines.desktop.create(identity, ctx.abortSignal);
+          desktops.set(run.id, handle);
+          try { await handle.ready(ctx.abortSignal); } catch (error) {
+            desktops.delete(run.id);
+            await handle.close().catch(() => {});
+            throw error;
+          }
+        }
+        const driver = handle.driver;
         if (driver.refresh) await driver.refresh(ctx.abortSignal, false);
         const focus = driver.inspect();
         if (name === "pi.desktop.screen") {
           checkFocus(focus);
           const screen = await driver.screen(focus.generation, ctx.abortSignal);
-          return { value: { display: screen.display, elements: screen.elements } };
+          return {
+            value: {
+              ...(focus.application ? { application: focus.application } : {}),
+              ...(focus.title ? { title: focus.title } : {}),
+              display: screen.display,
+              elements: screen.elements,
+            },
+          };
         }
-        const action = parseDesktopInput(args);
+        const action = parsedAction!;
         checkFocus(focus, action);
-        if (!(await requireApproval(run, name, args, ctx.abortSignal))) return { value: { denied: true, reason: "owner_denied" } };
+        if (!approvedThisCall && !(await requireApproval(run, name, args, ctx.abortSignal))) {
+          return { value: { ok: false, denied: true, reason: "owner_denied" } };
+        }
         if (driver.refresh) await driver.refresh(ctx.abortSignal, true);
         const rechecked = driver.inspect();
         checkFocus(rechecked, action);
-        if (rechecked.generation !== focus.generation) return { value: { denied: true, reason: "focus_changed" } };
+        if (rechecked.generation !== focus.generation) return { value: { ok: false, denied: true, reason: "focus_changed" } };
         return { value: await driver.input(action, rechecked.generation, ctx.abortSignal) };
       } catch (error) {
-        if (error instanceof ToolError) return { value: { denied: true, code: error.code, reason: error.message } };
-        throw error;
+        if (ctx.abortSignal.aborted) throw error;
+        if (error instanceof RuntimeError || error instanceof ToolError) {
+          return { value: { ok: false, denied: true, code: error.code, reason: error.message, error: safeErrorText(error) } };
+        }
+        return { value: { ok: false, error: safeErrorText(error) } };
       }
     }
 
     if (name === "pi.host.screen" || name === "pi.host.input") {
-      if (!store.toolsPolicy().hostControl) return { value: { denied: true, reason: "host_disabled" } };
-      if (!engines.host) return { value: { denied: true, reason: "host_unavailable" } };
+      if (!store.toolsPolicy().hostControl) return { value: { ok: false, denied: true, reason: "host_disabled" } };
+      if (!engines.host) return { value: { ok: false, denied: true, reason: "host_unavailable" } };
       const driver = engines.host;
       const release = driver.reserve?.() ?? (() => {});
       try {
@@ -315,21 +397,41 @@ export function createChatTools(
         }
         const action = parseInput(args);
         checkFocus(focus, action);
-        if (!(await requireApproval(run, name, args, ctx.abortSignal))) return { value: { denied: true, reason: "owner_denied" } };
+        if (!(await requireApproval(run, name, args, ctx.abortSignal))) return { value: { ok: false, denied: true, reason: "owner_denied" } };
         if (driver.refresh) await driver.refresh(ctx.abortSignal, true);
         const rechecked = driver.inspect();
         checkFocus(rechecked, action);
-        if (rechecked.generation !== focus.generation) return { value: { denied: true, reason: "focus_changed" } };
+        if (rechecked.generation !== focus.generation) return { value: { ok: false, denied: true, reason: "focus_changed" } };
         return { value: await driver.input(action, rechecked.generation, ctx.abortSignal) };
       } catch (error) {
-        if (error instanceof ToolError) return { value: { denied: true, code: error.code, reason: error.message } };
-        throw error;
+        if (ctx.abortSignal.aborted) throw error;
+        if (error instanceof RuntimeError || error instanceof ToolError) {
+          return { value: { ok: false, denied: true, code: error.code, reason: error.message, error: safeErrorText(error) } };
+        }
+        return { value: { ok: false, error: safeErrorText(error) } };
       } finally {
         release();
       }
     }
 
     throw new CompanyError("denied", "Unknown chat tool");
+  }
+
+  async function reconcilePolicy(policy: Readonly<{ builtinBrowser: boolean; assistantDesktop: boolean }>) {
+    const tasks: Promise<unknown>[] = [];
+    if (!policy.builtinBrowser && browsers.size) {
+      for (const [id, b] of browsers) {
+        browsers.delete(id);
+        tasks.push(b.port.close().catch(() => {}).finally(() => rmSync(b.dir, { recursive: true, force: true })));
+      }
+    }
+    if (!policy.assistantDesktop && desktops.size) {
+      for (const [id, d] of desktops) {
+        desktops.delete(id);
+        tasks.push(d.close().catch(() => {}));
+      }
+    }
+    if (tasks.length) await Promise.allSettled(tasks);
   }
 
   async function finishRun(runId: RunId) {
@@ -357,6 +459,7 @@ export function createChatTools(
     specialistHostTools,
     hasChatTool: (name: string) => chatToolNames.has(name),
     invokeChatTool,
+    reconcilePolicy,
     finishRun,
     close,
   });

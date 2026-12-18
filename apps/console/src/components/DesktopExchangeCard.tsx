@@ -2,11 +2,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { DesktopExchangeFile, DesktopFileList, DesktopFilePull } from "@pios/contracts";
 import { desktopError } from "../api/desktop-format.ts";
 import { isConsoleApiError } from "../api/ipc-errors.ts";
-import { triggerBase64Download } from "../state/console-helpers.ts";
+import { saveBase64File } from "../api/native-bridge.ts";
 import type { DesktopActions } from "../state/useDesktopActions.ts";
 
 const MAX_EXCHANGE_BYTES = 12 * 1024 * 1024;
-const SAFE_IMG_DATA_URL_RE = /^data:image\/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+$/;
+const SAFE_IMG_DATA_URL_RE = /^data:image\/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+$/i;
 
 function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -151,6 +151,19 @@ export function DesktopExchangeCard({ actions }: DesktopExchangeCardProps) {
     }
   };
 
+  const handleSavePreview = async () => {
+    if (!preview) return;
+    const res = await saveBase64File(preview.name, preview.mediaType, preview.dataBase64);
+    if (res.saved) {
+      setFeedback({
+        tone: "ok",
+        text: res.path ? `已保存到本地：${res.path}` : `已保存「${preview.name}」到本地。`,
+      });
+    } else if (!res.cancelled) {
+      setFeedback({ tone: "warn", text: `保存「${preview.name}」失败，请稍后重试。` });
+    }
+  };
+
   const safePreviewImg = preview?.imageDataUrl && SAFE_IMG_DATA_URL_RE.test(preview.imageDataUrl)
     ? preview.imageDataUrl
     : null;
@@ -286,7 +299,7 @@ export function DesktopExchangeCard({ actions }: DesktopExchangeCardProps) {
               <button
                 type="button"
                 className="btn btn-sm btn-primary"
-                onClick={() => triggerBase64Download(preview.dataBase64, preview.name, preview.mediaType)}
+                onClick={() => void handleSavePreview()}
               >
                 保存到本地
               </button>

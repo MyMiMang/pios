@@ -1,7 +1,7 @@
 export { resolveDataRoot, type Fixture } from "./root.ts";
 export { acquireWriter, assertWriter, companyFile, writerFixtureBase, type Writer, type WriterInfo } from "./writer.ts";
 export {
-  assertCleanSyntax, assertNamesAllowed, below, controlConflictWarning, entry, guardPath, verifyChain,
+  assertCleanSyntax, assertNamesAllowed, below, controlConflictWarning, entry, guardPath, isForeignProductName, verifyChain,
   type GuardContext,
 } from "./hard-guard/index.ts";
 export { createHousekeeping } from "./housekeeping.ts";

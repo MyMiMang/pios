@@ -16,13 +16,40 @@ const EXT_MIME_MAP: Readonly<Record<string, string>> = {
   xml: "application/xml",
   js: "text/plain",
   mjs: "text/plain",
+  cjs: "text/plain",
   ts: "text/plain",
   tsx: "text/plain",
   jsx: "text/plain",
   py: "text/plain",
+  rs: "text/plain",
+  go: "text/plain",
+  java: "text/plain",
+  c: "text/plain",
+  cpp: "text/plain",
+  cc: "text/plain",
+  cxx: "text/plain",
+  h: "text/plain",
+  hpp: "text/plain",
+  sh: "text/plain",
+  zsh: "text/plain",
+  bash: "text/plain",
+  toml: "text/plain",
+  swift: "text/plain",
+  kt: "text/plain",
+  kts: "text/plain",
+  rb: "text/plain",
+  php: "text/plain",
+  vue: "text/plain",
+  svelte: "text/plain",
+  ini: "text/plain",
+  cfg: "text/plain",
+  conf: "text/plain",
+  dockerfile: "text/plain",
   html: "text/plain",
   htm: "text/plain",
   css: "text/plain",
+  scss: "text/plain",
+  less: "text/plain",
   sql: "text/plain",
   log: "text/plain",
   pdf: "application/pdf",
@@ -36,20 +63,31 @@ const EXT_MIME_MAP: Readonly<Record<string, string>> = {
   xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
 };
 
+const TEXT_FILENAMES: ReadonlySet<string> = new Set([
+  "dockerfile",
+  "makefile",
+  "gemfile",
+  "procfile",
+  "vagrantfile",
+  "cmakelists.txt",
+]);
+
 const TEXT_MIME_RE = /^(?:text\/|application\/(?:json|xml|yaml|x-yaml|javascript|typescript|[\w.-]+\+json)|image\/svg\+xml)/i;
 
 export function inferSafeMimeType(fileName: string, browserType: string): string {
   const cleanBrowser = browserType.split(";")[0]?.trim().toLowerCase() ?? "";
   if (/^[a-z0-9][a-z0-9!#$&^_.+-]{0,63}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,63}$/.test(cleanBrowser)) {
     if (cleanBrowser === "text/html") return "text/plain";
-    return cleanBrowser;
+    if (cleanBrowser !== "application/octet-stream") return cleanBrowser;
   }
-  const dot = fileName.lastIndexOf(".");
-  if (dot > 0 && dot < fileName.length - 1) {
-    const ext = fileName.slice(dot + 1).toLowerCase();
+  const baseName = fileName.split(/[\\/]/).pop()?.trim().toLowerCase() ?? "";
+  if (TEXT_FILENAMES.has(baseName)) return "text/plain";
+  const dot = baseName.lastIndexOf(".");
+  if (dot > 0 && dot < baseName.length - 1) {
+    const ext = baseName.slice(dot + 1);
     if (EXT_MIME_MAP[ext]) return EXT_MIME_MAP[ext];
   }
-  return "application/octet-stream";
+  return cleanBrowser === "application/octet-stream" ? cleanBrowser : "application/octet-stream";
 }
 
 export function sanitizeImportFileName(rawName: string): string | null {

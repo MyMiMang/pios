@@ -1,5 +1,5 @@
 import { crc32, inflateRawSync } from "node:zlib";
-import { assertCleanSyntax, assertNamesAllowed } from "../../platform/src/index.ts";
+import { isForeignProductName } from "../../platform/src/index.ts";
 import { RuntimeError } from "../../runtime/src/index.ts";
 
 export const MAX_SKILL_ZIP_BYTES = 4 * 1024 * 1024;
@@ -32,6 +32,39 @@ function findEocd(buf: Buffer): number {
     }
   }
   return -1;
+}
+
+const BLOCKED_SKILL_DIRS = new Set([
+  "__macosx", ".git", ".ssh", ".aws", ".gnupg", ".kube", ".docker", ".pi", ".agents",
+  ".codex", ".claude", ".gemini", "keychains", ".password-store",
+]);
+const BLOCKED_SKILL_FILES = new Set([
+  ".ds_store", "thumbs.db", ".env", ".npmrc", ".netrc", ".git-credentials",
+  ".vault-token", "known_hosts", "authorized_keys", "application_default_credentials.json",
+]);
+const SAFE_ENV_TEMPLATE_RE = /^\.env\.(?:example|sample|template|dist)$/i;
+
+export function assertSafeSkillRelPath(raw: string): void {
+  if (!raw || raw.length > 512 || raw.includes("\0") || raw.includes("\\") ||
+    raw.startsWith("/") || /^[a-zA-Z]:/.test(raw) || raw.endsWith("/") || raw.includes("//")) {
+    throw new Error("Invalid skill path");
+  }
+  const parts = raw.split("/");
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i]!;
+    if (!part || part === "." || part === ".." || /[\u0000-\u001f\u007f\p{Cf}\u202a-\u202e\u2066-\u2069]/u.test(part)) {
+      throw new Error("Unsafe skill path segment");
+    }
+    const lower = part.normalize("NFKC").toLowerCase();
+    const isLeaf = i === parts.length - 1;
+    if (isForeignProductName(part) || BLOCKED_SKILL_DIRS.has(lower) || lower.startsWith("._")) {
+      throw new Error("Blocked skill directory");
+    }
+    if (BLOCKED_SKILL_FILES.has(lower) || (lower.startsWith(".env.") && !SAFE_ENV_TEMPLATE_RE.test(lower)) ||
+      /^id_(?:rsa|ed25519|ecdsa)$/.test(lower) || (isLeaf && /\.(?:pem|pfx|p12|key)$/.test(lower))) {
+      throw new Error("Blocked skill secret file");
+    }
+  }
 }
 
 function isIgnoredMacArtifact(normalized: string): boolean {
@@ -180,8 +213,7 @@ export function unpackSkillZip(buf: Buffer): UnpackedSkillZip {
   const files: ExtractedZipEntry[] = [];
   for (const item of unwrapped) {
     try {
-      assertCleanSyntax(item.path, true);
-      assertNamesAllowed(item.path);
+      assertSafeSkillRelPath(item.path);
     } catch {
       fail();
     }

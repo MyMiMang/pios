@@ -263,7 +263,7 @@ const limit = 8 * 1024 * 1024;
 type Event = Readonly<{ event: string; data: Obj }>;
 /** Decode only complete SSE records. Multiline data, UTF-8 chunk boundaries and keepalives are supported. */
 export async function* streamRecords(response: IncomingMessage): AsyncGenerator<Event> {
-  const mime = response.headers["content-type"]?.split(";")[0]?.trim();
+  const mime = response.headers["content-type"]?.split(";")[0]?.trim().toLowerCase();
   ensure(mime === "text/event-stream" || mime === "application/json", "invalid_content_type");
   let buffer = "", bytes = 0, event = "", data: string[] = [];
   const decode = new TextDecoder("utf-8", { fatal: true });

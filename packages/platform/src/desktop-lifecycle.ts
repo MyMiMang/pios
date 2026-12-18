@@ -282,7 +282,12 @@ export function createDesktopLifecycle(writer: Writer, fixture?: DesktopCli | De
         activeLaunch = box.launch;
         inputGateOpen = true;
         update({ state: "running", detail: readyDetail, hasData: true, takenOver: false });
-        await exchange.syncStagedToContainer(cli, box.id).catch(() => {});
+        try {
+          await exchange.syncStagedToContainer(cli, box.id);
+        } catch (syncError) {
+          const code: ErrorCode = syncError instanceof DesktopError ? syncError.code : "unavailable";
+          update({ error: code, detail: "独立助理电脑已开机，但待同步文件未能全部写入桌面，请稍后重试" });
+        }
       } catch (error) {
         await Promise.allSettled([nextGuest?.close(), nextViewer?.close()]);
         throw error;

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { WorkspaceDirView } from "@pios/contracts";
+import { hasNativeShell, pickNativeDirectory } from "../api/native-bridge.ts";
 import type { ActionResult } from "../state/usePiSettingsActions.ts";
 
 interface WorkspaceDirCardProps {
@@ -16,7 +17,9 @@ export function WorkspaceDirCard({
   onSave,
 }: WorkspaceDirCardProps) {
   const [pathDraft, setPathDraft] = useState("");
+  const [picking, setPicking] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const nativeShell = hasNativeShell();
 
   useEffect(() => {
     void onRefresh();
@@ -44,6 +47,21 @@ export function WorkspaceDirCard({
     const res = await onSave(null);
     if (res.ok) setPathDraft("");
     else setErrorMsg(res.message);
+  };
+
+  const handlePickDirectory = async () => {
+    if (busy || picking) return;
+    setPicking(true);
+    try {
+      const picked = await pickNativeDirectory();
+      if (!picked) return;
+      setPathDraft(picked);
+      setErrorMsg(null);
+      const res = await onSave(picked);
+      if (!res.ok) setErrorMsg(res.message);
+    } finally {
+      setPicking(false);
+    }
   };
 
   return (
@@ -98,11 +116,22 @@ export function WorkspaceDirCard({
                 }
               }}
             />
+            {nativeShell && (
+              <button
+                type="button"
+                id="btn-workspace-dir-pick"
+                className="btn btn-sm btn-soft"
+                disabled={busy || picking}
+                onClick={() => void handlePickDirectory()}
+              >
+                {picking ? "选择中…" : "选择文件夹…"}
+              </button>
+            )}
             <button
               type="button"
               id="btn-workspace-dir-save"
               className="btn btn-sm btn-primary"
-              disabled={busy || !pathDraft.trim()}
+              disabled={busy || picking || !pathDraft.trim()}
               onClick={() => void handleSave()}
             >
               {busy ? "保存中…" : "保存目录"}

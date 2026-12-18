@@ -5,6 +5,7 @@ import type {
   SkillSummary, ToolCapabilities, ToolPolicy, VersionId, WorkerScene,
 } from "@pios/contracts";
 import { deriveExecutiveModelCatalog, formatModelWithThinking } from "./catalog.ts";
+import { formatRunFailureText, isCancelledRun, isDirectDepartmentMessage } from "./chat-format.ts";
 import { collectPrivateScopeOptions } from "./learning-format.ts";
 import {
   formatBrowserStateInfo, formatLastToolSummary, formatWorkerStatusTag, formatWorkerStepText,
@@ -270,18 +271,14 @@ export function projectHostSnapshot(params: {
     }
   }
 
-  const deptProfileHeads = new Set<VersionId>();
-  for (const dept of snapshot.departments) {
-    deptProfileHeads.add(dept.head.profileHead);
-    for (const sp of dept.specialists) deptProfileHeads.add(sp.profileHead);
-  }
+  const currentSegmentMsgIds = new Set<MessageId>(snapshot.messages.map(m => m.id));
   const attachedMissionIds = new Set<string>();
   const attachedApprovalIds = new Set<string>();
   const chat: ChatItem[] = [];
 
   for (const msg of snapshot.messages) {
     // Keep direct role-targeted messages in the department direct-chat panel instead of main chat.
-    if (deptProfileHeads.has(msg.executiveRoleVersionId) && msg.executiveRoleVersionId !== snapshot.executive.profileHead) {
+    if (isDirectDepartmentMessage(msg, snapshot)) {
       continue;
     }
     const fileLabels = msg.attachments.map(attId => {
@@ -327,16 +324,15 @@ export function projectHostSnapshot(params: {
       const resInfo = messageResults[msg.id];
       const latestRun = liveRun ?? resInfo?.runs.at(-1);
       if (latestRun && (latestRun.state === "failed" || latestRun.state === "cancelled")) {
+        const cancelled = isCancelledRun(latestRun);
         chat.push({
           id: `err-${msg.id}`,
           messageId: msg.id,
           role: "gm",
           time: fmtHHMM(latestRun.createdAt),
-          text: latestRun.state === "cancelled"
-            ? "这条回复已中途停下。"
-            : "刚才连接模型渠道时没能拿到完整回复，请检查渠道或账号设置后再试。",
+          text: cancelled ? "这条回复已中途停下。" : formatRunFailureText(latestRun.failureKey),
           gmModelLabel: formatModelWithThinking(msg.executiveModelSnapshot, catalog),
-          isError: true,
+          isError: !cancelled,
         });
       } else if (linkedMission) {
         attachedMissionIds.add(linkedMission.id);
@@ -383,20 +379,22 @@ export function projectHostSnapshot(params: {
     });
   }
 
-  for (const m of snapshot.missions) {
-    if (attachedMissionIds.has(m.id)) continue;
-    const pendingApproval = approvals.find(
-      a => a.missionId === m.id && a.state === "pending" && !attachedApprovalIds.has(a.id),
-    );
-    if (pendingApproval) attachedApprovalIds.add(pendingApproval.id);
-    chat.push({
-      id: `active-mission-${m.id}`,
-      role: "gm",
-      time: missionNotes[m.id]?.updatedAt ?? "",
-      text: `进行中的事项：${m.title}`,
-      missionId: m.id,
-      ...(pendingApproval ? { approvalId: pendingApproval.id } : {}),
-    });
+  if (currentSegmentMsgIds.size > 0) {
+    for (const m of snapshot.missions) {
+      if (attachedMissionIds.has(m.id) || !currentSegmentMsgIds.has(m.sourceMessageId)) continue;
+      const pendingApproval = approvals.find(
+        a => a.missionId === m.id && a.state === "pending" && !attachedApprovalIds.has(a.id),
+      );
+      if (pendingApproval) attachedApprovalIds.add(pendingApproval.id);
+      chat.push({
+        id: `active-mission-${m.id}`,
+        role: "gm",
+        time: missionNotes[m.id]?.updatedAt ?? "",
+        text: `进行中的事项：${m.title}`,
+        missionId: m.id,
+        ...(pendingApproval ? { approvalId: pendingApproval.id } : {}),
+      });
+    }
   }
 
   const scenes: Record<string, SpecialistScene> = {};
@@ -533,6 +531,7 @@ export function projectHostSnapshot(params: {
     workerScenes,
     completedFinalArtifactIds: [...completedFinalSet],
     snapshot,
+    messageResults: { ...messageResults },
     artifacts: mergedArtifacts,
     missionTrees,
     unresolvedEffects,

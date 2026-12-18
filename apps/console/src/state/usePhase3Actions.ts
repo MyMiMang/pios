@@ -3,8 +3,9 @@ import type {
   EvolutionEffectView, ExtChannelInput, ExtChannelView, MessageId, RoleId, RoutineInput,
   RoutineView, VoiceConfigPatch, VoiceConfigView,
 } from "@pios/contracts";
+import { formatRunFailureText, isCancelledRun } from "../api/chat-format.ts";
 import { isConsoleApiError } from "../api/ipc-errors.ts";
-import type { ConsoleProjection, ConsoleTransport } from "../api/types.ts";
+import type { ConsoleProjection, ConsoleTransport, StreamDraft } from "../api/types.ts";
 import { makeClientId } from "./console-helpers.ts";
 import type { ActionResult } from "./usePiSettingsActions.ts";
 
@@ -14,13 +15,18 @@ export interface DirectChatTurn {
   readonly messageId: MessageId | null;
   readonly prompt: string;
   readonly reply: string | null;
+  readonly errorText?: string | null;
+  readonly isError?: boolean;
   readonly createdAt: number;
   readonly pending: boolean;
+  readonly sawActive?: boolean;
 }
 
 interface UsePhase3ActionsParams {
   readonly transport: ConsoleTransport | null;
   readonly initialized: boolean;
+  readonly data?: ConsoleProjection | null;
+  readonly activeStreams?: readonly StreamDraft[];
   readonly setData: Dispatch<SetStateAction<ConsoleProjection | null>>;
   readonly syncSelectionDefaults: (proj: ConsoleProjection) => void;
   readonly showToast: (msg: string) => void;
@@ -33,6 +39,8 @@ const VALID_BASE64_RE = /^[A-Za-z0-9+/=\s]+$/;
 export function usePhase3Actions({
   transport,
   initialized,
+  data = null,
+  activeStreams = [],
   setData,
   syncSelectionDefaults,
   showToast,
@@ -55,15 +63,21 @@ export function usePhase3Actions({
   const [directSendingRoleId, setDirectSendingRoleId] = useState<RoleId | null>(null);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const speakTokenRef = useRef(0);
   const p3 = transport?.phase3 ?? null;
 
-  const stopAudio = useCallback(() => {
+  const stopAudio = useCallback((notifyHost = true) => {
+    speakTokenRef.current += 1;
     if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current = null;
     }
     setSpeakingId(null);
-  }, []);
+    setVoiceBusyKey(prev => (prev?.startsWith("speak:") ? null : prev));
+    if (notifyHost && p3) {
+      void p3.stopVoice().catch(() => {});
+    }
+  }, [p3]);
 
   const refreshVoiceConfig = useCallback(async (): Promise<VoiceConfigView | null> => {
     if (!p3) return null;
@@ -122,7 +136,62 @@ export function usePhase3Actions({
     if (initialized) void refreshEvolutionEffects();
   }, [p3, initialized, refreshVoiceConfig, refreshEvolutionEffects]);
 
-  useEffect(() => () => { stopAudio(); }, [stopAudio]);
+  useEffect(() => () => { stopAudio(false); }, [stopAudio]);
+
+  // Converge pending directTurns once snapshot/replies/results/streams settle.
+  useEffect(() => {
+    if (!data) return;
+    const { snapshot, messageResults } = data;
+    setDirectTurns(prev => {
+      if (!prev.some(t => t.pending && t.messageId)) return prev;
+      let changed = false;
+      const next = prev.map(turn => {
+        if (!turn.pending || !turn.messageId) return turn;
+        const msgId = turn.messageId;
+        const reps = snapshot.replies.filter(r => r.messageId === msgId);
+        if (reps.length > 0) {
+          changed = true;
+          return {
+            ...turn,
+            reply: reps.map(r => r.text).filter(Boolean).join("\n\n") || "已处理完成。",
+            errorText: null,
+            isError: false,
+            pending: false,
+          };
+        }
+        const liveRun = snapshot.running.find(r => r.target.kind === "chat" && r.target.messageId === msgId);
+        const liveStream = activeStreams.some(s => s.messageId === msgId);
+        const resInfo = messageResults?.[msgId];
+        const latestRun = liveRun ?? resInfo?.runs.at(-1);
+        if (latestRun && (latestRun.state === "failed" || latestRun.state === "cancelled")) {
+          changed = true;
+          const cancelled = isCancelledRun(latestRun);
+          return {
+            ...turn,
+            pending: false,
+            errorText: cancelled ? "这条回复已中途停下。" : formatRunFailureText(latestRun.failureKey),
+            isError: !cancelled,
+          };
+        }
+        const isActive = Boolean(liveStream || (liveRun && (liveRun.state === "running" || liveRun.state === "queued")));
+        if (isActive && !turn.sawActive) {
+          changed = true;
+          return { ...turn, sawActive: true };
+        }
+        if (!isActive && (turn.sawActive || latestRun?.state === "succeeded")) {
+          changed = true;
+          const outText = resInfo?.outputs.map(o => o.text).filter(Boolean).join("\n\n") || null;
+          return {
+            ...turn,
+            ...(outText ? { reply: outText } : {}),
+            pending: false,
+          };
+        }
+        return turn;
+      });
+      return changed ? next : prev;
+    });
+  }, [data, activeStreams]);
 
   const saveRoutine = useCallback(async (input: RoutineInput): Promise<ActionResult<RoutineView>> => {
     if (!p3) return { ok: false, message: "当前环境暂不支持定时任务。" };
@@ -210,19 +279,21 @@ export function usePhase3Actions({
     const clean = text.trim().slice(0, 1900);
     if (!clean) return false;
     if (speakingId === itemId) {
-      stopAudio();
+      stopAudio(true);
       return true;
     }
-    stopAudio();
+    stopAudio(true);
+    const token = speakTokenRef.current;
     setSpeakingId(itemId);
     setVoiceBusyKey(`speak:${itemId}`);
     try {
       const res = await p3.speakVoice(clean);
+      if (speakTokenRef.current !== token) return true;
       if (res.audioBase64 && res.mediaType && SAFE_AUDIO_MIME_RE.test(res.mediaType) && VALID_BASE64_RE.test(res.audioBase64)) {
         const audio = new Audio(`data:${res.mediaType};base64,${res.audioBase64.replace(/\s+/g, "")}`);
         audioRef.current = audio;
-        audio.onended = () => { if (audioRef.current === audio) stopAudio(); };
-        audio.onerror = () => { if (audioRef.current === audio) stopAudio(); };
+        audio.onended = () => { if (audioRef.current === audio) stopAudio(false); };
+        audio.onerror = () => { if (audioRef.current === audio) stopAudio(false); };
         await audio.play();
       } else {
         setSpeakingId(null);
@@ -232,11 +303,14 @@ export function usePhase3Actions({
       }
       return true;
     } catch (err) {
-      stopAudio();
+      if (speakTokenRef.current !== token) return true;
+      stopAudio(false);
       await handleApiError(err);
       return false;
     } finally {
-      setVoiceBusyKey(null);
+      if (speakTokenRef.current === token) {
+        setVoiceBusyKey(prev => (prev === `speak:${itemId}` ? null : prev));
+      }
     }
   }, [p3, speakingId, stopAudio, transport?.mode, showToast, handleApiError]);
 

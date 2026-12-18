@@ -166,7 +166,7 @@ function referenceLibrary(root: Resolve, instance: string) {
     if (ids(dir).length >= 200) throw new ImportError("conflict");
     const id = random(), { name, mediaType } = input, { meta, blob } = paths(dir, id);
     const file = { id, name, mediaType, sizeBytes: bytes.length, sha256: digest(bytes),
-      isText: textPreview(mediaType, bytes, 0).isText, createdAt: Date.now() };
+      isText: textPreview(mediaType, bytes, 0, name).isText, createdAt: Date.now() };
     const created = createExclusive(blob(), bytes);
     try {
       if (!same(created, entry(blob()))) throw new ImportError("integrity_error");
@@ -184,7 +184,7 @@ function referenceLibrary(root: Resolve, instance: string) {
     const { bytes, truncated } = readBytes(blob, maxFile, true);
     if (truncated || bytes.length !== file.sizeBytes || digest(bytes) !== file.sha256)
       throw new ImportError("integrity_error");
-    const preview = textPreview(file.mediaType, bytes, limit);
+    const preview = textPreview(file.mediaType, bytes, limit, file.name);
     if (preview.isText !== file.isText) throw new ImportError("integrity_error");
     const imageDataUrl = imagePreviewDataUrl(file.mediaType, bytes);
     return { ...file, ...preview, ...(imageDataUrl ? { imageDataUrl } : {}) };

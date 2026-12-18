@@ -54,6 +54,55 @@ function mcp(access: McpAccess) {
   return { type: "http", name: product.productId, url, headers };
 }
 
+export function matchesWhitelistedTool(candidate: string, allowed: ReadonlySet<string>): boolean {
+  const trimmed = candidate.trim();
+  if (!trimmed) return false;
+  if (allowed.has(trimmed)) return true;
+  const p = product.productId;
+  for (const prefix of [`mcp__${p}__`, `mcp_${p}_`, `${p}__`, `${p}_`, `${p}:`, `${p}/`]) {
+    if (!trimmed.startsWith(prefix)) continue;
+    const rest = trimmed.slice(prefix.length).trim();
+    if (!rest) continue;
+    if (allowed.has(rest)) return true;
+    const firstToken = /^([A-Za-z0-9_.-]+)(?:$|[\s([{:;,])/.exec(rest)?.[1];
+    if (firstToken && allowed.has(firstToken)) return true;
+  }
+  return false;
+}
+
+function isWhitelistedMcpPermission(params: Obj, allowed: ReadonlySet<string>) {
+  if (!allowed.size || !isObj(params.toolCall)) return false;
+  const tc = params.toolCall;
+  const meta = isObj(tc._meta) ? tc._meta : null;
+  const nestedMeta = meta && isObj(meta.claudeCode) ? meta.claudeCode : null;
+  const structured: string[] = [];
+  for (const value of [tc.toolName, tc.name, meta?.toolName, meta?.mcpToolName, meta?.tool, nestedMeta?.toolName]) {
+    if (typeof value === "string" && value.trim()) structured.push(value);
+  }
+  if (structured.length) {
+    const server = typeof meta?.serverName === "string" ? meta.serverName.trim() : "";
+    return structured.some(name =>
+      matchesWhitelistedTool(name, allowed) || (server === product.productId && allowed.has(name.trim())),
+    );
+  }
+  return typeof tc.title === "string" && matchesWhitelistedTool(tc.title, allowed);
+}
+
+function permissionOutcome(params: Obj, allowed: ReadonlySet<string>) {
+  const choices = options(params.options);
+  const pick = (target: string) => {
+    const match = choices.find(o => o.kind === target || o.optionId === target);
+    return match && typeof match.optionId === "string" && match.optionId ? match.optionId : null;
+  };
+  if (isWhitelistedMcpPermission(params, allowed)) {
+    const allow = pick("allow_once");
+    if (allow) return { outcome: "selected", optionId: allow };
+  }
+  const reject = pick("reject_once");
+  if (reject) return { outcome: "selected", optionId: reject };
+  return { outcome: "cancelled" };
+}
+
 export async function runAcp(ctx: ModelContext, io: AdapterIO, launch: Launch, args: string[], native: boolean) {
   await withBridge(io, async (access, activate) => {
     await runChild(ctx, io, launch, args, async client => {
@@ -73,11 +122,12 @@ export async function runAcp(ctx: ModelContext, io: AdapterIO, launch: Launch, a
       let counts: Usage | undefined;
       activate();
       io.dispatched(false);
+      const allowedTools = new Set(io.tools.map(t => t.name));
       const final = object(await client.request("session/prompt", { sessionId, prompt }, async row => {
         const p = object(row.params ?? {});
         if (row.id != null) {
           if (row.method === "session/request_permission")
-            client.respond(row.id, { outcome: { outcome: "cancelled" } });
+            client.respond(row.id, { outcome: permissionOutcome(p, allowedTools) });
           else client.deny(row.id); // no fs, terminal, login or arbitrary callbacks
           return;
         }

@@ -36,9 +36,10 @@ export function VoiceSettingsCard({ phase3, proxies }: VoiceSettingsCardProps) {
   }, [voiceConfig]);
 
   const busy = phase3.voiceBusyKey !== null;
+  const isPreviewSpeaking = phase3.speakingId === "settings-preview";
   const enabled = voiceConfig?.enabled === true;
   const ttsMode: VoiceTtsMode = voiceConfig?.ttsMode ?? "macos_say";
-  const canPreview = enabled && ttsMode !== "off" && !busy;
+  const canPreview = isPreviewSpeaking || (enabled && ttsMode !== "off" && !busy);
 
   const handleToggleEnabled = () => {
     if (!voiceConfig || busy) return;

@@ -5,13 +5,13 @@ import type {
 } from "@pios/contracts";
 import { CHANNEL_CATALOG, deriveExecutiveModelCatalog, findCatalogModel, formatThinkingLabel } from "../api/catalog.ts";
 import { bootstrapConsoleHost } from "../api/client.ts";
+import { resolveAttachmentFallbackPrompt } from "../api/chat-format.ts";
 import { isConsoleApiError } from "../api/ipc-errors.ts";
+import { saveBase64File } from "../api/native-bridge.ts";
 import type {
   ConsoleProjection, HostGateStatus, NavView, SettingsTab, ThemePref,
 } from "../api/types.ts";
-import {
-  makeClientId, readThemePref, resolveTheme, triggerBase64Download, writeThemeToDom,
-} from "./console-helpers.ts";
+import { makeClientId, readThemePref, resolveTheme, writeThemeToDom } from "./console-helpers.ts";
 import { useDemoActions } from "./useDemoActions.ts";
 import { isLearningTriggerEvent, useHostLiveSync } from "./useHostLiveSync.ts";
 import { useLearningActions } from "./useLearningActions.ts";
@@ -183,6 +183,7 @@ export function useConsoleApp() {
   const runtimeChangedHandlerRef = useRef<() => Promise<void>>(async () => {});
   const hindsightChangedHandlerRef = useRef<() => Promise<void>>(async () => {});
   const chatApprovalHandlerRef = useRef<() => Promise<void>>(async () => {});
+  const refreshSegmentsRef = useRef<() => Promise<unknown>>(async () => {});
 
   const permissions = usePermissionsActions({
     transport: data?.initialized ? transport : null,
@@ -282,18 +283,23 @@ export function useConsoleApp() {
     importedFiles: readonly ImportedFileRef[] = [],
   ): Promise<boolean> => {
     if (!transport || !data) return false;
-    const trimmed = content.trim();
-    if (!trimmed) return false;
-    const targetMission = replyMissionId
-      ? data.snapshot.missions.find(m => m.id === replyMissionId) ?? null
-      : null;
-
     const seenImports = new Set<string>();
     const dedupImports = importedFiles.filter(f => {
       if (seenImports.has(f.id)) return false;
       seenImports.add(f.id);
       return true;
     });
+    const rawTrimmed = content.trim();
+    const hasAttachments = artifactIds.length > 0 || dedupImports.length > 0;
+    if (!rawTrimmed && !hasAttachments) return false;
+    const imgCount = dedupImports.filter(f => f.mediaType.toLowerCase().startsWith("image/")).length;
+    const trimmed = rawTrimmed || resolveAttachmentFallbackPrompt({
+      imageCount: imgCount,
+      fileCount: artifactIds.length + (dedupImports.length - imgCount),
+    });
+    const targetMission = replyMissionId
+      ? data.snapshot.missions.find(m => m.id === replyMissionId) ?? null
+      : null;
     const draftKey = JSON.stringify([
       trimmed,
       targetMission?.id ?? null,
@@ -341,6 +347,7 @@ export function useConsoleApp() {
     try {
       setData(await transport.dispatch({ kind: "segment.turn" }));
       setReplyMissionId(null);
+      void refreshSegmentsRef.current();
       showToast("已翻篇，下面开始新话题");
     } catch (err) {
       await handleApiError(err);
@@ -446,8 +453,9 @@ export function useConsoleApp() {
     }
     try {
       const file = await transport.exportArtifact(id);
-      triggerBase64Download(title, mediaType, file.data);
-      showToast(`已导出 ${title}`);
+      const res = await saveBase64File(title, mediaType, file.data);
+      if (res.saved) showToast(res.path ? `已导出到 ${res.path}` : `已导出 ${title}`);
+      else if (!res.cancelled) showToast(`导出 ${title} 失败，请稍后重试`);
     } catch (err) {
       await handleApiError(err);
     }
@@ -519,14 +527,10 @@ export function useConsoleApp() {
     }
   }, [transport, demoActions, syncSelectionDefaults, showToast, handleApiError]);
 
-  const bumpMemorySync = useCallback(() => {
-    setMemorySyncSeq(n => n + 1);
-  }, []);
-
+  const bumpMemorySync = useCallback(() => setMemorySyncSeq(n => n + 1), []);
   const learning = useLearningActions({
     transport, data, setData, syncSelectionDefaults, showToast, handleApiError, bumpMemorySync,
   });
-
   const modelWorkbench = useModelWorkbenchActions({
     transport, data, setData, changeRuntimeSettings, updateAllowedModels, showToast, handleApiError,
   });
@@ -534,38 +538,32 @@ export function useConsoleApp() {
   runtimeChangedHandlerRef.current = modelWorkbench.handleRuntimeChanged;
 
   const toolsAdmin = useToolsAdminActions({
-    transport,
-    data,
-    setData,
-    syncSelectionDefaults,
-    refreshProjection,
-    refreshScenes,
-    toggleDemoSetting: demoActions.toggleSetting,
-    showToast,
-    handleApiError,
-    onSelectRoleAfterChange: setSelectedRoleId,
-    onSelectImportAfterAdd: setSelectedImportId,
+    transport, data, setData, syncSelectionDefaults, refreshProjection, refreshScenes,
+    toggleDemoSetting: demoActions.toggleSetting, showToast, handleApiError,
+    onSelectRoleAfterChange: setSelectedRoleId, onSelectImportAfterAdd: setSelectedImportId,
   });
   driverChangedHandlerRef.current = toolsAdmin.handleDriverChanged;
 
   const hindsight = useHindsightActions({ transport, showToast });
   hindsightChangedHandlerRef.current = hindsight.handleChanged;
 
+  const clearReplyMission = useCallback(() => setReplyMissionId(null), []);
   const piSession = usePiSessionActions({
-    transport, initialized: Boolean(data?.initialized), setData, syncSelectionDefaults, showToast, handleApiError,
+    transport, initialized: Boolean(data?.initialized), setData, syncSelectionDefaults,
+    onSegmentChanged: clearReplyMission, showToast, handleApiError,
   });
   chatApprovalHandlerRef.current = piSession.refreshChatApprovals;
+  refreshSegmentsRef.current = piSession.refreshSegments;
 
-  const piSettings = usePiSettingsActions({ transport, setData, showToast, handleApiError });
+  const piSettings = usePiSettingsActions({
+    transport, initialized: Boolean(data?.initialized), setData, showToast, handleApiError,
+  });
   const phase3 = usePhase3Actions({
-    transport, initialized: Boolean(data?.initialized), setData, syncSelectionDefaults, showToast, handleApiError,
+    transport, initialized: Boolean(data?.initialized), data, activeStreams, setData, syncSelectionDefaults, showToast, handleApiError,
   });
 
   const openImportInFiles = useCallback((importId: string) => {
-    setFilesTab("imports");
-    setSelectedImportId(importId);
-    setView("files");
-    setMobileDetailOpen(true);
+    setFilesTab("imports"); setSelectedImportId(importId); setView("files"); setMobileDetailOpen(true);
   }, []);
 
   return {
@@ -578,17 +576,14 @@ export function useConsoleApp() {
     replyMissionId, setReplyMissionId, modal, setModal,
     themePref, resolvedTheme, setTheme, toggleLightDark,
     toastMsg, showToast, dismissToast, verifyHost, refreshProjection, refreshScenes,
-    policySavingKey: toolsAdmin.policySavingKey,
-    browserBusyRunId: toolsAdmin.browserBusyRunId,
-    browserReleaseNotice: toolsAdmin.browserReleaseNotice,
-    revisingBusy,
+    policySavingKey: toolsAdmin.policySavingKey, browserBusyRunId: toolsAdmin.browserBusyRunId,
+    browserReleaseNotice: toolsAdmin.browserReleaseNotice, revisingBusy,
     initializeCompany, changeRuntimeSettings, updateAllowedModels,
     configureExecutive, submitChat, turnTopic, pauseMission, resumeMission, cancelMission, confirmEffects,
     respondApproval, acceptArtifact, exportArtifact, pauseAll, resumeAll,
     toggleToolPolicySwitch: toolsAdmin.toggleToolPolicySwitch,
     takeoverHostBrowser: toolsAdmin.takeoverHostBrowser,
     releaseHostBrowser: toolsAdmin.releaseHostBrowser,
-    requestRevision,
-    ...demoActions,
+    requestRevision, ...demoActions,
   };
 }

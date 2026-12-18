@@ -281,6 +281,10 @@ export function createDemoPhase3(deps: {
       return { mode: voiceConfig.ttsMode, ok: true };
     },
 
+    async stopVoice(): Promise<Readonly<{ stopped: boolean }>> {
+      return { stopped: true };
+    },
+
     async transcribeVoice(_audioBase64: string, _mediaType: string): Promise<VoiceTranscribeResult> {
       if (!voiceConfig.enabled || voiceConfig.sttMode === "off") throw new ConsoleApiError("conflict");
       return {

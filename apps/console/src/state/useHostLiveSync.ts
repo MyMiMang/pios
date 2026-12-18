@@ -216,6 +216,7 @@ export function useHostLiveSync({
                 missionId: frame.missionId,
                 ...(frame.roleId ? { roleId: frame.roleId } : {}),
                 ...(frame.roleTitle ? { roleTitle: frame.roleTitle } : {}),
+                ...(frame.segmentId !== undefined ? { segmentId: frame.segmentId } : {}),
                 text: "",
               });
             } else if (frame.kind === "delta") {
@@ -223,6 +224,7 @@ export function useHostLiveSync({
               const prev = drafts.get(key);
               const roleId = frame.roleId ?? prev?.roleId;
               const roleTitle = frame.roleTitle ?? prev?.roleTitle;
+              const segmentId = frame.segmentId !== undefined ? frame.segmentId : prev?.segmentId;
               drafts.set(key, {
                 key,
                 runId: frame.runId,
@@ -231,6 +233,7 @@ export function useHostLiveSync({
                 missionId: frame.missionId ?? prev?.missionId ?? null,
                 ...(roleId ? { roleId } : {}),
                 ...(roleTitle ? { roleTitle } : {}),
+                ...(segmentId !== undefined ? { segmentId } : {}),
                 text: (prev?.text ?? "") + frame.text,
               });
             } else if (frame.kind === "settled") {

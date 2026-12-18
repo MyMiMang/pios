@@ -5,7 +5,8 @@ import { createInterface } from "node:readline";
 import { dirname, join } from "node:path";
 import type { LoadedMcpConfig, McpServerConfig, McpServerEntry } from "@earendil-works/pi-coding-agent";
 import {
-  PRODUCT_MANIFEST as product, type PiMcpExposure, type PiMcpServerInput, type PiMcpServerView, type PiMcpTestResult,
+  PRODUCT_MANIFEST as product, type PiMcpExposure, type PiMcpServerInput, type PiMcpServerView,
+  type PiMcpTestInput, type PiMcpTestResult,
 } from "../../contracts/src/index.ts";
 import { verifyChain, type Writer } from "../../platform/src/index.ts";
 import { RuntimeError } from "../../runtime/src/index.ts";
@@ -34,7 +35,7 @@ export interface PiMcpHub {
   list(): readonly PiMcpServerView[];
   put(input: PiMcpServerInput): PiMcpServerView;
   remove(id: string): Readonly<{ id: string; removed: true }>;
-  test(input: PiMcpServerInput, signal?: AbortSignal): Promise<PiMcpTestResult>;
+  test(input: PiMcpTestInput, signal?: AbortSignal): Promise<PiMcpTestResult>;
   loadPiMcpConfig(): LoadedMcpConfig;
 }
 
@@ -130,18 +131,49 @@ function toView(s: StoredServer): PiMcpServerView {
     ...(s.args !== undefined ? { args: Object.freeze([...s.args]) } : {}),
     ...(s.env ? { envKeys: Object.freeze(Object.keys(s.env).sort()) } : {}),
     ...(s.url !== undefined ? { url: s.url } : {}),
+    ...(s.headers ? { headerKeys: Object.freeze(Object.keys(s.headers).sort()) } : {}),
     exposure: s.exposure,
     enabled: s.enabled,
     ...(s.description ? { description: s.description } : {}),
   });
 }
 
-function toPiConfig(s: StoredServer): McpServerConfig {
+function mcpStdioEnv(writerRoot: string, extra?: Record<string, string>): Record<string, string> {
+  const mcpTmp = join(writerRoot, "pi-tmp");
+  const mcpHome = join(mcpTmp, "mcp-home");
+  mkdirSync(mcpHome, { recursive: true, mode: 0o700 });
+  const sep = process.platform === "win32" ? ";" : ":";
+  const defaults = process.platform === "win32"
+    ? [dirname(process.execPath)]
+    : [
+      dirname(process.execPath),
+      "/opt/homebrew/opt/node@24/bin",
+      "/opt/homebrew/bin",
+      "/usr/local/bin",
+      "/usr/bin",
+      "/bin",
+      "/usr/sbin",
+      "/sbin",
+    ];
+  const path = [...new Set([...defaults, ...(process.env.PATH ?? "").split(sep)].filter(Boolean))].join(sep);
+  return {
+    PATH: path,
+    HOME: mcpHome,
+    USERPROFILE: mcpHome,
+    TMPDIR: mcpTmp,
+    TMP: mcpTmp,
+    TEMP: mcpTmp,
+    LANG: process.env.LANG ?? "en_US.UTF-8",
+    ...(extra ?? {}),
+  };
+}
+
+function toPiConfig(s: StoredServer, writerRoot: string): McpServerConfig {
   if (s.transport === "stdio") {
     return {
       command: s.command!,
       ...(s.args?.length ? { args: [...s.args] } : {}),
-      ...(s.env ? { env: { ...s.env } } : {}),
+      env: s.enabled ? mcpStdioEnv(writerRoot, s.env) : { ...(s.env ?? {}) },
       enabled: s.enabled,
       exposure: s.exposure,
       ...(s.description ? { description: s.description } : {}),
@@ -156,13 +188,12 @@ function toPiConfig(s: StoredServer): McpServerConfig {
   };
 }
 
-async function probeStdioServer(server: StoredServer, signal?: AbortSignal): Promise<PiMcpTestResult> {
+async function probeStdioServer(server: StoredServer, writerRoot: string, signal?: AbortSignal): Promise<PiMcpTestResult> {
   const started = performance.now();
-  const basePath = process.env.PATH || "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin";
   const child = spawn(server.command!, server.args ?? [], {
     stdio: ["pipe", "pipe", "pipe"],
     windowsHide: true,
-    env: { PATH: basePath, LANG: process.env.LANG ?? "en_US.UTF-8", ...(server.env ?? {}) },
+    env: mcpStdioEnv(writerRoot, server.env),
   });
   const rl = createInterface({ input: child.stdout });
   const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
@@ -340,9 +371,22 @@ export function createPiMcpHub(writer: Pick<Writer, "root">): PiMcpHub {
     return Object.freeze({ id: valid, removed: true });
   }
 
-  async function test(input: PiMcpServerInput, signal?: AbortSignal): Promise<PiMcpTestResult> {
-    const normalized = normalizeServer(input);
-    return normalized.transport === "stdio" ? probeStdioServer(normalized, signal) : probeHttpServer(normalized, signal);
+  async function test(input: PiMcpTestInput, signal?: AbortSignal): Promise<PiMcpTestResult> {
+    if (!input || typeof input !== "object") throw new RuntimeError("invalid_mcp_config", "bad_request");
+    const hasExplicitId = typeof input.id === "string" && input.id.trim().length > 0;
+    const normalized = normalizeServer({ ...input, id: hasExplicitId ? input.id!.trim() : "probe-temp" });
+    let target = normalized;
+    if (hasExplicitId) {
+      const prev = loadAll().find(s => s.id === normalized.id);
+      if (prev && prev.transport === normalized.transport) {
+        if (normalized.transport === "stdio" && prev.command === normalized.command && input.env === undefined && prev.env) {
+          target = { ...normalized, env: prev.env };
+        } else if (normalized.transport === "http" && prev.url === normalized.url && input.headers === undefined && prev.headers) {
+          target = { ...normalized, headers: prev.headers };
+        }
+      }
+    }
+    return target.transport === "stdio" ? probeStdioServer(target, writer.root, signal) : probeHttpServer(target, signal);
   }
 
   function loadPiMcpConfig(): LoadedMcpConfig {
@@ -352,7 +396,7 @@ export function createPiMcpHub(writer: Pick<Writer, "root">): PiMcpHub {
     }
     const servers: McpServerEntry[] = all.map(s => ({
       name: s.id,
-      config: toPiConfig(s),
+      config: toPiConfig(s, writer.root),
       source: configPath,
       scope: "global",
     }));

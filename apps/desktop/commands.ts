@@ -47,11 +47,12 @@ const fields: Readonly<Record<BusinessCommand["kind"], string>> = {
   "skills.files": "name", "skills.file.read": "name path", "skills.remove": "name",
   "run.abort": "runId?", "run.steer": "runId text", "run.follow_up": "runId text",
   "segment.list": "", "segment.select": "segmentId", "segment.create": "title?",
+  "segment.rename": "segmentId title", "segment.remove": "segmentId",
   "workspace.dir.get": "", "workspace.dir.set": "path",
   "chat.approvals.list": "", "chat.approval.respond": "id decision note?",
   "mcp.list": "", "mcp.put": "id endpoint token? tools", "mcp.remove": "id", "mcp.test": "id? endpoint token?",
   "mcp.stdio.list": "", "mcp.stdio.put": "id transport command? args? env? url? headers? exposure? enabled? description?",
-  "mcp.stdio.remove": "id", "mcp.stdio.test": "id transport command? args? env? url? headers? exposure? enabled? description?",
+  "mcp.stdio.remove": "id", "mcp.stdio.test": "id? transport command? args? env? url? headers? exposure? enabled? description?",
   "prompts.list": "", "prompts.put": "name description? argumentHint? content", "prompts.remove": "name",
   "department.create": "name charter head", "department.archive": "departmentId expectedRev",
   "role.hire": "departmentId expectedDepartmentRev profile", "role.update": "roleId expectedRev profile",
@@ -68,7 +69,7 @@ const fields: Readonly<Record<BusinessCommand["kind"], string>> = {
   "routine.list": "", "routine.put": "id? name prompt enabled? schedule targetRoleId? notifyChannelId?",
   "routine.toggle": "id enabled", "routine.remove": "id", "routine.run_now": "id",
   "voice.config.get": "", "voice.config.set": "patch",
-  "voice.speak": "text", "voice.transcribe": "audioBase64 mediaType",
+  "voice.speak": "text", "voice.stop": "", "voice.transcribe": "audioBase64 mediaType",
   "ext.channels.list": "", "ext.channels.put": "channel",
   "ext.channels.remove": "id", "ext.channels.test": "id", "ext.channels.send": "id text",
   "console.snapshot": "", "department.view": "", "segment.turn": "", "runtime.view": "",
@@ -96,6 +97,11 @@ const fields: Readonly<Record<BusinessCommand["kind"], string>> = {
   "proxy.put": "proxy expectedRevision", "proxy.remove": "proxyId expectedRevision",
 };
 
+const OMIT_IF_NULL = new Set([
+  "compareToId", "runId", "id", "title", "accountId", "layer", "scope", "query", "limit",
+  "targetRoleId", "notifyChannelId",
+]);
+
 function decode(value: unknown): BusinessCommand {
   if (!value || typeof value !== "object" || Object.getPrototypeOf(value) !== Object.prototype ||
     !("kind" in value) || typeof value.kind !== "string" || !Object.hasOwn(fields, value.kind))
@@ -103,21 +109,29 @@ function decode(value: unknown): BusinessCommand {
   const keys = fields[value.kind as BusinessCommand["kind"]].split(" ").filter(Boolean);
   for (const k of Object.keys(value)) if (k !== "kind" && (k.endsWith("?") || (!keys.includes(k) && !keys.includes(k + "?"))))
     throw new CompanyError("bad_request", "Unexpected field");
+  const raw = value as Record<string, unknown>;
+  let normalized: Record<string, unknown> | null = null;
   for (const key of keys) {
     const k = key.replace(/\?$/, "");
-    if (key.endsWith("?") && !Object.hasOwn(value, k)) continue;
-    const v = (value as Record<string, unknown>)[k];
-    if ((key === "proxyId?" || key === "mirror?" || key === "targetRoleId?" || key === "notifyChannelId?") && v === null) continue;
-    if (value.kind === "workspace.dir.set" && k === "path" && v === null) continue;
+    const optional = key.endsWith("?");
+    if (optional && !Object.hasOwn(raw, k)) continue;
+    const v = raw[k];
+    if (optional && (v === undefined || (v === null && OMIT_IF_NULL.has(k)))) {
+      if (!normalized) normalized = { ...raw };
+      delete normalized[k];
+      continue;
+    }
+    if ((key === "proxyId?" || key === "mirror?") && v === null) continue;
+    if (raw.kind === "workspace.dir.set" && k === "path" && v === null) continue;
     if (v == null || (k === "confirm" && v !== true) || (k === "mirror" && typeof v !== "string") ||
       ((k === "check" || k === "takenOver" || k === "enabled" || k === "overwrite") && typeof v !== "boolean") ||
-      (/^(id|.*Id|name|note|content|text|prompt|dataBase64|audioBase64|mediaType|decision)$/.test(k) && typeof v !== "string") ||
+      (/^(id|.*Id|name|note|content|text|prompt|dataBase64|audioBase64|mediaType|decision|title)$/.test(k) && typeof v !== "string") ||
       (k === "path" && typeof v !== "string") ||
       (k === "bootId" && (typeof v !== "string" || !/^[0-9a-f]{64}$/.test(v))) ||
       (/^(expected.*|cursor|limit|waitMs)$/.test(k) && !Number.isSafeInteger(v)))
       throw new CompanyError("bad_request", "Malformed command");
   }
-  return value as BusinessCommand;
+  return (normalized ?? raw) as BusinessCommand;
 }
 
 function checkUnused(store: CompanyStore, channelId: string, removed?: ReadonlySet<string>) {
@@ -182,7 +196,7 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
         const imageDataUrl = imagePreviewDataUrl(mediaType, raw);
         return {
           id, title, mediaType, sizeBytes, contentHash,
-          ...textPreview(mediaType, raw),
+          ...textPreview(mediaType, raw, undefined, title),
           ...(imageDataUrl ? { imageDataUrl } : {}),
         };
       }
@@ -211,9 +225,28 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
       }
       case "segment.select": {
         const companySeg = currentCompanySegment();
-        const selected = pi.sessions.select(c.segmentId, companySeg === c.segmentId);
+        const existsInDb = companySeg === c.segmentId || (companySeg !== null && store.hasSegment(c.segmentId));
+        const selected = pi.sessions.select(c.segmentId, existsInDb);
         if (companySeg !== null) store.selectSegment(selected.id);
         return selected;
+      }
+      case "segment.rename": return pi.sessions.rename(c.segmentId, c.title);
+      case "segment.remove": {
+        const companySeg = currentCompanySegment();
+        const allSegments = pi.sessions.list(companySeg);
+        const currentActive = companySeg ?? pi.sessions.activeId();
+        if (currentActive === c.segmentId && allSegments.length <= 1) {
+          throw new CompanyError("conflict", "Cannot remove sole active segment");
+        }
+        if (companySeg !== null && store.hasRunningInSegment(c.segmentId)) {
+          throw new CompanyError("busy", "Segment has active runs");
+        }
+        const removed = pi.sessions.remove(c.segmentId);
+        if (companySeg === c.segmentId) {
+          const nextActive = pi.sessions.activeId();
+          if (nextActive) store.selectSegment(nextActive);
+        }
+        return removed;
       }
       case "workspace.dir.get": return pi.workspace.get();
       case "workspace.dir.set": return pi.workspace.set(c.path);
@@ -250,6 +283,7 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
       case "voice.config.get": return pi.voice.getConfig(signal);
       case "voice.config.set": return pi.voice.setConfig(c.patch, signal);
       case "voice.speak": return pi.voice.speak(c.text, signal);
+      case "voice.stop": return pi.voice.stop();
       case "voice.transcribe": return pi.voice.transcribe(c.audioBase64, c.mediaType, signal);
       case "ext.channels.list": return pi.extChannels.list(signal);
       case "ext.channels.put": return pi.extChannels.put(c.channel, signal);
@@ -268,7 +302,11 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
         return store.setAllowedModels(c.models, c.expectedRulesEpoch);
       case "console.snapshot": return store.getConsoleSnapshot();
       case "department.view": return store.getDepartmentViews();
-      case "segment.turn": return store.turnPage();
+      case "segment.turn": {
+        const next = store.turnPage();
+        pi.sessions.create(next);
+        return next;
+      }
       case "message.submit": return host.submitMessage(c.message);
       case "message.result": return store.getMessageResult(c.messageId);
       case "mission.tree": return store.getMissionTree(c.missionId);

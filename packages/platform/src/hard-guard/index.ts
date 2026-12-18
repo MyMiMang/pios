@@ -34,6 +34,14 @@ export function assertCleanSyntax(raw: string, windows = process.platform === "w
   }
 }
 
+/** Return true when a path segment matches the separate legacy product's reserved namespace. */
+export function isForeignProductName(part: string): boolean {
+  const name = fold(part).trimEnd().replace(/[. ]+$/, "");
+  const base = name.replace(/\.(?:app|exe|plist)$/, "");
+  return foreignNames.has(name) || foreignNames.has(base) || /^\.?pia[-.]/.test(name) ||
+    /^\.?pi-assistant(?:$|[-.])/.test(name) || /^com\.piassistant\./.test(name);
+}
+
 /** Reject foreign namespaces lexically, without examining the other product's files. */
 export function assertNamesAllowed(raw: string, internal = false) {
   for (const part of raw.split(/[\\/]/)) {

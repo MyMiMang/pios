@@ -6,7 +6,7 @@ import type {
   McpProbe, McpToolBinding, MemoryId, MemoryPartition, MemoryView, MessageId, MessageInput,
   MessageResult, MissionId, MissionTree, ModelPick, ModelReceipt, ModelRef, PageSummary,
   PiSkillCatalog, PrivateScope, PromotionView, ProposalId, ProposalInput, ProposalView, RoleId,
-  RoleProfile, RoleView, RuleBook, RunId, RuntimeView, SettingsChange, SkillImportInput,
+  RoleProfile, RoleView, RuleBook, RunId, RuntimeView, SegmentId, SettingsChange, SkillImportInput,
   SkillImportResult, SkillSummary, SkillVersion, StreamPage, TextPreview, ToolCapabilities,
   ToolPolicy, ToolSwitches, WorkerScene,
 } from "@pios/contracts";
@@ -43,6 +43,7 @@ export interface StreamDraft {
   readonly missionId: MissionId | null;
   readonly roleId?: RoleId;
   readonly roleTitle?: string;
+  readonly segmentId?: SegmentId | null;
   readonly text: string;
 }
 
@@ -172,6 +173,7 @@ export interface ConsoleProjection {
   readonly workerScenes: readonly WorkerScene[];
   readonly completedFinalArtifactIds: readonly ArtifactId[];
   readonly snapshot: ConsoleSnapshot;
+  readonly messageResults?: Readonly<Record<string, MessageResult>>;
   readonly artifacts: readonly ArtifactSummary[];
   readonly missionTrees: Readonly<Record<string, MissionTree>>;
   readonly unresolvedEffects: readonly UnresolvedEffectItem[];

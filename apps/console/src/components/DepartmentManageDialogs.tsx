@@ -154,7 +154,7 @@ export function DepartmentManageDialogs({
       return;
     }
     if (noAllowedModels) {
-      setFormErr("请先在「设置 › 模型与账号」勾选启用至少一个模型。");
+      setFormErr("请先在「设置 › 模型与连接」勾选启用至少一个模型。");
       return;
     }
     setFormErr(null);
@@ -170,7 +170,7 @@ export function DepartmentManageDialogs({
       return;
     }
     if (noAllowedModels) {
-      setFormErr("请先在「设置 › 模型与账号」勾选启用至少一个模型。");
+      setFormErr("请先在「设置 › 模型与连接」勾选启用至少一个模型。");
       return;
     }
     setFormErr(null);
@@ -186,7 +186,7 @@ export function DepartmentManageDialogs({
       return;
     }
     if (noAllowedModels) {
-      setFormErr("请先在「设置 › 模型与账号」勾选启用至少一个模型。");
+      setFormErr("请先在「设置 › 模型与连接」勾选启用至少一个模型。");
       return;
     }
     setFormErr(null);

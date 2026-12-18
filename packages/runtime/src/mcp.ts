@@ -5,10 +5,16 @@ import { ensure, object, parse, text, type Obj } from "./guard.ts";
 import type { AdapterIO } from "./protocol.ts";
 
 export type McpAccess = Readonly<{ url: string; authorization: string }>;
-const send = (res: ServerResponse, code: number, data?: Obj) => {
-  res.writeHead(code, { "Content-Type": "application/json", "Cache-Control": "no-store", Connection: "close" });
+const send = (res: ServerResponse, code: number, data?: Obj, extra?: Record<string, string>) => {
+  res.writeHead(code, { "Content-Type": "application/json", "Cache-Control": "no-store", Connection: "close", ...extra });
   res.end(data ? JSON.stringify(data) : "");
 };
+const sensitiveErrorRe = /(?:\/(?:Users|home|var|etc|private)\/|[A-Za-z]:\\|Bearer\s|sk-[\w-]{8,}|AIza[\w-]{16,}|ya29\.|eyJ[\w-]+\.|-----BEGIN|password|secret|token=)/i;
+function safeToolError(error: unknown) {
+  const raw = error instanceof Error ? error.message.replace(/[\r\n\p{Cc}]+/gu, " ").trim() : "";
+  if (!raw || sensitiveErrorRe.test(raw)) return "Request denied or expired";
+  return raw.slice(0, 240);
+}
 
 /** A short-lived Streamable HTTP MCP endpoint. A fresh capability, port and whitelisted schema for each attempt. */
 export async function withBridge(io: AdapterIO, execute: (access: McpAccess | null, activate: () => void) => Promise<void>) {
@@ -19,10 +25,12 @@ export async function withBridge(io: AdapterIO, execute: (access: McpAccess | nu
   let port = 0, open = false;
   async function handle(req: IncomingMessage, res: ServerResponse) {
     const actual = Buffer.from(req.headers.authorization ?? "");
-    if (req.method !== "POST" || req.url !== "/mcp" || req.socket.remoteAddress !== product.host ||
+    if (req.url !== "/mcp" || req.socket.remoteAddress !== product.host ||
       req.headers.host !== product.host + ":" + port || req.headers.origin !== undefined ||
       req.headersDistinct.authorization?.length !== 1 || actual.length !== expected.length || !timingSafeEqual(actual, expected))
       return send(res, 403);
+    if (req.method === "GET" || req.method === "DELETE") return send(res, 405, undefined, { Allow: "POST" });
+    if (req.method !== "POST") return send(res, 403);
     let value = "";
     req.setEncoding("utf8");
     for await (const part of req) {
@@ -50,7 +58,7 @@ export async function withBridge(io: AdapterIO, execute: (access: McpAccess | nu
         try {
           const reply = await io.tool("mcp:" + typeof id + ":" + String(id), text(p.name), p.arguments ?? {});
           return result({ content: [{ type: "text", text: JSON.stringify(reply.value) }] });
-        } catch { return result({ isError: true, content: [{ type: "text", text: "Request denied or expired" }] }); }
+        } catch (error) { return result({ isError: true, content: [{ type: "text", text: safeToolError(error) }] }); }
       }
       default: return send(res, 200, { jsonrpc: "2.0", id, error: { code: -32601, message: "Unavailable" } });
     }

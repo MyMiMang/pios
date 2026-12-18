@@ -1,5 +1,7 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { parseMarkdownBlocks, safeHttpUrl } from "../api/markdown-parse.ts";
+import { openExternalUrl } from "../api/native-bridge.ts";
+import { copyTextWithFallback } from "../api/skill-bundle-helpers.ts";
 
 interface MarkdownTextProps {
   readonly text: string;
@@ -30,7 +32,17 @@ function renderInline(text: string, depth = 0): ReactNode {
       const href = linkMatch ? safeHttpUrl(linkMatch[2]!) : null;
       if (linkMatch && href) {
         nodes.push(
-          <a key={key} className="md-link" href={href} target="_blank" rel="noopener noreferrer">
+          <a
+            key={key}
+            className="md-link"
+            href={href}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={e => {
+              e.preventDefault();
+              void openExternalUrl(href);
+            }}
+          >
             {renderInline(linkMatch[1]!, depth + 1)}
           </a>,
         );
@@ -53,7 +65,7 @@ function renderInline(text: string, depth = 0): ReactNode {
 }
 
 function CodeFence({ lang, code }: { readonly lang: string; readonly code: string }) {
-  const [copied, setCopied] = useState(false);
+  const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
   const timerRef = useRef<number | null>(null);
 
   useEffect(() => () => {
@@ -61,15 +73,14 @@ function CodeFence({ lang, code }: { readonly lang: string; readonly code: strin
   }, []);
 
   const handleCopy = () => {
-    if (!navigator.clipboard?.writeText) return;
-    void navigator.clipboard.writeText(code).then(() => {
-      setCopied(true);
+    void copyTextWithFallback(code).then(ok => {
+      setCopyState(ok ? "copied" : "failed");
       if (timerRef.current !== null) window.clearTimeout(timerRef.current);
       timerRef.current = window.setTimeout(() => {
-        setCopied(false);
+        setCopyState("idle");
         timerRef.current = null;
-      }, 1800);
-    }).catch(() => {});
+      }, ok ? 1800 : 2400);
+    });
   };
 
   return (
@@ -77,7 +88,7 @@ function CodeFence({ lang, code }: { readonly lang: string; readonly code: strin
       <div className="md-code-head">
         <span className="md-code-lang">{lang || "text"}</span>
         <button type="button" className="md-copy-btn" onClick={handleCopy}>
-          {copied ? "已复制" : "复制"}
+          {copyState === "copied" ? "已复制" : copyState === "failed" ? "复制失败，请手动选中" : "复制"}
         </button>
       </div>
       <pre className="md-code-pre scroller"><code>{code}</code></pre>

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { normalizeAudioMime } from "../api/chat-format.ts";
 import { MicIcon, StopIcon } from "./Icons.tsx";
 
 interface ChatVoiceInputBtnProps {
@@ -19,14 +20,6 @@ function bufferToBase64(buf: ArrayBuffer): string {
     parts.push(String.fromCharCode(...bytes.subarray(i, i + chunk)));
   }
   return btoa(parts.join(""));
-}
-
-function normalizeAudioMime(raw: string): string {
-  const base = raw.split(";")[0]?.trim().toLowerCase() ?? "";
-  if (base === "audio/webm" || base === "audio/mp4" || base === "audio/ogg" || base === "audio/wav" || base === "audio/mpeg") {
-    return base;
-  }
-  return "audio/webm";
 }
 
 export function ChatVoiceInputBtn({

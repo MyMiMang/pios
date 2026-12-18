@@ -59,6 +59,9 @@ export function createHostPhase3(deps: {
     async speakVoice(text: string) {
       return callBusiness({ kind: "voice.speak", text }, "general");
     },
+    async stopVoice() {
+      return callBusiness({ kind: "voice.stop" }, "general");
+    },
     async transcribeVoice(audioBase64: string, mediaType: string) {
       return callBusiness({ kind: "voice.transcribe", audioBase64, mediaType }, "general");
     },

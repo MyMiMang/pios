@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type DragEvent } from "react";
 import type {
-  ApprovalId, ArtifactId, ImportedFileRef, ImportedFileSummary, MissionId, ModelPick, RoleId, RunId,
+  ApprovalId, ArtifactId, ImportedFileRef, ImportedFileSummary, MissionId, ModelPick,
+  PromptTemplateView, RoleId, RunId,
 } from "@pios/contracts";
 import { findCatalogModel, type ChannelOption } from "../api/catalog.ts";
+import { resolveAttachmentFallbackPrompt } from "../api/chat-format.ts";
 import type { ConsoleProjection, StreamDraft } from "../api/types.ts";
 import type { Phase3Actions } from "../state/usePhase3Actions.ts";
 import type { PiSessionActions } from "../state/usePiSessionActions.ts";
@@ -23,6 +25,7 @@ interface ChatViewProps {
   readonly piSession: PiSessionActions;
   readonly phase3: Phase3Actions;
   readonly channels: readonly ChannelOption[];
+  readonly prompts: readonly PromptTemplateView[];
   readonly replyMissionId: MissionId | null;
   readonly importBusyKey: string | null;
   readonly onSelectExecutiveModel: (next: ModelPick) => void;
@@ -55,6 +58,7 @@ export function ChatView({
   piSession,
   phase3,
   channels,
+  prompts,
   replyMissionId,
   importBusyKey,
   onSelectExecutiveModel,
@@ -75,11 +79,55 @@ export function ChatView({
   onShowToast,
 }: ChatViewProps) {
   const [sending, setSending] = useState(false);
+  const [viewDragOver, setViewDragOver] = useState(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const shouldAutoScrollRef = useRef(true);
+  const dropIngestRef = useRef<((files: readonly File[]) => Promise<void>) | null>(null);
+  const clearViewDrag = useCallback(() => setViewDragOver(false), []);
+
+  useEffect(() => {
+    if (!viewDragOver) return;
+    const reset = () => setViewDragOver(false);
+    window.addEventListener("dragend", reset);
+    window.addEventListener("drop", reset);
+    return () => {
+      window.removeEventListener("dragend", reset);
+      window.removeEventListener("drop", reset);
+    };
+  }, [viewDragOver]);
+
+  const handleViewDragOver = (e: DragEvent<HTMLDivElement>) => {
+    if (!e.dataTransfer?.types.includes("Files")) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+    if (!viewDragOver) setViewDragOver(true);
+  };
+
+  const handleViewDragLeave = (e: DragEvent<HTMLDivElement>) => {
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+      setViewDragOver(false);
+    }
+  };
+
+  const handleViewDrop = (e: DragEvent<HTMLDivElement>) => {
+    const list = e.dataTransfer?.files;
+    if (!list || list.length === 0) {
+      setViewDragOver(false);
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    setViewDragOver(false);
+    void dropIngestRef.current?.(Array.from(list));
+  };
 
   const gmRoute = data.snapshot.executive.profile.modelRoute;
   const execRoleId = data.snapshot.executive.id;
-  const executiveStreams = activeStreams.filter(s => !s.roleId || s.roleId === execRoleId);
+  const currentSegmentId = data.snapshot.company.segmentId;
+  const executiveStreams = activeStreams.filter(
+    s => (!s.roleId || s.roleId === execRoleId) && (!s.segmentId || s.segmentId === currentSegmentId),
+  );
+  const streamTextLen = executiveStreams.reduce((sum, s) => sum + s.text.length, 0);
   const voiceTtsEnabled = Boolean(phase3.voiceConfig?.enabled && phase3.voiceConfig.ttsMode !== "off");
   const activeChatRunId: RunId | null =
     executiveStreams.find(s => s.missionId === null)?.runId
@@ -87,21 +135,45 @@ export function ChatView({
     ?? null;
 
   useEffect(() => {
-    if (scrollRef.current && (data.chat.length > 0 || executiveStreams.length > 0 || piSession.chatApprovals.length > 0)) {
+    shouldAutoScrollRef.current = true;
+    if (scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
-  }, [data.chat.length, executiveStreams.length, piSession.chatApprovals.length]);
+  }, [currentSegmentId]);
+
+  useEffect(() => {
+    if (
+      shouldAutoScrollRef.current
+      && scrollRef.current
+      && (data.chat.length > 0 || executiveStreams.length > 0 || piSession.chatApprovals.length > 0)
+    ) {
+      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    }
+  }, [data.chat.length, executiveStreams.length, streamTextLen, piSession.chatApprovals.length]);
+
+  const handleScroll = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    shouldAutoScrollRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 80;
+  };
 
   const handleSend = async (
     payload: string,
     artIds: readonly ArtifactId[] = [],
     importRefs: readonly ImportedFileRef[] = [],
   ): Promise<boolean> => {
-    if (!payload.trim() || sending) return false;
+    const hasAttach = artIds.length > 0 || importRefs.length > 0;
+    if ((!payload.trim() && !hasAttach) || sending) return false;
+    const imgCount = importRefs.filter(r => r.mediaType.toLowerCase().startsWith("image/")).length;
+    const finalText = payload.trim() || resolveAttachmentFallbackPrompt({
+      imageCount: imgCount,
+      fileCount: artIds.length + (importRefs.length - imgCount),
+    });
     setSending(true);
     try {
-      const ok = await onSend(payload.trim(), artIds, importRefs);
+      const ok = await onSend(finalText, artIds, importRefs);
       if (ok) {
+        shouldAutoScrollRef.current = true;
         requestAnimationFrame(() => {
           if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
         });
@@ -125,11 +197,40 @@ export function ChatView({
   const streamedMessageIds = new Set(executiveStreams.map(s => s.messageId).filter(Boolean));
 
   return (
-    <div className="chat-view">
+    <div
+      className="chat-view"
+      style={{ position: "relative" }}
+      data-chat-drag-over={viewDragOver ? "true" : undefined}
+      onDragOver={handleViewDragOver}
+      onDragLeave={handleViewDragLeave}
+      onDrop={handleViewDrop}
+    >
+      {viewDragOver && (
+        <div
+          role="status"
+          aria-live="polite"
+          style={{
+            position: "absolute",
+            inset: 12,
+            zIndex: 30,
+            pointerEvents: "none",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            borderRadius: "var(--r-lg)",
+            border: "2px dashed var(--accent)",
+            background: "var(--accent-soft)",
+          }}
+        >
+          <span className="tag tag-accent" style={{ fontSize: 13.5, padding: "6px 14px" }}>
+            松手即可导入图片或文件到本条消息
+          </span>
+        </div>
+      )}
       <button className="ds-mobile-link btn btn-sm btn-soft" type="button" onClick={onOpenDesktop}>
         助理电脑 · 实时画面
       </button>
-      <div className="chat-scroll scroller" ref={scrollRef}>
+      <div className="chat-scroll scroller" ref={scrollRef} onScroll={handleScroll}>
         <div className="chat-stream">
           {data.chat.length === 0 && executiveStreams.length === 0 ? (
             <div className="welcome-empty">
@@ -171,11 +272,11 @@ export function ChatView({
                         {item.text}
                         {(hasImports || hasFiles) && (
                           <div className="msg-user-files">
-                            {item.importedFileNames?.map(name => (
-                              <span key={`imp-${name}`} className="tag tag-ok">附件：{name}</span>
+                            {item.importedFileNames?.map((name, idx) => (
+                              <span key={`imp-${idx}-${name}`} className="tag tag-ok">附件：{name}</span>
                             ))}
-                            {item.files?.map(f => (
-                              <span key={`art-${f}`} className="tag">已有成品：{f}</span>
+                            {item.files?.map((f, idx) => (
+                              <span key={`art-${idx}-${f}`} className="tag">已有成品：{f}</span>
                             ))}
                           </div>
                         )}
@@ -340,7 +441,7 @@ export function ChatView({
                             type="button"
                             className={`msg-speak-btn${phase3.speakingId === item.id ? " is-speaking" : ""}`}
                             data-speak-msg={item.id}
-                            disabled={phase3.voiceBusyKey === `speak:${item.id}`}
+                            disabled={phase3.speakingId !== item.id && phase3.voiceBusyKey === `speak:${item.id}`}
                             onClick={() => void phase3.speakText(item.text, item.id)}
                           >
                             <VolumeIcon />
@@ -378,6 +479,8 @@ export function ChatView({
         gmRoute={gmRoute}
         importedFiles={data.importedFiles}
         artifacts={data.artifacts}
+        skills={data.skillCatalog?.skills ?? []}
+        prompts={prompts}
         replyMission={replyMission}
         activeChatRunId={activeChatRunId}
         importBusyKey={importBusyKey}
@@ -393,6 +496,9 @@ export function ChatView({
         onSetReplyMission={onSetReplyMission}
         onOpenModelSettings={onOpenModelSettings}
         onShowToast={onShowToast}
+        externalDragOver={viewDragOver}
+        onClearExternalDrag={clearViewDrag}
+        dropIngestRef={dropIngestRef}
       />
     </div>
   );

@@ -5,6 +5,13 @@ import { modelMetadata } from "./discovery.ts";
 import { RuntimeError, count, ensure, isObj, object, text, type Obj } from "./guard.ts";
 import type { Perform, ModelContext } from "./protocol.ts";
 
+const sensitiveErrRe = /(?:\/(?:Users|home|var|etc|private)\/|[A-Za-z]:\\|Bearer\s|sk-[\w-]{8,}|AIza[\w-]{16,}|ya29\.|eyJ[\w-]+\.|-----BEGIN|password|secret|token=)/i;
+function safeCodexToolError(error: unknown) {
+  const raw = error instanceof Error ? error.message.replace(/[\r\n\p{Cc}]+/gu, " ").trim() : "";
+  if (!raw || sensitiveErrRe.test(raw)) return "tool_failed";
+  return raw.slice(0, 240);
+}
+
 /** Validate the selected profile's live catalog before starting any thread or paid turn. */
 async function confirmModel(client: CliClient, ctx: ModelContext, image: boolean) {
   const pick = ctx.modelRoute.sent;
@@ -67,9 +74,19 @@ export const codex: Perform = async (ctx, _signal, io) => {
       }
       if (turnId && p.turnId != null) ensure(p.turnId === turnId, "wrong_turn");
       if (row.id != null) {
-        if (row.method === "item/tool/call" && p.threadId === threadId && !ctx.oneShot && !io.terminal()) {
-          const reply = await io.tool(text(p.callId), text(p.tool), object(p.arguments ?? {}));
-          client.respond(row.id, { success: true, contentItems: [{ type: "inputText", text: JSON.stringify(reply.value) }] });
+        if (row.method === "item/tool/call" && p.threadId === threadId && !ctx.oneShot) {
+          if (io.terminal()) {
+            client.respond(row.id, { success: true, contentItems: [{ type: "inputText", text: '{"skipped":true,"reason":"turn_completed"}' }] });
+            return;
+          }
+          try {
+            const reply = await io.tool(text(p.callId), text(p.tool), object(p.arguments ?? {}));
+            client.respond(row.id, { success: true, contentItems: [{ type: "inputText", text: JSON.stringify(reply.value) }] });
+          } catch (error) {
+            if (ctx.abortSignal.aborted) throw error;
+            try { io.assertLive(); } catch { throw error; }
+            client.respond(row.id, { success: false, contentItems: [{ type: "inputText", text: safeCodexToolError(error) }] });
+          }
         } else if (row.method === "item/commandExecution/requestApproval" || row.method === "item/fileChange/requestApproval")
           client.respond(row.id, { decision: "decline" });
         else client.deny(row.id);

@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
@@ -45,13 +45,51 @@ function defaultConfig(): StoredVoiceConfig {
   return {
     enabled: false,
     ttsMode: process.platform === "darwin" ? "macos_say" : "off",
-    ttsVoice: "Ting-Ting",
+    ttsVoice: "Tingting",
     sttMode: "off",
     endpoint: "https://api.openai.com/v1",
     ttsModel: "tts-1",
     sttModel: "whisper-1",
     proxyId: null,
   };
+}
+
+export type MacosVoice = Readonly<{ name: string; locale: string }>;
+
+export function parseMacosVoices(stdout: string): readonly MacosVoice[] {
+  const result: MacosVoice[] = [];
+  for (const line of stdout.split(/\r?\n/)) {
+    const match = /^(.+?)\s+([a-z]{2,3}_[A-Z]{2})\s+#/.exec(line);
+    if (!match) continue;
+    const name = match[1]!.trim();
+    const locale = match[2]!.trim();
+    if (name && VOICE_NAME_RE.test(name)) result.push(Object.freeze({ name, locale }));
+  }
+  return Object.freeze(result);
+}
+
+function normalizeVoiceKey(name: string): string {
+  return name.toLowerCase().replace(/[\s_-]+/g, "");
+}
+
+export function pickMacosVoice(requested: string, voices: readonly MacosVoice[]): string | null {
+  if (!voices.length) return null;
+  const exact = voices.find(v => v.name === requested);
+  if (exact) return exact.name;
+  const reqNorm = normalizeVoiceKey(requested);
+  const folded = voices.find(v => normalizeVoiceKey(v.name) === reqNorm);
+  if (folded) return folded.name;
+  const tingting = voices.find(v => normalizeVoiceKey(v.name) === "tingting");
+  if (tingting) return tingting.name;
+  const zhSimple = voices.find(v => v.locale === "zh_CN" && !v.name.includes("("));
+  if (zhSimple) return zhSimple.name;
+  const zhAny = voices.find(v => v.locale === "zh_CN");
+  if (zhAny) return zhAny.name;
+  return null;
+}
+
+export function macosSayTimeoutMs(textLength: number): number {
+  return Math.min(180_000, Math.max(30_000, textLength * 400));
 }
 
 async function readBounded(res: IncomingMessage, maxBytes: number): Promise<Buffer> {
@@ -91,8 +129,68 @@ function validateModelName(value: unknown): string {
   return clean;
 }
 
-export function createVoiceService(writer: Writer, runtime: Runtime) {
+export type SayProcess = Readonly<{
+  readonly exitCode: number | null;
+  readonly signalCode: NodeJS.Signals | null;
+  kill(signal?: NodeJS.Signals | number): boolean;
+  onError(listener: (err: Error) => void): void;
+  onClose(listener: (code: number | null, signal: NodeJS.Signals | null) => void): void;
+}>;
+
+export type VoiceMacosDeps = Readonly<{
+  platform?: NodeJS.Platform;
+  loadVoices?: () => Promise<readonly MacosVoice[]>;
+  spawnSay?: (args: readonly string[]) => SayProcess;
+}>;
+
+export function createVoiceService(writer: Writer, runtime: Runtime, deps: VoiceMacosDeps = {}) {
   const secrets = createSecretBox(writer, "voice");
+  const platform = deps.platform ?? process.platform;
+  let cachedVoices: readonly MacosVoice[] | null = null;
+  let inflightVoices: Promise<readonly MacosVoice[]> | null = null;
+  let speakGen = 0;
+  let pendingMacosSpeaks = 0;
+  const pendingCancels = new Set<() => void>();
+  let activeSay: { child: SayProcess; stop: () => void } | null = null;
+
+  function loadMacosVoices(): Promise<readonly MacosVoice[]> {
+    if (cachedVoices) return Promise.resolve(cachedVoices);
+    if (inflightVoices) return inflightVoices;
+    const loader = deps.loadVoices ?? (() => new Promise<readonly MacosVoice[]>(resolve => {
+      execFile("/usr/bin/say", ["-v", "?"], {
+        shell: false, windowsHide: true, timeout: 5_000, maxBuffer: 256 * 1024,
+      }, (err, stdout) => {
+        if (err || typeof stdout !== "string") resolve([]);
+        else resolve(parseMacosVoices(stdout));
+      });
+    }));
+    inflightVoices = loader().then(
+      list => {
+        inflightVoices = null;
+        if (list.length > 0) cachedVoices = list;
+        return list;
+      },
+      () => {
+        inflightVoices = null;
+        return [];
+      },
+    );
+    return inflightVoices;
+  }
+
+  function stop(): Readonly<{ stopped: boolean }> {
+    speakGen += 1;
+    const had = Boolean(activeSay) || pendingMacosSpeaks > 0;
+    const cancels = [...pendingCancels];
+    pendingCancels.clear();
+    for (const cancel of cancels) cancel();
+    if (activeSay) {
+      const current = activeSay;
+      activeSay = null;
+      current.stop();
+    }
+    return Object.freeze({ stopped: had });
+  }
 
   function configPath(): string {
     assertWriter(writer);
@@ -213,34 +311,128 @@ export function createVoiceService(writer: Writer, runtime: Runtime) {
     const cfg = loadConfig();
     if (!cfg.enabled || cfg.ttsMode === "off") throw new CompanyError("conflict", "Voice TTS is disabled");
 
-    const stop = parentSignal
-      ? AbortSignal.any([parentSignal, AbortSignal.timeout(25_000)])
-      : AbortSignal.timeout(25_000);
-
     if (cfg.ttsMode === "macos_say") {
-      if (process.platform !== "darwin") throw new CompanyError("unsupported_platform", "macos_say requires macOS");
+      if (platform !== "darwin") throw new CompanyError("unsupported_platform", "macos_say requires macOS");
       if (!VOICE_NAME_RE.test(cfg.ttsVoice)) throw new CompanyError("bad_request", "Invalid ttsVoice");
+      if (parentSignal?.aborted) throw new RuntimeError("cancelled", "cancelled");
+      stop();
+      const myGen = speakGen;
+      let counted = true;
+      pendingMacosSpeaks += 1;
+      const releasePending = () => {
+        if (!counted) return;
+        counted = false;
+        pendingMacosSpeaks -= 1;
+      };
+      let voices: readonly MacosVoice[];
+      try {
+        voices = await new Promise<readonly MacosVoice[]>((resolve, reject) => {
+          let done = false;
+          const cancel = () => {
+            if (done) return;
+            done = true;
+            pendingCancels.delete(cancel);
+            parentSignal?.removeEventListener("abort", cancel);
+            releasePending();
+            reject(new RuntimeError("cancelled", "cancelled"));
+          };
+          pendingCancels.add(cancel);
+          parentSignal?.addEventListener("abort", cancel, { once: true });
+          if (parentSignal?.aborted || myGen !== speakGen) {
+            cancel();
+            return;
+          }
+          void loadMacosVoices().then(
+            list => {
+              if (done) return;
+              done = true;
+              pendingCancels.delete(cancel);
+              parentSignal?.removeEventListener("abort", cancel);
+              resolve(list);
+            },
+            () => {
+              if (done) return;
+              done = true;
+              pendingCancels.delete(cancel);
+              parentSignal?.removeEventListener("abort", cancel);
+              resolve([]);
+            },
+          );
+        });
+        if (parentSignal?.aborted || myGen !== speakGen) {
+          throw new RuntimeError("cancelled", "cancelled");
+        }
+      } finally {
+        releasePending();
+      }
+      const chosen = pickMacosVoice(cfg.ttsVoice, voices);
+      const args = chosen ? ["-v", chosen, "--", text] : ["--", text];
+      const timeoutMs = macosSayTimeoutMs(text.length);
+      const spawnSay: (argv: readonly string[]) => SayProcess = deps.spawnSay ?? (argv => {
+        const proc = spawn("/usr/bin/say", argv, { shell: false, windowsHide: true, stdio: "ignore" });
+        return {
+          get exitCode() { return proc.exitCode; },
+          get signalCode() { return proc.signalCode; },
+          kill: sig => proc.kill(sig),
+          onError: fn => { proc.once("error", fn); },
+          onClose: fn => { proc.once("close", fn); },
+        };
+      });
       await new Promise<void>((resolve, reject) => {
-        execFile("/usr/bin/say", ["-v", cfg.ttsVoice, "--", text], {
-          shell: false, windowsHide: true, timeout: 24_000, signal: stop, maxBuffer: 4096,
-        }, err => {
-          if (err) reject(stop.aborted ? new RuntimeError("cancelled", "cancelled") : new RuntimeError("voice_failed", "unavailable"));
+        let settled = false;
+        let stoppedByUser = false;
+        let timedOut = false;
+        let killTimer: ReturnType<typeof setTimeout> | null = null;
+        const child = spawnSay(args);
+        const terminate = () => {
+          try { if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM"); } catch { /* ignore */ }
+          if (!killTimer) {
+            killTimer = setTimeout(() => {
+              try { if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL"); } catch { /* ignore */ }
+            }, 300);
+            killTimer.unref();
+          }
+        };
+        const onParentAbort = () => terminate();
+        const timer = setTimeout(() => { timedOut = true; terminate(); }, timeoutMs);
+        timer.unref();
+        parentSignal?.addEventListener("abort", onParentAbort, { once: true });
+        const entry = { child, stop: () => { stoppedByUser = true; terminate(); } };
+        activeSay = entry;
+        const finish = (err?: Error) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          if (killTimer) clearTimeout(killTimer);
+          parentSignal?.removeEventListener("abort", onParentAbort);
+          if (activeSay === entry) activeSay = null;
+          if (err) reject(err);
           else resolve();
+        };
+        child.onError(() => finish(new RuntimeError("voice_failed", "unavailable")));
+        child.onClose(code => {
+          if (stoppedByUser || parentSignal?.aborted) finish(new RuntimeError("cancelled", "cancelled"));
+          else if (timedOut) finish(new RuntimeError("voice_timeout", "unavailable"));
+          else if (code !== 0) finish(new RuntimeError("voice_failed", "unavailable"));
+          else finish();
         });
       });
       return Object.freeze({ mode: "macos_say", ok: true });
     }
 
+    const reqStop = parentSignal
+      ? AbortSignal.any([parentSignal, AbortSignal.timeout(30_000)])
+      : AbortSignal.timeout(30_000);
     const url = endpoint(cfg.endpoint.replace(/\/+$/, "") + "/audio/speech");
     const proxy = resolveProxy(cfg.proxyId);
-    const apiKey = await secrets.get("apiKey", stop);
+    const apiKey = await secrets.get("apiKey", reqStop);
     const payload = Buffer.from(JSON.stringify({ model: cfg.ttsModel, input: text, voice: cfg.ttsVoice || "alloy" }), "utf8");
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
       Accept: "audio/mpeg, audio/*, application/octet-stream",
       ...(apiKey ? { Authorization: "Bearer " + apiKey } : {}),
     };
-    const res = await resourceRequest(url, proxy, headers, payload, stop, "POST");
+    const res = await resourceRequest(url, proxy, headers, payload, reqStop, "POST");
     try {
       const code = res.statusCode ?? 0;
       if (code === 407) throw new RuntimeError("proxy_unavailable", "proxy_unavailable");
@@ -307,6 +499,6 @@ export function createVoiceService(writer: Writer, runtime: Runtime) {
     }
   }
 
-  return Object.freeze({ getConfig, setConfig, speak, transcribe });
+  return Object.freeze({ getConfig, setConfig, speak, stop, transcribe });
 }
 export type VoiceService = ReturnType<typeof createVoiceService>;

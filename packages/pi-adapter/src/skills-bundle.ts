@@ -3,9 +3,9 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync
 import { dirname, join, relative, resolve } from "node:path";
 import { isUtf8 } from "node:buffer";
 import type { SkillBundleFile } from "../../contracts/src/index.ts";
-import { assertCleanSyntax, assertNamesAllowed, below, verifyChain } from "../../platform/src/index.ts";
+import { below, verifyChain } from "../../platform/src/index.ts";
 import { RuntimeError } from "../../runtime/src/index.ts";
-import { MAX_SKILL_FILES } from "./skills-zip.ts";
+import { assertSafeSkillRelPath, MAX_SKILL_FILES } from "./skills-zip.ts";
 
 export const MAX_BUNDLE_BYTES = 8 * 1024 * 1024;
 export const MAX_SKILL_READ_BYTES = 65_536;
@@ -13,20 +13,15 @@ export const MAX_SKILL_READ_BYTES = 65_536;
 export type DecodedBundleFile = Readonly<{ path: string; bytes: Buffer }>;
 
 export function sanitizeRelSkillPath(raw: unknown): string {
-  if (typeof raw !== "string" || !raw || raw.length > 512 || raw.includes("\0") || raw.includes("\\")) {
-    throw new RuntimeError("invalid_skill_path", "bad_request");
-  }
-  const normalized = raw.replace(/^\/+/, "");
-  if (raw.startsWith("/") || /^[a-zA-Z]:/.test(raw) || normalized.endsWith("/") || normalized.includes("//")) {
+  if (typeof raw !== "string") {
     throw new RuntimeError("invalid_skill_path", "bad_request");
   }
   try {
-    assertCleanSyntax(normalized, true);
-    assertNamesAllowed(normalized);
+    assertSafeSkillRelPath(raw);
   } catch {
     throw new RuntimeError("invalid_skill_path", "bad_request");
   }
-  return normalized;
+  return raw;
 }
 
 export function decodeBundleFiles(files: readonly SkillBundleFile[]): DecodedBundleFile[] {
@@ -79,7 +74,9 @@ export function listSkillDirFiles(skillRoot: string): string[] {
   function walk(dir: string, depth: number) {
     if (depth > 16 || results.length >= MAX_SKILL_FILES) return;
     for (const item of readdirSync(dir, { withFileTypes: true })) {
-      if (item.name.startsWith(".")) continue;
+      const lower = item.name.toLowerCase();
+      if (lower === ".ds_store" || lower === "thumbs.db" || lower === ".git" || lower === "__macosx" ||
+        lower.startsWith("._") || lower.startsWith(".staging-") || lower.startsWith(".backup-")) continue;
       const full = join(dir, item.name);
       if (!below(skillRoot, full)) continue;
       let st;
@@ -95,8 +92,7 @@ export function listSkillDirFiles(skillRoot: string): string[] {
       } else if (st.isFile()) {
         const rel = relative(skillRoot, full).split("\\").join("/");
         try {
-          assertCleanSyntax(rel, true);
-          assertNamesAllowed(rel);
+          assertSafeSkillRelPath(rel);
         } catch {
           continue;
         }
