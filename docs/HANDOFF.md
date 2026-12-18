@@ -1,6 +1,8 @@
-# PiOS（派司）· M1–M10b 全栈交接与接线索引
+# PiOS（派司）· 全栈交接与接线索引（截至 Phase 1–4）
 
-当前主线已合流完成 **M1 隔离底座 + M2 原生三层公司内核 + M3 多渠道模型运行时 + M4 执行工具链与浏览器/电脑安全适配 + M5 三层记忆与真实证据成长 + M6a–M6d 正式控制台界面 + M7a/M7b 完整模型与 4 大官方 CLI 工作台 + M8a/M8b 真实独立浏览器/本机只读资料/版本化技能库/私有 MCP/老板自主建部招人 + M9a/M9b 按需受管本机操控驱动与容器运行时检测 + M10a/M10b 同渠道多账号额度用完自动切换与冷却池**。原应用标识与开发版本保持不变，零新增第三方依赖，不安装外部服务。执行边界见 [架构](ARCHITECTURE.md)，模块归属见 [模块地图](MODULES.md)，来源与边界见 [来源记录](THIRD_PARTY_AND_PROVENANCE.md)。
+当前主线已完成 **M1–M14 + Milestone C（官方无改版 Pi SDK 1.10.0 适配层）+ Phase 1–4 全部核心能力与 6 项极简设置工作台**。原应用标识（`com.pios.app`）与开发版本（`1.0.0-m1.1`）保持不变，仅 `@pios/pi-adapter` 锁定引入未修改的官方 Pi SDK，其余业务包保持零第三方运行时依赖，不启用静默自动更新。执行边界见 [架构](ARCHITECTURE.md)，模块归属见 [模块地图](MODULES.md)，来源与边界见 [来源记录](THIRD_PARTY_AND_PROVENANCE.md)。
+
+> 注：下文早期的 M5/M6/M10 阶段说明作为历史接线细节保留；关于设置页结构（已收敛为 6 项顶层入口）、Hindsight 1.3.0 真机一键安装与启停闭环、独立助理电脑真机闭环、以及离线/真机验证边界，均以本文末尾「当前交付状态、实测证据与接手清单」为准（覆盖旧段落中「待补齐 Rust 工具链」「未验真机 Hindsight/Docker」等历史描述）。
 
 ## 正式主台合流状态（M6a–M10b 已全部接入 `main`）
 
@@ -444,3 +446,29 @@ M7a 只交后端。M7b 在首次引导与「设置 › 模型与渠道」共用�
 - **协作与自动化**：小组页支持向任意在岗组长/专职成员直发消息（`targetRoleId`）并查看成员级实时流式输出；成长页支持一键有依据复盘（`evolution.reflect`）与实际生效映射（`evolution.effects`）；新增定时例行任务（`routine.*`）、加密语音设置与播报转写（`voice.*`，支持本机 `say` 与 OpenAI 兼容接口）及 Webhook/飞书/Telegram 外部渠道通知（`ext.channels.*`，全走固定代理且凭据加密不回显）。
 - **6 项极简设置重组**：左侧导航精简为「常规」「模型与连接（模型与账号 / 固定代理 / 外部通知）」「工具与电脑（助理电脑 / 本机操控与权限 / 外部扩展 MCP）」「技能与模板」「记忆与数据」「关于 PiOS」共 6 个顶层入口，权限与定时/语音集中收口，高阶项默认折叠。
 - **DeepSeek 工具调用与 Hindsight 实机修复**：OpenAI 兼容协议层捕获并在多轮工具往返中原样回传 `reasoning_content`（不泄正文）、兼容中转站 `finish_reason:"stop"` + 空串参数、工具输出按 UTF-8 边界截断 ≤ 32 KiB、彻底杜绝伪工具归档文本注入并设 1 次有界自纠偏；Hindsight 1.3.0 修复官方 `prithivida/flashrank` 模型源、镜像重试不重跑已完成的 `uv sync`、`managed-zip.ts` 兼容 macOS 归档 data descriptor 本地头、对齐真实 Hindsight 1.3.0 的 `onnx`/`flashrank` 启动环境变量与 `openai>=2.0,<3.0` 依赖约束，以及 macOS 无钥匙串/未签名环境私有包装密钥降级兜底。
+
+## 当前交付状态、实测证据与接手清单（2026-12-18）
+
+### 1. 发布与分支状态
+- **本地主线**：`main` 分支已完成 Phase 1–4 全部实现与文档同步；本地已离线构建并原子替换本机 `/Applications/PiOS.app`（`146 MB`，主程序二进制 SHA-256 与构建产物一致，内嵌无改版 `@earendil-works/pi-coding-agent@1.10.0`，常规本机签名，未做 Apple 公证）。
+- **数据库与隔离红线**：SQLite 保持 v7 迁移（7 张迁移记录不可改动）；`node_modules/@earendil-works/*` 零修改；仅 `packages/pi-adapter/src/*.ts` 允许导入 Pi SDK；零新增运行期 npm/Cargo 依赖；单文件均 ≤ 600 行、零 `any`、零遗留产品标识。
+
+### 2. 已验证项与实测证据
+- **全量离线自动化门禁（Node `v24.20.0`、`PIOS_OFFLINE=1`）**：
+  - `npm run build -w @pios/console`（207 ms，144 modules）、`npm run stage:desktop`（`1.0.0-m1.1 v24.20.0`，`runtime/node_modules/` 0 符号链接）、`npm run check:static`（444 文件）、`npm run check:isolation`（439 文件；19 签名；10 禁用端口）、`npm run typecheck`、`git diff --check` 全绿。
+  - `PIOS_OFFLINE=1 npm test`：**396 / 396 通过**（0 失败、0 跳过）。
+  - Rust 离线门禁（`apps/desktop/src-tauri`）：`cargo test --offline` **12 / 12 通过**、`cargo clippy --all-targets --offline -- -D warnings` **0 警告**。
+  - 独立打包冒烟：使用打包产物 `PiOS.app/Contents/Resources/runtime/node` 在空白 `/private/tmp` 隔离目录脱离开发依赖直跑 20+ 主台命令（含多文件技能包与提示词模板读写删）全绿，零创建 `~/.pi` / `~/.agents`。
+- **真实本机隔离环境实测（全部在 `/private/tmp` 空白 `HOME` 完成，零触碰个人目录）**：
+  - **独立助理电脑闭环**：真实拉起 Docker `trycua/cua-ubuntu:0.2.0`（5 秒就绪）→ 回环画面代理校验固定 Kasm 脚本 SHA-256 → WebSocket 实连 `RFB 003.008` → 零挂载双向互传中英文文件 → 清理测试容器与卷。
+  - **Hindsight 1.3.0 从零一键安装闭环**：完整下载 `uv 0.13.7` → 安装隔离 Python 3.12 环境（含 `openai>=2.0,<3.0`）→ 下载 `intfloat/multilingual-e5-small` ONNX 与 `prithivida/flashrank/ms-marco-MultiBERT-L-12.zip` → 自动启动通过 `/v1/version`（`1.3.0`、`llm_trace:false`）核验进入「语义检索就绪」→ `memory.hindsight.stop` 干净停机（0 残留进程、0 触碰 `~/.pi`）。
+
+### 3. 未验证边界与后续待办
+- **尚未验证**：真实 macOS GUI 窗口下目检视觉/深浅色与 WKWebView 实连助理电脑画面点击、本机麦克风实录转写与扬声器播报、macOS 系统隐私弹窗实点跳转、真实付费 API/四大官方 CLI 线上账号与飞书/Telegram 真机外发、Windows/Linux 实机以及 Apple Developer 正式签名与公证分发。
+
+### 4. 新接手开发者 / Agent 复验与打包命令
+1. 全量验证（使用本仓 `.local/` 离线 Node/Rust 工具链，绝不触碰用户个人目录）：
+   - 根目录依次运行 `npm run build -w @pios/console`、`npm run stage:desktop`、`npm run check:static`、`npm run check:isolation`、`npm run typecheck`、`PIOS_OFFLINE=1 npm test`、`git diff --check`；
+   - 进入 `apps/desktop/src-tauri` 运行 `cargo test --offline` 与 `cargo clippy --all-targets --offline -- -D warnings`。
+2. 离线构建 macOS 应用包（需在 `apps/desktop/` 目录执行）：
+   - `../../.local/tauri-cli/node_modules/.bin/tauri build --bundles app -- --offline`。
