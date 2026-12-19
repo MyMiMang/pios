@@ -263,6 +263,16 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
   const verified = new Set<string>(), loggedOut = new Set<string>();
   const cooldowns = new Map<string, { until: number; reason: AccountCooldownReason }>();
   const listeners = new Set<(channel: string) => void>();
+  const sessionListeners = new Set<(channel: string) => void>();
+  function onSessionChange(listener: (channel: string) => void) {
+    sessionListeners.add(listener);
+    return () => sessionListeners.delete(listener);
+  }
+  function invalidateSessions(channel: string) {
+    for (const listener of sessionListeners) {
+      try { listener(channel); } catch { /* A cleanup failure cannot undo the committed credential change. */ }
+    }
+  }
   function onChange(listener: (channel: string) => void) {
     listeners.add(listener);
     return () => listeners.delete(listener);
@@ -357,6 +367,7 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
       if (active.length) await Promise.all(active.map(l => l.finished));
       files.save(JSON.stringify(next));
       value = next;
+      if (channel && !policyOnly) invalidateSessions(channel);
       const kept = new Set(value.accounts.map(a => a.scope));
       for (const group of [verified, loggedOut, cooldowns])
         for (const scope of group.keys()) if (!kept.has(scope)) group.delete(scope);
@@ -578,7 +589,7 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
   };
   const accountCount = (provider: string) => value.accounts.filter(a => a.profile.channel === provider).length;
   return Object.freeze({ view, change, acquire, inspect, roleCapabilities, barrier, discovery, proxyUrl, cliAccount, reserve,
-    onChange, autoFailover, accountCount, markCooldown, clearCooldown, promoteAccount, hasCandidate, lookup: (ref: Pick<ModelPick, "provider" | "model">) =>
+    onChange, onSessionChange, autoFailover, accountCount, markCooldown, clearCooldown, promoteAccount, hasCandidate, lookup: (ref: Pick<ModelPick, "provider" | "model">) =>
     lookup(createCatalog(value.channels).get(ref.provider), ref) });
 }
 export type AccountLease = ReturnType<ReturnType<typeof createAccounts>["acquire"]>;

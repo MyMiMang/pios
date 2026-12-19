@@ -1,4 +1,5 @@
 import { PRODUCT_MANIFEST as product, type Usage } from "../../contracts/src/index.ts";
+import { cliSessionKey } from "./cli-session-pool.ts";
 import { classifyQuotaSignal } from "./failover.ts";
 import { privateLaunch, requiresLogin, runChild, type CliClient } from "./cli-child.ts";
 import { modelMetadata } from "./discovery.ts";
@@ -56,13 +57,29 @@ export const codex: Perform = async (ctx, _signal, io) => {
     await initializeCodex(client);
     await confirmModel(client, ctx, io.images.length > 0);
     const tools = io.tools.map(t => ({ type: "function", ...t }));
-    const created = object(await client.request("thread/start", {
-      cwd: ctx.workspaceRoot, approvalPolicy: "never", sandbox: "read-only", ephemeral: ctx.oneShot,
+    const cacheKey = cliSessionKey(ctx, io);
+    const prior = cacheKey ? io.cliSession?.get(cacheKey) : undefined;
+    const params = {
+      cwd: ctx.workspaceRoot, approvalPolicy: "never", sandbox: "read-only",
       model, baseInstructions: io.system, ...(tools.length ? { dynamicTools: tools } : {}),
-    }));
+    };
+    let resumed: Obj | undefined;
+    if (prior && cacheKey) {
+      try {
+        const reply = object(await client.request("thread/resume", { ...params, threadId: prior }));
+        ensure(object(reply.thread).id === prior, "wrong_thread", "denied");
+        if (reply.model != null) ensure(reply.model === model, "unexpected_model", "stale_version");
+        resumed = reply;
+      } catch {
+        ctx.abortSignal.throwIfAborted();
+        io.assertLive();
+        io.cliSession?.delete(cacheKey);
+      }
+    }
+    const created = resumed ?? object(await client.request("thread/start", { ...params, ephemeral: ctx.oneShot }));
     const threadId = text(object(created.thread).id);
     if (created.model != null) ensure(created.model === model, "unexpected_model", "stale_version");
-    const input: Obj[] = [{ type: "text", text: io.prompt, text_elements: [] }];
+    const input: Obj[] = [{ type: "text", text: resumed ? io.resumePrompt ?? io.prompt : io.prompt, text_elements: [] }];
     for (const image of io.images) input.push({ type: "image", url: "data:" + image.mediaType + ";base64," + image.base64 });
     let done = false, seenText = false, turnId: string | undefined;
     let counts: Usage | undefined;
@@ -101,9 +118,13 @@ export const codex: Perform = async (ctx, _signal, io) => {
       if (row.method === "item/completed" && isObj(p.item) && p.item.type === "agentMessage" && !seenText &&
         typeof p.item.text === "string") io.delta(p.item.text);
       if (row.method === "thread/tokenUsage/updated" && isObj(p.tokenUsage)) {
-        // A fresh thread's total is per attempt; "last" alone may describe only its final model call.
-        const use = p.tokenUsage.total ?? p.tokenUsage.last;
-        if (isObj(use)) counts = { inputTokens: count(use.inputTokens), outputTokens: count(use.outputTokens) };
+        // A resumed thread's lifetime total can include earlier PiOS runs.
+        const use = resumed ? p.tokenUsage.last ?? p.tokenUsage.total : p.tokenUsage.total ?? p.tokenUsage.last;
+        if (isObj(use)) {
+          const cachedInputTokens = count(use.cachedInputTokens ?? use.cached_input_tokens ?? use.cacheReadTokens);
+          counts = { inputTokens: count(use.inputTokens), outputTokens: count(use.outputTokens),
+            ...(cachedInputTokens === null ? {} : { cachedInputTokens }) };
+        }
       }
       if (row.method === "turn/completed") {
         const turn = object(p.turn);
@@ -129,5 +150,6 @@ export const codex: Perform = async (ctx, _signal, io) => {
     turnId = text(object(turn.turn).id);
     for (const row of early) { if (done) break; await handle(row); }
     while (!done) await handle(await client.next());
+    if (cacheKey) io.cliSession?.set(cacheKey, threadId);
   });
 };

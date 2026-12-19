@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import type {
   ArtifactDiff, ArtifactId, ArtifactPreview, ImportedFileSummary, TextPreview,
 } from "@pios/contracts";
+import { buildArtifactShowcase } from "../api/artifact-showcase-format.ts";
 import { formatFileSize, formatShortDateTime } from "../api/tools-admin-format.ts";
 import type { ConsoleProjection } from "../api/types.ts";
 import { ArtifactPreviewPane, ImportPreviewPane } from "./FilePreviewPane.tsx";
@@ -21,7 +22,7 @@ interface FilesViewProps {
   readonly onToggleDiff: () => void;
   readonly onMobileBack: () => void;
   readonly onOpenRevise: (id: ArtifactId) => void;
-  readonly onAcceptArtifact: (id: ArtifactId, note: string) => void;
+  readonly onAcceptArtifact?: (id: ArtifactId, note: string) => void;
   readonly onExport: (id: ArtifactId, title: string, mediaType: string) => void;
   readonly onReadArtifact: (id: ArtifactId) => Promise<ArtifactPreview | null>;
   readonly onDiffArtifact: (id: ArtifactId) => Promise<ArtifactDiff | null>;
@@ -45,7 +46,6 @@ export function FilesView({
   onToggleDiff,
   onMobileBack,
   onOpenRevise,
-  onAcceptArtifact,
   onExport,
   onReadArtifact,
   onDiffArtifact,
@@ -70,14 +70,7 @@ export function FilesView({
     else groups.push({ title: projectTitle, items: [item] });
   }
 
-  const selectedMission = selected
-    ? data.snapshot.missions.find(m => m.id === selected.missionId) ?? null
-    : null;
-  const canOwnerAccept = !isDemo && Boolean(
-    selected
-    && selectedMission?.controlState === "active"
-    && (selected.verificationLevel === "checked" || selected.verificationLevel === "peer_reviewed"),
-  );
+  const showcase = selected ? buildArtifactShowcase(selected, data) : null;
   const canRevise = Boolean(
     selected && (isDemo || data.completedFinalArtifactIds.includes(selected.id)),
   );
@@ -245,13 +238,13 @@ export function FilesView({
               isDemo={isDemo}
               selected={selected}
               detail={detail}
+              showcase={showcase}
               showDiff={showDiff}
               canRevise={canRevise}
-              canOwnerAccept={canOwnerAccept}
+              onSelectArtifact={onSelectArtifact}
               onToggleDiff={onToggleDiff}
               onMobileBack={onMobileBack}
               onOpenRevise={onOpenRevise}
-              onAcceptArtifact={onAcceptArtifact}
               onExport={onExport}
               onReadArtifact={onReadArtifact}
               onDiffArtifact={onDiffArtifact}

@@ -227,8 +227,11 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
         ...(piServices.sessions ? { piSessions: piServices.sessions } : {}),
         supportsImageInput: caps.supportsImageInput,
       });
+      const threadKey = ephemeral ? null : chat
+        ? (role.kind === "executive" ? chat.segmentId : "direct-" + role.roleId)
+        : (r.missionId ? "mission-" + r.missionId + "-" + role.roleId : null);
       const binding = {
-        run: r, companyId: store.getCompany().id, role, tools: names, oneShot, ephemeral,
+        run: r, companyId: store.getCompany().id, role, tools: names, oneShot, ephemeral, threadKey,
         abortSignal: live.controller.signal, assertLive: () => checkAttempt(store, r),
       };
       const pick = r.modelSnapshot, provider = pick.provider;
@@ -516,7 +519,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     stopWatchingRuntime();
     stopWatchingCli();
     stopWatchingDriver?.();
-    const stopCli = runtime.cli.close();
+    const stopCli = runtime.close();
     const roots = new Set<MissionId>();
     for (const id of queue) {
       const r = store.getRun(id);

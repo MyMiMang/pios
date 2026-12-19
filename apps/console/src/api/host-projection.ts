@@ -4,6 +4,7 @@ import type {
   MissionTree, ModelPick, PageSummary, PiSkillCatalog, RoleId, RuleBook, Run, RuntimeView, SegmentId,
   SkillSummary, ToolCapabilities, ToolPolicy, VersionId, WorkerScene,
 } from "@pios/contracts";
+import { formatVerificationBadge } from "./artifact-showcase-format.ts";
 import { deriveExecutiveModelCatalog, formatModelWithThinking } from "./catalog.ts";
 import { formatRunFailureText, isCancelledRun, isDirectDepartmentMessage } from "./chat-format.ts";
 import { collectPrivateScopeOptions } from "./learning-format.ts";
@@ -93,12 +94,7 @@ function fmtHHMM(ts: number): string {
 }
 
 function verificationLabel(level: ArtifactSummary["verificationLevel"]): string {
-  switch (level) {
-    case "owner_accepted": return "你已确认验收";
-    case "peer_reviewed": return "组长已审阅通过";
-    case "checked": return "系统已核验完整";
-    default: return "待核验";
-  }
+  return formatVerificationBadge(level).label;
 }
 
 function runStateLabel(state: Run["state"]): { readonly status: SpecialistScene["status"]; readonly label: string } {
@@ -504,7 +500,7 @@ export function projectHostSnapshot(params: {
         ["文件类型", kindText, art.mediaType],
         ["核验状态", verificationLabel(art.verificationLevel), `第 ${art.version} 版`],
         ...art.checks.map<[string, string, string]>(c => [
-          c.level === "owner_accepted" ? "你的验收" : (c.level === "peer_reviewed" ? "组长审阅" : "系统校验"),
+          c.level === "owner_accepted" ? "归档记录" : (c.level === "peer_reviewed" ? "内部复核" : "自动校验"),
           c.note,
           fmtHHMM(c.at),
         ]),

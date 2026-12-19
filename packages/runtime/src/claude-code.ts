@@ -1,29 +1,38 @@
 import { classifyQuotaSignal } from "./failover.ts";
 import { privateLaunch, requiresLogin, runChild } from "./cli-child.ts";
+import { cliSessionKey } from "./cli-session-pool.ts";
 import { count, RuntimeError, isObj } from "./guard.ts";
 import { withBridge } from "./mcp.ts";
 import type { Perform } from "./protocol.ts";
 
-export const claudeCode: Perform = async (ctx, _signal, io) => {
+export const claudeCode: Perform = async (ctx, signal, io) => {
   const launch = privateLaunch(io);
   launch.env.CLAUDE_CONFIG_DIR = launch.vendor;
   launch.env.DISABLE_AUTOUPDATER = "1";
   launch.env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1";
   const { model, thinking } = ctx.modelRoute.sent;
-  await withBridge(io, async (access, activate) => {
+  const cacheKey = cliSessionKey(ctx, io);
+  const prior = cacheKey ? io.cliSession?.get(cacheKey) : undefined;
+  let progressed = false, dispatched = false;
+  const bridgeIO = { ...io, tool: (...args: Parameters<typeof io.tool>) => {
+    progressed = true;
+    return io.tool(...args);
+  } };
+  await withBridge(bridgeIO, async (access, activate) => {
     const servers = access ? { pios: { type: "http", url: access.url, headers: { Authorization: access.authorization } } } : {};
     const config = io.attempt.config("mcp.json", JSON.stringify({ mcpServers: servers }));
     const system = io.attempt.config("system.txt", io.system);
     const args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
       "--include-partial-messages", "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", config,
-      "--system-prompt-file", system, "--no-session-persistence", "--model", model,
+      "--system-prompt-file", system, ...(!cacheKey ? ["--no-session-persistence"] : []), "--model", model,
       ...(thinking ? ["--effort", thinking] : []),
       ...(access ? ["--allowedTools", ...io.tools.map(t => "mcp__pios__" + t.name)] : [])];
-    await runChild(ctx, io, launch, args, async client => {
+    let id: string | undefined;
+    const turn = (resume?: string) => runChild(ctx, io, launch, resume ? [...args, "--resume", resume] : args, async client => {
       activate();
-      io.dispatched(false);
+      if (!dispatched) { io.dispatched(false); dispatched = true; }
       client.write({ type: "user", message: { role: "user", content: [
-        { type: "text", text: io.prompt },
+        { type: "text", text: resume ? io.resumePrompt ?? io.prompt : io.prompt },
         ...io.images.map(i => ({ type: "image", source: { type: "base64", media_type: i.mediaType, data: i.base64 } })),
       ] } });
       let streamed = false, reported: unknown;
@@ -34,22 +43,42 @@ export const claudeCode: Perform = async (ctx, _signal, io) => {
           client.write({ type: "control_response", response: { subtype: "error", request_id: row.request_id, error: "Denied" } });
         } else if (row.type === "stream_event" && isObj(row.event) && row.event.type === "content_block_delta" &&
           isObj(row.event.delta) && row.event.delta.type === "text_delta" && typeof row.event.delta.text === "string") {
+          if (row.event.delta.text) progressed = true;
           io.delta(row.event.delta.text);
           streamed = true;
-        } else if (row.type === "assistant" && isObj(row.message)) reported = row.message.model;
-        else if (row.type === "result") {
+        } else if (row.type === "assistant" && isObj(row.message)) {
+          reported = row.message.model;
+          if (Array.isArray(row.message.content) && row.message.content.some((block: unknown) =>
+            isObj(block) && (block.type === "tool_use" || (block.type === "text" && !!block.text)))) progressed = true;
+        } else if (row.type === "result") {
           if (row.is_error || row.subtype !== "success") {
             const details = [row.error, row.result, row.errors];
             if (details.some(value => requiresLogin(value))) throw new RuntimeError("login_required", "login_required");
             throw classifyQuotaSignal(details, row) ??
               new RuntimeError("claude_failed", "unavailable");
           }
+          progressed = true;
           if (!streamed && !io.terminal() && typeof row.result === "string") io.delta(row.result);
           const usage = isObj(row.usage) ? row.usage : {};
-          io.observed(reported, null, { inputTokens: count(usage.input_tokens), outputTokens: count(usage.output_tokens) });
+          const cachedInputTokens = count(usage.cache_read_input_tokens);
+          const cacheWriteTokens = count(usage.cache_creation_input_tokens);
+          io.observed(reported, null, { inputTokens: count(usage.input_tokens), outputTokens: count(usage.output_tokens),
+            ...(cachedInputTokens == null ? {} : { cachedInputTokens }), ...(cacheWriteTokens == null ? {} : { cacheWriteTokens }) });
+          if (typeof row.session_id === "string" && row.session_id) id = row.session_id;
           return;
         }
       }
     }, access);
+    try { await turn(prior); }
+    catch (error) {
+      if (!prior || !cacheKey) throw error;
+      if (signal.aborted || ctx.abortSignal.aborted) throw error;
+      io.cliSession?.delete(cacheKey);
+      if (progressed || (error instanceof RuntimeError && ["denied", "login_required", "proxy_unavailable",
+        "quota_exhausted", "rate_limited", "cancelled"].includes(error.code))) throw error;
+      io.assertLive();
+      await turn();
+    }
+    if (cacheKey && id) io.cliSession?.set(cacheKey, id);
   });
 };

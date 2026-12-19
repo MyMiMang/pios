@@ -1,5 +1,6 @@
 import { workspaceSession, type ChannelKind, type ModelPick, type ModelRef } from "../../contracts/src/index.ts";
 import { createCliLifecycle } from "./cli-lifecycle.ts";
+import { createCliSessionPool } from "./cli-session-pool.ts";
 import { driverDownloader } from "./transport.ts";
 import { memoryModel } from "./memory-model.ts";
 export { resourceRequest } from "./transport.ts";
@@ -39,6 +40,8 @@ export function createRuntime(instanceId: string, files: RuntimeFiles, timeoutMs
     gemini: direct, antigravity, codex, "claude-code": claudeCode, opencode,
   };
   const accounts = createAccounts(instanceId, files);
+  const cliSessions = createCliSessionPool();
+  const unsubscribe = accounts.onSessionChange(cliSessions.clearChannel);
   const cli = createCliLifecycle(accounts, files, terminal);
   const adapters = createAdapterRegistry();
   for (const [id, perform] of Object.entries(implementations)) {
@@ -76,7 +79,7 @@ export function createRuntime(instanceId: string, files: RuntimeFiles, timeoutMs
       const attempt = files.attempt(hash([instanceId, key]));
       try {
         const ctx = issue(instanceId, binding, {
-          adapter, account, attempt, files, timeoutMs, assertLive: binding.assertLive, stop: new AbortController(),
+          adapter, account, attempt, files, timeoutMs, assertLive: binding.assertLive, stop: new AbortController(), cliSessions,
         }, failoverFrom);
         return createRunSession(ctx);
       } catch (err) { attempt.dispose(); throw err; }
@@ -84,6 +87,10 @@ export function createRuntime(instanceId: string, files: RuntimeFiles, timeoutMs
   }
   return Object.freeze({
     cli, discovery: accounts.discovery, onChange: accounts.onChange,
+    async close() {
+      unsubscribe();
+      try { cliSessions.close(); } finally { await cli.close(); }
+    },
     markCooldown: accounts.markCooldown, clearCooldown: accounts.clearCooldown, promoteAccount: accounts.promoteAccount,
     hasCandidate: accounts.hasCandidate, autoFailover: accounts.autoFailover, accountCount: accounts.accountCount,
     driverDownload: (proxyId?: string | null, mirror?: string | null) => driverDownloader(accounts.proxyUrl(proxyId), mirror),

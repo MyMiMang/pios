@@ -2,9 +2,11 @@ import { useEffect, useState } from "react";
 import type {
   ArtifactDiff, ArtifactId, ArtifactPreview, ArtifactSummary, ImportedFileSummary, TextPreview,
 } from "@pios/contracts";
+import type { ArtifactShowcaseModel } from "../api/artifact-showcase-format.ts";
 import { formatFileSize, formatShortDateTime } from "../api/tools-admin-format.ts";
 import type { FileDetail } from "../api/types.ts";
 import { ArtifactDiffView } from "./ArtifactDiffView.tsx";
+import { ArtifactShowcaseBanner } from "./ArtifactShowcaseBanner.tsx";
 import { MarkdownText } from "./MarkdownText.tsx";
 
 const SAFE_IMAGE_DATA_URL_RE = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/i;
@@ -22,13 +24,13 @@ interface ArtifactPreviewPaneProps {
   readonly isDemo: boolean;
   readonly selected: ArtifactSummary;
   readonly detail: FileDetail | null;
+  readonly showcase?: ArtifactShowcaseModel | null;
   readonly showDiff: boolean;
   readonly canRevise: boolean;
-  readonly canOwnerAccept: boolean;
+  readonly onSelectArtifact?: (id: ArtifactId) => void;
   readonly onToggleDiff: () => void;
   readonly onMobileBack: () => void;
   readonly onOpenRevise: (id: ArtifactId) => void;
-  readonly onAcceptArtifact: (id: ArtifactId, note: string) => void;
   readonly onExport: (id: ArtifactId, title: string, mediaType: string) => void;
   readonly onReadArtifact: (id: ArtifactId) => Promise<ArtifactPreview | null>;
   readonly onDiffArtifact: (id: ArtifactId) => Promise<ArtifactDiff | null>;
@@ -38,13 +40,13 @@ export function ArtifactPreviewPane({
   isDemo,
   selected,
   detail,
+  showcase = null,
   showDiff,
   canRevise,
-  canOwnerAccept,
+  onSelectArtifact,
   onToggleDiff,
   onMobileBack,
   onOpenRevise,
-  onAcceptArtifact,
   onExport,
   onReadArtifact,
   onDiffArtifact,
@@ -131,38 +133,33 @@ export function ArtifactPreviewPane({
               className={`btn btn-sm${showingDiff ? " btn-soft" : ""}`}
               onClick={onToggleDiff}
             >
-              {showingDiff ? "回到正文预览" : `看改了哪里（至第 ${selected.version} 版）`}
+              {showingDiff ? "回到正文预览" : `查看前后版本对比（第 ${selected.version} 版）`}
             </button>
           )}
           {canRevise && (
             <button
               type="button"
               id="btn-file-revise"
-              className="btn btn-sm btn-primary"
+              className="btn btn-sm btn-soft"
               onClick={() => onOpenRevise(selected.id)}
             >
-              让小组接着改
-            </button>
-          )}
-          {canOwnerAccept && (
-            <button
-              type="button"
-              className="btn btn-sm btn-primary"
-              onClick={() => onAcceptArtifact(selected.id, "已确认验收")}
-            >
-              确认验收
+              基于此版发起续改
             </button>
           )}
           <button
             type="button"
             id="btn-file-export"
-            className="btn btn-sm"
+            className="btn btn-sm btn-primary"
             onClick={() => onExport(selected.id, selected.title, selected.mediaType)}
           >
-            导出
+            导出保存到本地
           </button>
         </div>
       </div>
+
+      {showcase && (
+        <ArtifactShowcaseBanner model={showcase} onSelectArtifact={onSelectArtifact} />
+      )}
 
       {showingDiff ? (
         <ArtifactDiffView loading={diffLoading} diff={diffData} />

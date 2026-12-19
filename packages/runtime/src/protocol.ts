@@ -9,12 +9,17 @@ export type RunContext = Readonly<{
   target: Run["target"]; targetRev: number; runId: Run["id"]; attempt: number; execSessionId: Run["execSessionId"];
   roleId: Run["roleId"]; roleVersionId: Run["roleVersionId"]; role: RoleVersion; depth: 0 | 1 | 2;
   modelRoute: ModelRouteSnapshot; accountGeneration: number; toolWhitelist: readonly string[];
-  workspaceRoot: string; abortSignal: AbortSignal; oneShot: boolean;
+  workspaceRoot: string; abortSignal: AbortSignal; oneShot: boolean; threadKey?: string | null;
 }>;
+export interface CliSessionStore {
+  get(key: string): string | undefined;
+  set(key: string, id: string): void;
+  delete(key: string): void;
+}
 export type ToolDefinition = Readonly<{ name: string; description: string; inputSchema: Obj }>;
 export type ToolReply = Readonly<{ value: unknown; terminal?: boolean }>;
 export type RunInput = Readonly<{
-  system: string; prompt: string; images?: readonly Readonly<{ mediaType: string; base64: string }>[];
+  system: string; prompt: string; resumePrompt?: string; images?: readonly Readonly<{ mediaType: string; base64: string }>[];
   tools: readonly ToolDefinition[];
   invoke(context: RunContext, tool: string, args: Obj): Promise<ToolReply>;
   onDelta(text: string): void;
@@ -26,7 +31,7 @@ export type RunInput = Readonly<{
 export type SessionResult = Readonly<{ text: string; receipt: ModelReceipt }>;
 export type RunBinding = Readonly<{
   companyId: CompanyId; run: Run; role: RoleVersion; tools: readonly string[];
-  abortSignal: AbortSignal; oneShot: boolean; ephemeral: boolean; assertLive(): void;
+  abortSignal: AbortSignal; oneShot: boolean; ephemeral: boolean; threadKey?: string | null; assertLive(): void;
 }>;
 export type ExecutionEvent = Readonly<
   | { kind: "delta"; text: string }
@@ -40,6 +45,8 @@ export interface AdapterIO {
   readonly tools: readonly ToolDefinition[];
   readonly system: string;
   readonly prompt: string;
+  readonly resumePrompt?: string;
+  readonly cliSession?: CliSessionStore;
   readonly images: NonNullable<RunInput["images"]>;
   readonly timeoutMs: number;
   assertLive(): void;
@@ -58,9 +65,10 @@ export interface ExecutionAdapter {
   execute(context: RunContext, signal: AbortSignal, io: AdapterIO): AsyncIterable<ExecutionEvent>;
 }
 /** Transport-only context. Internal one-shot extraction cannot impersonate a ledger role. */
-export type ModelContext = Pick<RunContext, "abortSignal" | "workspaceRoot" | "oneShot"> & {
+export type ModelContext = Pick<RunContext, "abortSignal" | "workspaceRoot" | "oneShot" | "threadKey"> & {
   readonly modelRoute: Pick<ModelRouteSnapshot, "sent" | "transport">;
   readonly companyId?: RunContext["companyId"];
+  readonly toolWhitelist?: RunContext["toolWhitelist"];
   readonly roleId?: RunContext["roleId"];
   readonly missionId?: RunContext["missionId"];
   readonly execSessionId?: RunContext["execSessionId"];

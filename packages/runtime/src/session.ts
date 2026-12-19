@@ -5,10 +5,11 @@ import { AGY_MAX_CHARS, wireName, type AdapterIO, type ExecutionAdapter, type Ru
   type RunInput, type SessionResult } from "./protocol.ts";
 import { hash, type AccountLease, type AttemptFiles, type RuntimeFiles } from "./settings.ts";
 import { isCli } from "./catalog.ts";
+import type { createCliSessionPool } from "./cli-session-pool.ts";
 
 type Resources = Readonly<{
   account: AccountLease; files: RuntimeFiles; attempt: AttemptFiles; adapter: ExecutionAdapter; timeoutMs: number;
-  assertLive(): void; stop: AbortController;
+  assertLive(): void; stop: AbortController; cliSessions?: ReturnType<typeof createCliSessionPool>;
 }>;
 const issued = new WeakMap<RunContext, Resources>();
 const samePick = (a: ModelPick, b: ModelPick) =>
@@ -41,6 +42,7 @@ export function issue(instanceId: string, binding: RunBinding, resources: Resour
     runId: run.id, attempt: run.attempt, target: run.target, targetRev: run.targetRev, execSessionId: run.execSessionId,
     roleId: run.roleId, roleVersionId: run.roleVersionId, role, depth: depthOf(role), modelRoute: snapshot,
     accountGeneration: account.generation, workspaceRoot: attempt.cwd, toolWhitelist: tools, oneShot: binding.oneShot,
+    threadKey: binding.oneShot || binding.ephemeral ? null : binding.threadKey ?? null,
   }));
   const abortSignal = AbortSignal.any([binding.abortSignal, account.signal, stop.signal]);
   const ctx: RunContext = Object.freeze({ ...immutable, abortSignal });
@@ -138,6 +140,7 @@ function sessionIO(ctx: RunContext, r: Resources, input: RunInput) {
   const io: AdapterIO = {
     account: r.account, files: r.files, attempt: r.attempt, tools: frozen(schemas), timeoutMs: r.timeoutMs,
     images: frozen(structuredClone(images)), system: text(input.system), prompt: text(input.prompt),
+    ...(isCli(r.account.channel.kind) && input.resumePrompt !== undefined ? { resumePrompt: text(input.resumePrompt) } : {}),
     assertLive, terminal: () => terminal,
     toolWaitMs: () => hostMs + (busy ? performance.now() - entered : 0),
     disconnect() { if (busy) r.stop.abort(); },
@@ -248,12 +251,16 @@ export function createRunSession(ctx: RunContext) {
   async function execute(input: RunInput) {
     ensure(!started && !disposed, "session_already_used", "conflict");
     started = true;
-    let drained = false;
+    let drained = false, accepted = false;
+    let native: ReturnType<ReturnType<typeof createCliSessionPool>["lease"]>;
     try {
       const { io, result } = sessionIO(ctx, resources, input);
       io.assertLive();
       let complete = false;
-      for await (const event of resources.adapter.execute(ctx, ctx.abortSignal, io)) {
+      native = resources.cliSessions?.lease(ctx, io);
+      const adapterContext = native ? Object.freeze({ ...ctx, workspaceRoot: native.cwd }) : ctx;
+      const adapterIO = native ? { ...io, cliSession: native.store } : io;
+      for await (const event of resources.adapter.execute(adapterContext, ctx.abortSignal, adapterIO)) {
         if (event.kind === "delta") io.delta(event.text);
         else if (event.kind === "finished" && event.outcome === "success") { complete = true; break; }
         else throw new RuntimeError("adapter_failed", "unavailable");
@@ -267,12 +274,15 @@ export function createRunSession(ctx: RunContext) {
       }
       const receipt = result();
       input.accept?.(receipt);
+      accepted = true;
       return receipt;
     } catch (error) {
       if (input.drain) resources.stop.abort();
       throw error;
     } finally {
-      try { if (!drained && input.drain) await input.drain(); } finally { dispose(); }
+      try { if (!drained && input.drain) await input.drain(); } finally {
+        try { native?.release(accepted); } finally { dispose(); }
+      }
     }
   }
   // Only the host receives the bound exit. Credentials and process details stay out of the model context.

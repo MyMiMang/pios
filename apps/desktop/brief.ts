@@ -364,13 +364,14 @@ export function briefing(store: CompanyStore, r: Run, role: RoleVersion, executa
     const system = systemText();
     const payload: Record<string, unknown> = {
       request, materials, ...refs, ...segmentRefs, ...(revision ? { revision } : {}),
-      ...(history ? { conversationHistory: history } : {}),
       reply: prior && message.replyToId ? { question: store.getMessage(message.replyToId).content,
         answer: prior.outputs.at(-1)?.text ?? null } : null,
       project: message.targetMissionId ? store.getMission(message.targetMissionId) : null,
     };
-    const prompt = isAntigravity ? trimAgyChatPrompt(system, payload) : JSON.stringify(payload);
-    return { system, prompt, ...(images.length ? { images } : {}) };
+    const serialize = (data: Record<string, unknown>) => isAntigravity ? trimAgyChatPrompt(system, data) : JSON.stringify(data);
+    const prompt = serialize(history ? { ...payload, conversationHistory: history } : payload);
+    return { system, prompt, ...(!temporary ? { resumePrompt: history ? serialize(payload) : prompt } : {}),
+      ...(images.length ? { images } : {}) };
   }
   if (!r.missionId) throw new Error("Missing project");
   const tree = store.getMissionTree(r.missionId);

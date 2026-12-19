@@ -331,3 +331,12 @@ M12b 的状态、参数、密钥处理和倒退进度展示见 [交接](HANDOFF.
 | `packages/pi-adapter/src/stream-bridge.ts` | 转发真实 `cacheRead`/`cacheWrite` 用量；采用 32 KiB 检查点批量折叠发送投影中的旧大工具输出（未超阈值时历史前缀逐字节稳定保缓存，最近两轮沿用单结果安全上限，原始对话不变）；连续 ≥8 步纯只读或 ≥3 次重复同参只读触发非阻塞效率提醒（结构化结果保持有效 JSON） |
 | `apps/console/src/api/{catalog,team-templates}.ts`、`apps/console/src/components/{ChatCards,DepartmentManageDialogs,TeamProvisioningForm}.tsx`、`apps/console/src/state/useToolsAdminActions.ts`、`apps/console/src/App.tsx`、`apps/console/src/styles/team-provision.css` | 回执用量缓存命中数/命中率与写入缓存透明展示（无硬预算锁，兼容旧回执）；建常设小组可编辑预配卡（3 套实用预设模板、组长与 0..4 位初始成员独立选模型与思考档位、联动全局「完全权限」状态提示、局部失败可仅重试剩余成员） |
 | `test/{phase2b-prompt-cache-and-efficiency,console-phase2b-cache-and-team-card}.test.ts` | 四协议缓存字段/断点/会话缓存键、第 4–5 轮前缀逐字节稳定与 32 KiB 检查点批量折叠、只读空转刹车提醒、缓存命中率格式化与建组预配卡 SSR/容错回归 |
+
+## 架构升级第 2C 阶段 · 受管 CLI 原生续聊与透明只读成果展台（2026-12-20）
+
+| 位置 | 职责 |
+|---|---|
+| `packages/runtime/src/cli-session-pool.ts`、`packages/runtime/src/{index,settings,protocol,session}.ts`、`scripts/stage-desktop.mjs` | 实例内 64 条原生会话租约（提供受管稳定 `cwd`、忙锁防并发踩踏、仅提交成功时落盘句柄）；按公司、角色、话题、账号代次、模型、思考档、加速、目录、系统指令与工具白名单 SHA-256 严格隔离；更换账号或关闭时即时撤销，临时问答与一次性运行严禁复用 |
+| `packages/runtime/src/{codex,claude-code,acp}.ts`、`apps/desktop/{brief,orchestrator}.ts` | Codex `thread/resume`、Claude Code 隔离 `CLAUDE_CONFIG_DIR` `--resume`、ACP `session/load` 原生恢复成功时仅发送增量 `resumePrompt`，不支持或早期失败自动无损回退完整简报新会话；四家官方 CLI 同步提取并透传缓存读写用量 |
+| `apps/console/src/api/{artifact-showcase-format,host-projection}.ts`、`apps/console/src/components/{ArtifactShowcaseBanner,FilesView,FilePreviewPane}.tsx`、`apps/console/src/styles/showcase.css` | 透明只读成果展台：彻底移除阻断老板流程的「确认验收」按钮，呈现内部复核徽标/复核意见/验收要求/异常化解概览与多版本演进时间轴（支持任意历史版只读切换、前后版本 Diff、本地导出备份与一键切回最新版） |
+| `test/{phase2c-cli-session-reuse,console-phase2c-deliverable-showcase}.test.ts` | 四大官方 CLI 原生续聊/回退/隔离/缓存回显回归，及成果展台版本链/复核证据/无阻断验收按钮 SSR 回归 |

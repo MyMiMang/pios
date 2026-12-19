@@ -1,3 +1,4 @@
+import { cliSessionKey } from "./cli-session-pool.ts";
 import { PRODUCT_MANIFEST as product, type ChannelDefinition, type Usage } from "../../contracts/src/index.ts";
 import { runChild, type CliClient, type Launch } from "./cli-child.ts";
 import { classifyQuotaSignal } from "./failover.ts";
@@ -231,6 +232,13 @@ function permissionDecision(params: Obj, allowed: ReadonlySet<string>, cachedCal
   return { allowed: false as const, outcome: { outcome: "cancelled" } };
 }
 
+function usageCounts(u: Obj, prior?: Usage): Usage {
+  const cachedInputTokens = count(u.cachedInputTokens ?? u.cacheReadInputTokens ?? u.cached_tokens) ?? prior?.cachedInputTokens;
+  const cacheWriteTokens = count(u.cacheWriteTokens ?? u.cacheCreationInputTokens) ?? prior?.cacheWriteTokens;
+  return { inputTokens: count(u.inputTokens), outputTokens: count(u.outputTokens),
+    ...(cachedInputTokens == null ? {} : { cachedInputTokens }), ...(cacheWriteTokens == null ? {} : { cacheWriteTokens }) };
+}
+
 export async function runAcp(ctx: ModelContext, io: AdapterIO, launch: Launch, args: string[], native: boolean) {
   await withBridge(io, async (access, activate) => {
     await runChild(ctx, io, launch, args, async client => {
@@ -247,16 +255,36 @@ export async function runAcp(ctx: ModelContext, io: AdapterIO, launch: Launch, a
       const agyMeta: Obj = {};
       if (appendSystem) agyMeta.systemPrompt = { append: systemText };
       if (native && access && hasAntigravityMeta(init)) agyMeta.eagerMcpServers = [product.productId];
-      const created = object(await client.request("session/new", {
-        cwd: ctx.workspaceRoot,
-        mcpServers: access ? [mcp(access)] : [],
-        ...(Object.keys(agyMeta).length > 0 ? { _meta: { antigravity: agyMeta } } : {}),
-      }));
-      const sessionId = text(created.sessionId);
-      await select(client, created, sessionId, ctx, io.account.channel);
+      const cacheKey = cliSessionKey(ctx, io);
+      const prior = cacheKey ? io.cliSession?.get(cacheKey) : undefined;
+      const params = { cwd: ctx.workspaceRoot, mcpServers: access ? [mcp(access)] : [] };
+      let resumed = false;
+      if (prior && cacheKey) {
+        if (isObj(init.agentCapabilities) && init.agentCapabilities.loadSession === true) {
+          try {
+            const loaded = object(await client.request("session/load", { ...params, sessionId: prior }));
+            ensure(loaded.sessionId == null || loaded.sessionId === prior, "wrong_acp_session", "denied");
+            await select(client, loaded, prior, ctx, io.account.channel);
+            resumed = true;
+          } catch {
+            ctx.abortSignal.throwIfAborted();
+            io.assertLive();
+          }
+        }
+        if (!resumed) io.cliSession?.delete(cacheKey);
+      }
+      let sessionId: string;
+      if (resumed && prior) sessionId = prior;
+      else {
+        const created = object(await client.request("session/new", {
+          ...params, ...(Object.keys(agyMeta).length > 0 ? { _meta: { antigravity: agyMeta } } : {}),
+        }));
+        sessionId = text(created.sessionId);
+        await select(client, created, sessionId, ctx, io.account.channel);
+      }
       const initialPrompt: Obj[] = [{
         type: "text",
-        text: appendSystem ? io.prompt : (native ? systemText + "\n" + io.prompt : io.prompt),
+        text: resumed ? io.resumePrompt ?? io.prompt : (appendSystem || !native ? io.prompt : systemText + "\n" + io.prompt),
       }];
       for (const img of io.images) initialPrompt.push({ type: "image", data: img.base64, mimeType: img.mediaType });
       let counts: Usage | undefined;
@@ -293,8 +321,7 @@ export async function runAcp(ctx: ModelContext, io: AdapterIO, launch: Launch, a
             if (u.content.text.trim().length > 0) emittedText = true;
             io.delta(u.content.text);
           }
-          if (u.sessionUpdate === "usage_update")
-            counts = { inputTokens: count(u.inputTokens), outputTokens: count(u.outputTokens) };
+          if (u.sessionUpdate === "usage_update") counts = usageCounts(u, counts);
         }));
         const shouldRecover = native && attempt < MAX_RECOVERY_TURNS && !emittedText && rejectedBuiltin &&
           !io.terminal() && !ctx.abortSignal.aborted &&
@@ -304,9 +331,9 @@ export async function runAcp(ctx: ModelContext, io: AdapterIO, launch: Launch, a
       }
       if (final.stopReason !== "end_turn")
         throw classifyQuotaSignal(final.error) ?? new RuntimeError("acp_incomplete", "unavailable");
-      if (isObj(final.usage))
-        counts = { inputTokens: count(final.usage.inputTokens), outputTokens: count(final.usage.outputTokens) };
+      if (isObj(final.usage)) counts = usageCounts(final.usage, counts);
       io.observed(final.modelId, null, counts);
+      if (cacheKey) io.cliSession?.set(cacheKey, sessionId);
     }, access);
   });
 }
