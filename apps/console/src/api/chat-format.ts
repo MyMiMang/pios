@@ -101,6 +101,14 @@ export function formatRunFailureText(failureKey: string | null | undefined): str
       return "上次软件重启打断了正在进行的任务，系统已保留现场并记录待核查工单。";
     case "circuit_open":
       return "连续多次遇到相同故障，已触发熔断停止重复尝试，交由上级换人或调整方案处理。";
+    case "read_only_spin":
+      return "该成员连续多步反复翻看文件未推进改动，系统已自动刹车并交由直属组长介入诊断。";
+    case "blocker_scope_request":
+      return "该成员遇到配套文件边界限制，已主动向直属组长申请临时扩权或协调。";
+    case "blocker_dependency":
+      return "该成员遇到前置依赖阻塞，已上报直属组长协调处理。";
+    case "blocker_ambiguous_spec":
+      return "该成员发现任务需求细节有歧义，已向直属组长求助澄清。";
     default:
       return "刚才连接模型渠道时没能拿到完整回复，请前往「设置 › 模型与连接」检查渠道或账号状态后再试。";
   }

@@ -14,6 +14,16 @@ type Waiters = Map<ApprovalId, (reply: ApprovalCard) => void>;
 export class ReviewPolicyViolation extends CompanyError {
   constructor() { super("conflict", "Independent verification required"); }
 }
+export class BlockerReportedError extends Error {
+  readonly blockerKind: "scope_request" | "dependency" | "ambiguous_spec";
+  readonly reason: string;
+  readonly requestedPath: string | undefined;
+  constructor(blockerKind: "scope_request" | "dependency" | "ambiguous_spec", reason: string, requestedPath?: string) {
+    super("blocker_" + blockerKind);
+    this.name = "BlockerReportedError";
+    this.blockerKind = blockerKind; this.reason = reason; this.requestedPath = requestedPath;
+  }
+}
 export type ActiveAttempt = {
   run: Run; controller: AbortController; pending: Set<string>; ended: Promise<void>;
 };
@@ -102,6 +112,19 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
     if (!spec) throw new CompanyError("denied", "Tool not advertised");
     assertFields(spec, args);
     if (isChatDirect && chatTools) return chatTools.invokeChatTool(ctx, run, name, args, fixedProxy?.() ?? null);
+    if (name === "task.report_blocker") {
+      if (run.target.kind !== "task") throw new CompanyError("denied", "Blockers require a task run");
+      const blockerKind = args.blockerKind;
+      const reason = args.reason;
+      const requestedPath = args.requestedPath;
+      if (blockerKind !== "scope_request" && blockerKind !== "dependency" && blockerKind !== "ambiguous_spec")
+        throw new CompanyError("bad_request", "Invalid blocker kind");
+      if (typeof reason !== "string" || !reason.trim() || reason.length > 500 || /[\u0000-\u001f\u007f]/.test(reason))
+        throw new CompanyError("bad_request", "Invalid blocker reason");
+      if (requestedPath !== undefined && (typeof requestedPath !== "string" || requestedPath.length > 260 || /[\u0000-\u001f\u007f]/.test(requestedPath)))
+        throw new CompanyError("bad_request", "Invalid blocker path");
+      throw new BlockerReportedError(blockerKind, reason.trim(), requestedPath);
+    }
     const tool = installed.get(name);
     if (tool) return hostTool(ctx, tool, args);
     // Only schema-approved argument names flow into the domain validators. No actor argument is accepted.

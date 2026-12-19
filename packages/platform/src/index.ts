@@ -28,3 +28,5 @@ export { createSecretBox, type SecretBox } from "./secret-box.ts";
 export { cuaSystem, type CuaFixture, type CuaSession } from "./cua-session.ts";
 export type { Foreground } from "./cua-focus.ts";
 export type { CuaMethod, CuaRecord } from "./cua-channel.ts";
+
+export { isGitRepo, inspectWorkerBranch, mergeWorkerBranch, partitionNonGitScopes, prepareWorkerBranch, rollbackBranchMerge, type BranchInspection, type MergeResult, type RollbackResult, type ScopeAssignment, type ScopeConflict, type WorkerBranch } from "./git-collab.ts";

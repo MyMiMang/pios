@@ -402,6 +402,7 @@ export function App() {
               {app.view === "departments" && (
                 <DepartmentsView
                   isDemo={isDemo}
+                  fullAccessEnabled={Boolean(!app.permissions.unconfirmed && app.permissions.full?.enabled)}
                   data={data}
                   activeStreams={app.activeStreams}
                   phase3={app.phase3}

@@ -2,6 +2,7 @@ import type {
   BrowserLiveFrame, BrowserTarget, DepartmentId, DepartmentView, MissionId, RoleId, RoleView, RunId,
 } from "@pios/contracts";
 import { findCatalogModel, formatFullModelDisplay, type ChannelOption } from "../api/catalog.ts";
+import { buildOrganizationCockpitSummary } from "../api/cockpit-format.ts";
 import { formatRoleToolCapLabel, formatSkillRefLabel } from "../api/tools-admin-format.ts";
 import { aggregateRoleSupervision, buildRoleNameMap, pickEffectiveTaskForRole } from "../api/supervision-format.ts";
 import { formatTakeoverReason } from "../api/tools-format.ts";
@@ -9,6 +10,7 @@ import type { ConsoleProjection, SpecialistScene, StreamDraft } from "../api/typ
 import type { Phase3Actions } from "../state/usePhase3Actions.ts";
 import { DepartmentDirectChat, DepartmentLiveStream } from "./DepartmentDirectChat.tsx";
 import { HostBrowserPanel } from "./HostBrowserPanel.tsx";
+import { OrganizationCockpitStrip } from "./OrganizationCockpitStrip.tsx";
 import { PixelCatAvatar } from "./PixelCatAvatar.tsx";
 import { HeartbeatPill, ReassignedBadge, RoleSupervisionPanel } from "./SupervisionStrip.tsx";
 
@@ -19,6 +21,7 @@ const BROWSER_SLOTS = [
 
 interface DepartmentsViewProps {
   readonly isDemo: boolean;
+  readonly fullAccessEnabled?: boolean;
   readonly data: ConsoleProjection;
   readonly activeStreams: readonly StreamDraft[];
   readonly phase3: Phase3Actions;
@@ -67,6 +70,7 @@ function buildFallbackScene(dept: DepartmentView, role: RoleView): SpecialistSce
 
 export function DepartmentsView({
   isDemo,
+  fullAccessEnabled = false,
   data,
   activeStreams,
   phase3,
@@ -107,6 +111,11 @@ export function DepartmentsView({
 
   const roleNames = buildRoleNameMap(data.snapshot);
   const supervision = aggregateRoleSupervision(data.missionTrees, roleNames);
+  const cockpitSummary = buildOrganizationCockpitSummary({
+    snapshot: data.snapshot,
+    supervision,
+    fullAccessEnabled,
+  });
 
   const activeMissionId = selectedScene?.liveWorker?.missionId
     ?? (selectedRole ? supervision.byRole[selectedRole.id]?.activeTask?.missionId ?? null : null)
@@ -263,7 +272,9 @@ export function DepartmentsView({
   const canRetireSelectedRole = Boolean(canEditSelectedRole && selectedRole?.kind === "specialist");
 
   return (
-    <div className={`split-view${mobileDetailOpen ? " mobile-detail" : ""}`}>
+    <div className="dept-cockpit-shell">
+      <OrganizationCockpitStrip summary={cockpitSummary} onSelectRole={onSelectRole} />
+      <div className={`split-view${mobileDetailOpen ? " mobile-detail" : ""}`}>
       <div className="split-left scroller">
         <div className="gm-strip-card">
           <div className="gm-strip-identity">
@@ -563,6 +574,7 @@ export function DepartmentsView({
           </>
         )}
       </section>
+      </div>
     </div>
   );
 }

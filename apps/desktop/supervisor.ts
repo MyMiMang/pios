@@ -3,7 +3,7 @@ import type { MissionId, MissionTree, Run, RunId, RunPhase } from "../../package
 import { RuntimeError } from "../../packages/runtime/src/index.ts";
 import { ToolError } from "../../packages/tools/src/index.ts";
 import { incidentInbox, ready } from "./dispatch.ts";
-import { ReviewPolicyViolation, type ActiveAttempt } from "./gateway.ts";
+import { BlockerReportedError, ReviewPolicyViolation, type ActiveAttempt } from "./gateway.ts";
 
 export const WATCHDOG = Object.freeze({ pollMs: 5_000, stallMs: 150_000, approvalMs: 120_000 });
 
@@ -40,7 +40,8 @@ export function createSupervisor(store: CompanyStore, pause: (id: MissionId, epo
   function fail(r: Run, options: { pending?: number; cancelled?: boolean; stalled?: boolean; error?: unknown }) {
     const current = store.getRun(r.id);
     if (current.state !== "running" && current.state !== "waiting_approval") return;
-    const key = options.stalled ? "stalled" : options.cancelled ? "cancelled" : failureKey(options.error);
+    const key = options.stalled ? "stalled" : options.cancelled ? "cancelled" :
+      options.error instanceof BlockerReportedError ? "blocker_" + options.error.blockerKind : failureKey(options.error);
     const violation = key === "tool_denied" || options.error instanceof ReviewPolicyViolation;
     const seal = r.missionId !== null && r.missionEpoch !== null;
     if (options.pending && seal) {
@@ -52,6 +53,18 @@ export function createSupervisor(store: CompanyStore, pause: (id: MissionId, epo
     if (violation && seal) {
       store.failRun(r.id, key, { kind: "policy_violation", severity: "critical" });
       pause(r.missionId!, r.missionEpoch!);
+      return;
+    }
+    if (options.error instanceof BlockerReportedError && seal) {
+      store.failRun(r.id, key, { kind: "conflict", severity: "warning", detail: {
+        blockerKind: options.error.blockerKind, reason: options.error.reason, ...(options.error.requestedPath ? { requestedPath: options.error.requestedPath } : {}),
+      } });
+      schedule(r.missionId!);
+      return;
+    }
+    if (key === "read_only_spin" && seal) {
+      store.failRun(r.id, key, { kind: "stalled", severity: "warning" });
+      schedule(r.missionId!);
       return;
     }
     store.failRun(r.id, key, options.stalled ? { kind: "stalled", severity: "error" } :

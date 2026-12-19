@@ -250,12 +250,40 @@ function resolveIncidentHandlerLabel(
   return lookupRoleName(roleNames, incident.supervisorRoleId) ?? "直属上级";
 }
 
+function cleanDetailSnippet(raw: unknown, maxLen: number): string | null {
+  if (typeof raw !== "string") return null;
+  const normalized = raw.replace(/\s+/g, " ").trim();
+  if (!normalized) return null;
+  return normalized.length > maxLen ? `${normalized.slice(0, maxLen - 1)}…` : normalized;
+}
+
+function appendIncidentDetailHint(
+  base: string,
+  detail: IncidentRecord["detail"] | null | undefined,
+): string {
+  if (!detail || typeof detail !== "object") return base;
+  const hasReason = typeof detail.reason === "string" && detail.reason.trim().length > 0;
+  const hasPath = typeof detail.requestedPath === "string" && detail.requestedPath.trim().length > 0;
+  if (!hasReason && !hasPath) return base;
+  const reason = hasReason ? cleanDetailSnippet(detail.reason, hasPath ? 64 : 112) : null;
+  const requestedPath = hasPath ? cleanDetailSnippet(detail.requestedPath, hasReason ? 44 : 112) : null;
+  const parts: string[] = [];
+  if (reason) parts.push(`原因：${reason}`);
+  if (requestedPath) parts.push(`涉及：${requestedPath}`);
+  if (parts.length === 0) return base;
+  const joined = parts.join("；");
+  const clipped = joined.length > 118 ? `${joined.slice(0, 117)}…` : joined;
+  const trimmedBase = base.replace(/[。！!]+$/, "");
+  return `${trimmedBase}（${clipped}）。`;
+}
+
 export function formatIncident(
   incident: IncidentRecord,
   roleNames: RoleNameLookup,
   taskTitles?: ReadonlyMap<TaskId, string>,
 ): FormattedIncident {
   const failureKey = incident.failureKey?.trim() || null;
+  const baseSummary = failureKey ? formatRunFailureText(failureKey) : fallbackIncidentSummary(incident.kind);
   return {
     id: incident.id,
     missionId: incident.missionId,
@@ -275,7 +303,7 @@ export function formatIncident(
     escalationLabel: incident.escalatedTo ? formatEscalationTargetLabel(incident.escalatedTo) : null,
     level: resolveIncidentLevel(incident),
     isActive: incident.state !== "resolved",
-    summaryText: failureKey ? formatRunFailureText(failureKey) : fallbackIncidentSummary(incident.kind),
+    summaryText: appendIncidentDetailHint(baseSummary, incident.detail),
     resolutionNote: incident.resolutionNote?.trim() || null,
     createdAt: incident.createdAt,
     updatedAt: incident.updatedAt,

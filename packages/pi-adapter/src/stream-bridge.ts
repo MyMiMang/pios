@@ -30,13 +30,14 @@ export type BridgeState = {
   lastReadOnlySignature: string | null;
   repeatedReadOnly: number;
   reminderPending: boolean;
+  reminderCount: number;
 };
 
 export function createBridgeState(): BridgeState {
   return {
     dialog: null, foldedUntilIndex: 0, turn: 0, lastTurn: null, processedResults: 0, seenMessages: 0,
     pseudoToolRetried: false, fatalError: undefined, terminated: false,
-    readOnlySteps: 0, lastReadOnlySignature: null, repeatedReadOnly: 0, reminderPending: false,
+    readOnlySteps: 0, lastReadOnlySignature: null, repeatedReadOnly: 0, reminderPending: false, reminderCount: 0,
   };
 }
 
@@ -105,6 +106,11 @@ function readOnlySignature(call: ApiTurn["calls"][number]): string | null {
 }
 
 /** Record model tool calls without blocking them; a reminder is appended to the next result. */
+export function enforceReadOnlySpin(state: BridgeState): void {
+  if (state.reminderCount > 0 && (state.readOnlySteps >= 14 || state.repeatedReadOnly >= 5))
+    throw new RuntimeError("read_only_spin", "conflict");
+}
+
 export function recordReadOnlyTools(state: BridgeState, calls: readonly ApiTurn["calls"][number][]): void {
   for (const call of calls) {
     const signature = readOnlySignature(call);
@@ -113,6 +119,7 @@ export function recordReadOnlyTools(state: BridgeState, calls: readonly ApiTurn[
       state.lastReadOnlySignature = null;
       state.repeatedReadOnly = 0;
       state.reminderPending = false;
+      state.reminderCount = 0;
       continue;
     }
     state.readOnlySteps++;
@@ -378,9 +385,10 @@ export function createPiStreamSimple(ctx: ModelContext, signal: AbortSignal, io:
             state.processedResults = allResults.length;
             const byId = new Map(fresh.map(item => [item.toolCallId, toolResultText(item)]));
             const ordered = state.lastTurn.calls.map(call => byId.get(call.id) ?? "null");
-            if (state.reminderPending && ordered.length > 0) {
+                    if (state.reminderPending && ordered.length > 0) {
               ordered[ordered.length - 1] = remindToolResult(ordered[ordered.length - 1]!);
               state.reminderPending = false;
+              state.reminderCount++;
             }
             continueDialog(io, state.dialog, state.lastTurn, ordered);
           } else if (state.lastTurn !== null && state.lastTurn.text) {
@@ -449,6 +457,7 @@ export function createPiStreamSimple(ctx: ModelContext, signal: AbortSignal, io:
         }
 
         recordReadOnlyTools(state, apiTurn.calls);
+        enforceReadOnlySpin(state);
         state.lastTurn = apiTurn;
         state.turn++;
         partial.usage = toPiUsage(apiTurn.usage);

@@ -34,7 +34,7 @@ const files = [
   ...["index.ts", "client.ts", "proof.ts", "ipc.ts", "root.ts", "ownership.ts", "writer.ts", "housekeeping.ts", "artifact-storage.ts",
     "managed-releases.json", "managed-archive.ts", "managed-install.ts", "business.ts", "runtime-files.ts", "tool-files.ts",
     "cua-releases.json", "cua-install.ts", "managed-zip.ts", "cua-focus.ts", "cua-channel.ts", "cua-session.ts",
-    "containers.ts", "desktop-releases.json", "desktop-cli.ts", "desktop-image.ts", "desktop-owner.ts",
+    "containers.ts", "git-collab.ts", "desktop-releases.json", "desktop-cli.ts", "desktop-image.ts", "desktop-owner.ts",
     "desktop-boot.ts", "desktop-kasm.ts", "desktop-viewer.ts", "desktop-guest.ts", "desktop-exchange.ts", "desktop-lifecycle.ts",
     "process-group.ts", "hindsight-releases.json", "hindsight-store.ts", "hindsight-daemon.ts",
     "hindsight-http.ts", "hindsight-install.ts", "hindsight-process.ts",

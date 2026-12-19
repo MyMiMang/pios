@@ -18,7 +18,7 @@ export function teams(store: CompanyStore, only?: string) {
 }
 
 function excerpt(store: CompanyStore, id: ArtifactId) {
-  const bytes = store.exportArtifact(id);
+const bytes = store.exportArtifact(id);
   const truncated = bytes.length > 8192;
   return { id, preview: new TextDecoder().decode(bytes.subarray(0, 8192), { stream: truncated }), truncated };
 }
@@ -317,7 +317,7 @@ export function briefing(store: CompanyStore, r: Run, role: RoleVersion, executa
           "成员待审成品为 checked 时先 artifact.review 独立复核，再 task.review 通过或退回；全部通过用 task.report 上交。")
       : (target.kind === "chat"
         ? `你是当前小组的专职成员（${role.title}），正在与用户直接对话。请结合自己的岗位职责、技能和人设，用自然、清晰、有条理的中文直接回应；本轮为直聊，不强求调用 artifact.submit 或 task.report。`
-        : "你是当前小组的执行成员，专注完成本项具体任务并提交真实内容。返工使用 artifact.revise；不得转派。");
+        : "你是当前小组的执行成员，专注完成本项具体任务并提交真实内容。返工使用 artifact.revise；遇到文件边界、依赖阻塞或规格歧义时直接调用 task.report_blocker 上报直属组长，不要原地反复只读空转；不得转派。");
   const manager = role.kind === "executive"
     ? executable.length > 0
     : role.kind === "head" && target.kind === "task" && executable.length > 0;

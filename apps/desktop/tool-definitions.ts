@@ -23,7 +23,7 @@ const assignment = schema({
 const artifact = schema({ title: string, content: string, mediaType: string, kind: choice("draft", "deliverable") });
 const acceptance = list(schema({ id: string, requirement: string, check: string }));
 const catalog = new Map<string, ToolDefinition>();
-function add(name: RoleCommand["kind"] | "task.retry" | "task.reassign" | "task.cancel_subtask" | "incident.escalate" | "incident.resolve" | "artifact.read",
+function add(name: RoleCommand["kind"] | "task.retry" | "task.reassign" | "task.cancel_subtask" | "incident.escalate" | "incident.resolve" | "artifact.read" | "task.report_blocker",
   description: string, properties: Fields = {}, required = Object.keys(properties)) {
   catalog.set(name, { name, description, inputSchema: schema(properties, required) });
 }
@@ -46,6 +46,9 @@ add("task.review", "逐项通过或退回直属任务。正式成品应先独立
 });
 add("task.retry", "重新安排当前监管范围内可重试的任务；调用后由宿主在本轮结束后调度。",
   { taskId: string, note: string }, ["taskId"]);
+add("task.report_blocker", "遇到文件边界、依赖阻塞或规格歧义时上报直属组长。", {
+  blockerKind: choice("scope_request", "dependency", "ambiguous_spec"), reason: string, requestedPath: string,
+}, ["blockerKind", "reason"]);
 add("task.reassign", "将本部门任务改派给同部门员工；仅部门负责人可用。",
   { taskId: string, roleId: string, note: string }, ["taskId", "roleId"]);
 add("task.cancel_subtask", "取消当前监管范围内尚可取消的下属任务。", { taskId: string, reason: string });

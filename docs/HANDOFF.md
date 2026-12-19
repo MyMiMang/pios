@@ -3,8 +3,8 @@
 ## 接手速览（新开发者 / Agent 必读第一屏）
 
 - **仓库与分支**：`https://github.com/MyMiMang/pios.git`，主分支 `main` 已与远端完全同步；产品标识 `com.pios.app`，开发版本号 `1.0.0-m1.1`（不启用自动更新）。
-- **交付状态**：**M1–M14 + Milestone C（官方无改版 Pi SDK 1.10.0）+ Phase 1–4 + 真机验收修复 + 全栈深度审计根治修复 + 架构升级第 1 阶段 + 第 2A/2B/2C 阶段（抗 `ECONNRESET` 传输加固、42k 硬不变量、经理大成品真验收、全协议提示词缓存、32 KiB 检查点旧输出折叠与空转刹车、四大官方 CLI 同话题原生续聊与缓存回显、建组预配卡及透明只读成果展台）**全部合流；本机已离线打包并原子替换 `/Applications/PiOS.app`（arm64 本地签名，未做 Apple 公证），后台服务与 Hindsight 1.3.0 记忆引擎均已核验健康运行。公开/未验/后续规划与永久取消项详见 [产品现状与路线图](ROADMAP.md)。
-- **最新全量门禁（Node `v24.20.0`、`PIOS_OFFLINE=1`）**：Node 单测 **463/463**、Rust 侧车 **17/17**、Clippy **0 警告**、静态检查（481 文件 ≤ 600 行、零 `any`）、物理隔离检查（476 文件/19 签名/10 禁用端口）、全仓类型检查、前端构建、`stage:desktop`（零符号链接）与 `git diff --check` 全绿。
+- **交付状态**：**M1–M14 + Milestone C（官方无改版 Pi SDK 1.10.0）+ Phase 1–4 + 真机验收修复 + 全栈深度审计根治修复 + 架构升级第 1–3 阶段（三层监管真状态机、抗断连传输加固、42k 硬不变量、经理大成品真验收、全协议提示词缓存与检查点折叠、四大官方 CLI 同话题原生续聊、卡点主动求助与活空转看门狗升级、Git 独立分支门禁合并与一键回退、建组预配卡、透明只读成果展台及组织驾驶舱总览）**全部合流；本机已离线打包并原子替换 `/Applications/PiOS.app`（arm64 本地签名，未做 Apple 公证），后台服务与 Hindsight 1.3.0 记忆引擎均已核验健康运行。公开/未验/后续规划与永久取消项详见 [产品现状与路线图](ROADMAP.md)。
+- **最新全量门禁（Node `v24.20.0`、`PIOS_OFFLINE=1`）**：Node 单测 **469/469**、Rust 侧车 **17/17**、Clippy **0 警告**、静态检查（487 文件 ≤ 600 行、零 `any`）、物理隔离检查（482 文件/19 签名/10 禁用端口）、全仓类型检查、前端构建、`stage:desktop`（零符号链接）与 `git diff --check` 全绿。
 - **硬红线速查**：仅 `packages/pi-adapter/src/*.ts` 允许导入未修改的官方 Pi SDK，其余业务包零第三方运行期依赖；设置页严守 6 个一级入口；SQLite 保持 v1–v8 不可变历史仅允许追加新版本；永久取消预算/花销控制与 Gemini 网页逆向；所有测试严守隔离临时目录、绝不碰真实生产数据。
 
 > 注：下文早期的 M5/M4/M3/M7a 阶段说明作为历史协议与接线契约保留；凡涉及当前产品形态、设置页结构、工具链就绪度、真机验证证据与实操步骤，均以本节「接手速览」、[路线图](ROADMAP.md) 与文末「当前交付状态、实测证据与接手清单」为准（覆盖旧段落中「待补齐 Rust 工具链」「未验真机 Hindsight/Docker」等历史表述）。执行边界见 [架构](ARCHITECTURE.md)，模块归属见 [模块地图](MODULES.md)，来源与边界见 [来源记录](THIRD_PARTY_AND_PROVENANCE.md)。
@@ -486,16 +486,22 @@ M7a 只交后端。M7b 在首次引导与「设置 › 模型与渠道」共用�
 - **受管 CLI 原生会话池与缓存回显**：新增 `packages/runtime/src/cli-session-pool.ts`（登记于 `scripts/stage-desktop.mjs`），提供实例内 64 条受管隔离会话租约与稳定受管 `cwd`；按公司/角色/话题/账号代次/模型/思考档/加速/目录/系统指令/工具白名单 SHA-256 绑定，翻篇、换账号、切模型、改权限或临时问答严格隔离；`codex.ts`（`thread/resume`）、`claude-code.ts`（隔离 `CLAUDE_CONFIG_DIR` `--resume`，`oneShot` 严守 `--no-session-persistence`）与 `acp.ts`（`session/load`）原生续聊成功仅发增量 `resumePrompt`，不支持或早期失败自动无损回退完整简报新会话，并同步采集缓存读写字数透传至观测与回执。
 - **透明只读成果展台**：`apps/console/src/api/{artifact-showcase-format,host-projection}.ts`、`components/{ArtifactShowcaseBanner,FilesView,FilePreviewPane}.tsx`、`styles/showcase.css` 彻底移除阻断老板流程的「确认验收」按钮，提供内部复核状态/复核意见/验收标准/多版本演进时间轴（支持任意历史版只读切换、前后版本 Diff 与本地导出备份），并引导在聊天直提修改。
 
+## 架构升级第 3 阶段 · 卡点主动求助、活空转看门狗、Git 独立分支门禁合并与组织驾驶舱（2026-12-20）
+
+- **卡点主动求助与活空转硬升级**：`packages/runtime/src/policy.ts`、`apps/desktop/{tool-definitions,gateway,supervisor,brief}.ts` 新增员工专用扁平零 `anyOf` 工具 `task.report_blocker`（上报目录/依赖/规格卡点，复用 v8 `conflict` 工单与 `detail.requestedPath` 秒级唤醒直属部门经理，零 SQLite 迁移、绝不冻死并行同事）；`packages/pi-adapter/src/stream-bridge.ts` 与 `supervisor.ts` 补齐“活着的空转”升级：在提醒后仍连续纯只读达到 14 步或重复同参 5 次时抛出 `read_only_spin`，落 `stalled` 工单并自动唤醒直属经理介入诊断。
+- **Git 独立分支门禁合并与非 Git 分区**：新增零依赖 `packages/platform/src/git-collab.ts`（登记于 `scripts/stage-desktop.mjs`），全流程禁止 shell 拼接与远程 push，支持独立 `worktree` 分支准备、差异审验、门禁校验、合并前生成 `refs/pios/rollback/*` 本地回退点、冲突干净 `merge --abort`、一键本地回退及 `partitionNonGitScopes` 非 Git 目录冲突检测。
+- **组织驾驶舱只读总览条与新文案**：`apps/console/src/api/{chat-format,supervision-format,cockpit-format}.ts`、`components/{OrganizationCockpitStrip,DepartmentsView}.tsx`、`styles/cockpit.css` 补齐 4 项活空转与卡点求助中文提示及工单原因/涉及路径摘要，并在小组页顶部呈现组织运行态势总览条（活跃小组/在岗成员/实时心跳/改派/异常/权限模式徽标与焦点快捷定位，零阻断验收按钮）。
+
 ## 当前交付状态、实测证据与接手清单（2026-12-20）
 
 ### 1. 发布与分支状态
-- **本地主线**：`main` 分支已完成 Phase 1–4、真机修复、全栈深度审计根治修复、Antigravity 1.6.0 协议与大附件修复、架构升级第 1 阶段与**第 2A/2B/2C 阶段**；本地离线构建并原子替换 `/Applications/PiOS.app`（arm64 本地签名、未做 Apple 公证，`runtime/node_modules/` 零符号链接）。
+- **本地主线**：`main` 分支已完成 Phase 1–4、真机修复、全栈深度审计根治修复、Antigravity 1.6.0 协议与大附件修复，以及**架构升级第 1–3 阶段**；本地离线构建并原子替换 `/Applications/PiOS.app`（arm64 本地签名、未做 Apple 公证，`runtime/node_modules/` 零符号链接）。
 - **数据库与隔离红线**：SQLite 已升级至 v8（v1–v7 历史校验和零改动）；`node_modules/@earendil-works/*` 零修改；仅 `packages/pi-adapter/src/*.ts` 允许导入 Pi SDK；零新增运行期 npm/Cargo 依赖；单文件均 ≤ 600 行、零 `any`、零 `dangerouslySetInnerHTML`、零遗留产品标识。
 
 ### 2. 已验证项与实测证据
 - **全量离线自动化门禁（Node `v24.20.0`、`PIOS_OFFLINE=1`）**：
-  - `npm run build -w @pios/console`、`npm run stage:desktop`（`1.0.0-m1.1 v24.20.0`，`runtime/node_modules/` 0 符号链接）、`npm run check:static`（481 文件）、`npm run check:isolation`（476 文件；19 签名；10 禁用端口）、`npm run typecheck`、`git diff --check` 全绿。
-  - `PIOS_OFFLINE=1 npm test`：**463 / 463 通过**（0 失败、0 跳过；含第 2C 阶段 `test/phase2c-cli-session-reuse.test.ts` 4 项与 `test/console-phase2c-deliverable-showcase.test.ts` 3 项）。
+  - `npm run build -w @pios/console`、`npm run stage:desktop`（`1.0.0-m1.1 v24.20.0`，`runtime/node_modules/` 0 符号链接）、`npm run check:static`（487 文件）、`npm run check:isolation`（482 文件；19 签名；10 禁用端口）、`npm run typecheck`、`git diff --check` 全绿。
+  - `PIOS_OFFLINE=1 npm test`：**469 / 469 通过**（0 失败、0 跳过；含第 3 阶段 `test/phase3-blocker-spin-and-git-merge.test.ts` 3 项与 `test/console-phase3-cockpit-and-blockers.test.ts` 3 项）。
   - Rust 离线门禁（`apps/desktop/src-tauri`）：`cargo test --offline --locked` **17 / 17 通过**、`cargo clippy --all-targets --offline --locked -- -D warnings` **0 警告**。
 - **真实本机隔离环境实测（全部在 `/private/tmp` 空白工作区完成，零触碰个人目录）**：
   - **真实 Antigravity 1.6.0 20 工具与大附件全链路在线 E2E**：直连本机受管 Antigravity 1.6.0 与完整 20 项 PiOS 工具目录及真实交接文档，实测一次通过 `eagerMcpServers: ["pios"]` 急切加载、`notifications/roots/list_changed` 零断连、单轮并行 3 笔 `mcp_pios_pi__ls` + `mcp_pios_pi__read` 经串行队列零 `busy` 撞锁执行；并实测 17.2 KB 完整交接文档首屏零截断直出（`truncated: false`），以及未绑定工作目录上传 **140 KB 超大文档**时，真实反重力自动调用 `pi.attachment.read` 跳至末尾读出结尾标记并准确回复（18 秒完成，零审批弹窗、实时日志零 `Bad Request` / 零 `CancelCascadeInvocation`）。

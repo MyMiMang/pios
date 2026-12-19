@@ -340,3 +340,12 @@ M12b 的状态、参数、密钥处理和倒退进度展示见 [交接](HANDOFF.
 | `packages/runtime/src/{codex,claude-code,acp}.ts`、`apps/desktop/{brief,orchestrator}.ts` | Codex `thread/resume`、Claude Code 隔离 `CLAUDE_CONFIG_DIR` `--resume`、ACP `session/load` 原生恢复成功时仅发送增量 `resumePrompt`，不支持或早期失败自动无损回退完整简报新会话；四家官方 CLI 同步提取并透传缓存读写用量 |
 | `apps/console/src/api/{artifact-showcase-format,host-projection}.ts`、`apps/console/src/components/{ArtifactShowcaseBanner,FilesView,FilePreviewPane}.tsx`、`apps/console/src/styles/showcase.css` | 透明只读成果展台：彻底移除阻断老板流程的「确认验收」按钮，呈现内部复核徽标/复核意见/验收要求/异常化解概览与多版本演进时间轴（支持任意历史版只读切换、前后版本 Diff、本地导出备份与一键切回最新版） |
 | `test/{phase2c-cli-session-reuse,console-phase2c-deliverable-showcase}.test.ts` | 四大官方 CLI 原生续聊/回退/隔离/缓存回显回归，及成果展台版本链/复核证据/无阻断验收按钮 SSR 回归 |
+
+## 架构升级第 3 阶段 · 卡点主动求助、活空转看门狗、Git 独立分支门禁合并与组织驾驶舱（2026-12-20）
+
+| 位置 | 职责 |
+|---|---|
+| `packages/runtime/src/policy.ts`、`apps/desktop/{tool-definitions,gateway,supervisor,brief}.ts`、`packages/pi-adapter/src/stream-bridge.ts` | 新增员工专用扁平零 `anyOf` 工具 `task.report_blocker`（上报目录/依赖/规格卡点并秒级唤醒直属经理，零 SQLite 迁移、绝不冻死并行同事）；只读空转在提醒后仍达到 14 步或重复 5 次时抛出 `read_only_spin`，由监管层落 `stalled` 工单并自动唤醒直属经理救场 |
+| `packages/platform/src/{git-collab,index}.ts`、`scripts/stage-desktop.mjs` | 零第三方依赖本地 Git 协作模块（严格隔离环境与 `hard-guard` 路径校验、禁止 shell 拼接与任何远程 push）：支持独立 `worktree` 分支准备、差异审验、门禁前校验与合并前生成 `refs/pios/rollback/*` 本地回退点、冲突干净 `merge --abort`、一键本地回退，以及非 Git 目录防重叠分区 `partitionNonGitScopes` |
+| `apps/console/src/api/{chat-format,supervision-format,cockpit-format}.ts`、`apps/console/src/components/{OrganizationCockpitStrip,DepartmentsView}.tsx`、`apps/console/src/App.tsx`、`apps/console/src/styles/cockpit.css` | 补齐 4 项活空转与卡点求助中文文案及工单原因/涉及路径摘要；小组页顶部新增只读组织运行驾驶舱总览条（活跃小组/在岗成员/实时心跳/改派任务/未解决异常/需老板关注与全局权限模式徽标、焦点快捷定位，零阻断验收按钮） |
+| `test/{phase3-blocker-spin-and-git-merge,console-phase3-cockpit-and-blockers}.test.ts` | 卡点求助秒唤经理与并行隔离、只读空转硬升级、真实本地临时 Git 仓独立分支合并/门禁拒合/冲突中止/一键回退与非 Git 冲突校验，以及驾驶舱统计与 SSR 回归 |
