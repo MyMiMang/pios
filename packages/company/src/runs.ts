@@ -141,7 +141,9 @@ export function requirePassedChildren(l: Ledger, parent: Task | Mission) {
   const passed = children.filter(row => row.state === "passed");
   const covered = new Set(passed.flatMap(row => decode<string[]>(row, "criteria_ids_json")));
   const criteria = parent.depth === 0 ? parent.acceptance.map(c => c.id) : parent.criteriaIds;
-  requireThat(passed.length > 0 && criteria.every(id => covered.has(id)), "Child acceptance incomplete");
+  const missing = criteria.filter(id => !covered.has(id));
+  requireThat(passed.length > 0 && missing.length === 0,
+    missing.length ? "Child acceptance incomplete: missing " + missing.join(", ") : "Child acceptance incomplete");
 }
 
 export function finishRun(l: Ledger, runId: RunId, result?: ArtifactId) {

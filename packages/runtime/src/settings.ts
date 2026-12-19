@@ -400,7 +400,8 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
       if (!isCli(base.kind) && entry.profile.auth === "api_key" && !entry.secret) continue;
       if (auto && admission) {
         const state = cooldown(entry.scope, now);
-        if (state) {
+        // One relay account can expose many independent models.
+        if (state && (pool.length > 1 || state.reason !== "upstream_unavailable")) {
           if (cooldownRank(state.reason) > cooldownRank(cooling)) cooling = state.reason;
           continue;
         }
@@ -582,13 +583,17 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
   }
   // Checking a proposed role is not a new execution. Do not expose the underlying
   // credential or permit a new lease via this projection while the old account drains.
-  const roleCapabilities = (pick: ModelPick) => route(pick, undefined, false).capabilities;
+  function inspectRole(pick: ModelPick) {
+    const { sent, capabilities } = route(pick, undefined, false);
+    return { sent, capabilities };
+  }
+  const roleCapabilities = (pick: ModelPick) => inspectRole(pick).capabilities;
   const autoFailover = (provider: string, generation?: number) => {
     const b = slot(provider);
     return b.autoFailover !== false && (generation === undefined || generation === b.generation);
   };
   const accountCount = (provider: string) => value.accounts.filter(a => a.profile.channel === provider).length;
-  return Object.freeze({ view, change, acquire, inspect, roleCapabilities, barrier, discovery, proxyUrl, cliAccount, reserve,
+  return Object.freeze({ view, change, acquire, inspect, inspectRole, roleCapabilities, barrier, discovery, proxyUrl, cliAccount, reserve,
     onChange, onSessionChange, autoFailover, accountCount, markCooldown, clearCooldown, promoteAccount, hasCandidate, lookup: (ref: Pick<ModelPick, "provider" | "model">) =>
     lookup(createCatalog(value.channels).get(ref.provider), ref) });
 }

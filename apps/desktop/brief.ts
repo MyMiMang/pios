@@ -18,24 +18,52 @@ export function teams(store: CompanyStore, only?: string) {
 }
 
 function excerpt(store: CompanyStore, id: ArtifactId) {
-const bytes = store.exportArtifact(id);
+  const bytes = store.exportArtifact(id);
   const truncated = bytes.length > 8192;
   return { id, preview: new TextDecoder().decode(bytes.subarray(0, 8192), { stream: truncated }), truncated };
+}
+function reviewFacts(tree: ReturnType<CompanyStore["getMissionTree"]>, task: ReturnType<CompanyStore["getTask"]>, subtasks: readonly ReturnType<CompanyStore["getTask"]>[]) {
+  const taskIds = new Set([task.id, ...subtasks.map(sub => sub.id)]);
+  const artifactIds = new Set<ArtifactId>();
+  for (const item of [task, ...subtasks]) if (item.resultArtifactId) artifactIds.add(item.resultArtifactId);
+  const facts: Array<{ decision: string; note: string; at: number }> = [];
+  for (const artifact of tree.artifacts) {
+    if (!artifactIds.has(artifact.id)) continue;
+    for (const check of artifact.checks) {
+      if (check.level === "peer_reviewed") facts.push({ decision: "peer_reviewed", note: check.note, at: check.at });
+    }
+  }
+  for (const review of tree.reviews) {
+    if (taskIds.has(review.taskId)) facts.push({ decision: review.decision, note: review.note, at: review.createdAt });
+  }
+  return facts.sort((a, b) => b.at - a.at).slice(0, 3).map(({ decision, note }) => ({
+    decision, note: Array.from(note).slice(0, 200).join(""),
+  }));
 }
 export function branch(store: CompanyStore, missionId: MissionId, parent: TaskId | null) {
   const tree = store.getMissionTree(missionId);
   const direct = tree.tasks.filter(t => t.parentTaskId === parent);
   const ids = new Set(direct.map(t => t.id));
+  const parentTask = parent !== null && direct.length ? tree.tasks.find(t => t.id === parent) : undefined;
+  const assigned = new Set(direct.filter(c => c.state !== "cancelled").flatMap(c => c.criteriaIds));
+  const unassignedCriteriaIds = parentTask?.criteriaIds.filter(id => !assigned.has(id)) ?? [];
   return {
     root: tree.root,
+    ...(unassignedCriteriaIds.length ? { unassignedCriteriaIds } : {}),
     children: direct.map(t => {
       const owner = store.getRole(t.effectiveOwnerRoleId);
+      const subtasks = parent === null ? tree.tasks.filter(sub => sub.parentTaskId === t.id) : [];
       return {
         id: t.id, title: t.spec.title, state: t.state, rev: t.rev, criteriaIds: t.criteriaIds,
         departmentId: t.departmentId, owner: { id: owner.id, rev: owner.rev, title: owner.profile.title,
           modelRoute: owner.profile.modelRoute },
         result: t.resultArtifactId ? { ...excerpt(store, t.resultArtifactId),
           level: tree.artifacts.find(a => a.id === t.resultArtifactId)?.verificationLevel } : null,
+        ...(parent === null ? {
+          subtasks: subtasks.map(sub => ({ id: sub.id, title: sub.spec.title, state: sub.state,
+            ownerTitle: store.getRole(sub.effectiveOwnerRoleId).profile.title, resultArtifactId: sub.resultArtifactId })),
+          peerReviews: reviewFacts(tree, t, subtasks),
+        } : {}),
       };
     }),
     dependencies: tree.dependencies.filter(edge => ids.has(edge.dependent)),

@@ -161,6 +161,9 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
     if (!kit.driverManager) throw new ToolError("unavailable", "missing_driver_manager");
     return kit.driverManager;
   }
+  function requireAbort(route: RoleProfile["modelRoute"]) {
+    if (!runtime.roleCapabilities(route).supportsAbort) throw new RuntimeError("cancellation_unavailable", "denied");
+  }
   function validated(profile: RoleProfile) {
     const route = profile.modelRoute;
     if (!route || !Array.isArray(profile.toolCaps) || !Array.isArray(profile.skillRefs) ||
@@ -292,10 +295,10 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
       case "ext.channels.send": return pi.extChannels.send(c.id, c.text, signal);
       case "company.initialize":
         for (const ref of c.setup.allowedModels) runtime.checkModel(ref);
-        runtime.capabilities(c.setup.executive.modelRoute);
+        requireAbort(c.setup.executive.modelRoute);
         return store.initializeCompany(c.setup);
       case "executive.configure":
-        runtime.capabilities(c.selection);
+        requireAbort(c.selection);
         return store.configureExecutive(c.selection, c.expectedRev);
       case "company.models":
         for (const ref of c.models) runtime.checkModel(ref);

@@ -41,7 +41,8 @@ export function ready(tree: MissionTree, pending: ReadonlySet<IncidentId>): RunI
     const candidates = children.filter(runnable);
     for (const worker of candidates) queue(worker);
     if (exception || !runnable(head) || candidates.length || children.some(c => c.state === "running" || occupied(c.id))) continue;
-    if (covered(children, head.criteriaIds) || children.some(c => c.state === "review")) queue(head);
+    const freshRev = !current.some(r => r.target.kind === "task" && r.target.taskId === head.id && r.targetRev === head.rev);
+    if (covered(children, head.criteriaIds) || children.some(c => c.state === "review") || freshRev) queue(head);
   }
   const executiveIncident = outstanding.some(i => i.supervisorRoleId === root.executiveRoleId);
   const lastExecutive = current.findLast(r => r.target.kind === "mission");

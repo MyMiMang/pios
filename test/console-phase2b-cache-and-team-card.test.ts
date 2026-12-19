@@ -386,7 +386,7 @@ test("SSR renders editable team provisioning card with Full Access and Standard 
   });
   assert.match(standardHtml, /data-team-full-access="standard"/);
   assert.match(standardHtml, /当前为标准确认模式：新建小组成员涉及写入或敏感操作时会先请你确认/);
-  assert.match(standardHtml, /设置 › 工具与电脑/);
+  assert.match(standardHtml, /设置 › 常规/);
   assert.doesNotMatch(standardHtml, /<select\b|验收通过|打回重写|审批通过/);
 
   // Partial-failure recovery state marks created member and shows clear error notice

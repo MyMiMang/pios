@@ -1,3 +1,4 @@
+import { CompanyError } from "../../packages/company/src/index.ts";
 import { isHostDriverCommandName, isLearningCommandName, isSettingsCommandName, isToolsAdminCommandName,
   type ApprovalAction, type ApprovalKind, type RoleCommand } from "../../packages/contracts/src/index.ts";
 import { isRegistryTool, type ExecutionTool } from "../../packages/tools/src/index.ts";
@@ -32,16 +33,16 @@ add("mission.view", "查看本项目目标和部门任务进度。");
 add("task.view", "查看本部本次交办的员工工作和待审结果。");
 add("skill.read", "按名称只读加载已安装技能的完整说明正文；传入 path 时读取该技能目录下的相对附属文件。",
   { name: string, path: string }, ["name"]);
-add("mission.open", "按老板目标开项目并一次分派给部门。原样保留硬约束和验收项；调用后本轮结束。",
+add("mission.open", "按老板目标开项目并一次分派给部门。原样保留硬约束和验收项；所派部门任务的 criteriaIds 并集必须完整覆盖 acceptance 全部验收项。调用后本轮结束。",
   { mission: schema({ title: string, goal: string, hardConstraints: list(string), acceptance, assignments: list(assignment) }) });
 add("department.assign", "给当前项目任命或增派部门。", { assignment });
 add("department.archive", "已结清的部门方可封存。", { departmentId: string, expectedRev: integer });
 add("role.configure", "发布直属下级岗位的下一版。", { roleId: string, expectedRev: integer, profile });
-add("staffing.assign", "一次为本任务自主聘任或复用多名员工，派发可核验的工作。设好依赖后结束本轮，等待回报。",
+add("staffing.assign", "一次为本任务自主聘任或复用多名员工，派发可核验的工作；所派子任务的 criteriaIds 并集必须完整覆盖本部门任务的全部 criteriaIds（含分派与复核类验收项），否则缺项将无法 task.report 交活。设好依赖后结束本轮，等待回报。",
   { assignments: list({ anyOf: [schema({ task, hire: profile }), schema({ task, roleId: string })] }) });
 add("role.retire", "结束空闲员工的聘任。", { roleId: string, expectedRev: integer });
 add("task.depend", "在开始前指定同组任务的先后顺序。", { prerequisite: string, dependent: string });
-add("task.review", "逐项通过或退回直属任务。正式成品应先独立复核。", {
+add("task.review", "逐项通过或退回直属任务，必须提供 taskId、expectedRev、decision、note。正式成品应先独立复核。", {
   taskId: string, expectedRev: integer, decision: choice("pass", "return"), note: string,
 });
 add("task.retry", "重新安排当前监管范围内可重试的任务；调用后由宿主在本轮结束后调度。",
@@ -59,8 +60,8 @@ add("artifact.read", "按字节分页读取当前责任范围内的成品；文�
   { id: string, offsetBytes: nonNegativeInteger, maxBytes: { type: "integer", minimum: 256, maximum: 65_536 } }, ["id"]);
 add("artifact.review", "独立复核下属提交的成品，记录真实依据。", { id: string, note: string });
 add("artifact.submit", "交付本次实际内容；正式交付后当前尝试结束。", { artifact });
-add("artifact.revise", "仅在当前任务上生成正式交付的新版本。", { parentId: string, artifact });
-add("task.report", "选用本部门已通过的员工成品向总经理交活，结束本轮。", { result: string });
+add("artifact.revise", "仅可修订自己当前任务产出的正式成品；组长不可直接修订专员成品，须派专员修改或用 task.report 上报已通过成品。", { parentId: string, artifact });
+add("task.report", "选用本部门已通过的员工成品向总经理交活，结束本轮；仅接受 result，勿传额外字段，说明请写在回复正文。", { result: string });
 add("mission.complete", "全部部门通过时向老板交付一份已验收的正式成品，结束本轮。", { result: string });
 add("approval.request", "向老板提问，回复不授权工具。实际工具授权由宿主按动作创建。", {
   approval: schema({ kind: choice("question"), action: schema({ summary: string, parameters: schema({}) }) }),
@@ -105,7 +106,17 @@ export function definitions(names: readonly string[], host: ReadonlyMap<string, 
 export function assertFields(tool: ToolDefinition, values: Fields) {
   const props = tool.inputSchema.properties;
   const required = tool.inputSchema.required;
-  if (!props || typeof props !== "object" || Object.keys(values).some(k => !Object.hasOwn(props, k)) ||
-    !Array.isArray(required) || required.some(k => typeof k !== "string" || !Object.hasOwn(values, k)))
-    throw new Error("Malformed tool input");
+  if (!props || typeof props !== "object" || !Array.isArray(required))
+    throw new CompanyError("bad_request", "Invalid tool schema");
+  const unexpected = Object.keys(values).filter(key => !Object.hasOwn(props, key));
+  const missing = required.filter(key => typeof key === "string" && !Object.hasOwn(values, key));
+  const invalidRequired = required.some(key => typeof key !== "string");
+  if (unexpected.length || missing.length || invalidRequired) {
+    const parts: string[] = [];
+    if (unexpected.length) parts.push("Unexpected fields: " + unexpected.join(", "));
+    if (missing.length) parts.push("Missing fields: " + missing.join(", "));
+    if (invalidRequired) parts.push("Invalid required fields");
+    const prefix = catalog.has(tool.name) ? "" : "Malformed tool arguments; ";
+    throw new CompanyError("bad_request", prefix + parts.join("; "));
+  }
 }

@@ -58,7 +58,7 @@ export function createRuntime(instanceId: string, files: RuntimeFiles, timeoutMs
   function staffingOptions(refs: readonly ModelRef[]) {
     return refs.flatMap(ref => {
       try {
-        const { sent, capabilities: c } = accounts.inspect({ ...ref, fast: false, thinking: null });
+        const { sent, capabilities: c } = accounts.inspectRole({ ...ref, fast: false, thinking: null });
         if (!c.supportsTools || !c.supportsAbort) return [];
         const exactThinkingLevels = sent.model === ref.model && sent.thinking ? [sent.thinking] : c.exactThinkingLevels;
         return [{ provider: ref.provider, model: ref.model, exactThinkingLevels, supportsFast: c.supportsFast,

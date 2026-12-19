@@ -14,6 +14,17 @@ function failureKey(error: unknown): string {
   return "execution_failed";
 }
 
+export function safeFailureReason(error: unknown): string | undefined {
+  if (!(error instanceof CompanyError) && !(error instanceof RuntimeError) && !(error instanceof ToolError)) return undefined;
+  const reason = error.message
+    .replace(/(?:\/(?:Users|home|private\/var)\/[^\s"'`;,)]*|[A-Za-z]:\\[^\s"'`;,)]*)/g, "[path]")
+    .replace(/\b(?:sk-[A-Za-z0-9_-]+|Bearer\s+[A-Za-z0-9._-]+|(?:token|secret|password|api[_ -]?key)\s*[:=]\s*[^\s;,]+)/gi, "[redacted]")
+    .replace(/[\u0000-\u001f\u007f]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return reason ? reason.slice(0, 180) : undefined;
+}
+
 export function createSupervisor(store: CompanyStore, pause: (id: MissionId, epoch: number) => void,
   schedule: (id: MissionId, afterQuestion?: boolean) => void) {
   const pulses = new Map<RunId, { phase: RunPhase; at: number }>();
@@ -63,13 +74,16 @@ export function createSupervisor(store: CompanyStore, pause: (id: MissionId, epo
       return;
     }
     if (key === "read_only_spin" && seal) {
-      store.failRun(r.id, key, { kind: "stalled", severity: "warning" });
+      const reason = safeFailureReason(options.error);
+      store.failRun(r.id, key, { kind: "stalled", severity: "warning", ...(reason ? { detail: { reason } } : {}) });
       schedule(r.missionId!);
       return;
     }
-    store.failRun(r.id, key, options.stalled ? { kind: "stalled", severity: "error" } :
-      /(?:^|[._])timeout$/.test(key) ? { kind: "timeout", severity: "error" } :
-      r.missionId ? { kind: "run_failed", severity: "error" } : undefined);
+    const reason = safeFailureReason(options.error);
+    const detail = reason ? { detail: { reason } } : {};
+    store.failRun(r.id, key, options.stalled ? { kind: "stalled", severity: "error", ...detail } :
+      /(?:^|[._])timeout$/.test(key) ? { kind: "timeout", severity: "error", ...detail } :
+      r.missionId ? { kind: "run_failed", severity: "error", ...detail } : undefined);
     if (r.missionId) schedule(r.missionId, r.target.kind === "chat");
   }
 
