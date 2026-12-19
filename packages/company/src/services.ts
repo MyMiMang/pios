@@ -1,6 +1,6 @@
 import type { ApprovalRequest, LearningPolicy, MessageInput, MissionId, RunId, RunInput } from "../../contracts/src/index.ts";
 import { consumeApproval, createApproval, expireDue, respondApproval } from "./approvals.ts";
-import { exportArtifact, metadata, reviseDeliverable, submitArtifact, verifyArtifact } from "./artifacts.ts";
+import { exportArtifact, metadata, readArtifactSegment, reviseDeliverable, submitArtifact, verifyArtifact } from "./artifacts.ts";
 import { cancelMission, confirmEffects, markRunDrained, pauseMission, resumeMission } from "./control.ts";
 import { clearHeartbeat, escalateIncident, listActiveHeartbeats, listIncidents, notifyIncidents, openIncident,
   pendingIncidentIds, recordHeartbeat, resolveIncident } from "./incidents.ts";
@@ -101,7 +101,8 @@ export function services(base: Ledger) {
     createApproval: command((ledger, request: ApprovalRequest) => createApproval(ledger, request)),
     respondApproval: command(respondApproval), consumeApproval: command(consumeApproval),
     submitArtifact: bind(submitArtifact, "file"), reviseDeliverable: bind(reviseDeliverable, "file"),
-    verifyArtifact: command(verifyArtifact), exportArtifact: query(exportArtifact), getArtifact: query(metadata),
+    verifyArtifact: command(verifyArtifact), readArtifactSegment: query(readArtifactSegment),
+    exportArtifact: query(exportArtifact), getArtifact: query(metadata),
     listArtifacts: query(listArtifacts),
     settleModelRun: command(settleModelRun), getMessageResult: query(getMessageResult),
     getCompany: query(company), getMission: query(mission), getTask: query(task),

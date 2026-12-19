@@ -5,6 +5,7 @@ import type {
 } from "@pios/contracts";
 import { findCatalogModel, type ChannelOption } from "../api/catalog.ts";
 import { resolveAttachmentFallbackPrompt } from "../api/chat-format.ts";
+import { buildMissionSupervisionSummary, buildRoleNameMap } from "../api/supervision-format.ts";
 import type { ConsoleProjection, StreamDraft } from "../api/types.ts";
 import type { Phase3Actions } from "../state/usePhase3Actions.ts";
 import type { PiSessionActions } from "../state/usePiSessionActions.ts";
@@ -16,6 +17,7 @@ import { ChatComposer } from "./ChatComposer.tsx";
 import { VolumeIcon } from "./Icons.tsx";
 import { MarkdownText } from "./MarkdownText.tsx";
 import { PixelCatAvatar } from "./PixelCatAvatar.tsx";
+import { MissionSupervisionSection } from "./SupervisionStrip.tsx";
 
 interface ChatViewProps {
   readonly isDemo: boolean;
@@ -123,6 +125,7 @@ export function ChatView({
 
   const gmRoute = data.snapshot.executive.profile.modelRoute;
   const execRoleId = data.snapshot.executive.id;
+  const roleNames = buildRoleNameMap(data.snapshot);
   const currentSegmentId = data.snapshot.company.segmentId;
   const executiveStreams = activeStreams.filter(
     s => (!s.roleId || s.roleId === execRoleId) && (!s.segmentId || s.segmentId === currentSegmentId),
@@ -310,6 +313,8 @@ export function ChatView({
                 const isCancelled = mission?.controlState === "cancelled";
                 const hasUnresolved = missionUnresolved.length > 0;
                 const firstSp = dept?.specialists[0];
+                const missionTree = mission ? data.missionTrees[mission.id] : undefined;
+                const supervision = missionTree ? buildMissionSupervisionSummary(missionTree, roleNames) : null;
 
                 return (
                   <div key={item.id} className="msg-gm" data-chat-item={item.id}>
@@ -344,6 +349,16 @@ export function ChatView({
                                         ? (hasUnresolved ? "已暂停 · 有结果待核实" : "已暂停")
                                         : `正在做 · ${dept ? dept.specialists.length : 0} 位成员协作中`}
                               </span>
+                              {supervision && supervision.activeIncidentCount > 0 && (
+                                <span
+                                  className={`tag ${supervision.ownerEscalatedIncidents.length > 0 ? "tag-danger" : "tag-warn"}`}
+                                  data-mission-incident-count={supervision.activeIncidentCount}
+                                >
+                                  {supervision.ownerEscalatedIncidents.length > 0
+                                    ? `需老板关注 · ${supervision.ownerEscalatedIncidents.length}`
+                                    : `${supervision.activeIncidentCount} 项异常待处理`}
+                                </span>
+                              )}
                             </div>
                             <div className="pc-actions">
                               {firstSp && (
@@ -403,6 +418,13 @@ export function ChatView({
                           )}
 
                           {note && <div className="pc-update">{note.latestUpdate}</div>}
+
+                          {supervision && (
+                            <MissionSupervisionSection
+                              summary={supervision}
+                              onPeekRole={onPeekSpecialist}
+                            />
+                          )}
 
                           <div className="pc-foot">
                             <span>当时由 {note?.gmSnapshotLabel ?? item.gmModelLabel} 安排 · {note?.updatedAt ?? item.time}</span>

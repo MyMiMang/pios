@@ -77,6 +77,30 @@ export function formatRunFailureText(failureKey: string | null | undefined): str
       return "本次处理在执行阶段发生异常中断，请重试一次或调整指令后再试。";
     case "role_requires_tools":
       return "当前所选模型不支持调用工具，无法完成需要操作文件或网页的任务，请改选支持工具的模型后再试。";
+    case "connection_reset":
+      return "连接被中转站或网络中途重置断开，建议重试或检查中转站/固定代理稳定性。";
+    case "socket_timeout":
+      return "连接模型服务超时未响应，建议检查网络或固定代理后重试。";
+    case "tls_error":
+      return "安全证书校验未通过，为保护凭据已中止连接，请核对接口地址与本机网络/代理配置。";
+    case "context_budget_exceeded":
+      return "当前对话历史与附件超出该渠道的最大容量限制，请点「翻篇」开新话题或减少大附件后重试。";
+    case "incomplete_stream":
+      return "模型回复在传输途中意外截断，未拿到完整内容，请重试一次。";
+    case "turn_limit":
+      return "本轮连续执行步骤达到安全上限，已自动停下，请把任务拆小或补充说明后继续。";
+    case "stalled":
+      return "该成员长时间未上报进展，系统已自动隔离并交由直属上级接手处理。";
+    case "approval_timeout":
+      return "等待确认时间过长，系统已提醒上级跟进，请在待处理卡片查看是否继续。";
+    case "unknown_effects":
+      return "中断前已有外部操作尚未确认结果，为安全起见已暂停，请核对实际结果后再决定继续或取消。";
+    case "policy_violation":
+      return "触发安全或复核规范保护，已停下本次执行并记录异常，请查看详情后调整。";
+    case "restart_interrupted":
+      return "上次软件重启打断了正在进行的任务，系统已保留现场并记录待核查工单。";
+    case "circuit_open":
+      return "连续多次遇到相同故障，已触发熔断停止重复尝试，交由上级换人或调整方案处理。";
     default:
       return "刚才连接模型渠道时没能拿到完整回复，请前往「设置 › 模型与连接」检查渠道或账号状态后再试。";
   }

@@ -3,12 +3,12 @@ import { isHostDriverCommandName, isLearningCommandName, isMcpInvocation, isSett
 import { ensure, isObj } from "./guard.ts";
 import type { RunContext } from "./protocol.ts";
 
-const employee = ["artifact.submit", "artifact.revise", "approval.request", "skill.read"];
+const employee = ["artifact.submit", "artifact.revise", "artifact.read", "approval.request", "skill.read"];
 const department = ["staffing.assign", "role.configure", "role.retire", "task.depend", "task.review", "task.retry",
   "task.reassign", "task.cancel_subtask", "incident.escalate", "incident.resolve",
-  "artifact.review", "task.report", "task.view", "skill.read"];
+  "artifact.review", "artifact.read", "task.report", "task.view", "skill.read"];
 const project = ["department.assign", "role.configure", "task.review", "task.retry", "task.cancel_subtask",
-  "incident.escalate", "incident.resolve", "mission.complete", "mission.view", "skill.read"];
+  "incident.escalate", "incident.resolve", "artifact.read", "mission.complete", "mission.view", "skill.read"];
 const executive = ["mission.open", "department.archive", "department.view", "skill.read"];
 const directChatReadOnlyPi = new Set(["pi.read", "pi.grep", "pi.find", "pi.ls", "pi.memory_recall", "pi.attachment.read"]);
 const reserved = new Set([...employee, ...department, ...project, ...executive]);
@@ -35,7 +35,9 @@ export function allowedTools(role: RoleVersion, target: Run["target"], available
     return ["skill.read", ...available.filter(n => directChatReadOnlyPi.has(n))];
   }
   ensure(role.kind === "specialist" && target.kind === "task", "wrong_role", "denied");
-  return [...employee, ...available.filter(n => role.toolCaps.includes(n) && !reserved.has(n) && !isLearningCommandName(n) && !isSettingsCommandName(n) &&
+  const canReadArtifacts = role.toolCaps.includes("artifact.read") &&
+    !role.toolCaps.some(name => name !== "artifact.read" && isToolsAdminCommandName(name));
+  return [...employee.filter(n => n !== "artifact.read" || canReadArtifacts), ...available.filter(n => role.toolCaps.includes(n) && !reserved.has(n) && !isLearningCommandName(n) && !isSettingsCommandName(n) &&
     (!isToolsAdminCommandName(n) || isMcpInvocation(n)) &&
     !/^(mission|task|department|staffing|role|artifact|approval|company|run|account|proxy|channel|runtime|events|console)\./.test(n))];
 }

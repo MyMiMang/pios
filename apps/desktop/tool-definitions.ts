@@ -5,6 +5,7 @@ import type { RunContext, ToolDefinition } from "../../packages/runtime/src/inde
 
 type Fields = Record<string, unknown>;
 const string = { type: "string" }, integer = { type: "integer", minimum: 1 };
+const nonNegativeInteger = { type: "integer", minimum: 0 };
 const choice = (...values: string[]) => ({ ...string, enum: values });
 const list = (items: Fields) => ({ type: "array", items });
 const schema = (properties: Fields, required = Object.keys(properties)) =>
@@ -22,7 +23,7 @@ const assignment = schema({
 const artifact = schema({ title: string, content: string, mediaType: string, kind: choice("draft", "deliverable") });
 const acceptance = list(schema({ id: string, requirement: string, check: string }));
 const catalog = new Map<string, ToolDefinition>();
-function add(name: RoleCommand["kind"] | "task.retry" | "task.reassign" | "task.cancel_subtask" | "incident.escalate" | "incident.resolve",
+function add(name: RoleCommand["kind"] | "task.retry" | "task.reassign" | "task.cancel_subtask" | "incident.escalate" | "incident.resolve" | "artifact.read",
   description: string, properties: Fields = {}, required = Object.keys(properties)) {
   catalog.set(name, { name, description, inputSchema: schema(properties, required) });
 }
@@ -51,6 +52,8 @@ add("task.cancel_subtask", "取消当前监管范围内尚可取消的下属任�
 add("incident.escalate", "按组织层级升级事故；部门负责人只能升级给总经理，总经理只能升级给老板。",
   { incidentId: string, target: choice("executive", "owner"), summary: string });
 add("incident.resolve", "解决当前监管范围内的事故。", { incidentId: string, note: string }, ["incidentId"]);
+add("artifact.read", "按字节分页读取当前责任范围内的成品；文本按 UTF-8 安全边界返回，二进制只返回元数据。",
+  { id: string, offsetBytes: nonNegativeInteger, maxBytes: { type: "integer", minimum: 256, maximum: 65_536 } }, ["id"]);
 add("artifact.review", "独立复核下属提交的成品，记录真实依据。", { id: string, note: string });
 add("artifact.submit", "交付本次实际内容；正式交付后当前尝试结束。", { artifact });
 add("artifact.revise", "仅在当前任务上生成正式交付的新版本。", { parentId: string, artifact });

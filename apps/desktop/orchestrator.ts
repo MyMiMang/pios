@@ -291,7 +291,8 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
           const code = error instanceof RuntimeError ? error.code : null;
           const reason = error instanceof RuntimeError ? error.reason : null;
           const isTransient = error instanceof RuntimeError && (reason === "upstream_unavailable" ||
-            reason === "transport_failed" || reason === "request_timeout" || reason === "incomplete_stream");
+            reason === "transport_failed" || reason === "request_timeout" || reason === "incomplete_stream" ||
+            reason === "connection_reset" || reason === "socket_timeout");
           if (error instanceof RuntimeError && (code === "quota_exhausted" || code === "rate_limited")) {
             runtime.markCooldown(provider, route.accountScope, code, error.retryAfterMs);
             if (limited?.code !== "quota_exhausted") limited = error;

@@ -3,12 +3,14 @@ import type {
 } from "@pios/contracts";
 import { findCatalogModel, formatFullModelDisplay, type ChannelOption } from "../api/catalog.ts";
 import { formatRoleToolCapLabel, formatSkillRefLabel } from "../api/tools-admin-format.ts";
+import { aggregateRoleSupervision, buildRoleNameMap, pickEffectiveTaskForRole } from "../api/supervision-format.ts";
 import { formatTakeoverReason } from "../api/tools-format.ts";
 import type { ConsoleProjection, SpecialistScene, StreamDraft } from "../api/types.ts";
 import type { Phase3Actions } from "../state/usePhase3Actions.ts";
 import { DepartmentDirectChat, DepartmentLiveStream } from "./DepartmentDirectChat.tsx";
 import { HostBrowserPanel } from "./HostBrowserPanel.tsx";
 import { PixelCatAvatar } from "./PixelCatAvatar.tsx";
+import { HeartbeatPill, ReassignedBadge, RoleSupervisionPanel } from "./SupervisionStrip.tsx";
 
 const BROWSER_SLOTS = [
   "4 月 18 日 · 下午场（含上午搭建）",
@@ -103,12 +105,18 @@ export function DepartmentsView({
     ? (data.scenes[selectedRole.id] ?? buildFallbackScene(selectedDept, selectedRole))
     : null;
 
+  const roleNames = buildRoleNameMap(data.snapshot);
+  const supervision = aggregateRoleSupervision(data.missionTrees, roleNames);
+
   const activeMissionId = selectedScene?.liveWorker?.missionId
+    ?? (selectedRole ? supervision.byRole[selectedRole.id]?.activeTask?.missionId ?? null : null)
     ?? selectedDept?.missionId
-    ?? (selectedRole ? data.snapshot.tasks.find(t => t.ownerRoleId === selectedRole.id)?.missionId ?? null : null);
+    ?? (selectedRole ? pickEffectiveTaskForRole(data.snapshot.tasks, selectedRole.id)?.missionId ?? null : null);
   const selectedMission = activeMissionId
     ? data.snapshot.missions.find(m => m.id === activeMissionId) ?? null
     : null;
+  const selectedRoleSup = selectedRole ? (supervision.byRole[selectedRole.id] ?? null) : null;
+  const selectedMissionSup = activeMissionId ? (supervision.byMission[activeMissionId] ?? null) : null;
 
   const gmModel = findCatalogModel(
     channels,
@@ -125,6 +133,7 @@ export function DepartmentsView({
   const renderDeptCard = (dept: DepartmentView, archived: boolean) => {
     const headModel = formatFullModelDisplay(dept.head.profile.modelRoute, channels);
     const headSelected = selectedRole?.id === dept.head.id;
+    const headSup = supervision.byRole[dept.head.id] ?? null;
     return (
       <section key={dept.id} className="dept-box" data-dept-id={dept.id}>
         <div className="dept-head">
@@ -172,7 +181,12 @@ export function DepartmentsView({
               <span className="emp-model">{headModel}</span>
             </div>
           </div>
-          <span className={`tag${archived ? "" : " tag-ok"}`}>{archived ? "已归档" : "组长"}</span>
+          <div className="sup-emp-badges">
+            {!archived && headSup?.latestHeartbeat && (
+              <HeartbeatPill heartbeat={headSup.latestHeartbeat} compact />
+            )}
+            <span className={`tag${archived ? "" : " tag-ok"}`}>{archived ? "已归档" : "组长"}</span>
+          </div>
         </button>
 
         <div className="emp-list">
@@ -183,6 +197,10 @@ export function DepartmentsView({
           ) : (
             dept.specialists.map(sp => {
               const sc = data.scenes[sp.id];
+              const spSup = supervision.byRole[sp.id] ?? null;
+              const spHasOwnerInc = Boolean(spSup?.activeIncidents.some(i => i.level === "owner"));
+              const spHasActiveInc = Boolean(spSup && spSup.activeIncidents.length > 0);
+              const spReassignedTask = spSup?.tasks.find(t => t.owner.reassigned) ?? null;
               const isSel = selectedRole?.id === sp.id;
               const isRetired = sp.status === "retired" || archived;
               const isWaitingOwner = !isRetired && isPendingOwnerAction(sp.id);
@@ -216,9 +234,20 @@ export function DepartmentsView({
                       </span>
                     </div>
                   </div>
-                  <span className={`tag ${tagCls}`}>
-                    {isRetired ? "已停用" : (sc?.statusLabel ?? "待命中")}
-                  </span>
+                  <div className="sup-emp-badges">
+                    {!isRetired && spReassignedTask && <ReassignedBadge owner={spReassignedTask.owner} />}
+                    {!isRetired && spSup?.latestHeartbeat && (
+                      <HeartbeatPill heartbeat={spSup.latestHeartbeat} compact />
+                    )}
+                    {!isRetired && spHasActiveInc && (
+                      <span className={`tag ${spHasOwnerInc ? "tag-danger" : "tag-warn"}`}>
+                        {spHasOwnerInc ? "需老板关注" : "异常"}
+                      </span>
+                    )}
+                    <span className={`tag ${tagCls}`}>
+                      {isRetired ? "已停用" : (sc?.statusLabel ?? "待命中")}
+                    </span>
+                  </div>
                 </button>
               );
             })
@@ -260,6 +289,13 @@ export function DepartmentsView({
           <div className="notice-box warn" data-dept-takeover-alert="true">
             <strong>有 {awaitingList.length} 位成员在等你接手网页：</strong>
             点击下方标有「待你接手」的成员即可亲手完成登录或验证，再交回继续处理。
+          </div>
+        )}
+
+        {supervision.ownerEscalatedIncidents.length > 0 && (
+          <div className="notice-box sup-owner-banner" data-dept-owner-incidents="true">
+            <strong>有 {supervision.ownerEscalatedIncidents.length} 项异常已升级需老板关注：</strong>
+            点击下方对应成员查看进展，如需调整方向直接在「聊天」告诉派司即可。
           </div>
         )}
 
@@ -313,6 +349,9 @@ export function DepartmentsView({
                   >
                     {selectedRole.status === "retired" ? "已停用" : selectedScene.statusLabel}
                   </span>
+                  {selectedRole.status !== "retired" && selectedDept.lifecycle !== "archived" && selectedRoleSup?.latestHeartbeat && (
+                    <HeartbeatPill heartbeat={selectedRoleSup.latestHeartbeat} compact />
+                  )}
                 </div>
                 <div style={{ fontSize: 13, color: "var(--text-secondary)", marginTop: 4 }}>
                   {selectedDept.name} · {formatFullModelDisplay(selectedRole.profile.modelRoute, channels)}
@@ -357,6 +396,12 @@ export function DepartmentsView({
             <div style={{ fontSize: 14, color: "var(--text-primary)", lineHeight: 1.6 }}>{selectedScene.task}</div>
 
             <DepartmentLiveStream role={selectedRole} streams={activeStreams} />
+
+            <RoleSupervisionPanel
+              roleKind={selectedRole.kind}
+              roleSummary={selectedRoleSup}
+              missionSummary={selectedMissionSup}
+            />
 
             {(selectedRole.profile.skillRefs.length > 0 || selectedRole.profile.toolCaps.length > 0) && (
               <div className="role-cap-box" data-role-grants="true">

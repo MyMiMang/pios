@@ -1,7 +1,7 @@
 import { toolDispatcher } from "./tool-dispatch.ts";
 import { CompanyError, type CompanyStore, type Disposition } from "../../packages/company/src/index.ts";
 import type {
-  ApprovalCard, ApprovalId, IncidentEscalationTarget, IncidentId, ModelPick, RoleCommand, RoleId, Run, RunPhase, TaskId,
+  ApprovalCard, ApprovalId, ArtifactId, IncidentEscalationTarget, IncidentId, ModelPick, RoleCommand, RoleId, Run, RunPhase, TaskId,
 } from "../../packages/contracts/src/index.ts";
 import { assertTool, RuntimeError, validateArguments, type RunContext, type Runtime,
   type ToolDefinition, type ToolReply } from "../../packages/runtime/src/index.ts";
@@ -39,6 +39,7 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
   const actor = run.id;
   let disposition: Disposition | undefined;
   let changed = false, escalated = false;
+  const readArtifacts = new Map<ArtifactId, string>();
   const allowed = new Map(advertised.map(t => [t.name, t]));
   const check = (ctx: RunContext) => {
     ctx.abortSignal.throwIfAborted();
@@ -125,6 +126,13 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
       changed = true;
       return { value: store.resolveIncident(actor, args.incidentId as IncidentId, args.note as string | undefined) };
     }
+    if (name === "artifact.read") {
+      const result = store.readArtifactSegment(actor, args.id as ArtifactId,
+        typeof args.offsetBytes === "number" ? args.offsetBytes : undefined,
+        typeof args.maxBytes === "number" ? args.maxBytes : undefined);
+      readArtifacts.set(result.id, result.contentHash);
+      return { value: result };
+    }
     const cmd = { ...args, kind: name } as RoleCommand;
     switch (cmd.kind) {
       case "department.view": return { value: teams(store) };
@@ -186,8 +194,15 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
         const verified = store.verifyArtifact(info.id, { level: "checked" });
         return info.kind === "draft" ? { value: verified } : end({ type: "finish", result: info.id });
       }
-      case "artifact.review":
+      case "artifact.review": {
+        const info = store.getArtifact(cmd.id);
+        if (/^(?:text\/|application\/json)/i.test(info.mediaType) && info.sizeBytes > 8_192 &&
+            readArtifacts.get(info.id) !== info.contentHash) {
+          throw new CompanyError("conflict",
+            "Read full artifact via artifact.read before reviewing deliverables larger than 8 KiB");
+        }
         return { value: store.verifyArtifact(cmd.id, { level: "peer_reviewed", reviewerRunId: actor, note: cmd.note }) };
+      }
       case "task.report": return end({ type: "finish", result: cmd.result });
       case "mission.complete": return end({ type: "complete", result: cmd.result });
       default: throw new CompanyError("denied", "Unknown command");

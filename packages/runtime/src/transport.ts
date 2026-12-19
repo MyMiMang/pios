@@ -15,6 +15,11 @@ export function checkOffline(url: URL) {
     "network_disabled", "denied");
 }
 
+function configureSocket(socket: Socket) {
+  if (typeof socket.setKeepAlive === "function") socket.setKeepAlive(true, 15_000);
+  if (typeof socket.setNoDelay === "function") socket.setNoDelay(true);
+}
+
 /** Only the chosen proxy is dialled. A refusal, timeout or malformed CONNECT never restarts without it. */
 export function tunnel(proxy: URL, target: URL, signal: AbortSignal) {
   const host = target.hostname + ":" + (target.port || (target.protocol === "https:" ? "443" : "80"));
@@ -24,7 +29,10 @@ export function tunnel(proxy: URL, target: URL, signal: AbortSignal) {
       if (signal.aborted || response.statusCode !== 200 || head.length) {
         socket.destroy();
         reject(new RuntimeError("proxy_unavailable", "proxy_unavailable"));
-      } else resolve(socket as Socket);
+      } else {
+        configureSocket(socket);
+        resolve(socket as Socket);
+      }
     });
     req.once("response", res => { res.destroy(); reject(new RuntimeError("proxy_unavailable", "proxy_unavailable")); });
     req.once("error", () => reject(new RuntimeError("proxy_unavailable", "proxy_unavailable")));
@@ -57,12 +65,18 @@ export async function resourceRequest(url: URL, proxy: URL | null, headers: Reco
           socket, servername: url.hostname, rejectUnauthorized: true, ALPNProtocols: ["http/1.1"],
         });
         const req = httpsRequest(url, { ...options, agent, rejectUnauthorized: true }, resolve);
+        req.once("socket", socket => {
+          configureSocket(socket);
+          const tlsSocket = socket as Socket & { once(event: "secureConnect", listener: () => void): Socket };
+          tlsSocket.once("secureConnect", () => configureSocket(socket));
+        });
         req.once("error", reject);
         req.end(data ?? undefined);
       } else {
         const agent = new HttpAgent({ keepAlive: false });
         if (socket) agent.createConnection = () => socket;
         const req = httpRequest(through || url, { ...options, agent }, resolve);
+        req.once("socket", configureSocket);
         req.once("error", reject);
         req.end(data ?? undefined);
       }
@@ -262,7 +276,7 @@ export function driverDownloader(proxy: string | null, mirror?: string | null): 
 const limit = 8 * 1024 * 1024;
 type Event = Readonly<{ event: string; data: Obj }>;
 /** Decode only complete SSE records. Multiline data, UTF-8 chunk boundaries and keepalives are supported. */
-export async function* streamRecords(response: IncomingMessage): AsyncGenerator<Event> {
+export async function* streamRecords(response: IncomingMessage, onChunk?: () => void): AsyncGenerator<Event> {
   const mime = response.headers["content-type"]?.split(";")[0]?.trim().toLowerCase();
   ensure(mime === "text/event-stream" || mime === "application/json", "invalid_content_type");
   let buffer = "", bytes = 0, event = "", data: string[] = [];
@@ -295,6 +309,7 @@ export async function* streamRecords(response: IncomingMessage): AsyncGenerator<
     return null;
   }
   for await (const chunk of response) {
+    onChunk?.();
     ensure(Buffer.isBuffer(chunk) && (bytes += chunk.length) <= limit, "response_too_large");
     buffer += decode.decode(chunk, { stream: true });
     if (mime === "application/json") continue;
@@ -320,7 +335,7 @@ const transientStatuses = new Set([500, 502, 503, 504, 529]);
 const inspectedStatuses = new Set([402, 403, 429, 500, 502, 503, 504, 529]);
 
 /** Inspect only a short prefix. A stalled or truncated peer cannot hide the HTTP status. */
-async function checkRejection(reply: IncomingMessage, signal: AbortSignal) {
+async function checkRejection(reply: IncomingMessage, signal: AbortSignal, onChunk?: () => void) {
   const status = reply.statusCode;
   if (status === 401) throw new RuntimeError("unauthorized", "unauthorized");
   if (status === 407) throw new RuntimeError("proxy_unavailable", "proxy_unavailable");
@@ -341,6 +356,7 @@ async function checkRejection(reply: IncomingMessage, signal: AbortSignal) {
         const chunk: unknown = reply.read(Math.min(reply.readableLength, prefix.length - used));
         if (!Buffer.isBuffer(chunk) || !chunk.length) break;
         used += chunk.copy(prefix, used);
+        onChunk?.();
       }
       if (used === prefix.length || reply.readableEnded || reply.destroyed || reply.complete) done();
       else reply.read(0);
@@ -359,26 +375,90 @@ async function checkRejection(reply: IncomingMessage, signal: AbortSignal) {
   if (transientStatuses.has(status)) throw new RuntimeError("upstream_unavailable", "unavailable", retryAfter);
 }
 
+export type ReceiveTimeout = number | Readonly<{ firstByteMs: number; idleMs: number }>;
+
+function timeoutPair(timeout: ReceiveTimeout) {
+  const pair = typeof timeout === "number" ? { firstByteMs: timeout, idleMs: timeout } : timeout;
+  ensure(Number.isFinite(pair.firstByteMs) && pair.firstByteMs > 0 &&
+    Number.isFinite(pair.idleMs) && pair.idleMs > 0, "invalid_timeout");
+  return pair;
+}
+
+function errorCode(error: unknown) {
+  return error instanceof Error && "code" in error ? String(error.code) : "";
+}
+
+function classifyReceiveFailure(error: unknown, proxy: string | null, reply: IncomingMessage | undefined): RuntimeError {
+  const code = errorCode(error);
+  if (["ECONNRESET", "EPIPE", "ECONNABORTED", "ERR_STREAM_PREMATURE_CLOSE"].includes(code))
+    return new RuntimeError("connection_reset", "transport_failed");
+  if (["ETIMEDOUT", "ESOCKETTIMEDOUT"].includes(code))
+    return new RuntimeError("socket_timeout", "request_timeout");
+  if (/^(?:CERT_|ERR_TLS_|ERR_SSL_|DEPTH_|UNABLE_TO_|SELF_SIGNED)/.test(code))
+    return new RuntimeError("tls_error", "denied");
+  if (proxy && !reply) return new RuntimeError("proxy_unavailable", "proxy_unavailable");
+  return new RuntimeError("transport_failed", "transport_failed");
+}
+
 export async function* receive(resource: string, proxy: string | null, headers: Record<string, string>,
-  body: Obj, parent: AbortSignal, timeout: number) {
-  const signal = AbortSignal.any([parent, AbortSignal.timeout(timeout)]);
+  body: Obj, parent: AbortSignal, timeout: ReceiveTimeout) {
+  const pair = timeoutPair(timeout);
+  const timeoutController = new AbortController();
+  const signal = AbortSignal.any([parent, timeoutController.signal]);
   const data = Buffer.from(JSON.stringify(body));
   ensure(data.byteLength <= 20_971_520, "request_too_large");
   let reply: IncomingMessage | undefined;
+  let firstTimer: ReturnType<typeof setTimeout> | undefined;
+  let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  let timedOut = false;
+  const clearTimers = () => {
+    if (firstTimer) clearTimeout(firstTimer);
+    if (idleTimer) clearTimeout(idleTimer);
+    firstTimer = undefined;
+    idleTimer = undefined;
+  };
+  const abortForTimeout = () => {
+    timedOut = true;
+    reply?.destroy();
+    timeoutController.abort();
+  };
+  const armFirst = () => {
+    if (firstTimer) clearTimeout(firstTimer);
+    firstTimer = setTimeout(abortForTimeout, pair.firstByteMs);
+  };
+  const armIdle = () => {
+    if (idleTimer) clearTimeout(idleTimer);
+    idleTimer = setTimeout(abortForTimeout, pair.idleMs);
+  };
+  const stopOnParentAbort = () => {
+    reply?.destroy();
+    timeoutController.abort(parent.reason);
+  };
+  if (parent.aborted) parent.throwIfAborted();
+  parent.addEventListener("abort", stopOnParentAbort, { once: true });
   try {
     signal.throwIfAborted();
+    armFirst();
     const target = resource.endsWith("?alt=sse") ? endpoint(resource.slice(0, -8)) : endpoint(resource);
     if (resource.endsWith("?alt=sse")) target.search = "?alt=sse";
     reply = await resourceRequest(target, proxy ? endpoint(proxy, true) : null, headers, data, signal);
-    if (reply.statusCode !== 200) await checkRejection(reply, signal);
+    const onChunk = () => {
+      if (firstTimer) clearTimeout(firstTimer);
+      firstTimer = undefined;
+      armIdle();
+    };
+    if (reply.statusCode !== 200) await checkRejection(reply, signal, onChunk);
     ensure(reply.statusCode === 200, reply.statusCode === 407 ? "proxy_unavailable" : "provider_rejected",
       reply.statusCode === 407 ? "proxy_unavailable" : "unavailable");
-    yield* streamRecords(reply);
+    yield* streamRecords(reply, onChunk);
   } catch (error) {
     parent.throwIfAborted();
-    if (signal.aborted) throw new RuntimeError("request_timeout", "request_timeout");
+    if (timedOut) throw new RuntimeError("request_timeout", "request_timeout");
     if (error instanceof RuntimeError) throw error;
-    if (proxy && !reply) throw new RuntimeError("proxy_unavailable", "proxy_unavailable");
-    throw new RuntimeError("transport_failed", "transport_failed");
-  } finally { reply?.destroy(); }
+    throw classifyReceiveFailure(error, proxy, reply);
+  } finally {
+    clearTimers();
+    parent.removeEventListener("abort", stopOnParentAbort);
+    reply?.destroy();
+  }
 }

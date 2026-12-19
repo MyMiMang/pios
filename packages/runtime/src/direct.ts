@@ -13,6 +13,7 @@ const MAX_RETRIES = 2;
 const RETRY_BASE_MS = [400, 1200] as const;
 const RETRYABLE_REASONS = new Set([
   "upstream_unavailable", "transport_failed", "request_timeout", "incomplete_stream",
+  "connection_reset", "socket_timeout",
 ]);
 
 function backoffMs(attempt: number, retryAfterMs?: number | null) {
@@ -29,12 +30,17 @@ export async function executeDirectTurn(ctx: ModelContext, signal: AbortSignal, 
   const { url, headers, body } = requestBody(ctx, io, dialog);
   // Count each logical turn once outside transient retries so session.observed() stays aligned.
   io.dispatched(body.service_tier === "priority");
+  const thinking = ctx.modelRoute.sent.thinking;
+  const firstByteMs = io.timeoutMs >= 60_000
+    ? thinking === "high" ? 240_000 : thinking === "xhigh" || thinking === "max" ? 420_000 : io.timeoutMs
+    : io.timeoutMs;
+  const timeout = { firstByteMs, idleMs: io.timeoutMs };
   for (let attempt = 0; ; attempt++) {
     io.assertLive();
     const reader = readTurn(io, turn);
     try {
       // Always pass the bound io.account.proxy unmodified; never bypass a fixed proxy.
-      for await (const frame of receive(url, io.account.proxy, headers, body, signal, io.timeoutMs)) {
+      for await (const frame of receive(url, io.account.proxy, headers, body, signal, timeout)) {
         reader.push(frame.event, frame.data);
         if (frame.event === "done") break;
       }

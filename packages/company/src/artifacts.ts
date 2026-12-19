@@ -79,6 +79,63 @@ export function exportArtifact(l: Ledger, artifactId: ArtifactId): Uint8Array {
   }
 }
 
+export type ArtifactSegment = Readonly<{
+  id: ArtifactId; version: number; title: string; mediaType: string; contentHash: string; sizeBytes: number;
+  binary: boolean; offsetBytes: number; nextOffsetBytes: number; hasMore: boolean; content: string;
+}>;
+
+function isTextArtifact(mediaType: string) {
+  return /^(?:text\/|application\/json)/i.test(mediaType);
+}
+
+function alignedStart(bytes: Uint8Array, offset: number) {
+  let start = Math.min(offset, bytes.byteLength);
+  while (start < bytes.byteLength && (bytes[start]! & 0xc0) === 0x80) start += 1;
+  return start;
+}
+
+function alignedEnd(bytes: Uint8Array, start: number, offset: number) {
+  let end = Math.min(bytes.byteLength, start + offset);
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  while (end > start) {
+    try {
+      decoder.decode(bytes.subarray(start, end), { stream: false });
+      return end;
+    } catch { end -= 1; }
+  }
+  return start;
+}
+
+export function readArtifactSegment(l: Ledger, actorRunId: RunId, artifactId: ArtifactId,
+  offsetBytes = 0, maxBytes = 16_384): ArtifactSegment {
+  input(Number.isSafeInteger(offsetBytes) && offsetBytes >= 0, "Invalid artifact offset");
+  input(Number.isSafeInteger(maxBytes) && maxBytes >= 256 && maxBytes <= 65_536, "Invalid artifact page size");
+  const info = metadata(l, artifactId);
+  const actor = currentRun(l, actorRunId);
+  denyUnless(actor.root?.id === info.missionId && actor.run.target.kind !== "chat", "Artifact outside scope");
+  const source = info.taskId ? task(l, info.taskId) : null;
+  const author = run(l, info.runId);
+  const authorized = author.roleId === actor.owner.id ||
+    (actor.owner.kind === "executive" && actor.run.target.kind === "mission") ||
+    (actor.owner.kind === "head" && !!actor.task && !!source &&
+      (source.parentTaskId === actor.task.id || source.id === actor.task.id)) ||
+    (actor.owner.kind === "specialist" && actor.task?.depth === 2 && source?.depth === 2 &&
+      actor.task.parentTaskId === source.parentTaskId && actor.owner.departmentId === source.departmentId);
+  denyUnless(authorized, "Artifact outside scope");
+  const bytes = exportArtifact(l, info.id);
+  if (!isTextArtifact(info.mediaType)) {
+    return { id: info.id, version: info.version, title: info.title, mediaType: info.mediaType,
+      contentHash: info.contentHash, sizeBytes: info.sizeBytes, binary: true, offsetBytes: 0,
+      nextOffsetBytes: 0, hasMore: false, content: "" };
+  }
+  const start = alignedStart(bytes, offsetBytes);
+  const end = alignedEnd(bytes, start, maxBytes);
+  const content = new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(start, end));
+  return { id: info.id, version: info.version, title: info.title, mediaType: info.mediaType,
+    contentHash: info.contentHash, sizeBytes: info.sizeBytes, binary: false, offsetBytes: start,
+    nextOffsetBytes: end, hasMore: end < bytes.byteLength, content };
+}
+
 /** Verification adds evidence, never rewrites content. Only the service computes a deterministic check. */
 function evidence(l: Ledger, info: ArtifactSummary, request: VerifyInput): ArtifactCheck {
   const level = request.level;

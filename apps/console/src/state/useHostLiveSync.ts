@@ -8,7 +8,9 @@ interface HostLiveSyncParams {
   readonly identity: Identity | null;
   readonly initialized: boolean;
   readonly initialCursor: number;
+  readonly hasActiveMissions?: boolean;
   readonly onReconcile: (events?: readonly CompanyEventEnvelope[]) => Promise<number>;
+  readonly onRefreshHeartbeats?: () => Promise<void>;
   readonly onCliChanged?: (channelKind: CliChannelKind | "all") => Promise<void>;
   readonly onDriverChanged?: () => Promise<void>;
   readonly onRuntimeChanged?: () => Promise<void>;
@@ -19,6 +21,7 @@ interface HostLiveSyncParams {
 }
 
 const LONG_POLL_MS = 4000;
+const HEARTBEAT_POLL_MS = 3000;
 
 function sleep(ms: number): Promise<void> {
   return new Promise(resolve => { window.setTimeout(resolve, ms); });
@@ -45,7 +48,9 @@ export function useHostLiveSync({
   identity,
   initialized,
   initialCursor,
+  hasActiveMissions = false,
   onReconcile,
+  onRefreshHeartbeats,
   onCliChanged,
   onDriverChanged,
   onRuntimeChanged,
@@ -67,6 +72,8 @@ export function useHostLiveSync({
   hindsightChangedRef.current = onHindsightChanged;
   const chatApprovalRef = useRef(onChatApproval);
   chatApprovalRef.current = onChatApproval;
+  const heartbeatRefreshRef = useRef(onRefreshHeartbeats);
+  heartbeatRefreshRef.current = onRefreshHeartbeats;
   const initCursorRef = useRef(initialCursor);
   initCursorRef.current = initialCursor;
   const initializedRef = useRef(initialized);
@@ -118,6 +125,24 @@ export function useHostLiveSync({
       cancelled = true;
     };
   }, [transport, identity, initialized]);
+
+  // Lightweight heartbeat & scene refresh while missions are actively running.
+  useEffect(() => {
+    if (!transport || transport.mode !== "host" || !initialized || !hasActiveMissions) {
+      return;
+    }
+    let inFlight = false;
+    const timer = window.setInterval(() => {
+      if (inFlight || !heartbeatRefreshRef.current) return;
+      inFlight = true;
+      void heartbeatRefreshRef.current().finally(() => {
+        inFlight = false;
+      });
+    }, HEARTBEAT_POLL_MS);
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [transport, identity, initialized, hasActiveMissions]);
 
   // Ephemeral stream loop: runs in host mode BEFORE and AFTER initialization so cli.changed works during onboarding.
   useEffect(() => {

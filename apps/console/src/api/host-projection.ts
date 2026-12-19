@@ -7,6 +7,7 @@ import type {
 import { deriveExecutiveModelCatalog, formatModelWithThinking } from "./catalog.ts";
 import { formatRunFailureText, isCancelledRun, isDirectDepartmentMessage } from "./chat-format.ts";
 import { collectPrivateScopeOptions } from "./learning-format.ts";
+import { isTaskReassigned, pickEffectiveTaskForRole } from "./supervision-format.ts";
 import {
   formatBrowserStateInfo, formatLastToolSummary, formatWorkerStatusTag, formatWorkerStepText,
 } from "./tools-format.ts";
@@ -419,7 +420,7 @@ export function projectHostSnapshot(params: {
       steps: [`组长已就位：${dept.head.profile.title}`, `组内成员：${dept.specialists.length} 位`],
     };
     for (const sp of dept.specialists) {
-      const spTask = snapshot.tasks.find(t => t.ownerRoleId === sp.id);
+      const spTask = pickEffectiveTaskForRole(snapshot.tasks, sp.id);
       const spRun = snapshot.running.find(r => r.roleId === sp.id);
       const liveWorker = pickLiveSceneForRole(workerScenes, sp.id);
       const liveBrowser = liveWorker?.browser ?? null;
@@ -432,10 +433,14 @@ export function projectHostSnapshot(params: {
           ? runStateLabel(spRun.state)
           : (spTask?.state === "passed"
             ? { status: "done" as const, label: "已完成" }
-            : { status: "working" as const, label: spTask ? "待推进" : "待命中" });
+            : spTask?.state === "failed"
+              ? { status: "paused" as const, label: "异常待处理" }
+              : { status: "working" as const, label: spTask ? "待推进" : "待命中" });
 
       const stepLines: string[] = [`成员已加入：${sp.profile.title}`];
-      if (spTask) stepLines.push(`已分配任务：${spTask.spec.title}`);
+      if (spTask) {
+        stepLines.push(isTaskReassigned(spTask) ? `已改派接手任务：${spTask.spec.title}` : `已分配任务：${spTask.spec.title}`);
+      }
       if (liveWorker) {
         stepLines.push(`当前进展：${formatWorkerStepText(liveWorker)}`);
         const toolSummary = formatLastToolSummary(liveWorker.lastTool);

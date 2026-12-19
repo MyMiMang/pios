@@ -1,6 +1,6 @@
 # PiOS（派司）· 产品现状、路线图与红线清单
 
-更新日期：2026-12-19｜主分支：`main`（远端 `https://github.com/MyMiMang/pios.git`）
+更新日期：2026-12-20｜主分支：`main`（远端 `https://github.com/MyMiMang/pios.git`）
 
 本文档明确区分**已合流并验证能力**、**明确未验证边界**、**后续待办规划**与**永久取消/暂停项**，避免新接手开发者或 Agent 重复返工、踩踏红线或将设计项误判为已上线能力。
 
@@ -11,10 +11,10 @@
 | 维度 | 当前事实 |
 | --- | --- |
 | 公开正式分发版 | **暂无公开签名/公证安装包**（未开启自动更新，未配置 Apple Developer 公证与 GitHub Release 分发） |
-| 本地主线与装机候选版 | `main` 分支已完成 **M1–M14 + Milestone C + Phase 1–4 + 真机验收修复 + 全栈深度审计根治修复 + 架构升级第 1 阶段（三层监管真状态机、异常工单、运行心跳与看门狗）**；本机已离线构建并原子替换 `/Applications/PiOS.app`（arm64 本地 ad-hoc 签名），与远端 `origin/main` 完全同步 |
+| 本地主线与装机候选版 | `main` 分支已完成 **M1–M14 + Milestone C + Phase 1–4 + 真机验收修复 + 全栈深度审计根治修复 + 架构升级第 1 阶段（三层监管真状态机/心跳/看门狗）+ 第 2A 阶段（抗 `ECONNRESET` 传输加固、42k 硬不变量、经理大成品真验收与前端只读监管态势面板）**；本机已离线构建并原子替换 `/Applications/PiOS.app`（arm64 本地 ad-hoc 签名），与远端 `origin/main` 完全同步 |
 | 核心执行底座 | 官方无改版 `@earendil-works/pi-coding-agent@1.10.0` + `@earendil-works/pi-ai@1.10.0`，统一收口于 `packages/pi-adapter/` |
 | 数据库模式版本 | SQLite `v8`（8 个不可变迁移校验和，含 v7 `full_access_state` 及 v8 `incidents`、`run_heartbeats`、`task_reassignments` STRICT 表） |
-| 自动化门禁状态 | Node `v24.20.0` 全量单测 **434/434**、Rust 侧车 **17/17**、Clippy 0 警告、静态（464 文件）/隔离（459 文件）/类型/前端构建全绿；三层监管状态机 9 项全链路回归通过 |
+| 自动化门禁状态 | Node `v24.20.0` 全量单测 **445/445**、Rust 侧车 **17/17**、Clippy 0 警告、静态（470 文件）/隔离（465 文件）/类型/前端构建全绿；含三层监管状态机 9 项、抗断连传输/42k 预算/经理真验收 6 项及前端只读监管态势 5 项回归 |
 
 ---
 
@@ -27,7 +27,8 @@
 
 ### 2. 模型、CLI、Pi SDK 与工具链（M3、M7a、M11a、Milestone C、Phase 1–4）
 - 8 厂商直连 API 预设 + 自定义中转站原地编辑/模型发现/连通测试；同渠道多账号自动切号、冷却倒计时与手动清冷却。
-- 上游 5xx / 断流精准有界重连（单轮未吐字且无本轮工具副作用时最多原地重试 2 次、零工具重放、绝不绕过固定代理）。
+- 上游 5xx / 断流底层加固与精准有界重连：直连与代理隧道 socket 统一开启 TCP Keep-Alive（15 秒）与 NoDelay，按思考深度放宽首包等待（高 240s / 极高与最大 420s）并在首字节后切换 SSE 读空闲续期，细化 `connection_reset`/`socket_timeout`/`tls_error`/`proxy_unavailable`/`upstream_unavailable` 错误码，单轮未吐字且无本轮工具副作用时最多原地重试 2 次、零工具重放、`tls_error`/`proxy_unavailable` 绝不重试且绝不绕过固定代理。
+- 经理大成品真验收与 Antigravity 42k 预算硬不变量：新增扁平只读分页工具 `artifact.read`（同项目责任树 ACL、UTF-8 边界分页、二进制保护），`> 8 KiB` 文本成品须当前运行读过才允许 `artifact.review`；Antigravity 简报全字段多阶段收缩严守 42k 硬不变量，超限明确抛出 `context_budget_exceeded`。
 - DeepSeek / OpenAI 兼容多轮工具调用根治加固：`reasoning_content` 捕获回传不泄正文、网关怪癖容错、工具输出 ≤ 32 KiB 截断与有界 1 次伪工具纠偏。
 - 四大官方 CLI（Antigravity / Codex / Claude Code / OpenCode）独立受管安装、隔离档案登录、真实账号识别与官方只读额度展示（Antigravity 全路径注入 `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` 根除 macOS 钥匙串弹窗；MCP 桥放行全部合法 JSON-RPC `notifications/*` 返回 `202` 根除断连，并对单轮并发 `tools/call` 串行排队防 `!busy` 撞锁；ACP `session/new` 注入 `_meta.antigravity.systemPrompt.append` 与 `eagerMcpServers: ["pios"]`，`session/request_permission` 同时精确放行 Eager `mcp_pios_*` 与 Lazy `call_mcp_tool` 的 `pios` 白名单调用并严拒 CLI 内置工具，空回时同会话最多自动纠偏 2 次，60k 字符预算动态裁剪历史与附件）。
 - 官方无改版 Pi SDK 全能力：持久化会话话题管理（含重命名/删除与翻篇同步）、运行中停止/插话/排队追问、全对话区文件与图片拖拽导入、聊天附件首屏放宽（非反重力 128 KiB/192 KiB、反重力 64 KiB/96 KiB 且严守 42k 动态上限）+ 免审批分段只读工具 `pi.attachment.read`（未绑工作目录亦可分页读完大文档并严格按话题/角色隔离）、`/` 技能与模板自动补全、派司直达工作区安全工具（含 Finder 极简 `PATH` 补齐）、工作区 `AGENTS.md`/`CLAUDE.md` 自动识别、多文件技能包/ZIP 导入与源码文本预览、提示词模板与私有 stdio MCP + `tool_search`。
@@ -37,7 +38,7 @@
 - 独立助理电脑（固定 Docker 镜像 `trycua/cua-ubuntu:0.2.0`、按需自动开机、回环画面代理与 WKWebView 纯 TS SHA-256 兼容修复、零宿主目录挂载双向文件互传 `desktop.files.*`）。
 - 本机操控独立驱动（`CuaDriver 0.76.3` 受管安装与完整性异常准确文案）+ macOS 辅助功能/屏幕录制原生只读权限探测与系统设置深链。
 - Hindsight 1.3.0 本地/远程语义记忆引擎：三层记忆与永久墓碑撤销、隐私声明硬核验（`1.3.0` + `llm_trace:false`）、安装期间 600ms 真实目录字节上报与「处理中…」防假卡死、安装中锁定来源与代理、同步中先断桥接 + `drain=2` + 有限重试停机零残留。
-- 6 项极简全屏设置工作台（常规 / 模型与连接 / 工具与电脑 / 技能与模板 / 记忆与数据 / 关于 PiOS），深浅色全页面验收通过；支持原生目录选择/原生保存文件/外链打开系统浏览器、17 种精细中文错误提示与中性取消态、小组直聊持久化与稳定归属、成长一键有依据复盘、定时任务结算自动推送带 query 的 Webhook/飞书/Telegram、以及真实 macOS `say`（`Tingting` + 冷启动防竞态即时停止）。
+- 6 项极简全屏设置工作台（常规 / 模型与连接 / 工具与电脑 / 技能与模板 / 记忆与数据 / 关于 PiOS），深浅色全页面验收通过；支持原生目录选择/原生保存文件/外链打开系统浏览器、29 种精细中文错误提示（含 12 项传输/监管细化错误）与中性取消态、主台与小组页只读监管态势/实时心跳/改派徽章与升级工单提示（零阻断老板验收按钮）、小组直聊持久化与稳定归属、成长一键有依据复盘、定时任务结算自动推送带 query 的 Webhook/飞书/Telegram、以及真实 macOS `say`（`Tingting` + 冷启动防竞态即时停止）。
 
 ---
 
@@ -54,8 +55,8 @@
 
 | 优先级 | 事项 | 说明 |
 | --- | --- | --- |
-| P0 | 架构升级第 2 阶段：底层抗 `ECONNRESET` 传输加固 + 常设小组建组预配卡 + Git 独立分支并行门禁合并 + 经理成品全文真验收 + Antigravity 42k 硬不变量 | `transport.ts` 补齐直连/代理 TCP Keep-Alive 15s + 按思考深度首包放宽/SSE 读空闲续期 + 细化错误码；建常设组可编辑预配卡；Git 仓多人独立分支审验合并（非 Git 按目录分工）；`artifact.read` 经理真读全文后验收 |
-| P1 | 架构升级第 3–5 阶段：扁平工具契约与统一错误码、跨渠道/电脑/记忆成长闭环、组织驾驶舱与只读成品展台 | 交付前内部真审+门禁+合并，严禁把老板卡在验收按钮，仅留只读成果展台与一键回退保护 |
+| P0 | 架构升级第 2B 阶段：零降智省 Token（全协议提示词缓存 + 冻结系统前缀 + 缓存命中率可观测 + 工具轻载/大输出折存 + 空转刹车）+ 常设小组建组可编辑预配卡 + Git 独立分支并行门禁合并 | 补齐 OpenAI `prompt_cache_key` / Anthropic `cache_control` / `cachedTokens` 统计与前缀冻结；建常设组可编辑预配卡（联动全权开关）；Git 仓多人独立分支审验合并与一键回退点（非 Git 按目录分工） |
+| P1 | 架构升级第 3–5 阶段：扁平工具契约全面降级、跨渠道/电脑/记忆成长闭环、组织驾驶舱与只读成品展台 | 交付前内部真审+门禁+合并，严禁把老板卡在验收按钮，仅留只读成果展台与一键回退保护 |
 | P1 | DeepSeek 真实中转/官方账号工具调用复测 | 待上游恢复或换稳定 DeepSeek 密钥后补一次真实多轮工具实测 |
 | P1 | 原生 GUI 实点收口 | 人工/实机点测 WKWebView 助理电脑键鼠接管、系统隐私设置深链跳转、语音播报/录音 |
 | P1 | 飞书 / Telegram 外网实发验证 | 用真实机器人 Webhook 验通加密配置、代理出口与实际送达 |

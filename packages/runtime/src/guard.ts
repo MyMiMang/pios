@@ -5,7 +5,7 @@ export class RuntimeError extends Error {
   readonly reason: string;
   readonly retryAfterMs: number | null;
   constructor(reason: string, code: ErrorCode = "bad_request", retryAfterMs: number | null = null) {
-    super(reason);
+    super(reason === "connection_reset" && code === "transport_failed" ? "transport_failed" : reason);
     this.code = code;
     this.retryAfterMs = retryAfterMs;
     this.reason = reason;

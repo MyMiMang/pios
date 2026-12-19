@@ -28,7 +28,7 @@
 | `packages/company/src/{runs,control}.ts` | 新尝试与失败熔断、排队派发、单停排空、核实、恢复与重开 |
 | `packages/company/src/{schema-v8,incidents,supervision}.ts` | 增量工单、心跳与有效改派账本；按责任树监督、纠偏和升级 |
 | `packages/company/src/approvals.ts` | 冻结穿透路径、待决、一次性应答与领用、撤销和过期 |
-| `packages/company/src/artifacts.ts` | 版本链、同源续改、独立复核、校验与导出；文件访问委托平台层 |
+| `packages/company/src/artifacts.ts` | 版本链、同源续改、独立复核、校验与导出；提供同项目责任树 ACL 保护的 UTF-8 分段读取和二进制元数据保护；文件访问委托平台层 |
 | `packages/company/src/views.ts` | 快照、组织、项目树、历史成品与增量游标投影 |
 | `packages/runtime/src/index.ts` | 按实例组合目录、账号、适配器和会话；显式工厂 |
 | `apps/console/{index.html,src/main.tsx,src/handshake.ts,src/App.tsx}` | 启动门禁、桥接验证与正式主台入口；完整模块见下方 M6 表 |
@@ -100,7 +100,7 @@
 | `packages/tools/src/desktop.ts` | 助理桌面命名空间、按真实创建句柄登记和释放，不使用本机兜底 |
 | `packages/tools/src/host-cua.ts` | 设备适配接口、单动作验证、焦点与屏幕绑定、锁屏/敏感窗口保护、全局键鼠租约 |
 | `apps/desktop/{host,commands,orchestrator}.ts` | 工具组装、认证分派、策略撤销、页面控制和单停收尾 |
-| `apps/desktop/{gateway,tool-definitions,tool-dispatch}.ts` | 公司动作与执行工具分离；操作准入、串行、规范摘要、领票、派发及待核实集合 |
+| `apps/desktop/{gateway,tool-definitions,tool-dispatch}.ts` | 公司动作与执行工具分离；操作准入、串行、规范摘要、领票、派发及待核实集合；artifact.read 分页读取与大成品复核前读证绑定 |
 | `apps/desktop/brief.ts` | 员工读取钉住的技能；上级只见候选引用；续改材料按来源限量提供 |
 | `apps/desktop/src-tauri/src/business.rs` | 为接管预留在途动作和驱动交接的双重响应时间；交回只等待一次驱动响应 |
 | `apps/desktop/package.json`、`package-lock.json`、`tsconfig.json` | 一方工作区链接、显式包依赖、严格源码类型映射 |
@@ -312,3 +312,13 @@ M12b 的状态、参数、密钥处理和倒退进度展示见 [交接](HANDOFF.
 | `packages/runtime/src/{api-request,api-response,cli-probe,cli-process,cli-quota}.ts`、`packages/pi-adapter/src/stream-bridge.ts`、`packages/platform/src/{hindsight-install,hindsight-daemon,managed-zip}.ts` | DeepSeek/OpenAI 兼容多轮 `reasoning_content` 捕获回传、网关怪癖容错、工具输出 ≤ 32 KiB 安全截断与有界 1 次伪工具纠偏、OpenCode `auth list` 账号识别、Hindsight 1.3.0 官方 `prithivida/flashrank` 下载源、安装期间真实目录写入字节 600ms 单调上报、同步中先断桥接与 `drain=2` 防残留停机、以及 macOS 归档 data descriptor 解包兼容 |
 | `apps/console/src/components/{SettingsWorkbench,SettingsGeneralPanel,SettingsModelsPanel,SettingsToolsPanel,SettingsHindsightCard,HindsightInstallPanel,SettingsHostDriverCard,DepartmentDirectChat,DesktopExchangeCard,MacosPermissionsCard,RoutinesSection,VoiceSettingsCard,ExtChannelsSection,ChatComposer,ChatImageBar,ChatTopicPicker,ChatApprovalInline,ArtifactDiffView,SkillFilesBrowser,PromptTemplatesSection,McpStdioSection,WorkspaceDirCard}.tsx` | 全屏 6 项极简清爽设置工作台（常规 / 模型与连接 / 工具与电脑 / 技能与模板 / 记忆与数据 / 关于 PiOS）、记忆安装真实写入/处理中提示与忙时锁源、驱动目录异常精准文案、WKWebView 无 `crypto.subtle` 纯 TS SHA-256 画面修复、聊天发图/语音/停止/插话/话题与内联审批、小组直聊与成员实时流式输出、成长一键复盘与文件真 Diff |
 | `test/{pi-sdk-full,pi-chat-tools-and-diff,desktop-exchange-and-browser-frame,phase3-collab-routines-voice-channels,deepseek-tool-hardening,hindsight-progress-and-stop,console-settings-cards}.test.ts` | 全量 Pi 底座、多文件技能、主助理工具/Diff、零挂载文件互传与浏览器帧、小组直聊/复盘/定时/语音/外发、DeepSeek 工具加固、Hindsight 真实字节进度与停机零残留、以及记忆/驱动设置卡前端状态回归 |
+
+## 架构升级第 2A 阶段与监管前端接入（2026-12-20）
+
+| 位置 | 职责 |
+|---|---|
+| `packages/runtime/src/{transport,direct,guard,policy}.ts`、`apps/desktop/orchestrator.ts` | 直连与代理隧道 socket 统一开启 TCP Keep-Alive（15 秒）与 NoDelay；取消整轮固定总超时，改为按思考深度放宽首包等待（高 240s / 极高与最大 420s）并在首个响应体字节后切换为读空闲超时（SSE 字节/注释心跳自动续期）；细化 `connection_reset`/`socket_timeout`/`tls_error`/`proxy_unavailable`/`upstream_unavailable` 错误分类（`tls_error`/`proxy_unavailable` 严禁重试与绕代理） |
+| `apps/desktop/brief.ts` | Antigravity 简报全字段多阶段收缩（历史/附件/材料/组织树）严守 42k 字符硬不变量，无法收缩时抛出 `context_budget_exceeded` |
+| `packages/company/src/{artifacts,services}.ts`、`apps/desktop/{tool-definitions,gateway}.ts` | 扁平零 `anyOf` 只读分页工具 `artifact.read`（同项目责任树 ACL、UTF-8 边界分页、二进制保护）及 `> 8 KiB` 文本成品 `artifact.review` 当前运行已读证硬校验（`<= 8 KiB` 保持向后兼容） |
+| `apps/console/src/api/{chat-format,host-projection,client,supervision-format,supervision-types}.ts`、`apps/console/src/components/{SupervisionStrip,ChatView,DepartmentsView}.tsx`、`apps/console/src/state/{useConsoleApp,useHostLiveSync}.ts`、`apps/console/src/styles/supervision.css` | 补齐全部 12 项传输/监管错误码中文提示；只读监管态势、实时心跳（活跃任务 3 秒轻量轮询）、改派归属徽章与升级工单展示（零阻断式验收按钮） |
+| `test/{phase2-transport-and-review,console-supervision-panel}.test.ts` | 传输保活/首包/SSE 心跳/错误码/代理隔离/42k 硬不变量/`artifact.read` 与大成品读证门禁，以及前端 12 项错误文案、心跳、改派、升级工单与只读 SSR 回归 |

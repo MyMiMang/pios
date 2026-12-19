@@ -109,8 +109,7 @@ function createHostTransport(invokeRaw: HostCommandInvoke): ConsoleTransport {
     }
   }
 
-  async function hydrateAuxiliary(): Promise<void> {
-    if (!initialized) return;
+  async function fetchMissionTrees(): Promise<void> {
     const nextTrees: Record<string, MissionTree> = {};
     for (const m of snapshot.missions) {
       try {
@@ -120,6 +119,11 @@ function createHostTransport(invokeRaw: HostCommandInvoke): ConsoleTransport {
       }
     }
     missionTrees = nextTrees;
+  }
+
+  async function hydrateAuxiliary(): Promise<void> {
+    if (!initialized) return;
+    await fetchMissionTrees();
 
     try {
       artifacts = await callBusiness({ kind: "artifact.list" });
@@ -259,6 +263,7 @@ function createHostTransport(invokeRaw: HostCommandInvoke): ConsoleTransport {
     async refreshScenes() {
       if (!initialized) return buildProjection();
       await fetchScenes();
+      await fetchMissionTrees();
       return buildProjection();
     },
     async initializeCompany(setup: CompanySetup) {
