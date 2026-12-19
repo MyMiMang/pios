@@ -1,6 +1,6 @@
 # PiOS（派司）· 产品现状、路线图与红线清单
 
-更新日期：2026-12-18｜主分支：`main`（远端 `https://github.com/MyMiMang/pios.git`）
+更新日期：2026-12-19｜主分支：`main`（远端 `https://github.com/MyMiMang/pios.git`）
 
 本文档明确区分**已合流并验证能力**、**明确未验证边界**、**后续待办规划**与**永久取消/暂停项**，避免新接手开发者或 Agent 重复返工、踩踏红线或将设计项误判为已上线能力。
 
@@ -11,10 +11,10 @@
 | 维度 | 当前事实 |
 | --- | --- |
 | 公开正式分发版 | **暂无公开签名/公证安装包**（未开启自动更新，未配置 Apple Developer 公证与 GitHub Release 分发） |
-| 本地主线与装机候选版 | `main` 分支已完成 **M1–M14 + Milestone C + Phase 1–4 + 真机验收修复 + 全栈深度审计根治修复**；本机已离线构建并原子替换 `/Applications/PiOS.app`（`146 MB`，arm64 本地 ad-hoc 签名），与远端 `origin/main` 完全同步 |
+| 本地主线与装机候选版 | `main` 分支已完成 **M1–M14 + Milestone C + Phase 1–4 + 真机验收修复 + 全栈深度审计根治修复 + 架构升级第 1 阶段（三层监管真状态机、异常工单、运行心跳与看门狗）**；本机已离线构建并原子替换 `/Applications/PiOS.app`（arm64 本地 ad-hoc 签名），与远端 `origin/main` 完全同步 |
 | 核心执行底座 | 官方无改版 `@earendil-works/pi-coding-agent@1.10.0` + `@earendil-works/pi-ai@1.10.0`，统一收口于 `packages/pi-adapter/` |
-| 数据库模式版本 | SQLite `v7`（7 个不可变迁移校验和，含 `full_access_state` STRICT 表） |
-| 自动化门禁状态 | Node `v24.20.0` 全量单测 **425/425**、Rust 侧车 **17/17**、Clippy 0 警告、静态（458 文件）/隔离（453 文件）/类型/前端构建全绿；真实 Antigravity 1.6.0 20 工具并发与 140 KB 大附件分段读取在线 E2E 通过 |
+| 数据库模式版本 | SQLite `v8`（8 个不可变迁移校验和，含 v7 `full_access_state` 及 v8 `incidents`、`run_heartbeats`、`task_reassignments` STRICT 表） |
+| 自动化门禁状态 | Node `v24.20.0` 全量单测 **434/434**、Rust 侧车 **17/17**、Clippy 0 警告、静态（464 文件）/隔离（459 文件）/类型/前端构建全绿；三层监管状态机 9 项全链路回归通过 |
 
 ---
 
@@ -22,7 +22,7 @@
 
 ### 1. 底座、隔离与安全（M1–M4、M14）
 - 物理隔离数据根、OS 独占写锁（`writer.lock`）、双向 HMAC 握手与业务命令验签（`verify_sidecar` / `company_command`）。
-- 三层协作账本（公司 → 部门/小组长 → 成员）、单次审批票据、精准单停排空、未知副作用核实、不可变版本成品与统一 Diff。
+- 三层协作账本（公司 → 部门/小组长 → 成员）、三层上级监管真状态机（单员工普通故障不冻死并行同事、持久化 `incidents` 工单自动唤醒部门经理重派/改派/取消/升级至总经理/老板、`run_heartbeats` 与 5 秒周期看门狗隔离失联运行与重启工单恢复）、单次审批票据、精准单停排空、未知副作用核实、不可变版本成品与统一 Diff。
 - 一键完全权限（`permissions.full.get/set`）：原子快照与还原、合规操作自动放行审计，**四条硬底线永不松口**（外发与提问仍须确认；锁屏/密码框、敏感凭据、双产品隔离、网站登录/验证码硬拦截）。
 
 ### 2. 模型、CLI、Pi SDK 与工具链（M3、M7a、M11a、Milestone C、Phase 1–4）
@@ -54,6 +54,8 @@
 
 | 优先级 | 事项 | 说明 |
 | --- | --- | --- |
+| P0 | 架构升级第 2 阶段：底层抗 `ECONNRESET` 传输加固 + 常设小组建组预配卡 + Git 独立分支并行门禁合并 + 经理成品全文真验收 + Antigravity 42k 硬不变量 | `transport.ts` 补齐直连/代理 TCP Keep-Alive 15s + 按思考深度首包放宽/SSE 读空闲续期 + 细化错误码；建常设组可编辑预配卡；Git 仓多人独立分支审验合并（非 Git 按目录分工）；`artifact.read` 经理真读全文后验收 |
+| P1 | 架构升级第 3–5 阶段：扁平工具契约与统一错误码、跨渠道/电脑/记忆成长闭环、组织驾驶舱与只读成品展台 | 交付前内部真审+门禁+合并，严禁把老板卡在验收按钮，仅留只读成果展台与一键回退保护 |
 | P1 | DeepSeek 真实中转/官方账号工具调用复测 | 待上游恢复或换稳定 DeepSeek 密钥后补一次真实多轮工具实测 |
 | P1 | 原生 GUI 实点收口 | 人工/实机点测 WKWebView 助理电脑键鼠接管、系统隐私设置深链跳转、语音播报/录音 |
 | P1 | 飞书 / Telegram 外网实发验证 | 用真实机器人 Webhook 验通加密配置、代理出口与实际送达 |
@@ -69,4 +71,4 @@
 - **永久取消**：预算 / 配额 / 花销控制模块（界面与后端均已彻底清除，严禁重新引入）。
 - **永久取消**：Gemini 网页逆向接入。
 - **暂缓不动**：暂不重建 GHCR 容器镜像；暂不铺开远程手机配对功能。
-- **架构禁区**：严禁修改或分叉 `node_modules/@earendil-works/*`；严禁在 `packages/pi-adapter/src/` 之外导入 Pi SDK；严禁擅自新增运行期 npm/Cargo 依赖；严禁修改既有 v1–v7 SQLite 迁移历史；设置页严守 6 个一级入口；单文件严守 ≤ 600 行、零 `any`、零 `dangerouslySetInnerHTML`。
+- **架构禁区**：严禁修改或分叉 `node_modules/@earendil-works/*`；严禁在 `packages/pi-adapter/src/` 之外导入 Pi SDK；严禁擅自新增运行期 npm/Cargo 依赖；严禁修改既有 v1–v8 SQLite 迁移历史；设置页严守 6 个一级入口；单文件严守 ≤ 600 行、零 `any`、零 `dangerouslySetInnerHTML`。

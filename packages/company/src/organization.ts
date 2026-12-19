@@ -130,7 +130,7 @@ export function retireRole(l: Ledger, actorId: RunId, roleId: RoleId, expectedRe
   const { parent, root } = headTask(l, actorId);
   const target = role(l, roleId);
   denyUnless(target.kind === "specialist" && target.departmentId === parent.departmentId);
-  return retire(l, target, expectedRev, parent.ownerRoleId, root.id);
+  return retire(l, target, expectedRev, parent.effectiveOwnerRoleId, root.id);
 }
 
 function retire(l: Ledger, target: RoleView, expectedRev: number, author: RoleVersion["authoredBy"], root: MissionId | null) {
@@ -138,7 +138,8 @@ function retire(l: Ledger, target: RoleView, expectedRev: number, author: RoleVe
   const roleId = target.id;
   requireThat(target.status === "active" && target.rev === expectedRev &&
     department(l, target.departmentId).lifecycle === "active", "Role changed");
-  requireThat(!find(l, "SELECT 1 FROM tasks WHERE owner_role_id=? AND state NOT IN ('passed','cancelled')", roleId) &&
+  requireThat(!find(l, `SELECT 1 FROM tasks t LEFT JOIN task_reassignments a ON a.task_id=t.id
+    WHERE COALESCE(a.role_id,t.owner_role_id)=? AND t.state NOT IN ('passed','cancelled')`, roleId) &&
     !find(l, `SELECT 1 FROM runs WHERE role_id=? AND
       (state IN ('queued','running','waiting_approval','draining') OR pending_unknown_effects_json!='[]')`, roleId),
   "Role still occupied");

@@ -1,7 +1,7 @@
 import { toolDispatcher } from "./tool-dispatch.ts";
 import { CompanyError, type CompanyStore, type Disposition } from "../../packages/company/src/index.ts";
 import type {
-  ApprovalCard, ApprovalId, ModelPick, RoleCommand, Run, TaskId,
+  ApprovalCard, ApprovalId, IncidentEscalationTarget, IncidentId, ModelPick, RoleCommand, RoleId, Run, RunPhase, TaskId,
 } from "../../packages/contracts/src/index.ts";
 import { assertTool, RuntimeError, validateArguments, type RunContext, type Runtime,
   type ToolDefinition, type ToolReply } from "../../packages/runtime/src/index.ts";
@@ -11,6 +11,9 @@ import type { ChatToolsService } from "./chat-tools.ts";
 import { assertFields, type HostTool } from "./tool-definitions.ts";
 
 type Waiters = Map<ApprovalId, (reply: ApprovalCard) => void>;
+export class ReviewPolicyViolation extends CompanyError {
+  constructor() { super("conflict", "Independent verification required"); }
+}
 export type ActiveAttempt = {
   run: Run; controller: AbortController; pending: Set<string>; ended: Promise<void>;
 };
@@ -31,11 +34,11 @@ export function requireTools(runtime: Runtime, selection: ModelPick) {
 
 export function createGateway(store: CompanyStore, runtime: Runtime, active: ActiveAttempt, waiters: Waiters,
   advertised: readonly ToolDefinition[], installed: ReadonlyMap<string, HostTool>, piSkills?: PiSkillsAdapter,
-  chatTools?: ChatToolsService, fixedProxy?: () => string | null) {
+  chatTools?: ChatToolsService, fixedProxy?: () => string | null, heartbeat?: (phase: RunPhase) => void) {
   const { run } = active;
   const actor = run.id;
   let disposition: Disposition | undefined;
-  let changed = false;
+  let changed = false, escalated = false;
   const allowed = new Map(advertised.map(t => [t.name, t]));
   const check = (ctx: RunContext) => {
     ctx.abortSignal.throwIfAborted();
@@ -47,6 +50,7 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
     checkAttempt(store, run);
   };
   function wait(ctx: RunContext, card: ApprovalCard) {
+    heartbeat?.("waiting_approval");
     return new Promise<ApprovalCard>((resolve, reject) => {
       const clean = () => {
         clearTimeout(timer);
@@ -78,8 +82,14 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
   async function invoke(ctx: RunContext, name: string, args: Record<string, unknown>): Promise<ToolReply> {
     if (invoking) throw new CompanyError("busy", "Action in progress");
     invoking = true;
-    try { return await perform(ctx, name, args); }
-    finally { invoking = false; }
+    try {
+      check(ctx);
+      heartbeat?.("tool");
+      return await perform(ctx, name, args);
+    } finally {
+      invoking = false;
+      if (!ctx.abortSignal.aborted && store.getRun(actor).state === "running") heartbeat?.("thinking");
+    }
   }
   async function perform(ctx: RunContext, name: string, args: Record<string, unknown>): Promise<ToolReply> {
     check(ctx);
@@ -94,6 +104,27 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
     const tool = installed.get(name);
     if (tool) return hostTool(ctx, tool, args);
     // Only schema-approved argument names flow into the domain validators. No actor argument is accepted.
+    if (name === "task.retry") {
+      changed = true;
+      return { value: store.retryTask(actor, args.taskId as TaskId, args.note as string | undefined) };
+    }
+    if (name === "task.reassign") {
+      changed = true;
+      return { value: store.reassignTask(actor, args.taskId as TaskId, args.roleId as RoleId, args.note as string | undefined) };
+    }
+    if (name === "task.cancel_subtask") {
+      changed = true;
+      return { value: store.cancelSubtask(actor, args.taskId as TaskId, args.reason as string) };
+    }
+    if (name === "incident.escalate") {
+      const value = store.escalateIncident(actor, args.incidentId as IncidentId, args.target as IncidentEscalationTarget, args.summary as string);
+      escalated = true;
+      return { value };
+    }
+    if (name === "incident.resolve") {
+      changed = true;
+      return { value: store.resolveIncident(actor, args.incidentId as IncidentId, args.note as string | undefined) };
+    }
     const cmd = { ...args, kind: name } as RoleCommand;
     switch (cmd.kind) {
       case "department.view": return { value: teams(store) };
@@ -133,7 +164,7 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
           const submitted = store.listArtifacts(ctx.missionId).find(a => a.id === task.resultArtifactId);
           if (!submitted || submitted.kind !== "deliverable" ||
               !["peer_reviewed", "owner_accepted"].includes(submitted.verificationLevel))
-            throw new CompanyError("conflict", "Independent verification required");
+            throw new ReviewPolicyViolation();
         }
         const reviewed = store.reviewTask(actor, cmd.taskId, cmd.expectedRev, cmd.decision, cmd.note);
         changed = true;
@@ -172,7 +203,8 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
     }
     const parent: TaskId | null = run.target.kind === "task" ? run.target.taskId : null;
     const children = store.getMissionTree(run.missionId!).tasks.filter(t => t.parentTaskId === parent);
-    if (changed && children.some(c => c.state !== "passed" && c.state !== "review")) return { type: "yield" };
+    if (escalated || (changed && children.some(c => !["passed", "review", "cancelled"].includes(c.state))))
+      return { type: "yield" };
     throw new RuntimeError("missing_delivery", "conflict");
   }
   return { invoke, conclude };

@@ -42,7 +42,7 @@ export function rejects(code: ErrorCode, work: () => unknown) {
     return true;
   });
 }
-export function chat(s: Store, clientId: string) {
+export function chat(s: Pick<Store, "submitMessage" | "startRun">, clientId: string) {
   const msg = s.submitMessage({ clientId, content: "安排 " + clientId });
   return s.startRun({ kind: "chat", messageId: msg.id });
 }
@@ -56,7 +56,7 @@ export function brief(title: string, assignments: readonly DepartmentAssignment[
   return { title, goal: "交付一份材料", hardConstraints: ["先不要外发", "不得覆盖原件"],
     acceptance: [{ id: "facts", requirement: "逐项有据", check: "独立核对" }], assignments };
 }
-export function start(s: Store, root: Mission, target?: Task): Run {
+export function start(s: Pick<Store, "startRun">, root: Mission, target?: Task): Run {
   return s.startRun(target ? taskRequest(root, target) : {
     kind: "mission", missionId: root.id, expectedEpoch: root.epoch, expectedRev: root.rev,
   });

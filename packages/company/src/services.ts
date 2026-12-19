@@ -1,11 +1,13 @@
-import type { ApprovalRequest, LearningPolicy, MessageInput, RunInput } from "../../contracts/src/index.ts";
+import type { ApprovalRequest, LearningPolicy, MessageInput, MissionId, RunId, RunInput } from "../../contracts/src/index.ts";
 import { consumeApproval, createApproval, expireDue, respondApproval } from "./approvals.ts";
 import { exportArtifact, metadata, reviseDeliverable, submitArtifact, verifyArtifact } from "./artifacts.ts";
 import { cancelMission, confirmEffects, markRunDrained, pauseMission, resumeMission } from "./control.ts";
+import { clearHeartbeat, escalateIncident, listActiveHeartbeats, listIncidents, notifyIncidents, openIncident,
+  pendingIncidentIds, recordHeartbeat, resolveIncident } from "./incidents.ts";
 import { learningLedger } from "./learning-ledger.ts";
 import { expireTrials } from "./trials.ts";
 import { hasRunningInSegment, hasSegment, receive, selectSegment, submitMessage, turnPage } from "./inbox.ts";
-import { find, read, requireThat, write, type Ledger } from "./ledger.ts";
+import { all, find, read, requireThat, str, write, type Ledger } from "./ledger.ts";
 import {
   archiveDepartment, configureExecutive, initializeCompany, publishRoleVersion, retireRole, setAllowedModels,
   ownerCreateDepartment, ownerHireRole, ownerUpdateRole, ownerRetireRole, ownerArchiveDepartment,
@@ -16,7 +18,8 @@ import { company, message, mission, role, task, run, version } from "./records.t
 import { completeMission, reviewTask } from "./reviews.ts";
 import { requestRevision, revisionSource } from "./revisions.ts";
 import { askTool, beginTool, browserView, endTool, recordBrowser, scenes, setToolsPolicy, toolsPolicy } from "./tools.ts";
-import { dispatchRun, failRun, finishRun, queueRun, saveCheckpoint } from "./runs.ts";
+import { dispatchRun, failRun, finishRun, getTargetFailureCount, isRunCircuitOpen, queueRun, saveCheckpoint } from "./runs.ts";
+import { cancelSubtask, reassignTask, retryTask } from "./supervision.ts";
 import { addDependency, assignDepartment, openMission, staffAndAssign } from "./tasks.ts";
 import { getConsoleSnapshot, getDepartmentViews, getEventsAfter, getMissionTree, listArtifacts, listSegmentMessages } from "./views.ts";
 
@@ -77,6 +80,22 @@ export function services(base: Ledger) {
     archiveDepartment: command(archiveDepartment), reviewTask: command(reviewTask), completeMission: command(completeMission),
     queueRun: command(queueRun), dispatchRun: command(dispatchRun), startRun: command(startRun),
     finishRun: command(finishRun), failRun: command(failRun), saveCheckpoint: command(saveCheckpoint),
+    isRunCircuitOpen: query(isRunCircuitOpen),
+    getTargetFailureCount: query((ledger, runId: RunId) => getTargetFailureCount(ledger, run(ledger, runId))),
+    schedulingWork: query(ledger => ({
+      queued: all(ledger, "SELECT id FROM runs WHERE state='queued' ORDER BY rowid").map(row => str<RunId>(row, "id")),
+      // Match the normal wakeup boundary: only projects handed off to this runtime, or with a durable attempt.
+      missions: all(ledger, `SELECT m.id FROM missions m WHERE m.control_state='active' AND
+        (EXISTS (SELECT 1 FROM run_outputs o WHERE o.mission_id=m.id AND
+          (o.message_id=m.source_message_id OR o.message_id IS NULL)) OR
+         EXISTS (SELECT 1 FROM runs r WHERE r.mission_id=m.id AND r.target_kind!='chat'))
+        ORDER BY m.rowid`).map(row => str<MissionId>(row, "id")),
+    })),
+    openIncident: command(openIncident), listIncidents: query(listIncidents), resolveIncident: command(resolveIncident),
+    escalateIncident: command(escalateIncident), pendingIncidentIds: query(pendingIncidentIds),
+    notifyIncidents: command(notifyIncidents), recordHeartbeat: command(recordHeartbeat),
+    listActiveHeartbeats: query(listActiveHeartbeats), clearHeartbeat: command(clearHeartbeat),
+    retryTask: command(retryTask), reassignTask: command(reassignTask), cancelSubtask: command(cancelSubtask),
     pauseMission: command(pauseMission), markRunDrained: command(markRunDrained), confirmEffects: command(confirmEffects),
     resumeMission: command(resumeMission), cancelMission: command(cancelMission),
     createApproval: command((ledger, request: ApprovalRequest) => createApproval(ledger, request)),

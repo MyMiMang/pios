@@ -3,7 +3,8 @@ import {
 } from "../../contracts/src/index.ts";
 import { currentRun } from "./access.ts";
 import { cancelRunCards } from "./approvals.ts";
-import { change, emit, find, id, input, json, now, num, one, requireThat, type Ledger } from "./ledger.ts";
+import { clearHeartbeat, closeRunIncidents, escalateHeadIncidents, openIncident, type IncidentInput } from "./incidents.ts";
+import { all, change, decode, emit, find, id, input, json, now, num, one, requireThat, str, type Ledger } from "./ledger.ts";
 import { activeMission, company, message, role, run, task, version } from "./records.ts";
 import { allowed, key, record, shape } from "./validate.ts";
 
@@ -31,11 +32,21 @@ function resolveTarget(l: Ledger, request: RunInput) {
     requireThat(["queued", "failed", "returned"].includes(t.state), "Task already submitted or active");
     dependenciesReady(l, t);
   }
-  const owner = role(l, t?.ownerRoleId ?? root.executiveRoleId);
+  const owner = role(l, t?.effectiveOwnerRoleId ?? root.executiveRoleId);
   requireThat(owner.status === "active", "Inactive assignment");
   // Changing the executive only affects new receipts, including when a project is started much later.
   const profile = t ? owner.profile : version(l, message(l, root.sourceMessageId).executiveRoleVersionId);
   return { root, targetId: target.id, targetRev: target.rev, profile };
+}
+
+export function getTargetFailureCount(l: Ledger, r: Run) {
+  return num(one(l, `SELECT COUNT(*) n FROM runs WHERE target_kind=? AND target_id=(SELECT target_id FROM runs WHERE id=?)
+    AND state='failed' AND mission_epoch IS ? AND target_rev=?`, r.target.kind, r.id, r.missionEpoch, r.targetRev), "n");
+}
+
+export function isRunCircuitOpen(l: Ledger, runId: RunId) {
+  const r = run(l, runId);
+  return r.consecutiveFailures >= RUN_LIMITS.consecutiveFailures || getTargetFailureCount(l, r) >= RUN_LIMITS.failedAttemptsPerVersion;
 }
 
 export function queueRun(l: Ledger, request: RunInput) {
@@ -46,12 +57,8 @@ export function queueRun(l: Ledger, request: RunInput) {
   const epoch = root?.epoch ?? null;
   if (last) {
     requireThat(!["queued", "running", "waiting_approval", "draining"].includes(String(last.state)), "Target occupied");
-    if (last.mission_epoch === epoch && last.target_rev === targetRev) {
-      const failed = one(l, `SELECT COUNT(*) n FROM runs WHERE target_kind=? AND target_id=? AND
-        mission_epoch IS ? AND target_rev=? AND state='failed'`, request.kind, targetId, epoch, targetRev);
-      requireThat(num(last, "consecutive_failures") < RUN_LIMITS.consecutiveFailures &&
-        num(failed, "n") < RUN_LIMITS.failedAttemptsPerVersion, "Retry fuse open", "circuit_open");
-    }
+    if (last.mission_epoch === epoch && last.target_rev === targetRev)
+      requireThat(!isRunCircuitOpen(l, str(last, "id")), "Retry fuse open", "circuit_open");
   }
   const runId = id<"run">();
   change(l, `INSERT INTO runs(id,target_kind,target_id,mission_id,task_id,message_id,role_id,role_version_id,attempt,
@@ -85,8 +92,10 @@ export function saveCheckpoint(l: Ledger, runId: RunId, checkpoint: Readonly<Rec
   return run(l, runId);
 }
 
-export function failRun(l: Ledger, runId: RunId, reasonKey: string) {
-  const { run: r, task: t } = currentRun(l, runId);
+export function failRun(l: Ledger, runId: RunId, reasonKey: string, incident?: IncidentInput) {
+  const state = run(l, runId).state;
+  requireThat(state === "running" || (state === "waiting_approval" && incident?.kind === "stalled"), "Attempt is not running");
+  const { run: r, task: t } = currentRun(l, runId, state);
   input(typeof reasonKey === "string");
   const cause = key(reasonKey.normalize("NFKC").trim().toLowerCase());
   const prev = find(l, `SELECT failure_key,consecutive_failures FROM runs WHERE target_kind=? AND
@@ -94,28 +103,45 @@ export function failRun(l: Ledger, runId: RunId, reasonKey: string) {
   r.target.kind, runId, r.attempt - 1, r.targetRev, r.missionEpoch);
   const streak = prev?.failure_key === cause ? num(prev, "consecutive_failures") + 1 : 1;
   cancelRunCards(l, runId);
-  change(l, "UPDATE runs SET state='failed',failure_key=?,consecutive_failures=? WHERE id=? AND state='running'", cause, streak, runId);
+  change(l, "UPDATE runs SET state='failed',failure_key=?,consecutive_failures=? WHERE id=? AND state=?", cause, streak, runId, state);
+  clearHeartbeat(l, runId);
   if (t) change(l, "UPDATE tasks SET state='failed' WHERE id=? AND state='running'", t.id);
   emit(l, "run", runId, r.attempt, "run.failed", "本次执行失败", r.missionId, { streak });
-  const failed = one(l, `SELECT COUNT(*) n FROM runs WHERE target_kind=? AND target_id=(SELECT target_id FROM runs WHERE id=?)
-    AND state='failed' AND mission_epoch IS ? AND target_rev=?`, r.target.kind, runId, r.missionEpoch, r.targetRev);
+  const failed = run(l, runId), count = getTargetFailureCount(l, failed);
   const repeated = streak >= RUN_LIMITS.consecutiveFailures;
-  if (repeated || num(failed, "n") >= RUN_LIMITS.failedAttemptsPerVersion)
+  const escalatedTo = incident?.escalatedTo ?? (t?.depth === 1 ? "executive" : r.target.kind === "mission" ? "owner" : undefined);
+  const route = escalatedTo ? { escalatedTo } : {};
+  const circuitOpen = repeated || count >= RUN_LIMITS.failedAttemptsPerVersion;
+  if (t?.depth === 1) escalateHeadIncidents(l, t);
+  if (circuitOpen) {
     emit(l, "run", runId, r.attempt, "run.circuit_open", repeated ? "连续遇到相同问题，已停止重试" : "失败次数达到安全上限",
       r.missionId, { streak });
-  return run(l, runId);
+    openIncident(l, runId, { kind: "circuit_open", severity: "error", detail: { streak, count }, ...route });
+  }
+  if ((incident || t || r.target.kind === "mission") && (!circuitOpen || (incident && incident.kind !== "run_failed"))) {
+    openIncident(l, runId, { kind: "run_failed", severity: "error", ...incident, ...route });
+  }
+  return failed;
 }
 
 export function succeed(l: Ledger, r: Run) {
   cancelRunCards(l, r.id);
+  clearHeartbeat(l, r.id);
+  closeRunIncidents(l, r.id, "approval_timeout", "执行已结束");
   change(l, "UPDATE runs SET state='succeeded' WHERE id=? AND state='running'", r.id);
   emit(l, "run", r.id, r.attempt, "run.succeeded", "本次执行已结束", r.missionId);
   return run(l, r.id);
 }
 
 export function requirePassedChildren(l: Ledger, parent: Task | Mission) {
-  const children = parent.depth === 0 ? "mission_id" : "parent_task_id";
-  requireThat(!find(l, "SELECT 1 FROM tasks WHERE " + children + "=? AND state!='passed'", parent.id), "Children unfinished");
+  const scope = parent.depth === 0 ? "mission_id=? AND depth=1" : "parent_task_id=?";
+  const children = all(l, "SELECT state,criteria_ids_json FROM tasks WHERE " + scope, parent.id);
+  if (!children.length) return;
+  requireThat(children.every(row => row.state === "passed" || row.state === "cancelled"), "Children unfinished");
+  const passed = children.filter(row => row.state === "passed");
+  const covered = new Set(passed.flatMap(row => decode<string[]>(row, "criteria_ids_json")));
+  const criteria = parent.depth === 0 ? parent.acceptance.map(c => c.id) : parent.criteriaIds;
+  requireThat(passed.length > 0 && criteria.every(id => covered.has(id)), "Child acceptance incomplete");
 }
 
 export function finishRun(l: Ledger, runId: RunId, result?: ArtifactId) {

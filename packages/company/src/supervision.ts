@@ -1,0 +1,65 @@
+import type { RoleId, RunId, TaskId } from "../../contracts/src/index.ts";
+import { currentRun } from "./access.ts";
+import { closeTaskIncidents } from "./incidents.ts";
+import { all, change, denyUnless, emit, find, now, requireThat, str, type Ledger } from "./ledger.ts";
+import { department, role, task } from "./records.ts";
+import { text } from "./validate.ts";
+
+function supervise(l: Ledger, actorRunId: RunId, taskId: TaskId) {
+  const actor = currentRun(l, actorRunId);
+  const executive = actor.owner.kind === "executive" && actor.run.target.kind === "mission";
+  const head = actor.owner.kind === "head" && actor.task?.depth === 1;
+  denyUnless(actor.root && (executive || head), "Supervisor run required");
+  const t = task(l, taskId);
+  denyUnless(t.missionId === actor.root.id && (executive ? t.depth === 1 :
+    t.depth === 2 && t.parentTaskId === actor.task?.id && t.departmentId === actor.owner.departmentId),
+  "Task outside supervisory scope");
+  denyUnless(!find(l, "SELECT 1 FROM runs WHERE task_id=? AND pending_unknown_effects_json!='[]'", t.id),
+    "Owner reconciliation required");
+  requireThat(t.state === "failed", "Only a failed task can be corrected");
+  return t;
+}
+
+const noteOr = (note: string | undefined, fallback: string) => note === undefined ? fallback : text(note);
+
+export function retryTask(l: Ledger, actorRunId: RunId, taskId: TaskId, note?: string) {
+  const t = supervise(l, actorRunId, taskId), reason = noteOr(note, "上级要求重试");
+  change(l, "UPDATE tasks SET state='queued',rev=rev+1,review_note=?,result_artifact_id=NULL WHERE id=? AND rev=?", reason, t.id, t.rev);
+  closeTaskIncidents(l, t.id, reason);
+  emit(l, "task", t.id, t.rev + 1, "task.retried", "上级已重新派发任务", t.missionId, { actorRunId });
+  return task(l, t.id);
+}
+
+export function reassignTask(l: Ledger, actorRunId: RunId, taskId: TaskId, roleId: RoleId, note?: string) {
+  const t = supervise(l, actorRunId, taskId);
+  denyUnless(t.depth === 2, "Only a staff assignment can be reassigned");
+  const next = role(l, roleId), reason = noteOr(note, "上级要求改派");
+  denyUnless(next.id !== t.effectiveOwnerRoleId && next.kind === "specialist" && next.status === "active" &&
+    next.departmentId === t.departmentId && department(l, t.departmentId).lifecycle === "active", "Invalid reassignment role");
+  change(l, `INSERT INTO task_reassignments(task_id,department_id,role_id,assigned_by_run_id,note,updated_at)
+    VALUES(?,?,?,?,?,?) ON CONFLICT(task_id) DO UPDATE SET role_id=excluded.role_id,
+    assigned_by_run_id=excluded.assigned_by_run_id,note=excluded.note,updated_at=excluded.updated_at`,
+  t.id, t.departmentId, next.id, actorRunId, reason, now(l));
+  change(l, "UPDATE tasks SET state='queued',rev=rev+1,review_note=?,result_artifact_id=NULL WHERE id=? AND rev=?", reason, t.id, t.rev);
+  closeTaskIncidents(l, t.id, reason);
+  emit(l, "task", t.id, t.rev + 1, "task.reassigned", "任务已改派", t.missionId, { actorRunId, roleId: next.id, rev: t.rev + 1 });
+  return task(l, t.id);
+}
+
+export function cancelSubtask(l: Ledger, actorRunId: RunId, taskId: TaskId, reason: string) {
+  const t = supervise(l, actorRunId, taskId), note = text(reason);
+  // Cancelling a department must not abandon a live descendant or let an orphan dispatch later.
+  const children = all(l, "SELECT id,rev FROM tasks WHERE parent_task_id=? AND state NOT IN ('passed','cancelled')", t.id);
+  requireThat(!find(l, `SELECT 1 FROM tasks c JOIN runs r ON r.task_id=c.id WHERE c.parent_task_id=?
+    AND r.state IN ('running','waiting_approval','draining')`, t.id), "Department still has running work", "busy");
+  for (const child of [...children.map(r => ({ id: str<TaskId>(r, "id"), rev: Number(r.rev) })), t]) {
+    for (const queued of all(l, "SELECT id,attempt FROM runs WHERE task_id=? AND state='queued'", child.id)) {
+      change(l, "UPDATE runs SET state='cancelled' WHERE id=? AND state='queued'", str(queued, "id"));
+      emit(l, "run", str(queued, "id"), Number(queued.attempt), "run.cancelled", "未启动的派发已撤销", t.missionId);
+    }
+    change(l, "UPDATE tasks SET state='cancelled',rev=rev+1,review_note=? WHERE id=? AND rev=?", note, child.id, child.rev);
+    closeTaskIncidents(l, child.id, note);
+    emit(l, "task", child.id, child.rev + 1, "task.cancelled", "上级已取消任务", t.missionId, { actorRunId });
+  }
+  return task(l, t.id);
+}

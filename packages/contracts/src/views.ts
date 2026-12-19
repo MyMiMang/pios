@@ -1,10 +1,11 @@
 import type { ArtifactId, Company, CompanyId, DepartmentView, Id, MissionId, RoleId, RoleView, RunId, TaskId, UtcMillis } from "./organization.ts";
 import type { ApprovalCard, ArtifactSummary, Dependency, InboxMessage, Mission, Run, Task } from "./work.ts";
+import type { IncidentRecord, RunHeartbeatRecord } from "./incidents.ts";
 
 export type Cursor = number;
 export type CompanyEventEnvelope = Readonly<{
   seq: Cursor; eventId: Id<"event">; companyId: CompanyId; missionId: MissionId | null;
-  entityType: "company" | "role" | "department" | "message" | "mission" | "task" | "run" | "approval" | "artifact" | "memory" | "proposal";
+  entityType: "company" | "role" | "department" | "message" | "mission" | "task" | "run" | "approval" | "artifact" | "memory" | "proposal" | "incident";
   entityId: string; entityRev: number; kind: string; safeSummary: string;
   payload: Readonly<Record<string, string | number | boolean | null>>; createdAt: UtcMillis;
 }>;
@@ -24,6 +25,7 @@ export type MissionTree = Readonly<{
   outputs: readonly import("./runtime.ts").RunOutput[];
   root: Mission; tasks: readonly Task[]; dependencies: readonly Dependency[]; runs: readonly Run[];
   approvals: readonly ApprovalCard[]; artifacts: readonly ArtifactSummary[]; cursor: Cursor;
+  incidents: readonly IncidentRecord[]; heartbeats: readonly RunHeartbeatRecord[];
   unresolvedEffects: readonly Readonly<{ runId: RunId; effects: readonly string[] }>[];
   reviews: readonly Readonly<{
     taskId: TaskId; targetRev: number; reviewer: RunId; decision: "pass" | "return";

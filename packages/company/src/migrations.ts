@@ -7,6 +7,7 @@ import { v4Statements } from "./schema-v4.ts";
 import { v5Statements } from "./schema-v5.ts";
 import { expectedV6Object, v6Statements } from "./schema-v6.ts";
 import { v7Statements } from "./schema-v7.ts";
+import { v8Statements } from "./schema-v8.ts";
 
 export function utcNow(): number { return Date.now(); }
 const ledger = "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, checksum TEXT NOT NULL, applied_at INTEGER NOT NULL) STRICT";
@@ -19,6 +20,7 @@ const migrations = [
   { version: 5, statements: v5Statements },
   { version: 6, statements: v6Statements },
   { version: 7, statements: v7Statements },
+  { version: 8, statements: v8Statements },
 ] as const;
 function checksum(sql: string) { return createHash("sha256").update(sql).digest("hex"); }
 

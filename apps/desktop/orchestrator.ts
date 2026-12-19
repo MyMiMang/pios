@@ -15,9 +15,9 @@ import { createLearning } from "./learning.ts";
 import { briefing } from "./brief.ts";
 import type { ChatApprovals } from "./chat-approvals.ts";
 import type { ChatToolsService } from "./chat-tools.ts";
-import { ready } from "./dispatch.ts";
 import { checkAttempt, createGateway, type ActiveAttempt } from "./gateway.ts";
 import { createStream } from "./stream.ts";
+import { createSupervisor, WATCHDOG } from "./supervisor.ts";
 import { definitions, installedTools, type HostTool } from "./tool-definitions.ts";
 
 export type ChatSettledEvent = Readonly<{
@@ -34,13 +34,6 @@ export type PiOrchestratorServices = Readonly<{
   chatTools?: ChatToolsService;
   approvals?: ChatApprovals;
 }>;
-
-function cause(error: unknown) {
-  if (error instanceof RuntimeError) return error.reason;
-  if (error instanceof ToolError) return "tools." + error.code;
-  if (error instanceof CompanyError) return "domain." + error.code;
-  return "execution_failed";
-}
 
 export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime, extra: readonly HostTool[] = [],
   kit?: ToolKit, learning = createLearning(store), piSkills?: PiSkillsAdapter, piServices: PiOrchestratorServices = {}) {
@@ -61,13 +54,17 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
   const stopWatchingDriver = kit?.driverManager?.onChange(events.driverChanged);
   const idle = new Set<() => void>();
   let scheduled = false, closing = false, fault: unknown;
+  const supervisor = createSupervisor(store, pauseMission, scheduleRoot);
 
   function pauseMission(missionId: MissionId, expectedEpoch: number) {
     const result = store.pauseMission(missionId, expectedEpoch);
     for (const handle of result.draining) {
       const live = active.get(handle.execSessionId);
       if (live && live.run.id === handle.id && live.run.missionEpoch === handle.missionEpoch &&
-        live.run.targetRev === handle.targetRev && live.run.workspace === handle.workspace) live.controller.abort();
+        live.run.targetRev === handle.targetRev && live.run.workspace === handle.workspace) {
+        supervisor.heartbeat(live.run, "draining");
+        live.controller.abort();
+      }
     }
     for (const id of queue) if (store.getRun(id).missionId === missionId) queue.delete(id);
     wake();
@@ -81,7 +78,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     // A read-only question may have been the last outstanding blocker. It may not start a
     // dormant pre-runtime project that never handed any work to this scheduler.
     if (afterQuestion && !tree.outputs.some(o => o.messageId === tree.root.sourceMessageId || !o.messageId)) return;
-    const requests = ready(tree);
+    const requests = supervisor.requests(tree);
     // The M2 per-attempt breaker also applies; bound the number of successful delegation cycles.
     if (tree.runs.filter(r => r.missionEpoch === tree.root.epoch).length + requests.length > 128) {
       pauseMission(id, tree.root.epoch);
@@ -205,6 +202,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     const frameSegment = chat ? chat.segmentId : undefined;
     events.publish(r, "started", "", role.title, frameSegment);
     try {
+      supervisor.heartbeat(r, "booting");
       const caps = runtime.capabilities(r.modelSnapshot);
       const ephemeral = !!chat?.ephemeral;
       if (!caps.supportsTools && (!chat || store.revisionSource(chat.id)))
@@ -222,7 +220,8 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
         ...(r.target.kind === "chat" ? chatDefs.filter(d => names.includes(d.name)) : []),
       ];
       let currentProxy: string | null = null;
-      const gateway = createGateway(store, runtime, live, waiters, specs, tools, piSkills, chatTools, () => currentProxy);
+      const gateway = createGateway(store, runtime, live, waiters, specs, tools, piSkills, chatTools,
+        () => currentProxy, phase => supervisor.heartbeat(r, phase));
       const brief = briefing(store, r, role, names, runtime, [...tools.keys()], kit, learning, piSkills, {
         ...(piServices.prompts ? { piPrompts: piServices.prompts } : {}),
         ...(piServices.sessions ? { piSessions: piServices.sessions } : {}),
@@ -246,6 +245,8 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
           catch (error) { session.abort(); throw error; }
         }
         try {
+          supervisor.notify(r);
+          supervisor.heartbeat(r, "thinking");
           await session.execute({
             ...(kit && isSpecialistTask ? { async drain() {
               try { await kit.finish(r.id); }
@@ -260,7 +261,10 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
               return gateway.invoke(ctx, name, args);
             },
             onDelta(text) {
-              if (text) emittedDelta = true;
+              if (text) {
+                emittedDelta = true;
+                supervisor.heartbeat(r, "streaming");
+              }
               events.publish(r, "delta", text, role.title, frameSegment);
             },
             accept(result) {
@@ -310,22 +314,13 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
         break;
       }
     } catch (error) {
-      const observed = store.getRun(r.id);
-      if (observed.state === "succeeded") throw error;
-      const failReason = userAborted.delete(r.id) ? "cancelled" : cause(error);
-      if (r.target.kind === "chat" && r.missionId && observed.state === "running") {
-        // Supplementary turns are tool-free. Their failure need not cancel independent work.
-        store.failRun(r.id, failReason);
-        scheduleRoot(r.missionId, true);
-      } else if (r.missionId && r.missionEpoch !== null && observed.state !== "draining") {
-        // An unfinished ticket or an unknown side effect is never downgraded to a retryable failure.
-        if (!live.pending.size && observed.state === "running") store.failRun(r.id, failReason);
-        pauseMission(r.missionId, r.missionEpoch);
-      } else if (observed.state === "running") store.failRun(r.id, failReason);
+      if (store.getRun(r.id).state === "succeeded") throw error;
+      supervisor.fail(r, { error, cancelled: userAborted.delete(r.id), pending: live.pending.size });
     } finally {
       userAborted.delete(r.id);
       await piServices.chatTools?.finishRun(r.id).catch(() => {});
       if (store.getRun(r.id).state === "draining") store.markRunDrained(r.id, [...live.pending]);
+      supervisor.settle(r);
       events.publish(r, "settled", "", role.title, frameSegment);
       if (r.target.kind === "chat") {
         const listeners = settledWaiters.get(r.target.messageId);
@@ -500,12 +495,23 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     scheduled = true;
     setImmediate(pump);
   }
+  function sweepWatchdog(at = Date.now()) {
+    if (closing) return;
+    supervisor.sweep(at, active, id => { queue.add(id); wake(); });
+  }
+  const watchdog = setInterval(() => {
+    try { sweepWatchdog(); }
+    catch (error) { fault = error; wake(); }
+  }, WATCHDOG.pollMs);
+  watchdog.unref();
+
   async function whenIdle() {
     if (scheduled || active.size || queue.size) await new Promise<void>(resolve => idle.add(resolve));
     if (fault) throw fault;
   }
   async function close() {
     closing = true;
+    clearInterval(watchdog);
     stopWatchingRuntime();
     stopWatchingCli();
     stopWatchingDriver?.();
@@ -532,7 +538,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
   }
 
   return Object.freeze({
-    submitMessage, requestRevision, pauseMission, resumeMission, respondApproval, whenIdle, close,
+    submitMessage, requestRevision, pauseMission, resumeMission, respondApproval, whenIdle, close, sweepWatchdog,
     registerSessionControl, activeRun, abortRun, steerRun, followUpRun, onChatSettled,
     learn: (command: LearningCommand, signal?: AbortSignal) => learning.execute(command,
       card => waiters.get(card.id)?.(card), signal),

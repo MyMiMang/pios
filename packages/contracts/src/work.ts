@@ -18,7 +18,9 @@ export type Mission = Readonly<{
   resultArtifactId: ArtifactId | null;
 }>;
 export type Task = Readonly<{
-  id: TaskId; missionId: MissionId; departmentId: DepartmentId; ownerRoleId: RoleId; assignedByRunId: RunId;
+  id: TaskId; missionId: MissionId; departmentId: DepartmentId;
+  ownerRoleId: RoleId; effectiveOwnerRoleId: RoleId; assignedByRunId: RunId;
+  reassignment?: Readonly<{ roleId: RoleId; assignedByRunId: RunId; note: string | null; updatedAt: UtcMillis }>;
   spec: Readonly<{ title: string; instructions: string; hardConstraints: readonly string[] }>;
   criteriaIds: readonly string[]; rev: number; resultArtifactId: ArtifactId | null; reviewNote: string | null;
   state: "queued" | "running" | "review" | "returned" | "passed" | "failed" | "cancelled";

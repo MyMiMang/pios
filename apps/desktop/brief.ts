@@ -1,4 +1,5 @@
 import { createLearning } from "./learning.ts";
+import { incidentInbox } from "./dispatch.ts";
 import type { CompanyStore } from "../../packages/company/src/index.ts";
 import type {
   ArtifactId, InboxMessage, MissionId, RoleId, RoleVersion, Run, SegmentId, TaskId,
@@ -28,7 +29,7 @@ export function branch(store: CompanyStore, missionId: MissionId, parent: TaskId
   return {
     root: tree.root,
     children: direct.map(t => {
-      const owner = store.getRole(t.ownerRoleId);
+      const owner = store.getRole(t.effectiveOwnerRoleId);
       return {
         id: t.id, title: t.spec.title, state: t.state, rev: t.rev, criteriaIds: t.criteriaIds,
         departmentId: t.departmentId, owner: { id: owner.id, rev: owner.rev, title: owner.profile.title,
@@ -282,10 +283,12 @@ export function briefing(store: CompanyStore, r: Run, role: RoleVersion, executa
     return { title: prior.spec.title, result: prior.resultArtifactId ? excerpt(store, prior.resultArtifactId) : null };
   }) : [];
   const progress = role.kind === "specialist" ? {} : branch(store, r.missionId, task?.id ?? null);
+  const activeIncidents = role.kind === "specialist" ? [] : incidentInbox(tree, r);
   const taskRefs = isAntigravity ? references(instructions, kit, 96 * 1024, 64 * 1024) : references(instructions, kit);
   const system = systemText();
   const taskPayload: Record<string, unknown> = {
     goal: tree.root.goal, hardConstraints: tree.root.hardConstraints,
+    ...(activeIncidents.length ? { activeIncidents } : {}),
     executiveRequest: !task ? instructions.content : undefined, assignment, ...taskRefs,
     ...(revision ? { revision, original: /^text\/|^application\/json/.test(revision.mediaType)
       ? excerpt(store, revision.id) : { id: revision.id, binary: true, truncated: true } } : {}),

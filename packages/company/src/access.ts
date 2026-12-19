@@ -14,7 +14,7 @@ export function currentRun(l: Ledger, runId: RunId, state: Run["state"] = "runni
   const target = r.target;
   if (target.kind === "task") {
     const t = task(l, target.taskId);
-    requireThat(root?.id === t.missionId && t.rev === r.targetRev && t.ownerRoleId === r.roleId &&
+    requireThat(root?.id === t.missionId && t.rev === r.targetRev && t.effectiveOwnerRoleId === r.roleId &&
       t.departmentId === owner.departmentId && department(l, t.departmentId).lifecycle === "active", "Stale task attempt");
     if (state !== "queued") requireThat(t.state === "running", "Task no longer running");
     return { run: r, owner, root, task: t };

@@ -1,0 +1,178 @@
+import {
+  INCIDENT_KINDS, INCIDENT_SEVERITIES, RUN_PHASES, type IncidentDetail, type IncidentEscalationTarget,
+  type IncidentId, type IncidentKind, type IncidentQuery, type IncidentRecord, type IncidentSeverity,
+  type MissionId, type Run, type RunHeartbeatRecord, type RunId, type RunPhase, type Task, type TaskId,
+} from "../../contracts/src/index.ts";
+import { currentRun } from "./access.ts";
+import { all, change, decode, denyUnless, emit, execute, find, id, input, json, now, num, one, optional, requireThat, str,
+  type Ledger, type Row } from "./ledger.ts";
+import { department, mission, run, task } from "./records.ts";
+import { key, text } from "./validate.ts";
+
+export type IncidentInput = Readonly<{
+  kind: IncidentKind; severity: IncidentSeverity; failureKey?: string; detail?: IncidentDetail;
+  escalatedTo?: IncidentEscalationTarget;
+}>;
+
+function incidentRow(row: Row): IncidentRecord {
+  return {
+    id: str(row, "id"), missionId: optional(row, "mission_id"), taskId: optional(row, "task_id"), runId: str(row, "run_id"),
+    ownerRoleId: str(row, "owner_role_id"), supervisorRoleId: optional(row, "supervisor_role_id"), kind: str(row, "kind"),
+    severity: str(row, "severity"), failureKey: optional(row, "failure_key"), detail: decode(row, "detail_json"),
+    state: str(row, "state"), resolutionNote: optional(row, "resolution_note"), escalatedTo: optional(row, "escalated_to"),
+    createdAt: num(row, "created_at"), updatedAt: num(row, "updated_at"),
+    resolvedAt: row.resolved_at === null ? null : num(row, "resolved_at"),
+  };
+}
+function incident(l: Ledger, incidentId: IncidentId) {
+  return incidentRow(one(l, "SELECT * FROM incidents WHERE id=?", incidentId));
+}
+
+export function openIncident(l: Ledger, runId: RunId, data: IncidentInput): IncidentRecord {
+  input(INCIDENT_KINDS.includes(data.kind) && INCIDENT_SEVERITIES.includes(data.severity) &&
+    (data.escalatedTo === undefined || data.escalatedTo === "executive" || data.escalatedTo === "owner"));
+  const prior = find(l, "SELECT * FROM incidents WHERE run_id=? AND kind=? ORDER BY rowid DESC LIMIT 1", runId, data.kind);
+  if (prior) return incidentRow(prior);
+  const r = run(l, runId);
+  const t = r.target.kind === "task" ? task(l, r.target.taskId) : null;
+  const root = r.missionId ? mission(l, r.missionId) : null;
+  const target = data.escalatedTo;
+  const supervisor = target === "owner" ? null : target === "executive" ? root?.executiveRoleId :
+    t?.depth === 2 ? department(l, t.departmentId).headRoleId : t ? root?.executiveRoleId : null;
+  const incidentId = id<"incident">(), at = now(l);
+  change(l, `INSERT INTO incidents(id,mission_id,task_id,run_id,owner_role_id,supervisor_role_id,kind,severity,
+    failure_key,detail_json,state,escalated_to,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+  incidentId, r.missionId, t?.id ?? null, r.id, r.roleId, supervisor ?? null, data.kind, data.severity,
+  data.failureKey === undefined ? r.failureKey : key(data.failureKey), json(data.detail ?? {}), target ? "escalated" : "open",
+  target ?? null, at, at);
+  emit(l, "incident", incidentId, 1, "incident.opened", "已记录执行异常", r.missionId,
+    { runId, kind: data.kind, severity: data.severity });
+  if (target) emit(l, "incident", incidentId, 2, "incident.escalated", "异常已升级", r.missionId, { target });
+  return incident(l, incidentId);
+}
+
+export function listIncidents(l: Ledger, query: IncidentQuery = {}): IncidentRecord[] {
+  return all(l, `SELECT * FROM incidents WHERE (? IS NULL OR mission_id=?) AND (? IS NULL OR task_id=?)
+    AND (? IS NULL OR supervisor_role_id=?) AND (?=0 OR state!='resolved') ORDER BY rowid`,
+  query.missionId ?? null, query.missionId ?? null, query.taskId ?? null, query.taskId ?? null,
+  query.supervisorRoleId ?? null, query.supervisorRoleId ?? null, query.activeOnly ? 1 : 0).map(incidentRow);
+}
+
+function authorizedIncident(l: Ledger, actorId: RunId, incidentId: IncidentId) {
+  const actor = currentRun(l, actorId);
+  denyUnless(actor.root && ((actor.owner.kind === "head" && actor.task?.depth === 1) ||
+    (actor.owner.kind === "executive" && actor.run.target.kind === "mission")), "Supervisor run required");
+  const item = incident(l, incidentId);
+  denyUnless(item.missionId === actor.root.id && item.supervisorRoleId === actor.owner.id && item.escalatedTo !== "owner",
+    "Incident outside supervisory scope");
+  if (actor.task) denyUnless(item.taskId && task(l, item.taskId).parentTaskId === actor.task.id,
+    "Incident outside department task scope");
+  requireThat(item.state !== "resolved", "Incident already resolved");
+  return { actor, item };
+}
+
+function transition(l: Ledger, item: IncidentRecord, name: string, summary: string, payload: Record<string, string>) {
+  const row = one(l, "SELECT MAX(entity_rev) AS rev FROM events WHERE entity_type='incident' AND entity_id=?", item.id);
+  emit(l, "incident", item.id, num(row, "rev") + 1, name, summary, item.missionId, payload);
+}
+
+function closeIncident(l: Ledger, item: IncidentRecord, note: string | null) {
+  const at = now(l);
+  change(l, "UPDATE incidents SET state='resolved',resolution_note=?,updated_at=?,resolved_at=? WHERE id=? AND state!='resolved'",
+    note, at, at, item.id);
+  transition(l, item, "incident.resolved", "异常工单已关闭", {});
+  return incident(l, item.id);
+}
+
+export function resolveIncident(l: Ledger, actorId: RunId, incidentId: IncidentId, note?: string) {
+  const { item } = authorizedIncident(l, actorId, incidentId);
+  denyUnless(item.kind !== "unknown_effects" && item.kind !== "policy_violation" &&
+    !run(l, item.runId).pendingUnknownEffects.length, "Owner reconciliation required");
+  return closeIncident(l, item, note === undefined ? null : text(note));
+}
+
+export function closeTaskIncidents(l: Ledger, taskId: TaskId, note: string | null) {
+  for (const item of listIncidents(l, { taskId, activeOnly: true })) {
+    if (item.escalatedTo !== "owner" && item.kind !== "unknown_effects" && item.kind !== "policy_violation")
+      closeIncident(l, item, note);
+  }
+}
+
+export function closeRunIncidents(l: Ledger, runId: RunId, kind: IncidentKind, note: string) {
+  for (const row of all(l, "SELECT * FROM incidents WHERE run_id=? AND kind=? AND state!='resolved'", runId, kind))
+    closeIncident(l, incidentRow(row), note);
+}
+
+export function escalateIncident(l: Ledger, actorId: RunId, incidentId: IncidentId,
+  target: IncidentEscalationTarget, summary: string) {
+  const { actor, item } = authorizedIncident(l, actorId, incidentId);
+  denyUnless(target === (actor.owner.kind === "head" ? "executive" : "owner"), "Invalid escalation target for this role");
+  change(l, `UPDATE incidents SET state='escalated',escalated_to=?,supervisor_role_id=?,resolution_note=?,updated_at=? WHERE id=?`,
+    target, target === "executive" ? actor.root!.executiveRoleId : null, text(summary), now(l), item.id);
+  transition(l, item, "incident.escalated", "异常已升级", { target, actorRunId: actorId });
+  return incident(l, item.id);
+}
+
+export function escalateHeadIncidents(l: Ledger, parent: Task) {
+  const root = mission(l, parent.missionId);
+  for (const row of all(l, `SELECT i.* FROM incidents i JOIN tasks t ON t.id=i.task_id WHERE t.parent_task_id=?
+    AND i.state IN ('open','acknowledged') AND i.supervisor_role_id=?`, parent.id, parent.effectiveOwnerRoleId)) {
+    const item = incidentRow(row);
+    change(l, `UPDATE incidents SET state='escalated',escalated_to='executive',supervisor_role_id=?,updated_at=? WHERE id=?`,
+      root.executiveRoleId, now(l), item.id);
+    transition(l, item, "incident.escalated", "部门负责人本次未能处置", { target: "executive" });
+  }
+}
+
+// A notification is a durable delivery edge for the current routing, not resolution of the incident.
+export function pendingIncidentIds(l: Ledger, missionId: MissionId): IncidentId[] {
+  return all(l, `SELECT i.id FROM incidents i WHERE i.mission_id=? AND i.state IN ('open','escalated')
+    AND i.supervisor_role_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM events e
+      WHERE e.entity_type='incident' AND e.entity_id=i.id AND e.kind='incident.notified'
+      AND e.seq > (SELECT MAX(route.seq) FROM events route WHERE route.entity_type='incident' AND route.entity_id=i.id
+        AND route.kind IN ('incident.opened','incident.escalated'))) ORDER BY i.rowid`, missionId).map(r => str(r, "id"));
+}
+
+export function notifyIncidents(l: Ledger, r: Run, ids: readonly IncidentId[]) {
+  if (!ids.length) return;
+  const actor = currentRun(l, r.id);
+  denyUnless(actor.root && (actor.task?.depth === 1 || actor.run.target.kind === "mission"));
+  const pending = new Set(pendingIncidentIds(l, actor.root.id));
+  for (const incidentId of new Set(ids)) {
+    requireThat(pending.has(incidentId), "Incident already routed");
+    const { item } = authorizedIncident(l, r.id, incidentId);
+    transition(l, item, "incident.notified", "工单已送交上级", { supervisorRunId: r.id });
+  }
+}
+
+function heartbeatRow(row: Row): RunHeartbeatRecord {
+  return {
+    runId: str(row, "run_id"), missionId: optional(row, "mission_id"), taskId: optional(row, "task_id"),
+    roleId: str(row, "role_id"), phase: str(row, "phase"), detail: optional(row, "detail"),
+    lastHeartbeatAt: num(row, "last_heartbeat_at"), updatedAt: num(row, "updated_at"),
+  };
+}
+
+export function recordHeartbeat(l: Ledger, runId: RunId, phase: RunPhase, detail?: string): RunHeartbeatRecord | null {
+  input(RUN_PHASES.includes(phase));
+  const r = run(l, runId);
+  if (r.state !== "running" && r.state !== "waiting_approval" && r.state !== "draining") return null;
+  const at = now(l), status = r.state === "running" ? phase : r.state;
+  change(l, `INSERT INTO run_heartbeats(run_id,mission_id,task_id,role_id,phase,detail,last_heartbeat_at,updated_at)
+    VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(run_id) DO UPDATE SET phase=excluded.phase,detail=excluded.detail,
+    last_heartbeat_at=excluded.last_heartbeat_at,updated_at=CASE WHEN phase!=excluded.phase OR detail IS NOT excluded.detail
+      THEN excluded.updated_at ELSE updated_at END`,
+  r.id, r.missionId, r.target.kind === "task" ? r.target.taskId : null, r.roleId, status,
+  detail === undefined ? null : text(detail, 160), at, at);
+  return heartbeatRow(one(l, "SELECT * FROM run_heartbeats WHERE run_id=?", runId));
+}
+
+export function listActiveHeartbeats(l: Ledger, missionId?: MissionId): RunHeartbeatRecord[] {
+  return all(l, `SELECT h.* FROM run_heartbeats h JOIN runs r ON r.id=h.run_id
+    WHERE r.state IN ('running','waiting_approval','draining') AND (? IS NULL OR h.mission_id=?)
+    ORDER BY h.last_heartbeat_at,h.rowid`, missionId ?? null, missionId ?? null).map(heartbeatRow);
+}
+
+export function clearHeartbeat(l: Ledger, runId: RunId) {
+  execute(l, "DELETE FROM run_heartbeats WHERE run_id=?", runId);
+}

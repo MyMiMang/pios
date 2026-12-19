@@ -1,11 +1,11 @@
-# PiOS（派司）· 全栈交接与接线索引（截至 2026-12-18）
+# PiOS（派司）· 全栈交接与接线索引（截至 2026-12-19）
 
 ## 接手速览（新开发者 / Agent 必读第一屏）
 
 - **仓库与分支**：`https://github.com/MyMiMang/pios.git`，主分支 `main` 已与远端完全同步；产品标识 `com.pios.app`，开发版本号 `1.0.0-m1.1`（不启用自动更新）。
-- **交付状态**：**M1–M14 + Milestone C（官方无改版 Pi SDK 1.10.0）+ Phase 1–4 + 真机验收三项修复 + 全栈深度审计根治修复**全部合流；本机已离线打包并原子替换 `/Applications/PiOS.app`（`146 MB`，arm64 本地签名，未做 Apple 公证），后台服务与 Hindsight 1.3.0 记忆引擎均已核验健康运行。公开/未验/后续规划与永久取消项详见 [产品现状与路线图](ROADMAP.md)。
-- **最新全量门禁（Node `v24.20.0`、`PIOS_OFFLINE=1`）**：Node 单测 **419/419**、Rust 侧车 **17/17**、Clippy **0 警告**、静态检查（456 文件 ≤ 600 行、零 `any`）、物理隔离检查（451 文件/19 签名/10 禁用端口）、全仓类型检查、前端构建、`stage:desktop`（零符号链接）、M12 未改隐私/同步核心 6 项 SHA-256 与 `git diff --check` 全绿。
-- **硬红线速查**：仅 `packages/pi-adapter/src/*.ts` 允许导入未修改的官方 Pi SDK，其余业务包零第三方运行期依赖；设置页严守 6 个一级入口；SQLite 保持 v7 不可变历史仅允许追加新版本；永久取消预算/花销控制与 Gemini 网页逆向；所有测试严守隔离临时目录、绝不碰真实生产数据。
+- **交付状态**：**M1–M14 + Milestone C（官方无改版 Pi SDK 1.10.0）+ Phase 1–4 + 真机验收修复 + 全栈深度审计根治修复 + 架构升级第 1 阶段（三层监管真状态机、异常工单、运行心跳与看门狗）**全部合流；本机已离线打包并原子替换 `/Applications/PiOS.app`（arm64 本地签名，未做 Apple 公证），后台服务与 Hindsight 1.3.0 记忆引擎均已核验健康运行。公开/未验/后续规划与永久取消项详见 [产品现状与路线图](ROADMAP.md)。
+- **最新全量门禁（Node `v24.20.0`、`PIOS_OFFLINE=1`）**：Node 单测 **434/434**、Rust 侧车 **17/17**、Clippy **0 警告**、静态检查（464 文件 ≤ 600 行、零 `any`）、物理隔离检查（459 文件/19 签名/10 禁用端口）、全仓类型检查、前端构建、`stage:desktop`（零符号链接）与 `git diff --check` 全绿。
+- **硬红线速查**：仅 `packages/pi-adapter/src/*.ts` 允许导入未修改的官方 Pi SDK，其余业务包零第三方运行期依赖；设置页严守 6 个一级入口；SQLite 保持 v1–v8 不可变历史仅允许追加新版本；永久取消预算/花销控制与 Gemini 网页逆向；所有测试严守隔离临时目录、绝不碰真实生产数据。
 
 > 注：下文早期的 M5/M4/M3/M7a 阶段说明作为历史协议与接线契约保留；凡涉及当前产品形态、设置页结构、工具链就绪度、真机验证证据与实操步骤，均以本节「接手速览」、[路线图](ROADMAP.md) 与文末「当前交付状态、实测证据与接手清单」为准（覆盖旧段落中「待补齐 Rust 工具链」「未验真机 Hindsight/Docker」等历史表述）。执行边界见 [架构](ARCHITECTURE.md)，模块归属见 [模块地图](MODULES.md)，来源与边界见 [来源记录](THIRD_PARTY_AND_PROVENANCE.md)。
 
@@ -101,6 +101,7 @@
   - v5 `25b590af20b901a4cdce821dffbfecb7cb62423e22718b5106bb1518a611aecc`
   - v6 `1c02ed517fe933f81b2f665f8e0dd4dc3dfb8a890b53ef84e754a762f673a128`
   - v7 `6dec2d0237feaf0d76a8566ad60811c424d4b465ff8b4e3e660cd8bf21a19123`（新增 `full_access_state` STRICT 单行表，默认关闭 `enabled=0, rev=1`，不改任何既有 `tool_policies`）
+  - v8 `6238de281684aa9031c19aea8612c75d7b36ca87c2f878f0d3cb0ed4b36d4a98`（新增 `incidents`、`run_heartbeats`、`task_reassignments` 三张 STRICT 表，零修改 v1–v7 校验和与既有表结构）
 - 迁移失败整版回滚，不重写旧身份和时间，不为旧消息补发模型请求或伪造回执。升级前先安全关闭并做受控备份；下行恢复用匹配备份，不能让旧程序回写新结构。安装标记、公司库、私有成品、账号和运行配置同属实例；含敏感资料的内容按受控数据处理。
 - 退出按宿主关闭协议执行。异常重开时不自动重派、不复用线程；未获外部确认的尝试保守处理。异常掉电可能留下无引用的文件，禁止用宽泛递归清理代替归属校验。
 
@@ -461,17 +462,24 @@ M7a 只交后端。M7b 在首次引导与「设置 › 模型与渠道」共用�
 - **后台服务与安全防呆**：`pi.browser.open` 合规目录与脱敏、普通工具报错不炸整轮并接入 `reconcilePolicy`；`brief.ts` 放宽聊天附件首屏预算（非反重力单份 128 KiB / 合计 192 KiB；反重力单份 64 KiB / 合计 96 KiB 且按剩余文件数公平分配严守 ≤ 42,000 字符动态预算与 `AGY_MAX_CHARS = 60,000`），文本附件暴露 `id` 并在同话题追问轮提供轻量 `segmentAttachments` 目录；新增免审批只读工具 `pi.attachment.read`（严格限定当前话题与同角色线程内已上传文本附件，支持 UTF-8 安全字节边界与代理对保护分页读取，无需绑定工作目录即可读完大文档，严拒跨话题/临时对话/跨直聊角色/二进制文件）；`orchestrator.ts` 区分主动取消 `cancelled`、按 `segmentId` 标流、统一落盘含小组直聊（`direct-<roleId>`）与 CLI 追问保留目标角色/项目；`console.snapshot` 返回 `roleVersionOwners`；打通 `routine` 结算回写并推送外部渠道；`ext-channels` 支持带 `?query` 的 Webhook 并校验飞书/Telegram JSON 业务错；`voice.ts` 修复 macOS 默认音色 `Tingting`、新增 `voice.stop` 及冷启动音色探测期 `speakGen` 防竞态中断与音色缓存；`hindsight.ts` 跳过 CLI 默认记忆模型；`evolution-reflect.ts` 防假激活与 YAML 转义；`desktop-exchange.ts` 同步后清理暂存防复活。
 - **控制台交互全面补齐**：全对话区（`.chat-view` + 输入框）支持图片与文档混合拖拽、全局 `window` 拖放防跳转与仅附件直接发送；输入框自适应高度并新增 `/` 技能与提示词模板自动补全菜单；按 17 种 `failureKey` 精准翻译中文错误并将主动取消中性展示；修复助理电脑文件导出错参、外链系统浏览器打开、原生目录选择与原生保存对话框；补齐话题重命名/删除、小组直聊稳定归属与防重流、Safari/WKWebView 语音 MIME 与可点击停止朗读、文件预览区分报错与二进制及设置页多项交互细节。
 
-## 当前交付状态、实测证据与接手清单（2026-12-18）
+## 架构升级第 1 阶段 · 三层监管真状态机、异常工单、运行心跳与看门狗（2026-12-19）
+
+- **增量账本（SQLite v8）**：新增 `packages/contracts/src/incidents.ts`、`packages/company/src/{schema-v8,incidents,supervision}.ts`，零改 v1–v7 校验和，追加三张 STRICT 表：`incidents`（异常工单与升级路由）、`run_heartbeats`（运行心跳与阶段快照）、`task_reassignments`（不改原始 `owner_role_id` 审计基线的有效改派投影 `effectiveOwnerRoleId`）；`MissionTree` 只读视图透出 `incidents` 与 `heartbeats`。
+- **并行隔离与三层监管唤醒**：`apps/desktop/supervisor.ts`、`dispatch.ts`、`orchestrator.ts`、`gateway.ts`、`brief.ts`、`packages/company/src/{runs,control}.ts` 实现真正的三层上级监管状态机——单个员工普通运行失败/超时/失联不再调用 `pauseMission` 冻死并行同事，而是落盘 `incident` 并经 `incident.notified` 边单次唤醒直属部门经理（附 `activeIncidents` 故障现场）；部门经理失败时自动把名下未决工单升级至总经理；总经理失败或显式升级则上报老板；未知副作用（`unknown_effects`）与越权违规（`policy_violation`）仍严格保持安全封存，零放松安全边界。
+- **扁平监管工具与严格 ACL**：在 `tool-definitions.ts`、`policy.ts`、`gateway.ts` 新增 5 个零 `anyOf` 扁平监管工具（`task.retry`、`task.reassign`、`task.cancel_subtask`、`incident.escalate`、`incident.resolve`）；严格按岗位与责任树隔离权限（员工不可见不可调、经理不可跨部门或越级直报老板、取消必选验收项阻断父级结项且不放行下游依赖任务）。
+- **周期心跳、看门狗与重启恢复**：运行全阶段上报去抖心跳（`booting/thinking/tool/streaming/waiting_approval/draining`），5 秒看门狗自动隔离失联运行（150 秒无心跳）、预警超期审批（120 秒）并补调孤立就绪任务；异常重启 `recoverInterrupted` 为排队/运行中/待核实运行持久化精确分类的 `restart_interrupted` 工单且重开幂等。
+
+## 当前交付状态、实测证据与接手清单（2026-12-19）
 
 ### 1. 发布与分支状态
-- **本地主线**：`main` 分支已完成 Phase 1–4、首轮真机三项修复、全栈深度审计根治修复与真实 Antigravity 1.6.0 MCP 协议/并行工具调用根治修复；本地已重新离线构建并原子替换本机 `/Applications/PiOS.app`（`146 MB` / `128.40 MiB`，`pios-desktop` 二进制 SHA-256 `7e29b83634dc6be9cda1de4d16821d224830ed573a3ebf5b685c5f053bd0376f`，内置 `acp.ts` SHA-256 `ec9e014ab7a97bac5a49bbbb56b62b1b4d6d96fb9a91b9a77616deb135982569`、`mcp.ts` SHA-256 `bb8ce3b21a869f90f0bf98ac5752d3c4d3da70fcd815cec3e493c412734255c6` 与仓内逐字节一致，`Info.plist` 含麦克风权限声明，`runtime/node_modules/` 零符号链接，内嵌无改版 `@earendil-works/pi-coding-agent@1.10.0`，常规本机签名、未做 Apple 公证），并已用干净用户环境重拉验证主进程、侧车、`writer.lock` 全部健康运行。
-- **数据库与隔离红线**：SQLite 保持 v7 迁移（7 张迁移记录不可改动）；`node_modules/@earendil-works/*` 零修改；仅 `packages/pi-adapter/src/*.ts` 允许导入 Pi SDK；零新增运行期 npm/Cargo 依赖；单文件均 ≤ 600 行、零 `any`、零 `dangerouslySetInnerHTML`、零遗留产品标识。
+- **本地主线**：`main` 分支已完成 Phase 1–4、真机修复、全栈深度审计根治修复、Antigravity 1.6.0 MCP 协议/并行工具与大附件分段读取修复，以及**架构升级第 1 阶段（三层监管真状态机、异常工单、运行心跳与看门狗）**；本地离线构建并原子替换 `/Applications/PiOS.app`（arm64 本地签名、未做 Apple 公证，`runtime/node_modules/` 零符号链接，内嵌无改版 `@earendil-works/pi-coding-agent@1.10.0`）。
+- **数据库与隔离红线**：SQLite 已升级至 v8（v1–v7 历史校验和零改动）；`node_modules/@earendil-works/*` 零修改；仅 `packages/pi-adapter/src/*.ts` 允许导入 Pi SDK；零新增运行期 npm/Cargo 依赖；单文件均 ≤ 600 行、零 `any`、零 `dangerouslySetInnerHTML`、零遗留产品标识。
 
 ### 2. 已验证项与实测证据
 - **全量离线自动化门禁（Node `v24.20.0`、`PIOS_OFFLINE=1`）**：
-  - `npm run build -w @pios/console`（205 ms，148 modules）、`npm run stage:desktop`（`1.0.0-m1.1 v24.20.0`，`runtime/node_modules/` 0 符号链接）、`npm run check:static`（458 文件）、`npm run check:isolation`（453 文件；19 签名；10 禁用端口）、`npm run typecheck`、`git diff --check` 全绿；M12 未改隐私/同步核心 6 个冻结文件 SHA-256 6/6 `OK`（`apps/desktop/hindsight.ts` 仅新增跳过 CLI 默认记忆模型 2 行并已逐行核验）。
-  - `PIOS_OFFLINE=1 npm test`：**425 / 425 通过**（0 失败、0 跳过；含新增 `test/audit-batch1-hardening.test.ts` 5 项、`test/audit-batch2-services.test.ts` 5 项、`test/console-deep-audit-fixes.test.ts` 6 项、`test/runtime-acp-mcp-recovery.test.ts` 3 项、`test/chat-attachment-reading.test.ts` 3 项）。
-  - Rust 离线门禁（`apps/desktop/src-tauri`）：`cargo test --offline` **17 / 17 通过**（含 `native_ui` 5 项单测）、`cargo clippy --all-targets --offline -- -D warnings` **0 警告**。
+  - `npm run build -w @pios/console`、`npm run stage:desktop`（`1.0.0-m1.1 v24.20.0`，`runtime/node_modules/` 0 符号链接）、`npm run check:static`（464 文件）、`npm run check:isolation`（459 文件；19 签名；10 禁用端口）、`npm run typecheck`、`git diff --check` 全绿。
+  - `PIOS_OFFLINE=1 npm test`：**434 / 434 通过**（0 失败、0 跳过；含新增 `test/supervisor-state-machine.test.ts` 9 项，覆盖并行同事故障隔离、经理重派/改派/取消/升级、取消必选验收项阻断结项、熔断升级、看门狗隔离失联与补调孤立任务、重启工单幂等及越权负例）。
+  - Rust 离线门禁（`apps/desktop/src-tauri`）：`cargo test --offline --locked` **17 / 17 通过**、`cargo clippy --all-targets --offline --locked -- -D warnings` **0 警告**。
 - **真实本机隔离环境实测（全部在 `/private/tmp` 空白工作区完成，零触碰个人目录）**：
   - **真实 Antigravity 1.6.0 20 工具与大附件全链路在线 E2E**：直连本机受管 Antigravity 1.6.0 与完整 20 项 PiOS 工具目录及真实交接文档，实测一次通过 `eagerMcpServers: ["pios"]` 急切加载、`notifications/roots/list_changed` 零断连、单轮并行 3 笔 `mcp_pios_pi__ls` + `mcp_pios_pi__read` 经串行队列零 `busy` 撞锁执行；并实测 17.2 KB 完整交接文档首屏零截断直出（`truncated: false`），以及未绑定工作目录上传 **140 KB 超大文档**时，真实反重力自动调用 `pi.attachment.read` 跳至末尾读出结尾标记并准确回复（18 秒完成，零审批弹窗、实时日志零 `Bad Request` / 零 `CancelCascadeInvocation`）。
   - **独立打包运行时实测**：直用 `/Applications/PiOS.app/Contents/Resources/runtime/node` 实跑 ACP 白名单匹配、`.rs/.md` 文本预览、Finder 极简 `PATH` 下 `pi.bash` 调起自带 Node 24、真实 macOS `/usr/bin/say` 冷启动 100ms 竞态打断（2ms）与活跃播报打断（2ms，0 残留 `say`）、目录名含 `pios` 的工作区配置、`.md` 导入读回、带 `?access_token` Webhook 保存、`roleVersionOwners`、话题翻篇/改名/删除，且零创建 `~/.pi` / `~/.agents`。

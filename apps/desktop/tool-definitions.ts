@@ -22,7 +22,7 @@ const assignment = schema({
 const artifact = schema({ title: string, content: string, mediaType: string, kind: choice("draft", "deliverable") });
 const acceptance = list(schema({ id: string, requirement: string, check: string }));
 const catalog = new Map<string, ToolDefinition>();
-function add(name: RoleCommand["kind"],
+function add(name: RoleCommand["kind"] | "task.retry" | "task.reassign" | "task.cancel_subtask" | "incident.escalate" | "incident.resolve",
   description: string, properties: Fields = {}, required = Object.keys(properties)) {
   catalog.set(name, { name, description, inputSchema: schema(properties, required) });
 }
@@ -43,6 +43,14 @@ add("task.depend", "在开始前指定同组任务的先后顺序。", { prerequ
 add("task.review", "逐项通过或退回直属任务。正式成品应先独立复核。", {
   taskId: string, expectedRev: integer, decision: choice("pass", "return"), note: string,
 });
+add("task.retry", "重新安排当前监管范围内可重试的任务；调用后由宿主在本轮结束后调度。",
+  { taskId: string, note: string }, ["taskId"]);
+add("task.reassign", "将本部门任务改派给同部门员工；仅部门负责人可用。",
+  { taskId: string, roleId: string, note: string }, ["taskId", "roleId"]);
+add("task.cancel_subtask", "取消当前监管范围内尚可取消的下属任务。", { taskId: string, reason: string });
+add("incident.escalate", "按组织层级升级事故；部门负责人只能升级给总经理，总经理只能升级给老板。",
+  { incidentId: string, target: choice("executive", "owner"), summary: string });
+add("incident.resolve", "解决当前监管范围内的事故。", { incidentId: string, note: string }, ["incidentId"]);
 add("artifact.review", "独立复核下属提交的成品，记录真实依据。", { id: string, note: string });
 add("artifact.submit", "交付本次实际内容；正式交付后当前尝试结束。", { artifact });
 add("artifact.revise", "仅在当前任务上生成正式交付的新版本。", { parentId: string, artifact });

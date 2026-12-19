@@ -2,11 +2,12 @@ import type {
   ArtifactSummary, CompanyEventEnvelope, ConsoleSnapshot, Cursor, DepartmentId, DepartmentView, EventPage,
   InboxMessage, MissionId, MissionTree, RoleId, RoleView, SegmentId,
 } from "../../contracts/src/index.ts";
+import { listActiveHeartbeats, listIncidents } from "./incidents.ts";
 import { outputRow } from "./outputs.ts";
 import { all, decode, input, num, one, optional, requireThat, str, type Ledger, type Row } from "./ledger.ts";
 import {
   approvalQuery, artifactRow, cardRow, company, departmentRow, messageRow, mission, missionRow,
-  role, roleRow, runRow, taskRow, versionRow,
+  role, roleRow, runRow, taskQuery, taskRow, versionRow,
 } from "./records.ts";
 
 export function watermark(l: Ledger) { return num(one(l, "SELECT COALESCE(MAX(seq),0) AS seq FROM events"), "seq"); }
@@ -78,7 +79,8 @@ export function getMissionTree(l: Ledger, missionId: MissionId): MissionTree {
   return {
     root, runs, cursor: watermark(l),
     outputs: all(l, "SELECT * FROM run_outputs WHERE mission_id=? ORDER BY rowid", root.id).map(outputRow),
-    tasks: all(l, "SELECT * FROM tasks WHERE mission_id=? ORDER BY rowid", root.id).map(taskRow),
+    tasks: all(l, taskQuery + " WHERE t.mission_id=? ORDER BY t.rowid", root.id).map(taskRow),
+    incidents: listIncidents(l, { missionId }), heartbeats: listActiveHeartbeats(l, missionId),
     dependencies: all(l, "SELECT * FROM task_deps WHERE mission_id=? ORDER BY rowid", root.id).map(row => ({
       missionId, prerequisite: str(row, "prerequisite"), dependent: str(row, "dependent"),
     })),
@@ -111,7 +113,7 @@ export function getConsoleSnapshot(l: Ledger): ConsoleSnapshot {
     messages: all(l, `SELECT * FROM inbox_messages WHERE segment_id=? ORDER BY rowid DESC LIMIT 100`,
       org.segmentId).reverse().map(messageRow),
     missions: all(l, "SELECT * FROM missions WHERE control_state NOT IN ('completed','cancelled') ORDER BY rowid DESC").map(missionRow),
-    tasks: all(l, `SELECT t.* FROM tasks t JOIN missions m ON m.id=t.mission_id
+    tasks: all(l, taskQuery + ` JOIN missions m ON m.id=t.mission_id
       WHERE m.control_state NOT IN ('completed','cancelled') ORDER BY t.rowid`).map(taskRow),
     running: all(l, "SELECT * FROM runs WHERE state IN ('running','waiting_approval','draining','queued') ORDER BY rowid").map(runRow),
     waiting: all(l, approvalQuery + " WHERE a.state='pending' ORDER BY a.rowid").map(cardRow),

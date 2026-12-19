@@ -4,9 +4,11 @@ import { ensure, isObj } from "./guard.ts";
 import type { RunContext } from "./protocol.ts";
 
 const employee = ["artifact.submit", "artifact.revise", "approval.request", "skill.read"];
-const department = ["staffing.assign", "role.configure", "role.retire", "task.depend", "task.review",
+const department = ["staffing.assign", "role.configure", "role.retire", "task.depend", "task.review", "task.retry",
+  "task.reassign", "task.cancel_subtask", "incident.escalate", "incident.resolve",
   "artifact.review", "task.report", "task.view", "skill.read"];
-const project = ["department.assign", "role.configure", "task.review", "mission.complete", "mission.view", "skill.read"];
+const project = ["department.assign", "role.configure", "task.review", "task.retry", "task.cancel_subtask",
+  "incident.escalate", "incident.resolve", "mission.complete", "mission.view", "skill.read"];
 const executive = ["mission.open", "department.archive", "department.view", "skill.read"];
 const directChatReadOnlyPi = new Set(["pi.read", "pi.grep", "pi.find", "pi.ls", "pi.memory_recall", "pi.attachment.read"]);
 const reserved = new Set([...employee, ...department, ...project, ...executive]);

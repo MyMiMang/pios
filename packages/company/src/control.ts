@@ -1,9 +1,10 @@
 import type { DrainHandle, MissionId, PauseResult, RunId } from "../../contracts/src/index.ts";
 import { cancelRootCards } from "./approvals.ts";
+import { clearHeartbeat, closeRunIncidents, openIncident, recordHeartbeat } from "./incidents.ts";
 import {
   all, change, emit, find, json, now, requireThat, str, write, type Ledger,
 } from "./ledger.ts";
-import { activeMission, company, mission, run, runRow, taskRow } from "./records.ts";
+import { activeMission, company, mission, run, runRow, taskQuery, taskRow } from "./records.ts";
 import { closeBrowsers, settleInterruptedTool } from "./tools.ts";
 import { strings, text } from "./validate.ts";
 
@@ -34,6 +35,7 @@ export function pauseMission(l: Ledger, missionId: MissionId, expectedEpoch: num
   const draining: DrainHandle[] = live.map(r => {
     const { id, execSessionId, workspace, targetRev, missionEpoch } = r;
     change(l, "UPDATE runs SET state='draining' WHERE id=? AND mission_epoch=? AND state=?", id, expectedEpoch, r.state);
+    recordHeartbeat(l, id, "draining");
     emit(l, "run", id, r.attempt, "run.draining", "正在停止执行", missionId);
     return { id, execSessionId, workspace, targetRev, missionEpoch };
   });
@@ -53,6 +55,11 @@ export function markRunDrained(l: Ledger, runId: RunId, unknownEffects?: readonl
   const effects = unknownEffects === undefined ? (used && !pending ? ["已使用一次授权，外部结果尚未核实"] : []) : strings(unknownEffects);
   if (pending && !effects.includes(pending)) effects.push(pending);
   change(l, "UPDATE runs SET state='paused',pending_unknown_effects_json=? WHERE id=? AND state='draining'", json(effects), runId);
+  clearHeartbeat(l, runId);
+  closeRunIncidents(l, runId, "approval_timeout", "执行已停止");
+  if (effects.length) openIncident(l, runId, {
+    kind: "unknown_effects", severity: "critical", escalatedTo: "owner", detail: { count: effects.length },
+  });
   if (r.target.kind === "task") {
     change(l, "UPDATE tasks SET state='queued' WHERE id=? AND rev=? AND state='running'", r.target.taskId, r.targetRev);
   }
@@ -76,6 +83,8 @@ export function confirmEffects(l: Ledger, missionId: MissionId, expectedEpoch: n
   change(l, `UPDATE runs SET pending_unknown_effects_json='[]',reconciliation_json=?
     WHERE id=? AND state='paused' AND reconciliation_json IS NULL`, json(evidence), runId);
   emit(l, "run", runId, r.attempt, "run.effects_confirmed", "已记录核实结果", missionId);
+  closeRunIncidents(l, runId, "unknown_effects", evidence.note);
+  closeRunIncidents(l, runId, "restart_interrupted", evidence.note);
   return run(l, runId);
 }
 
@@ -100,7 +109,7 @@ export function cancelMission(l: Ledger, missionId: MissionId, expectedEpoch: nu
   closeBrowsers(l, missionId);
   cancelRootCards(l, missionId);
   clearQueue(l, missionId);
-  for (const row of all(l, "SELECT * FROM tasks WHERE mission_id=? AND state NOT IN ('passed','cancelled')", missionId)) {
+  for (const row of all(l, taskQuery + " WHERE t.mission_id=? AND t.state NOT IN ('passed','cancelled')", missionId)) {
     const t = taskRow(row);
     change(l, "UPDATE tasks SET state='cancelled',rev=rev+1 WHERE id=? AND rev=?", t.id, t.rev);
     emit(l, "task", t.id, t.rev + 1, "task.cancelled", "任务已取消", root.id);
@@ -118,13 +127,20 @@ export function recoverInterrupted(l: Ledger) {
     const roots = all(l, `SELECT m.id,m.epoch FROM missions m WHERE m.control_state='active' AND
       (EXISTS (SELECT 1 FROM runs r WHERE r.mission_id=m.id AND r.state IN ('queued','running','waiting_approval'))
       OR EXISTS (SELECT 1 FROM run_outputs o WHERE o.mission_id=m.id))`);
+    const interrupted = all(l, "SELECT * FROM runs WHERE state IN ('queued','running','waiting_approval','draining')").map(runRow);
     for (const row of roots) pauseMission(l, str(row, "id"), Number(row.epoch));
-    for (const row of all(l, "SELECT id FROM runs WHERE state='draining'"))
-      markRunDrained(l, str(row, "id"), ["服务中断，执行结果和外部状态尚未核实"]);
-    for (const row of all(l, "SELECT * FROM runs WHERE mission_id IS NULL AND state IN ('queued','running')")) {
-      const r = runRow(row);
-      change(l, "UPDATE runs SET state='cancelled' WHERE id=? AND state=?", r.id, r.state);
-      emit(l, "run", r.id, r.attempt, "run.interrupted", "对话执行已中断");
+    for (const prior of interrupted) {
+      if (run(l, prior.id).state === "draining")
+        markRunDrained(l, prior.id, ["服务中断，执行结果和外部状态尚未核实"]);
+      if (!prior.missionId) {
+        change(l, "UPDATE runs SET state='cancelled' WHERE id=? AND state=?", prior.id, prior.state);
+        emit(l, "run", prior.id, prior.attempt, "run.interrupted", "对话执行已中断");
+      }
+      clearHeartbeat(l, prior.id);
+      const unknown = run(l, prior.id).pendingUnknownEffects.length > 0;
+      openIncident(l, prior.id, { kind: "restart_interrupted", severity: unknown ? "critical" : "warning",
+        detail: { pendingUnknownEffects: unknown, previousState: prior.state },
+        ...(unknown ? { escalatedTo: "owner" } : {}) });
     }
   });
 }

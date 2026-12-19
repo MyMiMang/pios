@@ -1,7 +1,7 @@
 import type { ArtifactId, RunId, TaskId } from "../../contracts/src/index.ts";
 import { currentRun, executiveMission } from "./access.ts";
 import { checkedResult } from "./artifacts.ts";
-import { all, change, decode, denyUnless, emit, find, input, now, requireThat, type Ledger } from "./ledger.ts";
+import { all, change, denyUnless, emit, find, input, now, requireThat, type Ledger } from "./ledger.ts";
 import { captureReview } from "./memory.ts";
 import { mission, run, task } from "./records.ts";
 import { requirePassedChildren, succeed } from "./runs.ts";
@@ -42,11 +42,9 @@ export function completeMission(l: Ledger, gmId: RunId, resultId: ArtifactId) {
   requireThat(!find(l, "SELECT 1 FROM approvals WHERE mission_id=? AND state='pending'", root.id), "Pending decision");
   const result = checkedResult(l, root.id, resultId);
   requireThat(result.kind === "deliverable", "A draft is not a final result");
-  const departments = all(l, "SELECT result_artifact_id,criteria_ids_json FROM tasks WHERE mission_id=? AND depth=1", root.id);
+  const departments = all(l, "SELECT result_artifact_id,state FROM tasks WHERE mission_id=? AND depth=1", root.id);
   if (departments.length) {
-    const covered = new Set(departments.flatMap(r => decode<string[]>(r, "criteria_ids_json")));
-    requireThat(root.acceptance.every(c => covered.has(c.id)), "Project acceptance incomplete");
-    requireThat(departments.some(r => r.result_artifact_id === resultId) || result.runId === gmId,
+    requireThat(departments.some(r => r.state === "passed" && r.result_artifact_id === resultId) || result.runId === gmId,
       "Use an accepted department result or the executive's synthesis");
   } else {
     requireThat(result.runId === gmId && result.verificationLevel === "owner_accepted",

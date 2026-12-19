@@ -72,10 +72,19 @@ export function activeMission(l: Ledger, id: MissionId, epoch: number) {
   requireThat(root.controlState === "active" && root.epoch === epoch, "Mission is closed or generation changed");
   return root;
 }
+export const effectiveOwnerSql = "COALESCE(a.role_id,t.owner_role_id)";
+export const taskAssignmentJoin = "LEFT JOIN task_reassignments a ON a.task_id=t.id";
+export const taskQuery = `SELECT t.*, a.role_id AS reassigned_role_id, a.assigned_by_run_id AS reassigned_by_run_id,
+  a.note AS reassignment_note, a.updated_at AS reassignment_at FROM tasks t ${taskAssignmentJoin}`;
+
 export function taskRow(r: Row): Task {
+  const reassigned = optional<RoleId>(r, "reassigned_role_id");
   const common = {
     id: str<TaskId>(r, "id"), missionId: str<MissionId>(r, "mission_id"), departmentId: str<DepartmentId>(r, "department_id"),
     ownerRoleId: str<RoleId>(r, "owner_role_id"), assignedByRunId: str<RunId>(r, "assigned_by_run_id"),
+    effectiveOwnerRoleId: reassigned ?? str<RoleId>(r, "owner_role_id"),
+    ...(reassigned ? { reassignment: { roleId: reassigned, assignedByRunId: str<RunId>(r, "reassigned_by_run_id"),
+      note: optional(r, "reassignment_note"), updatedAt: num(r, "reassignment_at") } } : {}),
     spec: decode<Task["spec"]>(r, "spec_json"),
     criteriaIds: decode<Task["criteriaIds"]>(r, "criteria_ids_json"), rev: num(r, "rev"),
     state: str<Task["state"]>(r, "state"), resultArtifactId: optional<ArtifactId>(r, "result_artifact_id"),
@@ -84,7 +93,7 @@ export function taskRow(r: Row): Task {
   return r.depth === 1 ? { ...common, depth: 1, parentTaskId: null } :
     { ...common, depth: 2, parentTaskId: str(r, "parent_task_id") };
 }
-export function task(l: Ledger, id: TaskId) { return taskRow(one(l, "SELECT * FROM tasks WHERE id=?", id)); }
+export function task(l: Ledger, id: TaskId) { return taskRow(one(l, taskQuery + " WHERE t.id=?", id)); }
 function target(r: Row): RunTarget {
   if (r.target_kind === "task") return { kind: "task", taskId: str(r, "target_id") };
   if (r.target_kind === "mission") return { kind: "mission", missionId: str(r, "target_id") };

@@ -12,6 +12,7 @@
 | `packages/contracts/src/ipc.ts` | 引导帧、身份、挑战与错误；业务契约见 runtime.ts |
 | `packages/contracts/src/commands.ts` | 主台、在岗角色、调度宿主三类命令与输入，角色无权选择调用人 |
 | `packages/contracts/src/views.ts` | 主台快照、项目树、完整事件信封、分页与水位 |
+| `packages/contracts/src/incidents.ts` | 异常工单、升级路由与运行心跳只读契约 |
 | `packages/platform/src/hard-guard/{index.ts,signatures.json}` | 跨产品拒绝表、路径词法、物理路径与工作区边界 |
 | `packages/platform/src/{root,ownership}.ts` | 三平台私有根、标记、权限、SQLite 伴生路径 |
 | `packages/platform/src/{writer,housekeeping}.ts` | OS 独占写锁、仅登记文件的清理能力 |
@@ -25,6 +26,7 @@
 | `packages/company/src/organization.ts` | 唯一岗位、模型池、部门与任命、版本头、结束聘任与归档 |
 | `packages/company/src/{tasks,reviews}.ts` | 立项、建部、招聘并派单、依赖边、直接上级验收及根交付 |
 | `packages/company/src/{runs,control}.ts` | 新尝试与失败熔断、排队派发、单停排空、核实、恢复与重开 |
+| `packages/company/src/{schema-v8,incidents,supervision}.ts` | 增量工单、心跳与有效改派账本；按责任树监督、纠偏和升级 |
 | `packages/company/src/approvals.ts` | 冻结穿透路径、待决、一次性应答与领用、撤销和过期 |
 | `packages/company/src/artifacts.ts` | 版本链、同源续改、独立复核、校验与导出；文件访问委托平台层 |
 | `packages/company/src/views.ts` | 快照、组织、项目树、历史成品与增量游标投影 |
@@ -66,6 +68,7 @@
 | `packages/runtime/src/{codex,claude-code}.ts` | 独立 app-server 线程与动态工具、受管流式 JSON 会话 |
 | `apps/desktop/{host,commands}.ts` | 生产装配与关闭、主台命令分发及出错脱敏 |
 | `apps/desktop/{orchestrator,dispatch,brief}.ts` | 收件、派发、停止、切号排队、依赖与终审唤醒及按职位裁剪材料 |
+| `apps/desktop/supervisor.ts`、`test/supervisor-state-machine.test.ts` | 故障隔离、安全封存、心跳看门狗与三层监管回归 |
 | `apps/desktop/{tool-definitions,gateway}.ts` | 注册工具定义、宿主授权、问卡、领票和待核实证据 |
 | `apps/desktop/{stream,subscription}.ts` | 短时增量与有界等待、游标对账和断连注销 |
 | `apps/desktop/src-tauri/src/business.rs` | 本地壳业务签名、结果认证及共用测试向量 |
