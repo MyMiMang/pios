@@ -1,44 +1,50 @@
 import { useEffect, useRef, useState } from "react";
 import type { DepartmentView, ModelPick, RoleProfile, RoleView } from "@pios/contracts";
 import type { ChannelOption } from "../api/catalog.ts";
+import {
+  addMemberDraft, buildHeadProfileFromDraft, buildMemberProfilesFromDraft, createDraftFromTemplate,
+  parseResponsibilityLines, removeMemberDraft, toggleMemberToolCap, updateMemberDraft,
+  validateTeamProvisionDraft, type TeamProvisionDraft, type TeamTemplateId,
+} from "../api/team-templates.ts";
 import type { ConsoleProjection } from "../api/types.ts";
 import type { ActiveModal } from "../state/useConsoleApp.ts";
 import type { ToolsAdminActions } from "../state/useToolsAdminActions.ts";
 import { pickDefaultModelRoute, RoleProfileFormFields } from "./RoleProfileFormFields.tsx";
+import { TeamProvisioningForm } from "./TeamProvisioningForm.tsx";
 
 interface DepartmentManageDialogsProps {
   readonly data: ConsoleProjection;
   readonly channels: readonly ChannelOption[];
   readonly modal: ActiveModal;
   readonly toolsAdmin: ToolsAdminActions;
+  readonly fullAccessEnabled: boolean;
   readonly onCloseModal: () => void;
 }
 
 const ORG_MODAL_KINDS = new Set(["createDept", "hire", "editRole", "retireRole", "archiveDept"]);
-
-function parseResponsibilities(raw: string, fallback: string): readonly string[] {
-  const lines = raw.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
-  return lines.length > 0 ? lines : [fallback.trim()].filter(Boolean);
-}
 
 export function DepartmentManageDialogs({
   data,
   channels,
   modal,
   toolsAdmin,
+  fullAccessEnabled,
   onCloseModal,
 }: DepartmentManageDialogsProps) {
   const dlgRef = useRef<HTMLDialogElement | null>(null);
   const isOrgModal = Boolean(modal && ORG_MODAL_KINDS.has(modal.kind));
 
-  const [deptName, setDeptName] = useState("");
-  const [deptCharter, setDeptCharter] = useState("");
+  const fallbackModel = pickDefaultModelRoute(channels) ?? data.snapshot.executive.profile.modelRoute;
+  const [provisionDraft, setProvisionDraft] = useState<TeamProvisionDraft>(
+    () => createDraftFromTemplate("engineering", channels, fallbackModel),
+  );
+  const [partialDept, setPartialDept] = useState<DepartmentView | null>(null);
+  const [createdMemberCount, setCreatedMemberCount] = useState(0);
+
   const [title, setTitle] = useState("");
   const [responsibilities, setResponsibilities] = useState("");
   const [persona, setPersona] = useState("");
-  const [modelRoute, setModelRoute] = useState<ModelPick>(
-    () => pickDefaultModelRoute(channels) ?? data.snapshot.executive.profile.modelRoute,
-  );
+  const [modelRoute, setModelRoute] = useState<ModelPick>(() => fallbackModel);
   const [skillRefs, setSkillRefs] = useState<readonly string[]>([]);
   const [toolCaps, setToolCaps] = useState<readonly string[]>([]);
   const [formErr, setFormErr] = useState<string | null>(null);
@@ -66,14 +72,9 @@ export function DepartmentManageDialogs({
       setFormErr(null);
       const fallbackModel = pickDefaultModelRoute(channels) ?? data.snapshot.executive.profile.modelRoute;
       if (modal.kind === "createDept") {
-        setDeptName("");
-        setDeptCharter("");
-        setTitle("小组组长");
-        setResponsibilities("");
-        setPersona("务实稳重、先对齐目标再协作交付，发现风险及时提醒");
-        setModelRoute(fallbackModel);
-        setSkillRefs([]);
-        setToolCaps(["workspace.list", "workspace.read"]);
+        setProvisionDraft(createDraftFromTemplate("engineering", channels, fallbackModel));
+        setPartialDept(null);
+        setCreatedMemberCount(0);
       } else if (modal.kind === "hire") {
         setTitle("内容校对员");
         setResponsibilities("逐段通读交付草稿，核对核心事实并改成自然顺口的中文大白话");
@@ -130,7 +131,7 @@ export function DepartmentManageDialogs({
 
   const buildExactProfile = (workspaceTemplate: string, hireReason: string, fallbackResp: string): RoleProfile => ({
     title: title.trim(),
-    responsibilities: parseResponsibilities(responsibilities, fallbackResp),
+    responsibilities: parseResponsibilityLines(responsibilities, fallbackResp),
     persona: persona.trim(),
     modelRoute: {
       provider: modelRoute.provider,
@@ -144,23 +145,37 @@ export function DepartmentManageDialogs({
     hireReason,
   });
 
+  const handleSelectTemplate = (templateId: TeamTemplateId) => {
+    setFormErr(null);
+    setProvisionDraft(createDraftFromTemplate(templateId, channels, fallbackModel));
+  };
+
   const handleSubmitCreateDept = async () => {
-    if (!deptName.trim() || !deptCharter.trim()) {
-      setFormErr("请填写小组名称和小组职责。");
-      return;
-    }
-    if (!title.trim() || !persona.trim()) {
-      setFormErr("请填写组长称呼和风格人设。");
-      return;
-    }
-    if (noAllowedModels) {
-      setFormErr("请先在「设置 › 模型与连接」勾选启用至少一个模型。");
+    const err = validateTeamProvisionDraft(provisionDraft, !noAllowedModels);
+    if (err) {
+      setFormErr(err);
       return;
     }
     setFormErr(null);
-    const head = buildExactProfile("head", `手动新建专长小组「${deptName.trim()}」`, deptCharter.trim());
-    const ok = await toolsAdmin.createDepartment(deptName.trim(), deptCharter.trim(), head);
-    if (ok) onCloseModal();
+    const result = await toolsAdmin.provisionDepartment({
+      name: provisionDraft.deptName.trim(),
+      charter: provisionDraft.deptCharter.trim(),
+      head: buildHeadProfileFromDraft(provisionDraft),
+      members: buildMemberProfilesFromDraft(provisionDraft),
+      existingDepartment: partialDept,
+      startMemberIndex: createdMemberCount,
+    });
+    if (result.ok) {
+      setPartialDept(null);
+      setCreatedMemberCount(0);
+      onCloseModal();
+      return;
+    }
+    if (result.department) {
+      setPartialDept(result.department);
+      setCreatedMemberCount(result.createdMemberCount);
+    }
+    setFormErr(result.errorMessage ?? "创建未能完成，请检查配置后重试。");
   };
 
   const handleSubmitHire = async () => {
@@ -228,7 +243,11 @@ export function DepartmentManageDialogs({
     <dialog
       ref={dlgRef}
       id="dlg-org-manage"
-      className={modal?.kind === "retireRole" || modal?.kind === "archiveDept" ? "" : "dlg-wide"}
+      className={
+        modal?.kind === "createDept"
+          ? "dlg-wide dlg-provision"
+          : (modal?.kind === "retireRole" || modal?.kind === "archiveDept" ? "" : "dlg-wide")
+      }
       aria-labelledby="dlg-org-title"
     >
       {isOrgModal && modal && (
@@ -241,69 +260,28 @@ export function DepartmentManageDialogs({
           {modal.kind === "createDept" && (
             <>
               <div className="dlg-body scroller">
-                <div className="notice-box">
-                  专长小组成立后会一直保留，随时可以添加成员并承接后续项目，不会自动新建任务。
-                </div>
-                <div className="form-grid-2">
-                  <label className="field-label">
-                    <span>小组名称</span>
-                    <input
-                      type="text"
-                      id="input-dept-name"
-                      className="text-input"
-                      value={deptName}
-                      placeholder="例如：产品研究组、文案润色组"
-                      onChange={e => setDeptName(e.target.value)}
-                    />
-                  </label>
-                  <label className="field-label">
-                    <span>小组组长称呼</span>
-                    <input
-                      type="text"
-                      id="input-dept-head-title"
-                      className="text-input"
-                      value={title}
-                      placeholder="例如：研究组长、复核组长"
-                      onChange={e => setTitle(e.target.value)}
-                    />
-                  </label>
-                </div>
-                <label className="field-label">
-                  <span>小组核心职责</span>
-                  <textarea
-                    id="input-dept-charter"
-                    className="text-input text-area"
-                    rows={2}
-                    value={deptCharter}
-                    placeholder="用一两句大白话写清这个小组专门帮你处理什么事…"
-                    onChange={e => setDeptCharter(e.target.value)}
-                  />
-                </label>
-                <label className="field-label">
-                  <span>组长风格人设</span>
-                  <textarea
-                    id="input-dept-head-persona"
-                    className="text-input text-area"
-                    rows={2}
-                    value={persona}
-                    onChange={e => setPersona(e.target.value)}
-                  />
-                </label>
-                <RoleProfileFormFields
+                <TeamProvisioningForm
+                  draft={provisionDraft}
                   channels={channels}
                   skills={data.skills}
                   mcpExtensions={data.mcpExtensions}
-                  modelRoute={modelRoute}
-                  skillRefs={skillRefs}
-                  toolCaps={toolCaps}
-                  onChangeModel={setModelRoute}
-                  onChangeSkills={setSkillRefs}
-                  onChangeTools={setToolCaps}
+                  fullAccessEnabled={fullAccessEnabled}
+                  submitting={submitting}
+                  lockedDepartment={partialDept}
+                  createdMemberCount={createdMemberCount}
+                  formErr={formErr}
+                  onSelectTemplate={handleSelectTemplate}
+                  onChangeDraft={patch => setProvisionDraft(prev => ({ ...prev, ...patch }))}
+                  onAddMember={() => setProvisionDraft(prev => addMemberDraft(prev, channels, fallbackModel))}
+                  onRemoveMember={id => setProvisionDraft(prev => removeMemberDraft(prev, id))}
+                  onUpdateMember={(id, patch) => setProvisionDraft(prev => updateMemberDraft(prev, id, patch))}
+                  onToggleMemberTool={(id, cap) => setProvisionDraft(prev => toggleMemberToolCap(prev, id, cap))}
                 />
-                {formErr && <div className="release-warn-box">{formErr}</div>}
               </div>
               <div className="dlg-foot">
-                <button type="button" className="btn" disabled={submitting} onClick={onCloseModal}>取消</button>
+                <button type="button" className="btn" disabled={submitting} onClick={onCloseModal}>
+                  {partialDept ? "去小组页补加" : "取消"}
+                </button>
                 <button
                   type="button"
                   id="btn-confirm-create-dept"
@@ -311,7 +289,13 @@ export function DepartmentManageDialogs({
                   disabled={submitting || noAllowedModels}
                   onClick={() => void handleSubmitCreateDept()}
                 >
-                  {submitting ? "创建中…" : "创建专长小组"}
+                  {submitting
+                    ? "创建中…"
+                    : partialDept
+                      ? "仅重试剩余成员"
+                      : provisionDraft.members.length > 0
+                        ? `创建小组并预配 ${provisionDraft.members.length} 位成员`
+                        : "创建专长小组"}
                 </button>
               </div>
             </>

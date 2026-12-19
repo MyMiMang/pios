@@ -530,6 +530,7 @@ export function App() {
             channels={app.executiveChannels}
             modal={app.modal}
             toolsAdmin={app.toolsAdmin}
+            fullAccessEnabled={Boolean(!app.permissions.unconfirmed && app.permissions.full?.enabled)}
             onCloseModal={() => app.setModal(null)}
           />
         </div>

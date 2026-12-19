@@ -11,10 +11,10 @@
 | 维度 | 当前事实 |
 | --- | --- |
 | 公开正式分发版 | **暂无公开签名/公证安装包**（未开启自动更新，未配置 Apple Developer 公证与 GitHub Release 分发） |
-| 本地主线与装机候选版 | `main` 分支已完成 **M1–M14 + Milestone C + Phase 1–4 + 真机验收修复 + 全栈深度审计根治修复 + 架构升级第 1 阶段（三层监管真状态机/心跳/看门狗）+ 第 2A 阶段（抗 `ECONNRESET` 传输加固、42k 硬不变量、经理大成品真验收与前端只读监管态势面板）**；本机已离线构建并原子替换 `/Applications/PiOS.app`（arm64 本地 ad-hoc 签名），与远端 `origin/main` 完全同步 |
+| 本地主线与装机候选版 | `main` 分支已完成 **M1–M14 + Milestone C + Phase 1–4 + 真机验收修复 + 全栈深度审计根治修复 + 架构升级第 1 阶段（三层监管真状态机/心跳/看门狗）+ 第 2A 阶段（抗 `ECONNRESET` 传输加固、42k 硬不变量、经理大成品真验收与前端只读监管态势面板）+ 第 2B 阶段（零降智全协议提示词缓存、32 KiB 检查点旧输出折叠、只读空转刹车、缓存命中率体检与建常设小组可编辑预配卡）**；本机已离线构建并原子替换 `/Applications/PiOS.app`（arm64 本地 ad-hoc 签名），与远端 `origin/main` 完全同步 |
 | 核心执行底座 | 官方无改版 `@earendil-works/pi-coding-agent@1.10.0` + `@earendil-works/pi-ai@1.10.0`，统一收口于 `packages/pi-adapter/` |
 | 数据库模式版本 | SQLite `v8`（8 个不可变迁移校验和，含 v7 `full_access_state` 及 v8 `incidents`、`run_heartbeats`、`task_reassignments` STRICT 表） |
-| 自动化门禁状态 | Node `v24.20.0` 全量单测 **445/445**、Rust 侧车 **17/17**、Clippy 0 警告、静态（470 文件）/隔离（465 文件）/类型/前端构建全绿；含三层监管状态机 9 项、抗断连传输/42k 预算/经理真验收 6 项及前端只读监管态势 5 项回归 |
+| 自动化门禁状态 | Node `v24.20.0` 全量单测 **456/456**、Rust 侧车 **17/17**、Clippy 0 警告、静态（475 文件）/隔离（470 文件）/类型/前端构建全绿；含提示词缓存/检查点折叠/只读刹车 7 项与前端缓存体检/建组预配卡 4 项回归 |
 
 ---
 
@@ -29,6 +29,8 @@
 - 8 厂商直连 API 预设 + 自定义中转站原地编辑/模型发现/连通测试；同渠道多账号自动切号、冷却倒计时与手动清冷却。
 - 上游 5xx / 断流底层加固与精准有界重连：直连与代理隧道 socket 统一开启 TCP Keep-Alive（15 秒）与 NoDelay，按思考深度放宽首包等待（高 240s / 极高与最大 420s）并在首字节后切换 SSE 读空闲续期，细化 `connection_reset`/`socket_timeout`/`tls_error`/`proxy_unavailable`/`upstream_unavailable` 错误码，单轮未吐字且无本轮工具副作用时最多原地重试 2 次、零工具重放、`tls_error`/`proxy_unavailable` 绝不重试且绝不绕过固定代理。
 - 经理大成品真验收与 Antigravity 42k 预算硬不变量：新增扁平只读分页工具 `artifact.read`（同项目责任树 ACL、UTF-8 边界分页、二进制保护），`> 8 KiB` 文本成品须当前运行读过才允许 `artifact.review`；Antigravity 简报全字段多阶段收缩严守 42k 硬不变量，超限明确抛出 `context_budget_exceeded`。
+- 零降智提示词缓存与工具循环效率：OpenAI Responses 与官方 OpenAI 稳定附带会话级 `prompt_cache_key`（第三方兼容网关保守安全），Anthropic 自动在系统前缀、最后一条工具与最新用户块加 `ephemeral` 断点（严格 ≤ 3 个，不污染原对话）；四协议解析汇总 `cachedInputTokens`/`cacheWriteTokens` 并透传至 Pi SDK 与前端回执透明体检；多轮工具循环采用 32 KiB 检查点批量折叠旧大日志（未超阈值前缀逐字节稳定保缓存，最近两轮完整保留），并对连续只读空转注入非阻塞提醒。
+- 建常设小组可编辑预配卡：支持 3 套实用预设模板与空白自定义、一次预配组长及 0–4 位初始成员（支持按岗位独立选模型与思考档位省额度）、只读联动展示当前全局「完全权限」生效状态，局部失败时支持仅重试剩余成员。
 - DeepSeek / OpenAI 兼容多轮工具调用根治加固：`reasoning_content` 捕获回传不泄正文、网关怪癖容错、工具输出 ≤ 32 KiB 截断与有界 1 次伪工具纠偏。
 - 四大官方 CLI（Antigravity / Codex / Claude Code / OpenCode）独立受管安装、隔离档案登录、真实账号识别与官方只读额度展示（Antigravity 全路径注入 `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` 根除 macOS 钥匙串弹窗；MCP 桥放行全部合法 JSON-RPC `notifications/*` 返回 `202` 根除断连，并对单轮并发 `tools/call` 串行排队防 `!busy` 撞锁；ACP `session/new` 注入 `_meta.antigravity.systemPrompt.append` 与 `eagerMcpServers: ["pios"]`，`session/request_permission` 同时精确放行 Eager `mcp_pios_*` 与 Lazy `call_mcp_tool` 的 `pios` 白名单调用并严拒 CLI 内置工具，空回时同会话最多自动纠偏 2 次，60k 字符预算动态裁剪历史与附件）。
 - 官方无改版 Pi SDK 全能力：持久化会话话题管理（含重命名/删除与翻篇同步）、运行中停止/插话/排队追问、全对话区文件与图片拖拽导入、聊天附件首屏放宽（非反重力 128 KiB/192 KiB、反重力 64 KiB/96 KiB 且严守 42k 动态上限）+ 免审批分段只读工具 `pi.attachment.read`（未绑工作目录亦可分页读完大文档并严格按话题/角色隔离）、`/` 技能与模板自动补全、派司直达工作区安全工具（含 Finder 极简 `PATH` 补齐）、工作区 `AGENTS.md`/`CLAUDE.md` 自动识别、多文件技能包/ZIP 导入与源码文本预览、提示词模板与私有 stdio MCP + `tool_search`。
@@ -55,8 +57,8 @@
 
 | 优先级 | 事项 | 说明 |
 | --- | --- | --- |
-| P0 | 架构升级第 2B 阶段：零降智省 Token（全协议提示词缓存 + 冻结系统前缀 + 缓存命中率可观测 + 工具轻载/大输出折存 + 空转刹车）+ 常设小组建组可编辑预配卡 + Git 独立分支并行门禁合并 | 补齐 OpenAI `prompt_cache_key` / Anthropic `cache_control` / `cachedTokens` 统计与前缀冻结；建常设组可编辑预配卡（联动全权开关）；Git 仓多人独立分支审验合并与一键回退点（非 Git 按目录分工） |
-| P1 | 架构升级第 3–5 阶段：扁平工具契约全面降级、跨渠道/电脑/记忆成长闭环、组织驾驶舱与只读成品展台 | 交付前内部真审+门禁+合并，严禁把老板卡在验收按钮，仅留只读成果展台与一键回退保护 |
+| P0 | 架构升级第 2C 阶段：四大官方 CLI（Codex / Claude Code / 反重力 / OpenCode）同话题原生会话复用与缓存字数回显 + Git 仓多人独立分支并行审验合并（非 Git 按目录分工） | 补齐 Codex `thread/resume`、Claude Code `--resume`、ACP 会话复用（翻篇/换号/换模/临时问答严格清旧会话防串台）及 CLI 缓存读/写字数提取；落地 Git 独立分支副本+门禁合并+冲突协调+一键回退点 |
+| P1 | 架构升级第 3–5 阶段：透明只读成品展台（文件 Diff/测试证据/直览/一键回退，严禁阻断老板验收按钮）、跨渠道/电脑/记忆成长闭环、组织驾驶舱 | 交付前内部真审+门禁+合并，严禁把老板卡在验收按钮，仅留只读成果展台与一键回退保护 |
 | P1 | DeepSeek 真实中转/官方账号工具调用复测 | 待上游恢复或换稳定 DeepSeek 密钥后补一次真实多轮工具实测 |
 | P1 | 原生 GUI 实点收口 | 人工/实机点测 WKWebView 助理电脑键鼠接管、系统隐私设置深链跳转、语音播报/录音 |
 | P1 | 飞书 / Telegram 外网实发验证 | 用真实机器人 Webhook 验通加密配置、代理出口与实际送达 |

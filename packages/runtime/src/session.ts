@@ -158,13 +158,25 @@ function sessionIO(ctx: RunContext, r: Resources, input: RunInput) {
       ensure(calls === observations.length + 1, "duplicate_usage");
       reported = typeof model === "string" && model.length <= 240 ? model : null;
       fast = { ...fast, observed: observedTier(tier) };
-      const add = (k: keyof Usage) => {
+      const add = (k: "inputTokens" | "outputTokens") => {
         const n = counts?.[k];
         if (n == null || (observations.length && usage[k] === null)) return null;
         const sum = (usage[k] ?? 0) + n;
         return Number.isSafeInteger(sum) && sum >= 0 ? sum : null;
       };
-      usage = { inputTokens: add("inputTokens"), outputTokens: add("outputTokens") };
+      const addOptional = (k: "cachedInputTokens" | "cacheWriteTokens") => {
+        const n = counts?.[k];
+        if (n == null || usage[k] === null) return usage[k];
+        const sum = (usage[k] ?? 0) + n;
+        return Number.isSafeInteger(sum) && sum >= 0 ? sum : null;
+      };
+      const cachedInputTokens = addOptional("cachedInputTokens");
+      const cacheWriteTokens = addOptional("cacheWriteTokens");
+      usage = {
+        inputTokens: add("inputTokens"), outputTokens: add("outputTokens"),
+        ...(cachedInputTokens !== undefined ? { cachedInputTokens } : {}),
+        ...(cacheWriteTokens !== undefined ? { cacheWriteTokens } : {}),
+      };
       observations.push({ reportedModel: reported, fast, usage: counts ?? { inputTokens: null, outputTokens: null } });
     },
     async tool(id, wire, args) {

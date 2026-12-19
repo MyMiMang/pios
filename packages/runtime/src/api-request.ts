@@ -1,8 +1,15 @@
+import { createHash } from "node:crypto";
 import type { AdapterIO, ModelContext } from "./protocol.ts";
 import { ensure, type Obj } from "./guard.ts";
 import type { ApiTurn } from "./api-response.ts";
 
-export function startDialog(io: AdapterIO) {
+type RequestIO = Pick<AdapterIO, "prompt" | "system" | "images" | "tools"> & Readonly<{
+  account: Pick<AdapterIO["account"], "channel" | "capabilities"> & Readonly<{
+    entry: Pick<AdapterIO["account"]["entry"], "secret">;
+  }>;
+}>;
+
+export function startDialog(io: RequestIO) {
   const { prompt, system, images } = io;
   const kind = io.account.channel.kind;
   if (kind === "gemini") return [{ role: "user", parts: [{ text: prompt }, ...images.map(i =>
@@ -19,7 +26,48 @@ export function startDialog(io: AdapterIO) {
   return dialog;
 }
 
-export function requestBody(ctx: ModelContext, io: AdapterIO, dialog: Obj[]) {
+function promptCacheKey(ctx: ModelContext, model: string): string | undefined {
+  const session = ctx.missionId ?? ctx.execSessionId;
+  if (!ctx.companyId || !ctx.roleId || !session) return undefined;
+  const scope = JSON.stringify([ctx.companyId, ctx.roleId, session, model]);
+  return "pios-" + createHash("sha256").update(scope).digest("hex").slice(0, 48);
+}
+
+function openAiCacheKeyAllowed(kind: string, endpoint: string): boolean {
+  if (kind === "openai" || kind === "openai-responses") return true;
+  if (kind !== "openai-compatible") return false;
+  try { return new URL(endpoint).hostname.toLowerCase() === "api.openai.com"; }
+  catch { return false; }
+}
+
+function anthropicMessages(dialog: readonly Obj[]): Obj[] {
+  const messages: Obj[] = dialog.map((message): Obj => {
+    const content = message.content;
+    return Array.isArray(content) ? { ...message, content: content.map(block => {
+      if (!block || typeof block !== "object") return block;
+      const clone = { ...(block as Obj) };
+      delete clone.cache_control;
+      return clone;
+    }) } : { ...message };
+  });
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i]!;
+    if (message.role !== "user" || !Array.isArray(message.content)) continue;
+    const blocks = message.content as unknown[];
+    const index = blocks.length - 1;
+    const block = blocks[index];
+    if (block && typeof block === "object") {
+      const typed = block as Obj;
+      if (typed.type === "text" || typed.type === "tool_result") {
+        blocks[index] = { ...typed, cache_control: { type: "ephemeral" } };
+      }
+    }
+    break;
+  }
+  return messages;
+}
+
+export function requestBody(ctx: ModelContext, io: RequestIO, dialog: readonly Obj[]) {
   const { channel, capabilities, entry } = io.account;
   const { model, thinking, fast } = ctx.modelRoute.sent;
   const { kind } = channel;
@@ -33,9 +81,14 @@ export function requestBody(ctx: ModelContext, io: AdapterIO, dialog: Obj[]) {
   if (kind === "anthropic") {
     headers["x-api-key"] = entry.secret!;
     headers["anthropic-version"] = "2023-06-01";
-    body = { model, system: io.system, stream, max_tokens: 8192, messages: dialog,
+    const anthropicTools: Obj[] = tools.map(t => ({ name: t.name, description: t.description, input_schema: t.parameters }));
+    if (anthropicTools.length) anthropicTools[anthropicTools.length - 1] = {
+      ...anthropicTools[anthropicTools.length - 1]!, cache_control: { type: "ephemeral" },
+    };
+    body = { model, system: [{ type: "text", text: io.system, cache_control: { type: "ephemeral" } }],
+      stream, max_tokens: 8192, messages: anthropicMessages(dialog),
       ...(thinking ? { thinking: { type: "adaptive" }, output_config: { effort: thinking } } : {}),
-      ...(tools.length ? { tools: tools.map(t => ({ name: t.name, description: t.description, input_schema: t.parameters })) } : {}) };
+      ...(anthropicTools.length ? { tools: anthropicTools } : {}) };
   } else if (kind === "gemini") {
     headers["x-goog-api-key"] = entry.secret!;
     url = url.replace("{model}", encodeURIComponent(model)) + (stream ? "?alt=sse" : "");
@@ -46,13 +99,17 @@ export function requestBody(ctx: ModelContext, io: AdapterIO, dialog: Obj[]) {
       })) }] } : {}) };
   } else {
     if (entry.secret) headers.Authorization = "Bearer " + entry.secret;
+    const cacheAllowed = openAiCacheKeyAllowed(kind, channel.endpoint);
+    const cacheKey = cacheAllowed ? promptCacheKey(ctx, model) : undefined;
     body = kind === "openai-responses" ? {
       model, instructions: io.system, store: false, input: dialog, stream, ...priority,
+      ...(cacheKey ? { prompt_cache_key: cacheKey } : {}),
       ...(thinking ? { reasoning: { effort: thinking }, include: ["reasoning.encrypted_content"] } : {}),
       ...(tools.length ? { tools: tools.map(t => ({ type: "function", ...t })) } : {}),
     } : {
       model, messages: dialog, stream, ...priority,
-      ...(stream && kind === "openai" ? { stream_options: { include_usage: true } } : {}),
+      ...(cacheKey ? { prompt_cache_key: cacheKey } : {}),
+      ...(stream && cacheAllowed ? { stream_options: { include_usage: true } } : {}),
       ...(thinking ? { reasoning_effort: thinking } : {}),
       ...(tools.length ? { tools: tools.map(t => ({ type: "function", function: t })) } : {}),
     };

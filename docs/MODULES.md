@@ -322,3 +322,12 @@ M12b 的状态、参数、密钥处理和倒退进度展示见 [交接](HANDOFF.
 | `packages/company/src/{artifacts,services}.ts`、`apps/desktop/{tool-definitions,gateway}.ts` | 扁平零 `anyOf` 只读分页工具 `artifact.read`（同项目责任树 ACL、UTF-8 边界分页、二进制保护）及 `> 8 KiB` 文本成品 `artifact.review` 当前运行已读证硬校验（`<= 8 KiB` 保持向后兼容） |
 | `apps/console/src/api/{chat-format,host-projection,client,supervision-format,supervision-types}.ts`、`apps/console/src/components/{SupervisionStrip,ChatView,DepartmentsView}.tsx`、`apps/console/src/state/{useConsoleApp,useHostLiveSync}.ts`、`apps/console/src/styles/supervision.css` | 补齐全部 12 项传输/监管错误码中文提示；只读监管态势、实时心跳（活跃任务 3 秒轻量轮询）、改派归属徽章与升级工单展示（零阻断式验收按钮） |
 | `test/{phase2-transport-and-review,console-supervision-panel}.test.ts` | 传输保活/首包/SSE 心跳/错误码/代理隔离/42k 硬不变量/`artifact.read` 与大成品读证门禁，以及前端 12 项错误文案、心跳、改派、升级工单与只读 SSR 回归 |
+
+## 架构升级第 2B 阶段 · 零降智提示词缓存、工具循环效率与建组预配卡（2026-12-20）
+
+| 位置 | 职责 |
+|---|---|
+| `packages/contracts/src/runtime.ts`、`packages/runtime/src/{protocol,api-request,api-response,session}.ts` | 四协议缓存读写用量观测及可选回执字段（`cachedInputTokens`/`cacheWriteTokens`，零迁移）；OpenAI Responses 与官方 OpenAI 会话级 `prompt_cache_key`（第三方兼容网关保守安全）、Anthropic 最多三个 `ephemeral` 缓存断点（不改原对话），跨轮累加，缺省兼容历史回执 |
+| `packages/pi-adapter/src/stream-bridge.ts` | 转发真实 `cacheRead`/`cacheWrite` 用量；采用 32 KiB 检查点批量折叠发送投影中的旧大工具输出（未超阈值时历史前缀逐字节稳定保缓存，最近两轮沿用单结果安全上限，原始对话不变）；连续 ≥8 步纯只读或 ≥3 次重复同参只读触发非阻塞效率提醒（结构化结果保持有效 JSON） |
+| `apps/console/src/api/{catalog,team-templates}.ts`、`apps/console/src/components/{ChatCards,DepartmentManageDialogs,TeamProvisioningForm}.tsx`、`apps/console/src/state/useToolsAdminActions.ts`、`apps/console/src/App.tsx`、`apps/console/src/styles/team-provision.css` | 回执用量缓存命中数/命中率与写入缓存透明展示（无硬预算锁，兼容旧回执）；建常设小组可编辑预配卡（3 套实用预设模板、组长与 0..4 位初始成员独立选模型与思考档位、联动全局「完全权限」状态提示、局部失败可仅重试剩余成员） |
+| `test/{phase2b-prompt-cache-and-efficiency,console-phase2b-cache-and-team-card}.test.ts` | 四协议缓存字段/断点/会话缓存键、第 4–5 轮前缀逐字节稳定与 32 KiB 检查点批量折叠、只读空转刹车提醒、缓存命中率格式化与建组预配卡 SSR/容错回归 |

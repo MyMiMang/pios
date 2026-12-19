@@ -16,7 +16,11 @@ const idx = (v: unknown) => {
   return n;
 };
 
-export function readTurn(io: AdapterIO, round: number) {
+type ReaderIO = Pick<AdapterIO, "delta" | "assertLive"> & Readonly<{
+  account: Readonly<{ channel: Pick<AdapterIO["account"]["channel"], "kind"> }>;
+}>;
+
+export function readTurn(io: ReaderIO, round: number) {
   const kind = io.account.channel.kind;
   const result: ApiTurn = { text: "", blocks: [], calls: [], model: null, tier: null,
     usage: { inputTokens: null, outputTokens: null } };
@@ -35,9 +39,22 @@ export function readTurn(io: AdapterIO, round: number) {
     if (actual) result.tier = p.service_tier ?? null;
     const usage = p.usage ?? p.usageMetadata;
     if (!isObj(usage)) return;
+    const inputTokens = count(usage.input_tokens ?? usage.prompt_tokens ?? usage.promptTokenCount);
+    const outputTokens = count(usage.output_tokens ?? usage.completion_tokens ?? usage.candidatesTokenCount);
+    const inputDetails = isObj(usage.input_tokens_details) ? usage.input_tokens_details : null;
+    const promptDetails = isObj(usage.prompt_tokens_details) ? usage.prompt_tokens_details : null;
+    const cachedInputTokens = kind === "openai-responses"
+      ? count(inputDetails?.cached_tokens)
+      : kind === "openai" || kind === "openai-compatible" ? count(promptDetails?.cached_tokens)
+      : kind === "anthropic" ? count(usage.cache_read_input_tokens) : count(usage.cachedContentTokenCount);
+    const cacheWriteTokens = kind === "anthropic" ? count(usage.cache_creation_input_tokens) : null;
     result.usage = {
-      inputTokens: count(usage.input_tokens ?? usage.prompt_tokens ?? usage.promptTokenCount) ?? result.usage.inputTokens,
-      outputTokens: count(usage.output_tokens ?? usage.completion_tokens ?? usage.candidatesTokenCount) ?? result.usage.outputTokens,
+      inputTokens: inputTokens ?? result.usage.inputTokens,
+      outputTokens: outputTokens ?? result.usage.outputTokens,
+      ...(cachedInputTokens !== null || result.usage.cachedInputTokens !== undefined
+        ? { cachedInputTokens: cachedInputTokens ?? result.usage.cachedInputTokens } : {}),
+      ...(cacheWriteTokens !== null || result.usage.cacheWriteTokens !== undefined
+        ? { cacheWriteTokens: cacheWriteTokens ?? result.usage.cacheWriteTokens } : {}),
     };
   }
   function chat(p: Obj, whole: boolean) {

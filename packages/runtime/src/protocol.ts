@@ -60,6 +60,10 @@ export interface ExecutionAdapter {
 /** Transport-only context. Internal one-shot extraction cannot impersonate a ledger role. */
 export type ModelContext = Pick<RunContext, "abortSignal" | "workspaceRoot" | "oneShot"> & {
   readonly modelRoute: Pick<ModelRouteSnapshot, "sent" | "transport">;
+  readonly companyId?: RunContext["companyId"];
+  readonly roleId?: RunContext["roleId"];
+  readonly missionId?: RunContext["missionId"];
+  readonly execSessionId?: RunContext["execSessionId"];
   readonly runId?: RunContext["runId"];
   readonly target?: RunContext["target"];
   readonly role?: RunContext["role"];

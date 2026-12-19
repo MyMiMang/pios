@@ -99,6 +99,11 @@ export function ModelReceiptBar({
             <span>{time}</span>
           </>
         )}
+        {info.cacheHitLabel && (
+          <span className="tag tag-ok receipt-failover-tag" data-receipt-cache-hit={info.cacheHitLabel}>
+            {info.cacheHitLabel}
+          </span>
+        )}
         {info.failoverLabel && info.accountLabel && (
           <span className="tag tag-warn receipt-failover-tag" data-receipt-failover={info.accountLabel}>
             已切号：{info.accountLabel}
@@ -110,7 +115,10 @@ export function ModelReceiptBar({
         <div><span>实际发送</span><strong>{info.sentLabel}</strong></div>
         <div><span>服务确认</span><strong>{info.reportedLabel}</strong></div>
         <div><span>加速状态</span><strong>{info.fastLabel}</strong></div>
-        <div><span>本次用量</span><strong>{info.usageLabel}</strong></div>
+        <div className={info.hasCacheDetails ? "receipt-span-wide" : undefined}>
+          <span>本次用量</span>
+          <strong>{info.usageLabel}</strong>
+        </div>
         <div><span>往返次数</span><strong>{info.callsLabel}</strong></div>
         {info.accountLabel && (
           <div data-receipt-account={info.accountLabel}>

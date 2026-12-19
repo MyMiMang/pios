@@ -18,6 +18,7 @@ const PSEUDO_TOOL_RETRY_PROMPT =
 
 export type BridgeState = {
   dialog: Obj[] | null;
+  foldedUntilIndex: number;
   turn: number;
   lastTurn: ApiTurn | null;
   processedResults: number;
@@ -25,32 +26,34 @@ export type BridgeState = {
   pseudoToolRetried: boolean;
   fatalError: unknown;
   terminated: boolean;
+  readOnlySteps: number;
+  lastReadOnlySignature: string | null;
+  repeatedReadOnly: number;
+  reminderPending: boolean;
 };
 
 export function createBridgeState(): BridgeState {
   return {
-    dialog: null, turn: 0, lastTurn: null, processedResults: 0, seenMessages: 0,
+    dialog: null, foldedUntilIndex: 0, turn: 0, lastTurn: null, processedResults: 0, seenMessages: 0,
     pseudoToolRetried: false, fatalError: undefined, terminated: false,
+    readOnlySteps: 0, lastReadOnlySignature: null, repeatedReadOnly: 0, reminderPending: false,
   };
 }
 
-function toPiUsage(usage: ApiTurn["usage"]): Usage {
+export function toPiUsage(usage: ApiTurn["usage"]): Usage {
   const input = usage.inputTokens ?? 0;
   const output = usage.outputTokens ?? 0;
+  const cacheRead = usage.cachedInputTokens ?? 0;
+  const cacheWrite = usage.cacheWriteTokens ?? 0;
   return {
-    input, output, cacheRead: 0, cacheWrite: 0, totalTokens: input + output,
+    input, output, cacheRead, cacheWrite, totalTokens: input + output,
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
   };
 }
 
 function sliceUtf8Head(buf: Buffer, maxBytes: number): string {
   let end = Math.min(maxBytes, buf.byteLength);
-  while (end > 0 && (buf[end - 1]! & 0xc0) === 0x80) end--;
-  if (end > 0) {
-    const lead = buf[end - 1]!;
-    const need = lead < 0x80 ? 1 : lead < 0xe0 ? 2 : lead < 0xf0 ? 3 : 4;
-    if (end - 1 + need > maxBytes) end--;
-  }
+  while (end > 0 && end < buf.byteLength && (buf[end]! & 0xc0) === 0x80) end--;
   return buf.subarray(0, end).toString("utf8");
 }
 
@@ -72,7 +75,163 @@ function clampToolResult(raw: string): string {
 
 function toolResultText(message: ToolResultMessage): string {
   const text = message.content.map(part => part.type === "text" ? part.text : "").join("");
-  return text ? clampToolResult(text) : "null";
+  return text || "null";
+}
+
+const OLD_TOOL_RESULT_LIMIT = 4_096;
+const FOLD_CHECKPOINT_BYTES = 32_768;
+const OLD_TOOL_HEAD_BYTES = 1_536;
+const OLD_TOOL_TAIL_BYTES = 1_024;
+const EFFICIENCY_REMINDER =
+  "[效率提醒] 你已连续多步只读查文件而未产生进展，请停止重复翻看，直接基于已掌握信息执行改动、测试或给出结论。";
+const READ_ONLY_TOOLS = new Set([
+  "read", "grep", "find", "ls", "pi.read", "pi.grep", "pi.find", "pi.ls", "pi.attachment.read",
+  "artifact.read", "workspace.list", "workspace.read",
+]);
+
+function normalizedToolName(name: string): string {
+  return name.replaceAll("__", ".");
+}
+
+function readOnlySignature(call: ApiTurn["calls"][number]): string | null {
+  const name = normalizedToolName(call.name);
+  if (!READ_ONLY_TOOLS.has(name)) return null;
+  const args = JSON.stringify(call.args, (_key, value: unknown) => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+    const fields = value as Obj;
+    return Object.fromEntries(Object.keys(fields).sort().map(key => [key, fields[key]]));
+  });
+  return `${name}:${args}`;
+}
+
+/** Record model tool calls without blocking them; a reminder is appended to the next result. */
+export function recordReadOnlyTools(state: BridgeState, calls: readonly ApiTurn["calls"][number][]): void {
+  for (const call of calls) {
+    const signature = readOnlySignature(call);
+    if (!signature) {
+      state.readOnlySteps = 0;
+      state.lastReadOnlySignature = null;
+      state.repeatedReadOnly = 0;
+      state.reminderPending = false;
+      continue;
+    }
+    state.readOnlySteps++;
+    if (state.lastReadOnlySignature === signature) state.repeatedReadOnly++;
+    else {
+      state.lastReadOnlySignature = signature;
+      state.repeatedReadOnly = 1;
+    }
+    if (state.readOnlySteps >= 8 || state.repeatedReadOnly >= 3) state.reminderPending = true;
+  }
+}
+
+function parsedToolResult(raw: string): unknown {
+  try { return JSON.parse(raw) as unknown; } catch { return undefined; }
+}
+
+/** Structured tools (notably paged reads) must remain valid JSON on the wire. */
+function remindToolResult(raw: string): string {
+  const value = parsedToolResult(raw);
+  if (value === undefined) return `${raw}\n\n${EFFICIENCY_REMINDER}`;
+  const fields = value && typeof value === "object" && !Array.isArray(value) ? value as Obj : { value };
+  let key = "efficiencyReminder";
+  while (Object.hasOwn(fields, key)) key = `_${key}`;
+  return JSON.stringify({ ...fields, [key]: EFFICIENCY_REMINDER });
+}
+
+function foldUtf8(raw: string): string {
+  const bytes = Buffer.from(raw, "utf8");
+  if (bytes.byteLength <= OLD_TOOL_RESULT_LIMIT) return raw;
+  const notice = `\n...[旧工具输出已折叠：原始 ${bytes.byteLength} 字节，需要细节时可重新定向读取]...\n`;
+  const preview = sliceUtf8Head(bytes, OLD_TOOL_HEAD_BYTES) + notice + sliceUtf8Tail(bytes, OLD_TOOL_TAIL_BYTES);
+  return parsedToolResult(raw) === undefined ? preview : JSON.stringify({ folded: true, content: preview });
+}
+
+function projectContent(value: unknown, project: (text: string) => string): unknown {
+  if (typeof value === "string") return project(value);
+  if (!Array.isArray(value)) return value;
+  return value.map(part => {
+    if (!part || typeof part !== "object") return part;
+    const block = part as Obj;
+    return block.type === "text" && typeof block.text === "string" ? { ...block, text: project(block.text) } : { ...block };
+  });
+}
+
+function isVendorToolResult(message: Obj, kind: AdapterIO["account"]["channel"]["kind"]): boolean {
+  if (kind === "openai-responses") return message.type === "function_call_output";
+  if (kind === "anthropic") {
+    return message.role === "user" && Array.isArray(message.content) && message.content.some(block =>
+      !!block && typeof block === "object" && (block as Obj).type === "tool_result");
+  }
+  if (kind === "gemini") {
+    return message.role === "user" && Array.isArray(message.parts) && message.parts.some(part =>
+      !!part && typeof part === "object" && (part as Obj).functionResponse !== undefined);
+  }
+  return message.role === "tool";
+}
+
+function projectVendorToolResult(message: Obj, kind: AdapterIO["account"]["channel"]["kind"],
+  project: (text: string) => string): Obj {
+  if (kind === "openai-responses") return { ...message, output: projectContent(message.output, project) };
+  if (kind === "anthropic" && Array.isArray(message.content)) {
+    return { ...message, content: message.content.map(block => {
+      if (!block || typeof block !== "object") return block;
+      const item = block as Obj;
+      return item.type === "tool_result" ? { ...item, content: projectContent(item.content, project) } : { ...item };
+    }) };
+  }
+  if (kind === "gemini" && Array.isArray(message.parts)) {
+    return { ...message, parts: message.parts.map(part => {
+      if (!part || typeof part !== "object") return part;
+      const item = part as Obj;
+      if (!item.functionResponse || typeof item.functionResponse !== "object") return { ...item };
+      const response = item.functionResponse as Obj;
+      return { ...item, functionResponse: { ...response,
+        response: response.response && typeof response.response === "object"
+          ? { ...(response.response as Obj), result: projectContent((response.response as Obj).result, project) } : response.response,
+      } };
+    }) };
+  }
+  return { ...message, content: projectContent(message.content, project) };
+}
+
+function toolHistoryBoundary(dialog: readonly Obj[], kind: AdapterIO["account"]["channel"]["kind"]): number {
+  let rounds = 0, boundary = 0, inRound = false;
+  for (let i = dialog.length - 1; i >= 0; i--) {
+    const isResult = isVendorToolResult(dialog[i]!, kind);
+    if (isResult) {
+      if (!inRound && ++rounds > 2) break;
+      if (rounds === 2) boundary = i;
+    }
+    inRound = isResult;
+  }
+  return boundary;
+}
+
+/** Build a request-only projection; persisted dialog remains byte-for-byte untouched. */
+export function foldToolHistory(dialog: readonly Obj[], kind: AdapterIO["account"]["channel"]["kind"],
+  foldedUntilIndex = toolHistoryBoundary(dialog, kind)): Obj[] {
+  return dialog.map((message, i) => isVendorToolResult(message, kind)
+    ? projectVendorToolResult(message, kind, i < foldedUntilIndex ? foldUtf8 : clampToolResult)
+    : structuredClone(message));
+}
+
+function projectDialog(state: BridgeState, kind: AdapterIO["account"]["channel"]["kind"]): Obj[] {
+  const dialog = state.dialog ?? [];
+  const boundary = toolHistoryBoundary(dialog, kind);
+  let bytes = 0;
+  for (let i = state.foldedUntilIndex; i < boundary && bytes <= FOLD_CHECKPOINT_BYTES; i++) {
+    const message = dialog[i]!;
+    if (!isVendorToolResult(message, kind)) continue;
+    projectVendorToolResult(message, kind, text => {
+      const length = Buffer.byteLength(text, "utf8");
+      if (length > OLD_TOOL_RESULT_LIMIT) bytes += length;
+      return text;
+    });
+  }
+  // A sliding cutoff rewrites the cached prefix every turn. Only advance it in batches.
+  if (bytes > FOLD_CHECKPOINT_BYTES) state.foldedUntilIndex = boundary;
+  return foldToolHistory(dialog, kind, state.foldedUntilIndex);
 }
 
 function textOfMessage(message: Message): string {
@@ -219,6 +378,10 @@ export function createPiStreamSimple(ctx: ModelContext, signal: AbortSignal, io:
             state.processedResults = allResults.length;
             const byId = new Map(fresh.map(item => [item.toolCallId, toolResultText(item)]));
             const ordered = state.lastTurn.calls.map(call => byId.get(call.id) ?? "null");
+            if (state.reminderPending && ordered.length > 0) {
+              ordered[ordered.length - 1] = remindToolResult(ordered[ordered.length - 1]!);
+              state.reminderPending = false;
+            }
             continueDialog(io, state.dialog, state.lastTurn, ordered);
           } else if (state.lastTurn !== null && state.lastTurn.text) {
             state.dialog.push(vendorMessage(kind, "assistant", state.lastTurn.text));
@@ -262,19 +425,19 @@ export function createPiStreamSimple(ctx: ModelContext, signal: AbortSignal, io:
               }
             },
           };
-          apiTurn = await executeDirectTurn(ctx, mergedSignal, bufferedIo, state.dialog, state.turn);
+          apiTurn = await executeDirectTurn(ctx, mergedSignal, bufferedIo, projectDialog(state, kind), state.turn);
           if (apiTurn.calls.length === 0 && !flushed && PSEUDO_TOOL_RE.test(apiTurn.text)) {
             buffered = "";
             state.pseudoToolRetried = true;
             state.turn++;
             state.dialog.push(vendorMessage(kind, "assistant", apiTurn.text));
             appendUserMessage(kind, state.dialog, PSEUDO_TOOL_RETRY_PROMPT);
-            apiTurn = await executeDirectTurn(ctx, mergedSignal, turnIo, state.dialog, state.turn);
+            apiTurn = await executeDirectTurn(ctx, mergedSignal, turnIo, projectDialog(state, kind), state.turn);
           } else if (!flushed && buffered) {
             turnIo.delta(buffered);
           }
         } else {
-          apiTurn = await executeDirectTurn(ctx, mergedSignal, turnIo, state.dialog, state.turn);
+          apiTurn = await executeDirectTurn(ctx, mergedSignal, turnIo, projectDialog(state, kind), state.turn);
         }
         if (apiTurn.calls.length > 0) {
           if (ctx.oneShot || !apiTurn.calls.every(call => turnIo.tools.some(tool => tool.name === call.name))) {
@@ -285,6 +448,7 @@ export function createPiStreamSimple(ctx: ModelContext, signal: AbortSignal, io:
           }
         }
 
+        recordReadOnlyTools(state, apiTurn.calls);
         state.lastTurn = apiTurn;
         state.turn++;
         partial.usage = toPiUsage(apiTurn.usage);

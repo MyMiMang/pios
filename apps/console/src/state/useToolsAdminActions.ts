@@ -1,10 +1,14 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import type {
-  ArtifactId, ArtifactPreview, BrowserLiveFrame, BrowserTarget, DepartmentId, HostDriverStatus,
-  ImportedFileSummary, McpProbe, McpToolBinding, RoleId, RoleProfile, RunId, TextPreview,
-  ToolCapabilities, ToolSwitches,
+  ArtifactId, ArtifactPreview, BrowserLiveFrame, BrowserTarget, DepartmentId,
+  HostDriverStatus, ImportedFileSummary, McpProbe, McpToolBinding, RoleId, RoleProfile, RunId,
+  TextPreview, ToolCapabilities, ToolSwitches,
 } from "@pios/contracts";
 import { formatHostDriverInlineError, isConsoleApiError, persistentFailureCode } from "../api/ipc-errors.ts";
+import {
+  executeTeamProvisioning, formatProvisionSuccessToast,
+  type ProvisionDepartmentInput, type ProvisionDepartmentResult,
+} from "../api/team-templates.ts";
 import { readLocalFileForImport } from "../api/tools-admin-format.ts";
 import { formatToolSwitchName } from "../api/tools-format.ts";
 import type { ConsoleProjection, ConsoleTransport } from "../api/types.ts";
@@ -430,6 +434,34 @@ export function useToolsAdminActions({
     }
   }, [transport, setData, syncSelectionDefaults, onSelectRoleAfterChange, showToast, handleApiError]);
 
+  const provisionDepartment = useCallback(async (input: ProvisionDepartmentInput): Promise<ProvisionDepartmentResult> => {
+    if (!transport?.createDepartment || !transport?.hireRole) {
+      return {
+        ok: false, department: input.existingDepartment ?? null, createdMemberCount: input.startMemberIndex ?? 0,
+        failedMemberIndex: null, failedMemberTitle: null, errorMessage: "当前环境暂不支持新建常设小组。",
+      };
+    }
+    setBusyKey("dept-create");
+    try {
+      const result = await executeTeamProvisioning({
+        ...input,
+        createDepartment: transport.createDepartment,
+        hireRole: transport.hireRole,
+        onStepApplied: (projection, dept) => {
+          setData(projection);
+          syncSelectionDefaults(projection);
+          onSelectRoleAfterChange(dept.head.id);
+        },
+        formatError: err => (isConsoleApiError(err) ? err.userMessage : "操作未能完成，请稍后重试"),
+      });
+      if (result.ok && result.department) showToast(formatProvisionSuccessToast(result));
+      else if (result.errorMessage) showToast(result.errorMessage);
+      return result;
+    } finally {
+      setBusyKey(null);
+    }
+  }, [transport, setData, syncSelectionDefaults, onSelectRoleAfterChange, showToast]);
+
   const hireRole = useCallback(async (
     departmentId: DepartmentId,
     expectedDepartmentRev: number,
@@ -539,6 +571,7 @@ export function useToolsAdminActions({
     saveMcpExtension,
     removeMcpExtension,
     createDepartment,
+    provisionDepartment,
     hireRole,
     updateRole,
     retireRole,

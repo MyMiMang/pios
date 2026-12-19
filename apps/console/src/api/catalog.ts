@@ -1,7 +1,12 @@
 import type {
   ChannelDefinition, ChannelKind, ModelDefinition, ModelPick, ModelReceipt, ModelRef,
-  RuntimePlatform, RuntimeView,
+  RuntimePlatform, RuntimeView, Usage,
 } from "@pios/contracts";
+
+export type UsageWithCache = Usage & {
+  readonly cachedInputTokens?: number | null | undefined;
+  readonly cacheWriteTokens?: number | null | undefined;
+};
 
 export interface ModelOption {
   readonly id: string;
@@ -324,9 +329,60 @@ export interface ReceiptSummary {
   readonly reportedLabel: string;
   readonly fastLabel: string;
   readonly usageLabel: string;
+  readonly cacheHitLabel: string | null;
+  readonly hasCacheDetails: boolean;
   readonly callsLabel: string;
   readonly accountLabel: string | null;
   readonly failoverLabel: string | null;
+}
+
+function validTokenCount(value: number | null | undefined): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.round(value) : null;
+}
+
+function formatTokenCount(count: number): string {
+  return count.toLocaleString("en-US");
+}
+
+export function formatCacheHitBadge(usage: UsageWithCache): string | null {
+  const inTok = validTokenCount(usage.inputTokens);
+  const cachedTok = validTokenCount(usage.cachedInputTokens);
+  if (inTok === null || inTok <= 0 || cachedTok === null || cachedTok <= 0) return null;
+  const pct = Math.min(100, Math.round((cachedTok / inTok) * 100));
+  return `缓存命中 ${pct}%`;
+}
+
+export function formatUsageSummary(usage: UsageWithCache): string {
+  const inTok = validTokenCount(usage.inputTokens);
+  const outTok = validTokenCount(usage.outputTokens);
+  const cachedTok = validTokenCount(usage.cachedInputTokens);
+  const cacheWriteTok = validTokenCount(usage.cacheWriteTokens);
+
+  if (inTok === null && outTok === null) {
+    return "用量未知";
+  }
+
+  let inPart = "输入未知";
+  if (inTok !== null) {
+    const extras: string[] = [];
+    if (inTok > 0 && cachedTok !== null) {
+      if (cachedTok > 0) {
+        const pct = Math.min(100, Math.round((cachedTok / inTok) * 100));
+        extras.push(`缓存命中 ${formatTokenCount(cachedTok)} · ${pct}%`);
+      } else {
+        extras.push("未命中缓存");
+      }
+    }
+    if (cacheWriteTok !== null && cacheWriteTok > 0) {
+      extras.push(`写入缓存 ${formatTokenCount(cacheWriteTok)}`);
+    }
+    inPart = extras.length > 0
+      ? `输入 ${formatTokenCount(inTok)}（${extras.join("，")}）`
+      : `输入 ${formatTokenCount(inTok)}`;
+  }
+
+  const outPart = outTok !== null ? `输出 ${formatTokenCount(outTok)}` : "输出未知";
+  return `${inPart} / ${outPart}`;
 }
 
 export function formatModelReceiptSummary(receipt: ModelReceipt, directory?: ChannelNames | null): ReceiptSummary {
@@ -340,13 +396,11 @@ export function formatModelReceiptSummary(receipt: ModelReceipt, directory?: Cha
   else if (fast.observed === "standard") fastLabel = fast.requested ? "服务按标准速度返回" : "标准速度";
   else fastLabel = fast.requested ? "已请求加速（服务未确认）" : "速度未回显确认";
 
-  const { inputTokens, outputTokens } = receipt.usage;
-  let usageLabel = "未知";
-  if (inputTokens !== null || outputTokens !== null) {
-    const inStr = inputTokens !== null ? `输入 ${inputTokens}` : "输入未知";
-    const outStr = outputTokens !== null ? `输出 ${outputTokens}` : "输出未知";
-    usageLabel = `${inStr} · ${outStr}`;
-  }
+  const usage: UsageWithCache = receipt.usage;
+  const usageLabel = formatUsageSummary(usage);
+  const cacheHitLabel = formatCacheHitBadge(usage);
+  const hasCacheDetails = validTokenCount(usage.cachedInputTokens) !== null
+    || (validTokenCount(usage.cacheWriteTokens) ?? 0) > 0;
 
   const cleanAccount = typeof accountId === "string" && accountId.trim() ? accountId.trim() : null;
   const resolvedAccount = cleanAccount ? resolveAccountLabel(directory, selected.provider, cleanAccount) : null;
@@ -363,11 +417,15 @@ export function formatModelReceiptSummary(receipt: ModelReceipt, directory?: Cha
     reportedLabel: providerReportedModel ?? "服务未回显确认",
     fastLabel,
     usageLabel,
+    cacheHitLabel,
+    hasCacheDetails,
     callsLabel: `${receipt.calls} 次请求`,
     accountLabel: resolvedAccount,
     failoverLabel,
   };
 }
+
+export const formatReceiptSummary = formatModelReceiptSummary;
 
 export function buildChannelDefinition(params: {
   readonly id: string;

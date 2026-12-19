@@ -144,7 +144,10 @@ export const BUSINESS_PATH = PRODUCT_MANIFEST.commandPath;
 export type FastState = Readonly<{
   requested: boolean; dispatched: boolean; observed: "fast" | "standard" | "unconfirmed";
 }>;
-export type Usage = Readonly<{ inputTokens: number | null; outputTokens: number | null }>;
+export type Usage = Readonly<{
+  inputTokens: number | null; outputTokens: number | null;
+  cachedInputTokens?: number | null; cacheWriteTokens?: number | null;
+}>;
 export type CallObservation = Readonly<{ reportedModel: string | null; fast: FastState; usage: Usage }>;
 export type ModelReceipt = Readonly<{
   route: ModelRouteSnapshot; usage: Usage; calls: number; observations: readonly CallObservation[];
