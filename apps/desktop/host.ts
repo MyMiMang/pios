@@ -20,6 +20,7 @@ import { companyCommands } from "./commands.ts";
 import { createCompanyOrchestrator } from "./orchestrator.ts";
 import { createRoutines, type RoutinesService } from "./routines.ts";
 import { createVoiceService } from "./voice.ts";
+import { createWorkerWorktrees } from "./worker-worktree.ts";
 
 const MCP_BLOCKED_TEXT = /(?:~|\/|\$HOME)(?:\/|\\)?\.(?:ssh|aws|gnupg|pi|agents)|library\/keychains|\/etc\/shadow|\bid_(?:rsa|ed25519|ecdsa)\b|\.env(?:\.[a-z0-9_-]+)?/i;
 
@@ -58,6 +59,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     const piSkills = createPiSkillsAdapter(writer, kit.skills);
     const piSessions = createPiSessionStore(writer);
     const piWorkspace = createPiWorkspaceConfig(writer);
+    const workerWorktrees = createWorkerWorktrees(writer.root, piWorkspace);
     const piMcp = createPiMcpHub(writer);
     const piPrompts = createPiPromptsStore(writer);
 
@@ -69,8 +71,16 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
       directPerform: createPiDirectPerform({
         getSkills: () => piSkills.promptSkills(),
         getPrompts: () => piPrompts.promptTemplates(),
-        getWorkspaceDir: ctx => ctx.role?.kind === "specialist" && ctx.target?.kind === "task" ? ctx.workspaceRoot : piWorkspace.resolvedDir(),
-        getAgentsFiles: ctx => ctx.role?.kind === "specialist" && ctx.target?.kind === "task" ? [] : piWorkspace.readAgentsFiles(),
+        getWorkspaceDir: ctx => ctx.role?.kind === "specialist" && ctx.target?.kind === "task"
+          ? ((ctx.runId ? workerWorktrees.worktreePathForRun(ctx.runId) : null) ?? ctx.workspaceRoot)
+          : piWorkspace.resolvedDir(),
+        getAgentsFiles: ctx => {
+          if (ctx.role?.kind === "specialist" && ctx.target?.kind === "task") {
+            const wt = ctx.runId ? workerWorktrees.worktreePathForRun(ctx.runId) : null;
+            return wt ? piWorkspace.readAgentsFiles(wt) : [];
+          }
+          return piWorkspace.readAgentsFiles();
+        },
         getSessionTarget: ctx => {
           if (ctx.oneShot || ctx.role?.kind !== "executive" || ctx.target?.kind !== "chat") return null;
           const msg = store.getMessage(ctx.target.messageId);
@@ -105,10 +115,11 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     const learning = createLearning(store, semantic ?? hindsight.adapter, { writer, kit });
     stopExpiry = learning.observeExpiry();
     const chatTools = createChatTools(writer.root, store, piWorkspace, approvals, learning, resolvedEngines, kit.imports,
-      provider => runtime.view().channels.find(c => c.id === provider)?.kind);
+      provider => runtime.view().channels.find(c => c.id === provider)?.kind,
+      ctx => workerWorktrees.worktreePathForRun(ctx.runId) ?? ctx.workspaceRoot);
 
     const orchestrator = controller = createCompanyOrchestrator(store, runtime, [], kit, learning, piSkills, {
-      prompts: piPrompts, sessions: piSessions, workspace: piWorkspace, chatTools, approvals,
+      prompts: piPrompts, sessions: piSessions, workspace: piWorkspace, chatTools, approvals, worktrees: workerWorktrees,
     });
     const voice = createVoiceService(writer, runtime);
     const extChannels = createExtChannelsService(writer, runtime);

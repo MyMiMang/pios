@@ -56,6 +56,8 @@ function observedTier(tier: unknown): FastState["observed"] {
 }
 
 const maxImageBase64Chars = Math.ceil(4_194_304 / 3) * 4;
+const MAX_SESSION_TURNS = 128;
+const MAX_SESSION_TOOL_CALLS = 256;
 
 const utf8Bytes = (value: string) => Buffer.byteLength(value, "utf8");
 function safeSlice(value: string, end: number): string {
@@ -168,7 +170,7 @@ function sessionIO(ctx: RunContext, r: Resources, input: RunInput) {
     },
     dispatched(priority) {
       assertLive();
-      ensure(++calls <= 32 && (!priority || fast.requested), "turn_limit");
+      ensure(++calls <= MAX_SESSION_TURNS && (!priority || fast.requested), "turn_limit");
       fast = { ...fast, dispatched: priority, observed: "unconfirmed" };
       reported = null;
     },
@@ -203,7 +205,7 @@ function sessionIO(ctx: RunContext, r: Resources, input: RunInput) {
       const tool = tools.get(wire);
       ensure(tool && !busy, "tool_denied", "denied");
       assertTool(ctx, tool);
-      ensure(!seen.has(text(id, 512)) && seen.size < 64, "duplicate_or_excess_call", "conflict");
+      ensure(!seen.has(text(id, 512)) && seen.size < MAX_SESSION_TOOL_CALLS, "duplicate_or_excess_call", "conflict");
       seen.add(id);
       const values = object(args);
       validateArguments(values);

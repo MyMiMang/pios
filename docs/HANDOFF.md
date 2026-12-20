@@ -507,13 +507,13 @@ M7a 只交后端。M7b 在首次引导与「设置 › 模型与渠道」共用�
 ## 当前交付状态、实测证据与接手清单（2026-12-20）
 
 ### 1. 发布与分支状态
-- **本地主线**：`main` 分支已完成 Phase 1–4、真机修复、全栈深度审计根治修复、Antigravity 1.6.0 协议与大附件修复，以及**架构升级第 1–4 阶段与终极全功能真机验收闭环**；本地离线构建并原子替换 `/Applications/PiOS.app`（arm64 本地签名、未做 Apple 公证，`runtime/node_modules/` 0 符号链接）。
+- **本地主线**：`main` 分支已完成架构升级第 1–4 阶段、真机专项整改，以及**第 1 步研发协作底座（2026-12-21）**：收口 8 项基线修复（`2719d19`）、合并聊天输入框「图片 + 传文件」为单一「附件」入口、将单轮长任务上限提至 `128` 轮 / `256` 次工具调用防中途断停、并全面打通专员真实代码仓独立 Git `worktree` 隔离开发与组长 `task.git_diff` / `task.git_merge` / `task.git_rollback` 门禁合并回退闭环（含研发模板默认 `pi.*` 代码仓工具）。
 - **数据库与隔离红线**：SQLite 已升级至 v8（v1–v7 历史校验和零改动）；`node_modules/@earendil-works/*` 零修改；仅 `packages/pi-adapter/src/*.ts` 允许导入 Pi SDK；零新增运行期 npm/Cargo 依赖；单文件均 ≤ 600 行、零 `any`、零 `dangerouslySetInnerHTML`、零原生 `<select>`、零遗留产品标识。
 
 ### 2. 已验证项与实测证据
 - **全量离线自动化门禁（Node `v24.20.0`、`PIOS_OFFLINE=1`）**：
-  - `npm run build -w @pios/console`（首屏 `454.32 kB` / gzip `141.66 kB`，**0 条 >500 kB 告警**）、`npm run stage:desktop`（`1.0.0-m1.1 v24.20.0`，`runtime/node_modules/` 0 符号链接）、`npm run check:static`（495 文件）、`npm run check:isolation`（490 文件；19 签名；10 禁用端口）、`npm run typecheck`、`git diff --check` 全绿。
-  - `PIOS_OFFLINE=1 npm test`：**504 / 504 通过**（0 失败、0 跳过；含 `test/pios-live-overhaul-backend.test.ts` 14 项与 `test/console-live-overhaul-frontend.test.ts` 6 项全栈回归）。
+  - `npm run build -w @pios/console`（首屏 `453.99 kB` / gzip `141.64 kB`，**0 条 >500 kB 告警**）、`npm run stage:desktop`（`1.0.0-m1.1 v24.20.0`，`runtime/node_modules/` 0 符号链接）、`npm run check:static`（497 文件）、`npm run check:isolation`（492 文件；19 签名；10 禁用端口）、`npm run typecheck`、`git diff --check` 全绿。
+  - `PIOS_OFFLINE=1 npm test`：**509 / 509 通过**（77 个测试文件，0 失败、0 跳过；含 `test/step1-worktree-and-composer.test.ts` 专员 Git worktree 隔离/Diff/合并/回退、70 步连续调用与单一附件入口回归）。
   - Rust 离线门禁（`apps/desktop/src-tauri`）：`cargo test --offline` **17 / 17 通过**、`cargo clippy --all-targets --offline -- -D warnings` **0 警告**。
 - **真实本机实装 `/Applications/PiOS.app` 7 大套件端到端全功能真机验收（全部 100% 通过）**：
   1. **助理电脑零误报 + Agent 自动开机全链路**：冷启动完全权限 `unavailable: []` 零误报；无需人工点「检查环境」或「开机」，聊天直调 `pi.desktop.screen` **10.5 秒自动拉起真实 Docker `trycua/cua-ubuntu:0.2.0` 容器并读出桌面窗口**；实时画面票据 `desktop.view`、零宿主机挂载双向文件互传 `desktop.files.*`（推→列→拉全文一致→删）、人工接管/交回、干净关机回到 `ready` 且关机后仍零误报。

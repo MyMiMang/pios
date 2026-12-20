@@ -11,6 +11,7 @@ import { assertCleanSyntax, assertNamesAllowed } from "../../packages/platform/s
 import { branch, teams } from "./brief.ts";
 import type { ChatToolsService } from "./chat-tools.ts";
 import { assertFields, type HostTool } from "./tool-definitions.ts";
+import type { WorkerWorktreesService } from "./worker-worktree.ts";
 
 type Waiters = Map<ApprovalId, (reply: ApprovalCard) => void>;
 
@@ -66,7 +67,8 @@ export function requireTools(runtime: Runtime, selection: ModelPick) {
 
 export function createGateway(store: CompanyStore, runtime: Runtime, active: ActiveAttempt, waiters: Waiters,
   advertised: readonly ToolDefinition[], installed: ReadonlyMap<string, HostTool>, piSkills?: PiSkillsAdapter,
-  chatTools?: ChatToolsService, fixedProxy?: () => string | null, heartbeat?: (phase: RunPhase) => void) {
+  chatTools?: ChatToolsService, fixedProxy?: () => string | null, heartbeat?: (phase: RunPhase) => void,
+  worktrees?: WorkerWorktreesService) {
   const { run } = active;
   const actor = run.id;
   let disposition: Disposition | undefined;
@@ -190,6 +192,31 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
       changed = true;
       return { value: { approved: true, grantedPath, task: retried } };
     }
+    if (name === "task.git_diff" || name === "task.git_merge" || name === "task.git_rollback") {
+      if (!worktrees) throw new CompanyError("unavailable", "Git worktrees unavailable");
+      const role = store.getRoleVersion(run.roleVersionId);
+      if (run.target.kind !== "task" || role.kind !== "head" || !run.missionId)
+        throw new CompanyError("denied", "Only department heads may inspect or merge task branches");
+      const parentId = run.target.taskId;
+      const targetTask = store.getTask(args.taskId as TaskId);
+      const parent = store.getTask(parentId);
+      if (targetTask.missionId !== run.missionId || targetTask.parentTaskId !== parentId ||
+          targetTask.departmentId !== parent.departmentId)
+        throw new CompanyError("denied", "Foreign task");
+      if (name === "task.git_diff") {
+        return { value: worktrees.inspectTask(targetTask.id, typeof args.maxBytes === "number" ? args.maxBytes : undefined) };
+      }
+      if (name === "task.git_merge") {
+        if (targetTask.state !== "passed")
+          throw new CompanyError("conflict", "Task must pass task.review before merging into main workspace");
+        const outcome = await worktrees.mergeTask(targetTask.id);
+        if (outcome.merged) changed = true;
+        return { value: outcome };
+      }
+      const rolled = worktrees.rollbackTask(targetTask.id);
+      changed = true;
+      return { value: rolled };
+    }
     const tool = installed.get(name);
     if (tool) return hostTool(ctx, tool, args);
     // Only schema-approved argument names flow into the domain validators. No actor argument is accepted.
@@ -203,7 +230,9 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
     }
     if (name === "task.cancel_subtask") {
       changed = true;
-      return { value: store.cancelSubtask(actor, args.taskId as TaskId, args.reason as string) };
+      const cancelled = store.cancelSubtask(actor, args.taskId as TaskId, args.reason as string);
+      worktrees?.cleanupTask(args.taskId as TaskId);
+      return { value: cancelled };
     }
     if (name === "incident.escalate") {
       const value = store.escalateIncident(actor, args.incidentId as IncidentId, args.target as IncidentEscalationTarget, args.summary as string);
@@ -277,6 +306,10 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
       }
       case "artifact.submit":
       case "artifact.revise": {
+        if (cmd.artifact.kind === "deliverable" && run.target.kind === "task") {
+          try { worktrees?.syncTaskBranch(run.target.taskId, `pios(deliverable): ${cmd.artifact.title}`); }
+          catch { /* leave branch inspection to surface any git issue */ }
+        }
         const info = cmd.kind === "artifact.submit" ? store.submitArtifact(actor, cmd.artifact)
           : store.reviseDeliverable(actor, cmd.parentId, cmd.artifact);
         const verified = store.verifyArtifact(info.id, { level: "checked" });

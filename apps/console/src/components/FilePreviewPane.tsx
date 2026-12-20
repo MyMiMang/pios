@@ -369,7 +369,7 @@ export function ImportPreviewPane({
       </div>
 
       <div className="notice-box">
-        这份资料以独立只读副本存放在 PiOS 内部，你可以随时在「聊天 › 传文件」里附带给派司或小组参考；删除副本不会影响你电脑里的原文件。
+        这份资料以独立只读副本存放在 PiOS 内部，你可以随时在「聊天 › 附件」里附带给派司或小组参考；删除副本不会影响你电脑里的原文件。
       </div>
 
       {loading ? (

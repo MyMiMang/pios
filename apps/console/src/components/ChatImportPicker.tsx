@@ -5,11 +5,14 @@ import { formatFileSize } from "../api/tools-admin-format.ts";
 interface ChatImportPickerProps {
   readonly importedFiles: readonly ImportedFileSummary[];
   readonly artifacts: readonly ArtifactSummary[];
+  readonly pendingImageIds: readonly string[];
   readonly selectedImportIds: readonly string[];
   readonly selectedArtifactIds: readonly ArtifactId[];
   readonly busyKey: string | null;
-  readonly onImportLocalFile: (file: File) => Promise<ImportedFileSummary | null>;
+  readonly uploading?: boolean;
+  readonly onPickLocalFiles: (files: readonly File[]) => Promise<void>;
   readonly onToggleImport: (id: string) => void;
+  readonly onRemovePendingImage: (id: string) => void;
   readonly onPreviewImport: (id: string) => void;
   readonly onRemoveImport: (id: string, name: string) => Promise<boolean>;
   readonly onToggleArtifact: (id: ArtifactId) => void;
@@ -19,38 +22,35 @@ interface ChatImportPickerProps {
 export function ChatImportPicker({
   importedFiles,
   artifacts,
+  pendingImageIds,
   selectedImportIds,
   selectedArtifactIds,
   busyKey,
-  onImportLocalFile,
+  uploading = false,
+  onPickLocalFiles,
   onToggleImport,
+  onRemovePendingImage,
   onPreviewImport,
   onRemoveImport,
   onToggleArtifact,
   onClose,
 }: ChatImportPickerProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const importing = busyKey === "import-put";
+  const importing = uploading || busyKey === "import-put";
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files ? Array.from(e.target.files) : [];
     e.target.value = "";
     if (files.length === 0) return;
-    const picked = new Set(selectedImportIds);
-    for (const file of files) {
-      const saved = await onImportLocalFile(file);
-      if (saved && !picked.has(saved.id)) {
-        picked.add(saved.id);
-        onToggleImport(saved.id);
-      }
-    }
+    await onPickLocalFiles(files);
+    onClose();
   };
 
   return (
-    <div className="import-picker-pop scroller" id="chat-import-picker" role="dialog" aria-label="导入与附带参考资料">
+    <div className="import-picker-pop scroller" id="chat-import-picker" role="dialog" aria-label="添加图片、文件或成品附件">
       <div className="import-picker-section">
         <div className="import-picker-title">
-          <span>从这台电脑导入新文件</span>
+          <span>添加本机图片或文件</span>
           <button type="button" className="btn btn-sm btn-ghost" style={{ height: 24, padding: "0 6px" }} onClick={onClose}>
             收起
           </button>
@@ -70,25 +70,26 @@ export function ChatImportPicker({
           disabled={importing}
           onClick={() => fileInputRef.current?.click()}
         >
-          {importing ? "正在安全保存副本…" : "+ 选择本机文件导入（单文件 ≤ 4 MB）"}
+          {importing ? "正在处理附件…" : "+ 选择图片或文件（单文件 ≤ 4 MB）"}
         </button>
         <div className="set-row-desc">
-          仅保存独立只读副本给派司和小组参考，绝不修改你电脑里的原件；支持文本、Markdown、CSV、表格及常见小文档。
+          自动区分图片与文档：PNG/JPG/WebP/GIF（单轮最多 4 张）直接供看图识别；文档、代码与表格存为独立只读副本，绝不修改原件。
         </div>
       </div>
 
       <div className="import-picker-section">
         <div className="import-picker-title">
-          <span>我已导入的参考资料库（{importedFiles.length}）</span>
+          <span>我已导入的资料库（{importedFiles.length}）</span>
           <span>点选即可附带到本条消息</span>
         </div>
         {importedFiles.length === 0 ? (
           <div className="notice-box" style={{ padding: "9px 11px" }}>
-            还没有导入过参考资料，点上方按钮就能从电脑挑一份加进来。
+            还没有导入过资料，点上方按钮或直接把图片/文件拖进输入框即可。
           </div>
         ) : (
           importedFiles.map(item => {
-            const picked = selectedImportIds.includes(item.id);
+            const isPendingImage = pendingImageIds.includes(item.id);
+            const picked = isPendingImage || selectedImportIds.includes(item.id);
             const removing = busyKey === `import-rm-${item.id}`;
             return (
               <div
@@ -99,7 +100,10 @@ export function ChatImportPicker({
                 <button
                   type="button"
                   className="import-picker-main"
-                  onClick={() => onToggleImport(item.id)}
+                  onClick={() => {
+                    if (isPendingImage) onRemovePendingImage(item.id);
+                    else onToggleImport(item.id);
+                  }}
                 >
                   <input
                     type="checkbox"
@@ -110,7 +114,9 @@ export function ChatImportPicker({
                   />
                   <div className="import-picker-meta">
                     <strong>{item.name}</strong>
-                    <span>{formatFileSize(item.sizeBytes)} · {item.isText ? "可读文本" : "附件副本"}</span>
+                    <span>
+                      {formatFileSize(item.sizeBytes)} · {isPendingImage ? "已附待发图片" : item.isText ? "可读文本" : "附件副本"}
+                    </span>
                   </div>
                 </button>
                 <div style={{ display: "flex", gap: 4, flexShrink: 0 }}>

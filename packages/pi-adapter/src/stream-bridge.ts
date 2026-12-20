@@ -366,7 +366,7 @@ export function createPiStreamSimple(ctx: ModelContext, signal: AbortSignal, io:
           stream.push({ type: "error", reason: "aborted", error: partial });
           return;
         }
-        if (state.turn >= 32) {
+        if (state.turn >= 128) {
           state.fatalError = new RuntimeError("turn_limit", "circuit_open");
           partial.stopReason = "error";
           partial.errorMessage = "pios_turn_limit";

@@ -58,7 +58,7 @@ export async function executeDirectTurn(ctx: ModelContext, signal: AbortSignal, 
 
 export const directApi: Perform = async (ctx, signal, io) => {
   const dialog = startDialog(io);
-  for (let turn = 0; turn < 32; turn++) {
+  for (let turn = 0; turn < 128; turn++) {
     const result = await executeDirectTurn(ctx, signal, io, dialog, turn);
     if (!result.calls.length) return;
     ensure(!ctx.oneShot && result.calls.every(c => io.tools.some(t => t.name === c.name)), "tool_denied", "denied");

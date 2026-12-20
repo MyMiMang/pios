@@ -61,6 +61,7 @@ function branchExists(repoRoot: string, branch: string): boolean {
 }
 
 export type WorkerBranch = Readonly<{ branch: string; baseCommit: string; worktreePath: string }>;
+export type WorkerCommitResult = Readonly<{ committed: boolean; commit: string; changedFiles: readonly string[] }>;
 export type BranchInspection = Readonly<{
   branch: string; baseCommit: string; changedFiles: readonly string[]; diffStat: string; diff: string; truncated: boolean;
 }>;
@@ -96,6 +97,44 @@ export function prepareWorkerBranch(input: Readonly<{
   return { branch, baseCommit, worktreePath };
 }
 
+export function commitWorkerBranch(input: Readonly<{
+  worktreePath: string; branch: string; message: string;
+}>): WorkerCommitResult {
+  const worktreePath = existingDirectory(input.worktreePath);
+  const branch = safeBranch(input.branch);
+  const current = git(worktreePath, ["rev-parse", "--abbrev-ref", "HEAD"]).trim();
+  if (current !== branch) throw new Error("Worker branch mismatch");
+  const head = git(worktreePath, ["rev-parse", "--verify", "HEAD"]).trim();
+  if (!git(worktreePath, ["status", "--porcelain", "--untracked-files=all"]).trim()) {
+    return { committed: false, commit: head, changedFiles: [] };
+  }
+  const cleanMsg = input.message.replace(/[\r\n\p{Cc}]+/gu, " ").trim().slice(0, 120) || `pios: ${branch}`;
+  git(worktreePath, ["add", "-A"]);
+  const staged = git(worktreePath, ["diff", "--cached", "--name-only", "--"]).trim().split(/\r?\n/).filter(Boolean);
+  if (!staged.length) return { committed: false, commit: head, changedFiles: [] };
+  git(worktreePath, [
+    "-c", "user.name=PiOS Worker", "-c", "user.email=worker@pios.local", "-c", "commit.gpgsign=false",
+    "commit", "-m", cleanMsg,
+  ]);
+  const commit = git(worktreePath, ["rev-parse", "--verify", "HEAD"]).trim();
+  return { committed: true, commit, changedFiles: staged };
+}
+
+export function removeWorkerWorktree(input: Readonly<{
+  repoRoot: string; worktreePath: string; branch?: string; deleteBranch?: boolean;
+}>): void {
+  const repoRoot = existingDirectory(input.repoRoot);
+  if (existsSync(input.worktreePath)) {
+    const worktreePath = existingDirectory(input.worktreePath);
+    git(repoRoot, ["worktree", "remove", "--force", worktreePath]);
+  }
+  git(repoRoot, ["worktree", "prune"]);
+  if (input.deleteBranch && input.branch) {
+    const branch = safeBranch(input.branch);
+    if (branchExists(repoRoot, branch)) git(repoRoot, ["branch", "-D", branch]);
+  }
+}
+
 export function inspectWorkerBranch(input: Readonly<{
   repoRoot: string; branch: string; baseCommit: string; maxDiffBytes?: number;
 }>): BranchInspection {
@@ -128,7 +167,10 @@ export async function mergeWorkerBranch(input: Readonly<{
   const head = git(repoRoot, ["rev-parse", "--verify", "HEAD"]).trim();
   git(repoRoot, ["update-ref", rollbackRef, head]);
   try {
-    git(repoRoot, ["merge", "--no-ff", "--no-edit", branch]);
+    git(repoRoot, [
+      "-c", "user.name=PiOS Merge", "-c", "user.email=merge@pios.local", "-c", "commit.gpgsign=false",
+      "merge", "--no-ff", "--no-edit", branch,
+    ]);
   } catch (error) {
     const conflicts = git(repoRoot, ["diff", "--name-only", "--diff-filter=U", "--"]).trim().split(/\r?\n/).filter(Boolean);
     try { git(repoRoot, ["merge", "--abort"]); } catch { /* preserve the original merge failure */ }

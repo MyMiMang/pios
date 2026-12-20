@@ -1,7 +1,7 @@
 import type { ModelPick } from "@pios/contracts";
 import type { ChannelOption } from "./catalog.ts";
 import {
-  MAX_PROVISION_MEMBERS, pickTemplateModel, type ProvisionMemberDraft,
+  CODE_REPO_TOOL_IDS, MAX_PROVISION_MEMBERS, pickTemplateModel, type ProvisionMemberDraft,
   type TeamProvisionDraft, type ThinkingTierHint,
 } from "./team-templates.ts";
 
@@ -108,25 +108,33 @@ export function parseTeamPlanBlock(rawCode: string): ParsedTeamPlan | null {
   return { name, charter, head, members };
 }
 
+const ENGINEERING_HINT_RE = /(?:开发|研发|前端|后端|全栈|架构|代码|测试|门禁|工程|重构|修复|bug|code|dev|eng|frontend|backend|qa)/i;
+
 export function buildProvisionDraftFromTeamPlan(
   plan: ParsedTeamPlan,
   channels: readonly ChannelOption[],
   fallbackModel: ModelPick,
 ): TeamProvisionDraft {
-  const members: ProvisionMemberDraft[] = plan.members.slice(0, MAX_PROVISION_MEMBERS).map((m, idx) => ({
-    draftId: `plan-mem-${idx + 1}`,
-    title: m.title,
-    responsibilities: m.responsibilities || `按组长拆解的任务推进「${m.title}」相关工作并做好自查`,
-    persona: m.persona || "细心靠谱、直奔重点，拿不准的细节及时说明",
-    modelRoute: pickTemplateModel(
-      channels,
-      fallbackModel,
-      m.effort === "light" ? "secondary" : "primary",
-      effortToThinkingHint(m.effort),
-    ),
-    toolCaps: ["workspace.list", "workspace.read", "workspace.diff", "workspace.write"],
-    skillRefs: [],
-  }));
+  const isCodeTeam = ENGINEERING_HINT_RE.test(`${plan.name} ${plan.charter}`);
+  const members: ProvisionMemberDraft[] = plan.members.slice(0, MAX_PROVISION_MEMBERS).map((m, idx) => {
+    const useCodeTools = isCodeTeam || ENGINEERING_HINT_RE.test(`${m.title} ${m.responsibilities}`);
+    return {
+      draftId: `plan-mem-${idx + 1}`,
+      title: m.title,
+      responsibilities: m.responsibilities || `按组长拆解的任务推进「${m.title}」相关工作并做好自查`,
+      persona: m.persona || "细心靠谱、直奔重点，拿不准的细节及时说明",
+      modelRoute: pickTemplateModel(
+        channels,
+        fallbackModel,
+        m.effort === "light" ? "secondary" : "primary",
+        effortToThinkingHint(m.effort),
+      ),
+      toolCaps: useCodeTools
+        ? ["workspace.list", "workspace.read", "workspace.diff", "workspace.write", ...CODE_REPO_TOOL_IDS]
+        : ["workspace.list", "workspace.read", "workspace.diff", "workspace.write"],
+      skillRefs: [],
+    };
+  });
 
   return {
     templateId: "blank",

@@ -1,0 +1,306 @@
+import { randomBytes } from "node:crypto";
+import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { CompanyError } from "../../packages/company/src/index.ts";
+import type { MissionId, RoleVersion, Run, RunId, TaskId } from "../../packages/contracts/src/index.ts";
+import type { PiWorkspaceConfig } from "../../packages/pi-adapter/src/index.ts";
+import {
+  commitWorkerBranch, inspectWorkerBranch, isGitRepo, mergeWorkerBranch, prepareWorkerBranch,
+  removeWorkerWorktree, rollbackBranchMerge, verifyChain, type BranchInspection, type MergeResult,
+  type RollbackResult, type WorkerCommitResult,
+} from "../../packages/platform/src/index.ts";
+
+const CODE_TOOL_CAPS = new Set([
+  "pi.ls", "pi.find", "pi.grep", "pi.read", "pi.edit", "pi.write", "pi.bash",
+]);
+
+export type WorktreeEntry = Readonly<{
+  taskId: TaskId;
+  missionId: MissionId;
+  repoRoot: string;
+  branch: string;
+  baseCommit: string;
+  worktreePath: string;
+  merged: boolean;
+  mergeCommit: string | null;
+  rollbackRef: string | null;
+}>;
+
+export type TaskBranchView = BranchInspection & Readonly<{
+  merged: boolean;
+  mergeCommit: string | null;
+  rollbackRef: string | null;
+}>;
+
+export type TaskMergeOutcome = MergeResult & Readonly<{
+  alreadyMerged?: boolean;
+  noChanges?: boolean;
+  reason?: string;
+}>;
+
+export interface WorkerWorktreesService {
+  prepareForRun(run: Run, role: RoleVersion): WorktreeEntry | null;
+  releaseRun(runId: RunId, syncBranch?: boolean): void;
+  worktreePathForRun(runId: RunId): string | null;
+  forRun(runId: RunId): WorktreeEntry | null;
+  forTask(taskId: TaskId): WorktreeEntry | null;
+  forMission(missionId: MissionId): readonly WorktreeEntry[];
+  syncTaskBranch(taskId: TaskId, message?: string): WorkerCommitResult | null;
+  inspectTask(taskId: TaskId, maxDiffBytes?: number): TaskBranchView;
+  mergeTask(taskId: TaskId): Promise<TaskMergeOutcome>;
+  rollbackTask(taskId: TaskId): RollbackResult;
+  cleanupTask(taskId: TaskId): void;
+}
+
+function hasCodeToolCap(role: RoleVersion): boolean {
+  return role.kind === "specialist" && role.toolCaps.some(cap => CODE_TOOL_CAPS.has(cap));
+}
+
+function isValidEntry(value: unknown): value is WorktreeEntry {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const r = value as Record<string, unknown>;
+  return typeof r.taskId === "string" && typeof r.missionId === "string" &&
+    typeof r.repoRoot === "string" && typeof r.branch === "string" &&
+    typeof r.baseCommit === "string" && typeof r.worktreePath === "string" &&
+    typeof r.merged === "boolean" &&
+    (r.mergeCommit === null || typeof r.mergeCommit === "string") &&
+    (r.rollbackRef === null || typeof r.rollbackRef === "string");
+}
+
+export function createWorkerWorktrees(writerRoot: string, workspaceConfig: PiWorkspaceConfig): WorkerWorktreesService {
+  const indexPath = join(writerRoot, "run", "worktrees.json");
+  const worktreeRoot = join(writerRoot, "pi-tmp", "worktrees");
+  const runToTask = new Map<RunId, TaskId>();
+  let loaded = false;
+  const entries = new Map<TaskId, WorktreeEntry>();
+
+  function ensureLoaded() {
+    if (loaded) return;
+    loaded = true;
+    if (!existsSync(indexPath)) return;
+    try {
+      verifyChain(indexPath);
+      const st = lstatSync(indexPath);
+      if (st.isSymbolicLink() || !st.isFile() || st.size > 1_048_576) return;
+      const parsed: unknown = JSON.parse(readFileSync(indexPath, "utf8"));
+      if (!Array.isArray(parsed)) return;
+      for (const item of parsed) {
+        if (isValidEntry(item)) entries.set(item.taskId, Object.freeze({ ...item }));
+      }
+    } catch {
+      /* ignore corrupt or absent worktree registry */
+    }
+  }
+
+  function save() {
+    const dir = join(writerRoot, "run");
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    verifyChain(dir);
+    const tmp = join(dir, `.worktrees-${randomBytes(6).toString("hex")}.tmp`);
+    verifyChain(tmp);
+    writeFileSync(tmp, JSON.stringify([...entries.values()], null, 2), { mode: 0o600 });
+    try {
+      renameSync(tmp, indexPath);
+    } catch (error) {
+      try { unlinkSync(tmp); } catch { /* ignore */ }
+      throw error;
+    }
+  }
+
+  function prepareForRun(run: Run, role: RoleVersion): WorktreeEntry | null {
+    ensureLoaded();
+    if (run.target.kind !== "task" || !run.missionId || !hasCodeToolCap(role)) return null;
+    const taskId = run.target.taskId;
+    const existing = entries.get(taskId);
+    if (existing && !existing.merged && existsSync(existing.worktreePath)) {
+      runToTask.set(run.id, taskId);
+      return existing;
+    }
+    const ws = workspaceConfig.get();
+    if (!ws.isCustom || !isGitRepo(ws.path)) return null;
+    if (existing) {
+      try {
+        removeWorkerWorktree({
+          repoRoot: existing.repoRoot, worktreePath: existing.worktreePath,
+          branch: existing.branch, deleteBranch: !existing.merged,
+        });
+      } catch { /* best-effort stale cleanup */ }
+      entries.delete(taskId);
+    }
+    const created = prepareWorkerBranch({
+      repoRoot: ws.path,
+      missionId: run.missionId,
+      taskId,
+      worktreeRoot,
+    });
+    const entry: WorktreeEntry = Object.freeze({
+      taskId,
+      missionId: run.missionId,
+      repoRoot: ws.path,
+      branch: created.branch,
+      baseCommit: created.baseCommit,
+      worktreePath: created.worktreePath,
+      merged: false,
+      mergeCommit: null,
+      rollbackRef: null,
+    });
+    entries.set(taskId, entry);
+    save();
+    runToTask.set(run.id, taskId);
+    return entry;
+  }
+
+  function syncTaskBranch(taskId: TaskId, message?: string): WorkerCommitResult | null {
+    ensureLoaded();
+    const entry = entries.get(taskId);
+    if (!entry || entry.merged || !existsSync(entry.worktreePath)) return null;
+    return commitWorkerBranch({
+      worktreePath: entry.worktreePath,
+      branch: entry.branch,
+      message: message ?? `pios(task): ${taskId}`,
+    });
+  }
+
+  function releaseRun(runId: RunId, syncBranch = false) {
+    const taskId = runToTask.get(runId);
+    if (!taskId) return;
+    if (syncBranch) {
+      try { syncTaskBranch(taskId); } catch { /* best-effort snapshot */ }
+    }
+    runToTask.delete(runId);
+  }
+
+  function forTask(taskId: TaskId): WorktreeEntry | null {
+    ensureLoaded();
+    return entries.get(taskId) ?? null;
+  }
+
+  function forRun(runId: RunId): WorktreeEntry | null {
+    const taskId = runToTask.get(runId);
+    return taskId ? forTask(taskId) : null;
+  }
+
+  function worktreePathForRun(runId: RunId): string | null {
+    return forRun(runId)?.worktreePath ?? null;
+  }
+
+  function forMission(missionId: MissionId): readonly WorktreeEntry[] {
+    ensureLoaded();
+    return Object.freeze([...entries.values()].filter(item => item.missionId === missionId));
+  }
+
+  function inspectTask(taskId: TaskId, maxDiffBytes?: number): TaskBranchView {
+    ensureLoaded();
+    const entry = entries.get(taskId);
+    if (!entry) throw new CompanyError("not_found", "Task has no Git worktree");
+    if (!entry.merged && existsSync(entry.worktreePath)) syncTaskBranch(taskId);
+    const inspection = inspectWorkerBranch({
+      repoRoot: entry.repoRoot,
+      branch: entry.branch,
+      baseCommit: entry.baseCommit,
+      ...(maxDiffBytes !== undefined ? { maxDiffBytes } : {}),
+    });
+    return Object.freeze({
+      ...inspection,
+      merged: entry.merged,
+      mergeCommit: entry.mergeCommit,
+      rollbackRef: entry.rollbackRef,
+    });
+  }
+
+  async function mergeTask(taskId: TaskId): Promise<TaskMergeOutcome> {
+    ensureLoaded();
+    const entry = entries.get(taskId);
+    if (!entry) throw new CompanyError("not_found", "Task has no Git worktree");
+    if (entry.merged) {
+      return Object.freeze({
+        merged: true,
+        alreadyMerged: true,
+        ...(entry.mergeCommit ? { mergeCommit: entry.mergeCommit } : {}),
+        rollbackRef: entry.rollbackRef,
+        conflicts: [],
+      });
+    }
+    if (existsSync(entry.worktreePath)) syncTaskBranch(taskId);
+    const diff = inspectWorkerBranch({
+      repoRoot: entry.repoRoot, branch: entry.branch, baseCommit: entry.baseCommit, maxDiffBytes: 1024,
+    });
+    if (!diff.changedFiles.length) {
+      try {
+        removeWorkerWorktree({
+          repoRoot: entry.repoRoot, worktreePath: entry.worktreePath,
+          branch: entry.branch, deleteBranch: true,
+        });
+      } catch { /* ignore cleanup error */ }
+      const updated: WorktreeEntry = Object.freeze({ ...entry, merged: true, mergeCommit: null, rollbackRef: null });
+      entries.set(taskId, updated);
+      save();
+      return Object.freeze({ merged: true, noChanges: true, changedFiles: [], rollbackRef: null, conflicts: [] });
+    }
+    try {
+      const merged = await mergeWorkerBranch({
+        repoRoot: entry.repoRoot,
+        branch: entry.branch,
+        baseCommit: entry.baseCommit,
+        ...(existsSync(entry.worktreePath) ? { worktreePath: entry.worktreePath } : {}),
+      });
+      if (merged.merged) {
+        const updated: WorktreeEntry = Object.freeze({
+          ...entry,
+          merged: true,
+          mergeCommit: merged.mergeCommit ?? null,
+          rollbackRef: merged.rollbackRef,
+        });
+        entries.set(taskId, updated);
+        save();
+      }
+      return merged;
+    } catch (error) {
+      if (error instanceof Error && error.message === "dirty_worktree") {
+        return Object.freeze({ merged: false, reason: "dirty_worktree", rollbackRef: null, conflicts: [] });
+      }
+      throw error;
+    }
+  }
+
+  function rollbackTask(taskId: TaskId): RollbackResult {
+    ensureLoaded();
+    const entry = entries.get(taskId);
+    if (!entry || !entry.merged || !entry.rollbackRef) {
+      throw new CompanyError("conflict", "Task has no recorded merge rollback ref");
+    }
+    const result = rollbackBranchMerge({ repoRoot: entry.repoRoot, rollbackRef: entry.rollbackRef });
+    const updated: WorktreeEntry = Object.freeze({ ...entry, merged: false, mergeCommit: null });
+    entries.set(taskId, updated);
+    save();
+    return result;
+  }
+
+  function cleanupTask(taskId: TaskId) {
+    ensureLoaded();
+    const entry = entries.get(taskId);
+    if (!entry || entry.merged) return;
+    try {
+      removeWorkerWorktree({
+        repoRoot: entry.repoRoot, worktreePath: entry.worktreePath,
+        branch: entry.branch, deleteBranch: true,
+      });
+    } catch { /* ignore best-effort cleanup */ }
+    entries.delete(taskId);
+    save();
+  }
+
+  return Object.freeze({
+    prepareForRun,
+    releaseRun,
+    worktreePathForRun,
+    forRun,
+    forTask,
+    forMission,
+    syncTaskBranch,
+    inspectTask,
+    mergeTask,
+    rollbackTask,
+    cleanupTask,
+  });
+}

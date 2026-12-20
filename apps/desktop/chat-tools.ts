@@ -113,6 +113,7 @@ export function createChatTools(
   engines: ToolEngines,
   imports?: ToolKit["imports"],
   channelKind?: (provider: string) => string | undefined,
+  resolveSpecialistRoot?: (ctx: RunContext) => string,
 ): ChatToolsService {
   const wsTools = createPiWorkspaceTools();
   const wsMap = new Map<string, PiWorkspaceToolSpec>(wsTools.map(t => [t.name, t]));
@@ -219,7 +220,7 @@ export function createChatTools(
       : "read" as const,
     execute(ctx: RunContext, args: Readonly<Record<string, unknown>>) {
       const tmp = join(writerRoot, "pi-tmp", ctx.execSessionId);
-      return spec.execute(ctx.workspaceRoot, args, ctx.abortSignal, tmp);
+      return spec.execute(resolveSpecialistRoot?.(ctx) ?? ctx.workspaceRoot, args, ctx.abortSignal, tmp);
     },
   })));
 

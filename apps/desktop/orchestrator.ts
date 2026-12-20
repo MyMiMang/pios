@@ -19,6 +19,7 @@ import { checkAttempt, createGateway, type ActiveAttempt } from "./gateway.ts";
 import { createStream } from "./stream.ts";
 import { createSupervisor, WATCHDOG } from "./supervisor.ts";
 import { definitions, installedTools, type HostTool } from "./tool-definitions.ts";
+import type { WorkerWorktreesService } from "./worker-worktree.ts";
 
 export type ChatSettledEvent = Readonly<{
   messageId: MessageId;
@@ -33,6 +34,7 @@ export type PiOrchestratorServices = Readonly<{
   workspace?: PiWorkspaceConfig;
   chatTools?: ChatToolsService;
   approvals?: ChatApprovals;
+  worktrees?: WorkerWorktreesService;
 }>;
 
 export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime, extra: readonly HostTool[] = [],
@@ -223,11 +225,15 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
         ...(r.target.kind === "chat" ? chatDefs.filter(d => names.includes(d.name)) : []),
       ];
       let currentProxy: string | null = null;
+      if (!oneShot && isSpecialistTask) piServices.worktrees?.prepareForRun(r, role);
+      const staffToolNames = [...tools.keys(),
+        ...(!oneShot && !isSpecialistTask && chatTools ? chatTools.specialistHostTools.map(t => t.name) : [])];
       const gateway = createGateway(store, runtime, live, waiters, specs, tools, piSkills, chatTools,
-        () => currentProxy, phase => supervisor.heartbeat(r, phase));
-      const brief = briefing(store, r, role, names, runtime, [...tools.keys()], kit, learning, piSkills, {
+        () => currentProxy, phase => supervisor.heartbeat(r, phase), piServices.worktrees);
+      const brief = briefing(store, r, role, names, runtime, staffToolNames, kit, learning, piSkills, {
         ...(piServices.prompts ? { piPrompts: piServices.prompts } : {}),
         ...(piServices.sessions ? { piSessions: piServices.sessions } : {}),
+        ...(piServices.worktrees ? { worktrees: piServices.worktrees } : {}),
         supportsImageInput: caps.supportsImageInput,
       });
       const threadKey = ephemeral ? null : chat
@@ -338,6 +344,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
       supervisor.fail(r, { error, cancelled: userAborted.delete(r.id), pending: live.pending.size });
     } finally {
       userAborted.delete(r.id);
+      piServices.worktrees?.releaseRun(r.id, store.getRun(r.id).state === "succeeded");
       await piServices.chatTools?.finishRun(r.id).catch(() => {});
       if (store.getRun(r.id).state === "draining") store.markRunDrained(r.id, [...live.pending]);
       supervisor.settle(r);

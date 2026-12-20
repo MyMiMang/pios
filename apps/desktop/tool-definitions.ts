@@ -24,7 +24,7 @@ const assignment = schema({
 const artifact = schema({ title: string, content: string, mediaType: string, kind: choice("draft", "deliverable") });
 const acceptance = list(schema({ id: string, requirement: string, check: string }));
 const catalog = new Map<string, ToolDefinition>();
-function add(name: RoleCommand["kind"] | "task.retry" | "task.reassign" | "task.cancel_subtask" | "incident.escalate" | "incident.resolve" | "artifact.read" | "task.report_blocker" | "task.approve_scope",
+function add(name: RoleCommand["kind"] | "task.retry" | "task.reassign" | "task.cancel_subtask" | "incident.escalate" | "incident.resolve" | "artifact.read" | "task.report_blocker" | "task.approve_scope" | "task.git_diff" | "task.git_merge" | "task.git_rollback",
   description: string, properties: Fields = {}, required = Object.keys(properties)) {
   catalog.set(name, { name, description, inputSchema: schema(properties, required) });
 }
@@ -52,6 +52,15 @@ add("task.report_blocker", "遇到文件边界、依赖阻塞或规格歧义时�
 }, ["blockerKind", "reason"]);
 add("task.approve_scope", "核验员工通过 task.report_blocker 发起的范围扩展申请与同组并行任务无路径冲突后，自动解单并重试放行该员工任务；有冲突则返回冲突任务列表，不覆盖并行同事。", {
   incidentId: string, taskId: string, grantedPath: string, note: string,
+});
+add("task.git_diff", "查看本部门指定子任务在其独立 Git worktree 分支上的真实变更文件列表与 Diff（先自动提交未暂存工作区修改）。", {
+  taskId: string, maxBytes: { type: "integer", minimum: 256, maximum: 1_048_576 },
+}, ["taskId"]);
+add("task.git_merge", "将本部门已通过 task.review 验收的子任务独立 Git 分支安全合并回已绑定主仓（--no-ff，遇冲突自动中止并保留现场，成功后生成本地回退点并清理临时 worktree）。", {
+  taskId: string,
+});
+add("task.git_rollback", "使用已记录的本地回退点将本部门指定子任务的最近一次主仓合并原子回退。", {
+  taskId: string,
 });
 add("task.reassign", "将本部门任务改派给同部门员工；仅部门负责人可用。",
   { taskId: string, roleId: string, note: string }, ["taskId", "roleId"]);

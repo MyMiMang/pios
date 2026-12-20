@@ -1,4 +1,5 @@
 import { createLearning } from "./learning.ts";
+import type { WorkerWorktreesService } from "./worker-worktree.ts";
 import { incidentInbox } from "./dispatch.ts";
 import type { CompanyStore } from "../../packages/company/src/index.ts";
 import type {
@@ -318,6 +319,7 @@ function extractImages(source: InboxMessage, kit?: ToolKit): ReadonlyArray<Reado
 export type BriefOptions = Readonly<{
   piPrompts?: PiPromptsStore;
   piSessions?: PiSessionStore;
+  worktrees?: WorkerWorktreesService;
   supportsImageInput?: boolean;
 }>;
 
@@ -346,10 +348,11 @@ export function briefing(store: CompanyStore, r: Run, role: RoleVersion, executa
         ? `你是当前小组的组长（${role.title}），正在与用户直接对话。请结合自己的岗位职责和人设，用自然、清晰、有条理的中文直接回答或给出专业建议；本轮为直聊，不强求调用 mission.open、staffing.assign 或 task.report。`
         : "你负责统筹当前小组的分工与复核。没有执行成员时用 staffing.assign 安排人手派单，结束当前轮次，不轮询。" +
           "成员待审成品为 checked 时先 artifact.review 独立复核，再 task.review 通过或退回；全部通过用 task.report 上交。" +
-          "收到员工 scope_request 扩权求助时，优先调用 task.approve_scope 核验无冲突后秒批放行。")
+          "收到员工 scope_request 扩权求助时，优先调用 task.approve_scope 核验无冲突后秒批放行。" +
+          "若成员在独立 Git worktree 分支修改真实代码仓，请先调用 task.git_diff 核对真实代码差异；task.review 通过后调用 task.git_merge 合并回主仓并生成本地回退点（遇问题可 task.git_rollback 回退）。")
       : (target.kind === "chat"
         ? `你是当前小组的专职成员（${role.title}），正在与用户直接对话。请结合自己的岗位职责、技能和人设，用自然、清晰、有条理的中文直接回应；本轮为直聊，不强求调用 artifact.submit 或 task.report。`
-        : "你是当前小组的执行成员，专注完成本项具体任务并提交真实内容。返工使用 artifact.revise；遇到文件边界、依赖阻塞或规格歧义时直接调用 task.report_blocker 上报直属组长，不要原地反复只读空转；不得转派。");
+        : "你是当前小组的执行成员，专注完成本项具体任务并提交真实内容。若本次已分配独立 Git worktree 分支（见 gitWorkspace），你的 pi.* 文件与命令工具均在该隔离分支中执行、绝不影响主分支与并行同事，完成后直接 artifact.submit 交稿（系统会自动提交分支改动供组长 task.git_diff 审查）。返工使用 artifact.revise；遇到文件边界、依赖阻塞或规格歧义时直接调用 task.report_blocker 上报直属组长，不要原地反复只读空转；不得转派。");
   const manager = role.kind === "executive"
     ? executable.length > 0
     : role.kind === "head" && target.kind === "task" && executable.length > 0;
@@ -424,11 +427,19 @@ export function briefing(store: CompanyStore, r: Run, role: RoleVersion, executa
   }) : [];
   const progress = role.kind === "specialist" ? {} : branch(store, r.missionId, task?.id ?? null);
   const activeIncidents = role.kind === "specialist" ? [] : incidentInbox(tree, r);
+  const taskWorktree = role.kind === "specialist" && task ? options.worktrees?.forTask(task.id) ?? null : null;
+  const missionWorktrees = role.kind === "head" && r.missionId && task
+    ? (options.worktrees?.forMission(r.missionId) ?? [])
+        .filter(w => tree.tasks.some(t => t.id === w.taskId && t.parentTaskId === task.id))
+        .map(w => ({ taskId: w.taskId, branch: w.branch, baseCommit: w.baseCommit, merged: w.merged, rollbackRef: w.rollbackRef }))
+    : [];
   const taskRefs = isAntigravity ? references(instructions, kit, 96 * 1024, 64 * 1024) : references(instructions, kit);
   const system = systemText();
   const taskPayload: Record<string, unknown> = {
     goal: tree.root.goal, hardConstraints: tree.root.hardConstraints,
     ...(activeIncidents.length ? { activeIncidents } : {}),
+    ...(taskWorktree ? { gitWorkspace: { mode: "worktree", branch: taskWorktree.branch, baseCommit: taskWorktree.baseCommit, worktreePath: taskWorktree.worktreePath } } : {}),
+    ...(missionWorktrees.length ? { gitWorktrees: missionWorktrees } : {}),
     executiveRequest: !task ? instructions.content : undefined, assignment, ...taskRefs,
     ...(revision ? { revision, original: /^text\/|^application\/json/.test(revision.mediaType)
       ? excerpt(store, revision.id) : { id: revision.id, binary: true, truncated: true } } : {}),

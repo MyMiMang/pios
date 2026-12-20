@@ -4,11 +4,22 @@ import type { ConsoleProjection } from "./types.ts";
 
 export const MAX_PROVISION_MEMBERS = 4;
 
+export const CODE_REPO_TOOL_IDS: readonly string[] = [
+  "pi.ls",
+  "pi.find",
+  "pi.grep",
+  "pi.read",
+  "pi.edit",
+  "pi.write",
+  "pi.bash",
+];
+
 export const MEMBER_BASIC_TOOL_IDS: readonly string[] = [
   "workspace.list",
   "workspace.read",
   "workspace.diff",
   "workspace.write",
+  ...CODE_REPO_TOOL_IDS,
   "text.count",
   "browser.open",
   "browser.snapshot",
@@ -85,7 +96,7 @@ export const TEAM_TEMPLATES: readonly TeamTemplateSpec[] = [
         title: "后端开发工程师",
         responsibilities: "实现核心业务逻辑、数据结构与接口\n编写隔离单元测试并验证边界情况",
         persona: "严谨克制、重视数据一致性与错误处理，改动后必跑测试",
-        toolCaps: ["workspace.list", "workspace.read", "workspace.diff", "workspace.write", "sandbox.exec"],
+        toolCaps: ["workspace.list", "workspace.read", "workspace.diff", "workspace.write", ...CODE_REPO_TOOL_IDS, "sandbox.exec"],
         modelHint: "primary",
         thinkingHint: "medium",
       },
@@ -94,7 +105,7 @@ export const TEAM_TEMPLATES: readonly TeamTemplateSpec[] = [
         title: "前端开发工程师",
         responsibilities: "设计并实现界面交互、状态联动与响应式布局\n确保浅深色主题、空态与报错体验自然顺手",
         persona: "注重细节与易用性，用大白话打磨界面文案，不留视觉遮挡与溢出",
-        toolCaps: ["workspace.list", "workspace.read", "workspace.diff", "workspace.write", "browser.open", "browser.snapshot"],
+        toolCaps: ["workspace.list", "workspace.read", "workspace.diff", "workspace.write", ...CODE_REPO_TOOL_IDS, "browser.open", "browser.snapshot"],
         modelHint: "secondary",
         thinkingHint: "low",
       },

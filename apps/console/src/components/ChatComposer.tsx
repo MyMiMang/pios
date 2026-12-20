@@ -6,16 +6,16 @@ import type {
 import { findCatalogModel, formatThinkingLabel, type ChannelOption } from "../api/catalog.ts";
 import {
   applySlashSelection, buildSlashCandidates, detectSlashQuery, filterSlashCandidates,
-  resolveAttachmentFallbackPrompt, type SlashCommandItem,
+  isImageUploadFile, resolveAttachmentFallbackPrompt, type SlashCommandItem,
 } from "../api/chat-format.ts";
 import { toImportedFileRef } from "../api/tools-admin-format.ts";
 import type { Phase3Actions } from "../state/usePhase3Actions.ts";
 import type { PiSessionActions } from "../state/usePiSessionActions.ts";
-import { ChatImageBar, MAX_CHAT_IMAGES, useChatImageUpload } from "./ChatImageBar.tsx";
+import { ChatImageBar, useChatImageUpload } from "./ChatImageBar.tsx";
 import { ChatImportPicker } from "./ChatImportPicker.tsx";
 import { ChatSlashMenu } from "./ChatSlashMenu.tsx";
 import { ChatVoiceInputBtn } from "./ChatVoiceInputBtn.tsx";
-import { ChevronDownIcon, ClipIcon, ImageIcon, SplitIcon, StopIcon } from "./Icons.tsx";
+import { ChevronDownIcon, ClipIcon, SplitIcon, StopIcon } from "./Icons.tsx";
 import { ModelPickerPopover } from "./ModelPickerPopover.tsx";
 
 interface ChatComposerProps {
@@ -85,7 +85,6 @@ export function ChatComposer({
   const [fileMenuOpen, setFileMenuOpen] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const composerRef = useRef<HTMLDivElement | null>(null);
-  const imageInputRef = useRef<HTMLInputElement | null>(null);
 
   const gmModelInfo = findCatalogModel(channels, gmRoute.provider, gmRoute.model);
   const modelSupportsImage = gmModelInfo.model.supportsImageInput !== false;
@@ -165,11 +164,15 @@ export function ChatComposer({
     if (replyMission && inputRef.current) inputRef.current.focus();
   }, [replyMission]);
 
+  const pendingImageIds = useMemo(() => imgUpload.images.map(i => i.id), [imgUpload.images]);
+  const pendingImageIdSet = useMemo(() => new Set(pendingImageIds), [pendingImageIds]);
   const validSelectedImports = selectedImportIds
+    .filter(id => !pendingImageIdSet.has(id))
     .map(id => importedFiles.find(f => f.id === id))
     .filter((f): f is ImportedFileSummary => Boolean(f));
   const validSelectedArtifacts = selectedArtifactIds.filter(id => artifacts.some(a => a.id === id));
-  const hasAttachments = imgUpload.images.length > 0 || validSelectedImports.length > 0 || validSelectedArtifacts.length > 0;
+  const attachmentCount = imgUpload.images.length + validSelectedImports.length + validSelectedArtifacts.length;
+  const hasAttachments = attachmentCount > 0;
   const canSend = !sending && !imgUpload.uploading && (text.trim().length > 0 || hasAttachments);
 
   const handleToggleImport = (id: string) => {
@@ -180,7 +183,10 @@ export function ChatComposer({
   };
   const handleRemoveImport = async (id: string, name: string): Promise<boolean> => {
     const ok = await onRemoveImport(id, name);
-    if (ok) setSelectedImportIds(prev => prev.filter(x => x !== id));
+    if (ok) {
+      setSelectedImportIds(prev => prev.filter(x => x !== id));
+      imgUpload.detachImage(id);
+    }
     return ok;
   };
 
@@ -202,9 +208,10 @@ export function ChatComposer({
   const handleSubmit = async () => {
     if (!canSend) return;
     const raw = text.trim();
+    const libraryImageCount = validSelectedImports.filter(f => isImageUploadFile({ name: f.name, type: f.mediaType })).length;
     const payload = raw || resolveAttachmentFallbackPrompt({
-      imageCount: imgUpload.images.length,
-      fileCount: validSelectedImports.length + validSelectedArtifacts.length,
+      imageCount: imgUpload.images.length + libraryImageCount,
+      fileCount: (validSelectedImports.length - libraryImageCount) + validSelectedArtifacts.length,
     });
     const importRefs = [...imgUpload.images.map(i => i.ref), ...validSelectedImports.map(toImportedFileRef)];
     const ok = await onSend(payload, validSelectedArtifacts, importRefs);
@@ -272,11 +279,14 @@ export function ChatComposer({
           <ChatImportPicker
             importedFiles={importedFiles}
             artifacts={artifacts}
+            pendingImageIds={pendingImageIds}
             selectedImportIds={selectedImportIds}
             selectedArtifactIds={selectedArtifactIds}
             busyKey={importBusyKey}
-            onImportLocalFile={onImportLocalFile}
+            uploading={imgUpload.uploading}
+            onPickLocalFiles={imgUpload.ingestMixedFiles}
             onToggleImport={handleToggleImport}
+            onRemovePendingImage={imgUpload.removeImage}
             onPreviewImport={onPreviewImport}
             onRemoveImport={handleRemoveImport}
             onToggleArtifact={handleToggleArtifact}
@@ -418,28 +428,6 @@ export function ChatComposer({
               )}
               <ChevronDownIcon />
             </button>
-            <input
-              ref={imageInputRef}
-              id="input-chat-images"
-              type="file"
-              accept="image/png,image/jpeg,image/webp,image/gif"
-              multiple
-              style={{ display: "none" }}
-              onChange={e => {
-                const files = e.target.files ? Array.from(e.target.files) : [];
-                e.target.value = "";
-                void imgUpload.addFiles(files);
-              }}
-            />
-            <button
-              type="button"
-              id="btn-chat-image"
-              className="icon-action"
-              disabled={imgUpload.uploading || imgUpload.images.length >= MAX_CHAT_IMAGES}
-              onClick={() => imageInputRef.current?.click()}
-            >
-              <ImageIcon /> 图片{imgUpload.images.length > 0 ? ` (${imgUpload.images.length})` : ""}
-            </button>
             {voiceSttEnabled && (
               <ChatVoiceInputBtn
                 busy={phase3.voiceBusyKey === "transcribe"}
@@ -456,12 +444,13 @@ export function ChatComposer({
               id="btn-chat-attach"
               className="icon-action"
               aria-expanded={fileMenuOpen}
+              disabled={imgUpload.uploading}
               onClick={() => {
                 setFileMenuOpen(prev => !prev);
                 setModelPopOpen(false);
               }}
             >
-              <ClipIcon /> 传文件
+              <ClipIcon /> 附件{attachmentCount > 0 ? ` (${attachmentCount})` : ""}
             </button>
             <button type="button" className="icon-action" onClick={handleTurnTopic}>
               <SplitIcon /> 翻篇

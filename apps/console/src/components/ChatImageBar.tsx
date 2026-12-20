@@ -115,6 +115,12 @@ export function useChatImageUpload(deps: {
     }
   }, [addFiles, addDocuments]);
 
+  const detachImage = useCallback((id: string) => {
+    const target = imagesRef.current.find(i => i.id === id);
+    if (target) URL.revokeObjectURL(target.previewUrl);
+    setImages(prev => prev.filter(i => i.id !== id));
+  }, []);
+
   const removeImage = useCallback((id: string) => {
     const target = imagesRef.current.find(i => i.id === id);
     if (target) {
@@ -178,6 +184,7 @@ export function useChatImageUpload(deps: {
     dragOver,
     addFiles,
     ingestMixedFiles,
+    detachImage,
     removeImage,
     clearImages,
     handlePaste,
