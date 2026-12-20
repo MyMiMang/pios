@@ -1,6 +1,8 @@
 import { useContext, useState } from "react";
 import type { ApprovalId, MissionId, ModelReceipt, RunId } from "@pios/contracts";
 import { formatModelReceiptSummary, formatThinkingLabel } from "../api/catalog.ts";
+import { buildRunDiagnosticSummary } from "../api/chat-format.ts";
+import { copyTextWithFallback } from "../api/skill-bundle-helpers.ts";
 import type { ApprovalDisplay, StreamDraft, UnresolvedEffectItem } from "../api/types.ts";
 import { ChannelDirectory } from "./ChannelDirectory.ts";
 import { MarkdownText } from "./MarkdownText.tsx";
@@ -181,6 +183,61 @@ export function ThinkingIndicator() {
     <div className="thinking-row">
       <span className="thinking-dots" aria-hidden="true"><i /><i /><i /></span>
       <span className="thinking-shimmer">派司正在思考…</span>
+    </div>
+  );
+}
+
+export function ChatErrorBubble({
+  text,
+  failureKey,
+  diagnosticSummary,
+  gmModelLabel,
+  time,
+}: {
+  readonly text: string;
+  readonly failureKey?: string | undefined;
+  readonly diagnosticSummary?: {
+    readonly stage: string;
+    readonly code: string;
+    readonly copyText: string;
+  } | undefined;
+  readonly gmModelLabel?: string | undefined;
+  readonly time?: string | undefined;
+}) {
+  const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
+  const summary = diagnosticSummary ?? buildRunDiagnosticSummary({
+    failureKey: failureKey ?? null,
+    modelLabel: gmModelLabel ?? null,
+    time: time ?? null,
+  });
+
+  const handleCopy = () => {
+    void copyTextWithFallback(summary.copyText).then(ok => {
+      setCopyState(ok ? "copied" : "failed");
+      window.setTimeout(() => setCopyState("idle"), ok ? 1800 : 2000);
+    });
+  };
+
+  return (
+    <div className="msg-error-card" data-error-code={summary.code}>
+      <div className="msg-gm-prose is-error-prose">{text}</div>
+      <div className="err-diag-bar">
+        <details className="err-diag-fold">
+          <summary className="err-diag-summary">查看诊断详情</summary>
+          <div className="err-diag-body">
+            <div><span>所处阶段</span><strong>{summary.stage}</strong></div>
+            <div><span>失败代码</span><code>{summary.code}</code></div>
+          </div>
+        </details>
+        <button
+          type="button"
+          className="btn btn-sm btn-ghost err-diag-copy"
+          data-copy-diagnostic="true"
+          onClick={handleCopy}
+        >
+          {copyState === "copied" ? "已复制" : copyState === "failed" ? "复制失败" : "复制诊断"}
+        </button>
+      </div>
     </div>
   );
 }

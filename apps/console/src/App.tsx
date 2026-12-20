@@ -416,6 +416,7 @@ export function App() {
                     app.setSettingsOpen(true);
                     if (!isDemo) void app.refreshProjection();
                   }}
+                  onOpenTeamPlan={draft => app.setModal({ kind: "createDept", initialDraft: draft })}
                   onShowToast={app.showToast}
                 />
               )}

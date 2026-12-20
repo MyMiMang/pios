@@ -17,7 +17,12 @@ export type MarkdownBlock =
       readonly aligns: readonly MarkdownAlign[];
       readonly rows: readonly (readonly string[])[];
     }
-  | { readonly kind: "list"; readonly ordered: boolean; readonly items: readonly MarkdownListItem[] }
+  | {
+      readonly kind: "list";
+      readonly ordered: boolean;
+      readonly start?: number;
+      readonly items: readonly MarkdownListItem[];
+    }
   | { readonly kind: "paragraph"; readonly lines: readonly string[] };
 
 export function safeHttpUrl(raw: string): string | null {
@@ -48,13 +53,54 @@ function parseTableDivider(line: string): readonly MarkdownAlign[] | null {
   return aligns;
 }
 
+const LIST_ITEM_RE = /^(\s*)(?:([-*•])|(\d+)\.)\s+(.*)$/;
+
+function measureIndent(spaces: string): number {
+  return spaces.replace(/\t/g, "  ").length;
+}
+
+function hasFollowingOrderedItem(
+  lines: readonly string[],
+  fromIdx: number,
+  baseIndent: number,
+): boolean {
+  let j = fromIdx;
+  while (j < lines.length) {
+    const line = lines[j]!;
+    if (!line.trim()) {
+      const next = lines[j + 1];
+      if (!next || !next.trim()) return false;
+      const nm = LIST_ITEM_RE.exec(next);
+      if (!nm) return false;
+      const nIndent = measureIndent(nm[1]!);
+      if (Boolean(nm[3]) && nIndent <= baseIndent) return true;
+      if (nIndent >= baseIndent + 1 || !nm[3]) {
+        j += 1;
+        continue;
+      }
+      return false;
+    }
+    const m = LIST_ITEM_RE.exec(line);
+    if (!m) return false;
+    const indent = measureIndent(m[1]!);
+    const isOrdered = Boolean(m[3]);
+    if (isOrdered && indent <= baseIndent) return true;
+    if (!isOrdered || indent >= baseIndent + 1) {
+      j += 1;
+      continue;
+    }
+    return false;
+  }
+  return false;
+}
+
 function isBlockStarter(lines: readonly string[], idx: number): boolean {
   const line = lines[idx] ?? "";
   const trimmed = line.trim();
   if (!trimmed) return true;
   if (/^```/.test(trimmed) || /^#{1,4}\s+/.test(trimmed)) return true;
   if (/^(?:-{3,}|\*{3,}|_{3,})$/.test(trimmed) || /^>\s?/.test(trimmed)) return true;
-  if (/^\s*(?:[-*•]|\d+\.)\s+/.test(line)) return true;
+  if (LIST_ITEM_RE.test(line)) return true;
   return trimmed.includes("|") && idx + 1 < lines.length && parseTableDivider(lines[idx + 1]!) !== null;
 }
 
@@ -128,18 +174,43 @@ export function parseMarkdownBlocks(source: string): readonly MarkdownBlock[] {
       }
     }
 
-    const listMatch = /^(\s*)(?:([-*•])|(\d+)\.)\s+(.*)$/.exec(raw);
+    const listMatch = LIST_ITEM_RE.exec(raw);
     if (listMatch) {
-      const baseIndent = listMatch[1]!.replace(/\t/g, "  ").length;
+      const baseIndent = measureIndent(listMatch[1]!);
       const ordered = Boolean(listMatch[3]);
+      const parsedStart = listMatch[3] ? Number.parseInt(listMatch[3], 10) : 1;
+      const start = ordered && Number.isFinite(parsedStart) && parsedStart >= 1 ? parsedStart : 1;
       const items: { text: string; children: string[]; childOrdered: boolean }[] = [];
+      let afterBlank = false;
       while (i < lines.length) {
-        const m = /^(\s*)(?:([-*•])|(\d+)\.)\s+(.*)$/.exec(lines[i]!);
+        const curLine = lines[i]!;
+        if (!curLine.trim()) {
+          const nextLine = lines[i + 1];
+          if (!nextLine || !nextLine.trim()) break;
+          const nextM = LIST_ITEM_RE.exec(nextLine);
+          if (!nextM) break;
+          const nextIndent = measureIndent(nextM[1]!);
+          const nextOrdered = Boolean(nextM[3]);
+          const continues = nextIndent >= baseIndent + 1
+            || (nextOrdered === ordered && nextIndent <= baseIndent)
+            || (ordered && !nextOrdered && nextIndent <= baseIndent && hasFollowingOrderedItem(lines, i + 1, baseIndent));
+          if (!continues) break;
+          afterBlank = true;
+          i += 1;
+          continue;
+        }
+        const m = LIST_ITEM_RE.exec(curLine);
         if (!m) break;
-        const indent = m[1]!.replace(/\t/g, "  ").length;
+        const indent = measureIndent(m[1]!);
         const curOrdered = Boolean(m[3]);
         const itemText = m[4] ?? "";
-        if (indent >= baseIndent + 2 && items.length > 0) {
+        const isIndentedChild = indent >= baseIndent + 1 && items.length > 0;
+        const isZeroIndentOrderedChild = ordered
+          && !curOrdered
+          && indent <= baseIndent
+          && items.length > 0
+          && (!afterBlank || hasFollowingOrderedItem(lines, i + 1, baseIndent));
+        if (isIndentedChild || isZeroIndentOrderedChild) {
           const parent = items[items.length - 1]!;
           if (parent.children.length === 0) parent.childOrdered = curOrdered;
           parent.children.push(itemText);
@@ -148,9 +219,10 @@ export function parseMarkdownBlocks(source: string): readonly MarkdownBlock[] {
         } else {
           break;
         }
+        afterBlank = false;
         i += 1;
       }
-      blocks.push({ kind: "list", ordered, items });
+      blocks.push(ordered ? { kind: "list", ordered, start, items } : { kind: "list", ordered, items });
       continue;
     }
 

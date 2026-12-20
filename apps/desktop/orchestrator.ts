@@ -240,10 +240,10 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
       const pick = r.modelSnapshot, provider = pick.provider;
       const triedScopes = new Set<string>(), skippedIds: string[] = [];
       const limit = Math.min(16, runtime.accountCount(provider));
-      let emittedDelta = false, invokedTool = false, limited: RuntimeError | undefined;
+      let emittedDelta = false, invokedTool = false, sameAccountRetries = 0, limited: RuntimeError | undefined;
       // Keep one ledger attempt, brief, gateway and stream. Every transport gets a fresh lease and workspace.
       for (;;) {
-        const session = runtime.createRunSession(binding, triedScopes, skippedIds);
+        const session = runtime.createRunSession(binding, triedScopes, skippedIds, sameAccountRetries);
         const route = session.context.modelRoute;
         currentProxy = session.fixedEgress();
         if (kit && isSpecialistTask) {
@@ -296,9 +296,17 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
           // execute() has awaited drain and released the lease, even on transport failure.
           const code = error instanceof RuntimeError ? error.code : null;
           const reason = error instanceof RuntimeError ? error.reason : null;
-          const isTransient = error instanceof RuntimeError && (reason === "upstream_unavailable" ||
-            reason === "transport_failed" || reason === "request_timeout" || reason === "incomplete_stream" ||
-            reason === "connection_reset" || reason === "socket_timeout");
+          const canRetrySame = reason === "cli_closed" || reason === "acp_incomplete" || reason === "empty_response";
+          const isTransient = error instanceof RuntimeError && (canRetrySame || reason === "upstream_unavailable" ||
+            reason === "connection_reset" || reason === "incomplete_stream" || reason === "transport_failed" ||
+            reason === "request_timeout" || reason === "socket_timeout");
+          if (canRetrySame && sameAccountRetries < 1 && !emittedDelta && !invokedTool && !live.pending.size &&
+            !live.controller.signal.aborted && store.getRun(r.id).state === "running" &&
+            !runtime.hasCandidate(pick, new Set([...triedScopes, route.accountScope]), names.length > 0)) {
+            // Keep the current account eligible for this one retry; cool it down only if the retry fails.
+            sameAccountRetries++;
+            continue;
+          }
           if (error instanceof RuntimeError && (code === "quota_exhausted" || code === "rate_limited")) {
             runtime.markCooldown(provider, route.accountScope, code, error.retryAfterMs);
             if (limited?.code !== "quota_exhausted") limited = error;
@@ -355,18 +363,28 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
           const orig = store.getMessage(r.target.messageId);
           const origRole = store.getRoleVersion(orig.executiveRoleVersionId);
           const targetRoleId = origRole.kind !== "executive" ? origRole.roleId : undefined;
-          let replyToId: MessageId | undefined = orig.ephemeral ? undefined : orig.id;
+          const origAnswered = store.getMessageResult(orig.id).outputs.length > 0;
+          const originalText = orig.content.trim();
+          const attachmentPlaceholder = ["请查看我发送的图片", "请查看我附带的文件", "请查看我发送的图片和附带的文件"];
+          let carryOriginal = !origAnswered;
+          let replyToId: MessageId | undefined = origAnswered && !orig.ephemeral ? orig.id : undefined;
           for (const nextText of queuedTexts) {
             try {
+              const prefix = "\n\n补充上下文（上一条尚未回答）：";
+              const context = carryOriginal && !attachmentPlaceholder.includes(originalText)
+                ? originalText.slice(0, Math.max(0, 40_000 - nextText.length - prefix.length)).trim() : "";
               const submitted = submitMessage({
                 clientId: "followup-" + randomUUID(),
-                content: nextText,
+                content: context ? nextText + prefix + context : nextText,
                 segmentId: orig.segmentId,
+                ...(orig.ephemeral ? { ephemeral: true } : {}),
                 ...(!targetRoleId && orig.targetMissionId ? { targetMissionId: orig.targetMissionId } : {}),
                 ...(targetRoleId ? { targetRoleId } : {}),
                 ...(replyToId ? { replyToId } : {}),
+                ...(carryOriginal ? { attachments: orig.attachments, ...(orig.importedFiles ? { importedFiles: orig.importedFiles } : {}) } : {}),
               });
-              replyToId = submitted.id;
+              carryOriginal = false;
+              replyToId = orig.ephemeral ? undefined : submitted.id;
             } catch { /* ignore if segment switched or closed */ }
           }
         }

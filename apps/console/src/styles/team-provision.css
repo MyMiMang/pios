@@ -258,3 +258,99 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Inline team plan card rendered inside chat markdown */
+
+.team-plan-card {
+  margin: 10px 0;
+  padding: 13px 15px;
+  border-radius: var(--r-lg);
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.team-plan-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.team-plan-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.team-plan-name {
+  font-size: 14.5px;
+  font-weight: 650;
+  color: var(--text-primary);
+}
+
+.team-plan-charter {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+
+.team-plan-roster {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.team-plan-role {
+  padding: 8px 10px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-canvas);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.team-plan-role-top {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.team-plan-effort {
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+}
+
+.team-plan-role-resp {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.team-plan-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-hairline);
+}
+
+.team-plan-hint {
+  font-size: 12px;
+  color: var(--text-tertiary);
+  line-height: 1.45;
+  flex: 1 1 220px;
+}

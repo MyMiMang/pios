@@ -240,7 +240,14 @@ function usageCounts(u: Obj, prior?: Usage): Usage {
 }
 
 export async function runAcp(ctx: ModelContext, io: AdapterIO, launch: Launch, args: string[], native: boolean) {
-  await withBridge(io, async (access, activate) => {
+  const cacheKey = cliSessionKey(ctx, io);
+  const prior = cacheKey ? io.cliSession?.get(cacheKey) : undefined;
+  let resumed = false, progressed = false, dispatched = false, prompting = false;
+  const bridgeIO = { ...io, tool: (...call: Parameters<typeof io.tool>) => {
+    progressed = true;
+    return io.tool(...call);
+  } };
+  const turn = (previous?: string) => withBridge(bridgeIO, async (access, activate) => {
     await runChild(ctx, io, launch, args, async client => {
       const init = object(await client.request("initialize", { protocolVersion: 1, clientCapabilities: {} }));
       ensure(init.protocolVersion === 1, "bad_acp_version");
@@ -255,16 +262,15 @@ export async function runAcp(ctx: ModelContext, io: AdapterIO, launch: Launch, a
       const agyMeta: Obj = {};
       if (appendSystem) agyMeta.systemPrompt = { append: systemText };
       if (native && access && hasAntigravityMeta(init)) agyMeta.eagerMcpServers = [product.productId];
-      const cacheKey = cliSessionKey(ctx, io);
-      const prior = cacheKey ? io.cliSession?.get(cacheKey) : undefined;
-      const params = { cwd: ctx.workspaceRoot, mcpServers: access ? [mcp(access)] : [] };
-      let resumed = false;
-      if (prior && cacheKey) {
+      const params = { cwd: ctx.workspaceRoot, mcpServers: access ? [mcp(access)] : [],
+        ...(Object.keys(agyMeta).length > 0 ? { _meta: { antigravity: agyMeta } } : {}) };
+      resumed = false;
+      if (previous && cacheKey) {
         if (isObj(init.agentCapabilities) && init.agentCapabilities.loadSession === true) {
           try {
-            const loaded = object(await client.request("session/load", { ...params, sessionId: prior }));
-            ensure(loaded.sessionId == null || loaded.sessionId === prior, "wrong_acp_session", "denied");
-            await select(client, loaded, prior, ctx, io.account.channel);
+            const loaded = object(await client.request("session/load", { ...params, sessionId: previous }));
+            ensure(loaded.sessionId == null || loaded.sessionId === previous, "wrong_acp_session", "denied");
+            await select(client, loaded, previous, ctx, io.account.channel);
             resumed = true;
           } catch {
             ctx.abortSignal.throwIfAborted();
@@ -274,11 +280,9 @@ export async function runAcp(ctx: ModelContext, io: AdapterIO, launch: Launch, a
         if (!resumed) io.cliSession?.delete(cacheKey);
       }
       let sessionId: string;
-      if (resumed && prior) sessionId = prior;
+      if (resumed && previous) sessionId = previous;
       else {
-        const created = object(await client.request("session/new", {
-          ...params, ...(Object.keys(agyMeta).length > 0 ? { _meta: { antigravity: agyMeta } } : {}),
-        }));
+        const created = object(await client.request("session/new", params));
         sessionId = text(created.sessionId);
         await select(client, created, sessionId, ctx, io.account.channel);
       }
@@ -289,7 +293,8 @@ export async function runAcp(ctx: ModelContext, io: AdapterIO, launch: Launch, a
       for (const img of io.images) initialPrompt.push({ type: "image", data: img.base64, mimeType: img.mediaType });
       let counts: Usage | undefined;
       activate();
-      io.dispatched(false);
+      if (!dispatched) { io.dispatched(false); dispatched = true; }
+      prompting = true;
       const allowedTools = new Set(io.tools.map(t => t.name));
       const cachedCalls = new Map<string, Obj>();
       let currentPrompt: Obj[] = initialPrompt;
@@ -319,21 +324,33 @@ export async function runAcp(ctx: ModelContext, io: AdapterIO, launch: Launch, a
           if (u.sessionUpdate === "agent_message_chunk" && isObj(u.content) &&
             u.content.type === "text" && typeof u.content.text === "string") {
             if (u.content.text.trim().length > 0) emittedText = true;
+            if (u.content.text) progressed = true;
             io.delta(u.content.text);
           }
           if (u.sessionUpdate === "usage_update") counts = usageCounts(u, counts);
         }));
-        const shouldRecover = native && attempt < MAX_RECOVERY_TURNS && !emittedText && rejectedBuiltin &&
+        const shouldRecover = native && attempt < MAX_RECOVERY_TURNS && rejectedBuiltin &&
           !io.terminal() && !ctx.abortSignal.aborted &&
-          (final.stopReason === "end_turn" || final.stopReason === "cancelled");
+          (final.stopReason === "cancelled" || (!emittedText && final.stopReason === "end_turn"));
         if (!shouldRecover) break;
         currentPrompt = [{ type: "text", text: buildRecoveryPrompt(io.tools, lastRejectedName) }];
       }
       if (final.stopReason !== "end_turn")
         throw classifyQuotaSignal(final.error) ?? new RuntimeError("acp_incomplete", "unavailable");
+      prompting = false;
       if (isObj(final.usage)) counts = usageCounts(final.usage, counts);
       io.observed(final.modelId, null, counts);
       if (cacheKey) io.cliSession?.set(cacheKey, sessionId);
     }, access);
   });
+  try { await turn(prior); }
+  catch (error) {
+    if (!resumed || !prompting || !cacheKey || !(error instanceof RuntimeError) ||
+      !["cli_closed", "acp_incomplete", "cli_request_rejected", "cli_failed"].includes(error.reason)) throw error;
+    io.cliSession?.delete(cacheKey);
+    // The old bridge has drained. Never replay a delivered delta or a dispatched host call.
+    if (progressed || io.terminal() || ctx.abortSignal.aborted) throw error;
+    io.assertLive();
+    await turn();
+  }
 }

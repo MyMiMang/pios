@@ -115,7 +115,7 @@ export function SettingsGeneralPanel({
         <div className="set-row">
           <div>
             <div className="set-row-name">本机操控</div>
-            <div className="set-row-desc">允许经你确认后操作这台电脑；发现鼠标冲突会自动停手。</div>
+            <div className="set-row-desc">标准模式下每次操作前需你确认，开启「完全权限」后可直接操作本机应用；发现鼠标冲突会自动停手。</div>
           </div>
           <button
             type="button"

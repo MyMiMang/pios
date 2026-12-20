@@ -7,8 +7,8 @@ import type {
 export const COVER_TEXT: Readonly<Record<FullAccessCover, { readonly name: string; readonly help: string }>> = {
   builtinBrowser: { name: "内置浏览器", help: "派司和成员查资料、操作网页，不用再单独批准" },
   assistantDesktop: { name: "助理电脑", help: "派司和成员在 PiOS 自己的虚拟桌面里干活" },
-  hostControl: { name: "操作你这台电脑", help: "派司和成员可以代替你动鼠标键盘" },
-  toolApprovals: { name: "工具类的确认", help: "平时要你点头的工具操作，自动放行" },
+  hostControl: { name: "操作本机应用与桌面", help: "派司和成员可直接操作你这台电脑上的应用、鼠标和键盘" },
+  toolApprovals: { name: "本机项目读写与工具操作", help: "可直接读写本机任意项目与目录、复用本机 Git/SSH 登录态并自动放行工具操作" },
   computerApprovals: { name: "电脑类的确认", help: "操作电脑前要你点头的步骤，自动放行" },
   orgApprovals: { name: "小组与成员调整的确认", help: "调整小组和成员前要你点头的步骤，自动放行" },
 };
@@ -20,8 +20,8 @@ export const ASK_TEXT: Readonly<Record<FullAccessAsk, { readonly name: string; r
 
 export const GUARD_TEXT: Readonly<Record<FullAccessGuard, { readonly name: string; readonly help: string }>> = {
   secure_input: { name: "系统密码框和锁屏", help: "一律不碰，并马上通知你" },
-  credentials: { name: "密钥等敏感信息", help: "不读取、不外传" },
-  app_isolation: { name: "两套软件互不相通", help: "PiOS 与电脑上原有的旧版桌面助理，数据和目录始终隔开" },
+  credentials: { name: "明文密钥与敏感凭据", help: "严禁读取或外传明文密钥、令牌等敏感凭据" },
+  app_isolation: { name: "软件自身核心数据红线", help: "PiOS 软件自身核心数据与电脑上既有独立软件目录始终隔离保护，绝不越界改动" },
   captcha_login: { name: "网站登录和验证码", help: "停下来，等你本人接管" },
 };
 

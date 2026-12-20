@@ -43,8 +43,14 @@ async function* frames(child: ChildProcessWithoutNullStreams) {
   if (buffer.trim()) yield parse(buffer);
 }
 
+export function cliTimeoutMs(timeoutMs: number, thinking?: string | null): number {
+  if (timeoutMs < 60_000) return timeoutMs;
+  return thinking === "high" ? 240_000 : thinking === "xhigh" || thinking === "max" ? 420_000 : timeoutMs;
+}
+
 export function rpcClient(child: ChildProcessWithoutNullStreams, io: Pick<AdapterIO, "timeoutMs" | "toolWaitMs">,
-  signal: AbortSignal) {
+  signal: AbortSignal, thinking?: string | null) {
+  const timeoutMs = cliTimeoutMs(io.timeoutMs, thinking);
   const input = frames(child);
   let serial = 0;
   const write = (row: Obj) => {
@@ -65,11 +71,11 @@ export function rpcClient(child: ChildProcessWithoutNullStreams, io: Pick<Adapte
         const start = performance.now(), prior = io.toolWaitMs();
         const expire = () => {
           const credit = Math.min(300_000, io.toolWaitMs() - prior);
-          const remaining = io.timeoutMs + credit - (performance.now() - start);
+          const remaining = timeoutMs + credit - (performance.now() - start);
           if (remaining > 0) timer = setTimeout(expire, Math.ceil(remaining));
           else reject(new RuntimeError("cli_timeout", "unavailable"));
         };
-        timer = setTimeout(expire, io.timeoutMs);
+        timer = setTimeout(expire, timeoutMs);
       });
       const row = await Promise.race([input.next(), closed]);
       ensure(!row.done, "cli_closed", "unavailable");
@@ -145,7 +151,7 @@ async function childProcess(ctx: ModelContext, io: AdapterIO, launch: Launch, ar
   try {
     await once(child, "spawn");
     io.assertLive();
-    await operate(rpcClient(child, io, ctx.abortSignal));
+    await operate(rpcClient(child, io, ctx.abortSignal, ctx.modelRoute.sent.thinking));
   } catch (err) {
     ctx.abortSignal.throwIfAborted();
     if (err instanceof RuntimeError) throw err;

@@ -16,6 +16,7 @@ import {
   type BrowserFrame, type BrowserPort, type DesktopHandle, type ToolEngines, type ToolKit,
 } from "../../packages/tools/src/index.ts";
 import type { ChatApprovals } from "./chat-approvals.ts";
+import { hostAppDefinition, hostPermissionsGuide, invokeHostApp } from "./host-app-tools.ts";
 import type { createLearning } from "./learning.ts";
 import type { HostTool } from "./tool-definitions.ts";
 
@@ -111,6 +112,7 @@ export function createChatTools(
   learning: LearningService,
   engines: ToolEngines,
   imports?: ToolKit["imports"],
+  channelKind?: (provider: string) => string | undefined,
 ): ChatToolsService {
   const wsTools = createPiWorkspaceTools();
   const wsMap = new Map<string, PiWorkspaceToolSpec>(wsTools.map(t => [t.name, t]));
@@ -180,6 +182,7 @@ export function createChatTools(
       description: "向本机前台窗口发送单次受控键鼠动作（受本机操控开关、确认门禁与安全底线约束）。",
       inputSchema: schema(inputSchema, ["kind"]),
     },
+    hostAppDefinition,
   ];
 
   const allChatDefinitions: readonly ToolDefinition[] = Object.freeze([
@@ -197,6 +200,7 @@ export function createChatTools(
       if (d.name === "pi.attachment.read" && options?.hasAttachments === false) return false;
       if (d.name.startsWith("pi.browser.")) return browser;
       if (d.name.startsWith("pi.desktop.")) return desktop;
+      if (d.name === hostAppDefinition.name) return host && process.platform === "darwin";
       if (d.name.startsWith("pi.host.")) return host;
       return true;
     }));
@@ -244,7 +248,8 @@ export function createChatTools(
       const boundRoot = workspaceConfig.resolvedDir();
       const tmp = join(writerRoot, "pi-tmp", ctx.execSessionId);
       try {
-        const value = await wsSpec.execute(boundRoot, args, ctx.abortSignal, tmp);
+        const value = await wsSpec.execute(boundRoot, args, ctx.abortSignal, tmp,
+          ctx.role.kind === "executive" ? { fullAccess: store.fullAccessState().enabled, writerRoot } : undefined);
         return { value };
       } catch (error) {
         if (ctx.abortSignal.aborted) throw error;
@@ -291,14 +296,15 @@ export function createChatTools(
         return { value: { ok: false, denied: true, reason: "invalid_attachment_id" } };
       }
       const rawOffset = args.offsetChars === undefined ? 0 : args.offsetChars;
-      const rawMax = args.maxChars === undefined ? 12_000 : args.maxChars;
+      const tightPage = channelKind?.(run.modelSnapshot.provider) === "antigravity";
+      const rawMax = args.maxChars === undefined ? (tightPage ? 5_500 : 12_000) : args.maxChars;
       if (typeof rawOffset !== "number" || !Number.isSafeInteger(rawOffset) || rawOffset < 0) {
         return { value: { ok: false, denied: true, reason: "invalid_offset_chars" } };
       }
       if (typeof rawMax !== "number" || !Number.isSafeInteger(rawMax) || rawMax < 1) {
         return { value: { ok: false, denied: true, reason: "invalid_max_chars" } };
       }
-      const maxChars = Math.min(rawMax, 24_000);
+      const maxChars = Math.min(rawMax, tightPage ? 8_000 : 24_000);
       try {
         const currentMsg = store.getMessage(run.target.messageId);
         const scopedRefs = new Map<string, ImportedFileRef>();
@@ -337,36 +343,19 @@ export function createChatTools(
           const ch = fullText.charCodeAt(start);
           if (ch >= 0xdc00 && ch <= 0xdfff) start += 1;
         }
-        // Keep each page safely under stream-bridge's 32 KiB UTF-8 tool-result limit so pagination never loses chars.
-        const maxChunkJsonBytes = 26_000;
+        // Count the JSON envelope as well as text; some CLI clients truncate successful tool results.
+        const maxChunkJsonBytes = tightPage ? 7_500 : 26_000;
+        const page = (end: number) => ({ id: ref.id, name: ref.name, mediaType: ref.mediaType, sizeBytes: ref.sizeBytes,
+          totalChars: fullText.length, offsetChars: start, returnedChars: end - start, hasMore: end < fullText.length,
+          nextOffsetChars: end < fullText.length ? end : null, content: fullText.slice(start, end) });
         let end = Math.min(fullText.length, start + maxChars);
-        let content = fullText.slice(start, end);
-        while (end > start + 1 && Buffer.byteLength(JSON.stringify(content), "utf8") > maxChunkJsonBytes) {
-          const curBytes = Buffer.byteLength(JSON.stringify(content), "utf8");
-          const shrink = Math.max(1, Math.floor((end - start) * (maxChunkJsonBytes / curBytes) * 0.94));
-          end = Math.min(end - 1, start + shrink);
-          content = fullText.slice(start, end);
-        }
-        if (end > start && end < fullText.length) {
-          const prev = fullText.charCodeAt(end - 1);
-          if (prev >= 0xd800 && prev <= 0xdbff) {
-            end = end > start + 1 ? end - 1 : Math.min(fullText.length, end + 1);
-            content = fullText.slice(start, end);
-          }
-        }
-        return {
-          value: {
-            id: ref.id,
-            name: ref.name,
-            mediaType: ref.mediaType,
-            sizeBytes: ref.sizeBytes,
-            totalChars: fullText.length,
-            offsetChars: start,
-            returnedChars: content.length,
-            hasMore: end < fullText.length,
-            nextOffsetChars: end < fullText.length ? end : null,
-            content,
-          },
+        for (;;) {
+          if (end > start && end < fullText.length && /[\ud800-\udbff]/u.test(fullText.charAt(end - 1)))
+            end += end === start + 1 ? 1 : -1;
+          const value = page(end), bytes = Buffer.byteLength(JSON.stringify(value), "utf8");
+          if (bytes <= maxChunkJsonBytes) return { value };
+          if (end <= start + 2) throw new RuntimeError("attachment_page_too_large", "bad_request");
+          end = Math.min(end - 1, start + Math.max(1, Math.floor((end - start) * maxChunkJsonBytes / bytes * 0.94)));
         };
       } catch (error) {
         if (ctx.abortSignal.aborted) throw error;
@@ -496,12 +485,17 @@ export function createChatTools(
       }
     }
 
+    if (name === hostAppDefinition.name) return invokeHostApp(args, ctx.abortSignal, () => store.toolsPolicy().hostControl,
+      () => requireApproval(run, name, args, ctx.abortSignal));
+
     if (name === "pi.host.screen" || name === "pi.host.input") {
       if (!store.toolsPolicy().hostControl) return { value: { ok: false, denied: true, reason: "host_disabled" } };
-      if (!engines.host) return { value: { ok: false, denied: true, reason: "host_unavailable" } };
       const driver = engines.host;
-      const release = driver.reserve?.() ?? (() => {});
+      if (!driver || driver.available?.() === false)
+        return { value: { ok: false, denied: true, reason: "host_unavailable", permissionsGuide: hostPermissionsGuide } };
+      let release: (() => void) | undefined;
       try {
+        release = driver.reserve?.();
         if (driver.refresh) await driver.refresh(ctx.abortSignal, false);
         const focus = driver.inspect();
         if (name === "pi.host.screen") {
@@ -509,7 +503,7 @@ export function createChatTools(
           const screen = await driver.screen(focus.generation, ctx.abortSignal);
           return { value: { application: focus.application, title: focus.title, display: screen.display, elements: screen.elements } };
         }
-        const action = parseInput(args);
+        const action = parseInput(args, { allowScroll: true, allowClipboard: true });
         checkFocus(focus, action);
         if (!(await requireApproval(run, name, args, ctx.abortSignal))) return { value: { ok: false, denied: true, reason: "owner_denied" } };
         if (driver.refresh) await driver.refresh(ctx.abortSignal, true);
@@ -519,12 +513,14 @@ export function createChatTools(
         return { value: await driver.input(action, rechecked.generation, ctx.abortSignal) };
       } catch (error) {
         if (ctx.abortSignal.aborted) throw error;
+        const guide = error instanceof Error && /host_unavailable|permission|accessibility|screen[_ ]recording|not_authorized/i.test(error.message)
+          ? { permissionsGuide: hostPermissionsGuide } : {};
         if (error instanceof RuntimeError || error instanceof ToolError) {
-          return { value: { ok: false, denied: true, code: error.code, reason: error.message, error: safeErrorText(error) } };
+          return { value: { ok: false, denied: true, code: error.code, reason: error.message, error: safeErrorText(error), ...guide } };
         }
-        return { value: { ok: false, error: safeErrorText(error) } };
+        return { value: { ok: false, error: safeErrorText(error), ...guide } };
       } finally {
-        release();
+        release?.();
       }
     }
 

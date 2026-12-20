@@ -104,7 +104,8 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     const hindsight = memory = createManagedHindsight(writer, store, runtime, hindsightFixture);
     const learning = createLearning(store, semantic ?? hindsight.adapter, { writer, kit });
     stopExpiry = learning.observeExpiry();
-    const chatTools = createChatTools(writer.root, store, piWorkspace, approvals, learning, resolvedEngines, kit.imports);
+    const chatTools = createChatTools(writer.root, store, piWorkspace, approvals, learning, resolvedEngines, kit.imports,
+      provider => runtime.view().channels.find(c => c.id === provider)?.kind);
 
     const orchestrator = controller = createCompanyOrchestrator(store, runtime, [], kit, learning, piSkills, {
       prompts: piPrompts, sessions: piSessions, workspace: piWorkspace, chatTools, approvals,

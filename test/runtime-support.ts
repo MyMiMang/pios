@@ -91,7 +91,7 @@ export function environment(t: TestContext, options: { program?: RuntimeFiles["p
   const store = openCompanyWithWriter(writer);
   close = store.close;
   const runtime = createRuntime(store.instanceId, options.program ? { ...files, program: options.program } : files, options.timeout);
-  return { store, f, runtime, files };
+  return { store, f, runtime, files, writer };
 }
 export async function configure(runtime: Runtime, channel: ChannelDefinition, proxyId: string | null = null) {
   const put = await runtime.change({ kind: "channel.put", channel, expectedRevision: runtime.view().revision });

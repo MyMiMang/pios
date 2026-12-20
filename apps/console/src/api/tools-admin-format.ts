@@ -219,7 +219,7 @@ export function formatEngineCapabilityText(
         available: true,
         tone: "ok",
         badge: "已安装",
-        detail: "已安装独立本机驱动（默认关闭，每次动作前需你单次确认）",
+        detail: "已安装独立本机驱动（默认关闭，标准模式下每次动作前需你单次确认；在「常规」开启完全权限后可直接操作本机应用）",
       }
     : {
         available: false,

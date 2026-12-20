@@ -69,14 +69,14 @@ export function createRuntime(instanceId: string, files: RuntimeFiles, timeoutMs
       }
     });
   }
-  function start(binding: RunBinding, excludeScopes?: ReadonlySet<string>, failoverFrom?: readonly string[]) {
+  function start(binding: RunBinding, excludeScopes?: ReadonlySet<string>, failoverFrom?: readonly string[], sameAccountRetry = 0) {
     binding.assertLive();
     binding.abortSignal.throwIfAborted();
     const account = accounts.acquire(binding.run.modelSnapshot, excludeScopes, binding.tools.length > 0);
     try {
       const adapter = adapters.require(account.channel.kind);
       const key = workspaceSession(binding.run.execSessionId, failoverFrom?.length);
-      const attempt = files.attempt(hash([instanceId, key]));
+      const attempt = files.attempt(hash(sameAccountRetry ? [instanceId, key, String(sameAccountRetry)] : [instanceId, key]));
       try {
         const ctx = issue(instanceId, binding, {
           adapter, account, attempt, files, timeoutMs, assertLive: binding.assertLive, stop: new AbortController(), cliSessions,

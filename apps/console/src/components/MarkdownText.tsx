@@ -1,10 +1,20 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import type { ModelPick } from "@pios/contracts";
+import type { ChannelOption } from "../api/catalog.ts";
 import { parseMarkdownBlocks, safeHttpUrl } from "../api/markdown-parse.ts";
 import { openExternalUrl } from "../api/native-bridge.ts";
 import { copyTextWithFallback } from "../api/skill-bundle-helpers.ts";
+import { parseTeamPlanBlock } from "../api/team-plan-card.ts";
+import type { TeamProvisionDraft } from "../api/team-templates.ts";
+import { TeamPlanInlineCard } from "./TeamPlanInlineCard.tsx";
+
+const EMPTY_MODEL_PICK: ModelPick = { provider: "", model: "", thinking: null, fast: false };
 
 interface MarkdownTextProps {
   readonly text: string;
+  readonly onOpenTeamPlan?: ((draft: TeamProvisionDraft) => void) | undefined;
+  readonly teamPlanChannels?: readonly ChannelOption[] | undefined;
+  readonly teamPlanFallbackModel?: ModelPick | undefined;
 }
 
 const INLINE_PATTERN = /(`[^`\n]+`|\[[^\]\n]+\]\([^)\n]+\)|\*\*[^*\n]+?\*\*|~~[^~\n]+?~~|\*(?!\s)[^*\n]+?(?<!\s)\*)/;
@@ -105,7 +115,12 @@ function renderLinesWithBreaks(lines: readonly string[]): ReactNode {
   ));
 }
 
-export function MarkdownText({ text }: MarkdownTextProps) {
+export function MarkdownText({
+  text,
+  onOpenTeamPlan,
+  teamPlanChannels,
+  teamPlanFallbackModel,
+}: MarkdownTextProps) {
   const blocks = parseMarkdownBlocks(text);
   if (blocks.length === 0) return null;
 
@@ -121,8 +136,23 @@ export function MarkdownText({ text }: MarkdownTextProps) {
             if (block.level === 3) return <h5 key={key} className={cls}>{renderInline(block.text)}</h5>;
             return <h6 key={key} className={cls}>{renderInline(block.text)}</h6>;
           }
-          case "code":
+          case "code": {
+            if (block.lang.trim().toLowerCase() === "pios-team-plan" && onOpenTeamPlan) {
+              const parsedPlan = parseTeamPlanBlock(block.code);
+              if (parsedPlan) {
+                return (
+                  <TeamPlanInlineCard
+                    key={key}
+                    plan={parsedPlan}
+                    channels={teamPlanChannels ?? []}
+                    fallbackModel={teamPlanFallbackModel ?? EMPTY_MODEL_PICK}
+                    onOpen={onOpenTeamPlan}
+                  />
+                );
+              }
+            }
             return <CodeFence key={key} lang={block.lang} code={block.code} />;
+          }
           case "hr":
             return <hr key={key} className="md-hr" />;
           case "quote":
@@ -151,23 +181,29 @@ export function MarkdownText({ text }: MarkdownTextProps) {
               </div>
             );
           case "list": {
-            const ListTag = block.ordered ? "ol" : "ul";
-            return (
-              <ListTag key={key} className={block.ordered ? "md-ol" : "md-ul"}>
-                {block.items.map((item, li) => {
-                  const SubTag = item.childOrdered ? "ol" : "ul";
-                  return (
-                    <li key={li}>
-                      {renderInline(item.text)}
-                      {item.children.length > 0 && (
-                        <SubTag className={item.childOrdered ? "md-ol" : "md-ul"}>
-                          {item.children.map((sub, si) => <li key={si}>{renderInline(sub)}</li>)}
-                        </SubTag>
-                      )}
-                    </li>
-                  );
-                })}
-              </ListTag>
+            const listContent = block.items.map((item, li) => {
+              const SubTag = item.childOrdered ? "ol" : "ul";
+              return (
+                <li key={li}>
+                  {renderInline(item.text)}
+                  {item.children.length > 0 && (
+                    <SubTag className={item.childOrdered ? "md-ol" : "md-ul"}>
+                      {item.children.map((sub, si) => <li key={si}>{renderInline(sub)}</li>)}
+                    </SubTag>
+                  )}
+                </li>
+              );
+            });
+            return block.ordered ? (
+              <ol
+                key={key}
+                start={block.start && block.start > 1 ? block.start : undefined}
+                className="md-ol"
+              >
+                {listContent}
+              </ol>
+            ) : (
+              <ul key={key} className="md-ul">{listContent}</ul>
             );
           }
           case "paragraph":

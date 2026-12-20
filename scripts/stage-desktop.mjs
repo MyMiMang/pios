@@ -10,7 +10,7 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 const desktopRuntime = join(root, "apps/desktop/src-tauri/runtime");
 const files = [
   ...["sidecar", "host", "hindsight", "commands", "learning", "evolution-reflect", "orchestrator", "dispatch", "supervisor", "stream",
-    "subscription", "gateway", "tool-dispatch", "tool-definitions", "brief", "chat-approvals", "chat-tools", "diff",
+    "subscription", "gateway", "tool-dispatch", "tool-definitions", "brief", "chat-approvals", "chat-tools", "host-app-tools", "diff",
     "routines", "voice", "ext-channels"]
     .map(x => "apps/desktop/" + x + ".ts"),
   ...["index", "catalog", "protocol", "guard", "memory-model", "failover", "policy", "settings", "session", "transport", "api-request",

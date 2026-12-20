@@ -6,12 +6,14 @@ import type {
 import { findCatalogModel, type ChannelOption } from "../api/catalog.ts";
 import { resolveAttachmentFallbackPrompt } from "../api/chat-format.ts";
 import { buildMissionSupervisionSummary, buildRoleNameMap } from "../api/supervision-format.ts";
+import type { TeamProvisionDraft } from "../api/team-templates.ts";
 import type { ConsoleProjection, StreamDraft } from "../api/types.ts";
 import type { Phase3Actions } from "../state/usePhase3Actions.ts";
 import type { PiSessionActions } from "../state/usePiSessionActions.ts";
 import { ChatApprovalInline } from "./ChatApprovalInline.tsx";
 import {
-  InlineConfirmCard, ModelReceiptBar, StreamingReplyCard, ThinkingIndicator, UnresolvedEffectCard,
+  ChatErrorBubble, InlineConfirmCard, ModelReceiptBar, StreamingReplyCard, ThinkingIndicator,
+  UnresolvedEffectCard,
 } from "./ChatCards.tsx";
 import { ChatComposer } from "./ChatComposer.tsx";
 import { VolumeIcon } from "./Icons.tsx";
@@ -49,6 +51,7 @@ interface ChatViewProps {
   readonly onGoFiles: () => void;
   readonly onSetReplyMission: (id: MissionId | null) => void;
   readonly onOpenModelSettings: () => void;
+  readonly onOpenTeamPlan?: ((draft: TeamProvisionDraft) => void) | undefined;
   readonly onShowToast: (msg: string) => void;
 }
 
@@ -78,6 +81,7 @@ export function ChatView({
   onGoFiles,
   onSetReplyMission,
   onOpenModelSettings,
+  onOpenTeamPlan,
   onShowToast,
 }: ChatViewProps) {
   const [sending, setSending] = useState(false);
@@ -323,10 +327,21 @@ export function ChatView({
                       {item.isPending ? (
                         <ThinkingIndicator />
                       ) : item.isError ? (
-                        <div className="msg-gm-prose is-error-prose">{item.text}</div>
+                        <ChatErrorBubble
+                          text={item.text}
+                          failureKey={item.failureKey}
+                          diagnosticSummary={item.diagnosticSummary}
+                          gmModelLabel={item.gmModelLabel}
+                          time={item.time}
+                        />
                       ) : (
                         <div className="msg-gm-prose">
-                          <MarkdownText text={item.text} />
+                          <MarkdownText
+                            text={item.text}
+                            onOpenTeamPlan={onOpenTeamPlan}
+                            teamPlanChannels={channels}
+                            teamPlanFallbackModel={gmRoute}
+                          />
                         </div>
                       )}
 

@@ -47,14 +47,18 @@ export function checkFocus(v: Focus, action?: InputAction) {
     guard(d && action.x < d.width && action.y < d.height, "display_changed");
   }
 }
-export const inputSchema = {
-  kind: { type: "string", enum: ["click", "type", "hotkey", "clipboard"] },
+const baseInputFields = {
   x: numberSchema, y: numberSchema, display: textSchema, text: textSchema, keys: { type: "array", items: textSchema },
 };
-export const desktopInputSchema = {
-  kind: { type: "string", enum: ["click", "type", "hotkey", "scroll"] },
-  x: numberSchema, y: numberSchema, display: textSchema, text: textSchema, keys: { type: "array", items: textSchema },
+const scrollFields = {
   direction: { type: "string", enum: ["up", "down", "left", "right"] }, amount: numberSchema,
+};
+const workerInputSchema = { ...baseInputFields, kind: { type: "string", enum: ["click", "type", "hotkey", "clipboard"] } };
+export const inputSchema = {
+  ...baseInputFields, ...scrollFields, kind: { type: "string", enum: ["click", "type", "hotkey", "clipboard", "scroll"] },
+};
+export const desktopInputSchema = {
+  ...baseInputFields, ...scrollFields, kind: { type: "string", enum: ["click", "type", "hotkey", "scroll"] },
 };
 export function parseInput(args: Fields, options: { allowScroll?: boolean; allowClipboard?: boolean } = {}): InputAction {
   const { allowScroll = false, allowClipboard = true } = options;
@@ -145,7 +149,7 @@ export function hostTools(driver: CuaDriver | undefined, capture: (runId: RunId,
       };
     }),
     spec("host.input", "经本人逐次确认后，仅在当前本机目标窗口执行一个动作。坐标为指定屏幕内逻辑坐标。",
-      inputSchema, ["kind"], (a, args) => {
+      workerInputSchema, ["kind"], (a, args) => {
         guard(a.policy().hostControl, "host_disabled");
         const d = requireDriver(), action = parseInput(args);
         const first = structuredClone(d.inspect());

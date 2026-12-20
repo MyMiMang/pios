@@ -4,7 +4,7 @@
 
 - **仓库与分支**：`https://github.com/MyMiMang/pios.git`，主分支 `main` 已与远端完全同步；产品标识 `com.pios.app`，开发版本号 `1.0.0-m1.1`（不启用自动更新）。
 - **交付状态**：**M1–M14 + Milestone C（官方无改版 Pi SDK 1.10.0）+ Phase 1–4 + 真机验收修复 + 全栈深度审计根治修复 + 架构升级第 1–3 阶段（三层监管真状态机、抗断连传输加固、42k 硬不变量、经理大成品真验收、全协议提示词缓存与检查点折叠、四大官方 CLI 同话题原生续聊、卡点主动求助与活空转看门狗升级、Git 独立分支门禁合并与一键回退、建组预配卡、透明只读成果展台及组织驾驶舱总览）**全部合流；本机已离线打包并原子替换 `/Applications/PiOS.app`（arm64 本地签名，未做 Apple 公证），后台服务与 Hindsight 1.3.0 记忆引擎均已核验健康运行。公开/未验/后续规划与永久取消项详见 [产品现状与路线图](ROADMAP.md)。
-- **最新全量门禁（Node `v24.20.0`、`PIOS_OFFLINE=1`）**：Node 单测 **469/469**、Rust 侧车 **17/17**、Clippy **0 警告**、静态检查（487 文件 ≤ 600 行、零 `any`）、物理隔离检查（482 文件/19 签名/10 禁用端口）、全仓类型检查、前端构建、`stage:desktop`（零符号链接）与 `git diff --check` 全绿。
+- **最新全量门禁（Node `v24.20.0`、`PIOS_OFFLINE=1`）**：Node 单测 **498/498**、Rust 侧车 **17/17**、Clippy **0 警告**、静态检查（495 文件 ≤ 600 行、零 `any`）、物理隔离检查（490 文件/19 签名/10 禁用端口）、全仓类型检查、前端拆包构建（首屏 `454.32 kB`，0 条 >500 kB 告警）、`stage:desktop`（零符号链接）与 `git diff --check` 全绿。
 - **硬红线速查**：仅 `packages/pi-adapter/src/*.ts` 允许导入未修改的官方 Pi SDK，其余业务包零第三方运行期依赖；设置页严守 6 个一级入口；SQLite 保持 v1–v8 不可变历史仅允许追加新版本；永久取消预算/花销控制与 Gemini 网页逆向；所有测试严守隔离临时目录、绝不碰真实生产数据。
 
 > 注：下文早期的 M5/M4/M3/M7a 阶段说明作为历史协议与接线契约保留；凡涉及当前产品形态、设置页结构、工具链就绪度、真机验证证据与实操步骤，均以本节「接手速览」、[路线图](ROADMAP.md) 与文末「当前交付状态、实测证据与接手清单」为准（覆盖旧段落中「待补齐 Rust 工具链」「未验真机 Hindsight/Docker」等历史表述）。执行边界见 [架构](ARCHITECTURE.md)，模块归属见 [模块地图](MODULES.md)，来源与边界见 [来源记录](THIRD_PARTY_AND_PROVENANCE.md)。
@@ -498,6 +498,12 @@ M7a 只交后端。M7b 在首次引导与「设置 › 模型与渠道」共用�
 - **组长无冲突秒批扩权与工具按需轻载**：`packages/runtime/src/policy.ts`、`apps/desktop/{tool-definitions,gateway,brief,chat-tools,orchestrator}.ts` 新增仅部门负责人（`head`）可用的扁平零 `anyOf` 工具 `task.approve_scope`（复用 `hard-guard` 与 `partitionNonGitScopes` 校验路径安全及同组并行无冲突，无冲突原子解单并重试放行员工，有冲突零副作用返回冲突清单）；聊天工具按当前/同话题是否存在附件及引擎可用状态按需轻载，严守零删减真实上下文。
 - **前端助理电脑无感体验、岗位脑力档位与按需拆包**：`apps/console/src/state/useDesktopActions.ts`、`api/{desktop-format,tools-admin-format,team-templates}.ts`、`components/{SettingsDesktopPanel,DesktopSidebar,TeamProvisioningForm}.tsx`、`App.tsx`、`styles/shell.css` 实现真实桌面模式首次启动静默只读探测（每 `bootId` 一次、零下载零开机）、绿色「待机就绪 · 按需自动开机」展示与侧边栏状态联动、修正预配卡入口文案为「设置 › 常规」、建组模板按岗位推荐思考档位（`fast` 恒默认 `false`），并将 6 个重型非首屏面板改为 `React.lazy` + `Suspense` 按需拆包，首屏 JS 从 `842.68 kB` 降至 `461.17 kB`（gzip `144.28 kB`），彻底消除 Vite >500 kB chunk 告警。
 
+## 真机核心体验与真·整机完全权限专项整改（2026-12-20）
+
+- **Antigravity 防退化断连与透明诊断（P0-1）**：`packages/runtime/src/acp.ts` 在 `session/load` 同样透传 `_meta.antigravity`（`eagerMcpServers` + `systemPrompt.append`），内置工具被拒后即使已吐前缀仍可自纠最多 2 次，失效续聊在零输出/零工具副作用时自动清缓存并降级 `session/new` 重跑 1 次；`cli-child.ts` 将 `high`/`xhigh`/`max` 思考请求超时放宽至 240s/420s；`chat-tools.ts` 按渠道自适应 `pi.attachment.read` 分页（Antigravity 严格 ≤ 7,500 JSON 字节防截断为 `output.txt`，直连 API 保持 26,000 字节）；`orchestrator.ts` + `runtime/index.ts` 对单账号 CLI 零副作用断连/空回用独立尝试目录自动原地重试 1 次；前端 `ChatErrorBubble` 展示细化错误原因并支持折叠查看与一键复制脱敏诊断摘要。
+- **真·整机完全权限接管与 macOS 应用控制（P0-2）**：`packages/pi-adapter/src/pi-tools.ts` 在 `fullAccess=true` 下打通 `pi.read/write/edit/ls/find/grep/bash` 跨目录整机访问（支持 `~`、macOS `/tmp`/`/var` 目录软链、允许只读硬链仍禁写硬链）并在 `pi.bash` 注入真实 `HOME` 与白名单非敏感开发变量（`USER`/`SSH_AUTH_SOCK`/`GH_HOST`/`PATH` 等，严禁透传任何密钥变量），同时死守明文凭据/私钥/Keychain/PiOS 实时库/外部产品库禁写红线，标准模式 100% 保持原隔离；`host-cua.ts` + `host-app-tools.ts` 为 `pi.host.input` 开放 `scroll`，新增 macOS `pi.host.app`（`list`/`open`/`activate`/`clipboard_read`，受敏感应用与剪贴板脱敏拦截）并在权限缺失时返回可操作引导 `hostPermissionsGuide`。
+- **追问防丢图、Markdown 续号与无工作区规划分组卡（P1-1 / P2-1）**：`orchestrator.ts` + `brief.ts` 在 CLI `run.steer` 打断未回答带图消息时透传 `importedFiles`/`attachments` 并取消对未回答占位文本（如「请查看我发送的图片」）生成空 `reply`；`markdown-parse.ts` + `MarkdownText.tsx` 修复有序列表遇嵌套无序子项或空行重置为 `1.` 的问题并支持 `<ol start>`；新增 `team-plan-card.ts` + `TeamPlanInlineCard.tsx`，派司在未绑定工作区时亦可输出 `` ```pios-team-plan `` 交互卡片一键拉起预配弹窗。
+
 ## 当前交付状态、实测证据与接手清单（2026-12-20）
 
 ### 1. 发布与分支状态
@@ -506,8 +512,8 @@ M7a 只交后端。M7b 在首次引导与「设置 › 模型与渠道」共用�
 
 ### 2. 已验证项与实测证据
 - **全量离线自动化门禁（Node `v24.20.0`、`PIOS_OFFLINE=1`）**：
-  - `npm run build -w @pios/console`（首屏 `461.17 kB` / gzip `144.28 kB`，**0 条 >500 kB 告警**）、`npm run stage:desktop`（`1.0.0-m1.1 v24.20.0`，`runtime/node_modules/` 0 符号链接）、`npm run check:static`（490 文件）、`npm run check:isolation`（485 文件；19 签名；10 禁用端口）、`npm run typecheck`、`git diff --check` 全绿。
-  - `PIOS_OFFLINE=1 npm test`：**482 / 482 通过**（0 失败、0 跳过；含 `test/qa-live-fixes.test.ts` 6 项、`test/phase4-desktop-autoscope-and-efficiency.test.ts` 3 项、`test/console-phase4-desktop-ux-and-splitting.test.ts` 4 项及 `test/desktop-status-format.test.ts` 8 项）。
+  - `npm run build -w @pios/console`（首屏 `454.32 kB` / gzip `141.66 kB`，**0 条 >500 kB 告警**）、`npm run stage:desktop`（`1.0.0-m1.1 v24.20.0`，`runtime/node_modules/` 0 符号链接）、`npm run check:static`（495 文件）、`npm run check:isolation`（490 文件；19 签名；10 禁用端口）、`npm run typecheck`、`git diff --check` 全绿。
+  - `PIOS_OFFLINE=1 npm test`：**498 / 498 通过**（0 失败、0 跳过；含新增 `test/pios-live-overhaul-backend.test.ts` 8 项与 `test/console-live-overhaul-frontend.test.ts` 6 项全栈回归）。
   - Rust 离线门禁（`apps/desktop/src-tauri`）：`cargo test --offline` **17 / 17 通过**、`cargo clippy --all-targets --offline -- -D warnings` **0 警告**。
 - **真实本机实装 `/Applications/PiOS.app` 7 大套件端到端全功能真机验收（全部 100% 通过）**：
   1. **助理电脑零误报 + Agent 自动开机全链路**：冷启动完全权限 `unavailable: []` 零误报；无需人工点「检查环境」或「开机」，聊天直调 `pi.desktop.screen` **10.5 秒自动拉起真实 Docker `trycua/cua-ubuntu:0.2.0` 容器并读出桌面窗口**；实时画面票据 `desktop.view`、零宿主机挂载双向文件互传 `desktop.files.*`（推→列→拉全文一致→删）、人工接管/交回、干净关机回到 `ready` 且关机后仍零误报。

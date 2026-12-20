@@ -85,7 +85,7 @@ export function SettingsFullAccessCard({ actions, onNavigateTools }: SettingsFul
             {full && <span className={`tag${on ? " tag-warn" : ""}`} data-fa-badge="true">{unconfirmed ? "未确认" : on ? "已开" : "未开"}</span>}
           </div>
           <p className="fa-desc">
-            打开后，派司与成员用浏览器、助理电脑、操作本机，以及平时需要你点头的操作都会自动放行，随时可以一键关回。
+            打开后，派司与成员可直接读写本机任意项目与目录、复用本机 Git/SSH 登录态并操作本机应用，浏览器、助理电脑与常规确认均自动放行，随时可以一键关回。
           </p>
         </div>
         {full && (
@@ -112,7 +112,7 @@ export function SettingsFullAccessCard({ actions, onNavigateTools }: SettingsFul
       {full && on && !unconfirmed && (
         <>
           <div className="notice-box ok" data-fa-still-asks="true">
-            已开启。{full.stillAsks.map(a => ASK_TEXT[a].name).join("、")}仍会先问你；密码框、敏感信息、两套软件隔离、网站登录和验证码这四条底线照旧拦着。
+            已开启。派司与成员现可直接读写本机任意项目与目录、复用本机 Git/SSH 登录态并操作本机应用；{full.stillAsks.map(a => ASK_TEXT[a].name).join("、")}仍会先问你，锁屏与密码框、明文密钥、软件自身核心数据以及网站登录/验证码红线照旧拦着。
           </div>
           {full.unavailable.length > 0 && (
             <div className="fa-unavail" data-fa-unavailable="true">

@@ -8,6 +8,7 @@ import { bootstrapConsoleHost } from "../api/client.ts";
 import { resolveAttachmentFallbackPrompt } from "../api/chat-format.ts";
 import { isConsoleApiError } from "../api/ipc-errors.ts";
 import { saveBase64File } from "../api/native-bridge.ts";
+import type { TeamProvisionDraft } from "../api/team-templates.ts";
 import type {
   ConsoleProjection, HostGateStatus, NavView, SettingsTab, ThemePref,
 } from "../api/types.ts";
@@ -26,7 +27,7 @@ import { useToolsAdminActions } from "./useToolsAdminActions.ts";
 
 export type ActiveModal =
   | null
-  | { readonly kind: "createDept" }
+  | { readonly kind: "createDept"; readonly initialDraft?: TeamProvisionDraft }
   | { readonly kind: "hire"; readonly departmentId: DepartmentId }
   | { readonly kind: "editRole"; readonly roleId: RoleId }
   | { readonly kind: "retireRole"; readonly roleId: RoleId }

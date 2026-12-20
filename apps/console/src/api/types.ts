@@ -33,6 +33,12 @@ export interface ChatItem {
   readonly approvalId?: ApprovalId;
   readonly isPending?: boolean;
   readonly isError?: boolean;
+  readonly failureKey?: string;
+  readonly diagnosticSummary?: {
+    readonly stage: string;
+    readonly code: string;
+    readonly copyText: string;
+  };
 }
 
 export interface StreamDraft {

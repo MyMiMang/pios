@@ -109,9 +109,142 @@ export function formatRunFailureText(failureKey: string | null | undefined): str
       return "该成员遇到前置依赖阻塞，已上报直属组长协调处理。";
     case "blocker_ambiguous_spec":
       return "该成员发现任务需求细节有歧义，已向直属组长求助澄清。";
+    case "cli_timeout":
+      return "本地模型工具思考或等待响应超时，请稍后重试；若正在使用极高思考，可适当调低思考深度后再试。";
+    case "cli_closed":
+    case "cli_failed":
+      return "本地模型工具进程中途意外退出或重启，未能拿到完整回复，请重试一次。";
+    case "cli_request_rejected":
+      return "本地模型工具拒绝了本次请求，请检查模型配置或稍后重试。";
+    case "domain.bad_request":
+      return "本轮工具调用参数未通过校验导致中断，请重试或换一种方式补充说明。";
+    case "tool_denied":
+      return "模型尝试调用未授权的工具被安全策略拦截，请重试一次。";
     default:
       return "刚才连接模型渠道时没能拿到完整回复，请前往「设置 › 模型与连接」检查渠道或账号状态后再试。";
   }
+}
+
+export interface RunDiagnosticSummary {
+  readonly stage: string;
+  readonly code: string;
+  readonly headline: string;
+  readonly copyText: string;
+}
+
+const SAFE_FAILURE_CODE_RE = /^[a-z0-9._-]{1,48}$/i;
+const SAFE_TIME_RE = /^[\d:./\-\sT+Z]{1,32}$/;
+const SAFE_RUN_ID_RE = /^[a-z0-9_-]{4,64}$/i;
+const SECRET_PREFIX_RE = /^(?:sk|pk|ghp|gho|ghu|xox|eyJ|AIza)[-_A-Za-z0-9]{8,}$/;
+const SENSITIVE_INLINE_RE = /(?:Bearer\s+\S+|(?:sk|pk|ghp|gho|ghu|xox|eyJ|AIza)[-_A-Za-z0-9]{8,}|(?:\/[^\s/]+){2,}|~\/[^\s]+|[A-Za-z]:\\[^\s]+|(?:token|secret|password|apikey|api_key)\s*[=:]\s*\S+)/gi;
+
+function sanitizeFailureCode(raw: string | null | undefined): string {
+  const trimmed = raw?.trim() ?? "";
+  if (!trimmed || SECRET_PREFIX_RE.test(trimmed)) return "unknown";
+  return SAFE_FAILURE_CODE_RE.test(trimmed) ? trimmed : "unknown";
+}
+
+function resolveFailureStage(code: string): string {
+  switch (code) {
+    case "cli_timeout":
+    case "cli_closed":
+    case "cli_failed":
+    case "cli_request_rejected":
+    case "acp_incomplete":
+      return "本地模型工具执行";
+    case "domain.bad_request":
+    case "tool_denied":
+    case "role_requires_tools":
+      return "工具调用校验";
+    case "login_required":
+    case "unauthorized":
+    case "quota_exhausted":
+    case "rate_limited":
+    case "model_unavailable":
+    case "unsupported_option":
+    case "stale_thinking":
+      return "模型渠道与鉴权";
+    case "proxy_unavailable":
+    case "request_timeout":
+    case "upstream_unavailable":
+    case "transport_failed":
+    case "connection_reset":
+    case "socket_timeout":
+    case "tls_error":
+    case "incomplete_stream":
+      return "网络与传输通道";
+    case "context_too_long":
+    case "context_budget_exceeded":
+      return "上下文容量检查";
+    case "empty_response":
+      return "模型响应解析";
+    case "cancelled":
+      return "手动中止";
+    case "stalled":
+    case "approval_timeout":
+    case "unknown_effects":
+    case "policy_violation":
+    case "restart_interrupted":
+    case "circuit_open":
+    case "turn_limit":
+    case "read_only_spin":
+    case "blocker_scope_request":
+    case "blocker_dependency":
+    case "blocker_ambiguous_spec":
+      return "任务执行监管";
+    default:
+      return "对话执行";
+  }
+}
+
+function sanitizeLabelField(raw: string | null | undefined, maxLen: number): string | null {
+  const cleaned = (raw ?? "")
+    .replace(/[\u0000-\u001f\u007f]+/g, " ")
+    .replace(SENSITIVE_INLINE_RE, "[已脱敏]")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!cleaned) return null;
+  return cleaned.slice(0, maxLen);
+}
+
+function sanitizeTimeField(raw: string | null | undefined): string | null {
+  const trimmed = raw?.trim() ?? "";
+  return trimmed && SAFE_TIME_RE.test(trimmed) ? trimmed : null;
+}
+
+function sanitizeRunIdField(raw: string | null | undefined): string | null {
+  const trimmed = raw?.trim() ?? "";
+  if (!trimmed || SECRET_PREFIX_RE.test(trimmed) || !SAFE_RUN_ID_RE.test(trimmed)) return null;
+  return trimmed.slice(0, 16);
+}
+
+export function buildRunDiagnosticSummary(input: {
+  readonly failureKey?: string | null;
+  readonly modelLabel?: string | null;
+  readonly time?: string | null;
+  readonly runId?: string | null;
+}): RunDiagnosticSummary {
+  const code = sanitizeFailureCode(input.failureKey);
+  const stage = resolveFailureStage(code);
+  const headline = formatRunFailureText(code === "unknown" ? null : code);
+  const model = sanitizeLabelField(input.modelLabel, 64);
+  const time = sanitizeTimeField(input.time);
+  const shortRunId = sanitizeRunIdField(input.runId);
+  const lines = [
+    "PiOS 诊断摘要",
+    `阶段：${stage}`,
+    `失败代码：${code}`,
+    `说明：${headline}`,
+    ...(model ? [`模型：${model}`] : []),
+    ...(time ? [`时间：${time}`] : []),
+    ...(shortRunId ? [`记录：${shortRunId}`] : []),
+  ];
+  return {
+    stage,
+    code,
+    headline,
+    copyText: lines.join("\n"),
+  };
 }
 
 export function resolveMessageOwnerRoleId(

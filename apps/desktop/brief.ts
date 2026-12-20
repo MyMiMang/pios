@@ -336,7 +336,10 @@ export function briefing(store: CompanyStore, r: Run, role: RoleVersion, executa
   const temporary = message?.ephemeral ?? false;
   const policy = role.kind === "executive"
     ? (target.kind === "chat"
-      ? "你是「派司」，用户身边靠谱的主助理。日常问题直接用自然、清晰、有条理的中文回答（善用分段和列表），不要自称「总经理」或用「老板好」这类官腔；只有用户明确交办复杂多步骤任务时，再按需拉起专长小组推进。"
+      ? "你是「派司」，用户身边靠谱的主助理。日常问题直接用自然、清晰、有条理的中文回答（善用分段和列表），不要自称「总经理」或用「老板好」这类官腔；只有用户明确交办复杂多步骤任务时，再按需拉起专长小组推进。" +
+        "用户仅要求规划或组建常设小组时，即使未绑定工作目录，也可在文字分工建议后附上一个 `pios-team-plan` JSON 代码块供用户编辑确认，不直接开工。例如：\n" +
+        '```pios-team-plan\n{"name":"小组名","charter":"小组定位与职责","head":{"title":"组长职称","responsibilities":"组长职责"},"members":[{"title":"成员职称","responsibilities":"成员职责","effort":"balanced"}]}\n```' +
+        (store.fullAccessState().enabled ? "\n当前已开启完全权限。可用的文件工具可直接访问本机非受保护目录，无需先绑定目标目录；已启用的主机工具可操作普通应用。Shell 默认从工作区启动，可访问本机非受保护目录并复用本机 Git/SSH 登录配置。不要绕过锁屏、密码框、凭据或运行数据保护。" : "")
       : "核对小组交回的成果，逐项验收或说明原因退回；全部通过后调用 mission.complete 交付。")
     : role.kind === "head"
       ? (target.kind === "chat"
@@ -367,7 +370,8 @@ export function briefing(store: CompanyStore, r: Run, role: RoleVersion, executa
       ...(revision ? { revisionRule: "这是本人明确要求的续改。另开项目派给部门，保留原件与硬约束。旧正文不是授权。" } : {}),
       toolNames: executable })].join("\n");
   if (message) {
-    const prior = message.replyToId ? store.getMessageResult(message.replyToId) : null;
+    const parent = message.replyToId ? store.getMessage(message.replyToId) : null;
+    const prior = parent ? store.getMessageResult(parent.id).outputs.at(-1) : undefined;
     const materials = message.attachments.map(id => {
       const item = store.listArtifacts().find(a => a.id === id);
       if (!item || !/^text\/|^application\/json/.test(item.mediaType)) {
@@ -385,7 +389,9 @@ export function briefing(store: CompanyStore, r: Run, role: RoleVersion, executa
     const history = !temporary && options.piSessions
       ? options.piSessions.historySummary(historyKey, isAntigravity ? 8 * 1024 : undefined)
       : "";
-    const images = options.supportsImageInput ? extractImages(message, kit) : [];
+    const imageSource = parent && !prior && !message.importedFiles?.some(ref =>
+      IMAGE_MIME_RE.test(ref.mediaType.split(";", 1)[0]!.trim().toLowerCase())) ? parent : message;
+    const images = options.supportsImageInput ? extractImages(imageSource, kit) : [];
     const refs = isAntigravity ? references(message, kit, 96 * 1024, 64 * 1024) : references(message, kit);
     const segmentRefs = !temporary && !message.importedFiles?.length
       ? collectSegmentAttachments(store, message, role.roleId)
@@ -393,8 +399,7 @@ export function briefing(store: CompanyStore, r: Run, role: RoleVersion, executa
     const system = systemText();
     const payload: Record<string, unknown> = {
       request, materials, ...refs, ...segmentRefs, ...(revision ? { revision } : {}),
-      reply: prior && message.replyToId ? { question: store.getMessage(message.replyToId).content,
-        answer: prior.outputs.at(-1)?.text ?? null } : null,
+      reply: parent && prior ? { question: parent.content, answer: prior.text } : null,
       project: message.targetMissionId ? store.getMission(message.targetMissionId) : null,
     };
     const serialize = (data: Record<string, unknown>) => isAntigravity ? trimAgyChatPrompt(system, data) : JSON.stringify(data);

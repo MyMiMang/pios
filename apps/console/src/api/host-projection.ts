@@ -6,7 +6,9 @@ import type {
 } from "@pios/contracts";
 import { formatVerificationBadge } from "./artifact-showcase-format.ts";
 import { deriveExecutiveModelCatalog, formatModelWithThinking } from "./catalog.ts";
-import { formatRunFailureText, isCancelledRun, isDirectDepartmentMessage } from "./chat-format.ts";
+import {
+  buildRunDiagnosticSummary, formatRunFailureText, isCancelledRun, isDirectDepartmentMessage,
+} from "./chat-format.ts";
 import { collectPrivateScopeOptions } from "./learning-format.ts";
 import { isTaskReassigned, pickEffectiveTaskForRole } from "./supervision-format.ts";
 import {
@@ -322,14 +324,32 @@ export function projectHostSnapshot(params: {
       const latestRun = liveRun ?? resInfo?.runs.at(-1);
       if (latestRun && (latestRun.state === "failed" || latestRun.state === "cancelled")) {
         const cancelled = isCancelledRun(latestRun);
+        const modelLabel = formatModelWithThinking(msg.executiveModelSnapshot, catalog);
+        const timeLabel = fmtHHMM(latestRun.createdAt);
+        const diag = cancelled
+          ? null
+          : buildRunDiagnosticSummary({
+              failureKey: latestRun.failureKey,
+              modelLabel,
+              time: timeLabel,
+              runId: latestRun.id,
+            });
         chat.push({
           id: `err-${msg.id}`,
           messageId: msg.id,
           role: "gm",
-          time: fmtHHMM(latestRun.createdAt),
+          time: timeLabel,
           text: cancelled ? "这条回复已中途停下。" : formatRunFailureText(latestRun.failureKey),
-          gmModelLabel: formatModelWithThinking(msg.executiveModelSnapshot, catalog),
+          gmModelLabel: modelLabel,
           isError: !cancelled,
+          ...(!cancelled && latestRun.failureKey ? { failureKey: latestRun.failureKey } : {}),
+          ...(diag ? {
+            diagnosticSummary: {
+              stage: diag.stage,
+              code: diag.code,
+              copyText: diag.copyText,
+            },
+          } : {}),
         });
       } else if (linkedMission) {
         attachedMissionIds.add(linkedMission.id);

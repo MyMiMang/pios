@@ -35,8 +35,10 @@ export function DepartmentManageDialogs({
   const isOrgModal = Boolean(modal && ORG_MODAL_KINDS.has(modal.kind));
 
   const fallbackModel = pickDefaultModelRoute(channels) ?? data.snapshot.executive.profile.modelRoute;
-  const [provisionDraft, setProvisionDraft] = useState<TeamProvisionDraft>(
-    () => createDraftFromTemplate("engineering", channels, fallbackModel),
+  const [provisionDraft, setProvisionDraft] = useState<TeamProvisionDraft>(() =>
+    modal?.kind === "createDept" && modal.initialDraft
+      ? modal.initialDraft
+      : createDraftFromTemplate("engineering", channels, fallbackModel),
   );
   const [partialDept, setPartialDept] = useState<DepartmentView | null>(null);
   const [createdMemberCount, setCreatedMemberCount] = useState(0);
@@ -72,7 +74,9 @@ export function DepartmentManageDialogs({
       setFormErr(null);
       const fallbackModel = pickDefaultModelRoute(channels) ?? data.snapshot.executive.profile.modelRoute;
       if (modal.kind === "createDept") {
-        setProvisionDraft(createDraftFromTemplate("engineering", channels, fallbackModel));
+        setProvisionDraft(
+          modal.initialDraft ?? createDraftFromTemplate("engineering", channels, fallbackModel),
+        );
         setPartialDept(null);
         setCreatedMemberCount(0);
       } else if (modal.kind === "hire") {
@@ -98,7 +102,12 @@ export function DepartmentManageDialogs({
       dlg.close();
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [modal?.kind, modal && "departmentId" in modal ? modal.departmentId : "", modal && "roleId" in modal ? modal.roleId : ""]);
+  }, [
+    modal?.kind,
+    modal && "departmentId" in modal ? modal.departmentId : "",
+    modal && "roleId" in modal ? modal.roleId : "",
+    modal?.kind === "createDept" ? modal.initialDraft : null,
+  ]);
 
   useEffect(() => {
     const dlg = dlgRef.current;
