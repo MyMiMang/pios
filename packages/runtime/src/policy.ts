@@ -5,7 +5,7 @@ import type { RunContext } from "./protocol.ts";
 
 const employee = ["artifact.submit", "artifact.revise", "artifact.read", "task.report_blocker", "approval.request", "skill.read"];
 const department = ["staffing.assign", "role.configure", "role.retire", "task.depend", "task.review", "task.retry",
-  "task.reassign", "task.cancel_subtask", "incident.escalate", "incident.resolve",
+  "task.reassign", "task.cancel_subtask", "task.approve_scope", "incident.escalate", "incident.resolve",
   "artifact.review", "artifact.read", "task.report", "task.view", "skill.read"];
 const project = ["department.assign", "role.configure", "task.review", "task.retry", "task.cancel_subtask",
   "incident.escalate", "incident.resolve", "artifact.read", "mission.complete", "mission.view", "skill.read"];

@@ -35,12 +35,17 @@ async function bounded<T>(task: Promise<T>, ms: number, onLate?: () => void): Pr
 }
 
 // One state owner per host boot. Pushes/polls queue one trailing cache read, not another write.
-function sessionFor(api: DesktopTransport | undefined, onAvailability: () => Promise<void>) {
+export function createDesktopSession(
+  api: DesktopTransport | undefined,
+  onAvailability: () => Promise<void>,
+  allowAutoCheck = true,
+) {
   let snapshot = INITIAL;
   let epoch = 0;
   let active = false;
   let reading = false;
   let queued = false;
+  let autoChecked = false;
   const listeners = new Set<() => void>();
   const publish = (patch: Partial<Snapshot>) => {
     snapshot = { ...snapshot, ...patch };
@@ -56,17 +61,34 @@ function sessionFor(api: DesktopTransport | undefined, onAvailability: () => Pro
     if (changed && (status || next.state !== "unchecked")) void onAvailability().catch(() => {});
   }
 
+  const runSilentAutoCheck = async (own: number) => {
+    if (!active || !api || own !== epoch) return;
+    try {
+      const checked = await bounded(api.execute({ kind: "desktop.status", check: true }), 8000);
+      if (!active || own !== epoch || snapshot.pending) return;
+      if (validDesktopStatus(checked)) accept(checked);
+    } catch {
+      // Silent auto-check never surfaces an error banner or blocks manual inspection.
+    }
+  };
+
   const refresh = async () => {
     if (!active || !api) return;
     if (reading || snapshot.pending) { queued = true; return; }
     const own = epoch;
     reading = true;
     queued = false;
+    let triggerAutoCheck = false;
     try {
       const value = await bounded(api.execute({ kind: "desktop.status" }), 8000);
       if (!active || own !== epoch) return;
       if (!validDesktopStatus(value)) throw new ConsoleApiError("identity_mismatch");
       accept(value);
+      if (allowAutoCheck && !autoChecked && value.state === "unchecked"
+        && !value.operation && !value.error && !snapshot.error) {
+        autoChecked = true;
+        triggerAutoCheck = true;
+      }
     } catch {
       if (!active || own !== epoch) return;
       publish({ uncertain: true, screen: snapshot.screen + 1,
@@ -75,6 +97,7 @@ function sessionFor(api: DesktopTransport | undefined, onAvailability: () => Pro
       if (active && own === epoch) {
         reading = false;
         if (queued) void refresh();
+        else if (triggerAutoCheck) void runSilentAutoCheck(own);
       }
     }
   };
@@ -127,6 +150,7 @@ function sessionFor(api: DesktopTransport | undefined, onAvailability: () => Pro
     },
     handleChanged(boot = false) {
       if (boot && active) {
+        autoChecked = false;
         invalidate();
         publish({ ...INITIAL, screen: snapshot.screen + 1 });
       }
@@ -150,8 +174,9 @@ function sessionFor(api: DesktopTransport | undefined, onAvailability: () => Pro
 export function useDesktopActions(transport: ConsoleTransport | null, identity: Identity | null,
   onAvailability: () => Promise<void>) {
   const api = transport?.desktop;
-  const session = useMemo(() => sessionFor(api, onAvailability),
-    [transport, api, identity?.instanceId, identity?.bootId, onAvailability]);
+  const allowAutoCheck = Boolean(transport && transport.mode !== "demo");
+  const session = useMemo(() => createDesktopSession(api, onAvailability, allowAutoCheck),
+    [transport, api, allowAutoCheck, identity?.instanceId, identity?.bootId, onAvailability]);
   const snapshot = useSyncExternalStore(session.subscribe, session.read);
   useLayoutEffect(session.mount, [session]);
   const operation = snapshot.status?.operation;

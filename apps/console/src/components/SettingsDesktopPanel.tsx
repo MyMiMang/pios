@@ -132,24 +132,25 @@ function Machine({ actions, status }: { readonly actions: DesktopActions; readon
   const { badge, help } = desktopText(status);
   const busy = !!actions.pending || !!status.operation;
   const running = status.state === "running";
+  const readyOrRunning = running || status.state === "ready";
   const runtime = ["Docker", "Docker Desktop", "OrbStack", "Podman", "Lima"].find(
     name => name.toLowerCase() === status.runtime?.toLowerCase());
   return (
     <section className="set-card">
       <div className="set-card-title">
         <span>电脑状态{runtime && " · " + runtime}</span>
-        <span className={'tag' + (running ? ' tag-ok' : ' tag-accent')} role="status">{badge}</span>
+        <span className={'tag' + (readyOrRunning ? ' tag-ok' : ' tag-accent')} role="status">{badge}</span>
       </div>
       <div className="set-row-desc">{help}</div>
       {!actions.error && status.error && <div className="notice-box" role="status">{desktopError(status.error)}</div>}
       <div className="ds-row">
-        {status.state === "ready" && <button type="button" className="btn btn-primary" disabled={busy}
-          onClick={() => void actions.run({ kind: "desktop.start" })}>开机</button>}
+        {status.state === "ready" && <button type="button" className="btn btn-soft" disabled={busy}
+          onClick={() => void actions.run({ kind: "desktop.start" })}>手动开机</button>}
         {running && <button type="button" className="btn" disabled={busy}
           onClick={() => void actions.run({ kind: "desktop.stop" })}>关机</button>}
-        <button type="button" className={status.state === "unchecked" ? "btn btn-primary" : "btn btn-soft"}
+        <button type="button" className="btn btn-soft"
           disabled={busy} onClick={() => void actions.run({ kind: "desktop.status", check: true })}>
-          {actions.pending === "desktop.status" ? "正在检查…" : "检查环境"}
+          {actions.pending === "desktop.status" ? "正在检查…" : "重新检查"}
         </button>
       </div>
     </section>

@@ -3,16 +3,15 @@ import { test } from "node:test";
 import { formatEngineCapabilityText } from "../apps/console/src/api/tools-admin-format.ts";
 
 const diagnostic = "内部诊断：测试专用 /private/example?token=fixture";
-const cases = [
+const unavailableCases = [
   ["desktop_runtime_missing", "缺少运行工具", /安装/],
-  ["desktop_unchecked", "尚未检查", /检查环境/],
+  ["desktop_unchecked", "自动检查中", /自动开机|确认助理电脑环境/],
   ["desktop_daemon_unavailable", "服务不可用", /启动|打开/],
   ["desktop_image_not_configured", "缺桌面镜像", /下载/],
-  ["desktop_ready", "可以开机", /开机/],
   ["desktop_running", "已开机", /员工暂时无法操作/],
 ] as const;
 
-for (const [reason, badge, guidance] of cases) {
+for (const [reason, badge, guidance] of unavailableCases) {
   test(`助理电脑：${badge}不等于员工可用`, () => {
     const result = formatEngineCapabilityText("assistantDesktop", { available: false, reason, detail: diagnostic });
     assert.equal(result.available, false);
@@ -22,6 +21,19 @@ for (const [reason, badge, guidance] of cases) {
     assert.doesNotMatch(result.detail, /desktop_|内部诊断|private|fixture/);
   });
 }
+
+test("助理电脑：待机就绪可由派司按需自动开机，且绝不回显宿主诊断", () => {
+  const result = formatEngineCapabilityText("assistantDesktop", {
+    available: false,
+    reason: "desktop_ready",
+    detail: diagnostic,
+  });
+  assert.equal(result.available, true);
+  assert.equal(result.tone, "ok");
+  assert.equal(result.badge, "待机就绪");
+  assert.match(result.detail, /自动开机/);
+  assert.doesNotMatch(result.detail, /desktop_|内部诊断|private|fixture/);
+});
 
 test("能力已就绪时以可用标记为准，不显示宿主诊断", () => {
   for (const reason of [null, "desktop_running"]) {

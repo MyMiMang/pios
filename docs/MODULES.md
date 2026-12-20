@@ -349,3 +349,11 @@ M12b 的状态、参数、密钥处理和倒退进度展示见 [交接](HANDOFF.
 | `packages/platform/src/{git-collab,index}.ts`、`scripts/stage-desktop.mjs` | 零第三方依赖本地 Git 协作模块（严格隔离环境与 `hard-guard` 路径校验、禁止 shell 拼接与任何远程 push）：支持独立 `worktree` 分支准备、差异审验、门禁前校验与合并前生成 `refs/pios/rollback/*` 本地回退点、冲突干净 `merge --abort`、一键本地回退，以及非 Git 目录防重叠分区 `partitionNonGitScopes` |
 | `apps/console/src/api/{chat-format,supervision-format,cockpit-format}.ts`、`apps/console/src/components/{OrganizationCockpitStrip,DepartmentsView}.tsx`、`apps/console/src/App.tsx`、`apps/console/src/styles/cockpit.css` | 补齐 4 项活空转与卡点求助中文文案及工单原因/涉及路径摘要；小组页顶部新增只读组织运行驾驶舱总览条（活跃小组/在岗成员/实时心跳/改派任务/未解决异常/需老板关注与全局权限模式徽标、焦点快捷定位，零阻断验收按钮） |
 | `test/{phase3-blocker-spin-and-git-merge,console-phase3-cockpit-and-blockers}.test.ts` | 卡点求助秒唤经理与并行隔离、只读空转硬升级、真实本地临时 Git 仓独立分支合并/门禁拒合/冲突中止/一键回退与非 Git 冲突校验，以及驾驶舱统计与 SSR 回归 |
+
+## 架构升级第 4 阶段与真机全功能闭环收尾（2026-12-20）
+
+| 位置 | 职责 |
+|---|---|
+| `packages/runtime/src/{settings,index,policy}.ts`、`packages/company/src/runs.ts`、`apps/desktop/{commands,brief,dispatch,supervisor,tool-definitions,gateway,orchestrator,chat-tools}.ts` | 单账号中转 502 不锁死同渠道其余健康模型且不阻塞 `executive.configure` 与 `staffingOptions`；总经理部门视图补全专员子任务与组长复核摘要；故障工单附安全脱敏原因；修复部门任务 `task.retry` 遇漏分验收项的静默死锁（`freshRev` 单次补唤醒 + 缺失编号精准诊断 + `unassignedCriteriaIds`）；新增仅组长可用的无冲突秒批扩权工具 `task.approve_scope`（复用 `partitionNonGitScopes` 与 `hard-guard` 路径防护）；`withUnavailable` 不再将待机就绪/待检助理电脑误报进完全权限不可用列表；聊天工具按附件存在与引擎可用性按需轻载 |
+| `apps/console/src/{App.tsx,state/useDesktopActions.ts,api/{desktop-format,tools-admin-format,team-templates}.ts,components/{SettingsDesktopPanel,DesktopSidebar,TeamProvisioningForm}.tsx,styles/shell.css}` | 助理电脑真实模式下首次启动自动静默只读探测（每 `bootId` 一次、零下载零开机），`ready` 态以绿色「待机就绪 · 自动开机」与克制次要按钮展示、侧边栏同步标明「待机就绪」；建组模板增加按岗位脑力档位推荐且 `fast` 恒默认 `false`；修正预配卡完全权限指路文案为「设置 › 常规」；`App.tsx` 对 6 个重型非首屏面板使用 `React.lazy` + `Suspense` 按需拆包，首屏 JS 从 842.68 kB 降至 461.17 kB（0 条 Vite >500 kB 告警） |
+| `test/{qa-live-fixes,phase4-desktop-autoscope-and-efficiency,console-phase4-desktop-ux-and-splitting,desktop-status-format}.test.ts` | 真机 502 切换/部门重试死锁/安全诊断/脱敏断言、助理电脑免误报与免审批自动开机截屏、`task.approve_scope` 无冲突秒批与冲突/越权/坏路径隔离、聊天工具按需轻载，以及助理电脑友好文案、岗位思考档位推荐与前端拆包 SSR 回归 |

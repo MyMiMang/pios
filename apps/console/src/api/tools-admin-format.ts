@@ -195,8 +195,8 @@ export function formatEngineCapabilityText(
         return { available: false, tone: "muted", badge: "缺少运行工具",
           detail: "没找到运行助理电脑所需的工具，请先安装 Docker Desktop。" };
       case "desktop_unchecked":
-        return { available: false, tone: "muted", badge: "尚未检查",
-          detail: "请在「管理助理电脑」中点「检查环境」，不会自动下载或开机。" };
+        return { available: false, tone: "muted", badge: "自动检查中",
+          detail: "正在确认助理电脑环境（不会自动下载或开机）；就绪后派司按需自动开机。" };
       case "desktop_daemon_unavailable":
         return { available: false, tone: "warn", badge: "服务不可用",
           detail: "连不上本机的桌面服务，请打开运行工具，等它启动后再检查。" };
@@ -204,8 +204,8 @@ export function formatEngineCapabilityText(
         return { available: false, tone: "warn", badge: "缺桌面镜像",
           detail: "请先下载桌面镜像。员工不会改用你的电脑。" };
       case "desktop_ready":
-        return { available: false, tone: "muted", badge: "可以开机",
-          detail: "桌面镜像已准备好，请在「管理助理电脑」中点「开机」。" };
+        return { available: true, tone: "ok", badge: "待机就绪",
+          detail: "桌面镜像已就绪，派司和小组成员需要时会自动开机，无需手动点开。" };
       case "desktop_running":
         return { available: false, tone: "warn", badge: "已开机",
           detail: "员工暂时无法操作这台助理电脑。" };

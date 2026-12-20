@@ -23,7 +23,8 @@ type LearningService = ReturnType<typeof createLearning>;
 
 export interface ChatToolsService {
   readonly specialistHostTools: readonly HostTool[];
-  chatDefinitionsFor(policy: Readonly<{ builtinBrowser: boolean; assistantDesktop: boolean; hostControl: boolean }>): readonly ToolDefinition[];
+  chatDefinitionsFor(policy: Readonly<{ builtinBrowser: boolean; assistantDesktop: boolean; hostControl: boolean }>,
+    options?: Readonly<{ hasAttachments?: boolean }>): readonly ToolDefinition[];
   hasChatTool(name: string): boolean;
   invokeChatTool(ctx: RunContext, run: Run, name: string, args: Obj, fixedProxy: string | null): Promise<ToolReply>;
   reconcilePolicy(policy: Readonly<{ builtinBrowser: boolean; assistantDesktop: boolean }>): Promise<void>;
@@ -187,11 +188,16 @@ export function createChatTools(
   ]);
   const chatToolNames = new Set(allChatDefinitions.map(d => d.name));
 
-  function chatDefinitionsFor(policy: Readonly<{ builtinBrowser: boolean; assistantDesktop: boolean; hostControl: boolean }>): readonly ToolDefinition[] {
+  function chatDefinitionsFor(policy: Readonly<{ builtinBrowser: boolean; assistantDesktop: boolean; hostControl: boolean }>,
+    options?: Readonly<{ hasAttachments?: boolean }>): readonly ToolDefinition[] {
+    const browser = policy.builtinBrowser && (engines.browser?.available?.() ?? true);
+    const desktop = policy.assistantDesktop && (engines.desktop?.available?.() ?? true);
+    const host = policy.hostControl && (engines.host?.available?.() ?? true);
     return Object.freeze(allChatDefinitions.filter(d => {
-      if (d.name.startsWith("pi.browser.")) return policy.builtinBrowser;
-      if (d.name.startsWith("pi.desktop.")) return policy.assistantDesktop;
-      if (d.name.startsWith("pi.host.")) return policy.hostControl;
+      if (d.name === "pi.attachment.read" && options?.hasAttachments === false) return false;
+      if (d.name.startsWith("pi.browser.")) return browser;
+      if (d.name.startsWith("pi.desktop.")) return desktop;
+      if (d.name.startsWith("pi.host.")) return host;
       return true;
     }));
   }

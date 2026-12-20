@@ -2,12 +2,12 @@ import type { DesktopState, DesktopStatus, ErrorCode } from "@pios/contracts";
 import { isSafeServiceAddress } from "./tools-admin-format.ts";
 
 const STATES: Record<DesktopState, readonly [string, string]> = {
-  unchecked: ["待检查", "先检查这台电脑能否运行独立桌面。检查不会下载或开机。"],
+  unchecked: ["自动检查中", "正在确认本机容器环境（不会下载或开机）；镜像就绪后派司需要时会自动开机。"],
   runtime_missing: ["缺少运行工具", "请先安装并打开 Docker Desktop 或 OrbStack，再检查一次。"],
   daemon_unavailable: ["运行工具未就绪", "请打开电脑上的桌面运行工具，等它启动后再检查。"],
   image_missing: ["需要下载", "运行工具已就绪。首次使用需要下载一份桌面镜像，之后可以重复使用。"],
-  ready: ["已关机", "桌面镜像已就绪，开机后就能查看画面。"],
-  running: ["运行中", "关机会保留文件和设置，不会关闭员工使用权限。"],
+  ready: ["待机就绪", "桌面镜像已就绪，派司和小组成员需要时会自动开机，无需你手动操作；如果想自己看画面，随时可手动开机。"],
+  running: ["运行中", "派司和成员正在或随时可使用这台桌面；关机会保留文件和设置，下次需要时会自动开机。"],
 };
 const OPERATIONS = {
   check: "正在检查", prepare: "正在准备", start: "正在开机", stop: "正在关机",

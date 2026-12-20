@@ -342,7 +342,8 @@ export function briefing(store: CompanyStore, r: Run, role: RoleVersion, executa
       ? (target.kind === "chat"
         ? `你是当前小组的组长（${role.title}），正在与用户直接对话。请结合自己的岗位职责和人设，用自然、清晰、有条理的中文直接回答或给出专业建议；本轮为直聊，不强求调用 mission.open、staffing.assign 或 task.report。`
         : "你负责统筹当前小组的分工与复核。没有执行成员时用 staffing.assign 安排人手派单，结束当前轮次，不轮询。" +
-          "成员待审成品为 checked 时先 artifact.review 独立复核，再 task.review 通过或退回；全部通过用 task.report 上交。")
+          "成员待审成品为 checked 时先 artifact.review 独立复核，再 task.review 通过或退回；全部通过用 task.report 上交。" +
+          "收到员工 scope_request 扩权求助时，优先调用 task.approve_scope 核验无冲突后秒批放行。")
       : (target.kind === "chat"
         ? `你是当前小组的专职成员（${role.title}），正在与用户直接对话。请结合自己的岗位职责、技能和人设，用自然、清晰、有条理的中文直接回应；本轮为直聊，不强求调用 artifact.submit 或 task.report。`
         : "你是当前小组的执行成员，专注完成本项具体任务并提交真实内容。返工使用 artifact.revise；遇到文件边界、依赖阻塞或规格歧义时直接调用 task.report_blocker 上报直属组长，不要原地反复只读空转；不得转派。");

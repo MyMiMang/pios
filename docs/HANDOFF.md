@@ -492,25 +492,34 @@ M7a 只交后端。M7b 在首次引导与「设置 › 模型与渠道」共用�
 - **Git 独立分支门禁合并与非 Git 分区**：新增零依赖 `packages/platform/src/git-collab.ts`（登记于 `scripts/stage-desktop.mjs`），全流程禁止 shell 拼接与远程 push，支持独立 `worktree` 分支准备、差异审验、门禁校验、合并前生成 `refs/pios/rollback/*` 本地回退点、冲突干净 `merge --abort`、一键本地回退及 `partitionNonGitScopes` 非 Git 目录冲突检测。
 - **组织驾驶舱只读总览条与新文案**：`apps/console/src/api/{chat-format,supervision-format,cockpit-format}.ts`、`components/{OrganizationCockpitStrip,DepartmentsView}.tsx`、`styles/cockpit.css` 补齐 4 项活空转与卡点求助中文提示及工单原因/涉及路径摘要，并在小组页顶部呈现组织运行态势总览条（活跃小组/在岗成员/实时心跳/改派/异常/权限模式徽标与焦点快捷定位，零阻断验收按钮）。
 
+## 架构升级第 4 阶段 · 助理电脑无感自动就绪、组长无冲突秒批扩权、零降智轻载与前端拆包（2026-12-20）
+
+- **真机实测 5 项根治修复与助理电脑去误报**：`packages/runtime/src/{settings,index}.ts`、`packages/company/src/runs.ts`、`apps/desktop/{commands,brief,dispatch,supervisor,tool-definitions,orchestrator}.ts` 修复单账号中转 502 锁死同渠道其余模型与切换阻塞、补齐总经理视图组内专员分派与复核摘要、为失败工单附安全截断脱敏诊断原因、根治部门任务 `task.retry` 遇漏分验收项的静默死锁（`freshRev` + 缺失编号精准诊断 + `unassignedCriteriaIds`），并在 `withUnavailable` 中不再把按需自动开机的 `desktop_ready`/`desktop_unchecked` 误报进「完全权限不可用」告警。
+- **组长无冲突秒批扩权与工具按需轻载**：`packages/runtime/src/policy.ts`、`apps/desktop/{tool-definitions,gateway,brief,chat-tools,orchestrator}.ts` 新增仅部门负责人（`head`）可用的扁平零 `anyOf` 工具 `task.approve_scope`（复用 `hard-guard` 与 `partitionNonGitScopes` 校验路径安全及同组并行无冲突，无冲突原子解单并重试放行员工，有冲突零副作用返回冲突清单）；聊天工具按当前/同话题是否存在附件及引擎可用状态按需轻载，严守零删减真实上下文。
+- **前端助理电脑无感体验、岗位脑力档位与按需拆包**：`apps/console/src/state/useDesktopActions.ts`、`api/{desktop-format,tools-admin-format,team-templates}.ts`、`components/{SettingsDesktopPanel,DesktopSidebar,TeamProvisioningForm}.tsx`、`App.tsx`、`styles/shell.css` 实现真实桌面模式首次启动静默只读探测（每 `bootId` 一次、零下载零开机）、绿色「待机就绪 · 按需自动开机」展示与侧边栏状态联动、修正预配卡入口文案为「设置 › 常规」、建组模板按岗位推荐思考档位（`fast` 恒默认 `false`），并将 6 个重型非首屏面板改为 `React.lazy` + `Suspense` 按需拆包，首屏 JS 从 `842.68 kB` 降至 `461.17 kB`（gzip `144.28 kB`），彻底消除 Vite >500 kB chunk 告警。
+
 ## 当前交付状态、实测证据与接手清单（2026-12-20）
 
 ### 1. 发布与分支状态
-- **本地主线**：`main` 分支已完成 Phase 1–4、真机修复、全栈深度审计根治修复、Antigravity 1.6.0 协议与大附件修复，以及**架构升级第 1–3 阶段**；本地离线构建并原子替换 `/Applications/PiOS.app`（arm64 本地签名、未做 Apple 公证，`runtime/node_modules/` 零符号链接）。
-- **数据库与隔离红线**：SQLite 已升级至 v8（v1–v7 历史校验和零改动）；`node_modules/@earendil-works/*` 零修改；仅 `packages/pi-adapter/src/*.ts` 允许导入 Pi SDK；零新增运行期 npm/Cargo 依赖；单文件均 ≤ 600 行、零 `any`、零 `dangerouslySetInnerHTML`、零遗留产品标识。
+- **本地主线**：`main` 分支已完成 Phase 1–4、真机修复、全栈深度审计根治修复、Antigravity 1.6.0 协议与大附件修复，以及**架构升级第 1–4 阶段与终极全功能真机验收闭环**；本地离线构建并原子替换 `/Applications/PiOS.app`（arm64 本地签名、未做 Apple 公证，`runtime/node_modules/` 0 符号链接）。
+- **数据库与隔离红线**：SQLite 已升级至 v8（v1–v7 历史校验和零改动）；`node_modules/@earendil-works/*` 零修改；仅 `packages/pi-adapter/src/*.ts` 允许导入 Pi SDK；零新增运行期 npm/Cargo 依赖；单文件均 ≤ 600 行、零 `any`、零 `dangerouslySetInnerHTML`、零原生 `<select>`、零遗留产品标识。
 
 ### 2. 已验证项与实测证据
 - **全量离线自动化门禁（Node `v24.20.0`、`PIOS_OFFLINE=1`）**：
-  - `npm run build -w @pios/console`、`npm run stage:desktop`（`1.0.0-m1.1 v24.20.0`，`runtime/node_modules/` 0 符号链接）、`npm run check:static`（487 文件）、`npm run check:isolation`（482 文件；19 签名；10 禁用端口）、`npm run typecheck`、`git diff --check` 全绿。
-  - `PIOS_OFFLINE=1 npm test`：**469 / 469 通过**（0 失败、0 跳过；含第 3 阶段 `test/phase3-blocker-spin-and-git-merge.test.ts` 3 项与 `test/console-phase3-cockpit-and-blockers.test.ts` 3 项）。
-  - Rust 离线门禁（`apps/desktop/src-tauri`）：`cargo test --offline --locked` **17 / 17 通过**、`cargo clippy --all-targets --offline --locked -- -D warnings` **0 警告**。
-- **真实本机隔离环境实测（全部在 `/private/tmp` 空白工作区完成，零触碰个人目录）**：
-  - **真实 Antigravity 1.6.0 20 工具与大附件全链路在线 E2E**：直连本机受管 Antigravity 1.6.0 与完整 20 项 PiOS 工具目录及真实交接文档，实测一次通过 `eagerMcpServers: ["pios"]` 急切加载、`notifications/roots/list_changed` 零断连、单轮并行 3 笔 `mcp_pios_pi__ls` + `mcp_pios_pi__read` 经串行队列零 `busy` 撞锁执行；并实测 17.2 KB 完整交接文档首屏零截断直出（`truncated: false`），以及未绑定工作目录上传 **140 KB 超大文档**时，真实反重力自动调用 `pi.attachment.read` 跳至末尾读出结尾标记并准确回复（18 秒完成，零审批弹窗、实时日志零 `Bad Request` / 零 `CancelCascadeInvocation`）。
-  - **独立打包运行时实测**：直用 `/Applications/PiOS.app/Contents/Resources/runtime/node` 实跑 ACP 白名单匹配、`.rs/.md` 文本预览、Finder 极简 `PATH` 下 `pi.bash` 调起自带 Node 24、真实 macOS `/usr/bin/say` 冷启动 100ms 竞态打断（2ms）与活跃播报打断（2ms，0 残留 `say`）、目录名含 `pios` 的工作区配置、`.md` 导入读回、带 `?access_token` Webhook 保存、`roleVersionOwners`、话题翻篇/改名/删除，且零创建 `~/.pi` / `~/.agents`。
-  - **编译态控制台无头 Chrome CDP 联调**：用真实编译产物 `apps/console/dist` 对接已打包 `startHost`，实测将 `.md` 文档直接拖入 `.chat-view` 自动上传并显示胶囊与点亮发送按钮、窗口外误拖防跳走、输入 `/` 弹出模板自动补全、全屏设置 6 项入口与原生「选择文件夹」按钮就位，全程 **0 页面异常、0 控制台报错**。
-  - **独立助理电脑与 Hindsight 1.3.0 实机闭环**：前序已验真机 Docker `trycua/cua-ubuntu:0.2.0` 3.7s 开机/RFB 画面/零挂载双向传文件，以及 Hindsight 1.3.0 从零安装单调字节上报与同步中 2.89s 停机零残留。
+  - `npm run build -w @pios/console`（首屏 `461.17 kB` / gzip `144.28 kB`，**0 条 >500 kB 告警**）、`npm run stage:desktop`（`1.0.0-m1.1 v24.20.0`，`runtime/node_modules/` 0 符号链接）、`npm run check:static`（490 文件）、`npm run check:isolation`（485 文件；19 签名；10 禁用端口）、`npm run typecheck`、`git diff --check` 全绿。
+  - `PIOS_OFFLINE=1 npm test`：**482 / 482 通过**（0 失败、0 跳过；含 `test/qa-live-fixes.test.ts` 6 项、`test/phase4-desktop-autoscope-and-efficiency.test.ts` 3 项、`test/console-phase4-desktop-ux-and-splitting.test.ts` 4 项及 `test/desktop-status-format.test.ts` 8 项）。
+  - Rust 离线门禁（`apps/desktop/src-tauri`）：`cargo test --offline` **17 / 17 通过**、`cargo clippy --all-targets --offline -- -D warnings` **0 警告**。
+- **真实本机实装 `/Applications/PiOS.app` 7 大套件端到端全功能真机验收（全部 100% 通过）**：
+  1. **助理电脑零误报 + Agent 自动开机全链路**：冷启动完全权限 `unavailable: []` 零误报；无需人工点「检查环境」或「开机」，聊天直调 `pi.desktop.screen` **10.5 秒自动拉起真实 Docker `trycua/cua-ubuntu:0.2.0` 容器并读出桌面窗口**；实时画面票据 `desktop.view`、零宿主机挂载双向文件互传 `desktop.files.*`（推→列→拉全文一致→删）、人工接管/交回、干净关机回到 `ready` 且关机后仍零误报。
+  2. **独立内置 Chrome 浏览器**：真实隔离档案打开 `https://example.com` 并读出 `Example Domain`，零截图落盘。
+  3. **Hindsight 1.3.0 语义记忆引擎**：真实本机服务 `state: ready`，聊天调用 `pi.memory_remember` 写入偏好后 `memory.search` 精准命中。
+  4. **本机 macOS 语音朗读与打断**：临时开启 `macos_say` 实播并在 **10ms 内即时打断**，配置无损恢复。
+  5. **183 KB 超大文档免审批分页读 + 66.5% 真实提示词缓存命中 + 定时任务立即触发**：183,767 字节文档未绑工作目录直接用 `pi.attachment.read` 读出尾标，实测单轮多步工具调用真实命中 `78,852 / 118,559`（66.5%）缓存 tokens；定时任务 `routine.run_now` 立即触发成功。
+  6. **多人小组端到端协作交付 + 续改自愈 + 前后 Diff**：66 秒 5/5 次运行一次通关（0 失败、0 工单、0 误退回）并产出正式 Markdown 成品；同任务多版本 Diff 与跨项目隔离拒绝均已实测通过；单账号中转 502 秒切同渠道健康模型已实测通过。
+  7. **反重力官方渠道连续原生续聊 + 前端 25/25 视觉巡检**：反重力同话题 2 轮原生续聊（12.0s → 9.0s）精准记住口令；无头 Chrome 巡检 1440 浅/深色、390px 窄屏、按需拆包懒加载全视图、新版助理电脑设置页与新建专长小组预配卡 **25/25 通过，0 控制台报错、0 页面异常、0 横向溢出**。
 
 ### 3. 未验证边界与后续待办
-- **尚未验证**：真实 macOS WKWebView 窗口内手点 `osascript` 选目录/保存对话框、系统隐私设置深链跳转、真实麦克风录音转写、DeepSeek / Codex / Claude Code / OpenCode 真实在线多轮工具调用（Antigravity 1.6.0 已完成 20 工具真实在线 E2E 闭环，实机 GUI 聊天窗口待用户顺手点测）、钉钉/飞书/Telegram 外网实发、Windows/Linux 实机、Apple Developer 正式签名公证，以及前端 Vite >500 kB chunk 拆包（当前 `792 kB` / gzip `232 kB`）。完整路线图与永久取消项见 [ROADMAP.md](ROADMAP.md)。
+- **尚未验证**：真实 macOS WKWebView 窗口内手点 `osascript` 选目录/保存对话框与系统隐私设置深链跳转、本机麦克风真实录音转写、Codex / Claude Code / OpenCode 真实付费在线多轮工具会话（Antigravity 与中转站均已真机实测闭环）、飞书/Telegram 外网实发、Windows/Linux 实机、Apple Developer 正式签名与公证。完整路线图与永久取消项见 [ROADMAP.md](ROADMAP.md)。
 
 ### 4. 新接手开发者 / Agent 复验、打包与推送操作手册
 1. **工具链路径（避免版本踩坑）**：

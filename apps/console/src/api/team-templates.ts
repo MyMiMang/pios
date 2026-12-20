@@ -16,6 +16,7 @@ export const MEMBER_BASIC_TOOL_IDS: readonly string[] = [
 ];
 
 export type TeamTemplateId = "engineering" | "research_writing" | "blank";
+export type ThinkingTierHint = "high" | "medium" | "low";
 
 export interface ProvisionMemberDraft {
   readonly draftId: string;
@@ -47,6 +48,7 @@ interface MemberPresetSeed {
   readonly persona: string;
   readonly toolCaps: readonly string[];
   readonly modelHint: "primary" | "secondary";
+  readonly thinkingHint: ThinkingTierHint;
 }
 
 export interface TeamTemplateSpec {
@@ -60,6 +62,7 @@ export interface TeamTemplateSpec {
   readonly headResponsibilities: string;
   readonly headPersona: string;
   readonly headToolCaps: readonly string[];
+  readonly headThinkingHint: ThinkingTierHint;
   readonly members: readonly MemberPresetSeed[];
 }
 
@@ -75,6 +78,7 @@ export const TEAM_TEMPLATES: readonly TeamTemplateSpec[] = [
     headResponsibilities: "拆解技术方案与接口契约\n协调后端与前端并行推进\n最终代码复核与测试验收",
     headPersona: "架构清晰、务实严谨，先定接口边界再分工，绝不跳过自测验证",
     headToolCaps: ["workspace.list", "workspace.read", "workspace.diff", "sandbox.exec"],
+    headThinkingHint: "high",
     members: [
       {
         key: "eng-backend",
@@ -83,6 +87,7 @@ export const TEAM_TEMPLATES: readonly TeamTemplateSpec[] = [
         persona: "严谨克制、重视数据一致性与错误处理，改动后必跑测试",
         toolCaps: ["workspace.list", "workspace.read", "workspace.diff", "workspace.write", "sandbox.exec"],
         modelHint: "primary",
+        thinkingHint: "medium",
       },
       {
         key: "eng-frontend",
@@ -91,6 +96,7 @@ export const TEAM_TEMPLATES: readonly TeamTemplateSpec[] = [
         persona: "注重细节与易用性，用大白话打磨界面文案，不留视觉遮挡与溢出",
         toolCaps: ["workspace.list", "workspace.read", "workspace.diff", "workspace.write", "browser.open", "browser.snapshot"],
         modelHint: "secondary",
+        thinkingHint: "low",
       },
     ],
   },
@@ -105,6 +111,7 @@ export const TEAM_TEMPLATES: readonly TeamTemplateSpec[] = [
     headResponsibilities: "明确调研提纲与写作目标\n汇总事实核查结果并统筹成稿\n把关逻辑结构与最终交付品质",
     headPersona: "条理清晰、重视事实依据，每个核心结论都要求标清出处",
     headToolCaps: ["workspace.list", "workspace.read", "workspace.diff", "text.count"],
+    headThinkingHint: "high",
     members: [
       {
         key: "rw-researcher",
@@ -113,6 +120,7 @@ export const TEAM_TEMPLATES: readonly TeamTemplateSpec[] = [
         persona: "客观细心、追根溯源，不确定来源的内容如实标注绝不臆造",
         toolCaps: ["workspace.list", "workspace.read", "workspace.write", "browser.open", "browser.snapshot"],
         modelHint: "primary",
+        thinkingHint: "medium",
       },
       {
         key: "rw-editor",
@@ -121,6 +129,7 @@ export const TEAM_TEMPLATES: readonly TeamTemplateSpec[] = [
         persona: "表达克制自然、不打官腔，擅长把专业内容讲清楚",
         toolCaps: ["workspace.list", "workspace.read", "workspace.diff", "workspace.write", "text.count"],
         modelHint: "secondary",
+        thinkingHint: "low",
       },
     ],
   },
@@ -135,6 +144,7 @@ export const TEAM_TEMPLATES: readonly TeamTemplateSpec[] = [
     headResponsibilities: "",
     headPersona: "务实稳重、先对齐目标再协作交付，发现风险及时提醒",
     headToolCaps: ["workspace.list", "workspace.read"],
+    headThinkingHint: "high",
     members: [],
   },
 ];
@@ -155,20 +165,51 @@ export function cloneModelPick(pick: ModelPick): ModelPick {
   };
 }
 
+const THINKING_PREFERENCE_ORDER: Readonly<Record<ThinkingTierHint, readonly string[]>> = {
+  high: ["high", "高", "xhigh", "极高", "max", "最高", "ultra", "深度", "medium", "中"],
+  medium: ["medium", "中", "low", "低", "high", "高"],
+  low: ["low", "低", "minimal", "极低", "medium", "中"],
+};
+
+function resolvePreferredThinkingLevel(
+  levels: readonly string[],
+  defaultThinking: string | null,
+  hint?: ThinkingTierHint,
+): string | null {
+  if (levels.length === 0 || !hint) return defaultThinking;
+  const byLower = new Map<string, string>();
+  for (const lvl of levels) {
+    byLower.set(lvl.trim().toLowerCase(), lvl);
+  }
+  for (const candidate of THINKING_PREFERENCE_ORDER[hint]) {
+    const matched = byLower.get(candidate.toLowerCase());
+    if (matched) return matched;
+  }
+  return defaultThinking;
+}
+
 export function pickTemplateModel(
   channels: readonly ChannelOption[],
   fallback: ModelPick,
   hint: "primary" | "secondary",
+  thinkingHint?: ThinkingTierHint,
 ): ModelPick {
   const flat = channels.flatMap(ch => ch.models.map(m => ({
     provider: ch.id,
     model: m.id,
-    thinking: m.defaultThinking,
-    fast: false,
+    thinkingLevels: m.thinkingLevels,
+    defaultThinking: m.defaultThinking,
   })));
-  if (flat.length === 0) return cloneModelPick(fallback);
-  if (hint === "secondary" && flat.length >= 2) return flat[1]!;
-  return flat[0]!;
+  if (flat.length === 0) {
+    return { ...cloneModelPick(fallback), fast: false };
+  }
+  const chosen = (hint === "secondary" && flat.length >= 2) ? flat[1]! : flat[0]!;
+  return {
+    provider: chosen.provider,
+    model: chosen.model,
+    thinking: resolvePreferredThinkingLevel(chosen.thinkingLevels, chosen.defaultThinking, thinkingHint),
+    fast: false,
+  };
 }
 
 export function createDraftFromTemplate(
@@ -184,7 +225,7 @@ export function createDraftFromTemplate(
     headTitle: spec.headTitle,
     headResponsibilities: spec.headResponsibilities,
     headPersona: spec.headPersona,
-    headModelRoute: pickTemplateModel(channels, fallbackModel, "primary"),
+    headModelRoute: pickTemplateModel(channels, fallbackModel, "primary", spec.headThinkingHint),
     headSkillRefs: [],
     headToolCaps: [...spec.headToolCaps],
     members: spec.members.map(m => ({
@@ -192,7 +233,7 @@ export function createDraftFromTemplate(
       title: m.title,
       responsibilities: m.responsibilities,
       persona: m.persona,
-      modelRoute: pickTemplateModel(channels, fallbackModel, m.modelHint),
+      modelRoute: pickTemplateModel(channels, fallbackModel, m.modelHint, m.thinkingHint),
       toolCaps: [...m.toolCaps],
       skillRefs: [],
     })),
@@ -209,7 +250,12 @@ export function createEmptyMemberDraft(
     title: `专职成员 ${index + 1}`,
     responsibilities: "按组长拆解的任务完成资料整理、初稿撰写或执行核对",
     persona: "细心靠谱、直奔重点，拿不准的细节及时说明",
-    modelRoute: pickTemplateModel(channels, fallbackModel, index > 0 ? "secondary" : "primary"),
+    modelRoute: pickTemplateModel(
+      channels,
+      fallbackModel,
+      index > 0 ? "secondary" : "primary",
+      index > 0 ? "low" : "medium",
+    ),
     toolCaps: ["workspace.list", "workspace.read", "workspace.write"],
     skillRefs: [],
   };

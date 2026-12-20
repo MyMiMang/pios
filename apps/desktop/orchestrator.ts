@@ -137,7 +137,8 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     if (!state.enabled || !caps) return state;
     const unavailable: FullAccessCover[] = [];
     if (!caps.builtinBrowser.available) unavailable.push("builtinBrowser");
-    if (!caps.assistantDesktop.available) unavailable.push("assistantDesktop");
+    if (!caps.assistantDesktop.available && caps.assistantDesktop.reason !== "desktop_ready" &&
+      caps.assistantDesktop.reason !== "desktop_unchecked") unavailable.push("assistantDesktop");
     if (!caps.hostControl.available) unavailable.push("hostControl");
     return Object.freeze({ ...state, unavailable: Object.freeze(unavailable) });
   }
@@ -212,8 +213,10 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
       const isSpecialistTask = role.kind === "specialist" && r.target.kind === "task";
       const specialistExtra = !oneShot && isSpecialistTask && chatTools ? chatTools.specialistHostTools : [];
       const tools = installedTools(oneShot ? [] : [...extra, ...(kit?.catalog() ?? []), ...specialistExtra]);
+      const hasAttachments = Boolean(chat?.importedFiles?.length) || (!ephemeral && !!chat &&
+        store.listSegmentMessages(chat.segmentId, 100).some(m => !m.ephemeral && Boolean(m.importedFiles?.length)));
       const chatDefs = !oneShot && r.target.kind === "chat" && chatTools
-        ? chatTools.chatDefinitionsFor(store.toolsPolicy()) : [];
+        ? chatTools.chatDefinitionsFor(store.toolsPolicy(), { hasAttachments }) : [];
       const names = oneShot ? [] : allowedTools(role, r.target, [...tools.keys(), ...chatDefs.map(d => d.name)]);
       const specs = [
         ...definitions(names.filter(n => !chatTools?.hasChatTool(n) || isSpecialistTask), tools),

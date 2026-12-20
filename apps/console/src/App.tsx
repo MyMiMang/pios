@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { lazy, Suspense, useEffect, useRef } from "react";
 import { PRODUCT_MANIFEST as product } from "@pios/contracts";
 import type { NavView } from "./api/types.ts";
 import { ActionDialogs } from "./components/ActionDialogs.tsx";
@@ -6,20 +6,36 @@ import { DesktopSidebar } from "./components/DesktopSidebar.tsx";
 import { ChannelDirectory } from "./components/ChannelDirectory.ts";
 import { ChatTopicPicker } from "./components/ChatTopicPicker.tsx";
 import { ChatView } from "./components/ChatView.tsx";
-import { DepartmentManageDialogs } from "./components/DepartmentManageDialogs.tsx";
-import { DepartmentsView } from "./components/DepartmentsView.tsx";
-import { FilesView } from "./components/FilesView.tsx";
-import { GrowthView } from "./components/GrowthView.tsx";
 import {
   BrandIcon, ChatIcon, ChevronDownIcon, DeptIcon, FilesIcon,
   GrowthIcon, MoonIcon, SettingsIcon, SunIcon,
 } from "./components/Icons.tsx";
-import { OnboardingView } from "./components/OnboardingView.tsx";
 import { FullAccessBadge } from "./components/FullAccessBadge.tsx";
 import { requestFullAccessFocus } from "./state/full-access-focus.ts";
-import { SettingsWorkbench } from "./components/SettingsWorkbench.tsx";
 import { StartupGate } from "./components/StartupGate.tsx";
 import { useConsoleApp } from "./state/useConsoleApp.ts";
+
+const SettingsWorkbench = lazy(() =>
+  import("./components/SettingsWorkbench.tsx").then(m => ({ default: m.SettingsWorkbench })),
+);
+const DepartmentsView = lazy(() =>
+  import("./components/DepartmentsView.tsx").then(m => ({ default: m.DepartmentsView })),
+);
+const DepartmentManageDialogs = lazy(() =>
+  import("./components/DepartmentManageDialogs.tsx").then(m => ({ default: m.DepartmentManageDialogs })),
+);
+const FilesView = lazy(() =>
+  import("./components/FilesView.tsx").then(m => ({ default: m.FilesView })),
+);
+const GrowthView = lazy(() =>
+  import("./components/GrowthView.tsx").then(m => ({ default: m.GrowthView })),
+);
+const OnboardingView = lazy(() =>
+  import("./components/OnboardingView.tsx").then(m => ({ default: m.OnboardingView })),
+);
+
+const ORG_MODAL_KINDS = new Set(["createDept", "hire", "editRole", "retireRole", "archiveDept"]);
+const VIEW_FALLBACK = <div className="view-loading" role="status">正在加载界面…</div>;
 
 const NAV_ITEMS: readonly { readonly id: NavView; readonly label: string }[] = [
   { id: "chat", label: "聊天" },
@@ -70,14 +86,16 @@ export function App() {
   if (!data.initialized && data.runtimeView) {
     return (
       <>
-        <OnboardingView
-          runtimeView={data.runtimeView}
-          cliStatus={app.modelWorkbench.cliStatus}
-          resolvedTheme={app.resolvedTheme}
-          onToggleTheme={app.toggleLightDark}
-          modelActions={app.modelWorkbench}
-          onInitialize={setup => app.initializeCompany(setup)}
-        />
+        <Suspense fallback={VIEW_FALLBACK}>
+          <OnboardingView
+            runtimeView={data.runtimeView}
+            cliStatus={app.modelWorkbench.cliStatus}
+            resolvedTheme={app.resolvedTheme}
+            onToggleTheme={app.toggleLightDark}
+            modelActions={app.modelWorkbench}
+            onInitialize={setup => app.initializeCompany(setup)}
+          />
+        </Suspense>
         {app.toastMsg && (
           <div className="toast-host" aria-live="polite" aria-atomic="true">
             <div className="toast-pill" onClick={app.dismissToast}>{app.toastMsg}</div>
@@ -110,46 +128,49 @@ export function App() {
   };
 
   const viewTitle = NAV_ITEMS.find(n => n.id === app.view)?.label ?? "聊天";
+  const isOrgModal = Boolean(app.modal && ORG_MODAL_KINDS.has(app.modal.kind));
 
   return (
     <ChannelDirectory.Provider value={data.runtimeView ? { channels: data.runtimeView.channels, accounts: data.runtimeView.accounts } : null}>
       {app.settingsOpen ? (
-        <SettingsWorkbench
-          isDemo={isDemo}
-          activeTab={app.settingsTab}
-          settings={data.settings}
-          runtimeView={data.runtimeView}
-          cliStatus={app.modelWorkbench.cliStatus}
-          modelActions={app.modelWorkbench}
-          toolPolicy={data.toolPolicy}
-          toolCapabilities={data.toolCapabilities}
-          hostDriverStatus={data.hostDriverStatus}
-          skills={data.skills}
-          skillCatalog={data.skillCatalog}
-          mcpExtensions={data.mcpExtensions}
-          policySavingKey={app.policySavingKey}
-          toolsAdmin={app.toolsAdmin}
-          hindsight={app.hindsight}
-          permissions={app.permissions}
-          desktop={app.desktop}
-          piSettings={app.piSettings}
-          phase3={app.phase3}
-          departments={data.snapshot.departments}
-          privateScopes={data.privateScopes}
-          memorySyncSeq={app.memorySyncSeq}
-          memoryBusyId={app.learning.ruleBusyId}
-          company={data.snapshot.company}
-          executive={data.snapshot.executive}
-          themePref={app.themePref}
-          onSelectTab={app.setSettingsTab}
-          onClose={() => app.setSettingsOpen(false)}
-          onToggleSetting={k => void app.toggleSetting(k)}
-          onToggleToolSwitch={k => void app.toggleToolPolicySwitch(k)}
-          onSetTheme={pref => app.setTheme(pref)}
-          onSearchMemory={app.learning.searchHostMemory}
-          onPromoteMemory={app.learning.promoteHostMemory}
-          onRevokeMemory={app.learning.revokeHostMemory}
-        />
+        <Suspense fallback={VIEW_FALLBACK}>
+          <SettingsWorkbench
+            isDemo={isDemo}
+            activeTab={app.settingsTab}
+            settings={data.settings}
+            runtimeView={data.runtimeView}
+            cliStatus={app.modelWorkbench.cliStatus}
+            modelActions={app.modelWorkbench}
+            toolPolicy={data.toolPolicy}
+            toolCapabilities={data.toolCapabilities}
+            hostDriverStatus={data.hostDriverStatus}
+            skills={data.skills}
+            skillCatalog={data.skillCatalog}
+            mcpExtensions={data.mcpExtensions}
+            policySavingKey={app.policySavingKey}
+            toolsAdmin={app.toolsAdmin}
+            hindsight={app.hindsight}
+            permissions={app.permissions}
+            desktop={app.desktop}
+            piSettings={app.piSettings}
+            phase3={app.phase3}
+            departments={data.snapshot.departments}
+            privateScopes={data.privateScopes}
+            memorySyncSeq={app.memorySyncSeq}
+            memoryBusyId={app.learning.ruleBusyId}
+            company={data.snapshot.company}
+            executive={data.snapshot.executive}
+            themePref={app.themePref}
+            onSelectTab={app.setSettingsTab}
+            onClose={() => app.setSettingsOpen(false)}
+            onToggleSetting={k => void app.toggleSetting(k)}
+            onToggleToolSwitch={k => void app.toggleToolPolicySwitch(k)}
+            onSetTheme={pref => app.setTheme(pref)}
+            onSearchMemory={app.learning.searchHostMemory}
+            onPromoteMemory={app.learning.promoteHostMemory}
+            onRevokeMemory={app.learning.revokeHostMemory}
+          />
+        </Suspense>
       ) : (
         <div className="app-shell">
           <aside className="sidebar" aria-label="主导航">
@@ -400,80 +421,86 @@ export function App() {
               )}
 
               {app.view === "departments" && (
-                <DepartmentsView
-                  isDemo={isDemo}
-                  fullAccessEnabled={Boolean(!app.permissions.unconfirmed && app.permissions.full?.enabled)}
-                  data={data}
-                  activeStreams={app.activeStreams}
-                  phase3={app.phase3}
-                  channels={app.executiveChannels}
-                  selectedRoleId={app.selectedRoleId}
-                  mobileDetailOpen={app.mobileDetailOpen}
-                  browserBusyRunId={app.browserBusyRunId}
-                  browserReleaseNotice={app.browserReleaseNotice}
-                  onSelectRole={roleId => {
-                    app.setSelectedRoleId(roleId);
-                    app.setMobileDetailOpen(true);
-                  }}
-                  onMobileBack={() => app.setMobileDetailOpen(false)}
-                  onOpenCreateDept={() => app.setModal({ kind: "createDept" })}
-                  onOpenHire={deptId => app.setModal({ kind: "hire", departmentId: deptId })}
-                  onOpenEditRole={roleId => app.setModal({ kind: "editRole", roleId })}
-                  onOpenRetireRole={roleId => app.setModal({ kind: "retireRole", roleId })}
-                  onOpenArchiveDept={deptId => app.setModal({ kind: "archiveDept", departmentId: deptId })}
-                  onPauseMission={id => void app.pauseMission(id)}
-                  onTakeover={roleId => void app.triggerTakeover(roleId)}
-                  onHostTakeover={roleId => void app.takeoverHostBrowser(roleId)}
-                  onHostRelease={roleId => void app.releaseHostBrowser(roleId)}
-                  onFetchBrowserFrame={app.toolsAdmin.getBrowserFrame}
-                  onUpdateBrowser={(roleId, patch) => void app.updateBrowserScene(roleId, patch)}
-                />
+                <Suspense fallback={VIEW_FALLBACK}>
+                  <DepartmentsView
+                    isDemo={isDemo}
+                    fullAccessEnabled={Boolean(!app.permissions.unconfirmed && app.permissions.full?.enabled)}
+                    data={data}
+                    activeStreams={app.activeStreams}
+                    phase3={app.phase3}
+                    channels={app.executiveChannels}
+                    selectedRoleId={app.selectedRoleId}
+                    mobileDetailOpen={app.mobileDetailOpen}
+                    browserBusyRunId={app.browserBusyRunId}
+                    browserReleaseNotice={app.browserReleaseNotice}
+                    onSelectRole={roleId => {
+                      app.setSelectedRoleId(roleId);
+                      app.setMobileDetailOpen(true);
+                    }}
+                    onMobileBack={() => app.setMobileDetailOpen(false)}
+                    onOpenCreateDept={() => app.setModal({ kind: "createDept" })}
+                    onOpenHire={deptId => app.setModal({ kind: "hire", departmentId: deptId })}
+                    onOpenEditRole={roleId => app.setModal({ kind: "editRole", roleId })}
+                    onOpenRetireRole={roleId => app.setModal({ kind: "retireRole", roleId })}
+                    onOpenArchiveDept={deptId => app.setModal({ kind: "archiveDept", departmentId: deptId })}
+                    onPauseMission={id => void app.pauseMission(id)}
+                    onTakeover={roleId => void app.triggerTakeover(roleId)}
+                    onHostTakeover={roleId => void app.takeoverHostBrowser(roleId)}
+                    onHostRelease={roleId => void app.releaseHostBrowser(roleId)}
+                    onFetchBrowserFrame={app.toolsAdmin.getBrowserFrame}
+                    onUpdateBrowser={(roleId, patch) => void app.updateBrowserScene(roleId, patch)}
+                  />
+                </Suspense>
               )}
 
               {app.view === "files" && (
-                <FilesView
-                  isDemo={isDemo}
-                  data={data}
-                  filesTab={app.filesTab}
-                  selectedArtifactId={app.selectedArtifactId}
-                  selectedImportId={app.selectedImportId}
-                  showDiff={app.fileShowDiff}
-                  mobileDetailOpen={app.mobileDetailOpen}
-                  busyKey={app.toolsAdmin.busyKey}
-                  onChangeTab={app.setFilesTab}
-                  onSelectArtifact={id => {
-                    app.setSelectedArtifactId(id);
-                    app.setMobileDetailOpen(true);
-                  }}
-                  onSelectImport={id => {
-                    app.setSelectedImportId(id);
-                    app.setMobileDetailOpen(true);
-                  }}
-                  onToggleDiff={() => app.setFileShowDiff(!app.fileShowDiff)}
-                  onMobileBack={() => app.setMobileDetailOpen(false)}
-                  onOpenRevise={id => app.setModal({ kind: "revise", artifactId: id })}
-                  onAcceptArtifact={(id, note) => void app.acceptArtifact(id, note)}
-                  onExport={(id, title, mediaType) => void app.exportArtifact(id, title, mediaType)}
-                  onReadArtifact={app.toolsAdmin.readArtifactPreview}
-                  onDiffArtifact={app.piSession.diffArtifact}
-                  onReadImport={app.toolsAdmin.readImportPreview}
-                  onImportLocalFile={app.toolsAdmin.importLocalFile}
-                  onRemoveImport={app.toolsAdmin.removeImportFile}
-                />
+                <Suspense fallback={VIEW_FALLBACK}>
+                  <FilesView
+                    isDemo={isDemo}
+                    data={data}
+                    filesTab={app.filesTab}
+                    selectedArtifactId={app.selectedArtifactId}
+                    selectedImportId={app.selectedImportId}
+                    showDiff={app.fileShowDiff}
+                    mobileDetailOpen={app.mobileDetailOpen}
+                    busyKey={app.toolsAdmin.busyKey}
+                    onChangeTab={app.setFilesTab}
+                    onSelectArtifact={id => {
+                      app.setSelectedArtifactId(id);
+                      app.setMobileDetailOpen(true);
+                    }}
+                    onSelectImport={id => {
+                      app.setSelectedImportId(id);
+                      app.setMobileDetailOpen(true);
+                    }}
+                    onToggleDiff={() => app.setFileShowDiff(!app.fileShowDiff)}
+                    onMobileBack={() => app.setMobileDetailOpen(false)}
+                    onOpenRevise={id => app.setModal({ kind: "revise", artifactId: id })}
+                    onAcceptArtifact={(id, note) => void app.acceptArtifact(id, note)}
+                    onExport={(id, title, mediaType) => void app.exportArtifact(id, title, mediaType)}
+                    onReadArtifact={app.toolsAdmin.readArtifactPreview}
+                    onDiffArtifact={app.piSession.diffArtifact}
+                    onReadImport={app.toolsAdmin.readImportPreview}
+                    onImportLocalFile={app.toolsAdmin.importLocalFile}
+                    onRemoveImport={app.toolsAdmin.removeImportFile}
+                  />
+                </Suspense>
               )}
 
               {app.view === "growth" && (
-                <GrowthView
-                  isDemo={isDemo}
-                  data={data}
-                  hostLearning={app.learning}
-                  phase3={app.phase3}
-                  onSetLearningStatus={(id, st) => void app.setLearningStatus(id, st)}
-                  onTestLearning={id => void app.testLearning(id)}
-                  onAddRule={txt => void app.addRule(txt)}
-                  onToggleRule={id => void app.toggleRule(id)}
-                  onDeleteRule={id => void app.deleteRule(id)}
-                />
+                <Suspense fallback={VIEW_FALLBACK}>
+                  <GrowthView
+                    isDemo={isDemo}
+                    data={data}
+                    hostLearning={app.learning}
+                    phase3={app.phase3}
+                    onSetLearningStatus={(id, st) => void app.setLearningStatus(id, st)}
+                    onTestLearning={id => void app.testLearning(id)}
+                    onAddRule={txt => void app.addRule(txt)}
+                    onToggleRule={id => void app.toggleRule(id)}
+                    onDeleteRule={id => void app.deleteRule(id)}
+                  />
+                </Suspense>
               )}
             </main>
           </div>
@@ -526,14 +553,18 @@ export function App() {
             onPauseAll={() => void app.pauseAll()}
           />
 
-          <DepartmentManageDialogs
-            data={data}
-            channels={app.executiveChannels}
-            modal={app.modal}
-            toolsAdmin={app.toolsAdmin}
-            fullAccessEnabled={Boolean(!app.permissions.unconfirmed && app.permissions.full?.enabled)}
-            onCloseModal={() => app.setModal(null)}
-          />
+          {isOrgModal && (
+            <Suspense fallback={null}>
+              <DepartmentManageDialogs
+                data={data}
+                channels={app.executiveChannels}
+                modal={app.modal}
+                toolsAdmin={app.toolsAdmin}
+                fullAccessEnabled={Boolean(!app.permissions.unconfirmed && app.permissions.full?.enabled)}
+                onCloseModal={() => app.setModal(null)}
+              />
+            </Suspense>
+          )}
         </div>
       )}
 

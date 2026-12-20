@@ -17,11 +17,18 @@ export function DesktopSidebar({ actions, onOpen }: {
     hide();
     return () => narrow.removeEventListener("change", hide);
   }, [running, expanded]);
+  const sideLabel = running
+    ? (expanded ? "收起" : "实时画面")
+    : !actions.uncertain && actions.status?.state === "ready"
+      ? "待机就绪"
+      : !actions.uncertain && actions.status?.state === "unchecked"
+        ? "自动检查"
+        : "查看状态";
   return (
     <div className="ds-side">
       <button type="button" className="nav-item" aria-expanded={running ? expanded : undefined}
         onClick={() => running ? setExpanded(!expanded) : onOpen()}>
-        <MonitorIcon /><span>助理电脑</span><span className="ds-link">{expanded ? "收起" : "实时画面"}</span>
+        <MonitorIcon /><span>助理电脑</span><span className="ds-link">{sideLabel}</span>
       </button>
       {running && expanded && <>
         <DesktopScreen key={actions.screen} actions={actions} compact />

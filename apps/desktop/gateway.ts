@@ -6,11 +6,33 @@ import type {
 import { assertTool, RuntimeError, validateArguments, type RunContext, type Runtime,
   type ToolDefinition, type ToolReply } from "../../packages/runtime/src/index.ts";
 import type { PiSkillsAdapter } from "../../packages/pi-adapter/src/index.ts";
+import { partitionNonGitScopes } from "../../packages/platform/src/git-collab.ts";
+import { assertCleanSyntax, assertNamesAllowed } from "../../packages/platform/src/hard-guard/index.ts";
 import { branch, teams } from "./brief.ts";
 import type { ChatToolsService } from "./chat-tools.ts";
 import { assertFields, type HostTool } from "./tool-definitions.ts";
 
 type Waiters = Map<ApprovalId, (reply: ApprovalCard) => void>;
+
+const scopeControl = /\p{Cc}/u;
+function normalizeScopePath(value: unknown): string | null {
+  if (typeof value !== "string" || scopeControl.test(value)) return null;
+  const path = value.trim().replaceAll("\\", "/").replace(/^(?:\.\/)+/, "").replace(/\/+$/, "");
+  if (!path || path.length > 260 || path.startsWith("/") || /^[a-zA-Z]:/.test(path)) return null;
+  const normalized = path.split("/").filter(part => part && part !== ".").join("/");
+  if (!normalized) return null;
+  try { assertCleanSyntax(normalized); } catch { return null; }
+  return normalized;
+}
+function grantedScopePath(value: unknown): string {
+  const path = normalizeScopePath(value);
+  if (!path || path.split("/").some(part => /^\.(?:git|agents)$/i.test(part)))
+    throw new CompanyError("bad_request", "Invalid granted path");
+  try { assertNamesAllowed(path); }
+  catch { throw new CompanyError("bad_request", "Invalid granted path"); }
+  return path;
+}
+
 export class ReviewPolicyViolation extends CompanyError {
   constructor() { super("conflict", "Independent verification required"); }
 }
@@ -124,6 +146,49 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
       if (requestedPath !== undefined && (typeof requestedPath !== "string" || requestedPath.length > 260 || /[\u0000-\u001f\u007f]/.test(requestedPath)))
         throw new CompanyError("bad_request", "Invalid blocker path");
       throw new BlockerReportedError(blockerKind, reason.trim(), requestedPath);
+    }
+    if (name === "task.approve_scope") {
+      const role = store.getRoleVersion(run.roleVersionId);
+      if (run.target.kind !== "task" || role.kind !== "head")
+        throw new CompanyError("denied", "Only department heads may approve scope");
+      const parentId = run.target.taskId;
+      const tree = store.getMissionTree(run.missionId!);
+      const incident = tree.incidents.find(i => i.id === args.incidentId);
+      const task = tree.tasks.find(t => t.id === args.taskId);
+      const parent = tree.tasks.find(t => t.id === parentId);
+      if (!task || !parent || task.parentTaskId !== parentId || task.departmentId !== parent.departmentId)
+        throw new CompanyError("denied", "Foreign task");
+      if (!incident || incident.state === "resolved" || incident.kind !== "conflict" ||
+        incident.detail.blockerKind !== "scope_request" || incident.taskId !== task.id || task.state !== "failed")
+        throw new CompanyError("conflict", "Invalid scope request");
+      const grantedPath = grantedScopePath(args.grantedPath);
+      const note = args.note;
+      if (typeof note !== "string" || !note.trim() || note.length > 500 || scopeControl.test(note))
+        throw new CompanyError("bad_request", "Invalid approval note");
+
+      const scopes = tree.tasks.flatMap(t => {
+        if (t.parentTaskId !== parentId || t.id === task.id || t.state === "passed" || t.state === "cancelled") return [];
+        const paths = new Set<string>();
+        for (const i of tree.incidents) {
+          if (i.taskId !== t.id || i.detail.blockerKind !== "scope_request") continue;
+          const path = normalizeScopePath(i.detail.requestedPath);
+          if (path) paths.add(path);
+        }
+        for (const match of (t.reviewNote ?? "").matchAll(/补充范围「([^」]+)」/g)) {
+          const path = normalizeScopePath(match[1]);
+          if (path) paths.add(path);
+        }
+        return paths.size ? [{ taskId: t.id, paths: [...paths] }] : [];
+      });
+      scopes.push({ taskId: task.id, paths: [grantedPath] });
+      const partition = partitionNonGitScopes(scopes);
+      if (!partition.ok)
+        return { value: { approved: false, reason: "scope_conflict", grantedPath, conflicts: partition.conflicts } };
+
+      store.resolveIncident(actor, incident.id, `已核验无冲突并自动秒批扩权范围「${grantedPath}」：${note}`);
+      const retried = store.retryTask(actor, task.id, `组长已自动核验无冲突并放行补充范围「${grantedPath}」：${note}`);
+      changed = true;
+      return { value: { approved: true, grantedPath, task: retried } };
     }
     const tool = installed.get(name);
     if (tool) return hostTool(ctx, tool, args);

@@ -104,6 +104,9 @@ function MemberModelPicker({
                   </button>
                 ))}
               </div>
+              <span className="team-section-hint" data-thinking-tier-hint="true">
+                按岗位选思考档位更省额度：复杂统筹选高档，常规执行选低/中档
+              </span>
             </div>
           )}
           {currentModel.supportsFast && (
