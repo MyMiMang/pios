@@ -14,6 +14,21 @@ export const hostAppDefinition: ToolDefinition = {
 };
 
 export const hostPermissionsGuide = "在 macOS 的「系统设置 › 隐私与安全性」中，给 PiOS 开启「辅助功能」和「屏幕录制」，然后重启应用再试。";
+export function hostErrorGuide(reason: string): Readonly<Record<string, string>> {
+  if (reason === "accessibility_permission_missing") {
+    return { permissionsGuide: "请在 macOS 的「系统设置 › 隐私与安全性 › 辅助功能」中，给 PiOS（及独立 CuaDriver）开启授权后重试。" };
+  }
+  if (reason === "screen_recording_permission_missing") {
+    return { permissionsGuide: "请在 macOS 的「系统设置 › 隐私与安全性 › 屏幕录制」中，给 PiOS（及独立 CuaDriver）开启授权并重启应用后重试。" };
+  }
+  if (reason === "incomplete_accessibility") {
+    return { hint: "系统权限已正常，但当前前台窗口的辅助功能元素树不完整或超过读取上限，暂无法安全检查敏感控件；请切换到其他普通窗口后再试。" };
+  }
+  if (/^(?:host_unavailable|permissions_missing|not_authorized)$/i.test(reason)) {
+    return { permissionsGuide: hostPermissionsGuide };
+  }
+  return {};
+}
 const MAX_CLIPBOARD_CHARS = 8192;
 const SENSITIVE_CLIPBOARD = /(?:\b(?:sk-|ghp_|gho_|github_pat_|AIza|ya29\.|eyJ[\w-]*\.|AKIA[0-9A-Z]{16})|-----BEGIN|\bBearer\s+[\w.~-]+|(?:password|passwd|api[_ -]?key|secret|token|密码|密钥)\s*[:=：])/i;
 const APP_LIST = 'tell application "System Events" to get name of every process whose background only is false';

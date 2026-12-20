@@ -1,7 +1,7 @@
 import type { CallObservation, FastState, Id, ModelPick, ModelRouteSnapshot, Usage } from "../../contracts/src/index.ts";
 import { ensure, frozen, object, RuntimeError, text } from "./guard.ts";
 import { allowedTools, assertTool, depthOf, validateArguments } from "./policy.ts";
-import { AGY_MAX_CHARS, AGY_TOOL_RESULT_MAX_CHARS, AGY_TURN_TOTAL_CHARS, wireName, type AdapterIO, type ExecutionAdapter, type RunBinding, type RunContext,
+import { AGY_MAX_CHARS, AGY_TOOL_RESULT_MAX_BYTES, AGY_TURN_TOTAL_CHARS, wireName, type AdapterIO, type ExecutionAdapter, type RunBinding, type RunContext,
   type RunInput, type SessionResult } from "./protocol.ts";
 import { hash, type AccountLease, type AttemptFiles, type RuntimeFiles } from "./settings.ts";
 import { isCli } from "./catalog.ts";
@@ -57,47 +57,62 @@ function observedTier(tier: unknown): FastState["observed"] {
 
 const maxImageBase64Chars = Math.ceil(4_194_304 / 3) * 4;
 
-function fitJsonString(textValue: string, maxJsonLen: number, suffix: string) {
-  if (maxJsonLen <= 2) return "";
-  const cap = Math.max(0, maxJsonLen - JSON.stringify(suffix).length);
-  let hi = Math.min(textValue.length, cap);
-  let out = textValue.slice(0, hi) + suffix;
-  while (hi > 0 && JSON.stringify(out).length > maxJsonLen) {
-    hi = Math.floor(hi * 0.75);
-    out = textValue.slice(0, hi) + suffix;
-  }
-  if (JSON.stringify(out).length <= maxJsonLen) return out;
-  return suffix.slice(0, Math.max(0, maxJsonLen - 2));
+const utf8Bytes = (value: string) => Buffer.byteLength(value, "utf8");
+function safeSlice(value: string, end: number): string {
+  if (end <= 0) return "";
+  if (end >= value.length) return value;
+  const code = value.charCodeAt(end - 1);
+  return value.slice(0, code >= 0xd800 && code <= 0xdbff ? end - 1 : end);
 }
 
-function truncateAgyValue(value: unknown, remaining: number): unknown {
+function fitJsonString(textValue: string, maxJsonBytes: number, suffix: string) {
+  if (maxJsonBytes <= 2) return "";
+  if (utf8Bytes(JSON.stringify(suffix)) > maxJsonBytes) {
+    let lo = 0, hi = suffix.length;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (utf8Bytes(JSON.stringify(safeSlice(suffix, mid))) <= maxJsonBytes) lo = mid;
+      else hi = mid - 1;
+    }
+    return safeSlice(suffix, lo);
+  }
+  let lo = 0, hi = Math.min(textValue.length, maxJsonBytes);
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (utf8Bytes(JSON.stringify(safeSlice(textValue, mid) + suffix)) <= maxJsonBytes) lo = mid;
+    else hi = mid - 1;
+  }
+  return safeSlice(textValue, lo) + suffix;
+}
+
+function truncateAgyValue(value: unknown, maxBytes: number): unknown {
   const serialized = JSON.stringify(value) ?? "null";
-  if (serialized.length <= remaining) return value;
-  if (remaining < 48) return remaining >= 14 ? "[truncated]" : "";
+  if (utf8Bytes(serialized) <= maxBytes) return value;
+  if (maxBytes < 48) return maxBytes >= 14 ? "[truncated]" : "";
   const notice = "...[输出过长已截断，请缩小范围或分段查看]";
-  if (typeof value === "string") return fitJsonString(value, remaining, notice);
+  if (typeof value === "string") return fitJsonString(value, maxBytes, notice);
   if (value && typeof value === "object" && !Array.isArray(value)) {
     const clone: Record<string, unknown> = { ...(value as Record<string, unknown>), truncated: true };
     const stringKeys = Object.keys(clone)
       .filter(k => typeof clone[k] === "string")
-      .sort((a, b) => (clone[b] as string).length - (clone[a] as string).length);
+      .sort((a, b) => utf8Bytes(clone[b] as string) - utf8Bytes(clone[a] as string));
     if (stringKeys.length) {
       const key = stringKeys[0]!;
       const orig = clone[key] as string;
       clone[key] = "";
-      const overhead = JSON.stringify(clone).length - 2;
-      const fieldBudget = remaining - overhead;
+      const overhead = utf8Bytes(JSON.stringify(clone)) - 2;
+      const fieldBudget = maxBytes - overhead;
       if (fieldBudget >= 32) {
         clone[key] = fitJsonString(orig, fieldBudget, notice);
-        if (JSON.stringify(clone).length <= remaining) return clone;
+        if (utf8Bytes(JSON.stringify(clone)) <= maxBytes) return clone;
       }
     }
   }
-  const shell = JSON.stringify({ truncated: true, preview: "" }).length - 2;
-  const previewBudget = remaining - shell;
+  const shell = utf8Bytes(JSON.stringify({ truncated: true, preview: "" })) - 2;
+  const previewBudget = maxBytes - shell;
   if (previewBudget >= 20) {
     const fallback = { truncated: true, preview: fitJsonString(serialized, previewBudget, notice) };
-    if (JSON.stringify(fallback).length <= remaining) return fallback;
+    if (utf8Bytes(JSON.stringify(fallback)) <= maxBytes) return fallback;
   }
   return { truncated: true };
 }
@@ -202,7 +217,7 @@ function sessionIO(ctx: RunContext, r: Resources, input: RunInput) {
         checkLease();
         let fitted = reply;
         if (!reply.terminal && r.account.channel.kind === "antigravity") {
-          const remaining = Math.min(AGY_TOOL_RESULT_MAX_CHARS, Math.max(0, AGY_TURN_TOTAL_CHARS - framedChars));
+          const remaining = Math.min(AGY_TOOL_RESULT_MAX_BYTES, Math.max(0, AGY_TURN_TOTAL_CHARS - framedChars));
           const nextValue = truncateAgyValue(reply.value, remaining);
           const nextLen = (JSON.stringify(nextValue) ?? "null").length;
           framedChars = Math.min(AGY_TURN_TOTAL_CHARS, framedChars + nextLen);

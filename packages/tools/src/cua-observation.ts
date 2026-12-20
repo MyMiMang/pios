@@ -34,8 +34,11 @@ function unique(rows: readonly CuaRecord[]) {
 function visibleElements(state: CuaRecord, needsSecureEvidence: boolean) {
   guard(!state.degraded && !state.truncated && (!needsSecureEvidence || state.elements_complete !== false), "incomplete_accessibility", "unavailable");
   const rows = usable(state.elements, "incomplete_accessibility");
-  guard(rows.length && (state.total_element_count == null || state.total_element_count === rows.length),
-    "incomplete_accessibility", "unavailable");
+  const total = state.total_element_count;
+  guard(needsSecureEvidence
+    ? rows.length > 0 && (total == null || total === rows.length)
+    : (total == null || (typeof total === "number" && Number.isSafeInteger(total) && total >= rows.length)),
+  "incomplete_accessibility", "unavailable");
   if (needsSecureEvidence) {
     const editable = rows.filter(e => typeof e.role === "string" && /text|input|edit|entry|combo.?box/i.test(e.role));
     const complete = state.elements_complete === true && editable.length > 0 && editable.every(e => e.is_password === false);
@@ -95,7 +98,7 @@ export async function observe(session: CuaSession, signal: AbortSignal) {
     box.x + box.width > 0 && box.y + box.height > 0, "unknown_display");
   const displays = Object.freeze([Object.freeze({ id: "primary", width, height, scale })]);
   const state = await session.call("get_window_state", { pid, window_id, include_screenshot: false,
-    include_accessibility_tree: true, tree_format: "elements", max_elements: 1024, timeout_ms: 2400 }, signal);
+    include_accessibility_tree: true, tree_format: "elements", max_elements: 4096, timeout_ms: 4000 }, signal);
   safeState(state);
   guard(state.pid === pid && state.window_id === window_id && (state.app_name == null || state.app_name === application) &&
     (state.window_title == null || state.window_title === title) && (state.window_bounds == null ||

@@ -8,7 +8,7 @@ import { BlockerReportedError, ReviewPolicyViolation, type ActiveAttempt } from 
 export const WATCHDOG = Object.freeze({ pollMs: 5_000, stallMs: 150_000, approvalMs: 120_000 });
 
 function stallLimitMs(r: Run, phase: RunPhase): number {
-  if (phase === "thinking" || phase === "booting") {
+  if (phase === "thinking" || phase === "booting" || phase === "streaming") {
     const level = r.modelSnapshot.thinking;
     if (level === "xhigh" || level === "max") return 450_000;
     if (level === "high") return 270_000;

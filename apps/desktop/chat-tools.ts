@@ -16,7 +16,7 @@ import {
   type BrowserFrame, type BrowserPort, type DesktopHandle, type ToolEngines, type ToolKit,
 } from "../../packages/tools/src/index.ts";
 import type { ChatApprovals } from "./chat-approvals.ts";
-import { hostAppDefinition, hostPermissionsGuide, invokeHostApp } from "./host-app-tools.ts";
+import { hostAppDefinition, hostErrorGuide, hostPermissionsGuide, invokeHostApp } from "./host-app-tools.ts";
 import type { createLearning } from "./learning.ts";
 import type { HostTool } from "./tool-definitions.ts";
 
@@ -513,8 +513,7 @@ export function createChatTools(
         return { value: await driver.input(action, rechecked.generation, ctx.abortSignal) };
       } catch (error) {
         if (ctx.abortSignal.aborted) throw error;
-        const guide = error instanceof Error && /host_unavailable|permission|accessibility|screen[_ ]recording|not_authorized/i.test(error.message)
-          ? { permissionsGuide: hostPermissionsGuide } : {};
+        const guide = error instanceof Error ? hostErrorGuide(error.message) : {};
         if (error instanceof RuntimeError || error instanceof ToolError) {
           return { value: { ok: false, denied: true, code: error.code, reason: error.message, error: safeErrorText(error), ...guide } };
         }
