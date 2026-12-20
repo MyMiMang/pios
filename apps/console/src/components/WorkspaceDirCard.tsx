@@ -34,7 +34,7 @@ export function WorkspaceDirCard({
   const handleSave = async () => {
     const trimmed = pathDraft.trim();
     if (!trimmed) {
-      setErrorMsg("请先输入完整的本机项目文件夹绝对路径，或点「恢复默认隔离目录」。");
+      setErrorMsg("请先输入完整的本机文件夹绝对路径，或点「恢复默认总目录」。");
       return;
     }
     setErrorMsg(null);
@@ -64,27 +64,44 @@ export function WorkspaceDirCard({
     }
   };
 
+  const isGitRepo = workspaceDir?.isGitRepo === true;
+  const projects = workspaceDir?.projects ?? [];
+
   return (
     <section className="set-card" id="settings-workspace-dir" data-workspace-dir-card="true">
       <div className="set-card-title">
-        <span>默认工作目录</span>
+        <span>默认总文件夹（按项目自动建子文件夹）</span>
         {workspaceDir && (
           <span className={`tag${workspaceDir.isCustom ? " tag-accent" : " tag-ok"}`}>
-            {workspaceDir.isCustom ? "已绑定项目目录" : "默认隔离目录"}
+            {isGitRepo ? "单项目代码仓" : workspaceDir.isCustom ? "自定义总目录" : "默认总目录"}
           </span>
         )}
       </div>
 
       <div className="set-row-desc" style={{ marginTop: -4 }}>
-        派司读写文件、检索代码与执行终端命令时，严格限制在下方工作目录内部；若目录根部有项目规范文件（如 AGENTS.md / CLAUDE.md）会自动识别加载。
+        新项目会自动在下方总文件夹里各建独立子文件夹，不用每次来设置切目录；若直接绑定某个 Git 代码仓，小组成员会自动开独立分支并行协作。开启「完全权限」后，也可直接指定本机任意已有项目文件夹开工。
       </div>
 
       {workspaceDir ? (
         <div className="ws-dir-body">
           <div className="ws-dir-current">
-            <span className="ws-dir-label">当前目录</span>
+            <span className="ws-dir-label">当前总目录</span>
             <code className="skill-path-code">{workspaceDir.path}</code>
           </div>
+
+          {projects.length > 0 && (
+            <div className="ws-agents-row" data-workspace-projects="true">
+              <span className="ws-dir-label">已有项目（{projects.length}）</span>
+              <div className="skill-fm-tags">
+                {projects.slice(0, 12).map(proj => (
+                  <span key={proj.path} className={`tag${proj.isGitRepo ? " tag-accent" : ""}`} title={proj.path}>
+                    {proj.name}{proj.isGitRepo ? " · Git" : ""}
+                  </span>
+                ))}
+                {projects.length > 12 && <span className="tag">+{projects.length - 12}</span>}
+              </div>
+            </div>
+          )}
 
           {workspaceDir.agentsFiles.length > 0 && (
             <div className="ws-agents-row" data-ws-agents="true">
@@ -144,7 +161,7 @@ export function WorkspaceDirCard({
                 disabled={busy}
                 onClick={() => void handleReset()}
               >
-                恢复默认隔离目录
+                恢复默认总目录
               </button>
             )}
           </div>

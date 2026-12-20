@@ -11,10 +11,12 @@ import type { SemanticAdapter } from "../../packages/learning/src/index.ts";
 import { createManagedHindsight, type ManagedHindsight } from "./hindsight.ts";
 import type { HindsightFixture } from "../../packages/platform/src/hindsight-install.ts";
 import { createChatApprovals } from "./chat-approvals.ts";
+import { createAssistantVaultService } from "./assistant-vault.ts";
 import { createChatTools } from "./chat-tools.ts";
 import { createExtChannelsService } from "./ext-channels.ts";
 import { createLearning } from "./learning.ts";
-import { PRODUCT_MANIFEST as product } from "../../packages/contracts/src/index.ts";
+import { createMissionWorkspaces } from "./mission-workspaces.ts";
+import { PRODUCT_MANIFEST as product, type MissionId, type RunId } from "../../packages/contracts/src/index.ts";
 import { createRuntime, validateArguments, type TerminalAuth } from "../../packages/runtime/src/index.ts";
 import { companyCommands } from "./commands.ts";
 import { createCompanyOrchestrator } from "./orchestrator.ts";
@@ -59,9 +61,16 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     const piSkills = createPiSkillsAdapter(writer, kit.skills);
     const piSessions = createPiSessionStore(writer);
     const piWorkspace = createPiWorkspaceConfig(writer);
-    const workerWorktrees = createWorkerWorktrees(writer.root, piWorkspace);
+    const missionWorkspaces = createMissionWorkspaces(writer.root, piWorkspace);
+    const workerWorktrees = createWorkerWorktrees(writer.root, piWorkspace, missionWorkspaces);
+    const assistantVault = createAssistantVaultService(writer);
     const piMcp = createPiMcpHub(writer);
     const piPrompts = createPiPromptsStore(writer);
+
+    const resolveSpecialistDir = (ctx: { runId?: RunId | null; missionId?: MissionId | null; workspaceRoot: string }): string =>
+      (ctx.runId ? workerWorktrees.worktreePathForRun(ctx.runId) : null) ??
+      missionWorkspaces.dirForMission(ctx.missionId) ??
+      (store.fullAccessState().enabled ? piWorkspace.resolvedDir() : ctx.workspaceRoot);
 
     const approvals = createChatApprovals(store, (card, attempt, messageId) => {
       controller?.chatApproval(card, attempt, messageId);
@@ -72,12 +81,12 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
         getSkills: () => piSkills.promptSkills(),
         getPrompts: () => piPrompts.promptTemplates(),
         getWorkspaceDir: ctx => ctx.role?.kind === "specialist" && ctx.target?.kind === "task"
-          ? ((ctx.runId ? workerWorktrees.worktreePathForRun(ctx.runId) : null) ?? ctx.workspaceRoot)
+          ? resolveSpecialistDir(ctx)
           : piWorkspace.resolvedDir(),
         getAgentsFiles: ctx => {
           if (ctx.role?.kind === "specialist" && ctx.target?.kind === "task") {
-            const wt = ctx.runId ? workerWorktrees.worktreePathForRun(ctx.runId) : null;
-            return wt ? piWorkspace.readAgentsFiles(wt) : [];
+            const dir = resolveSpecialistDir(ctx);
+            return dir !== ctx.workspaceRoot ? piWorkspace.readAgentsFiles(dir) : [];
           }
           return piWorkspace.readAgentsFiles();
         },
@@ -116,10 +125,11 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     stopExpiry = learning.observeExpiry();
     const chatTools = createChatTools(writer.root, store, piWorkspace, approvals, learning, resolvedEngines, kit.imports,
       provider => runtime.view().channels.find(c => c.id === provider)?.kind,
-      ctx => workerWorktrees.worktreePathForRun(ctx.runId) ?? ctx.workspaceRoot);
+      ctx => resolveSpecialistDir(ctx), assistantVault);
 
     const orchestrator = controller = createCompanyOrchestrator(store, runtime, [], kit, learning, piSkills, {
       prompts: piPrompts, sessions: piSessions, workspace: piWorkspace, chatTools, approvals, worktrees: workerWorktrees,
+      missionWorkspaces, vault: assistantVault,
     });
     const voice = createVoiceService(writer, runtime);
     const extChannels = createExtChannelsService(writer, runtime);
@@ -131,7 +141,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     desktop.onChange(orchestrator.desktopChanged);
     const handle = companyCommands(store, runtime, orchestrator, kit, hindsight, desktop, {
       skills: piSkills, sessions: piSessions, workspace: piWorkspace, mcp: piMcp, prompts: piPrompts, approvals,
-      routines, voice, extChannels,
+      routines, voice, extChannels, vault: assistantVault,
     });
     const pending = new Set<Promise<unknown>>();
     let closing = false, release: Promise<void> | undefined;

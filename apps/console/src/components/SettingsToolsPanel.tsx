@@ -4,15 +4,17 @@ import type {
 } from "@pios/contracts";
 import { formatEngineCapabilityText } from "../api/tools-admin-format.ts";
 import type { DesktopActions } from "../state/useDesktopActions.ts";
+import type { Phase3Actions } from "../state/usePhase3Actions.ts";
 import type { PiSettingsActions } from "../state/usePiSettingsActions.ts";
 import type { ToolsAdminActions } from "../state/useToolsAdminActions.ts";
+import { AssistantVaultSection } from "./AssistantVaultSection.tsx";
 import { DesktopExchangeCard } from "./DesktopExchangeCard.tsx";
 import { MacosPermissionsCard } from "./MacosPermissionsCard.tsx";
 import { SettingsDesktopPanel } from "./SettingsDesktopPanel.tsx";
 import { SettingsHostDriverCard } from "./SettingsHostDriverCard.tsx";
 import { SettingsMcpSection } from "./SettingsMcpSection.tsx";
 
-export type ToolsSubTab = "computer" | "host" | "mcp";
+export type ToolsSubTab = "computer" | "host" | "mcp" | "vault";
 
 const FALLBACK_CONFLICT_WARNING = "你这台电脑只有一套鼠标和键盘。如果同时开着其它桌面助理软件和 PiOS，建议默认关闭本机操控，避免争抢鼠标焦点。";
 
@@ -28,6 +30,7 @@ interface SettingsToolsPanelProps {
   readonly mcpExtensions: readonly McpExtensionView[];
   readonly toolsAdmin: ToolsAdminActions;
   readonly piSettings: PiSettingsActions;
+  readonly phase3?: Phase3Actions;
 }
 
 export function SettingsToolsPanel({
@@ -42,6 +45,7 @@ export function SettingsToolsPanel({
   mcpExtensions,
   toolsAdmin,
   piSettings,
+  phase3,
 }: SettingsToolsPanelProps) {
   const { refreshCapabilities, refreshHostDriverStatus } = toolsAdmin;
 
@@ -107,6 +111,19 @@ export function SettingsToolsPanel({
         >
           外部扩展 (MCP)
         </button>
+        {phase3 && (
+          <button
+            type="button"
+            role="tab"
+            className="seg-btn"
+            aria-selected={subTab === "vault"}
+            aria-pressed={subTab === "vault"}
+            data-tools-subtab="vault"
+            onClick={() => onChangeSubTab("vault")}
+          >
+            专属密码箱{phase3.vaultEntries.length > 0 ? ` (${phase3.vaultEntries.length})` : ""}
+          </button>
+        )}
       </div>
 
       {subTab === "computer" && (
@@ -177,6 +194,12 @@ export function SettingsToolsPanel({
             piSettings={piSettings}
             onRemoveLegacyMcp={toolsAdmin.removeMcpExtension}
           />
+        </div>
+      )}
+
+      {subTab === "vault" && phase3 && (
+        <div className="settings-subpanel" role="tabpanel" data-tools-panel="vault">
+          <AssistantVaultSection phase3={phase3} />
         </div>
       )}
     </>

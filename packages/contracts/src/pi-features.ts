@@ -28,8 +28,21 @@ export type RunControlResult = Readonly<{
   ok: true; runId: RunId | null; action: "aborted" | "steered" | "followed_up" | "queued" | "idle";
 }>;
 
+export type ProjectFolderSummary = Readonly<{
+  name: string;
+  path: string;
+  isGitRepo: boolean;
+  agentsFiles: readonly string[];
+  updatedAt: number;
+}>;
+
 export type WorkspaceDirView = Readonly<{
-  path: string; defaultPath: string; isCustom: boolean; agentsFiles: readonly string[];
+  path: string;
+  defaultPath: string;
+  isCustom: boolean;
+  agentsFiles: readonly string[];
+  readonly isGitRepo?: boolean;
+  readonly projects?: readonly ProjectFolderSummary[];
 }>;
 
 export type ChatApprovalCard = Readonly<{

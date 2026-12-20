@@ -10,6 +10,7 @@ import { RuntimeError, type Runtime } from "../../packages/runtime/src/index.ts"
 import type {
   PiMcpHub, PiPromptsStore, PiSessionStore, PiSkillsAdapter, PiWorkspaceConfig,
 } from "../../packages/pi-adapter/src/index.ts";
+import type { AssistantVaultService } from "./assistant-vault.ts";
 import type { ChatApprovals } from "./chat-approvals.ts";
 import { artifactDiff } from "./diff.ts";
 import type { ExtChannelsService } from "./ext-channels.ts";
@@ -28,6 +29,7 @@ export type PiCommandServices = Readonly<{
   routines: RoutinesService;
   voice: VoiceService;
   extChannels: ExtChannelsService;
+  vault: AssistantVaultService;
 }>;
 
 const apiFields = "channelKind endpoint channelId? accountId? secret? anonymous? proxyId? confirmEndpointChange?";
@@ -72,6 +74,7 @@ const fields: Readonly<Record<BusinessCommand["kind"], string>> = {
   "voice.speak": "text", "voice.stop": "", "voice.transcribe": "audioBase64 mediaType",
   "ext.channels.list": "", "ext.channels.put": "channel",
   "ext.channels.remove": "id", "ext.channels.test": "id", "ext.channels.send": "id text",
+  "vault.list": "", "vault.put": "entry", "vault.remove": "id", "vault.test": "id",
   "console.snapshot": "", "department.view": "", "segment.turn": "", "runtime.view": "",
   "company.initialize": "setup", "message.submit": "message", "message.result": "messageId",
   "executive.configure": "expectedRev selection", "company.models": "models expectedRulesEpoch",
@@ -293,6 +296,10 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
       case "ext.channels.remove": return pi.extChannels.remove(c.id, signal);
       case "ext.channels.test": return pi.extChannels.test(c.id, signal);
       case "ext.channels.send": return pi.extChannels.send(c.id, c.text, signal);
+      case "vault.list": return pi.vault.list(signal);
+      case "vault.put": return pi.vault.put(c.entry, signal);
+      case "vault.remove": return pi.vault.remove(c.id, signal);
+      case "vault.test": return pi.vault.test(c.id, signal);
       case "company.initialize":
         for (const ref of c.setup.allowedModels) runtime.checkModel(ref);
         requireAbort(c.setup.executive.modelRoute);

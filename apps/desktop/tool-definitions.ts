@@ -33,8 +33,9 @@ add("mission.view", "查看本项目目标和部门任务进度。");
 add("task.view", "查看本部本次交办的员工工作和待审结果。");
 add("skill.read", "按名称只读加载已安装技能的完整说明正文；传入 path 时读取该技能目录下的相对附属文件。",
   { name: string, path: string }, ["name"]);
-add("mission.open", "按老板目标开项目并一次分派给部门。原样保留硬约束和验收项；所派部门任务的 criteriaIds 并集必须完整覆盖 acceptance 全部验收项。调用后本轮结束。",
-  { mission: schema({ title: string, goal: string, hardConstraints: list(string), acceptance, assignments: list(assignment) }) });
+add("mission.open", "按老板目标开项目并一次分派给部门。原样保留硬约束和验收项；所派部门任务的 criteriaIds 并集必须完整覆盖 acceptance 全部验收项。可选 workspaceDir 指定本机已有项目目录，留空则自动在默认总目录下建独立子文件夹。调用后本轮结束。",
+  { mission: schema({ title: string, goal: string, hardConstraints: list(string), acceptance, assignments: list(assignment), workspaceDir: string },
+    ["title", "goal", "hardConstraints", "acceptance", "assignments"]) });
 add("department.assign", "给当前项目任命或增派部门。", { assignment });
 add("department.archive", "已结清的部门方可封存。", { departmentId: string, expectedRev: integer });
 add("role.configure", "发布直属下级岗位的下一版。", { roleId: string, expectedRev: integer, profile });

@@ -1,15 +1,18 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, opendirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, parse, relative, resolve } from "node:path";
-import type { WorkspaceDirView } from "../../contracts/src/index.ts";
+import type { ProjectFolderSummary, WorkspaceDirView } from "../../contracts/src/index.ts";
 import {
   assertCleanSyntax, below, entry, isForeignProductName, verifyChain, writerFixtureBase, type Writer,
 } from "../../platform/src/index.ts";
 import { RuntimeError } from "../../runtime/src/index.ts";
 
 const MAX_AGENTS_BYTES = 65_536;
+const MAX_SCAN_ENTRIES = 256;
+const MAX_PROJECT_LIST = 64;
 const AGENTS_FILENAMES = ["AGENTS.md", "CLAUDE.md"] as const;
+const SKIP_PROJECT_NAMES = new Set(["node_modules", ".git", "dist", "build", "target"]);
 
 export type AgentsContextFile = Readonly<{ path: string; content: string }>;
 
@@ -18,6 +21,10 @@ export interface PiWorkspaceConfig {
   get(): WorkspaceDirView;
   set(rawPath: string | null): WorkspaceDirView;
   resolvedDir(): string;
+  isGitDir(dir?: string): boolean;
+  listProjects(dir?: string): readonly ProjectFolderSummary[];
+  ensureProjectDir(missionId: string, title: string): string;
+  validateProjectDir(rawPath: string, fullAccess: boolean): string;
   readAgentsFiles(dir?: string): AgentsContextFile[];
 }
 
@@ -51,13 +58,26 @@ function canonicalOrResolve(path: string): string {
   try { return realpathSync.native(path); } catch { return resolve(path); }
 }
 
+function sanitizeProjectSlug(missionId: string, title: string): string {
+  const cleaned = title
+    .normalize("NFKC")
+    .replace(/[^\p{L}\p{N}_-]+/gu, "-")
+    .replace(/-+/g, "-")
+    .replace(/^[-_.]+|[-_.]+$/g, "");
+  const prefix = Array.from(cleaned).slice(0, 32).join("") || "project";
+  const safePrefix = isForeignProductName(prefix) || isBlockedCredentialSegment(prefix) ? "project" : prefix;
+  const suffix = missionId.replace(/[^a-zA-Z0-9]/g, "").slice(-6).toLowerCase() || randomBytes(3).toString("hex");
+  return `${safePrefix}-${suffix}`;
+}
+
 export function createPiWorkspaceConfig(writer: Pick<Writer, "root">): PiWorkspaceConfig {
-  const defaultPath = join(writer.root, "workspace");
-  const configPath = join(writer.root, "pi-workspace.json");
   const fixtureBase = "info" in writer ? writerFixtureBase(writer as Writer) : undefined;
+  const home = homedir();
+  const defaultPath = fixtureBase || !home ? join(writer.root, "workspace") : join(home, "PiOS");
+  const configPath = join(writer.root, "pi-workspace.json");
 
   function ensureDefaultDir(): string {
-    mkdirSync(defaultPath, { recursive: true, mode: 0o700 });
+    mkdirSync(defaultPath, { recursive: true, mode: fixtureBase ? 0o700 : 0o755 });
     verifyChain(defaultPath);
     const st = entry(defaultPath);
     if (!st?.isDirectory()) throw new RuntimeError("workspace_unavailable", "integrity_error");
@@ -191,15 +211,95 @@ export function createPiWorkspaceConfig(writer: Pick<Writer, "root">): PiWorkspa
     return loadCustom() ?? ensureDefaultDir();
   }
 
+  function isGitDir(dir?: string): boolean {
+    const targetDir = dir ?? resolvedDir();
+    if (!existsSync(targetDir)) return false;
+    try {
+      const st = lstatSync(join(targetDir, ".git"));
+      return st.isDirectory() || st.isFile();
+    } catch {
+      return false;
+    }
+  }
+
+  function listProjects(dir?: string): readonly ProjectFolderSummary[] {
+    const targetDir = dir ?? resolvedDir();
+    if (!existsSync(targetDir) || isGitDir(targetDir)) return Object.freeze([]);
+    const items: ProjectFolderSummary[] = [];
+    let scanned = 0;
+    let handle;
+    try {
+      handle = opendirSync(targetDir);
+      for (;;) {
+        const dirent = handle.readSync();
+        if (!dirent || scanned >= MAX_SCAN_ENTRIES) break;
+        scanned += 1;
+        const name = dirent.name;
+        if (!name || name.startsWith(".") || SKIP_PROJECT_NAMES.has(name.toLowerCase())) continue;
+        if (hasForeignProductSegment(name) || isBlockedCredentialSegment(name)) continue;
+        const childPath = join(targetDir, name);
+        if (!below(targetDir, childPath)) continue;
+        try {
+          const st = lstatSync(childPath);
+          if (st.isSymbolicLink() || !st.isDirectory()) continue;
+          const agentsFiles = readAgentsFiles(childPath).map(f => f.path);
+          items.push(Object.freeze({
+            name,
+            path: childPath,
+            isGitRepo: isGitDir(childPath),
+            agentsFiles: Object.freeze(agentsFiles),
+            updatedAt: Math.round(st.mtimeMs),
+          }));
+        } catch {
+          /* skip unreadable child */
+        }
+      }
+    } catch {
+      return Object.freeze([]);
+    } finally {
+      try { handle?.closeSync(); } catch { /* ignore */ }
+    }
+    items.sort((a, b) => b.updatedAt - a.updatedAt || a.name.localeCompare(b.name));
+    return Object.freeze(items.slice(0, MAX_PROJECT_LIST));
+  }
+
+  function ensureProjectDir(missionId: string, title: string): string {
+    const base = resolvedDir();
+    const baseReal = canonicalOrResolve(base);
+    if (isGitDir(baseReal)) return baseReal;
+    const slug = sanitizeProjectSlug(missionId, title);
+    const candidate = join(baseReal, slug);
+    if (!below(baseReal, candidate) || hasForeignProductSegment(slug) || isBlockedCredentialSegment(slug)) {
+      throw new RuntimeError("protected_workspace_dir", "denied");
+    }
+    mkdirSync(candidate, { recursive: true, mode: fixtureBase ? 0o700 : 0o755 });
+    verifyChain(candidate);
+    const st = entry(candidate);
+    if (!st?.isDirectory()) throw new RuntimeError("workspace_unavailable", "integrity_error");
+    return canonicalOrResolve(candidate);
+  }
+
+  function validateProjectDir(rawPath: string, fullAccess: boolean): string {
+    const real = validateCustomDir(rawPath);
+    if (fullAccess) return real;
+    const baseReal = canonicalOrResolve(resolvedDir());
+    if (fold(real) === fold(baseReal) || below(fold(baseReal), fold(real))) return real;
+    throw new RuntimeError("outside_workspace", "denied");
+  }
+
   function get(): WorkspaceDirView {
     const custom = loadCustom();
     const path = custom ?? ensureDefaultDir();
     const agentsFiles = readAgentsFiles(path).map(f => f.path);
+    const git = isGitDir(path);
+    const projects = git ? Object.freeze([]) : listProjects(path);
     return Object.freeze({
       path,
       defaultPath,
       isCustom: custom !== null,
       agentsFiles: Object.freeze(agentsFiles),
+      isGitRepo: git,
+      projects,
     });
   }
 
@@ -213,5 +313,7 @@ export function createPiWorkspaceConfig(writer: Pick<Writer, "root">): PiWorkspa
     return get();
   }
 
-  return Object.freeze({ defaultPath, get, set, resolvedDir, readAgentsFiles });
+  return Object.freeze({
+    defaultPath, get, set, resolvedDir, isGitDir, listProjects, ensureProjectDir, validateProjectDir, readAgentsFiles,
+  });
 }

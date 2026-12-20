@@ -375,3 +375,13 @@ M12b 的状态、参数、密钥处理和倒退进度展示见 [交接](HANDOFF.
 | `packages/runtime/src/{policy,session,direct}.ts`、`packages/pi-adapter/src/stream-bridge.ts`、`apps/desktop/{tool-definitions,gateway,chat-tools,orchestrator,host,brief}.ts` | 为部门组长开放 `task.git_diff` / `task.git_merge`（强校验 `task.review` 已通过）/ `task.git_rollback`；将专员 `pi.*` 工具与 `AGENTS.md` 自动绑定到任务专属 worktree；将单轮长任务轮次与工具上限同步提升至 `128` 轮 / `256` 次调用（保留活空转看门狗与重复 ID 校验），避免复杂任务中途断停 |
 | `apps/console/src/components/{ChatComposer,ChatImportPicker,ChatImageBar,FilePreviewPane}.tsx`、`apps/console/src/api/{tools-admin-format,team-templates,team-plan-card}.ts` | 合并聊天输入框重复的「图片」与「传文件」为单一「附件」入口（自动分流图片与文档、去重勾选与移除）；角色工具目录、研发工程组模板与研发类 `pios-team-plan` 预配卡开放并预选 7 项 `pi.*` 代码仓工具 |
 | `test/step1-worktree-and-composer.test.ts` | 覆盖专员真实 Git worktree 隔离/自动提交/组长 Diff/未过审拒合/过审合并/一键回退、70 步连续自主调用、统一附件入口 SSR 与研发代码仓工具回归 |
+
+## 显眼默认总目录、小组成员整机完全权限与派司专属密码箱/独立工作邮箱（2026-12-21）
+
+| 位置 | 职责 |
+|---|---|
+| `packages/pi-adapter/src/workspace-config.ts`、`apps/desktop/{mission-workspaces,worker-worktree,gateway,orchestrator,tool-definitions,host,brief}.ts` | 生产默认总目录升级为 `~/PiOS`（测试 fixture 仍保持隔离目录零污染），新增 `isGitDir`/`listProjects`/`ensureProjectDir`/`validateProjectDir` 与 `createMissionWorkspaces` 持久化项目目录表：非 Git 总目录下每次 `mission.open` 自动新建独立项目子文件夹；完全权限下支持 `mission.open` 可选 `workspaceDir` 直接接入本机已有项目/Git 仓并自动开独立 `worktree` 分支，无需每次改全局目录 |
+| `apps/desktop/{chat-tools,host-app-tools,chat-approvals}.ts` | 为小组成员 `specialistHostTools` 透传 `{ fullAccess, writerRoot }` 彻底松绑完全权限下的本机非受保护目录读写与 Shell（仍严守 `.ssh`/`.env`/运行数据等硬红线），并补充 macOS 专员 `pi.host.app`；为 `chat-approvals.ts` 增加 `forceConfirm` 不可旁路外发强制确认锁 |
+| `packages/contracts/src/{vault,pi-features,runtime,tools-admin,index}.ts`、`packages/platform/src/secret-box.ts`、`apps/desktop/{assistant-mail,assistant-vault,vault-tools,commands}.ts`、`scripts/stage-desktop.mjs` | 复用 AES-256-GCM `SecretBox` 新增 `assistant-vault` 命名空间，与用户个人钥匙串彻底隔离；零依赖 `node:net`/`node:tls` 实现原生 IMAP/SMTP 客户端（支持 RFC2047 中文头与 Base64/QP 解码、非回环强制 TLS、防 CRLF 注入）；新增 `vault.*` IPC 命令与 `pi.vault.list`/`pi.mail.list`/`pi.mail.read`/`pi.mail.send` 工具（查收/读信免打扰自动执行，对外发信无论是否开启完全权限均强制弹窗确认） |
+| `apps/console/src/{components/{WorkspaceDirCard,AssistantVaultSection,SettingsToolsPanel,SettingsWorkbench}.tsx,api/{phase3-types,host-phase3,demo-phase3,tools-admin-format}.ts,state/usePhase3Actions.ts}` | 常规页目录卡片升级为「默认总文件夹 + 已有项目子文件夹列表」；在既有「工具与电脑」一级入口内新增「专属密码箱」子页签（严守 6 个一级设置入口与零原生 `<select>`），提供 QQ/163/Gmail/Outlook 一键预设、加密保存与连通测试；角色工具目录补齐 `pi.host.app` 与 `pi.vault.*`/`pi.mail.*` 中文标签 |
+| `test/step2-workspace-hub-fullaccess-vault.test.ts` | 覆盖默认总目录自动分项目子文件夹、完全权限下按项目直连外部 Git 仓 worktree、专员完全权限读写及敏感凭据/运行数据拦截、本地回环模拟 IMAP/SMTP 加密密码箱全链路（收读免打扰 + 完全权限下发信强制确认）与前端 SSR 回归 |

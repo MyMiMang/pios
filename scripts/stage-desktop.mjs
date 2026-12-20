@@ -11,7 +11,7 @@ const desktopRuntime = join(root, "apps/desktop/src-tauri/runtime");
 const files = [
   ...["sidecar", "host", "hindsight", "commands", "learning", "evolution-reflect", "orchestrator", "dispatch", "supervisor", "stream",
     "subscription", "gateway", "tool-dispatch", "tool-definitions", "brief", "chat-approvals", "chat-tools", "host-app-tools", "diff",
-    "routines", "voice", "ext-channels", "worker-worktree"]
+    "routines", "voice", "ext-channels", "worker-worktree", "mission-workspaces", "assistant-mail", "assistant-vault", "vault-tools"]
     .map(x => "apps/desktop/" + x + ".ts"),
   ...["index", "catalog", "protocol", "guard", "memory-model", "failover", "policy", "settings", "session", "transport", "api-request",
     "api-response", "discovery", "direct", "cli-session-pool", "cli-child", "cli-egress", "cli-lifecycle", "cli-models", "cli-probe",
@@ -29,7 +29,7 @@ const files = [
     "inbox.ts", "organization.ts", "tasks.ts", "reviews.ts", "runs.ts", "control.ts", "approvals.ts",
     "artifacts.ts", "views.ts", "services.ts", "outputs.ts"].map(x => "packages/company/src/" + x),
   ...["index.ts", "ipc.ts", "product.ts", "product.json", "organization.ts", "work.ts", "learning.ts", "commands.ts", "views.ts",
-    "runtime.ts", "desktop.ts", "permissions.ts", "incidents.ts", "pi-features.ts", "phase3.ts", "tools.ts", "tools-admin.ts", "hard-guard/ports.json"].map(x => "packages/contracts/src/" + x),
+    "runtime.ts", "desktop.ts", "permissions.ts", "incidents.ts", "pi-features.ts", "phase3.ts", "vault.ts", "tools.ts", "tools-admin.ts", "hard-guard/ports.json"].map(x => "packages/contracts/src/" + x),
   ...["desktop-viewer.html", "desktop-viewer.js", "desktop-rfb.js"].map(x => "packages/platform/assets/" + x),
   ...["index.ts", "client.ts", "proof.ts", "ipc.ts", "root.ts", "ownership.ts", "writer.ts", "housekeeping.ts", "artifact-storage.ts",
     "managed-releases.json", "managed-archive.ts", "managed-install.ts", "business.ts", "runtime-files.ts", "tool-files.ts",

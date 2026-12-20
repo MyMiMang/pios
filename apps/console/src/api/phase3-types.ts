@@ -1,7 +1,7 @@
 import type {
-  EvolutionEffectView, EvolutionReflectResult, ExtChannelInput, ExtChannelSendResult,
-  ExtChannelView, RoutineInput, RoutineRunResult, RoutineView, VoiceConfigPatch, VoiceConfigView,
-  VoiceSpeakResult, VoiceTranscribeResult,
+  AssistantVaultEntryInput, AssistantVaultEntryView, EvolutionEffectView, EvolutionReflectResult,
+  ExtChannelInput, ExtChannelSendResult, ExtChannelView, RoutineInput, RoutineRunResult,
+  RoutineView, VoiceConfigPatch, VoiceConfigView, VoiceSpeakResult, VoiceTranscribeResult,
 } from "@pios/contracts";
 import type { ConsoleProjection } from "./types.ts";
 
@@ -29,4 +29,9 @@ export interface Phase3Transport {
   removeExtChannel(id: string): Promise<Readonly<{ id: string; removed: true }>>;
   testExtChannel(id: string): Promise<ExtChannelView>;
   sendExtChannel(id: string, text: string): Promise<ExtChannelSendResult>;
+
+  listVault(): Promise<readonly AssistantVaultEntryView[]>;
+  putVaultEntry(entry: AssistantVaultEntryInput): Promise<AssistantVaultEntryView>;
+  removeVaultEntry(id: string): Promise<Readonly<{ id: string; removed: true }>>;
+  testVaultEntry(id: string): Promise<AssistantVaultEntryView>;
 }

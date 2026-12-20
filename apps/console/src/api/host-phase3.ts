@@ -1,5 +1,5 @@
 import type {
-  ExtChannelInput, RoutineInput, VoiceConfigPatch,
+  AssistantVaultEntryInput, ExtChannelInput, RoutineInput, VoiceConfigPatch,
 } from "@pios/contracts";
 import type { CallBusinessFn } from "./host-tools-admin.ts";
 import type { Phase3Transport } from "./phase3-types.ts";
@@ -80,6 +80,19 @@ export function createHostPhase3(deps: {
     },
     async sendExtChannel(id: string, text: string) {
       return callBusiness({ kind: "ext.channels.send", id, text }, "general");
+    },
+
+    async listVault() {
+      return callBusiness({ kind: "vault.list" }, "general");
+    },
+    async putVaultEntry(entry: AssistantVaultEntryInput) {
+      return callBusiness({ kind: "vault.put", entry }, "general");
+    },
+    async removeVaultEntry(id: string) {
+      return callBusiness({ kind: "vault.remove", id }, "general");
+    },
+    async testVaultEntry(id: string) {
+      return callBusiness({ kind: "vault.test", id }, "general");
     },
   };
 }

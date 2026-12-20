@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import type {
-  EvolutionEffectView, ExtChannelInput, ExtChannelView, MessageId, RoleId, RoutineInput,
-  RoutineView, VoiceConfigPatch, VoiceConfigView,
+  AssistantVaultEntryInput, AssistantVaultEntryView, EvolutionEffectView, ExtChannelInput, ExtChannelView,
+  MessageId, RoleId, RoutineInput, RoutineView, VoiceConfigPatch, VoiceConfigView,
 } from "@pios/contracts";
 import { formatRunFailureText, isCancelledRun } from "../api/chat-format.ts";
 import { isConsoleApiError } from "../api/ipc-errors.ts";
@@ -55,6 +55,8 @@ export function usePhase3Actions({
 
   const [extChannels, setExtChannels] = useState<readonly ExtChannelView[]>([]);
   const [channelBusyKey, setChannelBusyKey] = useState<string | null>(null);
+  const [vaultEntries, setVaultEntries] = useState<readonly AssistantVaultEntryView[]>([]);
+  const [vaultBusyKey, setVaultBusyKey] = useState<string | null>(null);
 
   const [evolutionEffects, setEvolutionEffects] = useState<readonly EvolutionEffectView[]>([]);
   const [reflectBusy, setReflectBusy] = useState(false);
@@ -117,6 +119,57 @@ export function usePhase3Actions({
       setChannelBusyKey(null);
     }
   }, [p3]);
+
+  const refreshVaultEntries = useCallback(async (): Promise<readonly AssistantVaultEntryView[]> => {
+    if (!p3) return [];
+    setVaultBusyKey("list");
+    try {
+      const list = await p3.listVault();
+      setVaultEntries(list);
+      return list;
+    } catch { return []; }
+    finally { setVaultBusyKey(null); }
+  }, [p3]);
+
+  const saveVaultEntry = useCallback(async (input: AssistantVaultEntryInput): Promise<ActionResult<AssistantVaultEntryView>> => {
+    if (!p3) return { ok: false, message: "当前环境暂不支持专属密码箱。" };
+    setVaultBusyKey(input.id ? `save:${input.id}` : "save:new");
+    try {
+      const saved = await p3.putVaultEntry(input);
+      setVaultEntries(await p3.listVault());
+      showToast(`已加密保存「${saved.label}」`);
+      return { ok: true, value: saved };
+    } catch (err) {
+      await handleApiError(err);
+      return { ok: false, message: isConsoleApiError(err) ? err.userMessage : "保存密码箱条目失败，请检查配置后重试。" };
+    } finally { setVaultBusyKey(null); }
+  }, [p3, showToast, handleApiError]);
+
+  const removeVaultEntry = useCallback(async (id: string): Promise<boolean> => {
+    if (!p3) return false;
+    setVaultBusyKey(`rm:${id}`);
+    try {
+      await p3.removeVaultEntry(id);
+      setVaultEntries(prev => prev.filter(item => item.id !== id));
+      showToast("已删除该密码箱条目并清除密文");
+      return true;
+    } catch (err) { await handleApiError(err); return false; }
+    finally { setVaultBusyKey(null); }
+  }, [p3, showToast, handleApiError]);
+
+  const testVaultEntry = useCallback(async (id: string): Promise<ActionResult<AssistantVaultEntryView>> => {
+    if (!p3) return { ok: false, message: "当前环境暂不支持连接测试。" };
+    setVaultBusyKey(`test:${id}`);
+    try {
+      const tested = await p3.testVaultEntry(id);
+      setVaultEntries(prev => prev.map(item => (item.id === id ? tested : item)));
+      showToast(tested.lastTestOk ? `「${tested.label}」连接验证通过` : `「${tested.label}」连接未通过，请检查服务器或授权码`);
+      return { ok: true, value: tested };
+    } catch (err) {
+      await handleApiError(err);
+      return { ok: false, message: isConsoleApiError(err) ? err.userMessage : "连接测试失败，请稍后重试。" };
+    } finally { setVaultBusyKey(null); }
+  }, [p3, showToast, handleApiError]);
 
   const refreshEvolutionEffects = useCallback(async (): Promise<readonly EvolutionEffectView[]> => {
     if (!p3 || !initialized) return [];
@@ -480,6 +533,12 @@ export function usePhase3Actions({
     removeExtChannel,
     testExtChannel,
     sendExtChannelMessage,
+    vaultEntries,
+    vaultBusyKey,
+    refreshVaultEntries,
+    saveVaultEntry,
+    removeVaultEntry,
+    testVaultEntry,
     evolutionEffects,
     reflectBusy,
     refreshEvolutionEffects,

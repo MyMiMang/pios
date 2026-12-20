@@ -9,6 +9,7 @@ type PendingEntry = {
   card: ChatApprovalCard;
   attempt: number;
   messageId: MessageId | null;
+  forceConfirm: boolean;
   resolve: (result: Readonly<{ decision: "approved" | "denied"; note?: string }>) => void;
   timer: ReturnType<typeof setTimeout>;
   cleanupAbort?: () => void;
@@ -20,6 +21,7 @@ export type ChatApprovalRequest = Readonly<{
   summary: string;
   parameters: Readonly<Record<string, string>>;
   signal: AbortSignal;
+  forceConfirm?: boolean;
 }>;
 
 export interface ChatApprovals {
@@ -81,7 +83,7 @@ export function createChatApprovals(
 
   async function gate(req: ChatApprovalRequest): Promise<Readonly<{ approved: boolean; auto: boolean; card?: ChatApprovalCard; note?: string }>> {
     req.signal.throwIfAborted();
-    if (store.fullAccessState().enabled) {
+    if (!req.forceConfirm && store.fullAccessState().enabled) {
       return Object.freeze({ approved: true, auto: true });
     }
     const id = "chat_apr_" + randomBytes(10).toString("hex");
@@ -120,6 +122,7 @@ export function createChatApprovals(
         card,
         attempt: req.run.attempt,
         messageId,
+        forceConfirm: Boolean(req.forceConfirm),
         resolve,
         timer,
         cleanupAbort: () => req.signal.removeEventListener("abort", onAbort),
@@ -160,6 +163,7 @@ export function createChatApprovals(
   function autoApprovePending() {
     sweepExpired();
     for (const [id, entry] of pending) {
+      if (entry.forceConfirm) continue;
       clearTimeout(entry.timer);
       entry.cleanupAbort?.();
       pending.delete(id);

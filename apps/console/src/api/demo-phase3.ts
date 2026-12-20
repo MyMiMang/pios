@@ -1,7 +1,8 @@
 import type {
-  EvidenceId, EvolutionEffectView, ExtChannelInput, ExtChannelSendResult, ExtChannelView, Id,
-  MemoryId, MessageId, ProposalId, ProposalView, RoutineInput, RoutineSchedule, RoutineView,
-  VersionId, VoiceConfigPatch, VoiceConfigView, VoiceSpeakResult, VoiceTranscribeResult,
+  AssistantVaultEntryInput, AssistantVaultEntryView, EvidenceId, EvolutionEffectView, ExtChannelInput,
+  ExtChannelSendResult, ExtChannelView, Id, MemoryId, MessageId, ProposalId, ProposalView,
+  RoutineInput, RoutineSchedule, RoutineView, VersionId, VoiceConfigPatch, VoiceConfigView,
+  VoiceSpeakResult, VoiceTranscribeResult,
 } from "@pios/contracts";
 import { ConsoleApiError } from "./ipc-errors.ts";
 import type { Phase3Transport } from "./phase3-types.ts";
@@ -40,6 +41,7 @@ export function createDemoPhase3(deps: {
     hasApiKey: false,
   };
   let extChannels: ExtChannelView[] = [];
+  let vaultEntries: AssistantVaultEntryView[] = [];
   let effects: EvolutionEffectView[] = [];
   let reflectedOnce = false;
 
@@ -348,6 +350,45 @@ export function createDemoPhase3(deps: {
       if (!extChannels.some(c => c.id === id)) throw new ConsoleApiError("not_found");
       if (!text.trim()) throw new ConsoleApiError("bad_request");
       return { id, ok: true, statusCode: 200, detail: "演示模式已模拟推送" };
+    },
+
+    async listVault() {
+      return [...vaultEntries];
+    },
+    async putVaultEntry(entry: AssistantVaultEntryInput) {
+      const label = entry.label.trim();
+      if (!label) throw new ConsoleApiError("bad_request");
+      const id = entry.id?.trim() || deps.nextId("vault");
+      const old = vaultEntries.find(v => v.id === id);
+      const now = Date.now();
+      const hasSecret = entry.clearSecret ? false : (entry.secret?.trim() ? true : (old?.hasSecret ?? false));
+      const next: AssistantVaultEntryView = {
+        id, label, kind: entry.kind,
+        email: entry.email?.trim() || null, service: entry.service?.trim() || null,
+        username: entry.username?.trim() || entry.email?.trim() || null,
+        endpoint: entry.endpoint?.trim() || null,
+        imapHost: entry.imapHost?.trim() || null, imapPort: entry.imapPort ?? (entry.imapHost?.trim() ? 993 : null),
+        imapTls: entry.imapTls ?? true,
+        smtpHost: entry.smtpHost?.trim() || null, smtpPort: entry.smtpPort ?? (entry.smtpHost?.trim() ? 465 : null),
+        smtpTls: entry.smtpTls ?? true,
+        proxyId: entry.proxyId ?? null, notes: entry.notes?.trim() || null, hasSecret,
+        createdAt: old?.createdAt ?? now, updatedAt: now,
+        lastTestedAt: old?.lastTestedAt ?? null, lastTestOk: old?.lastTestOk ?? null, lastError: old?.lastError ?? null,
+      };
+      vaultEntries = old ? vaultEntries.map(v => (v.id === id ? next : v)) : [next, ...vaultEntries];
+      return next;
+    },
+    async removeVaultEntry(id: string) {
+      if (!vaultEntries.some(v => v.id === id)) throw new ConsoleApiError("not_found");
+      vaultEntries = vaultEntries.filter(v => v.id !== id);
+      return { id, removed: true };
+    },
+    async testVaultEntry(id: string) {
+      const found = vaultEntries.find(v => v.id === id);
+      if (!found) throw new ConsoleApiError("not_found");
+      const next: AssistantVaultEntryView = { ...found, lastTestedAt: Date.now(), lastTestOk: found.hasSecret, lastError: found.hasSecret ? null : "conflict" };
+      vaultEntries = vaultEntries.map(v => (v.id === id ? next : v));
+      return next;
     },
   };
 }

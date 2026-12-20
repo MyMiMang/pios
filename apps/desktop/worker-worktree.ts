@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { CompanyError } from "../../packages/company/src/index.ts";
 import type { MissionId, RoleVersion, Run, RunId, TaskId } from "../../packages/contracts/src/index.ts";
 import type { PiWorkspaceConfig } from "../../packages/pi-adapter/src/index.ts";
+import type { MissionWorkspacesService } from "./mission-workspaces.ts";
 import {
   commitWorkerBranch, inspectWorkerBranch, isGitRepo, mergeWorkerBranch, prepareWorkerBranch,
   removeWorkerWorktree, rollbackBranchMerge, verifyChain, type BranchInspection, type MergeResult,
@@ -67,7 +68,11 @@ function isValidEntry(value: unknown): value is WorktreeEntry {
     (r.rollbackRef === null || typeof r.rollbackRef === "string");
 }
 
-export function createWorkerWorktrees(writerRoot: string, workspaceConfig: PiWorkspaceConfig): WorkerWorktreesService {
+export function createWorkerWorktrees(
+  writerRoot: string,
+  workspaceConfig: PiWorkspaceConfig,
+  missionWorkspaces?: MissionWorkspacesService,
+): WorkerWorktreesService {
   const indexPath = join(writerRoot, "run", "worktrees.json");
   const worktreeRoot = join(writerRoot, "pi-tmp", "worktrees");
   const runToTask = new Map<RunId, TaskId>();
@@ -116,8 +121,10 @@ export function createWorkerWorktrees(writerRoot: string, workspaceConfig: PiWor
       runToTask.set(run.id, taskId);
       return existing;
     }
+    const missionDir = missionWorkspaces?.dirForMission(run.missionId);
     const ws = workspaceConfig.get();
-    if (!ws.isCustom || !isGitRepo(ws.path)) return null;
+    const candidateRepo = missionDir ?? (ws.isCustom ? ws.path : null);
+    if (!candidateRepo || !isGitRepo(candidateRepo)) return null;
     if (existing) {
       try {
         removeWorkerWorktree({
@@ -128,7 +135,7 @@ export function createWorkerWorktrees(writerRoot: string, workspaceConfig: PiWor
       entries.delete(taskId);
     }
     const created = prepareWorkerBranch({
-      repoRoot: ws.path,
+      repoRoot: candidateRepo,
       missionId: run.missionId,
       taskId,
       worktreeRoot,
@@ -136,7 +143,7 @@ export function createWorkerWorktrees(writerRoot: string, workspaceConfig: PiWor
     const entry: WorktreeEntry = Object.freeze({
       taskId,
       missionId: run.missionId,
-      repoRoot: ws.path,
+      repoRoot: candidateRepo,
       branch: created.branch,
       baseCommit: created.baseCommit,
       worktreePath: created.worktreePath,

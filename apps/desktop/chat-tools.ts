@@ -16,9 +16,11 @@ import {
   type BrowserFrame, type BrowserPort, type DesktopHandle, type ToolEngines, type ToolKit,
 } from "../../packages/tools/src/index.ts";
 import type { ChatApprovals } from "./chat-approvals.ts";
-import { hostAppDefinition, hostErrorGuide, hostPermissionsGuide, invokeHostApp } from "./host-app-tools.ts";
+import type { AssistantVaultService } from "./assistant-vault.ts";
+import { createSpecialistHostAppTool, hostAppDefinition, hostErrorGuide, hostPermissionsGuide, invokeHostApp } from "./host-app-tools.ts";
 import type { createLearning } from "./learning.ts";
 import type { HostTool } from "./tool-definitions.ts";
+import { createSpecialistVaultTools, invokeVaultTool, VAULT_TOOL_DEFINITIONS, VAULT_TOOL_NAMES } from "./vault-tools.ts";
 
 type LearningService = ReturnType<typeof createLearning>;
 
@@ -114,6 +116,7 @@ export function createChatTools(
   imports?: ToolKit["imports"],
   channelKind?: (provider: string) => string | undefined,
   resolveSpecialistRoot?: (ctx: RunContext) => string,
+  vault?: AssistantVaultService,
 ): ChatToolsService {
   const wsTools = createPiWorkspaceTools();
   const wsMap = new Map<string, PiWorkspaceToolSpec>(wsTools.map(t => [t.name, t]));
@@ -189,6 +192,7 @@ export function createChatTools(
   const allChatDefinitions: readonly ToolDefinition[] = Object.freeze([
     ...wsTools.map(t => ({ name: t.name, description: t.description, inputSchema: t.inputSchema })),
     ...extraChatDefs,
+    ...(vault ? VAULT_TOOL_DEFINITIONS : []),
   ]);
   const chatToolNames = new Set(allChatDefinitions.map(d => d.name));
 
@@ -197,8 +201,10 @@ export function createChatTools(
     const browser = policy.builtinBrowser && (engines.browser?.available?.() ?? true);
     const desktop = policy.assistantDesktop && (engines.desktop?.available?.() ?? true);
     const host = policy.hostControl && (engines.host?.available?.() ?? true);
+    const hasMailbox = vault?.hasMailbox() ?? false;
     return Object.freeze(allChatDefinitions.filter(d => {
       if (d.name === "pi.attachment.read" && options?.hasAttachments === false) return false;
+      if (d.name.startsWith("pi.mail.") && !hasMailbox) return false;
       if (d.name.startsWith("pi.browser.")) return browser;
       if (d.name.startsWith("pi.desktop.")) return desktop;
       if (d.name === hostAppDefinition.name) return host && process.platform === "darwin";
@@ -207,22 +213,24 @@ export function createChatTools(
     }));
   }
 
-  // Allow specialists to use pi.read/write/edit/grep/find/ls/bash bound strictly to their own attempt workspaceRoot.
-  const specialistHostTools: readonly HostTool[] = Object.freeze(wsTools.map(spec => ({
-    name: spec.name,
-    description: spec.description,
-    inputSchema: spec.inputSchema,
-    authorization: spec.sideEffect
-      ? (args: Readonly<Record<string, unknown>>) => ({
-          kind: "tool" as const,
-          action: summarizeArgs(spec.name, args),
-        })
-      : "read" as const,
-    execute(ctx: RunContext, args: Readonly<Record<string, unknown>>) {
-      const tmp = join(writerRoot, "pi-tmp", ctx.execSessionId);
-      return spec.execute(resolveSpecialistRoot?.(ctx) ?? ctx.workspaceRoot, args, ctx.abortSignal, tmp);
-    },
-  })));
+  // Specialists use pi.* in their bound project/worktree root; fullAccess unlocks non-protected host dirs & git/ssh.
+  const specialistHostTools: readonly HostTool[] = Object.freeze([
+    ...wsTools.map(spec => ({
+      name: spec.name,
+      description: spec.description,
+      inputSchema: spec.inputSchema,
+      authorization: spec.sideEffect
+        ? (args: Readonly<Record<string, unknown>>) => ({ kind: "tool" as const, action: summarizeArgs(spec.name, args) })
+        : "read" as const,
+      execute(ctx: RunContext, args: Readonly<Record<string, unknown>>) {
+        const tmp = join(writerRoot, "pi-tmp", ctx.execSessionId);
+        return spec.execute(resolveSpecialistRoot?.(ctx) ?? ctx.workspaceRoot, args, ctx.abortSignal, tmp,
+          { fullAccess: store.fullAccessState().enabled, writerRoot });
+      },
+    })),
+    ...(process.platform === "darwin" ? [createSpecialistHostAppTool(() => store.toolsPolicy().hostControl)] : []),
+    ...(vault ? createSpecialistVaultTools(vault) : []),
+  ]);
 
   async function requireApproval(run: Run, tool: string, args: Obj, signal: AbortSignal): Promise<boolean> {
     const { summary, parameters } = summarizeArgs(tool, args);
@@ -522,6 +530,13 @@ export function createChatTools(
       } finally {
         release?.();
       }
+    }
+
+    if (vault && VAULT_TOOL_NAMES.has(name)) {
+      return invokeVaultTool(vault, name, args, ctx.abortSignal, async (summary, parameters) => {
+        const res = await approvals.gate({ run, tool: name, summary, parameters, signal: ctx.abortSignal, forceConfirm: true });
+        return res.approved;
+      });
     }
 
     throw new CompanyError("denied", "Unknown chat tool");

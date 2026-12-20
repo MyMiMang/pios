@@ -366,6 +366,11 @@ export const BUILTIN_ROLE_TOOLS: readonly RoleToolOption[] = [
   { id: "desktop.input", label: "操作助理桌面", group: "运行与电脑" },
   { id: "host.screen", label: "查看授权画面", group: "运行与电脑" },
   { id: "host.input", label: "单次确认操控本机", group: "运行与电脑" },
+  { id: "pi.host.app", label: "打开与切换本机应用", group: "运行与电脑" },
+  { id: "pi.vault.list", label: "查看派司工作账号目录", group: "运行与电脑" },
+  { id: "pi.mail.list", label: "查收派司工作邮箱", group: "运行与电脑" },
+  { id: "pi.mail.read", label: "阅读派司工作邮件", group: "运行与电脑" },
+  { id: "pi.mail.send", label: "经确认发送工作邮件", group: "运行与电脑" },
 ];
 
 export function formatRoleToolCapLabel(cap: string): string {

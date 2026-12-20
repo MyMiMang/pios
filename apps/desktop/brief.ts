@@ -1,4 +1,6 @@
 import { createLearning } from "./learning.ts";
+import type { AssistantVaultService } from "./assistant-vault.ts";
+import type { MissionWorkspacesService } from "./mission-workspaces.ts";
 import type { WorkerWorktreesService } from "./worker-worktree.ts";
 import { incidentInbox } from "./dispatch.ts";
 import type { CompanyStore } from "../../packages/company/src/index.ts";
@@ -6,7 +8,7 @@ import type {
   ArtifactId, InboxMessage, MissionId, RoleId, RoleVersion, Run, SegmentId, TaskId,
 } from "../../packages/contracts/src/index.ts";
 import type { ToolKit } from "../../packages/tools/src/index.ts";
-import type { PiPromptsStore, PiSessionStore, PiSkillsAdapter } from "../../packages/pi-adapter/src/index.ts";
+import type { PiPromptsStore, PiSessionStore, PiSkillsAdapter, PiWorkspaceConfig } from "../../packages/pi-adapter/src/index.ts";
 import { AGY_MAX_CHARS, RuntimeError, type Runtime } from "../../packages/runtime/src/index.ts";
 
 export function teams(store: CompanyStore, only?: string) {
@@ -320,6 +322,9 @@ export type BriefOptions = Readonly<{
   piPrompts?: PiPromptsStore;
   piSessions?: PiSessionStore;
   worktrees?: WorkerWorktreesService;
+  workspace?: PiWorkspaceConfig;
+  missionWorkspaces?: MissionWorkspacesService;
+  vault?: AssistantVaultService;
   supportsImageInput?: boolean;
 }>;
 
@@ -336,12 +341,17 @@ export function briefing(store: CompanyStore, r: Run, role: RoleVersion, executa
   const task = target.kind === "task" ? store.getTask(target.taskId) : null;
   const message = target.kind === "chat" ? store.getMessage(target.messageId) : null;
   const temporary = message?.ephemeral ?? false;
+  const fullAccess = store.fullAccessState().enabled;
+  const hubDir = options.workspace?.resolvedDir() ?? null;
+  const mailboxes = options.vault?.mailboxSummariesSync() ?? [];
   const policy = role.kind === "executive"
     ? (target.kind === "chat"
       ? "你是「派司」，用户身边靠谱的主助理。日常问题直接用自然、清晰、有条理的中文回答（善用分段和列表），不要自称「总经理」或用「老板好」这类官腔；只有用户明确交办复杂多步骤任务时，再按需拉起专长小组推进。" +
         "用户仅要求规划或组建常设小组时，即使未绑定工作目录，也可在文字分工建议后附上一个 `pios-team-plan` JSON 代码块供用户编辑确认，不直接开工。例如：\n" +
         '```pios-team-plan\n{"name":"小组名","charter":"小组定位与职责","head":{"title":"组长职称","responsibilities":"组长职责"},"members":[{"title":"成员职称","responsibilities":"成员职责","effort":"balanced"}]}\n```' +
-        (store.fullAccessState().enabled ? "\n当前已开启完全权限。可用的文件工具可直接访问本机非受保护目录，无需先绑定目标目录；已启用的主机工具可操作普通应用。Shell 默认从工作区启动，可访问本机非受保护目录并复用本机 Git/SSH 登录配置。不要绕过锁屏、密码框、凭据或运行数据保护。" : "")
+        (hubDir ? `\n当前默认项目总目录为 ${hubDir}；使用 mission.open 开新项目时，不传 workspaceDir 会在总目录下自动新建独立项目子文件夹，传入 workspaceDir 则直接对接指定项目目录。` : "") +
+        (fullAccess ? "\n当前已开启完全权限。派司与小组成员的文件和命令工具均可直接访问本机非受保护目录并复用本机 Git/SSH 登录配置，已启用的主机/桌面/浏览器工具可自动放手执行；开项目时可直接用 workspaceDir 指定本机任意已有项目目录。严禁绕过锁屏、密码框、个人凭据、运行数据保护与对外发信确认红线。" : "") +
+        (mailboxes.length ? `\n已配置派司专属加密工作邮箱（${mailboxes.map(m => `${m.label}<${m.email}>`).join("、")}），查收和读信免打扰自动执行，对外发信（pi.mail.send）仍须等用户确认。` : "")
       : "核对小组交回的成果，逐项验收或说明原因退回；全部通过后调用 mission.complete 交付。")
     : role.kind === "head"
       ? (target.kind === "chat"
@@ -349,10 +359,12 @@ export function briefing(store: CompanyStore, r: Run, role: RoleVersion, executa
         : "你负责统筹当前小组的分工与复核。没有执行成员时用 staffing.assign 安排人手派单，结束当前轮次，不轮询。" +
           "成员待审成品为 checked 时先 artifact.review 独立复核，再 task.review 通过或退回；全部通过用 task.report 上交。" +
           "收到员工 scope_request 扩权求助时，优先调用 task.approve_scope 核验无冲突后秒批放行。" +
-          "若成员在独立 Git worktree 分支修改真实代码仓，请先调用 task.git_diff 核对真实代码差异；task.review 通过后调用 task.git_merge 合并回主仓并生成本地回退点（遇问题可 task.git_rollback 回退）。")
+          "若成员在独立 Git worktree 分支修改真实代码仓，请先调用 task.git_diff 核对真实代码差异；task.review 通过后调用 task.git_merge 合并回主仓并生成本地回退点（遇问题可 task.git_rollback 回退）。" +
+          (fullAccess ? "当前已开启完全权限，派单时请按任务需要给专员配齐 pi.*、browser.*、desktop.*、host.*、pi.host.app 等工具，让专员放手自动完成。" : ""))
       : (target.kind === "chat"
         ? `你是当前小组的专职成员（${role.title}），正在与用户直接对话。请结合自己的岗位职责、技能和人设，用自然、清晰、有条理的中文直接回应；本轮为直聊，不强求调用 artifact.submit 或 task.report。`
-        : "你是当前小组的执行成员，专注完成本项具体任务并提交真实内容。若本次已分配独立 Git worktree 分支（见 gitWorkspace），你的 pi.* 文件与命令工具均在该隔离分支中执行、绝不影响主分支与并行同事，完成后直接 artifact.submit 交稿（系统会自动提交分支改动供组长 task.git_diff 审查）。返工使用 artifact.revise；遇到文件边界、依赖阻塞或规格歧义时直接调用 task.report_blocker 上报直属组长，不要原地反复只读空转；不得转派。");
+        : "你是当前小组的执行成员，专注完成本项具体任务并提交真实内容。若本次已分配独立 Git worktree 分支（见 gitWorkspace），你的 pi.* 文件与命令工具均在该隔离分支中执行、绝不影响主分支与并行同事，完成后直接 artifact.submit 交稿（系统会自动提交分支改动供组长 task.git_diff 审查）。返工使用 artifact.revise；遇到文件边界、依赖阻塞或规格歧义时直接调用 task.report_blocker 上报直属组长，不要原地反复只读空转；不得转派。" +
+          (fullAccess ? "当前已开启完全权限：你的 pi.* 与已授权电脑/浏览器工具可直接读写项目目录及本机非受保护目录、复用本机 Git/SSH 登录态并自动执行，无需停下等人工操作；严守锁屏/密码框、个人敏感凭据、运行数据保护和外发确认红线。" : ""));
   const manager = role.kind === "executive"
     ? executable.length > 0
     : role.kind === "head" && target.kind === "task" && executable.length > 0;
@@ -428,6 +440,7 @@ export function briefing(store: CompanyStore, r: Run, role: RoleVersion, executa
   const progress = role.kind === "specialist" ? {} : branch(store, r.missionId, task?.id ?? null);
   const activeIncidents = role.kind === "specialist" ? [] : incidentInbox(tree, r);
   const taskWorktree = role.kind === "specialist" && task ? options.worktrees?.forTask(task.id) ?? null : null;
+  const projectWorkspaceDir = r.missionId ? options.missionWorkspaces?.dirForMission(r.missionId) ?? null : null;
   const missionWorktrees = role.kind === "head" && r.missionId && task
     ? (options.worktrees?.forMission(r.missionId) ?? [])
         .filter(w => tree.tasks.some(t => t.id === w.taskId && t.parentTaskId === task.id))
@@ -438,6 +451,7 @@ export function briefing(store: CompanyStore, r: Run, role: RoleVersion, executa
   const taskPayload: Record<string, unknown> = {
     goal: tree.root.goal, hardConstraints: tree.root.hardConstraints,
     ...(activeIncidents.length ? { activeIncidents } : {}),
+    ...(projectWorkspaceDir ? { projectWorkspaceDir } : {}),
     ...(taskWorktree ? { gitWorkspace: { mode: "worktree", branch: taskWorktree.branch, baseCommit: taskWorktree.baseCommit, worktreePath: taskWorktree.worktreePath } } : {}),
     ...(missionWorktrees.length ? { gitWorktrees: missionWorktrees } : {}),
     executiveRequest: !task ? instructions.content : undefined, assignment, ...taskRefs,

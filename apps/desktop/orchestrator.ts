@@ -13,9 +13,11 @@ import type {
 } from "../../packages/pi-adapter/src/index.ts";
 import { createLearning } from "./learning.ts";
 import { briefing } from "./brief.ts";
+import type { AssistantVaultService } from "./assistant-vault.ts";
 import type { ChatApprovals } from "./chat-approvals.ts";
 import type { ChatToolsService } from "./chat-tools.ts";
 import { checkAttempt, createGateway, type ActiveAttempt } from "./gateway.ts";
+import type { MissionWorkspacesService } from "./mission-workspaces.ts";
 import { createStream } from "./stream.ts";
 import { createSupervisor, WATCHDOG } from "./supervisor.ts";
 import { definitions, installedTools, type HostTool } from "./tool-definitions.ts";
@@ -35,6 +37,8 @@ export type PiOrchestratorServices = Readonly<{
   chatTools?: ChatToolsService;
   approvals?: ChatApprovals;
   worktrees?: WorkerWorktreesService;
+  missionWorkspaces?: MissionWorkspacesService;
+  vault?: AssistantVaultService;
 }>;
 
 export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime, extra: readonly HostTool[] = [],
@@ -229,11 +233,14 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
       const staffToolNames = [...tools.keys(),
         ...(!oneShot && !isSpecialistTask && chatTools ? chatTools.specialistHostTools.map(t => t.name) : [])];
       const gateway = createGateway(store, runtime, live, waiters, specs, tools, piSkills, chatTools,
-        () => currentProxy, phase => supervisor.heartbeat(r, phase), piServices.worktrees);
+        () => currentProxy, phase => supervisor.heartbeat(r, phase), piServices.worktrees, piServices.missionWorkspaces);
       const brief = briefing(store, r, role, names, runtime, staffToolNames, kit, learning, piSkills, {
         ...(piServices.prompts ? { piPrompts: piServices.prompts } : {}),
         ...(piServices.sessions ? { piSessions: piServices.sessions } : {}),
         ...(piServices.worktrees ? { worktrees: piServices.worktrees } : {}),
+        ...(piServices.workspace ? { workspace: piServices.workspace } : {}),
+        ...(piServices.missionWorkspaces ? { missionWorkspaces: piServices.missionWorkspaces } : {}),
+        ...(piServices.vault ? { vault: piServices.vault } : {}),
         supportsImageInput: caps.supportsImageInput,
       });
       const threadKey = ephemeral ? null : chat
@@ -289,6 +296,8 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
               const decision = gateway.conclude();
               if (chat && !result.text.trim() && decision.type === "finish") throw new RuntimeError("empty_response");
               const output = store.settleModelRun(r.id, result, decision);
+              if (decision.type === "open" && output.missionId)
+                piServices.missionWorkspaces?.bindForMission(output.missionId, decision.project.title, gateway.requestedWorkspaceDir(), store.fullAccessState().enabled);
               if (chat && !ephemeral && piServices.sessions) {
                 const cwd = piServices.workspace?.resolvedDir();
                 const isDirectRole = role.kind !== "executive";

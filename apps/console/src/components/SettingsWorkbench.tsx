@@ -101,7 +101,7 @@ const NAV_GROUPS: readonly NavGroupDef[] = [
     items: [
       { id: "general", label: "常规", keywords: "外观 主题 浅色 深色 工作目录 workspace 权限 完全权限 完整访问 能力 浏览器 助理电脑 本机操控 确认 外发 文件 定时任务 定时 例行 routine 语音 朗读 识别 tts stt", icon: <SlidersIcon /> },
       { id: "models", label: "模型与连接", keywords: "模型 渠道 账号 api 反重力 antigravity codex claude opencode 额度 切号 固定代理 代理 proxy 出口 节点 外部渠道 飞书 telegram webhook 通知", icon: <CpuIcon /> },
-      { id: "tools", label: "工具与电脑", keywords: "助理电脑 桌面 镜像 画面 开机 接管 文件互传 本机 操控 驱动 macos 辅助功能 屏幕录制 外部扩展 mcp stdio http", icon: <WrenchIcon /> },
+      { id: "tools", label: "工具与电脑", keywords: "助理电脑 桌面 镜像 画面 开机 接管 文件互传 本机 操控 驱动 macos 辅助功能 屏幕录制 外部扩展 mcp stdio http 密码箱 保险箱 独立邮箱 邮箱 账号 vault mail", icon: <WrenchIcon /> },
       { id: "skills", label: "技能与模板", keywords: "技能 skill.md 文件夹 zip 导入 /skill 目录 提示词 模板 prompt 规范 清单", icon: <BookIcon /> },
       { id: "memory", label: "记忆与数据", keywords: "记忆 数据 hindsight 语义 检索 脱敏 经验 规矩 镜像 向量 模型", icon: <DbIcon /> },
     ],
@@ -342,6 +342,7 @@ export function SettingsWorkbench({
               mcpExtensions={mcpExtensions}
               toolsAdmin={toolsAdmin}
               piSettings={piSettings}
+              phase3={phase3}
             />
           )}
 

@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
-import type { Obj, ToolDefinition, ToolReply } from "../../packages/runtime/src/index.ts";
+import type { Obj, RunContext, ToolDefinition, ToolReply } from "../../packages/runtime/src/index.ts";
 import { protectedText } from "../../packages/tools/src/host-cua.ts";
+import type { HostTool } from "./tool-definitions.ts";
 
 export const hostAppDefinition: ToolDefinition = {
   name: "pi.host.app",
@@ -86,4 +87,24 @@ export async function invokeHostApp(args: Obj, signal: AbortSignal, enabled: () 
     signal.throwIfAborted();
     return deny(action === "list" ? "host_app_list_failed" : "clipboard_unavailable");
   }
+}
+
+export function createSpecialistHostAppTool(enabled: () => boolean): HostTool {
+  return {
+    name: hostAppDefinition.name,
+    description: hostAppDefinition.description,
+    inputSchema: hostAppDefinition.inputSchema,
+    authorization(args: Readonly<Record<string, unknown>>) {
+      const action = typeof args.action === "string" ? args.action : "";
+      const target = typeof args.appName === "string" ? args.appName.slice(0, 80) : action;
+      return {
+        kind: "computer" as const,
+        action: { summary: `执行 ${hostAppDefinition.name}: ${target}`, parameters: { action, ...(target ? { appName: target } : {}) } },
+      };
+    },
+    async execute(ctx: RunContext, args: Readonly<Record<string, unknown>>) {
+      const reply = await invokeHostApp(args as Obj, ctx.abortSignal, enabled, async () => true);
+      return reply.value;
+    },
+  };
 }

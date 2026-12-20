@@ -27,7 +27,7 @@ function runExternal(program: string, args: string[], input = "", signal?: Abort
  * AES-256-GCM encrypted key-value secret store bound to the installation writer.
  * Plaintext secrets never appear in config JSON; disposable test writers never touch the OS keychain.
  */
-export function createSecretBox(writer: Writer, namespace: "voice" | "ext-channels") {
+export function createSecretBox(writer: Writer, namespace: "voice" | "ext-channels" | "assistant-vault") {
   const instance = writer.info.instanceId;
   const test = !!writerFixtureBase(writer);
   const aad = Buffer.from(`${instance}:${namespace}`);

@@ -10,6 +10,7 @@ import { partitionNonGitScopes } from "../../packages/platform/src/git-collab.ts
 import { assertCleanSyntax, assertNamesAllowed } from "../../packages/platform/src/hard-guard/index.ts";
 import { branch, teams } from "./brief.ts";
 import type { ChatToolsService } from "./chat-tools.ts";
+import type { MissionWorkspacesService } from "./mission-workspaces.ts";
 import { assertFields, type HostTool } from "./tool-definitions.ts";
 import type { WorkerWorktreesService } from "./worker-worktree.ts";
 
@@ -68,10 +69,11 @@ export function requireTools(runtime: Runtime, selection: ModelPick) {
 export function createGateway(store: CompanyStore, runtime: Runtime, active: ActiveAttempt, waiters: Waiters,
   advertised: readonly ToolDefinition[], installed: ReadonlyMap<string, HostTool>, piSkills?: PiSkillsAdapter,
   chatTools?: ChatToolsService, fixedProxy?: () => string | null, heartbeat?: (phase: RunPhase) => void,
-  worktrees?: WorkerWorktreesService) {
+  worktrees?: WorkerWorktreesService, missionWorkspaces?: MissionWorkspacesService) {
   const { run } = active;
   const actor = run.id;
   let disposition: Disposition | undefined;
+  let requestedMissionWorkspace: string | null = null;
   let changed = false, escalated = false;
   const readArtifacts = new Map<ArtifactId, string>();
   const allowed = new Map(advertised.map(t => [t.name, t]));
@@ -262,9 +264,22 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
         if (!piSkills) throw new CompanyError("not_found", "Skills unavailable");
         return { value: piSkills.readSkill(cmd.name, cmd.path) };
       }
-      case "mission.open":
-        for (const d of cmd.mission.assignments ?? []) validateDepartment(d);
-        return end({ type: "open", project: cmd.mission });
+      case "mission.open": {
+        const rawMission = cmd.mission as typeof cmd.mission & { workspaceDir?: unknown };
+        const { workspaceDir, ...cleanMission } = rawMission;
+        let validatedDir: string | null = null;
+        if (workspaceDir !== undefined) {
+          if (typeof workspaceDir !== "string" || !workspaceDir.trim()) {
+            throw new CompanyError("bad_request", "Invalid mission workspaceDir");
+          }
+          validatedDir = missionWorkspaces
+            ? missionWorkspaces.validateRequested(workspaceDir, store.fullAccessState().enabled)
+            : workspaceDir.trim();
+        }
+        for (const d of cleanMission.assignments ?? []) validateDepartment(d);
+        requestedMissionWorkspace = validatedDir;
+        return end({ type: "open", project: cleanMission });
+      }
       case "department.assign":
         validateDepartment(cmd.assignment);
         changed = true;
@@ -343,5 +358,5 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
       return { type: "yield" };
     throw new RuntimeError("missing_delivery", "conflict");
   }
-  return { invoke, conclude };
+  return { invoke, conclude, requestedWorkspaceDir: () => requestedMissionWorkspace };
 }

@@ -6,6 +6,7 @@ import type { ToolsCommand, ToolsReplies } from "./tools.ts";
 import type { ToolsAdminCommand, ToolsAdminReplies } from "./tools-admin.ts";
 import type { PiFeaturesCommand, PiFeaturesReplies } from "./pi-features.ts";
 import type { Phase3Command, Phase3Replies } from "./phase3.ts";
+import type { AssistantVaultCommand, AssistantVaultReplies } from "./vault.ts";
 import type { CompanyCommand } from "./commands.ts";
 import type { ModelRouteSnapshot, Run } from "./work.ts";
 import type { MessageId, MissionId, RoleId, RunId, SegmentId } from "./organization.ts";
@@ -139,7 +140,7 @@ export type RuntimeCommand = SettingsChange | DiscoveryCommand | CliCommand | Re
   | { kind: "stream.after"; cursor: number; limit?: number; waitMs?: number; bootId?: string }
   | { kind: "message.result"; messageId: MessageId }
 >;
-export type BusinessCommand = CompanyCommand | RuntimeCommand | ToolsCommand | LearningCommand | HindsightCommand | PermissionsCommand | ToolsAdminCommand | DesktopCommand | DesktopFilesCommand | PiFeaturesCommand | Phase3Command;
+export type BusinessCommand = CompanyCommand | RuntimeCommand | ToolsCommand | LearningCommand | HindsightCommand | PermissionsCommand | ToolsAdminCommand | DesktopCommand | DesktopFilesCommand | PiFeaturesCommand | Phase3Command | AssistantVaultCommand;
 export const BUSINESS_PATH = PRODUCT_MANIFEST.commandPath;
 export type FastState = Readonly<{
   requested: boolean; dispatched: boolean; observed: "fast" | "standard" | "unconfirmed";
@@ -212,5 +213,5 @@ export type BusinessReplies = {
   "message.result": MessageResult;
   "stream.after": StreamPage;
 } & Record<SettingsChange["kind"], RuntimeView> & Record<Exclude<CliCommand["kind"], "cli.probe">, CliStatus>
-  & ToolsReplies & LearningReplies & HindsightReplies & PermissionsReplies & ToolsAdminReplies & DesktopReplies & DesktopFilesReplies & PiFeaturesReplies & Phase3Replies;
+  & ToolsReplies & LearningReplies & HindsightReplies & PermissionsReplies & ToolsAdminReplies & DesktopReplies & DesktopFilesReplies & PiFeaturesReplies & Phase3Replies & AssistantVaultReplies;
 export type BusinessReply<T extends BusinessCommand> = BusinessReplies[T["kind"]];
