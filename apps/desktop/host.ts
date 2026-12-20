@@ -10,6 +10,7 @@ import {
 import type { SemanticAdapter } from "../../packages/learning/src/index.ts";
 import { createManagedHindsight, type ManagedHindsight } from "./hindsight.ts";
 import type { HindsightFixture } from "../../packages/platform/src/hindsight-install.ts";
+import { createAppRestartService, type AppRestartService } from "./app-restart.ts";
 import { createChatApprovals } from "./chat-approvals.ts";
 import { createAssistantVaultService } from "./assistant-vault.ts";
 import { createChatTools } from "./chat-tools.ts";
@@ -47,6 +48,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
   let lifecycle: DesktopLifecycle | undefined;
   let controller: ReturnType<typeof createCompanyOrchestrator> | undefined;
   let routinesService: RoutinesService | undefined;
+  let appRestartService: AppRestartService | undefined;
   try {
     // null explicitly disables discovery; only a production writer can select the real CLI.
     const desktop = lifecycle = createDesktopLifecycle(writer, fixture ? desktopCli ?? null : undefined);
@@ -123,9 +125,18 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     const hindsight = memory = createManagedHindsight(writer, store, runtime, hindsightFixture);
     const learning = createLearning(store, semantic ?? hindsight.adapter, { writer, kit });
     stopExpiry = learning.observeExpiry();
+    const appRestart = appRestartService = createAppRestartService(writer, store, {
+      sessions: piSessions,
+      submitMessage: input => {
+        if (!controller) throw new Error("Host not ready");
+        return controller.submitMessage(input);
+      },
+      onChatSettled: (messageId, listener) => controller ? controller.onChatSettled(messageId, listener) : () => {},
+      ...(fixture ? { offlineFixture: true } : {}),
+    });
     const chatTools = createChatTools(writer.root, store, piWorkspace, approvals, learning, resolvedEngines, kit.imports,
       provider => runtime.view().channels.find(c => c.id === provider)?.kind,
-      ctx => resolveSpecialistDir(ctx), assistantVault);
+      ctx => resolveSpecialistDir(ctx), assistantVault, appRestart);
 
     const orchestrator = controller = createCompanyOrchestrator(store, runtime, [], kit, learning, piSkills, {
       prompts: piPrompts, sessions: piSessions, workspace: piWorkspace, chatTools, approvals, worktrees: workerWorktrees,
@@ -153,10 +164,12 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
       try { return await job; } finally { pending.delete(job); }
     });
     if (!semantic) setImmediate(hindsight.boot);
+    appRestart.scheduleStartupResume();
     async function drain() {
       closing = true;
       desktop.seal();
       stopExpiry?.();
+      appRestart.close();
       routines.close();
       voice.stop();
       approvals.clearAll();
@@ -177,6 +190,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
   } catch (error) {
     lifecycle?.seal();
     stopExpiry?.();
+    appRestartService?.close();
     routinesService?.close();
     try {
       await Promise.allSettled([controller?.close(), memory?.close()]);

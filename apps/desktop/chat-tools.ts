@@ -15,6 +15,7 @@ import {
   challenge, checkFocus, desktopInputSchema, inputSchema, parseDesktopInput, parseInput, ToolError,
   type BrowserFrame, type BrowserPort, type DesktopHandle, type ToolEngines, type ToolKit,
 } from "../../packages/tools/src/index.ts";
+import { APP_RESTART_TOOL_DEFINITION, APP_RESTART_TOOL_NAME, type AppRestartService } from "./app-restart.ts";
 import type { ChatApprovals } from "./chat-approvals.ts";
 import type { AssistantVaultService } from "./assistant-vault.ts";
 import { createSpecialistHostAppTool, hostAppDefinition, hostErrorGuide, hostPermissionsGuide, invokeHostApp } from "./host-app-tools.ts";
@@ -117,6 +118,7 @@ export function createChatTools(
   channelKind?: (provider: string) => string | undefined,
   resolveSpecialistRoot?: (ctx: RunContext) => string,
   vault?: AssistantVaultService,
+  appRestart?: AppRestartService,
 ): ChatToolsService {
   const wsTools = createPiWorkspaceTools();
   const wsMap = new Map<string, PiWorkspaceToolSpec>(wsTools.map(t => [t.name, t]));
@@ -193,6 +195,7 @@ export function createChatTools(
     ...wsTools.map(t => ({ name: t.name, description: t.description, inputSchema: t.inputSchema })),
     ...extraChatDefs,
     ...(vault ? VAULT_TOOL_DEFINITIONS : []),
+    ...(appRestart?.available ? [APP_RESTART_TOOL_DEFINITION] : []),
   ]);
   const chatToolNames = new Set(allChatDefinitions.map(d => d.name));
 
@@ -538,6 +541,12 @@ export function createChatTools(
         return res.approved;
       });
     }
+    if (appRestart && name === APP_RESTART_TOOL_NAME) {
+      return appRestart.invokeTool(ctx, run, args, async (summary, parameters) => {
+        const res = await approvals.gate({ run, tool: name, summary, parameters, signal: ctx.abortSignal });
+        return res.approved;
+      });
+    }
 
     throw new CompanyError("denied", "Unknown chat tool");
   }
@@ -580,12 +589,7 @@ export function createChatTools(
   }
 
   return Object.freeze({
-    chatDefinitionsFor,
-    specialistHostTools,
-    hasChatTool: (name: string) => chatToolNames.has(name),
-    invokeChatTool,
-    reconcilePolicy,
-    finishRun,
-    close,
+    chatDefinitionsFor, specialistHostTools, hasChatTool: (name: string) => chatToolNames.has(name),
+    invokeChatTool, reconcilePolicy, finishRun, close,
   });
 }

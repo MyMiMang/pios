@@ -385,3 +385,11 @@ M12b 的状态、参数、密钥处理和倒退进度展示见 [交接](HANDOFF.
 | `packages/contracts/src/{vault,pi-features,runtime,tools-admin,index}.ts`、`packages/platform/src/secret-box.ts`、`apps/desktop/{assistant-mail,assistant-vault,vault-tools,commands}.ts`、`scripts/stage-desktop.mjs` | 复用 AES-256-GCM `SecretBox` 新增 `assistant-vault` 命名空间，与用户个人钥匙串彻底隔离；零依赖 `node:net`/`node:tls` 实现原生 IMAP/SMTP 客户端（支持 RFC2047 中文头与 Base64/QP 解码、非回环强制 TLS、防 CRLF 注入）；新增 `vault.*` IPC 命令与 `pi.vault.list`/`pi.mail.list`/`pi.mail.read`/`pi.mail.send` 工具（查收/读信免打扰自动执行，对外发信无论是否开启完全权限均强制弹窗确认） |
 | `apps/console/src/{components/{WorkspaceDirCard,AssistantVaultSection,SettingsToolsPanel,SettingsWorkbench}.tsx,api/{phase3-types,host-phase3,demo-phase3,tools-admin-format}.ts,state/usePhase3Actions.ts}` | 常规页目录卡片升级为「默认总文件夹 + 已有项目子文件夹列表」；在既有「工具与电脑」一级入口内新增「专属密码箱」子页签（严守 6 个一级设置入口与零原生 `<select>`），提供 QQ/163/Gmail/Outlook 一键预设、加密保存与连通测试；角色工具目录补齐 `pi.host.app` 与 `pi.vault.*`/`pi.mail.*` 中文标签 |
 | `test/step2-workspace-hub-fullaccess-vault.test.ts` | 覆盖默认总目录自动分项目子文件夹、完全权限下按项目直连外部 Git 仓 worktree、专员完全权限读写及敏感凭据/运行数据拦截、本地回环模拟 IMAP/SMTP 加密密码箱全链路（收读免打扰 + 完全权限下发信强制确认）与前端 SSR 回归 |
+
+## 应用原生自重启、本地新包原子替换与重启后自动续跑（2026-12-21）
+
+| 位置 | 职责 |
+|---|---|
+| `apps/desktop/app-restart.ts`、`apps/desktop/{chat-tools,host,brief}.ts`、`scripts/stage-desktop.mjs` | 新增 `pi.app.restart` 原生应用生命周期工具（仅主助理常规聊天可用，拒绝临时问答与进行中小组任务，完全权限免弹窗/标准模式弹确认卡）：支持可选 `bundlePath` 校验（真实 `com.pios.app`、零软链、含完整 `pios-desktop` 与 `sidecar.ts`、禁止运行数据目录内路径）并先 `ditto` 预暂存；落盘一次性 `0600` 续跑票据 `app-restart-resume.json` 后等待本轮聊天在 SQLite 干净落盘，再拉起脱离进程树的 zombie-safe macOS 守护脚本优雅退出旧应用、等待侧车释放写锁、原子替换 `.app`（失败自动回滚）并重新打开；新实例启动后一次性消费票据（先删防循环），自动切回原对话话题提交 `[系统自动续跑]` 无缝续聊 |
+| `apps/console/src/components/ChatApprovalInline.tsx` | 聊天内确认卡补齐 `pi.app.restart`（「重启并续跑 PiOS 应用」）与 `pi.mail.send`（「对外发送工作邮件」）中文动作标签 |
+| `test/app-restart-and-resume.test.ts` | 5 组离线回归覆盖 `PiOS.app` 包体与软链安全校验、标准/完全权限门禁与失败/进行中任务清理防护、跨启动 `startHost` 真实自动切回原话题续跑与过期防循环、独立 macOS 重启替换脚本实测与前端确认卡 SSR |

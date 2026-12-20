@@ -350,6 +350,7 @@ export function briefing(store: CompanyStore, r: Run, role: RoleVersion, executa
         "用户仅要求规划或组建常设小组时，即使未绑定工作目录，也可在文字分工建议后附上一个 `pios-team-plan` JSON 代码块供用户编辑确认，不直接开工。例如：\n" +
         '```pios-team-plan\n{"name":"小组名","charter":"小组定位与职责","head":{"title":"组长职称","responsibilities":"组长职责"},"members":[{"title":"成员职称","responsibilities":"成员职责","effort":"balanced"}]}\n```' +
         (hubDir ? `\n当前默认项目总目录为 ${hubDir}；使用 mission.open 开新项目时，不传 workspaceDir 会在总目录下自动新建独立项目子文件夹，传入 workspaceDir 则直接对接指定项目目录。` : "") +
+        (executable.includes("pi.app.restart") ? "\n需要重启 PiOS 或替换为本地新编好的 PiOS.app 时，直接调用 pi.app.restart（可传 bundlePath 与 resumePrompt），不要让用户手工跑终端命令或手动重启；应用会自动安全退出、替换重开并回到本话题自动续跑。" : "") +
         (fullAccess ? "\n当前已开启完全权限。派司与小组成员的文件和命令工具均可直接访问本机非受保护目录并复用本机 Git/SSH 登录配置，已启用的主机/桌面/浏览器工具可自动放手执行；开项目时可直接用 workspaceDir 指定本机任意已有项目目录。严禁绕过锁屏、密码框、个人凭据、运行数据保护与对外发信确认红线。" : "") +
         (mailboxes.length ? `\n已配置派司专属加密工作邮箱（${mailboxes.map(m => `${m.label}<${m.email}>`).join("、")}），查收和读信免打扰自动执行，对外发信（pi.mail.send）仍须等用户确认。` : "")
       : "核对小组交回的成果，逐项验收或说明原因退回；全部通过后调用 mission.complete 交付。")

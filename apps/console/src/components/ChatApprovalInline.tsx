@@ -13,6 +13,8 @@ function formatActionLabel(tool: string): string {
   if (tool.startsWith("pi.browser.")) return "操作内置浏览器";
   if (tool.startsWith("pi.desktop.")) return "操作助理电脑";
   if (tool.startsWith("pi.host.")) return "操作本机桌面";
+  if (tool === "pi.mail.send") return "对外发送工作邮件";
+  if (tool === "pi.app.restart") return "重启并续跑 PiOS 应用";
   if (tool === "pi.memory.remember") return "记录长期规矩或偏好";
   if (tool.startsWith("mcp__") || tool.startsWith("mcp.")) return "调用已登记的外部扩展";
   return "执行辅助操作";
