@@ -7,6 +7,15 @@ import { BlockerReportedError, ReviewPolicyViolation, type ActiveAttempt } from 
 
 export const WATCHDOG = Object.freeze({ pollMs: 5_000, stallMs: 150_000, approvalMs: 120_000 });
 
+function stallLimitMs(r: Run, phase: RunPhase): number {
+  if (phase === "thinking" || phase === "booting") {
+    const level = r.modelSnapshot.thinking;
+    if (level === "xhigh" || level === "max") return 450_000;
+    if (level === "high") return 270_000;
+  }
+  return WATCHDOG.stallMs;
+}
+
 function failureKey(error: unknown): string {
   if (error instanceof RuntimeError) return error.reason;
   if (error instanceof ToolError) return "tools." + error.code;
@@ -99,7 +108,7 @@ export function createSupervisor(store: CompanyStore, pause: (id: MissionId, epo
       if (r.state === "waiting_approval") {
         if (at - beat.updatedAt >= WATCHDOG.approvalMs)
           store.openIncident(r.id, { kind: "approval_timeout", severity: "warning", failureKey: "approval_timeout" });
-      } else if (r.state === "running" && at - beat.lastHeartbeatAt >= WATCHDOG.stallMs) {
+      } else if (r.state === "running" && at - beat.lastHeartbeatAt >= stallLimitMs(r, beat.phase)) {
         const live = active.get(r.execSessionId);
         fail(r, { stalled: true, pending: live?.pending.size ?? 0 });
         live?.controller.abort();

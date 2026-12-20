@@ -26,6 +26,8 @@ const BLOCKED_CMD_PATTERNS: readonly RegExp[] = [
   /library\/keychains/i,
   /\bsecurity\s+(?:find-(?:generic|internet)-password|dump-keychain|export)\b/i,
   /\bprintenv\b|\benv\s*$/i,
+  /(?:runtime-v1\.json|pios-company\.sqlite|writer\.lock|agy-acp)/i,
+  /(?:application[\s\\]+support|appdata|local)[/\\]+pios(?:[/\\]+(?:managed|agy-acp|runtime-v1|pios-company|secrets|ext-channels|voice|hindsight|pi-sessions|run)\b|(?=$|[\s"'`;|&]))/i,
 ];
 
 export type PiWorkspaceToolName = "pi.read" | "pi.write" | "pi.edit" | "pi.grep" | "pi.find" | "pi.ls" | "pi.bash";
@@ -85,6 +87,20 @@ const FULL_PROTECTED_DIRS = new Set([
 ]);
 const foldPath = (path: string) => path.normalize("NFKC").toLowerCase();
 
+function protectedWriterRoots(writerRoot: string): string[] {
+  const abs = resolve(writerRoot);
+  return [abs, ...(existsSync(abs) ? [realpathSync.native(abs)] : [])].map(foldPath);
+}
+function isProtectedWriterPath(path: string, roots: readonly string[]): boolean {
+  const target = foldPath(resolve(path));
+  return roots.some(base => {
+    if (target === base) return true;
+    if (!below(base, target)) return false;
+    const first = relative(base, target).split(sep)[0] ?? "";
+    return /^(?:pios-company\.sqlite|writer\.lock|secrets)/.test(first) ||
+      /^(?:runtime-v1\.json|managed|agy-acp|ext-channels\.json|voice\.json|hindsight|pi-sessions|run)$/.test(first);
+  });
+}
 function guardFullPath(root: string, candidate: string, allowRoot: boolean, writable: boolean, writerRoot?: string): string {
   try {
     const expanded = /^~(?:[\\/]|$)/.test(candidate) ? join(homedir(), candidate.slice(1)) : candidate;
@@ -93,9 +109,7 @@ function guardFullPath(root: string, candidate: string, allowRoot: boolean, writ
     if (abs === volume && !allowRoot) throw new Error("Expected a file");
     assertCleanSyntax(abs, process.platform === "win32");
     const parts = abs.slice(volume.length).split(sep).filter(Boolean);
-    const writerRoots = writable && writerRoot ? [resolve(writerRoot)] : [];
-    if (writerRoots[0] && existsSync(writerRoots[0])) writerRoots.push(realpathSync.native(writerRoots[0]));
-    const protectedRoots = writerRoots.map(foldPath);
+    const protectedRoots = writerRoot ? protectedWriterRoots(writerRoot) : [];
     function assertAllowed(path: string) {
       const segments = path.slice(parse(path).root.length).split(sep).filter(Boolean);
       const names = segments.map(foldPath);
@@ -107,15 +121,8 @@ function guardFullPath(root: string, candidate: string, allowRoot: boolean, writ
         /\.(?:pem|pfx|p12|key)$/.test(leaf) || (foreign && /^(?:auth|credentials|tokens)\.json$/.test(leaf))) {
         throw new Error("Protected name");
       }
-      if (writable && foreign && /^data\.db(?:-(?:wal|shm))?$/.test(leaf)) throw new Error("Protected database");
-      const target = foldPath(path);
-      for (const base of protectedRoots) {
-        if (!below(base, target)) continue;
-        const first = relative(base, target).split(sep)[0] ?? "";
-        if (/^(?:pios-company\.sqlite|writer\.lock)/.test(first) || first === "runtime-v1.json" || first === "managed") {
-          throw new Error("Protected runtime");
-        }
-      }
+      if (foreign && /^data\.db(?:-(?:wal|shm))?$/.test(leaf)) throw new Error("Protected database");
+      if (isProtectedWriterPath(path, protectedRoots)) throw new Error("Protected runtime");
     }
     assertAllowed(abs);
     let real = volume;
@@ -128,7 +135,6 @@ function guardFullPath(root: string, candidate: string, allowRoot: boolean, writ
       }
       real = entry.isSymbolicLink() ? realpathSync.native(next) : next;
       if (entry.isSymbolicLink()) {
-        assertAllowed(real);
         assertAllowed(join(real, ...parts.slice(i + 1)));
       }
       const st = entry.isSymbolicLink() ? lstatSync(real) : entry;
@@ -259,6 +265,18 @@ function createGuardedBashOperations(boundRoot: string, isolatedTmp: string, opt
       }
       for (const blocked of BLOCKED_CMD_PATTERNS) {
         if (blocked.test(command)) throw new RuntimeError("protected_path", "denied");
+      }
+      if (options?.writerRoot) {
+        try {
+          const roots = protectedWriterRoots(options.writerRoot);
+          for (const match of command.matchAll(/(?:^|[\s=<>|;&()])(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s"'=<>|;&()]+))/g)) {
+            const raw = match[1] ?? match[2] ?? match[3] ?? "";
+            const path = /^~(?:[\\/]|$)/.test(raw) ? join(homedir(), raw.slice(1)) : raw;
+            if (isAbsolute(path) && isProtectedWriterPath(path, roots)) throw new Error("Protected runtime");
+          }
+        } catch {
+          throw new RuntimeError("protected_path", "denied");
+        }
       }
       const checkedCwd = guardWorkspacePath(boundRoot, cwd, true, false, options);
       if (signal?.aborted) throw new Error("aborted");

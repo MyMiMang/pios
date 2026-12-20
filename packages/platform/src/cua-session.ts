@@ -207,7 +207,7 @@ export function cuaSystem(writer: Writer, fixture?: CuaFixture) {
       if (needsPermissions) methods.push("check_permissions");
       syncPointer(a.manifest, {
         version: 3, expires_after: "8h", idle_timeout: "30m", allow: { tools: methods },
-        resources: { desktop: { applications: [first.pid], windows: [{ pid: first.pid, window_id: first.windowId }], display: false },
+        resources: { desktop: { applications: [first.pid], windows: [{ pid: first.pid, window_id: first.windowId }], display: true },
           clipboard: { system_clipboard: { content_kind: ["text"] } } },
       });
       const address = ["--socket", a.socket, "--pid-file", a.pidFile];

@@ -7,7 +7,7 @@ function record(v: unknown): v is CuaRecord {
 }
 
 export const observed = ["list_apps", "list_windows", "get_screen_size", "get_window_state"] as const;
-export const effects = ["click", "type_text", "hotkey", "press_key", "clipboard_write"] as const;
+export const effects = ["click", "scroll", "type_text", "hotkey", "press_key", "clipboard_write"] as const;
 export type CuaMethod = typeof observed[number] | typeof effects[number] | "check_permissions";
 const protocol = "2025-06-18";
 const maxFrame = 2 * 1024 * 1024;

@@ -1,7 +1,7 @@
 import type { CallObservation, FastState, Id, ModelPick, ModelRouteSnapshot, Usage } from "../../contracts/src/index.ts";
 import { ensure, frozen, object, RuntimeError, text } from "./guard.ts";
 import { allowedTools, assertTool, depthOf, validateArguments } from "./policy.ts";
-import { AGY_MAX_CHARS, wireName, type AdapterIO, type ExecutionAdapter, type RunBinding, type RunContext,
+import { AGY_MAX_CHARS, AGY_TOOL_RESULT_MAX_CHARS, AGY_TURN_TOTAL_CHARS, wireName, type AdapterIO, type ExecutionAdapter, type RunBinding, type RunContext,
   type RunInput, type SessionResult } from "./protocol.ts";
 import { hash, type AccountLease, type AttemptFiles, type RuntimeFiles } from "./settings.ts";
 import { isCli } from "./catalog.ts";
@@ -74,7 +74,7 @@ function truncateAgyValue(value: unknown, remaining: number): unknown {
   const serialized = JSON.stringify(value) ?? "null";
   if (serialized.length <= remaining) return value;
   if (remaining < 48) return remaining >= 14 ? "[truncated]" : "";
-  const notice = "...[结果过长已截断]";
+  const notice = "...[输出过长已截断，请缩小范围或分段查看]";
   if (typeof value === "string") return fitJsonString(value, remaining, notice);
   if (value && typeof value === "object" && !Array.isArray(value)) {
     const clone: Record<string, unknown> = { ...(value as Record<string, unknown>), truncated: true };
@@ -116,13 +116,14 @@ function sessionIO(ctx: RunContext, r: Resources, input: RunInput) {
   ensure(!images.length || r.account.capabilities.supportsImageInput, "images_unavailable");
   ensure(images.length <= 4 && images.every(image => /^image\/(png|jpeg|webp|gif)$/.test(image.mediaType) &&
     image.base64.length <= maxImageBase64Chars && /^[A-Za-z0-9+/]+=*$/.test(image.base64)));
-  let framedChars = 0;
+  const initialChars = input.system.length + 1 + input.prompt.length + (schemas.length ? JSON.stringify(schemas).length : 0);
+  if (r.account.channel.kind === "antigravity") ensure(initialChars <= AGY_MAX_CHARS, "context_too_long");
+  let framedChars = initialChars;
   function accountPrompt(length: number) {
     if (r.account.channel.kind !== "antigravity") return;
     framedChars += length;
-    ensure(framedChars <= AGY_MAX_CHARS, "context_too_long");
+    ensure(framedChars <= AGY_TURN_TOTAL_CHARS, "context_too_long");
   }
-  accountPrompt(input.system.length + 1 + input.prompt.length + (schemas.length ? JSON.stringify(schemas).length : 0));
   const observations: CallObservation[] = [];
   let output = "", calls = 0, terminal = false, busy = false;
   let hostMs = 0, entered = 0;
@@ -201,10 +202,10 @@ function sessionIO(ctx: RunContext, r: Resources, input: RunInput) {
         checkLease();
         let fitted = reply;
         if (!reply.terminal && r.account.channel.kind === "antigravity") {
-          const remaining = Math.max(0, AGY_MAX_CHARS - framedChars);
+          const remaining = Math.min(AGY_TOOL_RESULT_MAX_CHARS, Math.max(0, AGY_TURN_TOTAL_CHARS - framedChars));
           const nextValue = truncateAgyValue(reply.value, remaining);
           const nextLen = (JSON.stringify(nextValue) ?? "null").length;
-          framedChars = Math.min(AGY_MAX_CHARS, framedChars + nextLen);
+          framedChars = Math.min(AGY_TURN_TOTAL_CHARS, framedChars + nextLen);
           if (nextValue !== reply.value) fitted = { ...reply, value: nextValue };
         }
         if (fitted.terminal) terminal = true;

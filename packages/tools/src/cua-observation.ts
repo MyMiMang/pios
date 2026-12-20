@@ -32,7 +32,7 @@ function unique(rows: readonly CuaRecord[]) {
   return rows[0];
 }
 function visibleElements(state: CuaRecord, needsSecureEvidence: boolean) {
-  guard(!state.degraded && !state.truncated && state.elements_complete !== false, "incomplete_accessibility", "unavailable");
+  guard(!state.degraded && !state.truncated && (!needsSecureEvidence || state.elements_complete !== false), "incomplete_accessibility", "unavailable");
   const rows = usable(state.elements, "incomplete_accessibility");
   guard(rows.length && (state.total_element_count == null || state.total_element_count === rows.length),
     "incomplete_accessibility", "unavailable");
@@ -60,9 +60,10 @@ async function permissions(session: CuaSession, signal: AbortSignal) {
   if (!session.needsPermissions) return;
   const row = await session.call("check_permissions", { prompt: false, probe_direct_capture: false }, signal);
   safeState(row);
-  guard(object(row.source) && row.source.attribution === "driver-daemon" &&
-    row.accessibility === true && row.screen_recording === true && row.screen_recording_capturable !== false,
-  "permissions_missing");
+  guard(object(row.source) && row.source.attribution === "driver-daemon", "permissions_missing");
+  guard(row.accessibility === true || row.screen_recording === true, "permissions_missing");
+  guard(row.accessibility === true, "accessibility_permission_missing");
+  guard(row.screen_recording === true && row.screen_recording_capturable !== false, "screen_recording_permission_missing");
 }
 
 /** Bind to the OS foreground, not the first enumerated window. Neither a null z-index
@@ -123,7 +124,6 @@ export function validateAction(view: Observation, action: InputAction) {
 /** Each branch issues exactly one native effect. Partial/unverifiable is not a receipt. */
 export async function sendInput(session: CuaSession, view: Observation, action: InputAction, signal: AbortSignal) {
   validateAction(view, action);
-  guard(action.kind !== "scroll", "invalid_input", "bad_request");
   const { target, box } = view;
   const send = session.call;
   if (action.kind === "clipboard") {
@@ -132,7 +132,9 @@ export async function sendInput(session: CuaSession, view: Observation, action: 
       !reply.error, "input_unconfirmed", "unavailable");
     return;
   }
-  const reply = action.kind === "click"
+  const reply = action.kind === "scroll"
+    ? await send("scroll", { target, direction: action.direction, amount: action.amount ?? 3, delivery_mode: "foreground" }, signal)
+    : action.kind === "click"
     ? await send("click", { target, x: action.x - box.x, y: action.y - box.y,
       button: "left", count: 1, delivery_mode: "foreground" }, signal)
     : action.kind === "hotkey"

@@ -79,6 +79,8 @@ export type ModelContext = Pick<RunContext, "abortSignal" | "workspaceRoot" | "o
 export type Perform = (ctx: ModelContext, signal: AbortSignal, io: AdapterIO) => Promise<void>;
 export const wireName = (name: string) => name.replaceAll(".", "__");
 export const AGY_MAX_CHARS = 60_000;
+export const AGY_TOOL_RESULT_MAX_CHARS = 7_500;
+export const AGY_TURN_TOTAL_CHARS = 480_000;
 
 export function createAdapterRegistry() {
   const entries = new Map<string, ExecutionAdapter>();

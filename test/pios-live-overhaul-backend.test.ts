@@ -4,8 +4,9 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { PRODUCT_MANIFEST as product } from "@pios/contracts";
-import { toolFiles } from "@pios/platform";
+import { toolFiles, type CuaSession } from "@pios/platform";
 import { createCompanyOrchestrator } from "../apps/desktop/orchestrator.ts";
+import { createSupervisor } from "../apps/desktop/supervisor.ts";
 import { createChatTools } from "../apps/desktop/chat-tools.ts";
 import { createChatApprovals } from "../apps/desktop/chat-approvals.ts";
 import { createLearning } from "../apps/desktop/learning.ts";
@@ -17,6 +18,7 @@ import { cliTimeoutMs } from "../packages/runtime/src/cli-child.ts";
 import { profile } from "./company-support.ts";
 import { api, configure, environment, model, obj, selection, until } from "./runtime-support.ts";
 import { fixture } from "./support.ts";
+import { observe, sendInput } from "../packages/tools/src/cua-observation.ts";
 
 const acpProgram = String.raw`
 const { createInterface } = require('node:readline');
@@ -24,16 +26,17 @@ const { randomUUID } = require('node:crypto');
 const mode = process.argv[1];
 const send = row => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...row }) + '\n');
 const result = (id, data) => send({ id, result: data });
-let opened, rejected, original;
+let opened, rejected, original, bridge;
 const fs = require('node:fs');
 const marker = process.argv[2];
-createInterface({ input: process.stdin }).on('line', line => {
+createInterface({ input: process.stdin }).on('line', async line => {
   const { id, method, params: p } = JSON.parse(line);
   if (id === 'permission') return result(original, { stopReason: 'cancelled' });
   if (method === 'initialize') return result(id, { protocolVersion: 1, agentCapabilities: {
     loadSession: true, mcpCapabilities: { http: true }, _meta: { antigravity: { systemPrompt: { append: true } } },
   } });
   if (method === 'session/new' || method === 'session/load') {
+    bridge = p.mcpServers?.[0];
     opened = { method, sessionId: p.sessionId || randomUUID(), eager: p._meta?.antigravity?.eagerMcpServers,
       system: p._meta?.antigravity?.systemPrompt?.append };
     return result(id, { sessionId: opened.sessionId,
@@ -65,6 +68,19 @@ createInterface({ input: process.stdin }).on('line', line => {
     return send({ id: 'permission', method: 'session/request_permission', params: { sessionId: p.sessionId,
       toolCall: { toolCallId: 'blocked', name: 'read_file' }, options: [{ kind: 'reject_once', optionId: 'deny' }],
     } });
+  }
+  if (mode === 'budget') {
+    const headers = Array.isArray(bridge.headers) ? Object.fromEntries(bridge.headers.map(h => [h.name, h.value])) : bridge.headers;
+    const values = [];
+    for (let i = 0; i < 11; i++) {
+      const response = await fetch(bridge.url, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: i, method: 'tools/call', params: { name: 'department__view', arguments: {} } }) });
+      const row = (await response.json()).result;
+      if (row.isError) throw Error(row.content[0].text);
+      values.push(row.content[0].text);
+    }
+    delta(JSON.stringify(values.map(value => [value.length, value.includes('请缩小范围或分段查看')])));
+    return result(id, { stopReason: 'end_turn', modelId: 'chat' });
   }
   delta(JSON.stringify({ ...opened, prompt: p.prompt[0].text }));
   return result(id, { stopReason: 'end_turn', modelId: 'chat' });
@@ -128,6 +144,76 @@ test("ACP resume keeps eager MCP metadata, recovers rejected builtins after a pr
   assert.equal(obj(JSON.parse(await ask())).method, "session/new");
 });
 
+test("Antigravity separates initial, per-result and cumulative budgets", async t => {
+  let closeRuntime = () => {};
+  t.after(() => closeRuntime());
+  const h = environment(t, { program: () => ({ file: process.execPath, args: ["-e", acpProgram, "budget"] }) });
+  closeRuntime = () => h.runtime.close();
+  await configure(h.runtime, { id: "loop", kind: "antigravity", models: [model("chat", {
+    requiresIsolatedHome: true, nativeExecution: true, history: "retained",
+  })] });
+  h.store.initializeCompany(setup);
+  const name = "department.view";
+  const open = () => {
+    const message = h.store.submitMessage({ clientId: crypto.randomUUID(), content: "问题" });
+    const run = h.store.startRun({ kind: "chat", messageId: message.id });
+    return h.runtime.createRunSession({ run, companyId: h.store.getCompany().id,
+      role: h.store.getRoleVersion(run.roleVersionId), tools: [name], threadKey: "budget", oneShot: false,
+      ephemeral: false, abortSignal: new AbortController().signal, assertLive() {},
+    });
+  };
+  let calls = 0;
+  const input = { system: "固定系统提示", prompt: "读取", onDelta() {},
+    tools: [{ name, description: "只读查询", inputSchema: { type: "object" } }],
+    async invoke() { return { value: "a".repeat(++calls === 1 ? 13_000 : 6_000) }; },
+  };
+  await assert.rejects(open().execute({ ...input, prompt: "x".repeat(60_001) }), /context_too_long/);
+  assert.equal(calls, 0);
+  const result = await open().execute(input);
+  const lengths = JSON.parse(result.text);
+  assert.equal(calls, 11);
+  assert(lengths[0][0] <= 7_500 && lengths[0][1] === true);
+  assert.deepEqual(lengths.slice(1), Array.from({ length: 10 }, () => [6_002, false]));
+});
+
+test("CUA observes native desktop windows with partial accessibility and confirms scroll", async () => {
+  const first = { pid: 10, windowId: 20, secureInput: false as const, locked: false };
+  const calls: { method: string; args: unknown }[] = [];
+  let accessibility = true, screen_recording = true, confirmed = true;
+  const session: CuaSession = { id: "fixture", first, needsPermissions: true, witness: async () => first,
+    stop: async () => {}, ended: new AbortController().signal,
+    async call(method, args) {
+      calls.push({ method, args });
+      switch (method) {
+        case "check_permissions": return { source: { attribution: "driver-daemon" }, accessibility, screen_recording };
+        case "list_apps": return { apps: [{ active: true, running: true, pid: 10, name: "Notes" }] };
+        case "list_windows": return { windows: [{ pid: 10, window_id: 20, app_name: "Notes", title: "Draft",
+          is_on_screen: true, bounds: { x: 0, y: 0, width: 640, height: 480 } }] };
+        case "get_screen_size": return { width: 800, height: 600, scale_factor: 1 };
+        case "get_window_state": return { pid: 10, window_id: 20, truncated: false, elements_complete: false,
+          total_element_count: 1, elements: [{ role: "button", label: "Done" }] };
+        case "scroll": return { effect: confirmed ? "confirmed" : "unknown", committed: "committed" };
+        default: throw new Error(`Unexpected method: ${method}`);
+      }
+    },
+  };
+  const signal = new AbortController().signal;
+  const view = await observe(session, signal);
+  assert.deepEqual(view.elements, [{ role: "button", label: "Done" }]);
+  const action = { kind: "scroll" as const, direction: "down" as const, display: "primary", x: 5, y: 5, amount: 3 };
+  await sendInput(session, view, action, signal);
+  assert.deepEqual(calls.at(-1), { method: "scroll", args: {
+    target: view.target, direction: "down", amount: 3, delivery_mode: "foreground",
+  } });
+  confirmed = false;
+  await assert.rejects(sendInput(session, view, action, signal), /input_unconfirmed/);
+  accessibility = false;
+  await assert.rejects(observe(session, signal), /accessibility_permission_missing/);
+  accessibility = true;
+  screen_recording = false;
+  await assert.rejects(observe(session, signal), /screen_recording_permission_missing/);
+});
+
 test("CLI reasoning budgets extend production requests but keep short deadlines unchanged", () => {
   assert.equal(cliTimeoutMs(120_000, "high"), 240_000);
   for (const thinking of ["xhigh", "max"]) assert.equal(cliTimeoutMs(120_000, thinking), 420_000);
@@ -136,7 +222,25 @@ test("CLI reasoning budgets extend production requests but keep short deadlines 
   assert.equal(cliTimeoutMs(500, "high"), 500);
 });
 
-test("full-access file tools accept ordinary directory links while refusing credentials and runtime writes", async t => {
+test("watchdog extends quiet thinking only at elevated effort", async t => {
+  for (const [thinking, phase, limit] of [["xhigh", "thinking", 450_000], ["medium", "thinking", 150_000],
+    ["xhigh", "tool", 150_000]] as const) await t.test(`${thinking}/${phase}`, sub => {
+    const { store } = environment(sub);
+    store.initializeCompany({ ...setup, executive: profile("总经理", { ...selection(), thinking }) });
+    const watchdog = createSupervisor(store, () => {}, () => {});
+    const message = store.submitMessage({ clientId: `${thinking}-${phase}`, content: "继续" });
+    const run = store.startRun({ kind: "chat", messageId: message.id });
+    watchdog.heartbeat(run, phase);
+    const beat = store.listActiveHeartbeats().find(row => row.runId === run.id);
+    assert(beat);
+    watchdog.sweep(beat.lastHeartbeatAt + limit - 1, new Map(), () => {});
+    assert.equal(store.getRun(run.id).state, "running");
+    watchdog.sweep(beat.lastHeartbeatAt + limit, new Map(), () => {});
+    assert.equal(store.getRun(run.id).failureKey, "stalled");
+  });
+});
+
+test("full-access file tools accept ordinary directory links while refusing credentials and runtime access", async t => {
   const base = realpathSync.native(fixture(t).testBase);
   const root = join(base, "work"), outside = join(base, "project"), writerRoot = join(base, "data");
   for (const dir of [root, outside, writerRoot, join(outside, ".ssh")]) mkdirSync(dir, { recursive: true });
@@ -165,6 +269,15 @@ test("full-access file tools accept ordinary directory links while refusing cred
   }
   await assert.rejects(invoke("pi.write", { path: join(alias, "runtime-link", "pios-company.sqlite-wal"), content: "changed" }), /protected_path/);
   assert.equal(readFileSync(join(writerRoot, "pios-company.sqlite-wal"), "utf8"), "runtime fixture");
+  for (const name of ["", "runtime-v1.json", "pios-company.sqlite-wal", "agy-acp", "managed"]) {
+    const path = join(writerRoot, name);
+    await assert.rejects(invoke("pi.read", { path }), /protected_path/);
+    await assert.rejects(invoke("pi.ls", { path }), /protected_path/);
+    await assert.rejects(invoke("pi.bash", { command: `ls -la '${path}'` }), /protected_path/);
+  }
+  mkdirSync(join(writerRoot, "workspace"));
+  writeFileSync(join(writerRoot, "workspace", "note.txt"), "ordinary note");
+  assert.match(JSON.stringify(await invoke("pi.read", { path: join(writerRoot, "workspace", "note.txt") })), /ordinary note/);
   linkSync(join(outside, "hello.txt"), join(outside, "hard.txt"));
   const hardlink = join(alias, "hard.txt");
   assert.match(JSON.stringify(await invoke("pi.read", { path: hardlink })), /safe/);

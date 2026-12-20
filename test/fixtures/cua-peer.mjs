@@ -57,11 +57,11 @@ if (verb === "status") {
   const policy = JSON.parse(readFileSync(path, "utf8"));
   assert.equal(policy.version, 3);
   assert.deepEqual(policy.resources.desktop, {
-    applications: [123], windows: [{ pid: 123, window_id: 47 }], display: false,
+    applications: [123], windows: [{ pid: 123, window_id: 47 }], display: true,
   });
   assert.deepEqual(policy.resources.clipboard, { system_clipboard: { content_kind: ["text"] } });
   assert.deepEqual(policy.allow.tools.slice().sort(), ["check_permissions", "list_apps", "list_windows",
-    "get_screen_size", "get_window_state", "click", "type_text", "hotkey", "press_key", "clipboard_write"].sort());
+    "get_screen_size", "get_window_state", "click", "scroll", "type_text", "hotkey", "press_key", "clipboard_write"].sort());
   writeFileSync(arg("--pid-file"), String(process.pid), { mode: 0o600 });
   if (state().descendant) {
     const helper = spawn(process.execPath, ["-e",
@@ -114,6 +114,7 @@ if (verb === "status") {
             truncated: !!s.truncated, elements: [{ role: "button", label: s.label ?? "New", is_password: !!s.password,
               value: "do-not-return", url: "internal", element_token: "private" }] });
         case "clipboard_write": return reply({ supported: true, written_type: "text", types: ["text/plain"] });
+        case "scroll":
         default:
           assert.deepEqual(input.target, { kind: "window", pid: 123, window_id: 47 });
           if (s.dropReply) { peer.destroy(); return; }

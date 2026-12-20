@@ -262,9 +262,14 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
               }
             } } : {}),
             ...brief, tools: specs,
-            invoke(ctx, name, args) {
+            async invoke(ctx, name, args) {
               invokedTool = true;
-              return gateway.invoke(ctx, name, args);
+              supervisor.heartbeat(r, "tool");
+              try { return await gateway.invoke(ctx, name, args); }
+              finally {
+                if (!live.controller.signal.aborted && store.getRun(r.id).state === "running")
+                  supervisor.heartbeat(r, "thinking");
+              }
             },
             onDelta(text) {
               if (text) {
