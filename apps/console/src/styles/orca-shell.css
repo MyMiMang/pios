@@ -42,15 +42,15 @@
   color: var(--text-primary);
 }
 .orca-brand-mark {
-  width: 20px;
-  height: 20px;
-  border-radius: 5px;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-default);
-  color: var(--text-primary);
+  background: #231D1A;
+  border: 1px solid rgba(255, 224, 186, 0.16);
+  flex-shrink: 0;
 }
 .orca-icon-btn {
   width: 28px;

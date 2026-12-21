@@ -88,7 +88,7 @@ export function OrcaTopBar({
     <header className="orca-topbar" data-orca-topbar="true">
       <div className="orca-top-left">
         <span className="orca-brand-chip">
-          <span className="orca-brand-mark"><BrandIcon size={12} /></span>
+          <span className="orca-brand-mark"><BrandIcon size={16} /></span>
           <span className="orca-brand-text">{product.productName}</span>
         </span>
         <button

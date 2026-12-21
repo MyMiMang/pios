@@ -88,18 +88,37 @@ const PIXELS: readonly { readonly x: number; readonly y: number; readonly ch: Pa
   return out;
 })();
 
-export function PixelCatAvatar({ variant, size = "md", thinking = false }: PixelCatAvatarProps) {
+export function PixelCatSvg({
+  variant = "pios",
+  size,
+}: {
+  readonly variant?: PixelCatVariant;
+  readonly size?: number;
+}) {
   const palette = PALETTES[variant];
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      shapeRendering="crispEdges"
+      aria-hidden="true"
+      focusable="false"
+    >
+      {PIXELS.map(px => (
+        <rect key={`${px.x}-${px.y}`} x={px.x} y={px.y} width="1" height="1" fill={palette[px.ch]} />
+      ))}
+    </svg>
+  );
+}
+
+export function PixelCatAvatar({ variant, size = "md", thinking = false }: PixelCatAvatarProps) {
   return (
     <span
       className={`pixel-cat pixel-cat-${variant} pixel-cat-${size}${thinking ? " is-thinking" : ""}`}
       aria-hidden="true"
     >
-      <svg viewBox="0 0 16 16" shapeRendering="crispEdges" focusable="false">
-        {PIXELS.map(px => (
-          <rect key={`${px.x}-${px.y}`} x={px.x} y={px.y} width="1" height="1" fill={palette[px.ch]} />
-        ))}
-      </svg>
+      <PixelCatSvg variant={variant} />
     </span>
   );
 }

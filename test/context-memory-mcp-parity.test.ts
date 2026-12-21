@@ -414,3 +414,53 @@ test("private MCP is advertised on demand to ACP, shares approval gates, and rej
     assert.match(JSON.stringify(observations[2]!.result), /mcp_not_enabled/);
   } finally { await host.close(); }
 });
+
+test("front and brain chat_routes differing from executive base model execute without wrong_attempt and send routed model/thinking", async t => {
+  const requests: Array<Readonly<{ path: string; body: Json }>> = [];
+  const upstream = await server(t, (body, res, req) => {
+    requests.push({ path: req.url ?? "", body });
+    chatReply(res, `routed-reply-${requests.length}`);
+  });
+  const { store, runtime, writer } = environment(t);
+  const basePick = selection({ provider: "loop", model: "chat", thinking: "high" });
+  const frontPick = selection({ provider: "loop", model: "chat", thinking: "low" });
+  const brainPick = selection({ provider: "loop-brain", model: "brain-model", thinking: "xhigh" });
+  await configure(runtime, api(upstream.url + "/front", "openai", [model("chat")]));
+  await configure(runtime, { ...api(upstream.url + "/brain", "openai", [model("brain-model")]), id: brainPick.provider });
+  store.initializeCompany({ executive: profile("Front", basePick), allowedModels: [basePick, brainPick] });
+  const routes = store.setChatRoutes(store.chatRoutes().rev, { front: frontPick, brain: brainPick });
+  assert.deepEqual(routes.effective.front, frontPick);
+  assert.deepEqual(routes.effective.brain, brainPick);
+
+  const host = createCompanyOrchestrator(store, runtime, [], undefined, undefined, undefined, {
+    sessions: createPiSessionStore(writer),
+  });
+  try {
+    const frontMsg = host.submitMessage({ clientId: "route-front-1", content: "FRONT_ROUTE_MARKER", chatLane: "front" });
+    await host.whenIdle();
+    const frontRun = first(store.getMessageResult(frontMsg.id).runs);
+    assert.equal(frontRun.state, "succeeded");
+    assert.equal(frontRun.failureKey, null);
+    assert.deepEqual(frontRun.modelSnapshot, frontPick);
+
+    const brainMsg = host.submitMessage({
+      clientId: "route-brain-1", content: "BRAIN_ROUTE_MARKER", chatLane: "brain", segmentId: frontMsg.segmentId,
+    });
+    await host.whenIdle();
+    const brainRun = first(store.getMessageResult(brainMsg.id).runs);
+    assert.equal(brainRun.state, "succeeded");
+    assert.equal(brainRun.failureKey, null);
+    assert.deepEqual(brainRun.modelSnapshot, brainPick);
+
+    assert.equal(requests.length, 2);
+    assert.equal(requests[0]!.path, "/front");
+    assert.equal(requests[0]!.body.model, "chat");
+    assert.equal(requests[0]!.body.reasoning_effort, "low");
+    assert.match(JSON.stringify(requests[0]!.body), /FRONT_ROUTE_MARKER/);
+
+    assert.equal(requests[1]!.path, "/brain");
+    assert.equal(requests[1]!.body.model, "brain-model");
+    assert.equal(requests[1]!.body.reasoning_effort, "xhigh");
+    assert.match(JSON.stringify(requests[1]!.body), /BRAIN_ROUTE_MARKER/);
+  } finally { await host.close(); }
+});

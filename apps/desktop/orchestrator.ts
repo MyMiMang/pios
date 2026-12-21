@@ -205,8 +205,8 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
   }
 
   async function execute(live: ActiveAttempt) {
-    const { run: r } = live, role = store.getRoleVersion(r.roleVersionId);
-    const chat = r.target.kind === "chat" ? store.getMessage(r.target.messageId) : null;
+    const { run: r } = live, chat = r.target.kind === "chat" ? store.getMessage(r.target.messageId) : null;
+    const baseRole = store.getRoleVersion(r.roleVersionId), role = chat && baseRole.kind === "executive" ? { ...baseRole, modelRoute: chat.executiveModelSnapshot } : baseRole;
     const frameSegment = chat ? chat.segmentId : undefined;
     const chatLane = chat?.chatLane, handoff = createTurnHandoff(events);
     events.publish(r, "started", "", role.title, frameSegment, chatLane);
