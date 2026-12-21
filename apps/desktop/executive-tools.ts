@@ -30,8 +30,8 @@ export const EXECUTIVE_TOOL_DEFINITIONS: readonly ToolDefinition[] = Object.free
     name: "pi.mission.inspect",
     description: "只读透视指定项目的完整任务树、负责人与模型、异常工单详情（含 failureKey/detail）、实时心跳、待处理审批卡及分支状态。",
     inputSchema: schema({
-      missionId: { type: "string" },
-    }, ["missionId"]),
+      id: { type: "string", description: "项目 ID（来自 pi.missions.list 返回的 id）" },
+    }, ["id"]),
   },
   {
     name: "pi.mission.control",
@@ -41,11 +41,11 @@ export const EXECUTIVE_TOOL_DEFINITIONS: readonly ToolDefinition[] = Object.free
         type: "string",
         enum: ["resume", "pause", "cancel", "retry_task", "resolve_incident", "confirm_effects", "respond_approval"],
       },
-      missionId: { type: "string" },
-      taskId: { type: "string" },
-      incidentId: { type: "string" },
-      runId: { type: "string" },
-      approvalId: { type: "string" },
+      projectId: { type: "string", description: "项目 ID（来自 pi.missions.list 返回的 id；resume/pause/cancel/confirm_effects/respond_approval 必填）" },
+      taskId: { type: "string", description: "任务 ID（retry_task 必填）" },
+      incidentId: { type: "string", description: "异常工单 ID（resolve_incident 必填）" },
+      targetRunId: { type: "string", description: "运行记录 ID（来自 pi.mission.inspect 返回的 runsWithUnknownEffects[].id；confirm_effects 必填）" },
+      targetApprovalId: { type: "string", description: "审批卡 ID（来自 pi.mission.inspect 返回的 pendingApprovals[].id；respond_approval 必填）" },
       decision: { type: "string", enum: ["approve", "reject", "answer"] },
       note: { type: "string" },
     }, ["action"]),
@@ -111,7 +111,7 @@ export function invokeExecutiveTool(
     }
 
     if (name === "pi.mission.inspect") {
-      const missionId = reqStr(args, "missionId") as MissionId;
+      const missionId = reqStr(args, "id") as MissionId;
       const tree = store.getMissionTree(missionId);
       const depts = store.getDepartmentViews();
       const roleMap = new Map<string, { title: string; model: string }>();
@@ -192,19 +192,19 @@ export function invokeExecutiveTool(
       const note = optStr(args, "note");
       switch (action) {
         case "resume": {
-          const missionId = reqStr(args, "missionId") as MissionId;
+          const missionId = reqStr(args, "projectId") as MissionId;
           const root = store.getMission(missionId);
           const resumed = controls.resumeMission(missionId, root.epoch);
           return { value: { ok: true, action, mission: resumed } };
         }
         case "pause": {
-          const missionId = reqStr(args, "missionId") as MissionId;
+          const missionId = reqStr(args, "projectId") as MissionId;
           const root = store.getMission(missionId);
           const paused = controls.pauseMission(missionId, root.epoch);
           return { value: { ok: true, action, result: paused } };
         }
         case "cancel": {
-          const missionId = reqStr(args, "missionId") as MissionId;
+          const missionId = reqStr(args, "projectId") as MissionId;
           const root = store.getMission(missionId);
           const cancelled = controls.cancelMission(missionId, root.epoch);
           return { value: { ok: true, action, mission: cancelled } };
@@ -221,15 +221,15 @@ export function invokeExecutiveTool(
           return { value: { ok: true, action, incident: resolved } };
         }
         case "confirm_effects": {
-          const missionId = reqStr(args, "missionId") as MissionId;
-          const runId = reqStr(args, "runId") as RunId;
+          const missionId = reqStr(args, "projectId") as MissionId;
+          const runId = reqStr(args, "targetRunId") as RunId;
           const root = store.getMission(missionId);
           const confirmed = store.confirmEffects(missionId, root.epoch, runId, note ?? "派司已核实并确认该未知副作用状态");
           return { value: { ok: true, action, run: confirmed } };
         }
         case "respond_approval": {
-          const missionId = reqStr(args, "missionId") as MissionId;
-          const approvalId = reqStr(args, "approvalId") as ApprovalId;
+          const missionId = reqStr(args, "projectId") as MissionId;
+          const approvalId = reqStr(args, "targetApprovalId") as ApprovalId;
           const decision = reqStr(args, "decision");
           if (decision !== "approve" && decision !== "reject" && decision !== "answer") {
             throw new RuntimeError("invalid_decision", "bad_request");

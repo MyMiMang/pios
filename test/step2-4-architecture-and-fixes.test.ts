@@ -5,13 +5,13 @@ import { test } from "node:test";
 import { openCompany, openCompanyWithWriter } from "@pios/company";
 import type { SegmentId } from "@pios/contracts";
 import { createPiWorkspaceConfig } from "../packages/pi-adapter/src/workspace-config.ts";
-import { allowedTools, createRuntime } from "@pios/runtime";
+import { allowedTools, createRuntime, validateArguments } from "@pios/runtime";
 import { acquireWriter, runtimeFiles } from "@pios/platform";
 import { createAsyncWork } from "../apps/desktop/async-work.ts";
 import { briefing } from "../apps/desktop/brief.ts";
 import { createChatApprovals } from "../apps/desktop/chat-approvals.ts";
 import { createChatTools } from "../apps/desktop/chat-tools.ts";
-import { invokeExecutiveTool } from "../apps/desktop/executive-tools.ts";
+import { EXECUTIVE_TOOL_DEFINITIONS, invokeExecutiveTool } from "../apps/desktop/executive-tools.ts";
 import { createLearning } from "../apps/desktop/learning.ts";
 import { formatRunFailureText } from "../apps/console/src/api/chat-format.ts";
 import { isImeEvent } from "../apps/console/src/utils/ime.ts";
@@ -177,16 +177,29 @@ test("专员 pi.* 报错优雅返还、直聊完全权限解禁、主助理项�
     assert.equal(res.ok, false);
     assert.equal(res.denied, true);
 
-    // 3) 主助理全局透视与调度工具
+    // 3) 主助理全局透视与调度工具（且全部参数键必须通过网关 validateArguments 防伪造校验，不得命中 forged/executionBinding）
+    for (const def of EXECUTIVE_TOOL_DEFINITIONS) {
+      const props = (def.inputSchema as { properties?: Record<string, unknown> }).properties ?? {};
+      for (const key of Object.keys(props)) {
+        validateArguments({ [key]: "sample-id" }, 0, false);
+        validateArguments({ [key]: "sample-id" }, 0, true);
+      }
+    }
     const listReply = invokeExecutiveTool(store, "pi.missions.list", {}) as { value: { ok: boolean; count: number } };
     assert.equal(listReply.value.ok, true);
     assert(listReply.value.count >= 1);
 
-    const inspectReply = invokeExecutiveTool(store, "pi.mission.inspect", { missionId: p.root.id }) as {
+    const inspectArgs = { id: p.root.id };
+    validateArguments(inspectArgs, 0, true);
+    const inspectReply = invokeExecutiveTool(store, "pi.mission.inspect", inspectArgs) as {
       value: { ok: boolean; tasks: readonly unknown[] };
     };
     assert.equal(inspectReply.value.ok, true);
     assert(inspectReply.value.tasks.length >= 2);
+
+    const controlArgs = { action: "confirm_effects", projectId: p.root.id, targetRunId: w.employee.id, note: "核实测试" };
+    validateArguments(controlArgs, 0, false);
+    validateArguments(controlArgs, 0, true);
 
     // 4) briefing 为 CLI/API 全通道注入 AGENTS.md 与 .pios/agents/*.md
     const runtime = createRuntime(store.instanceId, runtimeFiles(writer));
