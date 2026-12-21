@@ -12,7 +12,10 @@ const department = [
 const project = ["department.assign", "role.configure", "task.review", "task.retry", "task.cancel_subtask",
   "incident.escalate", "incident.resolve", "artifact.read", "mission.complete", "mission.view", "skill.read"];
 const executive = ["mission.open", "department.archive", "department.view", "skill.read"];
-const directChatReadOnlyPi = new Set(["pi.read", "pi.grep", "pi.find", "pi.ls", "pi.memory_recall", "pi.attachment.read"]);
+const directChatPiTools = new Set([
+  "pi.read", "pi.write", "pi.edit", "pi.grep", "pi.find", "pi.ls", "pi.bash",
+  "pi.memory_recall", "pi.attachment.read",
+]);
 const reserved = new Set([...employee, ...department, ...project, ...executive]);
 export const depthOf = (role: RoleVersion) => role.kind === "executive" ? 0 : role.kind === "head" ? 1 : 2;
 
@@ -28,13 +31,13 @@ export function allowedTools(role: RoleVersion, target: Run["target"], available
   }
   if (role.kind === "head") {
     if (target.kind === "chat") {
-      return ["skill.read", ...available.filter(n => directChatReadOnlyPi.has(n))];
+      return ["skill.read", ...available.filter(n => directChatPiTools.has(n))];
     }
     ensure(target.kind === "task", "wrong_role", "denied");
     return [...department];
   }
   if (role.kind === "specialist" && target.kind === "chat") {
-    return ["skill.read", ...available.filter(n => directChatReadOnlyPi.has(n))];
+    return ["skill.read", ...available.filter(n => directChatPiTools.has(n))];
   }
   ensure(role.kind === "specialist" && target.kind === "task", "wrong_role", "denied");
   const canReadArtifacts = role.toolCaps.includes("artifact.read") &&

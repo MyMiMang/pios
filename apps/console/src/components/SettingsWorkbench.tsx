@@ -14,6 +14,7 @@ import type { DesktopActions } from "../state/useDesktopActions.ts";
 import type { HindsightActions } from "../state/useHindsightActions.ts";
 import type { ModelWorkbenchActions } from "../state/useModelWorkbenchActions.ts";
 import type { PermissionsActions } from "../state/usePermissionsActions.ts";
+import type { CoordinationActions } from "../state/useCoordinationActions.ts";
 import type { Phase3Actions } from "../state/usePhase3Actions.ts";
 import type { PiSettingsActions } from "../state/usePiSettingsActions.ts";
 import type { ToolsAdminActions } from "../state/useToolsAdminActions.ts";
@@ -49,6 +50,7 @@ interface SettingsWorkbenchProps {
   readonly desktop: DesktopActions;
   readonly piSettings: PiSettingsActions;
   readonly phase3: Phase3Actions;
+  readonly coordination?: CoordinationActions;
   readonly departments: readonly DepartmentView[];
   readonly privateScopes: readonly PrivateScopeOption[];
   readonly memorySyncSeq: number;
@@ -134,6 +136,7 @@ export function SettingsWorkbench({
   desktop,
   piSettings,
   phase3,
+  coordination,
   departments,
   privateScopes,
   memorySyncSeq,
@@ -326,6 +329,7 @@ export function SettingsWorkbench({
               executive={executive}
               actions={modelActions}
               phase3={phase3}
+              {...(coordination ? { coordination } : {})}
             />
           )}
 

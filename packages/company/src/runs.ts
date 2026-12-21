@@ -1,3 +1,4 @@
+import { recordDiagnosis } from "./diagnoses.ts";
 import {
   RUN_LIMITS, type ArtifactId, type Mission, type Run, type RunId, type RunInput, type Task,
 } from "../../contracts/src/index.ts";
@@ -19,7 +20,7 @@ function resolveTarget(l: Ledger, request: RunInput) {
     const msg = message(l, request.messageId);
     const root = msg.targetMissionId && msg.targetEpoch !== null ? activeMission(l, msg.targetMissionId, msg.targetEpoch) : null;
     requireThat(!find(l, "SELECT 1 FROM runs WHERE message_id=? AND state='succeeded'", msg.id), "Message already handled");
-    return { root, targetId: msg.id, targetRev: 1, profile: version(l, msg.executiveRoleVersionId) };
+    return { root, targetId: msg.id, targetRev: 1, profile: { ...version(l, msg.executiveRoleVersionId), modelRoute: msg.executiveModelSnapshot } };
   }
   input(request.kind === "mission" || request.kind === "task");
   shape(request, ["kind", request.kind === "task" ? "taskId" : "missionId", "expectedEpoch", "expectedRev"]);
@@ -108,6 +109,8 @@ export function failRun(l: Ledger, runId: RunId, reasonKey: string, incident?: I
   if (t) change(l, "UPDATE tasks SET state='failed' WHERE id=? AND state='running'", t.id);
   emit(l, "run", runId, r.attempt, "run.failed", "本次执行失败", r.missionId, { streak });
   const failed = run(l, runId), count = getTargetFailureCount(l, failed);
+  if (cause !== "cancelled") recordDiagnosis(l, runId,
+    cause.startsWith("blocker_") || ["stalled", "read_only_spin"].includes(cause) ? "blocker" : "failure", cause);
   const repeated = streak >= RUN_LIMITS.consecutiveFailures;
   const escalatedTo = incident?.escalatedTo ?? (t?.depth === 1 ? "executive" : r.target.kind === "mission" ? "owner" : undefined);
   const route = escalatedTo ? { escalatedTo } : {};

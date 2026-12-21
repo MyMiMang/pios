@@ -1,3 +1,4 @@
+import { isImeEvent } from "../utils/ime.ts";
 import { useContext, useState } from "react";
 import type { ApprovalId, MissionId, ModelReceipt, RunId } from "@pios/contracts";
 import { formatModelReceiptSummary, formatThinkingLabel } from "../api/catalog.ts";
@@ -35,7 +36,7 @@ export function InlineConfirmCard({
               value={answerText}
               onChange={e => setAnswerText(e.target.value)}
               onKeyDown={e => {
-                if (e.key === "Enter" && !e.nativeEvent.isComposing && answerText.trim()) {
+                if (e.key === "Enter" && !isImeEvent(e) && answerText.trim()) {
                   e.preventDefault();
                   onRespond(approval.id, true, answerText);
                 }

@@ -1,3 +1,4 @@
+import { isImeEvent } from "../utils/ime.ts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { MemoryId, MemoryPartition, MemoryView, ModelRef, PrivateScope, ProxyProfile } from "@pios/contracts";
 import {
@@ -199,7 +200,7 @@ export function SettingsMemoryPanel({
                 value={queryText}
                 onChange={e => setQueryText(e.target.value)}
                 onKeyDown={e => {
-                  if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                  if (e.key === "Enter" && !isImeEvent(e)) {
                     e.preventDefault();
                     void runSearch();
                   }

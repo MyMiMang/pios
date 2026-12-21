@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { CliChannelKind, CompanyEventEnvelope, Identity } from "@pios/contracts";
+import type { CliChannelKind, CompanyEventEnvelope, Identity, SegmentId, WorkProgress } from "@pios/contracts";
 import { isConsoleApiError } from "../api/ipc-errors.ts";
 import type { ConsoleTransport, StreamDraft } from "../api/types.ts";
 
@@ -18,6 +18,7 @@ interface HostLiveSyncParams {
   readonly onDesktopChanged?: (bootChanged?: boolean) => Promise<void>;
   readonly onPermissionsChanged?: (bootChanged?: boolean) => Promise<void>;
   readonly onChatApproval?: () => Promise<void>;
+  readonly onWorkProgress?: (work: WorkProgress, segmentId: SegmentId) => void;
 }
 
 const LONG_POLL_MS = 4000;
@@ -58,6 +59,7 @@ export function useHostLiveSync({
   onDesktopChanged,
   onPermissionsChanged,
   onChatApproval,
+  onWorkProgress,
 }: HostLiveSyncParams): readonly StreamDraft[] {
   const [streams, setStreams] = useState<readonly StreamDraft[]>([]);
   const reconcileRef = useRef(onReconcile);
@@ -72,6 +74,8 @@ export function useHostLiveSync({
   hindsightChangedRef.current = onHindsightChanged;
   const chatApprovalRef = useRef(onChatApproval);
   chatApprovalRef.current = onChatApproval;
+  const workProgressRef = useRef(onWorkProgress);
+  workProgressRef.current = onWorkProgress;
   const heartbeatRefreshRef = useRef(onRefreshHeartbeats);
   heartbeatRefreshRef.current = onRefreshHeartbeats;
   const initCursorRef = useRef(initialCursor);
@@ -228,6 +232,10 @@ export function useHostLiveSync({
             }
             if (frame.kind === "chat.approval") {
               sawChatApproval = true;
+              continue;
+            }
+            if (frame.kind === "work.progress") {
+              workProgressRef.current?.(frame.work, frame.segmentId);
               continue;
             }
             const key = `${frame.runId}:${frame.attempt}`;

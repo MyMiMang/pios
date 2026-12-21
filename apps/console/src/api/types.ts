@@ -10,6 +10,7 @@ import type {
   SkillImportResult, SkillSummary, SkillVersion, StreamPage, TextPreview, ToolCapabilities,
   ToolPolicy, ToolSwitches, WorkerScene,
 } from "@pios/contracts";
+import type { CoordinationTransport } from "./coordination-client.ts";
 import type { PrivateScopeOption } from "./learning-format.ts";
 import type { Phase3Transport } from "./phase3-types.ts";
 import type { PiExtrasTransport } from "./pi-extras-types.ts";
@@ -235,6 +236,7 @@ export interface ConsoleTransport {
   readonly permissions?: PermissionsTransport;
   readonly pi?: PiExtrasTransport;
   readonly phase3?: Phase3Transport;
+  readonly coordination?: CoordinationTransport;
   load(): Promise<ConsoleProjection>;
   refreshRuntimeView?(): Promise<ConsoleProjection>;
   refreshScenes?(): Promise<ConsoleProjection>;

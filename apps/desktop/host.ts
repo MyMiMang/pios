@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { openCompanyWithWriter } from "../../packages/company/src/index.ts";
 import { acquireWriter, createDesktopLifecycle, runtimeFiles, toolFiles, startIpc, type CuaFixture,
   type DesktopCli, type DesktopLifecycle, type DesktopLifecycleFixture, type Fixture, type MirrorFixtures } from "../../packages/platform/src/index.ts";
@@ -11,6 +12,7 @@ import type { SemanticAdapter } from "../../packages/learning/src/index.ts";
 import { createManagedHindsight, type ManagedHindsight } from "./hindsight.ts";
 import type { HindsightFixture } from "../../packages/platform/src/hindsight-install.ts";
 import { createAppRestartService, type AppRestartService } from "./app-restart.ts";
+import { createAsyncWork, readOnlyWork } from "./async-work.ts";
 import { createChatApprovals } from "./chat-approvals.ts";
 import { createAssistantVaultService } from "./assistant-vault.ts";
 import { createChatTools } from "./chat-tools.ts";
@@ -86,11 +88,14 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
           ? resolveSpecialistDir(ctx)
           : piWorkspace.resolvedDir(),
         getAgentsFiles: ctx => {
+          const roleTitle = ctx.role?.title ?? "";
           if (ctx.role?.kind === "specialist" && ctx.target?.kind === "task") {
             const dir = resolveSpecialistDir(ctx);
-            return dir !== ctx.workspaceRoot ? piWorkspace.readAgentsFiles(dir) : [];
+            return dir !== ctx.workspaceRoot
+              ? [...piWorkspace.readAgentsFiles(dir), ...(roleTitle ? piWorkspace.readRoleAgentFiles(roleTitle, dir) : [])]
+              : [];
           }
-          return piWorkspace.readAgentsFiles();
+          return [...piWorkspace.readAgentsFiles(), ...(roleTitle ? piWorkspace.readRoleAgentFiles(roleTitle) : [])];
         },
         getSessionTarget: ctx => {
           if (ctx.oneShot || ctx.role?.kind !== "executive" || ctx.target?.kind !== "chat") return null;
@@ -136,12 +141,23 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     });
     const chatTools = createChatTools(writer.root, store, piWorkspace, approvals, learning, resolvedEngines, kit.imports,
       provider => runtime.view().channels.find(c => c.id === provider)?.kind,
-      ctx => resolveSpecialistDir(ctx), assistantVault, appRestart);
+      ctx => resolveSpecialistDir(ctx), assistantVault, appRestart,
+      () => controller ? {
+        pauseMission: controller.pauseMission,
+        resumeMission: controller.resumeMission,
+        cancelMission: controller.cancelMission,
+        respondApproval: controller.respondApproval,
+        scheduleMission: controller.scheduleMission,
+      } : undefined, missionWorkspaces, workerWorktrees);
 
     const orchestrator = controller = createCompanyOrchestrator(store, runtime, [], kit, learning, piSkills, {
       prompts: piPrompts, sessions: piSessions, workspace: piWorkspace, chatTools, approvals, worktrees: workerWorktrees,
       missionWorkspaces, vault: assistantVault,
     });
+    const asyncWork = createAsyncWork(
+      readOnlyWork(kit, resolvedEngines.browser, join(writer.root, "pi-tmp"), () => store.toolsPolicy().builtinBrowser),
+      task => orchestrator.workProgress({ kind: "async", task }, task.segmentId, { messageId: task.messageId }),
+    );
     const voice = createVoiceService(writer, runtime);
     const extChannels = createExtChannelsService(writer, runtime);
     const routines = routinesService = createRoutines(writer, store, input => orchestrator.submitMessage(input), {
@@ -152,7 +168,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     desktop.onChange(orchestrator.desktopChanged);
     const handle = companyCommands(store, runtime, orchestrator, kit, hindsight, desktop, {
       skills: piSkills, sessions: piSessions, workspace: piWorkspace, mcp: piMcp, prompts: piPrompts, approvals,
-      routines, voice, extChannels, vault: assistantVault,
+      routines, voice, extChannels, vault: assistantVault, asyncWork,
     });
     const pending = new Set<Promise<unknown>>();
     let closing = false, release: Promise<void> | undefined;
@@ -173,7 +189,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
       routines.close();
       voice.stop();
       approvals.clearAll();
-      const results = await Promise.allSettled([service.close(), hindsight.close(), orchestrator.close()]);
+      const results = await Promise.allSettled([service.close(), asyncWork.close(), hindsight.close(), orchestrator.close()]);
       await Promise.allSettled([...pending]);
       return results;
     }

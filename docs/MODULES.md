@@ -393,3 +393,12 @@ M12b 的状态、参数、密钥处理和倒退进度展示见 [交接](HANDOFF.
 | `apps/desktop/app-restart.ts`、`apps/desktop/{chat-tools,host,brief,sidecar}.ts`、`packages/platform/src/hindsight-daemon.ts`、`scripts/stage-desktop.mjs` | 新增 `pi.app.restart` 原生应用生命周期工具（仅主助理常规聊天可用，拒绝临时问答与进行中小组任务，完全权限免弹窗/标准模式弹确认卡）：支持可选 `bundlePath` 校验（真实 `com.pios.app`、零软链、含完整 `pios-desktop` 与 `sidecar.ts`、禁止运行数据目录内路径）并先 `ditto` 预暂存；落盘一次性 `0600` 续跑票据 `app-restart-resume.json` 后等待本轮聊天在 SQLite 干净落盘，再拉起脱离进程树的 zombie-safe macOS 守护脚本优雅退出旧应用、等待侧车释放写锁（配合 `sidecar.ts` 捕获 `SIGTERM`/`SIGINT` 优雅关闭与 `hindsight-daemon.ts` 独占写锁内按精确 `.venv/bin/hindsight-api` 路径清理孤儿进程，零残留零误伤）、原子替换 `.app`（失败自动回滚）并重新打开；新实例启动后一次性消费票据（先删防循环），自动切回原对话话题提交 `[系统自动续跑]` 无缝续聊 |
 | `apps/console/src/components/ChatApprovalInline.tsx` | 聊天内确认卡补齐 `pi.app.restart`（「重启并续跑 PiOS 应用」）与 `pi.mail.send`（「对外发送工作邮件」）中文动作标签 |
 | `test/app-restart-and-resume.test.ts` | 5 组离线回归覆盖 `PiOS.app` 包体与软链安全校验、标准/完全权限门禁与失败/进行中任务清理防护、跨启动 `startHost` 真实自动切回原话题续跑与过期防循环、独立 macOS 重启替换脚本实测与前端确认卡 SSR |
+
+## 新一代多智能体架构（第 2–4 步）、专员容错与软件透视调度、全仓 IME 防误发（2026-12-21）
+
+| 位置 | 职责 |
+|---|---|
+| `packages/contracts/src/coordination.ts`、`packages/company/src/{schema-v9,chat-routes,chat-directory,route-standing,diagnoses,owner-supervision}.ts` | 不可变追加 SQLite v9 STRICT 表（`chat_routes`、`chat_lanes`、`diagnoses`）；实现前台快模型与总控大脑独立路由、全层级直聊目标目录与历史隔离、熟活直通常设部门（`routeStanding`）、三类柔性自我诊断与审阅，以及受控老板/主助理级 `ownerRetryTask` / `ownerResolveIncident` |
+| `apps/desktop/{async-work,coordination-commands,executive-tools,chat-tools-format}.ts`、`apps/desktop/{chat-tools,tool-dispatch,brief,commands,orchestrator,stream,host}.ts`、`packages/runtime/src/policy.ts`、`packages/pi-adapter/src/workspace-config.ts` | 新增后台异步轻任务（`async_task.*` + `work.progress` 实时帧）与 12 条协调命令；根治专员 `pi.*` 报错穿透及误触发 `unknown_effects` 冻结全组；新增主助理 `pi.missions.list`/`pi.mission.inspect`/`pi.mission.control` 全局透视调度；完全权限下直聊解禁本地读写与命令工具；补齐 `.pios/agents/*.md` 与全通道（含 CLI）`AGENTS.md` 注入 |
+| `apps/console/src/{utils/ime.ts,api/coordination-client.ts,state/useCoordinationActions.ts,components/{ChatTargetBar,ChatWorkProgressStrip,ChatRoutesCard,GrowthDiagnosisCard}.tsx}`、`apps/console/src/api/chat-format.ts` | 全仓统一 macOS WKWebView 中文输入法（`compositionend` 时间窗 + `keyCode === 229`）回车防误发；主聊天接入全层级直聊切换条与后台实时步骤/耗时/紧凑交付卡；设置页「模型与连接」内新增前台/大脑路由卡；成长页新增柔性自我诊断审阅卡；修复工具类错误码误报模型渠道文案 |
+| `test/step2-4-architecture-and-fixes.test.ts` | 覆盖 SQLite v9 路由与诊断、后台异步轻任务与取消、专员 `pi.*` 报错优雅返还、直聊完全权限解禁、主助理项目透视调度、`.pios/agents/*.md` 注入、错误文案与 IME 防护回归 |

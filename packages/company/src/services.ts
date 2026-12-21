@@ -1,3 +1,8 @@
+import { chatRoutes, setChatRoutes } from "./chat-routes.ts";
+import { chatTargets, chatHistory } from "./chat-directory.ts";
+import { listDiagnoses, reviewDiagnosis } from "./diagnoses.ts";
+import { ownerResolveIncident, ownerRetryTask } from "./owner-supervision.ts";
+import { routeStanding } from "./route-standing.ts";
 import type { ApprovalRequest, LearningPolicy, MessageInput, MissionId, RunId, RunInput } from "../../contracts/src/index.ts";
 import { consumeApproval, createApproval, expireDue, respondApproval } from "./approvals.ts";
 import { exportArtifact, metadata, readArtifactSegment, reviseDeliverable, submitArtifact, verifyArtifact } from "./artifacts.ts";
@@ -47,6 +52,10 @@ export function services(base: Ledger) {
   const command = <A extends unknown[], R>(op: (l: Ledger, ...args: A) => R) => bind(op, "command");
   const query = <A extends unknown[], R>(op: (l: Ledger, ...args: A) => R) => bind(op, "query");
   return {
+    chatRoutes: query(chatRoutes), setChatRoutes: command(setChatRoutes),
+    chatTargets: query(chatTargets), chatHistory: query(chatHistory), routeStanding: command(routeStanding),
+    listDiagnoses: query(listDiagnoses), reviewDiagnosis: command(reviewDiagnosis),
+    ownerRetryTask: command(ownerRetryTask), ownerResolveIncident: command(ownerResolveIncident),
     learning: (policy: LearningPolicy) => learningLedger(l, policy),
     onCommit(ready: () => void) {
       listeners.add(ready);

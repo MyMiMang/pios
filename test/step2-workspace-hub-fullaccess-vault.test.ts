@@ -304,10 +304,17 @@ test("完全权限下小组成员真正放开本机非受保护目录读写与 S
     const bashRes = obj((await gw.invoke(session.context, "pi.bash", { command: `cat "${createdPath}"` })).value);
     assert.match(String(bashRes.text ?? ""), /specialist-full-access-ok/);
 
-    // Hard red lines MUST still throw/deny even for fullAccess specialist
-    await assert.rejects(() => gw.invoke(session.context, "pi.read", { path: join(outsideDir, ".env") }));
-    await assert.rejects(() => gw.invoke(session.context, "pi.read", { path: join(writer.root, "pios-company.sqlite") }));
-    await assert.rejects(() => gw.invoke(session.context, "pi.bash", { command: "cat ~/.ssh/id_rsa" }));
+    // Hard red lines MUST still deny even for fullAccess specialist, and return structured denial without freezing mission
+    const envDeny = obj((await gw.invoke(session.context, "pi.read", { path: join(outsideDir, ".env") })).value);
+    assert.equal(envDeny.ok, false);
+    assert.equal(envDeny.denied, true);
+    const dbDeny = obj((await gw.invoke(session.context, "pi.read", { path: join(writer.root, "pios-company.sqlite") })).value);
+    assert.equal(dbDeny.ok, false);
+    assert.equal(dbDeny.denied, true);
+    const sshDeny = obj((await gw.invoke(session.context, "pi.bash", { command: "cat ~/.ssh/id_rsa" })).value);
+    assert.equal(sshDeny.ok, false);
+    assert.equal(sshDeny.denied, true);
+    assert.equal(workerActive.pending.size, 0);
   } finally {
     await kit.finish(workerRun.id);
     session.abort();

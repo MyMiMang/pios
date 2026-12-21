@@ -1,3 +1,4 @@
+import type { ChatLane } from "./coordination.ts";
 import type {
   ApprovalId, ArtifactId, CompanyId, DepartmentId, Id, MessageId, MissionId, ModelPick, RoleId, RunId,
   SegmentId, TaskId, UtcMillis, VersionId,
@@ -8,6 +9,7 @@ export type InboxMessage = Readonly<{
   replyToId: MessageId | null; targetMissionId: MissionId | null; targetEpoch: number | null;
   executiveRoleVersionId: VersionId; executiveModelSnapshot: ModelPick;
   content: string; attachments: readonly ArtifactId[]; createdAt: UtcMillis;
+  chatLane?: ChatLane;
   importedFiles?: readonly import("./tools-admin.ts").ImportedFileRef[];
 }>;
 export type Criterion = Readonly<{ id: string; requirement: string; check: string }>;

@@ -1,3 +1,4 @@
+import { isImeEvent } from "../utils/ime.ts";
 import { useEffect, useRef, useState } from "react";
 import type { ApprovalId, ArtifactId } from "@pios/contracts";
 import type { ConsoleProjection } from "../api/types.ts";
@@ -135,7 +136,7 @@ export function ActionDialogs({
                       placeholder="写清楚想补充、精简或调整的地方，例如：补充关键时间节点并把语气改得更简洁直接…"
                       onChange={e => setReviseText(e.target.value)}
                       onKeyDown={e => {
-                        if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
+                        if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !isImeEvent(e)) {
                           e.preventDefault();
                           if (!revisingBusy && reviseText.trim()) onRevise(reviseArtifact.id, reviseText);
                         }

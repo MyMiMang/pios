@@ -26,6 +26,7 @@ export interface PiWorkspaceConfig {
   ensureProjectDir(missionId: string, title: string): string;
   validateProjectDir(rawPath: string, fullAccess: boolean): string;
   readAgentsFiles(dir?: string): AgentsContextFile[];
+  readRoleAgentFiles(roleTitle: string, dir?: string): AgentsContextFile[];
 }
 
 function fold(value: string): string {
@@ -207,6 +208,29 @@ export function createPiWorkspaceConfig(writer: Pick<Writer, "root">): PiWorkspa
     return results;
   }
 
+  function readRoleAgentFiles(roleTitle: string, dir?: string): AgentsContextFile[] {
+    const targetDir = dir ?? resolvedDir();
+    const agentsDir = join(targetDir, ".pios", "agents");
+    if (!existsSync(agentsDir)) return [];
+    const slug = roleTitle.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}_-]+/gu, "-").replace(/-+/g, "-").replace(/^[-_.]+|[-_.]+$/g, "");
+    const names = [...new Set(["default.md", ...(slug ? [`${slug}.md`] : [])])];
+    const results: AgentsContextFile[] = [];
+    for (const filename of names) {
+      const candidate = join(agentsDir, filename);
+      if (!below(agentsDir, candidate) || !existsSync(candidate)) continue;
+      try {
+        verifyChain(candidate);
+        const st = lstatSync(candidate);
+        if (st.isSymbolicLink() || !st.isFile() || st.size === 0 || st.size > 32_768) continue;
+        const content = readFileSync(candidate, "utf8").trim();
+        if (content) results.push(Object.freeze({ path: `.pios/agents/${filename}`, content }));
+      } catch {
+        /* ignore unreadable or symlinked role files */
+      }
+    }
+    return results;
+  }
+
   function resolvedDir(): string {
     return loadCustom() ?? ensureDefaultDir();
   }
@@ -314,6 +338,7 @@ export function createPiWorkspaceConfig(writer: Pick<Writer, "root">): PiWorkspa
   }
 
   return Object.freeze({
-    defaultPath, get, set, resolvedDir, isGitDir, listProjects, ensureProjectDir, validateProjectDir, readAgentsFiles,
+    defaultPath, get, set, resolvedDir, isGitDir, listProjects, ensureProjectDir, validateProjectDir,
+    readAgentsFiles, readRoleAgentFiles,
   });
 }

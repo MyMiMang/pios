@@ -13,22 +13,28 @@ import {
 import { RuntimeError, type Obj, type RunContext, type ToolDefinition, type ToolReply } from "../../packages/runtime/src/index.ts";
 import {
   challenge, checkFocus, desktopInputSchema, inputSchema, parseDesktopInput, parseInput, ToolError,
-  type BrowserFrame, type BrowserPort, type DesktopHandle, type ToolEngines, type ToolKit,
+  type BrowserPort, type DesktopHandle, type ToolEngines, type ToolKit,
 } from "../../packages/tools/src/index.ts";
 import { APP_RESTART_TOOL_DEFINITION, APP_RESTART_TOOL_NAME, type AppRestartService } from "./app-restart.ts";
 import type { ChatApprovals } from "./chat-approvals.ts";
+import { asText, cleanBrowserText, formatCaughtToolError, safeErrorText, sanitizeBrowserFrame, schema, summarizeArgs } from "./chat-tools-format.ts";
 import type { AssistantVaultService } from "./assistant-vault.ts";
+import {
+  EXECUTIVE_TOOL_DEFINITIONS, EXECUTIVE_TOOL_NAMES, invokeExecutiveTool, type ExecutiveControlCallbacks,
+} from "./executive-tools.ts";
 import { createSpecialistHostAppTool, hostAppDefinition, hostErrorGuide, hostPermissionsGuide, invokeHostApp } from "./host-app-tools.ts";
 import type { createLearning } from "./learning.ts";
+import type { MissionWorkspacesService } from "./mission-workspaces.ts";
 import type { HostTool } from "./tool-definitions.ts";
 import { createSpecialistVaultTools, invokeVaultTool, VAULT_TOOL_DEFINITIONS, VAULT_TOOL_NAMES } from "./vault-tools.ts";
+import type { WorkerWorktreesService } from "./worker-worktree.ts";
 
 type LearningService = ReturnType<typeof createLearning>;
 
 export interface ChatToolsService {
   readonly specialistHostTools: readonly HostTool[];
   chatDefinitionsFor(policy: Readonly<{ builtinBrowser: boolean; assistantDesktop: boolean; hostControl: boolean }>,
-    options?: Readonly<{ hasAttachments?: boolean }>): readonly ToolDefinition[];
+    options?: Readonly<{ hasAttachments?: boolean; roleKind?: "executive" | "head" | "specialist" }>): readonly ToolDefinition[];
   hasChatTool(name: string): boolean;
   invokeChatTool(ctx: RunContext, run: Run, name: string, args: Obj, fixedProxy: string | null): Promise<ToolReply>;
   reconcilePolicy(policy: Readonly<{ builtinBrowser: boolean; assistantDesktop: boolean }>): Promise<void>;
@@ -37,75 +43,6 @@ export interface ChatToolsService {
 }
 
 const VALID_RULE_KINDS = new Set<CompanyKind>(["rule", "preference", "verified"]);
-const SENSITIVE_ERR_RE = /(?:\/(?:Users|home|var|etc|private)\/|[A-Za-z]:\\|Bearer\s|sk-[\w-]{8,}|AIza[\w-]{16,}|ya29\.|eyJ[\w-]+\.|-----BEGIN|password|secret|token=)/i;
-const PROTECTED_BROWSER_LABEL_RE = /pass(word|code)|secret|token|verification code|credential|密码|验证码|密钥|口令|凭据|助记词/i;
-
-function safeErrorText(error: unknown): string {
-  const raw = error instanceof Error ? error.message.replace(/[\r\n\p{Cc}]+/gu, " ").trim() : "";
-  if (!raw) return "tool_failed";
-  if (SENSITIVE_ERR_RE.test(raw)) {
-    return error instanceof RuntimeError || error instanceof ToolError ? error.code : "tool_failed";
-  }
-  return raw.slice(0, 240);
-}
-
-function cleanBrowserText(text: string): string {
-  const value = text.normalize("NFKC").replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, " ").trim();
-  if (PROTECTED_BROWSER_LABEL_RE.test(value) || /[\w.+-]+@[\w.-]+|\b\d{6,}\b|[a-z0-9_-]{28,}|https?:\/\//i.test(value)) {
-    return "（已隐藏）";
-  }
-  return value.slice(0, 160);
-}
-
-function sanitizeBrowserUrl(raw: string): string {
-  try {
-    const parsed = new URL(raw);
-    const safePath = parsed.pathname.split("/").map(seg =>
-      seg.length >= 28 && /^[a-zA-Z0-9_-]+$/.test(seg) ? "[redacted]" : seg,
-    ).join("/");
-    return parsed.origin + (safePath || "/");
-  } catch {
-    return "";
-  }
-}
-
-function sanitizeBrowserFrame(frame: BrowserFrame) {
-  const refs = new Set<string>(), duplicates = new Set<string>();
-  for (const e of frame.elements) {
-    if (refs.has(e.ref)) duplicates.add(e.ref);
-    refs.add(e.ref);
-  }
-  const elements = frame.elements.slice(0, 80).flatMap(e => {
-    if (e.sensitive || PROTECTED_BROWSER_LABEL_RE.test((e.role + " " + e.label).normalize("NFKC")) ||
-      !/^[\w-]{1,40}$/.test(e.ref) || !/^[a-z-]{1,32}$/i.test(e.role) || duplicates.has(e.ref)) return [];
-    return [{ ref: e.ref, role: e.role, label: cleanBrowserText(e.label) }];
-  });
-  return { url: sanitizeBrowserUrl(frame.url), title: cleanBrowserText(frame.title), elements };
-}
-
-function schema(properties: Obj, required = Object.keys(properties)): Obj {
-  return { type: "object", properties, required, additionalProperties: false };
-}
-
-function summarizeArgs(tool: string, args: Obj): { summary: string; parameters: Record<string, string> } {
-  const params: Record<string, string> = {};
-  for (const [k, v] of Object.entries(args)) {
-    if (k === "content" || k === "newText" || k === "text") {
-      params[k] = typeof v === "string" ? `(${v.length} 字符)` : "...";
-    } else if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") {
-      params[k] = String(v).slice(0, 160);
-    }
-  }
-  const target = params.path ?? params.command ?? params.url ?? params.kind ?? "";
-  return { summary: target ? `执行 ${tool}: ${target}` : `执行 ${tool}`, parameters: params };
-}
-
-function asText(value: unknown, field: string, maxLen = 4096): string {
-  if (typeof value !== "string" || !value.trim() || value.length > maxLen) {
-    throw new RuntimeError("invalid_" + field, "bad_request");
-  }
-  return value.trim();
-}
 
 export function createChatTools(
   writerRoot: string,
@@ -119,6 +56,9 @@ export function createChatTools(
   resolveSpecialistRoot?: (ctx: RunContext) => string,
   vault?: AssistantVaultService,
   appRestart?: AppRestartService,
+  executiveControls?: () => ExecutiveControlCallbacks | undefined,
+  missionWorkspaces?: MissionWorkspacesService,
+  worktrees?: WorkerWorktreesService,
 ): ChatToolsService {
   const wsTools = createPiWorkspaceTools();
   const wsMap = new Map<string, PiWorkspaceToolSpec>(wsTools.map(t => [t.name, t]));
@@ -194,18 +134,26 @@ export function createChatTools(
   const allChatDefinitions: readonly ToolDefinition[] = Object.freeze([
     ...wsTools.map(t => ({ name: t.name, description: t.description, inputSchema: t.inputSchema })),
     ...extraChatDefs,
+    ...EXECUTIVE_TOOL_DEFINITIONS,
     ...(vault ? VAULT_TOOL_DEFINITIONS : []),
     ...(appRestart?.available ? [APP_RESTART_TOOL_DEFINITION] : []),
   ]);
   const chatToolNames = new Set(allChatDefinitions.map(d => d.name));
 
   function chatDefinitionsFor(policy: Readonly<{ builtinBrowser: boolean; assistantDesktop: boolean; hostControl: boolean }>,
-    options?: Readonly<{ hasAttachments?: boolean }>): readonly ToolDefinition[] {
+    options?: Readonly<{ hasAttachments?: boolean; roleKind?: "executive" | "head" | "specialist" }>): readonly ToolDefinition[] {
     const browser = policy.builtinBrowser && (engines.browser?.available?.() ?? true);
     const desktop = policy.assistantDesktop && (engines.desktop?.available?.() ?? true);
     const host = policy.hostControl && (engines.host?.available?.() ?? true);
     const hasMailbox = vault?.hasMailbox() ?? false;
+    const isDirectRole = options?.roleKind === "head" || options?.roleKind === "specialist";
+    const fullAccess = store.fullAccessState().enabled;
     return Object.freeze(allChatDefinitions.filter(d => {
+      if (isDirectRole) {
+        if (d.name === "pi.attachment.read") return options?.hasAttachments !== false;
+        if (readOnlyDirectChat.has(d.name)) return true;
+        return fullAccess && wsMap.has(d.name);
+      }
       if (d.name === "pi.attachment.read" && options?.hasAttachments === false) return false;
       if (d.name.startsWith("pi.mail.") && !hasMailbox) return false;
       if (d.name.startsWith("pi.browser.")) return browser;
@@ -217,6 +165,7 @@ export function createChatTools(
   }
 
   // Specialists use pi.* in their bound project/worktree root; fullAccess unlocks non-protected host dirs & git/ssh.
+  // Wrap errors cleanly so edit mismatch / bash timeout / protected_path return to the model instead of freezing the mission.
   const specialistHostTools: readonly HostTool[] = Object.freeze([
     ...wsTools.map(spec => ({
       name: spec.name,
@@ -225,10 +174,15 @@ export function createChatTools(
       authorization: spec.sideEffect
         ? (args: Readonly<Record<string, unknown>>) => ({ kind: "tool" as const, action: summarizeArgs(spec.name, args) })
         : "read" as const,
-      execute(ctx: RunContext, args: Readonly<Record<string, unknown>>) {
+      async execute(ctx: RunContext, args: Readonly<Record<string, unknown>>) {
         const tmp = join(writerRoot, "pi-tmp", ctx.execSessionId);
-        return spec.execute(resolveSpecialistRoot?.(ctx) ?? ctx.workspaceRoot, args, ctx.abortSignal, tmp,
-          { fullAccess: store.fullAccessState().enabled, writerRoot });
+        try {
+          return await spec.execute(resolveSpecialistRoot?.(ctx) ?? ctx.workspaceRoot, args, ctx.abortSignal, tmp,
+            { fullAccess: store.fullAccessState().enabled, writerRoot });
+        } catch (error) {
+          if (ctx.abortSignal.aborted) throw error;
+          return formatCaughtToolError(error);
+        }
       },
     })),
     ...(process.platform === "darwin" ? [createSpecialistHostAppTool(() => store.toolsPolicy().hostControl)] : []),
@@ -247,8 +201,13 @@ export function createChatTools(
     if (ctx.target.kind !== "chat") {
       throw new CompanyError("denied", "Chat direct tool requires chat run");
     }
-    if (ctx.role.kind !== "executive" && !readOnlyDirectChat.has(name)) {
+    const fullAccess = store.fullAccessState().enabled;
+    if (ctx.role.kind !== "executive" && !readOnlyDirectChat.has(name) && !(fullAccess && wsMap.has(name))) {
       throw new CompanyError("denied", "Direct role chat only permits read-only tools");
+    }
+    if (EXECUTIVE_TOOL_NAMES.has(name)) {
+      if (ctx.role.kind !== "executive") throw new CompanyError("denied", "Executive tool requires executive role");
+      return invokeExecutiveTool(store, name, args, executiveControls?.(), missionWorkspaces, worktrees);
     }
 
     const wsSpec = wsMap.get(name);
@@ -261,14 +220,11 @@ export function createChatTools(
       const tmp = join(writerRoot, "pi-tmp", ctx.execSessionId);
       try {
         const value = await wsSpec.execute(boundRoot, args, ctx.abortSignal, tmp,
-          ctx.role.kind === "executive" ? { fullAccess: store.fullAccessState().enabled, writerRoot } : undefined);
+          fullAccess ? { fullAccess: true, writerRoot } : undefined);
         return { value };
       } catch (error) {
         if (ctx.abortSignal.aborted) throw error;
-        if (error instanceof RuntimeError || error instanceof ToolError) {
-          return { value: { ok: false, denied: true, code: error.code, reason: error.message, error: safeErrorText(error) } };
-        }
-        return { value: { ok: false, error: safeErrorText(error) } };
+        return { value: formatCaughtToolError(error) };
       }
     }
 

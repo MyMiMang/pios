@@ -1,3 +1,4 @@
+import { isImeEvent } from "../utils/ime.ts";
 import { useState } from "react";
 import type { CompanyKind, MemoryId, RuleBook, RuleView } from "@pios/contracts";
 import {
@@ -119,7 +120,7 @@ export function GrowthRulesColumn({
           disabled={isAdding}
           onChange={e => setContentDraft(e.target.value)}
           onKeyDown={e => {
-            if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
+            if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !isImeEvent(e)) {
               e.preventDefault();
               void handleAdd();
             }

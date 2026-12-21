@@ -1,7 +1,10 @@
+import { isImeEvent } from "../utils/ime.ts";
 import { useEffect, useState } from "react";
 import type { CompanyKind, MemoryId, ProposalId, ProposalInput } from "@pios/contracts";
 import type { ConsoleProjection, GrowthLearning } from "../api/types.ts";
+import type { CoordinationActions } from "../state/useCoordinationActions.ts";
 import type { Phase3Actions } from "../state/usePhase3Actions.ts";
+import { GrowthDiagnosisCard } from "./GrowthDiagnosisCard.tsx";
 import { GrowthEvolutionColumn } from "./GrowthEvolutionColumn.tsx";
 import { GrowthRulesColumn } from "./GrowthRulesColumn.tsx";
 
@@ -30,6 +33,7 @@ interface GrowthViewProps {
   readonly data: ConsoleProjection;
   readonly hostLearning: HostGrowthHandlers;
   readonly phase3: Phase3Actions;
+  readonly coordination?: CoordinationActions;
   readonly onSetLearningStatus: (id: string, status: GrowthLearning["status"]) => void;
   readonly onTestLearning: (id: string) => void;
   readonly onAddRule: (text: string) => void;
@@ -42,6 +46,7 @@ export function GrowthView({
   data,
   hostLearning,
   phase3,
+  coordination,
   onSetLearningStatus,
   onTestLearning,
   onAddRule,
@@ -65,30 +70,39 @@ export function GrowthView({
   if (!isDemo) {
     return (
       <div className="growth-grid">
-        <GrowthEvolutionColumn
-          evolution={data.evolution}
-          effects={phase3.evolutionEffects}
-          reflectBusy={phase3.reflectBusy}
-          privateScopes={data.privateScopes}
-          busyId={hostLearning.proposalBusyId}
-          onReflect={phase3.runEvolutionReflect}
-          onPropose={hostLearning.submitProposal}
-          onVerify={hostLearning.verifyProposal}
-          onTrial={async (id, rev, limit, days) => {
-            const ok = await hostLearning.startProposalTrial(id, rev, limit, days);
-            if (ok) void refreshEvolutionEffects();
-            return ok;
-          }}
-          onAdopt={async (id, rev) => {
-            await hostLearning.adoptProposal(id, rev);
-            void refreshEvolutionEffects();
-          }}
-          onRevert={async (id, rev) => {
-            await hostLearning.revertProposal(id, rev);
-            void refreshEvolutionEffects();
-          }}
-          onDismiss={hostLearning.dismissProposal}
-        />
+        <div style={{ display: "flex", flexDirection: "column", minHeight: 0 }}>
+          <GrowthEvolutionColumn
+            evolution={data.evolution}
+            effects={phase3.evolutionEffects}
+            reflectBusy={phase3.reflectBusy}
+            privateScopes={data.privateScopes}
+            busyId={hostLearning.proposalBusyId}
+            onReflect={phase3.runEvolutionReflect}
+            onPropose={hostLearning.submitProposal}
+            onVerify={hostLearning.verifyProposal}
+            onTrial={async (id, rev, limit, days) => {
+              const ok = await hostLearning.startProposalTrial(id, rev, limit, days);
+              if (ok) void refreshEvolutionEffects();
+              return ok;
+            }}
+            onAdopt={async (id, rev) => {
+              await hostLearning.adoptProposal(id, rev);
+              void refreshEvolutionEffects();
+            }}
+            onRevert={async (id, rev) => {
+              await hostLearning.revertProposal(id, rev);
+              void refreshEvolutionEffects();
+            }}
+            onDismiss={hostLearning.dismissProposal}
+          />
+          {coordination && (
+            <GrowthDiagnosisCard
+              diagnoses={coordination.diagnoses}
+              busyId={coordination.diagnosisBusyId}
+              onReview={(id, status) => void coordination.reviewDiagnosis(id, status)}
+            />
+          )}
+        </div>
         <GrowthRulesColumn
           ruleBook={data.ruleBook}
           busyId={hostLearning.ruleBusyId}
@@ -201,7 +215,7 @@ export function GrowthView({
             value={ruleDraft}
             onChange={e => setRuleDraft(e.target.value)}
             onKeyDown={e => {
-              if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+              if (e.key === "Enter" && !isImeEvent(e)) {
                 e.preventDefault();
                 submitRule();
               }

@@ -1,5 +1,5 @@
 import type {
-  DepartmentAssignment, DepartmentId, Mission, MissionInput, RoleId, RunId, StaffingAssignment, Task, TaskId, TaskInput,
+  DepartmentAssignment, DepartmentId, MessageId, Mission, MissionInput, RoleId, RunId, StaffingAssignment, Task, TaskId, TaskInput,
 } from "../../contracts/src/index.ts";
 import { currentRun, executiveChat, executiveMission, headTask } from "./access.ts";
 import { change, denyUnless, emit, find, id, input, json, requireThat, type Ledger } from "./ledger.ts";
@@ -44,7 +44,10 @@ function delegate(l: Ledger, runId: RunId, root: Mission, assignment: Department
 }
 
 export function openMission(l: Ledger, chatId: RunId, data: MissionInput) {
-  const source = executiveChat(l, chatId);
+  return createMission(l, chatId, executiveChat(l, chatId), data);
+}
+
+export function createMission(l: Ledger, chatId: RunId, source: MessageId, data: MissionInput) {
   shape(data, ["title", "goal", "hardConstraints", "acceptance", "assignments"]);
   const criteria = list(data.acceptance, 1).map(c => {
     shape(c, ["id", "requirement", "check"]);

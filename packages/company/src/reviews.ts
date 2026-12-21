@@ -1,3 +1,4 @@
+import { recordDiagnosis } from "./diagnoses.ts";
 import type { ArtifactId, RunId, TaskId } from "../../contracts/src/index.ts";
 import { currentRun, executiveMission } from "./access.ts";
 import { checkedResult } from "./artifacts.ts";
@@ -25,6 +26,10 @@ export function reviewTask(
   change(l, `INSERT INTO task_reviews(mission_id,task_id,target_rev,reviewer_run_id,decision,note,artifact_id,created_at)
     VALUES(?,?,?,?,?,?,?,?)`, target.missionId, taskId, target.rev, reviewerId, decision, text(note), target.resultArtifactId, now(l));
   if (target.depth === 2) captureReview(l, reviewerId, taskId, expectedRev);
+  if (!passed) {
+    const prior = find(l, "SELECT id FROM runs WHERE task_id=? ORDER BY attempt DESC LIMIT 1", target.id);
+    if (prior && typeof prior.id === "string") recordDiagnosis(l, prior.id as RunId, "friction", "task_returned");
+  }
   const nextRev = passed ? expectedRev : expectedRev + 1;
   change(l, `UPDATE tasks SET state=?,review_note=?,result_artifact_id=?,rev=? WHERE id=? AND rev=? AND state='review'`,
     passed ? "passed" : "returned", note, passed ? target.resultArtifactId : null, nextRev, taskId, expectedRev);

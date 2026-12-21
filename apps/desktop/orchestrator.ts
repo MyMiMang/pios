@@ -222,7 +222,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
       const hasAttachments = Boolean(chat?.importedFiles?.length) || (!ephemeral && !!chat &&
         store.listSegmentMessages(chat.segmentId, 100).some(m => !m.ephemeral && Boolean(m.importedFiles?.length)));
       const chatDefs = !oneShot && r.target.kind === "chat" && chatTools
-        ? chatTools.chatDefinitionsFor(store.toolsPolicy(), { hasAttachments }) : [];
+        ? chatTools.chatDefinitionsFor(store.toolsPolicy(), { hasAttachments, roleKind: role.kind }) : [];
       const names = oneShot ? [] : allowedTools(role, r.target, [...tools.keys(), ...chatDefs.map(d => d.name)]);
       const specs = [
         ...definitions(names.filter(n => !chatTools?.hasChatTool(n) || isSpecialistTask), tools),
@@ -584,14 +584,15 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
   }
 
   return Object.freeze({
-    submitMessage, requestRevision, pauseMission, resumeMission, respondApproval, whenIdle, close, sweepWatchdog,
+    submitMessage, requestRevision, pauseMission, resumeMission, cancelMission: store.cancelMission,
+    scheduleMission: scheduleRoot, respondApproval, whenIdle, close, sweepWatchdog,
     registerSessionControl, activeRun, abortRun, steerRun, followUpRun, onChatSettled,
     learn: (command: LearningCommand, signal?: AbortSignal) => learning.execute(command,
       card => waiters.get(card.id)?.(card), signal),
-    reflectEvolution: learning.reflect,
-    evolutionEffects: learning.effects,
-    scenes, setToolsPolicy, getFullAccess, setFullAccess, takeover: (target: BrowserTarget) => controlled(target).takeover(target),
-    release: (target: BrowserTarget) => controlled(target).release(target), browserFrame, streamAfter: events.after, onFrame: events.onFrame,
+    reflectEvolution: learning.reflect, evolutionEffects: learning.effects, scenes, setToolsPolicy, getFullAccess, setFullAccess,
+    takeover: (target: BrowserTarget) => controlled(target).takeover(target),
+    release: (target: BrowserTarget) => controlled(target).release(target),
+    browserFrame, streamAfter: events.after, onFrame: events.onFrame, workProgress: events.workProgress,
     hindsightChanged: events.hindsightChanged, desktopChanged: events.desktopChanged, chatApproval: events.chatApproval,
   });
 }

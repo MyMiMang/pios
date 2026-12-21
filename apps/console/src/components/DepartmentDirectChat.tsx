@@ -3,6 +3,7 @@ import type { ConsoleSnapshot, MessageId, MessageResult, RoleView } from "@pios/
 import { formatRunFailureText, isCancelledRun, resolveMessageOwnerRoleId } from "../api/chat-format.ts";
 import type { StreamDraft } from "../api/types.ts";
 import type { Phase3Actions } from "../state/usePhase3Actions.ts";
+import { isImeEvent, useImeGuard } from "../utils/ime.ts";
 import { MarkdownText } from "./MarkdownText.tsx";
 
 interface DepartmentLiveStreamProps {
@@ -87,6 +88,7 @@ export function DepartmentDirectChat({
   phase3,
 }: DepartmentDirectChatProps) {
   const [draft, setDraft] = useState("");
+  const ime = useImeGuard();
   const listRef = useRef<HTMLDivElement | null>(null);
   const canChat = role.status === "active" && !departmentArchived;
   const sending = phase3.directSendingRoleId === role.id;
@@ -243,8 +245,10 @@ export function DepartmentDirectChat({
             value={draft}
             disabled={sending}
             onChange={e => setDraft(e.target.value)}
+            onCompositionStart={ime.onCompositionStart}
+            onCompositionEnd={ime.onCompositionEnd}
             onKeyDown={e => {
-              if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+              if (e.key === "Enter" && !isImeEvent(e, ime)) {
                 e.preventDefault();
                 void handleSubmit();
               }

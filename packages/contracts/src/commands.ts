@@ -1,3 +1,4 @@
+import type { ChatLane } from "./coordination.ts";
 import type {
   ApprovalId, ArtifactId, Department, DepartmentId, MessageId, MissionId, ModelPick, ModelRef,
   RoleId, RoleProfile, RunId, SegmentId, TaskId, UtcMillis,
@@ -9,7 +10,7 @@ import type { ImportedFileRef } from "./tools-admin.ts";
 export type CompanySetup = Readonly<{ executive: RoleProfile; allowedModels: readonly ModelRef[] }>;
 export type MessageInput = Readonly<{
   clientId: string; content: string; segmentId?: SegmentId; ephemeral?: boolean; replyToId?: MessageId;
-  targetMissionId?: MissionId; targetRoleId?: RoleId; expectedEpoch?: number; expectedProfileRev?: number;
+  targetMissionId?: MissionId; targetRoleId?: RoleId; chatLane?: ChatLane; expectedEpoch?: number; expectedProfileRev?: number;
   attachments?: readonly ArtifactId[]; importedFiles?: readonly ImportedFileRef[];
 }>;
 export type TaskInput = Readonly<{

@@ -1,5 +1,5 @@
 import type {
-  ApprovalCard, ArtifactId, ArtifactSummary, Company, Department, DepartmentId, InboxMessage, MessageId, Mission, MissionId,
+  ChatLane, ApprovalCard, ArtifactId, ArtifactSummary, Company, Department, DepartmentId, InboxMessage, MessageId, Mission, MissionId,
   Role, RoleId, RoleVersion, RoleView, Run, RunId, RunTarget, Task, TaskId, VersionId,
 } from "../../contracts/src/index.ts";
 import { decode, num, one, optional, requireThat, str, type Ledger, type Row } from "./ledger.ts";
@@ -53,10 +53,11 @@ export function messageRow(r: Row): InboxMessage {
     targetMissionId: optional(r, "target_mission_id"), targetEpoch: r.target_epoch === null ? null : num(r, "target_epoch"),
     executiveRoleVersionId: str(r, "executive_role_version_id"), executiveModelSnapshot: decode(r, "executive_model_snapshot_json"),
     attachments: decode(r, "attachments_json"), createdAt: num(r, "created_at"),
+    ...(r.lane ? { chatLane: str<ChatLane>(r, "lane") } : {}),
     importedFiles: decode(r, "imported_files_json"),
   };
 }
-export function message(l: Ledger, id: MessageId) { return messageRow(one(l, "SELECT * FROM inbox_messages WHERE id=?", id)); }
+export function message(l: Ledger, id: MessageId) { return messageRow(one(l, "SELECT m.*,c.lane FROM inbox_messages m LEFT JOIN chat_lanes c ON c.message_id=m.id WHERE m.id=?", id)); }
 export function missionRow(r: Row): Mission {
   return {
     id: str(r, "id"), depth: 0, companyId: str(r, "company_id"), executiveRoleId: str(r, "executive_role_id"),

@@ -11,7 +11,11 @@ import type {
   PiMcpHub, PiPromptsStore, PiSessionStore, PiSkillsAdapter, PiWorkspaceConfig,
 } from "../../packages/pi-adapter/src/index.ts";
 import type { AssistantVaultService } from "./assistant-vault.ts";
+import { createAsyncWork, readOnlyWork } from "./async-work.ts";
 import type { ChatApprovals } from "./chat-approvals.ts";
+import {
+  COORDINATION_FIELDS, createCoordinationHandlers, isCoordinationCommand, type AsyncWorkService,
+} from "./coordination-commands.ts";
 import { artifactDiff } from "./diff.ts";
 import type { ExtChannelsService } from "./ext-channels.ts";
 import type { ManagedHindsight } from "./hindsight.ts";
@@ -30,6 +34,7 @@ export type PiCommandServices = Readonly<{
   voice: VoiceService;
   extChannels: ExtChannelsService;
   vault: AssistantVaultService;
+  asyncWork?: AsyncWorkService;
 }>;
 
 const apiFields = "channelKind endpoint channelId? accountId? secret? anonymous? proxyId? confirmEndpointChange?";
@@ -98,11 +103,12 @@ const fields: Readonly<Record<BusinessCommand["kind"], string>> = {
   "channel.put": "channel expectedRevision", "account.put": "account expectedRevision secret?",
   "account.select": "channel accountId drain expectedRevision", "account.remove": "channel accountId expectedRevision",
   "proxy.put": "proxy expectedRevision", "proxy.remove": "proxyId expectedRevision",
+  ...COORDINATION_FIELDS,
 };
 
 const OMIT_IF_NULL = new Set([
   "compareToId", "runId", "id", "title", "accountId", "layer", "scope", "query", "limit",
-  "targetRoleId", "notifyChannelId",
+  "targetRoleId", "notifyChannelId", "before",
 ]);
 
 function decode(value: unknown): BusinessCommand {
@@ -156,6 +162,10 @@ function checkUnused(store: CompanyStore, channelId: string, removed?: ReadonlyS
 export function companyCommands(store: CompanyStore, runtime: Runtime, host: CompanyOrchestrator, kit: ToolKit,
   hindsight: ManagedHindsight, desktop: DesktopLifecycle, pi: PiCommandServices) {
   const wait = subscription();
+  const asyncWork = pi.asyncWork ?? createAsyncWork(readOnlyWork(kit), task => {
+    host.workProgress({ kind: "async", task }, task.segmentId, { messageId: task.messageId });
+  });
+  const handleCoordination = createCoordinationHandlers(store, runtime, host, asyncWork);
   function currentCompanySegment(): SegmentId | null {
     try { return store.getCompany().segmentId; }
     catch { return null; }
@@ -181,6 +191,7 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
     return profile;
   }
   async function execute(c: BusinessCommand, signal?: AbortSignal): Promise<BusinessReplies[BusinessCommand["kind"]]> {
+    if (isCoordinationCommand(c)) return handleCoordination(c);
     switch (c.kind) {
       case "tools.capabilities": return kit.capabilities(desktop.capability);
       case "permissions.full.get": return host.getFullAccess(desktop.capability);

@@ -1,3 +1,4 @@
+import { isImeEvent } from "../utils/ime.ts";
 import { useEffect, useState } from "react";
 import type { WorkspaceDirView } from "@pios/contracts";
 import { hasNativeShell, pickNativeDirectory } from "../api/native-bridge.ts";
@@ -127,7 +128,7 @@ export function WorkspaceDirCard({
                 if (errorMsg) setErrorMsg(null);
               }}
               onKeyDown={e => {
-                if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                if (e.key === "Enter" && !isImeEvent(e)) {
                   e.preventDefault();
                   void handleSave();
                 }

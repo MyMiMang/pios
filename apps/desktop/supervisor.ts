@@ -20,7 +20,7 @@ function failureKey(error: unknown): string {
   if (error instanceof RuntimeError) return error.reason;
   if (error instanceof ToolError) return "tools." + error.code;
   if (error instanceof CompanyError) return "domain." + error.code;
-  return "execution_failed";
+  return "unexpected_host_failure";
 }
 
 export function safeFailureReason(error: unknown): string | undefined {

@@ -11,6 +11,7 @@ import {
 import { toImportedFileRef } from "../api/tools-admin-format.ts";
 import type { Phase3Actions } from "../state/usePhase3Actions.ts";
 import type { PiSessionActions } from "../state/usePiSessionActions.ts";
+import { isImeEvent, useImeGuard } from "../utils/ime.ts";
 import { ChatImageBar, useChatImageUpload } from "./ChatImageBar.tsx";
 import { ChatImportPicker } from "./ChatImportPicker.tsx";
 import { ChatSlashMenu } from "./ChatSlashMenu.tsx";
@@ -84,6 +85,7 @@ export function ChatComposer({
   const [modelPopOpen, setModelPopOpen] = useState(false);
   const [fileMenuOpen, setFileMenuOpen] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const ime = useImeGuard();
   const composerRef = useRef<HTMLDivElement | null>(null);
 
   const gmModelInfo = findCatalogModel(channels, gmRoute.provider, gmRoute.model);
@@ -370,8 +372,10 @@ export function ChatComposer({
           onClick={e => setCaretPos(e.currentTarget.selectionStart ?? text.length)}
           onKeyUp={e => setCaretPos(e.currentTarget.selectionStart ?? text.length)}
           onPaste={imgUpload.handlePaste}
+          onCompositionStart={ime.onCompositionStart}
+          onCompositionEnd={ime.onCompositionEnd}
           onKeyDown={e => {
-            if (!e.nativeEvent.isComposing && slashRange && slashItems.length > 0) {
+            if (!isImeEvent(e, ime) && slashRange && slashItems.length > 0) {
               if (e.key === "ArrowDown") {
                 e.preventDefault();
                 setSlashIdx(i => (i + 1) % slashItems.length);
@@ -394,7 +398,7 @@ export function ChatComposer({
                 return;
               }
             }
-            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+            if (e.key === "Enter" && !e.shiftKey && !isImeEvent(e, ime)) {
               e.preventDefault();
               if (activeChatRunId && text.trim()) void handleRunControl("steer");
               else void handleSubmit();

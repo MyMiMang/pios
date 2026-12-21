@@ -1,3 +1,4 @@
+import { isImeEvent } from "../utils/ime.ts";
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { ProxyProfile } from "@pios/contracts";
 import { ChevronDownIcon } from "./Icons.tsx";
@@ -41,7 +42,7 @@ export function useSettingsPicker(disabled: boolean) {
   }, [open, disabled]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (disabled || event.nativeEvent.isComposing) return;
+    if (disabled || isImeEvent(event)) return;
     if (event.key === "Escape" && open) {
       event.preventDefault();
       event.stopPropagation();

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   ApprovalId, ArtifactId, CompanyEventEnvelope, CompanySetup, DepartmentId, ImportedFileRef,
-  MissionId, ModelPick, ModelRef, RoleId, RunId, RuntimeView, SettingsChange,
+  MissionId, ModelPick, ModelRef, RoleId, RunId, RuntimeView, SegmentId, SettingsChange, WorkProgress,
 } from "@pios/contracts";
 import { CHANNEL_CATALOG, deriveExecutiveModelCatalog, findCatalogModel, formatThinkingLabel } from "../api/catalog.ts";
 import { bootstrapConsoleHost } from "../api/client.ts";
@@ -13,6 +13,7 @@ import type {
   ConsoleProjection, HostGateStatus, NavView, SettingsTab, ThemePref,
 } from "../api/types.ts";
 import { makeClientId, readThemePref, resolveTheme, writeThemeToDom } from "./console-helpers.ts";
+import { useCoordinationActions } from "./useCoordinationActions.ts";
 import { useDemoActions } from "./useDemoActions.ts";
 import { isLearningTriggerEvent, useHostLiveSync } from "./useHostLiveSync.ts";
 import { useLearningActions } from "./useLearningActions.ts";
@@ -184,6 +185,7 @@ export function useConsoleApp() {
   const runtimeChangedHandlerRef = useRef<() => Promise<void>>(async () => {});
   const hindsightChangedHandlerRef = useRef<() => Promise<void>>(async () => {});
   const chatApprovalHandlerRef = useRef<() => Promise<void>>(async () => {});
+  const workProgressHandlerRef = useRef<(work: WorkProgress, seg: SegmentId) => void>(() => {});
   const refreshSegmentsRef = useRef<() => Promise<unknown>>(async () => {});
 
   const permissions = usePermissionsActions({
@@ -212,6 +214,7 @@ export function useConsoleApp() {
     onDesktopChanged: desktop.handleChanged,
     onPermissionsChanged: permissions.handleChanged,
     onChatApproval: () => chatApprovalHandlerRef.current(),
+    onWorkProgress: (w, s) => workProgressHandlerRef.current(w, s),
   });
 
   const executiveChannels = data?.runtimeView
@@ -564,13 +567,18 @@ export function useConsoleApp() {
   const phase3 = usePhase3Actions({
     transport, initialized: Boolean(data?.initialized), data, activeStreams, setData, syncSelectionDefaults, showToast, handleApiError,
   });
+  const coordination = useCoordinationActions({
+    transport, initialized: Boolean(data?.initialized), segmentId: data?.snapshot.company.segmentId ?? null,
+    setData, syncSelectionDefaults, showToast, handleApiError,
+  });
+  workProgressHandlerRef.current = coordination.onWorkProgressFrame;
 
   const openImportInFiles = useCallback((importId: string) => {
     setFilesTab("imports"); setSelectedImportId(importId); setView("files"); setMobileDetailOpen(true);
   }, []);
 
   return {
-    gate, data, activeStreams, executiveChannels, memorySyncSeq, learning, modelWorkbench, toolsAdmin, hindsight, permissions, desktop, piSession, piSettings, phase3,
+    gate, data, activeStreams, executiveChannels, memorySyncSeq, learning, modelWorkbench, toolsAdmin, hindsight, permissions, desktop, piSession, piSettings, phase3, coordination,
     view, setView, settingsOpen, setSettingsOpen, settingsTab, setSettingsTab,
     drawerOpen, setDrawerOpen, exampleMenuOpen, setExampleMenuOpen,
     selectedRoleId, setSelectedRoleId, selectedArtifactId, setSelectedArtifactId,

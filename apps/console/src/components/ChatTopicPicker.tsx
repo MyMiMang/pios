@@ -1,3 +1,4 @@
+import { isImeEvent } from "../utils/ime.ts";
 import { useEffect, useRef, useState } from "react";
 import type { SegmentId, SegmentSummary } from "@pios/contracts";
 import { formatShortDateTime } from "../api/tools-admin-format.ts";
@@ -122,7 +123,7 @@ export function ChatTopicPicker({
               placeholder="输入新话题标题（选填）…"
               onChange={e => setTitleDraft(e.target.value)}
               onKeyDown={e => {
-                if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                if (e.key === "Enter" && !isImeEvent(e)) {
                   e.preventDefault();
                   void handleCreate();
                 }
@@ -165,7 +166,7 @@ export function ChatTopicPicker({
                           placeholder="输入新的话题名称…"
                           onChange={e => setRenameDraft(e.target.value)}
                           onKeyDown={e => {
-                            if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                            if (e.key === "Enter" && !isImeEvent(e)) {
                               e.preventDefault();
                               void handleRenameSubmit(seg.id);
                             } else if (e.key === "Escape") {

@@ -78,9 +78,13 @@ export function toolDispatcher(store: CompanyStore, active: ActiveAttempt, check
       if (token) active.pending.delete(token);
       return { value };
     } catch (error) {
+      // Local workspace Pi tools (pi.write/pi.edit/pi.bash) fail cleanly without leaving opaque external side effects.
+      const localWorkspaceTool = name === "pi.write" || name === "pi.edit" || name === "pi.bash";
+      const safeLocalFailure = localWorkspaceTool && !ctx.abortSignal.aborted;
+      if (safeLocalFailure && token) active.pending.delete(token);
       // A redeemed ticket without a confirmed terminal result stays outstanding until owner reconciliation.
-      store.endTool(actor, name, ticket, started ? token ? "unknown" : "failed" : "denied");
-      if (!token && !ctx.abortSignal.aborted && error instanceof ToolError)
+      store.endTool(actor, name, ticket, started ? (token && !safeLocalFailure ? "unknown" : "failed") : "denied");
+      if ((!token || safeLocalFailure) && !ctx.abortSignal.aborted && error instanceof ToolError)
         return { value: { denied: true, code: error.code, reason: error.message } };
       throw error;
     } finally { release?.(); }

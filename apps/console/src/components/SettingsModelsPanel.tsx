@@ -3,10 +3,12 @@ import {
   CLI_KINDS, type CliStatus, type Company, type ModelRef, type RoleView, type RuntimeView,
 } from "@pios/contracts";
 import { isCliChannelKind } from "../api/catalog.ts";
+import type { CoordinationActions } from "../state/useCoordinationActions.ts";
 import type { ModelWorkbenchActions } from "../state/useModelWorkbenchActions.ts";
 import type { Phase3Actions } from "../state/usePhase3Actions.ts";
 import { ApiChannelComposer } from "./ApiChannelComposer.tsx";
 import { ApiChannelsManager } from "./ApiChannelsManager.tsx";
+import { ChatRoutesCard } from "./ChatRoutesCard.tsx";
 import { CliToolsSection } from "./CliToolsSection.tsx";
 import { ExtChannelsSection } from "./ExtChannelsSection.tsx";
 import { SettingsAllowedModelsCard } from "./SettingsAllowedModelsCard.tsx";
@@ -24,6 +26,7 @@ interface SettingsModelsPanelProps {
   readonly executive: RoleView;
   readonly actions: ModelWorkbenchActions;
   readonly phase3: Phase3Actions;
+  readonly coordination?: CoordinationActions;
 }
 
 export function SettingsModelsPanel({
@@ -35,6 +38,7 @@ export function SettingsModelsPanel({
   executive,
   actions,
   phase3,
+  coordination,
 }: SettingsModelsPanelProps) {
   const [activeTab, setActiveTab] = useState<ModelsSubTab>("api");
   const [showAddApi, setShowAddApi] = useState(false);
@@ -197,6 +201,16 @@ export function SettingsModelsPanel({
                 executive={executive}
                 actions={actions}
               />
+
+              {coordination && (
+                <ChatRoutesCard
+                  company={company}
+                  executive={executive}
+                  routes={coordination.chatRoutes}
+                  saving={coordination.routesSaving}
+                  onSave={coordination.saveChatRoutes}
+                />
+              )}
             </div>
           )}
 

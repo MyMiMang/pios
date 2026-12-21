@@ -14,6 +14,7 @@ import { v4Statements } from "../packages/company/src/schema-v4.ts";
 import { v5Statements } from "../packages/company/src/schema-v5.ts";
 import { v7Statements } from "../packages/company/src/schema-v7.ts";
 import { v8Statements } from "../packages/company/src/schema-v8.ts";
+import { v9Statements } from "../packages/company/src/schema-v9.ts";
 import { fixture } from "./support.ts";
 import { harness, pool, profile } from "./company-support.ts";
 import { ledger, next, proposal, put, returned } from "./learning-support.ts";
@@ -73,13 +74,13 @@ test("在用 M4 原库直接升级：旧版 DDL 和时间戳不动，末条失�
     migrate(db, instanceId);
     const once = versions(), current = schema();
     assert.deepEqual(once.slice(0, 4), saved);
-    assert.equal(once.length, 8);
+    assert.equal(once.length, 9);
     assert.equal(once[4]?.checksum, checksum(v5Statements));
     assert.equal(once[4]?.checksum, "25b590af20b901a4cdce821dffbfecb7cb62423e22718b5106bb1518a611aecc");
     assert.deepEqual(current.slice(0, before.length).map(row => ({ ...row, sql: String(row.sql).replace(
       ", imported_files_json TEXT NOT NULL DEFAULT '[]' CHECK(json_type(imported_files_json)='array')", "") })),
     before.map(row => ({ ...row, sql: String(row.sql) })));
-    assert.deepEqual(current.slice(before.length).filter(r => !String(r.name).startsWith("sqlite_")).map(r => r.sql), [...v5Statements, ...v7Statements, ...v8Statements]);
+    assert.deepEqual(current.slice(before.length).filter(r => !String(r.name).startsWith("sqlite_")).map(r => r.sql), [...v5Statements, ...v7Statements, ...v8Statements, ...v9Statements]);
     migrate(db, instanceId);
     assert.deepEqual(schema(), current);
     assert.deepEqual(versions(), once);
@@ -137,7 +138,7 @@ test("真实 v5 在用收件原地升 v6：登记失败整版回滚；历史请�
     migrate(db, instance);
     assert.equal(messages()[0]?.imported_files_json, "[]");
     const once = migrations();
-    assert.equal(once.length, 8);
+    assert.equal(once.length, 9);
     assert.deepEqual(once.slice(0, 5), before[2]);
     assert.equal(once[5]?.checksum, "1c02ed517fe933f81b2f665f8e0dd4dc3dfb8a890b53ef84e754a762f673a128");
     assert.throws(() => db.exec(`INSERT INTO inbox_messages

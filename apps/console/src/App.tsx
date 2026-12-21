@@ -154,6 +154,7 @@ export function App() {
             desktop={app.desktop}
             piSettings={app.piSettings}
             phase3={app.phase3}
+            coordination={app.coordination}
             departments={data.snapshot.departments}
             privateScopes={data.privateScopes}
             memorySyncSeq={app.memorySyncSeq}
@@ -384,6 +385,7 @@ export function App() {
                   activeStreams={app.activeStreams}
                   piSession={app.piSession}
                   phase3={app.phase3}
+                  coordination={app.coordination}
                   channels={app.executiveChannels}
                   prompts={app.piSettings.prompts}
                   replyMissionId={app.replyMissionId}
@@ -495,6 +497,7 @@ export function App() {
                     data={data}
                     hostLearning={app.learning}
                     phase3={app.phase3}
+                    coordination={app.coordination}
                     onSetLearningStatus={(id, st) => void app.setLearningStatus(id, st)}
                     onTestLearning={id => void app.testLearning(id)}
                     onAddRule={txt => void app.addRule(txt)}

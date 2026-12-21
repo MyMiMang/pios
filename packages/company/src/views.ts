@@ -68,7 +68,7 @@ export function listArtifacts(l: Ledger, missionId?: MissionId): ArtifactSummary
 export function listSegmentMessages(l: Ledger, segmentId: SegmentId, limit = 100): InboxMessage[] {
   input(typeof segmentId === "string" && segmentId.length > 0 && Number.isSafeInteger(limit) && limit >= 1 && limit <= 200,
     "Invalid segment message page");
-  return all(l, "SELECT * FROM inbox_messages WHERE segment_id=? ORDER BY rowid DESC LIMIT ?",
+  return all(l, "SELECT m.*,c.lane FROM inbox_messages m LEFT JOIN chat_lanes c ON c.message_id=m.id WHERE m.segment_id=? ORDER BY m.rowid DESC LIMIT ?",
     segmentId, limit).reverse().map(messageRow);
 }
 

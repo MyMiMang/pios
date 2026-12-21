@@ -1,3 +1,4 @@
+import { isImeEvent } from "../utils/ime.ts";
 import { useMemo, useState } from "react";
 import type {
   ApiChannelKind, DiscoveredModel, DiscoveryResult, ModelRef, RuntimeView,
@@ -469,7 +470,7 @@ export function ApiChannelComposer({
               value={manualInput}
               onChange={e => setManualInput(e.target.value)}
               onKeyDown={e => {
-                if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                if (e.key === "Enter" && !isImeEvent(e)) {
                   e.preventDefault();
                   addManualModels();
                 }

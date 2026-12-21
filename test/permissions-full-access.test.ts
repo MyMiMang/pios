@@ -80,7 +80,7 @@ test("v6->v7 增量迁移保留旧策略且回滚原子；未初始化禁设、�
 
     migrate(db, instanceId);
     const afterMigrations = db.prepare("SELECT * FROM schema_migrations ORDER BY version").all();
-    assert.equal(afterMigrations.length, 8);
+    assert.equal(afterMigrations.length, 9);
     assert.deepEqual(afterMigrations.slice(0, 6), beforeMigrations);
     assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name='full_access_state'").get()?.strict, 1);
   } finally { db.close(); writer.close(); }

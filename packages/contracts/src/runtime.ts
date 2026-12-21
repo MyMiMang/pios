@@ -1,3 +1,4 @@
+import type { CoordinationCommand, CoordinationReplies, WorkFrame } from "./coordination.ts";
 import { PRODUCT_MANIFEST } from "./product.ts";
 import type { HindsightCommand, HindsightReplies, LearningCommand, LearningReplies } from "./learning.ts";
 import type { PermissionsCommand, PermissionsReplies } from "./permissions.ts";
@@ -140,7 +141,7 @@ export type RuntimeCommand = SettingsChange | DiscoveryCommand | CliCommand | Re
   | { kind: "stream.after"; cursor: number; limit?: number; waitMs?: number; bootId?: string }
   | { kind: "message.result"; messageId: MessageId }
 >;
-export type BusinessCommand = CompanyCommand | RuntimeCommand | ToolsCommand | LearningCommand | HindsightCommand | PermissionsCommand | ToolsAdminCommand | DesktopCommand | DesktopFilesCommand | PiFeaturesCommand | Phase3Command | AssistantVaultCommand;
+export type BusinessCommand = CompanyCommand | RuntimeCommand | ToolsCommand | LearningCommand | HindsightCommand | PermissionsCommand | ToolsAdminCommand | DesktopCommand | DesktopFilesCommand | PiFeaturesCommand | Phase3Command | AssistantVaultCommand | CoordinationCommand;
 export const BUSINESS_PATH = PRODUCT_MANIFEST.commandPath;
 export type FastState = Readonly<{
   requested: boolean; dispatched: boolean; observed: "fast" | "standard" | "unconfirmed";
@@ -163,7 +164,7 @@ export type RunFrame = Readonly<{
   kind: "started" | "delta" | "settled"; text: string;
   readonly roleId?: RoleId; readonly roleTitle?: string; readonly segmentId?: SegmentId | null;
 }>;
-export type StreamFrame = RunFrame | Readonly<{
+export type StreamFrame = RunFrame | WorkFrame | Readonly<{
   seq: number; kind: "runtime.changed"; channel: string;
   runId: null; attempt: 0; missionId: null; messageId: null; text: "";
 }> | Readonly<{
@@ -213,5 +214,5 @@ export type BusinessReplies = {
   "message.result": MessageResult;
   "stream.after": StreamPage;
 } & Record<SettingsChange["kind"], RuntimeView> & Record<Exclude<CliCommand["kind"], "cli.probe">, CliStatus>
-  & ToolsReplies & LearningReplies & HindsightReplies & PermissionsReplies & ToolsAdminReplies & DesktopReplies & DesktopFilesReplies & PiFeaturesReplies & Phase3Replies & AssistantVaultReplies;
+  & ToolsReplies & LearningReplies & HindsightReplies & PermissionsReplies & ToolsAdminReplies & DesktopReplies & DesktopFilesReplies & PiFeaturesReplies & Phase3Replies & AssistantVaultReplies & CoordinationReplies;
 export type BusinessReply<T extends BusinessCommand> = BusinessReplies[T["kind"]];

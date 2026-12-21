@@ -1,5 +1,6 @@
+import { chatRoutes } from "./chat-routes.ts";
 import type { MessageInput, SegmentId } from "../../contracts/src/index.ts";
-import { change, denyUnless, digest, emit, find, id, input, json, now, one, requireThat, type Ledger } from "./ledger.ts";
+import { change, denyUnless, digest, emit, find, id, input, json, now, one, requireThat, str, type Ledger } from "./ledger.ts";
 import { company, department, message, messageRow, mission, role } from "./records.ts";
 import { key, list, shape, text } from "./validate.ts";
 
@@ -41,9 +42,9 @@ export function submitMessage(l: Ledger, data: MessageInput) {
   return receive(l, data).message;
 }
 
-export function receive(l: Ledger, data: MessageInput, intent?: "revision") {
+export function receive(l: Ledger, data: MessageInput, intent?: "revision" | Readonly<{ standing: unknown }>) {
   shape(data, ["clientId", "content", "ephemeral", "replyToId", "targetMissionId", "targetRoleId", "segmentId",
-    "expectedEpoch", "expectedProfileRev", "attachments", "importedFiles"]);
+    "expectedEpoch", "expectedProfileRev", "chatLane", "attachments", "importedFiles"]);
   const clientId = text(data.clientId, 160);
   const content = text(data.content, 200_000);
   input(data.ephemeral === undefined || typeof data.ephemeral === "boolean");
@@ -59,6 +60,7 @@ export function receive(l: Ledger, data: MessageInput, intent?: "revision") {
     return { id, name: text(name, 255), mediaType: text(mediaType, 160), sizeBytes, sha256 };
   });
   input(new Set(refs.map(ref => ref.id)).size === refs.length, "Duplicate import");
+  input(data.chatLane === undefined || ((data.chatLane === "front" || data.chatLane === "brain") && data.targetRoleId === undefined));
   if (data.replyToId !== undefined) key(data.replyToId);
   if (data.targetMissionId !== undefined) key(data.targetMissionId);
   if (data.targetRoleId !== undefined) key(data.targetRoleId);
@@ -69,11 +71,11 @@ export function receive(l: Ledger, data: MessageInput, intent?: "revision") {
   const requestHash = digest(json([content, ephemeral, data.replyToId ?? null, data.targetMissionId ?? null,
     data.segmentId ?? null, data.expectedEpoch ?? null, data.expectedProfileRev ?? null, attachments,
     ...(intent ? [intent] : []), ...(refs.length ? [refs] : []),
-    ...(data.targetRoleId !== undefined ? [data.targetRoleId] : [])]));
+    ...(data.targetRoleId !== undefined ? [data.targetRoleId] : []), ...(data.chatLane ? [data.chatLane] : [])]));
   const previous = find(l, "SELECT * FROM inbox_messages WHERE client_id=?", clientId);
   if (previous) {
     requireThat(previous.request_hash === requestHash, "Client id already used for another message");
-    return { message: messageRow(previous), created: false };
+    return { message: message(l, messageRow(previous).id), created: false };
   }
   const org = company(l);
   const executive = role(l, org.executiveRoleId);
@@ -94,6 +96,9 @@ export function receive(l: Ledger, data: MessageInput, intent?: "revision") {
   if (data.replyToId) {
     const prior = message(l, data.replyToId);
     denyUnless(!prior.ephemeral && prior.segmentId === org.segmentId, "Invalid reply anchor");
+    if (data.chatLane || prior.chatLane || speaker.kind !== "executive")
+      denyUnless((data.chatLane ?? "front") === (prior.chatLane ?? "front") && role(l, speaker.id).id ===
+        str(one(l, "SELECT role_id FROM role_versions WHERE id=?", prior.executiveRoleVersionId), "role_id"), "Wrong reply target");
     if (data.targetMissionId) {
       const from = prior.targetMissionId ?? find(l, "SELECT id FROM missions WHERE source_message_id=?", prior.id)?.id;
       denyUnless(!from || from === data.targetMissionId, "Reply and target refer to different projects");
@@ -107,8 +112,10 @@ export function receive(l: Ledger, data: MessageInput, intent?: "revision") {
   change(l, `INSERT INTO inbox_messages(id,client_id,request_hash,segment_id,ephemeral,reply_to_id,target_mission_id,target_epoch,
     executive_role_version_id,executive_model_snapshot_json,content,attachments_json,created_at,imported_files_json)
     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, messageId, clientId, requestHash, org.segmentId, Number(ephemeral),
-  data.replyToId ?? null, target?.id ?? null, target?.epoch ?? null, speaker.profileHead, json(speaker.profile.modelRoute),
+  data.replyToId ?? null, target?.id ?? null, target?.epoch ?? null, speaker.profileHead, json(!target && speaker.kind === "executive" && intent !== "revision"
+    ? chatRoutes(l).effective[data.chatLane ?? "front"] : speaker.profile.modelRoute),
   content, json(attachments), now(l), json(refs));
+  if (data.chatLane) change(l, "INSERT INTO chat_lanes VALUES(?,?)", messageId, data.chatLane);
   emit(l, "message", messageId, 1, "message.accepted", "已收件", target?.id ?? null, { segmentId: org.segmentId, ephemeral });
   return { message: message(l, messageId), created: true };
 }

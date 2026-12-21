@@ -120,8 +120,23 @@ export function formatRunFailureText(failureKey: string | null | undefined): str
       return "本轮工具调用参数未通过校验导致中断，请重试或换一种方式补充说明。";
     case "tool_denied":
       return "模型尝试调用未授权的工具被安全策略拦截，请重试一次。";
-    default:
-      return "刚才连接模型渠道时没能拿到完整回复，请前往「设置 › 模型与连接」检查渠道或账号状态后再试。";
+    case "protected_path":
+    case "outside_workspace":
+      return "本次工具操作触碰了受保护路径或目录边界被拦截，请调整路径或说明后再试。";
+    case "invalid_command":
+    case "invalid_argument":
+    case "file_too_large":
+    case "tools.bad_request":
+    case "tools.denied":
+      return "本次本地工具调用参数或执行受限未能完成，可重试或调整操作范围后再试。";
+    case "unexpected_host_failure":
+      return "本地执行过程遇到未预期异常，系统已记录自我诊断信息，请查看详情或重试。";
+    default: {
+      const code = sanitizeFailureCode(failureKey);
+      return code && code !== "unknown"
+        ? `执行过程中发生未分类异常（${code}），请查看任务状态或重试。`
+        : "本次执行未能拿到完整结果，请重试或检查任务与渠道状态后再试。";
+    }
   }
 }
 

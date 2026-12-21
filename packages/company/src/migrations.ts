@@ -1,3 +1,4 @@
+import { v9Statements } from "./schema-v9.ts";
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { PRODUCT_MANIFEST as product } from "../../contracts/src/index.ts";
@@ -21,6 +22,7 @@ const migrations = [
   { version: 6, statements: v6Statements },
   { version: 7, statements: v7Statements },
   { version: 8, statements: v8Statements },
+  { version: 9, statements: v9Statements },
 ] as const;
 function checksum(sql: string) { return createHash("sha256").update(sql).digest("hex"); }
 

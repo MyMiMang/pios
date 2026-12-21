@@ -8,9 +8,12 @@ import { resolveAttachmentFallbackPrompt } from "../api/chat-format.ts";
 import { buildMissionSupervisionSummary, buildRoleNameMap } from "../api/supervision-format.ts";
 import type { TeamProvisionDraft } from "../api/team-templates.ts";
 import type { ConsoleProjection, StreamDraft } from "../api/types.ts";
+import type { CoordinationActions } from "../state/useCoordinationActions.ts";
 import type { Phase3Actions } from "../state/usePhase3Actions.ts";
 import type { PiSessionActions } from "../state/usePiSessionActions.ts";
 import { ChatApprovalInline } from "./ChatApprovalInline.tsx";
+import { ChatTargetBar } from "./ChatTargetBar.tsx";
+import { ChatWorkProgressStrip } from "./ChatWorkProgressStrip.tsx";
 import {
   ChatErrorBubble, InlineConfirmCard, ModelReceiptBar, StreamingReplyCard, ThinkingIndicator,
   UnresolvedEffectCard,
@@ -28,6 +31,7 @@ interface ChatViewProps {
   readonly activeStreams: readonly StreamDraft[];
   readonly piSession: PiSessionActions;
   readonly phase3: Phase3Actions;
+  readonly coordination?: CoordinationActions;
   readonly channels: readonly ChannelOption[];
   readonly prompts: readonly PromptTemplateView[];
   readonly replyMissionId: MissionId | null;
@@ -62,6 +66,7 @@ export function ChatView({
   activeStreams,
   piSession,
   phase3,
+  coordination,
   channels,
   prompts,
   replyMissionId,
@@ -178,7 +183,10 @@ export function ChatView({
     });
     setSending(true);
     try {
-      const ok = await onSend(finalText, artIds, importRefs);
+      const target = coordination?.activeTarget;
+      const ok = !replyMissionId && coordination && target && target.kind !== "front"
+        ? await coordination.sendToTarget(target, finalText, artIds, importRefs)
+        : await onSend(finalText, artIds, importRefs);
       if (ok) {
         shouldAutoScrollRef.current = true;
         requestAnimationFrame(() => {
@@ -506,10 +514,28 @@ export function ChatView({
                 busyId={piSession.approvalBusyId}
                 onRespond={piSession.respondChatApproval}
               />
+
+              {coordination && (
+                <ChatWorkProgressStrip
+                  items={coordination.workItems}
+                  busyId={coordination.workBusyId}
+                  onCancelAsync={id => void coordination.cancelAsyncTask(id)}
+                />
+              )}
             </>
           )}
         </div>
       </div>
+
+      {!isDemo && coordination && coordination.chatTargets.length > 0 && (
+        <div style={{ padding: "4px 20px 0" }}>
+          <ChatTargetBar
+            targets={coordination.chatTargets}
+            active={coordination.activeTarget}
+            onSelect={coordination.setActiveTarget}
+          />
+        </div>
+      )}
 
       <ChatComposer
         channels={channels}

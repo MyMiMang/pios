@@ -9,6 +9,7 @@ import type {
 } from "@pios/contracts";
 import { connect } from "../handshake.ts";
 import { emptyHostSnapshot, projectHostSnapshot } from "./host-projection.ts";
+import { createHostCoordination } from "./coordination-client.ts";
 import { createHostHindsight } from "./host-hindsight.ts";
 import { createHostPermissions } from "./host-permissions.ts";
 import { createHostPhase3 } from "./host-phase3.ts";
@@ -248,6 +249,7 @@ function createHostTransport(invokeRaw: HostCommandInvoke): ConsoleTransport {
       refreshSkills: toolsAdmin.refreshSkills,
     }),
     phase3: createHostPhase3({ callBusiness, syncAll, isInitialized: () => initialized }),
+    coordination: createHostCoordination({ callBusiness, syncAll }),
     async load() {
       return syncAll();
     },
