@@ -464,7 +464,7 @@ export function projectHostSnapshot(params: {
             ? { status: "done" as const, label: "已完成" }
             : spTask?.state === "failed"
               ? { status: "paused" as const, label: "异常待处理" }
-              : { status: "working" as const, label: spTask ? "待推进" : "待命中" });
+              : { status: "done" as const, label: spTask ? "待推进" : "待命中" });
 
       const stepLines: string[] = [`成员已加入：${sp.profile.title}`];
       if (spTask) {

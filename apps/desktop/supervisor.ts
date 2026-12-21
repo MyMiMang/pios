@@ -5,7 +5,7 @@ import { ToolError } from "../../packages/tools/src/index.ts";
 import { incidentInbox, ready } from "./dispatch.ts";
 import { BlockerReportedError, ReviewPolicyViolation, type ActiveAttempt } from "./gateway.ts";
 
-export const WATCHDOG = Object.freeze({ pollMs: 5_000, stallMs: 150_000, approvalMs: 120_000 });
+export const WATCHDOG = Object.freeze({ pollMs: 5_000, stallMs: 150_000, approvalMs: 120_000, taskMaxRunMs: 20 * 60_000 });
 
 function stallLimitMs(r: Run, phase: RunPhase): number {
   if (phase === "thinking" || phase === "booting" || phase === "streaming") {
@@ -37,12 +37,33 @@ export function safeFailureReason(error: unknown): string | undefined {
 export function createSupervisor(store: CompanyStore, pause: (id: MissionId, epoch: number) => void,
   schedule: (id: MissionId, afterQuestion?: boolean) => void) {
   const pulses = new Map<RunId, { phase: RunPhase; at: number }>();
+  const activeDurations = new Map<RunId, { lastAt: number; activeMs: number; running: boolean }>();
+
+  function syncActive(runId: RunId, running: boolean, at: number, anchorAt = at): number {
+    const prev = activeDurations.get(runId);
+    if (!prev) {
+      const activeMs = running ? Math.min(Math.max(0, at - anchorAt), WATCHDOG.stallMs) : 0;
+      activeDurations.set(runId, { lastAt: at, activeMs, running });
+      return activeMs;
+    }
+    if (prev.running) {
+      const end = running ? at : Math.min(at, anchorAt);
+      if (end > prev.lastAt) prev.activeMs += Math.min(end - prev.lastAt, WATCHDOG.stallMs);
+    }
+    prev.lastAt = Math.max(prev.lastAt, at);
+    prev.running = running;
+    return prev.activeMs;
+  }
 
   function heartbeat(r: Run, phase: RunPhase) {
     const at = Date.now(), last = pulses.get(r.id);
     if (last?.phase === phase && at - last.at < 1_000) return;
     const beat = store.recordHeartbeat(r.id, phase);
-    if (beat) pulses.set(r.id, { phase: beat.phase, at });
+    if (beat) {
+      pulses.set(r.id, { phase: beat.phase, at });
+      const running = beat.phase !== "waiting_approval" && beat.phase !== "draining";
+      syncActive(r.id, running, beat.lastHeartbeatAt, running ? beat.lastHeartbeatAt : beat.updatedAt);
+    }
   }
 
   function requests(tree: MissionTree) {
@@ -57,10 +78,10 @@ export function createSupervisor(store: CompanyStore, pause: (id: MissionId, epo
     if (ids.length) store.notifyIncidents(r, ids);
   }
 
-  function fail(r: Run, options: { pending?: number; cancelled?: boolean; stalled?: boolean; error?: unknown }) {
+  function fail(r: Run, options: { pending?: number; cancelled?: boolean; stalled?: boolean; budgetExceeded?: boolean; error?: unknown }) {
     const current = store.getRun(r.id);
     if (current.state !== "running" && current.state !== "waiting_approval") return;
-    const key = options.stalled ? "stalled" : options.cancelled ? "cancelled" :
+    const key = options.stalled ? "stalled" : options.budgetExceeded ? "run_budget_exceeded" : options.cancelled ? "cancelled" :
       options.error instanceof BlockerReportedError ? "blocker_" + options.error.blockerKind : failureKey(options.error);
     const violation = key === "tool_denied" || options.error instanceof ReviewPolicyViolation;
     const seal = r.missionId !== null && r.missionEpoch !== null;
@@ -71,25 +92,42 @@ export function createSupervisor(store: CompanyStore, pause: (id: MissionId, epo
       return;
     }
     if (violation && seal) {
+      activeDurations.delete(r.id);
       store.failRun(r.id, key, { kind: "policy_violation", severity: "critical" });
       pause(r.missionId!, r.missionEpoch!);
       return;
     }
     if (options.error instanceof BlockerReportedError && seal) {
+      activeDurations.delete(r.id);
       store.failRun(r.id, key, { kind: "conflict", severity: "warning", detail: {
         blockerKind: options.error.blockerKind, reason: options.error.reason, ...(options.error.requestedPath ? { requestedPath: options.error.requestedPath } : {}),
       } });
       schedule(r.missionId!);
       return;
     }
-    if (key === "read_only_spin" && seal) {
-      const reason = safeFailureReason(options.error);
+    if (options.budgetExceeded && seal) {
+      activeDurations.delete(r.id);
+      store.failRun(r.id, key, {
+        kind: "stalled", severity: "warning",
+        detail: { reason: "单次任务持续执行已超过 20 分钟仍未交付，已自动暂停并交由上级核查进展，避免继续空耗时间与额度" },
+      });
+      schedule(r.missionId!);
+      return;
+    }
+    if ((key === "read_only_spin" || key === "tool_spin" || key === "tool_error_loop") && seal) {
+      const raw = safeFailureReason(options.error);
+      const reason = raw && raw !== key ? raw :
+        key === "tool_spin" ? "工具调用陷入重复空转，已自动停止并通知上级核查" :
+        key === "tool_error_loop" ? "连续多次工具调用均失败，疑似陷入死循环，已自动暂停并通知上级核查" :
+        raw;
+      activeDurations.delete(r.id);
       store.failRun(r.id, key, { kind: "stalled", severity: "warning", ...(reason ? { detail: { reason } } : {}) });
       schedule(r.missionId!);
       return;
     }
     const reason = safeFailureReason(options.error);
     const detail = reason ? { detail: { reason } } : {};
+    activeDurations.delete(r.id);
     store.failRun(r.id, key, options.stalled ? { kind: "stalled", severity: "error", ...detail } :
       /(?:^|[._])timeout$/.test(key) ? { kind: "timeout", severity: "error", ...detail } :
       r.missionId ? { kind: "run_failed", severity: "error", ...detail } : undefined);
@@ -98,6 +136,7 @@ export function createSupervisor(store: CompanyStore, pause: (id: MissionId, epo
 
   function settle(r: Run) {
     pulses.delete(r.id);
+    activeDurations.delete(r.id);
     store.clearHeartbeat(r.id);
   }
 
@@ -106,12 +145,26 @@ export function createSupervisor(store: CompanyStore, pause: (id: MissionId, epo
       if (beat.phase === "draining") continue;
       const r = store.getRun(beat.runId);
       if (r.state === "waiting_approval") {
+        syncActive(r.id, false, at, beat.updatedAt);
         if (at - beat.updatedAt >= WATCHDOG.approvalMs)
           store.openIncident(r.id, { kind: "approval_timeout", severity: "warning", failureKey: "approval_timeout" });
-      } else if (r.state === "running" && at - beat.lastHeartbeatAt >= stallLimitMs(r, beat.phase)) {
-        const live = active.get(r.execSessionId);
-        fail(r, { stalled: true, pending: live?.pending.size ?? 0 });
-        live?.controller.abort();
+      } else if (r.state === "running") {
+        if (beat.phase === "waiting_approval") {
+          syncActive(r.id, false, at, beat.updatedAt);
+          pulses.delete(r.id);
+          heartbeat(r, "tool");
+          continue;
+        }
+        const activeMs = syncActive(r.id, true, at, beat.lastHeartbeatAt);
+        if (at - beat.lastHeartbeatAt >= stallLimitMs(r, beat.phase)) {
+          const live = active.get(r.execSessionId);
+          fail(r, { stalled: true, pending: live?.pending.size ?? 0 });
+          live?.controller.abort();
+        } else if (r.target.kind === "task" && r.missionId !== null && activeMs >= WATCHDOG.taskMaxRunMs) {
+          const live = active.get(r.execSessionId);
+          fail(r, { budgetExceeded: true, pending: live?.pending.size ?? 0 });
+          live?.controller.abort();
+        }
       }
     }
     const work = store.schedulingWork();

@@ -238,6 +238,8 @@ function createHostTransport(invokeRaw: HostCommandInvoke): ConsoleTransport {
       pushFile: (name, dataBase64) => callBusiness({ kind: "desktop.files.push", name, dataBase64 }),
       pullFile: name => callBusiness({ kind: "desktop.files.pull", name }),
       removeFile: name => callBusiness({ kind: "desktop.files.remove", name }),
+      getAutoStart: () => callBusiness({ kind: "desktop.autostart.get" }),
+      setAutoStart: enabled => callBusiness({ kind: "desktop.autostart.set", enabled }),
     },
     hindsight: createHostHindsight(callBusiness),
     permissions: createHostPermissions(callBusiness),

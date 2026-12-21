@@ -1,0 +1,225 @@
+/* Collapsible Department Groups, Project Workspaces, Owner Escalation Cards & Desktop Relief */
+
+.orca-dept-group-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 8px 3px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-tertiary);
+  text-align: left;
+  transition: background var(--dur-fast) var(--ease-snappy), color var(--dur-fast) var(--ease-snappy);
+}
+.orca-dept-group-toggle:hover {
+  background: var(--bg-hover);
+  color: var(--text-secondary);
+}
+.orca-dept-toggle-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  flex: 1;
+}
+.orca-dept-chevron {
+  width: 10px;
+  flex-shrink: 0;
+  font-size: 10px;
+  opacity: 0.78;
+}
+.orca-dept-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.orca-dept-ws-tag {
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--text-tertiary);
+  background: var(--bg-soft);
+  border: 1px solid var(--border-hairline);
+  border-radius: 4px;
+  padding: 0 5px;
+  max-width: 92px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex-shrink: 1;
+}
+.orca-dept-toggle-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+/* Owner Escalation Decision Card */
+.escalation-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.escalation-card {
+  padding: 13px 14px;
+  border-radius: 11px;
+  background: var(--bg-surface);
+  border: 1px solid var(--warn-border);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  position: relative;
+}
+.escalation-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.escalation-head-left {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.escalation-who {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--text-primary);
+}
+.escalation-task {
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--text-primary);
+}
+.escalation-summary {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  line-height: 1.55;
+}
+.escalation-note {
+  font-size: 12px;
+  color: var(--text-tertiary);
+  padding: 7px 10px;
+  border-radius: 7px;
+  background: var(--bg-soft);
+  border: 1px solid var(--border-hairline);
+  line-height: 1.5;
+}
+.escalation-picker-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.escalation-picker-row .mp-trigger-wrap {
+  flex: 1 1 190px;
+  min-width: 0;
+}
+.escalation-actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+/* Inspector Desktop Exchange Fold & Department Workspace Box */
+.orca-desktop-exchange-fold {
+  border: 1px solid var(--border-hairline);
+  border-radius: 10px;
+  background: var(--bg-surface);
+  overflow: hidden;
+}
+.orca-desktop-exchange-fold > summary {
+  padding: 9px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  cursor: pointer;
+  user-select: none;
+}
+.orca-desktop-exchange-fold > summary:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.orca-desktop-exchange-body {
+  padding: 0 10px 10px;
+  border-top: 1px solid var(--border-hairline);
+}
+.orca-insp-ws-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-hairline);
+}
+.orca-insp-ws-path {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+.orca-insp-ws-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+/* Team Provisioning Workspace Picker */
+.team-ws-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-hairline);
+}
+.team-ws-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.team-ws-path {
+  font-size: 12px;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+  flex: 1;
+  min-width: 180px;
+}
+.team-ws-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.team-ws-perm-hint {
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+  line-height: 1.5;
+}
+
+/* Keep ModelPickerPopover inside 340px right inspector without top/right clipping */
+.orca-inspector .mp-popover {
+  width: min(314px, calc(100vw - 24px));
+}
+.orca-inspector .mp-body {
+  grid-template-columns: 1fr;
+  min-height: 0;
+  max-height: 320px;
+  overflow-y: auto;
+}
+.orca-inspector .mp-col-models {
+  border-right: 0;
+  border-bottom: 1px solid var(--border-hairline);
+  max-height: 170px;
+}

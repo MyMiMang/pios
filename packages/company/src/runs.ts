@@ -110,7 +110,7 @@ export function failRun(l: Ledger, runId: RunId, reasonKey: string, incident?: I
   emit(l, "run", runId, r.attempt, "run.failed", "本次执行失败", r.missionId, { streak });
   const failed = run(l, runId), count = getTargetFailureCount(l, failed);
   if (cause !== "cancelled") recordDiagnosis(l, runId,
-    cause.startsWith("blocker_") || ["stalled", "read_only_spin"].includes(cause) ? "blocker" : "failure", cause);
+    cause.startsWith("blocker_") || ["stalled", "read_only_spin", "tool_spin", "tool_error_loop", "run_budget_exceeded"].includes(cause) ? "blocker" : "failure", cause);
   const repeated = streak >= RUN_LIMITS.consecutiveFailures;
   const escalatedTo = incident?.escalatedTo ?? (t?.depth === 1 ? "executive" : r.target.kind === "mission" ? "owner" : undefined);
   const route = escalatedTo ? { escalatedTo } : {};

@@ -1,4 +1,4 @@
-import type { ArtifactId, RunId, SegmentId } from "./organization.ts";
+import type { ArtifactId, DepartmentId, RunId, SegmentId, UtcMillis } from "./organization.ts";
 
 export type SkillBundleFile = Readonly<{
   path: string; content: string; encoding?: "utf8" | "base64";
@@ -43,6 +43,13 @@ export type WorkspaceDirView = Readonly<{
   agentsFiles: readonly string[];
   readonly isGitRepo?: boolean;
   readonly projects?: readonly ProjectFolderSummary[];
+}>;
+
+export type DepartmentWorkspaceEntry = Readonly<{
+  departmentId: DepartmentId;
+  projectDir: string;
+  autoCreated: boolean;
+  updatedAt: UtcMillis;
 }>;
 
 export type ChatApprovalCard = Readonly<{
@@ -101,6 +108,8 @@ export type PiFeaturesCommand = Readonly<
   | { kind: "segment.remove"; segmentId: SegmentId }
   | { kind: "workspace.dir.get" }
   | { kind: "workspace.dir.set"; path: string | null }
+  | { kind: "department.workspace.list" }
+  | { kind: "department.workspace.set"; departmentId: DepartmentId; path?: string | null }
   | { kind: "chat.approvals.list" }
   | { kind: "chat.approval.respond"; id: string; decision: "approved" | "denied"; note?: string }
   | { kind: "mcp.stdio.list" }
@@ -129,6 +138,8 @@ export type PiFeaturesReplies = {
   "segment.remove": Readonly<{ id: SegmentId; removed: true }>;
   "workspace.dir.get": WorkspaceDirView;
   "workspace.dir.set": WorkspaceDirView;
+  "department.workspace.list": Readonly<Record<string, string>>;
+  "department.workspace.set": DepartmentWorkspaceEntry;
   "chat.approvals.list": readonly ChatApprovalCard[];
   "chat.approval.respond": ChatApprovalCard;
   "mcp.stdio.list": readonly PiMcpServerView[];
@@ -143,5 +154,5 @@ export type PiFeaturesReplies = {
 
 export function isPiAdminCommandName(name: string) {
   const normalized = name.normalize("NFKC").replaceAll("__", ".").toLowerCase();
-  return /^(?:workspace\.dir|chat\.approval(?:s)?|prompts|segment|run)(?:\.|$)|^artifact\.diff(?:\.|$)|^mcp\.stdio(?:\.|$)/.test(normalized);
+  return /^(?:workspace\.dir|department\.workspace|chat\.approval(?:s)?|prompts|segment|run)(?:\.|$)|^artifact\.diff(?:\.|$)|^mcp\.stdio(?:\.|$)/.test(normalized);
 }

@@ -362,11 +362,12 @@ export function briefing(store: CompanyStore, r: Run, role: RoleVersion, executa
         "用户仅要求规划或组建常设小组时，即使未绑定工作目录，也可在文字分工建议后附上一个 `pios-team-plan` JSON 代码块供用户编辑确认，不直接开工。例如：\n" +
         '```pios-team-plan\n{"name":"小组名","charter":"小组定位与职责","head":{"title":"组长职称","responsibilities":"组长职责"},"members":[{"title":"成员职称","responsibilities":"成员职责","effort":"balanced"}]}\n```' +
         (hubDir ? `\n当前默认项目总目录为 ${hubDir}；使用 mission.open 开新项目时，不传 workspaceDir 会在总目录下自动新建独立项目子文件夹，传入 workspaceDir 则直接对接指定项目目录。` : "") +
+        "\n一个项目对应一个专属项目小组与独立工作区；不同项目应新建独立专属小组，避免跨项目复用同一小组造成直聊上下文与记忆串台。" +
         (executable.includes("pi.missions.list") ? "\n你可以直接调用 pi.missions.list、pi.mission.inspect、pi.mission.control 实时查看任意项目的任务进度、异常工单详情和审批卡，并直接替用户恢复/暂停/取消项目、重试失败任务或核实处理异常，无需让用户切页面手查。" : "") +
         (executable.includes("pi.app.restart") ? "\n需要重启 PiOS 或替换为本地新编好的 PiOS.app 时，直接调用 pi.app.restart（可传 bundlePath 与 resumePrompt），不要让用户手工跑终端命令或手动重启；应用会自动安全退出、替换重开并回到本话题自动续跑。" : "") +
         (fullAccess ? "\n当前已开启完全权限。派司与小组成员的文件和命令工具均可直接访问本机非受保护目录并复用本机 Git/SSH 登录配置，已启用的主机/桌面/浏览器工具可自动放手执行；开项目时可直接用 workspaceDir 指定本机任意已有项目目录。严禁绕过锁屏、密码框、个人凭据、运行数据保护与对外发信确认红线。" : "") +
         (mailboxes.length ? `\n已配置派司专属加密工作邮箱（${mailboxes.map(m => `${m.label}<${m.email}>`).join("、")}），查收和读信免打扰自动执行，对外发信（pi.mail.send）仍须等用户确认。` : "")
-      : "核对小组交回的成果，逐项验收或说明原因退回；全部通过后调用 mission.complete 交付。")
+      : "核对小组交回的成果，逐项验收或说明原因退回；全部通过后调用 mission.complete 交付。部门负责人任务因模型、上游或超时故障失败时，先核对 allowedModels 并调用 task.switch_model 切换健康模型重试；若需老板介入决策，调用 incident.escalate 升级给 owner 并用简明中文汇报失败岗位、具体原因、已尝试措施与建议健康模型。")
     : role.kind === "head"
       ? (target.kind === "chat"
         ? `你是当前小组的组长（${role.title}），正在与用户直接对话。请结合自己的岗位职责和人设，用自然、清晰、有条理的中文直接回答或给出专业建议；本轮为直聊，不强求调用 mission.open、staffing.assign 或 task.report。` +
@@ -374,6 +375,7 @@ export function briefing(store: CompanyStore, r: Run, role: RoleVersion, executa
         : "你负责统筹当前小组的分工与复核。没有执行成员时用 staffing.assign 安排人手派单，结束当前轮次，不轮询。" +
           "成员待审成品为 checked 时先 artifact.review 独立复核，再 task.review 通过或退回；全部通过用 task.report 上交。" +
           "收到员工 scope_request 扩权求助时，优先调用 task.approve_scope 核验无冲突后秒批放行。" +
+          "成员因模型、上游或超时错误反复失败时，核对 allowedModels 并调用 task.switch_model 为该成员切换健康模型并立即重试（或 task.reassign 改派同组同事）；若仍无法自愈或需老板拍板，调用 incident.escalate 用简明中文汇报（失败岗位、具体原因、已尝试措施与建议切换的健康模型）。" +
           "若成员在独立 Git worktree 分支修改真实代码仓，请先调用 task.git_diff 核对真实代码差异；task.review 通过后调用 task.git_merge 合并回主仓并生成本地回退点（遇问题可 task.git_rollback 回退）。" +
           (fullAccess ? "当前已开启完全权限，派单时请按任务需要给专员配齐 pi.*、browser.*、desktop.*、host.*、pi.host.app 等工具，让专员放手自动完成。" : ""))
       : (target.kind === "chat"
@@ -391,8 +393,11 @@ export function briefing(store: CompanyStore, r: Run, role: RoleVersion, executa
   const revision = source ? store.revisionSource(source) : null;
   // Do not consume a trial on an unreadable attachment or a failed prerequisite.
   const skillsSection = !temporary && executable.includes("skill.read") ? (piSkills?.promptSection() ?? "") : "";
+  const deptDir = !temporary && options.missionWorkspaces
+    ? (() => { try { return options.missionWorkspaces.dirForDepartment?.(store.getRole(role.roleId).departmentId) ?? null; } catch { return null; } })()
+    : null;
   const agentDir = !temporary && options.workspace
-    ? (options.worktrees?.worktreePathForRun(r.id) ?? options.missionWorkspaces?.dirForMission(r.missionId) ?? options.workspace.resolvedDir())
+    ? (options.worktrees?.worktreePathForRun(r.id) ?? options.missionWorkspaces?.dirForMission(r.missionId) ?? deptDir ?? options.workspace.resolvedDir())
     : null;
   const agentDocs = agentDir && options.workspace
     ? [...options.workspace.readAgentsFiles(agentDir), ...options.workspace.readRoleAgentFiles(role.title, agentDir)]
@@ -470,7 +475,7 @@ export function briefing(store: CompanyStore, r: Run, role: RoleVersion, executa
   const progress = role.kind === "specialist" ? {} : branch(store, r.missionId, task?.id ?? null);
   const activeIncidents = role.kind === "specialist" ? [] : incidentInbox(tree, r);
   const taskWorktree = role.kind === "specialist" && task ? options.worktrees?.forTask(task.id) ?? null : null;
-  const projectWorkspaceDir = r.missionId ? options.missionWorkspaces?.dirForMission(r.missionId) ?? null : null;
+  const projectWorkspaceDir = (r.missionId ? options.missionWorkspaces?.dirForMission(r.missionId) ?? null : null) ?? deptDir;
   const missionWorktrees = role.kind === "head" && r.missionId && task
     ? (options.worktrees?.forMission(r.missionId) ?? [])
         .filter(w => tree.tasks.some(t => t.id === w.taskId && t.parentTaskId === task.id))

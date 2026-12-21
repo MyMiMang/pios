@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState, type Dispatch, type SetStateAction } from "react";
 import type {
-  PiMcpServerInput, PiMcpServerView, PiMcpTestInput, PiMcpTestResult, PromptTemplateInput,
-  PromptTemplateView, SkillBundleImportInput, SkillDirectoryImportResult, SkillFileContent,
-  SkillFilesResult, SkillZipImportInput, WorkspaceDirView,
+  DepartmentId, DepartmentWorkspaceEntry, PiMcpServerInput, PiMcpServerView, PiMcpTestInput,
+  PiMcpTestResult, PromptTemplateInput, PromptTemplateView, SkillBundleImportInput,
+  SkillDirectoryImportResult, SkillFileContent, SkillFilesResult, SkillZipImportInput,
+  WorkspaceDirView,
 } from "@pios/contracts";
 import { isConsoleApiError } from "../api/ipc-errors.ts";
 import type { ConsoleProjection, ConsoleTransport } from "../api/types.ts";
@@ -28,6 +29,8 @@ export function usePiSettingsActions({
 }: UsePiSettingsActionsParams) {
   const [workspaceDir, setWorkspaceDir] = useState<WorkspaceDirView | null>(null);
   const [workspaceBusy, setWorkspaceBusy] = useState(false);
+  const [departmentWorkspaces, setDepartmentWorkspaces] = useState<Readonly<Record<string, string>>>({});
+  const [deptWorkspaceBusyId, setDeptWorkspaceBusyId] = useState<DepartmentId | null>(null);
 
   const [piMcpServers, setPiMcpServers] = useState<readonly PiMcpServerView[]>([]);
   const [piMcpBusyKey, setPiMcpBusyKey] = useState<string | null>(null);
@@ -67,6 +70,40 @@ export function usePiSettingsActions({
       };
     } finally {
       setWorkspaceBusy(false);
+    }
+  }, [pi, showToast, handleApiError]);
+
+  const refreshDepartmentWorkspaces = useCallback(async (): Promise<Readonly<Record<string, string>>> => {
+    if (!pi) return {};
+    try {
+      const next = await pi.listDepartmentWorkspaces();
+      setDepartmentWorkspaces(next);
+      return next;
+    } catch {
+      return {};
+    }
+  }, [pi]);
+
+  const setDepartmentWorkspace = useCallback(async (
+    departmentId: DepartmentId,
+    path?: string | null,
+  ): Promise<ActionResult<DepartmentWorkspaceEntry>> => {
+    if (!pi) return { ok: false, message: "当前环境暂不支持绑定小组专属目录。" };
+    setDeptWorkspaceBusyId(departmentId);
+    try {
+      const entry = await pi.setDepartmentWorkspace(departmentId, path);
+      setDepartmentWorkspaces(prev => ({ ...prev, [entry.departmentId]: entry.projectDir }));
+      showToast(entry.autoCreated ? "已为小组自动建立独立工作目录" : "已更新小组专属工作目录");
+      return { ok: true, value: entry };
+    } catch (err) {
+      await handleApiError(err);
+      return {
+        ok: false,
+        message: isConsoleApiError(err) ? err.userMessage : "设置小组专属目录失败，请检查路径后重试。",
+        ...(isConsoleApiError(err) ? { code: err.code } : {}),
+      };
+    } finally {
+      setDeptWorkspaceBusyId(null);
     }
   }, [pi, showToast, handleApiError]);
 
@@ -157,10 +194,12 @@ export function usePiSettingsActions({
   useEffect(() => {
     if (!pi || !initialized) {
       setPrompts([]);
+      setDepartmentWorkspaces({});
       return;
     }
     void refreshPrompts();
-  }, [pi, initialized, refreshPrompts]);
+    void refreshDepartmentWorkspaces();
+  }, [pi, initialized, refreshPrompts, refreshDepartmentWorkspaces]);
 
   const savePrompt = useCallback(async (input: PromptTemplateInput): Promise<ActionResult<PromptTemplateView>> => {
     if (!pi) return { ok: false, message: "当前环境暂不支持保存提示词模板。" };
@@ -284,6 +323,10 @@ export function usePiSettingsActions({
     workspaceBusy,
     refreshWorkspaceDir,
     saveWorkspaceDir,
+    departmentWorkspaces,
+    deptWorkspaceBusyId,
+    refreshDepartmentWorkspaces,
+    setDepartmentWorkspace,
     piMcpServers,
     piMcpBusyKey,
     refreshPiMcp,

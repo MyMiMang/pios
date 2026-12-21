@@ -230,6 +230,8 @@ export interface DesktopTransport {
   pushFile?(name: string, dataBase64: string): Promise<DesktopExchangeFile>;
   pullFile?(name: string): Promise<DesktopFilePull>;
   removeFile?(name: string): Promise<DesktopFileRemove>;
+  getAutoStart?(): Promise<Readonly<{ enabled: boolean }>>;
+  setAutoStart?(enabled: boolean): Promise<Readonly<{ enabled: boolean }>>;
 }
 
 export interface HindsightTransport {

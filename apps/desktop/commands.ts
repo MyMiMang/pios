@@ -17,8 +17,10 @@ import {
   COORDINATION_FIELDS, createCoordinationHandlers, isCoordinationCommand, type AsyncWorkService,
 } from "./coordination-commands.ts";
 import { artifactDiff } from "./diff.ts";
+import type { DesktopPrefsService } from "./desktop-prefs.ts";
 import type { ExtChannelsService } from "./ext-channels.ts";
 import type { ManagedHindsight } from "./hindsight.ts";
+import type { MissionWorkspacesService } from "./mission-workspaces.ts";
 import type { CompanyOrchestrator } from "./orchestrator.ts";
 import type { RoutinesService } from "./routines.ts";
 import type { VoiceService } from "./voice.ts";
@@ -27,6 +29,8 @@ export type PiCommandServices = Readonly<{
   skills: PiSkillsAdapter;
   sessions: PiSessionStore;
   workspace: PiWorkspaceConfig;
+  missionWorkspaces: MissionWorkspacesService;
+  desktopPrefs: DesktopPrefsService;
   mcp: PiMcpHub;
   prompts: PiPromptsStore;
   approvals: ChatApprovals;
@@ -44,6 +48,7 @@ const fields: Readonly<Record<BusinessCommand["kind"], string>> = {
   "desktop.status": "check?", "desktop.prepare": "proxyId? mirror?", "desktop.cancel": "",
   "desktop.start": "", "desktop.stop": "", "desktop.reset": "confirm", "desktop.remove": "confirm",
   "desktop.view": "", "desktop.control": "takenOver",
+  "desktop.autostart.get": "", "desktop.autostart.set": "enabled",
   "desktop.files.list": "", "desktop.files.push": "name dataBase64",
   "desktop.files.pull": "name", "desktop.files.remove": "name",
   "host.driver.status": "", "host.driver.install": "proxyId? mirror?", "host.driver.cancel": "", "host.driver.uninstall": "",
@@ -56,6 +61,7 @@ const fields: Readonly<Record<BusinessCommand["kind"], string>> = {
   "segment.list": "", "segment.select": "segmentId", "segment.create": "title?",
   "segment.rename": "segmentId title", "segment.remove": "segmentId",
   "workspace.dir.get": "", "workspace.dir.set": "path",
+  "department.workspace.list": "", "department.workspace.set": "departmentId path?",
   "chat.approvals.list": "", "chat.approval.respond": "id decision note?",
   "mcp.list": "", "mcp.put": "id endpoint token? tools", "mcp.remove": "id", "mcp.test": "id? endpoint token?",
   "mcp.stdio.list": "", "mcp.stdio.put": "id transport command? args? env? url? headers? exposure? enabled? description?",
@@ -109,6 +115,7 @@ const fields: Readonly<Record<BusinessCommand["kind"], string>> = {
 const OMIT_IF_NULL = new Set([
   "compareToId", "runId", "id", "title", "accountId", "layer", "scope", "query", "limit",
   "targetRoleId", "notifyChannelId", "before", "segmentId", "roleId", "messageId", "missionId",
+  "selection", "note",
 ]);
 
 function decode(value: unknown): BusinessCommand {
@@ -132,7 +139,7 @@ function decode(value: unknown): BusinessCommand {
       continue;
     }
     if ((key === "proxyId?" || key === "mirror?") && v === null) continue;
-    if (raw.kind === "workspace.dir.set" && k === "path" && v === null) continue;
+    if ((raw.kind === "workspace.dir.set" || raw.kind === "department.workspace.set") && k === "path" && v === null) continue;
     if (v == null || (k === "confirm" && v !== true) || (k === "mirror" && typeof v !== "string") ||
       ((k === "check" || k === "takenOver" || k === "enabled" || k === "overwrite") && typeof v !== "boolean") ||
       (/^(id|.*Id|name|note|content|text|prompt|dataBase64|audioBase64|mediaType|decision|title)$/.test(k) && typeof v !== "string") ||
@@ -166,7 +173,7 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
   const asyncWork = pi.asyncWork ?? createAsyncWork(readOnlyWork(kit), task => {
     host.workProgress({ kind: "async", task }, task.segmentId, { messageId: task.messageId });
   });
-  const handleCoordination = createCoordinationHandlers(store, runtime, host, asyncWork);
+  const handleCoordination = createCoordinationHandlers(store, runtime, host, asyncWork, pi.missionWorkspaces);
   function currentCompanySegment(): SegmentId | null {
     try { return store.getCompany().segmentId; }
     catch { return null; }
@@ -197,6 +204,8 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
       case "tools.capabilities": return kit.capabilities(desktop.capability);
       case "permissions.full.get": return host.getFullAccess(desktop.capability);
       case "permissions.full.set": return host.setFullAccess(c.expectedRev, c.enabled, desktop.capability);
+      case "desktop.autostart.get": return pi.desktopPrefs.get();
+      case "desktop.autostart.set": return pi.desktopPrefs.set(c.enabled);
       case "desktop.status": case "desktop.prepare": case "desktop.cancel": case "desktop.start": case "desktop.stop":
       case "desktop.view": case "desktop.control": case "desktop.reset": case "desktop.remove":
       case "desktop.files.list": case "desktop.files.push": case "desktop.files.pull": case "desktop.files.remove":
@@ -268,6 +277,13 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
       }
       case "workspace.dir.get": return pi.workspace.get();
       case "workspace.dir.set": return pi.workspace.set(c.path);
+      case "department.workspace.list": return pi.missionWorkspaces.listDepartments();
+      case "department.workspace.set": {
+        const dept = store.getDepartmentViews().find(d => d.id === c.departmentId);
+        if (!dept) throw new CompanyError("not_found", "Unknown department");
+        if (dept.lifecycle === "archived") throw new CompanyError("conflict", "Archived department cannot change workspace");
+        return pi.missionWorkspaces.bindForDepartment(dept.id, dept.name, c.path ?? null, store.fullAccessState().enabled);
+      }
       case "chat.approvals.list": return pi.approvals.list();
       case "chat.approval.respond": return pi.approvals.respond(c.id, c.decision, c.note);
       case "mcp.list": return kit.mcp.list();

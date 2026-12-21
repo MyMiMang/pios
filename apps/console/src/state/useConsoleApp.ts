@@ -174,6 +174,7 @@ export function useConsoleApp() {
     missionSignature,
     showToast,
     handleApiError,
+    onRefreshProjection: async () => { await refreshProjection(); },
   });
 
   const permissions = usePermissionsActions({

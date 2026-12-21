@@ -1,7 +1,8 @@
 import type {
   AsyncTaskView, BusinessCommand, BusinessReply, ChatLane, ChatRouteSettings, ChatRoutesView,
-  ChatTarget, Diagnosis, Id, InboxMessage, MessageId, MessageResult, MissionId, ModelPick,
-  RoleId, RunId, SegmentId, TaskId, ToolTraceQuery, ToolTraceRecord, VersionId, WorkProgress,
+  ChatTarget, Diagnosis, Id, InboxMessage, IncidentId, MessageId, MessageResult, MissionId,
+  ModelPick, RoleId, RoleView, RunId, SegmentId, Task, TaskId, ToolTraceQuery, ToolTraceRecord,
+  UtcMillis, VersionId, WorkProgress,
 } from "@pios/contracts";
 import type { CommandErrorContext } from "./ipc-errors.ts";
 import type { ConsoleProjection } from "./types.ts";
@@ -30,6 +31,14 @@ export interface CoordinationTransport {
   cancelAsyncTask(id: string): Promise<AsyncTaskView>;
   listDiagnoses(limit?: number): Promise<readonly Diagnosis[]>;
   reviewDiagnosis(id: string, status: "reviewed" | "dismissed"): Promise<Diagnosis>;
+  ownerRetryTask(
+    taskId: TaskId,
+    opts?: { readonly selection?: ModelPick; readonly note?: string },
+  ): Promise<Readonly<{ task: Task; role: RoleView | null }>>;
+  ownerResolveIncident(
+    incidentId: IncidentId,
+    note?: string,
+  ): Promise<Readonly<{ id: IncidentId; state: "resolved"; resolutionNote: string; resolvedAt: UtcMillis }>>;
 }
 
 type CallBusinessFn = <C extends BusinessCommand>(
@@ -80,6 +89,19 @@ export function createHostCoordination(callBusiness: CallBusinessFn): Coordinati
         ...(limit !== undefined ? { limit } : {}),
       }),
     reviewDiagnosis: (id, status) => callBusiness({ kind: "diagnosis.review", id, status }),
+    ownerRetryTask: (taskId, opts) =>
+      callBusiness({
+        kind: "task.owner.retry",
+        taskId,
+        ...(opts?.selection ? { selection: opts.selection } : {}),
+        ...(opts?.note?.trim() ? { note: opts.note.trim() } : {}),
+      }),
+    ownerResolveIncident: (incidentId, note) =>
+      callBusiness({
+        kind: "incident.owner.resolve",
+        incidentId,
+        ...(note?.trim() ? { note: note.trim() } : {}),
+      }),
   };
 }
 
@@ -520,6 +542,36 @@ export function createDemoCoordination(deps: {
         throw new Error("Diagnosis not found");
       }
       return found;
+    },
+    async ownerRetryTask(taskId, opts) {
+      ensureSeeded();
+      const proj = deps.get();
+      const existing = proj.snapshot.tasks.find(t => t.id === taskId);
+      if (!existing) throw new Error("Task not found");
+      const task: Task = { ...existing, state: "queued" };
+      let updatedRole: RoleView | null = null;
+      if (opts?.selection) {
+        const targetRoleId = existing.effectiveOwnerRoleId ?? existing.ownerRoleId;
+        for (const d of proj.snapshot.departments) {
+          const r = d.head.id === targetRoleId
+            ? d.head
+            : d.specialists.find(s => s.id === targetRoleId);
+          if (r) {
+            updatedRole = { ...r, profile: { ...r.profile, modelRoute: clonePick(opts.selection) } };
+            break;
+          }
+        }
+      }
+      return { task, role: updatedRole };
+    },
+    async ownerResolveIncident(incidentId, note) {
+      ensureSeeded();
+      return {
+        id: incidentId,
+        state: "resolved",
+        resolutionNote: note?.trim() || "已由老板确认并关闭",
+        resolvedAt: Date.now() as UtcMillis,
+      };
     },
   };
 }

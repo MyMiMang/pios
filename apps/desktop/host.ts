@@ -18,10 +18,11 @@ import { createAssistantVaultService } from "./assistant-vault.ts";
 import { createChatTools } from "./chat-tools.ts";
 import { createCoordinationTools } from "./coordination-tools.ts";
 import { createExtChannelsService } from "./ext-channels.ts";
+import { createDesktopPrefs } from "./desktop-prefs.ts";
 import { createLearning } from "./learning.ts";
 import { createMissionWorkspaces } from "./mission-workspaces.ts";
 import { mcpArgumentDenial } from "./mcp-bridge-tools.ts";
-import { PRODUCT_MANIFEST as product, type MissionId, type RunId } from "../../packages/contracts/src/index.ts";
+import { PRODUCT_MANIFEST as product, type MissionId, type RoleId, type RunId } from "../../packages/contracts/src/index.ts";
 import { createRuntime, type TerminalAuth } from "../../packages/runtime/src/index.ts";
 import { companyCommands } from "./commands.ts";
 import { createCompanyOrchestrator } from "./orchestrator.ts";
@@ -58,14 +59,33 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     const piSessions = createPiSessionStore(writer);
     const piWorkspace = createPiWorkspaceConfig(writer);
     const missionWorkspaces = createMissionWorkspaces(writer.root, piWorkspace);
+    const desktopPrefs = createDesktopPrefs(writer.root);
     const workerWorktrees = createWorkerWorktrees(writer.root, piWorkspace, missionWorkspaces);
     const assistantVault = createAssistantVaultService(writer);
     const piMcp = createPiMcpHub(writer);
     const piPrompts = createPiPromptsStore(writer);
 
-    const resolveSpecialistDir = (ctx: { runId?: RunId | null; missionId?: MissionId | null; workspaceRoot: string }): string =>
+    const departmentDirForRole = (roleId?: RoleId | null): string | null => {
+      if (!roleId) return null;
+      try {
+        return missionWorkspaces.dirForDepartment(store.getRole(roleId).departmentId);
+      } catch {
+        return null;
+      }
+    };
+    const resolveRoleDir = (ctx: {
+      runId?: RunId | null; missionId?: MissionId | null; roleId?: RoleId | null; role?: { roleId?: RoleId } | null;
+    }): string =>
       (ctx.runId ? workerWorktrees.worktreePathForRun(ctx.runId) : null) ??
       missionWorkspaces.dirForMission(ctx.missionId) ??
+      departmentDirForRole(ctx.roleId ?? ctx.role?.roleId) ??
+      piWorkspace.resolvedDir();
+    const resolveSpecialistDir = (ctx: {
+      runId?: RunId | null; missionId?: MissionId | null; roleId?: RoleId | null; role?: { roleId?: RoleId } | null; workspaceRoot: string;
+    }): string =>
+      (ctx.runId ? workerWorktrees.worktreePathForRun(ctx.runId) : null) ??
+      missionWorkspaces.dirForMission(ctx.missionId) ??
+      departmentDirForRole(ctx.roleId ?? ctx.role?.roleId) ??
       (store.fullAccessState().enabled ? piWorkspace.resolvedDir() : ctx.workspaceRoot);
 
     const approvals = createChatApprovals(store, (card, attempt, messageId) => {
@@ -78,7 +98,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
         getPrompts: () => piPrompts.promptTemplates(),
         getWorkspaceDir: ctx => ctx.role?.kind === "specialist" && ctx.target?.kind === "task"
           ? resolveSpecialistDir(ctx)
-          : piWorkspace.resolvedDir(),
+          : resolveRoleDir(ctx),
         getAgentsFiles: ctx => {
           const roleTitle = ctx.role?.title ?? "";
           if (ctx.role?.kind === "specialist" && ctx.target?.kind === "task") {
@@ -87,7 +107,8 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
               ? [...piWorkspace.readAgentsFiles(dir), ...(roleTitle ? piWorkspace.readRoleAgentFiles(roleTitle, dir) : [])]
               : [];
           }
-          return [...piWorkspace.readAgentsFiles(), ...(roleTitle ? piWorkspace.readRoleAgentFiles(roleTitle) : [])];
+          const dir = resolveRoleDir(ctx);
+          return [...piWorkspace.readAgentsFiles(dir), ...(roleTitle ? piWorkspace.readRoleAgentFiles(roleTitle, dir) : [])];
         },
         getSessionTarget: ctx => {
           if (ctx.oneShot || ctx.role?.kind !== "executive" || ctx.target?.kind !== "chat") return null;
@@ -170,8 +191,8 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     hindsight.onChange(orchestrator.hindsightChanged);
     desktop.onChange(orchestrator.desktopChanged);
     const handle = companyCommands(store, runtime, orchestrator, kit, hindsight, desktop, {
-      skills: piSkills, sessions: piSessions, workspace: piWorkspace, mcp: piMcp, prompts: piPrompts, approvals,
-      routines, voice, extChannels, vault: assistantVault, asyncWork,
+      skills: piSkills, sessions: piSessions, workspace: piWorkspace, missionWorkspaces, desktopPrefs,
+      mcp: piMcp, prompts: piPrompts, approvals, routines, voice, extChannels, vault: assistantVault, asyncWork,
     });
     const pending = new Set<Promise<unknown>>();
     let closing = false, release: Promise<void> | undefined;
@@ -183,6 +204,9 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
       try { return await job; } finally { pending.delete(job); }
     });
     if (!semantic) setImmediate(hindsight.boot);
+    if (!fixture && process.env[product.envPrefix + "OFFLINE"] !== "1" && store.toolsPolicy().assistantDesktop && desktopPrefs.get().enabled) {
+      setImmediate(() => { void desktop.execute({ kind: "desktop.start" }).catch(() => {}); });
+    }
     appRestart.scheduleStartupResume();
     async function drain() {
       closing = true;

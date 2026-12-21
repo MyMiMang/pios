@@ -138,10 +138,10 @@ export function createDemoToolsAdmin(deps: {
   const init = createInitialDemoToolsAdmin();
   const importBodies: Record<string, string | null> = { ...init.importBodies };
   const artifactBodies: Record<string, string> = { ...init.artifactBodies };
-  let driverTimers: number[] = [];
+  let driverTimers: ReturnType<typeof globalThis.setTimeout>[] = [];
 
   function clearDriverTimers() {
-    for (const id of driverTimers) window.clearTimeout(id);
+    for (const id of driverTimers) globalThis.clearTimeout(id);
     driverTimers = [];
   }
 
@@ -191,22 +191,22 @@ export function createDemoToolsAdmin(deps: {
           progress: { phase: "downloading", downloadedBytes: 11_520_000, totalBytes: mirror ? null : total },
         });
         if (demoNetworkFailureActive() && !proxyId && !mirror) {
-          driverTimers.push(window.setTimeout(() => {
+          driverTimers.push(globalThis.setTimeout(() => {
             clearDriverTimers();
             patchDriver({ operation: null, progress: null, error: "request_timeout" });
           }, 1200));
           return accepted;
         }
-        driverTimers.push(window.setTimeout(() => {
+        driverTimers.push(globalThis.setTimeout(() => {
           patchDriver({ progress: { phase: "downloading", downloadedBytes: 28_800_000, totalBytes: total } });
         }, 700));
-        driverTimers.push(window.setTimeout(() => {
+        driverTimers.push(globalThis.setTimeout(() => {
           patchDriver({ progress: { phase: "verifying", downloadedBytes: total, totalBytes: total } });
         }, 1400));
-        driverTimers.push(window.setTimeout(() => {
+        driverTimers.push(globalThis.setTimeout(() => {
           patchDriver({ progress: { phase: "extracting", downloadedBytes: total, totalBytes: total } });
         }, 2000));
-        driverTimers.push(window.setTimeout(() => {
+        driverTimers.push(globalThis.setTimeout(() => {
           clearDriverTimers();
           patchDriver({
             installed: true,
@@ -488,7 +488,7 @@ export function createDemoToolsAdmin(deps: {
           scenes: {
             ...st.scenes,
             [roleId]: {
-              roleId, status: "working", statusLabel: "待命中",
+              roleId, status: "done", statusLabel: "待命中",
               task: profile.responsibilities.join("；") || profile.hireReason,
               hasBrowser: false, takeover: "idle",
               docPreview: [`已按你的配置就位，等待下发任务。`, `成员风格：${profile.persona}`],

@@ -7,6 +7,7 @@ import type { Runtime } from "../../packages/runtime/src/index.ts";
 import type { createAsyncWork } from "./async-work.ts";
 import type { CompanyOrchestrator } from "./orchestrator.ts";
 import { requireTools } from "./gateway.ts";
+import type { MissionWorkspacesService } from "./mission-workspaces.ts";
 import type { createStream } from "./stream.ts";
 
 export type AsyncWorkService = ReturnType<typeof createAsyncWork>;
@@ -25,6 +26,8 @@ export const COORDINATION_FIELDS: Readonly<Record<CoordinationCommand["kind"], s
   "async_task.cancel": "id",
   "diagnosis.list": "limit?",
   "diagnosis.review": "id status",
+  "task.owner.retry": "taskId selection? note?",
+  "incident.owner.resolve": "incidentId note?",
 };
 
 export function isCoordinationCommand(cmd: BusinessCommand): cmd is CoordinationCommand {
@@ -111,6 +114,7 @@ export function createCoordinationHandlers(
   runtime: Runtime,
   host: CompanyOrchestrator,
   asyncWork: AsyncWorkService,
+  missionWorkspaces?: MissionWorkspacesService,
 ) {
   function requireAbortAndTools(route: NonNullable<ReturnType<CompanyStore["chatRoutes"]>["front"]>) {
     if (!runtime.roleCapabilities(route).supportsAbort) {
@@ -149,7 +153,17 @@ export function createCoordinationHandlers(
         if (!c.route || typeof c.route !== "object") throw new CompanyError("bad_request", "Invalid work route");
         if (c.route.kind === "standing") {
           const routed = store.routeStanding(c.route, c.message);
-          if (routed.mission) host.scheduleMission(routed.mission.id as MissionId);
+          if (routed.mission) {
+            const deptDir = missionWorkspaces?.dirForDepartment?.(c.route.departmentId) ?? null;
+            if (deptDir && missionWorkspaces) {
+              const fullAccess = store.fullAccessState().enabled;
+              try {
+                const validated = missionWorkspaces.validateRequested(deptDir, fullAccess);
+                missionWorkspaces.bindForMission(routed.mission.id as MissionId, routed.mission.title, validated, fullAccess);
+              } catch { /* keep default workspace resolution if fullAccess changed */ }
+            }
+            host.scheduleMission(routed.mission.id as MissionId);
+          }
           return routed;
         }
         if (c.route.kind === "new_domain" || c.route.kind === "cross_department" || c.route.kind === "staffing") {
@@ -173,6 +187,22 @@ export function createCoordinationHandlers(
         return store.listDiagnoses(c.limit);
       case "diagnosis.review":
         return store.reviewDiagnosis(c.id, c.status);
+      case "task.owner.retry": {
+        if (c.selection !== undefined) {
+          if (!c.selection || typeof c.selection !== "object" || Array.isArray(c.selection)) {
+            throw new CompanyError("bad_request", "Invalid model selection");
+          }
+          requireTools(runtime, c.selection);
+        }
+        const retried = store.ownerSwitchModelAndRetry(c.taskId, c.selection, c.note);
+        host.scheduleMission(retried.task.missionId);
+        return retried;
+      }
+      case "incident.owner.resolve": {
+        const { missionId, ...resolved } = store.ownerResolveIncident(c.incidentId, c.note);
+        if (missionId) host.scheduleMission(missionId);
+        return resolved;
+      }
     }
   };
 }

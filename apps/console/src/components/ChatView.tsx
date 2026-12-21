@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useRef, useState, type DragEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type DragEvent } from "react";
 import type {
-  ApprovalId, ArtifactId, ImportedFileRef, ImportedFileSummary, MissionId, ModelPick,
-  PromptTemplateView, RoleId, RunId, WorkProgress,
+  ApprovalId, ArtifactId, ImportedFileRef, ImportedFileSummary, IncidentId, MissionId, ModelPick,
+  PromptTemplateView, RoleId, RunId, TaskId, WorkProgress,
 } from "@pios/contracts";
 import { formatCacheHitBadge, type ChannelOption } from "../api/catalog.ts";
 import { resolveAttachmentFallbackPrompt } from "../api/chat-format.ts";
-import { buildMissionSupervisionSummary, buildRoleNameMap } from "../api/supervision-format.ts";
+import {
+  buildMissionSupervisionSummary, buildRoleNameMap, type FormattedIncident,
+} from "../api/supervision-format.ts";
 import type { TeamProvisionDraft } from "../api/team-templates.ts";
 import type { ConsoleProjection, StreamDraft, ToolTraceEntry } from "../api/types.ts";
 import type { PermissionsActions } from "../state/usePermissionsActions.ts";
@@ -24,9 +26,14 @@ import { MarkdownText } from "./MarkdownText.tsx";
 import { PixelCatAvatar } from "./PixelCatAvatar.tsx";
 import { ToolTraceBlock } from "./ToolTraceBlock.tsx";
 
+const OwnerEscalationCardList = lazy(() =>
+  import("./OwnerEscalationCard.tsx").then(m => ({ default: m.OwnerEscalationCardList })),
+);
+
 const EMPTY_DISMISSED: ReadonlySet<string> = new Set();
 const NOOP_CANCEL = async () => {};
 const NOOP_DISMISS = () => {};
+const NOOP_ESCALATION = async () => false;
 
 interface ChatViewProps {
   readonly isDemo: boolean;
@@ -71,6 +78,10 @@ interface ChatViewProps {
   readonly workspaceDir?: string | null | undefined;
   readonly showWorkTray?: boolean | undefined;
   readonly hideMobileDesktopBtn?: boolean | undefined;
+  readonly ownerEscalatedIncidents?: readonly FormattedIncident[] | undefined;
+  readonly escalationBusyId?: string | null | undefined;
+  readonly onOwnerRetryTask?: ((taskId: TaskId, opts?: { readonly selection?: ModelPick; readonly note?: string }) => Promise<boolean>) | undefined;
+  readonly onOwnerResolveIncident?: ((incidentId: IncidentId, note?: string) => Promise<boolean>) | undefined;
 }
 
 export function ChatView({
@@ -112,6 +123,10 @@ export function ChatView({
   workspaceDir,
   showWorkTray = true,
   hideMobileDesktopBtn = false,
+  ownerEscalatedIncidents = [],
+  escalationBusyId = null,
+  onOwnerRetryTask,
+  onOwnerResolveIncident,
 }: ChatViewProps) {
   const [sending, setSending] = useState(false);
   const [viewDragOver, setViewDragOver] = useState(false);
@@ -462,14 +477,28 @@ export function ChatView({
                   );
                   return <StreamingReplyCard key={draft.key} draft={draft} traces={streamTraces} />;
                 })}
-
-              <ChatApprovalInline
-                approvals={piSession.chatApprovals}
-                busyId={piSession.approvalBusyId}
-                onRespond={piSession.respondChatApproval}
-              />
             </>
           )}
+
+          {ownerEscalatedIncidents.length > 0 && (
+            <Suspense fallback={null}>
+              <OwnerEscalationCardList
+                incidents={ownerEscalatedIncidents}
+                snapshot={data.snapshot}
+                unresolvedEffects={data.unresolvedEffects}
+                channels={channels}
+                busyId={escalationBusyId}
+                onRetryTask={onOwnerRetryTask ?? NOOP_ESCALATION}
+                onResolveIncident={onOwnerResolveIncident ?? NOOP_ESCALATION}
+              />
+            </Suspense>
+          )}
+
+          <ChatApprovalInline
+            approvals={piSession.chatApprovals}
+            busyId={piSession.approvalBusyId}
+            onRespond={piSession.respondChatApproval}
+          />
         </div>
       </div>
 

@@ -1,9 +1,9 @@
 import type {
-  ArtifactDiff, ArtifactId, ChatApprovalCard, PiMcpServerInput, PiMcpServerView, PiMcpTestInput,
-  PiMcpTestResult, PromptTemplateInput, PromptTemplateRemoveResult, PromptTemplateView,
-  RunControlResult, RunId, SegmentId, SegmentSummary, SkillBundleImportInput,
-  SkillDirectoryImportResult, SkillFileContent, SkillFilesResult, SkillRemoveResult,
-  SkillZipImportInput, WorkspaceDirView,
+  ArtifactDiff, ArtifactId, ChatApprovalCard, DepartmentId, DepartmentWorkspaceEntry,
+  PiMcpServerInput, PiMcpServerView, PiMcpTestInput, PiMcpTestResult, PromptTemplateInput,
+  PromptTemplateRemoveResult, PromptTemplateView, RunControlResult, RunId, SegmentId,
+  SegmentSummary, SkillBundleImportInput, SkillDirectoryImportResult, SkillFileContent,
+  SkillFilesResult, SkillRemoveResult, SkillZipImportInput, WorkspaceDirView,
 } from "@pios/contracts";
 import type { CallBusinessFn } from "./host-tools-admin.ts";
 import type { PiExtrasTransport } from "./pi-extras-types.ts";
@@ -177,6 +177,22 @@ export function createHostPiExtras(deps: {
 
     async setWorkspaceDir(path: string | null): Promise<WorkspaceDirView> {
       return deps.callBusiness({ kind: "workspace.dir.set", path }, "workspace_dir");
+    },
+
+    async listDepartmentWorkspaces(): Promise<Readonly<Record<string, string>>> {
+      return deps.callBusiness({ kind: "department.workspace.list" }, "workspace_dir");
+    },
+
+    async setDepartmentWorkspace(
+      departmentId: DepartmentId,
+      path?: string | null,
+    ): Promise<DepartmentWorkspaceEntry> {
+      return deps.callBusiness(
+        path !== undefined
+          ? { kind: "department.workspace.set", departmentId, path }
+          : { kind: "department.workspace.set", departmentId },
+        "workspace_dir",
+      );
     },
 
     async listChatApprovals(): Promise<readonly ChatApprovalCard[]> {

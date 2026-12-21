@@ -1,5 +1,7 @@
+import { useState } from "react";
 import type { DepartmentView, McpExtensionView, ModelPick, SkillSummary } from "@pios/contracts";
 import { findCatalogModel, formatThinkingLabel, type ChannelOption } from "../api/catalog.ts";
+import { hasNativeShell, pickNativeDirectory } from "../api/native-bridge.ts";
 import {
   MAX_PROVISION_MEMBERS, MEMBER_BASIC_TOOL_IDS, TEAM_TEMPLATES,
   type ProvisionMemberDraft, type TeamProvisionDraft, type TeamTemplateId,
@@ -144,6 +146,17 @@ export function TeamProvisioningForm({
   onToggleMemberTool,
 }: TeamProvisioningFormProps) {
   const headLocked = Boolean(lockedDepartment) || submitting;
+  const [manualDirOpen, setManualDirOpen] = useState(false);
+
+  const handleChooseWorkspaceDir = async () => {
+    if (headLocked) return;
+    if (hasNativeShell()) {
+      const picked = await pickNativeDirectory();
+      if (picked) onChangeDraft({ workspaceDir: picked });
+      return;
+    }
+    setManualDirOpen(v => !v);
+  };
 
   return (
     <div className="team-provision-root" data-team-provision-form="true">
@@ -274,6 +287,57 @@ export function TeamProvisioningForm({
               onChange={e => onChangeDraft({ headPersona: e.target.value })}
             />
           </label>
+        </div>
+
+        <div className="team-ws-box" data-team-workspace-field="true">
+          <span className="role-cap-group-title">专属工作区目录</span>
+          <div className="team-ws-row">
+            <span className="team-ws-path" data-team-workspace-value="true">
+              {draft.workspaceDir?.trim()
+                ? draft.workspaceDir.trim()
+                : "自动新建独立文件夹（在你的工作总目录下按小组名隔离，各项目互不串台）"}
+            </span>
+            <div className="team-ws-actions">
+              <button
+                type="button"
+                className="btn btn-sm btn-soft"
+                data-team-pick-workspace="true"
+                disabled={headLocked}
+                onClick={() => void handleChooseWorkspaceDir()}
+              >
+                选择已有目录
+              </button>
+              {draft.workspaceDir?.trim() && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-ghost"
+                  data-team-reset-workspace="true"
+                  disabled={headLocked}
+                  onClick={() => {
+                    onChangeDraft({ workspaceDir: null });
+                    setManualDirOpen(false);
+                  }}
+                >
+                  改回自动新建
+                </button>
+              )}
+            </div>
+          </div>
+          {manualDirOpen && !headLocked && (
+            <input
+              type="text"
+              className="text-input"
+              data-team-workspace-input="true"
+              value={draft.workspaceDir ?? ""}
+              placeholder="输入已有项目绝对路径（例如 /Users/你/projects/my-app），留空则自动新建"
+              onChange={e => onChangeDraft({ workspaceDir: e.target.value.trim() ? e.target.value : null })}
+            />
+          )}
+          {!fullAccessEnabled && (
+            <div className="team-ws-perm-hint" data-team-workspace-perm-hint="true">
+              如需绑定电脑上其他已有项目目录，请先在「设置 › 常规」开启完全权限；留空自动新建独立目录无需开启。
+            </div>
+          )}
         </div>
 
         {!lockedDepartment && (

@@ -24,7 +24,7 @@ const assignment = schema({
 const artifact = schema({ title: string, content: string, mediaType: string, kind: choice("draft", "deliverable") });
 const acceptance = list(schema({ id: string, requirement: string, check: string }));
 const catalog = new Map<string, ToolDefinition>();
-function add(name: RoleCommand["kind"] | "task.retry" | "task.reassign" | "task.cancel_subtask" | "incident.escalate" | "incident.resolve" | "artifact.read" | "task.report_blocker" | "task.approve_scope" | "task.git_diff" | "task.git_merge" | "task.git_rollback",
+function add(name: RoleCommand["kind"] | "task.retry" | "task.switch_model" | "task.reassign" | "task.cancel_subtask" | "incident.escalate" | "incident.resolve" | "artifact.read" | "task.report_blocker" | "task.approve_scope" | "task.git_diff" | "task.git_merge" | "task.git_rollback",
   description: string, properties: Fields = {}, required = Object.keys(properties)) {
   catalog.set(name, { name, description, inputSchema: schema(properties, required) });
 }
@@ -48,6 +48,9 @@ add("task.review", "逐项通过或退回直属任务，必须提供 taskId、ex
 });
 add("task.retry", "重新安排当前监管范围内可重试的任务；调用后由宿主在本轮结束后调度。",
   { taskId: string, note: string }, ["taskId"]);
+add("task.switch_model", "切换监管范围内失败任务负责岗位的模型（须在 allowedModels 中）并立即重试该任务；调用后由宿主在本轮结束后调度。",
+  { taskId: string, provider: string, model: string, thinking: { type: ["string", "null"] }, fast: { type: "boolean" }, note: string },
+  ["taskId", "provider", "model"]);
 add("task.report_blocker", "遇到文件边界、依赖阻塞或规格歧义时上报直属组长。", {
   blockerKind: choice("scope_request", "dependency", "ambiguous_spec"), reason: string, requestedPath: string,
 }, ["blockerKind", "reason"]);

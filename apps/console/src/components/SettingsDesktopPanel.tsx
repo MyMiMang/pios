@@ -157,6 +157,33 @@ function Machine({ actions, status }: { readonly actions: DesktopActions; readon
   );
 }
 
+function AutoStartCard({ actions }: { readonly actions: DesktopActions }) {
+  const on = Boolean(actions.autoStart);
+  const busy = Boolean(actions.autoStartBusy);
+  return (
+    <section className="set-card" data-desktop-autostart-card="true">
+      <div className="set-row" style={{ padding: 0, borderBottom: "none" }}>
+        <div style={{ minWidth: 0 }}>
+          <div className="set-row-label">随 PiOS 启动自动常驻开机</div>
+          <div className="set-row-desc">
+            默认关闭（省内存，需要用到桌面时 10–15 秒自动按需开机）；开启后每次打开 PiOS 会自动在后台启动助理电脑（待机约占 400–500 MB 内存），供所有小组随时秒开使用。
+          </div>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          className="switch-btn"
+          data-desktop-autostart-switch="true"
+          aria-label="随 PiOS 启动自动常驻开机"
+          aria-checked={on}
+          disabled={busy || !actions.setAutoStart}
+          onClick={() => void actions.setAutoStart?.(!on)}
+        />
+      </div>
+    </section>
+  );
+}
+
 export function SettingsDesktopPanel({ actions, proxies, embedded = false }: PanelProps) {
   const { status, uncertain, error, demo, refresh } = actions;
   const running = status?.state === "running";
@@ -186,6 +213,7 @@ export function SettingsDesktopPanel({ actions, proxies, embedded = false }: Pan
       {!status && !error && <div role="status">正在读取电脑状态…</div>}
       {status && !uncertain && <>
         <Machine status={status} actions={actions} />
+        <AutoStartCard actions={actions} />
         {(status.state === "image_missing" || status.operation === "prepare") &&
           <Preparation actions={actions} proxies={proxies} />}
         {running && !status.operation && <section className="set-card">

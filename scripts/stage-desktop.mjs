@@ -11,9 +11,9 @@ const desktopRuntime = join(root, "apps/desktop/src-tauri/runtime");
 const files = [
   ...["sidecar", "host", "hindsight", "commands", "coordination-commands", "coordination-tools", "learning", "evolution-reflect", "orchestrator", "dispatch", "supervisor", "stream", "tool-trace",
     "subscription", "gateway", "tool-dispatch", "tool-definitions", "brief", "chat-approvals", "chat-tools", "chat-tools-format", "context-memory", "mcp-bridge-tools", "executive-tools", "host-app-tools", "diff",
-    "routines", "voice", "ext-channels", "worker-worktree", "mission-workspaces", "assistant-mail", "assistant-vault", "vault-tools", "app-restart", "async-work"]
+    "routines", "voice", "ext-channels", "worker-worktree", "mission-workspaces", "desktop-prefs", "assistant-mail", "assistant-vault", "vault-tools", "app-restart", "async-work"]
     .map(x => "apps/desktop/" + x + ".ts"),
-  ...["index", "catalog", "protocol", "guard", "memory-model", "failover", "policy", "settings", "session", "transport", "api-request",
+  ...["index", "catalog", "protocol", "guard", "memory-model", "failover", "policy", "settings", "session", "spin-guard", "transport", "api-request",
     "api-response", "discovery", "direct", "cli-session-pool", "cli-child", "cli-egress", "cli-lifecycle", "cli-models", "cli-probe",
     "cli-process", "cli-quota", "terminal-auth", "mcp", "acp", "antigravity", "codex", "claude-code", "opencode"]
     .map(x => "packages/runtime/src/" + x + ".ts"),

@@ -1,9 +1,10 @@
 import type {
-  ArtifactDiff, ArtifactId, ChatApprovalCard, DiffLine, PiMcpServerInput, PiMcpServerView,
-  PiMcpTestInput, PiMcpTestResult, PiSkillCatalog, PiSkillDiagnostic, PiSkillView,
-  PromptTemplateInput, PromptTemplateRemoveResult, PromptTemplateView, RunControlResult, RunId,
-  SegmentId, SegmentSummary, SkillBundleImportInput, SkillDirectoryImportResult, SkillFileContent,
-  SkillFilesResult, SkillRemoveResult, SkillZipImportInput, WorkspaceDirView,
+  ArtifactDiff, ArtifactId, ChatApprovalCard, DepartmentId, DepartmentWorkspaceEntry, DiffLine,
+  PiMcpServerInput, PiMcpServerView, PiMcpTestInput, PiMcpTestResult, PiSkillCatalog,
+  PiSkillDiagnostic, PiSkillView, PromptTemplateInput, PromptTemplateRemoveResult,
+  PromptTemplateView, RunControlResult, RunId, SegmentId, SegmentSummary, SkillBundleImportInput,
+  SkillDirectoryImportResult, SkillFileContent, SkillFilesResult, SkillRemoveResult,
+  SkillZipImportInput, WorkspaceDirView,
 } from "@pios/contracts";
 import { ConsoleApiError } from "./ipc-errors.ts";
 import type { PiExtrasTransport } from "./pi-extras-types.ts";
@@ -129,6 +130,7 @@ export function createDemoPiExtras(deps: {
     agentsFiles: ["AGENTS.md"],
   };
   let chatApprovals: ChatApprovalCard[] = [];
+  let departmentWorkspaces = new Map<string, string>();
   let segments: SegmentSummary[] = [];
   let segmentChats = new Map<string, readonly ChatItem[]>();
 
@@ -229,6 +231,7 @@ export function createDemoPiExtras(deps: {
       mcpServers = initialPiMcp();
       workspaceDir = { path: DEMO_DEFAULT_WS, defaultPath: DEMO_DEFAULT_WS, isCustom: false, agentsFiles: ["AGENTS.md"] };
       chatApprovals = [];
+      departmentWorkspaces = new Map();
       segments = [];
       segmentChats = new Map();
     },
@@ -451,6 +454,24 @@ export function createDemoPiExtras(deps: {
       }
       workspaceDir = { path: trimmed, defaultPath: DEMO_DEFAULT_WS, isCustom: true, agentsFiles: ["AGENTS.md", "CLAUDE.md"] };
       return workspaceDir;
+    },
+
+    async listDepartmentWorkspaces(): Promise<Readonly<Record<string, string>>> {
+      return Object.fromEntries(departmentWorkspaces.entries());
+    },
+
+    async setDepartmentWorkspace(
+      departmentId: DepartmentId,
+      path?: string | null,
+    ): Promise<DepartmentWorkspaceEntry> {
+      const dept = deps.get().snapshot.departments.find(d => d.id === departmentId);
+      const raw = typeof path === "string" ? path.trim() : "";
+      const autoCreated = !raw;
+      if (raw && !raw.startsWith("/")) throw new ConsoleApiError("bad_request", "workspace_dir");
+      const slug = (dept?.name || departmentId).replace(/[^a-zA-Z0-9\u4e00-\u9fa5_-]+/g, "-").replace(/^-+|-+$/g, "") || departmentId;
+      const projectDir = raw || `${workspaceDir.path.replace(/\/+$/, "")}/projects/${slug}`;
+      departmentWorkspaces.set(departmentId, projectDir);
+      return { departmentId, projectDir, autoCreated, updatedAt: Date.now() };
     },
 
     async listChatApprovals(): Promise<readonly ChatApprovalCard[]> {

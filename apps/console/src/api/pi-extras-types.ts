@@ -1,9 +1,9 @@
 import type {
-  ArtifactDiff, ArtifactId, ChatApprovalCard, PiMcpServerInput, PiMcpServerView, PiMcpTestInput,
-  PiMcpTestResult, PromptTemplateInput, PromptTemplateRemoveResult, PromptTemplateView,
-  RunControlResult, RunId, SegmentId, SegmentSummary, SkillBundleImportInput,
-  SkillDirectoryImportResult, SkillFileContent, SkillFilesResult, SkillRemoveResult,
-  SkillZipImportInput, WorkspaceDirView,
+  ArtifactDiff, ArtifactId, ChatApprovalCard, DepartmentId, DepartmentWorkspaceEntry,
+  PiMcpServerInput, PiMcpServerView, PiMcpTestInput, PiMcpTestResult, PromptTemplateInput,
+  PromptTemplateRemoveResult, PromptTemplateView, RunControlResult, RunId, SegmentId,
+  SegmentSummary, SkillBundleImportInput, SkillDirectoryImportResult, SkillFileContent,
+  SkillFilesResult, SkillRemoveResult, SkillZipImportInput, WorkspaceDirView,
 } from "@pios/contracts";
 import type { ConsoleProjection } from "./types.ts";
 
@@ -42,6 +42,8 @@ export interface PiExtrasTransport {
 
   getWorkspaceDir(): Promise<WorkspaceDirView>;
   setWorkspaceDir(path: string | null): Promise<WorkspaceDirView>;
+  listDepartmentWorkspaces(): Promise<Readonly<Record<string, string>>>;
+  setDepartmentWorkspace(departmentId: DepartmentId, path?: string | null): Promise<DepartmentWorkspaceEntry>;
 
   listChatApprovals(): Promise<readonly ChatApprovalCard[]>;
   respondChatApproval(

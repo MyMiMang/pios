@@ -12,6 +12,7 @@ export function createDemoDesktop(onCapability: (cap: EngineCapability) => void)
   };
   let startedAt = 0;
   let fail = false;
+  let autoStart = false;
   function update(patch: Partial<DesktopStatus>) {
     const before = current.state;
     current = { ...current, error: null, ...patch };
@@ -73,5 +74,7 @@ export function createDemoDesktop(onCapability: (cap: EngineCapability) => void)
     pushFile: exchange.pushFile,
     pullFile: exchange.pullFile,
     removeFile: exchange.removeFile,
+    async getAutoStart() { return { enabled: autoStart }; },
+    async setAutoStart(enabled: boolean) { autoStart = Boolean(enabled); return { enabled: autoStart }; },
   };
 }

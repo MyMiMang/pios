@@ -228,7 +228,10 @@ export function createChatTools(
         const ok = await requireApproval(run, name, args, ctx.abortSignal);
         if (!ok) return { value: { denied: true, reason: "owner_denied" } };
       }
-      const boundRoot = workspaceConfig.resolvedDir();
+      const deptDir = ctx.role.kind !== "executive" && missionWorkspaces
+        ? (() => { try { return missionWorkspaces.dirForDepartment?.(store.getRole(ctx.roleId).departmentId) ?? null; } catch { return null; } })()
+        : null;
+      const boundRoot = deptDir ?? workspaceConfig.resolvedDir();
       const tmp = join(writerRoot, "pi-tmp", ctx.execSessionId);
       try {
         const value = await wsSpec.execute(boundRoot, args, ctx.abortSignal, tmp,

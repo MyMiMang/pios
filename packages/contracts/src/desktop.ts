@@ -31,6 +31,10 @@ export type DesktopCommand = Readonly<
   | { kind: "desktop.reset" | "desktop.remove"; confirm: true }
   | { kind: "desktop.control"; takenOver: boolean }
 >;
+export type DesktopPrefsCommand = Readonly<
+  | { kind: "desktop.autostart.get" }
+  | { kind: "desktop.autostart.set"; enabled: boolean }
+>;
 export type DesktopFilesCommand = Readonly<
   | { kind: "desktop.files.list" }
   | { kind: "desktop.files.push"; name: string; dataBase64: string }
@@ -49,6 +53,10 @@ export type DesktopReplies = {
   "desktop.control": DesktopStatus;
   "desktop.view": DesktopView;
 };
+export type DesktopPrefsReplies = {
+  "desktop.autostart.get": Readonly<{ enabled: boolean }>;
+  "desktop.autostart.set": Readonly<{ enabled: boolean }>;
+};
 export type DesktopFilesReplies = {
   "desktop.files.list": DesktopFileList;
   "desktop.files.push": DesktopExchangeFile;
@@ -57,6 +65,6 @@ export type DesktopFilesReplies = {
 };
 export type AnyDesktopReplies = DesktopReplies & DesktopFilesReplies;
 export function isDesktopCommandName(name: string) {
-  return /^desktop(?:\.|__)(?:status|prepare|cancel|start|stop|reset|remove|view|control|files(?:\.|__)(?:list|push|pull|remove))$/i
+  return /^desktop(?:\.|__)(?:status|prepare|cancel|start|stop|reset|remove|view|control|autostart(?:\.|__)(?:get|set)|files(?:\.|__)(?:list|push|pull|remove))$/i
     .test(name.normalize("NFKC"));
 }

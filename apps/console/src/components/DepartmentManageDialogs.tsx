@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { DepartmentView, ModelPick, RoleProfile, RoleView } from "@pios/contracts";
+import type { DepartmentId, DepartmentView, DepartmentWorkspaceEntry, ModelPick, RoleProfile, RoleView } from "@pios/contracts";
 import type { ChannelOption } from "../api/catalog.ts";
 import {
   addMemberDraft, buildHeadProfileFromDraft, buildMemberProfilesFromDraft, createDraftFromTemplate,
@@ -8,6 +8,7 @@ import {
 } from "../api/team-templates.ts";
 import type { ConsoleProjection } from "../api/types.ts";
 import type { ActiveModal } from "../state/useConsoleApp.ts";
+import type { ActionResult } from "../state/usePiSettingsActions.ts";
 import type { ToolsAdminActions } from "../state/useToolsAdminActions.ts";
 import { pickDefaultModelRoute, RoleProfileFormFields } from "./RoleProfileFormFields.tsx";
 import { TeamProvisioningForm } from "./TeamProvisioningForm.tsx";
@@ -18,6 +19,7 @@ interface DepartmentManageDialogsProps {
   readonly modal: ActiveModal;
   readonly toolsAdmin: ToolsAdminActions;
   readonly fullAccessEnabled: boolean;
+  readonly onSetDepartmentWorkspace?: ((departmentId: DepartmentId, path?: string | null) => Promise<ActionResult<DepartmentWorkspaceEntry>>) | undefined;
   readonly onCloseModal: () => void;
 }
 
@@ -29,6 +31,7 @@ export function DepartmentManageDialogs({
   modal,
   toolsAdmin,
   fullAccessEnabled,
+  onSetDepartmentWorkspace,
   onCloseModal,
 }: DepartmentManageDialogsProps) {
   const dlgRef = useRef<HTMLDialogElement | null>(null);
@@ -156,7 +159,10 @@ export function DepartmentManageDialogs({
 
   const handleSelectTemplate = (templateId: TeamTemplateId) => {
     setFormErr(null);
-    setProvisionDraft(createDraftFromTemplate(templateId, channels, fallbackModel));
+    setProvisionDraft(prev => ({
+      ...createDraftFromTemplate(templateId, channels, fallbackModel),
+      workspaceDir: prev.workspaceDir ?? null,
+    }));
   };
 
   const handleSubmitCreateDept = async () => {
@@ -174,6 +180,30 @@ export function DepartmentManageDialogs({
       existingDepartment: partialDept,
       startMemberIndex: createdMemberCount,
     });
+    let wsFailMsg: string | null = null;
+    if (result.department && !partialDept && onSetDepartmentWorkspace) {
+      const wsPath = provisionDraft.workspaceDir?.trim() || null;
+      try {
+        const wsRes = await onSetDepartmentWorkspace(result.department.id, wsPath);
+        if (!wsRes.ok) {
+          wsFailMsg = `小组已建好，但绑定专属目录未成功（${wsRes.message}），可去右侧配置栏重新绑定后关闭`;
+        }
+      } catch {
+        wsFailMsg = "小组已建好，但绑定专属目录未成功，可去右侧配置栏重新绑定后关闭";
+      }
+    }
+    if (wsFailMsg) {
+      if (result.department) {
+        if (!partialDept) setPartialDept(result.department);
+        setCreatedMemberCount(result.createdMemberCount);
+      }
+      setFormErr(
+        result.ok
+          ? wsFailMsg
+          : `${result.errorMessage ?? "部分成员创建未能完成"}；${wsFailMsg}`,
+      );
+      return;
+    }
     if (result.ok) {
       setPartialDept(null);
       setCreatedMemberCount(0);

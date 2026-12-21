@@ -2,8 +2,9 @@ import type { CallObservation, FastState, Id, ModelPick, ModelRouteSnapshot, Usa
 import { ensure, frozen, object, RuntimeError, text } from "./guard.ts";
 import { allowedTools, assertTool, depthOf, validateArguments } from "./policy.ts";
 import { AGY_MAX_CHARS, AGY_TOOL_RESULT_MAX_BYTES, AGY_TURN_TOTAL_CHARS, wireName, type AdapterIO, type ExecutionAdapter, type RunBinding, type RunContext,
-  type RunInput, type SessionResult } from "./protocol.ts";
+  type RunInput, type SessionResult, type ToolReply } from "./protocol.ts";
 import { hash, type AccountLease, type AttemptFiles, type RuntimeFiles } from "./settings.ts";
+import { createSpinGuard } from "./spin-guard.ts";
 import { isCli } from "./catalog.ts";
 import type { createCliSessionPool } from "./cli-session-pool.ts";
 
@@ -142,6 +143,15 @@ function sessionIO(ctx: RunContext, r: Resources, input: RunInput) {
     ensure(framedChars <= AGY_TURN_TOTAL_CHARS, "context_too_long");
   }
   const observations: CallObservation[] = [];
+  const spinGuard = createSpinGuard();
+  let spinFatal: RuntimeError | null = null;
+  function tripSpin(error: unknown): never {
+    if (error instanceof RuntimeError && (error.reason === "tool_spin" || error.reason === "tool_error_loop")) {
+      spinFatal ??= error;
+      r.stop.abort(error);
+    }
+    throw error;
+  }
   let output = "", calls = 0, terminal = false, busy = false;
   let hostMs = 0, entered = 0;
   let fast: FastState = ctx.modelRoute.fast, reported: string | null = null;
@@ -211,11 +221,21 @@ function sessionIO(ctx: RunContext, r: Resources, input: RunInput) {
       validateArguments(values);
       const length = JSON.stringify(values).length;
       ensure(length <= 1_048_576, "tool_input_too_large");
+      let signature = "";
+      try { signature = spinGuard.before(tool, values); } catch (error) { throw tripSpin(error); }
       accountPrompt(length + wire.length);
       entered = performance.now();
       busy = true;
       try {
-        const reply = await input.invoke(ctx, tool, values);
+        let reply: ToolReply;
+        try {
+          reply = await input.invoke(ctx, tool, values);
+        } catch (error) {
+          if (!ctx.abortSignal.aborted && !(error instanceof RuntimeError && (error.reason === "tool_spin" || error.reason === "tool_error_loop"))) {
+            try { spinGuard.recordFailure(signature); } catch (spinErr) { tripSpin(spinErr); }
+          }
+          throw error;
+        }
         checkLease();
         let fitted = reply;
         if (!reply.terminal && r.account.channel.kind === "antigravity") {
@@ -226,7 +246,10 @@ function sessionIO(ctx: RunContext, r: Resources, input: RunInput) {
           if (nextValue !== reply.value) fitted = { ...reply, value: nextValue };
         }
         if (fitted.terminal) terminal = true;
-        else assertLive();
+        else {
+          assertLive();
+          try { spinGuard.after(signature, reply); } catch (error) { tripSpin(error); }
+        }
         return fitted;
       } finally {
         hostMs += performance.now() - entered;
@@ -243,7 +266,7 @@ function sessionIO(ctx: RunContext, r: Resources, input: RunInput) {
       calls, observations, route: { ...ctx.modelRoute, providerReportedModel: reported, fast }, usage,
     } });
   };
-  return { io, result };
+  return { io, result, fatal: () => spinFatal };
 }
 
 /** The one-shot mint is bound by object identity. A spread clone, stale context or repeated start is invalid. */
@@ -271,8 +294,10 @@ export function createRunSession(ctx: RunContext) {
     started = true;
     let drained = false, accepted = false;
     let native: ReturnType<ReturnType<typeof createCliSessionPool>["lease"]>;
+    let fatalError: (() => RuntimeError | null) | undefined;
     try {
-      const { io, result } = sessionIO(ctx, resources, input);
+      const { io, result, fatal } = sessionIO(ctx, resources, input);
+      fatalError = fatal;
       io.assertLive();
       let complete = false;
       native = resources.cliSessions?.lease(ctx, io);
@@ -300,7 +325,7 @@ export function createRunSession(ctx: RunContext) {
       return receipt;
     } catch (error) {
       if (input.drain) resources.stop.abort();
-      throw error;
+      throw fatalError?.() ?? error;
     } finally {
       try { if (!drained && input.drain) await input.drain(); } finally {
         try { native?.release(accepted); } finally { dispose(); }

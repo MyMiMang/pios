@@ -1,33 +1,35 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import type {
-  ApprovalId, ArtifactId, BrowserLiveFrame, BrowserTarget, DepartmentId, MissionId, ModelPick,
-  ProxyProfile, RoleId, RunId,
+  ApprovalId, ArtifactId, BrowserLiveFrame, BrowserTarget, DepartmentId, DepartmentWorkspaceEntry,
+  IncidentId, MissionId, ModelPick, ProxyProfile, RoleId, RunId, TaskId,
 } from "@pios/contracts";
-import {
-  findCatalogModel, formatChannelShortBadge, formatThinkingLabel, type ChannelOption,
-} from "../api/catalog.ts";
+import type { ChannelOption } from "../api/catalog.ts";
 import { buildOrganizationCockpitSummary } from "../api/cockpit-format.ts";
 import { desktopText } from "../api/desktop-format.ts";
 import {
   aggregateRoleSupervision, buildRoleNameMap,
 } from "../api/supervision-format.ts";
-import { formatFileSize, formatRoleToolCapLabel, formatSkillRefLabel } from "../api/tools-admin-format.ts";
+import { formatFileSize } from "../api/tools-admin-format.ts";
 import type { ConsoleProjection } from "../api/types.ts";
 import {
   classifyDesktopDot, findRoleInDepartments, selectInspectorBrowserRole, type WorkbenchTab,
 } from "../api/workbench-tabs.ts";
 import type { DesktopActions } from "../state/useDesktopActions.ts";
+import type { ActionResult } from "../state/usePiSettingsActions.ts";
 import type { PiSessionActions } from "../state/usePiSessionActions.ts";
 import { ChatApprovalInline } from "./ChatApprovalInline.tsx";
 import { InlineConfirmCard, UnresolvedEffectCard } from "./ChatCards.tsx";
-import { ChevronDownIcon } from "./Icons.tsx";
-import { ModelPickerPopover } from "./ModelPickerPopover.tsx";
+import { OrcaInspectorConfigTab } from "./OrcaInspectorConfigTab.tsx";
 import { OrganizationCockpitStrip } from "./OrganizationCockpitStrip.tsx";
+import { OwnerEscalationCardList } from "./OwnerEscalationCard.tsx";
 import { RoleSupervisionPanel } from "./SupervisionStrip.tsx";
 
 const DesktopExchangeCard = lazy(() => import("./DesktopExchangeCard.tsx").then(m => ({ default: m.DesktopExchangeCard })));
 const DesktopScreen = lazy(() => import("./DesktopScreen.tsx").then(m => ({ default: m.DesktopScreen })));
 const HostBrowserPanel = lazy(() => import("./HostBrowserPanel.tsx").then(m => ({ default: m.HostBrowserPanel })));
+
+const NOOP_RETRY = async () => false;
+const NOOP_RESOLVE = async () => false;
 
 export type InspectorTabId = "scene" | "files" | "desktop" | "config";
 
@@ -49,6 +51,9 @@ interface OrcaInspectorProps {
   readonly chatRoutesReady?: boolean | undefined;
   readonly chatRoutesBusy?: boolean | undefined;
   readonly workspaceDir: string | null;
+  readonly departmentWorkspaces?: Readonly<Record<string, string>> | undefined;
+  readonly deptWorkspaceBusyId?: DepartmentId | null | undefined;
+  readonly escalationBusyId?: string | null | undefined;
   readonly browserBusyRunId: RunId | null;
   readonly browserReleaseNotice: { readonly roleId: RoleId; readonly text: string } | null;
   readonly onSelectRole: (roleId: RoleId) => void;
@@ -63,6 +68,9 @@ interface OrcaInspectorProps {
   readonly onSelectExecutiveModel: (pick: ModelPick) => void;
   readonly onSelectBrainModel: (pick: ModelPick) => void;
   readonly onSelectRoleModel: (roleId: RoleId, pick: ModelPick) => void;
+  readonly onSetDepartmentWorkspace?: ((deptId: DepartmentId, path?: string | null) => Promise<ActionResult<DepartmentWorkspaceEntry>>) | undefined;
+  readonly onOwnerRetryTask?: ((taskId: TaskId, opts?: { readonly selection?: ModelPick; readonly note?: string }) => Promise<boolean>) | undefined;
+  readonly onOwnerResolveIncident?: ((incidentId: IncidentId, note?: string) => Promise<boolean>) | undefined;
   readonly onOpenCreateDept: () => void;
   readonly onOpenHire: (deptId: DepartmentId) => void;
   readonly onOpenEditRole: (roleId: RoleId) => void;
@@ -90,6 +98,9 @@ export function OrcaInspector({
   chatRoutesReady = true,
   chatRoutesBusy = false,
   workspaceDir,
+  departmentWorkspaces = {},
+  deptWorkspaceBusyId = null,
+  escalationBusyId = null,
   browserBusyRunId,
   browserReleaseNotice,
   onSelectRole,
@@ -104,6 +115,9 @@ export function OrcaInspector({
   onSelectExecutiveModel,
   onSelectBrainModel,
   onSelectRoleModel,
+  onSetDepartmentWorkspace,
+  onOwnerRetryTask,
+  onOwnerResolveIncident,
   onOpenCreateDept,
   onOpenHire,
   onOpenEditRole,
@@ -113,31 +127,11 @@ export function OrcaInspector({
   onHostRelease,
   onFetchBrowserFrame,
 }: OrcaInspectorProps) {
-  const [modelPopOpen, setModelPopOpen] = useState(false);
   const [preferredBrowserRoleId, setPreferredBrowserRoleId] = useState<RoleId | null>(null);
-  const pickerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setPreferredBrowserRoleId(null);
   }, [workbenchTab.id]);
-
-  useEffect(() => {
-    if (!modelPopOpen) return;
-    const onDown = (e: MouseEvent) => {
-      if (pickerRef.current && e.target instanceof Node && !pickerRef.current.contains(e.target)) {
-        setModelPopOpen(false);
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setModelPopOpen(false);
-    };
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [modelPopOpen]);
 
   const roleNames = useMemo(() => buildRoleNameMap(data.snapshot), [data.snapshot]);
   const supervision = useMemo(
@@ -159,7 +153,9 @@ export function OrcaInspector({
   );
   const pendingApprovals = data.approvals.filter(a => a.state === "pending");
   const pendingChatApprovals = piSession.chatApprovals.filter(a => a.state === "pending");
-  const totalPending = pendingApprovals.length + pendingChatApprovals.length + awaitingTakeoverRoles.length;
+  const ownerEscalations = supervision.ownerEscalatedIncidents;
+  const totalPending = pendingApprovals.length + pendingChatApprovals.length
+    + awaitingTakeoverRoles.length + ownerEscalations.length;
   const desktopDot = classifyDesktopDot(desktop.status, desktop.uncertain);
   const desktopTabDot = awaitingTakeoverRoles.length > 0 ? "warn" : desktopDot;
 
@@ -183,39 +179,6 @@ export function OrcaInspector({
     preferredBrowserRoleId,
   );
   const browserScene = browserRole ? data.scenes[browserRole.id] ?? null : null;
-
-  const configTarget: {
-    readonly kind: "exec" | "brain" | "role";
-    readonly title: string;
-    readonly subtitle: string;
-    readonly model: ModelPick;
-  } = workbenchTab.kind === "brain"
-    ? { kind: "brain", title: "总控大脑", subtitle: "负责深度方案推演与跨组统筹", model: brainModel }
-    : workbenchTab.kind === "role" && activeRoleEntry
-      ? {
-        kind: "role",
-        title: activeRoleEntry.role.profile.title,
-        subtitle: `${activeRoleEntry.dept.name} · ${activeRoleEntry.role.kind === "head" ? "小组组长" : "小组成员"}`,
-        model: activeRoleEntry.role.profile.modelRoute,
-      }
-      : { kind: "exec", title: "派司（主助理）", subtitle: "主对话与总协调入口", model: frontModel ?? data.snapshot.executive.profile.modelRoute };
-
-  const roleReadOnly = configTarget.kind === "role"
-    && (!activeRoleEntry || activeRoleEntry.role.status !== "active" || activeRoleEntry.dept.lifecycle === "archived");
-  const brainRouteUnavailable = configTarget.kind === "brain" && (!chatRoutesReady || chatRoutesBusy);
-  const configPickerDisabled = channels.length === 0 || roleReadOnly || brainRouteUnavailable;
-
-  useEffect(() => {
-    if (configPickerDisabled && modelPopOpen) setModelPopOpen(false);
-  }, [configPickerDisabled, modelPopOpen]);
-
-  const cfgModelInfo = findCatalogModel(channels, configTarget.model.provider, configTarget.model.model);
-  const handleConfigModelSelect = (pick: ModelPick) => {
-    if (configPickerDisabled) return;
-    if (configTarget.kind === "brain") onSelectBrainModel(pick);
-    else if (configTarget.kind === "role" && activeRoleEntry) onSelectRoleModel(activeRoleEntry.role.id, pick);
-    else onSelectExecutiveModel(pick);
-  };
 
   return (
     <aside
@@ -272,6 +235,19 @@ export function OrcaInspector({
         {activeTab === "scene" && (
           <>
             <OrganizationCockpitStrip summary={cockpitSummary} onSelectRole={onSelectRole} />
+
+            {ownerEscalations.length > 0 && (
+              <OwnerEscalationCardList
+                incidents={ownerEscalations}
+                snapshot={data.snapshot}
+                unresolvedEffects={data.unresolvedEffects}
+                channels={channels}
+                busyId={escalationBusyId}
+                popoverPlacement="below-right"
+                onRetryTask={onOwnerRetryTask ?? NOOP_RETRY}
+                onResolveIncident={onOwnerResolveIncident ?? NOOP_RESOLVE}
+              />
+            )}
 
             {awaitingTakeoverRoles.length > 0 && (
               <div className="orca-insp-card is-warn" data-inspector-takeover-alert="true">
@@ -435,13 +411,25 @@ export function OrcaInspector({
               </div>
             </div>
 
-            <Suspense fallback={<div className="notice-box">正在加载助理电脑组件…</div>}>
-              {desktopRunning && <DesktopScreen key={desktop.screen} actions={desktop} compact />}
+            {desktopRunning && (
+              <>
+                <Suspense fallback={<div className="notice-box">正在加载助理电脑画面…</div>}>
+                  <DesktopScreen key={desktop.screen} actions={desktop} compact />
+                </Suspense>
+                <details className="orca-desktop-exchange-fold" data-desktop-exchange-fold="true">
+                  <summary>虚拟桌面传/取文件…</summary>
+                  <div className="orca-desktop-exchange-body">
+                    <Suspense fallback={<div className="notice-box">正在加载文件互传…</div>}>
+                      <DesktopExchangeCard actions={desktop} />
+                    </Suspense>
+                  </div>
+                </details>
+              </>
+            )}
 
-              <DesktopExchangeCard actions={desktop} />
-
-              {!isDemo && browserRole && browserScene
-                && (browserScene.awaitingTakeover || browserScene.liveBrowser || browserScene.lastPageSummary) && (
+            {!isDemo && browserRole && browserScene
+              && (browserScene.awaitingTakeover || browserScene.liveBrowser || browserScene.lastPageSummary) && (
+              <Suspense fallback={<div className="notice-box">正在加载独立网页…</div>}>
                 <HostBrowserPanel
                   roleId={browserRole.id}
                   worker={browserScene.liveWorker}
@@ -454,115 +442,34 @@ export function OrcaInspector({
                   onRelease={onHostRelease}
                   onFetchFrame={onFetchBrowserFrame}
                 />
-              )}
-            </Suspense>
+              </Suspense>
+            )}
           </>
         )}
 
         {activeTab === "config" && (
-          <>
-            <div className="orca-insp-card" ref={pickerRef}>
-              <span className="orca-insp-label">当前对象配置</span>
-              <strong style={{ fontSize: 14 }}>{configTarget.title}</strong>
-              <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>{configTarget.subtitle}</div>
-              <div className="mp-trigger-wrap">
-                <button
-                  type="button"
-                  className="mp-trigger"
-                  style={{ width: "100%", justifyContent: "space-between" }}
-                  data-inspector-model-picker="true"
-                  aria-expanded={modelPopOpen}
-                  aria-haspopup="dialog"
-                  disabled={configPickerDisabled}
-                  onClick={() => setModelPopOpen(v => !v)}
-                >
-                  <span style={{ display: "inline-flex", alignItems: "center", gap: 6, minWidth: 0 }}>
-                    <span className="mp-ch-badge">{formatChannelShortBadge(cfgModelInfo.channel)}</span>
-                    <span className="mp-trigger-label">{cfgModelInfo.model.shortName}</span>
-                    {configTarget.model.thinking && (
-                      <span className="mp-trigger-effort">· {formatThinkingLabel(configTarget.model.thinking)}</span>
-                    )}
-                  </span>
-                  <ChevronDownIcon />
-                </button>
-                {modelPopOpen && (
-                  <ModelPickerPopover
-                    channels={channels}
-                    current={configTarget.model}
-                    placement="below-right"
-                    showSettingsLink={false}
-                    disabled={configPickerDisabled}
-                    onSelect={handleConfigModelSelect}
-                    onClose={() => setModelPopOpen(false)}
-                  />
-                )}
-              </div>
-              {roleReadOnly && (
-                <div style={{ fontSize: 11.5, color: "var(--text-tertiary)" }}>
-                  该成员已停用或所属小组已归档，当前配置为只读。
-                </div>
-              )}
-              {brainRouteUnavailable && (
-                <div style={{ fontSize: 11.5, color: "var(--text-tertiary)" }}>
-                  {chatRoutesBusy ? "正在保存大脑分流配置…" : "正在读取大脑分流配置，请稍候…"}
-                </div>
-              )}
-              <div style={{ fontSize: 11.5, color: "var(--text-tertiary)" }}>
-                默认工作目录：{workspaceDir || "派司独立工作区"}
-              </div>
-            </div>
-
-            {workbenchTab.kind === "role" && activeRoleEntry ? (
-              <div className="orca-insp-card" data-inspector-role-actions="true">
-                <span className="orca-insp-label">成员职责与授权</span>
-                <div style={{ fontSize: 12, color: "var(--text-secondary)", lineHeight: 1.55 }}>
-                  {activeRoleEntry.role.profile.responsibilities.join("；") || activeRoleEntry.dept.charter}
-                </div>
-                {activeRoleEntry.role.profile.skillRefs.length > 0 && (
-                  <div style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>
-                    {activeRoleEntry.role.profile.skillRefs.map(ref => (
-                      <span key={ref} className="tag tag-ok">{formatSkillRefLabel(ref)}</span>
-                    ))}
-                  </div>
-                )}
-                {activeRoleEntry.role.profile.toolCaps.length > 0 && (
-                  <div style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>
-                    {activeRoleEntry.role.profile.toolCaps.slice(0, 6).map(cap => (
-                      <span key={cap} className="tag">{formatRoleToolCapLabel(cap)}</span>
-                    ))}
-                  </div>
-                )}
-                {activeRoleEntry.dept.lifecycle !== "archived" && activeRoleEntry.role.status === "active" && (
-                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap", paddingTop: 6, borderTop: "1px solid var(--border-hairline)" }}>
-                    <button type="button" className="btn btn-sm btn-soft" onClick={() => onOpenEditRole(activeRoleEntry.role.id)}>
-                      编辑成员
-                    </button>
-                    <button type="button" className="btn btn-sm" onClick={() => onOpenHire(activeRoleEntry.dept.id)}>
-                      + 添成员
-                    </button>
-                    {activeRoleEntry.role.kind === "specialist" && (
-                      <button type="button" className="btn btn-sm btn-danger-ghost" onClick={() => onOpenRetireRole(activeRoleEntry.role.id)}>
-                        停用成员
-                      </button>
-                    )}
-                    <button type="button" className="btn btn-sm btn-danger-ghost" onClick={() => onOpenArchiveDept(activeRoleEntry.dept.id)}>
-                      归档小组
-                    </button>
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div className="orca-insp-card">
-                <span className="orca-insp-label">团队管理</span>
-                <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>
-                  当前共有 {data.snapshot.departments.filter(d => d.lifecycle !== "archived").length} 个活跃专长小组。
-                </div>
-                <button type="button" className="btn btn-sm btn-primary" onClick={onOpenCreateDept}>
-                  + 新建专长小组
-                </button>
-              </div>
-            )}
-          </>
+          <OrcaInspectorConfigTab
+            workbenchTab={workbenchTab}
+            activeRoleEntry={activeRoleEntry}
+            activeDeptCount={data.snapshot.departments.filter(d => d.lifecycle !== "archived").length}
+            channels={channels}
+            frontModel={frontModel ?? data.snapshot.executive.profile.modelRoute}
+            brainModel={brainModel}
+            chatRoutesReady={chatRoutesReady}
+            chatRoutesBusy={chatRoutesBusy}
+            workspaceDir={workspaceDir}
+            departmentWorkspaces={departmentWorkspaces}
+            deptWorkspaceBusyId={deptWorkspaceBusyId}
+            onSelectExecutiveModel={onSelectExecutiveModel}
+            onSelectBrainModel={onSelectBrainModel}
+            onSelectRoleModel={onSelectRoleModel}
+            onSetDepartmentWorkspace={onSetDepartmentWorkspace}
+            onOpenCreateDept={onOpenCreateDept}
+            onOpenHire={onOpenHire}
+            onOpenEditRole={onOpenEditRole}
+            onOpenRetireRole={onOpenRetireRole}
+            onOpenArchiveDept={onOpenArchiveDept}
+          />
         )}
       </div>
     </aside>

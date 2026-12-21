@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import type { ArtifactId, ModelPick, RoleId } from "@pios/contracts";
 import { formatFullModelDisplay } from "./api/catalog.ts";
+import { aggregateRoleSupervision, buildRoleNameMap } from "./api/supervision-format.ts";
 import { collectDepartmentRoleIds, findRoleInDepartments, MAIN_CHAT_TAB } from "./api/workbench-tabs.ts";
 import { ChannelDirectory } from "./components/ChannelDirectory.ts";
 import { ChatView } from "./components/ChatView.tsx";
@@ -90,7 +91,8 @@ export function App() {
   const pendingApprovals = data.approvals.filter(a => a.state === "pending").length;
   const pendingChatApprovals = app.piSession.chatApprovals.filter(a => a.state === "pending").length;
   const awaitingTakeoverCount = Object.values(data.scenes).filter(s => s.awaitingTakeover).length;
-  const totalPending = pendingApprovals + pendingChatApprovals + awaitingTakeoverCount;
+  const ownerEscalatedIncidents = aggregateRoleSupervision(data.missionTrees, buildRoleNameMap(data.snapshot)).ownerEscalatedIncidents;
+  const totalPending = pendingApprovals + pendingChatApprovals + awaitingTakeoverCount + ownerEscalatedIncidents.length;
   const pendingLearnCount = (isDemo
     ? data.learnings.filter(l => l.status === "pending").length
     : (data.evolution?.proposals.filter(p => p.status === "proposed" || p.status === "verified").length ?? 0)
@@ -252,6 +254,7 @@ export function App() {
                   piSession={app.piSession}
                   workProgress={app.coordination.workProgress}
                   dismissedWorkKeys={app.coordination.dismissedWorkKeys}
+                  departmentWorkspaces={app.piSettings.departmentWorkspaces}
                   activeTabId={activeTab.id}
                   resolvedTheme={app.resolvedTheme}
                   pendingCount={totalPending}
@@ -262,12 +265,13 @@ export function App() {
                   onSelectBrain={openBrainTab}
                   onSelectRole={openRoleTab}
                   onOpenPending={() => ws.openInspectorTab(
-                    pendingApprovals === 0 && pendingChatApprovals === 0 && awaitingTakeoverCount > 0 ? "desktop" : "scene",
+                    pendingApprovals === 0 && pendingChatApprovals === 0 && ownerEscalatedIncidents.length === 0 && awaitingTakeoverCount > 0
+                      ? "desktop"
+                      : "scene",
                   )}
                   onOpenAutomation={openAutomationTab}
                   onOpenGrowth={openGrowthTab}
                   onOpenFiles={openFilesTab}
-                  onOpenArtifactSplit={handleOpenArtifactSplit}
                   onOpenCreateDept={() => app.setModal({ kind: "createDept" })}
                   onCancelAsyncTask={app.coordination.cancelAsyncTask}
                   onToggleTheme={app.toggleLightDark}
@@ -301,6 +305,10 @@ export function App() {
                     workspaceDir={app.piSettings.workspaceDir?.path ?? null}
                     showWorkTray={!ws.sidebarOpen || ws.isNarrow}
                     hideMobileDesktopBtn
+                    ownerEscalatedIncidents={ownerEscalatedIncidents}
+                    escalationBusyId={app.coordination.escalationBusyId}
+                    onOwnerRetryTask={app.coordination.ownerRetryTask}
+                    onOwnerResolveIncident={app.coordination.ownerResolveIncident}
                     channels={app.executiveChannels}
                     frontModel={effectiveFrontRoute}
                     prompts={app.piSettings.prompts}
@@ -507,6 +515,9 @@ export function App() {
                   chatRoutesReady={Boolean(app.coordination.chatRoutes)}
                   chatRoutesBusy={app.coordination.routesBusy}
                   workspaceDir={app.piSettings.workspaceDir?.path ?? null}
+                  departmentWorkspaces={app.piSettings.departmentWorkspaces}
+                  deptWorkspaceBusyId={app.piSettings.deptWorkspaceBusyId}
+                  escalationBusyId={app.coordination.escalationBusyId}
                   browserBusyRunId={app.browserBusyRunId}
                   browserReleaseNotice={app.browserReleaseNotice}
                   onSelectRole={openRoleTab}
@@ -521,6 +532,9 @@ export function App() {
                   onSelectExecutiveModel={handleSelectFrontModel}
                   onSelectBrainModel={pick => void app.coordination.saveChatRoutes({ brain: pick })}
                   onSelectRoleModel={handleRoleQuickModel}
+                  onSetDepartmentWorkspace={app.piSettings.setDepartmentWorkspace}
+                  onOwnerRetryTask={app.coordination.ownerRetryTask}
+                  onOwnerResolveIncident={app.coordination.ownerResolveIncident}
                   onOpenCreateDept={() => app.setModal({ kind: "createDept" })}
                   onOpenHire={deptId => app.setModal({ kind: "hire", departmentId: deptId })}
                   onOpenEditRole={roleId => app.setModal({ kind: "editRole", roleId })}
@@ -565,6 +579,7 @@ export function App() {
                 modal={app.modal}
                 toolsAdmin={app.toolsAdmin}
                 fullAccessEnabled={fullAccessEnabled}
+                onSetDepartmentWorkspace={app.piSettings.setDepartmentWorkspace}
                 onCloseModal={() => app.setModal(null)}
               />
             </Suspense>

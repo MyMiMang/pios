@@ -129,7 +129,14 @@ export function createCoordinationTools(store: CompanyStore, work: ReturnType<ty
         const task = { title: text(args.taskTitle, 120), instructions: text(args.taskInstructions, 5000, true), criteriaIds: acceptance.map(a => a.id) };
         const dir = optional(args.workspaceDir, 1024);
         const fullAccess = store.fullAccessState().enabled;
-        const requested = dir === undefined ? null : workspaces.validateRequested(dir, fullAccess);
+        let requested = dir === undefined ? null : workspaces.validateRequested(dir, fullAccess);
+        if (requested === null) {
+          const deptDir = workspaces.dirForDepartment?.(departmentId) ?? null;
+          if (deptDir) {
+            try { requested = workspaces.validateRequested(deptDir, fullAccess); }
+            catch { requested = null; }
+          }
+        }
         const routed = store.routeStanding({ kind: "standing", departmentId, mission: { title, goal, hardConstraints,
           acceptance, assignments: [{ department: { reuse: departmentId }, task }] } }, { clientId: `standing-route-${randomUUID()}`, content: goal, segmentId });
         if (!routed.mission) throw new CompanyError("integrity_error", "Standing route did not create a mission");

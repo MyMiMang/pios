@@ -1,7 +1,7 @@
 import { chatRoutes, setChatRoutes } from "./chat-routes.ts";
 import { chatTargets, chatHistory } from "./chat-directory.ts";
 import { listDiagnoses, reviewDiagnosis, submitDiagnosis } from "./diagnoses.ts";
-import { ownerResolveIncident, ownerRetryTask } from "./owner-supervision.ts";
+import { ownerResolveIncident, ownerRetryTask, ownerSwitchModelAndRetry } from "./owner-supervision.ts";
 import { routeStanding } from "./route-standing.ts";
 import type { ApprovalRequest, LearningPolicy, MessageInput, MissionId, RunId, RunInput } from "../../contracts/src/index.ts";
 import { consumeApproval, createApproval, expireDue, respondApproval } from "./approvals.ts";
@@ -24,7 +24,7 @@ import { completeMission, reviewTask } from "./reviews.ts";
 import { requestRevision, revisionSource } from "./revisions.ts";
 import { askTool, beginTool, browserView, endTool, recordBrowser, scenes, setToolsPolicy, toolsPolicy } from "./tools.ts";
 import { dispatchRun, failRun, finishRun, getTargetFailureCount, isRunCircuitOpen, queueRun, saveCheckpoint } from "./runs.ts";
-import { cancelSubtask, reassignTask, retryTask } from "./supervision.ts";
+import { cancelSubtask, reassignTask, retryTask, switchRoleModelAndRetry } from "./supervision.ts";
 import { addDependency, assignDepartment, openMission, staffAndAssign } from "./tasks.ts";
 import { getConsoleSnapshot, getDepartmentViews, getEventsAfter, getMissionTree, listArtifacts, listSegmentMessages } from "./views.ts";
 
@@ -55,7 +55,8 @@ export function services(base: Ledger) {
     chatRoutes: query(chatRoutes), setChatRoutes: command(setChatRoutes),
     chatTargets: query(chatTargets), chatHistory: query(chatHistory), routeStanding: command(routeStanding),
     listDiagnoses: query(listDiagnoses), reviewDiagnosis: command(reviewDiagnosis), submitDiagnosis: command(submitDiagnosis),
-    ownerRetryTask: command(ownerRetryTask), ownerResolveIncident: command(ownerResolveIncident),
+    ownerRetryTask: command(ownerRetryTask), ownerSwitchModelAndRetry: command(ownerSwitchModelAndRetry),
+    ownerResolveIncident: command(ownerResolveIncident),
     learning: (policy: LearningPolicy) => learningLedger(l, policy),
     onCommit(ready: () => void) {
       listeners.add(ready);
@@ -104,7 +105,8 @@ export function services(base: Ledger) {
     escalateIncident: command(escalateIncident), pendingIncidentIds: query(pendingIncidentIds),
     notifyIncidents: command(notifyIncidents), recordHeartbeat: command(recordHeartbeat),
     listActiveHeartbeats: query(listActiveHeartbeats), clearHeartbeat: command(clearHeartbeat),
-    retryTask: command(retryTask), reassignTask: command(reassignTask), cancelSubtask: command(cancelSubtask),
+    retryTask: command(retryTask), switchRoleModelAndRetry: command(switchRoleModelAndRetry),
+    reassignTask: command(reassignTask), cancelSubtask: command(cancelSubtask),
     pauseMission: command(pauseMission), markRunDrained: command(markRunDrained), confirmEffects: command(confirmEffects),
     resumeMission: command(resumeMission), cancelMission: command(cancelMission),
     createApproval: command((ledger, request: ApprovalRequest) => createApproval(ledger, request)),

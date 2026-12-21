@@ -103,6 +103,12 @@ export function formatRunFailureText(failureKey: string | null | undefined): str
       return "连续多次遇到相同故障，已触发熔断停止重复尝试，交由上级换人或调整方案处理。";
     case "read_only_spin":
       return "该成员连续多步反复翻看文件未推进改动，系统已自动刹车并交由直属组长介入诊断。";
+    case "tool_spin":
+      return "该成员反复重复相同操作且未产生进展，系统已自动刹车并交由上级介入处理。";
+    case "tool_error_loop":
+      return "该成员连续多次工具执行均失败，疑似陷入死循环，系统已自动暂停并通知上级核查。";
+    case "run_budget_exceeded":
+      return "该成员单次持续执行超过 20 分钟仍未交稿，系统已自动暂停并通知组长核查进展，避免继续空耗额度。";
     case "blocker_scope_request":
       return "该成员遇到配套文件边界限制，已主动向直属组长申请临时扩权或协调。";
     case "blocker_dependency":
@@ -203,6 +209,9 @@ function resolveFailureStage(code: string): string {
     case "circuit_open":
     case "turn_limit":
     case "read_only_spin":
+    case "tool_spin":
+    case "tool_error_loop":
+    case "run_budget_exceeded":
     case "blocker_scope_request":
     case "blocker_dependency":
     case "blocker_ambiguous_spec":

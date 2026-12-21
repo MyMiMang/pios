@@ -1,7 +1,8 @@
 import type { MessageInput, MissionInput } from "./commands.ts";
-import type { DepartmentId, MessageId, ModelPick, RoleId, SegmentId, TaskId } from "./organization.ts";
+import type { IncidentId } from "./incidents.ts";
+import type { DepartmentId, MessageId, ModelPick, RoleId, RoleView, SegmentId, TaskId, UtcMillis } from "./organization.ts";
 import type { ImportedFileRef } from "./tools-admin.ts";
-import type { InboxMessage, Mission, Run } from "./work.ts";
+import type { InboxMessage, Mission, Run, Task } from "./work.ts";
 import type { MessageResult, ToolTraceFrame } from "./runtime.ts";
 
 export type ChatLane = "front" | "brain";
@@ -56,7 +57,9 @@ export type CoordinationCommand =
   | { kind: "async_task.list"; segmentId: SegmentId }
   | { kind: "async_task.cancel"; id: string }
   | { kind: "diagnosis.list"; limit?: number }
-  | { kind: "diagnosis.review"; id: string; status: "reviewed" | "dismissed" };
+  | { kind: "diagnosis.review"; id: string; status: "reviewed" | "dismissed" }
+  | { kind: "task.owner.retry"; taskId: TaskId; selection?: ModelPick; note?: string }
+  | { kind: "incident.owner.resolve"; incidentId: IncidentId; note?: string };
 export type ToolTraceQuery = Readonly<{ roleId?: RoleId; messageId?: MessageId; missionId?: Mission["id"]; limit?: number }>;
 export type ToolTraceRecord = ToolTraceFrame & Readonly<{ startedAt: number }>;
 export type CoordinationReplies = {
@@ -66,4 +69,6 @@ export type CoordinationReplies = {
   "work.route": WorkRouted; "work.progress": readonly WorkProgress[];
   "async_task.create": AsyncTaskView; "async_task.list": readonly AsyncTaskView[]; "async_task.cancel": AsyncTaskView;
   "diagnosis.list": readonly Diagnosis[]; "diagnosis.review": Diagnosis;
+  "task.owner.retry": Readonly<{ task: Task; role: RoleView | null }>;
+  "incident.owner.resolve": Readonly<{ id: IncidentId; state: "resolved"; resolutionNote: string; resolvedAt: UtcMillis }>;
 };

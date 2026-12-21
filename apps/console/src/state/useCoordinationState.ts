@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
-  ChatRouteSettings, ChatRoutesView, ChatTarget, Diagnosis, MessageId, RoleId, SegmentId,
-  ToolTraceFrame, ToolTraceRecord, WorkFrame, WorkProgress,
+  ChatRouteSettings, ChatRoutesView, ChatTarget, Diagnosis, IncidentId, MessageId, ModelPick,
+  RoleId, SegmentId, TaskId, ToolTraceFrame, ToolTraceRecord, WorkFrame, WorkProgress,
 } from "@pios/contracts";
 import type { ChatHistoryEntry } from "../api/coordination-client.ts";
 import { isConsoleApiError } from "../api/ipc-errors.ts";
@@ -14,6 +14,7 @@ interface UseCoordinationStateParams {
   readonly missionSignature: string;
   readonly showToast: (msg: string) => void;
   readonly handleApiError: (err: unknown) => Promise<void>;
+  readonly onRefreshProjection?: (() => Promise<void>) | undefined;
 }
 
 export function workProgressKey(item: WorkProgress): string {
@@ -131,6 +132,7 @@ export function useCoordinationState({
   missionSignature,
   showToast,
   handleApiError,
+  onRefreshProjection,
 }: UseCoordinationStateParams) {
   const coord = transport?.coordination ?? null;
   const [toolTraces, setToolTraces] = useState<readonly ToolTraceEntry[]>([]);
@@ -140,6 +142,7 @@ export function useCoordinationState({
   const [routesBusy, setRoutesBusy] = useState(false);
   const [diagnoses, setDiagnoses] = useState<readonly Diagnosis[]>([]);
   const [diagnosisBusyId, setDiagnosisBusyId] = useState<string | null>(null);
+  const [escalationBusyId, setEscalationBusyId] = useState<string | null>(null);
   const activeSegmentRef = useRef<SegmentId | null>(segmentId);
   const workReqIdRef = useRef(0);
   const workEpochRef = useRef(0);
@@ -329,6 +332,44 @@ export function useCoordinationState({
     }
   }, [coord, initialized]);
 
+  const ownerRetryTask = useCallback(async (
+    taskId: TaskId,
+    opts?: { readonly selection?: ModelPick; readonly note?: string },
+  ): Promise<boolean> => {
+    if (!coord || !initialized) return false;
+    setEscalationBusyId(taskId);
+    try {
+      await coord.ownerRetryTask(taskId, opts);
+      await onRefreshProjection?.();
+      showToast(opts?.selection ? "已换用新模型并重新启动任务" : "已用当前模型重新启动任务");
+      return true;
+    } catch (err) {
+      await handleApiError(err);
+      return false;
+    } finally {
+      setEscalationBusyId(null);
+    }
+  }, [coord, initialized, onRefreshProjection, showToast, handleApiError]);
+
+  const ownerResolveIncident = useCallback(async (
+    incidentId: IncidentId,
+    note?: string,
+  ): Promise<boolean> => {
+    if (!coord || !initialized) return false;
+    setEscalationBusyId(incidentId);
+    try {
+      await coord.ownerResolveIncident(incidentId, note);
+      await onRefreshProjection?.();
+      showToast("已确认并关闭这条异常升级提醒");
+      return true;
+    } catch (err) {
+      await handleApiError(err);
+      return false;
+    } finally {
+      setEscalationBusyId(null);
+    }
+  }, [coord, initialized, onRefreshProjection, showToast, handleApiError]);
+
   useEffect(() => {
     if (!coord || !initialized) {
       setToolTraces([]);
@@ -368,6 +409,7 @@ export function useCoordinationState({
     routesBusy,
     diagnoses,
     diagnosisBusyId,
+    escalationBusyId,
     pendingDesignCount,
     handleToolTrace,
     handleWorkProgress,
@@ -380,6 +422,8 @@ export function useCoordinationState({
     saveChatRoutes,
     refreshDiagnoses,
     reviewDiagnosis,
+    ownerRetryTask,
+    ownerResolveIncident,
     loadAgentHistory,
   }), [
     toolTraces,
@@ -389,6 +433,7 @@ export function useCoordinationState({
     routesBusy,
     diagnoses,
     diagnosisBusyId,
+    escalationBusyId,
     pendingDesignCount,
     handleToolTrace,
     handleWorkProgress,
@@ -401,6 +446,8 @@ export function useCoordinationState({
     saveChatRoutes,
     refreshDiagnoses,
     reviewDiagnosis,
+    ownerRetryTask,
+    ownerResolveIncident,
     loadAgentHistory,
   ]);
 }

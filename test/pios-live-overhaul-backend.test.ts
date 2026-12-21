@@ -172,7 +172,7 @@ test("Antigravity separates initial, per-result and cumulative budgets", async t
       const n = ++calls;
       if (n === 1) return { value: "a".repeat(13_000) };
       if (n === 2) return { value: { text: "中".repeat(7_300) + "🔥".repeat(50) } };
-      return { value: "a".repeat(6_000) };
+      return { value: String.fromCharCode(97 + (n % 26)).repeat(6_000) };
     },
   };
   await assert.rejects(open().execute({ ...input, prompt: "x".repeat(60_001) }), /context_too_long/);

@@ -63,6 +63,17 @@ function publish(
   return role(l, target.id);
 }
 
+export function publishRoleModelRoute(
+  l: Ledger, target: RoleView, selection: ModelPick,
+  author: RoleVersion["authoredBy"], root: MissionId | null,
+) {
+  const org = company(l);
+  requireThat(target.status === "active", "Role is not active");
+  if (target.departmentId) requireThat(department(l, target.departmentId).lifecycle === "active", "Inactive department");
+  const data: RoleProfile = { ...target.profile, modelRoute: model(org.allowedModels, selection) };
+  return publish(l, target, target.rev, data, author, root);
+}
+
 export function configureExecutive(l: Ledger, selection: ModelPick, expectedRev: number) {
   const org = company(l);
   const gm = role(l, org.executiveRoleId);

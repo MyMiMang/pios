@@ -97,7 +97,7 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
       const stop = () => { clean(); reject(new CompanyError("conflict", "Decision invalidated")); };
       const timer = setTimeout(stop, Math.max(1, card.expiresAt - Date.now() + 1));
       ctx.abortSignal.addEventListener("abort", stop, { once: true });
-      waiters.set(card.id, reply => { clean(); resolve(reply); });
+      waiters.set(card.id, reply => { clean(); heartbeat?.("tool"); resolve(reply); });
       if (ctx.abortSignal.aborted) stop();
     });
   }
@@ -226,6 +226,20 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
       changed = true;
       return { value: store.retryTask(actor, args.taskId as TaskId, args.note as string | undefined) };
     }
+    if (name === "task.switch_model") {
+      if (typeof args.taskId !== "string" || typeof args.provider !== "string" || typeof args.model !== "string" ||
+        (args.thinking !== undefined && args.thinking !== null && typeof args.thinking !== "string") ||
+        (args.fast !== undefined && typeof args.fast !== "boolean") ||
+        (args.note !== undefined && typeof args.note !== "string")) {
+        throw new CompanyError("bad_request", "Invalid task.switch_model arguments");
+      }
+      const thinking = typeof args.thinking === "string" && args.thinking.trim() ? args.thinking.trim() : null;
+      const pick: ModelPick = { provider: args.provider, model: args.model, thinking, fast: Boolean(args.fast) };
+      requireTools(runtime, pick);
+      const switched = store.switchRoleModelAndRetry(actor, args.taskId as TaskId, pick, args.note);
+      changed = true;
+      return { value: switched };
+    }
     if (name === "task.reassign") {
       changed = true;
       return { value: store.reassignTask(actor, args.taskId as TaskId, args.roleId as RoleId, args.note as string | undefined) };
@@ -277,6 +291,16 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
             : workspaceDir.trim();
         }
         for (const d of cleanMission.assignments ?? []) validateDepartment(d);
+        if (validatedDir === null && missionWorkspaces) {
+          const first = cleanMission.assignments?.[0]?.department;
+          if (first && "reuse" in first) {
+            const deptDir = missionWorkspaces.dirForDepartment?.(first.reuse) ?? null;
+            if (deptDir) {
+              try { validatedDir = missionWorkspaces.validateRequested(deptDir, store.fullAccessState().enabled); }
+              catch { validatedDir = null; }
+            }
+          }
+        }
         requestedMissionWorkspace = validatedDir;
         return end({ type: "open", project: cleanMission });
       }

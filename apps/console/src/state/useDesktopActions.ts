@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { DesktopStatus, Identity } from "@pios/contracts";
 import { desktopError, validDesktopStatus, validRegistryPrefix } from "../api/desktop-format.ts";
 import { ConsoleApiError, isConsoleApiError } from "../api/ipc-errors.ts";
@@ -175,6 +175,8 @@ export function useDesktopActions(transport: ConsoleTransport | null, identity: 
   onAvailability: () => Promise<void>) {
   const api = transport?.desktop;
   const allowAutoCheck = Boolean(transport && transport.mode !== "demo");
+  const [autoStart, setAutoStartState] = useState(false);
+  const [autoStartBusy, setAutoStartBusy] = useState(false);
   const session = useMemo(() => createDesktopSession(api, onAvailability, allowAutoCheck),
     [transport, api, allowAutoCheck, identity?.instanceId, identity?.bootId, onAvailability]);
   const snapshot = useSyncExternalStore(session.subscribe, session.read);
@@ -185,9 +187,42 @@ export function useDesktopActions(transport: ConsoleTransport | null, identity: 
     const timer = setInterval(() => void session.refresh(), 600);
     return () => clearInterval(timer);
   }, [session, operation, snapshot.uncertain]);
+  useEffect(() => {
+    let cancelled = false;
+    if (!api?.getAutoStart) {
+      setAutoStartState(false);
+      return;
+    }
+    void api.getAutoStart().then(res => {
+      if (!cancelled) setAutoStartState(Boolean(res.enabled));
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [api, identity?.instanceId, identity?.bootId]);
+  const setAutoStart = useCallback(async (enabled: boolean) => {
+    if (!api?.setAutoStart) return;
+    setAutoStartBusy(true);
+    setAutoStartState(enabled);
+    try {
+      const res = await api.setAutoStart(enabled);
+      setAutoStartState(Boolean(res.enabled));
+    } catch {
+      try {
+        const res = await api.getAutoStart?.();
+        if (res) setAutoStartState(Boolean(res.enabled));
+        else setAutoStartState(!enabled);
+      } catch {
+        setAutoStartState(!enabled);
+      }
+    } finally {
+      setAutoStartBusy(false);
+    }
+  }, [api]);
   return {
     ...snapshot, run: session.run, refresh: session.refresh, handleChanged: session.handleChanged,
     view: session.view, demo: transport?.mode === "demo",
+    autoStart,
+    autoStartBusy,
+    setAutoStart,
     listFiles: api?.listFiles,
     pushFile: api?.pushFile,
     pullFile: api?.pullFile,

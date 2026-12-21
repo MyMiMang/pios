@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { ArtifactId, CliStatus, RoleId, WorkProgress } from "@pios/contracts";
 import { formatFullModelDisplay, type ChannelOption } from "../api/catalog.ts";
 import { aggregateRoleSupervision, buildRoleNameMap } from "../api/supervision-format.ts";
@@ -24,6 +24,7 @@ interface OrcaSidebarProps {
   readonly piSession: PiSessionActions;
   readonly workProgress: readonly WorkProgress[];
   readonly dismissedWorkKeys: ReadonlySet<string>;
+  readonly departmentWorkspaces?: Readonly<Record<string, string>> | undefined;
   readonly activeTabId: WorkbenchTab["id"];
   readonly resolvedTheme: "light" | "dark";
   readonly pendingCount: number;
@@ -37,12 +38,41 @@ interface OrcaSidebarProps {
   readonly onOpenAutomation: () => void;
   readonly onOpenGrowth: () => void;
   readonly onOpenFiles: () => void;
-  readonly onOpenArtifactSplit: (artifactId: ArtifactId) => void;
+  readonly onOpenArtifactSplit?: ((artifactId: ArtifactId) => void) | undefined;
   readonly onOpenCreateDept: () => void;
   readonly onCancelAsyncTask: (id: string) => Promise<void>;
   readonly onToggleTheme: () => void;
   readonly onOpenSettings: (tab?: "general" | "models", modelsSub?: "models" | "accounts") => void;
   readonly onRefreshQuota: () => void;
+}
+
+const COLLAPSED_DEPTS_KEY = "pios-collapsed-depts";
+
+function readCollapsedDepts(): Set<string> {
+  try {
+    if (typeof localStorage === "undefined") return new Set();
+    const raw = localStorage.getItem(COLLAPSED_DEPTS_KEY);
+    if (!raw) return new Set();
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return new Set();
+    return new Set(parsed.filter((item): item is string => typeof item === "string" && item.trim().length > 0));
+  } catch {
+    return new Set();
+  }
+}
+
+function writeCollapsedDepts(ids: ReadonlySet<string>): void {
+  try {
+    if (typeof localStorage === "undefined") return;
+    localStorage.setItem(COLLAPSED_DEPTS_KEY, JSON.stringify([...ids]));
+  } catch {
+    // Ignore storage quota / privacy mode failures.
+  }
+}
+
+function formatWorkspaceBasename(path: string): string {
+  const parts = path.trim().replace(/[\\/]+$/, "").split(/[\\/]/).filter(Boolean);
+  return parts[parts.length - 1] ?? path.trim();
 }
 
 export function OrcaSidebar({
@@ -53,6 +83,7 @@ export function OrcaSidebar({
   piSession,
   workProgress,
   dismissedWorkKeys,
+  departmentWorkspaces = {},
   activeTabId,
   resolvedTheme,
   pendingCount,
@@ -66,7 +97,6 @@ export function OrcaSidebar({
   onOpenAutomation,
   onOpenGrowth,
   onOpenFiles,
-  onOpenArtifactSplit,
   onOpenCreateDept,
   onCancelAsyncTask,
   onToggleTheme,
@@ -74,7 +104,36 @@ export function OrcaSidebar({
   onRefreshQuota,
 }: OrcaSidebarProps) {
   const [query, setQuery] = useState("");
+  const [collapsedDepts, setCollapsedDepts] = useState<ReadonlySet<string>>(readCollapsedDepts);
   const q = query.trim().toLowerCase();
+
+  const toggleDeptCollapsed = (deptId: string) => {
+    if (q) return;
+    setCollapsedDepts(prev => {
+      const next = new Set(prev);
+      if (next.has(deptId)) next.delete(deptId);
+      else next.add(deptId);
+      writeCollapsedDepts(next);
+      return next;
+    });
+  };
+
+  useEffect(() => {
+    if (!activeTabId.startsWith("role:")) return;
+    const targetRoleId = activeTabId.slice("role:".length);
+    const ownerDept = data.snapshot.departments.find(
+      d => d.lifecycle !== "archived"
+        && (d.head.id === targetRoleId || d.specialists.some(s => s.status === "active" && s.id === targetRoleId)),
+    );
+    if (!ownerDept) return;
+    setCollapsedDepts(prev => {
+      if (!prev.has(ownerDept.id)) return prev;
+      const next = new Set(prev);
+      next.delete(ownerDept.id);
+      writeCollapsedDepts(next);
+      return next;
+    });
+  }, [activeTabId, data.snapshot.departments]);
 
   const roleNames = useMemo(() => buildRoleNameMap(data.snapshot), [data.snapshot]);
   const supervision = useMemo(
@@ -95,20 +154,11 @@ export function OrcaSidebar({
     return activeDepts.filter(d => {
       if (d.name.toLowerCase().includes(q) || d.charter.toLowerCase().includes(q)) return true;
       if (d.head.profile.title.toLowerCase().includes(q)) return true;
-      return d.specialists.some(s => s.profile.title.toLowerCase().includes(q));
+      return d.specialists.some(s => s.status === "active" && s.profile.title.toLowerCase().includes(q));
     });
   }, [activeDepts, q]);
 
-  const filteredArtifacts = useMemo(() => {
-    const list = data.artifacts.slice(0, 12);
-    if (!q) return list;
-    return list.filter(a => {
-      const detail = data.fileDetails[a.id];
-      return a.title.toLowerCase().includes(q)
-        || (detail?.projectTitle.toLowerCase().includes(q) ?? false);
-    });
-  }, [data.artifacts, data.fileDetails, q]);
-
+  const fileTotalCount = data.artifacts.length + data.importedFiles.length;
   const activeSeg = piSession.segments.find(s => s.active) ?? piSession.segments[0] ?? null;
 
   return (
@@ -165,6 +215,19 @@ export function OrcaSidebar({
               <span className="orca-side-row-title">成长与复盘</span>
             </span>
             {pendingLearnCount > 0 && <span className="orca-side-badge tabular">{pendingLearnCount}</span>}
+          </button>
+
+          <button
+            type="button"
+            className={`orca-side-row${activeTabId === "view:files" ? " is-active" : ""}`}
+            data-side-entry="files"
+            onClick={onOpenFiles}
+          >
+            <span className="orca-side-row-left">
+              <FilesIcon />
+              <span className="orca-side-row-title">文件</span>
+            </span>
+            {fileTotalCount > 0 && <span className="orca-side-badge is-muted tabular">{fileTotalCount}</span>}
           </button>
         </div>
 
@@ -279,13 +342,45 @@ export function OrcaSidebar({
 
           {filteredDepts.map(dept => {
             const members = [dept.head, ...dept.specialists.filter(s => s.status === "active")];
+            const collapsed = !q && collapsedDepts.has(dept.id);
+            const deptWs = departmentWorkspaces[dept.id];
+            const deptHasWarn = members.some(r => {
+              const sc = data.scenes[r.id];
+              const sup = supervision.byRole[r.id];
+              const needsTakeover = Boolean(sc?.awaitingTakeover && sc.liveBrowser?.state !== "human_control");
+              return needsTakeover || Boolean(sup && sup.activeIncidents.length > 0);
+            });
+            const deptWorking = members.some(r => data.scenes[r.id]?.status === "working");
             return (
               <div key={dept.id} data-side-dept={dept.id}>
-                <div className="orca-dept-group-title">
-                  <span>{dept.name}</span>
-                  <span className="tabular">{members.length} 位</span>
-                </div>
-                {members.map(role => {
+                <button
+                  type="button"
+                  className="orca-dept-group-toggle"
+                  aria-expanded={!collapsed}
+                  data-dept-toggle={dept.id}
+                  onClick={() => toggleDeptCollapsed(dept.id)}
+                >
+                  <span className="orca-dept-toggle-left">
+                    <span className="orca-dept-chevron" aria-hidden="true">{collapsed ? "▸" : "▾"}</span>
+                    <span className="orca-dept-name">{dept.name}</span>
+                    {deptWs && (
+                      <span className="orca-dept-ws-tag" title={deptWs} data-dept-workspace={dept.id}>
+                        📁 {formatWorkspaceBasename(deptWs)}
+                      </span>
+                    )}
+                  </span>
+                  <span className="orca-dept-toggle-right">
+                    {collapsed && (
+                      deptHasWarn ? (
+                        <span className="dot warn" aria-label="组内有待处理异常" />
+                      ) : deptWorking ? (
+                        <span className="orca-ring-spin" aria-hidden="true" />
+                      ) : null
+                    )}
+                    <span className="tabular">{members.length} 位</span>
+                  </span>
+                </button>
+                {!collapsed && members.map(role => {
                   const tabId = `role:${role.id}` as const;
                   const sc = data.scenes[role.id];
                   const sup = supervision.byRole[role.id];
@@ -339,55 +434,6 @@ export function OrcaSidebar({
                 ))}
               </div>
             </details>
-          )}
-        </section>
-
-        <section className="orca-side-section" aria-label="项目与工作区">
-          <div className="orca-side-head">
-            <span>项目与工作区</span>
-            <button
-              type="button"
-              className="orca-side-add"
-              title="查看全部文件"
-              aria-label="查看全部文件"
-              onClick={onOpenFiles}
-            >
-              ⋯
-            </button>
-          </div>
-          {filteredArtifacts.length === 0 ? (
-            <button type="button" className="orca-side-row" onClick={onOpenFiles}>
-              <span className="orca-side-row-left">
-                <FilesIcon />
-                <span className="orca-side-row-sub">暂无交付成品，点此看参考文件</span>
-              </span>
-            </button>
-          ) : (
-            filteredArtifacts.map(art => {
-              const detail = data.fileDetails[art.id];
-              return (
-                <button
-                  key={art.id}
-                  type="button"
-                  className="orca-side-row"
-                  data-side-artifact={art.id}
-                  onClick={() => onOpenArtifactSplit(art.id)}
-                >
-                  <span className="orca-side-row-left">
-                    <FilesIcon />
-                    <span className="orca-side-row-text">
-                      <span className="orca-side-row-title">{art.title}</span>
-                      <span className="orca-side-row-sub">
-                        {detail?.projectTitle ?? `第 ${art.version} 版`}
-                      </span>
-                    </span>
-                  </span>
-                  <span className="tabular" style={{ fontSize: 10.5, color: "var(--text-tertiary)" }}>
-                    v{art.version}
-                  </span>
-                </button>
-              );
-            })
           )}
         </section>
       </div>

@@ -49,6 +49,7 @@ export interface TeamProvisionDraft {
   readonly headModelRoute: ModelPick;
   readonly headSkillRefs: readonly string[];
   readonly headToolCaps: readonly string[];
+  readonly workspaceDir?: string | null;
   readonly members: readonly ProvisionMemberDraft[];
 }
 
@@ -239,6 +240,7 @@ export function createDraftFromTemplate(
     headModelRoute: pickTemplateModel(channels, fallbackModel, "primary", spec.headThinkingHint),
     headSkillRefs: [],
     headToolCaps: [...spec.headToolCaps],
+    workspaceDir: null,
     members: spec.members.map(m => ({
       draftId: nextMemberDraftId(m.key),
       title: m.title,
@@ -319,6 +321,8 @@ export function parseResponsibilityLines(raw: string, fallback: string): readonl
   return lines.length > 0 ? lines : [fallback.trim()].filter(Boolean);
 }
 
+const ABS_WORKSPACE_PATH_RE = /^(?:\/|~\/|[A-Za-z]:[\\/])/;
+
 export function validateTeamProvisionDraft(
   draft: TeamProvisionDraft,
   hasEnabledModels: boolean,
@@ -331,6 +335,10 @@ export function validateTeamProvisionDraft(
   }
   if (!hasEnabledModels) {
     return "请先在「设置 › 模型与连接」勾选启用至少一个模型。";
+  }
+  const wsDir = draft.workspaceDir?.trim();
+  if (wsDir && !ABS_WORKSPACE_PATH_RE.test(wsDir)) {
+    return "专属工作区目录请填写完整绝对路径（如 /Users/你/projects/app 或 ~/projects/app），或留空自动新建独立目录。";
   }
   if (draft.members.length > MAX_PROVISION_MEMBERS) {
     return `初始专职成员最多预配 ${MAX_PROVISION_MEMBERS} 位，其余可在小组页随时补加。`;

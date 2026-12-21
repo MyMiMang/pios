@@ -98,6 +98,13 @@ export function closeTaskIncidents(l: Ledger, taskId: TaskId, note: string | nul
   }
 }
 
+export function closeOwnerTaskIncidents(l: Ledger, taskId: TaskId, note: string | null) {
+  for (const item of listIncidents(l, { taskId, activeOnly: true })) {
+    if (item.kind === "unknown_effects" && run(l, item.runId).pendingUnknownEffects.length > 0) continue;
+    closeIncident(l, item, note);
+  }
+}
+
 export function closeRunIncidents(l: Ledger, runId: RunId, kind: IncidentKind, note: string) {
   for (const row of all(l, "SELECT * FROM incidents WHERE run_id=? AND kind=? AND state!='resolved'", runId, kind))
     closeIncident(l, incidentRow(row), note);
