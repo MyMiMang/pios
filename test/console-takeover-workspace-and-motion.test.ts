@@ -130,7 +130,7 @@ export const renderAgentChat = ({ mode, role, snapshot, initialHistory, toolTrac
 
 export const renderChatRoutesCard = (channels, mainModel, routes) =>
   renderToStaticMarkup(createElement(SettingsChatRoutesCard, {
-    channels, mainModel, routes, busy: false, onSave: async () => true,
+    channels, mainModel, routes, busy: false, onSelectMainModel: () => {}, onSave: async () => true,
   }));
 
 export const renderGrowthView = (data, diagnoses, initialLeftTab) =>
@@ -529,10 +529,14 @@ test("SettingsChatRoutesCard uses custom popovers without <select>, and GrowthVi
     effective: { front: { provider: "api", model: "gemini-3-flash", thinking: "low", fast: false }, brain: SAMPLE_MODEL },
   });
   assert.match(routesHtml, /data-settings-chat-routes="true"/);
+  assert.match(routesHtml, /data-chat-route-row="front"/);
+  assert.match(routesHtml, /data-chat-route-row="brain"/);
+  assert.doesNotMatch(routesHtml, /data-chat-route-row="main"/);
   assert.match(routesHtml, /data-route-picker="front"/);
   assert.match(routesHtml, /data-route-picker="brain"/);
-  assert.match(routesHtml, /data-route-reset="front"/);
-  assert.match(routesHtml, /跟随主模型/);
+  assert.doesNotMatch(routesHtml, /data-route-reset="front"/);
+  assert.match(routesHtml, /日常主力/);
+  assert.match(routesHtml, /当前同前台/);
   assert.doesNotMatch(routesHtml, /<select\b/i);
 
   const base = emptyHostSnapshot();

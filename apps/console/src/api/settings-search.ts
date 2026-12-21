@@ -18,7 +18,7 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
   { id: "full-access", title: "完整访问权限（一键完全权限）", pathLabel: "常规 › 权限与确认", keywords: "完全权限 完整访问 权限 放行 免确认 安全 护栏 外发 改原件", tab: "general", focusFullAccess: true },
   { id: "routines", title: "定时任务与例行汇总", pathLabel: "常规 › 定时任务", keywords: "定时任务 定时 例行 routine 每日 每周 周期 自动化", tab: "general" },
   { id: "voice", title: "语音朗读与语音输入", pathLabel: "常规 › 语音", keywords: "语音 朗读 识别 麦克风 tts stt 声音", tab: "general" },
-  { id: "chat-routes", title: "派司主模型 / 前台快模型 / 总控大脑分流", pathLabel: "模型与连接 › 模型与分流", keywords: "主模型 前台 快模型 总控大脑 强模型 分流 思考等级 加速 routing", tab: "models", modelsSubTab: "models" },
+  { id: "chat-routes", title: "前台快模型 / 总控大脑强模型", pathLabel: "模型与连接 › 模型与分流", keywords: "前台 快模型 总控大脑 强模型 主模型 分流 思考等级 加速 routing", tab: "models", modelsSubTab: "models" },
   { id: "api-channels", title: "直连 API 渠道与服务商预设", pathLabel: "模型与连接 › 模型与分流", keywords: "api 渠道 密钥 key openai anthropic claude gemini deepseek openrouter siliconflow qwen 通义千问 kimi 月之暗面 glm 智谱 grok xai ollama lmstudio 中转", tab: "models", modelsSubTab: "models" },
   { id: "cli-accounts", title: "官方订阅工具账号与额度（反重力 / Codex / Claude / OpenCode）", pathLabel: "模型与连接 › 账号与额度", keywords: "官方 订阅 账号 额度 反重力 antigravity codex claude code opencode 切号 冷却 登录 安装", tab: "models", modelsSubTab: "accounts" },
   { id: "proxies", title: "固定代理与出口节点", pathLabel: "模型与连接 › 固定代理", keywords: "代理 固定代理 proxy http socks5 出口 节点 翻墙", tab: "models", modelsSubTab: "proxies" },

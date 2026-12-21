@@ -42,6 +42,7 @@ interface ChatViewProps {
   readonly piSession: PiSessionActions;
   readonly phase3: Phase3Actions;
   readonly channels: readonly ChannelOption[];
+  readonly frontModel?: ModelPick | undefined;
   readonly prompts: readonly PromptTemplateView[];
   readonly replyMissionId: MissionId | null;
   readonly importBusyKey: string | null;
@@ -86,6 +87,7 @@ export function ChatView({
   piSession,
   phase3,
   channels,
+  frontModel,
   prompts,
   replyMissionId,
   importBusyKey,
@@ -154,7 +156,7 @@ export function ChatView({
     void dropIngestRef.current?.(Array.from(list));
   };
 
-  const gmRoute = data.snapshot.executive.profile.modelRoute;
+  const gmRoute = frontModel ?? data.snapshot.executive.profile.modelRoute;
   const execRoleId = data.snapshot.executive.id;
   const roleNames = buildRoleNameMap(data.snapshot);
   const currentSegmentId = data.snapshot.company.segmentId;

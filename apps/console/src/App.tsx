@@ -99,11 +99,11 @@ export function App() {
   const isOrgModal = Boolean(app.modal && ORG_MODAL_KINDS.has(app.modal.kind));
 
   const activeTab = ws.activeTab;
-  const brainPick = app.coordination.chatRoutes?.effective.brain ?? data.snapshot.executive.profile.modelRoute;
+  const effectiveFrontRoute = app.coordination.chatRoutes?.front ?? data.snapshot.executive.profile.modelRoute;
+  const brainPick = app.coordination.chatRoutes?.brain ?? effectiveFrontRoute;
   const brainModelLabel = formatFullModelDisplay(brainPick, app.executiveChannels);
 
   const findRoleEntry = (roleId: RoleId) => findRoleInDepartments(data.snapshot.departments, roleId);
-
   const openRoleTab = (roleId: RoleId) => {
     const entry = findRoleEntry(roleId);
     app.setSelectedRoleId(roleId);
@@ -118,44 +118,30 @@ export function App() {
 
   const openBrainTab = () => ws.openTab({ id: "chat:brain", kind: "brain", title: "总控大脑" });
   const openAutomationTab = () => ws.openTab({ id: "view:automation", kind: "automation", title: "定时与自动化" });
-  const openGrowthTab = () => {
-    ws.openTab({ id: "view:growth", kind: "growth", title: "成长与复盘" });
-    if (!isDemo) void app.refreshProjection();
-  };
-  const openFilesTab = () => {
-    ws.openTab({ id: "view:files", kind: "files", title: "全部文件" });
-    if (!isDemo) void app.refreshProjection();
-  };
+  const openGrowthTab = () => { ws.openTab({ id: "view:growth", kind: "growth", title: "成长与复盘" }); if (!isDemo) void app.refreshProjection(); };
+  const openFilesTab = () => { ws.openTab({ id: "view:files", kind: "files", title: "全部文件" }); if (!isDemo) void app.refreshProjection(); };
 
   const openSettings = (tab: "general" | "models" | "tools" = "general", modelsSub: ModelsTopSegment = "models") => {
-    setModelsSubTabPref(modelsSub);
-    app.setSettingsTab(tab);
-    app.setSettingsOpen(true);
-    app.setDrawerOpen(false);
+    setModelsSubTabPref(modelsSub); app.setSettingsTab(tab); app.setSettingsOpen(true); app.setDrawerOpen(false);
     if (!isDemo) void app.refreshProjection();
   };
+  const handleOpenArtifactSplit = (id: ArtifactId) => { app.setSelectedArtifactId(id); ws.openSplitPane("artifact"); };
+  const handleOpenImportSplit = (id: string) => { app.setSelectedImportId(id); ws.openSplitPane("import"); };
 
-  const handleOpenArtifactSplit = (id: ArtifactId) => {
-    app.setSelectedArtifactId(id);
-    ws.openSplitPane("artifact");
-  };
-
-  const handleOpenImportSplit = (id: string) => {
-    app.setSelectedImportId(id);
-    ws.openSplitPane("import");
+  const handleSelectFrontModel = (pick: ModelPick) => {
+    void (async () => {
+      await app.configureExecutive(pick);
+      const latest = app.coordination.chatRoutes ?? await app.coordination.refreshChatRoutes();
+      if (latest?.front) await app.coordination.saveChatRoutes({ front: null });
+      else if (app.coordination.chatRoutes) void app.coordination.refreshChatRoutes();
+    })();
   };
 
   const handleRoleQuickModel = (roleId: RoleId, pick: ModelPick) => {
     const entry = findRoleEntry(roleId);
     if (!entry) return;
-    if (isDemo) {
-      void app.swapRoleModel(roleId, pick);
-      return;
-    }
-    void app.toolsAdmin.updateRole(roleId, entry.role.rev, {
-      ...entry.role.profile,
-      modelRoute: pick,
-    });
+    if (isDemo) { void app.swapRoleModel(roleId, pick); return; }
+    void app.toolsAdmin.updateRole(roleId, entry.role.rev, { ...entry.role.profile, modelRoute: pick });
   };
 
   const handleSplitFeedback = async (msg: string): Promise<boolean> => {
@@ -213,7 +199,7 @@ export function App() {
             themePref={app.themePref}
             onSelectTab={app.setSettingsTab}
             onClose={() => app.setSettingsOpen(false)}
-            onSelectExecutiveModel={pick => void app.configureExecutive(pick)}
+            onSelectExecutiveModel={handleSelectFrontModel}
             onToggleSetting={k => void app.toggleSetting(k)}
             onToggleToolSwitch={k => void app.toggleToolPolicySwitch(k)}
             onSetTheme={pref => app.setTheme(pref)}
@@ -316,10 +302,11 @@ export function App() {
                     showWorkTray={!ws.sidebarOpen || ws.isNarrow}
                     hideMobileDesktopBtn
                     channels={app.executiveChannels}
+                    frontModel={effectiveFrontRoute}
                     prompts={app.piSettings.prompts}
                     replyMissionId={app.replyMissionId}
                     importBusyKey={app.toolsAdmin.busyKey}
-                    onSelectExecutiveModel={pick => void app.configureExecutive(pick)}
+                    onSelectExecutiveModel={handleSelectFrontModel}
                     onSend={(text, artifactIds, importedFiles) => app.submitChat(text, artifactIds, importedFiles)}
                     onImportLocalFile={app.toolsAdmin.importLocalFile}
                     onRemoveImport={app.toolsAdmin.removeImportFile}
@@ -515,6 +502,7 @@ export function App() {
                   piSession={app.piSession}
                   workbenchTab={activeTab}
                   selectedRoleId={app.selectedRoleId}
+                  frontModel={effectiveFrontRoute}
                   brainModel={brainPick}
                   chatRoutesReady={Boolean(app.coordination.chatRoutes)}
                   chatRoutesBusy={app.coordination.routesBusy}
@@ -530,7 +518,7 @@ export function App() {
                   onPauseMission={id => void app.pauseMission(id)}
                   onResumeMission={id => void app.resumeMission(id)}
                   onOpenDesktopSettings={() => openSettings("tools")}
-                  onSelectExecutiveModel={pick => void app.configureExecutive(pick)}
+                  onSelectExecutiveModel={handleSelectFrontModel}
                   onSelectBrainModel={pick => void app.coordination.saveChatRoutes({ brain: pick })}
                   onSelectRoleModel={handleRoleQuickModel}
                   onOpenCreateDept={() => app.setModal({ kind: "createDept" })}

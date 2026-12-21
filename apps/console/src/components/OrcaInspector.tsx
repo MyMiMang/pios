@@ -44,6 +44,7 @@ interface OrcaInspectorProps {
   readonly piSession: PiSessionActions;
   readonly workbenchTab: WorkbenchTab;
   readonly selectedRoleId: RoleId | null;
+  readonly frontModel?: ModelPick | undefined;
   readonly brainModel: ModelPick;
   readonly chatRoutesReady?: boolean | undefined;
   readonly chatRoutesBusy?: boolean | undefined;
@@ -84,6 +85,7 @@ export function OrcaInspector({
   piSession,
   workbenchTab,
   selectedRoleId,
+  frontModel,
   brainModel,
   chatRoutesReady = true,
   chatRoutesBusy = false,
@@ -196,7 +198,7 @@ export function OrcaInspector({
         subtitle: `${activeRoleEntry.dept.name} · ${activeRoleEntry.role.kind === "head" ? "小组组长" : "小组成员"}`,
         model: activeRoleEntry.role.profile.modelRoute,
       }
-      : { kind: "exec", title: "派司（主助理）", subtitle: "主对话与总协调入口", model: data.snapshot.executive.profile.modelRoute };
+      : { kind: "exec", title: "派司（主助理）", subtitle: "主对话与总协调入口", model: frontModel ?? data.snapshot.executive.profile.modelRoute };
 
   const roleReadOnly = configTarget.kind === "role"
     && (!activeRoleEntry || activeRoleEntry.role.status !== "active" || activeRoleEntry.dept.lifecycle === "archived");

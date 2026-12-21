@@ -527,7 +527,7 @@ M7a 只交后端。M7b 在首次引导与「设置 › 模型与渠道」共用�
   - Rust 离线门禁（`apps/desktop/src-tauri`）：`cargo test --offline` **17 / 17 通过**、`cargo clippy --all-targets --offline -- -D warnings` **0 警告**。
 - **前端无头 Chrome 8 场景视觉与交互实测（1440px 深/浅色 + 390px 窄屏）**：
   - 覆盖默认深碳色三栏主工作台、双列模型+思考深度选择浮层、并排对照分屏自动让位、成员直聊切人清空草稿、6 入口设置与 CLI 账号页、暖雪白浅色切换及 390px 窄屏，**0 控制台报错、0 页面异常、0 横向溢出、0 原生 `<select>`**。
-- **本机 `/Applications/PiOS.app` 实机验收（SHA-256 `3e8f2e9d...`）**：已通过 6 大套件全链路实测（Hindsight 1.3.0 本机就绪、反重力↔直连 API 4 轮互切连贯、大脑历史隔离、自动记忆召回、私有 MCP 双引擎实调、分流路由持久化）以及中转站 `dengdengyun` 实机多档思考实测（已存渠道零重配直接开放 `默认/低/中/高/极高`，`gpt-6.3-astra` 实测 `null/low/high/xhigh` 全通过且非法档 `ultra` 正常拒止；`deepseek-v4.1-flash-1017` 当次受中转上游 5xx 临时不可用影响）。
+- **本机 `/Applications/PiOS.app` 实机验收（SHA-256 `90a94651...`）**：已通过 6 大套件全链路实测（Hindsight 1.3.0 本机就绪、反重力↔直连 API 4 轮互切连贯、大脑历史隔离、自动记忆召回、私有 MCP 双引擎实调、分流路由持久化）、中转站 `dengdengyun` 实机多档思考实测（已存渠道零重配直接开放 `默认/低/中/高/极高`，`gpt-6.3-astra` 实测 `null/low/high/xhigh` 全通过且非法档 `ultra` 正常拒止；`deepseek-v4.1-flash-1017` 当次受中转上游 5xx 临时不可用影响），以及两栏模型分流（前台快模型 + 总控大脑强模型）统一选模同步的无头 Chrome 实拍复检与最新安装包健康启动复核。
 
 ### 3. 未验证边界与后续待办
 - **尚未验证**：真实 macOS WKWebView 手点系统选目录/保存/隐私跳转弹窗、本机麦克风实录转写、未在本机登录的付费 CLI 在线长会话、飞书/Telegram 外网实发、Windows/Linux 实机、Apple Developer 正式签名与公证。完整路线图与永久取消项见 [ROADMAP.md](ROADMAP.md)。

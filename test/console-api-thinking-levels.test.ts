@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { createServer, type ViteDevServer } from "vite";
 import type {
-  ApiChannelKind, ChannelDefinition, DiscoveredModel, ModelDefinition, ModelPick, RuntimeView,
+  ApiChannelKind, ChannelDefinition, ChatLane, ChatRouteSettings, ChatRoutesView,
+  DiscoveredModel, ModelDefinition, ModelPick, RuntimeView,
 } from "@pios/contracts";
 import {
   apiStandardThinkingLevels, deriveExecutiveModelCatalog, type ChannelOption,
@@ -17,6 +19,15 @@ interface ApiThinkingHarness {
   readonly renderPicker: (channels: readonly ChannelOption[], current: ModelPick) => string;
   readonly sanitizeModelPick: (channels: readonly ChannelOption[], pick: ModelPick) => ModelPick;
   readonly renderEditor: (channel: ChannelDefinition, runtimeView: RuntimeView) => string;
+  readonly renderChatRoutes: (channels: readonly ChannelOption[], mainModel: ModelPick, routes: ChatRoutesView | null) => string;
+  readonly resolveChatRouteSelection: (params: {
+    readonly lane: ChatLane;
+    readonly pick: ModelPick;
+    readonly routes: ChatRoutesView | null;
+    readonly busy: boolean;
+    readonly onSelectFrontModel?: ((next: ModelPick) => void) | undefined;
+    readonly onSave: (next: Partial<Pick<ChatRouteSettings, "front" | "brain">>) => Promise<boolean>;
+  }) => "front" | "brain" | "noop";
 }
 
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
@@ -28,6 +39,9 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ApiChannelEditor } from "/src/components/ApiChannelEditor.tsx";
 import { ModelPickerPopover, sanitizeModelPick as sanitizePickFn } from "/src/components/ModelPickerPopover.tsx";
+import {
+  resolveChatRouteSelection as resolveRouteFn, SettingsChatRoutesCard,
+} from "/src/components/SettingsChatRoutesCard.tsx";
 
 const noopAsync = async () => false;
 const modelActions = {
@@ -53,6 +67,13 @@ export const renderEditor = (channel, runtimeView) =>
   renderToStaticMarkup(createElement(ApiChannelEditor, {
     channel, runtimeView, actions: modelActions, onClose: () => {},
   }));
+
+export const renderChatRoutes = (channels, mainModel, routes) =>
+  renderToStaticMarkup(createElement(SettingsChatRoutesCard, {
+    channels, mainModel, routes, busy: false, onSelectMainModel: () => {}, onSave: async () => true,
+  }));
+
+export const resolveChatRouteSelection = resolveRouteFn;
 `;
 
 let server: ViteDevServer;
@@ -330,4 +351,65 @@ test("ApiChannelEditor renders protocol-appropriate thinking controls without na
   checkKind("openai-compatible", "https://relay.example.com/v1/chat/completions", ["minimal", "low", "medium", "high", "xhigh"]);
   checkKind("anthropic", "https://api.anthropic.com/v1/messages", ["low", "medium", "high", "max"]);
   checkKind("gemini", "https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent", ["minimal", "low", "medium", "high"]);
+});
+
+test("SettingsChatRoutesCard renders strictly 2 lanes and routes front picks through unified front callback", () => {
+  const channels: readonly ChannelOption[] = [{
+    id: "relay", name: "中转站", note: "", kind: "openai-compatible",
+    models: [
+      { id: "fast-m", name: "Fast M", shortName: "Fast M", desc: "", thinkingLevels: ["low", "high"], defaultThinking: null, allowDefaultThinking: true, supportsFast: false },
+      { id: "brain-m", name: "Brain M", shortName: "Brain M", desc: "", thinkingLevels: ["low", "high"], defaultThinking: null, allowDefaultThinking: true, supportsFast: false },
+    ],
+  }];
+  const mainPick: ModelPick = { provider: "relay", model: "fast-m", thinking: null, fast: false };
+  const brainPick: ModelPick = { provider: "relay", model: "brain-m", thinking: "high", fast: false };
+
+  const customBrainHtml = api.renderChatRoutes(channels, mainPick, {
+    rev: 4, front: null, brain: brainPick, effective: { front: mainPick, brain: brainPick },
+  });
+  const rowMatches = customBrainHtml.match(/data-chat-route-row="[a-z]+"/g) ?? [];
+  assert.deepEqual(rowMatches, ['data-chat-route-row="front"', 'data-chat-route-row="brain"']);
+  assert.match(customBrainHtml, /对话模型与智能分流/);
+  assert.match(customBrainHtml, /日常主力/);
+  assert.match(customBrainHtml, /独立强模型/);
+  assert.match(customBrainHtml, /data-route-reset="brain"/);
+  assert.match(customBrainHtml, /同前台/);
+  assert.doesNotMatch(customBrainHtml, /data-route-reset="front"/);
+  assert.doesNotMatch(customBrainHtml, /派司主模型/);
+
+  // Front selection invokes unified callback and never writes split front route directly
+  const frontCalls: ModelPick[] = [];
+  const saveCalls: Partial<Pick<ChatRouteSettings, "front" | "brain">>[] = [];
+  const resFront = api.resolveChatRouteSelection({
+    lane: "front",
+    pick: brainPick,
+    routes: null,
+    busy: false,
+    onSelectFrontModel: p => frontCalls.push(p),
+    onSave: async patch => { saveCalls.push(patch); return true; },
+  });
+  assert.equal(resFront, "front");
+  assert.deepEqual(frontCalls, [brainPick]);
+  assert.equal(saveCalls.length, 0);
+
+  // Brain selection blocks while routes=null, then saves only { brain } when loaded
+  assert.equal(api.resolveChatRouteSelection({
+    lane: "brain", pick: brainPick, routes: null, busy: false,
+    onSelectFrontModel: p => frontCalls.push(p),
+    onSave: async patch => { saveCalls.push(patch); return true; },
+  }), "noop");
+  assert.equal(api.resolveChatRouteSelection({
+    lane: "brain", pick: brainPick,
+    routes: { rev: 4, front: null, brain: null, effective: { front: mainPick, brain: mainPick } },
+    busy: false,
+    onSelectFrontModel: p => frontCalls.push(p),
+    onSave: async patch => { saveCalls.push(patch); return true; },
+  }), "brain");
+  assert.deepEqual(saveCalls, [{ brain: brainPick }]);
+
+  // App.tsx wires unified handleSelectFrontModel & clears legacy front override
+  const appSrc = readFileSync(join(consoleRoot, "src/App.tsx"), "utf8");
+  assert.match(appSrc, /handleSelectFrontModel/);
+  assert.match(appSrc, /saveChatRoutes\(\{\s*front:\s*null\s*\}\)/);
+  assert.match(appSrc, /frontModel=\{effectiveFrontRoute\}/);
 });

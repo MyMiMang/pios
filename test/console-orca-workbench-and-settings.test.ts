@@ -526,9 +526,12 @@ test("P1 regressions: import-only split fallback, archived config lock, sanitize
   assert.match(busyPickerHtml, /disabled=""[^>]*data-model="m-pro"/);
   assert.match(busyPickerHtml, /disabled=""[^>]*data-mp-effort="low"/);
 
-  // 5. SettingsChatRoutesCard disables front/brain pickers when routes=null, and mergeChatRoutePatch never wipes peer lane
+  // 5. SettingsChatRoutesCard renders strictly 2 rows (front & brain), disables brain when routes=null, and mergeChatRoutePatch never wipes peer lane
   const routesLoadingHtml = api.renderChatRoutesCard(null, false);
-  assert.match(routesLoadingHtml, /data-route-picker="front"[^>]*disabled=""/);
+  assert.match(routesLoadingHtml, /data-chat-route-row="front"/);
+  assert.match(routesLoadingHtml, /data-chat-route-row="brain"/);
+  assert.doesNotMatch(routesLoadingHtml, /data-chat-route-row="main"/);
+  assert.doesNotMatch(routesLoadingHtml, /data-route-picker="front"[^>]*disabled=""/);
   assert.match(routesLoadingHtml, /data-route-picker="brain"[^>]*disabled=""/);
   assert.match(routesLoadingHtml, /加载中…/);
 
