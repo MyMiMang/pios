@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import {
   CLI_KINDS, type ChatRouteSettings, type ChatRoutesView, type CliStatus, type Company,
-  type ModelRef, type RoleView, type RuntimeView,
+  type ModelPick, type ModelRef, type RoleView, type RuntimeView,
 } from "@pios/contracts";
 import { deriveExecutiveModelCatalog, isCliChannelKind } from "../api/catalog.ts";
 import type { ModelWorkbenchActions } from "../state/useModelWorkbenchActions.ts";
@@ -14,8 +14,7 @@ import { SettingsAllowedModelsCard } from "./SettingsAllowedModelsCard.tsx";
 import { SettingsChatRoutesCard } from "./SettingsChatRoutesCard.tsx";
 import { SettingsProxiesCard } from "./SettingsProxiesCard.tsx";
 
-export type ModelsTopSegment = "models" | "proxies" | "channels";
-type ModelsSubTab = "api" | "cli";
+export type ModelsTopSegment = "models" | "accounts" | "proxies" | "channels";
 
 interface SettingsModelsPanelProps {
   readonly subTab: ModelsTopSegment;
@@ -28,7 +27,8 @@ interface SettingsModelsPanelProps {
   readonly phase3: Phase3Actions;
   readonly chatRoutes?: ChatRoutesView | null | undefined;
   readonly routesBusy?: boolean | undefined;
-  readonly onSaveChatRoutes?: ((next: Pick<ChatRouteSettings, "front" | "brain">) => Promise<boolean>) | undefined;
+  readonly onSelectMainModel?: ((pick: ModelPick) => void) | undefined;
+  readonly onSaveChatRoutes?: ((next: Partial<Pick<ChatRouteSettings, "front" | "brain">>) => Promise<boolean>) | undefined;
 }
 
 export function SettingsModelsPanel({
@@ -42,9 +42,9 @@ export function SettingsModelsPanel({
   phase3,
   chatRoutes = null,
   routesBusy = false,
+  onSelectMainModel,
   onSaveChatRoutes,
 }: SettingsModelsPanelProps) {
-  const [activeTab, setActiveTab] = useState<ModelsSubTab>("api");
   const [showAddApi, setShowAddApi] = useState(false);
 
   const allowedModelKeys = useMemo(
@@ -56,6 +56,8 @@ export function SettingsModelsPanel({
     [runtimeView, company.allowedModels],
   );
   const execModelKey = `${executive.profile.modelRoute.provider}\0${executive.profile.modelRoute.model}`;
+  const readyCliCount = cliStatus ? CLI_KINDS.filter(k => cliStatus[k].installed).length : 0;
+  const apiCount = runtimeView ? runtimeView.channels.filter(c => !isCliChannelKind(c.kind)).length : 0;
 
   const topHeader = (
     <>
@@ -63,7 +65,7 @@ export function SettingsModelsPanel({
         <div>
           <h1>模型与连接</h1>
           <p className="settings-sub">
-            一站管理 API 渠道、官方订阅工具、固定代理与外部通知渠道；所有密钥写入后均不回显。
+            一站管理主模型分流、API 渠道、官方订阅账号与额度、固定代理与外部通知渠道；所有密钥写入后永不回显。
           </p>
         </div>
       </div>
@@ -78,7 +80,18 @@ export function SettingsModelsPanel({
           data-models-top-tab="models"
           onClick={() => onChangeSubTab("models")}
         >
-          模型与账号
+          模型与分流{apiCount > 0 ? ` (${apiCount})` : ""}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          className="seg-btn"
+          aria-selected={subTab === "accounts"}
+          aria-pressed={subTab === "accounts"}
+          data-models-top-tab="accounts"
+          onClick={() => onChangeSubTab("accounts")}
+        >
+          账号与额度{readyCliCount > 0 ? ` (${readyCliCount}/4)` : ""}
         </button>
         <button
           type="button"
@@ -124,9 +137,6 @@ export function SettingsModelsPanel({
     );
   }
 
-  const apiCount = runtimeView.channels.filter(c => !isCliChannelKind(c.kind)).length;
-  const readyCliCount = cliStatus ? CLI_KINDS.filter(k => cliStatus[k].installed).length : 0;
-
   const toggleCompanyModel = async (provider: string, model: string) => {
     const key = `${provider}\0${model}`;
     if (key === execModelKey) return;
@@ -142,99 +152,71 @@ export function SettingsModelsPanel({
     <>
       {topHeader}
 
-      {subTab === "proxies" ? (
+      {subTab === "proxies" && (
         <SettingsProxiesCard runtimeView={runtimeView} actions={actions} />
-      ) : (
-        <>
-          <div className="models-subtabs" role="tablist" aria-label="模型来源分类">
-            <button
-              type="button"
-              role="tab"
-              id="tab-models-api"
-              className="models-subtab"
-              aria-selected={activeTab === "api"}
-              onClick={() => setActiveTab("api")}
-            >
-              <span>直连 / 自定义 API</span>
-              <span className="tag tabular">{apiCount} 个渠道</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              id="tab-models-cli"
-              className="models-subtab"
-              aria-selected={activeTab === "cli"}
-              onClick={() => setActiveTab("cli")}
-            >
-              <span>官方订阅工具</span>
-              <span className={`tag tabular${readyCliCount > 0 ? " tag-ok" : ""}`}>
-                {readyCliCount} / 4 已就绪
-              </span>
-            </button>
-          </div>
+      )}
 
+      {subTab === "accounts" && (
+        <div role="tabpanel" className="models-tabpanel" data-models-panel="accounts">
+          <CliToolsSection
+            runtimeView={runtimeView}
+            cliStatus={cliStatus}
+            actions={actions}
+            allowedModelKeys={allowedModelKeys}
+            execModelKey={execModelKey}
+            onToggleCompanyModel={toggleCompanyModel}
+          />
+        </div>
+      )}
+
+      {subTab === "models" && (
+        <div role="tabpanel" className="models-tabpanel" data-models-panel="models">
           {onSaveChatRoutes && (
             <SettingsChatRoutesCard
               channels={routeChannels}
               mainModel={executive.profile.modelRoute}
               routes={chatRoutes}
               busy={routesBusy}
+              onSelectMainModel={onSelectMainModel}
               onSave={onSaveChatRoutes}
             />
           )}
 
-          {activeTab === "api" && (
-            <div role="tabpanel" aria-labelledby="tab-models-api" className="models-tabpanel">
-              <section className="set-card" id="settings-channels-card">
-                <div className="set-card-title">
-                  <span>已保存的 API 渠道</span>
-                  <button
-                    type="button"
-                    id="btn-add-channel"
-                    className={`btn btn-sm ${showAddApi ? "btn-ghost" : "btn-primary"}`}
-                    onClick={() => setShowAddApi(v => !v)}
-                  >
-                    {showAddApi ? "收起新增面板" : "+ 新增 API 渠道"}
-                  </button>
-                </div>
-
-                {showAddApi && (
-                  <div className="inline-form-box" style={{ padding: 16 }}>
-                    <ApiChannelComposer
-                      runtimeView={runtimeView}
-                      actions={actions}
-                      showEnableToggle
-                      onSaved={() => setShowAddApi(false)}
-                      onCancel={() => setShowAddApi(false)}
-                    />
-                  </div>
-                )}
-
-                <ApiChannelsManager runtimeView={runtimeView} actions={actions} />
-              </section>
-
-              <SettingsAllowedModelsCard
-                runtimeView={runtimeView}
-                company={company}
-                executive={executive}
-                actions={actions}
-              />
+          <section className="set-card" id="settings-channels-card">
+            <div className="set-card-title">
+              <span>已保存的 API 渠道</span>
+              <button
+                type="button"
+                id="btn-add-channel"
+                className={`btn btn-sm ${showAddApi ? "btn-ghost" : "btn-primary"}`}
+                onClick={() => setShowAddApi(v => !v)}
+              >
+                {showAddApi ? "收起新增面板" : "+ 新增 API 渠道"}
+              </button>
             </div>
-          )}
 
-          {activeTab === "cli" && (
-            <div role="tabpanel" aria-labelledby="tab-models-cli" className="models-tabpanel">
-              <CliToolsSection
-                runtimeView={runtimeView}
-                cliStatus={cliStatus}
-                actions={actions}
-                allowedModelKeys={allowedModelKeys}
-                execModelKey={execModelKey}
-                onToggleCompanyModel={toggleCompanyModel}
-              />
-            </div>
-          )}
-        </>
+            {showAddApi && (
+              <div className="inline-form-box" style={{ padding: 16 }}>
+                <ApiChannelComposer
+                  runtimeView={runtimeView}
+                  actions={actions}
+                  showEnableToggle
+                  onSaved={() => setShowAddApi(false)}
+                  onCancel={() => setShowAddApi(false)}
+                />
+              </div>
+            )}
+
+            <ApiChannelsManager runtimeView={runtimeView} actions={actions} />
+          </section>
+
+          <SettingsAllowedModelsCard
+            runtimeView={runtimeView}
+            company={company}
+            executive={executive}
+            actions={actions}
+          />
+        </div>
       )}
     </>
   );

@@ -1,8 +1,13 @@
+import { useEffect, useRef, useState } from "react";
 import type { McpExtensionView, ModelPick, SkillSummary } from "@pios/contracts";
-import { findCatalogModel, formatThinkingLabel, type ChannelOption } from "../api/catalog.ts";
+import {
+  findCatalogModel, formatChannelShortBadge, formatThinkingLabel, type ChannelOption,
+} from "../api/catalog.ts";
 import {
   BUILTIN_ROLE_TOOLS, formatMcpRiskBadge, formatSkillRefLabel,
 } from "../api/tools-admin-format.ts";
+import { ChevronDownIcon } from "./Icons.tsx";
+import { ModelPickerPopover } from "./ModelPickerPopover.tsx";
 
 interface RoleProfileFormFieldsProps {
   readonly channels: readonly ChannelOption[];
@@ -41,25 +46,29 @@ export function RoleProfileFormFields({
   onChangeSkills,
   onChangeTools,
 }: RoleProfileFormFieldsProps) {
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const pickerWrapRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!pickerOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (pickerWrapRef.current && e.target instanceof Node && !pickerWrapRef.current.contains(e.target)) {
+        setPickerOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setPickerOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [pickerOpen]);
+
   const currentCatalog = findCatalogModel(channels, modelRoute.provider, modelRoute.model);
-  const currentModel = currentCatalog.model;
-
   const flatModels = channels.flatMap(ch => ch.models.map(m => ({ channel: ch, model: m })));
-
-  const handleSelectModel = (provider: string, modelId: string) => {
-    const found = findCatalogModel(channels, provider, modelId).model;
-    const nextThinking = found.thinkingLevels.length > 0
-      ? (modelRoute.thinking && found.thinkingLevels.includes(modelRoute.thinking)
-        ? modelRoute.thinking
-        : (found.defaultThinking ?? found.thinkingLevels[0] ?? null))
-      : null;
-    onChangeModel({
-      provider,
-      model: modelId,
-      thinking: nextThinking,
-      fast: found.supportsFast ? modelRoute.fast : false,
-    });
-  };
 
   const toggleSkillRef = (ref: string) => {
     if (skillRefs.includes(ref)) {
@@ -88,73 +97,48 @@ export function RoleProfileFormFields({
   );
 
   const pinnedExtraSkillRefs = skillRefs.filter(ref => !skills.some(s => s.ref === ref));
+  const thinkLabel = modelRoute.thinking ? `${formatThinkingLabel(modelRoute.thinking)}思考` : null;
 
   return (
     <>
-      <div className="role-cap-box" data-role-model-picker="true">
+      <div className="role-cap-box" data-role-model-picker="true" ref={pickerWrapRef}>
         <span className="field-label" style={{ gap: 2 }}>
-          <span>选用模型（仅限已启用模型）</span>
+          <span>选用模型与思考等级（仅限已启用模型）</span>
         </span>
         {flatModels.length === 0 ? (
           <div className="notice-box warn">
             还没有启用的模型，请先去「设置 › 模型与连接」勾选启用至少一个模型后再创建或修改成员。
           </div>
         ) : (
-          <>
-            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-              {flatModels.map(({ channel, model }) => {
-                const selected = modelRoute.provider === channel.id && modelRoute.model === model.id;
-                return (
-                  <button
-                    key={`${channel.id}:${model.id}`}
-                    type="button"
-                    className={`model-card${selected ? " is-selected" : ""}`}
-                    onClick={() => handleSelectModel(channel.id, model.id)}
-                  >
-                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                      <strong>{channel.name} · {model.shortName}</strong>
-                      {selected && <span className="tag tag-ok">当前已选</span>}
-                    </div>
-                    <span style={{ fontSize: 12, color: "var(--text-secondary)" }}>{model.desc}</span>
-                  </button>
-                );
-              })}
-            </div>
-
-            {(currentModel.thinkingLevels.length > 0 || currentModel.supportsFast) && (
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap", marginTop: 4 }}>
-                {currentModel.thinkingLevels.length > 0 && (
-                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                    <span className="role-cap-group-title">思考深度</span>
-                    <div className="seg-group" role="group" aria-label="思考深度">
-                      {currentModel.thinkingLevels.map(lvl => (
-                        <button
-                          key={lvl}
-                          type="button"
-                          className="seg-btn"
-                          aria-pressed={modelRoute.thinking === lvl}
-                          onClick={() => onChangeModel({ ...modelRoute, thinking: lvl })}
-                        >
-                          {formatThinkingLabel(lvl)}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {currentModel.supportsFast && (
-                  <label className={`role-check-chip${modelRoute.fast ? " is-on" : ""}`}>
-                    <input
-                      type="checkbox"
-                      checked={modelRoute.fast}
-                      onChange={e => onChangeModel({ ...modelRoute, fast: e.target.checked })}
-                    />
-                    <span>开启响应加速</span>
-                  </label>
-                )}
-              </div>
+          <div className="mp-trigger-wrap">
+            <button
+              type="button"
+              className="mp-trigger"
+              style={{ width: "100%", justifyContent: "space-between", height: 34 }}
+              aria-haspopup="dialog"
+              aria-expanded={pickerOpen}
+              onClick={() => setPickerOpen(v => !v)}
+            >
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+                <span className="mp-ch-badge">{formatChannelShortBadge(currentCatalog.channel)}</span>
+                <span className="mp-trigger-label">{currentCatalog.model.shortName}</span>
+                {thinkLabel && <span className="mp-trigger-effort">· {thinkLabel}</span>}
+                {modelRoute.fast && currentCatalog.model.supportsFast && <span className="mp-fast-bolt">⚡</span>}
+              </span>
+              <ChevronDownIcon />
+            </button>
+            {pickerOpen && (
+              <ModelPickerPopover
+                channels={channels}
+                current={modelRoute}
+                title="选择成员模型与思考等级"
+                placement="below-left"
+                showSettingsLink={false}
+                onSelect={onChangeModel}
+                onClose={() => setPickerOpen(false)}
+              />
             )}
-          </>
+          </div>
         )}
       </div>
 

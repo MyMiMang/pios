@@ -1,23 +1,23 @@
 <!doctype html>
-<html lang="zh-CN" data-theme="light">
+<html lang="zh-CN" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="color-scheme" content="light" />
-    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%2315171A'/%3E%3Crect x='4.5' y='4.5' width='6.5' height='6.5' rx='1.5' fill='none' stroke='%23fff' stroke-width='2'/%3E%3Ccircle cx='16.5' cy='16.5' r='3' fill='none' stroke='%23fff' stroke-width='2'/%3E%3C/svg%3E" />
+    <meta name="color-scheme" content="dark" />
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%23141416'/%3E%3Crect x='4.5' y='4.5' width='6.5' height='6.5' rx='1.5' fill='none' stroke='%23ECECEF' stroke-width='2'/%3E%3Ccircle cx='16.5' cy='16.5' r='3' fill='none' stroke='%23E5A030' stroke-width='2'/%3E%3C/svg%3E" />
     <title>PiOS</title>
     <script>
       (function () {
         try {
           var saved = localStorage.getItem("pios-theme");
-          var mode = saved === "dark" || saved === "light" || saved === "system" ? saved : "light";
+          var mode = saved === "dark" || saved === "light" || saved === "system" ? saved : "dark";
           var resolved = mode === "system"
             ? (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")
             : mode;
           document.documentElement.dataset.theme = resolved;
           document.documentElement.dataset.themePref = mode;
           var meta = document.querySelector('meta[name="color-scheme"]');
-          if (meta) meta.content = mode === "system" ? "light dark" : resolved;
+          if (meta) meta.content = mode === "system" ? "dark light" : resolved;
         } catch (_e) {}
       })();
     </script>

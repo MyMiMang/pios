@@ -3,8 +3,8 @@
 ## 接手速览（新开发者 / Agent 必读第一屏）
 
 - **仓库与分支**：`https://github.com/MyMiMang/pios.git`，主分支 `main` 已与远端完全同步；产品标识 `com.pios.app`，开发版本号 `1.0.0-m1.1`（不启用自动更新）。
-- **交付状态**：**M1–M14 + Milestone C（官方无改版 Pi SDK 1.10.0）+ Phase 1–4 + 真机验收修复 + 全栈深度审计根治修复 + 架构升级第 1–3 阶段（三层监管真状态机、抗断连传输加固、42k 硬不变量、经理大成品真验收、全协议提示词缓存与检查点折叠、四大官方 CLI 同话题原生续聊、卡点主动求助与活空转看门狗升级、Git 独立分支门禁合并与一键回退、建组预配卡、透明只读成果展台及组织驾驶舱总览）**全部合流；本机已离线打包并原子替换 `/Applications/PiOS.app`（arm64 本地签名，未做 Apple 公证），后台服务与 Hindsight 1.3.0 记忆引擎均已核验健康运行。公开/未验/后续规划与永久取消项详见 [产品现状与路线图](ROADMAP.md)。
-- **最新全量门禁（Node `v24.20.0`、`PIOS_OFFLINE=1`）**：全部 80 组 Node 离线测试（**524/524** 用例 0 失败/0 跳过，含新架构第 2–4 步 SQLite v9 路由/后台异步轻任务/柔性自我诊断、专员 `pi.*` 报错容错不冻全组、主助理 `pi.missions.list`/`pi.mission.inspect`/`pi.mission.control` 透视调度、直聊完全权限解禁、全通道 `AGENTS.md`/`.pios/agents/*.md` 注入与全仓 macOS WebKit 中文输入法回车防误发）、Rust 侧车 **17/17**、Clippy **0 警告**、静态检查（524 文件 ≤ 600 行、零 `any`）、物理隔离检查（519 文件/19 签名/10 禁用端口）、全仓类型检查、前端拆包构建（首屏 `464.89 kB`，0 条 >500 kB 告警）、`stage:desktop`（零符号链接）与 `git diff --check` 全绿。
+- **交付状态**：**M1–M14 + Milestone C（官方无改版 Pi SDK 1.10.0）+ Phase 1–4 + 真机验收修复 + 架构升级第 1–4 阶段 + 新一代多智能体全面接管升级 + Orca 桌面指令台重塑与五路引擎上下文/记忆/私有 MCP 齐平**全部合流；本机离线打包并原子替换 `/Applications/PiOS.app`（arm64 本地签名，未做 Apple 公证），后台服务与 Hindsight 1.3.0 记忆引擎健康运行。公开/未验/后续规划与永久取消项详见 [产品现状与路线图](ROADMAP.md)。
+- **最新全量门禁（Node `v24.20.0`、`PIOS_OFFLINE=1`）**：全仓离线测试 **557/557** 用例全绿（0 失败/0 跳过）、Rust 侧车 **17/17**、Clippy **0 警告**、静态检查（553 文件 ≤ 600 行、零 `any`）、物理隔离检查（548 文件/19 签名/10 禁用端口）、全仓类型检查、前端拆包构建（首屏 `485.55 kB`，0 条 >500 kB 告警）、`stage:desktop`（零符号链接）与 `git diff --check` 全绿。
 - **硬红线速查**：仅 `packages/pi-adapter/src/*.ts` 允许导入未修改的官方 Pi SDK，其余业务包零第三方运行期依赖；设置页严守 6 个一级入口；SQLite 保持 v1–v9 不可变历史仅允许追加新版本；永久取消预算/花销控制与 Gemini 网页逆向；所有测试严守隔离临时目录、绝不碰真实生产数据。
 
 > 注：下文早期的 M5/M4/M3/M7a 阶段说明作为历史协议与接线契约保留；凡涉及当前产品形态、设置页结构、工具链就绪度、真机验证证据与实操步骤，均以本节「接手速览」、[路线图](ROADMAP.md) 与文末「当前交付状态、实测证据与接手清单」为准（覆盖旧段落中「待补齐 Rust 工具链」「未验真机 Hindsight/Docker」等历史表述）。执行边界见 [架构](ARCHITECTURE.md)，模块归属见 [模块地图](MODULES.md)，来源与边界见 [来源记录](THIRD_PARTY_AND_PROVENANCE.md)。
@@ -509,23 +509,28 @@ M7a 只交后端。M7b 在首次引导与「设置 › 模型与渠道」共用�
 - **Stage A 后端与共享契约**：新增 `apps/desktop/tool-trace.ts`（建立后端隐私边界：敏感内容工具仅输出结构化摘要绝不写入正文，其余预览限 320 字并递归脱敏 PEM/JWT/Token/密钥键）与 `apps/desktop/coordination-tools.ts`（真正向执行会话暴露 `pi.async_task.*`/`pi.brain.escalate`/`pi.standing.route`/`pi.diagnosis.record`，绑定真实项目目录）；收紧 `packages/contracts/src/coordination.ts` 中 `chat.history` 契约（`front`/`brain` 必传 `segmentId`，`role` 允许省略以拉取跨话题最多 100 条完整记录）；`packages/company/src/views.ts` 补齐 `chat_lanes` 左连接，`diagnoses.ts` 支持模型多行柔性复盘且永不覆写已审阅提案；修复总控大脑会话写入侧栏假话题与暂停/取消任务计时推送。
 - **Stage B 前端全局重构与交叉审查根治修复**：按 8 大体验原则与苹果级纯合成动效规范重构聊天、「小组」智能体对话工作台、「设置 › 模型与连接」分流卡与「成长」运行复盘标签页；清除 4 个旧临时拼接控件与全仓残余原生 `<select>`；经独立交叉审查后根治 3 项 P0 与 3 项 P1（`DepartmentsView` 按成员 `key` 隔离 + `targetKey` 防御重置杜绝切换串台；`useCoordinationState` 用 `reqId`/`segmentId`/`workEpoch` 合并杜绝旧查询覆盖实时状态；`agent-chat-merge` 双路径隐藏内部转交伪用户气泡保留大脑回复与轨迹；折叠面板移除 `grid-template-rows` 布局重排改为条件挂载 + 纯 GPU `opacity/transform` 动效并支持 `prefers-reduced-motion`）。
 
+## Orca 桌面指令台重塑与五路引擎齐平升级（2026-12-21）
+
+- **五路引擎上下文/记忆/私有 MCP 齐平**：`apps/desktop/brief.ts` 修正总控大脑历史键 `brain-${segmentId}`；`cli-session-pool.ts` + `session.ts` 建立按 `(companyId, roleId, threadKey)` 的单活原生会话槽位，任何跨引擎/换号/切 API 运行后立即失效旧槽位防丢上下文，同引擎连续对话仍保留原生续聊；新增 `context-memory.ts` 实现 `localOnly` 自动记忆召回（仅在本地回环 Hindsight 就绪时走语义检索，远程模式绝不干扰普通简报，查询清洗截断 ≤ 240 字，仅进用户 payload 保护系统前缀缓存）与不含敏感正文的工具摘要；新增 `mcp-bridge-tools.ts` 按需向五路引擎暴露 `pi.mcp.list`/`pi.mcp.call`（严守统一审批/完全权限/外发拦截）。
+- **Orca 桌面指令台正式前端重构与 8 项复核根治**：`apps/console` 重构为默认深碳色（一键切暖雪白）三栏指令台（顶栏多标签/真历史前进后退/并排对照/检视开关、左侧话题树/团队/状态、右侧现场/文件/助理电脑/配置检视栏）、双列「模型 + 思考深度信号柱 + 响应加速开关」选择器、全屏两栏 6 入口全局搜索设置工作台与 5 组新模型预设（Qwen/Kimi/GLM/Grok/LM Studio）；经独立代码复核根治 8 项 P1（标签历史去重、侧栏切话题回主对话、浏览器接管可达性、失效角色自动回退、`chatRoutes` 增量合入、模型能力清洗与草稿防竞态、仅导入文件分屏与归档角色锁、流式回车拦截）并通过无头 Chrome 8 场景复检。
+
 ## 当前交付状态、实测证据与接手清单（2026-12-21）
 
 ### 1. 发布与分支状态
-- **本地主线**：`main` 分支已完成 M1–M14、Phase 1–4、真机整改、专员真实 Git `worktree` 协作、专属密码箱/独立工作邮箱、应用自重启续跑、新一代多智能体架构及本轮全面接管重构与交叉审查修复，与远端 `origin/main` 同步。
-- **数据库与隔离红线**：SQLite 为不可变 `v9`（v1–v9 历史校验和零改动）；`node_modules/@earendil-works/*` 零修改；仅 `packages/pi-adapter/src/*.ts` 允许导入 Pi SDK；零新增运行期 npm/Cargo 依赖；全仓 536 文件均 ≤ 600 行、零 `any`、零 `dangerouslySetInnerHTML`、零原生 `<select>`、设置严守 6 个一级入口、零遗留产品标识。
+- **本地主线**：`main` 分支已完成 M1–M14、Phase 1–4、真机整改、专员真实 Git `worktree` 协作、专属密码箱/独立工作邮箱、应用自重启续跑、新一代多智能体架构、全面接管升级及本轮 Orca 桌面指令台重塑与五路引擎上下文/记忆/私有 MCP 齐平升级，与远端 `origin/main` 同步。
+- **数据库与隔离红线**：SQLite 为不可变 `v9`（v1–v9 历史校验和零改动）；`node_modules/@earendil-works/*` 零修改；仅 `packages/pi-adapter/src/*.ts` 允许导入 Pi SDK；零新增运行期 npm/Cargo 依赖；全仓 553 文件均 ≤ 600 行、零 `any`、零 `dangerouslySetInnerHTML`、零原生 `<select>`、设置严守 6 个一级入口、零遗留产品标识。
 
 ### 2. 已验证项与实测证据
 - **全量离线自动化门禁（Node `v24.20.0`、`PIOS_OFFLINE=1`）**：
-  - `npm run build -w @pios/console`（首屏 `477.31 kB` / gzip `148.81 kB`，**0 条 >500 kB 告警**）、`npm run stage:desktop`（`1.0.0-m1.1 v24.20.0`，`runtime/node_modules/` **0 符号链接**）、`npm run check:static`（536 文件）、`npm run check:isolation`（531 文件；19 签名；10 禁用端口）、`npm run typecheck`、`git diff --check` 全绿。
-  - `PIOS_OFFLINE=1 npm test`：**544 / 544 通过**（0 失败、0 跳过；含工具轨迹隐私边界、多智能体工具闭环、切换成员防串台、进度竞态、大脑双路径去伪气泡与零重排纯合成动效回归）。
+  - `npm run build -w @pios/console`（首屏 `485.55 kB` / gzip `151.28 kB`，**0 条 >500 kB 告警**）、`npm run stage:desktop`（`1.0.0-m1.1 v24.20.0`，`runtime/node_modules/` **0 符号链接**）、`npm run check:static`（553 文件）、`npm run check:isolation`（548 文件；19 签名；10 禁用端口）、`npm run typecheck`、`git diff --check` 全绿。
+  - `PIOS_OFFLINE=1 npm test`：**557 / 557 通过**（0 失败、0 跳过；含五路引擎跨切/大脑隔离/`localOnly` 自动记忆召回/私有 MCP 齐平与 Orca 控制台 8 项独立复核修复回归）。
   - Rust 离线门禁（`apps/desktop/src-tauri`）：`cargo test --offline` **17 / 17 通过**、`cargo clippy --all-targets --offline -- -D warnings` **0 警告**。
-- **前端无头 Chrome 9 场景视觉与交互实测（1440px 浅/深色 + 390px 窄屏）**：
-  - 覆盖主聊天工具轨迹与单行折叠后台托盘、小组完整对话与**切换成员清空草稿实测**、总控大脑直聊、成长页运行复盘、设置模型分流自定义选框（无裁切、6 入口、零 `<select>`）及 390px 窄屏大脑直达，**0 控制台报错、0 页面异常、0 横向溢出**。
-- **本机 `/Applications/PiOS.app` 既有 7 大套件端到端实测基线**：助理电脑自动开机截屏/双向互传/接管关机、独立 Chrome 浏览、Hindsight 1.3.0 记忆读写、macOS 语音播报与 10ms 打断、183 KB 附件分页与 66.5% 缓存命中、多人协作与反重力原生续聊均已验证通过。
+- **前端无头 Chrome 8 场景视觉与交互实测（1440px 深/浅色 + 390px 窄屏）**：
+  - 覆盖默认深碳色三栏主工作台、双列模型+思考深度选择浮层、并排对照分屏自动让位、成员直聊切人清空草稿、6 入口设置与 CLI 账号页、暖雪白浅色切换及 390px 窄屏，**0 控制台报错、0 页面异常、0 横向溢出、0 原生 `<select>`**。
+- **本机 `/Applications/PiOS.app` 实机 6 大套件全链路验收（SHA-256 `d4dd84bc...`）**：直连实装包运行内核与双向 HMAC 协议完成全部 6 项实测并自动还原现场——1) 实装健康与本机 Hindsight 1.3.0 就绪（`state=ready, mode=local`）；2) `Antigravity CLI (gemini-4-neon)` ↔ `Pi Direct API (gpt-6.3-astra)` ↔ `Antigravity CLI` 实机 4 轮互切连贯性（同引擎原生续聊 + 跨切回保留全部前后暗号与工具记录）；3) 同话题总控大脑历史隔离（2 轮大脑续聊零串台、侧栏 0 假话题）；4) 本地 Hindsight 1.3.0 自动记忆召回（新空话题无历史直接答出临时核验记录并干净撤销）；5) 私有扩展 MCP（`pi.mcp.list`/`pi.mcp.call`）在 Antigravity CLI 与 Pi Direct API 双引擎实机真实调通并落脱敏工具轨迹；6) 前台/大脑分流路由持久化与还原。
 
 ### 3. 未验证边界与后续待办
-- **尚未验证**：本轮新版打包后的真实付费模型多轮自动路由/升级实跑、真实 macOS WKWebView 手点动效与系统选目录/保存/隐私跳转弹窗、本机麦克风实录转写、Codex / Claude Code / OpenCode 真实付费在线多轮工具会话、飞书/Telegram 外网实发、Windows/Linux 实机、Apple Developer 正式签名与公证。完整路线图与永久取消项见 [ROADMAP.md](ROADMAP.md)。
+- **尚未验证**：真实 macOS WKWebView 手点系统选目录/保存/隐私跳转弹窗、本机麦克风实录转写、未在本机登录的付费 CLI 在线长会话、飞书/Telegram 外网实发、Windows/Linux 实机、Apple Developer 正式签名与公证。完整路线图与永久取消项见 [ROADMAP.md](ROADMAP.md)。
 
 ### 4. 新接手开发者 / Agent 复验、打包与推送操作手册
 1. **工具链路径（避免版本踩坑）**：

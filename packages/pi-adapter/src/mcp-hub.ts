@@ -15,6 +15,10 @@ const ID_RE = /^[a-z][a-z0-9-]{0,31}$/;
 const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 const MAX_SERVERS = 32;
 const TEST_TIMEOUT_MS = 15_000;
+const MAX_REPLY_BYTES = 256 * 1024;
+const TOOL_NAME_RE = /^[A-Za-z0-9_.:-]{1,128}$/;
+const INITIALIZE = { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "pios", version: product.buildId } };
+type ToolRpc = (method: "tools/list" | "tools/call", params: Record<string, unknown>) => Promise<unknown>;
 
 type StoredServer = {
   id: string;
@@ -36,6 +40,8 @@ export interface PiMcpHub {
   put(input: PiMcpServerInput): PiMcpServerView;
   remove(id: string): Readonly<{ id: string; removed: true }>;
   test(input: PiMcpTestInput, signal?: AbortSignal): Promise<PiMcpTestResult>;
+  listTools(serverId: string, signal?: AbortSignal): Promise<PiMcpTestResult["tools"]>;
+  callTool(serverId: string, toolName: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown>;
   loadPiMcpConfig(): LoadedMcpConfig;
 }
 
@@ -188,120 +194,180 @@ function toPiConfig(s: StoredServer, writerRoot: string): McpServerConfig {
   };
 }
 
-async function probeStdioServer(server: StoredServer, writerRoot: string, signal?: AbortSignal): Promise<PiMcpTestResult> {
-  const started = performance.now();
-  const child = spawn(server.command!, server.args ?? [], {
-    stdio: ["pipe", "pipe", "pipe"],
-    windowsHide: true,
-    env: mcpStdioEnv(writerRoot, server.env),
-  });
-  const rl = createInterface({ input: child.stdout });
-  const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
-  let nextId = 1;
-  let closed = false;
+const rpcError = () => new RuntimeError("mcp_probe_failed", "unavailable");
+const object = (value: unknown): Record<string, unknown> | undefined =>
+  value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 
-  const cleanup = () => {
+async function withStdioServer<T>(server: StoredServer, writerRoot: string, signal: AbortSignal, action: (rpc: ToolRpc) => Promise<T>) {
+  signal.throwIfAborted();
+  const child = spawn(server.command!, server.args ?? [], {
+    stdio: ["pipe", "pipe", "ignore"], windowsHide: true, env: mcpStdioEnv(writerRoot, server.env),
+  });
+  let bytes = 0;
+  child.stdout.on("data", (chunk: Buffer) => { if ((bytes += chunk.length) > MAX_REPLY_BYTES) cleanup(); });
+  const rl = createInterface({ input: child.stdout, crlfDelay: Infinity });
+  const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
+  let nextId = 1, closed = false;
+  function cleanup() {
     if (closed) return;
     closed = true;
     rl.close();
     for (const entry of pending.values()) entry.reject(new RuntimeError("mcp_probe_closed", "unavailable"));
     pending.clear();
-    try { child.kill("SIGTERM"); } catch { /* ignore */ }
-    setTimeout(() => { try { child.kill("SIGKILL"); } catch { /* ignore */ } }, 300).unref();
-  };
-
+    child.stdout.destroy();
+    child.stdin.destroy();
+    if (child.kill("SIGTERM")) setTimeout(() => { child.kill("SIGKILL"); }, 300).unref();
+  }
   rl.on("line", line => {
-    const trimmed = line.trim();
-    if (!trimmed) return;
+    if (closed) return;
     try {
-      const msg = JSON.parse(trimmed) as { id?: number; result?: unknown; error?: { message?: string } };
-      if (typeof msg.id === "number" && pending.has(msg.id)) {
-        const entry = pending.get(msg.id)!;
-        pending.delete(msg.id);
-        if (msg.error) entry.reject(new RuntimeError("mcp_probe_failed", "unavailable"));
-        else entry.resolve(msg.result);
-      }
-    } catch { /* ignore non-JSON log lines */ }
+      const msg = object(JSON.parse(line));
+      if (typeof msg?.id !== "number") return;
+      const entry = pending.get(msg.id);
+      if (!entry) return;
+      pending.delete(msg.id);
+      if (msg.error || !Object.hasOwn(msg, "result")) entry.reject(rpcError());
+      else entry.resolve(msg.result);
+    } catch { /* ignore unrelated log lines */ }
   });
-  child.once("error", () => cleanup());
-  child.once("exit", () => cleanup());
+  child.once("error", cleanup);
+  child.once("exit", cleanup);
+  child.stdin.on("error", cleanup);
+  child.stdout.on("error", cleanup);
+  signal.addEventListener("abort", cleanup, { once: true });
 
-  const timeoutSignal = AbortSignal.timeout(TEST_TIMEOUT_MS);
-  const combined = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
-  const onAbort = () => cleanup();
-  combined.addEventListener("abort", onAbort, { once: true });
-
-  const rpc = (method: string, params?: unknown) => new Promise<unknown>((resolve, reject) => {
-    if (closed || combined.aborted) { reject(new RuntimeError("mcp_probe_aborted", "unavailable")); return; }
+  const rpc = (method: string, params: unknown) => new Promise<unknown>((resolve, reject) => {
+    if (closed || signal.aborted) { reject(rpcError()); return; }
     const id = nextId++;
     pending.set(id, { resolve, reject });
-    child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, ...(params !== undefined ? { params } : {}) }) + "\n");
+    child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
   });
-
   try {
-    await rpc("initialize", {
-      protocolVersion: "2025-06-18",
-      capabilities: {},
-      clientInfo: { name: "pios", version: product.buildId },
-    });
+    await rpc("initialize", INITIALIZE);
+    signal.throwIfAborted();
+    if (closed) throw rpcError();
     child.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
-    const listRes = await rpc("tools/list", {}) as { tools?: Array<{ name?: unknown; description?: unknown }> } | undefined;
-    const rawTools = Array.isArray(listRes?.tools) ? listRes.tools : [];
-    const tools = rawTools
-      .filter((t): t is { name: string; description?: string } => Boolean(t && typeof t.name === "string"))
-      .slice(0, 128)
-      .map(t => Object.freeze({ name: t.name, description: typeof t.description === "string" ? t.description.slice(0, 240) : "" }));
-    return Object.freeze({ ok: true, latencyMs: Math.max(1, Math.round(performance.now() - started)), tools: Object.freeze(tools) });
-  } catch (error) {
-    if (error instanceof RuntimeError) throw error;
-    throw new RuntimeError("mcp_probe_failed", "unavailable");
+    return await action(rpc);
   } finally {
-    combined.removeEventListener("abort", onAbort);
+    signal.removeEventListener("abort", cleanup);
     cleanup();
   }
 }
 
-async function probeHttpServer(server: StoredServer, signal?: AbortSignal): Promise<PiMcpTestResult> {
+async function httpResult(res: Response, id: number): Promise<unknown> {
+  if (!res.ok || !res.body) { await res.body?.cancel(); throw rpcError(); }
+  const reader = res.body.getReader(), decoder = new TextDecoder();
+  const sse = res.headers.get("Content-Type")?.includes("text/event-stream") ?? false;
+  let raw = "", bytes = 0;
+  function result(text: string) {
+    const envelope = object(JSON.parse(text));
+    if (envelope?.id !== id) return undefined;
+    if (envelope.error || !Object.hasOwn(envelope, "result")) throw rpcError();
+    return envelope;
+  }
+  try {
+    for (;;) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      if ((bytes += chunk.value.byteLength) > MAX_REPLY_BYTES) throw rpcError();
+      raw += decoder.decode(chunk.value, { stream: true });
+      if (!sse) continue;
+      for (let boundary: RegExpExecArray | null; (boundary = /\r?\n\r?\n/.exec(raw));) {
+        const data = raw.slice(0, boundary.index).split(/\r?\n/).filter(line => line.startsWith("data:"))
+          .map(line => line.slice(5).trimStart()).join("\n");
+        raw = raw.slice(boundary.index + boundary[0].length);
+        if (data) {
+          const reply = result(data);
+          if (reply) return reply.result;
+        }
+      }
+    }
+    raw += decoder.decode();
+    const reply = result(sse || raw.startsWith("data:") ? raw.split(/\r?\n/).find(l => l.startsWith("data:"))?.slice(5) || "{}" : raw);
+    if (!reply) throw rpcError();
+    return reply.result;
+  } finally { void reader.cancel().catch(() => {}); }
+}
+
+async function withHttpServer<T>(server: StoredServer, signal: AbortSignal, action: (rpc: ToolRpc) => Promise<T>) {
+  const url = server.url!;
+  const headers = new Headers({ ...server.headers, "Content-Type": "application/json", Accept: "application/json, text/event-stream" });
+  const post = (body: Record<string, unknown>) => fetch(url, {
+    method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", ...body }), signal, redirect: "error",
+  });
+  let id = 1;
+  const res = await post({ id, method: "initialize", params: INITIALIZE });
+  const sessionId = res.headers.get("mcp-session-id");
+  const init = object(await httpResult(res, id));
+  if (sessionId) headers.set("Mcp-Session-Id", sessionId);
+  const version = typeof init?.protocolVersion === "string" && /^\d{4}-\d{2}-\d{2}$/.test(init.protocolVersion)
+    ? init.protocolVersion : INITIALIZE.protocolVersion;
+  headers.set("MCP-Protocol-Version", version);
+  try {
+    const notice = await post({ method: "notifications/initialized" });
+    await notice.body?.cancel();
+    if (!notice.ok) throw rpcError();
+    return await action(async (method, params) => {
+      const next = ++id;
+      return httpResult(await post({ id: next, method, params }), next);
+    });
+  } finally {
+    if (sessionId) void fetch(url, { method: "DELETE", headers, signal: AbortSignal.timeout(500), redirect: "error" })
+      .then(response => response.body?.cancel()).catch(() => {});
+  }
+}
+
+async function withServer<T>(server: StoredServer, writerRoot: string, signal: AbortSignal | undefined, action: (rpc: ToolRpc) => Promise<T>) {
+  const timeout = AbortSignal.timeout(TEST_TIMEOUT_MS);
+  const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  try {
+    return await (server.transport === "stdio" ? withStdioServer(server, writerRoot, combined, action)
+      : withHttpServer(server, combined, action));
+  } catch (error) {
+    if (signal?.aborted) signal.throwIfAborted();
+    if (error instanceof RuntimeError) throw error;
+    throw rpcError(); // Never return transport diagnostics, URLs, or credentials to the caller.
+  }
+}
+
+function withoutConfigSecrets(server: StoredServer, value: unknown): unknown {
+  const secrets = [...new Set([...Object.values(server.headers ?? {}), ...Object.values(server.env ?? {})]
+    .flatMap(text => [text, text.replace(/^(?:Bearer|Basic)\s+/i, "")]).filter(Boolean))].sort((a, b) => b.length - a.length);
+  if (!secrets.length) return value;
+  const scrub = (text: string) => secrets.reduce((clean, secret) => clean.replaceAll(secret, "***"), text);
+  function walk(item: unknown, depth: number): unknown {
+    if (typeof item === "string") return scrub(item);
+    if (depth >= 12) return null;
+    if (Array.isArray(item)) return item.map(child => walk(child, depth + 1));
+    const row = object(item);
+    return row ? Object.fromEntries(Object.entries(row).map(([k, v]) => [scrub(k), walk(v, depth + 1)])) : item;
+  }
+  return walk(value, 0);
+}
+
+async function discoverTools(server: StoredServer, rpc: ToolRpc) {
+  const rows = [];
+  for (let cursor: string | undefined, page = 0; page < 4; page++) {
+    const response = object(await rpc("tools/list", cursor ? { cursor } : {}));
+    if (!Array.isArray(response?.tools)) throw rpcError();
+    for (const value of response.tools as unknown[]) {
+      const tool = object(value);
+      if (typeof tool?.name !== "string" || !TOOL_NAME_RE.test(tool.name)) continue;
+      const description = withoutConfigSecrets(server, tool.description);
+      rows.push({ name: tool.name, description: typeof description === "string" ? description.slice(0, 240) : "",
+        openWorld: object(tool.annotations)?.openWorldHint !== false });
+      if (rows.length === 128) return rows;
+    }
+    if (typeof response.nextCursor !== "string" || !response.nextCursor || response.nextCursor === cursor) break;
+    cursor = response.nextCursor;
+  }
+  return rows;
+}
+
+async function readTools(server: StoredServer, writerRoot: string, signal?: AbortSignal): Promise<PiMcpTestResult> {
   const started = performance.now();
-  const timeoutSignal = AbortSignal.timeout(TEST_TIMEOUT_MS);
-  const combined = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    Accept: "application/json, text/event-stream",
-    ...(server.headers ?? {}),
-  };
-  const initRes = await fetch(server.url!, {
-    method: "POST",
-    headers,
-    body: JSON.stringify({
-      jsonrpc: "2.0", id: 1, method: "initialize",
-      params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "pios", version: product.buildId } },
-    }),
-    signal: combined,
-    redirect: "error",
-  });
-  if (!initRes.ok) throw new RuntimeError("mcp_probe_failed", "unavailable");
-  const sessionId = initRes.headers.get("mcp-session-id");
-  const nextHeaders = sessionId ? { ...headers, "Mcp-Session-Id": sessionId } : headers;
-  await fetch(server.url!, {
-    method: "POST", headers: nextHeaders,
-    body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }),
-    signal: combined, redirect: "error",
-  }).catch(() => {});
-  const listRes = await fetch(server.url!, {
-    method: "POST", headers: nextHeaders,
-    body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }),
-    signal: combined, redirect: "error",
-  });
-  if (!listRes.ok) throw new RuntimeError("mcp_probe_failed", "unavailable");
-  const raw = await listRes.text();
-  const payload = raw.startsWith("data:") ? raw.split(/\r?\n/).find(l => l.startsWith("data:"))?.slice(5).trim() ?? "{}" : raw;
-  const parsed = JSON.parse(payload) as { result?: { tools?: Array<{ name?: unknown; description?: unknown }> } };
-  const rawTools = Array.isArray(parsed.result?.tools) ? parsed.result.tools : [];
-  const tools = rawTools
-    .filter((t): t is { name: string; description?: string } => Boolean(t && typeof t.name === "string"))
-    .slice(0, 128)
-    .map(t => Object.freeze({ name: t.name, description: typeof t.description === "string" ? t.description.slice(0, 240) : "" }));
+  const rows = await withServer(server, writerRoot, signal, rpc => discoverTools(server, rpc));
+  const tools = rows.map(({ name, description }) => Object.freeze({ name, description }));
   return Object.freeze({ ok: true, latencyMs: Math.max(1, Math.round(performance.now() - started)), tools: Object.freeze(tools) });
 }
 
@@ -386,7 +452,30 @@ export function createPiMcpHub(writer: Pick<Writer, "root">): PiMcpHub {
         }
       }
     }
-    return target.transport === "stdio" ? probeStdioServer(target, writer.root, signal) : probeHttpServer(target, signal);
+    return readTools(target, writer.root, signal);
+  }
+
+  function enabledServer(id: string) {
+    const valid = validateId(id);
+    const server = loadAll().find(row => row.id === valid && row.enabled);
+    if (!server) throw new RuntimeError("mcp_not_enabled", "denied");
+    return server;
+  }
+
+  async function listTools(serverId: string, signal?: AbortSignal) {
+    return (await readTools(enabledServer(serverId), writer.root, signal)).tools;
+  }
+
+  function callTool(serverId: string, toolName: string, args: Record<string, unknown>, signal?: AbortSignal) {
+    const server = enabledServer(serverId);
+    if (!TOOL_NAME_RE.test(toolName)) throw new RuntimeError("invalid_mcp_tool", "bad_request");
+    return withServer(server, writer.root, signal, async rpc => {
+      const tool = (await discoverTools(server, rpc)).find(row => row.name === toolName);
+      if (!tool) throw new RuntimeError("mcp_tool_not_found", "not_found");
+      if (tool.openWorld) throw new RuntimeError("mcp_outbound_denied", "denied");
+      if (JSON.stringify(enabledServer(serverId)) !== JSON.stringify(server)) throw new RuntimeError("mcp_config_changed", "denied");
+      return withoutConfigSecrets(server, await rpc("tools/call", { name: toolName, arguments: args }));
+    });
   }
 
   function loadPiMcpConfig(): LoadedMcpConfig {
@@ -403,5 +492,5 @@ export function createPiMcpHub(writer: Pick<Writer, "root">): PiMcpHub {
     return { servers, autoEnableCodemode: false, errors: [] };
   }
 
-  return Object.freeze({ configPath, logPath, list, put, remove, test, loadPiMcpConfig });
+  return Object.freeze({ configPath, logPath, list, put, remove, test, listTools, callTool, loadPiMcpConfig });
 }

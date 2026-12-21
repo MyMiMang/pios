@@ -1,6 +1,47 @@
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { ModelPick } from "@pios/contracts";
-import { findCatalogModel, formatThinkingLabel, type ChannelOption } from "../api/catalog.ts";
+import {
+  findCatalogModel, formatThinkingLabel, getThinkingMeta, resolveChannelFilterGroup,
+  type ChannelOption,
+} from "../api/catalog.ts";
+import { SearchIcon } from "./Icons.tsx";
+
+export function sanitizeModelPick(
+  channels: readonly ChannelOption[],
+  pick: ModelPick,
+): ModelPick {
+  const info = findCatalogModel(channels, pick.provider, pick.model);
+  const levels = info.model.thinkingLevels;
+  const thinking = levels.length === 0
+    ? null
+    : (pick.thinking && levels.includes(pick.thinking)
+      ? pick.thinking
+      : (info.model.defaultThinking && levels.includes(info.model.defaultThinking)
+        ? info.model.defaultThinking
+        : (levels[0] ?? null)));
+  const fast = Boolean(pick.fast && info.model.supportsFast);
+  return {
+    provider: info.channel.id,
+    model: info.model.id,
+    thinking,
+    fast,
+  };
+}
+
+type ChannelFilterId = "all" | "api" | "antigravity" | "claude-code" | "codex" | "opencode";
+
+const CHANNEL_FILTERS: readonly { readonly id: ChannelFilterId; readonly label: string }[] = [
+  { id: "all", label: "全部" },
+  { id: "api", label: "API 渠道" },
+  { id: "antigravity", label: "Antigravity" },
+  { id: "claude-code", label: "Claude Code" },
+  { id: "codex", label: "Codex" },
+  { id: "opencode", label: "OpenCode" },
+];
+
+const BAR_HEIGHTS = [3, 5, 7, 9, 10] as const;
+
+export type PickerPlacement = "above-right" | "above-left" | "below-right" | "below-left";
 
 interface ModelPickerPopoverProps {
   readonly channels: readonly ChannelOption[];
@@ -8,6 +49,9 @@ interface ModelPickerPopoverProps {
   readonly title?: string | undefined;
   readonly subtitle?: string | undefined;
   readonly showSettingsLink?: boolean | undefined;
+  readonly placement?: PickerPlacement | undefined;
+  readonly closeOnModelPick?: boolean | undefined;
+  readonly disabled?: boolean | undefined;
   readonly onSelect: (next: ModelPick) => void;
   readonly onClose: () => void;
   readonly onOpenSettings?: (() => void) | undefined;
@@ -16,150 +60,227 @@ interface ModelPickerPopoverProps {
 export function ModelPickerPopover({
   channels,
   current,
-  title = "派司模型与思考",
+  title = "模型与思考等级",
   subtitle,
   showSettingsLink = true,
+  placement = "above-right",
+  closeOnModelPick = false,
+  disabled = false,
   onSelect,
   onClose,
   onOpenSettings,
 }: ModelPickerPopoverProps) {
-  const [activeChannelId, setActiveChannelId] = useState(current.provider);
-  const activeChannel = channels.find(c => c.id === activeChannelId) ?? channels[0] ?? null;
-  const currentInfo = findCatalogModel(channels, current.provider, current.model);
+  const [searchText, setSearchText] = useState("");
+  const [channelFilter, setChannelFilter] = useState<ChannelFilterId>("all");
+  const [draft, setDraft] = useState<ModelPick>(current);
+
+  useEffect(() => {
+    setDraft(current);
+  }, [current.provider, current.model, current.thinking, current.fast]);
+
+  const currentInfo = findCatalogModel(channels, draft.provider, draft.model);
+
+  const flatModels = useMemo(
+    () => channels.flatMap(ch => {
+      const group = resolveChannelFilterGroup(ch);
+      return ch.models.map(m => ({ channel: ch, model: m, group }));
+    }),
+    [channels],
+  );
+
+  const filteredModels = useMemo(() => {
+    const q = searchText.trim().toLowerCase();
+    return flatModels.filter(entry => {
+      if (channelFilter !== "all" && entry.group !== channelFilter) return false;
+      if (!q) return true;
+      return entry.model.name.toLowerCase().includes(q)
+        || entry.model.id.toLowerCase().includes(q)
+        || entry.channel.name.toLowerCase().includes(q)
+        || entry.model.desc.toLowerCase().includes(q);
+    });
+  }, [flatModels, channelFilter, searchText]);
 
   const handleModelClick = (provider: string, modelId: string) => {
-    const info = findCatalogModel(channels, provider, modelId);
-    const nextThinking = current.thinking && info.model.thinkingLevels.includes(current.thinking)
-      ? current.thinking
-      : info.model.defaultThinking;
-    onSelect({
-      provider: info.channel.id,
-      model: info.model.id,
-      thinking: nextThinking,
-      fast: current.fast && info.model.supportsFast,
+    if (disabled) return;
+    const next = sanitizeModelPick(channels, {
+      provider,
+      model: modelId,
+      thinking: draft.thinking,
+      fast: draft.fast,
     });
-    onClose();
+    setDraft(next);
+    onSelect(next);
+    if (closeOnModelPick) onClose();
   };
 
-  const handleThinkingClick = (level: string | null) => {
-    onSelect({
-      ...current,
-      thinking: level,
-    });
+  const handleThinkingClick = (level: string) => {
+    if (disabled) return;
+    const info = findCatalogModel(channels, draft.provider, draft.model);
+    if (!info.model.thinkingLevels.includes(level)) return;
+    const next = sanitizeModelPick(channels, { ...draft, thinking: level });
+    setDraft(next);
+    onSelect(next);
   };
 
   const handleFastToggle = () => {
-    if (!currentInfo.model.supportsFast) return;
-    onSelect({
-      ...current,
-      fast: !current.fast,
-    });
+    if (disabled) return;
+    const info = findCatalogModel(channels, draft.provider, draft.model);
+    if (!info.model.supportsFast) return;
+    const next = sanitizeModelPick(channels, { ...draft, fast: !draft.fast });
+    setDraft(next);
+    onSelect(next);
   };
 
   return (
-    <div className="composer-popover" id="gm-model-popover" role="dialog" aria-label="切换派司模型与思考">
-      <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 10 }}>
-        <div>
-          <strong style={{ fontSize: 14.5 }}>{title}</strong>
-          <div style={{ fontSize: 12.5, color: "var(--text-tertiary)", marginTop: 2 }}>
-            {subtitle ?? activeChannel?.note ?? "先在「设置 › 模型与连接」里登记渠道并启用模型。"}
+    <div
+      className={`mp-popover is-${placement}`}
+      id="gm-model-popover"
+      role="dialog"
+      aria-label={title}
+      data-model-picker-dual="true"
+    >
+      <div className="mp-head">
+        <div className="mp-head-row">
+          <div className="mp-search">
+            <SearchIcon />
+            <input
+              type="search"
+              value={searchText}
+              onChange={e => setSearchText(e.target.value)}
+              placeholder="搜索模型名或渠道…"
+              aria-label="搜索模型名或渠道"
+              data-mp-search="true"
+            />
           </div>
+          <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>
+            完成
+          </button>
         </div>
-        <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>完成</button>
+
+        <div className="mp-filter-pills" role="tablist" aria-label="按渠道筛选模型">
+          {CHANNEL_FILTERS.map(f => (
+            <button
+              key={f.id}
+              type="button"
+              role="tab"
+              aria-selected={channelFilter === f.id}
+              className={`mp-fpill${channelFilter === f.id ? " is-active" : ""}`}
+              data-mp-filter={f.id}
+              onClick={() => setChannelFilter(f.id)}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
       </div>
 
-      {activeChannel ? (
-        <>
-          <div className="ch-tabs" role="tablist" aria-label="模型渠道">
-            {channels.map(ch => (
-              <button
-                key={ch.id}
-                type="button"
-                className="ch-tab"
-                role="tab"
-                aria-selected={ch.id === activeChannel.id}
-                data-ch={ch.id}
-                onClick={() => setActiveChannelId(ch.id)}
-              >
-                {ch.name}
-              </button>
-            ))}
+      {flatModels.length === 0 ? (
+        <div className="notice-box" style={{ margin: 12 }}>
+          目前还没有已启用的模型，请先去「设置 › 模型与连接」添加渠道并勾选启用。
+        </div>
+      ) : (
+        <div className="mp-body">
+          <div className="mp-col-models scroller" role="listbox" aria-label="可选模型列表">
+            {filteredModels.length === 0 ? (
+              <div className="mp-effort-empty">没有找到匹配的模型，试试清空筛选或搜索关键词。</div>
+            ) : (
+              filteredModels.map(({ channel, model }) => {
+                const isSelected = draft.provider === channel.id && draft.model === model.id;
+                return (
+                  <button
+                    key={`${channel.id}:${model.id}`}
+                    type="button"
+                    role="option"
+                    aria-selected={isSelected}
+                    disabled={disabled}
+                    className={`mp-model-row${isSelected ? " is-selected" : ""}`}
+                    data-model={model.id}
+                    data-provider={channel.id}
+                    onClick={() => handleModelClick(channel.id, model.id)}
+                  >
+                    <span className="mp-model-info">
+                      <span className="mp-model-name">{model.name}</span>
+                      <span className="mp-model-src">{channel.name}</span>
+                    </span>
+                    <span className="mp-check" aria-hidden="true">{isSelected ? "✓" : ""}</span>
+                  </button>
+                );
+              })
+            )}
           </div>
 
-          <div className="model-grid">
-            {activeChannel.models.map(m => {
-              const isSelected = current.provider === activeChannel.id && current.model === m.id;
-              return (
-                <button
-                  key={m.id}
-                  type="button"
-                  className={`model-card${isSelected ? " is-selected" : ""}`}
-                  data-model={m.id}
-                  onClick={() => handleModelClick(activeChannel.id, m.id)}
-                >
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
-                    <strong style={{ fontSize: 13.5 }}>{m.name}</strong>
-                    {isSelected && <span className="tag tag-accent">使用中</span>}
-                  </div>
-                  <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>{m.desc}</div>
-                </button>
-              );
-            })}
-          </div>
-
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 12,
-              flexWrap: "wrap",
-              paddingTop: 10,
-              borderTop: "1px solid var(--border-hairline)",
-            }}
-          >
-            <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12.5, color: "var(--text-secondary)" }}>
-              <span>思考深度</span>
+          <div className="mp-col-effort" data-mp-effort-col="true">
+            <div>
+              <div className="mp-col-title">思考等级</div>
               {currentInfo.model.thinkingLevels.length > 0 ? (
-                <div className="seg-group">
-                  {currentInfo.model.thinkingLevels.map(lvl => (
-                    <button
-                      key={lvl}
-                      type="button"
-                      className="seg-btn"
-                      aria-pressed={current.thinking === lvl}
-                      onClick={() => handleThinkingClick(lvl)}
-                    >
-                      {formatThinkingLabel(lvl)}
-                    </button>
-                  ))}
+                <div className="mp-effort-list" role="radiogroup" aria-label="思考等级">
+                  {currentInfo.model.thinkingLevels.map(lvl => {
+                    const meta = getThinkingMeta(lvl);
+                    const isPicked = draft.thinking === lvl;
+                    return (
+                      <button
+                        key={lvl}
+                        type="button"
+                        role="radio"
+                        aria-checked={isPicked}
+                        disabled={disabled}
+                        className={`mp-effort-row${isPicked ? " is-selected" : ""}`}
+                        data-mp-effort={lvl}
+                        onClick={() => handleThinkingClick(lvl)}
+                      >
+                        <span className="mp-effort-left">
+                          <span className="mp-bars" aria-hidden="true">
+                            {BAR_HEIGHTS.map((h, idx) => (
+                              <span
+                                key={idx}
+                                className={`mp-bar${idx < meta.bars ? " is-on" : ""}`}
+                                style={{ height: h }}
+                              />
+                            ))}
+                          </span>
+                          <span className="mp-effort-label">{formatThinkingLabel(lvl)}</span>
+                          <span className="mp-effort-hint">{meta.hint}</span>
+                        </span>
+                        <span className="mp-check" aria-hidden="true">{isPicked ? "✓" : ""}</span>
+                      </button>
+                    );
+                  })}
                 </div>
               ) : (
-                <span className="tag">标准默认</span>
+                <div className="mp-effort-empty">
+                  该模型使用标准推理，无需调节思考等级。
+                </div>
               )}
             </div>
-            <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12.5, color: "var(--text-secondary)" }}>
-              <span>响应加速</span>
+
+            <div className={`mp-fast-row${currentInfo.model.supportsFast ? "" : " is-disabled"}`}>
+              <span>⚡ 响应加速</span>
               <button
                 type="button"
                 className="switch-btn"
                 role="switch"
-                aria-checked={current.fast && currentInfo.model.supportsFast}
-                disabled={!currentInfo.model.supportsFast}
+                data-mp-fast-switch="true"
+                aria-checked={Boolean(draft.fast && currentInfo.model.supportsFast)}
+                disabled={disabled || !currentInfo.model.supportsFast}
                 aria-label="切换响应加速"
                 onClick={handleFastToggle}
               />
             </div>
           </div>
-        </>
-      ) : (
-        <div className="notice-box">目前还没有已启用的模型，请点右下角「账号设置」添加并开启。</div>
+        </div>
       )}
 
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 12, color: "var(--text-tertiary)" }}>
-        <span>只对后面的新对话生效，不会改写之前已经聊过的内容。</span>
+      <div className="mp-foot">
+        <span>{subtitle ?? "仅对后续新消息生效，不改写历史记录"}</span>
         {showSettingsLink && onOpenSettings && (
-          <button type="button" className="btn btn-sm btn-ghost" onClick={onOpenSettings}>账号设置 →</button>
+          <button
+            type="button"
+            className="mp-foot-link"
+            data-mp-settings-link="true"
+            onClick={onOpenSettings}
+          >
+            去管理渠道与额度 →
+          </button>
         )}
       </div>
     </div>

@@ -20,3 +20,7 @@
 @import "./styles/showcase.css";
 @import "./styles/cockpit.css";
 @import "./styles/motion-and-trace.css";
+@import "./styles/orca-shell.css";
+@import "./styles/orca-inspector.css";
+@import "./styles/orca-picker.css";
+@import "./styles/orca-settings.css";

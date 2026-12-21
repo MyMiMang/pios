@@ -20,23 +20,14 @@ import { createCoordinationTools } from "./coordination-tools.ts";
 import { createExtChannelsService } from "./ext-channels.ts";
 import { createLearning } from "./learning.ts";
 import { createMissionWorkspaces } from "./mission-workspaces.ts";
+import { mcpArgumentDenial } from "./mcp-bridge-tools.ts";
 import { PRODUCT_MANIFEST as product, type MissionId, type RunId } from "../../packages/contracts/src/index.ts";
-import { createRuntime, validateArguments, type TerminalAuth } from "../../packages/runtime/src/index.ts";
+import { createRuntime, type TerminalAuth } from "../../packages/runtime/src/index.ts";
 import { companyCommands } from "./commands.ts";
 import { createCompanyOrchestrator } from "./orchestrator.ts";
 import { createRoutines, type RoutinesService } from "./routines.ts";
 import { createVoiceService } from "./voice.ts";
 import { createWorkerWorktrees } from "./worker-worktree.ts";
-
-const MCP_BLOCKED_TEXT = /(?:~|\/|\$HOME)(?:\/|\\)?\.(?:ssh|aws|gnupg|pi|agents)|library\/keychains|\/etc\/shadow|\bid_(?:rsa|ed25519|ecdsa)\b|\.env(?:\.[a-z0-9_-]+)?/i;
-
-function hasBlockedMcpArg(value: unknown, depth = 0): boolean {
-  if (depth > 12) return true;
-  if (typeof value === "string") return MCP_BLOCKED_TEXT.test(value);
-  if (Array.isArray(value)) return value.some(v => hasBlockedMcpArg(v, depth + 1));
-  if (value && typeof value === "object") return Object.values(value).some(v => hasBlockedMcpArg(v, depth + 1));
-  return false;
-}
 
 /** The only production composition root. No raw company handle or model credential crosses the pipe. */
 export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, semantic?: SemanticAdapter,
@@ -108,9 +99,8 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
         getMcpConfig: () => piMcp.loadPiMcpConfig(),
         mcpLogPath: piMcp.logPath,
         onMcpToolCall: async (ctx, toolName, args, signal) => {
-          try { validateArguments(args, 0, "third_party"); }
-          catch { return { allow: false, reason: "forged_identity" }; }
-          if (hasBlockedMcpArg(args)) return { allow: false, reason: "protected_path" };
+          const blocked = mcpArgumentDenial(args);
+          if (blocked) return { allow: false, reason: blocked };
           const liveRun = ctx.runId ? controller?.activeRun(ctx.runId) : undefined;
           if (!liveRun) return { allow: false, reason: "run_not_active" };
           const params: Record<string, string> = {};
@@ -165,7 +155,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
         cancelMission: controller.cancelMission,
         respondApproval: controller.respondApproval,
         scheduleMission: controller.scheduleMission,
-      } : undefined, missionWorkspaces, workerWorktrees, coordination);
+      } : undefined, missionWorkspaces, workerWorktrees, coordination, piMcp);
 
     const orchestrator = controller = createCompanyOrchestrator(store, runtime, [], kit, learning, piSkills, {
       prompts: piPrompts, sessions: piSessions, workspace: piWorkspace, chatTools, approvals, worktrees: workerWorktrees,

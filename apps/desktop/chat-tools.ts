@@ -25,6 +25,8 @@ import {
 } from "./executive-tools.ts";
 import { createSpecialistHostAppTool, hostAppDefinition, hostErrorGuide, hostPermissionsGuide, invokeHostApp } from "./host-app-tools.ts";
 import type { createLearning } from "./learning.ts";
+import { MCP_CHAT_DEFINITIONS, MCP_CHAT_NAMES, invokeMcpBridge } from "./mcp-bridge-tools.ts";
+import type { PiMcpHub } from "../../packages/pi-adapter/src/mcp-hub.ts";
 import type { MissionWorkspacesService } from "./mission-workspaces.ts";
 import type { HostTool } from "./tool-definitions.ts";
 import { createSpecialistVaultTools, invokeVaultTool, VAULT_TOOL_DEFINITIONS, VAULT_TOOL_NAMES } from "./vault-tools.ts";
@@ -61,6 +63,7 @@ export function createChatTools(
   missionWorkspaces?: MissionWorkspacesService,
   worktrees?: WorkerWorktreesService,
   coordination?: ReturnType<typeof createCoordinationTools>,
+  piMcp?: PiMcpHub,
 ): ChatToolsService {
   const wsTools = createPiWorkspaceTools();
   const wsMap = new Map<string, PiWorkspaceToolSpec>(wsTools.map(t => [t.name, t]));
@@ -138,6 +141,7 @@ export function createChatTools(
     ...extraChatDefs,
     ...EXECUTIVE_TOOL_DEFINITIONS,
     ...(coordination?.definitions ?? []),
+    ...(piMcp ? MCP_CHAT_DEFINITIONS : []),
     ...(vault ? VAULT_TOOL_DEFINITIONS : []),
     ...(appRestart?.available ? [APP_RESTART_TOOL_DEFINITION] : []),
   ]);
@@ -149,6 +153,7 @@ export function createChatTools(
     const desktop = policy.assistantDesktop && (engines.desktop?.available?.() ?? true);
     const host = policy.hostControl && (engines.host?.available?.() ?? true);
     const hasMailbox = vault?.hasMailbox() ?? false;
+    const hasMcp = piMcp?.list().some(server => server.enabled) ?? false;
     const isDirectRole = options?.roleKind === "head" || options?.roleKind === "specialist";
     const fullAccess = store.fullAccessState().enabled;
     return Object.freeze(allChatDefinitions.filter(d => {
@@ -157,6 +162,7 @@ export function createChatTools(
         if (readOnlyDirectChat.has(d.name)) return true;
         return fullAccess && wsMap.has(d.name);
       }
+      if (MCP_CHAT_NAMES.has(d.name)) return hasMcp;
       if (coordination?.names.has(d.name) && !coordination.visible(d.name, options?.chatLane)) return false;
       if (d.name === "pi.attachment.read" && options?.hasAttachments === false) return false;
       if (d.name.startsWith("pi.mail.") && !hasMailbox) return false;
@@ -209,6 +215,7 @@ export function createChatTools(
     if (ctx.role.kind !== "executive" && !readOnlyDirectChat.has(name) && !(fullAccess && wsMap.has(name))) {
       throw new CompanyError("denied", "Direct role chat only permits read-only tools");
     }
+    if (piMcp && MCP_CHAT_NAMES.has(name)) return invokeMcpBridge(piMcp, approvals, run, name, args, ctx.abortSignal);
     if (coordination?.names.has(name)) return coordination.invoke(ctx, run, name, args);
     if (EXECUTIVE_TOOL_NAMES.has(name)) {
       if (ctx.role.kind !== "executive") throw new CompanyError("denied", "Executive tool requires executive role");

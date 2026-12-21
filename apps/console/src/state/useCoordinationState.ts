@@ -114,6 +114,16 @@ function mergeTraceList(
     .slice(-240);
 }
 
+export function mergeChatRoutePatch(
+  current: Pick<ChatRouteSettings, "front" | "brain">,
+  patch: Partial<Pick<ChatRouteSettings, "front" | "brain">>,
+): Pick<ChatRouteSettings, "front" | "brain"> {
+  return {
+    front: "front" in patch ? (patch.front ?? null) : current.front,
+    brain: "brain" in patch ? (patch.brain ?? null) : current.brain,
+  };
+}
+
 export function useCoordinationState({
   transport,
   initialized,
@@ -215,13 +225,14 @@ export function useCoordinationState({
   }, [coord, initialized]);
 
   const saveChatRoutes = useCallback(async (
-    routes: Pick<ChatRouteSettings, "front" | "brain">,
+    patch: Partial<Pick<ChatRouteSettings, "front" | "brain">>,
   ): Promise<boolean> => {
     if (!coord || !initialized) return false;
     setRoutesBusy(true);
     try {
       const current = chatRoutes ?? await coord.getChatRoutes();
-      const updated = await coord.setChatRoutes(current.rev, routes);
+      const merged = mergeChatRoutePatch(current, patch);
+      const updated = await coord.setChatRoutes(current.rev, merged);
       setChatRoutes(updated);
       showToast("前台与总控大脑分流模型已保存");
       return true;

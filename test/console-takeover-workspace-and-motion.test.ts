@@ -573,13 +573,12 @@ test("Demo coordination seeds matching toolTraces for chat, brain, and specialis
   const deptSrc = readFileSync(join(consoleRoot, "src/components/DepartmentsView.tsx"), "utf8");
   const appSrc = readFileSync(join(consoleRoot, "src/App.tsx"), "utf8");
   assert.match(deptSrc, /onOpenMobileDetail\?\.\(\)/);
-  assert.match(appSrc, /onOpenMobileDetail=\{\(\) => app\.setMobileDetailOpen\(true\)\}/);
+  assert.match(appSrc, /<DepartmentAgentChat[\s\S]*?key="brain"/);
+  assert.match(appSrc, /<DepartmentAgentChat[\s\S]*?key=\{`role:\$\{activeRoleEntry\.role\.id\}`\}/);
 
   const modelsSrc = readFileSync(join(consoleRoot, "src/components/SettingsModelsPanel.tsx"), "utf8");
-  const routesCardIdx = modelsSrc.indexOf("<SettingsChatRoutesCard");
-  const apiPanelIdx = modelsSrc.indexOf('{activeTab === "api" &&');
-  assert.ok(
-    routesCardIdx > 0 && apiPanelIdx > routesCardIdx,
-    "SettingsChatRoutesCard must be rendered outside api/cli subtabs so both API and CLI users can configure routing",
-  );
+  assert.match(modelsSrc, /data-models-top-tab="models"/);
+  assert.match(modelsSrc, /data-models-top-tab="accounts"/);
+  assert.match(modelsSrc, /<SettingsChatRoutesCard/);
+  assert.match(modelsSrc, /<CliToolsSection/);
 });

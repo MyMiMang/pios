@@ -16,6 +16,7 @@ import { briefing } from "./brief.ts";
 import type { AssistantVaultService } from "./assistant-vault.ts";
 import type { ChatApprovals } from "./chat-approvals.ts";
 import type { ChatToolsService } from "./chat-tools.ts";
+import { autoRecallMemory, chatHistoryKey, createTurnHandoff } from "./context-memory.ts";
 import { publishMissionProgress } from "./coordination-commands.ts";
 import { checkAttempt, createGateway, type ActiveAttempt } from "./gateway.ts";
 import type { MissionWorkspacesService } from "./mission-workspaces.ts";
@@ -204,11 +205,10 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
   }
 
   async function execute(live: ActiveAttempt) {
-    const r = live.run;
-    const role = store.getRoleVersion(r.roleVersionId);
+    const { run: r } = live, role = store.getRoleVersion(r.roleVersionId);
     const chat = r.target.kind === "chat" ? store.getMessage(r.target.messageId) : null;
     const frameSegment = chat ? chat.segmentId : undefined;
-    const chatLane = chat?.chatLane;
+    const chatLane = chat?.chatLane, handoff = createTurnHandoff(events);
     events.publish(r, "started", "", role.title, frameSegment, chatLane);
     try {
       supervisor.heartbeat(r, "booting");
@@ -244,9 +244,9 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
         ...(piServices.missionWorkspaces ? { missionWorkspaces: piServices.missionWorkspaces } : {}),
         ...(piServices.vault ? { vault: piServices.vault } : {}),
         supportsImageInput: caps.supportsImageInput,
+        recalledMemories: await autoRecallMemory(learning, r, chat, live.controller.signal),
       });
-      const threadKey = ephemeral ? null : chat
-        ? (chatLane === "brain" ? `brain-${chat.segmentId}` : role.kind === "executive" ? chat.segmentId : "direct-" + role.roleId)
+      const threadKey = ephemeral ? null : chat ? chatHistoryKey(role, chat)
         : (r.missionId ? "mission-" + r.missionId + "-" + role.roleId : null);
       const binding = {
         run: r, companyId: store.getCompany().id, role, tools: names, oneShot, ephemeral, threadKey,
@@ -280,7 +280,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
             async invoke(ctx, name, args) {
               invokedTool = true;
               supervisor.heartbeat(r, "tool");
-              try { return await traceToolInvoke(events, r, role.title, frameSegment, name, args, () => gateway.invoke(ctx, name, args), chatLane); }
+              try { return await traceToolInvoke(handoff, r, role.title, frameSegment, name, args, () => gateway.invoke(ctx, name, args), chatLane); }
               finally {
                 if (!live.controller.signal.aborted && store.getRun(r.id).state === "running")
                   supervisor.heartbeat(r, "thinking");
@@ -303,7 +303,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
               if (chat && !ephemeral && piServices.sessions) {
                 const cwd = piServices.workspace?.resolvedDir();
                 const isDirectRole = role.kind !== "executive";
-                piServices.sessions.recordTurn(threadKey as SegmentId, chat.content, result.text, {
+                piServices.sessions.recordTurn(threadKey as SegmentId, chat.content, handoff.text(result.text), {
                   appendJsonl: true,
                   assistantLabel: chatLane === "brain" ? "派司总控大脑" : isDirectRole ? role.title : "派司",
                   indexEntry: !isDirectRole && chatLane !== "brain",

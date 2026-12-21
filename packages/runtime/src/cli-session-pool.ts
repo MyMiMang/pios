@@ -21,7 +21,8 @@ export function cliSessionKey(ctx: ModelContext, io: AdapterIO): string | undefi
   if (parts) return sha256(JSON.stringify([...parts.prefix, ctx.workspaceRoot, ...parts.suffix]));
 }
 
-type Entry = { channelId: string; area: LoginArea; busy: boolean; revoked: boolean; id?: string };
+type Entry = { threadScope: string; channelId: string; area: LoginArea; busy: boolean; revoked: boolean; id?: string };
+const threadIdentity = (companyId: string, roleId: string, threadKey: string) => JSON.stringify([companyId, roleId, threadKey]);
 
 /** The native CLI has a private, stable cwd; PiOS tools still use the current attempt's own workspace. */
 export function createCliSessionPool() {
@@ -33,13 +34,19 @@ export function createCliSessionPool() {
     delete entry.id;
     if (!entry.busy) entry.area.dispose();
   }
+  function invalidateThread(companyId: string, roleId: string, threadKey: string | null | undefined, keepScope?: string) {
+    if (!threadKey) return;
+    const threadScope = threadIdentity(companyId, roleId, threadKey);
+    for (const [key, row] of workspaces) if (row.threadScope === threadScope && key !== keepScope) remove(key, row);
+  }
   function lease(ctx: RunContext, io: AdapterIO) {
     const parts = identity(ctx, io);
     const { channel, entry: account } = io.account;
-    if (closed || !parts || !isCli(channel.kind)) return;
+    if (closed || !parts || !ctx.threadKey || !isCli(channel.kind)) return;
     // Never share a native cwd across different project targets, even within one role/mission.
     const scope = sha256(JSON.stringify([...parts.prefix, ...parts.suffix,
       ctx.target.kind === "task" ? ctx.target.taskId : ctx.target.kind, ctx.missionEpoch]));
+    invalidateThread(ctx.companyId, ctx.roleId, ctx.threadKey, scope);
     let entry = workspaces.get(scope);
     if (entry?.busy) return;
     if (!entry) {
@@ -48,7 +55,8 @@ export function createCliSessionPool() {
         if (!oldest) return;
         remove(...oldest);
       }
-      entry = { channelId: channel.id, area: io.files.managed.area(channel.kind, account.scope), busy: false, revoked: false };
+      entry = { threadScope: threadIdentity(ctx.companyId, ctx.roleId, ctx.threadKey), channelId: channel.id,
+        area: io.files.managed.area(channel.kind, account.scope), busy: false, revoked: false };
     }
     const row = entry;
     row.busy = true;
@@ -84,5 +92,5 @@ export function createCliSessionPool() {
     closed = true;
     for (const [key, row] of workspaces) remove(key, row);
   }
-  return { lease, clearChannel, close };
+  return { lease, invalidateThread, clearChannel, close };
 }

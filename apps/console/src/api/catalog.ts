@@ -23,6 +23,7 @@ export interface ChannelOption {
   readonly id: string;
   readonly name: string;
   readonly note: string;
+  readonly kind?: ChannelKind | undefined;
   readonly models: readonly ModelOption[];
 }
 
@@ -115,18 +116,74 @@ export function detectHostPlatform(): RuntimePlatform {
 }
 
 const THINKING_LABEL_MAP: Readonly<Record<string, string>> = {
+  off: "关闭",
+  none: "关闭",
+  minimal: "极简",
   low: "低",
   medium: "中",
   high: "高",
   xhigh: "极高",
-  max: "最高",
+  max: "最大",
   ultra: "深度",
   persistent: "持久",
+};
+
+export interface ThinkingLevelMeta {
+  readonly label: string;
+  readonly hint: string;
+  readonly bars: number;
+}
+
+const THINKING_META_MAP: Readonly<Record<string, ThinkingLevelMeta>> = {
+  off: { label: "关闭", hint: "直出不思考", bars: 0 },
+  none: { label: "关闭", hint: "直出不思考", bars: 0 },
+  "关闭": { label: "关闭", hint: "直出不思考", bars: 0 },
+  minimal: { label: "极简", hint: "轻快省额度", bars: 1 },
+  "极简": { label: "极简", hint: "轻快省额度", bars: 1 },
+  low: { label: "低", hint: "常规日常", bars: 2 },
+  "低": { label: "低", hint: "常规日常", bars: 2 },
+  medium: { label: "中", hint: "均衡稳妥", bars: 3 },
+  "中": { label: "中", hint: "均衡稳妥", bars: 3 },
+  high: { label: "高", hint: "复杂分析", bars: 4 },
+  "高": { label: "高", hint: "复杂分析", bars: 4 },
+  xhigh: { label: "极高", hint: "深度推演", bars: 5 },
+  "极高": { label: "极高", hint: "深度推演", bars: 5 },
+  max: { label: "最大", hint: "极限难题", bars: 5 },
+  "最大": { label: "最大", hint: "极限难题", bars: 5 },
+  "最高": { label: "最大", hint: "极限难题", bars: 5 },
+  ultra: { label: "深度", hint: "深度推演", bars: 5 },
+  "深度": { label: "深度", hint: "深度推演", bars: 5 },
+  persistent: { label: "持久", hint: "持续推演", bars: 5 },
+  "持久": { label: "持久", hint: "持续推演", bars: 5 },
 };
 
 export function formatThinkingLabel(level: string | null): string {
   if (!level) return "默认";
   return THINKING_LABEL_MAP[level.toLowerCase()] ?? level;
+}
+
+export function getThinkingMeta(level: string): ThinkingLevelMeta {
+  const key = level.trim().toLowerCase();
+  const hit = THINKING_META_MAP[key] ?? THINKING_META_MAP[level.trim()];
+  if (hit) return hit;
+  return { label: formatThinkingLabel(level), hint: "推理档位", bars: 3 };
+}
+
+export function resolveChannelFilterGroup(channel: Pick<ChannelOption, "id" | "kind" | "name">): "api" | "antigravity" | "claude-code" | "codex" | "opencode" {
+  if (channel.kind === "antigravity" || channel.id === "antigravity") return "antigravity";
+  if (channel.kind === "claude-code" || channel.id === "claude-code" || channel.id === "claude") return "claude-code";
+  if (channel.kind === "codex" || channel.id === "codex") return "codex";
+  if (channel.kind === "opencode" || channel.id === "opencode") return "opencode";
+  return "api";
+}
+
+export function formatChannelShortBadge(channel: Pick<ChannelOption, "id" | "kind" | "name">): string {
+  const group = resolveChannelFilterGroup(channel);
+  if (group === "antigravity") return "AGY";
+  if (group === "claude-code") return "CC";
+  if (group === "codex") return "Codex";
+  if (group === "opencode") return "OC";
+  return "API";
 }
 
 export const CHANNEL_CATALOG: readonly ChannelOption[] = [
@@ -270,6 +327,7 @@ export function deriveExecutiveModelCatalog(
         id: ch.id,
         name: channelName(runtimeView, ch.id),
         note: CHANNEL_KIND_NOTES[ch.kind],
+        kind: ch.kind,
         models: matched,
       });
     }

@@ -12,6 +12,7 @@ const department = [
 const project = ["department.assign", "role.configure", "task.review", "task.retry", "task.cancel_subtask",
   "incident.escalate", "incident.resolve", "artifact.read", "mission.complete", "mission.view", "skill.read"];
 const executive = ["mission.open", "department.archive", "department.view", "skill.read"];
+const privateMcpChatTools = new Set(["pi.mcp.list", "pi.mcp.call"]);
 const directChatPiTools = new Set([
   "pi.read", "pi.write", "pi.edit", "pi.grep", "pi.find", "pi.ls", "pi.bash",
   "pi.memory_recall", "pi.attachment.read",
@@ -24,8 +25,8 @@ export function allowedTools(role: RoleVersion, target: Run["target"], available
   if (role.kind === "executive") {
     ensure(target.kind !== "task", "wrong_role", "denied");
     if (target.kind === "chat") {
-      return [...executive, ...available.filter(n => n.startsWith("pi.") && !reserved.has(n) &&
-        !isLearningCommandName(n) && !isSettingsCommandName(n) && !isToolsAdminCommandName(n))];
+      return [...executive, ...available.filter(n => privateMcpChatTools.has(n) || (n.startsWith("pi.") && !reserved.has(n) &&
+        !isLearningCommandName(n) && !isSettingsCommandName(n) && !isToolsAdminCommandName(n)))];
     }
     return [...project];
   }
@@ -43,7 +44,7 @@ export function allowedTools(role: RoleVersion, target: Run["target"], available
   const canReadArtifacts = role.toolCaps.includes("artifact.read") &&
     !role.toolCaps.some(name => name !== "artifact.read" && isToolsAdminCommandName(name));
   return [...employee.filter(n => n !== "artifact.read" || canReadArtifacts), ...available.filter(n => role.toolCaps.includes(n) && !reserved.has(n) && !isLearningCommandName(n) && !isSettingsCommandName(n) &&
-    (!isToolsAdminCommandName(n) || isMcpInvocation(n)) &&
+    !privateMcpChatTools.has(n) && (!isToolsAdminCommandName(n) || isMcpInvocation(n)) &&
     !/^(mission|task|department|staffing|role|artifact|approval|company|run|account|proxy|channel|runtime|events|console)\./.test(n))];
 }
 

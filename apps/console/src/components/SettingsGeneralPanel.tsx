@@ -56,11 +56,11 @@ export function SettingsGeneralPanel({
         <div className="set-row">
           <div>
             <div className="set-row-name">界面颜色</div>
-            <div className="set-row-desc">默认清爽浅色，随时可以切到深色或跟随系统自动变化。</div>
+            <div className="set-row-desc">默认深邃碳黑，随时可以切到苹果暖白或跟随系统自动变化。</div>
           </div>
           <div className="seg-group" role="group" aria-label="界面颜色">
-            <button type="button" className="seg-btn" aria-pressed={themePref === "light"} onClick={() => onSetTheme("light")}>浅色</button>
-            <button type="button" className="seg-btn" aria-pressed={themePref === "dark"} onClick={() => onSetTheme("dark")}>深色</button>
+            <button type="button" className="seg-btn" aria-pressed={themePref === "dark"} onClick={() => onSetTheme("dark")}>深邃碳黑</button>
+            <button type="button" className="seg-btn" aria-pressed={themePref === "light"} onClick={() => onSetTheme("light")}>苹果暖白</button>
             <button type="button" className="seg-btn" aria-pressed={themePref === "system"} onClick={() => onSetTheme("system")}>跟随系统</button>
           </div>
         </div>

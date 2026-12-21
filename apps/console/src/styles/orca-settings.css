@@ -1,0 +1,199 @@
+/* Orca-style Full-Screen 2-Column Settings Workbench, SettingsGroup & Dual-Window Quota Cards */
+
+.settings-shell {
+  grid-template-columns: 248px minmax(0, 1fr);
+  background: var(--bg-canvas);
+}
+
+.settings-nav {
+  background: var(--bg-sidebar);
+  border-right: 1px solid var(--border-hairline);
+  padding: 12px 12px 14px;
+  gap: 6px;
+}
+.settings-back {
+  height: 32px;
+  padding: 0 9px;
+  margin-bottom: 6px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--text-secondary);
+}
+.settings-back:hover { background: var(--bg-hover); color: var(--text-primary); }
+
+.settings-search-box { margin-bottom: 8px; }
+.settings-search-input {
+  height: 31px;
+  border-radius: 7px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-surface);
+  font-size: 12.5px;
+}
+.settings-search-input:focus {
+  border-color: var(--border-strong);
+  box-shadow: none;
+}
+
+.settings-search-hits {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 2px 0 8px;
+}
+.settings-hit-btn {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 9px;
+  border-radius: 7px;
+  text-align: left;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  transition: background var(--dur-fast) var(--ease-snappy), border-color var(--dur-fast) var(--ease-snappy);
+}
+.settings-hit-btn:hover { background: var(--bg-soft); border-color: var(--border-strong); }
+.settings-hit-title { font-size: 12px; font-weight: 600; color: var(--text-primary); }
+.settings-hit-path { font-size: 10.5px; color: var(--text-tertiary); }
+
+.settings-nav-group { margin-bottom: 10px; gap: 2px; }
+.settings-nav-group-label {
+  padding: 2px 9px 3px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-tertiary);
+  letter-spacing: 0.03em;
+}
+.settings-nav-btn {
+  padding: 7px 10px;
+  border-radius: 7px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.settings-nav-btn[aria-current="true"] {
+  background: var(--bg-active);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.settings-nav-foot {
+  margin-top: auto;
+  padding: 8px 9px 0;
+  border-top: 1px solid var(--border-hairline);
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+.settings-body {
+  background: var(--bg-canvas);
+  padding: 28px 40px 64px;
+}
+.settings-inner,
+.settings-inner:has(> .ds-page),
+.settings-inner:has(> .models-tabpanel) {
+  max-width: 780px;
+  margin: 0 auto;
+  gap: 20px;
+}
+.settings-inner h1 {
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+/* Orca SettingsGroup hairline rounded card style */
+.settings-inner > .set-card,
+.settings-inner .models-tabpanel > .set-card,
+.settings-inner .ds-page > .set-card,
+.settings-inner .settings-subpanel > .set-card,
+.settings-inner .fa-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: 12px;
+  padding: 15px 17px;
+  box-shadow: none;
+  gap: 12px;
+}
+.settings-inner .fa-card.is-on {
+  border-color: var(--warn-border);
+  background: var(--bg-surface);
+}
+.settings-inner .set-card-title {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--text-primary);
+}
+.settings-inner .set-row {
+  padding: 11px 0 0;
+  border-top: 1px solid var(--border-hairline);
+  gap: 16px;
+}
+.settings-inner .set-row:first-of-type {
+  border-top: none;
+  padding-top: 2px;
+}
+.settings-inner .switch-btn {
+  width: 36px;
+  height: 20px;
+  background: var(--bg-soft);
+  border: 1px solid var(--border-strong);
+}
+.settings-inner .switch-btn::after { width: 14px; height: 14px; top: 2px; left: 2px; }
+.settings-inner .switch-btn[aria-checked="true"] { background: var(--ok); border-color: transparent; }
+.settings-inner .switch-btn[aria-checked="true"]::after { transform: translateX(16px); }
+
+.settings-inner .fa-switch {
+  width: 40px;
+  height: 22px;
+  background: var(--bg-soft);
+  border: 1px solid var(--border-strong);
+}
+.settings-inner .fa-switch::after { width: 16px; height: 16px; top: 2px; left: 2px; }
+.settings-inner .fa-switch[aria-checked="true"] { background: var(--warn); border-color: transparent; }
+.settings-inner .fa-switch[aria-checked="true"]::after { transform: translateX(18px); }
+
+/* Orca AccountCard & Dual-Window Quota Meters */
+.settings-inner .cli-tool-card,
+.settings-inner .saved-channel-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: 12px;
+  padding: 15px 17px;
+}
+.settings-inner .cli-account-row {
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-hairline);
+  border-radius: 9px;
+}
+.cli-quota-track {
+  height: 5px;
+  background: var(--bg-soft);
+}
+.cli-quota-fill.is-ok { background: var(--ok); }
+.cli-quota-fill.is-warn { background: var(--warn); }
+.cli-quota-fill.is-danger { background: var(--danger); }
+
+/* Route cards inside Settings */
+.chat-route-row {
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-hairline);
+  border-radius: 9px;
+}
+.chat-route-row.is-open { z-index: 40; }
+
+/* Minimalist ToolTraceBlock Orca polish */
+.tool-trace-wrap {
+  border-radius: 8px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-surface);
+}
+.tool-trace-wrap.is-running { border-color: var(--warn-border); }
+.tt-pulse { background: var(--warn); }
+.tt-spinner { border-color: var(--warn-border); border-top-color: var(--warn); }
+.tool-trace-preview-btn { color: var(--text-secondary); }
+.tool-trace-preview-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
+
+@media (max-width: 768px) {
+  .settings-body { padding: 18px 14px 44px; }
+  .settings-nav-foot { display: none; }
+}

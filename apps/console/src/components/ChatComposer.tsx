@@ -1,23 +1,28 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import type {
   ArtifactId, ArtifactSummary, ImportedFileRef, ImportedFileSummary, Mission, ModelPick,
   PiSkillView, PromptTemplateView, RunId,
 } from "@pios/contracts";
-import { findCatalogModel, formatThinkingLabel, type ChannelOption } from "../api/catalog.ts";
+import {
+  findCatalogModel, formatChannelShortBadge, formatThinkingLabel, type ChannelOption,
+} from "../api/catalog.ts";
 import {
   applySlashSelection, buildSlashCandidates, detectSlashQuery, filterSlashCandidates,
   isImageUploadFile, resolveAttachmentFallbackPrompt, type SlashCommandItem,
 } from "../api/chat-format.ts";
 import { toImportedFileRef } from "../api/tools-admin-format.ts";
+import type { PermissionsActions } from "../state/usePermissionsActions.ts";
 import type { Phase3Actions } from "../state/usePhase3Actions.ts";
 import type { PiSessionActions } from "../state/usePiSessionActions.ts";
 import { isImeEvent, useImeGuard } from "../utils/ime.ts";
 import { ChatImageBar, useChatImageUpload } from "./ChatImageBar.tsx";
-import { ChatImportPicker } from "./ChatImportPicker.tsx";
-import { ChatSlashMenu } from "./ChatSlashMenu.tsx";
-import { ChatVoiceInputBtn } from "./ChatVoiceInputBtn.tsx";
+import { ChatPermissionToggle } from "./ChatPermissionToggle.tsx";
 import { ChevronDownIcon, ClipIcon, SplitIcon, StopIcon } from "./Icons.tsx";
-import { ModelPickerPopover } from "./ModelPickerPopover.tsx";
+
+const ChatImportPicker = lazy(() => import("./ChatImportPicker.tsx").then(m => ({ default: m.ChatImportPicker })));
+const ChatSlashMenu = lazy(() => import("./ChatSlashMenu.tsx").then(m => ({ default: m.ChatSlashMenu })));
+const ChatVoiceInputBtn = lazy(() => import("./ChatVoiceInputBtn.tsx").then(m => ({ default: m.ChatVoiceInputBtn })));
+const ModelPickerPopover = lazy(() => import("./ModelPickerPopover.tsx").then(m => ({ default: m.ModelPickerPopover })));
 
 interface ChatComposerProps {
   readonly channels: readonly ChannelOption[];
@@ -32,6 +37,9 @@ interface ChatComposerProps {
   readonly sending: boolean;
   readonly piSession: PiSessionActions;
   readonly phase3: Phase3Actions;
+  readonly permissions?: PermissionsActions | undefined;
+  readonly workspaceDir?: string | null | undefined;
+  readonly latestCacheHitLabel?: string | null | undefined;
   readonly onSelectExecutiveModel: (next: ModelPick) => void;
   readonly onSend: (
     text: string,
@@ -50,6 +58,13 @@ interface ChatComposerProps {
   readonly dropIngestRef?: MutableRefObject<((files: readonly File[]) => Promise<void>) | null>;
 }
 
+function formatWorkspaceShort(dir: string | null | undefined): string {
+  const clean = dir?.trim() ?? "";
+  if (!clean) return "工作区：派司独立目录";
+  const shortened = clean.replace(/^\/Users\/[^/]+/, "~");
+  return `目录：${shortened}`;
+}
+
 export function ChatComposer({
   channels,
   gmRoute,
@@ -63,6 +78,9 @@ export function ChatComposer({
   sending,
   piSession,
   phase3,
+  permissions,
+  workspaceDir,
+  latestCacheHitLabel,
   onSelectExecutiveModel,
   onSend,
   onImportLocalFile,
@@ -84,12 +102,14 @@ export function ChatComposer({
   const [selectedImportIds, setSelectedImportIds] = useState<readonly string[]>([]);
   const [modelPopOpen, setModelPopOpen] = useState(false);
   const [fileMenuOpen, setFileMenuOpen] = useState(false);
+  const [permMenuOpen, setPermMenuOpen] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const ime = useImeGuard();
   const composerRef = useRef<HTMLDivElement | null>(null);
 
   const gmModelInfo = findCatalogModel(channels, gmRoute.provider, gmRoute.model);
   const modelSupportsImage = gmModelInfo.model.supportsImageInput !== false;
+
   const attachDocuments = useCallback((savedDocs: readonly ImportedFileSummary[]) => {
     setSelectedImportIds(prev => {
       const next = [...prev];
@@ -125,17 +145,15 @@ export function ChatComposer({
   );
   const safeSlashIdx = slashItems.length > 0 ? Math.min(slashIdx, slashItems.length - 1) : 0;
 
-  useEffect(() => {
-    setSlashIdx(0);
-  }, [slashRange?.query]);
+  useEffect(() => { setSlashIdx(0); }, [slashRange?.query]);
 
   useEffect(() => {
     const el = inputRef.current;
     if (!el) return;
     el.style.height = "auto";
-    const nextH = Math.max(40, Math.min(160, el.scrollHeight));
+    const nextH = Math.max(36, Math.min(150, el.scrollHeight));
     el.style.height = `${nextH}px`;
-    el.style.overflowY = el.scrollHeight > 160 ? "auto" : "hidden";
+    el.style.overflowY = el.scrollHeight > 150 ? "auto" : "hidden";
   }, [text]);
 
   useEffect(() => {
@@ -144,6 +162,7 @@ export function ChatComposer({
       if (e.target instanceof Node && !composerRef.current.contains(e.target)) {
         setModelPopOpen(false);
         setFileMenuOpen(false);
+        setPermMenuOpen(false);
         setSlashDismissed(true);
       }
     };
@@ -151,6 +170,7 @@ export function ChatComposer({
       if (e.key === "Escape") {
         setModelPopOpen(false);
         setFileMenuOpen(false);
+        setPermMenuOpen(false);
         setSlashDismissed(true);
       }
     };
@@ -252,6 +272,9 @@ export function ChatComposer({
     }
   };
 
+  const channelBadge = formatChannelShortBadge(gmModelInfo.channel);
+  const thinkLabel = gmRoute.thinking ? `${formatThinkingLabel(gmRoute.thinking)}思考` : null;
+
   return (
     <div className="composer-shell">
       <div
@@ -264,45 +287,36 @@ export function ChatComposer({
           imgUpload.handleDrop(e);
         }}
       >
-        {modelPopOpen && (
-          <ModelPickerPopover
-            channels={channels}
-            current={gmRoute}
-            onSelect={onSelectExecutiveModel}
-            onClose={() => setModelPopOpen(false)}
-            onOpenSettings={() => {
-              setModelPopOpen(false);
-              onOpenModelSettings();
-            }}
-          />
-        )}
-
         {fileMenuOpen && (
-          <ChatImportPicker
-            importedFiles={importedFiles}
-            artifacts={artifacts}
-            pendingImageIds={pendingImageIds}
-            selectedImportIds={selectedImportIds}
-            selectedArtifactIds={selectedArtifactIds}
-            busyKey={importBusyKey}
-            uploading={imgUpload.uploading}
-            onPickLocalFiles={imgUpload.ingestMixedFiles}
-            onToggleImport={handleToggleImport}
-            onRemovePendingImage={imgUpload.removeImage}
-            onPreviewImport={onPreviewImport}
-            onRemoveImport={handleRemoveImport}
-            onToggleArtifact={handleToggleArtifact}
-            onClose={() => setFileMenuOpen(false)}
-          />
+          <Suspense fallback={null}>
+            <ChatImportPicker
+              importedFiles={importedFiles}
+              artifacts={artifacts}
+              pendingImageIds={pendingImageIds}
+              selectedImportIds={selectedImportIds}
+              selectedArtifactIds={selectedArtifactIds}
+              busyKey={importBusyKey}
+              uploading={imgUpload.uploading}
+              onPickLocalFiles={imgUpload.ingestMixedFiles}
+              onToggleImport={handleToggleImport}
+              onRemovePendingImage={imgUpload.removeImage}
+              onPreviewImport={onPreviewImport}
+              onRemoveImport={handleRemoveImport}
+              onToggleArtifact={handleToggleArtifact}
+              onClose={() => setFileMenuOpen(false)}
+            />
+          </Suspense>
         )}
 
-        {slashRange && slashItems.length > 0 && !modelPopOpen && !fileMenuOpen && (
-          <ChatSlashMenu
-            items={slashItems}
-            activeIndex={safeSlashIdx}
-            onHoverIndex={setSlashIdx}
-            onSelect={handleSelectSlash}
-          />
+        {slashRange && slashItems.length > 0 && !modelPopOpen && !fileMenuOpen && !permMenuOpen && (
+          <Suspense fallback={null}>
+            <ChatSlashMenu
+              items={slashItems}
+              activeIndex={safeSlashIdx}
+              onHoverIndex={setSlashIdx}
+              onSelect={handleSelectSlash}
+            />
+          </Suspense>
         )}
 
         {activeChatRunId && (
@@ -324,13 +338,7 @@ export function ChatComposer({
             {validSelectedImports.map(imp => (
               <span key={imp.id} className="c-chip import" data-attached-import={imp.id}>
                 参考资料：{imp.name}
-                <button
-                  type="button"
-                  aria-label={`移除参考资料 ${imp.name}`}
-                  onClick={() => handleToggleImport(imp.id)}
-                >
-                  ×
-                </button>
+                <button type="button" aria-label={`移除参考资料 ${imp.name}`} onClick={() => handleToggleImport(imp.id)}>×</button>
               </span>
             ))}
             {validSelectedArtifacts.map(artId => {
@@ -338,13 +346,7 @@ export function ChatComposer({
               return (
                 <span key={artId} className="c-chip file" data-attached-artifact={artId}>
                   已有成品：{title}
-                  <button
-                    type="button"
-                    aria-label={`移除成品 ${title}`}
-                    onClick={() => handleToggleArtifact(artId)}
-                  >
-                    ×
-                  </button>
+                  <button type="button" aria-label={`移除成品 ${title}`} onClick={() => handleToggleArtifact(artId)}>×</button>
                 </span>
               );
             })}
@@ -376,32 +378,23 @@ export function ChatComposer({
           onCompositionEnd={ime.onCompositionEnd}
           onKeyDown={e => {
             if (!isImeEvent(e, ime) && slashRange && slashItems.length > 0) {
-              if (e.key === "ArrowDown") {
-                e.preventDefault();
-                setSlashIdx(i => (i + 1) % slashItems.length);
-                return;
-              }
-              if (e.key === "ArrowUp") {
-                e.preventDefault();
-                setSlashIdx(i => (i - 1 + slashItems.length) % slashItems.length);
-                return;
-              }
+              if (e.key === "ArrowDown") { e.preventDefault(); setSlashIdx(i => (i + 1) % slashItems.length); return; }
+              if (e.key === "ArrowUp") { e.preventDefault(); setSlashIdx(i => (i - 1 + slashItems.length) % slashItems.length); return; }
               if (e.key === "Enter" || e.key === "Tab") {
                 e.preventDefault();
                 const picked = slashItems[safeSlashIdx];
                 if (picked) handleSelectSlash(picked);
                 return;
               }
-              if (e.key === "Escape") {
-                e.preventDefault();
-                setSlashDismissed(true);
-                return;
-              }
+              if (e.key === "Escape") { e.preventDefault(); setSlashDismissed(true); return; }
             }
             if (e.key === "Enter" && !e.shiftKey && !isImeEvent(e, ime)) {
               e.preventDefault();
-              if (activeChatRunId && text.trim()) void handleRunControl("steer");
-              else void handleSubmit();
+              if (activeChatRunId) {
+                if (text.trim()) void handleRunControl("steer");
+              } else {
+                void handleSubmit();
+              }
             }
           }}
           placeholder={
@@ -417,34 +410,6 @@ export function ChatComposer({
           <div className="composer-left">
             <button
               type="button"
-              id="btn-composer-model"
-              className="composer-model-btn"
-              aria-expanded={modelPopOpen}
-              aria-haspopup="dialog"
-              onClick={() => {
-                setModelPopOpen(prev => !prev);
-                setFileMenuOpen(false);
-              }}
-            >
-              <span className="composer-model-label">{gmModelInfo.model.shortName}</span>
-              {gmRoute.thinking && (
-                <span className="composer-model-think">· {formatThinkingLabel(gmRoute.thinking)}思考</span>
-              )}
-              <ChevronDownIcon />
-            </button>
-            {voiceSttEnabled && (
-              <ChatVoiceInputBtn
-                busy={phase3.voiceBusyKey === "transcribe"}
-                onTranscribe={phase3.transcribeAudio}
-                onResult={spoken => {
-                  setText(prev => (prev.trim() ? `${prev.trim()} ${spoken}` : spoken));
-                  inputRef.current?.focus();
-                }}
-                onNotify={onShowToast}
-              />
-            )}
-            <button
-              type="button"
               id="btn-chat-attach"
               className="icon-action"
               aria-expanded={fileMenuOpen}
@@ -452,15 +417,82 @@ export function ChatComposer({
               onClick={() => {
                 setFileMenuOpen(prev => !prev);
                 setModelPopOpen(false);
+                setPermMenuOpen(false);
               }}
             >
               <ClipIcon /> 附件{attachmentCount > 0 ? ` (${attachmentCount})` : ""}
             </button>
+
+            {permissions && (
+              <ChatPermissionToggle
+                permissions={permissions}
+                open={permMenuOpen}
+                onToggleOpen={() => {
+                  setPermMenuOpen(v => !v);
+                  setModelPopOpen(false);
+                  setFileMenuOpen(false);
+                }}
+                onClose={() => setPermMenuOpen(false)}
+              />
+            )}
+
             <button type="button" className="icon-action" onClick={handleTurnTopic}>
               <SplitIcon /> 翻篇
             </button>
           </div>
+
           <div className="composer-right-actions">
+            {voiceSttEnabled && (
+              <Suspense fallback={null}>
+                <ChatVoiceInputBtn
+                  busy={phase3.voiceBusyKey === "transcribe"}
+                  onTranscribe={phase3.transcribeAudio}
+                  onResult={spoken => {
+                    setText(prev => (prev.trim() ? `${prev.trim()} ${spoken}` : spoken));
+                    inputRef.current?.focus();
+                  }}
+                  onNotify={onShowToast}
+                />
+              </Suspense>
+            )}
+
+            <div className="mp-trigger-wrap">
+              <button
+                type="button"
+                id="btn-composer-model"
+                className="mp-trigger is-subtle"
+                aria-expanded={modelPopOpen}
+                aria-haspopup="dialog"
+                onClick={() => {
+                  setModelPopOpen(prev => !prev);
+                  setFileMenuOpen(false);
+                  setPermMenuOpen(false);
+                }}
+              >
+                <span className="mp-ch-badge">{channelBadge}</span>
+                <span className="mp-trigger-label">{gmModelInfo.model.shortName}</span>
+                {thinkLabel && <span className="mp-trigger-effort">· {thinkLabel}</span>}
+                {gmRoute.fast && gmModelInfo.model.supportsFast && <span className="mp-fast-bolt" title="响应加速已开">⚡</span>}
+                <ChevronDownIcon />
+              </button>
+
+              {modelPopOpen && (
+                <Suspense fallback={null}>
+                  <ModelPickerPopover
+                    channels={channels}
+                    current={gmRoute}
+                    placement="above-right"
+                    onSelect={onSelectExecutiveModel}
+                    onClose={() => setModelPopOpen(false)}
+                    onOpenSettings={() => {
+                      setModelPopOpen(false);
+                      onOpenModelSettings();
+                    }}
+                  />
+                </Suspense>
+              )}
+            </div>
+
             {activeChatRunId ? (
               <>
                 {text.trim() && (
@@ -472,7 +504,7 @@ export function ChatComposer({
                       disabled={piSession.runControlBusy}
                       onClick={() => void handleRunControl("followUp")}
                     >
-                      排队接着做
+                      排队
                     </button>
                     <button
                       type="button"
@@ -488,26 +520,35 @@ export function ChatComposer({
                 <button
                   type="button"
                   id="btn-run-abort"
-                  className="btn btn-sm btn-danger-ghost"
+                  className="send-circle is-stop"
+                  aria-label="停止生成"
+                  title="停止生成"
                   disabled={piSession.runControlBusy}
                   onClick={() => void piSession.abortActiveRun(activeChatRunId)}
                 >
-                  <StopIcon /> 停止
+                  <StopIcon />
                 </button>
               </>
             ) : (
               <button
                 type="button"
                 id="btn-send"
-                className="btn btn-primary btn-sm"
+                className="send-circle"
+                aria-label={sending ? "发送中" : "发送"}
+                title="发送"
                 disabled={!canSend}
                 onClick={() => void handleSubmit()}
               >
-                {sending ? "发送中…" : "发送"}
+                ↑
               </button>
             )}
           </div>
         </div>
+      </div>
+
+      <div className="composer-footline tabular">
+        <span className="composer-footline-dir">{formatWorkspaceShort(workspaceDir)}</span>
+        <span>{latestCacheHitLabel ? `${latestCacheHitLabel} · Enter 发送` : "Enter 发送 · Shift+Enter 换行"}</span>
       </div>
     </div>
   );

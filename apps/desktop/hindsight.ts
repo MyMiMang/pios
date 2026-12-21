@@ -89,6 +89,7 @@ export function createManagedHindsight(writer: Writer, store: CompanyStore, runt
     index.reconcile(force);
   }
   const adapter: SemanticAdapter = {
+    isLocal: () => config.mode === "local" && state === "ready" && config.enabled && Boolean(index),
     recall: input => state === "ready" && config.enabled && index ? index.adapter.recall(input) : Promise.resolve([]),
   };
   function status(): HindsightStatus {

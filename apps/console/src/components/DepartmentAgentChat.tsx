@@ -393,8 +393,11 @@ export function DepartmentAgentChat({
               onKeyDown={e => {
                 if (e.key === "Enter" && !e.shiftKey && !isImeEvent(e, ime)) {
                   e.preventDefault();
-                  if (activeRunId && piSession && text.trim()) void handleRunControl("steer");
-                  else void handleSubmit();
+                  if (activeRunId) {
+                    if (piSession && text.trim()) void handleRunControl("steer");
+                  } else {
+                    void handleSubmit();
+                  }
                 }
               }}
               placeholder={
@@ -454,11 +457,13 @@ export function DepartmentAgentChat({
                 ) : (
                   <button
                     type="button"
-                    className="btn btn-sm btn-primary"
+                    className="send-circle"
+                    aria-label={sending ? "发送中" : "发送"}
+                    title="发送"
                     disabled={!canSend}
                     onClick={() => void handleSubmit()}
                   >
-                    {sending ? "发送中…" : "发送"}
+                    ↑
                   </button>
                 )}
               </div>

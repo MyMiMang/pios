@@ -8,6 +8,7 @@ export type SemanticCandidate = Readonly<{
 }>;
 export interface SemanticAdapter {
   readonly timeoutMs?: number;
+  readonly isLocal?: () => boolean;
   /** A read-only bank. The host never ships a conversation or grants a write capability. */
   recall(input: Readonly<{ namespace: string; query: string; limit: number; signal: AbortSignal }>):
     Promise<readonly SemanticCandidate[]>;

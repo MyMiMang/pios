@@ -40,10 +40,11 @@ export function createLearning(store: CompanyStore, semantic?: SemanticAdapter, 
     permanent(runId);
     return local.brief(runId);
   }
-  async function search(request: MemorySearch, signal?: AbortSignal) {
+  async function search(request: MemorySearch, signal?: AbortSignal, options?: Readonly<{ localOnly?: boolean }>) {
     if (request.runId !== undefined) permanent(request.runId);
     const plan = local.plan(request);
-    const hits = semantic && learningPolicy.publishable("检索", plan.query, [])
+    const allowSemantic = !options?.localOnly || Boolean(semantic?.isLocal?.());
+    const hits = semantic && allowSemantic && learningPolicy.publishable("检索", plan.query, [])
       ? await recall(semantic, store.instanceId, plan, signal) : [];
     // No transaction spans the adapter await. Re-derive the caller, scope, active sources and tombstones now.
     if (signal?.aborted) throw new CompanyError("unavailable", "Request ended");

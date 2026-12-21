@@ -3,11 +3,12 @@ import type {
   ApprovalId, ArtifactId, ImportedFileRef, ImportedFileSummary, MissionId, ModelPick,
   PromptTemplateView, RoleId, RunId, WorkProgress,
 } from "@pios/contracts";
-import { findCatalogModel, type ChannelOption } from "../api/catalog.ts";
+import { formatCacheHitBadge, type ChannelOption } from "../api/catalog.ts";
 import { resolveAttachmentFallbackPrompt } from "../api/chat-format.ts";
 import { buildMissionSupervisionSummary, buildRoleNameMap } from "../api/supervision-format.ts";
 import type { TeamProvisionDraft } from "../api/team-templates.ts";
 import type { ConsoleProjection, StreamDraft, ToolTraceEntry } from "../api/types.ts";
+import type { PermissionsActions } from "../state/usePermissionsActions.ts";
 import type { Phase3Actions } from "../state/usePhase3Actions.ts";
 import type { PiSessionActions } from "../state/usePiSessionActions.ts";
 import { BackgroundWorkTray } from "./BackgroundWorkTray.tsx";
@@ -17,10 +18,10 @@ import {
   UnresolvedEffectCard,
 } from "./ChatCards.tsx";
 import { ChatComposer } from "./ChatComposer.tsx";
+import { ChatMissionProgressCard } from "./ChatMissionProgressCard.tsx";
 import { VolumeIcon } from "./Icons.tsx";
 import { MarkdownText } from "./MarkdownText.tsx";
 import { PixelCatAvatar } from "./PixelCatAvatar.tsx";
-import { MissionSupervisionSection } from "./SupervisionStrip.tsx";
 import { ToolTraceBlock } from "./ToolTraceBlock.tsx";
 
 const EMPTY_DISMISSED: ReadonlySet<string> = new Set();
@@ -65,6 +66,10 @@ interface ChatViewProps {
   readonly onOpenModelSettings: () => void;
   readonly onOpenTeamPlan?: ((draft: TeamProvisionDraft) => void) | undefined;
   readonly onShowToast: (msg: string) => void;
+  readonly permissions?: PermissionsActions | undefined;
+  readonly workspaceDir?: string | null | undefined;
+  readonly showWorkTray?: boolean | undefined;
+  readonly hideMobileDesktopBtn?: boolean | undefined;
 }
 
 export function ChatView({
@@ -101,6 +106,10 @@ export function ChatView({
   onOpenModelSettings,
   onOpenTeamPlan,
   onShowToast,
+  permissions,
+  workspaceDir,
+  showWorkTray = true,
+  hideMobileDesktopBtn = false,
 }: ChatViewProps) {
   const [sending, setSending] = useState(false);
   const [viewDragOver, setViewDragOver] = useState(false);
@@ -220,6 +229,14 @@ export function ChatView({
     a => a.state === "pending" && !renderedApprovalIds.has(a.id),
   );
   const streamedMessageIds = new Set(executiveStreams.map(s => s.messageId).filter(Boolean));
+  let latestCacheHitLabel: string | null = null;
+  for (let i = data.chat.length - 1; i >= 0; i -= 1) {
+    const rec = data.chat[i]?.receipt;
+    if (rec) {
+      latestCacheHitLabel = formatCacheHitBadge(rec.usage);
+      if (latestCacheHitLabel) break;
+    }
+  }
 
   return (
     <div
@@ -252,9 +269,11 @@ export function ChatView({
           </span>
         </div>
       )}
-      <button className="ds-mobile-link btn btn-sm btn-soft" type="button" onClick={onOpenDesktop}>
-        助理电脑 · 实时画面
-      </button>
+      {!hideMobileDesktopBtn && (
+        <button className="ds-mobile-link btn btn-sm btn-soft" type="button" onClick={onOpenDesktop}>
+          助理电脑 · 实时画面
+        </button>
+      )}
       <div className="chat-scroll scroller" ref={scrollRef} onScroll={handleScroll}>
         <div className="chat-stream">
           {data.chat.length === 0 && executiveStreams.length === 0 ? (
@@ -329,12 +348,7 @@ export function ChatView({
                 const missionUnresolved = mission
                   ? data.unresolvedEffects.filter(u => u.missionId === mission.id)
                   : [];
-                const isPausing = mission?.controlState === "pausing";
-                const isPaused = mission?.controlState === "paused";
-                const isDone = mission?.controlState === "completed";
-                const isCancelled = mission?.controlState === "cancelled";
                 const hasUnresolved = missionUnresolved.length > 0;
-                const firstSp = dept?.specialists[0];
                 const missionTree = mission ? data.missionTrees[mission.id] : undefined;
                 const supervision = missionTree ? buildMissionSupervisionSummary(missionTree, roleNames) : null;
                 const itemTraces = item.messageId
@@ -381,115 +395,23 @@ export function ChatView({
                       )}
 
                       {mission && (
-                        <div className={`progress-card${isPaused || isPausing ? " is-paused" : ""}`} data-proj-id={mission.id}>
-                          <div className="pc-top">
-                            <div className="pc-title-side">
-                              <span className="pc-title">{mission.title}</span>
-                              <span className="pc-status">
-                                <span
-                                  className={`dot${isDone ? "" : (isPausing ? " warn" : (isPaused || isCancelled ? " muted" : " accent"))}`}
-                                />
-                                {isDone
-                                  ? "已完成，文件已放好"
-                                  : isCancelled
-                                    ? "已取消"
-                                    : isPausing
-                                      ? "正在安全停下…"
-                                      : isPaused
-                                        ? (hasUnresolved ? "已暂停 · 有结果待核实" : "已暂停")
-                                        : `正在做 · ${dept ? dept.specialists.length : 0} 位成员协作中`}
-                              </span>
-                              {supervision && supervision.activeIncidentCount > 0 && (
-                                <span
-                                  className={`tag ${supervision.ownerEscalatedIncidents.length > 0 ? "tag-danger" : "tag-warn"}`}
-                                  data-mission-incident-count={supervision.activeIncidentCount}
-                                >
-                                  {supervision.ownerEscalatedIncidents.length > 0
-                                    ? `需老板关注 · ${supervision.ownerEscalatedIncidents.length}`
-                                    : `${supervision.activeIncidentCount} 项异常待处理`}
-                                </span>
-                              )}
-                            </div>
-                            <div className="pc-actions">
-                              {firstSp && (
-                                <button type="button" className="btn btn-sm btn-soft" onClick={() => onPeekSpecialist(firstSp.id)}>
-                                  看看现场
-                                </button>
-                              )}
-                              {isDone ? (
-                                <button type="button" className="btn btn-sm btn-soft" onClick={onGoFiles}>看文件</button>
-                              ) : isPausing ? (
-                                <button type="button" className="btn btn-sm" disabled>停下中…</button>
-                              ) : isPaused ? (
-                                <>
-                                  <button
-                                    type="button"
-                                    className="btn btn-sm btn-soft"
-                                    disabled={hasUnresolved}
-                                    onClick={() => onResumeMission(mission.id)}
-                                  >
-                                    继续做
-                                  </button>
-                                  {!isDemo && (
-                                    <button
-                                      type="button"
-                                      className="btn btn-sm btn-danger-ghost"
-                                      disabled={hasUnresolved}
-                                      onClick={() => onCancelMission(mission.id)}
-                                    >
-                                      取消这件事
-                                    </button>
-                                  )}
-                                </>
-                              ) : !isCancelled ? (
-                                <button type="button" className="btn btn-sm" onClick={() => onPauseMission(mission.id)}>暂停</button>
-                              ) : null}
-                            </div>
-                          </div>
-
-                          {dept && (
-                            <div className="pc-team">
-                              <span style={{ fontWeight: 550, color: "var(--text-primary)" }}>{dept.head.profile.title}</span>
-                              <span>→</span>
-                              {dept.specialists.map(sp => {
-                                const spModel = findCatalogModel(channels, sp.profile.modelRoute.provider, sp.profile.modelRoute.model).model.shortName;
-                                return (
-                                  <button
-                                    key={sp.id}
-                                    type="button"
-                                    className="pc-member"
-                                    onClick={() => onPeekSpecialist(sp.id)}
-                                  >
-                                    {sp.profile.title} <span>{spModel}</span>
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          )}
-
-                          {note && <div className="pc-update">{note.latestUpdate}</div>}
-
-                          {supervision && (
-                            <MissionSupervisionSection
-                              summary={supervision}
-                              onPeekRole={onPeekSpecialist}
-                            />
-                          )}
-
-                          <div className="pc-foot">
-                            <span>当时由 {note?.gmSnapshotLabel ?? item.gmModelLabel} 安排 · {note?.updatedAt ?? item.time}</span>
-                            {mission.controlState === "active" && (
-                              <button
-                                type="button"
-                                className="btn btn-sm btn-ghost"
-                                style={{ height: 24, padding: "0 6px", fontSize: 12 }}
-                                onClick={() => onSetReplyMission(mission.id)}
-                              >
-                                + 补充一句
-                              </button>
-                            )}
-                          </div>
-                        </div>
+                        <ChatMissionProgressCard
+                          isDemo={isDemo}
+                          mission={mission}
+                          dept={dept}
+                          note={note}
+                          supervision={supervision}
+                          hasUnresolved={hasUnresolved}
+                          channels={channels}
+                          fallbackModelLabel={item.gmModelLabel}
+                          fallbackTime={item.time}
+                          onPeekSpecialist={onPeekSpecialist}
+                          onGoFiles={onGoFiles}
+                          onPauseMission={onPauseMission}
+                          onResumeMission={onResumeMission}
+                          onCancelMission={onCancelMission}
+                          onSetReplyMission={onSetReplyMission}
+                        />
                       )}
 
                       {missionUnresolved.map(u => (
@@ -549,13 +471,15 @@ export function ChatView({
         </div>
       </div>
 
-      <BackgroundWorkTray
-        items={workProgress}
-        dismissedKeys={dismissedWorkKeys ?? EMPTY_DISMISSED}
-        onCancelAsyncTask={onCancelAsyncTask ?? NOOP_CANCEL}
-        onDismissItem={onDismissWorkItem ?? NOOP_DISMISS}
-        onOpenDepartments={onGoDepartments}
-      />
+      {showWorkTray && (
+        <BackgroundWorkTray
+          items={workProgress}
+          dismissedKeys={dismissedWorkKeys ?? EMPTY_DISMISSED}
+          onCancelAsyncTask={onCancelAsyncTask ?? NOOP_CANCEL}
+          onDismissItem={onDismissWorkItem ?? NOOP_DISMISS}
+          onOpenDepartments={onGoDepartments}
+        />
+      )}
 
       <ChatComposer
         channels={channels}
@@ -570,6 +494,9 @@ export function ChatView({
         sending={sending}
         piSession={piSession}
         phase3={phase3}
+        permissions={permissions}
+        workspaceDir={workspaceDir}
+        latestCacheHitLabel={latestCacheHitLabel}
         onSelectExecutiveModel={onSelectExecutiveModel}
         onSend={handleSend}
         onImportLocalFile={onImportLocalFile}

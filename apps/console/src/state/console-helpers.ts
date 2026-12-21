@@ -2,7 +2,7 @@ import type { ThemePref } from "../api/types.ts";
 
 export function readThemePref(): ThemePref {
   const raw = document.documentElement.dataset.themePref;
-  return raw === "dark" || raw === "light" || raw === "system" ? raw : "light";
+  return raw === "dark" || raw === "light" || raw === "system" ? raw : "dark";
 }
 
 export function resolveTheme(pref: ThemePref): "light" | "dark" {

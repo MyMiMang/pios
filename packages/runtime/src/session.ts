@@ -276,6 +276,9 @@ export function createRunSession(ctx: RunContext) {
       io.assertLive();
       let complete = false;
       native = resources.cliSessions?.lease(ctx, io);
+      if (!native && !isCli(resources.account.channel.kind)) {
+        resources.cliSessions?.invalidateThread(ctx.companyId, ctx.roleId, ctx.threadKey);
+      }
       const adapterContext = native ? Object.freeze({ ...ctx, workspaceRoot: native.cwd }) : ctx;
       const adapterIO = native ? { ...io, cliSession: native.store } : io;
       for await (const event of resources.adapter.execute(adapterContext, ctx.abortSignal, adapterIO)) {
@@ -293,6 +296,7 @@ export function createRunSession(ctx: RunContext) {
       const receipt = result();
       input.accept?.(receipt);
       accepted = true;
+      if (!native) resources.cliSessions?.invalidateThread(ctx.companyId, ctx.roleId, ctx.threadKey);
       return receipt;
     } catch (error) {
       if (input.drain) resources.stop.abort();
