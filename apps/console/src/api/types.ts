@@ -306,6 +306,7 @@ export interface ConsoleTransport {
   removeMcp?(id: string): Promise<ConsoleProjection>;
   testMcp?(input: { readonly id?: string; readonly endpoint: string; readonly token?: string }): Promise<McpProbe>;
   createDepartment?(name: string, charter: string, head: RoleProfile): Promise<{ readonly department: DepartmentView; readonly projection: ConsoleProjection }>;
+  updateDepartment?(departmentId: DepartmentId, expectedRev: number, name: string, charter: string): Promise<{ readonly department: DepartmentView; readonly projection: ConsoleProjection }>;
   hireRole?(departmentId: DepartmentId, expectedDepartmentRev: number, profile: RoleProfile): Promise<{ readonly role: RoleView; readonly projection: ConsoleProjection }>;
   updateRole?(roleId: RoleId, expectedRev: number, profile: RoleProfile): Promise<{ readonly role: RoleView; readonly projection: ConsoleProjection }>;
   retireRole?(roleId: RoleId, expectedRev: number): Promise<{ readonly role: RoleView; readonly projection: ConsoleProjection }>;

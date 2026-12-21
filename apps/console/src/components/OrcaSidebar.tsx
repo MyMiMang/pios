@@ -1,6 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
-import type { ArtifactId, CliStatus, RoleId, WorkProgress } from "@pios/contracts";
-import { formatFullModelDisplay, type ChannelOption } from "../api/catalog.ts";
+import { useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent } from "react";
+import type {
+  ArtifactId, CliStatus, DepartmentView, RoleId, RoleView, SegmentSummary, WorkProgress,
+} from "@pios/contracts";
+import type { ChannelOption } from "../api/catalog.ts";
+import type { ContextMenuPoint } from "../api/context-menu.ts";
 import { aggregateRoleSupervision, buildRoleNameMap } from "../api/supervision-format.ts";
 import type { ConsoleProjection } from "../api/types.ts";
 import {
@@ -14,6 +17,7 @@ import { ChatTopicPicker } from "./ChatTopicPicker.tsx";
 import {
   BrainIcon, ClockIcon, FilesIcon, GrowthIcon, InboxIcon, MoonIcon, SearchIcon, SettingsIcon, SunIcon,
 } from "./Icons.tsx";
+import { OrcaSidebarDepartments } from "./OrcaSidebarDepartments.tsx";
 import { PixelCatAvatar } from "./PixelCatAvatar.tsx";
 
 interface OrcaSidebarProps {
@@ -25,6 +29,7 @@ interface OrcaSidebarProps {
   readonly workProgress: readonly WorkProgress[];
   readonly dismissedWorkKeys: ReadonlySet<string>;
   readonly departmentWorkspaces?: Readonly<Record<string, string>> | undefined;
+  readonly hiddenArchivedDepts?: ReadonlySet<string> | undefined;
   readonly activeTabId: WorkbenchTab["id"];
   readonly resolvedTheme: "light" | "dark";
   readonly pendingCount: number;
@@ -44,6 +49,16 @@ interface OrcaSidebarProps {
   readonly onToggleTheme: () => void;
   readonly onOpenSettings: (tab?: "general" | "models", modelsSub?: "models" | "accounts") => void;
   readonly onRefreshQuota: () => void;
+  readonly onContextMenuMain?: ((pos: ContextMenuPoint, activeSeg: SegmentSummary | null, canDelete: boolean) => void) | undefined;
+  readonly onContextMenuBrain?: ((pos: ContextMenuPoint) => void) | undefined;
+  readonly onContextMenuDept?: ((pos: ContextMenuPoint, dept: DepartmentView, collapsed: boolean, toggle: () => void) => void) | undefined;
+  readonly onContextMenuArchivedDept?: ((pos: ContextMenuPoint, dept: DepartmentView) => void) | undefined;
+  readonly onContextMenuRole?: ((pos: ContextMenuPoint, dept: DepartmentView, role: RoleView) => void) | undefined;
+}
+
+function moreButtonPos(e: ReactMouseEvent<HTMLButtonElement>): ContextMenuPoint {
+  const rect = e.currentTarget.getBoundingClientRect();
+  return { x: rect.left, y: rect.bottom + 4 };
 }
 
 const COLLAPSED_DEPTS_KEY = "pios-collapsed-depts";
@@ -70,11 +85,6 @@ function writeCollapsedDepts(ids: ReadonlySet<string>): void {
   }
 }
 
-function formatWorkspaceBasename(path: string): string {
-  const parts = path.trim().replace(/[\\/]+$/, "").split(/[\\/]/).filter(Boolean);
-  return parts[parts.length - 1] ?? path.trim();
-}
-
 export function OrcaSidebar({
   open,
   data,
@@ -84,6 +94,7 @@ export function OrcaSidebar({
   workProgress,
   dismissedWorkKeys,
   departmentWorkspaces = {},
+  hiddenArchivedDepts,
   activeTabId,
   resolvedTheme,
   pendingCount,
@@ -102,6 +113,11 @@ export function OrcaSidebar({
   onToggleTheme,
   onOpenSettings,
   onRefreshQuota,
+  onContextMenuMain,
+  onContextMenuBrain,
+  onContextMenuDept,
+  onContextMenuArchivedDept,
+  onContextMenuRole,
 }: OrcaSidebarProps) {
   const [query, setQuery] = useState("");
   const [collapsedDepts, setCollapsedDepts] = useState<ReadonlySet<string>>(readCollapsedDepts);
@@ -148,6 +164,7 @@ export function OrcaSidebar({
 
   const activeDepts = data.snapshot.departments.filter(d => d.lifecycle !== "archived");
   const archivedDepts = data.snapshot.departments.filter(d => d.lifecycle === "archived");
+  const visibleArchivedDepts = archivedDepts.filter(d => !hiddenArchivedDepts?.has(d.id));
 
   const filteredDepts = useMemo(() => {
     if (!q) return activeDepts;
@@ -160,6 +177,7 @@ export function OrcaSidebar({
 
   const fileTotalCount = data.artifacts.length + data.importedFiles.length;
   const activeSeg = piSession.segments.find(s => s.active) ?? piSession.segments[0] ?? null;
+  const canDeleteActiveTopic = Boolean(activeSeg && piSession.segments.length > 1);
 
   return (
     <aside
@@ -246,23 +264,57 @@ export function OrcaSidebar({
             </button>
           </div>
 
-          <button
-            type="button"
-            className={`orca-side-row${activeTabId === "chat:main" ? " is-active" : ""}`}
-            data-side-pios="true"
-            onClick={onSelectMain}
+          <div
+            className="orca-side-item-wrap"
+            onContextMenu={e => {
+              if (!onContextMenuMain) return;
+              e.preventDefault();
+              e.stopPropagation();
+              onContextMenuMain({ x: e.clientX, y: e.clientY }, activeSeg, canDeleteActiveTopic);
+            }}
           >
-            <span className="orca-side-row-left">
-              <PixelCatAvatar variant="pios" size="sm" />
-              <span className="orca-side-row-text">
-                <span className="orca-side-row-title">派司</span>
-                <span className="orca-side-row-sub">{activeSeg?.title || "主助理对话"}</span>
+            <button
+              type="button"
+              className={`orca-side-row${activeTabId === "chat:main" ? " is-active" : ""}`}
+              data-side-pios="true"
+              onClick={onSelectMain}
+            >
+              <span className="orca-side-row-left">
+                <PixelCatAvatar variant="pios" size="sm" />
+                <span className="orca-side-row-text">
+                  <span className="orca-side-row-title">派司</span>
+                  <span className="orca-side-row-sub">{activeSeg?.title || "主助理对话"}</span>
+                </span>
               </span>
-            </span>
-          </button>
+            </button>
+            {onContextMenuMain && (
+              <button
+                type="button"
+                className="orca-side-more-btn"
+                data-main-more="true"
+                aria-label="派司与话题更多操作"
+                title="更多操作"
+                onClick={e => {
+                  e.stopPropagation();
+                  onContextMenuMain(moreButtonPos(e), activeSeg, canDeleteActiveTopic);
+                }}
+              >
+                ⋯
+              </button>
+            )}
+          </div>
 
           <div className="orca-side-tree">
-            <div className="orca-side-topic-row" data-side-topic-row="true">
+            <div
+              className="orca-side-topic-row"
+              data-side-topic-row="true"
+              onContextMenu={e => {
+                if (!onContextMenuMain) return;
+                e.preventDefault();
+                e.stopPropagation();
+                onContextMenuMain({ x: e.clientX, y: e.clientY }, activeSeg, canDeleteActiveTopic);
+              }}
+            >
               <ChatTopicPicker
                 segments={piSession.segments}
                 loading={piSession.segmentsLoading}
@@ -324,117 +376,63 @@ export function OrcaSidebar({
               );
             })}
 
-            <button
-              type="button"
-              className={`orca-side-row${activeTabId === "chat:brain" ? " is-active" : ""}`}
-              data-side-brain="true"
-              onClick={onSelectBrain}
+            <div
+              className="orca-side-item-wrap"
+              onContextMenu={e => {
+                if (!onContextMenuBrain) return;
+                e.preventDefault();
+                e.stopPropagation();
+                onContextMenuBrain({ x: e.clientX, y: e.clientY });
+              }}
             >
-              <span className="orca-side-row-left">
-                <BrainIcon />
-                <span className="orca-side-row-text">
-                  <span className="orca-side-row-title">总控大脑</span>
-                  <span className="orca-side-row-sub">强模型深度推演</span>
+              <button
+                type="button"
+                className={`orca-side-row${activeTabId === "chat:brain" ? " is-active" : ""}`}
+                data-side-brain="true"
+                onClick={onSelectBrain}
+              >
+                <span className="orca-side-row-left">
+                  <BrainIcon />
+                  <span className="orca-side-row-text">
+                    <span className="orca-side-row-title">总控大脑</span>
+                    <span className="orca-side-row-sub">强模型深度推演</span>
+                  </span>
                 </span>
-              </span>
-            </button>
-          </div>
-
-          {filteredDepts.map(dept => {
-            const members = [dept.head, ...dept.specialists.filter(s => s.status === "active")];
-            const collapsed = !q && collapsedDepts.has(dept.id);
-            const deptWs = departmentWorkspaces[dept.id];
-            const deptHasWarn = members.some(r => {
-              const sc = data.scenes[r.id];
-              const sup = supervision.byRole[r.id];
-              const needsTakeover = Boolean(sc?.awaitingTakeover && sc.liveBrowser?.state !== "human_control");
-              return needsTakeover || Boolean(sup && sup.activeIncidents.length > 0);
-            });
-            const deptWorking = members.some(r => data.scenes[r.id]?.status === "working");
-            return (
-              <div key={dept.id} data-side-dept={dept.id}>
+              </button>
+              {onContextMenuBrain && (
                 <button
                   type="button"
-                  className="orca-dept-group-toggle"
-                  aria-expanded={!collapsed}
-                  data-dept-toggle={dept.id}
-                  onClick={() => toggleDeptCollapsed(dept.id)}
+                  className="orca-side-more-btn"
+                  data-brain-more="true"
+                  aria-label="总控大脑更多操作"
+                  title="更多操作"
+                  onClick={e => {
+                    e.stopPropagation();
+                    onContextMenuBrain(moreButtonPos(e));
+                  }}
                 >
-                  <span className="orca-dept-toggle-left">
-                    <span className="orca-dept-chevron" aria-hidden="true">{collapsed ? "▸" : "▾"}</span>
-                    <span className="orca-dept-name">{dept.name}</span>
-                    {deptWs && (
-                      <span className="orca-dept-ws-tag" title={deptWs} data-dept-workspace={dept.id}>
-                        📁 {formatWorkspaceBasename(deptWs)}
-                      </span>
-                    )}
-                  </span>
-                  <span className="orca-dept-toggle-right">
-                    {collapsed && (
-                      deptHasWarn ? (
-                        <span className="dot warn" aria-label="组内有待处理异常" />
-                      ) : deptWorking ? (
-                        <span className="orca-ring-spin" aria-hidden="true" />
-                      ) : null
-                    )}
-                    <span className="tabular">{members.length} 位</span>
-                  </span>
+                  ⋯
                 </button>
-                {!collapsed && members.map(role => {
-                  const tabId = `role:${role.id}` as const;
-                  const sc = data.scenes[role.id];
-                  const sup = supervision.byRole[role.id];
-                  const needsTakeover = Boolean(sc?.awaitingTakeover && sc.liveBrowser?.state !== "human_control");
-                  const hasIncidents = Boolean(sup && sup.activeIncidents.length > 0);
-                  const modelShort = formatFullModelDisplay(role.profile.modelRoute, channels);
-                  return (
-                    <button
-                      key={role.id}
-                      type="button"
-                      className={`orca-side-row${activeTabId === tabId ? " is-active" : ""}`}
-                      data-side-role={role.id}
-                      onClick={() => onSelectRole(role.id)}
-                    >
-                      <span className="orca-side-row-left">
-                        <PixelCatAvatar variant={role.kind === "head" ? "lead" : "member"} size="sm" />
-                        <span className="orca-side-row-text">
-                          <span className="orca-side-row-title">
-                            {role.profile.title}{role.kind === "head" ? " · 组长" : ""}
-                          </span>
-                          <span className="orca-side-row-sub">
-                            {needsTakeover ? "等你接手网页" : (sc?.statusLabel || modelShort)}
-                          </span>
-                        </span>
-                      </span>
-                      {(needsTakeover || hasIncidents) ? (
-                        <span className="dot warn" aria-label="需要关注" />
-                      ) : sc?.status === "working" ? (
-                        <span className="orca-ring-spin" aria-hidden="true" />
-                      ) : null}
-                    </button>
-                  );
-                })}
-              </div>
-            );
-          })}
+              )}
+            </div>
+          </div>
 
-          {archivedDepts.length > 0 && !q && (
-            <details style={{ padding: "4px 6px", fontSize: 11.5, color: "var(--text-tertiary)" }}>
-              <summary style={{ cursor: "pointer" }}>已归档小组（{archivedDepts.length}）</summary>
-              <div style={{ display: "flex", flexDirection: "column", gap: 2, marginTop: 4 }}>
-                {archivedDepts.map(d => (
-                  <button
-                    key={d.id}
-                    type="button"
-                    className="orca-side-row"
-                    onClick={() => onSelectRole(d.head.id)}
-                  >
-                    <span className="orca-side-row-title">{d.name}</span>
-                  </button>
-                ))}
-              </div>
-            </details>
-          )}
+          <OrcaSidebarDepartments
+            filteredDepts={filteredDepts}
+            visibleArchivedDepts={visibleArchivedDepts}
+            queryText={q}
+            collapsedDepts={collapsedDepts}
+            departmentWorkspaces={departmentWorkspaces}
+            scenes={data.scenes}
+            supervision={supervision}
+            channels={channels}
+            activeTabId={activeTabId}
+            onToggleDeptCollapsed={toggleDeptCollapsed}
+            onSelectRole={onSelectRole}
+            onContextMenuDept={onContextMenuDept}
+            onContextMenuArchivedDept={onContextMenuArchivedDept}
+            onContextMenuRole={onContextMenuRole}
+          />
         </section>
       </div>
 

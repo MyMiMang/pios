@@ -1,10 +1,14 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type DragEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type DragEvent, type MouseEvent as ReactMouseEvent } from "react";
 import type {
   ApprovalId, ArtifactId, ImportedFileRef, ImportedFileSummary, IncidentId, MissionId, ModelPick,
   PromptTemplateView, RoleId, RunId, TaskId, WorkProgress,
 } from "@pios/contracts";
 import { formatCacheHitBadge, type ChannelOption } from "../api/catalog.ts";
 import { resolveAttachmentFallbackPrompt } from "../api/chat-format.ts";
+import {
+  buildQuotedDraft, composeQuotedPrompt, copyPlainText, getSelectedText,
+  type ContextMenuPoint, type QuotedMessageDraft,
+} from "../api/context-menu.ts";
 import {
   buildMissionSupervisionSummary, buildRoleNameMap, type FormattedIncident,
 } from "../api/supervision-format.ts";
@@ -20,6 +24,7 @@ import {
   UnresolvedEffectCard,
 } from "./ChatCards.tsx";
 import { ChatComposer } from "./ChatComposer.tsx";
+import { MessageHoverActions, UserMessageBubble } from "./ChatMessageQuote.tsx";
 import { ChatMissionProgressCard } from "./ChatMissionProgressCard.tsx";
 import { VolumeIcon } from "./Icons.tsx";
 import { MarkdownText } from "./MarkdownText.tsx";
@@ -82,6 +87,7 @@ interface ChatViewProps {
   readonly escalationBusyId?: string | null | undefined;
   readonly onOwnerRetryTask?: ((taskId: TaskId, opts?: { readonly selection?: ModelPick; readonly note?: string }) => Promise<boolean>) | undefined;
   readonly onOwnerResolveIncident?: ((incidentId: IncidentId, note?: string) => Promise<boolean>) | undefined;
+  readonly onMessageContextMenu?: ((pos: ContextMenuPoint, text: string, onQuote?: () => void) => void) | undefined;
 }
 
 export function ChatView({
@@ -127,12 +133,15 @@ export function ChatView({
   escalationBusyId = null,
   onOwnerRetryTask,
   onOwnerResolveIncident,
+  onMessageContextMenu,
 }: ChatViewProps) {
   const [sending, setSending] = useState(false);
   const [viewDragOver, setViewDragOver] = useState(false);
+  const [quotedDraft, setQuotedDraft] = useState<QuotedMessageDraft | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const shouldAutoScrollRef = useRef(true);
   const dropIngestRef = useRef<((files: readonly File[]) => Promise<void>) | null>(null);
+  const focusInputRef = useRef<(() => void) | null>(null);
   const clearViewDrag = useCallback(() => setViewDragOver(false), []);
 
   useEffect(() => {
@@ -186,6 +195,7 @@ export function ChatView({
     ?? null;
 
   useEffect(() => {
+    setQuotedDraft(null);
     shouldAutoScrollRef.current = true;
     if (scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
@@ -216,14 +226,18 @@ export function ChatView({
     const hasAttach = artIds.length > 0 || importRefs.length > 0;
     if ((!payload.trim() && !hasAttach) || sending) return false;
     const imgCount = importRefs.filter(r => r.mediaType.toLowerCase().startsWith("image/")).length;
-    const finalText = payload.trim() || resolveAttachmentFallbackPrompt({
-      imageCount: imgCount,
-      fileCount: artIds.length + (importRefs.length - imgCount),
-    });
+    const finalText = composeQuotedPrompt(
+      quotedDraft,
+      payload.trim() || resolveAttachmentFallbackPrompt({
+        imageCount: imgCount,
+        fileCount: artIds.length + (importRefs.length - imgCount),
+      }),
+    );
     setSending(true);
     try {
       const ok = await onSend(finalText, artIds, importRefs);
       if (ok) {
+        setQuotedDraft(null);
         shouldAutoScrollRef.current = true;
         requestAnimationFrame(() => {
           if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
@@ -254,6 +268,23 @@ export function ChatView({
       if (latestCacheHitLabel) break;
     }
   }
+
+  const handleCopyMessage = (text: string) => {
+    void copyPlainText(text).then(ok => onShowToast(ok ? "已复制全文" : "复制失败，请手动选中复制"));
+  };
+
+  const handleQuoteMessage = (author: string, text: string) => {
+    if (!text.trim()) return;
+    setQuotedDraft(buildQuotedDraft(author, text));
+    focusInputRef.current?.();
+  };
+
+  const handleBubbleContextMenu = (e: ReactMouseEvent, author: string, text: string) => {
+    if (!onMessageContextMenu || !text.trim() || getSelectedText().trim().length > 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    onMessageContextMenu({ x: e.clientX, y: e.clientY }, text, () => handleQuoteMessage(author, text));
+  };
 
   return (
     <div
@@ -325,24 +356,16 @@ export function ChatView({
                   return <div key={item.id} className="topic-divider"><span>{item.text}</span></div>;
                 }
                 if (item.role === "user") {
-                  const hasImports = Boolean(item.importedFileNames && item.importedFileNames.length > 0);
-                  const hasFiles = Boolean(item.files && item.files.length > 0);
                   return (
-                    <div key={item.id} className="msg-user-wrap">
-                      <div className="msg-user">
-                        {item.text}
-                        {(hasImports || hasFiles) && (
-                          <div className="msg-user-files">
-                            {item.importedFileNames?.map((name, idx) => (
-                              <span key={`imp-${idx}-${name}`} className="tag tag-ok">附件：{name}</span>
-                            ))}
-                            {item.files?.map((f, idx) => (
-                              <span key={`art-${idx}-${f}`} className="tag">已有成品：{f}</span>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    </div>
+                    <UserMessageBubble
+                      key={item.id}
+                      text={item.text}
+                      importedFileNames={item.importedFileNames}
+                      artifactNames={item.files}
+                      onCopy={() => handleCopyMessage(item.text)}
+                      onQuote={() => handleQuoteMessage("我", item.text)}
+                      onContextMenu={e => handleBubbleContextMenu(e, "我", item.text)}
+                    />
                   );
                 }
 
@@ -401,13 +424,25 @@ export function ChatView({
                           time={item.time}
                         />
                       ) : (
-                        <div className="msg-gm-prose">
-                          <MarkdownText
-                            text={item.text}
-                            onOpenTeamPlan={onOpenTeamPlan}
-                            teamPlanChannels={channels}
-                            teamPlanFallbackModel={gmRoute}
-                          />
+                        <div className="msg-bubble-host is-gm">
+                          {item.text.trim() && (
+                            <MessageHoverActions
+                              align="left"
+                              onCopy={() => handleCopyMessage(item.text)}
+                              onQuote={() => handleQuoteMessage(item.chatLane === "brain" ? "总控大脑" : "派司", item.text)}
+                            />
+                          )}
+                          <div
+                            className="msg-gm-prose"
+                            onContextMenu={e => handleBubbleContextMenu(e, item.chatLane === "brain" ? "总控大脑" : "派司", item.text)}
+                          >
+                            <MarkdownText
+                              text={item.text}
+                              onOpenTeamPlan={onOpenTeamPlan}
+                              teamPlanChannels={channels}
+                              teamPlanFallbackModel={gmRoute}
+                            />
+                          </div>
                         </div>
                       )}
 
@@ -540,6 +575,9 @@ export function ChatView({
         externalDragOver={viewDragOver}
         onClearExternalDrag={clearViewDrag}
         dropIngestRef={dropIngestRef}
+        quotedDraft={quotedDraft}
+        onClearQuote={() => setQuotedDraft(null)}
+        focusInputRef={focusInputRef}
       />
     </div>
   );

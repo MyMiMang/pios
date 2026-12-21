@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   ApprovalId, ArtifactId, CompanyEventEnvelope, CompanySetup, DepartmentId, ImportedFileRef,
-  MissionId, ModelPick, ModelRef, RoleId, RunId, RuntimeView, SettingsChange,
+  MissionId, ModelPick, ModelRef, RoleId, RunId, RuntimeView, SegmentId, SettingsChange,
 } from "@pios/contracts";
 import { CHANNEL_CATALOG, deriveExecutiveModelCatalog, findCatalogModel, formatThinkingLabel } from "../api/catalog.ts";
 import { bootstrapConsoleHost } from "../api/client.ts";
@@ -29,10 +29,13 @@ import { useToolsAdminActions } from "./useToolsAdminActions.ts";
 export type ActiveModal =
   | null
   | { readonly kind: "createDept"; readonly initialDraft?: TeamProvisionDraft }
+  | { readonly kind: "editDept"; readonly departmentId: DepartmentId }
   | { readonly kind: "hire"; readonly departmentId: DepartmentId }
   | { readonly kind: "editRole"; readonly roleId: RoleId }
   | { readonly kind: "retireRole"; readonly roleId: RoleId }
   | { readonly kind: "archiveDept"; readonly departmentId: DepartmentId }
+  | { readonly kind: "renameTopic"; readonly segmentId: SegmentId; readonly currentTitle: string }
+  | { readonly kind: "deleteTopic"; readonly segmentId: SegmentId; readonly title: string }
   | { readonly kind: "revise"; readonly artifactId: ArtifactId }
   | { readonly kind: "pauseAll" };
 

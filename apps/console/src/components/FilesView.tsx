@@ -1,8 +1,9 @@
 import { useRef, useState } from "react";
 import type {
-  ArtifactDiff, ArtifactId, ArtifactPreview, ImportedFileSummary, TextPreview,
+  ArtifactDiff, ArtifactId, ArtifactPreview, ArtifactSummary, ImportedFileSummary, TextPreview,
 } from "@pios/contracts";
 import { buildArtifactShowcase } from "../api/artifact-showcase-format.ts";
+import type { ContextMenuPoint } from "../api/context-menu.ts";
 import { formatFileSize, formatShortDateTime } from "../api/tools-admin-format.ts";
 import type { ConsoleProjection } from "../api/types.ts";
 import { ArtifactPreviewPane, ImportPreviewPane } from "./FilePreviewPane.tsx";
@@ -29,6 +30,8 @@ interface FilesViewProps {
   readonly onReadImport: (id: string) => Promise<(ImportedFileSummary & TextPreview) | null>;
   readonly onImportLocalFile: (file: File) => Promise<ImportedFileSummary | null>;
   readonly onRemoveImport: (id: string, name?: string) => Promise<boolean>;
+  readonly onArtifactContextMenu?: ((pos: ContextMenuPoint, artifact: ArtifactSummary) => void) | undefined;
+  readonly onImportContextMenu?: ((pos: ContextMenuPoint, imp: ImportedFileSummary) => void) | undefined;
 }
 
 export function FilesView({
@@ -52,6 +55,8 @@ export function FilesView({
   onReadImport,
   onImportLocalFile,
   onRemoveImport,
+  onArtifactContextMenu,
+  onImportContextMenu,
 }: FilesViewProps) {
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
   const [dragOver, setDragOver] = useState(false);
@@ -139,6 +144,12 @@ export function FilesView({
                         type="button"
                         className={`file-item${active ? " is-selected" : ""}`}
                         onClick={() => onSelectArtifact(item.id)}
+                        onContextMenu={e => {
+                          if (!onArtifactContextMenu) return;
+                          e.preventDefault();
+                          e.stopPropagation();
+                          onArtifactContextMenu({ x: e.clientX, y: e.clientY }, item);
+                        }}
                       >
                         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
                           <strong style={{ fontSize: 14 }}>{item.title}</strong>
@@ -210,6 +221,12 @@ export function FilesView({
                       className={`file-item${active ? " is-selected" : ""}`}
                       data-import-item={item.id}
                       onClick={() => onSelectImport(item.id)}
+                      onContextMenu={e => {
+                        if (!onImportContextMenu) return;
+                        e.preventDefault();
+                        e.stopPropagation();
+                        onImportContextMenu({ x: e.clientX, y: e.clientY }, item);
+                      }}
                     >
                       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
                         <strong style={{ fontSize: 14, overflowWrap: "anywhere" }}>{item.name}</strong>

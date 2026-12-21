@@ -67,7 +67,8 @@ const fields: Readonly<Record<BusinessCommand["kind"], string>> = {
   "mcp.stdio.list": "", "mcp.stdio.put": "id transport command? args? env? url? headers? exposure? enabled? description?",
   "mcp.stdio.remove": "id", "mcp.stdio.test": "id? transport command? args? env? url? headers? exposure? enabled? description?",
   "prompts.list": "", "prompts.put": "name description? argumentHint? content", "prompts.remove": "name",
-  "department.create": "name charter head", "department.archive": "departmentId expectedRev",
+  "department.create": "name charter head", "department.update": "departmentId expectedRev name charter",
+  "department.archive": "departmentId expectedRev",
   "role.hire": "departmentId expectedDepartmentRev profile", "role.update": "roleId expectedRev profile",
   "role.retire": "roleId expectedRev",
   "memory.hindsight.status": "", "memory.hindsight.configure": "patch", "memory.hindsight.install": "",
@@ -298,6 +299,7 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
       case "prompts.put": return pi.prompts.put(c);
       case "prompts.remove": return pi.prompts.remove(c.name);
       case "department.create": return store.ownerCreateDepartment(c.name, c.charter, validated(c.head));
+      case "department.update": return store.ownerUpdateDepartment(c.departmentId, c.expectedRev, c.name, c.charter);
       case "department.archive": return store.ownerArchiveDepartment(c.departmentId, c.expectedRev);
       case "role.hire": return store.ownerHireRole(c.departmentId, c.expectedDepartmentRev, validated(c.profile));
       case "role.update": return store.ownerUpdateRole(c.roleId, c.expectedRev, validated(c.profile));

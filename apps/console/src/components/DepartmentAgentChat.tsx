@@ -1,10 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import type {
   ConsoleSnapshot, ImportedFileRef, ImportedFileSummary, MessageResult,
   RoleView, RunId,
 } from "@pios/contracts";
 import { mergeAgentChatTurns } from "../api/agent-chat-merge.ts";
 import { buildRunDiagnosticSummary, resolveAttachmentFallbackPrompt } from "../api/chat-format.ts";
+import {
+  buildQuotedDraft, composeQuotedPrompt, copyPlainText, getSelectedText,
+  type ContextMenuPoint, type QuotedMessageDraft,
+} from "../api/context-menu.ts";
 import type { ChatHistoryEntry } from "../api/coordination-client.ts";
 import { toImportedFileRef } from "../api/tools-admin-format.ts";
 import type { StreamDraft, ToolTraceEntry } from "../api/types.ts";
@@ -14,6 +18,7 @@ import type { PiSessionActions } from "../state/usePiSessionActions.ts";
 import { isImeEvent, useImeGuard } from "../utils/ime.ts";
 import { ChatErrorBubble, ModelReceiptBar, ThinkingIndicator } from "./ChatCards.tsx";
 import { ChatImageBar, useChatImageUpload } from "./ChatImageBar.tsx";
+import { ChatQuoteBanner, MessageHoverActions, UserMessageBubble } from "./ChatMessageQuote.tsx";
 import { ClipIcon, StopIcon } from "./Icons.tsx";
 import { MarkdownText } from "./MarkdownText.tsx";
 import { PixelCatAvatar } from "./PixelCatAvatar.tsx";
@@ -39,6 +44,7 @@ interface DepartmentAgentChatProps {
   readonly onImportLocalFile?: ((file: File) => Promise<ImportedFileSummary | null>) | undefined;
   readonly onRemoveImport?: ((id: string, name?: string) => Promise<boolean>) | undefined;
   readonly onShowToast?: ((msg: string) => void) | undefined;
+  readonly onMessageContextMenu?: ((pos: ContextMenuPoint, text: string, onQuote?: () => void) => void) | undefined;
 }
 
 function fmtHHMM(ts: number): string {
@@ -68,8 +74,10 @@ export function DepartmentAgentChat({
   onImportLocalFile,
   onRemoveImport,
   onShowToast,
+  onMessageContextMenu,
 }: DepartmentAgentChatProps) {
   const [text, setText] = useState("");
+  const [quotedDraft, setQuotedDraft] = useState<QuotedMessageDraft | null>(null);
   const [history, setHistory] = useState<readonly ChatHistoryEntry[]>(initialHistory);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [pendingDocs, setPendingDocs] = useState<readonly ImportedFileSummary[]>([]);
@@ -116,6 +124,10 @@ export function DepartmentAgentChat({
     void refreshToolTraces(role.id);
     return () => { active = false; };
   }, [loadAgentHistory, refreshToolTraces, mode, role.id, snapshot.company.segmentId, snapshot.replies.length]);
+
+  useEffect(() => {
+    setQuotedDraft(null);
+  }, [targetKey]);
 
   useEffect(() => {
     const el = inputRef.current;
@@ -193,10 +205,13 @@ export function DepartmentAgentChat({
   const handleSubmit = async () => {
     if (!canSend) return;
     const raw = text.trim();
-    const payload = raw || resolveAttachmentFallbackPrompt({
-      imageCount: imgUpload.images.length,
-      fileCount: pendingDocs.length,
-    });
+    const payload = composeQuotedPrompt(
+      quotedDraft,
+      raw || resolveAttachmentFallbackPrompt({
+        imageCount: imgUpload.images.length,
+        fileCount: pendingDocs.length,
+      }),
+    );
     const refs: readonly ImportedFileRef[] = [
       ...imgUpload.images.map(i => i.ref),
       ...pendingDocs.map(toImportedFileRef),
@@ -207,6 +222,7 @@ export function DepartmentAgentChat({
     });
     if (ok) {
       setText("");
+      setQuotedDraft(null);
       setPendingDocs([]);
       imgUpload.clearImages();
       stickBottomRef.current = true;
@@ -215,10 +231,14 @@ export function DepartmentAgentChat({
 
   const handleRunControl = async (action: "steer" | "followUp") => {
     if (!piSession || !activeRunId || !text.trim() || piSession.runControlBusy) return;
+    const outgoing = composeQuotedPrompt(quotedDraft, text);
     const ok = action === "steer"
-      ? await piSession.steerActiveRun(activeRunId, text)
-      : await piSession.followUpActiveRun(activeRunId, text);
-    if (ok) setText("");
+      ? await piSession.steerActiveRun(activeRunId, outgoing)
+      : await piSession.followUpActiveRun(activeRunId, outgoing);
+    if (ok) {
+      setText("");
+      setQuotedDraft(null);
+    }
   };
 
   const removeDoc = (id: string) => {
@@ -245,6 +265,27 @@ export function DepartmentAgentChat({
     [turns, toolTraces, role.id],
   );
 
+  const handleCopyMessage = (body: string) => {
+    void copyPlainText(body).then(ok => onShowToast?.(ok ? "已复制全文" : "复制失败，请手动选中复制"));
+  };
+
+  const handleQuoteMessage = (author: string, body: string) => {
+    if (!canChat || !body.trim()) return;
+    setQuotedDraft(buildQuotedDraft(author, body));
+    requestAnimationFrame(() => inputRef.current?.focus());
+  };
+
+  const handleBubbleContextMenu = (e: ReactMouseEvent, author: string, body: string) => {
+    if (!onMessageContextMenu || !body.trim() || getSelectedText().trim().length > 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    onMessageContextMenu(
+      { x: e.clientX, y: e.clientY },
+      body,
+      canChat ? () => handleQuoteMessage(author, body) : undefined,
+    );
+  };
+
   return (
     <div
       className="agent-chat-shell agent-pane-enter"
@@ -270,18 +311,14 @@ export function DepartmentAgentChat({
             {renderedTurns.map(({ turn, turnTraces, hasReplySide }) => (
               <div key={turn.key} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
                 {!turn.hideUserBubble && (
-                  <div className="msg-user-wrap">
-                    <div className="msg-user">
-                      {turn.prompt}
-                      {turn.importedFileNames.length > 0 && (
-                        <div className="msg-user-files">
-                          {turn.importedFileNames.map((name, idx) => (
-                            <span key={`${idx}-${name}`} className="tag tag-ok">附件：{name}</span>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  </div>
+                  <UserMessageBubble
+                    text={turn.prompt}
+                    importedFileNames={turn.importedFileNames}
+                    canQuote={canChat}
+                    onCopy={() => handleCopyMessage(turn.prompt)}
+                    onQuote={() => handleQuoteMessage("我", turn.prompt)}
+                    onContextMenu={e => handleBubbleContextMenu(e, "我", turn.prompt)}
+                  />
                 )}
 
                 {hasReplySide && (
@@ -297,7 +334,19 @@ export function DepartmentAgentChat({
                       )}
                       <ToolTraceBlock traces={turnTraces} />
                       {turn.reply ? (
-                        <div className="msg-gm-prose"><MarkdownText text={turn.reply} /></div>
+                        <div className="msg-bubble-host is-gm">
+                          {turn.reply.trim() && (
+                            <MessageHoverActions
+                              align="left"
+                              canQuote={canChat}
+                              onCopy={() => handleCopyMessage(turn.reply!)}
+                              onQuote={() => handleQuoteMessage(displayName, turn.reply!)}
+                            />
+                          )}
+                          <div className="msg-gm-prose" onContextMenu={e => handleBubbleContextMenu(e, displayName, turn.reply!)}>
+                            <MarkdownText text={turn.reply} />
+                          </div>
+                        </div>
                       ) : turn.streamingText !== null ? (
                         turn.streamingText.trim() ? (
                           <div className="msg-gm-prose stream-inline-wrap">
@@ -373,6 +422,8 @@ export function DepartmentAgentChat({
                 ))}
               </div>
             )}
+
+            <ChatQuoteBanner quote={quotedDraft} onClear={() => setQuotedDraft(null)} />
 
             <ChatImageBar
               images={imgUpload.images}

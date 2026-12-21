@@ -10,12 +10,14 @@ import {
   applySlashSelection, buildSlashCandidates, detectSlashQuery, filterSlashCandidates,
   isImageUploadFile, resolveAttachmentFallbackPrompt, type SlashCommandItem,
 } from "../api/chat-format.ts";
+import { composeQuotedPrompt, type QuotedMessageDraft } from "../api/context-menu.ts";
 import { toImportedFileRef } from "../api/tools-admin-format.ts";
 import type { PermissionsActions } from "../state/usePermissionsActions.ts";
 import type { Phase3Actions } from "../state/usePhase3Actions.ts";
 import type { PiSessionActions } from "../state/usePiSessionActions.ts";
 import { isImeEvent, useImeGuard } from "../utils/ime.ts";
 import { ChatImageBar, useChatImageUpload } from "./ChatImageBar.tsx";
+import { ChatQuoteBanner } from "./ChatMessageQuote.tsx";
 import { ChatPermissionToggle } from "./ChatPermissionToggle.tsx";
 import { ChevronDownIcon, ClipIcon, SplitIcon, StopIcon } from "./Icons.tsx";
 
@@ -56,6 +58,9 @@ interface ChatComposerProps {
   readonly externalDragOver?: boolean;
   readonly onClearExternalDrag?: () => void;
   readonly dropIngestRef?: MutableRefObject<((files: readonly File[]) => Promise<void>) | null>;
+  readonly quotedDraft?: QuotedMessageDraft | null | undefined;
+  readonly onClearQuote?: (() => void) | undefined;
+  readonly focusInputRef?: MutableRefObject<(() => void) | null> | undefined;
 }
 
 function formatWorkspaceShort(dir: string | null | undefined): string {
@@ -93,6 +98,9 @@ export function ChatComposer({
   externalDragOver = false,
   onClearExternalDrag,
   dropIngestRef,
+  quotedDraft = null,
+  onClearQuote,
+  focusInputRef,
 }: ChatComposerProps) {
   const [text, setText] = useState("");
   const [caretPos, setCaretPos] = useState(0);
@@ -135,6 +143,13 @@ export function ChatComposer({
       }
     };
   }, [dropIngestRef, imgUpload.ingestMixedFiles]);
+
+  useEffect(() => {
+    if (!focusInputRef) return;
+    const focusFn = () => { requestAnimationFrame(() => inputRef.current?.focus()); };
+    focusInputRef.current = focusFn;
+    return () => { if (focusInputRef.current === focusFn) focusInputRef.current = null; };
+  }, [focusInputRef]);
   const voiceSttEnabled = Boolean(phase3.voiceConfig?.enabled && phase3.voiceConfig.sttMode === "openai_compat");
 
   const allSlashItems = useMemo(() => buildSlashCandidates(skills, prompts), [skills, prompts]);
@@ -255,6 +270,7 @@ export function ChatComposer({
     imgUpload.clearImages();
     setFileMenuOpen(false);
     setSlashDismissed(true);
+    onClearQuote?.();
     onTurnTopic();
   };
 
@@ -263,12 +279,14 @@ export function ChatComposer({
     if (hasAttachments) {
       onShowToast("已发送文字指令；下方待发图片与文件仍保留，等本轮结束后可单独发送。");
     }
+    const outgoing = composeQuotedPrompt(quotedDraft, text);
     const ok = action === "steer"
-      ? await piSession.steerActiveRun(activeChatRunId, text)
-      : await piSession.followUpActiveRun(activeChatRunId, text);
+      ? await piSession.steerActiveRun(activeChatRunId, outgoing)
+      : await piSession.followUpActiveRun(activeChatRunId, outgoing);
     if (ok) {
       setText("");
       setCaretPos(0);
+      onClearQuote?.();
     }
   };
 
@@ -352,6 +370,8 @@ export function ChatComposer({
             })}
           </div>
         )}
+
+        <ChatQuoteBanner quote={quotedDraft} onClear={() => onClearQuote?.()} />
 
         <ChatImageBar
           images={imgUpload.images}

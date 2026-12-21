@@ -218,6 +218,19 @@ export function createHostToolsAdmin(deps: {
       const projection = await deps.syncAll();
       return { department, projection };
     },
+    async updateDepartment(
+      departmentId: DepartmentId,
+      expectedRev: number,
+      name: string,
+      charter: string,
+    ): Promise<{ readonly department: DepartmentView; readonly projection: ConsoleProjection }> {
+      const department = await deps.callBusiness(
+        { kind: "department.update", departmentId, expectedRev, name, charter },
+        "owner_org",
+      );
+      const projection = await deps.syncAll();
+      return { department, projection };
+    },
     async hireRole(
       departmentId: DepartmentId,
       expectedDepartmentRev: number,

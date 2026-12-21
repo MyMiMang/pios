@@ -31,6 +31,8 @@ interface SettingsMemoryPanelProps {
     readonly content: string;
   }) => Promise<boolean>;
   readonly onRevokeMemory: (id: MemoryId, expectedRev: number, isPrivateSource?: boolean) => Promise<boolean>;
+  readonly hiddenArchivedCount?: number | undefined;
+  readonly onRestoreHiddenArchivedDepts?: (() => void) | undefined;
 }
 
 type SearchTarget = "public_all" | "published" | "company" | `private:${string}`;
@@ -48,6 +50,8 @@ export function SettingsMemoryPanel({
   onSearchMemory,
   onPromoteMemory,
   onRevokeMemory,
+  hiddenArchivedCount = 0,
+  onRestoreHiddenArchivedDepts,
 }: SettingsMemoryPanelProps) {
   const [queryText, setQueryText] = useState("");
   const [target, setTarget] = useState<SearchTarget>("public_all");
@@ -446,6 +450,31 @@ export function SettingsMemoryPanel({
             )}
           </dialog>
         </>
+      )}
+
+      {hiddenArchivedCount > 0 && onRestoreHiddenArchivedDepts && (
+        <section className="set-card" data-hidden-archived-restore="true">
+          <div className="set-card-title">
+            <span>历史删除的小组记录</span>
+            <span className="tag">{hiddenArchivedCount} 个已隐藏</span>
+          </div>
+          <div className="set-row">
+            <div>
+              <div className="set-row-name">已隐藏 {hiddenArchivedCount} 个历史删除的小组</div>
+              <div className="set-row-desc">
+                历史对话与交付账本仍完整保存在本地，需要查阅往期记录时可随时恢复到侧栏底部显示。
+              </div>
+            </div>
+            <button
+              type="button"
+              className="btn btn-sm btn-soft"
+              data-restore-hidden-archived="true"
+              onClick={onRestoreHiddenArchivedDepts}
+            >
+              恢复在侧栏显示
+            </button>
+          </div>
+        </section>
       )}
     </>
   );

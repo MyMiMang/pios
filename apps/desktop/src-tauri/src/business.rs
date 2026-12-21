@@ -50,7 +50,7 @@ impl Bootstrap {
             | "channel.failover.set" | "account.cooldown.clear"
             | "mcp.put" | "mcp.test" | "import.put"
             | "skills.import.bundle" | "skills.import.zip" | "skills.remove"
-            | "workspace.dir.set" | "department.workspace.set" | "mcp.stdio.put" | "mcp.stdio.remove"
+            | "workspace.dir.set" | "department.workspace.set" | "department.update" | "mcp.stdio.put" | "mcp.stdio.remove"
             | "task.owner.retry" | "incident.owner.resolve"
             | "routine.put" | "routine.remove" | "routine.run_now"
             | "voice.config.set" | "voice.speak" | "voice.stop" | "voice.transcribe"

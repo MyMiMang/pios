@@ -1,6 +1,6 @@
 import { isImeEvent } from "../utils/ime.ts";
 import { useEffect, useRef, useState } from "react";
-import type { ApprovalId, ArtifactId } from "@pios/contracts";
+import type { ApprovalId, ArtifactId, SegmentId } from "@pios/contracts";
 import type { ConsoleProjection } from "../api/types.ts";
 import type { ActiveModal } from "../state/useConsoleApp.ts";
 import { InlineConfirmCard } from "./ChatCards.tsx";
@@ -11,11 +11,14 @@ interface ActionDialogsProps {
   readonly modal: ActiveModal;
   readonly drawerOpen: boolean;
   readonly revisingBusy: boolean;
+  readonly topicBusy?: boolean | undefined;
   readonly onCloseModal: () => void;
   readonly onCloseDrawer: () => void;
   readonly onRespondApproval: (id: ApprovalId, approve: boolean, answer?: string) => void;
   readonly onRevise: (artifactId: ArtifactId, instructions: string) => void;
   readonly onPauseAll: () => void;
+  readonly onRenameTopic?: ((segmentId: SegmentId, title: string) => Promise<boolean>) | undefined;
+  readonly onDeleteTopic?: ((segmentId: SegmentId) => Promise<boolean>) | undefined;
 }
 
 export function ActionDialogs({
@@ -24,15 +27,22 @@ export function ActionDialogs({
   modal,
   drawerOpen,
   revisingBusy,
+  topicBusy = false,
   onCloseModal,
   onCloseDrawer,
   onRespondApproval,
   onRevise,
   onPauseAll,
+  onRenameTopic,
+  onDeleteTopic,
 }: ActionDialogsProps) {
   const dlgRef = useRef<HTMLDialogElement | null>(null);
   const [reviseText, setReviseText] = useState("");
-  const isGeneralModal = modal?.kind === "revise" || modal?.kind === "pauseAll";
+  const [topicTitle, setTopicTitle] = useState(modal?.kind === "renameTopic" ? modal.currentTitle : "");
+  const isGeneralModal = modal?.kind === "revise"
+    || modal?.kind === "pauseAll"
+    || modal?.kind === "renameTopic"
+    || modal?.kind === "deleteTopic";
 
   useEffect(() => {
     const dlg = dlgRef.current;
@@ -40,6 +50,8 @@ export function ActionDialogs({
     if (isGeneralModal && modal) {
       if (modal.kind === "revise") {
         setReviseText(isDemo ? "在开场前多加一个 15 分钟嘉宾自由寒暄环节，整体往后微调顺一下" : "");
+      } else if (modal.kind === "renameTopic") {
+        setTopicTitle(modal.currentTitle);
       }
       if (!dlg.open) dlg.showModal();
     } else if (dlg.open) {
@@ -81,7 +93,23 @@ export function ActionDialogs({
     ? `让小组接着改 ${reviseArtifact?.title ?? "文件"}`
     : modal?.kind === "pauseAll"
       ? "暂停所有正在做的事？"
-      : "";
+      : modal?.kind === "renameTopic"
+        ? "重命名当前话题"
+        : modal?.kind === "deleteTopic"
+          ? `删除话题「${modal.title}」？`
+          : "";
+
+  const submitRenameTopic = async () => {
+    if (modal?.kind !== "renameTopic" || !onRenameTopic || topicBusy || !topicTitle.trim()) return;
+    const ok = await onRenameTopic(modal.segmentId, topicTitle.trim());
+    if (ok) onCloseModal();
+  };
+
+  const submitDeleteTopic = async () => {
+    if (modal?.kind !== "deleteTopic" || !onDeleteTopic || topicBusy) return;
+    const ok = await onDeleteTopic(modal.segmentId);
+    if (ok) onCloseModal();
+  };
 
   return (
     <>
@@ -167,6 +195,67 @@ export function ActionDialogs({
                 <div className="dlg-foot">
                   <button type="button" className="btn" autoFocus onClick={onCloseModal}>取消</button>
                   <button type="button" className="btn btn-danger" onClick={onPauseAll}>确认全部暂停</button>
+                </div>
+              </>
+            )}
+
+            {modal.kind === "renameTopic" && (
+              <>
+                <div className="dlg-body">
+                  <label className="field-label">
+                    <span>话题名称</span>
+                    <input
+                      type="text"
+                      id="input-rename-topic"
+                      data-rename-topic-input="true"
+                      className="text-input"
+                      autoFocus
+                      disabled={topicBusy}
+                      value={topicTitle}
+                      placeholder="例如：Q2 产品发布统筹"
+                      onChange={e => setTopicTitle(e.target.value)}
+                      onKeyDown={e => {
+                        if (e.key === "Enter" && !isImeEvent(e)) {
+                          e.preventDefault();
+                          void submitRenameTopic();
+                        }
+                      }}
+                    />
+                  </label>
+                </div>
+                <div className="dlg-foot">
+                  <button type="button" className="btn" disabled={topicBusy} onClick={onCloseModal}>取消</button>
+                  <button
+                    type="button"
+                    id="btn-confirm-rename-topic"
+                    className="btn btn-primary"
+                    disabled={topicBusy || !topicTitle.trim()}
+                    onClick={() => void submitRenameTopic()}
+                  >
+                    {topicBusy ? "保存中…" : "保存名称"}
+                  </button>
+                </div>
+              </>
+            )}
+
+            {modal.kind === "deleteTopic" && (
+              <>
+                <div className="dlg-body">
+                  <p style={{ margin: 0, lineHeight: 1.65 }}>
+                    删除「{modal.title}」后会移除该话题的对话视图并自动切回其他话题，已交付的成品文件不会丢失。
+                  </p>
+                </div>
+                <div className="dlg-foot">
+                  <button type="button" className="btn" disabled={topicBusy} autoFocus onClick={onCloseModal}>取消</button>
+                  <button
+                    type="button"
+                    id="btn-confirm-delete-topic"
+                    className="btn btn-danger"
+                    disabled={topicBusy}
+                    onClick={() => void submitDeleteTopic()}
+                  >
+                    {topicBusy ? "删除中…" : "确认删除话题"}
+                  </button>
                 </div>
               </>
             )}

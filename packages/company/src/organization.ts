@@ -1,6 +1,6 @@
 import type {
-  Company, CompanySetup, Department, DepartmentId, MissionId, ModelPick, ModelRef, Role, RoleId, RoleProfile,
-  RoleVersion, RoleView, RunId, VersionId,
+  Company, CompanySetup, Department, DepartmentId, DepartmentView, MissionId, ModelPick, ModelRef, Role, RoleId,
+  RoleProfile, RoleVersion, RoleView, RunId, VersionId,
 } from "../../contracts/src/index.ts";
 import { currentRun, executiveChat, headTask } from "./access.ts";
 import { change, denyUnless, emit, execute, find, id, json, now, requireThat, type Ledger } from "./ledger.ts";
@@ -191,6 +191,20 @@ function view(l: Ledger, deptId: DepartmentId) {
 export function ownerCreateDepartment(l: Ledger, name: string, charter: string, head: RoleProfile) {
   const result = establish(l, null, { name, charter, head, kind: "standing" });
   return view(l, result.id);
+}
+export function ownerUpdateDepartment(
+  l: Ledger, deptId: DepartmentId, expectedRev: number, name: string, charter: string,
+): DepartmentView {
+  const dept = department(l, deptId);
+  requireThat(dept.lifecycle === "active" && dept.rev === expectedRev, "Department changed");
+  const cleanName = text(name, 120);
+  const cleanCharter = text(charter);
+  change(l, "UPDATE departments SET name=?,charter=?,rev=rev+1 WHERE id=? AND rev=? AND lifecycle='active'",
+    cleanName, cleanCharter, deptId, expectedRev);
+  bump(l, null);
+  emit(l, "department", deptId, expectedRev + 1, "department.updated", "部门信息已更新", dept.missionId,
+    { name: cleanName, author: company(l).ownerPrincipal });
+  return view(l, deptId);
 }
 export function ownerHireRole(l: Ledger, deptId: DepartmentId, expectedDepartmentRev: number, data: RoleProfile) {
   const dept = department(l, deptId);

@@ -15,7 +15,7 @@ import { hasRunningInSegment, hasSegment, receive, selectSegment, submitMessage,
 import { all, find, read, requireThat, str, write, type Ledger } from "./ledger.ts";
 import {
   archiveDepartment, configureExecutive, initializeCompany, publishRoleVersion, retireRole, setAllowedModels,
-  ownerCreateDepartment, ownerHireRole, ownerUpdateRole, ownerRetireRole, ownerArchiveDepartment,
+  ownerCreateDepartment, ownerUpdateDepartment, ownerHireRole, ownerUpdateRole, ownerRetireRole, ownerArchiveDepartment,
 } from "./organization.ts";
 import { getMessageResult, settleModelRun } from "./outputs.ts";
 import { fullAccessState, setFullAccess } from "./permissions.ts";
@@ -79,7 +79,8 @@ export function services(base: Ledger) {
     askTool: command(askTool), beginTool: command(beginTool), endTool: command(endTool),
     browserView: query(browserView), recordBrowser: command(recordBrowser),
     initializeCompany: command(initializeCompany), configureExecutive: command(configureExecutive),
-    ownerCreateDepartment: command(ownerCreateDepartment), ownerHireRole: command(ownerHireRole),
+    ownerCreateDepartment: command(ownerCreateDepartment), ownerUpdateDepartment: command(ownerUpdateDepartment),
+    ownerHireRole: command(ownerHireRole),
     ownerUpdateRole: command(ownerUpdateRole), ownerRetireRole: command(ownerRetireRole),
     ownerArchiveDepartment: command(ownerArchiveDepartment),
     setAllowedModels: command(setAllowedModels), submitMessage: command(submitMessage),

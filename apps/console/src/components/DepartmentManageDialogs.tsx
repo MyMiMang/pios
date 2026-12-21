@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { DepartmentId, DepartmentView, DepartmentWorkspaceEntry, ModelPick, RoleProfile, RoleView } from "@pios/contracts";
+import type { DepartmentId, DepartmentView, DepartmentWorkspaceEntry, ModelPick, RoleId, RoleProfile, RoleView } from "@pios/contracts";
 import type { ChannelOption } from "../api/catalog.ts";
 import {
   addMemberDraft, buildHeadProfileFromDraft, buildMemberProfilesFromDraft, createDraftFromTemplate,
@@ -20,10 +20,12 @@ interface DepartmentManageDialogsProps {
   readonly toolsAdmin: ToolsAdminActions;
   readonly fullAccessEnabled: boolean;
   readonly onSetDepartmentWorkspace?: ((departmentId: DepartmentId, path?: string | null) => Promise<ActionResult<DepartmentWorkspaceEntry>>) | undefined;
+  readonly onAfterArchiveDept?: ((dept: DepartmentView, hideFromSidebar: boolean) => void) | undefined;
+  readonly onAfterRetireRole?: ((roleId: RoleId) => void) | undefined;
   readonly onCloseModal: () => void;
 }
 
-const ORG_MODAL_KINDS = new Set(["createDept", "hire", "editRole", "retireRole", "archiveDept"]);
+const ORG_MODAL_KINDS = new Set(["createDept", "editDept", "hire", "editRole", "retireRole", "archiveDept"]);
 
 export function DepartmentManageDialogs({
   data,
@@ -32,6 +34,8 @@ export function DepartmentManageDialogs({
   toolsAdmin,
   fullAccessEnabled,
   onSetDepartmentWorkspace,
+  onAfterArchiveDept,
+  onAfterRetireRole,
   onCloseModal,
 }: DepartmentManageDialogsProps) {
   const dlgRef = useRef<HTMLDialogElement | null>(null);
@@ -43,8 +47,14 @@ export function DepartmentManageDialogs({
       ? modal.initialDraft
       : createDraftFromTemplate("engineering", channels, fallbackModel),
   );
+  const initEditDept = modal?.kind === "editDept"
+    ? data.snapshot.departments.find(d => d.id === modal.departmentId) ?? null
+    : null;
   const [partialDept, setPartialDept] = useState<DepartmentView | null>(null);
   const [createdMemberCount, setCreatedMemberCount] = useState(0);
+  const [editDeptName, setEditDeptName] = useState(initEditDept?.name ?? "");
+  const [editDeptCharter, setEditDeptCharter] = useState(initEditDept?.charter ?? "");
+  const [hideAfterDelete, setHideAfterDelete] = useState(true);
 
   const [title, setTitle] = useState("");
   const [responsibilities, setResponsibilities] = useState("");
@@ -63,7 +73,7 @@ export function DepartmentManageDialogs({
     return null;
   };
 
-  const targetDept = modal?.kind === "hire" || modal?.kind === "archiveDept"
+  const targetDept = modal?.kind === "editDept" || modal?.kind === "hire" || modal?.kind === "archiveDept"
     ? data.snapshot.departments.find(d => d.id === modal.departmentId) ?? null
     : null;
   const targetRoleEntry = modal?.kind === "editRole" || modal?.kind === "retireRole"
@@ -82,6 +92,14 @@ export function DepartmentManageDialogs({
         );
         setPartialDept(null);
         setCreatedMemberCount(0);
+      } else if (modal.kind === "editDept") {
+        const dept = data.snapshot.departments.find(d => d.id === modal.departmentId);
+        if (dept) {
+          setEditDeptName(dept.name);
+          setEditDeptCharter(dept.charter);
+        }
+      } else if (modal.kind === "archiveDept") {
+        setHideAfterDelete(true);
       } else if (modal.kind === "hire") {
         setTitle("内容校对员");
         setResponsibilities("逐段通读交付草稿，核对核心事实并改成自然顺口的中文大白话");
@@ -254,29 +272,50 @@ export function DepartmentManageDialogs({
     if (ok) onCloseModal();
   };
 
+  const handleSubmitEditDept = async () => {
+    if (!targetDept) return;
+    if (!editDeptName.trim() || !editDeptCharter.trim()) {
+      setFormErr("请把小组名称和核心职责填写完整。");
+      return;
+    }
+    setFormErr(null);
+    const ok = await toolsAdmin.updateDepartment(
+      targetDept.id, targetDept.rev, editDeptName.trim(), editDeptCharter.trim(),
+    );
+    if (ok) onCloseModal();
+  };
+
   const handleConfirmRetire = async () => {
     if (!targetRoleEntry) return;
     const ok = await toolsAdmin.retireRole(targetRoleEntry.role.id, targetRoleEntry.role.rev);
-    if (ok) onCloseModal();
+    if (ok) {
+      onAfterRetireRole?.(targetRoleEntry.role.id);
+      onCloseModal();
+    }
   };
 
   const handleConfirmArchive = async () => {
     if (!targetDept) return;
     const ok = await toolsAdmin.archiveDepartment(targetDept.id, targetDept.rev);
-    if (ok) onCloseModal();
+    if (ok) {
+      onAfterArchiveDept?.(targetDept, hideAfterDelete);
+      onCloseModal();
+    }
   };
 
   const dialogTitle = modal?.kind === "createDept"
     ? "新建专长小组"
-    : modal?.kind === "hire"
-      ? `给「${targetDept?.name ?? "小组"}」添加一位成员`
-      : modal?.kind === "editRole"
-        ? `调整「${targetRoleEntry?.role.profile.title ?? "成员"}」配置与模型`
-        : modal?.kind === "retireRole"
-          ? `停用成员「${targetRoleEntry?.role.profile.title ?? ""}」？`
-          : modal?.kind === "archiveDept"
-            ? `归档小组「${targetDept?.name ?? ""}」？`
-            : "";
+    : modal?.kind === "editDept"
+      ? `编辑小组「${targetDept?.name ?? ""}」`
+      : modal?.kind === "hire"
+        ? `给「${targetDept?.name ?? "小组"}」添加一位成员`
+        : modal?.kind === "editRole"
+          ? `调整「${targetRoleEntry?.role.profile.title ?? "成员"}」配置与模型`
+          : modal?.kind === "retireRole"
+            ? `删除成员「${targetRoleEntry?.role.profile.title ?? ""}」？`
+            : modal?.kind === "archiveDept"
+              ? `删除小组「${targetDept?.name ?? ""}」？`
+              : "";
 
   return (
     <dialog
@@ -285,7 +324,7 @@ export function DepartmentManageDialogs({
       className={
         modal?.kind === "createDept"
           ? "dlg-wide dlg-provision"
-          : (modal?.kind === "retireRole" || modal?.kind === "archiveDept" ? "" : "dlg-wide")
+          : (modal?.kind === "retireRole" || modal?.kind === "archiveDept" || modal?.kind === "editDept" ? "" : "dlg-wide")
       }
       aria-labelledby="dlg-org-title"
     >
@@ -406,11 +445,57 @@ export function DepartmentManageDialogs({
             </>
           )}
 
+          {modal.kind === "editDept" && targetDept && (
+            <>
+              <div className="dlg-body scroller">
+                <label className="field-label">
+                  <span>小组名称</span>
+                  <input
+                    type="text"
+                    id="input-edit-dept-name"
+                    data-edit-dept-name="true"
+                    className="text-input"
+                    disabled={submitting}
+                    value={editDeptName}
+                    placeholder="例如：研发工程组、调研写作组"
+                    onChange={e => setEditDeptName(e.target.value)}
+                  />
+                </label>
+                <label className="field-label">
+                  <span>小组核心职责与说明</span>
+                  <textarea
+                    id="input-edit-dept-charter"
+                    data-edit-dept-charter="true"
+                    className="text-input text-area"
+                    rows={3}
+                    disabled={submitting}
+                    value={editDeptCharter}
+                    placeholder="用一两句大白话写清这个小组专门帮你处理什么事…"
+                    onChange={e => setEditDeptCharter(e.target.value)}
+                  />
+                </label>
+                {formErr && <div className="release-warn-box" role="alert">{formErr}</div>}
+              </div>
+              <div className="dlg-foot">
+                <button type="button" className="btn" disabled={submitting} onClick={onCloseModal}>取消</button>
+                <button
+                  type="button"
+                  id="btn-confirm-edit-dept"
+                  className="btn btn-primary"
+                  disabled={submitting || !editDeptName.trim() || !editDeptCharter.trim()}
+                  onClick={() => void handleSubmitEditDept()}
+                >
+                  {submitting ? "保存中…" : "保存修改"}
+                </button>
+              </div>
+            </>
+          )}
+
           {modal.kind === "retireRole" && targetRoleEntry && (
             <>
               <div className="dlg-body">
                 <p style={{ margin: 0, lineHeight: 1.65 }}>
-                  停用「{targetRoleEntry.role.profile.title}」后，它不会再接新任务，但之前交付的所有文件和工作记录都会完整保留。如果它手头还有未完成的工作，系统会先拦下并提醒你等交活或取消后再停用。
+                  删除「{targetRoleEntry.role.profile.title}」后，它会从小组移除并不再接新任务，但之前交付的所有文件和工作记录都会完整保留。如果它手头还有未完成的工作，系统会先拦下并提醒你等交活或取消后再操作。
                 </p>
               </div>
               <div className="dlg-foot">
@@ -422,7 +507,7 @@ export function DepartmentManageDialogs({
                   disabled={submitting}
                   onClick={() => void handleConfirmRetire()}
                 >
-                  {submitting ? "处理中…" : "确认停用成员"}
+                  {submitting ? "删除中…" : "确认删除成员"}
                 </button>
               </div>
             </>
@@ -432,8 +517,18 @@ export function DepartmentManageDialogs({
             <>
               <div className="dlg-body">
                 <p style={{ margin: 0, lineHeight: 1.65 }}>
-                  归档「{targetDept.name}」会同步停用组里的活跃成员，并把小组收纳到底部「已归档小组」区；所有历史成品、聊天记录和核验记录都会完整保留。如果这个小组还有没做完的工作或待你确认的卡片，系统会自动拦下提醒你先处理完。
+                  删除「{targetDept.name}」会停止该小组所有活跃成员，并关闭他们已打开的标签页；所有历史成品、聊天记录与账本都会完整保存在本地。如果小组还有进行中的任务或待确认卡片，系统会先拦下提醒你处理。
                 </p>
+                <label className="archive-hide-option">
+                  <input
+                    type="checkbox"
+                    data-archive-hide-checkbox="true"
+                    checked={hideAfterDelete}
+                    disabled={submitting}
+                    onChange={e => setHideAfterDelete(e.target.checked)}
+                  />
+                  <span>同时从侧栏彻底移除显示（保留本地历史账本，日后可在「设置 › 记忆与数据」一键恢复查看）</span>
+                </label>
               </div>
               <div className="dlg-foot">
                 <button type="button" className="btn" disabled={submitting} onClick={onCloseModal}>取消</button>
@@ -444,7 +539,7 @@ export function DepartmentManageDialogs({
                   disabled={submitting}
                   onClick={() => void handleConfirmArchive()}
                 >
-                  {submitting ? "归档中…" : "确认归档小组"}
+                  {submitting ? "删除中…" : "确认删除小组"}
                 </button>
               </div>
             </>

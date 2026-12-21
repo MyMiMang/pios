@@ -98,6 +98,66 @@ export function pruneMissingRoleTabs(
   return next;
 }
 
+export function closeOtherWorkbenchTabs(
+  state: WorkbenchTabState,
+  keepTabId: WorkbenchTab["id"],
+): WorkbenchTabState {
+  let next = state;
+  for (const tab of state.tabs) {
+    if (tab.id !== MAIN_CHAT_TAB.id && tab.id !== keepTabId) {
+      next = closeWorkbenchTab(next, tab.id);
+    }
+  }
+  return next;
+}
+
+export function closeTabsToRight(
+  state: WorkbenchTabState,
+  tabId: WorkbenchTab["id"],
+): WorkbenchTabState {
+  const idx = state.tabs.findIndex(t => t.id === tabId);
+  if (idx < 0) return state;
+  let next = state;
+  for (let i = state.tabs.length - 1; i > idx; i -= 1) {
+    const t = state.tabs[i];
+    if (t && t.id !== MAIN_CHAT_TAB.id) {
+      next = closeWorkbenchTab(next, t.id);
+    }
+  }
+  return next;
+}
+
+export function closeTabsForRoles(
+  state: WorkbenchTabState,
+  roleIds: ReadonlySet<RoleId>,
+): WorkbenchTabState {
+  if (roleIds.size === 0) return state;
+  let next = state;
+  for (const tab of state.tabs) {
+    if (tab.kind === "role" && roleIds.has(tab.roleId)) {
+      next = closeWorkbenchTab(next, tab.id);
+    }
+  }
+  return next;
+}
+
+export function syncRoleTabTitles(
+  state: WorkbenchTabState,
+  departments: readonly DepartmentView[],
+): WorkbenchTabState {
+  let changed = false;
+  const nextTabs = state.tabs.map(tab => {
+    if (tab.kind !== "role") return tab;
+    const entry = findRoleInDepartments(departments, tab.roleId);
+    if (!entry) return tab;
+    const nextTitle = `${entry.dept.name} · ${entry.role.profile.title}`;
+    if (nextTitle === tab.title) return tab;
+    changed = true;
+    return { ...tab, title: nextTitle };
+  });
+  return changed ? { ...state, tabs: nextTabs } : state;
+}
+
 export function stepHistoryBack(state: WorkbenchTabState): WorkbenchTabState {
   for (let i = state.historyIndex - 1; i >= 0; i -= 1) {
     const target = state.history[i];

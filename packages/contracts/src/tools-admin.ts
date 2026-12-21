@@ -70,6 +70,7 @@ export type ToolsAdminCommand = Readonly<
   | { kind: "mcp.remove"; id: string }
   | { kind: "mcp.test"; id?: string; endpoint: string; token?: string }
   | { kind: "department.create"; name: string; charter: string; head: RoleProfile }
+  | { kind: "department.update"; departmentId: DepartmentId; expectedRev: number; name: string; charter: string }
   | { kind: "role.hire"; departmentId: DepartmentId; expectedDepartmentRev: number; profile: RoleProfile }
   | { kind: "role.update"; roleId: RoleId; expectedRev: number; profile: RoleProfile }
   | { kind: "role.retire"; roleId: RoleId; expectedRev: number }
@@ -97,6 +98,7 @@ export type ToolsAdminReplies = {
   "mcp.remove": Removed;
   "mcp.test": McpProbe;
   "department.create": DepartmentView;
+  "department.update": DepartmentView;
   "role.hire": RoleView;
   "role.update": RoleView;
   "role.retire": RoleView;
@@ -118,7 +120,7 @@ export function isToolsAdminCommandName(name: string) {
   if (isHostDriverCommandName(name) || isDesktopCommandName(name) || isPermissionsCommandName(name) ||
     isPiAdminCommandName(name) || isPhase3CommandName(name) || isVaultCommandName(name)) return true;
   const normalized = name.normalize("NFKC").replaceAll("__", ".").toLowerCase();
-  return /^(?:import|skills|mcp|tools|scene)\.|^(?:department\.(?:create|archive)|role\.(?:hire|update|retire)|artifact\.(?:read|revise\.request)|browser\.(?:takeover|release|frame))(?:\.|$)/.test(normalized);
+  return /^(?:import|skills|mcp|tools|scene)\.|^(?:department\.(?:create|update|archive)|role\.(?:hire|update|retire)|artifact\.(?:read|revise\.request)|browser\.(?:takeover|release|frame))(?:\.|$)/.test(normalized);
 }
 export function isMcpInvocation(name: string) {
   return /^mcp\.[a-z][a-z0-9-]{0,23}\.[a-z][a-z0-9-]{0,23}$/.test(name);

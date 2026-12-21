@@ -29,6 +29,7 @@ interface OrcaInspectorConfigTabProps {
   readonly onSelectRoleModel: (roleId: RoleId, pick: ModelPick) => void;
   readonly onSetDepartmentWorkspace?: ((deptId: DepartmentId, path?: string | null) => Promise<ActionResult<DepartmentWorkspaceEntry>>) | undefined;
   readonly onOpenCreateDept: () => void;
+  readonly onOpenEditDept?: ((deptId: DepartmentId) => void) | undefined;
   readonly onOpenHire: (deptId: DepartmentId) => void;
   readonly onOpenEditRole: (roleId: RoleId) => void;
   readonly onOpenRetireRole: (roleId: RoleId) => void;
@@ -52,6 +53,7 @@ export function OrcaInspectorConfigTab({
   onSelectRoleModel,
   onSetDepartmentWorkspace,
   onOpenCreateDept,
+  onOpenEditDept,
   onOpenHire,
   onOpenEditRole,
   onOpenRetireRole,
@@ -277,16 +279,36 @@ export function OrcaInspectorConfigTab({
               <button type="button" className="btn btn-sm btn-soft" onClick={() => onOpenEditRole(activeRoleEntry.role.id)}>
                 编辑成员
               </button>
+              {onOpenEditDept && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  data-inspector-edit-dept={activeRoleEntry.dept.id}
+                  onClick={() => onOpenEditDept(activeRoleEntry.dept.id)}
+                >
+                  编辑小组
+                </button>
+              )}
               <button type="button" className="btn btn-sm" onClick={() => onOpenHire(activeRoleEntry.dept.id)}>
                 + 添成员
               </button>
               {activeRoleEntry.role.kind === "specialist" && (
-                <button type="button" className="btn btn-sm btn-danger-ghost" onClick={() => onOpenRetireRole(activeRoleEntry.role.id)}>
-                  停用成员
+                <button
+                  type="button"
+                  className="btn btn-sm btn-danger-ghost"
+                  data-inspector-delete-role={activeRoleEntry.role.id}
+                  onClick={() => onOpenRetireRole(activeRoleEntry.role.id)}
+                >
+                  删除成员
                 </button>
               )}
-              <button type="button" className="btn btn-sm btn-danger-ghost" onClick={() => onOpenArchiveDept(activeRoleEntry.dept.id)}>
-                归档小组
+              <button
+                type="button"
+                className="btn btn-sm btn-danger-ghost"
+                data-inspector-delete-dept={activeRoleEntry.dept.id}
+                onClick={() => onOpenArchiveDept(activeRoleEntry.dept.id)}
+              >
+                删除小组
               </button>
             </div>
           )}

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { RoleId } from "@pios/contracts";
+import type { DepartmentView, RoleId } from "@pios/contracts";
 import {
-  canStepBack, canStepForward, closeWorkbenchTab, createInitialTabState, MAIN_CHAT_TAB,
-  openOrFocusTab, pruneMissingRoleTabs, stepHistoryBack, stepHistoryForward, type WorkbenchTab,
+  canStepBack, canStepForward, closeOtherWorkbenchTabs, closeTabsForRoles, closeTabsToRight,
+  closeWorkbenchTab, createInitialTabState, MAIN_CHAT_TAB, openOrFocusTab, pruneMissingRoleTabs,
+  stepHistoryBack, stepHistoryForward, syncRoleTabTitles, type WorkbenchTab,
 } from "../api/workbench-tabs.ts";
 import type { InspectorTabId } from "../components/OrcaInspector.tsx";
 
@@ -48,6 +49,22 @@ export function useOrcaWorkbenchLayout() {
 
   const closeTab = useCallback((id: WorkbenchTab["id"]) => {
     setTabState(prev => closeWorkbenchTab(prev, id));
+  }, []);
+
+  const closeOtherTabs = useCallback((keepTabId: WorkbenchTab["id"]) => {
+    setTabState(prev => closeOtherWorkbenchTabs(prev, keepTabId));
+  }, []);
+
+  const closeRightTabs = useCallback((tabId: WorkbenchTab["id"]) => {
+    setTabState(prev => closeTabsToRight(prev, tabId));
+  }, []);
+
+  const closeRoleTabs = useCallback((roleIds: ReadonlySet<RoleId>) => {
+    setTabState(prev => closeTabsForRoles(prev, roleIds));
+  }, []);
+
+  const syncRoleTitles = useCallback((departments: readonly DepartmentView[]) => {
+    setTabState(prev => syncRoleTabTitles(prev, departments));
   }, []);
 
   const pruneRoleTabs = useCallback((validRoleIds: ReadonlySet<RoleId>) => {
@@ -122,6 +139,10 @@ export function useOrcaWorkbenchLayout() {
     openTab,
     selectTab,
     closeTab,
+    closeOtherTabs,
+    closeRightTabs,
+    closeRoleTabs,
+    syncRoleTitles,
     pruneRoleTabs,
     goBack,
     goForward,

@@ -84,6 +84,8 @@ interface SettingsWorkbenchProps {
     readonly content: string;
   }) => Promise<boolean>;
   readonly onRevokeMemory: (id: MemoryId, expectedRev: number, isPrivateSource?: boolean) => Promise<boolean>;
+  readonly hiddenArchivedCount?: number | undefined;
+  readonly onRestoreHiddenArchivedDepts?: (() => void) | undefined;
 }
 
 type PrimarySettingsTab = "general" | "models" | "tools" | "skills" | "memory" | "about";
@@ -163,6 +165,8 @@ export function SettingsWorkbench({
   onSearchMemory,
   onPromoteMemory,
   onRevokeMemory,
+  hiddenArchivedCount = 0,
+  onRestoreHiddenArchivedDepts,
 }: SettingsWorkbenchProps) {
   const [navQuery, setNavQuery] = useState("");
   const [modelsSubTab, setModelsSubTab] = useState<ModelsTopSegment>(
@@ -455,6 +459,8 @@ export function SettingsWorkbench({
               onSearchMemory={onSearchMemory}
               onPromoteMemory={onPromoteMemory}
               onRevokeMemory={onRevokeMemory}
+              hiddenArchivedCount={hiddenArchivedCount}
+              onRestoreHiddenArchivedDepts={onRestoreHiddenArchivedDepts}
             />
           )}
 

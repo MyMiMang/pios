@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { PRODUCT_MANIFEST as product } from "@pios/contracts";
+import type { ContextMenuPoint } from "../api/context-menu.ts";
 import type { WorkbenchTab } from "../api/workbench-tabs.ts";
 import {
   ArrowLeftIcon, ArrowRightIcon, BrandIcon, InspectorPanelIcon, SidebarPanelIcon, SplitPaneIcon,
@@ -21,6 +22,7 @@ interface OrcaTopBarProps {
   readonly onForward: () => void;
   readonly onSelectTab: (id: WorkbenchTab["id"]) => void;
   readonly onCloseTab: (id: WorkbenchTab["id"]) => void;
+  readonly onTabContextMenu?: ((pos: ContextMenuPoint, tab: WorkbenchTab) => void) | undefined;
   readonly onOpenBrain: () => void;
   readonly onOpenCreateDept: () => void;
   readonly onOpenAutomation: () => void;
@@ -47,6 +49,7 @@ export function OrcaTopBar({
   onForward,
   onSelectTab,
   onCloseTab,
+  onTabContextMenu,
   onOpenBrain,
   onOpenCreateDept,
   onOpenAutomation,
@@ -136,6 +139,12 @@ export function OrcaTopBar({
               aria-selected={active}
               className={`orca-tab${active ? " is-active" : ""}`}
               data-workbench-tab={tab.id}
+              onContextMenu={e => {
+                if (!onTabContextMenu) return;
+                e.preventDefault();
+                e.stopPropagation();
+                onTabContextMenu({ x: e.clientX, y: e.clientY }, tab);
+              }}
             >
               <button
                 type="button"

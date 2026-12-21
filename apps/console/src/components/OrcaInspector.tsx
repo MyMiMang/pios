@@ -1,10 +1,12 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import type {
-  ApprovalId, ArtifactId, BrowserLiveFrame, BrowserTarget, DepartmentId, DepartmentWorkspaceEntry,
-  IncidentId, MissionId, ModelPick, ProxyProfile, RoleId, RunId, TaskId,
+  ApprovalId, ArtifactId, ArtifactSummary, BrowserLiveFrame, BrowserTarget, DepartmentId,
+  DepartmentWorkspaceEntry, ImportedFileSummary, IncidentId, MissionId, ModelPick, ProxyProfile,
+  RoleId, RunId, TaskId,
 } from "@pios/contracts";
 import type { ChannelOption } from "../api/catalog.ts";
 import { buildOrganizationCockpitSummary } from "../api/cockpit-format.ts";
+import type { ContextMenuPoint } from "../api/context-menu.ts";
 import { desktopText } from "../api/desktop-format.ts";
 import {
   aggregateRoleSupervision, buildRoleNameMap,
@@ -72,10 +74,13 @@ interface OrcaInspectorProps {
   readonly onOwnerRetryTask?: ((taskId: TaskId, opts?: { readonly selection?: ModelPick; readonly note?: string }) => Promise<boolean>) | undefined;
   readonly onOwnerResolveIncident?: ((incidentId: IncidentId, note?: string) => Promise<boolean>) | undefined;
   readonly onOpenCreateDept: () => void;
+  readonly onOpenEditDept?: ((deptId: DepartmentId) => void) | undefined;
   readonly onOpenHire: (deptId: DepartmentId) => void;
   readonly onOpenEditRole: (roleId: RoleId) => void;
   readonly onOpenRetireRole: (roleId: RoleId) => void;
   readonly onOpenArchiveDept: (deptId: DepartmentId) => void;
+  readonly onArtifactContextMenu?: ((pos: ContextMenuPoint, artifact: ArtifactSummary) => void) | undefined;
+  readonly onImportContextMenu?: ((pos: ContextMenuPoint, imp: ImportedFileSummary) => void) | undefined;
   readonly onHostTakeover: (roleId: RoleId) => void;
   readonly onHostRelease: (roleId: RoleId) => void;
   readonly onFetchBrowserFrame?: ((target: BrowserTarget) => Promise<BrowserLiveFrame | null>) | undefined;
@@ -119,10 +124,13 @@ export function OrcaInspector({
   onOwnerRetryTask,
   onOwnerResolveIncident,
   onOpenCreateDept,
+  onOpenEditDept,
   onOpenHire,
   onOpenEditRole,
   onOpenRetireRole,
   onOpenArchiveDept,
+  onArtifactContextMenu,
+  onImportContextMenu,
   onHostTakeover,
   onHostRelease,
   onFetchBrowserFrame,
@@ -342,6 +350,12 @@ export function OrcaInspector({
                     type="button"
                     className="orca-insp-file"
                     onClick={() => onOpenArtifactSplit(art.id)}
+                    onContextMenu={e => {
+                      if (!onArtifactContextMenu) return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      onArtifactContextMenu({ x: e.clientX, y: e.clientY }, art);
+                    }}
                   >
                     <div style={{ minWidth: 0 }}>
                       <div className="orca-insp-file-name">{art.title}</div>
@@ -366,6 +380,12 @@ export function OrcaInspector({
                     type="button"
                     className="orca-insp-file"
                     onClick={() => onOpenImportSplit(imp.id)}
+                    onContextMenu={e => {
+                      if (!onImportContextMenu) return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      onImportContextMenu({ x: e.clientX, y: e.clientY }, imp);
+                    }}
                   >
                     <div style={{ minWidth: 0 }}>
                       <div className="orca-insp-file-name">{imp.name}</div>
@@ -465,6 +485,7 @@ export function OrcaInspector({
             onSelectRoleModel={onSelectRoleModel}
             onSetDepartmentWorkspace={onSetDepartmentWorkspace}
             onOpenCreateDept={onOpenCreateDept}
+            onOpenEditDept={onOpenEditDept}
             onOpenHire={onOpenHire}
             onOpenEditRole={onOpenEditRole}
             onOpenRetireRole={onOpenRetireRole}

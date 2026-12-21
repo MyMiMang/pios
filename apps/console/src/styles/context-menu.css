@@ -1,0 +1,334 @@
+/* Native-feeling Desktop Context Menu & Subtle Sidebar Overflow Triggers */
+
+@keyframes pios-ctx-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(-3px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.ctx-menu {
+  position: fixed;
+  z-index: 1200;
+  min-width: 196px;
+  max-width: min(272px, calc(100vw - 16px));
+  padding: 5px;
+  border-radius: 10px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-lg), 0 0 0 0.5px rgba(0, 0, 0, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  transform-origin: top left;
+  animation: pios-ctx-in 120ms var(--ease-apple) both;
+  user-select: none;
+}
+
+.ctx-menu-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 6px 9px;
+  border-radius: 6px;
+  text-align: left;
+  font-size: 12.5px;
+  font-weight: 450;
+  line-height: 1.35;
+  color: var(--text-primary);
+  transition: background var(--dur-fast) var(--ease-snappy), color var(--dur-fast) var(--ease-snappy);
+}
+
+.ctx-menu-item:hover:not(:disabled),
+.ctx-menu-item.is-focused:not(:disabled) {
+  background: var(--bg-hover);
+}
+
+.ctx-menu-item.is-danger {
+  color: var(--danger);
+}
+
+.ctx-menu-item.is-danger:hover:not(:disabled),
+.ctx-menu-item.is-danger.is-focused:not(:disabled) {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.ctx-menu-item:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+.ctx-menu-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ctx-menu-hint {
+  font-size: 11px;
+  color: var(--text-tertiary);
+  flex-shrink: 0;
+}
+
+.ctx-menu-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--border-hairline);
+}
+
+/* Sidebar row wrapper + subtle hover/focus overflow trigger (⋯) */
+.orca-dept-header-row,
+.orca-side-item-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.orca-dept-header-row .orca-dept-group-toggle,
+.orca-side-item-wrap .orca-side-row {
+  flex: 1;
+  min-width: 0;
+}
+
+.orca-side-more-btn {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  line-height: 1;
+  letter-spacing: 0.5px;
+  color: var(--text-tertiary);
+  background: var(--bg-sidebar);
+  border: 1px solid transparent;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-fast) var(--ease-snappy), background var(--dur-fast) var(--ease-snappy), color var(--dur-fast) var(--ease-snappy);
+}
+
+.orca-dept-header-row:hover .orca-side-more-btn,
+.orca-dept-header-row:focus-within .orca-side-more-btn,
+.orca-side-item-wrap:hover .orca-side-more-btn,
+.orca-side-item-wrap:focus-within .orca-side-more-btn,
+.orca-side-more-btn:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.orca-side-more-btn:hover {
+  background: var(--bg-surface);
+  border-color: var(--border-hairline);
+  color: var(--text-primary);
+}
+
+@media (hover: none) {
+  .orca-side-more-btn {
+    opacity: 0.72;
+    pointer-events: auto;
+  }
+}
+
+/* Archive dialog hide checkbox */
+.archive-hide-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--bg-soft);
+  border: 1px solid var(--border-hairline);
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.archive-hide-option input {
+  margin-top: 2px;
+  flex-shrink: 0;
+}
+
+/* Message bubble hover quick actions (Copy / Quote) */
+.msg-bubble-host {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  max-width: 100%;
+}
+
+.msg-bubble-host.is-user {
+  align-items: flex-end;
+}
+
+.msg-bubble-host.is-gm {
+  align-items: stretch;
+  width: 100%;
+}
+
+.msg-hover-actions {
+  position: absolute;
+  top: -13px;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  box-shadow: var(--shadow-sm);
+  opacity: 0;
+  transform: translateY(2px);
+  pointer-events: none;
+  transition: opacity 120ms var(--ease-apple), transform 120ms var(--ease-apple);
+}
+
+.msg-hover-actions.is-right {
+  right: 6px;
+}
+
+.msg-hover-actions.is-left {
+  right: 0;
+}
+
+.msg-bubble-host:hover > .msg-hover-actions,
+.msg-bubble-host:focus-within > .msg-hover-actions {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+}
+
+.msg-hover-btn {
+  height: 21px;
+  padding: 0 7px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  transition: background var(--dur-fast) var(--ease-snappy), color var(--dur-fast) var(--ease-snappy);
+}
+
+.msg-hover-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+@media (hover: none) {
+  .msg-hover-actions {
+    opacity: 0.85;
+    transform: none;
+    pointer-events: auto;
+  }
+}
+
+/* Composer Quote Banner */
+.chat-quote-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  margin-bottom: 6px;
+  border-radius: 8px;
+  background: var(--bg-soft);
+  border: 1px solid var(--border-hairline);
+  border-left: 3px solid var(--accent);
+}
+
+.chat-quote-banner-body {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.chat-quote-banner-author {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.chat-quote-banner-text {
+  font-size: 12px;
+  color: var(--text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-quote-banner-close {
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  color: var(--text-tertiary);
+  transition: background var(--dur-fast) var(--ease-snappy), color var(--dur-fast) var(--ease-snappy);
+}
+
+.chat-quote-banner-close:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+/* Quoted block inside sent user bubble */
+.msg-user-quote {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 5px 8px;
+  margin-bottom: 6px;
+  border-radius: 6px;
+  background: rgba(127, 127, 127, 0.14);
+  border-left: 2.5px solid currentColor;
+  opacity: 0.88;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.msg-user-quote-head {
+  font-size: 11px;
+  font-weight: 600;
+  opacity: 0.85;
+}
+
+.msg-user-quote-body {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  white-space: pre-wrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ctx-menu {
+    animation: none;
+  }
+  .ctx-menu-item,
+  .orca-side-more-btn,
+  .msg-hover-actions,
+  .msg-hover-btn,
+  .chat-quote-banner-close {
+    transition: none;
+  }
+}

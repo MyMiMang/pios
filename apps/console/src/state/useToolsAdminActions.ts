@@ -5,9 +5,8 @@ import type {
   TextPreview, ToolCapabilities, ToolSwitches,
 } from "@pios/contracts";
 import { formatHostDriverInlineError, isConsoleApiError, persistentFailureCode } from "../api/ipc-errors.ts";
-import {
-  executeTeamProvisioning, formatProvisionSuccessToast,
-  type ProvisionDepartmentInput, type ProvisionDepartmentResult,
+import type {
+  ProvisionDepartmentInput, ProvisionDepartmentResult,
 } from "../api/team-templates.ts";
 import { readLocalFileForImport } from "../api/tools-admin-format.ts";
 import { formatToolSwitchName } from "../api/tools-format.ts";
@@ -443,6 +442,7 @@ export function useToolsAdminActions({
     }
     setBusyKey("dept-create");
     try {
+      const { executeTeamProvisioning, formatProvisionSuccessToast } = await import("../api/team-templates.ts");
       const result = await executeTeamProvisioning({
         ...input,
         createDepartment: transport.createDepartment,
@@ -522,9 +522,25 @@ export function useToolsAdminActions({
     }
   }, [transport, setData, syncSelectionDefaults, showToast, handleApiError]);
 
+  const updateDepartment = useCallback(async (
+    departmentId: DepartmentId, expectedRev: number, name: string, charter: string,
+  ): Promise<boolean> => {
+    if (!transport?.updateDepartment) return false;
+    setBusyKey(`dept-update-${departmentId}`);
+    try {
+      const res = await transport.updateDepartment(departmentId, expectedRev, name, charter);
+      setData(res.projection);
+      syncSelectionDefaults(res.projection);
+      showToast(`已更新小组「${res.department.name}」`);
+      return true;
+    } catch (err) {
+      await handleApiError(err);
+      return false;
+    } finally { setBusyKey(null); }
+  }, [transport, setData, syncSelectionDefaults, showToast, handleApiError]);
+
   const archiveDepartment = useCallback(async (
-    departmentId: DepartmentId,
-    expectedRev: number,
+    departmentId: DepartmentId, expectedRev: number,
   ): Promise<boolean> => {
     if (!transport?.archiveDepartment) return false;
     setBusyKey(`dept-archive-${departmentId}`);
@@ -532,50 +548,24 @@ export function useToolsAdminActions({
       const res = await transport.archiveDepartment(departmentId, expectedRev);
       setData(res.projection);
       syncSelectionDefaults(res.projection);
-      showToast(`小组「${res.department.name}」已归档，所有历史成品与记录均保留可查`);
+      showToast(`小组「${res.department.name}」已删除并保留本地历史账本`);
       return true;
     } catch (err) {
       await handleApiError(err);
       return false;
-    } finally {
-      setBusyKey(null);
-    }
+    } finally { setBusyKey(null); }
   }, [transport, setData, syncSelectionDefaults, showToast, handleApiError]);
 
   return {
-    busyKey,
-    liveCapabilities,
-    hostDriverStatus: effectiveHostDriver,
-    policySavingKey,
-    browserBusyRunId,
-    browserReleaseNotice,
-    toggleToolPolicySwitch,
-    takeoverHostBrowser,
-    releaseHostBrowser,
-    getBrowserFrame,
-    refreshCapabilities,
-    refreshHostDriverStatus,
-    handleDriverChanged,
-    installHostDriver,
-    cancelHostDriver,
-    uninstallHostDriver,
-    readArtifactPreview,
-    importLocalFile,
-    readImportPreview,
-    removeImportFile,
-    getSkillDetail: skillActions.getSkillDetail,
-    publishSkill: skillActions.publishSkill,
-    importSkill: skillActions.importSkill,
-    refreshSkillCatalog: skillActions.refreshSkillCatalog,
-    testMcpConnection,
-    saveMcpExtension,
-    removeMcpExtension,
-    createDepartment,
-    provisionDepartment,
-    hireRole,
-    updateRole,
-    retireRole,
-    archiveDepartment,
+    busyKey, liveCapabilities, hostDriverStatus: effectiveHostDriver, policySavingKey,
+    browserBusyRunId, browserReleaseNotice, toggleToolPolicySwitch, takeoverHostBrowser,
+    releaseHostBrowser, getBrowserFrame, refreshCapabilities, refreshHostDriverStatus,
+    handleDriverChanged, installHostDriver, cancelHostDriver, uninstallHostDriver,
+    readArtifactPreview, importLocalFile, readImportPreview, removeImportFile,
+    getSkillDetail: skillActions.getSkillDetail, publishSkill: skillActions.publishSkill,
+    importSkill: skillActions.importSkill, refreshSkillCatalog: skillActions.refreshSkillCatalog,
+    testMcpConnection, saveMcpExtension, removeMcpExtension, createDepartment,
+    provisionDepartment, updateDepartment, hireRole, updateRole, retireRole, archiveDepartment,
   };
 }
 
