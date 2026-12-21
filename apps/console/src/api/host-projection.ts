@@ -345,6 +345,7 @@ export function projectHostSnapshot(params: {
               modelLabel,
               time: timeLabel,
               runId: latestRun.id,
+              scope: "chat",
             });
         chat.push({
           id: `err-${msg.id}`,
@@ -352,7 +353,7 @@ export function projectHostSnapshot(params: {
           role: "gm",
           time: timeLabel,
           createdAt: latestRun.createdAt,
-          text: cancelled ? "这条回复已中途停下。" : formatRunFailureText(latestRun.failureKey),
+          text: cancelled ? "这条回复已中途停下。" : formatRunFailureText(latestRun.failureKey, "chat"),
           gmModelLabel: modelLabel,
           isError: !cancelled,
           ...lanePatch,

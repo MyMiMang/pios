@@ -5,7 +5,7 @@ import { ToolError } from "../../packages/tools/src/index.ts";
 import { incidentInbox, ready } from "./dispatch.ts";
 import { BlockerReportedError, ReviewPolicyViolation, type ActiveAttempt } from "./gateway.ts";
 
-export const WATCHDOG = Object.freeze({ pollMs: 5_000, stallMs: 150_000, approvalMs: 120_000, taskMaxRunMs: 20 * 60_000 });
+export const WATCHDOG = Object.freeze({ pollMs: 5_000, sleepJumpMs: 30_000, stallMs: 150_000, approvalMs: 120_000, taskMaxRunMs: 20 * 60_000 });
 
 function stallLimitMs(r: Run, phase: RunPhase): number {
   if (phase === "thinking" || phase === "booting" || phase === "streaming") {
@@ -38,6 +38,8 @@ export function createSupervisor(store: CompanyStore, pause: (id: MissionId, epo
   schedule: (id: MissionId, afterQuestion?: boolean) => void) {
   const pulses = new Map<RunId, { phase: RunPhase; at: number }>();
   const activeDurations = new Map<RunId, { lastAt: number; activeMs: number; running: boolean }>();
+  const sleepCredits = new Map<RunId, { beatAt: number; creditMs: number }>();
+  let lastTimerSweepAt: number | null = null;
 
   function syncActive(runId: RunId, running: boolean, at: number, anchorAt = at): number {
     const prev = activeDurations.get(runId);
@@ -57,9 +59,11 @@ export function createSupervisor(store: CompanyStore, pause: (id: MissionId, epo
 
   function heartbeat(r: Run, phase: RunPhase) {
     const at = Date.now(), last = pulses.get(r.id);
-    if (last?.phase === phase && at - last.at < 1_000) return;
+    // Hidden model activity must not bounce back from a recent visible delta on every frame.
+    if (last && (last.phase === phase || (last.phase === "streaming" && phase === "thinking")) && at - last.at < 1_000) return;
     const beat = store.recordHeartbeat(r.id, phase);
     if (beat) {
+      if (sleepCredits.get(r.id)?.beatAt !== beat.lastHeartbeatAt) sleepCredits.delete(r.id);
       pulses.set(r.id, { phase: beat.phase, at });
       const running = beat.phase !== "waiting_approval" && beat.phase !== "draining";
       syncActive(r.id, running, beat.lastHeartbeatAt, running ? beat.lastHeartbeatAt : beat.updatedAt);
@@ -79,6 +83,7 @@ export function createSupervisor(store: CompanyStore, pause: (id: MissionId, epo
   }
 
   function fail(r: Run, options: { pending?: number; cancelled?: boolean; stalled?: boolean; budgetExceeded?: boolean; error?: unknown }) {
+    sleepCredits.delete(r.id);
     const current = store.getRun(r.id);
     if (current.state !== "running" && current.state !== "waiting_approval") return;
     const key = options.stalled ? "stalled" : options.budgetExceeded ? "run_budget_exceeded" : options.cancelled ? "cancelled" :
@@ -132,20 +137,29 @@ export function createSupervisor(store: CompanyStore, pause: (id: MissionId, epo
     const reason = safeFailureReason(options.error);
     const detail = reason ? { detail: { reason } } : {};
     activeDurations.delete(r.id);
-    store.failRun(r.id, key, options.stalled ? { kind: "stalled", severity: "error", ...detail } :
+    store.failRun(r.id, key, r.missionId === null ? undefined : options.stalled ? { kind: "stalled", severity: "error", ...detail } :
       /(?:^|[._])timeout$/.test(key) ? { kind: "timeout", severity: "error", ...detail } :
-      r.missionId ? { kind: "run_failed", severity: "error", ...detail } : undefined);
+      { kind: "run_failed", severity: "error", ...detail });
     if (r.missionId) schedule(r.missionId, r.target.kind === "chat");
   }
 
   function settle(r: Run) {
     pulses.delete(r.id);
     activeDurations.delete(r.id);
+    sleepCredits.delete(r.id);
     store.clearHeartbeat(r.id);
   }
 
-  function sweep(at: number, active: ReadonlyMap<string, ActiveAttempt>, enqueue: (id: RunId) => void) {
+  function sweep(at: number, active: ReadonlyMap<string, ActiveAttempt>, enqueue: (id: RunId) => void,
+    options?: { fromTimer?: boolean }) {
+    const fromTimer = options?.fromTimer === true;
+    const gap = lastTimerSweepAt === null ? 0 : at - lastTimerSweepAt;
+    const sleepMs = fromTimer && gap >= WATCHDOG.sleepJumpMs ? gap - WATCHDOG.pollMs : 0;
+    if (fromTimer) lastTimerSweepAt = at;
     for (const beat of store.listActiveHeartbeats()) {
+      const credit = sleepCredits.get(beat.runId);
+      const priorMs = credit?.beatAt === beat.lastHeartbeatAt ? credit.creditMs : 0;
+      if (credit && !priorMs) sleepCredits.delete(beat.runId);
       if (beat.phase === "draining") continue;
       const r = store.getRun(beat.runId);
       if (r.state === "waiting_approval") {
@@ -160,7 +174,11 @@ export function createSupervisor(store: CompanyStore, pause: (id: MissionId, epo
           continue;
         }
         const activeMs = syncActive(r.id, true, at, beat.lastHeartbeatAt);
-        if (at - beat.lastHeartbeatAt >= stallLimitMs(r, beat.phase)) {
+        // A heartbeat between ticks cannot inherit sleep before that heartbeat.
+        const extraMs = Math.min(sleepMs, Math.max(0, at - beat.lastHeartbeatAt - WATCHDOG.pollMs));
+        const creditMs = priorMs + extraMs;
+        if (extraMs) sleepCredits.set(r.id, { beatAt: beat.lastHeartbeatAt, creditMs });
+        if (at - beat.lastHeartbeatAt - (fromTimer ? creditMs : 0) >= stallLimitMs(r, beat.phase)) {
           const live = active.get(r.execSessionId);
           fail(r, { stalled: true, pending: live?.pending.size ?? 0 });
           live?.controller.abort();

@@ -122,7 +122,7 @@ export function DepartmentDirectChat({
       let isError = false;
       if (!repText && !liveStream && latestRun && (latestRun.state === "failed" || latestRun.state === "cancelled")) {
         const cancelled = isCancelledRun(latestRun);
-        errorText = cancelled ? "这条回复已中途停下。" : formatRunFailureText(latestRun.failureKey);
+        errorText = cancelled ? "这条回复已中途停下。" : formatRunFailureText(latestRun.failureKey, "chat");
         isError = !cancelled;
       }
       byMsgId.set(msg.id, {
@@ -156,7 +156,7 @@ export function DepartmentDirectChat({
       let isError = Boolean(turn.isError);
       if (!repText && !liveStream && !errorText && latestRun && (latestRun.state === "failed" || latestRun.state === "cancelled")) {
         const cancelled = isCancelledRun(latestRun);
-        errorText = cancelled ? "这条回复已中途停下。" : formatRunFailureText(latestRun.failureKey);
+        errorText = cancelled ? "这条回复已中途停下。" : formatRunFailureText(latestRun.failureKey, "chat");
         isError = !cancelled;
       }
       const merged: MergedDirectItem = {

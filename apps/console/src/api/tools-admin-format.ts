@@ -348,6 +348,7 @@ export const BUILTIN_ROLE_TOOLS: readonly RoleToolOption[] = [
   { id: "workspace.read", label: "读取草稿正文", group: "工作区文件" },
   { id: "workspace.diff", label: "比对草稿改动", group: "工作区文件" },
   { id: "workspace.write", label: "写入草稿文件", group: "工作区文件" },
+  { id: "artifact.read", label: "分页读取大成品", group: "工作区文件" },
   { id: "pi.ls", label: "浏览代码目录", group: "工作区文件" },
   { id: "pi.find", label: "查找代码文件", group: "工作区文件" },
   { id: "pi.grep", label: "搜索代码内容", group: "工作区文件" },
@@ -361,7 +362,8 @@ export const BUILTIN_ROLE_TOOLS: readonly RoleToolOption[] = [
   { id: "browser.type", label: "填写网页表单", group: "独立网页" },
   { id: "pi.bash", label: "运行构建与测试", group: "运行与电脑" },
   { id: "sandbox.exec", label: "隔离沙箱核验", group: "运行与电脑" },
-  { id: "desktop.start", label: "启动助理电脑", group: "运行与电脑" },
+  { id: "desktop.attach", label: "连接/启动助理电脑", group: "运行与电脑" },
+  { id: "desktop.detach", label: "断开助理电脑连接", group: "运行与电脑" },
   { id: "desktop.screen", label: "查看助理桌面", group: "运行与电脑" },
   { id: "desktop.input", label: "操作助理桌面", group: "运行与电脑" },
   { id: "host.screen", label: "查看授权画面", group: "运行与电脑" },
@@ -372,6 +374,8 @@ export const BUILTIN_ROLE_TOOLS: readonly RoleToolOption[] = [
   { id: "pi.mail.read", label: "阅读派司工作邮件", group: "运行与电脑" },
   { id: "pi.mail.send", label: "经确认发送工作邮件", group: "运行与电脑" },
 ];
+
+export const DEFAULT_FULL_ROLE_TOOL_CAPS: readonly string[] = BUILTIN_ROLE_TOOLS.map(t => t.id);
 
 export function formatRoleToolCapLabel(cap: string): string {
   const builtin = BUILTIN_ROLE_TOOLS.find(t => t.id === cap);

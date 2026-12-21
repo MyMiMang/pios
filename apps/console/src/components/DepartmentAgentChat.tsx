@@ -356,6 +356,7 @@ export function DepartmentAgentChat({
                               failureKey: turn.failureKey,
                               modelLabel,
                               time: turnClock,
+                              scope: "chat",
                             })}
                             gmModelLabel={modelLabel}
                             time={turnClock}

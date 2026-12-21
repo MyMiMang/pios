@@ -89,7 +89,7 @@ export function mergeAgentChatTurns(params: {
     let isError = false;
     if (!repText && !liveStream && latestRun && (latestRun.state === "failed" || latestRun.state === "cancelled")) {
       const cancelled = isCancelledRun(latestRun);
-      errorText = cancelled ? "这条回复已中途停下。" : formatRunFailureText(latestRun.failureKey);
+      errorText = cancelled ? "这条回复已中途停下。" : formatRunFailureText(latestRun.failureKey, "chat");
       failureKey = cancelled ? null : latestRun.failureKey;
       isError = !cancelled;
     }

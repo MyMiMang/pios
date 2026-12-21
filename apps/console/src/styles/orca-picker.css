@@ -70,6 +70,13 @@
 .mp-popover.is-above-left { bottom: calc(100% + 8px); left: 0; transform-origin: bottom left; }
 .mp-popover.is-below-right { top: calc(100% + 8px); right: 0; transform-origin: top right; }
 .mp-popover.is-below-left { top: calc(100% + 8px); left: 0; transform-origin: top left; }
+.mp-fixed-anchor {
+  position: fixed;
+  z-index: 95;
+}
+.mp-fixed-anchor > .mp-popover {
+  position: static;
+}
 
 .mp-head {
   padding: 9px 10px 8px;

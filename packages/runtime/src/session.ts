@@ -172,6 +172,7 @@ function sessionIO(ctx: RunContext, r: Resources, input: RunInput) {
     assertLive, terminal: () => terminal,
     toolWaitMs: () => hostMs + (busy ? performance.now() - entered : 0),
     disconnect() { if (busy) r.stop.abort(); },
+    activity() { if (!ctx.abortSignal.aborted && !terminal) input.onActivity?.(); },
     delta(chunk) {
       assertLive();
       ensure(typeof chunk === "string" && output.length + chunk.length <= 262_144, "response_too_large");

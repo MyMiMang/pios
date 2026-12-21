@@ -1,6 +1,6 @@
 # PiOS（派司）· 研发总管交接清单（给派司与维护小组）
 
-交接日期：2026-12-22｜代码仓：`/Users/dengdeng/work/pios`（`main`，基线 `29d0949`）｜装机路径：`/Applications/PiOS.app`
+交接日期：2026-12-22｜代码仓：`/Users/dengdeng/work/pios`（`main`）｜装机路径：`/Applications/PiOS.app`
 
 本文档用于把此前研发阶段沉淀的产品定案、老板偏好、架构红线、实操避坑与当前待办完整移交给 PiOS 团队（派司 / 总控大脑 / PiOS 专属研发维护小组），接手后结合 `AGENTS.md`、`docs/HANDOFF.md`、`docs/MODULES.md`、`docs/ROADMAP.md` 即可直接开工。
 
@@ -14,8 +14,9 @@
   2. 五路引擎齐平（直连/中转 API + Antigravity / Codex / Claude Code / OpenCode 受管隔离安装与原生续聊）、跨引擎互切零丢轮次、本地 Hindsight 1.3.0 `localOnly` 自动记忆召回与私有 MCP 按需桥接。
   3. 三层监督状态机（`task.switch_model` 池内换模重试、`task.owner.retry` / `incident.owner.resolve` 老板拍板卡）、全引擎零额度防打转守卫（含只读 bash 识别、40 步跨步同结果轮询、连续只读重复度坍塌）与任务/单聊统一 20 分钟活跃时长上限。
   4. 「一个项目 = 一个专属小组 = 一个独立工作区」目录隔离、专员 Git `worktree` 隔离开发与组长差异审查/合并/回退、独立内置浏览器、按需开机助理电脑（默认不常驻自启）与受管本机操控驱动。
-  5. Orca 三栏桌面指令台（浅/深双主题、派司像素小猫头全套图标、6 入口全屏设置工作台、两栏模型分流、桌面级全局右键菜单、小组完整增改删与隐藏恢复、全对话消息底栏常显精确到秒/同步剪贴板复制/引用、左侧栏极简 28px 单行内联话题树）。
-- **当前门禁基准（Node `v24.20.0`、`PIOS_OFFLINE=1`）**：离线测试 **599/599**、Rust 侧车 **17/17 + Clippy 0 警告**、静态检查 **574 文件**、隔离检查 **569 文件**、前端主包 **460.65 kB**（0 条 `>500 kB` 告警）。
+  5. Orca 三栏桌面指令台（浅/深双主题、派司像素小猫头全套图标、6 入口全屏设置工作台、两栏模型分流、桌面级全局右键菜单、小组完整增改删与隐藏恢复、全对话消息底栏常显精确到秒/同步剪贴板复制/引用、左侧栏极简 28px 单行内联话题树、极简建组预配卡仅挑模型思考且默认配齐 29 项全常用工具）。
+  6. 稳定性与体验收口：独立单聊失败/超时不再挂无主监管工单也不再提示「交由直属上级接手」；看门狗自动吸收 `>= 30s` 电脑休眠唤醒跳变防误杀；四协议隐藏思考流、工具参数流、512 字伪工具缓冲期与瞬态 5xx 重试退避期均自动续心跳。
+- **当前门禁基准（Node `v24.20.0`、`PIOS_OFFLINE=1`）**：离线测试 **611/611**、Rust 侧车 **17/17 + Clippy 0 警告**、静态检查 **577 文件**、隔离检查 **572 文件**、前端主包 **460.87 kB**（0 条 `>500 kB` 告警）。
 
 ---
 
@@ -98,14 +99,11 @@
 
 ## 六、现成待办清单（接手后可直接评估推进）
 
-### P1 · 刚在真机使用中发现的两处体验缺陷（建议作为维护组首个小版本）
+### 已完成项（已于 2026-12-22 本轮一并收口装机，勿重复返工）
 
-1. **前台单聊触发 `stalled` / 空转时的文案与无主工单修复**
-   - **现状与定位**：`apps/desktop/supervisor.ts`（约第 135 行）在单聊（`r.target.kind === "chat"` 且 `r.missionId === null`）超时时仍写入 `incidents` 表的 `open` 工单；前端 `apps/console/src/api/chat-format.ts`（第 92–111 行）对 `stalled`、`read_only_spin`、`tool_spin`、`tool_error_loop`、`run_budget_exceeded` 一律输出「该成员…交由直属上级/组长接手」。前台派司本身即顶层，没有上级，文案令人困惑且遗留无主工单。
-   - **修复方向**：后端仅对有归属项目的任务（`r.missionId !== null`）记录监管工单；前端区分「单聊」与「项目任务」两套直白文案（单聊明确提示「本次回复超时或中途中断，请重试」，小组任务保持上级接手文案），并补齐单测。
-2. **Mac 休眠唤醒防误杀 + 模型思考/工具流式期续心跳**
-   - **现状与定位**：Mac 低电或合盖休眠再唤醒后 1 秒，`apps/desktop/supervisor.ts`（第 163 行）的 150 秒卡死检测直接用墙钟 `at - beat.lastHeartbeatAt` 计算，会立刻将休眠中断判为 `stalled`；此外 `packages/runtime/src/api-response.ts` 与 `packages/pi-adapter/src/stream-bridge.ts` 在模型输出 `reasoning_content`/`thinking_delta`、流式拼装 `tool_calls` 参数以及前 512 字伪工具缓冲期内未刷新心跳，长思考或重连退避可能误触发 `stalled`。
-   - **修复方向**：看门狗记录上次巡检时刻并识别明显超出轮询周期的系统休眠跳变（明确标识休眠中断或给短恢复宽限）；在 SSE 收到思考/工具参数分片及重连退避时发出轻量保活心跳，并补齐离线单测。
+1. **前台单聊 `stalled` / 空转文案与无主工单修复** — 已落地（`packages/company/src/runs.ts`、`apps/desktop/supervisor.ts`、`apps/console/src/api/chat-format.ts` 及全部单聊调用点，附 `test/supervisor-chat-sleep-and-heartbeat.test.ts` 与 `test/console-team-simple-and-chat-errors.test.ts`）。
+2. **Mac 休眠唤醒防误杀 + 模型思考/工具流式期续心跳** — 已落地（`supervisor.ts` `fromTimer` 休眠信用扣除、`api-response.ts` / `stream-bridge.ts` / `direct.ts` / `orchestrator.ts` 轻量 `activity` 心跳）。
+3. **极简化新建小组与招人卡片（仅配模型思考强度 + 默认配齐 29 项全常用工具）** — 已落地（`TeamProvisioningForm.tsx`、`RoleProfileFormFields.tsx`、`team-plan-card.ts` 支持 `workspaceDir`、`tools-admin-format.ts` 修正 `desktop.attach`/`desktop.detach`/`artifact.read`）。
 
 ### P2 · 按老板后续指令再立项的中远期项
 

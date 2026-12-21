@@ -224,7 +224,7 @@ export function usePhase3Actions({
           return {
             ...turn,
             pending: false,
-            errorText: cancelled ? "这条回复已中途停下。" : formatRunFailureText(latestRun.failureKey),
+            errorText: cancelled ? "这条回复已中途停下。" : formatRunFailureText(latestRun.failureKey, "chat"),
             isError: !cancelled,
           };
         }

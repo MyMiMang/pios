@@ -193,7 +193,8 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
       throw new CompanyError("bad_request", "Invalid profile");
     if (!store.getCompany().allowedModels.some(ref => ref.provider === route.provider && ref.model === route.model))
       throw new CompanyError("denied", "Model not allowed");
-    if (profile.toolCaps.some(name => isToolsAdminCommandName(name) && !isMcpInvocation(name)))
+    // The exact role capability resolves to the scoped, paginated gateway tool, not the owner's artifact preview command.
+    if (profile.toolCaps.some(name => name !== "artifact.read" && isToolsAdminCommandName(name) && !isMcpInvocation(name)))
       throw new CompanyError("denied", "Owner-only tool");
     requireTools(runtime, route);
     kit.skills.freeze(profile.skillRefs);

@@ -51,6 +51,13 @@ export function TeamPlanInlineCard({
 
       <p className="team-plan-charter">{plan.charter}</p>
 
+      {plan.workspaceDir && (
+        <div className="team-plan-workspace" data-team-plan-workspace="true">
+          <span className="team-plan-ws-label">专属目录</span>
+          <code className="team-plan-ws-path">{plan.workspaceDir}</code>
+        </div>
+      )}
+
       <div className="team-plan-roster">
         <div className="team-plan-role">
           <div className="team-plan-role-top">
@@ -77,7 +84,7 @@ export function TeamPlanInlineCard({
 
       <div className="team-plan-foot">
         <span className="team-plan-hint">
-          打开后可自由修改成员与各自模型，无需先绑定工作目录即可创建。
+          点开后只需确认每位成员的模型与思考强度即可创建（其余配置与常用工具已自动配齐）。
         </span>
         <button
           type="button"

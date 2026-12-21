@@ -1,13 +1,13 @@
 import { useState } from "react";
-import type { DepartmentView, McpExtensionView, ModelPick, SkillSummary } from "@pios/contracts";
-import { findCatalogModel, formatThinkingLabel, type ChannelOption } from "../api/catalog.ts";
+import type { DepartmentView, McpExtensionView, SkillSummary } from "@pios/contracts";
+import type { ChannelOption } from "../api/catalog.ts";
 import { hasNativeShell, pickNativeDirectory } from "../api/native-bridge.ts";
 import {
-  MAX_PROVISION_MEMBERS, MEMBER_BASIC_TOOL_IDS, TEAM_TEMPLATES,
+  MAX_PROVISION_MEMBERS, TEAM_TEMPLATES,
   type ProvisionMemberDraft, type TeamProvisionDraft, type TeamTemplateId,
 } from "../api/team-templates.ts";
-import { BUILTIN_ROLE_TOOLS } from "../api/tools-admin-format.ts";
-import { RoleProfileFormFields } from "./RoleProfileFormFields.tsx";
+import { DEFAULT_FULL_ROLE_TOOL_CAPS } from "../api/tools-admin-format.ts";
+import { InlineModelPicker, RoleProfileFormFields } from "./RoleProfileFormFields.tsx";
 
 interface TeamProvisioningFormProps {
   readonly draft: TeamProvisionDraft;
@@ -27,105 +27,12 @@ interface TeamProvisioningFormProps {
   readonly onToggleMemberTool: (draftId: string, cap: string) => void;
 }
 
-const BASIC_MEMBER_TOOLS = BUILTIN_ROLE_TOOLS.filter(t => MEMBER_BASIC_TOOL_IDS.includes(t.id));
-
-function MemberModelPicker({
-  draftId,
-  channels,
-  modelRoute,
-  disabled,
-  onChange,
-}: {
-  readonly draftId: string;
-  readonly channels: readonly ChannelOption[];
-  readonly modelRoute: ModelPick;
-  readonly disabled: boolean;
-  readonly onChange: (next: ModelPick) => void;
-}) {
-  const flatModels = channels.flatMap(ch => ch.models.map(m => ({ channel: ch, model: m })));
-  const currentModel = findCatalogModel(channels, modelRoute.provider, modelRoute.model).model;
-
-  const handlePick = (provider: string, modelId: string) => {
-    const found = findCatalogModel(channels, provider, modelId).model;
-    const nextThinking = found.thinkingLevels.length > 0
-      ? (modelRoute.thinking && found.thinkingLevels.includes(modelRoute.thinking)
-        ? modelRoute.thinking
-        : (found.defaultThinking ?? found.thinkingLevels[0] ?? null))
-      : null;
-    onChange({
-      provider,
-      model: modelId,
-      thinking: nextThinking,
-      fast: found.supportsFast ? modelRoute.fast : false,
-    });
-  };
-
-  if (flatModels.length === 0) {
-    return (
-      <div className="set-row-desc">请先去「设置 › 模型与连接」勾选启用至少一个模型。</div>
-    );
-  }
-
-  return (
-    <div className="team-member-model-box" data-member-model-picker={draftId}>
-      <div className="team-member-model-grid">
-        {flatModels.map(({ channel, model }) => {
-          const selected = modelRoute.provider === channel.id && modelRoute.model === model.id;
-          return (
-            <button
-              key={`${channel.id}:${model.id}`}
-              type="button"
-              disabled={disabled}
-              className={`team-model-pill${selected ? " is-selected" : ""}`}
-              aria-pressed={selected}
-              onClick={() => handlePick(channel.id, model.id)}
-            >
-              <span className="team-model-pill-name">{channel.name} · {model.shortName}</span>
-              {selected && <span className="tag tag-ok">已选</span>}
-            </button>
-          );
-        })}
-      </div>
-
-      {(currentModel.thinkingLevels.length > 0 || currentModel.supportsFast) && (
-        <div className="team-member-think-row">
-          {currentModel.thinkingLevels.length > 0 && (
-            <div className="team-member-think-group">
-              <span className="role-cap-group-title">思考档位</span>
-              <div className="seg-group" role="group" aria-label="成员思考档位">
-                {currentModel.thinkingLevels.map(lvl => (
-                  <button
-                    key={lvl}
-                    type="button"
-                    disabled={disabled}
-                    className="seg-btn"
-                    aria-pressed={modelRoute.thinking === lvl}
-                    onClick={() => onChange({ ...modelRoute, thinking: lvl })}
-                  >
-                    {formatThinkingLabel(lvl)}
-                  </button>
-                ))}
-              </div>
-              <span className="team-section-hint" data-thinking-tier-hint="true">
-                按岗位选思考档位更省额度：复杂统筹选高档，常规执行选低/中档
-              </span>
-            </div>
-          )}
-          {currentModel.supportsFast && (
-            <label className={`role-check-chip${modelRoute.fast ? " is-on" : ""}`}>
-              <input
-                type="checkbox"
-                disabled={disabled}
-                checked={modelRoute.fast}
-                onChange={e => onChange({ ...modelRoute, fast: e.target.checked })}
-              />
-              <span>加速</span>
-            </label>
-          )}
-        </div>
-      )}
-    </div>
-  );
+function summarizeBrief(raw: string): string {
+  return raw
+    .split(/\r?\n/)
+    .map(line => line.trim())
+    .filter(Boolean)
+    .join(" · ");
 }
 
 export function TeamProvisioningForm({
@@ -143,10 +50,10 @@ export function TeamProvisioningForm({
   onAddMember,
   onRemoveMember,
   onUpdateMember,
-  onToggleMemberTool,
 }: TeamProvisioningFormProps) {
   const headLocked = Boolean(lockedDepartment) || submitting;
   const [manualDirOpen, setManualDirOpen] = useState(false);
+  const [planTemplatesOpen, setPlanTemplatesOpen] = useState(false);
 
   const handleChooseWorkspaceDir = async () => {
     if (headLocked) return;
@@ -158,144 +65,98 @@ export function TeamProvisioningForm({
     setManualDirOpen(v => !v);
   };
 
+  const headBrief = summarizeBrief(draft.headResponsibilities || draft.deptCharter);
+  const showTemplatesStrip = !draft.fromPlan || planTemplatesOpen;
+  const hasRemovableMember = draft.members.some((_, idx) => !(Boolean(lockedDepartment) && idx < createdMemberCount));
+
   return (
     <div className="team-provision-root" data-team-provision-form="true">
       <div
-        className={`notice-box team-fa-banner${fullAccessEnabled ? " ok" : ""}`}
+        className={`team-fa-bar${fullAccessEnabled ? " is-ok" : ""}`}
         data-team-full-access={fullAccessEnabled ? "enabled" : "standard"}
         role="status"
       >
-        <div className="team-fa-head">
-          <span className={`tag ${fullAccessEnabled ? "tag-ok" : "tag-accent"}`}>
-            {fullAccessEnabled ? "完全权限已开启" : "标准确认模式"}
-          </span>
-          <strong>
-            {fullAccessEnabled ? "新建小组将自动继承顺畅执行策略" : "新建小组将按标准确认流程执行"}
-          </strong>
-        </div>
-        <div className="team-fa-desc">
+        <span className={`tag ${fullAccessEnabled ? "tag-ok" : "tag-accent"}`}>
+          {fullAccessEnabled ? "完全权限" : "标准确认"}
+        </span>
+        <span className="team-fa-bar-title">默认配齐全部常用工具</span>
+        <span className="team-fa-bar-note">
           {fullAccessEnabled
-            ? "当前已开启全局完全权限：新建小组及成员将自动继承顺畅执行策略（常规文件与工具免逐项弹窗；外发、提问、凭据与锁屏底线依然受保护）。"
-            : "当前为标准确认模式：新建小组成员涉及写入或敏感操作时会先请你确认，如需免打扰可在「设置 › 常规」统一开启完全权限。"}
-        </div>
+            ? "常规操作顺畅执行，外发、提问与凭据锁屏底线仍受保护"
+            : "敏感写入会先向你确认，可在「设置 › 常规」开启完全权限"}
+        </span>
       </div>
 
       {lockedDepartment && (
         <div className="notice-box warn" data-team-partial-notice="true">
           <strong>小组「{lockedDepartment.name}」与组长已建好</strong>
           {createdMemberCount > 0 ? `（已加入前 ${createdMemberCount} 位初始成员）` : ""}
-          ，你可以直接调整下方未加入的成员配置后点击「仅重试剩余成员」，或关闭去小组页补加。
+          ，你可以调整下方未加入成员后点击「仅重试剩余成员」，或关闭去小组页补加。
         </div>
       )}
 
-      <div className="team-section" data-team-templates="true">
-        <div className="team-section-head">
-          <span className="team-section-title">快捷预设模板</span>
-          <span className="team-section-hint">点选模板一键预填，下面每一项都可以继续自由修改</span>
+      {draft.fromPlan && (
+        <div className="team-plan-switch-row">
+          <span className="team-section-hint">已按派司规划预填小组与成员，确认模型与思考强度即可创建</span>
+          <button
+            type="button"
+            className="btn btn-sm btn-ghost"
+            data-team-toggle-templates="true"
+            disabled={headLocked}
+            onClick={() => setPlanTemplatesOpen(v => !v)}
+          >
+            {planTemplatesOpen ? "收起预设模板" : "切换预设模板"}
+          </button>
         </div>
-        <div className="team-template-grid">
+      )}
+
+      {showTemplatesStrip && (
+        <div className="team-template-strip" data-team-templates="true" role="group" aria-label="快捷预设模板">
           {TEAM_TEMPLATES.map(tpl => {
-            const active = draft.templateId === tpl.id;
+            const active = !draft.fromPlan && draft.templateId === tpl.id;
             return (
               <button
                 key={tpl.id}
                 type="button"
-                className={`team-template-card${active ? " is-active" : ""}`}
+                className={`team-template-pill${active ? " is-active" : ""}`}
                 disabled={headLocked}
                 aria-pressed={active}
                 data-team-template={tpl.id}
-                onClick={() => onSelectTemplate(tpl.id)}
+                title={tpl.summary}
+                onClick={() => {
+                  setPlanTemplatesOpen(false);
+                  onSelectTemplate(tpl.id);
+                }}
               >
-                <div className="team-template-top">
-                  <strong>{tpl.label}</strong>
-                  <span className={`tag${active ? " tag-accent" : ""}`}>{tpl.badge}</span>
-                </div>
-                <span className="team-template-desc">{tpl.summary}</span>
+                <span className="team-template-pill-name">{tpl.label}</span>
+                <span className="team-template-pill-badge">{tpl.badge}</span>
               </button>
             );
           })}
         </div>
-      </div>
+      )}
 
-      <div className="team-section">
-        <div className="team-section-head">
-          <span className="team-section-title">小组与组长配置</span>
-          <span className="team-section-hint">常设小组建好后会一直保留，不会自动新建任务</span>
-        </div>
-
-        <div className="form-grid-2">
-          <label className="field-label">
-            <span>小组名称</span>
-            <input
-              type="text"
-              id="input-dept-name"
-              className="text-input"
-              disabled={headLocked}
-              value={draft.deptName}
-              placeholder="例如：研发工程组、调研写作组"
-              onChange={e => onChangeDraft({ deptName: e.target.value })}
-            />
-          </label>
-          <label className="field-label">
-            <span>小组组长称呼</span>
-            <input
-              type="text"
-              id="input-dept-head-title"
-              className="text-input"
-              disabled={headLocked}
-              value={draft.headTitle}
-              placeholder="例如：研发组长、调研组长"
-              onChange={e => onChangeDraft({ headTitle: e.target.value })}
-            />
-          </label>
-        </div>
-
-        <label className="field-label">
-          <span>小组核心职责</span>
-          <textarea
-            id="input-dept-charter"
-            className="text-input text-area"
-            rows={2}
+      <div className="team-basics-box">
+        <div className="team-basic-row">
+          <label className="team-basic-label" htmlFor="input-dept-name">小组名称</label>
+          <input
+            type="text"
+            id="input-dept-name"
+            className="text-input team-basic-input"
             disabled={headLocked}
-            value={draft.deptCharter}
-            placeholder="用一两句大白话写清这个小组专门帮你处理什么事…"
-            onChange={e => onChangeDraft({ deptCharter: e.target.value })}
+            value={draft.deptName}
+            placeholder="例如：研发工程组、调研写作组"
+            onChange={e => onChangeDraft({ deptName: e.target.value })}
           />
-        </label>
-
-        <div className="form-grid-2">
-          <label className="field-label">
-            <span>组长职责（每行一项，选填）</span>
-            <textarea
-              id="input-dept-head-resp"
-              className="text-input text-area"
-              rows={2}
-              disabled={headLocked}
-              value={draft.headResponsibilities}
-              placeholder="留空则默认沿用小组核心职责"
-              onChange={e => onChangeDraft({ headResponsibilities: e.target.value })}
-            />
-          </label>
-          <label className="field-label">
-            <span>组长风格人设</span>
-            <textarea
-              id="input-dept-head-persona"
-              className="text-input text-area"
-              rows={2}
-              disabled={headLocked}
-              value={draft.headPersona}
-              onChange={e => onChangeDraft({ headPersona: e.target.value })}
-            />
-          </label>
         </div>
 
-        <div className="team-ws-box" data-team-workspace-field="true">
-          <span className="role-cap-group-title">专属工作区目录</span>
+        <div className="team-ws-compact" data-team-workspace-field="true">
           <div className="team-ws-row">
-            <span className="team-ws-path" data-team-workspace-value="true">
+            <span className="team-basic-label">专属目录</span>
+            <span className="team-ws-path" data-team-workspace-value="true" title={draft.workspaceDir?.trim() || undefined}>
               {draft.workspaceDir?.trim()
                 ? draft.workspaceDir.trim()
-                : "自动新建独立文件夹（在你的工作总目录下按小组名隔离，各项目互不串台）"}
+                : "自动新建独立文件夹（各小组互不串台）"}
             </span>
             <div className="team-ws-actions">
               <button
@@ -339,35 +200,16 @@ export function TeamProvisioningForm({
             </div>
           )}
         </div>
-
-        {!lockedDepartment && (
-          <details className="team-head-fold" open>
-            <summary>组长模型、技能与工具配置</summary>
-            <div className="team-head-fold-body">
-              <RoleProfileFormFields
-                channels={channels}
-                skills={skills}
-                mcpExtensions={mcpExtensions}
-                modelRoute={draft.headModelRoute}
-                skillRefs={draft.headSkillRefs}
-                toolCaps={draft.headToolCaps}
-                onChangeModel={next => onChangeDraft({ headModelRoute: next })}
-                onChangeSkills={next => onChangeDraft({ headSkillRefs: next })}
-                onChangeTools={next => onChangeDraft({ headToolCaps: next })}
-              />
-            </div>
-          </details>
-        )}
       </div>
 
       <div className="team-section" data-team-members="true">
         <div className="team-section-head">
-          <div>
+          <div className="team-section-head-text">
             <span className="team-section-title">
-              初始专职成员（{draft.members.length} / {MAX_PROVISION_MEMBERS} 位）
+              成员模型与思考强度（{draft.members.length > 0 ? `组长 + ${draft.members.length} 位专员` : "仅组长"}）
             </span>
-            <span className="team-section-hint" style={{ marginLeft: 8 }}>
-              每位成员可单独选模型与思考档位，按岗位灵活配强模型或轻量模型
+            <span className="team-section-hint" data-thinking-tier-hint="true">
+              按岗位选思考档位更省额度：复杂统筹选高档，常规执行选低/中档
             </span>
           </div>
           <button
@@ -381,121 +223,250 @@ export function TeamProvisioningForm({
           </button>
         </div>
 
-        {draft.members.length === 0 ? (
-          <div className="notice-box" style={{ fontSize: 12.5 }}>
-            当前仅创建组长。如需开箱即用的专职团队，可点上方「+ 添加成员」或切换预设模板，也可建组后再随时补加。
+        <div className="team-roster-list">
+          <div className={`team-roster-row${lockedDepartment ? " is-done" : ""}`} data-team-roster-row="head">
+            <div className="team-roster-main">
+              <div className="team-roster-title-row">
+                <span className="tag tag-ok">组长</span>
+                <input
+                  type="text"
+                  className="team-roster-title-input"
+                  aria-label="小组组长称呼"
+                  disabled={headLocked}
+                  value={draft.headTitle}
+                  placeholder="小组组长"
+                  onChange={e => onChangeDraft({ headTitle: e.target.value })}
+                />
+              </div>
+              {headBrief && (
+                <div className="team-roster-desc" title={headBrief}>{headBrief}</div>
+              )}
+            </div>
+            <div className="team-roster-right">
+              {lockedDepartment ? (
+                <span className="tag tag-ok">已建好</span>
+              ) : (
+                <>
+                  <InlineModelPicker
+                    channels={channels}
+                    modelRoute={draft.headModelRoute}
+                    disabled={headLocked}
+                    compact
+                    dataPickerId="head"
+                    title="选择组长模型与思考等级"
+                    onChange={next => onChangeDraft({ headModelRoute: next })}
+                  />
+                  {hasRemovableMember && <span className="team-roster-remove-spacer" aria-hidden="true" />}
+                </>
+              )}
+            </div>
           </div>
-        ) : (
-          <div className="team-member-list">
-            {draft.members.map((member, index) => {
-              const alreadyCreated = Boolean(lockedDepartment) && index < createdMemberCount;
-              const modelInfo = findCatalogModel(channels, member.modelRoute.provider, member.modelRoute.model);
-              return (
-                <div
-                  key={member.draftId}
-                  className={`team-member-card${alreadyCreated ? " is-done" : ""}`}
-                  data-team-member-card={member.draftId}
-                >
-                  <div className="team-member-head">
-                    <div className="team-member-head-left">
-                      <span className="tag">成员 #{index + 1}</span>
-                      <strong>{member.title.trim() || "未命名成员"}</strong>
-                      <span className="team-member-model-summary">
-                        {modelInfo.channel.name} · {modelInfo.model.shortName}
-                        {member.modelRoute.thinking ? `（${formatThinkingLabel(member.modelRoute.thinking)}思考）` : ""}
-                      </span>
-                    </div>
-                    {alreadyCreated ? (
-                      <span className="tag tag-ok">已加入小组</span>
-                    ) : (
+
+          {draft.members.map((member, index) => {
+            const alreadyCreated = Boolean(lockedDepartment) && index < createdMemberCount;
+            const brief = summarizeBrief(member.responsibilities);
+            return (
+              <div
+                key={member.draftId}
+                className={`team-roster-row${alreadyCreated ? " is-done" : ""}`}
+                data-team-member-card={member.draftId}
+                data-team-roster-row={member.draftId}
+              >
+                <div className="team-roster-main">
+                  <div className="team-roster-title-row">
+                    <span className="tag">成员</span>
+                    <input
+                      type="text"
+                      className="team-roster-title-input"
+                      aria-label={`成员 ${index + 1} 岗位职称`}
+                      disabled={submitting || alreadyCreated}
+                      value={member.title}
+                      placeholder="岗位职称"
+                      onChange={e => onUpdateMember(member.draftId, { title: e.target.value })}
+                    />
+                  </div>
+                  {brief && (
+                    <div className="team-roster-desc" title={brief}>{brief}</div>
+                  )}
+                </div>
+                <div className="team-roster-right">
+                  {alreadyCreated ? (
+                    <span className="tag tag-ok">已加入小组</span>
+                  ) : (
+                    <>
+                      <InlineModelPicker
+                        channels={channels}
+                        modelRoute={member.modelRoute}
+                        disabled={submitting}
+                        compact
+                        dataPickerId={member.draftId}
+                        title={`选择「${member.title.trim() || "成员"}」模型与思考等级`}
+                        onChange={next => onUpdateMember(member.draftId, { modelRoute: next })}
+                      />
                       <button
                         type="button"
-                        className="btn btn-sm btn-danger-ghost"
+                        className="team-roster-remove"
+                        aria-label={`移除成员 ${member.title.trim() || index + 1}`}
+                        title="移除此成员"
                         disabled={submitting}
                         onClick={() => onRemoveMember(member.draftId)}
                       >
-                        移除
+                        ×
                       </button>
-                    )}
-                  </div>
-
-                  {!alreadyCreated && (
-                    <div className="team-member-body">
-                      <div className="form-grid-2">
-                        <label className="field-label">
-                          <span>岗位职称</span>
-                          <input
-                            type="text"
-                            className="text-input"
-                            disabled={submitting}
-                            value={member.title}
-                            placeholder="例如：后端开发工程师、文案校对员"
-                            onChange={e => onUpdateMember(member.draftId, { title: e.target.value })}
-                          />
-                        </label>
-                        <label className="field-label">
-                          <span>成员风格（选填）</span>
-                          <input
-                            type="text"
-                            className="text-input"
-                            disabled={submitting}
-                            value={member.persona}
-                            placeholder="例如：细心严谨、表达自然"
-                            onChange={e => onUpdateMember(member.draftId, { persona: e.target.value })}
-                          />
-                        </label>
-                      </div>
-
-                      <label className="field-label">
-                        <span>职责描述（每行一项）</span>
-                        <textarea
-                          className="text-input text-area"
-                          rows={2}
-                          disabled={submitting}
-                          value={member.responsibilities}
-                          placeholder="写清这位成员负责的具体工作内容…"
-                          onChange={e => onUpdateMember(member.draftId, { responsibilities: e.target.value })}
-                        />
-                      </label>
-
-                      <div className="team-member-subblock">
-                        <span className="role-cap-group-title">独立模型与思考档位</span>
-                        <MemberModelPicker
-                          draftId={member.draftId}
-                          channels={channels}
-                          modelRoute={member.modelRoute}
-                          disabled={submitting}
-                          onChange={next => onUpdateMember(member.draftId, { modelRoute: next })}
-                        />
-                      </div>
-
-                      <div className="team-member-subblock">
-                        <span className="role-cap-group-title">基础工具权限</span>
-                        <div className="role-check-grid">
-                          {BASIC_MEMBER_TOOLS.map(tool => {
-                            const on = member.toolCaps.includes(tool.id);
-                            return (
-                              <label key={tool.id} className={`role-check-chip${on ? " is-on" : ""}`}>
-                                <input
-                                  type="checkbox"
-                                  disabled={submitting}
-                                  checked={on}
-                                  onChange={() => onToggleMemberTool(member.draftId, tool.id)}
-                                />
-                                <span>{tool.label}</span>
-                              </label>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    </div>
+                    </>
                   )}
                 </div>
-              );
-            })}
-          </div>
-        )}
+              </div>
+            );
+          })}
+        </div>
       </div>
+
+      <details className="team-advanced-fold" data-team-advanced-fold="true">
+        <summary>高级设置（小组职责、岗位说明、人设与工具权限微调 · 默认已配齐）</summary>
+        <div className="team-advanced-body">
+          <label className="field-label">
+            <span>小组核心职责</span>
+            <textarea
+              id="input-dept-charter"
+              className="text-input text-area"
+              rows={2}
+              disabled={headLocked}
+              value={draft.deptCharter}
+              placeholder="用一两句大白话写清这个小组专门帮你处理什么事…"
+              onChange={e => onChangeDraft({ deptCharter: e.target.value })}
+            />
+          </label>
+
+          <div className="team-advanced-card">
+            <div className="team-advanced-card-head">
+              <strong>组长明细 · {draft.headTitle.trim() || "小组组长"}</strong>
+              {!lockedDepartment && DEFAULT_FULL_ROLE_TOOL_CAPS.some(id => !draft.headToolCaps.includes(id)) && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-ghost"
+                  disabled={headLocked}
+                  onClick={() => onChangeDraft({ headToolCaps: [...DEFAULT_FULL_ROLE_TOOL_CAPS] })}
+                >
+                  恢复默认全工具
+                </button>
+              )}
+            </div>
+            <div className="form-grid-2">
+              <label className="field-label">
+                <span>组长称呼</span>
+                <input
+                  type="text"
+                  id="input-dept-head-title"
+                  className="text-input"
+                  disabled={headLocked}
+                  value={draft.headTitle}
+                  onChange={e => onChangeDraft({ headTitle: e.target.value })}
+                />
+              </label>
+              <label className="field-label">
+                <span>组长风格人设</span>
+                <input
+                  type="text"
+                  id="input-dept-head-persona"
+                  className="text-input"
+                  disabled={headLocked}
+                  value={draft.headPersona}
+                  onChange={e => onChangeDraft({ headPersona: e.target.value })}
+                />
+              </label>
+            </div>
+            <label className="field-label">
+              <span>组长职责（每行一项，选填）</span>
+              <textarea
+                id="input-dept-head-resp"
+                className="text-input text-area"
+                rows={2}
+                disabled={headLocked}
+                value={draft.headResponsibilities}
+                placeholder="留空则默认沿用小组核心职责"
+                onChange={e => onChangeDraft({ headResponsibilities: e.target.value })}
+              />
+            </label>
+            {!lockedDepartment && (
+              <RoleProfileFormFields
+                channels={channels}
+                skills={skills}
+                mcpExtensions={mcpExtensions}
+                modelRoute={draft.headModelRoute}
+                skillRefs={draft.headSkillRefs}
+                toolCaps={draft.headToolCaps}
+                hideModelPicker
+                defaultCollapsedCapabilities
+                disabled={headLocked}
+                onChangeModel={next => onChangeDraft({ headModelRoute: next })}
+                onChangeSkills={next => onChangeDraft({ headSkillRefs: next })}
+                onChangeTools={next => onChangeDraft({ headToolCaps: next })}
+              />
+            )}
+          </div>
+
+          {draft.members.map((member, index) => {
+            const alreadyCreated = Boolean(lockedDepartment) && index < createdMemberCount;
+            if (alreadyCreated) return null;
+            return (
+              <div key={`adv-${member.draftId}`} className="team-advanced-card">
+                <div className="team-advanced-card-head">
+                  <strong>成员 #{index + 1} · {member.title.trim() || "未命名成员"}</strong>
+                  {DEFAULT_FULL_ROLE_TOOL_CAPS.some(id => !member.toolCaps.includes(id)) && (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-ghost"
+                      disabled={submitting}
+                      onClick={() => onUpdateMember(member.draftId, { toolCaps: [...DEFAULT_FULL_ROLE_TOOL_CAPS] })}
+                    >
+                      恢复默认全工具
+                    </button>
+                  )}
+                </div>
+                <div className="form-grid-2">
+                  <label className="field-label">
+                    <span>职责描述（每行一项）</span>
+                    <textarea
+                      className="text-input text-area"
+                      rows={2}
+                      disabled={submitting}
+                      value={member.responsibilities}
+                      placeholder="写清这位成员负责的具体工作内容…"
+                      onChange={e => onUpdateMember(member.draftId, { responsibilities: e.target.value })}
+                    />
+                  </label>
+                  <label className="field-label">
+                    <span>成员风格（选填）</span>
+                    <textarea
+                      className="text-input text-area"
+                      rows={2}
+                      disabled={submitting}
+                      value={member.persona}
+                      placeholder="例如：细心严谨、表达自然"
+                      onChange={e => onUpdateMember(member.draftId, { persona: e.target.value })}
+                    />
+                  </label>
+                </div>
+                <RoleProfileFormFields
+                  channels={channels}
+                  skills={skills}
+                  mcpExtensions={mcpExtensions}
+                  modelRoute={member.modelRoute}
+                  skillRefs={member.skillRefs}
+                  toolCaps={member.toolCaps}
+                  hideModelPicker
+                  defaultCollapsedCapabilities
+                  disabled={submitting}
+                  onChangeModel={next => onUpdateMember(member.draftId, { modelRoute: next })}
+                  onChangeSkills={next => onUpdateMember(member.draftId, { skillRefs: next })}
+                  onChangeTools={next => onUpdateMember(member.draftId, { toolCaps: next })}
+                />
+              </div>
+            );
+          })}
+        </div>
+      </details>
 
       {formErr && <div className="release-warn-box" role="alert">{formErr}</div>}
     </div>

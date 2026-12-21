@@ -429,6 +429,7 @@ export function createPiStreamSimple(ctx: ModelContext, signal: AbortSignal, io:
             ...turnIo,
             delta(chunk) {
               if (flushed) { turnIo.delta(chunk); return; }
+              turnIo.activity?.();
               buffered += chunk;
               if (PSEUDO_TOOL_RE.test(buffered)) { matchedPseudo = true; return; }
               if (!matchedPseudo && buffered.length > 512 && !/\[Archived|调用参数|等待你的/i.test(buffered)) {

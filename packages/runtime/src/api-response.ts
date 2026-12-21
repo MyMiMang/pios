@@ -16,7 +16,7 @@ const idx = (v: unknown) => {
   return n;
 };
 
-type ReaderIO = Pick<AdapterIO, "delta" | "assertLive"> & Readonly<{
+type ReaderIO = Pick<AdapterIO, "delta" | "activity" | "assertLive"> & Readonly<{
   account: Readonly<{ channel: Pick<AdapterIO["account"]["channel"], "kind"> }>;
 }>;
 
@@ -69,6 +69,7 @@ export function readTurn(io: ReaderIO, round: number) {
       const thought = typeof msg.reasoning_content === "string" ? msg.reasoning_content
         : typeof msg.reasoning === "string" ? msg.reasoning : "";
       if (thought) result.reasoning = (result.reasoning ?? "") + thought;
+      if (!whole && (thought || str(msg.reasoning) || (Array.isArray(msg.tool_calls) && msg.tool_calls.length))) io.activity?.();
       delta(msg.content);
       for (const [pos, tc] of list(msg.tool_calls).entries()) {
         const index = idx(tc.index ?? pos);
@@ -90,6 +91,8 @@ export function readTurn(io: ReaderIO, round: number) {
   }
   function responses(type: string, p: Obj) {
     if (type === "response.output_text.delta") delta(p.delta);
+    if (type === "response.function_call_arguments.delta" || type === "response.output_item.added" ||
+      /^response\..*(?:reasoning|summary).*\.delta$/.test(type)) io.activity?.();
     if (type === "response.function_call_arguments.delta" ||
       (type === "response.output_item.added" && isObj(p.item) && p.item.type === "function_call")) receivedTool = true;
     if (type !== "response.completed" && type !== "response.done" && type !== "json") return;
@@ -118,11 +121,13 @@ export function readTurn(io: ReaderIO, round: number) {
     else if (type === "content_block_start") {
       const i = idx(p.index), part = object(p.content_block);
       ensure(i === result.blocks.length, "invalid_block_order");
+      io.activity?.();
       result.blocks.push(part);
       if (part.type === "text") delta(part.text);
     } else if (type === "content_block_delta") {
       const i = idx(p.index), part = result.blocks[i], value = object(p.delta);
       ensure(part, "missing_block");
+      if (value.type === "thinking_delta" || value.type === "signature_delta" || value.type === "input_json_delta") io.activity?.();
       switch (value.type) {
         case "text_delta": delta(value.text); part.text = str(part.text) + str(value.text); break;
         case "thinking_delta": part.thinking = str(part.thinking) + str(value.thinking); break;
@@ -138,7 +143,7 @@ export function readTurn(io: ReaderIO, round: number) {
       stop = object(p.delta).stop_reason;
     } else if (type === "message_stop") complete = true;
   }
-  function gemini(p: Obj) {
+  function gemini(p: Obj, whole: boolean) {
     metadata(p);
     const choices = list(p.candidates);
     if (!choices.length && complete && isObj(p.usageMetadata)) return;
@@ -147,9 +152,10 @@ export function readTurn(io: ReaderIO, round: number) {
     const content = choice.content === undefined && choice.finishReason ? {} : object(choice.content);
     for (const part of list(content.parts)) {
       result.blocks.push(part);
+      const fn = part.functionCall;
+      if (!whole && (part.thought || isObj(fn))) io.activity?.();
       if (!part.thought) delta(part.text);
-      if (isObj(part.functionCall)) {
-        const fn = part.functionCall;
+      if (isObj(fn)) {
         const id = str(fn.id);
         result.calls.push({ id: id || round + ":" + result.calls.length, name: text(fn.name), args: object(fn.args ?? {}),
           ...(id ? { remoteId: id } : {}) });
@@ -181,7 +187,7 @@ export function readTurn(io: ReaderIO, round: number) {
     ensure(type !== "response.incomplete", "provider_rejected", "unavailable");
     ensure(!complete || kind === "gemini" || kind === "openai" || kind === "openai-compatible", "unexpected_frame");
     if (kind === "anthropic") anthropic(type, p);
-    else if (kind === "gemini") gemini(p);
+    else if (kind === "gemini") gemini(p, event === "json");
     else if (kind === "openai-responses") responses(type, p);
     else chat(p, event === "json");
   }

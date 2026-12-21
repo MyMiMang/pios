@@ -1,5 +1,6 @@
 import type { DepartmentId, DepartmentView, ModelPick, RoleProfile, RoleView } from "@pios/contracts";
 import type { ChannelOption } from "./catalog.ts";
+import { DEFAULT_FULL_ROLE_TOOL_CAPS } from "./tools-admin-format.ts";
 import type { ConsoleProjection } from "./types.ts";
 
 export const MAX_PROVISION_MEMBERS = 4;
@@ -50,6 +51,7 @@ export interface TeamProvisionDraft {
   readonly headSkillRefs: readonly string[];
   readonly headToolCaps: readonly string[];
   readonly workspaceDir?: string | null;
+  readonly fromPlan?: boolean;
   readonly members: readonly ProvisionMemberDraft[];
 }
 
@@ -89,7 +91,7 @@ export const TEAM_TEMPLATES: readonly TeamTemplateSpec[] = [
     headTitle: "研发组长",
     headResponsibilities: "拆解技术方案与接口契约\n协调后端与前端并行推进\n最终代码复核与测试验收",
     headPersona: "架构清晰、务实严谨，先定接口边界再分工，绝不跳过自测验证",
-    headToolCaps: ["workspace.list", "workspace.read", "workspace.diff", "sandbox.exec"],
+    headToolCaps: [...DEFAULT_FULL_ROLE_TOOL_CAPS],
     headThinkingHint: "high",
     members: [
       {
@@ -97,7 +99,7 @@ export const TEAM_TEMPLATES: readonly TeamTemplateSpec[] = [
         title: "后端开发工程师",
         responsibilities: "实现核心业务逻辑、数据结构与接口\n编写隔离单元测试并验证边界情况",
         persona: "严谨克制、重视数据一致性与错误处理，改动后必跑测试",
-        toolCaps: ["workspace.list", "workspace.read", "workspace.diff", "workspace.write", ...CODE_REPO_TOOL_IDS, "sandbox.exec"],
+        toolCaps: [...DEFAULT_FULL_ROLE_TOOL_CAPS],
         modelHint: "primary",
         thinkingHint: "medium",
       },
@@ -106,7 +108,7 @@ export const TEAM_TEMPLATES: readonly TeamTemplateSpec[] = [
         title: "前端开发工程师",
         responsibilities: "设计并实现界面交互、状态联动与响应式布局\n确保浅深色主题、空态与报错体验自然顺手",
         persona: "注重细节与易用性，用大白话打磨界面文案，不留视觉遮挡与溢出",
-        toolCaps: ["workspace.list", "workspace.read", "workspace.diff", "workspace.write", ...CODE_REPO_TOOL_IDS, "browser.open", "browser.snapshot"],
+        toolCaps: [...DEFAULT_FULL_ROLE_TOOL_CAPS],
         modelHint: "secondary",
         thinkingHint: "low",
       },
@@ -115,14 +117,14 @@ export const TEAM_TEMPLATES: readonly TeamTemplateSpec[] = [
   {
     id: "research_writing",
     label: "调研写作组",
-    badge: "组长 + 资料研究员 + 文案校对",
+    badge: "组长 + 调研 + 校对",
     summary: "适合行业调研、资料查证、方案起草与文字精修",
     deptName: "调研写作组",
     deptCharter: "负责公开资料检索查证、结构化报告撰写与语言精修，输出有出处、易读懂的正式材料",
     headTitle: "调研写作组长",
     headResponsibilities: "明确调研提纲与写作目标\n汇总事实核查结果并统筹成稿\n把关逻辑结构与最终交付品质",
     headPersona: "条理清晰、重视事实依据，每个核心结论都要求标清出处",
-    headToolCaps: ["workspace.list", "workspace.read", "workspace.diff", "text.count"],
+    headToolCaps: [...DEFAULT_FULL_ROLE_TOOL_CAPS],
     headThinkingHint: "high",
     members: [
       {
@@ -130,7 +132,7 @@ export const TEAM_TEMPLATES: readonly TeamTemplateSpec[] = [
         title: "资料研究员",
         responsibilities: "围绕主题查证一手资料、整理数据与关键对比\n明确区分已核实事实与待确认线索",
         persona: "客观细心、追根溯源，不确定来源的内容如实标注绝不臆造",
-        toolCaps: ["workspace.list", "workspace.read", "workspace.write", "browser.open", "browser.snapshot"],
+        toolCaps: [...DEFAULT_FULL_ROLE_TOOL_CAPS],
         modelHint: "primary",
         thinkingHint: "medium",
       },
@@ -139,7 +141,7 @@ export const TEAM_TEMPLATES: readonly TeamTemplateSpec[] = [
         title: "文案校对员",
         responsibilities: "逐段润色文字，改为自然顺口的中文大白话\n核对数字、称谓、格式与错别字",
         persona: "表达克制自然、不打官腔，擅长把专业内容讲清楚",
-        toolCaps: ["workspace.list", "workspace.read", "workspace.diff", "workspace.write", "text.count"],
+        toolCaps: [...DEFAULT_FULL_ROLE_TOOL_CAPS],
         modelHint: "secondary",
         thinkingHint: "low",
       },
@@ -151,11 +153,11 @@ export const TEAM_TEMPLATES: readonly TeamTemplateSpec[] = [
     badge: "仅组长",
     summary: "从零自定义小组定位与成员配置，随时按需增补",
     deptName: "",
-    deptCharter: "",
+    deptCharter: "按你的指令统筹推进相关专项任务，并把关最终交付质量",
     headTitle: "小组组长",
     headResponsibilities: "",
     headPersona: "务实稳重、先对齐目标再协作交付，发现风险及时提醒",
-    headToolCaps: ["workspace.list", "workspace.read"],
+    headToolCaps: [...DEFAULT_FULL_ROLE_TOOL_CAPS],
     headThinkingHint: "high",
     members: [],
   },
@@ -269,7 +271,7 @@ export function createEmptyMemberDraft(
       index > 0 ? "secondary" : "primary",
       index > 0 ? "low" : "medium",
     ),
-    toolCaps: ["workspace.list", "workspace.read", "workspace.write"],
+    toolCaps: [...DEFAULT_FULL_ROLE_TOOL_CAPS],
     skillRefs: [],
   };
 }

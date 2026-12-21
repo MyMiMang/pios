@@ -1,9 +1,10 @@
 import type { ModelPick } from "@pios/contracts";
 import type { ChannelOption } from "./catalog.ts";
 import {
-  CODE_REPO_TOOL_IDS, MAX_PROVISION_MEMBERS, pickTemplateModel, type ProvisionMemberDraft,
+  MAX_PROVISION_MEMBERS, pickTemplateModel, type ProvisionMemberDraft,
   type TeamProvisionDraft, type ThinkingTierHint,
 } from "./team-templates.ts";
+import { DEFAULT_FULL_ROLE_TOOL_CAPS } from "./tools-admin-format.ts";
 
 export type TeamPlanEffort = "light" | "balanced" | "deep";
 
@@ -23,6 +24,7 @@ export interface ParsedTeamPlanMember {
 export interface ParsedTeamPlan {
   readonly name: string;
   readonly charter: string;
+  readonly workspaceDir?: string;
   readonly head: ParsedTeamPlanHead;
   readonly members: readonly ParsedTeamPlanMember[];
 }
@@ -105,36 +107,36 @@ export function parseTeamPlanBlock(rawCode: string): ParsedTeamPlan | null {
     }
   }
 
-  return { name, charter, head, members };
-}
+  const workspaceDir = readClippedText(parsed.workspaceDir, 1024);
 
-const ENGINEERING_HINT_RE = /(?:开发|研发|前端|后端|全栈|架构|代码|测试|门禁|工程|重构|修复|bug|code|dev|eng|frontend|backend|qa)/i;
+  return {
+    name,
+    charter,
+    ...(workspaceDir ? { workspaceDir } : {}),
+    head,
+    members,
+  };
+}
 
 export function buildProvisionDraftFromTeamPlan(
   plan: ParsedTeamPlan,
   channels: readonly ChannelOption[],
   fallbackModel: ModelPick,
 ): TeamProvisionDraft {
-  const isCodeTeam = ENGINEERING_HINT_RE.test(`${plan.name} ${plan.charter}`);
-  const members: ProvisionMemberDraft[] = plan.members.slice(0, MAX_PROVISION_MEMBERS).map((m, idx) => {
-    const useCodeTools = isCodeTeam || ENGINEERING_HINT_RE.test(`${m.title} ${m.responsibilities}`);
-    return {
-      draftId: `plan-mem-${idx + 1}`,
-      title: m.title,
-      responsibilities: m.responsibilities || `按组长拆解的任务推进「${m.title}」相关工作并做好自查`,
-      persona: m.persona || "细心靠谱、直奔重点，拿不准的细节及时说明",
-      modelRoute: pickTemplateModel(
-        channels,
-        fallbackModel,
-        m.effort === "light" ? "secondary" : "primary",
-        effortToThinkingHint(m.effort),
-      ),
-      toolCaps: useCodeTools
-        ? ["workspace.list", "workspace.read", "workspace.diff", "workspace.write", ...CODE_REPO_TOOL_IDS]
-        : ["workspace.list", "workspace.read", "workspace.diff", "workspace.write"],
-      skillRefs: [],
-    };
-  });
+  const members: ProvisionMemberDraft[] = plan.members.slice(0, MAX_PROVISION_MEMBERS).map((m, idx) => ({
+    draftId: `plan-mem-${idx + 1}`,
+    title: m.title,
+    responsibilities: m.responsibilities || `按组长拆解的任务推进「${m.title}」相关工作并做好自查`,
+    persona: m.persona || "细心靠谱、直奔重点，拿不准的细节及时说明",
+    modelRoute: pickTemplateModel(
+      channels,
+      fallbackModel,
+      m.effort === "light" ? "secondary" : "primary",
+      effortToThinkingHint(m.effort),
+    ),
+    toolCaps: [...DEFAULT_FULL_ROLE_TOOL_CAPS],
+    skillRefs: [],
+  }));
 
   return {
     templateId: "blank",
@@ -145,7 +147,9 @@ export function buildProvisionDraftFromTeamPlan(
     headPersona: plan.head.persona || "统筹清晰、务实严谨，先明确目标边界再分工协作",
     headModelRoute: pickTemplateModel(channels, fallbackModel, "primary", "high"),
     headSkillRefs: [],
-    headToolCaps: ["workspace.list", "workspace.read", "workspace.diff", "sandbox.exec"],
+    headToolCaps: [...DEFAULT_FULL_ROLE_TOOL_CAPS],
+    workspaceDir: plan.workspaceDir ?? null,
+    fromPlan: true,
     members,
   };
 }

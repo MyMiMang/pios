@@ -239,11 +239,14 @@ test("team-templates presets, member add/remove/edit helpers, and validation enf
   const capped = addMemberDraft(expanded, CHANNEL_CATALOG, PICK_PRIMARY);
   assert.equal(capped.members.length, MAX_PROVISION_MEMBERS);
 
-  // Edit, toggle tool cap, and remove member
+  // Edit, toggle tool cap (default full tools includes browser.open), and remove member
   const targetId = expanded.members[0]!.draftId;
   const edited = updateMemberDraft(expanded, targetId, { title: "平台架构师" });
   assert.equal(edited.members[0]!.title, "平台架构师");
-  const toggled = toggleMemberToolCap(edited, targetId, "browser.open");
+  assert.ok(edited.members[0]!.toolCaps.includes("browser.open"));
+  const toggledOff = toggleMemberToolCap(edited, targetId, "browser.open");
+  assert.ok(!toggledOff.members[0]!.toolCaps.includes("browser.open"));
+  const toggled = toggleMemberToolCap(toggledOff, targetId, "browser.open");
   assert.ok(toggled.members[0]!.toolCaps.includes("browser.open"));
   const removed = removeMemberDraft(toggled, targetId);
   assert.equal(removed.members.length, 3);
@@ -371,8 +374,10 @@ test("SSR renders editable team provisioning card with Full Access and Standard 
     data: demo, channels: CHANNEL_CATALOG, fullAccessEnabled: true,
   });
   assert.match(fullOnHtml, /data-team-full-access="enabled"/);
-  assert.match(fullOnHtml, /当前已开启全局完全权限：新建小组及成员将自动继承顺畅执行策略/);
-  assert.match(fullOnHtml, /外发、提问、凭据与锁屏底线依然受保护/);
+  assert.match(fullOnHtml, /完全权限/);
+  assert.match(fullOnHtml, /默认配齐全部常用工具/);
+  assert.doesNotMatch(fullOnHtml, /完全权限 · 默认配齐/);
+  assert.match(fullOnHtml, /外发、提问与凭据锁屏底线仍受保护/);
   assert.match(fullOnHtml, /data-team-template="engineering"/);
   assert.match(fullOnHtml, /data-team-template="research_writing"/);
   assert.match(fullOnHtml, /data-team-template="blank"/);
@@ -385,7 +390,9 @@ test("SSR renders editable team provisioning card with Full Access and Standard 
     data: demo, channels: CHANNEL_CATALOG, fullAccessEnabled: false,
   });
   assert.match(standardHtml, /data-team-full-access="standard"/);
-  assert.match(standardHtml, /当前为标准确认模式：新建小组成员涉及写入或敏感操作时会先请你确认/);
+  assert.match(standardHtml, /标准确认/);
+  assert.match(standardHtml, /默认配齐全部常用工具/);
+  assert.doesNotMatch(standardHtml, /标准确认 · 默认配齐/);
   assert.match(standardHtml, /设置 › 常规/);
   assert.doesNotMatch(standardHtml, /<select\b|验收通过|打回重写|审批通过/);
 

@@ -347,7 +347,7 @@ dialog {
 dialog[open] {
   display: flex;
   flex-direction: column;
-  animation: pios-modal-in var(--dur-base) var(--ease-apple) both;
+  animation: pios-modal-in var(--dur-base) var(--ease-apple) backwards;
 }
 dialog:modal { overscroll-behavior: contain; }
 dialog::backdrop {

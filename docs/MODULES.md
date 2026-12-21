@@ -68,7 +68,7 @@
 | `packages/runtime/src/{codex,claude-code}.ts` | 独立 app-server 线程与动态工具、受管流式 JSON 会话 |
 | `apps/desktop/{host,commands}.ts` | 生产装配与关闭、主台命令分发及出错脱敏 |
 | `apps/desktop/{orchestrator,dispatch,brief}.ts` | 收件、派发、停止、切号排队、依赖与终审唤醒及按职位裁剪材料 |
-| `apps/desktop/supervisor.ts`、`test/supervisor-state-machine.test.ts` | 故障隔离、安全封存、心跳看门狗与三层监管回归 |
+| `apps/desktop/supervisor.ts`、`test/{supervisor-state-machine,supervisor-chat-sleep-and-heartbeat}.test.ts` | 故障隔离、安全封存、三层监管、单聊失败留痕、休眠看门狗、流式续心跳与默认岗位工具回归 |
 | `apps/desktop/{tool-definitions,gateway}.ts` | 注册工具定义、宿主授权、问卡、领票和待核实证据 |
 | `apps/desktop/{stream,subscription}.ts` | 短时增量与有界等待、游标对账和断连注销 |
 | `apps/desktop/src-tauri/src/business.rs` | 本地壳业务签名、结果认证及共用测试向量 |
@@ -439,3 +439,11 @@ M12b 的状态、参数、密钥处理和倒退进度展示见 [交接](HANDOFF.
 | `apps/console/src/{api/context-menu.ts,components/{DesktopContextMenu,ChatMessageQuote,ChatTopicPicker,OrcaSidebarDepartments}.tsx,state/useWorkbenchContextMenu.ts,styles/context-menu.css}` | 全局屏蔽 WKWebView 原生网页右键菜单（严格仅在文本输入框、图片与音视频保留系统原生菜单）；捕获 `mousedown` 记住右键前选区，消息气泡右键按选区提供「复制选中的文字 / 复制全文 / 引用回复 / 复制链接」，其余界面区域划选文字或命中链接右键提供「复制选中的文字 / 复制链接」，空白区静默拦截；`copyPlainText` 在 `tauri:`/非 HTTPS 下优先同步 `execCommand("copy")` 保留手势上下文并恢复焦点；全对话每条用户与助理消息正下方常显 `MessageFooterBar`（精确到秒发送时间 `HH:mm:ss` + 悬停完整年月日时分秒 + 实测成功后才切「已复制」的复制按钮 + 引用按钮），输入框按 `Esc` 优先取消引用不删草稿；左侧栏「历史话题」彻底去除巨型弹层与常驻重命名/删除按钮，重塑为「派司」下方的极简原生 28px 单行内联话题树 `SidebarTopicList`（默认最多显示 4 条并自动保活当前话题、带低调「展开全部 / 收起」开关、右侧紧凑时间悬停平滑切换 `⋯`、搜索直筛全部话题、「派司」行悬停 `+` 快捷新建话题，重命名与删除统一收口至原生右键/`⋯` 菜单）；侧栏小组/已归档小组/成员/派司与话题/总控大脑（右键 + 悬停 `⋯`）、顶栏标签、文件与导入列表全覆盖快捷菜单；删除小组默认支持彻底从侧栏隐藏并自动关闭关联标签，可在「设置 › 记忆与数据」一键恢复查看历史 |
 | `apps/console/src/{App.tsx,api/{types,host-tools-admin,demo-tools-admin,demo-tools-admin-seed,workbench-tabs}.ts,state/{useConsoleApp,useOrcaWorkbenchLayout,useToolsAdminActions}.ts,components/{OrcaSidebar,OrcaTopBar,OrcaInspector,OrcaInspectorConfigTab,DepartmentManageDialogs,ActionDialogs,ChatView,ChatComposer,DepartmentAgentChat,FilesView,SettingsMemoryPanel,SettingsWorkbench}.tsx}` | 全工作台接入右键与组织管理闭环（编辑小组名称/说明、删除小组隐藏持久化与恢复、停用成员/删组关标签、极简内联话题树与右键重命名/删除、标签批量关闭、文件并排预览/导出/删除、主对话与大脑/成员直聊完整复制与引用） |
 | `test/{department-update,console-context-menu-and-org-crud,console-sidebar-topics}.test.ts` | 覆盖 `department.update` 后端权限/乐观锁/归档拒绝/审计事件回归，前端右键屏蔽策略/视口钳制/菜单装配/同步剪贴板复制/常显底栏/小组隐藏与恢复/标签批量关闭/主与直聊消息复制引用 8 组回归，以及侧栏内联单行话题树裁剪/展开/搜索过滤/时间格式化/零旧弹层残留专项回归 |
+
+## 看门狗休眠防误杀/流式续心跳与极简建组预配卡（2026-12-22）
+
+| 位置 | 职责 |
+|---|---|
+| `packages/company/src/runs.ts`、`apps/desktop/{supervisor,orchestrator,commands,brief}.ts`、`packages/runtime/src/{protocol,api-response,direct,session}.ts`、`packages/pi-adapter/src/stream-bridge.ts` | 独立单聊（`missionId === null`）失败或超时不再创建无主监管工单；看门狗在定时器路径识别 `>= 30s` 系统休眠跳变并扣除休眠时长防唤醒 1 秒误杀 `stalled`；打通轻量 `onActivity`/`activity` 心跳覆盖思考流（`reasoning_content`/`thinking_delta`）、工具参数流、512 字伪工具缓冲期与瞬态 5xx 重试退避；`commands.ts` 精确放行岗位级 `artifact.read` 能力校验；`brief.ts` 的 `pios-team-plan` 范例支持可选 `workspaceDir` 并声明默认配齐常用工具 |
+| `apps/console/src/{api/{chat-format,host-projection,agent-chat-merge,tools-admin-format,team-templates,team-plan-card}.ts,components/{TeamProvisioningForm,RoleProfileFormFields,DepartmentManageDialogs,TeamPlanInlineCard,ChatCards,DepartmentAgentChat,DepartmentDirectChat}.tsx,state/usePhase3Actions.ts,styles/{team-provision,orca-picker,tokens}.css}` | 区分 `scope="chat"` 与 `scope="task"` 失败文案与阶段（单聊不再提示「交由直属上级接手」）；修正 `desktop.start` 为真实工具 `desktop.attach`/`desktop.detach` 并补齐 `artifact.read`，导出 29 项标准工作工具 `DEFAULT_FULL_ROLE_TOOL_CAPS` 默认赋予所有模板、规划卡、加成员与手动招人；`parseTeamPlanBlock` 解析并透传 `workspaceDir`；重构 `TeamProvisioningForm` 为仅突出小组名、专属目录与「组长 + 成员」单行 `InlineModelPicker`（`position: fixed` 视口防裁切）的极简弹窗，所有职责/人设/技能/工具明细默认折叠进关闭状态的「高级设置」与「技能与工具权限」 |
+| `test/{supervisor-chat-sleep-and-heartbeat,console-team-simple-and-chat-errors,console-phase2b-cache-and-team-card}.test.ts` | 覆盖单聊无孤儿工单、定时休眠跳变防误杀、四协议思考与工具流/512 字缓冲/瞬态重试续心跳、29 项默认全工具策略校验，以及前端 `chat`/`task` 报错文案分流、`workspaceDir` 规划卡透传与极简建组默认折叠 SSR 回归 |

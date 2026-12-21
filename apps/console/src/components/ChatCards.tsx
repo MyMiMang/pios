@@ -211,6 +211,7 @@ export function ChatErrorBubble({
     failureKey: failureKey ?? null,
     modelLabel: gmModelLabel ?? null,
     time: time ?? null,
+    scope: "chat",
   });
 
   const handleCopy = () => {

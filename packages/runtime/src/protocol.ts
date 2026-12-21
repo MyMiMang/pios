@@ -23,6 +23,7 @@ export type RunInput = Readonly<{
   tools: readonly ToolDefinition[];
   invoke(context: RunContext, tool: string, args: Obj): Promise<ToolReply>;
   onDelta(text: string): void;
+  onActivity?(): void;
   /** Optional synchronous ledger acceptance, still fenced by the account and attempt lease. */
   accept?(result: SessionResult): undefined;
   /** The account lease lasts until all attempt-local resources have stopped. */
@@ -51,6 +52,7 @@ export interface AdapterIO {
   readonly timeoutMs: number;
   assertLive(): void;
   delta(text: string): void;
+  activity?(): void;
   terminal(): boolean;
   /** Monotonic host time, including a still pending private bridge call. */
   toolWaitMs(): number;

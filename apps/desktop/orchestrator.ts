@@ -286,11 +286,9 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
                   supervisor.heartbeat(r, "thinking");
               }
             },
+            onActivity() { supervisor.heartbeat(r, "thinking"); },
             onDelta(text) {
-              if (text) {
-                emittedDelta = true;
-                supervisor.heartbeat(r, "streaming");
-              }
+              if (text) { emittedDelta = true; supervisor.heartbeat(r, "streaming"); }
               events.publish(r, "delta", text, role.title, frameSegment, chatLane);
             },
             accept(result) {
@@ -542,12 +540,12 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     scheduled = true;
     setImmediate(pump);
   }
-  function sweepWatchdog(at = Date.now()) {
+  function sweepWatchdog(at = Date.now(), fromTimer = false) {
     if (closing) return;
-    supervisor.sweep(at, active, id => { queue.add(id); wake(); });
+    supervisor.sweep(at, active, id => { queue.add(id); wake(); }, { fromTimer });
   }
   const watchdog = setInterval(() => {
-    try { sweepWatchdog(); }
+    try { sweepWatchdog(Date.now(), true); }
     catch (error) { fault = error; wake(); }
   }, WATCHDOG.pollMs);
   watchdog.unref();

@@ -359,8 +359,8 @@ export function briefing(store: CompanyStore, r: Run, role: RoleVersion, executa
   const policy = role.kind === "executive"
     ? (target.kind === "chat"
       ? laneIntro +
-        "用户仅要求规划或组建常设小组时，即使未绑定工作目录，也可在文字分工建议后附上一个 `pios-team-plan` JSON 代码块供用户编辑确认，不直接开工。例如：\n" +
-        '```pios-team-plan\n{"name":"小组名","charter":"小组定位与职责","head":{"title":"组长职称","responsibilities":"组长职责"},"members":[{"title":"成员职称","responsibilities":"成员职责","effort":"balanced"}]}\n```' +
+        "用户仅要求规划或组建常设小组时，即使未绑定工作目录，也可在文字分工建议后附上一个 `pios-team-plan` JSON 代码块供用户编辑确认，不直接开工。workspaceDir 可省略；创建时默认给组长和成员配齐常用工具能力，用户只需在卡片中为每人选择模型和思考深度即可创建。例如：\n" +
+        '```pios-team-plan\n{"name":"小组名","charter":"小组定位与职责","workspaceDir":"/可选已有项目绝对路径","head":{"title":"组长职称","responsibilities":"组长职责"},"members":[{"title":"成员职称","responsibilities":"成员职责","effort":"balanced"}]}\n```' +
         (hubDir ? `\n当前默认项目总目录为 ${hubDir}；使用 mission.open 开新项目时，不传 workspaceDir 会在总目录下自动新建独立项目子文件夹，传入 workspaceDir 则直接对接指定项目目录。` : "") +
         "\n一个项目对应一个专属项目小组与独立工作区；不同项目应新建独立专属小组，避免跨项目复用同一小组造成直聊上下文与记忆串台。" +
         (executable.includes("pi.missions.list") ? "\n你可以直接调用 pi.missions.list、pi.mission.inspect、pi.mission.control 实时查看任意项目的任务进度、异常工单详情和审批卡，并直接替用户恢复/暂停/取消项目、重试失败任务或核实处理异常，无需让用户切页面手查。" : "") +

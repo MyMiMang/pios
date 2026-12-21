@@ -119,9 +119,9 @@ export function failRun(l: Ledger, runId: RunId, reasonKey: string, incident?: I
   if (circuitOpen) {
     emit(l, "run", runId, r.attempt, "run.circuit_open", repeated ? "连续遇到相同问题，已停止重试" : "失败次数达到安全上限",
       r.missionId, { streak });
-    openIncident(l, runId, { kind: "circuit_open", severity: "error", detail: { streak, count }, ...route });
+    if (r.missionId !== null) openIncident(l, runId, { kind: "circuit_open", severity: "error", detail: { streak, count }, ...route });
   }
-  if ((incident || t || r.target.kind === "mission") && (!circuitOpen || (incident && incident.kind !== "run_failed"))) {
+  if (r.missionId !== null && (incident || t || r.target.kind === "mission") && (!circuitOpen || (incident && incident.kind !== "run_failed"))) {
     openIncident(l, runId, { kind: "run_failed", severity: "error", ...incident, ...route });
   }
   return failed;

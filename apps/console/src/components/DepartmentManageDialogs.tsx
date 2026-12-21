@@ -7,6 +7,7 @@ import {
   validateTeamProvisionDraft, type TeamProvisionDraft, type TeamTemplateId,
 } from "../api/team-templates.ts";
 import type { ConsoleProjection } from "../api/types.ts";
+import { DEFAULT_FULL_ROLE_TOOL_CAPS } from "../api/tools-admin-format.ts";
 import type { ActiveModal } from "../state/useConsoleApp.ts";
 import type { ActionResult } from "../state/usePiSettingsActions.ts";
 import type { ToolsAdminActions } from "../state/useToolsAdminActions.ts";
@@ -61,7 +62,9 @@ export function DepartmentManageDialogs({
   const [persona, setPersona] = useState("");
   const [modelRoute, setModelRoute] = useState<ModelPick>(() => fallbackModel);
   const [skillRefs, setSkillRefs] = useState<readonly string[]>([]);
-  const [toolCaps, setToolCaps] = useState<readonly string[]>([]);
+  const [toolCaps, setToolCaps] = useState<readonly string[]>(() =>
+    modal?.kind === "hire" ? [...DEFAULT_FULL_ROLE_TOOL_CAPS] : [],
+  );
   const [formErr, setFormErr] = useState<string | null>(null);
 
   const findRole = (roleId: string): { readonly dept: DepartmentView; readonly role: RoleView } | null => {
@@ -106,7 +109,7 @@ export function DepartmentManageDialogs({
         setPersona("细心严谨、直奔重点，拿不准的数字绝不瞎猜");
         setModelRoute(fallbackModel);
         setSkillRefs(data.skills[0] ? [data.skills[0].ref] : []);
-        setToolCaps(["workspace.list", "workspace.read", "workspace.write"]);
+        setToolCaps([...DEFAULT_FULL_ROLE_TOOL_CAPS]);
       } else if (modal.kind === "editRole") {
         const entry = findRole(modal.roleId);
         if (entry) {
@@ -139,6 +142,7 @@ export function DepartmentManageDialogs({
     };
     let downOut = false;
     const isOutside = (e: PointerEvent) => {
+      if (e.target !== dlg) return false;
       const r = dlg.getBoundingClientRect();
       return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
     };
@@ -180,6 +184,7 @@ export function DepartmentManageDialogs({
     setProvisionDraft(prev => ({
       ...createDraftFromTemplate(templateId, channels, fallbackModel),
       workspaceDir: prev.workspaceDir ?? null,
+      fromPlan: false,
     }));
   };
 

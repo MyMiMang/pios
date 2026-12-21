@@ -51,6 +51,7 @@ export async function executeDirectTurn(ctx: ModelContext, signal: AbortSignal, 
       const retryable = attempt < MAX_RETRIES && !signal.aborted && !io.terminal() && !reader.emitted() &&
         error instanceof RuntimeError && RETRYABLE_REASONS.has(error.reason);
       if (!retryable) throw error;
+      io.activity?.();
       await sleep(backoffMs(attempt, error.retryAfterMs), undefined, { signal });
     }
   }

@@ -41,7 +41,32 @@ export function isCancelledRun(run: Pick<Run, "state" | "failureKey"> | null | u
   return Boolean(run && (run.state === "cancelled" || run.failureKey === "cancelled"));
 }
 
-export function formatRunFailureText(failureKey: string | null | undefined): string {
+export type RunFailureScope = "chat" | "task";
+
+export function formatRunFailureText(
+  failureKey: string | null | undefined,
+  scope: RunFailureScope = "task",
+): string {
+  if (scope === "chat") {
+    switch (failureKey) {
+      case "stalled":
+        return "本次回复长时间没有响应（或期间电脑休眠中断），已自动停下，请重试一次。";
+      case "read_only_spin":
+        return "本次处理反复翻看文件未推进结果，已自动停下，请补充方向或重试。";
+      case "tool_spin":
+        return "本次处理陷入重复操作未产生进展，已自动停下，请换种说法或拆分任务再试。";
+      case "tool_error_loop":
+        return "本次连续多次工具执行均失败，已自动停下，请检查条件或重试。";
+      case "run_budget_exceeded":
+        return "本次单轮处理持续已超过 20 分钟仍未结束，已自动停下避免继续空耗，请拆小任务后再继续。";
+      case "approval_timeout":
+        return "等待确认时间过长，本次操作已自动取消，请重新发起。";
+      case "circuit_open":
+        return "连续多次遇到相同故障，已自动停下避免重复尝试，请换个模型或检查渠道状态。";
+      default:
+        break;
+    }
+  }
   switch (failureKey) {
     case "cancelled":
       return "这条回复已中途停下。";
@@ -165,7 +190,27 @@ function sanitizeFailureCode(raw: string | null | undefined): string {
   return SAFE_FAILURE_CODE_RE.test(trimmed) ? trimmed : "unknown";
 }
 
-function resolveFailureStage(code: string): string {
+function resolveFailureStage(code: string, scope: RunFailureScope = "task"): string {
+  if (scope === "chat") {
+    switch (code) {
+      case "stalled":
+      case "run_budget_exceeded":
+      case "approval_timeout":
+        return "对话超时保护";
+      case "read_only_spin":
+      case "tool_spin":
+      case "tool_error_loop":
+        return "对话防空转保护";
+      case "unknown_effects":
+      case "policy_violation":
+      case "restart_interrupted":
+      case "circuit_open":
+      case "turn_limit":
+        return "对话安全保护";
+      default:
+        break;
+    }
+  }
   switch (code) {
     case "cli_timeout":
     case "cli_closed":
@@ -247,10 +292,12 @@ export function buildRunDiagnosticSummary(input: {
   readonly modelLabel?: string | null;
   readonly time?: string | null;
   readonly runId?: string | null;
+  readonly scope?: RunFailureScope;
 }): RunDiagnosticSummary {
+  const scope = input.scope ?? "task";
   const code = sanitizeFailureCode(input.failureKey);
-  const stage = resolveFailureStage(code);
-  const headline = formatRunFailureText(code === "unknown" ? null : code);
+  const stage = resolveFailureStage(code, scope);
+  const headline = formatRunFailureText(code === "unknown" ? null : code, scope);
   const model = sanitizeLabelField(input.modelLabel, 64);
   const time = sanitizeTimeField(input.time);
   const shortRunId = sanitizeRunIdField(input.runId);
