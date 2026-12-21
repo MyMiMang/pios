@@ -27,6 +27,7 @@ export { parseAntigravityQuota, parseClaudeQuota, parseCodexQuota } from "./cli-
 export { parseOpenCodeAuthOutput } from "./cli-process.ts";
 export { normalizeApiEndpoint, modelsListUrl } from "./discovery.ts";
 export { allowedTools, assertTool, validateArguments } from "./policy.ts";
+export { isReadOnlyBashCommand } from "./read-only-bash.ts";
 export { createRunSession } from "./session.ts";
 
 export type RuntimeOptions = Readonly<{ directPerform?: Perform }>;

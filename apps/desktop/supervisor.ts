@@ -105,13 +105,17 @@ export function createSupervisor(store: CompanyStore, pause: (id: MissionId, epo
       schedule(r.missionId!);
       return;
     }
-    if (options.budgetExceeded && seal) {
+    if (options.budgetExceeded) {
       activeDurations.delete(r.id);
-      store.failRun(r.id, key, {
-        kind: "stalled", severity: "warning",
-        detail: { reason: "单次任务持续执行已超过 20 分钟仍未交付，已自动暂停并交由上级核查进展，避免继续空耗时间与额度" },
-      });
-      schedule(r.missionId!);
+      if (seal) {
+        store.failRun(r.id, key, {
+          kind: "stalled", severity: "warning",
+          detail: { reason: "单次任务持续执行已超过 20 分钟仍未交付，已自动暂停并交由上级核查进展，避免继续空耗时间与额度" },
+        });
+        schedule(r.missionId!, r.target.kind === "chat");
+      } else {
+        store.failRun(r.id, key, undefined);
+      }
       return;
     }
     if ((key === "read_only_spin" || key === "tool_spin" || key === "tool_error_loop") && seal) {
@@ -160,7 +164,7 @@ export function createSupervisor(store: CompanyStore, pause: (id: MissionId, epo
           const live = active.get(r.execSessionId);
           fail(r, { stalled: true, pending: live?.pending.size ?? 0 });
           live?.controller.abort();
-        } else if (r.target.kind === "task" && r.missionId !== null && activeMs >= WATCHDOG.taskMaxRunMs) {
+        } else if (((r.target.kind === "task" && r.missionId !== null) || r.target.kind === "chat") && activeMs >= WATCHDOG.taskMaxRunMs) {
           const live = active.get(r.execSessionId);
           fail(r, { budgetExceeded: true, pending: live?.pending.size ?? 0 });
           live?.controller.abort();

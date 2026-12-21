@@ -4,7 +4,7 @@ import {
   type ToolCall, type ToolResultMessage, type TranscriptContext, type Usage,
 } from "@earendil-works/pi-ai";
 import {
-  continueDialog, executeDirectTurn, RuntimeError, startDialog, validateArguments,
+  continueDialog, executeDirectTurn, isReadOnlyBashCommand, RuntimeError, startDialog, validateArguments,
   type AdapterIO, type ApiTurn, type ModelContext, type Obj, type ToolDefinition,
 } from "../../runtime/src/index.ts";
 
@@ -96,6 +96,11 @@ function normalizedToolName(name: string): string {
 
 function readOnlySignature(call: ApiTurn["calls"][number]): string | null {
   const name = normalizedToolName(call.name);
+  if (name === "bash" || name === "pi.bash") {
+    const cmd = typeof call.args.command === "string" ? call.args.command
+      : typeof call.args.cmd === "string" ? call.args.cmd : "";
+    return isReadOnlyBashCommand(cmd) ? `${name}:${cmd.trim().replace(/\s+/g, " ")}` : null;
+  }
   if (!READ_ONLY_TOOLS.has(name)) return null;
   const args = JSON.stringify(call.args, (_key, value: unknown) => {
     if (!value || typeof value !== "object" || Array.isArray(value)) return value;
