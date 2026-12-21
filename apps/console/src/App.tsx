@@ -75,7 +75,8 @@ export function App() {
     onOpenInspectorTab: ws.openInspectorTab, onOpenArtifactSplit: handleOpenArtifactSplit,
     onOpenImportSplit: handleOpenImportSplit,
     onExportArtifact: (id, title, mediaType) => void app.exportArtifact(id, title, mediaType),
-    onRemoveImport: app.toolsAdmin.removeImportFile, onCreateSegment: app.piSession.createSegment,
+    onRemoveImport: app.toolsAdmin.removeImportFile, onSelectSegment: app.piSession.selectSegment,
+    onCreateSegment: app.piSession.createSegment,
     onSetDepartmentWorkspace: app.piSettings.setDepartmentWorkspace,
     onSetModal: app.setModal, onShowToast: app.showToast,
   });
@@ -258,9 +259,9 @@ export function App() {
                   onCancelAsyncTask={app.coordination.cancelAsyncTask} onToggleTheme={app.toggleLightDark}
                   onOpenSettings={(tab, sub) => openSettings(tab ?? "general", sub ?? "models")}
                   onRefreshQuota={() => void app.modelWorkbench.refreshCliStatus(true)}
-                  onContextMenuMain={ctx.openMainChatMenu} onContextMenuBrain={ctx.openBrainMenu}
-                  onContextMenuDept={ctx.openDeptMenu} onContextMenuArchivedDept={ctx.openArchivedDeptMenu}
-                  onContextMenuRole={ctx.openRoleMenu}
+                  onContextMenuMain={ctx.openMainChatMenu} onContextMenuTopic={ctx.openTopicMenu}
+                  onContextMenuBrain={ctx.openBrainMenu} onContextMenuDept={ctx.openDeptMenu}
+                  onContextMenuArchivedDept={ctx.openArchivedDeptMenu} onContextMenuRole={ctx.openRoleMenu}
                 />
               </Suspense>
             )}

@@ -285,6 +285,30 @@ export function buildGlobalContextMenuItems(params: {
   return items;
 }
 
+export function buildTopicContextMenuItems(params: {
+  readonly isActive: boolean;
+  readonly canDelete: boolean;
+  readonly onSwitch: () => void;
+  readonly onRename: () => void;
+  readonly onDelete: () => void;
+}): readonly DesktopContextMenuItem[] {
+  const items: DesktopContextMenuItem[] = [];
+  if (!params.isActive) {
+    items.push({ id: "topic-switch", label: "切换到此话题", onSelect: params.onSwitch });
+  }
+  items.push(
+    { id: "topic-rename", label: "重命名话题", onSelect: params.onRename },
+    {
+      id: "topic-delete",
+      label: "删除话题",
+      danger: true,
+      disabled: !params.canDelete,
+      onSelect: params.onDelete,
+    },
+  );
+  return items;
+}
+
 export function clampContextMenuPosition(
   x: number,
   y: number,

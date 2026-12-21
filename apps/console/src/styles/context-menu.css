@@ -135,10 +135,203 @@
   color: var(--text-primary);
 }
 
+/* Compact dual hover action group (+ New Topic / ⋯ Menu) on main assistant row */
+.orca-side-row-actions {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding-left: 6px;
+  background: var(--bg-sidebar);
+  border-radius: 6px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-fast) var(--ease-snappy);
+}
+
+.orca-side-item-wrap:hover .orca-side-row-actions,
+.orca-side-item-wrap:focus-within .orca-side-row-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.orca-side-action-btn {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  line-height: 1;
+  color: var(--text-tertiary);
+  border: 1px solid transparent;
+  transition: background var(--dur-fast) var(--ease-snappy), color var(--dur-fast) var(--ease-snappy);
+}
+
+.orca-side-action-btn:hover:not(:disabled) {
+  background: var(--bg-surface);
+  border-color: var(--border-hairline);
+  color: var(--text-primary);
+}
+
+.orca-side-action-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* Inline 28px Single-Line Sidebar Topic Tree */
+.orca-topic-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  width: 100%;
+  min-width: 0;
+}
+
+.orca-topic-status {
+  height: 26px;
+  padding: 0 7px;
+  display: flex;
+  align-items: center;
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+.orca-topic-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 28px;
+  min-width: 0;
+  border-radius: 6px;
+  transition: background var(--dur-fast) var(--ease-snappy);
+}
+
+.orca-topic-row:hover {
+  background: var(--bg-hover);
+}
+
+.orca-topic-row.is-active {
+  background: var(--bg-hover);
+}
+
+.orca-topic-btn {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  padding: 0 7px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  text-align: left;
+  color: var(--text-secondary);
+  font-size: 12px;
+  border-radius: 6px;
+}
+
+.orca-topic-row.is-active .orca-topic-btn {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.orca-topic-row:hover .orca-topic-btn {
+  color: var(--text-primary);
+}
+
+.orca-topic-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 99px;
+  flex-shrink: 0;
+  background: transparent;
+}
+
+.orca-topic-dot.is-active {
+  background: var(--accent);
+}
+
+.orca-topic-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.orca-topic-time {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  color: var(--text-tertiary);
+  opacity: 0.85;
+  transition: opacity var(--dur-fast) var(--ease-snappy);
+}
+
+.orca-topic-row:hover .orca-topic-time,
+.orca-topic-row:focus-within .orca-topic-time {
+  opacity: 0;
+}
+
+.orca-topic-more {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12.5px;
+  line-height: 1;
+  color: var(--text-tertiary);
+  border: 1px solid transparent;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-fast) var(--ease-snappy), background var(--dur-fast) var(--ease-snappy), color var(--dur-fast) var(--ease-snappy);
+}
+
+.orca-topic-row:hover .orca-topic-more,
+.orca-topic-row:focus-within .orca-topic-more,
+.orca-topic-more:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.orca-topic-more:hover {
+  background: var(--bg-surface);
+  border-color: var(--border-hairline);
+  color: var(--text-primary);
+}
+
+.orca-topic-more-toggle {
+  height: 24px;
+  padding: 0 7px 0 18px;
+  text-align: left;
+  font-size: 11px;
+  color: var(--text-tertiary);
+  border-radius: 5px;
+  transition: color var(--dur-fast) var(--ease-snappy), background var(--dur-fast) var(--ease-snappy);
+}
+
+.orca-topic-more-toggle:hover {
+  color: var(--text-secondary);
+  background: var(--bg-hover);
+}
+
 @media (hover: none) {
-  .orca-side-more-btn {
-    opacity: 0.72;
+  .orca-side-more-btn,
+  .orca-side-row-actions,
+  .orca-topic-more {
+    opacity: 0.78;
     pointer-events: auto;
+  }
+  .orca-topic-time {
+    display: none;
   }
 }
 
@@ -326,6 +519,12 @@
   }
   .ctx-menu-item,
   .orca-side-more-btn,
+  .orca-side-row-actions,
+  .orca-side-action-btn,
+  .orca-topic-row,
+  .orca-topic-time,
+  .orca-topic-more,
+  .orca-topic-more-toggle,
   .msg-footer-btn,
   .chat-quote-banner-close {
     transition: none;

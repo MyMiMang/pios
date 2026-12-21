@@ -546,5 +546,5 @@ test("P1 regressions: import-only split fallback, archived config lock, sanitize
   assert.match(composerSrc, /if \(activeChatRunId\)\s*\{\s*if \(text\.trim\(\)\) void handleRunControl\("steer"\);\s*\}\s*else\s*\{\s*void handleSubmit\(\);\s*\}/);
   const sidebarSrc = readFileSync(join(consoleRoot, "src/components/OrcaSidebar.tsx"), "utf8");
   assert.match(sidebarSrc, /const ok = await piSession\.selectSegment\(segId\);\s*if \(ok\) onSelectMain\(\);/);
-  assert.match(sidebarSrc, /const ok = await piSession\.createSegment\(title\);\s*if \(ok\) onSelectMain\(\);/);
+  assert.match(sidebarSrc, /const ok = await piSession\.createSegment\(\);\s*if \(ok\) onSelectMain\(\);/);
 });

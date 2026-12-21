@@ -1,271 +1,169 @@
-import { isImeEvent } from "../utils/ime.ts";
-import { useEffect, useRef, useState } from "react";
+import { useMemo, useState, type MouseEvent as ReactMouseEvent } from "react";
 import type { SegmentId, SegmentSummary } from "@pios/contracts";
+import type { ContextMenuPoint } from "../api/context-menu.ts";
 import { formatShortDateTime } from "../api/tools-admin-format.ts";
-import { ChevronDownIcon, HistoryIcon } from "./Icons.tsx";
 
-interface ChatTopicPickerProps {
+export const DEFAULT_VISIBLE_TOPICS = 4;
+
+function pad2(n: number): string {
+  return String(n).padStart(2, "0");
+}
+
+export function formatCompactTopicTime(ts: number, now?: number): string {
+  if (!Number.isFinite(ts) || ts <= 0) return "";
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return "";
+  const ref = new Date(now ?? Date.now());
+  const isToday = d.getFullYear() === ref.getFullYear()
+    && d.getMonth() === ref.getMonth()
+    && d.getDate() === ref.getDate();
+  if (isToday) return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  return `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+
+export interface VisibleTopicsResult {
+  readonly visible: readonly SegmentSummary[];
+  readonly total: number;
+  readonly hasMore: boolean;
+  readonly hiddenCount: number;
+}
+
+export function selectVisibleSidebarTopics(
+  segments: readonly SegmentSummary[],
+  queryText = "",
+  expanded = false,
+  limit = DEFAULT_VISIBLE_TOPICS,
+): VisibleTopicsResult {
+  const q = queryText.trim().toLowerCase();
+  if (q) {
+    const matched = segments.filter(s => (s.title || "未命名话题").toLowerCase().includes(q));
+    return { visible: matched, total: matched.length, hasMore: false, hiddenCount: 0 };
+  }
+  if (expanded || segments.length <= limit) {
+    return { visible: segments, total: segments.length, hasMore: false, hiddenCount: 0 };
+  }
+  const head = segments.slice(0, limit);
+  const activeSeg = segments.find(s => s.active);
+  const visible = activeSeg && !head.some(s => s.id === activeSeg.id)
+    ? [activeSeg, ...segments.filter(s => s.id !== activeSeg.id).slice(0, Math.max(0, limit - 1))]
+    : head;
+  return {
+    visible,
+    total: segments.length,
+    hasMore: true,
+    hiddenCount: Math.max(0, segments.length - visible.length),
+  };
+}
+
+function moreButtonPos(e: ReactMouseEvent<HTMLButtonElement>): ContextMenuPoint {
+  const rect = e.currentTarget.getBoundingClientRect();
+  return { x: rect.left, y: rect.bottom + 4 };
+}
+
+export interface SidebarTopicListProps {
   readonly segments: readonly SegmentSummary[];
   readonly loading: boolean;
   readonly busy: boolean;
-  readonly onRefresh: () => Promise<readonly SegmentSummary[]>;
+  readonly queryText?: string | undefined;
   readonly onSelect: (segmentId: SegmentId) => Promise<boolean>;
-  readonly onCreate: (title?: string) => Promise<boolean>;
-  readonly onRename: (segmentId: SegmentId, title: string) => Promise<boolean>;
-  readonly onRemove: (segmentId: SegmentId) => Promise<boolean>;
+  readonly onFocusActive?: (() => void) | undefined;
+  readonly onContextMenuTopic?: ((pos: ContextMenuPoint, seg: SegmentSummary, canDelete: boolean) => void) | undefined;
 }
 
-export function ChatTopicPicker({
+export function SidebarTopicList({
   segments,
   loading,
   busy,
-  onRefresh,
+  queryText = "",
   onSelect,
-  onCreate,
-  onRename,
-  onRemove,
-}: ChatTopicPickerProps) {
-  const [open, setOpen] = useState(false);
-  const [titleDraft, setTitleDraft] = useState("");
-  const [renamingId, setRenamingId] = useState<SegmentId | null>(null);
-  const [renameDraft, setRenameDraft] = useState("");
-  const [confirmRemoveId, setConfirmRemoveId] = useState<SegmentId | null>(null);
-  const wrapRef = useRef<HTMLDivElement | null>(null);
+  onFocusActive,
+  onContextMenuTopic,
+}: SidebarTopicListProps) {
+  const [expanded, setExpanded] = useState(false);
+  const q = queryText.trim();
+  const canDelete = segments.length > 1;
 
-  const activeSeg = segments.find(s => s.active) ?? segments[0] ?? null;
+  const { visible } = useMemo(
+    () => selectVisibleSidebarTopics(segments, q, expanded, DEFAULT_VISIBLE_TOPICS),
+    [segments, q, expanded],
+  );
 
-  useEffect(() => {
-    if (!open) return;
-    const onDocDown = (e: MouseEvent) => {
-      if (wrapRef.current && e.target instanceof Node && !wrapRef.current.contains(e.target)) {
-        setOpen(false);
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("mousedown", onDocDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDocDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
+  if (loading && segments.length === 0) {
+    return <div className="orca-topic-status">正在加载话题…</div>;
+  }
+  if (visible.length === 0) return null;
 
-  const handleToggle = () => {
-    const next = !open;
-    setOpen(next);
-    setRenamingId(null);
-    setConfirmRemoveId(null);
-    if (next) void onRefresh();
-  };
-
-  const handleRenameSubmit = async (segId: SegmentId) => {
-    const clean = renameDraft.trim();
-    if (!clean) return;
-    const ok = await onRename(segId, clean);
-    if (ok) {
-      setRenamingId(null);
-      setRenameDraft("");
-    }
-  };
-
-  const handleRemoveConfirm = async (segId: SegmentId) => {
-    const ok = await onRemove(segId);
-    if (ok) setConfirmRemoveId(null);
-  };
-
-  const handleCreate = async () => {
-    const ok = await onCreate(titleDraft.trim() || undefined);
-    if (ok) {
-      setTitleDraft("");
-      setOpen(false);
-    }
-  };
-
-  const handlePick = async (seg: SegmentSummary) => {
-    if (seg.active) {
-      setOpen(false);
-      return;
-    }
-    const ok = await onSelect(seg.id);
-    if (ok) setOpen(false);
-  };
+  const showToggle = !q && segments.length > DEFAULT_VISIBLE_TOPICS;
 
   return (
-    <div className="topic-picker-wrap" ref={wrapRef}>
-      <button
-        type="button"
-        id="btn-topic-picker"
-        className="subtle-btn topic-picker-trigger"
-        aria-expanded={open}
-        onClick={handleToggle}
-      >
-        <HistoryIcon />
-        <span className="topic-trigger-label">{activeSeg?.title || "历史话题"}</span>
-        <ChevronDownIcon />
-      </button>
-
-      {open && (
-        <div className="topic-popover" data-topic-popover="true" aria-label="历史话题列表">
-          <div className="topic-popover-head">
-            <strong>历史话题</strong>
-            <span className="field-help">{segments.length} 个会话</span>
-          </div>
-
-          <div className="topic-create-row">
-            <input
-              type="text"
-              id="input-new-topic-title"
-              className="text-input"
-              value={titleDraft}
-              disabled={busy}
-              placeholder="输入新话题标题（选填）…"
-              onChange={e => setTitleDraft(e.target.value)}
-              onKeyDown={e => {
-                if (e.key === "Enter" && !isImeEvent(e)) {
-                  e.preventDefault();
-                  void handleCreate();
-                }
-              }}
-            />
+    <div className="orca-topic-list" data-sidebar-topic-list="true" aria-label="历史话题列表">
+      {visible.map(seg => {
+        const title = seg.title?.trim() || "未命名话题";
+        const compactTime = formatCompactTopicTime(seg.updatedAt);
+        const tooltip = `${title} · ${seg.messageCount} 条消息 · ${formatShortDateTime(seg.updatedAt)}`;
+        return (
+          <div
+            key={seg.id}
+            className={`orca-topic-row${seg.active ? " is-active" : ""}`}
+            data-topic-row={seg.id}
+            data-topic-active={seg.active ? "true" : undefined}
+            onContextMenu={e => {
+              if (!onContextMenuTopic) return;
+              e.preventDefault();
+              e.stopPropagation();
+              onContextMenuTopic({ x: e.clientX, y: e.clientY }, seg, canDelete);
+            }}
+          >
             <button
               type="button"
-              id="btn-create-topic"
-              className="btn btn-sm btn-primary"
+              className="orca-topic-btn"
               disabled={busy}
-              onClick={() => void handleCreate()}
+              title={tooltip}
+              aria-current={seg.active ? "true" : undefined}
+              onClick={() => {
+                if (seg.active) {
+                  onFocusActive?.();
+                  return;
+                }
+                void onSelect(seg.id);
+              }}
             >
-              + 新建话题
+              <span className={`orca-topic-dot${seg.active ? " is-active" : ""}`} aria-hidden="true" />
+              <span className="orca-topic-title">{title}</span>
+              {compactTime && <span className="orca-topic-time tabular">{compactTime}</span>}
             </button>
-          </div>
-
-          <div className="topic-list scroller">
-            {loading && segments.length === 0 ? (
-              <div className="notice-box" style={{ textAlign: "center" }}>正在读取历史话题…</div>
-            ) : segments.length === 0 ? (
-              <div className="notice-box" style={{ textAlign: "center" }}>还没有历史话题记录。</div>
-            ) : (
-              segments.map(seg => {
-                const isRenaming = renamingId === seg.id;
-                const isRemoving = confirmRemoveId === seg.id;
-                return (
-                  <div
-                    key={seg.id}
-                    className={`topic-item-wrap${seg.active ? " is-active" : ""}`}
-                    data-topic-id={seg.id}
-                  >
-                    {isRenaming ? (
-                      <div className="topic-rename-row">
-                        <input
-                          type="text"
-                          className="text-input"
-                          value={renameDraft}
-                          disabled={busy}
-                          maxLength={80}
-                          placeholder="输入新的话题名称…"
-                          onChange={e => setRenameDraft(e.target.value)}
-                          onKeyDown={e => {
-                            if (e.key === "Enter" && !isImeEvent(e)) {
-                              e.preventDefault();
-                              void handleRenameSubmit(seg.id);
-                            } else if (e.key === "Escape") {
-                              e.stopPropagation();
-                              setRenamingId(null);
-                            }
-                          }}
-                        />
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-primary"
-                          disabled={busy || !renameDraft.trim()}
-                          onClick={() => void handleRenameSubmit(seg.id)}
-                        >
-                          保存
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          disabled={busy}
-                          onClick={() => setRenamingId(null)}
-                        >
-                          取消
-                        </button>
-                      </div>
-                    ) : (
-                      <>
-                        <button
-                          type="button"
-                          className={`topic-item${seg.active ? " is-active" : ""}`}
-                          disabled={busy}
-                          onClick={() => void handlePick(seg)}
-                        >
-                          <div className="topic-item-top">
-                            <strong className="topic-item-title">{seg.title || "未命名话题"}</strong>
-                            <span className="topic-item-meta tabular">
-                              {seg.active ? "当前" : `${seg.messageCount} 条`}
-                            </span>
-                          </div>
-                          {seg.lastPreview && <div className="topic-item-preview">{seg.lastPreview}</div>}
-                          <div className="topic-item-time">
-                            {seg.messageCount} 条消息 · {formatShortDateTime(seg.updatedAt)}
-                          </div>
-                        </button>
-                        <div className="topic-item-actions">
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-ghost"
-                            disabled={busy}
-                            onClick={() => {
-                              setConfirmRemoveId(null);
-                              setRenamingId(seg.id);
-                              setRenameDraft(seg.title || "");
-                            }}
-                          >
-                            重命名
-                          </button>
-                          {isRemoving ? (
-                            <>
-                              <button
-                                type="button"
-                                className="btn btn-sm btn-danger"
-                                disabled={busy}
-                                onClick={() => void handleRemoveConfirm(seg.id)}
-                              >
-                                确认删除
-                              </button>
-                              <button
-                                type="button"
-                                className="btn btn-sm"
-                                disabled={busy}
-                                onClick={() => setConfirmRemoveId(null)}
-                              >
-                                取消
-                              </button>
-                            </>
-                          ) : (
-                            <button
-                              type="button"
-                              className="btn btn-sm btn-danger-ghost"
-                              disabled={busy || segments.length <= 1}
-                              onClick={() => {
-                                setRenamingId(null);
-                                setConfirmRemoveId(seg.id);
-                              }}
-                            >
-                              删除
-                            </button>
-                          )}
-                        </div>
-                      </>
-                    )}
-                  </div>
-                );
-              })
+            {onContextMenuTopic && (
+              <button
+                type="button"
+                className="orca-topic-more"
+                data-topic-more={seg.id}
+                aria-label={`话题「${title}」更多操作`}
+                title="更多操作"
+                onClick={e => {
+                  e.stopPropagation();
+                  onContextMenuTopic(moreButtonPos(e), seg, canDelete);
+                }}
+              >
+                ⋯
+              </button>
             )}
           </div>
-        </div>
+        );
+      })}
+
+      {showToggle && (
+        <button
+          type="button"
+          className="orca-topic-more-toggle"
+          data-topic-expand-toggle="true"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(v => !v)}
+        >
+          {expanded ? "收起" : `展开全部（共 ${segments.length} 个）`}
+        </button>
       )}
     </div>
   );
 }
+
+export const ChatTopicPicker = SidebarTopicList;

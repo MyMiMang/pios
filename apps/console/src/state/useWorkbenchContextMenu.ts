@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type {
   ArtifactId, ArtifactSummary, DepartmentId, DepartmentView, DepartmentWorkspaceEntry,
-  ImportedFileSummary, RoleId, RoleView, SegmentSummary,
+  ImportedFileSummary, RoleId, RoleView, SegmentId, SegmentSummary,
 } from "@pios/contracts";
 import {
-  buildGlobalContextMenuItems, buildMessageContextMenuItems, copyPlainText, findAnchorHref,
-  getSelectionBeforeRightClick, readHiddenArchivedDepts, rememberSelectionBeforeRightClick,
-  shouldAllowNativeContextMenu, writeHiddenArchivedDepts, type ContextMenuPoint,
-  type ContextMenuState, type DesktopContextMenuItem, type MessageContextMenuRequest,
+  buildGlobalContextMenuItems, buildMessageContextMenuItems, buildTopicContextMenuItems,
+  copyPlainText, findAnchorHref, getSelectionBeforeRightClick, readHiddenArchivedDepts,
+  rememberSelectionBeforeRightClick, shouldAllowNativeContextMenu, writeHiddenArchivedDepts,
+  type ContextMenuPoint, type ContextMenuState, type DesktopContextMenuItem,
+  type MessageContextMenuRequest,
 } from "../api/context-menu.ts";
 import { hasNativeShell, pickNativeDirectory } from "../api/native-bridge.ts";
 import { findRoleInDepartments, MAIN_CHAT_TAB, type WorkbenchTab } from "../api/workbench-tabs.ts";
@@ -31,6 +32,7 @@ interface UseWorkbenchContextMenuParams {
   readonly onOpenImportSplit: (id: string) => void;
   readonly onExportArtifact: (id: ArtifactId, title: string, mediaType: string) => void;
   readonly onRemoveImport: (id: string, name?: string) => Promise<boolean>;
+  readonly onSelectSegment: (segmentId: SegmentId) => Promise<boolean>;
   readonly onCreateSegment: () => Promise<boolean>;
   readonly onSetDepartmentWorkspace: (
     deptId: DepartmentId,
@@ -56,6 +58,7 @@ export function useWorkbenchContextMenu({
   onOpenImportSplit,
   onExportArtifact,
   onRemoveImport,
+  onSelectSegment,
   onCreateSegment,
   onSetDepartmentWorkspace,
   onSetModal,
@@ -229,6 +232,24 @@ export function useWorkbenchContextMenu({
     ]);
   }, [openMenu, onCreateSegment, onOpenTab, onSetModal, onOpenInspectorTab]);
 
+  const openTopicMenu = useCallback((
+    pos: ContextMenuPoint,
+    seg: SegmentSummary,
+    canDelete: boolean,
+  ) => {
+    openMenu(pos, buildTopicContextMenuItems({
+      isActive: seg.active,
+      canDelete,
+      onSwitch: () => { void onSelectSegment(seg.id).then(ok => { if (ok) onOpenTab(MAIN_CHAT_TAB); }); },
+      onRename: () => onSetModal({ kind: "renameTopic", segmentId: seg.id, currentTitle: seg.title }),
+      onDelete: () => {
+        if (canDelete) {
+          onSetModal({ kind: "deleteTopic", segmentId: seg.id, title: seg.title || "未命名话题" });
+        }
+      },
+    }));
+  }, [openMenu, onSelectSegment, onOpenTab, onSetModal]);
+
   const openBrainMenu = useCallback((pos: ContextMenuPoint) => {
     openMenu(pos, [
       { id: "brain-open", label: "打开总控大脑直聊", onSelect: onOpenBrainTab },
@@ -306,6 +327,7 @@ export function useWorkbenchContextMenu({
     openArchivedDeptMenu,
     openRoleMenu,
     openMainChatMenu,
+    openTopicMenu,
     openBrainMenu,
     openTabMenu,
     openMessageMenu,

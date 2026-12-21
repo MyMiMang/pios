@@ -343,54 +343,6 @@
   border-color: var(--warn-border);
 }
 
-/* Topic picker inline rename & delete */
-.topic-item-wrap {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  border: 1px solid var(--border-hairline);
-  border-radius: var(--r-md);
-  background: var(--bg-canvas);
-  padding: 4px;
-}
-
-.topic-item-wrap.is-active {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-}
-
-.topic-item-wrap .topic-item {
-  border: none;
-  background: transparent;
-  padding: 5px 6px;
-}
-
-.topic-item-wrap .topic-item:hover {
-  background: var(--bg-soft);
-}
-
-.topic-item-actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 4px;
-  padding: 0 4px 2px;
-}
-
-.topic-rename-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px;
-}
-
-.topic-rename-row .text-input {
-  flex: 1;
-  min-width: 0;
-  height: 30px;
-  font-size: 12.5px;
-}
-
 /* Files view drag-and-drop import zone */
 .files-drop-zone {
   display: flex;

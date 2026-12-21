@@ -13,7 +13,7 @@ import {
   summarizeCliQuotaForSidebar, type WorkbenchTab,
 } from "../api/workbench-tabs.ts";
 import type { PiSessionActions } from "../state/usePiSessionActions.ts";
-import { ChatTopicPicker } from "./ChatTopicPicker.tsx";
+import { SidebarTopicList } from "./ChatTopicPicker.tsx";
 import {
   BrainIcon, ClockIcon, FilesIcon, GrowthIcon, InboxIcon, MoonIcon, SearchIcon, SettingsIcon, SunIcon,
 } from "./Icons.tsx";
@@ -50,6 +50,7 @@ interface OrcaSidebarProps {
   readonly onOpenSettings: (tab?: "general" | "models", modelsSub?: "models" | "accounts") => void;
   readonly onRefreshQuota: () => void;
   readonly onContextMenuMain?: ((pos: ContextMenuPoint, activeSeg: SegmentSummary | null, canDelete: boolean) => void) | undefined;
+  readonly onContextMenuTopic?: ((pos: ContextMenuPoint, seg: SegmentSummary, canDelete: boolean) => void) | undefined;
   readonly onContextMenuBrain?: ((pos: ContextMenuPoint) => void) | undefined;
   readonly onContextMenuDept?: ((pos: ContextMenuPoint, dept: DepartmentView, collapsed: boolean, toggle: () => void) => void) | undefined;
   readonly onContextMenuArchivedDept?: ((pos: ContextMenuPoint, dept: DepartmentView) => void) | undefined;
@@ -114,6 +115,7 @@ export function OrcaSidebar({
   onOpenSettings,
   onRefreshQuota,
   onContextMenuMain,
+  onContextMenuTopic,
   onContextMenuBrain,
   onContextMenuDept,
   onContextMenuArchivedDept,
@@ -178,6 +180,10 @@ export function OrcaSidebar({
   const fileTotalCount = data.artifacts.length + data.importedFiles.length;
   const activeSeg = piSession.segments.find(s => s.active) ?? piSession.segments[0] ?? null;
   const canDeleteActiveTopic = Boolean(activeSeg && piSession.segments.length > 1);
+  const handleCreateTopic = async () => {
+    const ok = await piSession.createSegment();
+    if (ok) onSelectMain();
+  };
 
   return (
     <aside
@@ -283,57 +289,59 @@ export function OrcaSidebar({
                 <PixelCatAvatar variant="pios" size="sm" />
                 <span className="orca-side-row-text">
                   <span className="orca-side-row-title">派司</span>
-                  <span className="orca-side-row-sub">{activeSeg?.title || "主助理对话"}</span>
+                  <span className="orca-side-row-sub">
+                    {piSession.segments.length > 0 ? `主助理 · ${piSession.segments.length} 个话题` : "主助理对话"}
+                  </span>
                 </span>
               </span>
             </button>
-            {onContextMenuMain && (
+            <div className="orca-side-row-actions">
               <button
                 type="button"
-                className="orca-side-more-btn"
-                data-main-more="true"
-                aria-label="派司与话题更多操作"
-                title="更多操作"
+                className="orca-side-action-btn"
+                data-main-new-topic="true"
+                aria-label="新建话题"
+                title="新建话题"
+                disabled={piSession.segmentBusy}
                 onClick={e => {
                   e.stopPropagation();
-                  onContextMenuMain(moreButtonPos(e), activeSeg, canDeleteActiveTopic);
+                  void handleCreateTopic();
                 }}
               >
-                ⋯
+                +
               </button>
-            )}
+              {onContextMenuMain && (
+                <button
+                  type="button"
+                  className="orca-side-action-btn"
+                  data-main-more="true"
+                  aria-label="派司与话题更多操作"
+                  title="更多操作"
+                  onClick={e => {
+                    e.stopPropagation();
+                    onContextMenuMain(moreButtonPos(e), activeSeg, canDeleteActiveTopic);
+                  }}
+                >
+                  ⋯
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="orca-side-tree">
-            <div
-              className="orca-side-topic-row"
-              data-side-topic-row="true"
-              onContextMenu={e => {
-                if (!onContextMenuMain) return;
-                e.preventDefault();
-                e.stopPropagation();
-                onContextMenuMain({ x: e.clientX, y: e.clientY }, activeSeg, canDeleteActiveTopic);
+            <SidebarTopicList
+              segments={piSession.segments}
+              loading={piSession.segmentsLoading}
+              busy={piSession.segmentBusy}
+              queryText={q}
+              onSelect={async segId => {
+                const ok = await piSession.selectSegment(segId);
+                if (ok) onSelectMain();
+                return ok;
               }}
-            >
-              <ChatTopicPicker
-                segments={piSession.segments}
-                loading={piSession.segmentsLoading}
-                busy={piSession.segmentBusy}
-                onRefresh={piSession.refreshSegments}
-                onSelect={async segId => {
-                  const ok = await piSession.selectSegment(segId);
-                  if (ok) onSelectMain();
-                  return ok;
-                }}
-                onCreate={async title => {
-                  const ok = await piSession.createSegment(title);
-                  if (ok) onSelectMain();
-                  return ok;
-                }}
-                onRename={piSession.renameSegment}
-                onRemove={piSession.removeSegment}
-              />
-            </div>
+              onFocusActive={onSelectMain}
+              onContextMenuTopic={onContextMenuTopic}
+            />
 
             {visibleWork.map(item => {
               const key = workItemKey(item);
