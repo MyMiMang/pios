@@ -408,6 +408,11 @@ export function ChatComposer({
               }
               if (e.key === "Escape") { e.preventDefault(); setSlashDismissed(true); return; }
             }
+            if (e.key === "Escape" && !isImeEvent(e, ime) && quotedDraft && !modelPopOpen && !fileMenuOpen && !permMenuOpen) {
+              e.preventDefault();
+              onClearQuote?.();
+              return;
+            }
             if (e.key === "Enter" && !e.shiftKey && !isImeEvent(e, ime)) {
               e.preventDefault();
               if (activeChatRunId) {

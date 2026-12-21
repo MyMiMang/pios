@@ -9,6 +9,7 @@ import { deriveExecutiveModelCatalog, formatModelWithThinking } from "./catalog.
 import {
   buildRunDiagnosticSummary, formatRunFailureText, isCancelledRun, isDirectDepartmentMessage,
 } from "./chat-format.ts";
+import { formatMessageClock } from "./context-menu.ts";
 import { collectPrivateScopeOptions } from "./learning-format.ts";
 import { isTaskReassigned, pickEffectiveTaskForRole } from "./supervision-format.ts";
 import {
@@ -94,9 +95,8 @@ function isInternalHandoffMessage(clientId: string): boolean {
   return clientId.startsWith("brain-escalate-") || clientId.startsWith("standing-route-");
 }
 
-function fmtHHMM(ts: number): string {
-  if (!ts) return "";
-  return new Date(ts).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
+function fmtHHMMSS(ts: number): string {
+  return formatMessageClock(ts);
 }
 
 function verificationLabel(level: ArtifactSummary["verificationLevel"]): string {
@@ -257,7 +257,7 @@ export function projectHostSnapshot(params: {
     missionNotes[m.id] = {
       missionId: m.id,
       latestUpdate: missionUpdateText(m, mRuns, unresolvedCount),
-      updatedAt: fmtHHMM(sourceMsg?.createdAt ?? Date.now()),
+      updatedAt: fmtHHMMSS(sourceMsg?.createdAt ?? Date.now()),
       gmSnapshotLabel: sourceMsg ? formatModelWithThinking(sourceMsg.executiveModelSnapshot, catalog) : "派司",
     };
   }
@@ -296,7 +296,8 @@ export function projectHostSnapshot(params: {
         id: msg.id,
         messageId: msg.id,
         role: "user",
-        time: fmtHHMM(msg.createdAt),
+        time: fmtHHMMSS(msg.createdAt),
+        createdAt: msg.createdAt,
         text: msg.content,
         ...lanePatch,
         ...(fileLabels.length > 0 ? { files: fileLabels } : {}),
@@ -319,7 +320,8 @@ export function projectHostSnapshot(params: {
           id: `reply-${rep.runId}`,
           messageId: msg.id,
           role: "gm",
-          time: fmtHHMM(rep.createdAt),
+          time: fmtHHMMSS(rep.createdAt),
+          createdAt: rep.createdAt,
           text: rep.text || (missionId ? "已安排对应小组开始推进这件事。" : "已收到并处理完成。"),
           gmModelLabel: formatModelWithThinking(rep.receipt.route.selected, catalog),
           receipt: rep.receipt,
@@ -335,7 +337,7 @@ export function projectHostSnapshot(params: {
       if (latestRun && (latestRun.state === "failed" || latestRun.state === "cancelled")) {
         const cancelled = isCancelledRun(latestRun);
         const modelLabel = formatModelWithThinking(msg.executiveModelSnapshot, catalog);
-        const timeLabel = fmtHHMM(latestRun.createdAt);
+        const timeLabel = fmtHHMMSS(latestRun.createdAt);
         const diag = cancelled
           ? null
           : buildRunDiagnosticSummary({
@@ -349,6 +351,7 @@ export function projectHostSnapshot(params: {
           messageId: msg.id,
           role: "gm",
           time: timeLabel,
+          createdAt: latestRun.createdAt,
           text: cancelled ? "这条回复已中途停下。" : formatRunFailureText(latestRun.failureKey),
           gmModelLabel: modelLabel,
           isError: !cancelled,
@@ -375,7 +378,8 @@ export function projectHostSnapshot(params: {
           id: `mission-${linkedMission.id}`,
           messageId: msg.id,
           role: "gm",
-          time: fmtHHMM(msg.createdAt),
+          time: fmtHHMMSS(msg.createdAt),
+          createdAt: msg.createdAt,
           text: doneText,
           gmModelLabel: formatModelWithThinking(msg.executiveModelSnapshot, catalog),
           ...lanePatch,
@@ -387,7 +391,8 @@ export function projectHostSnapshot(params: {
           id: `pending-${msg.id}`,
           messageId: msg.id,
           role: "gm",
-          time: fmtHHMM(msg.createdAt),
+          time: fmtHHMMSS(msg.createdAt),
+          createdAt: msg.createdAt,
           text: "正在思考并连接模型渠道…",
           gmModelLabel: formatModelWithThinking(msg.executiveModelSnapshot, catalog),
           isPending: true,
@@ -401,7 +406,8 @@ export function projectHostSnapshot(params: {
     chat.push({
       id: `reply-${rep.runId}`,
       role: "gm",
-      time: fmtHHMM(rep.createdAt),
+      time: fmtHHMMSS(rep.createdAt),
+      createdAt: rep.createdAt,
       text: rep.text,
       gmModelLabel: formatModelWithThinking(rep.receipt.route.selected, catalog),
       receipt: rep.receipt,
@@ -527,7 +533,7 @@ export function projectHostSnapshot(params: {
       projectTitle: mTitle,
       author: kindText,
       modelUsed: verificationLabel(art.verificationLevel),
-      updatedAt: fmtHHMM(art.createdAt),
+      updatedAt: fmtHHMMSS(art.createdAt),
       summary: `${kindText} · 格式 ${art.mediaType} · 大小 ${art.sizeBytes} 字节 · ${verificationLabel(art.verificationLevel)}`,
       rows: [
         ["文件类型", kindText, art.mediaType],
@@ -535,7 +541,7 @@ export function projectHostSnapshot(params: {
         ...art.checks.map<[string, string, string]>(c => [
           c.level === "owner_accepted" ? "归档记录" : (c.level === "peer_reviewed" ? "内部复核" : "自动校验"),
           c.note,
-          fmtHHMM(c.at),
+          fmtHHMMSS(c.at),
         ]),
       ],
     };

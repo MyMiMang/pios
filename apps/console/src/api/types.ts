@@ -24,6 +24,7 @@ export interface ChatItem {
   readonly id: string;
   readonly role: "user" | "gm" | "divider";
   readonly time: string;
+  readonly createdAt?: number;
   readonly text: string;
   readonly messageId?: MessageId;
   readonly chatLane?: ChatLane;

@@ -21,6 +21,7 @@ export function applySubmitMessage(
 ): ConsoleProjection {
   const text = content.trim();
   if (!text) return state;
+  const now = Date.now();
   const time = ctx.nowHHMM();
   const gmPick = state.snapshot.executive.profile.modelRoute;
   const gmLabel = formatModelWithThinking(gmPick);
@@ -28,6 +29,7 @@ export function applySubmitMessage(
     id: ctx.nextId("chat-u"),
     role: "user" as const,
     time,
+    createdAt: now,
     text,
     ...(attachedFiles && attachedFiles.length > 0 ? { files: attachedFiles } : {}),
     ...(importedFileNames && importedFileNames.length > 0 ? { importedFileNames } : {}),
@@ -45,6 +47,7 @@ export function applySubmitMessage(
           id: ctx.nextId("chat-g"),
           role: "gm",
           time,
+          createdAt: now,
           gmModelLabel: gmLabel,
           text: "记下了！我已经写进「成长 › 我定过的规矩」里，从现在开始派司和所有小组照着办，不合适随时可以关掉或删掉。",
         },
@@ -74,6 +77,7 @@ export function applySubmitMessage(
             id: ctx.nextId("chat-g"),
             role: "gm",
             time,
+            createdAt: now,
             gmModelLabel: gmLabel,
             text: `收到，我已经把这条补充直接转给「${target.title}」的负责人了，不会串到别的项目里。`,
           },
@@ -94,6 +98,7 @@ export function applySubmitMessage(
           id: ctx.nextId("chat-g"),
           role: "gm",
           time,
+          createdAt: now,
           gmModelLabel: gmLabel,
           text: `好想法。关于「${text}」，你可以先告诉我最看重的 1 到 2 个结果，如果要让我直接拉个小组落地做出文件，说一声我就安排。`,
         },
@@ -192,6 +197,7 @@ export function applySubmitMessage(
         id: ctx.nextId("chat-g"),
         role: "gm",
         time,
+        createdAt: now,
         gmModelLabel: gmLabel,
         text: `好，我新拉了一个「${deptName}」，已经安排负责人带着 2 位员工开始做了，做完我检查好直接放到「文件」里给你。`,
         missionId,

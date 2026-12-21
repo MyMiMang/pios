@@ -6,8 +6,9 @@ import type {
 import { formatCacheHitBadge, type ChannelOption } from "../api/catalog.ts";
 import { resolveAttachmentFallbackPrompt } from "../api/chat-format.ts";
 import {
-  buildQuotedDraft, composeQuotedPrompt, copyPlainText, getSelectedText,
-  type ContextMenuPoint, type QuotedMessageDraft,
+  buildQuotedDraft, composeQuotedPrompt, copyPlainText, findAnchorHref, formatMessageClock,
+  formatMessageFullTime, getSelectionBeforeRightClick, shouldAllowNativeContextMenu,
+  type ContextMenuPoint, type MessageContextMenuRequest, type QuotedMessageDraft,
 } from "../api/context-menu.ts";
 import {
   buildMissionSupervisionSummary, buildRoleNameMap, type FormattedIncident,
@@ -24,7 +25,7 @@ import {
   UnresolvedEffectCard,
 } from "./ChatCards.tsx";
 import { ChatComposer } from "./ChatComposer.tsx";
-import { MessageHoverActions, UserMessageBubble } from "./ChatMessageQuote.tsx";
+import { MessageFooterBar, UserMessageBubble } from "./ChatMessageQuote.tsx";
 import { ChatMissionProgressCard } from "./ChatMissionProgressCard.tsx";
 import { VolumeIcon } from "./Icons.tsx";
 import { MarkdownText } from "./MarkdownText.tsx";
@@ -87,7 +88,7 @@ interface ChatViewProps {
   readonly escalationBusyId?: string | null | undefined;
   readonly onOwnerRetryTask?: ((taskId: TaskId, opts?: { readonly selection?: ModelPick; readonly note?: string }) => Promise<boolean>) | undefined;
   readonly onOwnerResolveIncident?: ((incidentId: IncidentId, note?: string) => Promise<boolean>) | undefined;
-  readonly onMessageContextMenu?: ((pos: ContextMenuPoint, text: string, onQuote?: () => void) => void) | undefined;
+  readonly onMessageContextMenu?: ((pos: ContextMenuPoint, req: MessageContextMenuRequest) => void) | undefined;
 }
 
 export function ChatView({
@@ -269,9 +270,8 @@ export function ChatView({
     }
   }
 
-  const handleCopyMessage = (text: string) => {
-    void copyPlainText(text).then(ok => onShowToast(ok ? "已复制全文" : "复制失败，请手动选中复制"));
-  };
+  const handleCopyMessage = (text: string): Promise<boolean> =>
+    copyPlainText(text).then(ok => { onShowToast(ok ? "已复制全文" : "复制失败，请手动选中复制"); return ok; });
 
   const handleQuoteMessage = (author: string, text: string) => {
     if (!text.trim()) return;
@@ -280,10 +280,19 @@ export function ChatView({
   };
 
   const handleBubbleContextMenu = (e: ReactMouseEvent, author: string, text: string) => {
-    if (!onMessageContextMenu || !text.trim() || getSelectedText().trim().length > 0) return;
+    if (!onMessageContextMenu || !text.trim()) return;
+    if (shouldAllowNativeContextMenu(e.target)) return;
     e.preventDefault();
     e.stopPropagation();
-    onMessageContextMenu({ x: e.clientX, y: e.clientY }, text, () => handleQuoteMessage(author, text));
+    onMessageContextMenu(
+      { x: e.clientX, y: e.clientY },
+      {
+        text,
+        selectedText: getSelectionBeforeRightClick(e.currentTarget),
+        linkHref: findAnchorHref(e.target),
+        onQuote: () => handleQuoteMessage(author, text),
+      },
+    );
   };
 
   return (
@@ -355,11 +364,15 @@ export function ChatView({
                 if (item.role === "divider") {
                   return <div key={item.id} className="topic-divider"><span>{item.text}</span></div>;
                 }
+                const timeLabel = item.createdAt ? formatMessageClock(item.createdAt) : item.time;
+                const fullTimeTitle = item.createdAt ? formatMessageFullTime(item.createdAt) : item.time;
                 if (item.role === "user") {
                   return (
                     <UserMessageBubble
                       key={item.id}
                       text={item.text}
+                      timeLabel={timeLabel}
+                      fullTimeTitle={fullTimeTitle}
                       importedFileNames={item.importedFileNames}
                       artifactNames={item.files}
                       onCopy={() => handleCopyMessage(item.text)}
@@ -424,25 +437,16 @@ export function ChatView({
                           time={item.time}
                         />
                       ) : (
-                        <div className="msg-bubble-host is-gm">
-                          {item.text.trim() && (
-                            <MessageHoverActions
-                              align="left"
-                              onCopy={() => handleCopyMessage(item.text)}
-                              onQuote={() => handleQuoteMessage(item.chatLane === "brain" ? "总控大脑" : "派司", item.text)}
-                            />
-                          )}
-                          <div
-                            className="msg-gm-prose"
-                            onContextMenu={e => handleBubbleContextMenu(e, item.chatLane === "brain" ? "总控大脑" : "派司", item.text)}
-                          >
-                            <MarkdownText
-                              text={item.text}
-                              onOpenTeamPlan={onOpenTeamPlan}
-                              teamPlanChannels={channels}
-                              teamPlanFallbackModel={gmRoute}
-                            />
-                          </div>
+                        <div
+                          className="msg-gm-prose"
+                          onContextMenu={e => handleBubbleContextMenu(e, item.chatLane === "brain" ? "总控大脑" : "派司", item.text)}
+                        >
+                          <MarkdownText
+                            text={item.text}
+                            onOpenTeamPlan={onOpenTeamPlan}
+                            teamPlanChannels={channels}
+                            teamPlanFallbackModel={gmRoute}
+                          />
                         </div>
                       )}
 
@@ -472,29 +476,37 @@ export function ChatView({
 
                       {approval && <InlineConfirmCard approval={approval} onRespond={onRespondApproval} />}
 
-                      <div className="msg-gm-foot-row">
-                        <div className="msg-gm-foot-main">
-                          {item.receipt ? (
-                            <ModelReceiptBar receipt={item.receipt} time={item.time} />
-                          ) : (
-                            !mission && item.gmModelLabel && (
-                              <div className="msg-gm-meta">{item.gmModelLabel} · {item.time}</div>
-                            )
+                      {!item.isPending && (
+                        <MessageFooterBar
+                          align="left"
+                          timeLabel={timeLabel}
+                          fullTimeTitle={fullTimeTitle}
+                          copyText={item.isError ? "" : item.text}
+                          canQuote={!item.isError}
+                          onCopy={() => handleCopyMessage(item.text)}
+                          onQuote={() => handleQuoteMessage(item.chatLane === "brain" ? "总控大脑" : "派司", item.text)}
+                          extra={(
+                            <>
+                              {voiceTtsEnabled && !item.isError && item.text.trim() && (
+                                <button
+                                  type="button"
+                                  className={`msg-speak-btn${phase3.speakingId === item.id ? " is-speaking" : ""}`}
+                                  data-speak-msg={item.id}
+                                  disabled={phase3.speakingId !== item.id && phase3.voiceBusyKey === `speak:${item.id}`}
+                                  onClick={() => void phase3.speakText(item.text, item.id)}
+                                >
+                                  <VolumeIcon />
+                                  <span>{phase3.speakingId === item.id ? "停止" : "朗读"}</span>
+                                </button>
+                              )}
+                              {!item.receipt && !mission && item.gmModelLabel && (
+                                <span className="msg-footer-model-tag">{item.gmModelLabel}</span>
+                              )}
+                            </>
                           )}
-                        </div>
-                        {voiceTtsEnabled && !item.isPending && !item.isError && item.text.trim() && (
-                          <button
-                            type="button"
-                            className={`msg-speak-btn${phase3.speakingId === item.id ? " is-speaking" : ""}`}
-                            data-speak-msg={item.id}
-                            disabled={phase3.speakingId !== item.id && phase3.voiceBusyKey === `speak:${item.id}`}
-                            onClick={() => void phase3.speakText(item.text, item.id)}
-                          >
-                            <VolumeIcon />
-                            <span>{phase3.speakingId === item.id ? "停止" : "朗读"}</span>
-                          </button>
-                        )}
-                      </div>
+                        />
+                      )}
+                      {item.receipt && <ModelReceiptBar receipt={item.receipt} time="" />}
                     </div>
                   </div>
                 );

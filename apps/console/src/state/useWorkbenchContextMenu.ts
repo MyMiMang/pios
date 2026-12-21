@@ -4,8 +4,10 @@ import type {
   ImportedFileSummary, RoleId, RoleView, SegmentSummary,
 } from "@pios/contracts";
 import {
-  copyPlainText, getSelectedText, readHiddenArchivedDepts, shouldAllowNativeContextMenu,
-  writeHiddenArchivedDepts, type ContextMenuPoint, type ContextMenuState, type DesktopContextMenuItem,
+  buildGlobalContextMenuItems, buildMessageContextMenuItems, copyPlainText, findAnchorHref,
+  getSelectionBeforeRightClick, readHiddenArchivedDepts, rememberSelectionBeforeRightClick,
+  shouldAllowNativeContextMenu, writeHiddenArchivedDepts, type ContextMenuPoint,
+  type ContextMenuState, type DesktopContextMenuItem, type MessageContextMenuRequest,
 } from "../api/context-menu.ts";
 import { hasNativeShell, pickNativeDirectory } from "../api/native-bridge.ts";
 import { findRoleInDepartments, MAIN_CHAT_TAB, type WorkbenchTab } from "../api/workbench-tabs.ts";
@@ -69,17 +71,31 @@ export function useWorkbenchContextMenu({
     setMenu({ x: pos.x, y: pos.y, items });
   }, []);
 
-  // Globally suppress WKWebView / browser default context menus outside editable text & selections.
+  // Capture right-click selection before WKWebView mutates it, and globally suppress WebView menus
+  // outside text inputs / media while offering clean "Copy selection" / "Copy link" anywhere else.
   useEffect(() => {
+    const onCaptureMouseDown = (e: MouseEvent) => rememberSelectionBeforeRightClick(e);
     const onGlobalContextMenu = (e: MouseEvent) => {
       if (e.defaultPrevented) return;
-      if (shouldAllowNativeContextMenu(e.target, getSelectedText())) return;
+      if (shouldAllowNativeContextMenu(e.target)) return;
       e.preventDefault();
-      setMenu(null);
+      const selectedText = getSelectionBeforeRightClick(null);
+      const linkHref = findAnchorHref(e.target);
+      const items = buildGlobalContextMenuItems({
+        selectedText,
+        linkHref,
+        onCopySelection: sel => { void copyPlainText(sel).then(ok => onShowToast(ok ? "已复制选中文字" : "复制失败")); },
+        onCopyLink: href => { void copyPlainText(href).then(ok => onShowToast(ok ? "已复制链接" : "复制失败")); },
+      });
+      setMenu(items.length > 0 ? { x: e.clientX, y: e.clientY, items } : null);
     };
+    document.addEventListener("mousedown", onCaptureMouseDown, true);
     window.addEventListener("contextmenu", onGlobalContextMenu);
-    return () => window.removeEventListener("contextmenu", onGlobalContextMenu);
-  }, []);
+    return () => {
+      document.removeEventListener("mousedown", onCaptureMouseDown, true);
+      window.removeEventListener("contextmenu", onGlobalContextMenu);
+    };
+  }, [onShowToast]);
 
   const hideArchivedDept = useCallback((deptId: DepartmentId, silent = false) => {
     setHiddenArchivedDepts(prev => {
@@ -241,16 +257,16 @@ export function useWorkbenchContextMenu({
     openMenu(pos, items);
   }, [tabs, departments, openMenu, onCloseTab, onCloseOtherTabs, onCloseRightTabs, onSetModal, onSelectTab, onOpenInspectorTab]);
 
-  const openMessageMenu = useCallback((pos: ContextMenuPoint, text: string, onQuote?: () => void) => {
-    const items: DesktopContextMenuItem[] = [
-      {
-        id: "msg-copy", label: "复制全文",
-        onSelect: () => { void copyPlainText(text).then(ok => onShowToast(ok ? "已复制全文" : "复制失败，请手动选中复制")); },
-      },
-    ];
-    if (onQuote) {
-      items.push({ id: "msg-quote", label: "引用回复", onSelect: onQuote });
-    }
+  const openMessageMenu = useCallback((pos: ContextMenuPoint, req: MessageContextMenuRequest) => {
+    const items = buildMessageContextMenuItems({
+      text: req.text,
+      selectedText: req.selectedText,
+      linkHref: req.linkHref,
+      onCopySelection: sel => { void copyPlainText(sel).then(ok => onShowToast(ok ? "已复制选中文字" : "复制失败")); },
+      onCopyFull: full => { void copyPlainText(full).then(ok => onShowToast(ok ? "已复制全文" : "复制失败，请手动选中复制")); },
+      onQuote: req.onQuote,
+      onCopyLink: href => { void copyPlainText(href).then(ok => onShowToast(ok ? "已复制链接" : "复制失败")); },
+    });
     openMenu(pos, items);
   }, [openMenu, onShowToast]);
 

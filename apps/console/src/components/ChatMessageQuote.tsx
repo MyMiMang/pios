@@ -1,42 +1,101 @@
-import type { MouseEvent as ReactMouseEvent } from "react";
+import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import type { QuotedMessageDraft } from "../api/context-menu.ts";
 
-interface MessageHoverActionsProps {
-  readonly align: "left" | "right";
-  readonly canQuote?: boolean | undefined;
-  readonly onCopy: () => void;
-  readonly onQuote: () => void;
+function CopyMiniIcon() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <rect x="5.5" y="5.5" width="8" height="8" rx="1.6" stroke="currentColor" strokeWidth="1.35" />
+      <path d="M10.5 5.5V3.6A1.6 1.6 0 0 0 8.9 2H3.6A1.6 1.6 0 0 0 2 3.6v5.3a1.6 1.6 0 0 0 1.6 1.6h1.9" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
+    </svg>
+  );
 }
 
-export function MessageHoverActions({
+function CheckMiniIcon() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path d="M3.2 8.4L6.4 11.6L12.8 4.8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function QuoteMiniIcon() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path d="M6.2 4.2L2.8 7.6L6.2 11" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M3.2 7.6H9.8C11.8 7.6 13.2 9 13.2 11v.8" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+interface MessageFooterBarProps {
+  readonly align: "left" | "right";
+  readonly timeLabel?: string | undefined;
+  readonly fullTimeTitle?: string | undefined;
+  readonly copyText?: string | undefined;
+  readonly canQuote?: boolean | undefined;
+  readonly onCopy?: (() => Promise<boolean> | boolean | void) | undefined;
+  readonly onQuote?: (() => void) | undefined;
+  readonly extra?: ReactNode | undefined;
+}
+
+export function MessageFooterBar({
   align,
+  timeLabel,
+  fullTimeTitle,
+  copyText = "",
   canQuote = true,
   onCopy,
   onQuote,
-}: MessageHoverActionsProps) {
+  extra,
+}: MessageFooterBarProps) {
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<ReturnType<typeof globalThis.setTimeout> | null>(null);
+
+  useEffect(() => () => {
+    if (timerRef.current !== null) globalThis.clearTimeout(timerRef.current);
+  }, []);
+
+  const hasText = copyText.trim().length > 0;
+  if (!timeLabel && !hasText && !extra) return null;
+
+  const handleCopyClick = async () => {
+    if (!onCopy || !hasText) return;
+    const res = await onCopy();
+    if (res === false) return;
+    setCopied(true);
+    if (timerRef.current !== null) globalThis.clearTimeout(timerRef.current);
+    timerRef.current = globalThis.setTimeout(() => {
+      setCopied(false);
+      timerRef.current = null;
+    }, 1500);
+  };
+
   return (
-    <div
-      className={`msg-hover-actions is-${align}`}
-      data-msg-actions="true"
-      role="toolbar"
-      aria-label="消息快捷操作"
-    >
-      <button
-        type="button"
-        className="msg-hover-btn"
-        data-msg-action="copy"
-        title="复制全文"
-        onClick={e => {
-          e.stopPropagation();
-          onCopy();
-        }}
-      >
-        复制
-      </button>
-      {canQuote && (
+    <div className={`msg-footer-bar is-${align}`} data-msg-footer="true">
+      {timeLabel && (
+        <time className="msg-footer-time tabular" data-msg-time="true" title={fullTimeTitle || timeLabel}>
+          {timeLabel}
+        </time>
+      )}
+      {hasText && onCopy && (
         <button
           type="button"
-          className="msg-hover-btn"
+          className={`msg-footer-btn${copied ? " is-copied" : ""}`}
+          data-msg-action="copy"
+          title={copied ? "已复制到剪贴板" : "复制全文"}
+          onClick={e => {
+            e.stopPropagation();
+            void handleCopyClick();
+          }}
+        >
+          {copied ? <CheckMiniIcon /> : <CopyMiniIcon />}
+          <span>{copied ? "已复制" : "复制"}</span>
+        </button>
+      )}
+      {hasText && canQuote && onQuote && (
+        <button
+          type="button"
+          className="msg-footer-btn"
           data-msg-action="quote"
           title="引用这条消息回复"
           onClick={e => {
@@ -44,9 +103,11 @@ export function MessageHoverActions({
             onQuote();
           }}
         >
-          引用
+          <QuoteMiniIcon />
+          <span>引用</span>
         </button>
       )}
+      {extra}
     </div>
   );
 }
@@ -105,16 +166,20 @@ export function UserMessageContent({ text }: { readonly text: string }) {
 
 interface UserMessageBubbleProps {
   readonly text: string;
+  readonly timeLabel?: string | undefined;
+  readonly fullTimeTitle?: string | undefined;
   readonly importedFileNames?: readonly string[] | undefined;
   readonly artifactNames?: readonly string[] | undefined;
   readonly canQuote?: boolean | undefined;
-  readonly onCopy: () => void;
+  readonly onCopy: () => Promise<boolean> | boolean | void;
   readonly onQuote: () => void;
   readonly onContextMenu: (e: ReactMouseEvent) => void;
 }
 
 export function UserMessageBubble({
   text,
+  timeLabel,
+  fullTimeTitle,
   importedFileNames,
   artifactNames,
   canQuote = true,
@@ -127,9 +192,6 @@ export function UserMessageBubble({
   return (
     <div className="msg-user-wrap">
       <div className="msg-bubble-host is-user">
-        {text.trim() && (
-          <MessageHoverActions align="right" canQuote={canQuote} onCopy={onCopy} onQuote={onQuote} />
-        )}
         <div className="msg-user" onContextMenu={onContextMenu}>
           <UserMessageContent text={text} />
           {(hasImports || hasFiles) && (
@@ -143,6 +205,15 @@ export function UserMessageBubble({
             </div>
           )}
         </div>
+        <MessageFooterBar
+          align="right"
+          timeLabel={timeLabel}
+          fullTimeTitle={fullTimeTitle}
+          copyText={text}
+          canQuote={canQuote}
+          onCopy={onCopy}
+          onQuote={onQuote}
+        />
       </div>
     </div>
   );

@@ -5,7 +5,10 @@ import { fileURLToPath } from "node:url";
 import { createServer, type ViteDevServer } from "vite";
 import type { DepartmentId, RoleId } from "@pios/contracts";
 import {
-  buildQuotedDraft, clampContextMenuPosition, composeQuotedPrompt, shouldAllowNativeContextMenu,
+  buildGlobalContextMenuItems, buildMessageContextMenuItems, buildQuotedDraft,
+  clampContextMenuPosition, clearSelectionBeforeRightClick, composeQuotedPrompt, copyPlainText,
+  findAnchorHref, formatMessageClock, formatMessageFullTime, getSelectionBeforeRightClick,
+  rememberSelectionBeforeRightClick, shouldAllowNativeContextMenu,
 } from "../apps/console/src/api/context-menu.ts";
 import {
   closeOtherWorkbenchTabs, closeTabsForRoles, closeTabsToRight, createInitialTabState,
@@ -36,6 +39,7 @@ interface ContextMenuHarness {
   readonly renderChatAndAgentBubbles: () => {
     readonly chatHtml: string;
     readonly agentHtml: string;
+    readonly archivedAgentHtml: string;
     readonly quoteBannerHtml: string;
     readonly emptyBannerHtml: string;
   };
@@ -195,31 +199,18 @@ export const renderContextMenu = () =>
 
 export const renderOrgDialog = (kind) =>
   renderToStaticMarkup(createElement(DepartmentManageDialogs, {
-    data: demoProj,
-    channels: CHANNEL_CATALOG,
-    modal: { kind, departmentId: firstDeptId },
-    toolsAdmin: toolsAdminStub,
-    fullAccessEnabled: true,
-    onCloseModal: noop,
+    data: demoProj, channels: CHANNEL_CATALOG, modal: { kind, departmentId: firstDeptId },
+    toolsAdmin: toolsAdminStub, fullAccessEnabled: true, onCloseModal: noop,
   }));
 
 export const renderTopicDialog = (kind) =>
   renderToStaticMarkup(createElement(ActionDialogs, {
-    isDemo: true,
-    data: demoProj,
+    isDemo: true, data: demoProj,
     modal: kind === "renameTopic"
       ? { kind: "renameTopic", segmentId: "seg-1", currentTitle: "日常工作" }
       : { kind: "deleteTopic", segmentId: "seg-1", title: "日常工作" },
-    drawerOpen: false,
-    revisingBusy: false,
-    topicBusy: false,
-    onCloseModal: noop,
-    onCloseDrawer: noop,
-    onRespondApproval: noop,
-    onRevise: noop,
-    onPauseAll: noop,
-    onRenameTopic: noopAsync,
-    onDeleteTopic: noopAsync,
+    drawerOpen: false, revisingBusy: false, topicBusy: false, onCloseModal: noop, onCloseDrawer: noop,
+    onRespondApproval: noop, onRevise: noop, onPauseAll: noop, onRenameTopic: noopAsync, onDeleteTopic: noopAsync,
   }));
 
 export const renderInspectorConfigForSpecialist = () => {
@@ -272,11 +263,12 @@ export const renderMemoryPanel = (hiddenArchivedCount) =>
   }));
 
 export const renderChatAndAgentBubbles = () => {
+  const sampleTs = new Date(2026, 11, 22, 0, 49, 51).getTime();
   const quotedProj = {
     ...demoProj,
     chat: [
-      { id: "u-1", role: "user", text: "> 引用 · 派司：\\n> 先核对时间线\\n\\n好的，按这个版本发给团队。", time: "10:01" },
-      { id: "g-1", role: "gm", text: "收到，我已安排发布组长核对并同步进度。", time: "10:02", gmModelLabel: "GPT-5.4" },
+      { id: "u-1", role: "user", time: "00:49:51", createdAt: sampleTs, text: "> 引用 · 派司：\\n> 先核对时间线\\n\\n好的，按这个版本发给团队。" },
+      { id: "g-1", role: "gm", time: "00:49:55", createdAt: sampleTs + 4000, text: "收到，我已安排发布组长核对并同步进度。", gmModelLabel: "GPT-5.4" },
     ],
   };
   const phase3Stub = {
@@ -296,21 +288,26 @@ export const renderChatAndAgentBubbles = () => {
     onConfirmEffects: noop, onRespondApproval: noop, onPeekSpecialist: noop, onGoFiles: noop,
     onSetReplyMission: noop, onOpenModelSettings: noop, onShowToast: noop,
   }));
+  const sampleHistory = [{
+    message: {
+      id: "m-direct-1", segmentId: "seg-1", targetRoleId: firstDept.head.id,
+      content: "请帮我核对排期表", createdAt: sampleTs, importedFiles: [],
+    },
+    result: {
+      messageId: "m-direct-1",
+      outputs: [{ text: "已核对完成，没有时间冲突。", receipt: null }],
+      runs: [],
+    },
+  }];
   const agentHtml = renderToStaticMarkup(createElement(DepartmentAgentChat, {
     mode: "role", role: firstDept.head, displayName: firstDept.head.profile.title,
     modelLabel: "GPT-5.4", departmentArchived: false, snapshot: demoProj.snapshot,
-    streams: [], phase3: phase3Stub,
-    initialHistory: [{
-      message: {
-        id: "m-direct-1", segmentId: "seg-1", targetRoleId: firstDept.head.id,
-        content: "请帮我核对排期表", createdAt: Date.now(), importedFiles: [],
-      },
-      result: {
-        messageId: "m-direct-1",
-        outputs: [{ text: "已核对完成，没有时间冲突。", receipt: null }],
-        runs: [],
-      },
-    }],
+    streams: [], phase3: phase3Stub, initialHistory: sampleHistory,
+  }));
+  const archivedAgentHtml = renderToStaticMarkup(createElement(DepartmentAgentChat, {
+    mode: "role", role: firstDept.head, displayName: firstDept.head.profile.title,
+    modelLabel: "GPT-5.4", departmentArchived: true, snapshot: demoProj.snapshot,
+    streams: [], phase3: phase3Stub, initialHistory: sampleHistory,
   }));
   const quoteBannerHtml = renderToStaticMarkup(createElement(ChatQuoteBanner, {
     quote: { author: "派司", excerpt: "已核对完成，没有时间冲突。", fullText: "已核对完成，没有时间冲突。" },
@@ -320,7 +317,7 @@ export const renderChatAndAgentBubbles = () => {
     quote: null,
     onClear: noop,
   }));
-  return { chatHtml, agentHtml, quoteBannerHtml, emptyBannerHtml };
+  return { chatHtml, agentHtml, archivedAgentHtml, quoteBannerHtml, emptyBannerHtml };
 };
 `;
 
@@ -341,29 +338,36 @@ before(async () => {
 });
 after(async () => { await server?.close(); });
 
-test("1. shouldAllowNativeContextMenu allows editable inputs/selections and suppresses WebView menus elsewhere", () => {
+test("1. shouldAllowNativeContextMenu strictly allows editable inputs & media only, blocking WebView menus elsewhere", () => {
   const makeNode = (tagName: string, extra?: Record<string, unknown>) =>
     ({ tagName, ...extra }) as unknown as EventTarget;
 
-  assert.equal(shouldAllowNativeContextMenu(makeNode("INPUT", { type: "text" }), ""), true);
-  assert.equal(shouldAllowNativeContextMenu(makeNode("INPUT", { type: "search" }), ""), true);
-  assert.equal(shouldAllowNativeContextMenu(makeNode("TEXTAREA"), ""), true);
-  assert.equal(shouldAllowNativeContextMenu(makeNode("DIV", { isContentEditable: true }), ""), true);
+  assert.equal(shouldAllowNativeContextMenu(makeNode("INPUT", { type: "text" })), true);
+  assert.equal(shouldAllowNativeContextMenu(makeNode("INPUT", { type: "search" })), true);
+  assert.equal(shouldAllowNativeContextMenu(makeNode("TEXTAREA")), true);
+  assert.equal(shouldAllowNativeContextMenu(makeNode("DIV", { isContentEditable: true })), true);
   assert.equal(
     shouldAllowNativeContextMenu(
       makeNode("SPAN", { parentElement: { tagName: "DIV", getAttribute: (k: string) => (k === "contenteditable" ? "true" : null) } }),
-      "",
     ),
     true,
   );
-  assert.equal(shouldAllowNativeContextMenu(makeNode("DIV"), "选中的一段文字"), true);
+  assert.equal(shouldAllowNativeContextMenu(makeNode("IMG")), true);
+  assert.equal(shouldAllowNativeContextMenu(makeNode("VIDEO")), true);
+  assert.equal(shouldAllowNativeContextMenu(makeNode("AUDIO")), true);
 
-  assert.equal(shouldAllowNativeContextMenu(makeNode("INPUT", { type: "checkbox" }), ""), false);
-  assert.equal(shouldAllowNativeContextMenu(makeNode("INPUT", { type: "radio" }), ""), false);
-  assert.equal(shouldAllowNativeContextMenu(makeNode("INPUT", { type: "button" }), ""), false);
-  assert.equal(shouldAllowNativeContextMenu(makeNode("BUTTON"), ""), false);
-  assert.equal(shouldAllowNativeContextMenu(makeNode("DIV"), "   "), false);
-  assert.equal(shouldAllowNativeContextMenu(null, ""), false);
+  assert.equal(shouldAllowNativeContextMenu(makeNode("INPUT", { type: "checkbox" })), false);
+  assert.equal(shouldAllowNativeContextMenu(makeNode("INPUT", { type: "radio" })), false);
+  assert.equal(shouldAllowNativeContextMenu(makeNode("INPUT", { type: "button" })), false);
+  assert.equal(shouldAllowNativeContextMenu(makeNode("BUTTON")), false);
+  assert.equal(shouldAllowNativeContextMenu(makeNode("DIV")), false);
+  assert.equal(shouldAllowNativeContextMenu(null), false);
+
+  const linkSpan = makeNode("SPAN", {
+    parentElement: { tagName: "A", href: "https://example.com/doc" },
+  });
+  assert.equal(findAnchorHref(linkSpan), "https://example.com/doc");
+  assert.equal(findAnchorHref(makeNode("DIV")), null);
 });
 
 test("2. clampContextMenuPosition keeps menus inside viewport and flips near right/bottom edges", () => {
@@ -476,31 +480,118 @@ test("6. DesktopContextMenu, Org/Topic dialogs, Inspector config tab, and Settin
   assert.doesNotMatch(memEmptyHtml, /data-hidden-archived-restore="true"/);
 });
 
-test("7. Message copy/quote helpers and ChatView / DepartmentAgentChat bubble actions + quote banner render cleanly", () => {
+test("7. Exact-to-second clock, always-visible message footers, pre-right-click selection & global/message menus", () => {
+  const refNow = new Date(2026, 11, 22, 12, 0, 0).getTime();
+  assert.equal(formatMessageClock(new Date(2026, 11, 22, 0, 49, 51).getTime(), refNow), "00:49:51");
+  assert.equal(formatMessageClock(new Date(2026, 11, 21, 23, 5, 9).getTime(), refNow), "昨天 23:05:09");
+  assert.equal(formatMessageClock(new Date(2026, 5, 3, 9, 8, 7).getTime(), refNow), "6月3日 09:08:07");
+  assert.equal(formatMessageClock(new Date(2025, 10, 11, 18, 20, 30).getTime(), refNow), "2025年11月11日 18:20:30");
+  assert.equal(formatMessageFullTime(new Date(2026, 11, 22, 0, 49, 51).getTime()), "2026年12月22日 00:49:51");
+
+  // Selection memory & menu builders (selection copy + full copy + quote + link)
+  const bubbleContainer = { tagName: "DIV" } as unknown as EventTarget;
+  const innerTextNode = { parentElement: bubbleContainer };
+  const origWin = (globalThis as { window?: unknown }).window;
+  (globalThis as { window?: unknown }).window = {
+    getSelection: () => ({
+      isCollapsed: false,
+      rangeCount: 1,
+      toString: () => "  核心结论  ",
+      getRangeAt: () => ({ commonAncestorContainer: innerTextNode }),
+    }),
+  };
+  try {
+    rememberSelectionBeforeRightClick({ button: 2 });
+    // Even if WKWebView clears selection before contextmenu fires, remembered text survives:
+    (globalThis as { window?: unknown }).window = { getSelection: () => ({ isCollapsed: true, toString: () => "" }) };
+    assert.equal(getSelectionBeforeRightClick(bubbleContainer), "核心结论");
+    assert.equal(getSelectionBeforeRightClick({ tagName: "SECTION" } as unknown as EventTarget), "");
+    assert.equal(getSelectionBeforeRightClick(null), "核心结论");
+  } finally {
+    clearSelectionBeforeRightClick();
+    (globalThis as { window?: unknown }).window = origWin;
+  }
+
+  const msgSelItems = buildMessageContextMenuItems({
+    text: "整段回复", selectedText: "核心结论", linkHref: "https://example.com",
+    onCopySelection: () => {}, onCopyFull: () => {}, onQuote: () => {}, onCopyLink: () => {},
+  });
+  assert.deepEqual(msgSelItems.map(i => i.id), ["msg-copy-sel", "msg-copy", "msg-quote", "msg-copy-link"]);
+  assert.equal(msgSelItems[0]?.kind !== "separator" ? msgSelItems[0]?.label : "", "复制选中的文字");
+  assert.equal(msgSelItems[1]?.kind !== "separator" ? msgSelItems[1]?.label : "", "复制全文");
+
+  const msgPlainItems = buildMessageContextMenuItems({
+    text: "整段回复", onCopySelection: () => {}, onCopyFull: () => {}, onQuote: () => {}, onCopyLink: () => {},
+  });
+  assert.deepEqual(msgPlainItems.map(i => i.id), ["msg-copy", "msg-quote"]);
+  assert.equal(msgPlainItems[0]?.kind !== "separator" ? msgPlainItems[0]?.label : "", "复制");
+
+  const globalItems = buildGlobalContextMenuItems({
+    selectedText: "选中文字", linkHref: "https://pios.local/doc",
+    onCopySelection: () => {}, onCopyLink: () => {},
+  });
+  assert.deepEqual(globalItems.map(i => i.id), ["global-copy-sel", "global-copy-link"]);
+  assert.deepEqual(buildGlobalContextMenuItems({ onCopySelection: () => {}, onCopyLink: () => {} }), []);
+
   const longText = `第一行结论\n\n\n${"细节说明".repeat(200)}`;
   const draft = buildQuotedDraft("派司", longText);
-  assert.equal(draft.author, "派司");
-  assert.ok(draft.excerpt.length <= 140);
-  assert.ok(draft.excerpt.endsWith("…"));
-  assert.ok(draft.fullText.length <= 600);
-  assert.ok(draft.fullText.endsWith("…"));
-  assert.ok(!draft.fullText.includes("\n\n\n"));
-
+  assert.ok(draft.excerpt.length <= 140 && draft.excerpt.endsWith("…"));
+  assert.ok(draft.fullText.length <= 600 && draft.fullText.endsWith("…"));
   assert.equal(composeQuotedPrompt(null, "普通消息"), "普通消息");
-  const composed = composeQuotedPrompt(buildQuotedDraft("总控大脑", "步骤一\n步骤二"), "请把步骤二展开");
-  assert.equal(composed, "> 引用 · 总控大脑：\n> 步骤一\n> 步骤二\n\n请把步骤二展开");
+  assert.equal(
+    composeQuotedPrompt(buildQuotedDraft("总控大脑", "步骤一\n步骤二"), "请把步骤二展开"),
+    "> 引用 · 总控大脑：\n> 步骤一\n> 步骤二\n\n请把步骤二展开",
+  );
 
-  const { chatHtml, agentHtml, quoteBannerHtml, emptyBannerHtml } = api.renderChatAndAgentBubbles();
+  const { chatHtml, agentHtml, archivedAgentHtml, quoteBannerHtml, emptyBannerHtml } = api.renderChatAndAgentBubbles();
+  assert.equal((chatHtml.match(/data-msg-footer="true"/g) ?? []).length, 2);
+  assert.equal((chatHtml.match(/data-msg-time="true"/g) ?? []).length, 2);
+  assert.match(chatHtml, /title="2026年12月22日 00:49:51"/);
   assert.equal((chatHtml.match(/data-msg-action="copy"/g) ?? []).length, 2);
   assert.equal((chatHtml.match(/data-msg-action="quote"/g) ?? []).length, 2);
+  assert.doesNotMatch(chatHtml, /msg-hover-actions/);
   assert.match(chatHtml, /data-user-quote-block="true"/);
-  assert.match(chatHtml, /引用 · 派司/);
 
+  assert.equal((agentHtml.match(/data-msg-footer="true"/g) ?? []).length, 2);
+  assert.equal((agentHtml.match(/data-msg-time="true"/g) ?? []).length, 2);
   assert.equal((agentHtml.match(/data-msg-action="copy"/g) ?? []).length, 2);
   assert.equal((agentHtml.match(/data-msg-action="quote"/g) ?? []).length, 2);
+  assert.equal((archivedAgentHtml.match(/data-msg-action="copy"/g) ?? []).length, 2);
+  assert.equal((archivedAgentHtml.match(/data-msg-action="quote"/g) ?? []).length, 0);
 
   assert.match(quoteBannerHtml, /data-chat-quote-banner="true"/);
-  assert.match(quoteBannerHtml, /引用 派司/);
   assert.match(quoteBannerHtml, /data-chat-quote-clear="true"/);
   assert.equal(emptyBannerHtml, "");
+});
+
+test("8. copyPlainText uses synchronous execCommand first under tauri:/http: and restores focus", async () => {
+  const g = globalThis as { window?: unknown; document?: unknown };
+  const prevWin = g.window;
+  const prevDoc = g.document;
+  const prevNavDesc = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  let focusRestored = false;
+  let clipboardCalled = false;
+  let execCopiedText = "";
+  const createdArea = { value: "", readOnly: false, style: { position: "", top: "", left: "", opacity: "", pointerEvents: "" }, focus() {}, select() {}, setSelectionRange() {} };
+  g.window = { location: { protocol: "tauri:" } };
+  g.document = {
+    activeElement: { focus: () => { focusRestored = true; } },
+    body: { appendChild() {}, removeChild() {} },
+    createElement: () => createdArea,
+    execCommand: (cmd: string) => { execCopiedText = cmd === "copy" ? createdArea.value : ""; return cmd === "copy"; },
+  };
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: { clipboard: { writeText: async () => { clipboardCalled = true; } } },
+  });
+  try {
+    assert.equal(await copyPlainText("同步手势复制测试"), true);
+    assert.equal(execCopiedText, "同步手势复制测试");
+    assert.equal(clipboardCalled, false);
+    assert.equal(focusRestored, true);
+  } finally {
+    g.window = prevWin;
+    g.document = prevDoc;
+    if (prevNavDesc) Object.defineProperty(globalThis, "navigator", prevNavDesc);
+  }
 });

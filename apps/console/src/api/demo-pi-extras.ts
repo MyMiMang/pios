@@ -162,9 +162,9 @@ export function createDemoPiExtras(deps: {
       ];
       segmentChats.set(curSegId, st.chat);
       segmentChats.set(prevId, [
-        { id: "prev-u1", role: "user", time: "11:20", text: "帮我查一下今年 12 家合作供应商的证照有效期，快到期的标出来。" },
+        { id: "prev-u1", role: "user", time: "11:20:05", createdAt: now - 7_200_000, text: "帮我查一下今年 12 家合作供应商的证照有效期，快到期的标出来。" },
         {
-          id: "prev-g1", role: "gm", time: "11:34", gmModelLabel: "DeepSeek R2",
+          id: "prev-g1", role: "gm", time: "11:34:18", createdAt: now - 6_340_000, gmModelLabel: "DeepSeek R2",
           text: "12 家供应商全部查完，有 **2 家证照 30 天内到期** 已标出来提醒，其它 10 家都很稳。完整核查表已放到「文件」里。",
         },
       ]);

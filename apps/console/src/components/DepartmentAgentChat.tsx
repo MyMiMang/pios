@@ -6,8 +6,9 @@ import type {
 import { mergeAgentChatTurns } from "../api/agent-chat-merge.ts";
 import { buildRunDiagnosticSummary, resolveAttachmentFallbackPrompt } from "../api/chat-format.ts";
 import {
-  buildQuotedDraft, composeQuotedPrompt, copyPlainText, getSelectedText,
-  type ContextMenuPoint, type QuotedMessageDraft,
+  buildQuotedDraft, composeQuotedPrompt, copyPlainText, findAnchorHref, formatMessageClock,
+  formatMessageFullTime, getSelectionBeforeRightClick, shouldAllowNativeContextMenu,
+  type ContextMenuPoint, type MessageContextMenuRequest, type QuotedMessageDraft,
 } from "../api/context-menu.ts";
 import type { ChatHistoryEntry } from "../api/coordination-client.ts";
 import { toImportedFileRef } from "../api/tools-admin-format.ts";
@@ -18,7 +19,7 @@ import type { PiSessionActions } from "../state/usePiSessionActions.ts";
 import { isImeEvent, useImeGuard } from "../utils/ime.ts";
 import { ChatErrorBubble, ModelReceiptBar, ThinkingIndicator } from "./ChatCards.tsx";
 import { ChatImageBar, useChatImageUpload } from "./ChatImageBar.tsx";
-import { ChatQuoteBanner, MessageHoverActions, UserMessageBubble } from "./ChatMessageQuote.tsx";
+import { ChatQuoteBanner, MessageFooterBar, UserMessageBubble } from "./ChatMessageQuote.tsx";
 import { ClipIcon, StopIcon } from "./Icons.tsx";
 import { MarkdownText } from "./MarkdownText.tsx";
 import { PixelCatAvatar } from "./PixelCatAvatar.tsx";
@@ -44,14 +45,7 @@ interface DepartmentAgentChatProps {
   readonly onImportLocalFile?: ((file: File) => Promise<ImportedFileSummary | null>) | undefined;
   readonly onRemoveImport?: ((id: string, name?: string) => Promise<boolean>) | undefined;
   readonly onShowToast?: ((msg: string) => void) | undefined;
-  readonly onMessageContextMenu?: ((pos: ContextMenuPoint, text: string, onQuote?: () => void) => void) | undefined;
-}
-
-function fmtHHMM(ts: number): string {
-  if (!ts) return "";
-  const d = new Date(ts);
-  if (Number.isNaN(d.getTime())) return "";
-  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  readonly onMessageContextMenu?: ((pos: ContextMenuPoint, req: MessageContextMenuRequest) => void) | undefined;
 }
 
 const NOOP_IMPORT = async (): Promise<ImportedFileSummary | null> => null;
@@ -265,9 +259,8 @@ export function DepartmentAgentChat({
     [turns, toolTraces, role.id],
   );
 
-  const handleCopyMessage = (body: string) => {
-    void copyPlainText(body).then(ok => onShowToast?.(ok ? "已复制全文" : "复制失败，请手动选中复制"));
-  };
+  const handleCopyMessage = (body: string): Promise<boolean> =>
+    copyPlainText(body).then(ok => { onShowToast?.(ok ? "已复制全文" : "复制失败，请手动选中复制"); return ok; });
 
   const handleQuoteMessage = (author: string, body: string) => {
     if (!canChat || !body.trim()) return;
@@ -276,13 +269,18 @@ export function DepartmentAgentChat({
   };
 
   const handleBubbleContextMenu = (e: ReactMouseEvent, author: string, body: string) => {
-    if (!onMessageContextMenu || !body.trim() || getSelectedText().trim().length > 0) return;
+    if (!onMessageContextMenu || !body.trim()) return;
+    if (shouldAllowNativeContextMenu(e.target)) return;
     e.preventDefault();
     e.stopPropagation();
     onMessageContextMenu(
       { x: e.clientX, y: e.clientY },
-      body,
-      canChat ? () => handleQuoteMessage(author, body) : undefined,
+      {
+        text: body,
+        selectedText: getSelectionBeforeRightClick(e.currentTarget),
+        linkHref: findAnchorHref(e.target),
+        onQuote: canChat ? () => handleQuoteMessage(author, body) : undefined,
+      },
     );
   };
 
@@ -308,11 +306,16 @@ export function DepartmentAgentChat({
           </div>
         ) : (
           <>
-            {renderedTurns.map(({ turn, turnTraces, hasReplySide }) => (
+            {renderedTurns.map(({ turn, turnTraces, hasReplySide }) => {
+              const turnClock = formatMessageClock(turn.createdAt);
+              const turnFullTime = formatMessageFullTime(turn.createdAt);
+              return (
               <div key={turn.key} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
                 {!turn.hideUserBubble && (
                   <UserMessageBubble
                     text={turn.prompt}
+                    timeLabel={turnClock}
+                    fullTimeTitle={turnFullTime}
                     importedFileNames={turn.importedFileNames}
                     canQuote={canChat}
                     onCopy={() => handleCopyMessage(turn.prompt)}
@@ -334,18 +337,8 @@ export function DepartmentAgentChat({
                       )}
                       <ToolTraceBlock traces={turnTraces} />
                       {turn.reply ? (
-                        <div className="msg-bubble-host is-gm">
-                          {turn.reply.trim() && (
-                            <MessageHoverActions
-                              align="left"
-                              canQuote={canChat}
-                              onCopy={() => handleCopyMessage(turn.reply!)}
-                              onQuote={() => handleQuoteMessage(displayName, turn.reply!)}
-                            />
-                          )}
-                          <div className="msg-gm-prose" onContextMenu={e => handleBubbleContextMenu(e, displayName, turn.reply!)}>
-                            <MarkdownText text={turn.reply} />
-                          </div>
+                        <div className="msg-gm-prose" onContextMenu={e => handleBubbleContextMenu(e, displayName, turn.reply!)}>
+                          <MarkdownText text={turn.reply} />
                         </div>
                       ) : turn.streamingText !== null ? (
                         turn.streamingText.trim() ? (
@@ -362,10 +355,10 @@ export function DepartmentAgentChat({
                             diagnosticSummary={buildRunDiagnosticSummary({
                               failureKey: turn.failureKey,
                               modelLabel,
-                              time: fmtHHMM(turn.createdAt),
+                              time: turnClock,
                             })}
                             gmModelLabel={modelLabel}
-                            time={fmtHHMM(turn.createdAt)}
+                            time={turnClock}
                           />
                         ) : (
                           <div className="msg-gm-prose">{turn.errorText}</div>
@@ -374,16 +367,24 @@ export function DepartmentAgentChat({
                         <ThinkingIndicator />
                       )}
 
-                      {turn.receipt ? (
-                        <ModelReceiptBar receipt={turn.receipt} time={fmtHHMM(turn.createdAt)} />
-                      ) : (
-                        <div className="msg-gm-meta">{displayName} · {fmtHHMM(turn.createdAt)}</div>
+                      {!turn.pending && turn.streamingText === null && (
+                        <MessageFooterBar
+                          align="left"
+                          timeLabel={turnClock}
+                          fullTimeTitle={turnFullTime}
+                          copyText={turn.reply ?? ""}
+                          canQuote={canChat && Boolean(turn.reply)}
+                          onCopy={() => (turn.reply ? handleCopyMessage(turn.reply) : false)}
+                          onQuote={() => { if (turn.reply) handleQuoteMessage(displayName, turn.reply); }}
+                        />
                       )}
+                      {turn.receipt && <ModelReceiptBar receipt={turn.receipt} time="" />}
                     </div>
                   </div>
                 )}
               </div>
-            ))}
+              );
+            })}
 
             {missionLiveTraces.length > 0 && (
               <div className="notice-box" style={{ display: "flex", flexDirection: "column", gap: 6 }}>
@@ -442,6 +443,11 @@ export function DepartmentAgentChat({
               onCompositionStart={ime.onCompositionStart}
               onCompositionEnd={ime.onCompositionEnd}
               onKeyDown={e => {
+                if (e.key === "Escape" && !isImeEvent(e, ime) && quotedDraft) {
+                  e.preventDefault();
+                  setQuotedDraft(null);
+                  return;
+                }
                 if (e.key === "Enter" && !e.shiftKey && !isImeEvent(e, ime)) {
                   e.preventDefault();
                   if (activeRunId) {
