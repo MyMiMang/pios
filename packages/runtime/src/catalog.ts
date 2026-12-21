@@ -9,6 +9,19 @@ const api = ["openai", "openai-compatible", "openai-responses", "anthropic", "ge
 const flags = ["supportsTools", "supportsStreaming", "supportsFast", "nativeExecution", "requiresIsolatedHome",
   "supportsAbort", "supportsImageInput"] as const;
 const agyOrder = ["medium", "high", "low", "xhigh", "max"];
+const apiThinkingDefaults = Object.freeze({
+  anthropic: Object.freeze(["low", "medium", "high", "max"]),
+  gemini: Object.freeze(["minimal", "low", "medium", "high"]),
+  openai: Object.freeze(["low", "medium", "high", "xhigh"]),
+});
+
+export function effectiveThinkingLevels(kind: ChannelKind, declared: readonly string[]): readonly string[] {
+  if (isCli(kind) || declared.length > 0) return declared;
+  if (kind === "anthropic") return apiThinkingDefaults.anthropic;
+  if (kind === "gemini") return apiThinkingDefaults.gemini;
+  if (kind === "openai" || kind === "openai-compatible" || kind === "openai-responses") return apiThinkingDefaults.openai;
+  return declared;
+}
 
 export function endpoint(raw: string, proxy = false) {
   text(raw, 2048);
@@ -98,8 +111,9 @@ export function solve(channel: ChannelDefinition, pick: ModelPick, platform: str
   const model = lookup(channel, pick, platform);
   const c = model.capabilities;
   ensure(typeof pick.fast === "boolean" && (!pick.fast || c.supportsFast), "unsupported_fast");
+  const allowedLevels = effectiveThinkingLevels(channel.kind, c.exactThinkingLevels);
   let level = pick.thinking;
-  if (level !== null) ensure(c.exactThinkingLevels.includes(level), "stale_thinking", "stale_version");
+  if (level !== null) ensure(allowedLevels.includes(level), "stale_thinking", "stale_version");
   let wire = pick.model;
   const f = model.family;
   if (f) {

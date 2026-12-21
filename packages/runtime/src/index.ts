@@ -6,6 +6,7 @@ import { memoryModel } from "./memory-model.ts";
 export { resourceRequest } from "./transport.ts";
 import type { TerminalAuth } from "./terminal-auth.ts";
 import { antigravity } from "./antigravity.ts";
+import { effectiveThinkingLevels } from "./catalog.ts";
 import { claudeCode } from "./claude-code.ts";
 import { codex } from "./codex.ts";
 import { directApi } from "./direct.ts";
@@ -18,7 +19,7 @@ import { createAccounts, hash, type RuntimeFiles } from "./settings.ts";
 export type { TerminalAuth } from "./terminal-auth.ts";
 export type { ModelRouteSnapshot, ChannelCapabilities } from "../../contracts/src/index.ts";
 export * from "./protocol.ts";
-export { endpoint, channelDefinition, createCatalog, lookup, solve } from "./catalog.ts";
+export { endpoint, channelDefinition, createCatalog, effectiveThinkingLevels, lookup, solve } from "./catalog.ts";
 export { createAccounts, fixedEgress, type RuntimeFiles } from "./settings.ts";
 export { accountIdentity, RuntimeError, type Obj } from "./guard.ts";
 export { continueDialog, executeDirectTurn, startDialog, type ApiTurn } from "./direct.ts";
@@ -56,11 +57,15 @@ export function createRuntime(instanceId: string, files: RuntimeFiles, timeoutMs
   }
   /** Advertise usable catalog choices, never login material, endpoint details or ungranted models. */
   function staffingOptions(refs: readonly ModelRef[]) {
+    const channelKinds = new Map(accounts.view().channels.map(channel => [channel.id, channel.kind]));
     return refs.flatMap(ref => {
       try {
         const { sent, capabilities: c } = accounts.inspectRole({ ...ref, fast: false, thinking: null });
         if (!c.supportsTools || !c.supportsAbort) return [];
-        const exactThinkingLevels = sent.model === ref.model && sent.thinking ? [sent.thinking] : c.exactThinkingLevels;
+        const channelKind = channelKinds.get(ref.provider);
+        const exactThinkingLevels = sent.model === ref.model && sent.thinking
+          ? [sent.thinking]
+          : (channelKind ? effectiveThinkingLevels(channelKind, c.exactThinkingLevels) : c.exactThinkingLevels);
         return [{ provider: ref.provider, model: ref.model, exactThinkingLevels, supportsFast: c.supportsFast,
           supportsImageInput: c.supportsImageInput }];
       } catch (error) {

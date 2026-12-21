@@ -15,6 +15,7 @@ export interface ModelOption {
   readonly desc: string;
   readonly thinkingLevels: readonly string[];
   readonly defaultThinking: string | null;
+  readonly allowDefaultThinking?: boolean;
   readonly supportsFast: boolean;
   readonly supportsImageInput?: boolean;
 }
@@ -101,6 +102,21 @@ export function channelTitleProblem(title: string): string | null {
 
 export function isCliChannelKind(kind: ChannelKind): boolean {
   return CLI_CHANNEL_KINDS.includes(kind);
+}
+
+export function apiStandardThinkingLevels(kind: ChannelKind): readonly string[] {
+  switch (kind) {
+    case "anthropic":
+      return ["low", "medium", "high", "max"];
+    case "gemini":
+      return ["minimal", "low", "medium", "high"];
+    case "openai":
+    case "openai-compatible":
+    case "openai-responses":
+      return ["low", "medium", "high", "xhigh"];
+    default:
+      return [];
+  }
 }
 
 export function channelSupportsFast(kind: ChannelKind): boolean {
@@ -306,22 +322,30 @@ export function deriveExecutiveModelCatalog(
   const result: ChannelOption[] = [];
 
   for (const ch of runtimeView.channels) {
+    const cli = isCliChannelKind(ch.kind);
     const modelsForPlatform = ch.models.filter(m => m.platform === platform);
     const pool = modelsForPlatform.length > 0 ? modelsForPlatform : ch.models;
     const matched = pool
       .filter(m => allowedSet.has(`${ch.id}\0${m.id}`))
-      .map<ModelOption>(m => ({
-        id: m.id,
-        name: m.id,
-        shortName: m.id,
-        desc: activeChannels.has(ch.id)
-          ? `${CHANNEL_KIND_LABELS[ch.kind]} · 账号已就绪`
-          : `${CHANNEL_KIND_LABELS[ch.kind]} · 需先在设置里启用账号`,
-        thinkingLevels: m.capabilities.exactThinkingLevels,
-        defaultThinking: m.capabilities.exactThinkingLevels[0] ?? null,
-        supportsFast: m.capabilities.supportsFast,
-        supportsImageInput: m.capabilities.supportsImageInput,
-      }));
+      .map<ModelOption>(m => {
+        const explicit = m.capabilities.exactThinkingLevels;
+        const thinkingLevels = cli
+          ? explicit
+          : (explicit.length > 0 ? explicit : apiStandardThinkingLevels(ch.kind));
+        return {
+          id: m.id,
+          name: m.id,
+          shortName: m.id,
+          desc: activeChannels.has(ch.id)
+            ? `${CHANNEL_KIND_LABELS[ch.kind]} · 账号已就绪`
+            : `${CHANNEL_KIND_LABELS[ch.kind]} · 需先在设置里启用账号`,
+          thinkingLevels,
+          defaultThinking: cli ? (explicit[0] ?? null) : null,
+          allowDefaultThinking: !cli,
+          supportsFast: m.capabilities.supportsFast,
+          supportsImageInput: m.capabilities.supportsImageInput,
+        };
+      });
     if (matched.length > 0) {
       result.push({
         id: ch.id,

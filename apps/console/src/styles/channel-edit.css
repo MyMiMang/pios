@@ -32,6 +32,61 @@
 }
 .selected-model-chips .pill-choice { max-width: 100%; overflow-wrap: anywhere; text-align: left; }
 
+.edit-thinking-box {
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--r-md);
+  background: var(--bg-canvas);
+  overflow: hidden;
+}
+.edit-thinking-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px;
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  list-style: none;
+}
+.edit-thinking-summary::-webkit-details-marker { display: none; }
+.edit-thinking-summary:hover { background: var(--bg-hover); }
+.edit-thinking-body {
+  padding: 0 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  border-top: 1px solid var(--border-hairline);
+  padding-top: 10px;
+}
+.edit-thinking-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+.edit-thinking-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+}
+.edit-thinking-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.edit-thinking-id { font-size: 12px; font-weight: 600; color: var(--text-primary); overflow-wrap: anywhere; }
+.edit-thinking-meta { display: flex; align-items: center; gap: 6px; }
+.edit-thinking-pills { display: flex; flex-wrap: wrap; gap: 5px; }
+
 .endpoint-confirm {
   display: flex;
   flex-direction: column;

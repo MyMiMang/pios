@@ -12,13 +12,18 @@ export function sanitizeModelPick(
 ): ModelPick {
   const info = findCatalogModel(channels, pick.provider, pick.model);
   const levels = info.model.thinkingLevels;
-  const thinking = levels.length === 0
-    ? null
-    : (pick.thinking && levels.includes(pick.thinking)
+  let thinking: string | null;
+  if (levels.length === 0) {
+    thinking = null;
+  } else if (info.model.allowDefaultThinking) {
+    thinking = pick.thinking && levels.includes(pick.thinking) ? pick.thinking : null;
+  } else {
+    thinking = pick.thinking && levels.includes(pick.thinking)
       ? pick.thinking
       : (info.model.defaultThinking && levels.includes(info.model.defaultThinking)
         ? info.model.defaultThinking
-        : (levels[0] ?? null)));
+        : (levels[0] ?? null));
+  }
   const fast = Boolean(pick.fast && info.model.supportsFast);
   return {
     provider: info.channel.id,
@@ -113,10 +118,14 @@ export function ModelPickerPopover({
     if (closeOnModelPick) onClose();
   };
 
-  const handleThinkingClick = (level: string) => {
+  const handleThinkingClick = (level: string | null) => {
     if (disabled) return;
     const info = findCatalogModel(channels, draft.provider, draft.model);
-    if (!info.model.thinkingLevels.includes(level)) return;
+    if (level === null) {
+      if (!info.model.allowDefaultThinking) return;
+    } else if (!info.model.thinkingLevels.includes(level)) {
+      return;
+    }
     const next = sanitizeModelPick(channels, { ...draft, thinking: level });
     setDraft(next);
     onSelect(next);
@@ -214,6 +223,28 @@ export function ModelPickerPopover({
               <div className="mp-col-title">思考等级</div>
               {currentInfo.model.thinkingLevels.length > 0 ? (
                 <div className="mp-effort-list" role="radiogroup" aria-label="思考等级">
+                  {currentInfo.model.allowDefaultThinking && (
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={draft.thinking === null}
+                      disabled={disabled}
+                      className={`mp-effort-row${draft.thinking === null ? " is-selected" : ""}`}
+                      data-mp-effort="default"
+                      onClick={() => handleThinkingClick(null)}
+                    >
+                      <span className="mp-effort-left">
+                        <span className="mp-bars" aria-hidden="true">
+                          {BAR_HEIGHTS.map((h, idx) => (
+                            <span key={idx} className="mp-bar" style={{ height: h }} />
+                          ))}
+                        </span>
+                        <span className="mp-effort-label">默认</span>
+                        <span className="mp-effort-hint">不额外传参</span>
+                      </span>
+                      <span className="mp-check" aria-hidden="true">{draft.thinking === null ? "✓" : ""}</span>
+                    </button>
+                  )}
                   {currentInfo.model.thinkingLevels.map(lvl => {
                     const meta = getThinkingMeta(lvl);
                     const isPicked = draft.thinking === lvl;

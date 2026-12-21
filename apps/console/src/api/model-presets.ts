@@ -244,11 +244,25 @@ export function normalizeEndpointPreview(kind: ApiChannelKind, rawInput: string)
   return base + (hasVer ? "" : "/v1") + suffix;
 }
 
+export function apiConfigurableThinkingLevels(kind: ApiChannelKind): readonly string[] {
+  switch (kind) {
+    case "anthropic":
+      return ["low", "medium", "high", "max"];
+    case "gemini":
+      return ["minimal", "low", "medium", "high"];
+    case "openai":
+    case "openai-compatible":
+    case "openai-responses":
+      return ["minimal", "low", "medium", "high", "xhigh"];
+  }
+}
+
 export function buildModelsFromSelection(params: {
   readonly kind: ApiChannelKind;
   readonly discoveredMap: ReadonlyMap<string, DiscoveredModel>;
   readonly selectedIds: readonly string[];
   readonly existingModels?: readonly ModelDefinition[];
+  readonly thinkingOverrides?: Readonly<Record<string, readonly string[]>> | undefined;
   readonly platform?: RuntimePlatform;
 }): ModelDefinition[] {
   const platform = params.platform ?? detectHostPlatform();
@@ -258,6 +272,12 @@ export function buildModelsFromSelection(params: {
 
   const uniqueIds = [...new Set(params.selectedIds.map(s => s.trim()).filter(Boolean))];
   return uniqueIds.map(id => {
+    const hasOverride = Boolean(
+      params.thinkingOverrides && Object.prototype.hasOwnProperty.call(params.thinkingOverrides, id),
+    );
+    const overrideLevels = hasOverride
+      ? [...new Set((params.thinkingOverrides?.[id] ?? []).map(s => s.trim()).filter(Boolean))]
+      : null;
     const disc = params.discoveredMap.get(id);
     if (disc) {
       return {
@@ -266,7 +286,7 @@ export function buildModelsFromSelection(params: {
         capabilities: {
           supportsTools: true,
           supportsStreaming: true,
-          exactThinkingLevels: disc.exactThinkingLevels ? [...disc.exactThinkingLevels] : [],
+          exactThinkingLevels: overrideLevels ?? (disc.exactThinkingLevels ? [...disc.exactThinkingLevels] : []),
           supportsFast: disc.supportsFast === true && fastAllowed,
           nativeExecution: false,
           requiresIsolatedHome: false,
@@ -277,14 +297,25 @@ export function buildModelsFromSelection(params: {
       };
     }
     const prev = existingById.get(id);
-    if (prev) return prev;
+    if (prev) {
+      if (overrideLevels !== null) {
+        return {
+          ...prev,
+          capabilities: {
+            ...prev.capabilities,
+            exactThinkingLevels: overrideLevels,
+          },
+        };
+      }
+      return prev;
+    }
     return {
       id,
       platform,
       capabilities: {
         supportsTools: true,
         supportsStreaming: true,
-        exactThinkingLevels: [],
+        exactThinkingLevels: overrideLevels ?? [],
         supportsFast: false,
         nativeExecution: false,
         requiresIsolatedHome: false,

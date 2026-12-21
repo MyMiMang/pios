@@ -2,12 +2,14 @@ import { isImeEvent } from "../utils/ime.ts";
 import { useMemo, useState } from "react";
 import type { ApiChannelKind, ChannelDefinition, DiscoveredModel, DiscoveryResult, RuntimeView } from "@pios/contracts";
 import { ChannelTitleField } from "./ChannelTitleField.tsx";
-import { channelName, channelTitleProblem, detectHostPlatform } from "../api/catalog.ts";
+import { channelName, channelTitleProblem, detectHostPlatform, formatThinkingLabel } from "../api/catalog.ts";
 import {
   analyzeEndpointChange, buildEditProbe, buildUpdateChange, resolveEditEndpoint, splitModelIds,
   stripEndpointSuffix, syncDrafts, validateDrafts, type EditAccountDraft,
 } from "../api/channel-edit.ts";
-import { API_PROTOCOL_OPTIONS, buildModelsFromSelection } from "../api/model-presets.ts";
+import {
+  API_PROTOCOL_OPTIONS, apiConfigurableThinkingLevels, buildModelsFromSelection,
+} from "../api/model-presets.ts";
 import type { ModelWorkbenchActions } from "../state/useModelWorkbenchActions.ts";
 import { DiscoveredModelsPicker } from "./DiscoveredModelsPicker.tsx";
 import { EditAccountRows, EndpointChangeConfirm } from "./ApiChannelEditParts.tsx";
@@ -31,6 +33,7 @@ export function ApiChannelEditor({ channel, runtimeView, actions, onClose }: Api
   const [rawEndpoint, setRawEndpoint] = useState(channel.endpoint ?? "");
   const [draftEdits, setDraftEdits] = useState<readonly EditAccountDraft[]>([]);
   const [selectedIds, setSelectedIds] = useState<readonly string[]>(() => channel.models.map(m => m.id));
+  const [thinkingOverrides, setThinkingOverrides] = useState<Readonly<Record<string, readonly string[]>>>({});
   const [discovery, setDiscovery] = useState<DiscoveryResult | null>(null);
   const [title, setTitle] = useState(channel.title ?? channel.id);
   const [searchText, setSearchText] = useState("");
@@ -62,6 +65,34 @@ export function ApiChannelEditor({ channel, runtimeView, actions, onClose }: Api
     return map;
   }, [discovery]);
 
+  const existingById = useMemo(() => {
+    const map = new Map<string, readonly string[]>();
+    for (const m of channel.models) map.set(m.id, m.capabilities.exactThinkingLevels);
+    return map;
+  }, [channel.models]);
+
+  const protocolThinkingOptions = apiConfigurableThinkingLevels(kind);
+
+  const resolveExplicitThinking = (modelId: string): readonly string[] => {
+    if (Object.prototype.hasOwnProperty.call(thinkingOverrides, modelId)) {
+      return thinkingOverrides[modelId] ?? [];
+    }
+    return discoveredMap.get(modelId)?.exactThinkingLevels ?? existingById.get(modelId) ?? [];
+  };
+
+  const toggleModelThinking = (modelId: string, level: string) => {
+    const cur = resolveExplicitThinking(modelId);
+    const nextSet = new Set(cur);
+    if (nextSet.has(level)) nextSet.delete(level);
+    else nextSet.add(level);
+    const ordered = protocolThinkingOptions.filter(opt => nextSet.has(opt));
+    setThinkingOverrides(prev => ({ ...prev, [modelId]: ordered }));
+  };
+
+  const resetModelThinking = (modelId: string) => {
+    setThinkingOverrides(prev => ({ ...prev, [modelId]: [] }));
+  };
+
   const patchDraft = (id: string, patch: Partial<Pick<EditAccountDraft, "auth" | "proxyId" | "secret">>) => {
     setFormError(null);
     setConfirmedKey(null);
@@ -74,6 +105,14 @@ export function ApiChannelEditor({ channel, runtimeView, actions, onClose }: Api
     setKind(next);
     setRawEndpoint(prev => stripEndpointSuffix(prev));
     setDiscovery(null);
+    const allowed = new Set(apiConfigurableThinkingLevels(next));
+    setThinkingOverrides(prev => {
+      const pruned: Record<string, readonly string[]> = {};
+      for (const [id, levels] of Object.entries(prev)) {
+        pruned[id] = levels.filter(l => allowed.has(l));
+      }
+      return pruned;
+    });
     setBanner(null);
     setFormError(null);
   };
@@ -146,10 +185,22 @@ export function ApiChannelEditor({ channel, runtimeView, actions, onClose }: Api
       setFormError("你改了地址或协议，请先勾选上方的安全确认，或为沿用旧密钥的账号填写新密钥。");
       return;
     }
-    const keepModels = kind === channel.kind && !discovery && chosen.length === channel.models.length
+    const hasThinkingChanges = chosen.some(id => {
+      if (!Object.prototype.hasOwnProperty.call(thinkingOverrides, id)) return false;
+      const nextLevels = thinkingOverrides[id] ?? [];
+      const prevLevels = existingById.get(id) ?? [];
+      return nextLevels.length !== prevLevels.length || nextLevels.some((l, idx) => prevLevels[idx] !== l);
+    });
+    const keepModels = kind === channel.kind && !discovery && !hasThinkingChanges
+      && chosen.length === channel.models.length
       && chosen.every((id, i) => channel.models[i]?.id === id);
     const models = keepModels ? channel.models : buildModelsFromSelection({
-      kind, discoveredMap, selectedIds: chosen, existingModels: channel.models, platform: detectHostPlatform(),
+      kind,
+      discoveredMap,
+      selectedIds: chosen,
+      existingModels: channel.models,
+      thinkingOverrides,
+      platform: detectHostPlatform(),
     });
     setConfirmedKey(null);
     setBusy("save");
@@ -316,6 +367,71 @@ export function ApiChannelEditor({ channel, runtimeView, actions, onClose }: Api
       <span className="field-help">
         正被已启用清单、派司或成员使用的型号不能直接移除；请先给相关成员换个模型、并取消启用，再回来移除。
       </span>
+
+      {selectedIds.length > 0 && (
+        <details className="edit-thinking-box" data-edit-thinking-panel="true">
+          <summary className="edit-thinking-summary">
+            <span>思考档位设置（可选）</span>
+            <span className="tag">
+              {selectedIds.filter(id => resolveExplicitThinking(id).length > 0).length > 0
+                ? `已自定义 ${selectedIds.filter(id => resolveExplicitThinking(id).length > 0).length} 个`
+                : "默认走标准档位"}
+            </span>
+          </summary>
+          <div className="edit-thinking-body">
+            <div className="field-help">
+              未单独指定时，中转与直连模型默认开放标准思考档位（默认不额外传参，可在聊天栏随时切换）。
+            </div>
+            <div className="edit-thinking-list scroller">
+              {selectedIds.map(id => {
+                const explicit = resolveExplicitThinking(id);
+                const isCustom = explicit.length > 0;
+                return (
+                  <div key={id} className="edit-thinking-row" data-edit-thinking-model={id}>
+                    <div className="edit-thinking-head">
+                      <span className="edit-thinking-id">{id}</span>
+                      <div className="edit-thinking-meta">
+                        <span className={`tag${isCustom ? " tag-accent" : ""}`}>
+                          {isCustom ? "已指定档位" : "标准回退"}
+                        </span>
+                        {isCustom && (
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-ghost"
+                            data-edit-thinking-reset={id}
+                            disabled={working}
+                            onClick={() => resetModelThinking(id)}
+                          >
+                            恢复默认
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <div className="edit-thinking-pills" role="group" aria-label={`${id} 思考档位`}>
+                      {protocolThinkingOptions.map(lvl => {
+                        const active = explicit.includes(lvl);
+                        return (
+                          <button
+                            key={lvl}
+                            type="button"
+                            className={`pill-choice${active ? " is-selected" : ""}`}
+                            data-edit-thinking-level={`${id}:${lvl}`}
+                            aria-pressed={active}
+                            disabled={working}
+                            onClick={() => toggleModelThinking(id, lvl)}
+                          >
+                            {formatThinkingLabel(lvl)}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </details>
+      )}
 
       {formError && <div className="notice-box warn" role="alert" data-edit-error="true">{formError}</div>}
 
