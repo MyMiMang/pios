@@ -32,7 +32,7 @@
 | `packages/company/src/views.ts` | 快照、组织、项目树、历史成品与增量游标投影 |
 | `packages/runtime/src/index.ts` | 按实例组合目录、账号、适配器和会话；显式工厂 |
 | `apps/console/{index.html,src/main.tsx,src/handshake.ts,src/App.tsx}` | 启动门禁、桥接验证与正式主台入口；完整模块见下方 M6 表 |
-| `apps/desktop/sidecar.ts` | 接收父随机帧，明确启动、认证、退出 |
+| `apps/desktop/sidecar.ts` | 接收父随机帧，明确启动、认证与 `stdin` EOF / `SIGTERM` / `SIGINT` 优雅退出收口 |
 | `apps/desktop/src-tauri/{Cargo.toml,build.rs,tauri.conf.json}` | 应用身份、编译期一致性、资源与 CSP |
 | `apps/desktop/src-tauri/src/{main,sidecar,protocol}.rs` | 壳命令、私有进程生命周期、身份验证和 Rust 负测 |
 | `apps/desktop/src-tauri/runtime/README.md` | 暂存约定；二进制和源码副本不进入版本库 |
@@ -390,6 +390,6 @@ M12b 的状态、参数、密钥处理和倒退进度展示见 [交接](HANDOFF.
 
 | 位置 | 职责 |
 |---|---|
-| `apps/desktop/app-restart.ts`、`apps/desktop/{chat-tools,host,brief}.ts`、`scripts/stage-desktop.mjs` | 新增 `pi.app.restart` 原生应用生命周期工具（仅主助理常规聊天可用，拒绝临时问答与进行中小组任务，完全权限免弹窗/标准模式弹确认卡）：支持可选 `bundlePath` 校验（真实 `com.pios.app`、零软链、含完整 `pios-desktop` 与 `sidecar.ts`、禁止运行数据目录内路径）并先 `ditto` 预暂存；落盘一次性 `0600` 续跑票据 `app-restart-resume.json` 后等待本轮聊天在 SQLite 干净落盘，再拉起脱离进程树的 zombie-safe macOS 守护脚本优雅退出旧应用、等待侧车释放写锁、原子替换 `.app`（失败自动回滚）并重新打开；新实例启动后一次性消费票据（先删防循环），自动切回原对话话题提交 `[系统自动续跑]` 无缝续聊 |
+| `apps/desktop/app-restart.ts`、`apps/desktop/{chat-tools,host,brief,sidecar}.ts`、`packages/platform/src/hindsight-daemon.ts`、`scripts/stage-desktop.mjs` | 新增 `pi.app.restart` 原生应用生命周期工具（仅主助理常规聊天可用，拒绝临时问答与进行中小组任务，完全权限免弹窗/标准模式弹确认卡）：支持可选 `bundlePath` 校验（真实 `com.pios.app`、零软链、含完整 `pios-desktop` 与 `sidecar.ts`、禁止运行数据目录内路径）并先 `ditto` 预暂存；落盘一次性 `0600` 续跑票据 `app-restart-resume.json` 后等待本轮聊天在 SQLite 干净落盘，再拉起脱离进程树的 zombie-safe macOS 守护脚本优雅退出旧应用、等待侧车释放写锁（配合 `sidecar.ts` 捕获 `SIGTERM`/`SIGINT` 优雅关闭与 `hindsight-daemon.ts` 独占写锁内按精确 `.venv/bin/hindsight-api` 路径清理孤儿进程，零残留零误伤）、原子替换 `.app`（失败自动回滚）并重新打开；新实例启动后一次性消费票据（先删防循环），自动切回原对话话题提交 `[系统自动续跑]` 无缝续聊 |
 | `apps/console/src/components/ChatApprovalInline.tsx` | 聊天内确认卡补齐 `pi.app.restart`（「重启并续跑 PiOS 应用」）与 `pi.mail.send`（「对外发送工作邮件」）中文动作标签 |
 | `test/app-restart-and-resume.test.ts` | 5 组离线回归覆盖 `PiOS.app` 包体与软链安全校验、标准/完全权限门禁与失败/进行中任务清理防护、跨启动 `startHost` 真实自动切回原话题续跑与过期防循环、独立 macOS 重启替换脚本实测与前端确认卡 SSR |

@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import type { HindsightConfig, InstallProgress } from "@pios/contracts";
 import { resourceRequest } from "@pios/runtime";
-import { daemon } from "../packages/platform/src/hindsight-daemon.ts";
+import { daemon, reapStaleDaemons } from "../packages/platform/src/hindsight-daemon.ts";
 import { hindsightHttp } from "../packages/platform/src/hindsight-http.ts";
 import { hindsightInstaller, type HindsightFixture } from "../packages/platform/src/hindsight-install.ts";
 import { hindsightStore } from "../packages/platform/src/hindsight-store.ts";
@@ -276,4 +277,45 @@ test("daemon stop 连续三次 unavailable 仍向上抛错，且先关桥接并�
   assert.deepEqual(stops.map(r => r.stopAttempt), [1, 2, 3]);
   assert(stops.every(r => r.bridgeDown === true));
   assert(gone(serverPid), "stopGroup in finally must clean up residual child process");
+});
+
+test("reapStaleDaemons 精准清理本实例脱离进程组的 hindsight-api 孤儿且绝不误伤其他隔离目录", async t => {
+  if (process.platform === "win32") return;
+  const fA = fixture(t), fB = fixture(t);
+  const wA = acquireWriter(fA), wB = acquireWriter(fB);
+  t.after(() => { wA.close(); wB.close(); });
+  const storeA = hindsightStore(wA), storeB = hindsightStore(wB);
+
+  const makeBin = (root: string) => {
+    const dir = join(root, "project", ".venv", "bin");
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const bin = join(dir, "hindsight-api");
+    writeFileSync(bin, "setInterval(() => {}, 1000);\n", { mode: 0o700 });
+    chmodSync(bin, 0o700);
+    return bin;
+  };
+  const binA = makeBin(storeA.root);
+  const binB = makeBin(storeB.root);
+
+  const procA = spawn(process.execPath, [binA, "--idle-timeout", "0", "--port", "59911"], {
+    detached: true, stdio: "ignore",
+  });
+  const procB = spawn(process.execPath, [binB, "--idle-timeout", "0", "--port", "59912"], {
+    detached: true, stdio: "ignore",
+  });
+  let exitedA = false;
+  procA.once("exit", () => { exitedA = true; });
+  t.after(() => {
+    for (const p of [procA, procB]) {
+      try { if (p.pid) process.kill(p.pid, "SIGKILL"); } catch { /* already exited */ }
+    }
+  });
+  assert(procA.pid && procB.pid);
+  await until(() => !gone(procA.pid!) && !gone(procB.pid!));
+
+  const reaped = await reapStaleDaemons(storeA);
+  assert(reaped.includes(procA.pid), "expected storeA detached orphan to be reaped");
+  assert(!reaped.includes(procB.pid), "must never match or touch another instance's hindsight-api");
+  await until(() => exitedA && gone(procA.pid!));
+  assert.equal(gone(procB.pid), false, "storeB process must stay untouched");
 });

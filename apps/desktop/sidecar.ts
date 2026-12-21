@@ -10,8 +10,12 @@ export async function runSidecar(fixture?: Fixture) {
   const deadline = setTimeout(() => process.stdin.destroy(), 5_000);
   let session: Awaited<ReturnType<typeof startHost>> | undefined;
   let received = "";
+  let stopping = false;
   const broken = () => process.stdin.destroy();
+  const stop = () => { stopping = true; process.stdin.destroy(); };
   process.stdout.once("error", broken);
+  process.once("SIGTERM", stop);
+  process.once("SIGINT", stop);
   try {
     for await (const bytes of process.stdin) {
       if (session) throw new Error("Unexpected parent frame");
@@ -28,7 +32,14 @@ export async function runSidecar(fixture?: Fixture) {
       process.stdout.write(JSON.stringify(frame) + "\n");
     }
     if (!session) throw new Error("Missing parent frame");
+  } catch (error) {
+    if (!(stopping && session && (error as NodeJS.ErrnoException | null)?.code === "ERR_STREAM_PREMATURE_CLOSE")) {
+      throw error;
+    }
   } finally {
+    process.stdout.off("error", broken);
+    process.off("SIGTERM", stop);
+    process.off("SIGINT", stop);
     clearTimeout(deadline);
     await session?.close();
   }

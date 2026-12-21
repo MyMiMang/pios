@@ -75,8 +75,15 @@ if [ -n "$SIDECAR_PID" ] && [ "$SIDECAR_PID" -gt 1 ] 2>/dev/null; then
   done
   if is_alive "$SIDECAR_PID"; then
     kill -TERM "$SIDECAR_PID" 2>/dev/null || true
-    sleep 2
-    kill -KILL "$SIDECAR_PID" 2>/dev/null || true
+    j=0
+    while [ "$j" -lt 60 ]; do
+      is_alive "$SIDECAR_PID" || break
+      sleep 0.1
+      j=$((j + 1))
+    done
+    if is_alive "$SIDECAR_PID"; then
+      kill -KILL "$SIDECAR_PID" 2>/dev/null || true
+    fi
   fi
 fi
 

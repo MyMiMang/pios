@@ -1,7 +1,8 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { once } from "node:events";
+import { existsSync, realpathSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import type { ChildProcess } from "node:child_process";
+import { execFile, type ChildProcess } from "node:child_process";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { PRODUCT_MANIFEST as product, validPort, type HindsightConfig } from "../../contracts/src/index.ts";
@@ -10,6 +11,70 @@ import { valid, type HindsightStore } from "./hindsight-store.ts";
 import { modelPath, privateEnv, runArgs, runUv } from "./hindsight-process.ts";
 import type { Installer } from "./hindsight-install.ts";
 import type { HindsightHttp } from "./hindsight-http.ts";
+import { assertWriter } from "./writer.ts";
+
+function matchesExactBinary(commandLine: string, binPath: string): boolean {
+  let from = 0;
+  while (from <= commandLine.length - binPath.length) {
+    const idx = commandLine.indexOf(binPath, from);
+    if (idx < 0) return false;
+    const before = idx === 0 ? " " : commandLine[idx - 1]!;
+    const afterIdx = idx + binPath.length;
+    const after = afterIdx === commandLine.length ? " " : commandLine[afterIdx]!;
+    if (/\s/.test(before) && /\s/.test(after)) return true;
+    from = idx + 1;
+  }
+  return false;
+}
+
+function pidAlive(pid: number): boolean {
+  try { process.kill(pid, 0); return true; }
+  catch (e) { return (e as NodeJS.ErrnoException).code !== "ESRCH"; }
+}
+
+/** Reap detached hindsight-api orphans belonging strictly to this exclusive writer's venv path. */
+export async function reapStaleDaemons(store: HindsightStore): Promise<number[]> {
+  if (process.platform === "win32") return [];
+  assertWriter(store.writer);
+  const candidates = new Set<string>([join(store.root, "project", ".venv", "bin", "hindsight-api")]);
+  try {
+    candidates.add(join(realpathSync.native(store.root), "project", ".venv", "bin", "hindsight-api"));
+  } catch { /* root may not exist yet */ }
+  const psBin = existsSync("/bin/ps") ? "/bin/ps" : "/usr/bin/ps";
+  const out = await new Promise<string>((resolve) => {
+    execFile(psBin, ["-ax", "-o", "pid=,stat=,command="], {
+      encoding: "utf8", timeout: 5000, maxBuffer: 4 * 1024 * 1024, shell: false,
+    }, (err, stdout) => resolve(err ? "" : stdout));
+  });
+  if (!out) return [];
+  const pids: number[] = [];
+  for (const raw of out.split("\n")) {
+    const line = raw.trim();
+    if (!line) continue;
+    const m = /^(\d+)\s+(\S+)\s+(.+)$/.exec(line);
+    if (!m) continue;
+    const pid = Number(m[1]), stat = m[2]!, cmd = m[3]!;
+    if (!Number.isSafeInteger(pid) || pid <= 1 || pid === process.pid || stat.startsWith("Z")) continue;
+    for (const bin of candidates) {
+      if (matchesExactBinary(cmd, bin)) { pids.push(pid); break; }
+    }
+  }
+  if (!pids.length) return [];
+  for (const pid of pids) {
+    try { process.kill(pid, "SIGTERM"); } catch { /* already exited */ }
+  }
+  const deadline = performance.now() + 1500;
+  while (performance.now() < deadline && pids.some(pidAlive)) await delay(40);
+  const stubborn = pids.filter(pidAlive);
+  for (const pid of stubborn) {
+    try { process.kill(pid, "SIGKILL"); } catch { /* already exited */ }
+  }
+  if (stubborn.length) {
+    const killDeadline = performance.now() + 500;
+    while (performance.now() < killDeadline && stubborn.some(pidAlive)) await delay(25);
+  }
+  return pids;
+}
 
 type Complete = (system: string, prompt: string, signal: AbortSignal) => Promise<string>;
 async function listen(server: ReturnType<typeof createServer>) {
@@ -138,6 +203,8 @@ export function daemon(store: HindsightStore, installer: Installer, config: Hind
     // Persist only non-secret profile settings. Both capabilities are inherited through the isolated environment.
     Object.assign(env, settings, { HINDSIGHT_API_TENANT_API_KEY: tenantKey, HINDSIGHT_API_LLM_API_KEY: bridge.token,
       HF_HUB_OFFLINE: "1", TRANSFORMERS_OFFLINE: "1", UV_OFFLINE: "1" });
+    try { await reapStaleDaemons(store); } catch { /* best effort orphan cleanup */ }
+    signal.throwIfAborted();
     const args = (...args: string[]) => runArgs(installer.project, "hindsight-embed", ...args);
     await runUv(store, runner, env, args("profile","create","pios","--merge","--port",String(port),
       ...Object.entries(settings).flatMap(([k,v]) => ["--env", k + "=" + v])), signal, 30000);
@@ -171,7 +238,12 @@ export function daemon(store: HindsightStore, installer: Installer, config: Hind
       try { await bridge?.close(); }
       finally { await terminate?.(); }
     } finally {
-      if (leader) await stopGroup(leader, false);
+      try { if (leader) await stopGroup(leader, false); }
+      finally {
+        if (config.mode === "local") {
+          try { await reapStaleDaemons(store); } catch { /* best effort orphan cleanup */ }
+        }
+      }
     }
   }
   return { start, close };

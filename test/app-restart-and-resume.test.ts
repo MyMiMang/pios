@@ -478,3 +478,53 @@ test("前端 SSR：ChatApprovalInline 清晰展示 pi.app.restart 重启续跑�
   assert.match(html, /重启并续跑 PiOS 应用/);
   assert.match(html, /原子替换为新版 PiOS 并重启/);
 });
+
+test("sidecar 收到 SIGTERM 时优雅走完 session.close 并释放独占写锁", async t => {
+  if (process.platform === "win32") return;
+  const f = fixture(t);
+  const isoHome = join(realpathSync.native(f.testBase), "iso-home");
+  mkdirSync(isoHome, { mode: 0o700 });
+  const sidecarEntry = fileURLToPath(new URL("../apps/desktop/sidecar.ts", import.meta.url));
+  const nonce = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90";
+  const child = spawn(process.execPath, [sidecarEntry], {
+    env: {
+      HOME: isoHome, TMPDIR: isoHome, TMP: isoHome, TEMP: isoHome,
+      XDG_DATA_HOME: isoHome, XDG_CONFIG_HOME: isoHome, XDG_CACHE_HOME: isoHome, XDG_STATE_HOME: isoHome,
+      PIOS_OFFLINE: "1",
+    },
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  t.after(() => {
+    try { if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL"); } catch { /* ignore */ }
+  });
+
+  let stdout = "";
+  const ready = new Promise<void>((resolveReady, rejectReady) => {
+    const timer = setTimeout(() => rejectReady(new Error("sidecar handshake timeout")), 15_000);
+    child.stdout?.on("data", chunk => {
+      stdout += String(chunk);
+      if (stdout.includes("\n")) { clearTimeout(timer); resolveReady(); }
+    });
+    child.once("exit", code => { clearTimeout(timer); rejectReady(new Error(`sidecar exited early: ${code}`)); });
+  });
+  child.stdin?.write(`${product.productId}:${product.protocolVersion}:${nonce}\n`);
+  await ready;
+
+  const dataDir = process.platform === "darwin"
+    ? join(isoHome, "Library", "Application Support", product.productName)
+    : join(isoHome, product.productId);
+  const lockFixture = { testBase: isoHome, env: { [product.envPrefix + "DATA_DIR"]: dataDir } };
+  assert.throws(() => acquireWriter(lockFixture));
+
+  const closed = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolveClosed, rejectClosed) => {
+    const timer = setTimeout(() => rejectClosed(new Error("sidecar SIGTERM shutdown timeout")), 15_000);
+    child.once("exit", (code, signal) => { clearTimeout(timer); resolveClosed({ code, signal }); });
+  });
+  child.kill("SIGTERM");
+  const outcome = await closed;
+  assert.equal(outcome.code, 0);
+  assert.equal(outcome.signal, null);
+
+  const reacquired = acquireWriter(lockFixture);
+  reacquired.close();
+});
