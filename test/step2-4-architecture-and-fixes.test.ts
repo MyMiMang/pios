@@ -12,11 +12,14 @@ import { briefing } from "../apps/desktop/brief.ts";
 import { createChatApprovals } from "../apps/desktop/chat-approvals.ts";
 import { createChatTools } from "../apps/desktop/chat-tools.ts";
 import { EXECUTIVE_TOOL_DEFINITIONS, invokeExecutiveTool } from "../apps/desktop/executive-tools.ts";
+import { buildDepartmentProgress } from "../apps/desktop/coordination-commands.ts";
 import { createLearning } from "../apps/desktop/learning.ts";
+import { createStream } from "../apps/desktop/stream.ts";
+import { traceToolInvoke } from "../apps/desktop/tool-trace.ts";
 import { formatRunFailureText } from "../apps/console/src/api/chat-format.ts";
 import { isImeEvent } from "../apps/console/src/utils/ime.ts";
 import { fixture } from "./support.ts";
-import { pool, profile, project, worker } from "./company-support.ts";
+import { harness, pool, profile, project, worker } from "./company-support.ts";
 
 test("新架构 v9：前台与大脑路由、全层级直聊目录、熟活直通与三类自我诊断审阅", t => {
   const f = fixture(t);
@@ -42,7 +45,15 @@ test("新架构 v9：前台与大脑路由、全层级直聊目录、熟活直�
     assert(targets.some(x => x.kind === "brain"));
     assert(targets.some(x => x.kind === "role" && x.roleId === dept.head.id));
 
-    const seg = store.getCompany().segmentId;
+    const first = store.submitMessage({ clientId: "direct-1", content: "前一个话题", targetRoleId: dept.head.id });
+    const seg = store.turnPage();
+    const second = store.submitMessage({ clientId: "direct-2", content: "当前话题", targetRoleId: dept.head.id });
+    const brain = store.submitMessage({ clientId: "brain-1", content: "独立大脑", chatLane: "brain" });
+    assert.equal(store.getConsoleSnapshot().messages.find(m => m.id === brain.id)?.chatLane, "brain");
+    const target = { kind: "role", roleId: dept.head.id } as const;
+    assert.deepEqual(store.chatHistory(target, undefined, 100).map(x => x.message.id), [first.id, second.id]);
+    assert.deepEqual(store.chatHistory(target, seg).map(x => x.message.id), [second.id]);
+    assert.deepEqual(store.chatHistory(target, undefined, 1, second.id).map(x => x.message.id), [first.id]);
     const routed = store.routeStanding({
       kind: "standing",
       departmentId: dept.id,
@@ -71,6 +82,48 @@ test("新架构 v9：前台与大脑路由、全层级直聊目录、熟活直�
   } finally {
     store.close();
   }
+});
+
+test("工具轨迹流式推送、按任务与角色回查并隐藏凭据", async t => {
+  const { store } = harness(t);
+  const { root, head } = project(store, "轨迹项目");
+  const stream = createStream("trace-fixture");
+  await traceToolInvoke(stream, head, "测试主管", undefined, "pi.read", {
+    path: "notes.txt", command: "password=private-fixture-value",
+  }, async () => ({ value: { text: "正文 passwd=another-fixture-value sk-proj-fixture-secret-token" } }));
+  const frames = stream.after(0).frames;
+  assert.deepEqual(frames.map(frame => frame.kind), ["tool.start", "tool.end"]);
+  const records = stream.recentToolTraces({ roleId: head.roleId, missionId: root.id });
+  assert.equal(records.length, 1);
+  assert.equal(records[0]?.status, "ok");
+  assert.match(records[0]?.outputPreview ?? "", /正文/);
+  assert.doesNotMatch(JSON.stringify({ frames, records }), /private-fixture-value|another-fixture-value|fixture-secret-token/);
+  assert.deepEqual(stream.recentToolTraces({ messageId: root.sourceMessageId }), []);
+});
+
+test("暂停过程和暂停状态均冻结小组任务计时", t => {
+  const { store, clock, tick } = harness(t);
+  t.mock.method(Date, "now", clock);
+  const p = project(store, "冻结项目");
+  tick(10_000);
+  const segmentId = store.getMessage(p.root.sourceMessageId).segmentId;
+  store.pauseMission(p.root.id, p.root.epoch);
+  const progress = () => buildDepartmentProgress(store, segmentId).find(x => x.runId === p.head.id);
+  const pausing = progress();
+  assert(pausing);
+  assert.equal(pausing.phase, "正在暂停");
+  assert.equal(pausing.missionState, "pausing");
+  assert.equal(pausing.active, false);
+  tick(119 * 60_000);
+  assert.equal(progress()?.elapsedMs, pausing.elapsedMs);
+  store.markRunDrained(p.head.id);
+  const paused = progress();
+  assert(paused);
+  assert.equal(paused.phase, "已暂停");
+  assert.equal(paused.missionState, "paused");
+  assert.equal(paused.active, false);
+  tick(119 * 60_000);
+  assert.equal(progress()?.elapsedMs, paused.elapsedMs);
 });
 
 test("后台异步轻任务：进度事件、完成摘要与即时取消", async () => {

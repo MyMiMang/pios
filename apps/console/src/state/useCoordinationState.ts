@@ -1,0 +1,397 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type {
+  ChatRouteSettings, ChatRoutesView, ChatTarget, Diagnosis, MessageId, RoleId, SegmentId,
+  ToolTraceFrame, ToolTraceRecord, WorkFrame, WorkProgress,
+} from "@pios/contracts";
+import type { ChatHistoryEntry } from "../api/coordination-client.ts";
+import { isConsoleApiError } from "../api/ipc-errors.ts";
+import type { ConsoleTransport, ToolTraceEntry } from "../api/types.ts";
+
+interface UseCoordinationStateParams {
+  readonly transport: ConsoleTransport | null;
+  readonly initialized: boolean;
+  readonly segmentId: SegmentId | null;
+  readonly missionSignature: string;
+  readonly showToast: (msg: string) => void;
+  readonly handleApiError: (err: unknown) => Promise<void>;
+}
+
+export function workProgressKey(item: WorkProgress): string {
+  return item.kind === "async"
+    ? `async:${item.task.id}`
+    : `dept:${item.task.missionId}:${item.task.taskId}`;
+}
+
+export function mergeQueriedWorkProgress(
+  prev: readonly WorkProgress[],
+  queried: readonly WorkProgress[],
+  startedEpoch: number,
+  liveTouchByKey: ReadonlyMap<string, number>,
+): readonly WorkProgress[] {
+  const prevByKey = new Map<string, WorkProgress>();
+  for (const item of prev) prevByKey.set(workProgressKey(item), item);
+
+  const merged: WorkProgress[] = [];
+  const seen = new Set<string>();
+  for (const item of queried) {
+    const key = workProgressKey(item);
+    seen.add(key);
+    const liveEpoch = liveTouchByKey.get(key);
+    if (liveEpoch !== undefined && liveEpoch > startedEpoch) {
+      const fresher = prevByKey.get(key);
+      if (fresher) {
+        merged.push(fresher);
+        continue;
+      }
+    }
+    merged.push(item);
+  }
+  for (const item of prev) {
+    const key = workProgressKey(item);
+    if (seen.has(key)) continue;
+    const liveEpoch = liveTouchByKey.get(key);
+    if (liveEpoch !== undefined && liveEpoch > startedEpoch) {
+      merged.push(item);
+    }
+  }
+  return merged;
+}
+
+function toTraceEntry(
+  src: ToolTraceFrame | ToolTraceRecord,
+  existing?: ToolTraceEntry,
+): ToolTraceEntry {
+  const startedAt = "startedAt" in src && typeof src.startedAt === "number"
+    ? src.startedAt
+    : (existing?.startedAt ?? Date.now());
+  return {
+    callId: src.callId,
+    runId: src.runId,
+    attempt: src.attempt,
+    roleId: src.roleId,
+    ...(src.roleTitle ? { roleTitle: src.roleTitle } : existing?.roleTitle ? { roleTitle: existing.roleTitle } : {}),
+    ...(src.segmentId !== undefined ? { segmentId: src.segmentId } : existing?.segmentId !== undefined ? { segmentId: existing.segmentId } : {}),
+    ...(src.chatLane ? { chatLane: src.chatLane } : existing?.chatLane ? { chatLane: existing.chatLane } : {}),
+    messageId: src.messageId ?? existing?.messageId ?? null,
+    missionId: src.missionId ?? existing?.missionId ?? null,
+    tool: src.tool,
+    argsSummary: src.argsSummary || existing?.argsSummary || "",
+    status: src.status,
+    ...(src.outputPreview !== undefined ? { outputPreview: src.outputPreview } : existing?.outputPreview !== undefined ? { outputPreview: existing.outputPreview } : {}),
+    ...(src.durationMs !== undefined ? { durationMs: src.durationMs } : existing?.durationMs !== undefined ? { durationMs: existing.durationMs } : {}),
+    startedAt,
+  };
+}
+
+function mergeTraceList(
+  prev: readonly ToolTraceEntry[],
+  incoming: readonly (ToolTraceFrame | ToolTraceRecord)[],
+): readonly ToolTraceEntry[] {
+  if (incoming.length === 0) return prev;
+  const byId = new Map<string, ToolTraceEntry>();
+  for (const item of prev) byId.set(item.callId, item);
+  let changed = false;
+  for (const frame of incoming) {
+    const cur = byId.get(frame.callId);
+    const next = toTraceEntry(frame, cur);
+    if (
+      !cur
+      || cur.status !== next.status
+      || cur.durationMs !== next.durationMs
+      || cur.outputPreview !== next.outputPreview
+      || cur.argsSummary !== next.argsSummary
+      || cur.messageId !== next.messageId
+      || cur.missionId !== next.missionId
+      || cur.chatLane !== next.chatLane
+    ) {
+      changed = true;
+    }
+    byId.set(frame.callId, next);
+  }
+  if (!changed) return prev;
+  return [...byId.values()]
+    .sort((a, b) => a.startedAt - b.startedAt)
+    .slice(-240);
+}
+
+export function useCoordinationState({
+  transport,
+  initialized,
+  segmentId,
+  missionSignature,
+  showToast,
+  handleApiError,
+}: UseCoordinationStateParams) {
+  const coord = transport?.coordination ?? null;
+  const [toolTraces, setToolTraces] = useState<readonly ToolTraceEntry[]>([]);
+  const [workProgress, setWorkProgress] = useState<readonly WorkProgress[]>([]);
+  const [dismissedWorkKeys, setDismissedWorkKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const [chatRoutes, setChatRoutes] = useState<ChatRoutesView | null>(null);
+  const [routesBusy, setRoutesBusy] = useState(false);
+  const [diagnoses, setDiagnoses] = useState<readonly Diagnosis[]>([]);
+  const [diagnosisBusyId, setDiagnosisBusyId] = useState<string | null>(null);
+  const activeSegmentRef = useRef<SegmentId | null>(segmentId);
+  const workReqIdRef = useRef(0);
+  const workEpochRef = useRef(0);
+  const liveTouchByKeyRef = useRef<Map<string, number>>(new Map());
+
+  activeSegmentRef.current = segmentId;
+
+  const handleToolTrace = useCallback((frame: ToolTraceFrame) => {
+    setToolTraces(prev => mergeTraceList(prev, [frame]));
+  }, []);
+
+  const handleWorkProgress = useCallback((frame: WorkFrame) => {
+    if (activeSegmentRef.current && frame.segmentId && frame.segmentId !== activeSegmentRef.current) {
+      return;
+    }
+    const incoming = frame.work;
+    const key = workProgressKey(incoming);
+    workEpochRef.current += 1;
+    liveTouchByKeyRef.current.set(key, workEpochRef.current);
+    setWorkProgress(prev => {
+      const idx = prev.findIndex(item => workProgressKey(item) === key);
+      if (idx >= 0) {
+        const copy = [...prev];
+        copy[idx] = incoming;
+        return copy;
+      }
+      return [...prev, incoming];
+    });
+    // If an active async task re-triggers, un-dismiss it cleanly.
+    if (incoming.kind === "async" && (
+      incoming.task.phase === "queued"
+      || incoming.task.phase === "reading"
+      || incoming.task.phase === "summarizing"
+    )) {
+      setDismissedWorkKeys(prev => {
+        if (!prev.has(key)) return prev;
+        const next = new Set(prev);
+        next.delete(key);
+        return next;
+      });
+    }
+  }, []);
+
+  const refreshToolTraces = useCallback(async (roleId?: RoleId): Promise<void> => {
+    if (!coord || !initialized) return;
+    try {
+      const list = await coord.listToolTraces(roleId ? { roleId, limit: 100 } : { limit: 160 });
+      setToolTraces(prev => mergeTraceList(prev, list));
+    } catch {
+      // Keep existing live traces if transient query fails.
+    }
+  }, [coord, initialized]);
+
+  const refreshWorkProgress = useCallback(async (): Promise<void> => {
+    if (!coord || !initialized || !segmentId) {
+      workReqIdRef.current += 1;
+      setWorkProgress([]);
+      return;
+    }
+    const reqSegment = segmentId;
+    const reqId = ++workReqIdRef.current;
+    const startedEpoch = workEpochRef.current;
+    try {
+      const list = await coord.listWorkProgress(reqSegment);
+      if (activeSegmentRef.current !== reqSegment || workReqIdRef.current !== reqId) {
+        return;
+      }
+      setWorkProgress(prev => mergeQueriedWorkProgress(prev, list, startedEpoch, liveTouchByKeyRef.current));
+    } catch {
+      // Keep prior work progress on transient error.
+    }
+  }, [coord, initialized, segmentId]);
+
+  const refreshChatRoutes = useCallback(async (): Promise<ChatRoutesView | null> => {
+    if (!coord || !initialized) return null;
+    try {
+      const view = await coord.getChatRoutes();
+      setChatRoutes(view);
+      return view;
+    } catch {
+      return null;
+    }
+  }, [coord, initialized]);
+
+  const saveChatRoutes = useCallback(async (
+    routes: Pick<ChatRouteSettings, "front" | "brain">,
+  ): Promise<boolean> => {
+    if (!coord || !initialized) return false;
+    setRoutesBusy(true);
+    try {
+      const current = chatRoutes ?? await coord.getChatRoutes();
+      const updated = await coord.setChatRoutes(current.rev, routes);
+      setChatRoutes(updated);
+      showToast("前台与总控大脑分流模型已保存");
+      return true;
+    } catch (err) {
+      if (isConsoleApiError(err) && (err.code === "conflict" || err.code === "stale_version")) {
+        void refreshChatRoutes();
+      }
+      await handleApiError(err);
+      return false;
+    } finally {
+      setRoutesBusy(false);
+    }
+  }, [coord, initialized, chatRoutes, refreshChatRoutes, showToast, handleApiError]);
+
+  const refreshDiagnoses = useCallback(async (): Promise<readonly Diagnosis[]> => {
+    if (!coord || !initialized) return [];
+    try {
+      const list = await coord.listDiagnoses(60);
+      setDiagnoses(list);
+      return list;
+    } catch {
+      return [];
+    }
+  }, [coord, initialized]);
+
+  const reviewDiagnosis = useCallback(async (
+    id: string,
+    status: "reviewed" | "dismissed",
+  ): Promise<boolean> => {
+    if (!coord || !initialized) return false;
+    setDiagnosisBusyId(id);
+    try {
+      const updated = await coord.reviewDiagnosis(id, status);
+      setDiagnoses(prev => prev.map(d => (d.id === id ? updated : d)));
+      showToast(status === "reviewed" ? "已标记为已审阅" : "已忽略这条改进建议");
+      return true;
+    } catch (err) {
+      await handleApiError(err);
+      return false;
+    } finally {
+      setDiagnosisBusyId(null);
+    }
+  }, [coord, initialized, showToast, handleApiError]);
+
+  const cancelAsyncTask = useCallback(async (id: string): Promise<void> => {
+    if (!coord) return;
+    try {
+      const updated = await coord.cancelAsyncTask(id);
+      workEpochRef.current += 1;
+      liveTouchByKeyRef.current.set(`async:${id}`, workEpochRef.current);
+      setWorkProgress(prev => prev.map(item =>
+        item.kind === "async" && item.task.id === id
+          ? { kind: "async", task: updated }
+          : item,
+      ));
+      showToast("已发出停止指令");
+    } catch (err) {
+      await handleApiError(err);
+    }
+  }, [coord, showToast, handleApiError]);
+
+  const dismissWorkItem = useCallback((key: string) => {
+    setDismissedWorkKeys(prev => {
+      const next = new Set(prev);
+      next.add(key);
+      return next;
+    });
+  }, []);
+
+  const loadAgentHistory = useCallback(async (
+    target: ChatTarget,
+    activeSegmentId?: SegmentId | null,
+  ): Promise<readonly ChatHistoryEntry[]> => {
+    if (!coord || !initialized) return [];
+    try {
+      if (target.kind === "role") {
+        // Cross-topic full history for department roles: omit segmentId.
+        return await coord.getChatHistory(target, { limit: 100 });
+      }
+      if (!activeSegmentId) return [];
+      return await coord.getChatHistory(target, { segmentId: activeSegmentId, limit: 100 });
+    } catch {
+      return [];
+    }
+  }, [coord, initialized]);
+
+  const loadMessageTraces = useCallback(async (messageId: MessageId): Promise<void> => {
+    if (!coord || !initialized) return;
+    try {
+      const list = await coord.listToolTraces({ messageId, limit: 50 });
+      setToolTraces(prev => mergeTraceList(prev, list));
+    } catch {
+      // Ignore transient query failure.
+    }
+  }, [coord, initialized]);
+
+  useEffect(() => {
+    if (!coord || !initialized) {
+      setToolTraces([]);
+      setWorkProgress([]);
+      setChatRoutes(null);
+      setDiagnoses([]);
+      return;
+    }
+    void refreshToolTraces();
+    void refreshChatRoutes();
+    void refreshDiagnoses();
+  }, [coord, initialized, refreshToolTraces, refreshChatRoutes, refreshDiagnoses]);
+
+  useEffect(() => {
+    activeSegmentRef.current = segmentId;
+    workReqIdRef.current += 1;
+    workEpochRef.current += 1;
+    liveTouchByKeyRef.current.clear();
+    setWorkProgress([]);
+    setDismissedWorkKeys(new Set());
+  }, [segmentId]);
+
+  useEffect(() => {
+    void refreshWorkProgress();
+  }, [refreshWorkProgress, segmentId, missionSignature]);
+
+  const pendingDesignCount = useMemo(
+    () => diagnoses.filter(d => d.category === "design" && d.proposal?.status === "pending").length,
+    [diagnoses],
+  );
+
+  return useMemo(() => ({
+    toolTraces,
+    workProgress,
+    dismissedWorkKeys,
+    chatRoutes,
+    routesBusy,
+    diagnoses,
+    diagnosisBusyId,
+    pendingDesignCount,
+    handleToolTrace,
+    handleWorkProgress,
+    refreshToolTraces,
+    loadMessageTraces,
+    refreshWorkProgress,
+    cancelAsyncTask,
+    dismissWorkItem,
+    refreshChatRoutes,
+    saveChatRoutes,
+    refreshDiagnoses,
+    reviewDiagnosis,
+    loadAgentHistory,
+  }), [
+    toolTraces,
+    workProgress,
+    dismissedWorkKeys,
+    chatRoutes,
+    routesBusy,
+    diagnoses,
+    diagnosisBusyId,
+    pendingDesignCount,
+    handleToolTrace,
+    handleWorkProgress,
+    refreshToolTraces,
+    loadMessageTraces,
+    refreshWorkProgress,
+    cancelAsyncTask,
+    dismissWorkItem,
+    refreshChatRoutes,
+    saveChatRoutes,
+    refreshDiagnoses,
+    reviewDiagnosis,
+    loadAgentHistory,
+  ]);
+}
+
+export type CoordinationActions = ReturnType<typeof useCoordinationState>;

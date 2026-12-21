@@ -1,6 +1,7 @@
 import { createRoot } from "react-dom/client";
 import { App } from "./App.tsx";
 import "./style.css";
+import "./styles/agent-workspace.css";
 
 const preventUnhandledFileDrop = (e: DragEvent) => {
   if (e.dataTransfer?.types.includes("Files")) {

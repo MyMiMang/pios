@@ -90,6 +90,10 @@ export function emptyHostSnapshot(): ConsoleSnapshot {
   };
 }
 
+function isInternalHandoffMessage(clientId: string): boolean {
+  return clientId.startsWith("brain-escalate-") || clientId.startsWith("standing-route-");
+}
+
 function fmtHHMM(ts: number): string {
   if (!ts) return "";
   return new Date(ts).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
@@ -280,20 +284,25 @@ export function projectHostSnapshot(params: {
     if (isDirectDepartmentMessage(msg, snapshot)) {
       continue;
     }
-    const fileLabels = msg.attachments.map(attId => {
-      const art = artifactById.get(attId);
-      return art ? `${art.title}（第 ${art.version} 版）` : `附件 ${attId.slice(0, 8)}`;
-    });
-    const importedFileNames = (msg.importedFiles ?? []).map(f => f.name);
-    chat.push({
-      id: msg.id,
-      messageId: msg.id,
-      role: "user",
-      time: fmtHHMM(msg.createdAt),
-      text: msg.content,
-      ...(fileLabels.length > 0 ? { files: fileLabels } : {}),
-      ...(importedFileNames.length > 0 ? { importedFileNames } : {}),
-    });
+    const isInternalHandoff = isInternalHandoffMessage(msg.clientId);
+    const lanePatch = msg.chatLane ? { chatLane: msg.chatLane } : {};
+    if (!isInternalHandoff) {
+      const fileLabels = msg.attachments.map(attId => {
+        const art = artifactById.get(attId);
+        return art ? `${art.title}（第 ${art.version} 版）` : `附件 ${attId.slice(0, 8)}`;
+      });
+      const importedFileNames = (msg.importedFiles ?? []).map(f => f.name);
+      chat.push({
+        id: msg.id,
+        messageId: msg.id,
+        role: "user",
+        time: fmtHHMM(msg.createdAt),
+        text: msg.content,
+        ...lanePatch,
+        ...(fileLabels.length > 0 ? { files: fileLabels } : {}),
+        ...(importedFileNames.length > 0 ? { importedFileNames } : {}),
+      });
+    }
 
     const msgReplies = repliesByMsg.get(msg.id) ?? [];
     const linkedMission = missionBySourceMsg.get(msg.id);
@@ -314,6 +323,7 @@ export function projectHostSnapshot(params: {
           text: rep.text || (missionId ? "已安排对应小组开始推进这件事。" : "已收到并处理完成。"),
           gmModelLabel: formatModelWithThinking(rep.receipt.route.selected, catalog),
           receipt: rep.receipt,
+          ...lanePatch,
           ...(missionId ? { missionId } : {}),
           ...(pendingApproval ? { approvalId: pendingApproval.id } : {}),
         });
@@ -342,6 +352,7 @@ export function projectHostSnapshot(params: {
           text: cancelled ? "这条回复已中途停下。" : formatRunFailureText(latestRun.failureKey),
           gmModelLabel: modelLabel,
           isError: !cancelled,
+          ...lanePatch,
           ...(!cancelled && latestRun.failureKey ? { failureKey: latestRun.failureKey } : {}),
           ...(diag ? {
             diagnosticSummary: {
@@ -367,6 +378,7 @@ export function projectHostSnapshot(params: {
           time: fmtHHMM(msg.createdAt),
           text: doneText,
           gmModelLabel: formatModelWithThinking(msg.executiveModelSnapshot, catalog),
+          ...lanePatch,
           ...(snapshot.missions.some(m => m.id === linkedMission.id) ? { missionId: linkedMission.id } : {}),
           ...(pendingApproval ? { approvalId: pendingApproval.id } : {}),
         });
@@ -379,6 +391,7 @@ export function projectHostSnapshot(params: {
           text: "正在思考并连接模型渠道…",
           gmModelLabel: formatModelWithThinking(msg.executiveModelSnapshot, catalog),
           isPending: true,
+          ...lanePatch,
         });
       }
     }

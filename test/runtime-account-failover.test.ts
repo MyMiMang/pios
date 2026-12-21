@@ -64,7 +64,7 @@ function runner(h: ReturnType<typeof environment>, runtime: Runtime) {
   h.store.initializeCompany(setup);
   const host = createCompanyOrchestrator(h.store, runtime);
   const post = (content: string) => host.submitMessage({ clientId: crypto.randomUUID(), content });
-  async function ask(content = "提问") {
+  async function ask(content = "提问", traced = false) {
     const msg = post(content);
     await host.whenIdle();
     const answer = h.store.getMessageResult(msg.id);
@@ -73,7 +73,7 @@ function runner(h: ReturnType<typeof environment>, runtime: Runtime) {
       /private-error-canary|offline-key-/);
     assert.equal(answer.runs.length, 1);
     assert.deepEqual(stream.filter(f => f.messageId === msg.id && f.kind !== "delta").map(f => f.kind),
-      ["started", "settled"]);
+      traced ? ["started", "tool.start", "tool.end", "settled"] : ["started", "settled"]);
     return answer;
   }
   return { ...h, runtime, host, post, ask };
@@ -264,7 +264,7 @@ test("已进入工具网关后收到 429：工具回填只一次，禁止同轮�
     reject(res, 429, "rate_limit");
   });
   try {
-    failed(await ask(), rate);
+    failed(await ask(undefined, true), rate);
     assert.deepEqual(seen, ["a", "a"]);
     assert.equal(calls, 1);
     assert.equal(entry(runtime.view(), "a").cooldownReason, rate);

@@ -16,11 +16,13 @@ import { briefing } from "./brief.ts";
 import type { AssistantVaultService } from "./assistant-vault.ts";
 import type { ChatApprovals } from "./chat-approvals.ts";
 import type { ChatToolsService } from "./chat-tools.ts";
+import { publishMissionProgress } from "./coordination-commands.ts";
 import { checkAttempt, createGateway, type ActiveAttempt } from "./gateway.ts";
 import type { MissionWorkspacesService } from "./mission-workspaces.ts";
 import { createStream } from "./stream.ts";
 import { createSupervisor, WATCHDOG } from "./supervisor.ts";
 import { definitions, installedTools, type HostTool } from "./tool-definitions.ts";
+import { traceToolInvoke } from "./tool-trace.ts";
 import type { WorkerWorktreesService } from "./worker-worktree.ts";
 
 export type ChatSettledEvent = Readonly<{
@@ -74,9 +76,9 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     }
     for (const id of queue) if (store.getRun(id).missionId === missionId) queue.delete(id);
     wake();
+    publishMissionProgress(store, missionId, events.workProgress);
     return result;
   }
-
   function scheduleRoot(id: MissionId, afterQuestion = false) {
     if (closing) return;
     const tree = store.getMissionTree(id);
@@ -98,10 +100,10 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     }
     wake();
   }
-
   function resumeMission(id: MissionId, epoch: number) {
     const root = store.resumeMission(id, epoch);
     scheduleRoot(id);
+    publishMissionProgress(store, id, events.workProgress);
     return root;
   }
 
@@ -126,7 +128,6 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     }
     return message;
   }
-
   function requestRevision(input: RevisionRequest) {
     if (closing) throw new RuntimeError("closing", "unavailable");
     const { message, queued } = store.requestRevision(input);
@@ -207,7 +208,8 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     const role = store.getRoleVersion(r.roleVersionId);
     const chat = r.target.kind === "chat" ? store.getMessage(r.target.messageId) : null;
     const frameSegment = chat ? chat.segmentId : undefined;
-    events.publish(r, "started", "", role.title, frameSegment);
+    const chatLane = chat?.chatLane;
+    events.publish(r, "started", "", role.title, frameSegment, chatLane);
     try {
       supervisor.heartbeat(r, "booting");
       const caps = runtime.capabilities(r.modelSnapshot);
@@ -222,7 +224,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
       const hasAttachments = Boolean(chat?.importedFiles?.length) || (!ephemeral && !!chat &&
         store.listSegmentMessages(chat.segmentId, 100).some(m => !m.ephemeral && Boolean(m.importedFiles?.length)));
       const chatDefs = !oneShot && r.target.kind === "chat" && chatTools
-        ? chatTools.chatDefinitionsFor(store.toolsPolicy(), { hasAttachments, roleKind: role.kind }) : [];
+        ? chatTools.chatDefinitionsFor(store.toolsPolicy(), { hasAttachments, roleKind: role.kind, ...(chatLane !== undefined ? { chatLane } : {}) }) : [];
       const names = oneShot ? [] : allowedTools(role, r.target, [...tools.keys(), ...chatDefs.map(d => d.name)]);
       const specs = [
         ...definitions(names.filter(n => !chatTools?.hasChatTool(n) || isSpecialistTask), tools),
@@ -244,7 +246,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
         supportsImageInput: caps.supportsImageInput,
       });
       const threadKey = ephemeral ? null : chat
-        ? (role.kind === "executive" ? chat.segmentId : "direct-" + role.roleId)
+        ? (chatLane === "brain" ? `brain-${chat.segmentId}` : role.kind === "executive" ? chat.segmentId : "direct-" + role.roleId)
         : (r.missionId ? "mission-" + r.missionId + "-" + role.roleId : null);
       const binding = {
         run: r, companyId: store.getCompany().id, role, tools: names, oneShot, ephemeral, threadKey,
@@ -278,7 +280,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
             async invoke(ctx, name, args) {
               invokedTool = true;
               supervisor.heartbeat(r, "tool");
-              try { return await gateway.invoke(ctx, name, args); }
+              try { return await traceToolInvoke(events, r, role.title, frameSegment, name, args, () => gateway.invoke(ctx, name, args), chatLane); }
               finally {
                 if (!live.controller.signal.aborted && store.getRun(r.id).state === "running")
                   supervisor.heartbeat(r, "thinking");
@@ -289,7 +291,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
                 emittedDelta = true;
                 supervisor.heartbeat(r, "streaming");
               }
-              events.publish(r, "delta", text, role.title, frameSegment);
+              events.publish(r, "delta", text, role.title, frameSegment, chatLane);
             },
             accept(result) {
               checkAttempt(store, r);
@@ -301,11 +303,10 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
               if (chat && !ephemeral && piServices.sessions) {
                 const cwd = piServices.workspace?.resolvedDir();
                 const isDirectRole = role.kind !== "executive";
-                const sessionKey = (isDirectRole ? `direct-${role.roleId}` : chat.segmentId) as SegmentId;
-                piServices.sessions.recordTurn(sessionKey, chat.content, result.text, {
+                piServices.sessions.recordTurn(threadKey as SegmentId, chat.content, result.text, {
                   appendJsonl: true,
-                  assistantLabel: isDirectRole ? role.title : "派司",
-                  indexEntry: !isDirectRole,
+                  assistantLabel: chatLane === "brain" ? "派司总控大脑" : isDirectRole ? role.title : "派司",
+                  indexEntry: !isDirectRole && chatLane !== "brain",
                   ...(cwd ? { cwd } : {}),
                 });
               }
@@ -357,7 +358,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
       await piServices.chatTools?.finishRun(r.id).catch(() => {});
       if (store.getRun(r.id).state === "draining") store.markRunDrained(r.id, [...live.pending]);
       supervisor.settle(r);
-      events.publish(r, "settled", "", role.title, frameSegment);
+      events.publish(r, "settled", "", role.title, frameSegment, chatLane);
       if (r.target.kind === "chat") {
         const listeners = settledWaiters.get(r.target.messageId);
         if (listeners?.size) {
@@ -584,8 +585,8 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
   }
 
   return Object.freeze({
-    submitMessage, requestRevision, pauseMission, resumeMission, cancelMission: store.cancelMission,
-    scheduleMission: scheduleRoot, respondApproval, whenIdle, close, sweepWatchdog,
+    submitMessage, requestRevision, pauseMission, resumeMission, cancelMission: (id: MissionId, epoch: number) => { const root = store.cancelMission(id, epoch); publishMissionProgress(store, id, events.workProgress); return root; },
+    recentToolTraces: events.recentToolTraces, scheduleMission: scheduleRoot, respondApproval, whenIdle, close, sweepWatchdog,
     registerSessionControl, activeRun, abortRun, steerRun, followUpRun, onChatSettled,
     learn: (command: LearningCommand, signal?: AbortSignal) => learning.execute(command,
       card => waiters.get(card.id)?.(card), signal),

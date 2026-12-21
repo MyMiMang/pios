@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   ApprovalId, ArtifactId, CompanyEventEnvelope, CompanySetup, DepartmentId, ImportedFileRef,
-  MissionId, ModelPick, ModelRef, RoleId, RunId, RuntimeView, SegmentId, SettingsChange, WorkProgress,
+  MissionId, ModelPick, ModelRef, RoleId, RunId, RuntimeView, SettingsChange,
 } from "@pios/contracts";
 import { CHANNEL_CATALOG, deriveExecutiveModelCatalog, findCatalogModel, formatThinkingLabel } from "../api/catalog.ts";
 import { bootstrapConsoleHost } from "../api/client.ts";
@@ -13,7 +13,7 @@ import type {
   ConsoleProjection, HostGateStatus, NavView, SettingsTab, ThemePref,
 } from "../api/types.ts";
 import { makeClientId, readThemePref, resolveTheme, writeThemeToDom } from "./console-helpers.ts";
-import { useCoordinationActions } from "./useCoordinationActions.ts";
+import { useCoordinationState } from "./useCoordinationState.ts";
 import { useDemoActions } from "./useDemoActions.ts";
 import { isLearningTriggerEvent, useHostLiveSync } from "./useHostLiveSync.ts";
 import { useLearningActions } from "./useLearningActions.ts";
@@ -65,10 +65,7 @@ export function useConsoleApp() {
   const showToast = useCallback((msg: string) => {
     if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
     setToastMsg(msg);
-    toastTimerRef.current = window.setTimeout(() => {
-      setToastMsg(null);
-      toastTimerRef.current = null;
-    }, 3600);
+    toastTimerRef.current = window.setTimeout(() => { setToastMsg(null); toastTimerRef.current = null; }, 3600);
   }, []);
 
   const dismissToast = useCallback(() => {
@@ -84,16 +81,12 @@ export function useConsoleApp() {
     if (!silent) showToast(pref === "system" ? "外观已改为跟随系统" : (next === "dark" ? "已切换到深色外观" : "已切换到浅色外观"));
   }, [showToast]);
 
-  const toggleLightDark = useCallback(() => {
-    setTheme(resolvedTheme === "dark" ? "light" : "dark");
-  }, [resolvedTheme, setTheme]);
+  const toggleLightDark = useCallback(() => setTheme(resolvedTheme === "dark" ? "light" : "dark"), [resolvedTheme, setTheme]);
 
   useEffect(() => {
     if (!window.matchMedia) return;
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
-    const onChange = () => {
-      if (readThemePref() === "system") setResolvedTheme(writeThemeToDom("system"));
-    };
+    const onChange = () => { if (readThemePref() === "system") setResolvedTheme(writeThemeToDom("system")); };
     mq.addEventListener("change", onChange);
     return () => mq.removeEventListener("change", onChange);
   }, []);
@@ -136,24 +129,15 @@ export function useConsoleApp() {
     if (!transport) return;
     try {
       const proj = transport.refreshScenes ? await transport.refreshScenes() : await transport.load();
-      setData(proj);
-      syncSelectionDefaults(proj);
-    } catch {
-      // Keep current view if transient scene refresh fails.
-    }
+      setData(proj); syncSelectionDefaults(proj);
+    } catch { /* Keep current view if transient scene refresh fails. */ }
   }, [transport, syncSelectionDefaults]);
 
   const handleApiError = useCallback(async (err: unknown) => {
     if (isConsoleApiError(err)) {
       showToast(err.userMessage);
       if (err.needsRefresh && transport) {
-        try {
-          const fresh = await transport.load();
-          setData(fresh);
-          syncSelectionDefaults(fresh);
-        } catch {
-          // Ignore follow-up refresh error.
-        }
+        try { const fresh = await transport.load(); setData(fresh); syncSelectionDefaults(fresh); } catch { /* ignore */ }
       }
       return;
     }
@@ -165,35 +149,38 @@ export function useConsoleApp() {
     const status = await bootstrapConsoleHost();
     setGate(status);
     if (status.state === "ready") {
-      try {
-        const proj = await status.transport.load();
-        setData(proj);
-        syncSelectionDefaults(proj);
-      } catch (err) {
-        setGate({ state: "blocked" });
-        if (isConsoleApiError(err)) showToast(err.userMessage);
-      }
+      try { const proj = await status.transport.load(); setData(proj); syncSelectionDefaults(proj); }
+      catch (err) { setGate({ state: "blocked" }); if (isConsoleApiError(err)) showToast(err.userMessage); }
     }
   }, [syncSelectionDefaults, showToast]);
 
-  useEffect(() => {
-    void verifyHost();
-  }, [verifyHost]);
+  useEffect(() => { void verifyHost(); }, [verifyHost]);
 
   const cliChangedHandlerRef = useRef<() => Promise<void>>(async () => {});
   const driverChangedHandlerRef = useRef<() => Promise<void>>(async () => {});
   const runtimeChangedHandlerRef = useRef<() => Promise<void>>(async () => {});
   const hindsightChangedHandlerRef = useRef<() => Promise<void>>(async () => {});
   const chatApprovalHandlerRef = useRef<() => Promise<void>>(async () => {});
-  const workProgressHandlerRef = useRef<(work: WorkProgress, seg: SegmentId) => void>(() => {});
   const refreshSegmentsRef = useRef<() => Promise<unknown>>(async () => {});
+
+  const missionSignature = useMemo(
+    () => (data?.snapshot.missions ?? []).map(m => `${m.id}:${m.controlState}:${m.epoch}`).join("|"),
+    [data?.snapshot.missions],
+  );
+  const coordination = useCoordinationState({
+    transport,
+    initialized: Boolean(data?.initialized),
+    segmentId: data?.snapshot.company.segmentId ?? null,
+    missionSignature,
+    showToast,
+    handleApiError,
+  });
 
   const permissions = usePermissionsActions({
     transport: data?.initialized ? transport : null,
     identity,
     showToast,
     onApplied: async isCurrent => {
-      // Host load includes both tools.policy.get and tools.capabilities.
       if (transport?.mode === "host") await refreshProjection(undefined, isCurrent);
     },
   });
@@ -214,7 +201,8 @@ export function useConsoleApp() {
     onDesktopChanged: desktop.handleChanged,
     onPermissionsChanged: permissions.handleChanged,
     onChatApproval: () => chatApprovalHandlerRef.current(),
-    onWorkProgress: (w, s) => workProgressHandlerRef.current(w, s),
+    onToolTrace: coordination.handleToolTrace,
+    onWorkProgress: coordination.handleWorkProgress,
   });
 
   const executiveChannels = data?.runtimeView
@@ -225,19 +213,14 @@ export function useConsoleApp() {
     if (!transport?.initializeCompany) return false;
     try {
       const next = await transport.initializeCompany(setup);
-      setData(next);
-      syncSelectionDefaults(next);
+      setData(next); syncSelectionDefaults(next);
       showToast("派司已准备就绪，直接聊天吧");
       return true;
-    } catch (err) {
-      await handleApiError(err);
-      return false;
-    }
+    } catch (err) { await handleApiError(err); return false; }
   }, [transport, syncSelectionDefaults, showToast, handleApiError]);
 
   const changeRuntimeSettings = useCallback(async (
-    change: SettingsChange,
-    successMsg?: string,
+    change: SettingsChange, successMsg?: string,
   ): Promise<RuntimeView | null> => {
     if (!transport?.changeSettings) return null;
     try {
@@ -245,42 +228,26 @@ export function useConsoleApp() {
       setData(next);
       if (successMsg) showToast(successMsg);
       return next.runtimeView;
-    } catch (err) {
-      await handleApiError(err);
-      return null;
-    }
+    } catch (err) { await handleApiError(err); return null; }
   }, [transport, showToast, handleApiError]);
 
   const updateAllowedModels = useCallback(async (models: readonly ModelRef[]): Promise<boolean> => {
     if (!transport?.updateAllowedModels || !data) return false;
     try {
-      const next = await transport.updateAllowedModels(models, data.snapshot.company.rulesEpoch);
-      setData(next);
+      setData(await transport.updateAllowedModels(models, data.snapshot.company.rulesEpoch));
       showToast("已启用模型范围已更新");
       return true;
-    } catch (err) {
-      await handleApiError(err);
-      return false;
-    }
+    } catch (err) { await handleApiError(err); return false; }
   }, [transport, data, showToast, handleApiError]);
 
   const configureExecutive = useCallback(async (selection: ModelPick) => {
     if (!transport || !data) return;
     try {
-      const next = await transport.dispatch({
-        kind: "executive.configure",
-        expectedRev: data.snapshot.executive.rev,
-        selection,
-      });
-      setData(next);
+      setData(await transport.dispatch({ kind: "executive.configure", expectedRev: data.snapshot.executive.rev, selection }));
       const { model } = findCatalogModel(executiveChannels, selection.provider, selection.model);
-      const label = selection.thinking
-        ? `${model.shortName}（${formatThinkingLabel(selection.thinking)}思考）`
-        : model.shortName;
+      const label = selection.thinking ? `${model.shortName}（${formatThinkingLabel(selection.thinking)}思考）` : model.shortName;
       showToast(`派司已换为「${label}」，只对后面的新对话生效`);
-    } catch (err) {
-      await handleApiError(err);
-    }
+    } catch (err) { await handleApiError(err); }
   }, [transport, data, executiveChannels, showToast, handleApiError]);
 
   const submitChat = useCallback(async (
@@ -361,44 +328,33 @@ export function useConsoleApp() {
   }, [transport, showToast, handleApiError]);
 
   const pauseMission = useCallback(async (missionId: MissionId) => {
-    if (!transport || !data) return;
-    const mission = data.snapshot.missions.find(m => m.id === missionId);
-    if (!mission) return;
+    const mission = data?.snapshot.missions.find(m => m.id === missionId);
+    if (!transport || !mission) return;
     try {
       const next = await transport.dispatch({ kind: "mission.pause", missionId, expectedEpoch: mission.epoch });
-      setData(next);
-      syncSelectionDefaults(next);
+      setData(next); syncSelectionDefaults(next);
       const updated = next.snapshot.missions.find(m => m.id === missionId);
       showToast(updated?.controlState === "pausing" ? `正在安全停下「${mission.title}」…` : `已暂停「${mission.title}」`);
-    } catch (err) {
-      await handleApiError(err);
-    }
+    } catch (err) { await handleApiError(err); }
   }, [transport, data, syncSelectionDefaults, showToast, handleApiError]);
 
   const resumeMission = useCallback(async (missionId: MissionId) => {
-    if (!transport || !data) return;
-    const mission = data.snapshot.missions.find(m => m.id === missionId);
-    if (!mission) return;
+    const mission = data?.snapshot.missions.find(m => m.id === missionId);
+    if (!transport || !mission) return;
     try {
       setData(await transport.dispatch({ kind: "mission.resume", missionId, expectedEpoch: mission.epoch }));
       showToast(`已恢复「${mission.title}」`);
-    } catch (err) {
-      await handleApiError(err);
-    }
+    } catch (err) { await handleApiError(err); }
   }, [transport, data, showToast, handleApiError]);
 
   const cancelMission = useCallback(async (missionId: MissionId) => {
-    if (!transport?.cancelMission || !data) return;
-    const mission = data.snapshot.missions.find(m => m.id === missionId);
-    if (!mission) return;
+    const mission = data?.snapshot.missions.find(m => m.id === missionId);
+    if (!transport?.cancelMission || !mission) return;
     try {
       const next = await transport.cancelMission(missionId, mission.epoch);
-      setData(next);
-      syncSelectionDefaults(next);
+      setData(next); syncSelectionDefaults(next);
       showToast(`已取消「${mission.title}」`);
-    } catch (err) {
-      await handleApiError(err);
-    }
+    } catch (err) { await handleApiError(err); }
   }, [transport, data, syncSelectionDefaults, showToast, handleApiError]);
 
   const confirmEffects = useCallback(async (missionId: MissionId, runId: RunId, expectedEpoch: number, note: string) => {
@@ -406,86 +362,53 @@ export function useConsoleApp() {
     try {
       setData(await transport.confirmEffects(missionId, runId, expectedEpoch, note.trim()));
       showToast("已记下你的核实结果，现在可以决定继续做或取消这件事");
-    } catch (err) {
-      await handleApiError(err);
-    }
+    } catch (err) { await handleApiError(err); }
   }, [transport, showToast, handleApiError]);
 
   const respondApproval = useCallback(async (approvalId: ApprovalId, approve: boolean, answer?: string) => {
-    if (!transport || !data) return;
-    const card = data.approvals.find(w => w.id === approvalId);
-    if (!card) return;
+    const card = data?.approvals.find(w => w.id === approvalId);
+    if (!transport || !card) return;
     try {
       const isQuestionAnswer = card.kind === "question" && approve;
-      if (isQuestionAnswer && !answer?.trim()) {
-        showToast("请先输入你的回答再发送");
-        return;
-      }
+      if (isQuestionAnswer && !answer?.trim()) { showToast("请先输入你的回答再发送"); return; }
       const next = await transport.dispatch({
         kind: "decision.respond",
         response: isQuestionAnswer
-          ? {
-              id: approvalId, expectedEpoch: card.missionEpoch, targetRev: card.targetRev,
-              actionDigest: card.actionDigest, decision: "answer", answer: answer!.trim(),
-            }
-          : {
-              id: approvalId, expectedEpoch: card.missionEpoch, targetRev: card.targetRev,
-              actionDigest: card.actionDigest, decision: approve ? "approve" : "reject",
-            },
+          ? { id: approvalId, expectedEpoch: card.missionEpoch, targetRev: card.targetRev, actionDigest: card.actionDigest, decision: "answer", answer: answer!.trim() }
+          : { id: approvalId, expectedEpoch: card.missionEpoch, targetRev: card.targetRev, actionDigest: card.actionDigest, decision: approve ? "approve" : "reject" },
       });
-      setData(next);
-      syncSelectionDefaults(next);
+      setData(next); syncSelectionDefaults(next);
       showToast(isQuestionAnswer ? "已把你的回答转给团队" : (approve ? "已允许这一次" : "已按你的意思拒绝"));
-    } catch (err) {
-      await handleApiError(err);
-    }
+    } catch (err) { await handleApiError(err); }
   }, [transport, data, syncSelectionDefaults, showToast, handleApiError]);
 
   const acceptArtifact = useCallback(async (id: ArtifactId, note: string) => {
     if (!transport?.acceptArtifact) return;
-    try {
-      setData(await transport.acceptArtifact(id, note.trim() || "已确认验收"));
-      showToast("已记下你的验收确认");
-    } catch (err) {
-      await handleApiError(err);
-    }
+    try { setData(await transport.acceptArtifact(id, note.trim() || "已确认验收")); showToast("已记下你的验收确认"); }
+    catch (err) { await handleApiError(err); }
   }, [transport, showToast, handleApiError]);
 
   const exportArtifact = useCallback(async (id: ArtifactId, title: string, mediaType: string) => {
     if (!transport) return;
-    if (transport.mode === "demo" || !transport.exportArtifact) {
-      showToast(`已导出 ${title} 到本地下载文件夹`);
-      return;
-    }
+    if (transport.mode === "demo" || !transport.exportArtifact) { showToast(`已导出 ${title} 到本地下载文件夹`); return; }
     try {
       const file = await transport.exportArtifact(id);
       const res = await saveBase64File(title, mediaType, file.data);
       if (res.saved) showToast(res.path ? `已导出到 ${res.path}` : `已导出 ${title}`);
       else if (!res.cancelled) showToast(`导出 ${title} 失败，请稍后重试`);
-    } catch (err) {
-      await handleApiError(err);
-    }
+    } catch (err) { await handleApiError(err); }
   }, [transport, showToast, handleApiError]);
 
   const pauseAll = useCallback(async () => {
     if (!transport) return;
-    try {
-      setData(await transport.pauseAll());
-      setModal(null);
-      showToast("已发出全部暂停指令");
-    } catch (err) {
-      await handleApiError(err);
-    }
+    try { setData(await transport.pauseAll()); setModal(null); showToast("已发出全部暂停指令"); }
+    catch (err) { await handleApiError(err); }
   }, [transport, showToast, handleApiError]);
 
   const resumeAll = useCallback(async () => {
     if (!transport) return;
-    try {
-      setData(await transport.resumeAll());
-      showToast("已恢复全部工作");
-    } catch (err) {
-      await handleApiError(err);
-    }
+    try { setData(await transport.resumeAll()); showToast("已恢复全部工作"); }
+    catch (err) { await handleApiError(err); }
   }, [transport, showToast, handleApiError]);
 
   const demoActions = useDemoActions({
@@ -567,18 +490,13 @@ export function useConsoleApp() {
   const phase3 = usePhase3Actions({
     transport, initialized: Boolean(data?.initialized), data, activeStreams, setData, syncSelectionDefaults, showToast, handleApiError,
   });
-  const coordination = useCoordinationActions({
-    transport, initialized: Boolean(data?.initialized), segmentId: data?.snapshot.company.segmentId ?? null,
-    setData, syncSelectionDefaults, showToast, handleApiError,
-  });
-  workProgressHandlerRef.current = coordination.onWorkProgressFrame;
 
   const openImportInFiles = useCallback((importId: string) => {
     setFilesTab("imports"); setSelectedImportId(importId); setView("files"); setMobileDetailOpen(true);
   }, []);
 
   return {
-    gate, data, activeStreams, executiveChannels, memorySyncSeq, learning, modelWorkbench, toolsAdmin, hindsight, permissions, desktop, piSession, piSettings, phase3, coordination,
+    gate, data, activeStreams, coordination, toolTraces: coordination.toolTraces, executiveChannels, memorySyncSeq, learning, modelWorkbench, toolsAdmin, hindsight, permissions, desktop, piSession, piSettings, phase3,
     view, setView, settingsOpen, setSettingsOpen, settingsTab, setSettingsTab,
     drawerOpen, setDrawerOpen, exampleMenuOpen, setExampleMenuOpen,
     selectedRoleId, setSelectedRoleId, selectedArtifactId, setSelectedArtifactId,

@@ -15,24 +15,12 @@ import { requestFullAccessFocus } from "./state/full-access-focus.ts";
 import { StartupGate } from "./components/StartupGate.tsx";
 import { useConsoleApp } from "./state/useConsoleApp.ts";
 
-const SettingsWorkbench = lazy(() =>
-  import("./components/SettingsWorkbench.tsx").then(m => ({ default: m.SettingsWorkbench })),
-);
-const DepartmentsView = lazy(() =>
-  import("./components/DepartmentsView.tsx").then(m => ({ default: m.DepartmentsView })),
-);
-const DepartmentManageDialogs = lazy(() =>
-  import("./components/DepartmentManageDialogs.tsx").then(m => ({ default: m.DepartmentManageDialogs })),
-);
-const FilesView = lazy(() =>
-  import("./components/FilesView.tsx").then(m => ({ default: m.FilesView })),
-);
-const GrowthView = lazy(() =>
-  import("./components/GrowthView.tsx").then(m => ({ default: m.GrowthView })),
-);
-const OnboardingView = lazy(() =>
-  import("./components/OnboardingView.tsx").then(m => ({ default: m.OnboardingView })),
-);
+const SettingsWorkbench = lazy(() => import("./components/SettingsWorkbench.tsx").then(m => ({ default: m.SettingsWorkbench })));
+const DepartmentsView = lazy(() => import("./components/DepartmentsView.tsx").then(m => ({ default: m.DepartmentsView })));
+const DepartmentManageDialogs = lazy(() => import("./components/DepartmentManageDialogs.tsx").then(m => ({ default: m.DepartmentManageDialogs })));
+const FilesView = lazy(() => import("./components/FilesView.tsx").then(m => ({ default: m.FilesView })));
+const GrowthView = lazy(() => import("./components/GrowthView.tsx").then(m => ({ default: m.GrowthView })));
+const OnboardingView = lazy(() => import("./components/OnboardingView.tsx").then(m => ({ default: m.OnboardingView })));
 
 const ORG_MODAL_KINDS = new Set(["createDept", "hire", "editRole", "retireRole", "archiveDept"]);
 const VIEW_FALLBACK = <div className="view-loading" role="status">正在加载界面…</div>;
@@ -107,9 +95,10 @@ export function App() {
 
   const pendingCount = data.approvals.filter(a => a.state === "pending").length;
   const activeMissionCount = data.snapshot.missions.filter(m => m.controlState === "active").length;
-  const pendingLearnCount = isDemo
+  const pendingLearnCount = (isDemo
     ? data.learnings.filter(l => l.status === "pending").length
-    : (data.evolution?.proposals.filter(p => p.status === "proposed" || p.status === "verified").length ?? 0);
+    : (data.evolution?.proposals.filter(p => p.status === "proposed" || p.status === "verified").length ?? 0)
+  ) + app.coordination.pendingDesignCount;
   const awaitingTakeoverRoles = Object.values(data.scenes).filter(s => s.awaitingTakeover);
   const awaitingTakeoverCount = awaitingTakeoverRoles.length;
 
@@ -383,9 +372,17 @@ export function App() {
                   isDemo={isDemo}
                   data={data}
                   activeStreams={app.activeStreams}
+                  toolTraces={app.toolTraces}
+                  workProgress={app.coordination.workProgress}
+                  dismissedWorkKeys={app.coordination.dismissedWorkKeys}
+                  onCancelAsyncTask={app.coordination.cancelAsyncTask}
+                  onDismissWorkItem={app.coordination.dismissWorkItem}
+                  onGoDepartments={() => {
+                    app.setView("departments");
+                    if (!isDemo) void app.refreshScenes();
+                  }}
                   piSession={app.piSession}
                   phase3={app.phase3}
-                  coordination={app.coordination}
                   channels={app.executiveChannels}
                   prompts={app.piSettings.prompts}
                   replyMissionId={app.replyMissionId}
@@ -402,20 +399,16 @@ export function App() {
                   onConfirmEffects={(mId, rId, ep, note) => void app.confirmEffects(mId, rId, ep, note)}
                   onRespondApproval={(id, ok, ans) => void app.respondApproval(id, ok, ans)}
                   onPeekSpecialist={roleId => {
-                    app.setSelectedRoleId(roleId);
-                    app.setView("departments");
-                    app.setMobileDetailOpen(true);
+                    app.setSelectedRoleId(roleId); app.setView("departments"); app.setMobileDetailOpen(true);
                     if (!isDemo) void app.refreshScenes();
                   }}
                   onGoFiles={() => {
-                    app.setFilesTab("artifacts");
-                    app.setView("files");
+                    app.setFilesTab("artifacts"); app.setView("files");
                     if (!isDemo) void app.refreshProjection();
                   }}
                   onSetReplyMission={app.setReplyMissionId}
                   onOpenModelSettings={() => {
-                    app.setSettingsTab("models");
-                    app.setSettingsOpen(true);
+                    app.setSettingsTab("models"); app.setSettingsOpen(true);
                     if (!isDemo) void app.refreshProjection();
                   }}
                   onOpenTeamPlan={draft => app.setModal({ kind: "createDept", initialDraft: draft })}
@@ -430,16 +423,17 @@ export function App() {
                     fullAccessEnabled={Boolean(!app.permissions.unconfirmed && app.permissions.full?.enabled)}
                     data={data}
                     activeStreams={app.activeStreams}
+                    toolTraces={app.toolTraces}
+                    coordination={app.coordination}
+                    piSession={app.piSession}
                     phase3={app.phase3}
                     channels={app.executiveChannels}
                     selectedRoleId={app.selectedRoleId}
                     mobileDetailOpen={app.mobileDetailOpen}
                     browserBusyRunId={app.browserBusyRunId}
                     browserReleaseNotice={app.browserReleaseNotice}
-                    onSelectRole={roleId => {
-                      app.setSelectedRoleId(roleId);
-                      app.setMobileDetailOpen(true);
-                    }}
+                    onSelectRole={roleId => { app.setSelectedRoleId(roleId); app.setMobileDetailOpen(true); }}
+                    onOpenMobileDetail={() => app.setMobileDetailOpen(true)}
                     onMobileBack={() => app.setMobileDetailOpen(false)}
                     onOpenCreateDept={() => app.setModal({ kind: "createDept" })}
                     onOpenHire={deptId => app.setModal({ kind: "hire", departmentId: deptId })}
@@ -452,6 +446,10 @@ export function App() {
                     onHostRelease={roleId => void app.releaseHostBrowser(roleId)}
                     onFetchBrowserFrame={app.toolsAdmin.getBrowserFrame}
                     onUpdateBrowser={(roleId, patch) => void app.updateBrowserScene(roleId, patch)}
+                    onImportLocalFile={app.toolsAdmin.importLocalFile}
+                    onRemoveImport={app.toolsAdmin.removeImportFile}
+                    onOpenModelSettings={() => { app.setSettingsTab("models"); app.setSettingsOpen(true); }}
+                    onShowToast={app.showToast}
                   />
                 </Suspense>
               )}
@@ -497,7 +495,10 @@ export function App() {
                     data={data}
                     hostLearning={app.learning}
                     phase3={app.phase3}
-                    coordination={app.coordination}
+                    diagnoses={app.coordination.diagnoses}
+                    diagnosisBusyId={app.coordination.diagnosisBusyId}
+                    onReviewDiagnosis={app.coordination.reviewDiagnosis}
+                    onRefreshDiagnoses={app.coordination.refreshDiagnoses}
                     onSetLearningStatus={(id, st) => void app.setLearningStatus(id, st)}
                     onTestLearning={id => void app.testLearning(id)}
                     onAddRule={txt => void app.addRule(txt)}

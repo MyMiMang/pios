@@ -110,7 +110,8 @@ export function getConsoleSnapshot(l: Ledger): ConsoleSnapshot {
     replies: all(l, `SELECT * FROM run_outputs WHERE message_id IN
       (SELECT id FROM inbox_messages WHERE segment_id=? ORDER BY rowid DESC LIMIT 100) ORDER BY rowid`,
     org.segmentId).map(outputRow),
-    messages: all(l, `SELECT * FROM inbox_messages WHERE segment_id=? ORDER BY rowid DESC LIMIT 100`,
+    messages: all(l, `SELECT m.*,c.lane FROM inbox_messages m LEFT JOIN chat_lanes c ON c.message_id=m.id
+      WHERE m.segment_id=? ORDER BY m.rowid DESC LIMIT 100`,
       org.segmentId).reverse().map(messageRow),
     missions: all(l, "SELECT * FROM missions WHERE control_state NOT IN ('completed','cancelled') ORDER BY rowid DESC").map(missionRow),
     tasks: all(l, taskQuery + ` JOIN missions m ON m.id=t.mission_id

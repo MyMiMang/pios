@@ -1,6 +1,6 @@
 import type {
   ChatApprovalCard, CliChannelKind, MessageId, MissionId, Run, RunFrame, RunId, SegmentId, StreamFrame, StreamPage,
-  WorkProgress,
+  ChatLane, ToolTraceFrame, ToolTraceQuery, ToolTraceRecord, WorkProgress,
 } from "../../packages/contracts/src/index.ts";
 import { RuntimeError } from "../../packages/runtime/src/index.ts";
 
@@ -11,14 +11,16 @@ export function createStream(bootId: string) {
     return () => { listeners.delete(ready); };
   }
   const frames: StreamFrame[] = [];
+  const traces = new Map<string, ToolTraceRecord>();
   let seq = 0, size = 0;
-  function publish(run: Run, kind: RunFrame["kind"], text = "", roleTitle?: string, segmentId?: SegmentId | null) {
+  function publish(run: Run, kind: RunFrame["kind"], text = "", roleTitle?: string, segmentId?: SegmentId | null, chatLane?: ChatLane) {
     append({
       seq: ++seq, runId: run.id, attempt: run.attempt, missionId: run.missionId, kind, text,
       messageId: run.target.kind === "chat" ? run.target.messageId : null,
       roleId: run.roleId,
       ...(roleTitle ? { roleTitle } : {}),
       ...(segmentId !== undefined ? { segmentId } : {}),
+      ...(chatLane !== undefined ? { chatLane } : {}),
     });
   }
   // Also works before a company has been initialized. No account or authentication details in the stream.
@@ -54,10 +56,63 @@ export function createStream(bootId: string) {
       messageId: meta?.messageId ?? null, attempt: meta?.attempt ?? 0, text: "",
     });
   }
+  function toolTrace(
+    run: Run,
+    payload: Readonly<{
+      kind: ToolTraceFrame["kind"];
+      callId: string;
+      tool: string;
+      argsSummary: string;
+      status: ToolTraceFrame["status"];
+      outputPreview?: string;
+      durationMs?: number;
+      roleTitle?: string;
+      segmentId?: SegmentId | null;
+      chatLane?: ChatLane;
+    }>,
+  ) {
+    const frame: ToolTraceFrame = {
+      seq: ++seq,
+      kind: payload.kind,
+      runId: run.id,
+      attempt: run.attempt,
+      missionId: run.missionId,
+      messageId: run.target.kind === "chat" ? run.target.messageId : null,
+      roleId: run.roleId,
+      ...(payload.roleTitle ? { roleTitle: payload.roleTitle } : {}),
+      ...(payload.segmentId !== undefined ? { segmentId: payload.segmentId } : {}),
+      ...(payload.chatLane !== undefined ? { chatLane: payload.chatLane } : {}),
+      callId: payload.callId,
+      tool: payload.tool,
+      argsSummary: payload.argsSummary,
+      status: payload.status,
+      ...(payload.outputPreview !== undefined ? { outputPreview: payload.outputPreview } : {}),
+      ...(payload.durationMs !== undefined ? { durationMs: payload.durationMs } : {}),
+      text: "",
+    };
+    const startedAt = traces.get(frame.callId)?.startedAt ?? Date.now() - (frame.durationMs ?? 0);
+    traces.set(frame.callId, Object.freeze({ ...frame, startedAt }));
+    if (traces.size > 400) traces.delete(traces.keys().next().value!);
+    append(frame);
+  }
+  function recentToolTraces(filter: ToolTraceQuery = {}): readonly ToolTraceRecord[] {
+    const limit = filter.limit ?? 80;
+    if (!Number.isSafeInteger(limit) || limit < 1) throw new RuntimeError("invalid_trace_limit", "bad_request");
+    return [...traces.values()].filter(frame =>
+      (filter.roleId == null || frame.roleId === filter.roleId) &&
+      (filter.messageId == null || frame.messageId === filter.messageId) &&
+      (filter.missionId == null || frame.missionId === filter.missionId),
+    ).slice(-Math.min(limit, 200));
+  }
   function append(frame: StreamFrame) {
     frames.push(Object.freeze(frame));
-    size += frame.text.length;
-    while (size > 524_288 || frames.length > 2048) size -= frames.shift()!.text.length;
+    size += frame.text.length + (frame.kind === "tool.start" || frame.kind === "tool.end"
+      ? frame.argsSummary.length + (frame.outputPreview?.length ?? 0) : 0);
+    while (size > 524_288 || frames.length > 2048) {
+      const removed = frames.shift()!;
+      size -= removed.text.length + (removed.kind === "tool.start" || removed.kind === "tool.end"
+        ? removed.argsSummary.length + (removed.outputPreview?.length ?? 0) : 0);
+    }
     for (const ready of listeners) queueMicrotask(ready);
   }
   function after(cursor: number, limit = 100, previousBoot = bootId): StreamPage {
@@ -69,6 +124,6 @@ export function createStream(bootId: string) {
   }
   return Object.freeze({
     publish, after, onFrame, cliChanged, driverChanged, runtimeChanged, hindsightChanged,
-    desktopChanged, permissionsChanged, chatApproval, workProgress,
+    desktopChanged, permissionsChanged, chatApproval, workProgress, toolTrace, recentToolTraces,
   });
 }

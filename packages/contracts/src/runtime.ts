@@ -163,8 +163,17 @@ export type RunFrame = Readonly<{
   seq: number; runId: RunId; attempt: number; missionId: MissionId | null; messageId: MessageId | null;
   kind: "started" | "delta" | "settled"; text: string;
   readonly roleId?: RoleId; readonly roleTitle?: string; readonly segmentId?: SegmentId | null;
+  readonly chatLane?: import("./coordination.ts").ChatLane;
 }>;
-export type StreamFrame = RunFrame | WorkFrame | Readonly<{
+export type ToolTraceFrame = Readonly<{
+  seq: number; kind: "tool.start" | "tool.end";
+  runId: RunId; attempt: number; missionId: MissionId | null; messageId: MessageId | null;
+  roleId: RoleId; readonly roleTitle?: string; readonly segmentId?: SegmentId | null;
+  readonly chatLane?: import("./coordination.ts").ChatLane;
+  callId: string; tool: string; argsSummary: string; status: "running" | "ok" | "error";
+  readonly outputPreview?: string; readonly durationMs?: number; text: "";
+}>;
+export type StreamFrame = RunFrame | ToolTraceFrame | WorkFrame | Readonly<{
   seq: number; kind: "runtime.changed"; channel: string;
   runId: null; attempt: 0; missionId: null; messageId: null; text: "";
 }> | Readonly<{

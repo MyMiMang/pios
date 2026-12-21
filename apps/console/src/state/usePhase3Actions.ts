@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import type {
-  AssistantVaultEntryInput, AssistantVaultEntryView, EvolutionEffectView, ExtChannelInput, ExtChannelView,
-  MessageId, RoleId, RoutineInput, RoutineView, VoiceConfigPatch, VoiceConfigView,
+  AssistantVaultEntryInput, AssistantVaultEntryView, ChatLane, EvolutionEffectView, ExtChannelInput, ExtChannelView,
+  ImportedFileRef, MessageId, RoleId, RoutineInput, RoutineView, VoiceConfigPatch, VoiceConfigView,
 } from "@pios/contracts";
 import { formatRunFailureText, isCancelledRun } from "../api/chat-format.ts";
 import { isConsoleApiError } from "../api/ipc-errors.ts";
@@ -12,8 +12,10 @@ import type { ActionResult } from "./usePiSettingsActions.ts";
 export interface DirectChatTurn {
   readonly id: string;
   readonly roleId: RoleId;
+  readonly chatLane?: ChatLane;
   readonly messageId: MessageId | null;
   readonly prompt: string;
+  readonly importedFileNames?: readonly string[];
   readonly reply: string | null;
   readonly errorText?: string | null;
   readonly isError?: boolean;
@@ -475,31 +477,50 @@ export function usePhase3Actions({
     roleId: RoleId,
     roleTitle: string,
     text: string,
+    options?: {
+      readonly importedFiles?: readonly ImportedFileRef[];
+      readonly chatLane?: ChatLane;
+    },
   ): Promise<boolean> => {
     const clean = text.trim();
-    if (!transport || !clean || directSendingRoleId !== null) return false;
+    const imports = options?.importedFiles ?? [];
+    if (!transport || (!clean && imports.length === 0) || directSendingRoleId !== null) return false;
+    const content = clean || "请查看我附带的文件或图片";
+    const importNames = imports.map(f => f.name);
+    const lane = options?.chatLane;
     setDirectSendingRoleId(roleId);
     const localId = `direct-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     try {
       if (transport.mode === "demo" || !transport.submitMessage) {
-        const reply = `收到，我是「${roleTitle}」。关于「${clean.slice(0, 48)}${clean.length > 48 ? "…" : ""}」，我已记下并结合手头职责优先核对，有进展会第一时间同步在这里。`;
+        const reply = lane === "brain"
+          ? `总控大脑已收到你的直接指令：「${content.slice(0, 48)}${content.length > 48 ? "…" : ""}」。我已结合全局项目与各小组状态完成梳理，如需立项或跨组调度随时告诉我。`
+          : `收到，我是「${roleTitle}」。关于「${content.slice(0, 48)}${content.length > 48 ? "…" : ""}」，我已记下并结合手头职责优先核对，有进展会第一时间同步在这里。`;
         setDirectTurns(prev => [
-          ...prev.slice(-29),
-          { id: localId, roleId, messageId: null, prompt: clean, reply, createdAt: Date.now(), pending: false },
+          ...prev.slice(-49),
+          {
+            id: localId, roleId, ...(lane ? { chatLane: lane } : {}), messageId: null, prompt: content,
+            ...(importNames.length > 0 ? { importedFileNames: importNames } : {}),
+            reply, createdAt: Date.now(), pending: false,
+          },
         ]);
-        showToast(`已向「${roleTitle}」发送直聊消息`);
+        showToast(lane === "brain" ? "已发送给总控大脑" : `已向「${roleTitle}」发送直聊消息`);
         return true;
       }
       const res = await transport.submitMessage({
         clientId: makeClientId(),
-        content: clean,
-        targetRoleId: roleId,
+        content,
+        ...(lane ? { chatLane: lane } : { targetRoleId: roleId }),
+        ...(imports.length > 0 ? { importedFiles: imports } : {}),
       });
       setData(res.projection);
       syncSelectionDefaults(res.projection);
       setDirectTurns(prev => [
-        ...prev.slice(-29),
-        { id: localId, roleId, messageId: res.receipt.id, prompt: clean, reply: null, createdAt: Date.now(), pending: true },
+        ...prev.slice(-49),
+        {
+          id: localId, roleId, ...(lane ? { chatLane: lane } : {}), messageId: res.receipt.id, prompt: content,
+          ...(importNames.length > 0 ? { importedFileNames: importNames } : {}),
+          reply: null, createdAt: Date.now(), pending: true,
+        },
       ]);
       return true;
     } catch (err) {

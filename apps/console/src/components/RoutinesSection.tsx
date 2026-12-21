@@ -1,10 +1,86 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { RoleId, RoutineInput, RoutineSchedule, RoutineView } from "@pios/contracts";
 import type { Phase3Actions } from "../state/usePhase3Actions.ts";
+import { ChevronDownIcon } from "./Icons.tsx";
 
 export interface RoutineRoleOption {
   readonly id: RoleId;
   readonly label: string;
+}
+
+interface PickerOption {
+  readonly value: string;
+  readonly label: string;
+}
+
+function CustomOptionPicker({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  readonly label: string;
+  readonly value: string;
+  readonly options: readonly PickerOption[];
+  readonly onChange: (next: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const current = options.find(o => o.value === value) ?? options[0];
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (wrapRef.current && e.target instanceof Node && !wrapRef.current.contains(e.target)) {
+        setOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  return (
+    <div className="custom-picker-wrap" ref={wrapRef}>
+      <button
+        type="button"
+        className="custom-picker-btn"
+        aria-label={label}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        onClick={() => setOpen(v => !v)}
+      >
+        <span className="custom-picker-label">{current?.label ?? ""}</span>
+        <ChevronDownIcon />
+      </button>
+      {open && (
+        <div className="custom-picker-menu scroller" role="listbox" aria-label={label}>
+          {options.map(opt => (
+            <button
+              key={opt.value}
+              type="button"
+              role="option"
+              aria-selected={opt.value === value}
+              className={`custom-picker-item${opt.value === value ? " is-selected" : ""}`}
+              onClick={() => {
+                onChange(opt.value);
+                setOpen(false);
+              }}
+            >
+              <span>{opt.label}</span>
+              {opt.value === value && <span aria-hidden="true">✓</span>}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
 }
 
 interface RoutinesSectionProps {
@@ -233,18 +309,22 @@ export function RoutinesSection({ phase3, roleOptions }: RoutinesSectionProps) {
             ) : (
               <>
                 {schedKind === "weekly" && (
-                  <label className="field-label" style={{ flex: 1 }}>
+                  <div className="field-label" style={{ flex: 1 }}>
                     <span>星期</span>
-                    <select
-                      className="text-input"
-                      value={weekday}
-                      onChange={e => setWeekday(Number(e.target.value))}
-                    >
+                    <div className="seg-group" role="group" aria-label="选择星期">
                       {WEEKDAY_LABELS.map((lbl, idx) => (
-                        <option key={lbl} value={idx}>{lbl}</option>
+                        <button
+                          key={lbl}
+                          type="button"
+                          className="seg-btn"
+                          aria-pressed={weekday === idx}
+                          onClick={() => setWeekday(idx)}
+                        >
+                          {lbl}
+                        </button>
                       ))}
-                    </select>
-                  </label>
+                    </div>
+                  </div>
                 )}
                 <label className="field-label" style={{ flex: 1 }}>
                   <span>触发时间</span>
@@ -260,32 +340,30 @@ export function RoutinesSection({ phase3, roleOptions }: RoutinesSectionProps) {
           </div>
 
           <div className="p3-form-row">
-            <label className="field-label" style={{ flex: 1 }}>
+            <div className="field-label" style={{ flex: 1 }}>
               <span>执行角色（可选）</span>
-              <select
-                className="text-input"
+              <CustomOptionPicker
+                label="选择执行角色"
                 value={targetRoleId}
-                onChange={e => setTargetRoleId(e.target.value)}
-              >
-                <option value="">派司（默认）</option>
-                {roleOptions.map(opt => (
-                  <option key={opt.id} value={opt.id}>{opt.label}</option>
-                ))}
-              </select>
-            </label>
-            <label className="field-label" style={{ flex: 1 }}>
+                options={[
+                  { value: "", label: "派司（默认）" },
+                  ...roleOptions.map(opt => ({ value: opt.id, label: opt.label })),
+                ]}
+                onChange={setTargetRoleId}
+              />
+            </div>
+            <div className="field-label" style={{ flex: 1 }}>
               <span>结果推送渠道（可选）</span>
-              <select
-                className="text-input"
+              <CustomOptionPicker
+                label="选择结果推送渠道"
                 value={notifyChannelId}
-                onChange={e => setNotifyChannelId(e.target.value)}
-              >
-                <option value="">仅保存在应用内</option>
-                {phase3.extChannels.map(ch => (
-                  <option key={ch.id} value={ch.id}>{ch.name}</option>
-                ))}
-              </select>
-            </label>
+                options={[
+                  { value: "", label: "仅保存在应用内" },
+                  ...phase3.extChannels.map(ch => ({ value: ch.id, label: ch.name })),
+                ]}
+                onChange={setNotifyChannelId}
+              />
+            </div>
           </div>
 
           {formErr && <div className="release-warn-box" role="alert">{formErr}</div>}

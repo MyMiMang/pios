@@ -1,12 +1,13 @@
 import { CompanyError, type CompanyStore } from "../../packages/company/src/index.ts";
 import type {
   AsyncTaskView, BusinessCommand, BusinessReplies, CoordinationCommand, DepartmentProgress, MessageInput, MissionId,
-  SegmentId, WorkProgress, WorkSummary,
+  MissionTree, SegmentId, WorkProgress, WorkSummary,
 } from "../../packages/contracts/src/index.ts";
 import type { Runtime } from "../../packages/runtime/src/index.ts";
 import type { createAsyncWork } from "./async-work.ts";
 import type { CompanyOrchestrator } from "./orchestrator.ts";
 import { requireTools } from "./gateway.ts";
+import type { createStream } from "./stream.ts";
 
 export type AsyncWorkService = ReturnType<typeof createAsyncWork>;
 
@@ -15,7 +16,8 @@ export const COORDINATION_FIELDS: Readonly<Record<CoordinationCommand["kind"], s
   "chat.routes.set": "expectedRev routes",
   "chat.targets": "",
   "chat.send": "target message",
-  "chat.history": "target segmentId limit? before?",
+  "chat.history": "target segmentId? limit? before?",
+  "tool.traces": "roleId? messageId? missionId? limit?",
   "work.route": "route message",
   "work.progress": "segmentId",
   "async_task.create": "segmentId input",
@@ -48,56 +50,60 @@ function phaseLabel(phase: string): string {
   }
 }
 
-export function buildDepartmentProgress(store: CompanyStore, segmentId: SegmentId): DepartmentProgress[] {
-  const snap = store.getConsoleSnapshot();
-  const segmentMsgIds = new Set(store.listSegmentMessages(segmentId, 200).map(m => m.id));
-  const nowMs = Date.now();
+function missionProgress(tree: MissionTree, segmentId: SegmentId, nowMs: number): DepartmentProgress[] {
+  const { id: missionId, sourceMessageId: messageId, controlState: missionState } = tree.root;
+  const hbByTask = new Map(tree.heartbeats.filter(h => h.taskId).map(h => [h.taskId!, h]));
+  const latestRunByTask = new Map<string, typeof tree.runs[number]>();
+  for (const r of tree.runs) {
+    if (r.target.kind === "task") latestRunByTask.set(r.target.taskId, r);
+  }
+  const artifactById = new Map(tree.artifacts.map(a => [a.id, a]));
   const results: DepartmentProgress[] = [];
-  for (const m of snap.missions) {
-    if (!segmentMsgIds.has(m.sourceMessageId)) continue;
-    const tree = store.getMissionTree(m.id);
-    const hbByTask = new Map(tree.heartbeats.filter(h => h.taskId).map(h => [h.taskId!, h]));
-    const latestRunByTask = new Map<string, typeof tree.runs[number]>();
-    for (const r of tree.runs) {
-      if (r.target.kind === "task") latestRunByTask.set(r.target.taskId, r);
+  for (const t of tree.tasks) {
+    const latestRun = latestRunByTask.get(t.id);
+    if (!latestRun) continue;
+    const hb = hbByTask.get(t.id);
+    const startedAt = latestRun.createdAt;
+    const state = missionState === "cancelled" ? "cancelled" : t.state;
+    const terminal = state === "passed" || state === "failed" || state === "cancelled";
+    const active = missionState === "active" && !terminal;
+    const elapsedMs = Math.max(0, (active ? nowMs : hb?.updatedAt ?? startedAt) - startedAt);
+    let summary: WorkSummary | null = null;
+    if (terminal) {
+      const artifact = t.resultArtifactId ? artifactById.get(t.resultArtifactId) : undefined;
+      const checks = tree.root.acceptance
+        .filter(c => t.criteriaIds.includes(c.id))
+        .map(c => ({ id: c.id, requirement: c.requirement, passed: t.state === "passed" }));
+      summary = {
+        title: artifact?.title ?? t.spec.title,
+        preview: state === "cancelled" ? "任务已取消。" : t.reviewNote?.trim() ||
+          (state === "passed" ? "已完成并通过内部复核。" : "任务执行未通过或异常中止。"),
+        status: state === "passed" ? "completed" : state === "failed" ? "failed" : "cancelled",
+        ...(checks.length ? { checks } : {}),
+      };
     }
-    const artifactById = new Map(tree.artifacts.map(a => [a.id, a]));
-    for (const t of tree.tasks) {
-      const latestRun = latestRunByTask.get(t.id);
-      if (!latestRun) continue;
-      const hb = hbByTask.get(t.id);
-      const startedAt = latestRun.createdAt;
-      const terminal = t.state === "passed" || t.state === "failed" || t.state === "cancelled";
-      const endedAt = terminal ? (hb?.updatedAt ?? latestRun.createdAt) : nowMs;
-      const elapsedMs = Math.max(0, endedAt - startedAt);
-      let summary: WorkSummary | null = null;
-      if (terminal) {
-        const artifact = t.resultArtifactId ? artifactById.get(t.resultArtifactId) : undefined;
-        const checks = tree.root.acceptance
-          .filter(c => t.criteriaIds.includes(c.id))
-          .map(c => ({ id: c.id, requirement: c.requirement, passed: t.state === "passed" }));
-        summary = {
-          title: artifact?.title ?? t.spec.title,
-          preview: t.reviewNote?.trim() || (t.state === "passed" ? "已完成并通过内部复核。" : t.state === "failed" ? "任务执行未通过或异常中止。" : "任务已取消。"),
-          status: t.state === "passed" ? "completed" : t.state === "failed" ? "failed" : "cancelled",
-          ...(checks.length ? { checks } : {}),
-        };
-      }
-      results.push({
-        runId: latestRun.id,
-        missionId: m.id,
-        taskId: t.id,
-        segmentId,
-        messageId: m.sourceMessageId,
-        title: t.spec.title,
-        phase: hb ? phaseLabel(hb.phase) : phaseLabel(t.state),
-        startedAt,
-        elapsedMs,
-        summary,
-      });
-    }
+    results.push({
+      runId: latestRun.id, missionId, taskId: t.id, segmentId, messageId, title: t.spec.title,
+      phase: missionState === "paused" ? "已暂停" : missionState === "pausing" ? "正在暂停" : phaseLabel(terminal ? state : hb?.phase ?? state),
+      missionState, active, startedAt, elapsedMs, summary,
+    });
   }
   return results;
+}
+
+export function buildDepartmentProgress(store: CompanyStore, segmentId: SegmentId): DepartmentProgress[] {
+  const segmentMsgIds = new Set(store.listSegmentMessages(segmentId, 200).map(m => m.id));
+  const nowMs = Date.now();
+  return store.getConsoleSnapshot().missions.filter(m => segmentMsgIds.has(m.sourceMessageId))
+    .flatMap(m => missionProgress(store.getMissionTree(m.id), segmentId, nowMs));
+}
+
+export function publishMissionProgress(store: CompanyStore, missionId: MissionId, emit: ReturnType<typeof createStream>["workProgress"]) {
+  const tree = store.getMissionTree(missionId);
+  const { segmentId } = store.getMessage(tree.root.sourceMessageId);
+  for (const task of missionProgress(tree, segmentId, Date.now())) {
+    emit({ kind: "department", task }, segmentId, { runId: task.runId, missionId, messageId: task.messageId });
+  }
 }
 
 export function createCoordinationHandlers(
@@ -137,6 +143,8 @@ export function createCoordinationHandlers(
       }
       case "chat.history":
         return store.chatHistory(c.target, c.segmentId, c.limit, c.before);
+      case "tool.traces":
+        return host.recentToolTraces(c);
       case "work.route": {
         if (!c.route || typeof c.route !== "object") throw new CompanyError("bad_request", "Invalid work route");
         if (c.route.kind === "standing") {

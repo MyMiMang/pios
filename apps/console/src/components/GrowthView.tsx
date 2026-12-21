@@ -1,10 +1,10 @@
 import { isImeEvent } from "../utils/ime.ts";
-import { useEffect, useState } from "react";
-import type { CompanyKind, MemoryId, ProposalId, ProposalInput } from "@pios/contracts";
+import { useEffect, useMemo, useState } from "react";
+import type { CompanyKind, Diagnosis, MemoryId, ProposalId, ProposalInput } from "@pios/contracts";
+import { buildRoleNameMap } from "../api/supervision-format.ts";
 import type { ConsoleProjection, GrowthLearning } from "../api/types.ts";
-import type { CoordinationActions } from "../state/useCoordinationActions.ts";
 import type { Phase3Actions } from "../state/usePhase3Actions.ts";
-import { GrowthDiagnosisCard } from "./GrowthDiagnosisCard.tsx";
+import { GrowthDiagnosisList } from "./GrowthDiagnosisList.tsx";
 import { GrowthEvolutionColumn } from "./GrowthEvolutionColumn.tsx";
 import { GrowthRulesColumn } from "./GrowthRulesColumn.tsx";
 
@@ -33,7 +33,11 @@ interface GrowthViewProps {
   readonly data: ConsoleProjection;
   readonly hostLearning: HostGrowthHandlers;
   readonly phase3: Phase3Actions;
-  readonly coordination?: CoordinationActions;
+  readonly diagnoses?: readonly Diagnosis[] | undefined;
+  readonly diagnosisBusyId?: string | null | undefined;
+  readonly initialLeftTab?: "proposals" | "diagnoses" | undefined;
+  readonly onReviewDiagnosis?: ((id: string, status: "reviewed" | "dismissed") => Promise<boolean>) | undefined;
+  readonly onRefreshDiagnoses?: (() => Promise<readonly Diagnosis[]>) | undefined;
   readonly onSetLearningStatus: (id: string, status: GrowthLearning["status"]) => void;
   readonly onTestLearning: (id: string) => void;
   readonly onAddRule: (text: string) => void;
@@ -41,12 +45,18 @@ interface GrowthViewProps {
   readonly onDeleteRule: (id: string) => void;
 }
 
+const NOOP_REVIEW = async () => false;
+
 export function GrowthView({
   isDemo,
   data,
   hostLearning,
   phase3,
-  coordination,
+  diagnoses = [],
+  diagnosisBusyId = null,
+  initialLeftTab = "proposals",
+  onReviewDiagnosis,
+  onRefreshDiagnoses,
   onSetLearningStatus,
   onTestLearning,
   onAddRule,
@@ -54,11 +64,56 @@ export function GrowthView({
   onDeleteRule,
 }: GrowthViewProps) {
   const [ruleDraft, setRuleDraft] = useState("");
+  const [leftTab, setLeftTab] = useState<"proposals" | "diagnoses">(initialLeftTab);
   const { refreshEvolutionEffects } = phase3;
 
   useEffect(() => {
     void refreshEvolutionEffects();
   }, [refreshEvolutionEffects, data.evolution?.proposals.length, data.learnings]);
+
+  useEffect(() => {
+    if (leftTab === "diagnoses") void onRefreshDiagnoses?.();
+  }, [leftTab, onRefreshDiagnoses]);
+
+  const roleNames = useMemo(() => buildRoleNameMap(data.snapshot), [data.snapshot]);
+  const pendingDesignCount = useMemo(
+    () => diagnoses.filter(d => d.category === "design" && d.proposal?.status === "pending").length,
+    [diagnoses],
+  );
+
+  const leftSwitchBar = (
+    <div className="growth-subseg-row">
+      <div className="seg-group" role="tablist" aria-label="成长复盘视图">
+        <button
+          type="button"
+          role="tab"
+          className="seg-btn"
+          data-growth-tab="proposals"
+          aria-selected={leftTab === "proposals"}
+          aria-pressed={leftTab === "proposals"}
+          onClick={() => setLeftTab("proposals")}
+        >
+          改进提案
+        </button>
+        <button
+          type="button"
+          role="tab"
+          className="seg-btn"
+          data-growth-tab="diagnoses"
+          aria-selected={leftTab === "diagnoses"}
+          aria-pressed={leftTab === "diagnoses"}
+          onClick={() => setLeftTab("diagnoses")}
+        >
+          运行复盘
+          {pendingDesignCount > 0 && (
+            <span className="seg-badge-count" data-diagnosis-pending-count={pendingDesignCount}>
+              {pendingDesignCount}
+            </span>
+          )}
+        </button>
+      </div>
+    </div>
+  );
 
   const submitRule = () => {
     const clean = ruleDraft.trim();
@@ -70,13 +125,28 @@ export function GrowthView({
   if (!isDemo) {
     return (
       <div className="growth-grid">
-        <div style={{ display: "flex", flexDirection: "column", minHeight: 0 }}>
+        {leftTab === "diagnoses" ? (
+          <div className="growth-col scroller" data-host-evolution="true">
+            <div className="section-head">
+              <h2>柔性运行复盘</h2>
+              <p>区分偶发操作、柔性经验与程序改进建议，绝不把一次小卡顿强行定成死规矩。</p>
+            </div>
+            {leftSwitchBar}
+            <GrowthDiagnosisList
+              diagnoses={diagnoses}
+              busyId={diagnosisBusyId}
+              roleNames={roleNames}
+              onReview={onReviewDiagnosis ?? NOOP_REVIEW}
+            />
+          </div>
+        ) : (
           <GrowthEvolutionColumn
             evolution={data.evolution}
             effects={phase3.evolutionEffects}
             reflectBusy={phase3.reflectBusy}
             privateScopes={data.privateScopes}
             busyId={hostLearning.proposalBusyId}
+            topSlot={leftSwitchBar}
             onReflect={phase3.runEvolutionReflect}
             onPropose={hostLearning.submitProposal}
             onVerify={hostLearning.verifyProposal}
@@ -95,14 +165,7 @@ export function GrowthView({
             }}
             onDismiss={hostLearning.dismissProposal}
           />
-          {coordination && (
-            <GrowthDiagnosisCard
-              diagnoses={coordination.diagnoses}
-              busyId={coordination.diagnosisBusyId}
-              onReview={(id, status) => void coordination.reviewDiagnosis(id, status)}
-            />
-          )}
-        </div>
+        )}
         <GrowthRulesColumn
           ruleBook={data.ruleBook}
           busyId={hostLearning.ruleBusyId}
@@ -119,21 +182,37 @@ export function GrowthView({
       <div className="growth-col scroller">
         <div className="section-head growth-head-row">
           <div>
-            <h2>派司最近学到的改进</h2>
-            <p>真的吃过亏才提改进，不满意随时点一下撤回。</p>
+            <h2>{leftTab === "diagnoses" ? "柔性运行复盘" : "派司最近学到的改进"}</h2>
+            <p>
+              {leftTab === "diagnoses"
+                ? "区分偶发操作、柔性经验与程序改进建议，程序建议仅人工审阅绝不自动改动。"
+                : "真的吃过亏才提改进，不满意随时点一下撤回。"}
+            </p>
           </div>
-          <button
-            type="button"
-            id="btn-evolution-reflect"
-            className="btn btn-sm btn-soft"
-            disabled={phase3.reflectBusy}
-            onClick={() => void phase3.runEvolutionReflect()}
-          >
-            {phase3.reflectBusy ? "正在复盘…" : "AI 自动复盘"}
-          </button>
+          {leftTab === "proposals" && (
+            <button
+              type="button"
+              id="btn-evolution-reflect"
+              className="btn btn-sm btn-soft"
+              disabled={phase3.reflectBusy}
+              onClick={() => void phase3.runEvolutionReflect()}
+            >
+              {phase3.reflectBusy ? "正在复盘…" : "AI 自动复盘"}
+            </button>
+          )}
         </div>
+        {leftSwitchBar}
 
-        {data.learnings.map(lrn => {
+        {leftTab === "diagnoses" ? (
+          <GrowthDiagnosisList
+            diagnoses={diagnoses}
+            busyId={diagnosisBusyId}
+            roleNames={roleNames}
+            onReview={onReviewDiagnosis ?? NOOP_REVIEW}
+          />
+        ) : (
+          <>
+            {data.learnings.map(lrn => {
           const isActive = lrn.status === "active";
           const isPending = lrn.status === "pending";
           const effect = phase3.evolutionEffects.find(e => e.proposalId === lrn.id);
@@ -198,6 +277,8 @@ export function GrowthView({
         <div className="notice-box">
           最近完成的「供应商资质核查」很顺利，没有出任何问题，就不需要瞎改规矩。
         </div>
+          </>
+        )}
       </div>
 
       <aside className="growth-col right scroller" aria-label="我定过的规矩">

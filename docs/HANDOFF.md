@@ -504,28 +504,28 @@ M7a 只交后端。M7b 在首次引导与「设置 › 模型与渠道」共用�
 - **真·整机完全权限接管、敏感运行数据双禁与真实 `CuaDriver 0.76.3` 修复（P0-2）**：`packages/pi-adapter/src/pi-tools.ts` 在 `fullAccess=true` 下打通 `pi.read/write/edit/ls/find/grep/bash` 跨目录整机访问（支持 `~`、macOS `/tmp`/`/var` 目录软链、允许只读硬链仍禁写硬链）并在 `pi.bash` 注入真实 `HOME` 与白名单非敏感开发变量（`USER`/`SSH_AUTH_SOCK`/`GH_HOST`/`PATH` 等，严禁透传任何密钥变量），同时对 PiOS 自身敏感运行数据（根目录/`pios-company.sqlite*`/`runtime-v1.json`/`managed`/`agy-acp`/`secrets*` 等，仍放行 `workspace`/`pi-tmp`）及外来产品 `data.db*` 实施**读写双禁**（含 shell 路径守卫），标准模式 100% 保持原隔离；`cua-session.ts` 启用 `display: true` 修复真实 `CuaDriver 0.76.3` `list_apps` 拒返，`cua-observation.ts` + `cua-channel.ts` 兼容 macOS Electron/WebView 部分无障碍树、细分缺失辅助功能/录屏权限码并真正打通 `scroll`；`host-app-tools.ts` 新增 macOS `pi.host.app`（`list`/`open`/`activate`/`clipboard_read`，受敏感应用与剪贴板脱敏拦截）与缺失权限引导 `hostPermissionsGuide`。
 - **追问防丢图、Markdown 续号与无工作区规划分组卡（P1-1 / P2-1）**：`orchestrator.ts` + `brief.ts` 在 CLI `run.steer` 打断未回答带图消息时透传 `importedFiles`/`attachments` 并取消对未回答占位文本（如「请查看我发送的图片」）生成空 `reply`；`markdown-parse.ts` + `MarkdownText.tsx` 修复有序列表遇嵌套无序子项或空行重置为 `1.` 的问题并支持 `<ol start>`；新增 `team-plan-card.ts` + `TeamPlanInlineCard.tsx`，派司在未绑定工作区时亦可输出 `` ```pios-team-plan `` 交互卡片一键拉起预配弹窗。
 
-## 当前交付状态、实测证据与接手清单（2026-12-20）
+## 全面接管升级：工具轨迹隐私边界、多智能体工具化闭环与苹果级前端重构（2026-12-21）
+
+- **Stage A 后端与共享契约**：新增 `apps/desktop/tool-trace.ts`（建立后端隐私边界：敏感内容工具仅输出结构化摘要绝不写入正文，其余预览限 320 字并递归脱敏 PEM/JWT/Token/密钥键）与 `apps/desktop/coordination-tools.ts`（真正向执行会话暴露 `pi.async_task.*`/`pi.brain.escalate`/`pi.standing.route`/`pi.diagnosis.record`，绑定真实项目目录）；收紧 `packages/contracts/src/coordination.ts` 中 `chat.history` 契约（`front`/`brain` 必传 `segmentId`，`role` 允许省略以拉取跨话题最多 100 条完整记录）；`packages/company/src/views.ts` 补齐 `chat_lanes` 左连接，`diagnoses.ts` 支持模型多行柔性复盘且永不覆写已审阅提案；修复总控大脑会话写入侧栏假话题与暂停/取消任务计时推送。
+- **Stage B 前端全局重构与交叉审查根治修复**：按 8 大体验原则与苹果级纯合成动效规范重构聊天、「小组」智能体对话工作台、「设置 › 模型与连接」分流卡与「成长」运行复盘标签页；清除 4 个旧临时拼接控件与全仓残余原生 `<select>`；经独立交叉审查后根治 3 项 P0 与 3 项 P1（`DepartmentsView` 按成员 `key` 隔离 + `targetKey` 防御重置杜绝切换串台；`useCoordinationState` 用 `reqId`/`segmentId`/`workEpoch` 合并杜绝旧查询覆盖实时状态；`agent-chat-merge` 双路径隐藏内部转交伪用户气泡保留大脑回复与轨迹；折叠面板移除 `grid-template-rows` 布局重排改为条件挂载 + 纯 GPU `opacity/transform` 动效并支持 `prefers-reduced-motion`）。
+
+## 当前交付状态、实测证据与接手清单（2026-12-21）
 
 ### 1. 发布与分支状态
-- **本地主线**：`main` 分支已完成架构升级第 1–4 阶段、真机专项整改，以及**第 1 步研发协作底座（2026-12-21）**：收口 8 项基线修复（`2719d19`）、合并聊天输入框「图片 + 传文件」为单一「附件」入口、将单轮长任务上限提至 `128` 轮 / `256` 次工具调用防中途断停、并全面打通专员真实代码仓独立 Git `worktree` 隔离开发与组长 `task.git_diff` / `task.git_merge` / `task.git_rollback` 门禁合并回退闭环（含研发模板默认 `pi.*` 代码仓工具）。
-- **数据库与隔离红线**：SQLite 已升级至 v8（v1–v7 历史校验和零改动）；`node_modules/@earendil-works/*` 零修改；仅 `packages/pi-adapter/src/*.ts` 允许导入 Pi SDK；零新增运行期 npm/Cargo 依赖；单文件均 ≤ 600 行、零 `any`、零 `dangerouslySetInnerHTML`、零原生 `<select>`、零遗留产品标识。
+- **本地主线**：`main` 分支已完成 M1–M14、Phase 1–4、真机整改、专员真实 Git `worktree` 协作、专属密码箱/独立工作邮箱、应用自重启续跑、新一代多智能体架构及本轮全面接管重构与交叉审查修复，与远端 `origin/main` 同步。
+- **数据库与隔离红线**：SQLite 为不可变 `v9`（v1–v9 历史校验和零改动）；`node_modules/@earendil-works/*` 零修改；仅 `packages/pi-adapter/src/*.ts` 允许导入 Pi SDK；零新增运行期 npm/Cargo 依赖；全仓 536 文件均 ≤ 600 行、零 `any`、零 `dangerouslySetInnerHTML`、零原生 `<select>`、设置严守 6 个一级入口、零遗留产品标识。
 
 ### 2. 已验证项与实测证据
 - **全量离线自动化门禁（Node `v24.20.0`、`PIOS_OFFLINE=1`）**：
-  - `npm run build -w @pios/console`（首屏 `453.99 kB` / gzip `141.64 kB`，**0 条 >500 kB 告警**）、`npm run stage:desktop`（`1.0.0-m1.1 v24.20.0`，`runtime/node_modules/` 0 符号链接）、`npm run check:static`（497 文件）、`npm run check:isolation`（492 文件；19 签名；10 禁用端口）、`npm run typecheck`、`git diff --check` 全绿。
-  - `PIOS_OFFLINE=1 npm test`：**509 / 509 通过**（77 个测试文件，0 失败、0 跳过；含 `test/step1-worktree-and-composer.test.ts` 专员 Git worktree 隔离/Diff/合并/回退、70 步连续调用与单一附件入口回归）。
+  - `npm run build -w @pios/console`（首屏 `477.31 kB` / gzip `148.81 kB`，**0 条 >500 kB 告警**）、`npm run stage:desktop`（`1.0.0-m1.1 v24.20.0`，`runtime/node_modules/` **0 符号链接**）、`npm run check:static`（536 文件）、`npm run check:isolation`（531 文件；19 签名；10 禁用端口）、`npm run typecheck`、`git diff --check` 全绿。
+  - `PIOS_OFFLINE=1 npm test`：**544 / 544 通过**（0 失败、0 跳过；含工具轨迹隐私边界、多智能体工具闭环、切换成员防串台、进度竞态、大脑双路径去伪气泡与零重排纯合成动效回归）。
   - Rust 离线门禁（`apps/desktop/src-tauri`）：`cargo test --offline` **17 / 17 通过**、`cargo clippy --all-targets --offline -- -D warnings` **0 警告**。
-- **真实本机实装 `/Applications/PiOS.app` 7 大套件端到端全功能真机验收（全部 100% 通过）**：
-  1. **助理电脑零误报 + Agent 自动开机全链路**：冷启动完全权限 `unavailable: []` 零误报；无需人工点「检查环境」或「开机」，聊天直调 `pi.desktop.screen` **10.5 秒自动拉起真实 Docker `trycua/cua-ubuntu:0.2.0` 容器并读出桌面窗口**；实时画面票据 `desktop.view`、零宿主机挂载双向文件互传 `desktop.files.*`（推→列→拉全文一致→删）、人工接管/交回、干净关机回到 `ready` 且关机后仍零误报。
-  2. **独立内置 Chrome 浏览器**：真实隔离档案打开 `https://example.com` 并读出 `Example Domain`，零截图落盘。
-  3. **Hindsight 1.3.0 语义记忆引擎**：真实本机服务 `state: ready`，聊天调用 `pi.memory_remember` 写入偏好后 `memory.search` 精准命中。
-  4. **本机 macOS 语音朗读与打断**：临时开启 `macos_say` 实播并在 **10ms 内即时打断**，配置无损恢复。
-  5. **183 KB 超大文档免审批分页读 + 66.5% 真实提示词缓存命中 + 定时任务立即触发**：183,767 字节文档未绑工作目录直接用 `pi.attachment.read` 读出尾标，实测单轮多步工具调用真实命中 `78,852 / 118,559`（66.5%）缓存 tokens；定时任务 `routine.run_now` 立即触发成功。
-  6. **多人小组端到端协作交付 + 续改自愈 + 前后 Diff**：66 秒 5/5 次运行一次通关（0 失败、0 工单、0 误退回）并产出正式 Markdown 成品；同任务多版本 Diff 与跨项目隔离拒绝均已实测通过；单账号中转 502 秒切同渠道健康模型已实测通过。
-  7. **反重力官方渠道连续原生续聊 + 前端 25/25 视觉巡检**：反重力同话题 2 轮原生续聊（12.0s → 9.0s）精准记住口令；无头 Chrome 巡检 1440 浅/深色、390px 窄屏、按需拆包懒加载全视图、新版助理电脑设置页与新建专长小组预配卡 **25/25 通过，0 控制台报错、0 页面异常、0 横向溢出**。
+- **前端无头 Chrome 9 场景视觉与交互实测（1440px 浅/深色 + 390px 窄屏）**：
+  - 覆盖主聊天工具轨迹与单行折叠后台托盘、小组完整对话与**切换成员清空草稿实测**、总控大脑直聊、成长页运行复盘、设置模型分流自定义选框（无裁切、6 入口、零 `<select>`）及 390px 窄屏大脑直达，**0 控制台报错、0 页面异常、0 横向溢出**。
+- **本机 `/Applications/PiOS.app` 既有 7 大套件端到端实测基线**：助理电脑自动开机截屏/双向互传/接管关机、独立 Chrome 浏览、Hindsight 1.3.0 记忆读写、macOS 语音播报与 10ms 打断、183 KB 附件分页与 66.5% 缓存命中、多人协作与反重力原生续聊均已验证通过。
 
 ### 3. 未验证边界与后续待办
-- **尚未验证**：真实 macOS WKWebView 窗口内手点 `osascript` 选目录/保存对话框与系统隐私设置深链跳转、本机麦克风真实录音转写、Codex / Claude Code / OpenCode 真实付费在线多轮工具会话（Antigravity 与中转站均已真机实测闭环）、飞书/Telegram 外网实发、Windows/Linux 实机、Apple Developer 正式签名与公证。完整路线图与永久取消项见 [ROADMAP.md](ROADMAP.md)。
+- **尚未验证**：本轮新版打包后的真实付费模型多轮自动路由/升级实跑、真实 macOS WKWebView 手点动效与系统选目录/保存/隐私跳转弹窗、本机麦克风实录转写、Codex / Claude Code / OpenCode 真实付费在线多轮工具会话、飞书/Telegram 外网实发、Windows/Linux 实机、Apple Developer 正式签名与公证。完整路线图与永久取消项见 [ROADMAP.md](ROADMAP.md)。
 
 ### 4. 新接手开发者 / Agent 复验、打包与推送操作手册
 1. **工具链路径（避免版本踩坑）**：

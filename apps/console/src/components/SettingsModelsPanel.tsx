@@ -1,17 +1,17 @@
 import { useMemo, useState } from "react";
 import {
-  CLI_KINDS, type CliStatus, type Company, type ModelRef, type RoleView, type RuntimeView,
+  CLI_KINDS, type ChatRouteSettings, type ChatRoutesView, type CliStatus, type Company,
+  type ModelRef, type RoleView, type RuntimeView,
 } from "@pios/contracts";
-import { isCliChannelKind } from "../api/catalog.ts";
-import type { CoordinationActions } from "../state/useCoordinationActions.ts";
+import { deriveExecutiveModelCatalog, isCliChannelKind } from "../api/catalog.ts";
 import type { ModelWorkbenchActions } from "../state/useModelWorkbenchActions.ts";
 import type { Phase3Actions } from "../state/usePhase3Actions.ts";
 import { ApiChannelComposer } from "./ApiChannelComposer.tsx";
 import { ApiChannelsManager } from "./ApiChannelsManager.tsx";
-import { ChatRoutesCard } from "./ChatRoutesCard.tsx";
 import { CliToolsSection } from "./CliToolsSection.tsx";
 import { ExtChannelsSection } from "./ExtChannelsSection.tsx";
 import { SettingsAllowedModelsCard } from "./SettingsAllowedModelsCard.tsx";
+import { SettingsChatRoutesCard } from "./SettingsChatRoutesCard.tsx";
 import { SettingsProxiesCard } from "./SettingsProxiesCard.tsx";
 
 export type ModelsTopSegment = "models" | "proxies" | "channels";
@@ -26,7 +26,9 @@ interface SettingsModelsPanelProps {
   readonly executive: RoleView;
   readonly actions: ModelWorkbenchActions;
   readonly phase3: Phase3Actions;
-  readonly coordination?: CoordinationActions;
+  readonly chatRoutes?: ChatRoutesView | null | undefined;
+  readonly routesBusy?: boolean | undefined;
+  readonly onSaveChatRoutes?: ((next: Pick<ChatRouteSettings, "front" | "brain">) => Promise<boolean>) | undefined;
 }
 
 export function SettingsModelsPanel({
@@ -38,7 +40,9 @@ export function SettingsModelsPanel({
   executive,
   actions,
   phase3,
-  coordination,
+  chatRoutes = null,
+  routesBusy = false,
+  onSaveChatRoutes,
 }: SettingsModelsPanelProps) {
   const [activeTab, setActiveTab] = useState<ModelsSubTab>("api");
   const [showAddApi, setShowAddApi] = useState(false);
@@ -46,6 +50,10 @@ export function SettingsModelsPanel({
   const allowedModelKeys = useMemo(
     () => new Set(company.allowedModels.map(m => `${m.provider}\0${m.model}`)),
     [company.allowedModels],
+  );
+  const routeChannels = useMemo(
+    () => (runtimeView ? deriveExecutiveModelCatalog(runtimeView, company.allowedModels) : []),
+    [runtimeView, company.allowedModels],
   );
   const execModelKey = `${executive.profile.modelRoute.provider}\0${executive.profile.modelRoute.model}`;
 
@@ -165,6 +173,16 @@ export function SettingsModelsPanel({
             </button>
           </div>
 
+          {onSaveChatRoutes && (
+            <SettingsChatRoutesCard
+              channels={routeChannels}
+              mainModel={executive.profile.modelRoute}
+              routes={chatRoutes}
+              busy={routesBusy}
+              onSave={onSaveChatRoutes}
+            />
+          )}
+
           {activeTab === "api" && (
             <div role="tabpanel" aria-labelledby="tab-models-api" className="models-tabpanel">
               <section className="set-card" id="settings-channels-card">
@@ -201,16 +219,6 @@ export function SettingsModelsPanel({
                 executive={executive}
                 actions={actions}
               />
-
-              {coordination && (
-                <ChatRoutesCard
-                  company={company}
-                  executive={executive}
-                  routes={coordination.chatRoutes}
-                  saving={coordination.routesSaving}
-                  onSave={coordination.saveChatRoutes}
-                />
-              )}
             </div>
           )}
 

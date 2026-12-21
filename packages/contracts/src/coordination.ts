@@ -2,7 +2,7 @@ import type { MessageInput, MissionInput } from "./commands.ts";
 import type { DepartmentId, MessageId, ModelPick, RoleId, SegmentId, TaskId } from "./organization.ts";
 import type { ImportedFileRef } from "./tools-admin.ts";
 import type { InboxMessage, Mission, Run } from "./work.ts";
-import type { MessageResult } from "./runtime.ts";
+import type { MessageResult, ToolTraceFrame } from "./runtime.ts";
 
 export type ChatLane = "front" | "brain";
 export type ChatTarget = Readonly<{ kind: ChatLane } | { kind: "role"; roleId: RoleId }>;
@@ -15,19 +15,21 @@ export type WorkRoute = Readonly<{ kind: "standing"; departmentId: DepartmentId;
   { kind: "new_domain" | "cross_department" | "staffing" }>;
 export type WorkRouted = Readonly<{ route: "standing" | "brain"; message: InboxMessage; mission: Mission | null }>;
 
-export type AsyncTaskInput = Readonly<{ kind: "file"; file: ImportedFileRef; query?: string } |
-  { kind: "web"; url: string }>;
+export type AsyncTaskInput = Readonly<{ kind: "file"; file: ImportedFileRef; query?: string; title?: string } |
+  { kind: "web"; url: string; title?: string } |
+  { kind: "workspace_search"; query: string; path?: string; title?: string }>;
 export type WorkSummary = Readonly<{ title: string; preview: string; status: "completed" | "failed" | "cancelled";
   checks?: readonly Readonly<{ id: string; requirement: string; passed: boolean }>[] }>;
 export type AsyncTaskView = Readonly<{
   id: string; segmentId: SegmentId; messageId: MessageId | null; kind: AsyncTaskInput["kind"];
   phase: "queued" | "reading" | "summarizing" | "cancelling" | "completed" | "failed" | "cancelled";
-  createdAt: number; elapsedMs: number; summary: WorkSummary | null;
+  createdAt: number; elapsedMs: number; summary: WorkSummary | null; title?: string;
 }>;
 export type DepartmentProgress = Readonly<{
   runId: Run["id"]; missionId: NonNullable<Run["missionId"]>; taskId: TaskId;
   segmentId: SegmentId; messageId: MessageId; title: string; phase: string;
   startedAt: number; elapsedMs: number; summary: WorkSummary | null;
+  missionState?: Mission["controlState"]; active?: boolean;
 }>;
 export type WorkProgress = Readonly<{ kind: "async"; task: AsyncTaskView } |
   { kind: "department"; task: DepartmentProgress }>;
@@ -45,7 +47,9 @@ export type CoordinationCommand =
   | { kind: "chat.routes.set"; expectedRev: number; routes: Pick<ChatRouteSettings, "front" | "brain"> }
   | { kind: "chat.targets" }
   | { kind: "chat.send"; target: ChatTarget; message: Omit<MessageInput, "targetRoleId" | "chatLane"> }
-  | { kind: "chat.history"; target: ChatTarget; segmentId: SegmentId; limit?: number; before?: MessageId }
+  | { kind: "chat.history"; target: { kind: "front" } | { kind: "brain" }; segmentId: SegmentId; limit?: number; before?: MessageId }
+  | { kind: "chat.history"; target: { kind: "role"; roleId: RoleId }; segmentId?: SegmentId; limit?: number; before?: MessageId }
+  | ({ kind: "tool.traces" } & ToolTraceQuery)
   | { kind: "work.route"; route: WorkRoute; message: Pick<MessageInput, "clientId" | "content" | "segmentId"> }
   | { kind: "work.progress"; segmentId: SegmentId }
   | { kind: "async_task.create"; segmentId: SegmentId; input: AsyncTaskInput }
@@ -53,7 +57,10 @@ export type CoordinationCommand =
   | { kind: "async_task.cancel"; id: string }
   | { kind: "diagnosis.list"; limit?: number }
   | { kind: "diagnosis.review"; id: string; status: "reviewed" | "dismissed" };
+export type ToolTraceQuery = Readonly<{ roleId?: RoleId; messageId?: MessageId; missionId?: Mission["id"]; limit?: number }>;
+export type ToolTraceRecord = ToolTraceFrame & Readonly<{ startedAt: number }>;
 export type CoordinationReplies = {
+  "tool.traces": readonly ToolTraceRecord[];
   "chat.routes.get": ChatRoutesView; "chat.routes.set": ChatRoutesView; "chat.targets": readonly ChatTargetView[];
   "chat.send": InboxMessage; "chat.history": readonly Readonly<{ message: InboxMessage; result: MessageResult }>[];
   "work.route": WorkRouted; "work.progress": readonly WorkProgress[];

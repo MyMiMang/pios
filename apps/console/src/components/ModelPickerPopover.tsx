@@ -5,14 +5,20 @@ import { findCatalogModel, formatThinkingLabel, type ChannelOption } from "../ap
 interface ModelPickerPopoverProps {
   readonly channels: readonly ChannelOption[];
   readonly current: ModelPick;
+  readonly title?: string | undefined;
+  readonly subtitle?: string | undefined;
+  readonly showSettingsLink?: boolean | undefined;
   readonly onSelect: (next: ModelPick) => void;
   readonly onClose: () => void;
-  readonly onOpenSettings: () => void;
+  readonly onOpenSettings?: (() => void) | undefined;
 }
 
 export function ModelPickerPopover({
   channels,
   current,
+  title = "派司模型与思考",
+  subtitle,
+  showSettingsLink = true,
   onSelect,
   onClose,
   onOpenSettings,
@@ -54,9 +60,9 @@ export function ModelPickerPopover({
     <div className="composer-popover" id="gm-model-popover" role="dialog" aria-label="切换派司模型与思考">
       <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 10 }}>
         <div>
-          <strong style={{ fontSize: 14.5 }}>派司模型与思考</strong>
+          <strong style={{ fontSize: 14.5 }}>{title}</strong>
           <div style={{ fontSize: 12.5, color: "var(--text-tertiary)", marginTop: 2 }}>
-            {activeChannel?.note ?? "先在「设置 › 模型与连接」里登记渠道并启用模型。"}
+            {subtitle ?? activeChannel?.note ?? "先在「设置 › 模型与连接」里登记渠道并启用模型。"}
           </div>
         </div>
         <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>完成</button>
@@ -152,7 +158,9 @@ export function ModelPickerPopover({
 
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 12, color: "var(--text-tertiary)" }}>
         <span>只对后面的新对话生效，不会改写之前已经聊过的内容。</span>
-        <button type="button" className="btn btn-sm btn-ghost" onClick={onOpenSettings}>账号设置 →</button>
+        {showSettingsLink && onOpenSettings && (
+          <button type="button" className="btn btn-sm btn-ghost" onClick={onOpenSettings}>账号设置 →</button>
+        )}
       </div>
     </div>
   );

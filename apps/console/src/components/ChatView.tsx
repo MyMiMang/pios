@@ -1,19 +1,17 @@
 import { useCallback, useEffect, useRef, useState, type DragEvent } from "react";
 import type {
   ApprovalId, ArtifactId, ImportedFileRef, ImportedFileSummary, MissionId, ModelPick,
-  PromptTemplateView, RoleId, RunId,
+  PromptTemplateView, RoleId, RunId, WorkProgress,
 } from "@pios/contracts";
 import { findCatalogModel, type ChannelOption } from "../api/catalog.ts";
 import { resolveAttachmentFallbackPrompt } from "../api/chat-format.ts";
 import { buildMissionSupervisionSummary, buildRoleNameMap } from "../api/supervision-format.ts";
 import type { TeamProvisionDraft } from "../api/team-templates.ts";
-import type { ConsoleProjection, StreamDraft } from "../api/types.ts";
-import type { CoordinationActions } from "../state/useCoordinationActions.ts";
+import type { ConsoleProjection, StreamDraft, ToolTraceEntry } from "../api/types.ts";
 import type { Phase3Actions } from "../state/usePhase3Actions.ts";
 import type { PiSessionActions } from "../state/usePiSessionActions.ts";
+import { BackgroundWorkTray } from "./BackgroundWorkTray.tsx";
 import { ChatApprovalInline } from "./ChatApprovalInline.tsx";
-import { ChatTargetBar } from "./ChatTargetBar.tsx";
-import { ChatWorkProgressStrip } from "./ChatWorkProgressStrip.tsx";
 import {
   ChatErrorBubble, InlineConfirmCard, ModelReceiptBar, StreamingReplyCard, ThinkingIndicator,
   UnresolvedEffectCard,
@@ -23,15 +21,25 @@ import { VolumeIcon } from "./Icons.tsx";
 import { MarkdownText } from "./MarkdownText.tsx";
 import { PixelCatAvatar } from "./PixelCatAvatar.tsx";
 import { MissionSupervisionSection } from "./SupervisionStrip.tsx";
+import { ToolTraceBlock } from "./ToolTraceBlock.tsx";
+
+const EMPTY_DISMISSED: ReadonlySet<string> = new Set();
+const NOOP_CANCEL = async () => {};
+const NOOP_DISMISS = () => {};
 
 interface ChatViewProps {
   readonly isDemo: boolean;
   readonly data: ConsoleProjection;
   readonly onOpenDesktop: () => void;
   readonly activeStreams: readonly StreamDraft[];
+  readonly toolTraces?: readonly ToolTraceEntry[] | undefined;
+  readonly workProgress?: readonly WorkProgress[] | undefined;
+  readonly dismissedWorkKeys?: ReadonlySet<string> | undefined;
+  readonly onCancelAsyncTask?: ((id: string) => Promise<void>) | undefined;
+  readonly onDismissWorkItem?: ((key: string) => void) | undefined;
+  readonly onGoDepartments?: (() => void) | undefined;
   readonly piSession: PiSessionActions;
   readonly phase3: Phase3Actions;
-  readonly coordination?: CoordinationActions;
   readonly channels: readonly ChannelOption[];
   readonly prompts: readonly PromptTemplateView[];
   readonly replyMissionId: MissionId | null;
@@ -64,9 +72,14 @@ export function ChatView({
   onOpenDesktop,
   data,
   activeStreams,
+  toolTraces = [],
+  workProgress = [],
+  dismissedWorkKeys,
+  onCancelAsyncTask,
+  onDismissWorkItem,
+  onGoDepartments,
   piSession,
   phase3,
-  coordination,
   channels,
   prompts,
   replyMissionId,
@@ -183,10 +196,7 @@ export function ChatView({
     });
     setSending(true);
     try {
-      const target = coordination?.activeTarget;
-      const ok = !replyMissionId && coordination && target && target.kind !== "front"
-        ? await coordination.sendToTarget(target, finalText, artIds, importRefs)
-        : await onSend(finalText, artIds, importRefs);
+      const ok = await onSend(finalText, artIds, importRefs);
       if (ok) {
         shouldAutoScrollRef.current = true;
         requestAnimationFrame(() => {
@@ -327,11 +337,28 @@ export function ChatView({
                 const firstSp = dept?.specialists[0];
                 const missionTree = mission ? data.missionTrees[mission.id] : undefined;
                 const supervision = missionTree ? buildMissionSupervisionSummary(missionTree, roleNames) : null;
+                const itemTraces = item.messageId
+                  ? toolTraces.filter(t => t.messageId === item.messageId && t.roleId === execRoleId)
+                  : [];
 
                 return (
-                  <div key={item.id} className="msg-gm" data-chat-item={item.id}>
+                  <div
+                    key={item.id}
+                    className="msg-gm"
+                    data-chat-item={item.id}
+                    data-chat-lane={item.chatLane}
+                  >
                     <PixelCatAvatar variant="pios" size="md" thinking={Boolean(item.isPending)} />
                     <div className="msg-gm-body">
+                      {item.chatLane === "brain" && (
+                        <div className="chat-lane-row">
+                          <span className="chat-lane-badge" data-lane-badge="brain">
+                            <span className="chat-lane-dot" aria-hidden="true" />
+                            总控大脑
+                          </span>
+                        </div>
+                      )}
+                      {itemTraces.length > 0 && <ToolTraceBlock traces={itemTraces} />}
                       {item.isPending ? (
                         <ThinkingIndicator />
                       ) : item.isError ? (
@@ -505,37 +532,30 @@ export function ChatView({
 
               {executiveStreams
                 .filter(draft => draft.messageId !== null || draft.text.trim().length > 0)
-                .map(draft => (
-                  <StreamingReplyCard key={draft.key} draft={draft} />
-                ))}
+                .map(draft => {
+                  const streamTraces = toolTraces.filter(
+                    t => t.runId === draft.runId || (draft.messageId !== null && t.messageId === draft.messageId),
+                  );
+                  return <StreamingReplyCard key={draft.key} draft={draft} traces={streamTraces} />;
+                })}
 
               <ChatApprovalInline
                 approvals={piSession.chatApprovals}
                 busyId={piSession.approvalBusyId}
                 onRespond={piSession.respondChatApproval}
               />
-
-              {coordination && (
-                <ChatWorkProgressStrip
-                  items={coordination.workItems}
-                  busyId={coordination.workBusyId}
-                  onCancelAsync={id => void coordination.cancelAsyncTask(id)}
-                />
-              )}
             </>
           )}
         </div>
       </div>
 
-      {!isDemo && coordination && coordination.chatTargets.length > 0 && (
-        <div style={{ padding: "4px 20px 0" }}>
-          <ChatTargetBar
-            targets={coordination.chatTargets}
-            active={coordination.activeTarget}
-            onSelect={coordination.setActiveTarget}
-          />
-        </div>
-      )}
+      <BackgroundWorkTray
+        items={workProgress}
+        dismissedKeys={dismissedWorkKeys ?? EMPTY_DISMISSED}
+        onCancelAsyncTask={onCancelAsyncTask ?? NOOP_CANCEL}
+        onDismissItem={onDismissWorkItem ?? NOOP_DISMISS}
+        onOpenDepartments={onGoDepartments}
+      />
 
       <ChatComposer
         channels={channels}

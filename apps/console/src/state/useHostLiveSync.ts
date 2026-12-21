@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { CliChannelKind, CompanyEventEnvelope, Identity, SegmentId, WorkProgress } from "@pios/contracts";
+import type { CliChannelKind, CompanyEventEnvelope, Identity, ToolTraceFrame, WorkFrame } from "@pios/contracts";
 import { isConsoleApiError } from "../api/ipc-errors.ts";
 import type { ConsoleTransport, StreamDraft } from "../api/types.ts";
 
@@ -18,7 +18,8 @@ interface HostLiveSyncParams {
   readonly onDesktopChanged?: (bootChanged?: boolean) => Promise<void>;
   readonly onPermissionsChanged?: (bootChanged?: boolean) => Promise<void>;
   readonly onChatApproval?: () => Promise<void>;
-  readonly onWorkProgress?: (work: WorkProgress, segmentId: SegmentId) => void;
+  readonly onToolTrace?: (frame: ToolTraceFrame) => void;
+  readonly onWorkProgress?: (frame: WorkFrame) => void;
 }
 
 const LONG_POLL_MS = 4000;
@@ -59,6 +60,7 @@ export function useHostLiveSync({
   onDesktopChanged,
   onPermissionsChanged,
   onChatApproval,
+  onToolTrace,
   onWorkProgress,
 }: HostLiveSyncParams): readonly StreamDraft[] {
   const [streams, setStreams] = useState<readonly StreamDraft[]>([]);
@@ -74,6 +76,8 @@ export function useHostLiveSync({
   hindsightChangedRef.current = onHindsightChanged;
   const chatApprovalRef = useRef(onChatApproval);
   chatApprovalRef.current = onChatApproval;
+  const toolTraceRef = useRef(onToolTrace);
+  toolTraceRef.current = onToolTrace;
   const workProgressRef = useRef(onWorkProgress);
   workProgressRef.current = onWorkProgress;
   const heartbeatRefreshRef = useRef(onRefreshHeartbeats);
@@ -235,7 +239,11 @@ export function useHostLiveSync({
               continue;
             }
             if (frame.kind === "work.progress") {
-              workProgressRef.current?.(frame.work, frame.segmentId);
+              workProgressRef.current?.(frame);
+              continue;
+            }
+            if (frame.kind === "tool.start" || frame.kind === "tool.end") {
+              toolTraceRef.current?.(frame);
               continue;
             }
             const key = `${frame.runId}:${frame.attempt}`;
@@ -250,6 +258,7 @@ export function useHostLiveSync({
                 ...(frame.roleId ? { roleId: frame.roleId } : {}),
                 ...(frame.roleTitle ? { roleTitle: frame.roleTitle } : {}),
                 ...(frame.segmentId !== undefined ? { segmentId: frame.segmentId } : {}),
+                ...(frame.chatLane ? { chatLane: frame.chatLane } : {}),
                 text: "",
               });
             } else if (frame.kind === "delta") {
@@ -258,6 +267,7 @@ export function useHostLiveSync({
               const roleId = frame.roleId ?? prev?.roleId;
               const roleTitle = frame.roleTitle ?? prev?.roleTitle;
               const segmentId = frame.segmentId !== undefined ? frame.segmentId : prev?.segmentId;
+              const chatLane = frame.chatLane ?? prev?.chatLane;
               drafts.set(key, {
                 key,
                 runId: frame.runId,
@@ -267,6 +277,7 @@ export function useHostLiveSync({
                 ...(roleId ? { roleId } : {}),
                 ...(roleTitle ? { roleTitle } : {}),
                 ...(segmentId !== undefined ? { segmentId } : {}),
+                ...(chatLane ? { chatLane } : {}),
                 text: (prev?.text ?? "") + frame.text,
               });
             } else if (frame.kind === "settled") {

@@ -369,7 +369,7 @@ export function createDefaultDemoProjection(): ConsoleProjection {
       files: ["春季发布会原始排期.xlsx"],
     },
     {
-      id: "chat-g1", role: "gm", time: "14:05",
+      id: "chat-g1", role: "gm", time: "14:05", messageId: msg1Id,
       gmModelLabel: "Claude Opus 4.6（高思考）",
       text: "好，我刚拉起一个「发布小组」，安排组长带着 3 位成员同步开工了。放心，已经叮嘱全员只做内部文件、绝不往外发，做完我检查过发你。",
       missionId: mLaunchId,
@@ -380,7 +380,7 @@ export function createDefaultDemoProjection(): ConsoleProjection {
       text: "顺便再帮我做件事：把 Q1 华东客户续费复盘整理成一页简报，自己内部看。",
     },
     {
-      id: "chat-g2", role: "gm", time: "14:16",
+      id: "chat-g2", role: "gm", time: "14:16", messageId: msg2Id,
       gmModelLabel: "Gemini 4 Neon（极高思考）",
       text: "没问题，这件事交给「运营小组」单独处理，和发布会完全分开跑、不会串在一起。整理好直接放到「文件」里给你。",
       missionId: mQ1Id,

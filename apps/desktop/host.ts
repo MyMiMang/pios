@@ -16,6 +16,7 @@ import { createAsyncWork, readOnlyWork } from "./async-work.ts";
 import { createChatApprovals } from "./chat-approvals.ts";
 import { createAssistantVaultService } from "./assistant-vault.ts";
 import { createChatTools } from "./chat-tools.ts";
+import { createCoordinationTools } from "./coordination-tools.ts";
 import { createExtChannelsService } from "./ext-channels.ts";
 import { createLearning } from "./learning.ts";
 import { createMissionWorkspaces } from "./mission-workspaces.ts";
@@ -101,7 +102,8 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
           if (ctx.oneShot || ctx.role?.kind !== "executive" || ctx.target?.kind !== "chat") return null;
           const msg = store.getMessage(ctx.target.messageId);
           if (msg.ephemeral) return null;
-          return piSessions.sessionTarget(msg.segmentId);
+          const key = msg.chatLane === "brain" ? `brain-${msg.segmentId}` as typeof msg.segmentId : msg.segmentId;
+          return piSessions.sessionTarget(key);
         },
         getMcpConfig: () => piMcp.loadPiMcpConfig(),
         mcpLogPath: piMcp.logPath,
@@ -139,6 +141,21 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
       onChatSettled: (messageId, listener) => controller ? controller.onChatSettled(messageId, listener) : () => {},
       ...(fixture ? { offlineFixture: true } : {}),
     });
+    const asyncWork = createAsyncWork(
+      readOnlyWork(kit, resolvedEngines.browser, join(writer.root, "pi-tmp"), () => store.toolsPolicy().builtinBrowser),
+      task => controller?.workProgress({ kind: "async", task }, task.segmentId, { messageId: task.messageId }),
+    );
+    const coordination = createCoordinationTools(store, asyncWork, missionWorkspaces, {
+      resolveWorkspaceRoot: () => piWorkspace.resolvedDir(),
+      submitMessage: input => {
+        if (!controller) throw new Error("Host not ready");
+        return controller.submitMessage(input);
+      },
+      scheduleMission: id => {
+        if (!controller) throw new Error("Host not ready");
+        controller.scheduleMission(id);
+      },
+    });
     const chatTools = createChatTools(writer.root, store, piWorkspace, approvals, learning, resolvedEngines, kit.imports,
       provider => runtime.view().channels.find(c => c.id === provider)?.kind,
       ctx => resolveSpecialistDir(ctx), assistantVault, appRestart,
@@ -148,16 +165,12 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
         cancelMission: controller.cancelMission,
         respondApproval: controller.respondApproval,
         scheduleMission: controller.scheduleMission,
-      } : undefined, missionWorkspaces, workerWorktrees);
+      } : undefined, missionWorkspaces, workerWorktrees, coordination);
 
     const orchestrator = controller = createCompanyOrchestrator(store, runtime, [], kit, learning, piSkills, {
       prompts: piPrompts, sessions: piSessions, workspace: piWorkspace, chatTools, approvals, worktrees: workerWorktrees,
       missionWorkspaces, vault: assistantVault,
     });
-    const asyncWork = createAsyncWork(
-      readOnlyWork(kit, resolvedEngines.browser, join(writer.root, "pi-tmp"), () => store.toolsPolicy().builtinBrowser),
-      task => orchestrator.workProgress({ kind: "async", task }, task.segmentId, { messageId: task.messageId }),
-    );
     const voice = createVoiceService(writer, runtime);
     const extChannels = createExtChannelsService(writer, runtime);
     const routines = routinesService = createRoutines(writer, store, input => orchestrator.submitMessage(input), {

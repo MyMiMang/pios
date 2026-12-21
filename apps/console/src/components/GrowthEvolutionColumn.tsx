@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type {
   EvolutionEffectView, EvolutionView, ProposalId, ProposalInput, ProposalView,
 } from "@pios/contracts";
@@ -14,6 +14,7 @@ interface GrowthEvolutionColumnProps {
   readonly reflectBusy: boolean;
   readonly privateScopes: readonly PrivateScopeOption[];
   readonly busyId: string | null;
+  readonly topSlot?: ReactNode;
   readonly onReflect: () => Promise<void>;
   readonly onPropose: (proposal: ProposalInput) => Promise<boolean>;
   readonly onVerify: (id: ProposalId, expectedRev: number) => Promise<void>;
@@ -50,6 +51,7 @@ export function GrowthEvolutionColumn({
   reflectBusy,
   privateScopes,
   busyId,
+  topSlot,
   onReflect,
   onPropose,
   onVerify,
@@ -394,6 +396,8 @@ export function GrowthEvolutionColumn({
           {reflectBusy ? "正在复盘…" : "AI 自动复盘"}
         </button>
       </div>
+
+      {topSlot}
 
       {evidence.length > 0 && (
         <GrowthProposeCard

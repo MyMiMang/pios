@@ -108,7 +108,7 @@ const fields: Readonly<Record<BusinessCommand["kind"], string>> = {
 
 const OMIT_IF_NULL = new Set([
   "compareToId", "runId", "id", "title", "accountId", "layer", "scope", "query", "limit",
-  "targetRoleId", "notifyChannelId", "before",
+  "targetRoleId", "notifyChannelId", "before", "segmentId", "roleId", "messageId", "missionId",
 ]);
 
 function decode(value: unknown): BusinessCommand {
@@ -125,7 +125,8 @@ function decode(value: unknown): BusinessCommand {
     const optional = key.endsWith("?");
     if (optional && !Object.hasOwn(raw, k)) continue;
     const v = raw[k];
-    if (optional && (v === undefined || (v === null && OMIT_IF_NULL.has(k)))) {
+    if (optional && (v === undefined || (v === null && (OMIT_IF_NULL.has(k) ||
+      (raw.kind === "chat.history" && k === "segmentId") || raw.kind === "tool.traces")))) {
       if (!normalized) normalized = { ...raw };
       delete normalized[k];
       continue;
@@ -333,7 +334,7 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
       case "mission.tree": return store.getMissionTree(c.missionId);
       case "mission.pause": return host.pauseMission(c.missionId, c.expectedEpoch);
       case "mission.resume": return host.resumeMission(c.missionId, c.expectedEpoch);
-      case "mission.cancel": return store.cancelMission(c.missionId, c.expectedEpoch);
+      case "mission.cancel": return host.cancelMission(c.missionId, c.expectedEpoch);
       case "effects.confirm": return store.confirmEffects(c.missionId, c.expectedEpoch, c.runId, c.note);
       case "decision.respond": return host.respondApproval(c.response);
       case "artifact.accept": return store.verifyArtifact(c.id, { level: "owner_accepted", note: c.note });

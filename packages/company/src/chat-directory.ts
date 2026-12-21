@@ -16,19 +16,23 @@ export function chatTargets(l: Ledger): ChatTargetView[] {
   ];
 }
 
-export function chatHistory(l: Ledger, target: ChatTarget, segmentId: SegmentId, limit = 30, before?: MessageId) {
+export function chatHistory(l: Ledger, target: ChatTarget, segmentId?: SegmentId, limit = 30, before?: MessageId) {
   shape(target, ["kind", "roleId"]);
   input(target.kind === "front" || target.kind === "brain" || target.kind === "role");
   input(target.kind === "role" || !("roleId" in target));
-  input(Number.isSafeInteger(limit) && limit > 0 && limit <= 50);
+  input(target.kind === "role" || segmentId !== undefined);
+  input(Number.isSafeInteger(limit) && limit > 0 && limit <= 100);
+  const segment = segmentId === undefined ? null : key(segmentId);
   const roleId = target.kind === "role" ? key(target.roleId) : company(l).executiveRoleId;
   const lane = target.kind === "brain" ? "brain" : "front";
   if (target.kind === "role") input(roleId !== company(l).executiveRoleId);
-  const anchor = before === undefined ? null : Number(one(l, "SELECT rowid FROM inbox_messages WHERE id=? AND segment_id=?", key(before), key(segmentId)).rowid);
-  return all(l, `SELECT m.*,c.lane FROM inbox_messages m JOIN role_versions v ON v.id=m.executive_role_version_id
-    LEFT JOIN chat_lanes c ON c.message_id=m.id WHERE m.segment_id=? AND m.ephemeral=0 AND v.role_id=?
-    AND COALESCE(c.lane,'front')=? AND (? IS NULL OR m.rowid<?) ORDER BY m.rowid DESC LIMIT ?`,
-  key(segmentId), roleId, lane, anchor, anchor, limit).reverse().map(row => {
+  const from = `FROM inbox_messages m JOIN role_versions v ON v.id=m.executive_role_version_id
+    LEFT JOIN chat_lanes c ON c.message_id=m.id WHERE (? IS NULL OR m.segment_id=?) AND m.ephemeral=0 AND v.role_id=?
+    AND COALESCE(c.lane,'front')=?`;
+  const scope = [segment, segment, roleId, lane] as const;
+  const anchor = before === undefined ? null : Number(one(l, `SELECT m.rowid ${from} AND m.id=?`, ...scope, key(before)).rowid);
+  return all(l, `SELECT m.*,c.lane ${from} AND (? IS NULL OR m.rowid<?) ORDER BY m.rowid DESC LIMIT ?`,
+    ...scope, anchor, anchor, limit).reverse().map(row => {
     const message = messageRow(row);
     return { message, result: getMessageResult(l, message.id) };
   });

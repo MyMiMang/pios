@@ -6,6 +6,7 @@ import { channelName, findChannelModel, formatFullModelDisplay } from "./catalog
 import { applyPauseMission, applyResumeMission, applySubmitMessage } from "./demo-actions.ts";
 import { applyDemoChannelUpdate } from "./demo-channel-update.ts";
 import { createDemoCliSim } from "./demo-cli-sim.ts";
+import { createDemoCoordination } from "./coordination-client.ts";
 import { createDemoBrowserFrame } from "./demo-desktop-extras.ts";
 import { createDemoDesktop } from "./demo-desktop.ts";
 import { createDemoHindsight } from "./demo-hindsight.ts";
@@ -64,6 +65,7 @@ export function createDemoTransport(
   const phase3Sim = createDemoPhase3({
     get: () => state, set: next => { state = next; }, nextId,
   });
+  const coordinationSim = createDemoCoordination({ get: () => state });
 
   function collectInUseChannels(): Set<string> {
     const used = new Set<string>();
@@ -111,6 +113,7 @@ export function createDemoTransport(
     get permissions() { return permissionsSim; },
     pi: piExtrasSim,
     phase3: phase3Sim,
+    coordination: coordinationSim,
     async load() { return state; },
     async refreshRuntimeView() {
       if (state.runtimeView) {
@@ -480,6 +483,7 @@ export function createDemoTransport(
       toolsAdminSim.resetBodies();
       piExtrasSim.reset();
       phase3Sim.reset();
+      coordinationSim.reset();
       hindsightSim.reset();
       desktopSim = newDesktop();
       permissionsSim = createDemoPermissions(() => state.toolCapabilities);

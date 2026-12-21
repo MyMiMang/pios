@@ -3,7 +3,7 @@ import { mkdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { CompanyError, type CompanyStore } from "../../packages/company/src/index.ts";
 import {
-  PRODUCT_MANIFEST as product, type CompanyKind, type ImportedFileRef, type RoleId, type RuleBook, type Run, type RunId,
+  PRODUCT_MANIFEST as product, type ChatLane, type CompanyKind, type ImportedFileRef, type RoleId, type RuleBook, type Run, type RunId,
 } from "../../packages/contracts/src/index.ts";
 import { learningPolicy } from "../../packages/learning/src/index.ts";
 import { ImportError } from "../../packages/platform/src/index.ts";
@@ -17,6 +17,7 @@ import {
 } from "../../packages/tools/src/index.ts";
 import { APP_RESTART_TOOL_DEFINITION, APP_RESTART_TOOL_NAME, type AppRestartService } from "./app-restart.ts";
 import type { ChatApprovals } from "./chat-approvals.ts";
+import type { createCoordinationTools } from "./coordination-tools.ts";
 import { asText, cleanBrowserText, formatCaughtToolError, safeErrorText, sanitizeBrowserFrame, schema, summarizeArgs } from "./chat-tools-format.ts";
 import type { AssistantVaultService } from "./assistant-vault.ts";
 import {
@@ -34,7 +35,7 @@ type LearningService = ReturnType<typeof createLearning>;
 export interface ChatToolsService {
   readonly specialistHostTools: readonly HostTool[];
   chatDefinitionsFor(policy: Readonly<{ builtinBrowser: boolean; assistantDesktop: boolean; hostControl: boolean }>,
-    options?: Readonly<{ hasAttachments?: boolean; roleKind?: "executive" | "head" | "specialist" }>): readonly ToolDefinition[];
+    options?: Readonly<{ hasAttachments?: boolean; roleKind?: "executive" | "head" | "specialist"; chatLane?: ChatLane }>): readonly ToolDefinition[];
   hasChatTool(name: string): boolean;
   invokeChatTool(ctx: RunContext, run: Run, name: string, args: Obj, fixedProxy: string | null): Promise<ToolReply>;
   reconcilePolicy(policy: Readonly<{ builtinBrowser: boolean; assistantDesktop: boolean }>): Promise<void>;
@@ -59,6 +60,7 @@ export function createChatTools(
   executiveControls?: () => ExecutiveControlCallbacks | undefined,
   missionWorkspaces?: MissionWorkspacesService,
   worktrees?: WorkerWorktreesService,
+  coordination?: ReturnType<typeof createCoordinationTools>,
 ): ChatToolsService {
   const wsTools = createPiWorkspaceTools();
   const wsMap = new Map<string, PiWorkspaceToolSpec>(wsTools.map(t => [t.name, t]));
@@ -135,13 +137,14 @@ export function createChatTools(
     ...wsTools.map(t => ({ name: t.name, description: t.description, inputSchema: t.inputSchema })),
     ...extraChatDefs,
     ...EXECUTIVE_TOOL_DEFINITIONS,
+    ...(coordination?.definitions ?? []),
     ...(vault ? VAULT_TOOL_DEFINITIONS : []),
     ...(appRestart?.available ? [APP_RESTART_TOOL_DEFINITION] : []),
   ]);
   const chatToolNames = new Set(allChatDefinitions.map(d => d.name));
 
   function chatDefinitionsFor(policy: Readonly<{ builtinBrowser: boolean; assistantDesktop: boolean; hostControl: boolean }>,
-    options?: Readonly<{ hasAttachments?: boolean; roleKind?: "executive" | "head" | "specialist" }>): readonly ToolDefinition[] {
+    options?: Readonly<{ hasAttachments?: boolean; roleKind?: "executive" | "head" | "specialist"; chatLane?: ChatLane }>): readonly ToolDefinition[] {
     const browser = policy.builtinBrowser && (engines.browser?.available?.() ?? true);
     const desktop = policy.assistantDesktop && (engines.desktop?.available?.() ?? true);
     const host = policy.hostControl && (engines.host?.available?.() ?? true);
@@ -154,6 +157,7 @@ export function createChatTools(
         if (readOnlyDirectChat.has(d.name)) return true;
         return fullAccess && wsMap.has(d.name);
       }
+      if (coordination?.names.has(d.name) && !coordination.visible(d.name, options?.chatLane)) return false;
       if (d.name === "pi.attachment.read" && options?.hasAttachments === false) return false;
       if (d.name.startsWith("pi.mail.") && !hasMailbox) return false;
       if (d.name.startsWith("pi.browser.")) return browser;
@@ -205,6 +209,7 @@ export function createChatTools(
     if (ctx.role.kind !== "executive" && !readOnlyDirectChat.has(name) && !(fullAccess && wsMap.has(name))) {
       throw new CompanyError("denied", "Direct role chat only permits read-only tools");
     }
+    if (coordination?.names.has(name)) return coordination.invoke(ctx, run, name, args);
     if (EXECUTIVE_TOOL_NAMES.has(name)) {
       if (ctx.role.kind !== "executive") throw new CompanyError("denied", "Executive tool requires executive role");
       return invokeExecutiveTool(store, name, args, executiveControls?.(), missionWorkspaces, worktrees);
@@ -525,6 +530,7 @@ export function createChatTools(
   }
 
   async function finishRun(runId: RunId) {
+    coordination?.finishRun(runId);
     const b = browsers.get(runId);
     if (b) {
       browsers.delete(runId);

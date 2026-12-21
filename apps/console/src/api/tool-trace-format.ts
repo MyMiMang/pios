@@ -1,0 +1,138 @@
+import type { ToolTraceEntry } from "./types.ts";
+
+const TOOL_LABELS: Readonly<Record<string, string>> = {
+  "pi.read": "读取文件",
+  "pi.write": "写入文件",
+  "pi.edit": "修改文件",
+  "pi.grep": "检索内容",
+  "pi.find": "查找文件",
+  "pi.ls": "查看目录",
+  "pi.bash": "运行命令",
+  "pi.attachment.read": "读取附件",
+  "pi.memory_recall": "检索记忆",
+  "pi.memory_remember": "记住偏好",
+  "pi.async_task.start": "启动后台轻任务",
+  "pi.async_task.list": "查看后台任务",
+  "pi.async_task.cancel": "取消后台任务",
+  "pi.brain.escalate": "交由总控大脑",
+  "pi.standing.route": "派发常设小组",
+  "pi.diagnosis.record": "记录运行复盘",
+  "pi.missions.list": "查看项目列表",
+  "pi.mission.inspect": "查看项目详情",
+  "pi.mission.control": "调度项目",
+  "mission.open": "立项派单",
+  "department.view": "查看小组",
+  "department.assign": "安排小组任务",
+  "staffing.assign": "指派成员",
+  "skill.read": "读取技能",
+  "workspace.list": "查看目录",
+  "workspace.read": "读取文件",
+  "workspace.diff": "比对改动",
+  "workspace.write": "写入文件",
+  "text.count": "统计字数",
+  "browser.open": "打开网页",
+  "browser.snapshot": "读取网页",
+  "browser.click": "点击网页",
+  "browser.type": "填写网页",
+  "sandbox.exec": "运行沙箱校验",
+  "desktop.start": "启动助理电脑",
+  "desktop.screen": "查看助理桌面",
+  "desktop.input": "操作助理桌面",
+  "host.screen": "查看本机画面",
+  "host.input": "操作本机应用",
+};
+
+const PEM_PRIVATE_KEY_RE = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----(?:[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----|[\s\S]*)/gi;
+const SENSITIVE_TRACE_RE = /(?:Bearer\s+\S+|(?:sk|pk|ghp|gho|ghu|xox|eyJ|AIza)[-_A-Za-z0-9]{8,}|(?:token|secret|password|apikey|api_key)\s*[=:]\s*\S+)/gi;
+
+export function formatToolDisplayName(tool: string): string {
+  const clean = tool.trim();
+  const mapped = TOOL_LABELS[clean];
+  if (mapped) return mapped;
+  if (clean.startsWith("mcp.")) {
+    const parts = clean.split(".");
+    if (parts.length >= 3) return `外部扩展 · ${parts[2]}`;
+    return "外部扩展工具";
+  }
+  if (clean.startsWith("browser.")) return "操作内置网页";
+  if (clean.startsWith("desktop.")) return "操作助理电脑";
+  if (clean.startsWith("host.")) return "操作本机应用";
+  if (clean.startsWith("workspace.")) return "处理工作区文件";
+  return "调用内置能力";
+}
+
+export function sanitizeTraceText(raw: string | undefined, maxLen = 140): string {
+  if (!raw) return "";
+  const cleaned = raw
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]+/g, " ")
+    .replace(PEM_PRIVATE_KEY_RE, "[已脱敏]")
+    .replace(SENSITIVE_TRACE_RE, "[已脱敏]")
+    .trim();
+  if (cleaned.length <= maxLen) return cleaned;
+  return `${cleaned.slice(0, maxLen - 1)}…`;
+}
+
+export function formatTraceDuration(ms: number | undefined): string {
+  if (ms === undefined || !Number.isFinite(ms) || ms < 0) return "";
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
+  const mins = Math.floor(ms / 60_000);
+  const secs = Math.round((ms % 60_000) / 1000);
+  return `${mins}m ${secs}s`;
+}
+
+export interface ToolTraceSummary {
+  readonly total: number;
+  readonly runningCount: number;
+  readonly errorCount: number;
+  readonly totalDurationMs: number;
+  readonly isRunning: boolean;
+  readonly headline: string;
+  readonly metaLabel: string;
+}
+
+export function summarizeToolTraces(traces: readonly ToolTraceEntry[]): ToolTraceSummary {
+  const total = traces.length;
+  let runningCount = 0;
+  let errorCount = 0;
+  let totalDurationMs = 0;
+  let activeStep: ToolTraceEntry | null = null;
+  let activeIndex = total;
+
+  for (let i = 0; i < traces.length; i += 1) {
+    const item = traces[i]!;
+    if (item.status === "running") {
+      runningCount += 1;
+      activeStep = item;
+      activeIndex = i + 1;
+    } else if (item.status === "error") {
+      errorCount += 1;
+    }
+    if (typeof item.durationMs === "number" && Number.isFinite(item.durationMs) && item.durationMs > 0) {
+      totalDurationMs += item.durationMs;
+    }
+  }
+
+  const isRunning = runningCount > 0;
+  const activeName = activeStep ? formatToolDisplayName(activeStep.tool) : "";
+  const headline = isRunning
+    ? `正在${activeName} · 第 ${activeIndex} 步`
+    : errorCount > 0
+      ? `已执行 ${total} 步工具（${errorCount} 步异常）`
+      : `已执行 ${total} 步工具`;
+
+  const durText = formatTraceDuration(totalDurationMs);
+  const metaLabel = isRunning
+    ? `共 ${total} 步`
+    : (durText ? `总耗时 ${durText}` : `共 ${total} 步`);
+
+  return {
+    total,
+    runningCount,
+    errorCount,
+    totalDurationMs,
+    isRunning,
+    headline,
+    metaLabel,
+  };
+}

@@ -1,6 +1,6 @@
 import type {
   ApiDiscoveryInput, ApprovalId, ApprovalKind, ArtifactId, ArtifactPreview, ArtifactSummary,
-  BrowserLiveFrame, BrowserSessionView, BrowserTarget, ChannelTestResult, CliChannelKind, CliStatus, CompanyCommand, CompanyKind,
+  BrowserLiveFrame, BrowserSessionView, BrowserTarget, ChannelTestResult, ChatLane, CliChannelKind, CliStatus, CompanyCommand, CompanyKind,
   CompanySetup, ConsoleSnapshot, DepartmentId, DepartmentView, DiscoveryResult, EventPage,
   DesktopCommand, DesktopExchangeFile, DesktopFileList, DesktopFilePull, DesktopFileRemove, DesktopStatus, DesktopView, EvolutionView, FullAccessState, HindsightPatch, HindsightStatus, HostDriverStatus, Identity, ImportedFileSummary, ImportInput, InboxMessage, McpExtensionView,
   McpProbe, McpToolBinding, MemoryId, MemoryPartition, MemoryView, MessageId, MessageInput,
@@ -26,6 +26,7 @@ export interface ChatItem {
   readonly time: string;
   readonly text: string;
   readonly messageId?: MessageId;
+  readonly chatLane?: ChatLane;
   readonly files?: readonly string[];
   readonly importedFileNames?: readonly string[];
   readonly gmModelLabel?: string;
@@ -51,7 +52,26 @@ export interface StreamDraft {
   readonly roleId?: RoleId;
   readonly roleTitle?: string;
   readonly segmentId?: SegmentId | null;
+  readonly chatLane?: ChatLane;
   readonly text: string;
+}
+
+export interface ToolTraceEntry {
+  readonly callId: string;
+  readonly runId: RunId;
+  readonly attempt: number;
+  readonly roleId: RoleId;
+  readonly roleTitle?: string;
+  readonly segmentId?: SegmentId | null;
+  readonly chatLane?: ChatLane;
+  readonly messageId: MessageId | null;
+  readonly missionId: MissionId | null;
+  readonly tool: string;
+  readonly argsSummary: string;
+  readonly status: "running" | "ok" | "error";
+  readonly outputPreview?: string;
+  readonly durationMs?: number;
+  readonly startedAt: number;
 }
 
 export interface MissionProgressNote {

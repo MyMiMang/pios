@@ -1,6 +1,6 @@
 import { chatRoutes, setChatRoutes } from "./chat-routes.ts";
 import { chatTargets, chatHistory } from "./chat-directory.ts";
-import { listDiagnoses, reviewDiagnosis } from "./diagnoses.ts";
+import { listDiagnoses, reviewDiagnosis, submitDiagnosis } from "./diagnoses.ts";
 import { ownerResolveIncident, ownerRetryTask } from "./owner-supervision.ts";
 import { routeStanding } from "./route-standing.ts";
 import type { ApprovalRequest, LearningPolicy, MessageInput, MissionId, RunId, RunInput } from "../../contracts/src/index.ts";
@@ -54,7 +54,7 @@ export function services(base: Ledger) {
   return {
     chatRoutes: query(chatRoutes), setChatRoutes: command(setChatRoutes),
     chatTargets: query(chatTargets), chatHistory: query(chatHistory), routeStanding: command(routeStanding),
-    listDiagnoses: query(listDiagnoses), reviewDiagnosis: command(reviewDiagnosis),
+    listDiagnoses: query(listDiagnoses), reviewDiagnosis: command(reviewDiagnosis), submitDiagnosis: command(submitDiagnosis),
     ownerRetryTask: command(ownerRetryTask), ownerResolveIncident: command(ownerResolveIncident),
     learning: (policy: LearningPolicy) => learningLedger(l, policy),
     onCommit(ready: () => void) {

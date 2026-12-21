@@ -4,10 +4,11 @@ import type { ApprovalId, MissionId, ModelReceipt, RunId } from "@pios/contracts
 import { formatModelReceiptSummary, formatThinkingLabel } from "../api/catalog.ts";
 import { buildRunDiagnosticSummary } from "../api/chat-format.ts";
 import { copyTextWithFallback } from "../api/skill-bundle-helpers.ts";
-import type { ApprovalDisplay, StreamDraft, UnresolvedEffectItem } from "../api/types.ts";
+import type { ApprovalDisplay, StreamDraft, ToolTraceEntry, UnresolvedEffectItem } from "../api/types.ts";
 import { ChannelDirectory } from "./ChannelDirectory.ts";
 import { MarkdownText } from "./MarkdownText.tsx";
 import { PixelCatAvatar } from "./PixelCatAvatar.tsx";
+import { ToolTraceBlock } from "./ToolTraceBlock.tsx";
 
 export function InlineConfirmCard({
   approval,
@@ -243,12 +244,32 @@ export function ChatErrorBubble({
   );
 }
 
-export function StreamingReplyCard({ draft }: { readonly draft: StreamDraft }) {
+export function StreamingReplyCard({
+  draft,
+  traces = [],
+}: {
+  readonly draft: StreamDraft;
+  readonly traces?: readonly ToolTraceEntry[] | undefined;
+}) {
   const hasText = draft.text.trim().length > 0;
   return (
-    <div className="msg-gm stream-live-card" aria-live="polite" data-stream-run={draft.runId}>
+    <div
+      className="msg-gm stream-live-card"
+      aria-live="polite"
+      data-stream-run={draft.runId}
+      data-chat-lane={draft.chatLane}
+    >
       <PixelCatAvatar variant="pios" size="md" thinking />
       <div className="msg-gm-body">
+        {draft.chatLane === "brain" && (
+          <div className="chat-lane-row">
+            <span className="chat-lane-badge" data-lane-badge="brain">
+              <span className="chat-lane-dot" aria-hidden="true" />
+              总控大脑
+            </span>
+          </div>
+        )}
+        <ToolTraceBlock traces={traces} />
         {hasText ? (
           <div className="msg-gm-prose stream-inline-wrap">
             <MarkdownText text={draft.text} />
