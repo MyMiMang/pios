@@ -4,7 +4,7 @@ import { frozen, isObj, type Obj } from "./guard.ts";
 const MAX_GROUPS = 8;
 const MAX_BUCKETS = 8;
 const CONTROL = /[\p{Cc}\p{Cf}\u202a-\u202e\u2066-\u2069]/gu;
-const SECRET = /(?:^|\s)(?:sk-|ya29\.|eyJ|gh[pousr]_|xox[baprs]-|bearer(?:\s|$))/i;
+const SECRET = /sk-|AIza|ya29\.|eyJ|gh[pousr]_|xox[baprs]-|bearer\s|password|token|secret|密码|凭据|授权码/iu;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
 
 function cleanText(value: unknown, max = 64): string | null {
@@ -16,12 +16,12 @@ function cleanText(value: unknown, max = 64): string | null {
 
 function percentFromFraction(value: unknown): number | null {
   if (typeof value !== "number" || !Number.isFinite(value)) return null;
-  return Math.round(Math.min(1, Math.max(0, value)) * 100);
+  return Math.min(1, Math.max(0, value)) * 100;
 }
 
 function percentFromUsed(value: unknown): number | null {
   if (typeof value !== "number" || !Number.isFinite(value)) return null;
-  return Math.round(Math.min(100, Math.max(0, 100 - value)));
+  return Math.min(100, Math.max(0, 100 - value));
 }
 
 function parseResetAt(value: unknown): string | null {

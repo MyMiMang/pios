@@ -90,7 +90,7 @@ const fields: Readonly<Record<BusinessCommand["kind"], string>> = {
   "ext.channels.list": "", "ext.channels.put": "channel",
   "ext.channels.remove": "id", "ext.channels.test": "id", "ext.channels.send": "id text",
   "vault.list": "", "vault.put": "entry", "vault.remove": "id", "vault.test": "id",
-  "console.snapshot": "", "department.view": "", "segment.turn": "", "runtime.view": "",
+  "console.snapshot": "", "department.view": "", "segment.turn": "", "runtime.view": "", "runtime.quota.refresh": "channel? accountId?",
   "company.initialize": "setup", "message.submit": "message", "message.result": "messageId",
   "executive.configure": "expectedRev selection", "company.models": "models expectedRulesEpoch",
   "mission.tree": "missionId", "mission.pause": "missionId expectedEpoch", "mission.resume": "missionId expectedEpoch",
@@ -146,7 +146,7 @@ function decode(value: unknown): BusinessCommand {
     if ((raw.kind === "workspace.dir.set" || raw.kind === "department.workspace.set") && k === "path" && v === null) continue;
     if (v == null || (k === "confirm" && v !== true) || (k === "mirror" && typeof v !== "string") ||
       ((k === "check" || k === "takenOver" || k === "enabled" || k === "overwrite") && typeof v !== "boolean") ||
-      (/^(id|.*Id|name|note|content|text|prompt|dataBase64|audioBase64|mediaType|decision|title)$/.test(k) && typeof v !== "string") ||
+      (/^(id|.*Id|channel|name|note|content|text|prompt|dataBase64|audioBase64|mediaType|decision|title)$/.test(k) && typeof v !== "string") ||
       (k === "path" && typeof v !== "string") ||
       (k === "bootId" && (typeof v !== "string" || !/^[0-9a-f]{64}$/.test(v))) ||
       (/^(expected.*|cursor|limit|waitMs)$/.test(k) && !Number.isSafeInteger(v)))
@@ -374,6 +374,7 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
       case "browser.frame": return host.browserFrame(c);
       case "artifact.revise.request": return host.requestRevision({ id: c.id, clientId: c.clientId, instruction: c.instruction });
       case "runtime.view": return runtime.view();
+      case "runtime.quota.refresh": return runtime.refreshQuota(c.channel, c.accountId, signal);
       case "account.cooldown.clear": return runtime.clearCooldown(c.channel, c.accountId);
       case "channel.failover.set": return runtime.change(c);
       case "channel.models.discover": case "channel.test":

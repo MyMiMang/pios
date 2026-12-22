@@ -1,4 +1,6 @@
 import { workspaceSession, type ChannelKind, type ModelPick, type ModelRef } from "../../contracts/src/index.ts";
+import { probeApiQuota } from "./api-quota.ts";
+import { quota } from "./quota-cache.ts";
 import { createCliLifecycle } from "./cli-lifecycle.ts";
 import { createCliSessionPool } from "./cli-session-pool.ts";
 import { driverDownloader } from "./transport.ts";
@@ -91,8 +93,36 @@ export function createRuntime(instanceId: string, files: RuntimeFiles, timeoutMs
       } catch (err) { attempt.dispose(); throw err; }
     } catch (err) { account.release(); throw err; }
   }
+  async function refreshQuota(channel?: string, accountId?: string, parent = new AbortController().signal) {
+    const before = accounts.view();
+    ensure(channel === undefined || before.channels.some(c => c.id === channel), "unknown_channel", "not_found");
+    const matches = (a: (typeof before.accounts)[number]) => (channel === undefined || a.channel === channel) && (accountId === undefined || a.id === accountId);
+    ensure(accountId === undefined || before.accounts.some(matches), "unknown_account", "not_found");
+    const started = Date.now(), targets = accounts.apiQuotaTargets(channel, accountId);
+    const deadline = AbortSignal.timeout(70_000), signal = AbortSignal.any([parent, deadline]);
+    let cursor = 0;
+    const pending = await Promise.allSettled([cli.refreshQuotas(channel, accountId, signal), ...Array.from({ length: Math.min(4, targets.length) }, async () => {
+      while (cursor < targets.length && !signal.aborted) {
+        const target = targets[cursor++]!;
+        if (!target.configured) { accounts.observeQuota(target.scope, quota("logged_out", "账号尚未配置")); continue; }
+        const result = await probeApiQuota(target.kind, target.endpoint, target.secret, target.proxy, signal, target.previous);
+        accounts.observeQuota(target.scope, result.observation, result.retryAfterMs,
+          result.observation.source === "response_header" ? "rate_limited" : "quota_exhausted");
+      }
+    })]);
+    parent.throwIfAborted();
+    if (deadline.aborted) {
+      for (const a of accounts.view().accounts.filter(matches)) if ((a.quota.fetchedAt ?? 0) < started)
+        accounts.observeQuota(a.profileRef, quota("probe_failed", "批量额度刷新达到时间上限"));
+    } else {
+      const error = pending.find(item => item.status === "rejected");
+      if (error) throw error.reason;
+    }
+    const runtimeView = accounts.view(), checked = runtimeView.accounts.filter(a => matches(a) && (a.quota.fetchedAt ?? 0) >= started);
+    return { runtimeView, cliStatus: cli.status(), refreshedCount: checked.length, failedCount: checked.filter(a => a.quota.state === "probe_failed").length };
+  }
   return Object.freeze({
-    cli, discovery: accounts.discovery, onChange: accounts.onChange,
+    cli, refreshQuota, discovery: accounts.discovery, onChange: accounts.onChange,
     async close() {
       unsubscribe();
       try { cliSessions.close(); } finally { await cli.close(); }

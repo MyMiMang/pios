@@ -207,31 +207,33 @@ export function runtimeFiles(writer: Writer, mirrors?: MirrorFixtures) {
       rmSync(dir, { recursive: true });
     },
   });
-  const location = () => {
-    assertWriter(writer);
-    return join(writer.root, "runtime-v1.json");
-  };
+  function jsonFile(name: "runtime-v1.json" | "quota-cache-v1.json") {
+    const location = () => { assertWriter(writer); return join(writer.root, name); };
+    return {
+      load(): unknown {
+        const path = location(), st = checkFile(path);
+        if (!st) return null;
+        if (st.size > 2_097_152) throw new Error("Invalid runtime file");
+        return JSON.parse(readFileSync(path, "utf8"));
+      },
+      save(contents: string) {
+        const path = location();
+        if (Buffer.byteLength(contents) > 2_097_152) throw new Error("Runtime file too large");
+        checkFile(path);
+        const part = path + "." + randomBytes(16).toString("hex");
+        const stamp = create(part, contents);
+        try { checkFile(path); renameSync(part, path); }
+        finally {
+          const left = entry(part);
+          if (left?.ino === stamp.ino && left.dev === stamp.dev) unlinkSync(part);
+        }
+      },
+    };
+  }
   return Object.freeze({
     managed,
-    load(): unknown {
-      const path = location();
-      const st = checkFile(path);
-      if (!st) return null;
-      if (st.size > 2_097_152) throw new Error("Invalid runtime settings");
-      return JSON.parse(readFileSync(path, "utf8"));
-    },
-    save(contents: string) {
-      const path = location();
-      if (Buffer.byteLength(contents) > 2_097_152) throw new Error("Runtime settings too large");
-      checkFile(path);
-      const part = path + "." + randomBytes(16).toString("hex");
-      const stamp = create(part, contents);
-      try { checkFile(path); renameSync(part, path); }
-      finally {
-        const left = entry(part);
-        if (left?.ino === stamp.ino && left.dev === stamp.dev) unlinkSync(part);
-      }
-    },
+    ...jsonFile("runtime-v1.json"),
+    quotaCache: Object.freeze(jsonFile("quota-cache-v1.json")),
     /** Only a separately provisioned, private program. Never search PATH, user apps or terminal profiles. */
     program(kind: ChannelKind) {
       if (!isCliKind(kind)) throw Error("Not a local channel");

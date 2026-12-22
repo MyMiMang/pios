@@ -102,6 +102,7 @@ impl Bootstrap {
             "desktop.status" | "desktop.start" | "desktop.stop" | "desktop.reset" | "desktop.remove" | "desktop.cancel" |
             "memory.hindsight.start" | "memory.hindsight.stop" | "memory.hindsight.configure"
             | "memory.hindsight.cancel" | "memory.hindsight.rebuild" => 180,
+            "runtime.quota.refresh" => 90,
             "channel.models.discover" | "channel.test" | "cli.probe" | "cli.logout" => 40,
             "mcp.test" | "host.driver.cancel" | "host.driver.uninstall" => 20,
             "voice.speak" => 185,

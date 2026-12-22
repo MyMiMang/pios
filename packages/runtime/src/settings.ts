@@ -1,12 +1,12 @@
 import { createHash } from "node:crypto";
 import {
   PRODUCT_MANIFEST as product, type AccountCooldownReason, type AccountProfile, type ChannelDefinition, type ChannelKind, type ModelPick,
-  type ProxyProfile, type RuntimeView, type SettingsChange, type CliChannelKind, type CliTarget,
+  type ProxyProfile, type RuntimeView, type SettingsChange, type UnifiedAccountQuota, type CliChannelKind, type CliTarget,
   type DiscoveryCommand, type InstallProgress, type ModelDefinition,
 } from "../../contracts/src/index.ts";
 import { createCatalog, endpoint, isCli, lookup, solve } from "./catalog.ts";
+import { createQuotaCache, createQuotaCooldowns, projectQuota, type QuotaFiles } from "./quota-cache.ts";
 import { discover } from "./discovery.ts";
-import { DEFAULT_QUOTA_COOLDOWN_MS, DEFAULT_RATE_LIMIT_COOLDOWN_MS, DEFAULT_UPSTREAM_COOLDOWN_MS, parseRetryAfterMs } from "./failover.ts";
 import { accountIdentity, deferred, ensure, frozen, name, RuntimeError, shape, text } from "./guard.ts";
 
 export type AttemptFiles = Readonly<{
@@ -28,7 +28,7 @@ export interface ManagedFiles {
   clear(kind: CliChannelKind, scope: string): void;
 }
 export interface RuntimeFiles {
-  managed: ManagedFiles;
+  managed: ManagedFiles; quotaCache?: QuotaFiles;
   load(): unknown;
   save(value: string): void;
   attempt(session: string): AttemptFiles;
@@ -256,12 +256,12 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
   let value = validate(raw === null ? {
     productId: product.productId, instanceId, revision: 0, channels: [], accounts: [], bindings: [], proxies: [],
   } : raw as Settings, instanceId);
-  const live = new Map<string, Set<Lease>>();
-  let saving = false;
+  const quotas = createQuotaCache(files.quotaCache);
+  const live = new Map<string, Set<Lease>>(); let saving = false;
   let gate: { channel: string; opened: Promise<void> } | null = null;
   const maintenance = new Map<CliChannelKind, ReturnType<typeof deferred<void>>>();
   const verified = new Set<string>(), loggedOut = new Set<string>();
-  const cooldowns = new Map<string, { until: number; reason: AccountCooldownReason }>();
+  const cooldowns = createQuotaCooldowns(quotas), cooldown = cooldowns.get;
   const listeners = new Set<(channel: string) => void>();
   const sessionListeners = new Set<(channel: string) => void>();
   function onSessionChange(listener: (channel: string) => void) {
@@ -282,24 +282,20 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
       try { listener(channel); } catch { /* An observer cannot roll back a lease or a committed change. */ }
     }
   }
-  function cooldown(scope: string, now: number) {
-    const current = cooldowns.get(scope);
-    if (current && current.until > now) return current;
-    if (current) cooldowns.delete(scope);
-    return null;
-  }
-  function cooldownRank(reason: AccountCooldownReason | undefined) {
-    return reason === "quota_exhausted" ? 3 : reason === "rate_limited" ? 2 : reason === "upstream_unavailable" ? 1 : 0;
-  }
   function markCooldown(channel: string, scope: string, reason: AccountCooldownReason, retryAfterMs?: number | null) {
-    if (!value.accounts.some(a => a.profile.channel === channel && a.scope === scope)) return;
-    const fallback = reason === "quota_exhausted" ? DEFAULT_QUOTA_COOLDOWN_MS
-      : reason === "rate_limited" ? DEFAULT_RATE_LIMIT_COOLDOWN_MS : DEFAULT_UPSTREAM_COOLDOWN_MS;
-    const now = Date.now(), prior = cooldown(scope, now);
-    const until = now + (parseRetryAfterMs({ retryAfterMs }) ?? fallback);
-    cooldowns.set(scope, { until: Math.max(until, prior?.until ?? 0),
-      reason: cooldownRank(prior?.reason) >= cooldownRank(reason) ? prior!.reason : reason });
-    notify(channel);
+    if (value.accounts.some(a => a.profile.channel === channel && a.scope === scope) && cooldowns.mark(scope, reason, retryAfterMs)) notify(channel);
+  }
+  function observeQuota(scope: string, q: UnifiedAccountQuota, retryAfterMs?: number | null, reason?: AccountCooldownReason) {
+    const channel = value.accounts.find(a => a.scope === scope)?.profile.channel;
+    if (channel && cooldowns.observe(scope, q, retryAfterMs, reason)) notify(channel);
+  }
+  function apiQuotaTargets(channel?: string, accountId?: string) {
+    return value.accounts.flatMap(a => {
+      if ((channel && a.profile.channel !== channel) || (accountId && a.profile.id !== accountId)) return [];
+      const c = value.channels.find(c => c.id === a.profile.channel)!;
+      return isCli(c.kind) || !c.endpoint ? [] : [{ scope: a.scope, kind: c.kind, endpoint: c.endpoint, secret: a.secret,
+        configured: a.profile.auth === "anonymous" || a.secret !== null, proxy: fixedEgress(c.id, a.profile, value.proxies), previous: quotas.get(a.scope) }];
+    });
   }
   function clearCooldown(channel: string, accountId?: string) {
     slot(name(channel));
@@ -324,13 +320,17 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
   };
   function view(): RuntimeView {
     const now = Date.now();
+    const priorities = new Map<string, number>();
     return frozen({ revision: value.revision, channels: value.channels, proxies: value.proxies,
       failover: Object.fromEntries(value.bindings.map(b => [b.id, b.autoFailover !== false])),
       accounts: value.accounts.map(a => {
         const b = slot(a.profile.channel), state = cooldown(a.scope, now);
-        return { ...a.profile, generation: b.generation, profileRef: a.scope, active: a.profile.id === b.current,
+        const configured = a.secret !== null || a.profile.auth === "anonymous" || verified.has(a.scope);
+        const priority = priorities.get(a.profile.channel) ?? 0;
+        priorities.set(a.profile.channel, priority + 1);
+        return { ...a.profile, priority, ...projectQuota(quotas.get(a.scope), state, loggedOut.has(a.scope) || (a.profile.auth === "api_key" && !configured)), generation: b.generation, profileRef: a.scope, active: a.profile.id === b.current,
           identity: a.identity ?? null, cooldownUntil: state?.until ?? null, cooldownReason: state?.reason ?? null,
-          configured: a.secret !== null || a.profile.auth === "anonymous" || verified.has(a.scope) };
+          configured };
       }) });
   }
   async function change(input: SettingsChange): Promise<RuntimeView> {
@@ -405,7 +405,7 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
           if (cooldownRank(state.reason) > cooldownRank(cooling)) cooling = state.reason;
           continue;
         }
-        if (loggedOut.has(entry.scope)) { unsigned = true; continue; }
+        if (loggedOut.has(entry.scope) || quotas.get(entry.scope)?.state === "logged_out") { unsigned = true; continue; }
       }
       const channel = entry.catalog ? Object.freeze({ ...base, models: entry.catalog }) : base;
       let solved;
@@ -419,7 +419,7 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
         continue;
       }
       const proxy = fixedEgress(provider, entry.profile, value.proxies);
-      return { channel, generation: b.generation, entry, proxy, ...solved };
+      return { channel, generation: b.generation, entry, proxy, ...solved, observeQuota: (q: UnifiedAccountQuota, retry: number | null, reason?: AccountCooldownReason) => observeQuota(entry.scope, q, retry, reason) };
     }
     if (cooling) throw new RuntimeError(cooling, cooling === "upstream_unavailable" ? "unavailable" : cooling);
     if (unsupported) throw unsupported;
@@ -593,7 +593,7 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
     return b.autoFailover !== false && (generation === undefined || generation === b.generation);
   };
   const accountCount = (provider: string) => value.accounts.filter(a => a.profile.channel === provider).length;
-  return Object.freeze({ view, change, acquire, inspect, inspectRole, roleCapabilities, barrier, discovery, proxyUrl, cliAccount, reserve,
+  return Object.freeze({ view, observeQuota, apiQuotaTargets, change, acquire, inspect, inspectRole, roleCapabilities, barrier, discovery, proxyUrl, cliAccount, reserve,
     onChange, onSessionChange, autoFailover, accountCount, markCooldown, clearCooldown, promoteAccount, hasCandidate, lookup: (ref: Pick<ModelPick, "provider" | "model">) =>
     lookup(createCatalog(value.channels).get(ref.provider), ref) });
 }
