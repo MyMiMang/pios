@@ -1,10 +1,10 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
-import type { ModelPick } from "@pios/contracts";
+import type { DepartmentView, ModelPick } from "@pios/contracts";
 import type { ChannelOption } from "../api/catalog.ts";
 import { parseMarkdownBlocks, safeHttpUrl } from "../api/markdown-parse.ts";
 import { openExternalUrl } from "../api/native-bridge.ts";
 import { copyTextWithFallback } from "../api/skill-bundle-helpers.ts";
-import { parseTeamPlanBlock } from "../api/team-plan-card.ts";
+import { findCreatedDepartmentForTeamPlan, parseTeamPlanBlock } from "../api/team-plan-card.ts";
 import type { TeamProvisionDraft } from "../api/team-templates.ts";
 import { TeamPlanInlineCard } from "./TeamPlanInlineCard.tsx";
 
@@ -15,6 +15,8 @@ interface MarkdownTextProps {
   readonly onOpenTeamPlan?: ((draft: TeamProvisionDraft) => void) | undefined;
   readonly teamPlanChannels?: readonly ChannelOption[] | undefined;
   readonly teamPlanFallbackModel?: ModelPick | undefined;
+  readonly teamPlanDepartments?: readonly DepartmentView[] | undefined;
+  readonly onOpenCreatedDepartment?: ((department: DepartmentView) => void) | undefined;
 }
 
 const INLINE_PATTERN = /(`[^`\n]+`|\[[^\]\n]+\]\([^)\n]+\)|\*\*[^*\n]+?\*\*|~~[^~\n]+?~~|\*(?!\s)[^*\n]+?(?<!\s)\*)/;
@@ -120,6 +122,8 @@ export function MarkdownText({
   onOpenTeamPlan,
   teamPlanChannels,
   teamPlanFallbackModel,
+  teamPlanDepartments,
+  onOpenCreatedDepartment,
 }: MarkdownTextProps) {
   const blocks = parseMarkdownBlocks(text);
   if (blocks.length === 0) return null;
@@ -137,18 +141,23 @@ export function MarkdownText({
             return <h6 key={key} className={cls}>{renderInline(block.text)}</h6>;
           }
           case "code": {
-            if (block.lang.trim().toLowerCase() === "pios-team-plan" && onOpenTeamPlan) {
+            if (block.lang.trim().toLowerCase() === "pios-team-plan") {
               const parsedPlan = parseTeamPlanBlock(block.code);
               if (parsedPlan) {
-                return (
-                  <TeamPlanInlineCard
-                    key={key}
-                    plan={parsedPlan}
-                    channels={teamPlanChannels ?? []}
-                    fallbackModel={teamPlanFallbackModel ?? EMPTY_MODEL_PICK}
-                    onOpen={onOpenTeamPlan}
-                  />
-                );
+                const existingDepartment = findCreatedDepartmentForTeamPlan(parsedPlan, teamPlanDepartments);
+                if (existingDepartment || onOpenTeamPlan) {
+                  return (
+                    <TeamPlanInlineCard
+                      key={key}
+                      plan={parsedPlan}
+                      channels={teamPlanChannels ?? []}
+                      fallbackModel={teamPlanFallbackModel ?? EMPTY_MODEL_PICK}
+                      onOpen={onOpenTeamPlan}
+                      existingDepartment={existingDepartment}
+                      onOpenDepartment={onOpenCreatedDepartment}
+                    />
+                  );
+                }
               }
             }
             return <CodeFence key={key} lang={block.lang} code={block.code} />;

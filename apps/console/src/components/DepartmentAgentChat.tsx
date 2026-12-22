@@ -58,6 +58,7 @@ interface DepartmentAgentChatProps {
   readonly scene?: SpecialistScene | null | undefined;
   readonly phase3: Phase3Actions;
   readonly onOpenTeamPlan?: ((draft: TeamProvisionDraft) => void) | undefined;
+  readonly onOpenCreatedDepartment?: ((department: DepartmentView) => void) | undefined;
   readonly onOpenBrowserTakeover?: ((roleId: RoleId) => void) | undefined;
   readonly onSelectRole?: ((roleId: RoleId) => void) | undefined;
   readonly onGoFiles?: ((missionId: MissionId, artifactId?: ArtifactId | null) => void) | undefined;
@@ -94,6 +95,7 @@ export function DepartmentAgentChat({
   scene = null,
   phase3,
   onOpenTeamPlan,
+  onOpenCreatedDepartment,
   onOpenBrowserTakeover,
   onSelectRole,
   onGoFiles,
@@ -319,6 +321,8 @@ export function DepartmentAgentChat({
   };
 
   const resolvedFallbackModel = fallbackModel ?? role.profile.modelRoute;
+  const handleOpenCreatedDepartment = onOpenCreatedDepartment
+    ?? (onSelectRole ? (dept: DepartmentView) => onSelectRole(dept.head.id) : undefined);
 
   return (
     <div
@@ -391,6 +395,8 @@ export function DepartmentAgentChat({
                               onOpenTeamPlan={onOpenTeamPlan}
                               teamPlanChannels={channels}
                               teamPlanFallbackModel={resolvedFallbackModel}
+                              teamPlanDepartments={snapshot.departments}
+                              onOpenCreatedDepartment={handleOpenCreatedDepartment}
                             />
                           </div>
                         ) : turn.streamingText !== null ? (
@@ -401,6 +407,8 @@ export function DepartmentAgentChat({
                                 onOpenTeamPlan={onOpenTeamPlan}
                                 teamPlanChannels={channels}
                                 teamPlanFallbackModel={resolvedFallbackModel}
+                                teamPlanDepartments={snapshot.departments}
+                                onOpenCreatedDepartment={handleOpenCreatedDepartment}
                               />
                               <span className="stream-cursor" aria-hidden="true" />
                             </div>

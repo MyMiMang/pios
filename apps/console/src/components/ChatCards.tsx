@@ -1,6 +1,6 @@
 import { isImeEvent } from "../utils/ime.ts";
 import { useContext, useState } from "react";
-import type { ApprovalId, MissionId, ModelReceipt, RunId } from "@pios/contracts";
+import type { ApprovalId, DepartmentView, MissionId, ModelReceipt, RunId } from "@pios/contracts";
 import { formatModelReceiptSummary, formatThinkingLabel } from "../api/catalog.ts";
 import { buildRunDiagnosticSummary } from "../api/chat-format.ts";
 import { copyTextWithFallback } from "../api/skill-bundle-helpers.ts";
@@ -334,9 +334,13 @@ export function ChatDragOverlay() {
 export function StreamingReplyCard({
   draft,
   traces = [],
+  teamPlanDepartments,
+  onOpenCreatedDepartment,
 }: {
   readonly draft: StreamDraft;
   readonly traces?: readonly ToolTraceEntry[] | undefined;
+  readonly teamPlanDepartments?: readonly DepartmentView[] | undefined;
+  readonly onOpenCreatedDepartment?: ((department: DepartmentView) => void) | undefined;
 }) {
   const hasText = draft.text.trim().length > 0;
   return (
@@ -359,7 +363,11 @@ export function StreamingReplyCard({
         <ToolTraceBlock traces={traces} />
         {hasText ? (
           <div className="msg-gm-prose stream-inline-wrap">
-            <MarkdownText text={draft.text} />
+            <MarkdownText
+              text={draft.text}
+              teamPlanDepartments={teamPlanDepartments}
+              onOpenCreatedDepartment={onOpenCreatedDepartment}
+            />
             <span className="stream-cursor" aria-hidden="true" />
           </div>
         ) : (
