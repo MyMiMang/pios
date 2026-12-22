@@ -157,6 +157,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     const asyncWork = createAsyncWork(
       readOnlyWork(kit, resolvedEngines.browser, join(writer.root, "pi-tmp"), () => store.toolsPolicy().builtinBrowser),
       task => controller?.workProgress({ kind: "async", task }, task.segmentId, { messageId: task.messageId }),
+      task => controller?.wakeAfterAsyncWork(task),
     );
     const coordination = createCoordinationTools(store, asyncWork, missionWorkspaces, {
       resolveWorkspaceRoot: () => piWorkspace.resolvedDir(),

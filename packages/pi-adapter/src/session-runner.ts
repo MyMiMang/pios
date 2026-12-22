@@ -173,8 +173,7 @@ export function createPiDirectPerform(options: PiDirectPerformOptions = {}): Per
     const agentDir = join(io.attempt.tmp, "pi-agent");
     const settingsManager = SettingsManager.inMemory({ compaction: { enabled: false }, retry: { enabled: false } });
 
-    const mcpConfig = !ctx.oneShot && ctx.role?.kind === "executive" && ctx.target?.kind === "chat"
-      ? options.getMcpConfig?.() : undefined;
+    const mcpConfig = !ctx.oneShot && ctx.role && ctx.target ? options.getMcpConfig?.() : undefined;
     const hasMcp = Boolean(mcpConfig && mcpConfig.servers.some(s => s.config.enabled !== false));
 
     let resourceLoader: ResourceLoader;

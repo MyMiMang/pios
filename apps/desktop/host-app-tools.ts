@@ -95,6 +95,7 @@ export function createSpecialistHostAppTool(enabled: () => boolean): HostTool {
     description: hostAppDefinition.description,
     inputSchema: hostAppDefinition.inputSchema,
     authorization(args: Readonly<Record<string, unknown>>) {
+      if (args.action === "list") return "read";
       const action = typeof args.action === "string" ? args.action : "";
       const target = typeof args.appName === "string" ? args.appName.slice(0, 80) : action;
       return {

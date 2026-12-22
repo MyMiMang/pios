@@ -42,11 +42,14 @@ export function submitMessage(l: Ledger, data: MessageInput) {
   return receive(l, data).message;
 }
 
-export function receive(l: Ledger, data: MessageInput, intent?: "revision" | Readonly<{ standing: unknown }>) {
+export function receive(l: Ledger, data: MessageInput, intent?: "revision" | "async_followup" | Readonly<{ standing: unknown }>) {
   shape(data, ["clientId", "content", "ephemeral", "replyToId", "targetMissionId", "targetRoleId", "segmentId",
     "expectedEpoch", "expectedProfileRev", "chatLane", "attachments", "importedFiles"]);
   const clientId = text(data.clientId, 160);
   const content = text(data.content, 200_000);
+  if (intent === "async_followup") input(data.segmentId && hasSegment(l, data.segmentId) &&
+    /^async-followup-[0-9a-f-]{36}$/.test(clientId) && data.chatLane === "front" && !data.ephemeral && !data.targetRoleId && !data.targetMissionId);
+  else input(!clientId.startsWith("async-followup-"), "Reserved background receipt id");
   input(data.ephemeral === undefined || typeof data.ephemeral === "boolean");
   const ephemeral = data.ephemeral ?? false;
   const attachments = list(data.attachments ?? []);
@@ -90,12 +93,14 @@ export function receive(l: Ledger, data: MessageInput, intent?: "revision" | Rea
     if (chosen.kind !== "executive") denyUnless(!data.targetMissionId, "Direct role chat cannot attach to a mission");
     speaker = chosen;
   }
-  requireThat(data.segmentId === undefined || org.segmentId === data.segmentId, "Segment changed");
+  // A trusted background receipt stays in the segment captured at dispatch, without switching the UI.
+  const segment = intent === "async_followup" ? data.segmentId! : org.segmentId;
+  requireThat(data.segmentId === undefined || segment === data.segmentId, "Segment changed");
   requireThat(data.expectedProfileRev === undefined || data.expectedProfileRev === speaker.rev, "Executive changed");
   denyUnless(!ephemeral || (!data.replyToId && !data.targetMissionId), "Temporary turns are independent");
   if (data.replyToId) {
     const prior = message(l, data.replyToId);
-    denyUnless(!prior.ephemeral && prior.segmentId === org.segmentId, "Invalid reply anchor");
+    denyUnless(!prior.ephemeral && prior.segmentId === segment, "Invalid reply anchor");
     if (data.chatLane || prior.chatLane || speaker.kind !== "executive")
       denyUnless((data.chatLane ?? "front") === (prior.chatLane ?? "front") && role(l, speaker.id).id ===
         str(one(l, "SELECT role_id FROM role_versions WHERE id=?", prior.executiveRoleVersionId), "role_id"), "Wrong reply target");
@@ -111,11 +116,11 @@ export function receive(l: Ledger, data: MessageInput, intent?: "revision" | Rea
   const messageId = id<"message">();
   change(l, `INSERT INTO inbox_messages(id,client_id,request_hash,segment_id,ephemeral,reply_to_id,target_mission_id,target_epoch,
     executive_role_version_id,executive_model_snapshot_json,content,attachments_json,created_at,imported_files_json)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, messageId, clientId, requestHash, org.segmentId, Number(ephemeral),
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, messageId, clientId, requestHash, segment, Number(ephemeral),
   data.replyToId ?? null, target?.id ?? null, target?.epoch ?? null, speaker.profileHead, json(!target && speaker.kind === "executive" && intent !== "revision"
     ? chatRoutes(l).effective[data.chatLane ?? "front"] : speaker.profile.modelRoute),
   content, json(attachments), now(l), json(refs));
   if (data.chatLane) change(l, "INSERT INTO chat_lanes VALUES(?,?)", messageId, data.chatLane);
-  emit(l, "message", messageId, 1, "message.accepted", "已收件", target?.id ?? null, { segmentId: org.segmentId, ephemeral });
+  emit(l, "message", messageId, 1, "message.accepted", "已收件", target?.id ?? null, { segmentId: segment, ephemeral });
   return { message: message(l, messageId), created: true };
 }

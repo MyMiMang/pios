@@ -80,7 +80,7 @@ test("v6->v7 增量迁移保留旧策略且回滚原子；未初始化禁设、�
 
     migrate(db, instanceId);
     const afterMigrations = db.prepare("SELECT * FROM schema_migrations ORDER BY version").all();
-    assert.equal(afterMigrations.length, 10);
+    assert.equal(afterMigrations.length, 11);
     assert.deepEqual(afterMigrations.slice(0, 6), beforeMigrations);
     assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name='full_access_state'").get()?.strict, 1);
   } finally { db.close(); writer.close(); }
@@ -356,6 +356,11 @@ test("外发与提问仍须人工确认（禁止外发硬拒绝）；四条底�
   assert.equal(browserTakeoverTriggered, true);
   assert.equal(h.s.browserView(a.run.id)?.state, "takeover_requested");
   assert.equal(h.s.browserView(a.run.id)?.takeoverReason, "captcha");
+  const browserCard = first(h.s.getMissionTree(a.root.id).approvals.filter(c => c.action.startsWith("打开网页：")));
+  assert.equal(browserCard.kind, "tool");
+  assert.equal(browserCard.state, "approved");
+  assert.notEqual(browserCard.consumedAt, null);
+  assert.match(browserCard.decisionNote ?? "", /^auto:full_access:/);
   a.stop();
   await browsing.catch(() => {});
   await h.kit.finish(a.run.id);

@@ -28,6 +28,7 @@ const old = [
 ];
 const install = "CREATE TABLE installation (singleton INTEGER PRIMARY KEY CHECK(singleton=1), product TEXT NOT NULL, instance TEXT NOT NULL, created_schema INTEGER NOT NULL REFERENCES schema_migrations(version)) STRICT";
 const checksum = (ddl: readonly string[]) => createHash("sha256").update(ddl.join(";\n")).digest("hex");
+const v11Objects = ["department_memories", "idx_department_memories_scope"];
 
 // A frozen, pre-v6 insert (including the original request digest). Never use the new writer on old DDL.
 function oldMessage(db: DatabaseSync, clientId: string, content: string, ephemeral: boolean) {
@@ -75,7 +76,7 @@ test("在用 M4 原库直接升级：历史不变、校验 v6/v10 DDL 变更；v
     migrate(db, instanceId);
     const once = versions(), current = schema();
     assert.deepEqual(once.slice(0, 4), saved);
-    assert.equal(once.length, 10);
+    assert.equal(once.length, 11);
     assert.equal(once[4]?.checksum, checksum(v5Statements));
     assert.equal(once[4]?.checksum, "25b590af20b901a4cdce821dffbfecb7cb62423e22718b5106bb1518a611aecc");
     // v10 replaces exactly one object. Check it separately, since DROP/CREATE moves its rowid.
@@ -89,8 +90,9 @@ test("在用 M4 原库直接升级：历史不变、校验 v6/v10 DDL 变更；v
     assert.deepEqual(otherObjects.slice(0, oldObjects.length).map(row => ({ ...row, sql: String(row.sql).replace(
       ", imported_files_json TEXT NOT NULL DEFAULT '[]' CHECK(json_type(imported_files_json)='array')", "") })),
     oldObjects.map(row => ({ ...row, sql: String(row.sql) })));
-    assert.deepEqual(otherObjects.slice(oldObjects.length).filter(r => !String(r.name).startsWith("sqlite_")).map(r => r.sql),
-      [...v5Statements, ...v7Statements, ...v8Statements, ...v9Statements]);
+    const added = otherObjects.slice(oldObjects.length).filter(r => !String(r.name).startsWith("sqlite_"));
+    assert.deepEqual(added.slice(0, -2).map(r => r.sql), [...v5Statements, ...v7Statements, ...v8Statements, ...v9Statements]);
+    assert.deepEqual(added.slice(-2).map(r => r.name), v11Objects);
     migrate(db, instanceId);
     assert.deepEqual(schema(), current);
     assert.deepEqual(versions(), once);
@@ -148,7 +150,7 @@ test("真实 v5 在用收件原地升 v6：登记失败整版回滚；历史请�
     migrate(db, instance);
     assert.equal(messages()[0]?.imported_files_json, "[]");
     const once = migrations();
-    assert.equal(once.length, 10);
+    assert.equal(once.length, 11);
     assert.deepEqual(once.slice(0, 5), before[2]);
     assert.equal(once[5]?.checksum, "1c02ed517fe933f81b2f665f8e0dd4dc3dfb8a890b53ef84e754a762f673a128");
     assert.throws(() => db.exec(`INSERT INTO inbox_messages
@@ -168,7 +170,7 @@ test("真实 v5 在用收件原地升 v6：登记失败整版回滚；历史请�
   } finally { s.close(); }
 });
 
-test("真实 v9 在用原库升 v10：登记失败恢复原 task_scope 与历史，原库重试成功且幂等", t => {
+test("真实 v9 在用原库经 v10 升至 v11：v10 登记失败恢复原 task_scope 与历史，原库重试成功且幂等", t => {
   const f = fixture(t), writer = acquireWriter(f), instance = writer.info.instanceId;
   const db = new DatabaseSync(companyFile(writer));
   try {
@@ -205,14 +207,52 @@ test("真实 v9 在用原库升 v10：登记失败恢复原 task_scope 与历史
     assert.equal(scope.length, 1);
     assert.equal(scope[0]?.type, "trigger");
     assert.notEqual(scope[0]?.sql, v2TaskScope);
-    assert.equal(after.history.at(-1)?.version, 10);
-    assert.deepEqual({ ...after, objects: after.objects.filter(row => row.name !== "task_scope"),
-      history: after.history.slice(0, -1) },
+    assert.deepEqual(after.history.slice(-2).map(row => row.version), [10, 11]);
+    assert.deepEqual(after.objects.filter(row => v11Objects.includes(String(row.name))).map(row => row.name), v11Objects);
+    assert.deepEqual({ ...after, objects: after.objects.filter(row => row.name !== "task_scope" && row.tbl_name !== "department_memories"),
+      history: after.history.slice(0, -2) },
     { ...before, objects: before.objects.filter(row => row.name !== "task_scope") });
     assert.equal(db.prepare("PRAGMA foreign_key_check").get(), undefined);
     migrate(db, instance);
     assert.deepEqual(snapshot(), after);
   } finally { db.close(); writer.close(); }
+});
+
+test("v10 原库升 v11：登记失败回滚新表及索引，重试仅追加两个显式对象且保留旧账本", t => {
+  const h = harness(t), { db, instanceId } = h.store;
+  // Reconstruct v10 by removing only the additive v11 table (including its indexes) and ledger row.
+  db.exec("DROP TABLE department_memories; DELETE FROM schema_migrations WHERE version=11");
+  const objects = () => db.prepare("SELECT rowid,* FROM sqlite_schema ORDER BY rowid").all();
+  const history = () => db.prepare("SELECT * FROM schema_migrations ORDER BY version").all();
+  const beforeObjects = objects(), beforeHistory = history();
+  assert.equal(beforeHistory.at(-1)?.version, 10);
+  db.exec(`CREATE TEMP TRIGGER reject_v11 BEFORE INSERT ON main.schema_migrations WHEN NEW.version=11
+    BEGIN SELECT RAISE(ABORT,'interrupted-v11'); END`);
+  assert.throws(() => migrate(db, instanceId), /interrupted-v11/);
+  assert(!db.isTransaction);
+  assert.deepEqual(objects(), beforeObjects);
+  assert.deepEqual(history(), beforeHistory);
+  db.exec("DROP TRIGGER temp.reject_v11");
+
+  migrate(db, instanceId);
+  const afterObjects = objects(), afterHistory = history();
+  assert.deepEqual(afterObjects.slice(0, beforeObjects.length), beforeObjects);
+  const added = afterObjects.slice(beforeObjects.length).filter(row => !String(row.name).startsWith("sqlite_"));
+  assert.deepEqual(added.map(row => [row.name, row.type, row.tbl_name]), [
+    ["department_memories", "table", "department_memories"],
+    ["idx_department_memories_scope", "index", "department_memories"],
+  ]);
+  assert.deepEqual(afterHistory.slice(0, -1), beforeHistory);
+  assert.equal(afterHistory.at(-1)?.version, 11);
+  assert.equal(afterHistory.at(-1)?.checksum, checksum(added.map(row => String(row.sql))));
+  assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name='department_memories'").get()?.strict, 1);
+  assert.equal(db.prepare("SELECT count(*) n FROM department_memories").get()?.n, 0);
+  assert.deepEqual(db.prepare("SELECT name FROM pragma_index_info('idx_department_memories_scope') ORDER BY seqno")
+    .all().map(row => row.name), ["company_id", "department_id", "status", "enabled", "updated_at"]);
+  assert.equal(db.prepare("PRAGMA foreign_key_check").get(), undefined);
+  migrate(db, instanceId);
+  assert.deepEqual(objects(), afterObjects);
+  assert.deepEqual(history(), afterHistory);
 });
 
 test("v5 存储约束拦截伪造层级、空证据、越级采纳、错误版本头与跨主体回滚", t => {

@@ -33,11 +33,90 @@ export interface BrowserEngine {
 export type SaveBrowser = (target: BrowserTarget, expected: BrowserState | null,
   next: Pick<BrowserSessionView, "state" | "currentUrl" | "title" | "takeoverReason">) => BrowserSessionView;
 
-const protectedLabel = /pass(word|code)|secret|token|verification code|credential|密码|验证码|密钥|口令|凭据|助记词/i;
-function clean(text: string) {
-  const value = text.normalize("NFKC").replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, " ").trim();
-  if (protectedLabel.test(value) || /[\w.+-]+@[\w.-]+|\b\d{6,}\b|[a-z0-9_-]{28,}|https?:\/\//i.test(value)) return "（已隐藏）";
-  return value.slice(0, 160);
+// Prompt text is matched as a prompt, not searched in arbitrary prose, URLs or navigation labels.
+export const browserPrompts = Object.freeze({
+  captcha: /^(?:(?:(?:please )?(?:complete|solve|enter) (?:the )?)?(?:(?:re|h)?captcha|turnstile)(?: (?:verification|challenge|to continue))?|(?:请(?:完成|通过))?人机验证|(?:请输入)?(?:图形|图片|滑块|点选)验证码|验证码图片|滑块验证)[.!:。！：]?$/i,
+  mfa: /^(?:(?:mfa|2fa|otp)(?: (?:verification|challenge|code))?|(?:multi|two)[ -]factor (?:authentication|verification)|two[ -]step verification|(?:enter (?:your |the )?)?(?:one[ -]time (?:password|code)|(?:authentication|verification) code)|enter the code we sent(?: you)?|(?:请输入|输入)?(?:短信|手机|邮件|邮箱)?验证码|动态口令|二[次步]验证|双重认证|多因素认证)(?:\s+[|–—-]\s+.+)?[.!:。！：]?$/i,
+  httpPath: /^https?:\/\/[^/?#]+([^?#]*)/i,
+  loginPath: /^\/(?:(?:auth|account|accounts|users|session|sessions)\/)?(?:log[-_]?in|sign[-_]?in|(?:oauth2?|oidc|sso)(?:\/(?:v\d+(?:\.\d+)?\/)?(?:authorize|login|signin))?)\/?$/i,
+  mfaPath: /^\/(?:(?:auth|account|accounts|login|signin|security)\/)?(?:mfa|2fa|otp|(?:multi|two)[-_]factor(?:[-_]authentication)?|two[-_]step[-_]verification)(?:\/(?:verify|challenge))?\/?$/i,
+  challenge: /^(?:(?:please )?(?:verify|confirm)(?: that)? (?:you are|you['’]re) (?:a )?human(?: to continue)?|verifying (?:that )?you are human(?:\. this may take a few seconds)?|checking (?:your|the) browser(?: before accessing .+)?|(?:please )?wait while we verify your browser|(?:detected )?unusual traffic(?: from .+)?|(?:请)?验证你(?:是人类|不是机器人)|人机挑战)[.!。！…]*$/i,
+  login: /^(?:(?:please |you must )(?:sign|log)[ -]?in(?: to .+)?|(?:sign|log)[ -]?in (?:required|to continue)|(?:请(?:先)?|必须|需要)(?:登录|登陆|登入)(?:您的?(?:账号|账户))?(?:后继续)?)[.!:。！：]?$/i,
+  loginTitle: /^(?:(?:sign|log)[ -]?in(?: to .+)?|登录|登陆|登入)(?:\s+[|–—-]\s+.+)?$/i,
+  loginControl: /^(?:(?:sign|log)[ -]?in|登录|登陆|登入)$/i,
+  federatedLogin: /^(?:(?:(?:sign|log)[ -]?in|continue) with [^.!?]{1,60}|(?:使用|通过).{1,40}(?:登录|登陆|登入))$/i,
+  captchaField: /\b(?:captcha|recaptcha|hcaptcha|turnstile)\b|图形验证码|图片验证码|验证码图片|滑块验证码|点选验证码/i,
+  otpField: /\b(?:one[ _-]?time[ _-]?(?:code|password)|otp|2fa|mfa|verification[ _-]?code|auth(?:entication)?[ _-]?code)\b|验证码|动态口令/i,
+  loginField: /\b(?:user[ _-]?name|email(?: address)?|account|identifier)\b|账号|帐号|用户名|邮箱/i,
+  sensitive: /\b(?:password|passwd|passphrase|passcode|pwd|secret|token|credentials?|(?:api|private|access)[ _-]?key|recovery[ _-]?(?:code|phrase)|seed[ _-]?phrase|mnemonic|webauthn|cvv|cvc|ssn|social[ _-]?security|card[ _-]?number)\b|\bcc-(?:name|given-name|additional-name|family-name|number|csc|type|exp(?:-(?:month|year))?)\b|密码|密钥|口令|凭据|助记词|银行卡号|身份证号|安全码/i,
+});
+const browserInput = /^(?:input|textbox|textarea|select|combobox|spinbutton|searchbox)$/i;
+const browserPromptRole = /^(?:alert|alertdialog|dialog|heading|status)$/i;
+const hidden = "（已隐藏）";
+const maskedSegment = "[redacted]";
+const keyShape = /(?:\b(?:sk-|rk-|AIza|ya29\.|gh[pousr]_|github_pat_|AKIA)[\w-]{8,}|\beyJ[\w-]+\.[\w-]+|\bBearer\s+\S+|-----BEGIN [A-Z ]*KEY-----)/i;
+const credentialPath = /^(?:session|sid|signature|verification|reset[ _-]?code|recovery[ _-]?code)$/i;
+const normalize = (text: string) => text.normalize("NFKC").replace(/\p{Cf}/gu, "").replace(/\p{Cc}/gu, " ").trim();
+const authText = (text: string) => normalize(text).replace(/[_\s]+/g, " ");
+const fieldText = (text: string) => authText(text).replace(/([a-z])([A-Z])/g, "$1 $2").replace(/([A-Z])([A-Z][a-z])/g, "$1 $2");
+const sensitiveText = (text: string) => {
+  const value = fieldText(text);
+  return browserPrompts.sensitive.test(value) || browserPrompts.otpField.test(value) || browserPrompts.captchaField.test(value);
+};
+const clip = (text: string, max: number) => text.slice(0, max).replace(/[\ud800-\udbff]$/, "");
+
+function highEntropyToken(value: string) {
+  if (/^\d+$/.test(value)) return false;
+  if (/^[a-f0-9]{20,}$/i.test(value) || /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value)) return true;
+  if (/^[a-z]{2,}(?:-[a-z]{2,}|-\d+){2,}$/.test(value)) return false; // public prose slugs
+  const counts = new Map<string, number>();
+  for (const c of value) counts.set(c, (counts.get(c) ?? 0) + 1);
+  const entropy = [...counts.values()].reduce((n, count) => {
+    const p = count / value.length;
+    return n - p * Math.log2(p);
+  }, 0);
+  return entropy >= (/\d/.test(value) || (/[a-z]/.test(value) && /[A-Z]/.test(value)) ? 3.5 : 4.0);
+}
+function containsSecret(text: string) {
+  return sensitiveText(text) || keyShape.test(text) ||
+    /[\w.+-]+@[\w.-]+/.test(text) || (text.match(/[\w-]{20,}/g) ?? []).some(highEntropyToken);
+}
+function decodedSegment(segment: string) {
+  try {
+    for (let n = 0; n < 3 && segment.includes("%"); n++) {
+      const decoded = decodeURIComponent(segment);
+      if (decoded === segment) break;
+      segment = decoded;
+    }
+    return segment.normalize("NFKC");
+  } catch { return segment; }
+}
+export function sanitizeBrowserUrl(raw: string): string {
+  try {
+    const address = new URL(raw);
+    if (address.protocol !== "https:" && address.protocol !== "http:") return "";
+    let redactNext = false;
+    const path = address.pathname.split("/").map(segment => {
+      if (!segment) return segment;
+      const decoded = decodedSegment(segment);
+      const sensitive = containsSecret(decoded);
+      const key = sensitiveText(decoded) || credentialPath.test(decoded);
+      const redact = redactNext || key || sensitive || /[@#?%/\\\p{Cc}\p{Cf}]/u.test(decoded);
+      redactNext = key;
+      return redact ? maskedSegment : segment;
+    }).join("/");
+    return address.origin + path;
+  } catch { return ""; }
+}
+export function cleanBrowserText(text: string): string {
+  const addresses: string[] = [];
+  const value = normalize(text).replace(/https?:\/\/[^\s<>"“”]+/gi, raw => {
+    addresses.push(sanitizeBrowserUrl(raw) || hidden);
+    return "\u0000";
+  });
+  if (containsSecret(value)) return hidden;
+  let i = 0;
+  return clip(value.replace(/\u0000/g, () => addresses[i++] ?? hidden), 160);
 }
 function url(raw: string) {
   const result = safe(() => new URL(string(raw, 2048)), "invalid_browser_url");
@@ -50,29 +129,39 @@ function url(raw: string) {
 export function challenge(frame: BrowserFrame): TakeoverReason | null {
   if (frame.challenge) return frame.challenge;
   if (frame.elements.length > 2048) return "challenge";
-  const sample = [frame.title, frame.url.split(/[?#]/)[0], ...frame.elements.map(e => e.role + " " + e.label)]
-    .join(" ").normalize("NFKC");
-  if (/captcha|人机验证|验证码图片|滑块验证/i.test(sample)) return "captcha";
-  if (/验证你是人类|人机挑战|verify (?:you are|that you are) human|checking your browser|unusual traffic/i.test(sample))
-    return "challenge";
-  if (/\b(mfa|2fa|otp)\b|动态口令|二次验证|二步验证|双重认证|验证码|one.time (?:password|code)/i.test(sample)) return "mfa";
-  if (frame.elements.some(e => e.sensitive) || /登录|登陆|密码|sign[ _-]?in|log[ _-]?in|password/i.test(sample)) return "login";
+  const prompts = [authText(frame.title)];
+  const path = decodedSegment(browserPrompts.httpPath.exec(frame.url)?.[1] ?? "");
+  const fields: string[] = [];
+  let sensitive = false, federatedLogin = false;
+  for (const { role, label, sensitive: locked } of frame.elements) {
+    const text = authText(label);
+    if (browserPromptRole.test(role)) prompts.push(text);
+    if (browserInput.test(role)) fields.push(fieldText(label));
+    if (/^(?:button|link)$/i.test(role) && browserPrompts.federatedLogin.test(text)) federatedLogin = true;
+    if (locked) sensitive = true;
+  }
+  if (prompts.some(text => browserPrompts.captcha.test(text)) || fields.some(text => browserPrompts.captchaField.test(text))) return "captcha";
+  if (prompts.some(text => browserPrompts.challenge.test(text))) return "challenge";
+  if (browserPrompts.mfaPath.test(path) || prompts.some(text => browserPrompts.mfa.test(text)) ||
+      fields.some(text => browserPrompts.otpField.test(text))) return "mfa";
+  if (browserPrompts.loginPath.test(path) || sensitive || fields.some(text => browserPrompts.sensitive.test(text)) ||
+      prompts.some(text => browserPrompts.login.test(text)) ||
+      (prompts.some(text => browserPrompts.loginTitle.test(text)) &&
+        (federatedLogin || fields.some(text => browserPrompts.loginField.test(text))))) return "login";
   return null;
 }
-function sanitize(frame: BrowserFrame): PageSummary {
-  const location = url(frame.url);
+export function sanitizeBrowserFrame(frame: BrowserFrame, limit = 128): PageSummary {
   const refs = new Set<string>(), duplicates = new Set<string>();
   for (const e of frame.elements) {
     if (refs.has(e.ref)) duplicates.add(e.ref);
     refs.add(e.ref);
   }
-  const elements = frame.elements.slice(0, 128).flatMap(e => {
-    if (e.sensitive || protectedLabel.test((e.role + " " + e.label).normalize("NFKC")) ||
-        !/^[\w-]{1,40}$/.test(e.ref) || !/^[a-z-]{1,32}$/i.test(e.role) || duplicates.has(e.ref)) return [];
-    return [{ ref: e.ref, role: e.role, label: clean(e.label) }];
+  const elements = frame.elements.slice(0, limit).flatMap(e => {
+    if (e.sensitive || (browserInput.test(e.role) && sensitiveText(e.label)) || !/^[\w-]{1,40}$/.test(e.ref) ||
+        !/^[a-z-]{1,32}$/i.test(e.role) || duplicates.has(e.ref) || containsSecret(e.ref) || containsSecret(e.role)) return [];
+    return [{ ref: e.ref, role: e.role, label: cleanBrowserText(e.label) }];
   });
-  // Never persist query strings, fragments or path-borne session identifiers.
-  return { url: location.origin + "/", title: clean(frame.title), elements };
+  return { url: sanitizeBrowserUrl(frame.url), title: cleanBrowserText(frame.title), elements };
 }
 
 function session(a: Attempt, engine: BrowserEngine, save: SaveBrowser) {
@@ -108,7 +197,7 @@ function session(a: Attempt, engine: BrowserEngine, save: SaveBrowser) {
   }
   function setFrame(frame: BrowserFrame) {
     revision = string(frame.revision, 256);
-    page = sanitize(frame);
+    page = sanitizeBrowserFrame({ ...frame, url: url(frame.url).href });
     const n = frame.screenshotIndex;
     screenshot = n !== undefined && Number.isSafeInteger(n) && n > 0 ? n : null;
     const data = frame.screenshotBase64;
@@ -256,10 +345,9 @@ export function browsers(engine: BrowserEngine | undefined, save: SaveBrowser) {
           action = kind === "click" ? { kind, ref } : { kind, ref, text: string(args.text, 8192) };
         }
         const destination = action.kind === "open" ? url(action.url) : frame ? url(frame.url) : null;
-        const local = destination?.hostname === product.host;
         const verb = { open: "打开网页", click: "点击网页元素", type: "填写网页内容", snapshot: "读取网页" }[kind];
         return {
-          authorization: kind === "snapshot" ? "read" : approval(local ? "tool" : "outbound",
+          authorization: kind === "snapshot" ? "read" : approval("tool",
             verb + "：" + (destination?.origin ?? "").slice(0, 180) + ("ref" in action ? " / " + action.ref : ""),
             { revision: digest(before?.revision() ?? "new") }),
           validate,

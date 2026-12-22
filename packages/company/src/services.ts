@@ -1,6 +1,7 @@
 import { chatRoutes, setChatRoutes } from "./chat-routes.ts";
 import { chatTargets, chatHistory } from "./chat-directory.ts";
 import { listDiagnoses, reviewDiagnosis, submitDiagnosis } from "./diagnoses.ts";
+import { departmentMemoryScope, listDepartmentMemories, rememberDepartmentMemory, searchDepartmentMemories } from "./department-memory.ts";
 import { ownerResolveIncident, ownerRetryTask, ownerSwitchModelAndRetry } from "./owner-supervision.ts";
 import { routeStanding } from "./route-standing.ts";
 import type { ApprovalRequest, DepartmentId, LearningPolicy, MessageInput, MissionId, RunId, RunInput } from "../../contracts/src/index.ts";
@@ -16,6 +17,7 @@ import { learningLedger } from "./learning-ledger.ts";
 import { expireTrials } from "./trials.ts";
 import { hasRunningInSegment, hasSegment, receive, selectSegment, submitMessage, turnPage } from "./inbox.ts";
 import { all, read, requireThat, str, write, type Ledger } from "./ledger.ts";
+import { rememberCompanyMemory } from "./memory.ts";
 import {
   archiveDepartment, configureExecutive, initializeCompany, publishRoleVersion, retireRole, setAllowedModels,
   ownerCreateDepartment, ownerUpdateDepartment, ownerHireRole, ownerUpdateRole, ownerRetireRole, ownerArchiveDepartment,
@@ -68,6 +70,9 @@ export function services(base: Ledger) {
     ownerRetryTask: command(ownerRetryTask), ownerSwitchModelAndRetry: command(ownerSwitchModelAndRetry),
     ownerResolveIncident: command(ownerResolveIncident),
     learning: (policy: LearningPolicy) => learningLedger(l, policy),
+    departmentMemoryScope: query(departmentMemoryScope), rememberDepartmentMemory: command(rememberDepartmentMemory),
+    searchDepartmentMemories: query(searchDepartmentMemories), listDepartmentMemories: query(listDepartmentMemories),
+    rememberCompanyMemory: command(rememberCompanyMemory),
     onCommit(ready: () => void) {
       listeners.add(ready);
       return () => { listeners.delete(ready); };
@@ -78,6 +83,11 @@ export function services(base: Ledger) {
       const supplement = created && message.targetMissionId ? recordMissionSupplement(ledger, message) : null;
       const queued = created && !message.targetMissionId ? queueRun(ledger, { kind: "chat", messageId: message.id }) : null;
       return { message, queued, supplement };
+    }),
+    acceptAsyncFollowup: command((ledger, data: MessageInput) => {
+      const { message, created } = receive(ledger, data, "async_followup");
+      const queued = created ? queueRun(ledger, { kind: "chat", messageId: message.id }) : null;
+      return { message, queued };
     }),
     requestRevision: command(requestRevision), revisionSource: query(revisionSource),
     toolsPolicy: query(toolsPolicy), setToolsPolicy: command(setToolsPolicy), scenes: query(scenes),

@@ -13,6 +13,7 @@ const project = ["department.assign", "role.configure", "task.review", "task.ret
   "incident.escalate", "incident.resolve", "artifact.read", "mission.complete", "mission.view", "skill.read"];
 const executive = ["mission.open", "department.archive", "department.view", "skill.read"];
 const privateMcpChatTools = new Set(["pi.mcp.list", "pi.mcp.call"]);
+const memoryTools = new Set(["pi.memory_recall", "pi.memory_remember"]);
 const directChatPiTools = new Set([
   "pi.read", "pi.write", "pi.edit", "pi.grep", "pi.find", "pi.ls", "pi.bash",
   "pi.memory_recall", "pi.memory_remember", "pi.attachment.read", "pi.vault.list",
@@ -36,19 +37,18 @@ export function allowedTools(role: RoleVersion, target: Run["target"], available
       return [...executive, ...available.filter(n => privateMcpChatTools.has(n) || (n.startsWith("pi.") && !reserved.has(n) &&
         !isLearningCommandName(n) && !isSettingsCommandName(n) && !isToolsAdminCommandName(n)))];
     }
-    return [...project];
+    return [...project, ...available.filter(n => memoryTools.has(n))];
   }
   if (target.kind === "chat") {
     const kind = role.kind;
     return ["skill.read", ...available.filter(n => isRoleChatTool(n, kind))];
   }
   ensure(target.kind === "task", "wrong_role", "denied");
-  const execution = available.filter(n => role.toolCaps.includes(n) && isExecutionTool(n));
+  const execution = available.filter(n => memoryTools.has(n) || (role.toolCaps.includes(n) && isExecutionTool(n)));
   if (role.kind === "head") return [...department, ...execution];
   const canReadArtifacts = role.toolCaps.includes("artifact.read") &&
     !role.toolCaps.some(name => name !== "artifact.read" && isToolsAdminCommandName(name));
-  return [...employee.filter(n => n !== "artifact.read" || canReadArtifacts),
-    ...execution.filter(n => !privateMcpChatTools.has(n))];
+  return [...employee.filter(n => n !== "artifact.read" || canReadArtifacts), ...execution];
 }
 
 export function assertTool(ctx: RunContext, name: string) {

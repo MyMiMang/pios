@@ -1,5 +1,5 @@
 import type {
-  DepartmentId, LearningCheck, LearningPolicy, MissionId, PrivateScope, PromotionInput,
+  CompanyKind, DepartmentId, LearningCheck, LearningPolicy, MissionId, PrivateScope, PromotionInput,
   PromotionView, RuleChange, RunId, TaskId,
 } from "../../contracts/src/index.ts";
 import { currentRun } from "./access.ts";
@@ -85,6 +85,20 @@ export function changeRule(l: Ledger, c: RuleChange, policy: LearningPolicy) {
     retire(l, previous);
   }
   return { book: ruleBook(l), invalidated: invalidatePolicyCards(l, "rules") };
+}
+
+/** Host-only persistence. Reuse the rules journal and epoch fence without changing state on an idempotent repeat. */
+export function rememberCompanyMemory(l: Ledger, data: { title: string; content: string; kind: CompanyKind }, policy: LearningPolicy) {
+  const title = text(data.title, 120).trim(), content = text(data.content, 2048).trim();
+  input(["rule", "preference", "verified"].includes(data.kind));
+  const hash = normalizedDigest(content);
+  denyUnless(policy.publishable(title, content, []) && !blocked(l, hash), "Unsafe or withdrawn company memory");
+  const book = ruleBook(l);
+  const existing = book.rules.find(entry => normalizedDigest(entry.content) === hash);
+  if (existing) return { entry: existing, rulesEpoch: book.rulesEpoch, invalidated: [] };
+  const result = changeRule(l, { kind: "rule.put", expectedRulesEpoch: book.rulesEpoch, companyKind: data.kind, title, content }, policy);
+  return { entry: result.book.rules.find(entry => entry.title === title && entry.content === content)!,
+    rulesEpoch: result.book.rulesEpoch, invalidated: result.invalidated };
 }
 
 const labels: Record<LearningCheck, string> = {

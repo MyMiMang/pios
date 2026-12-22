@@ -14,7 +14,7 @@ export const v2TaskScope = first(v2Statements.filter(sql => sql.startsWith("CREA
 
 /** Only for existing v2/v3 downgrade fixtures. Restore the released trigger replaced by v10. */
 export function omitFifth(db: DatabaseSync) {
-  db.exec(`DROP TRIGGER task_scope; ${v2TaskScope}; DELETE FROM schema_migrations WHERE version>=10;` +
+  db.exec(`DROP TRIGGER task_scope; ${v2TaskScope}; DROP TABLE department_memories; DELETE FROM schema_migrations WHERE version>=10;` +
     "DROP TABLE diagnoses; DROP TABLE chat_lanes; DROP TABLE chat_routes; DELETE FROM schema_migrations WHERE version=9;" +
     "DROP TABLE incidents; DROP TABLE run_heartbeats; DROP TABLE task_reassignments; DELETE FROM schema_migrations WHERE version=8;" +
     "DROP TABLE full_access_state; DELETE FROM schema_migrations WHERE version=7;" +

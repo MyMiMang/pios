@@ -31,7 +31,7 @@ function m1(t: TestContext, drift = false) {
   } finally { writer.close(); }
 }
 
-test("真实 M1 库原地升至 v10：安装身份、旧摘要与时间不变；STRICT 全表、校验和、索引和触发器漂移受保护", t => {
+test("真实 M1 库原地升至 v11：安装身份、旧摘要与时间不变；STRICT 全表、校验和、索引和触发器漂移受保护", t => {
   const { f, original } = m1(t);
   const s = openCompany(f);
   let digest: string;
@@ -40,7 +40,7 @@ test("真实 M1 库原地升至 v10：安装身份、旧摘要与时间不变；
     assert.equal(s.instanceId, original);
     assert.equal(db.prepare("SELECT created_schema FROM installation").get()?.created_schema, 1);
     const migrations = db.prepare("SELECT * FROM schema_migrations ORDER BY version").all();
-    assert.equal(migrations.length, 10);
+    assert.equal(migrations.length, 11);
     assert.deepEqual({ ...migrations[0] }, { version: 1, checksum: firstDigest, applied_at: 1234 });
     digest = String(migrations[1]?.checksum);
     assert.equal(digest, "77a93a0add78df17561dc60d2528c266ba58518573dd3264ed3568a28e091708");
@@ -70,7 +70,7 @@ test("真实 M1 库原地升至 v10：安装身份、旧摘要与时间不变；
       "missions", "tasks", "task_deps", "runs", "approvals", "artifacts", "task_reviews", "events", "run_outputs",
       "tool_audit_log", "browser_sessions", "tool_policies", "memory_entries", "memory_tombstones",
       "version_heads", "version_history", "evolution_proposals", "evolution_events", "full_access_state",
-      "incidents", "run_heartbeats", "task_reassignments",
+      "incidents", "run_heartbeats", "task_reassignments", "department_memories",
     ].sort());
     assert.deepEqual(s.getDepartmentViews(), []);
     assert.equal(s.getEventsAfter(0).watermark, 0);
@@ -80,7 +80,8 @@ test("真实 M1 库原地升至 v10：安装身份、旧摘要与时间不变；
     assert.equal(next.db.prepare("SELECT checksum FROM schema_migrations WHERE version=2").get()?.checksum, digest);
   } finally { next.close(); }
   for (const change of ["DROP INDEX one_live_attempt", "DROP TRIGGER task_scope", "DROP TRIGGER freeze_output", "DROP INDEX outputs_root",
-    `DROP TRIGGER task_scope; ${v2TaskScope}`, "UPDATE schema_migrations SET checksum='old' WHERE version=2"]) {
+    "DROP INDEX idx_department_memories_scope", `DROP TRIGGER task_scope; ${v2TaskScope}`,
+    "UPDATE schema_migrations SET checksum='old' WHERE version=2"]) {
     const other = fixture(t);
     const db = openCompany(other);
     try { db.db.exec(change); } finally { db.close(); }
@@ -252,7 +253,7 @@ test("写入迁移记录时突发失败：整版 DDL 连同索引和触发器一
   } finally { writer.close(); }
   const next = openCompany(f);
   try {
-    assert.equal(next.db.prepare("SELECT COUNT(*) n FROM schema_migrations").get()?.n, 10);
+    assert.equal(next.db.prepare("SELECT COUNT(*) n FROM schema_migrations").get()?.n, 11);
     assert.equal(next.instanceId, original);
   } finally { next.close(); }
 });

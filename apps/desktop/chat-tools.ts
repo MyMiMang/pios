@@ -3,9 +3,8 @@ import { mkdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { CompanyError, type CompanyStore } from "../../packages/company/src/index.ts";
 import {
-  PRODUCT_MANIFEST as product, type ChatLane, type CompanyKind, type ImportedFileRef, type RoleId, type RuleBook, type Run, type RunId,
+  PRODUCT_MANIFEST as product, type ApprovalCard, type ChatLane, type ImportedFileRef, type RoleId, type Run, type RunId,
 } from "../../packages/contracts/src/index.ts";
-import { learningPolicy } from "../../packages/learning/src/index.ts";
 import { ImportError } from "../../packages/platform/src/index.ts";
 import {
   createPiWorkspaceTools, type PiWorkspaceConfig, type PiWorkspaceToolSpec,
@@ -25,6 +24,7 @@ import {
 } from "./executive-tools.ts";
 import { createSpecialistHostAppTool, hostAppDefinition, hostErrorGuide, hostPermissionsGuide, invokeHostApp } from "./host-app-tools.ts";
 import type { createLearning } from "./learning.ts";
+import { invokeMemoryTool, memoryToolDefinitions, memoryToolNames } from "./memory-tools.ts";
 import { createProjectMcpTools, MCP_CHAT_DEFINITIONS, MCP_CHAT_NAMES, invokeMcpBridge } from "./mcp-bridge-tools.ts";
 import type { PiMcpHub } from "../../packages/pi-adapter/src/mcp-hub.ts";
 import type { MissionWorkspacesService } from "./mission-workspaces.ts";
@@ -39,13 +39,12 @@ export interface ChatToolsService {
   chatDefinitionsFor(policy: Readonly<{ builtinBrowser: boolean; assistantDesktop: boolean; hostControl: boolean }>,
     options?: Readonly<{ hasAttachments?: boolean; roleKind?: "executive" | "head" | "specialist"; chatLane?: ChatLane }>): readonly ToolDefinition[];
   hasChatTool(name: string): boolean;
-  invokeChatTool(ctx: RunContext, run: Run, name: string, args: Obj, fixedProxy: string | null): Promise<ToolReply>;
+  invokeChatTool(ctx: RunContext, run: Run, name: string, args: Obj, fixedProxy: string | null,
+    invalidate?: (card: ApprovalCard) => void): Promise<ToolReply>;
   reconcilePolicy(policy: Readonly<{ builtinBrowser: boolean; assistantDesktop: boolean }>): Promise<void>;
   finishRun(runId: RunId): Promise<void>;
   close(): Promise<void>;
 }
-
-const VALID_RULE_KINDS = new Set<CompanyKind>(["rule", "preference", "verified"]);
 
 export function createChatTools(
   writerRoot: string,
@@ -71,20 +70,7 @@ export function createChatTools(
   const desktops = new Map<RunId, DesktopHandle>();
 
   const extraChatDefs: ToolDefinition[] = [
-    {
-      name: "pi.memory_remember",
-      description: "将用户长期偏好、约定或规则写入公司规矩（立即生效，可在「成长」页查看和撤销）。",
-      inputSchema: schema({
-        title: { type: "string" },
-        content: { type: "string" },
-        kind: { type: "string", enum: ["rule", "preference", "verified"] },
-      }, ["title", "content"]),
-    },
-    {
-      name: "pi.memory_recall",
-      description: "按关键词检索已记录的公司规矩与长期记忆。",
-      inputSchema: schema({ query: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 20 } }, ["query"]),
-    },
+    ...memoryToolDefinitions,
     ...(imports ? [{
       name: "pi.attachment.read",
       description: "只读分段读取当前对话话题中用户上传的文本附件完整内容（支持大文档按字符偏移分页读取，无需绑定工作目录）。",
@@ -200,10 +186,13 @@ export function createChatTools(
     return res.approved;
   }
 
-  async function invokeChatTool(ctx: RunContext, run: Run, name: string, args: Obj, fixedProxy: string | null): Promise<ToolReply> {
+  async function invokeChatTool(ctx: RunContext, run: Run, name: string, args: Obj, fixedProxy: string | null,
+    invalidate?: (card: ApprovalCard) => void): Promise<ToolReply> {
     if (ctx.target.kind !== "chat" || (ctx.role.kind !== "executive" && !isRoleChatTool(name, ctx.role.kind)))
       throw new CompanyError("denied", "Tool unavailable for this chat role");
     ctx.abortSignal.throwIfAborted();
+    if (memoryToolNames.has(name)) return invokeMemoryTool(store, learning, ctx, name, args, invalidate,
+      () => requireApproval(run, name, args, ctx.abortSignal));
     if (piMcp && MCP_CHAT_NAMES.has(name)) return invokeMcpBridge(piMcp, name, args, ctx.abortSignal, async action =>
       (await approvals.gate({ ...action, run, tool: name, signal: ctx.abortSignal })).approved);
     if (coordination?.names.has(name)) return coordination.invoke(ctx, run, name, args);
@@ -231,35 +220,6 @@ export function createChatTools(
         if (ctx.abortSignal.aborted) throw error;
         return { value: formatCaughtToolError(error) };
       }
-    }
-
-    if (name === "pi.memory_remember") {
-      const title = asText(args.title, "title", 120);
-      const content = asText(args.content, "content", 4000);
-      const rawKind = args.kind === undefined ? "preference" : String(args.kind);
-      if (!VALID_RULE_KINDS.has(rawKind as CompanyKind)) throw new RuntimeError("invalid_kind", "bad_request");
-      if (!learningPolicy.publishable(title, content, [])) {
-        return { value: { denied: true, reason: "contains_sensitive_or_unpublishable_content" } };
-      }
-      if (ctx.role.kind !== "executive" && !await requireApproval(run, name, args, ctx.abortSignal))
-        return { value: { denied: true, reason: "owner_denied" } };
-      const book = await learning.execute({ kind: "rule.list" }, () => {}, ctx.abortSignal) as RuleBook;
-      const updated = await learning.execute({
-        kind: "rule.put",
-        expectedRulesEpoch: book.rulesEpoch,
-        companyKind: rawKind as CompanyKind,
-        title,
-        content,
-      }, () => {}, ctx.abortSignal) as RuleBook;
-      const created = updated.rules.find(r => r.title === title && r.content === content);
-      return { value: { saved: true, ruleId: created?.id ?? null, rulesEpoch: updated.rulesEpoch } };
-    }
-
-    if (name === "pi.memory_recall") {
-      const query = asText(args.query, "query", 400);
-      const limit = typeof args.limit === "number" && Number.isSafeInteger(args.limit) ? Math.min(Math.max(args.limit, 1), 20) : 8;
-      const results = await learning.search({ kind: "memory.search", query, limit }, ctx.abortSignal);
-      return { value: { results } };
     }
 
     if (name === "pi.attachment.read") {

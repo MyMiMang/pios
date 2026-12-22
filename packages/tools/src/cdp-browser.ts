@@ -70,7 +70,7 @@ function port(start: Start, options: Options): BrowserPort {
     } finally { signal.removeEventListener("abort", stop); }
   }
 
-  async function capture(page: PageClient, signal: AbortSignal) {
+  async function capture(page: PageClient, signal: AbortSignal, blocked?: NonNullable<BrowserFrame["challenge"]>) {
     const generation = page.generation();
     const context = await page.isolated(signal);
     const revision = String(++sequence);
@@ -80,8 +80,9 @@ function port(start: Start, options: Options): BrowserPort {
     guard(generation === page.generation() && active?.page === page && !active.closing &&
       !page.closed.aborted && next >= seed, "page_changed", "conflict");
     signal.throwIfAborted();
-    let finalFrame = frame;
-    if (!challenge(frame)) {
+    // DOM rechecks may detect a transient prompt that vanishes by the next CDP round trip.
+    let finalFrame = blocked ? Object.freeze({ ...frame, challenge: blocked }) : frame;
+    if (!challenge(finalFrame)) {
       const screenshotBase64 = await page.captureScreenshot(signal);
       guard(!page.closed.aborted && active?.page === page && !active.closing, "browser_disconnected", "unavailable");
       guard(generation === page.generation(), "page_changed", "conflict");
@@ -149,7 +150,12 @@ function port(start: Start, options: Options): BrowserPort {
         current = undefined;
         const result = await page.evaluate(actionExpression(expectedRevision, action), before.context, stop, true);
         guard(object(result) && !result.stale, "stale_element", "conflict");
-        if (result.blocked) return capture(page, stop);
+        if (result.blocked) {
+          const reason = result.blocked;
+          guard(reason === "login" || reason === "mfa" || reason === "captcha" || reason === "challenge",
+            "invalid_page_challenge", "unavailable");
+          return capture(page, stop, reason);
+        }
         guard(result.acted === true, "protected_input");
         await pause(120, stop);
         return capture(page, stop);

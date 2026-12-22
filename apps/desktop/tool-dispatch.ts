@@ -4,6 +4,7 @@ import type { ApprovalCard, ApprovalId } from "../../packages/contracts/src/inde
 import { assertTool, type RunContext, type ToolReply } from "../../packages/runtime/src/index.ts";
 import { enabled, ToolError, type Operation } from "../../packages/tools/src/index.ts";
 import type { ActiveAttempt } from "./gateway.ts";
+import { memoryToolNames } from "./memory-tools.ts";
 import type { HostTool } from "./tool-definitions.ts";
 
 function normalized(value: unknown): unknown {
@@ -31,7 +32,7 @@ export function toolDispatcher(store: CompanyStore, active: ActiveAttempt, check
       throw new CompanyError("denied", "Wrong project session");
     const kind = store.getRoleVersion(run.roleVersionId).kind;
     if (ctx.role.kind !== kind || !((ctx.depth === 2 && kind === "specialist") ||
-      (ctx.depth === 1 && kind === "head")) || !ctx.role.toolCaps.includes(name))
+      (ctx.depth === 1 && kind === "head")) || !(memoryToolNames.has(name) || ctx.role.toolCaps.includes(name)))
       throw new CompanyError("denied", "Not a granted project capability");
     check(ctx);
     assertTool(ctx, name);

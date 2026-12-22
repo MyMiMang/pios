@@ -58,7 +58,7 @@ test("chat-tools：合规浏览器目录、脱敏、普通工具错误不炸整�
             url: `${base}?token=secret123#frag`,
             title: "示例页\u0007",
             elements: [
-              { ref: "e1", role: "textbox", label: "API token" },
+              { ref: "e1", role: "text", label: "API token" },
               { ref: "e2", role: "button", label: "提交按钮" },
             ],
           };

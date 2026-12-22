@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { runInNewContext } from "node:vm";
 import { commandClient } from "@pios/platform";
 import { createCdpBrowserEngine, type BrowserEngine, type BrowserPort } from "@pios/tools";
 import { startHost } from "../apps/desktop/host.ts";
+import { captureExpression, unpackFrame } from "../packages/tools/src/cdp-dom.ts";
 import { trustedChromiumMode } from "../packages/platform/src/chromium.ts";
 import { fixture, repo } from "./support.ts";
 import { array, obj, ok } from "./runtime-support.ts";
@@ -144,6 +146,43 @@ test("敏感框、验证码与嵌套挑战不能点击；元素替换、冒用�
   assert(!rows().some(r => r.kind === "field" || r.kind === "click"));
 });
 
+test("CDP DOM 检查区分公开导航与实际登录，忽略隐藏的挑战框", () => {
+  const node = (tagName: string, innerText: string, attributes: Record<string, string> = {}, type = "", hidden = false) => ({
+    tagName, innerText, type, hidden, dataset: {}, isConnected: true,
+    getAttribute: (name: string) => attributes[name] ?? null,
+    matches: (selector: string) => selector.startsWith("input,textarea") ? tagName === "INPUT" : true,
+    getClientRects: () => [1], closest: () => null,
+  });
+  const link = node("A", "Sign in"), signIn = { ...node("BUTTON", "登录", {}, "submit") };
+  const email = { ...node("INPUT", "", { autocomplete: "email" }, "email"), form: { elements: [signIn] } };
+  const frame = (title: string, inputs: typeof email[] = [], path = "/docs/login") => {
+    const controls = [link, signIn, ...inputs];
+    const document = { title, querySelectorAll(selector: string) {
+      if (selector === "iframe") return [
+        node("IFRAME", "", { src: "/hcaptcha" }, "", true),
+        node("IFRAME", "", { src: "/docs/captcha-guide", title: "CAPTCHA documentation" }),
+      ];
+      if (selector.startsWith("h1")) return [];
+      if (selector.startsWith("input,textarea")) return inputs;
+      return controls;
+    } };
+    const result: unknown = runInNewContext(captureExpression("1", 0), {
+      document, location: { href: "https://example.test" + path }, getComputedStyle: () => ({ display: "block" }),
+    });
+    return unpackFrame(JSON.parse(JSON.stringify(result)), "1", 1).frame;
+  };
+  const publicPage = frame("Product documentation — sign in");
+  assert.equal(publicPage.challenge, undefined);
+  assert.deepEqual(Array.from(publicPage.elements, element => element.label), ["Sign in", "登录"]);
+  assert.equal(frame("Account access", [], "/login").challenge, "login");
+  assert.equal(frame("Account access", [], "/oauth?state=demo").challenge, "login");
+  assert.equal(frame("Account access", [], "/auth/mfa").challenge, "mfa");
+  assert.equal(frame("MFA — Account").challenge, "mfa");
+  assert.equal(frame("Account access", [email]).challenge, "login");
+  const captcha = { ...node("INPUT", "", { placeholder: "图片验证码" }, "text"), form: { elements: [] } };
+  assert.equal(frame("Account access", [captcha]).challenge, "captcha");
+});
+
 test("真实工具网关接管闭环：同一独立档案切换可见窗口、未通过仍可接管、交回最新页面、停后回收", async t => {
   let browser: BrowserEngine, port: BrowserPort | undefined, dir = "";
   const h = await lab(t, { browser: { launch(options) {
@@ -170,7 +209,7 @@ test("真实工具网关接管闭环：同一独立档案切换可见窗口、�
   writeFileSync(marker, url + "/success?secret=hidden");
   const back = await h.kit.release(a.target);
   assert.equal(back.title, "页面标题");
-  assert.equal(back.url, url + "/");
+  assert.equal(back.url, url + "/success");
   assert.deepEqual(await request, back);
   const log = records(dir), starts = log.filter(e => e.kind === "start");
   assert.deepEqual(starts.map(e => e.visible), [false, true, false, true, false]);

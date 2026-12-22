@@ -16,13 +16,13 @@ import { createCompanyOrchestrator } from "../apps/desktop/orchestrator.ts";
 import { createStream } from "../apps/desktop/stream.ts";
 import { traceToolInvoke } from "../apps/desktop/tool-trace.ts";
 import { first, profile } from "./company-support.ts";
-import { api, callTool, chatReply, configure, environment, model, obj, selection, server, until, type Json } from "./runtime-support.ts";
+import { api, array, callTool, chatReply, configure, environment, model, obj, selection, server, until, type Json } from "./runtime-support.ts";
 
 const userPick = selection();
 const initialize = (store: ReturnType<typeof environment>["store"]) =>
   store.initializeCompany({ executive: profile("Front", userPick), allowedModels: [userPick] });
 
-test("front and brain use different persisted conversations across successive turns", async t => {
+test("front and brain keep separate persisted conversations and exchange only same-segment summaries", async t => {
   const prompts: string[] = [];
   const upstream = await server(t, (body, res) => {
     prompts.push(JSON.stringify(body));
@@ -45,11 +45,23 @@ test("front and brain use different persisted conversations across successive tu
     await follow("parity-brain-2", "BRAIN_SECOND_MARKER", "brain");
     await follow("parity-front-2", "FRONT_SECOND_MARKER", "front");
     assert.equal(prompts.length, 4);
-    assert.match(prompts[2]!, /BRAIN_FIRST_MARKER/);
-    assert.match(prompts[2]!, /answer-for-request-2/);
-    assert.doesNotMatch(prompts[2]!, /FRONT_FIRST_MARKER|answer-for-request-1/);
-    assert.match(prompts[3]!, /FRONT_FIRST_MARKER/);
-    assert.doesNotMatch(prompts[3]!, /BRAIN_(?:FIRST|SECOND)_MARKER/);
+    const payload = (index: number) => {
+      const user = array(obj(JSON.parse(prompts[index]!)).messages).map(obj).findLast(m => m.role === "user");
+      return obj(JSON.parse(String(user?.content)));
+    };
+    const brain = payload(2), frontAgain = payload(3);
+    assert.match(String(brain.conversationHistory), /BRAIN_FIRST_MARKER.*answer-for-request-2/s);
+    assert.doesNotMatch(String(brain.conversationHistory), /FRONT_FIRST_MARKER|answer-for-request-1/);
+    assert.match(String(frontAgain.conversationHistory), /FRONT_FIRST_MARKER.*answer-for-request-1/s);
+    assert.doesNotMatch(String(frontAgain.conversationHistory), /BRAIN_(?:FIRST|SECOND)_MARKER/);
+    const frontContext = obj(brain.otherLaneContext), brainContext = obj(frontAgain.otherLaneContext);
+    assert.equal(frontContext.lane, "front");
+    assert.deepEqual(frontContext.turns, [{ question: "FRONT_FIRST_MARKER", answer: "answer-for-request-1", attachments: [] }]);
+    assert.equal(brainContext.lane, "brain");
+    assert.deepEqual(brainContext.turns, [
+      { question: "BRAIN_FIRST_MARKER", answer: "answer-for-request-2", attachments: [] },
+      { question: "BRAIN_SECOND_MARKER", answer: "answer-for-request-3", attachments: [] },
+    ]);
     assert.match(createPiSessionStore(writer).historySummary(`brain-${front.segmentId}` as SegmentId), /BRAIN_SECOND_MARKER/);
     assert.deepEqual(sessions.list().map(row => row.id), [front.segmentId]);
   } finally { await host.close(); }

@@ -1,4 +1,5 @@
 import { v9Statements } from "./schema-v9.ts";
+import { v11Statements } from "./schema-v11.ts";
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { PRODUCT_MANIFEST as product } from "../../contracts/src/index.ts";
@@ -57,6 +58,7 @@ const migrations = [
   { version: 8, statements: v8Statements },
   { version: 9, statements: v9Statements },
   { version: 10, statements: ["DROP TRIGGER task_scope", taskScopeV10] },
+  { version: 11, statements: v11Statements },
 ] as const;
 function checksum(sql: string) { return createHash("sha256").update(sql).digest("hex"); }
 

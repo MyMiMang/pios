@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { CompanyError, type CompanyStore } from "../../packages/company/src/index.ts";
 import {
-  type ApprovalCard, type ApprovalId, type LearningCommand, type BrowserTarget, type FullAccessCover,
+  type ApprovalCard, type ApprovalId, type AsyncTaskView, type LearningCommand, type BrowserTarget, type FullAccessCover,
   type FullAccessState, type MessageId, type RevisionRequest, type SegmentId, type ToolCapabilities,
   type ToolPolicy, type ToolSwitches, type ApprovalResponse, type MessageInput, type MissionId, type Run,
   type RunControlResult, type RunId, RUN_LIMITS,
@@ -12,6 +12,8 @@ import type {
   ActiveSessionControl, PiPromptsStore, PiSessionStore, PiSkillsAdapter, PiWorkspaceConfig,
 } from "../../packages/pi-adapter/src/index.ts";
 import { createLearning } from "./learning.ts";
+import { isAsyncFollowup, submitAsyncFollowup } from "./async-followup.ts";
+import { captureChatMemory, captureMissionMemory, deferMemory } from "./auto-memory.ts";
 import { briefing } from "./brief.ts";
 import type { AssistantVaultService } from "./assistant-vault.ts";
 import type { ChatApprovals } from "./chat-approvals.ts";
@@ -20,6 +22,7 @@ import { autoRecallMemory, chatHistoryKey, createTurnHandoff } from "./context-m
 import { publishMissionProgress } from "./coordination-commands.ts";
 import { attemptFailover, auditedProjectTool } from "./dispatch.ts";
 import { checkAttempt, createGateway, type ActiveAttempt } from "./gateway.ts";
+import { createProjectMemoryTools, createRunMemorySearch } from "./memory-tools.ts";
 import type { MissionWorkspacesService } from "./mission-workspaces.ts";
 import { createStream } from "./stream.ts";
 import { createSupervisor, WATCHDOG } from "./supervisor.ts";
@@ -56,6 +59,9 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
   const userAborted = new Set<RunId>();
   const settledWaiters = new Map<MessageId, Set<(event: ChatSettledEvent) => void>>();
   const waiters = new Map<ApprovalId, (card: ApprovalCard) => void>();
+  const invalidate = (card: ApprovalCard) => waiters.get(card.id)?.(card);
+  const memorySearch = createRunMemorySearch(store, learning);
+  const projectMemory = createProjectMemoryTools(store, learning, invalidate);
   const queue = new Set<RunId>();
   const barriers = new Set<Promise<void>>();
   const events = createStream(store.bootId);
@@ -126,6 +132,12 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     if (queued) { queue.add(queued.id); wake(); }
     if (supplement) { scheduleRoot(supplement.missionId); publishMissionProgress(store, supplement.missionId, events.workProgress); }
     return message;
+  }
+  function wakeAfterAsyncWork(task: AsyncTaskView) {
+    if (closing) return null;
+    const accepted = submitAsyncFollowup(store, task);
+    if (accepted?.queued) { queue.add(accepted.queued.id); wake(); }
+    return accepted?.message ?? null;
   }
   function requestRevision(input: RevisionRequest) {
     if (closing) throw new RuntimeError("closing", "unavailable");
@@ -216,10 +228,12 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
       const ephemeral = !!chat?.ephemeral;
       if (!caps.supportsTools && (!chat || store.revisionSource(chat.id)))
         throw new RuntimeError("role_requires_tools", "denied");
-      const oneShot = ephemeral || !caps.supportsTools, chatTools = piServices.chatTools;
+      const followup = !!chat && isAsyncFollowup(chat);
+      const oneShot = ephemeral || followup || !caps.supportsTools, chatTools = piServices.chatTools;
       const projectOperator = r.target.kind === "task" && role.kind !== "executive";
       const roleTools = chatTools?.specialistHostTools ?? [];
-      const tools = installedTools(oneShot ? [] : [...extra, ...(kit?.catalog() ?? []), ...(projectOperator ? roleTools : [])]);
+      const tools = installedTools(oneShot ? [] : [...extra, ...(kit?.catalog() ?? []),
+        ...(projectOperator ? roleTools : []), ...(!chat ? projectMemory : [])]);
       if (r.target.kind === "task" && role.kind === "specialist") {
         const scope = store.getTask(r.target.taskId).spec.toolCaps;
         if (scope) role = { ...role, toolCaps: role.toolCaps.filter(name => scope.includes(name)) };
@@ -245,9 +259,9 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
         ...(piServices.missionWorkspaces ? { missionWorkspaces: piServices.missionWorkspaces } : {}),
         ...(piServices.vault ? { vault: piServices.vault } : {}),
         tools: specs, supportsImageInput: caps.supportsImageInput, supplements: supplements?.entries ?? [],
-        recalledMemories: await autoRecallMemory(learning, r, chat, live.controller.signal),
+        recalledMemories: followup ? [] : await autoRecallMemory(memorySearch, r, chat, live.controller.signal, store),
       });
-      const threadKey = ephemeral ? null : chat ? chatHistoryKey(role, chat)
+      const threadKey = ephemeral || followup ? null : chat ? chatHistoryKey(role, chat)
         : (r.missionId ? "mission-" + r.missionId + "-" + role.roleId : null);
       const binding = {
         run: r, companyId: store.getCompany().id, role, tools: names, oneShot, ephemeral, threadKey,
@@ -291,7 +305,13 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
               const output = store.settleModelRun(r.id, { ...result, supplementThrough: supplements?.through ?? null }, decision);
               if (decision.type === "open" && output.missionId)
                 piServices.missionWorkspaces?.bindForMission(output.missionId, decision.project.title, gateway.requestedWorkspaceDir(), store.fullAccessState().enabled);
-              if (chat && !ephemeral && piServices.sessions) {
+              if (chat && result.text.trim() && !ephemeral && !followup)
+                deferMemory(() => closing, () => captureChatMemory(store, chat, role, invalidate));
+              if (decision.type === "complete" && r.missionId) {
+                const missionId = r.missionId;
+                deferMemory(() => closing, () => captureMissionMemory(store, missionId, decision.result, result.text));
+              }
+              if (chat && !ephemeral && !followup && piServices.sessions) {
                 const cwd = piServices.workspace?.resolvedDir();
                 const isDirectRole = role.kind !== "executive";
                 piServices.sessions.recordTurn(threadKey as SegmentId, chat.content, handoff.text(result.text), {
@@ -550,7 +570,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
   for (const id of recovered.missions) scheduleRoot(id);
   if (queue.size) wake();
   return Object.freeze({
-    runHeartbeat: supervisor.heartbeat, submitMessage, requestRevision, pauseMission, resumeMission, cancelMission: (id: MissionId, epoch: number) => { const root = store.cancelMission(id, epoch); publishMissionProgress(store, id, events.workProgress); return root; },
+    runHeartbeat: supervisor.heartbeat, submitMessage, wakeAfterAsyncWork, requestRevision, pauseMission, resumeMission, cancelMission: (id: MissionId, epoch: number) => { const root = store.cancelMission(id, epoch); publishMissionProgress(store, id, events.workProgress); return root; },
     recentToolTraces: events.recentToolTraces, scheduleMission: scheduleRoot, respondApproval, whenIdle, close, sweepWatchdog,
     registerSessionControl, activeRun, abortRun, steerRun, followUpRun, onChatSettled,
     learn: (command: LearningCommand, signal?: AbortSignal) => learning.execute(command,

@@ -6,8 +6,10 @@ import { setImmediate as nextTurn } from "node:timers/promises";
 import { CompanyError } from "../../packages/company/src/index.ts";
 import type { AsyncTaskInput, AsyncTaskView, MessageId, SegmentId } from "../../packages/contracts/src/index.ts";
 import { assertCleanSyntax, assertNamesAllowed, textPreview, verifyChain } from "../../packages/platform/src/index.ts";
-import { challenge, type BrowserEngine, type ToolKit } from "../../packages/tools/src/index.ts";
+import { privateDirectory } from "../../packages/platform/src/root.ts";
+import { challenge, cleanBrowserText, sanitizeBrowserUrl, type BrowserEngine, type ToolKit } from "../../packages/tools/src/index.ts";
 import { pageUrl } from "../../packages/tools/src/cdp-client.ts";
+import { redactTraceText } from "./tool-trace.ts";
 
 type ReadStep = (phase: "reading" | "summarizing") => void;
 type Reader = (input: AsyncTaskInput, signal: AbortSignal, step: ReadStep, workspaceRoot?: string) => Promise<string>;
@@ -15,9 +17,12 @@ const titles = { file: "读取导入文件", web: "查看网页", workspace_sear
 type Job = { view: AsyncTaskView; input: AsyncTaskInput; controller: AbortController; started: number; done?: Promise<void> };
 const live = new Set<AsyncTaskView["phase"]>(["queued", "reading", "summarizing", "cancelling"]);
 const invalid = () => new CompanyError("bad_request", "Invalid read-only task");
-const clean = (text: string) => text.replace(/[\p{Cc}\p{Cf}]+/gu, " ").trim().slice(0, 480);
+const previewLimit = 2400;
+const redact = (text: string) => redactTraceText(text).replace(/https?:\/\/[^\s<>"“”]+/gi, url => sanitizeBrowserUrl(url) || "（已隐藏）");
+const clean = (text: string, limit = previewLimit) => redact(text)
+  .replace(/[\p{Cc}\p{Cf}]/gu, char => char === "\n" ? char : " ").trim().slice(0, limit);
 
-export function createAsyncWork(read: Reader, emit: (task: AsyncTaskView) => void) {
+export function createAsyncWork(read: Reader, emit: (task: AsyncTaskView) => void, onSettled?: (task: AsyncTaskView) => void) {
   const jobs = new Map<string, Job>();
   let closing = false;
   const snapshot = (job: Job): AsyncTaskView => ({ ...job.view,
@@ -25,7 +30,7 @@ export function createAsyncWork(read: Reader, emit: (task: AsyncTaskView) => voi
   function update(job: Job, phase: AsyncTaskView["phase"], preview = "") {
     const elapsedMs = Math.floor(performance.now() - job.started);
     job.view = { ...job.view, phase, elapsedMs, summary: phase === "completed" || phase === "failed" || phase === "cancelled"
-      ? { status: phase, title: job.input.title ?? titles[job.input.kind], preview } : null };
+      ? { status: phase, title: job.view.title ?? titles[job.input.kind], preview } : null };
     emit(snapshot(job));
   }
   function create(segmentId: SegmentId, input: AsyncTaskInput, messageId: MessageId | null = null, workspaceRoot?: string) {
@@ -46,7 +51,8 @@ export function createAsyncWork(read: Reader, emit: (task: AsyncTaskView) => voi
       if (jobs.size < 100) break;
     }
     if ([...jobs.values()].filter(job => live.has(job.view.phase)).length >= 4) throw new CompanyError("busy", "Read workers busy");
-    const view: AsyncTaskView = { id: randomUUID(), segmentId, messageId, kind: input.kind, phase: "queued", createdAt: Date.now(), elapsedMs: 0, summary: null, title: input.title ?? titles[input.kind] };
+    const title = (input.title && clean(input.title, 80)) || titles[input.kind];
+    const view: AsyncTaskView = { id: randomUUID(), segmentId, messageId, kind: input.kind, phase: "queued", createdAt: Date.now(), elapsedMs: 0, summary: null, title };
     const job: Job = { view, input: structuredClone(input), controller: new AbortController(), started: performance.now() };
     jobs.set(view.id, job);
     job.done = (async () => {
@@ -56,10 +62,13 @@ export function createAsyncWork(read: Reader, emit: (task: AsyncTaskView) => voi
         update(job, "reading");
         const text = await read(job.input, signal, phase => { if (!signal.aborted) update(job, phase); }, workspaceRoot);
         signal.throwIfAborted();
-        update(job, "completed", job.input.kind === "workspace_search" ? text : clean(text));
+        update(job, "completed", clean(text));
       } catch {
         if (job.controller.signal.aborted) update(job, "cancelled", "已停止读取并释放资源。");
         else update(job, "failed", signal.aborted ? "读取超时。" : "无法读取此来源；请检查权限、文件类型或网页状态。");
+      }
+      if (!closing && (job.view.phase === "completed" || job.view.phase === "failed")) {
+        try { onSettled?.(snapshot(job)); } catch { /* A follow-up failure must not alter the completed read. */ }
       }
     })();
     emit({ ...view });
@@ -141,9 +150,10 @@ export async function searchWorkspace(root: string, query: string, path: string 
           if (data.includes(0)) continue;
           const lines = new TextDecoder("utf-8", { fatal: true }).decode(data).split("\n");
           for (const [i, line] of lines.entries()) {
-            const index = line.indexOf(query);
+            if (!line.includes(query)) continue;
+            const safeLine = redact(line), index = safeLine.indexOf(query);
             if (index < 0) continue;
-            matches.push(`${relative(base, file)}:${i + 1}: ${clean(line.slice(Math.max(0, index - 30), index + 130))}`);
+            matches.push(`${relative(base, file)}:${i + 1}: ${safeLine.slice(Math.max(0, index - 30), index + 130).trim()}`);
             if (matches.length >= 12) { clipped = true; break; }
           }
         } finally { await handle.close(); }
@@ -170,12 +180,15 @@ export function readOnlyWork(kit?: ToolKit, browser?: BrowserEngine, browserRoot
       const { content } = textPreview(mediaType, bytes, 262_144, input.file.name);
       if (content === null) throw invalid();
       step("summarizing");
-      const index = input.query ? content.toLowerCase().indexOf(input.query.toLowerCase()) : 0;
-      return index < 0 ? "扫描前 256 KiB，未匹配关键词。" : content.slice(Math.max(0, index - 80), Math.max(0, index - 80) + 480);
+      const safe = redact(content);
+      const index = input.query ? safe.toLowerCase().indexOf(input.query.toLowerCase()) : 0;
+      const start = Math.max(0, index - 80);
+      return index < 0 ? "扫描前 256 KiB，未匹配关键词。" : safe.slice(start, start + previewLimit);
     }
     if (!browser || !browserRoot || !kit?.capabilities().builtinBrowser.available || (browserEnabled && !browserEnabled())) throw invalid();
     const offline = process.env.PIOS_OFFLINE === "1";
     const url = pageUrl(input.url, offline);
+    privateDirectory(browserRoot);
     const dir = await mkdtemp(join(browserRoot, "async-browser-"));
     try {
       signal.throwIfAborted();
@@ -185,7 +198,7 @@ export function readOnlyWork(kit?: ToolKit, browser?: BrowserEngine, browserRoot
         if (challenge(page)) throw invalid();
         step("summarizing");
         return [page.title, ...page.elements.filter(e => !e.sensitive && ["heading", "paragraph"].includes(e.role))
-          .slice(0, 16).map(e => e.label)].join(" · ");
+          .slice(0, 32).map(e => e.label)].map(cleanBrowserText).join(" · ");
       } finally { await port.close(); }
     } finally { await rm(dir, { recursive: true, force: true }); }
   };

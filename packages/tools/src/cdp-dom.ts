@@ -1,11 +1,14 @@
-import type { BrowserAction, BrowserFrame } from "./browser.ts";
+import { browserPrompts, type BrowserAction, type BrowserFrame } from "./browser.ts";
 import { guard, object, string } from "./core.ts";
 
 type Interaction = Extract<BrowserAction, { kind: "click" | "type" }>;
 /** Executed only in the top frame's isolated JS world. A page can copy data-* attributes,
- * never the private object identity, action signature or revision held here. No field values are read. */
+ * never the private object identity, action signature or revision held here. No editable values are read. */
+const prompts = JSON.stringify(Object.entries(browserPrompts).map(([name, re]) => [name, re.source, re.flags]));
 const program = String.raw`(input => {
-  const selector = 'a, button, input, textarea, select, [role="button"], [role="link"], [role="textbox"]';
+  const prompts = Object.fromEntries(${prompts}.map(([name, source, flags]) => [name, new RegExp(source, flags)]));
+  const fields = 'input,textarea,select,[role="textbox"],[role="searchbox"],[role="combobox"],[role="spinbutton"],[contenteditable]:not([contenteditable="false"])';
+  const selector = 'a, button, [role="button"], [role="link"], ' + fields;
   const visible = el => {
     if (!el.isConnected || el.hidden || el.disabled || el.closest('[inert],[aria-hidden="true"]')) return false;
     const css = getComputedStyle(el);
@@ -15,24 +18,56 @@ const program = String.raw`(input => {
   const short = (s, n) => s.slice(0, n).replace(/[\ud800-\udbff]$/, '').replace(/\0/g, ' ');
   const attr = (el, name) => short(el.getAttribute(name) || '', 256);
   const label = el => short((attr(el, 'aria-label') || attr(el, 'title') || attr(el, 'placeholder') ||
+    (el.tagName === 'INPUT' && /^(?:button|submit|reset)$/i.test(el.type) ? attr(el, 'value') : '') ||
     (el.matches('a,button,[role="button"],[role="link"]') && !el.isContentEditable ? el.innerText : '') || '')
     .trim().replace(/\s+/g, ' '), 160);
-  const otp = el => /one-time-code|\botp\b|verification.code|验证码/i.test(
-    [attr(el, 'autocomplete'), attr(el, 'name'), attr(el, 'id'), label(el)].join(' '));
-  const sensitive = el => /^(password|file)$/i.test(el.type) || otp(el) ||
-    /password|passcode|current-password|new-password|webauthn|cc-|secret|auth.token|api.key|凭据|口令|密码|密钥/i
-      .test([attr(el, 'autocomplete'), attr(el, 'name'), attr(el, 'id'), label(el)].join(' '));
+  const authText = s => s.normalize('NFKC').replace(/\p{Cf}/gu, '').replace(/[\p{Cc}_\s]+/gu, ' ').trim();
+  const fieldInfo = el => authText([attr(el, 'autocomplete'), attr(el, 'name'), attr(el, 'id'),
+    /^(email|password)$/i.test(el.type) ? el.type : '', label(el),
+    ...Array.from(el.labels || [], item => short(item.innerText || '', 160))].join(' '))
+    .replace(/([a-z])([A-Z])/g, '$1 $2').replace(/([A-Z])([A-Z][a-z])/g, '$1 $2');
+  const otp = el => prompts.otpField.test(fieldInfo(el));
+  const sensitive = el => el.matches(fields) && !/^(?:button|submit|reset|image)$/i.test(el.type) &&
+    (/^(password|file)$/i.test(el.type) || otp(el) || prompts.captchaField.test(fieldInfo(el)) || prompts.sensitive.test(fieldInfo(el)));
   const challenge = () => {
+    let path = prompts.httpPath.exec(location.href)?.[1] || '';
+    try {
+      for (let n = 0; n < 3 && path.includes('%'); n++) path = decodeURIComponent(path);
+      path = path.normalize('NFKC');
+    } catch { /* malformed escapes are not authentication routes */ }
     for (const frame of document.querySelectorAll('iframe')) {
-      const info = ['src', 'title', 'name', 'id'].map(key => attr(frame, key)).join(' ');
-      if (/captcha|turnstile/i.test(info)) return 'captcha';
-      if (/challenge|verify.human|arkose/i.test(info)) return 'challenge';
+      if (!visible(frame)) continue;
+      const src = attr(frame, 'src').split(/[?#]/, 1)[0];
+      const hints = ['title', 'name', 'id'].map(key => authText(attr(frame, key)));
+      if (/(?:^|[/.])(?:(?:re|h)?captcha|turnstile)(?=[/.]|$)/i.test(src) ||
+          hints.some(s => prompts.captcha.test(s) || /^(?:re|h)?captcha (?:widget|checkbox|security challenge)$/i.test(s))) return 'captcha';
+      if (/(?:^|[/.])(?:challenge|verify[-.]human|arkose)(?=[/.]|$)/i.test(src) ||
+          hints.some(s => prompts.challenge.test(s) || /^(?:security |browser )?challenge$/i.test(s))) return 'challenge';
     }
-    for (const el of document.querySelectorAll('input,textarea,[role="textbox"]')) {
-      if (!visible(el)) continue;
-      if (otp(el)) return 'mfa';
-      if (el.type !== 'file' && sensitive(el)) return 'login';
+    const text = [authText(short(document.title, 512))];
+    for (const el of document.querySelectorAll('h1,h2,[role="heading"],[role="alert"],[role="alertdialog"],[role="dialog"],[role="status"]')) {
+      if (visible(el)) text.push(authText(label(el) || short(el.innerText || '', 256)));
     }
+    if (text.some(s => prompts.captcha.test(s))) return 'captcha';
+    if (text.some(s => prompts.challenge.test(s))) return 'challenge';
+    if (text.some(s => prompts.mfa.test(s))) return 'mfa';
+    let protectedField = false, loginField = false, loginForm = false, otpField = false;
+    for (const el of document.querySelectorAll(fields)) {
+      if (!visible(el) || /^(?:hidden|file|button|submit|reset|image)$/i.test(el.type)) continue;
+      if (prompts.captchaField.test(fieldInfo(el))) return 'captcha';
+      if (otp(el)) otpField = true;
+      if (sensitive(el)) protectedField = true;
+      if (prompts.loginField.test(fieldInfo(el))) {
+        loginField = true;
+        if (!loginForm && el.form && Array.from(el.form.elements).some(control =>
+          control.type === 'submit' && visible(control) && prompts.loginControl.test(authText(label(control))))) loginForm = true;
+      }
+    }
+    if (otpField || prompts.mfaPath.test(path)) return 'mfa';
+    if (prompts.loginPath.test(path) || protectedField || loginForm || text.some(s => prompts.login.test(s))) return 'login';
+    if (text.some(s => prompts.loginTitle.test(s)) && (loginField ||
+        Array.from(document.querySelectorAll('a,button,[role="button"],[role="link"]')).some(el =>
+          visible(el) && prompts.federatedLogin.test(authText(label(el)))))) return 'login';
     return null;
   };
   const signature = el => JSON.stringify([el.tagName, el.type, el.href, attr(el, 'role'), label(el),
@@ -78,9 +113,11 @@ const program = String.raw`(input => {
     if (!visible(el)) continue;
     const tag = el.tagName.toLowerCase();
     const declared = attr(el, 'role').toLowerCase();
-    const role = /^(button|link|textbox)$/.test(declared) ? declared :
-      tag === 'a' ? 'link' : tag === 'textarea' ? 'textbox' : tag;
+    const role = /^(button|link|textbox|searchbox|combobox|spinbutton)$/.test(declared) ? declared :
+      tag === 'a' ? 'link' : tag === 'textarea' || el.isContentEditable ? 'textbox' :
+      tag === 'input' && /^(?:button|submit|reset|image)$/.test(el.type) ? 'button' : tag;
     const locked = sensitive(el);
+    if (locked && el.type === 'file') continue; // File selectors never become actionable, but do not lock public pages.
     let ref = state.refs.get(el);
     if (!ref) { ref = 'el-' + (++next); state.refs.set(el, ref); }
     if (!locked) {

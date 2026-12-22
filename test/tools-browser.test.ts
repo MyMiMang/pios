@@ -5,7 +5,9 @@ import { basename, dirname, join } from "node:path";
 import { get } from "node:http";
 import { startHost as startAgain } from "../apps/desktop/host.ts";
 import { commandClient } from "@pios/platform";
-import type { BrowserEngine, BrowserFrame } from "../packages/tools/src/index.ts";
+import { challenge, cleanBrowserText, sanitizeBrowserFrame, sanitizeBrowserUrl,
+  type BrowserEngine, type BrowserFrame } from "../packages/tools/src/index.ts";
+import { sanitizeBrowserFrame as sanitizeChatBrowserFrame, summarizeArgs } from "../apps/desktop/chat-tools-format.ts";
 import { binding, first } from "./company-support.ts";
 import { callTool, obj, ok, server } from "./runtime-support.ts";
 import { artifact } from "./scenario.ts";
@@ -16,7 +18,7 @@ async function pages(t: TestContext, prompt = "") {
   const dirs: string[] = [], actions: string[] = [];
   let closed = 0, transferred = 0, released = 0;
   const remote = await server(t, (_body, res) => { res.end("local-test-only"); });
-  const url = remote.url + "/personal/a-private-id?session=not-for-events#anchor";
+  const url = remote.url + "/docs/20261222?session=not-for-events#anchor";
   const engine: BrowserEngine = {
     launch({ dataDir, offline }) {
       assert(offline);
@@ -67,7 +69,7 @@ test("手动接管后本尝试全部网页操作封锁，交回仅新动作可�
   assert.equal(p.dirs.length, 0);
   a.decide();
   const result = await started;
-  assert.equal(result.url, new URL(p.url).origin + "/");
+  assert.equal(result.url, new URL(p.url).origin + "/docs/20261222");
   assert(!JSON.stringify(result).includes("private"));
   assert.equal(h.s.browserView(a.run.id)?.state, "agent_active");
   const click = a.call("browser.click", { ref: "new" });
@@ -188,7 +190,7 @@ test("认证主台贯穿六条增量命令：策略乐观锁、现场、真人�
   p.set("");
   const returned = ok(await call({ kind: "browser.release", ...where }));
   assert.equal(returned.elements[0]?.ref, "new");
-  assert.equal(returned.url, new URL(p.url).origin + "/");
+  assert.equal(returned.url, new URL(p.url).origin + "/docs/20261222");
   const firstMission = await h.done("浏览材料");
   assert.deepEqual(await call({ kind: "browser.release", ...where }), { ok: false, code: "conflict" });
   assert.deepEqual(await call({ kind: "decision.respond", response: { ...binding(approved), decision: "approve" } }),
@@ -230,6 +232,53 @@ test("认证主台贯穿六条增量命令：策略乐观锁、现场、真人�
     assert.deepEqual(ok(await reopen(request)), receipt);
     assert.deepEqual(ok(await reopen({ kind: "artifact.export", id })), old);
   } finally { await next.close(); }
+});
+
+test("公开页面导航不挂起；只有挑战提示、登录表单和受保护的输入触发接管", () => {
+  const frame: BrowserFrame = { url: "https://example.test/docs/login?mfa=enabled#captcha", revision: "r1",
+    title: "Account login and MFA documentation", elements: [
+      { ref: "nav", role: "link", label: "Sign in" },
+      { ref: "cta", role: "button", label: "登录" },
+      { ref: "faq", role: "link", label: "CAPTCHA and OTP documentation" },
+      { ref: "email", role: "textbox", label: "Newsletter email" },
+    ] };
+  assert.equal(challenge(frame), null);
+  assert.equal(challenge({ ...frame, title: "登录", elements: [frame.elements[1]!] }), null);
+  for (const [path, reason] of [["/login", "login"], ["/oauth", "login"], ["/oauth2/authorize", "login"],
+    ["/auth/mfa?redirect=/home", "mfa"], ["/login/2fa", "mfa"]] as const) {
+    assert.equal(challenge({ ...frame, url: "https://example.test" + path, title: "Account", elements: [] }), reason);
+  }
+  assert.equal(challenge({ ...frame, title: "MFA — Account", elements: [] }), "mfa");
+  assert.equal(challenge({ ...frame, title: "登录" }), "login");
+  assert.equal(challenge({ ...frame, title: "Sign in", elements: [
+    { ref: "sso", role: "button", label: "Continue with local identity" },
+  ] }), "login");
+  for (const [role, label, reason] of [["heading", "CAPTCHA", "captcha"], ["dialog", "请登录", "login"],
+    ["alert", "Checking your browser…", "challenge"], ["textbox", "one-time-code", "mfa"], ["input", "图片验证码", "captcha"],
+    ["input", "newPassword", "login"], ["textbox", "APIKey", "login"]] as const) {
+    assert.equal(challenge({ ...frame, elements: [{ ref: "el-1", role, label }] }), reason);
+  }
+});
+
+test("员工与直聊复用网页脱敏：保留公开路径和普通数字，不传路径密钥、查询、锚点或用户信息", () => {
+  const origin = "https://example.test";
+  const publicUrl = origin + "/docs/20261222/how-to-use-the-public-guide";
+  assert.equal(cleanBrowserText("编号 1234567890"), "编号 1234567890");
+  assert.equal(cleanBrowserText(`公开资料 ${publicUrl}?query=private#hidden`), `公开资料 ${publicUrl}`);
+  for (const secret of ["APIKey: synthetic", "Bearer synthetic", "恢复口令 654321", "private@invalid.test", "to\u200bken: synthetic"]) {
+    assert.equal(cleanBrowserText(secret), "（已隐藏）");
+  }
+  const raw = origin.replace("//", "//user:pw@") + "/docs/aB1dEf2hIj3lMn4pQr5tUv6x/%2574oken/12345678?secret=x#frag";
+  const clean = origin + "/docs/[redacted]/[redacted]/[redacted]";
+  assert.equal(sanitizeBrowserUrl(raw), clean);
+  assert.equal(sanitizeBrowserUrl("file:///private"), "");
+  const frame = { url: raw, title: `报告 ${publicUrl}`, revision: "r1", elements: [
+    { ref: "ok", role: "link", label: "20261222" }, { ref: "locked", role: "textbox", label: "API key", sensitive: true },
+  ] };
+  const expected = { url: clean, title: `报告 ${publicUrl}`, elements: [{ ref: "ok", role: "link", label: "20261222" }] };
+  assert.deepEqual(sanitizeBrowserFrame(frame), expected);
+  assert.deepEqual(sanitizeChatBrowserFrame(frame), expected);
+  assert.equal(summarizeArgs("pi.browser.open", { url: raw }).parameters.url, clean);
 });
 
 test("浏览器不可用不会调用个人浏览器；拒绝非网页、未授权文件与离线非回环地址", async t => {

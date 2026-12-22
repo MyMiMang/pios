@@ -1,6 +1,9 @@
 export { createToolKit, enabled, isRegistryTool, type ToolKit, type ToolEngines, type ToolLedger } from "./toolkit.ts";
 export { ToolError, type ToolContext, type Operation, type ExecutionTool } from "./core.ts";
-export { challenge, type BrowserAction, type BrowserEngine, type BrowserFrame, type BrowserPort, type SaveBrowser } from "./browser.ts";
+export {
+  challenge, cleanBrowserText, sanitizeBrowserUrl, sanitizeBrowserFrame,
+  type BrowserAction, type BrowserEngine, type BrowserFrame, type BrowserPort, type SaveBrowser,
+} from "./browser.ts";
 export { createCdpBrowserEngine } from "./cdp-browser.ts";
 export type { DesktopEngine, DesktopIdentity, DesktopHandle } from "./desktop.ts";
 export { createManagedDesktopEngine } from "./desktop-driver.ts";

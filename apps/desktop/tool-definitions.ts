@@ -82,7 +82,7 @@ add("approval.request", "向老板提问，回复不授权工具。实际工具�
 
 export type HostTool = ExecutionTool | ToolDefinition & Readonly<{
   /** No registered side effect may start without a host-classified, single-use approval. */
-  authorization: "read" | ((args: Readonly<Fields>) => {
+  authorization: "read" | ((args: Readonly<Fields>) => "read" | {
     kind: Exclude<ApprovalKind, "question" | "org">; action: ApprovalAction;
   });
   execute(ctx: RunContext, args: Readonly<Fields>): Promise<unknown>;

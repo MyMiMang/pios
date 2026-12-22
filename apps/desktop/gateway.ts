@@ -10,6 +10,7 @@ import { partitionNonGitScopes } from "../../packages/platform/src/git-collab.ts
 import { assertCleanSyntax, assertNamesAllowed } from "../../packages/platform/src/hard-guard/index.ts";
 import { branch, teams } from "./brief.ts";
 import type { ChatToolsService } from "./chat-tools.ts";
+import { memoryToolNames } from "./memory-tools.ts";
 import type { MissionWorkspacesService } from "./mission-workspaces.ts";
 import { assertFields, type HostTool } from "./tool-definitions.ts";
 import type { WorkerWorktreesService } from "./worker-worktree.ts";
@@ -148,7 +149,13 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
     const spec = allowed.get(name);
     if (!spec) throw new CompanyError("denied", "Tool not advertised");
     assertFields(spec, args);
-    if (isChatDirect && chatTools) return chatTools.invokeChatTool(ctx, run, name, args, fixedProxy?.() ?? null);
+    if (isChatDirect && chatTools) return chatTools.invokeChatTool(ctx, run, name, args, fixedProxy?.() ?? null,
+      card => waiters.get(card.id)?.(card));
+    if (run.target.kind === "mission" && memoryToolNames.has(name)) {
+      const tool = installed.get(name);
+      if (ctx.role.kind !== "executive" || !tool || !("execute" in tool)) throw new CompanyError("denied", "Memory tool unavailable");
+      return { value: await tool.execute(ctx, args) };
+    }
     if (name === "task.report_blocker") {
       if (run.target.kind !== "task") throw new CompanyError("denied", "Blockers require a task run");
       const blockerKind = args.blockerKind;

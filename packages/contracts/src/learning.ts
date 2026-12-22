@@ -52,6 +52,13 @@ export type MemoryView = Readonly<{
   id: MemoryId; scope: MemoryPartition; version: VersionId; rev: number; title: string; content: string;
   enabled: boolean; createdAt: UtcMillis; updatedAt: UtcMillis;
 }>;
+export type DepartmentMemorySource = "agent" | "auto_chat" | "auto_mission";
+/** Host recall only: not a new branch of the console's MemoryPartition. */
+export type DepartmentMemoryView = Readonly<{
+  id: MemoryId; scope: Readonly<{ layer: "department"; companyId: CompanyId; departmentId: DepartmentId }>;
+  title: string; content: string; sourceKind: DepartmentMemorySource; sourceId: string | null;
+  enabled: boolean; createdAt: UtcMillis; updatedAt: UtcMillis;
+}>;
 export type RuleView = MemoryView & Readonly<{ scope: Extract<MemoryPartition, { layer: "company" }> }>;
 export type RuleBook = Readonly<{ rulesEpoch: number; rules: readonly RuleView[] }>;
 export type RuleChange = Readonly<{ expectedRulesEpoch: number } & (

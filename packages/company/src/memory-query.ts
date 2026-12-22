@@ -4,7 +4,7 @@ import {
 } from "../../contracts/src/index.ts";
 import { currentRun } from "./access.ts";
 import { all, denyUnless, digest, find, input, num, one, requireThat, str, type Ledger, type Row } from "./ledger.ts";
-import { company, department, message, mission } from "./records.ts";
+import { company, department, message, mission, run } from "./records.ts";
 import { key, shape } from "./validate.ts";
 
 export const normalizedDigest = (value: string) => digest(normalizeMemoryText(value));
@@ -98,15 +98,31 @@ export function ruleBook(l: Ledger): RuleBook {
   return { rulesEpoch: company(l).rulesEpoch, rules };
 }
 
+/** Task descriptions are not literal search phrases. Rank bounded, meaningful words from them. */
+export function memoryRelevance(query: string) {
+  const phrase = normalizeMemoryText(query);
+  const segments = new Intl.Segmenter("zh", { granularity: "word" }).segment(query);
+  const terms = [...new Set([...segments].filter(part => part.isWordLike).map(part => normalizeMemoryText(part.segment))
+    .filter(word => word.length >= 2))].slice(0, 48);
+  return (entry: { title: string; content: string }): number => {
+    if (!query.trim()) return 1;
+    const title = normalizeMemoryText(entry.title), content = normalizeMemoryText(entry.content);
+    if (phrase && title.includes(phrase)) return 200;
+    if (phrase && content.includes(phrase)) return 150;
+    return terms.reduce((value, word) => value + (title.includes(word) ? 2 : content.includes(word) ? 1 : 0), 0);
+  };
+}
+
 export function localSearch(l: Ledger, request: MemorySearch, hits: readonly RecallHit[], policy: LearningPolicy) {
   const plan = recallPlan(l, request);
   const query = normalizeMemoryText(plan.query);
   input(!plan.query || query.length > 0);
   const results: MemoryView[] = [];
+  const taskScore = request.runId !== undefined && run(l, request.runId).target.kind !== "chat" ? memoryRelevance(plan.query) : null;
   for (const layer of plan.layers) {
     // Only the position of a fully verified hit matters. Never rank a different layer above this one.
     const candidates = query ? hits.filter(hit => hit.layer === layer) : [];
-    const ranked: MemoryView[] = [], lexical: MemoryView[] = [];
+    const ranked: MemoryView[] = [], lexical: { entry: MemoryView; score: number }[] = [];
     const remaining = plan.limit - results.length;
     for (const row of visible(l, layer, plan.scope)) {
       const entry = projectMemory(row);
@@ -114,11 +130,17 @@ export function localSearch(l: Ledger, request: MemorySearch, hits: readonly Rec
       const rank = candidates.findIndex(hit => hit.sourceMemoryId === entry.id && hit.version === entry.version &&
         hit.normalizedDigest === row.normalized_digest);
       if (rank >= 0) ranked[rank] = entry;
-      else if (lexical.length < remaining && (!query || normalizeMemoryText(entry.title + " " + entry.content).includes(query)))
-        lexical.push(entry);
-      if (!candidates.length && lexical.length === remaining) break;
+      else {
+        const score = taskScore ? taskScore(entry) : Number(!query || normalizeMemoryText(entry.title + " " + entry.content).includes(query));
+        if (score && (lexical.length < remaining || score > lexical.at(-1)!.score)) {
+          const index = lexical.findIndex(item => item.score < score);
+          lexical.splice(index < 0 ? lexical.length : index, 0, { entry, score });
+          if (lexical.length > remaining) lexical.pop();
+        }
+      }
+      if (!taskScore && !candidates.length && lexical.length === remaining) break;
     }
-    results.push(...ranked.filter(Boolean).concat(lexical).slice(0, remaining));
+    results.push(...ranked.filter(Boolean).concat(lexical.map(item => item.entry)).slice(0, remaining));
     if (results.length === plan.limit) break;
   }
   return results;
