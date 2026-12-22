@@ -195,7 +195,7 @@ export function createChatTools(
       () => requireApproval(run, name, args, ctx.abortSignal));
     if (piMcp && MCP_CHAT_NAMES.has(name)) return invokeMcpBridge(piMcp, name, args, ctx.abortSignal, async action =>
       (await approvals.gate({ ...action, run, tool: name, signal: ctx.abortSignal })).approved, workspaceOptions());
-    if (coordination?.names.has(name)) return coordination.invoke(ctx, run, name, args);
+    if (coordination?.names.has(name)) return await coordination.invoke(ctx, run, name, args);
     if (EXECUTIVE_TOOL_NAMES.has(name)) {
       if (ctx.role.kind !== "executive") throw new CompanyError("denied", "Executive tool requires executive role");
       return invokeExecutiveTool(store, name, args, executiveControls?.(), missionWorkspaces, worktrees);

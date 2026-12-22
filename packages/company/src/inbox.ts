@@ -42,14 +42,17 @@ export function submitMessage(l: Ledger, data: MessageInput) {
   return receive(l, data).message;
 }
 
-export function receive(l: Ledger, data: MessageInput, intent?: "revision" | "async_followup" | Readonly<{ standing: unknown }>) {
+export function receive(l: Ledger, data: MessageInput, intent?: "revision" | "async_followup" | "brain_supplement" | Readonly<{ standing: unknown }>) {
   shape(data, ["clientId", "content", "ephemeral", "replyToId", "targetMissionId", "targetRoleId", "segmentId",
     "expectedEpoch", "expectedProfileRev", "chatLane", "attachments", "importedFiles"]);
   const clientId = text(data.clientId, 160);
   const content = text(data.content, 200_000);
-  if (intent === "async_followup") input(data.segmentId && hasSegment(l, data.segmentId) &&
-    /^async-followup-[0-9a-f-]{36}$/.test(clientId) && data.chatLane === "front" && !data.ephemeral && !data.targetRoleId && !data.targetMissionId);
-  else input(!clientId.startsWith("async-followup-"), "Reserved background receipt id");
+  const internal = intent === "async_followup" || intent === "brain_supplement";
+  if (internal) {
+    const [prefix, lane] = intent === "brain_supplement" ? ["brain-supplement-", "brain"] : ["async-followup-", "front"];
+    input(data.segmentId && hasSegment(l, data.segmentId) && clientId.startsWith(prefix) &&
+      /^[0-9a-f-]{36}$/.test(clientId.slice(prefix.length)) && data.chatLane === lane && !data.ephemeral && !data.targetRoleId && !data.targetMissionId);
+  } else input(!/^(async-followup-|brain-supplement-)/.test(clientId), "Reserved background message id");
   input(data.ephemeral === undefined || typeof data.ephemeral === "boolean");
   const ephemeral = data.ephemeral ?? false;
   const attachments = list(data.attachments ?? []);
@@ -93,8 +96,8 @@ export function receive(l: Ledger, data: MessageInput, intent?: "revision" | "as
     if (chosen.kind !== "executive") denyUnless(!data.targetMissionId, "Direct role chat cannot attach to a mission");
     speaker = chosen;
   }
-  // A trusted background receipt stays in the segment captured at dispatch, without switching the UI.
-  const segment = intent === "async_followup" ? data.segmentId! : org.segmentId;
+  // Trusted internal messages stay in the captured segment without switching the UI.
+  const segment = internal ? data.segmentId! : org.segmentId;
   requireThat(data.segmentId === undefined || segment === data.segmentId, "Segment changed");
   requireThat(data.expectedProfileRev === undefined || data.expectedProfileRev === speaker.rev, "Executive changed");
   denyUnless(!ephemeral || (!data.replyToId && !data.targetMissionId), "Temporary turns are independent");

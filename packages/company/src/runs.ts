@@ -1,6 +1,6 @@
 import { recordDiagnosis } from "./diagnoses.ts";
 import {
-  RUN_LIMITS, type ArtifactId, type Mission, type Run, type RunId, type RunInput, type Task,
+  RUN_LIMITS, type ArtifactId, type Mission, type Run, type RunId, type RunInput, type SegmentId, type Task,
 } from "../../contracts/src/index.ts";
 import { currentRun, headTask } from "./access.ts";
 import { inspectDeliveryResult, requireDeliveryResult } from "./artifacts.ts";
@@ -80,6 +80,16 @@ export function queueRun(l: Ledger, request: RunInput) {
   id<"session">(), id<"workspace">(), epoch, targetRev, json(profile.modelRoute), now(l));
   emit(l, "run", runId, attempt, "run.queued", "准备执行", root?.id ?? null, { targetId, targetRev, epoch });
   return run(l, runId);
+}
+
+export function cancelQueuedBrainRun(l: Ledger, runId: RunId, segmentId: SegmentId) {
+  const r = run(l, runId);
+  requireThat(r.state === "queued" && r.target.kind === "chat", "Brain run is no longer queued");
+  const msg = message(l, r.target.messageId);
+  requireThat(msg.segmentId === segmentId && msg.chatLane === "brain" && version(l, r.roleVersionId).kind === "executive",
+    "Not a brain run in this segment");
+  change(l, "UPDATE runs SET state='cancelled' WHERE id=? AND state='queued'", r.id);
+  emit(l, "run", r.id, r.attempt, "run.cancelled", "未启动的大脑推演已改向", null);
 }
 
 export function dispatchRun(l: Ledger, runId: RunId) {

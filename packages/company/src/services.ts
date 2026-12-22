@@ -29,7 +29,7 @@ import { company, department, message, mission, role, task, run, version } from 
 import { completeMission, preflightMissionCompletion, reviewTask } from "./reviews.ts";
 import { requestRevision, revisionSource } from "./revisions.ts";
 import { askTool, beginTool, browserView, endTool, recordBrowser, scenes, setToolsPolicy, toolsPolicy } from "./tools.ts";
-import { dispatchRun, failRun, finishRun, getTargetFailureCount, isRunCircuitOpen, preflightTaskReport, queueRun, saveCheckpoint } from "./runs.ts";
+import { cancelQueuedBrainRun, dispatchRun, failRun, finishRun, getTargetFailureCount, isRunCircuitOpen, preflightTaskReport, queueRun, saveCheckpoint } from "./runs.ts";
 import { cancelSubtask, reassignTask, retryTask, switchRoleModelAndRetry } from "./supervision.ts";
 import { addDependency, assignDepartment, dispatchTeam, openMission, staffAndAssign } from "./tasks.ts";
 import { getConsoleSnapshot, getDepartmentViews, getEventsAfter, getMissionTree, listArtifacts, listSegmentMessages } from "./views.ts";
@@ -91,6 +91,12 @@ export function services(base: Ledger) {
     acceptAsyncFollowup: command((ledger, data: MessageInput) => {
       const { message, created } = receive(ledger, data, "async_followup");
       const queued = created ? queueRun(ledger, { kind: "chat", messageId: message.id }) : null;
+      return { message, queued };
+    }),
+    acceptBrainSupplement: command((ledger, data: MessageInput, redirectQueued?: RunId) => {
+      const { message, created } = receive(ledger, data, "brain_supplement");
+      const queued = created ? queueRun(ledger, { kind: "chat", messageId: message.id }) : null;
+      if (queued && redirectQueued) cancelQueuedBrainRun(ledger, redirectQueued, message.segmentId);
       return { message, queued };
     }),
     requestRevision: command(requestRevision), revisionSource: query(revisionSource),

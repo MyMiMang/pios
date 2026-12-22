@@ -160,6 +160,10 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
       task => controller?.wakeAfterAsyncWork(task),
     );
     const coordination = createCoordinationTools(store, asyncWork, missionWorkspaces, {
+      supplementBrain: (segmentId, supplement, mode) => {
+        if (!controller) throw new Error("Host not ready");
+        return controller.supplementBrain(segmentId, supplement, mode);
+      },
       resolveWorkspaceRoot: () => piWorkspace.resolvedDir(),
       requireStaffModel: pick => requireTools(runtime, pick),
       submitMessage: input => {
