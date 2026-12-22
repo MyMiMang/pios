@@ -467,6 +467,13 @@ M12b 的状态、参数、密钥处理和倒退进度展示见 [交接](HANDOFF.
 | `apps/console/src/{api/permissions-format.ts,components/{SettingsFullAccessCard,FullAccessConfirmDialog,SettingsToolsPanel}.tsx}` | 统一更新「完全权限」设置卡片、开启确认弹窗与工具页说明，清晰写明跨软件只读能力与「软件自身核心数据与活跃库防写红线」 |
 | `test/{full-access-cross-app-read,pios-live-overhaul-backend,console-live-overhaul-frontend}.test.ts` | 新增 6 组跨软件只读/隐藏凭据/真实 SQLite WAL 只读与写改/危险点命令全拒/PiOS 自身核心数据双禁/MCP 联动/标准模式回归用例并同步前端文案断言，全仓离线测试升至 670/670 全绿 |
 
+## 建组后规划卡状态同步修复（2026-12-22）
+
+| 位置 | 职责 |
+|---|---|
+| `apps/console/src/{App.tsx,api/{team-plan-card,workbench-tabs}.ts,components/{TeamPlanInlineCard,MarkdownText,ChatView,ChatCards,DepartmentAgentChat}.tsx,styles/team-provision.css}` | `team-plan-card.ts` 新增 `findCreatedDepartmentForTeamPlan` 按持久化活跃常设小组快照匹配规划卡（规范化名称、组长职称与高版本消歧、归档后自动恢复可创建不硬拦截）；`workbench-tabs.ts` 新增 `findDefaultActiveDepartmentRole` 修复 `App.tsx` `onGoDepartments` 未过滤归档部门与离任成员的同类边界缺陷；主对话/流式回复/大脑与成员直聊全链路透传 `departments` 与组长跳转回调至 `MarkdownText` 与 `TeamPlanInlineCard`，已建组后即时切换为「已创建小组」+ 在岗编制 + 「前往小组」按钮（移除重复建组入口），未创建时保留原预配卡流程；`team-provision.css` 补齐 `.team-plan-card.is-created` 浅/深双主题与窄屏样式 |
+| `test/console-team-plan-status.test.ts` | 新增 5 项前端回归测试，覆盖未创建保持预配流程、建组后即时状态同步、刷新/重开持久还原、归档恢复可创建与同名消歧、主对话/总控大脑/成员直聊/流式回复全链路及 `findDefaultActiveDepartmentRole` 边界核验 |
+
 ## 成员页签任务上下文、历史执行记录与实时进展修复（2026-12-22）
 
 | 位置 | 职责 |
