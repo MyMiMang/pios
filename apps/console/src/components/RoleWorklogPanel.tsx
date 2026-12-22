@@ -46,8 +46,8 @@ function WorklogRunItem({ run }: { readonly run: RoleWorklogRunSummary }) {
   return (
     <div className="rw-record-row" data-worklog-run={run.runId}>
       <div className="rw-record-head">
-        <span className="rw-record-title">第 {run.attempt} 轮执行</span>
-        <span className={`rw-mini-tag ${run.state === "succeeded" ? "is-ok" : run.state === "failed" ? "is-danger" : ""}`}>
+        <span className="rw-record-title tabular">第 {run.attempt} 轮执行</span>
+        <span className={`rw-inline-status ${run.state === "succeeded" ? "is-ok" : run.state === "failed" ? "is-danger" : ""}`}>
           {run.stateLabel}
         </span>
         {clock && (
@@ -124,7 +124,7 @@ function WorklogTaskCard({
             {task.missionControlState !== "active" && (
               <span className="rw-mission-ctrl">· {task.missionControlLabel}</span>
             )}
-            {task.rev > 1 && <span className="rw-rev-tag tabular">v{task.rev}</span>}
+            {task.rev > 1 && <span className="rw-mission-ctrl tabular">· v{task.rev}</span>}
           </div>
           <h3 className="rw-task-title">{task.taskTitle}</h3>
         </div>
@@ -163,18 +163,22 @@ function WorklogTaskCard({
 
       {task.reviewNote && (
         <div className="rw-alert-strip is-warn" data-worklog-review-note="true">
-          <span className="rw-alert-label">返工 / 纠偏说明</span>
-          <p className="rw-alert-text">{task.reviewNote}</p>
+          <div className="rw-alert-body">
+            <span className="rw-alert-label">返工 / 纠偏说明</span>
+            <p className="rw-alert-text">{task.reviewNote}</p>
+          </div>
         </div>
       )}
 
       {task.reassignment && (
         <div className="rw-alert-strip is-info" data-worklog-reassignment="true">
-          <span className="rw-alert-label">改派接手</span>
-          <p className="rw-alert-text">
-            原由「{task.reassignment.originalRoleName}」负责
-            {task.reassignment.note ? `：${task.reassignment.note}` : "，已转交当前成员继续推进。"}
-          </p>
+          <div className="rw-alert-body">
+            <span className="rw-alert-label">改派接手</span>
+            <p className="rw-alert-text">
+              原由「{task.reassignment.originalRoleName}」负责
+              {task.reassignment.note ? `：${task.reassignment.note}` : "，已转交当前成员继续推进。"}
+            </p>
+          </div>
         </div>
       )}
 
@@ -204,10 +208,10 @@ function WorklogTaskCard({
           )}
           {extraCriteriaCount > 0 && (
             <details className="rw-fold">
-              <summary className="rw-fold-summary">
+              <summary className="rw-fold-summary tabular">
                 验收项与硬约束（{extraCriteriaCount}）
               </summary>
-              <div className="rw-fold-body">
+              <div className="rw-fold-body fold-panel-enter">
                 {task.acceptance.length > 0 && (
                   <ul className="rw-bullet-list">
                     {task.acceptance.map(c => (
@@ -219,11 +223,11 @@ function WorklogTaskCard({
                   </ul>
                 )}
                 {task.hardConstraints.length > 0 && (
-                  <div className="rw-constraint-chips">
+                  <ul className="rw-bullet-list rw-constraint-list">
                     {task.hardConstraints.map((item, idx) => (
-                      <span key={idx} className="rw-constraint-chip">{item}</span>
+                      <li key={idx}>{item}</li>
                     ))}
-                  </div>
+                  </ul>
                 )}
               </div>
             </details>
@@ -233,21 +237,22 @@ function WorklogTaskCard({
 
       {task.depth === 1 && task.childTasks.length > 0 && (
         <div className="rw-children" data-worklog-children={task.childTasks.length}>
-          <div className="rw-section-label">
-            下属子任务进度（{completedChildren}/{task.childTasks.length}）
+          <div className="rw-section-label tabular">
+            子任务进度（{completedChildren}/{task.childTasks.length}）
           </div>
           <div className="rw-child-list">
             {task.childTasks.map(child => (
               <button
                 key={child.taskId}
                 type="button"
-                className={`rw-child-chip ${childDotTone(child.state, child.isRunning)}`}
+                className={`rw-child-row ${childDotTone(child.state, child.isRunning)}`}
                 data-worklog-child-role={child.roleId}
                 title={`${child.roleTitle} · ${child.title}`}
                 onClick={() => onSelectRole?.(child.roleId)}
               >
                 <span className="rw-child-dot" aria-hidden="true" />
                 <span className="rw-child-role">{child.roleTitle}</span>
+                <span className="rw-child-sep" aria-hidden="true">·</span>
                 <span className="rw-child-title">{child.title}</span>
                 <span className="rw-child-state">
                   {child.heartbeatLabel ?? child.stateLabel}
@@ -275,14 +280,14 @@ function WorklogTaskCard({
                 <div key={art.id} className="rw-artifact-row" data-worklog-artifact={art.id}>
                   <div className="rw-artifact-info">
                     <span className="rw-artifact-title">{art.title}</span>
-                    <span className="rw-mini-tag tabular">v{art.version}</span>
-                    <span className="rw-mini-tag">{art.kindLabel}</span>
-                    <span className="rw-artifact-verify">{art.verificationLabel}</span>
+                    <span className="rw-artifact-verify tabular">
+                      v{art.version} · {art.kindLabel} · {art.verificationLabel}
+                    </span>
                   </div>
                   {onGoFiles && (
                     <button
                       type="button"
-                      className="btn btn-sm btn-soft"
+                      className="btn btn-sm btn-ghost"
                       data-worklog-open-file={art.id}
                       onClick={() => onGoFiles(art.missionId, art.id)}
                     >
@@ -318,7 +323,7 @@ function WorklogTaskCard({
                 return (
                   <div key={`${rv.taskId}-${rv.targetRev}-${idx}`} className="rw-record-row">
                     <div className="rw-record-head">
-                      <span className={`rw-mini-tag ${rv.decision === "pass" ? "is-ok" : "is-warn"}`}>
+                      <span className={`rw-inline-status ${rv.decision === "pass" ? "is-ok" : "is-warn"}`}>
                         {rv.decisionLabel}
                       </span>
                       <span className="rw-record-meta tabular">v{rv.targetRev}</span>
@@ -339,7 +344,7 @@ function WorklogTaskCard({
                 return (
                   <div key={inc.id} className="rw-record-row">
                     <div className="rw-record-head">
-                      <span className={`rw-mini-tag ${inc.isActive ? "is-warn" : "is-ok"}`}>
+                      <span className={`rw-inline-status ${inc.isActive ? "is-warn" : "is-ok"}`}>
                         {inc.stateLabel}
                       </span>
                       <span className="rw-record-meta">{inc.kindLabel}</span>
@@ -392,11 +397,10 @@ export function RoleWorklogPanel({
 
       {archivedTasks.length > 0 && (
         <details className="rw-past-fold" data-worklog-past-count={archivedTasks.length}>
-          <summary className="rw-past-summary">
+          <summary className="rw-past-summary tabular">
             <span>过往任务记录（{archivedTasks.length}）</span>
-            <span className="rw-past-hint">展开查看历史上下文与执行记录</span>
           </summary>
-          <div className="rw-past-list">
+          <div className="rw-past-list fold-panel-enter">
             {archivedTasks.map(task => (
               <WorklogTaskCard
                 key={task.taskId}
@@ -411,7 +415,7 @@ export function RoleWorklogPanel({
 
       {(worklog.orphanLiveStreams.length > 0 || worklog.orphanTraces.length > 0) && (
         <div className="rw-card rw-orphan-card" data-worklog-orphan="true">
-          <div className="rw-section-label">{displayName} 实时任务动态</div>
+          <div className="rw-section-label">{displayName} · 实时动态</div>
           {worklog.orphanLiveStreams.map(stream => (
             <div
               key={stream.key}
@@ -419,14 +423,16 @@ export function RoleWorklogPanel({
               data-worklog-live-stream="true"
             >
               {stream.missionTitle && (
-                <div className="rw-mission-label" style={{ marginBottom: 4 }}>{stream.missionTitle}</div>
+                <div className="rw-mission-label rw-orphan-mission">{stream.missionTitle}</div>
               )}
               <MarkdownText text={stream.text} />
               <span className="stream-cursor" aria-hidden="true" />
             </div>
           ))}
           {worklog.orphanTraces.length > 0 && (
-            <ToolTraceBlock traces={worklog.orphanTraces} defaultExpanded />
+            <div className="rw-traces">
+              <ToolTraceBlock traces={worklog.orphanTraces} defaultExpanded />
+            </div>
           )}
         </div>
       )}
