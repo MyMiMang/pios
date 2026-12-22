@@ -3,6 +3,7 @@ import {
   RUN_LIMITS, type ArtifactId, type Mission, type Run, type RunId, type RunInput, type Task,
 } from "../../contracts/src/index.ts";
 import { currentRun } from "./access.ts";
+import { chatRoutes } from "./chat-routes.ts";
 import { cancelRunCards } from "./approvals.ts";
 import { clearHeartbeat, closeRunIncidents, escalateHeadIncidents, openIncident, type IncidentInput } from "./incidents.ts";
 import { all, change, decode, emit, find, id, input, json, now, num, one, requireThat, str, type Ledger } from "./ledger.ts";
@@ -35,9 +36,17 @@ function resolveTarget(l: Ledger, request: RunInput) {
   }
   const owner = role(l, t?.effectiveOwnerRoleId ?? root.executiveRoleId);
   requireThat(owner.status === "active", "Inactive assignment");
-  // Changing the executive only affects new receipts, including when a project is started much later.
-  const profile = t ? owner.profile : version(l, message(l, root.sourceMessageId).executiveRoleVersionId);
-  return { root, targetId: target.id, targetRev: target.rev, profile };
+  if (t) return { root, targetId: t.id, targetRev: t.rev, profile: owner.profile };
+  const pool = company(l).allowedModels;
+  const valid = (pick: typeof owner.profile.modelRoute) => pool.some(m => m.provider === pick.provider && m.model === pick.model);
+  const brain = chatRoutes(l).brain;
+  const source = message(l, root.sourceMessageId);
+  // Preserve the initiating executive's snapshot when there is no eligible brain route.
+  // A project opened by a department chat must not inherit that department head's model.
+  const sourceIsExecutive = version(l, source.executiveRoleVersionId).roleId === owner.id;
+  const fallback = sourceIsExecutive && valid(source.executiveModelSnapshot) ? source.executiveModelSnapshot : owner.profile.modelRoute;
+  const profile = { ...owner.profile, modelRoute: brain && valid(brain) ? brain : fallback };
+  return { root, targetId: root.id, targetRev: root.rev, profile };
 }
 
 export function getTargetFailureCount(l: Ledger, r: Run) {

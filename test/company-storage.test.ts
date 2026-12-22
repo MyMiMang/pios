@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { omitFifth } from "./learning-support.ts";
 import { createHash } from "node:crypto";
 import {
   existsSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, symlinkSync, unlinkSync, writeFileSync,
@@ -10,7 +9,7 @@ import { test, type TestContext } from "node:test";
 import { openCompany } from "@pios/company";
 import { PRODUCT_MANIFEST } from "@pios/contracts";
 import { acquireWriter, companyFile } from "@pios/platform";
-import { action, binding, deliver, file, first, harness, project, rejects, worker } from "./company-support.ts";
+import { action, binding, deliver, file, first, harness, omitFifth, project, rejects, v2TaskScope, worker } from "./company-support.ts";
 import { fixture } from "./support.ts";
 import { migrate } from "../packages/company/src/migrations.ts";
 
@@ -32,7 +31,7 @@ function m1(t: TestContext, drift = false) {
   } finally { writer.close(); }
 }
 
-test("真实 M1 库原地升至 v6：安装身份、旧摘要与时间不变；STRICT 全表、校验和、索引和触发器漂移受保护", t => {
+test("真实 M1 库原地升至 v10：安装身份、旧摘要与时间不变；STRICT 全表、校验和、索引和触发器漂移受保护", t => {
   const { f, original } = m1(t);
   const s = openCompany(f);
   let digest: string;
@@ -41,13 +40,20 @@ test("真实 M1 库原地升至 v6：安装身份、旧摘要与时间不变；S
     assert.equal(s.instanceId, original);
     assert.equal(db.prepare("SELECT created_schema FROM installation").get()?.created_schema, 1);
     const migrations = db.prepare("SELECT * FROM schema_migrations ORDER BY version").all();
-    assert.equal(migrations.length, 9);
+    assert.equal(migrations.length, 10);
     assert.deepEqual({ ...migrations[0] }, { version: 1, checksum: firstDigest, applied_at: 1234 });
     digest = String(migrations[1]?.checksum);
     assert.equal(digest, "77a93a0add78df17561dc60d2528c266ba58518573dd3264ed3568a28e091708");
-    const ddl = db.prepare(`SELECT sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'
+    const v2 = db.prepare(`SELECT name,sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'
       AND name NOT IN ('schema_migrations','installation') AND rowid < (SELECT rowid FROM sqlite_schema WHERE name='run_outputs')
-      ORDER BY rowid`).all().map(r => r.sql).join(";\n");
+      ORDER BY rowid`).all();
+    // v10 moves task_scope to a new rowid. Reinsert the released v2 definition at its original position.
+    assert(!v2.some(row => row.name === "task_scope"));
+    const afterScope = v2.findIndex(row => row.name === "dependency_cycle");
+    assert(afterScope > 0);
+    const statements = v2.map(row => row.sql);
+    statements.splice(afterScope, 0, v2TaskScope);
+    const ddl = statements.join(";\n");
     const added = ", imported_files_json TEXT NOT NULL DEFAULT '[]' CHECK(json_type(imported_files_json)='array')";
     assert.equal(ddl.split(added).length, 2);
     assert.equal(createHash("sha256").update(ddl.replace(added, "")).digest("hex"), digest);
@@ -74,7 +80,7 @@ test("真实 M1 库原地升至 v6：安装身份、旧摘要与时间不变；S
     assert.equal(next.db.prepare("SELECT checksum FROM schema_migrations WHERE version=2").get()?.checksum, digest);
   } finally { next.close(); }
   for (const change of ["DROP INDEX one_live_attempt", "DROP TRIGGER task_scope", "DROP TRIGGER freeze_output", "DROP INDEX outputs_root",
-    "UPDATE schema_migrations SET checksum='old' WHERE version=2"]) {
+    `DROP TRIGGER task_scope; ${v2TaskScope}`, "UPDATE schema_migrations SET checksum='old' WHERE version=2"]) {
     const other = fixture(t);
     const db = openCompany(other);
     try { db.db.exec(change); } finally { db.close(); }
@@ -246,7 +252,7 @@ test("写入迁移记录时突发失败：整版 DDL 连同索引和触发器一
   } finally { writer.close(); }
   const next = openCompany(f);
   try {
-    assert.equal(next.db.prepare("SELECT COUNT(*) n FROM schema_migrations").get()?.n, 9);
+    assert.equal(next.db.prepare("SELECT COUNT(*) n FROM schema_migrations").get()?.n, 10);
     assert.equal(next.instanceId, original);
   } finally { next.close(); }
 });

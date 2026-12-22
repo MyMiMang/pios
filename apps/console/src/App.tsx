@@ -1,11 +1,11 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
-import type { ArtifactId, ModelPick, RoleId } from "@pios/contracts";
+import type { ArtifactId, MissionId, ModelPick, RoleId } from "@pios/contracts";
 import { formatFullModelDisplay } from "./api/catalog.ts";
+import { resolveMissionArtifactId } from "./api/mission-artifacts.ts";
 import { aggregateRoleSupervision, buildRoleNameMap } from "./api/supervision-format.ts";
 import { collectDepartmentRoleIds, findRoleInDepartments, MAIN_CHAT_TAB } from "./api/workbench-tabs.ts";
 import { ChannelDirectory } from "./components/ChannelDirectory.ts";
 import { OrcaTopBar } from "./components/OrcaTopBar.tsx";
-import { PixelCatAvatar } from "./components/PixelCatAvatar.tsx";
 import type { ModelsTopSegment } from "./components/SettingsModelsPanel.tsx";
 import { StartupGate } from "./components/StartupGate.tsx";
 import { useConsoleApp } from "./state/useConsoleApp.ts";
@@ -13,12 +13,12 @@ import { useOrcaWorkbenchLayout } from "./state/useOrcaWorkbenchLayout.ts";
 import { useWorkbenchContextMenu } from "./state/useWorkbenchContextMenu.ts";
 
 const ActionDialogs = lazy(() => import("./components/ActionDialogs.tsx").then(m => ({ default: m.ActionDialogs })));
+const AgentTabPane = lazy(() => import("./components/AgentTabPane.tsx").then(m => ({ default: m.AgentTabPane })));
 const ChatView = lazy(() => import("./components/ChatView.tsx").then(m => ({ default: m.ChatView })));
 const DesktopContextMenu = lazy(() => import("./components/DesktopContextMenu.tsx").then(m => ({ default: m.DesktopContextMenu })));
 const OrcaInspector = lazy(() => import("./components/OrcaInspector.tsx").then(m => ({ default: m.OrcaInspector })));
 const OrcaSidebar = lazy(() => import("./components/OrcaSidebar.tsx").then(m => ({ default: m.OrcaSidebar })));
 const SettingsWorkbench = lazy(() => import("./components/SettingsWorkbench.tsx").then(m => ({ default: m.SettingsWorkbench })));
-const DepartmentAgentChat = lazy(() => import("./components/DepartmentAgentChat.tsx").then(m => ({ default: m.DepartmentAgentChat })));
 const DepartmentManageDialogs = lazy(() => import("./components/DepartmentManageDialogs.tsx").then(m => ({ default: m.DepartmentManageDialogs })));
 const FilesView = lazy(() => import("./components/FilesView.tsx").then(m => ({ default: m.FilesView })));
 const GrowthView = lazy(() => import("./components/GrowthView.tsx").then(m => ({ default: m.GrowthView })));
@@ -114,7 +114,8 @@ export function App() {
   const pendingChatApprovals = app.piSession.chatApprovals.filter(a => a.state === "pending").length;
   const awaitingTakeoverCount = Object.values(data.scenes).filter(s => s.awaitingTakeover).length;
   const ownerEscalatedIncidents = aggregateRoleSupervision(data.missionTrees, buildRoleNameMap(data.snapshot)).ownerEscalatedIncidents;
-  const totalPending = pendingApprovals + pendingChatApprovals + awaitingTakeoverCount + ownerEscalatedIncidents.length;
+  const totalPending = pendingApprovals + pendingChatApprovals + awaitingTakeoverCount
+    + ownerEscalatedIncidents.length + data.unresolvedEffects.length;
   const pendingLearnCount = (isDemo
     ? data.learnings.filter(l => l.status === "pending").length
     : (data.evolution?.proposals.filter(p => p.status === "proposed" || p.status === "verified").length ?? 0)
@@ -134,6 +135,12 @@ export function App() {
   const openSettings = (tab: "general" | "models" | "tools" = "general", modelsSub: ModelsTopSegment = "models") => {
     setModelsSubTabPref(modelsSub); app.setSettingsTab(tab); app.setSettingsOpen(true); app.setDrawerOpen(false);
     if (!isDemo) void app.refreshProjection();
+  };
+
+  const handleOpenMissionFiles = (missionId?: MissionId, artifactId?: ArtifactId | null) => {
+    const targetArtifactId = resolveMissionArtifactId(data, missionId, artifactId);
+    if (targetArtifactId) handleOpenArtifactSplit(targetArtifactId);
+    else openFilesTab();
   };
 
   const handleSelectFrontModel = (pick: ModelPick) => {
@@ -252,7 +259,8 @@ export function App() {
                   pendingLearnCount={pendingLearnCount} quotaRefreshing={app.modelWorkbench.cliBusyKey !== null}
                   onSelectMain={() => ws.openTab(MAIN_CHAT_TAB)} onSelectBrain={openBrainTab} onSelectRole={openRoleTab}
                   onOpenPending={() => ws.openInspectorTab(
-                    pendingApprovals === 0 && pendingChatApprovals === 0 && ownerEscalatedIncidents.length === 0 && awaitingTakeoverCount > 0 ? "desktop" : "scene",
+                    pendingApprovals === 0 && pendingChatApprovals === 0 && ownerEscalatedIncidents.length === 0
+                      && data.unresolvedEffects.length === 0 && awaitingTakeoverCount > 0 ? "desktop" : "scene",
                   )}
                   onOpenAutomation={openAutomationTab} onOpenGrowth={openGrowthTab} onOpenFiles={openFilesTab}
                   onOpenCreateDept={() => app.setModal({ kind: "createDept" })}
@@ -312,10 +320,7 @@ export function App() {
                     onConfirmEffects={(mId, rId, ep, note) => void app.confirmEffects(mId, rId, ep, note)}
                     onRespondApproval={(id, ok, ans) => void app.respondApproval(id, ok, ans)}
                     onPeekSpecialist={openRoleTab}
-                    onGoFiles={() => {
-                      if (data.artifacts[0]) handleOpenArtifactSplit(data.artifacts[0].id);
-                      else openFilesTab();
-                    }}
+                    onGoFiles={handleOpenMissionFiles}
                     onSetReplyMission={app.setReplyMissionId}
                     onOpenModelSettings={() => openSettings("models", "models")}
                     onOpenTeamPlan={draft => app.setModal({ kind: "createDept", initialDraft: draft })}
@@ -325,72 +330,28 @@ export function App() {
                   </Suspense>
                 )}
 
-                {activeTab.kind === "brain" && (
+                {(activeTab.kind === "brain" || (activeTab.kind === "role" && activeRoleEntry)) && (
                   <Suspense fallback={VIEW_FALLBACK}>
-                    <div className="orca-subbar">
-                      <div className="orca-subbar-left">
-                        <PixelCatAvatar variant="pios" size="sm" />
-                        <span className="orca-subbar-title">总控大脑</span>
-                        <span className="orca-subbar-sub">{brainModelLabel} · 复杂方案与跨组统筹</span>
-                      </div>
-                      <div className="orca-subbar-right">
-                        <button type="button" className="btn btn-sm btn-ghost" onClick={() => openSettings("models", "models")}>
-                          模型分流 →
-                        </button>
-                      </div>
-                    </div>
-                    <DepartmentAgentChat
-                      key="brain"
-                      mode="brain"
-                      role={data.snapshot.executive}
-                      displayName="总控大脑"
-                      modelLabel={brainModelLabel}
-                      departmentArchived={false}
-                      snapshot={data.snapshot}
-                      messageResults={data.messageResults}
-                      streams={app.activeStreams}
+                    <AgentTabPane
+                      mode={activeTab.kind === "brain" ? "brain" : "role"}
+                      data={data}
+                      activeRoleEntry={activeRoleEntry}
+                      brainPick={brainPick}
+                      brainModelLabel={brainModelLabel}
+                      channels={app.executiveChannels}
+                      activeStreams={app.activeStreams}
                       toolTraces={app.toolTraces}
                       coordination={app.coordination}
                       piSession={app.piSession}
+                      permissions={app.permissions}
                       phase3={app.phase3}
-                      onImportLocalFile={app.toolsAdmin.importLocalFile}
-                      onRemoveImport={app.toolsAdmin.removeImportFile}
-                      onShowToast={app.showToast}
-                      onMessageContextMenu={ctx.openMessageMenu}
-                    />
-                  </Suspense>
-                )}
-
-                {activeTab.kind === "role" && activeRoleEntry && (
-                  <Suspense fallback={VIEW_FALLBACK}>
-                    <div className="orca-subbar">
-                      <div className="orca-subbar-left">
-                        <PixelCatAvatar variant={activeRoleEntry.role.kind === "head" ? "lead" : "member"} size="sm" />
-                        <span className="orca-subbar-title">{activeRoleEntry.role.profile.title}</span>
-                        <span className="orca-subbar-sub">
-                          {activeRoleEntry.dept.name} · {formatFullModelDisplay(activeRoleEntry.role.profile.modelRoute, app.executiveChannels)}
-                        </span>
-                      </div>
-                      <div className="orca-subbar-right">
-                        <button type="button" className="btn btn-sm btn-ghost" onClick={() => ws.openInspectorTab("config")}>
-                          成员配置
-                        </button>
-                      </div>
-                    </div>
-                    <DepartmentAgentChat
-                      key={`role:${activeRoleEntry.role.id}`}
-                      mode="role"
-                      role={activeRoleEntry.role}
-                      displayName={activeRoleEntry.role.profile.title}
-                      modelLabel={formatFullModelDisplay(activeRoleEntry.role.profile.modelRoute, app.executiveChannels)}
-                      departmentArchived={activeRoleEntry.dept.lifecycle === "archived"}
-                      snapshot={data.snapshot}
-                      messageResults={data.messageResults}
-                      streams={app.activeStreams}
-                      toolTraces={app.toolTraces}
-                      coordination={app.coordination}
-                      piSession={app.piSession}
-                      phase3={app.phase3}
+                      workspaceDir={app.piSettings.workspaceDir?.path ?? null}
+                      departmentWorkspaces={app.piSettings.departmentWorkspaces}
+                      onOpenModelSettings={() => openSettings("models", "models")}
+                      onOpenRoleConfig={() => ws.openInspectorTab("config")}
+                      onOpenTeamPlan={draft => app.setModal({ kind: "createDept", initialDraft: draft })}
+                      onSelectRole={openRoleTab}
+                      onGoFiles={handleOpenMissionFiles}
                       onImportLocalFile={app.toolsAdmin.importLocalFile}
                       onRemoveImport={app.toolsAdmin.removeImportFile}
                       onShowToast={app.showToast}

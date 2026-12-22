@@ -4,12 +4,16 @@ import type {
   PromptTemplateView, RoleId, RunId, TaskId, WorkProgress,
 } from "@pios/contracts";
 import { formatCacheHitBadge, type ChannelOption } from "../api/catalog.ts";
+import {
+  filterMainChatApprovals, resolveChatApprovalOwner,
+} from "../api/chat-approvals-filter.ts";
 import { resolveAttachmentFallbackPrompt } from "../api/chat-format.ts";
 import {
   buildQuotedDraft, composeQuotedPrompt, copyPlainText, findAnchorHref, formatMessageClock,
   formatMessageFullTime, getSelectionBeforeRightClick, shouldAllowNativeContextMenu,
   type ContextMenuPoint, type MessageContextMenuRequest, type QuotedMessageDraft,
 } from "../api/context-menu.ts";
+import { findMissionDepartment, findMissionInProjection } from "../api/mission-artifacts.ts";
 import {
   buildMissionSupervisionSummary, buildRoleNameMap, type FormattedIncident,
 } from "../api/supervision-format.ts";
@@ -21,8 +25,8 @@ import type { PiSessionActions } from "../state/usePiSessionActions.ts";
 import { BackgroundWorkTray } from "./BackgroundWorkTray.tsx";
 import { ChatApprovalInline } from "./ChatApprovalInline.tsx";
 import {
-  ChatErrorBubble, InlineConfirmCard, ModelReceiptBar, StreamingReplyCard, ThinkingIndicator,
-  UnresolvedEffectCard,
+  ChatDragOverlay, ChatErrorBubble, ChatSupplementNotice, ChatWelcomeEmpty, InlineConfirmCard,
+  ModelReceiptBar, StreamingReplyCard, ThinkingIndicator, UnresolvedEffectCard,
 } from "./ChatCards.tsx";
 import { ChatComposer } from "./ChatComposer.tsx";
 import { MessageFooterBar, UserMessageBubble } from "./ChatMessageQuote.tsx";
@@ -75,7 +79,7 @@ interface ChatViewProps {
   readonly onConfirmEffects: (missionId: MissionId, runId: RunId, expectedEpoch: number, note: string) => void;
   readonly onRespondApproval: (id: ApprovalId, approve: boolean, answer?: string) => void;
   readonly onPeekSpecialist: (roleId: RoleId) => void;
-  readonly onGoFiles: () => void;
+  readonly onGoFiles: (missionId?: MissionId, artifactId?: ArtifactId | null) => void;
   readonly onSetReplyMission: (id: MissionId | null) => void;
   readonly onOpenModelSettings: () => void;
   readonly onOpenTeamPlan?: ((draft: TeamProvisionDraft) => void) | undefined;
@@ -260,6 +264,22 @@ export function ChatView({
   const orphanPendingApprovals = data.approvals.filter(
     a => a.state === "pending" && !renderedApprovalIds.has(a.id),
   );
+  const renderedMissionIds = new Set(
+    data.chat
+      .map(item => item.missionId)
+      .filter((id): id is MissionId => Boolean(id && findMissionInProjection(data, id))),
+  );
+  const orphanUnresolvedEffects = data.unresolvedEffects.filter(
+    u => !renderedMissionIds.has(u.missionId),
+  );
+  const approvalCtx = {
+    snapshot: data.snapshot,
+    streams: activeStreams,
+    toolTraces,
+    messageResults: data.messageResults,
+    directTurns: phase3.directTurns,
+  };
+  const mainChatApprovals = filterMainChatApprovals(piSession.chatApprovals, approvalCtx);
   const streamedMessageIds = new Set(executiveStreams.map(s => s.messageId).filter(Boolean));
   let latestCacheHitLabel: string | null = null;
   for (let i = data.chat.length - 1; i >= 0; i -= 1) {
@@ -304,28 +324,7 @@ export function ChatView({
       onDragLeave={handleViewDragLeave}
       onDrop={handleViewDrop}
     >
-      {viewDragOver && (
-        <div
-          role="status"
-          aria-live="polite"
-          style={{
-            position: "absolute",
-            inset: 12,
-            zIndex: 30,
-            pointerEvents: "none",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            borderRadius: "var(--r-lg)",
-            border: "2px dashed var(--accent)",
-            background: "var(--accent-soft)",
-          }}
-        >
-          <span className="tag tag-accent" style={{ fontSize: 13.5, padding: "6px 14px" }}>
-            松手即可导入图片或文件到本条消息
-          </span>
-        </div>
-      )}
+      {viewDragOver && <ChatDragOverlay />}
       {!hideMobileDesktopBtn && (
         <button className="ds-mobile-link btn btn-sm btn-soft" type="button" onClick={onOpenDesktop}>
           助理电脑 · 实时画面
@@ -334,27 +333,7 @@ export function ChatView({
       <div className="chat-scroll scroller" ref={scrollRef} onScroll={handleScroll}>
         <div className="chat-stream">
           {data.chat.length === 0 && executiveStreams.length === 0 ? (
-            <div className="welcome-empty">
-              <PixelCatAvatar variant="pios" size="lg" />
-              <h2>你好，我是派司</h2>
-              <p>想聊什么直接说；有复杂的事要落地，我来按需拉起专长小组一起做完交给你。</p>
-              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "center", marginTop: 6 }}>
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={() => void handleSend("帮我新开个项目，做一份春季新品发布会方案和活动排期表，先别往外发。")}
-                >
-                  试试安排第一件事
-                </button>
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => void handleSend("帮我把给合作方的开场白润色得自然克制一点。")}
-                >
-                  先随便聊一句
-                </button>
-              </div>
-            </div>
+            <ChatWelcomeEmpty onQuickSend={msg => void handleSend(msg)} />
           ) : (
             <>
               {data.chat.map(item => {
@@ -382,18 +361,21 @@ export function ChatView({
                   );
                 }
 
-                const mission = item.missionId
-                  ? data.snapshot.missions.find(m => m.id === item.missionId) ?? null
-                  : null;
-                const dept = mission
-                  ? (data.snapshot.departments.find(d => d.missionId === mission.id)
-                    ?? (() => {
-                      const taskDeptId = data.snapshot.tasks.find(t => t.missionId === mission.id)?.departmentId;
-                      return taskDeptId
-                        ? data.snapshot.departments.find(d => d.id === taskDeptId) ?? null
-                        : null;
-                    })())
-                  : null;
+                if (item.isSystemNotice) {
+                  return (
+                    <ChatSupplementNotice
+                      key={item.id}
+                      text={item.text}
+                      timeLabel={timeLabel}
+                      fullTimeTitle={fullTimeTitle}
+                      messageId={item.messageId}
+                      missionId={item.supplementMissionId}
+                    />
+                  );
+                }
+
+                const mission = item.missionId ? findMissionInProjection(data, item.missionId) : null;
+                const dept = mission ? findMissionDepartment(data, mission) : null;
                 const note = mission ? data.missionNotes[mission.id] : undefined;
                 const approval = item.approvalId
                   ? data.approvals.find(a => a.id === item.approvalId) ?? null
@@ -402,7 +384,9 @@ export function ChatView({
                   ? data.unresolvedEffects.filter(u => u.missionId === mission.id)
                   : [];
                 const hasUnresolved = missionUnresolved.length > 0;
-                const missionTree = mission ? data.missionTrees[mission.id] : undefined;
+                const missionTree = mission
+                  ? (data.missionTrees[mission.id] ?? data.completedMissionTrees?.[mission.id])
+                  : undefined;
                 const supervision = missionTree ? buildMissionSupervisionSummary(missionTree, roleNames) : null;
                 const itemTraces = item.messageId
                   ? toolTraces.filter(t => t.messageId === item.messageId && t.roleId === execRoleId)
@@ -541,9 +525,18 @@ export function ChatView({
             </Suspense>
           )}
 
+          {orphanUnresolvedEffects.length > 0 && (
+            <div className="chat-orphan-unresolved" data-orphan-unresolved-effects="true">
+              {orphanUnresolvedEffects.map(u => (
+                <UnresolvedEffectCard key={u.runId} item={u} onConfirm={onConfirmEffects} />
+              ))}
+            </div>
+          )}
+
           <ChatApprovalInline
-            approvals={piSession.chatApprovals}
+            approvals={mainChatApprovals}
             busyId={piSession.approvalBusyId}
+            ownerLabel={card => resolveChatApprovalOwner(card, approvalCtx).label}
             onRespond={piSession.respondChatApproval}
           />
         </div>

@@ -20,7 +20,7 @@ export interface MissionWorkspacesService {
   dirForMission(missionId: MissionId | null | undefined): string | null;
   list(): readonly MissionWorkspaceEntry[];
   bindForDepartment(departmentId: DepartmentId, name: string, requestedDir: string | null, fullAccess: boolean): DepartmentWorkspaceEntry;
-  dirForDepartment(departmentId: DepartmentId | null | undefined): string | null;
+  dirForDepartment(departmentId: DepartmentId | null | undefined, includeUnavailable?: boolean): string | null;
   listDepartments(): Readonly<Record<string, string>>;
 }
 
@@ -139,8 +139,13 @@ export function createMissionWorkspaces(writerRoot: string, workspaceConfig: PiW
       title: title.slice(0, 120),
       createdAt: Date.now(),
     });
+    const previous = entries.get(missionId);
     entries.set(missionId, entry);
-    save();
+    try { save(); }
+    catch (error) {
+      if (previous) entries.set(missionId, previous); else entries.delete(missionId);
+      throw error;
+    }
     return entry;
   }
 
@@ -188,11 +193,11 @@ export function createMissionWorkspaces(writerRoot: string, workspaceConfig: PiW
     return entry;
   }
 
-  function dirForDepartment(departmentId: DepartmentId | null | undefined): string | null {
+  function dirForDepartment(departmentId: DepartmentId | null | undefined, includeUnavailable = false): string | null {
     if (!departmentId) return null;
     ensureDeptLoaded();
     const item = deptEntries.get(departmentId);
-    if (!item || !isExistingDir(item.projectDir)) return null;
+    if (!item || (!includeUnavailable && !isExistingDir(item.projectDir))) return null;
     return item.projectDir;
   }
 

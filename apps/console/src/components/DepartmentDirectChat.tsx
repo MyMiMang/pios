@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { ConsoleSnapshot, MessageId, MessageResult, RoleView } from "@pios/contracts";
 import { formatRunFailureText, isCancelledRun, resolveMessageOwnerRoleId } from "../api/chat-format.ts";
 import type { StreamDraft } from "../api/types.ts";
-import type { Phase3Actions } from "../state/usePhase3Actions.ts";
+import { makeDirectSendKey, type Phase3Actions } from "../state/usePhase3Actions.ts";
 import { isImeEvent, useImeGuard } from "../utils/ime.ts";
 import { MarkdownText } from "./MarkdownText.tsx";
 
@@ -91,7 +91,7 @@ export function DepartmentDirectChat({
   const ime = useImeGuard();
   const listRef = useRef<HTMLDivElement | null>(null);
   const canChat = role.status === "active" && !departmentArchived;
-  const sending = phase3.directSendingRoleId === role.id;
+  const sending = Boolean(phase3.directSendingKeys?.has(makeDirectSendKey(role.id)));
 
   const items = useMemo<readonly MergedDirectItem[]>(() => {
     const replyByMsgId = new Map<MessageId, string>();

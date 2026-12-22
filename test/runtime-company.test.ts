@@ -5,7 +5,7 @@ import { openCompany } from "@pios/company";
 import { createCompanyOrchestrator } from "../apps/desktop/orchestrator.ts";
 import type { HostTool } from "../apps/desktop/tool-definitions.ts";
 import { binding, first, rejects } from "./company-support.ts";
-import { array, callTool, chatReply, configure, environment, obj, until } from "./runtime-support.ts";
+import { array, callTool, configure, environment, obj, until } from "./runtime-support.ts";
 import { artifact, scenario, setup, type Scenario } from "./scenario.ts";
 
 async function company(t: TestContext, opts: Scenario, extra: HostTool[] = []) {
@@ -30,8 +30,10 @@ test("真实三层调度：幂等收件、总经理任命、两款员工模型�
   await host.whenIdle();
   const snap = s.getConsoleSnapshot();
   const message = s.getMessageResult(initial.id);
-  assert.equal(message.outputs.length, 1, JSON.stringify(message.runs));
+  assert.equal(message.outputs.length, 2, JSON.stringify(message.runs));
   const id = first(message.outputs).missionId!;
+  assert.equal(message.outputs.at(-1)?.messageId, initial.id);
+  assert.equal(message.outputs.at(-1)?.missionId, id);
   const tree = s.getMissionTree(id);
   assert.equal(tree.root.controlState, "completed", JSON.stringify(tree.runs.map(r => [r.target, r.state, r.failureKey])));
   assert.deepEqual(tree.tasks.map(x => x.depth), [1, 2, 2]);
@@ -288,55 +290,54 @@ test("禁止用任务状态代替主管复核：只核对哈希而跳过内容�
   } finally { await host.close(); }
 });
 
-test("末位员工交稿时仍在回答项目追问：等追问结束再唤醒总经理，不让项目永远空转", async t => {
-  let worker: ServerResponse | undefined, reply: ServerResponse | undefined;
-  const { s, host, post, root } = await company(t, {
-    worker(_goal, _model, res) { worker = res; return true; },
-    question(text, res) {
-      if (text !== "问进度") return false;
-      reply = res;
-      return true;
-    },
-  });
+test("补充指令唤醒组长、不打断执行中的员工，不生成前台模型问答", async t => {
+  let worker: ServerResponse | undefined;
+  const { s, host, post, root, mock } = await company(t, { worker(_goal, _model, res) { worker = res; return true; } });
   try {
     post("合流");
     await until(() => !!worker);
     const a = root("合流");
-    const question = host.submitMessage({ clientId: "extra", content: "问进度", targetMissionId: a.id, expectedEpoch: a.epoch });
-    await until(() => !!reply);
+    const note = host.submitMessage({ clientId: "extra", content: "结果需要注明来源", targetMissionId: a.id, expectedEpoch: a.epoch });
+    const received = s.getMessageResult(note.id);
+    assert.equal(received.supplementReceipt?.missionId, a.id);
+    assert.deepEqual(received.runs, []);
+    assert.deepEqual(received.outputs, []);
+    const tree = () => s.getMissionTree(a.id);
+    await until(() => Object.values(tree().supplements?.consumedByTarget ?? {}).includes(received.supplementReceipt?.cursor ?? 0));
+    assert(tree().runs.some(r => r.modelSnapshot.model === "write" && r.state === "running"));
+    const head = mock.received.find(r => r.model === "lead" && JSON.stringify(r.messages).includes("结果需要注明来源"));
+    assert(head);
     callTool(worker!, "artifact.submit", { artifact: artifact("合流-write") });
-    await until(() => s.getMissionTree(a.id).tasks.some(t => t.depth === 1 && t.state === "review"));
-    assert.equal(s.getMission(a.id).controlState, "active");
-    chatReply(reply!, "员工已交");
     await host.whenIdle();
-    assert.equal(first(s.getMessageResult(question.id).outputs).text, "员工已交");
     assert.equal(s.getMission(a.id).controlState, "completed");
-    assert.equal(s.getMissionTree(a.id).runs.filter(r => r.target.kind === "mission").length, 1);
+    assert.equal(tree().runs.filter(r => r.target.kind === "mission").length, 1);
   } finally { await host.close(); }
 });
 
-test("总经理已进入最终审查：同项目新追问明确忙，收件与事件一起回滚，独立 B 仍立即受理", async t => {
+test("终审途中收到补充时保留项目，下一轮验收读到补充，独立对话不阻塞", async t => {
   let finish: (() => void) | undefined;
-  const { s, host, post, root } = await company(t, { final(_goal, res, id) {
+  const { s, host, post, root, mock } = await company(t, { final(_goal, res, id) {
+    if (finish) return false;
     finish = () => callTool(res, "mission.complete", { result: id });
     return true;
   } });
   try {
-    post("终审");
+    const source = post("终审");
     await until(() => !!finish);
     const a = root("终审");
-    const previous = s.getConsoleSnapshot();
-    rejects("busy", () => host.submitMessage({
-      clientId: "in-review", content: "问进度", targetMissionId: a.id, expectedEpoch: a.epoch,
-    }));
-    const current = s.getConsoleSnapshot();
-    assert.equal(current.cursor, previous.cursor);
-    assert.deepEqual(current.messages, previous.messages);
+    const extra = host.submitMessage({ clientId: "in-review", content: "多核对一处来源", targetMissionId: a.id, expectedEpoch: a.epoch });
+    assert.equal(s.getMessageResult(extra.id).supplementReceipt?.missionId, a.id);
     const independent = post("问另一个问题");
     await until(() => s.getMessageResult(independent.id).outputs.length === 1);
     finish!();
     await host.whenIdle();
-    assert.equal(s.getMission(a.id).controlState, "completed");
+    const tree = s.getMissionTree(a.id);
+    assert.equal(tree.root.controlState, "completed");
+    assert.equal(tree.runs.filter(r => r.target.kind === "mission" && r.state === "succeeded").length, 2);
+    const final = s.getMessageResult(source.id).outputs;
+    assert.equal(final.length, 2);
+    assert(final.at(-1)?.runId !== tree.runs.find(r => r.target.kind === "mission")?.id);
+    assert(mock.received.some(r => r.model === "chat" && JSON.stringify(r.messages).includes("多核对一处来源")));
   } finally { await host.close(); }
 });
 

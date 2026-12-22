@@ -12,11 +12,12 @@ import { outputSchema } from "../packages/company/src/outputs.ts";
 import { v2Statements } from "../packages/company/src/schema-v2.ts";
 import { v4Statements } from "../packages/company/src/schema-v4.ts";
 import { v5Statements } from "../packages/company/src/schema-v5.ts";
+import { v6Statements } from "../packages/company/src/schema-v6.ts";
 import { v7Statements } from "../packages/company/src/schema-v7.ts";
 import { v8Statements } from "../packages/company/src/schema-v8.ts";
 import { v9Statements } from "../packages/company/src/schema-v9.ts";
 import { fixture } from "./support.ts";
-import { harness, pool, profile } from "./company-support.ts";
+import { harness, pool, profile, v2TaskScope } from "./company-support.ts";
 import { ledger, next, proposal, put, returned } from "./learning-support.ts";
 
 const old = [
@@ -37,7 +38,7 @@ function oldMessage(db: DatabaseSync, clientId: string, content: string, ephemer
     .run(clientId, clientId, hash, Number(ephemeral), content);
 }
 
-test("在用 M4 原库直接升级：旧版 DDL 和时间戳不动，末条失败回滚所有 v5 对象，重试与重开不倒入旧对话", t => {
+test("在用 M4 原库直接升级：历史不变、校验 v6/v10 DDL 变更；v5 登记失败完整回滚，重试与重开不倒入旧对话", t => {
   const f = fixture(t), writer = acquireWriter(f), instanceId = writer.info.instanceId;
   const db = new DatabaseSync(companyFile(writer));
   const request = { clientId: "older", content: "历史收件不能作为记忆" };
@@ -74,13 +75,22 @@ test("在用 M4 原库直接升级：旧版 DDL 和时间戳不动，末条失�
     migrate(db, instanceId);
     const once = versions(), current = schema();
     assert.deepEqual(once.slice(0, 4), saved);
-    assert.equal(once.length, 9);
+    assert.equal(once.length, 10);
     assert.equal(once[4]?.checksum, checksum(v5Statements));
     assert.equal(once[4]?.checksum, "25b590af20b901a4cdce821dffbfecb7cb62423e22718b5106bb1518a611aecc");
-    assert.deepEqual(current.slice(0, before.length).map(row => ({ ...row, sql: String(row.sql).replace(
+    // v10 replaces exactly one object. Check it separately, since DROP/CREATE moves its rowid.
+    const scope = current.find(row => row.name === "task_scope");
+    assert(scope?.type === "trigger" && typeof scope.sql === "string");
+    assert.notEqual(scope.sql, v2TaskScope);
+    assert.equal(once[9]?.version, 10);
+    assert.equal(once[9]?.checksum, checksum(["DROP TRIGGER task_scope", scope.sql]));
+    const oldObjects = before.filter(row => row.name !== "task_scope");
+    const otherObjects = current.filter(row => row.name !== "task_scope");
+    assert.deepEqual(otherObjects.slice(0, oldObjects.length).map(row => ({ ...row, sql: String(row.sql).replace(
       ", imported_files_json TEXT NOT NULL DEFAULT '[]' CHECK(json_type(imported_files_json)='array')", "") })),
-    before.map(row => ({ ...row, sql: String(row.sql) })));
-    assert.deepEqual(current.slice(before.length).filter(r => !String(r.name).startsWith("sqlite_")).map(r => r.sql), [...v5Statements, ...v7Statements, ...v8Statements, ...v9Statements]);
+    oldObjects.map(row => ({ ...row, sql: String(row.sql) })));
+    assert.deepEqual(otherObjects.slice(oldObjects.length).filter(r => !String(r.name).startsWith("sqlite_")).map(r => r.sql),
+      [...v5Statements, ...v7Statements, ...v8Statements, ...v9Statements]);
     migrate(db, instanceId);
     assert.deepEqual(schema(), current);
     assert.deepEqual(versions(), once);
@@ -138,7 +148,7 @@ test("真实 v5 在用收件原地升 v6：登记失败整版回滚；历史请�
     migrate(db, instance);
     assert.equal(messages()[0]?.imported_files_json, "[]");
     const once = migrations();
-    assert.equal(once.length, 9);
+    assert.equal(once.length, 10);
     assert.deepEqual(once.slice(0, 5), before[2]);
     assert.equal(once[5]?.checksum, "1c02ed517fe933f81b2f665f8e0dd4dc3dfb8a890b53ef84e754a762f673a128");
     assert.throws(() => db.exec(`INSERT INTO inbox_messages
@@ -156,6 +166,53 @@ test("真实 v5 在用收件原地升 v6：登记失败整版回滚；历史请�
     s.db.exec("ALTER TABLE inbox_messages DROP COLUMN imported_files_json");
     assert.throws(() => migrate(s.db, instance), /DDL drift/);
   } finally { s.close(); }
+});
+
+test("真实 v9 在用原库升 v10：登记失败恢复原 task_scope 与历史，原库重试成功且幂等", t => {
+  const f = fixture(t), writer = acquireWriter(f), instance = writer.info.instanceId;
+  const db = new DatabaseSync(companyFile(writer));
+  try {
+    db.exec("PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON; PRAGMA recursive_triggers=ON");
+    db.exec("CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, checksum TEXT NOT NULL, applied_at INTEGER NOT NULL) STRICT");
+    const released = [[install], v2Statements, outputSchema, v4Statements, v5Statements, v6Statements,
+      v7Statements, v8Statements, v9Statements];
+    for (const [i, ddl] of released.entries()) {
+      db.exec(ddl.join(";\n"));
+      db.prepare("INSERT INTO schema_migrations VALUES(?,?,?)").run(i + 1, checksum(ddl), 2000 + i);
+    }
+    db.prepare("INSERT INTO installation VALUES(1,?,?,1)").run(PRODUCT_MANIFEST.productId, instance);
+    db.exec("INSERT INTO tool_policies VALUES(1,1,0,0,1,1,1); INSERT INTO full_access_state VALUES(1,0,1,NULL,NULL)");
+    const l = { db, clock: () => 3456, storage: artifactStorage(writer) };
+    write(l, () => initializeCompany(l, { executive: profile("总经理"), allowedModels: pool }));
+    const snapshot = () => ({
+      objects: db.prepare("SELECT rowid,* FROM sqlite_schema ORDER BY rowid").all(),
+      history: db.prepare("SELECT * FROM schema_migrations ORDER BY version").all(),
+      org: db.prepare("SELECT * FROM company").all(),
+      events: db.prepare("SELECT * FROM events ORDER BY seq").all(),
+    });
+    const before = snapshot();
+    assert.equal(before.objects.find(row => row.name === "task_scope")?.sql, v2TaskScope);
+    db.exec(`CREATE TEMP TRIGGER reject_v10 BEFORE INSERT ON main.schema_migrations WHEN NEW.version=10
+      BEGIN SELECT RAISE(ABORT,'interrupted-v10'); END`);
+    assert.throws(() => migrate(db, instance), /interrupted-v10/);
+    assert(!db.isTransaction);
+    assert.deepEqual(snapshot(), before);
+    db.exec("DROP TRIGGER temp.reject_v10");
+
+    migrate(db, instance);
+    const after = snapshot();
+    const scope = after.objects.filter(row => row.name === "task_scope");
+    assert.equal(scope.length, 1);
+    assert.equal(scope[0]?.type, "trigger");
+    assert.notEqual(scope[0]?.sql, v2TaskScope);
+    assert.equal(after.history.at(-1)?.version, 10);
+    assert.deepEqual({ ...after, objects: after.objects.filter(row => row.name !== "task_scope"),
+      history: after.history.slice(0, -1) },
+    { ...before, objects: before.objects.filter(row => row.name !== "task_scope") });
+    assert.equal(db.prepare("PRAGMA foreign_key_check").get(), undefined);
+    migrate(db, instance);
+    assert.deepEqual(snapshot(), after);
+  } finally { db.close(); writer.close(); }
 });
 
 test("v5 存储约束拦截伪造层级、空证据、越级采纳、错误版本头与跨主体回滚", t => {

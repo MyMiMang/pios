@@ -26,7 +26,7 @@ export { continueDialog, executeDirectTurn, startDialog, type ApiTurn } from "./
 export { parseAntigravityQuota, parseClaudeQuota, parseCodexQuota } from "./cli-quota.ts";
 export { parseOpenCodeAuthOutput } from "./cli-process.ts";
 export { normalizeApiEndpoint, modelsListUrl } from "./discovery.ts";
-export { allowedTools, assertTool, validateArguments } from "./policy.ts";
+export { allowedTools, assertTool, isRoleChatTool, validateArguments } from "./policy.ts";
 export { isReadOnlyBashCommand } from "./read-only-bash.ts";
 export { createRunSession } from "./session.ts";
 

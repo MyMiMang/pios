@@ -7,6 +7,7 @@ import type { Runtime } from "../../packages/runtime/src/index.ts";
 import type { createAsyncWork } from "./async-work.ts";
 import type { CompanyOrchestrator } from "./orchestrator.ts";
 import { requireTools } from "./gateway.ts";
+import { routeWithWorkspace } from "./coordination-tools.ts";
 import type { MissionWorkspacesService } from "./mission-workspaces.ts";
 import type { createStream } from "./stream.ts";
 
@@ -152,18 +153,8 @@ export function createCoordinationHandlers(
       case "work.route": {
         if (!c.route || typeof c.route !== "object") throw new CompanyError("bad_request", "Invalid work route");
         if (c.route.kind === "standing") {
-          const routed = store.routeStanding(c.route, c.message);
-          if (routed.mission) {
-            const deptDir = missionWorkspaces?.dirForDepartment?.(c.route.departmentId) ?? null;
-            if (deptDir && missionWorkspaces) {
-              const fullAccess = store.fullAccessState().enabled;
-              try {
-                const validated = missionWorkspaces.validateRequested(deptDir, fullAccess);
-                missionWorkspaces.bindForMission(routed.mission.id as MissionId, routed.mission.title, validated, fullAccess);
-              } catch { /* keep default workspace resolution if fullAccess changed */ }
-            }
-            host.scheduleMission(routed.mission.id as MissionId);
-          }
+          const routed = routeWithWorkspace(store, missionWorkspaces, c.route, c.message);
+          if (routed.mission) host.scheduleMission(routed.mission.id);
           return routed;
         }
         if (c.route.kind === "new_domain" || c.route.kind === "cross_department" || c.route.kind === "staffing") {

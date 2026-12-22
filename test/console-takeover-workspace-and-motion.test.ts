@@ -62,7 +62,7 @@ const phase3 = {
   vaultEntries: [], vaultBusyKey: null, refreshVaultEntries: async () => [],
   saveVaultEntry: async () => ({ ok: false, message: "" }), removeVaultEntry: noopAsync, testVaultEntry: async () => ({ ok: false, message: "" }),
   evolutionEffects: [], reflectBusy: false, refreshEvolutionEffects: async () => [], runEvolutionReflect: async () => {},
-  directTurns: [], directSendingRoleId: null, sendDirectRoleMessage: noopAsync,
+  directTurns: [], directSendingKeys: new Set(), sendDirectRoleMessage: noopAsync,
 };
 const piSession = {
   segments: [], segmentsLoading: false, segmentBusy: false, runControlBusy: false,
@@ -576,9 +576,10 @@ test("Demo coordination seeds matching toolTraces for chat, brain, and specialis
 
   const deptSrc = readFileSync(join(consoleRoot, "src/components/DepartmentsView.tsx"), "utf8");
   const appSrc = readFileSync(join(consoleRoot, "src/App.tsx"), "utf8");
+  const agentPaneSrc = readFileSync(join(consoleRoot, "src/components/AgentTabPane.tsx"), "utf8");
   assert.match(deptSrc, /onOpenMobileDetail\?\.\(\)/);
-  assert.match(appSrc, /<DepartmentAgentChat[\s\S]*?key="brain"/);
-  assert.match(appSrc, /<DepartmentAgentChat[\s\S]*?key=\{`role:\$\{activeRoleEntry\.role\.id\}`\}/);
+  assert.match(appSrc, /<AgentTabPane/);
+  assert.match(agentPaneSrc, /<DepartmentAgentChat[\s\S]*?key=\{isBrain \? "brain" : `role:\$\{role\.id\}`\}/);
 
   const modelsSrc = readFileSync(join(consoleRoot, "src/components/SettingsModelsPanel.tsx"), "utf8");
   assert.match(modelsSrc, /data-models-top-tab="models"/);

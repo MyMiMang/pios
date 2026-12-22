@@ -29,7 +29,7 @@ test("空公司 → 总经理换模 → 组建项目部 → 自主多岗与增�
   assert.deepEqual(s.getDepartmentViews(), []);
   const root = s.openMission(turn.id, brief("交付对照表", [formation("研发部", "project")]));
   const gm = start(s, root);
-  assert.deepEqual(gm.modelSnapshot, base);
+  assert.deepEqual(gm.modelSnapshot, base); // Without an eligible brain route, retain the initiating executive's snapshot.
   const parent = first(s.getMissionTree(root.id).tasks);
   assert.equal(parent.depth, 1);
   assert.equal(parent.assignedByRunId, turn.id);

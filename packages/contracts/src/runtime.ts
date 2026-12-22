@@ -197,7 +197,14 @@ export type StreamFrame = RunFrame | ToolTraceFrame | WorkFrame | Readonly<{
 export type StreamPage = Readonly<{
   bootId: string; frames: readonly StreamFrame[]; nextCursor: number; gap: boolean; watermark: number;
 }>;
-export type MessageResult = Readonly<{ runs: readonly Run[]; outputs: readonly RunOutput[] }>;
+/** A ledger acknowledgment, not a model receipt or a run. */
+export type MissionSupplementReceipt = Readonly<{
+  messageId: MessageId; missionId: MissionId; cursor: number;
+  epoch: number; revision: number; text: string; createdAt: number;
+}>;
+export type MessageResult = Readonly<{
+  runs: readonly Run[]; outputs: readonly RunOutput[]; supplementReceipt?: MissionSupplementReceipt;
+}>;
 
 export type BusinessReplies = {
   "console.snapshot": import("./views.ts").ConsoleSnapshot;

@@ -1,19 +1,8 @@
 import assert from "node:assert/strict";
-import type { DatabaseSync } from "node:sqlite";
 import type { EvidenceSummary, MemoryView, ProposalInput, ProposalView, RuleChange } from "@pios/contracts";
 import { learningPolicy } from "@pios/learning";
 import { first, project, worker, file, start, type Store } from "./company-support.ts";
 
-/** Only for existing v2/v3 downgrade fixtures. The real v4 fixture is built directly from released DDL. */
-export function omitFifth(db: DatabaseSync) {
-  db.exec("DROP TABLE diagnoses; DROP TABLE chat_lanes; DROP TABLE chat_routes; DELETE FROM schema_migrations WHERE version=9;" +
-    "DROP TABLE incidents; DROP TABLE run_heartbeats; DROP TABLE task_reassignments; DELETE FROM schema_migrations WHERE version=8;" +
-    "DROP TABLE full_access_state; DELETE FROM schema_migrations WHERE version=7;" +
-    "ALTER TABLE inbox_messages DROP COLUMN imported_files_json; DELETE FROM schema_migrations WHERE version=6;" +
-    "DROP TABLE evolution_events; DROP TABLE evolution_proposals; DROP TABLE memory_tombstones;" +
-    "DROP TABLE memory_entries; DROP TABLE version_heads; DROP TABLE version_history;" +
-    "DELETE FROM schema_migrations WHERE version=5");
-}
 export const ledger = (s: Store) => s.learning(learningPolicy);
 export function put(s: Store, content = "先写结论，再列依据", previous?: MemoryView) {
   const c: RuleChange = { kind: "rule.put", expectedRulesEpoch: s.getCompany().rulesEpoch, companyKind: "rule",

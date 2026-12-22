@@ -20,7 +20,7 @@ const baseSetup = {
   allowedModels: ["chat", "lead", "write"].map(m => ({ provider: "loop", model: m })),
 };
 
-test("小组组长与专职成员直聊（targetRoleId）：只读工具收敛、流式帧携带角色信息、退休角色拦截", async t => {
+test("小组组长与专职成员直聊（targetRoleId）：按角色开放工具、流式帧携带角色信息、退休角色拦截", async t => {
   let closeHost: (() => Promise<void>) | undefined;
   t.after(async () => { await closeHost?.(); });
   const f = fixture(t);
@@ -90,9 +90,10 @@ test("小组组长与专职成员直聊（targetRoleId）：只读工具收敛�
   assert(headStream.frames.some(fr => fr.kind === "delta" && fr.roleId === dept.head.id && fr.roleTitle === "研究组长"));
   const headReq = observed.find(o => o.system.includes("研究组长"))!;
   assert(headReq.tools.includes("pi__read") && headReq.tools.includes("skill__read"));
-  assert(!headReq.tools.includes("pi__write") && !headReq.tools.includes("pi__bash") && !headReq.tools.includes("mission__open"));
+  assert(headReq.tools.includes("pi__write") && headReq.tools.includes("pi__bash") && !headReq.tools.includes("mission__open"));
+  assert(headReq.tools.includes("pi__team__dispatch") && headReq.tools.includes("pi__team__status"));
 
-  // 2) Direct chat with specialist (can use read-only pi.read, cannot write/bash/submit)
+  // 2) The specialist can use project files, but cannot dispatch or issue project commands.
   const c1 = headStream.nextCursor;
   const mSpec = ok(await call({
     kind: "message.submit",
@@ -105,7 +106,8 @@ test("小组组长与专职成员直聊（targetRoleId）：只读工具收敛�
   assert(specStream.frames.some(fr => fr.kind === "started" && fr.roleId === spec.id && fr.roleTitle === "数据分析员"));
   assert(specStream.frames.some(fr => fr.kind === "delta" && fr.roleId === spec.id && fr.roleTitle === "数据分析员"));
   const specReq = observed.find(o => o.system.includes("数据分析员"))!;
-  assert(specReq.tools.includes("pi__read") && !specReq.tools.includes("pi__write") && !specReq.tools.includes("artifact__submit"));
+  assert(specReq.tools.includes("pi__read") && specReq.tools.includes("pi__write") && !specReq.tools.includes("artifact__submit"));
+  assert(!specReq.tools.includes("pi__team__dispatch") && !specReq.tools.includes("pi__team__status"));
 
   // 3) Retired role cannot be targeted for direct chat
   ok(await call({ kind: "role.retire", roleId: spec.id, expectedRev: spec.rev }));

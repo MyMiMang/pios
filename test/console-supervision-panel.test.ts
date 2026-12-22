@@ -41,7 +41,7 @@ const phase3 = {
   transcribeAudio: async () => null, extChannels: [], channelBusyKey: null, refreshExtChannels: async () => [],
   saveExtChannel: async () => ({ ok: false, message: "" }), removeExtChannel: noop, testExtChannel: async () => null,
   sendExtChannelMessage: noop, evolutionEffects: [], reflectBusy: false, refreshEvolutionEffects: async () => [],
-  runEvolutionReflect: async () => {}, directTurns: [], directSendingRoleId: null, sendDirectRoleMessage: noop,
+  runEvolutionReflect: async () => {}, directTurns: [], directSendingKeys: new Set(), sendDirectRoleMessage: noop,
 };
 const piSession = {
   segments: [], segmentsLoading: false, segmentBusy: false, refreshSegments: async () => [],

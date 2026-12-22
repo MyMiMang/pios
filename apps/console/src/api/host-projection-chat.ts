@@ -1,0 +1,290 @@
+import type {
+  ArtifactSummary, ConsoleSnapshot, MessageId, MessageResult, Mission, MissionId,
+  MissionSupplementReceipt, MissionTree, Run,
+} from "@pios/contracts";
+import { formatModelWithThinking, type ChannelOption } from "./catalog.ts";
+import {
+  buildRunDiagnosticSummary, formatRunFailureText, isCancelledRun, isDirectDepartmentMessage,
+} from "./chat-format.ts";
+import { formatMessageClock } from "./context-menu.ts";
+import type {
+  ApprovalDisplay, ChatItem, MissionProgressNote, UnresolvedEffectItem,
+} from "./types.ts";
+
+function isInternalHandoffMessage(clientId: string): boolean {
+  return clientId.startsWith("brain-escalate-") || clientId.startsWith("standing-route-");
+}
+
+function missionUpdateText(mission: Mission, runs: readonly Run[], unresolvedCount: number): string {
+  if (mission.controlState === "pausing") return "正在安全停下手头步骤，请稍候片刻…";
+  if (mission.controlState === "paused") {
+    return unresolvedCount > 0
+      ? "已停下，但有尚未核实的外部步骤，需要你确认后再决定继续或取消。"
+      : "已按要求安全暂停，随时可以点击「继续做」恢复，或取消这件事。";
+  }
+  if (mission.controlState === "completed") return "已顺利完成，最终成品已放到「文件」里。";
+  if (mission.controlState === "cancelled") return "这件事已取消。";
+  const waiting = runs.some(r => r.state === "waiting_approval");
+  if (waiting) return "正在等你点个头确认，确认后会自动往下推进。";
+  const activeCount = runs.filter(r => r.state === "running" || r.state === "queued").length;
+  return activeCount > 0
+    ? `当前有 ${activeCount} 个执行步骤正在推进中。`
+    : "已立项，正在协调对应小组推进。";
+}
+
+function formatSupplementReceiptText(
+  receipt: MissionSupplementReceipt,
+  mission: Mission | undefined,
+  tree: MissionTree | undefined,
+): string {
+  const consumed = Object.values(tree?.supplements?.consumedByTarget ?? {}).some(c => c >= receipt.cursor);
+  const titlePart = mission?.title ? `「${mission.title}」项目组长` : "对应项目组长";
+  return consumed
+    ? `已同步给${titlePart}，已纳入核对处理。`
+    : `已同步给${titlePart}，将在下一轮核对处理。`;
+}
+
+export function buildHostChatTimeline(params: {
+  readonly snapshot: ConsoleSnapshot;
+  readonly catalog: readonly ChannelOption[];
+  readonly artifactById: ReadonlyMap<string, ArtifactSummary>;
+  readonly approvals: readonly ApprovalDisplay[];
+  readonly unresolvedEffects: readonly UnresolvedEffectItem[];
+  readonly missionTrees: Readonly<Record<string, MissionTree>>;
+  readonly completedTrees: Readonly<Record<string, MissionTree>>;
+  readonly messageResults: Readonly<Record<string, MessageResult>>;
+}): {
+  readonly chat: readonly ChatItem[];
+  readonly missionNotes: Readonly<Record<string, MissionProgressNote>>;
+} {
+  const {
+    snapshot, catalog, artifactById, approvals, unresolvedEffects,
+    missionTrees, completedTrees, messageResults,
+  } = params;
+
+  const missionById = new Map<MissionId, Mission>();
+  const missionBySourceMsg = new Map<MessageId, Mission>();
+  const registerMission = (m: Mission) => {
+    if (!missionById.has(m.id)) missionById.set(m.id, m);
+    if (!missionBySourceMsg.has(m.sourceMessageId)) missionBySourceMsg.set(m.sourceMessageId, m);
+  };
+  for (const m of snapshot.missions) registerMission(m);
+  for (const m of snapshot.completedMissions ?? []) registerMission(m);
+  for (const tree of Object.values(completedTrees)) registerMission(tree.root);
+
+  const missionNotes: Record<string, MissionProgressNote> = {};
+  for (const m of missionById.values()) {
+    const sourceMsg = snapshot.messages.find(msg => msg.id === m.sourceMessageId);
+    const mRuns = snapshot.running.filter(r => r.missionId === m.id);
+    const unresolvedCount = unresolvedEffects.filter(u => u.missionId === m.id).length;
+    missionNotes[m.id] = {
+      missionId: m.id,
+      latestUpdate: missionUpdateText(m, mRuns, unresolvedCount),
+      updatedAt: formatMessageClock(sourceMsg?.createdAt ?? Date.now()),
+      gmSnapshotLabel: sourceMsg ? formatModelWithThinking(sourceMsg.executiveModelSnapshot, catalog) : "派司",
+    };
+  }
+
+  const supplementByMsg = new Map<MessageId, MissionSupplementReceipt>();
+  for (const rec of snapshot.supplementReceipts ?? []) {
+    supplementByMsg.set(rec.messageId, rec);
+  }
+  for (const [msgId, info] of Object.entries(messageResults)) {
+    if (info.supplementReceipt && !supplementByMsg.has(msgId as MessageId)) {
+      supplementByMsg.set(msgId as MessageId, info.supplementReceipt);
+    }
+  }
+
+  const repliesByMsg = new Map<MessageId, typeof snapshot.replies[number][]>();
+  const orphanReplies: typeof snapshot.replies[number][] = [];
+  for (const rep of snapshot.replies) {
+    if (rep.messageId) {
+      const list = repliesByMsg.get(rep.messageId) ?? [];
+      list.push(rep);
+      repliesByMsg.set(rep.messageId, list);
+    } else {
+      orphanReplies.push(rep);
+    }
+  }
+
+  const currentSegmentMsgIds = new Set<MessageId>(snapshot.messages.map(m => m.id));
+  const attachedMissionIds = new Set<string>();
+  const attachedApprovalIds = new Set<string>();
+  const chat: ChatItem[] = [];
+
+  for (const msg of snapshot.messages) {
+    if (isDirectDepartmentMessage(msg, snapshot)) continue;
+    const isInternalHandoff = isInternalHandoffMessage(msg.clientId);
+    const lanePatch = msg.chatLane ? { chatLane: msg.chatLane } : {};
+    if (!isInternalHandoff) {
+      const fileLabels = msg.attachments.map(attId => {
+        const art = artifactById.get(attId);
+        return art ? `${art.title}（第 ${art.version} 版）` : `附件 ${attId.slice(0, 8)}`;
+      });
+      const importedFileNames = (msg.importedFiles ?? []).map(f => f.name);
+      chat.push({
+        id: msg.id,
+        messageId: msg.id,
+        role: "user",
+        time: formatMessageClock(msg.createdAt),
+        createdAt: msg.createdAt,
+        text: msg.content,
+        ...lanePatch,
+        ...(fileLabels.length > 0 ? { files: fileLabels } : {}),
+        ...(importedFileNames.length > 0 ? { importedFileNames } : {}),
+      });
+    }
+
+    const msgReplies = repliesByMsg.get(msg.id) ?? [];
+    const linkedMission = missionBySourceMsg.get(msg.id);
+    const supplement = supplementByMsg.get(msg.id);
+
+    if (msgReplies.length > 0) {
+      let effectiveMissionId: MissionId | undefined = linkedMission?.id;
+      for (const rep of msgReplies) {
+        if (rep.missionId) effectiveMissionId = rep.missionId;
+      }
+      if (effectiveMissionId) attachedMissionIds.add(effectiveMissionId);
+      const pendingApproval = effectiveMissionId
+        ? approvals.find(a => a.missionId === effectiveMissionId && a.state === "pending" && !attachedApprovalIds.has(a.id))
+        : undefined;
+      if (pendingApproval) attachedApprovalIds.add(pendingApproval.id);
+
+      msgReplies.forEach((rep, idx) => {
+        const isLast = idx === msgReplies.length - 1;
+        chat.push({
+          id: `reply-${rep.runId}`,
+          messageId: msg.id,
+          role: "gm",
+          time: formatMessageClock(rep.createdAt),
+          createdAt: rep.createdAt,
+          text: rep.text || (effectiveMissionId ? "已安排对应小组开始推进这件事。" : "已收到并处理完成。"),
+          gmModelLabel: formatModelWithThinking(rep.receipt.route.selected, catalog),
+          receipt: rep.receipt,
+          ...lanePatch,
+          ...(isLast && effectiveMissionId ? { missionId: effectiveMissionId } : {}),
+          ...(isLast && pendingApproval ? { approvalId: pendingApproval.id } : {}),
+        });
+      });
+    } else if (supplement) {
+      const targetMission = missionById.get(supplement.missionId);
+      const targetTree = missionTrees[supplement.missionId] ?? completedTrees[supplement.missionId];
+      chat.push({
+        id: `supplement-${msg.id}`,
+        messageId: msg.id,
+        role: "gm",
+        time: formatMessageClock(supplement.createdAt),
+        createdAt: supplement.createdAt,
+        text: formatSupplementReceiptText(supplement, targetMission, targetTree),
+        isSystemNotice: true,
+        supplementMissionId: supplement.missionId,
+        ...lanePatch,
+      });
+    } else {
+      const liveRun = snapshot.running.find(r => r.target.kind === "chat" && r.target.messageId === msg.id);
+      const resInfo = messageResults[msg.id];
+      const latestRun = liveRun ?? resInfo?.runs.at(-1);
+      if (latestRun && (latestRun.state === "failed" || latestRun.state === "cancelled")) {
+        const cancelled = isCancelledRun(latestRun);
+        const modelLabel = formatModelWithThinking(msg.executiveModelSnapshot, catalog);
+        const timeLabel = formatMessageClock(latestRun.createdAt);
+        const diag = cancelled
+          ? null
+          : buildRunDiagnosticSummary({
+              failureKey: latestRun.failureKey,
+              modelLabel,
+              time: timeLabel,
+              runId: latestRun.id,
+              scope: "chat",
+            });
+        chat.push({
+          id: `err-${msg.id}`,
+          messageId: msg.id,
+          role: "gm",
+          time: timeLabel,
+          createdAt: latestRun.createdAt,
+          text: cancelled ? "这条回复已中途停下。" : formatRunFailureText(latestRun.failureKey, "chat"),
+          gmModelLabel: modelLabel,
+          isError: !cancelled,
+          ...lanePatch,
+          ...(!cancelled && latestRun.failureKey ? { failureKey: latestRun.failureKey } : {}),
+          ...(diag ? {
+            diagnosticSummary: {
+              stage: diag.stage,
+              code: diag.code,
+              copyText: diag.copyText,
+            },
+          } : {}),
+        });
+      } else if (linkedMission) {
+        attachedMissionIds.add(linkedMission.id);
+        const pendingApproval = approvals.find(
+          a => a.missionId === linkedMission.id && a.state === "pending" && !attachedApprovalIds.has(a.id),
+        );
+        if (pendingApproval) attachedApprovalIds.add(pendingApproval.id);
+        const doneText = linkedMission.controlState === "completed"
+          ? `「${linkedMission.title}」已完成并交付，请前往「文件」查看或导出成品。`
+          : linkedMission.controlState === "cancelled"
+            ? `「${linkedMission.title}」已取消。`
+            : `已开启「${linkedMission.title}」并交给团队推进。`;
+        chat.push({
+          id: `mission-${linkedMission.id}`,
+          messageId: msg.id,
+          role: "gm",
+          time: formatMessageClock(msg.createdAt),
+          createdAt: msg.createdAt,
+          text: doneText,
+          gmModelLabel: formatModelWithThinking(msg.executiveModelSnapshot, catalog),
+          missionId: linkedMission.id,
+          ...lanePatch,
+          ...(pendingApproval ? { approvalId: pendingApproval.id } : {}),
+        });
+      } else if (liveRun) {
+        chat.push({
+          id: `pending-${msg.id}`,
+          messageId: msg.id,
+          role: "gm",
+          time: formatMessageClock(msg.createdAt),
+          createdAt: msg.createdAt,
+          text: "正在思考并连接模型渠道…",
+          gmModelLabel: formatModelWithThinking(msg.executiveModelSnapshot, catalog),
+          isPending: true,
+          ...lanePatch,
+        });
+      }
+    }
+  }
+
+  for (const rep of orphanReplies) {
+    chat.push({
+      id: `reply-${rep.runId}`,
+      role: "gm",
+      time: formatMessageClock(rep.createdAt),
+      createdAt: rep.createdAt,
+      text: rep.text,
+      gmModelLabel: formatModelWithThinking(rep.receipt.route.selected, catalog),
+      receipt: rep.receipt,
+      ...(rep.missionId ? { missionId: rep.missionId } : {}),
+    });
+  }
+
+  if (currentSegmentMsgIds.size > 0) {
+    for (const m of snapshot.missions) {
+      if (attachedMissionIds.has(m.id) || !currentSegmentMsgIds.has(m.sourceMessageId)) continue;
+      const pendingApproval = approvals.find(
+        a => a.missionId === m.id && a.state === "pending" && !attachedApprovalIds.has(a.id),
+      );
+      if (pendingApproval) attachedApprovalIds.add(pendingApproval.id);
+      chat.push({
+        id: `active-mission-${m.id}`,
+        role: "gm",
+        time: missionNotes[m.id]?.updatedAt ?? "",
+        text: `进行中的事项：${m.title}`,
+        missionId: m.id,
+        ...(pendingApproval ? { approvalId: pendingApproval.id } : {}),
+      });
+    }
+  }
+
+  return { chat, missionNotes };
+}

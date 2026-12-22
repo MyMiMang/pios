@@ -97,6 +97,7 @@ export async function scenario(t: TestContext, opts: Scenario = {}) {
       return batch(res, checks);
     }
     if (children.some(c => c.state === "queued")) return chatReply(res, "前置已验收");
+    if (lead && input.missionSupplements && children.some(c => c.state === "running")) return chatReply(res, "补充已收到");
     const result = obj(children[0]!.result).id;
     if (!lead && opts.final?.(goal, res, String(result))) return;
     return callTool(res, lead ? "task.report" : "mission.complete", { result }, "delivery");

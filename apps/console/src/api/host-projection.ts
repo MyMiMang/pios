@@ -1,23 +1,21 @@
 import type {
   ArtifactId, ArtifactSummary, CliStatus, CompanyId, ConsoleSnapshot, EvolutionView,
-  HostDriverStatus, Id, ImportedFileSummary, McpExtensionView, MessageId, MessageResult, Mission,
+  HostDriverStatus, Id, ImportedFileSummary, McpExtensionView, MessageResult,
   MissionTree, ModelPick, PageSummary, PiSkillCatalog, RoleId, RuleBook, Run, RuntimeView, SegmentId,
   SkillSummary, ToolCapabilities, ToolPolicy, VersionId, WorkerScene,
 } from "@pios/contracts";
 import { formatVerificationBadge } from "./artifact-showcase-format.ts";
-import { deriveExecutiveModelCatalog, formatModelWithThinking } from "./catalog.ts";
-import {
-  buildRunDiagnosticSummary, formatRunFailureText, isCancelledRun, isDirectDepartmentMessage,
-} from "./chat-format.ts";
+import { deriveExecutiveModelCatalog } from "./catalog.ts";
 import { formatMessageClock } from "./context-menu.ts";
+import { buildHostChatTimeline } from "./host-projection-chat.ts";
 import { collectPrivateScopeOptions } from "./learning-format.ts";
 import { isTaskReassigned, pickEffectiveTaskForRole } from "./supervision-format.ts";
 import {
   formatBrowserStateInfo, formatLastToolSummary, formatWorkerStatusTag, formatWorkerStepText,
 } from "./tools-format.ts";
 import type {
-  ApprovalDisplay, ChatItem, ConsoleProjection, ConsoleSettings, FileDetail,
-  MissionProgressNote, SpecialistScene, UnresolvedEffectItem,
+  ApprovalDisplay, ConsoleProjection, ConsoleSettings, FileDetail,
+  SpecialistScene, UnresolvedEffectItem,
 } from "./types.ts";
 
 export function defaultHostSettings(toolPolicy: ToolPolicy | null = null): ConsoleSettings {
@@ -91,10 +89,6 @@ export function emptyHostSnapshot(): ConsoleSnapshot {
   };
 }
 
-function isInternalHandoffMessage(clientId: string): boolean {
-  return clientId.startsWith("brain-escalate-") || clientId.startsWith("standing-route-");
-}
-
 function fmtHHMMSS(ts: number): string {
   return formatMessageClock(ts);
 }
@@ -114,23 +108,6 @@ function runStateLabel(state: Run["state"]): { readonly status: SpecialistScene[
     case "failed": return { status: "paused", label: "执行失败" };
     case "cancelled": return { status: "paused", label: "已取消" };
   }
-}
-
-function missionUpdateText(mission: Mission, runs: readonly Run[], unresolvedCount: number): string {
-  if (mission.controlState === "pausing") return "正在安全停下手头步骤，请稍候片刻…";
-  if (mission.controlState === "paused") {
-    return unresolvedCount > 0
-      ? "已停下，但有尚未核实的外部步骤，需要你确认后再决定继续或取消。"
-      : "已按要求安全暂停，随时可以点击「继续做」恢复，或取消这件事。";
-  }
-  if (mission.controlState === "completed") return "已顺利完成，最终成品已放到「文件」里。";
-  if (mission.controlState === "cancelled") return "这件事已取消。";
-  const waiting = runs.some(r => r.state === "waiting_approval");
-  if (waiting) return "正在等你点个头确认，确认后会自动往下推进。";
-  const activeCount = runs.filter(r => r.state === "running" || r.state === "queued").length;
-  return activeCount > 0
-    ? `当前有 ${activeCount} 个执行步骤正在推进中。`
-    : "已立项，正在协调对应小组推进。";
 }
 
 function pickLiveSceneForRole(scenes: readonly WorkerScene[], roleId: RoleId): WorkerScene | undefined {
@@ -241,198 +218,16 @@ export function projectHostSnapshot(params: {
     }
   }
 
-  const missionBySourceMsg = new Map<MessageId, Mission>();
-  for (const m of snapshot.missions) missionBySourceMsg.set(m.sourceMessageId, m);
-  for (const tree of Object.values(completedTrees)) {
-    if (!missionBySourceMsg.has(tree.root.sourceMessageId)) {
-      missionBySourceMsg.set(tree.root.sourceMessageId, tree.root);
-    }
-  }
-
-  const missionNotes: Record<string, MissionProgressNote> = {};
-  for (const m of snapshot.missions) {
-    const sourceMsg = snapshot.messages.find(msg => msg.id === m.sourceMessageId);
-    const mRuns = snapshot.running.filter(r => r.missionId === m.id);
-    const unresolvedCount = unresolvedEffects.filter(u => u.missionId === m.id).length;
-    missionNotes[m.id] = {
-      missionId: m.id,
-      latestUpdate: missionUpdateText(m, mRuns, unresolvedCount),
-      updatedAt: fmtHHMMSS(sourceMsg?.createdAt ?? Date.now()),
-      gmSnapshotLabel: sourceMsg ? formatModelWithThinking(sourceMsg.executiveModelSnapshot, catalog) : "派司",
-    };
-  }
-
-  const repliesByMsg = new Map<MessageId, typeof snapshot.replies[number][]>();
-  const orphanReplies: typeof snapshot.replies[number][] = [];
-  for (const rep of snapshot.replies) {
-    if (rep.messageId) {
-      const list = repliesByMsg.get(rep.messageId) ?? [];
-      list.push(rep);
-      repliesByMsg.set(rep.messageId, list);
-    } else {
-      orphanReplies.push(rep);
-    }
-  }
-
-  const currentSegmentMsgIds = new Set<MessageId>(snapshot.messages.map(m => m.id));
-  const attachedMissionIds = new Set<string>();
-  const attachedApprovalIds = new Set<string>();
-  const chat: ChatItem[] = [];
-
-  for (const msg of snapshot.messages) {
-    // Keep direct role-targeted messages in the department direct-chat panel instead of main chat.
-    if (isDirectDepartmentMessage(msg, snapshot)) {
-      continue;
-    }
-    const isInternalHandoff = isInternalHandoffMessage(msg.clientId);
-    const lanePatch = msg.chatLane ? { chatLane: msg.chatLane } : {};
-    if (!isInternalHandoff) {
-      const fileLabels = msg.attachments.map(attId => {
-        const art = artifactById.get(attId);
-        return art ? `${art.title}（第 ${art.version} 版）` : `附件 ${attId.slice(0, 8)}`;
-      });
-      const importedFileNames = (msg.importedFiles ?? []).map(f => f.name);
-      chat.push({
-        id: msg.id,
-        messageId: msg.id,
-        role: "user",
-        time: fmtHHMMSS(msg.createdAt),
-        createdAt: msg.createdAt,
-        text: msg.content,
-        ...lanePatch,
-        ...(fileLabels.length > 0 ? { files: fileLabels } : {}),
-        ...(importedFileNames.length > 0 ? { importedFileNames } : {}),
-      });
-    }
-
-    const msgReplies = repliesByMsg.get(msg.id) ?? [];
-    const linkedMission = missionBySourceMsg.get(msg.id);
-
-    if (msgReplies.length > 0) {
-      for (const rep of msgReplies) {
-        const missionId = rep.missionId ?? linkedMission?.id;
-        if (missionId) attachedMissionIds.add(missionId);
-        const pendingApproval = missionId
-          ? approvals.find(a => a.missionId === missionId && a.state === "pending" && !attachedApprovalIds.has(a.id))
-          : undefined;
-        if (pendingApproval) attachedApprovalIds.add(pendingApproval.id);
-        chat.push({
-          id: `reply-${rep.runId}`,
-          messageId: msg.id,
-          role: "gm",
-          time: fmtHHMMSS(rep.createdAt),
-          createdAt: rep.createdAt,
-          text: rep.text || (missionId ? "已安排对应小组开始推进这件事。" : "已收到并处理完成。"),
-          gmModelLabel: formatModelWithThinking(rep.receipt.route.selected, catalog),
-          receipt: rep.receipt,
-          ...lanePatch,
-          ...(missionId ? { missionId } : {}),
-          ...(pendingApproval ? { approvalId: pendingApproval.id } : {}),
-        });
-      }
-    } else {
-      const liveRun = snapshot.running.find(r => r.target.kind === "chat" && r.target.messageId === msg.id);
-      const resInfo = messageResults[msg.id];
-      const latestRun = liveRun ?? resInfo?.runs.at(-1);
-      if (latestRun && (latestRun.state === "failed" || latestRun.state === "cancelled")) {
-        const cancelled = isCancelledRun(latestRun);
-        const modelLabel = formatModelWithThinking(msg.executiveModelSnapshot, catalog);
-        const timeLabel = fmtHHMMSS(latestRun.createdAt);
-        const diag = cancelled
-          ? null
-          : buildRunDiagnosticSummary({
-              failureKey: latestRun.failureKey,
-              modelLabel,
-              time: timeLabel,
-              runId: latestRun.id,
-              scope: "chat",
-            });
-        chat.push({
-          id: `err-${msg.id}`,
-          messageId: msg.id,
-          role: "gm",
-          time: timeLabel,
-          createdAt: latestRun.createdAt,
-          text: cancelled ? "这条回复已中途停下。" : formatRunFailureText(latestRun.failureKey, "chat"),
-          gmModelLabel: modelLabel,
-          isError: !cancelled,
-          ...lanePatch,
-          ...(!cancelled && latestRun.failureKey ? { failureKey: latestRun.failureKey } : {}),
-          ...(diag ? {
-            diagnosticSummary: {
-              stage: diag.stage,
-              code: diag.code,
-              copyText: diag.copyText,
-            },
-          } : {}),
-        });
-      } else if (linkedMission) {
-        attachedMissionIds.add(linkedMission.id);
-        const pendingApproval = approvals.find(
-          a => a.missionId === linkedMission.id && a.state === "pending" && !attachedApprovalIds.has(a.id),
-        );
-        if (pendingApproval) attachedApprovalIds.add(pendingApproval.id);
-        const doneText = linkedMission.controlState === "completed"
-          ? `「${linkedMission.title}」已完成并交付，请前往「文件」查看或导出成品。`
-          : `已开启「${linkedMission.title}」并交给团队推进。`;
-        chat.push({
-          id: `mission-${linkedMission.id}`,
-          messageId: msg.id,
-          role: "gm",
-          time: fmtHHMMSS(msg.createdAt),
-          createdAt: msg.createdAt,
-          text: doneText,
-          gmModelLabel: formatModelWithThinking(msg.executiveModelSnapshot, catalog),
-          ...lanePatch,
-          ...(snapshot.missions.some(m => m.id === linkedMission.id) ? { missionId: linkedMission.id } : {}),
-          ...(pendingApproval ? { approvalId: pendingApproval.id } : {}),
-        });
-      } else if (liveRun) {
-        chat.push({
-          id: `pending-${msg.id}`,
-          messageId: msg.id,
-          role: "gm",
-          time: fmtHHMMSS(msg.createdAt),
-          createdAt: msg.createdAt,
-          text: "正在思考并连接模型渠道…",
-          gmModelLabel: formatModelWithThinking(msg.executiveModelSnapshot, catalog),
-          isPending: true,
-          ...lanePatch,
-        });
-      }
-    }
-  }
-
-  for (const rep of orphanReplies) {
-    chat.push({
-      id: `reply-${rep.runId}`,
-      role: "gm",
-      time: fmtHHMMSS(rep.createdAt),
-      createdAt: rep.createdAt,
-      text: rep.text,
-      gmModelLabel: formatModelWithThinking(rep.receipt.route.selected, catalog),
-      receipt: rep.receipt,
-      ...(rep.missionId ? { missionId: rep.missionId } : {}),
-    });
-  }
-
-  if (currentSegmentMsgIds.size > 0) {
-    for (const m of snapshot.missions) {
-      if (attachedMissionIds.has(m.id) || !currentSegmentMsgIds.has(m.sourceMessageId)) continue;
-      const pendingApproval = approvals.find(
-        a => a.missionId === m.id && a.state === "pending" && !attachedApprovalIds.has(a.id),
-      );
-      if (pendingApproval) attachedApprovalIds.add(pendingApproval.id);
-      chat.push({
-        id: `active-mission-${m.id}`,
-        role: "gm",
-        time: missionNotes[m.id]?.updatedAt ?? "",
-        text: `进行中的事项：${m.title}`,
-        missionId: m.id,
-        ...(pendingApproval ? { approvalId: pendingApproval.id } : {}),
-      });
-    }
-  }
+  const { chat, missionNotes } = buildHostChatTimeline({
+    snapshot,
+    catalog,
+    artifactById,
+    approvals,
+    unresolvedEffects,
+    missionTrees,
+    completedTrees,
+    messageResults,
+  });
 
   const scenes: Record<string, SpecialistScene> = {};
   for (const dept of snapshot.departments) {
@@ -523,7 +318,8 @@ export function projectHostSnapshot(params: {
 
   const fileDetails: Record<string, FileDetail> = {};
   for (const art of mergedArtifacts) {
-    const activeMission = snapshot.missions.find(m => m.id === art.missionId);
+    const activeMission = snapshot.missions.find(m => m.id === art.missionId)
+      ?? snapshot.completedMissions?.find(m => m.id === art.missionId);
     const doneTree = completedTrees[art.missionId];
     const mTitle = activeMission?.title
       ?? doneTree?.root.title
@@ -575,6 +371,7 @@ export function projectHostSnapshot(params: {
     messageResults: { ...messageResults },
     artifacts: mergedArtifacts,
     missionTrees,
+    completedMissionTrees: { ...completedTrees },
     unresolvedEffects,
     chat,
     missionNotes,

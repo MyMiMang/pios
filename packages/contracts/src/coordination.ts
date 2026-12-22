@@ -15,6 +15,13 @@ export type ChatRoutesView = ChatRouteSettings & Readonly<{ effective: Record<Ch
 export type WorkRoute = Readonly<{ kind: "standing"; departmentId: DepartmentId; mission: MissionInput } |
   { kind: "new_domain" | "cross_department" | "staffing" }>;
 export type WorkRouted = Readonly<{ route: "standing" | "brain"; message: InboxMessage; mission: Mission | null }>;
+export type StandingMessage = Pick<MessageInput, "clientId" | "content" | "segmentId" | "attachments" | "importedFiles">;
+export type TeamDispatchInput = Pick<MissionInput, "title" | "goal" | "hardConstraints" | "acceptance"> & Readonly<{
+  subtasks: readonly Readonly<{
+    key: string; roleId: RoleId; title: string; instructions: string; criteriaIds: readonly string[];
+    dependsOn?: readonly string[]; toolCaps?: readonly string[];
+  }>[];
+}>;
 
 export type AsyncTaskInput = Readonly<{ kind: "file"; file: ImportedFileRef; query?: string; title?: string } |
   { kind: "web"; url: string; title?: string } |
@@ -51,7 +58,7 @@ export type CoordinationCommand =
   | { kind: "chat.history"; target: { kind: "front" } | { kind: "brain" }; segmentId: SegmentId; limit?: number; before?: MessageId }
   | { kind: "chat.history"; target: { kind: "role"; roleId: RoleId }; segmentId?: SegmentId; limit?: number; before?: MessageId }
   | ({ kind: "tool.traces" } & ToolTraceQuery)
-  | { kind: "work.route"; route: WorkRoute; message: Pick<MessageInput, "clientId" | "content" | "segmentId"> }
+  | { kind: "work.route"; route: WorkRoute; message: StandingMessage }
   | { kind: "work.progress"; segmentId: SegmentId }
   | { kind: "async_task.create"; segmentId: SegmentId; input: AsyncTaskInput }
   | { kind: "async_task.list"; segmentId: SegmentId }

@@ -82,7 +82,7 @@ const phase3 = {
   vaultEntries: [], vaultBusyKey: null, refreshVaultEntries: async () => [],
   saveVaultEntry: async () => ({ ok: false, message: "" }), removeVaultEntry: noopAsync, testVaultEntry: async () => ({ ok: false, message: "" }),
   evolutionEffects: [], reflectBusy: false, refreshEvolutionEffects: async () => [], runEvolutionReflect: async () => {},
-  directTurns: [], directSendingRoleId: null, sendDirectRoleMessage: noopAsync,
+  directTurns: [], directSendingKeys: new Set(), sendDirectRoleMessage: noopAsync,
 };
 const makeDesktop = (status) => ({
   status, pending: null, uncertain: false, error: "", screen: 0,

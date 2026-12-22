@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import type { DatabaseSync } from "node:sqlite";
 import type { TestContext } from "node:test";
 import { CompanyError, openCompany, type CompanyFixtureStore } from "@pios/company";
 import type {
@@ -6,7 +7,22 @@ import type {
   RoleProfile, Run, RunInput, Task, TaskInput,
 } from "@pios/contracts";
 import type { Fixture } from "@pios/platform";
+import { v2Statements } from "../packages/company/src/schema-v2.ts";
 import { fixture } from "./support.ts";
+
+export const v2TaskScope = first(v2Statements.filter(sql => sql.startsWith("CREATE TRIGGER task_scope ")));
+
+/** Only for existing v2/v3 downgrade fixtures. Restore the released trigger replaced by v10. */
+export function omitFifth(db: DatabaseSync) {
+  db.exec(`DROP TRIGGER task_scope; ${v2TaskScope}; DELETE FROM schema_migrations WHERE version>=10;` +
+    "DROP TABLE diagnoses; DROP TABLE chat_lanes; DROP TABLE chat_routes; DELETE FROM schema_migrations WHERE version=9;" +
+    "DROP TABLE incidents; DROP TABLE run_heartbeats; DROP TABLE task_reassignments; DELETE FROM schema_migrations WHERE version=8;" +
+    "DROP TABLE full_access_state; DELETE FROM schema_migrations WHERE version=7;" +
+    "ALTER TABLE inbox_messages DROP COLUMN imported_files_json; DELETE FROM schema_migrations WHERE version=6;" +
+    "DROP TABLE evolution_events; DROP TABLE evolution_proposals; DROP TABLE memory_tombstones;" +
+    "DROP TABLE memory_entries; DROP TABLE version_heads; DROP TABLE version_history;" +
+    "DELETE FROM schema_migrations WHERE version=5");
+}
 
 export type Store = CompanyFixtureStore;
 export const base = { provider: "mock-api", model: "plain", thinking: null, fast: false } satisfies ModelPick;

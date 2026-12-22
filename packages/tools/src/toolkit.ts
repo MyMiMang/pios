@@ -19,6 +19,8 @@ export type ToolLedger = Readonly<{ toolsPolicy(): ToolPolicy; recordBrowser: Sa
 // A lookalike name (or a copy of an installed tool) is not a registry capability.
 const registryTools = new WeakSet<object>();
 export function isRegistryTool(tool: object) { return registryTools.has(tool); }
+const projectOperator = (ctx: ToolContext) => (ctx.depth === 2 && ctx.role.kind === "specialist") ||
+  (ctx.depth === 1 && ctx.role.kind === "head");
 type Binding = {
   attempt: Attempt; jobs: Set<Promise<unknown>>; closing?: Promise<void>; sealed: boolean; abort(): void;
 };
@@ -58,7 +60,7 @@ export function createToolKit(files: ToolFiles, ledger: ToolLedger, drivers: Too
   }
   function attach(context: ToolContext & { modelRoute: ModelRouteSnapshot }, fixedProxy: string | null) {
     const { runId, missionEpoch, missionId, abortSignal } = context;
-    guard(context.depth === 2 && context.role.kind === "specialist" && context.instanceId === files.instanceId &&
+    guard(projectOperator(context) && context.instanceId === files.instanceId &&
       missionId && missionEpoch !== null && !attempts.has(runId), "wrong_attempt");
     abortSignal.throwIfAborted();
     const session = workspaceSession(context.execSessionId, context.modelRoute.failoverFrom?.length);
@@ -86,7 +88,7 @@ export function createToolKit(files: ToolFiles, ledger: ToolLedger, drivers: Too
   }
   function granted(ctx: ToolContext, name: string) {
     const binding = attempts.get(ctx.runId);
-    guard(binding?.attempt.context === ctx && ctx.depth === 2 && ctx.role.kind === "specialist" &&
+    guard(binding?.attempt.context === ctx && projectOperator(ctx) &&
       ctx.role.toolCaps.includes(name) && ctx.toolWhitelist.includes(name), "not_granted");
     binding.attempt.check();
     guard(enabled(name, ledger.toolsPolicy()), "tool_disabled");

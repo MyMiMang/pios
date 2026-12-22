@@ -113,6 +113,17 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
       requireTools(runtime, dept.head.profile.modelRoute);
     } else requireTools(runtime, d.department.head.modelRoute);
   }
+  function pendingGit(parent?: TaskId) {
+    if (!worktrees || !run.missionId) return [];
+    const passed = new Set(store.getMissionTree(run.missionId).tasks.filter(t => t.depth === 2 &&
+      t.state === "passed" && (parent === undefined || t.parentTaskId === parent)).map(t => t.id));
+    return worktrees.forMission(run.missionId).flatMap(entry => {
+      if (entry.merged || !passed.has(entry.taskId)) return [];
+      const info = { taskId: entry.taskId, branch: entry.branch };
+      try { return worktrees.inspectTaskReadOnly(entry.taskId, 1024).branchHead === entry.baseCommit ? [] : [info]; }
+      catch { return [{ ...info, reason: "branch_inspection_failed" }]; }
+    });
+  }
   // One action at a time per attempt, including reads. Owner takeover/stop use a separate control lane.
   // A reentrant or parallel adapter must not interleave a second call with a still-open audit record.
   let invoking = false;
@@ -133,7 +144,7 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
     if (active.pending.size) throw new CompanyError("conflict", "Unconfirmed prior action");
     assertTool(ctx, name);
     const isChatDirect = ctx.target.kind === "chat" && Boolean(chatTools?.hasChatTool(name));
-    validateArguments(args, 0, installed.has(name) || isChatDirect);
+    validateArguments(args, 0, name !== "pi.team.dispatch" && (installed.has(name) || isChatDirect));
     const spec = allowed.get(name);
     if (!spec) throw new CompanyError("denied", "Tool not advertised");
     assertFields(spec, args);
@@ -268,7 +279,7 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
     }
     const cmd = { ...args, kind: name } as RoleCommand;
     switch (cmd.kind) {
-      case "department.view": return { value: teams(store) };
+      case "department.view": return { value: teams(store, undefined, missionWorkspaces) };
       case "mission.view": return { value: branch(store, run.missionId!, null) };
       case "task.view": {
         if (run.target.kind !== "task") throw new CompanyError("denied", "Wrong target");
@@ -345,9 +356,9 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
       }
       case "artifact.submit":
       case "artifact.revise": {
-        if (cmd.artifact.kind === "deliverable" && run.target.kind === "task") {
-          try { worktrees?.syncTaskBranch(run.target.taskId, `pios(deliverable): ${cmd.artifact.title}`); }
-          catch { /* leave branch inspection to surface any git issue */ }
+        if (cmd.artifact.kind === "deliverable" && run.target.kind === "task" && worktrees?.forTask(run.target.taskId)) {
+          try { worktrees.syncTaskBranch(run.target.taskId, `pios(deliverable): ${cmd.artifact.title}`); }
+          catch { return { value: { ok: false, error: "无法保存专员分支；请核对 Git 工作区后重试交稿。" } }; }
         }
         const info = cmd.kind === "artifact.submit" ? store.submitArtifact(actor, cmd.artifact)
           : store.reviseDeliverable(actor, cmd.parentId, cmd.artifact);
@@ -363,13 +374,18 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
         }
         return { value: store.verifyArtifact(cmd.id, { level: "peer_reviewed", reviewerRunId: actor, note: cmd.note }) };
       }
-      case "task.report": return end({ type: "finish", result: cmd.result });
-      case "mission.complete": return end({ type: "complete", result: cmd.result });
+      case "task.report":
+      case "mission.complete": {
+        const unmerged = pendingGit(run.target.kind === "task" ? run.target.taskId : undefined);
+        if (unmerged.length) return { value: { ok: false, reason: "unmerged_worktrees", unmerged,
+          error: "仍有专员分支未合入或无法核验。请由组长先 task.git_diff、task.git_merge，再上报或交付。" } };
+        return end({ type: cmd.kind === "task.report" ? "finish" : "complete", result: cmd.result });
+      }
       default: throw new CompanyError("denied", "Unknown command");
     }
   }
 
-  function conclude(): Disposition {
+  function conclude(hasSupplement = false): Disposition {
     if (invoking || active.pending.size) throw new CompanyError("conflict", "Unconfirmed action");
     if (disposition) return disposition;
     if (run.target.kind === "chat") {
@@ -378,7 +394,7 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
     }
     const parent: TaskId | null = run.target.kind === "task" ? run.target.taskId : null;
     const children = store.getMissionTree(run.missionId!).tasks.filter(t => t.parentTaskId === parent);
-    if (escalated || (changed && children.some(c => !["passed", "review", "cancelled"].includes(c.state))))
+    if (hasSupplement || escalated || (changed && children.some(c => !["passed", "review", "cancelled"].includes(c.state))))
       return { type: "yield" };
     throw new RuntimeError("missing_delivery", "conflict");
   }

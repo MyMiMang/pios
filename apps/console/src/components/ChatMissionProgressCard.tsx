@@ -1,4 +1,4 @@
-import type { DepartmentView, Mission, MissionId, RoleId } from "@pios/contracts";
+import type { ArtifactId, DepartmentView, Mission, MissionId, RoleId } from "@pios/contracts";
 import { findCatalogModel, type ChannelOption } from "../api/catalog.ts";
 import type { MissionSupervisionSummary } from "../api/supervision-format.ts";
 import type { MissionProgressNote } from "../api/types.ts";
@@ -15,7 +15,7 @@ interface ChatMissionProgressCardProps {
   readonly fallbackModelLabel: string | undefined;
   readonly fallbackTime: string;
   readonly onPeekSpecialist: (roleId: RoleId) => void;
-  readonly onGoFiles: () => void;
+  readonly onGoFiles: (missionId: MissionId, artifactId?: ArtifactId | null) => void;
   readonly onPauseMission: (id: MissionId) => void;
   readonly onResumeMission: (id: MissionId) => void;
   readonly onCancelMission: (id: MissionId) => void;
@@ -82,7 +82,14 @@ export function ChatMissionProgressCard({
             </button>
           )}
           {isDone ? (
-            <button type="button" className="btn btn-sm btn-soft" onClick={onGoFiles}>看文件</button>
+            <button
+              type="button"
+              className="btn btn-sm btn-soft"
+              data-mission-go-files={mission.id}
+              onClick={() => onGoFiles(mission.id, mission.resultArtifactId)}
+            >
+              看文件
+            </button>
           ) : isPausing ? (
             <button type="button" className="btn btn-sm" disabled>停下中…</button>
           ) : isPaused ? (

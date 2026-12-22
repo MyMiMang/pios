@@ -26,6 +26,9 @@ export function ready(tree: MissionTree, pending: ReadonlySet<IncidentId>): RunI
   const dependenciesReady = (id: TaskId) =>
     dependencies.every(d => d.dependent !== id || byId.get(d.prerequisite)?.state === "passed");
   const occupied = (id: TaskId) => busy.some(r => r.target.kind === "task" && r.target.taskId === id);
+  const executiveBusy = busy.some(r => r.target.kind === "mission");
+  const hasSupplement = (id: TaskId) => tree.supplements !== undefined &&
+    (tree.supplements.consumedByTarget[id] ?? 0) < tree.supplements.latestCursor;
   const runnable = (item: Task) => (item.state === "queued" || item.state === "returned") &&
     !occupied(item.id) && dependenciesReady(item.id);
   const all: RunInput[] = [];
@@ -36,11 +39,14 @@ export function ready(tree: MissionTree, pending: ReadonlySet<IncidentId>): RunI
     const children = tasks.filter(t => t.parentTaskId === head.id);
     const exception = outstanding.some(i => i.supervisorRoleId === head.effectiveOwnerRoleId &&
       i.taskId !== null && byId.get(i.taskId)?.parentTaskId === head.id);
-    if (runnable(head) && exception) queue(head);
+    // Supplements wake idle supervisors, never a specialist or a head who has already handed in work.
+    // Keep normal child edges running and do not interrupt an executive already in final review.
+    const wakeHead = runnable(head) && (exception || (!executiveBusy && hasSupplement(head.id)));
+    if (wakeHead) queue(head);
     if (occupied(head.id) || head.state === "running") continue;
     const candidates = children.filter(runnable);
     for (const worker of candidates) queue(worker);
-    if (exception || !runnable(head) || candidates.length || children.some(c => c.state === "running" || occupied(c.id))) continue;
+    if (wakeHead || exception || !runnable(head) || candidates.length || children.some(c => c.state === "running" || occupied(c.id))) continue;
     const freshRev = !current.some(r => r.target.kind === "task" && r.target.taskId === head.id && r.targetRev === head.rev);
     if (covered(children, head.criteriaIds) || children.some(c => c.state === "review") || freshRev) queue(head);
   }
@@ -50,7 +56,7 @@ export function ready(tree: MissionTree, pending: ReadonlySet<IncidentId>): RunI
   const normalReview = !all.length && !busy.length && lastExecutive?.state !== "failed" && !unresolvedOwner &&
     (covered(departments, root.acceptance.map(c => c.id)) || departments.some(t => t.state === "review"));
   // An executive who already failed is not woken again in this epoch; new routes must go to the owner.
-  if (lastExecutive?.state !== "failed" && !busy.some(r => r.target.kind === "mission") && (executiveIncident || normalReview)) {
+  if (lastExecutive?.state !== "failed" && !executiveBusy && (executiveIncident || normalReview)) {
     all.push({ kind: "mission", missionId: root.id, expectedEpoch: root.epoch, expectedRev: root.rev });
   }
   return all;

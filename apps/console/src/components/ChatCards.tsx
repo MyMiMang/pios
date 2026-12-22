@@ -245,6 +245,92 @@ export function ChatErrorBubble({
   );
 }
 
+export function ChatWelcomeEmpty({
+  onQuickSend,
+}: {
+  readonly onQuickSend: (text: string) => void;
+}) {
+  return (
+    <div className="welcome-empty">
+      <PixelCatAvatar variant="pios" size="lg" />
+      <h2>你好，我是派司</h2>
+      <p>想聊什么直接说；有复杂的事要落地，我来按需拉起专长小组一起做完交给你。</p>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "center", marginTop: 6 }}>
+        <button
+          type="button"
+          className="btn btn-primary"
+          onClick={() => onQuickSend("帮我新开个项目，做一份春季新品发布会方案和活动排期表，先别往外发。")}
+        >
+          试试安排第一件事
+        </button>
+        <button
+          type="button"
+          className="btn"
+          onClick={() => onQuickSend("帮我把给合作方的开场白润色得自然克制一点。")}
+        >
+          先随便聊一句
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export function ChatSupplementNotice({
+  text,
+  timeLabel,
+  fullTimeTitle,
+  messageId,
+  missionId,
+}: {
+  readonly text: string;
+  readonly timeLabel: string;
+  readonly fullTimeTitle: string;
+  readonly messageId?: string | undefined;
+  readonly missionId?: string | undefined;
+}) {
+  return (
+    <div
+      className="supplement-receipt-row"
+      data-supplement-receipt={messageId ?? "true"}
+      data-supplement-mission={missionId}
+      role="status"
+    >
+      <span className="supplement-receipt-dot" aria-hidden="true" />
+      <span className="supplement-receipt-text">{text}</span>
+      {timeLabel && (
+        <span className="supplement-receipt-time tabular" title={fullTimeTitle}>
+          {timeLabel}
+        </span>
+      )}
+    </div>
+  );
+}
+
+export function ChatDragOverlay() {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      style={{
+        position: "absolute",
+        inset: 12,
+        zIndex: 30,
+        pointerEvents: "none",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        borderRadius: "var(--r-lg)",
+        border: "2px dashed var(--accent)",
+        background: "var(--accent-soft)",
+      }}
+    >
+      <span className="tag tag-accent" style={{ fontSize: 13.5, padding: "6px 14px" }}>
+        松手即可导入图片或文件到本条消息
+      </span>
+    </div>
+  );
+}
+
 export function StreamingReplyCard({
   draft,
   traces = [],

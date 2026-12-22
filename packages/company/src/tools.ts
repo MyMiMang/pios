@@ -12,6 +12,7 @@ import {
 import { company, run, runRow, version } from "./records.ts";
 import { shape } from "./validate.ts";
 import { watermark } from "./views.ts";
+import { fullAccessState } from "./permissions.ts";
 
 export function toolsPolicy(l: Ledger): ToolPolicy {
   const r = one(l, "SELECT * FROM tool_policies WHERE singleton=1");
@@ -50,7 +51,8 @@ function latest(l: Ledger, runId: RunId) {
 }
 function audit(l: Ledger, runId: RunId, name: string, approval: ApprovalId | null, outcome: ToolOutcome) {
   const record = run(l, runId);
-  denyUnless(record.missionId && version(l, record.roleVersionId).kind === "specialist");
+  const kind = version(l, record.roleVersionId).kind;
+  denyUnless(record.missionId && record.target.kind === "task" && (kind === "head" || kind === "specialist"));
   input(name.length <= 64 && /^[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_-]*)+$/.test(name));
   if (approval) requireThat(find(l, "SELECT id FROM approvals WHERE id=? AND run_id=?", approval, runId), "Wrong approval");
   change(l, "INSERT INTO tool_audit_log(run_id,tool_name,approval_id,outcome,created_at) VALUES(?,?,?,?,?)",
@@ -61,7 +63,9 @@ type Permission = Readonly<{ kind: Exclude<ApprovalKind, "question">; action: Ap
 function liveTool(l: Ledger, runId: RunId, name: string, rev: number) {
   const actor = currentRun(l, runId);
   const immutable = version(l, actor.run.roleVersionId);
-  denyUnless(actor.task?.depth === 2 && immutable.kind === "specialist" && immutable.toolCaps.includes(name));
+  denyUnless((actor.task?.depth === 2 && immutable.kind === "specialist" && immutable.toolCaps.includes(name)) ||
+    (actor.task?.depth === 1 && immutable.kind === "head" && (immutable.toolCaps.includes(name) || fullAccessState(l).enabled)));
+  if (name === "pi.host.app") denyUnless(toolsPolicy(l).hostControl);
   const policy = toolsPolicy(l);
   requireThat(policy.rev === rev, "Tool policy changed");
   if (name.startsWith("host.")) denyUnless(policy.hostControl);
@@ -150,7 +154,7 @@ export function recordBrowser(l: Ledger, target: BrowserTarget, expected: Browse
   requireThat((before?.state ?? null) === expected, "Browser ownership changed");
   if (next.state !== "closed") {
     const actor = currentRun(l, runId, r.state === "waiting_approval" ? r.state : "running");
-    denyUnless(actor.task?.depth === 2 && toolsPolicy(l).builtinBrowser);
+    denyUnless((actor.task?.depth === 1 || actor.task?.depth === 2) && toolsPolicy(l).builtinBrowser);
   }
   const { state, currentUrl, title, takeoverReason } = next;
   input(!/[?#@\s]/.test(currentUrl) && !/[\u0000-\u001f]/.test(title));
@@ -175,7 +179,9 @@ export function closeBrowsers(l: Ledger, mission?: MissionId) {
 }
 export function scenes(l: Ledger): SceneList {
   const rows = all(l, `SELECT r.* FROM runs r JOIN tasks t ON t.id=r.task_id
-    WHERE t.depth=2 AND r.state IN ('queued','running','waiting_approval','draining') ORDER BY r.rowid`);
+    WHERE (t.depth=2 OR t.depth=1 AND (EXISTS (SELECT 1 FROM tool_audit_log x WHERE x.run_id=r.id)
+      OR EXISTS (SELECT 1 FROM browser_sessions b WHERE b.run_id=r.id)))
+    AND r.state IN ('queued','running','waiting_approval','draining') ORDER BY r.rowid`);
   const scenes = rows.map((row): WorkerScene => {
     const r = runRow(row);
     requireThat(r.target.kind === "task" && r.missionId && r.missionEpoch !== null, "Invalid scene");

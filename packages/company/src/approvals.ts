@@ -22,8 +22,9 @@ function pathFor(l: Ledger, actor: ReturnType<typeof currentRun>, summary: strin
     const dept = department(l, task.departmentId);
     path.push(dept.name);
     if (task.depth === 2) {
-      const parent = one(l, "SELECT role_version_id FROM runs WHERE id=? AND task_id=? AND role_id=?",
-        task.assignedByRunId, task.parentTaskId, dept.headRoleId);
+      const parent = one(l, `SELECT r.role_version_id FROM runs r WHERE r.id=? AND r.role_id=? AND
+        (r.task_id=? OR (r.target_kind='chat' AND r.message_id=?))`,
+      task.assignedByRunId, dept.headRoleId, task.parentTaskId, root.sourceMessageId);
       path.push(version(l, str(parent, "role_version_id")).title);
     }
   }

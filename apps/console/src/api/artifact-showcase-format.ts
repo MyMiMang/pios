@@ -236,13 +236,14 @@ function selectCriteria(mission: Mission, task: Task | null): readonly Criterion
 
 export function buildArtifactShowcase(
   selected: ArtifactSummary,
-  data: Pick<ConsoleProjection, "artifacts" | "fileDetails" | "snapshot" | "missionTrees">,
+  data: Pick<ConsoleProjection, "artifacts" | "fileDetails" | "snapshot" | "missionTrees" | "completedMissionTrees">,
 ): ArtifactShowcaseModel {
-  const tree = data.missionTrees[selected.missionId];
+  const tree = data.missionTrees[selected.missionId] ?? data.completedMissionTrees?.[selected.missionId];
   const detail = data.fileDetails[selected.id];
   const roleNames = buildRoleNameMap(data.snapshot);
   const mission: Mission | null = tree?.root
     ?? data.snapshot.missions.find(m => m.id === selected.missionId)
+    ?? data.snapshot.completedMissions?.find(m => m.id === selected.missionId)
     ?? null;
   const task: Task | null = selected.taskId
     ? (tree?.tasks.find(t => t.id === selected.taskId)

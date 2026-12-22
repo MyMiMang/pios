@@ -2,8 +2,9 @@ import { randomBytes } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CompanyError } from "../../packages/company/src/index.ts";
-import type { MissionId, RoleVersion, Run, RunId, TaskId } from "../../packages/contracts/src/index.ts";
+import type { DepartmentId, MissionId, RoleId, RoleVersion, Run, RunId, TaskId } from "../../packages/contracts/src/index.ts";
 import type { PiWorkspaceConfig } from "../../packages/pi-adapter/src/index.ts";
+import { linkWorkerDependencies } from "../../packages/platform/src/git-collab.ts";
 import type { MissionWorkspacesService } from "./mission-workspaces.ts";
 import {
   commitWorkerBranch, inspectWorkerBranch, isGitRepo, mergeWorkerBranch, prepareWorkerBranch,
@@ -48,6 +49,8 @@ export interface WorkerWorktreesService {
   forMission(missionId: MissionId): readonly WorktreeEntry[];
   syncTaskBranch(taskId: TaskId, message?: string): WorkerCommitResult | null;
   inspectTask(taskId: TaskId, maxDiffBytes?: number): TaskBranchView;
+  /** Inspect the committed branch without staging or snapshotting the specialist's worktree. */
+  inspectTaskReadOnly(taskId: TaskId, maxDiffBytes?: number): TaskBranchView;
   mergeTask(taskId: TaskId): Promise<TaskMergeOutcome>;
   rollbackTask(taskId: TaskId): RollbackResult;
   cleanupTask(taskId: TaskId): void;
@@ -72,6 +75,7 @@ export function createWorkerWorktrees(
   writerRoot: string,
   workspaceConfig: PiWorkspaceConfig,
   missionWorkspaces?: MissionWorkspacesService,
+  departmentForRole?: (roleId: RoleId) => DepartmentId | null,
 ): WorkerWorktreesService {
   const indexPath = join(writerRoot, "run", "worktrees.json");
   const worktreeRoot = join(writerRoot, "pi-tmp", "worktrees");
@@ -118,12 +122,15 @@ export function createWorkerWorktrees(
     const taskId = run.target.taskId;
     const existing = entries.get(taskId);
     if (existing && !existing.merged && existsSync(existing.worktreePath)) {
+      linkWorkerDependencies(existing);
       runToTask.set(run.id, taskId);
       return existing;
     }
     const missionDir = missionWorkspaces?.dirForMission(run.missionId);
+    const departmentDir = !missionDir && departmentForRole
+      ? missionWorkspaces?.dirForDepartment(departmentForRole(run.roleId)) : null;
     const ws = workspaceConfig.get();
-    const candidateRepo = missionDir ?? (ws.isCustom ? ws.path : null);
+    const candidateRepo = missionDir ?? departmentDir ?? (ws.isCustom ? ws.path : null);
     if (!candidateRepo || !isGitRepo(candidateRepo)) return null;
     if (existing) {
       try {
@@ -201,6 +208,12 @@ export function createWorkerWorktrees(
     const entry = entries.get(taskId);
     if (!entry) throw new CompanyError("not_found", "Task has no Git worktree");
     if (!entry.merged && existsSync(entry.worktreePath)) syncTaskBranch(taskId);
+    return inspectTaskReadOnly(taskId, maxDiffBytes);
+  }
+
+  function inspectTaskReadOnly(taskId: TaskId, maxDiffBytes?: number): TaskBranchView {
+    const entry = forTask(taskId);
+    if (!entry) throw new CompanyError("not_found", "Task has no Git worktree");
     const inspection = inspectWorkerBranch({
       repoRoot: entry.repoRoot,
       branch: entry.branch,
@@ -306,6 +319,7 @@ export function createWorkerWorktrees(
     forMission,
     syncTaskBranch,
     inspectTask,
+    inspectTaskReadOnly,
     mergeTask,
     rollbackTask,
     cleanupTask,

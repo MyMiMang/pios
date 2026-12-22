@@ -182,10 +182,10 @@ test("专员 pi.* 报错优雅返还、直聊完全权限解禁、主助理项�
     const learning = createLearning(store);
     const chatTools = createChatTools(writer.root, store, piWorkspace, approvals, learning, {});
 
-    // 1) 未开完全权限时，直聊仅开放只读工具；开启后开放 pi.write/edit/bash
-    const readOnlyDefs = chatTools.chatDefinitionsFor(store.toolsPolicy(), { roleKind: "specialist" }).map(d => d.name);
-    assert(readOnlyDefs.includes("pi.read"));
-    assert(!readOnlyDefs.includes("pi.bash"));
+    // 标准和完全权限均展示能力，审批由实际调用决定。
+    const standardDefs = chatTools.chatDefinitionsFor(store.toolsPolicy(), { roleKind: "specialist" }).map(d => d.name);
+    assert(standardDefs.includes("pi.read"));
+    assert(standardDefs.includes("pi.bash") && standardDefs.includes("pi.edit"));
     store.setFullAccess(store.fullAccessState().rev, true);
     const fullDefs = chatTools.chatDefinitionsFor(store.toolsPolicy(), { roleKind: "specialist" }).map(d => d.name);
     assert(fullDefs.includes("pi.bash"));

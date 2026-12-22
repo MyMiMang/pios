@@ -34,6 +34,8 @@ export interface ChatItem {
   readonly receipt?: ModelReceipt;
   readonly missionId?: MissionId;
   readonly approvalId?: ApprovalId;
+  readonly isSystemNotice?: boolean;
+  readonly supplementMissionId?: MissionId;
   readonly isPending?: boolean;
   readonly isError?: boolean;
   readonly failureKey?: string;
@@ -204,6 +206,7 @@ export interface ConsoleProjection {
   readonly messageResults?: Readonly<Record<string, MessageResult>>;
   readonly artifacts: readonly ArtifactSummary[];
   readonly missionTrees: Readonly<Record<string, MissionTree>>;
+  readonly completedMissionTrees?: Readonly<Record<string, MissionTree>>;
   readonly unresolvedEffects: readonly UnresolvedEffectItem[];
   readonly chat: readonly ChatItem[];
   readonly missionNotes: Readonly<Record<string, MissionProgressNote>>;

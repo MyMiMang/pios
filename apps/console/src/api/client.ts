@@ -149,6 +149,9 @@ function createHostTransport(invokeRaw: HostCommandInvoke): ConsoleTransport {
     for (const art of artifacts) {
       if (art.kind === "deliverable") deliverableMissions.add(art.missionId);
     }
+    for (const m of snapshot.completedMissions ?? []) {
+      deliverableMissions.add(m.id);
+    }
     for (const ev of evolution?.evidence ?? []) {
       if (ev.missionId) deliverableMissions.add(ev.missionId);
     }

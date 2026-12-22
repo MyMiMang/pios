@@ -15,9 +15,17 @@ const executive = ["mission.open", "department.archive", "department.view", "ski
 const privateMcpChatTools = new Set(["pi.mcp.list", "pi.mcp.call"]);
 const directChatPiTools = new Set([
   "pi.read", "pi.write", "pi.edit", "pi.grep", "pi.find", "pi.ls", "pi.bash",
-  "pi.memory_recall", "pi.attachment.read",
+  "pi.memory_recall", "pi.memory_remember", "pi.attachment.read", "pi.vault.list",
 ]);
-const reserved = new Set([...employee, ...department, ...project, ...executive]);
+const teamChatTools = new Set(["pi.team.dispatch", "pi.team.status"]);
+const reserved = new Set([...employee, ...department, ...project, ...executive, ...teamChatTools]);
+const isExecutionTool = (name: string) => !reserved.has(name) && !isHostDriverCommandName(name) &&
+  !isLearningCommandName(name) && !isSettingsCommandName(name) &&
+  (!isToolsAdminCommandName(name) || isMcpInvocation(name) || privateMcpChatTools.has(name)) &&
+  !/^(mission|task|department|staffing|role|artifact|approval|company|run|account|proxy|channel|runtime|events|console)\./.test(name);
+export const isRoleChatTool = (name: string, kind: "head" | "specialist") =>
+  (kind === "head" && teamChatTools.has(name)) || (isExecutionTool(name) && (directChatPiTools.has(name) ||
+    privateMcpChatTools.has(name) || /^pi\.(browser|desktop|host|mail)\./.test(name)));
 export const depthOf = (role: RoleVersion) => role.kind === "executive" ? 0 : role.kind === "head" ? 1 : 2;
 
 /** Domain commands are intrinsic to each office. Non-domain tools require an intersected host capability. */
@@ -30,22 +38,17 @@ export function allowedTools(role: RoleVersion, target: Run["target"], available
     }
     return [...project];
   }
-  if (role.kind === "head") {
-    if (target.kind === "chat") {
-      return ["skill.read", ...available.filter(n => directChatPiTools.has(n))];
-    }
-    ensure(target.kind === "task", "wrong_role", "denied");
-    return [...department];
+  if (target.kind === "chat") {
+    const kind = role.kind;
+    return ["skill.read", ...available.filter(n => isRoleChatTool(n, kind))];
   }
-  if (role.kind === "specialist" && target.kind === "chat") {
-    return ["skill.read", ...available.filter(n => directChatPiTools.has(n))];
-  }
-  ensure(role.kind === "specialist" && target.kind === "task", "wrong_role", "denied");
+  ensure(target.kind === "task", "wrong_role", "denied");
+  const execution = available.filter(n => role.toolCaps.includes(n) && isExecutionTool(n));
+  if (role.kind === "head") return [...department, ...execution];
   const canReadArtifacts = role.toolCaps.includes("artifact.read") &&
     !role.toolCaps.some(name => name !== "artifact.read" && isToolsAdminCommandName(name));
-  return [...employee.filter(n => n !== "artifact.read" || canReadArtifacts), ...available.filter(n => role.toolCaps.includes(n) && !reserved.has(n) && !isLearningCommandName(n) && !isSettingsCommandName(n) &&
-    !privateMcpChatTools.has(n) && (!isToolsAdminCommandName(n) || isMcpInvocation(n)) &&
-    !/^(mission|task|department|staffing|role|artifact|approval|company|run|account|proxy|channel|runtime|events|console)\./.test(n))];
+  return [...employee.filter(n => n !== "artifact.read" || canReadArtifacts),
+    ...execution.filter(n => !privateMcpChatTools.has(n))];
 }
 
 export function assertTool(ctx: RunContext, name: string) {

@@ -16,13 +16,19 @@ export type EventPage = Readonly<{
 export type ConsoleSnapshot = Readonly<{
   snapshotSeq: Cursor; cursor: Cursor; company: Company; executive: RoleView;
   departments: readonly DepartmentView[]; missions: readonly Mission[]; tasks: readonly Task[];
+  completedMissions?: readonly Mission[];
   replies: readonly import("./runtime.ts").RunOutput[];
+  supplementReceipts?: readonly import("./runtime.ts").MissionSupplementReceipt[];
   messages: readonly InboxMessage[]; running: readonly Run[]; waiting: readonly ApprovalCard[];
   recent: readonly ArtifactSummary[];
   readonly roleVersionOwners?: Readonly<Record<string, RoleId>>;
 }>;
 export type MissionTree = Readonly<{
   outputs: readonly import("./runtime.ts").RunOutput[];
+  supplements?: Readonly<{
+    latestCursor: Cursor;
+    consumedByTarget: Readonly<Record<string, Cursor>>;
+  }>;
   root: Mission; tasks: readonly Task[]; dependencies: readonly Dependency[]; runs: readonly Run[];
   approvals: readonly ApprovalCard[]; artifacts: readonly ArtifactSummary[]; cursor: Cursor;
   incidents: readonly IncidentRecord[]; heartbeats: readonly RunHeartbeatRecord[];

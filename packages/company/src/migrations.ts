@@ -13,6 +13,39 @@ import { v8Statements } from "./schema-v8.ts";
 export function utcNow(): number { return Date.now(); }
 const ledger = "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, checksum TEXT NOT NULL, applied_at INTEGER NOT NULL) STRICT";
 const installation = "CREATE TABLE installation (singleton INTEGER PRIMARY KEY CHECK(singleton=1), product TEXT NOT NULL, instance TEXT NOT NULL, created_schema INTEGER NOT NULL REFERENCES schema_migrations(version)) STRICT";
+// Replace only the task trigger in v10; leave the published v2 statement and digest intact.
+const taskScopeV10 = `CREATE TRIGGER task_scope BEFORE INSERT ON tasks BEGIN
+    SELECT RAISE(ABORT,'invalid hierarchy') WHERE
+      (SELECT kind FROM roles WHERE id=NEW.owner_role_id) IS NOT CASE NEW.depth WHEN 1 THEN 'head' ELSE 'specialist' END OR
+      (NEW.depth=2 AND (SELECT depth FROM tasks WHERE id=NEW.parent_task_id) IS NOT 1);
+    SELECT RAISE(ABORT,'invalid delegator') WHERE NOT EXISTS (
+      SELECT 1 FROM runs r JOIN missions m ON m.id=NEW.mission_id
+      WHERE r.id=NEW.assigned_by_run_id AND r.state='running' AND m.control_state='active' AND (
+        (NEW.depth=1 AND r.role_id=m.executive_role_id AND
+          ((r.target_kind='chat' AND r.message_id=m.source_message_id) OR
+           (r.target_kind='mission' AND r.mission_id=m.id AND r.mission_epoch=m.epoch))) OR
+        (NEW.depth=2 AND r.mission_id=m.id AND r.mission_epoch=m.epoch AND r.task_id=NEW.parent_task_id) OR
+        (r.target_kind='chat' AND r.mission_id IS NULL AND r.message_id=m.source_message_id AND EXISTS (
+          SELECT 1 FROM departments d JOIN roles p ON p.id=d.head_role_id JOIN inbox_messages i ON i.id=r.message_id
+          WHERE d.id=NEW.department_id AND d.kind='standing' AND d.lifecycle='active'
+            AND p.id=r.role_id AND p.kind='head' AND p.status='active' AND i.ephemeral=0
+            AND ((NEW.depth=1 AND NEW.owner_role_id=p.id) OR (NEW.depth=2 AND EXISTS (
+              SELECT 1 FROM tasks t WHERE t.id=NEW.parent_task_id AND t.mission_id=m.id
+                AND t.department_id=d.id AND t.depth=1 AND t.owner_role_id=p.id AND t.assigned_by_run_id=r.id
+            )))
+        ))
+      )
+    );
+    SELECT RAISE(ABORT,'constraints changed') WHERE json_extract(NEW.spec_json,'$.hardConstraints')
+      IS NOT (SELECT hard_constraints_json FROM missions WHERE id=NEW.mission_id);
+    SELECT RAISE(ABORT,'unmapped criterion') WHERE EXISTS (
+      SELECT value FROM json_each(NEW.criteria_ids_json)
+      EXCEPT SELECT json_extract(value,'$.id') FROM json_each((SELECT acceptance_json FROM missions WHERE id=NEW.mission_id))
+    ) OR (NEW.depth=2 AND EXISTS (
+      SELECT value FROM json_each(NEW.criteria_ids_json)
+      EXCEPT SELECT value FROM json_each((SELECT criteria_ids_json FROM tasks WHERE id=NEW.parent_task_id))
+    ));
+  END`;
 const migrations = [
   { version: 1, statements: [installation] },
   { version: 2, statements: v2Statements },
@@ -23,6 +56,7 @@ const migrations = [
   { version: 7, statements: v7Statements },
   { version: 8, statements: v8Statements },
   { version: 9, statements: v9Statements },
+  { version: 10, statements: ["DROP TRIGGER task_scope", taskScopeV10] },
 ] as const;
 function checksum(sql: string) { return createHash("sha256").update(sql).digest("hex"); }
 
@@ -33,7 +67,8 @@ function objects(db: DatabaseSync) {
 
 function verify(db: DatabaseSync, instanceId: string, through: number) {
   const actual = objects(db);
-  const ddl = [ledger, ...migrations.slice(0, through).flatMap(m => m.version === 6 ? [] : [...m.statements])];
+  const ddl = [ledger, ...migrations.slice(0, through).flatMap(m => m.version === 6 || m.version === 10 ? [] : [...m.statements])]
+    .map(sql => through >= 10 && sql.startsWith("CREATE TRIGGER task_scope ") ? taskScopeV10 : sql);
   if (actual.size !== ddl.length) throw new Error("Unsupported schema or DDL drift");
   for (const sql of ddl) {
     const name = /^CREATE (?:UNIQUE )?(?:TABLE|INDEX|TRIGGER) (\w+)\b/.exec(sql)?.[1];

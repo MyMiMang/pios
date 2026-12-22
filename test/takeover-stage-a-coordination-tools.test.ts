@@ -119,7 +119,8 @@ test("standing route creates and schedules a project in the current segment", as
     const run = store.startRun({ kind: "chat", messageId: message.id });
     const ctx = { target: run.target, role: store.getRoleVersion(run.roleVersionId), abortSignal: new AbortController().signal } as RunContext;
     const scheduled: string[] = [];
-    const workspaces = { bindForMission: () => ({ projectDir: "/fixture" }) } as unknown as MissionWorkspacesService;
+    const workspaces = { dirForDepartment: () => null, dirForMission: () => "/fixture",
+      bindForMission: () => ({ projectDir: "/fixture" }) } as unknown as MissionWorkspacesService;
     const tools = createCoordinationTools(store, work, workspaces, {
       submitMessage: input => store.submitMessage(input), scheduleMission: id => { scheduled.push(id); },
     });

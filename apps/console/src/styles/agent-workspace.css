@@ -443,6 +443,112 @@
   color: var(--text-secondary);
 }
 
+/* Department mission progress banner & supplement receipt */
+.dept-mission-banner {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--border-hairline);
+  background: var(--bg-surface);
+}
+.dept-mission-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.dept-mission-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.dept-mission-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.dept-mission-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dept-mission-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.dept-mission-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-soft);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  line-height: 1.3;
+  cursor: pointer;
+}
+.dept-mission-chip:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+.dept-mission-chip.is-current {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--text-primary);
+}
+.dept-mission-chip-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--text-tertiary);
+  flex-shrink: 0;
+}
+.dept-mission-chip.is-working .dept-mission-chip-dot { background: var(--accent); }
+.dept-mission-chip.is-review .dept-mission-chip-dot { background: var(--warn); }
+.dept-mission-chip.is-done .dept-mission-chip-dot { background: var(--ok); }
+.dept-mission-chip.is-warn .dept-mission-chip-dot { background: var(--danger); }
+.dept-mission-chip-name { font-weight: 550; color: var(--text-primary); }
+.dept-mission-chip-state { color: var(--text-secondary); }
+.supplement-receipt-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  margin-top: -6px;
+  align-self: flex-start;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-soft);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.supplement-receipt-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--ok);
+  flex-shrink: 0;
+}
+.supplement-receipt-time {
+  color: var(--text-tertiary);
+  font-size: 11px;
+}
+.chat-orphan-unresolved {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
 /* Responsive adjustments for 390px narrow mobile & tablet */
 @media (max-width: 820px) {
   .work-tray-shell {

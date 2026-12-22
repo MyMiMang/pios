@@ -3,7 +3,7 @@ import type {
   InboxMessage, MissionId, MissionTree, RoleId, RoleView, SegmentId,
 } from "../../contracts/src/index.ts";
 import { listActiveHeartbeats, listIncidents } from "./incidents.ts";
-import { outputRow } from "./outputs.ts";
+import { missionSupplementState, outputRow, supplementReceiptsInSegment } from "./outputs.ts";
 import { all, decode, input, num, one, optional, requireThat, str, type Ledger, type Row } from "./ledger.ts";
 import {
   approvalQuery, artifactRow, cardRow, company, departmentRow, messageRow, mission, missionRow,
@@ -74,10 +74,12 @@ export function listSegmentMessages(l: Ledger, segmentId: SegmentId, limit = 100
 
 export function getMissionTree(l: Ledger, missionId: MissionId): MissionTree {
   const root = mission(l, missionId);
+  const supplements = missionSupplementState(l, root);
   const runs = all(l, "SELECT * FROM runs WHERE mission_id=? OR message_id=? ORDER BY rowid",
     root.id, root.sourceMessageId).map(runRow);
   return {
     root, runs, cursor: watermark(l),
+    ...(supplements ? { supplements } : {}),
     outputs: all(l, "SELECT * FROM run_outputs WHERE mission_id=? ORDER BY rowid", root.id).map(outputRow),
     tasks: all(l, taskQuery + " WHERE t.mission_id=? ORDER BY t.rowid", root.id).map(taskRow),
     incidents: listIncidents(l, { missionId }), heartbeats: listActiveHeartbeats(l, missionId),
@@ -107,6 +109,7 @@ export function getConsoleSnapshot(l: Ledger): ConsoleSnapshot {
     snapshotSeq: cursor, cursor, company: org, executive: role(l, org.executiveRoleId),
     departments: getDepartmentViews(l),
     roleVersionOwners,
+    supplementReceipts: supplementReceiptsInSegment(l, org.segmentId),
     replies: all(l, `SELECT * FROM run_outputs WHERE message_id IN
       (SELECT id FROM inbox_messages WHERE segment_id=? ORDER BY rowid DESC LIMIT 100) ORDER BY rowid`,
     org.segmentId).map(outputRow),
@@ -114,6 +117,14 @@ export function getConsoleSnapshot(l: Ledger): ConsoleSnapshot {
       WHERE m.segment_id=? ORDER BY m.rowid DESC LIMIT 100`,
       org.segmentId).reverse().map(messageRow),
     missions: all(l, "SELECT * FROM missions WHERE control_state NOT IN ('completed','cancelled') ORDER BY rowid DESC").map(missionRow),
+    completedMissions: all(l, `WITH recent_completed AS (
+      SELECT e.mission_id FROM events e JOIN missions r ON r.id=e.mission_id
+      WHERE e.kind='mission.completed' AND r.control_state='completed'
+      GROUP BY e.mission_id ORDER BY MAX(e.seq) DESC LIMIT 20
+    ) SELECT m.* FROM missions m WHERE m.control_state IN ('completed','cancelled') AND (
+      m.id IN (SELECT mission_id FROM recent_completed) OR EXISTS (
+        SELECT 1 FROM inbox_messages i WHERE i.segment_id=? AND (i.id=m.source_message_id OR i.target_mission_id=m.id)
+      )) ORDER BY m.rowid DESC`, org.segmentId).map(missionRow),
     tasks: all(l, taskQuery + ` JOIN missions m ON m.id=t.mission_id
       WHERE m.control_state NOT IN ('completed','cancelled') ORDER BY t.rowid`).map(taskRow),
     running: all(l, "SELECT * FROM runs WHERE state IN ('running','waiting_approval','draining','queued') ORDER BY rowid").map(runRow),

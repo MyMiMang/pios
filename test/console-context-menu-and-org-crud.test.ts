@@ -273,7 +273,7 @@ export const renderChatAndAgentBubbles = () => {
   };
   const phase3Stub = {
     routines: [], routineBusyId: null, voiceConfig: null, voiceBusyKey: null, speakingId: null,
-    directTurns: [], directSendingRoleId: null,
+    directTurns: [], directSendingKeys: new Set(),
     refreshRoutines: async () => [], saveRoutine: noopAsync, toggleRoutine: noopAsync, removeRoutine: noopAsync,
     runRoutineNow: noopAsync, refreshVoice: async () => null, saveVoice: noopAsync,
     speakText: noopAsync, stopSpeaking: noop, transcribeAudio: async () => null,

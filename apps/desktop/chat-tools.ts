@@ -10,7 +10,7 @@ import { ImportError } from "../../packages/platform/src/index.ts";
 import {
   createPiWorkspaceTools, type PiWorkspaceConfig, type PiWorkspaceToolSpec,
 } from "../../packages/pi-adapter/src/index.ts";
-import { RuntimeError, type Obj, type RunContext, type ToolDefinition, type ToolReply } from "../../packages/runtime/src/index.ts";
+import { isRoleChatTool, RuntimeError, type Obj, type RunContext, type ToolDefinition, type ToolReply } from "../../packages/runtime/src/index.ts";
 import {
   challenge, checkFocus, desktopInputSchema, inputSchema, parseDesktopInput, parseInput, ToolError,
   type BrowserPort, type DesktopHandle, type ToolEngines, type ToolKit,
@@ -25,7 +25,7 @@ import {
 } from "./executive-tools.ts";
 import { createSpecialistHostAppTool, hostAppDefinition, hostErrorGuide, hostPermissionsGuide, invokeHostApp } from "./host-app-tools.ts";
 import type { createLearning } from "./learning.ts";
-import { MCP_CHAT_DEFINITIONS, MCP_CHAT_NAMES, invokeMcpBridge } from "./mcp-bridge-tools.ts";
+import { createProjectMcpTools, MCP_CHAT_DEFINITIONS, MCP_CHAT_NAMES, invokeMcpBridge } from "./mcp-bridge-tools.ts";
 import type { PiMcpHub } from "../../packages/pi-adapter/src/mcp-hub.ts";
 import type { MissionWorkspacesService } from "./mission-workspaces.ts";
 import type { HostTool } from "./tool-definitions.ts";
@@ -146,6 +146,7 @@ export function createChatTools(
     ...(appRestart?.available ? [APP_RESTART_TOOL_DEFINITION] : []),
   ]);
   const chatToolNames = new Set(allChatDefinitions.map(d => d.name));
+  const enabledMcp = () => piMcp?.list().some(server => server.enabled) ?? false;
 
   function chatDefinitionsFor(policy: Readonly<{ builtinBrowser: boolean; assistantDesktop: boolean; hostControl: boolean }>,
     options?: Readonly<{ hasAttachments?: boolean; roleKind?: "executive" | "head" | "specialist"; chatLane?: ChatLane }>): readonly ToolDefinition[] {
@@ -153,17 +154,11 @@ export function createChatTools(
     const desktop = policy.assistantDesktop && (engines.desktop?.available?.() ?? true);
     const host = policy.hostControl && (engines.host?.available?.() ?? true);
     const hasMailbox = vault?.hasMailbox() ?? false;
-    const hasMcp = piMcp?.list().some(server => server.enabled) ?? false;
-    const isDirectRole = options?.roleKind === "head" || options?.roleKind === "specialist";
-    const fullAccess = store.fullAccessState().enabled;
+    const hasMcp = enabledMcp(), roleKind = options?.roleKind ?? "executive";
     return Object.freeze(allChatDefinitions.filter(d => {
-      if (isDirectRole) {
-        if (d.name === "pi.attachment.read") return options?.hasAttachments !== false;
-        if (readOnlyDirectChat.has(d.name)) return true;
-        return fullAccess && wsMap.has(d.name);
-      }
+      if (roleKind !== "executive" && !isRoleChatTool(d.name, roleKind)) return false;
       if (MCP_CHAT_NAMES.has(d.name)) return hasMcp;
-      if (coordination?.names.has(d.name) && !coordination.visible(d.name, options?.chatLane)) return false;
+      if (coordination?.names.has(d.name) && !coordination.visible(d.name, options?.chatLane, roleKind)) return false;
       if (d.name === "pi.attachment.read" && options?.hasAttachments === false) return false;
       if (d.name.startsWith("pi.mail.") && !hasMailbox) return false;
       if (d.name.startsWith("pi.browser.")) return browser;
@@ -205,17 +200,12 @@ export function createChatTools(
     return res.approved;
   }
 
-  const readOnlyDirectChat = new Set(["pi.read", "pi.grep", "pi.find", "pi.ls", "pi.memory_recall", "pi.attachment.read"]);
-
   async function invokeChatTool(ctx: RunContext, run: Run, name: string, args: Obj, fixedProxy: string | null): Promise<ToolReply> {
-    if (ctx.target.kind !== "chat") {
-      throw new CompanyError("denied", "Chat direct tool requires chat run");
-    }
-    const fullAccess = store.fullAccessState().enabled;
-    if (ctx.role.kind !== "executive" && !readOnlyDirectChat.has(name) && !(fullAccess && wsMap.has(name))) {
-      throw new CompanyError("denied", "Direct role chat only permits read-only tools");
-    }
-    if (piMcp && MCP_CHAT_NAMES.has(name)) return invokeMcpBridge(piMcp, approvals, run, name, args, ctx.abortSignal);
+    if (ctx.target.kind !== "chat" || (ctx.role.kind !== "executive" && !isRoleChatTool(name, ctx.role.kind)))
+      throw new CompanyError("denied", "Tool unavailable for this chat role");
+    ctx.abortSignal.throwIfAborted();
+    if (piMcp && MCP_CHAT_NAMES.has(name)) return invokeMcpBridge(piMcp, name, args, ctx.abortSignal, async action =>
+      (await approvals.gate({ ...action, run, tool: name, signal: ctx.abortSignal })).approved);
     if (coordination?.names.has(name)) return coordination.invoke(ctx, run, name, args);
     if (EXECUTIVE_TOOL_NAMES.has(name)) {
       if (ctx.role.kind !== "executive") throw new CompanyError("denied", "Executive tool requires executive role");
@@ -235,7 +225,7 @@ export function createChatTools(
       const tmp = join(writerRoot, "pi-tmp", ctx.execSessionId);
       try {
         const value = await wsSpec.execute(boundRoot, args, ctx.abortSignal, tmp,
-          fullAccess ? { fullAccess: true, writerRoot } : undefined);
+          store.fullAccessState().enabled ? { fullAccess: true, writerRoot } : undefined);
         return { value };
       } catch (error) {
         if (ctx.abortSignal.aborted) throw error;
@@ -251,6 +241,8 @@ export function createChatTools(
       if (!learningPolicy.publishable(title, content, [])) {
         return { value: { denied: true, reason: "contains_sensitive_or_unpublishable_content" } };
       }
+      if (ctx.role.kind !== "executive" && !await requireApproval(run, name, args, ctx.abortSignal))
+        return { value: { denied: true, reason: "owner_denied" } };
       const book = await learning.execute({ kind: "rule.list" }, () => {}, ctx.abortSignal) as RuleBook;
       const updated = await learning.execute({
         kind: "rule.put",
@@ -561,7 +553,9 @@ export function createChatTools(
   }
 
   return Object.freeze({
-    chatDefinitionsFor, specialistHostTools, hasChatTool: (name: string) => chatToolNames.has(name),
+    chatDefinitionsFor, get specialistHostTools() {
+      return piMcp && enabledMcp() ? [...specialistHostTools, ...createProjectMcpTools(piMcp)] : specialistHostTools;
+    }, hasChatTool: (name: string) => chatToolNames.has(name),
     invokeChatTool, reconcilePolicy, finishRun, close,
   });
 }

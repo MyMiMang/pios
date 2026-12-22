@@ -3,11 +3,14 @@ import type {
   AssistantVaultEntryInput, AssistantVaultEntryView, ChatLane, EvolutionEffectView, ExtChannelInput, ExtChannelView,
   ImportedFileRef, MessageId, RoleId, RoutineInput, RoutineView, VoiceConfigPatch, VoiceConfigView,
 } from "@pios/contracts";
+import { makeDirectSendKey } from "../api/chat-approvals-filter.ts";
 import { formatRunFailureText, isCancelledRun } from "../api/chat-format.ts";
 import { isConsoleApiError } from "../api/ipc-errors.ts";
 import type { ConsoleProjection, ConsoleTransport, StreamDraft } from "../api/types.ts";
 import { makeClientId } from "./console-helpers.ts";
 import type { ActionResult } from "./usePiSettingsActions.ts";
+
+export { makeDirectSendKey };
 
 export interface DirectChatTurn {
   readonly id: string;
@@ -64,7 +67,8 @@ export function usePhase3Actions({
   const [reflectBusy, setReflectBusy] = useState(false);
 
   const [directTurns, setDirectTurns] = useState<readonly DirectChatTurn[]>([]);
-  const [directSendingRoleId, setDirectSendingRoleId] = useState<RoleId | null>(null);
+  const [directSendingKeys, setDirectSendingKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const directSendingRef = useRef<Set<string>>(new Set());
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const speakTokenRef = useRef(0);
@@ -484,11 +488,13 @@ export function usePhase3Actions({
   ): Promise<boolean> => {
     const clean = text.trim();
     const imports = options?.importedFiles ?? [];
-    if (!transport || (!clean && imports.length === 0) || directSendingRoleId !== null) return false;
+    const lane = options?.chatLane;
+    const sendKey = makeDirectSendKey(roleId, lane);
+    if (!transport || (!clean && imports.length === 0) || directSendingRef.current.has(sendKey)) return false;
     const content = clean || "请查看我附带的文件或图片";
     const importNames = imports.map(f => f.name);
-    const lane = options?.chatLane;
-    setDirectSendingRoleId(roleId);
+    directSendingRef.current.add(sendKey);
+    setDirectSendingKeys(new Set(directSendingRef.current));
     const localId = `direct-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     try {
       if (transport.mode === "demo" || !transport.submitMessage) {
@@ -527,9 +533,10 @@ export function usePhase3Actions({
       await handleApiError(err);
       return false;
     } finally {
-      setDirectSendingRoleId(null);
+      directSendingRef.current.delete(sendKey);
+      setDirectSendingKeys(new Set(directSendingRef.current));
     }
-  }, [transport, directSendingRoleId, setData, syncSelectionDefaults, showToast, handleApiError]);
+  }, [transport, setData, syncSelectionDefaults, showToast, handleApiError]);
 
   return {
     routines,
@@ -565,7 +572,7 @@ export function usePhase3Actions({
     refreshEvolutionEffects,
     runEvolutionReflect,
     directTurns,
-    directSendingRoleId,
+    directSendingKeys,
     sendDirectRoleMessage,
   };
 }

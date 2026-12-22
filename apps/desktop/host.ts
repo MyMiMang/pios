@@ -25,6 +25,7 @@ import { mcpArgumentDenial } from "./mcp-bridge-tools.ts";
 import { PRODUCT_MANIFEST as product, type MissionId, type RoleId, type RunId } from "../../packages/contracts/src/index.ts";
 import { createRuntime, type TerminalAuth } from "../../packages/runtime/src/index.ts";
 import { companyCommands } from "./commands.ts";
+import { requireTools } from "./gateway.ts";
 import { createCompanyOrchestrator } from "./orchestrator.ts";
 import { createRoutines, type RoutinesService } from "./routines.ts";
 import { createVoiceService } from "./voice.ts";
@@ -60,7 +61,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     const piWorkspace = createPiWorkspaceConfig(writer);
     const missionWorkspaces = createMissionWorkspaces(writer.root, piWorkspace);
     const desktopPrefs = createDesktopPrefs(writer.root);
-    const workerWorktrees = createWorkerWorktrees(writer.root, piWorkspace, missionWorkspaces);
+    const workerWorktrees = createWorkerWorktrees(writer.root, piWorkspace, missionWorkspaces, id => store.getRole(id).departmentId);
     const assistantVault = createAssistantVaultService(writer);
     const piMcp = createPiMcpHub(writer);
     const piPrompts = createPiPromptsStore(writer);
@@ -81,12 +82,13 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
       departmentDirForRole(ctx.roleId ?? ctx.role?.roleId) ??
       piWorkspace.resolvedDir();
     const resolveSpecialistDir = (ctx: {
-      runId?: RunId | null; missionId?: MissionId | null; roleId?: RoleId | null; role?: { roleId?: RoleId } | null; workspaceRoot: string;
+      runId?: RunId | null; missionId?: MissionId | null; roleId?: RoleId | null;
+      role?: { roleId?: RoleId; kind?: string } | null; workspaceRoot: string;
     }): string =>
       (ctx.runId ? workerWorktrees.worktreePathForRun(ctx.runId) : null) ??
       missionWorkspaces.dirForMission(ctx.missionId) ??
       departmentDirForRole(ctx.roleId ?? ctx.role?.roleId) ??
-      (store.fullAccessState().enabled ? piWorkspace.resolvedDir() : ctx.workspaceRoot);
+      (ctx.role?.kind === "head" || store.fullAccessState().enabled ? piWorkspace.resolvedDir() : ctx.workspaceRoot);
 
     const approvals = createChatApprovals(store, (card, attempt, messageId) => {
       controller?.chatApproval(card, attempt, messageId);
@@ -158,6 +160,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     );
     const coordination = createCoordinationTools(store, asyncWork, missionWorkspaces, {
       resolveWorkspaceRoot: () => piWorkspace.resolvedDir(),
+      requireStaffModel: pick => requireTools(runtime, pick),
       submitMessage: input => {
         if (!controller) throw new Error("Host not ready");
         return controller.submitMessage(input);

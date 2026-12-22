@@ -117,7 +117,7 @@ test("外部原件只接受宿主签发的精确选择，导入与导出确认�
   assert.throws(() => h.kit.selectFile(a.run.id, { ...option, name: ".env", mode: "export" }));
 });
 
-test("总经理、主管与未授予岗位：工具目录不注册，伪造上下文、运行和字段均在调用前拒绝", async t => {
+test("主管可获得已授予的工具，未绑定或伪造的上下文、运行和字段仍在调用前拒绝", async t => {
   const h = await lab(t);
   const a = h.open("A", ["workspace.read"]);
   const tools = h.kit.catalog();
@@ -126,9 +126,10 @@ test("总经理、主管与未授予岗位：工具目录不注册，伪造上�
   for (const [run, depth] of [[a.chat, 0], [a.head, 1]] as const) {
     const role = { ...h.s.getRoleVersion(run.roleVersionId), toolCaps: tools.map(x => x.name) };
     const actual = allowedTools(role, run.target, role.toolCaps);
-    assert(tools.every(x => !actual.includes(x.name)));
+    assert.equal(actual.includes("workspace.read"), depth === 1);
     const ctx = { ...a.ctx, depth, role, target: run.target, toolWhitelist: role.toolCaps };
-    assert.throws(() => assertTool(ctx, "workspace.read"), /tool_denied/);
+    if (depth === 1) assert.doesNotThrow(() => assertTool(ctx, "workspace.read"));
+    else assert.throws(() => assertTool(ctx, "workspace.read"), /tool_denied/);
     assert.throws(() => read.prepare(ctx, { path: "a" }), /not_granted/);
     await assert.rejects(a.gateway.invoke(ctx, "workspace.read", { path: "a" }));
     assert.throws(() => h.s.beginTool(run.id, "workspace.read", 1, null));

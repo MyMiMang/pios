@@ -24,9 +24,15 @@ function planFor(tool: HostTool, ctx: RunContext, args: Readonly<Record<string, 
 export function toolDispatcher(store: CompanyStore, active: ActiveAttempt, check: (ctx: RunContext) => void,
   wait: (ctx: RunContext, card: ApprovalCard) => Promise<ApprovalCard>) {
   return async (ctx: RunContext, tool: HostTool, args: Record<string, unknown>): Promise<ToolReply> => {
-    const { name } = tool, actor = active.run.id;
-    if (ctx.depth !== 2 || ctx.role.kind !== "specialist" || !ctx.role.toolCaps.includes(name))
-      throw new CompanyError("denied", "Not a granted specialist capability");
+    const { name } = tool, run = active.run, actor = run.id;
+    if (run.target.kind !== "task" || ctx.target.kind !== "task" || ctx.target.taskId !== run.target.taskId ||
+      ctx.runId !== actor || ctx.roleId !== run.roleId || ctx.role.roleId !== run.roleId ||
+      ctx.roleVersionId !== run.roleVersionId || ctx.role.id !== run.roleVersionId)
+      throw new CompanyError("denied", "Wrong project session");
+    const kind = store.getRoleVersion(run.roleVersionId).kind;
+    if (ctx.role.kind !== kind || !((ctx.depth === 2 && kind === "specialist") ||
+      (ctx.depth === 1 && kind === "head")) || !ctx.role.toolCaps.includes(name))
+      throw new CompanyError("denied", "Not a granted project capability");
     check(ctx);
     assertTool(ctx, name);
     const action = Object.freeze(structuredClone(args));

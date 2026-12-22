@@ -80,13 +80,10 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     publishMissionProgress(store, missionId, events.workProgress);
     return result;
   }
-  function scheduleRoot(id: MissionId, afterQuestion = false) {
+  function scheduleRoot(id: MissionId) {
     if (closing) return;
     const tree = store.getMissionTree(id);
     if (tree.root.controlState !== "active") return;
-    // A read-only question may have been the last outstanding blocker. It may not start a
-    // dormant pre-runtime project that never handed any work to this scheduler.
-    if (afterQuestion && !tree.outputs.some(o => o.messageId === tree.root.sourceMessageId || !o.messageId)) return;
     const requests = supervisor.requests(tree);
     // The M2 per-attempt breaker also applies; bound the number of successful delegation cycles.
     if (tree.runs.filter(r => r.missionEpoch === tree.root.epoch).length + requests.length > 128) {
@@ -122,11 +119,9 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
       });
       data = { ...data, importedFiles };
     }
-    const { message, queued } = store.acceptMessage(data);
-    if (queued) {
-      queue.add(queued.id);
-      wake();
-    }
+    const { message, queued, supplement } = store.acceptMessage(data);
+    if (queued) { queue.add(queued.id); wake(); }
+    if (supplement) { scheduleRoot(supplement.missionId); publishMissionProgress(store, supplement.missionId, events.workProgress); }
     return message;
   }
   function requestRevision(input: RevisionRequest) {
@@ -206,7 +201,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
 
   async function execute(live: ActiveAttempt) {
     const { run: r } = live, chat = r.target.kind === "chat" ? store.getMessage(r.target.messageId) : null;
-    const baseRole = store.getRoleVersion(r.roleVersionId), role = chat && baseRole.kind === "executive" ? { ...baseRole, modelRoute: chat.executiveModelSnapshot } : baseRole;
+    let role = { ...store.getRoleVersion(r.roleVersionId), modelRoute: r.modelSnapshot };
     const frameSegment = chat ? chat.segmentId : undefined;
     const chatLane = chat?.chatLane, handoff = createTurnHandoff(events);
     events.publish(r, "started", "", role.title, frameSegment, chatLane);
@@ -216,24 +211,25 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
       const ephemeral = !!chat?.ephemeral;
       if (!caps.supportsTools && (!chat || store.revisionSource(chat.id)))
         throw new RuntimeError("role_requires_tools", "denied");
-      const oneShot = ephemeral || !!chat?.targetMissionId || !caps.supportsTools;
-      const chatTools = piServices.chatTools;
-      const isSpecialistTask = role.kind === "specialist" && r.target.kind === "task";
-      const specialistExtra = !oneShot && isSpecialistTask && chatTools ? chatTools.specialistHostTools : [];
-      const tools = installedTools(oneShot ? [] : [...extra, ...(kit?.catalog() ?? []), ...specialistExtra]);
+      const oneShot = ephemeral || !caps.supportsTools, chatTools = piServices.chatTools;
+      const projectOperator = r.target.kind === "task" && role.kind !== "executive";
+      const roleTools = chatTools?.specialistHostTools ?? [];
+      const tools = installedTools(oneShot ? [] : [...extra, ...(kit?.catalog() ?? []), ...(projectOperator ? roleTools : [])]);
+      if (r.target.kind === "task" && role.kind === "specialist") {
+        const scope = store.getTask(r.target.taskId).spec.toolCaps;
+        if (scope) role = { ...role, toolCaps: role.toolCaps.filter(name => scope.includes(name)) };
+      } else if (projectOperator && store.fullAccessState().enabled) role = { ...role, toolCaps: [...new Set([...role.toolCaps, ...tools.keys()])] };
       const hasAttachments = Boolean(chat?.importedFiles?.length) || (!ephemeral && !!chat &&
         store.listSegmentMessages(chat.segmentId, 100).some(m => !m.ephemeral && Boolean(m.importedFiles?.length)));
-      const chatDefs = !oneShot && r.target.kind === "chat" && chatTools
+      const chatDefs = !oneShot && chat && chatTools
         ? chatTools.chatDefinitionsFor(store.toolsPolicy(), { hasAttachments, roleKind: role.kind, ...(chatLane !== undefined ? { chatLane } : {}) }) : [];
-      const names = oneShot ? [] : allowedTools(role, r.target, [...tools.keys(), ...chatDefs.map(d => d.name)]);
-      const specs = [
-        ...definitions(names.filter(n => !chatTools?.hasChatTool(n) || isSpecialistTask), tools),
-        ...(r.target.kind === "chat" ? chatDefs.filter(d => names.includes(d.name)) : []),
-      ];
+      const names = oneShot ? [] : allowedTools(role, r.target, [...tools.keys(), ...chatDefs.map(d => d.name)])
+        .filter(n => n !== "mission.open" || role.kind !== "executive" || !chat || chatLane !== "front");
+      const specs = [...definitions(names.filter(n => !chat || !chatTools?.hasChatTool(n)), tools), ...chatDefs.filter(d => names.includes(d.name))];
       let currentProxy: string | null = null;
-      if (!oneShot && isSpecialistTask) piServices.worktrees?.prepareForRun(r, role);
-      const staffToolNames = [...tools.keys(),
-        ...(!oneShot && !isSpecialistTask && chatTools ? chatTools.specialistHostTools.map(t => t.name) : [])];
+      if (projectOperator && role.kind === "specialist") piServices.worktrees?.prepareForRun(r, role);
+      const staffToolNames = [...new Set([...tools.keys(), ...roleTools.map(t => t.name)])];
+      const supplements = !chat && role.kind !== "specialist" ? store.missionSupplementsForRun(r.id) : null;
       const gateway = createGateway(store, runtime, live, waiters, specs, tools, piSkills, chatTools,
         () => currentProxy, phase => supervisor.heartbeat(r, phase), piServices.worktrees, piServices.missionWorkspaces);
       const brief = briefing(store, r, role, names, runtime, staffToolNames, kit, learning, piSkills, {
@@ -243,7 +239,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
         ...(piServices.workspace ? { workspace: piServices.workspace } : {}),
         ...(piServices.missionWorkspaces ? { missionWorkspaces: piServices.missionWorkspaces } : {}),
         ...(piServices.vault ? { vault: piServices.vault } : {}),
-        supportsImageInput: caps.supportsImageInput,
+        supportsImageInput: caps.supportsImageInput, supplements: supplements?.entries ?? [],
         recalledMemories: await autoRecallMemory(learning, r, chat, live.controller.signal),
       });
       const threadKey = ephemeral ? null : chat ? chatHistoryKey(role, chat)
@@ -261,7 +257,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
         const session = runtime.createRunSession(binding, triedScopes, skippedIds, sameAccountRetries);
         const route = session.context.modelRoute;
         currentProxy = session.fixedEgress();
-        if (kit && isSpecialistTask) {
+        if (kit && projectOperator) {
           try { kit.attach(session.context, currentProxy); }
           catch (error) { session.abort(); throw error; }
         }
@@ -269,7 +265,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
           supervisor.notify(r);
           supervisor.heartbeat(r, "thinking");
           await session.execute({
-            ...(kit && isSpecialistTask ? { async drain() {
+            ...(kit && projectOperator ? { async drain() {
               try { await kit.finish(r.id); }
               catch (error) {
                 live.pending.add("tool.cleanup:" + r.execSessionId);
@@ -293,9 +289,9 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
             },
             accept(result) {
               checkAttempt(store, r);
-              const decision = gateway.conclude();
+              const decision = gateway.conclude(supplements?.through != null);
               if (chat && !result.text.trim() && decision.type === "finish") throw new RuntimeError("empty_response");
-              const output = store.settleModelRun(r.id, result, decision);
+              const output = store.settleModelRun(r.id, { ...result, supplementThrough: supplements?.through ?? null }, decision);
               if (decision.type === "open" && output.missionId)
                 piServices.missionWorkspaces?.bindForMission(output.missionId, decision.project.title, gateway.requestedWorkspaceDir(), store.fullAccessState().enabled);
               if (chat && !ephemeral && piServices.sessions) {
@@ -308,7 +304,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
                   ...(cwd ? { cwd } : {}),
                 });
               }
-              if (output.missionId) scheduleRoot(output.missionId, !!chat?.targetMissionId);
+              if (output.missionId) scheduleRoot(output.missionId);
             },
           });
         } catch (error) {
@@ -399,7 +395,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
                 segmentId: orig.segmentId,
                 ...(orig.ephemeral ? { ephemeral: true } : {}),
                 ...(!targetRoleId && orig.targetMissionId ? { targetMissionId: orig.targetMissionId } : {}),
-                ...(targetRoleId ? { targetRoleId } : {}),
+                ...(targetRoleId ? { targetRoleId } : {}), ...(orig.chatLane ? { chatLane: orig.chatLane } : {}),
                 ...(replyToId ? { replyToId } : {}),
                 ...(carryOriginal ? { attachments: orig.attachments, ...(orig.importedFiles ? { importedFiles: orig.importedFiles } : {}) } : {}),
               });

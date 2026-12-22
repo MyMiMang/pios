@@ -1,7 +1,6 @@
-import type { Run } from "../../packages/contracts/src/index.ts";
 import type { PiMcpHub } from "../../packages/pi-adapter/src/mcp-hub.ts";
 import { RuntimeError, validateArguments, type Obj, type ToolDefinition, type ToolReply } from "../../packages/runtime/src/index.ts";
-import type { ChatApprovals } from "./chat-approvals.ts";
+import type { HostTool } from "./tool-definitions.ts";
 import { schema } from "./chat-tools-format.ts";
 import { redactTraceText } from "./tool-trace.ts";
 
@@ -63,8 +62,23 @@ function safeResult(result: unknown): ToolReply {
   return { value: { ok: true, content: json.slice(0, left).replace(/[\uD800-\uDBFF]$/u, ""), truncated: true } };
 }
 
-export async function invokeMcpBridge(hub: PiMcpHub, approvals: ChatApprovals, run: Run, name: string,
-  args: Obj, signal: AbortSignal): Promise<ToolReply> {
+const mcpApproval = ({ serverId, toolName }: Obj) => ({
+  summary: `调用私有 MCP 工具 ${String(toolName ?? "").slice(0, 128)}`,
+  parameters: { serverId: String(serverId ?? "").slice(0, 64), toolName: String(toolName ?? "").slice(0, 128) },
+});
+
+/** Project calls are approved and recorded by the attempt-bound tool dispatcher before execution. */
+export function createProjectMcpTools(hub: PiMcpHub): HostTool[] {
+  return MCP_CHAT_DEFINITIONS.map(def => ({ ...def,
+    authorization: def.name === "pi.mcp.list" ? "read" : (args: Obj) => ({ kind: "tool", action: mcpApproval(args) }),
+    async execute(ctx, args) {
+      return (await invokeMcpBridge(hub, def.name, args, ctx.abortSignal, async () => true)).value;
+    },
+  }));
+}
+
+export async function invokeMcpBridge(hub: PiMcpHub, name: string, args: Obj, signal: AbortSignal,
+  approve: (action: ReturnType<typeof mcpApproval>) => Promise<boolean>): Promise<ToolReply> {
   signal.throwIfAborted();
   const enabled = hub.list().filter(server => server.enabled);
   if (name === "pi.mcp.list") {
@@ -92,9 +106,7 @@ export async function invokeMcpBridge(hub: PiMcpHub, approvals: ChatApprovals, r
   const params = parsed as Obj;
   const blocked = mcpArgumentDenial(params);
   if (blocked) return denied(blocked);
-  const decision = await approvals.gate({ run, tool: name, summary: `调用私有 MCP 工具 ${toolName}`,
-    parameters: { serverId, toolName }, signal });
-  if (!decision.approved) return denied("owner_denied");
+  if (!await approve(mcpApproval(args))) return denied("owner_denied");
   signal.throwIfAborted();
   try {
     return safeResult(await hub.callTool(serverId, toolName, params, signal));

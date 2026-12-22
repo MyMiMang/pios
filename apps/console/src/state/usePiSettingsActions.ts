@@ -193,13 +193,17 @@ export function usePiSettingsActions({
 
   useEffect(() => {
     if (!pi || !initialized) {
+      setWorkspaceDir(null);
+      setPiMcpServers([]);
       setPrompts([]);
       setDepartmentWorkspaces({});
       return;
     }
+    void refreshWorkspaceDir();
+    void refreshPiMcp();
     void refreshPrompts();
     void refreshDepartmentWorkspaces();
-  }, [pi, initialized, refreshPrompts, refreshDepartmentWorkspaces]);
+  }, [pi, initialized, refreshWorkspaceDir, refreshPiMcp, refreshPrompts, refreshDepartmentWorkspaces]);
 
   const savePrompt = useCallback(async (input: PromptTemplateInput): Promise<ActionResult<PromptTemplateView>> => {
     if (!pi) return { ok: false, message: "当前环境暂不支持保存提示词模板。" };

@@ -128,37 +128,14 @@ export function SettingsGeneralPanel({
             onClick={() => onToggleToolSwitch("hostControl")}
           />
         </div>
-        <div className="set-row">
+        <div className="set-row" data-permissions-unified-hint="true">
           <div>
-            <div className="set-row-name">往外发邮件或消息前必须问我</div>
-            <div className="set-row-desc">防止任何小组自作主张对外发送消息，即使开启完整访问权限也会先等你确认。</div>
+            <div className="set-row-name">全局执行权限说明</div>
+            <div className="set-row-desc">
+              文件修改、命令执行与外发确认统一由上方「全局执行权限（标准确认 / 完全权限）」控制：标准模式逐项征求同意；开启完全权限后常规本地操作自动放行，对外发邮件与项目硬约束仍会先等你确认。
+            </div>
           </div>
-          <button
-            type="button"
-            className="switch-btn"
-            role="switch"
-            data-tool-switch="askBeforeOutbound"
-            aria-checked={settings.askBeforeOutbound}
-            disabled={toolSwitchDisabled}
-            aria-label="外发前先问我"
-            onClick={() => onToggleToolSwitch("askBeforeOutbound")}
-          />
-        </div>
-        <div className="set-row">
-          <div>
-            <div className="set-row-name">修改原文件前必须问我</div>
-            <div className="set-row-desc">默认另存新文件；确需改动电脑里的原件时，必须先征得你同意。</div>
-          </div>
-          <button
-            type="button"
-            className="switch-btn"
-            role="switch"
-            data-tool-switch="askBeforeEditFile"
-            aria-checked={settings.askBeforeEditFile}
-            disabled={toolSwitchDisabled}
-            aria-label="改原件前先问我"
-            onClick={() => onToggleToolSwitch("askBeforeEditFile")}
-          />
+          <span className="tag">统一管控</span>
         </div>
       </section>
 

@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { CompanyError, type CompanyStore } from "../../packages/company/src/index.ts";
-import type { ChatLane, DepartmentId, InboxMessage, MessageInput, MissionId, Run, RunId } from "../../packages/contracts/src/index.ts";
+import type { ChatLane, DepartmentId, InboxMessage, MessageInput, MissionId, RoleId, RoleVersion, Run, RunId, TeamDispatchInput } from "../../packages/contracts/src/index.ts";
+import { safeErrorText, schema } from "./chat-tools-format.ts";
 import { validateArguments, type Obj, type RunContext, type ToolDefinition, type ToolReply } from "../../packages/runtime/src/index.ts";
 import type { createAsyncWork } from "./async-work.ts";
-import { schema } from "./chat-tools-format.ts";
 import type { MissionWorkspacesService } from "./mission-workspaces.ts";
 
 const str = (maxLength: number) => ({ type: "string", minLength: 1, maxLength });
@@ -12,6 +12,11 @@ const reasons = ["new_domain", "cross_department", "staffing", "complex_analysis
 const signals = ["failure", "blocker", "friction"] as const;
 const categories = ["operation", "experience", "design"] as const;
 const criterion = { id: str(80), requirement: str(1000), check: str(1000) };
+const array = (items: Obj, minItems = 0) => ({ type: "array", minItems, maxItems: 30, items });
+const planFields = { title: str(120), goal: str(3000), hardConstraints: array(str(1000)), acceptance: array(schema(criterion), 1) };
+const subtask = { key: str(80), roleId: str(100), title: str(120), instructions: str(5000),
+  criteriaIds: array(str(80), 1), dependsOn: array(str(80)), toolCaps: array(str(100)) };
+const teamDispatch = "pi.team.dispatch", teamStatus = "pi.team.status";
 const definition = (name: string, description: string, props: Obj, required?: string[]): ToolDefinition =>
   ({ name, description, inputSchema: schema(props, required) });
 const definitions = [
@@ -30,6 +35,10 @@ const definitions = [
     acceptance: { type: "array", minItems: 1, maxItems: 30, items: schema(criterion, ["id", "requirement", "check"]) },
     taskTitle: str(120), taskInstructions: str(5000), workspaceDir: str(1024),
   }, ["departmentId", "title", "goal", "hardConstraints", "acceptance", "taskTitle", "taskInstructions"]),
+  definition(teamDispatch, "只给本组在岗专员创建实际项目与子任务。criteriaIds 要覆盖全部验收项，dependsOn 使用同批子任务的 key。先核实工作目录与角色；返回成功后才算派出。", {
+    ...planFields, subtasks: array(schema(subtask, ["key", "roleId", "title", "instructions", "criteriaIds"]), 1),
+  }),
+  definition(teamStatus, "查看本组项目、子任务、正在执行的岗位和待确认审批。", {}),
   definition("pi.diagnosis.record", "记录真实失败、阻塞或摩擦；大脑应区分运营、经验和设计，设计问题须提交待审核建议。", {
     signal: enumeration(...signals), category: enumeration(...categories), summary: str(1000),
     targetRunId: str(100), proposalTitle: str(120), proposalSuggestion: str(1000),
@@ -56,18 +65,90 @@ function items<T>(value: unknown, map: (v: unknown) => T): T[] {
   return value.map(map);
 }
 
+export function teamProjectStatus(store: CompanyStore, dept: DepartmentId, includeCompleted = false) {
+  return store.teamMissionIds(dept, includeCompleted).slice(0, includeCompleted ? 40 : 20).map(id => {
+    const { root, tasks, runs, approvals, heartbeats, dependencies } = store.getMissionTree(id);
+    const team = tasks.filter(t => t.departmentId === dept);
+    const ids = new Set(team.map(t => t.id));
+    const live = runs.flatMap(r => r.target.kind === "task" && ids.has(r.target.taskId) &&
+      ["queued", "running", "waiting_approval", "draining"].includes(r.state) ? [{ runId: r.id, taskId: r.target.taskId,
+        roleId: r.roleId, state: r.state, phase: heartbeats.find(b => b.runId === r.id)?.phase ?? null }] : []);
+    return { id, title: root.title, state: root.controlState, resultArtifactId: root.resultArtifactId,
+      tasks: team.map(t => ({ id: t.id, parentTaskId: t.parentTaskId, roleId: t.effectiveOwnerRoleId,
+        title: t.spec.title, state: t.state, resultArtifactId: t.resultArtifactId })),
+      dependencies: dependencies.filter(d => ids.has(d.prerequisite) && ids.has(d.dependent)), runs: live,
+      approvals: approvals.filter(a => a.state === "pending" && a.taskId && ids.has(a.taskId))
+        .map(a => ({ id: a.id, taskId: a.taskId, kind: a.kind, expiresAt: a.expiresAt, state: a.state })) };
+  });
+}
+
+function projectPlan(args: Obj) {
+  const acceptance = items(args.acceptance, v => {
+    const a = keys(v, Object.keys(criterion));
+    return { id: text(a.id, 80), requirement: text(a.requirement, 1000, true), check: text(a.check, 1000, true) };
+  });
+  if (!acceptance.length || new Set(acceptance.map(a => a.id)).size !== acceptance.length) return bad();
+  return { title: text(args.title, 120), goal: text(args.goal, 3000, true),
+    hardConstraints: items(args.hardConstraints, v => text(v, 1000, true)), acceptance };
+}
+
+export function routeWithWorkspace(store: CompanyStore, workspaces: MissionWorkspacesService | undefined,
+  route: Parameters<CompanyStore["routeStanding"]>[0], message: Parameters<CompanyStore["routeStanding"]>[1],
+  workspaceDir?: string, sourceRunId?: RunId) {
+  const bound = workspaceDir ?? workspaces?.dirForDepartment(route.departmentId, true) ?? null;
+  if (bound !== null && !workspaces) throw new CompanyError("unavailable", "项目目录服务不可用");
+  const full = store.fullAccessState().enabled;
+  const requested = bound === null ? null : workspaces!.validateRequested(bound, full);
+  return store.routeStanding(route, message, workspaces ? root => {
+    workspaces.bindForMission(root.id, root.title, requested, full);
+  } : undefined, sourceRunId);
+}
+
 export function createCoordinationTools(store: CompanyStore, work: ReturnType<typeof createAsyncWork>,
   workspaces: MissionWorkspacesService,
-  controls: { submitMessage(input: MessageInput): InboxMessage; scheduleMission(id: MissionId): void; resolveWorkspaceRoot?(): string }) {
+  controls: { submitMessage(input: MessageInput): InboxMessage; scheduleMission(id: MissionId): void;
+    resolveWorkspaceRoot?(): string; requireStaffModel?(route: RoleVersion["modelRoute"]): void }) {
   const escalated = new Set<RunId>();
   const names = new Set(definitions.map(tool => tool.name));
   function invoke(ctx: RunContext, run: Run, name: string, args: Obj): ToolReply {
-    validateArguments(args);
-    validateArguments(args, 0, true);
-    if (ctx.role.kind !== "executive" || ctx.target.kind !== "chat" || run.target.kind !== "chat" ||
-        run.target.messageId !== ctx.target.messageId) return denied();
+    validateArguments(args, 0, name !== teamDispatch);
+    if (ctx.target.kind !== "chat" || run.target.kind !== "chat" || run.target.messageId !== ctx.target.messageId) return denied();
     ctx.abortSignal.throwIfAborted();
     const message = store.getMessage(run.target.messageId);
+    if (message.ephemeral || !visible(name, message.chatLane, ctx.role.kind)) return denied();
+    if (name === teamDispatch || name === teamStatus) {
+      const team = store.getRole(ctx.roleId);
+      if (team.kind !== "head" || team.status !== "active") return denied();
+      const dept = store.getDepartmentViews(team.departmentId)[0];
+      if (!dept || dept.head.id !== team.id || dept.lifecycle !== "active") return denied();
+      if (name === teamStatus) {
+        keys(args, []);
+        return { value: { ok: true, departmentId: dept.id, projects: teamProjectStatus(store, dept.id, true) } };
+      }
+      try {
+        keys(args, [...Object.keys(planFields), "subtasks"]);
+        const full = store.fullAccessState().enabled;
+        const bound = workspaces.dirForDepartment(dept.id, true);
+        if (!bound) throw new CompanyError("conflict", "本组尚未绑定工作目录");
+        const workspaceDir = workspaces.validateRequested(bound, full);
+        const subtasks: TeamDispatchInput["subtasks"] = items(args.subtasks, item => {
+          const s = keys(item, Object.keys(subtask)), roleId = text(s.roleId, 100) as RoleId;
+          const worker = dept.specialists.find(p => p.id === roleId && p.status === "active");
+          if (!worker) throw new CompanyError("denied", "只能派给本组在岗专员");
+          controls.requireStaffModel?.(worker.profile.modelRoute);
+          return { key: text(s.key, 80), roleId, title: text(s.title, 120), instructions: text(s.instructions, 5000, true),
+            criteriaIds: items(s.criteriaIds, v => text(v, 80)),
+            ...(s.dependsOn !== undefined ? { dependsOn: items(s.dependsOn, v => text(v, 80)) } : {}),
+            ...(s.toolCaps !== undefined ? { toolCaps: items(s.toolCaps, v => text(v, 100)) } : {}) };
+        });
+        const { root, parent, subtasks: assigned, created } = store.dispatchTeam(run.id, { ...projectPlan(args), subtasks }, root => {
+          workspaces.bindForMission(root.id, root.title, workspaceDir, full);
+        });
+        controls.scheduleMission(root.id);
+        return { value: { ok: true, created, projectId: root.id, taskId: parent.id,
+          workspaceDir: workspaces.dirForMission(root.id), subtasks: assigned.map(t => ({ taskId: t.id, roleId: t.ownerRoleId })) } };
+      } catch (error) { return { value: { ok: false, error: safeErrorText(error) } }; }
+    }
     const { segmentId } = message;
     switch (name) {
       case "pi.async_task.start": {
@@ -118,32 +199,20 @@ export function createCoordinationTools(store: CompanyStore, work: ReturnType<ty
         keys(args, ["departmentId", "title", "goal", "hardConstraints", "acceptance", "taskTitle", "taskInstructions", "workspaceDir"]);
         const departmentId = text(args.departmentId, 100) as DepartmentId;
         if (!store.getDepartmentViews().some(d => d.id === departmentId && d.kind === "standing" && d.lifecycle === "active")) return denied();
-        const title = text(args.title, 120);
-        const goal = text(args.goal, 3000, true);
-        const hardConstraints = items(args.hardConstraints, v => text(v, 1000, true));
-        const acceptance = items(args.acceptance, v => {
-          const a = keys(v, Object.keys(criterion));
-          return { id: text(a.id, 80), requirement: text(a.requirement, 1000, true), check: text(a.check, 1000, true) };
-        });
-        if (!acceptance.length || new Set(acceptance.map(a => a.id)).size !== acceptance.length) return bad();
-        const task = { title: text(args.taskTitle, 120), instructions: text(args.taskInstructions, 5000, true), criteriaIds: acceptance.map(a => a.id) };
-        const dir = optional(args.workspaceDir, 1024);
-        const fullAccess = store.fullAccessState().enabled;
-        let requested = dir === undefined ? null : workspaces.validateRequested(dir, fullAccess);
-        if (requested === null) {
-          const deptDir = workspaces.dirForDepartment?.(departmentId) ?? null;
-          if (deptDir) {
-            try { requested = workspaces.validateRequested(deptDir, fullAccess); }
-            catch { requested = null; }
-          }
-        }
-        const routed = store.routeStanding({ kind: "standing", departmentId, mission: { title, goal, hardConstraints,
-          acceptance, assignments: [{ department: { reuse: departmentId }, task }] } }, { clientId: `standing-route-${randomUUID()}`, content: goal, segmentId });
-        if (!routed.mission) throw new CompanyError("integrity_error", "Standing route did not create a mission");
-        const projectId = routed.mission.id;
-        const workspace = workspaces.bindForMission(projectId, title, requested, fullAccess);
-        controls.scheduleMission(projectId);
-        return { value: { ok: true, route: "standing", projectId, departmentId, title, messageId: routed.message.id, workspaceDir: workspace.projectDir } };
+        const plan = projectPlan(args);
+        const task = { title: text(args.taskTitle, 120), instructions: text(args.taskInstructions, 5000, true),
+          criteriaIds: plan.acceptance.map(a => a.id) };
+        try {
+          const routed = routeWithWorkspace(store, workspaces, { kind: "standing", departmentId,
+            mission: { ...plan, assignments: [{ department: { reuse: departmentId }, task }] } },
+          { clientId: message.clientId, content: message.content, segmentId, attachments: message.attachments,
+            ...(message.importedFiles ? { importedFiles: message.importedFiles } : {}) }, optional(args.workspaceDir, 1024), run.id);
+          if (!routed.mission) throw new CompanyError("integrity_error", "Standing route did not create a mission");
+          const projectId = routed.mission.id;
+          controls.scheduleMission(projectId);
+          return { value: { ok: true, route: "standing", projectId, departmentId, title: routed.mission.title,
+            messageId: routed.message.id, workspaceDir: workspaces.dirForMission(projectId) } };
+        } catch (error) { return { value: { ok: false, error: safeErrorText(error) } }; }
       }
       case "pi.diagnosis.record": {
         keys(args, ["signal", "category", "summary", "targetRunId", "proposalTitle", "proposalSuggestion"]);
@@ -157,6 +226,10 @@ export function createCoordinationTools(store: CompanyStore, work: ReturnType<ty
       default: return bad();
     }
   }
-  return { definitions, names, visible: (name: string, lane?: ChatLane) => name !== escalation || lane !== "brain",
-    invoke, finishRun: (id: RunId) => { escalated.delete(id); } };
+  function visible(name: string, lane?: ChatLane, role: RoleVersion["kind"] = "executive") {
+    if (name === teamDispatch || name === teamStatus) return role === "head";
+    return role === "executive" && (name !== escalation || lane !== "brain") &&
+      (name !== "pi.standing.route" || lane !== "brain") && (name !== "pi.diagnosis.record" || lane !== "front");
+  }
+  return { definitions, names, visible, invoke, finishRun: (id: RunId) => { escalated.delete(id); } };
 }

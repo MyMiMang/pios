@@ -1,9 +1,10 @@
 import type {
-  ArtifactId, MessageId, MessageResult, MissionInput, ModelReceipt, RunId, RunOutput,
+  ArtifactId, InboxMessage, MessageId, MessageResult, Mission, MissionInput, MissionSupplementReceipt, ModelReceipt,
+  Run, RunId, RunOutput,
 } from "../../contracts/src/index.ts";
 import { currentRun } from "./access.ts";
-import { all, change, decode, emit, find, input, json, now, num, optional, requireThat, str, type Ledger, type Row } from "./ledger.ts";
-import { message, runRow } from "./records.ts";
+import { all, change, decode, emit, find, input, json, now, num, one, optional, requireThat, str, type Ledger, type Row } from "./ledger.ts";
+import { message, messageRow, mission, runRow } from "./records.ts";
 import { completeMission } from "./reviews.ts";
 import { finishRun, succeed } from "./runs.ts";
 import { openMission } from "./tasks.ts";
@@ -36,10 +37,75 @@ function checkedReceipt(receipt: ModelReceipt) {
   return receipt;
 }
 
+const supplementEvents = `SELECT e.* FROM events e JOIN inbox_messages m ON m.id=e.entity_id
+  WHERE e.kind='mission.supplement' AND e.entity_type='message'`;
+
+function supplementReceipt(row: Row): MissionSupplementReceipt {
+  const { epoch, revision } = decode<Pick<MissionSupplementReceipt, "epoch" | "revision">>(row, "payload_json");
+  return {
+    messageId: str(row, "entity_id"), missionId: str(row, "mission_id"), cursor: num(row, "seq"),
+    epoch, revision, text: str(row, "safe_summary"), createdAt: num(row, "created_at"),
+  };
+}
+
+/** The receipt lives in the same immutable transaction as the inbox message; event payloads contain no user text. */
+export function recordMissionSupplement(l: Ledger, msg: InboxMessage) {
+  requireThat(msg.targetMissionId && msg.targetEpoch !== null && !msg.ephemeral, "Project supplement required");
+  const root = mission(l, msg.targetMissionId);
+  requireThat(root.controlState === "active" && root.epoch === msg.targetEpoch, "Project has changed");
+  emit(l, "message", msg.id, 1, "mission.supplement", "已收到补充，已记入项目。", root.id,
+    { epoch: root.epoch, revision: root.rev });
+  return supplementReceipt(one(l, supplementEvents + " AND e.entity_id=?", msg.id));
+}
+
+export function supplementReceiptsInSegment(l: Ledger, segmentId: InboxMessage["segmentId"]) {
+  return all(l, supplementEvents + ` AND m.id IN
+    (SELECT id FROM inbox_messages WHERE segment_id=? ORDER BY rowid DESC LIMIT 100) ORDER BY e.seq`, segmentId)
+    .map(supplementReceipt);
+}
+
+const supplementScope = ` AND e.mission_id=? AND m.target_mission_id=e.mission_id AND m.target_epoch=?
+  AND json_extract(e.payload_json,'$.revision')=?`;
+const supplementReads = `SELECT r.target_id, MAX(json_extract(e.payload_json,'$.through')) AS through
+  FROM events e JOIN runs r ON r.id=e.entity_id
+  WHERE e.kind='mission.supplement_consumed' AND e.entity_type='run' AND e.mission_id=?
+    AND r.mission_epoch=? AND r.state='succeeded'`;
+
+export function missionSupplementState(l: Ledger, root: Mission) {
+  const latest = find(l, supplementEvents + supplementScope + " ORDER BY e.seq DESC LIMIT 1", root.id, root.epoch, root.rev);
+  if (!latest) return undefined;
+  const consumedByTarget: Record<string, number> = {};
+  for (const row of all(l, supplementReads + ` AND (r.target_kind='mission' AND r.target_rev=? OR
+    r.target_kind='task' AND EXISTS (SELECT 1 FROM tasks t WHERE t.id=r.task_id AND t.depth=1
+      AND t.rev=r.target_rev)) GROUP BY r.target_id`, root.id, root.epoch, root.rev)) {
+    consumedByTarget[str(row, "target_id")] = num(row, "through");
+  }
+  return { latestCursor: num(latest, "seq"), consumedByTarget };
+}
+
+export function missionSupplementsForRun(l: Ledger, runId: RunId) {
+  const { run: r, root, task } = currentRun(l, runId);
+  if (!root || !(r.target.kind === "mission" || task?.depth === 1)) return { entries: [], through: null };
+  const targetId = task?.id ?? root.id;
+  const previous = find(l, supplementReads + " AND r.target_id=? AND r.target_rev=? GROUP BY r.target_id",
+    root.id, root.epoch, targetId, r.targetRev);
+  const rows = all(l, `SELECT m.*, c.lane, e.seq AS cursor FROM events e JOIN inbox_messages m ON m.id=e.entity_id
+    LEFT JOIN chat_lanes c ON c.message_id=m.id
+    WHERE e.kind='mission.supplement' AND e.entity_type='message'` + supplementScope + " AND e.seq>? ORDER BY e.seq LIMIT 20",
+  root.id, root.epoch, root.rev, previous ? num(previous, "through") : 0);
+  const entries = rows.map(row => ({ cursor: num(row, "cursor"), message: messageRow(row) }));
+  return { entries, through: entries.at(-1)?.cursor ?? null };
+}
+
+function recordSupplementRead(l: Ledger, r: Run, root: Mission, through: number) {
+  emit(l, "run", r.id, r.attempt, "mission.supplement_consumed", "本轮已收到项目补充", root.id, { through });
+}
+
 /** Commit the user-visible response and the true domain transition together, never from a stale callback. */
-export function settleModelRun(l: Ledger, runId: RunId, output: { text: string; receipt: ModelReceipt }, decision: Disposition) {
+export function settleModelRun(l: Ledger, runId: RunId,
+  output: { text: string; receipt: ModelReceipt; supplementThrough?: number | null }, decision: Disposition) {
   const { run: r, task, root } = currentRun(l, runId);
-  const messageId = r.target.kind === "chat" ? r.target.messageId : null;
+  let messageId = r.target.kind === "chat" ? r.target.messageId : null;
   const receipt = checkedReceipt(output.receipt);
   input(typeof output.text === "string" && output.text.length <= 262144 && Number.isSafeInteger(receipt.calls) &&
     receipt.calls >= 1 && receipt.calls <= 32 && receipt.calls === receipt.observations.length);
@@ -48,20 +114,35 @@ export function settleModelRun(l: Ledger, runId: RunId, output: { text: string; 
     selected.thinking === r.modelSnapshot.thinking && selected.fast === r.modelSnapshot.fast &&
     fast.requested === selected.fast && sent.provider === selected.provider && (!fast.dispatched || fast.requested),
   "Mismatched runtime receipt");
+  const { supplementThrough } = output;
+  if (supplementThrough != null) {
+    input(Number.isSafeInteger(supplementThrough) && supplementThrough > 0);
+    requireThat(root && (r.target.kind === "mission" || task?.depth === 1) &&
+      find(l, supplementEvents + supplementScope + " AND e.seq=?", root.id, root.epoch, root.rev, supplementThrough),
+    "Invalid project supplement cursor");
+    recordSupplementRead(l, r, root, supplementThrough);
+  }
   let missionId = r.missionId;
   switch (decision.type) {
     case "open":
       missionId = openMission(l, r.id, decision.project).id;
       break;
-    case "complete":
-      completeMission(l, r.id, decision.result);
+    case "complete": {
+      requireThat(root && r.target.kind === "mission", "Not a project executive attempt");
+      const pending = missionSupplementState(l, root);
+      const read = Math.max(pending?.consumedByTarget[root.id] ?? 0, supplementThrough ?? 0);
+      if (pending && pending.latestCursor > read) {
+        succeed(l, r);
+        emit(l, "run", r.id, r.attempt, "mission.review_deferred", "验收期间收到补充，等待重新验收", root.id);
+      } else messageId = completeMission(l, r.id, decision.result).sourceMessageId;
       break;
+    }
     case "yield": {
       requireThat(root && (task?.depth === 1 || r.target.kind === "mission"), "Not a supervising attempt");
       const clause = task ? "parent_task_id=?" : "depth=1 AND mission_id=?";
       const escalated = find(l, `SELECT 1 FROM events WHERE mission_id=? AND entity_type='incident'
         AND kind='incident.escalated' AND json_extract(payload_json,'$.actorRunId')=?`, root.id, r.id);
-      requireThat(escalated || find(l, "SELECT 1 FROM tasks WHERE " + clause + " AND state NOT IN ('review','passed','cancelled')",
+      requireThat(supplementThrough != null || escalated || find(l, "SELECT 1 FROM tasks WHERE " + clause + " AND state NOT IN ('review','passed','cancelled')",
         task?.id ?? root.id), "Cannot wait without work");
       // Do not hold a slot, a CLI process, or an account while children work.
       if (task) change(l, "UPDATE tasks SET state='queued' WHERE id=? AND rev=? AND state='running'", task.id, task.rev);
@@ -78,7 +159,7 @@ export function settleModelRun(l: Ledger, runId: RunId, output: { text: string; 
   const at = now(l);
   change(l, "INSERT INTO run_outputs VALUES(?,?,?,?,?,?)", runId, messageId, missionId, output.text, json(receipt), at);
   emit(l, "run", runId, r.attempt, "run.output", "已收到模型回执", missionId, { messageId, calls: receipt.calls });
-  return { runId, messageId, missionId, ...output, createdAt: at };
+  return { runId, messageId, missionId, text: output.text, receipt, createdAt: at };
 }
 
 export function outputRow(row: Row): RunOutput {
@@ -89,7 +170,9 @@ export function outputRow(row: Row): RunOutput {
 }
 export function getMessageResult(l: Ledger, id: MessageId): MessageResult {
   message(l, id);
+  const ack = find(l, supplementEvents + " AND e.entity_id=?", id);
   return {
+    ...(ack ? { supplementReceipt: supplementReceipt(ack) } : {}),
     runs: all(l, "SELECT * FROM runs WHERE message_id=? ORDER BY attempt", id).map(runRow),
     outputs: all(l, "SELECT * FROM run_outputs WHERE message_id=? ORDER BY rowid", id).map(outputRow),
   };

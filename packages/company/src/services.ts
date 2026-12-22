@@ -3,7 +3,7 @@ import { chatTargets, chatHistory } from "./chat-directory.ts";
 import { listDiagnoses, reviewDiagnosis, submitDiagnosis } from "./diagnoses.ts";
 import { ownerResolveIncident, ownerRetryTask, ownerSwitchModelAndRetry } from "./owner-supervision.ts";
 import { routeStanding } from "./route-standing.ts";
-import type { ApprovalRequest, LearningPolicy, MessageInput, MissionId, RunId, RunInput } from "../../contracts/src/index.ts";
+import type { ApprovalRequest, DepartmentId, LearningPolicy, MessageInput, MissionId, RunId, RunInput } from "../../contracts/src/index.ts";
 import { consumeApproval, createApproval, expireDue, respondApproval } from "./approvals.ts";
 import { exportArtifact, metadata, readArtifactSegment, reviseDeliverable, submitArtifact, verifyArtifact } from "./artifacts.ts";
 import { cancelMission, confirmEffects, markRunDrained, pauseMission, resumeMission } from "./control.ts";
@@ -12,12 +12,12 @@ import { clearHeartbeat, escalateIncident, listActiveHeartbeats, listIncidents, 
 import { learningLedger } from "./learning-ledger.ts";
 import { expireTrials } from "./trials.ts";
 import { hasRunningInSegment, hasSegment, receive, selectSegment, submitMessage, turnPage } from "./inbox.ts";
-import { all, find, read, requireThat, str, write, type Ledger } from "./ledger.ts";
+import { all, read, requireThat, str, write, type Ledger } from "./ledger.ts";
 import {
   archiveDepartment, configureExecutive, initializeCompany, publishRoleVersion, retireRole, setAllowedModels,
   ownerCreateDepartment, ownerUpdateDepartment, ownerHireRole, ownerUpdateRole, ownerRetireRole, ownerArchiveDepartment,
 } from "./organization.ts";
-import { getMessageResult, settleModelRun } from "./outputs.ts";
+import { getMessageResult, missionSupplementsForRun, recordMissionSupplement, settleModelRun } from "./outputs.ts";
 import { fullAccessState, setFullAccess } from "./permissions.ts";
 import { company, message, mission, role, task, run, version } from "./records.ts";
 import { completeMission, reviewTask } from "./reviews.ts";
@@ -25,7 +25,7 @@ import { requestRevision, revisionSource } from "./revisions.ts";
 import { askTool, beginTool, browserView, endTool, recordBrowser, scenes, setToolsPolicy, toolsPolicy } from "./tools.ts";
 import { dispatchRun, failRun, finishRun, getTargetFailureCount, isRunCircuitOpen, queueRun, saveCheckpoint } from "./runs.ts";
 import { cancelSubtask, reassignTask, retryTask, switchRoleModelAndRetry } from "./supervision.ts";
-import { addDependency, assignDepartment, openMission, staffAndAssign } from "./tasks.ts";
+import { addDependency, assignDepartment, dispatchTeam, openMission, staffAndAssign } from "./tasks.ts";
 import { getConsoleSnapshot, getDepartmentViews, getEventsAfter, getMissionTree, listArtifacts, listSegmentMessages } from "./views.ts";
 
 function startRun(l: Ledger, request: RunInput) {
@@ -54,6 +54,13 @@ export function services(base: Ledger) {
   return {
     chatRoutes: query(chatRoutes), setChatRoutes: command(setChatRoutes),
     chatTargets: query(chatTargets), chatHistory: query(chatHistory), routeStanding: command(routeStanding),
+    dispatchTeam: command(dispatchTeam),
+    teamMissionIds: query((ledger, dept: DepartmentId, includeCompleted = false) => all(ledger, `
+      SELECT id FROM missions m WHERE EXISTS (SELECT 1 FROM tasks t WHERE t.mission_id=m.id AND t.depth=1 AND t.department_id=?)
+      AND (m.control_state NOT IN ('completed','cancelled') OR (?=1 AND m.id IN (
+        SELECT r.id FROM missions r WHERE r.control_state='completed' AND EXISTS (
+          SELECT 1 FROM tasks t WHERE t.mission_id=r.id AND t.depth=1 AND t.department_id=?)
+        ORDER BY r.rowid DESC LIMIT 20))) ORDER BY m.rowid DESC`, dept, Number(includeCompleted), dept).map(row => str<MissionId>(row, "id"))),
     listDiagnoses: query(listDiagnoses), reviewDiagnosis: command(reviewDiagnosis), submitDiagnosis: command(submitDiagnosis),
     ownerRetryTask: command(ownerRetryTask), ownerSwitchModelAndRetry: command(ownerSwitchModelAndRetry),
     ownerResolveIncident: command(ownerResolveIncident),
@@ -64,14 +71,10 @@ export function services(base: Ledger) {
     },
     acceptMessage: command((ledger, data: MessageInput) => {
       const { message, created } = receive(ledger, data);
-      // A question starts no work, but is still bound to this epoch. Do not admit a new
-      // blocker once the executive has claimed the final review; the whole receipt rolls back.
-      if (created && message.targetMissionId) requireThat(!find(ledger,
-        "SELECT 1 FROM runs WHERE mission_id=? AND target_kind='mission' AND state IN ('queued','running','waiting_approval')",
-        message.targetMissionId), "Executive is currently reviewing this project", "busy");
-      // Retrying an old receipt is a read, including a pre-runtime message with no attempt.
-      const queued = created ? queueRun(ledger, { kind: "chat", messageId: message.id }) : null;
-      return { message, queued };
+      // Idempotent replays neither schedule work nor append a second receipt.
+      const supplement = created && message.targetMissionId ? recordMissionSupplement(ledger, message) : null;
+      const queued = created && !message.targetMissionId ? queueRun(ledger, { kind: "chat", messageId: message.id }) : null;
+      return { message, queued, supplement };
     }),
     requestRevision: command(requestRevision), revisionSource: query(revisionSource),
     toolsPolicy: query(toolsPolicy), setToolsPolicy: command(setToolsPolicy), scenes: query(scenes),
@@ -97,7 +100,8 @@ export function services(base: Ledger) {
       queued: all(ledger, "SELECT id FROM runs WHERE state='queued' ORDER BY rowid").map(row => str<RunId>(row, "id")),
       // Match the normal wakeup boundary: only projects handed off to this runtime, or with a durable attempt.
       missions: all(ledger, `SELECT m.id FROM missions m WHERE m.control_state='active' AND
-        (EXISTS (SELECT 1 FROM run_outputs o WHERE o.mission_id=m.id AND
+        (EXISTS (SELECT 1 FROM events e WHERE e.mission_id=m.id AND e.kind='mission.workspace_ready') OR
+         EXISTS (SELECT 1 FROM run_outputs o WHERE o.mission_id=m.id AND
           (o.message_id=m.source_message_id OR o.message_id IS NULL)) OR
          EXISTS (SELECT 1 FROM runs r WHERE r.mission_id=m.id AND r.target_kind!='chat'))
         ORDER BY m.rowid`).map(row => str<MissionId>(row, "id")),
@@ -117,6 +121,7 @@ export function services(base: Ledger) {
     exportArtifact: query(exportArtifact), getArtifact: query(metadata),
     listArtifacts: query(listArtifacts),
     settleModelRun: command(settleModelRun), getMessageResult: query(getMessageResult),
+    missionSupplementsForRun: query(missionSupplementsForRun),
     getCompany: query(company), getMission: query(mission), getTask: query(task),
     getRole: query(role), getRoleVersion: query(version), getMessage: query(message), getRun: query(run),
     getConsoleSnapshot: query(getConsoleSnapshot), getDepartmentViews: query(getDepartmentViews),

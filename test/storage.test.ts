@@ -136,8 +136,19 @@ test("WAL、UTC、外键实际拒绝非法写入；重复迁移不增行且保�
   const second = openCompany(f);
   try {
     const rows = second.db.prepare("SELECT * FROM schema_migrations ORDER BY version").all();
-    assert.deepEqual(rows.map(r => r.version), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
-    assert.equal(rows[0]?.checksum, "82a9b3e73843acd1afd0fb3dd5ef997388c9f02241ed71462be0ae2552ca1860");
+    assert.deepEqual(rows.map(r => r.version), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    // Frozen released v1–v9 checksums in order, independent of the migration implementation.
+    assert.deepEqual(rows.slice(0, 9).map(r => r.checksum), [
+      "82a9b3e73843acd1afd0fb3dd5ef997388c9f02241ed71462be0ae2552ca1860",
+      "77a93a0add78df17561dc60d2528c266ba58518573dd3264ed3568a28e091708",
+      "61be947484ad47a6120cb83b885ff5c877af09f9d1994d67539138ffe5944b82",
+      "443f99b3060b92f72094ffa72ed386b24668026b754805e66a2ebcf28b1a99f7",
+      "25b590af20b901a4cdce821dffbfecb7cb62423e22718b5106bb1518a611aecc",
+      "1c02ed517fe933f81b2f665f8e0dd4dc3dfb8a890b53ef84e754a762f673a128",
+      "6dec2d0237feaf0d76a8566ad60811c424d4b465ff8b4e3e660cd8bf21a19123",
+      "6238de281684aa9031c19aea8612c75d7b36ca87c2f878f0d3cb0ed4b36d4a98",
+      "245b77fe16cfb737ef55f0769c48a381feff983134dc597167c817d9a27f1af6",
+    ]);
     assert.equal(rows[0]?.applied_at, timestamp);
     assert.equal(second.instanceId, first.instanceId);
     assert.notEqual(second.bootId, first.bootId);
@@ -147,7 +158,7 @@ test("WAL、UTC、外键实际拒绝非法写入；重复迁移不增行且保�
 
 test("拒绝未知版本、校验和漂移、身份漂移与缺失初始表，错误后能释放写锁", t => {
   for (const change of [
-    "INSERT INTO schema_migrations VALUES(10,'bad',0)", "UPDATE schema_migrations SET checksum='bad'",
+    "INSERT INTO schema_migrations VALUES(11,'bad',0)", "UPDATE schema_migrations SET checksum='bad'",
     "UPDATE installation SET instance='bad'", "DROP TABLE installation",
   ]) {
     const f = fixture(t);

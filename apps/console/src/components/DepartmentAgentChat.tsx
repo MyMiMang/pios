@@ -1,26 +1,30 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import type {
-  ConsoleSnapshot, ImportedFileRef, ImportedFileSummary, MessageResult,
-  RoleView, RunId,
+  ArtifactId, ConsoleSnapshot, DepartmentView, ImportedFileRef, ImportedFileSummary,
+  MessageResult, MissionId, MissionTree, ModelPick, RoleId, RoleView, RunId,
 } from "@pios/contracts";
 import { mergeAgentChatTurns } from "../api/agent-chat-merge.ts";
-import { buildRunDiagnosticSummary, resolveAttachmentFallbackPrompt } from "../api/chat-format.ts";
+import type { ChannelOption } from "../api/catalog.ts";
+import { filterDirectChatApprovals } from "../api/chat-approvals-filter.ts";
+import { buildRunDiagnosticSummary } from "../api/chat-format.ts";
 import {
-  buildQuotedDraft, composeQuotedPrompt, copyPlainText, findAnchorHref, formatMessageClock,
+  buildQuotedDraft, copyPlainText, findAnchorHref, formatMessageClock,
   formatMessageFullTime, getSelectionBeforeRightClick, shouldAllowNativeContextMenu,
   type ContextMenuPoint, type MessageContextMenuRequest, type QuotedMessageDraft,
 } from "../api/context-menu.ts";
 import type { ChatHistoryEntry } from "../api/coordination-client.ts";
-import { toImportedFileRef } from "../api/tools-admin-format.ts";
+import type { TeamProvisionDraft } from "../api/team-templates.ts";
 import type { StreamDraft, ToolTraceEntry } from "../api/types.ts";
 import type { CoordinationActions } from "../state/useCoordinationState.ts";
-import type { Phase3Actions } from "../state/usePhase3Actions.ts";
+import type { PermissionsActions } from "../state/usePermissionsActions.ts";
+import { makeDirectSendKey, type Phase3Actions } from "../state/usePhase3Actions.ts";
 import type { PiSessionActions } from "../state/usePiSessionActions.ts";
-import { isImeEvent, useImeGuard } from "../utils/ime.ts";
+import { ChatApprovalInline } from "./ChatApprovalInline.tsx";
 import { ChatErrorBubble, ModelReceiptBar, ThinkingIndicator } from "./ChatCards.tsx";
-import { ChatImageBar, useChatImageUpload } from "./ChatImageBar.tsx";
-import { ChatQuoteBanner, MessageFooterBar, UserMessageBubble } from "./ChatMessageQuote.tsx";
-import { ClipIcon, StopIcon } from "./Icons.tsx";
+import { useChatImageUpload } from "./ChatImageBar.tsx";
+import { MessageFooterBar, UserMessageBubble } from "./ChatMessageQuote.tsx";
+import { DepartmentAgentComposer } from "./DepartmentAgentComposer.tsx";
+import { DepartmentMissionBanner } from "./DepartmentMissionBanner.tsx";
 import { MarkdownText } from "./MarkdownText.tsx";
 import { PixelCatAvatar } from "./PixelCatAvatar.tsx";
 import { ToolTraceBlock } from "./ToolTraceBlock.tsx";
@@ -34,14 +38,25 @@ interface DepartmentAgentChatProps {
   readonly displayName: string;
   readonly modelLabel: string;
   readonly departmentArchived: boolean;
+  readonly department?: DepartmentView | null | undefined;
   readonly snapshot: ConsoleSnapshot;
+  readonly missionTrees?: Readonly<Record<string, MissionTree>> | undefined;
+  readonly completedMissionTrees?: Readonly<Record<string, MissionTree>> | undefined;
   readonly messageResults?: Readonly<Record<string, MessageResult>> | undefined;
   readonly streams: readonly StreamDraft[];
   readonly toolTraces?: readonly ToolTraceEntry[] | undefined;
   readonly initialHistory?: readonly ChatHistoryEntry[] | undefined;
+  readonly channels?: readonly ChannelOption[] | undefined;
+  readonly fallbackModel?: ModelPick | undefined;
   readonly coordination?: CoordinationActions | undefined;
   readonly piSession?: PiSessionActions | undefined;
+  readonly permissions?: PermissionsActions | undefined;
+  readonly workspaceDir?: string | null | undefined;
+  readonly isDepartmentWorkspace?: boolean | undefined;
   readonly phase3: Phase3Actions;
+  readonly onOpenTeamPlan?: ((draft: TeamProvisionDraft) => void) | undefined;
+  readonly onSelectRole?: ((roleId: RoleId) => void) | undefined;
+  readonly onGoFiles?: ((missionId: MissionId, artifactId?: ArtifactId | null) => void) | undefined;
   readonly onImportLocalFile?: ((file: File) => Promise<ImportedFileSummary | null>) | undefined;
   readonly onRemoveImport?: ((id: string, name?: string) => Promise<boolean>) | undefined;
   readonly onShowToast?: ((msg: string) => void) | undefined;
@@ -57,34 +72,44 @@ export function DepartmentAgentChat({
   displayName,
   modelLabel,
   departmentArchived,
+  department = null,
   snapshot,
+  missionTrees,
+  completedMissionTrees,
   messageResults,
   streams,
   toolTraces = [],
   initialHistory = [],
+  channels,
+  fallbackModel,
   coordination,
   piSession,
+  permissions,
+  workspaceDir,
+  isDepartmentWorkspace = false,
   phase3,
+  onOpenTeamPlan,
+  onSelectRole,
+  onGoFiles,
   onImportLocalFile,
   onRemoveImport,
   onShowToast,
   onMessageContextMenu,
 }: DepartmentAgentChatProps) {
-  const [text, setText] = useState("");
   const [quotedDraft, setQuotedDraft] = useState<QuotedMessageDraft | null>(null);
   const [history, setHistory] = useState<readonly ChatHistoryEntry[]>(initialHistory);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [pendingDocs, setPendingDocs] = useState<readonly ImportedFileSummary[]>([]);
   const feedRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const stickBottomRef = useRef(true);
-  const ime = useImeGuard();
 
   const canChat = mode === "brain" || (role.status === "active" && !departmentArchived);
-  const sending = phase3.directSendingRoleId === role.id;
+  const sendKey = makeDirectSendKey(role.id, mode === "brain" ? "brain" : undefined);
+  const sending = Boolean(phase3.directSendingKeys?.has(sendKey));
   const targetKey = mode === "brain" ? `brain:${snapshot.company.segmentId}` : `role:${role.id}`;
   const prevTargetKeyRef = useRef(targetKey);
+  const loadedTargetKeyRef = useRef<string | null>(initialHistory.length > 0 ? targetKey : null);
 
   const attachDocs = useCallback((saved: readonly ImportedFileSummary[]) => {
     setPendingDocs(prev => {
@@ -102,40 +127,52 @@ export function DepartmentAgentChat({
 
   const loadAgentHistory = coordination?.loadAgentHistory;
   const refreshToolTraces = coordination?.refreshToolTraces;
+  const completedMissionCount = snapshot.completedMissions?.length ?? 0;
+  const messageResultsSig = useMemo(() => {
+    if (!messageResults) return "";
+    return Object.entries(messageResults)
+      .map(([id, res]) => `${id}:${res.runs.length}:${res.runs.at(-1)?.state ?? ""}:${res.outputs.length}`)
+      .join("|");
+  }, [messageResults]);
 
   useEffect(() => {
     if (!loadAgentHistory || !refreshToolTraces) return;
     let active = true;
-    setHistoryLoading(true);
+    const isInitialForTarget = loadedTargetKeyRef.current !== targetKey;
+    if (isInitialForTarget) setHistoryLoading(true);
     const target = mode === "brain"
       ? ({ kind: "brain" } as const)
       : ({ kind: "role", roleId: role.id } as const);
     void loadAgentHistory(target, snapshot.company.segmentId).then(list => {
-      if (active) setHistory(list);
+      if (active) {
+        loadedTargetKeyRef.current = targetKey;
+        setHistory(list);
+      }
     }).finally(() => {
       if (active) setHistoryLoading(false);
     });
     void refreshToolTraces(role.id);
     return () => { active = false; };
-  }, [loadAgentHistory, refreshToolTraces, mode, role.id, snapshot.company.segmentId, snapshot.replies.length]);
+  }, [
+    loadAgentHistory,
+    refreshToolTraces,
+    mode,
+    role.id,
+    targetKey,
+    snapshot.company.segmentId,
+    snapshot.replies.length,
+    snapshot.running.length,
+    snapshot.missions.length,
+    completedMissionCount,
+    messageResultsSig,
+  ]);
 
   useEffect(() => {
     setQuotedDraft(null);
-  }, [targetKey]);
-
-  useEffect(() => {
-    const el = inputRef.current;
-    if (!el) return;
-    el.style.height = "auto";
-    const h = Math.max(40, Math.min(150, el.scrollHeight));
-    el.style.height = `${h}px`;
-    el.style.overflowY = el.scrollHeight > 150 ? "auto" : "hidden";
-  }, [text]);
-
-  useEffect(() => {
     stickBottomRef.current = true;
     if (prevTargetKeyRef.current !== targetKey) {
       prevTargetKeyRef.current = targetKey;
+      loadedTargetKeyRef.current = null;
       setHistory([]);
     }
   }, [targetKey]);
@@ -174,6 +211,21 @@ export function DepartmentAgentChat({
     return liveRun?.id ?? null;
   }, [mode, role.id, streams, snapshot.running, snapshot.messages, history]);
 
+  const scopedApprovals = useMemo(() => {
+    if (!piSession || piSession.chatApprovals.length === 0) return [];
+    const target = mode === "brain"
+      ? ({ mode: "brain" } as const)
+      : ({ mode: "role", roleId: role.id } as const);
+    return filterDirectChatApprovals(piSession.chatApprovals, target, {
+      snapshot,
+      streams,
+      toolTraces,
+      messageResults,
+      directTurns: phase3.directTurns,
+      history,
+    });
+  }, [piSession, mode, role.id, snapshot, streams, toolTraces, messageResults, phase3.directTurns, history]);
+
   const missionLiveTraces = useMemo(
     () => mode === "role"
       ? toolTraces.filter(t => t.roleId === role.id && t.missionId !== null && t.status === "running")
@@ -185,7 +237,7 @@ export function DepartmentAgentChat({
     if (stickBottomRef.current && feedRef.current) {
       feedRef.current.scrollTop = feedRef.current.scrollHeight;
     }
-  }, [turns, missionLiveTraces.length]);
+  }, [turns, missionLiveTraces.length, scopedApprovals.length]);
 
   const handleScroll = () => {
     const el = feedRef.current;
@@ -193,46 +245,24 @@ export function DepartmentAgentChat({
     stickBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 80;
   };
 
-  const attachCount = imgUpload.images.length + pendingDocs.length;
-  const canSend = canChat && !sending && !imgUpload.uploading && (text.trim().length > 0 || attachCount > 0);
-
-  const handleSubmit = async () => {
-    if (!canSend) return;
-    const raw = text.trim();
-    const payload = composeQuotedPrompt(
-      quotedDraft,
-      raw || resolveAttachmentFallbackPrompt({
-        imageCount: imgUpload.images.length,
-        fileCount: pendingDocs.length,
-      }),
-    );
-    const refs: readonly ImportedFileRef[] = [
-      ...imgUpload.images.map(i => i.ref),
-      ...pendingDocs.map(toImportedFileRef),
-    ];
+  const handleSubmitMessage = async (payload: string, refs: readonly ImportedFileRef[]): Promise<boolean> => {
     const ok = await phase3.sendDirectRoleMessage(role.id, displayName, payload, {
       ...(refs.length > 0 ? { importedFiles: refs } : {}),
       ...(mode === "brain" ? { chatLane: "brain" } : {}),
     });
     if (ok) {
-      setText("");
-      setQuotedDraft(null);
       setPendingDocs([]);
       imgUpload.clearImages();
       stickBottomRef.current = true;
     }
+    return ok;
   };
 
-  const handleRunControl = async (action: "steer" | "followUp") => {
-    if (!piSession || !activeRunId || !text.trim() || piSession.runControlBusy) return;
-    const outgoing = composeQuotedPrompt(quotedDraft, text);
-    const ok = action === "steer"
-      ? await piSession.steerActiveRun(activeRunId, outgoing)
-      : await piSession.followUpActiveRun(activeRunId, outgoing);
-    if (ok) {
-      setText("");
-      setQuotedDraft(null);
-    }
+  const handleRunControl = async (action: "steer" | "followUp", outgoing: string): Promise<boolean> => {
+    if (!piSession || !activeRunId || !outgoing.trim() || piSession.runControlBusy) return false;
+    return action === "steer"
+      ? piSession.steerActiveRun(activeRunId, outgoing)
+      : piSession.followUpActiveRun(activeRunId, outgoing);
   };
 
   const removeDoc = (id: string) => {
@@ -244,9 +274,7 @@ export function DepartmentAgentChat({
     () => turns
       .map(turn => {
         const turnTraces = toolTraces.filter(t => {
-          if (turn.messageId && t.messageId === turn.messageId) {
-            return t.roleId === role.id;
-          }
+          if (turn.messageId && t.messageId === turn.messageId) return t.roleId === role.id;
           if (turn.streamingRunId && t.runId === turn.streamingRunId) return true;
           return false;
         });
@@ -284,6 +312,8 @@ export function DepartmentAgentChat({
     );
   };
 
+  const resolvedFallbackModel = fallbackModel ?? role.profile.modelRoute;
+
   return (
     <div
       className="agent-chat-shell agent-pane-enter"
@@ -293,8 +323,20 @@ export function DepartmentAgentChat({
       onDragLeave={imgUpload.handleDragLeave}
       onDrop={imgUpload.handleDrop}
     >
+      {mode === "role" && department && (
+        <DepartmentMissionBanner
+          department={department}
+          currentRoleId={role.id}
+          snapshot={snapshot}
+          missionTrees={missionTrees}
+          completedMissionTrees={completedMissionTrees}
+          onSelectRole={onSelectRole}
+          onGoFiles={onGoFiles}
+        />
+      )}
+
       <div className="agent-chat-feed scroller" ref={feedRef} onScroll={handleScroll}>
-        {renderedTurns.length === 0 && missionLiveTraces.length === 0 ? (
+        {renderedTurns.length === 0 && missionLiveTraces.length === 0 && scopedApprovals.length === 0 ? (
           <div className="agent-chat-empty">
             <PixelCatAvatar variant={mode === "brain" ? "pios" : (role.kind === "head" ? "lead" : "member")} size="lg" />
             <strong>{historyLoading ? "正在读取对话记录…" : `直接与「${displayName}」对话`}</strong>
@@ -310,80 +352,90 @@ export function DepartmentAgentChat({
               const turnClock = formatMessageClock(turn.createdAt);
               const turnFullTime = formatMessageFullTime(turn.createdAt);
               return (
-              <div key={turn.key} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-                {!turn.hideUserBubble && (
-                  <UserMessageBubble
-                    text={turn.prompt}
-                    timeLabel={turnClock}
-                    fullTimeTitle={turnFullTime}
-                    importedFileNames={turn.importedFileNames}
-                    canQuote={canChat}
-                    onCopy={() => handleCopyMessage(turn.prompt)}
-                    onQuote={() => handleQuoteMessage("我", turn.prompt)}
-                    onContextMenu={e => handleBubbleContextMenu(e, "我", turn.prompt)}
-                  />
-                )}
-
-                {hasReplySide && (
-                  <div className="msg-gm">
-                    <PixelCatAvatar
-                      variant={mode === "brain" ? "pios" : (role.kind === "head" ? "lead" : "member")}
-                      size="md"
-                      thinking={Boolean(turn.pending || turn.streamingText !== null)}
+                <div key={turn.key} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                  {!turn.hideUserBubble && (
+                    <UserMessageBubble
+                      text={turn.prompt}
+                      timeLabel={turnClock}
+                      fullTimeTitle={turnFullTime}
+                      importedFileNames={turn.importedFileNames}
+                      canQuote={canChat}
+                      onCopy={() => handleCopyMessage(turn.prompt)}
+                      onQuote={() => handleQuoteMessage("我", turn.prompt)}
+                      onContextMenu={e => handleBubbleContextMenu(e, "我", turn.prompt)}
                     />
-                    <div className="msg-gm-body">
-                      {turn.hideUserBubble && (
-                        <div className="agent-handoff-tag" data-agent-handoff="true">前台转交</div>
-                      )}
-                      <ToolTraceBlock traces={turnTraces} />
-                      {turn.reply ? (
-                        <div className="msg-gm-prose" onContextMenu={e => handleBubbleContextMenu(e, displayName, turn.reply!)}>
-                          <MarkdownText text={turn.reply} />
-                        </div>
-                      ) : turn.streamingText !== null ? (
-                        turn.streamingText.trim() ? (
-                          <div className="msg-gm-prose stream-inline-wrap">
-                            <MarkdownText text={turn.streamingText} />
-                            <span className="stream-cursor" aria-hidden="true" />
-                          </div>
-                        ) : <ThinkingIndicator />
-                      ) : turn.errorText ? (
-                        turn.isError ? (
-                          <ChatErrorBubble
-                            text={turn.errorText}
-                            failureKey={turn.failureKey ?? undefined}
-                            diagnosticSummary={buildRunDiagnosticSummary({
-                              failureKey: turn.failureKey,
-                              modelLabel,
-                              time: turnClock,
-                              scope: "chat",
-                            })}
-                            gmModelLabel={modelLabel}
-                            time={turnClock}
-                          />
-                        ) : (
-                          <div className="msg-gm-prose">{turn.errorText}</div>
-                        )
-                      ) : (
-                        <ThinkingIndicator />
-                      )}
+                  )}
 
-                      {!turn.pending && turn.streamingText === null && (
-                        <MessageFooterBar
-                          align="left"
-                          timeLabel={turnClock}
-                          fullTimeTitle={turnFullTime}
-                          copyText={turn.reply ?? ""}
-                          canQuote={canChat && Boolean(turn.reply)}
-                          onCopy={() => (turn.reply ? handleCopyMessage(turn.reply) : false)}
-                          onQuote={() => { if (turn.reply) handleQuoteMessage(displayName, turn.reply); }}
-                        />
-                      )}
-                      {turn.receipt && <ModelReceiptBar receipt={turn.receipt} time="" />}
+                  {hasReplySide && (
+                    <div className="msg-gm">
+                      <PixelCatAvatar
+                        variant={mode === "brain" ? "pios" : (role.kind === "head" ? "lead" : "member")}
+                        size="md"
+                        thinking={Boolean(turn.pending || turn.streamingText !== null)}
+                      />
+                      <div className="msg-gm-body">
+                        {turn.hideUserBubble && (
+                          <div className="agent-handoff-tag" data-agent-handoff="true">前台转交</div>
+                        )}
+                        <ToolTraceBlock traces={turnTraces} />
+                        {turn.reply ? (
+                          <div className="msg-gm-prose" onContextMenu={e => handleBubbleContextMenu(e, displayName, turn.reply!)}>
+                            <MarkdownText
+                              text={turn.reply}
+                              onOpenTeamPlan={onOpenTeamPlan}
+                              teamPlanChannels={channels}
+                              teamPlanFallbackModel={resolvedFallbackModel}
+                            />
+                          </div>
+                        ) : turn.streamingText !== null ? (
+                          turn.streamingText.trim() ? (
+                            <div className="msg-gm-prose stream-inline-wrap">
+                              <MarkdownText
+                                text={turn.streamingText}
+                                onOpenTeamPlan={onOpenTeamPlan}
+                                teamPlanChannels={channels}
+                                teamPlanFallbackModel={resolvedFallbackModel}
+                              />
+                              <span className="stream-cursor" aria-hidden="true" />
+                            </div>
+                          ) : <ThinkingIndicator />
+                        ) : turn.errorText ? (
+                          turn.isError ? (
+                            <ChatErrorBubble
+                              text={turn.errorText}
+                              failureKey={turn.failureKey ?? undefined}
+                              diagnosticSummary={buildRunDiagnosticSummary({
+                                failureKey: turn.failureKey,
+                                modelLabel,
+                                time: turnClock,
+                                scope: "chat",
+                              })}
+                              gmModelLabel={modelLabel}
+                              time={turnClock}
+                            />
+                          ) : (
+                            <div className="msg-gm-prose">{turn.errorText}</div>
+                          )
+                        ) : (
+                          <ThinkingIndicator />
+                        )}
+
+                        {!turn.pending && turn.streamingText === null && (
+                          <MessageFooterBar
+                            align="left"
+                            timeLabel={turnClock}
+                            fullTimeTitle={turnFullTime}
+                            copyText={turn.reply ?? ""}
+                            canQuote={canChat && Boolean(turn.reply)}
+                            onCopy={() => (turn.reply ? handleCopyMessage(turn.reply) : false)}
+                            onQuote={() => { if (turn.reply) handleQuoteMessage(displayName, turn.reply); }}
+                          />
+                        )}
+                        {turn.receipt && <ModelReceiptBar receipt={turn.receipt} time="" />}
+                      </div>
                     </div>
-                  </div>
-                )}
-              </div>
+                  )}
+                </div>
               );
             })}
 
@@ -395,144 +447,39 @@ export function DepartmentAgentChat({
                 <ToolTraceBlock traces={missionLiveTraces} defaultExpanded />
               </div>
             )}
+
+            {piSession && scopedApprovals.length > 0 && (
+              <ChatApprovalInline
+                approvals={scopedApprovals}
+                busyId={piSession.approvalBusyId}
+                ownerLabel={displayName}
+                onRespond={piSession.respondChatApproval}
+              />
+            )}
           </>
         )}
       </div>
 
-      <div className="agent-chat-composer-wrap">
-        {canChat ? (
-          <div className={`composer-box${imgUpload.dragOver ? " is-drag-over" : ""}`} style={{ maxWidth: "none" }}>
-            <input
-              ref={fileInputRef}
-              type="file"
-              multiple
-              style={{ display: "none" }}
-              onChange={e => {
-                const list = e.target.files ? Array.from(e.target.files) : [];
-                e.target.value = "";
-                if (list.length > 0) void imgUpload.ingestMixedFiles(list);
-              }}
-            />
-
-            {pendingDocs.length > 0 && (
-              <div className="composer-chips">
-                {pendingDocs.map(doc => (
-                  <span key={doc.id} className="c-chip import">
-                    附件：{doc.name}
-                    <button type="button" aria-label={`移除附件 ${doc.name}`} onClick={() => removeDoc(doc.id)}>×</button>
-                  </span>
-                ))}
-              </div>
-            )}
-
-            <ChatQuoteBanner quote={quotedDraft} onClear={() => setQuotedDraft(null)} />
-
-            <ChatImageBar
-              images={imgUpload.images}
-              uploading={imgUpload.uploading}
-              modelSupportsImage
-              onRemove={imgUpload.removeImage}
-            />
-
-            <textarea
-              ref={inputRef}
-              className="composer-input"
-              rows={1}
-              value={text}
-              onChange={e => setText(e.target.value)}
-              onPaste={imgUpload.handlePaste}
-              onCompositionStart={ime.onCompositionStart}
-              onCompositionEnd={ime.onCompositionEnd}
-              onKeyDown={e => {
-                if (e.key === "Escape" && !isImeEvent(e, ime) && quotedDraft) {
-                  e.preventDefault();
-                  setQuotedDraft(null);
-                  return;
-                }
-                if (e.key === "Enter" && !e.shiftKey && !isImeEvent(e, ime)) {
-                  e.preventDefault();
-                  if (activeRunId) {
-                    if (piSession && text.trim()) void handleRunControl("steer");
-                  } else {
-                    void handleSubmit();
-                  }
-                }
-              }}
-              placeholder={
-                activeRunId
-                  ? `${displayName} 正在回复：输入可「插话」调整或「排队接着做」…`
-                  : `直接给 ${displayName} 发消息，支持拖入文件或粘贴截图…`
-              }
-              aria-label={`给 ${displayName} 发消息`}
-            />
-
-            <div className="composer-foot">
-              <div className="composer-left">
-                {onImportLocalFile && (
-                  <button
-                    type="button"
-                    className="icon-action"
-                    disabled={imgUpload.uploading}
-                    onClick={() => fileInputRef.current?.click()}
-                  >
-                    <ClipIcon /> 附件{attachCount > 0 ? ` (${attachCount})` : ""}
-                  </button>
-                )}
-                <span className="field-help">{modelLabel}</span>
-              </div>
-              <div className="composer-right-actions">
-                {activeRunId && piSession ? (
-                  <>
-                    {text.trim() && (
-                      <>
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-soft"
-                          disabled={piSession.runControlBusy}
-                          onClick={() => void handleRunControl("followUp")}
-                        >
-                          排队接着做
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-primary"
-                          disabled={piSession.runControlBusy}
-                          onClick={() => void handleRunControl("steer")}
-                        >
-                          插话
-                        </button>
-                      </>
-                    )}
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-danger-ghost"
-                      disabled={piSession.runControlBusy}
-                      onClick={() => void piSession.abortActiveRun(activeRunId)}
-                    >
-                      <StopIcon /> 停止
-                    </button>
-                  </>
-                ) : (
-                  <button
-                    type="button"
-                    className="send-circle"
-                    aria-label={sending ? "发送中" : "发送"}
-                    title="发送"
-                    disabled={!canSend}
-                    onClick={() => void handleSubmit()}
-                  >
-                    ↑
-                  </button>
-                )}
-              </div>
-            </div>
-          </div>
-        ) : (
-          <div className="notice-box" style={{ textAlign: "center" }}>
-            该成员已停用或所属小组已归档，当前仅保留历史记录查看。
-          </div>
-        )}
-      </div>
+      <DepartmentAgentComposer
+        canChat={canChat}
+        displayName={displayName}
+        modelLabel={modelLabel}
+        sending={sending}
+        activeRunId={activeRunId}
+        quotedDraft={quotedDraft}
+        pendingDocs={pendingDocs}
+        imgUpload={imgUpload}
+        inputRef={inputRef}
+        piSession={piSession}
+        permissions={permissions}
+        workspaceDir={workspaceDir}
+        isDepartmentWorkspace={isDepartmentWorkspace}
+        hasFileImport={Boolean(onImportLocalFile)}
+        onClearQuote={() => setQuotedDraft(null)}
+        onRemoveDoc={removeDoc}
+        onSubmitMessage={handleSubmitMessage}
+        onRunControl={handleRunControl}
+      />
     </div>
   );
 }
