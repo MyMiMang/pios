@@ -128,8 +128,7 @@ export function GrowthView({
         {leftTab === "diagnoses" ? (
           <div className="growth-col scroller" data-host-evolution="true">
             <div className="section-head">
-              <h2>柔性运行复盘</h2>
-              <p>区分偶发操作、柔性经验与程序改进建议，绝不把一次小卡顿强行定成死规矩。</p>
+              <h2>运行复盘</h2>
             </div>
             {leftSwitchBar}
             <GrowthDiagnosisList
@@ -181,14 +180,7 @@ export function GrowthView({
     <div className="growth-grid">
       <div className="growth-col scroller">
         <div className="section-head growth-head-row">
-          <div>
-            <h2>{leftTab === "diagnoses" ? "柔性运行复盘" : "派司最近学到的改进"}</h2>
-            <p>
-              {leftTab === "diagnoses"
-                ? "区分偶发操作、柔性经验与程序改进建议，程序建议仅人工审阅绝不自动改动。"
-                : "真的吃过亏才提改进，不满意随时点一下撤回。"}
-            </p>
-          </div>
+          <h2>{leftTab === "diagnoses" ? "运行复盘" : "改进提案"}</h2>
           {leftTab === "proposals" && (
             <button
               type="button"
@@ -197,7 +189,7 @@ export function GrowthView({
               disabled={phase3.reflectBusy}
               onClick={() => void phase3.runEvolutionReflect()}
             >
-              {phase3.reflectBusy ? "正在复盘…" : "AI 自动复盘"}
+              {phase3.reflectBusy ? "复盘中…" : "AI 自动复盘"}
             </button>
           )}
         </div>
@@ -210,89 +202,88 @@ export function GrowthView({
             roleNames={roleNames}
             onReview={onReviewDiagnosis ?? NOOP_REVIEW}
           />
+        ) : data.learnings.length === 0 ? (
+          <div className="growth-empty" data-learnings-empty="true">暂无改进提案</div>
         ) : (
-          <>
+          <div className="learning-stack">
             {data.learnings.map(lrn => {
-          const isActive = lrn.status === "active";
-          const isPending = lrn.status === "pending";
-          const effect = phase3.evolutionEffects.find(e => e.proposalId === lrn.id);
-          return (
-            <article key={lrn.id} className="learn-card" data-learn-id={lrn.id}>
-              <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
-                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                  <strong style={{ fontSize: 15 }}>{lrn.title}</strong>
-                  <span className={`tag ${isActive ? "tag-ok" : (isPending ? "tag-warn" : "")}`}>
-                    {isActive ? "生效中" : (isPending ? "建议试用" : "已撤回")}
-                  </span>
-                  {effect && (
-                    <span className={`tag ${effect.status === "active" ? "tag-ok" : ""}`} data-proposal-effect={lrn.id}>
-                      {effect.status === "reverted"
-                        ? "已撤回停用"
-                        : effect.skillId
-                          ? `已发布为技能 v${effect.skillVersion ?? 1}`
-                          : "已生效为长期规矩"}
-                    </span>
+              const isActive = lrn.status === "active";
+              const isPending = lrn.status === "pending";
+              const effect = phase3.evolutionEffects.find(e => e.proposalId === lrn.id);
+              return (
+                <article key={lrn.id} className="learn-card" data-learn-id={lrn.id}>
+                  <div className="learn-card-head">
+                    <div className="learn-card-title-row">
+                      <strong className="learn-card-title">{lrn.title}</strong>
+                      <span className={`tag ${isActive ? "tag-ok" : (isPending ? "tag-warn" : "")}`}>
+                        {isActive ? "生效中" : (isPending ? "建议试用" : "已撤回")}
+                      </span>
+                      {effect && (
+                        <span className={`tag ${effect.status === "active" ? "tag-ok" : ""}`} data-proposal-effect={lrn.id}>
+                          {effect.status === "reverted"
+                            ? "已撤回停用"
+                            : effect.skillId
+                              ? `技能 v${effect.skillVersion ?? 1}`
+                              : "长期规矩"}
+                        </span>
+                      )}
+                    </div>
+                    {isPending ? (
+                      <button type="button" className="btn btn-sm btn-primary" onClick={() => onSetLearningStatus(lrn.id, "active")}>
+                        试用
+                      </button>
+                    ) : isActive ? (
+                      <button type="button" className="btn btn-sm btn-danger-ghost" onClick={() => onSetLearningStatus(lrn.id, "reverted")}>
+                        撤回
+                      </button>
+                    ) : (
+                      <button type="button" className="btn btn-sm btn-soft" onClick={() => onSetLearningStatus(lrn.id, "active")}>
+                        重新启用
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="learn-pair">
+                    <div className="learn-box">
+                      <div className="learn-box-label">上次遇到的问题</div>
+                      {lrn.problem}
+                    </div>
+                    <div className="learn-box next">
+                      <div className="learn-box-label">以后改成怎么做</div>
+                      {lrn.solution}
+                    </div>
+                  </div>
+
+                  {lrn.id === "lrn-overlap" && (
+                    <div className="learn-card-test">
+                      <span className="learn-card-test-text">
+                        {lrn.testResult ?? "未运行撞车排期验证"}
+                      </span>
+                      <button type="button" id="btn-test-learn" className="btn btn-sm btn-soft" onClick={() => onTestLearning(lrn.id)}>
+                        测一下效果
+                      </button>
+                    </div>
                   )}
-                </div>
-                {isPending ? (
-                  <button type="button" className="btn btn-sm btn-primary" onClick={() => onSetLearningStatus(lrn.id, "active")}>
-                    试用这条改进
-                  </button>
-                ) : isActive ? (
-                  <button type="button" className="btn btn-sm btn-danger-ghost" onClick={() => onSetLearningStatus(lrn.id, "reverted")}>
-                    已生效 · 撤回
-                  </button>
-                ) : (
-                  <button type="button" className="btn btn-sm btn-soft" onClick={() => onSetLearningStatus(lrn.id, "active")}>
-                    重新启用
-                  </button>
-                )}
-              </div>
-
-              <div className="learn-pair">
-                <div className="learn-box">
-                  <div className="learn-box-label">上次遇到的问题</div>
-                  {lrn.problem}
-                </div>
-                <div className="learn-box next">
-                  <div className="learn-box-label">以后改成怎么做</div>
-                  {lrn.solution}
-                </div>
-              </div>
-
-              {lrn.id === "lrn-overlap" && (
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap", paddingTop: 4 }}>
-                  <span style={{ fontSize: 12.5, color: "var(--text-secondary)" }}>
-                    {lrn.testResult ?? "想确认它是不是真起作用？点右边马上测一份撞车排期表。"}
-                  </span>
-                  <button type="button" id="btn-test-learn" className="btn btn-sm btn-soft" onClick={() => onTestLearning(lrn.id)}>
-                    测一下效果
-                  </button>
-                </div>
-              )}
-            </article>
-          );
-        })}
-
-        <div className="notice-box">
-          最近完成的「供应商资质核查」很顺利，没有出任何问题，就不需要瞎改规矩。
-        </div>
-          </>
+                </article>
+              );
+            })}
+          </div>
         )}
       </div>
 
       <aside className="growth-col right scroller" aria-label="我定过的规矩">
-        <div className="section-head">
+        <div className="section-head growth-head-row">
           <h2>我定过的规矩</h2>
-          <p>你定下的话马上生效，派司和所有小组照着办。</p>
+          {data.rules.length > 0 && (
+            <span className="growth-count tabular">{data.rules.length}</span>
+          )}
         </div>
 
-        <div style={{ display: "flex", gap: 8 }}>
+        <div className="growth-rule-form">
           <input
             type="text"
             id="new-rule-input"
-            className="text-input"
-            style={{ flex: 1 }}
+            className="text-input growth-rule-input"
             value={ruleDraft}
             onChange={e => setRuleDraft(e.target.value)}
             onKeyDown={e => {
@@ -301,36 +292,39 @@ export function GrowthView({
                 submitRule();
               }
             }}
-            placeholder="写一条规矩，马上生效…"
+            placeholder="新增长期规矩…"
           />
           <button type="button" className="btn btn-primary" onClick={submitRule}>加上</button>
         </div>
 
-        <div style={{ display: "flex", flexDirection: "column", gap: 9 }}>
-          {data.rules.map(rule => (
-            <div key={rule.id} className={`rule-item${rule.enabled ? "" : " off"}`} data-rule-id={rule.id}>
-              <div style={{ fontSize: 13.5, lineHeight: 1.55, flex: 1 }}>{rule.text}</div>
-              <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
-                <button
-                  type="button"
-                  className="switch-btn"
-                  role="switch"
-                  aria-checked={rule.enabled}
-                  aria-label="开关这条规矩"
-                  onClick={() => onToggleRule(rule.id)}
-                />
-                <button
-                  type="button"
-                  className="btn btn-sm btn-ghost"
-                  style={{ color: "var(--text-tertiary)", padding: "0 6px" }}
-                  onClick={() => onDeleteRule(rule.id)}
-                >
-                  删除
-                </button>
+        {data.rules.length === 0 ? (
+          <div className="growth-empty" data-rules-empty="true">暂无长期规矩</div>
+        ) : (
+          <div className="growth-rule-list">
+            {data.rules.map(rule => (
+              <div key={rule.id} className={`rule-item${rule.enabled ? "" : " off"}`} data-rule-id={rule.id}>
+                <div className="rule-item-text">{rule.text}</div>
+                <div className="rule-item-actions">
+                  <button
+                    type="button"
+                    className="switch-btn"
+                    role="switch"
+                    aria-checked={rule.enabled}
+                    aria-label="开关这条规矩"
+                    onClick={() => onToggleRule(rule.id)}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-ghost rule-item-del"
+                    onClick={() => onDeleteRule(rule.id)}
+                  >
+                    删除
+                  </button>
+                </div>
               </div>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        )}
       </aside>
     </div>
   );

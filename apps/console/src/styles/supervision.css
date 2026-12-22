@@ -74,13 +74,13 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-hairline);
 }
 
 .sup-task-list {
   display: flex;
   flex-direction: column;
-  gap: 6px;
 }
 
 .sup-task-row {
@@ -89,17 +89,17 @@
   justify-content: space-between;
   gap: 8px;
   flex-wrap: wrap;
-  padding: 6px 10px;
-  border-radius: var(--r-sm);
-  background: var(--bg-canvas);
-  border: 1px solid var(--border-hairline);
+  padding: 6px 0;
   font-size: 12.5px;
   min-width: 0;
+}
+.sup-task-row + .sup-task-row {
+  border-top: 1px solid var(--border-hairline);
 }
 
 .sup-task-row.is-detailed {
   align-items: flex-start;
-  padding: 8px 11px;
+  padding: 7px 0;
 }
 
 .sup-task-col {
@@ -173,11 +173,10 @@
 .sup-incident-item {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  padding: 9px 11px;
-  border-radius: var(--r-md);
-  border: 1px solid var(--warn-border);
-  background: var(--warn-soft);
+  gap: 4px;
+  padding: 6px 0 6px 10px;
+  border-top: 1px solid var(--border-hairline);
+  border-left: 2px solid var(--warn);
   font-size: 12.5px;
   line-height: 1.5;
   min-width: 0;
@@ -185,22 +184,19 @@
 }
 
 .sup-incident-list.is-compact .sup-incident-item {
-  padding: 8px 10px;
+  padding: 6px 0 6px 10px;
 }
 
 .sup-incident-item.level-normal {
-  border-color: var(--border-default);
-  background: var(--bg-canvas);
+  border-left-color: var(--border-strong);
 }
 
 .sup-incident-item.level-escalated {
-  border-color: var(--warn-border);
-  background: var(--warn-soft);
+  border-left-color: var(--warn);
 }
 
 .sup-incident-item.level-owner {
-  border-color: var(--danger-border);
-  background: var(--danger-soft);
+  border-left-color: var(--danger);
 }
 
 .sup-incident-head {
