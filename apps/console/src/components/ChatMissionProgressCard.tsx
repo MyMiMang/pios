@@ -4,6 +4,38 @@ import type { MissionSupervisionSummary } from "../api/supervision-format.ts";
 import type { MissionProgressNote } from "../api/types.ts";
 import { MissionSupervisionSection } from "./SupervisionStrip.tsx";
 
+const BOILERPLATE_UPDATES: readonly RegExp[] = [
+  /^当前有\s*\d+\s*个执行步骤正在推进中[。.]?$/,
+  /^已顺利完成，最终成品已放到「文件」里[。.]?$/,
+  /^已立项，正在协调对应小组推进[。.]?$/,
+  /^正在安全停下手头步骤，请稍候片刻[….]*$/,
+  /^已按要求安全暂停，随时可以点击「继续做」恢复，或取消这件事[。.]?$/,
+  /^这件事已取消[。.]?$/,
+  /^正在等你点个头确认，确认后会自动往下推进[。.]?$/,
+  /^没有受暂停影响，已经全部做好并放进「文件」里了[。.]?$/,
+  /^已从刚才停下的地方继续往下推进[。.]?$/,
+  /^已按你的要求暂停，这件事相关的确认已自动取消，随时可以再恢复[。.]?$/,
+];
+
+function pickMeaningfulUpdate(raw: string | undefined): string | null {
+  const text = raw?.trim();
+  if (!text) return null;
+  if (BOILERPLATE_UPDATES.some(re => re.test(text))) return null;
+  return text;
+}
+
+function summarizeTaskCount(
+  supervision: MissionSupervisionSummary | null,
+): { readonly done: number; readonly total: number } | null {
+  if (!supervision || supervision.tasks.length === 0) return null;
+  const leaves = supervision.tasks.filter(t => t.depth === 2);
+  const chosen = leaves.length > 0 ? leaves : supervision.tasks;
+  return {
+    done: chosen.filter(t => t.state === "passed").length,
+    total: chosen.length,
+  };
+}
+
 interface ChatMissionProgressCardProps {
   readonly isDemo: boolean;
   readonly mission: Mission;
@@ -44,40 +76,50 @@ export function ChatMissionProgressCard({
   const isDone = mission.controlState === "completed";
   const isCancelled = mission.controlState === "cancelled";
   const firstSp = dept?.specialists[0];
+  const taskProgress = summarizeTaskCount(supervision);
+  const meaningfulUpdate = pickMeaningfulUpdate(note?.latestUpdate);
+  const statusText = isDone
+    ? "已完成，文件已放好"
+    : isCancelled
+      ? "已取消"
+      : isPausing
+        ? "停下中…"
+        : isPaused
+          ? (hasUnresolved ? "已暂停 · 待核实" : "已暂停")
+          : taskProgress
+            ? `进行中 · ${taskProgress.done}/${taskProgress.total}`
+            : dept && dept.specialists.length > 0
+              ? `进行中 · ${dept.specialists.length} 人`
+              : "进行中";
+  const footMeta = [note?.gmSnapshotLabel ?? fallbackModelLabel, note?.updatedAt ?? fallbackTime]
+    .filter(Boolean)
+    .join(" · ");
 
   return (
     <div className={`progress-card${isPaused || isPausing ? " is-paused" : ""}`} data-proj-id={mission.id}>
       <div className="pc-top">
         <div className="pc-title-side">
           <span className="pc-title">{mission.title}</span>
-          <span className="pc-status">
+          <span className="pc-status tabular">
             <span
               className={`dot${isDone ? "" : (isPausing ? " warn" : (isPaused || isCancelled ? " muted" : " accent"))}`}
             />
-            {isDone
-              ? "已完成，文件已放好"
-              : isCancelled
-                ? "已取消"
-                : isPausing
-                  ? "正在安全停下…"
-                  : isPaused
-                    ? (hasUnresolved ? "已暂停 · 有结果待核实" : "已暂停")
-                    : `正在做 · ${dept ? dept.specialists.length : 0} 位成员协作中`}
+            {statusText}
           </span>
           {supervision && supervision.activeIncidentCount > 0 && (
             <span
-              className={`tag ${supervision.ownerEscalatedIncidents.length > 0 ? "tag-danger" : "tag-warn"}`}
+              className={`tag ${supervision.ownerEscalatedIncidents.length > 0 ? "tag-danger" : "tag-warn"} tabular`}
               data-mission-incident-count={supervision.activeIncidentCount}
             >
               {supervision.ownerEscalatedIncidents.length > 0
                 ? `需老板关注 · ${supervision.ownerEscalatedIncidents.length}`
-                : `${supervision.activeIncidentCount} 项异常待处理`}
+                : `${supervision.activeIncidentCount} 项异常`}
             </span>
           )}
         </div>
         <div className="pc-actions">
           {firstSp && (
-            <button type="button" className="btn btn-sm btn-soft" onClick={() => onPeekSpecialist(firstSp.id)}>
+            <button type="button" className="btn btn-sm btn-ghost" onClick={() => onPeekSpecialist(firstSp.id)}>
               看看现场
             </button>
           )}
@@ -91,7 +133,7 @@ export function ChatMissionProgressCard({
               看文件
             </button>
           ) : isPausing ? (
-            <button type="button" className="btn btn-sm" disabled>停下中…</button>
+            <button type="button" className="btn btn-sm btn-ghost" disabled>停下中…</button>
           ) : isPaused ? (
             <>
               <button
@@ -109,20 +151,20 @@ export function ChatMissionProgressCard({
                   disabled={hasUnresolved}
                   onClick={() => onCancelMission(mission.id)}
                 >
-                  取消这件事
+                  取消
                 </button>
               )}
             </>
           ) : !isCancelled ? (
-            <button type="button" className="btn btn-sm" onClick={() => onPauseMission(mission.id)}>暂停</button>
+            <button type="button" className="btn btn-sm btn-ghost" onClick={() => onPauseMission(mission.id)}>暂停</button>
           ) : null}
         </div>
       </div>
 
       {dept && (
         <div className="pc-team">
-          <span style={{ fontWeight: 550, color: "var(--text-primary)" }}>{dept.head.profile.title}</span>
-          <span>→</span>
+          <span className="pc-lead-name">{dept.head.profile.title}</span>
+          <span className="pc-team-sep" aria-hidden="true">→</span>
           {dept.specialists.map(sp => {
             const spModel = findCatalogModel(channels, sp.profile.modelRoute.provider, sp.profile.modelRoute.model).model.shortName;
             return (
@@ -139,25 +181,26 @@ export function ChatMissionProgressCard({
         </div>
       )}
 
-      {note && <div className="pc-update">{note.latestUpdate}</div>}
+      {meaningfulUpdate && <div className="pc-update">{meaningfulUpdate}</div>}
 
       {supervision && (
         <MissionSupervisionSection summary={supervision} onPeekRole={onPeekSpecialist} />
       )}
 
-      <div className="pc-foot">
-        <span>当时由 {note?.gmSnapshotLabel ?? fallbackModelLabel} 安排 · {note?.updatedAt ?? fallbackTime}</span>
-        {mission.controlState === "active" && (
-          <button
-            type="button"
-            className="btn btn-sm btn-ghost"
-            style={{ height: 24, padding: "0 6px", fontSize: 12 }}
-            onClick={() => onSetReplyMission(mission.id)}
-          >
-            + 补充一句
-          </button>
-        )}
-      </div>
+      {(footMeta || mission.controlState === "active") && (
+        <div className="pc-foot">
+          <span className="tabular">{footMeta}</span>
+          {mission.controlState === "active" && (
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost pc-supplement-btn"
+              onClick={() => onSetReplyMission(mission.id)}
+            >
+              + 补充
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

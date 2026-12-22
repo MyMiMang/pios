@@ -1,13 +1,12 @@
 /* M5 Growth (Rules + Evidence-Driven Evolution) & Memory Management */
 .learning-form-card {
-  background: var(--bg-surface);
+  background: var(--bg-canvas);
   border: 1px solid var(--border-hairline);
-  border-radius: var(--r-lg);
-  padding: 14px;
+  border-radius: var(--r-md);
+  padding: 13px 14px;
   display: flex;
   flex-direction: column;
   gap: 10px;
-  box-shadow: var(--shadow-xs);
 }
 .learning-form-foot {
   display: flex;
@@ -38,14 +37,106 @@
   gap: 8px;
 }
 
-.rule-card {
-  background: var(--bg-surface);
-  border: 1px solid var(--border-hairline);
-  border-radius: var(--r-md);
-  padding: 12px 14px;
+/* GrowthView minimal list & card internals */
+.growth-count {
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--text-tertiary);
+}
+.growth-empty {
+  padding: 16px 2px;
+  border-top: 1px solid var(--border-hairline);
+  font-size: 13px;
+  color: var(--text-tertiary);
+}
+.learn-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.learn-card-title-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  min-width: 0;
+  flex: 1;
+}
+.learn-card-title {
+  font-size: 14.5px;
+  font-weight: 650;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+.learn-card-test {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 9px;
+  border-top: 1px solid var(--border-hairline);
+}
+.learn-card-test-text {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  min-width: 0;
+  flex: 1 1 200px;
+  overflow-wrap: anywhere;
+}
+.growth-rule-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.growth-rule-input {
+  flex: 1;
+  min-width: 0;
+}
+.growth-rule-list {
   display: flex;
   flex-direction: column;
+  border-top: 1px solid var(--border-hairline);
+}
+.rule-item-text {
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--text-primary);
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.rule-item-actions {
+  display: flex;
+  align-items: center;
   gap: 8px;
+  flex-shrink: 0;
+}
+.rule-item-del {
+  color: var(--text-tertiary);
+  padding: 0 6px;
+}
+
+.growth-col.right .learning-stack {
+  gap: 0;
+  border-top: 1px solid var(--border-hairline);
+}
+.rule-card {
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--border-hairline);
+  border-radius: 0;
+  padding: 12px 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  transition: background-color var(--dur-fast) var(--ease-snappy);
+}
+.rule-card:hover {
+  background-color: var(--bg-hover);
 }
 .rule-card.off {
   opacity: 0.62;
@@ -85,11 +176,10 @@
 }
 
 .revoke-confirm-bar {
-  margin-top: 2px;
-  padding: 10px 12px;
-  border-radius: var(--r-md);
-  background: var(--danger-soft);
-  border: 1px solid var(--danger-border);
+  margin-top: 4px;
+  padding: 8px 0 4px 10px;
+  border-top: 1px solid var(--border-hairline);
+  border-left: 2px solid var(--danger);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -102,7 +192,7 @@
 /* Evidence-driven Propose Form */
 .propose-card {
   background: var(--bg-surface);
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border-hairline);
   border-radius: var(--r-lg);
   padding: 14px 16px;
   display: flex;
@@ -142,28 +232,28 @@
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  border-top: 1px solid var(--border-hairline);
   padding-right: 4px;
 }
 .evidence-chip {
   text-align: left;
-  padding: 8px 11px;
-  border-radius: var(--r-md);
-  border: 1px solid var(--border-hairline);
-  background: var(--bg-canvas);
+  padding: 8px 8px;
+  border-bottom: 1px solid var(--border-hairline);
+  border-left: 2px solid transparent;
+  background: transparent;
   color: var(--text-primary);
   cursor: pointer;
   display: flex;
   flex-direction: column;
   gap: 2px;
-  transition: border-color 120ms ease, background 120ms ease;
+  transition: border-color var(--dur-fast) var(--ease-snappy), background-color var(--dur-fast) var(--ease-snappy);
 }
 .evidence-chip:hover {
-  border-color: var(--border-strong);
+  background-color: var(--bg-hover);
 }
 .evidence-chip.is-selected {
-  border-color: var(--accent);
-  background: var(--accent-soft);
+  border-left-color: var(--accent);
+  background-color: var(--accent-soft);
 }
 .ev-kind {
   font-size: 13px;
@@ -222,19 +312,35 @@
   flex-wrap: wrap;
 }
 
+.learn-card .notice-box {
+  padding: 8px 0 2px 11px;
+  border: none;
+  border-top: 1px solid var(--border-hairline);
+  border-left: 2px solid var(--border-strong);
+  border-radius: 0;
+  background: transparent;
+}
+.learn-card .notice-box.warn {
+  border-left-color: var(--warn);
+  background: transparent;
+}
+.learn-card .notice-box.ok {
+  border-left-color: var(--ok);
+  background: transparent;
+}
+
 .replay-box {
-  padding: 10px 12px;
-  border-radius: var(--r-md);
-  background: var(--ok-soft);
-  border: 1px solid var(--ok-border);
+  padding: 9px 0 2px 11px;
+  border-top: 1px solid var(--border-hairline);
+  border-left: 2px solid var(--ok);
+  background: transparent;
   display: flex;
   flex-direction: column;
   gap: 6px;
   font-size: 12.5px;
 }
 .replay-box.has-missing {
-  background: var(--warn-soft);
-  border-color: var(--warn-border);
+  border-left-color: var(--warn);
 }
 .replay-summary {
   display: flex;
@@ -255,18 +361,17 @@
 }
 
 .trial-status-bar {
-  padding: 9px 12px;
-  border-radius: var(--r-md);
-  background: var(--accent-soft);
-  border: 1px solid var(--accent-border);
+  padding: 8px 0 2px 11px;
+  border-top: 1px solid var(--border-hairline);
+  border-left: 2px solid var(--accent);
+  background: transparent;
   font-size: 12.5px;
   color: var(--text-primary);
 }
 .trial-config-box {
-  padding: 12px;
-  border-radius: var(--r-md);
-  background: var(--bg-canvas);
-  border: 1px solid var(--border-default);
+  padding-top: 10px;
+  border-top: 1px solid var(--border-hairline);
+  background: transparent;
   display: flex;
   flex-direction: column;
   gap: 10px;

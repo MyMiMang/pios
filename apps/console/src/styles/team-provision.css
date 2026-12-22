@@ -390,9 +390,9 @@
 
 .team-plan-card {
   margin: 10px 0;
-  padding: 13px 15px;
+  padding: 14px 16px;
   border-radius: var(--r-lg);
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border-hairline);
   background: var(--bg-surface);
   display: flex;
   flex-direction: column;
@@ -404,11 +404,6 @@
 .team-plan-card.is-created {
   border-color: var(--ok-border);
   background: var(--bg-surface);
-}
-
-.team-plan-card.is-created .team-plan-role {
-  border-color: var(--border-hairline);
-  background: var(--bg-canvas);
 }
 
 .team-plan-card.is-created .team-plan-hint {
@@ -442,7 +437,7 @@
 .team-plan-charter {
   margin: 0;
   font-size: 13px;
-  line-height: 1.55;
+  line-height: 1.58;
   color: var(--text-secondary);
   overflow-wrap: anywhere;
 }
@@ -451,10 +446,8 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 10px;
-  border-radius: var(--r-sm);
-  border: 1px solid var(--border-hairline);
-  background: var(--bg-canvas);
+  padding-top: 8px;
+  border-top: 1px solid var(--border-hairline);
   font-size: 12px;
   min-width: 0;
 }
@@ -478,17 +471,17 @@
 .team-plan-roster {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  border-top: 1px solid var(--border-hairline);
 }
 
 .team-plan-role {
-  padding: 8px 10px;
-  border-radius: var(--r-md);
-  border: 1px solid var(--border-hairline);
-  background: var(--bg-canvas);
+  padding: 8px 0;
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+.team-plan-role + .team-plan-role {
+  border-top: 1px solid var(--border-hairline);
 }
 
 .team-plan-role-top {
