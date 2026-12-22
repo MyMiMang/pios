@@ -92,7 +92,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
 
     const approvals = createChatApprovals(store, (card, attempt, messageId) => {
       controller?.chatApproval(card, attempt, messageId);
-    });
+    }, (run, phase) => controller?.runHeartbeat(run, phase));
 
     const runtime = createRuntime(store.instanceId, runtimeFiles(writer, cliFixtures?.mirrors), undefined, cliFixtures?.terminal, {
       directPerform: createPiDirectPerform({
@@ -210,6 +210,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     if (!fixture && process.env[product.envPrefix + "OFFLINE"] !== "1" && store.toolsPolicy().assistantDesktop && desktopPrefs.get().enabled) {
       setImmediate(() => { void desktop.execute({ kind: "desktop.start" }).catch(() => {}); });
     }
+    orchestrator.sweepWatchdog();
     appRestart.scheduleStartupResume();
     async function drain() {
       closing = true;

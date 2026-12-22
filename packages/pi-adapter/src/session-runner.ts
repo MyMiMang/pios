@@ -37,6 +37,20 @@ export type PiDirectPerformOptions = Readonly<{
 
 const passthroughParams = { type: "object", additionalProperties: true } as unknown as ToolDefinition["parameters"];
 
+function recoverableToolError(error: unknown): string | undefined {
+  // The host owns the ledger; keep the adapter independent of it and never echo raw diagnostics.
+  if (error instanceof Error && error.name === "CompanyError" && "code" in error) {
+    if (error.message === "Independent verification required" && error.code === "conflict")
+      return "请先独立核对完整产物内容并记录审查证据，再提交验收。";
+    if (error.code === "bad_request") return "工具参数不符合要求，请检查工具说明后修正。";
+    if (error.code === "not_found") return "没有找到目标，请重新查询并使用当前编号。";
+    if (error.code === "conflict") return "当前状态不允许这一步，请查询最新状态和版本，调整操作顺序。";
+  }
+  if (error instanceof RuntimeError && ["invalid_argument", "invalid_object", "tool_arguments_too_deep"].includes(error.reason))
+    return "工具参数格式不正确，请修正参数。";
+  return undefined;
+}
+
 function createStaticResourceLoader(
   systemPrompt: string,
   skills: Skill[],
@@ -137,6 +151,15 @@ export function createPiDirectPerform(options: PiDirectPerformOptions = {}): Per
           }
           return { content: [{ type: "text", text: serialized }], details: undefined };
         } catch (error) {
+          const feedback = recoverableToolError(error);
+          if (feedback && !signal.aborted && !ctx.abortSignal.aborted) {
+            // A trip of the runtime's failure fuse or a sealed attempt must never become another model turn.
+            try {
+              io.assertLive();
+              return { content: [{ type: "text", text: JSON.stringify({ ok: false, error: feedback, recoverable: true }) }],
+                details: undefined, isError: true };
+            } catch { /* keep the original terminal failure; the runtime propagates the fuse */ }
+          }
           state.fatalError ??= error;
           void activeSession?.abort();
           return { content: [{ type: "text", text: "" }], details: undefined, isError: true, terminate: true };

@@ -7,7 +7,7 @@ import { openCompanyWithWriter } from "@pios/company";
 import { PRODUCT_MANIFEST as product, validPort, type ChannelDefinition, type ChannelKind, type ModelDefinition,
   type ModelPick, type RuntimePlatform, type ChannelCapabilities, type IpcResult } from "@pios/contracts";
 import { acquireWriter, runtimeFiles } from "@pios/platform";
-import { createRuntime, type Runtime, type RuntimeFiles, type RunInput } from "@pios/runtime";
+import { createRuntime, type Runtime, type RuntimeFiles, type RuntimeOptions, type RunInput } from "@pios/runtime";
 import { fixture } from "./support.ts";
 import { profile } from "./company-support.ts";
 
@@ -82,7 +82,7 @@ export function callTool(res: ServerResponse, name: string, args: Json, id = "ca
   res.end("data: [DONE]\n\n");
 }
 
-export function environment(t: TestContext, options: { program?: RuntimeFiles["program"]; timeout?: number } = {}) {
+export function environment(t: TestContext, options: { program?: RuntimeFiles["program"]; timeout?: number; runtime?: RuntimeOptions } = {}) {
   let close = () => {};
   t.after(() => close());
   const f = fixture(t);
@@ -90,7 +90,8 @@ export function environment(t: TestContext, options: { program?: RuntimeFiles["p
   const files = runtimeFiles(writer);
   const store = openCompanyWithWriter(writer);
   close = store.close;
-  const runtime = createRuntime(store.instanceId, options.program ? { ...files, program: options.program } : files, options.timeout);
+  const runtime = createRuntime(store.instanceId, options.program ? { ...files, program: options.program } : files,
+    options.timeout, undefined, options.runtime);
   return { store, f, runtime, files, writer };
 }
 export async function configure(runtime: Runtime, channel: ChannelDefinition, proxyId: string | null = null) {

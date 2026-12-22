@@ -3,13 +3,12 @@
 mod macos_perms;
 mod native_ui;
 mod protocol;
+mod session;
 mod sidecar;
+mod sidecar_log;
 
-use sidecar::Sidecar;
-use std::sync::Mutex;
+use session::Session;
 use tauri::Manager;
-
-type Session = Mutex<Option<Sidecar>>;
 
 fn require_local(window: &tauri::WebviewWindow) -> Result<(), &'static str> {
     if window.label() != "main" { return Err("origin_denied"); }
@@ -29,12 +28,7 @@ async fn company_command(app: tauri::AppHandle, window: tauri::WebviewWindow, co
     // Never hold the lifecycle mutex while waiting for a model account to drain:
     // an independent pause or decision request must still be able to enter.
     tauri::async_runtime::spawn_blocking(move || {
-        let boot = {
-            let state = app.state::<Session>();
-            let mut session = state.lock().map_err(|_| "unavailable")?;
-            session.as_mut().ok_or("unavailable")?.connection()?
-        };
-        boot.command(command)
+        app.state::<Session>().command(command)
     })
     .await.map_err(|_| "unavailable")?
 }
@@ -45,18 +39,11 @@ async fn verify_sidecar(app: tauri::AppHandle, window: tauri::WebviewWindow)
 {
     require_local(&window)?;
     tauri::async_runtime::spawn_blocking(move || {
-        let state = app.state::<Session>();
-        let mut session = state.try_lock().map_err(|_| "unavailable")?;
-        if session.is_none() {
-            #[cfg(debug_assertions)]
-            let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime");
-            #[cfg(not(debug_assertions))]
-            let dir = app.path().resource_dir().map_err(|_| "unavailable")?.join("runtime");
-            *session = Some(Sidecar::launch(&dir)?);
-        }
-        let result = session.as_mut().ok_or("unavailable")?.verify();
-        if result.is_err() { *session = None; }
-        result
+        #[cfg(debug_assertions)]
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime");
+        #[cfg(not(debug_assertions))]
+        let dir = app.path().resource_dir().map_err(|_| "unavailable")?.join("runtime");
+        app.state::<Session>().verify(&dir)
     }).await.map_err(|_| "unavailable")?
 }
 
@@ -115,8 +102,7 @@ fn main() {
         .expect("desktop initialization failed")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
-                let state = app.state::<Session>();
-                if let Ok(mut session) = state.lock() { *session = None; };
+                app.state::<Session>().shutdown();
             }
         });
 }

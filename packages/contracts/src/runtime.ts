@@ -152,6 +152,7 @@ export type Usage = Readonly<{
   inputTokens: number | null; outputTokens: number | null;
   cachedInputTokens?: number | null; cacheWriteTokens?: number | null;
 }>;
+export const MAX_MODEL_CALLS = 256;
 export type CallObservation = Readonly<{ reportedModel: string | null; fast: FastState; usage: Usage }>;
 export type ModelReceipt = Readonly<{
   route: ModelRouteSnapshot; usage: Usage; calls: number; observations: readonly CallObservation[];

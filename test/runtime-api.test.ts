@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { once } from "node:events";
-import { createCatalog, createRunSession, effectiveThinkingLevels } from "@pios/runtime";
+import { createCatalog, createRunSession, effectiveThinkingLevels, type ModelContext } from "@pios/runtime";
+import { requestBody, startDialog } from "../packages/runtime/src/api-request.ts";
 import { api, array, callTool, chatReply, configure, environment, event, model, obj, selection, server, turn, until,
   type Json } from "./runtime-support.ts";
 
@@ -61,6 +62,36 @@ test("真实 SSE：分段工具 JSON、回填、UTF-8 分片、被选/已发/回
   assert.equal(result.receipt.observations[1]?.fast.observed, "unconfirmed");
   assert.deepEqual(result.receipt.usage, { inputTokens: 22, outputTokens: 8 });
   await assert.rejects(session.execute(input), /already_used/);
+});
+
+test("Anthropic 预算区分自适应思考；stream_options 只发送给流式标准 Chat Completions", () => {
+  const bodyFor = (channel: ReturnType<typeof api>, stream: boolean, thinking: ReturnType<typeof selection>["thinking"] = null) => {
+    const ctx: ModelContext = { abortSignal: new AbortController().signal, workspaceRoot: "", oneShot: false,
+      modelRoute: { sent: selection({ thinking }), transport: "test" } };
+    const io = { account: { channel, capabilities: model("chat", { supportsStreaming: stream }).capabilities,
+      entry: { secret: "local-only" } }, system: "system", prompt: "prompt", tools: [], images: [] };
+    return requestBody(ctx, io, startDialog(io)).body;
+  };
+  const official = "https://api.openai.com/v1/chat/completions";
+  for (const stream of [true, false]) {
+    const anthropic = api("https://api.anthropic.com/v1/messages", "anthropic");
+    assert.equal(bodyFor(anthropic, stream).max_tokens, 16_384);
+    assert(!Object.hasOwn(bodyFor(anthropic, stream), "thinking"));
+    for (const thinking of ["low", "medium", "high", "max"] as const) {
+      const body = bodyFor(anthropic, stream, thinking);
+      assert.equal(body.max_tokens, 32_768);
+      assert.deepEqual(body.thinking, { type: "adaptive" });
+      assert.deepEqual(body.output_config, { effort: thinking });
+    }
+    const expected = stream ? { include_usage: true } : undefined;
+    assert.deepEqual(bodyFor(api(official, "openai"), stream).stream_options, expected);
+    assert.deepEqual(bodyFor(api(official, "openai-compatible"), stream).stream_options, expected);
+    for (const endpoint of ["https://gateway.example.test/v1/chat/completions", "https://api.openai.com.example.test/v1/chat/completions",
+      "https://api.openai.com:3000/v1/chat/completions"]) {
+      assert(!Object.hasOwn(bodyFor(api(endpoint, "openai-compatible"), stream), "stream_options"));
+    }
+    assert(!Object.hasOwn(bodyFor(api("https://api.openai.com/v1/responses", "openai-responses"), stream), "stream_options"));
+  }
 });
 
 test("兼容 API 不把 HTTP 成功当加速；Fast 关闭不注入，标准回显与未知明确区分", async t => {
@@ -309,6 +340,121 @@ test("流式正文的 type 不能冒充整包 Responses 或 Anthropic 的终态�
     await assert.rejects(session.execute({ ...input, onDelta(s) { deltas.push(s); } }), /invalid_frame|incomplete_stream/);
     assert.deepEqual(deltas, []);
   }
+});
+
+test("明确 token 上限保留纯文本：四协议 SSE/JSON 都必须有各自终态证据，混合工具一律不执行", async t => {
+  const answer = "保留已确认的模型回答。";
+  const tool = "department__view";
+  const textBlock = { type: "text", text: answer };
+  const responseMessage = { type: "message", role: "assistant", content: [{ type: "output_text", text: answer }] };
+  const anthropicStart = { type: "message_start", message: { model: "returned", content: [] } };
+  const anthropicText = { type: "content_block_start", index: 0, content_block: textBlock };
+  const anthropicClose = { type: "content_block_stop", index: 0 };
+  const anthropicLimit = { type: "message_delta", delta: { stop_reason: "max_tokens" } };
+  const anthropicStop = { type: "message_stop" };
+  const chat = (message: Json) => ({ choices: [{ message, finish_reason: "length" }] });
+  const gemini = (parts: Json[]) => ({ candidates: [{ content: { parts }, finishReason: "MAX_TOKENS" }] });
+  const responses = (output: Json[]) => ({ status: "incomplete", output, incomplete_details: { reason: "max_output_tokens" } });
+  const exact: { kind: "openai-compatible" | "anthropic" | "gemini" | "openai-responses";
+    whole: Json; mixed: Json; good: Json[]; noProof: Json[]; partialTool: Json[] }[] = [
+    {
+      kind: "openai-compatible",
+      whole: chat({ content: answer }),
+      mixed: chat({ content: answer, tool_calls: [{ id: "tool-1", function: { name: tool, arguments: "{}" } }] }),
+      good: [{ choices: [{ delta: { content: answer }, finish_reason: "length" }] }],
+      noProof: [{ choices: [{ delta: { content: answer } }] }],
+      partialTool: [{ choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: "{" } }] } }] }],
+    }, {
+      kind: "anthropic",
+      whole: { content: [textBlock], stop_reason: "max_tokens" },
+      mixed: { content: [textBlock, { type: "tool_use", id: "tool-1", name: tool, input: {} }], stop_reason: "max_tokens" },
+      good: [anthropicStart, anthropicText, anthropicClose, anthropicLimit, anthropicStop],
+      noProof: [anthropicStart, anthropicText, anthropicClose, anthropicLimit],
+      partialTool: [anthropicStart, { type: "content_block_start", index: 0,
+        content_block: { type: "tool_use", id: "tool-1", name: tool, input: {} } },
+        { type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: "{" } },
+        anthropicLimit, anthropicStop],
+    }, {
+      kind: "gemini",
+      whole: gemini([{ text: answer }]),
+      mixed: gemini([{ text: answer }, { functionCall: { name: tool, args: {} } }]),
+      good: [gemini([{ text: answer }])],
+      noProof: [{ candidates: [{ content: { parts: [{ text: answer }] } }] }],
+      partialTool: [{ candidates: [{ content: { parts: [{ functionCall: { name: tool } }] } }] }],
+    }, {
+      kind: "openai-responses",
+      whole: responses([responseMessage]),
+      mixed: responses([responseMessage, { type: "function_call", call_id: "tool-1", name: tool, arguments: "{}" }]),
+      good: [{ type: "response.output_text.delta", delta: answer.slice(0, 3) },
+        { type: "response.incomplete", response: responses([responseMessage]) }],
+      noProof: [{ type: "response.output_text.delta", delta: answer }],
+      partialTool: [{ type: "response.function_call_arguments.delta", delta: "{" }],
+    },
+  ];
+  for (const { kind, whole, mixed, good, noProof, partialTool } of exact) {
+    for (const [body, streamed, success] of [[whole, false, true], [mixed, false, false], [good, true, true],
+      [noProof, true, false], [kind === "anthropic" ? partialTool : [...partialTool, ...good], true, false]] as const) {
+      let hits = 0, calls = 0;
+      const mock = await server(t, (request, res) => {
+        if (++hits > 1) {
+          assert(success, "An unproven or tool-bearing response cannot be continued");
+          assert.equal(request.tools, undefined);
+          res.writeHead(400).end();
+          return;
+        }
+        res.writeHead(200, { "Content-Type": streamed ? "text/event-stream" : "application/json" });
+        if (streamed) {
+          for (const frame of array(body)) event(res, frame);
+          res.end("data: [DONE]\n\n");
+        } else res.end(JSON.stringify(body));
+      });
+      const h = environment(t);
+      const endpoint = kind === "gemini" ? mock.url + "/models/{model}:streamGenerateContent" : mock.url;
+      await configure(h.runtime, api(endpoint, kind, [model("chat", { supportsStreaming: streamed })]));
+      const { session, input } = turn(h, selection(), ["department.view"]);
+      const chunks: string[] = [];
+      const running = session.execute({ ...input, onDelta(chunk) { chunks.push(chunk); },
+        async invoke() { calls++; return { value: null }; } });
+      if (success) {
+        const result = await running;
+        assert.equal(result.text, answer, kind);
+        assert.equal(chunks.join(""), answer, kind);
+        assert.equal(result.receipt.calls, 2, kind);
+      } else await assert.rejects(running, /incomplete_stream|incomplete_response/);
+      assert.equal(hits, success ? 2 : 1, kind);
+      assert.equal(calls, 0, kind);
+    }
+  }
+});
+
+test("明确 length 截断时最多续写两次，只追加已确认正文且续写不提供工具", async t => {
+  const pieces = ["第一段。", "第二段。", "第三段。"], chunks: string[] = [];
+  let hits = 0;
+  const mock = await server(t, (body, res) => {
+    const index = hits++;
+    assert(index < pieces.length);
+    assert.equal(body.model, "chat");
+    if (index) {
+      assert.equal(body.tools, undefined);
+      const messages = array(body.messages).map(obj);
+      assert.deepEqual(messages.at(-2), { role: "assistant", content: pieces[index - 1] });
+      assert.match(String(messages.at(-1)?.content), /不要重复前文/);
+    }
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    event(res, { model: "chat", choices: [{ delta: { content: pieces[index] }, finish_reason: "length" }],
+      usage: { prompt_tokens: 3, completion_tokens: 2 } });
+    res.end("data: [DONE]\n\n");
+  });
+  const h = environment(t);
+  await configure(h.runtime, api(mock.url));
+  const { session, input } = turn(h, selection(), ["department.view"]);
+  const result = await session.execute({ ...input, onDelta(text) { chunks.push(text); },
+    async invoke() { return assert.fail("Unexpected tool invocation"); } });
+  assert.equal(hits, pieces.length);
+  assert.deepEqual(chunks, pieces);
+  assert.equal(result.text, pieces.join(""));
+  assert.equal(result.receipt.calls, pieces.length);
+  assert.equal(result.receipt.usage.outputTokens, 6);
 });
 
 test("API/中转渠道未声明 exactThinkingLevels 时按协议回退标准思考档；显式列表与 CLI 渠道保持严格校验", async t => {

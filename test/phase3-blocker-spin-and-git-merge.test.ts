@@ -35,13 +35,19 @@ test("blocker 控制异常携带完整求助信息且不会伪装成策略违规
 
 test("只读空转先提醒，提醒后达到硬阈值才终止；写入动作清零", () => {
   const state = createBridgeState();
-  const reads = Array.from({ length: 8 }, (_, index) => call("read", index, { path: `src/${index}.ts` }));
-  recordReadOnlyTools(state, reads);
-  assert.equal(state.readOnlySteps, 8);
+  const reads = Array.from({ length: 64 }, (_, index) => call("read", index, { path: `src/${index}.ts` }));
+  recordReadOnlyTools(state, reads.slice(0, 31));
+  assert.equal(state.readOnlySteps, 31);
+  assert.equal(state.reminderPending, false);
+  recordReadOnlyTools(state, reads.slice(31, 32));
+  assert.equal(state.readOnlySteps, 32);
   assert.equal(state.reminderPending, true);
   enforceReadOnlySpin(state);
+  recordReadOnlyTools(state, reads.slice(32, 63));
   state.reminderCount = 1;
-  recordReadOnlyTools(state, Array.from({ length: 6 }, (_, index) => call("grep", index, { pattern: String(index) })));
+  enforceReadOnlySpin(state);
+  recordReadOnlyTools(state, reads.slice(63));
+  assert.equal(state.readOnlySteps, 64);
   assert.throws(() => enforceReadOnlySpin(state), (error: unknown) =>
     error instanceof RuntimeError && error.reason === "read_only_spin" && error.code === "conflict");
   recordReadOnlyTools(state, [call("workspace.write", 99, { path: "src/main.ts" })]);
@@ -51,11 +57,19 @@ test("只读空转先提醒，提醒后达到硬阈值才终止；写入动作�
   enforceReadOnlySpin(state);
 
   const repeated = createBridgeState();
+  const repeats = Array.from({ length: 5 }, (_, index) => call("ls", index, { path: "src" }));
+  recordReadOnlyTools(repeated, repeats.slice(0, 2));
+  assert.equal(repeated.reminderPending, false);
+  recordReadOnlyTools(repeated, repeats.slice(2, 3));
+  assert.equal(repeated.repeatedReadOnly, 3);
+  assert.equal(repeated.reminderPending, true);
   repeated.reminderCount = 1;
-  recordReadOnlyTools(repeated, Array.from({ length: 5 }, (_, index) => call("ls", index, { path: "src" })));
+  recordReadOnlyTools(repeated, repeats.slice(3, 4));
+  enforceReadOnlySpin(repeated);
+  recordReadOnlyTools(repeated, repeats.slice(4));
   assert.equal(repeated.repeatedReadOnly, 5);
   assert.throws(() => enforceReadOnlySpin(repeated), (error: unknown) =>
-    error instanceof RuntimeError && error.reason === "read_only_spin");
+    error instanceof RuntimeError && error.reason === "read_only_spin" && error.code === "conflict");
 });
 
 test("本地 Git worktree 分支可审验、门禁拒合并、合并冲突可清理并回退", async t => {

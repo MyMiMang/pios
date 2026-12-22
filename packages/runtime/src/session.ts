@@ -1,7 +1,8 @@
 import type { CallObservation, FastState, Id, ModelPick, ModelRouteSnapshot, Usage } from "../../contracts/src/index.ts";
 import { ensure, frozen, object, RuntimeError, text } from "./guard.ts";
 import { allowedTools, assertTool, depthOf, validateArguments } from "./policy.ts";
-import { AGY_MAX_CHARS, AGY_TOOL_RESULT_MAX_BYTES, AGY_TURN_TOTAL_CHARS, wireName, type AdapterIO, type ExecutionAdapter, type RunBinding, type RunContext,
+import { AGY_MAX_CHARS, AGY_TOOL_RESULT_MAX_BYTES, AGY_TURN_TOTAL_CHARS, MAX_MODEL_CALLS, toolSchemaChars, wireName,
+  type AdapterIO, type ExecutionAdapter, type RunBinding, type RunContext,
   type RunInput, type SessionResult, type ToolReply } from "./protocol.ts";
 import { hash, type AccountLease, type AttemptFiles, type RuntimeFiles } from "./settings.ts";
 import { createSpinGuard } from "./spin-guard.ts";
@@ -57,7 +58,6 @@ function observedTier(tier: unknown): FastState["observed"] {
 }
 
 const maxImageBase64Chars = Math.ceil(4_194_304 / 3) * 4;
-const MAX_SESSION_TURNS = 128;
 const MAX_SESSION_TOOL_CALLS = 256;
 
 const utf8Bytes = (value: string) => Buffer.byteLength(value, "utf8");
@@ -134,7 +134,7 @@ function sessionIO(ctx: RunContext, r: Resources, input: RunInput) {
   ensure(!images.length || r.account.capabilities.supportsImageInput, "images_unavailable");
   ensure(images.length <= 4 && images.every(image => /^image\/(png|jpeg|webp|gif)$/.test(image.mediaType) &&
     image.base64.length <= maxImageBase64Chars && /^[A-Za-z0-9+/]+=*$/.test(image.base64)));
-  const initialChars = input.system.length + 1 + input.prompt.length + (schemas.length ? JSON.stringify(schemas).length : 0);
+  const initialChars = input.system.length + 1 + input.prompt.length + toolSchemaChars(schemas);
   if (r.account.channel.kind === "antigravity") ensure(initialChars <= AGY_MAX_CHARS, "context_too_long");
   let framedChars = initialChars;
   function accountPrompt(length: number) {
@@ -173,6 +173,9 @@ function sessionIO(ctx: RunContext, r: Resources, input: RunInput) {
     toolWaitMs: () => hostMs + (busy ? performance.now() - entered : 0),
     disconnect() { if (busy) r.stop.abort(); },
     activity() { if (!ctx.abortSignal.aborted && !terminal) input.onActivity?.(); },
+    hasBackupAccount() { assertLive(); return input.hasBackupAccount?.() ?? false; },
+    markRetryBoundary() { assertLive(); if (!busy) input.onRetryBoundary?.(); },
+    onTransportRetry(reason) { assertLive(); input.onTransportRetry?.(reason); },
     delta(chunk) {
       assertLive();
       ensure(typeof chunk === "string" && output.length + chunk.length <= 262_144, "response_too_large");
@@ -181,7 +184,7 @@ function sessionIO(ctx: RunContext, r: Resources, input: RunInput) {
     },
     dispatched(priority) {
       assertLive();
-      ensure(++calls <= MAX_SESSION_TURNS && (!priority || fast.requested), "turn_limit");
+      ensure(++calls <= MAX_MODEL_CALLS && (!priority || fast.requested), "turn_limit");
       fast = { ...fast, dispatched: priority, observed: "unconfirmed" };
       reported = null;
     },

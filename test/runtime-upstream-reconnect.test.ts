@@ -120,14 +120,15 @@ test("多步工具调用中途遇 502 自动重连成功，且前序已执行工
   assert.equal(toolExecCount, 1); // Strictly zero replay of already-executed tool!
 });
 
-test("超 2 次原地重试后开启自动切号切至备用账号成功；故障账号进入 60s 短暂冷却且可清除", async t => {
+test("原账号四次有界重试后切同模型备用账号；故障账号进入 60s 冷却且可清除", async t => {
   const seen: string[] = [];
   const mock = await server(t, (_body, res, req) => {
     const auth = String(req.headers.authorization ?? "");
     const id = auth.includes("key-a") ? "a" : "b";
     seen.push(id);
     if (id === "a") {
-      res.writeHead(502, { "Content-Type": "application/json" });
+      // Shorten the test's backoffs, but omit Retry-After on exhaustion to exercise the default cooldown.
+      res.writeHead(502, { "Content-Type": "application/json", ...(seen.length < 5 ? { "Retry-After": "0" } : {}) });
       res.end(JSON.stringify({ message: "Upstream access forbidden " + secret, type: "upstream_error" }));
       return;
     }
@@ -157,14 +158,15 @@ test("超 2 次原地重试后开启自动切号切至备用账号成功；故�
     assert.equal(first(result.outputs).text, "备用账号答复");
     assert.equal(first(result.outputs).receipt.route.accountId, "b");
     assert.deepEqual(first(result.outputs).receipt.route.failoverFrom, ["a"]);
-    assert.deepEqual(seen, ["a", "a", "a", "b"]);
+    assert.deepEqual(seen, ["a", "a", "a", "a", "a", "b"]);
     assert(!JSON.stringify(result).includes(secret));
 
     const rv = ok(await call({ kind: "runtime.view" }));
+    const after = Date.now();
     const accA = first(rv.accounts.filter(a => a.id === "a"));
     assert.equal(accA.cooldownReason, "upstream_unavailable");
-    assert(accA.cooldownUntil !== null && accA.cooldownUntil >= before + DEFAULT_UPSTREAM_COOLDOWN_MS - 2000 &&
-      accA.cooldownUntil <= Date.now() + DEFAULT_UPSTREAM_COOLDOWN_MS + 5000);
+    assert(accA.cooldownUntil !== null && accA.cooldownUntil >= before + DEFAULT_UPSTREAM_COOLDOWN_MS &&
+      accA.cooldownUntil <= after + DEFAULT_UPSTREAM_COOLDOWN_MS);
 
     const cleared = ok(await call({ kind: "account.cooldown.clear", channel, accountId: "a" }));
     const accAfter = first(cleared.accounts.filter(a => a.id === "a"));
@@ -178,7 +180,7 @@ test("单账号与全渠道持续 502 有界停止无死循环", async t => {
   const mock = await server(t, (_body, res, req) => {
     const id = String(req.headers.authorization ?? "").includes("key-a") ? "a" : "b";
     seen.push(id);
-    res.writeHead(502, { "Content-Type": "application/json" });
+    res.writeHead(502, { "Content-Type": "application/json", "Retry-After": "0" });
     res.end(JSON.stringify({ message: "Upstream service temporarily unavailable", type: "upstream_error" }));
   });
   const f = fixture(t);
@@ -204,9 +206,9 @@ test("单账号与全渠道持续 502 有界停止无死循环", async t => {
     const r1 = await waitSettled(m1.id);
     assert.equal(first(r1.runs).state, "failed");
     assert.equal(first(r1.runs).failureKey, "upstream_unavailable");
-    assert.deepEqual(seen, ["a", "a", "a"]);
+    assert.deepEqual(seen, Array(5).fill("a"));
 
-    // Add second failing account, clear cooldown on a, verify bounded 3 + 3 = 6 attempts total.
+    // Both failing accounts may be tried once with four transport retries each.
     ok(await call({ kind: "account.cooldown.clear", channel }));
     ok(await call({ kind: "account.put", expectedRevision: 2,
       account: { channel, id: "b", auth: "api_key", proxyId: null }, secret: "key-b" }));
@@ -214,7 +216,7 @@ test("单账号与全渠道持续 502 有界停止无死循环", async t => {
     const m2 = ok(await call({ kind: "message.submit", message: { clientId: "all-502", content: "问全渠道" } }));
     const r2 = await waitSettled(m2.id);
     assert.equal(first(r2.runs).state, "failed");
-    assert.deepEqual(seen, ["a", "a", "a", "b", "b", "b"]);
+    assert.deepEqual(seen, [...Array(5).fill("a"), ...Array(5).fill("b")]);
   } finally { await host.close(); }
 });
 

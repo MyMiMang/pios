@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { CompanyError, type CompanyStore } from "../../packages/company/src/index.ts";
-import type { ChatApprovalCard, MessageId, Run } from "../../packages/contracts/src/index.ts";
+import type { ChatApprovalCard, MessageId, Run, RunId, RunPhase } from "../../packages/contracts/src/index.ts";
 
 const APPROVAL_TTL_MS = 5 * 60 * 1000;
 const MAX_HISTORY = 100;
@@ -26,6 +26,7 @@ export type ChatApprovalRequest = Readonly<{
 
 export interface ChatApprovals {
   list(): readonly ChatApprovalCard[];
+  waiting(runId: RunId): boolean;
   gate(req: ChatApprovalRequest): Promise<Readonly<{ approved: boolean; auto: boolean; card?: ChatApprovalCard; note?: string }>>;
   respond(id: string, decision: "approved" | "denied", note?: string): ChatApprovalCard;
   autoApprovePending(): void;
@@ -50,6 +51,7 @@ function sanitizeParams(params: Readonly<Record<string, string>>): Readonly<Reco
 export function createChatApprovals(
   store: CompanyStore,
   emitApproval: (card: ChatApprovalCard, attempt: number, messageId: MessageId | null) => void,
+  heartbeat?: (run: Run, phase: RunPhase) => void,
 ): ChatApprovals {
   const pending = new Map<string, PendingEntry>();
   const cards: ChatApprovalCard[] = [];
@@ -98,10 +100,7 @@ export function createChatApprovals(
       expiresAt: now + APPROVAL_TTL_MS,
       state: "pending",
     });
-    pushCard(card);
     const messageId = req.run.target.kind === "chat" ? req.run.target.messageId : null;
-    emitApproval(card, req.run.attempt, messageId);
-
     const outcome = await new Promise<Readonly<{ decision: "approved" | "denied"; note?: string }>>(resolve => {
       const finish = (decision: "approved" | "denied", nextState: ChatApprovalCard["state"]) => {
         const entry = pending.get(id);
@@ -128,7 +127,13 @@ export function createChatApprovals(
         cleanupAbort: () => req.signal.removeEventListener("abort", onAbort),
       });
       if (req.signal.aborted) onAbort();
+      else {
+        heartbeat?.(req.run, "waiting_approval");
+        pushCard(card);
+        emitApproval(card, req.run.attempt, messageId);
+      }
     });
+    if (!req.signal.aborted) heartbeat?.(req.run, "tool");
     const latest = cards.find(c => c.id === id) ?? card;
     return Object.freeze({
       approved: outcome.decision === "approved",
@@ -184,5 +189,6 @@ export function createChatApprovals(
     }
   }
 
-  return Object.freeze({ list, gate, respond, autoApprovePending, clearAll });
+  return Object.freeze({ list, waiting: (id: RunId) => [...pending.values()].some(entry => entry.card.runId === id),
+    gate, respond, autoApprovePending, clearAll });
 }

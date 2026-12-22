@@ -22,7 +22,7 @@ for (const multi of [false, true]) {
       const account = req.headers.authorization === "Bearer local-a" ? "a" : "b";
       contacts.push(`${account}:${body.model}`);
       if (account === "a" && body.model === "broken") {
-        res.writeHead(502, { "Content-Type": "application/json" });
+        res.writeHead(502, { "Content-Type": "application/json", "Retry-After": "1" });
         res.end(JSON.stringify({ error: { message: "upstream unavailable" } }));
       } else chatReply(res, "健康模型回答");
     });
@@ -52,20 +52,21 @@ for (const multi of [false, true]) {
       const initial = await ask("初次试用");
       assert.equal(ok(await call({ kind: "runtime.view" })).accounts.find(a => a.id === "a")?.cooldownReason,
         "upstream_unavailable");
-      assert.deepEqual(contacts.slice(0, 3), Array(3).fill("a:broken"));
+      const attempted = Array.from({ length: 5 }, () => "a:broken");
       if (multi) {
         assert.equal(initial.runs[0]?.state, "succeeded");
         assert.equal(initial.outputs[0]?.receipt.route.accountId, "b");
         assert.deepEqual(initial.outputs[0]?.receipt.route.failoverFrom, ["a"]);
-        assert.deepEqual(contacts.slice(3), ["b:broken"]);
+        assert.deepEqual(contacts, [...attempted, "b:broken"]);
       } else {
+        assert.deepEqual(contacts, attempted);
         assert.equal(initial.runs[0]?.failureKey, "upstream_unavailable");
         assert.equal(ok(await call({ kind: "executive.configure", selection: healthy, expectedRev: 1 })).rev, 2);
         const next = await ask("换模型再问");
         assert.equal(next.runs[0]?.state, "succeeded");
         assert.equal(next.outputs[0]?.receipt.route.sent.model, "healthy");
         assert.equal(next.outputs[0]?.receipt.route.accountId, "a");
-        assert.deepEqual(contacts.slice(3), ["a:healthy"]);
+        assert.deepEqual(contacts, [...attempted, "a:healthy"]);
       }
     } finally { await host.close(); }
   });

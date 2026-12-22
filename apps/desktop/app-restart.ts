@@ -7,7 +7,7 @@ import {
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { CompanyError, type CompanyStore } from "../../packages/company/src/index.ts";
 import {
-  PRODUCT_MANIFEST as product, type MessageId, type MessageInput, type Run, type SegmentId,
+  PRODUCT_MANIFEST as product, type ChatLane, type MessageId, type MessageInput, type RoleId, type Run, type SegmentId,
 } from "../../packages/contracts/src/index.ts";
 import type { PiSessionStore } from "../../packages/pi-adapter/src/index.ts";
 import { assertWriter, below, verifyChain, type Writer } from "../../packages/platform/src/index.ts";
@@ -116,6 +116,7 @@ export type AppRestartPlan = Readonly<{
 export type StoredResumeTicket = Readonly<{
   version: 1; id: string; segmentId: SegmentId; reason: string; resumePrompt: string;
   previousBootId: string; swappedBundle: boolean; createdAt: number; expiresAt: number;
+  chatLane?: ChatLane; targetRoleId?: RoleId;
 }>;
 export type StartupResumeOutcome =
   | Readonly<{ resumed: true; messageId: MessageId; segmentId: SegmentId }>
@@ -422,6 +423,7 @@ export function createAppRestartService(
       const ticket: StoredResumeTicket = Object.freeze({
         version: 1, id: randomBytes(12).toString("hex"), segmentId: msg.segmentId, reason, resumePrompt,
         previousBootId: store.bootId, swappedBundle: Boolean(stagePath), createdAt: ts, expiresAt: ts + RESUME_TTL_MS,
+        ...(msg.chatLane ? { chatLane: msg.chatLane } : { targetRoleId: run.roleId }),
       });
       try {
         writeTicket(ticket);
@@ -493,8 +495,12 @@ export function createAppRestartService(
     const previousBootId = typeof obj.previousBootId === "string" ? obj.previousBootId : "";
     const expiresAt = typeof obj.expiresAt === "number" && Number.isFinite(obj.expiresAt) ? obj.expiresAt : 0;
     const swappedBundle = obj.swappedBundle === true;
+    const chatLane = obj.chatLane === "front" || obj.chatLane === "brain" ? obj.chatLane : undefined;
+    const targetRoleId = typeof obj.targetRoleId === "string" && SEGMENT_ID_RE.test(obj.targetRoleId)
+      ? obj.targetRoleId as RoleId : undefined;
 
-    if (obj.version !== 1 || !id || !segmentId || !reason || !resumePrompt) {
+    if (obj.version !== 1 || !id || !segmentId || !reason || !resumePrompt ||
+      (obj.chatLane !== undefined && !chatLane) || (obj.targetRoleId !== undefined && (!targetRoleId || chatLane))) {
       return Object.freeze({ resumed: false, reason: "malformed_ticket" });
     }
     if (previousBootId === store.bootId) {
@@ -511,14 +517,9 @@ export function createAppRestartService(
       return Object.freeze({ resumed: false, reason: "company_not_initialized" });
     }
 
-    let targetSegment = companySeg;
-    if (store.hasSegment(segmentId)) {
-      targetSegment = segmentId;
-      if (companySeg !== segmentId) {
-        store.selectSegment(segmentId);
-      }
-      try { deps.sessions?.select(segmentId, true); } catch { /* best effort */ }
-    }
+    if (!store.hasSegment(segmentId)) return Object.freeze({ resumed: false, reason: "segment_not_found" });
+    if (companySeg !== segmentId) store.selectSegment(segmentId);
+    try { deps.sessions?.select(segmentId, true); } catch { /* best effort */ }
 
     const header = swappedBundle
       ? `[系统自动续跑] 已自动替换为新版 PiOS 并完成重启（原因：${reason}）。请继续以下事项：`
@@ -526,9 +527,10 @@ export function createAppRestartService(
     const submitted = deps.submitMessage({
       clientId: `restart_resume_${id}`,
       content: `${header}\n${resumePrompt}`,
-      segmentId: targetSegment,
+      segmentId,
+      ...(chatLane ? { chatLane } : targetRoleId ? { targetRoleId } : {}),
     });
-    return Object.freeze({ resumed: true, messageId: submitted.id, segmentId: targetSegment });
+    return Object.freeze({ resumed: true, messageId: submitted.id, segmentId });
   }
 
   function scheduleStartupResume(): void {

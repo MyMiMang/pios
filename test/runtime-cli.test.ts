@@ -9,6 +9,7 @@ import { api, configure, environment, model, obj, selection, turn, until } from 
 import { repo } from "./support.ts";
 import { server } from "./runtime-support.ts";
 import { localPortsOnly } from "../packages/platform/src/runtime-files.ts";
+import { AGY_MAX_CHARS } from "../packages/runtime/src/protocol.ts";
 
 const agy = {
   ...model("family", { requiresIsolatedHome: true, nativeExecution: true, history: "unknown",
@@ -131,11 +132,12 @@ test("切号先封新准入，再等旧桥排空；代次不可复用，换回�
   assert.equal(accounts.view().accounts.find(a => a.active)?.generation, 5);
 });
 
-test("反重力 60,000 字符按实际提示与工具合计；旧思考选项和一次性 CLI 对话硬停", async t => {
+test("反重力首包字符按实际提示与工具合计；旧思考选项和一次性 CLI 对话硬停", async t => {
   const h = cli(t, "stale");
   await configure(h.runtime, channel("antigravity"));
   const oversized = turn(h, chooseAgy, ["department.view"]);
-  await assert.rejects(oversized.session.execute({ ...oversized.input, prompt: "a".repeat(59_999) }), /context_too_long/);
+  const prompt = "a".repeat(AGY_MAX_CHARS - oversized.input.system.length - 1);
+  await assert.rejects(oversized.session.execute({ ...oversized.input, prompt }), /context_too_long/);
   const stale = turn(h, chooseAgy);
   await assert.rejects(stale.session.execute(stale.input), /unsupported_option/);
   assert.throws(() => turn(h, chooseAgy, [], new AbortController(), true), /ephemeral_unsupported/);

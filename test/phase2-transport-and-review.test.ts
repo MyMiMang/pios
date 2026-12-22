@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { createServer as createNetServer, Socket } from "node:net";
 import { RuntimeError, allowedTools } from "@pios/runtime";
 import { receive } from "../packages/runtime/src/transport.ts";
-import { AGY_MAX_CHARS } from "../packages/runtime/src/protocol.ts";
+import { AGY_MAX_CHARS, toolSchemaChars } from "../packages/runtime/src/protocol.ts";
 import { trimAgyChatPrompt } from "../apps/desktop/brief.ts";
 import { createGateway, type ActiveAttempt } from "../apps/desktop/gateway.ts";
 import { definitions, installedTools } from "../apps/desktop/tool-definitions.ts";
@@ -11,7 +11,6 @@ import { first, instruction, profile } from "./company-support.ts";
 import { lab } from "./tools-support.ts";
 import { api, chatReply, configure, environment, event, model, selection, server, turn } from "./runtime-support.ts";
 
-const reserve = 18_000;
 const receiveBody = { model: "chat", messages: [{ role: "user", content: "phase2" }], stream: true };
 
 async function collect(resource: string, timeout: number | { firstByteMs: number; idleMs: number }) {
@@ -133,7 +132,7 @@ test("固定代理不可用时归类 proxy_unavailable，目标端零请求且�
   assert.equal(targetHits, 0);
 });
 
-test("Antigravity 简报在长历史、附件和部门树下严格不超过 42k，无法收缩则拒绝", () => {
+test("Antigravity 简报按真实工具定义扣减字符；长历史可裁剪，硬约束不可丢弃", () => {
   const system = "安全规则".repeat(300);
   const payload = {
     request: "任务".repeat(500),
@@ -144,16 +143,24 @@ test("Antigravity 简报在长历史、附件和部门树下严格不超过 42k�
     team: [1, 2, 3].map(index => ({ id: `dept-${index}`, name: "部门".repeat(2_000), charter: "说明".repeat(2_000), employees: [] })),
     progress: { children: [1, 2, 3].map(index => ({ id: `task-${index}`, title: "任务".repeat(2_000), state: "review" })) },
   };
-  const serialized = trimAgyChatPrompt(system, payload);
-  assert.equal(system.length + 1 + serialized.length <= AGY_MAX_CHARS - reserve, true);
+  const tools = Array.from({ length: 24 }, (_, i) => ({ name: `pi.tool${i}`, description: "能力说明".repeat(200),
+    inputSchema: { type: "object", properties: { path: { type: "string" } } } }));
+  const serialized = trimAgyChatPrompt(system, payload, tools);
+  const toolChars = toolSchemaChars(tools);
+  assert(toolChars > 18_000);
+  assert(system.length + 1 + serialized.length + toolChars <= AGY_MAX_CHARS);
+  assert(system.length + 1 + trimAgyChatPrompt(system, payload).length + toolChars > AGY_MAX_CHARS);
   const parsed = JSON.parse(serialized) as Record<string, unknown>;
   assert.equal(Array.isArray(parsed.importedFiles), true);
   assert.equal(Array.isArray(parsed.materials), true);
 
-  assert.throws(
-    () => trimAgyChatPrompt("system", { project: { hardConstraints: ["不可压缩".repeat(80_000)] } }),
-    (error: unknown) => error instanceof RuntimeError && error.reason === "context_budget_exceeded",
-  );
+  const fixed = { project: { hardConstraints: [""] } };
+  const room = AGY_MAX_CHARS - system.length - 1 - toolChars - JSON.stringify(fixed).length;
+  fixed.project.hardConstraints[0] = "x".repeat(room);
+  assert.equal(trimAgyChatPrompt(system, fixed, tools), JSON.stringify(fixed));
+  fixed.project.hardConstraints[0] += "x";
+  assert.throws(() => trimAgyChatPrompt(system, fixed, tools),
+    (error: unknown) => error instanceof RuntimeError && error.reason === "context_budget_exceeded");
 });
 
 test("artifact.read 按责任树分页、UTF-8 安全切片并保护二进制；大成品复核必须先读", async t => {

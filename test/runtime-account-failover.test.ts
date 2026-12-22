@@ -181,8 +181,8 @@ async function http(t: TestContext, serve: Serve, ids = ["a", "b"], kind: ApiCha
   });
   return { ...runner(h, h.runtime), seen, policy, def };
 }
-function reject(res: ServerResponse, status = 429, message = "insufficient_quota") {
-  res.writeHead(status, { "Content-Type": "application/json", "Retry-After": "26" });
+function reject(res: ServerResponse, status = 429, message = "insufficient_quota", retryAfter = "26") {
+  res.writeHead(status, { "Content-Type": "application/json", "Retry-After": retryAfter });
   res.end(JSON.stringify({ error: { message: message + " " + secret, retry_after: 35 } }));
 }
 function reply(res: ServerResponse, kind: ApiChannelKind) {
@@ -322,13 +322,18 @@ test("自动切换关闭：只用首选；调整顺序后从当前账号环绕�
 });
 
 test("同渠道耗尽不越界、不循环：保留最明确的错误，冷却全部命中不触网，按账号与整组解除", async t => {
-  const { runtime, host, ask, seen, def } = await http(t, (id, res) => reject(res, 429, id === "a" ? "quota_exceeded" : "throttled"));
+  const { runtime, host, ask, seen, def } = await http(t, (id, res) =>
+    reject(res, 429, id === "a" ? "quota_exceeded" : "throttled", id === "a" ? "26" : "0"));
   try {
     await register(runtime, { ...def, id: "other" }, ["x"]);
     const before = runtime.view();
     failed(await ask(), quota);
+    // Quota exhaustion goes straight to the healthy standby. With no remaining standby,
+    // a transient throttle retries four times on the last account and then stops.
+    assert.deepEqual(seen, ["a", "b", "b", "b", "b", "b"]);
+    assert.equal(entry(runtime.view(), "b").cooldownReason, rate);
     failed(await ask(), quota);
-    assert.deepEqual(seen, ["a", "b"]);
+    assert.deepEqual(seen, ["a", "b", "b", "b", "b", "b"]);
     const cleared = runtime.clearCooldown(channel, "b");
     assert.equal(cleared.revision, before.revision);
     assert.equal(entry(cleared, "a").cooldownReason, quota);
@@ -423,7 +428,9 @@ test("接收错误体时中止，立即断开，不能借 429 切到下个档案
   await until(() => pending);
   await host.close();
   await until(() => closed);
-  assert.equal(first(store.getMessageResult(msg.id).runs).state, "failed");
+  const run = first(store.getMessageResult(msg.id).runs);
+  assert.equal(run.state, "cancelled");
+  assert(store.getEventsAfter(0).events.some(e => e.entityId === run.id && e.kind === "run.interrupted"));
   assert.deepEqual(seen, ["a"]);
   const cursor = host.streamAfter(0).watermark;
   runtime.clearCooldown(channel);

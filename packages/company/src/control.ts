@@ -1,10 +1,12 @@
-import type { DrainHandle, MissionId, PauseResult, RunId } from "../../contracts/src/index.ts";
-import { cancelRootCards } from "./approvals.ts";
+import type { DrainHandle, MissionId, PauseResult, Run, RunId } from "../../contracts/src/index.ts";
+import { currentRun } from "./access.ts";
+import { cancelRootCards, cancelRunCards } from "./approvals.ts";
 import { clearHeartbeat, closeRunIncidents, openIncident, recordHeartbeat } from "./incidents.ts";
 import {
-  all, change, emit, find, json, now, requireThat, str, write, type Ledger,
+  all, change, emit, find, json, now, optional, requireThat, str, write, CompanyError, type Ledger,
 } from "./ledger.ts";
-import { activeMission, company, mission, run, runRow, taskQuery, taskRow } from "./records.ts";
+import { activeMission, company, mission, run, runRow, taskQuery, taskRow, version } from "./records.ts";
+import { queueRun } from "./runs.ts";
 import { closeBrowsers, settleInterruptedTool } from "./tools.ts";
 import { strings, text } from "./validate.ts";
 
@@ -49,11 +51,14 @@ export function markRunDrained(l: Ledger, runId: RunId, unknownEffects?: readonl
   requireThat(r.state === "draining" && r.missionId && r.missionEpoch !== null, "Not awaiting a stop acknowledgement");
   const root = mission(l, r.missionId);
   requireThat(root.controlState === "pausing" && root.epoch === r.missionEpoch + 1, "Late stop acknowledgement");
-  // If a single-use authorization was redeemed, absence of a report is not evidence of no effect.
-  const used = find(l, "SELECT 1 FROM approvals WHERE run_id=? AND consumed_at IS NOT NULL", runId);
-  const pending = settleInterruptedTool(l, runId);
-  const effects = unknownEffects === undefined ? (used && !pending ? ["已使用一次授权，外部结果尚未核实"] : []) : strings(unknownEffects);
-  if (pending && !effects.includes(pending)) effects.push(pending);
+  const evidence = recoveryEvidence(l, r, unknownEffects ?? [], false);
+  guardConfirmedEffects(l, r, evidence.confirmed);
+  return drainRun(l, r, root, evidence.effects);
+}
+
+function drainRun(l: Ledger, r: Run, root: ReturnType<typeof mission>, effects: readonly string[]) {
+  const runId = r.id;
+  settleInterruptedTool(l, runId);
   change(l, "UPDATE runs SET state='paused',pending_unknown_effects_json=? WHERE id=? AND state='draining'", json(effects), runId);
   clearHeartbeat(l, runId);
   closeRunIncidents(l, runId, "approval_timeout", "执行已停止");
@@ -118,29 +123,161 @@ export function cancelMission(l: Ledger, missionId: MissionId, expectedEpoch: nu
   return mission(l, root.id);
 }
 
-/** On taking the exclusive writer lock, no old adapter handle can be trusted. Never submit a replacement. */
-export function recoverInterrupted(l: Ledger) {
-  write(l, () => {
-    closeBrowsers(l);
-    // After a crash between a supervising yield and the next enqueue there may be no live row.
-    // A new writer has no authority to continue even a clean queue without an explicit resume.
-    const roots = all(l, `SELECT m.id,m.epoch FROM missions m WHERE m.control_state='active' AND
-      (EXISTS (SELECT 1 FROM runs r WHERE r.mission_id=m.id AND r.state IN ('queued','running','waiting_approval'))
-      OR EXISTS (SELECT 1 FROM run_outputs o WHERE o.mission_id=m.id))`);
-    const interrupted = all(l, "SELECT * FROM runs WHERE state IN ('queued','running','waiting_approval','draining')").map(runRow);
-    for (const row of roots) pauseMission(l, str(row, "id"), Number(row.epoch));
-    for (const prior of interrupted) {
-      if (run(l, prior.id).state === "draining")
-        markRunDrained(l, prior.id, ["服务中断，执行结果和外部状态尚未核实"]);
-      if (!prior.missionId) {
-        change(l, "UPDATE runs SET state='cancelled' WHERE id=? AND state=?", prior.id, prior.state);
-        emit(l, "run", prior.id, prior.attempt, "run.interrupted", "对话执行已中断");
-      }
-      clearHeartbeat(l, prior.id);
-      const unknown = run(l, prior.id).pendingUnknownEffects.length > 0;
-      openIncident(l, prior.id, { kind: "restart_interrupted", severity: unknown ? "critical" : "warning",
-        detail: { pendingUnknownEffects: unknown, previousState: prior.state },
-        ...(unknown ? { escalatedTo: "owner" } : {}) });
-    }
-  });
+const tracked = "run.recovery_tracked", started = "run.recovery_effect_started", finished = "run.recovery_effect_finished";
+const replayGuard = "run.restart_effect_guarded";
+const extraEffects = new Set(["task.git_diff", "task.git_merge", "task.git_rollback"]);
+const readOnly = new Set(["text.count", "workspace.list", "workspace.read", "workspace.diff", "browser.snapshot",
+  "host.screen", "desktop.screen", "sandbox.exec", "pi.read", "pi.grep", "pi.find", "pi.ls", "pi.vault.list",
+  "pi.mail.list", "pi.mail.read"]);
+
+/** Recovered attempts must not repeat a settled effect even if the adapter lost its conversation. */
+export function assertRecoveryReplaySafe(l: Ledger, runId: RunId, name: string) {
+  const r = run(l, runId);
+  if (r.missionId && find(l, `SELECT 1 FROM events e JOIN runs prior ON prior.id=e.entity_id
+      JOIN runs next ON next.id=? AND next.target_kind=prior.target_kind AND next.target_id=prior.target_id
+      WHERE e.entity_type='run' AND e.mission_id=? AND e.kind=? AND json_extract(e.payload_json,'$.tool')=?`,
+    runId, r.missionId, replayGuard, name))
+    throw new CompanyError("denied", "该工具在上次中断前已执行；恢复后不能重放该外部动作");
 }
+
+/** Host-only: declare complete dispatch coverage before invoking the adapter. Legacy attempts have no such proof. */
+export function markRecoveryTracking(l: Ledger, runId: RunId) {
+  const { run: r } = currentRun(l, runId);
+  requireThat(r.missionId && r.target.kind !== "chat", "Only projects opt into recovery tracking");
+  if (!find(l, "SELECT 1 FROM events WHERE entity_type='run' AND entity_id=? AND kind=?", r.id, tracked))
+    emit(l, "run", r.id, r.attempt, tracked, "已启用项目中断审计", r.missionId);
+}
+
+function extraEffect(l: Ledger, runId: RunId, name: string, kind: typeof started | typeof finished) {
+  const { run: r } = currentRun(l, runId);
+  const prior = find(l, `SELECT kind, json_extract(payload_json,'$.tool') tool FROM events
+    WHERE entity_type='run' AND entity_id=? AND kind IN (?,?) ORDER BY seq DESC LIMIT 1`, runId, started, finished);
+  requireThat(r.missionId && extraEffects.has(name) &&
+    (kind === started ? prior?.kind !== started : prior?.kind === started && prior.tool === name), "Invalid effect audit transition");
+  emit(l, "run", r.id, r.attempt, kind, kind === started ? "已记录项目操作开始" : "已记录项目操作返回", r.missionId, { tool: name });
+}
+export function beginRecoveryEffect(l: Ledger, runId: RunId, name: string) { extraEffect(l, runId, name, started); }
+export function finishRecoveryEffect(l: Ledger, runId: RunId, name: string) { extraEffect(l, runId, name, finished); }
+
+function hadFullAccess(l: Ledger, r: Run) {
+  const start = find(l, "SELECT seq FROM events WHERE entity_type='run' AND entity_id=? AND kind='run.started'", r.id);
+  if (!start || typeof start.seq !== "number") return false;
+  const wasEnabled = find(l, `SELECT json_extract(payload_json,'$.enabled') enabled FROM events
+    WHERE kind='permissions.full.changed' AND seq<? ORDER BY seq DESC LIMIT 1`, start.seq)?.enabled === 1;
+  return wasEnabled || !!find(l, `SELECT 1 FROM events WHERE kind='permissions.full.changed' AND seq>=?
+    AND json_extract(payload_json,'$.enabled')=1`, start.seq);
+}
+
+function recoveryEvidence(l: Ledger, r: Run, reported: readonly string[], requireTracking: boolean) {
+  const effects = new Set([...r.pendingUnknownEffects, ...strings(reported)]);
+  const confirmed = new Set<string>(), referenced = new Set<string>();
+  const full = r.target.kind === "task" && hadFullAccess(l, r);
+  const audits = all(l, "SELECT tool_name,approval_id,outcome FROM tool_audit_log WHERE run_id=? ORDER BY seq", r.id);
+  for (const [index, row] of audits.entries()) {
+    if (row.outcome !== "started") continue;
+    const tool = str(row, "tool_name"), approval = optional(row, "approval_id");
+    if (approval) referenced.add(approval);
+    if (!approval && readOnly.has(tool)) continue;
+    const next = audits[index + 1];
+    const outcome = next?.approval_id === approval && next?.tool_name === tool ? next.outcome : null;
+    // Pi file edits under standard permissions are retained workspace progress. Shell, exports and custom
+    // tools are not presumed local, and a no-ticket `failed` record is not proof no external action ran.
+    const local = !full && (tool === "pi.write" || tool === "pi.edit");
+    if (outcome === "succeeded") { if (!local) confirmed.add(tool); }
+    else if (outcome !== "failed" || !local) effects.add(approval ? tool + ":" + approval : tool);
+  }
+  for (const row of all(l, "SELECT id FROM approvals WHERE run_id=? AND consumed_at IS NOT NULL", r.id)) {
+    const approval = str(row, "id");
+    if (!referenced.has(approval)) effects.add("授权已领取但缺少结算:" + approval);
+  }
+  let coverage = false, inProgress: string | undefined;
+  for (const row of all(l, `SELECT kind, json_extract(payload_json,'$.tool') tool FROM events
+      WHERE entity_type='run' AND entity_id=? AND kind IN (?,?,?) ORDER BY seq`, r.id, tracked, started, finished)) {
+    if (row.kind === tracked) coverage = true;
+    if (row.kind === started) inProgress = str(row, "tool");
+    if (row.kind === finished) inProgress = undefined;
+  }
+  if (inProgress) effects.add(inProgress);
+  // The legacy gateway did not audit Git operations against child worktrees. This is a real coverage gap
+  // only for a department head that had a child to target, not for any historical attempt whatsoever.
+  if (requireTracking && !coverage && r.target.kind === "task" && version(l, r.roleVersionId).kind === "head" &&
+      find(l, "SELECT 1 FROM events WHERE mission_id=? AND kind='mission.workspace_ready'", r.missionId) &&
+      find(l, "SELECT 1 FROM tasks WHERE parent_task_id=?", r.target.taskId))
+    effects.add("旧版子任务 Git 操作缺少审计，结果尚未核实");
+  return { effects: [...effects], confirmed: [...confirmed] };
+}
+
+function guardConfirmedEffects(l: Ledger, r: Run, tools: readonly string[]) {
+  for (const tool of tools)
+    emit(l, "run", r.id, r.attempt, replayGuard, "已确认执行的外部动作不会重放", r.missionId, { tool });
+}
+
+function restartIncident(l: Ledger, r: Run, unknown: boolean, confirmed = false) {
+  openIncident(l, r.id, { kind: "restart_interrupted", severity: unknown ? "critical" : "warning",
+    detail: { pendingUnknownEffects: unknown, confirmedEffects: confirmed, previousState: r.state },
+    ...(unknown || confirmed ? { escalatedTo: "owner" } : {}) });
+}
+
+/** No old adapter handle can be trusted, but eligible projects retain their current generation and work. */
+export function interruptForShutdown(l: Ledger, stopping: readonly { runId: RunId; pending: readonly string[] }[]) {
+  closeBrowsers(l);
+  const pending = new Map(stopping.map(s => [s.runId, s.pending]));
+  const interrupted = all(l, `SELECT * FROM runs WHERE state IN ${inFlight} OR (state='queued' AND target_kind='chat') ORDER BY rowid`).map(runRow);
+  const evidence = new Map<RunId, ReturnType<typeof recoveryEvidence>>();
+  for (const r of interrupted) {
+    if (!r.missionId || r.target.kind === "chat" || r.state === "draining") continue;
+    const result = recoveryEvidence(l, r, pending.get(r.id) ?? [], true);
+    evidence.set(r.id, result);
+    const root = mission(l, r.missionId);
+    if (root.controlState === "active" && result.effects.length) pauseMission(l, root.id, root.epoch);
+  }
+  const restart: Run[] = [];
+  for (const r of interrupted) {
+    const retained = evidence.get(r.id);
+    const current = run(l, r.id);
+    if (current.state === "draining") {
+      requireThat(current.missionId, "Draining run has no project");
+      const result = retained ?? recoveryEvidence(l, r, pending.get(r.id) ?? [], !pending.has(r.id));
+      guardConfirmedEffects(l, r, result.confirmed);
+      drainRun(l, current, mission(l, current.missionId), result.effects);
+      restartIncident(l, r, result.effects.length > 0, result.confirmed.length > 0);
+      continue;
+    }
+    if (!["queued", "running", "waiting_approval"].includes(current.state)) continue;
+    cancelRunCards(l, r.id);
+    settleInterruptedTool(l, r.id);
+    guardConfirmedEffects(l, r, retained?.confirmed ?? []);
+    change(l, "UPDATE runs SET state='cancelled' WHERE id=? AND state=?", r.id, r.state);
+    clearHeartbeat(l, r.id);
+    closeRunIncidents(l, r.id, "approval_timeout", "执行已中断");
+    emit(l, "run", r.id, r.attempt, "run.interrupted", "旧会话已中断", r.missionId);
+    restartIncident(l, r, false, !!retained?.confirmed.length);
+    if (r.target.kind === "chat" || !r.missionId) continue;
+    if (r.target.kind === "task" && find(l, "SELECT 1 FROM tasks WHERE id=? AND rev=? AND state='running'", r.target.taskId, r.targetRev))
+      change(l, "UPDATE tasks SET state='queued' WHERE id=? AND rev=? AND state='running'", r.target.taskId, r.targetRev);
+    restart.push(r);
+  }
+  // Queue through normal target, role, dependency and fuse checks. Stale work is left for normal scheduling.
+  const resumed = new Set<MissionId>();
+  for (const r of restart) {
+    if (!r.missionId || r.target.kind === "chat") continue;
+    const root = mission(l, r.missionId);
+    if (root.controlState !== "active" || unresolved(l, root.id)) continue;
+    try {
+      const replacement = r.target.kind === "mission"
+        ? queueRun(l, { ...r.target, expectedEpoch: root.epoch, expectedRev: root.rev })
+        : queueRun(l, { ...r.target, expectedEpoch: root.epoch, expectedRev: r.targetRev });
+      if (r.checkpoint) change(l, "UPDATE runs SET checkpoint_json=? WHERE id=? AND state='queued'", json(r.checkpoint), replacement.id);
+      resumed.add(root.id);
+    } catch (error) {
+      if (!(error instanceof CompanyError) || !["conflict", "paused", "denied", "circuit_open"].includes(error.code)) throw error;
+    }
+  }
+  for (const id of resumed) {
+    const root = mission(l, id);
+    emit(l, "mission", id, root.rev, "mission.restart_auto_resumed", "已从保留的项目进展自动续跑", id, { epoch: root.epoch });
+  }
+}
+
+/** Called on exclusive writer acquisition, before exposing the store or scheduling new attempts. */
+export function recoverInterrupted(l: Ledger) { write(l, () => interruptForShutdown(l, [])); }

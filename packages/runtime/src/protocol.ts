@@ -24,6 +24,9 @@ export type RunInput = Readonly<{
   invoke(context: RunContext, tool: string, args: Obj): Promise<ToolReply>;
   onDelta(text: string): void;
   onActivity?(): void;
+  hasBackupAccount?(): boolean;
+  onRetryBoundary?(): void;
+  onTransportRetry?(reason: string): void;
   /** Optional synchronous ledger acceptance, still fenced by the account and attempt lease. */
   accept?(result: SessionResult): undefined;
   /** The account lease lasts until all attempt-local resources have stopped. */
@@ -53,6 +56,9 @@ export interface AdapterIO {
   assertLive(): void;
   delta(text: string): void;
   activity?(): void;
+  hasBackupAccount?(): boolean;
+  markRetryBoundary?(): void;
+  onTransportRetry?(reason: string): void;
   terminal(): boolean;
   /** Monotonic host time, including a still pending private bridge call. */
   toolWaitMs(): number;
@@ -80,10 +86,15 @@ export type ModelContext = Pick<RunContext, "abortSignal" | "workspaceRoot" | "o
 };
 export type Perform = (ctx: ModelContext, signal: AbortSignal, io: AdapterIO) => Promise<void>;
 export const wireName = (name: string) => name.replaceAll(".", "__");
-export const AGY_MAX_CHARS = 60_000;
-export const AGY_TOOL_RESULT_MAX_BYTES = 7_500;
+export { MAX_MODEL_CALLS } from "../../contracts/src/index.ts";
+export const AGY_MAX_CHARS = 100_000;
+export const AGY_TOOL_RESULT_MAX_BYTES = 24_000;
 export const AGY_TOOL_RESULT_MAX_CHARS = AGY_TOOL_RESULT_MAX_BYTES;
-export const AGY_TURN_TOTAL_CHARS = 480_000;
+export const AGY_TURN_TOTAL_CHARS = 640_000;
+export function toolSchemaChars(tools: readonly ToolDefinition[]): number {
+  return tools.length ? JSON.stringify(tools.map(({ name, description, inputSchema }) =>
+    ({ name: wireName(name), description, inputSchema }))).length : 0;
+}
 
 export function createAdapterRegistry() {
   const entries = new Map<string, ExecutionAdapter>();

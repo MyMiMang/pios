@@ -1,6 +1,6 @@
-import type {
-  ArtifactId, InboxMessage, MessageId, MessageResult, Mission, MissionInput, MissionSupplementReceipt, ModelReceipt,
-  Run, RunId, RunOutput,
+import {
+  MAX_MODEL_CALLS, type ArtifactId, type InboxMessage, type MessageId, type MessageResult, type Mission, type MissionInput,
+  type MissionSupplementReceipt, type ModelReceipt, type Run, type RunId, type RunOutput,
 } from "../../contracts/src/index.ts";
 import { currentRun } from "./access.ts";
 import { all, change, decode, emit, find, input, json, now, num, one, optional, requireThat, str, type Ledger, type Row } from "./ledger.ts";
@@ -108,7 +108,7 @@ export function settleModelRun(l: Ledger, runId: RunId,
   let messageId = r.target.kind === "chat" ? r.target.messageId : null;
   const receipt = checkedReceipt(output.receipt);
   input(typeof output.text === "string" && output.text.length <= 262144 && Number.isSafeInteger(receipt.calls) &&
-    receipt.calls >= 1 && receipt.calls <= 32 && receipt.calls === receipt.observations.length);
+    receipt.calls >= 1 && receipt.calls <= MAX_MODEL_CALLS && receipt.calls === receipt.observations.length);
   const { selected, sent, fast } = receipt.route;
   requireThat(selected.provider === r.modelSnapshot.provider && selected.model === r.modelSnapshot.model &&
     selected.thinking === r.modelSnapshot.thinking && selected.fast === r.modelSnapshot.fast &&

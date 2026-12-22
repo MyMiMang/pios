@@ -18,6 +18,7 @@ import type { ChatApprovals } from "./chat-approvals.ts";
 import type { ChatToolsService } from "./chat-tools.ts";
 import { autoRecallMemory, chatHistoryKey, createTurnHandoff } from "./context-memory.ts";
 import { publishMissionProgress } from "./coordination-commands.ts";
+import { attemptFailover, auditedProjectTool } from "./dispatch.ts";
 import { checkAttempt, createGateway, type ActiveAttempt } from "./gateway.ts";
 import type { MissionWorkspacesService } from "./mission-workspaces.ts";
 import { createStream } from "./stream.ts";
@@ -63,7 +64,9 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
   const stopWatchingDriver = kit?.driverManager?.onChange(events.driverChanged);
   const idle = new Set<() => void>();
   let scheduled = false, closing = false, fault: unknown;
-  const supervisor = createSupervisor(store, pauseMission, scheduleRoot);
+  const supervisor = createSupervisor(store, pauseMission, scheduleRoot, {
+    chatApprovalPending: id => piServices.approvals?.waiting(id) ?? false,
+  });
 
   function pauseMission(missionId: MissionId, expectedEpoch: number) {
     const result = store.pauseMission(missionId, expectedEpoch);
@@ -205,8 +208,10 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     const frameSegment = chat ? chat.segmentId : undefined;
     const chatLane = chat?.chatLane, handoff = createTurnHandoff(events);
     events.publish(r, "started", "", role.title, frameSegment, chatLane);
+    let failover: ReturnType<typeof attemptFailover> | undefined;
     try {
       supervisor.heartbeat(r, "booting");
+      if (r.missionId && !chat) store.markRecoveryTracking(r.id);
       const caps = runtime.capabilities(r.modelSnapshot);
       const ephemeral = !!chat?.ephemeral;
       if (!caps.supportsTools && (!chat || store.revisionSource(chat.id)))
@@ -239,7 +244,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
         ...(piServices.workspace ? { workspace: piServices.workspace } : {}),
         ...(piServices.missionWorkspaces ? { missionWorkspaces: piServices.missionWorkspaces } : {}),
         ...(piServices.vault ? { vault: piServices.vault } : {}),
-        supportsImageInput: caps.supportsImageInput, supplements: supplements?.entries ?? [],
+        tools: specs, supportsImageInput: caps.supportsImageInput, supplements: supplements?.entries ?? [],
         recalledMemories: await autoRecallMemory(learning, r, chat, live.controller.signal),
       });
       const threadKey = ephemeral ? null : chat ? chatHistoryKey(role, chat)
@@ -248,13 +253,9 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
         run: r, companyId: store.getCompany().id, role, tools: names, oneShot, ephemeral, threadKey,
         abortSignal: live.controller.signal, assertLive: () => checkAttempt(store, r),
       };
-      const pick = r.modelSnapshot, provider = pick.provider;
-      const triedScopes = new Set<string>(), skippedIds: string[] = [];
-      const limit = Math.min(16, runtime.accountCount(provider));
-      let emittedDelta = false, invokedTool = false, sameAccountRetries = 0, limited: RuntimeError | undefined;
-      // Keep one ledger attempt, brief, gateway and stream. Every transport gets a fresh lease and workspace.
+      const retry = failover = attemptFailover(runtime, r, names.length > 0);
       for (;;) {
-        const session = runtime.createRunSession(binding, triedScopes, skippedIds, sameAccountRetries);
+        const session = retry.session(binding);
         const route = session.context.modelRoute;
         currentProxy = session.fixedEgress();
         if (kit && projectOperator) {
@@ -272,19 +273,15 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
                 throw error;
               }
             } } : {}),
-            ...brief, tools: specs,
-            async invoke(ctx, name, args) {
-              invokedTool = true;
-              supervisor.heartbeat(r, "tool");
-              try { return await traceToolInvoke(handoff, r, role.title, frameSegment, name, args, () => gateway.invoke(ctx, name, args), chatLane); }
-              finally {
-                if (!live.controller.signal.aborted && store.getRun(r.id).state === "running")
-                  supervisor.heartbeat(r, "thinking");
-              }
-            },
-            onActivity() { supervisor.heartbeat(r, "thinking"); },
+            ...retry.continuation(brief, specs, handoff.text("")), tools: specs,
+            invoke: (ctx, name, args) => retry.invoke(name, args, () => supervisor.duringTool(r, live.controller.signal,
+              () => traceToolInvoke(handoff, r, role.title, frameSegment, name, args,
+                () => auditedProjectTool(store, r, name, () => gateway.invoke(ctx, name, args)), chatLane))),
+            hasBackupAccount: () => retry.hasBackupAccount(route), onRetryBoundary: retry.markRetryBoundary,
+            onTransportRetry: retry.recordRetry, onActivity: () => supervisor.activity(r),
             onDelta(text) {
-              if (text) { emittedDelta = true; supervisor.heartbeat(r, "streaming"); }
+              retry.recordDelta(text);
+              if (text) supervisor.heartbeat(r, "streaming");
               events.publish(r, "delta", text, role.title, frameSegment, chatLane);
             },
             accept(result) {
@@ -308,44 +305,22 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
             },
           });
         } catch (error) {
-          // execute() has awaited drain and released the lease, even on transport failure.
-          const code = error instanceof RuntimeError ? error.code : null;
-          const reason = error instanceof RuntimeError ? error.reason : null;
-          const canRetrySame = reason === "cli_closed" || reason === "acp_incomplete" || reason === "empty_response";
-          const isTransient = error instanceof RuntimeError && (canRetrySame || reason === "upstream_unavailable" ||
-            reason === "connection_reset" || reason === "incomplete_stream" || reason === "transport_failed" ||
-            reason === "request_timeout" || reason === "socket_timeout");
-          if (canRetrySame && sameAccountRetries < 1 && !emittedDelta && !invokedTool && !live.pending.size &&
-            !live.controller.signal.aborted && store.getRun(r.id).state === "running" &&
-            !runtime.hasCandidate(pick, new Set([...triedScopes, route.accountScope]), names.length > 0)) {
-            // Keep the current account eligible for this one retry; cool it down only if the retry fails.
-            sameAccountRetries++;
-            continue;
-          }
-          if (error instanceof RuntimeError && (code === "quota_exhausted" || code === "rate_limited")) {
-            runtime.markCooldown(provider, route.accountScope, code, error.retryAfterMs);
-            if (limited?.code !== "quota_exhausted") limited = error;
-          } else if (isTransient) {
-            runtime.markCooldown(provider, route.accountScope, "upstream_unavailable", error.retryAfterMs);
-            if (!limited) limited = error;
-          }
-          if (live.controller.signal.aborted || live.pending.size || store.getRun(r.id).state !== "running") throw error;
-          triedScopes.add(route.accountScope);
-          if (emittedDelta || invokedTool || triedScopes.size >= limit ||
-            !(code === "quota_exhausted" || code === "rate_limited" || code === "login_required" ||
-              code === "unauthorized" || isTransient) ||
-            !runtime.autoFailover(provider, route.accountGeneration) || !route.accountId ||
-            !runtime.hasCandidate(pick, triedScopes, names.length > 0))
-            throw limited ?? error;
-          skippedIds.push(route.accountId);
-          continue;
+          const safe = !closing && !live.controller.signal.aborted && !live.pending.size && store.getRun(r.id).state === "running";
+          if (retry.retry(error, route, safe)) continue;
+          throw safe ? retry.failure(error) : error;
         }
-        runtime.promoteAccount(provider, route.accountScope, route.accountGeneration);
+        runtime.promoteAccount(r.modelSnapshot.provider, route.accountScope, route.accountGeneration);
         break;
       }
     } catch (error) {
-      if (store.getRun(r.id).state === "succeeded") throw error;
-      supervisor.fail(r, { error, cancelled: userAborted.delete(r.id), pending: live.pending.size });
+      const state = store.getRun(r.id).state;
+      if (state === "succeeded") throw error;
+      if (!closing) {
+        const cancelled = userAborted.delete(r.id);
+        if (!cancelled && !live.pending.size && state === "running" && !live.controller.signal.aborted &&
+          failover?.escalateApiFailure(store, role.title, error)) scheduleRoot(r.missionId!);
+        else supervisor.fail(r, { error, cancelled, pending: live.pending.size });
+      }
     } finally {
       userAborted.delete(r.id);
       piServices.worktrees?.releaseRun(r.id, store.getRun(r.id).state === "succeeded");
@@ -556,30 +531,26 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     stopWatchingRuntime();
     stopWatchingCli();
     stopWatchingDriver?.();
-    const stopCli = runtime.close();
-    const roots = new Set<MissionId>();
-    for (const id of queue) {
-      const r = store.getRun(id);
-      if (r.missionId) roots.add(r.missionId);
-    }
-    for (const { run } of active.values()) if (run.missionId) roots.add(run.missionId);
-    for (const id of roots) {
-      const root = store.getMission(id);
-      if (root.controlState === "active") pauseMission(id, root.epoch);
-    }
+    const attempts = [...active.values()];
     queue.clear();
     cliFollowUps.clear();
     userAborted.clear();
     settledWaiters.clear();
     for (const control of controls.values()) void control.abort();
-    for (const live of active.values()) live.controller.abort();
-    await Promise.all([kit?.driverManager?.close(), piServices.chatTools?.close(), ...[...active.values()].map(l => l.ended)]);
-    await stopCli;
+    for (const live of attempts) live.controller.abort();
+    const drained = await Promise.allSettled([runtime.close(), kit?.driverManager?.close(),
+      piServices.chatTools?.close(), ...attempts.map(l => l.ended)]);
+    store.interruptForShutdown(attempts.map(l => ({ runId: l.run.id, pending: [...l.pending] })));
+    for (const result of drained) if (result.status === "rejected") throw result.reason;
     await whenIdle();
   }
 
+  const recovered = store.schedulingWork();
+  for (const id of recovered.queued) queue.add(id);
+  for (const id of recovered.missions) scheduleRoot(id);
+  if (queue.size) wake();
   return Object.freeze({
-    submitMessage, requestRevision, pauseMission, resumeMission, cancelMission: (id: MissionId, epoch: number) => { const root = store.cancelMission(id, epoch); publishMissionProgress(store, id, events.workProgress); return root; },
+    runHeartbeat: supervisor.heartbeat, submitMessage, requestRevision, pauseMission, resumeMission, cancelMission: (id: MissionId, epoch: number) => { const root = store.cancelMission(id, epoch); publishMissionProgress(store, id, events.workProgress); return root; },
     recentToolTraces: events.recentToolTraces, scheduleMission: scheduleRoot, respondApproval, whenIdle, close, sweepWatchdog,
     registerSessionControl, activeRun, abortRun, steerRun, followUpRun, onChatSettled,
     learn: (command: LearningCommand, signal?: AbortSignal) => learning.execute(command,

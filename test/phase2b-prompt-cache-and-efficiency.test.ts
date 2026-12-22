@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { ChannelKind, CompanyId, Id, MissionId, RoleId } from "@pios/contracts";
 import { createPiDirectPerform } from "@pios/pi-adapter";
 import { createRuntime, type ModelContext, type Obj } from "@pios/runtime";
-import { createBridgeState, foldToolHistory, recordReadOnlyTools, toPiUsage } from "../packages/pi-adapter/src/stream-bridge.ts";
+import { createBridgeState, enforceReadOnlySpin, foldToolHistory, recordReadOnlyTools, toPiUsage } from "../packages/pi-adapter/src/stream-bridge.ts";
 import { requestBody, startDialog } from "../packages/runtime/src/api-request.ts";
 import { readTurn } from "../packages/runtime/src/api-response.ts";
 import { api, array, configure, environment, event, model, obj, selection, server, turn } from "./runtime-support.ts";
@@ -222,11 +222,19 @@ test("UTF-8 projection folds only old results larger than 4 KiB, counting tool r
 
 test("read-only tracking recognizes aliases and same parameters; an intervening write clears both counters", () => {
   const bridge = createBridgeState();
-  const read = (args: Obj, name = "artifact__read") => recordReadOnlyTools(bridge, [{ id: "call", name, args }]);
-  for (let i = 0; i < 7; i++) read({ id: `item-${i}` });
+  const read = (args: Obj, name = "artifact__read") => {
+    recordReadOnlyTools(bridge, [{ id: "call", name, args }]);
+    enforceReadOnlySpin(bridge);
+  };
+  for (let i = 0; i < 31; i++) read({ id: `item-${i}` });
   assert.equal(bridge.reminderPending, false);
-  read({ id: "item-7" }, "workspace.read");
+  read({ id: "item-31" }, "workspace.read");
+  assert.equal(bridge.readOnlySteps, 32);
   assert.equal(bridge.reminderPending, true);
+  bridge.reminderCount++;
+  for (let i = 32; i < 63; i++) read({ id: `item-${i}` });
+  assert.throws(() => read({ id: "item-63" }), /read_only_spin/);
+  assert.equal(bridge.readOnlySteps, 64);
   recordReadOnlyTools(bridge, [{ id: "write", name: "edit", args: {} }]);
   assert.equal(bridge.readOnlySteps, 0);
   assert.equal(bridge.repeatedReadOnly, 0);
@@ -237,6 +245,10 @@ test("read-only tracking recognizes aliases and same parameters; an intervening 
   read({ id: "item", offsetBytes: 1 });
   assert.equal(bridge.reminderPending, true);
   assert.equal(bridge.repeatedReadOnly, 3);
+  bridge.reminderCount++;
+  read({ id: "item", offsetBytes: 1 });
+  assert.throws(() => read({ id: "item", offsetBytes: 1 }), /read_only_spin/);
+  assert.equal(bridge.repeatedReadOnly, 5);
 });
 
 test("Pi preserves request prefixes between folding checkpoints and reminds without blocking tools", async t => {
@@ -287,7 +299,7 @@ test("Pi preserves request prefixes between folding checkpoints and reminds with
     assert.equal(last.content, oldContent);
     assert.equal(last.nextOffsetBytes, 8192);
     assert.equal(last.hasMore, true);
-    assert.equal(String(last.efficiencyReminder).includes("[效率提醒]"), round >= 8);
+    assert.equal(String(last.efficiencyReminder).includes("[效率提醒]"), round === paths.length);
     const previous = array(requests[round - 1]!.messages);
     const prefix = JSON.stringify(messages.slice(0, previous.length));
     if (round === checkpoint) assert.notEqual(prefix, JSON.stringify(previous));

@@ -237,10 +237,11 @@ test("spin-guard Rule B: 多态只读 bash 重复翻看触发 tool_spin；读 25
 
 test("stream-bridge: recordReadOnlyTools 识别只读 pi.bash 并在写/测试 bash 时清零", () => {
   const state = createBridgeState();
-  for (let i = 1; i <= 8; i++) {
+  for (let i = 1; i <= 32; i++) {
     recordReadOnlyTools(state, [{ id: `ro-${i}`, name: "pi__bash", args: { command: `sed -n '${i},${i + 20}p' a.md` } }]);
+    assert.equal(state.reminderPending, i === 32);
   }
-  assert.equal(state.readOnlySteps, 8);
+  assert.equal(state.readOnlySteps, 32);
   assert.equal(state.reminderPending, true);
 
   // Mutating / test bash resets the streak immediately
@@ -257,24 +258,28 @@ test("stream-bridge: recordReadOnlyTools 识别只读 pi.bash 并在写/测试 b
   recordReadOnlyTools(state, [{ id: "write-1", name: "bash", args: { command: "cat > a.txt" } }]);
   assert.equal(state.readOnlySteps, 0);
 
-  // Continued read-only pi.bash after reminder trips read_only_spin at step 14
-  for (let i = 1; i <= 8; i++) {
+  // Continued read-only pi.bash after reminder trips read_only_spin at step 64.
+  for (let i = 1; i <= 32; i++) {
     recordReadOnlyTools(state, [{ id: `spin-${i}`, name: "pi.bash", args: { command: `cat file-${i}.md` } }]);
   }
   assert.equal(state.reminderPending, true);
   state.reminderPending = false;
   state.reminderCount = 1;
-  for (let i = 9; i <= 14; i++) {
+  for (let i = 33; i <= 63; i++) {
     recordReadOnlyTools(state, [{ id: `spin-${i}`, name: "pi.bash", args: { command: `grep -n foo file-${i}.md` } }]);
   }
+  enforceReadOnlySpin(state);
+  recordReadOnlyTools(state, [{ id: "spin-64", name: "pi.bash", args: { command: "grep -n foo file-64.md" } }]);
+  assert.equal(state.readOnlySteps, 64);
   assert.throws(
     () => enforceReadOnlySpin(state),
     (err: unknown) => err instanceof RuntimeError && err.reason === "read_only_spin" && err.code === "conflict",
   );
 });
 
-test("supervisor: 独立 direct chat 执行满 20 分钟活跃时间触发 run_budget_exceeded，休眠 30 分钟跳变不误杀", t => {
-  assert.equal(WATCHDOG.taskMaxRunMs, 20 * 60_000);
+test("supervisor: 独立直聊执行满 90 分钟活跃时间触发 run_budget_exceeded，休眠 30 分钟跳变不误杀", t => {
+  const chatBudgetMinutes = 90; // Standalone chat and project tasks share the watchdog's default active budget.
+  assert.equal(WATCHDOG.taskMaxRunMs, chatBudgetMinutes * 60_000);
   const h = harness(t);
   const sup = createSupervisor(h.store, () => {}, () => {});
   const active = new Map<string, ActiveAttempt>();
@@ -299,8 +304,8 @@ test("supervisor: 独立 direct chat 执行满 20 分钟活跃时间触发 run_b
   sup.settle(sleepChat);
   h.store.finishRun(sleepChat.id);
 
-  // 2) Standalone direct chat running for 20 active minutes aborts with run_budget_exceeded
-  const longChat = chat(h.store, "chat-20m-budget");
+  // 2) Standalone direct chat aborts at its exact active execution budget.
+  const longChat = chat(h.store, "chat-active-budget");
   assert.equal(longChat.target.kind, "chat");
   assert.equal(longChat.missionId, null);
   const liveLong: ActiveAttempt = {
@@ -309,8 +314,8 @@ test("supervisor: 独立 direct chat 执行满 20 分钟活跃时间触发 run_b
   active.set(longChat.execSessionId, liveLong);
   sup.heartbeat(longChat, "thinking");
 
-  // 19 active minutes in 1-minute ticks (<= stallMs) -> still running
-  for (let min = 1; min <= 19; min++) {
+  // One minute short of the limit (in ticks smaller than stallMs) is still allowed.
+  for (let min = 1; min < chatBudgetMinutes; min++) {
     h.tick(60_000);
     sup.heartbeat(longChat, min % 2 === 0 ? "thinking" : "tool");
     sup.sweep(h.clock(), active, () => {});
@@ -318,7 +323,7 @@ test("supervisor: 独立 direct chat 执行满 20 分钟活跃时间触发 run_b
   assert.equal(h.store.getRun(longChat.id).state, "running");
   assert.equal(liveLong.controller.signal.aborted, false);
 
-  // Final active minute (20m active total) -> aborts & fails with run_budget_exceeded
+  // The 90th active minute aborts & fails with run_budget_exceeded.
   h.tick(60_000);
   sup.heartbeat(longChat, "thinking");
   sup.sweep(h.clock(), active, () => {});

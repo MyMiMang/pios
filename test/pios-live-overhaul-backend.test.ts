@@ -15,6 +15,7 @@ import { createToolKit } from "../packages/tools/src/index.ts";
 import { hostErrorGuide, invokeHostApp } from "../apps/desktop/host-app-tools.ts";
 import { createPiWorkspaceTools } from "../packages/pi-adapter/src/pi-tools.ts";
 import { cliTimeoutMs } from "../packages/runtime/src/cli-child.ts";
+import { AGY_MAX_CHARS, AGY_TOOL_RESULT_MAX_BYTES, AGY_TURN_TOTAL_CHARS, toolSchemaChars, wireName } from "../packages/runtime/src/protocol.ts";
 import { profile } from "./company-support.ts";
 import { api, configure, environment, model, obj, selection, until } from "./runtime-support.ts";
 import { fixture } from "./support.ts";
@@ -71,13 +72,20 @@ createInterface({ input: process.stdin }).on('line', async line => {
     } });
   }
   if (mode === 'budget') {
+    send({ method: 'session/update', params: { sessionId: p.sessionId,
+      update: { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'thinking only' } } } });
+    const cumulative = p.prompt[0].text === '累计预算';
     const headers = Array.isArray(bridge.headers) ? Object.fromEntries(bridge.headers.map(h => [h.name, h.value])) : bridge.headers;
     const values = [];
-    for (let i = 0; i < 11; i++) {
+    for (let i = 0; i < (cumulative ? 40 : 11); i++) {
       const response = await fetch(bridge.url, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' },
-        body: JSON.stringify({ jsonrpc: '2.0', id: i, method: 'tools/call', params: { name: 'department__view', arguments: {} } }) });
+        body: JSON.stringify({ jsonrpc: '2.0', id: i, method: 'tools/call',
+          params: { name: 'department__view', arguments: { page: String(i).padStart(2, '0') } } }) });
       const row = (await response.json()).result;
-      if (row.isError) throw Error(row.content[0].text);
+      if (row.isError) {
+        if (cumulative && row.content[0].text === 'context_too_long') break;
+        throw Error(row.content[0].text);
+      }
       values.push(row.content[0].text);
     }
     const lone = /(?:^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])/;
@@ -166,23 +174,44 @@ test("Antigravity separates initial, per-result and cumulative budgets", async t
     });
   };
   let calls = 0;
-  const input = { system: "固定系统提示", prompt: "读取", onDelta() {},
-    tools: [{ name, description: "只读查询", inputSchema: { type: "object" } }],
+  const activity: string[] = [];
+  const input = { system: "固定系统提示", prompt: "读取", onDelta() { activity.push("delta"); },
+    onActivity() { activity.push("activity"); },
+    tools: [{ name, description: "只读查询", inputSchema: { type: "object", properties: { page: { type: "string" } } } }],
     async invoke() {
+      activity.push("tool");
       const n = ++calls;
-      if (n === 1) return { value: "a".repeat(13_000) };
-      if (n === 2) return { value: { text: "中".repeat(7_300) + "🔥".repeat(50) } };
+      if (n === 1) return { value: "a".repeat(AGY_TOOL_RESULT_MAX_BYTES + 1) };
+      if (n === 2) return { value: { text: "中".repeat(Math.floor(AGY_TOOL_RESULT_MAX_BYTES / 3)) + "🔥".repeat(50) } };
       return { value: String.fromCharCode(97 + (n % 26)).repeat(6_000) };
     },
   };
-  await assert.rejects(open().execute({ ...input, prompt: "x".repeat(60_001) }), /context_too_long/);
+  await assert.rejects(open().execute({ ...input, prompt: "x".repeat(AGY_MAX_CHARS + 1) }), /context_too_long/);
   assert.equal(calls, 0);
   const result = await open().execute(input);
   const rows = JSON.parse(result.text) as [number, number, boolean, boolean][];
   assert.equal(calls, 11);
-  assert(rows[0]![1] <= 7_500 && rows[0]![2] === true && rows[0]![3] === false);
-  assert(rows[1]![1] <= 7_500 && rows[1]![2] === true && rows[1]![3] === false);
+  assert.equal(activity[0], "activity", "thought frame must refresh activity before any visible output or host tool");
+  assert.equal(activity.at(-1), "delta");
+  assert(!result.text.includes("thinking only"));
+  for (const row of rows.slice(0, 2)) assert(row[1] <= AGY_TOOL_RESULT_MAX_BYTES && row[2] && !row[3]);
   assert.deepEqual(rows.slice(2), Array.from({ length: 9 }, () => [6_002, 6_002, false, false]));
+
+  const prompt = "累计预算";
+  const initial = input.system.length + 1 + prompt.length + toolSchemaChars(input.tools);
+  const overhead = wireName(name).length + JSON.stringify({ page: "00" }).length;
+  const cumulative = await open().execute({ ...input, prompt,
+    async invoke(_ctx, _name, args) {
+      const page = String(args.page);
+      return { value: page + "z".repeat(AGY_TOOL_RESULT_MAX_BYTES - 2 - page.length) };
+    },
+  });
+  const sizes = JSON.parse(cumulative.text) as typeof rows;
+  const fullyFitted = Math.floor((AGY_TURN_TOTAL_CHARS - initial) / (AGY_TOOL_RESULT_MAX_BYTES + overhead));
+  assert(sizes.length > fullyFitted && sizes.length < 40);
+  assert.equal(sizes.filter(row => row[1] === AGY_TOOL_RESULT_MAX_BYTES).length, fullyFitted);
+  assert(initial + sizes.reduce((total, row) => total + overhead + row[0], 0) <= AGY_TURN_TOTAL_CHARS);
+  assert(sizes.slice(fullyFitted).some(row => row[2]));
 });
 
 test("CUA observes native desktop windows with partial accessibility and confirms scroll", async () => {

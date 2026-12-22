@@ -6,7 +6,7 @@ import { WATCHDOG } from "../apps/desktop/supervisor.ts";
 import type { IncidentRecord, MissionTree, Run, Task } from "@pios/contracts";
 import { RUN_LIMITS } from "@pios/contracts";
 import { allowedTools } from "@pios/runtime";
-import { action, brief, chat, first, formation, harness, instruction, profile, rejects, start, taskRequest, worker } from "./company-support.ts";
+import { action, binding, brief, chat, first, formation, harness, instruction, profile, rejects, start, taskRequest, worker } from "./company-support.ts";
 import { api, array, callTool, chatReply, configure, environment, event, model, obj, selection, server, until } from "./runtime-support.ts";
 import { artifact, setup } from "./scenario.ts";
 
@@ -23,6 +23,8 @@ const taskRuns = (tree: MissionTree, task: Task) => tree.runs.filter(r => r.targ
 
 type Correction = "retry" | "reassign" | "cancel" | "escalate";
 async function parallelProject(t: TestContext, correction: Correction, requiredBranch = false) {
+  let closeOrchestrator: (() => Promise<void>) | undefined;
+  t.after(() => closeOrchestrator?.());
   const h = environment(t);
   const s = h.store;
   s.initializeCompany(setup);
@@ -99,7 +101,7 @@ async function parallelProject(t: TestContext, correction: Correction, requiredB
   });
   await configure(h.runtime, api(mock.url, "openai", setup.allowedModels.map(m => model(m.model))));
   const o = createCompanyOrchestrator(s, h.runtime);
-  t.after(async () => { await o.close(); });
+  closeOrchestrator = o.close;
   o.submitMessage({ clientId: "supervisor-" + correction, content: "开始" });
   await until(() => !!firstA && !!healthyB);
   const missionId = first(s.getConsoleSnapshot().missions).id;
@@ -274,13 +276,15 @@ test("watchdog isolates a stale heartbeat, wakes the manager, and dispatches an 
   } finally { await o.close(); }
 });
 
-test("restart persists distinct interruption incidents for a queued run and a run with unknown effects", t => {
+test("restart pauses unknown effects without attributing side effects to a never-started sibling", t => {
   const h = domainProject(t);
   const { store: s, root, head, employee } = h;
   const queued = first(s.staffAndAssign(head.id, [{ hire: profile("待派员工"), task: instruction("待派") }]));
   const notStarted = s.queueRun(taskRequest(root, queued));
   s.recordHeartbeat(employee.id, "tool");
-  s.createApproval({ runId: employee.id, action, kind: "computer", expiresAt: h.clock() + 60_000 });
+  const card = s.createApproval({ runId: employee.id, action, kind: "computer", expiresAt: h.clock() + 60_000 });
+  s.respondApproval({ ...binding(card), decision: "approve" });
+  s.consumeApproval(card.id, employee.id, card.kind, action);
   const boot = h.reopen();
   const tree = boot.getMissionTree(root.id);
   const incident = (r: Run) => first(tree.incidents.filter(i => i.runId === r.id && i.kind === "restart_interrupted"));
@@ -288,7 +292,8 @@ test("restart persists distinct interruption incidents for a queued run and a ru
   assert.deepEqual(tree.heartbeats, []);
   assert.equal(incident(employee).detail.pendingUnknownEffects, true);
   assert.equal(incident(employee).escalatedTo, "owner");
-  assert.equal(incident(notStarted).detail.pendingUnknownEffects, false);
-  assert.equal(incident(notStarted).severity, "warning");
+  assert.equal(boot.getRun(notStarted.id).state, "cancelled");
+  assert.deepEqual(boot.getRun(notStarted.id).pendingUnknownEffects, []);
+  assert.ok(!tree.incidents.some(i => i.runId === notStarted.id));
   assert.deepEqual(h.reopen().getMissionTree(root.id).incidents, tree.incidents);
 });

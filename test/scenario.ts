@@ -12,7 +12,8 @@ export const artifact = (content: string) => ({
   title: "材料", mediaType: "text/plain", content, kind: "deliverable" as const,
 });
 export type Scenario = {
-  reuse?: string; two?: boolean; ordered?: boolean; skipReview?: boolean;
+  reuse?: string; two?: boolean; ordered?: boolean;
+  skipReview?: (feedback: Json, correct: () => void) => void;
   question?: (request: string, res: ServerResponse) => boolean;
   opening?: (send: () => void) => void;
   final?: (goal: string, res: ServerResponse, artifact: string) => boolean;
@@ -21,10 +22,10 @@ export type Scenario = {
   worker?: (goal: string, model: string, res: ServerResponse, output: unknown[], prompt: Json) => boolean;
 };
 function task(title: string) { return { title, instructions: "整理成品", criteriaIds: ["facts"] }; }
-function batch(res: ServerResponse, calls: [string, Json][]) {
+function batch(res: ServerResponse, calls: [string, Json][], prefix = "check") {
   res.writeHead(200, { "Content-Type": "text/event-stream" });
   event(res, { model: "approver", choices: [{ delta: { tool_calls: calls.map(([name, values], index) => ({
-    id: "check-" + index, index, function: { name: name.replaceAll(".", "__"), arguments: JSON.stringify(values) },
+    id: prefix + "-" + index, index, function: { name: name.replaceAll(".", "__"), arguments: JSON.stringify(values) },
   })) }, finish_reason: "tool_calls" }] });
   res.end("data: [DONE]\n\n");
 }
@@ -95,6 +96,13 @@ export async function scenario(t: TestContext, opts: Scenario = {}) {
           decision: revise ? "return" : "pass", note: revise ? "增加核对依据" : "符合要求" }]);
       }
       return batch(res, checks);
+    }
+    if (lead && opts.skipReview && waiting.length === 1 && results.length === 1) {
+      const child = waiting[0]!, info = obj(child.result);
+      return opts.skipReview(obj(results[0]), () => batch(res, [
+        ["artifact.review", { id: info.id, note: "补读产物并核对内容" }],
+        ["task.review", { taskId: child.id, expectedRev: child.rev, decision: "pass", note: "核对后通过" }],
+      ], "corrected"));
     }
     if (children.some(c => c.state === "queued")) return chatReply(res, "前置已验收");
     if (lead && input.missionSupplements && children.some(c => c.state === "running")) return chatReply(res, "补充已收到");

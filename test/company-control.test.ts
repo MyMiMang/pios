@@ -138,6 +138,11 @@ test("中途断开重开库：进行中与排空中均不重复执行，未知�
   const p = project(s, "排空中");
   const w = worker(s, p);
   const q = project(s, "运行中", p.parent.departmentId);
+  for (const actor of [w.employee, q.head]) {
+    const card = s.createApproval({ runId: actor.id, kind: "computer", action, expiresAt: h.clock() + 3000 });
+    s.respondApproval({ ...binding(card), decision: "approve" });
+    s.consumeApproval(card.id, actor.id, card.kind, action);
+  }
   const qCard = s.createApproval({ runId: q.head.id, action, expiresAt: h.clock() + 3000, kind: "tool" });
   const unbound = chat(s, "聊天");
   s.pauseMission(p.root.id, 1);
@@ -150,7 +155,7 @@ test("中途断开重开库：进行中与排空中均不重复执行，未知�
   const second = reopened.getMissionTree(q.root.id);
   assert.equal(second.root.controlState, "paused");
   assert.equal(first(second.unresolvedEffects).runId, q.head.id);
-  assert.equal(first(second.approvals).state, "cancelled");
+  assert.equal(second.approvals.find(card => card.id === qCard.id)?.state, "cancelled");
   assert.equal(reopened.getRun(unbound.id).state, "cancelled");
   rejects("conflict", () => reopened.respondApproval({ ...binding(qCard), decision: "approve" }));
   rejects("conflict", () => reopened.resumeMission(second.root.id, second.root.epoch));
@@ -221,8 +226,8 @@ test("真实进程未关库直接退出：已交付 B 仍可读，A 未排空员
     assert.equal(root.controlState, "paused");
     const tree = s.getMissionTree(root.id);
     assert.equal(tree.unresolvedEffects.length, 1);
-    assert.equal(first(tree.approvals).state, "cancelled");
-    assert.equal(first(tree.unresolvedEffects).runId, first(tree.approvals).runId);
+    const unredeemed = first(tree.approvals.filter(card => card.state === "cancelled"));
+    assert.equal(first(tree.unresolvedEffects).runId, unredeemed.runId);
     assert.deepEqual(snap.running, []);
     assert.deepEqual(snap.waiting, []);
     const b = first(snap.recent);

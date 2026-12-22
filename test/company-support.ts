@@ -120,7 +120,12 @@ export function prepareInterruptedStore(f: Fixture) {
   const wa = worker(s, a);
   const b = project(s, "B", a.parent.departmentId);
   const wb = worker(s, b, wa.employee.roleId);
-  s.createApproval({ runId: wa.employee.id, action, kind: "computer", expiresAt: Date.now() + 60_000 });
+  const card = s.createApproval({ runId: wa.employee.id, action, kind: "computer", expiresAt: Date.now() + 60_000 });
+  s.respondApproval({ ...binding(card), decision: "approve" });
+  s.consumeApproval(card.id, wa.employee.id, card.kind, action);
+  // This unredeemed request is cancelled; it is not itself an unknown effect.
+  s.createApproval({ runId: wa.employee.id, action: { ...action, summary: "另一待批操作" }, kind: "computer",
+    expiresAt: Date.now() + 60_000 });
   s.pauseMission(a.root.id, 1);
   s.markRunDrained(a.head.id);
   deliver(s, b, wb, "跨进程保留的 B");

@@ -1,16 +1,18 @@
-import { setTimeout as sleep } from "node:timers/promises";
+import timers from "node:timers/promises";
 import { ensure, RuntimeError, type Obj } from "./guard.ts";
-import { continueDialog, requestBody, startDialog } from "./api-request.ts";
+import { continueDialog, requestBody, startDialog, textMessage } from "./api-request.ts";
 import { readTurn, type ApiTurn } from "./api-response.ts";
-import type { AdapterIO, ModelContext, Perform } from "./protocol.ts";
+import { MAX_MODEL_CALLS, type AdapterIO, type ModelContext, type Perform } from "./protocol.ts";
 import { receive } from "./transport.ts";
 import { validateArguments } from "./policy.ts";
 
-export { continueDialog, startDialog } from "./api-request.ts";
+export { continueDialog, startDialog, textMessage } from "./api-request.ts";
 export type { ApiTurn } from "./api-response.ts";
 
-const MAX_RETRIES = 2;
-const RETRY_BASE_MS = [400, 1200] as const;
+const MAX_RETRIES = 4;
+const RETRY_BASE_MS = [500, 1200, 2500, 4000] as const;
+const MAX_CONTINUATIONS = 2;
+const CONTINUATION_PROMPT = "请紧接刚才未写完的位置继续输出，不要重复前文。";
 const RETRYABLE_REASONS = new Set([
   "upstream_unavailable", "transport_failed", "request_timeout", "incomplete_stream",
   "connection_reset", "socket_timeout",
@@ -24,8 +26,11 @@ function backoffMs(attempt: number, retryAfterMs?: number | null) {
   return base + Math.floor(Math.random() * 150);
 }
 
-/** Execute one bounded HTTP/SSE turn with proxy pinning, 5xx/disconnect reconnect, and observation accounting. */
-export async function executeDirectTurn(ctx: ModelContext, signal: AbortSignal, io: AdapterIO, dialog: Obj[], turn: number): Promise<ApiTurn> {
+type TurnRetryPolicy = Readonly<{ rateLimit?: boolean; markBoundary?: boolean }>;
+
+/** Execute one bounded HTTP/SSE turn with proxy pinning and current-request output accounting. */
+export async function executeDirectTurn(ctx: ModelContext, signal: AbortSignal, io: AdapterIO, dialog: Obj[], turn: number,
+  retryPolicy: TurnRetryPolicy = {}): Promise<ApiTurn> {
   io.assertLive();
   const { url, headers, body } = requestBody(ctx, io, dialog);
   // Count each logical turn once outside transient retries so session.observed() stays aligned.
@@ -36,32 +41,97 @@ export async function executeDirectTurn(ctx: ModelContext, signal: AbortSignal, 
     : io.timeoutMs;
   const timeout = { firstByteMs, idleMs: io.timeoutMs };
   for (let attempt = 0; ; attempt++) {
+    signal.throwIfAborted();
     io.assertLive();
     const reader = readTurn(io, turn);
+    let result: ApiTurn;
     try {
       // Always pass the bound io.account.proxy unmodified; never bypass a fixed proxy.
       for await (const frame of receive(url, io.account.proxy, headers, body, signal, timeout)) {
         reader.push(frame.event, frame.data);
         if (frame.event === "done") break;
       }
-      const result = reader.finish();
-      io.observed(result.model, result.tier, result.usage);
-      return result;
+      result = reader.finish();
     } catch (error) {
-      const retryable = attempt < MAX_RETRIES && !signal.aborted && !io.terminal() && !reader.emitted() &&
-        error instanceof RuntimeError && RETRYABLE_REASONS.has(error.reason);
-      if (!retryable) throw error;
+      const beforeOutput = !signal.aborted && !io.terminal() && !reader.emitted();
+      const retryable = beforeOutput && attempt < MAX_RETRIES && error instanceof RuntimeError &&
+        (RETRYABLE_REASONS.has(error.reason) || (error.reason === "rate_limited" && retryPolicy.rateLimit !== false &&
+          !io.hasBackupAccount?.()));
+      if (!retryable) {
+        if (beforeOutput && error instanceof RuntimeError && retryPolicy.markBoundary !== false) {
+          io.assertLive();
+          io.markRetryBoundary?.();
+        }
+        throw error;
+      }
       io.activity?.();
-      await sleep(backoffMs(attempt, error.retryAfterMs), undefined, { signal });
+      await timers.setTimeout(backoffMs(attempt, error.retryAfterMs), undefined, { signal });
+      signal.throwIfAborted();
+      io.assertLive();
+      io.onTransportRetry?.(error.reason);
+      continue;
     }
+    io.observed(result.model, result.tier, result.usage);
+    return result;
   }
+}
+
+function addUsage(previous: ApiTurn["usage"], next: ApiTurn["usage"]): ApiTurn["usage"] {
+  const sum = (a: number | null, b: number | null) => a !== null && b !== null && Number.isSafeInteger(a + b) ? a + b : null;
+  const cached = next.cachedInputTokens ?? previous.cachedInputTokens;
+  const written = next.cacheWriteTokens ?? previous.cacheWriteTokens;
+  return {
+    inputTokens: sum(previous.inputTokens, next.inputTokens), outputTokens: sum(previous.outputTokens, next.outputTokens),
+    ...(cached !== undefined ? { cachedInputTokens: sum(previous.cachedInputTokens ?? 0, next.cachedInputTokens ?? 0) } : {}),
+    ...(written !== undefined ? { cacheWriteTokens: sum(previous.cacheWriteTokens ?? 0, next.cacheWriteTokens ?? 0) } : {}),
+  };
+}
+
+/** Continue only proven text truncation. Tail requests cannot run tools or switch accounts. */
+export async function continueTruncatedText(ctx: ModelContext, signal: AbortSignal, io: AdapterIO,
+  dialog: readonly Obj[], first: ApiTurn, turn: number) {
+  let result = first, tail = first.text, extraCalls = 0;
+  if (!first.truncated || turn + 1 >= MAX_MODEL_CALLS) return { result, extraCalls };
+  const kind = io.account.channel.kind;
+  const history = [...dialog];
+  while (result.truncated && result.text.length < 262_144 && extraCalls < MAX_CONTINUATIONS && turn + extraCalls + 1 < MAX_MODEL_CALLS) {
+    history.push(textMessage(kind, "assistant", tail), textMessage(kind, "user", CONTINUATION_PROMPT));
+    let dispatched = false;
+    let next: ApiTurn;
+    try {
+      next = await executeDirectTurn(ctx, signal, {
+        ...io, tools: [], delta() { io.activity?.(); },
+        dispatched(priority) { io.dispatched(priority); dispatched = true; },
+      }, history, turn + extraCalls + 1, { rateLimit: false, markBoundary: false });
+    } catch (error) {
+      signal.throwIfAborted();
+      io.assertLive();
+      if (!dispatched || !(error instanceof RuntimeError) || !(RETRYABLE_REASONS.has(error.reason) ||
+        ["rate_limited", "quota_exhausted", "provider_rejected", "incomplete_response", "empty_response"].includes(error.reason))) throw error;
+      // The optional tail failed: account for its request, but keep only text with a valid terminal frame.
+      io.observed(null, null);
+      extraCalls++;
+      break;
+    }
+    extraCalls++;
+    if (next.calls.length || result.text.length + next.text.length > 262_144) break;
+    tail = next.text;
+    io.delta(tail);
+    result = { ...next, text: result.text + tail, usage: addUsage(result.usage, next.usage) };
+  }
+  return { result, extraCalls };
 }
 
 export const directApi: Perform = async (ctx, signal, io) => {
   const dialog = startDialog(io);
-  for (let turn = 0; turn < 128; turn++) {
-    const result = await executeDirectTurn(ctx, signal, io, dialog, turn);
-    if (!result.calls.length) return;
+  for (let turn = 0; turn < MAX_MODEL_CALLS; turn++) {
+    // Bare Direct has no transferable checkpoint after dispatching any tool. It may reconnect
+    // the same dialog on transient transport errors, but never resubmit a rate-limited tool follow-up.
+    const result = await executeDirectTurn(ctx, signal, io, dialog, turn, { rateLimit: turn === 0, markBoundary: turn === 0 });
+    if (!result.calls.length) {
+      await continueTruncatedText(ctx, signal, io, dialog, result, turn);
+      return;
+    }
     ensure(!ctx.oneShot && result.calls.every(c => io.tools.some(t => t.name === c.name)), "tool_denied", "denied");
     for (const call of result.calls) validateArguments(call.args);
     const results: string[] = [];

@@ -21,7 +21,7 @@ const cleanProfile = (title: string, modelName: string, toolCaps?: readonly stri
   ({ ...profile(title, selection({ model: modelName })), skillRefs: [], ...(toolCaps ? { toolCaps } : {}) });
 
 function fail502(res: ServerResponse, message: string) {
-  res.writeHead(502, { "Content-Type": "application/json" });
+  res.writeHead(502, { "Content-Type": "application/json", "Retry-After": "0" });
   res.end(JSON.stringify({ error: { message } }));
 }
 
@@ -83,15 +83,19 @@ async function initApiHost(
   return { f, host, call };
 }
 
-test("task.switch_model: 专员故障唤醒组长切换健康模型后自动重试成功，并校验权限与安全守卫", async t => {
-  let switchedOnce = false, headSawIncident = false, seq = 0;
+test("组长不能自主换模：目录不展示、实调被拒且不改岗位，老板签名换模重试可交付", async t => {
+  const switchAttempt: { catalog?: ReadonlySet<unknown> } = {};
+  let seq = 0;
   const nextId = (p: string) => `${p}-${++seq}`;
   const mock = await server(t, (body, res) => {
     const rows = array(body.messages).map(obj);
     const input = obj(JSON.parse(String(rows[1]!.content)));
     const tools = new Set(array(body.tools ?? []).map(v => obj(obj(v).function).name));
     const results = rows.filter(r => r.role === "tool").map(r => JSON.parse(String(r.content)) as unknown);
-    if (body.model === "broken") return fail502(res, "upstream broken");
+    // A 502 is routed straight to the owner; use a departmental blocker to wake the lead.
+    if (body.model === "blocked") return callTool(res, "task.report_blocker", {
+      blockerKind: "dependency", reason: "当前执行路线缺少所需能力，需人工调整",
+    }, nextId("blocker"));
     if (input.request !== undefined) {
       return callTool(res, "mission.open", {
         mission: {
@@ -111,46 +115,107 @@ test("task.switch_model: 专员故障唤醒组长切换健康模型后自动重�
     }
     const children = array(input.children).map(obj);
     if (body.model === "lead") {
-      assert(tools.has("task__switch_model"));
+      assert(!tools.has("task__switch_model"));
+      assert(!tools.has("task__owner__retry"));
       if (!children.length) {
         return !results.length
           ? callTool(res, "staffing.assign", {
-            assignments: [{ hire: cleanProfile("研发专员", "broken", ["text.count"]), task: { title: "编写模块", instructions: "交付模块", criteriaIds: ["c1"] } }],
+            assignments: [{ hire: cleanProfile("研发专员", "blocked", ["text.count"]), task: { title: "编写模块", instructions: "交付模块", criteriaIds: ["c1"] } }],
           }, nextId("staff"))
           : chatReply(res, "已派单");
       }
       const incidents = Array.isArray(input.activeIncidents) ? input.activeIncidents.map(obj) : [];
       const failed = children.find(c => c.state === "failed");
-      if (failed && !switchedOnce && !results.length) {
-        assert(incidents.length >= 1, "head should be woken with activeIncidents");
-        headSawIncident = true;
-        switchedOnce = true;
+      if (failed && !switchAttempt.catalog && !results.length) {
+        assert(incidents.some(i => i.taskId === failed.id), "故障工单应唤醒组长");
+        switchAttempt.catalog = tools;
         return callTool(res, "task.switch_model", {
-          taskId: failed.id, provider: "loop", model: "healthy", note: "broken 模型上游 502，切换为 healthy",
+          taskId: failed.id, provider: "loop", model: "healthy", note: "当前执行路线阻塞，切换为 healthy",
         }, nextId("switch"));
       }
-      if (failed && results.length) return chatReply(res, "已为专员切换健康模型并重试");
+      if (failed && results.length) return chatReply(res, "换模调用已返回");
       if (finishLeadReview(res, children, results, nextId)) return;
       return chatReply(res, "等待执行");
     }
+    if (!children.some(c => c.state === "review") && !results.length) {
+      const i = (Array.isArray(input.activeIncidents) ? input.activeIncidents.map(obj) : [])[0];
+      assert(i, "总经理缺少待处理的故障工单");
+      return callTool(res, "incident.escalate", { incidentId: i.id, target: "owner", summary: "请老板处理故障" }, nextId("escalate"));
+    }
+    if (results.length && !children.some(c => c.state === "review")) return chatReply(res, "已升级给老板");
     return finishExecReview(res, children, results, nextId);
   });
 
-  const models = ["chat", "lead", "broken", "healthy"];
+  const models = ["chat", "lead", "blocked", "healthy"];
   const { host, call } = await initApiHost(t, mock.url, models, models, "chat");
   try {
     const msg = ok(await call({ kind: "message.submit", message: { clientId: randomUUID(), content: "做一次故障自愈演练" } }));
     const missionId = await poll(async () => ok(await call({ kind: "message.result", messageId: msg.id })).outputs[0]?.missionId ?? undefined, 8_000);
+    const pausedTree = await poll(async () => {
+      const tree = ok(await call({ kind: "mission.tree", missionId }));
+      return tree.root.controlState === "paused" ? tree : undefined;
+    }, 10_000).catch(async error => {
+      const { root, tasks, runs, incidents } = ok(await call({ kind: "mission.tree", missionId }));
+      throw new Error(JSON.stringify({ attemptedSwitch: switchAttempt.catalog !== undefined, catalog: [...(switchAttempt.catalog ?? [])], state: root.controlState,
+        tasks: tasks.map(t => [t.depth, t.state]), runs: runs.map(r => [r.target.kind, r.state, r.failureKey]),
+        incidents: incidents.map(i => [i.kind, i.state, i.failureKey, i.detail]) }), { cause: error });
+    });
+    const leadCatalog = switchAttempt.catalog;
+    assert(leadCatalog, "应获取实际发给组长的模型工具目录");
+    assert(leadCatalog.has("staffing__assign"));
+    assert.equal(leadCatalog.has("task__switch_model"), false);
+    assert.equal(leadCatalog.has("task__owner__retry"), false);
+    const spec = ok(await call({ kind: "department.view" }))[0]!.specialists[0]!;
+    const failed = pausedTree.tasks.find(task => task.depth === 2);
+    assert(failed);
+    assert.equal(failed.state, "failed");
+    const leadTask = pausedTree.tasks.find(task => task.depth === 1);
+    assert(leadTask);
+    const deniedRun = pausedTree.runs.find(run => run.target.kind === "task" && run.target.taskId === leadTask.id && run.failureKey === "tool_denied");
+    assert(deniedRun);
+    assert.equal(deniedRun.state, "failed");
+    const violation = pausedTree.incidents.find(i => i.runId === deniedRun.id && i.kind === "policy_violation");
+    assert(violation);
+    assert.equal(violation.severity, "critical");
+    assert.equal(spec.profile.modelRoute.model, "blocked");
+    assert.equal(spec.rev, 1);
+    assert.equal(pausedTree.runs.filter(run => run.target.kind === "task" && run.target.taskId === failed.id).length, 1);
+    assert.equal(pausedTree.artifacts.length, 0);
+
+    const pick = selection({ model: "healthy" });
+    const pausedRetry = await call({ kind: "task.owner.retry", taskId: failed.id, selection: pick });
+    assert(!pausedRetry.ok);
+    assert.equal(pausedRetry.code, "paused");
+    ok(await call({ kind: "incident.owner.resolve", incidentId: violation.id, note: "已核实违规调用被阻止，岗位未变更" }));
+    const resumed = ok(await call({ kind: "mission.resume", missionId, expectedEpoch: pausedTree.root.epoch }));
+    // Let the executive finish routing the outstanding blocker before the owner retry closes it.
+    await poll(async () => {
+      const tree = ok(await call({ kind: "mission.tree", missionId }));
+      const routed = tree.incidents.some(i => i.taskId === failed.id && i.failureKey === "blocker_dependency" && i.escalatedTo === "owner");
+      return routed ? tree.runs.find(r => r.target.kind === "mission" && r.missionEpoch === resumed.epoch && r.state === "succeeded") : undefined;
+    }, 10_000);
+    const switched = ok(await call({ kind: "task.owner.retry", taskId: failed.id, selection: pick }));
+    assert.equal(switched.task.state, "queued");
+    assert.equal(switched.role?.profile.modelRoute.model, "healthy");
+    assert.equal(switched.role?.rev, spec.rev + 1);
+    await poll(async () => {
+      const tree = ok(await call({ kind: "mission.tree", missionId }));
+      return tree.tasks.find(task => task.id === failed.id && task.state === "review");
+    }, 10_000);
+    // The policy violation failed the lead's own attempt. Resume does not retry that task.
+    ok(await call({ kind: "task.owner.retry", taskId: leadTask.id, note: "恢复组长复核，不改变组长模型" }));
     const doneTree = await poll(async () => {
       const tree = ok(await call({ kind: "mission.tree", missionId }));
       return tree.root.controlState === "completed" ? tree : undefined;
-    }, 10_000);
-    assert.equal(headSawIncident, true);
-    assert.equal(switchedOnce, true);
-    const spec = ok(await call({ kind: "department.view" }))[0]!.specialists[0]!;
-    assert.equal(spec.profile.modelRoute.model, "healthy");
-    assert.equal(spec.rev, 2);
-    assert.equal(doneTree.incidents.every(i => i.state === "resolved"), true);
+    }, 10_000).catch(async error => {
+      const { root, tasks, runs, incidents } = ok(await call({ kind: "mission.tree", missionId }));
+      throw new Error(JSON.stringify({ state: root.controlState, tasks: tasks.map(t => [t.depth, t.state, t.resultArtifactId]),
+        runs: runs.map(r => [r.target.kind, r.state, r.failureKey]), incidents: incidents.map(i => [i.kind, i.state, i.failureKey, i.detail]) }), { cause: error });
+    });
+    const delivered = doneTree.tasks.find(task => task.id === failed.id);
+    assert.equal(delivered?.state, "passed");
+    assert(doneTree.artifacts.some(artifact => artifact.id === delivered?.resultArtifactId && artifact.title === "健康成品"));
+    assert(doneTree.incidents.some(i => i.taskId === failed.id && i.kind === "conflict" && i.failureKey === "blocker_dependency" && i.state === "resolved"));
   } finally {
     await host.close();
   }
@@ -183,14 +248,13 @@ test("task.switch_model: 专员故障唤醒组长切换健康模型后自动重�
 test("task.owner.retry（含/不含切换模型）与 incident.owner.resolve 可完整解封老板升级工单", async t => {
   let flakyFailures = 0, seq = 0;
   const nextId = (p: string) => `${p}-${++seq}`;
-  const escalatedExec = new Set<string>(), escalatedOwner = new Set<string>();
   const mock = await server(t, (body, res) => {
     const rows = array(body.messages).map(obj);
     const input = obj(JSON.parse(String(rows[1]!.content)));
     const results = rows.filter(r => r.role === "tool").map(r => JSON.parse(String(r.content)) as unknown);
     if (body.model === "broken") return fail502(res, "broken upstream");
     if (body.model === "flaky") {
-      if (flakyFailures++ < 3) return fail502(res, "transient flaky");
+      if (flakyFailures++ < 5) return fail502(res, "transient flaky");
       return callTool(res, "artifact.submit", { artifact: { title: "重试后成品", kind: "deliverable", mediaType: "text/plain", content: "原模型重试成功" } }, nextId("flaky"));
     }
     if (input.request !== undefined) {
@@ -210,7 +274,6 @@ test("task.owner.retry（含/不含切换模型）与 incident.owner.resolve 可
       return callTool(res, "artifact.submit", { artifact: { title: "恢复后成品", kind: "deliverable", mediaType: "text/plain", content: "老板切模型后成功" } }, nextId("healthy"));
     }
     const children = array(input.children).map(obj);
-    const incidents = Array.isArray(input.activeIncidents) ? input.activeIncidents.map(obj) : [];
     if (body.model === "lead") {
       const workerModel = String(obj(input.assignment).title);
       if (!children.length) {
@@ -218,21 +281,9 @@ test("task.owner.retry（含/不含切换模型）与 incident.owner.resolve 可
           ? callTool(res, "staffing.assign", { assignments: [{ hire: cleanProfile("专员", workerModel, ["text.count"]), task: { title: "写简报", instructions: "提交简报", criteriaIds: ["c1"] } }] }, nextId("staff"))
           : chatReply(res, "已安排");
       }
-      if (incidents.length && !results.length && !escalatedExec.has(String(incidents[0]!.id))) {
-        const incId = String(incidents[0]!.id);
-        escalatedExec.add(incId);
-        return callTool(res, "incident.escalate", { incidentId: incId, target: "executive", summary: "专员故障，请总经理协助" }, nextId("esc-exec"));
-      }
-      if (results.length && !children.some(c => c.state === "review")) return chatReply(res, "已升级给总经理");
       if (finishLeadReview(res, children, results, nextId)) return;
       return chatReply(res, "等待中");
     }
-    if (incidents.length && !results.length && !escalatedOwner.has(String(incidents[0]!.id))) {
-      const incId = String(incidents[0]!.id);
-      escalatedOwner.add(incId);
-      return callTool(res, "incident.escalate", { incidentId: incId, target: "owner", summary: "请老板处理失败任务" }, nextId("esc-owner"));
-    }
-    if (results.length && !children.some(c => c.state === "review")) return chatReply(res, "已升级给老板");
     return finishExecReview(res, children, results, nextId);
   });
 
@@ -249,10 +300,13 @@ test("task.owner.retry（含/不含切换模型）与 incident.owner.resolve 可
     return tree.root.controlState === "completed" ? tree : undefined;
   }, 10_000);
   try {
-    // Case A: owner switches model & retries in one command -> clears owner-escalated incident & completes mission
     const m1 = ok(await call({ kind: "message.submit", message: { clientId: randomUUID(), content: "触发老板切模型恢复" } }));
     const m1Id = await poll(async () => ok(await call({ kind: "message.result", messageId: m1.id })).outputs[0]?.missionId ?? undefined, 8_000);
     const esc1 = await waitOwnerEscalation(m1Id);
+    assert.equal(esc1.ownerInc.failureKey, "upstream_unavailable");
+    assert.equal(esc1.ownerInc.detail.retries, 4);
+    assert.match(String(esc1.ownerInc.detail.reason), /专员（loop\/broken）：.+已重试 4 次。未擅自更换模型，请检查中转站或手动重试\/调整模型/);
+    ok(await call({ kind: "account.cooldown.clear", channel: "loop", accountId: "a" }));
     const healthyPick: ModelPick = selection({ model: "healthy" });
     const switched = ok(await call({ kind: "task.owner.retry", taskId: esc1.specTask.id, selection: healthyPick, note: "切换 healthy 并重试" }));
     assert.equal(switched.role?.profile.modelRoute.model, "healthy");
@@ -260,10 +314,11 @@ test("task.owner.retry（含/不含切换模型）与 incident.owner.resolve 可
     const tree1 = await waitCompleted(m1Id);
     assert.equal(tree1.incidents.find(i => i.id === esc1.ownerInc.id)?.state, "resolved");
 
-    // Case B: owner resolves escalated incident via incident.owner.resolve, then retries WITHOUT selection
     const m2 = ok(await call({ kind: "message.submit", message: { clientId: randomUUID(), content: "触发原模型重试恢复" } }));
     const m2Id = await poll(async () => ok(await call({ kind: "message.result", messageId: m2.id })).outputs[0]?.missionId ?? undefined, 8_000);
     const esc2 = await waitOwnerEscalation(m2Id);
+    assert.equal(flakyFailures, 5);
+    ok(await call({ kind: "account.cooldown.clear", channel: "loop", accountId: "a" }));
     const resolved = ok(await call({ kind: "incident.owner.resolve", incidentId: esc2.ownerInc.id, note: "老板已核查临时波动并关闭工单" }));
     assert.equal(resolved.state, "resolved");
     assert.equal(resolved.id, esc2.ownerInc.id);
@@ -273,6 +328,7 @@ test("task.owner.retry（含/不含切换模型）与 incident.owner.resolve 可
     assert.equal(plainRetry.role, null);
     assert.equal(plainRetry.task.state, "queued");
     const tree2 = await waitCompleted(m2Id);
+    assert.equal(flakyFailures, 6);
     assert.equal(tree2.incidents.every(i => i.state === "resolved"), true);
   } finally {
     await host.close();
@@ -452,8 +508,9 @@ test("createSpinGuard 与 session.ts 拦截重复空转、连续失败循环，�
   assert.equal(invoked, 5);
 });
 
-test("supervisor 看门狗处理 tool_spin / tool_error_loop 与 20 分钟活跃超时且排除审批等待时间", t => {
-  assert.equal(WATCHDOG.taskMaxRunMs, 20 * 60_000);
+test("supervisor 看门狗处理 tool_spin / tool_error_loop 与 90 分钟项目活跃超时且排除审批等待时间", t => {
+  const budgetMinutes = 90;
+  assert.equal(WATCHDOG.taskMaxRunMs, budgetMinutes * 60_000);
   const h = harness(t);
   const p = project(h.store, "看门狗盲区测试");
   const scheduled: MissionId[] = [];
@@ -482,7 +539,7 @@ test("supervisor 看门狗处理 tool_spin / tool_error_loop 与 20 分钟活跃
   assert.equal(h.store.listDiagnoses().find(d => d.runId === wLoop.employee.id)?.signal, "blocker");
   assert.equal(scheduled.at(-1), p.root.id);
 
-  // 3) 20-min active budget cap excludes waiting_approval time, then aborts & wakes supervisor at 20m active
+  // 3) The project budget excludes approval waits and trips exactly at the 90th active minute.
   const wLong = worker(h.store, p);
   const live: ActiveAttempt = { run: wLong.employee, controller: new AbortController(), pending: new Set(), ended: Promise.resolve() };
   const active = new Map<string, ActiveAttempt>([[wLong.employee.execSessionId, live]]);
@@ -496,20 +553,21 @@ test("supervisor 看门狗处理 tool_spin / tool_error_loop 与 20 分钟活跃
   assert.equal(h.store.getRun(wLong.employee.id).state, "running");
   assert.equal(live.controller.signal.aborted, false);
 
-  // Wait 25 minutes (> taskMaxRunMs) in waiting_approval: MUST NOT trigger budgetExceeded
-  const card = h.store.createApproval({ runId: wLong.employee.id, action, kind: "tool", expiresAt: h.clock() + 30 * 60_000 });
+  // Wait longer than the entire active budget without spending any of it.
+  const approvalMinutes = budgetMinutes + 5;
+  const card = h.store.createApproval({ runId: wLong.employee.id, action, kind: "tool", expiresAt: h.clock() + (approvalMinutes + 5) * 60_000 });
   sup.heartbeat(wLong.employee, "waiting_approval");
-  for (let i = 0; i < 5; i++) {
+  for (let min = 0; min < approvalMinutes; min += 5) {
     h.tick(5 * 60_000);
     sup.sweep(h.clock(), active, enqueue);
   }
   assert.equal(h.store.getRun(wLong.employee.id).state, "waiting_approval");
   assert.equal(live.controller.signal.aborted, false);
 
-  // Resume running: 5 more active minutes (15m total active, 40m wall) -> still running
+  // Resume and confirm the watchdog still permits the 89th active minute.
   h.store.respondApproval({ ...binding(card), decision: "approve" });
   sup.heartbeat(wLong.employee, "thinking");
-  for (let min = 1; min <= 5; min++) {
+  for (let min = 11; min < budgetMinutes; min++) {
     h.tick(60_000);
     sup.heartbeat(wLong.employee, min % 2 === 0 ? "thinking" : "tool");
     sup.sweep(h.clock(), active, enqueue);
@@ -517,19 +575,16 @@ test("supervisor 看门狗处理 tool_spin / tool_error_loop 与 20 分钟活跃
   assert.equal(h.store.getRun(wLong.employee.id).state, "running");
   assert.equal(live.controller.signal.aborted, false);
 
-  // 5 more active minutes (20m total active) -> trips run_budget_exceeded, aborts, wakes supervisor
   const beforeSchedules = scheduled.length;
-  for (let min = 1; min <= 5; min++) {
-    h.tick(60_000);
-    sup.heartbeat(wLong.employee, min % 2 === 0 ? "tool" : "thinking");
-    sup.sweep(h.clock(), active, enqueue);
-  }
+  h.tick(60_000);
+  sup.heartbeat(wLong.employee, "thinking");
+  sup.sweep(h.clock(), active, enqueue);
   assert.equal(live.controller.signal.aborted, true);
   assert.equal(h.store.getRun(wLong.employee.id).state, "failed");
   assert.equal(h.store.getRun(wLong.employee.id).failureKey, "run_budget_exceeded");
   const budgetInc = h.store.listIncidents({ taskId: wLong.child.id }).find(i => i.kind === "stalled");
   assert(budgetInc && budgetInc.severity === "warning" && budgetInc.failureKey === "run_budget_exceeded");
-  assert(String(budgetInc.detail.reason).includes("20 分钟"));
+  assert(String(budgetInc.detail.reason).includes("90 分钟"));
   assert.equal(h.store.listDiagnoses().find(d => d.runId === wLong.employee.id)?.signal, "blocker");
   assert(scheduled.length > beforeSchedules && scheduled.at(-1) === p.root.id);
   assert.deepEqual(paused, []);

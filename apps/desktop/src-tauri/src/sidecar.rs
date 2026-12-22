@@ -1,31 +1,66 @@
-use crate::protocol::{self, Bootstrap, Identity};
+use crate::{
+    protocol::{self, CommandFailure, Bootstrap, Identity},
+    sidecar_log::{self, Diagnostics, LogTarget},
+};
 use std::{
     env,
     io::{BufRead, BufReader, Read, Write},
     path::Path,
     process::{Child, Command, Stdio},
-    sync::{mpsc, Arc},
-    thread,
-    time::Duration,
+    sync::{mpsc, Mutex},
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
 };
 
 const FAILED: &str = "unavailable";
 pub struct Sidecar {
+    child: Mutex<Option<OwnedChild>>,
+    boot: Bootstrap,
+}
+
+struct OwnedChild {
     child: Child,
-    boot: Option<Arc<Bootstrap>>,
+    drains: Vec<JoinHandle<()>>,
+    stop: sidecar_log::Stop,
+    ready: bool,
 }
 
 impl Sidecar {
-    pub fn launch(dir: &Path) -> Result<Self, &'static str> {
-        Self::launch_with_home(dir, None)
+    pub fn start(
+        dir: &Path, diagnostics: &Diagnostics, deadline: Instant, previous: Option<&Identity>,
+    ) -> Result<(std::sync::Arc<Self>, Identity), &'static str> {
+        Self::start_at(dir, None, diagnostics, deadline, previous)
     }
 
+    pub(super) fn start_at(
+        dir: &Path, home: Option<&Path>, diagnostics: &Diagnostics, deadline: Instant,
+        previous: Option<&Identity>,
+    ) -> Result<(std::sync::Arc<Self>, Identity), &'static str> {
+        let mut child = Self::spawn(dir, home, diagnostics, deadline)?;
+        let identity = child.verify_before(deadline)?;
+        if previous.is_some_and(|old| !identity.replaces(old)) {
+            return Err("identity_mismatch");
+        }
+        child.child.get_mut().map_err(|_| FAILED)?.as_mut().ok_or(FAILED)?.ready = true;
+        if home.is_none() {
+            diagnostics.bind(LogTarget::production(identity.instance_id()));
+        }
+        Ok((std::sync::Arc::new(child), identity))
+    }
+
+    #[cfg(test)]
     fn launch_with_home(dir: &Path, home_override: Option<&Path>) -> Result<Self, &'static str> {
+        let mut sidecar = Self::spawn(dir, home_override, &Diagnostics::disabled(), Instant::now() + Duration::from_secs(10))?;
+        sidecar.child.get_mut().map_err(|_| FAILED)?.as_mut().ok_or(FAILED)?.ready = true;
+        Ok(sidecar)
+    }
+
+    fn spawn(dir: &Path, home_override: Option<&Path>, diagnostics: &Diagnostics, deadline: Instant) -> Result<Self, &'static str> {
         let node = dir.join(if cfg!(windows) { "node.exe" } else { "node" });
         let mut cmd = Command::new(node);
         cmd.arg(dir.join("apps/desktop/sidecar.ts"))
             .current_dir(dir).env_clear()
-            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         // A host may only restrict the transport; it cannot supply mirrors, CLIs or credentials.
         let p = protocol::product();
         let offline = p.offline_key();
@@ -64,54 +99,106 @@ impl Sidecar {
             use std::os::windows::process::CommandExt;
             cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
         }
-        let mut owned = Self { child: cmd.spawn().map_err(|_| FAILED)?, boot: None };
-        let stdout = owned.child.stdout.take().ok_or(FAILED)?;
-        let (tx, rx) = mpsc::sync_channel(1);
-        thread::spawn(move || {
-            let mut buffer = Vec::new();
-            let mut reader = BufReader::new(stdout.take(4097));
-            if reader.read_until(b'\n', &mut buffer).is_ok() && buffer.len() <= 4096
-                && buffer.last() == Some(&b'\n')
-            {
-                if let Ok(frame) = serde_json::from_slice::<protocol::ParentFrame>(&buffer) {
-                    let _ = tx.send(frame);
-                }
-            }
-        });
         let (hello, nonce) = p.hello()?;
+        remaining(deadline, Duration::from_secs(7))?;
+        let mut owned = OwnedChild {
+            child: cmd.spawn().map_err(|_| FAILED)?, drains: Vec::new(),
+            stop: sidecar_log::Stop::default(), ready: false,
+        };
+        let stdout = owned.child.stdout.take().ok_or(FAILED)?;
+        let stderr = owned.child.stderr.take().ok_or(FAILED)?;
+        let (tx, rx) = mpsc::sync_channel(1);
+        let stop = owned.stop.clone();
+        owned.drains.push(sidecar_log::pipe_thread(stdout, stop, move |stdout| read_parent(stdout, tx))?);
+        let diagnostics = diagnostics.sink();
+        owned.drains.push(sidecar_log::pipe_thread(stderr, owned.stop.clone(), move |stderr| {
+            sidecar_log::drain(stderr, |count| diagnostics.record(count));
+        })?);
+        // Newly created empty stdin pipe, only one short write is ever made to it.
         owned.child.stdin.as_mut().ok_or(FAILED)?.write_all(hello.as_bytes()).map_err(|_| FAILED)?;
-        let boot = rx.recv_timeout(Duration::from_secs(7)).map_err(|_| FAILED)?;
-        owned.boot = Some(Arc::new(boot.verify(&p, &nonce)?));
-        Ok(owned)
+        let frame = rx.recv_timeout(remaining(deadline, Duration::from_secs(7))?).map_err(|_| FAILED)??;
+        let boot = frame.verify(&p, &nonce)?;
+        Ok(Self { child: Mutex::new(Some(owned)), boot })
     }
 
-    pub fn connection(&mut self) -> Result<Arc<Bootstrap>, &'static str> {
-        if self.child.try_wait().map_err(|_| FAILED)?.is_some() { return Err(FAILED); }
-        self.boot.as_ref().map(Arc::clone).ok_or(FAILED)
+    pub fn is_alive(&self) -> bool {
+        self.child.lock().ok().and_then(|mut owned| {
+            owned.as_mut()?.child.try_wait().ok().map(|exit| exit.is_none())
+        }).unwrap_or(false)
     }
 
-    pub fn verify(&mut self) -> Result<Identity, &'static str> {
-        self.connection()?.verify()
+    pub fn close(&self, exited: bool) {
+        let owned = self.child.lock().ok().and_then(|mut child| child.take());
+        if let Some(mut owned) = owned {
+            owned.ready &= !exited;
+        }
+    }
+
+    #[cfg(test)]
+    fn connection(&mut self) -> Result<&Bootstrap, &'static str> {
+        if !self.is_alive() { return Err(FAILED); }
+        Ok(&self.boot)
+    }
+
+    pub fn verify(&self) -> Result<Identity, &'static str> {
+        self.verify_before(Instant::now() + Duration::from_secs(3))
+    }
+
+    fn verify_before(&self, deadline: Instant) -> Result<Identity, &'static str> {
+        if !self.is_alive() { return Err(FAILED); }
+        let identity = self.boot.verify_with_timeout(remaining(deadline, Duration::from_secs(3))?)?;
+        if !self.is_alive() || Instant::now() >= deadline { return Err(FAILED); }
+        Ok(identity)
+    }
+
+    pub fn command(&self, command: &serde_json::Value) -> Result<serde_json::Value, CommandFailure> {
+        if !self.is_alive() { return Err(CommandFailure { code: FAILED, unsent: true }); }
+        self.boot.dispatch(command, || self.is_alive())
     }
 }
 
-impl Drop for Sidecar {
+fn remaining(deadline: Instant, maximum: Duration) -> Result<Duration, &'static str> {
+    let left = deadline.saturating_duration_since(Instant::now()).min(maximum);
+    if left.is_zero() { Err(FAILED) } else { Ok(left) }
+}
+
+fn read_parent(stdout: impl Read, tx: mpsc::SyncSender<Result<protocol::ParentFrame, &'static str>>) {
+    let mut stdout = BufReader::new(stdout);
+    let mut frame = Vec::new();
+    let parsed = match (&mut stdout).take(4097).read_until(b'\n', &mut frame) {
+        Ok(_) if frame.len() <= 4096 && frame.last() == Some(&b'\n') => {
+            serde_json::from_slice::<protocol::ParentFrame>(&frame).map_err(|_| "identity_mismatch")
+        }
+        Ok(0) | Err(_) => Err(FAILED),
+        _ => Err("identity_mismatch"),
+    };
+    let _ = tx.send(parsed);
+    drop(frame);
+    // The bootstrap is the only interpreted stdout frame; nothing else goes to a log.
+    sidecar_log::drain(stdout, |_| {});
+}
+
+impl Drop for OwnedChild {
     fn drop(&mut self) {
-        // EOF releases the ledger normally. Never find or signal a process by name/PID file.
+        // Keep drains running as EOF releases the ledger and managed processes.
         drop(self.child.stdin.take());
-        // Allow the private memory daemon stop command (15s), group escalation and
-        // driver drains to finish before the bounded parent fallback.
-        for _ in 0..1000 {
-            if let Ok(Some(_)) = self.child.try_wait() { return; }
+        let deadline = Instant::now() + Duration::from_secs(if self.ready { 25 } else { 0 });
+        loop {
+            if matches!(self.child.try_wait(), Ok(Some(_))) { break; }
+            if Instant::now() >= deadline {
+                let _ = self.child.kill();
+                let _ = self.child.wait();
+                break;
+            }
             thread::sleep(Duration::from_millis(25));
         }
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        self.stop.finish();
+        for drain in self.drains.drain(..) { let _ = drain.join(); }
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::Sidecar;
     use ring::rand::{SecureRandom, SystemRandom};
     use serde_json::{json, Value};
@@ -121,10 +208,10 @@ mod tests {
         path::{Path, PathBuf},
     };
 
-    struct TestHome(PathBuf);
+    pub(crate) struct TestHome(PathBuf);
 
     impl TestHome {
-        fn new() -> Self {
+        pub(crate) fn new() -> Self {
             // A repository-relative TMPDIR can itself be inside a protected product tree.
             // Use a new, exclusive directory under the canonical OS scratch root.
             #[cfg(unix)]
@@ -147,7 +234,7 @@ mod tests {
             home
         }
 
-        fn path(&self) -> &Path {
+        pub(crate) fn path(&self) -> &Path {
             // The Node path guard expects an ordinary drive path, not a Windows device prefix.
             #[cfg(windows)]
             if let Some(drive_path) = self.0.to_str().unwrap().strip_prefix(r"\\?\") {
@@ -164,6 +251,13 @@ mod tests {
                 result.expect("remove isolated sidecar home");
             }
         }
+    }
+
+    pub(crate) fn terminate(sidecar: &Sidecar) {
+        let mut child = sidecar.child.lock().unwrap();
+        let child = &mut child.as_mut().unwrap().child;
+        child.kill().unwrap();
+        assert!(!child.wait().unwrap().success());
     }
 
     fn launch(home: &TestHome) -> Result<Sidecar, &'static str> {

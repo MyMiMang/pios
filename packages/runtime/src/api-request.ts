@@ -33,10 +33,11 @@ function promptCacheKey(ctx: ModelContext, model: string): string | undefined {
   return "pios-" + createHash("sha256").update(scope).digest("hex").slice(0, 48);
 }
 
-function openAiCacheKeyAllowed(kind: string, endpoint: string): boolean {
-  if (kind === "openai" || kind === "openai-responses") return true;
+function standardOpenAiChat(kind: string, endpoint: string): boolean {
+  if (kind === "openai") return true;
   if (kind !== "openai-compatible") return false;
-  try { return new URL(endpoint).hostname.toLowerCase() === "api.openai.com"; }
+  // Unspecified third-party compatibility does not imply support for stream_options.
+  try { return new URL(endpoint).origin === "https://api.openai.com"; }
   catch { return false; }
 }
 
@@ -86,7 +87,7 @@ export function requestBody(ctx: ModelContext, io: RequestIO, dialog: readonly O
       ...anthropicTools[anthropicTools.length - 1]!, cache_control: { type: "ephemeral" },
     };
     body = { model, system: [{ type: "text", text: io.system, cache_control: { type: "ephemeral" } }],
-      stream, max_tokens: 8192, messages: anthropicMessages(dialog),
+      stream, max_tokens: thinking ? 32_768 : 16_384, messages: anthropicMessages(dialog),
       ...(thinking ? { thinking: { type: "adaptive" }, output_config: { effort: thinking } } : {}),
       ...(anthropicTools.length ? { tools: anthropicTools } : {}) };
   } else if (kind === "gemini") {
@@ -99,8 +100,8 @@ export function requestBody(ctx: ModelContext, io: RequestIO, dialog: readonly O
       })) }] } : {}) };
   } else {
     if (entry.secret) headers.Authorization = "Bearer " + entry.secret;
-    const cacheAllowed = openAiCacheKeyAllowed(kind, channel.endpoint);
-    const cacheKey = cacheAllowed ? promptCacheKey(ctx, model) : undefined;
+    const standardChat = standardOpenAiChat(kind, channel.endpoint);
+    const cacheKey = standardChat || kind === "openai-responses" ? promptCacheKey(ctx, model) : undefined;
     body = kind === "openai-responses" ? {
       model, instructions: io.system, store: false, input: dialog, stream, ...priority,
       ...(cacheKey ? { prompt_cache_key: cacheKey } : {}),
@@ -109,12 +110,19 @@ export function requestBody(ctx: ModelContext, io: RequestIO, dialog: readonly O
     } : {
       model, messages: dialog, stream, ...priority,
       ...(cacheKey ? { prompt_cache_key: cacheKey } : {}),
-      ...(stream && cacheAllowed ? { stream_options: { include_usage: true } } : {}),
+      ...(stream && standardChat ? { stream_options: { include_usage: true } } : {}),
       ...(thinking ? { reasoning_effort: thinking } : {}),
       ...(tools.length ? { tools: tools.map(t => ({ type: "function", function: t })) } : {}),
     };
   }
   return { url, headers, body };
+}
+
+export function textMessage(kind: AdapterIO["account"]["channel"]["kind"], role: "user" | "assistant", text: string): Obj {
+  if (kind === "gemini") return { role: role === "assistant" ? "model" : "user", parts: [{ text }] };
+  if (kind === "anthropic") return { role, content: [{ type: "text", text }] };
+  if (kind === "openai-responses") return { role, content: [{ type: role === "assistant" ? "output_text" : "input_text", text }] };
+  return { role, content: text };
 }
 
 /** Preserve vendor item ids and opaque thought signatures for this turn only. */

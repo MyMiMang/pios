@@ -237,20 +237,6 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
       changed = true;
       return { value: store.retryTask(actor, args.taskId as TaskId, args.note as string | undefined) };
     }
-    if (name === "task.switch_model") {
-      if (typeof args.taskId !== "string" || typeof args.provider !== "string" || typeof args.model !== "string" ||
-        (args.thinking !== undefined && args.thinking !== null && typeof args.thinking !== "string") ||
-        (args.fast !== undefined && typeof args.fast !== "boolean") ||
-        (args.note !== undefined && typeof args.note !== "string")) {
-        throw new CompanyError("bad_request", "Invalid task.switch_model arguments");
-      }
-      const thinking = typeof args.thinking === "string" && args.thinking.trim() ? args.thinking.trim() : null;
-      const pick: ModelPick = { provider: args.provider, model: args.model, thinking, fast: Boolean(args.fast) };
-      requireTools(runtime, pick);
-      const switched = store.switchRoleModelAndRetry(actor, args.taskId as TaskId, pick, args.note);
-      changed = true;
-      return { value: switched };
-    }
     if (name === "task.reassign") {
       changed = true;
       return { value: store.reassignTask(actor, args.taskId as TaskId, args.roleId as RoleId, args.note as string | undefined) };
@@ -321,9 +307,14 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
         return { value: store.assignDepartment(actor, cmd.assignment) };
       case "department.archive":
         return { value: store.archiveDepartment(actor, cmd.departmentId, cmd.expectedRev) };
-      case "role.configure":
-        requireTools(runtime, cmd.profile.modelRoute);
+      case "role.configure": {
+        const current = store.getRole(cmd.roleId).profile.modelRoute;
+        const next = cmd.profile.modelRoute;
+        if (current.provider !== next.provider || current.model !== next.model || current.thinking !== next.thinking || current.fast !== next.fast)
+          throw new CompanyError("denied", "Only the owner may change an existing role's model");
+        requireTools(runtime, next);
         return { value: store.publishRoleVersion(actor, cmd.roleId, cmd.expectedRev, cmd.profile) };
+      }
       case "role.retire": return { value: store.retireRole(actor, cmd.roleId, cmd.expectedRev) };
       case "staffing.assign":
         for (const a of cmd.assignments) requireTools(runtime, a.hire ? a.hire.modelRoute : store.getRole(a.roleId).profile.modelRoute);

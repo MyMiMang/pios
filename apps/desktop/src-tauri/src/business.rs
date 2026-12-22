@@ -41,8 +41,30 @@ impl Exchange<'_> {
     }
 }
 
+pub(crate) struct CommandFailure {
+    pub code: &'static str,
+    pub unsent: bool,
+}
+
 impl Bootstrap {
+    pub(crate) fn dispatch(
+        &self, command: &Value, alive: impl Fn() -> bool,
+    ) -> std::result::Result<Value, CommandFailure> {
+        let mut unsent = true;
+        self.exchange(command, || {
+            if !alive() { return Err(UNAVAILABLE); }
+            // Once handed to HTTP, even a timeout or invalid reply is ambiguous.
+            unsent = false;
+            Ok(())
+        }).map_err(|code| CommandFailure { code, unsent: unsent && code == UNAVAILABLE })
+    }
+
+    #[cfg(test)]
     pub fn command(&self, command: Value) -> Result<Value> {
+        self.exchange(&command, || Ok(()))
+    }
+
+    fn exchange(&self, command: &Value, before_send: impl FnOnce() -> Result<()>) -> Result<Value> {
         let p = product();
         self.validate(&p)?;
         let kind = command.get("kind").and_then(Value::as_str).ok_or("bad_request")?;
@@ -57,8 +79,8 @@ impl Bootstrap {
             | "ext.channels.put" | "ext.channels.remove" | "ext.channels.test" | "ext.channels.send"
             | "evolution.reflect"
             | "host.driver.status" | "host.driver.install" | "host.driver.cancel"
-            | "host.driver.uninstall") { self.verify()?; }
-        let body = serde_json::to_vec(&command).map_err(|_| "bad_request")?;
+            | "host.driver.uninstall") { self.verify_with_timeout(Duration::from_secs(3))?; }
+        let body = serde_json::to_vec(command).map_err(|_| "bad_request")?;
         let max_input = match kind {
             "import.put" => 6 * 4_194_304 + 4096,
             "desktop.files.push" => 18 * 1024 * 1024,
@@ -97,6 +119,7 @@ impl Bootstrap {
         };
         let client = Client::builder().timeout(Duration::from_secs(limit))
             .connect_timeout(Duration::from_secs(3)).no_proxy().redirect(Policy::none())
+            .retry(reqwest::retry::never())
             .build().map_err(|_| UNAVAILABLE)?;
         let mut request = client.post(url);
         if body.len() > 2_097_152 {
@@ -109,7 +132,9 @@ impl Bootstrap {
             .header("Authorization", format!("Pios-HMAC {}", exchange.auth(&body)?))
             .header("X-Pios-Challenge", exchange.nonce.as_str())
             .header("X-Pios-Time", exchange.stamp.as_str())
-            .body(body).send().map_err(|_| UNAVAILABLE)?;
+            .body(body).build().map_err(|_| UNAVAILABLE)?;
+        before_send()?;
+        let res = client.execute(res).map_err(|_| UNAVAILABLE)?;
         if res.status().as_u16() != 200 ||
             res.headers().get("content-type").and_then(|v| v.to_str().ok()) != Some("application/json") ||
             res.headers().get_all("x-pios-proof").iter().count() != 1 {
@@ -126,6 +151,49 @@ impl Bootstrap {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dispatch_only_reports_unsent_before_the_http_handoff() {
+        use std::{io::Write, net::TcpListener, sync::atomic::{AtomicBool, Ordering}};
+
+        let mut boot = super::super::tests::sample();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        boot.port = listener.local_addr().unwrap().port();
+        let command = serde_json::json!({"kind": "runtime.view"});
+        match boot.dispatch(&command, || false) {
+            Err(failure) => assert!(failure.unsent),
+            Ok(_) => panic!("command sent to an offline generation"),
+        }
+        listener.set_nonblocking(true).unwrap();
+        assert_eq!(listener.accept().err().unwrap().kind(), std::io::ErrorKind::WouldBlock);
+
+        let received = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let deadline = std::time::Instant::now() + Duration::from_secs(3);
+                let mut stream = loop {
+                    match listener.accept() {
+                        Ok((stream, _)) => break stream,
+                        Err(err) if err.kind() == std::io::ErrorKind::WouldBlock
+                            && std::time::Instant::now() < deadline => std::thread::sleep(Duration::from_millis(5)),
+                        Err(err) => panic!("test server failed to accept: {err}"),
+                    }
+                };
+                stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+                let mut header = [0; 5];
+                stream.read_exact(&mut header).unwrap();
+                assert_eq!(&header, b"POST ");
+                received.store(true, Ordering::Relaxed);
+                let _ = stream.write_all(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            });
+            match boot.dispatch(&command, || true) {
+                Err(failure) => assert!(!failure.unsent),
+                Ok(_) => panic!("unsigned result accepted"),
+            }
+        });
+        assert!(received.load(Ordering::Relaxed));
+    }
+
     #[test]
     fn business_vectors_match_node() {
         let p = product();

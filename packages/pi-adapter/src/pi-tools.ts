@@ -16,8 +16,8 @@ import { RuntimeError, type Obj } from "../../runtime/src/index.ts";
 const MAX_READ_BYTES = 2 * 1024 * 1024;
 const MAX_WRITE_BYTES = 1 * 1024 * 1024;
 const MAX_BASH_OUTPUT_BYTES = 262_144;
-const DEFAULT_BASH_TIMEOUT_SEC = 30;
-const MAX_BASH_TIMEOUT_SEC = 120;
+const DEFAULT_BASH_TIMEOUT_SEC = 60;
+const MAX_BASH_TIMEOUT_SEC = 600;
 
 const BLOCKED_CMD_PATTERNS: readonly RegExp[] = [
   /(?:~|\/|\$HOME|\$\{HOME\})(?:\/|\\)?\.(?:ssh|aws|gnupg|pi|agents|kube|docker|netrc|npmrc|git-credentials|codex|claude|gemini)\b/i,

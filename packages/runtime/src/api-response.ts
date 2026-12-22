@@ -5,7 +5,7 @@ import type { AdapterIO } from "./protocol.ts";
 
 type Call = { id: string; name: string; args: Obj; remoteId?: string };
 export type ApiTurn = {
-  text: string; blocks: Obj[]; calls: Call[]; usage: Usage; model: unknown; tier: unknown; reasoning?: string;
+  text: string; blocks: Obj[]; calls: Call[]; usage: Usage; model: unknown; tier: unknown; reasoning?: string; truncated?: true;
 };
 type Fragment = { id: string; name: string; json: string };
 const list = (v: unknown) => Array.isArray(v) ? v.map(object) : [];
@@ -25,7 +25,10 @@ export function readTurn(io: ReaderIO, round: number) {
   const result: ApiTurn = { text: "", blocks: [], calls: [], model: null, tier: null,
     usage: { inputTokens: null, outputTokens: null } };
   let complete = false, ended = false, sentDelta = false, receivedTool = false, stop: unknown;
+  let tokenLimited = false, validTextShape = true;
+  let anthropicStarted = false, anthropicStopped = false;
   const fragments = new Map<number, Fragment>();
+  const closedBlocks = new Set<number>();
   function delta(t: unknown) {
     if (typeof t === "string" && t) {
       sentDelta = true;
@@ -65,11 +68,16 @@ export function readTurn(io: ReaderIO, round: number) {
     if (!choice) return;
     ensure(!complete, "unexpected_frame");
     const msg = choice.delta ?? choice.message;
+    validTextShape &&= (msg == null || isObj(msg)) && !(choice.delta != null && choice.message != null);
+    for (const candidate of [choice.delta, choice.message]) {
+      if (isObj(candidate)) receivedTool ||= hasToolField(candidate.tool_calls) || candidate.function_call != null;
+    }
     if (isObj(msg)) {
       const thought = typeof msg.reasoning_content === "string" ? msg.reasoning_content
         : typeof msg.reasoning === "string" ? msg.reasoning : "";
       if (thought) result.reasoning = (result.reasoning ?? "") + thought;
       if (!whole && (thought || str(msg.reasoning) || (Array.isArray(msg.tool_calls) && msg.tool_calls.length))) io.activity?.();
+      validTextShape &&= (msg.content == null || typeof msg.content === "string") && msg.refusal == null;
       delta(msg.content);
       for (const [pos, tc] of list(msg.tool_calls).entries()) {
         const index = idx(tc.index ?? pos);
@@ -85,21 +93,46 @@ export function readTurn(io: ReaderIO, round: number) {
     }
     if (choice.finish_reason != null) {
       stop = choice.finish_reason;
-      complete = stop === "stop" || stop === "tool_calls";
+      tokenLimited = stop === "length";
+      complete = tokenLimited || stop === "stop" || stop === "tool_calls";
       ensure(complete, "incomplete_response");
     }
   }
-  function responses(type: string, p: Obj) {
-    if (type === "response.output_text.delta") delta(p.delta);
-    if (type === "response.function_call_arguments.delta" || type === "response.output_item.added" ||
-      /^response\..*(?:reasoning|summary).*\.delta$/.test(type)) io.activity?.();
-    if (type === "response.function_call_arguments.delta" ||
-      (type === "response.output_item.added" && isObj(p.item) && p.item.type === "function_call")) receivedTool = true;
-    if (type !== "response.completed" && type !== "response.done" && type !== "json") return;
+  function responses(type: string, p: Obj, event: string) {
+    if (type === "response.output_text.delta") {
+      validTextShape &&= typeof p.delta === "string";
+      delta(p.delta);
+    }
+    const itemFrame = type === "response.output_item.added" || type === "response.output_item.done";
+    const toolFrame = responsesToolEvent(type) || responsesToolEvent(event);
+    receivedTool ||= toolFrame || (itemFrame && (!isObj(p.item) || !responsesTextItem(p.item)));
+    if (isObj(p.response) && Array.isArray(p.response.output)) {
+      receivedTool ||= p.response.output.some(item => !isObj(item) || !responsesTextItem(item));
+    }
+    if (Array.isArray(p.output)) receivedTool ||= p.output.some(item => !isObj(item) || !responsesTextItem(item));
+    validTextShape &&= (!itemFrame || isObj(p.item)) && !type.startsWith("response.refusal.");
+    if (toolFrame || itemFrame || /^response\..*(?:reasoning|summary).*\.delta$/.test(type)) io.activity?.();
+    if (!["response.completed", "response.done", "response.incomplete", "json"].includes(type)) return;
     const root = type === "json" ? p : object(p.response);
-    ensure(root.status === "completed" && !root.error, "incomplete_response");
+    tokenLimited = type !== "response.completed" && root.status === "incomplete" &&
+      isObj(root.incomplete_details) && root.incomplete_details.reason === "max_output_tokens";
+    ensure((tokenLimited || (type !== "response.incomplete" && root.status === "completed")) && !root.error,
+      type === "response.incomplete" ? "provider_rejected" : "incomplete_response", "unavailable");
     metadata(root, true);
+    // Incomplete Responses still need an authoritative output list, not just streamed text or [DONE].
+    if (tokenLimited) ensure(Array.isArray(root.output), "incomplete_response", "unavailable");
     result.blocks = list(root.output);
+    receivedTool ||= result.blocks.some(block => !responsesTextItem(block));
+    if (tokenLimited) {
+      const parts = result.blocks.filter(block => block.type === "message").flatMap(block => list(block.content));
+      const finalText = parts.map(part => str(part.text)).join("");
+      validTextShape &&= result.blocks.every(block => block.type !== "message" || Array.isArray(block.content)) &&
+        parts.every(c => c.type === "output_text" && typeof c.text === "string") &&
+        !!finalText.trim() && finalText.startsWith(result.text);
+      if (validTextShape && !receivedTool) delta(finalText.slice(result.text.length));
+      complete = true;
+      return;
+    }
     const emitted = !!result.text;
     for (const block of result.blocks) {
       if (block.type === "function_call") result.calls.push({
@@ -114,19 +147,40 @@ export function readTurn(io: ReaderIO, round: number) {
     if (type === "json") {
       metadata(p);
       result.blocks = list(p.content);
-      for (const part of result.blocks) if (part.type === "text") delta(part.text);
+      receivedTool ||= result.blocks.some(part => !anthropicTextBlock(part));
+      for (const part of result.blocks) if (part.type === "text") {
+        validTextShape &&= typeof part.text === "string";
+        delta(part.text);
+      }
       stop = p.stop_reason;
+      tokenLimited = stop === "max_tokens";
       complete = true;
-    } else if (type === "message_start") metadata(object(p.message));
-    else if (type === "content_block_start") {
+    } else if (type === "message_start") {
+      const message = object(p.message);
+      if (Array.isArray(message.content)) receivedTool ||= message.content.some(part => !isObj(part) || !anthropicTextBlock(part));
+      validTextShape &&= !anthropicStarted && !anthropicStopped && !result.blocks.length &&
+        (message.content === undefined || (Array.isArray(message.content) && !message.content.length));
+      anthropicStarted = true;
+      metadata(message);
+    } else if (type === "content_block_start") {
+      receivedTool ||= !isObj(p.content_block) || !anthropicTextBlock(p.content_block);
       const i = idx(p.index), part = object(p.content_block);
+      validTextShape &&= anthropicStarted && !anthropicStopped && closedBlocks.size === result.blocks.length;
       ensure(i === result.blocks.length, "invalid_block_order");
       io.activity?.();
       result.blocks.push(part);
-      if (part.type === "text") delta(part.text);
+      if (part.type === "text") {
+        validTextShape &&= typeof part.text === "string";
+        delta(part.text);
+      }
     } else if (type === "content_block_delta") {
-      const i = idx(p.index), part = result.blocks[i], value = object(p.delta);
+      const value = object(p.delta);
+      receivedTool ||= value.type === "input_json_delta";
+      const i = idx(p.index), part = result.blocks[i];
       ensure(part, "missing_block");
+      validTextShape &&= !anthropicStopped && !closedBlocks.has(i) && (part.type === "text"
+        ? value.type === "text_delta" && typeof value.text === "string"
+        : part.type === "thinking" && (value.type === "thinking_delta" || value.type === "signature_delta"));
       if (value.type === "thinking_delta" || value.type === "signature_delta" || value.type === "input_json_delta") io.activity?.();
       switch (value.type) {
         case "text_delta": delta(value.text); part.text = str(part.text) + str(value.text); break;
@@ -138,10 +192,20 @@ export function readTurn(io: ReaderIO, round: number) {
           fragments.set(i, f);
         }
       }
+    } else if (type === "content_block_stop") {
+      const i = idx(p.index);
+      validTextShape &&= !anthropicStopped && !!result.blocks[i] && !closedBlocks.has(i);
+      closedBlocks.add(i);
     } else if (type === "message_delta") {
       metadata(p);
       stop = object(p.delta).stop_reason;
-    } else if (type === "message_stop") complete = true;
+      validTextShape &&= !anthropicStopped && closedBlocks.size === result.blocks.length;
+      anthropicStopped = true;
+      tokenLimited ||= stop === "max_tokens";
+    } else if (type === "message_stop") {
+      if (tokenLimited) validTextShape &&= stop === "max_tokens" && result.blocks.every((_block, i) => closedBlocks.has(i));
+      complete = true;
+    }
   }
   function gemini(p: Obj, whole: boolean) {
     metadata(p);
@@ -153,16 +217,20 @@ export function readTurn(io: ReaderIO, round: number) {
     for (const part of list(content.parts)) {
       result.blocks.push(part);
       const fn = part.functionCall;
+      receivedTool ||= part.functionCall != null || part.executableCode != null;
+      validTextShape &&= typeof part.text === "string" && (part.thought === undefined || typeof part.thought === "boolean") &&
+        Object.keys(part).every(k => k === "text" || k === "thought" || k === "thoughtSignature");
       if (!whole && (part.thought || isObj(fn))) io.activity?.();
       if (!part.thought) delta(part.text);
-      if (isObj(fn)) {
+      if (isObj(fn) && choice.finishReason !== "MAX_TOKENS") {
         const id = str(fn.id);
         result.calls.push({ id: id || round + ":" + result.calls.length, name: text(fn.name), args: object(fn.args ?? {}),
           ...(id ? { remoteId: id } : {}) });
       }
     }
     if (choice.finishReason != null) {
-      ensure(choice.finishReason === "STOP", "incomplete_response");
+      tokenLimited = choice.finishReason === "MAX_TOKENS";
+      ensure(tokenLimited || choice.finishReason === "STOP", "incomplete_response");
       complete = true;
     }
   }
@@ -184,16 +252,21 @@ export function readTurn(io: ReaderIO, round: number) {
     // "json" is an HTTP decoder marker, never a provider-defined streaming event.
     ensure(event === "json" || p.type !== "json", "invalid_frame");
     const type = event === "json" ? event : str(p.type) || event;
-    ensure(type !== "response.incomplete", "provider_rejected", "unavailable");
+    ensure(kind === "openai-responses" || type !== "response.incomplete", "provider_rejected", "unavailable");
     ensure(!complete || kind === "gemini" || kind === "openai" || kind === "openai-compatible", "unexpected_frame");
     if (kind === "anthropic") anthropic(type, p);
     else if (kind === "gemini") gemini(p, event === "json");
-    else if (kind === "openai-responses") responses(type, p);
+    else if (kind === "openai-responses") responses(type, p, event);
     else chat(p, event === "json");
   }
   function finish(): ApiTurn {
     ensure(complete, "incomplete_stream", "unavailable");
-    if (kind === "anthropic") {
+    if (tokenLimited) {
+      // An explicit token ceiling may end a text answer, never a tool exchange (even parseable JSON).
+      ensure(validTextShape && result.text.trim() && !receivedTool && !fragments.size && !result.calls.length,
+        "incomplete_response", "unavailable");
+      result.truncated = true;
+    } else if (kind === "anthropic") {
       ensure(stop === "tool_use" || stop === "end_turn" || stop === "stop_sequence", "invalid_stop");
       for (const [i, block] of result.blocks.entries()) {
         if (block.type !== "tool_use") continue;
@@ -216,6 +289,22 @@ export function readTurn(io: ReaderIO, round: number) {
   return {
     push,
     finish,
-    emitted: () => sentDelta || receivedTool || fragments.size > 0 || result.calls.length > 0 || result.blocks.length > 0,
+    emitted: () => sentDelta || receivedTool || fragments.size > 0 || result.calls.length > 0,
   };
+}
+
+function hasToolField(value: unknown) {
+  return value != null && (!Array.isArray(value) || value.length > 0);
+}
+
+function responsesToolEvent(type: string) {
+  return /^response\.(?:function_call|custom_tool_call|mcp_call|web_search_call|file_search_call|computer_call|code_interpreter_call|image_generation_call)/.test(type);
+}
+
+function responsesTextItem(item: Obj) {
+  return item.type === "message" || item.type === "reasoning";
+}
+
+function anthropicTextBlock(block: Obj) {
+  return block.type === "text" || block.type === "thinking" || block.type === "redacted_thinking";
 }

@@ -168,7 +168,7 @@ test("经由 Pi AgentSession 完整宿主链路：5xx 有界重连、429/5xx 无
     hitsByAuth.set(auth, count);
     if (phase === "reconnect") {
       if (count <= 2) {
-        res.writeHead(502, { "Content-Type": "application/json", "Retry-After": "0" });
+        res.writeHead(502, { "Content-Type": "application/json", "Retry-After": "1" });
         res.end(JSON.stringify({ message: "Upstream service temporarily unavailable", type: "upstream_error" }));
         return;
       }
@@ -177,7 +177,7 @@ test("经由 Pi AgentSession 完整宿主链路：5xx 有界重连、429/5xx 无
     }
     if (phase === "failover-5xx") {
       if (auth === "Bearer secret-a") {
-        res.writeHead(502, { "Content-Type": "application/json", "Retry-After": "0" });
+        res.writeHead(502, { "Content-Type": "application/json", "Retry-After": "1" });
         res.end(JSON.stringify({ message: "Upstream service temporarily unavailable", type: "upstream_error" }));
         return;
       }
@@ -218,9 +218,9 @@ test("经由 Pi AgentSession 完整宿主链路：5xx 有界重连、429/5xx 无
   // 2) Exhausted 502 on acc-a propagates RuntimeError out of Pi AgentSession -> cools down acc-a -> switches to acc-b
   phase = "failover-5xx"; hitsByAuth.clear();
   const m2 = ok(await call({ kind: "message.submit", message: { clientId: "m2", content: "测试5xx切号" } }));
-  const r2 = await poll(async () => ok(await call({ kind: "message.result", messageId: m2.id })).outputs[0]);
+  const r2 = await poll(async () => ok(await call({ kind: "message.result", messageId: m2.id })).outputs[0], 8_000);
   assert.equal(r2.text, "切号B成功");
-  assert.equal(hitsByAuth.get("Bearer secret-a"), 3); // 1 initial + 2 retries
+  assert.equal(hitsByAuth.get("Bearer secret-a"), 5); // 1 initial + 4 retries
   assert.equal(hitsByAuth.get("Bearer secret-b"), 1);
   const viewAfter5xx = ok(await call({ kind: "runtime.view" }));
   const accA = viewAfter5xx.accounts.find(a => a.id === "acc-a");
@@ -232,7 +232,7 @@ test("经由 Pi AgentSession 完整宿主链路：5xx 有界重连、429/5xx 无
   const m3 = ok(await call({ kind: "message.submit", message: { clientId: "m3", content: "测试429切号" } }));
   const r3 = await poll(async () => ok(await call({ kind: "message.result", messageId: m3.id })).outputs[0]);
   assert.equal(r3.text, "切号C成功");
-  assert.equal(hitsByAuth.get("Bearer secret-b"), 1); // 429 never retries in-place
+  assert.equal(hitsByAuth.get("Bearer secret-b"), 1); // with a healthy backup, 429 does not retry in place
   assert.equal(hitsByAuth.get("Bearer secret-c"), 1);
   const viewAfter429 = ok(await call({ kind: "runtime.view" }));
   assert.equal(viewAfter429.accounts.find(a => a.id === "acc-b")?.cooldownReason, "rate_limited");

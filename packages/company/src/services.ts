@@ -6,7 +6,10 @@ import { routeStanding } from "./route-standing.ts";
 import type { ApprovalRequest, DepartmentId, LearningPolicy, MessageInput, MissionId, RunId, RunInput } from "../../contracts/src/index.ts";
 import { consumeApproval, createApproval, expireDue, respondApproval } from "./approvals.ts";
 import { exportArtifact, metadata, readArtifactSegment, reviseDeliverable, submitArtifact, verifyArtifact } from "./artifacts.ts";
-import { cancelMission, confirmEffects, markRunDrained, pauseMission, resumeMission } from "./control.ts";
+import {
+  assertRecoveryReplaySafe, beginRecoveryEffect, cancelMission, confirmEffects, finishRecoveryEffect, interruptForShutdown,
+  markRecoveryTracking, markRunDrained, pauseMission, resumeMission,
+} from "./control.ts";
 import { clearHeartbeat, escalateIncident, listActiveHeartbeats, listIncidents, notifyIncidents, openIncident,
   pendingIncidentIds, recordHeartbeat, resolveIncident } from "./incidents.ts";
 import { learningLedger } from "./learning-ledger.ts";
@@ -79,7 +82,15 @@ export function services(base: Ledger) {
     requestRevision: command(requestRevision), revisionSource: query(revisionSource),
     toolsPolicy: query(toolsPolicy), setToolsPolicy: command(setToolsPolicy), scenes: query(scenes),
     fullAccessState: query(fullAccessState), setFullAccess: command(setFullAccess),
-    askTool: command(askTool), beginTool: command(beginTool), endTool: command(endTool),
+    askTool: command((ledger, ...args: Parameters<typeof askTool> extends [Ledger, ...infer A] ? A : never) => {
+      assertRecoveryReplaySafe(ledger, args[0], args[1]);
+      return askTool(ledger, ...args);
+    }),
+    beginTool: command((ledger, ...args: Parameters<typeof beginTool> extends [Ledger, ...infer A] ? A : never) => {
+      assertRecoveryReplaySafe(ledger, args[0], args[1]);
+      return beginTool(ledger, ...args);
+    }),
+    endTool: command(endTool),
     browserView: query(browserView), recordBrowser: command(recordBrowser),
     initializeCompany: command(initializeCompany), configureExecutive: command(configureExecutive),
     ownerCreateDepartment: command(ownerCreateDepartment), ownerUpdateDepartment: command(ownerUpdateDepartment),
@@ -114,6 +125,8 @@ export function services(base: Ledger) {
     reassignTask: command(reassignTask), cancelSubtask: command(cancelSubtask),
     pauseMission: command(pauseMission), markRunDrained: command(markRunDrained), confirmEffects: command(confirmEffects),
     resumeMission: command(resumeMission), cancelMission: command(cancelMission),
+    markRecoveryTracking: command(markRecoveryTracking), beginRecoveryEffect: command(beginRecoveryEffect),
+    finishRecoveryEffect: command(finishRecoveryEffect), interruptForShutdown: command(interruptForShutdown),
     createApproval: command((ledger, request: ApprovalRequest) => createApproval(ledger, request)),
     respondApproval: command(respondApproval), consumeApproval: command(consumeApproval),
     submitArtifact: bind(submitArtifact, "file"), reviseDeliverable: bind(reviseDeliverable, "file"),

@@ -307,6 +307,7 @@ export async function runAcp(ctx: ModelContext, io: AdapterIO, launch: Launch, a
           const p = object(row.params ?? {});
           if (row.id != null) {
             if (row.method === "session/request_permission") {
+              io.activity?.();
               const decision = permissionDecision(p, allowedTools, cachedCalls);
               if (!decision.allowed && isObj(p.toolCall)) {
                 rejectedBuiltin = true;
@@ -318,6 +319,7 @@ export async function runAcp(ctx: ModelContext, io: AdapterIO, launch: Launch, a
           }
           if (row.method !== "session/update" || p.sessionId !== sessionId || io.terminal()) return;
           const u = object(p.update);
+          io.activity?.();
           if (u.sessionUpdate === "tool_call" || u.sessionUpdate === "tool_call_update") {
             cacheToolCall(cachedCalls, u);
           }

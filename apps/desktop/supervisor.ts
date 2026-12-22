@@ -3,9 +3,10 @@ import type { MissionId, MissionTree, Run, RunId, RunPhase } from "../../package
 import { RuntimeError } from "../../packages/runtime/src/index.ts";
 import { ToolError } from "../../packages/tools/src/index.ts";
 import { incidentInbox, ready } from "./dispatch.ts";
-import { BlockerReportedError, ReviewPolicyViolation, type ActiveAttempt } from "./gateway.ts";
+import { BlockerReportedError, type ActiveAttempt } from "./gateway.ts";
 
-export const WATCHDOG = Object.freeze({ pollMs: 5_000, sleepJumpMs: 30_000, stallMs: 150_000, approvalMs: 120_000, taskMaxRunMs: 20 * 60_000 });
+export const WATCHDOG = Object.freeze({ pollMs: 5_000, sleepJumpMs: 30_000, stallMs: 150_000,
+  approvalMs: 120_000, toolPulseMs: 30_000, taskMaxRunMs: 90 * 60_000 });
 
 function stallLimitMs(r: Run, phase: RunPhase): number {
   if (phase === "thinking" || phase === "booting" || phase === "streaming") {
@@ -35,7 +36,9 @@ export function safeFailureReason(error: unknown): string | undefined {
 }
 
 export function createSupervisor(store: CompanyStore, pause: (id: MissionId, epoch: number) => void,
-  schedule: (id: MissionId, afterQuestion?: boolean) => void) {
+  schedule: (id: MissionId, afterQuestion?: boolean) => void,
+  options: { taskMaxRunMs?: number; chatApprovalPending?(runId: RunId): boolean } = {}) {
+  const taskMaxRunMs = options.taskMaxRunMs ?? WATCHDOG.taskMaxRunMs;
   const pulses = new Map<RunId, { phase: RunPhase; at: number }>();
   const activeDurations = new Map<RunId, { lastAt: number; activeMs: number; running: boolean }>();
   const sleepCredits = new Map<RunId, { beatAt: number; creditMs: number }>();
@@ -58,6 +61,7 @@ export function createSupervisor(store: CompanyStore, pause: (id: MissionId, epo
   }
 
   function heartbeat(r: Run, phase: RunPhase) {
+    if (phase !== "waiting_approval" && phase !== "draining" && options.chatApprovalPending?.(r.id)) return;
     const at = Date.now(), last = pulses.get(r.id);
     // Hidden model activity must not bounce back from a recent visible delta on every frame.
     if (last && (last.phase === phase || (last.phase === "streaming" && phase === "thinking")) && at - last.at < 1_000) return;
@@ -67,6 +71,24 @@ export function createSupervisor(store: CompanyStore, pause: (id: MissionId, epo
       pulses.set(r.id, { phase: beat.phase, at });
       const running = beat.phase !== "waiting_approval" && beat.phase !== "draining";
       syncActive(r.id, running, beat.lastHeartbeatAt, running ? beat.lastHeartbeatAt : beat.updatedAt);
+    }
+  }
+
+  function activity(r: Run) {
+    const phase = pulses.get(r.id)?.phase;
+    if (phase !== "tool" && phase !== "waiting_approval" && phase !== "draining") heartbeat(r, "thinking");
+  }
+
+  async function duringTool<T>(r: Run, signal: AbortSignal, action: () => Promise<T>): Promise<T> {
+    heartbeat(r, "tool");
+    const timer = setInterval(() => {
+      if (!signal.aborted && pulses.get(r.id)?.phase === "tool") heartbeat(r, "tool");
+    }, WATCHDOG.toolPulseMs);
+    timer.unref();
+    try { return await action(); }
+    finally {
+      clearInterval(timer);
+      if (!signal.aborted && store.getRun(r.id).state === "running") heartbeat(r, "thinking");
     }
   }
 
@@ -88,7 +110,7 @@ export function createSupervisor(store: CompanyStore, pause: (id: MissionId, epo
     if (current.state !== "running" && current.state !== "waiting_approval") return;
     const key = options.stalled ? "stalled" : options.budgetExceeded ? "run_budget_exceeded" : options.cancelled ? "cancelled" :
       options.error instanceof BlockerReportedError ? "blocker_" + options.error.blockerKind : failureKey(options.error);
-    const violation = key === "tool_denied" || options.error instanceof ReviewPolicyViolation;
+    const violation = key === "tool_denied" || key === "forged_identity" || key === "protected_path";
     const seal = r.missionId !== null && r.missionEpoch !== null;
     if (options.pending && seal) {
       store.openIncident(r.id, { kind: "unknown_effects", severity: "critical", failureKey: key,
@@ -115,7 +137,7 @@ export function createSupervisor(store: CompanyStore, pause: (id: MissionId, epo
       if (seal) {
         store.failRun(r.id, key, {
           kind: "stalled", severity: "warning",
-          detail: { reason: "单次任务持续执行已超过 20 分钟仍未交付，已自动暂停并交由上级核查进展，避免继续空耗时间与额度" },
+          detail: { reason: `单次任务已连续执行 ${taskMaxRunMs / 60_000} 分钟仍未交付，已停止本次尝试并交由上级核查进展` },
         });
         schedule(r.missionId!, r.target.kind === "chat");
       } else {
@@ -151,8 +173,8 @@ export function createSupervisor(store: CompanyStore, pause: (id: MissionId, epo
   }
 
   function sweep(at: number, active: ReadonlyMap<string, ActiveAttempt>, enqueue: (id: RunId) => void,
-    options?: { fromTimer?: boolean }) {
-    const fromTimer = options?.fromTimer === true;
+    sweepOptions?: { fromTimer?: boolean }) {
+    const fromTimer = sweepOptions?.fromTimer === true;
     const gap = lastTimerSweepAt === null ? 0 : at - lastTimerSweepAt;
     const sleepMs = fromTimer && gap >= WATCHDOG.sleepJumpMs ? gap - WATCHDOG.pollMs : 0;
     if (fromTimer) lastTimerSweepAt = at;
@@ -169,8 +191,10 @@ export function createSupervisor(store: CompanyStore, pause: (id: MissionId, epo
       } else if (r.state === "running") {
         if (beat.phase === "waiting_approval") {
           syncActive(r.id, false, at, beat.updatedAt);
-          pulses.delete(r.id);
-          heartbeat(r, "tool");
+          if (!options.chatApprovalPending?.(r.id)) {
+            pulses.delete(r.id);
+            heartbeat(r, "tool");
+          }
           continue;
         }
         const activeMs = syncActive(r.id, true, at, beat.lastHeartbeatAt);
@@ -182,7 +206,7 @@ export function createSupervisor(store: CompanyStore, pause: (id: MissionId, epo
           const live = active.get(r.execSessionId);
           fail(r, { stalled: true, pending: live?.pending.size ?? 0 });
           live?.controller.abort();
-        } else if (((r.target.kind === "task" && r.missionId !== null) || r.target.kind === "chat") && activeMs >= WATCHDOG.taskMaxRunMs) {
+        } else if (((r.target.kind === "task" && r.missionId !== null) || r.target.kind === "chat") && activeMs >= taskMaxRunMs) {
           const live = active.get(r.execSessionId);
           fail(r, { budgetExceeded: true, pending: live?.pending.size ?? 0 });
           live?.controller.abort();
@@ -194,5 +218,5 @@ export function createSupervisor(store: CompanyStore, pause: (id: MissionId, epo
     for (const id of work.missions) schedule(id);
   }
 
-  return { heartbeat, requests, notify, fail, settle, sweep };
+  return { heartbeat, activity, duringTool, requests, notify, fail, settle, sweep };
 }

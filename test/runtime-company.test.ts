@@ -2,15 +2,16 @@ import assert from "node:assert/strict";
 import type { ServerResponse } from "node:http";
 import { test, type TestContext } from "node:test";
 import { openCompany } from "@pios/company";
+import { createPiDirectPerform } from "@pios/pi-adapter";
 import { createCompanyOrchestrator } from "../apps/desktop/orchestrator.ts";
 import type { HostTool } from "../apps/desktop/tool-definitions.ts";
 import { binding, first, rejects } from "./company-support.ts";
-import { array, callTool, configure, environment, obj, until } from "./runtime-support.ts";
+import { array, callTool, configure, environment, obj, until, type Json } from "./runtime-support.ts";
 import { artifact, scenario, setup, type Scenario } from "./scenario.ts";
 
 async function company(t: TestContext, opts: Scenario, extra: HostTool[] = []) {
   const mock = await scenario(t, opts);
-  const h = environment(t);
+  const h = environment(t, opts.skipReview ? { runtime: { directPerform: createPiDirectPerform() } } : {});
   await configure(h.runtime, mock.definition);
   const s = h.store;
   s.initializeCompany(setup);
@@ -211,14 +212,16 @@ test("临时问答只发本次输入与安全规则，不附带岗位人设、�
   await host.close();
 });
 
-test("后台十一席均占用仍可独立问答；排队项目单停不占槽，关闭逐一排空同一员工", async t => {
+test("后台十一席均占用仍可独立问答；关停释放执行槽并保留可续跑工作", async t => {
   const held = new Map<string, ServerResponse>();
   const opts: Scenario = { worker(goal, _name, res) {
     if (goal === "seed") return false;
     held.set(goal, res);
     return true;
   } };
-  const { s, host, post, root } = await company(t, opts);
+  const { s, f, host, post, root } = await company(t, opts);
+  let pausedId: ReturnType<typeof root>["id"] | undefined;
+  let oldRunIds: readonly ReturnType<typeof s.getRun>["id"][] = [];
   try {
     post("seed");
     await host.whenIdle();
@@ -228,12 +231,14 @@ test("后台十一席均占用仍可独立问答；排队项目单停不占槽�
     const sessions = s.getConsoleSnapshot().running.filter(r => r.state === "running");
     assert.equal(new Set(sessions.map(r => r.roleId)).size, 1);
     assert.equal(new Set(sessions.map(r => r.execSessionId)).size, 11);
+    oldRunIds = sessions.map(r => r.id);
     const queue = post("等空位");
     await until(() => !!s.getMessageResult(queue.id).outputs.length);
     const interactive = post("问我还在吗");
     await until(() => !!s.getMessageResult(interactive.id).outputs.length);
     assert.equal(first(s.getMessageResult(interactive.id).outputs).text, "主台答复");
     const queued = root("等空位");
+    pausedId = queued.id;
     const tree = s.getMissionTree(queued.id);
     assert(tree.runs.some(r => r.state === "queued"));
     assert.equal(host.pauseMission(queued.id, queued.epoch).draining.length, 0);
@@ -241,8 +246,20 @@ test("后台十一席均占用仍可独立问答；排队项目单停不占槽�
     assert.equal(s.getMission(queued.id).controlState, "paused");
   } finally { await host.close(); }
   await until(() => [...held.values()].every(res => res.destroyed));
-  assert.equal(s.getConsoleSnapshot().running.length, 0);
-  assert(s.getConsoleSnapshot().missions.every(m => m.controlState === "paused"));
+  assert(oldRunIds.every(id => s.getRun(id).state === "cancelled"));
+  const replacement = s.getConsoleSnapshot().running;
+  assert.equal(replacement.length, 11);
+  assert(replacement.every(r => r.state === "queued" && !oldRunIds.includes(r.id)));
+  assert.equal(s.listActiveHeartbeats().length, 0);
+  assert.equal(s.getConsoleSnapshot().missions.filter(m => m.controlState === "active").length, 11);
+  assert(pausedId);
+  assert.equal(s.getMission(pausedId).controlState, "paused");
+  s.close();
+  const reopened = openCompany(f);
+  try {
+    assert.deepEqual(reopened.schedulingWork().queued, replacement.map(r => r.id));
+    assert.equal(reopened.getMission(pausedId).controlState, "paused");
+  } finally { reopened.close(); }
 });
 
 test("半程暂停：一名员工已交待审、另一名在飞。恢复只续未交任务，新主管可复核旧成品，旧句柄不能写", async t => {
@@ -277,16 +294,27 @@ test("半程暂停：一名员工已交待审、另一名在飞。恢复只续�
   } finally { await host.close(); }
 });
 
-test("禁止用任务状态代替主管复核：只核对哈希而跳过内容审查不得通过", async t => {
-  const { s, host, post, root } = await company(t, { skipReview: true });
+test("跳过内容核对的复核被拒，模型收到可纠正错误后能在原尝试内补审并交付", async t => {
+  let rejected: { feedback: Json; correct: () => void } | undefined;
+  const { s, host, post, root } = await company(t, { skipReview(feedback, correct) { rejected = { feedback, correct }; } });
   try {
     post("不得跳过审查");
-    await host.whenIdle();
+    await until(() => rejected !== undefined);
+    assert(rejected);
+    assert.equal(rejected.feedback.ok, false);
+    assert.equal(rejected.feedback.recoverable, true);
+    assert.match(String(rejected.feedback.error), /核对.*产物/);
     const tree = s.getMissionTree(root("不得跳过审查").id);
-    assert.equal(tree.root.controlState, "paused");
+    assert.equal(tree.root.controlState, "active");
+    assert.equal(first(tree.tasks.filter(task => task.depth === 2)).state, "review");
     assert.equal(first(tree.artifacts).verificationLevel, "checked");
     assert.equal(tree.reviews.length, 0);
     assert.equal(s.getConsoleSnapshot().recent.length, 0);
+    const review = first(tree.runs.filter(run => run.state === "running"));
+    rejected.correct();
+    await host.whenIdle();
+    assert.equal(s.getRun(review.id).state, "succeeded");
+    assert.equal(s.getMission(tree.root.id).controlState, "completed");
   } finally { await host.close(); }
 });
 

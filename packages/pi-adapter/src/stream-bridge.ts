@@ -4,7 +4,8 @@ import {
   type ToolCall, type ToolResultMessage, type TranscriptContext, type Usage,
 } from "@earendil-works/pi-ai";
 import {
-  continueDialog, executeDirectTurn, isReadOnlyBashCommand, RuntimeError, startDialog, validateArguments,
+  continueDialog, continueTruncatedText, executeDirectTurn, isReadOnlyBashCommand, MAX_MODEL_CALLS, RuntimeError, startDialog,
+  textMessage, validateArguments,
   type AdapterIO, type ApiTurn, type ModelContext, type Obj, type ToolDefinition,
 } from "../../runtime/src/index.ts";
 
@@ -112,7 +113,7 @@ function readOnlySignature(call: ApiTurn["calls"][number]): string | null {
 
 /** Record model tool calls without blocking them; a reminder is appended to the next result. */
 export function enforceReadOnlySpin(state: BridgeState): void {
-  if (state.reminderCount > 0 && (state.readOnlySteps >= 14 || state.repeatedReadOnly >= 5))
+  if (state.reminderCount > 0 && (state.readOnlySteps >= 64 || state.repeatedReadOnly >= 5))
     throw new RuntimeError("read_only_spin", "conflict");
 }
 
@@ -133,7 +134,7 @@ export function recordReadOnlyTools(state: BridgeState, calls: readonly ApiTurn[
       state.lastReadOnlySignature = signature;
       state.repeatedReadOnly = 1;
     }
-    if (state.readOnlySteps >= 8 || state.repeatedReadOnly >= 3) state.reminderPending = true;
+    if (state.readOnlySteps >= 32 || state.repeatedReadOnly >= 3) state.reminderPending = true;
   }
 }
 
@@ -257,17 +258,6 @@ function textOfMessage(message: Message): string {
   return "";
 }
 
-function vendorMessage(kind: AdapterIO["account"]["channel"]["kind"], role: "user" | "assistant", text: string): Obj {
-  if (kind === "gemini") return { role: role === "assistant" ? "model" : "user", parts: [{ text }] };
-  if (kind === "anthropic") return { role, content: [{ type: "text", text }] };
-  if (kind === "openai-responses") {
-    return role === "assistant"
-      ? { role: "assistant", content: [{ type: "output_text", text }] }
-      : { role: "user", content: [{ type: "input_text", text }] };
-  }
-  return { role, content: text };
-}
-
 function appendUserMessage(kind: AdapterIO["account"]["channel"]["kind"], dialog: Obj[], text: string): void {
   const last = dialog[dialog.length - 1];
   if (last && last.role === "user") {
@@ -288,7 +278,7 @@ function appendUserMessage(kind: AdapterIO["account"]["channel"]["kind"], dialog
       return;
     }
   }
-  dialog.push(vendorMessage(kind, "user", text));
+  dialog.push(textMessage(kind, "user", text));
 }
 
 function clampText(text: string): string {
@@ -371,7 +361,7 @@ export function createPiStreamSimple(ctx: ModelContext, signal: AbortSignal, io:
           stream.push({ type: "error", reason: "aborted", error: partial });
           return;
         }
-        if (state.turn >= 128) {
+        if (state.turn >= MAX_MODEL_CALLS) {
           state.fatalError = new RuntimeError("turn_limit", "circuit_open");
           partial.stopReason = "error";
           partial.errorMessage = "pios_turn_limit";
@@ -390,14 +380,14 @@ export function createPiStreamSimple(ctx: ModelContext, signal: AbortSignal, io:
             state.processedResults = allResults.length;
             const byId = new Map(fresh.map(item => [item.toolCallId, toolResultText(item)]));
             const ordered = state.lastTurn.calls.map(call => byId.get(call.id) ?? "null");
-                    if (state.reminderPending && ordered.length > 0) {
+            if (state.reminderPending && ordered.length > 0) {
               ordered[ordered.length - 1] = remindToolResult(ordered[ordered.length - 1]!);
               state.reminderPending = false;
               state.reminderCount++;
             }
             continueDialog(io, state.dialog, state.lastTurn, ordered);
           } else if (state.lastTurn !== null && state.lastTurn.text) {
-            state.dialog.push(vendorMessage(kind, "assistant", state.lastTurn.text));
+            state.dialog.push(textMessage(kind, "assistant", state.lastTurn.text));
           }
           for (let i = state.seenMessages; i < context.messages.length; i++) {
             const msg = context.messages[i]!;
@@ -419,7 +409,7 @@ export function createPiStreamSimple(ctx: ModelContext, signal: AbortSignal, io:
           : io;
 
         const mergedSignal = options?.signal ? AbortSignal.any([signal, options.signal]) : signal;
-        const canRetryPseudo = turnIo.tools.length > 0 && !state.pseudoToolRetried && state.turn + 1 < 32;
+        const canRetryPseudo = turnIo.tools.length > 0 && !state.pseudoToolRetried && state.turn + 1 < MAX_MODEL_CALLS;
         let apiTurn: ApiTurn;
         if (canRetryPseudo) {
           let buffered = "";
@@ -444,7 +434,7 @@ export function createPiStreamSimple(ctx: ModelContext, signal: AbortSignal, io:
             buffered = "";
             state.pseudoToolRetried = true;
             state.turn++;
-            state.dialog.push(vendorMessage(kind, "assistant", apiTurn.text));
+            state.dialog.push(textMessage(kind, "assistant", apiTurn.text));
             appendUserMessage(kind, state.dialog, PSEUDO_TOOL_RETRY_PROMPT);
             apiTurn = await executeDirectTurn(ctx, mergedSignal, turnIo, projectDialog(state, kind), state.turn);
           } else if (!flushed && buffered) {
@@ -462,6 +452,11 @@ export function createPiStreamSimple(ctx: ModelContext, signal: AbortSignal, io:
           }
         }
 
+        if (apiTurn.truncated) {
+          const continued = await continueTruncatedText(ctx, mergedSignal, turnIo, projectDialog(state, kind), apiTurn, state.turn);
+          apiTurn = continued.result;
+          state.turn += continued.extraCalls;
+        }
         recordReadOnlyTools(state, apiTurn.calls);
         enforceReadOnlySpin(state);
         state.lastTurn = apiTurn;

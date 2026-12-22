@@ -10,7 +10,8 @@ const UNAVAILABLE: &str = "unavailable";
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Product {
-    product_id: String,
+    pub(crate) product_id: String,
+    pub(crate) product_name: String,
     env_prefix: String,
     protocol_version: u32,
     build_id: String,
@@ -51,6 +52,14 @@ pub struct Identity {
     boot_id: String,
     build_id: String,
     protocol_version: u32,
+}
+
+impl Identity {
+    pub(crate) fn instance_id(&self) -> &str { &self.instance_id }
+
+    pub(crate) fn replaces(&self, previous: &Self) -> bool {
+        self.instance_id == previous.instance_id && self.boot_id != previous.boot_id
+    }
 }
 
 // Intentionally not serializable, printable or accessible to WebView code.
@@ -136,7 +145,7 @@ impl Bootstrap {
         Ok(identity)
     }
 
-    pub fn verify(&self) -> Result<Identity> {
+    pub(crate) fn verify_with_timeout(&self, timeout: Duration) -> Result<Identity> {
         let p = product();
         self.validate(&p)?;
         let origin = if cfg!(windows) { &p.windows_origin } else { &p.desktop_origin };
@@ -145,8 +154,8 @@ impl Bootstrap {
         let challenge = hex::encode(nonce);
         let mac = self.authorization(origin, &challenge)?;
         let url = format!("http://{}:{}{}", p.host, self.port, p.handshake_path);
-        let client = Client::builder().timeout(Duration::from_secs(3))
-            .redirect(Policy::none()).no_proxy().build().map_err(|_| UNAVAILABLE)?;
+        let client = Client::builder().timeout(timeout)
+            .redirect(Policy::none()).no_proxy().retry(reqwest::retry::never()).build().map_err(|_| UNAVAILABLE)?;
         let res = client.post(url).header("Origin", origin.as_str())
             .header("Authorization", format!("Pios-HMAC {mac}"))
             .header("X-Pios-Challenge", challenge.as_str()).body("").send().map_err(|_| UNAVAILABLE)?;
@@ -163,6 +172,7 @@ impl Bootstrap {
 
 #[path = "business.rs"]
 mod business;
+pub(crate) use business::CommandFailure;
 
 #[cfg(test)]
 mod tests {

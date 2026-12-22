@@ -96,7 +96,7 @@ test("supervisor P0-2 & P2-9: 审批等待超 150s 恢复不误杀 stalled/unkno
   assert.equal(h.store.getRun(w2.employee.id).state, "running");
   assert.equal(live2.controller.signal.aborted, false);
   assert.equal(h.store.listIncidents({ taskId: w2.child.id }).length, 0);
-  assert.equal(WATCHDOG.taskMaxRunMs, 20 * 60_000);
+  assert.equal(WATCHDOG.taskMaxRunMs, 90 * 60_000);
 });
 
 test("owner-supervision P1-3/P1-4: 暂停项目拒重试、撤销陈旧 queued run、关闭老板升级工单且返回 missionId", t => {
@@ -157,12 +157,8 @@ test("owner-supervision P1-3/P1-4: 暂停项目拒重试、撤销陈旧 queued r
   rejects("conflict", () => h.store.ownerSwitchModelAndRetry(w4.child.id));
 });
 
-test("commands & tool-definitions P2-11: 已封存部门拒设工作区且 task.switch_model.thinking 规范支持 null", async t => {
-  const [switchDef] = definitions(["task.switch_model"], new Map());
-  assert(switchDef);
-  const props = switchDef.inputSchema.properties as Record<string, unknown>;
-  assert.deepEqual(props.thinking, { type: ["string", "null"] });
-  assert.equal(JSON.stringify(switchDef.inputSchema).includes("anyOf"), false);
+test("commands & tool-definitions P2-11: 已封存部门拒设工作区，旧换模工具不再注册", async t => {
+  assert.throws(() => definitions(["task.switch_model"], new Map()), { message: "Unregistered tool" });
 
   const mock = await server(t, (_body, res) => chatReply(res, "ok"));
   const f = fixture(t);
