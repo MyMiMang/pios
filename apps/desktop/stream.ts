@@ -1,8 +1,11 @@
 import type {
   ChatApprovalCard, CliChannelKind, MessageId, MissionId, Run, RunFrame, RunId, SegmentId, StreamFrame, StreamPage,
-  ChatLane, ToolTraceFrame, ToolTraceQuery, ToolTraceRecord, WorkProgress,
+  ChatLane, RoleId, ToolTraceFrame, ToolTraceQuery, ToolTraceRecord, WorkProgress,
 } from "../../packages/contracts/src/index.ts";
 import { RuntimeError } from "../../packages/runtime/src/index.ts";
+
+const TRACE_LIMIT = 1_200;
+const ROLE_TRACE_RESERVE = 80;
 
 export function createStream(bootId: string) {
   const listeners = new Set<() => void>();
@@ -56,6 +59,25 @@ export function createStream(bootId: string) {
       messageId: meta?.messageId ?? null, attempt: meta?.attempt ?? 0, text: "",
     });
   }
+  function trimToolTraces() {
+    while (traces.size > TRACE_LIMIT) {
+      const roles = new Map<RoleId, { count: number; oldest: string }>();
+      for (const [callId, trace] of traces) {
+        const role = roles.get(trace.roleId);
+        if (role) role.count++;
+        else roles.set(trace.roleId, { count: 1, oldest: callId });
+      }
+      let max = ROLE_TRACE_RESERVE, oldest = traces.keys().next().value!;
+      // Role order breaks ties in favor of evicting the globally older of the tied records.
+      for (const role of roles.values()) {
+        if (role.count > max) {
+          max = role.count;
+          oldest = role.oldest;
+        }
+      }
+      traces.delete(oldest);
+    }
+  }
   function toolTrace(
     run: Run,
     payload: Readonly<{
@@ -92,7 +114,7 @@ export function createStream(bootId: string) {
     };
     const startedAt = traces.get(frame.callId)?.startedAt ?? Date.now() - (frame.durationMs ?? 0);
     traces.set(frame.callId, Object.freeze({ ...frame, startedAt }));
-    if (traces.size > 400) traces.delete(traces.keys().next().value!);
+    trimToolTraces();
     append(frame);
   }
   function recentToolTraces(filter: ToolTraceQuery = {}): readonly ToolTraceRecord[] {
