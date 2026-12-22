@@ -78,11 +78,6 @@ function IncidentRow({ incident }: { readonly incident: FormattedIncident }) {
       {incident.resolutionNote && (
         <div className="sup-incident-note">处理备注：{incident.resolutionNote}</div>
       )}
-      {incident.level === "owner" && (
-        <div className="sup-incident-owner-hint">
-          如需调整方向或补充处理意见，直接在聊天里告诉派司即可。
-        </div>
-      )}
     </div>
   );
 }
@@ -200,10 +195,14 @@ export function RoleSupervisionPanel({
   roleKind,
   roleSummary,
   missionSummary,
+  compact = false,
+  roleLabel,
 }: {
   readonly roleKind: RoleView["kind"];
   readonly roleSummary: RoleSupervisionItem | null;
   readonly missionSummary: MissionSupervisionSummary | null;
+  readonly compact?: boolean;
+  readonly roleLabel?: string;
 }) {
   const tasks = roleSummary?.tasks ?? [];
   const incidentMap = new Map<IncidentId, FormattedIncident>();
@@ -222,11 +221,19 @@ export function RoleSupervisionPanel({
     return null;
   }
 
+  const heading = compact
+    ? (roleLabel ? `${roleLabel} · 任务与监管` : "当前监管")
+    : "实时运行态势";
+
   return (
-    <section className="sup-role-panel" data-role-supervision="true" aria-label="实时运行与监管态势">
+    <section
+      className={`sup-role-panel${compact ? " is-compact" : ""}`}
+      data-role-supervision="true"
+      aria-label={heading}
+    >
       <div className="sup-role-panel-head">
-        <span className="sup-role-panel-title">实时运行态势</span>
-        {liveHeartbeat && <HeartbeatPill heartbeat={liveHeartbeat} />}
+        <span className={compact ? "orca-insp-label" : "sup-role-panel-title"}>{heading}</span>
+        {liveHeartbeat && <HeartbeatPill heartbeat={liveHeartbeat} compact={compact} />}
       </div>
 
       {tasks.length > 0 && (
@@ -234,7 +241,7 @@ export function RoleSupervisionPanel({
           {tasks.map(task => (
             <div
               key={task.taskId}
-              className="sup-task-row is-detailed"
+              className={`sup-task-row${compact ? " is-compact" : " is-detailed"}`}
               data-supervision-task={task.taskId}
               data-effective-owner={task.owner.roleId}
             >
@@ -262,7 +269,7 @@ export function RoleSupervisionPanel({
         </div>
       )}
 
-      <SupervisionIncidentList incidents={incidents} maxVisible={4} />
+      <SupervisionIncidentList incidents={incidents} maxVisible={4} compact={compact} />
     </section>
   );
 }

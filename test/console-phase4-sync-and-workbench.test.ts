@@ -5,9 +5,10 @@ import { fileURLToPath } from "node:url";
 import { createServer, type ViteDevServer } from "vite";
 import type {
   ArtifactId, ArtifactSummary, CompanyId, ConsoleSnapshot, DepartmentId, DepartmentView, Id,
-  InboxMessage, MessageId, Mission, MissionId, MissionTree, ModelPick, RoleId, RoleView, RunId,
-  SegmentId, Task, TaskId, VersionId,
+  InboxMessage, IncidentId, MessageId, Mission, MissionId, MissionTree, ModelPick, RoleId, RoleView,
+  Run, RunHeartbeatRecord, RunId, SegmentId, Task, TaskId, VersionId,
 } from "@pios/contracts";
+import type { WorkbenchTab } from "../apps/console/src/api/workbench-tabs.ts";
 import { createSyncCoalescer, isTerminalMessageResult } from "../apps/console/src/api/host-sync-coalescer.ts";
 import { emptyHostSnapshot, projectHostSnapshot } from "../apps/console/src/api/host-projection.ts";
 import type { ConsoleProjection } from "../apps/console/src/api/types.ts";
@@ -19,7 +20,10 @@ interface Phase4HarnessApi {
     readonly secondCompletedTreeCalls: number; readonly fullSyncCompletedTreeCalls: number;
   }>;
   readonly classifyStreamRecovery: (o: { bootChanged: boolean; reconnected: boolean; gap: boolean }) => string | null;
-  readonly renderInspectorScene: (data: ConsoleProjection) => string;
+  readonly renderInspectorScene: (
+    data: ConsoleProjection,
+    opts?: { readonly workbenchTab?: WorkbenchTab; readonly selectedRoleId?: RoleId | null },
+  ) => string;
   readonly renderSidebar: (data: ConsoleProjection) => string;
   readonly renderSidebarSearch: (data: ConsoleProjection, query: string) => string;
   readonly renderChatView: (data: ConsoleProjection) => string;
@@ -120,10 +124,10 @@ export async function runTransportCacheAndConcurrencyCheck() {
   return { maxConcurrent, firstLowFreqCount, secondLowFreqCount, afterInvalidateLowFreqCount, secondMsgResultCalls, secondCompletedTreeCalls, fullSyncCompletedTreeCalls: (counts["mission.tree"] ?? 0) - treeBeforeFull };
 }
 
-export const renderInspectorScene = (data) => renderToStaticMarkup(createElement(OrcaInspector, {
+export const renderInspectorScene = (data, opts = {}) => renderToStaticMarkup(createElement(OrcaInspector, {
   open: true, activeTab: "scene", onChangeTab: noop, isDemo: false, fullAccessEnabled: true, data, channels: CHANNEL_CATALOG,
-  desktop, proxies: [], piSession: makePiSession(), workbenchTab: { id: "chat:main", kind: "main", title: "派司" },
-  selectedRoleId: null, brainModel: data.snapshot.executive.profile.modelRoute, workspaceDir: "/Users/boss/pios",
+  desktop, proxies: [], piSession: makePiSession(), workbenchTab: opts.workbenchTab ?? { id: "chat:main", kind: "main", title: "派司" },
+  selectedRoleId: opts.selectedRoleId ?? null, brainModel: data.snapshot.executive.profile.modelRoute, workspaceDir: "/Users/boss/pios",
   browserBusyRunId: null, browserReleaseNotice: null, onSelectRole: noop, onOpenArtifactSplit: noop, onOpenImportSplit: noop,
   onOpenAllFiles: noop, onRespondApproval: noop, onConfirmEffects: noop, onPauseMission: noop, onResumeMission: noop,
   onCancelMission: noop, onGoFiles: noop, onOpenDesktopSettings: noop, onSelectExecutiveModel: noop, onSelectBrainModel: noop,
@@ -252,9 +256,10 @@ test("3-6. 跨话题进度板、浏览器接管横幅、侧栏文件搜索、改
   assert.match(inspHtml, /data-global-missions-board="true"/);
   assert.match(inspHtml, /竞品定价跨话题调研/);
   assert.match(inspHtml, /增长调研组/);
-  assert.match(inspHtml, /1\/2 项任务/);
+  assert.match(inspHtml, /进行中 · 1\/2/);
   assert.match(inspHtml, /data-global-mission-peek="m-other-topic"/);
   assert.match(inspHtml, /data-global-mission-files="m-done-1"/);
+  assert.doesNotMatch(inspHtml, /已顺利完成，最终成品已放到「文件」里|当前有 \d+ 个执行步骤正在推进中/);
   assert.match(api.renderSidebar(data), /data-sidebar-global-mission="m-other-topic"/);
 
   const chatHtml = api.renderChatView(data);
@@ -280,4 +285,159 @@ test("3-6. 跨话题进度板、浏览器接管横幅、侧栏文件搜索、改
   assert.match(appSrc, /requestRevision\(id, txt\)\.then\(ok => \{\s*if \(ok\) ws\.openTab\(MAIN_CHAT_TAB\);/);
   assert.match(appSrc, /onOpenArtifactSplit=\{handleOpenArtifactSplit\}\s+onOpenImportSplit=\{handleOpenImportSplit\}/);
   assert.match(phase3Src, /refreshRoutines\(\)[\s\S]*refreshExtChannels\(\)/);
+});
+
+test("7. 右侧现场栏合并去重：隐藏 0 值方盒、去废话句、心跳融入项目行与按需紧凑监管", () => {
+  const { data, sp } = makeFixtureData();
+  const baseTree = data.missionTrees["m-other-topic"]!;
+  const liveRun: Run = {
+    id: "r-live-sp" as RunId,
+    target: { kind: "task", taskId: "t-2" as TaskId },
+    targetRev: 1,
+    missionId: "m-other-topic" as MissionId,
+    missionEpoch: 1,
+    roleId: SP_ID,
+    roleVersionId: sp.profileHead,
+    attempt: 1,
+    execSessionId: "sess-sp" as Id<"session">,
+    workspace: "ws-sp" as Id<"workspace">,
+    modelSnapshot: PICK,
+    state: "running",
+    checkpoint: null,
+    pendingUnknownEffects: [],
+    reconciliation: null,
+    failureKey: null,
+    consecutiveFailures: 0,
+    createdAt: 4000,
+  };
+  const standaloneRun: Run = {
+    ...liveRun,
+    id: "r-chat-front" as RunId,
+    target: { kind: "chat", messageId: "msg-cur" as MessageId },
+    missionId: null,
+    missionEpoch: null,
+    roleId: EXEC_ID,
+    execSessionId: "sess-exec" as Id<"session">,
+    workspace: "ws-exec" as Id<"workspace">,
+  };
+  const liveHb: RunHeartbeatRecord = {
+    runId: liveRun.id,
+    missionId: "m-other-topic" as MissionId,
+    taskId: "t-2" as TaskId,
+    roleId: SP_ID,
+    phase: "thinking",
+    detail: "核对多账号额度",
+    lastHeartbeatAt: 4500,
+    updatedAt: 4500,
+  };
+
+  const liveData: ConsoleProjection = {
+    ...data,
+    snapshot: { ...data.snapshot, running: [liveRun, standaloneRun] },
+    missionNotes: {
+      ...data.missionNotes,
+      "m-other-topic": {
+        missionId: "m-other-topic" as MissionId,
+        latestUpdate: "当前有 1 个执行步骤正在推进中。",
+        updatedAt: "02:00",
+        gmSnapshotLabel: "派司",
+      },
+      "m-done-1": {
+        missionId: "m-done-1" as MissionId,
+        latestUpdate: "已顺利完成，最终成品已放到「文件」里。",
+        updatedAt: "01:55",
+        gmSnapshotLabel: "派司",
+      },
+    },
+    missionTrees: {
+      "m-other-topic": {
+        ...baseTree,
+        runs: [liveRun],
+        heartbeats: [liveHb],
+      },
+    },
+  };
+
+  // Non-role tab with stale selectedRoleId: no duplicate 实时运行态势 card, heartbeat merged into mission row, 0-value alerts omitted
+  const mainHtml = api.renderInspectorScene(liveData, { selectedRoleId: SP_ID });
+  assert.match(mainHtml, /data-org-cockpit="true"/);
+  assert.match(mainHtml, /data-cockpit-metric="depts"/);
+  assert.match(mainHtml, /data-cockpit-metric="members"/);
+  assert.match(mainHtml, /data-cockpit-metric="heartbeats"/);
+  assert.doesNotMatch(mainHtml, /data-cockpit-metric="(reassigned|incidents|owner)"/);
+  assert.doesNotMatch(mainHtml, /cockpit-metrics-grid|活跃小组|在岗成员|改派任务|未解决异常/);
+  assert.match(mainHtml, /data-cockpit-alerts="true"/);
+  assert.match(mainHtml, /data-cockpit-alert-role="role-sp"/);
+  assert.match(mainHtml, /data-global-standalone-live="true"/);
+  assert.match(mainHtml, /data-mission-live-heartbeat="thinking"/);
+  assert.match(mainHtml, /网页调研专员 思考中/);
+  assert.doesNotMatch(mainHtml, /data-role-supervision="true"|实时运行态势/);
+  assert.doesNotMatch(mainHtml, /当前有 1 个执行步骤正在推进中|已顺利完成，最终成品已放到「文件」里|看看现场/);
+  assert.doesNotMatch(mainHtml, /<select\b|dangerouslySetInnerHTML/);
+
+  // Role tab shows compact hairline supervision panel with task attributes preserved
+  const roleTabHtml = api.renderInspectorScene(liveData, {
+    workbenchTab: { id: `role:${SP_ID}`, kind: "role", roleId: SP_ID, title: sp.profile.title },
+    selectedRoleId: SP_ID,
+  });
+  assert.match(roleTabHtml, /sup-role-panel is-compact/);
+  assert.match(roleTabHtml, /data-role-supervision="true"/);
+  assert.match(roleTabHtml, /data-supervision-task="t-2"/);
+  assert.match(roleTabHtml, /data-effective-owner="role-sp"/);
+  assert.doesNotMatch(roleTabHtml, /实时运行态势/);
+
+  // Active incident on non-role tab still surfaces compact supervision incidents & non-zero incident badge,
+  // and genuine contextual mission notes (non-boilerplate) are preserved
+  const incData: ConsoleProjection = {
+    ...liveData,
+    missionNotes: {
+      ...liveData.missionNotes,
+      "m-other-topic": {
+        missionId: "m-other-topic" as MissionId,
+        latestUpdate: "上游额度接口返回限流，正在等待组长重排。",
+        updatedAt: "02:01",
+        gmSnapshotLabel: "派司",
+      },
+    },
+    missionTrees: {
+      "m-other-topic": {
+        ...liveData.missionTrees["m-other-topic"]!,
+        incidents: [{
+          id: "inc-1" as IncidentId,
+          missionId: "m-other-topic" as MissionId,
+          taskId: "t-2" as TaskId,
+          runId: liveRun.id,
+          ownerRoleId: SP_ID,
+          supervisorRoleId: HEAD_ID,
+          kind: "timeout",
+          severity: "warning",
+          failureKey: "timeout",
+          detail: { reason: "上游接口超时" },
+          state: "open",
+          escalatedTo: null,
+          resolutionNote: "上游接口超时重试中",
+          createdAt: 4600,
+          updatedAt: 4600,
+          resolvedAt: null,
+        }],
+      },
+    },
+  };
+  const incHtml = api.renderInspectorScene(incData, { selectedRoleId: SP_ID });
+  assert.match(incHtml, /data-cockpit-metric="incidents"/);
+  assert.match(incHtml, /data-role-supervision="true"/);
+  assert.match(incHtml, /data-supervision-incidents="true"/);
+  assert.match(incHtml, /上游接口超时重试中/);
+  assert.match(incHtml, /上游额度接口返回限流，正在等待组长重排/);
+  assert.doesNotMatch(incHtml, /如需调整方向或补充处理意见/);
+
+  // Empty missions state uses crisp copy without manual clutter
+  const emptyData: ConsoleProjection = {
+    ...data,
+    snapshot: { ...data.snapshot, missions: [], completedMissions: [], running: [] },
+    missionTrees: {},
+  };
+  const emptyHtml = api.renderInspectorScene(emptyData);
+  assert.match(emptyHtml, /暂无进行中项目/);
+  assert.doesNotMatch(emptyHtml, /当前没有进行中的复杂项目|直接发消息给派司即可按需拉起专长小组/);
 });

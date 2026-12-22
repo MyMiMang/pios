@@ -1,4 +1,4 @@
-/* Read-only organization cockpit overview strip across DepartmentsView */
+/* Minimal single-line organization posture strip (Inspector & DepartmentsView) */
 
 .dept-cockpit-shell {
   display: flex;
@@ -19,153 +19,176 @@
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 11px 20px;
+  gap: 6px;
+  padding: 9px 20px;
   border-bottom: 1px solid var(--border-hairline);
-  background: var(--bg-surface);
+  background: transparent;
   min-width: 0;
+}
+
+.orca-inspector .cockpit-strip {
+  padding: 1px 0 11px;
 }
 
 .cockpit-top-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-  min-width: 0;
-}
-
-.cockpit-title-group {
-  display: flex;
-  align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  flex-shrink: 0;
+  min-width: 0;
 }
 
-.cockpit-title {
-  font-size: 13.5px;
-  font-weight: 650;
-  color: var(--text-primary);
-}
-
-.cockpit-metrics-grid {
+.cockpit-summary-line {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 5px;
   flex-wrap: wrap;
   min-width: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
 }
 
-.cockpit-metric {
+.cockpit-stat {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  border-radius: var(--r-sm);
-  border: 1px solid var(--border-hairline);
-  background: var(--bg-canvas);
-  font-size: 12px;
-  min-width: 0;
-}
-
-.cockpit-metric-label {
-  color: var(--text-secondary);
+  gap: 3px;
   white-space: nowrap;
 }
 
-.cockpit-metric-val {
-  font-size: 13px;
-  font-weight: 700;
+.cockpit-stat-val {
+  font-weight: 600;
   color: var(--text-primary);
 }
 
-.cockpit-metric.tone-accent {
-  border-color: var(--accent-border);
-  background: var(--accent-soft);
-}
-
-.cockpit-metric.tone-accent .cockpit-metric-val {
+.cockpit-stat.is-live {
   color: var(--accent);
 }
 
-.cockpit-metric.tone-warn {
-  border-color: var(--warn-border);
-  background: var(--warn-soft);
+.cockpit-stat.is-live .cockpit-stat-val {
+  color: var(--accent);
 }
 
-.cockpit-metric.tone-warn .cockpit-metric-val {
+.cockpit-live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex-shrink: 0;
+  animation: cockpit-dot-pulse 1.8s ease-in-out infinite;
+}
+
+@keyframes cockpit-dot-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.38; }
+}
+
+.cockpit-sep {
+  color: var(--text-tertiary);
+  user-select: none;
+}
+
+.cockpit-alert-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 19px;
+  padding: 0 6px;
+  border-radius: var(--r-pill);
+  font-size: 11px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+
+.cockpit-alert-chip.tone-accent {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.cockpit-alert-chip.tone-warn {
+  background: var(--warn-soft);
   color: var(--warn);
 }
 
-.cockpit-metric.tone-danger {
-  border-color: var(--danger-border);
+.cockpit-alert-chip.tone-danger {
   background: var(--danger-soft);
+  color: var(--danger);
 }
 
-.cockpit-metric.tone-danger .cockpit-metric-val {
-  color: var(--danger);
+.cockpit-perm-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: var(--r-pill);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-tertiary);
+  background: var(--bg-hover);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.cockpit-perm-badge.is-full {
+  color: var(--ok);
+  background: var(--ok-soft);
+}
+
+.cockpit-perm-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
 }
 
 .cockpit-alerts-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
   flex-wrap: wrap;
+  margin-left: -6px;
   min-width: 0;
 }
 
-.cockpit-alerts-label {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text-tertiary);
-  white-space: nowrap;
-}
-
-.cockpit-alerts-list {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  min-width: 0;
-  flex: 1;
-}
-
-.cockpit-alert-pill {
+.cockpit-alert-link {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   max-width: 100%;
-  padding: 3px 10px;
-  border-radius: var(--r-pill);
-  border: 1px solid var(--border-default);
-  background: var(--bg-canvas);
-  font-size: 12px;
+  min-width: 0;
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  text-align: left;
+  transition: background var(--dur-fast) var(--ease-snappy), color var(--dur-fast) var(--ease-snappy);
+}
+
+.cockpit-alert-link:hover {
+  background: var(--bg-hover);
   color: var(--text-primary);
-  transition: border-color 120ms ease, background 120ms ease;
 }
 
-.cockpit-alert-pill:hover {
-  border-color: var(--border-strong);
-  background: var(--bg-soft);
+.cockpit-alert-link.is-accent .cockpit-alert-dot {
+  background: var(--accent);
 }
 
-.cockpit-alert-pill.is-accent {
-  border-color: var(--accent-border);
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-
-.cockpit-alert-pill.is-warn {
-  border-color: var(--warn-border);
-  background: var(--warn-soft);
+.cockpit-alert-link.is-warn {
   color: var(--warn);
 }
 
-.cockpit-alert-pill.is-danger {
-  border-color: var(--danger-border);
-  background: var(--danger-soft);
+.cockpit-alert-link.is-warn .cockpit-alert-dot {
+  background: var(--warn);
+}
+
+.cockpit-alert-link.is-danger {
   color: var(--danger);
+}
+
+.cockpit-alert-link.is-danger .cockpit-alert-dot {
+  background: var(--danger);
 }
 
 .cockpit-alert-dot {
@@ -177,35 +200,39 @@
 }
 
 .cockpit-alert-role {
-  font-weight: 650;
+  font-weight: 550;
+  color: var(--text-primary);
   white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.cockpit-alert-link.is-warn .cockpit-alert-role,
+.cockpit-alert-link.is-danger .cockpit-alert-role {
+  color: currentColor;
 }
 
 .cockpit-alert-text {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 220px;
-  opacity: 0.92;
+  min-width: 0;
+  max-width: 170px;
 }
 
 @media (max-width: 768px) {
   .cockpit-strip {
-    padding: 9px 12px;
-    gap: 7px;
+    padding: 8px 12px;
   }
-  .cockpit-metrics-grid {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    width: 100%;
-    gap: 6px;
-  }
-  .cockpit-metric {
-    justify-content: space-between;
-    padding: 4px 8px;
-    font-size: 11.5px;
+  .orca-inspector .cockpit-strip {
+    padding: 1px 0 10px;
   }
   .cockpit-alert-text {
-    max-width: 140px;
+    max-width: 132px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cockpit-live-dot {
+    animation: none;
   }
 }

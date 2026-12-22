@@ -198,6 +198,21 @@ export function OrcaInspector({
     return targetId ? findRoleInDepartments(data.snapshot.departments, targetId) : null;
   }, [workbenchTab, selectedRoleId, data.snapshot.departments]);
 
+  const activeRoleSummary = activeRoleEntry
+    ? (supervision.byRole[activeRoleEntry.role.id] ?? null)
+    : null;
+  const activeRoleMissionSummary = activeRoleEntry?.dept.missionId
+    ? (supervision.byMission[activeRoleEntry.dept.missionId] ?? null)
+    : null;
+  const shouldShowRoleSupervision = useMemo(() => {
+    if (!activeRoleEntry) return false;
+    const hasRoleIncidents = (activeRoleSummary?.activeIncidents.length ?? 0) > 0
+      || (activeRoleEntry.role.kind === "head" && (activeRoleMissionSummary?.activeIncidents.length ?? 0) > 0);
+    const hasReassignments = (activeRoleSummary?.reassignedInCount ?? 0) > 0;
+    if (hasRoleIncidents || hasReassignments) return true;
+    return workbenchTab.kind === "role" && (activeRoleSummary?.tasks.length ?? 0) > 0;
+  }, [activeRoleEntry, activeRoleSummary, activeRoleMissionSummary, workbenchTab.kind]);
+
   const desktopStatus = desktop.status;
   const desktopRunning = !desktop.uncertain && desktopStatus?.state === "running" && !desktopStatus.operation;
   const desktopBusy = Boolean(desktop.pending || desktopStatus?.operation);
@@ -320,23 +335,26 @@ export function OrcaInspector({
               <UnresolvedEffectCard key={u.runId} item={u} onConfirm={onConfirmEffects} />
             ))}
 
-            {activeRoleEntry && (
-              <RoleSupervisionPanel
-                roleKind={activeRoleEntry.role.kind}
-                roleSummary={supervision.byRole[activeRoleEntry.role.id] ?? null}
-                missionSummary={activeRoleEntry.dept.missionId ? (supervision.byMission[activeRoleEntry.dept.missionId] ?? null) : null}
-              />
-            )}
-
             <GlobalMissionsBoard
               isDemo={isDemo}
               data={data}
+              supervision={supervision}
               onSelectRole={onSelectRole}
               onPauseMission={onPauseMission}
               onResumeMission={onResumeMission}
               onCancelMission={onCancelMission}
               onGoFiles={onGoFiles}
             />
+
+            {activeRoleEntry && shouldShowRoleSupervision && (
+              <RoleSupervisionPanel
+                compact
+                roleLabel={activeRoleEntry.role.profile.title}
+                roleKind={activeRoleEntry.role.kind}
+                roleSummary={activeRoleSummary}
+                missionSummary={activeRoleMissionSummary}
+              />
+            )}
           </>
         )}
 
