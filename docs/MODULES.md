@@ -466,3 +466,11 @@ M12b 的状态、参数、密钥处理和倒退进度展示见 [交接](HANDOFF.
 | `apps/desktop/{brief,chat-tools,host,mcp-bridge-tools}.ts` | 更新完全权限系统提示语（完整说明本机读写与 Git/SSH 复用 + 跨软件只读查看 + 活跃库只读模式与两条底线）；MCP 参数守卫 `mcpArgumentDenial` 按 `fullAccess` 与 `writerRoot` 联动复用 `isProtectedLocalReference` |
 | `apps/console/src/{api/permissions-format.ts,components/{SettingsFullAccessCard,FullAccessConfirmDialog,SettingsToolsPanel}.tsx}` | 统一更新「完全权限」设置卡片、开启确认弹窗与工具页说明，清晰写明跨软件只读能力与「软件自身核心数据与活跃库防写红线」 |
 | `test/{full-access-cross-app-read,pios-live-overhaul-backend,console-live-overhaul-frontend}.test.ts` | 新增 6 组跨软件只读/隐藏凭据/真实 SQLite WAL 只读与写改/危险点命令全拒/PiOS 自身核心数据双禁/MCP 联动/标准模式回归用例并同步前端文案断言，全仓离线测试升至 670/670 全绿 |
+
+## 成员页签任务上下文、历史执行记录与实时进展修复（2026-12-22）
+
+| 位置 | 职责 |
+|---|---|
+| `apps/desktop/{stream,supervisor,orchestrator}.ts` | `stream.ts` 将工具轨迹缓存扩容至 1,200 条并升级为按角色保底 80 条淘汰策略（无人超额时回退全局 FIFO），防高频并发挤掉其他成员切回/刷新后的步骤记录；`supervisor.ts` 对心跳 `detail` 实施安全工具标识正则+脱敏清洗（≤ 120 字符），相同阶段且相同细节才在 1 秒内去抖，`duringTool` 与审批往返透传工具名并在退出后切回 `thinking` 清空 `detail`；`orchestrator.ts` 接入 `toolHeartbeat` 并透传工具名 |
+| `apps/console/src/{api/{role-worklog,tool-trace-format,demo-mission-trees,demo-data}.ts,components/{RoleWorklogPanel,DepartmentAgentChat}.tsx,state/useCoordinationState.ts,styles/role-worklog.css,style.css}` | 新增纯函数聚合器 `role-worklog.ts` 与原生低噪工作日志面板 `RoleWorklogPanel.tsx`（含双主题与 `≤ 820px` 窄屏样式 `role-worklog.css`），按成员归属全部活跃/历史任务上下文（项目目标、派单与返工纠偏说明、验收/硬约束折叠、组长下属进度、持久化各轮执行产出/评审/异常/成品），融合心跳/流式/工具轨迹展示 `booting/thinking/tool/streaming/waiting_approval/draining/queued` 实时进展并彻底替换旧仅 `status === "running"` 的孤立提示；`useCoordinationState.ts` 导出按角色保底 100 条/总上限 600 条的 `mergeTraceList`；`tool-trace-format.ts` 补齐 27 项组长与专员内部工具中文名及 `formatToolDetailText`；`demo-mission-trees.ts` 补充组长排队纠偏与专员思考/工具心跳演示树 |
+| `test/{role-activity-traces-and-heartbeat,console-role-worklog-and-live-progress}.test.ts` | 新增后端 5 项离线回归（角色轨迹防挤出、硬上限回退、工具续心跳与异常清零、同秒细节切换与安全过滤、审批往返保留工具名）与前端 7 项离线回归（组长 `queued` 上下文/纠偏/子任务/历史产出、专员 `thinking` 实时进展与 `ok/error` 步骤、流式输出与 `tool` 心跳中文翻译、刷新持久化还原与过往任务折叠、空闲空态、多角色 `mergeTraceList` 防挤出、工具标签与演示渲染），全仓离线测试升至 687/687 全绿 |
