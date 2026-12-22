@@ -14,6 +14,7 @@ import type {
 import { createLearning } from "./learning.ts";
 import { isAsyncFollowup, submitAsyncFollowup } from "./async-followup.ts";
 import { captureChatMemory, captureMissionMemory, deferMemory } from "./auto-memory.ts";
+import { createBrainSupplements, isAttachmentPlaceholder, isBrainSupplement } from "./brain-supplement.ts";
 import { briefing } from "./brief.ts";
 import type { AssistantVaultService } from "./assistant-vault.ts";
 import type { ChatApprovals } from "./chat-approvals.ts";
@@ -74,6 +75,16 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     chatApprovalPending: id => piServices.approvals?.waiting(id) ?? false,
   });
 
+  const brainSupplements = createBrainSupplements(store, {
+    *runs() { for (const { run } of active.values()) if (!userAborted.has(run.id)) yield run.id; yield* queue; },
+    control: id => controls.get(id), abort: abortRun, closing: () => closing,
+    submit(data, redirectQueued) {
+      const { message, queued } = store.acceptBrainSupplement(data, redirectQueued);
+      if (redirectQueued) queue.delete(redirectQueued);
+      if (queued) { queue.add(queued.id); wake(); }
+      return message;
+    },
+  });
   function pauseMission(missionId: MissionId, expectedEpoch: number) {
     const result = store.pauseMission(missionId, expectedEpoch);
     for (const handle of result.draining) {
@@ -113,7 +124,6 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     publishMissionProgress(store, id, events.workProgress);
     return root;
   }
-
   function submitMessage(data: MessageInput) {
     if (closing) throw new RuntimeError("closing", "unavailable");
     if (data.importedFiles !== undefined) {
@@ -207,7 +217,6 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     if (store.getMission(target.missionId).epoch !== target.expectedEpoch) return null;
     return kit.browserFrame(target);
   }
-
   function respondApproval(response: ApprovalResponse) {
     const card = store.respondApproval(response);
     waiters.get(card.id)?.(card);
@@ -219,6 +228,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     let role = { ...store.getRoleVersion(r.roleVersionId), modelRoute: r.modelSnapshot };
     const frameSegment = chat ? chat.segmentId : undefined;
     const chatLane = chat?.chatLane, handoff = createTurnHandoff(events);
+    if (chatLane === "brain") brainSupplements.started(r.id);
     events.publish(r, "started", "", role.title, frameSegment, chatLane);
     let failover: ReturnType<typeof attemptFailover> | undefined;
     try {
@@ -260,6 +270,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
         ...(piServices.vault ? { vault: piServices.vault } : {}),
         tools: specs, supportsImageInput: caps.supportsImageInput, supplements: supplements?.entries ?? [],
         recalledMemories: followup ? [] : await autoRecallMemory(memorySearch, r, chat, live.controller.signal, store),
+        ...(chat && chatLane !== "brain" && role.kind === "executive" && !oneShot ? { activeBrainTask: brainSupplements.summary(chat.segmentId) } : {}),
       });
       const threadKey = ephemeral || followup ? null : chat ? chatHistoryKey(role, chat)
         : (r.missionId ? "mission-" + r.missionId + "-" + role.roleId : null);
@@ -289,7 +300,8 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
             } } : {}),
             ...retry.continuation(brief, specs, handoff.text("")), tools: specs,
             invoke: (ctx, name, args) => retry.invoke(name, args, () => supervisor.duringTool(r, live.controller.signal,
-              () => traceToolInvoke(handoff, r, role.title, frameSegment, name, args,
+              () => traceToolInvoke(handoff, r, role.title, frameSegment, name,
+                name === "pi.brain.supplement" ? { mode: args.mode === "redirect" ? "redirect" : "append" } : args,
                 () => auditedProjectTool(store, r, name, () => gateway.invoke(ctx, name, args)), chatLane), name)),
             hasBackupAccount: () => retry.hasBackupAccount(route), onRetryBoundary: retry.markRetryBoundary,
             onTransportRetry: retry.recordRetry, onActivity: () => supervisor.activity(r),
@@ -305,7 +317,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
               const output = store.settleModelRun(r.id, { ...result, supplementThrough: supplements?.through ?? null }, decision);
               if (decision.type === "open" && output.missionId)
                 piServices.missionWorkspaces?.bindForMission(output.missionId, decision.project.title, gateway.requestedWorkspaceDir(), store.fullAccessState().enabled);
-              if (chat && result.text.trim() && !ephemeral && !followup)
+              if (chat && result.text.trim() && !ephemeral && !followup && !isBrainSupplement(chat))
                 deferMemory(() => closing, () => captureChatMemory(store, chat, role, invalidate));
               if (decision.type === "complete" && r.missionId) {
                 const missionId = r.missionId;
@@ -367,6 +379,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
           }
         }
       }
+      if (chatLane === "brain" && chat) brainSupplements.flush(r, chat);
       const queuedTexts = cliFollowUps.get(r.id);
       if (queuedTexts?.length) {
         cliFollowUps.delete(r.id);
@@ -375,9 +388,8 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
           const origRole = store.getRoleVersion(orig.executiveRoleVersionId);
           const targetRoleId = origRole.kind !== "executive" ? origRole.roleId : undefined;
           const origAnswered = store.getMessageResult(orig.id).outputs.length > 0;
-          const attachmentPlaceholder = ["请查看我发送的图片", "请查看我附带的文件", "请查看我发送的图片和附带的文件"];
           let carryOriginal = !origAnswered;
-          let replyToId: MessageId | undefined = !orig.ephemeral && (origAnswered || !attachmentPlaceholder.includes(orig.content.trim())) ? orig.id : undefined;
+          let replyToId: MessageId | undefined = !orig.ephemeral && (origAnswered || !isAttachmentPlaceholder(orig.content)) ? orig.id : undefined;
           for (const nextText of queuedTexts) {
             try {
               const submitted = submitMessage({
@@ -388,7 +400,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
                 ...(!targetRoleId && orig.targetMissionId ? { targetMissionId: orig.targetMissionId } : {}),
                 ...(targetRoleId ? { targetRoleId } : {}), ...(orig.chatLane ? { chatLane: orig.chatLane } : {}),
                 ...(replyToId ? { replyToId } : {}),
-                ...(carryOriginal ? { attachments: orig.attachments, ...(orig.importedFiles ? { importedFiles: orig.importedFiles } : {}) } : {}),
+                ...(carryOriginal ? { attachments: orig.attachments, ...(orig.importedFiles?.length ? { importedFiles: orig.importedFiles } : {}) } : {}),
               });
               carryOriginal = false;
               replyToId = orig.ephemeral ? undefined : submitted.id;
@@ -398,22 +410,18 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
       }
     }
   }
-
   function registerSessionControl(runId: RunId, control: ActiveSessionControl) {
     controls.set(runId, control);
     return () => { if (controls.get(runId) === control) controls.delete(runId); };
   }
-
   function findActive(runId?: RunId): ActiveAttempt | undefined {
     const entries = [...active.values()];
     if (runId !== undefined) return entries.find(a => a.run.id === runId);
-    return entries.find(a => a.run.target.kind === "chat") ?? entries[0];
+    return entries.find(({ run }) => ownerLane(run) === "front") ?? entries.find(({ run }) => ownerLane(run) !== "brain");
   }
-
   function activeRun(runId: RunId): Run | undefined {
     return findActive(runId)?.run;
   }
-
   function abortRun(runId?: RunId): RunControlResult {
     const target = findActive(runId);
     if (!target) return Object.freeze({ ok: true, runId: null, action: "idle" });
@@ -435,7 +443,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
       return Object.freeze({ ok: true, runId: target.run.id, action: "steered" });
     }
     const list = cliFollowUps.get(target.run.id) ?? [];
-    list.push(text.trim());
+    list.push(text);
     cliFollowUps.set(target.run.id, list);
     userAborted.add(target.run.id);
     target.controller.abort();
@@ -454,11 +462,10 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
       return Object.freeze({ ok: true, runId: target.run.id, action: "followed_up" });
     }
     const list = cliFollowUps.get(target.run.id) ?? [];
-    list.push(text.trim());
+    list.push(text);
     cliFollowUps.set(target.run.id, list);
     return Object.freeze({ ok: true, runId: target.run.id, action: "queued" });
   }
-
   function onChatSettled(messageId: MessageId, listener: (event: ChatSettledEvent) => void): () => void {
     const set = settledWaiters.get(messageId) ?? new Set<(event: ChatSettledEvent) => void>();
     set.add(listener);
@@ -470,7 +477,6 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
       if (!current.size) settledWaiters.delete(messageId);
     };
   }
-
   function dispatch(r: Run) {
     const live: ActiveAttempt = {
       run: r, controller: new AbortController(), pending: new Set(), ended: Promise.resolve(),
@@ -481,7 +487,9 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
       wake();
     });
   }
-
+  function ownerLane(r: Run, chat = r.target.kind === "chat" ? store.getMessage(r.target.messageId) : null) {
+    return chat && store.getRoleVersion(r.roleVersionId).kind === "executive" ? chat.chatLane ?? "front" : null;
+  }
   function pump() {
     scheduled = false;
     try {
@@ -489,8 +497,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
         if (active.size >= RUN_LIMITS.concurrent) break;
         const r = store.getRun(id);
         if (r.state !== "queued") { queue.delete(id); continue; }
-        // A channel switch seals admission, not the inbox. Keep the durable attempt queued
-        // until the switch has committed or rolled back. Other providers keep their lanes.
+        // A provider switch seals only that provider’s admission, not its inbox.
         const barrier = runtime.switchBarrier(r.modelSnapshot.provider);
         if (barrier) {
           if (!barriers.has(barrier)) {
@@ -499,13 +506,11 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
           }
           continue;
         }
-        // Reserve one admission for an independent owner conversation even with all work lanes waiting.
-        if (r.missionId && active.size >= RUN_LIMITS.concurrent - 1) continue;
-        if (r.target.kind === "chat") {
-          const anchor = store.getMessage(r.target.messageId).replyToId;
-          if (anchor && store.getMessageResult(anchor).runs.some(prior =>
-            ["running", "waiting_approval", "queued", "draining"].includes(prior.state))) continue;
-        }
+        const chat = r.target.kind === "chat" ? store.getMessage(r.target.messageId) : null;
+        // Reserve the last slot for the executive front lane, even when brain or project work fills the pool.
+        if (active.size >= RUN_LIMITS.concurrent - 1 && ownerLane(r, chat) !== "front") continue;
+        if (chat?.replyToId && store.getMessageResult(chat.replyToId).runs.some(prior =>
+          active.has(prior.execSessionId) || ["running", "waiting_approval", "queued", "draining"].includes(prior.state))) continue;
         try {
           const running = store.dispatchRun(id);
           queue.delete(id);
@@ -549,7 +554,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     stopWatchingDriver?.();
     const attempts = [...active.values()];
     queue.clear();
-    cliFollowUps.clear();
+    cliFollowUps.clear(); brainSupplements.clear();
     userAborted.clear();
     settledWaiters.clear();
     for (const control of controls.values()) void control.abort();
@@ -568,7 +573,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
   return Object.freeze({
     runHeartbeat: supervisor.toolHeartbeat, submitMessage, wakeAfterAsyncWork, requestRevision, pauseMission, resumeMission, cancelMission: (id: MissionId, epoch: number) => { const root = store.cancelMission(id, epoch); publishMissionProgress(store, id, events.workProgress); return root; },
     recentToolTraces: events.recentToolTraces, scheduleMission: scheduleRoot, respondApproval, whenIdle, close, sweepWatchdog,
-    registerSessionControl, activeRun, abortRun, steerRun, followUpRun, onChatSettled,
+    registerSessionControl, activeRun, abortRun, steerRun, followUpRun, onChatSettled, supplementBrain: brainSupplements.supplementBrain,
     learn: (command: LearningCommand, signal?: AbortSignal) => learning.execute(command,
       card => waiters.get(card.id)?.(card), signal),
     reflectEvolution: learning.reflect, evolutionEffects: learning.effects, scenes, setToolsPolicy, getFullAccess, setFullAccess,

@@ -64,22 +64,22 @@ test("coordination dispatch enforces executive chat, segment scope, and one-way 
     const tools = createCoordinationTools(store, work, {} as MissionWorkspacesService, {
       submitMessage(input) { const msg = store.submitMessage(input); submissions.push(msg); return msg; }, scheduleMission() {},
     });
-    const invoke = (name: string, args: Obj = {}) => tools.invoke(ctx, run, name, args).value;
+    const invoke = async (name: string, args: Obj = {}) => (await tools.invoke(ctx, run, name, args)).value;
     assert.deepEqual(tools.definitions.find(d => d.name === "pi.async_task.cancel")?.inputSchema.required, ["id"]);
     const foreign = work.create("foreign-segment" as SegmentId, { kind: "workspace_search", query: "needle" }, undefined, ctx.workspaceRoot);
-    assert.deepEqual(invoke("pi.async_task.list"), []);
-    assert.throws(() => invoke("pi.async_task.cancel", { id: foreign.id }));
-    assert.throws(() => invoke("pi.async_task.list", { segmentId: foreign.segmentId }));
-    assert.throws(() => invoke("pi.async_task.start", { taskKind: "file", importId: "not-authorized" }));
+    assert.deepEqual(await invoke("pi.async_task.list"), []);
+    await assert.rejects(() => invoke("pi.async_task.cancel", { id: foreign.id }));
+    await assert.rejects(() => invoke("pi.async_task.list", { segmentId: foreign.segmentId }));
+    await assert.rejects(() => invoke("pi.async_task.start", { taskKind: "file", importId: "not-authorized" }));
     assert.throws(() => tools.invoke({ ...ctx, role: { ...ctx.role, kind: "specialist" } }, run, "pi.async_task.list", {}));
     const escalation = { goal: "Plan it", reason: "cross_department" };
     assert.equal(tools.visible("pi.brain.escalate", "brain"), false);
     assert.equal(tools.visible("pi.brain.escalate", "front"), true);
-    assert.deepEqual(invoke("pi.brain.escalate", escalation), { ok: true, escalated: true,
+    assert.deepEqual(await invoke("pi.brain.escalate", escalation), { ok: true, escalated: true,
       brainMessageId: submissions[0]?.id, effectiveModel: submissions[0]?.executiveModelSnapshot });
     assert.equal(submissions[0]?.segmentId, front.segmentId);
     assert.equal(submissions[0]?.chatLane, "brain");
-    assert.throws(() => invoke("pi.brain.escalate", escalation));
+    await assert.rejects(() => invoke("pi.brain.escalate", escalation));
     assert.equal(submissions.length, 1);
   } finally { await work.close(); store.close(); }
 });
@@ -131,7 +131,7 @@ test("standing route creates and schedules a project in the current segment", as
     const acceptanceSchema = (definition?.inputSchema.properties as Obj).acceptance as Obj;
     assert.deepEqual((acceptanceSchema.items as Obj).required, ["id", "requirement", "check"]);
     for (const strict of [true, false]) validateArguments(args, 0, strict);
-    const reply = tools.invoke(ctx, run, "pi.standing.route", args).value as { projectId: string; departmentId: string; route: string };
+    const reply = (await tools.invoke(ctx, run, "pi.standing.route", args)).value as { projectId: string; departmentId: string; route: string };
     assert.equal(reply.route, "standing");
     assert.equal(reply.departmentId, dept.id);
     assert.deepEqual(scheduled, [reply.projectId]);
@@ -150,24 +150,24 @@ test("diagnosis tool updates pending records in place and never overwrites a rev
       submitMessage: input => store.submitMessage(input), scheduleMission() {},
     });
     const args = { signal: "failure", category: "design", summary: "Bad transition" };
-    const record = (data: Obj) => tools.invoke(ctx, run, "pi.diagnosis.record", data).value;
-    assert.throws(() => record(args));
-    assert.throws(() => record({ ...args, category: "operation", summary: "bad\x00char" }), { code: "bad_request" });
-    assert.throws(() => record({ ...args, category: "operation", targetRunId: "missing-run" }));
-    assert.equal((record({ ...args, category: "operation" }) as { proposal: unknown }).proposal, null);
+    const record = async (data: Obj) => (await tools.invoke(ctx, run, "pi.diagnosis.record", data)).value;
+    await assert.rejects(() => record(args));
+    await assert.rejects(() => record({ ...args, category: "operation", summary: "bad\x00char" }), { code: "bad_request" });
+    await assert.rejects(() => record({ ...args, category: "operation", targetRunId: "missing-run" }));
+    assert.equal((await record({ ...args, category: "operation" }) as { proposal: unknown }).proposal, null);
     const before = store.listDiagnoses()[0]!;
     const summary = "Broken transition\r\n\tstate changed twice";
     const candidate = { ...args, summary, proposalTitle: "Inspect transition", proposalSuggestion: "Recheck state\n\tnote overlaps" };
-    assert.throws(() => record({ ...candidate, proposalTitle: "Not\nallowed" }), { code: "bad_request" });
-    assert.throws(() => record({ ...candidate, proposalSuggestion: "bad\x00char" }), { code: "bad_request" });
+    await assert.rejects(() => record({ ...candidate, proposalTitle: "Not\nallowed" }), { code: "bad_request" });
+    await assert.rejects(() => record({ ...candidate, proposalSuggestion: "bad\x00char" }), { code: "bad_request" });
     assert.throws(() => store.submitDiagnosis({ ...candidate, targetRunId: run.id, signal: "failure", category: "design", summary: "bad\u200bchar" }), { code: "bad_request" });
-    record(candidate);
+    await record(candidate);
     const pending = store.listDiagnoses()[0]!;
     assert.equal(pending.id, before.id);
     assert.equal(pending.summary, summary);
     assert.deepEqual(pending.proposal, { status: "pending", title: candidate.proposalTitle, suggestion: candidate.proposalSuggestion });
     const reviewed = store.reviewDiagnosis(pending.id, "reviewed");
-    assert.deepEqual(record({ ...candidate, summary: "Changed summary" }), reviewed);
+    assert.deepEqual(await record({ ...candidate, summary: "Changed summary" }), reviewed);
     assert.deepEqual(store.listDiagnoses(), [reviewed]);
   } finally { await work.close(); store.close(); }
 });
