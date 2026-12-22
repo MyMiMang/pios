@@ -3,7 +3,9 @@ import type { ArtifactId, MissionId, ModelPick, RoleId } from "@pios/contracts";
 import { formatFullModelDisplay } from "./api/catalog.ts";
 import { resolveMissionArtifactId } from "./api/mission-artifacts.ts";
 import { aggregateRoleSupervision, buildRoleNameMap } from "./api/supervision-format.ts";
-import { collectDepartmentRoleIds, findRoleInDepartments, MAIN_CHAT_TAB } from "./api/workbench-tabs.ts";
+import {
+  collectDepartmentRoleIds, findDefaultActiveDepartmentRole, findRoleInDepartments, MAIN_CHAT_TAB,
+} from "./api/workbench-tabs.ts";
 import { ChannelDirectory } from "./components/ChannelDirectory.ts";
 import { OrcaTopBar } from "./components/OrcaTopBar.tsx";
 import type { ModelsTopSegment } from "./components/SettingsModelsPanel.tsx";
@@ -299,7 +301,7 @@ export function App() {
                     onCancelAsyncTask={app.coordination.cancelAsyncTask}
                     onDismissWorkItem={app.coordination.dismissWorkItem}
                     onGoDepartments={() => {
-                      const first = data.snapshot.departments[0]?.specialists[0] ?? data.snapshot.departments[0]?.head;
+                      const first = findDefaultActiveDepartmentRole(data.snapshot.departments);
                       if (first) openRoleTab(first.id);
                       else app.setModal({ kind: "createDept" });
                     }}

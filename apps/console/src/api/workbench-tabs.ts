@@ -206,6 +206,14 @@ export function findRoleInDepartments(
   return null;
 }
 
+export function findDefaultActiveDepartmentRole(
+  departments: readonly DepartmentView[],
+): RoleView | null {
+  const activeDept = departments.find(d => d.lifecycle !== "archived");
+  if (!activeDept) return null;
+  return activeDept.specialists.find(s => s.status === "active") ?? activeDept.head;
+}
+
 export function collectDepartmentRoleIds(departments: readonly DepartmentView[]): Set<RoleId> {
   const ids = new Set<RoleId>();
   for (const dept of departments) {

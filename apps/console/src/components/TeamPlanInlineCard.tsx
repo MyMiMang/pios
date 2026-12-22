@@ -1,4 +1,4 @@
-import type { ModelPick } from "@pios/contracts";
+import type { DepartmentView, ModelPick } from "@pios/contracts";
 import type { ChannelOption } from "../api/catalog.ts";
 import {
   buildProvisionDraftFromTeamPlan, formatTeamPlanEffortLabel, type ParsedTeamPlan,
@@ -9,7 +9,9 @@ interface TeamPlanInlineCardProps {
   readonly plan: ParsedTeamPlan;
   readonly channels: readonly ChannelOption[];
   readonly fallbackModel: ModelPick;
-  readonly onOpen: (draft: TeamProvisionDraft) => void;
+  readonly onOpen?: ((draft: TeamProvisionDraft) => void) | undefined;
+  readonly existingDepartment?: DepartmentView | null | undefined;
+  readonly onOpenDepartment?: ((department: DepartmentView) => void) | undefined;
 }
 
 function summarizeLines(raw: string): string {
@@ -25,26 +27,36 @@ export function TeamPlanInlineCard({
   channels,
   fallbackModel,
   onOpen,
+  existingDepartment = null,
+  onOpenDepartment,
 }: TeamPlanInlineCardProps) {
+  const createdDept = existingDepartment ?? null;
   const headResp = summarizeLines(plan.head.responsibilities);
-  const memberCountLabel = plan.members.length > 0
-    ? `组长 + ${plan.members.length} 位成员`
+  const memberCount = createdDept
+    ? createdDept.specialists.filter(s => s.status === "active").length
+    : plan.members.length;
+  const memberCountLabel = memberCount > 0
+    ? `组长 + ${memberCount} 位成员`
     : "仅组长";
 
   const handleOpen = () => {
-    onOpen(buildProvisionDraftFromTeamPlan(plan, channels, fallbackModel));
+    onOpen?.(buildProvisionDraftFromTeamPlan(plan, channels, fallbackModel));
   };
 
   return (
     <section
-      className="team-plan-card"
+      className={createdDept ? "team-plan-card is-created" : "team-plan-card"}
       data-team-plan-card={plan.name}
-      aria-label={`常设小组规划建议：${plan.name}`}
+      data-team-plan-created={createdDept ? "true" : undefined}
+      data-team-plan-dept-id={createdDept ? createdDept.id : undefined}
+      aria-label={createdDept ? `常设小组已创建：${createdDept.name}` : `常设小组规划建议：${plan.name}`}
     >
       <div className="team-plan-head">
         <div className="team-plan-title-wrap">
-          <span className="tag tag-accent">常设小组规划建议</span>
-          <strong className="team-plan-name">{plan.name}</strong>
+          <span className={createdDept ? "tag tag-ok" : "tag tag-accent"}>
+            {createdDept ? "已创建小组" : "常设小组规划建议"}
+          </span>
+          <strong className="team-plan-name">{createdDept ? createdDept.name : plan.name}</strong>
         </div>
         <span className="tag">{memberCountLabel}</span>
       </div>
@@ -83,17 +95,39 @@ export function TeamPlanInlineCard({
       </div>
 
       <div className="team-plan-foot">
-        <span className="team-plan-hint">
-          点开后只需确认每位成员的模型与思考强度即可创建（其余配置与常用工具已自动配齐）。
-        </span>
-        <button
-          type="button"
-          className="btn btn-sm btn-primary"
-          data-open-team-plan="true"
-          onClick={handleOpen}
-        >
-          打开预配卡并创建小组
-        </button>
+        {createdDept ? (
+          <>
+            <span className="team-plan-hint">
+              小组「{createdDept.name}」已创建并在岗，可直接进入对话或调整配置。
+            </span>
+            {onOpenDepartment && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                data-open-created-team={createdDept.id}
+                onClick={() => onOpenDepartment(createdDept)}
+              >
+                前往小组
+              </button>
+            )}
+          </>
+        ) : (
+          <>
+            <span className="team-plan-hint">
+              点开后只需确认每位成员的模型与思考强度即可创建（其余配置与常用工具已自动配齐）。
+            </span>
+            {onOpen && (
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                data-open-team-plan="true"
+                onClick={handleOpen}
+              >
+                打开预配卡并创建小组
+              </button>
+            )}
+          </>
+        )}
       </div>
     </section>
   );

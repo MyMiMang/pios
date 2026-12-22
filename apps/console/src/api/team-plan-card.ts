@@ -1,4 +1,4 @@
-import type { ModelPick } from "@pios/contracts";
+import type { DepartmentView, ModelPick } from "@pios/contracts";
 import type { ChannelOption } from "./catalog.ts";
 import {
   MAX_PROVISION_MEMBERS, pickTemplateModel, type ProvisionMemberDraft,
@@ -30,6 +30,49 @@ export interface ParsedTeamPlan {
 }
 
 const MAX_PLAN_CODE_CHARS = 24_000;
+
+function normalizeTeamPlanName(value: string): string {
+  return value.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+export function findCreatedDepartmentForTeamPlan(
+  plan: ParsedTeamPlan,
+  departments: readonly DepartmentView[] | undefined,
+): DepartmentView | null {
+  if (!departments || departments.length === 0) return null;
+  const targetName = normalizeTeamPlanName(plan.name);
+  if (!targetName) return null;
+
+  const matches = departments.filter(
+    d => d.lifecycle !== "archived"
+      && d.kind === "standing"
+      && normalizeTeamPlanName(d.name) === targetName,
+  );
+  if (matches.length === 0) return null;
+  if (matches.length === 1) return matches[0]!;
+
+  const targetHeadTitle = normalizeTeamPlanName(plan.head.title);
+  let best = matches[0]!;
+  let bestHeadMatch = Boolean(targetHeadTitle)
+    && normalizeTeamPlanName(best.head.profile.title) === targetHeadTitle;
+
+  for (let i = 1; i < matches.length; i += 1) {
+    const candidate = matches[i]!;
+    const candidateHeadMatch = Boolean(targetHeadTitle)
+      && normalizeTeamPlanName(candidate.head.profile.title) === targetHeadTitle;
+    if (candidateHeadMatch !== bestHeadMatch) {
+      if (candidateHeadMatch) {
+        best = candidate;
+        bestHeadMatch = true;
+      }
+      continue;
+    }
+    if (candidate.rev > best.rev) {
+      best = candidate;
+    }
+  }
+  return best;
+}
 
 function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);

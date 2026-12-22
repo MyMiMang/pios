@@ -430,10 +430,10 @@ export function ChatView({
                           onContextMenu={e => handleBubbleContextMenu(e, item.chatLane === "brain" ? "总控大脑" : "派司", item.text)}
                         >
                           <MarkdownText
-                            text={item.text}
-                            onOpenTeamPlan={onOpenTeamPlan}
-                            teamPlanChannels={channels}
-                            teamPlanFallbackModel={gmRoute}
+                            text={item.text} onOpenTeamPlan={onOpenTeamPlan}
+                            teamPlanChannels={channels} teamPlanFallbackModel={gmRoute}
+                            teamPlanDepartments={data.snapshot.departments}
+                            onOpenCreatedDepartment={dept => onPeekSpecialist(dept.head.id)}
                           />
                         </div>
                       )}
@@ -510,7 +510,11 @@ export function ChatView({
                   const streamTraces = toolTraces.filter(
                     t => t.runId === draft.runId || (draft.messageId !== null && t.messageId === draft.messageId),
                   );
-                  return <StreamingReplyCard key={draft.key} draft={draft} traces={streamTraces} />;
+                  return <StreamingReplyCard
+                    key={draft.key} draft={draft} traces={streamTraces}
+                    teamPlanDepartments={data.snapshot.departments}
+                    onOpenCreatedDepartment={dept => onPeekSpecialist(dept.head.id)}
+                  />;
                 })}
             </>
           )}

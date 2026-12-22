@@ -397,6 +397,22 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.team-plan-card.is-created {
+  border-color: var(--ok-border);
+  background: var(--bg-surface);
+}
+
+.team-plan-card.is-created .team-plan-role {
+  border-color: var(--border-hairline);
+  background: var(--bg-canvas);
+}
+
+.team-plan-card.is-created .team-plan-hint {
+  color: var(--text-secondary);
 }
 
 .team-plan-head {
@@ -419,6 +435,8 @@
   font-size: 14.5px;
   font-weight: 650;
   color: var(--text-primary);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .team-plan-charter {
@@ -426,6 +444,7 @@
   font-size: 13px;
   line-height: 1.55;
   color: var(--text-secondary);
+  overflow-wrap: anywhere;
 }
 
 .team-plan-workspace {
@@ -491,6 +510,7 @@
   font-size: 12px;
   line-height: 1.5;
   color: var(--text-secondary);
+  overflow-wrap: anywhere;
 }
 
 .team-plan-foot {
@@ -508,4 +528,15 @@
   color: var(--text-tertiary);
   line-height: 1.45;
   flex: 1 1 220px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 640px) {
+  .team-plan-card {
+    padding: 11px 12px;
+  }
+  .team-plan-foot {
+    align-items: flex-start;
+  }
 }
