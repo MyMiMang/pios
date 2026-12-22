@@ -78,7 +78,10 @@ export function CliAccountQuotaBar({ accKey, quota }: CliAccountQuotaBarProps) {
                       aria-valuemin={0}
                       aria-valuemax={100}
                     >
-                      <div className={`cli-quota-fill is-${tone}`} style={{ width: `${pct}%` }} />
+                      <div
+                        className={`cli-quota-fill is-${tone}`}
+                        style={{ transform: `scaleX(${pct / 100})` }}
+                      />
                     </div>
                   </div>
                 );

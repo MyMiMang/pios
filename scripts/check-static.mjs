@@ -2,12 +2,13 @@ import assert from "node:assert/strict";
 import { posix } from "node:path";
 import ts from "typescript";
 import { PRODUCT_MANIFEST as product, assertProductManifest } from "../packages/contracts/src/index.ts";
+import { scanCssMotionViolations } from "./css-motion-guard.mjs";
 import { files, json, read } from "./files.mjs";
 
 const lockfiles = new Set(["package-lock.json", "apps/desktop/src-tauri/Cargo.lock"]);
 const entries = [...files()];
-for (const file of ["README.md", "AGENTS.md", "docs/ARCHITECTURE.md", "docs/HANDOFF.md",
-  "docs/MODULES.md", "docs/THIRD_PARTY_AND_PROVENANCE.md"])
+for (const file of ["README.md", "AGENTS.md", "docs/ARCHITECTURE.md", "docs/DESIGN_LANGUAGE.md",
+  "docs/HANDOFF.md", "docs/MODULES.md", "docs/THIRD_PARTY_AND_PROVENANCE.md"])
   assert(read(file).trim(), "Required project document: " + file);
 for (const { name, text } of entries) {
   const lines = (text.endsWith("\n") ? text.slice(0, -1) : text).split("\n");
@@ -16,6 +17,16 @@ for (const { name, text } of entries) {
   assert(!/\.(log|sqlite|pyc|tsbuildinfo)$/.test(name), "Unexpected output: " + name);
 }
 console.log("✓ source size and hygiene:", entries.length, "files");
+
+const cssEntries = entries.filter(({ name }) => /^apps\/console\/src\/.*\.css$/.test(name));
+const cssViolations = cssEntries.flatMap(({ name, text }) => scanCssMotionViolations(text, name));
+assert.equal(
+  cssViolations.length,
+  0,
+  "CSS layout-reflow motion forbidden:\n"
+    + cssViolations.map(v => `  ${v.file}:${v.line} [${v.context}] forbidden property "${v.property}" (${v.snippet})`).join("\n"),
+);
+console.log("✓ CSS zero-reflow motion guard:", cssEntries.length, "files");
 
 const internal = ["@pios/contracts", "@pios/platform"];
 // Tool logic has no database/config loader. Keep OS launch and transport imports at their adapter edges.
