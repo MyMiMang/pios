@@ -85,7 +85,15 @@ function toTraceEntry(
   };
 }
 
-function mergeTraceList(
+const TRACE_PER_ROLE_FLOOR = 100;
+const TRACE_TOTAL_LIMIT = 600;
+
+function compareTraceAsc(a: ToolTraceEntry, b: ToolTraceEntry): number {
+  if (a.startedAt !== b.startedAt) return a.startedAt - b.startedAt;
+  return a.callId.localeCompare(b.callId);
+}
+
+export function mergeTraceList(
   prev: readonly ToolTraceEntry[],
   incoming: readonly (ToolTraceFrame | ToolTraceRecord)[],
 ): readonly ToolTraceEntry[] {
@@ -111,9 +119,42 @@ function mergeTraceList(
     byId.set(frame.callId, next);
   }
   if (!changed) return prev;
-  return [...byId.values()]
-    .sort((a, b) => a.startedAt - b.startedAt)
-    .slice(-240);
+
+  const all = [...byId.values()].sort(compareTraceAsc);
+  if (all.length <= TRACE_TOTAL_LIMIT) return all;
+
+  const byRole = new Map<RoleId, ToolTraceEntry[]>();
+  for (const entry of all) {
+    const list = byRole.get(entry.roleId);
+    if (list) list.push(entry);
+    else byRole.set(entry.roleId, [entry]);
+  }
+
+  const perRoleFloor = Math.min(
+    TRACE_PER_ROLE_FLOOR,
+    Math.max(1, Math.floor(TRACE_TOTAL_LIMIT / Math.max(1, byRole.size))),
+  );
+  const kept = new Map<string, ToolTraceEntry>();
+  const overflow: ToolTraceEntry[] = [];
+
+  for (const list of byRole.values()) {
+    const splitIdx = Math.max(0, list.length - perRoleFloor);
+    for (let i = 0; i < splitIdx; i += 1) overflow.push(list[i]!);
+    for (let i = splitIdx; i < list.length; i += 1) {
+      const item = list[i]!;
+      kept.set(item.callId, item);
+    }
+  }
+
+  const remaining = TRACE_TOTAL_LIMIT - kept.size;
+  if (remaining > 0 && overflow.length > 0) {
+    overflow.sort((a, b) => compareTraceAsc(b, a));
+    for (const item of overflow.slice(0, remaining)) {
+      kept.set(item.callId, item);
+    }
+  }
+
+  return [...kept.values()].sort(compareTraceAsc);
 }
 
 export function mergeChatRoutePatch(

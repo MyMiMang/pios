@@ -24,6 +24,26 @@ const TOOL_LABELS: Readonly<Record<string, string>> = {
   "department.view": "查看小组",
   "department.assign": "安排小组任务",
   "staffing.assign": "指派成员",
+  "task.view": "查看任务详情",
+  "task.review": "复核任务交付",
+  "task.report": "上报任务成果",
+  "task.depend": "配置任务依赖",
+  "task.retry": "重试执行任务",
+  "task.reassign": "改派任务负责人",
+  "task.cancel_subtask": "取消子任务",
+  "task.approve_scope": "审批工作区权限",
+  "task.report_blocker": "上报执行阻塞",
+  "task.git_diff": "审查分支代码改动",
+  "task.git_merge": "合并成员分支改动",
+  "task.git_rollback": "回滚分支合并",
+  "artifact.submit": "提交阶段成品",
+  "artifact.revise": "修订阶段成品",
+  "artifact.review": "评审成品内容",
+  "artifact.read": "读取成品内容",
+  "incident.escalate": "升级异常工单",
+  "incident.resolve": "关闭异常工单",
+  "role.configure": "调整成员配置",
+  "role.retire": "停用成员岗位",
   "skill.read": "读取技能",
   "workspace.list": "查看目录",
   "workspace.read": "读取文件",
@@ -36,10 +56,17 @@ const TOOL_LABELS: Readonly<Record<string, string>> = {
   "browser.type": "填写网页",
   "sandbox.exec": "运行沙箱校验",
   "desktop.start": "启动助理电脑",
+  "desktop.attach": "连接助理电脑",
+  "desktop.detach": "断开助理电脑",
   "desktop.screen": "查看助理桌面",
   "desktop.input": "操作助理桌面",
   "host.screen": "查看本机画面",
   "host.input": "操作本机应用",
+  "pi.host.app": "切换本机应用",
+  "pi.vault.list": "查看密码箱目录",
+  "pi.mail.list": "查收工作邮件",
+  "pi.mail.read": "阅读工作邮件",
+  "pi.mail.send": "发送工作邮件",
 };
 
 const PEM_PRIVATE_KEY_RE = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----(?:[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----|[\s\S]*)/gi;
@@ -54,11 +81,36 @@ export function formatToolDisplayName(tool: string): string {
     if (parts.length >= 3) return `外部扩展 · ${parts[2]}`;
     return "外部扩展工具";
   }
+  if (clean.startsWith("task.")) return "调度小组任务";
+  if (clean.startsWith("artifact.")) return "处理阶段成品";
+  if (clean.startsWith("incident.")) return "处理执行异常";
+  if (clean.startsWith("role.")) return "调整岗位配置";
+  if (clean.startsWith("pi.mail.")) return "处理工作邮件";
   if (clean.startsWith("browser.")) return "操作内置网页";
   if (clean.startsWith("desktop.")) return "操作助理电脑";
   if (clean.startsWith("host.")) return "操作本机应用";
   if (clean.startsWith("workspace.")) return "处理工作区文件";
   return "调用内置能力";
+}
+
+const TOOL_TOKEN_RE = /^[a-z][a-z0-9_]*\.[a-z0-9_.-]+$/i;
+
+export function formatToolDetailText(raw: string | null | undefined): string | null {
+  const clean = raw?.trim() ?? "";
+  if (!clean) return null;
+  if (TOOL_LABELS[clean] || TOOL_TOKEN_RE.test(clean)) {
+    return formatToolDisplayName(clean);
+  }
+  const firstSpace = clean.indexOf(" ");
+  if (firstSpace > 0) {
+    const head = clean.slice(0, firstSpace);
+    const tail = clean.slice(firstSpace + 1).trim();
+    if (TOOL_LABELS[head] || TOOL_TOKEN_RE.test(head)) {
+      const label = formatToolDisplayName(head);
+      return tail ? `${label} · ${tail}` : label;
+    }
+  }
+  return clean;
 }
 
 export function sanitizeTraceText(raw: string | undefined, maxLen = 140): string {

@@ -7,6 +7,7 @@ import {
   createDefaultDemoRuntime, createDemoFailoverReceipt, createOnboardingDemoRuntime,
 } from "./demo-runtime.ts";
 import { createInitialDemoToolsAdmin } from "./demo-tools-admin.ts";
+import { buildDemoMissionTrees } from "./demo-mission-trees.ts";
 import { emptyHostSnapshot } from "./host-projection.ts";
 import type {
   ApprovalDisplay, BossRule, ChatItem, ConsoleProjection, ConsoleSettings,
@@ -591,7 +592,7 @@ export function createDefaultDemoProjection(): ConsoleProjection {
     skills: toolsAdmin.skills, skillCatalog: toolsAdmin.skillCatalog, mcpExtensions: toolsAdmin.mcpExtensions,
     ruleBook: null, evolution: null, privateScopes: [], workerScenes: [],
     completedFinalArtifactIds: recent.map(a => a.id),
-    snapshot, artifacts: recent, missionTrees: {}, unresolvedEffects: [],
+    snapshot, artifacts: recent, missionTrees: buildDemoMissionTrees({ snapshot, now }), unresolvedEffects: [],
     chat, missionNotes, approvals, scenes, fileDetails, learnings, rules,
     settings: createDemoSettings(), allPaused: false,
   };

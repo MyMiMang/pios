@@ -15,6 +15,7 @@ import {
 import type { ChatHistoryEntry } from "../api/coordination-client.ts";
 import type { TeamProvisionDraft } from "../api/team-templates.ts";
 import { formatTakeoverReason } from "../api/tools-format.ts";
+import { buildRoleWorklog } from "../api/role-worklog.ts";
 import type { SpecialistScene, StreamDraft, ToolTraceEntry } from "../api/types.ts";
 import type { CoordinationActions } from "../state/useCoordinationState.ts";
 import type { PermissionsActions } from "../state/usePermissionsActions.ts";
@@ -29,6 +30,7 @@ import { DepartmentAgentComposer } from "./DepartmentAgentComposer.tsx";
 import { DepartmentMissionBanner } from "./DepartmentMissionBanner.tsx";
 import { MarkdownText } from "./MarkdownText.tsx";
 import { PixelCatAvatar } from "./PixelCatAvatar.tsx";
+import { RoleWorklogPanel } from "./RoleWorklogPanel.tsx";
 import { ToolTraceBlock } from "./ToolTraceBlock.tsx";
 
 export type { AgentChatTurn } from "../api/agent-chat-merge.ts";
@@ -140,6 +142,13 @@ export function DepartmentAgentChat({
       .map(([id, res]) => `${id}:${res.runs.length}:${res.runs.at(-1)?.state ?? ""}:${res.outputs.length}`)
       .join("|");
   }, [messageResults]);
+  const roleRunningSig = useMemo(
+    () => snapshot.running
+      .filter(r => r.roleId === role.id)
+      .map(r => `${r.id}:${r.attempt}:${r.state}`)
+      .join("|"),
+    [snapshot.running, role.id],
+  );
 
   useEffect(() => {
     if (!loadAgentHistory || !refreshToolTraces) return;
@@ -168,6 +177,7 @@ export function DepartmentAgentChat({
     snapshot.company.segmentId,
     snapshot.replies.length,
     snapshot.running.length,
+    roleRunningSig,
     snapshot.missions.length,
     completedMissionCount,
     messageResultsSig,
@@ -232,18 +242,31 @@ export function DepartmentAgentChat({
     });
   }, [piSession, mode, role.id, snapshot, streams, toolTraces, messageResults, phase3.directTurns, history]);
 
-  const missionLiveTraces = useMemo(
+  const roleWorklog = useMemo(
     () => mode === "role"
-      ? toolTraces.filter(t => t.roleId === role.id && t.missionId !== null && t.status === "running")
-      : [],
-    [mode, role.id, toolTraces],
+      ? buildRoleWorklog({
+        role,
+        department,
+        snapshot,
+        missionTrees,
+        completedMissionTrees,
+        streams,
+        toolTraces,
+      })
+      : null,
+    [mode, role, department, snapshot, missionTrees, completedMissionTrees, streams, toolTraces],
   );
+  const hasRoleWorklog = Boolean(roleWorklog?.hasContent);
 
   useEffect(() => {
-    if (stickBottomRef.current && feedRef.current) {
+    if (
+      stickBottomRef.current
+      && feedRef.current
+      && (turns.length > 0 || scopedApprovals.length > 0)
+    ) {
       feedRef.current.scrollTop = feedRef.current.scrollHeight;
     }
-  }, [turns, missionLiveTraces.length, scopedApprovals.length]);
+  }, [turns, scopedApprovals.length]);
 
   const handleScroll = () => {
     const el = feedRef.current;
@@ -342,8 +365,8 @@ export function DepartmentAgentChat({
       )}
 
       <div className="agent-chat-feed scroller" ref={feedRef} onScroll={handleScroll}>
-        {renderedTurns.length === 0 && missionLiveTraces.length === 0 && scopedApprovals.length === 0 ? (
-          <div className="agent-chat-empty">
+        {renderedTurns.length === 0 && !hasRoleWorklog && scopedApprovals.length === 0 ? (
+          <div className="agent-chat-empty" data-worklog-empty="true">
             <PixelCatAvatar variant={mode === "brain" ? "pios" : (role.kind === "head" ? "lead" : "member")} size="lg" />
             <strong>{historyLoading ? "正在读取对话记录…" : `直接与「${displayName}」对话`}</strong>
             <span style={{ fontSize: 13, lineHeight: 1.6 }}>
@@ -354,6 +377,15 @@ export function DepartmentAgentChat({
           </div>
         ) : (
           <>
+            {roleWorklog && roleWorklog.hasContent && (
+              <RoleWorklogPanel
+                worklog={roleWorklog}
+                displayName={displayName}
+                onSelectRole={onSelectRole}
+                onGoFiles={onGoFiles}
+              />
+            )}
+
             {renderedTurns.map(({ turn, turnTraces, hasReplySide }) => {
               const turnClock = formatMessageClock(turn.createdAt);
               const turnFullTime = formatMessageFullTime(turn.createdAt);
@@ -444,15 +476,6 @@ export function DepartmentAgentChat({
                 </div>
               );
             })}
-
-            {missionLiveTraces.length > 0 && (
-              <div className="notice-box" style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                <strong style={{ fontSize: 12.5, color: "var(--text-primary)" }}>
-                  {displayName} 当前正在执行小组任务
-                </strong>
-                <ToolTraceBlock traces={missionLiveTraces} defaultExpanded />
-              </div>
-            )}
 
             {piSession && scopedApprovals.length > 0 && (
               <ChatApprovalInline
