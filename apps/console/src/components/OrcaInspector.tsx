@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import type {
   ApprovalId, ArtifactId, ArtifactSummary, BrowserLiveFrame, BrowserTarget, DepartmentId,
   DepartmentWorkspaceEntry, ImportedFileSummary, IncidentId, MissionId, ModelPick, ProxyProfile,
-  RoleId, RunId, TaskId,
+  RoleId, RunId, TaskId, WorktreeDiffView, WorktreeMergeView, WorktreeRollbackView, WorktreeSummary,
 } from "@pios/contracts";
 import type { ChannelOption } from "../api/catalog.ts";
 import { buildOrganizationCockpitSummary } from "../api/cockpit-format.ts";
@@ -30,11 +30,21 @@ import { RoleSupervisionPanel } from "./SupervisionStrip.tsx";
 const DesktopExchangeCard = lazy(() => import("./DesktopExchangeCard.tsx").then(m => ({ default: m.DesktopExchangeCard })));
 const DesktopScreen = lazy(() => import("./DesktopScreen.tsx").then(m => ({ default: m.DesktopScreen })));
 const HostBrowserPanel = lazy(() => import("./HostBrowserPanel.tsx").then(m => ({ default: m.HostBrowserPanel })));
+const WorktreeGitPanel = lazy(() => import("./WorktreeGitPanel.tsx").then(m => ({ default: m.WorktreeGitPanel })));
 
 const NOOP_RETRY = async () => false;
 const NOOP_RESOLVE = async () => false;
 
 export type InspectorTabId = "scene" | "files" | "desktop" | "config";
+
+export interface InspectorWorktreeActions {
+  readonly worktrees: readonly WorktreeSummary[];
+  readonly worktreeBusyId: TaskId | null;
+  readonly refreshWorktrees: () => Promise<readonly WorktreeSummary[]>;
+  readonly loadWorktreeDiff: (taskId: TaskId, maxDiffBytes?: number) => Promise<WorktreeDiffView | null>;
+  readonly mergeWorktree: (taskId: TaskId) => Promise<WorktreeMergeView | null>;
+  readonly rollbackWorktree: (taskId: TaskId) => Promise<WorktreeRollbackView | null>;
+}
 
 interface OrcaInspectorProps {
   readonly open: boolean;
@@ -88,6 +98,7 @@ interface OrcaInspectorProps {
   readonly onHostTakeover: (roleId: RoleId) => void;
   readonly onHostRelease: (roleId: RoleId) => void;
   readonly onFetchBrowserFrame?: ((target: BrowserTarget) => Promise<BrowserLiveFrame | null>) | undefined;
+  readonly worktrees?: InspectorWorktreeActions | undefined;
 }
 
 export function OrcaInspector({
@@ -141,12 +152,20 @@ export function OrcaInspector({
   onHostTakeover,
   onHostRelease,
   onFetchBrowserFrame,
+  worktrees,
 }: OrcaInspectorProps) {
   const [preferredBrowserRoleId, setPreferredBrowserRoleId] = useState<RoleId | null>(null);
+  const refreshWorktrees = worktrees?.refreshWorktrees;
 
   useEffect(() => {
     setPreferredBrowserRoleId(null);
   }, [workbenchTab.id]);
+
+  useEffect(() => {
+    if (open && activeTab === "files" && refreshWorktrees) {
+      void refreshWorktrees();
+    }
+  }, [open, activeTab, refreshWorktrees]);
 
   const roleNames = useMemo(() => buildRoleNameMap(data.snapshot), [data.snapshot]);
   const supervision = useMemo(
@@ -385,6 +404,19 @@ export function OrcaInspector({
                 ))
               )}
             </div>
+
+            {worktrees && (
+              <Suspense fallback={<div className="notice-box">正在加载代码分支…</div>}>
+                <WorktreeGitPanel
+                  worktrees={worktrees.worktrees}
+                  busyTaskId={worktrees.worktreeBusyId}
+                  onRefresh={worktrees.refreshWorktrees}
+                  onLoadDiff={worktrees.loadWorktreeDiff}
+                  onMerge={worktrees.mergeWorktree}
+                  onRollback={worktrees.rollbackWorktree}
+                />
+              </Suspense>
+            )}
           </>
         )}
 

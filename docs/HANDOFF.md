@@ -2,10 +2,10 @@
 
 ## 接手速览（新开发者 / Agent 必读第一屏）
 
-- **仓库与分支**：`https://github.com/MyMiMang/pios.git`，主分支 `main` 已与远端完全同步；产品标识 `com.pios.app`，开发版本号 `1.0.0-m1.1`（不启用自动更新）。
-- **交付状态**：**M1–M14 + Milestone C（官方无改版 Pi SDK 1.10.0）+ Phase 1–4 + 真机验收修复 + 架构升级第 1–4 阶段 + 新一代多智能体全面接管升级 + Orca 桌面指令台重塑与五路引擎齐平 + 监督状态机换模/老板拍板闭环、全引擎零额度防打转看门狗、项目专属工作区与工作台减负 + 桌面级全工作台右键菜单、小组编辑/删除隐藏、全对话消息复制/引用、侧栏极简原生单行话题树、休眠防误杀与流式续心跳、极简建组预配卡（仅配模型思考+默认 29 项全常用工具）**全部合流；本机离线打包并原子替换 `/Applications/PiOS.app`（arm64 本地签名，未做 Apple 公证），后台服务与 Hindsight 1.3.0 记忆引擎健康运行。公开/未验/后续规划与永久取消项详见 [产品现状与路线图](ROADMAP.md)。
-- **最新全量门禁（Node `v24.20.0`、`PIOS_OFFLINE=1`）**：全仓离线测试 **611/611** 用例全绿（0 失败/0 跳过）、Rust 侧车 **17/17**、Clippy **0 警告**、静态检查（577 文件 ≤ 600 行、零 `any`）、物理隔离检查（572 文件/19 签名/10 禁用端口）、全仓类型检查、前端拆包构建（首屏 `460.87 kB`，0 条 >500 kB 告警）、`stage:desktop`（零符号链接，含 128–1024px 派司小猫头多分辨率图标）与 `git diff --check` 全绿。
-- **硬红线速查**：仅 `packages/pi-adapter/src/*.ts` 允许导入未修改的官方 Pi SDK，其余业务包零第三方运行期依赖；设置页严守 6 个一级入口；SQLite 保持 v1–v9 不可变历史仅允许追加新版本；永久取消预算/花销控制与 Gemini 网页逆向；所有测试严守隔离临时目录、绝不碰真实生产数据。
+- **仓库与分支**：`https://github.com/MyMiMang/pios.git`，主分支 `main`（本地已完成 4 阶段全链路改造检查点，待打包替换 `/Applications/PiOS.app`、真机在线验收后推仓）；产品标识 `com.pios.app`，开发版本号 `1.0.0-m1.1`（不启用自动更新）。
+- **交付状态**：已完成 **PiOS 四阶段全链路彻底改造**：1) 多小组协同闭环（前台仅查组/交办熟活、大脑接管立项与终审、原子化立项与目录绑定、组长直聊派本组专员、worktree 依赖复用与未合入禁上报/结项、永久交付卡与精简空壳确认开关）；2) 长任务耐力、三条红线与稳态容错（解除 32 轮/14 步/120s/20 分钟硬杀、超长输出续写、反重力三坑修复、可恢复报错退回模型自纠、上游阶梯重试 + 同渠道同模型健康切号 + 彻底删除私自换模型入口与提示词 + API 耗尽回主对话提醒、无外部副作用活跃项目重启自动续跑、Rust 侧车崩溃自拉起与脱敏错误日志）；3) 真长期记忆、浏览器与工具生态统一（SQLite v11 专属小组 `department_memories` 跨任务继承与跨组隔离、对话/结项自动沉淀、项目任务自动召回、前台↔大脑同话题摘要互通、异步任务 2400 字预览与防循环回醒、内置浏览器完全权限畅通与防导航栏误判登录及保留可读路径数字、全角色统一私有 MCP 与目录技能、本机应用只读列表免审批）；4) 全自动盯盘收官（Owner `worktree.list/diff/merge/rollback` 与 `memory.department.list/revoke` IPC 及前端检视/管理面板、真模型驱动复盘与离线降级、IPC 并发降载与单飞合并、断线/重启全量重同步、跨话题全局进度板、主对话/直聊一键接管横幅、侧栏真全局搜索、改版跳转与定时提醒补齐）。
+- **最新全量门禁（Node `v24.20.0`、`PIOS_OFFLINE=1`）**：全仓离线测试 **658/658** 用例全绿（0 失败/0 跳过）、Rust 侧车 **28/28**、Clippy **0 警告**、静态检查（610 文件 ≤ 600 行、零 `any`）、物理隔离检查（605 文件/19 签名/10 禁用端口）、全仓类型检查、前端拆包构建（首屏 `472.59 kB`，0 条 >500 kB 告警）、`stage:desktop`（零符号链接）与 `git diff --check` 全绿。
+- **硬红线速查**：仅 `packages/pi-adapter/src/*.ts` 允许导入未修改的官方 Pi SDK；严禁系统或模型私自换模型（仅允许同渠道同模型健康切号与阶梯重试，换模仅由老板显式拍板）；设置页严守 6 个一级入口；SQLite 保持 v1–v11 不可变历史仅允许追加新版本；永久取消预算/花销控制与 Gemini 网页逆向；所有测试严守隔离临时目录、绝不碰真实生产数据。
 
 > 注：下文早期的 M5/M4/M3/M7a 阶段说明作为历史协议与接线契约保留；凡涉及当前产品形态、设置页结构、工具链就绪度、真机验证证据与实操步骤，均以本节「接手速览」、[研发总管交接清单](SUPERVISOR_HANDOFF.md)（面向派司与专属维护小组的偏好、组队建议、避坑与待办速查）、[路线图](ROADMAP.md) 与文末「当前交付状态、实测证据与接手清单」为准（覆盖旧段落中「待补齐 Rust 工具链」「未验真机 Hindsight/Docker」等历史表述）。执行边界见 [架构](ARCHITECTURE.md)，模块归属见 [模块地图](MODULES.md)，来源与边界见 [来源记录](THIRD_PARTY_AND_PROVENANCE.md)。
 
@@ -522,17 +522,15 @@ M7a 只交后端。M7b 在首次引导与「设置 › 模型与渠道」共用�
 ## 当前交付状态、实测证据与接手清单（2026-12-22）
 
 ### 1. 发布与分支状态
-- **本地主线**：`main` 分支已完成 M1–M14、Phase 1–4、真机整改、专员真实 Git `worktree` 协作、专属密码箱/独立工作邮箱、应用自重启续跑、新一代多智能体架构、全面接管升级、Orca 桌面指令台重塑与五路引擎齐平、监督状态机换模/老板拍板闭环与全引擎防打转看门狗、桌面级全工作台右键菜单与小组增改删、全对话常显底栏复制/引用、侧栏极简原生单行话题树，以及看门狗休眠防误杀/流式续心跳/单聊无孤儿工单与极简建组预配卡（仅配模型思考 + 默认 29 项全常用工具），与远端 `origin/main` 同步。
-- **数据库与隔离红线**：SQLite 为不可变 `v9`（v1–v9 历史校验和零改动）；`node_modules/@earendil-works/*` 零修改；仅 `packages/pi-adapter/src/*.ts` 允许导入 Pi SDK；零新增运行期 npm/Cargo 依赖；全仓 577 文件均 ≤ 600 行、零 `any`、零 `dangerouslySetInnerHTML`、零原生 `<select>`、设置严守 6 个一级入口、零遗留产品标识。
+- **本地主线**：`main` 分支已完成 **PiOS 四阶段全链路彻底改造（阶段 1–4 前后端与 Rust 桌面外壳全部收口）**，本地检查点已完备，待获准后执行离线打包原子替换 `/Applications/PiOS.app`、真机在线多 Agent 实战大考并推送 `origin/main`。
+- **数据库与隔离红线**：SQLite 为不可变 `v11`（v1–v11 历史校验和零改动，含 v10 组长直聊任务触发器与 v11 `department_memories` STRICT 表）；`node_modules/@earendil-works/*` 零修改；仅 `packages/pi-adapter/src/*.ts` 允许导入 Pi SDK；零新增运行期 npm/Cargo 依赖；全仓 610 文件均 ≤ 600 行、零 `any`、零 `dangerouslySetInnerHTML`、零原生 `<select>`、设置严守 6 个一级入口、零遗留产品标识；彻底移除模型私自换模入口。
 
 ### 2. 已验证项与实测证据
 - **全量离线自动化门禁（Node `v24.20.0`、`PIOS_OFFLINE=1`）**：
-  - `npm run build -w @pios/console`（首屏 `460.87 kB` / gzip `144.50 kB`，**0 条 >500 kB 告警**）、`npm run stage:desktop`（`1.0.0-m1.1 v24.20.0`，`runtime/node_modules/` **0 符号链接**）、`npm run check:static`（577 文件）、`npm run check:isolation`（572 文件；19 签名；10 禁用端口）、`npm run typecheck`、`git diff --check` 全绿。
-  - `PIOS_OFFLINE=1 npm test`：**611 / 611 通过**（0 失败、0 跳过；含单聊无孤儿工单与休眠防误杀/流式续心跳、极简建组预配卡与默认 29 项全常用工具、`department.update`、桌面级右键菜单与小组管理、全对话常显底栏/同步剪贴板复制/引用、侧栏极简内联话题树、监督换模与老板一键恢复、全引擎防打转/震荡/滑窗/40 步跨步轮询/变形只读 bash 重复度坍塌与单聊/任务 20 分钟活跃时长看门狗、审批超 150s 恢复防误杀、小组专属目录、助理电脑自启开关及前端全量回归）。
-  - Rust 离线门禁（`apps/desktop/src-tauri`）：`cargo test --offline` **17 / 17 通过**、`cargo clippy --all-targets --offline -- -D warnings` **0 警告**。
-- **前端无头 Chrome 视觉与交互实测（1440px 深/浅色 + 390px 窄屏）**：
-  - 覆盖三栏工作台、极简新建小组弹窗（511px 紧凑高度、零主区工具勾选框、视口自适应 `position: fixed` `ModelPickerPopover` 零裁切与点击不误关弹窗、模板胶囊主副标零截断、组长与成员选模框右缘笔直对齐、默认折叠高级设置与 29 项全常用工具）、侧栏极简 28px 单行内联话题树、小组折叠/右键删除、消息常显底栏精确到秒与划选右键复制、右栏「助理电脑」停机零互传框、设置自启开关、双列模型浮层、并排分屏、成员直聊与浅深色双主题，**0 控制台报错、0 页面异常、0 横向溢出、0 原生 `<select>`**。
-- **本机 `/Applications/PiOS.app` 真机故障注入与全链路实测（SHA-256 `fef255fe...`）**：已真机实测通过 4 项新闭环（事后完整还原数据库零残留）：1) `desktop.autostart` 默认关闭与开关持久化；2) 小组专属工作区直聊实读该目录 `AGENTS.md` 暗标与 `pi.ls` 文件列表；3) **真实故障注入状态机自愈**（专员绑定回环 500 故障通道命中 3 次失败 → 自动开 `run_failed` 工单唤醒组长 → 组长实调 `task.switch_model` 切至 `dengdengyun/gpt-6.3-astra` 解单重试 → 第 2 次尝试成功交付并通过组长复核）；4) **真实老板一键恢复**（组长遇故障 → `incident.owner.resolve` 消警 + `task.owner.retry` 切健康模型并实跑成功）；同时沿承此前 6 大套件与独立分流实测通过结论。
+  - `npm run build -w @pios/console`（首屏 `472.59 kB` / gzip `148.45 kB`，`WorktreeGitPanel` 懒分片 `7.07 kB`，**0 条 >500 kB 告警**）、`npm run stage:desktop`（`1.0.0-m1.1 v24.20.0`，`runtime/node_modules/` **0 符号链接**）、`npm run check:static`（610 文件）、`npm run check:isolation`（605 文件；19 签名；10 禁用端口）、`npm run typecheck`、`git diff --check` 全绿。
+  - `PIOS_OFFLINE=1 npm test`：**658 / 658 通过**（0 失败、0 跳过；完整覆盖四阶段改造：多小组协同闭环与永久交付卡、长任务耐力/阶梯重试/同渠道同模型切号/禁私自换模/重启自动续跑、v11 专属小组记忆与对话/结项自动沉淀/任务召回/前台↔大脑互通/异步回醒/内置浏览器重构/全角色统一 MCP 与目录技能、Owner `worktree.*` Git 检视合并回滚/`memory.department.*` 管理/真模型驱动复盘，以及前端并发 IPC 降载/断线重同步/跨话题全局进度板/浏览器接管横幅/侧栏文件搜索/改版跳转/Git 与小组记忆面板全量回归）。
+  - Rust 离线门禁（`apps/desktop/src-tauri`）：`cargo test --offline` **28 / 28 通过**、`cargo clippy --all-targets --offline -- -D warnings` **0 警告**（含侧车崩溃指数退避自拉起与脱敏 stderr 日志落盘）。
+- **未验证项（诚实标注）**：四阶段改造代码刚在离线双门禁下全绿收口，**尚未完成新包真机在线多 Agent 实战大考与本机 `/Applications/PiOS.app` 换装**；原生 macOS WKWebView 手点系统弹窗、外网飞书/Telegram 实发、Windows/Linux 实机与 Apple Developer 公证同样未验。
 
 ### 3. 未验证边界与后续待办
 - **尚未验证**：真实 macOS WKWebView 手点系统选目录/保存/隐私跳转弹窗、本机麦克风实录转写、未在本机登录的付费 CLI 在线长会话、飞书/Telegram 外网实发、Windows/Linux 实机、Apple Developer 正式签名与公证。完整路线图与永久取消项见 [ROADMAP.md](ROADMAP.md)。

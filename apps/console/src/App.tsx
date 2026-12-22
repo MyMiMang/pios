@@ -228,6 +228,8 @@ export function App() {
             onSearchMemory={app.learning.searchHostMemory}
             onPromoteMemory={app.learning.promoteHostMemory}
             onRevokeMemory={app.learning.revokeHostMemory}
+            onListDepartmentMemories={app.learning.listDepartmentMemories}
+            onRevokeDepartmentMemory={app.learning.revokeDepartmentMemory}
             hiddenArchivedCount={ctx.hiddenArchivedCount}
             onRestoreHiddenArchivedDepts={ctx.restoreHiddenArchivedDepts}
           />
@@ -516,6 +518,7 @@ export function App() {
                   onHostTakeover={roleId => void app.takeoverHostBrowser(roleId)}
                   onHostRelease={roleId => void app.releaseHostBrowser(roleId)}
                   onFetchBrowserFrame={app.toolsAdmin.getBrowserFrame}
+                  worktrees={app.coordination}
                 />
               </Suspense>
             )}

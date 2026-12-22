@@ -1,11 +1,15 @@
 import { isImeEvent } from "../utils/ime.ts";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { MemoryId, MemoryPartition, MemoryView, ModelRef, PrivateScope, ProxyProfile } from "@pios/contracts";
+import type {
+  DepartmentId, DepartmentMemoryView, DepartmentView, MemoryId, MemoryPartition, MemoryView,
+  ModelRef, PrivateScope, ProxyProfile,
+} from "@pios/contracts";
 import {
   formatMemoryLayerLabel, formatShortDateTime, type PrivateScopeOption,
 } from "../api/learning-format.ts";
 import type { ConsoleSettings } from "../api/types.ts";
 import type { HindsightActions } from "../state/useHindsightActions.ts";
+import { DepartmentMemoryCard } from "./DepartmentMemoryCard.tsx";
 import { SettingsHindsightCard } from "./SettingsHindsightCard.tsx";
 
 interface SettingsMemoryPanelProps {
@@ -31,6 +35,13 @@ interface SettingsMemoryPanelProps {
     readonly content: string;
   }) => Promise<boolean>;
   readonly onRevokeMemory: (id: MemoryId, expectedRev: number, isPrivateSource?: boolean) => Promise<boolean>;
+  readonly departments?: readonly DepartmentView[] | undefined;
+  readonly onListDepartmentMemories?: ((input?: {
+    readonly departmentId?: DepartmentId;
+    readonly query?: string;
+    readonly limit?: number;
+  }) => Promise<readonly DepartmentMemoryView[] | null>) | undefined;
+  readonly onRevokeDepartmentMemory?: ((id: MemoryId, departmentId: DepartmentId) => Promise<boolean>) | undefined;
   readonly hiddenArchivedCount?: number | undefined;
   readonly onRestoreHiddenArchivedDepts?: (() => void) | undefined;
 }
@@ -50,6 +61,9 @@ export function SettingsMemoryPanel({
   onSearchMemory,
   onPromoteMemory,
   onRevokeMemory,
+  departments = [],
+  onListDepartmentMemories,
+  onRevokeDepartmentMemory,
   hiddenArchivedCount = 0,
   onRestoreHiddenArchivedDepts,
 }: SettingsMemoryPanelProps) {
@@ -367,6 +381,16 @@ export function SettingsMemoryPanel({
               </div>
             )}
           </section>
+
+          {onListDepartmentMemories && onRevokeDepartmentMemory && (
+            <DepartmentMemoryCard
+              departments={departments}
+              memorySyncSeq={memorySyncSeq}
+              busyId={memoryBusyId}
+              onListMemories={onListDepartmentMemories}
+              onRevokeMemory={onRevokeDepartmentMemory}
+            />
+          )}
 
           <details className="fold-steps" data-host-memory-layers="true">
             <summary>了解三层隔离存储说明（本机隔离存储）</summary>

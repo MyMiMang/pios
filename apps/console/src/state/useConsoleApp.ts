@@ -514,6 +514,7 @@ export function useConsoleApp() {
       coordination.refreshWorkProgress(),
       coordination.refreshChatRoutes(),
       coordination.refreshDiagnoses(),
+      coordination.refreshWorktrees(),
       piSession.refreshSegments(),
       piSession.refreshChatApprovals(),
       piSettings.refreshWorkspaceDir(),

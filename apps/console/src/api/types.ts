@@ -1,7 +1,7 @@
 import type {
   ApiDiscoveryInput, ApprovalId, ApprovalKind, ArtifactId, ArtifactPreview, ArtifactSummary,
   BrowserLiveFrame, BrowserSessionView, BrowserTarget, ChannelTestResult, ChatLane, CliChannelKind, CliStatus, CompanyCommand, CompanyKind,
-  CompanySetup, ConsoleSnapshot, DepartmentId, DepartmentView, DiscoveryResult, EventPage,
+  CompanySetup, ConsoleSnapshot, DepartmentId, DepartmentMemoryView, DepartmentView, DiscoveryResult, EventPage,
   DesktopCommand, DesktopExchangeFile, DesktopFileList, DesktopFilePull, DesktopFileRemove, DesktopStatus, DesktopView, EvolutionView, FullAccessState, HindsightPatch, HindsightStatus, HostDriverStatus, Identity, ImportedFileSummary, ImportInput, InboxMessage, McpExtensionView,
   McpProbe, McpToolBinding, MemoryId, MemoryPartition, MemoryView, MessageId, MessageInput,
   MessageResult, MissionId, MissionTree, ModelPick, ModelReceipt, ModelRef, PageSummary,
@@ -376,6 +376,15 @@ export interface ConsoleTransport {
     readonly title: string;
     readonly content: string;
   }): Promise<{ readonly projection: ConsoleProjection; readonly promotion: PromotionView }>;
+  listDepartmentMemories?(input?: {
+    readonly departmentId?: DepartmentId;
+    readonly query?: string;
+    readonly limit?: number;
+  }): Promise<readonly DepartmentMemoryView[]>;
+  revokeDepartmentMemory?(input: {
+    readonly id: MemoryId;
+    readonly departmentId: DepartmentId;
+  }): Promise<Readonly<{ readonly id: MemoryId; readonly departmentId: DepartmentId; readonly revoked: true }>>;
   proposeEvolution?(
     clientId: string,
     proposal: ProposalInput,

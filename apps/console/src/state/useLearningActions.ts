@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from "react";
 import type {
-  CompanyKind, MemoryId, MemoryPartition, MemoryView, PrivateScope, ProposalId, ProposalInput,
+  CompanyKind, DepartmentId, DepartmentMemoryView, MemoryId, MemoryPartition, MemoryView,
+  PrivateScope, ProposalId, ProposalInput,
 } from "@pios/contracts";
 import { isConsoleApiError } from "../api/ipc-errors.ts";
 import { buildAutoRuleTitle } from "../api/learning-format.ts";
@@ -170,6 +171,39 @@ export function useLearningActions({
     }
   }, [transport, setData, syncSelectionDefaults, bumpMemorySync, showToast, handleApiError]);
 
+  const listDepartmentMemories = useCallback(async (input?: {
+    readonly departmentId?: DepartmentId;
+    readonly query?: string;
+    readonly limit?: number;
+  }): Promise<readonly DepartmentMemoryView[] | null> => {
+    if (!transport?.listDepartmentMemories) return null;
+    try {
+      return await transport.listDepartmentMemories(input);
+    } catch (err) {
+      await handleApiError(err);
+      return null;
+    }
+  }, [transport, handleApiError]);
+
+  const revokeDepartmentMemory = useCallback(async (
+    id: MemoryId,
+    departmentId: DepartmentId,
+  ): Promise<boolean> => {
+    if (!transport?.revokeDepartmentMemory) return false;
+    setRuleBusyId(id);
+    try {
+      await transport.revokeDepartmentMemory({ id, departmentId });
+      bumpMemorySync();
+      showToast("已撤销该小组长期记忆，后续任务不再召回");
+      return true;
+    } catch (err) {
+      await handleApiError(err);
+      return false;
+    } finally {
+      setRuleBusyId(null);
+    }
+  }, [transport, bumpMemorySync, showToast, handleApiError]);
+
   const submitProposal = useCallback(async (proposal: ProposalInput): Promise<boolean> => {
     if (!transport?.proposeEvolution) return false;
     const key = JSON.stringify(proposal);
@@ -300,6 +334,8 @@ export function useLearningActions({
     revokeHostMemory,
     searchHostMemory,
     promoteHostMemory,
+    listDepartmentMemories,
+    revokeDepartmentMemory,
     submitProposal,
     verifyProposal,
     startProposalTrial,

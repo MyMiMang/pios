@@ -1,6 +1,6 @@
 import type {
-  CompanyKind, ConsoleSnapshot, EvidenceSummary, EvolutionProposal, LearningCheck,
-  MemoryPartition, MissionTree, ProposalView,
+  CompanyKind, ConsoleSnapshot, DepartmentMemorySource, EvidenceSummary, EvolutionProposal,
+  LearningCheck, MemoryPartition, MissionTree, ProposalView,
 } from "@pios/contracts";
 
 export interface PrivateScopeOption {
@@ -85,6 +85,15 @@ export function formatMemoryLayerLabel(scope: MemoryPartition): {
     return { label: "脱敏共享经验", tone: "ok" };
   }
   return { label: "小组私有核对", tone: "warn" };
+}
+
+export function formatDepartmentMemorySource(source: DepartmentMemorySource): {
+  readonly label: string;
+  readonly tone: "accent" | "ok" | "muted";
+} {
+  if (source === "auto_chat") return { label: "对话自动沉淀", tone: "accent" };
+  if (source === "auto_mission") return { label: "结项自动沉淀", tone: "ok" };
+  return { label: "成员主动记下", tone: "muted" };
 }
 
 export function formatProposalStatusInfo(p: ProposalView): {

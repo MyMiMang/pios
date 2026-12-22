@@ -6,6 +6,7 @@ import type {
 import type { ChatHistoryEntry } from "../api/coordination-client.ts";
 import { isConsoleApiError } from "../api/ipc-errors.ts";
 import type { ConsoleTransport, ToolTraceEntry } from "../api/types.ts";
+import { useWorktreeActions } from "./useWorktreeActions.ts";
 
 interface UseCoordinationStateParams {
   readonly transport: ConsoleTransport | null;
@@ -143,6 +144,13 @@ export function useCoordinationState({
   const [diagnoses, setDiagnoses] = useState<readonly Diagnosis[]>([]);
   const [diagnosisBusyId, setDiagnosisBusyId] = useState<string | null>(null);
   const [escalationBusyId, setEscalationBusyId] = useState<string | null>(null);
+  const worktreeActions = useWorktreeActions({
+    coord,
+    initialized,
+    showToast,
+    handleApiError,
+    onRefreshProjection,
+  });
   const activeSegmentRef = useRef<SegmentId | null>(segmentId);
   const workReqIdRef = useRef(0);
   const workEpochRef = useRef(0);
@@ -425,6 +433,12 @@ export function useCoordinationState({
     ownerRetryTask,
     ownerResolveIncident,
     loadAgentHistory,
+    worktrees: worktreeActions.worktrees,
+    worktreeBusyId: worktreeActions.worktreeBusyId,
+    refreshWorktrees: worktreeActions.refreshWorktrees,
+    loadWorktreeDiff: worktreeActions.loadWorktreeDiff,
+    mergeWorktree: worktreeActions.mergeWorktree,
+    rollbackWorktree: worktreeActions.rollbackWorktree,
   }), [
     toolTraces,
     workProgress,
@@ -449,6 +463,7 @@ export function useCoordinationState({
     ownerRetryTask,
     ownerResolveIncident,
     loadAgentHistory,
+    worktreeActions,
   ]);
 }
 
