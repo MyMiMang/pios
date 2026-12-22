@@ -292,6 +292,7 @@ test("buildArtifactShowcase builds version lineage, review evidence, criteria, a
   const latestModel = buildArtifactShowcase(v3, projection);
   assert.equal(latestModel.verification.label, "内部已复核");
   assert.equal(latestModel.hashShort, "abcdef123456");
+  assert.equal(latestModel.hashFull, "abcdef1234567890fedc");
   assert.equal(latestModel.producerLabel, "前端开发工程师");
   assert.equal(latestModel.projectTitle, "春季发布会成果包");
   assert.equal(latestModel.isViewingHistory, false);
@@ -338,10 +339,16 @@ test("FilesView SSR renders read-only showcase without any blocking owner accept
 
   assert.match(activeHtml, /data-artifact-showcase="art-v3"/);
   assert.match(activeHtml, /data-showcase-verification="peer_reviewed"/);
+  assert.match(activeHtml, /data-showcase-toggle="true"[^>]*aria-expanded="false"/);
+  assert.match(activeHtml, /data-showcase-drawer="true"[^>]*hidden=""/);
   assert.match(activeHtml, /内部已复核/);
-  assert.match(activeHtml, /校验码 abcdef123456/);
-  assert.match(activeHtml, /产出：前端开发工程师/);
+  assert.match(activeHtml, /data-showcase-hash="abcdef123456"/);
+  assert.match(activeHtml, /abcdef1234567890fedc/);
+  assert.match(activeHtml, /data-showcase-copy-hash="true"/);
+  assert.match(activeHtml, /前端开发工程师/);
+  assert.match(activeHtml, /data-showcase-reviews="true"/);
   assert.match(activeHtml, /组长复核通过，逻辑与排期全部对齐/);
+  assert.match(activeHtml, /data-showcase-criteria="true"/);
   assert.match(activeHtml, /正文结构清晰无遗漏/);
   assert.match(activeHtml, /data-showcase-versions="true"/);
   assert.match(activeHtml, /第 1 版/);
@@ -349,7 +356,7 @@ test("FilesView SSR renders read-only showcase without any blocking owner accept
   assert.match(activeHtml, /第 3 版/);
   assert.match(activeHtml, /查看前后版本对比（第 3 版）/);
   assert.match(activeHtml, /导出保存到本地/);
-  assert.match(activeHtml, /直接回「聊天」告诉派司即可/);
+  assert.doesNotMatch(activeHtml, /直接回「聊天」告诉派司即可|showcase-foot-note|showcase-card|showcase-evidence/);
   assert.doesNotMatch(activeHtml, /data-showcase-history-notice="true"/);
   assert.doesNotMatch(activeHtml, /确认验收|验收通过|打回|dangerouslySetInnerHTML|<select\b/);
 

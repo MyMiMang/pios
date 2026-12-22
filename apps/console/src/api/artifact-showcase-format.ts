@@ -47,6 +47,7 @@ export interface ArtifactShowcaseModel {
   readonly kindLabel: string;
   readonly sizeLabel: string;
   readonly hashShort: string;
+  readonly hashFull: string;
   readonly createdAtLabel: string;
   readonly verification: ShowcaseVerificationBadge;
   readonly producerLabel: string;
@@ -292,6 +293,7 @@ export function buildArtifactShowcase(
     kindLabel: selected.kind === "deliverable" ? "正式交付" : "过程草稿",
     sizeLabel: formatFileSize(selected.sizeBytes),
     hashShort: cleanHash ? cleanHash.slice(0, 12) : "—",
+    hashFull: cleanHash,
     createdAtLabel: selected.createdAt ? formatShortDateTime(selected.createdAt) : (detail?.updatedAt ?? ""),
     verification: formatVerificationBadge(selected.verificationLevel),
     producerLabel: resolveProducerLabel({

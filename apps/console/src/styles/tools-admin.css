@@ -91,12 +91,9 @@
 }
 
 .doc-preview-card {
-  border: 1px solid var(--border-hairline);
-  border-radius: var(--r-md);
-  background: var(--bg-canvas);
-  overflow: hidden;
   display: flex;
   flex-direction: column;
+  min-width: 0;
 }
 .doc-preview-bar {
   display: flex;
@@ -104,25 +101,24 @@
   justify-content: space-between;
   gap: 8px;
   flex-wrap: wrap;
-  padding: 9px 13px;
+  padding: 6px 0 8px;
   border-bottom: 1px solid var(--border-hairline);
-  background: var(--bg-soft);
-  font-size: 12px;
-  color: var(--text-secondary);
+  font-size: 11.5px;
+  color: var(--text-tertiary);
 }
 .doc-preview-pre {
   margin: 0;
-  padding: 14px 16px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  padding: 14px 0;
+  font-family: var(--font-mono);
   font-size: 13px;
   line-height: 1.65;
   color: var(--text-primary);
   white-space: pre-wrap;
   word-break: break-word;
   overflow-wrap: anywhere;
-  max-height: 520px;
+  max-height: 560px;
   overflow-y: auto;
-  background: var(--bg-surface);
+  background: transparent;
 }
 .doc-preview-pre.compact {
   max-height: 260px;
@@ -263,27 +259,28 @@
 .files-seg-bar {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px;
-  padding: 4px;
-  border-radius: var(--r-md);
+  gap: 2px;
+  padding: 3px;
+  border-radius: 8px;
   background: var(--bg-soft);
-  border: 1px solid var(--border-hairline);
 }
 .files-seg-btn {
-  border: 1px solid transparent;
+  border: none;
   background: transparent;
-  border-radius: var(--r-sm);
-  padding: 7px 10px;
-  font-size: 12.5px;
-  font-weight: 600;
+  border-radius: 6px;
+  padding: 6px 8px;
+  font-size: 12px;
+  font-weight: 550;
   color: var(--text-secondary);
   cursor: pointer;
-  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+  transition: background-color var(--dur-fast) var(--ease-snappy), color var(--dur-fast) var(--ease-snappy);
+}
+.files-seg-btn:hover {
+  color: var(--text-primary);
 }
 .files-seg-btn[aria-selected="true"] {
   background: var(--bg-surface);
   color: var(--text-primary);
-  border-color: var(--border-hairline);
   box-shadow: var(--shadow-xs);
 }
 
