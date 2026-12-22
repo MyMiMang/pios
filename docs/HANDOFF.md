@@ -522,15 +522,19 @@ M7a 只交后端。M7b 在首次引导与「设置 › 模型与渠道」共用�
 ## 当前交付状态、实测证据与接手清单（2026-12-22）
 
 ### 1. 发布与分支状态
-- **本地主线**：`main` 分支已完成 **PiOS 四阶段全链路彻底改造（阶段 1–4 前后端与 Rust 桌面外壳全部收口）**，本地检查点已完备，待获准后执行离线打包原子替换 `/Applications/PiOS.app`、真机在线多 Agent 实战大考并推送 `origin/main`。
-- **数据库与隔离红线**：SQLite 为不可变 `v11`（v1–v11 历史校验和零改动，含 v10 组长直聊任务触发器与 v11 `department_memories` STRICT 表）；`node_modules/@earendil-works/*` 零修改；仅 `packages/pi-adapter/src/*.ts` 允许导入 Pi SDK；零新增运行期 npm/Cargo 依赖；全仓 610 文件均 ≤ 600 行、零 `any`、零 `dangerouslySetInnerHTML`、零原生 `<select>`、设置严守 6 个一级入口、零遗留产品标识；彻底移除模型私自换模入口。
+- **本地与远端主线**：`main` 分支已完成 **PiOS 四阶段全链路彻底改造 + 真机实战热修 + 完全权限跨软件只读解耦改造**，并已离线重打包原子替换本机 `/Applications/PiOS.app`（`runtime` 零符号链接）、完成实机验证后同步推送 `origin/main`。
+- **完全权限跨软件只读解耦（方案 1 定案）**：拆出 `packages/pi-adapter/src/pi-tools-guard.ts`（登记于 `scripts/stage-desktop.mjs`），将「PiOS 自身软件运行隔离」与「用户开启完全权限（`fullAccess=true`）后的跨软件只读能力」彻底解耦——开启完全权限后可读写本机项目与非受保护目录、复用 Git/SSH 登录态，并**只读查看本机任意软件的数据目录、工作区、普通配置、会话记录（含 `.pi`/`.agents`/`.claude`/`.codex`/`.gemini` 及其他桌面应用目录）与数据库**（支持 `sqlite3 -readonly`/`mode=ro` 含 `-markdown`/`.headers`/`.mode`/`.timeout`）；同时严守两条真底线：① 明文密钥与系统凭据（含应用数据/点工具目录下的 `auth.json`/`credentials.json`/`tokens.json`/`models-store.json`/`models.json`/`master.key`/`credentials.enc`/`antigravity-oauth-token`/`mcp-auth.json` 等）读写双禁并在目录浏览中自动隐藏；② PiOS 自身运行核心数据（除 `workspace`/`pi-tmp` 外）读写双禁，其他软件活跃数据库（`*.db`/`*.sqlite*` 及 `-wal`/`-shm`/`-journal`）允许只读、严禁写入/删除/危险点命令；标准模式（`fullAccess=false`）100% 保持原工作区严格隔离。同步更新 `apps/desktop/{brief,chat-tools,host,mcp-bridge-tools}.ts` 与前端 4 处权限说明文案。
+- **数据库与隔离红线**：SQLite 为不可变 `v11`（v1–v11 历史校验和零改动，含 v10 组长直聊任务触发器与 v11 `department_memories` STRICT 表）；`node_modules/@earendil-works/*` 零修改；仅 `packages/pi-adapter/src/*.ts` 允许导入 Pi SDK；零新增运行期 npm/Cargo 依赖；全仓受检文件均 ≤ 600 行、零 `any`、零 `dangerouslySetInnerHTML`、零原生 `<select>`、设置严守 6 个一级入口、零遗留产品标识；彻底移除模型私自换模入口。
 
 ### 2. 已验证项与实测证据
 - **全量离线自动化门禁（Node `v24.20.0`、`PIOS_OFFLINE=1`）**：
-  - `npm run build -w @pios/console`（首屏 `472.59 kB` / gzip `148.45 kB`，`WorktreeGitPanel` 懒分片 `7.07 kB`，**0 条 >500 kB 告警**）、`npm run stage:desktop`（`1.0.0-m1.1 v24.20.0`，`runtime/node_modules/` **0 符号链接**）、`npm run check:static`（610 文件）、`npm run check:isolation`（605 文件；19 签名；10 禁用端口）、`npm run typecheck`、`git diff --check` 全绿。
-  - `PIOS_OFFLINE=1 npm test`：**658 / 658 通过**（0 失败、0 跳过；完整覆盖四阶段改造：多小组协同闭环与永久交付卡、长任务耐力/阶梯重试/同渠道同模型切号/禁私自换模/重启自动续跑、v11 专属小组记忆与对话/结项自动沉淀/任务召回/前台↔大脑互通/异步回醒/内置浏览器重构/全角色统一 MCP 与目录技能、Owner `worktree.*` Git 检视合并回滚/`memory.department.*` 管理/真模型驱动复盘，以及前端并发 IPC 降载/断线重同步/跨话题全局进度板/浏览器接管横幅/侧栏文件搜索/改版跳转/Git 与小组记忆面板全量回归）。
-  - Rust 离线门禁（`apps/desktop/src-tauri`）：`cargo test --offline` **28 / 28 通过**、`cargo clippy --all-targets --offline -- -D warnings` **0 警告**（含侧车崩溃指数退避自拉起与脱敏 stderr 日志落盘）。
-- **未验证项（诚实标注）**：四阶段改造代码刚在离线双门禁下全绿收口，**尚未完成新包真机在线多 Agent 实战大考与本机 `/Applications/PiOS.app` 换装**；原生 macOS WKWebView 手点系统弹窗、外网飞书/Telegram 实发、Windows/Linux 实机与 Apple Developer 公证同样未验。
+  - `npm run build -w @pios/console`（首屏 `472.59 kB` / gzip `148.44 kB`，**0 条 >500 kB 告警**）、`npm run stage:desktop`（`1.0.0-m1.1 v24.20.0`，`runtime` **0 符号链接**）、`npm run check:static`（613 文件）、`npm run check:isolation`（608 文件；19 签名；10 禁用端口）、`npm run typecheck`、`git diff --check` 全绿。
+  - `PIOS_OFFLINE=1 npm test`：**670 / 670 通过**（0 失败、0 跳过；在四阶段全链路回归基础上新增 `test/full-access-cross-app-read.test.ts` 覆盖跨软件读取、隐藏凭据、真实 SQLite WAL 只读查询与写改/危险点命令全拒、PiOS 核心数据保护、MCP 联动及标准模式隔离）。
+  - Rust 离线门禁（`apps/desktop/src-tauri`）：`cargo test --offline` **28 / 28 通过**、`cargo clippy --all-targets --offline -- -D warnings` **0 警告**。
+- **本机 `/Applications/PiOS.app` 实机验收（2026-12-22）**：
+  - 已完成 6 关真机在线全链路大考（健康验活、内置浏览器完全权限浏览、专属小组记忆跨轮召回/隔离/撤销、多小组隔离分支合并回滚、`SIGKILL` 强杀重启零人工自动续跑、真模型复盘）。
+  - 本次换装新版 `/Applications/PiOS.app`（`pios-desktop` SHA-256 `9e1d80fd118c966faebddafb3851929cbd93e1626b4652272274eef1692a645a`，0 符号链接）以干净环境拉起后，`pios-desktop` 与 `sidecar.ts` 双进程存活、`writer.lock` 正常持有、`pios-company.sqlite` `PRAGMA quick_check` 为 `ok`；使用装机包内置运行时实测完全权限跨软件读取本机另一桌面助理工作区/文档/会话目录、只读查询真实运行中 WAL 数据库（表数量准确且原文件体积零改动），同时全部 7 类真实凭据文件、活跃库写/删/点命令逃逸、PiOS 自身核心数据及标准模式越界访问均在执行前被 `protected_path` / `outside_workspace` 精准拦截。
+- **未验证项（诚实标注）**：macOS TCC 隐私受保护目录（如系统邮件/信息/照片）须由用户在系统设置勾选「完全磁盘访问权限」放行；原生 macOS WKWebView 手点系统弹窗、多账号 CLI 在线额度耗尽真实切号、外网飞书/Telegram 实发、Windows/Linux 实机与 Apple Developer 签名公证均未验。
 
 ### 3. 未验证边界与后续待办
 - **尚未验证**：真实 macOS WKWebView 手点系统选目录/保存/隐私跳转弹窗、本机麦克风实录转写、未在本机登录的付费 CLI 在线长会话、飞书/Telegram 外网实发、Windows/Linux 实机、Apple Developer 正式签名与公证。完整路线图与永久取消项见 [ROADMAP.md](ROADMAP.md)。

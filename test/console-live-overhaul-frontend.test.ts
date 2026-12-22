@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { createServer, type ViteDevServer } from "vite";
@@ -396,10 +397,14 @@ test("P2-1 #2: pios-team-plan parses into TeamProvisionDraft, renders inline car
 
 test("P0-2: Full Access copy accurately covers local projects, Git/SSH, host apps, and hard guards", () => {
   assert.match(COVER_TEXT.toolApprovals.help, /本机任意项目与目录/);
+  assert.match(COVER_TEXT.toolApprovals.help, /只读查看本机其他软件目录与数据库/);
   assert.match(COVER_TEXT.toolApprovals.help, /Git\/SSH/);
   assert.match(GUARD_TEXT.secure_input.name, /密码框.*锁屏/);
   assert.match(GUARD_TEXT.credentials.name, /明文密钥/);
   assert.match(GUARD_TEXT.app_isolation.name, /软件自身核心数据/);
+  assert.match(GUARD_TEXT.app_isolation.name, /活跃库防写/);
+  assert.match(GUARD_TEXT.app_isolation.help, /只读查看其他软件目录与数据库/);
+  assert.match(GUARD_TEXT.app_isolation.help, /严禁直接改写运行中软件的活跃数据库/);
 
   const hostCap = formatEngineCapabilityText("hostControl", { available: true, detail: "", reason: null });
   assert.match(hostCap.detail, /完全权限.*操作本机应用/);
@@ -414,9 +419,19 @@ test("P0-2: Full Access copy accurately covers local projects, Git/SSH, host app
     unavailable: [],
   });
   assert.match(faHtml, /可直接读写本机任意项目与目录/);
+  assert.match(faHtml, /只读查看本机其他软件目录与数据库/);
   assert.match(faHtml, /复用本机 Git\/SSH 登录态/);
   assert.match(faHtml, /操作本机应用/);
   assert.match(faHtml, /锁屏与密码框/);
   assert.match(faHtml, /明文密钥/);
   assert.match(faHtml, /软件自身核心数据/);
+  assert.match(faHtml, /软件自身核心数据与运行中数据库防写/);
+  assert.match(faHtml, /软件自身核心数据与活跃库防写红线/);
+
+  const toolsPanelSrc = readFileSync(
+    fileURLToPath(new URL("../apps/console/src/components/SettingsToolsPanel.tsx", import.meta.url)),
+    "utf8",
+  );
+  assert.match(toolsPanelSrc, /只读查看本机其他软件目录与数据库/);
+  assert.match(toolsPanelSrc, /软件自身核心数据与运行中数据库防写/);
 });

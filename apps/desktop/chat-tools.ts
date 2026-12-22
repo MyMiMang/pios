@@ -133,6 +133,7 @@ export function createChatTools(
   ]);
   const chatToolNames = new Set(allChatDefinitions.map(d => d.name));
   const enabledMcp = () => piMcp?.list().some(server => server.enabled) ?? false;
+  const workspaceOptions = () => ({ fullAccess: store.fullAccessState().enabled, writerRoot });
 
   function chatDefinitionsFor(policy: Readonly<{ builtinBrowser: boolean; assistantDesktop: boolean; hostControl: boolean }>,
     options?: Readonly<{ hasAttachments?: boolean; roleKind?: "executive" | "head" | "specialist"; chatLane?: ChatLane }>): readonly ToolDefinition[] {
@@ -168,8 +169,7 @@ export function createChatTools(
       async execute(ctx: RunContext, args: Readonly<Record<string, unknown>>) {
         const tmp = join(writerRoot, "pi-tmp", ctx.execSessionId);
         try {
-          return await spec.execute(resolveSpecialistRoot?.(ctx) ?? ctx.workspaceRoot, args, ctx.abortSignal, tmp,
-            { fullAccess: store.fullAccessState().enabled, writerRoot });
+          return await spec.execute(resolveSpecialistRoot?.(ctx) ?? ctx.workspaceRoot, args, ctx.abortSignal, tmp, workspaceOptions());
         } catch (error) {
           if (ctx.abortSignal.aborted) throw error;
           return formatCaughtToolError(error);
@@ -194,7 +194,7 @@ export function createChatTools(
     if (memoryToolNames.has(name)) return invokeMemoryTool(store, learning, ctx, name, args, invalidate,
       () => requireApproval(run, name, args, ctx.abortSignal));
     if (piMcp && MCP_CHAT_NAMES.has(name)) return invokeMcpBridge(piMcp, name, args, ctx.abortSignal, async action =>
-      (await approvals.gate({ ...action, run, tool: name, signal: ctx.abortSignal })).approved);
+      (await approvals.gate({ ...action, run, tool: name, signal: ctx.abortSignal })).approved, workspaceOptions());
     if (coordination?.names.has(name)) return coordination.invoke(ctx, run, name, args);
     if (EXECUTIVE_TOOL_NAMES.has(name)) {
       if (ctx.role.kind !== "executive") throw new CompanyError("denied", "Executive tool requires executive role");
@@ -514,7 +514,7 @@ export function createChatTools(
 
   return Object.freeze({
     chatDefinitionsFor, get specialistHostTools() {
-      return piMcp && enabledMcp() ? [...specialistHostTools, ...createProjectMcpTools(piMcp)] : specialistHostTools;
+      return piMcp && enabledMcp() ? [...specialistHostTools, ...createProjectMcpTools(piMcp, workspaceOptions)] : specialistHostTools;
     }, hasChatTool: (name: string) => chatToolNames.has(name),
     invokeChatTool, reconcilePolicy, finishRun, close,
   });

@@ -1,4 +1,5 @@
 import type { PiMcpHub } from "../../packages/pi-adapter/src/mcp-hub.ts";
+import { isProtectedLocalReference, type WorkspaceOptions } from "../../packages/pi-adapter/src/pi-tools-guard.ts";
 import { RuntimeError, validateArguments, type Obj, type ToolDefinition, type ToolReply } from "../../packages/runtime/src/index.ts";
 import type { HostTool } from "./tool-definitions.ts";
 import { schema } from "./chat-tools-format.ts";
@@ -12,24 +13,26 @@ export const MCP_CHAT_DEFINITIONS: readonly ToolDefinition[] = Object.freeze([
 ]);
 export const MCP_CHAT_NAMES = new Set(MCP_CHAT_DEFINITIONS.map(tool => tool.name));
 
-const PROTECTED_PATH = /(?:~|\/|\$HOME)(?:\/|\\)?\.(?:ssh|aws|gnupg|pi|agents)|library\/keychains|\/etc\/shadow|\bid_(?:rsa|ed25519|ecdsa)\b|\.env(?:\.[a-z0-9_-]+)?/i;
+const PROTECTED_PATH = /(?:~|\/|\$HOME)(?:\/|\\)?\.(?:ssh|aws|gnupg)|library\/keychains|\/etc\/shadow|\bid_(?:rsa|ed25519|ecdsa)\b|\.env(?:\.[a-z0-9_-]+)?|credentials\.enc|master\.key|antigravity-oauth-token|oauth_creds\.json/i;
+const STANDARD_DOT_PATH = /(?:~|\/|\$HOME)(?:\/|\\)?\.(?:pi|agents)/i;
 const SAFE_FAILURES = new Set([
   "mcp_not_enabled", "invalid_mcp_id", "invalid_mcp_tool", "mcp_tool_not_found", "mcp_outbound_denied", "mcp_config_changed", "offline_only",
 ]);
 const PRIVATE_FIELD = /(?:api[_-]?key|access[_-]?key|password|passwd|token|secret|auth(?:orization)?|cookie|private[_-]?key|credential)|^(?:base64|blob|pem|cert|key|headers|env)$/i;
 const PREVIEW_BYTES = 7_500;
 
-function blockedArgument(value: unknown, depth = 0): boolean {
+function blockedArgument(value: unknown, options?: WorkspaceOptions, depth = 0): boolean {
   if (depth > 12) return true;
-  if (typeof value === "string") return PROTECTED_PATH.test(value);
-  if (Array.isArray(value)) return value.some(item => blockedArgument(item, depth + 1));
-  return value !== null && typeof value === "object" && Object.values(value).some(item => blockedArgument(item, depth + 1));
+  if (typeof value === "string") return PROTECTED_PATH.test(value) ||
+    (!options?.fullAccess && STANDARD_DOT_PATH.test(value)) || isProtectedLocalReference(value, options?.writerRoot);
+  if (value === null || typeof value !== "object") return false;
+  return Object.values(value).some(item => blockedArgument(item, options, depth + 1));
 }
 
-export function mcpArgumentDenial(args: Obj): "forged_identity" | "protected_path" | undefined {
+export function mcpArgumentDenial(args: Obj, options?: WorkspaceOptions): "forged_identity" | "protected_path" | undefined {
   try { validateArguments(args, 0, "third_party"); }
   catch { return "forged_identity"; }
-  return blockedArgument(args) ? "protected_path" : undefined;
+  return blockedArgument(args, options) ? "protected_path" : undefined;
 }
 
 function safeDescription(raw: string) {
@@ -68,17 +71,17 @@ const mcpApproval = ({ serverId, toolName }: Obj) => ({
 });
 
 /** Project calls are approved and recorded by the attempt-bound tool dispatcher before execution. */
-export function createProjectMcpTools(hub: PiMcpHub): HostTool[] {
+export function createProjectMcpTools(hub: PiMcpHub, options: () => WorkspaceOptions): HostTool[] {
   return MCP_CHAT_DEFINITIONS.map(def => ({ ...def,
     authorization: def.name === "pi.mcp.list" ? "read" : (args: Obj) => ({ kind: "tool", action: mcpApproval(args) }),
     async execute(ctx, args) {
-      return (await invokeMcpBridge(hub, def.name, args, ctx.abortSignal, async () => true)).value;
+      return (await invokeMcpBridge(hub, def.name, args, ctx.abortSignal, async () => true, options())).value;
     },
   }));
 }
 
 export async function invokeMcpBridge(hub: PiMcpHub, name: string, args: Obj, signal: AbortSignal,
-  approve: (action: ReturnType<typeof mcpApproval>) => Promise<boolean>): Promise<ToolReply> {
+  approve: (action: ReturnType<typeof mcpApproval>) => Promise<boolean>, options?: WorkspaceOptions): Promise<ToolReply> {
   signal.throwIfAborted();
   const enabled = hub.list().filter(server => server.enabled);
   if (name === "pi.mcp.list") {
@@ -104,7 +107,7 @@ export async function invokeMcpBridge(hub: PiMcpHub, name: string, args: Obj, si
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return denied("invalid_mcp_arguments");
   const params = parsed as Obj;
-  const blocked = mcpArgumentDenial(params);
+  const blocked = mcpArgumentDenial(params, options);
   if (blocked) return denied(blocked);
   if (!await approve(mcpApproval(args))) return denied("owner_denied");
   signal.throwIfAborted();

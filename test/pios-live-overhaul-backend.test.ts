@@ -20,7 +20,6 @@ import { profile } from "./company-support.ts";
 import { api, configure, environment, model, obj, selection, until } from "./runtime-support.ts";
 import { fixture } from "./support.ts";
 import { observe, sendInput } from "../packages/tools/src/cua-observation.ts";
-import { legacy } from "./fixtures/legacy.ts";
 
 const acpProgram = String.raw`
 const { createInterface } = require('node:readline');
@@ -332,7 +331,6 @@ test("full-access file tools accept ordinary directory links while refusing cred
     'ls -la "$HOME/Library/Application Support/PiOS/"',
     "ls -la ~/Library/Application\\ Support/PiOS/profiles",
     'cat "$HOME/Library/Application Support/PiOS/.secrets/runtime.wrap"',
-    `cat "$HOME/Library/Application Support/${legacy.payload.name}/data.db"`,
   ]) {
     await assert.rejects(invoke("pi.bash", { command }), /protected_path/);
   }

@@ -122,7 +122,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
         getMcpConfig: () => piMcp.loadPiMcpConfig(),
         mcpLogPath: piMcp.logPath,
         onMcpToolCall: async (ctx, toolName, args, signal) => {
-          const blocked = mcpArgumentDenial(args);
+          const blocked = mcpArgumentDenial(args, { fullAccess: store.fullAccessState().enabled, writerRoot: writer.root });
           if (blocked) return { allow: false, reason: blocked };
           const liveRun = ctx.runId ? controller?.activeRun(ctx.runId) : undefined;
           if (!liveRun) return { allow: false, reason: "run_not_active" };

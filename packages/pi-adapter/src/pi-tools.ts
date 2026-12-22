@@ -1,8 +1,8 @@
 import { spawn } from "node:child_process";
-import { constants as fsConstants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { constants as fsConstants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { access as fsAccess, mkdir as fsMkdir, readFile as fsReadFile, writeFile as fsWriteFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { isUtf8 } from "node:buffer";
 import {
   createBashToolDefinition, createEditToolDefinition, createFindToolDefinition, createGrepToolDefinition,
@@ -10,8 +10,8 @@ import {
   type BashOperations, type EditOperations, type FindOperations, type LsOperations, type ReadOperations,
   type ToolDefinition, type WriteOperations,
 } from "@earendil-works/pi-coding-agent";
-import { assertCleanSyntax, below, isForeignProductName, verifyChain } from "../../platform/src/index.ts";
 import { RuntimeError, type Obj } from "../../runtime/src/index.ts";
+import { guardBashCommand, guardFullPath, guardWorkspacePath, type WorkspaceOptions } from "./pi-tools-guard.ts";
 
 const MAX_READ_BYTES = 2 * 1024 * 1024;
 const MAX_WRITE_BYTES = 1 * 1024 * 1024;
@@ -19,19 +19,7 @@ const MAX_BASH_OUTPUT_BYTES = 262_144;
 const DEFAULT_BASH_TIMEOUT_SEC = 60;
 const MAX_BASH_TIMEOUT_SEC = 600;
 
-const BLOCKED_CMD_PATTERNS: readonly RegExp[] = [
-  /(?:~|\/|\$HOME|\$\{HOME\})(?:\/|\\)?\.(?:ssh|aws|gnupg|pi|agents|kube|docker|netrc|npmrc|git-credentials|codex|claude|gemini)\b/i,
-  /(?:^|[\s"'=/\\])(?:id_rsa|id_ed25519|id_ecdsa|authorized_keys|known_hosts|\.env(?:\.[a-z0-9_-]+)?)(?:$|[\s"'/:;])/i,
-  /\/etc\/(?:shadow|master\.passwd|sudoers)/i,
-  /library\/keychains/i,
-  /\bsecurity\s+(?:find-(?:generic|internet)-password|dump-keychain|export)\b/i,
-  /\bprintenv\b|\benv\s*$/i,
-  /(?:runtime-v1\.json|pios-company\.sqlite|writer\.lock|agy-acp|-secrets\.enc|(?:^|[\s"'=/\\])\.secrets(?:$|[\s"'/\\:;]))/i,
-  /(?:application[\s\\]+support|appdata|local)[/\\]+pios(?![/\\]+(?:workspace|pi-tmp)(?:$|[/\\\s"'`;|&]))(?:$|[/\\\s"'`;|&])/i,
-];
-
 export type PiWorkspaceToolName = "pi.read" | "pi.write" | "pi.edit" | "pi.grep" | "pi.find" | "pi.ls" | "pi.bash";
-type WorkspaceOptions = Readonly<{ fullAccess?: boolean; writerRoot?: string }>;
 
 export type PiWorkspaceToolSpec = Readonly<{
   name: PiWorkspaceToolName;
@@ -41,143 +29,6 @@ export type PiWorkspaceToolSpec = Readonly<{
   execute(boundRoot: string, args: Readonly<Record<string, unknown>>, signal: AbortSignal, isolatedTmp: string,
     options?: WorkspaceOptions): Promise<unknown>;
 }>;
-
-const BLOCKED_WORKSPACE_DIRS = new Set([
-  ".ssh", ".aws", ".gnupg", ".kube", ".docker", ".pi", ".agents", ".codex", ".claude", ".gemini",
-  "keychains", ".password-store", ".git-credentials",
-]);
-const BLOCKED_WORKSPACE_FILES = new Set([
-  ".env", ".npmrc", ".netrc", ".git-credentials", ".vault-token", "known_hosts", "authorized_keys",
-  "application_default_credentials.json",
-]);
-
-function cleanRel(root: string, absTarget: string, allowRoot: boolean): string {
-  const rel = relative(root, absTarget);
-  if (!rel) {
-    if (allowRoot) return "";
-    throw new RuntimeError("protected_path", "denied");
-  }
-  if (isAbsolute(rel) || rel === ".." || rel.startsWith(".." + "/") || rel.startsWith(".." + "\\")) {
-    throw new RuntimeError("outside_workspace", "denied");
-  }
-  const posixRel = rel.split("\\").join("/");
-  try {
-    assertCleanSyntax(posixRel, process.platform === "win32");
-  } catch {
-    throw new RuntimeError("protected_path", "denied");
-  }
-  const parts = posixRel.split("/");
-  for (let i = 0; i < parts.length; i++) {
-    const part = parts[i]!;
-    const f = part.normalize("NFKC").toLowerCase();
-    const isLeaf = i === parts.length - 1;
-    if (isForeignProductName(part) || BLOCKED_WORKSPACE_DIRS.has(f)) {
-      throw new RuntimeError("protected_path", "denied");
-    }
-    if (f === ".env" || f.startsWith(".env.") || BLOCKED_WORKSPACE_FILES.has(f) ||
-      /^id_(?:rsa|ed25519|ecdsa)$/.test(f) || (isLeaf && /\.(?:pem|pfx|p12|key)$/.test(f))) {
-      throw new RuntimeError("protected_path", "denied");
-    }
-  }
-  return posixRel;
-}
-
-const FULL_PROTECTED_DIRS = new Set([
-  ".ssh", ".aws", ".gnupg", ".kube", ".docker", ".password-store", ".pi", ".agents", "keychains",
-]);
-const foldPath = (path: string) => path.normalize("NFKC").toLowerCase();
-
-function protectedWriterRoots(writerRoot: string): string[] {
-  const abs = resolve(writerRoot);
-  return [abs, ...(existsSync(abs) ? [realpathSync.native(abs)] : [])].map(foldPath);
-}
-const WRITER_PUBLIC_DIRS = new Set(["workspace", "pi-tmp"]);
-function isProtectedWriterPath(path: string, roots: readonly string[]): boolean {
-  const target = foldPath(resolve(path));
-  return roots.some(base => target === base || (below(base, target) && !WRITER_PUBLIC_DIRS.has(relative(base, target).split(sep)[0] ?? "")));
-}
-function isProtectedForeignPath(path: string): boolean {
-  const abs = resolve(path), segs = abs.slice(parse(abs).root.length).split(sep).filter(Boolean);
-  const leaf = foldPath(segs.at(-1) ?? "");
-  return segs.some(isForeignProductName) && /^(?:(?:auth|credentials|tokens)\.json|data\.db(?:-(?:wal|shm))?)$/.test(leaf);
-}
-function guardFullPath(root: string, candidate: string, allowRoot: boolean, writable: boolean, writerRoot?: string): string {
-  try {
-    const expanded = /^~(?:[\\/]|$)/.test(candidate) ? join(homedir(), candidate.slice(1)) : candidate;
-    const abs = resolve(root, expanded);
-    const volume = parse(abs).root;
-    if (abs === volume && !allowRoot) throw new Error("Expected a file");
-    assertCleanSyntax(abs, process.platform === "win32");
-    const parts = abs.slice(volume.length).split(sep).filter(Boolean);
-    const protectedRoots = writerRoot ? protectedWriterRoots(writerRoot) : [];
-    function assertAllowed(path: string) {
-      const segments = path.slice(parse(path).root.length).split(sep).filter(Boolean);
-      const names = segments.map(foldPath);
-      const leaf = names.at(-1) ?? "";
-      const foreign = segments.some(isForeignProductName);
-      if (names.some((name, i) => FULL_PROTECTED_DIRS.has(name) || BLOCKED_WORKSPACE_FILES.has(name) ||
-        name.startsWith(".env.") || /^id_(?:rsa|ed25519|ecdsa)$/.test(name) ||
-        (names[i - 1] === "etc" && /^(?:shadow|master\.passwd|sudoers)$/.test(name))) ||
-        /\.(?:pem|pfx|p12|key)$/.test(leaf) || (foreign && /^(?:auth|credentials|tokens)\.json$/.test(leaf))) {
-        throw new Error("Protected name");
-      }
-      if (foreign && /^data\.db(?:-(?:wal|shm))?$/.test(leaf)) throw new Error("Protected database");
-      if (isProtectedWriterPath(path, protectedRoots)) throw new Error("Protected runtime");
-    }
-    assertAllowed(abs);
-    let real = volume;
-    for (const [i, part] of parts.entries()) {
-      const next = join(real, part);
-      const entry = lstatSync(next, { throwIfNoEntry: false });
-      if (!entry) {
-        real = join(real, ...parts.slice(i));
-        break;
-      }
-      real = entry.isSymbolicLink() ? realpathSync.native(next) : next;
-      if (entry.isSymbolicLink()) {
-        assertAllowed(join(real, ...parts.slice(i + 1)));
-      }
-      const st = entry.isSymbolicLink() ? lstatSync(real) : entry;
-      if (!st.isDirectory() && (i !== parts.length - 1 || !st.isFile() || (writable && st.nlink !== 1))) {
-        throw new Error("Link or special file denied");
-      }
-    }
-    assertAllowed(real);
-    return real;
-  } catch {
-    throw new RuntimeError("protected_path", "denied");
-  }
-}
-
-function guardWorkspacePath(root: string, candidate: string, allowRoot = false, writable = false, options?: WorkspaceOptions): string {
-  if (options?.fullAccess) return guardFullPath(root, candidate, allowRoot, writable, options.writerRoot);
-  verifyChain(root);
-  const abs = isAbsolute(candidate) ? resolve(candidate) : resolve(root, candidate);
-  if (!allowRoot && abs === root) throw new RuntimeError("outside_workspace", "denied");
-  if (abs !== root && !below(root, abs)) throw new RuntimeError("outside_workspace", "denied");
-  const posixRel = cleanRel(root, abs, allowRoot);
-  try {
-    if (posixRel) {
-      let current = root;
-      for (const part of posixRel.split("/")) {
-        current = resolve(current, part);
-        const st = lstatSync(current, { throwIfNoEntry: false });
-        if (!st) break;
-        if (st.isSymbolicLink()) throw new Error("Symlink denied");
-        if (current !== abs && !st.isDirectory()) throw new Error("Not a directory");
-        if (current === abs && st.isFile() && writable && st.nlink !== 1) throw new Error("Hardlink write denied");
-      }
-      if (existsSync(abs)) {
-        const realRoot = realpathSync.native(root);
-        const realAbs = realpathSync.native(abs);
-        if (realAbs !== realRoot && !below(realRoot, realAbs)) throw new Error("Outside workspace");
-      }
-    }
-  } catch {
-    throw new RuntimeError("protected_path", "denied");
-  }
-  return abs;
-}
 
 function globToRegex(pattern: string): RegExp {
   let out = "^";
@@ -260,25 +111,9 @@ function safeBashEnv(boundRoot: string, isolatedTmp: string, fullAccess = false)
 function createGuardedBashOperations(boundRoot: string, isolatedTmp: string, options?: WorkspaceOptions): BashOperations {
   return {
     async exec(command, cwd, { onData, signal, timeout }) {
-      if (typeof command !== "string" || !command.trim() || command.length > 8192 || command.includes("\0")) {
-        throw new RuntimeError("invalid_command", "bad_request");
-      }
-      for (const blocked of BLOCKED_CMD_PATTERNS) {
-        if (blocked.test(command)) throw new RuntimeError("protected_path", "denied");
-      }
-      try {
-        const roots = options?.writerRoot ? protectedWriterRoots(options.writerRoot) : [];
-        for (const match of command.matchAll(/(?:^|[\s=<>|;&()])(?:"([^"\r\n]+)"|'([^'\r\n]+)'|((?:\\[\s"'=<>|;&()]|[^\s"'=<>|;&()])+))/g)) {
-          const raw = match[1] ?? match[2] ?? (match[3]?.replace(/\\([\s"'=<>|;&()])/g, "$1") ?? "");
-          const path = /^(?:~|\$HOME|\$\{HOME\})(?:[\\/]|$)/.test(raw)
-            ? join(homedir(), raw.replace(/^(?:~|\$HOME|\$\{HOME\})/, "")) : raw;
-          if (isAbsolute(path) && ((roots.length && isProtectedWriterPath(path, roots)) || isProtectedForeignPath(path)))
-            throw new Error("Protected runtime");
-        }
-      } catch {
-        throw new RuntimeError("protected_path", "denied");
-      }
+      if (!options?.fullAccess) guardBashCommand(command, cwd, isolatedTmp, options);
       const checkedCwd = guardWorkspacePath(boundRoot, cwd, true, false, options);
+      if (options?.fullAccess) guardBashCommand(command, checkedCwd, isolatedTmp, options);
       if (signal?.aborted) throw new Error("aborted");
 
       const sec = timeout !== undefined && Number.isFinite(timeout) && timeout > 0
@@ -375,7 +210,7 @@ export function createPiWorkspaceTools(): readonly PiWorkspaceToolSpec[] {
     {
       name: "pi.read",
       sideEffect: false,
-      description: "在工作区内（完全权限下也可访问本机目录）读取非敏感文件，支持行号 offset/limit。",
+      description: "读取工作区文件，支持行号 offset/limit。完全权限下也可读取本机其他软件的普通配置、会话记录及数据库文件；禁止读取明文密钥、凭据和 PiOS 核心运行数据。查询活跃数据库请用只读模式。",
       inputSchema: schemaOf(readSample),
       async execute(boundRoot, args, signal, _tmp, options) {
         const ops: ReadOperations = {
@@ -452,7 +287,7 @@ export function createPiWorkspaceTools(): readonly PiWorkspaceToolSpec[] {
     {
       name: "pi.ls",
       sideEffect: false,
-      description: "列出工作区目录；完全权限下也可列出本机非受保护目录。",
+      description: "列出工作区目录；完全权限下也可查看本机其他软件的数据目录与工作区，隐藏密钥、凭据和 PiOS 核心运行数据。",
       inputSchema: schemaOf(lsSample),
       async execute(boundRoot, args, signal, _tmp, options) {
         const ops: LsOperations = {
@@ -479,7 +314,7 @@ export function createPiWorkspaceTools(): readonly PiWorkspaceToolSpec[] {
     {
       name: "pi.find",
       sideEffect: false,
-      description: "按通配模式在工作区内查找文件；完全权限下也可查找本机非受保护目录。",
+      description: "按通配查找工作区文件；完全权限下也可查找本机其他软件的普通配置、会话和数据库文件，跳过密钥、凭据及 PiOS 核心运行数据。",
       inputSchema: schemaOf(findSample),
       async execute(boundRoot, args, signal, _tmp, options) {
         const ops: FindOperations = {
@@ -509,7 +344,7 @@ export function createPiWorkspaceTools(): readonly PiWorkspaceToolSpec[] {
     {
       name: "pi.grep",
       sideEffect: false,
-      description: "按关键词或正则搜索工作区内文件；完全权限下也可搜索本机非受保护目录。",
+      description: "按关键词或正则搜索工作区文本；完全权限下也可搜索本机其他软件的普通配置与会话记录，不读取密钥、凭据或 PiOS 核心运行数据。",
       inputSchema: schemaOf(grepSample),
       async execute(boundRoot, args, signal, _tmp, options) {
         const pattern = typeof args.pattern === "string" ? args.pattern : "";
@@ -574,7 +409,7 @@ export function createPiWorkspaceTools(): readonly PiWorkspaceToolSpec[] {
     {
       name: "pi.bash",
       sideEffect: true,
-      description: "运行 Shell 命令（标准模式限定在已绑定工作区并隔离环境；完全权限下默认从工作区启动，可访问本机非受保护目录并复用本机 Git/SSH 登录配置，仍禁止读取明文密钥与凭据）。",
+      description: "从工作区运行 Shell 命令。标准模式隔离环境；完全权限下可查看本机其他软件的目录、配置和数据库，并复用 Git/SSH 登录配置。查询活跃数据库须用 sqlite3 -readonly 或 file: 路径的 mode=ro，禁止写改；密钥、凭据和 PiOS 核心运行数据禁止读写。",
       inputSchema: schemaOf(bashSample),
       async execute(boundRoot, args, signal, isolatedTmp, options) {
         const def = createBashToolDefinition(boundRoot, {

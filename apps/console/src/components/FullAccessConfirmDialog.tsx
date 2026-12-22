@@ -64,7 +64,7 @@ export function FullAccessConfirmDialog({ open, state, actions, onClose }: FullA
       </div>
       <div className="dlg-body scroller" tabIndex={0} role="region" aria-label="权限范围与限制">
         <div id={summary} className="notice-box warn">
-          打开后，派司和各小组成员可直接读写本机任意项目与目录、复用本机 Git/SSH 登录态并操作本机应用，不再逐项弹窗打扰；锁屏/密码框、明文密钥与软件自身核心数据红线依然严格守住。你随时能在任何页面一键关回，关回后各项开关恢复到开启前的样子。
+          打开后，派司和各小组成员可直接读写本机任意项目与目录、只读查看本机其他软件目录与数据库、复用本机 Git/SSH 登录态并操作本机应用，不再逐项弹窗打扰；锁屏/密码框、明文密钥、软件自身核心数据与运行中数据库防写红线依然严格守住。你随时能在任何页面一键关回，关回后各项开关恢复到开启前的样子。
         </div>
         <section className="fa-group" data-fa-group="covers">
           <h2>会自动放行的</h2>
