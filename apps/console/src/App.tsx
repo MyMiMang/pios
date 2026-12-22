@@ -33,6 +33,7 @@ export function App() {
   const app = useConsoleApp();
   const ws = useOrcaWorkbenchLayout();
   const [modelsSubTabPref, setModelsSubTabPref] = useState<ModelsTopSegment>("models");
+  const [focusBrowserRoleId, setFocusBrowserRoleId] = useState<RoleId | null>(null);
   const departments = app.data?.snapshot.departments ?? [];
   const isDemoMode = app.gate.state === "ready" && app.gate.transport.mode === "demo";
 
@@ -67,6 +68,12 @@ export function App() {
   const openBrainTab = useCallback(() => ws.openTab({ id: "chat:brain", kind: "brain", title: "总控大脑" }), [ws.openTab]);
   const handleOpenArtifactSplit = useCallback((id: ArtifactId) => { app.setSelectedArtifactId(id); ws.openSplitPane("artifact"); }, [app.setSelectedArtifactId, ws.openSplitPane]);
   const handleOpenImportSplit = useCallback((id: string) => { app.setSelectedImportId(id); ws.openSplitPane("import"); }, [app.setSelectedImportId, ws.openSplitPane]);
+  const handleOpenBrowserTakeover = useCallback((roleId: RoleId) => {
+    app.setSelectedRoleId(roleId);
+    setFocusBrowserRoleId(roleId);
+    ws.openInspectorTab("desktop");
+    if (!isDemoMode) void app.refreshScenes();
+  }, [app.setSelectedRoleId, app.refreshScenes, ws.openInspectorTab, isDemoMode]);
 
   const ctx = useWorkbenchContextMenu({
     departments, tabs: ws.tabs, onOpenTab: ws.openTab, onSelectTab: ws.selectTab,
@@ -263,6 +270,7 @@ export function App() {
                       && data.unresolvedEffects.length === 0 && awaitingTakeoverCount > 0 ? "desktop" : "scene",
                   )}
                   onOpenAutomation={openAutomationTab} onOpenGrowth={openGrowthTab} onOpenFiles={openFilesTab}
+                  onOpenArtifactSplit={handleOpenArtifactSplit} onOpenImportSplit={handleOpenImportSplit}
                   onOpenCreateDept={() => app.setModal({ kind: "createDept" })}
                   onCancelAsyncTask={app.coordination.cancelAsyncTask} onToggleTheme={app.toggleLightDark}
                   onOpenSettings={(tab, sub) => openSettings(tab ?? "general", sub ?? "models")}
@@ -324,6 +332,7 @@ export function App() {
                     onSetReplyMission={app.setReplyMissionId}
                     onOpenModelSettings={() => openSettings("models", "models")}
                     onOpenTeamPlan={draft => app.setModal({ kind: "createDept", initialDraft: draft })}
+                    onOpenBrowserTakeover={handleOpenBrowserTakeover}
                     onShowToast={app.showToast}
                     onMessageContextMenu={ctx.openMessageMenu}
                   />
@@ -350,6 +359,7 @@ export function App() {
                       onOpenModelSettings={() => openSettings("models", "models")}
                       onOpenRoleConfig={() => ws.openInspectorTab("config")}
                       onOpenTeamPlan={draft => app.setModal({ kind: "createDept", initialDraft: draft })}
+                      onOpenBrowserTakeover={handleOpenBrowserTakeover}
                       onSelectRole={openRoleTab}
                       onGoFiles={handleOpenMissionFiles}
                       onImportLocalFile={app.toolsAdmin.importLocalFile}
@@ -364,7 +374,11 @@ export function App() {
                   <Suspense fallback={VIEW_FALLBACK}>
                     <div className="orca-special-scroll scroller">
                       <div className="orca-special-inner">
-                        <RoutinesSection phase3={app.phase3} roleOptions={roleOptions} />
+                        <RoutinesSection
+                          phase3={app.phase3}
+                          roleOptions={roleOptions}
+                          onOpenExtChannels={() => openSettings("models", "channels")}
+                        />
                       </div>
                     </div>
                   </Suspense>
@@ -463,6 +477,7 @@ export function App() {
                   piSession={app.piSession}
                   workbenchTab={activeTab}
                   selectedRoleId={app.selectedRoleId}
+                  focusBrowserRoleId={focusBrowserRoleId}
                   frontModel={effectiveFrontRoute}
                   brainModel={brainPick}
                   chatRoutesReady={Boolean(app.coordination.chatRoutes)}
@@ -481,6 +496,8 @@ export function App() {
                   onConfirmEffects={(mId, rId, ep, note) => void app.confirmEffects(mId, rId, ep, note)}
                   onPauseMission={id => void app.pauseMission(id)}
                   onResumeMission={id => void app.resumeMission(id)}
+                  onCancelMission={id => void app.cancelMission(id)}
+                  onGoFiles={handleOpenMissionFiles}
                   onOpenDesktopSettings={() => openSettings("tools")}
                   onSelectExecutiveModel={handleSelectFrontModel}
                   onSelectBrainModel={pick => void app.coordination.saveChatRoutes({ brain: pick })}
@@ -513,7 +530,11 @@ export function App() {
                 revisingBusy={app.revisingBusy} topicBusy={app.piSession.segmentBusy}
                 onCloseModal={() => app.setModal(null)} onCloseDrawer={() => app.setDrawerOpen(false)}
                 onRespondApproval={(id, ok, ans) => void app.respondApproval(id, ok, ans)}
-                onRevise={(id, txt) => void app.requestRevision(id, txt)}
+                onRevise={(id, txt) => {
+                  void app.requestRevision(id, txt).then(ok => {
+                    if (ok) ws.openTab(MAIN_CHAT_TAB);
+                  });
+                }}
                 onPauseAll={() => void app.pauseAll()}
                 onRenameTopic={app.piSession.renameSegment} onDeleteTopic={app.piSession.removeSegment}
               />

@@ -14,6 +14,7 @@ import { createHostHindsight } from "./host-hindsight.ts";
 import { createHostPermissions } from "./host-permissions.ts";
 import { createHostPhase3 } from "./host-phase3.ts";
 import { createHostPiExtras } from "./host-pi-extras.ts";
+import { createSyncCoalescer, isTerminalMessageResult, type SyncOptions } from "./host-sync-coalescer.ts";
 import { createHostToolsAdmin } from "./host-tools-admin.ts";
 import { ConsoleApiError, parseIpcEnvelope, type CommandErrorContext } from "./ipc-errors.ts";
 import type {
@@ -36,7 +37,10 @@ function resolveHostInvoke(): HostCommandInvoke | undefined {
   return undefined;
 }
 
-function createHostTransport(invokeRaw: HostCommandInvoke): ConsoleTransport {
+export function createHostTransport(
+  invokeRaw: HostCommandInvoke,
+  options?: { readonly now?: () => number; readonly lowFreqTtlMs?: number },
+): ConsoleTransport {
   let runtimeView: RuntimeView | null = null;
   let cliStatus: CliStatus | null = null;
   let toolPolicy: ToolPolicy | null = null;
@@ -112,59 +116,16 @@ function createHostTransport(invokeRaw: HostCommandInvoke): ConsoleTransport {
 
   async function fetchMissionTrees(): Promise<void> {
     const nextTrees: Record<string, MissionTree> = {};
-    for (const m of snapshot.missions) {
-      try {
+    await Promise.allSettled(
+      snapshot.missions.map(async m => {
         nextTrees[m.id] = await callBusiness({ kind: "mission.tree", missionId: m.id });
-      } catch {
-        // Keep best-effort mission tree enrichment without aborting snapshot load.
-      }
-    }
+      }),
+    );
     missionTrees = nextTrees;
   }
 
-  async function hydrateAuxiliary(): Promise<void> {
+  async function hydrateAuxiliary(full = false): Promise<void> {
     if (!initialized) return;
-    await fetchMissionTrees();
-
-    try {
-      artifacts = await callBusiness({ kind: "artifact.list" });
-    } catch {
-      artifacts = snapshot.recent;
-    }
-
-    try {
-      ruleBook = await callBusiness({ kind: "rule.list" }, "learning_rule");
-    } catch {
-      // Preserve prior ruleBook on transient poll error.
-    }
-
-    try {
-      evolution = await callBusiness({ kind: "evolution.list" }, "learning_evolution");
-    } catch {
-      // Preserve prior evolution view on transient poll error.
-    }
-
-    const deliverableMissions = new Set<MissionId>();
-    for (const art of snapshot.recent) deliverableMissions.add(art.missionId);
-    for (const art of artifacts) {
-      if (art.kind === "deliverable") deliverableMissions.add(art.missionId);
-    }
-    for (const m of snapshot.completedMissions ?? []) {
-      deliverableMissions.add(m.id);
-    }
-    for (const ev of evolution?.evidence ?? []) {
-      if (ev.missionId) deliverableMissions.add(ev.missionId);
-    }
-    for (const mId of deliverableMissions) {
-      if (completedTrees[mId] || missionTrees[mId]) continue;
-      try {
-        completedTrees[mId] = await callBusiness({ kind: "mission.tree", missionId: mId });
-      } catch {
-        // Ignore optional completed-mission title hydration failure.
-      }
-    }
-
-    await fetchScenes();
 
     const repliedIds = new Set(snapshot.replies.map(r => r.messageId).filter((x): x is MessageId => x !== null));
     const liveMsgIds = new Set(
@@ -175,33 +136,65 @@ function createHostTransport(invokeRaw: HostCommandInvoke): ConsoleTransport {
     );
     const unreplied = snapshot.messages
       .filter(msg => !repliedIds.has(msg.id) && !liveMsgIds.has(msg.id))
-      .slice(-20);
-    for (const msg of unreplied) {
-      try {
-        messageResults[msg.id] = await callBusiness({ kind: "message.result", messageId: msg.id });
-      } catch {
-        // Ignore transient lookup failure on secondary reconciliation.
-      }
+      .slice(-20)
+      .filter(msg => full || !isTerminalMessageResult(messageResults[msg.id]));
+
+    // Wave A: run all independent auxiliary lookups concurrently instead of serially.
+    await Promise.allSettled([
+      fetchMissionTrees(),
+      callBusiness({ kind: "artifact.list" })
+        .then(list => { artifacts = list; })
+        .catch(() => { artifacts = snapshot.recent; }),
+      callBusiness({ kind: "rule.list" }, "learning_rule").then(v => { ruleBook = v; }),
+      callBusiness({ kind: "evolution.list" }, "learning_evolution").then(v => { evolution = v; }),
+      fetchScenes(),
+      ...unreplied.map(msg =>
+        callBusiness({ kind: "message.result", messageId: msg.id }).then(res => { messageResults[msg.id] = res; }),
+      ),
+    ]);
+
+    // Wave B: concurrently hydrate missing (or changed/full-forced) completed mission trees.
+    const completedRevById = new Map<MissionId, number>();
+    const deliverableMissions = new Set<MissionId>();
+    for (const art of snapshot.recent) deliverableMissions.add(art.missionId);
+    for (const art of artifacts) {
+      if (art.kind === "deliverable") deliverableMissions.add(art.missionId);
+    }
+    for (const m of snapshot.completedMissions ?? []) {
+      deliverableMissions.add(m.id);
+      completedRevById.set(m.id, m.rev);
+    }
+    for (const ev of evolution?.evidence ?? []) {
+      if (ev.missionId) deliverableMissions.add(ev.missionId);
+    }
+    const pendingCompletedIds = [...deliverableMissions].filter(mId => {
+      if (missionTrees[mId]) return false;
+      if (full) return true;
+      const cached = completedTrees[mId];
+      if (!cached) return true;
+      const latestRev = completedRevById.get(mId);
+      return latestRev !== undefined && cached.root.rev !== latestRev;
+    });
+    if (pendingCompletedIds.length > 0) {
+      await Promise.allSettled(
+        pendingCompletedIds.map(mId =>
+          callBusiness({ kind: "mission.tree", missionId: mId }).then(tree => { completedTrees[mId] = tree; }),
+        ),
+      );
     }
   }
 
-  async function syncAll(): Promise<ConsoleProjection> {
-    runtimeView = await callBusiness({ kind: "runtime.view" }, "runtime_settings");
-    try {
-      cliStatus = await callBusiness({ kind: "cli.status" }, "cli_manage");
-    } catch {
-      // Keep prior cliStatus if temporarily unavailable.
-    }
-    try {
-      toolPolicy = await callBusiness({ kind: "tools.policy.get" }, "tools_policy");
-    } catch {
-      // Keep prior toolPolicy if temporarily unavailable.
-    }
-    await toolsAdmin.hydrateAlways();
-    try {
-      snapshot = await callBusiness({ kind: "console.snapshot" }, "onboarding");
-      initialized = true;
-    } catch (err) {
+  async function executeSync(opts: { readonly full: boolean }): Promise<ConsoleProjection> {
+    const [rtRes, , , , snapRes] = await Promise.allSettled([
+      callBusiness({ kind: "runtime.view" }, "runtime_settings").then(v => { runtimeView = v; }),
+      callBusiness({ kind: "cli.status" }, "cli_manage").then(v => { cliStatus = v; }),
+      callBusiness({ kind: "tools.policy.get" }, "tools_policy").then(v => { toolPolicy = v; }),
+      toolsAdmin.hydrateAlways(opts.full),
+      callBusiness({ kind: "console.snapshot" }, "onboarding"),
+    ]);
+    if (rtRes.status === "rejected") throw rtRes.reason;
+    if (snapRes.status === "rejected") {
+      const err = snapRes.reason;
       if (err instanceof ConsoleApiError && err.code === "not_found") {
         initialized = false;
         snapshot = emptyHostSnapshot();
@@ -214,15 +207,22 @@ function createHostTransport(invokeRaw: HostCommandInvoke): ConsoleTransport {
       }
       throw err;
     }
-    await hydrateAuxiliary();
+    snapshot = snapRes.value;
+    initialized = true;
+    await hydrateAuxiliary(opts.full);
     return buildProjection();
   }
+
+  const syncCoalescer = createSyncCoalescer(executeSync);
+  const syncAll = (opts?: SyncOptions): Promise<ConsoleProjection> => syncCoalescer.run(opts);
 
   const toolsAdmin = createHostToolsAdmin({
     callBusiness,
     syncAll,
     buildProjection,
     isInitialized: () => initialized,
+    ...(options?.now ? { now: options.now } : {}),
+    ...(options?.lowFreqTtlMs !== undefined ? { lowFreqTtlMs: options.lowFreqTtlMs } : {}),
   });
 
   function findRoleIdForRun(runId: RunId): RoleId | null {
@@ -255,22 +255,27 @@ function createHostTransport(invokeRaw: HostCommandInvoke): ConsoleTransport {
     }),
     phase3: createHostPhase3({ callBusiness, syncAll, isInitialized: () => initialized }),
     coordination: createHostCoordination(callBusiness),
-    async load() {
-      return syncAll();
+    async load(opts?: SyncOptions) {
+      return syncAll(opts);
+    },
+    async forceFullSync() {
+      toolsAdmin.invalidateLowFreq();
+      return syncAll({ full: true });
+    },
+    invalidateToolsCache() {
+      toolsAdmin.invalidateLowFreq();
     },
     async refreshRuntimeView() {
-      runtimeView = await callBusiness({ kind: "runtime.view" }, "runtime_settings");
-      try {
-        cliStatus = await callBusiness({ kind: "cli.status" }, "cli_manage");
-      } catch {
-        // Keep last observed cliStatus on transient error.
-      }
+      const [rtRes] = await Promise.allSettled([
+        callBusiness({ kind: "runtime.view" }, "runtime_settings").then(v => { runtimeView = v; }),
+        callBusiness({ kind: "cli.status" }, "cli_manage").then(v => { cliStatus = v; }),
+      ]);
+      if (rtRes.status === "rejected") throw rtRes.reason;
       return buildProjection();
     },
     async refreshScenes() {
       if (!initialized) return buildProjection();
-      await fetchScenes();
-      await fetchMissionTrees();
+      await Promise.allSettled([fetchScenes(), fetchMissionTrees()]);
       return buildProjection();
     },
     async initializeCompany(setup: CompanySetup) {
@@ -354,6 +359,7 @@ function createHostTransport(invokeRaw: HostCommandInvoke): ConsoleTransport {
     },
     async setToolPolicy(expectedRev: number, patch: Partial<ToolSwitches>) {
       toolPolicy = await callBusiness({ kind: "tools.policy.set", expectedRev, patch }, "tools_policy");
+      toolsAdmin.invalidateLowFreq();
       if (initialized) return syncAll();
       return buildProjection();
     },

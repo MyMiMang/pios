@@ -23,6 +23,7 @@ interface SettingsGeneralPanelProps {
   readonly onSetTheme: (pref: ThemePref) => void;
   readonly onToggleToolSwitch: (key: keyof ToolSwitches) => void;
   readonly onNavigateTools: (target: JumpTarget) => void;
+  readonly onOpenExtChannels?: (() => void) | undefined;
 }
 
 export function SettingsGeneralPanel({
@@ -39,6 +40,7 @@ export function SettingsGeneralPanel({
   onSetTheme,
   onToggleToolSwitch,
   onNavigateTools,
+  onOpenExtChannels,
 }: SettingsGeneralPanelProps) {
   const toolSwitchDisabled = (!isDemo && !toolPolicy) || policySavingKey !== null;
 
@@ -139,7 +141,7 @@ export function SettingsGeneralPanel({
         </div>
       </section>
 
-      <RoutinesSection phase3={phase3} roleOptions={roleOptions} />
+      <RoutinesSection phase3={phase3} roleOptions={roleOptions} onOpenExtChannels={onOpenExtChannels} />
 
       <VoiceSettingsCard phase3={phase3} proxies={proxies} />
     </>

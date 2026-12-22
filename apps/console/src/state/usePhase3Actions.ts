@@ -188,12 +188,18 @@ export function usePhase3Actions({
     }
   }, [p3, initialized]);
 
-  // Hydrate voice config & effects once transport is ready so ChatView knows whether to show voice actions.
+  // Hydrate voice config, effects, routines & external channels once transport is ready.
   useEffect(() => {
     if (!p3) return;
     void refreshVoiceConfig();
-    if (initialized) void refreshEvolutionEffects();
-  }, [p3, initialized, refreshVoiceConfig, refreshEvolutionEffects]);
+    if (initialized) {
+      void Promise.allSettled([
+        refreshEvolutionEffects(),
+        refreshRoutines(),
+        refreshExtChannels(),
+      ]);
+    }
+  }, [p3, initialized, refreshVoiceConfig, refreshEvolutionEffects, refreshRoutines, refreshExtChannels]);
 
   useEffect(() => () => { stopAudio(false); }, [stopAudio]);
 

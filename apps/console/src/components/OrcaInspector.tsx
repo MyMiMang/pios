@@ -21,6 +21,7 @@ import type { ActionResult } from "../state/usePiSettingsActions.ts";
 import type { PiSessionActions } from "../state/usePiSessionActions.ts";
 import { ChatApprovalInline } from "./ChatApprovalInline.tsx";
 import { InlineConfirmCard, UnresolvedEffectCard } from "./ChatCards.tsx";
+import { GlobalMissionsBoard } from "./GlobalMissionsBoard.tsx";
 import { OrcaInspectorConfigTab } from "./OrcaInspectorConfigTab.tsx";
 import { OrganizationCockpitStrip } from "./OrganizationCockpitStrip.tsx";
 import { OwnerEscalationCardList } from "./OwnerEscalationCard.tsx";
@@ -48,6 +49,7 @@ interface OrcaInspectorProps {
   readonly piSession: PiSessionActions;
   readonly workbenchTab: WorkbenchTab;
   readonly selectedRoleId: RoleId | null;
+  readonly focusBrowserRoleId?: RoleId | null | undefined;
   readonly frontModel?: ModelPick | undefined;
   readonly brainModel: ModelPick;
   readonly chatRoutesReady?: boolean | undefined;
@@ -66,6 +68,8 @@ interface OrcaInspectorProps {
   readonly onConfirmEffects: (missionId: MissionId, runId: RunId, expectedEpoch: number, note: string) => void;
   readonly onPauseMission: (id: MissionId) => void;
   readonly onResumeMission: (id: MissionId) => void;
+  readonly onCancelMission?: ((id: MissionId) => void) | undefined;
+  readonly onGoFiles?: ((missionId: MissionId, artifactId?: ArtifactId | null) => void) | undefined;
   readonly onOpenDesktopSettings: () => void;
   readonly onSelectExecutiveModel: (pick: ModelPick) => void;
   readonly onSelectBrainModel: (pick: ModelPick) => void;
@@ -98,6 +102,7 @@ export function OrcaInspector({
   piSession,
   workbenchTab,
   selectedRoleId,
+  focusBrowserRoleId = null,
   frontModel,
   brainModel,
   chatRoutesReady = true,
@@ -116,6 +121,8 @@ export function OrcaInspector({
   onConfirmEffects,
   onPauseMission,
   onResumeMission,
+  onCancelMission,
+  onGoFiles,
   onOpenDesktopSettings,
   onSelectExecutiveModel,
   onSelectBrainModel,
@@ -163,7 +170,7 @@ export function OrcaInspector({
   const pendingChatApprovals = piSession.chatApprovals.filter(a => a.state === "pending");
   const ownerEscalations = supervision.ownerEscalatedIncidents;
   const totalPending = pendingApprovals.length + pendingChatApprovals.length
-    + awaitingTakeoverRoles.length + ownerEscalations.length;
+    + awaitingTakeoverRoles.length + ownerEscalations.length + data.unresolvedEffects.length;
   const desktopDot = classifyDesktopDot(desktop.status, desktop.uncertain);
   const desktopTabDot = awaitingTakeoverRoles.length > 0 ? "warn" : desktopDot;
 
@@ -172,9 +179,6 @@ export function OrcaInspector({
     return targetId ? findRoleInDepartments(data.snapshot.departments, targetId) : null;
   }, [workbenchTab, selectedRoleId, data.snapshot.departments]);
 
-  const activeMissions = data.snapshot.missions.filter(
-    m => m.controlState === "active" || m.controlState === "pausing" || m.controlState === "paused",
-  );
   const desktopStatus = desktop.status;
   const desktopRunning = !desktop.uncertain && desktopStatus?.state === "running" && !desktopStatus.operation;
   const desktopBusy = Boolean(desktop.pending || desktopStatus?.operation);
@@ -184,7 +188,7 @@ export function OrcaInspector({
     activeRoleEntry?.role ?? null,
     data.snapshot.departments,
     data.scenes,
-    preferredBrowserRoleId,
+    preferredBrowserRoleId ?? focusBrowserRoleId,
   );
   const browserScene = browserRole ? data.scenes[browserRole.id] ?? null : null;
 
@@ -305,30 +309,15 @@ export function OrcaInspector({
               />
             )}
 
-            <div className="orca-insp-card">
-              <div className="orca-insp-label">进行中项目（{activeMissions.length}）</div>
-              {activeMissions.length === 0 ? (
-                <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>
-                  当前没有进行中的复杂项目；直接发消息给派司即可按需拉起专长小组。
-                </div>
-              ) : (
-                activeMissions.map(m => (
-                  <div key={m.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                    <div style={{ minWidth: 0 }}>
-                      <div className="orca-insp-file-name">{m.title}</div>
-                      <div className="orca-insp-file-sub">
-                        {m.controlState === "paused" ? "已暂停" : m.controlState === "pausing" ? "正在停下…" : "进行中"}
-                      </div>
-                    </div>
-                    {m.controlState === "paused" ? (
-                      <button type="button" className="btn btn-sm btn-soft" onClick={() => onResumeMission(m.id)}>恢复</button>
-                    ) : m.controlState === "active" ? (
-                      <button type="button" className="btn btn-sm" onClick={() => onPauseMission(m.id)}>暂停</button>
-                    ) : null}
-                  </div>
-                ))
-              )}
-            </div>
+            <GlobalMissionsBoard
+              isDemo={isDemo}
+              data={data}
+              onSelectRole={onSelectRole}
+              onPauseMission={onPauseMission}
+              onResumeMission={onResumeMission}
+              onCancelMission={onCancelMission}
+              onGoFiles={onGoFiles}
+            />
           </>
         )}
 

@@ -14,11 +14,13 @@ import {
 } from "../api/context-menu.ts";
 import type { ChatHistoryEntry } from "../api/coordination-client.ts";
 import type { TeamProvisionDraft } from "../api/team-templates.ts";
-import type { StreamDraft, ToolTraceEntry } from "../api/types.ts";
+import { formatTakeoverReason } from "../api/tools-format.ts";
+import type { SpecialistScene, StreamDraft, ToolTraceEntry } from "../api/types.ts";
 import type { CoordinationActions } from "../state/useCoordinationState.ts";
 import type { PermissionsActions } from "../state/usePermissionsActions.ts";
 import { makeDirectSendKey, type Phase3Actions } from "../state/usePhase3Actions.ts";
 import type { PiSessionActions } from "../state/usePiSessionActions.ts";
+import { BrowserTakeoverBanner } from "./BrowserTakeoverBanner.tsx";
 import { ChatApprovalInline } from "./ChatApprovalInline.tsx";
 import { ChatErrorBubble, ModelReceiptBar, ThinkingIndicator } from "./ChatCards.tsx";
 import { useChatImageUpload } from "./ChatImageBar.tsx";
@@ -53,8 +55,10 @@ interface DepartmentAgentChatProps {
   readonly permissions?: PermissionsActions | undefined;
   readonly workspaceDir?: string | null | undefined;
   readonly isDepartmentWorkspace?: boolean | undefined;
+  readonly scene?: SpecialistScene | null | undefined;
   readonly phase3: Phase3Actions;
   readonly onOpenTeamPlan?: ((draft: TeamProvisionDraft) => void) | undefined;
+  readonly onOpenBrowserTakeover?: ((roleId: RoleId) => void) | undefined;
   readonly onSelectRole?: ((roleId: RoleId) => void) | undefined;
   readonly onGoFiles?: ((missionId: MissionId, artifactId?: ArtifactId | null) => void) | undefined;
   readonly onImportLocalFile?: ((file: File) => Promise<ImportedFileSummary | null>) | undefined;
@@ -87,8 +91,10 @@ export function DepartmentAgentChat({
   permissions,
   workspaceDir,
   isDepartmentWorkspace = false,
+  scene = null,
   phase3,
   onOpenTeamPlan,
+  onOpenBrowserTakeover,
   onSelectRole,
   onGoFiles,
   onImportLocalFile,
@@ -459,6 +465,18 @@ export function DepartmentAgentChat({
           </>
         )}
       </div>
+
+      {mode === "role" && scene?.awaitingTakeover && (
+        <BrowserTakeoverBanner
+          compact
+          alerts={[{
+            roleId: role.id,
+            roleTitle: displayName,
+            reasonText: formatTakeoverReason(scene.liveBrowser?.takeoverReason ?? null),
+          }]}
+          onOpenTakeover={onOpenBrowserTakeover}
+        />
+      )}
 
       <DepartmentAgentComposer
         canChat={canChat}

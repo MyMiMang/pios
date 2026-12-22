@@ -4,6 +4,7 @@ import type {
   PiSkillCatalog, RoleId, RoleProfile, RoleView, SkillImportInput, SkillImportResult, SkillSummary,
   SkillVersion, TextPreview, ToolCapabilities,
 } from "@pios/contracts";
+import { LOW_FREQ_ADMIN_TTL_MS } from "./host-sync-coalescer.ts";
 import { ConsoleApiError, type CommandErrorContext } from "./ipc-errors.ts";
 import { isSafeServiceAddress } from "./tools-admin-format.ts";
 import type { ConsoleProjection } from "./types.ts";
@@ -24,9 +25,11 @@ export interface HostToolsAdminState {
 
 export function createHostToolsAdmin(deps: {
   readonly callBusiness: CallBusinessFn;
-  readonly syncAll: () => Promise<ConsoleProjection>;
+  readonly syncAll: (opts?: { readonly full?: boolean }) => Promise<ConsoleProjection>;
   readonly buildProjection: () => ConsoleProjection;
   readonly isInitialized: () => boolean;
+  readonly now?: () => number;
+  readonly lowFreqTtlMs?: number;
 }) {
   const state: HostToolsAdminState = {
     toolCapabilities: null,
@@ -36,6 +39,15 @@ export function createHostToolsAdmin(deps: {
     skillCatalog: null,
     mcpExtensions: [],
   };
+
+  const nowFn = deps.now ?? (() => Date.now());
+  const ttlMs = deps.lowFreqTtlMs ?? LOW_FREQ_ADMIN_TTL_MS;
+  let lastLowFreqAt = 0;
+  let lowFreqDirty = true;
+
+  function invalidateLowFreq(): void {
+    lowFreqDirty = true;
+  }
 
   // A slow status poll must not put pre-cancel or pre-install data back into later projections.
   let driverVersion = 0;
@@ -49,25 +61,26 @@ export function createHostToolsAdmin(deps: {
     return state.hostDriverStatus ?? next;
   }
 
-  async function hydrateAlways(): Promise<void> {
-    try {
-      state.toolCapabilities = await deps.callBusiness({ kind: "tools.capabilities" }, "tools_policy");
-    } catch { /* Preserve prior capabilities on transient poll error. */ }
-    try {
-      await readDriver();
-    } catch { /* Preserve prior driver status on transient poll error. */ }
-    try {
-      state.importedFiles = await deps.callBusiness({ kind: "import.list" }, "file_import");
-    } catch { /* Preserve prior imported files list. */ }
-    try {
-      state.skills = await deps.callBusiness({ kind: "skills.list" }, "tools_skills");
-    } catch { /* Preserve prior skills list. */ }
-    try {
-      state.skillCatalog = await deps.callBusiness({ kind: "skills.catalog" }, "tools_skills");
-    } catch { /* Preserve prior skill catalog. */ }
-    try {
-      state.mcpExtensions = await deps.callBusiness({ kind: "mcp.list" }, "tools_mcp");
-    } catch { /* Preserve prior MCP list. */ }
+  async function hydrateAlways(force = false): Promise<void> {
+    const currentNow = nowFn();
+    const shouldFetchLowFreq = force || lowFreqDirty || lastLowFreqAt === 0 || (currentNow - lastLowFreqAt >= ttlMs);
+    const jobs: Promise<unknown>[] = [
+      deps.callBusiness({ kind: "import.list" }, "file_import").then(v => { state.importedFiles = v; }),
+    ];
+    if (shouldFetchLowFreq) {
+      jobs.push(
+        deps.callBusiness({ kind: "tools.capabilities" }, "tools_policy").then(v => { state.toolCapabilities = v; }),
+        readDriver(),
+        deps.callBusiness({ kind: "skills.list" }, "tools_skills").then(v => { state.skills = v; }),
+        deps.callBusiness({ kind: "skills.catalog" }, "tools_skills").then(v => { state.skillCatalog = v; }),
+        deps.callBusiness({ kind: "mcp.list" }, "tools_mcp").then(v => { state.mcpExtensions = v; }),
+      );
+    }
+    await Promise.allSettled(jobs);
+    if (shouldFetchLowFreq) {
+      lastLowFreqAt = nowFn();
+      lowFreqDirty = false;
+    }
   }
 
   const methods = {
@@ -83,16 +96,19 @@ export function createHostToolsAdmin(deps: {
         "host_driver",
       );
       driverVersion += 1;
+      invalidateLowFreq();
       return state.hostDriverStatus;
     },
     async cancelHostDriver(): Promise<HostDriverStatus> {
       state.hostDriverStatus = await deps.callBusiness({ kind: "host.driver.cancel" }, "host_driver");
       driverVersion += 1;
+      invalidateLowFreq();
       return state.hostDriverStatus;
     },
     async uninstallHostDriver(): Promise<HostDriverStatus> {
       state.hostDriverStatus = await deps.callBusiness({ kind: "host.driver.uninstall" }, "host_driver");
       driverVersion += 1;
+      invalidateLowFreq();
       try {
         state.toolCapabilities = await deps.callBusiness({ kind: "tools.capabilities" }, "tools_policy");
       } catch { /* Preserve prior capabilities on transient poll error. */ }
@@ -271,9 +287,12 @@ export function createHostToolsAdmin(deps: {
   };
 
   async function refreshSkills(): Promise<void> {
-    try { state.skills = await deps.callBusiness({ kind: "skills.list" }, "tools_skills"); } catch { /* keep prior */ }
-    try { state.skillCatalog = await deps.callBusiness({ kind: "skills.catalog" }, "tools_skills"); } catch { /* keep prior */ }
+    invalidateLowFreq();
+    await Promise.allSettled([
+      deps.callBusiness({ kind: "skills.list" }, "tools_skills").then(v => { state.skills = v; }),
+      deps.callBusiness({ kind: "skills.catalog" }, "tools_skills").then(v => { state.skillCatalog = v; }),
+    ]);
   }
 
-  return { state, hydrateAlways, refreshSkills, methods };
+  return { state, hydrateAlways, invalidateLowFreq, refreshSkills, methods };
 }

@@ -3,6 +3,19 @@ import type { CliChannelKind, CompanyEventEnvelope, Identity, ToolTraceFrame, Wo
 import { isConsoleApiError } from "../api/ipc-errors.ts";
 import type { ConsoleTransport, StreamDraft } from "../api/types.ts";
 
+export type LiveResyncReason = "boot" | "reconnect" | "gap";
+
+export function classifyStreamRecovery(opts: {
+  readonly bootChanged: boolean;
+  readonly reconnected: boolean;
+  readonly gap: boolean;
+}): LiveResyncReason | null {
+  if (opts.bootChanged) return "boot";
+  if (opts.reconnected) return "reconnect";
+  if (opts.gap) return "gap";
+  return null;
+}
+
 interface HostLiveSyncParams {
   readonly transport: ConsoleTransport | null;
   readonly identity: Identity | null;
@@ -10,6 +23,7 @@ interface HostLiveSyncParams {
   readonly initialCursor: number;
   readonly hasActiveMissions?: boolean;
   readonly onReconcile: (events?: readonly CompanyEventEnvelope[]) => Promise<number>;
+  readonly onFullResync?: (reason: LiveResyncReason) => Promise<number>;
   readonly onRefreshHeartbeats?: () => Promise<void>;
   readonly onCliChanged?: (channelKind: CliChannelKind | "all") => Promise<void>;
   readonly onDriverChanged?: () => Promise<void>;
@@ -52,6 +66,7 @@ export function useHostLiveSync({
   initialCursor,
   hasActiveMissions = false,
   onReconcile,
+  onFullResync,
   onRefreshHeartbeats,
   onCliChanged,
   onDriverChanged,
@@ -66,6 +81,9 @@ export function useHostLiveSync({
   const [streams, setStreams] = useState<readonly StreamDraft[]>([]);
   const reconcileRef = useRef(onReconcile);
   reconcileRef.current = onReconcile;
+  const fullResyncRef = useRef(onFullResync);
+  fullResyncRef.current = onFullResync;
+  const eventCursorRef = useRef(initialCursor);
   const cliChangedRef = useRef(onCliChanged);
   cliChangedRef.current = onCliChanged;
   const driverChangedRef = useRef(onDriverChanged);
@@ -94,20 +112,20 @@ export function useHostLiveSync({
     }
     const eventsAfter = transport.eventsAfter;
     let cancelled = false;
-    // Keep events.after cursor strictly independent; never jump over unconsumed events with scene watermarks.
-    let eventCursor = initCursorRef.current;
+    // Keep events.after cursor shared with stream recovery so sidecar restarts reset stale cursors.
+    eventCursorRef.current = initCursorRef.current;
 
     async function runEventLoop() {
       while (!cancelled) {
         try {
-          let page = await eventsAfter(eventCursor, LONG_POLL_MS);
+          let page = await eventsAfter(eventCursorRef.current, LONG_POLL_MS);
           if (cancelled) return;
           const batch: CompanyEventEnvelope[] = [...page.events];
-          eventCursor = page.nextCursor;
+          eventCursorRef.current = page.nextCursor;
           while (page.hasMore && !cancelled) {
-            page = await eventsAfter(eventCursor, 0);
+            page = await eventsAfter(eventCursorRef.current, 0);
             if (cancelled) return;
-            eventCursor = page.nextCursor;
+            eventCursorRef.current = page.nextCursor;
             batch.push(...page.events);
           }
           if (batch.length > 0 && !cancelled) {
@@ -117,7 +135,7 @@ export function useHostLiveSync({
           if (cancelled) return;
           if (isConsoleApiError(err) && err.code === "cursor_expired") {
             try {
-              eventCursor = await reconcileRef.current();
+              eventCursorRef.current = await reconcileRef.current();
             } catch {
               await sleep(1000);
             }
@@ -164,6 +182,7 @@ export function useHostLiveSync({
     async function runStreamLoop() {
       let bootId = identity?.bootId;
       let streamCursor = 0;
+      let disconnected = false;
       const drafts = new Map<string, StreamDraft>();
 
       const flush = () => {
@@ -174,8 +193,11 @@ export function useHostLiveSync({
         try {
           const page = await streamAfter(streamCursor, bootId, LONG_POLL_MS);
           if (cancelled) return;
+          const reconnected = disconnected;
+          disconnected = false;
           const bootChanged = Boolean(bootId && page.bootId !== bootId);
-          if (page.gap || bootChanged) {
+          const recoveryReason = classifyStreamRecovery({ bootChanged, reconnected, gap: page.gap });
+          if (recoveryReason) {
             drafts.clear();
             flush();
             bootId = page.bootId;
@@ -184,15 +206,21 @@ export function useHostLiveSync({
             void onDesktopChanged?.(bootChanged);
             void onPermissionsChanged?.(bootChanged);
             void chatApprovalRef.current?.();
-            try {
-              await cliChangedRef.current?.("all");
-              await driverChangedRef.current?.();
-              await runtimeChangedRef.current?.();
-              await hindsightChangedRef.current?.();
-              if (initializedRef.current) await reconcileRef.current();
-            } catch {
-              // Retry on next cycle.
-            }
+            await Promise.allSettled([
+              cliChangedRef.current?.("all"),
+              driverChangedRef.current?.(),
+              runtimeChangedRef.current?.(),
+              hindsightChangedRef.current?.(),
+              (async () => {
+                if (!initializedRef.current) return;
+                const nextCursor = fullResyncRef.current
+                  ? await fullResyncRef.current(recoveryReason)
+                  : await reconcileRef.current();
+                if (typeof nextCursor === "number" && nextCursor > 0) {
+                  eventCursorRef.current = nextCursor;
+                }
+              })(),
+            ]);
             continue;
           }
 
@@ -329,6 +357,7 @@ export function useHostLiveSync({
           }
         } catch {
           if (cancelled) return;
+          disconnected = true;
           await sleep(900);
         }
       }

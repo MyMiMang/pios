@@ -15,7 +15,7 @@ import type {
 import { makeClientId, readThemePref, resolveTheme, writeThemeToDom } from "./console-helpers.ts";
 import { useCoordinationState } from "./useCoordinationState.ts";
 import { useDemoActions } from "./useDemoActions.ts";
-import { isLearningTriggerEvent, useHostLiveSync } from "./useHostLiveSync.ts";
+import { isLearningTriggerEvent, useHostLiveSync, type LiveResyncReason } from "./useHostLiveSync.ts";
 import { useLearningActions } from "./useLearningActions.ts";
 import { useDesktopActions } from "./useDesktopActions.ts";
 import { usePermissionsActions } from "./usePermissionsActions.ts";
@@ -115,10 +115,17 @@ export function useConsoleApp() {
   const identity = gate.state === "ready" ? gate.identity : null;
 
   const refreshProjection = useCallback(async (
-    events?: readonly CompanyEventEnvelope[], isCurrent?: () => boolean,
+    events?: readonly CompanyEventEnvelope[],
+    isCurrent?: () => boolean,
+    opts?: { readonly full?: boolean },
   ): Promise<number> => {
     if (!transport) return 0;
-    const proj = await transport.load();
+    if (events?.some(ev => ev.kind === "tools.policy.changed")) {
+      transport.invalidateToolsCache?.();
+    }
+    const proj = opts?.full && transport.forceFullSync
+      ? await transport.forceFullSync()
+      : await transport.load(opts);
     if (isCurrent && !isCurrent()) return 0;
     setData(proj);
     syncSelectionDefaults(proj);
@@ -165,6 +172,7 @@ export function useConsoleApp() {
   const hindsightChangedHandlerRef = useRef<() => Promise<void>>(async () => {});
   const chatApprovalHandlerRef = useRef<() => Promise<void>>(async () => {});
   const refreshSegmentsRef = useRef<() => Promise<unknown>>(async () => {});
+  const fullResyncHandlerRef = useRef<(reason: LiveResyncReason) => Promise<number>>(async () => 0);
 
   const missionSignature = useMemo(
     () => (data?.snapshot.missions ?? []).map(m => `${m.id}:${m.controlState}:${m.epoch}`).join("|"),
@@ -197,6 +205,7 @@ export function useConsoleApp() {
     initialCursor: data?.snapshot.cursor ?? 0,
     hasActiveMissions: Boolean(data?.snapshot.missions.some(m => m.controlState === "active" || m.controlState === "pausing")),
     onReconcile: refreshProjection,
+    onFullResync: reason => fullResyncHandlerRef.current(reason),
     onRefreshHeartbeats: refreshScenes,
     onCliChanged: () => cliChangedHandlerRef.current(),
     onDriverChanged: () => driverChangedHandlerRef.current(),
@@ -446,7 +455,6 @@ export function useConsoleApp() {
       syncSelectionDefaults(res.projection);
       setModal(null);
       setMobileDetailOpen(false);
-      setView("chat");
       showToast("已交给派司安排小组按新要求改一版，原版仍完整保留随时可导出");
       return true;
     } catch (err) {
@@ -475,7 +483,10 @@ export function useConsoleApp() {
     toggleDemoSetting: demoActions.toggleSetting, showToast, handleApiError,
     onSelectRoleAfterChange: setSelectedRoleId, onSelectImportAfterAdd: setSelectedImportId,
   });
-  driverChangedHandlerRef.current = toolsAdmin.handleDriverChanged;
+  driverChangedHandlerRef.current = async () => {
+    transport?.invalidateToolsCache?.();
+    await toolsAdmin.handleDriverChanged();
+  };
 
   const hindsight = useHindsightActions({ transport, showToast });
   hindsightChangedHandlerRef.current = hindsight.handleChanged;
@@ -494,6 +505,28 @@ export function useConsoleApp() {
   const phase3 = usePhase3Actions({
     transport, initialized: Boolean(data?.initialized), data, activeStreams, setData, syncSelectionDefaults, showToast, handleApiError,
   });
+
+  fullResyncHandlerRef.current = async (reason: LiveResyncReason): Promise<number> => {
+    transport?.invalidateToolsCache?.();
+    const cursor = await refreshProjection(undefined, undefined, { full: true });
+    await Promise.allSettled([
+      coordination.refreshToolTraces(),
+      coordination.refreshWorkProgress(),
+      coordination.refreshChatRoutes(),
+      coordination.refreshDiagnoses(),
+      piSession.refreshSegments(),
+      piSession.refreshChatApprovals(),
+      piSettings.refreshWorkspaceDir(),
+      piSettings.refreshDepartmentWorkspaces(),
+      phase3.refreshRoutines(),
+      phase3.refreshExtChannels(),
+      phase3.refreshVoiceConfig(),
+    ]);
+    if (reason === "boot" || reason === "reconnect") {
+      showToast("后台服务已重连，工作台状态已同步");
+    }
+    return cursor;
+  };
 
   const openImportInFiles = useCallback((importId: string) => {
     setFilesTab("imports"); setSelectedImportId(importId); setView("files"); setMobileDetailOpen(true);

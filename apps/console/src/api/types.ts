@@ -263,7 +263,9 @@ export interface ConsoleTransport {
   readonly pi?: PiExtrasTransport;
   readonly phase3?: Phase3Transport;
   readonly coordination?: CoordinationTransport;
-  load(): Promise<ConsoleProjection>;
+  load(opts?: { readonly full?: boolean }): Promise<ConsoleProjection>;
+  forceFullSync?(): Promise<ConsoleProjection>;
+  invalidateToolsCache?(): void;
   refreshRuntimeView?(): Promise<ConsoleProjection>;
   refreshScenes?(): Promise<ConsoleProjection>;
   initializeCompany?(setup: CompanySetup): Promise<ConsoleProjection>;

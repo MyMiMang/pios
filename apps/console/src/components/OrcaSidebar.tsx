@@ -4,6 +4,7 @@ import type {
 } from "@pios/contracts";
 import type { ChannelOption } from "../api/catalog.ts";
 import type { ContextMenuPoint } from "../api/context-menu.ts";
+import { findMissionDepartment } from "../api/mission-artifacts.ts";
 import { aggregateRoleSupervision, buildRoleNameMap } from "../api/supervision-format.ts";
 import type { ConsoleProjection } from "../api/types.ts";
 import {
@@ -18,6 +19,7 @@ import {
   BrainIcon, ClockIcon, FilesIcon, GrowthIcon, InboxIcon, MoonIcon, SearchIcon, SettingsIcon, SunIcon,
 } from "./Icons.tsx";
 import { OrcaSidebarDepartments } from "./OrcaSidebarDepartments.tsx";
+import { computeSidebarSearchHits, OrcaSidebarSearchResults } from "./OrcaSidebarSearchResults.tsx";
 import { PixelCatAvatar } from "./PixelCatAvatar.tsx";
 
 interface OrcaSidebarProps {
@@ -44,6 +46,7 @@ interface OrcaSidebarProps {
   readonly onOpenGrowth: () => void;
   readonly onOpenFiles: () => void;
   readonly onOpenArtifactSplit?: ((artifactId: ArtifactId) => void) | undefined;
+  readonly onOpenImportSplit?: ((importId: string) => void) | undefined;
   readonly onOpenCreateDept: () => void;
   readonly onCancelAsyncTask: (id: string) => Promise<void>;
   readonly onToggleTheme: () => void;
@@ -109,6 +112,8 @@ export function OrcaSidebar({
   onOpenAutomation,
   onOpenGrowth,
   onOpenFiles,
+  onOpenArtifactSplit,
+  onOpenImportSplit,
   onOpenCreateDept,
   onCancelAsyncTask,
   onToggleTheme,
@@ -162,6 +167,17 @@ export function OrcaSidebar({
     () => selectVisibleWorkItems(workProgress, dismissedWorkKeys),
     [workProgress, dismissedWorkKeys],
   );
+  const crossTopicMissions = useMemo(() => {
+    const listedMissionIds = new Set(
+      visibleWork
+        .filter((item): item is Extract<WorkProgress, { readonly kind: "department" }> => item.kind === "department")
+        .map(item => item.task.missionId),
+    );
+    return data.snapshot.missions.filter(
+      m => (m.controlState === "active" || m.controlState === "pausing" || m.controlState === "paused")
+        && !listedMissionIds.has(m.id),
+    );
+  }, [visibleWork, data.snapshot.missions]);
   const quotaSummary = useMemo(() => summarizeCliQuotaForSidebar(cliStatus), [cliStatus]);
 
   const activeDepts = data.snapshot.departments.filter(d => d.lifecycle !== "archived");
@@ -176,6 +192,18 @@ export function OrcaSidebar({
       return d.specialists.some(s => s.status === "active" && s.profile.title.toLowerCase().includes(q));
     });
   }, [activeDepts, q]);
+
+  const searchHits = useMemo(
+    () => computeSidebarSearchHits({
+      queryText: q,
+      segments: piSession.segments,
+      chat: data.chat,
+      artifacts: data.artifacts,
+      importedFiles: data.importedFiles,
+      fileDetails: data.fileDetails,
+    }),
+    [q, piSession.segments, data.chat, data.artifacts, data.importedFiles, data.fileDetails],
+  );
 
   const fileTotalCount = data.artifacts.length + data.importedFiles.length;
   const activeSeg = piSession.segments.find(s => s.active) ?? piSession.segments[0] ?? null;
@@ -384,6 +412,30 @@ export function OrcaSidebar({
               );
             })}
 
+            {crossTopicMissions.map(m => {
+              const dept = findMissionDepartment(data, m);
+              const targetRole = dept?.specialists.find(s => s.status === "active") ?? dept?.head ?? null;
+              const paused = m.controlState === "paused";
+              return (
+                <button
+                  key={`global-m-${m.id}`}
+                  type="button"
+                  className="orca-subtask orca-subtask-btn"
+                  data-sidebar-global-mission={m.id}
+                  title={dept ? `${m.title} · ${dept.name}` : m.title}
+                  onClick={() => (targetRole ? onSelectRole(targetRole.id) : onSelectMain())}
+                >
+                  <span className="orca-subtask-left">
+                    {paused ? <span className="dot muted" aria-hidden="true" /> : <span className="orca-ring-spin" aria-hidden="true" />}
+                    <span className="orca-subtask-name">{m.title}</span>
+                  </span>
+                  <span className="orca-subtask-badge">
+                    {paused ? "已暂停" : (dept?.name ?? "进行中")}
+                  </span>
+                </button>
+              );
+            })}
+
             <div
               className="orca-side-item-wrap"
               onContextMenu={e => {
@@ -440,6 +492,17 @@ export function OrcaSidebar({
             onContextMenuDept={onContextMenuDept}
             onContextMenuArchivedDept={onContextMenuArchivedDept}
             onContextMenuRole={onContextMenuRole}
+          />
+
+          <OrcaSidebarSearchResults
+            queryText={q}
+            hits={searchHits}
+            matchedDeptCount={filteredDepts.length}
+            activeSegmentTitle={activeSeg?.title ?? null}
+            onSelectMain={onSelectMain}
+            onOpenFiles={onOpenFiles}
+            onOpenArtifactSplit={onOpenArtifactSplit}
+            onOpenImportSplit={onOpenImportSplit}
           />
         </section>
       </div>

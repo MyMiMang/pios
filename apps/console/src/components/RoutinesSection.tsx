@@ -86,6 +86,8 @@ function CustomOptionPicker({
 interface RoutinesSectionProps {
   readonly phase3: Phase3Actions;
   readonly roleOptions: readonly RoutineRoleOption[];
+  readonly onOpenExtChannels?: (() => void) | undefined;
+  readonly defaultFormOpen?: boolean | undefined;
 }
 
 const WEEKDAY_LABELS = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"] as const;
@@ -122,9 +124,14 @@ function parseTimeStr(hhmm: string): { readonly hour: number; readonly minute: n
   return { hour, minute };
 }
 
-export function RoutinesSection({ phase3, roleOptions }: RoutinesSectionProps) {
+export function RoutinesSection({
+  phase3,
+  roleOptions,
+  onOpenExtChannels,
+  defaultFormOpen = false,
+}: RoutinesSectionProps) {
   const { refreshRoutines, refreshExtChannels } = phase3;
-  const [formOpen, setFormOpen] = useState(false);
+  const [formOpen, setFormOpen] = useState(defaultFormOpen);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [prompt, setPrompt] = useState("");
@@ -241,6 +248,22 @@ export function RoutinesSection({ phase3, roleOptions }: RoutinesSectionProps) {
       <div className="set-row-desc" style={{ marginTop: -4 }}>
         到点自动安排派司或指定小组成员处理例行事项，需要时可自动推送到外部渠道。
       </div>
+
+      {!formOpen && phase3.extChannels.length === 0 && (
+        <div className="routine-ext-guide" data-routine-ext-channel-guide="true">
+          <span>还没有外部通知渠道，定时结果目前仅保存在应用内。</span>
+          {onOpenExtChannels && (
+            <button
+              type="button"
+              className="btn btn-sm btn-soft"
+              data-routine-open-ext-channels="true"
+              onClick={onOpenExtChannels}
+            >
+              去添加飞书 / Telegram / Webhook 提醒 →
+            </button>
+          )}
+        </div>
+      )}
 
       {formOpen && (
         <div className="inline-form-box" data-routine-form="true">
@@ -363,6 +386,21 @@ export function RoutinesSection({ phase3, roleOptions }: RoutinesSectionProps) {
                 ]}
                 onChange={setNotifyChannelId}
               />
+              {phase3.extChannels.length === 0 && (
+                <div className="routine-ext-guide" data-routine-ext-channel-guide="true">
+                  <span>还没有外部渠道，配置后可自动推送定时结果。</span>
+                  {onOpenExtChannels && (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-soft"
+                      data-routine-open-ext-channels="true"
+                      onClick={onOpenExtChannels}
+                    >
+                      去添加飞书 / Telegram / Webhook 提醒 →
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           </div>
 

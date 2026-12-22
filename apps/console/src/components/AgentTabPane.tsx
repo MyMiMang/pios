@@ -30,6 +30,7 @@ interface AgentTabPaneProps {
   readonly onOpenModelSettings: () => void;
   readonly onOpenRoleConfig: () => void;
   readonly onOpenTeamPlan: (draft: TeamProvisionDraft) => void;
+  readonly onOpenBrowserTakeover?: ((roleId: RoleId) => void) | undefined;
   readonly onSelectRole: (roleId: RoleId) => void;
   readonly onGoFiles: (missionId?: MissionId, artifactId?: ArtifactId | null) => void;
   readonly onImportLocalFile: (file: File) => Promise<ImportedFileSummary | null>;
@@ -56,6 +57,7 @@ export function AgentTabPane({
   onOpenModelSettings,
   onOpenRoleConfig,
   onOpenTeamPlan,
+  onOpenBrowserTakeover,
   onSelectRole,
   onGoFiles,
   onImportLocalFile,
@@ -120,8 +122,10 @@ export function AgentTabPane({
         permissions={permissions}
         workspaceDir={effectiveWorkspaceDir}
         isDepartmentWorkspace={Boolean(deptDir)}
+        scene={isBrain ? null : (data.scenes[role.id] ?? null)}
         phase3={phase3}
         onOpenTeamPlan={onOpenTeamPlan}
+        onOpenBrowserTakeover={onOpenBrowserTakeover}
         onSelectRole={onSelectRole}
         onGoFiles={onGoFiles}
         onImportLocalFile={onImportLocalFile}

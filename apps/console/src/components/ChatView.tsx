@@ -23,6 +23,7 @@ import type { PermissionsActions } from "../state/usePermissionsActions.ts";
 import type { Phase3Actions } from "../state/usePhase3Actions.ts";
 import type { PiSessionActions } from "../state/usePiSessionActions.ts";
 import { BackgroundWorkTray } from "./BackgroundWorkTray.tsx";
+import { BrowserTakeoverBanner, collectBrowserTakeoverAlerts } from "./BrowserTakeoverBanner.tsx";
 import { ChatApprovalInline } from "./ChatApprovalInline.tsx";
 import {
   ChatDragOverlay, ChatErrorBubble, ChatSupplementNotice, ChatWelcomeEmpty, InlineConfirmCard,
@@ -83,6 +84,7 @@ interface ChatViewProps {
   readonly onSetReplyMission: (id: MissionId | null) => void;
   readonly onOpenModelSettings: () => void;
   readonly onOpenTeamPlan?: ((draft: TeamProvisionDraft) => void) | undefined;
+  readonly onOpenBrowserTakeover?: ((roleId: RoleId) => void) | undefined;
   readonly onShowToast: (msg: string) => void;
   readonly permissions?: PermissionsActions | undefined;
   readonly workspaceDir?: string | null | undefined;
@@ -129,6 +131,7 @@ export function ChatView({
   onSetReplyMission,
   onOpenModelSettings,
   onOpenTeamPlan,
+  onOpenBrowserTakeover,
   onShowToast,
   permissions,
   workspaceDir,
@@ -280,6 +283,7 @@ export function ChatView({
     directTurns: phase3.directTurns,
   };
   const mainChatApprovals = filterMainChatApprovals(piSession.chatApprovals, approvalCtx);
+  const takeoverAlerts = collectBrowserTakeoverAlerts(data.snapshot, data.scenes);
   const streamedMessageIds = new Set(executiveStreams.map(s => s.messageId).filter(Boolean));
   let latestCacheHitLabel: string | null = null;
   for (let i = data.chat.length - 1; i >= 0; i -= 1) {
@@ -510,6 +514,8 @@ export function ChatView({
                 })}
             </>
           )}
+
+          <BrowserTakeoverBanner alerts={takeoverAlerts} onOpenTakeover={onOpenBrowserTakeover} />
 
           {ownerEscalatedIncidents.length > 0 && (
             <Suspense fallback={null}>

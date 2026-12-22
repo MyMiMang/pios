@@ -160,6 +160,154 @@
 }
 .orca-backdrop.is-open { display: block; }
 
+/* Global missions board, sidebar search results & in-chat browser takeover banner */
+.global-missions-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.global-mission-item {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-soft);
+}
+.global-mission-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.global-mission-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+.global-mission-note {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+.global-mission-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+}
+.orca-subtask-btn {
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+}
+.orca-subtask-btn:hover {
+  background: var(--bg-hover);
+}
+.orca-subtask-badge {
+  font-size: 10.5px;
+  color: var(--text-tertiary);
+  max-width: 72px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.orca-side-search-results {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-hairline);
+}
+.orca-side-search-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.orca-side-search-group-title {
+  padding: 2px 8px 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--text-tertiary);
+}
+.orca-side-search-empty {
+  margin-top: 10px;
+  padding: 12px 10px;
+  border-radius: 8px;
+  border: 1px dashed var(--border-hairline);
+  font-size: 12px;
+  color: var(--text-tertiary);
+  text-align: center;
+}
+.chat-takeover-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 14px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--warn-border);
+  background: var(--warn-soft, var(--bg-surface));
+}
+.chat-takeover-banner.is-compact {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0 20px 8px;
+  padding: 8px 12px;
+}
+.chat-takeover-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  color: var(--text-primary);
+}
+.chat-takeover-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.chat-takeover-row,
+.chat-takeover-info {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+.chat-takeover-info {
+  justify-content: flex-start;
+}
+.chat-takeover-text {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+.chat-takeover-text strong {
+  color: var(--text-primary);
+}
+.routine-ext-guide {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+  padding: 7px 10px;
+  border-radius: var(--r-sm);
+  border: 1px dashed var(--border-default);
+  background: var(--bg-soft);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
 @media (max-width: 900px) {
   .orca-split-pane { width: 52%; min-width: 260px; }
   .orca-sidebar { position: fixed; top: 38px; left: 0; bottom: 0; z-index: 42; box-shadow: var(--shadow-lg); }

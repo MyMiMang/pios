@@ -351,6 +351,7 @@ export function SettingsWorkbench({
               onSetTheme={onSetTheme}
               onToggleToolSwitch={onToggleToolSwitch}
               onNavigateTools={handleNavigateTools}
+              onOpenExtChannels={() => { setModelsSubTab("channels"); onSelectTab("models"); }}
             />
           )}
 
