@@ -22,6 +22,7 @@ const assignment = schema({
     schema({ name: string, charter: string, kind: choice("project", "standing"), head: profile })] }, task,
 });
 const artifact = schema({ title: string, content: string, mediaType: string, kind: choice("draft", "deliverable") });
+const resultId = { ...string, description: "必须是已验收的正式成品 artifactId（UUID），取自 task.view / mission.view 的 resultArtifactId，或本轮 artifact.submit 返回的正式成品 id。严禁传入交付总结正文；汇报文字请直接写在回复正文。" };
 const acceptance = list(schema({ id: string, requirement: string, check: string }));
 const catalog = new Map<string, ToolDefinition>();
 function add(name: RoleCommand["kind"] | "task.retry" | "task.reassign" | "task.cancel_subtask" | "incident.escalate" | "incident.resolve" | "artifact.read" | "task.report_blocker" | "task.approve_scope" | "task.git_diff" | "task.git_merge" | "task.git_rollback",
@@ -72,10 +73,10 @@ add("incident.resolve", "解决当前监管范围内的事故。", { incidentId:
 add("artifact.read", "按字节分页读取当前责任范围内的成品；文本按 UTF-8 安全边界返回，二进制只返回元数据。",
   { id: string, offsetBytes: nonNegativeInteger, maxBytes: { type: "integer", minimum: 256, maximum: 65_536 } }, ["id"]);
 add("artifact.review", "独立复核下属提交的成品，记录真实依据。", { id: string, note: string });
-add("artifact.submit", "交付本次实际内容；正式交付后当前尝试结束。", { artifact });
+add("artifact.submit", "提交本次实际内容。专员提交正式成品即进入验收；组长和总控大脑先取得成品 id，再用它上报或结项。", { artifact });
 add("artifact.revise", "仅可修订自己当前任务产出的正式成品；组长不可直接修订专员成品，须派专员修改或用 task.report 上报已通过成品。", { parentId: string, artifact });
-add("task.report", "选用本部门已通过的员工成品向总经理交活，结束本轮；仅接受 result，勿传额外字段，说明请写在回复正文。", { result: string });
-add("mission.complete", "全部部门通过时向老板交付一份已验收的正式成品，结束本轮。", { result: string });
+add("task.report", "验收项全部覆盖且下属任务通过后，向总经理上报本部门已通过的员工成品或本轮提交的正式成品。仅传 result，" + resultId.description, { result: resultId });
+add("mission.complete", "各部门任务通过且验收项全部覆盖后，使用已通过的部门成品或本轮提交的正式成品结项；无部门时须有老板验收。仅传 result，" + resultId.description, { result: resultId });
 add("approval.request", "向老板提问，回复不授权工具。实际工具授权由宿主按动作创建。", {
   approval: schema({ kind: choice("question"), action: schema({ summary: string, parameters: schema({}) }) }),
 });

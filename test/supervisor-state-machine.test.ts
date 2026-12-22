@@ -31,6 +31,7 @@ async function parallelProject(t: TestContext, correction: Correction, requiredB
   let attemptsA = 0, wakes = 0, ownerReports = 0;
   let firstA: ServerResponse | undefined, healthyB: ServerResponse | undefined;
   const dependentRuns: string[] = [];
+  const blockedReports: Record<string, unknown>[] = [];
   const mock = await server(t, (body, res) => {
     const rows = array(body.messages).map(obj);
     const input = obj(JSON.parse(String(rows[1]!.content)));
@@ -96,6 +97,12 @@ async function parallelProject(t: TestContext, correction: Correction, requiredB
     }));
     if (lead && correction === "escalate" && children.some(c => c.state === "failed"))
       return chatReply(res, "已核对健康分支，等待上级处理失败分支");
+    const last = obj(results.at(-1) ?? {});
+    if (last.reason === "children_not_ready") {
+      assert(requiredBranch && lead);
+      blockedReports.push(last);
+      return chatReply(res, "下游仍未完成，暂不能交付");
+    }
     const result = obj(first(children.filter(c => c.result)).result).id;
     return callTool(res, lead ? "task.report" : "mission.complete", { result });
   });
@@ -122,7 +129,7 @@ async function parallelProject(t: TestContext, correction: Correction, requiredB
   assert.equal(wakes, 1);
   callTool(healthyB!, "artifact.submit", { artifact: artifact("成品：B") });
   await o.whenIdle();
-  return { ...h, o, tree: getTree(), initialA, initialB, ownerReports, dependentRuns, attemptsA };
+  return { ...h, o, tree: getTree(), initialA, initialB, ownerReports, dependentRuns, attemptsA, blockedReports };
 }
 
 for (const correction of ["retry", "reassign", "cancel"] as const) {
@@ -147,13 +154,15 @@ for (const correction of ["retry", "reassign", "cancel"] as const) {
 }
 
 test("cancelling required evidence blocks completion and leaves dependent work unstarted", async t => {
-  const { tree, dependentRuns } = await parallelProject(t, "cancel", true);
+  const { tree, dependentRuns, blockedReports } = await parallelProject(t, "cancel", true);
   assert.equal(tree.root.controlState, "active");
   assert.equal(child(tree, "A").state, "cancelled");
+  assert.equal(child(tree, "B").state, "passed");
   assert.equal(child(tree, "下游").state, "queued");
   assert.deepEqual(dependentRuns, []);
   assert.equal(taskRuns(tree, child(tree, "下游")).length, 0);
-  assert.equal(tree.runs.some(r => r.failureKey === "domain.conflict"), true);
+  assert.deepEqual(blockedReports, [{ ok: false, reason: "children_not_ready", error: "Children unfinished" }]);
+  assert(taskRuns(tree, child(tree, "统筹")).every(r => r.state === "succeeded"));
 });
 
 test("department escalation wakes the executive, who escalates to the owner without a project pause", async t => {

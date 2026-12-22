@@ -1,11 +1,11 @@
 import { recordDiagnosis } from "./diagnoses.ts";
-import type { ArtifactId, RunId, TaskId } from "../../contracts/src/index.ts";
+import type { ArtifactId, Mission, RunId, TaskId } from "../../contracts/src/index.ts";
 import { currentRun, executiveMission } from "./access.ts";
-import { checkedResult } from "./artifacts.ts";
-import { all, change, denyUnless, emit, find, input, now, requireThat, type Ledger } from "./ledger.ts";
+import { checkedResult, inspectDeliveryResult, requireDeliveryResult } from "./artifacts.ts";
+import { change, CompanyError, denyUnless, emit, find, input, now, requireThat, type Ledger } from "./ledger.ts";
 import { captureReview } from "./memory.ts";
 import { mission, run, task } from "./records.ts";
-import { requirePassedChildren, succeed } from "./runs.ts";
+import { inspectPassedChildren, requirePassedChildren, succeed } from "./runs.ts";
 import { text } from "./validate.ts";
 
 /** Only the immediate superior can accept or send work back. A return closes this version permanently. */
@@ -38,23 +38,28 @@ export function reviewTask(
   return task(l, taskId);
 }
 
+function inspectMissionCompletion(l: Ledger, root: Mission, gmId: RunId) {
+  const children = inspectPassedChildren(l, root);
+  if (!children.ok) return children;
+  const blocked = (error: string) => ({ ok: false as const, reason: "mission_not_ready" as const, error });
+  if (find(l, `SELECT 1 FROM runs WHERE mission_id=? AND id!=?
+    AND (state IN ('queued','running','waiting_approval','draining') OR pending_unknown_effects_json!='[]')`, root.id, gmId))
+    return blocked("Unsettled attempts");
+  if (find(l, "SELECT 1 FROM approvals WHERE mission_id=? AND state='pending'", root.id)) return blocked("Pending decision");
+  return { ok: true as const, scope: { missionId: root.id, runId: gmId,
+    passedResults: children.passedResults, ownerAcceptanceRequired: !children.hasChildren } };
+}
+
+export function preflightMissionCompletion(l: Ledger, gmId: RunId, result: unknown) {
+  const ready = inspectMissionCompletion(l, executiveMission(l, gmId), gmId);
+  return ready.ok ? inspectDeliveryResult(l, ready.scope, result) : ready;
+}
+
 export function completeMission(l: Ledger, gmId: RunId, resultId: ArtifactId) {
   const root = executiveMission(l, gmId);
-  requirePassedChildren(l, root);
-  requireThat(!find(l, `SELECT 1 FROM runs WHERE mission_id=? AND id!=?
-    AND (state IN ('queued','running','waiting_approval','draining') OR pending_unknown_effects_json!='[]')`, root.id, gmId),
-  "Unsettled attempts");
-  requireThat(!find(l, "SELECT 1 FROM approvals WHERE mission_id=? AND state='pending'", root.id), "Pending decision");
-  const result = checkedResult(l, root.id, resultId);
-  requireThat(result.kind === "deliverable", "A draft is not a final result");
-  const departments = all(l, "SELECT result_artifact_id,state FROM tasks WHERE mission_id=? AND depth=1", root.id);
-  if (departments.length) {
-    requireThat(departments.some(r => r.state === "passed" && r.result_artifact_id === resultId) || result.runId === gmId,
-      "Use an accepted department result or the executive's synthesis");
-  } else {
-    requireThat(result.runId === gmId && result.verificationLevel === "owner_accepted",
-      "Direct delivery needs owner acceptance");
-  }
+  const ready = inspectMissionCompletion(l, root, gmId);
+  if (!ready.ok) throw new CompanyError("conflict", ready.error);
+  requireDeliveryResult(l, ready.scope, resultId);
   succeed(l, run(l, gmId));
   change(l, `UPDATE missions SET control_state='completed',result_artifact_id=?,rev=rev+1
     WHERE id=? AND epoch=? AND rev=? AND control_state='active'`, resultId, root.id, root.epoch, root.rev);

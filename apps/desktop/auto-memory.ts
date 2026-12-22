@@ -11,9 +11,9 @@ const candidates = (value: string) => value.split(/[\n。！？；]+/u, 24).map(
 export function captureChatMemory(store: CompanyStore, chat: InboxMessage, role: RoleVersion,
   invalidate: (card: ApprovalCard) => void) {
   if (chat.ephemeral || chat.targetMissionId || isAsyncFollowup(chat) || internal.test(chat.clientId)) return;
-  const input = chat.content.trim();
+  const input = chat.content;
   const title = "用户长期约定";
-  if (input.length > 800 || !learningPolicy.publishable(title, input, [])) return;
+  if (input.length > 800 || !learningPolicy.safeText(input)) return;
   for (const line of candidates(input)) {
     const match = markers.exec(line);
     if (!match) continue;

@@ -46,6 +46,12 @@ function initRepo(dir: string): string {
   return dir;
 }
 
+function closeMockMailSession(sock: net.Socket, reply: string) {
+  // A client may close after delivery is acknowledged, before it reads the goodbye.
+  sock.once("error", (error: NodeJS.ErrnoException) => { if (error.code !== "ECONNRESET") throw error; });
+  sock.end(reply);
+}
+
 async function startMockImapServer(t: test.TestContext, expectedUser: string, expectedPass: string) {
   const cnSubject = `=?UTF-8?B?${Buffer.from("项目周报提醒", "utf8").toString("base64")}?=`;
   const cnBody = Buffer.from("你好派司，请整理本周开发进度。", "utf8").toString("base64");
@@ -89,8 +95,7 @@ async function startMockImapServer(t: test.TestContext, expectedUser: string, ex
           const mBytes = Buffer.byteLength(rawMail, "utf8");
           sock.write(`* 1 FETCH (UID 101 FLAGS () BODY[] {${mBytes}}\r\n${rawMail})\r\n${tag} OK FETCH completed\r\n`);
         } else if (/^LOGOUT\b/i.test(cmd)) {
-          sock.write(`* BYE logging out\r\n${tag} OK LOGOUT completed\r\n`);
-          sock.end();
+          closeMockMailSession(sock, `* BYE logging out\r\n${tag} OK LOGOUT completed\r\n`);
         } else {
           sock.write(`${tag} BAD unsupported\r\n`);
         }
@@ -153,8 +158,7 @@ async function startMockSmtpServer(t: test.TestContext, expectedUser: string, ex
           state = "data";
           sock.write("354 End data with <CR><LF>.<CR><LF>\r\n");
         } else if (/^QUIT$/i.test(line)) {
-          sock.write("221 Bye\r\n");
-          sock.end();
+          closeMockMailSession(sock, "221 Bye\r\n");
         } else {
           sock.write("250 OK\r\n");
         }

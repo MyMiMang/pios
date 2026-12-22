@@ -3,7 +3,7 @@ import type {
 } from "../../contracts/src/index.ts";
 import { currentRun } from "./access.ts";
 import {
-  change, CompanyError, denyUnless, digest, emit, find, id, input, json, now, one, requireThat, str, write, type Ledger,
+  all, change, CompanyError, denyUnless, digest, emit, find, id, input, json, now, one, requireThat, str, write, type Ledger,
 } from "./ledger.ts";
 import { activeMission, artifactRow, company, run, task } from "./records.ts";
 import { shape, text } from "./validate.ts";
@@ -190,9 +190,49 @@ export function verifyArtifact(l: Ledger, artifactId: ArtifactId, request: Verif
   return metadata(l, info.id);
 }
 
-export function checkedResult(l: Ledger, missionId: MissionId, artifactId: ArtifactId) {
+export function checkedResult(l: Ledger, missionId: MissionId, artifactId: ArtifactId,
+  checkScope?: (info: ArtifactSummary) => void) {
   const info = tip(l, artifactId);
   requireThat(info.missionId === missionId && info.verificationLevel !== "unverified", "No verified result");
+  checkScope?.(info);
   exportArtifact(l, info.id);
   return info;
+}
+
+type DeliveryScope = Readonly<{
+  missionId: MissionId; runId: RunId; passedResults: readonly ArtifactId[]; ownerAcceptanceRequired?: boolean;
+}>;
+
+export function requireDeliveryResult(l: Ledger, scope: DeliveryScope, resultId: ArtifactId) {
+  input(typeof resultId === "string" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(resultId), "Invalid artifact id");
+  return checkedResult(l, scope.missionId, resultId, info => {
+    requireThat(info.kind === "deliverable", "A draft is not a final result");
+    if (scope.ownerAcceptanceRequired) {
+      requireThat(info.runId === scope.runId && info.verificationLevel === "owner_accepted",
+        "Direct delivery needs owner acceptance");
+    } else {
+      requireThat(info.runId === scope.runId || scope.passedResults.includes(info.id),
+        "Use a result from this attempt or a passed direct child");
+    }
+  });
+}
+
+/** Use the same validation for the proposed ID and every suggested alternative; never expose foreign IDs or contents. */
+export function inspectDeliveryResult(l: Ledger, scope: DeliveryScope, result: unknown) {
+  const usable = (id: ArtifactId) => {
+    try { requireDeliveryResult(l, scope, id); return true; }
+    catch (error) {
+      if (error instanceof CompanyError && ["bad_request", "not_found", "conflict", "integrity_error"].includes(error.code)) return false;
+      throw error;
+    }
+  };
+  if (typeof result === "string" && usable(result as ArtifactId)) return { ok: true as const, result: result as ArtifactId };
+  const own = all(l, `SELECT id FROM artifacts WHERE mission_id=? AND run_id=? AND kind='deliverable'
+    AND verification_level!='unverified' ORDER BY rowid DESC`, scope.missionId, scope.runId);
+  const availableResultArtifactIds: ArtifactId[] = [];
+  for (const id of new Set([...scope.passedResults, ...own.map(row => str<ArtifactId>(row, "id"))])) {
+    if (id !== result && usable(id)) availableResultArtifactIds.push(id);
+    if (availableResultArtifactIds.length === 24) break;
+  }
+  return { ok: false as const, reason: "invalid_result_artifact_id" as const, availableResultArtifactIds };
 }

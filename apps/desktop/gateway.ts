@@ -361,7 +361,8 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
         const info = cmd.kind === "artifact.submit" ? store.submitArtifact(actor, cmd.artifact)
           : store.reviseDeliverable(actor, cmd.parentId, cmd.artifact);
         const verified = store.verifyArtifact(info.id, { level: "checked" });
-        return info.kind === "draft" ? { value: verified } : end({ type: "finish", result: info.id });
+        if (info.kind === "deliverable" && ctx.role.kind === "specialist") return end({ type: "finish", result: info.id });
+        return { value: verified };
       }
       case "artifact.review": {
         const info = store.getArtifact(cmd.id);
@@ -377,7 +378,15 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
         const unmerged = pendingGit(run.target.kind === "task" ? run.target.taskId : undefined);
         if (unmerged.length) return { value: { ok: false, reason: "unmerged_worktrees", unmerged,
           error: "仍有专员分支未合入或无法核验。请由组长先 task.git_diff、task.git_merge，再上报或交付。" } };
-        return end({ type: cmd.kind === "task.report" ? "finish" : "complete", result: cmd.result });
+        const ready = cmd.kind === "task.report"
+          ? store.preflightTaskReport(actor, cmd.result) : store.preflightMissionCompletion(actor, cmd.result);
+        if (!ready.ok) {
+          const error = ready.reason === "invalid_result_artifact_id"
+            ? "result 必须传入已验收正式成品的 artifactId（UUID），不能传总结正文；汇报文字请直接写在回复正文。请从以下可用成品 ID 中选择，或先调用 artifact.submit 提交正式成品后再传入返回的 id。"
+            : ready.error;
+          return { value: { ...ready, error } };
+        }
+        return end({ type: cmd.kind === "task.report" ? "finish" : "complete", result: ready.result });
       }
       default: throw new CompanyError("denied", "Unknown command");
     }

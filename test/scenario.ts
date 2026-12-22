@@ -17,6 +17,7 @@ export type Scenario = {
   question?: (request: string, res: ServerResponse) => boolean;
   opening?: (send: () => void) => void;
   final?: (goal: string, res: ServerResponse, artifact: string) => boolean;
+  delivery?: (lead: boolean, res: ServerResponse, result: string, replies: readonly unknown[]) => void;
   reflect?: (input: Json, res: ServerResponse) => void;
   returnFirst?: boolean;
   capability?: string; capabilities?: string[]; skillRefs?: string[];
@@ -70,7 +71,7 @@ export async function scenario(t: TestContext, opts: Scenario = {}) {
     const children = array(input.children).map(obj);
     const lead = body.model === "lead";
     if (lead && !children.length) {
-      assert(tools.has("staffing__assign") && !tools.has("mission__open") && !tools.has("artifact__submit"));
+      assert(tools.has("staffing__assign") && !tools.has("mission__open") && tools.has("artifact__submit"));
       const team = obj(array(input.team)[0]);
       const existing = array(team.employees).map(obj);
       if (!results.length) {
@@ -113,6 +114,7 @@ export async function scenario(t: TestContext, opts: Scenario = {}) {
     if (children.some(c => c.state === "queued")) return chatReply(res, "前置已验收");
     if (lead && input.missionSupplements && children.some(c => c.state === "running")) return chatReply(res, "补充已收到");
     const result = obj(children[0]!.result).id;
+    if (opts.delivery) return opts.delivery(lead, res, String(result), results);
     if (!lead && opts.final?.(goal, res, String(result))) return;
     return callTool(res, lead ? "task.report" : "mission.complete", { result }, "delivery");
   });

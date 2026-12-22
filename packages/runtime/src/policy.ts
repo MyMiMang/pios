@@ -7,10 +7,10 @@ const employee = ["artifact.submit", "artifact.revise", "artifact.read", "task.r
 const department = [
   "staffing.assign", "role.configure", "role.retire", "task.depend", "task.review", "task.retry",
   "task.reassign", "task.cancel_subtask", "task.approve_scope", "task.git_diff", "task.git_merge", "task.git_rollback",
-  "incident.escalate", "incident.resolve", "artifact.review", "artifact.read", "task.report", "task.view", "skill.read",
+  "incident.escalate", "incident.resolve", "artifact.review", "artifact.read", "artifact.submit", "task.report", "task.view", "skill.read",
 ];
 const project = ["department.assign", "role.configure", "task.review", "task.retry", "task.cancel_subtask",
-  "incident.escalate", "incident.resolve", "artifact.read", "mission.complete", "mission.view", "skill.read"];
+  "incident.escalate", "incident.resolve", "artifact.read", "artifact.submit", "mission.complete", "mission.view", "skill.read"];
 const executive = ["mission.open", "department.archive", "department.view", "skill.read"];
 const privateMcpChatTools = new Set(["pi.mcp.list", "pi.mcp.call"]);
 const memoryTools = new Set(["pi.memory_recall", "pi.memory_remember"]);

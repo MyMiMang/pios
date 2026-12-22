@@ -2,11 +2,12 @@ import { recordDiagnosis } from "./diagnoses.ts";
 import {
   RUN_LIMITS, type ArtifactId, type Mission, type Run, type RunId, type RunInput, type Task,
 } from "../../contracts/src/index.ts";
-import { currentRun } from "./access.ts";
+import { currentRun, headTask } from "./access.ts";
+import { inspectDeliveryResult, requireDeliveryResult } from "./artifacts.ts";
 import { chatRoutes } from "./chat-routes.ts";
 import { cancelRunCards } from "./approvals.ts";
 import { clearHeartbeat, closeRunIncidents, escalateHeadIncidents, openIncident, type IncidentInput } from "./incidents.ts";
-import { all, change, decode, emit, find, id, input, json, now, num, one, requireThat, str, type Ledger } from "./ledger.ts";
+import { all, change, CompanyError, decode, emit, find, id, input, json, now, num, one, optional, requireThat, str, type Ledger } from "./ledger.ts";
 import { activeMission, company, message, role, run, task, version } from "./records.ts";
 import { allowed, key, record, shape } from "./validate.ts";
 
@@ -145,29 +146,48 @@ export function succeed(l: Ledger, r: Run) {
   return run(l, r.id);
 }
 
-export function requirePassedChildren(l: Ledger, parent: Task | Mission) {
+export function inspectPassedChildren(l: Ledger, parent: Task | Mission) {
   const scope = parent.depth === 0 ? "mission_id=? AND depth=1" : "parent_task_id=?";
-  const children = all(l, "SELECT state,criteria_ids_json FROM tasks WHERE " + scope, parent.id);
-  if (!children.length) return;
-  requireThat(children.every(row => row.state === "passed" || row.state === "cancelled"), "Children unfinished");
+  const children = all(l, "SELECT state,criteria_ids_json,result_artifact_id FROM tasks WHERE " + scope, parent.id);
+  const blocked = (error: string) => ({ ok: false as const, reason: "children_not_ready" as const, error });
+  if (children.some(row => row.state !== "passed" && row.state !== "cancelled")) return blocked("Children unfinished");
   const passed = children.filter(row => row.state === "passed");
-  const covered = new Set(passed.flatMap(row => decode<string[]>(row, "criteria_ids_json")));
-  const criteria = parent.depth === 0 ? parent.acceptance.map(c => c.id) : parent.criteriaIds;
-  const missing = criteria.filter(id => !covered.has(id));
-  requireThat(passed.length > 0 && missing.length === 0,
-    missing.length ? "Child acceptance incomplete: missing " + missing.join(", ") : "Child acceptance incomplete");
+  if (children.length) {
+    const covered = new Set(passed.flatMap(row => decode<string[]>(row, "criteria_ids_json")));
+    const criteria = parent.depth === 0 ? parent.acceptance.map(c => c.id) : parent.criteriaIds;
+    const missing = criteria.filter(id => !covered.has(id));
+    if (!passed.length || missing.length) return blocked(missing.length
+      ? "Child acceptance incomplete: missing " + missing.join(", ") : "Child acceptance incomplete");
+  }
+  const passedResults = passed.flatMap(row => {
+    const id = optional<ArtifactId>(row, "result_artifact_id");
+    return id ? [id] : [];
+  });
+  return { ok: true as const, hasChildren: children.length > 0, passedResults };
+}
+
+export function requirePassedChildren(l: Ledger, parent: Task | Mission) {
+  const ready = inspectPassedChildren(l, parent);
+  if (!ready.ok) throw new CompanyError("conflict", ready.error);
+  return ready;
+}
+
+export function preflightTaskReport(l: Ledger, runId: RunId, result: unknown) {
+  const { parent } = headTask(l, runId);
+  const ready = inspectPassedChildren(l, parent);
+  return ready.ok ? inspectDeliveryResult(l, { missionId: parent.missionId, runId, passedResults: ready.passedResults }, result) : ready;
 }
 
 export function finishRun(l: Ledger, runId: RunId, result?: ArtifactId) {
   const { run: r, task: t } = currentRun(l, runId);
   if (t) {
-    requirePassedChildren(l, t);
-    if (result !== undefined) {
+    const { passedResults } = requirePassedChildren(l, t);
+    if (result !== undefined && t.depth === 1) requireDeliveryResult(l, { missionId: t.missionId, runId, passedResults }, result);
+    else if (result !== undefined) {
       key(result);
       const artifact = one(l, "SELECT * FROM artifacts WHERE id=?", result);
-      const fromChild = find(l, "SELECT 1 FROM tasks WHERE parent_task_id=? AND result_artifact_id=? AND state='passed'", t.id, result);
-      requireThat(artifact.mission_id === t.missionId && (artifact.run_id === r.id || fromChild) &&
-        !find(l, "SELECT 1 FROM artifacts WHERE parent_artifact_id=?", result), "Result is not from this attempt or a passed child");
+      requireThat(artifact.mission_id === t.missionId && artifact.run_id === r.id &&
+        !find(l, "SELECT 1 FROM artifacts WHERE parent_artifact_id=?", result), "Result is not from this attempt");
     }
     change(l, "UPDATE tasks SET state='review',result_artifact_id=? WHERE id=? AND state='running' AND rev=?",
       result ?? null, t.id, t.rev);

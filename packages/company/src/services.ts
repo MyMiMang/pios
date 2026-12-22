@@ -26,10 +26,10 @@ import {
 import { getMessageResult, missionSupplementsForRun, recordMissionSupplement, settleModelRun } from "./outputs.ts";
 import { fullAccessState, setFullAccess } from "./permissions.ts";
 import { company, department, message, mission, role, task, run, version } from "./records.ts";
-import { completeMission, reviewTask } from "./reviews.ts";
+import { completeMission, preflightMissionCompletion, reviewTask } from "./reviews.ts";
 import { requestRevision, revisionSource } from "./revisions.ts";
 import { askTool, beginTool, browserView, endTool, recordBrowser, scenes, setToolsPolicy, toolsPolicy } from "./tools.ts";
-import { dispatchRun, failRun, finishRun, getTargetFailureCount, isRunCircuitOpen, queueRun, saveCheckpoint } from "./runs.ts";
+import { dispatchRun, failRun, finishRun, getTargetFailureCount, isRunCircuitOpen, preflightTaskReport, queueRun, saveCheckpoint } from "./runs.ts";
 import { cancelSubtask, reassignTask, retryTask, switchRoleModelAndRetry } from "./supervision.ts";
 import { addDependency, assignDepartment, dispatchTeam, openMission, staffAndAssign } from "./tasks.ts";
 import { getConsoleSnapshot, getDepartmentViews, getEventsAfter, getMissionTree, listArtifacts, listSegmentMessages } from "./views.ts";
@@ -117,6 +117,7 @@ export function services(base: Ledger) {
     openMission: command(openMission), assignDepartment: command(assignDepartment), staffAndAssign: command(staffAndAssign),
     addDependency: command(addDependency), publishRoleVersion: command(publishRoleVersion), retireRole: command(retireRole),
     archiveDepartment: command(archiveDepartment), reviewTask: command(reviewTask), completeMission: command(completeMission),
+    preflightMissionCompletion: query(preflightMissionCompletion), preflightTaskReport: query(preflightTaskReport),
     queueRun: command(queueRun), dispatchRun: command(dispatchRun), startRun: command(startRun),
     finishRun: command(finishRun), failRun: command(failRun), saveCheckpoint: command(saveCheckpoint),
     isRunCircuitOpen: query(isRunCircuitOpen),

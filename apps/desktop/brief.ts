@@ -67,6 +67,7 @@ export function branch(store: CompanyStore, missionId: MissionId, parent: TaskId
         id: t.id, title: t.spec.title, state: t.state, rev: t.rev, criteriaIds: t.criteriaIds,
         departmentId: t.departmentId, owner: { id: owner.id, rev: owner.rev, title: owner.profile.title,
           modelRoute: owner.profile.modelRoute },
+        resultArtifactId: t.resultArtifactId,
         result: t.resultArtifactId ? { ...excerpt(store, t.resultArtifactId),
           level: tree.artifacts.find(a => a.id === t.resultArtifactId)?.verificationLevel } : null,
         ...(parent === null ? {
