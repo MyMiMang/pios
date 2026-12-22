@@ -47,6 +47,7 @@ export interface WorkerWorktreesService {
   forRun(runId: RunId): WorktreeEntry | null;
   forTask(taskId: TaskId): WorktreeEntry | null;
   forMission(missionId: MissionId): readonly WorktreeEntry[];
+  listAll(missionId?: MissionId): readonly WorktreeEntry[];
   syncTaskBranch(taskId: TaskId, message?: string): WorkerCommitResult | null;
   inspectTask(taskId: TaskId, maxDiffBytes?: number): TaskBranchView;
   /** Inspect the committed branch without staging or snapshotting the specialist's worktree. */
@@ -198,9 +199,14 @@ export function createWorkerWorktrees(
     return forRun(runId)?.worktreePath ?? null;
   }
 
-  function forMission(missionId: MissionId): readonly WorktreeEntry[] {
+  function listAll(missionId?: MissionId): readonly WorktreeEntry[] {
     ensureLoaded();
-    return Object.freeze([...entries.values()].filter(item => item.missionId === missionId));
+    const items = [...entries.values()];
+    return Object.freeze(missionId === undefined ? items : items.filter(item => item.missionId === missionId));
+  }
+
+  function forMission(missionId: MissionId): readonly WorktreeEntry[] {
+    return listAll(missionId);
   }
 
   function inspectTask(taskId: TaskId, maxDiffBytes?: number): TaskBranchView {
@@ -286,10 +292,17 @@ export function createWorkerWorktrees(
   function rollbackTask(taskId: TaskId): RollbackResult {
     ensureLoaded();
     const entry = entries.get(taskId);
-    if (!entry || !entry.merged || !entry.rollbackRef) {
+    if (!entry || !entry.merged || !entry.rollbackRef || !entry.mergeCommit) {
       throw new CompanyError("conflict", "Task has no recorded merge rollback ref");
     }
-    const result = rollbackBranchMerge({ repoRoot: entry.repoRoot, rollbackRef: entry.rollbackRef });
+    let result: RollbackResult;
+    try {
+      result = rollbackBranchMerge({ repoRoot: entry.repoRoot, rollbackRef: entry.rollbackRef, expectedHead: entry.mergeCommit });
+    } catch (error) {
+      if (error instanceof Error && ["dirty_worktree", "merge_head_changed"].includes(error.message))
+        throw new CompanyError("conflict", error.message);
+      throw error;
+    }
     const updated: WorktreeEntry = Object.freeze({ ...entry, merged: false, mergeCommit: null });
     entries.set(taskId, updated);
     save();
@@ -317,6 +330,7 @@ export function createWorkerWorktrees(
     forRun,
     forTask,
     forMission,
+    listAll,
     syncTaskBranch,
     inspectTask,
     inspectTaskReadOnly,

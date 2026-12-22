@@ -1,7 +1,8 @@
+import { lstatSync } from "node:fs";
 import { CompanyError, type CompanyStore } from "../../packages/company/src/index.ts";
 import type {
   AsyncTaskView, BusinessCommand, BusinessReplies, CoordinationCommand, DepartmentProgress, MessageInput, MissionId,
-  MissionTree, SegmentId, WorkProgress, WorkSummary,
+  MissionTree, SegmentId, TaskId, WorkProgress, WorkSummary, WorktreeDiffView, WorktreeMergeView, WorktreeSummary,
 } from "../../packages/contracts/src/index.ts";
 import type { Runtime } from "../../packages/runtime/src/index.ts";
 import type { createAsyncWork } from "./async-work.ts";
@@ -10,6 +11,7 @@ import { requireTools } from "./gateway.ts";
 import { routeWithWorkspace } from "./coordination-tools.ts";
 import type { MissionWorkspacesService } from "./mission-workspaces.ts";
 import type { createStream } from "./stream.ts";
+import type { WorkerWorktreesService, WorktreeEntry } from "./worker-worktree.ts";
 
 export type AsyncWorkService = ReturnType<typeof createAsyncWork>;
 
@@ -29,6 +31,10 @@ export const COORDINATION_FIELDS: Readonly<Record<CoordinationCommand["kind"], s
   "diagnosis.review": "id status",
   "task.owner.retry": "taskId selection? note?",
   "incident.owner.resolve": "incidentId note?",
+  "worktree.list": "missionId?",
+  "worktree.diff": "taskId maxDiffBytes?",
+  "worktree.merge": "taskId",
+  "worktree.rollback": "taskId",
 };
 
 export function isCoordinationCommand(cmd: BusinessCommand): cmd is CoordinationCommand {
@@ -110,13 +116,69 @@ export function publishMissionProgress(store: CompanyStore, missionId: MissionId
   }
 }
 
+type WorktreeCommand = Extract<CoordinationCommand, { kind: `worktree.${string}` }>;
+
+function validateWorktreeCommand(c: WorktreeCommand): void {
+  const fields = COORDINATION_FIELDS[c.kind].split(" ").map(field => field.replace(/\?$/, ""));
+  if (Object.keys(c).some(key => key !== "kind" && !fields.includes(key))) {
+    throw new CompanyError("bad_request", "Unexpected worktree field");
+  }
+  const id = c.kind === "worktree.list" ? c.missionId : c.taskId;
+  if ((id !== undefined || c.kind !== "worktree.list") && (typeof id !== "string" || !id.trim())) {
+    throw new CompanyError("bad_request", "Invalid mission or task ID");
+  }
+}
+
+function historicalTask(store: CompanyStore, taskId: TaskId) {
+  try { return store.getTask(taskId); }
+  catch (error) {
+    if (error instanceof CompanyError && error.code === "not_found") return null;
+    throw error;
+  }
+}
+
+function summarizeWorktree(store: CompanyStore, entry: WorktreeEntry): WorktreeSummary {
+  const { taskId, missionId, repoRoot, branch, baseCommit, merged, mergeCommit, rollbackRef } = entry;
+  const mission = store.getMission(missionId);
+  const task = historicalTask(store, taskId);
+  return Object.freeze({
+    taskId, missionId, missionTitle: mission.title, taskTitle: task?.spec.title ?? taskId,
+    departmentName: task ? store.getDepartment(task.departmentId).name : null,
+    repoRoot, branch, baseCommit, merged, mergeCommit, rollbackRef,
+    hasWorktree: task !== null && lstatSync(entry.worktreePath, { throwIfNoEntry: false })?.isDirectory() === true,
+  });
+}
+
 export function createCoordinationHandlers(
   store: CompanyStore,
   runtime: Runtime,
   host: CompanyOrchestrator,
   asyncWork: AsyncWorkService,
   missionWorkspaces?: MissionWorkspacesService,
+  worktrees?: WorkerWorktreesService,
 ) {
+  function requireWorktrees(c: WorktreeCommand): WorkerWorktreesService {
+    validateWorktreeCommand(c);
+    if (!worktrees) throw new CompanyError("unavailable", "Git worktree service is unavailable");
+    return worktrees;
+  }
+
+  function worktreeDiff(c: Extract<WorktreeCommand, { kind: "worktree.diff" }>): WorktreeDiffView {
+    const service = requireWorktrees(c);
+    const { taskId, maxDiffBytes = 120_000 } = c;
+    if (!Number.isSafeInteger(maxDiffBytes)) throw new CompanyError("bad_request", "Invalid diff byte limit");
+    const entry = service.forTask(taskId);
+    if (!entry) throw new CompanyError("not_found", "Task has no Git worktree");
+    const view = service.inspectTaskReadOnly(taskId, Math.min(256_000, Math.max(1024, maxDiffBytes)));
+    return Object.freeze({ ...view, taskId, missionId: entry.missionId });
+  }
+
+  async function worktreeMerge(c: Extract<WorktreeCommand, { kind: "worktree.merge" }>): Promise<WorktreeMergeView> {
+    const service = requireWorktrees(c);
+    const result = await service.mergeTask(c.taskId);
+    return Object.freeze({ ...result, taskId: c.taskId });
+  }
+
   function requireAbortAndTools(route: NonNullable<ReturnType<CompanyStore["chatRoutes"]>["front"]>) {
     if (!runtime.roleCapabilities(route).supportsAbort) {
       throw new CompanyError("denied", "Model does not support cancellation");
@@ -124,7 +186,7 @@ export function createCoordinationHandlers(
     requireTools(runtime, route);
   }
 
-  return function handleCoordination(c: CoordinationCommand): BusinessReplies[CoordinationCommand["kind"]] {
+  return function handleCoordination(c: CoordinationCommand): BusinessReplies[CoordinationCommand["kind"]] | Promise<WorktreeMergeView> {
     switch (c.kind) {
       case "chat.routes.get":
         return store.chatRoutes();
@@ -194,6 +256,14 @@ export function createCoordinationHandlers(
         if (missionId) host.scheduleMission(missionId);
         return resolved;
       }
+      case "worktree.list":
+        return Object.freeze(requireWorktrees(c).listAll(c.missionId).map(entry => summarizeWorktree(store, entry)));
+      case "worktree.diff":
+        return worktreeDiff(c);
+      case "worktree.merge":
+        return worktreeMerge(c);
+      case "worktree.rollback":
+        return Object.freeze({ ...requireWorktrees(c).rollbackTask(c.taskId), taskId: c.taskId });
     }
   };
 }

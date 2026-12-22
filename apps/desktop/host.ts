@@ -143,7 +143,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     });
 
     const hindsight = memory = createManagedHindsight(writer, store, runtime, hindsightFixture);
-    const learning = createLearning(store, semantic ?? hindsight.adapter, { writer, kit });
+    const learning = createLearning(store, semantic ?? hindsight.adapter, { writer, kit, runtime });
     stopExpiry = learning.observeExpiry();
     const appRestart = appRestartService = createAppRestartService(writer, store, {
       sessions: piSessions,
@@ -197,6 +197,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     const handle = companyCommands(store, runtime, orchestrator, kit, hindsight, desktop, {
       skills: piSkills, sessions: piSessions, workspace: piWorkspace, missionWorkspaces, desktopPrefs,
       mcp: piMcp, prompts: piPrompts, approvals, routines, voice, extChannels, vault: assistantVault, asyncWork,
+      worktrees: workerWorktrees,
     });
     const pending = new Set<Promise<unknown>>();
     let closing = false, release: Promise<void> | undefined;

@@ -1,6 +1,6 @@
 import type { MessageInput, MissionInput } from "./commands.ts";
 import type { IncidentId } from "./incidents.ts";
-import type { DepartmentId, MessageId, ModelPick, RoleId, RoleView, SegmentId, TaskId, UtcMillis } from "./organization.ts";
+import type { DepartmentId, MessageId, MissionId, ModelPick, RoleId, RoleView, SegmentId, TaskId, UtcMillis } from "./organization.ts";
 import type { ImportedFileRef } from "./tools-admin.ts";
 import type { InboxMessage, Mission, Run, Task } from "./work.ts";
 import type { MessageResult, ToolTraceFrame } from "./runtime.ts";
@@ -50,6 +50,23 @@ export type Diagnosis = Readonly<{
   signal: "failure" | "blocker" | "friction"; summary: string;
   proposal: Readonly<{ title: string; suggestion: string; status: "pending" | "reviewed" | "dismissed" }> | null;
 }>;
+export type WorktreeSummary = Readonly<{
+  taskId: TaskId; missionId: MissionId; missionTitle: string; taskTitle: string; departmentName: string | null;
+  branch: string; baseCommit: string; repoRoot: string; merged: boolean; mergeCommit: string | null;
+  rollbackRef: string | null; hasWorktree: boolean;
+}>;
+export type WorktreeDiffView = Readonly<{
+  taskId: TaskId; missionId: MissionId; branch: string; baseCommit: string; branchHead: string;
+  changedFiles: readonly string[]; diffStat: string; diff: string; truncated: boolean;
+  merged: boolean; mergeCommit: string | null; rollbackRef: string | null;
+}>;
+export type WorktreeMergeView = Readonly<{
+  taskId: TaskId; merged: boolean; alreadyMerged?: boolean; noChanges?: boolean; mergeCommit?: string;
+  rollbackRef: string | null; changedFiles?: readonly string[]; conflicts: readonly string[];
+  reason?: string; recoveryRef?: string;
+}>;
+export type WorktreeRollbackView = Readonly<{ taskId: TaskId; rolledBackTo: string; rollbackRef: string }>;
+
 export type CoordinationCommand =
   | { kind: "chat.routes.get" }
   | { kind: "chat.routes.set"; expectedRev: number; routes: Pick<ChatRouteSettings, "front" | "brain"> }
@@ -66,7 +83,11 @@ export type CoordinationCommand =
   | { kind: "diagnosis.list"; limit?: number }
   | { kind: "diagnosis.review"; id: string; status: "reviewed" | "dismissed" }
   | { kind: "task.owner.retry"; taskId: TaskId; selection?: ModelPick; note?: string }
-  | { kind: "incident.owner.resolve"; incidentId: IncidentId; note?: string };
+  | { kind: "incident.owner.resolve"; incidentId: IncidentId; note?: string }
+  | Readonly<{ kind: "worktree.list"; missionId?: MissionId }>
+  | Readonly<{ kind: "worktree.diff"; taskId: TaskId; maxDiffBytes?: number }>
+  | Readonly<{ kind: "worktree.merge"; taskId: TaskId }>
+  | Readonly<{ kind: "worktree.rollback"; taskId: TaskId }>;
 export type ToolTraceQuery = Readonly<{ roleId?: RoleId; messageId?: MessageId; missionId?: Mission["id"]; limit?: number }>;
 export type ToolTraceRecord = ToolTraceFrame & Readonly<{ startedAt: number }>;
 export type CoordinationReplies = {
@@ -78,4 +99,6 @@ export type CoordinationReplies = {
   "diagnosis.list": readonly Diagnosis[]; "diagnosis.review": Diagnosis;
   "task.owner.retry": Readonly<{ task: Task; role: RoleView | null }>;
   "incident.owner.resolve": Readonly<{ id: IncidentId; state: "resolved"; resolutionNote: string; resolvedAt: UtcMillis }>;
+  "worktree.list": readonly WorktreeSummary[]; "worktree.diff": WorktreeDiffView;
+  "worktree.merge": WorktreeMergeView; "worktree.rollback": WorktreeRollbackView;
 };

@@ -1,7 +1,8 @@
 import { chatRoutes, setChatRoutes } from "./chat-routes.ts";
 import { chatTargets, chatHistory } from "./chat-directory.ts";
 import { listDiagnoses, reviewDiagnosis, submitDiagnosis } from "./diagnoses.ts";
-import { departmentMemoryScope, listDepartmentMemories, rememberDepartmentMemory, searchDepartmentMemories } from "./department-memory.ts";
+import { departmentMemoryScope, listDepartmentMemories, rememberDepartmentMemory,
+  revokeDepartmentMemory, searchDepartmentMemories } from "./department-memory.ts";
 import { ownerResolveIncident, ownerRetryTask, ownerSwitchModelAndRetry } from "./owner-supervision.ts";
 import { routeStanding } from "./route-standing.ts";
 import type { ApprovalRequest, DepartmentId, LearningPolicy, MessageInput, MissionId, RunId, RunInput } from "../../contracts/src/index.ts";
@@ -24,7 +25,7 @@ import {
 } from "./organization.ts";
 import { getMessageResult, missionSupplementsForRun, recordMissionSupplement, settleModelRun } from "./outputs.ts";
 import { fullAccessState, setFullAccess } from "./permissions.ts";
-import { company, message, mission, role, task, run, version } from "./records.ts";
+import { company, department, message, mission, role, task, run, version } from "./records.ts";
 import { completeMission, reviewTask } from "./reviews.ts";
 import { requestRevision, revisionSource } from "./revisions.ts";
 import { askTool, beginTool, browserView, endTool, recordBrowser, scenes, setToolsPolicy, toolsPolicy } from "./tools.ts";
@@ -72,6 +73,9 @@ export function services(base: Ledger) {
     learning: (policy: LearningPolicy) => learningLedger(l, policy),
     departmentMemoryScope: query(departmentMemoryScope), rememberDepartmentMemory: command(rememberDepartmentMemory),
     searchDepartmentMemories: query(searchDepartmentMemories), listDepartmentMemories: query(listDepartmentMemories),
+    revokeDepartmentMemory: command(revokeDepartmentMemory),
+    listActiveDepartmentIds: query(ledger => all(ledger, `SELECT id FROM departments WHERE company_id=? AND lifecycle!='archived'
+      ORDER BY rowid`, company(ledger).id).map(row => str<DepartmentId>(row, "id"))),
     rememberCompanyMemory: command(rememberCompanyMemory),
     onCommit(ready: () => void) {
       listeners.add(ready);
@@ -145,7 +149,7 @@ export function services(base: Ledger) {
     listArtifacts: query(listArtifacts),
     settleModelRun: command(settleModelRun), getMessageResult: query(getMessageResult),
     missionSupplementsForRun: query(missionSupplementsForRun),
-    getCompany: query(company), getMission: query(mission), getTask: query(task),
+    getCompany: query(company), getDepartment: query(department), getMission: query(mission), getTask: query(task),
     getRole: query(role), getRoleVersion: query(version), getMessage: query(message), getRun: query(run),
     getConsoleSnapshot: query(getConsoleSnapshot), getDepartmentViews: query(getDepartmentViews),
     getMissionTree: query(getMissionTree), getEventsAfter: query(getEventsAfter),

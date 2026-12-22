@@ -119,8 +119,15 @@ test("小组组长与专职成员直聊（targetRoleId）：按角色开放工�
 });
 
 test("成长自动复盘 evolution.reflect（无证据不造假 + 去重）与采纳/撤回真生效（规矩与技能）", async t => {
+  let reflectionRequests = 0;
   const revisionScenario: Scenario = {
     capabilities: [], returnFirst: true,
+    reflect(input, res) {
+      reflectionRequests++;
+      const kinds = array(input.evidence).map(row => obj(row).kind);
+      assert(kinds.includes("task_return") && kinds.includes("artifact_revision"));
+      chatReply(res, "[]"); // No model proposals: exercise the deterministic fallback through adoption and rollback.
+    },
     worker(goal, m, res, _results, prompt) {
       const child = obj(prompt.assignment);
       if (!child.reviewNote) callTool(res, "artifact.submit", { artifact: artifact(goal + "-" + m) });
@@ -136,6 +143,7 @@ test("成长自动复盘 evolution.reflect（无证据不造假 + 去重）与�
   // 1) Zero evidence -> never fabricates proposals
   const emptyReflect = ok(await call({ kind: "evolution.reflect" }));
   assert.deepEqual(emptyReflect, { created: [], skippedReason: "no_new_evidence" });
+  assert.equal(reflectionRequests, 0);
 
   // 2) Run a real mission with a task return & artifact revision
   await post("季度复盘材料");
@@ -147,6 +155,7 @@ test("成长自动复盘 evolution.reflect（无证据不造假 + 去重）与�
   assert(firstReflect.created.length >= 2, "expected rule (task_return) and skill (artifact_revision) proposals");
   const secondReflect = ok(await call({ kind: "evolution.reflect" }));
   assert.deepEqual(secondReflect, { created: [], skippedReason: "no_new_evidence" });
+  assert.equal(reflectionRequests, 1);
 
   // 4) Rule proposal: verify -> adopt -> creates enabled company rule -> revert -> disables rule
   const ruleProp = firstReflect.created.find(p => p.kind === "rule");

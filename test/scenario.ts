@@ -17,6 +17,7 @@ export type Scenario = {
   question?: (request: string, res: ServerResponse) => boolean;
   opening?: (send: () => void) => void;
   final?: (goal: string, res: ServerResponse, artifact: string) => boolean;
+  reflect?: (input: Json, res: ServerResponse) => void;
   returnFirst?: boolean;
   capability?: string; capabilities?: string[]; skillRefs?: string[];
   worker?: (goal: string, model: string, res: ServerResponse, output: unknown[], prompt: Json) => boolean;
@@ -39,6 +40,11 @@ export async function scenario(t: TestContext, opts: Scenario = {}) {
     const input = obj(JSON.parse(String(rows[1]!.content)));
     const tools = new Set(array(body.tools ?? []).map(v => obj(obj(v).function).name));
     const results = rows.filter(r => r.role === "tool").map(r => JSON.parse(String(r.content)) as unknown);
+    if (opts.reflect && Array.isArray(input.evidence)) {
+      assert.equal(tools.size, 0);
+      assert.equal(results.length, 0);
+      return opts.reflect(input, res);
+    }
     if (input.request !== undefined) {
       if (opts.question?.(String(input.request), res)) return;
       if (String(input.request).startsWith("问")) return chatReply(res, "主台答复");

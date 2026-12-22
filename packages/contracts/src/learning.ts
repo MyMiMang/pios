@@ -53,7 +53,7 @@ export type MemoryView = Readonly<{
   enabled: boolean; createdAt: UtcMillis; updatedAt: UtcMillis;
 }>;
 export type DepartmentMemorySource = "agent" | "auto_chat" | "auto_mission";
-/** Host recall only: not a new branch of the console's MemoryPartition. */
+/** Owner management and scoped recall; not a branch of MemoryPartition. */
 export type DepartmentMemoryView = Readonly<{
   id: MemoryId; scope: Readonly<{ layer: "department"; companyId: CompanyId; departmentId: DepartmentId }>;
   title: string; content: string; sourceKind: DepartmentMemorySource; sourceId: string | null;
@@ -132,6 +132,8 @@ export function isLearningCommandName(name: string): boolean {
 }
 export type LearningCommand = RuleChange | MemorySearch | PromotionInput | ProposalStep | Readonly<
   | { kind: "rule.list" }
+  | { kind: "memory.department.list"; departmentId?: DepartmentId; query?: string; limit?: number }
+  | { kind: "memory.department.revoke"; id: MemoryId; departmentId: DepartmentId }
   | { kind: "evolution.list" }
   | { kind: "evolution.propose"; clientId: string; proposal: ProposalInput }
 >;
@@ -139,6 +141,8 @@ export type LearningReplies = {
   "rule.list": RuleBook;
   "memory.search": readonly MemoryView[];
   "memory.promote": PromotionView;
+  "memory.department.list": readonly DepartmentMemoryView[];
+  "memory.department.revoke": Readonly<{ id: MemoryId; departmentId: DepartmentId; revoked: true }>;
   "evolution.list": EvolutionView;
 } & Record<RuleChange["kind"], RuleBook> & Record<ProposalStep["kind"] | "evolution.propose", ProposalView>;
 

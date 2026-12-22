@@ -387,12 +387,25 @@ export async function mergeWorkerBranch(input: Readonly<{
   return outcome;
 }
 
-export function rollbackBranchMerge(input: Readonly<{ repoRoot: string; rollbackRef: string }>): RollbackResult {
-  const repoRoot = existingDirectory(input.repoRoot);
+export function rollbackBranchMerge(input: Readonly<{ repoRoot: string; rollbackRef: string; expectedHead?: string }>): RollbackResult {
+  const repoRoot = repoTopLevel(existingDirectory(input.repoRoot));
   if (!/^refs\/pios\/rollback\/[A-Za-z0-9._-]+$/.test(input.rollbackRef)) throw new Error("Invalid rollback ref");
-  if (git(repoRoot, ["status", "--porcelain", "--untracked-files=all"]).trim()) throw new Error("dirty_worktree");
-  const target = git(repoRoot, ["rev-parse", "--verify", input.rollbackRef]).trim();
-  git(repoRoot, ["reset", "--hard", input.rollbackRef]);
+  const head = commitId(repoRoot, "HEAD"), target = commitId(repoRoot, input.rollbackRef);
+  const [, firstParent, secondParent] = git(repoRoot, ["rev-list", "--parents", "-1", head]).trim().split(" ");
+  if ((input.expectedHead !== undefined && head !== input.expectedHead) || firstParent !== target || !secondParent)
+    throw new Error("merge_head_changed");
+  if (dirtyStatus(repoRoot) || ["MERGE_HEAD", "MERGE_AUTOSTASH", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer"]
+    .some(name => stat(gitPath(repoRoot, name)))) throw new Error("dirty_worktree");
+  const ignored = zlist(git(repoRoot, ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"]))
+    .map(path => path.replace(/\/$/, ""));
+  if (overlappingPaths(repoRoot, changedPaths(repoRoot, head, target), ignored).length) throw new Error("dirty_worktree");
+  // A two-tree checkout refuses collisions; the compare-and-swap never rewinds an intervening commit.
+  git(repoRoot, ["read-tree", "-m", "-u", head, target]);
+  try { git(repoRoot, ["update-ref", "HEAD", target, head]); }
+  catch (error) {
+    try { git(repoRoot, ["read-tree", "-m", "-u", target, head]); } catch { /* preserve concurrent edits */ }
+    throw error;
+  }
   return { rolledBackTo: target, rollbackRef: input.rollbackRef };
 }
 

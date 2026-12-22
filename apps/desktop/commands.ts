@@ -24,6 +24,7 @@ import type { MissionWorkspacesService } from "./mission-workspaces.ts";
 import type { CompanyOrchestrator } from "./orchestrator.ts";
 import type { RoutinesService } from "./routines.ts";
 import type { VoiceService } from "./voice.ts";
+import type { WorkerWorktreesService } from "./worker-worktree.ts";
 
 export type PiCommandServices = Readonly<{
   skills: PiSkillsAdapter;
@@ -39,6 +40,7 @@ export type PiCommandServices = Readonly<{
   extChannels: ExtChannelsService;
   vault: AssistantVaultService;
   asyncWork?: AsyncWorkService;
+  worktrees?: WorkerWorktreesService;
 }>;
 
 const apiFields = "channelKind endpoint channelId? accountId? secret? anonymous? proxyId? confirmEndpointChange?";
@@ -76,6 +78,7 @@ const fields: Readonly<Record<BusinessCommand["kind"], string>> = {
   "rule.list": "", "rule.put": "expectedRulesEpoch id? expectedRev? companyKind title content",
   "rule.toggle": "id expectedRev expectedRulesEpoch enabled", "rule.revoke": "id expectedRev expectedRulesEpoch",
   "memory.search": "query layer? runId? scope? limit?", "memory.promote": "id expectedRev title content",
+  "memory.department.list": "departmentId? query? limit?", "memory.department.revoke": "id departmentId",
   "evolution.list": "", "evolution.propose": "clientId proposal", "evolution.verify": "id expectedRev",
   "evolution.trial": "id expectedRev limit expiresAt", "evolution.adopt": "id expectedRev",
   "evolution.revert": "id expectedRev", "evolution.dismiss": "id expectedRev",
@@ -174,7 +177,7 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
   const asyncWork = pi.asyncWork ?? createAsyncWork(readOnlyWork(kit), task => {
     host.workProgress({ kind: "async", task }, task.segmentId, { messageId: task.messageId });
   });
-  const handleCoordination = createCoordinationHandlers(store, runtime, host, asyncWork, pi.missionWorkspaces);
+  const handleCoordination = createCoordinationHandlers(store, runtime, host, asyncWork, pi.missionWorkspaces, pi.worktrees);
   function currentCompanySegment(): SegmentId | null {
     try { return store.getCompany().segmentId; }
     catch { return null; }
@@ -306,11 +309,11 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
       case "role.update": return store.ownerUpdateRole(c.roleId, c.expectedRev, validated(c.profile));
       case "role.retire": return store.ownerRetireRole(c.roleId, c.expectedRev);
       case "rule.list": case "rule.put": case "rule.toggle": case "rule.revoke":
-      case "memory.search": case "memory.promote": case "evolution.list": case "evolution.propose":
-      case "evolution.verify": case "evolution.trial": case "evolution.adopt":
-      case "evolution.revert": case "evolution.dismiss":
+      case "memory.search": case "memory.promote": case "memory.department.list": case "memory.department.revoke":
+      case "evolution.list": case "evolution.propose": case "evolution.verify": case "evolution.trial":
+      case "evolution.adopt": case "evolution.revert": case "evolution.dismiss":
         return host.learn(c, signal);
-      case "evolution.reflect": return host.reflectEvolution();
+      case "evolution.reflect": return await host.reflectEvolution(signal);
       case "evolution.effects": return host.evolutionEffects();
       case "routine.list": return pi.routines.list();
       case "routine.put": return pi.routines.put(c);

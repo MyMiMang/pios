@@ -120,7 +120,7 @@ export function isToolsAdminCommandName(name: string) {
   if (isHostDriverCommandName(name) || isDesktopCommandName(name) || isPermissionsCommandName(name) ||
     isPiAdminCommandName(name) || isPhase3CommandName(name) || isVaultCommandName(name)) return true;
   const normalized = name.normalize("NFKC").replaceAll("__", ".").toLowerCase();
-  return /^(?:import|skills|mcp|tools|scene)\.|^(?:department\.(?:create|update|archive)|role\.(?:hire|update|retire)|artifact\.(?:read|revise\.request)|browser\.(?:takeover|release|frame))(?:\.|$)/.test(normalized);
+  return /^(?:import|skills|mcp|tools|scene|worktree)\.|^(?:department\.(?:create|update|archive)|role\.(?:hire|update|retire)|artifact\.(?:read|revise\.request)|browser\.(?:takeover|release|frame))(?:\.|$)/.test(normalized);
 }
 export function isMcpInvocation(name: string) {
   return /^mcp\.[a-z][a-z0-9-]{0,23}\.[a-z][a-z0-9-]{0,23}$/.test(name);

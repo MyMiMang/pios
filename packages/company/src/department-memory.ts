@@ -1,6 +1,6 @@
-import type { DepartmentId, DepartmentMemorySource, DepartmentMemoryView, LearningPolicy, RunId } from "../../contracts/src/index.ts";
+import type { DepartmentId, DepartmentMemorySource, DepartmentMemoryView, LearningPolicy, MemoryId, RunId } from "../../contracts/src/index.ts";
 import { currentRun } from "./access.ts";
-import { change, denyUnless, find, id, input, now, num, optional, str, type Ledger, type Row } from "./ledger.ts";
+import { change, denyUnless, find, id, input, now, num, one, optional, str, type Ledger, type Row } from "./ledger.ts";
 import { blocked, memoryRelevance, normalizedDigest, runScope } from "./memory-query.ts";
 import { company, department } from "./records.ts";
 import { key, shape, text } from "./validate.ts";
@@ -48,6 +48,16 @@ export function rememberDepartmentMemory(l: Ledger, departmentId: DepartmentId, 
   // Do not emit a company-wide memory event for department-only content.
   return { id: ref, scope: { layer: "department", companyId: d.companyId, departmentId: d.id }, title, content,
     sourceKind: data.sourceKind, sourceId: source, enabled: true, createdAt: at, updatedAt: at } satisfies DepartmentMemoryView;
+}
+
+export function revokeDepartmentMemory(l: Ledger, departmentId: DepartmentId, id: MemoryId) {
+  const d = partition(l, departmentId);
+  const ref = key(id) as MemoryId;
+  one(l, `SELECT id FROM department_memories WHERE id=? AND company_id=? AND department_id=? AND status='verified'`,
+    ref, d.companyId, d.id);
+  change(l, `UPDATE department_memories SET status='revoked',enabled=0,updated_at=?
+    WHERE id=? AND company_id=? AND department_id=? AND status='verified'`, now(l), ref, d.companyId, d.id);
+  return { id: ref, departmentId: d.id, revoked: true } as const;
 }
 
 function* visible(l: Ledger, departmentId: DepartmentId) {
