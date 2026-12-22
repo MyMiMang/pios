@@ -4,6 +4,7 @@ import { RuntimeError } from "../../packages/runtime/src/index.ts";
 import { ToolError } from "../../packages/tools/src/index.ts";
 import { incidentInbox, ready } from "./dispatch.ts";
 import { BlockerReportedError, type ActiveAttempt } from "./gateway.ts";
+import { redactTraceText } from "./tool-trace.ts";
 
 export const WATCHDOG = Object.freeze({ pollMs: 5_000, sleepJumpMs: 30_000, stallMs: 150_000,
   approvalMs: 120_000, toolPulseMs: 30_000, taskMaxRunMs: 90 * 60_000 });
@@ -35,11 +36,19 @@ export function safeFailureReason(error: unknown): string | undefined {
   return reason ? reason.slice(0, 180) : undefined;
 }
 
+function cleanHeartbeatDetail(detail?: string | null): string | undefined {
+  const name = detail?.trim();
+  // Only tool identifiers, never arguments, paths, or output, belong in a stored heartbeat.
+  if (!name || !/^[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_-]*)+$/.test(name) || redactTraceText(name) !== name) return;
+  return name.slice(0, 120);
+}
+
 export function createSupervisor(store: CompanyStore, pause: (id: MissionId, epoch: number) => void,
   schedule: (id: MissionId, afterQuestion?: boolean) => void,
   options: { taskMaxRunMs?: number; chatApprovalPending?(runId: RunId): boolean } = {}) {
   const taskMaxRunMs = options.taskMaxRunMs ?? WATCHDOG.taskMaxRunMs;
-  const pulses = new Map<RunId, { phase: RunPhase; at: number }>();
+  const pulses = new Map<RunId, { phase: RunPhase; detail: string | undefined; at: number }>();
+  const activeToolNames = new Map<RunId, string>();
   const activeDurations = new Map<RunId, { lastAt: number; activeMs: number; running: boolean }>();
   const sleepCredits = new Map<RunId, { beatAt: number; creditMs: number }>();
   let lastTimerSweepAt: number | null = null;
@@ -60,35 +69,45 @@ export function createSupervisor(store: CompanyStore, pause: (id: MissionId, epo
     return prev.activeMs;
   }
 
-  function heartbeat(r: Run, phase: RunPhase) {
+  function heartbeat(r: Run, phase: RunPhase, detail?: string | null) {
     if (phase !== "waiting_approval" && phase !== "draining" && options.chatApprovalPending?.(r.id)) return;
-    const at = Date.now(), last = pulses.get(r.id);
-    // Hidden model activity must not bounce back from a recent visible delta on every frame.
-    if (last && (last.phase === phase || (last.phase === "streaming" && phase === "thinking")) && at - last.at < 1_000) return;
-    const beat = store.recordHeartbeat(r.id, phase);
+    const at = Date.now(), last = pulses.get(r.id), cleanDetail = cleanHeartbeatDetail(detail);
+    if (last?.phase === phase && last.detail === cleanDetail && at - last.at < 1_000) return;
+    const beat = store.recordHeartbeat(r.id, phase, cleanDetail);
     if (beat) {
       if (sleepCredits.get(r.id)?.beatAt !== beat.lastHeartbeatAt) sleepCredits.delete(r.id);
-      pulses.set(r.id, { phase: beat.phase, at });
+      pulses.set(r.id, { phase: beat.phase, detail: beat.detail ?? undefined, at });
       const running = beat.phase !== "waiting_approval" && beat.phase !== "draining";
       syncActive(r.id, running, beat.lastHeartbeatAt, running ? beat.lastHeartbeatAt : beat.updatedAt);
     }
   }
 
   function activity(r: Run) {
-    const phase = pulses.get(r.id)?.phase;
-    if (phase !== "tool" && phase !== "waiting_approval" && phase !== "draining") heartbeat(r, "thinking");
+    const last = pulses.get(r.id), phase = last?.phase;
+    if (phase === "tool" || phase === "waiting_approval" || phase === "draining") return;
+    // Hidden model activity must not bounce back from a recent visible delta on every frame.
+    if (last?.phase === "streaming" && last.detail === undefined && Date.now() - last.at < 1_000) return;
+    heartbeat(r, "thinking");
   }
 
-  async function duringTool<T>(r: Run, signal: AbortSignal, action: () => Promise<T>): Promise<T> {
-    heartbeat(r, "tool");
-    const timer = setInterval(() => {
-      if (!signal.aborted && pulses.get(r.id)?.phase === "tool") heartbeat(r, "tool");
-    }, WATCHDOG.toolPulseMs);
-    timer.unref();
-    try { return await action(); }
-    finally {
+  function toolHeartbeat(r: Run, phase: RunPhase) {
+    heartbeat(r, phase, phase === "tool" || phase === "waiting_approval" ? activeToolNames.get(r.id) : undefined);
+  }
+
+  async function duringTool<T>(r: Run, signal: AbortSignal, action: () => Promise<T>, toolName?: string): Promise<T> {
+    let timer: ReturnType<typeof setInterval> | undefined;
+    if (toolName) activeToolNames.set(r.id, toolName);
+    try {
+      toolHeartbeat(r, "tool");
+      timer = setInterval(() => {
+        if (!signal.aborted && pulses.get(r.id)?.phase === "tool") toolHeartbeat(r, "tool");
+      }, WATCHDOG.toolPulseMs);
+      timer.unref();
+      return await action();
+    } finally {
       clearInterval(timer);
-      if (!signal.aborted && store.getRun(r.id).state === "running") heartbeat(r, "thinking");
+      activeToolNames.delete(r.id);
+      if (store.getRun(r.id).state === "running") heartbeat(r, "thinking");
     }
   }
 
@@ -167,6 +186,7 @@ export function createSupervisor(store: CompanyStore, pause: (id: MissionId, epo
 
   function settle(r: Run) {
     pulses.delete(r.id);
+    activeToolNames.delete(r.id);
     activeDurations.delete(r.id);
     sleepCredits.delete(r.id);
     store.clearHeartbeat(r.id);
@@ -193,7 +213,7 @@ export function createSupervisor(store: CompanyStore, pause: (id: MissionId, epo
           syncActive(r.id, false, at, beat.updatedAt);
           if (!options.chatApprovalPending?.(r.id)) {
             pulses.delete(r.id);
-            heartbeat(r, "tool");
+            toolHeartbeat(r, "tool");
           }
           continue;
         }
@@ -218,5 +238,5 @@ export function createSupervisor(store: CompanyStore, pause: (id: MissionId, epo
     for (const id of work.missions) schedule(id);
   }
 
-  return { heartbeat, activity, duringTool, requests, notify, fail, settle, sweep };
+  return { heartbeat, activity, toolHeartbeat, duringTool, requests, notify, fail, settle, sweep };
 }

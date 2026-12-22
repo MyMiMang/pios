@@ -250,7 +250,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
       const staffToolNames = [...new Set([...tools.keys(), ...roleTools.map(t => t.name)])];
       const supplements = !chat && role.kind !== "specialist" ? store.missionSupplementsForRun(r.id) : null;
       const gateway = createGateway(store, runtime, live, waiters, specs, tools, piSkills, chatTools,
-        () => currentProxy, phase => supervisor.heartbeat(r, phase), piServices.worktrees, piServices.missionWorkspaces);
+        () => currentProxy, phase => supervisor.toolHeartbeat(r, phase), piServices.worktrees, piServices.missionWorkspaces);
       const brief = briefing(store, r, role, names, runtime, staffToolNames, kit, learning, piSkills, {
         ...(piServices.prompts ? { piPrompts: piServices.prompts } : {}),
         ...(piServices.sessions ? { piSessions: piServices.sessions } : {}),
@@ -290,7 +290,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
             ...retry.continuation(brief, specs, handoff.text("")), tools: specs,
             invoke: (ctx, name, args) => retry.invoke(name, args, () => supervisor.duringTool(r, live.controller.signal,
               () => traceToolInvoke(handoff, r, role.title, frameSegment, name, args,
-                () => auditedProjectTool(store, r, name, () => gateway.invoke(ctx, name, args)), chatLane))),
+                () => auditedProjectTool(store, r, name, () => gateway.invoke(ctx, name, args)), chatLane), name)),
             hasBackupAccount: () => retry.hasBackupAccount(route), onRetryBoundary: retry.markRetryBoundary,
             onTransportRetry: retry.recordRetry, onActivity: () => supervisor.activity(r),
             onDelta(text) {
@@ -570,7 +570,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
   for (const id of recovered.missions) scheduleRoot(id);
   if (queue.size) wake();
   return Object.freeze({
-    runHeartbeat: supervisor.heartbeat, submitMessage, wakeAfterAsyncWork, requestRevision, pauseMission, resumeMission, cancelMission: (id: MissionId, epoch: number) => { const root = store.cancelMission(id, epoch); publishMissionProgress(store, id, events.workProgress); return root; },
+    runHeartbeat: supervisor.toolHeartbeat, submitMessage, wakeAfterAsyncWork, requestRevision, pauseMission, resumeMission, cancelMission: (id: MissionId, epoch: number) => { const root = store.cancelMission(id, epoch); publishMissionProgress(store, id, events.workProgress); return root; },
     recentToolTraces: events.recentToolTraces, scheduleMission: scheduleRoot, respondApproval, whenIdle, close, sweepWatchdog,
     registerSessionControl, activeRun, abortRun, steerRun, followUpRun, onChatSettled,
     learn: (command: LearningCommand, signal?: AbortSignal) => learning.execute(command,
