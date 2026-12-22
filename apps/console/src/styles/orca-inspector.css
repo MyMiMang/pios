@@ -105,7 +105,8 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 13px 13px 22px;
+  overflow-x: hidden;
+  padding: 12px 14px 22px;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -160,46 +161,283 @@
 }
 .orca-backdrop.is-open { display: block; }
 
-/* Global missions board, sidebar search results & in-chat browser takeover banner */
-.global-missions-list {
+/* Merged flat hairline missions & live activity zone (Inspector Scene Tab) */
+.global-missions-section {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
+  min-width: 0;
 }
-.global-mission-item {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  padding: 9px 10px;
-  border-radius: 8px;
-  border: 1px solid var(--border-hairline);
-  background: var(--bg-soft);
-}
-.global-mission-head {
+.global-missions-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  padding: 0 2px 2px;
 }
-.global-mission-meta {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+.global-missions-counts {
   font-size: 11px;
   color: var(--text-tertiary);
 }
+.global-missions-empty {
+  padding: 10px 2px;
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+.global-standalone-list {
+  display: flex;
+  flex-direction: column;
+  border-bottom: 1px solid var(--border-hairline);
+  padding-bottom: 6px;
+}
+.global-standalone-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 4px;
+  font-size: 12px;
+  min-width: 0;
+}
+.global-standalone-role {
+  font-weight: 550;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+.global-standalone-detail {
+  color: var(--accent);
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.global-missions-list {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.global-mission-row {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  padding: 8px 6px;
+  margin: 0 -6px;
+  border-radius: 7px;
+  border-top: 1px solid var(--border-hairline);
+  min-width: 0;
+  transition: background var(--dur-fast) var(--ease-snappy);
+}
+.global-mission-row:first-child {
+  border-top: 0;
+}
+.global-mission-row:hover,
+.global-mission-row:focus-within {
+  background: var(--bg-hover);
+}
+.global-mission-main {
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  text-align: left;
+}
+.global-mission-main:disabled {
+  opacity: 1;
+  cursor: default;
+}
+.global-mission-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.global-mission-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+.global-mission-title {
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.global-mission-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-tertiary);
+  flex-shrink: 0;
+}
+.global-mission-dot.is-live {
+  background: var(--accent);
+  animation: orca-live-dot-pulse 1.8s ease-in-out infinite;
+}
+.global-mission-dot.is-warn {
+  background: var(--warn);
+}
+.global-mission-dot.is-ok {
+  background: var(--ok);
+}
+.global-mission-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 11px;
+  height: 11px;
+  color: var(--ok);
+  flex-shrink: 0;
+}
+@keyframes orca-live-dot-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+.global-mission-status {
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: opacity var(--dur-fast) var(--ease-apple);
+}
+.global-mission-status.tone-accent { color: var(--accent); }
+.global-mission-status.tone-warn { color: var(--warn); }
+.global-mission-status.tone-ok { color: var(--text-tertiary); }
+.global-mission-status.tone-muted { color: var(--text-tertiary); }
+.global-mission-sub {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  padding-left: 12px;
+  font-size: 11px;
+  color: var(--text-tertiary);
+  min-width: 0;
+}
+.global-mission-dept {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 150px;
+}
+.global-mission-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--accent);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+.global-mission-incident {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--warn);
+  font-weight: 550;
+  white-space: nowrap;
+}
 .global-mission-note {
+  padding-left: 12px;
   font-size: 11.5px;
   line-height: 1.45;
   color: var(--text-secondary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 .global-mission-actions {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  margin-top: 2px;
+  gap: 4px;
+  flex-shrink: 0;
+  padding-left: 12px;
+  margin-top: 4px;
+  transition: opacity var(--dur-fast) var(--ease-apple);
 }
+@media (hover: hover) {
+  .global-mission-row:not(.is-paused) .global-mission-actions {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    padding-left: 0;
+    margin-top: 0;
+    opacity: 0;
+    pointer-events: none;
+  }
+  .global-mission-row:not(.is-paused):hover .global-mission-status,
+  .global-mission-row:not(.is-paused):focus-within .global-mission-status {
+    opacity: 0;
+  }
+  .global-mission-row:not(.is-paused):hover .global-mission-actions,
+  .global-mission-row:not(.is-paused):focus-within .global-mission-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+.global-mission-act-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 5px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  transition: background var(--dur-fast) var(--ease-snappy), color var(--dur-fast) var(--ease-snappy), border-color var(--dur-fast) var(--ease-snappy);
+}
+.global-mission-act-btn:hover:not(:disabled) {
+  background: var(--bg-active);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+.global-mission-act-btn.is-danger:hover:not(:disabled) {
+  background: var(--danger-soft);
+  border-color: var(--danger-border);
+  color: var(--danger);
+}
+
+/* Compact flat hairline RoleSupervisionPanel inside Inspector */
+.orca-inspector .sup-role-panel.is-compact {
+  padding: 10px 0 0;
+  border: 0;
+  border-top: 1px solid var(--border-hairline);
+  border-radius: 0;
+  background: transparent;
+  gap: 6px;
+}
+.orca-inspector .sup-role-panel.is-compact .sup-task-list {
+  gap: 0;
+}
+.orca-inspector .sup-role-panel.is-compact .sup-task-row.is-compact {
+  padding: 6px 2px;
+  border: 0;
+  border-top: 1px solid var(--border-hairline);
+  border-radius: 0;
+  background: transparent;
+  font-size: 12px;
+}
+.orca-inspector .sup-role-panel.is-compact .sup-task-row.is-compact:first-child {
+  border-top: 0;
+}
+.orca-inspector .sup-role-panel.is-compact .sup-incident-item {
+  border-radius: 7px;
+  padding: 7px 9px;
+  font-size: 12px;
+}
+
 .orca-subtask-btn {
   width: 100%;
   text-align: left;
@@ -327,5 +565,6 @@
 
 @media (prefers-reduced-motion: reduce) {
   .orca-ring-spin,
-  .orca-menu-pop { animation: none; }
+  .orca-menu-pop,
+  .global-mission-dot.is-live { animation: none; }
 }

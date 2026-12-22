@@ -16,44 +16,37 @@ export function OrganizationCockpitStrip({
   summary,
   onSelectRole,
 }: OrganizationCockpitStripProps) {
-  const metrics = [
-    {
-      key: "depts",
-      label: "活跃小组",
-      value: summary.activeDepartmentCount,
-      tone: "neutral" as const,
-    },
-    {
-      key: "members",
-      label: "在岗成员",
-      value: summary.activeMemberCount,
-      tone: "neutral" as const,
-    },
-    {
-      key: "heartbeats",
-      label: "实时心跳",
-      value: summary.liveHeartbeatCount,
-      tone: summary.liveHeartbeatCount > 0 ? ("accent" as const) : ("neutral" as const),
-    },
-    {
-      key: "reassigned",
-      label: "改派任务",
-      value: summary.reassignedTaskCount,
-      tone: summary.reassignedTaskCount > 0 ? ("accent" as const) : ("neutral" as const),
-    },
-    {
-      key: "incidents",
-      label: "未解决异常",
-      value: summary.activeIncidentCount,
-      tone: summary.activeIncidentCount > 0 ? ("warn" as const) : ("neutral" as const),
-    },
-    {
+  const alertStats: {
+    readonly key: "owner" | "incidents" | "reassigned";
+    readonly value: number;
+    readonly label: string;
+    readonly tone: "danger" | "warn" | "accent";
+  }[] = [];
+
+  if (summary.ownerAttentionCount > 0) {
+    alertStats.push({
       key: "owner",
-      label: "需老板关注",
       value: summary.ownerAttentionCount,
-      tone: summary.ownerAttentionCount > 0 ? ("danger" as const) : ("neutral" as const),
-    },
-  ];
+      label: "待关注",
+      tone: "danger",
+    });
+  }
+  if (summary.activeIncidentCount > 0) {
+    alertStats.push({
+      key: "incidents",
+      value: summary.activeIncidentCount,
+      label: "异常",
+      tone: "warn",
+    });
+  }
+  if (summary.reassignedTaskCount > 0) {
+    alertStats.push({
+      key: "reassigned",
+      value: summary.reassignedTaskCount,
+      label: "改派",
+      tone: "accent",
+    });
+  }
 
   return (
     <section
@@ -62,49 +55,68 @@ export function OrganizationCockpitStrip({
       aria-label="组织运行态势总览"
     >
       <div className="cockpit-top-row">
-        <div className="cockpit-title-group">
-          <span className="cockpit-title">组织运行态势</span>
-          <span
-            className={`tag ${summary.fullAccessEnabled ? "tag-ok" : ""}`}
-            data-cockpit-permission-mode={summary.fullAccessEnabled ? "full" : "standard"}
-          >
-            {summary.permissionModeLabel}
+        <div className="cockpit-summary-line" role="list" aria-label="组织运行指标">
+          <span role="listitem" className="cockpit-stat" data-cockpit-metric="depts">
+            <strong className="cockpit-stat-val tabular">{summary.activeDepartmentCount}</strong>
+            <span>组</span>
           </span>
-        </div>
-
-        <div className="cockpit-metrics-grid" role="list" aria-label="组织运行指标">
-          {metrics.map(item => (
-            <div
+          <span className="cockpit-sep" aria-hidden="true">·</span>
+          <span role="listitem" className="cockpit-stat" data-cockpit-metric="members">
+            <strong className="cockpit-stat-val tabular">{summary.activeMemberCount}</strong>
+            <span>人</span>
+          </span>
+          {summary.liveHeartbeatCount > 0 && (
+            <>
+              <span className="cockpit-sep" aria-hidden="true">·</span>
+              <span
+                role="listitem"
+                className="cockpit-stat is-live"
+                data-cockpit-metric="heartbeats"
+              >
+                <span className="cockpit-live-dot" aria-hidden="true" />
+                <strong className="cockpit-stat-val tabular">{summary.liveHeartbeatCount}</strong>
+                <span>运行中</span>
+              </span>
+            </>
+          )}
+          {alertStats.map(item => (
+            <span
               key={item.key}
               role="listitem"
-              className={`cockpit-metric tone-${item.tone}`}
+              className={`cockpit-alert-chip tone-${item.tone}`}
               data-cockpit-metric={item.key}
             >
-              <span className="cockpit-metric-label">{item.label}</span>
-              <strong className="cockpit-metric-val tabular">{item.value}</strong>
-            </div>
+              <strong className="tabular">{item.value}</strong>
+              <span>{item.label}</span>
+            </span>
           ))}
         </div>
+
+        <span
+          className={`cockpit-perm-badge${summary.fullAccessEnabled ? " is-full" : ""}`}
+          data-cockpit-permission-mode={summary.fullAccessEnabled ? "full" : "standard"}
+        >
+          <span className="cockpit-perm-dot" aria-hidden="true" />
+          <span>{summary.permissionModeLabel}</span>
+        </span>
       </div>
 
       {summary.quickAlerts.length > 0 && (
         <div className="cockpit-alerts-row" data-cockpit-alerts="true">
-          <span className="cockpit-alerts-label">实时焦点：</span>
-          <div className="cockpit-alerts-list">
-            {summary.quickAlerts.map(alert => (
-              <button
-                key={alert.key}
-                type="button"
-                className={`cockpit-alert-pill ${alertToneClass(alert.tone)}`}
-                data-cockpit-alert-role={alert.roleId}
-                onClick={() => onSelectRole(alert.roleId)}
-              >
-                <span className="cockpit-alert-dot" aria-hidden="true" />
-                <strong className="cockpit-alert-role">{alert.roleName}</strong>
-                <span className="cockpit-alert-text">{alert.label}</span>
-              </button>
-            ))}
-          </div>
+          {summary.quickAlerts.map(alert => (
+            <button
+              key={alert.key}
+              type="button"
+              className={`cockpit-alert-link ${alertToneClass(alert.tone)}`}
+              data-cockpit-alert-role={alert.roleId}
+              title={`${alert.roleName} · ${alert.label}`}
+              onClick={() => onSelectRole(alert.roleId)}
+            >
+              <span className="cockpit-alert-dot" aria-hidden="true" />
+              <span className="cockpit-alert-role">{alert.roleName}</span>
+              <span className="cockpit-alert-text">{alert.label}</span>
+            </button>
+          ))}
         </div>
       )}
     </section>
