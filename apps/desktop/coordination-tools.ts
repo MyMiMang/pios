@@ -17,6 +17,13 @@ const planFields = { title: str(120), goal: str(3000), hardConstraints: array(st
 const subtask = { key: str(80), roleId: str(100), title: str(120), instructions: str(5000),
   criteriaIds: array(str(80), 1), dependsOn: array(str(80)), toolCaps: array(str(100)) };
 const teamDispatch = "pi.team.dispatch", teamStatus = "pi.team.status";
+const escalation = "pi.brain.escalate", brainSupplement = "pi.brain.supplement";
+const supplementModes = ["append", "redirect"] as const;
+export type BrainSupplementMode = typeof supplementModes[number];
+export type BrainSupplementResult =
+  | { ok: false; reason: "no_active_brain_task"; message: string }
+  | { ok: true; mode: "append"; runId: RunId; delivered: "follow_up" | "queued" }
+  | { ok: true; mode: "redirect"; runId: RunId; delivered: "steered" | "restarted" };
 const definition = (name: string, description: string, props: Obj, required?: string[]): ToolDefinition =>
   ({ name, description, inputSchema: schema(props, required) });
 const definitions = [
@@ -29,6 +36,9 @@ const definitions = [
   definition("pi.brain.escalate", "前台把新领域、跨部门、组队或复杂分析交给大脑；每次运行仅一次，不等待结论。", {
     goal: str(3000), reason: enumeration(...reasons), context: str(5000),
   }, ["goal", "reason"]),
+  definition(brainSupplement, "把明确针对本话题大脑任务的补充静默转交；默认追加、不打断，仅明确改方向时用 redirect。", {
+    supplement: str(5000), mode: { ...enumeration(...supplementModes), default: "append" },
+  }, ["supplement"]),
   definition("pi.standing.route", "先用 department.view 核实现有常设部门的职责与状态，再委派明确目标和验收标准。大脑独立规划与组队，不向前台回派。", {
     departmentId: str(100), title: str(120), goal: str(3000),
     hardConstraints: { type: "array", maxItems: 30, items: str(1000) },
@@ -44,7 +54,6 @@ const definitions = [
     targetRunId: str(100), proposalTitle: str(120), proposalSuggestion: str(1000),
   }, ["signal", "category", "summary"]),
 ];
-const escalation = "pi.brain.escalate";
 const bad = (): never => { throw new CompanyError("bad_request", "Invalid coordination arguments"); };
 const denied = (): never => { throw new CompanyError("denied", "Coordination tool unavailable for this chat"); };
 function keys(value: unknown, allowed: readonly string[]): Obj {
@@ -107,10 +116,11 @@ export function routeWithWorkspace(store: CompanyStore, workspaces: MissionWorks
 export function createCoordinationTools(store: CompanyStore, work: ReturnType<typeof createAsyncWork>,
   workspaces: MissionWorkspacesService,
   controls: { submitMessage(input: MessageInput): InboxMessage; scheduleMission(id: MissionId): void;
+    supplementBrain?(segmentId: InboxMessage["segmentId"], supplement: string, mode: BrainSupplementMode): Promise<BrainSupplementResult>;
     resolveWorkspaceRoot?(): string; requireStaffModel?(route: RoleVersion["modelRoute"]): void }) {
   const escalated = new Set<RunId>();
   const names = new Set(definitions.map(tool => tool.name));
-  function invoke(ctx: RunContext, run: Run, name: string, args: Obj): ToolReply {
+  function invoke(ctx: RunContext, run: Run, name: string, args: Obj): ToolReply | Promise<ToolReply> {
     validateArguments(args, 0, name !== teamDispatch);
     if (ctx.target.kind !== "chat" || run.target.kind !== "chat" || run.target.messageId !== ctx.target.messageId) return denied();
     ctx.abortSignal.throwIfAborted();
@@ -183,6 +193,12 @@ export function createCoordinationTools(store: CompanyStore, work: ReturnType<ty
       case "pi.async_task.cancel":
         keys(args, ["id"]);
         return { value: work.cancel(text(args.id, 80), segmentId) };
+      case brainSupplement: {
+        keys(args, ["supplement", "mode"]);
+        if (!controls.supplementBrain) return denied();
+        const mode = args.mode === undefined ? "append" : choice(args.mode, supplementModes);
+        return controls.supplementBrain(segmentId, text(args.supplement, 5000, true), mode).then(value => ({ value }));
+      }
       case escalation: {
         keys(args, ["goal", "reason", "context"]);
         if ((message.chatLane ?? "front") !== "front" || escalated.has(run.id)) return denied();
@@ -228,6 +244,7 @@ export function createCoordinationTools(store: CompanyStore, work: ReturnType<ty
   }
   function visible(name: string, lane?: ChatLane, role: RoleVersion["kind"] = "executive") {
     if (name === teamDispatch || name === teamStatus) return role === "head";
+    if (name === brainSupplement) return role === "executive" && lane !== "brain" && Boolean(controls.supplementBrain);
     return role === "executive" && (name !== escalation || lane !== "brain") &&
       (name !== "pi.standing.route" || lane !== "brain") && (name !== "pi.diagnosis.record" || lane !== "front");
   }
