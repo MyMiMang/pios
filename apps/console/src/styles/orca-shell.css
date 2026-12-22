@@ -324,6 +324,9 @@
   border-top-color: var(--warn);
   animation: pios-spin 820ms linear infinite;
 }
+.orca-dot-pulse {
+  animation: pios-soft-pulse 1.5s var(--ease-apple) infinite;
+}
 .orca-dept-group-title {
   display: flex;
   align-items: center;
@@ -369,8 +372,32 @@
 }
 .orca-quota-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; color: var(--text-tertiary); }
 .orca-quota-text:hover { color: var(--text-secondary); }
-.orca-quota-refresh { color: var(--text-tertiary); padding: 2px 4px; border-radius: 4px; font-size: 12px; flex-shrink: 0; }
+.orca-quota-refresh {
+  color: var(--text-tertiary);
+  padding: 2px 4px;
+  border-radius: 4px;
+  font-size: 12px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color var(--dur-fast) var(--ease-snappy), color var(--dur-fast) var(--ease-snappy);
+}
 .orca-quota-refresh:hover { background: var(--bg-hover); color: var(--text-primary); }
+.orca-quota-refresh-icon {
+  display: inline-block;
+  line-height: 1;
+}
+.orca-quota-refresh.is-spinning .orca-quota-refresh-icon {
+  animation: pios-spin 760ms linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .orca-ring-spin,
+  .orca-dot-pulse,
+  .orca-quota-refresh.is-spinning .orca-quota-refresh-icon {
+    animation: none;
+  }
+}
 
 /* 3. Center Main Area + Split Diff Pane */
 .orca-center {

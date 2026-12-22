@@ -127,14 +127,12 @@ export function FilesView({
 
         {filesTab === "artifacts" ? (
           groups.length === 0 ? (
-            <div className="notice-box" style={{ textAlign: "center", padding: "32px 18px" }}>
-              还没有做好的文件。<br />小组交付完都会干干净净放在这里。
-            </div>
+            <div className="files-empty-hint">暂无交付文件</div>
           ) : (
-            groups.map(group => (
-              <div key={group.title}>
+            groups.map((group, groupIdx) => (
+              <div key={group.title} className={`file-group${groupIdx > 0 ? " has-divider" : ""}`}>
                 <div className="file-group-label">{group.title}</div>
-                <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 6 }}>
+                <div className="file-list">
                   {group.items.map(item => {
                     const meta = data.fileDetails[item.id];
                     const active = selected?.id === item.id;
@@ -151,11 +149,11 @@ export function FilesView({
                           onArtifactContextMenu({ x: e.clientX, y: e.clientY }, item);
                         }}
                       >
-                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                          <strong style={{ fontSize: 14 }}>{item.title}</strong>
-                          <span className="tag">第 {item.version} 版</span>
+                        <div className="file-item-top">
+                          <strong className="file-item-title">{item.title}</strong>
+                          <span className="file-item-ver tabular">v{item.version}</span>
                         </div>
-                        <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>
+                        <div className="file-item-meta tabular">
                           {meta ? `${meta.author} · ${meta.updatedAt}` : "已完成"}
                         </div>
                       </button>
@@ -194,7 +192,7 @@ export function FilesView({
               }}
             >
               <div className="files-drop-text">
-                {busyKey === "import-put" ? "正在保存只读副本…" : "拖入任意文件，或点击下方多选导入（单文件 ≤ 4 MB）"}
+                {busyKey === "import-put" ? "正在保存只读副本…" : "拖入文件或点击导入（单文件 ≤ 4 MB）"}
               </div>
               <button
                 type="button"
@@ -207,11 +205,9 @@ export function FilesView({
               </button>
             </div>
             {imports.length === 0 ? (
-              <div className="notice-box" style={{ textAlign: "center", padding: "28px 16px" }}>
-                还没有导入参考资料。<br />导入后只存只读副本，在聊天里可以随时附带给派司或小组。
-              </div>
+              <div className="files-empty-hint">暂无参考资料</div>
             ) : (
-              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              <div className="file-list">
                 {imports.map(item => {
                   const active = selectedImport?.id === item.id;
                   return (
@@ -228,11 +224,11 @@ export function FilesView({
                         onImportContextMenu({ x: e.clientX, y: e.clientY }, item);
                       }}
                     >
-                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                        <strong style={{ fontSize: 14, overflowWrap: "anywhere" }}>{item.name}</strong>
-                        <span className={`tag${item.isText ? " tag-ok" : ""}`}>{item.isText ? "文本" : "附件"}</span>
+                      <div className="file-item-top">
+                        <strong className="file-item-title">{item.name}</strong>
+                        <span className="file-item-ver">{item.isText ? "文本" : "附件"}</span>
                       </div>
-                      <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>
+                      <div className="file-item-meta tabular">
                         {formatFileSize(item.sizeBytes)} · {formatShortDateTime(item.createdAt)}
                       </div>
                     </button>
@@ -247,9 +243,7 @@ export function FilesView({
       <section className="split-right scroller" aria-label="文件预览">
         {filesTab === "artifacts" ? (
           !selected ? (
-            <div className="notice-box" style={{ textAlign: "center", marginTop: 40 }}>
-              选左边任意一份文件，直接在这里看正文内容。
-            </div>
+            <div className="files-empty-hint" style={{ marginTop: 48 }}>选择左侧文件查看正文</div>
           ) : (
             <ArtifactPreviewPane
               isDemo={isDemo}
@@ -268,9 +262,7 @@ export function FilesView({
             />
           )
         ) : !selectedImport ? (
-          <div className="notice-box" style={{ textAlign: "center", marginTop: 40 }}>
-            选左边任意一份参考资料，直接在这里看正文或管理副本。
-          </div>
+          <div className="files-empty-hint" style={{ marginTop: 48 }}>选择左侧资料查看内容</div>
         ) : (
           <ImportPreviewPane
             item={selectedImport}

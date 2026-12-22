@@ -315,12 +315,7 @@ export function OrcaSidebar({
             >
               <span className="orca-side-row-left">
                 <PixelCatAvatar variant="pios" size="sm" />
-                <span className="orca-side-row-text">
-                  <span className="orca-side-row-title">派司</span>
-                  <span className="orca-side-row-sub">
-                    {piSession.segments.length > 0 ? `主助理 · ${piSession.segments.length} 个话题` : "主助理对话"}
-                  </span>
-                </span>
+                <span className="orca-side-row-title">派司</span>
               </span>
             </button>
             <div className="orca-side-row-actions">
@@ -453,10 +448,7 @@ export function OrcaSidebar({
               >
                 <span className="orca-side-row-left">
                   <BrainIcon />
-                  <span className="orca-side-row-text">
-                    <span className="orca-side-row-title">总控大脑</span>
-                    <span className="orca-side-row-sub">强模型深度推演</span>
-                  </span>
+                  <span className="orca-side-row-title">总控大脑</span>
                 </span>
               </button>
               {onContextMenuBrain && (
@@ -541,13 +533,13 @@ export function OrcaSidebar({
           </button>
           <button
             type="button"
-            className="orca-quota-refresh"
+            className={`orca-quota-refresh${quotaRefreshing ? " is-spinning" : ""}`}
             aria-label="刷新官方额度"
             title="刷新官方额度"
             disabled={quotaRefreshing}
             onClick={onRefreshQuota}
           >
-            ↻
+            <span className="orca-quota-refresh-icon" aria-hidden="true">↻</span>
           </button>
         </div>
       </footer>

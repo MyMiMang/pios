@@ -106,26 +106,29 @@ export function ArtifactPreviewPane({
 
   return (
     <>
-      <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
-        <div>
-          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+      <div className="file-pane-head">
+        <div className="file-pane-title-wrap">
+          <div className="file-pane-title-row">
             <button type="button" className="btn btn-sm btn-ghost mobile-back-btn" onClick={onMobileBack}>
               ← 返回
             </button>
-            <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>{selected.title}</h2>
-            <span className={`tag ${selected.kind === "deliverable" ? "tag-ok" : "tag-warn"}`}>
-              第 {selected.version} 版 · {selected.kind === "deliverable" ? "正式交付" : "过程草稿"}
-            </span>
+            <h2 className="file-pane-title">{selected.title}</h2>
+            <span className="file-pane-ver tabular">第 {selected.version} 版</span>
+            {selected.kind !== "deliverable" && (
+              <span className="tag tag-warn">过程草稿</span>
+            )}
           </div>
-          <div style={{ fontSize: 13, color: "var(--text-secondary)", marginTop: 4 }}>
-            {detail
-              ? (isDemo
-                ? `由 ${detail.author} 使用 ${detail.modelUsed} 完成`
-                : `${detail.author} · ${detail.modelUsed} · ${detail.updatedAt}`)
-              : `${selected.mediaType} · ${formatFileSize(selected.sizeBytes)}`}
-          </div>
+          {!showcase && (
+            <div className="file-pane-sub tabular">
+              {detail
+                ? (isDemo
+                  ? `${detail.author} · ${detail.modelUsed}`
+                  : `${detail.author} · ${detail.modelUsed} · ${detail.updatedAt}`)
+                : `${selected.mediaType} · ${formatFileSize(selected.sizeBytes)}`}
+            </div>
+          )}
         </div>
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        <div className="file-pane-actions">
           {canDiff && (
             <button
               type="button"
@@ -253,7 +256,7 @@ export function ArtifactPreviewPane({
           {detail && detail.rows.length > 0 && (
             <details className="fold-steps">
               <summary>核验与交付摘要（{detail.rows.length} 项）</summary>
-              <div style={{ marginTop: 10, border: "1px solid var(--border-hairline)", borderRadius: "var(--r-md)", overflow: "hidden" }}>
+              <div style={{ marginTop: 8 }}>
                 <table className="clean-table">
                   <thead>
                     <tr><th>条目</th><th>内容</th><th>备注</th></tr>
@@ -327,21 +330,20 @@ export function ImportPreviewPane({
 
   return (
     <>
-      <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
-        <div>
-          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+      <div className="file-pane-head">
+        <div className="file-pane-title-wrap">
+          <div className="file-pane-title-row">
             <button type="button" className="btn btn-sm btn-ghost mobile-back-btn" onClick={onMobileBack}>
               ← 返回
             </button>
-            <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>{item.name}</h2>
-            <span className="tag tag-ok">只读参考副本</span>
-            <span className="tag">{imageUrl ? "图片" : (item.isText ? "可读文本" : "附件")}</span>
+            <h2 className="file-pane-title">{item.name}</h2>
+            <span className="file-pane-ver">{imageUrl ? "图片" : (item.isText ? "文本" : "附件")}</span>
           </div>
-          <div style={{ fontSize: 13, color: "var(--text-secondary)", marginTop: 4 }}>
-            大小：{formatFileSize(item.sizeBytes)} · 导入于 {formatShortDateTime(item.createdAt)} · 类型：{item.mediaType}
+          <div className="file-pane-sub tabular">
+            {formatFileSize(item.sizeBytes)} · 导入于 {formatShortDateTime(item.createdAt)} · {item.mediaType}
           </div>
         </div>
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        <div className="file-pane-actions">
           {confirmRemove ? (
             <>
               <button
@@ -366,10 +368,6 @@ export function ImportPreviewPane({
             </button>
           )}
         </div>
-      </div>
-
-      <div className="notice-box">
-        这份资料以独立只读副本存放在 PiOS 内部，你可以随时在「聊天 › 附件」里附带给派司或小组参考；删除副本不会影响你电脑里的原文件。
       </div>
 
       {loading ? (

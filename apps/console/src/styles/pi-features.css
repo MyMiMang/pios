@@ -182,8 +182,8 @@
   flex-wrap: wrap;
 }
 .doc-preview-md {
-  padding: 16px 20px;
-  background: var(--bg-surface);
+  padding: 14px 0;
+  background: transparent;
   max-height: 560px;
   overflow-y: auto;
 }

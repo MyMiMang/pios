@@ -21,6 +21,7 @@ interface SidebarTopicsHarness {
   };
   readonly renderTopicList: (segments: readonly SegmentSummary[], queryText?: string) => string;
   readonly renderSidebarWithTopics: (segments: readonly SegmentSummary[]) => string;
+  readonly makeIdleAndActiveSidebarHtml: (segments: readonly SegmentSummary[]) => string;
 }
 
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
@@ -54,10 +55,10 @@ export const renderTopicList = (segments, queryText = "") =>
     onContextMenuTopic: noop,
   }));
 
-export const renderSidebarWithTopics = (segments) =>
+export const renderSidebarWithTopics = (segments, opts = {}) =>
   renderToStaticMarkup(createElement(OrcaSidebar, {
     open: true,
-    data: demoProj,
+    data: opts.data ?? demoProj,
     cliStatus: null,
     channels: CHANNEL_CATALOG,
     piSession: {
@@ -87,6 +88,7 @@ export const renderSidebarWithTopics = (segments) =>
     pendingCount: 0,
     routinesCount: 0,
     pendingLearnCount: 0,
+    quotaRefreshing: Boolean(opts.quotaRefreshing),
     onSelectMain: noop,
     onSelectBrain: noop,
     onSelectRole: noop,
@@ -106,6 +108,35 @@ export const renderSidebarWithTopics = (segments) =>
     onContextMenuArchivedDept: noop,
     onContextMenuRole: noop,
   }));
+
+export const makeIdleAndActiveSidebarHtml = (segments) => {
+  const depts = demoProj.snapshot.departments.filter(d => d.lifecycle !== "archived");
+  const firstDept = depts[0];
+  const scenes = { ...demoProj.scenes };
+  if (firstDept) {
+    scenes[firstDept.head.id] = {
+      ...(scenes[firstDept.head.id] ?? { roleId: firstDept.head.id, steps: [] }),
+      roleId: firstDept.head.id,
+      status: "working",
+      statusLabel: "思考中",
+      awaitingTakeover: false,
+    };
+    const sp = firstDept.specialists.find(s => s.status === "active");
+    if (sp) {
+      scenes[sp.id] = {
+        ...(scenes[sp.id] ?? { roleId: sp.id, steps: [] }),
+        roleId: sp.id,
+        status: "done",
+        statusLabel: "待命中",
+        awaitingTakeover: false,
+      };
+    }
+  }
+  return renderSidebarWithTopics(segments, {
+    data: { ...demoProj, scenes },
+    quotaRefreshing: true,
+  });
+};
 `;
 
 let server: ViteDevServer;
@@ -190,7 +221,9 @@ test("2. SidebarTopicList & OrcaSidebar render inline 28px topic rows, zero gian
   assert.match(sidebarHtml, /展开全部（共 6 个）/);
   assert.match(sidebarHtml, /data-main-new-topic="true"/);
   assert.match(sidebarHtml, /data-main-more="true"/);
-  assert.match(sidebarHtml, /主助理 · 6 个话题/);
+  assert.match(sidebarHtml, /data-side-pios="true"/);
+  assert.match(sidebarHtml, /data-side-brain="true"/);
+  assert.doesNotMatch(sidebarHtml, /主助理 ·|主助理对话|强模型深度推演|待命中/);
 
   // Giant legacy popover and persistent card action buttons must be completely gone.
   assert.doesNotMatch(sidebarHtml, /topic-popover/);
@@ -219,4 +252,13 @@ test("3. buildTopicContextMenuItems renders switch/rename/delete cleanly and dis
   });
   assert.deepEqual(soleActiveItems.map(i => i.id), ["topic-rename", "topic-delete"]);
   assert.equal(soleActiveItems[1]?.kind !== "separator" ? soleActiveItems[1]?.disabled : false, true);
+});
+
+test("4. OrcaSidebarDepartments hides idle status noise while preserving active spinner and quota spin class", () => {
+  const baseTs = new Date(2026, 11, 22, 1, 50, 0).getTime();
+  const html = api.makeIdleAndActiveSidebarHtml([makeSegment(1, "日常工作", true, baseTs)]);
+  assert.match(html, /orca-ring-spin/);
+  assert.match(html, /思考中/);
+  assert.match(html, /orca-quota-refresh is-spinning/);
+  assert.doesNotMatch(html, /待命中|主助理 ·|强模型深度推演/);
 });

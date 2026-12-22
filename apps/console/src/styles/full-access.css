@@ -9,6 +9,7 @@
 
 .fa-switch {
   position: relative;
+  container-type: inline-size;
   flex-shrink: 0;
   width: 112px;
   height: 44px;
@@ -21,7 +22,7 @@
   cursor: pointer;
   padding: 0 14px 0 44px;
   text-align: left;
-  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+  transition: background var(--dur-fast) var(--ease-apple), border-color var(--dur-fast) var(--ease-apple), color var(--dur-fast) var(--ease-apple);
 }
 .fa-switch::after {
   content: "";
@@ -33,10 +34,13 @@
   border-radius: 50%;
   background: #FFFFFF;
   box-shadow: var(--shadow-xs);
-  transition: left 160ms ease;
+  transition: transform var(--dur-base) var(--ease-apple);
 }
 .fa-switch[aria-checked="true"] { background: var(--warn); border-color: var(--warn); color: #FFFFFF; padding: 0 44px 0 14px; }
-.fa-switch[aria-checked="true"]::after { left: calc(100% - 38px); }
+.fa-switch[aria-checked="true"]::after {
+  transform: translateX(68px);
+  transform: translateX(calc(100cqi - 42px));
+}
 .fa-switch[aria-disabled="true"], .fa-badge-off:disabled { cursor: wait; opacity: 1; }
 .fa-card[data-fa-state="unknown"] .fa-switch { background: var(--bg-hover); color: var(--text-secondary); cursor: not-allowed; }
 :root[data-theme="dark"] .fa-card.is-on:not([data-fa-state="unknown"]) .fa-switch { color: var(--bg-canvas); }

@@ -1,11 +1,26 @@
 import type { MouseEvent as ReactMouseEvent } from "react";
 import type { DepartmentView, RoleId, RoleView } from "@pios/contracts";
-import { formatFullModelDisplay, type ChannelOption } from "../api/catalog.ts";
+import type { ChannelOption } from "../api/catalog.ts";
 import type { ContextMenuPoint } from "../api/context-menu.ts";
 import type { AggregatedSupervision } from "../api/supervision-format.ts";
 import type { ConsoleProjection } from "../api/types.ts";
 import type { WorkbenchTab } from "../api/workbench-tabs.ts";
 import { PixelCatAvatar } from "./PixelCatAvatar.tsx";
+
+const IDLE_STATUS_LABELS = new Set(["待命中", "空闲", "已就绪"]);
+
+function activeMemberSubLabel(params: {
+  readonly needsTakeover: boolean;
+  readonly hasIncidents: boolean;
+  readonly isWorking: boolean;
+  readonly statusLabel: string | undefined;
+}): string | null {
+  if (params.needsTakeover) return "等你接手网页";
+  const label = params.statusLabel?.trim() ?? "";
+  if (params.hasIncidents) return label && !IDLE_STATUS_LABELS.has(label) ? label : "异常待处理";
+  if (params.isWorking) return label && !IDLE_STATUS_LABELS.has(label) ? label : "处理中";
+  return null;
+}
 
 function formatWorkspaceBasename(path: string): string {
   const parts = path.trim().replace(/[\\/]+$/, "").split(/[\\/]/).filter(Boolean);
@@ -42,7 +57,6 @@ export function OrcaSidebarDepartments({
   departmentWorkspaces,
   scenes,
   supervision,
-  channels,
   activeTabId,
   onToggleDeptCollapsed,
   onSelectRole,
@@ -124,7 +138,13 @@ export function OrcaSidebarDepartments({
               const sup = supervision.byRole[role.id];
               const needsTakeover = Boolean(sc?.awaitingTakeover && sc.liveBrowser?.state !== "human_control");
               const hasIncidents = Boolean(sup && sup.activeIncidents.length > 0);
-              const modelShort = formatFullModelDisplay(role.profile.modelRoute, channels);
+              const isWorking = sc?.status === "working";
+              const subLabel = activeMemberSubLabel({
+                needsTakeover,
+                hasIncidents,
+                isWorking,
+                statusLabel: sc?.statusLabel,
+              });
               return (
                 <div
                   key={role.id}
@@ -148,14 +168,14 @@ export function OrcaSidebarDepartments({
                         <span className="orca-side-row-title">
                           {role.profile.title}{role.kind === "head" ? " · 组长" : ""}
                         </span>
-                        <span className="orca-side-row-sub">
-                          {needsTakeover ? "等你接手网页" : (sc?.statusLabel || modelShort)}
-                        </span>
+                        {subLabel && (
+                          <span className="orca-side-row-sub">{subLabel}</span>
+                        )}
                       </span>
                     </span>
                     {(needsTakeover || hasIncidents) ? (
-                      <span className="dot warn" aria-label="需要关注" />
-                    ) : sc?.status === "working" ? (
+                      <span className="dot warn orca-dot-pulse" aria-label="需要关注" />
+                    ) : isWorking ? (
                       <span className="orca-ring-spin" aria-hidden="true" />
                     ) : null}
                   </button>

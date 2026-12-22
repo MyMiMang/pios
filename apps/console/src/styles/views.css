@@ -323,8 +323,8 @@
   border-right: 1px solid var(--border-hairline);
   background: var(--bg-canvas);
   overflow-y: auto;
-  padding: 20px 20px 28px;
-  gap: 14px;
+  padding: 14px 12px 24px;
+  gap: 12px;
 }
 .split-right {
   display: flex;
@@ -333,8 +333,8 @@
   min-height: 0;
   background: var(--bg-surface);
   overflow-y: auto;
-  padding: 22px 26px 32px;
-  gap: 18px;
+  padding: 20px 26px 32px;
+  gap: 14px;
 }
 
 .gm-strip-card {
@@ -428,28 +428,11 @@
 .clean-table tr.ok-row td { background: var(--ok-soft); }
 
 .fold-steps {
-  border: 1px solid var(--border-hairline);
-  border-radius: var(--r-md);
-  padding: 10px 14px;
-  background: var(--bg-canvas);
+  border-top: 1px solid var(--border-hairline);
+  padding: 10px 0 4px;
 }
-.fold-steps summary { cursor: pointer; font-size: 13px; font-weight: 550; color: var(--text-secondary); }
+.fold-steps summary { cursor: pointer; font-size: 12.5px; font-weight: 550; color: var(--text-secondary); }
 .fold-steps-list { margin-top: 10px; display: flex; flex-direction: column; gap: 7px; font-size: 13px; color: var(--text-secondary); }
-
-.file-group-label { font-size: 12px; font-weight: 600; color: var(--text-tertiary); padding: 6px 4px 2px; }
-.file-item {
-  padding: 12px 14px;
-  border-radius: var(--r-md);
-  border: 1px solid var(--border-hairline);
-  background: var(--bg-surface);
-  text-align: left;
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.file-item:hover { border-color: var(--border-strong); }
-.file-item.is-selected { border-color: var(--accent); background: var(--accent-soft); }
 
 .diff-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .diff-card {
