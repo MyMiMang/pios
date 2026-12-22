@@ -375,18 +375,14 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
           const origRole = store.getRoleVersion(orig.executiveRoleVersionId);
           const targetRoleId = origRole.kind !== "executive" ? origRole.roleId : undefined;
           const origAnswered = store.getMessageResult(orig.id).outputs.length > 0;
-          const originalText = orig.content.trim();
           const attachmentPlaceholder = ["请查看我发送的图片", "请查看我附带的文件", "请查看我发送的图片和附带的文件"];
           let carryOriginal = !origAnswered;
-          let replyToId: MessageId | undefined = origAnswered && !orig.ephemeral ? orig.id : undefined;
+          let replyToId: MessageId | undefined = !orig.ephemeral && (origAnswered || !attachmentPlaceholder.includes(orig.content.trim())) ? orig.id : undefined;
           for (const nextText of queuedTexts) {
             try {
-              const prefix = "\n\n补充上下文（上一条尚未回答）：";
-              const context = carryOriginal && !attachmentPlaceholder.includes(originalText)
-                ? originalText.slice(0, Math.max(0, 40_000 - nextText.length - prefix.length)).trim() : "";
               const submitted = submitMessage({
                 clientId: "followup-" + randomUUID(),
-                content: context ? nextText + prefix + context : nextText,
+                content: nextText,
                 segmentId: orig.segmentId,
                 ...(orig.ephemeral ? { ephemeral: true } : {}),
                 ...(!targetRoleId && orig.targetMissionId ? { targetMissionId: orig.targetMissionId } : {}),
