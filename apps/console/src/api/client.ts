@@ -17,6 +17,7 @@ import { createHostPiExtras } from "./host-pi-extras.ts";
 import { createSyncCoalescer, isTerminalMessageResult, type SyncOptions } from "./host-sync-coalescer.ts";
 import { createHostToolsAdmin } from "./host-tools-admin.ts";
 import { ConsoleApiError, parseIpcEnvelope, type CommandErrorContext } from "./ipc-errors.ts";
+import { collectMissionSelfHealSignals, type SelfHealSignal } from "./self-heal-format.ts";
 import type {
   ChannelUpdateChange, ConsoleProjection, ConsoleTransport, GrowthLearning, HireInput, HostGateStatus,
   TakeoverState,
@@ -54,6 +55,8 @@ export function createHostTransport(
   const completedTrees: Record<string, MissionTree> = {};
   const messageResults: Record<string, MessageResult> = {};
   const releasedSummaries: Record<string, PageSummary> = {};
+  let selfHealSignals: Readonly<Record<string, SelfHealSignal>> = {};
+  let selfHealHydrated = false;
 
   function buildProjection(): ConsoleProjection {
     return projectHostSnapshot({
@@ -76,6 +79,7 @@ export function createHostTransport(
       missionTrees,
       completedTrees,
       messageResults,
+      selfHealSignals,
     });
   }
 
@@ -140,8 +144,17 @@ export function createHostTransport(
       .filter(msg => full || !isTerminalMessageResult(messageResults[msg.id]));
 
     // Wave A: run all independent auxiliary lookups concurrently instead of serially.
+    const replaySelfHeal = (!selfHealHydrated || full) && snapshot.missions.length > 0
+      ? callBusiness({ kind: "events.after", cursor: Math.max(0, snapshot.cursor - 120), waitMs: 0 })
+        .then(page => {
+          selfHealSignals = collectMissionSelfHealSignals(page.events, full ? {} : selfHealSignals);
+          selfHealHydrated = true;
+        })
+        .catch(() => { /* ignore if replay cursor unavailable */ })
+      : Promise.resolve();
     await Promise.allSettled([
       fetchMissionTrees(),
+      replaySelfHeal,
       callBusiness({ kind: "artifact.list" })
         .then(list => { artifacts = list; })
         .catch(() => { artifacts = snapshot.recent; }),
@@ -203,6 +216,8 @@ export function createHostTransport(
         workerScenes = [];
         artifacts = [];
         missionTrees = {};
+        selfHealSignals = {};
+        selfHealHydrated = false;
         return buildProjection();
       }
       throw err;
@@ -405,11 +420,16 @@ export function createHostTransport(
       return tree;
     },
     async eventsAfter(cursor: number, waitMs?: number): Promise<EventPage> {
-      return callBusiness({
+      const page = await callBusiness({
         kind: "events.after",
         cursor,
         ...(waitMs !== undefined ? { waitMs } : {}),
       });
+      if (page.events.length > 0) {
+        selfHealSignals = collectMissionSelfHealSignals(page.events, selfHealSignals);
+        selfHealHydrated = true;
+      }
+      return page;
     },
     async streamAfter(cursor: number, bootId?: string, waitMs?: number): Promise<StreamPage> {
       return callBusiness({

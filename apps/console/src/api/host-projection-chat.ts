@@ -7,6 +7,10 @@ import {
   buildRunDiagnosticSummary, formatRunFailureText, isCancelledRun, isDirectDepartmentMessage,
 } from "./chat-format.ts";
 import { formatMessageClock } from "./context-menu.ts";
+import {
+  collectMissionSelfHealSignals, resolveExecutionHealthBadge,
+  type SelfHealEventLike, type SelfHealSignal,
+} from "./self-heal-format.ts";
 import type {
   ApprovalDisplay, ChatItem, MissionProgressNote, StreamDraft, UnresolvedEffectItem,
 } from "./types.ts";
@@ -121,14 +125,20 @@ export function buildHostChatTimeline(params: {
   readonly missionTrees: Readonly<Record<string, MissionTree>>;
   readonly completedTrees: Readonly<Record<string, MissionTree>>;
   readonly messageResults: Readonly<Record<string, MessageResult>>;
+  readonly recentEvents?: readonly SelfHealEventLike[] | undefined;
+  readonly selfHealSignals?: Readonly<Record<string, SelfHealSignal>> | undefined;
 }): {
   readonly chat: readonly ChatItem[];
   readonly missionNotes: Readonly<Record<string, MissionProgressNote>>;
 } {
   const {
     snapshot, catalog, artifactById, approvals, unresolvedEffects,
-    missionTrees, completedTrees, messageResults,
+    missionTrees, completedTrees, messageResults, recentEvents, selfHealSignals,
   } = params;
+
+  const mergedSignals = recentEvents && recentEvents.length > 0
+    ? collectMissionSelfHealSignals(recentEvents, selfHealSignals ?? {})
+    : (selfHealSignals ?? {});
 
   const missionById = new Map<MissionId, Mission>();
   const missionBySourceMsg = new Map<MessageId, Mission>();
@@ -145,11 +155,24 @@ export function buildHostChatTimeline(params: {
     const sourceMsg = snapshot.messages.find(msg => msg.id === m.sourceMessageId);
     const mRuns = snapshot.running.filter(r => r.missionId === m.id);
     const unresolvedCount = unresolvedEffects.filter(u => u.missionId === m.id).length;
+    const tree = missionTrees[m.id] ?? completedTrees[m.id];
+    const ownerEscalatedCount = (tree?.incidents ?? []).filter(
+      inc => inc.state !== "resolved" && inc.escalatedTo === "owner",
+    ).length;
+    const selfHealSignal = mergedSignals[m.id] ?? null;
+    const executionHealth = resolveExecutionHealthBadge({
+      missionState: m.controlState,
+      ownerEscalatedCount,
+      hasUnresolved: unresolvedCount > 0,
+      latestSignal: selfHealSignal,
+    });
     missionNotes[m.id] = {
       missionId: m.id,
       latestUpdate: missionUpdateText(m, mRuns, unresolvedCount),
       updatedAt: formatMessageClock(sourceMsg?.createdAt ?? Date.now()),
       gmSnapshotLabel: sourceMsg ? formatModelWithThinking(sourceMsg.executiveModelSnapshot, catalog) : "派司",
+      ...(selfHealSignal ? { selfHealSignal } : {}),
+      ...(executionHealth ? { executionHealth } : {}),
     };
   }
 

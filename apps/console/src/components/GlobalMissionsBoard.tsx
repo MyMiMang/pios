@@ -1,9 +1,11 @@
 import type { ArtifactId, Mission, MissionId, RoleId } from "@pios/contracts";
 import { findMissionDepartment, resolveMissionArtifactId } from "../api/mission-artifacts.ts";
+import { resolveExecutionHealthBadge } from "../api/self-heal-format.ts";
 import type {
   AggregatedSupervision, FormattedHeartbeat, MissionSupervisionSummary,
 } from "../api/supervision-format.ts";
 import type { ConsoleProjection } from "../api/types.ts";
+import { ExecutionHealthTag } from "./SupervisionStrip.tsx";
 
 interface GlobalMissionsBoardProps {
   readonly isDemo: boolean;
@@ -220,10 +222,23 @@ export function GlobalMissionsBoard({
               ?? dept?.head
               ?? null;
             const progress = summarizeMissionTaskProgress(data, m.id);
-            const note = pickMeaningfulMissionNote(data.missionNotes[m.id]?.latestUpdate);
+            const missionNote = data.missionNotes[m.id];
+            const note = pickMeaningfulMissionNote(missionNote?.latestUpdate);
             const status = missionStatusMeta(m.controlState);
             const hasUnresolved = data.unresolvedEffects.some(u => u.missionId === m.id);
             const incidentCount = missionSup?.activeIncidentCount ?? 0;
+            const executionHealth = resolveExecutionHealthBadge({
+              missionState: m.controlState,
+              ownerEscalatedCount: missionSup?.ownerEscalatedIncidents.length ?? 0,
+              hasUnresolved,
+              latestSignal: missionNote?.selfHealSignal ?? (missionNote?.executionHealth
+                ? {
+                  kind: missionNote.executionHealth.kind,
+                  eventKind: missionNote.executionHealth.kind,
+                  summary: missionNote.executionHealth.detail,
+                }
+                : null),
+            });
             const statusSummary = progress
               ? `${status.label} · ${progress.done}/${progress.total}`
               : status.label;
@@ -272,9 +287,15 @@ export function GlobalMissionsBoard({
                     </span>
                   </div>
 
-                  {(dept || primaryLive || incidentCount > 0) && (
+                  {(dept || executionHealth || primaryLive || incidentCount > 0) && (
                     <div className="global-mission-sub">
                       {dept && <span className="global-mission-dept">{dept.name}</span>}
+                      {executionHealth && (
+                        <ExecutionHealthTag
+                          badge={executionHealth}
+                          className="global-mission-health-tag"
+                        />
+                      )}
                       {primaryLive && (
                         <span
                           className="global-mission-live"
@@ -283,14 +304,14 @@ export function GlobalMissionsBoard({
                             ? `${primaryLive.roleName} · ${primaryLive.heartbeat.phaseLabel}：${primaryLive.heartbeat.detail}`
                             : `${primaryLive.roleName} · ${primaryLive.heartbeat.phaseLabel}`}
                         >
-                          {dept && <span aria-hidden="true">·</span>}
+                          {(dept || executionHealth) && <span aria-hidden="true">·</span>}
                           <span>
                             {primaryLive.roleName} {primaryLive.heartbeat.phaseLabel}
                             {liveDetail ? ` · ${liveDetail}` : ""}
                           </span>
                         </span>
                       )}
-                      {incidentCount > 0 && (
+                      {!executionHealth && incidentCount > 0 && (
                         <span className="global-mission-incident tabular">
                           {(dept || primaryLive) && <span aria-hidden="true">·</span>}
                           <span>{incidentCount} 异常</span>

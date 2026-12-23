@@ -1,8 +1,9 @@
 import type { ArtifactId, DepartmentView, Mission, MissionId, RoleId } from "@pios/contracts";
 import { findCatalogModel, type ChannelOption } from "../api/catalog.ts";
+import { resolveExecutionHealthBadge } from "../api/self-heal-format.ts";
 import type { MissionSupervisionSummary } from "../api/supervision-format.ts";
 import type { MissionProgressNote } from "../api/types.ts";
-import { MissionSupervisionSection } from "./SupervisionStrip.tsx";
+import { ExecutionHealthTag, MissionSupervisionSection } from "./SupervisionStrip.tsx";
 
 const BOILERPLATE_UPDATES: readonly RegExp[] = [
   /^当前有\s*\d+\s*个执行步骤正在推进中[。.]?$/,
@@ -78,6 +79,18 @@ export function ChatMissionProgressCard({
   const firstSp = dept?.specialists[0];
   const taskProgress = summarizeTaskCount(supervision);
   const meaningfulUpdate = pickMeaningfulUpdate(note?.latestUpdate);
+  const executionHealth = resolveExecutionHealthBadge({
+    missionState: mission.controlState,
+    ownerEscalatedCount: supervision?.ownerEscalatedIncidents.length ?? 0,
+    hasUnresolved,
+    latestSignal: note?.selfHealSignal ?? (note?.executionHealth
+      ? {
+        kind: note.executionHealth.kind,
+        eventKind: note.executionHealth.kind,
+        summary: note.executionHealth.detail,
+      }
+      : null),
+  });
   const statusText = isDone
     ? "已完成，文件已放好"
     : isCancelled
@@ -106,16 +119,20 @@ export function ChatMissionProgressCard({
             />
             {statusText}
           </span>
-          {supervision && supervision.activeIncidentCount > 0 && (
+          {executionHealth ? (
+            <ExecutionHealthTag
+              badge={executionHealth}
+              className="tabular"
+              incidentCount={supervision?.activeIncidentCount}
+            />
+          ) : supervision && supervision.activeIncidentCount > 0 ? (
             <span
-              className={`tag ${supervision.ownerEscalatedIncidents.length > 0 ? "tag-danger" : "tag-warn"} tabular`}
+              className="tag tag-warn tabular"
               data-mission-incident-count={supervision.activeIncidentCount}
             >
-              {supervision.ownerEscalatedIncidents.length > 0
-                ? `需老板关注 · ${supervision.ownerEscalatedIncidents.length}`
-                : `${supervision.activeIncidentCount} 项异常`}
+              {`${supervision.activeIncidentCount} 项异常`}
             </span>
-          )}
+          ) : null}
         </div>
         <div className="pc-actions">
           {firstSp && (
