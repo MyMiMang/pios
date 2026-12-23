@@ -534,6 +534,9 @@ export function mapErrorCodeToChinese(
       if (context === "workspace_dir") {
         return "找不到这个文件夹，请确认路径存在且是一个真实文件夹后再保存。";
       }
+      if (context === "runtime_settings" || context === "channel_remove" || context === "company_models") {
+        return "找不到对应的模型渠道或账号，可能已被更新或移除，请刷新后核对最新列表。";
+      }
       return context === "onboarding"
         ? "还没有完成初始设置，请先完成首次配置。"
         : "找不到这条记录，可能已经被更新或移除。";

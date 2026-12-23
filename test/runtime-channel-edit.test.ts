@@ -22,6 +22,45 @@ const key = (id: string, secret?: string, proxyId: string | null = null) =>
   ({ id, auth: "api_key", proxyId, ...(secret === undefined ? {} : { secret }) } as const);
 const anonymous = { id: "one", auth: "anonymous", proxyId: null } as const;
 
+test("渠道及绑定以同一个快照发布：未提交、持久化失败、删除和重建", async t => {
+  const { files, runtime, store } = environment(t);
+  t.after(() => runtime.close());
+  let blob: string | null = null;
+  let checkSave: (next: string) => void = () => {};
+  const pool = createAccounts(store.instanceId, { ...files, load: () => blob, save(next) { checkSave(next); blob = next; } });
+  const missing = { code: "not_found", reason: "unknown_channel" };
+  const put = () => pool.change({ kind: "channel.put", channel: initial, expectedRevision: pool.view().revision });
+  const remove = () => pool.change({ kind: "channel.remove", channelId, expectedRevision: pool.view().revision });
+  checkSave = () => {
+    assert.equal(pool.view().channels.length, 0);
+    assert.throws(() => pool.inspectRole(selection()), missing);
+  };
+  await put();
+  checkSave = () => {};
+  await pool.change({ kind: "account.put", expectedRevision: pool.view().revision,
+    account: { channel: channelId, id: "one", auth: "anonymous", proxyId: null } });
+  const baseline = pool.view();
+  checkSave = () => {
+    assert.deepEqual(pool.view(), baseline);
+    assert.equal(pool.inspectRole(selection()).sent.provider, channelId);
+    throw Error("fixture: save failed");
+  };
+  await assert.rejects(remove(), /save failed/);
+  assert.deepEqual(pool.view(), baseline);
+  const lease = pool.acquire(selection());
+  await assert.rejects(remove(), { code: "busy", reason: "channel_busy" });
+  lease.assertCurrent();
+  lease.release();
+  checkSave = () => { assert.equal(pool.inspectRole(selection()).sent.provider, channelId); };
+  await remove();
+  assert.equal(pool.view().channels.length, 0);
+  assert.throws(() => pool.inspect(selection()), missing);
+  checkSave = () => { assert.throws(() => pool.inspectRole(selection()), missing); };
+  await put();
+  assert.equal(pool.view().channels[0]?.id, channelId);
+  assert.throws(() => pool.inspect(selection()), { code: "unavailable", reason: "account_unavailable" });
+});
+
 test("渠道标题向后兼容，改名和旧表单不改变 ID、密钥归属或改址确认", async t => {
   const f = fixture(t);
   const host = await startHost(f);

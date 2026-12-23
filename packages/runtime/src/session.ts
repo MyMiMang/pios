@@ -1,5 +1,5 @@
 import type { CallObservation, FastState, Id, ModelPick, ModelRouteSnapshot, Usage } from "../../contracts/src/index.ts";
-import { ensure, frozen, object, RuntimeError, text } from "./guard.ts";
+import { ensure, frozen, object, RuntimeError, runtimeToolFeedback, text } from "./guard.ts";
 import { allowedTools, assertTool, depthOf, validateArguments } from "./policy.ts";
 import { AGY_MAX_CHARS, AGY_TOOL_RESULT_MAX_BYTES, AGY_TURN_TOTAL_CHARS, MAX_MODEL_CALLS, toolSchemaChars, wireName,
   type AdapterIO, type ExecutionAdapter, type RunBinding, type RunContext,
@@ -252,12 +252,18 @@ function sessionIO(ctx: RunContext, r: Resources, input: RunInput) {
         try {
           reply = await input.invoke(ctx, tool, values);
         } catch (error) {
-          if (!ctx.abortSignal.aborted && !(error instanceof RuntimeError && (error.reason === "tool_spin" || error.reason === "tool_error_loop"))) {
-            let warning: SpinWarning | null = null;
-            try { warning = spinGuard.recordFailure(signature); } catch (spinErr) { tripSpin(spinErr); }
-            if (warning) input.onSpinWarning?.(warning);
+          assertLive();
+          const feedback = ctx.target.kind === "chat" ? runtimeToolFeedback(error) : undefined;
+          if (!feedback) {
+            if (!(error instanceof RuntimeError && (error.reason === "tool_spin" || error.reason === "tool_error_loop"))) {
+              let warning: SpinWarning | null = null;
+              try { warning = spinGuard.recordFailure(signature); } catch (spinErr) { tripSpin(spinErr); }
+              if (warning) input.onSpinWarning?.(warning);
+            }
+            throw error;
           }
-          throw error;
+          // Count the structured failure in spinGuard.after, just like a failure returned by the host.
+          reply = { value: feedback };
         }
         checkLease();
         if (reply.terminal) { terminal = true; return reply; }

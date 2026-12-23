@@ -11,6 +11,32 @@ export class RuntimeError extends Error {
     this.reason = reason;
   }
 }
+// Only use at the tool boundary, after checking that the attempt and account lease are still live.
+// These failures describe the session or its budgets, not a correctable tool operation.
+const fatalToolReasons = new Set([
+  "tool_spin", "tool_error_loop", "read_only_spin", "context_too_long", "turn_limit",
+  "inactive_session", "already_settled", "session_already_used", "unissued_context", "stale_account",
+  "tool_denied", "forged_identity", "protected_path", "duplicate_or_excess_call",
+]);
+
+export function runtimeToolFeedback(error: unknown) {
+  if (!(error instanceof RuntimeError) || fatalToolReasons.has(error.reason)) return undefined;
+  const { code } = error;
+  const reason = /^[a-z][a-z0-9_]{0,79}$/.test(error.reason) ? error.reason : code;
+  const message = (() => {
+    switch (code) {
+      case "bad_request": return "工具参数不符合要求，请检查工具说明后修正。";
+      case "not_found": return "没有找到指定目标，请先查询当前可用项，再使用列表中的名称。";
+      case "denied": return "当前权限不允许这项操作，请不要绕过限制。";
+      case "conflict":
+      case "stale_version":
+      case "busy": return "当前状态不允许这项操作，请重新查询状态，再决定下一步。";
+      default: return undefined;
+    }
+  })();
+  return message === undefined ? undefined : { ok: false as const, recoverable: true as const, code, reason, error: message };
+}
+
 export function ensure(value: unknown, reason = "invalid_input", code?: ErrorCode): asserts value {
   if (!value) throw new RuntimeError(reason, code);
 }

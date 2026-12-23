@@ -262,17 +262,22 @@ function cleanDetailSnippet(raw: unknown, maxLen: number): string | null {
   return normalized.length > maxLen ? `${normalized.slice(0, maxLen - 1)}…` : normalized;
 }
 
+const BARE_INTERNAL_CODE_RE = /^[a-z][a-z0-9]*(?:[._][a-z0-9]+)+$/;
+
 function appendIncidentDetailHint(
   base: string,
   detail: IncidentRecord["detail"] | null | undefined,
+  failureKey?: string | null,
 ): string {
   if (!detail || typeof detail !== "object") return base;
-  const hasReason = typeof detail.reason === "string" && detail.reason.trim().length > 0;
+  const rawReason = typeof detail.reason === "string" ? detail.reason.trim() : "";
+  const isRedundantCode = Boolean(rawReason && (rawReason === failureKey || BARE_INTERNAL_CODE_RE.test(rawReason)));
+  const hasReason = rawReason.length > 0 && !isRedundantCode;
   const hasPath = typeof detail.requestedPath === "string" && detail.requestedPath.trim().length > 0;
   const occ = typeof detail.occurrences === "number" && Number.isSafeInteger(detail.occurrences) && detail.occurrences > 1
     ? detail.occurrences : null;
   if (!hasReason && !hasPath && occ === null) return base;
-  const reason = hasReason ? cleanDetailSnippet(detail.reason, hasPath ? 64 : 112) : null;
+  const reason = hasReason ? cleanDetailSnippet(rawReason, hasPath ? 64 : 112) : null;
   const requestedPath = hasPath ? cleanDetailSnippet(detail.requestedPath, hasReason ? 44 : 112) : null;
   const parts: string[] = [];
   if (reason) parts.push(`原因：${reason}`);
@@ -312,7 +317,7 @@ export function formatIncident(
     level: resolveIncidentLevel(incident),
     isActive: incident.state !== "resolved",
     autoClosed: isAutoClosedIncident(incident),
-    summaryText: appendIncidentDetailHint(baseSummary, incident.detail),
+    summaryText: appendIncidentDetailHint(baseSummary, incident.detail, failureKey),
     resolutionNote: incident.resolutionNote?.trim() || null,
     createdAt: incident.createdAt,
     updatedAt: incident.updatedAt,

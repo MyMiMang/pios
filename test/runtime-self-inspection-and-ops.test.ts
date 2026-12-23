@@ -8,20 +8,23 @@ import { createGateway } from "../apps/desktop/gateway.ts";
 import { createLearning } from "../apps/desktop/learning.ts";
 import { createCompanyOrchestrator } from "../apps/desktop/orchestrator.ts";
 import { createRuntimeOps, RUNTIME_OPS_NAMES } from "../apps/desktop/runtime-ops-tools.ts";
-import { createPiWorkspaceConfig } from "../packages/pi-adapter/src/index.ts";
-import { allowedTools } from "../packages/runtime/src/index.ts";
-import { api, array, callTool, chatReply, environment, model, obj, selection, server, until } from "./runtime-support.ts";
+import { createPiDirectPerform, createPiWorkspaceConfig } from "../packages/pi-adapter/src/index.ts";
+import { allowedTools, RuntimeError } from "../packages/runtime/src/index.ts";
+import { api, array, callTool, chatReply, configure, environment, model, obj, selection, server, until } from "./runtime-support.ts";
+import { profile } from "./company-support.ts";
+import type { ModelPick } from "../packages/contracts/src/index.ts";
 import { setup } from "./scenario.ts";
 import { repo } from "./support.ts";
 
 const noGate = async (): Promise<boolean> => assert.fail("Unexpected approval request");
-async function harness(t: TestContext, chat?: Parameters<typeof server>[1]) {
+async function harness(t: TestContext, chat?: Parameters<typeof server>[1], directFront?: ModelPick) {
   let close = async () => {};
   t.after(() => close());
-  const { store, runtime, writer } = environment(t);
+  const { store, runtime, writer } = environment(t, directFront ? { runtime: { directPerform: createPiDirectPerform() } } : {});
   t.after(() => runtime.close());
-  store.initializeCompany(setup);
-  store.setChatRoutes(store.chatRoutes().rev, { front: selection(), brain: selection() });
+  store.initializeCompany(directFront ? { executive: profile("总经理", directFront),
+    allowedModels: [...setup.allowedModels, { provider: directFront.provider, model: directFront.model }] } : setup);
+  store.setChatRoutes(store.chatRoutes().rev, { front: directFront ? null : selection(), brain: selection() });
   const keys = ["test-fixture-1", "test-fixture-2", "test-fixture-3"];
   const seen: number[] = [];
   const { url } = await server(t, (body, res, req) => {
@@ -48,6 +51,88 @@ async function harness(t: TestContext, chat?: Parameters<typeof server>[1]) {
   close = async () => { approvals.clearAll(); await chatTools.close(); };
   return { store, runtime, approvals, stats, ops, learning, chatTools, seen, url, setClose: (fn: typeof close) => { close = fn; } };
 }
+
+test("前台 DeepSeek/Pi SDK：查错渠道两次仍可查询正确渠道并完成，且实际缺路由时用模型不可用分类", async t => {
+  const pick = selection({ provider: "deepseek", model: "deepseek-flash", thinking: "low" });
+  let requests = 0;
+  const { store, runtime, chatTools, learning, approvals, setClose, url, ops } = await harness(t, (body, res) => {
+    const replies = array(body.messages).map(obj).filter(m => m.role === "tool").map(m => obj(JSON.parse(String(m.content))));
+    switch (++requests) {
+      case 1: return callTool(res, "pi.runtime.probe", { channel: "deepseek-flash" }, "bad_probe");
+      case 2:
+        assert.equal(replies.at(-1)?.reason, "unknown_channel");
+        return callTool(res, "pi.runtime.account_ops", { channel: "missing", action: "promote_account", accountId: "one" }, "bad_account");
+      case 3:
+        assert.equal(replies.at(-1)?.recoverable, true);
+        assert.match(String(replies.at(-1)?.hint), /pi\.runtime\.status/);
+        return callTool(res, "pi.runtime.status", {}, "current_status");
+      default:
+        assert(array(replies.at(-1)?.channels).some(c => obj(c).id === pick.provider));
+        return chatReply(res, "已找到并核对当前渠道。");
+    }
+  }, pick);
+  assert.equal(store.chatRoutes().front, null);
+  assert.deepEqual(store.chatRoutes().effective.front, pick);
+  await configure(runtime, { ...api(url + "/v1", "openai-compatible", [model(pick.model, { exactThinkingLevels: ["low"] })]), id: pick.provider });
+  const controller = new AbortController();
+  await assert.rejects(ops.invoke("pi.runtime.probe", { channel: "missing" }, controller.signal, noGate),
+    (e: unknown) => e instanceof RuntimeError && e.reason === "unknown_channel" && e.code === "not_found");
+  const orchestrator = createCompanyOrchestrator(store, runtime, [], undefined, learning, undefined, { chatTools, approvals });
+  setClose(async () => { await orchestrator.close(); approvals.clearAll(); await chatTools.close(); });
+  const ask = async (clientId: string) => {
+    const message = orchestrator.submitMessage({ chatLane: "front", clientId, content: "检查渠道" });
+    await orchestrator.whenIdle();
+    return store.getMessageResult(message.id);
+  };
+  const ok = await ask("valid-route");
+  assert.equal(ok.outputs.at(-1)?.text, "已找到并核对当前渠道。");
+  assert.equal(requests, 4);
+  await runtime.change({ kind: "channel.remove", channelId: pick.provider, expectedRevision: runtime.view().revision });
+  const unavailable = await ask("missing-route");
+  assert.equal(unavailable.outputs.length, 0);
+  const diagnostics = obj((await ops.invoke("pi.diagnostics.recent", {}, controller.signal, noGate)).value);
+  const failures = array(diagnostics.items).map(obj).filter(item => item.kind === "run_failed");
+  assert.deepEqual(failures.map(item => [item.channel, obj(item.detail).failureKey, obj(item.detail).streak]),
+    [[pick.provider, "model_unavailable", 1]]);
+  assert.equal(requests, 4);
+});
+
+test("聊天工具直调：错误渠道可更正，但取消或等待中会话失效必须抛出", async t => {
+  const { store, runtime, chatTools, ops, approvals, setClose } = await harness(t);
+  const run = store.startRun({ kind: "chat", messageId: store.submitMessage({ clientId: "liveness", content: "测试" }).id });
+  const controller = new AbortController();
+  const role = store.getRoleVersion(run.roleVersionId);
+  const session = runtime.createRunSession({ run, role, companyId: store.getCompany().id, tools: [...RUNTIME_OPS_NAMES],
+    oneShot: false, ephemeral: false, abortSignal: controller.signal, assertLive() {} });
+  setClose(async () => { session.abort(); approvals.clearAll(); await chatTools.close(); });
+  const signal = session.context.abortSignal;
+  const call = (name: string, args: Record<string, unknown>, assertLive?: () => void) =>
+    chatTools.invokeChatTool(session.context, run, name, args, null, undefined, assertLive);
+  const targets = [["pi.runtime.probe", { channel: "missing" }],
+    ["pi.runtime.account_ops", { channel: "missing", action: "clear_cooldown", accountId: "one" }]] as const;
+  for (const [name, args] of targets) {
+    await assert.rejects(ops.invoke(name, args, signal, noGate), { code: "not_found", reason: "unknown_channel" });
+    const result = obj((await call(name, args)).value);
+    assert.deepEqual([result.ok, result.recoverable, result.code, result.reason], [false, true, "not_found", "unknown_channel"]);
+  }
+  const invalidated = new RuntimeError("attempt_invalidated", "conflict");
+  await assert.rejects(call("pi.runtime.status", {}, () => { throw invalidated; }), e => e === invalidated);
+  const args = { channel: "loop", action: "clear_cooldown", accountId: "one" };
+  const conflict = call("pi.runtime.account_ops", args);
+  const first = approvals.list().find(a => a.state === "pending");
+  assert(first);
+  await runtime.change({ kind: "channel.failover.set", channel: "loop", expectedRevision: runtime.view().revision, autoFailover: false });
+  approvals.respond(first.id, "approved");
+  assert.equal(obj((await conflict).value).reason, "runtime_settings_changed_retry");
+  const pending = call("pi.runtime.account_ops", args);
+  assert(approvals.list().some(a => a.state === "pending"));
+  const stopped = new Error("cancelled fixture");
+  controller.abort(stopped);
+  await assert.rejects(pending, e => e === stopped);
+  store.finishRun(run.id);
+  await assert.rejects(chatTools.invokeChatTool({ ...session.context, abortSignal: new AbortController().signal }, run,
+    "pi.runtime.probe", { channel: "missing" }, null), /Execution no longer running/);
+});
 
 test("前台与大脑直聊实际收到四个工具，并执行状态查询", async t => {
   const answers: unknown[] = [];

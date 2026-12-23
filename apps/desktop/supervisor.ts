@@ -141,8 +141,10 @@ export function createSupervisor(store: CompanyStore, pause: (id: MissionId, epo
     sleepCredits.delete(r.id);
     const current = store.getRun(r.id);
     if (current.state !== "running" && current.state !== "waiting_approval") return;
-    const key = options.stalled ? "stalled" : options.budgetExceeded ? "run_budget_exceeded" : options.cancelled ? "cancelled" :
+    const cause = options.stalled ? "stalled" : options.budgetExceeded ? "run_budget_exceeded" : options.cancelled ? "cancelled" :
       options.error instanceof BlockerReportedError ? "blocker_" + options.error.blockerKind : failureKey(options.error);
+    // A missing route can still fail admission. Reuse the customer-facing model availability category.
+    const key = r.target.kind === "chat" && cause === "unknown_channel" ? "model_unavailable" : cause;
     const violation = key === "tool_denied" || key === "forged_identity" || key === "protected_path";
     const seal = r.missionId !== null && r.missionEpoch !== null;
     if (options.pending && seal) {

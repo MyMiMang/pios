@@ -24,7 +24,7 @@ export type { ModelRouteSnapshot, ChannelCapabilities } from "../../contracts/sr
 export * from "./protocol.ts";
 export { endpoint, channelDefinition, createCatalog, effectiveThinkingLevels, lookup, solve } from "./catalog.ts";
 export { createAccounts, fixedEgress, type RuntimeFiles } from "./settings.ts";
-export { accountIdentity, RuntimeError, type Obj } from "./guard.ts";
+export { accountIdentity, RuntimeError, runtimeToolFeedback, type Obj } from "./guard.ts";
 export { continueDialog, continueTruncatedText, executeDirectTurn, startDialog, textMessage, type ApiTurn } from "./direct.ts";
 export { parseAntigravityQuota, parseClaudeQuota, parseCodexQuota } from "./cli-quota.ts";
 export { parseOpenCodeAuthOutput } from "./cli-process.ts";
