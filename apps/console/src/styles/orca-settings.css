@@ -181,7 +181,7 @@
 }
 .chat-route-row.is-open { z-index: 40; }
 
-/* Minimalist ToolTraceBlock Orca polish */
+/* Minimalist ToolTraceBlock & ControlledStepList Orca polish */
 .tool-trace-wrap {
   border-radius: 8px;
   border: 1px solid var(--border-hairline);
@@ -191,7 +191,7 @@
 .tt-pulse { background: var(--warn); }
 .tt-spinner { border-color: var(--warn-border); border-top-color: var(--warn); }
 .tool-trace-preview-btn { color: var(--text-secondary); }
-.tool-trace-preview-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
+.tool-trace-preview-btn:hover { background-color: var(--bg-hover); color: var(--text-primary); }
 
 @media (max-width: 768px) {
   .settings-body { padding: 18px 14px 44px; }

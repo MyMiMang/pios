@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { RoleId, RoutineInput, RoutineSchedule, RoutineView } from "@pios/contracts";
 import type { Phase3Actions } from "../state/usePhase3Actions.ts";
+import { ControlledStepList } from "./ControlledStepList.tsx";
 import { ChevronDownIcon } from "./Icons.tsx";
 
 export interface RoutineRoleOption {
@@ -88,6 +89,10 @@ interface RoutinesSectionProps {
   readonly roleOptions: readonly RoutineRoleOption[];
   readonly onOpenExtChannels?: (() => void) | undefined;
   readonly defaultFormOpen?: boolean | undefined;
+  /** 仅限离线单元测试检验运行历史展开态；生产入口严禁传 true。 */
+  readonly defaultHistoryExpanded?: boolean | undefined;
+  /** 仅限离线单元测试检验运行历史“展开全部”态；默认 false。 */
+  readonly defaultHistoryShowAll?: boolean | undefined;
 }
 
 const WEEKDAY_LABELS = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"] as const;
@@ -129,6 +134,8 @@ export function RoutinesSection({
   roleOptions,
   onOpenExtChannels,
   defaultFormOpen = false,
+  defaultHistoryExpanded = false,
+  defaultHistoryShowAll = false,
 }: RoutinesSectionProps) {
   const { refreshRoutines, refreshExtChannels } = phase3;
   const [formOpen, setFormOpen] = useState(defaultFormOpen);
@@ -502,16 +509,35 @@ export function RoutinesSection({
                 </div>
 
                 {rt.history.length > 0 && (
-                  <details className="fold-steps p3-mini-fold">
-                    <summary>最近运行记录（{rt.history.length} 条）</summary>
-                    <div className="fold-steps-list">
-                      {rt.history.slice(0, 6).map((h, i) => (
-                        <div key={`${h.runAt}-${i}`}>
-                          · {formatShortTime(h.runAt)} · {h.status === "ok" ? "成功" : "异常"}：{h.detail}
-                        </div>
-                      ))}
-                    </div>
-                  </details>
+                  <ControlledStepList
+                    items={rt.history}
+                    getItemKey={(h, i) => `${h.runAt}-${i}`}
+                    variant="flat"
+                    className="fold-steps p3-mini-fold"
+                    itemUnit="条"
+                    summary={`最近运行记录（${rt.history.length} 条）`}
+                    defaultExpanded={defaultHistoryExpanded}
+                    defaultShowAll={defaultHistoryShowAll}
+                    dataAttributes={{ "data-routine-history": rt.id }}
+                    renderItem={(h, i) => (
+                      <div
+                        className="csl-plain-step"
+                        data-routine-history-index={i}
+                        data-routine-history-status={h.status}
+                      >
+                        <span
+                          className={`tt-status-icon ${h.status === "ok" ? "ok" : "error"}`}
+                          aria-label={h.status === "ok" ? "成功" : "异常"}
+                        >
+                          {h.status === "ok" ? "✓" : "!"}
+                        </span>
+                        <span className="csl-step-time tabular">{formatShortTime(h.runAt)}</span>
+                        <span className="csl-step-text">
+                          {h.status === "ok" ? "成功" : "异常"}：{h.detail}
+                        </span>
+                      </div>
+                    )}
+                  />
                 )}
               </div>
             );

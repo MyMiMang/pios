@@ -159,45 +159,22 @@
 }
 .rw-link-btn:hover { background-color: var(--accent-soft); }
 
-/* Acceptance & constraints disclosure: borderless hairline fold */
+/* Acceptance & constraints disclosure: ControlledStepList flat hairline fold */
 .rw-fold {
   border-top: 1px solid var(--border-hairline);
-  padding-top: 7px;
   min-width: 0;
 }
-.rw-fold-summary {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 2px 0;
-  font-size: 12px;
-  font-weight: 550;
-  color: var(--text-secondary);
-  cursor: pointer;
-  user-select: none;
-  list-style: none;
-  transition: color var(--dur-fast) var(--ease-snappy);
-}
-.rw-fold-summary::-webkit-details-marker { display: none; }
-.rw-fold-summary::before {
-  content: "▸";
-  font-size: 10px;
-  color: var(--text-tertiary);
-  transition: transform var(--dur-fast) var(--ease-apple);
-}
-.rw-fold[open] > .rw-fold-summary::before { transform: rotate(90deg); }
-.rw-fold-summary:hover { color: var(--text-primary); }
-.rw-fold-body {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding-top: 7px;
+.rw-criteria-list {
   font-size: 12px;
   color: var(--text-secondary);
 }
-.rw-bullet-list { margin: 0; padding-left: 16px; display: flex; flex-direction: column; gap: 4px; }
-.rw-bullet-list li { overflow-wrap: anywhere; line-height: 1.5; }
-.rw-constraint-list { color: var(--text-tertiary); }
+.rw-criteria-row {
+  padding: 5px 0;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.rw-criteria-row + .rw-criteria-row { border-top: 1px solid var(--border-hairline); }
+.rw-criteria-row.is-constraint { color: var(--text-tertiary); }
 .rw-check-hint { color: var(--text-tertiary); }
 
 /* Lead child tasks: borderless flat rows */
@@ -221,8 +198,8 @@
   gap: 6px;
   width: 100%;
   min-width: 0;
-  padding: 6px 6px;
-  margin: 0 -6px;
+  padding: 6px 4px;
+  margin: 0;
   border-radius: 6px;
   font-size: 12.5px;
   text-align: left;
@@ -255,7 +232,7 @@
 }
 .rw-child-state { margin-left: auto; font-size: 11.5px; color: var(--text-tertiary); flex-shrink: 0; }
 
-/* Tool trace inside L1 worklog card: flatten into hairline divider */
+/* Tool trace inside L1 worklog card: flatten into hairline divider (<= 1 nesting) */
 .rw-traces { min-width: 0; }
 .rw-card .tool-trace-wrap {
   border: none;
@@ -273,10 +250,16 @@
 .rw-card .tool-trace-trigger:hover {
   background: transparent;
 }
-.rw-card .tool-trace-list {
+.rw-card .tool-trace-step {
   padding-left: 0;
   padding-right: 0;
 }
+.rw-card .csl-footer {
+  padding-left: 0;
+  padding-right: 0;
+  background: transparent;
+}
+.rw-bounded-list { min-width: 0; }
 
 /* Durable execution records: flat hairline list rows */
 .rw-records {
@@ -350,29 +333,13 @@
   padding-top: 4px;
   min-width: 0;
 }
-.rw-past-summary {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 2px;
-  font-size: 12.5px;
-  font-weight: 550;
-  color: var(--text-secondary);
-  cursor: pointer;
-  user-select: none;
-  list-style: none;
-  transition: color var(--dur-fast) var(--ease-snappy);
+.rw-past-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 6px;
+  max-height: 420px;
 }
-.rw-past-summary::-webkit-details-marker { display: none; }
-.rw-past-summary::before {
-  content: "▸";
-  font-size: 10px;
-  color: var(--text-tertiary);
-  transition: transform var(--dur-fast) var(--ease-apple);
-}
-.rw-past-fold[open] > .rw-past-summary::before { transform: rotate(90deg); }
-.rw-past-summary:hover { color: var(--text-primary); }
-.rw-past-list { display: flex; flex-direction: column; gap: 10px; padding-top: 8px; }
 
 /* Orphan live stream fallback card */
 .rw-orphan-card { gap: 8px; }

@@ -4,9 +4,14 @@ import { formatMessageClock, formatMessageFullTime } from "../api/context-menu.t
 import type {
   RoleWorklogModel, RoleWorklogRunSummary, RoleWorklogTaskItem,
 } from "../api/role-worklog.ts";
+import { BoundedStepItems, ControlledStepList } from "./ControlledStepList.tsx";
 import { MarkdownText } from "./MarkdownText.tsx";
 import { HeartbeatPill } from "./SupervisionStrip.tsx";
 import { ToolTraceBlock } from "./ToolTraceBlock.tsx";
+
+type CriteriaEntry =
+  | { readonly key: string; readonly kind: "acceptance"; readonly requirement: string; readonly check: string | null }
+  | { readonly key: string; readonly kind: "constraint"; readonly text: string };
 
 interface RoleWorklogPanelProps {
   readonly worklog: RoleWorklogModel;
@@ -86,7 +91,6 @@ function WorklogTaskCard({
   readonly onGoFiles?: ((missionId: MissionId, artifactId?: ArtifactId | null) => void) | undefined;
 }) {
   const [instExpanded, setInstExpanded] = useState(false);
-  const [allRunsExpanded, setAllRunsExpanded] = useState(false);
 
   const showGoal = Boolean(
     task.missionGoal
@@ -98,9 +102,20 @@ function WorklogTaskCard({
     ? `${task.instructions.slice(0, INSTRUCTION_PREVIEW_LIMIT)}…`
     : task.instructions;
 
-  const extraCriteriaCount = task.acceptance.length + task.hardConstraints.length;
-  const visibleRuns = allRunsExpanded ? task.runSummaries : task.runSummaries.slice(0, 2);
-  const hiddenRunCount = Math.max(0, task.runSummaries.length - visibleRuns.length);
+  const criteriaItems: readonly CriteriaEntry[] = [
+    ...task.acceptance.map(c => ({
+      key: `acc:${c.id}`,
+      kind: "acceptance" as const,
+      requirement: c.requirement,
+      check: c.check ?? null,
+    })),
+    ...task.hardConstraints.map((text, idx) => ({
+      key: `hc:${idx}`,
+      kind: "constraint" as const,
+      text,
+    })),
+  ];
+  const extraCriteriaCount = criteriaItems.length;
   const hasRecords = task.artifacts.length > 0
     || task.runSummaries.length > 0
     || task.reviews.length > 0
@@ -207,30 +222,28 @@ function WorklogTaskCard({
             </div>
           )}
           {extraCriteriaCount > 0 && (
-            <details className="rw-fold">
-              <summary className="rw-fold-summary tabular">
-                验收项与硬约束（{extraCriteriaCount}）
-              </summary>
-              <div className="rw-fold-body fold-panel-enter">
-                {task.acceptance.length > 0 && (
-                  <ul className="rw-bullet-list">
-                    {task.acceptance.map(c => (
-                      <li key={c.id}>
-                        <strong>{c.requirement}</strong>
-                        {c.check && <span className="rw-check-hint"> — {c.check}</span>}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                {task.hardConstraints.length > 0 && (
-                  <ul className="rw-bullet-list rw-constraint-list">
-                    {task.hardConstraints.map((item, idx) => (
-                      <li key={idx}>{item}</li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            </details>
+            <ControlledStepList
+              items={criteriaItems}
+              getItemKey={item => item.key}
+              variant="flat"
+              className="rw-fold"
+              listClassName="rw-criteria-list"
+              itemUnit="项"
+              summary={`验收项与硬约束（${extraCriteriaCount}）`}
+              dataAttributes={{ "data-worklog-criteria-count": extraCriteriaCount }}
+              renderItem={item => (
+                <div className={`rw-criteria-row${item.kind === "constraint" ? " is-constraint" : ""}`}>
+                  {item.kind === "acceptance" ? (
+                    <>
+                      <strong>{item.requirement}</strong>
+                      {item.check && <span className="rw-check-hint"> — {item.check}</span>}
+                    </>
+                  ) : (
+                    <span>{item.text}</span>
+                  )}
+                </div>
+              )}
+            />
           )}
         </div>
       )}
@@ -240,10 +253,14 @@ function WorklogTaskCard({
           <div className="rw-section-label tabular">
             子任务进度（{completedChildren}/{task.childTasks.length}）
           </div>
-          <div className="rw-child-list">
-            {task.childTasks.map(child => (
+          <BoundedStepItems
+            items={task.childTasks}
+            getItemKey={child => child.taskId}
+            itemUnit="项"
+            listClassName="rw-child-list"
+            footerClassName="csl-footer-flat"
+            renderItem={child => (
               <button
-                key={child.taskId}
                 type="button"
                 className={`rw-child-row ${childDotTone(child.state, child.isRunning)}`}
                 data-worklog-child-role={child.roleId}
@@ -258,17 +275,14 @@ function WorklogTaskCard({
                   {child.heartbeatLabel ?? child.stateLabel}
                 </span>
               </button>
-            ))}
-          </div>
+            )}
+          />
         </div>
       )}
 
       {task.traces.length > 0 && (
         <div className="rw-traces" data-worklog-traces={task.traces.length}>
-          <ToolTraceBlock
-            traces={task.traces}
-            defaultExpanded={task.isLive || task.hasRunningTrace}
-          />
+          <ToolTraceBlock traces={task.traces} />
         </div>
       )}
 
@@ -299,64 +313,77 @@ function WorklogTaskCard({
             </div>
           )}
 
-          {visibleRuns.length > 0 && (
+          {task.runSummaries.length > 0 && (
             <div className="rw-runs">
               <div className="rw-section-label">执行汇报与产出摘要</div>
-              {visibleRuns.map(run => <WorklogRunItem key={run.runId} run={run} />)}
-              {hiddenRunCount > 0 && (
-                <button
-                  type="button"
-                  className="rw-link-btn"
-                  onClick={() => setAllRunsExpanded(true)}
-                >
-                  展开其余 {hiddenRunCount} 轮执行记录
-                </button>
-              )}
+              <BoundedStepItems
+                items={task.runSummaries}
+                getItemKey={run => run.runId}
+                initialLimit={2}
+                itemUnit="轮"
+                listClassName="rw-bounded-list"
+                footerClassName="csl-footer-flat"
+                renderItem={run => <WorklogRunItem run={run} />}
+              />
             </div>
           )}
 
           {task.reviews.length > 0 && (
             <div className="rw-reviews">
               <div className="rw-section-label">审核与返工记录</div>
-              {task.reviews.map((rv, idx) => {
-                const clock = formatMessageClock(rv.createdAt);
-                return (
-                  <div key={`${rv.taskId}-${rv.targetRev}-${idx}`} className="rw-record-row">
-                    <div className="rw-record-head">
-                      <span className={`rw-inline-status ${rv.decision === "pass" ? "is-ok" : "is-warn"}`}>
-                        {rv.decisionLabel}
-                      </span>
-                      <span className="rw-record-meta tabular">v{rv.targetRev}</span>
-                      {clock && <span className="rw-record-time tabular">{clock}</span>}
+              <BoundedStepItems
+                items={task.reviews}
+                getItemKey={(rv, idx) => `${rv.taskId}-${rv.targetRev}-${idx}`}
+                itemUnit="条"
+                listClassName="rw-bounded-list"
+                footerClassName="csl-footer-flat"
+                renderItem={rv => {
+                  const clock = formatMessageClock(rv.createdAt);
+                  return (
+                    <div className="rw-record-row">
+                      <div className="rw-record-head">
+                        <span className={`rw-inline-status ${rv.decision === "pass" ? "is-ok" : "is-warn"}`}>
+                          {rv.decisionLabel}
+                        </span>
+                        <span className="rw-record-meta tabular">v{rv.targetRev}</span>
+                        {clock && <span className="rw-record-time tabular">{clock}</span>}
+                      </div>
+                      {rv.note && <p className="rw-record-text">{rv.note}</p>}
                     </div>
-                    {rv.note && <p className="rw-record-text">{rv.note}</p>}
-                  </div>
-                );
-              })}
+                  );
+                }}
+              />
             </div>
           )}
 
           {task.incidents.length > 0 && (
             <div className="rw-incidents">
               <div className="rw-section-label">异常与纠偏记录</div>
-              {task.incidents.map(inc => {
-                const clock = formatMessageClock(inc.updatedAt);
-                return (
-                  <div key={inc.id} className="rw-record-row">
-                    <div className="rw-record-head">
-                      <span className={`rw-inline-status ${inc.isActive ? "is-warn" : "is-ok"}`}>
-                        {inc.stateLabel}
-                      </span>
-                      <span className="rw-record-meta">{inc.kindLabel}</span>
-                      {clock && <span className="rw-record-time tabular">{clock}</span>}
+              <BoundedStepItems
+                items={task.incidents}
+                getItemKey={inc => inc.id}
+                itemUnit="条"
+                listClassName="rw-bounded-list"
+                footerClassName="csl-footer-flat"
+                renderItem={inc => {
+                  const clock = formatMessageClock(inc.updatedAt);
+                  return (
+                    <div className="rw-record-row">
+                      <div className="rw-record-head">
+                        <span className={`rw-inline-status ${inc.isActive ? "is-warn" : "is-ok"}`}>
+                          {inc.stateLabel}
+                        </span>
+                        <span className="rw-record-meta">{inc.kindLabel}</span>
+                        {clock && <span className="rw-record-time tabular">{clock}</span>}
+                      </div>
+                      <p className="rw-record-text">{inc.summaryText}</p>
+                      {inc.resolutionNote && (
+                        <p className="rw-record-note">处理备注：{inc.resolutionNote}</p>
+                      )}
                     </div>
-                    <p className="rw-record-text">{inc.summaryText}</p>
-                    {inc.resolutionNote && (
-                      <p className="rw-record-note">处理备注：{inc.resolutionNote}</p>
-                    )}
-                  </div>
-                );
-              })}
+                  );
+                }}
+              />
             </div>
           )}
         </div>
@@ -396,21 +423,23 @@ export function RoleWorklogPanel({
       ))}
 
       {archivedTasks.length > 0 && (
-        <details className="rw-past-fold" data-worklog-past-count={archivedTasks.length}>
-          <summary className="rw-past-summary tabular">
-            <span>过往任务记录（{archivedTasks.length}）</span>
-          </summary>
-          <div className="rw-past-list fold-panel-enter">
-            {archivedTasks.map(task => (
-              <WorklogTaskCard
-                key={task.taskId}
-                task={task}
-                onSelectRole={onSelectRole}
-                onGoFiles={onGoFiles}
-              />
-            ))}
-          </div>
-        </details>
+        <ControlledStepList
+          items={archivedTasks}
+          getItemKey={task => task.taskId}
+          variant="flat"
+          className="rw-past-fold"
+          listClassName="rw-past-list"
+          itemUnit="项"
+          summary={`过往任务记录（${archivedTasks.length}）`}
+          dataAttributes={{ "data-worklog-past-count": archivedTasks.length }}
+          renderItem={task => (
+            <WorklogTaskCard
+              task={task}
+              onSelectRole={onSelectRole}
+              onGoFiles={onGoFiles}
+            />
+          )}
+        />
       )}
 
       {(worklog.orphanLiveStreams.length > 0 || worklog.orphanTraces.length > 0) && (
@@ -431,7 +460,7 @@ export function RoleWorklogPanel({
           ))}
           {worklog.orphanTraces.length > 0 && (
             <div className="rw-traces">
-              <ToolTraceBlock traces={worklog.orphanTraces} defaultExpanded />
+              <ToolTraceBlock traces={worklog.orphanTraces} />
             </div>
           )}
         </div>

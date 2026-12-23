@@ -2,12 +2,15 @@ import { useEffect, useRef, useState } from "react";
 import { collectApprovalClosureAudit, formatClosedCardTime, type ApprovalClosureAudit } from "../api/supervision-history.ts";
 import type { ConsoleTransport } from "../api/types.ts";
 import type { ClosedApprovalRecord, FormattedIncident } from "../api/supervision-types.ts";
+import { BoundedStepItems } from "./ControlledStepList.tsx";
 
 export interface ClosedCardsHistoryDisclosureProps {
   readonly resolvedIncidents: readonly FormattedIncident[];
   readonly closedApprovals: readonly ClosedApprovalRecord[];
   readonly approvalAuditPage?: ConsoleTransport["approvalAuditPage"];
   readonly auditCursor: number;
+  /** 仅限离线单元测试检验全部展开态；默认 false。 */
+  readonly defaultShowAll?: boolean | undefined;
 }
 
 type HistoryEntry =
@@ -39,6 +42,7 @@ export function ClosedCardsHistoryDisclosure({
   closedApprovals,
   approvalAuditPage,
   auditCursor,
+  defaultShowAll = false,
 }: ClosedCardsHistoryDisclosureProps) {
   const [expanded, setExpanded] = useState(false);
   const [audit, setAudit] = useState<ReadonlyMap<string, ApprovalClosureAudit>>(() => new Map());
@@ -99,9 +103,16 @@ export function ClosedCardsHistoryDisclosure({
         <span className="closed-history-summary-label">{summaryLabel}</span>
         <span className="closed-history-summary-hint tabular">历史记录</span>
       </summary>
-      <div className="closed-history-list">
-        {auditFailed && <p className="closed-history-origin">暂时无法读取审批关闭时间，可收起后再展开重试。</p>}
-        {entries.map(entry => {
+      <BoundedStepItems
+        items={entries}
+        getItemKey={entry => entry.key}
+        itemUnit="条"
+        listClassName="closed-history-list"
+        defaultShowAll={defaultShowAll}
+        leadingContent={auditFailed
+          ? <p className="closed-history-origin">暂时无法读取审批关闭时间，可收起后再展开重试。</p>
+          : undefined}
+        renderItem={entry => {
           if (entry.kind === "incident") {
             const inc = entry.incident;
             const time = formatClosedCardTime(inc.resolvedAt ?? inc.updatedAt);
@@ -112,7 +123,6 @@ export function ClosedCardsHistoryDisclosure({
             const reason = inc.resolutionNote ?? "该异常已处理并关闭。";
             return (
               <div
-                key={entry.key}
                 className="closed-history-row"
                 data-resolved-incident-id={inc.id}
                 data-auto-closed={inc.autoClosed ? "true" : "false"}
@@ -145,7 +155,6 @@ export function ClosedCardsHistoryDisclosure({
           const badge = card.autoClosed ? "已自动关闭" : card.stateLabel;
           return (
             <div
-              key={entry.key}
               className="closed-history-row"
               data-closed-approval-id={card.id}
               data-auto-closed={card.autoClosed ? "true" : "false"}
@@ -168,8 +177,8 @@ export function ClosedCardsHistoryDisclosure({
               </div>
             </div>
           );
-        })}
-      </div>
+        }}
+      />
     </details>
   );
 }
