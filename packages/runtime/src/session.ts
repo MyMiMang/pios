@@ -178,7 +178,8 @@ function sessionIO(ctx: RunContext, r: Resources, input: RunInput) {
     if (!next?.nudge.trim()) return null;
     const nudge = text(next.nudge, 32_768);
     accountPrompt(nudge.length);
-    input.onClosureNudge?.({ count: ++nudgeCount, nudge });
+    nudgeCount += 1;
+    input.onClosureNudge?.({ count: nudgeCount, nudge });
     return nudge;
   }
   const io: AdapterIO = {

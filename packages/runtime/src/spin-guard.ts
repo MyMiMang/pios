@@ -165,7 +165,7 @@ export function createSpinGuard() {
   function warn(kind: SpinWarningKind, current: number): SpinWarning | null {
     if (current < SPIN_WARN_LIMITS[kind] || warned.has(kind)) return null;
     warned.add(kind);
-    return { level: "yellow", kind, current, limit: SPIN_WARN_LIMITS[kind], message: warningMessages[kind],
+    return { level: "yellow", kind, current, limit: SPIN_LIMITS[kind], message: warningMessages[kind],
       hint: "停止重复查询；现在实施已确定的修改、提交成果，或报告具体阻塞。" };
   }
 

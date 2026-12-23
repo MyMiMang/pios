@@ -45,8 +45,8 @@ test("相同失败与连续失败均预警；成功进展重新计数，红牌�
   const attempt = () => g.before("pi.read", { path: "src/r.ts" });
   assert.equal(g.recordFailure(attempt()), null);
   warning(g.recordFailure(attempt()), "identicalFailures");
-  assert.throws(() => g.recordFailure(attempt()), red("tool_error_loop"));
-  g.after(g.before("artifact.submit", {}), { value: { ok: true } });
+  assert.throws(() => g.recordFailure(attempt()), red("tool_spin"));
+  g.after(attempt(), { value: { ok: true } });
   assert.equal(g.after(attempt(), { value: { ok: false } }), null);
   warning(g.after(attempt(), { value: { ok: false } }), "identicalFailures");
   const varied = createSpinGuard();
@@ -89,7 +89,8 @@ async function directTurn(t: TestContext, role: "specialist" | "head" | "executi
     else {
       run = start(store, root, parent);
       if (role === "specialist") {
-        const child = first(store.staffAndAssign(run.id, [{ hire: profile("专员", pick), task: { title: "检查", instructions: "检查资料", criteriaIds: ["facts"] } }]));
+        const hire = { ...profile("专员", pick), toolCaps: ["workspace.read"] };
+        const child = first(store.staffAndAssign(run.id, [{ hire, task: { title: "检查", instructions: "检查资料", criteriaIds: ["facts"] } }]));
         run = start(store, root, child);
       }
     }
@@ -122,7 +123,7 @@ for (const [role, tool, needed] of [["specialist", "artifact.submit", 1], ["head
         assert.equal(terminal, false);
         return { nudge: `催办-${nudgeCount + 1}` };
       }, onClosureNudge: ({ count }) => nudges.push(count),
-      async invoke(name) { assert.equal(name, tool); closed++; return { value: { ok: true }, terminal: true }; },
+      async invoke(_ctx, name) { assert.equal(name, tool); closed++; return { value: { ok: true }, terminal: true }; },
     });
     assert.equal(closed, 1);
     assert.equal(requests, needed + 1);
@@ -134,8 +135,11 @@ for (const [role, tool, needed] of [["specialist", "artifact.submit", 1], ["head
 for (const [role, oneShot, max, expected] of [["chat", false, 2, 0], ["head", true, 2, 0], ["head", false, 9, 2], ["head", false, 0, 0]] as const) {
   test(`direct 催办门禁：${role} oneShot=${oneShot} max=${max}`, async t => {
     let requests = 0, checks = 0;
-    const h = await directTurn(t, role, oneShot ? [] : ["task.report"], (_, res) => { requests++; say(res, "仅有总结"); }, oneShot);
-    const out = await h.session.execute({ ...h.input, maxClosureNudges: max, beforeAccept: () => { checks++; return { nudge: "正式交付" }; } });
+    const h = await directTurn(t, role, oneShot || role === "chat" ? [] : ["task.report"], (_, res) => { requests++; say(res, "仅有总结"); }, oneShot);
+    const out = await h.session.execute({ ...h.input, maxClosureNudges: max, beforeAccept: ({ nudgeCount }) => {
+      assert.equal(nudgeCount, checks++);
+      return { nudge: "正式交付" };
+    } });
     assert.equal(checks, expected);
     assert.equal(requests, 1 + expected);
     assert.equal(out.receipt.calls, requests);
@@ -144,11 +148,17 @@ for (const [role, oneShot, max, expected] of [["chat", false, 2, 0], ["head", tr
 
 test("direct 工具黄牌同时透传给模型及事件回调，继续空转仍红牌", async t => {
   let count = 0;
-  const h = await directTurn(t, "specialist", ["pi.read"], (body, res) => {
-    if (count === 3) assert.match(JSON.stringify(body.messages), /_piosSpinWarning.*identicalCalls/);
-    callTool(res, "pi.read", { path: "README.md" }, `r${count++}`);
-  });
   const warnings: SpinWarning[] = [];
+  const h = await directTurn(t, "specialist", ["workspace.read"], (body, res) => {
+    if (count === 3) {
+      assert(Array.isArray(body.messages));
+      const last: unknown = body.messages.at(-1);
+      assert(last && typeof last === "object" && "role" in last && last.role === "tool" &&
+        "content" in last && typeof last.content === "string");
+      assert.deepEqual(JSON.parse(last.content), { result: "same", _piosSpinWarning: first(warnings) });
+    }
+    callTool(res, "workspace.read", { path: "README.md" }, `r${count++}`);
+  });
   await assert.rejects(() => h.session.execute({ ...h.input, onSpinWarning: w => warnings.push(w) }), red("tool_spin"));
   warning(first(warnings), "identicalCalls");
   assert.equal(warnings.filter(w => w.kind === "identicalCalls").length, 1);
@@ -298,7 +308,8 @@ test("范围预检规范化且支持声明、补批、历史秒批、待处理�
     assert.equal(result.reason, "scope_conflict", path);
     assert(result.conflicts?.some(c => c.aTaskId === bTask.id || c.bTaskId === bTask.id));
   }
-  for (const path of ["../bad", "/outside", "C:/outside", "./", "dir/*.ts"]) {
+  for (const path of ["../bad", "/outside", "C:/outside", "C:outside", "./Ｄ:\\outside", "\\\\server\\share",
+    "./", "././", "dir/*.ts", "dir/x?.ts", "dir/{a,b}.ts", "dir/[ab].ts"]) {
     const r = scope(path);
     assert(!r.approved && r.reason === "invalid_path", path);
   }

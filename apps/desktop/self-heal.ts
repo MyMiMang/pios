@@ -241,8 +241,9 @@ const under = (path: string, parent: string) => path === parent || path.startsWi
 function normalizeScope(raw: unknown): string | null {
   if (typeof raw !== "string" || raw.length > 260 || /[\p{Cc}\p{Cf}%]/u.test(raw)) return null;
   const path = raw.trim().normalize("NFKC").replaceAll("\\", "/");
-  if (path.startsWith("/") || path.startsWith("~")) return null;
+  if (path.startsWith("/") || /[*?{}\[\]]/.test(path)) return null;
   const normalized = path.split("/").filter(p => p && p !== ".").join("/");
+  if (!normalized || normalized.startsWith("~") || /^[a-zA-Z]:/.test(normalized)) return null;
   try { assertCleanSyntax(normalized, true); } catch { return null; }
   return normalized;
 }
