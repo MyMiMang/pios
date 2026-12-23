@@ -14,7 +14,7 @@ const retryOnce = new Set(["cli_closed", "acp_incomplete", "empty_response"]);
 const restartAudited = new Set(["task.git_diff", "task.git_merge", "task.git_rollback"]);
 const continuationReads = new Set([
   "department.view", "artifact.read", "task.inspect", "pi.read", "pi.find", "pi.grep", "pi.ls",
-  "workspace.list", "workspace.read", "workspace.diff", "text.count", "pi.team.status",
+  "workspace.list", "workspace.read", "workspace.diff", "text.count", "pi.team.status", "pi.runtime.status", "pi.diagnostics.recent",
 ]);
 const deliveryTools = new Set(["artifact.submit", "artifact.revise", "task.report", "mission.complete"]);
 
