@@ -1,0 +1,28 @@
+{
+  "repository": "https://github.com/MiG-NJU/MiniSkydive",
+  "license": "Apache-2.0",
+  "commit": "1d828838ad9a9900a343149898f28bd771608701",
+  "source": {
+    "url": "https://codeload.github.com/MiG-NJU/MiniSkydive/tar.gz/1d828838ad9a9900a343149898f28bd771608701",
+    "sha256": "13bc77406fae13c52da85803daf729c97c5070f024a8e0a3ab7e001bfcba7a47",
+    "archive": "tar.gz",
+    "entry": "src/skydive_agent/mcp_server.py"
+  },
+  "mcp": {
+    "protocolVersion": "2024-11-05",
+    "serverName": "skydive-computer-use",
+    "serverVersion": "0.1.0",
+    "tools": {
+      "screenshot": "computer_screenshot",
+      "batch_actions": "computer_action",
+      "open_app": "computer_open",
+      "open_url": "computer_open"
+    }
+  },
+  "assets": {
+    "darwin-arm64": { "status": "awaiting_verified_binary", "url": null, "sha256": null, "archive": "tar.gz", "entry": "bin/miniskydive-mcp" },
+    "darwin-x64": { "status": "awaiting_verified_binary", "url": null, "sha256": null, "archive": "tar.gz", "entry": "bin/miniskydive-mcp" },
+    "win32-x64": { "status": "preview", "url": null, "sha256": null, "archive": "zip", "entry": "bin/miniskydive-mcp.exe" },
+    "win32-arm64": { "status": "preview", "url": null, "sha256": null, "archive": "zip", "entry": "bin/miniskydive-mcp.exe" }
+  }
+}

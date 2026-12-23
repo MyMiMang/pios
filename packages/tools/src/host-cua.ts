@@ -1,21 +1,12 @@
 import type { RunId } from "../../contracts/src/index.ts";
+import type { Focus, HostExecutionBackend, InputAction, Screen } from "../../contracts/src/host-execution.ts";
+import { hostPlatform } from "../../platform/src/host-witness.ts";
+import { adaptCuaDriverToBackend, currentHostInputLeaseOwner, isHostExecutionBackend, withHostInputLease } from "./host-backend.ts";
+import { protectedText } from "./host-guardrail.ts";
 import { approval, digest, driverCall, fields, guard, integer, numberSchema, spec, string, textSchema,
   type Fields, type Specification } from "./core.ts";
 
-export type InputAction = Readonly<
-  | { kind: "click"; display: string; x: number; y: number }
-  | { kind: "type" | "clipboard"; text: string }
-  | { kind: "hotkey"; keys: readonly string[] }
-  | { kind: "scroll"; display: string; x: number; y: number; direction: "up" | "down" | "left" | "right"; amount: number }
->;
-export type Focus = Readonly<{
-  locked: boolean; sensitive: boolean; secureInput: boolean; application: string; title: string;
-  /** Opaque foreground + display/layout generation, checked again at the native dispatch boundary. */
-  generation: string; displays: readonly Readonly<{ id: string; width: number; height: number; scale: number }>[];
-}>;
-export type Screen = Readonly<{
-  generation: string; index: number; display: string; elements: readonly Readonly<{ label: string; role: string }>[];
-}>;
+export type { Focus, InputAction, Screen } from "../../contracts/src/host-execution.ts";
 export interface CuaDriver {
   readonly version: "0.76.3";
   available?(): boolean;
@@ -30,7 +21,7 @@ export interface CuaDriver {
   input(action: InputAction, expectedGeneration: string, signal: AbortSignal): Promise<{ confirmed: true }>;
 }
 
-export const protectedText = /keychain|keyring|1password|lastpass|bitwarden|keepass|password|passcode|passkey|credential|securityagent|authorizationhost|security dialog|secure ?text|system settings|system preferences|permission dialog|user account control|consent\.exe|loginwindow|screensaver|锁屏|钥匙串|密钥链|凭据|密码|口令|验证码|安全验证|身份验证|系统授权|系统设置|隐私与安全|用户账户控制/i;
+export { protectedText } from "./host-guardrail.ts";
 export function checkFocus(v: Focus, action?: InputAction) {
   guard(v.locked === false && v.sensitive === false && v.secureInput === false &&
     typeof v.application === "string" && v.application.trim() && typeof v.title === "string" &&
@@ -120,12 +111,15 @@ export function summarizeScreen(focus: Focus, screen: Screen) {
   })), index: screen.index, elements };
 }
 
-// Deliberately module-global, not per-company or per-thread inside one Node host.
-let holder: symbol | undefined;
-export function hostTools(driver: CuaDriver | undefined, capture: (runId: RunId, index: number) => void): Specification[] {
+export function hostTools(driver: CuaDriver | HostExecutionBackend | undefined,
+  capture: (runId: RunId, index: number) => void): Specification[] {
   const requireDriver = () => {
-    guard(driver?.version === "0.76.3" && (driver.available?.() ?? true), "host_unavailable", "unavailable");
-    return driver;
+    guard(driver, "host_unavailable", "unavailable");
+    const backend = isHostExecutionBackend(driver) ? driver : "kind" in driver ? undefined : adaptCuaDriverToBackend(driver);
+    guard(backend, "host_unavailable", "unavailable");
+    guard(backend.supportedPlatforms.includes(hostPlatform()), "unsupported_platform", "unsupported_platform");
+    guard(backend.available?.() ?? true, "host_unavailable", "unavailable");
+    return backend;
   };
   return [
     spec("host.screen", "只读当前经授权的本机画面与显示器信息。锁屏、敏感窗口时不可用。", {}, [], a => {
@@ -139,7 +133,8 @@ export function hostTools(driver: CuaDriver | undefined, capture: (runId: RunId,
           a.check();
           guard(a.policy().hostControl, "host_disabled");
           checkFocus(d.inspect());
-          const frame = await driverCall(a.context.abortSignal, signal => d.screen(focus.generation, signal));
+          const frame = await driverCall(a.context.abortSignal, signal =>
+            withHostInputLease(a.target.runId, lease => d.screen(focus.generation, signal, lease)));
           a.check();
           guard(a.policy().hostControl && frame.generation === focus.generation, "screen_changed");
           const view = summarizeScreen(d.inspect(), frame);
@@ -159,7 +154,7 @@ export function hostTools(driver: CuaDriver | undefined, capture: (runId: RunId,
         function validate() {
           a.check();
           guard(a.policy().hostControl, "host_disabled");
-          guard(!holder, "keyboard_busy", "busy");
+          guard(currentHostInputLeaseOwner() === null, "keyboard_busy", "busy");
           const current = d.inspect();
           checkFocus(current, action);
           guard(binding === digest(JSON.stringify(current)), "focus_changed", "conflict");
@@ -172,12 +167,8 @@ export function hostTools(driver: CuaDriver | undefined, capture: (runId: RunId,
           validate,
           async dispatch() {
             validate();
-            const outcome = await driverCall(a.context.abortSignal, async signal => {
-              // A driver that ignores cancellation must not free the global slot until it really returns.
-              const mine = holder = Symbol();
-              try { return await d.input(action, first.generation, signal); }
-              finally { if (holder === mine) holder = undefined; }
-            });
+            const outcome = await driverCall(a.context.abortSignal, signal =>
+              withHostInputLease(a.target.runId, lease => d.input(action, first.generation, signal, lease)));
             a.check();
             guard(outcome?.confirmed === true, "input_unconfirmed", "unavailable");
             return { confirmed: true };

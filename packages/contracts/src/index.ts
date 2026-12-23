@@ -16,3 +16,4 @@ export * from "./pi-features.ts";
 export * from "./phase3.ts";
 export * from "./vault.ts";
 export * from "./coordination.ts";
+export * from "./host-execution.ts";

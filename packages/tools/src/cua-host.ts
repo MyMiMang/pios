@@ -1,19 +1,12 @@
 import type { ErrorCode, HostDriverStatus, InstallProgress } from "../../contracts/src/index.ts";
-import { cuaSystem, type CuaDownload, type CuaFixture, type CuaSession, type Writer } from "../../platform/src/index.ts";
+import { cuaSystem, hostPermissionsGuide, type CuaDownload, type CuaFixture, type CuaSession, type Writer } from "../../platform/src/index.ts";
 import { guard, ToolError } from "./core.ts";
 import { observe, sendInput, validateAction, type Observation } from "./cua-observation.ts";
 import { parseInput, type CuaDriver, type Focus, type InputAction } from "./host-cua.ts";
+import { adaptCuaDriverToBackend, registerManagedCuaBackend, withHostInputLease } from "./host-backend.ts";
 
 const blocked: Focus = Object.freeze({ locked: true, sensitive: true, secureInput: true,
   generation: "", displays: Object.freeze([]), application: "", title: "" });
-
-function guide() {
-  switch (process.platform) {
-    case "darwin": return "安装后如需操作本机窗口，请在「系统设置 › 隐私与安全性」的「辅助功能」和「屏幕录制」中分别允许 PiOS 独立的 CuaDriver。";
-    case "win32": return "仅支持已解锁的当前用户桌面；请在本机确认系统授权。安全桌面、密码框和提权窗口不可操作。";
-    default: return "需要可核验的本地图形会话与辅助功能服务。锁屏、无法确认焦点或权限时不可操作。";
-  }
-}
 
 function errorCode(error: unknown): ErrorCode {
   const code = error instanceof Error && "code" in error ? error.code : error instanceof Error ? error.message : null;
@@ -45,9 +38,9 @@ export function createManagedHostControl(writer: Writer, enabled: () => boolean 
     try { state = system.installer.describe(); }
     catch {
       return { installed: false, version: null, availableVersion: null, operation: job?.operation ?? null,
-        progress, error: "integrity_error", daemonRunning: isRunning(), permissionsGuide: guide() };
+        progress, error: "integrity_error", daemonRunning: isRunning(), permissionsGuide: hostPermissionsGuide() };
     }
-    return { ...state, operation: job?.operation ?? null, progress, error, daemonRunning: isRunning(), permissionsGuide: guide() };
+    return { ...state, operation: job?.operation ?? null, progress, error, daemonRunning: isRunning(), permissionsGuide: hostPermissionsGuide() };
   }
   function admit() {
     guard(!closed && enabled(), "host_disabled");
@@ -129,10 +122,10 @@ export function createManagedHostControl(writer: Writer, enabled: () => boolean 
       finish.resolve();
     }
   }
-  const driver = Object.freeze({
+  const rawDriver = Object.freeze({
     version: "0.76.3" as const, available: () => status().installed, inspect, isRunning, reserve, stop,
     async refresh(signal: AbortSignal, recheck: boolean) {
-      await use(signal, !recheck, recheck ? cached?.focus.generation : undefined, async () => {});
+      await withHostInputLease("cua-driver", () => use(signal, !recheck, recheck ? cached?.focus.generation : undefined, async () => {}));
     },
     validate(action: InputAction) {
       guard(cached && inspect() === cached.focus, "focus_changed", "conflict");
@@ -153,6 +146,10 @@ export function createManagedHostControl(writer: Writer, enabled: () => boolean 
       });
     },
   } satisfies CuaDriver & { stop(): Promise<void>; isRunning(): boolean });
+  // Direct host callers and hostTools must contend on the same lease without double-acquiring.
+  const backend = adaptCuaDriverToBackend(rawDriver);
+  const driver = Object.freeze({ ...rawDriver, screen: backend.screen, input: backend.input });
+  registerManagedCuaBackend(driver, backend);
 
   function begin(operation: Job["operation"], work: (signal: AbortSignal) => Promise<void>) {
     guard(!closed, "driver_closed", "unavailable");
