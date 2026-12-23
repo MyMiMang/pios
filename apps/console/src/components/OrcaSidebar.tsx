@@ -183,7 +183,10 @@ export function OrcaSidebar({
         && !listedMissionIds.has(m.id),
     );
   }, [visibleWork, data.snapshot.missions]);
-  const quotaSummary = useMemo(() => summarizeCliQuotaForSidebar(cliStatus), [cliStatus]);
+  const quotaSummary = useMemo(
+    () => summarizeCliQuotaForSidebar(cliStatus, data.runtimeView),
+    [cliStatus, data.runtimeView],
+  );
   const isBrainRunning = useMemo(
     () => brainRunning ?? resolveExecutiveChatLaneState({
       snapshot: data.snapshot,
@@ -546,15 +549,16 @@ export function OrcaSidebar({
             type="button"
             className="orca-quota-text"
             onClick={() => onOpenSettings("models", "accounts")}
-            title={quotaSummary.text}
+            title={quotaSummary.detail ?? quotaSummary.text}
           >
             {quotaSummary.text}
           </button>
           <button
             type="button"
             className={`orca-quota-refresh${quotaRefreshing ? " is-spinning" : ""}`}
-            aria-label="刷新官方额度"
-            title="刷新官方额度"
+            data-quota-refresh-btn="sidebar"
+            aria-label="刷新实时额度"
+            title="实测刷新全部账号额度"
             disabled={quotaRefreshing}
             onClick={onRefreshQuota}
           >

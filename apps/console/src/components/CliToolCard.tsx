@@ -423,8 +423,12 @@ export function CliToolCard({
                       </>
                     )}
                   </div>
-                  {accSt?.quota && accSt.quota.groups.length > 0 && (
-                    <CliAccountQuotaBar accKey={accKey} quota={accSt.quota} />
+                  {((acc.quota ?? accSt?.unifiedQuota) || (accSt?.quota && accSt.quota.groups.length > 0)) && (
+                    <CliAccountQuotaBar
+                      accKey={accKey}
+                      quota={accSt?.quota}
+                      unifiedQuota={acc.quota ?? accSt?.unifiedQuota}
+                    />
                   )}
                 </div>
               );
