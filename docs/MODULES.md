@@ -563,3 +563,11 @@ M12b 的状态、参数、密钥处理和倒退进度展示见 [交接](HANDOFF.
 | `apps/console/src/components/OwnerPendingPanel.tsx`、`apps/console/src/styles/orca-pending.css` | 老板视角「待你确认」独立清单视图（异常升级、网页接管、对话确认、任务授权/提问、外部结果核实、极简空态与零重排 GPU 点击脉冲聚焦反馈） |
 | `apps/console/src/{App,components/OrcaInspector,components/OrcaSidebar,state/useOrcaWorkbenchLayout,style}.*` | 接入 `pending` 检视分页与 `focusSeq` 聚焦脉冲；`App.tsx` 移除 `pending-inbox-format` 静态导入并按需懒加载 `OrcaTopBar`/`StartupGate`，主包净降至 `490.18 kB` |
 | `test/console-pending-entry.test.ts` | 覆盖 5 类汇聚、空态/有待办渲染、侧栏状态、点击脉冲与零重排红线、主包零静态引入守卫及与 `225b694`/`3aa96199` 联动净化防回归 |
+
+## 界面降噪前置：任务终态过期异常净化与老板摘要纯函数（2026-12-24）
+
+| 位置 | 职责与边界 |
+|---|---|
+| `apps/console/src/api/owner-summary.ts` | 老板全局一句话大白话摘要与 5 类待办计数纯函数（`computeOwnerPendingBreakdown`、`buildOwnerHeadlineSummary`），按待确认 → 进行中 → 已暂停 → 已完成 → 就绪优先级输出，未静态打入前端入口主包 |
+| `apps/console/src/api/{supervision-types,supervision-format,host-projection-chat}.ts` | 新增 `isActiveSupervisionIncident` 过滤项目终态或所属任务已 `passed`/`cancelled` 的过期异常（保留 `unknown_effects`），在 `supervision-format.ts` 重导出并接入 `host-projection-chat.ts` 的 `taskStates` 映射，完整保留 `225b694` 自愈分流与 `3aa96199` 裸码过滤 |
+| `test/{console-self-heal-status,console-stale-cards-and-retry-errors}.test.ts` | 覆盖任务终态异常净化、结算事件清除、老板摘要与待办计数、`225b694` `escalateTo` 分流防回退守卫 |
