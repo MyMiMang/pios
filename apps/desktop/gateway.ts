@@ -404,7 +404,7 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
     }
     const parent: TaskId | null = run.target.kind === "task" ? run.target.taskId : null;
     const children = store.getMissionTree(run.missionId!).tasks.filter(t => t.parentTaskId === parent);
-    if (hasSupplement || escalated || (changed && children.some(c => !["passed", "review", "cancelled"].includes(c.state))))
+    if (hasSupplement || escalated || (changed && children.some(c => !["passed", "cancelled"].includes(c.state))))
       return { type: "yield" };
     throw new RuntimeError("missing_delivery", "conflict");
   }

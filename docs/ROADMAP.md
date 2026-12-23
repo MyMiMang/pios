@@ -1,6 +1,6 @@
 # PiOS（派司）· 产品现状、路线图与红线清单
 
-更新日期：2026-12-22｜主分支：`main`（远端 `https://github.com/MyMiMang/pios.git`）
+更新日期：2026-12-23｜主分支：`main`（远端 `https://github.com/MyMiMang/pios.git`）
 
 本文档明确区分**已合流并验证能力**、**明确未验证边界**、**后续待办规划**与**永久取消/暂停项**，避免新接手开发者或 Agent 重复返工、踩踏红线或将设计项误判为已上线能力。
 
@@ -11,10 +11,10 @@
 | 维度 | 当前事实 |
 | --- | --- |
 | 公开正式分发版 | **暂无公开签名/公证安装包**（未开启自动更新，未配置 Apple Developer 公证与 GitHub Release 分发） |
-| 本地主线与装机版 | `main` 分支已完成 **PiOS 四阶段全链路彻底改造 + 真机实战热修 + 完全权限跨软件只读解耦 + 建组规划卡状态同步与成员页签工作日志修复**，已离线打包原子替换本机 `/Applications/PiOS.app` 并完成实机验证后推送 `origin/main` |
+| 本地主线与装机版 | `main` 分支已完成 **2026-12-23 四合一顶层升级（前后台异步彻底解耦与上下文净化 + 全供应商统一额度/状态底座与完全权限自省运维工具 + 全局苹果极简 UI 设计语言与逐屏重构 + 离线可换装 `PiOS.app` 打包产出）**，最新离线成品包待主助理按规矩原子换装 `/Applications/PiOS.app` 并验活 |
 | 核心执行底座 | 官方无改版 `@earendil-works/pi-coding-agent@1.10.0` + `@earendil-works/pi-ai@1.10.0`，统一收口于 `packages/pi-adapter/` |
 | 数据库模式版本 | SQLite `v11`（11 个不可变迁移校验和，含 v10 组长直聊任务触发器与 v11 `department_memories` 专属小组长期记忆 STRICT 表） |
-| 自动化门禁状态 | Node `v24.20.0` 全部离线测试 **687/687** 用例全绿（0 失败、0 跳过）、Rust 侧车 **28/28**、Clippy **0 警告**、静态（620 文件）/隔离（615 文件）/类型/前端拆包构建（首屏 `473.25 kB`，0 条 >500 kB 告警）全绿 |
+| 自动化门禁状态 | Node `v24.20.0` 全部离线测试 **731/731** 用例全绿（0 失败、0 跳过，新增 41 项）、Rust 侧车 **28/28**、Clippy **0 警告**、静态（637 源文件 + 32 个 CSS 零重排动画）/隔离（632 文件）/类型/前端拆包构建（首屏 `479.92 kB`，0 条 >500 kB 告警）全绿 |
 
 ---
 
@@ -61,6 +61,7 @@
 | --- | --- | --- |
 | P0（已完成底座） | 专员真实代码仓 Git `worktree` 协作 + 长任务自主上限 + 单一附件入口 | 已打通专员独立分支读写/自动提交、组长 `task.git_diff`/`task.git_merge`/`task.git_rollback` 闭环、单轮 128 轮/256 次调用自主上限，并合并聊天「图片+传文件」为单一「附件」入口（坚持单入口、零重复按钮原则） |
 | P0（已完成） | 新一代多智能体架构（第 2–4 步）+ 专员容错与软件透视调度 + 全仓 IME 防误发 | 已完整落地：1) 前台快模型与后台异步轻任务（`async_task.*` + 实时取消）；2) 熟活直通常设部门（`work.route`）与总控大脑按需唤醒、设置页前台/大脑模型路由卡（`ChatRoutesCard`）；3) 全层级直聊统一切换条（`ChatTargetBar`）与完全权限下直聊解禁本地读写/命令工具；4) 主聊天内嵌实时步骤/耗时条与紧凑交付摘要卡（`ChatWorkProgressStrip` + `work.progress`）；5) 柔性自我诊断三类归类与成长页优化提案审阅（`diagnosis.*` + `GrowthDiagnosisCard`）；6) 根治专员 `pi.*` 报错误冻全组 4 连环 Bug、新增主助理 `pi.missions.list`/`pi.mission.inspect`/`pi.mission.control` 受控透视调度、全通道注入 `AGENTS.md`/`.pios/agents/*.md`，以及全仓 macOS WebKit 中文输入法回车防误发 |
+| P0（已完成） | 四合一顶层升级（前后台彻底解耦、全供应商统一额度自省底座与全局苹果极简 UI 重构） | 已完整落地并全绿合入 `main`：1) `front`/`brain` 并发解耦 + `pi.brain.supplement` 静默追加/转向 + 消除「补充上下文」正文拼接污染与历史气泡展示净化；2) CLI+API 统一六态额度快照模型、脱敏缓存、多账号隔离批量探测、API 响应头采集与 DeepSeek 余额探针、同渠道切号与冷却复探闭环及 `runtime.quota.refresh` 真刷新；3) 对总经理前台与总控大脑（直聊 + mission 态）开放 `pi.runtime.status`/`pi.runtime.probe`/`pi.runtime.account_ops`/`pi.diagnostics.recent`（深层脱敏、标准模式审批、跨模型换模硬拒绝）；4) 固化 `docs/DESIGN_LANGUAGE.md` 与 CSS 零重排静态门禁，逐屏重构交付展台、右侧现场、左侧栏、主对话/成员页签/成长页及设置统一多账号额度视图 |
 | P1 | 飞书 / Telegram 外网实发验证 | 待用户配置真实机器人 Webhook 后实测代理出口与消息送达 |
 | P2 | 微信 / 邮箱接入（如产品确认需求） | 尚未设计，须先确认协议边界、隐私策略与审批红线后再立项 |
 | P2 | 正式发布链路 | Apple Developer 证书签名与公证、DMG 封装、第三方完整 LICENSE/NOTICE 物料核对 |

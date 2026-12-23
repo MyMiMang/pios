@@ -142,7 +142,7 @@ export function settleModelRun(l: Ledger, runId: RunId,
       const clause = task ? "parent_task_id=?" : "depth=1 AND mission_id=?";
       const escalated = find(l, `SELECT 1 FROM events WHERE mission_id=? AND entity_type='incident'
         AND kind='incident.escalated' AND json_extract(payload_json,'$.actorRunId')=?`, root.id, r.id);
-      requireThat(supplementThrough != null || escalated || find(l, "SELECT 1 FROM tasks WHERE " + clause + " AND state NOT IN ('review','passed','cancelled')",
+      requireThat(supplementThrough != null || escalated || find(l, "SELECT 1 FROM tasks WHERE " + clause + " AND state NOT IN ('passed','cancelled')",
         task?.id ?? root.id), "Cannot wait without work");
       // Do not hold a slot, a CLI process, or an account while children work.
       if (task) change(l, "UPDATE tasks SET state='queued' WHERE id=? AND rev=? AND state='running'", task.id, task.rev);
