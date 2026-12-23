@@ -1,8 +1,9 @@
 import {
   CLI_KINDS, isCliKind, type CliChannelKind, type CliStatus, type DepartmentView, type DesktopStatus,
-  type RoleId, type RoleView, type RuntimeView, type UnifiedAccountQuota, type UnifiedQuotaGroup,
+  type RoleId, type RoleView, type RuntimeView,
 } from "@pios/contracts";
 import { channelName } from "./catalog.ts";
+import { pickPrimaryQuotaPercent, resolveAccountUnifiedQuota } from "./quota-format.ts";
 import type { ConsoleProjection } from "./types.ts";
 
 export type WorkbenchTab =
@@ -282,65 +283,6 @@ const CLI_SHORT_NAMES: Readonly<Record<CliChannelKind, string>> = {
   opencode: "OpenCode",
 };
 
-function pickPrimaryPercent(groups: readonly UnifiedQuotaGroup[]): number | null {
-  const buckets = groups
-    .flatMap(g => g.buckets)
-    .filter((b): b is typeof b & { readonly remainingPercent: number } =>
-      b.remainingPercent !== null && Number.isFinite(b.remainingPercent),
-    );
-  if (buckets.length === 0) return null;
-  const picked = buckets.find(b => b.window === "5h")
-    ?? buckets.find(b => b.window === "daily")
-    ?? buckets[0]!;
-  return Math.max(0, Math.min(100, Math.round(picked.remainingPercent)));
-}
-
-function resolveSidebarAccountQuota(
-  acc: RuntimeView["accounts"][number],
-  channelKind: string,
-  cliStatus: CliStatus | null,
-): UnifiedAccountQuota | null {
-  if (acc.quota) return acc.quota;
-  if (isCliKind(channelKind)) {
-    const cliAcc = cliStatus?.[channelKind]?.accounts[`${acc.channel}:${acc.id}`];
-    if (cliAcc?.unifiedQuota) return cliAcc.unifiedQuota;
-    if (cliAcc?.quota && cliAcc.quota.groups.length > 0) {
-      return {
-        state: "available",
-        reason: null,
-        source: "active_probe",
-        tier: cliAcc.quota.tier,
-        fetchedAt: cliAcc.quota.fetchedAt,
-        groups: cliAcc.quota.groups,
-        balance: null,
-      };
-    }
-    if (cliAcc?.quotaState) {
-      return {
-        state: cliAcc.quotaState,
-        reason: cliAcc.quotaReason ?? null,
-        source: cliAcc.quotaSource ?? "cache",
-        tier: null,
-        fetchedAt: cliAcc.lastCheckedAt,
-        groups: [],
-        balance: null,
-      };
-    }
-    if (!cliAcc?.loggedIn) {
-      return {
-        state: "logged_out",
-        reason: null,
-        source: "cache",
-        tier: null,
-        fetchedAt: null,
-        groups: [],
-        balance: null,
-      };
-    }
-  }
-  return null;
-}
-
 /** Strictly reads real CLI + API account quota snapshots. Never fabricates numbers. */
 export function summarizeCliQuotaForSidebar(
   cliStatus: CliStatus | null,
@@ -369,12 +311,8 @@ export function summarizeCliQuotaForSidebar(
       const perAccDetails: string[] = [];
 
       for (const { acc } of activeFirst) {
-        const quota = resolveSidebarAccountQuota(acc, ch.kind, cliStatus);
-        if (!quota) {
-          uncheckedCount += 1;
-          continue;
-        }
-        const pct = pickPrimaryPercent(quota.groups);
+        const quota = resolveAccountUnifiedQuota(acc, ch.kind, cliStatus);
+        const pct = pickPrimaryQuotaPercent(quota.groups);
         const bal = quota.balance && quota.balance.amount !== null && Number.isFinite(quota.balance.amount)
           ? `${quota.balance.currency} ${quota.balance.amount.toFixed(2)}`
           : null;
@@ -493,7 +431,7 @@ export function summarizeCliQuotaForSidebar(
     const logged = accounts.find(a => a.loggedIn && ((a.unifiedQuota?.groups.length ?? 0) > 0 || (a.quota?.groups.length ?? 0) > 0))
       ?? accounts.find(a => (a.unifiedQuota?.groups.length ?? 0) > 0 || (a.quota?.groups.length ?? 0) > 0);
     const groups = logged?.unifiedQuota?.groups ?? logged?.quota?.groups ?? [];
-    const pct = pickPrimaryPercent(groups);
+    const pct = pickPrimaryQuotaPercent(groups);
     if (pct === null) continue;
     const tone: "ok" | "warn" | "danger" = pct >= 50 ? "ok" : (pct >= 20 ? "warn" : "danger");
     items.push({ kind, label: CLI_SHORT_NAMES[kind], percent: pct, tone });

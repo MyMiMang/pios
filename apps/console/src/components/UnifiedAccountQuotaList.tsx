@@ -1,26 +1,17 @@
 import {
-  isCliKind, type AccountCooldownReason, type CliAccountQuota, type CliStatus, type QuotaSource,
-  type QuotaState, type RuntimeView, type UnifiedAccountQuota, type UnifiedQuotaGroup,
+  isCliKind, type AccountCooldownReason, type CliStatus, type RuntimeView,
 } from "@pios/contracts";
 import { channelName } from "../api/catalog.ts";
+import {
+  QUOTA_SOURCE_LABELS as SOURCE_LABELS,
+  QUOTA_STATE_META as STATE_META,
+  resolveAccountUnifiedQuota,
+} from "../api/quota-format.ts";
 import {
   formatBalanceText, formatQuotaResetTime, formatQuotaTime, quotaTone,
 } from "./CliAccountQuotaBar.tsx";
 
-const STATE_META: Readonly<Record<QuotaState, { readonly label: string; readonly tone: "ok" | "warn" | "danger" | "muted"; readonly fallbackReason: string }>> = {
-  available: { label: "可用", tone: "ok", fallbackReason: "" },
-  exhausted: { label: "已耗尽", tone: "danger", fallbackReason: "当前账号额度已耗尽，等待服务商自动重置" },
-  probe_failed: { label: "探测失败", tone: "danger", fallbackReason: "额度实测失败，请检查代理或登录状态" },
-  unsupported: { label: "暂不支持", tone: "muted", fallbackReason: "该供应商暂不提供官方剩余额度查询接口" },
-  logged_out: { label: "未登录", tone: "warn", fallbackReason: "当前账号尚未登录，登录后可执行额度探测" },
-  unchecked: { label: "未检测", tone: "muted", fallbackReason: "尚未执行用量实测，点击右侧刷新获取状态" },
-};
-
-const SOURCE_LABELS: Readonly<Record<QuotaSource, string>> = {
-  active_probe: "实测",
-  response_header: "响应头",
-  cache: "缓存",
-};
+export { resolveAccountUnifiedQuota };
 
 const COOLDOWN_LABELS: Readonly<Record<AccountCooldownReason, string>> = {
   quota_exhausted: "额度耗尽冷却",
@@ -32,90 +23,6 @@ const GROUP_LABELS: Readonly<Record<string, string>> = {
   "Gemini Models": "Gemini",
   "Claude and GPT models": "Claude / GPT",
 };
-
-function convertLegacyCliQuota(quota: CliAccountQuota): UnifiedAccountQuota {
-  const groups: UnifiedQuotaGroup[] = quota.groups.map(g => ({
-    name: g.name,
-    buckets: g.buckets.map(b => ({ ...b })),
-  }));
-  const percents = groups.flatMap(g => g.buckets.map(b => b.remainingPercent)).filter((p): p is number => p !== null);
-  const exhausted = percents.length > 0 && percents.every(p => p <= 0);
-  return {
-    state: exhausted ? "exhausted" : "available",
-    reason: exhausted ? "可用窗口额度已耗尽" : null,
-    source: "active_probe",
-    tier: quota.tier,
-    fetchedAt: quota.fetchedAt,
-    groups,
-    balance: null,
-  };
-}
-
-export function resolveAccountUnifiedQuota(
-  account: RuntimeView["accounts"][number],
-  channelKind: string | undefined,
-  cliStatus: CliStatus | null,
-): UnifiedAccountQuota {
-  if (account.quota) return account.quota;
-  if (isCliKind(channelKind)) {
-    const cliAcc = cliStatus?.[channelKind]?.accounts[`${account.channel}:${account.id}`];
-    if (cliAcc?.unifiedQuota) return cliAcc.unifiedQuota;
-    if (cliAcc?.quota) return convertLegacyCliQuota(cliAcc.quota);
-    if (cliAcc?.quotaState) {
-      return {
-        state: cliAcc.quotaState,
-        reason: cliAcc.quotaReason ?? null,
-        source: cliAcc.quotaSource ?? "cache",
-        tier: null,
-        fetchedAt: cliAcc.lastCheckedAt,
-        groups: [],
-        balance: null,
-      };
-    }
-    if (!cliAcc?.loggedIn) {
-      return {
-        state: "logged_out",
-        reason: STATE_META.logged_out.fallbackReason,
-        source: "cache",
-        tier: null,
-        fetchedAt: cliAcc?.lastCheckedAt ?? null,
-        groups: [],
-        balance: null,
-      };
-    }
-    if (channelKind === "opencode") {
-      return {
-        state: "unsupported",
-        reason: "OpenCode CLI 暂不提供官方额度查询接口",
-        source: "active_probe",
-        tier: null,
-        fetchedAt: cliAcc.lastCheckedAt,
-        groups: [],
-        balance: null,
-      };
-    }
-  }
-  if (account.cooldownUntil !== null && account.cooldownUntil > Date.now() && account.cooldownReason === "quota_exhausted") {
-    return {
-      state: "exhausted",
-      reason: STATE_META.exhausted.fallbackReason,
-      source: "cache",
-      tier: null,
-      fetchedAt: null,
-      groups: [],
-      balance: null,
-    };
-  }
-  return {
-    state: "unchecked",
-    reason: STATE_META.unchecked.fallbackReason,
-    source: "cache",
-    tier: null,
-    fetchedAt: null,
-    groups: [],
-    balance: null,
-  };
-}
 
 function formatCooldownLine(until: number, reason: AccountCooldownReason | null, now: number): string {
   const label = reason ? COOLDOWN_LABELS[reason] : "临时冷却";

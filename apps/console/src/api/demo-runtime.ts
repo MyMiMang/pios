@@ -1,13 +1,15 @@
 import type {
-  ApiDiscoveryInput, ChannelDefinition, ChannelTestResult, CliAccountQuota, CliAccountStatus, CliChannelKind,
+  ApiDiscoveryInput, ChannelDefinition, ChannelTestResult, CliAccountStatus, CliChannelKind,
   CliChannelStatus, CliStatus, DiscoveredModel, Id, ModelDefinition, ModelPick, ModelReceipt,
   RuntimeView, SettingsChange,
 } from "@pios/contracts";
 import { channelTitleProblem, detectHostPlatform, isCliChannelKind } from "./catalog.ts";
 import { applyDemoChannelUpdate } from "./demo-channel-update.ts";
-import { buildDemoAccountQuotas } from "./demo-quota.ts";
+import { buildDemoAccountQuotas, demoQuotaForCli } from "./demo-quota.ts";
 import { ConsoleApiError } from "./ipc-errors.ts";
 import { normalizeEndpointPreview } from "./model-presets.ts";
+
+export { demoQuotaForCli };
 
 function makeModel(
   id: string,
@@ -88,50 +90,6 @@ export function demoModelsForCliKind(kind: CliChannelKind): readonly ModelDefini
     makeModel("deepseek-r2", { thinking: ["medium", "high"], isolated: true }),
     makeModel("qwen-3-coder", { thinking: [], isolated: true }),
   ];
-}
-
-export function demoQuotaForCli(kind: CliChannelKind): CliAccountQuota | null {
-  const now = Date.now();
-  const in3h = new Date(now + 3 * 3_600_000).toISOString();
-  const in5d = new Date(now + 5 * 86_400_000).toISOString();
-  if (kind === "antigravity") {
-    return {
-      tier: "Google AI Ultra",
-      fetchedAt: now,
-      groups: [
-        {
-          name: "Gemini Models",
-          buckets: [
-            { id: "gem-5h", window: "5h", label: "5h", remainingPercent: 91, resetAt: in3h },
-            { id: "gem-wk", window: "weekly", label: "Weekly", remainingPercent: 76, resetAt: in5d },
-          ],
-        },
-        {
-          name: "Claude and GPT models",
-          buckets: [
-            { id: "cg-5h", window: "5h", label: "5h", remainingPercent: 64, resetAt: in3h },
-            { id: "cg-wk", window: "weekly", label: "Weekly", remainingPercent: 42, resetAt: in5d },
-          ],
-        },
-      ],
-    };
-  }
-  if (kind === "codex") {
-    return {
-      tier: "ChatGPT Plus",
-      fetchedAt: now,
-      groups: [
-        {
-          name: "Codex",
-          buckets: [
-            { id: "cx-5h", window: "5h", label: "5h", remainingPercent: 82, resetAt: in3h },
-            { id: "cx-wk", window: "weekly", label: "Weekly", remainingPercent: 38, resetAt: in5d },
-          ],
-        },
-      ],
-    };
-  }
-  return null;
 }
 
 export function createDefaultDemoRuntime(): { readonly runtimeView: RuntimeView; readonly cliStatus: CliStatus } {

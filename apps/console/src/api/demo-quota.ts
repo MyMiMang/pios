@@ -1,7 +1,52 @@
 import {
-  isCliKind, type AccountHealth, type CliChannelKind, type CliStatus, type LiveRuntimeView,
-  type QuotaState, type RuntimeQuotaRefreshResult, type RuntimeView, type UnifiedAccountQuota,
+  isCliKind, type AccountHealth, type CliAccountQuota, type CliChannelKind, type CliStatus,
+  type LiveRuntimeView, type QuotaState, type RuntimeQuotaRefreshResult, type RuntimeView,
+  type UnifiedAccountQuota,
 } from "@pios/contracts";
+
+export function demoQuotaForCli(kind: CliChannelKind): CliAccountQuota | null {
+  const now = Date.now();
+  const in3h = new Date(now + 3 * 3_600_000).toISOString();
+  const in5d = new Date(now + 5 * 86_400_000).toISOString();
+  if (kind === "antigravity") {
+    return {
+      tier: "Google AI Ultra",
+      fetchedAt: now,
+      groups: [
+        {
+          name: "Gemini Models",
+          buckets: [
+            { id: "gem-5h", window: "5h", label: "5h", remainingPercent: 91, resetAt: in3h },
+            { id: "gem-wk", window: "weekly", label: "Weekly", remainingPercent: 76, resetAt: in5d },
+          ],
+        },
+        {
+          name: "Claude and GPT models",
+          buckets: [
+            { id: "cg-5h", window: "5h", label: "5h", remainingPercent: 64, resetAt: in3h },
+            { id: "cg-wk", window: "weekly", label: "Weekly", remainingPercent: 42, resetAt: in5d },
+          ],
+        },
+      ],
+    };
+  }
+  if (kind === "codex") {
+    return {
+      tier: "ChatGPT Plus",
+      fetchedAt: now,
+      groups: [
+        {
+          name: "Codex",
+          buckets: [
+            { id: "cx-5h", window: "5h", label: "5h", remainingPercent: 82, resetAt: in3h },
+            { id: "cx-wk", window: "weekly", label: "Weekly", remainingPercent: 38, resetAt: in5d },
+          ],
+        },
+      ],
+    };
+  }
+  return null;
+}
 
 export interface DemoQuotaSeed {
   readonly priority: number;
