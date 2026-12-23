@@ -481,7 +481,13 @@ export function createDemoPiExtras(deps: {
     async respondChatApproval(id: string, decision: "approved" | "denied"): Promise<ChatApprovalCard> {
       const idx = chatApprovals.findIndex(c => c.id === id);
       if (idx < 0) throw new ConsoleApiError("not_found", "approval");
-      const updated: ChatApprovalCard = { ...chatApprovals[idx]!, state: decision };
+      const card = chatApprovals[idx]!;
+      if (card.state === "expired" || (card.state === "pending" && card.expiresAt <= Date.now())) {
+        chatApprovals[idx] = { ...card, state: "expired" };
+        throw new ConsoleApiError("conflict", "approval", "approval_expired");
+      }
+      if (card.state !== "pending") throw new ConsoleApiError("conflict", "approval", "approval_already_settled");
+      const updated: ChatApprovalCard = { ...card, state: decision };
       chatApprovals[idx] = updated;
       return updated;
     },

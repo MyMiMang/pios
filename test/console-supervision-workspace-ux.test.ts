@@ -361,6 +361,7 @@ test("3. OwnerEscalationCardList guards unknown_effects & pending mission effect
     escalationLabel: "已升级给老板",
     level: "owner",
     isActive: true,
+    autoClosed: false,
     summaryText: "该成员连续失败，当前模型可能限流。",
     resolutionNote: "组长已自动重试两次未果，建议换模型后再试",
     createdAt: 1000,

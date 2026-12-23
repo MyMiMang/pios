@@ -9,10 +9,10 @@ import { buildOrganizationCockpitSummary } from "../api/cockpit-format.ts";
 import type { ContextMenuPoint } from "../api/context-menu.ts";
 import { desktopText } from "../api/desktop-format.ts";
 import {
-  aggregateRoleSupervision, buildRoleNameMap,
+  aggregateRoleSupervision, buildRoleNameMap, extractClosedApprovals,
 } from "../api/supervision-format.ts";
 import { formatFileSize } from "../api/tools-admin-format.ts";
-import type { ConsoleProjection } from "../api/types.ts";
+import type { ConsoleProjection, ConsoleTransport } from "../api/types.ts";
 import {
   classifyDesktopDot, findRoleInDepartments, selectInspectorBrowserRole, type WorkbenchTab,
 } from "../api/workbench-tabs.ts";
@@ -21,6 +21,7 @@ import type { ActionResult } from "../state/usePiSettingsActions.ts";
 import type { PiSessionActions } from "../state/usePiSessionActions.ts";
 import { ChatApprovalInline } from "./ChatApprovalInline.tsx";
 import { InlineConfirmCard, UnresolvedEffectCard } from "./ChatCards.tsx";
+import { ClosedCardsHistoryDisclosure } from "./ClosedCardsHistoryDisclosure.tsx";
 import { GlobalMissionsBoard } from "./GlobalMissionsBoard.tsx";
 import { OrcaInspectorConfigTab } from "./OrcaInspectorConfigTab.tsx";
 import { OrganizationCockpitStrip } from "./OrganizationCockpitStrip.tsx";
@@ -49,6 +50,7 @@ export interface InspectorWorktreeActions {
 interface OrcaInspectorProps {
   readonly open: boolean;
   readonly activeTab: InspectorTabId;
+  readonly approvalAuditPage?: ConsoleTransport["approvalAuditPage"];
   readonly onChangeTab: (tab: InspectorTabId) => void;
   readonly isDemo: boolean;
   readonly fullAccessEnabled: boolean;
@@ -105,6 +107,7 @@ interface OrcaInspectorProps {
 export function OrcaInspector({
   open,
   activeTab,
+  approvalAuditPage,
   onChangeTab,
   isDemo,
   fullAccessEnabled,
@@ -170,8 +173,12 @@ export function OrcaInspector({
 
   const roleNames = useMemo(() => buildRoleNameMap(data.snapshot), [data.snapshot]);
   const supervision = useMemo(
-    () => aggregateRoleSupervision(data.missionTrees, roleNames),
-    [data.missionTrees, roleNames],
+    () => aggregateRoleSupervision(data.missionTrees, roleNames, data.completedMissionTrees),
+    [data.missionTrees, data.completedMissionTrees, roleNames],
+  );
+  const closedApprovals = useMemo(
+    () => extractClosedApprovals(data.missionTrees, data.completedMissionTrees, roleNames),
+    [data.missionTrees, data.completedMissionTrees, roleNames],
   );
   const cockpitSummary = useMemo(
     () => buildOrganizationCockpitSummary({ snapshot: data.snapshot, supervision, fullAccessEnabled }),
@@ -356,6 +363,13 @@ export function OrcaInspector({
                 missionSummary={activeRoleMissionSummary}
               />
             )}
+
+            <ClosedCardsHistoryDisclosure
+              resolvedIncidents={supervision.resolvedIncidents}
+              closedApprovals={closedApprovals}
+              approvalAuditPage={approvalAuditPage}
+              auditCursor={data.snapshot.cursor}
+            />
           </>
         )}
 

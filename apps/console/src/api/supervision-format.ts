@@ -3,14 +3,19 @@ import type {
   IncidentState, MissionTree, RoleId, Run, RunHeartbeatRecord, RunId, RunPhase, Task, TaskId,
 } from "@pios/contracts";
 import { formatRunFailureText } from "./chat-format.ts";
+import {
+  compareResolvedIncidents, extractClosedApprovals, extractCompletedTreeResolvedIncidents,
+  isAutoClosedIncident, mergeResolvedIncidents,
+} from "./supervision-history.ts";
 import type {
-  AggregatedSupervision, EffectiveTaskOwner, FormattedHeartbeat, FormattedIncident,
+  AggregatedSupervision, ClosedApprovalRecord, EffectiveTaskOwner, FormattedHeartbeat, FormattedIncident,
   HeartbeatTone, IncidentLevel, MissionSupervisionSummary, RoleNameLookup, RoleSupervisionItem,
   TaskOwnerLike, TaskSupervisionItem,
 } from "./supervision-types.ts";
 
+export { extractClosedApprovals };
 export type {
-  AggregatedSupervision, EffectiveTaskOwner, FormattedHeartbeat, FormattedIncident,
+  AggregatedSupervision, ClosedApprovalRecord, EffectiveTaskOwner, FormattedHeartbeat, FormattedIncident,
   HeartbeatTone, IncidentLevel, MissionSupervisionSummary, RoleNameLookup, RoleSupervisionItem,
   TaskOwnerLike, TaskSupervisionItem,
 };
@@ -303,6 +308,7 @@ export function formatIncident(
     escalationLabel: incident.escalatedTo ? formatEscalationTargetLabel(incident.escalatedTo) : null,
     level: resolveIncidentLevel(incident),
     isActive: incident.state !== "resolved",
+    autoClosed: isAutoClosedIncident(incident),
     summaryText: appendIncidentDetailHint(baseSummary, incident.detail),
     resolutionNote: incident.resolutionNote?.trim() || null,
     createdAt: incident.createdAt,
@@ -351,7 +357,8 @@ export function buildMissionSupervisionSummary(
 ): MissionSupervisionSummary {
   const rawTasks = tree.tasks ?? [];
   const rawRuns = tree.runs ?? [];
-  const rawIncidents = tree.incidents ?? [];
+  const terminal = tree.root.controlState === "completed" || tree.root.controlState === "cancelled";
+  const rawIncidents = (tree.incidents ?? []).filter(inc => !terminal || inc.state === "resolved");
   const rawHeartbeats = tree.heartbeats ?? [];
 
   const taskById = new Map<TaskId, Task>();
@@ -388,6 +395,7 @@ export function buildMissionSupervisionSummary(
     .map(inc => formatIncident(inc, roleNames, taskTitles))
     .sort(compareIncidents);
   const activeIncidents = formattedIncidents.filter(i => i.isActive);
+  const resolvedIncidents = formattedIncidents.filter(i => !i.isActive).sort(compareResolvedIncidents);
   const ownerEscalatedIncidents = activeIncidents.filter(i => i.escalatedTo === "owner");
   const executiveEscalatedIncidents = activeIncidents.filter(i => i.escalatedTo === "executive");
 
@@ -449,6 +457,7 @@ export function buildMissionSupervisionSummary(
       roleAllIncidents.push(inc);
     }
     const roleActiveIncidents = roleAllIncidents.filter(i => i.isActive);
+    const roleResolvedIncidents = roleAllIncidents.filter(i => !i.isActive).sort(compareResolvedIncidents);
     let latestHeartbeat = hbByRole.get(roleId) ?? null;
     for (const t of roleTasks) {
       if (t.latestHeartbeat && t.latestHeartbeat.roleId === roleId) {
@@ -463,6 +472,7 @@ export function buildMissionSupervisionSummary(
       reassignedInCount: roleTasks.filter(t => t.owner.reassigned).length,
       latestHeartbeat,
       activeIncidents: roleActiveIncidents,
+      resolvedIncidents: roleResolvedIncidents,
       latestIncident: roleAllIncidents[0] ?? null,
     };
   }
@@ -472,6 +482,7 @@ export function buildMissionSupervisionSummary(
     activeIncidentCount: activeIncidents.length,
     totalIncidentCount: formattedIncidents.length,
     activeIncidents,
+    resolvedIncidents,
     ownerEscalatedIncidents,
     executiveEscalatedIncidents,
     tasks,
@@ -484,29 +495,44 @@ export function buildMissionSupervisionSummary(
 export function aggregateRoleSupervision(
   missionTrees: Readonly<Record<string, MissionTree>>,
   roleNames: RoleNameLookup,
+  completedMissionTrees?: Readonly<Record<string, MissionTree>>,
 ): AggregatedSupervision {
   const byMission: Record<string, MissionSupervisionSummary> = {};
   const roleBuckets = new Map<RoleId, {
     tasks: TaskSupervisionItem[];
     heartbeat: FormattedHeartbeat | null;
     activeIncidents: FormattedIncident[];
+    resolvedIncidents: FormattedIncident[];
     seenIncIds: Set<IncidentId>;
     latestIncident: FormattedIncident | null;
   }>();
+  const ensureBucket = (roleId: RoleId) => {
+    const existing = roleBuckets.get(roleId);
+    if (existing) return existing;
+    const created = {
+      tasks: [],
+      heartbeat: null,
+      activeIncidents: [],
+      resolvedIncidents: [],
+      seenIncIds: new Set<IncidentId>(),
+      latestIncident: null,
+    };
+    roleBuckets.set(roleId, created);
+    return created;
+  };
   const allActiveIncidents: FormattedIncident[] = [];
+  const resolvedLists: (readonly FormattedIncident[])[] = [];
 
   for (const tree of Object.values(missionTrees)) {
     const summary = buildMissionSupervisionSummary(tree, roleNames);
     byMission[tree.root.id] = summary;
     allActiveIncidents.push(...summary.activeIncidents);
+    resolvedLists.push(summary.resolvedIncidents);
+    const terminal = tree.root.controlState === "completed" || tree.root.controlState === "cancelled";
     for (const roleItem of Object.values(summary.roles)) {
-      const bucket = roleBuckets.get(roleItem.roleId) ?? {
-        tasks: [],
-        heartbeat: null,
-        activeIncidents: [],
-        seenIncIds: new Set<IncidentId>(),
-        latestIncident: null,
-      };
+      const bucket = ensureBucket(roleItem.roleId);
+      bucket.resolvedIncidents.push(...roleItem.resolvedIncidents);
+      if (terminal) continue;
       bucket.tasks.push(...roleItem.tasks);
       if (roleItem.latestHeartbeat) {
         bucket.heartbeat = pickNewerHeartbeat(bucket.heartbeat, roleItem.latestHeartbeat);
@@ -522,14 +548,22 @@ export function aggregateRoleSupervision(
           bucket.latestIncident = roleItem.latestIncident;
         }
       }
-      roleBuckets.set(roleItem.roleId, bucket);
     }
+  }
+
+  const completed = extractCompletedTreeResolvedIncidents(completedMissionTrees, roleNames, formatIncident);
+  resolvedLists.push(completed.incidents);
+  for (const inc of completed.incidents) {
+    ensureBucket(inc.ownerRoleId).resolvedIncidents.push(inc);
+    const effOwner = completed.taskEffectiveOwners.get(inc.id);
+    if (effOwner && effOwner !== inc.ownerRoleId) ensureBucket(effOwner).resolvedIncidents.push(inc);
   }
 
   allActiveIncidents.sort(compareIncidents);
   const byRole: Record<string, RoleSupervisionItem> = {};
   for (const [roleId, bucket] of roleBuckets.entries()) {
     bucket.activeIncidents.sort(compareIncidents);
+    const roleResolved = mergeResolvedIncidents([bucket.resolvedIncidents]);
     byRole[roleId] = {
       roleId,
       roleName: lookupRoleName(roleNames, roleId) ?? "相关成员",
@@ -538,7 +572,8 @@ export function aggregateRoleSupervision(
       reassignedInCount: bucket.tasks.filter(t => t.owner.reassigned).length,
       latestHeartbeat: bucket.heartbeat,
       activeIncidents: bucket.activeIncidents,
-      latestIncident: bucket.activeIncidents[0] ?? bucket.latestIncident,
+      resolvedIncidents: roleResolved,
+      latestIncident: bucket.activeIncidents[0] ?? bucket.latestIncident ?? roleResolved[0] ?? null,
     };
   }
 
@@ -547,5 +582,6 @@ export function aggregateRoleSupervision(
     byRole,
     allActiveIncidents,
     ownerEscalatedIncidents: allActiveIncidents.filter(i => i.escalatedTo === "owner"),
+    resolvedIncidents: mergeResolvedIncidents(resolvedLists),
   };
 }

@@ -329,6 +329,7 @@ export interface ConsoleTransport {
   dispatch(command: CompanyCommand): Promise<ConsoleProjection>;
   missionTree?(missionId: MissionId): Promise<MissionTree | null>;
   eventsAfter?(cursor: number, waitMs?: number): Promise<EventPage>;
+  approvalAuditPage?(cursor: number): Promise<EventPage>;
   streamAfter?(cursor: number, bootId?: string, waitMs?: number): Promise<StreamPage>;
   messageResult?(messageId: MessageId): Promise<MessageResult>;
   listArtifacts?(missionId?: MissionId): Promise<readonly ArtifactSummary[]>;

@@ -100,13 +100,13 @@ export function createHostCoordination(callBusiness: CallBusinessFn): Coordinati
         taskId,
         ...(opts?.selection ? { selection: opts.selection } : {}),
         ...(opts?.note?.trim() ? { note: opts.note.trim() } : {}),
-      }),
+      }, "owner_retry"),
     ownerResolveIncident: (incidentId, note) =>
       callBusiness({
         kind: "incident.owner.resolve",
         incidentId,
         ...(note?.trim() ? { note: note.trim() } : {}),
-      }),
+      }, "owner_resolve"),
     listWorktrees: missionId =>
       callBusiness({
         kind: "worktree.list",

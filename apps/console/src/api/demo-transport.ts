@@ -1,5 +1,5 @@
 import type {
-  ApiDiscoveryInput, ArtifactId, ArtifactSummary, CliChannelKind, CompanyCommand, CompanySetup,
+  ApiDiscoveryInput, ArtifactId, ArtifactSummary, CliChannelKind, CompanyCommand, CompanyEventEnvelope, CompanySetup,
   MissionId, ModelPick, ModelRef, RoleId, RoleView, SegmentId, SettingsChange, VersionId,
 } from "@pios/contracts";
 import { channelName, findChannelModel, formatFullModelDisplay } from "./catalog.ts";
@@ -120,6 +120,22 @@ export function createDemoTransport(
     phase3: phase3Sim,
     coordination: coordinationSim,
     async load() { return state; },
+    async approvalAuditPage(cursor) {
+      const watermark = state.snapshot.cursor;
+      const events: CompanyEventEnvelope[] = [];
+      for (const tree of Object.values({ ...state.completedMissionTrees, ...state.missionTrees })) {
+        const card = tree.approvals.find(a => a.id === "cf-auto-closed-plan");
+        const closedAt = tree.incidents?.find(i => i.taskId === card?.taskId)?.resolvedAt;
+        if (!card || !closedAt || !card.decisionNote || cursor >= watermark) continue;
+        events.push({
+          seq: watermark, eventId: "demo-close-approval" as CompanyEventEnvelope["eventId"],
+          companyId: state.snapshot.company.id, missionId: card.missionId, entityType: "approval",
+          entityId: card.id, entityRev: 2, kind: "approval.cancelled", safeSummary: card.decisionNote,
+          payload: { by: "system", autoClosed: true, reasonCode: "approval_task_passed", closedAt }, createdAt: closedAt,
+        });
+      }
+      return { events, nextCursor: watermark, hasMore: false, watermark };
+    },
     async refreshRuntimeView() {
       if (state.runtimeView) {
         state = { ...state, runtimeView: pruneExpiredDemoCooldowns(state.runtimeView) };
@@ -274,7 +290,16 @@ export function createDemoTransport(
           const resp = command.response;
           const approved = resp.decision === "approve" || resp.decision === "answer";
           const target = state.approvals.find(a => a.id === resp.id);
-          if (!target || target.state !== "pending") return state;
+          if (!target || target.state !== "pending") {
+            const historical = [...Object.values(state.missionTrees), ...Object.values(state.completedMissionTrees ?? {})]
+              .flatMap(tree => tree.approvals).find(card => card.id === resp.id);
+            if (historical?.state === "expired") throw new ConsoleApiError("conflict", "approval", "approval_expired");
+            if (historical?.id === "cf-auto-closed-plan" && historical.state === "cancelled") {
+              throw new ConsoleApiError("conflict", "approval", "approval_task_passed", historical.decisionNote ?? undefined);
+            }
+            if (target || historical) throw new ConsoleApiError("conflict", "approval", "approval_already_settled");
+            throw new ConsoleApiError("not_found", "approval");
+          }
           const nextApprovals = state.approvals.map(a =>
             a.id === resp.id
               ? {

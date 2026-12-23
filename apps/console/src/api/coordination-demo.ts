@@ -1,9 +1,10 @@
 import type {
   AsyncTaskView, ChatRoutesView, ChatTarget, Diagnosis, Id, MessageId, MissionId, ModelPick,
-  RoleId, RoleView, RunId, Task, TaskId, ToolTraceRecord, UtcMillis, VersionId, WorkProgress,
+  RoleId, RunId, TaskId, ToolTraceRecord, VersionId, WorkProgress,
   WorktreeDiffView, WorktreeMergeView, WorktreeRollbackView, WorktreeSummary,
 } from "@pios/contracts";
 import type { ChatHistoryEntry, CoordinationTransport } from "./coordination-client.ts";
+import { demoOwnerResolveIncident, demoOwnerRetryTask } from "./demo-owner-supervision.ts";
 import type { ConsoleProjection } from "./types.ts";
 
 function clonePick(pick: ModelPick): ModelPick {
@@ -488,33 +489,11 @@ export function createDemoCoordination(deps: {
     },
     async ownerRetryTask(taskId, opts) {
       ensureSeeded();
-      const proj = deps.get();
-      const existing = proj.snapshot.tasks.find(t => t.id === taskId);
-      if (!existing) throw new Error("Task not found");
-      const task: Task = { ...existing, state: "queued" };
-      let updatedRole: RoleView | null = null;
-      if (opts?.selection) {
-        const targetRoleId = existing.effectiveOwnerRoleId ?? existing.ownerRoleId;
-        for (const d of proj.snapshot.departments) {
-          const r = d.head.id === targetRoleId
-            ? d.head
-            : d.specialists.find(s => s.id === targetRoleId);
-          if (r) {
-            updatedRole = { ...r, profile: { ...r.profile, modelRoute: clonePick(opts.selection) } };
-            break;
-          }
-        }
-      }
-      return { task, role: updatedRole };
+      return demoOwnerRetryTask(deps.get(), taskId, opts);
     },
     async ownerResolveIncident(incidentId, note) {
       ensureSeeded();
-      return {
-        id: incidentId,
-        state: "resolved",
-        resolutionNote: note?.trim() || "已由老板确认并关闭",
-        resolvedAt: Date.now() as UtcMillis,
-      };
+      return demoOwnerResolveIncident(deps.get(), incidentId, note);
     },
     async listWorktrees(missionId) {
       ensureSeeded();

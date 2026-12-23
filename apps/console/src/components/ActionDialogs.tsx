@@ -130,13 +130,16 @@ export function ActionDialogs({
               <button type="button" className="btn btn-sm btn-ghost" onClick={onCloseDrawer}>关闭</button>
             </div>
             <div className="drawer-body scroller">
-              {data.approvals.length === 0 ? (
-                <div className="notice-box" style={{ textAlign: "center" }}>目前没有需要你确认的事。</div>
-              ) : (
-                data.approvals.map(a => (
-                  <InlineConfirmCard key={a.id} approval={a} onRespond={onRespondApproval} />
-                ))
-              )}
+              {(() => {
+                const pendingApprovals = data.approvals.filter(a => a.state === "pending");
+                return pendingApprovals.length === 0 ? (
+                  <div className="notice-box" style={{ textAlign: "center" }}>目前没有需要你确认的事。</div>
+                ) : (
+                  pendingApprovals.map(a => (
+                    <InlineConfirmCard key={a.id} approval={a} onRespond={onRespondApproval} />
+                  ))
+                );
+              })()}
             </div>
           </aside>
         </div>

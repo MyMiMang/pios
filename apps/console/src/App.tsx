@@ -478,6 +478,7 @@ export function App() {
                 <OrcaInspector
                   open={ws.inspectorOpen}
                   activeTab={ws.inspectorTab}
+                  approvalAuditPage={app.gate.transport.approvalAuditPage}
                   onChangeTab={ws.setInspectorTab}
                   isDemo={isDemo}
                   fullAccessEnabled={fullAccessEnabled}
