@@ -243,7 +243,7 @@ export function invokeExecutiveTool(
           return { value: { ok: true, action, task } };
         }
         case "cancel": {
-          if (Object.hasOwn(args, "taskId"))
+          if (args.taskId !== undefined)
             throw new CompanyError("bad_request", "禁止对子任务使用整盘 cancel，请改用 action='cancel_task' 并传 taskId");
           const id = reqStr(args, "projectId");
           if (store.hasTask(id as TaskId))

@@ -94,6 +94,61 @@ test("F2a + F2b replace F2, but a fresh same-wave dependent sibling is never sup
   assert.deepEqual(event?.payload, { reason: "superseded", previousState: "queued", by: "system", supersededBy: [a.id, b.id] });
 });
 
+for (const state of ["failed", "returned"] as const) {
+  test(`a ${state} same-wave sibling is not superseded by a passed sibling with identical criteria`, t => {
+    const { s, root, parent } = setup(t);
+    const head = start(s, root, parent);
+    const [a, b] = s.staffAndAssign(head.id, ["并行 A", "并行 B"].map(title =>
+      ({ hire: profile(title), task: instruction(title) })));
+    assert(a && b);
+    assert.equal(a.assignedByRunId, b.assignedByRunId);
+    assert.deepEqual(a.criteriaIds, b.criteriaIds);
+    report(s, root, a);
+    s.reviewTask(head.id, a.id, a.rev, "pass", "核对通过");
+    if (state === "failed") s.failRun(start(s, root, b).id, "runtime_error");
+    else {
+      report(s, root, b);
+      s.reviewTask(head.id, b.id, b.rev, "return", "待补证据");
+    }
+    assert.equal(s.getTask(b.id).state, state);
+    assert.ok(!s.findSupersededTaskIds(root.id).includes(b.id));
+    assert.deepEqual(s.reconcileSupersededTasks(root.id), []);
+    assert.equal(s.getTask(b.id).state, state);
+  });
+}
+
+test("only the fully covered branch with a cancelled prerequisite is superseded within its wave", t => {
+  const { s, root, parent } = setup(t);
+  const head = start(s, root, parent);
+  const [prerequisite, covered, uncovered, evidence] = s.staffAndAssign(head.id, [
+    { hire: profile("前置"), task: instruction("前置", ["checks"]) },
+    { hire: profile("已有证据"), task: instruction("已有证据", ["facts"]) },
+    { hire: profile("仍缺证据"), task: instruction("仍缺证据", ["facts", "checks"]) },
+    { hire: profile("独立证据"), task: instruction("独立证据", ["facts"]) },
+  ]);
+  assert(prerequisite && covered && uncovered && evidence);
+  s.addDependency(head.id, prerequisite.id, covered.id);
+  s.addDependency(head.id, prerequisite.id, uncovered.id);
+  s.cancelSubtask(head.id, prerequisite.id, "前置不可用");
+  report(s, root, evidence);
+  s.reviewTask(head.id, evidence.id, evidence.rev, "pass", "核对通过");
+  assert.equal(s.getTask(covered.id).state, "cancelled");
+  assert.equal(s.getTask(uncovered.id).state, "queued");
+});
+
+test("department active work includes submissions awaiting review, without counting them as live runs", t => {
+  const { s, root, parent } = setup(t);
+  const head = start(s, root, parent);
+  const child = first(s.staffAndAssign(head.id, [{ hire: profile("专员"), task: instruction("核对") }]));
+  report(s, root, child);
+  assert.equal(s.getTask(child.id).state, "review");
+  const view = () => first(s.getDepartmentViews(parent.departmentId));
+  assert.equal(view().activeTasks, 2);
+  assert.equal(view().liveRuns, 1);
+  s.reviewTask(head.id, child.id, child.rev, "pass", "核对通过");
+  assert.equal(view().activeTasks, 1);
+});
+
 test("executive task and project cancellation are disjoint; restore preserves tree and audit", t => {
   const { s, root, parent } = setup(t);
   const head = start(s, root, parent);
@@ -112,7 +167,7 @@ test("executive task and project cancellation are disjoint; restore preserves tr
   assert.deepEqual(scheduled, [root.id]);
   assert.equal(s.getTask(explicit.id).state, "cancelled");
   assert.equal(s.getTask(reviewed.id).state, "review");
-  assert.equal(run({ action: "cancel", projectId: root.id, confirmWholeMission: true }).ok, true);
+  assert.equal(run({ action: "cancel", projectId: root.id, taskId: undefined, confirmWholeMission: true }).ok, true);
   const cancelled = s.getMission(root.id);
   assert.equal(cancelled.controlState, "cancelled");
   assert.equal(run({ action: "cancel", projectId: root.id, confirmWholeMission: true }).ok, false);

@@ -46,7 +46,7 @@ export function getDepartmentViews(l: Ledger, selected?: DepartmentId): Departme
     (SELECT COUNT(*) FROM tasks t JOIN missions m ON m.id=t.mission_id WHERE t.department_id=d.id AND m.control_state='active' AND (
       (t.state IN ('queued','returned') AND NOT EXISTS (SELECT 1 FROM task_deps dep JOIN tasks p ON p.id=dep.prerequisite
         WHERE dep.dependent=t.id AND p.state!='passed') AND NOT EXISTS (SELECT 1 FROM runs r
-          WHERE r.task_id=t.id AND r.pending_unknown_effects_json!='[]')) OR
+          WHERE r.task_id=t.id AND r.pending_unknown_effects_json!='[]')) OR t.state='review' OR
       (t.state='running' AND EXISTS (SELECT 1 FROM runs r WHERE r.task_id=t.id AND r.target_rev=t.rev AND r.mission_epoch=m.epoch
         AND r.state IN ('running','waiting_approval','draining'))))) active_tasks,
     (SELECT COUNT(*) FROM runs r JOIN roles p ON p.id=r.role_id WHERE p.department_id=d.id

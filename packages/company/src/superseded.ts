@@ -13,8 +13,8 @@ function supersededTasks(l: Ledger, missionId: MissionId, unmergedTaskIds: reado
     EXISTS (SELECT 1 FROM runs r WHERE r.task_id=t.id AND (r.pending_unknown_effects_json!='[]'
       OR r.state IN ('running','waiting_approval','draining') OR (r.state='queued' AND r.target_rev=t.rev
         AND r.mission_epoch=(SELECT epoch FROM missions WHERE id=t.mission_id)))) AS occupied,
-    (t.state IN ('returned','failed') OR EXISTS (SELECT 1 FROM runs r WHERE r.task_id=t.id AND r.state IN ('failed','cancelled'))
-      OR EXISTS (SELECT 1 FROM task_deps d JOIN tasks p ON p.id=d.prerequisite WHERE d.dependent=t.id AND p.state='cancelled')) AS stalled, NULL AS reassigned_role_id
+    EXISTS (SELECT 1 FROM task_deps d JOIN tasks p ON p.id=d.prerequisite
+      WHERE d.dependent=t.id AND p.state='cancelled') AS dead_dep, NULL AS reassigned_role_id
     FROM tasks t WHERE t.mission_id=? AND t.depth=2 ORDER BY t.rowid`, missionId);
   const siblings = new Map<TaskId | null, { task: Task; seq: number }[]>();
   for (const row of rows) {
@@ -29,7 +29,8 @@ function supersededTasks(l: Ledger, missionId: MissionId, unmergedTaskIds: reado
     if (row.occupied || !["queued", "returned", "failed"].includes(String(row.state))) return [];
     const child = taskRow(row);
     if (!child.criteriaIds.length) return [];
-    const covering = (siblings.get(child.parentTaskId) ?? []).filter(b => row.stalled ||
+    // A failed or returned attempt is not evidence that a same-wave sibling replaced it.
+    const covering = (siblings.get(child.parentTaskId) ?? []).filter(b => row.dead_dep ||
       (b.seq > num(row, "seq") && b.task.assignedByRunId !== child.assignedByRunId));
     const related = covering.filter(b => b.task.criteriaIds.some(id => child.criteriaIds.includes(id)));
     const coverage = new Set(related.flatMap(b => b.task.criteriaIds));
