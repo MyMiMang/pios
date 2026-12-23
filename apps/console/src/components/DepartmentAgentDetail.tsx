@@ -4,6 +4,7 @@ import type {
 import type { MissionSupervisionSummary, RoleSupervisionItem } from "../api/supervision-format.ts";
 import { formatRoleToolCapLabel, formatSkillRefLabel } from "../api/tools-admin-format.ts";
 import type { SpecialistScene, StreamDraft, ToolTraceEntry } from "../api/types.ts";
+import { ControlledStepList } from "./ControlledStepList.tsx";
 import { DepartmentLiveStream } from "./DepartmentDirectChat.tsx";
 import { HostBrowserPanel } from "./HostBrowserPanel.tsx";
 import { RoleSupervisionPanel } from "./SupervisionStrip.tsx";
@@ -33,6 +34,10 @@ interface DepartmentAgentDetailProps {
   readonly onHostRelease: (roleId: RoleId) => void;
   readonly onFetchBrowserFrame?: ((target: BrowserTarget) => Promise<BrowserLiveFrame | null>) | undefined;
   readonly onUpdateBrowser: (roleId: RoleId, patch: { selectedSlot?: string; rehearsalIncluded?: boolean }) => void;
+  /** 仅限离线单元测试检验步骤展开态；生产入口严禁传 true。 */
+  readonly defaultStepsExpanded?: boolean | undefined;
+  /** 仅限离线单元测试检验步骤“展开全部”态；默认 false。 */
+  readonly defaultStepsShowAll?: boolean | undefined;
 }
 
 export function DepartmentAgentDetail({
@@ -54,6 +59,8 @@ export function DepartmentAgentDetail({
   onHostRelease,
   onFetchBrowserFrame,
   onUpdateBrowser,
+  defaultStepsExpanded = false,
+  defaultStepsShowAll = false,
 }: DepartmentAgentDetailProps) {
   const roleTraces = toolTraces.filter(t => t.roleId === role.id);
   const showEdit = Boolean(canEditRole && onEditRole);
@@ -230,12 +237,25 @@ export function DepartmentAgentDetail({
         </div>
       )}
 
-      <details className="fold-steps">
-        <summary>刚才做了哪几步（{scene.steps.length} 步）</summary>
-        <div className="fold-steps-list">
-          {scene.steps.map(step => <div key={step}>· {step}</div>)}
-        </div>
-      </details>
+      {scene.steps.length > 0 && (
+        <ControlledStepList
+          items={scene.steps}
+          getItemKey={(step, idx) => `${idx}-${step}`}
+          variant="flat"
+          className="fold-steps"
+          itemUnit="步"
+          summary={`刚才做了哪几步（${scene.steps.length} 步）`}
+          defaultExpanded={defaultStepsExpanded}
+          defaultShowAll={defaultStepsShowAll}
+          dataAttributes={{ "data-agent-steps": scene.steps.length }}
+          renderItem={(step, idx) => (
+            <div className="csl-plain-step" data-agent-step-index={idx}>
+              <span className="csl-step-index tabular">{idx + 1}.</span>
+              <span className="csl-step-text">{step}</span>
+            </div>
+          )}
+        />
+      )}
     </div>
   );
 }

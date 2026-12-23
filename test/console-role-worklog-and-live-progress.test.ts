@@ -293,7 +293,7 @@ test("1. 组长无直聊且任务 queued：显示任务目标、派单/纠偏说
   assert.doesNotMatch(html, /<select\b/i);
 });
 
-test("2. 专员无直聊且心跳 phase=thinking（仅有 ok/error 工具）：不空白，展示思考中进展与全部历史工具步骤", () => {
+test("2. 专员无直聊且心跳 phase=thinking（仅有 ok/error 工具）：不空白，展示思考中进展与默认折叠的工具汇总（步骤零丢失）", () => {
   const { fe, dept, mission, snapshot } = makeBaseContext();
   const tFe = "t-fe-think" as TaskId;
   const feTask: Task = {
@@ -324,6 +324,14 @@ test("2. 专员无直聊且心跳 phase=thinking（仅有 ok/error 工具）：�
     },
   ];
 
+  // Verify worklog aggregator retains all traces without loss.
+  const worklog = buildRoleWorklog({
+    role: fe, department: dept, snapshot: { ...snapshot, running: [liveRun] },
+    missionTrees: { [M1]: tree }, streams: [], toolTraces: traces,
+  });
+  assert.equal(worklog.activeTasks.length, 1);
+  assert.deepEqual(worklog.activeTasks[0]?.traces.map(t => t.callId), ["c-1", "c-2"]);
+
   const html = harness.renderRoleChat({
     role: fe, displayName: fe.profile.title, department: dept,
     snapshot: { ...snapshot, running: [liveRun] },
@@ -335,11 +343,15 @@ test("2. 专员无直聊且心跳 phase=thinking（仅有 ok/error 工具）：�
   assert.match(html, /data-worklog-live-phase="thinking"/);
   assert.match(html, /正在思考并规划下一步/);
   assert.match(html, /核对多任务工具轨迹归属逻辑/);
+  assert.match(html, /data-worklog-traces="2"/);
   assert.match(html, /data-tool-trace-block="true"/);
-  assert.match(html, /data-tool-step-status="ok"/);
-  assert.match(html, /data-tool-step-status="error"/);
-  assert.match(html, /读取文件/);
-  assert.match(html, /审查分支代码改动/);
+  assert.match(html, /data-tool-trace-state="error"/);
+  assert.match(html, /data-tool-trace-count="2"/);
+  assert.match(html, /data-step-list-expanded="false"/);
+  assert.match(html, /已执行 2 步工具（1 步异常）/);
+  assert.match(html, /总耗时 205ms/);
+  assert.doesNotMatch(html, /data-tool-step-status=/, "活跃任务工具步骤默认应折叠不铺开");
+  assert.doesNotMatch(html, /查看结果预览/, "默认折叠态不应外露逐条结果预览入口");
 });
 
 test("3. 专员实时流式输出与 phase=tool（detail=pi.read）：翻译中文工具名并实时展示流式正文", () => {
