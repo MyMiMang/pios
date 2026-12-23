@@ -554,3 +554,12 @@ M12b 的状态、参数、密钥处理和倒退进度展示见 [交接](HANDOFF.
 | `apps/console/src/api/{self-heal-format,host-projection-chat,supervision-format}.ts` | `run.self_heal_exhausted` 按 `payload.escalateTo` 分流杜绝非老板误报「需老板拍板」；恢复事件与权威无老板异常自动清理过期红标；展示合并异常的累计次数 `occurrences` |
 | `test/{antigravity-failover-and-self-heal,console-self-heal-status,unified-quota-and-failover,self-heal-gate-and-scope,self-heal-orchestrator-e2e,supervision-switch-and-dept-workspace}.test.ts` | 覆盖 `quotaOnly` 并发刷新、资格受限脱敏、4 类文本态横幅拦截切号与交付、退避重试/上限/取消/非渠道拒重试、工单合并去重与前端红标分流清除的离线回归 |
 | `test/console-chat-error-mapping.test.ts` | 前台渠道与路由故障的中文提示、折叠诊断保留错误码、IPC 找不到渠道或账号时提示当前操作；同一事件过滤裸内部码但仍显示累计次数 |
+
+## 独立「待你确认」老板清单入口与主包瘦身（2026-12-24）
+
+| 位置 | 职责与边界 |
+|---|---|
+| `apps/console/src/api/pending-inbox-format.ts` | 5 类老板待确认汇聚（`collectOwnerPendingSummary`）、大白话参数与工具标签映射、空态与行动引导文案 |
+| `apps/console/src/components/OwnerPendingPanel.tsx`、`apps/console/src/styles/orca-pending.css` | 老板视角「待你确认」独立清单视图（异常升级、网页接管、对话确认、任务授权/提问、外部结果核实、极简空态与零重排 GPU 点击脉冲聚焦反馈） |
+| `apps/console/src/{App,components/OrcaInspector,components/OrcaSidebar,state/useOrcaWorkbenchLayout,style}.*` | 接入 `pending` 检视分页与 `focusSeq` 聚焦脉冲；`App.tsx` 移除 `pending-inbox-format` 静态导入并按需懒加载 `OrcaTopBar`/`StartupGate`，主包净降至 `490.18 kB` |
+| `test/console-pending-entry.test.ts` | 覆盖 5 类汇聚、空态/有待办渲染、侧栏状态、点击脉冲与零重排红线、主包零静态引入守卫及与 `225b694`/`3aa96199` 联动净化防回归 |
