@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import {
   PRODUCT_MANIFEST as product, type AccountCooldownReason, type AccountProfile, type ChannelDefinition, type ChannelKind, type ModelPick,
-  type ProxyProfile, type RuntimeView, type SettingsChange, type UnifiedAccountQuota, type CliChannelKind, type CliTarget,
+  type ProxyProfile, type LiveRuntimeView, type SettingsChange, type UnifiedAccountQuota, type CliChannelKind, type CliTarget,
   type DiscoveryCommand, type InstallProgress, type ModelDefinition,
 } from "../../contracts/src/index.ts";
 import { createCatalog, endpoint, isCli, lookup, solve } from "./catalog.ts";
@@ -9,9 +9,7 @@ import { createQuotaCache, createQuotaCooldowns, projectQuota, type QuotaFiles }
 import { discover } from "./discovery.ts";
 import { cooldownRank } from "./failover.ts";
 import { accountIdentity, deferred, ensure, frozen, name, RuntimeError, shape, text } from "./guard.ts";
-export type AttemptFiles = Readonly<{
-  cwd: string; tmp: string; config(name: string, contents: string): string; dispose(): void;
-}>;
+export type AttemptFiles = Readonly<{ cwd: string; tmp: string; config(name: string, contents: string): string; dispose(): void }>;
 export type CliProgram = Readonly<{
   file: string; args: readonly string[];
   /** Provided only by a trusted launcher that actually denies direct network egress. */
@@ -287,8 +285,11 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
     return value.accounts.flatMap(a => {
       if ((channel && a.profile.channel !== channel) || (accountId && a.profile.id !== accountId)) return [];
       const c = value.channels.find(c => c.id === a.profile.channel)!;
-      return isCli(c.kind) || !c.endpoint ? [] : [{ scope: a.scope, kind: c.kind, endpoint: c.endpoint, secret: a.secret,
-        configured: a.profile.auth === "anonymous" || a.secret !== null, proxy: fixedEgress(c.id, a.profile, value.proxies), previous: quotas.get(a.scope) }];
+      if (isCli(c.kind) || !c.endpoint) return [];
+      const generation = slot(c.id).generation;
+      return [{ scope: a.scope, kind: c.kind, endpoint: c.endpoint, secret: a.secret,
+        configured: a.profile.auth === "anonymous" || a.secret !== null, proxy: fixedEgress(c.id, a.profile, value.proxies), previous: quotas.get(a.scope),
+        stillCurrent: () => value.bindings.some(b => b.id === c.id && b.generation === generation) && value.accounts.some(row => row.scope === a.scope) }];
     });
   }
   function clearCooldown(channel: string, accountId?: string) {
@@ -325,9 +326,9 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
         return { ...a.profile, priority, ...projectQuota(quotas.get(a.scope), state, loggedOut.has(a.scope) || (a.profile.auth === "api_key" && !configured)), generation: b.generation, profileRef: a.scope, active: a.profile.id === b.current,
           identity: a.identity ?? null, cooldownUntil: state?.until ?? null, cooldownReason: state?.reason ?? null,
           configured };
-      }) } satisfies RuntimeView);
+      }) } satisfies LiveRuntimeView);
   }
-  async function change(input: SettingsChange): Promise<RuntimeView> {
+  async function change(input: SettingsChange): Promise<LiveRuntimeView> {
     ensure(!saving, "switch_pending", "busy");
     ensure(input.expectedRevision === value.revision, "stale_settings", "conflict");
     const next = structuredClone(value);

@@ -104,8 +104,11 @@ export function createRuntime(instanceId: string, files: RuntimeFiles, timeoutMs
     const pending = await Promise.allSettled([cli.refreshQuotas(channel, accountId, signal), ...Array.from({ length: Math.min(4, targets.length) }, async () => {
       while (cursor < targets.length && !signal.aborted) {
         const target = targets[cursor++]!;
+        if (!target.stillCurrent()) continue;
         if (!target.configured) { accounts.observeQuota(target.scope, quota("logged_out", "账号尚未配置")); continue; }
         const result = await probeApiQuota(target.kind, target.endpoint, target.secret, target.proxy, signal, target.previous);
+        signal.throwIfAborted();
+        if (!target.stillCurrent()) continue;
         accounts.observeQuota(target.scope, result.observation, result.retryAfterMs,
           result.observation.source === "response_header" ? "rate_limited" : "quota_exhausted");
       }
@@ -126,10 +129,9 @@ export function createRuntime(instanceId: string, files: RuntimeFiles, timeoutMs
   const quotaTimers = new Map<string, { until: number; timer: ReturnType<typeof setTimeout> }>();
   function scheduleQuotaRecovery() {
     if (quotaStop.signal.aborted) return;
-    const eligible = new Set<string>(), present = new Set<string>();
+    const eligible = new Set<string>();
     for (const a of accounts.view().accounts) {
       if (a.quota.state !== "exhausted") continue;
-      present.add(a.profileRef);
       if (!a.cooldownUntil || recovering.has(a.profileRef)) continue;
       const until = a.cooldownUntil, prior = quotaTimers.get(a.profileRef);
       eligible.add(a.profileRef);
@@ -148,12 +150,15 @@ export function createRuntime(instanceId: string, files: RuntimeFiles, timeoutMs
         recovering.add(a.profileRef);
         const work = refreshQuota(a.channel, a.id, quotaStop.signal).catch(() => { /* A later manual refresh or turn can retry. */ });
         recovery.add(work);
-        void work.then(() => { recovery.delete(work); });
+        void work.then(() => {
+          recovery.delete(work);
+          recovering.delete(a.profileRef);
+          scheduleQuotaRecovery();
+        });
       };
       const timer = setTimeout(tick, Math.max(1, Math.min(2_147_483_647, until - Date.now() + 1))).unref();
       quotaTimers.set(a.profileRef, { until, timer });
     }
-    for (const scope of recovering) if (!present.has(scope)) recovering.delete(scope);
     for (const [scope, p] of quotaTimers) if (!eligible.has(scope) && p.until > Date.now()) { clearTimeout(p.timer); quotaTimers.delete(scope); }
   }
   const recovery = new Set<Promise<unknown>>();

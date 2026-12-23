@@ -145,7 +145,7 @@ for (const [kind, mode, reason] of [
     assert.notEqual(rows[0]!.home, rows[1]!.home);
     const reopened = createAccounts(store.instanceId, files).view();
     assert(entry(reopened, "b").active);
-    assert.equal(entry(reopened, "a").cooldownReason, null);
+    assert.deepEqual([entry(reopened, "a").cooldownReason, entry(reopened, "a").cooldownUntil, entry(reopened, "a").quota?.source], [reason, a.cooldownUntil, "cache"]);
   } finally { await host.close(); }
 });
 
@@ -452,7 +452,9 @@ test("按不可变作用域冷却：到期自动隐藏，删后重建不继承�
   assert.equal(entry(pool.view(), "a").cooldownUntil, now + 1000);
   assert.throws(() => pool.acquire(selection()), /quota_exhausted/);
   t.mock.timers.tick(1000);
-  assert.deepEqual(entry(pool.view(), "a"), a);
+  const { quota: expiredQuota, ...expired } = entry(pool.view(), "a");
+  const { quota: initialQuota, ...initial } = a;
+  assert.deepEqual([expired, initialQuota?.state, expiredQuota?.state], [initial, "unchecked", "exhausted"]);
   const lease = pool.acquire(selection());
   assert.equal(lease.entry.scope, a.profileRef);
   lease.release();

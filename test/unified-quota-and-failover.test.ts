@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { commandClient } from "@pios/platform";
 import { startHost } from "../apps/desktop/host.ts";
 import { probeApiQuota, readApiQuota } from "../packages/runtime/src/api-quota.ts";
@@ -85,6 +86,12 @@ test("统一 API 限流窗口：兼容响应头、Anthropic 精确重置、429 �
     [[0, 20, new Date(now + 1250).toISOString()], [33, 100, new Date(now + 60_000).toISOString()]]);
   assert.equal(readApiQuota({ "retry-after": "0.5" }, 429, now).retryAfterMs, 500);
   assert.equal(readApiQuota({ "retry-after": new Date(now + 5_000).toUTCString() }, 403, now, true).retryAfterMs, 5000);
+  const resetOnly = readApiQuota({ "x-ratelimit-reset-requests": "2s" }, 429, now);
+  assert.equal(resetOnly.retryAfterMs, 2000);
+  assert.equal(resetOnly.observation?.groups[0]?.buckets[0]?.resetAt, new Date(now + 2000).toISOString());
+  const limitOnly = readApiQuota({ "x-ratelimit-limit-requests": "20" }, 200, now);
+  assert.equal(limitOnly.observation?.state, "unsupported");
+  assert.equal(limitOnly.observation?.groups[0]?.buckets[0]?.remainingPercent, null);
 });
 
 test("DeepSeek 官方余额结构与兼容 API 无额度接口均经回环真实请求", async t => {
@@ -133,8 +140,10 @@ test("真实签名 IPC 配置账号、执行额度刷新并返回完整运行时
     ok(await call({ kind: "account.put", expectedRevision: put.revision,
       account: { channel: "loop", id: "a", proxyId: null, auth: "api_key" }, secret: "fixture-only" }));
     const before = ok(await call({ kind: "runtime.view" }));
-    assert.equal(before.accounts[0]?.quota?.state, "unchecked");
+    assert.equal(before.accounts[0]?.quota.state, "unchecked");
+    const cursor = ok(await call({ kind: "stream.after", cursor: 0 })).frames.at(-1)?.seq ?? 0;
     const result = ok(await call({ kind: "runtime.quota.refresh", channel: "loop", accountId: "a" }));
+    assert(ok(await call({ kind: "stream.after", cursor })).frames.some(f => f.kind === "runtime.changed" && f.channel === "loop"));
     assert.equal(requests, 1);
     assert.equal(result.refreshedCount, 1);
     assert.equal(result.failedCount, 0);
@@ -156,6 +165,63 @@ test("真实签名 IPC 配置账号、执行额度刷新并返回完整运行时
   } finally { await host.close(); }
 });
 
+
+test("正在进行的 API 探测不能把旧账号代次的结果写入新凭据状态", async t => {
+  const arrived = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  const { url } = await server(t, (_body, res) => {
+    arrived.resolve();
+    void release.promise.then(() => { res.writeHead(401); res.end('{}'); });
+  });
+  const host = await startHost(fixture(t));
+  try {
+    const call = commandClient(host.bootstrap);
+    const put = ok(await call({ kind: "channel.put", channel: api(url + "/v1"), expectedRevision: 0 }));
+    const account = { channel: "loop", id: "a", proxyId: null, auth: "api_key" } as const;
+    const before = ok(await call({ kind: "account.put", expectedRevision: put.revision, account, secret: "old-fixture-only" }));
+    const refresh = call({ kind: "runtime.quota.refresh" });
+    await arrived.promise;
+    ok(await call({ kind: "account.put", expectedRevision: before.revision, account, secret: "new-fixture-only" }));
+    release.resolve();
+    const result = ok(await refresh);
+    assert.equal(result.refreshedCount, 0);
+    assert.equal(result.runtimeView.accounts[0]?.quota.state, "unchecked");
+  } finally { release.resolve(); await host.close(); }
+});
+
+test("自动复探若再次限流，下一次精确冷却到期仍会复探直至恢复", async t => {
+  let requests = 0;
+  const { url } = await server(t, (_body, res) => {
+    requests++;
+    if (requests < 3) {
+      res.writeHead(429, { "X-RateLimit-Reset-Requests": "100ms" });
+      res.end('{"error":{"code":"rate_limit_exceeded"}}');
+    } else {
+      res.writeHead(200, { "X-RateLimit-Limit-Requests": "5", "X-RateLimit-Remaining-Requests": "4" });
+      res.end('{"data":[]}');
+    }
+  });
+  const host = await startHost(fixture(t));
+  try {
+    const call = commandClient(host.bootstrap);
+    const put = ok(await call({ kind: "channel.put", channel: api(url + "/v1"), expectedRevision: 0 }));
+    ok(await call({ kind: "account.put", expectedRevision: put.revision,
+      account: { channel: "loop", id: "a", proxyId: null, auth: "api_key" }, secret: "recovery-fixture-only" }));
+    const [limited] = ok(await call({ kind: "runtime.quota.refresh" })).runtimeView.accounts;
+    assert.equal(limited?.quota.state, "exhausted");
+    assert(limited.quota.groups[0]?.buckets[0]?.resetAt);
+    for (let i = 0; i < 80; i++) {
+      const [account] = ok(await call({ kind: "runtime.view" })).accounts;
+      if (account?.quota.state === "available") {
+        assert.equal(requests, 3);
+        assert.equal(account.health, "healthy");
+        assert.equal(account.cooldownUntil, null);
+        return;
+      }
+      await delay(25);
+    }
+    assert.fail("second cooldown did not recover");
+  } finally { await host.close(); }
+});
 
 test("宿主重开恢复真实额度文件及精确冷却；不发隐式运行请求", async t => {
   let requests = 0;

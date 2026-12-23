@@ -36,7 +36,7 @@ export function readApiQuota(headers: IncomingHttpHeaders, status: number, now =
     const remaining = number(field("remaining")), limit = number(field("limit")), at = resetAt(field("reset"), now);
     if (at !== null) anyReset = Math.max(anyReset ?? at, at);
     if (remaining !== null && remaining <= 0) { exhausted = true; if (at !== null) reset = Math.max(reset ?? at, at); }
-    if (remaining === null && limit === null) continue;
+    if (remaining === null && limit === null && at === null) continue;
     buckets.push({ id: labels[unit], label: labels[unit], window: "other",
       remainingPercent: remaining !== null && limit !== null && limit > 0 ? Math.min(100, 100 * Math.max(0, remaining) / limit) : null,
       ...(remaining !== null ? { remaining: Math.max(0, remaining) } : {}), ...(limit !== null ? { limit: Math.max(0, limit) } : {}),
@@ -45,10 +45,12 @@ export function readApiQuota(headers: IncomingHttpHeaders, status: number, now =
   const retry = number(headers["retry-after"]);
   const until = resetAt(headers["retry-after"], now) ?? reset ?? (exhausted ? anyReset : null);
   const retryAfterMs = exhausted ? (retry !== null && retry >= 0 && retry <= 366 * 86400 ? Math.round(retry * 1000) : until === null ? null : until - now) : null;
+  const hasRemaining = buckets.some(bucket => bucket.remaining !== undefined);
+  const state = exhausted ? "exhausted" : hasRemaining ? "available" : "unsupported";
+  const reason = exhausted ? "供应商报告额度耗尽或达到速率限制" : hasRemaining ? null : "供应商仅报告速率上限或重置时间，未报告剩余额度";
   const observation: UnifiedAccountQuota | null = status === 401 ? quota("logged_out", "供应商拒绝了账号认证", "response_header", now) :
     exhausted || (status >= 200 && status < 300 && buckets.length) ? {
-      ...quota(exhausted ? "exhausted" : "available", exhausted ? "供应商报告额度耗尽或达到速率限制" : null, "response_header", now),
-      groups: buckets.length ? [{ name: "供应商限流窗口", buckets }] : [],
+      ...quota(state, reason, "response_header", now), groups: buckets.length ? [{ name: "供应商限流窗口", buckets }] : [],
     } : null;
   return { observation, retryAfterMs };
 }

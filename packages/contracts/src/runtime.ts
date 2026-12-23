@@ -68,6 +68,12 @@ export type RuntimeView = Readonly<{
   }>)[];
   proxies: readonly ProxyProfile[];
 }>;
+/** Host projections always include these fields; older demo/snapshot inputs may omit them. */
+export type LiveRuntimeView = Omit<RuntimeView, "accounts"> & Readonly<{
+  accounts: readonly (RuntimeView["accounts"][number] & Readonly<{
+    priority: number; health: AccountHealth; quota: UnifiedAccountQuota;
+  }>)[];
+}>;
 export type SettingsChange = Readonly<{ expectedRevision: number } & (
   | { kind: "channel.failover.set"; channel: string; autoFailover: boolean; order?: readonly string[] }
   | { kind: "channel.put"; channel: ChannelDefinition }
@@ -152,7 +158,7 @@ export type CliCommand = Readonly<
   | ({ kind: "cli.probe"; syncChannel?: boolean } & CliTarget)
 >;
 export type ProbeResult = Readonly<{ status: CliStatus; runtimeView: RuntimeView }>;
-export type RuntimeQuotaRefreshResult = Readonly<{ runtimeView: RuntimeView; cliStatus: CliStatus; refreshedCount: number; failedCount: number }>;
+export type RuntimeQuotaRefreshResult = Readonly<{ runtimeView: LiveRuntimeView; cliStatus: CliStatus; refreshedCount: number; failedCount: number }>;
 export type RuntimeCommand = SettingsChange | DiscoveryCommand | CliCommand | Readonly<
   | { kind: "runtime.view" }
   | { kind: "runtime.quota.refresh"; channel?: string; accountId?: string }
@@ -242,7 +248,7 @@ export type BusinessReplies = {
   "artifact.accept": import("./work.ts").ArtifactSummary;
   "artifact.export": Readonly<{ encoding: "base64"; data: string }>;
   "artifact.list": readonly import("./work.ts").ArtifactSummary[];
-  "runtime.view": RuntimeView;
+  "runtime.view": LiveRuntimeView;
   "runtime.quota.refresh": RuntimeQuotaRefreshResult;
   "account.cooldown.clear": RuntimeView;
   "channel.models.discover": DiscoveryResult;
@@ -250,6 +256,6 @@ export type BusinessReplies = {
   "cli.probe": ProbeResult;
   "message.result": MessageResult;
   "stream.after": StreamPage;
-} & Record<SettingsChange["kind"], RuntimeView> & Record<Exclude<CliCommand["kind"], "cli.probe">, CliStatus>
+} & Record<SettingsChange["kind"], LiveRuntimeView> & Record<Exclude<CliCommand["kind"], "cli.probe">, CliStatus>
   & ToolsReplies & LearningReplies & HindsightReplies & PermissionsReplies & ToolsAdminReplies & DesktopReplies & DesktopFilesReplies & DesktopPrefsReplies & PiFeaturesReplies & Phase3Replies & AssistantVaultReplies & CoordinationReplies;
 export type BusinessReply<T extends BusinessCommand> = BusinessReplies[T["kind"]];

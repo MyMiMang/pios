@@ -119,7 +119,11 @@ export function attemptFailover(runtime: Runtime, r: Run, needsTools: boolean) {
         id: a.id, priority: a.priority, health: a.health, state: a.quota.state, cooldownUntil: a.cooldownUntil,
         resetAt: [...new Set(a.quota.groups.flatMap(g => g.buckets.map(b => b.resetAt)).filter(Boolean))],
       })) : [];
-      const summary = accounts.map(a => `${a.id}：${a.health}/${a.state}${a.cooldownUntil ? `，冷却至 ${new Date(a.cooldownUntil).toISOString()}` : ""}`).join("；");
+      const summary = accounts.map(a => {
+        const timing = a.cooldownUntil ? `，冷却至 ${new Date(a.cooldownUntil).toISOString()}` : "";
+        const reset = a.resetAt.length ? `，供应商重置 ${a.resetAt.join("、")}` : "";
+        return `${a.id}：${a.health}/${a.state}${timing}${reset}`;
+      }).join("；");
       const reason = `${title}（${provider}/${r.modelSnapshot.model}）：${transportFailures.get(error.reason)}，本轮已重试 ${retries} 次。` +
         (summary ? `同渠道账号：${summary}。` : "") + "未擅自更换模型，请检查中转站或手动重试/调整模型。";
       store.failRun(r.id, error.reason, { kind: "run_failed", severity: "error", escalatedTo: "owner",

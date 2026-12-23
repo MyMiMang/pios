@@ -25,12 +25,13 @@ function scrub(raw: unknown): UnifiedAccountQuota | null {
       if (!isObj(bucket)) continue;
       const id = clean(bucket.id), label = clean(bucket.label), percent = numeric(bucket.remainingPercent);
       const remaining = numeric(bucket.remaining), limit = numeric(bucket.limit);
-      if (!id || !label || (percent === null && remaining === null && limit === null) || !windows.has(bucket.window)) continue;
       const reset = clean(bucket.resetAt);
+      const resetAt = reset && Number.isFinite(Date.parse(reset)) ? new Date(reset).toISOString() : null;
+      if (!id || !label || (percent === null && remaining === null && limit === null && resetAt === null) || !windows.has(bucket.window)) continue;
       buckets.push({ id, label, window: bucket.window as UnifiedQuotaGroup["buckets"][number]["window"],
         remainingPercent: percent === null ? null : Math.min(100, Math.max(0, percent)),
         ...(remaining !== null && remaining >= 0 ? { remaining } : {}), ...(limit !== null && limit >= 0 ? { limit } : {}),
-        resetAt: reset && Number.isFinite(Date.parse(reset)) ? new Date(reset).toISOString() : null });
+        resetAt });
     }
     if (buckets.length) groups.push({ name, buckets });
   }
