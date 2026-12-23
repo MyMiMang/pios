@@ -36,6 +36,7 @@ interface OrcaSidebarProps {
   readonly departmentWorkspaces?: Readonly<Record<string, string>> | undefined;
   readonly hiddenArchivedDepts?: ReadonlySet<string> | undefined;
   readonly activeTabId: WorkbenchTab["id"];
+  readonly pendingActive?: boolean | undefined;
   readonly resolvedTheme: "light" | "dark";
   readonly pendingCount: number;
   readonly routinesCount: number;
@@ -105,6 +106,7 @@ export function OrcaSidebar({
   departmentWorkspaces = {},
   hiddenArchivedDepts,
   activeTabId,
+  pendingActive = false,
   resolvedTheme,
   pendingCount,
   routinesCount,
@@ -253,7 +255,13 @@ export function OrcaSidebar({
 
       <div className="orca-side-scroll scroller">
         <div className="orca-side-quick">
-          <button type="button" className="orca-side-row" data-side-entry="pending" onClick={onOpenPending}>
+          <button
+            type="button"
+            className={`orca-side-row${pendingActive ? " is-active" : ""}`}
+            aria-pressed={pendingActive}
+            data-side-entry="pending"
+            onClick={onOpenPending}
+          >
             <span className="orca-side-row-left">
               <InboxIcon />
               <span className="orca-side-row-title">待你确认</span>

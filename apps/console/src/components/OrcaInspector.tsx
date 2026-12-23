@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import type {
   ApprovalId, ArtifactId, ArtifactSummary, BrowserLiveFrame, BrowserTarget, DepartmentId,
   DepartmentWorkspaceEntry, ImportedFileSummary, IncidentId, MissionId, ModelPick, ProxyProfile,
@@ -8,6 +8,7 @@ import type { ChannelOption } from "../api/catalog.ts";
 import { buildOrganizationCockpitSummary } from "../api/cockpit-format.ts";
 import type { ContextMenuPoint } from "../api/context-menu.ts";
 import { desktopText } from "../api/desktop-format.ts";
+import { collectOwnerPendingSummary } from "../api/pending-inbox-format.ts";
 import {
   aggregateRoleSupervision, buildRoleNameMap, extractClosedApprovals,
 } from "../api/supervision-format.ts";
@@ -26,6 +27,7 @@ import { GlobalMissionsBoard } from "./GlobalMissionsBoard.tsx";
 import { OrcaInspectorConfigTab } from "./OrcaInspectorConfigTab.tsx";
 import { OrganizationCockpitStrip } from "./OrganizationCockpitStrip.tsx";
 import { OwnerEscalationCardList } from "./OwnerEscalationCard.tsx";
+import { OwnerPendingPanel } from "./OwnerPendingPanel.tsx";
 import { RoleSupervisionPanel } from "./SupervisionStrip.tsx";
 
 const DesktopExchangeCard = lazy(() => import("./DesktopExchangeCard.tsx").then(m => ({ default: m.DesktopExchangeCard })));
@@ -36,7 +38,7 @@ const WorktreeGitPanel = lazy(() => import("./WorktreeGitPanel.tsx").then(m => (
 const NOOP_RETRY = async () => false;
 const NOOP_RESOLVE = async () => false;
 
-export type InspectorTabId = "scene" | "files" | "desktop" | "config";
+export type InspectorTabId = "pending" | "scene" | "files" | "desktop" | "config";
 
 export interface InspectorWorktreeActions {
   readonly worktrees: readonly WorktreeSummary[];
@@ -50,8 +52,10 @@ export interface InspectorWorktreeActions {
 interface OrcaInspectorProps {
   readonly open: boolean;
   readonly activeTab: InspectorTabId;
+  readonly focusSeq?: number | undefined;
   readonly approvalAuditPage?: ConsoleTransport["approvalAuditPage"];
   readonly onChangeTab: (tab: InspectorTabId) => void;
+  readonly onCloseInspector?: (() => void) | undefined;
   readonly isDemo: boolean;
   readonly fullAccessEnabled: boolean;
   readonly data: ConsoleProjection;
@@ -107,8 +111,10 @@ interface OrcaInspectorProps {
 export function OrcaInspector({
   open,
   activeTab,
+  focusSeq = 0,
   approvalAuditPage,
   onChangeTab,
+  onCloseInspector,
   isDemo,
   fullAccessEnabled,
   data,
@@ -159,11 +165,19 @@ export function OrcaInspector({
   worktrees,
 }: OrcaInspectorProps) {
   const [preferredBrowserRoleId, setPreferredBrowserRoleId] = useState<RoleId | null>(null);
+  const inspBodyRef = useRef<HTMLDivElement | null>(null);
+  const pendingPanelRef = useRef<HTMLElement | null>(null);
   const refreshWorktrees = worktrees?.refreshWorktrees;
 
   useEffect(() => {
     setPreferredBrowserRoleId(null);
   }, [workbenchTab.id]);
+
+  useEffect(() => {
+    if (!open || activeTab !== "pending" || focusSeq <= 0) return;
+    if (inspBodyRef.current) inspBodyRef.current.scrollTop = 0;
+    pendingPanelRef.current?.focus({ preventScroll: true });
+  }, [open, activeTab, focusSeq]);
 
   useEffect(() => {
     if (open && activeTab === "files" && refreshWorktrees) {
@@ -185,21 +199,23 @@ export function OrcaInspector({
     [data.snapshot, supervision, fullAccessEnabled],
   );
 
-  const allDeptRoles = useMemo(
-    () => data.snapshot.departments.flatMap(d => [d.head, ...d.specialists]),
-    [data.snapshot.departments],
+  const pendingSummary = useMemo(
+    () => collectOwnerPendingSummary({
+      snapshot: data.snapshot,
+      approvals: data.approvals,
+      chatApprovals: piSession.chatApprovals,
+      scenes: data.scenes,
+      ownerEscalatedIncidents: supervision.ownerEscalatedIncidents,
+      unresolvedEffects: data.unresolvedEffects,
+    }),
+    [data.snapshot, data.approvals, piSession.chatApprovals, data.scenes, supervision.ownerEscalatedIncidents, data.unresolvedEffects],
   );
-  const awaitingTakeoverRoles = useMemo(
-    () => allDeptRoles.filter(r => data.scenes[r.id]?.awaitingTakeover),
-    [allDeptRoles, data.scenes],
-  );
-  const pendingApprovals = data.approvals.filter(a => a.state === "pending");
-  const pendingChatApprovals = piSession.chatApprovals.filter(a => a.state === "pending");
-  const ownerEscalations = supervision.ownerEscalatedIncidents;
-  const totalPending = pendingApprovals.length + pendingChatApprovals.length
-    + awaitingTakeoverRoles.length + ownerEscalations.length + data.unresolvedEffects.length;
+  const {
+    pendingApprovals, pendingChatApprovals, awaitingTakeoverItems,
+    ownerEscalatedIncidents: ownerEscalations, totalPending,
+  } = pendingSummary;
   const desktopDot = classifyDesktopDot(desktop.status, desktop.uncertain);
-  const desktopTabDot = awaitingTakeoverRoles.length > 0 ? "warn" : desktopDot;
+  const desktopTabDot = awaitingTakeoverItems.length > 0 ? "warn" : desktopDot;
 
   const activeRoleEntry = useMemo(() => {
     const targetId = workbenchTab.kind === "role" ? workbenchTab.roleId : selectedRoleId;
@@ -226,12 +242,18 @@ export function OrcaInspector({
   const desktopBusy = Boolean(desktop.pending || desktopStatus?.operation);
   const desktopCopy = desktopStatus ? desktopText(desktopStatus) : null;
 
-  const browserRole = selectInspectorBrowserRole(
-    activeRoleEntry?.role ?? null,
-    data.snapshot.departments,
-    data.scenes,
-    preferredBrowserRoleId ?? focusBrowserRoleId,
-  );
+  const targetBrowserRoleId = preferredBrowserRoleId ?? focusBrowserRoleId;
+  const execScene = data.scenes[data.snapshot.executive.id];
+  const explicitExecBrowser = targetBrowserRoleId === data.snapshot.executive.id
+    && Boolean(execScene && (execScene.awaitingTakeover || execScene.liveBrowser || execScene.lastPageSummary));
+  const browserRole = explicitExecBrowser
+    ? data.snapshot.executive
+    : (selectInspectorBrowserRole(
+      activeRoleEntry?.role ?? null,
+      data.snapshot.departments,
+      data.scenes,
+      targetBrowserRoleId,
+    ) ?? (execScene?.awaitingTakeover ? data.snapshot.executive : null));
   const browserScene = browserRole ? data.scenes[browserRole.id] ?? null : null;
 
   return (
@@ -285,7 +307,27 @@ export function OrcaInspector({
         </button>
       </div>
 
-      <div className="orca-insp-body scroller">
+      <div className="orca-insp-body scroller" ref={inspBodyRef}>
+        {activeTab === "pending" && (
+          <OwnerPendingPanel
+            panelRef={pendingPanelRef}
+            focusSeq={focusSeq}
+            summary={pendingSummary}
+            snapshot={data.snapshot}
+            channels={channels}
+            escalationBusyId={escalationBusyId}
+            chatApprovalBusyId={piSession.approvalBusyId}
+            onBackToScene={() => onChangeTab("scene")}
+            onCloseInspector={onCloseInspector}
+            onOpenTakeover={roleId => { setPreferredBrowserRoleId(roleId); onChangeTab("desktop"); }}
+            onRespondChatApproval={piSession.respondChatApproval}
+            onRespondApproval={onRespondApproval}
+            onConfirmEffects={onConfirmEffects}
+            onOwnerRetryTask={onOwnerRetryTask ?? NOOP_RETRY}
+            onOwnerResolveIncident={onOwnerResolveIncident ?? NOOP_RESOLVE}
+          />
+        )}
+
         {activeTab === "scene" && (
           <>
             <OrganizationCockpitStrip summary={cockpitSummary} onSelectRole={onSelectRole} />
@@ -303,22 +345,22 @@ export function OrcaInspector({
               />
             )}
 
-            {awaitingTakeoverRoles.length > 0 && (
+            {awaitingTakeoverItems.length > 0 && (
               <div className="orca-insp-card is-warn" data-inspector-takeover-alert="true">
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
                   <span className="orca-insp-label" style={{ color: "var(--warn)" }}>需要人工接管内置浏览器</span>
-                  <span className="orca-side-badge tabular">{awaitingTakeoverRoles.length}</span>
+                  <span className="orca-side-badge tabular">{awaitingTakeoverItems.length}</span>
                 </div>
                 <div style={{ fontSize: 12, color: "var(--text-secondary)", lineHeight: 1.5 }}>
-                  {awaitingTakeoverRoles.map(r => r.profile.title).join("、")} 正在等待你接手验证或登录页面。
+                  {awaitingTakeoverItems.map(item => item.roleName).join("、")} 正在等待你接手验证或登录页面。
                 </div>
                 <button
                   type="button"
                   className="btn btn-sm btn-primary"
                   data-inspector-open-takeover="true"
                   onClick={() => {
-                    const first = awaitingTakeoverRoles[0];
-                    if (first) setPreferredBrowserRoleId(first.id);
+                    const first = awaitingTakeoverItems[0];
+                    if (first) setPreferredBrowserRoleId(first.roleId);
                     onChangeTab("desktop");
                   }}
                 >

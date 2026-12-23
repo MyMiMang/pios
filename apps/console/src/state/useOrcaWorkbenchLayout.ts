@@ -17,6 +17,7 @@ export function useOrcaWorkbenchLayout() {
   const [sidebarOpen, setSidebarOpen] = useState(() => !isNarrowViewport());
   const [inspectorOpen, setInspectorOpen] = useState(() => !isNarrowViewport());
   const [inspectorTab, setInspectorTab] = useState<InspectorTabId>("scene");
+  const [inspectorFocusSeq, setInspectorFocusSeq] = useState(0);
   const [splitOpen, setSplitOpen] = useState(false);
   const [splitMode, setSplitMode] = useState<"artifact" | "import">("artifact");
   const prevNarrowRef = useRef(isNarrow);
@@ -112,8 +113,13 @@ export function useOrcaWorkbenchLayout() {
   const openInspectorTab = useCallback((tab: InspectorTabId) => {
     setInspectorTab(tab);
     setInspectorOpen(true);
+    setInspectorFocusSeq(seq => seq + 1);
     if (isNarrowViewport()) setSidebarOpen(false);
   }, []);
+
+  const openPendingInbox = useCallback(() => {
+    openInspectorTab("pending");
+  }, [openInspectorTab]);
 
   const closeMobileDrawers = useCallback(() => {
     setSidebarOpen(false);
@@ -131,8 +137,10 @@ export function useOrcaWorkbenchLayout() {
     sidebarOpen,
     inspectorOpen,
     inspectorTab,
+    inspectorFocusSeq,
     splitOpen,
     splitMode,
+    setInspectorOpen,
     setInspectorTab,
     setSplitMode,
     setSplitOpen,
@@ -151,6 +159,7 @@ export function useOrcaWorkbenchLayout() {
     toggleInspector,
     toggleSplit,
     openInspectorTab,
+    openPendingInbox,
     closeMobileDrawers,
   };
 }

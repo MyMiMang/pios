@@ -7,9 +7,7 @@ import {
   collectDepartmentRoleIds, findDefaultActiveDepartmentRole, findRoleInDepartments, MAIN_CHAT_TAB,
 } from "./api/workbench-tabs.ts";
 import { ChannelDirectory } from "./components/ChannelDirectory.ts";
-import { OrcaTopBar } from "./components/OrcaTopBar.tsx";
 import type { ModelsTopSegment } from "./components/SettingsModelsPanel.tsx";
-import { StartupGate } from "./components/StartupGate.tsx";
 import { useConsoleApp } from "./state/useConsoleApp.ts";
 import { useOrcaWorkbenchLayout } from "./state/useOrcaWorkbenchLayout.ts";
 import { useWorkbenchContextMenu } from "./state/useWorkbenchContextMenu.ts";
@@ -20,6 +18,8 @@ const ChatView = lazy(() => import("./components/ChatView.tsx").then(m => ({ def
 const DesktopContextMenu = lazy(() => import("./components/DesktopContextMenu.tsx").then(m => ({ default: m.DesktopContextMenu })));
 const OrcaInspector = lazy(() => import("./components/OrcaInspector.tsx").then(m => ({ default: m.OrcaInspector })));
 const OrcaSidebar = lazy(() => import("./components/OrcaSidebar.tsx").then(m => ({ default: m.OrcaSidebar })));
+const OrcaTopBar = lazy(() => import("./components/OrcaTopBar.tsx").then(m => ({ default: m.OrcaTopBar })));
+const StartupGate = lazy(() => import("./components/StartupGate.tsx").then(m => ({ default: m.StartupGate })));
 const SettingsWorkbench = lazy(() => import("./components/SettingsWorkbench.tsx").then(m => ({ default: m.SettingsWorkbench })));
 const DepartmentManageDialogs = lazy(() => import("./components/DepartmentManageDialogs.tsx").then(m => ({ default: m.DepartmentManageDialogs })));
 const FilesView = lazy(() => import("./components/FilesView.tsx").then(m => ({ default: m.FilesView })));
@@ -98,7 +98,14 @@ export function App() {
 
   if (app.gate.state !== "ready" || !app.data) {
     const gateState = app.gate.state === "ready" ? "checking" : app.gate.state;
-    return (<><StartupGate state={gateState} onRetry={() => void app.verifyHost()} />{toastNode}</>);
+    return (
+      <>
+        <Suspense fallback={<section className="gate-shell" data-state={gateState} aria-busy="true" />}>
+          <StartupGate state={gateState} onRetry={() => void app.verifyHost()} />
+        </Suspense>
+        {toastNode}
+      </>
+    );
   }
 
   const data = app.data;
@@ -125,7 +132,7 @@ export function App() {
 
   const pendingApprovals = data.approvals.filter(a => a.state === "pending").length;
   const pendingChatApprovals = app.piSession.chatApprovals.filter(a => a.state === "pending").length;
-  const awaitingTakeoverCount = Object.values(data.scenes).filter(s => s.awaitingTakeover).length;
+  const awaitingTakeoverCount = Object.values(data.scenes).filter(s => s?.awaitingTakeover).length;
   const ownerEscalatedIncidents = aggregateRoleSupervision(data.missionTrees, buildRoleNameMap(data.snapshot)).ownerEscalatedIncidents;
   const totalPending = pendingApprovals + pendingChatApprovals + awaitingTakeoverCount
     + ownerEscalatedIncidents.length + data.unresolvedEffects.length;
@@ -242,23 +249,25 @@ export function App() {
         </Suspense>
       ) : (
         <div className="orca-root" data-orca-workbench="true">
-          <OrcaTopBar
-            isDemo={isDemo} tabs={ws.tabs} activeTabId={activeTab.id}
-            canBack={ws.canBack} canForward={ws.canForward}
-            sidebarOpen={ws.sidebarOpen} splitOpen={ws.splitOpen} inspectorOpen={ws.inspectorOpen}
-            pendingCount={totalPending} awaitingTakeoverCount={awaitingTakeoverCount}
-            onToggleSidebar={ws.toggleSidebar} onBack={ws.goBack} onForward={ws.goForward}
-            onSelectTab={ws.selectTab} onCloseTab={ws.closeTab} onTabContextMenu={ctx.openTabMenu}
-            onOpenBrain={openBrainTab} onOpenCreateDept={() => app.setModal({ kind: "createDept" })}
-            onOpenAutomation={openAutomationTab} onOpenGrowth={openGrowthTab} onOpenFiles={openFilesTab}
-            onToggleSplit={ws.toggleSplit} onToggleInspector={ws.toggleInspector}
-            onRunDemoScenario={isDemo ? sc => {
-              void app.runDemoScenario(sc).then(() => {
-                if (sc === "growth") ws.openTab({ id: "view:growth", kind: "growth", title: "成长与复盘" });
-                else ws.openTab(MAIN_CHAT_TAB);
-              });
-            } : undefined}
-          />
+          <Suspense fallback={<header className="orca-topbar" aria-hidden="true" />}>
+            <OrcaTopBar
+              isDemo={isDemo} tabs={ws.tabs} activeTabId={activeTab.id}
+              canBack={ws.canBack} canForward={ws.canForward}
+              sidebarOpen={ws.sidebarOpen} splitOpen={ws.splitOpen} inspectorOpen={ws.inspectorOpen}
+              pendingCount={totalPending} awaitingTakeoverCount={awaitingTakeoverCount}
+              onToggleSidebar={ws.toggleSidebar} onBack={ws.goBack} onForward={ws.goForward}
+              onSelectTab={ws.selectTab} onCloseTab={ws.closeTab} onTabContextMenu={ctx.openTabMenu}
+              onOpenBrain={openBrainTab} onOpenCreateDept={() => app.setModal({ kind: "createDept" })}
+              onOpenAutomation={openAutomationTab} onOpenGrowth={openGrowthTab} onOpenFiles={openFilesTab}
+              onToggleSplit={ws.toggleSplit} onToggleInspector={ws.toggleInspector}
+              onRunDemoScenario={isDemo ? sc => {
+                void app.runDemoScenario(sc).then(() => {
+                  if (sc === "growth") ws.openTab({ id: "view:growth", kind: "growth", title: "成长与复盘" });
+                  else ws.openTab(MAIN_CHAT_TAB);
+                });
+              } : undefined}
+            />
+          </Suspense>
 
           <div className="orca-workbench">
             {ws.sidebarOpen && (
@@ -270,14 +279,12 @@ export function App() {
                   activeStreams={app.activeStreams}
                   departmentWorkspaces={app.piSettings.departmentWorkspaces}
                   hiddenArchivedDepts={ctx.hiddenArchivedDepts}
-                  activeTabId={activeTab.id} resolvedTheme={app.resolvedTheme}
+                  activeTabId={activeTab.id} pendingActive={ws.inspectorOpen && ws.inspectorTab === "pending"}
+                  resolvedTheme={app.resolvedTheme}
                   pendingCount={totalPending} routinesCount={app.phase3.routines.filter(r => r.enabled).length}
                   pendingLearnCount={pendingLearnCount} quotaRefreshing={app.modelWorkbench.quotaRefreshing}
                   onSelectMain={() => ws.openTab(MAIN_CHAT_TAB)} onSelectBrain={openBrainTab} onSelectRole={openRoleTab}
-                  onOpenPending={() => ws.openInspectorTab(
-                    pendingApprovals === 0 && pendingChatApprovals === 0 && ownerEscalatedIncidents.length === 0
-                      && data.unresolvedEffects.length === 0 && awaitingTakeoverCount > 0 ? "desktop" : "scene",
-                  )}
+                  onOpenPending={ws.openPendingInbox}
                   onOpenAutomation={openAutomationTab} onOpenGrowth={openGrowthTab} onOpenFiles={openFilesTab}
                   onOpenArtifactSplit={handleOpenArtifactSplit} onOpenImportSplit={handleOpenImportSplit}
                   onOpenCreateDept={() => app.setModal({ kind: "createDept" })}
@@ -478,8 +485,10 @@ export function App() {
                 <OrcaInspector
                   open={ws.inspectorOpen}
                   activeTab={ws.inspectorTab}
+                  focusSeq={ws.inspectorFocusSeq}
                   approvalAuditPage={app.gate.transport.approvalAuditPage}
                   onChangeTab={ws.setInspectorTab}
+                  onCloseInspector={() => ws.setInspectorOpen(false)}
                   isDemo={isDemo}
                   fullAccessEnabled={fullAccessEnabled}
                   data={data}
