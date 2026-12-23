@@ -8,14 +8,15 @@
 
 ## 一、项目现状速览
 
-- **主分支与本机应用状态**：`main` 已合入 **MiniSkydive Mac Phase 1 + 开源发布就绪、老板过期卡片自动退场（A1–A5）与反重力多账号额度探测/文本态 429 自动切号/渠道瞬时故障自愈去误报**，已离线重打包并原子替换本机 `/Applications/PiOS.app`（零符号链接），并通过 6 账号真机实时额度探测与实机验活后推送远端 `https://github.com/MyMiMang/pios.git`。
+- **主线与装机版分开看**：`main` 在 MiniSkydive Mac Phase 1、开源就绪、过期卡片自动退场（A1–A5）和 `225b694` 基础上，已依次合入「账号与额度」方案 A 和 4 组隔离分支，逐条推送至 `origin/main`（`efd77f5`）。本机上次换装、6 账号实测与验活对应 **`225b694`**；**`efd77f5` 仅完成离线打包，未替换 `/Applications/PiOS.app`**。
 - **已落地核心能力**：
   1. 官方无改版 Pi SDK 1.10.0 执行底座（统一收口于 `packages/pi-adapter/`）、SQLite `v12` 不可变账本（含 v10 组长直聊派本组专员、v11 `department_memories`、v12 受控取消恢复）、双向 HMAC 验签与物理隔离数据根。
   2. 多小组协同闭环：前台仅查组/交办熟活、总控大脑接管立项与顶层终审、原子化立项与目录绑定、组长直聊派本组专员、worktree 依赖复用与未合入禁上报/结项、过期异常/审批卡片自动退场与主对话永久交付卡。
   3. 长任务耐力、容错红线与外壳自恢复：解除不合理硬杀、超长输出续写、反重力三坑与文本态 429/限额/资格横幅拦截切号、并发轻量额度刷新；**严格禁止系统或模型私自换模型**（L0 渠道瞬时故障阶梯退避重试、CLI 多账号同渠道同模型自动切健康账号、同原因技术故障原地合并且不误报「需老板拍板」，仅全渠道耗尽或硬阻塞升级老板）；无未知外部副作用活跃项目重启自动续跑；Rust 侧车崩溃自动拉起与脱敏错误日志落盘。
   4. 真长期记忆、浏览器重构与全角色工具统一：专属小组跨任务记忆继承与跨组严隔离、对话与结项自动沉淀、项目任务自动召回、前台↔大脑同话题摘要互通、后台轻任务 2400 字预览与防循环回醒；内置浏览器完全权限畅通浏览、精准防导航栏「登录/Sign in」误冻、保留可读路径与普通数字（真实密码/验证码/登录页仍严接管）；全角色统一私有 MCP、目录技能与本机应用只读列表免审批。
   5. 全自动盯盘收官与 Orca 三栏工作台：Owner Git 分支差异/合并/安全回滚检视面板、专属小组记忆查看/撤销面板、真模型驱动复盘（离线优雅降级）、IPC 并发降载与单飞合并、断线/侧车重启全量重同步、跨话题全局进度板、主对话/直聊一键接管浏览器横幅、侧栏真全局搜索、改版跳转与定时提醒补齐。
-- **当前门禁基准（Node `v24.20.0`、`PIOS_OFFLINE=1`）**：离线测试 **874/874**、Rust 侧车 **50/50 + Clippy 0 警告**、静态检查 **683 文件**、隔离检查 **678 文件**、前端主包 **498.80 kB**（0 条 `>500 kB` 告警）。
+- **当前门禁基准（`efd77f5`，Node `v24.20.0`、`PIOS_OFFLINE=1`）**：离线测试 **897/897**（0 失败、0 取消、0 跳过），Rust **50/50**、Clippy **0 警告**。静态 **692 文件**（CSS 零重排 33 文件，`secrets audit: 0 findings`），隔离 **687 文件**（19 签名、10 隔离端口），类型检查、桌面暂存（0 符号链接）与 `git diff --check` 通过。前端主包 **490.45 kB**（gzip **154.70 kB**，`< 500 kB`），较 `498.80 kB` 减少 `8.35 kB`。
+- **离线成品**：`PiOS.app` 为 **130.47 MiB**，包内 `Contents/Resources/runtime/apps/desktop/sidecar.ts` 存在，`Contents/Resources/runtime` 下 0 符号链接。包路径、可执行文件校验值与宿主机待办见第六节。
 
 ---
 
@@ -28,7 +29,7 @@
    - 先说结论，再补必要原因；汇报聚焦「做到哪了、接下来做什么、是否需要老板拍板」。
    - 回复正文避免堆砌工具名、函数名、字段名、内部 ID、代码片段或官话套话；需要做取舍时把推荐项放前面并讲清每个选项的后果。
 3. **审查与自主换装纪律**：
-   - 常规功能或修复在完成逐段代码审查、全量离线门禁与无头浏览器浅/深色目检后，**直接离线打包、原子替换 `/Applications/PiOS.app`、验活并推送 `main`**，不必每完成一个小改动就停下反问是否打包。
+   - 常规功能或修复逐段审查、全量离线门禁与无头浏览器浅/深色目检通过后，串行合入、逐条推送 `main`，离线打包并交接验活。**不得从正在运行的 PiOS 侧车内退出或替换自身**；需由宿主机外部环境执行换装，未核实前不记为已装机。
    - 涉及不可逆数据操作、新增外部支出、真实外发消息或修改隔离红线前，必须先向老板说明并确认。
 4. **产品界面与交互定案**：
    - **极简克制、全屏零重复入口**：每个功能在屏幕上严格只出现一次，拒绝巨型弹窗、刺眼大按钮和视觉噪音；浅色与深色两套主题均须实际截图目检。
@@ -46,7 +47,7 @@
 - **职责分工（1 组长 + 2 专员）**：
   1. **组长 · PiOS 架构总管**（强推理模型，建议中高思考）：
      - 负责先读真代码与文档再定架构方案、接口契约与文件写入边界（同一文件同一时间只保留一位写入者）；
-     - 负责派单拆解、用 `task.git_diff` 逐段代码审查、独立跑全量门禁与无头浏览器实机目检、同步维护 `docs/` 文档、执行 `task.git_merge`、本机离线打包替换 `/Applications/PiOS.app` 并推仓；
+     - 负责派单拆解、用 `task.git_diff` 逐段代码审查、独立跑全量门禁与无头浏览器实机目检、同步维护 `docs/` 文档、执行 `task.git_merge`、推仓、离线打包与宿主机换装交接；
      - 坚持把关与验收职责，不代替专员下场写大段业务代码。
   2. **专员 · 后端与底层研发**（擅长 TypeScript / Node 24 / SQLite / Rust）：
      - 负责 `packages/*`、`apps/desktop/*.ts`、`apps/desktop/src-tauri/*`、`scripts/*` 及后端/IPC 自动化回归测试；
@@ -99,18 +100,24 @@
 
 ## 六、现成待办清单（接手后可直接评估推进）
 
-### 已完成项（已落盘装机并推送 `main`，勿重复返工）
+### 已完成归档（P0）
 
-1. **分支 3/4：`c3df1d91` 界面降噪前置（任务终态过期异常净化与老板摘要纯函数，2026-12-24）** — 已合入 `main`（合入提交 `759d3cf`，从原始 `2855250` 审慎增量对齐，已推送 `origin/main`）：跳过 `2855250` 中的 `self-heal-format.ts` 以 100% 保留 `225b694` 的 `escalateTo` 分流、6 种结算事件与 `hasAuthoritativeOwnerCount` 权威判零抑制；将 `isActiveSupervisionIncident` 置于 `supervision-types.ts` 并在 `supervision-format.ts`（597 行 ≤ 600）与 `host-projection-chat.ts` 中接入任务终态过滤（过滤已 `passed`/`cancelled` 任务残留工单但保留 `unknown_effects`，完整保留 `225b694` `occurrences` 与 `3aa96199` 裸码过滤）；逐字节引入 `owner-summary.ts`（113 行，未静打入主包）并补齐 `225b694` 双重防回退单测；全仓离线测试 `893/893`（131 文件串行分批全覆盖）+ Rust `50/50` + Clippy 0 警告全绿，前端主包 `490.40 kB`（`< 500 kB`）。
-2. **分支 2/4：`dd075a8d` 独立「待你确认」老板清单入口与主包瘦身（2026-12-24）** — 已合入 `main`（合入提交 `167780f`，重放原始 `8348f03`，已推送 `origin/main`）：新增 `pending-inbox-format.ts`、`OwnerPendingPanel.tsx` 与 `orca-pending.css`，在左侧栏「待你确认」接入独立 `pending` 检视视图（5 类待办汇聚、激活态 `aria-pressed`、无重排点击脉冲聚焦反馈、极简空态与返回现场/收起，严格复用 `225b694` 净化异常与 `3aa96199` 大白话映射）；`App.tsx` 移除 `pending-inbox-format` 静态导入并将 `OrcaTopBar`/`StartupGate` 转为按需懒加载，入口主包由 `499.06 kB` 净降至 **`490.18 kB`**（`< 500 kB`）；全仓离线测试 `889/889`（131 文件串行分批全覆盖）+ Rust `50/50` + Clippy 0 警告 + 8 组浅/深/宽/窄无头 Chrome 实测全绿。
-3. **分支 1/4：`3aa96199` 前台 `unknown_channel` 前后端修复（2026-12-24）** — 已合入 `main`（合入提交 `d245bb8c`，由 `6014676` 后端与 `db61f15` 前端互补重放对齐，已推送 `origin/main`）：`guard.ts`/`session.ts`/`chat-tools.ts`/`session-runner.ts` 将前台可恢复工具与渠道引用报错转成结构化反馈不中断对话，`supervisor.ts` 路由入场失败映射为可懂类别；`chat-format.ts`/`ipc-errors.ts`/`supervision-format.ts` 补齐路由与渠道大白话提示并过滤裸内部英文码，同时严格保留 `225b694` 的 `occurrences` 累计次数与 `probeTimeouts` 配置；全仓离线门禁 `883/883` + Rust `50/50` + Clippy 0 警告全绿，主包 `499.06 kB`（`< 500 kB`）。
-4. **「设置 › 模型与连接 › 账号与额度」同屏重复展示去重与切主号合一（方案 A，2026-12-24）** — 已合入 `main`（合入提交 `4a4477f`，待本轮 4 组隔离分支全部收口后统一打包换装）：`SettingsModelsPanel` 的 `accounts` 分页改为 `<UnifiedAccountQuotaList scope="api-only" />`，顶部总览仅保留「全部实测刷新」与 API 渠道余额摘要（无 API 渠道也保留顶部刷新栏）；官方订阅账号统一只在下方 `CliToolsSection` / `CliToolCard` 展示一次，按已配置账号优先排序、按 `priority` 顺位展示，将非主用「设为当前使用」前置高亮并与 `CliAccountQuotaBar` 进度条及冷却/耗尽提示同处首屏可见；主包保持 `498.80 kB`（`< 500 kB`），设置页懒加载 chunk `201.05 kB`，浅/深/窄屏无头 Chrome DOM 断言零重复零溢出，全仓离线门禁 `874/874` + Rust `50/50` 全绿。
-5. **反重力多账号额度探测超时、文本态 429 自动切号与渠道瞬时故障自愈/「需老板拍板」误报根治（2026-12-24，覆盖 `e0ead485` 全部根因）** — 已由总管接手完成并换装 `/Applications/PiOS.app` + 推送 `origin/main`（提交 `225b694`）：批量刷新改为 `quotaOnly` 并发直查 `login --status` + `usage --json`（总超时 `35s`、单步 `20s`，6 账号实测 23.3s 零超时，透出账号资格受限固定中文提示）；`acp.ts` + `failover.ts` 拦截 Antigravity 1.6.x 文本态 `⚠` 限额/资格/5xx 横幅并解析 `Resets in` 精确冷却后自动同渠道同模型切号；`dispatch.ts` + `self-heal.ts` + `incidents.ts` + `runs.ts` + `self-heal-format.ts` 补齐单账号瞬时故障退避重试、L0 自动续跑、同原因技术异常合并计 `occurrences`、非老板自愈耗尽不再误报「需老板拍板」及过期红标自动清理。
-6. **前台单聊 `stalled` / 空转文案与无主工单、Mac 休眠防误杀与极简建组预配卡（2026-12-22）** — 已落地。
+本轮第 1–5 项按下列顺序串行合入 `main`，每次合入即推送 `origin/main`。各项数据对应当波代码；未回退 `225b694` 的额度探测、文本态 429 切号、自愈分流与过期红标清理。旧项目保持暂停，不另行启动。
 
-### P1 · 现成待办（交由 PiOS 团队接手推进）
+1. **「设置 › 模型与连接 › 账号与额度」方案 A**（`ef417b2` → 合入 `4a4477f` → 交接 `93d94a8`）：`SettingsModelsPanel` 的 `accounts` 页用 `<UnifiedAccountQuotaList scope="api-only" />`，顶部仅保留「全部实测刷新」与 API 渠道余额摘要，无 API 也可刷新。Antigravity、Codex、Claude Code、OpenCode 等官方订阅账号只在下方 `CliToolsSection` / `CliToolCard` 显示一次。已配置渠道优先，账号按 `priority` 排序，登录/退出、额度条、冷却/耗尽提示与「设为当前使用」在同一卡片，切号首屏可见。浅/深主题及窄屏无头 Chrome DOM 断言 7 个账号逐一计数均 `=== 1`，0 控制台报错、0 横向溢出；主包 `498.80 kB`，设置页懒加载块 `201.05 kB`，离线测试 `874/874`、Rust `50/50`。
+2. **分支 1/4：`3aa96199` 前台 `unknown_channel`**（后端 `6014676` + 前端 `db61f15` 互补重放至 `a988430` → 合入 `d245bb8` → 交接 `92c68db`）：`runtimeToolFeedback` 将可恢复的工具与渠道引用报错转为结构化反馈，不中断对话；路由入场失败分类提示，前端过滤裸内部英文码，保留 `225b694` 的 `probeTimeouts` 与 `occurrences` 累计次数。离线测试 `883/883`、Rust `50/50`、Clippy 0 警告，主包 `499.06 kB`。
+3. **分支 2/4：`dd075a8d` 独立「待你确认」老板清单**（`8348f03` 零冲突重放至 `60578ab` → 合入 `167780f` → 交接 `02e5265`）：左栏独立 `pending` 视图汇聚 5 类待办，支持激活反馈、空态与返回现场，复用异常净化和中文提示。`App.tsx` 移除 `pending-inbox-format.ts` 静态导入并懒加载 `OrcaTopBar` / `StartupGate`，主包由 `499.06 kB` 降至 `490.18 kB`（减少 `8.88 kB`）。离线测试 `889/889`、Rust `50/50`、Clippy 0 警告，8 组浅/深/宽/窄无头 Chrome 实测通过。
+4. **分支 3/4：`c3df1d91` 界面降噪前置**（`2855250` 增量重放至 `bbba3d3` → 合入 `759d3cf` → 交接 `2bd1bda`）：跳过旧 `self-heal-format.ts`，保留 `225b694` 的 `escalateTo` 分流、6 种结算事件与 `hasAuthoritativeOwnerCount` 权威判零。新增 `owner-summary.ts`；`supervision-format.ts`、`host-projection-chat.ts` 接入 `isActiveSupervisionIncident` 过滤项目/任务终态过期工单，保留未核实的 `unknown_effects`、累计次数和裸码过滤。离线测试 `893/893`、Rust `50/50`、Clippy 0 警告，主包 `490.40 kB`。
+5. **分支 4/4：`6e4c04cd` 工具调用与同类执行步骤默认折叠**：原始 `b3b2f7a`（11 个前端文件）加旧 worktree 两处原未提交测试收尾（`test/console-role-worklog-and-live-progress.test.ts`、`test/console-step-disclosure.test.ts`）共 **13 文件**，零重叠、零冲突重放至 `cee4b51` → 合入 `efd77f5`。`step-disclosure.ts` 与 `ControlledStepList.tsx` 统一 5 处工具轨迹、步骤及历史列表，默认折叠，展开先看前 8 条，限高滚动，可展开全部、不丢记录。浅/深 × 宽/窄屏无头 Chrome 0 控制台报错、0 横向溢出；主包 **490.45 kB**，全仓 **897/897**、Rust **50/50**、Clippy 0 警告。
+6. **反重力多账号额度探测超时、文本态 429 自动切号与渠道瞬时故障自愈/「需老板拍板」误报根治（2026-12-24，旧单 `e0ead485` 已作废，不得续跑）** — 已由总管接手完成并换装 `/Applications/PiOS.app` + 推送 `origin/main`（提交 `225b694`）：批量刷新改为 `quotaOnly` 并发直查 `login --status` + `usage --json`（总超时 `35s`、单步 `20s`，6 账号实测 23.3s 零超时，透出账号资格受限固定中文提示）；`acp.ts` + `failover.ts` 拦截 Antigravity 1.6.x 文本态 `⚠` 限额/资格/5xx 横幅并解析 `Resets in` 精确冷却后自动同渠道同模型切号；`dispatch.ts` + `self-heal.ts` + `incidents.ts` + `runs.ts` + `self-heal-format.ts` 补齐单账号瞬时故障退避重试、L0 自动续跑、同原因技术异常合并计 `occurrences`、非老板自愈耗尽不再误报「需老板拍板」及过期红标自动清理。
+7. **前台单聊 `stalled` / 空转文案与无主工单、Mac 休眠防误杀与极简建组预配卡（2026-12-22）** — 已落地。
 
-1. **4 组已产出隔离分支按序审查与收口**（单波次串行推进中）：~~`3aa96199`（已合入 `d245bb8c`）~~ → ~~`dd075a8d`（已合入 `167780f`）~~ → ~~`c3df1d91`（已合入 `759d3cf`）~~ → `6e4c04cd`（工具调用默认折叠，收尾未提交的两处文档/测试改动）。
+### P1 · 现成待办
+
+**当前无积压 P1 代码收口项**。仅剩宿主机外部环境执行 `/Applications/PiOS.app` 离线包原子换装与干净环境验活。
+
+- `efd77f5` 成品：`apps/desktop/src-tauri/target/release/bundle/macos/PiOS.app`；包内 `Contents/MacOS/pios-desktop` SHA-256：`569038f224e3f5457915e12f475e0885bf498200c3798f948936cb238318bb25`（不是整个包的散列）。
+- **未执行**：维护组运行在当前应用侧车内，退出会中断执行，`AGENTS.md` 禁止改动运行中的应用；`pi-tools-guard.ts` 对 `writer.lock` 与 `pios-company.sqlite` 强制保护（`protected_path`）。请老板在宿主机外部终端完成换装，复核 `pios-desktop` 与 `sidecar.ts` 双进程、侧车独占 `writer.lock`、SQLite 只读 `PRAGMA quick_check` 返回 `ok`，再补记结果。
 
 ### P2 · 按老板后续指令再立项的中远期项
 
@@ -143,7 +150,7 @@ cd <REPO_ROOT>/apps/desktop
 ../../.local/tauri-cli/node_modules/.bin/tauri build --bundles app -- --offline
 ```
 
-> 换装采用 `osascript` 优雅退出旧应用 → `ditto` 暂存并原子 `mv` 替换 `/Applications/PiOS.app`（失败自动回滚）→ 干净用户环境重开并核验双进程、`writer.lock` 与 SQLite 完整性 → 同步更新 `docs/HANDOFF.md`、`docs/MODULES.md`、`docs/ROADMAP.md` 后 `git pull --rebase origin main && git push origin main`。
+> **仅供宿主机外部换装交接**：先复核第六节包路径、资源与可执行文件校验值；优雅退出旧应用并确认已停止，再用 `ditto` 暂存、核对副本、保留回滚版本并原子替换 `/Applications/PiOS.app`。用干净用户环境启动，按第五节复核双进程、写锁与 SQLite 完整性；记录实际结果，失败回滚。不得以旧版验活记录或本轮离线门禁代替新包实测。
 
 ---
 
