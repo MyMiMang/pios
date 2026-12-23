@@ -111,7 +111,7 @@ interface ChatViewProps {
   readonly hideMobileDesktopBtn?: boolean | undefined;
   readonly ownerEscalatedIncidents?: readonly FormattedIncident[] | undefined;
   readonly escalationBusyId?: string | null | undefined;
-  readonly onOwnerRetryTask?: ((taskId: TaskId, opts?: { readonly selection?: ModelPick; readonly note?: string }) => Promise<boolean>) | undefined;
+  readonly onOwnerRetryTask?: ((taskId: TaskId, opts?: { readonly incidentId?: IncidentId; readonly selection?: ModelPick; readonly note?: string }) => Promise<boolean>) | undefined;
   readonly onOwnerResolveIncident?: ((incidentId: IncidentId, note?: string) => Promise<boolean>) | undefined;
   readonly onMessageContextMenu?: ((pos: ContextMenuPoint, req: MessageContextMenuRequest) => void) | undefined;
 }

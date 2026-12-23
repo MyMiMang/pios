@@ -158,6 +158,9 @@ test("demo stale actions refuse to change the model, rerun the task, or respond 
   await assert.rejects(transport.coordination.ownerRetryTask(task.id, { selection }), error =>
     error instanceof ConsoleApiError && error.reason === "task_already_passed" && error.needsRefresh
       && reasons.task_already_passed.test(error.userMessage));
+  await assert.rejects(transport.coordination.ownerRetryTask(task.id, { incidentId: incident.id, selection }), error =>
+    error instanceof ConsoleApiError && error.reason === "incident_already_resolved" && error.needsRefresh
+      && /任务已通过验收.*自动关闭.*未切换模型、未重跑任务/.test(error.userMessage));
   await assert.rejects(transport.coordination.ownerResolveIncident(incident.id), error =>
     error instanceof ConsoleApiError && error.reason === "incident_already_resolved"
       && /已通过验收.*自动关闭/.test(error.userMessage));

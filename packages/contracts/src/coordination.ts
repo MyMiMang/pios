@@ -82,7 +82,7 @@ export type CoordinationCommand =
   | { kind: "async_task.cancel"; id: string }
   | { kind: "diagnosis.list"; limit?: number }
   | { kind: "diagnosis.review"; id: string; status: "reviewed" | "dismissed" }
-  | { kind: "task.owner.retry"; taskId: TaskId; selection?: ModelPick; note?: string }
+  | { kind: "task.owner.retry"; taskId: TaskId; incidentId?: IncidentId; selection?: ModelPick; note?: string }
   | { kind: "incident.owner.resolve"; incidentId: IncidentId; note?: string }
   | Readonly<{ kind: "worktree.list"; missionId?: MissionId }>
   | Readonly<{ kind: "worktree.diff"; taskId: TaskId; maxDiffBytes?: number }>

@@ -257,6 +257,11 @@ test("真实 IPC 晚点点击读到失效原因且不改模型、不重排或新
         assert.match(result.detail ?? "", /此卡片已自动关闭/);
         assert((result.detail ?? "").endsWith(selection ? "未切换模型、未重跑任务。" : "未重跑任务。"));
       }
+      const bound = await call({ kind: "task.owner.retry", taskId: c.task.id, incidentId: c.item.id, selection: engineer });
+      assert(!bound.ok);
+      assert.equal(bound.reason, "incident_already_resolved");
+      assert.match(bound.detail ?? "", c.detail);
+      assert.match(bound.detail ?? "", /此卡片已自动关闭；未切换模型、未重跑任务/);
       const resolution = await call({ kind: "incident.owner.resolve", incidentId: c.item.id });
       assert(!resolution.ok);
       assert.equal(resolution.reason, "incident_already_resolved");
@@ -272,5 +277,43 @@ test("真实 IPC 晚点点击读到失效原因且不改模型、不重排或新
       assert.match(result.detail ?? "", detail);
     }
     assert.deepEqual(snapshot(read), before);
+  } finally { read.close(); await host.close(); }
+});
+
+test("旧卡在项目恢复且任务再次失败后仍拒绝重试；有效新卡不受影响", async t => {
+  const { store: s, f } = harness(t);
+  const p = project(s, "恢复后再次失败");
+  const old = ownerIncident(s, p.head.id);
+  s.failRun(p.head.id, "missing_delivery");
+  s.pauseMission(p.root.id, p.root.epoch);
+  const cancelled = s.cancelMission(p.root.id, s.getMission(p.root.id).epoch);
+  const restored = s.restoreMission(p.root.id, cancelled.epoch);
+  const retried = s.ownerRetryTask(p.parent.id);
+  const attempt = start(s, restored, retried);
+  const current = ownerIncident(s, attempt.id);
+  s.failRun(attempt.id, "missing_delivery");
+  const dbPath = s.db.location();
+  assert(dbPath);
+  s.close();
+  const host = await startHost(f, {}, { recall: async () => [] });
+  const read = new DatabaseSync(dbPath, { readOnly: true });
+  const snapshot = () => ({
+    roles: read.prepare("SELECT id,profile_head FROM roles ORDER BY id").all(),
+    tasks: read.prepare("SELECT id,state,rev FROM tasks ORDER BY id").all(),
+    runs: read.prepare("SELECT id,state FROM runs ORDER BY id").all(),
+    incidents: read.prepare("SELECT id,state FROM incidents ORDER BY id").all(),
+  });
+  try {
+    const call = commandClient(host.bootstrap);
+    const before = snapshot();
+    for (const selection of [undefined, engineer]) {
+      const rejected = await call({ kind: "task.owner.retry", taskId: p.parent.id, incidentId: old.id, ...(selection ? { selection } : {}) });
+      assert(!rejected.ok);
+      assert.equal(rejected.reason, "incident_already_resolved");
+      assert.match(rejected.detail ?? "", /所属项目已取消，此卡片已自动关闭.*未重跑任务/);
+    }
+    assert.deepEqual(snapshot(), before);
+    const accepted = await call({ kind: "task.owner.retry", taskId: p.parent.id, incidentId: current.id });
+    assert(accepted.ok, JSON.stringify(accepted));
   } finally { read.close(); await host.close(); }
 });

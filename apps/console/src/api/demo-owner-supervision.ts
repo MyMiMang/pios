@@ -82,7 +82,7 @@ function rejectRetry(
 export function demoOwnerRetryTask(
   proj: ConsoleProjection,
   taskId: TaskId,
-  opts?: { readonly selection?: ModelPick; readonly note?: string },
+  opts?: { readonly incidentId?: IncidentId; readonly selection?: ModelPick; readonly note?: string },
 ): Readonly<{ task: Task; role: RoleView | null }> {
   const found = findDemoTask(proj, taskId);
   if (!found) {
@@ -91,6 +91,12 @@ export function demoOwnerRetryTask(
   const { task: existing, tree } = found;
   const switching = opts?.selection !== undefined;
   const closed = "，此卡片已自动关闭";
+  if (opts?.incidentId !== undefined) {
+    const item = findDemoIncident(proj, opts.incidentId)?.incident;
+    if (!item || item.taskId !== taskId || item.escalatedTo !== "owner") throw new ConsoleApiError("bad_request", "owner_retry");
+    if (item.state === "resolved") rejectRetry("incident_already_resolved",
+      item.resolutionNote?.trim().replace(/[。！!]+$/, "") || "这张异常工单已关闭", switching);
+  }
 
   const hasUnresolved = proj.unresolvedEffects.some(u =>
     u.missionId === existing.missionId

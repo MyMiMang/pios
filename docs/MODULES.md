@@ -538,4 +538,8 @@ M12b 的状态、参数、密钥处理和倒退进度展示见 [交接](HANDOFF.
 | 路径 | 责任 |
 |---|---|
 | `packages/company/src/{incidents,approvals,services}.ts` | 以终态或审批绑定证据关闭过期卡；不关闭含未核查外部操作的异常工单。独立提交历史修复并留存原因与时间；未用授权的原批准备注保持封存。 |
-| `test/stale-card-reconciliation.test.ts` | 终态、替代路径、恢复、历史读修复、有效卡不受影响及真实 IPC 晚点点击零重试副作用的离线回归。 |
+| `apps/console/src/api/ipc-error-reasons.ts` | 将共享错误原因转为人话；优先保留宿主提供的安全说明，并标记需要刷新卡片的过期状态。 |
+| `apps/console/src/api/supervision-history.ts` | 汇总、去重当前及已结束项目的卡片历史；从审批审计事件读取关闭原因与时间，不用到期或消费时间代替。 |
+| `apps/console/src/api/demo-owner-supervision.ts` | 离线演示中模拟具体的关闭、重试拒绝原因；拒绝后不改变模型或执行数据。 |
+| `apps/console/src/components/ClosedCardsHistoryDisclosure.tsx` | 「现场」的可折叠关闭历史入口；保留原摘要、关闭原因及时间，与待处理卡片分开。 |
+| `test/stale-card-reconciliation.test.ts`、`test/console-stale-cards-and-retry-errors.test.ts` | 终态、替代路径、恢复、历史读修复、有效卡不受影响、历史投影及真实 IPC 晚点点击零重试副作用的离线回归。 |

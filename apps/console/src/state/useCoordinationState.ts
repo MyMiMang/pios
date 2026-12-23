@@ -383,7 +383,7 @@ export function useCoordinationState({
 
   const ownerRetryTask = useCallback(async (
     taskId: TaskId,
-    opts?: { readonly selection?: ModelPick; readonly note?: string },
+    opts?: { readonly incidentId?: IncidentId; readonly selection?: ModelPick; readonly note?: string },
   ): Promise<boolean> => {
     if (!coord || !initialized) return false;
     setEscalationBusyId(taskId);

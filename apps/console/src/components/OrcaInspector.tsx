@@ -88,7 +88,7 @@ interface OrcaInspectorProps {
   readonly onSelectBrainModel: (pick: ModelPick) => void;
   readonly onSelectRoleModel: (roleId: RoleId, pick: ModelPick) => void;
   readonly onSetDepartmentWorkspace?: ((deptId: DepartmentId, path?: string | null) => Promise<ActionResult<DepartmentWorkspaceEntry>>) | undefined;
-  readonly onOwnerRetryTask?: ((taskId: TaskId, opts?: { readonly selection?: ModelPick; readonly note?: string }) => Promise<boolean>) | undefined;
+  readonly onOwnerRetryTask?: ((taskId: TaskId, opts?: { readonly incidentId?: IncidentId; readonly selection?: ModelPick; readonly note?: string }) => Promise<boolean>) | undefined;
   readonly onOwnerResolveIncident?: ((incidentId: IncidentId, note?: string) => Promise<boolean>) | undefined;
   readonly onOpenCreateDept: () => void;
   readonly onOpenEditDept?: ((deptId: DepartmentId) => void) | undefined;
