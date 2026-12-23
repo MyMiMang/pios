@@ -249,13 +249,10 @@ export function createCoordinationHandlers(
       case "diagnosis.review":
         return store.reviewDiagnosis(c.id, c.status);
       case "task.owner.retry": {
-        if (c.selection !== undefined) {
-          if (!c.selection || typeof c.selection !== "object" || Array.isArray(c.selection)) {
-            throw new CompanyError("bad_request", "Invalid model selection");
-          }
-          requireTools(runtime, c.selection);
+        if (c.selection !== undefined && (!c.selection || typeof c.selection !== "object" || Array.isArray(c.selection))) {
+          throw new CompanyError("bad_request", "Invalid model selection");
         }
-        const retried = store.ownerSwitchModelAndRetry(c.taskId, c.selection, c.note);
+        const retried = store.ownerSwitchModelAndRetry(c.taskId, c.selection, c.note, pick => requireTools(runtime, pick));
         host.scheduleMission(retried.task.missionId);
         return retried;
       }

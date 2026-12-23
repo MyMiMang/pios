@@ -123,7 +123,7 @@ export function failRun(l: Ledger, runId: RunId, reasonKey: string, incident?: I
     target_id=(SELECT target_id FROM runs WHERE id=?) AND attempt=? AND target_rev=? AND mission_epoch IS ? AND state='failed'`,
   r.target.kind, runId, r.attempt - 1, r.targetRev, r.missionEpoch);
   const streak = prev?.failure_key === cause ? num(prev, "consecutive_failures") + 1 : 1;
-  cancelRunCards(l, runId);
+  cancelRunCards(l, runId, "approval_run_ended");
   change(l, "UPDATE runs SET state='failed',failure_key=?,consecutive_failures=? WHERE id=? AND state=?", cause, streak, runId, state);
   clearHeartbeat(l, runId);
   if (t) change(l, "UPDATE tasks SET state='failed' WHERE id=? AND state='running'", t.id);
@@ -148,7 +148,7 @@ export function failRun(l: Ledger, runId: RunId, reasonKey: string, incident?: I
 }
 
 export function succeed(l: Ledger, r: Run) {
-  cancelRunCards(l, r.id);
+  cancelRunCards(l, r.id, "approval_run_ended");
   clearHeartbeat(l, r.id);
   closeRunIncidents(l, r.id, "approval_timeout", "执行已结束");
   change(l, "UPDATE runs SET state='succeeded' WHERE id=? AND state='running'", r.id);

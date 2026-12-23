@@ -1,3 +1,4 @@
+import { closeStaleMissionIncidents } from "./incidents.ts";
 import type { DrainHandle, MissionId, PauseResult, Run, RunId, TaskId } from "../../contracts/src/index.ts";
 import { currentRun } from "./access.ts";
 import { cancelRootCards, cancelRunCards } from "./approvals.ts";
@@ -33,7 +34,7 @@ export function pauseMission(l: Ledger, missionId: MissionId, expectedEpoch: num
   change(l, `UPDATE missions SET control_state=?,epoch=epoch+1,rev=rev+1
     WHERE id=? AND control_state='active' AND epoch=?`, state, missionId, expectedEpoch);
   closeBrowsers(l, missionId);
-  cancelRootCards(l, missionId);
+  cancelRootCards(l, missionId, "approval_binding_changed");
   clearQueue(l, missionId);
   const draining: DrainHandle[] = live.map(r => {
     const { id, execSessionId, workspace, targetRev, missionEpoch } = r;
@@ -113,7 +114,7 @@ export function cancelMission(l: Ledger, missionId: MissionId, expectedEpoch: nu
   change(l, `UPDATE missions SET control_state='cancelled',epoch=epoch+1,rev=rev+1
     WHERE id=? AND control_state IN ('paused','active') AND epoch=?`, missionId, expectedEpoch);
   closeBrowsers(l, missionId);
-  cancelRootCards(l, missionId);
+  cancelRootCards(l, missionId, "approval_mission_ended");
   clearQueue(l, missionId);
   const cancelledTaskIds: TaskId[] = [];
   const epoch = root.epoch + 1;
@@ -124,6 +125,7 @@ export function cancelMission(l: Ledger, missionId: MissionId, expectedEpoch: nu
       { cascade: true, previousState: t.state, missionEpoch: epoch });
     cancelledTaskIds.push(t.id);
   }
+  closeStaleMissionIncidents(l, missionId, "mission_cancelled");
   emit(l, "mission", root.id, root.rev + 1, "mission.cancelled", "项目已取消", root.id,
     { epoch, previousControlState: root.controlState, cancelledTaskIds });
   return mission(l, root.id);
@@ -288,7 +290,7 @@ export function interruptForShutdown(l: Ledger, stopping: readonly { runId: RunI
       continue;
     }
     if (!["queued", "running", "waiting_approval"].includes(current.state)) continue;
-    cancelRunCards(l, r.id);
+    cancelRunCards(l, r.id, "approval_run_ended");
     settleInterruptedTool(l, r.id);
     guardConfirmedEffects(l, r, retained?.confirmed ?? []);
     change(l, "UPDATE runs SET state='cancelled' WHERE id=? AND state=?", r.id, r.state);

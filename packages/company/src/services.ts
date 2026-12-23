@@ -12,14 +12,14 @@ import { departmentMemoryScope, listDepartmentMemories, rememberDepartmentMemory
 import { ownerCancelTask, ownerResolveIncident, ownerRetryTask, ownerSwitchModelAndRetry } from "./owner-supervision.ts";
 import { routeStanding } from "./route-standing.ts";
 import type { ApprovalRequest, DepartmentId, LearningPolicy, MessageInput, MissionId, RunId, RunInput, TaskId } from "../../contracts/src/index.ts";
-import { consumeApproval, createApproval, expireDue, respondApproval } from "./approvals.ts";
+import { consumeApproval, createApproval, expireDue, hasStaleApprovals, reconcileStaleApprovals, respondApproval } from "./approvals.ts";
 import { exportArtifact, metadata, readArtifactSegment, reviseDeliverable, submitArtifact, verifyArtifact } from "./artifacts.ts";
 import {
   assertRecoveryReplaySafe, beginRecoveryEffect, cancelMission, confirmEffects, finishRecoveryEffect, interruptForShutdown,
   markRecoveryTracking, markRunDrained, pauseMission, restoreMission, resumeMission,
 } from "./control.ts";
 import { clearHeartbeat, escalateIncident, listActiveHeartbeats, listIncidents, notifyIncidents, openIncident,
-  pendingIncidentIds, recordHeartbeat, resolveIncident } from "./incidents.ts";
+  hasStaleIncidents, pendingIncidentIds, reconcileStaleIncidents, recordHeartbeat, resolveIncident } from "./incidents.ts";
 import { learningLedger } from "./learning-ledger.ts";
 import { expireTrials } from "./trials.ts";
 import { hasRunningInSegment, hasSegment, receive, selectSegment, submitMessage, turnPage } from "./inbox.ts";
@@ -44,6 +44,16 @@ function startRun(l: Ledger, request: RunInput) {
   return dispatchRun(l, queueRun(l, request).id);
 }
 
+/** Repair historical cards in a separate commit so a rejected late click cannot undo the repair. */
+function reconcileStaleCards(l: Ledger) {
+  const incidents = hasStaleIncidents(l);
+  const approvals = hasStaleApprovals(l);
+  if (incidents || approvals) write(l, () => {
+    if (incidents) reconcileStaleIncidents(l);
+    if (approvals) reconcileStaleApprovals(l);
+  });
+}
+
 /** Local host surface, not a remote method dispatcher. Identity and owner-only commands stay at the host. */
 export function services(base: Ledger) {
   const listeners = new Set<() => void>();
@@ -56,6 +66,7 @@ export function services(base: Ledger) {
     return (...args: A): R => {
       requireThat(l.db.isOpen && !l.db.isTransaction, "Store closed or reentrant");
       expireDue(l);
+      reconcileStaleCards(l);
       const work = () => op(l, ...args);
       if (mode === "file") return work(); // owns rollback for the file AND the SQLite commit
       return mode === "query" ? read(l, work) : write(l, work);

@@ -532,3 +532,10 @@ M12b 的状态、参数、密钥处理和倒退进度展示见 [交接](HANDOFF.
 | `LICENSE`、`NOTICE`、`README.md`、`CONTRIBUTING.md`、`SECURITY.md`、`.github/{ISSUE_TEMPLATE/*,PULL_REQUEST_TEMPLATE.md}`、`docs/{MINISKYDIVE_UPGRADE_SOP,SUPERVISOR_HANDOFF,THIRD_PARTY_AND_PROVENANCE}.md` | Apache-2.0 许可与完整三方署名、面向外部用户的 README（诚实披露 macOS 完整 vs Windows 预览与未公证安装说明）、社区模板、6 步 MiniSkydive 跟升 SOP、本机路径脱敏与三方来源边界补录 |
 | `.github/workflows/ci.yml`、`scripts/check-secrets.mjs`、`docs/OPEN_SOURCE_AUDIT_REPORT.md`、`test/check-secrets.test.ts` | GitHub Actions 门禁（`secrets-audit` + `macos-gate` + 非阻塞 `windows-preview`，全固定 SHA）、零依赖密钥与个人路径扫描器（精确行 SHA-256 指纹白名单，禁宽免文档）、全历史 152 提交安全体检报告 |
 | `scripts/{stage-desktop,check-static}.mjs`、`test/{host-guardrail,miniskydive-install,miniskydive-adapter,learning-gates,tools-gates}.test.ts` | 单点总装登记 8 个 Phase 1 运行资源；静态门禁纳入 `LICENSE`/`NOTICE` 必检、`packages/tools/src/` macOS 专属 API 禁令与 `check-secrets` 工作区扫描；补齐跨平台护栏、钉版安装与受控 MCP 离线回归 |
+
+## 老板待处理卡片自动退场
+
+| 路径 | 责任 |
+|---|---|
+| `packages/company/src/{incidents,approvals,services}.ts` | 以终态或审批绑定证据关闭过期卡；不关闭含未核查外部操作的异常工单。独立提交历史修复并留存原因与时间；未用授权的原批准备注保持封存。 |
+| `test/stale-card-reconciliation.test.ts` | 终态、替代路径、恢复、历史读修复、有效卡不受影响及真实 IPC 晚点点击零重试副作用的离线回归。 |

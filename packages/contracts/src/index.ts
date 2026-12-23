@@ -3,7 +3,7 @@ export * from "./organization.ts";
 export * from "./work.ts";
 export * from "./incidents.ts";
 export * from "./learning.ts";
-export * from "./ipc.ts";
+export * from "./ipc.ts"; // Includes IpcErrorReason for command callers.
 export * from "./commands.ts";
 export * from "./views.ts";
 

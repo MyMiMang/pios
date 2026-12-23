@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync, SQLInputValue, SQLOutputValue } from "node:sqlite";
-import type { CompanyEventEnvelope, ErrorCode, Id, MissionId } from "../../contracts/src/index.ts";
+import type { CompanyEventEnvelope, ErrorCode, IpcErrorReason, Id, MissionId } from "../../contracts/src/index.ts";
 import type { ArtifactStorage } from "../../platform/src/index.ts";
 
 export type Row = Record<string, SQLOutputValue>;
@@ -8,10 +8,12 @@ export type Ledger = Readonly<{ db: DatabaseSync; clock: () => number; storage: 
 
 export class CompanyError extends Error {
   readonly code: ErrorCode;
-  constructor(code: ErrorCode, message: string) {
+  readonly presentation: Readonly<{ reason?: IpcErrorReason; userDetail?: string }> | undefined;
+  constructor(code: ErrorCode, message: string, presentation?: Readonly<{ reason?: IpcErrorReason; userDetail?: string }>) {
     super(message);
     this.name = "CompanyError";
     this.code = code;
+    this.presentation = presentation;
   }
 }
 export function requireThat(value: unknown, message: string, code: ErrorCode = "conflict"): asserts value {

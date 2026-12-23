@@ -156,7 +156,7 @@ test("改规矩作废仍在等的提问，退出等待后继续执行，但旧�
   const previous = await card("规则更换");
   ok(await call({ kind: "rule.put", expectedRulesEpoch: 1, companyKind: "verified", title: "资料", content: "版面默认浅色" }));
   assert.deepEqual(await call({ kind: "decision.respond", response: { ...binding(previous), decision: "answer", answer: "蓝色" } }),
-    { ok: false, code: "conflict" });
+    { ok: false, code: "conflict", reason: "approval_binding_changed", detail: "任务、项目或规矩版本已变，这张审批卡已失效。" });
   await done("规则更换");
   assert(released);
 });

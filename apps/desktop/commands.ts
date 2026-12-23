@@ -409,7 +409,11 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
   return async (input: unknown, signal?: AbortSignal): Promise<IpcResult<unknown>> => {
     try { return { ok: true, value: await execute(decode(input), signal) }; }
     catch (error) {
-      if (error instanceof CompanyError || error instanceof RuntimeError || error instanceof ToolError ||
+      if (error instanceof CompanyError) {
+        const { reason, userDetail } = error.presentation ?? {};
+        return { ok: false, code: error.code, ...(reason ? { reason } : {}), ...(userDetail ? { detail: userDetail } : {}) };
+      }
+      if (error instanceof RuntimeError || error instanceof ToolError ||
         error instanceof ImportError || error instanceof DesktopError) return { ok: false, code: error.code };
       return { ok: false, code: error instanceof TypeError ? "bad_request" : "unavailable" };
     }

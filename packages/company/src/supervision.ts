@@ -1,6 +1,7 @@
+import { cancelTaskCards } from "./approvals.ts";
 import type { ModelPick, RoleId, RunId, Task, TaskId } from "../../contracts/src/index.ts";
 import { currentRun } from "./access.ts";
-import { closeIncident, closeTaskIncidents, isOwnerBlockedIncident, isOwnerFailure, isSoftIncident, listIncidents } from "./incidents.ts";
+import { closeIncident, closeStaleTaskIncidents, closeTaskIncidents, isOwnerBlockedIncident, isOwnerFailure, isSoftIncident, listIncidents } from "./incidents.ts";
 import { all, change, denyUnless, emit, find, now, num, optional, requireThat, str, type Ledger } from "./ledger.ts";
 import { publishRoleModelRoute } from "./organization.ts";
 import { department, role, task } from "./records.ts";
@@ -106,7 +107,8 @@ export function cancelTaskBranch(l: Ledger, t: Task, note: string, audit: Record
   for (const child of [...children, t]) {
     cancelTaskQueue(l, child.id);
     change(l, "UPDATE tasks SET state='cancelled',rev=rev+1,review_note=? WHERE id=? AND rev=?", note, child.id, child.rev);
-    closeTaskIncidents(l, child.id, note);
+    closeStaleTaskIncidents(l, child.id, "task_already_cancelled");
+    cancelTaskCards(l, child.id, "approval_task_cancelled");
     emit(l, "task", child.id, child.rev + 1, "task.cancelled", audit.by === "owner" ? "老板已取消任务" : "上级已取消任务",
       t.missionId, { ...audit, previousState: child.state });
   }

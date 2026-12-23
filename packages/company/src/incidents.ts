@@ -1,6 +1,6 @@
 import {
   INCIDENT_KINDS, INCIDENT_SEVERITIES, RUN_PHASES, type IncidentDetail, type IncidentEscalationTarget,
-  type IncidentId, type IncidentKind, type IncidentQuery, type IncidentRecord, type IncidentSeverity,
+  type CompanyEventEnvelope, type IncidentId, type IncidentKind, type IncidentQuery, type IncidentRecord, type IncidentSeverity,
   type MissionId, type Run, type RunHeartbeatRecord, type RunId, type RunPhase, type Task, type TaskId,
 } from "../../contracts/src/index.ts";
 import { currentRun } from "./access.ts";
@@ -24,7 +24,7 @@ function incidentRow(row: Row): IncidentRecord {
     resolvedAt: row.resolved_at === null ? null : num(row, "resolved_at"),
   };
 }
-function incident(l: Ledger, incidentId: IncidentId) {
+export function incident(l: Ledger, incidentId: IncidentId) {
   return incidentRow(one(l, "SELECT * FROM incidents WHERE id=?", incidentId));
 }
 
@@ -97,17 +97,78 @@ function authorizedIncident(l: Ledger, actorId: RunId, incidentId: IncidentId) {
   return { actor, item };
 }
 
-function transition(l: Ledger, item: IncidentRecord, name: string, summary: string, payload: Record<string, string>) {
+function transition(l: Ledger, item: IncidentRecord, name: string, summary: string, payload: CompanyEventEnvelope["payload"]) {
   const row = one(l, "SELECT MAX(entity_rev) AS rev FROM events WHERE entity_type='incident' AND entity_id=?", item.id);
   emit(l, "incident", item.id, num(row, "rev") + 1, name, summary, item.missionId, payload);
 }
 
-export function closeIncident(l: Ledger, item: IncidentRecord, note: string | null, audit: Record<string, string> = {}) {
-  const at = now(l);
+export function closeIncident(l: Ledger, item: IncidentRecord, note: string | null, audit: CompanyEventEnvelope["payload"] = {}, at = now(l)) {
   change(l, "UPDATE incidents SET state='resolved',resolution_note=?,updated_at=?,resolved_at=? WHERE id=? AND state!='resolved'",
     note, at, at, item.id);
   transition(l, item, "incident.resolved", "异常工单已关闭", audit);
   return incident(l, item.id);
+}
+
+const terminalReasons = {
+  task_already_passed: "对应任务已通过验收",
+  task_already_cancelled: "对应任务已取消",
+  task_superseded: "对应任务已由其他路径交付完成并自动取消",
+  mission_completed: "所属项目已完成交付",
+  mission_cancelled: "所属项目已取消",
+} as const;
+type TerminalReason = keyof typeof terminalReasons;
+
+export function autoIncidentClosureText(l: Ledger, item: IncidentRecord) {
+  const audit = find(l, `SELECT json_extract(payload_json,'$.reasonCode') AS reason FROM events
+    WHERE mission_id IS ? AND entity_type='incident' AND entity_id=? AND kind='incident.resolved'
+      AND json_extract(payload_json,'$.autoClosed')=1 ORDER BY seq DESC LIMIT 1`, item.missionId, item.id);
+  const reason = audit?.reason;
+  return typeof reason === "string" && Object.hasOwn(terminalReasons, reason) ? terminalReasons[reason as TerminalReason] : null;
+}
+
+function autoCloseIncident(l: Ledger, item: IncidentRecord, reason: TerminalReason, at: number) {
+  closeIncident(l, item, `${terminalReasons[reason]}，系统自动关闭此过期异常工单`,
+    { by: "system", autoClosed: true, reasonCode: reason, taskId: item.taskId, closedAt: at }, at);
+}
+function autoCloseIncidents(l: Ledger, rows: Row[], reason: TerminalReason) {
+  const at = now(l);
+  for (const row of rows) autoCloseIncident(l, incidentRow(row), reason, at);
+}
+
+const closableIncidents = `FROM incidents i JOIN runs r ON r.id=i.run_id
+  WHERE i.state!='resolved' AND NOT (i.kind='unknown_effects' AND json_array_length(r.pending_unknown_effects_json)>0)`;
+
+export function closeStaleTaskIncidents(l: Ledger, taskId: TaskId, reason: TerminalReason) {
+  autoCloseIncidents(l, all(l, `SELECT i.* ${closableIncidents} AND i.task_id=?`, taskId), reason);
+}
+export function closeStaleMissionIncidents(l: Ledger, missionId: MissionId, reason: TerminalReason) {
+  autoCloseIncidents(l, all(l, `SELECT i.* ${closableIncidents} AND i.mission_id=?`, missionId), reason);
+}
+
+// A cancelled task is superseded only if the current revision records that exact transition.
+const supersededEvidence = `SELECT 1 FROM events e WHERE e.mission_id=t.mission_id AND e.entity_type='task' AND e.entity_id=t.id
+  AND e.entity_rev=t.rev AND e.kind='task.cancelled' AND json_extract(e.payload_json,'$.reason')='superseded'`;
+export function wasSuperseded(l: Ledger, taskId: TaskId) {
+  return !!find(l, `SELECT 1 FROM tasks t WHERE t.id=? AND t.state='cancelled' AND EXISTS (${supersededEvidence})`, taskId);
+}
+const staleIncidents = `${closableIncidents} AND (
+  EXISTS (SELECT 1 FROM tasks t WHERE t.id=i.task_id AND t.state IN ('passed','cancelled')) OR
+  EXISTS (SELECT 1 FROM missions m WHERE m.id=i.mission_id AND m.control_state IN ('completed','cancelled')))`;
+export function hasStaleIncidents(l: Ledger) {
+  return !!find(l, `SELECT 1 ${staleIncidents} LIMIT 1`);
+}
+export function reconcileStaleIncidents(l: Ledger) {
+  const at = now(l);
+  const rows = all(l, `SELECT i.* ${staleIncidents}`);
+  for (const row of rows) {
+    const item = incidentRow(row);
+    const t = item.taskId ? task(l, item.taskId) : null;
+    const state = item.missionId ? mission(l, item.missionId).controlState : null;
+    const reason = t?.state === "passed" ? "task_already_passed" :
+      t?.state === "cancelled" && wasSuperseded(l, t.id) ? "task_superseded" :
+      state === "completed" ? "mission_completed" : state === "cancelled" ? "mission_cancelled" : "task_already_cancelled";
+    autoCloseIncident(l, item, reason, at);
+  }
 }
 
 export function resolveIncident(l: Ledger, actorId: RunId, incidentId: IncidentId, note?: string) {

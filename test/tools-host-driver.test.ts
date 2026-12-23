@@ -396,7 +396,7 @@ test("生产入口使用认证命令，老板开启不拉进程，等单次确�
     assert.equal(trace(root).filter(x => x.verb === "click").length, name === "one" ? 0 : 1);
     await h.approve(card);
     assert.deepEqual(await h.call({ kind: "decision.respond", response: { ...binding(card), decision: "approve" } }),
-      { ok: false, code: "conflict" });
+      { ok: false, code: "conflict", reason: "approval_already_settled", detail: "这张审批卡已处理，不需要再操作。" });
     await h.done(name);
     if (name === "one") {
       await update(false);

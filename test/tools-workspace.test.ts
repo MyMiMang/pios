@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { CompanyError } from "@pios/company";
 import { test } from "node:test";
 import {
   existsSync, linkSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync,
@@ -27,7 +28,8 @@ test("工作区：中文分片不割裂，目录/差异只读，替换需单次�
   const result = await firstWrite;
   assert.equal(result.backup, null);
   assert.equal(readFileSync(file, "utf8"), content);
-  assert.throws(() => h.s.respondApproval({ ...binding(card), decision: "approve" }), /stale/);
+  assert.throws(() => h.s.respondApproval({ ...binding(card), decision: "approve" }), (error: unknown) =>
+      error instanceof CompanyError && error.code === "conflict" && error.presentation?.reason === "approval_already_settled");
   assert.equal((await a.call("workspace.read", { path: "report.txt", limit: 4 })).content, "很");
   assert.deepEqual(await a.call("workspace.read", { path: "report.txt", limit: 2 }),
     { content: "", returnedBytes: 0, size: Buffer.byteLength(content), truncated: true, hash: null });
