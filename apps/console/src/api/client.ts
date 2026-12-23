@@ -123,6 +123,7 @@ export function createHostTransport(
     await Promise.allSettled(
       snapshot.missions.map(async m => {
         nextTrees[m.id] = await callBusiness({ kind: "mission.tree", missionId: m.id });
+        delete completedTrees[m.id];
       }),
     );
     missionTrees = nextTrees;
@@ -503,6 +504,11 @@ export function createHostTransport(
     },
     async cancelMission(missionId: MissionId, expectedEpoch: number) {
       await callBusiness({ kind: "mission.cancel", missionId, expectedEpoch });
+      return syncAll();
+    },
+    async restoreMission(missionId: MissionId, expectedEpoch: number, note?: string) {
+      await callBusiness({ kind: "mission.restore", missionId, expectedEpoch, ...(note ? { note } : {}) });
+      selfHealHydrated = false;
       return syncAll();
     },
     ...createHostLearning({

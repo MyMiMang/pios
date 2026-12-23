@@ -31,9 +31,11 @@ function summarizeTaskCount(
   if (!supervision || supervision.tasks.length === 0) return null;
   const leaves = supervision.tasks.filter(t => t.depth === 2);
   const chosen = leaves.length > 0 ? leaves : supervision.tasks;
+  const effective = chosen.filter(t => t.state !== "cancelled");
+  if (effective.length === 0) return null;
   return {
-    done: chosen.filter(t => t.state === "passed").length,
-    total: chosen.length,
+    done: effective.filter(t => t.state === "passed").length,
+    total: effective.length,
   };
 }
 
@@ -52,6 +54,7 @@ interface ChatMissionProgressCardProps {
   readonly onPauseMission: (id: MissionId) => void;
   readonly onResumeMission: (id: MissionId) => void;
   readonly onCancelMission: (id: MissionId) => void;
+  readonly onRestoreMission?: ((id: MissionId) => void) | undefined;
   readonly onSetReplyMission: (id: MissionId) => void;
 }
 
@@ -70,6 +73,7 @@ export function ChatMissionProgressCard({
   onPauseMission,
   onResumeMission,
   onCancelMission,
+  onRestoreMission,
   onSetReplyMission,
 }: ChatMissionProgressCardProps) {
   const isPausing = mission.controlState === "pausing";
@@ -166,15 +170,29 @@ export function ChatMissionProgressCard({
                   type="button"
                   className="btn btn-sm btn-danger-ghost"
                   disabled={hasUnresolved}
+                  title="取消整个项目"
                   onClick={() => onCancelMission(mission.id)}
                 >
                   取消
                 </button>
               )}
             </>
-          ) : !isCancelled ? (
+          ) : isCancelled ? (
+            onRestoreMission ? (
+              <button
+                type="button"
+                className="btn btn-sm btn-soft"
+                data-restore-mission={mission.id}
+                disabled={hasUnresolved}
+                title={hasUnresolved ? "请先核实未确认的外部操作结果" : "恢复已取消的项目"}
+                onClick={() => onRestoreMission(mission.id)}
+              >
+                恢复项目
+              </button>
+            ) : null
+          ) : (
             <button type="button" className="btn btn-sm btn-ghost" onClick={() => onPauseMission(mission.id)}>暂停</button>
-          ) : null}
+          )}
         </div>
       </div>
 

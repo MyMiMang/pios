@@ -96,6 +96,14 @@ export function classifySelfHealEvent(event: SelfHealEventLike): SelfHealSignal 
       return makeSignal("head_assisted", event, "组长已调整本组推进排程");
     case "scope.auto_approved":
       return makeSignal("head_assisted", event, "系统已原地放行无冲突目录权限");
+    case "mission.restored":
+      return makeSignal("self_healing", event, "项目已从误取消中恢复，正重新衔接推进");
+    case "task.restored":
+      return makeSignal("self_healing", event, "已恢复被连带取消的子任务，等待重新调度");
+    case "task.cancelled":
+      return readStringField(payload, "reason") === "superseded"
+        ? makeSignal("self_healing", event, "系统已收敛被新任务取代的过期子任务")
+        : null;
     case "run.self_heal_exhausted":
       return makeSignal("owner_required", event, "自动自愈次数已达上限，需老板拍板");
     default:
@@ -179,20 +187,37 @@ export function pickLatestSelfHealSignal(
   return latest;
 }
 
+function isRestoredAfterCancel(
+  latest: SelfHealSignal | null,
+  recentEvents?: readonly SelfHealEventLike[],
+): boolean {
+  if (latest?.eventKind === "mission.restored") return true;
+  if (!recentEvents || recentEvents.length === 0) return false;
+  let restored = false;
+  for (const ev of recentEvents) {
+    if (ev.kind === "mission.restored") restored = true;
+    else if (isClearingTerminalEvent(ev.kind)) restored = false;
+  }
+  return restored;
+}
+
 /**
  * 推导项目/任务级轻量执行健康胶囊：
  * 优先级：需老板拍板 > 自动自愈中 > 组长已自助推进 > null。
- * 终态（completed / cancelled）除存在未核实未知副作用外不再误报。
+ * 终态（completed / cancelled）除存在未核实未知副作用或刚收到 mission.restored 外不再误报。
  */
 export function resolveExecutionHealthBadge(
   input: ExecutionHealthInput,
 ): ExecutionHealthBadge | null {
-  const isTerminal = input.missionState === "completed" || input.missionState === "cancelled";
-  const isActive = input.missionState === "active";
   const ownerCount = Math.max(0, input.ownerEscalatedCount ?? 0);
   const latest = input.latestSignal !== undefined
     ? input.latestSignal
     : (input.recentEvents ? pickLatestSelfHealSignal(input.recentEvents) : null);
+  const restoredAfterCancel = input.missionState === "cancelled"
+    && isRestoredAfterCancel(latest, input.recentEvents);
+  const isTerminal = input.missionState === "completed"
+    || (input.missionState === "cancelled" && !restoredAfterCancel);
+  const isActive = input.missionState === "active" || restoredAfterCancel;
 
   if (input.hasUnresolved) {
     return {

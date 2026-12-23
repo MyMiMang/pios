@@ -166,50 +166,63 @@ export function MissionSupervisionSection({
 }) {
   const leafTasks = summary.tasks.filter(t => t.depth === 2);
   const activeHeadTasks = summary.tasks.filter(
-    t => t.depth === 1 && (t.latestHeartbeat !== null || t.activeIncidentCount > 0),
+    t => t.depth === 1 && t.state !== "cancelled" && (t.latestHeartbeat !== null || t.activeIncidentCount > 0),
   );
-  const displayTasks = leafTasks.length > 0 ? [...activeHeadTasks, ...leafTasks] : summary.tasks;
-  if (displayTasks.length === 0 && summary.activeIncidents.length === 0) {
+  const candidateTasks = leafTasks.length > 0 ? [...activeHeadTasks, ...leafTasks] : summary.tasks;
+  const activeTasks = candidateTasks.filter(t => t.state !== "cancelled");
+  const cancelledTasks = candidateTasks.filter(t => t.state === "cancelled");
+  if (activeTasks.length === 0 && cancelledTasks.length === 0 && summary.activeIncidents.length === 0) {
     return null;
   }
 
+  const renderTaskRow = (task: TaskSupervisionItem) => (
+    <div
+      key={task.taskId}
+      className="sup-task-row"
+      data-supervision-task={task.taskId}
+      data-effective-owner={task.owner.roleId}
+    >
+      <div className="sup-task-main">
+        <span className="sup-task-title">{task.title}</span>
+        <span className="sup-task-sep" aria-hidden="true">·</span>
+        {onPeekRole ? (
+          <button
+            type="button"
+            className="sup-task-owner-btn"
+            onClick={() => onPeekRole(task.owner.roleId)}
+          >
+            {task.owner.roleName}
+          </button>
+        ) : (
+          <span className="sup-task-owner">{task.owner.roleName}</span>
+        )}
+        {task.owner.reassigned && <ReassignedBadge owner={task.owner} />}
+      </div>
+      <div className="sup-task-meta">
+        {task.latestHeartbeat ? (
+          <HeartbeatPill heartbeat={task.latestHeartbeat} compact />
+        ) : (
+          <span className={taskStateBadgeClass(task)}>{taskStateBadgeLabel(task)}</span>
+        )}
+      </div>
+    </div>
+  );
+
   return (
     <div className="sup-mission-section" data-mission-supervision={summary.missionId}>
-      {displayTasks.length > 0 && (
+      {activeTasks.length > 0 && (
         <div className="sup-task-list">
-          {displayTasks.map(task => (
-            <div
-              key={task.taskId}
-              className="sup-task-row"
-              data-supervision-task={task.taskId}
-              data-effective-owner={task.owner.roleId}
-            >
-              <div className="sup-task-main">
-                <span className="sup-task-title">{task.title}</span>
-                <span className="sup-task-sep" aria-hidden="true">·</span>
-                {onPeekRole ? (
-                  <button
-                    type="button"
-                    className="sup-task-owner-btn"
-                    onClick={() => onPeekRole(task.owner.roleId)}
-                  >
-                    {task.owner.roleName}
-                  </button>
-                ) : (
-                  <span className="sup-task-owner">{task.owner.roleName}</span>
-                )}
-                {task.owner.reassigned && <ReassignedBadge owner={task.owner} />}
-              </div>
-              <div className="sup-task-meta">
-                {task.latestHeartbeat ? (
-                  <HeartbeatPill heartbeat={task.latestHeartbeat} compact />
-                ) : (
-                  <span className={taskStateBadgeClass(task)}>{taskStateBadgeLabel(task)}</span>
-                )}
-              </div>
-            </div>
-          ))}
+          {activeTasks.map(renderTaskRow)}
         </div>
+      )}
+
+      {cancelledTasks.length > 0 && (
+        <details className="sup-incident-more sup-cancelled-more" data-cancelled-tasks-disclosure={summary.missionId}>
+          <summary>已取消/被取代 ({cancelledTasks.length})</summary>
+          <div className="sup-task-list sup-cancelled-more-body">
+            {cancelledTasks.map(renderTaskRow)}
+          </div>
+        </details>
       )}
 
       <SupervisionIncidentList incidents={summary.activeIncidents} maxVisible={3} compact />
@@ -233,6 +246,8 @@ export function RoleSupervisionPanel({
   readonly roleLabel?: string;
 }) {
   const tasks = roleSummary?.tasks ?? [];
+  const activeTasks = tasks.filter(t => t.state !== "cancelled");
+  const cancelledTasks = tasks.filter(t => t.state === "cancelled");
   const incidentMap = new Map<IncidentId, FormattedIncident>();
   if (roleSummary) {
     for (const inc of roleSummary.activeIncidents) incidentMap.set(inc.id, inc);
@@ -253,6 +268,35 @@ export function RoleSupervisionPanel({
     ? (roleLabel ? `${roleLabel} · 任务与监管` : "当前监管")
     : "实时运行态势";
 
+  const renderRoleTaskRow = (task: TaskSupervisionItem) => (
+    <div
+      key={task.taskId}
+      className={`sup-task-row${compact ? " is-compact" : " is-detailed"}`}
+      data-supervision-task={task.taskId}
+      data-effective-owner={task.owner.roleId}
+    >
+      <div className="sup-task-col">
+        <div className="sup-task-main">
+          <span className="sup-task-title">{task.title}</span>
+          {task.owner.reassigned && <ReassignedBadge owner={task.owner} />}
+        </div>
+        {task.owner.reassigned && (
+          <div className="sup-task-reassign-note">
+            已由 {task.owner.originalRoleName} 改派给 {task.owner.roleName}
+            {task.owner.reassignmentNote ? `（${task.owner.reassignmentNote}）` : ""}
+          </div>
+        )}
+      </div>
+      <div className="sup-task-meta">
+        {task.latestHeartbeat ? (
+          <HeartbeatPill heartbeat={task.latestHeartbeat} compact />
+        ) : (
+          <span className={taskStateBadgeClass(task)}>{taskStateBadgeLabel(task)}</span>
+        )}
+      </div>
+    </div>
+  );
+
   return (
     <section
       className={`sup-role-panel${compact ? " is-compact" : ""}`}
@@ -265,37 +309,19 @@ export function RoleSupervisionPanel({
         {liveHeartbeat && <HeartbeatPill heartbeat={liveHeartbeat} compact={compact} />}
       </div>
 
-      {tasks.length > 0 && (
+      {activeTasks.length > 0 && (
         <div className="sup-task-list">
-          {tasks.map(task => (
-            <div
-              key={task.taskId}
-              className={`sup-task-row${compact ? " is-compact" : " is-detailed"}`}
-              data-supervision-task={task.taskId}
-              data-effective-owner={task.owner.roleId}
-            >
-              <div className="sup-task-col">
-                <div className="sup-task-main">
-                  <span className="sup-task-title">{task.title}</span>
-                  {task.owner.reassigned && <ReassignedBadge owner={task.owner} />}
-                </div>
-                {task.owner.reassigned && (
-                  <div className="sup-task-reassign-note">
-                    已由 {task.owner.originalRoleName} 改派给 {task.owner.roleName}
-                    {task.owner.reassignmentNote ? `（${task.owner.reassignmentNote}）` : ""}
-                  </div>
-                )}
-              </div>
-              <div className="sup-task-meta">
-                {task.latestHeartbeat ? (
-                  <HeartbeatPill heartbeat={task.latestHeartbeat} compact />
-                ) : (
-                  <span className={taskStateBadgeClass(task)}>{taskStateBadgeLabel(task)}</span>
-                )}
-              </div>
-            </div>
-          ))}
+          {activeTasks.map(renderRoleTaskRow)}
         </div>
+      )}
+
+      {cancelledTasks.length > 0 && (
+        <details className="sup-incident-more sup-cancelled-more" data-role-cancelled-tasks="true">
+          <summary>已取消/被取代 ({cancelledTasks.length})</summary>
+          <div className="sup-task-list sup-cancelled-more-body">
+            {cancelledTasks.map(renderRoleTaskRow)}
+          </div>
+        </details>
       )}
 
       <SupervisionIncidentList incidents={incidents} maxVisible={4} compact={compact} />

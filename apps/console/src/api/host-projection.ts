@@ -189,8 +189,8 @@ export function projectHostSnapshot(params: {
 
   const unresolvedEffects: UnresolvedEffectItem[] = [];
   const seenEffectRuns = new Set<string>();
-  for (const m of snapshot.missions) {
-    const tree = missionTrees[m.id];
+  for (const m of [...snapshot.missions, ...(snapshot.completedMissions ?? [])]) {
+    const tree = missionTrees[m.id] ?? completedTrees[m.id];
     if (tree) {
       for (const item of tree.unresolvedEffects) {
         if (item.effects.length === 0 || seenEffectRuns.has(item.runId)) continue;
@@ -271,7 +271,9 @@ export function projectHostSnapshot(params: {
             ? { status: "done" as const, label: "已完成" }
             : spTask?.state === "failed"
               ? { status: "paused" as const, label: "异常待处理" }
-              : { status: "done" as const, label: spTask ? "待推进" : "待命中" });
+              : spTask && spTask.state !== "cancelled"
+                ? { status: "done" as const, label: "待推进" }
+                : { status: "done" as const, label: "待命中" });
 
       const stepLines: string[] = [`成员已加入：${sp.profile.title}`];
       if (spTask) {

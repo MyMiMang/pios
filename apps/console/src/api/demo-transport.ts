@@ -1,9 +1,11 @@
 import type {
   ApiDiscoveryInput, ArtifactId, ArtifactSummary, CliChannelKind, CompanyCommand, CompanySetup,
-  ModelPick, ModelRef, RoleId, RoleView, SegmentId, SettingsChange, VersionId,
+  MissionId, ModelPick, ModelRef, RoleId, RoleView, SegmentId, SettingsChange, VersionId,
 } from "@pios/contracts";
 import { channelName, findChannelModel, formatFullModelDisplay } from "./catalog.ts";
-import { applyPauseMission, applyResumeMission, applySubmitMessage } from "./demo-actions.ts";
+import {
+  applyCancelMission, applyPauseMission, applyRestoreMission, applyResumeMission, applySubmitMessage,
+} from "./demo-actions.ts";
 import { applyDemoChannelUpdate } from "./demo-channel-update.ts";
 import { createDemoCliSim } from "./demo-cli-sim.ts";
 import { createDemoCoordination } from "./coordination-client.ts";
@@ -249,6 +251,12 @@ export function createDemoTransport(
         case "mission.resume":
           state = applyResumeMission(state, ctx, command.missionId);
           return state;
+        case "mission.cancel":
+          state = applyCancelMission(state, ctx, command.missionId);
+          return state;
+        case "mission.restore":
+          state = applyRestoreMission(state, ctx, command.missionId, command.note);
+          return state;
         case "decision.respond": {
           const resp = command.response;
           const approved = resp.decision === "approve" || resp.decision === "answer";
@@ -281,6 +289,14 @@ export function createDemoTransport(
         }
         default: return state;
       }
+    },
+    async cancelMission(missionId: MissionId, _expectedEpoch: number) {
+      state = applyCancelMission(state, ctx, missionId);
+      return state;
+    },
+    async restoreMission(missionId: MissionId, _expectedEpoch: number, note?: string) {
+      state = applyRestoreMission(state, ctx, missionId, note);
+      return state;
     },
     async hireSpecialist(input: HireInput) {
       const dept = state.snapshot.departments.find(d => d.id === input.departmentId);

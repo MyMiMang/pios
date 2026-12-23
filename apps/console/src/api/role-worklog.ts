@@ -236,9 +236,10 @@ function pickHeartbeat(
 
 function queuedHeadline(task: Task, children: readonly RoleWorklogChildTaskSummary[]): string {
   if (task.depth === 1 && children.length > 0) {
-    const unfinished = children.some(c => c.state !== "passed" && c.state !== "cancelled");
+    const activeChildren = children.filter(c => c.state !== "cancelled");
+    const unfinished = activeChildren.some(c => c.state !== "passed");
     return unfinished
-      ? `已派发 ${children.length} 项子任务，正等待专员执行回报`
+      ? `已派发 ${activeChildren.length} 项子任务，正等待专员执行回报`
       : "下属子任务已收口，等待组长复核并汇总汇报";
   }
   return "任务排队中，等待调度启动";

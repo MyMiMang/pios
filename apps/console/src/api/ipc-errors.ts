@@ -32,6 +32,7 @@ const KNOWN_CODES: ReadonlySet<string> = new Set<ErrorCode>([
   "rate_limited",
   "login_failed",
   "probe_failed",
+  "confirmation_required",
   "cancelled",
 ]);
 
@@ -301,6 +302,9 @@ export function mapErrorCodeToChinese(
   }
   if (code === "probe_failed") {
     return "暂时无法核实登录状态或模型目录，请稍后点「刷新模型」重试。";
+  }
+  if (code === "confirmation_required") {
+    return "这项操作会影响整个项目，需要明确二次确认后才会执行。";
   }
   if (code === "cancelled") {
     return "已取消本次操作。";

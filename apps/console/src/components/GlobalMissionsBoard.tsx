@@ -15,6 +15,7 @@ interface GlobalMissionsBoardProps {
   readonly onPauseMission: (id: MissionId) => void;
   readonly onResumeMission: (id: MissionId) => void;
   readonly onCancelMission?: ((id: MissionId) => void) | undefined;
+  readonly onRestoreMission?: ((id: MissionId) => void) | undefined;
   readonly onGoFiles?: ((missionId: MissionId, artifactId?: ArtifactId | null) => void) | undefined;
 }
 
@@ -64,8 +65,10 @@ function summarizeMissionTaskProgress(
   if (rawTasks.length === 0) return null;
   const specialistTasks = rawTasks.filter(t => t.depth === 2);
   const chosen = specialistTasks.length > 0 ? specialistTasks : rawTasks;
-  const done = chosen.filter(t => t.state === "passed").length;
-  return { done, total: chosen.length };
+  const effective = chosen.filter(t => t.state !== "cancelled");
+  if (effective.length === 0) return null;
+  const done = effective.filter(t => t.state === "passed").length;
+  return { done, total: effective.length };
 }
 
 function pickMissionPrimaryLive(
@@ -163,6 +166,7 @@ export function GlobalMissionsBoard({
   onPauseMission,
   onResumeMission,
   onCancelMission,
+  onRestoreMission,
   onGoFiles,
 }: GlobalMissionsBoardProps) {
   const activeMissions = data.snapshot.missions.filter(
@@ -171,12 +175,16 @@ export function GlobalMissionsBoard({
   const recentCompleted = (data.snapshot.completedMissions ?? [])
     .filter(m => m.controlState === "completed" && Boolean(resolveMissionArtifactId(data, m.id, m.resultArtifactId)))
     .slice(0, 3);
-  const items = [...activeMissions, ...recentCompleted];
+  const recentCancelled = (data.snapshot.completedMissions ?? [])
+    .filter(m => m.controlState === "cancelled")
+    .slice(0, 3);
+  const items = [...activeMissions, ...recentCompleted, ...recentCancelled];
   const standaloneLive = collectStandaloneLiveRows(data);
 
   const countParts: string[] = [];
   if (activeMissions.length > 0) countParts.push(`${activeMissions.length} 进行中`);
   if (recentCompleted.length > 0) countParts.push(`${recentCompleted.length} 交付`);
+  if (recentCancelled.length > 0) countParts.push(`${recentCancelled.length} 已取消`);
 
   return (
     <section
@@ -212,8 +220,9 @@ export function GlobalMissionsBoard({
           {items.map(m => {
             const dept = findMissionDepartment(data, m);
             const isDone = m.controlState === "completed";
+            const isCancelled = m.controlState === "cancelled";
             const missionSup = supervision?.byMission[m.id] ?? null;
-            const primaryLive = isDone ? null : pickMissionPrimaryLive(missionSup);
+            const primaryLive = isDone || isCancelled ? null : pickMissionPrimaryLive(missionSup);
             const liveRoleInDept = primaryLive && dept
               ? [dept.head, ...dept.specialists].find(r => r.id === primaryLive.heartbeat.roleId) ?? null
               : null;
@@ -239,7 +248,7 @@ export function GlobalMissionsBoard({
                 }
                 : null),
             });
-            const statusSummary = progress
+            const statusSummary = !isCancelled && progress
               ? `${status.label} · ${progress.done}/${progress.total}`
               : status.label;
             const liveDetail = primaryLive?.heartbeat.detail
@@ -257,7 +266,7 @@ export function GlobalMissionsBoard({
             return (
               <div
                 key={m.id}
-                className={`global-mission-row tone-${status.tone}${m.controlState === "paused" ? " is-paused" : ""}`}
+                className={`global-mission-row tone-${status.tone}${m.controlState === "paused" ? " is-paused" : ""}${isCancelled ? " is-cancelled" : ""}`}
                 data-global-mission-id={m.id}
               >
                 <button
@@ -371,14 +380,29 @@ export function GlobalMissionsBoard({
                           type="button"
                           className="global-mission-act-btn is-danger"
                           disabled={hasUnresolved}
-                          title="取消项目"
-                          aria-label={`取消「${m.title}」`}
+                          title="取消整个项目"
+                          aria-label={`取消整个项目「${m.title}」`}
                           onClick={() => onCancelMission(m.id)}
                         >
                           取消
                         </button>
                       )}
                     </>
+                  ) : isCancelled ? (
+                    onRestoreMission && (
+                      <button
+                        type="button"
+                        className="global-mission-act-btn"
+                        data-global-mission-restore={m.id}
+                        disabled={hasUnresolved}
+                        title={hasUnresolved ? "请先核实未确认的外部操作结果" : "恢复已取消的项目"}
+                        aria-label={`恢复「${m.title}」`}
+                        onClick={() => onRestoreMission(m.id)}
+                      >
+                        <MiniPlayIcon />
+                        <span>恢复</span>
+                      </button>
+                    )
                   ) : null}
                 </div>
               </div>
