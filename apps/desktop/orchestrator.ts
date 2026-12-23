@@ -4,7 +4,7 @@ import {
   type ApprovalCard, type ApprovalId, type AsyncTaskView, type LearningCommand, type BrowserTarget, type FullAccessCover,
   type FullAccessState, type MessageId, type RevisionRequest, type SegmentId, type ToolCapabilities,
   type ToolPolicy, type ToolSwitches, type ApprovalResponse, type MessageInput, type MissionId, type Run,
-  type RunControlResult, type RunId, RUN_LIMITS,
+  type DrainHandle, type RunControlResult, type RunId, RUN_LIMITS,
 } from "../../packages/contracts/src/index.ts";
 import { allowedTools, RuntimeError, type Runtime } from "../../packages/runtime/src/index.ts";
 import { enabled, ToolError, type ToolKit } from "../../packages/tools/src/index.ts";
@@ -90,10 +90,9 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
       return message;
     },
   });
-  function pauseMission(missionId: MissionId, expectedEpoch: number) {
-    const result = store.pauseMission(missionId, expectedEpoch);
+  function applyPaused(missionId: MissionId, draining: readonly DrainHandle[]) {
     selfHeal.cancelForMission(missionId);
-    for (const handle of result.draining) {
+    for (const handle of draining) {
       const live = active.get(handle.execSessionId);
       if (live && live.run.id === handle.id && live.run.missionEpoch === handle.missionEpoch &&
         live.run.targetRev === handle.targetRev && live.run.workspace === handle.workspace) {
@@ -104,8 +103,8 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     for (const id of queue) if (store.getRun(id).missionId === missionId) queue.delete(id);
     wake();
     publishMissionProgress(store, missionId, events.workProgress);
-    return result;
   }
+  function pauseMission(id: MissionId, epoch: number) { const result = store.pauseMission(id, epoch); applyPaused(id, result.draining); return result; }
   function scheduleRoot(id: MissionId) {
     if (closing) return;
     const tree = store.getMissionTree(id);
@@ -124,12 +123,8 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     }
     wake();
   }
-  function resumeMission(id: MissionId, epoch: number) {
-    const root = store.resumeMission(id, epoch);
-    scheduleRoot(id);
-    publishMissionProgress(store, id, events.workProgress);
-    return root;
-  }
+  function onMissionResumed(id: MissionId) { scheduleRoot(id); publishMissionProgress(store, id, events.workProgress); }
+  function resumeMission(id: MissionId, epoch: number) { const root = store.resumeMission(id, epoch); onMissionResumed(id); return root; }
   function submitMessage(data: MessageInput) {
     if (closing) throw new RuntimeError("closing", "unavailable");
     if (data.importedFiles !== undefined) {
@@ -256,9 +251,9 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
       } else if (projectOperator && store.fullAccessState().enabled) role = { ...role, toolCaps: [...new Set([...role.toolCaps, ...tools.keys()])] };
       const hasAttachments = Boolean(chat?.importedFiles?.length) || (!ephemeral && !!chat &&
         store.listSegmentMessages(chat.segmentId, 100).some(m => !m.ephemeral && Boolean(m.importedFiles?.length)));
-      const chatDefs = !oneShot && chatTools && (chat || r.target.kind === "mission")
+      const chatDefs = !oneShot && chatTools && (chat || r.target.kind === "mission" || (r.target.kind === "task" && role.kind === "head"))
         ? chatTools.chatDefinitionsFor(store.toolsPolicy(), { hasAttachments, roleKind: role.kind,
-          ...(chatLane !== undefined ? { chatLane } : {}), mission: !chat }) : [];
+          ...(chatLane !== undefined ? { chatLane } : {}), targetKind: r.target.kind }) : [];
       const names = oneShot ? [] : allowedTools(role, r.target, [...tools.keys(), ...chatDefs.map(d => d.name)])
         .filter(n => n !== "mission.open" || role.kind !== "executive" || !chat || chatLane !== "front");
       const specs = [...definitions(names.filter(n => !chatDefs.some(d => d.name === n)), tools), ...chatDefs.filter(d => names.includes(d.name))];
@@ -583,7 +578,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
   if (queue.size) wake();
   return Object.freeze({
     runHeartbeat: supervisor.toolHeartbeat, submitMessage, wakeAfterAsyncWork, requestRevision, pauseMission, resumeMission, cancelMission: (id: MissionId, epoch: number) => { const root = store.cancelMission(id, epoch); selfHeal.cancelForMission(id); publishMissionProgress(store, id, events.workProgress); return root; },
-    recentToolTraces: events.recentToolTraces, scheduleMission: scheduleRoot, respondApproval, whenIdle, close, sweepWatchdog,
+    recentToolTraces: events.recentToolTraces, scheduleMission: scheduleRoot, applyPaused, onMissionResumed, respondApproval, whenIdle, close, sweepWatchdog,
     registerSessionControl, activeRun, abortRun, steerRun, followUpRun, onChatSettled, supplementBrain: brainSupplements.supplementBrain,
     learn: (command: LearningCommand, signal?: AbortSignal) => learning.execute(command,
       card => waiters.get(card.id)?.(card), signal),

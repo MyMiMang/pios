@@ -1,6 +1,6 @@
 import { CompanyError, type CompanyStore } from "../../packages/company/src/index.ts";
 import type {
-  ApprovalId, ApprovalResponse, IncidentId, MissionId, RunId, TaskId,
+  ApprovalId, ApprovalResponse, DrainHandle, IncidentId, MissionId, RunId, TaskId,
 } from "../../packages/contracts/src/index.ts";
 import { RuntimeError, type Obj, type ToolDefinition, type ToolReply } from "../../packages/runtime/src/index.ts";
 import type { MissionWorkspacesService } from "./mission-workspaces.ts";
@@ -12,6 +12,8 @@ export interface ExecutiveControlCallbacks {
   cancelMission(missionId: MissionId, expectedEpoch: number): unknown;
   respondApproval(response: ApprovalResponse): unknown;
   scheduleMission(missionId: MissionId): void;
+  applyHeadPaused?(missionId: MissionId, draining: readonly DrainHandle[]): void;
+  onHeadResumed?(missionId: MissionId): void;
 }
 
 const schema = (properties: Obj, required: readonly string[] = []): Obj => ({
