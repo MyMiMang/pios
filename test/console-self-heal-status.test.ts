@@ -365,6 +365,11 @@ test("3. resolveExecutionHealthBadge enforces strict priority, stale signal clea
   assert.equal(resolveExecutionHealthBadge({
     missionState: "active", ownerEscalatedCount: 0, hasUnresolved: false, latestSignal: exhaustedOwnerSig,
   }), null);
+  assert.equal(resolveExecutionHealthBadge({ missionState: "active", ownerEscalatedCount: 0, latestSignal: exhaustedOwnerSig }), null);
+  assert.equal(resolveExecutionHealthBadge({ missionState: "paused", ownerEscalatedCount: 1, latestSignal: exhaustedOwnerSig })?.label, "需老板拍板");
+  for (const state of ["paused", "completed", "cancelled"]) {
+    assert.equal(resolveExecutionHealthBadge({ missionState: state, ownerEscalatedCount: 0, hasUnresolved: true })?.label, "需老板拍板");
+  }
   // Unresolved unknown effects is top priority even if paused or cancelled
   const unresolvedBadge = resolveExecutionHealthBadge({ missionState: "cancelled", hasUnresolved: true, latestSignal: selfHealSig });
   assert.deepEqual(pickBadge(unresolvedBadge), { kind: "owner_required", label: "需老板拍板", tone: "danger" });

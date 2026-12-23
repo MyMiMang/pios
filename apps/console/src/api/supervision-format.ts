@@ -7,6 +7,7 @@ import {
   compareResolvedIncidents, extractClosedApprovals, extractCompletedTreeResolvedIncidents,
   isAutoClosedIncident, mergeResolvedIncidents,
 } from "./supervision-history.ts";
+import { isActiveSupervisionIncident } from "./supervision-types.ts";
 import type {
   AggregatedSupervision, ClosedApprovalRecord, EffectiveTaskOwner, FormattedHeartbeat, FormattedIncident,
   HeartbeatTone, IncidentLevel, MissionSupervisionSummary, RoleNameLookup, RoleSupervisionItem,
@@ -14,6 +15,7 @@ import type {
 } from "./supervision-types.ts";
 
 export { extractClosedApprovals };
+export { isActiveSupervisionIncident } from "./supervision-types.ts";
 export type {
   AggregatedSupervision, ClosedApprovalRecord, EffectiveTaskOwner, FormattedHeartbeat, FormattedIncident,
   HeartbeatTone, IncidentLevel, MissionSupervisionSummary, RoleNameLookup, RoleSupervisionItem,
@@ -365,8 +367,6 @@ export function buildMissionSupervisionSummary(
 ): MissionSupervisionSummary {
   const rawTasks = tree.tasks ?? [];
   const rawRuns = tree.runs ?? [];
-  const terminal = tree.root.controlState === "completed" || tree.root.controlState === "cancelled";
-  const rawIncidents = (tree.incidents ?? []).filter(inc => !terminal || inc.state === "resolved");
   const rawHeartbeats = tree.heartbeats ?? [];
 
   const taskById = new Map<TaskId, Task>();
@@ -375,6 +375,8 @@ export function buildMissionSupervisionSummary(
     taskById.set(t.id, t);
     taskTitles.set(t.id, t.spec.title);
   }
+  const rawIncidents = (tree.incidents ?? []).filter(inc => inc.state === "resolved"
+    || isActiveSupervisionIncident(inc, tree.root.controlState, inc.taskId ? taskById.get(inc.taskId)?.state : undefined));
 
   const runById = new Map<RunId, Run>();
   const activeRunTaskIds = new Set<TaskId>();

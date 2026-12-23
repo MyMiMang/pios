@@ -11,6 +11,7 @@ import {
   collectMissionLifecycleUpdates, collectMissionSelfHealSignals, resolveExecutionHealthBadge,
   type SelfHealEventLike, type SelfHealSignal,
 } from "./self-heal-format.ts";
+import { isActiveSupervisionIncident } from "./supervision-types.ts";
 import type {
   ApprovalDisplay, ChatItem, MissionProgressNote, StreamDraft, UnresolvedEffectItem,
 } from "./types.ts";
@@ -158,8 +159,10 @@ export function buildHostChatTimeline(params: {
     const mRuns = snapshot.running.filter(r => r.missionId === m.id);
     const unresolvedCount = unresolvedEffects.filter(u => u.missionId === m.id).length;
     const tree = missionTrees[m.id] ?? completedTrees[m.id];
+    const taskStates = tree ? new Map(tree.tasks?.map(task => [task.id, task.state])) : undefined;
     const ownerEscalatedCount = tree
-      ? (tree.incidents ?? []).filter(inc => inc.state !== "resolved" && inc.escalatedTo === "owner").length
+      ? (tree.incidents ?? []).filter(inc => inc.escalatedTo === "owner"
+        && isActiveSupervisionIncident(inc, tree.root.controlState, inc.taskId ? taskStates?.get(inc.taskId) : undefined)).length
       : undefined;
     const rawSignal = mergedSignals[m.id] ?? null;
     const selfHealSignal = ownerEscalatedCount === 0 && unresolvedCount === 0 && rawSignal?.kind === "owner_required"

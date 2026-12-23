@@ -1,6 +1,7 @@
 import type {
   ApprovalCard, ApprovalId, ApprovalKind, IncidentEscalationTarget, IncidentId, IncidentKind,
-  IncidentSeverity, IncidentState, MissionId, RoleId, RunId, RunPhase, Task, TaskId,
+  IncidentRecord, IncidentSeverity, IncidentState, MissionId, MissionTree, RoleId, RunId, RunPhase,
+  Task, TaskId,
 } from "@pios/contracts";
 
 export type RoleNameLookup = Readonly<Record<string, string>> | ReadonlyMap<string, string>;
@@ -129,4 +130,13 @@ export interface AggregatedSupervision {
   readonly allActiveIncidents: readonly FormattedIncident[];
   readonly ownerEscalatedIncidents: readonly FormattedIncident[];
   readonly resolvedIncidents: readonly FormattedIncident[];
+}
+
+export function isActiveSupervisionIncident(
+  inc: IncidentRecord,
+  state: MissionTree["root"]["controlState"],
+  taskState?: Task["state"],
+): boolean {
+  return inc.state !== "resolved" && state !== "completed" && state !== "cancelled"
+    && (inc.kind === "unknown_effects" || (taskState !== "passed" && taskState !== "cancelled"));
 }
