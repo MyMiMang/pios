@@ -553,21 +553,42 @@ M12b 的状态、参数、密钥处理和倒退进度展示见 [交接](HANDOFF.
 | `apps/desktop/{dispatch,self-heal,orchestrator}.ts`、`packages/company/src/{incidents,runs}.ts` | 单账号瞬时故障可取消阶梯退避重试、确定性错绝不误重试；`self-heal` 统一接住 L0 瞬时故障与 L1 软故障；同目标同原因未关闭技术异常原地合并计 `occurrences` 并在恢复后自动关闭；终审未确认异常门禁；仅全渠道耗尽（`allAccountsExhausted: true`）或硬阻塞才升级老板 |
 | `apps/console/src/api/{self-heal-format,host-projection-chat,supervision-format}.ts` | `run.self_heal_exhausted` 按 `payload.escalateTo` 分流杜绝非老板误报「需老板拍板」；恢复事件与权威无老板异常自动清理过期红标；展示合并异常的累计次数 `occurrences` |
 | `test/{antigravity-failover-and-self-heal,console-self-heal-status,unified-quota-and-failover,self-heal-gate-and-scope,self-heal-orchestrator-e2e,supervision-switch-and-dept-workspace}.test.ts` | 覆盖 `quotaOnly` 并发刷新、资格受限脱敏、4 类文本态横幅拦截切号与交付、退避重试/上限/取消/非渠道拒重试、工单合并去重与前端红标分流清除的离线回归 |
-| `test/console-chat-error-mapping.test.ts` | 前台渠道与路由故障的中文提示、折叠诊断保留错误码、IPC 找不到渠道或账号时提示当前操作；同一事件过滤裸内部码但仍显示累计次数 |
+| `packages/runtime/src/{guard,index,session}.ts`、`packages/pi-adapter/src/session-runner.ts`、`apps/desktop/{chat-tools,supervisor}.ts` | `3aa96199` → `d245bb8`：`runtimeToolFeedback` 处理可恢复的工具参数与渠道引用错误，路由入场失败分类提示，保留 `probeTimeouts`。 |
+| `apps/console/src/api/{chat-format,ipc-errors,supervision-format}.ts`、`test/console-chat-error-mapping.test.ts` | `unknown_channel` 等前台渠道与路由故障转为中文提示，折叠诊断保留错误码，IPC 找不到渠道或账号时提示当前操作；同一事件过滤裸内部码但仍显示累计次数。 |
 
-## 独立「待你确认」老板清单入口与主包瘦身（2026-12-24）
+## 「设置 › 模型与连接 › 账号与额度」方案 A 去重（2026-12-24，`4a4477f`）
+
+| 位置 | 职责与边界 |
+|---|---|
+| `apps/console/src/components/SettingsModelsPanel.tsx`、`UnifiedAccountQuotaList.tsx` | 仅 `accounts` 分页传 `scope="api-only"`，顶部只留「全部实测刷新」与 API 渠道余额摘要；无 API 也保留全量刷新。其他调用默认 `all`，不改刷新范围与底层额度快照。 |
+| `apps/console/src/components/CliToolsSection.tsx`、`CliToolCard.tsx`、`CliAccountQuotaBar.tsx` | 已配置账号的渠道优先，同渠道按 `priority` 排序。官方订阅账号只在卡片显示一次，首屏可见额度条与「设为当前使用」，同卡保留顺位、登录/退出、耗尽或探测失败原因与冷却提示。 |
+| `apps/console/src/styles/cli-tools.css`、`models.css`、`unified-quota.css` | 紧凑刷新栏、API 摘要、账号顺位与操作区布局，窄屏不挤出切号入口。 |
+| `test/console-ui-design-system.test.ts` | 回归顶部不重复列 CLI 账号、逐账号额度条仅一次、切号与顺位、冷却和错误原因可见、API 余额及无 API 仍可刷新。 |
+
+## 独立「待你确认」老板清单入口与主包瘦身（2026-12-24，`dd075a8d` → `167780f`）
 
 | 位置 | 职责与边界 |
 |---|---|
 | `apps/console/src/api/pending-inbox-format.ts` | 5 类老板待确认汇聚（`collectOwnerPendingSummary`）、大白话参数与工具标签映射、空态与行动引导文案 |
 | `apps/console/src/components/OwnerPendingPanel.tsx`、`apps/console/src/styles/orca-pending.css` | 老板视角「待你确认」独立清单视图（异常升级、网页接管、对话确认、任务授权/提问、外部结果核实、极简空态与零重排 GPU 点击脉冲聚焦反馈） |
-| `apps/console/src/{App,components/OrcaInspector,components/OrcaSidebar,state/useOrcaWorkbenchLayout,style}.*` | 接入 `pending` 检视分页与 `focusSeq` 聚焦脉冲；`App.tsx` 移除 `pending-inbox-format` 静态导入并按需懒加载 `OrcaTopBar`/`StartupGate`，主包净降至 `490.18 kB` |
+| `apps/console/src/{App,components/OrcaInspector,components/OrcaSidebar,state/useOrcaWorkbenchLayout,style}.*` | 接入 `pending` 检视分页与 `focusSeq` 聚焦脉冲；`App.tsx` 移除 `pending-inbox-format` 静态导入并按需懒加载 `OrcaTopBar`/`StartupGate`，该波主包由 `499.06 kB` 降至 `490.18 kB` |
 | `test/console-pending-entry.test.ts` | 覆盖 5 类汇聚、空态/有待办渲染、侧栏状态、点击脉冲与零重排红线、主包零静态引入守卫及与 `225b694`/`3aa96199` 联动净化防回归 |
 
-## 界面降噪前置：任务终态过期异常净化与老板摘要纯函数（2026-12-24）
+## 界面降噪前置：任务终态过期异常净化与老板摘要纯函数（2026-12-24，`c3df1d91` → `759d3cf`）
 
 | 位置 | 职责与边界 |
 |---|---|
 | `apps/console/src/api/owner-summary.ts` | 老板全局一句话大白话摘要与 5 类待办计数纯函数（`computeOwnerPendingBreakdown`、`buildOwnerHeadlineSummary`），按待确认 → 进行中 → 已暂停 → 已完成 → 就绪优先级输出，未静态打入前端入口主包 |
 | `apps/console/src/api/{supervision-types,supervision-format,host-projection-chat}.ts` | 新增 `isActiveSupervisionIncident` 过滤项目终态或所属任务已 `passed`/`cancelled` 的过期异常（保留 `unknown_effects`），在 `supervision-format.ts` 重导出并接入 `host-projection-chat.ts` 的 `taskStates` 映射，完整保留 `225b694` 自愈分流与 `3aa96199` 裸码过滤 |
 | `test/{console-self-heal-status,console-stale-cards-and-retry-errors}.test.ts` | 覆盖任务终态异常净化、结算事件清除、老板摘要与待办计数、`225b694` `escalateTo` 分流防回退守卫 |
+
+## 工具调用与同类执行步骤默认折叠及展开受控（2026-12-24，`6e4c04cd` → `efd77f5`）
+
+| 位置 | 职责与边界 |
+|---|---|
+| `apps/console/src/api/step-disclosure.ts` | `normalizeStepLimit` 校验上限，`sliceDisclosureItems` 纯函数计算可见项、总数与隐藏数，默认前 8 条；展开全部不改源数组、不丢项，统一展开/收起文案。 |
+| `apps/console/src/components/ControlledStepList.tsx` | `ControlledStepList` 默认折叠到一行摘要，收起时重置展开全部状态；`BoundedStepItems` 复用限量预览与展开全部/收起切换，支持独立指定上限。 |
+| `apps/console/src/components/ToolTraceBlock.tsx`、`RoleWorklogPanel.tsx` | 工具轨迹保留步数、异常与耗时摘要；成员验收项、硬约束及过往任务按需展开，工作日志内的执行轮次单独预览前 2 轮。 |
+| `apps/console/src/components/DepartmentAgentDetail.tsx`、`RoutinesSection.tsx`、`ClosedCardsHistoryDisclosure.tsx` | 成员最近步骤、定时任务运行记录、已关闭审批/异常历史按需展开；不折叠仍需老板处理的卡片。 |
+| `apps/console/src/styles/motion-and-trace.css`、`orca-settings.css`、`role-worklog.css`、`views.css` | 共享限高滚动、扁平列表、细分隔线与窄屏样式，无布局重排动画。 |
+| `test/console-role-worklog-and-live-progress.test.ts`、`test/console-step-disclosure.test.ts` | 原隔离工作树两处测试收尾：核对摘要、默认不铺开明细、5 处入口、45 步先看 8 步再展开 45/45、脱敏与滚动边界。 |
