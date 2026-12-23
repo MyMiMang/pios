@@ -41,7 +41,8 @@ export type TaskMergeOutcome = MergeResult & Readonly<{
 }>;
 
 export interface WorkerWorktreesService {
-  prepareForRun(run: Run, role: RoleVersion): WorktreeEntry | null;
+  prepareForRun(run: Run, role: RoleVersion, prerequisiteTaskIds?: readonly TaskId[]): WorktreeEntry | null;
+  unmergedTaskIds(missionId: MissionId, taskIds?: ReadonlySet<TaskId>): readonly TaskId[];
   releaseRun(runId: RunId, syncBranch?: boolean): void;
   worktreePathForRun(runId: RunId): string | null;
   forRun(runId: RunId): WorktreeEntry | null;
@@ -117,9 +118,12 @@ export function createWorkerWorktrees(
     }
   }
 
-  function prepareForRun(run: Run, role: RoleVersion): WorktreeEntry | null {
+  function prepareForRun(run: Run, role: RoleVersion, prerequisiteTaskIds?: readonly TaskId[]): WorktreeEntry | null {
     ensureLoaded();
     if (run.target.kind !== "task" || !run.missionId || !hasCodeToolCap(role)) return null;
+    if (prerequisiteTaskIds?.length && unmergedTaskIds(run.missionId, new Set(prerequisiteTaskIds)).length > 0) {
+      throw new CompanyError("conflict", "Prerequisite task worktree is not merged into main workspace");
+    }
     const taskId = run.target.taskId;
     const existing = entries.get(taskId);
     if (existing && !existing.merged && existsSync(existing.worktreePath)) {
@@ -234,6 +238,20 @@ export function createWorkerWorktrees(
     });
   }
 
+  function unmergedTaskIds(missionId: MissionId, taskIds?: ReadonlySet<TaskId>): readonly TaskId[] {
+    ensureLoaded();
+    const unmerged: TaskId[] = [];
+    for (const entry of entries.values()) {
+      if (entry.missionId !== missionId || entry.merged || (taskIds && !taskIds.has(entry.taskId))) continue;
+      try {
+        if (inspectTaskReadOnly(entry.taskId, 1024).branchHead !== entry.baseCommit) unmerged.push(entry.taskId);
+      } catch {
+        unmerged.push(entry.taskId);
+      }
+    }
+    return Object.freeze(unmerged);
+  }
+
   async function mergeTask(taskId: TaskId): Promise<TaskMergeOutcome> {
     ensureLoaded();
     const entry = entries.get(taskId);
@@ -325,6 +343,7 @@ export function createWorkerWorktrees(
 
   return Object.freeze({
     prepareForRun,
+    unmergedTaskIds,
     releaseRun,
     worktreePathForRun,
     forRun,

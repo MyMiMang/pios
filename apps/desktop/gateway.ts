@@ -1,7 +1,7 @@
 import { toolDispatcher } from "./tool-dispatch.ts";
 import { CompanyError, type CompanyStore, type Disposition } from "../../packages/company/src/index.ts";
 import type {
-  ApprovalCard, ApprovalId, ArtifactId, IncidentEscalationTarget, IncidentId, ModelPick, RoleCommand, RoleId, Run, RunPhase, TaskId,
+  ApprovalCard, ApprovalId, ArtifactId, IncidentEscalationTarget, IncidentId, MissionId, ModelPick, RoleCommand, RoleId, Run, RunPhase, TaskId,
 } from "../../packages/contracts/src/index.ts";
 import { assertTool, RuntimeError, validateArguments, type RunContext, type Runtime,
   type ToolDefinition, type ToolReply } from "../../packages/runtime/src/index.ts";
@@ -12,6 +12,7 @@ import { branch, teams } from "./brief.ts";
 import type { ChatToolsService } from "./chat-tools.ts";
 import { memoryToolNames } from "./memory-tools.ts";
 import { RUNTIME_OPS_NAMES } from "./runtime-ops-tools.ts";
+import { canYieldForRunningChildren, evaluateInlineScopeRequest } from "./self-heal.ts";
 import type { MissionWorkspacesService } from "./mission-workspaces.ts";
 import { assertFields, type HostTool } from "./tool-definitions.ts";
 import type { WorkerWorktreesService } from "./worker-worktree.ts";
@@ -71,13 +72,15 @@ export function requireTools(runtime: Runtime, selection: ModelPick) {
 export function createGateway(store: CompanyStore, runtime: Runtime, active: ActiveAttempt, waiters: Waiters,
   advertised: readonly ToolDefinition[], installed: ReadonlyMap<string, HostTool>, piSkills?: PiSkillsAdapter,
   chatTools?: ChatToolsService, fixedProxy?: () => string | null, heartbeat?: (phase: RunPhase) => void,
-  worktrees?: WorkerWorktreesService, missionWorkspaces?: MissionWorkspacesService) {
+  worktrees?: WorkerWorktreesService, missionWorkspaces?: MissionWorkspacesService,
+  scheduleMission?: (id: MissionId) => void) {
   const { run } = active;
   const actor = run.id;
   let disposition: Disposition | undefined;
   let requestedMissionWorkspace: string | null = null;
   let changed = false, escalated = false;
   const readArtifacts = new Map<ArtifactId, string>();
+  const inspectedBranches = new Set<TaskId>();
   const allowed = new Map(advertised.map(t => [t.name, t]));
   const check = (ctx: RunContext) => {
     ctx.abortSignal.throwIfAborted();
@@ -170,6 +173,16 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
         throw new CompanyError("bad_request", "Invalid blocker reason");
       if (requestedPath !== undefined && (typeof requestedPath !== "string" || requestedPath.length > 260 || /[\u0000-\u001f\u007f]/.test(requestedPath)))
         throw new CompanyError("bad_request", "Invalid blocker path");
+      if (blockerKind === "scope_request" && typeof requestedPath === "string" && requestedPath.trim() && run.missionId) {
+        const verdict = evaluateInlineScopeRequest({ tree: store.getMissionTree(run.missionId),
+          task: store.getTask(run.target.taskId), requestedPath, reason: reason.trim(),
+          autoApprovedScopes: store.listAutoApprovedScopes(run.missionId) });
+        if (verdict.approved) {
+          store.recordAutoScopeApproval(actor, requestedPath, verdict.grantedPath, reason.trim());
+          return { value: { ok: true, approved: true, autoApproved: true, grantedPath: verdict.grantedPath,
+            message: `已自动核验与并行任务无写入冲突，原地放行路径「${verdict.grantedPath}」，请继续执行并交付。` } };
+        }
+      }
       throw new BlockerReportedError(blockerKind, reason.trim(), requestedPath);
     }
     if (name === "task.approve_scope") {
@@ -227,13 +240,18 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
           targetTask.departmentId !== parent.departmentId)
         throw new CompanyError("denied", "Foreign task");
       if (name === "task.git_diff") {
-        return { value: worktrees.inspectTask(targetTask.id, typeof args.maxBytes === "number" ? args.maxBytes : undefined) };
+        const result = worktrees.inspectTask(targetTask.id, typeof args.maxBytes === "number" ? args.maxBytes : undefined);
+        inspectedBranches.add(targetTask.id);
+        return { value: result };
       }
       if (name === "task.git_merge") {
         if (targetTask.state !== "passed")
           throw new CompanyError("conflict", "Task must pass task.review before merging into main workspace");
         const outcome = await worktrees.mergeTask(targetTask.id);
-        if (outcome.merged) changed = true;
+        if (outcome.merged) {
+          changed = true;
+          scheduleMission?.(run.missionId);
+        }
         return { value: outcome };
       }
       const rolled = worktrees.rollbackTask(targetTask.id);
@@ -332,6 +350,8 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
         return { value: store.staffAndAssign(actor, cmd.assignments) };
       case "task.depend": return { value: store.addDependency(actor, cmd.prerequisite, cmd.dependent) };
       case "task.review": {
+        if (args.autoMerge !== undefined && typeof args.autoMerge !== "boolean")
+          throw new CompanyError("bad_request", "Invalid autoMerge flag");
         // Do not let a supervisor substitute a status change for evidence on a worker's actual content.
         if (cmd.decision === "pass" && ctx.depth === 1) {
           const task = store.getTask(cmd.taskId);
@@ -344,6 +364,19 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
         }
         const reviewed = store.reviewTask(actor, cmd.taskId, cmd.expectedRev, cmd.decision, cmd.note);
         changed = true;
+        if (cmd.decision === "pass" && ctx.depth === 1 && worktrees && run.missionId &&
+            (args.autoMerge === true || (args.autoMerge !== false && inspectedBranches.has(cmd.taskId)))) {
+          const entry = worktrees.forTask(cmd.taskId);
+          if (entry && !entry.merged) {
+            const outcome = await worktrees.mergeTask(cmd.taskId);
+            if (outcome.merged) {
+              scheduleMission?.(run.missionId);
+              return { value: { ...reviewed, autoMerge: outcome } };
+            }
+            return { value: { ...reviewed, autoMerge: outcome, mergeBlocked: true, conflicts: outcome.conflicts,
+              error: "任务已通过复核，但自动合并受阻，暂未放行下游任务，请核查后执行 task.git_merge" } };
+          }
+        }
         return { value: reviewed };
       }
       case "approval.request": {
@@ -395,6 +428,15 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
     }
   }
 
+  function canYield(hasSupplement: boolean): boolean {
+    if (run.target.kind === "chat" || !run.missionId) return false;
+    if (hasSupplement || escalated) return true;
+    const parent = run.target.kind === "task" ? run.target.taskId : null;
+    const tree = store.getMissionTree(run.missionId);
+    return (changed && tree.tasks.some(t => t.parentTaskId === parent && !["passed", "cancelled"].includes(t.state))) ||
+      canYieldForRunningChildren(tree, run);
+  }
+
   function conclude(hasSupplement = false): Disposition {
     if (invoking || active.pending.size) throw new CompanyError("conflict", "Unconfirmed action");
     if (disposition) return disposition;
@@ -402,11 +444,11 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
       if (store.revisionSource(run.target.messageId)) throw new RuntimeError("revision_not_assigned", "conflict");
       return { type: "finish" };
     }
-    const parent: TaskId | null = run.target.kind === "task" ? run.target.taskId : null;
-    const children = store.getMissionTree(run.missionId!).tasks.filter(t => t.parentTaskId === parent);
-    if (hasSupplement || escalated || (changed && children.some(c => !["passed", "cancelled"].includes(c.state))))
-      return { type: "yield" };
+    if (canYield(hasSupplement)) return { type: "yield" };
     throw new RuntimeError("missing_delivery", "conflict");
   }
-  return { invoke, conclude, requestedWorkspaceDir: () => requestedMissionWorkspace };
+  return { invoke, conclude,
+    wouldMissDelivery: (hasSupplement = false) => !disposition && run.target.kind !== "chat" && !canYield(hasSupplement),
+    pendingUnmerged: () => pendingGit(run.target.kind === "task" ? run.target.taskId : undefined),
+    requestedWorkspaceDir: () => requestedMissionWorkspace };
 }

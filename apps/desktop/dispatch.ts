@@ -161,7 +161,8 @@ function covered(children: readonly Task[], criteria: readonly string[]) {
 }
 
 /** Work wakeups use durable edges; supervision also consumes each newly routed incident once. */
-export function ready(tree: MissionTree, pending: ReadonlySet<IncidentId>): RunInput[] {
+export function ready(tree: MissionTree, pending: ReadonlySet<IncidentId>,
+  options?: { unmergedTaskIds?: ReadonlySet<TaskId>; canRetryClosure?: boolean }): RunInput[] {
   const { root, tasks, runs, dependencies } = tree;
   if (root.controlState !== "active") return [];
   const current = runs.filter(r => r.missionEpoch === root.epoch);
@@ -169,7 +170,8 @@ export function ready(tree: MissionTree, pending: ReadonlySet<IncidentId>): RunI
   const byId = new Map(tasks.map(t => [t.id, t]));
   const outstanding = tree.incidents.filter(i => pending.has(i.id));
   const dependenciesReady = (id: TaskId) =>
-    dependencies.every(d => d.dependent !== id || byId.get(d.prerequisite)?.state === "passed");
+    dependencies.every(d => d.dependent !== id ||
+      (byId.get(d.prerequisite)?.state === "passed" && !options?.unmergedTaskIds?.has(d.prerequisite)));
   const occupied = (id: TaskId) => busy.some(r => r.target.kind === "task" && r.target.taskId === id);
   const executiveBusy = busy.some(r => r.target.kind === "mission");
   const hasSupplement = (id: TaskId) => tree.supplements !== undefined &&
@@ -200,7 +202,8 @@ export function ready(tree: MissionTree, pending: ReadonlySet<IncidentId>): RunI
   const unresolvedOwner = tree.incidents.some(i => i.state !== "resolved" && i.escalatedTo === "owner");
   // An unresolved failure still needs attention. Once a transport failure is resolved (or the
   // project advances to a new revision), it must not permanently block final review in this epoch.
-  const executiveBlocked = lastExecutive?.state === "failed" && lastExecutive.targetRev === root.rev &&
+  const executiveBlocked = options?.canRetryClosure !== true &&
+    lastExecutive?.state === "failed" && lastExecutive.targetRev === root.rev &&
     (!transportFailures.has(lastExecutive.failureKey ?? "") || !tree.incidents.some(i =>
       i.runId === lastExecutive.id && i.state === "resolved" && i.escalatedTo === "owner"));
   const normalReview = !all.length && !busy.length && !unresolvedOwner &&
