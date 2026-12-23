@@ -1,13 +1,14 @@
-import type { DrainHandle, MissionId, PauseResult, Run, RunId } from "../../contracts/src/index.ts";
+import type { DrainHandle, MissionId, PauseResult, Run, RunId, TaskId } from "../../contracts/src/index.ts";
 import { currentRun } from "./access.ts";
 import { cancelRootCards, cancelRunCards } from "./approvals.ts";
 import { clearHeartbeat, closeRunIncidents, openIncident, recordHeartbeat } from "./incidents.ts";
 import {
-  all, change, emit, find, json, now, optional, requireThat, str, write, CompanyError, type Ledger,
+  all, change, emit, find, json, now, num, optional, requireThat, str, write, CompanyError, type Ledger,
 } from "./ledger.ts";
 import { activeMission, company, mission, run, runRow, taskQuery, taskRow, version } from "./records.ts";
 import { queueRun } from "./runs.ts";
 import { closeBrowsers, settleInterruptedTool } from "./tools.ts";
+import { cascadeEvidence, restoreBlockers } from "./schema-v12.ts";
 import { strings, text } from "./validate.ts";
 
 const inFlight = "('running','waiting_approval','draining')";
@@ -114,12 +115,55 @@ export function cancelMission(l: Ledger, missionId: MissionId, expectedEpoch: nu
   closeBrowsers(l, missionId);
   cancelRootCards(l, missionId);
   clearQueue(l, missionId);
-  for (const row of all(l, taskQuery + " WHERE t.mission_id=? AND t.state NOT IN ('passed','cancelled')", missionId)) {
+  const cancelledTaskIds: TaskId[] = [];
+  const epoch = root.epoch + 1;
+  for (const row of all(l, taskQuery + " WHERE t.mission_id=? AND t.state NOT IN ('passed','cancelled') ORDER BY t.rowid", missionId)) {
     const t = taskRow(row);
     change(l, "UPDATE tasks SET state='cancelled',rev=rev+1 WHERE id=? AND rev=?", t.id, t.rev);
-    emit(l, "task", t.id, t.rev + 1, "task.cancelled", "任务已取消", root.id);
+    emit(l, "task", t.id, t.rev + 1, "task.cancelled", "任务已取消", root.id,
+      { cascade: true, previousState: t.state, missionEpoch: epoch });
+    cancelledTaskIds.push(t.id);
   }
-  emit(l, "mission", root.id, root.rev + 1, "mission.cancelled", "项目已取消", root.id, { epoch: root.epoch + 1 });
+  emit(l, "mission", root.id, root.rev + 1, "mission.cancelled", "项目已取消", root.id,
+    { epoch, previousControlState: root.controlState, cancelledTaskIds });
+  return mission(l, root.id);
+}
+
+export function restoreMission(l: Ledger, missionId: MissionId, expectedEpoch: number, note?: string,
+  audit: Readonly<{ by?: string }> = {}) {
+  const root = mission(l, missionId);
+  requireThat(root.epoch === expectedEpoch, "Stale project generation");
+  requireThat(root.controlState === "cancelled", "Only a cancelled project can be restored");
+  requireThat(!find(l, `SELECT 1 FROM missions m WHERE m.id=? AND EXISTS (${restoreBlockers})`, missionId),
+    "Stop and reconcile running work first");
+  const reason = note === undefined ? null : text(note);
+  const by = audit.by ?? "owner";
+  const cancelled = find(l, `SELECT seq FROM events WHERE mission_id=? AND entity_type='mission' AND entity_id=?
+    AND kind='mission.cancelled' AND entity_rev=? AND json_extract(payload_json,'$.epoch')=?`, missionId, missionId, root.rev, root.epoch);
+  requireThat(cancelled && typeof cancelled.seq === "number", "Missing project cancellation evidence");
+  const candidates = all(l, `SELECT t.id,t.rev,t.result_artifact_id,json_extract(e.payload_json,'$.previousState') AS prior,
+    (SELECT x.kind FROM events x WHERE x.mission_id=t.mission_id AND x.entity_type='task' AND x.entity_id=t.id
+      AND x.seq<e.seq AND x.kind IN ('task.submitted','task.returned','task.retried','task.reopened','task.restored')
+      ORDER BY x.seq DESC LIMIT 1) AS last_review_event
+    FROM tasks t JOIN events c ON c.mission_id=t.mission_id AND c.seq=?
+      JOIN events e ON e.mission_id=t.mission_id AND e.entity_id=t.id AND e.entity_rev=t.rev
+    WHERE t.state='cancelled' AND (${cascadeEvidence}) ORDER BY e.seq`, cancelled.seq);
+  const epoch = root.epoch + 1;
+  change(l, `UPDATE missions SET control_state='active',epoch=?,rev=rev+1 WHERE id=? AND control_state='cancelled' AND epoch=?`,
+    epoch, missionId, expectedEpoch);
+  const restoredTaskIds: TaskId[] = [];
+  for (const row of candidates) {
+    const id = str<TaskId>(row, "id");
+    const rev = num(row, "rev");
+    const state = row.prior === "returned" || row.prior === "failed" ? row.prior :
+      row.result_artifact_id && (row.prior === "review" || (row.prior == null && row.last_review_event === "task.submitted"))
+        ? "review" : "queued";
+    change(l, "UPDATE tasks SET state=?,rev=rev+1 WHERE id=? AND state='cancelled' AND rev=?", state, id, rev);
+    emit(l, "task", id, rev + 1, "task.restored", "任务已从项目取消恢复", missionId, { state, epoch, by });
+    restoredTaskIds.push(id);
+  }
+  emit(l, "mission", root.id, root.rev + 1, "mission.restored", "误取消项目已恢复", root.id,
+    { epoch, previousControlState: "cancelled", restoredTaskIds, note: reason, by });
   return mission(l, root.id);
 }
 

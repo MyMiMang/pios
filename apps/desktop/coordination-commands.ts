@@ -7,6 +7,7 @@ import type {
 import type { Runtime } from "../../packages/runtime/src/index.ts";
 import type { createAsyncWork } from "./async-work.ts";
 import type { CompanyOrchestrator } from "./orchestrator.ts";
+import { ready, blockedTaskIds } from "./dispatch.ts";
 import { requireTools } from "./gateway.ts";
 import { routeWithWorkspace } from "./coordination-tools.ts";
 import type { MissionWorkspacesService } from "./mission-workspaces.ts";
@@ -60,8 +61,13 @@ function phaseLabel(phase: string): string {
   }
 }
 
-function missionProgress(tree: MissionTree, segmentId: SegmentId, nowMs: number): DepartmentProgress[] {
+function missionProgress(store: CompanyStore, tree: MissionTree, segmentId: SegmentId, nowMs: number, worktrees?: WorkerWorktreesService): DepartmentProgress[] {
   const { id: missionId, sourceMessageId: messageId, controlState: missionState } = tree.root;
+  const unmerged = worktrees?.unmergedTaskIds(missionId) ?? [];
+  const superseded = new Set(store.findSupersededTaskIds(missionId, unmerged));
+  const runnable = new Set(ready(tree, new Set(store.pendingIncidentIds(missionId)), {
+    unmergedTaskIds: new Set(unmerged), blockedTaskIds: blockedTaskIds(store, tree), supersededTaskIds: superseded,
+  }).flatMap(r => r.kind === "task" ? [r.taskId] : []));
   const hbByTask = new Map(tree.heartbeats.filter(h => h.taskId).map(h => [h.taskId!, h]));
   const latestRunByTask = new Map<string, typeof tree.runs[number]>();
   for (const r of tree.runs) {
@@ -74,9 +80,11 @@ function missionProgress(tree: MissionTree, segmentId: SegmentId, nowMs: number)
     if (!latestRun) continue;
     const hb = hbByTask.get(t.id);
     const startedAt = latestRun.createdAt;
-    const state = missionState === "cancelled" ? "cancelled" : t.state;
+    const state = missionState === "cancelled" || superseded.has(t.id) ? "cancelled" : t.state;
     const terminal = state === "passed" || state === "failed" || state === "cancelled";
-    const active = missionState === "active" && !terminal;
+    const inFlight = latestRun.missionEpoch === tree.root.epoch && latestRun.targetRev === t.rev &&
+      ["queued", "running", "draining", "waiting_approval"].includes(latestRun.state);
+    const active = missionState === "active" && !terminal && (inFlight || runnable.has(t.id));
     const elapsedMs = Math.max(0, (active ? nowMs : hb?.updatedAt ?? startedAt) - startedAt);
     let summary: WorkSummary | null = null;
     if (terminal) {
@@ -86,7 +94,7 @@ function missionProgress(tree: MissionTree, segmentId: SegmentId, nowMs: number)
         .map(c => ({ id: c.id, requirement: c.requirement, passed: t.state === "passed" }));
       summary = {
         title: artifact?.title ?? t.spec.title,
-        preview: state === "cancelled" ? "任务已取消。" : t.reviewNote?.trim() ||
+        preview: state === "cancelled" ? (t.reviewNote || (superseded.has(t.id) ? "任务已被替代。" : "任务已取消。")) : t.reviewNote?.trim() ||
           (state === "passed" ? "已完成并通过内部复核。" : "任务执行未通过或异常中止。"),
         status: state === "passed" ? "completed" : state === "failed" ? "failed" : "cancelled",
         ...(checks.length ? { checks } : {}),
@@ -101,17 +109,17 @@ function missionProgress(tree: MissionTree, segmentId: SegmentId, nowMs: number)
   return results;
 }
 
-export function buildDepartmentProgress(store: CompanyStore, segmentId: SegmentId): DepartmentProgress[] {
+export function buildDepartmentProgress(store: CompanyStore, segmentId: SegmentId, worktrees?: WorkerWorktreesService): DepartmentProgress[] {
   const segmentMsgIds = new Set(store.listSegmentMessages(segmentId, 200).map(m => m.id));
   const nowMs = Date.now();
   return store.getConsoleSnapshot().missions.filter(m => segmentMsgIds.has(m.sourceMessageId))
-    .flatMap(m => missionProgress(store.getMissionTree(m.id), segmentId, nowMs));
+    .flatMap(m => missionProgress(store, store.getMissionTree(m.id), segmentId, nowMs, worktrees));
 }
 
-export function publishMissionProgress(store: CompanyStore, missionId: MissionId, emit: ReturnType<typeof createStream>["workProgress"]) {
+export function publishMissionProgress(store: CompanyStore, missionId: MissionId, emit: ReturnType<typeof createStream>["workProgress"], worktrees?: WorkerWorktreesService) {
   const tree = store.getMissionTree(missionId);
   const { segmentId } = store.getMessage(tree.root.sourceMessageId);
-  for (const task of missionProgress(tree, segmentId, Date.now())) {
+  for (const task of missionProgress(store, tree, segmentId, Date.now(), worktrees)) {
     emit({ kind: "department", task }, segmentId, { runId: task.runId, missionId, messageId: task.messageId });
   }
 }

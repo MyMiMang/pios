@@ -369,7 +369,8 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
               !["peer_reviewed", "owner_accepted"].includes(submitted.verificationLevel))
             throw new ReviewPolicyViolation();
         }
-        const reviewed = store.reviewTask(actor, cmd.taskId, cmd.expectedRev, cmd.decision, cmd.note);
+        const reviewed = store.reviewTask(actor, cmd.taskId, cmd.expectedRev, cmd.decision, cmd.note,
+          worktrees && run.missionId ? worktrees.forMission(run.missionId).filter(entry => !entry.merged).map(entry => entry.taskId) : undefined);
         changed = true;
         if (cmd.decision === "pass" && ctx.depth === 1 && worktrees && run.missionId &&
             (args.autoMerge === true || (args.autoMerge !== false && inspectedBranches.has(cmd.taskId)))) {

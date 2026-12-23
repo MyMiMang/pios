@@ -1,5 +1,6 @@
 import { v9Statements } from "./schema-v9.ts";
 import { v11Statements } from "./schema-v11.ts";
+import { sealedMissionsV12, sealedTasksV12, v12Statements } from "./schema-v12.ts";
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { PRODUCT_MANIFEST as product } from "../../contracts/src/index.ts";
@@ -59,6 +60,7 @@ const migrations = [
   { version: 9, statements: v9Statements },
   { version: 10, statements: ["DROP TRIGGER task_scope", taskScopeV10] },
   { version: 11, statements: v11Statements },
+  { version: 12, statements: v12Statements },
 ] as const;
 function checksum(sql: string) { return createHash("sha256").update(sql).digest("hex"); }
 
@@ -69,8 +71,10 @@ function objects(db: DatabaseSync) {
 
 function verify(db: DatabaseSync, instanceId: string, through: number) {
   const actual = objects(db);
-  const ddl = [ledger, ...migrations.slice(0, through).flatMap(m => m.version === 6 || m.version === 10 ? [] : [...m.statements])]
-    .map(sql => through >= 10 && sql.startsWith("CREATE TRIGGER task_scope ") ? taskScopeV10 : sql);
+  const ddl = [ledger, ...migrations.slice(0, through).flatMap(m => m.version === 6 || m.version === 10 || m.version === 12 ? [] : [...m.statements])]
+    .map(sql => through >= 10 && sql.startsWith("CREATE TRIGGER task_scope ") ? taskScopeV10 : sql)
+    .map(sql => through < 12 ? sql : sql.startsWith("CREATE TRIGGER sealed_missions ") ? sealedMissionsV12
+      : sql.startsWith("CREATE TRIGGER sealed_tasks ") ? sealedTasksV12 : sql);
   if (actual.size !== ddl.length) throw new Error("Unsupported schema or DDL drift");
   for (const sql of ddl) {
     const name = /^CREATE (?:UNIQUE )?(?:TABLE|INDEX|TRIGGER) (\w+)\b/.exec(sql)?.[1];

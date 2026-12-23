@@ -6,11 +6,13 @@ import { change, CompanyError, denyUnless, emit, find, input, now, requireThat, 
 import { captureReview } from "./memory.ts";
 import { mission, run, task } from "./records.ts";
 import { inspectPassedChildren, requirePassedChildren, succeed } from "./runs.ts";
+import { reconcileSupersededTasks } from "./superseded.ts";
 import { text } from "./validate.ts";
 
 /** Only the immediate superior can accept or send work back. A return closes this version permanently. */
 export function reviewTask(
   l: Ledger, reviewerId: RunId, taskId: TaskId, expectedRev: number, decision: "pass" | "return", note: string,
+  unmergedTaskIds?: readonly TaskId[],
 ) {
   input(decision === "pass" || decision === "return");
   const actor = currentRun(l, reviewerId);
@@ -35,6 +37,7 @@ export function reviewTask(
     passed ? "passed" : "returned", note, passed ? target.resultArtifactId : null, nextRev, taskId, expectedRev);
   emit(l, "task", target.id, nextRev, passed ? "task.passed" : "task.returned",
     passed ? "验收通过" : "已退回返工", target.missionId, { reviewerId, reviewedRev: expectedRev });
+  if (passed && target.depth === 2) reconcileSupersededTasks(l, target.missionId, unmergedTaskIds);
   return task(l, taskId);
 }
 

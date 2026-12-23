@@ -1,8 +1,9 @@
 import { CompanyError, type CompanyStore } from "../../packages/company/src/index.ts";
 import type {
-  ApprovalId, ApprovalResponse, DrainHandle, IncidentId, MissionId, RunId, TaskId,
+  MissionTree, ApprovalId, ApprovalResponse, DrainHandle, IncidentId, MissionId, RunId, TaskId,
 } from "../../packages/contracts/src/index.ts";
 import { RuntimeError, type Obj, type ToolDefinition, type ToolReply } from "../../packages/runtime/src/index.ts";
+import { blockedTaskIds, ready } from "./dispatch.ts";
 import type { MissionWorkspacesService } from "./mission-workspaces.ts";
 import type { WorkerWorktreesService } from "./worker-worktree.ts";
 
@@ -10,6 +11,7 @@ export interface ExecutiveControlCallbacks {
   pauseMission(missionId: MissionId, expectedEpoch: number): unknown;
   resumeMission(missionId: MissionId, expectedEpoch: number): unknown;
   cancelMission(missionId: MissionId, expectedEpoch: number): unknown;
+  restoreMission?(missionId: MissionId, expectedEpoch: number, note?: string): unknown;
   respondApproval(response: ApprovalResponse): unknown;
   scheduleMission(missionId: MissionId): void;
   applyHeadPaused?(missionId: MissionId, draining: readonly DrainHandle[]): void;
@@ -37,14 +39,15 @@ export const EXECUTIVE_TOOL_DEFINITIONS: readonly ToolDefinition[] = Object.free
   },
   {
     name: "pi.mission.control",
-    description: "受控调度项目或任务：支持 resume(恢复暂停项目)、pause(暂停)、cancel(取消)、retry_task(重试失败任务)、resolve_incident(关闭异常工单)、confirm_effects(核实未知副作用)、respond_approval(应答审批卡)。",
+    description: "受控调度项目或任务：支持 resume(恢复暂停项目)、pause(暂停)、restore(恢复误取消项目)、cancel_task(仅取消指定任务/过期任务，需 taskId)、cancel(整盘取消项目，需 confirmWholeMission: true，禁止传 taskId)、retry_task(重试失败任务)、resolve_incident(关闭异常工单)、confirm_effects(核实未知副作用)、respond_approval(应答审批卡)。",
     inputSchema: schema({
       action: {
         type: "string",
-        enum: ["resume", "pause", "cancel", "retry_task", "resolve_incident", "confirm_effects", "respond_approval"],
+        enum: ["resume", "pause", "restore", "cancel", "cancel_task", "retry_task", "resolve_incident", "confirm_effects", "respond_approval"],
       },
-      projectId: { type: "string", description: "项目 ID（来自 pi.missions.list 返回的 id；resume/pause/cancel/confirm_effects/respond_approval 必填）" },
-      taskId: { type: "string", description: "任务 ID（retry_task 必填）" },
+      projectId: { type: "string", description: "项目 ID（来自 pi.missions.list 返回的 id；resume/pause/restore/cancel/confirm_effects/respond_approval 必填）" },
+      taskId: { type: "string", description: "任务 ID（cancel_task / retry_task 必填）" },
+      confirmWholeMission: { type: "boolean", description: "仅整盘取消项目使用，必须显式传 true" },
       incidentId: { type: "string", description: "异常工单 ID（resolve_incident 必填）" },
       targetRunId: { type: "string", description: "运行记录 ID（来自 pi.mission.inspect 返回的 runsWithUnknownEffects[].id；confirm_effects 必填）" },
       targetApprovalId: { type: "string", description: "审批卡 ID（来自 pi.mission.inspect 返回的 pendingApprovals[].id；respond_approval 必填）" },
@@ -69,6 +72,18 @@ function optStr(args: Obj, field: string, maxLen = 500): string | undefined {
   return val.trim() || undefined;
 }
 
+function missionTaskStatus(store: CompanyStore, tree: MissionTree, worktrees?: WorkerWorktreesService) {
+  const unmerged = worktrees?.unmergedTaskIds(tree.root.id) ?? [];
+  const superseded = new Set(store.findSupersededTaskIds(tree.root.id, unmerged));
+  const active = tree.runs.filter(r => ["queued", "running", "waiting_approval", "draining"].includes(r.state));
+  const runnable = new Set(ready(tree, new Set(store.pendingIncidentIds(tree.root.id)), {
+    unmergedTaskIds: new Set(unmerged), blockedTaskIds: blockedTaskIds(store, tree), supersededTaskIds: superseded,
+  }).flatMap(r => r.kind === "task" ? [r.taskId] : []));
+  const occupied = new Map<TaskId, (typeof active)[number]>();
+  for (const r of active) if (r.target.kind === "task" && r.missionEpoch === tree.root.epoch) occupied.set(r.target.taskId, r);
+  return { superseded, runnable, occupied, inFlightRunCount: active.length };
+}
+
 export function invokeExecutiveTool(
   store: CompanyStore,
   name: string,
@@ -85,7 +100,15 @@ export function invokeExecutiveTool(
       const missions = snap.missions.slice(-limit).reverse().map(m => {
         const tree = store.getMissionTree(m.id);
         const counts = { queued: 0, running: 0, review: 0, returned: 0, passed: 0, failed: 0, cancelled: 0 };
-        for (const t of tree.tasks) counts[t.state] = (counts[t.state] ?? 0) + 1;
+        const { superseded, runnable, occupied, inFlightRunCount } = missionTaskStatus(store, tree, worktrees);
+        for (const t of tree.tasks) {
+          if (superseded.has(t.id)) continue;
+          const run = occupied.get(t.id);
+          if (t.state === "queued" || t.state === "returned") {
+            if (!runnable.has(t.id) && run?.state !== "queued") continue;
+          } else if (t.state === "running" && !run) continue;
+          counts[t.state]++;
+        }
         const activeIncidents = tree.incidents.filter(i => i.state !== "resolved");
         const pendingApprovals = tree.approvals.filter(a => a.state === "pending");
         return {
@@ -95,7 +118,7 @@ export function invokeExecutiveTool(
           epoch: m.epoch,
           sourceMessageId: m.sourceMessageId,
           workspaceDir: missionWorkspaces?.dirForMission(m.id) ?? null,
-          taskCounts: counts,
+          taskCounts: counts, runnableTaskCount: runnable.size, inFlightRunCount, supersededTaskCount: superseded.size,
           activeIncidentCount: activeIncidents.length,
           ownerAttentionCount: activeIncidents.filter(i => i.escalatedTo === "owner").length,
           pendingApprovalCount: pendingApprovals.length,
@@ -122,6 +145,7 @@ export function invokeExecutiveTool(
           roleMap.set(r.id, { title: r.profile.title, model: `${r.profile.modelRoute.provider}/${r.profile.modelRoute.model}` });
         }
       }
+      const { superseded, runnable, inFlightRunCount } = missionTaskStatus(store, tree, worktrees);
       const nowMs = Date.now();
       return {
         value: {
@@ -130,7 +154,7 @@ export function invokeExecutiveTool(
             id: tree.root.id,
             title: tree.root.title,
             goal: tree.root.goal,
-            controlState: tree.root.controlState,
+            controlState: tree.root.controlState, inFlightRunCount,
             epoch: tree.root.epoch,
             rev: tree.root.rev,
             workspaceDir: missionWorkspaces?.dirForMission(tree.root.id) ?? null,
@@ -143,7 +167,7 @@ export function invokeExecutiveTool(
               parentTaskId: t.parentTaskId,
               depth: t.depth,
               title: t.spec.title,
-              state: t.state,
+              state: t.state, superseded: superseded.has(t.id), runnable: runnable.has(t.id),
               rev: t.rev,
               ownerRoleId: t.effectiveOwnerRoleId,
               ownerTitle: owner?.title ?? t.effectiveOwnerRoleId,
@@ -196,6 +220,7 @@ export function invokeExecutiveTool(
         case "resume": {
           const missionId = reqStr(args, "projectId") as MissionId;
           const root = store.getMission(missionId);
+          if (root.controlState === "cancelled") throw new CompanyError("conflict", "项目已取消，请使用 action=restore 恢复");
           const resumed = controls.resumeMission(missionId, root.epoch);
           return { value: { ok: true, action, mission: resumed } };
         }
@@ -205,8 +230,27 @@ export function invokeExecutiveTool(
           const paused = controls.pauseMission(missionId, root.epoch);
           return { value: { ok: true, action, result: paused } };
         }
-        case "cancel": {
+        case "restore": {
           const missionId = reqStr(args, "projectId") as MissionId;
+          if (!controls.restoreMission) throw new CompanyError("unavailable", "恢复项目不可用");
+          const root = store.getMission(missionId);
+          return { value: { ok: true, action, mission: controls.restoreMission(missionId, root.epoch, note) } };
+        }
+        case "cancel_task": {
+          const taskId = reqStr(args, "taskId") as TaskId;
+          const task = store.ownerCancelTask(taskId, note);
+          controls.scheduleMission(task.missionId);
+          return { value: { ok: true, action, task } };
+        }
+        case "cancel": {
+          if (Object.hasOwn(args, "taskId"))
+            throw new CompanyError("bad_request", "禁止对子任务使用整盘 cancel，请改用 action='cancel_task' 并传 taskId");
+          const id = reqStr(args, "projectId");
+          if (store.hasTask(id as TaskId))
+            throw new CompanyError("bad_request", "projectId 是任务 ID，请改用 action='cancel_task' 并传 taskId");
+          if (args.confirmWholeMission !== true)
+            throw new CompanyError("confirmation_required", "整盘取消需显式传 confirmWholeMission: true");
+          const missionId = id as MissionId;
           const root = store.getMission(missionId);
           const cancelled = controls.cancelMission(missionId, root.epoch);
           return { value: { ok: true, action, mission: cancelled } };

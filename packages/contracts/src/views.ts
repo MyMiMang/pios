@@ -7,7 +7,7 @@ export type CompanyEventEnvelope = Readonly<{
   seq: Cursor; eventId: Id<"event">; companyId: CompanyId; missionId: MissionId | null;
   entityType: "company" | "role" | "department" | "message" | "mission" | "task" | "run" | "approval" | "artifact" | "memory" | "proposal" | "incident";
   entityId: string; entityRev: number; kind: string; safeSummary: string;
-  payload: Readonly<Record<string, string | number | boolean | null>>; createdAt: UtcMillis;
+  payload: Readonly<Record<string, string | number | boolean | null | readonly TaskId[]>>; createdAt: UtcMillis;
 }>;
 export type EventEnvelope = CompanyEventEnvelope;
 export type EventPage = Readonly<{

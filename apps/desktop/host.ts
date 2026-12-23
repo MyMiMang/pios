@@ -188,6 +188,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
         pauseMission: controller.pauseMission,
         resumeMission: controller.resumeMission,
         cancelMission: controller.cancelMission,
+        restoreMission: controller.restoreMission,
         respondApproval: controller.respondApproval,
         scheduleMission: controller.scheduleMission,
         applyHeadPaused: controller.applyPaused,

@@ -102,11 +102,13 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     }
     for (const id of queue) if (store.getRun(id).missionId === missionId) queue.delete(id);
     wake();
-    publishMissionProgress(store, missionId, events.workProgress);
+    publishMissionProgress(store, missionId, events.workProgress, piServices.worktrees);
   }
   function pauseMission(id: MissionId, epoch: number) { const result = store.pauseMission(id, epoch); applyPaused(id, result.draining); return result; }
   function scheduleRoot(id: MissionId) {
     if (closing) return;
+    const changed = store.reconcileSupersededTasks(id, selfHeal.unmergedForMission(id));
+    if (changed.length) publishMissionProgress(store, id, events.workProgress, piServices.worktrees);
     const tree = store.getMissionTree(id);
     if (tree.root.controlState !== "active") return;
     const requests = supervisor.requests(tree, selfHeal.readyOptions(tree), selfHeal.isBackingOff);
@@ -123,8 +125,13 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     }
     wake();
   }
-  function onMissionResumed(id: MissionId) { scheduleRoot(id); publishMissionProgress(store, id, events.workProgress); }
+  function onMissionResumed(id: MissionId) { scheduleRoot(id); publishMissionProgress(store, id, events.workProgress, piServices.worktrees); }
   function resumeMission(id: MissionId, epoch: number) { const root = store.resumeMission(id, epoch); onMissionResumed(id); return root; }
+  function restoreMission(id: MissionId, epoch: number, note?: string) {
+    const root = store.restoreMission(id, epoch, note);
+    onMissionResumed(id); // scheduleRoot reconciles superseded tasks before selecting work.
+    return root;
+  }
   function submitMessage(data: MessageInput) {
     if (closing) throw new RuntimeError("closing", "unavailable");
     if (data.importedFiles !== undefined) {
@@ -141,7 +148,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     }
     const { message, queued, supplement } = store.acceptMessage(data);
     if (queued) { queue.add(queued.id); wake(); }
-    if (supplement) { scheduleRoot(supplement.missionId); publishMissionProgress(store, supplement.missionId, events.workProgress); }
+    if (supplement) { scheduleRoot(supplement.missionId); publishMissionProgress(store, supplement.missionId, events.workProgress, piServices.worktrees); }
     return message;
   }
   function wakeAfterAsyncWork(task: AsyncTaskView) {
@@ -577,7 +584,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
   for (const id of recovered.missions) scheduleRoot(id);
   if (queue.size) wake();
   return Object.freeze({
-    runHeartbeat: supervisor.toolHeartbeat, submitMessage, wakeAfterAsyncWork, requestRevision, pauseMission, resumeMission, cancelMission: (id: MissionId, epoch: number) => { const root = store.cancelMission(id, epoch); selfHeal.cancelForMission(id); publishMissionProgress(store, id, events.workProgress); return root; },
+    runHeartbeat: supervisor.toolHeartbeat, submitMessage, wakeAfterAsyncWork, requestRevision, pauseMission, resumeMission, restoreMission, cancelMission: (id: MissionId, epoch: number) => { const root = store.cancelMission(id, epoch); selfHeal.cancelForMission(id); publishMissionProgress(store, id, events.workProgress, piServices.worktrees); return root; },
     recentToolTraces: events.recentToolTraces, scheduleMission: scheduleRoot, applyPaused, onMissionResumed, respondApproval, whenIdle, close, sweepWatchdog,
     registerSessionControl, activeRun, abortRun, steerRun, followUpRun, onChatSettled, supplementBrain: brainSupplements.supplementBrain,
     learn: (command: LearningCommand, signal?: AbortSignal) => learning.execute(command,
