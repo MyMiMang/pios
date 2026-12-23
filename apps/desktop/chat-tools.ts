@@ -9,7 +9,7 @@ import { ImportError } from "../../packages/platform/src/index.ts";
 import {
   createPiWorkspaceTools, type PiWorkspaceConfig, type PiWorkspaceToolSpec,
 } from "../../packages/pi-adapter/src/index.ts";
-import { isRoleChatTool, RuntimeError, type Obj, type RunContext, type ToolDefinition, type ToolReply } from "../../packages/runtime/src/index.ts";
+import { isRoleChatTool, RuntimeError, runtimeToolFeedback, type Obj, type RunContext, type ToolDefinition, type ToolReply } from "../../packages/runtime/src/index.ts";
 import {
   challenge, checkFocus, desktopInputSchema, inputSchema, parseDesktopInput, parseInput, ToolError,
   type BrowserPort, type DesktopHandle, type ToolEngines, type ToolKit,
@@ -17,6 +17,7 @@ import {
 import { APP_RESTART_TOOL_DEFINITION, APP_RESTART_TOOL_NAME, type AppRestartService } from "./app-restart.ts";
 import type { ChatApprovals } from "./chat-approvals.ts";
 import type { createCoordinationTools } from "./coordination-tools.ts";
+import { checkAttempt } from "./gateway.ts";
 import { asText, cleanBrowserText, formatCaughtToolError, safeErrorText, sanitizeBrowserFrame, schema, summarizeArgs } from "./chat-tools-format.ts";
 import type { AssistantVaultService } from "./assistant-vault.ts";
 import {
@@ -199,6 +200,28 @@ export function createChatTools(
 
   async function invokeChatTool(ctx: RunContext, run: Run, name: string, args: Obj, fixedProxy: string | null,
     invalidate?: (card: ApprovalCard) => void, assertLive?: () => void): Promise<ToolReply> {
+    const live = () => {
+      ctx.abortSignal.throwIfAborted();
+      if (assertLive) assertLive();
+      else checkAttempt(store, run);
+    };
+    live();
+    let reply: ToolReply;
+    try {
+      reply = await dispatchChatTool(ctx, run, name, args, fixedProxy, invalidate, live);
+    } catch (error) {
+      live(); // Never turn an abort or stale attempt (including one that ended during approval) into a retry hint.
+      const feedback = ctx.target.kind === "chat" ? runtimeToolFeedback(error) : undefined;
+      if (!feedback) throw error;
+      return { value: name === "pi.runtime.probe" || name === "pi.runtime.account_ops"
+        ? { ...feedback, hint: "先用 pi.runtime.status 查看当前渠道和账号；如果需要确认，不要跳过确认。" } : feedback };
+    }
+    live();
+    return reply;
+  }
+
+  async function dispatchChatTool(ctx: RunContext, run: Run, name: string, args: Obj, fixedProxy: string | null,
+    invalidate: ((card: ApprovalCard) => void) | undefined, assertLive: () => void): Promise<ToolReply> {
     if (RUNTIME_OPS_NAMES.has(name)) {
       if (ctx.role.kind !== "executive" || !runtimeOps || (ctx.target.kind !== "chat" && ctx.target.kind !== "mission"))
         throw new CompanyError("denied", "Runtime tools require executive scope");

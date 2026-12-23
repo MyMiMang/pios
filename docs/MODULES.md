@@ -553,3 +553,4 @@ M12b 的状态、参数、密钥处理和倒退进度展示见 [交接](HANDOFF.
 | `apps/desktop/{dispatch,self-heal,orchestrator}.ts`、`packages/company/src/{incidents,runs}.ts` | 单账号瞬时故障可取消阶梯退避重试、确定性错绝不误重试；`self-heal` 统一接住 L0 瞬时故障与 L1 软故障；同目标同原因未关闭技术异常原地合并计 `occurrences` 并在恢复后自动关闭；终审未确认异常门禁；仅全渠道耗尽（`allAccountsExhausted: true`）或硬阻塞才升级老板 |
 | `apps/console/src/api/{self-heal-format,host-projection-chat,supervision-format}.ts` | `run.self_heal_exhausted` 按 `payload.escalateTo` 分流杜绝非老板误报「需老板拍板」；恢复事件与权威无老板异常自动清理过期红标；展示合并异常的累计次数 `occurrences` |
 | `test/{antigravity-failover-and-self-heal,console-self-heal-status,unified-quota-and-failover,self-heal-gate-and-scope,self-heal-orchestrator-e2e,supervision-switch-and-dept-workspace}.test.ts` | 覆盖 `quotaOnly` 并发刷新、资格受限脱敏、4 类文本态横幅拦截切号与交付、退避重试/上限/取消/非渠道拒重试、工单合并去重与前端红标分流清除的离线回归 |
+| `test/console-chat-error-mapping.test.ts` | 前台渠道与路由故障的中文提示、折叠诊断保留错误码、IPC 找不到渠道或账号时提示当前操作；同一事件过滤裸内部码但仍显示累计次数 |

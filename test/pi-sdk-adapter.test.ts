@@ -9,8 +9,9 @@ import { createRuntime } from "@pios/runtime";
 import { createPiDirectPerform, createPiSkillsAdapter, parseSkillBlock, PI_SDK_VERSION } from "@pios/pi-adapter";
 import { skillRegistry } from "../packages/tools/src/index.ts";
 import { startHost } from "../apps/desktop/host.ts";
+import { RuntimeError } from "../packages/runtime/src/index.ts";
 import { profile } from "./company-support.ts";
-import { api, array, callTool, chatReply, configure, event, model, obj, ok, selection, server } from "./runtime-support.ts";
+import { api, array, callTool, chatReply, configure, environment, event, model, obj, ok, selection, server, turn } from "./runtime-support.ts";
 import { lab, poll } from "./tools-support.ts";
 import { fixture } from "./support.ts";
 
@@ -157,6 +158,55 @@ test("Pi SDK 适配器版本固定 1.10.0；直连会话支持流式吐字、多
     async invoke() { assert.fail("Forbidden tool must never invoke"); },
     onDelta() {},
   }), /tool_denied/);
+});
+
+test("Pi SDK 和运行时工具防线：可纠正的错误继续，取消、失效、熔断、鉴权和传输错误仍中止", async t => {
+  let requests = 0;
+  let injected: RuntimeError | undefined;
+  let replies: unknown[] = [];
+  const url = (await server(t, (body, res) => {
+    if (++requests === 1) return callTool(res, "department.view", {});
+    replies = array(body.messages).map(obj).filter(m => m.role === "tool").map(m => JSON.parse(String(m.content)));
+    return chatReply(res, "继续完成");
+  })).url;
+  const perform = createPiDirectPerform();
+  const h = environment(t, { runtime: { directPerform(ctx, signal, io) {
+    // Model a tool error that escapes the runtime dispatcher, e.g. argument validation before dispatch.
+    return perform(ctx, signal, injected ? { ...io, async tool() { throw injected; } } : io);
+  } } });
+  t.after(() => h.runtime.close());
+  await configure(h.runtime, api(url, "openai-compatible"));
+  const newTurn = () => { requests = 0; replies = []; return turn(h, selection(), ["department.view"]); };
+  const missing = new RuntimeError("unknown_channel", "not_found");
+  const conflict = new RuntimeError("tool_target_changed", "conflict");
+  for (const [adapterFallback, error] of [[false, missing], [true, missing], [true, conflict],
+    [true, new RuntimeError("invalid_action")], [true, new RuntimeError("owner_required", "denied")]] as const) {
+    const { session, input } = newTurn();
+    injected = adapterFallback ? error : undefined;
+    const result = await session.execute({ ...input, async invoke() { throw error; } });
+    assert.equal(result.text, "继续完成");
+    assert.equal(requests, 2);
+    assert.deepEqual([obj(replies[0]).recoverable, obj(replies[0]).reason], [true, error.reason]);
+  }
+  for (const error of [new RuntimeError("tool_spin", "conflict"), new RuntimeError("tool_error_loop", "conflict"),
+    new RuntimeError("stale_account", "conflict"), new RuntimeError("unauthorized", "unauthorized"),
+    new RuntimeError("transport_failed", "transport_failed")]) {
+    const { session, input } = newTurn();
+    injected = error;
+    await assert.rejects(session.execute(input), e => e === error);
+    assert.equal(requests, 1);
+  }
+  injected = undefined;
+  for (const mode of ["abort", "stale"] as const) {
+    const { session, input, controller, run } = newTurn();
+    const stop = new Error("cancelled fixture");
+    await assert.rejects(session.execute({ ...input, async invoke() {
+      if (mode === "abort") controller.abort(stop);
+      else h.store.finishRun(run.id);
+      throw missing;
+    } }), e => mode === "abort" ? e === stop : e instanceof assert.AssertionError);
+    assert.equal(requests, 1);
+  }
 });
 
 test("经由 Pi AgentSession 完整宿主链路：5xx 有界重连、429/5xx 无损触发同渠道自动切号与冷却", async t => {

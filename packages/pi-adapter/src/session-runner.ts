@@ -6,7 +6,7 @@ import {
   type PromptTemplate, type ResourceLoader, type Skill, type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import { InMemoryCredentialStore, type ImageContent } from "@earendil-works/pi-ai";
-import { RuntimeError, type ModelContext, type Perform } from "../../runtime/src/index.ts";
+import { RuntimeError, runtimeToolFeedback, type ModelContext, type Perform } from "../../runtime/src/index.ts";
 import type { SessionFileTarget } from "./session-store.ts";
 import { createBridgeState, createPiStreamSimple } from "./stream-bridge.ts";
 
@@ -37,7 +37,7 @@ export type PiDirectPerformOptions = Readonly<{
 
 const passthroughParams = { type: "object", additionalProperties: true } as unknown as ToolDefinition["parameters"];
 
-function recoverableToolError(error: unknown): string | undefined {
+function companyToolMessage(error: unknown): string | undefined {
   // The host owns the ledger; keep the adapter independent of it and never echo raw diagnostics.
   if (error instanceof Error && error.name === "CompanyError" && "code" in error) {
     if (error.message === "Independent verification required" && error.code === "conflict")
@@ -46,8 +46,6 @@ function recoverableToolError(error: unknown): string | undefined {
     if (error.code === "not_found") return "没有找到目标，请重新查询并使用当前编号。";
     if (error.code === "conflict") return "当前状态不允许这一步，请查询最新状态和版本，调整操作顺序。";
   }
-  if (error instanceof RuntimeError && ["invalid_argument", "invalid_object", "tool_arguments_too_deep"].includes(error.reason))
-    return "工具参数格式不正确，请修正参数。";
   return undefined;
 }
 
@@ -151,16 +149,18 @@ export function createPiDirectPerform(options: PiDirectPerformOptions = {}): Per
           }
           return { content: [{ type: "text", text: serialized }], details: undefined };
         } catch (error) {
-          const feedback = recoverableToolError(error);
-          if (feedback && !signal.aborted && !ctx.abortSignal.aborted) {
-            // A trip of the runtime's failure fuse or a sealed attempt must never become another model turn.
-            try {
-              io.assertLive();
-              return { content: [{ type: "text", text: JSON.stringify({ ok: false, error: feedback, recoverable: true }) }],
-                details: undefined, isError: true };
-            } catch { /* keep the original terminal failure; the runtime propagates the fuse */ }
-          }
-          state.fatalError ??= error;
+          let failure = error;
+          try {
+            // Never recover from a fuse trip, cancelled turn or invalidated lease/attempt.
+            io.assertLive();
+            signal.throwIfAborted();
+            const message = companyToolMessage(error);
+            const runtimeFeedback = ctx.target?.kind === "chat" || (error instanceof RuntimeError &&
+              ["invalid_argument", "invalid_object", "tool_arguments_too_deep"].includes(error.reason)) ? runtimeToolFeedback(error) : undefined;
+            const feedback = message ? { ok: false, recoverable: true, error: message } : runtimeFeedback;
+            if (feedback) return { content: [{ type: "text", text: JSON.stringify(feedback) }], details: undefined, isError: true };
+          } catch (ended) { failure = ended; }
+          state.fatalError ??= failure;
           void activeSession?.abort();
           return { content: [{ type: "text", text: "" }], details: undefined, isError: true, terminate: true };
         }
