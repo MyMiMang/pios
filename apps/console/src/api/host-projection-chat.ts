@@ -1,6 +1,6 @@
 import type {
   ArtifactSummary, ConsoleSnapshot, MessageId, MessageResult, Mission, MissionId,
-  MissionSupplementReceipt, MissionTree, Run,
+  MissionSupplementReceipt, MissionTree, Run, RunId,
 } from "@pios/contracts";
 import { formatModelWithThinking, type ChannelOption } from "./catalog.ts";
 import {
@@ -8,11 +8,79 @@ import {
 } from "./chat-format.ts";
 import { formatMessageClock } from "./context-menu.ts";
 import type {
-  ApprovalDisplay, ChatItem, MissionProgressNote, UnresolvedEffectItem,
+  ApprovalDisplay, ChatItem, MissionProgressNote, StreamDraft, UnresolvedEffectItem,
 } from "./types.ts";
 
-function isInternalHandoffMessage(clientId: string): boolean {
-  return clientId.startsWith("brain-escalate-") || clientId.startsWith("standing-route-");
+const LEGACY_SUPPLEMENT_CONTEXT_RE = /(?:\r?\n){1,2}补充上下文（上一条尚未回答）：[\s\S]*$/;
+
+export function stripLegacySupplementContext(text: string): string {
+  const stripped = text.replace(LEGACY_SUPPLEMENT_CONTEXT_RE, "").trimEnd();
+  return stripped.length > 0 ? stripped : text;
+}
+
+export function isInternalHandoffMessage(clientId: string): boolean {
+  return clientId.startsWith("brain-escalate-")
+    || clientId.startsWith("standing-route-")
+    || clientId.startsWith("brain-supplement-");
+}
+
+function isBrainHandoffClientId(clientId: string | undefined): boolean {
+  if (!clientId) return false;
+  return clientId.startsWith("brain-escalate-") || clientId.startsWith("brain-supplement-");
+}
+
+export interface ExecutiveChatLaneState {
+  readonly frontStreams: readonly StreamDraft[];
+  readonly brainStreams: readonly StreamDraft[];
+  readonly activeChatRunId: RunId | null;
+  readonly brainRunning: boolean;
+}
+
+export function resolveExecutiveChatLaneState(params: {
+  readonly snapshot: ConsoleSnapshot;
+  readonly activeStreams: readonly StreamDraft[];
+  readonly currentSegmentId?: string | null | undefined;
+}): ExecutiveChatLaneState {
+  const { snapshot, activeStreams } = params;
+  const execRoleId = snapshot.executive.id;
+  const segmentId = params.currentSegmentId ?? snapshot.company.segmentId;
+  const frontStreams = activeStreams.filter(
+    s => s.chatLane !== "brain"
+      && (!s.roleId || s.roleId === execRoleId)
+      && (!s.segmentId || s.segmentId === segmentId),
+  );
+  const brainStreams = activeStreams.filter(
+    s => s.chatLane === "brain" && (!s.roleId || s.roleId === execRoleId),
+  );
+
+  const msgById = new Map(snapshot.messages.map(m => [m.id, m]));
+  const brainRunIds = new Set(brainStreams.map(s => s.runId));
+  const brainMsgIds = new Set(
+    brainStreams.map(s => s.messageId).filter((id): id is MessageId => Boolean(id)),
+  );
+
+  const isBrainChatRun = (run: Run): boolean => {
+    if (run.target.kind !== "chat") return false;
+    if (brainRunIds.has(run.id) || brainMsgIds.has(run.target.messageId)) return true;
+    const msg = msgById.get(run.target.messageId);
+    if (!msg) return false;
+    return msg.chatLane === "brain" || isBrainHandoffClientId(msg.clientId);
+  };
+
+  const activeExecRuns = snapshot.running.filter(
+    r => r.roleId === execRoleId && (r.state === "running" || r.state === "queued"),
+  );
+  const activeFrontRun = activeExecRuns.find(r => r.target.kind === "chat" && !isBrainChatRun(r));
+  const activeChatRunId: RunId | null =
+    frontStreams.find(s => s.missionId === null)?.runId
+    ?? activeFrontRun?.id
+    ?? null;
+
+  const brainRunning =
+    brainStreams.length > 0
+    || activeExecRuns.some(r => r.target.kind === "mission" || isBrainChatRun(r));
+
+  return { frontStreams, brainStreams, activeChatRunId, brainRunning };
 }
 
 function missionUpdateText(mission: Mission, runs: readonly Run[], unresolvedCount: number): string {
@@ -128,7 +196,7 @@ export function buildHostChatTimeline(params: {
         role: "user",
         time: formatMessageClock(msg.createdAt),
         createdAt: msg.createdAt,
-        text: msg.content,
+        text: stripLegacySupplementContext(msg.content),
         ...lanePatch,
         ...(fileLabels.length > 0 ? { files: fileLabels } : {}),
         ...(importedFileNames.length > 0 ? { importedFileNames } : {}),

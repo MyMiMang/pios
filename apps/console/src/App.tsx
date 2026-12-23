@@ -263,6 +263,7 @@ export function App() {
                   open={ws.sidebarOpen} data={data} cliStatus={app.modelWorkbench.cliStatus}
                   channels={app.executiveChannels} piSession={app.piSession}
                   workProgress={app.coordination.workProgress} dismissedWorkKeys={app.coordination.dismissedWorkKeys}
+                  activeStreams={app.activeStreams}
                   departmentWorkspaces={app.piSettings.departmentWorkspaces}
                   hiddenArchivedDepts={ctx.hiddenArchivedDepts}
                   activeTabId={activeTab.id} resolvedTheme={app.resolvedTheme}
@@ -335,6 +336,7 @@ export function App() {
                     onGoFiles={handleOpenMissionFiles}
                     onSetReplyMission={app.setReplyMissionId}
                     onOpenModelSettings={() => openSettings("models", "models")}
+                    onOpenBrain={openBrainTab}
                     onOpenTeamPlan={draft => app.setModal({ kind: "createDept", initialDraft: draft })}
                     onOpenBrowserTakeover={handleOpenBrowserTakeover}
                     onShowToast={app.showToast}

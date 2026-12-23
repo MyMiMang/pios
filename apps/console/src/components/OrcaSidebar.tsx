@@ -4,9 +4,10 @@ import type {
 } from "@pios/contracts";
 import type { ChannelOption } from "../api/catalog.ts";
 import type { ContextMenuPoint } from "../api/context-menu.ts";
+import { resolveExecutiveChatLaneState } from "../api/host-projection-chat.ts";
 import { findMissionDepartment } from "../api/mission-artifacts.ts";
 import { aggregateRoleSupervision, buildRoleNameMap } from "../api/supervision-format.ts";
-import type { ConsoleProjection } from "../api/types.ts";
+import type { ConsoleProjection, StreamDraft } from "../api/types.ts";
 import {
   ASYNC_ACTIVE_PHASES, formatAsyncKindTitle, formatElapsedClock, selectVisibleWorkItems, workItemKey,
 } from "../api/work-tray-format.ts";
@@ -30,6 +31,8 @@ interface OrcaSidebarProps {
   readonly piSession: PiSessionActions;
   readonly workProgress: readonly WorkProgress[];
   readonly dismissedWorkKeys: ReadonlySet<string>;
+  readonly activeStreams?: readonly StreamDraft[] | undefined;
+  readonly brainRunning?: boolean | undefined;
   readonly departmentWorkspaces?: Readonly<Record<string, string>> | undefined;
   readonly hiddenArchivedDepts?: ReadonlySet<string> | undefined;
   readonly activeTabId: WorkbenchTab["id"];
@@ -97,6 +100,8 @@ export function OrcaSidebar({
   piSession,
   workProgress,
   dismissedWorkKeys,
+  activeStreams,
+  brainRunning,
   departmentWorkspaces = {},
   hiddenArchivedDepts,
   activeTabId,
@@ -179,6 +184,13 @@ export function OrcaSidebar({
     );
   }, [visibleWork, data.snapshot.missions]);
   const quotaSummary = useMemo(() => summarizeCliQuotaForSidebar(cliStatus), [cliStatus]);
+  const isBrainRunning = useMemo(
+    () => brainRunning ?? resolveExecutiveChatLaneState({
+      snapshot: data.snapshot,
+      activeStreams: activeStreams ?? [],
+    }).brainRunning,
+    [brainRunning, data.snapshot, activeStreams],
+  );
 
   const activeDepts = data.snapshot.departments.filter(d => d.lifecycle !== "archived");
   const archivedDepts = data.snapshot.departments.filter(d => d.lifecycle === "archived");
@@ -450,6 +462,13 @@ export function OrcaSidebar({
                   <BrainIcon />
                   <span className="orca-side-row-title">总控大脑</span>
                 </span>
+                {isBrainRunning && (
+                  <span
+                    className="orca-brain-dot orca-dot-pulse"
+                    data-brain-sidebar-active="true"
+                    aria-label="总控大脑后台推演中"
+                  />
+                )}
               </button>
               {onContextMenuBrain && (
                 <button
