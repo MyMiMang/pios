@@ -26,7 +26,7 @@ export interface SelfHealSignal {
 
 export interface ExecutionHealthInput {
   readonly missionState: "active" | "completed" | "cancelled" | "paused" | string;
-  readonly ownerEscalatedCount?: number;
+  readonly ownerEscalatedCount?: number | undefined;
   readonly hasUnresolved?: boolean;
   readonly latestSignal?: SelfHealSignal | null;
   readonly recentEvents?: readonly SelfHealEventLike[];
@@ -98,8 +98,16 @@ export function classifySelfHealEvent(event: SelfHealEventLike): SelfHealSignal 
       return makeSignal("head_assisted", event, "系统已原地放行无冲突目录权限");
     case "mission.restored":
       return makeSignal("self_healing", event, "项目已从误取消中恢复，正重新衔接推进");
-    case "run.self_heal_exhausted":
-      return makeSignal("owner_required", event, "自动自愈次数已达上限，需老板拍板");
+    case "run.self_heal_exhausted": {
+      const escalateTo = readStringField(payload, "escalateTo");
+      if (escalateTo === "owner") {
+        return makeSignal("owner_required", event, "自动自愈次数已达上限，需老板拍板");
+      }
+      if (escalateTo === "head") {
+        return makeSignal("head_assisted", event, "自动重试已达上限，已转交组长处理");
+      }
+      return makeSignal("head_assisted", event, "自动重试已达上限，已转交上级处理");
+    }
     default:
       return null;
   }
@@ -138,7 +146,16 @@ function isClearingTerminalEvent(kind: string): boolean {
 }
 
 function isSelfHealSettledEvent(kind: string): boolean {
-  return kind === "run.succeeded" || kind === "task.passed" || kind === "artifact.approved";
+  return kind === "run.succeeded"
+    || kind === "task.passed"
+    || kind === "artifact.approved"
+    || kind === "incident.resolved"
+    || kind === "task.retried"
+    || kind === "task.cancelled";
+}
+
+function isSettledSignalKind(kind: ExecutionHealthKind | undefined): boolean {
+  return kind === "self_healing" || kind === "owner_required";
 }
 
 /**
@@ -171,7 +188,7 @@ export function collectMissionSelfHealSignals(
       next[missionId] = signal;
       continue;
     }
-    if (next[missionId]?.kind === "self_healing" && isSelfHealSettledEvent(ev.kind)) {
+    if (isSettledSignalKind(next[missionId]?.kind) && isSelfHealSettledEvent(ev.kind)) {
       delete next[missionId];
     }
   }
@@ -195,7 +212,7 @@ export function pickLatestSelfHealSignal(
       latest = signal;
       continue;
     }
-    if (latest?.kind === "self_healing" && isSelfHealSettledEvent(ev.kind)) {
+    if (isSettledSignalKind(latest?.kind) && isSelfHealSettledEvent(ev.kind)) {
       latest = null;
     }
   }
@@ -222,7 +239,9 @@ function isRestoredAfterCancel(
 export function resolveExecutionHealthBadge(
   input: ExecutionHealthInput,
 ): ExecutionHealthBadge | null {
-  const ownerCount = Math.max(0, input.ownerEscalatedCount ?? 0);
+  const hasAuthoritativeOwnerCount = typeof input.ownerEscalatedCount === "number"
+    && Number.isFinite(input.ownerEscalatedCount);
+  const ownerCount = hasAuthoritativeOwnerCount ? Math.max(0, input.ownerEscalatedCount!) : 0;
   const latest = input.latestSignal !== undefined
     ? input.latestSignal
     : (input.recentEvents ? pickLatestSelfHealSignal(input.recentEvents) : null);
@@ -252,6 +271,7 @@ export function resolveExecutionHealthBadge(
     };
   }
   if (latest?.kind === "owner_required") {
+    if (hasAuthoritativeOwnerCount) return null;
     return { kind: "owner_required", label: "需老板拍板", tone: "danger", detail: latest.summary };
   }
   if (!isActive || !latest) return null;

@@ -556,29 +556,28 @@ M7a 只交后端。M7b 在首次引导与「设置 › 模型与渠道」共用�
 - **三层监管闭环与全引擎零额度防打转**：向组长/总经理开放池内换模重试工具 `task.switch_model`（严守 `allowedModels` 与 `pendingUnknownEffects` 底线）；新增老板级 `task.owner.retry` / `incident.owner.resolve`（补齐暂停项目拒重试、清理陈旧排队防死锁、关闭老板升级工单并立即唤醒复核）；新增保守引号感知分类器 `read-only-bash.ts` 与五路引擎通用零额度守卫 `packages/runtime/src/spin-guard.ts`（结果摘要感知 5 次连续无进展重复、近 40 步跨步 5 次同结果轮询熔断、连续 18 步只读且近 8 步重复行 ≥ 80% 变形空转熔断、3 次同参失败及 12 步交错滑窗、6 次连续失败循环、A↔B 震荡拦截）；`stream-bridge.ts` 同步纳入严格只读 `pi.bash`；`supervisor.ts` 将 20 分钟活跃时长上限（剔除审批等待并钳制休眠跳变）统一覆盖任务与单聊（`task` + `chat`）并根治审批超 150s 恢复误杀 `stalled`/`unknown_effects`。
 - **一个项目 = 一个专属小组 = 一个独立工作区 & 工作台减负**：零迁移新增 `run/department-workspaces.json` 与 `department.workspace.{list,set}`，小组直聊/任务/工具/`AGENTS.md` 自动按小组专属目录隔离（建组预配卡与右侧配置页均可绑定或自动新建）；修复空闲专员误转橙色加载圈，侧栏删除重复「项目与工作区」、顶栏新增「文件」入口并支持小组持久化折叠；主对话（含空话题）与右栏「现场」双入口展示老板「异常升级 · 等你拍板」决策卡；右栏「助理电脑」未开机自动隐藏互传框、开机折叠收纳；设置「工具与电脑 › 助理电脑」新增可选「随 PiOS 启动自动常驻开机」开关（默认关闭，`run/desktop-prefs.json`）。
 
-## 历史交付状态、实测证据与接手清单（2026-12-22，非本轮修复包）
+## 最新交付状态、实测证据与接手清单（2026-12-24）
 
 ### 1. 发布与分支状态
-- **本地与远端主线**：`main` 分支已完成 **PiOS 四阶段全链路彻底改造 + 真机实战热修 + 完全权限跨软件只读解耦改造**，并已离线重打包原子替换本机 `/Applications/PiOS.app`（`runtime` 零符号链接）、完成实机验证后同步推送 `origin/main`。
-- **完全权限跨软件只读解耦（方案 1 定案）**：拆出 `packages/pi-adapter/src/pi-tools-guard.ts`（登记于 `scripts/stage-desktop.mjs`），将「PiOS 自身软件运行隔离」与「用户开启完全权限（`fullAccess=true`）后的跨软件只读能力」彻底解耦——开启完全权限后可读写本机项目与非受保护目录、复用 Git/SSH 登录态，并**只读查看本机任意软件的数据目录、工作区、普通配置、会话记录（含 `.pi`/`.agents`/`.claude`/`.codex`/`.gemini` 及其他桌面应用目录）与数据库**（支持 `sqlite3 -readonly`/`mode=ro` 含 `-markdown`/`.headers`/`.mode`/`.timeout`）；同时严守两条真底线：① 明文密钥与系统凭据（含应用数据/点工具目录下的 `auth.json`/`credentials.json`/`tokens.json`/`models-store.json`/`models.json`/`master.key`/`credentials.enc`/`antigravity-oauth-token`/`mcp-auth.json` 等）读写双禁并在目录浏览中自动隐藏；② PiOS 自身运行核心数据（除 `workspace`/`pi-tmp` 外）读写双禁，其他软件活跃数据库（`*.db`/`*.sqlite*` 及 `-wal`/`-shm`/`-journal`）允许只读、严禁写入/删除/危险点命令；标准模式（`fullAccess=false`）100% 保持原工作区严格隔离。同步更新 `apps/desktop/{brief,chat-tools,host,mcp-bridge-tools}.ts` 与前端 4 处权限说明文案。
-- **建组后规划卡状态同步修复（2026-12-22）**：根治 `MarkdownText` 与 `TeamPlanInlineCard` 仅按消息正文渲染 `pios-team-plan`、未联动持久化 `snapshot.departments` 导致建组后仍残留「打开预配卡并创建小组」的问题——在 `team-plan-card.ts` 新增 `findCreatedDepartmentForTeamPlan`（仅匹配活跃常设小组，规范化名称并按组长职称/高版本消歧，归档后自动恢复可创建不硬拦截），在 `workbench-tabs.ts` 新增 `findDefaultActiveDepartmentRole` 修复 `App.tsx` `onGoDepartments` 未跳过归档部门与离任成员的同类边界缺陷；全链路透传 `ChatView` / `ChatCards`（流式）/ `DepartmentAgentChat`（大脑与成员直聊含流式）→ `MarkdownText` → `TeamPlanInlineCard`，已创建后即时切换为「已创建小组」并展示在岗编制与「前往小组」直达组长页（移除重复建组按钮），刷新/重开仍一致，未创建流程保持不变；补齐 `team-provision.css` 浅/深双主题与窄屏样式及 `test/console-team-plan-status.test.ts`（5 项前端回归）。
-- **成员页签任务上下文、历史执行记录与实时进展修复（2026-12-22）**：修复无直接对话或非运行中工具时成员页签（组长 `queued`/返工、专员 `thinking`/阶段切换）回落空态占位问题——后端 `apps/desktop/{stream,supervisor,orchestrator}.ts` 升级按角色保底 80 条/总上限 1,200 条轨迹缓存并向 SQLite `run_heartbeats.detail` 安全写入工具标识（审批往返保留、退出清零切回 `thinking`）；前端新增 `role-worklog.ts`、`RoleWorklogPanel.tsx`、`role-worklog.css`、`demo-mission-trees.ts` 接入 `DepartmentAgentChat.tsx`，补齐 `mergeTraceList` 按角色保底 100 条与 27 项工具中文名映射，完整展示任务目标/派单与纠偏说明/下属进度/各轮历史产出与实时进展。
-- **数据库与隔离红线**：SQLite 为不可变 `v11`（v1–v11 历史校验和零改动，含 v10 组长直聊任务触发器与 v11 `department_memories` STRICT 表）；`node_modules/@earendil-works/*` 零修改；仅 `packages/pi-adapter/src/*.ts` 允许导入 Pi SDK；零新增运行期 npm/Cargo 依赖；全仓受检文件均 ≤ 600 行、零 `any`、零 `dangerouslySetInnerHTML`、零原生 `<select>`、设置严守 6 个一级入口、零遗留产品标识；彻底移除模型私自换模入口。
+- **本地与远端主线**：`main` 已合入 **MiniSkydive Mac Phase 1 + 开源发布就绪、老板过期卡片自动退场（A1–A5）与反重力多账号额度探测/文本态 429 自动切号/渠道瞬时故障退避自愈及「需老板拍板」误报根治**，并已离线重打包原子替换本机 `/Applications/PiOS.app`（`runtime` 零符号链接）、完成 6 账号真机实测后推送 `origin/main`。
+- **反重力额度探测、文本态 429 自动切号与自愈去误报（2026-12-24）**：
+  - `packages/runtime/src/{cli-probe,cli-process,cli-lifecycle,index}.ts` 与 `apps/desktop/host.ts`：默认 CLI 探测总超时放宽至 `35s`、`usage --json` 单步放宽至 `20s`（批量 `refreshQuota` 上限 `90s`），支持测试注入短超时；批量刷新改为 `quotaOnly` 并发直查 `login --status` + `usage --json`（保留模型目录与 `tier`，不再启动 `models`/`acp` 制造空会话）；受限 8 KiB stderr 分类器识别账号资格校验失败并仅返回固定中文提示、零信息泄露。
+  - `packages/runtime/src/{failover,acp}.ts`：`parseResetDurationMs` 解析 `Resets in XhYmZs` 限幅冷却；`classifyInlineCliError` 配合 `acp.ts` 首包横幅零延迟缓冲，在未透传普通输出前拦截 Antigravity 1.6.x 把 429/限额/资格受限/5xx 伪装成 `end_turn` 文本横幅的缺陷，自动删失效会话、记冷却并无缝顺位切到同渠道同模型健康备用号（零垃圾文本外泄、零 `missing_delivery` 误判）。
+  - `apps/desktop/{dispatch,self-heal,orchestrator}.ts`、`packages/company/src/{incidents,runs}.ts` 与 `apps/console/src/api/{self-heal-format,host-projection-chat,supervision-format}.ts`：单账号瞬时渠道故障执行有限次可取消退避重试（确定性/额度/资格错绝不误重试）；`self-heal` 统一接住 L0 瞬时故障与 L1 软故障；`incidents` 同目标同原因未关闭技术故障原地合并累计 `occurrences` 并在重试成功后自动关闭；终审异常未确认前不绕过门禁；技术性故障默认转交 `executive`/`head` 而非 `owner`，仅确认全渠道耗尽（`allAccountsExhausted: true`）或硬阻塞才升级老板；前端按 `payload.escalateTo` 分流并自动清除已解决/权威无老板异常的过期红标。
+- **既有架构与隔离红线保持不变**：完全权限跨软件只读解耦（方案 1）、建组规划卡状态同步、成员页签工作日志与实时进展、SQLite 不可变迁移历史（已至 `v12`）、`node_modules/@earendil-works/*` 零修改、仅 `packages/pi-adapter/src/*.ts` 允许导入 Pi SDK、单文件 ≤ 600 行、零 `any`/原生 `<select>`/`dangerouslySetInnerHTML`/私自换模入口。
 
 ### 2. 已验证项与实测证据
 - **全量离线自动化门禁（Node `v24.20.0`、`PIOS_OFFLINE=1`）**：
-  - `npm run build -w @pios/console`（首屏 `473.25 kB` / gzip `148.69 kB`，**0 条 >500 kB 告警**）、`npm run stage:desktop`（`1.0.0-m1.1 v24.20.0`，`runtime` **0 符号链接**）、`npm run check:static`（620 文件）、`npm run check:isolation`（615 文件；19 签名；10 禁用端口）、`npm run typecheck`、`git diff --check` 全绿。
-  - `PIOS_OFFLINE=1 npm test`：**687 / 687 通过**（0 失败、0 跳过；在既有全链路回归基础上新增 `test/console-team-plan-status.test.ts` 5 项、`test/role-activity-traces-and-heartbeat.test.ts` 5 项与 `test/console-role-worklog-and-live-progress.test.ts` 7 项）。
-  - Rust 离线门禁（`apps/desktop/src-tauri`）：`cargo test --offline` **28 / 28 通过**、`cargo clippy --all-targets --offline -- -D warnings` **0 警告**。
-  - 无头浏览器实机巡检（Chromium Headless Shell + Vite `?demo=1` 与隔离卡片验证页，浅/深双主题 × 1440px/760px/390px）：建组规划卡未创建→即时切换「已创建小组」与「前往小组」跳转→刷新还原，以及组长 `queued` 任务上下文/返工/子任务、专员 `thinking` 与 `tool` 实时中文进展、已完结任务产出与切走切回持久展示全部验证通过（0 控制台报错、0 页面异常、0 横向溢出）。
-  - 离线应用包、原子换装与干净环境验活：`apps/desktop/src-tauri/target/release/bundle/macos/PiOS.app` 已原子替换 `/Applications/PiOS.app`（`pios-desktop` SHA-256 `29766053fe286602ced9886b212286617ea574019f986a55278928d2f71238eb`，内置 `MarkdownText-B9Ada3n8.js` 与 `index-CI9oi_pB.js` 及 `sidecar.ts` 与主线构建逐字节一致，`runtime` **0 符号链接**），干净环境启动后 `pios-desktop` 与 `sidecar.ts` 双进程存活、`writer.lock` 独占持有、`pios-company.sqlite` `PRAGMA quick_check = ok`。
-- **本机 `/Applications/PiOS.app` 实机验收（2026-12-22）**：
-  - 已完成 6 关真机在线全链路大考（健康验活、内置浏览器完全权限浏览、专属小组记忆跨轮召回/隔离/撤销、多小组隔离分支合并回滚、`SIGKILL` 强杀重启零人工自动续跑、真模型复盘）。
-  - 最新换装 `/Applications/PiOS.app`（`pios-desktop` SHA-256 `29766053fe286602ced9886b212286617ea574019f986a55278928d2f71238eb`，0 符号链接，含建组规划卡状态同步修复与成员页签工作日志/实时进展修复）已以干净环境拉起并验证双进程存活、`writer.lock` 持有、`PRAGMA quick_check = ok`；此前同版本底座换装（`9e1d80fd118c966faebddafb3851929cbd93e1626b4652272274eef1692a645a`）已使用装机包内置运行时实测完全权限跨软件读取本机另一桌面助理工作区/文档/会话目录、只读查询真实运行中 WAL 数据库（表数量准确且原文件体积零改动），同时全部 7 类真实凭据文件、活跃库写/删/点命令逃逸、PiOS 自身核心数据及标准模式越界访问均在执行前被 `protected_path` / `outside_workspace` 精准拦截。
-- **未验证项（诚实标注）**：macOS TCC 隐私受保护目录（如系统邮件/信息/照片）须由用户在系统设置勾选「完全磁盘访问权限」放行；原生 macOS WKWebView 手点系统弹窗、多账号 CLI 在线额度耗尽真实切号、外网飞书/Telegram 实发、Windows/Linux 实机与 Apple Developer 签名公证均未验。
+  - `npm run build -w @pios/console`（首屏 `498.80 kB` / gzip `156.48 kB`，**0 条 >500 kB 告警**）、`npm run stage:desktop`（`1.0.0-m1.1 v24.20.0`，`runtime` **0 符号链接**）、`npm run check:static`（683 文件）、`npm run check:isolation`（678 文件；19 签名；10 禁用端口）、`npm run typecheck`、`git diff --check` 全绿。
+  - `PIOS_OFFLINE=1 npm test`：**874 / 874 通过**（0 失败、0 取消、0 跳过；新增 `test/antigravity-failover-and-self-heal.test.ts` 与扩展 `test/console-self-heal-status.test.ts`）。
+  - Rust 离线门禁（`apps/desktop/src-tauri`）：`cargo test --offline` **50 / 50 通过**、`cargo clippy --all-targets --offline -- -D warnings` **0 警告**。
+- **本机 `/Applications/PiOS.app` 换装与真机实测（2026-12-24）**：
+  - 离线重打包 `PiOS.app`（130.45 MiB，`pios-desktop` SHA-256 `3eca7389c8a318695ce5505d75186ae5216238d5c357572372aca6f017fcc28d`，`runtime` **0 符号链接**）已原子替换并干净环境拉起，`pios-desktop` + `sidecar.ts` 双进程存活、`writer.lock` 独占持有、`PRAGMA quick_check = ok`。
+  - 使用装机包内置运行时对宿主机全部 6 个真实 Antigravity 账号实跑并发 `quotaOnly` 探测：总耗时 **23.3 秒、0 超时**，5 个可用账号均读出真实分桶剩余百分比，1 个资格校验受限账号精准透出固定中文提示零泄密；装机包 `classifyInlineCliError` 实测拦截真实 429 文本横幅并解析 `14m59s`（`899_000ms`）冷却。
+- **未验证项（诚实标注）**：macOS TCC 隐私受保护目录需在系统设置授权「完全磁盘访问权限」；原生 macOS WKWebView 手点弹窗、多账号 CLI 在线真实耗尽触发切号全程、外网飞书/Telegram 实发、Windows/Linux 实机与 Apple Developer 签名公证均未验。
 
-### 3. 未验证边界与后续待办
-- **尚未验证**：真实 macOS WKWebView 手点系统选目录/保存/隐私跳转弹窗、本机麦克风实录转写、未在本机登录的付费 CLI 在线长会话、飞书/Telegram 外网实发、Windows/Linux 实机、Apple Developer 正式签名与公证。完整路线图与永久取消项见 [ROADMAP.md](ROADMAP.md)。
+### 3. 待衔接与后续队列
+- 仓内尚有 PiOS 此前在隔离 worktree 中产出的 4 组待审待合修复分支（`3aa96199` 前后台 `unknown_channel`、`dd075a8d` 独立「待你确认」入口、`c3df1d91` 界面降噪前置、`6e4c04cd` 工具调用折叠），均已验证与当前 `main` 无合并冲突，可在换装恢复后按序审查收口。完整路线图与永久取消项见 [ROADMAP.md](ROADMAP.md)。
 
 ### 4. 新接手开发者 / Agent 复验、打包与推送操作手册
 1. **工具链路径（避免版本踩坑）**：

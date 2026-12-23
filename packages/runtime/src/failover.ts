@@ -52,7 +52,13 @@ export function parseRetryAfterMs(value: unknown): number | null {
   return null;
 }
 
-// Only examine a bounded error envelope, never successful provider text or a whole transcript.
+export function parseResetDurationMs(text: string): number | null {
+  const m = /\b(?:resets|try again)\s+in\s+(?=\d)(?:(\d+)h[ \t]*)?(?:(\d+)m[ \t]*)?(?:(\d+)s)?(?!\w)/i.exec(text.slice(0, 8192));
+  if (!m || !m[1] && !m[2] && !m[3]) return null;
+  return bounded((Number(m[1] ?? 0) * 3600 + Number(m[2] ?? 0) * 60 + Number(m[3] ?? 0)) * 1000);
+}
+
+// Only examine a bounded error envelope or an isolated error banner, never a whole transcript.
 // A specific usage/quota signal takes precedence over a generic HTTP/RPC 429.
 function classifyText(text: string): AccountCooldownReason | null {
   const s = text.slice(0, 8192).toLowerCase().replace(/[_-]+/g, " ");
@@ -65,7 +71,7 @@ function classifyText(text: string): AccountCooldownReason | null {
 
 export function classifyQuotaSignal(input: unknown, envelope?: unknown): RuntimeError | null {
   let reason: AccountCooldownReason | null = null;
-  let retry: number | null = null, remaining = 256;
+  let retry: number | null = null, reset: number | null = null, remaining = 256;
   function visit(value: unknown, key: string, depth: number) {
     if (--remaining < 0 || depth > 10) return;
     if (Array.isArray(value)) {
@@ -88,11 +94,30 @@ export function classifyQuotaSignal(input: unknown, envelope?: unknown): Runtime
       const found = status && (value === 8 || value === "8") ? "quota_exhausted" :
         status && value === 429 ? "rate_limited" : typeof value === "string" ? classifyText(value) : null;
       if (found && (reason === null || found === "quota_exhausted")) reason = found;
+      if (retry === null && typeof value === "string") reset ??= parseResetDurationMs(value);
     }
   }
   visit(input, "", 0);
   return reason === null ? null : new RuntimeError(reason, reason === "upstream_unavailable" ? "unavailable" : reason,
-    retry ?? parseRetryAfterMs(envelope));
+    retry ?? parseRetryAfterMs(envelope) ?? reset);
+}
+
+export function isAccountIneligibleSignal(text: string): boolean {
+  return /eligibility check failed|not eligible for antigravity|verify your account/i.test(text.slice(0, 8192));
+}
+
+export function classifyInlineCliError(text: string): RuntimeError | null {
+  const banner = text.trim();
+  if (banner.length > 600 || !(banner.startsWith("⚠") || /^Error:[^\r\n]+$/.test(banner))) return null;
+  if (isAccountIneligibleSignal(banner))
+    return new RuntimeError("account_ineligible", "unavailable", 6 * 3_600_000);
+  const quota = classifyQuotaSignal(banner);
+  if (quota) return quota;
+  if (isUpstreamTransientSignal(banner) || /transport error|deadline exceeded|stream ended prematurely|connection reset|econnreset|socket hang up|\bhttp\s+(?:500|502|503|504|529)\b/i.test(banner))
+    return new RuntimeError("upstream_unavailable", "unavailable");
+  if (/not[ _-]*(?:logged|signed)[ _-]*in|oauth session expired|token[^\r\n]*revoked|authentication required/i.test(banner))
+    return new RuntimeError("login_required", "login_required");
+  return null;
 }
 
 const transientStatuses = new Set([500, 502, 503, 504, 529]);

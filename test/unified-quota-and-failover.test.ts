@@ -15,7 +15,7 @@ import { fixture } from "./support.ts";
 const agy = "antigravity";
 
 test("隔离 CLI profile 批量运行反重力额度查询并区分错误、超时、耗尽和离线账号", async t => {
-  const { call, f, close } = await samples(t);
+  const { call, f, close } = await samples(t, { probeTimeouts: { totalMs: 8_000, agyUsageMs: 2_000 } });
   try {
     await installed(call, agy);
     await installed(call, "opencode");
@@ -43,6 +43,7 @@ test("隔离 CLI profile 批量运行反重力额度查询并区分错误、超�
     assert.equal(statuses[agy + ":failed"]?.quotaState, "probe_failed");
     assert.match(statuses[agy + ":failed"]?.quotaReason ?? "", /可解析|失败/);
     assert.equal(statuses[agy + ":slow"]?.quotaState, "probe_failed");
+    assert.equal(statuses[agy + ":slow"]?.error, "request_timeout");
     assert.match(statuses[agy + ":slow"]?.quotaReason ?? "", /超时/);
     assert.equal(statuses[agy + ":out"]?.quotaState, "logged_out");
     assert.equal(out.cliStatus.opencode.accounts["opencode:ready"]?.quotaState, "unsupported");

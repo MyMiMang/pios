@@ -158,13 +158,16 @@ export function buildHostChatTimeline(params: {
     const mRuns = snapshot.running.filter(r => r.missionId === m.id);
     const unresolvedCount = unresolvedEffects.filter(u => u.missionId === m.id).length;
     const tree = missionTrees[m.id] ?? completedTrees[m.id];
-    const ownerEscalatedCount = (tree?.incidents ?? []).filter(
-      inc => inc.state !== "resolved" && inc.escalatedTo === "owner",
-    ).length;
-    const selfHealSignal = mergedSignals[m.id] ?? null;
+    const ownerEscalatedCount = tree
+      ? (tree.incidents ?? []).filter(inc => inc.state !== "resolved" && inc.escalatedTo === "owner").length
+      : undefined;
+    const rawSignal = mergedSignals[m.id] ?? null;
+    const selfHealSignal = ownerEscalatedCount === 0 && unresolvedCount === 0 && rawSignal?.kind === "owner_required"
+      ? null
+      : rawSignal;
     const executionHealth = resolveExecutionHealthBadge({
       missionState: m.controlState,
-      ownerEscalatedCount,
+      ...(ownerEscalatedCount !== undefined ? { ownerEscalatedCount } : {}),
       hasUnresolved: unresolvedCount > 0,
       latestSignal: selfHealSignal,
     });

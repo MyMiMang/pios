@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import type { CompanyStore } from "../../packages/company/src/index.ts";
 import { isCliKind, type IncidentId, type IncidentRecord, type MissionTree, type ModelRouteSnapshot,
   type Run, type RunInput, type Task, type TaskId } from "../../packages/contracts/src/index.ts";
@@ -7,10 +8,17 @@ import { AGY_MAX_CHARS, RuntimeError, toolSchemaChars, type RunBinding, type Run
 
 const transportFailures = new Map<string, string>([
   ["upstream_unavailable", "上游服务暂不可用（如 502/503）"], ["rate_limited", "上游限流（429）"],
-  ["quota_exhausted", "上游额度耗尽"], ["transport_failed", "连接中断"], ["connection_reset", "连接被重置"],
-  ["request_timeout", "请求超时"], ["socket_timeout", "连接超时"], ["incomplete_stream", "上游未完成返回"],
+  ["quota_exhausted", "上游额度耗尽"], ["account_ineligible", "账号资格受限"],
+  ["transport_failed", "连接中断"], ["connection_reset", "连接被重置"], ["request_timeout", "请求超时"],
+  ["socket_timeout", "连接超时"], ["incomplete_stream", "上游未完成返回"],
+  ["cli_closed", "CLI 连接中断"], ["acp_incomplete", "CLI 回合未结束"], ["empty_response", "上游未返回正文"],
 ]);
-const retryOnce = new Set(["cli_closed", "acp_incomplete", "empty_response"]);
+const hardLimit = (reason: string) => reason === "quota_exhausted" || reason === "account_ineligible";
+const transientRetryable = new Set([...transportFailures.keys()].filter(reason => !hardLimit(reason)));
+export const isTransientFailure = (reason: string) => transientRetryable.has(reason);
+const defaultBackoff = [1_500, 4_000] as const;
+const longRateLimitMs = 60_000;
+const failureRank = (reason: string) => reason === "quota_exhausted" ? 3 : reason === "account_ineligible" ? 2 : reason === "rate_limited" ? 1 : 0;
 const restartAudited = new Set(["task.git_diff", "task.git_merge", "task.git_rollback"]);
 const continuationReads = new Set([
   "department.view", "artifact.read", "task.inspect", "pi.read", "pi.find", "pi.grep", "pi.ls",
@@ -29,22 +37,50 @@ function actionKey(name: string, args: Obj) {
 }
 
 /** Failover keeps the ledger attempt and gateway; a new account must never re-run prior tools. */
-export function attemptFailover(runtime: Runtime, r: Run, needsTools: boolean) {
+export function attemptFailover(runtime: Runtime, r: Run, needsTools: boolean,
+  options: { transientBackoffMs?: readonly number[] } = {}) {
   const provider = r.modelSnapshot.provider;
   const tried = new Set<string>(), skipped: string[] = [], executed = new Set<string>();
   const maxAccounts = Math.min(16, runtime.accountCount(provider));
-  let emitted = false, retryBoundary = false, sameRetries = 0, retries = 0;
+  const backoffs = (options.transientBackoffMs ?? defaultBackoff).slice(0, defaultBackoff.length);
+  let emitted = false, retryBoundary = false, sameRetries = 0, retries = 0, adapterRetried = false;
   let priorTools: ReadonlySet<string> = new Set(), original: ModelRouteSnapshot["sent"] | undefined;
-  let transport: string | undefined;
+  let transport: string | undefined, pinnedRetry: ModelRouteSnapshot | undefined;
   let lastFailure: RuntimeError | undefined;
   const backup = (route: ModelRouteSnapshot) => tried.size + 1 < maxAccounts && !!route.accountId &&
     runtime.autoFailover(provider, route.accountGeneration) &&
     runtime.hasCandidate(r.modelSnapshot, new Set([...tried, route.accountScope]), needsTools);
+  function escalateApiFailure(store: CompanyStore, title: string, error: unknown) {
+    if (!r.missionId || !(error instanceof RuntimeError) || (!hardLimit(error.reason) && error.reason !== "rate_limited") ||
+        runtime.switchBarrier(provider)) return false;
+    // A disabled switch, a per-turn attempt cap or short transport cooldown is not proof of exhaustion.
+    const accounts = runtime.view().accounts.filter(a => a.channel === provider);
+    const now = Date.now();
+    if (!accounts.length || !accounts.every(a => a.health === "logged_out" || (a.cooldownUntil !== null &&
+      (a.cooldownReason === "quota_exhausted" || (a.cooldownReason === "rate_limited" && a.cooldownUntil - now >= longRateLimitMs))))) return false;
+    const states = accounts.map(a => ({ id: a.id, priority: a.priority, health: a.health, state: a.quota.state,
+      cooldownUntil: a.cooldownUntil, resetAt: [...new Set(a.quota.groups.flatMap(g => g.buckets.map(b => b.resetAt)).filter(Boolean))] }));
+    const reason = `${title}（${provider}/${r.modelSnapshot.model}）：${transportFailures.get(error.reason)}，本轮已重试 ${retries} 次。` +
+      "同渠道没有可用账号；未擅自更换模型，请检查账号或手动调整模型。";
+    store.failRun(r.id, error.reason, { kind: "run_failed", severity: "error", escalatedTo: "owner",
+      detail: { reason, role: title, channel: provider, model: r.modelSnapshot.model, retries,
+        allAccountsExhausted: true, accountStates: JSON.stringify(states) } });
+    return true;
+  }
   return {
     session(binding: RunBinding) {
-      retryBoundary = false;
+      retryBoundary = adapterRetried = false;
       priorTools = new Set(executed);
-      const session = runtime.createRunSession(binding, tried, skipped, sameRetries);
+      let excluded: ReadonlySet<string> = tried;
+      if (pinnedRetry) {
+        const pin = pinnedRetry;
+        pinnedRetry = undefined;
+        const accounts = runtime.view().accounts.filter(a => a.channel === provider);
+        if (!accounts.some(a => a.profileRef === pin.accountScope && a.generation === pin.accountGeneration))
+          throw new RuntimeError("account_switching", "busy");
+        excluded = new Set([...tried, ...accounts.filter(a => a.profileRef !== pin.accountScope).map(a => a.profileRef)]);
+      }
+      const session = runtime.createRunSession(binding, excluded, skipped, sameRetries);
       const route = session.context.modelRoute, sent = route.sent;
       transport = route.transport;
       if (original && (sent.provider !== original.provider || sent.model !== original.model ||
@@ -57,7 +93,7 @@ export function attemptFailover(runtime: Runtime, r: Run, needsTools: boolean) {
     },
     hasBackupAccount: backup,
     markRetryBoundary() { retryBoundary = true; },
-    recordRetry() { retries++; },
+    recordRetry() { adapterRetried = true; retries++; },
     recordDelta(text: string) { if (text) emitted = true; },
     continuation(brief: Pick<SessionInput, "system" | "prompt" | "resumePrompt" | "images">,
       tools: SessionInput["tools"], summary: string) {
@@ -81,54 +117,44 @@ export function attemptFailover(runtime: Runtime, r: Run, needsTools: boolean) {
       executed.add(key);
       return call();
     },
-    retry(error: unknown, route: ModelRouteSnapshot, live: boolean) {
-      if (!(error instanceof RuntimeError)) return false;
+    async retry(error: unknown, route: ModelRouteSnapshot, live: boolean, signal?: AbortSignal) {
+      if (!(error instanceof RuntimeError) || !live || signal?.aborted) return false;
       const { code, reason } = error;
-      const quota = code === "quota_exhausted" || code === "rate_limited";
-      const transient = retryOnce.has(reason) || transportFailures.has(reason);
-      const canTry = live && !emitted;
-      if (canTry && retryOnce.has(reason) && !executed.size && sameRetries < 1 && !backup(route)) {
+      const limited = hardLimit(reason) || reason === "rate_limited", transient = isTransientFailure(reason);
+      const candidate = (limited || transient || code === "login_required" || code === "unauthorized") && backup(route);
+      // CLI provider failures can hand off after tools only with the existing no-replay gateway restrictions.
+      const provenBoundary = retryBoundary || (isCliKind(route.transport) && (limited || reason === "upstream_unavailable"));
+      const canTry = !emitted && (!executed.size || provenBoundary);
+      const ms = backoffs[sameRetries];
+      // HTTP adapters already have their own bounded retry loop. Do not stack a second loop on it.
+      if (canTry && !candidate && transient && !executed.size && !adapterRetried && ms !== undefined) {
+        await delay(Number.isFinite(ms) ? Math.max(0, ms) : defaultBackoff[sameRetries], undefined, { signal });
+        pinnedRetry = route;
         sameRetries++; retries++;
         return true;
       }
-      if (quota || transient) {
-        runtime.markCooldown(provider, route.accountScope, quota ? code : "upstream_unavailable", error.retryAfterMs);
-        if (!lastFailure || (lastFailure.code !== "quota_exhausted" && quota)) lastFailure = error;
+      if (limited || transient) {
+        const cooldown = hardLimit(reason) ? "quota_exhausted" : reason === "rate_limited" ? reason : "upstream_unavailable";
+        runtime.markCooldown(provider, route.accountScope, cooldown, error.retryAfterMs);
+        if (!lastFailure || failureRank(lastFailure.reason) < failureRank(reason)) lastFailure = error;
       }
-      // CLI adapters report terminal provider errors, not an HTTP dialog checkpoint. After host calls
-      // we only transfer on a classified provider failure, never on ambiguous disconnection/auth failure.
-      const provenBoundary = retryBoundary || (isCliKind(route.transport) &&
-        (quota || reason === "upstream_unavailable"));
-      if (!canTry || (executed.size && !provenBoundary) ||
-        !(quota || transient || code === "login_required" || code === "unauthorized") || !backup(route)) return false;
+      if (!canTry || !candidate) return false;
       tried.add(route.accountScope);
       skipped.push(route.accountId!);
       retries++;
       return true;
     },
     failure(error: unknown) {
-      return error instanceof RuntimeError && (transportFailures.has(error.reason) || retryOnce.has(error.reason) ||
+      return error instanceof RuntimeError && (transportFailures.has(error.reason) ||
         error.code === "login_required" || error.code === "unauthorized") ? lastFailure ?? error : error;
     },
-    escalateApiFailure(store: CompanyStore, title: string, error: unknown) {
-      if (!r.missionId || !(error instanceof RuntimeError) || !transportFailures.has(error.reason)) return false;
-      const view = runtime.view(), channel = view.channels.find(c => c.id === provider);
-      const limited = error.code === "quota_exhausted" || error.code === "rate_limited";
-      if (!channel || (!limited && isCliKind(channel.kind))) return false;
-      const accounts = limited ? view.accounts.filter(a => a.channel === provider).map(a => ({
-        id: a.id, priority: a.priority, health: a.health, state: a.quota.state, cooldownUntil: a.cooldownUntil,
-        resetAt: [...new Set(a.quota.groups.flatMap(g => g.buckets.map(b => b.resetAt)).filter(Boolean))],
-      })) : [];
-      const summary = accounts.map(a => {
-        const timing = a.cooldownUntil ? `，冷却至 ${new Date(a.cooldownUntil).toISOString()}` : "";
-        const reset = a.resetAt.length ? `，供应商重置 ${a.resetAt.join("、")}` : "";
-        return `${a.id}：${a.health}/${a.state}${timing}${reset}`;
-      }).join("；");
-      const reason = `${title}（${provider}/${r.modelSnapshot.model}）：${transportFailures.get(error.reason)}，本轮已重试 ${retries} 次。` +
-        (summary ? `同渠道账号：${summary}。` : "") + "未擅自更换模型，请检查中转站或手动重试/调整模型。";
-      store.failRun(r.id, error.reason, { kind: "run_failed", severity: "error", escalatedTo: "owner",
-        detail: { reason, role: title, channel: provider, model: r.modelSnapshot.model, retries,
-          ...(accounts.length ? { accountStates: JSON.stringify(accounts) } : {}) } });
+    escalateApiFailure,
+    settleCapacityFailure(store: CompanyStore, title: string, error: unknown) {
+      if (escalateApiFailure(store, title, error)) return true;
+      if (!r.missionId || !(error instanceof RuntimeError) || !hardLimit(error.reason)) return false;
+      // A single account's hard limit is not a transient retry, nor an owner decision about the whole channel.
+      store.failRun(r.id, error.reason, { kind: "run_failed", severity: "error", escalatedTo: "executive",
+        detail: { reason: transportFailures.get(error.reason)!, allAccountsExhausted: false, retries } });
       return true;
     },
   };
@@ -217,6 +243,8 @@ export function ready(tree: MissionTree, pending: ReadonlySet<IncidentId>,
   }
   const executiveIncident = outstanding.some(i => i.supervisorRoleId === root.executiveRoleId);
   const lastExecutive = current.findLast(r => r.target.kind === "mission");
+  const unacknowledgedClosureIncident = lastExecutive?.state === "failed" && lastExecutive.targetRev === root.rev &&
+    tree.incidents.some(i => i.runId === lastExecutive.id && i.state !== "resolved" && i.state !== "acknowledged");
   const unresolvedOwner = tree.incidents.some(i => i.state !== "resolved" && i.escalatedTo === "owner");
   // An unresolved failure still needs attention. Once a transport failure is resolved (or the
   // project advances to a new revision), it must not permanently block final review in this epoch.
@@ -226,7 +254,7 @@ export function ready(tree: MissionTree, pending: ReadonlySet<IncidentId>,
       i.runId === lastExecutive.id && i.state === "resolved" && i.escalatedTo === "owner"));
   const normalReview = !all.length && !busy.length && !unresolvedOwner &&
     (covered(departments, root.acceptance.map(c => c.id)) || departments.some(t => t.state === "review"));
-  if (!executiveBlocked && !unresolvedOwner && !executiveBusy && (executiveIncident || normalReview)) {
+  if (!executiveBlocked && !unacknowledgedClosureIncident && !unresolvedOwner && !executiveBusy && (executiveIncident || normalReview)) {
     all.push({ kind: "mission", missionId: root.id, expectedEpoch: root.epoch, expectedRev: root.rev });
   }
   return all;

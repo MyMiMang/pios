@@ -24,6 +24,7 @@ import {
 import {
   aggregateRoleSupervision,
   buildMissionSupervisionSummary,
+  formatIncident,
 } from "../apps/console/src/api/supervision-format.ts";
 import {
   formatToolDetailText,
@@ -287,19 +288,11 @@ test("1. tool-trace-format maps pi.team.*, pi.runtime.*, pi.brain.supplement, pi
     "[已脱敏]",
   );
   const traces: readonly ToolTraceEntry[] = [{
-    callId: "c-1",
-    runId: "run-1" as RunId,
-    attempt: 1,
-    roleId: "role-head" as RoleId,
-    messageId: null,
-    missionId: "m-1" as MissionId,
-    tool: "pi.team.retry_task",
-    argsSummary: "task-1",
-    status: "running",
-    startedAt: 1000,
+    callId: "c-1", runId: "run-1" as RunId, attempt: 1, roleId: "role-head" as RoleId,
+    messageId: null, missionId: "m-1" as MissionId, tool: "pi.team.retry_task",
+    argsSummary: "task-1", status: "running", startedAt: 1000,
   }];
-  const summary = summarizeToolTraces(traces);
-  assert.equal(summary.headline, "正在组长重试子任务 · 第 1 步");
+  assert.equal(summarizeToolTraces(traces).headline, "正在组长重试子任务 · 第 1 步");
 });
 test("2. formatSelfHealEventSummary covers all self-heal and head-assisted events without jargon", () => {
   const cases: readonly {
@@ -321,7 +314,11 @@ test("2. formatSelfHealEventSummary covers all self-heal and head-assisted event
     { event: { kind: "task.reopened" }, expectedKind: "head_assisted", match: /组长.*撤回.*返工/ },
     { event: { kind: "department.rescheduled" }, expectedKind: "head_assisted", match: /组长.*排程/ },
     { event: { kind: "scope.auto_approved" }, expectedKind: "head_assisted", match: /放行无冲突/ },
-    { event: { kind: "run.self_heal_exhausted" }, expectedKind: "owner_required", match: /需老板拍板/ },
+    { event: { kind: "run.self_heal_exhausted", payload: { escalateTo: "owner" } }, expectedKind: "owner_required", match: /需老板拍板/ },
+    { event: { kind: "run.self_heal_exhausted", payload: { escalateTo: "head", tier: "L1" } }, expectedKind: "head_assisted", match: /已转交组长处理/ },
+    { event: { kind: "run.self_heal_exhausted", payload: { escalateTo: "executive", tier: "L0" } }, expectedKind: "head_assisted", match: /已转交上级处理/ },
+    { event: { kind: "run.self_heal_exhausted", payload: { tier: "L1" } }, expectedKind: "head_assisted", match: /已转交上级处理/ },
+    { event: { kind: "run.self_heal_exhausted" }, expectedKind: "head_assisted", match: /已转交上级处理/ },
     { event: { kind: "run.started" }, expectedKind: null, match: null },
   ];
   for (const item of cases) {
@@ -336,85 +333,62 @@ test("2. formatSelfHealEventSummary covers all self-heal and head-assisted event
       assert.ok(summary);
       assert.match(summary, item.match!);
       assert.doesNotMatch(summary, /missing_delivery|tool_spin|self_heal/i);
+      if (item.expectedKind !== "owner_required") assert.doesNotMatch(summary, /需老板拍板/);
     }
   }
-  // chat-format failure copy for missing_delivery & self_heal_exhausted
   assert.match(formatRunFailureText("missing_delivery"), /尚未提交正式交付/);
   assert.match(formatRunFailureText("self_heal_exhausted"), /需你拍板/);
 });
-test("3. resolveExecutionHealthBadge enforces strict priority and suppresses terminal false positives", () => {
+test("3. resolveExecutionHealthBadge enforces strict priority, stale signal clearing and authoritative owner count", () => {
   const selfHealSig = classifySelfHealEvent({ kind: "run.self_heal_scheduled", payload: { attempt: 1 } });
   const headSig = classifySelfHealEvent({ kind: "task.reopened" });
-  const exhaustedSig = classifySelfHealEvent({ kind: "run.self_heal_exhausted" });
-  assert.ok(selfHealSig && headSig && exhaustedSig);
-  // Normal active mission -> null (no visual noise)
+  const exhaustedOwnerSig = classifySelfHealEvent({ kind: "run.self_heal_exhausted", payload: { escalateTo: "owner" } });
+  const exhaustedExecSig = classifySelfHealEvent({ kind: "run.self_heal_exhausted", payload: { escalateTo: "executive" } });
+  const exhaustedHeadSig = classifySelfHealEvent({ kind: "run.self_heal_exhausted", payload: { escalateTo: "head" } });
+  assert.ok(selfHealSig && headSig && exhaustedOwnerSig && exhaustedExecSig && exhaustedHeadSig);
   assert.equal(resolveExecutionHealthBadge({ missionState: "active" }), null);
-  // Head assisted alone -> 组长已自助推进 (neutral)
-  const headBadge = resolveExecutionHealthBadge({
-    missionState: "active",
-    latestSignal: headSig,
-  });
-  assert.deepEqual(
-    headBadge ? { kind: headBadge.kind, label: headBadge.label, tone: headBadge.tone } : null,
-    { kind: "head_assisted", label: "组长已自助推进", tone: "neutral" },
-  );
-  // Self healing -> 自动自愈中 (accent)
-  const healBadge = resolveExecutionHealthBadge({
-    missionState: "active",
-    latestSignal: selfHealSig,
-  });
-  assert.deepEqual(
-    healBadge ? { kind: healBadge.kind, label: healBadge.label, tone: healBadge.tone } : null,
-    { kind: "self_healing", label: "自动自愈中", tone: "accent" },
-  );
-  // Owner escalated overrides self_healing & head_assisted -> 需老板拍板 (danger)
-  const ownerBadge = resolveExecutionHealthBadge({
-    missionState: "active",
-    ownerEscalatedCount: 1,
-    latestSignal: selfHealSig,
-  });
-  assert.deepEqual(
-    ownerBadge ? { kind: ownerBadge.kind, label: ownerBadge.label, tone: ownerBadge.tone } : null,
-    { kind: "owner_required", label: "需老板拍板", tone: "danger" },
-  );
-  // Exhausted self-heal event also escalates to 需老板拍板
-  const exhaustedBadge = resolveExecutionHealthBadge({
-    missionState: "active",
-    latestSignal: exhaustedSig,
-  });
-  assert.equal(exhaustedBadge?.kind, "owner_required");
-  assert.equal(exhaustedBadge?.label, "需老板拍板");
-
+  const pickBadge = (b: ExecutionHealthBadge | null) => (b ? { kind: b.kind, label: b.label, tone: b.tone } : null);
+  assert.deepEqual(pickBadge(resolveExecutionHealthBadge({ missionState: "active", latestSignal: headSig })),
+    { kind: "head_assisted", label: "组长已自助推进", tone: "neutral" });
+  assert.deepEqual(pickBadge(resolveExecutionHealthBadge({ missionState: "active", latestSignal: selfHealSig })),
+    { kind: "self_healing", label: "自动自愈中", tone: "accent" });
+  assert.deepEqual(pickBadge(resolveExecutionHealthBadge({ missionState: "active", ownerEscalatedCount: 1, latestSignal: selfHealSig })),
+    { kind: "owner_required", label: "需老板拍板", tone: "danger" });
+  // Exhausted with escalateTo=owner falls back to 需老板拍板 when ownerEscalatedCount is unknown; executive/head never do
+  assert.deepEqual(pickBadge(resolveExecutionHealthBadge({ missionState: "active", latestSignal: exhaustedOwnerSig })),
+    { kind: "owner_required", label: "需老板拍板", tone: "danger" });
+  assert.deepEqual(pickBadge(resolveExecutionHealthBadge({ missionState: "active", latestSignal: exhaustedExecSig })),
+    { kind: "head_assisted", label: "组长已自助推进", tone: "neutral" });
+  assert.deepEqual(pickBadge(resolveExecutionHealthBadge({ missionState: "active", latestSignal: exhaustedHeadSig })),
+    { kind: "head_assisted", label: "组长已自助推进", tone: "neutral" });
+  // Authoritative ownerEscalatedCount === 0 with no unresolved effects suppresses stale owner_required badge
+  assert.equal(resolveExecutionHealthBadge({
+    missionState: "active", ownerEscalatedCount: 0, hasUnresolved: false, latestSignal: exhaustedOwnerSig,
+  }), null);
   // Unresolved unknown effects is top priority even if paused or cancelled
-  const unresolvedBadge = resolveExecutionHealthBadge({
-    missionState: "cancelled",
-    hasUnresolved: true,
-    latestSignal: selfHealSig,
-  });
-  assert.equal(unresolvedBadge?.kind, "owner_required");
-  assert.equal(unresolvedBadge?.label, "需老板拍板");
-
-  // Completed / cancelled missions without unresolved effects never false-positive
+  const unresolvedBadge = resolveExecutionHealthBadge({ missionState: "cancelled", hasUnresolved: true, latestSignal: selfHealSig });
+  assert.deepEqual(pickBadge(unresolvedBadge), { kind: "owner_required", label: "需老板拍板", tone: "danger" });
+  // Completed / cancelled / paused without unresolved effects never false-positive
   assert.equal(resolveExecutionHealthBadge({ missionState: "completed", latestSignal: selfHealSig }), null);
   assert.equal(resolveExecutionHealthBadge({ missionState: "cancelled", latestSignal: headSig }), null);
   assert.equal(resolveExecutionHealthBadge({ missionState: "completed", ownerEscalatedCount: 1 }), null);
   assert.equal(resolveExecutionHealthBadge({ missionState: "paused", latestSignal: selfHealSig }), null);
-
-  // Event stream settling: run.succeeded clears self_healing; mission.completed clears all
-  assert.equal(
-    pickLatestSelfHealSignal([
-      { kind: "run.self_heal_scheduled" },
-      { kind: "run.succeeded" },
-    ]),
-    null,
-  );
-  assert.equal(
-    pickLatestSelfHealSignal([
-      { kind: "task.reopened" },
-      { kind: "mission.completed" },
-    ]),
-    null,
-  );
+  // Event stream settling: recovery/closure events clear both self_healing and owner_required
+  const ownerEvt = { kind: "run.self_heal_exhausted", missionId: "m-1", payload: { escalateTo: "owner" } };
+  for (const clearEvt of [
+    { kind: "incident.resolved", missionId: "m-1", payload: { by: "owner" } },
+    { kind: "task.retried", missionId: "m-1", payload: { by: "system" } },
+    { kind: "task.cancelled", missionId: "m-1" },
+    { kind: "run.succeeded", missionId: "m-1" },
+    { kind: "task.passed", missionId: "m-1" },
+    { kind: "artifact.approved", missionId: "m-1" },
+  ]) {
+    assert.equal(pickLatestSelfHealSignal([ownerEvt, clearEvt]), null, `pickLatest clears owner_required on ${clearEvt.kind}`);
+    assert.equal(pickLatestSelfHealSignal([{ kind: "run.self_heal_scheduled" }, clearEvt]), null, `clears self_healing on ${clearEvt.kind}`);
+    assert.equal(collectMissionSelfHealSignals([ownerEvt, clearEvt])["m-1"], undefined, `collect clears on ${clearEvt.kind}`);
+  }
+  assert.equal(pickLatestSelfHealSignal([ownerEvt, { kind: "incident.resolved", payload: { by: "head" } }])?.kind, "head_assisted");
+  assert.equal(pickLatestSelfHealSignal([{ kind: "task.reopened" }, { kind: "mission.completed" }]), null);
   const byMission = collectMissionSelfHealSignals([
     { kind: "run.self_heal_scheduled", missionId: "m-1", payload: { attempt: 1 } },
     { kind: "incident.resolved", payload: { missionId: "m-2", by: "head" } },
@@ -434,72 +408,52 @@ function buildFixture(controlState: Mission["controlState"] = "active") {
   const msgId = "msg-1" as MessageId;
   const segId = base.company.segmentId as SegmentId;
   const pick: ModelPick = { provider: "api", model: "gemini-3-flash", thinking: "medium", fast: false };
-
   const makeRole = (id: RoleId, kind: "head" | "specialist", title: string): RoleView => ({
-    id, companyId: coId, departmentId: deptId, kind, status: "active", rev: 1,
-    profileHead: (`ver-${id}`) as VersionId,
+    id, companyId: coId, departmentId: deptId, kind, status: "active", rev: 1, profileHead: (`ver-${id}`) as VersionId,
     profile: {
-      id: (`ver-${id}`) as VersionId,
-      roleId: id, kind, parentId: null, version: 1,
-      authoredBy: "owner" as Id<"owner">, createdAt: 1000, title,
-      responsibilities: ["推进项目"], persona: "克制清晰",
-      modelRoute: pick, skillRefs: [], toolCaps: [], workspaceTemplate: "default", hireReason: "测试",
+      id: (`ver-${id}`) as VersionId, roleId: id, kind, parentId: null, version: 1, authoredBy: "owner" as Id<"owner">,
+      createdAt: 1000, title, responsibilities: ["推进项目"], persona: "克制清晰", modelRoute: pick,
+      skillRefs: [], toolCaps: [], workspaceTemplate: "default", hireReason: "测试",
     },
   });
-
   const mission: Mission = {
-    id: missionId, depth: 0, companyId: coId, executiveRoleId: base.executive.id,
-    sourceMessageId: msgId, title: "自愈底座前端验证",
-    goal: "验证极简胶囊", acceptance: [], hardConstraints: [], controlState, epoch: 1, rev: 1,
+    id: missionId, depth: 0, companyId: coId, executiveRoleId: base.executive.id, sourceMessageId: msgId,
+    title: "自愈底座前端验证", goal: "验证极简胶囊", acceptance: [], hardConstraints: [], controlState, epoch: 1, rev: 1,
     resultArtifactId: null,
   };
   const snapshot: ConsoleSnapshot = {
     ...base,
     departments: [{
-      id: deptId, companyId: coId, name: "研发部", kind: "standing" as const,
-      charter: "工程研发", headRoleId: headId, missionId: null, lifecycle: "active" as const, rev: 1,
-      head: makeRole(headId, "head", "研发组长"),
-      specialists: [makeRole(spId, "specialist", "前端专员")],
-      activeTasks: 1,
-      liveRuns: 1,
-      waiting: 0,
+      id: deptId, companyId: coId, name: "研发部", kind: "standing" as const, charter: "工程研发", headRoleId: headId,
+      missionId: null, lifecycle: "active" as const, rev: 1, head: makeRole(headId, "head", "研发组长"),
+      specialists: [makeRole(spId, "specialist", "前端专员")], activeTasks: 1, liveRuns: 1, waiting: 0,
     }],
     missions: [mission],
     messages: [{
-      id: msgId, clientId: "c-1", requestHash: "hash-1", segmentId: segId,
-      ephemeral: false, replyToId: null, targetMissionId: null, targetEpoch: null,
-      content: "推进项目", attachments: [], createdAt: 1000,
-      executiveRoleVersionId: base.executive.profileHead,
-      executiveModelSnapshot: pick,
+      id: msgId, clientId: "c-1", requestHash: "hash-1", segmentId: segId, ephemeral: false, replyToId: null,
+      targetMissionId: null, targetEpoch: null, content: "推进项目", attachments: [], createdAt: 1000,
+      executiveRoleVersionId: base.executive.profileHead, executiveModelSnapshot: pick,
     }],
   };
   const tree: MissionTree = {
-    root: mission,
-    tasks: [],
-    runs: [],
-    outputs: [],
-    approvals: [],
-    artifacts: [],
-    dependencies: [],
-    unresolvedEffects: [],
-    incidents: [],
-    heartbeats: [],
-    reviews: [],
-    cursor: 1,
+    root: mission, tasks: [], runs: [], outputs: [], approvals: [], artifacts: [],
+    dependencies: [], unresolvedEffects: [], incidents: [], heartbeats: [], reviews: [], cursor: 1,
   };
   return { snapshot, mission, tree, dept: snapshot.departments[0]!, headId, spId, missionId };
 }
 
 test("4. host-projection, ChatMissionProgressCard, GlobalMissionsBoard, and RoleSupervisionPanel render minimal health tags cleanly", () => {
   const { snapshot, mission, tree, dept, headId, missionId } = buildFixture("active");
-
-  // (a) Self-healing event projected via host-projection
-  const healingProj = projectHostSnapshot({
+  const projBase = {
     initialized: true, snapshot, runtimeView: null, cliStatus: null, toolPolicy: null,
     toolCapabilities: null, hostDriverStatus: null, importedFiles: [], skills: [],
     skillCatalog: null, mcpExtensions: [], ruleBook: null, evolution: null, workerScenes: [],
-    releasedSummaries: {}, artifacts: [], missionTrees: { [missionId]: tree },
-    completedTrees: {}, messageResults: {},
+    releasedSummaries: {}, artifacts: [], completedTrees: {}, messageResults: {},
+  };
+
+  // (a) Self-healing event projected via host-projection
+  const healingProj = projectHostSnapshot({
+    ...projBase, missionTrees: { [missionId]: tree },
     recentEvents: [{ kind: "task.cancelled", missionId, payload: { reason: "superseded" } },
       { kind: "mission.ghost_wakeup", missionId, at: 2000 }],
   });
@@ -507,84 +461,72 @@ test("4. host-projection, ChatMissionProgressCard, GlobalMissionsBoard, and Role
   assert.match(healingNote?.latestUpdate ?? "", /取代.*过期子任务/);
   assert.equal(healingNote?.executionHealth?.kind, "self_healing");
   assert.equal(healingNote?.executionHealth?.label, "自动自愈中");
-
-  const cardHealHtml = harness.renderProgressCard({
-    mission, dept, note: healingNote, supervision: null,
-  });
+  const cardHealHtml = harness.renderProgressCard({ mission, dept, note: healingNote, supervision: null });
   assert.match(cardHealHtml, /data-execution-health="self_healing"/);
   assert.match(cardHealHtml, /tag-accent/);
   assert.match(cardHealHtml, /自动自愈中/);
-
   const boardHealHtml = harness.renderGlobalBoard(healingProj);
   assert.match(boardHealHtml, /data-execution-health="self_healing"/);
   assert.match(boardHealHtml, /自动自愈中/);
 
   // (b) Head-assisted event renders neutral badge
   const headProj = projectHostSnapshot({
-    initialized: true, snapshot, runtimeView: null, cliStatus: null, toolPolicy: null,
-    toolCapabilities: null, hostDriverStatus: null, importedFiles: [], skills: [],
-    skillCatalog: null, mcpExtensions: [], ruleBook: null, evolution: null, workerScenes: [],
-    releasedSummaries: {}, artifacts: [], missionTrees: { [missionId]: tree },
-    completedTrees: {}, messageResults: {},
+    ...projBase, missionTrees: { [missionId]: tree },
     recentEvents: [{ kind: "scope.auto_approved", missionId, at: 3000 }],
   });
-  const cardHeadHtml = harness.renderProgressCard({
-    mission, dept, note: headProj.missionNotes[missionId], supervision: null,
-  });
+  const cardHeadHtml = harness.renderProgressCard({ mission, dept, note: headProj.missionNotes[missionId], supervision: null });
   assert.match(cardHeadHtml, /data-execution-health="head_assisted"/);
   assert.match(cardHeadHtml, /组长已自助推进/);
   assert.doesNotMatch(cardHeadHtml, /tag-danger/);
+
+  // (b2) Loaded tree with zero owner incidents suppresses stale owner_required; unloaded tree keeps owner fallback
+  const staleOwnerEvt = [{ kind: "run.self_heal_exhausted", missionId, at: 3500, payload: { escalateTo: "owner" } }];
+  const loadedCleanProj = projectHostSnapshot({ ...projBase, missionTrees: { [missionId]: tree }, recentEvents: staleOwnerEvt });
+  assert.equal(loadedCleanProj.missionNotes[missionId]?.executionHealth, undefined);
+  assert.equal(loadedCleanProj.missionNotes[missionId]?.selfHealSignal, undefined);
+  const unloadedOwnerProj = projectHostSnapshot({ ...projBase, missionTrees: {}, recentEvents: staleOwnerEvt });
+  assert.equal(unloadedOwnerProj.missionNotes[missionId]?.executionHealth?.kind, "owner_required");
+  const unloadedExecProj = projectHostSnapshot({
+    ...projBase, missionTrees: {},
+    recentEvents: [{ kind: "run.self_heal_exhausted", missionId, at: 3600, payload: { escalateTo: "executive" } }],
+  });
+  assert.equal(unloadedExecProj.missionNotes[missionId]?.executionHealth?.kind, "head_assisted");
 
   // (c) Owner-escalated incident renders 需老板拍板 in card header while preserving IncidentRow 需老板关注
   const ownerTree: MissionTree = {
     ...tree,
     incidents: [{
-      id: "inc-owner-1" as IncidentId,
-      missionId,
-      taskId: "task-1" as TaskId,
-      runId: "run-1" as RunId,
-      ownerRoleId: headId,
-      supervisorRoleId: null,
-      severity: "error",
-      kind: "unknown_effects",
-      failureKey: "unknown_effects",
-      detail: {},
-      state: "escalated",
-      escalatedTo: "owner",
-      createdAt: 4000,
-      updatedAt: 4000,
-      resolvedAt: null,
-      resolutionNote: "需老板核实外部写入结果",
+      id: "inc-owner-1" as IncidentId, missionId, taskId: "task-1" as TaskId, runId: "run-1" as RunId,
+      ownerRoleId: headId, supervisorRoleId: null, severity: "error", kind: "unknown_effects",
+      failureKey: "unknown_effects", detail: {}, state: "escalated", escalatedTo: "owner",
+      createdAt: 4000, updatedAt: 4000, resolvedAt: null, resolutionNote: "需老板核实外部写入结果",
     }],
   };
   const supSummary = buildMissionSupervisionSummary(ownerTree, new Map([[headId, "研发组长"]]));
   const ownerNote: MissionProgressNote = {
-    missionId,
-    latestUpdate: "当前有 1 个执行步骤正在推进中。",
-    updatedAt: "10:30",
-    gmSnapshotLabel: "派司",
+    missionId, latestUpdate: "当前有 1 个执行步骤正在推进中。", updatedAt: "10:30", gmSnapshotLabel: "派司",
     selfHealSignal: classifySelfHealEvent({ kind: "run.self_heal_scheduled" }),
   };
-  const cardOwnerHtml = harness.renderProgressCard({
-    mission, dept, note: ownerNote, supervision: supSummary,
-  });
+  const cardOwnerHtml = harness.renderProgressCard({ mission, dept, note: ownerNote, supervision: supSummary });
   assert.match(cardOwnerHtml, /data-execution-health="owner_required"/);
   assert.match(cardOwnerHtml, /data-mission-incident-count="1"/);
   assert.match(cardOwnerHtml, /需老板拍板/);
   assert.match(cardOwnerHtml, /需老板关注/);
   assert.doesNotMatch(cardOwnerHtml, /自动自愈中/);
+  // Merged technical incident occurrences count displays naturally without noise for count === 1
+  const mergedInc = formatIncident({ ...ownerTree.incidents[0]!, kind: "timeout", failureKey: null, detail: { occurrences: 3 } },
+    new Map([[headId, "研发组长"]]));
+  assert.match(mergedInc.summaryText, /累计发生 3 次/);
+  const singleInc = formatIncident({ ...ownerTree.incidents[0]!, kind: "timeout", failureKey: null, detail: { occurrences: 1 } },
+    new Map([[headId, "研发组长"]]));
+  assert.doesNotMatch(singleInc.summaryText, /累计发生/);
 
   // (d) Normal mission renders zero extra health badges
-  const demoProj = createDefaultDemoProjection();
-  const cleanBoardHtml = harness.renderGlobalBoard(demoProj);
-  assert.doesNotMatch(cleanBoardHtml, /data-execution-health=/);
+  assert.doesNotMatch(harness.renderGlobalBoard(createDefaultDemoProjection()), /data-execution-health=/);
 
   // (e) RoleSupervisionPanel renders optional ExecutionHealthTag cleanly
   const badge: ExecutionHealthBadge = {
-    kind: "head_assisted",
-    label: "组长已自助推进",
-    tone: "neutral",
-    detail: "组长已关闭软故障工单并恢复推进",
+    kind: "head_assisted", label: "组长已自助推进", tone: "neutral", detail: "组长已关闭软故障工单并恢复推进",
   };
   const rolePanelHtml = harness.renderRolePanel({ healthBadge: badge });
   assert.match(rolePanelHtml, /data-execution-health="head_assisted"/);

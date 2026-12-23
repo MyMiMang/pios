@@ -2,6 +2,7 @@ import { workspaceSession, type ChannelKind, type ModelPick, type ModelRef } fro
 import { probeApiQuota } from "./api-quota.ts";
 import { quota } from "./quota-cache.ts";
 import { createCliLifecycle } from "./cli-lifecycle.ts";
+import { resolveProbeTimeouts, type ProbeTimeouts } from "./cli-probe.ts";
 import { createCliSessionPool } from "./cli-session-pool.ts";
 import { driverDownloader } from "./transport.ts";
 import { memoryModel } from "./memory-model.ts";
@@ -32,12 +33,13 @@ export { allowedTools, assertTool, isRoleChatTool, validateArguments } from "./p
 export { isReadOnlyBashCommand } from "./read-only-bash.ts";
 export { createRunSession } from "./session.ts";
 
-export type RuntimeOptions = Readonly<{ directPerform?: Perform }>;
+export type RuntimeOptions = Readonly<{ directPerform?: Perform; probeTimeouts?: ProbeTimeouts }>;
 
 /** Only the composition root supplies the writer-bound storage and managed program factories. */
 export function createRuntime(instanceId: string, files: RuntimeFiles, timeoutMs = 120_000, terminal?: TerminalAuth,
   options?: RuntimeOptions) {
   ensure(Number.isSafeInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= 600_000, "invalid_timeout");
+  const probeTimeouts = resolveProbeTimeouts(options?.probeTimeouts);
   const direct = options?.directPerform ?? directApi;
   const implementations: Readonly<Record<ChannelKind, Perform>> = {
     openai: direct, "openai-compatible": direct, "openai-responses": direct, anthropic: direct,
@@ -46,7 +48,7 @@ export function createRuntime(instanceId: string, files: RuntimeFiles, timeoutMs
   const accounts = createAccounts(instanceId, files);
   const cliSessions = createCliSessionPool();
   const unsubscribe = accounts.onSessionChange(cliSessions.clearChannel);
-  const cli = createCliLifecycle(accounts, files, terminal);
+  const cli = createCliLifecycle(accounts, files, terminal, probeTimeouts);
   const adapters = createAdapterRegistry();
   for (const [id, perform] of Object.entries(implementations)) {
     adapters.register({
@@ -99,7 +101,7 @@ export function createRuntime(instanceId: string, files: RuntimeFiles, timeoutMs
     const matches = (a: (typeof before.accounts)[number]) => (channel === undefined || a.channel === channel) && (accountId === undefined || a.id === accountId);
     ensure(accountId === undefined || before.accounts.some(matches), "unknown_account", "not_found");
     const started = Date.now(), targets = accounts.apiQuotaTargets(channel, accountId);
-    const deadline = AbortSignal.timeout(70_000), signal = AbortSignal.any([quotaStop.signal, parent, deadline]);
+    const deadline = AbortSignal.timeout(90_000), signal = AbortSignal.any([quotaStop.signal, parent, deadline]);
     let cursor = 0;
     const pending = await Promise.allSettled([cli.refreshQuotas(channel, accountId, signal), ...Array.from({ length: Math.min(4, targets.length) }, async () => {
       while (cursor < targets.length && !signal.aborted) {

@@ -6,7 +6,8 @@ import { currentRun, headTask } from "./access.ts";
 import { inspectDeliveryResult, requireDeliveryResult } from "./artifacts.ts";
 import { chatRoutes } from "./chat-routes.ts";
 import { cancelRunCards } from "./approvals.ts";
-import { clearHeartbeat, closeRunIncidents, escalateHeadIncidents, openIncident, type IncidentInput } from "./incidents.ts";
+import { clearHeartbeat, closeRecoveredIncidents, closeRunIncidents, escalateHeadIncidents, isSoftFailure, isTechnicalIncident,
+  openIncident, type IncidentInput } from "./incidents.ts";
 import { all, change, CompanyError, decode, emit, find, id, input, json, now, num, one, optional, requireThat, str, type Ledger } from "./ledger.ts";
 import { activeMission, company, message, role, run, task, version } from "./records.ts";
 import { allowed, key, record, shape } from "./validate.ts";
@@ -132,16 +133,21 @@ export function failRun(l: Ledger, runId: RunId, reasonKey: string, incident?: I
   if (cause !== "cancelled") recordDiagnosis(l, runId,
     cause.startsWith("blocker_") || ["stalled", "read_only_spin", "tool_spin", "tool_error_loop", "run_budget_exceeded"].includes(cause) ? "blocker" : "failure", cause);
   const repeated = streak >= RUN_LIMITS.consecutiveFailures;
-  const escalatedTo = incident?.escalatedTo ?? (t?.depth === 1 ? "executive" : r.target.kind === "mission" ? "owner" : undefined);
+  const needsOwner = cause === "policy_violation" || cause === "unknown_effects" || incident?.kind === "policy_violation" ||
+    incident?.kind === "unknown_effects" || incident?.detail?.allAccountsExhausted === true || incident?.detail?.requiresOwner === true ||
+    incident?.detail?.requiresModelSwitch === true;
+  const escalatedTo = needsOwner ? "owner" : incident?.escalatedTo ??
+    (r.target.kind === "mission" ? (isSoftFailure(cause) ? "executive" : "owner") : t?.depth === 1 ? "executive" : undefined);
   const route = escalatedTo ? { escalatedTo } : {};
   const circuitOpen = repeated || count >= RUN_LIMITS.failedAttemptsPerVersion;
   if (t?.depth === 1) escalateHeadIncidents(l, t);
   if (circuitOpen) {
     emit(l, "run", runId, r.attempt, "run.circuit_open", repeated ? "连续遇到相同问题，已停止重试" : "失败次数达到安全上限",
       r.missionId, { streak });
-    if (r.missionId !== null) openIncident(l, runId, { kind: "circuit_open", severity: "error", detail: { streak, count }, ...route });
+    if (r.missionId !== null) openIncident(l, runId, { kind: "circuit_open", severity: "error", detail: { ...incident?.detail, streak, count }, ...route });
   }
-  if (r.missionId !== null && (incident || t || r.target.kind === "mission") && (!circuitOpen || (incident && incident.kind !== "run_failed"))) {
+  if (r.missionId !== null && (incident || t || r.target.kind === "mission") &&
+      (!circuitOpen || (incident && !isTechnicalIncident(incident.kind)))) {
     openIncident(l, runId, { kind: "run_failed", severity: "error", ...incident, ...route });
   }
   return failed;
@@ -151,6 +157,7 @@ export function succeed(l: Ledger, r: Run) {
   cancelRunCards(l, r.id, "approval_run_ended");
   clearHeartbeat(l, r.id);
   closeRunIncidents(l, r.id, "approval_timeout", "执行已结束");
+  closeRecoveredIncidents(l, r);
   change(l, "UPDATE runs SET state='succeeded' WHERE id=? AND state='running'", r.id);
   emit(l, "run", r.id, r.attempt, "run.succeeded", "本次执行已结束", r.missionId);
   return run(l, r.id);

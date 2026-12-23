@@ -3,7 +3,10 @@ import type { CliAccountQuota, CliChannelKind, ModelDefinition, UnifiedAccountQu
 import { quota as observation } from "./quota-cache.ts";
 import { requiresLogin, type CliClient } from "./cli-child.ts";
 import { cliModels, googleModels, openCodeModels } from "./cli-models.ts";
-import { probeAuthList, probeRpc, probeText, runLogin, withProfile, type ProcessSpec, type Profile } from "./cli-process.ts";
+import {
+  AGY_USAGE_INELIGIBLE, CLI_PROBE_TIMEOUT_MS, probeAuthList, probeRpc, probeText, runLogin, withProfile,
+  type ProcessSpec, type Profile,
+} from "./cli-process.ts";
 import { parseAntigravityQuota, parseClaudeQuota, parseCodexQuota } from "./cli-quota.ts";
 import { codexServerArgs, initializeCodex } from "./codex.ts";
 import { accountIdentity, ensure, isObj, object, parse, RuntimeError, text, type Obj } from "./guard.ts";
@@ -26,9 +29,23 @@ export async function login(files: RuntimeFiles, profile: Profile, signal: Abort
 
 type Result = Readonly<{
   loggedIn: boolean; models: readonly ModelDefinition[]; identity: string | null; quota: CliAccountQuota | null;
+  usageIneligible?: boolean;
 }>;
 type ProbeResult = Result & Readonly<{ unifiedQuota: UnifiedAccountQuota; failure?: RuntimeError }>;
+export type ProbeTimeouts = Readonly<{ totalMs?: number; agyUsageMs?: number }>;
+type ProbeOptions = Readonly<{ quotaOnly?: boolean; fallbackTier?: string | null; probeTimeouts?: ProbeTimeouts }>;
 type Command = (flags: readonly string[]) => ProcessSpec;
+export const AGY_USAGE_TIMEOUT_MS = 20_000;
+
+export function resolveProbeTimeouts(overrides?: ProbeTimeouts): Required<ProbeTimeouts> {
+  ensure(overrides === undefined || isObj(overrides), "invalid_timeout");
+  const { totalMs = CLI_PROBE_TIMEOUT_MS, agyUsageMs = AGY_USAGE_TIMEOUT_MS } = overrides ?? {};
+  // Node's timers cannot represent delays above the signed 32-bit range.
+  ensure([totalMs, agyUsageMs].every(ms => Number.isSafeInteger(ms) && ms > 0 && ms <= 2_147_483_647), "invalid_timeout");
+  return { totalMs, agyUsageMs };
+}
+
+const INELIGIBLE_REASON = "该账号未通过 Antigravity 资格校验，请先验证账号";
 const absent: Result = { loggedIn: false, models: [], identity: null, quota: null };
 function identityFrom(data: Obj): string | null {
   return accountIdentity((isObj(data.account) ? data.account.email : undefined) ?? data.email);
@@ -118,13 +135,9 @@ async function probeClaude(command: Command, signal: AbortSignal): Promise<Resul
   return { loggedIn: true, models: cliModels("claude-code", info.models), identity, quota };
 }
 
-async function probeAcp(command: Command, native: boolean, signal: AbortSignal): Promise<Result> {
-  const listing = native ? await probeText(command(["models"]), signal).catch((error: unknown) => {
-    if (signal.aborted || !(error instanceof RuntimeError) || error.reason !== "probe_failed") throw error;
-    return "";
-  }) : "";
+function readAcp(command: Command, signal: AbortSignal) {
   const spec = command(["acp"]);
-  const created = await probeRpc(spec, signal, async rpc => {
+  return probeRpc(spec, signal, async rpc => {
     const init = object(await rpc.request("initialize", { protocolVersion: 1, clientCapabilities: {} }));
     ensure(init.protocolVersion === 1, "protocol_mismatch", "probe_failed");
     if (authInfo(init) === false) return null;
@@ -133,28 +146,72 @@ async function probeAcp(command: Command, native: boolean, signal: AbortSignal):
     text(session.sessionId);
     return { session, authenticated: authInfo(session) ?? authInfo(init) };
   });
-  if (!created) return absent;
-  if (native) {
-    const found = googleModels(listing);
-    const status = await probeText(command(["login", "--status"]), signal).catch((error: unknown) => {
-      if (signal.aborted) throw error;
-      return "";
-    });
-    if (requiresLogin(status) || /not (?:logged|signed) in/i.test(status)) return absent;
-    const usageSignal = AbortSignal.any([signal, AbortSignal.timeout(8_000)]);
-    const usage = await probeText(command(["usage", "--json"]), usageSignal).catch((error: unknown) => {
-      if (signal.aborted || (error instanceof RuntimeError && error.code === "login_required")) throw error;
-      if (usageSignal.aborted) throw new RuntimeError("request_timeout", "request_timeout");
-      return "";
-    });
-    if (requiresLogin(usage)) return absent;
-    const meta = isObj(created.session._meta) ? created.session._meta : null;
-    const agyMeta = meta && isObj(meta.antigravity) ? meta.antigravity : null;
-    const tierName = agyMeta && isObj(agyMeta.tier) ? agyMeta.tier.name : undefined;
-    const match = /Signed in as\s+([^\s()]+)/i.exec(status);
-    return { loggedIn: true, identity: accountIdentity(match?.[1]), quota: parseAntigravityQuota(usage, tierName),
-      models: found.length ? found : googleModels(openCodeModels(created.session).map(m => m.id).join("\n")) };
+}
+
+async function readAgyUsage(command: Command, signal: AbortSignal, timeoutMs: number) {
+  const usageSignal = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
+  try {
+    return { output: await probeText(command(["usage", "--json"]), usageSignal, true), ineligible: false };
+  } catch (error) {
+    signal.throwIfAborted();
+    if (usageSignal.aborted) throw new RuntimeError("request_timeout", "request_timeout");
+    if (error instanceof RuntimeError && error.code === "login_required") throw error;
+    return { output: "", ineligible: error instanceof RuntimeError && error.reason === AGY_USAGE_INELIGIBLE };
   }
+}
+
+async function probeAntigravity(command: Command, signal: AbortSignal, options: ProbeOptions, usageTimeoutMs: number): Promise<Result> {
+  // Drain every child before the isolated profile/egress is disposed. Positive logout evidence
+  // can cancel sibling commands, rather than waiting for an irrelevant usage timeout.
+  const stop = new AbortController(), active = AbortSignal.any([signal, stop.signal]);
+  let loggedOut = false;
+  function loggedOutNow() { loggedOut = true; stop.abort(); }
+  async function watch<T>(run: () => Promise<T>, unsigned: (value: T) => boolean = () => false) {
+    try {
+      const value = await run();
+      if (unsigned(value)) loggedOutNow();
+      return value;
+    } catch (error) {
+      if (error instanceof RuntimeError && error.code === "login_required") loggedOutNow();
+      throw error;
+    }
+  }
+  const jobs = await Promise.allSettled([
+    options.quotaOnly ? "" : watch(() => probeText(command(["models"]), active).catch((error: unknown) => {
+      if (active.aborted || !(error instanceof RuntimeError) || error.reason !== "probe_failed") throw error;
+      return "";
+    })),
+    options.quotaOnly ? null : watch(() => readAcp(command, active), value => value === null),
+    watch(() => probeText(command(["login", "--status"]), active).catch((error: unknown) => {
+      if (active.aborted || (error instanceof RuntimeError && error.code === "login_required")) throw error;
+      return null;
+    }), requiresLogin),
+    watch(() => readAgyUsage(command, active, usageTimeoutMs), value => requiresLogin(value.output)),
+  ] as const);
+  signal.throwIfAborted();
+  if (loggedOut) return absent;
+  const value = <T>(job: PromiseSettledResult<T>) => {
+    if (job.status === "rejected") throw job.reason;
+    return job.value;
+  };
+  const [listing, created, status, usage] = [value(jobs[0]), value(jobs[1]), value(jobs[2]), value(jobs[3])] as const;
+  const meta = created?.session._meta;
+  const agyMeta = isObj(meta) && isObj(meta.antigravity) ? meta.antigravity : null;
+  const tierName = agyMeta && isObj(agyMeta.tier) ? agyMeta.tier.name : undefined;
+  const quota = parseAntigravityQuota(usage.output, tierName ?? options.fallbackTier);
+  if (options.quotaOnly && status === null && !quota && !usage.ineligible) return absent;
+  const match = /\bSigned in as\s+([^\s()]+)/i.exec(status ?? "");
+  if (!created && !match && !quota) {
+    throw new RuntimeError(usage.ineligible ? AGY_USAGE_INELIGIBLE : "unknown_auth_state", "probe_failed");
+  }
+  const found = googleModels(listing);
+  return { loggedIn: true, identity: accountIdentity(match?.[1]), quota, usageIneligible: usage.ineligible,
+    models: found.length || !created ? found : googleModels(openCodeModels(created.session).map(m => m.id).join("\n")) };
+}
+
+async function probeOpenCode(command: Command, signal: AbortSignal): Promise<Result> {
+  const created = await readAcp(command, signal);
+  if (!created) return absent;
   // OpenCode can start with only a public catalog and no authorized provider.
   const auth = created.authenticated
     ? await probeAuthList(command(["auth", "list"]), signal).catch((error: unknown) => {
@@ -167,20 +224,22 @@ async function probeAcp(command: Command, native: boolean, signal: AbortSignal):
 }
 
 /** Probe allows metadata and authentication requests only. It never creates a model turn. */
-export async function probe(files: RuntimeFiles, who: Profile, parent: AbortSignal): Promise<ProbeResult> {
-  const signal = AbortSignal.any([parent, AbortSignal.timeout(15_000)]);
+export async function probe(files: RuntimeFiles, who: Profile, parent: AbortSignal, options: ProbeOptions = {}): Promise<ProbeResult> {
+  const { totalMs, agyUsageMs } = resolveProbeTimeouts(options.probeTimeouts);
+  const signal = AbortSignal.any([parent, AbortSignal.timeout(totalMs)]);
   try {
     const result = await withProfile(files, who, false, signal, async command => {
       switch (who.kind) {
         case "codex": return probeRpc(command(codexServerArgs()), signal, rpc => probeCodex(rpc, signal));
         case "claude-code": return probeClaude(command, signal);
-        case "antigravity": return probeAcp(command, true, signal);
-        case "opencode": return probeAcp(command, false, signal);
+        case "antigravity": return probeAntigravity(command, signal, options, agyUsageMs);
+        case "opencode": return probeOpenCode(command, signal);
       }
     });
     if (!result.loggedIn) return { ...result, unifiedQuota: observation("logged_out", "账号尚未登录") };
     if (who.kind === "opencode") return { ...result, unifiedQuota: observation("unsupported", "OpenCode CLI 暂未提供官方额度查询接口") };
-    if (!result.quota) return { ...result, unifiedQuota: observation("probe_failed", "CLI 未返回可解析的额度窗口") };
+    if (!result.quota) return { ...result, unifiedQuota: observation("probe_failed",
+      result.usageIneligible ? INELIGIBLE_REASON : "CLI 未返回可解析的额度窗口") };
     const exhausted = result.quota.groups.some(g => g.buckets.some(b => b.remainingPercent === 0));
     return { ...result, unifiedQuota: { ...observation(exhausted ? "exhausted" : "available", exhausted ? "CLI 额度窗口已耗尽" : null), ...result.quota } };
   } catch (error) {
@@ -189,6 +248,8 @@ export async function probe(files: RuntimeFiles, who: Profile, parent: AbortSign
     const failure = signal.aborted ? new RuntimeError("request_timeout", "request_timeout") :
       error instanceof RuntimeError ? error : error instanceof Error && error.message === "integrity_error"
         ? new RuntimeError("integrity_error", "integrity_error") : new RuntimeError("probe_failed", "probe_failed");
-    return { ...absent, failure, unifiedQuota: observation("probe_failed", failure.code === "request_timeout" ? "CLI 额度探测超时" : "CLI 额度探测失败") };
+    const reason = failure.code === "request_timeout" ? "CLI 额度探测超时" :
+      failure.reason === AGY_USAGE_INELIGIBLE ? INELIGIBLE_REASON : "CLI 额度探测失败";
+    return { ...absent, failure, unifiedQuota: observation("probe_failed", reason) };
   }
 }

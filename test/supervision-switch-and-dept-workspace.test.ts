@@ -20,9 +20,9 @@ import { poll } from "./tools-support.ts";
 const cleanProfile = (title: string, modelName: string, toolCaps?: readonly string[]) =>
   ({ ...profile(title, selection({ model: modelName })), skillRefs: [], ...(toolCaps ? { toolCaps } : {}) });
 
-function fail502(res: ServerResponse, message: string) {
-  res.writeHead(502, { "Content-Type": "application/json", "Retry-After": "0" });
-  res.end(JSON.stringify({ error: { message } }));
+function quotaExhausted(res: ServerResponse) {
+  res.writeHead(403, { "Content-Type": "application/json" });
+  res.end(JSON.stringify({ error: { code: "insufficient_quota", message: "quota exhausted" } }));
 }
 
 function batch(res: ServerResponse, calls: [string, Record<string, unknown>][]) {
@@ -92,7 +92,7 @@ test("组长不能自主换模：目录不展示、实调被拒且不改岗位�
     const input = obj(JSON.parse(String(rows[1]!.content)));
     const tools = new Set(array(body.tools ?? []).map(v => obj(obj(v).function).name));
     const results = rows.filter(r => r.role === "tool").map(r => JSON.parse(String(r.content)) as unknown);
-    // A 502 is routed straight to the owner; use a departmental blocker to wake the lead.
+    // Use a departmental blocker to wake the lead rather than a transient upstream error.
     if (body.model === "blocked") return callTool(res, "task.report_blocker", {
       blockerKind: "dependency", reason: "当前执行路线缺少所需能力，需人工调整",
     }, nextId("blocker"));
@@ -246,15 +246,15 @@ test("组长不能自主换模：目录不展示、实调被拒且不改岗位�
 });
 
 test("task.owner.retry（含/不含切换模型）与 incident.owner.resolve 可完整解封老板升级工单", async t => {
-  let flakyFailures = 0, seq = 0;
+  let flakyCalls = 0, seq = 0;
   const nextId = (p: string) => `${p}-${++seq}`;
   const mock = await server(t, (body, res) => {
     const rows = array(body.messages).map(obj);
     const input = obj(JSON.parse(String(rows[1]!.content)));
     const results = rows.filter(r => r.role === "tool").map(r => JSON.parse(String(r.content)) as unknown);
-    if (body.model === "broken") return fail502(res, "broken upstream");
+    if (body.model === "broken") return quotaExhausted(res);
     if (body.model === "flaky") {
-      if (flakyFailures++ < 5) return fail502(res, "transient flaky");
+      if (++flakyCalls === 1) return quotaExhausted(res);
       return callTool(res, "artifact.submit", { artifact: { title: "重试后成品", kind: "deliverable", mediaType: "text/plain", content: "原模型重试成功" } }, nextId("flaky"));
     }
     if (input.request !== undefined) {
@@ -299,14 +299,19 @@ test("task.owner.retry（含/不含切换模型）与 incident.owner.resolve 可
     const tree = ok(await call({ kind: "mission.tree", missionId }));
     return tree.root.controlState === "completed" ? tree : undefined;
   }, 10_000);
+  const clearCooldown = async () => {
+    const view = ok(await call({ kind: "account.cooldown.clear", channel: "loop", accountId: "a" }));
+    assert.equal(view.accounts.find(a => a.channel === "loop" && a.id === "a")?.cooldownUntil, null);
+  };
   try {
     const m1 = ok(await call({ kind: "message.submit", message: { clientId: randomUUID(), content: "触发老板切模型恢复" } }));
     const m1Id = await poll(async () => ok(await call({ kind: "message.result", messageId: m1.id })).outputs[0]?.missionId ?? undefined, 8_000);
     const esc1 = await waitOwnerEscalation(m1Id);
-    assert.equal(esc1.ownerInc.failureKey, "upstream_unavailable");
-    assert.equal(esc1.ownerInc.detail.retries, 4);
-    assert.match(String(esc1.ownerInc.detail.reason), /专员（loop\/broken）：.+已重试 4 次。未擅自更换模型，请检查中转站或手动重试\/调整模型/);
-    ok(await call({ kind: "account.cooldown.clear", channel: "loop", accountId: "a" }));
+    assert.equal(esc1.ownerInc.failureKey, "quota_exhausted");
+    assert.equal(esc1.ownerInc.detail.allAccountsExhausted, true);
+    assert.equal(esc1.ownerInc.detail.retries, 0);
+    assert.equal(esc1.ownerInc.detail.reason, "专员（loop/broken）：上游额度耗尽，本轮已重试 0 次。同渠道没有可用账号；未擅自更换模型，请检查账号或手动调整模型。");
+    await clearCooldown();
     const healthyPick: ModelPick = selection({ model: "healthy" });
     const switched = ok(await call({ kind: "task.owner.retry", taskId: esc1.specTask.id, selection: healthyPick, note: "切换 healthy 并重试" }));
     assert.equal(switched.role?.profile.modelRoute.model, "healthy");
@@ -317,8 +322,10 @@ test("task.owner.retry（含/不含切换模型）与 incident.owner.resolve 可
     const m2 = ok(await call({ kind: "message.submit", message: { clientId: randomUUID(), content: "触发原模型重试恢复" } }));
     const m2Id = await poll(async () => ok(await call({ kind: "message.result", messageId: m2.id })).outputs[0]?.missionId ?? undefined, 8_000);
     const esc2 = await waitOwnerEscalation(m2Id);
-    assert.equal(flakyFailures, 5);
-    ok(await call({ kind: "account.cooldown.clear", channel: "loop", accountId: "a" }));
+    assert.equal(esc2.ownerInc.failureKey, "quota_exhausted");
+    assert.equal(esc2.ownerInc.detail.allAccountsExhausted, true);
+    assert.equal(flakyCalls, 1);
+    await clearCooldown();
     const resolved = ok(await call({ kind: "incident.owner.resolve", incidentId: esc2.ownerInc.id, note: "老板已核查临时波动并关闭工单" }));
     assert.equal(resolved.state, "resolved");
     assert.equal(resolved.id, esc2.ownerInc.id);
@@ -328,7 +335,7 @@ test("task.owner.retry（含/不含切换模型）与 incident.owner.resolve 可
     assert.equal(plainRetry.role, null);
     assert.equal(plainRetry.task.state, "queued");
     const tree2 = await waitCompleted(m2Id);
-    assert.equal(flakyFailures, 6);
+    assert.equal(flakyCalls, 2);
     assert.equal(tree2.incidents.every(i => i.state === "resolved"), true);
   } finally {
     await host.close();

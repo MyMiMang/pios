@@ -5,11 +5,15 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { CliChannelKind } from "../../contracts/src/index.ts";
 import { requiresLogin, rpcClient, type CliClient, type Launch } from "./cli-child.ts";
 import { withCliEgress } from "./cli-egress.ts";
+import { isAccountIneligibleSignal } from "./failover.ts";
 import { accountIdentity, ensure, RuntimeError } from "./guard.ts";
 import type { LoginArea, RuntimeFiles } from "./settings.ts";
 
 export type Profile = Readonly<{ kind: CliChannelKind; scope: string; proxy: string | null }>;
 export type ProcessSpec = Readonly<{ file: string; args: readonly string[]; env: Record<string, string>; cwd: string }>;
+export const CLI_PROBE_TIMEOUT_MS = 35_000;
+export const AGY_USAGE_INELIGIBLE = "account_ineligible";
+const PROBE_STDERR_LIMIT = 8 * 1024;
 
 function privateProfile(files: RuntimeFiles, profile: Profile, area: LoginArea, login: boolean): Launch {
   const { kind, scope } = profile;
@@ -46,7 +50,7 @@ export async function withProfile<T>(files: RuntimeFiles, who: Profile, login: b
   const area = files.managed.area(who.kind, who.scope);
   try {
     const launch = privateProfile(files, who, area, login);
-    const io = { account: who, assertLive: () => signal.throwIfAborted(), timeoutMs: 15_000 };
+    const io = { account: who, assertLive: () => signal.throwIfAborted(), timeoutMs: CLI_PROBE_TIMEOUT_MS };
     return await withCliEgress({ abortSignal: signal }, io, launch, null, async ({ program, env }) => {
       signal.throwIfAborted();
       return fn(flags => ({ file: program.file, args: [...program.args, ...flags], env, cwd: area.cwd }), area);
@@ -131,19 +135,24 @@ export async function runLogin(spec: ProcessSpec, signal: AbortSignal, terminal 
 }
 
 async function probeProcess<T>(spec: ProcessSpec, signal: AbortSignal,
-  run: (child: ChildProcessWithoutNullStreams, exit: Promise<number | null>) => Promise<T>) {
+  run: (child: ChildProcessWithoutNullStreams, exit: Promise<number | null>) => Promise<T>, detectUsageEligibility = false) {
   const { child, detached } = pipe(spec, signal);
-  let loginNeeded = false;
-  child.stderr.setEncoding("utf8").on("data", (data: string) => { loginNeeded ||= requiresLogin(data); });
+  const stderr = Buffer.alloc(PROBE_STDERR_LIMIT);
+  let bytes = 0;
+  // Keep draining after the limit, but classify only the bounded prefix and never return it.
+  child.stderr.on("data", (part: Buffer) => { bytes += part.copy(stderr, bytes); });
   try { return await manage(child, detached, signal, exit => run(child, exit)); }
   catch (error) {
     signal.throwIfAborted();
-    if (loginNeeded) throw new RuntimeError("login_required", "login_required");
+    const diagnostic = stderr.toString("utf8", 0, bytes);
+    if (detectUsageEligibility && isAccountIneligibleSignal(diagnostic)) throw new RuntimeError(AGY_USAGE_INELIGIBLE, "probe_failed");
+    if (requiresLogin(diagnostic) || (error instanceof RuntimeError && error.code === "login_required"))
+      throw new RuntimeError("login_required", "login_required");
     throw error;
   }
 }
 
-export function probeText(spec: ProcessSpec, signal: AbortSignal) {
+export function probeText(spec: ProcessSpec, signal: AbortSignal, detectUsageEligibility = false) {
   return probeProcess(spec, signal, async (child, exit) => {
     child.stdin.end();
     let bytes = 0;
@@ -154,11 +163,12 @@ export function probeText(spec: ProcessSpec, signal: AbortSignal) {
     }
     const value = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(parts));
     if ((await exit) !== 0) {
+      if (detectUsageEligibility && isAccountIneligibleSignal(value)) throw new RuntimeError(AGY_USAGE_INELIGIBLE, "probe_failed");
       if (requiresLogin(value) || /"(?:loggedIn|authenticated|isLoggedIn)"\s*:\s*false/.test(value)) throw new RuntimeError("login_required", "login_required");
       throw new RuntimeError("probe_failed", "probe_failed");
     }
     return value;
-  });
+  }, detectUsageEligibility);
 }
 
 const ANSI_ESCAPE = /\x1b(?:\[[0-9;?]*[A-Za-z]|\][^\x07]*(?:\x07|\x1b\\))/g;
@@ -229,5 +239,5 @@ export function probeAuthList(spec: ProcessSpec, signal: AbortSignal) {
 
 export function probeRpc<T>(spec: ProcessSpec, signal: AbortSignal, fn: (rpc: CliClient) => Promise<T>) {
   return probeProcess(spec, signal, child =>
-    fn(rpcClient(child, { timeoutMs: 35_000, toolWaitMs: () => 0 }, signal)));
+    fn(rpcClient(child, { timeoutMs: CLI_PROBE_TIMEOUT_MS, toolWaitMs: () => 0 }, signal)));
 }

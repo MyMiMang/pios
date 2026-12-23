@@ -1,7 +1,7 @@
 import { cliSessionKey } from "./cli-session-pool.ts";
 import { PRODUCT_MANIFEST as product, type ChannelDefinition, type Usage } from "../../contracts/src/index.ts";
 import { runChild, type CliClient, type Launch } from "./cli-child.ts";
-import { classifyQuotaSignal } from "./failover.ts";
+import { classifyInlineCliError, classifyQuotaSignal } from "./failover.ts";
 import { RuntimeError, count, ensure, isObj, object, text, type Obj } from "./guard.ts";
 import { withBridge, type McpAccess } from "./mcp.ts";
 import type { AdapterIO, ModelContext } from "./protocol.ts";
@@ -301,9 +301,19 @@ export async function runAcp(ctx: ModelContext, io: AdapterIO, launch: Launch, a
       let final: Obj = {};
       for (;;) {
         for (let attempt = 0; attempt <= MAX_RECOVERY_TURNS; attempt++) {
-          let emittedText = false;
+          let emittedText = false, flushedText = !native, pendingBanner = "";
           let rejectedBuiltin = false;
           let lastRejectedName = "";
+          const emitText = (value: string) => {
+            if (value.trim().length > 0) emittedText = true;
+            if (value) progressed = true;
+            io.delta(value);
+          };
+          const flush = () => {
+            flushedText = true;
+            emitText(pendingBanner);
+            pendingBanner = "";
+          };
           final = object(await client.request("session/prompt", { sessionId, prompt: currentPrompt }, async row => {
             const p = object(row.params ?? {});
             if (row.id != null) {
@@ -326,12 +336,25 @@ export async function runAcp(ctx: ModelContext, io: AdapterIO, launch: Launch, a
             }
             if (u.sessionUpdate === "agent_message_chunk" && isObj(u.content) &&
               u.content.type === "text" && typeof u.content.text === "string") {
-              if (u.content.text.trim().length > 0) emittedText = true;
-              if (u.content.text) progressed = true;
-              io.delta(u.content.text);
+              if (flushedText) emitText(u.content.text);
+              else {
+                pendingBanner += u.content.text;
+                const prefix = pendingBanner.trimStart();
+                // The prefix itself may span frames; ordinary output never waits for the final frame.
+                if (pendingBanner.length > 1024 || (prefix ? !prefix.startsWith("⚠") &&
+                    !prefix.startsWith("Error:") && !"Error:".startsWith(prefix) : pendingBanner.length >= 16)) flush();
+              }
             }
             if (u.sessionUpdate === "usage_update") counts = usageCounts(u, counts);
           }));
+          if (!flushedText && pendingBanner && !io.terminal()) {
+            const error = classifyInlineCliError(pendingBanner);
+            if (error) {
+              if (cacheKey) io.cliSession?.delete(cacheKey);
+              throw error;
+            }
+            if (final.stopReason === "end_turn") flush();
+          }
           const shouldRecover = native && attempt < MAX_RECOVERY_TURNS && rejectedBuiltin &&
             !io.terminal() && !ctx.abortSignal.aborted &&
             (final.stopReason === "cancelled" || (!emittedText && final.stopReason === "end_turn"));

@@ -269,12 +269,15 @@ function appendIncidentDetailHint(
   if (!detail || typeof detail !== "object") return base;
   const hasReason = typeof detail.reason === "string" && detail.reason.trim().length > 0;
   const hasPath = typeof detail.requestedPath === "string" && detail.requestedPath.trim().length > 0;
-  if (!hasReason && !hasPath) return base;
+  const occ = typeof detail.occurrences === "number" && Number.isSafeInteger(detail.occurrences) && detail.occurrences > 1
+    ? detail.occurrences : null;
+  if (!hasReason && !hasPath && occ === null) return base;
   const reason = hasReason ? cleanDetailSnippet(detail.reason, hasPath ? 64 : 112) : null;
   const requestedPath = hasPath ? cleanDetailSnippet(detail.requestedPath, hasReason ? 44 : 112) : null;
   const parts: string[] = [];
   if (reason) parts.push(`原因：${reason}`);
   if (requestedPath) parts.push(`涉及：${requestedPath}`);
+  if (occ !== null) parts.push(`累计发生 ${occ} 次`);
   if (parts.length === 0) return base;
   const joined = parts.join("；");
   const clipped = joined.length > 118 ? `${joined.slice(0, 117)}…` : joined;

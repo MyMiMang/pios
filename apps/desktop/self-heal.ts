@@ -2,24 +2,22 @@ import { CompanyError, type CompanyStore } from "../../packages/company/src/inde
 import type { CompanyEventEnvelope, IncidentRecord, MissionId, MissionTree, Run, RunId, Task, TaskId } from "../../packages/contracts/src/index.ts";
 import { assertCleanSyntax, assertNamesAllowed, partitionNonGitScopes, type ScopeConflict } from "../../packages/platform/src/index.ts";
 
-import { blockedTaskIds, ready } from "./dispatch.ts";
+import { blockedTaskIds, isTransientFailure, ready } from "./dispatch.ts";
 
 export type FailureTier = "L0" | "L1" | "L2" | "L3";
-const transient = new Set(["upstream_unavailable", "rate_limited", "transport_failed", "connection_reset", "request_timeout",
-  "socket_timeout", "incomplete_stream", "cli_closed", "acp_incomplete", "empty_response"]);
 const automatic = new Set(["missing_delivery", "tool_spin", "tool_error_loop", "read_only_spin", "stalled"]);
 const soft = new Set([...automatic, "run_failed", "circuit_open", "timeout", "conflict"]);
 const actionable = new Set(["blocker_scope_request", "blocker_dependency", "unmerged_worktrees"]);
 
 export function classifyFailureTier(failureKey?: string | null, detail?: Readonly<Record<string, unknown>>): FailureTier {
   if (detail?.allAccountsExhausted === true || detail?.requiresModelSwitch === true || detail?.requiresOwner === true) return "L3";
-  if (failureKey && transient.has(failureKey)) return "L0";
+  if (failureKey && isTransientFailure(failureKey)) return "L0";
   if (failureKey && soft.has(failureKey)) return "L1";
   if (failureKey && actionable.has(failureKey)) return "L2";
   return "L3"; // Unrecognized failures never become retryable by default.
 }
 
-export const isRecoverableClosureFailure = (key?: string | null) => key != null && soft.has(key);
+export const isRecoverableClosureFailure = (key?: string | null) => key != null && (soft.has(key) || isTransientFailure(key));
 const retryCap = (max: number) => Number.isFinite(max) ? Math.max(0, Math.min(2, Math.trunc(max))) : 2;
 const occupied = (r: Run) => ["queued", "running", "waiting_approval", "draining"].includes(r.state);
 const lastClosure = (tree: MissionTree) => tree.runs.findLast(r => r.target.kind === "mission" &&
@@ -27,9 +25,8 @@ const lastClosure = (tree: MissionTree) => tree.runs.findLast(r => r.target.kind
 const currentTaskRun = (tree: MissionTree, t: Task) => tree.runs.findLast(r => r.target.kind === "task" &&
   r.target.taskId === t.id && r.targetRev === t.rev && r.missionEpoch === tree.root.epoch);
 const blockedIncident = (i: IncidentRecord) => i.state !== "resolved" && (
-  i.kind === "unknown_effects" || i.kind === "policy_violation" ||
-  classifyFailureTier(i.failureKey ?? i.kind, i.detail) === "L3" ||
-  (i.escalatedTo === "owner" && !isRecoverableClosureFailure(i.failureKey ?? i.kind)));
+  i.kind === "unknown_effects" || i.kind === "policy_violation" || i.escalatedTo === "owner" ||
+  classifyFailureTier(i.failureKey ?? i.kind, i.detail) === "L3");
 const guarded = (tree: MissionTree) => tree.unresolvedEffects.length > 0 || tree.approvals.some(a => a.state === "pending") ||
   tree.incidents.some(blockedIncident);
 
@@ -119,19 +116,19 @@ export function createSelfHealController(store: CompanyStore, scheduleRoot: (id:
   const max = retryCap(options.maxRetriesPerRev ?? 2);
   let disposed = false;
 
-  function exhaust(tree: MissionTree, run: Run, failureKey: string) {
+  function exhaust(tree: MissionTree, run: Run, failureKey: string, tier: "L0" | "L1") {
     if (missionEvents(store, tree.root.id, tree.cursor).some(e => e.kind === "run.self_heal_exhausted" && e.entityId === run.id)) return;
     const { target } = run;
-    const escalateTo = target.kind === "mission" ? "owner" :
-      target.kind === "task" && tree.tasks.find(t => t.id === target.taskId)?.depth === 1 ? "executive" : "head";
-    const detail = { by: "system", runId: run.id, epoch: run.missionEpoch, rev: run.targetRev, failureKey, escalateTo };
+    const escalateTo = target.kind === "task" && tree.tasks.find(t => t.id === target.taskId)?.depth === 2 ? "head" : "executive";
+    const detail = { by: "system", runId: run.id, epoch: run.missionEpoch, rev: run.targetRev, failureKey, escalateTo, tier };
     store.recordSelfHealEvent(tree.root.id, "run", run.id, run.attempt, "run.self_heal_exhausted", "自愈次数已达上限，由上级处理", detail);
     options.onEvent?.("run.self_heal_exhausted", detail);
   }
 
   function handleL1Failure(run: Run, failureKey: string, detail?: Readonly<Record<string, unknown>>): boolean {
-    if (disposed || !run.missionId || run.target.kind === "chat" || !automatic.has(failureKey) ||
-        classifyFailureTier(failureKey, detail) !== "L1" || timers.has(run.id)) return false;
+    const tier = classifyFailureTier(failureKey, detail);
+    if (disposed || !run.missionId || run.target.kind === "chat" ||
+        !(tier === "L0" || (tier === "L1" && automatic.has(failureKey))) || timers.has(run.id)) return false;
     const missionId = run.missionId, target = run.target;
     const current = () => {
       const fresh = store.getMissionTree(missionId), latest = store.getRun(run.id);
@@ -151,7 +148,7 @@ export function createSelfHealController(store: CompanyStore, scheduleRoot: (id:
     if (!tree) return false;
     const id = target.kind === "task" ? target.taskId : missionId;
     const count = store.countSelfHealEvents(missionId, target.kind, id, tree.root.epoch, run.targetRev);
-    if (count >= max || store.isRunCircuitOpen(run.id)) { exhaust(tree, run, failureKey); return false; }
+    if (count >= max || store.isRunCircuitOpen(run.id)) { exhaust(tree, run, failureKey, tier); return false; }
     const delay = options.backoffMs?.[count] ?? (count === 0 ? 3_000 : 10_000);
     const timer = setTimeout(() => {
       timers.delete(run.id);
@@ -162,7 +159,7 @@ export function createSelfHealController(store: CompanyStore, scheduleRoot: (id:
         else store.systemSelfHealClosureRetry(missionId, run.id, failureKey, reason, max, options.unmergedWorktreeTaskIds?.(missionId));
         scheduleRoot(missionId);
       } catch (error) {
-        if (error instanceof CompanyError && error.code === "circuit_open") exhaust(store.getMissionTree(missionId), run, failureKey);
+        if (error instanceof CompanyError && error.code === "circuit_open") exhaust(store.getMissionTree(missionId), run, failureKey, tier);
         else if (!(error instanceof CompanyError && ["denied", "conflict"].includes(error.code)))
           options.onEvent?.("self_heal.error", { missionId, runId: run.id });
       }

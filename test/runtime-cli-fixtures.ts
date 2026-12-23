@@ -8,6 +8,7 @@ import type { TestContext } from "node:test";
 import { gzipSync } from "node:zlib";
 import { CLI_KINDS, type CliChannelKind, type CliStatus } from "@pios/contracts";
 import { commandClient, type ManagedRelease, type MirrorFixtures } from "@pios/platform";
+import type { RuntimeOptions } from "@pios/runtime";
 import { startHost } from "../apps/desktop/host.ts";
 import { fixture, repo } from "./support.ts";
 import { ok, server } from "./runtime-support.ts";
@@ -104,7 +105,7 @@ export async function installed(call: Client, kind: CliChannelKind) {
   return result;
 }
 
-export async function samples(t: TestContext) {
+export async function samples(t: TestContext, options: Pick<RuntimeOptions, "probeTimeouts"> = {}) {
   const f = fixture(t);
   const terminals: string[] = [];
   const archives = new Map<string, Buffer>();
@@ -122,7 +123,7 @@ export async function samples(t: TestContext) {
     archives.set(path, payload);
     mirrors[kind] = asset(payload, url + path, kind === "antigravity" ? "sha256" : "sha512");
   }
-  const host = await startHost(f, {}, undefined, { mirrors, terminal: async event => {
+  const host = await startHost(f, {}, undefined, { ...options, mirrors, terminal: async event => {
     terminals.push(event.kind);
     return event.run();
   } });

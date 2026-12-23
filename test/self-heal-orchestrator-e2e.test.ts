@@ -168,7 +168,7 @@ for (const recover of [true, false]) test(`A2 终审 missing_delivery：${recove
   assert.deepEqual(h.events("mission.closure_retried").map(e => e.payload.by), recover ? ["system"] : ["system", "system"]);
   assert.deepEqual(states(h.runs()), recover ? [["failed", "missing_delivery"], ...okRun] : Array.from({ length: 3 }, () => ["failed", "missing_delivery"]));
   assert(h.runs().every(r => r.missionEpoch === run.missionEpoch && r.targetRev === run.targetRev));
-  if (!recover) assert.equal(first(h.events("run.self_heal_exhausted")).payload.escalateTo, "owner");
+  if (!recover) assert.equal(first(h.events("run.self_heal_exhausted")).payload.escalateTo, "executive");
 });
 
 test("A2 watchdog：已交接、无运行或待批的静默项目被巡检唤醒", async t => {

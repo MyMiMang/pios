@@ -72,12 +72,26 @@ if (kind === "antigravity" && args[0] === "models") {
   process.exit(0);
 }
 if (kind === "antigravity" && args.join(" ") === "login --status") {
-  if (!loggedIn) process.exit(1);
+  if (mode("login-status-fail")) process.exit(1);
+  if (!loggedIn) {
+    console.error("Not signed in");
+    process.exit(1);
+  }
   console.log(`Signed in as ${mode("bad-identity") ? "sk-leaked-secret" : "agy-user@example.invalid"} (Google OAuth).`);
   process.exit(0);
 }
 if (kind === "antigravity" && args.join(" ") === "usage --json") {
   if (!loggedIn || mode("usage-fail")) process.exit(1);
+  const ineligible = mode("usage-ineligible"), overflow = mode("usage-ineligible-overflow");
+  const stdoutDiagnostic = mode("usage-ineligible-stdout");
+  if (ineligible || overflow || stdoutDiagnostic) {
+    const stream = stdoutDiagnostic ? process.stdout : process.stderr;
+    const padding = overflow ? "x".repeat(8 * 1024) + "\n" : "";
+    await new Promise(resolve => stream.write(padding +
+      `${stdoutDiagnostic ? "Eligibility check failed. Verify your account." : "Your current account is not eligible for Antigravity."}` +
+      " Synthetic diagnostic: sk-fixture-ineligible /private/var/synthetic-profile/token.json\n", resolve));
+    process.exit(1);
+  }
   if (mode("usage-stall")) await new Promise(resolve => setTimeout(resolve, 30_000));
   console.log(JSON.stringify({
     status: "SUCCESS",

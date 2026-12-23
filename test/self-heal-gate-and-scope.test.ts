@@ -229,9 +229,13 @@ test("A2: an authorized retry releases a missing_delivery closure lock without b
   h.store.reviewTask(closure.id, h.parent.id, h.parent.rev, "pass", "部门已通过");
   h.store.failRun(closure.id, "missing_delivery");
   const waiting = h.store.getMissionTree(h.root.id);
-  assert(!ready(waiting, new Set(), { canRetryClosure: true }).some(r => r.kind === "mission"));
+  const incident = first(waiting.incidents.filter(i => i.runId === closure.id));
+  assert.equal(incident.escalatedTo, "executive");
+  assert.equal(incident.state, "escalated");
+  assert(!ready(waiting, new Set([incident.id]), { canRetryClosure: true }).some(r => r.kind === "mission"));
   h.store.systemSelfHealClosureRetry(h.root.id, closure.id, "missing_delivery", "已核对，继续终审");
   const authorized = h.store.getMissionTree(h.root.id);
+  assert.equal(authorized.incidents.find(i => i.id === incident.id)?.state, "acknowledged");
   assert(!ready(authorized, new Set()).some(r => r.kind === "mission"));
   assert.deepEqual(ready(authorized, new Set(), { canRetryClosure: true }), [
     { kind: "mission", missionId: h.root.id, expectedEpoch: authorized.root.epoch, expectedRev: authorized.root.rev },

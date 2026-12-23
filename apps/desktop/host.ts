@@ -24,7 +24,7 @@ import { createLearning } from "./learning.ts";
 import { createMissionWorkspaces } from "./mission-workspaces.ts";
 import { mcpArgumentDenial } from "./mcp-bridge-tools.ts";
 import { PRODUCT_MANIFEST as product, type MissionId, type RoleId, type RunId } from "../../packages/contracts/src/index.ts";
-import { createRuntime, type TerminalAuth } from "../../packages/runtime/src/index.ts";
+import { createRuntime, type RuntimeOptions, type TerminalAuth } from "../../packages/runtime/src/index.ts";
 import { companyCommands } from "./commands.ts";
 import { requireTools } from "./gateway.ts";
 import { createCompanyOrchestrator } from "./orchestrator.ts";
@@ -34,7 +34,7 @@ import { createWorkerWorktrees } from "./worker-worktree.ts";
 
 /** The only production composition root. No raw company handle or model credential crosses the pipe. */
 export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, semantic?: SemanticAdapter,
-  cliFixtures?: { mirrors?: MirrorFixtures; terminal?: TerminalAuth }, driverFixture?: CuaFixture,
+  cliFixtures?: { mirrors?: MirrorFixtures; terminal?: TerminalAuth } & Pick<RuntimeOptions, "probeTimeouts">, driverFixture?: CuaFixture,
   hindsightFixture?: HindsightFixture, desktopCli?: DesktopCli | DesktopLifecycleFixture) {
   if ((cliFixtures || driverFixture || hindsightFixture || desktopCli !== undefined) &&
     (!fixture || process.env[product.envPrefix + "OFFLINE"] !== "1")) throw Error("Not a fixture");
@@ -96,6 +96,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     }, (run, phase) => controller?.runHeartbeat(run, phase));
 
     const runtime = createRuntime(store.instanceId, runtimeFiles(writer, cliFixtures?.mirrors), undefined, cliFixtures?.terminal, {
+      ...(cliFixtures?.probeTimeouts === undefined ? {} : { probeTimeouts: cliFixtures.probeTimeouts }),
       directPerform: createPiDirectPerform({
         getSkills: () => piSkills.promptSkills(),
         getPrompts: () => piPrompts.promptTemplates(),

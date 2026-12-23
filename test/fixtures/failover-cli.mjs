@@ -6,13 +6,14 @@ import { createInterface } from "node:readline";
 const [kind, plan, trace] = process.argv.slice(2);
 const scope = basename(dirname(process.env.HOME));
 assert.match(scope, /^[a-f0-9]{64}$/);
-const { mode, account } = JSON.parse(plan)[scope];
+const { mode, account, chunks, stopReason, deliver } = JSON.parse(plan)[scope];
 appendFileSync(trace, JSON.stringify({ account, cwd: process.cwd(), home: process.env.HOME }) + "\n");
 const send = row => process.stdout.write(JSON.stringify(row) + "\n");
 const secret = "private-error-canary";
 const threadId = "thread", turnId = "turn", sessionId = "acp";
+let bridge;
 for await (const raw of createInterface({ input: process.stdin })) {
-  const { method, id, type } = JSON.parse(raw);
+  const { method, id, type, params } = JSON.parse(raw);
   const ok = result => send({ jsonrpc: "2.0", id, result });
   const fail = error => send({ jsonrpc: "2.0", id, error: { message: secret, ...error } });
   if (kind === "claude-code") {
@@ -43,14 +44,29 @@ for await (const raw of createInterface({ input: process.stdin })) {
     if (method === "initialize") ok({ protocolVersion: 1, agentCapabilities: { mcpCapabilities: { http: true } } });
     if (method === "session/new") {
       if (mode === "grpc") fail({ code: 8, data: { status: "RESOURCE_EXHAUSTED", retry_after: 34 } });
-      else ok({ sessionId, models: { currentModelId: "chat", availableModels: [{ modelId: "chat" }] } });
+      else {
+        bridge = params.mcpServers[0];
+        ok({ sessionId, models: { currentModelId: "chat", availableModels: [{ modelId: "chat" }] } });
+      }
     }
     if (method === "session/prompt") {
       if (mode === "acp") fail({ code: 429, data: { retryAfterMs: 34000 } });
       else {
-        send({ method: "session/update", params: { sessionId,
-          update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ok" } } } });
-        ok({ stopReason: "end_turn" });
+        for (const text of chunks ?? ["ok"]) send({ method: "session/update", params: { sessionId,
+          update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } } } });
+        if (deliver) {
+          assert(bridge);
+          const response = await fetch(bridge.url, { method: "POST", headers: {
+            ...Object.fromEntries(bridge.headers.map(h => [h.name, h.value])), "Content-Type": "application/json",
+          }, body: JSON.stringify({ jsonrpc: "2.0", id: "submit", method: "tools/call", params: {
+            name: "artifact__submit", arguments: { artifact: deliver },
+          } }) });
+          assert.equal(response.status, 200);
+          const reply = (await response.json()).result;
+          assert.notEqual(reply.isError, true, JSON.stringify(reply));
+          assert.deepEqual(JSON.parse(reply.content[0].text), { accepted: true });
+        }
+        ok({ stopReason: stopReason ?? "end_turn" });
       }
     }
   }

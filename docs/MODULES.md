@@ -543,3 +543,13 @@ M12b 的状态、参数、密钥处理和倒退进度展示见 [交接](HANDOFF.
 | `apps/console/src/api/demo-owner-supervision.ts` | 离线演示中模拟具体的关闭、重试拒绝原因；拒绝后不改变模型或执行数据。 |
 | `apps/console/src/components/ClosedCardsHistoryDisclosure.tsx` | 「现场」的可折叠关闭历史入口；保留原摘要、关闭原因及时间，与待处理卡片分开。 |
 | `test/stale-card-reconciliation.test.ts`、`test/console-stale-cards-and-retry-errors.test.ts` | 终态、替代路径、恢复、历史读修复、有效卡不受影响、历史投影及真实 IPC 晚点点击零重试副作用的离线回归。 |
+
+## 反重力额度探测、文本态 429 自动切号与渠道故障自愈去误报（2026-12-24）
+
+| 位置 | 职责与边界 |
+|---|---|
+| `packages/runtime/src/{cli-probe,cli-process,cli-lifecycle,index}.ts`、`apps/desktop/host.ts` | 反重力探测默认总超时 `35s`、`usage --json` 单步 `20s`（支持测试注入短超时）、批量刷新 `90s`；批量额度刷新改为 `quotaOnly` 并发直查 `login --status` + `usage --json`（保留模型目录与 `tier`，不拉起 `models`/`acp`）；受限 8 KiB stderr 分类器精准透出账号资格受限固定文案 |
+| `packages/runtime/src/{failover,acp}.ts` | `parseResetDurationMs` 限幅解析相对冷却时长；`classifyInlineCliError` 与 `acp.ts` 首包横幅缓冲拦截 Antigravity 1.6.x 伪装成 `end_turn` 文本的 429/限额/资格受限/5xx 横幅，未外泄文本即触发冷却并无缝顺位切到同渠道同模型健康号 |
+| `apps/desktop/{dispatch,self-heal,orchestrator}.ts`、`packages/company/src/{incidents,runs}.ts` | 单账号瞬时故障可取消阶梯退避重试、确定性错绝不误重试；`self-heal` 统一接住 L0 瞬时故障与 L1 软故障；同目标同原因未关闭技术异常原地合并计 `occurrences` 并在恢复后自动关闭；终审未确认异常门禁；仅全渠道耗尽（`allAccountsExhausted: true`）或硬阻塞才升级老板 |
+| `apps/console/src/api/{self-heal-format,host-projection-chat,supervision-format}.ts` | `run.self_heal_exhausted` 按 `payload.escalateTo` 分流杜绝非老板误报「需老板拍板」；恢复事件与权威无老板异常自动清理过期红标；展示合并异常的累计次数 `occurrences` |
+| `test/{antigravity-failover-and-self-heal,console-self-heal-status,unified-quota-and-failover,self-heal-gate-and-scope,self-heal-orchestrator-e2e,supervision-switch-and-dept-workspace}.test.ts` | 覆盖 `quotaOnly` 并发刷新、资格受限脱敏、4 类文本态横幅拦截切号与交付、退避重试/上限/取消/非渠道拒重试、工单合并去重与前端红标分流清除的离线回归 |

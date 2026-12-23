@@ -33,10 +33,15 @@ export function getIncident(l: Ledger, incidentId: IncidentId) {
   return row ? incidentRow(row) : null;
 }
 
-const ownerFailures = new Set(["quota_exhausted", "all_accounts_exhausted", "channel_quota_exhausted", "login_required",
+const ownerFailures = new Set(["quota_exhausted", "all_accounts_exhausted", "channel_quota_exhausted", "account_ineligible", "login_required",
   "role_requires_tools", "model_not_allowed", "policy_violation", "unknown_effects", "approval_timeout", "cancelled", "blocker_ambiguous_spec"]);
 const softFailures = new Set(["missing_delivery", "tool_spin", "tool_error_loop", "read_only_spin", "stalled", "run_failed",
-  "circuit_open", "timeout", "conflict"]);
+  "circuit_open", "timeout", "conflict", "upstream_unavailable", "rate_limited", "transport_failed", "connection_reset",
+  "request_timeout", "socket_timeout", "incomplete_stream", "cli_closed", "acp_incomplete", "empty_response"]);
+const technicalKinds = ["run_failed", "timeout", "stalled", "circuit_open"] as const;
+const technicalKindSql = technicalKinds.map(kind => `'${kind}'`).join(",");
+export const isTechnicalIncident = (kind: IncidentKind) => technicalKinds.some(value => value === kind);
+const nonMergeable = new Set(["unknown_effects", "policy_violation", "approval_timeout"]);
 const HEAD_RESOLVABLE_INCIDENT_KINDS = new Set<IncidentKind>(["run_failed", "stalled", "conflict", "circuit_open", "timeout"]);
 
 export const isOwnerFailure = (key?: string | null) => key != null && ownerFailures.has(key);
@@ -57,19 +62,42 @@ export function isSoftIncident(l: Ledger, item: IncidentRecord) {
 export function openIncident(l: Ledger, runId: RunId, data: IncidentInput): IncidentRecord {
   input(INCIDENT_KINDS.includes(data.kind) && INCIDENT_SEVERITIES.includes(data.severity) &&
     (data.escalatedTo === undefined || data.escalatedTo === "executive" || data.escalatedTo === "owner"));
-  const prior = find(l, "SELECT * FROM incidents WHERE run_id=? AND kind=? ORDER BY rowid DESC LIMIT 1", runId, data.kind);
-  if (prior) return incidentRow(prior);
   const r = run(l, runId);
   const t = r.target.kind === "task" ? task(l, r.target.taskId) : null;
   const root = r.missionId ? mission(l, r.missionId) : null;
-  const target = data.escalatedTo;
+  const failureKey = data.failureKey === undefined ? r.failureKey : key(data.failureKey);
+  const mergeable = root !== null && r.target.kind !== "chat" && failureKey !== null &&
+    isTechnicalIncident(data.kind) && !nonMergeable.has(failureKey);
+  const prior = find(l, "SELECT * FROM incidents WHERE run_id=? AND kind=? ORDER BY rowid DESC LIMIT 1", runId, data.kind);
+  if (prior && (!mergeable || prior.state === "resolved" || prior.escalated_to === "owner" ||
+      (!data.escalatedTo || prior.escalated_to === data.escalatedTo))) return incidentRow(prior);
+  const match = mergeable ? find(l, `SELECT * FROM incidents WHERE mission_id=? AND task_id IS ? AND failure_key=?
+    AND state!='resolved' AND kind IN (${technicalKindSql}) ORDER BY updated_at DESC, rowid DESC LIMIT 1`,
+  r.missionId, t?.id ?? null, failureKey) : null;
+  const existing = match ? incidentRow(match) : null;
+  const target = existing?.escalatedTo === "owner" ? "owner" : data.escalatedTo ?? existing?.escalatedTo;
   const supervisor = target === "owner" ? null : target === "executive" ? root?.executiveRoleId :
     t?.depth === 2 ? department(l, t.departmentId).headRoleId : t ? root?.executiveRoleId : null;
-  const incidentId = id<"incident">(), at = now(l);
+  const at = now(l);
+  if (existing) {
+    const stored = existing.detail.occurrences;
+    const occurrences = (typeof stored === "number" && Number.isSafeInteger(stored) && stored >= 1 ? stored : 1) +
+      Number(existing.runId !== runId);
+    const detail = { ...existing.detail, ...data.detail, occurrences };
+    change(l, `UPDATE incidents SET run_id=?,owner_role_id=?,supervisor_role_id=?,kind=?,severity=?,detail_json=?,
+      state=?,escalated_to=?,updated_at=? WHERE id=?`, runId, r.roleId, supervisor ?? null, data.kind, data.severity,
+    json(detail), target ? "escalated" : "open", target ?? null, at, existing.id);
+    const escalated = target != null && target !== existing.escalatedTo;
+    transition(l, existing, escalated ? "incident.escalated" : "incident.updated", escalated ? "异常已升级" : "已合并同原因执行异常",
+      { ...(escalated ? { target } : {}), runId, kind: data.kind, severity: data.severity, occurrences });
+    return incident(l, existing.id);
+  }
+  const incidentId = id<"incident">();
+  const detail = mergeable ? { ...data.detail, occurrences: 1 } : data.detail ?? {};
   change(l, `INSERT INTO incidents(id,mission_id,task_id,run_id,owner_role_id,supervisor_role_id,kind,severity,
     failure_key,detail_json,state,escalated_to,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
   incidentId, r.missionId, t?.id ?? null, r.id, r.roleId, supervisor ?? null, data.kind, data.severity,
-  data.failureKey === undefined ? r.failureKey : key(data.failureKey), json(data.detail ?? {}), target ? "escalated" : "open",
+  failureKey, json(detail), target ? "escalated" : "open",
   target ?? null, at, at);
   emit(l, "incident", incidentId, 1, "incident.opened", "已记录执行异常", r.missionId,
     { runId, kind: data.kind, severity: data.severity });
@@ -103,6 +131,16 @@ function transition(l: Ledger, item: IncidentRecord, name: string, summary: stri
 }
 
 export function closeIncident(l: Ledger, item: IncidentRecord, note: string | null, audit: CompanyEventEnvelope["payload"] = {}, at = now(l)) {
+  // A system retry acknowledges the fault without declaring recovery. The same cause can then
+  // update this ticket; a successful retry or normal task/mission reconciliation closes it.
+  if (audit.by === "system" && audit.autoClosed !== true && item.escalatedTo !== "owner" &&
+      isTechnicalIncident(item.kind) && isSoftFailure(item.failureKey)) {
+    if (item.state !== "acknowledged") {
+      change(l, "UPDATE incidents SET state='acknowledged',updated_at=? WHERE id=? AND state!='resolved'", at, item.id);
+      transition(l, item, "incident.updated", "自动续跑中，保留待恢复工单", { ...audit, state: "acknowledged" });
+    }
+    return incident(l, item.id);
+  }
   change(l, "UPDATE incidents SET state='resolved',resolution_note=?,updated_at=?,resolved_at=? WHERE id=? AND state!='resolved'",
     note, at, at, item.id);
   transition(l, item, "incident.resolved", "异常工单已关闭", audit);
@@ -197,6 +235,15 @@ export function closeRunIncidents(l: Ledger, runId: RunId, kind: IncidentKind, n
     closeIncident(l, incidentRow(row), note);
 }
 
+export function closeRecoveredIncidents(l: Ledger, r: Run) {
+  if (!r.missionId || r.target.kind === "chat") return;
+  for (const row of all(l, `SELECT i.* FROM incidents i JOIN runs prev ON prev.id=i.run_id
+    WHERE i.mission_id=? AND i.task_id IS ? AND i.state='acknowledged' AND i.kind IN (${technicalKindSql})
+      AND prev.mission_epoch IS ? AND prev.target_rev=? AND prev.attempt<?`, r.missionId,
+  r.target.kind === "task" ? r.target.taskId : null, r.missionEpoch, r.targetRev, r.attempt))
+    closeIncident(l, incidentRow(row), "同一目标已成功续跑", { by: "system", autoClosed: true, runId: r.id });
+}
+
 export function escalateIncident(l: Ledger, actorId: RunId, incidentId: IncidentId,
   target: IncidentEscalationTarget, summary: string) {
   const { actor, item } = authorizedIncident(l, actorId, incidentId);
@@ -224,7 +271,7 @@ export function pendingIncidentIds(l: Ledger, missionId: MissionId): IncidentId[
     AND i.supervisor_role_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM events e
       WHERE e.entity_type='incident' AND e.entity_id=i.id AND e.kind='incident.notified'
       AND e.seq > (SELECT MAX(route.seq) FROM events route WHERE route.entity_type='incident' AND route.entity_id=i.id
-        AND route.kind IN ('incident.opened','incident.escalated'))) ORDER BY i.rowid`, missionId).map(r => str(r, "id"));
+        AND route.kind IN ('incident.opened','incident.escalated','incident.updated'))) ORDER BY i.rowid`, missionId).map(r => str(r, "id"));
 }
 
 export function notifyIncidents(l: Ledger, r: Run, ids: readonly IncidentId[]) {

@@ -2,7 +2,7 @@ import {
   CLI_KINDS, isCliKind, type CliAccountStatus, type CliChannelKind, type CliChannelStatus, type CliCommand,
   type CliStatus, type ErrorCode, type InstallProgress, type ProbeResult,
 } from "../../contracts/src/index.ts";
-import { login, probe } from "./cli-probe.ts";
+import { login, probe, type ProbeTimeouts } from "./cli-probe.ts";
 import { ensure, frozen, name, RuntimeError } from "./guard.ts";
 import type { createAccounts, RuntimeFiles } from "./settings.ts";
 import type { TerminalAuth } from "./terminal-auth.ts";
@@ -35,11 +35,13 @@ function failure(input: unknown, fallback: ErrorCode): ErrorCode {
 }
 
 /** Ephemeral operations are per binary; credentials and catalogs are per immutable profile scope. */
-export function createCliLifecycle(accounts: Accounts, files: RuntimeFiles, terminal?: TerminalAuth) {
+export function createCliLifecycle(accounts: Accounts, files: RuntimeFiles, terminal?: TerminalAuth,
+  probeTimeouts: ProbeTimeouts = {}) {
   const jobs = new Map<CliChannelKind, Job>();
   const progress = new Map<CliChannelKind, InstallProgress>();
   const errors = new Map<CliChannelKind, ErrorCode>();
   const states = new Map<string, CliAccountStatus>();
+  const agyTiers = new Map<string, string>();
   const watchers = new Set<(k: CliChannelKind) => void>();
   let closed = false;
   function onChange(watch: (k: CliChannelKind) => void) {
@@ -55,6 +57,7 @@ export function createCliLifecycle(accounts: Accounts, files: RuntimeFiles, term
     const view = accounts.view();
     const scopes = new Set(view.accounts.map(a => a.profileRef));
     for (const key of states.keys()) if (!scopes.has(key)) states.delete(key);
+    for (const key of agyTiers.keys()) if (!scopes.has(key)) agyTiers.delete(key);
     const installed = {} as Record<CliChannelKind, CliChannelStatus>;
     for (const kind of CLI_KINDS) {
       const job = jobs.get(kind);
@@ -148,23 +151,32 @@ export function createCliLifecycle(accounts: Accounts, files: RuntimeFiles, term
     return status();
   }
 
-  async function refresh(target: Target, lease: Reservation, signal: AbortSignal, sync: boolean) {
-    const found = await probe(files, target, signal);
+  async function refresh(target: Target, lease: Reservation, signal: AbortSignal, sync: boolean,
+    quotaOnly = false, cachedTier?: string | null) {
+    const previous = states.get(target.scope) ?? empty;
+    const fallbackTier = agyTiers.get(target.scope) ?? cachedTier ?? null;
+    const found = await probe(files, target, signal, { quotaOnly, fallbackTier, probeTimeouts });
     signal.throwIfAborted();
+    if (target.kind === "antigravity") {
+      const tier = found.quota?.tier ?? fallbackTier;
+      if (!found.failure && !found.loggedIn) agyTiers.delete(target.scope);
+      else if (tier) agyTiers.set(target.scope, tier);
+    }
     accounts.observeQuota(target.scope, found.unifiedQuota);
     if (found.failure) {
-      const last = states.get(target.scope) ?? empty;
-      states.set(target.scope, { ...last, quota: null, state: "error", error: found.failure.code, lastCheckedAt: Date.now() });
+      states.set(target.scope, { ...previous, quota: null, state: "error", error: found.failure.code, lastCheckedAt: Date.now() });
       return found.failure;
     }
-    const { models, loggedIn } = found;
-    const identity = loggedIn ? found.identity : null;
+    const { loggedIn } = found;
+    const models = quotaOnly ? previous.models : found.models;
+    const modelCount = quotaOnly ? previous.modelCount : models.length;
+    const identity = loggedIn ? found.identity ?? (quotaOnly ? previous.identity ?? null : null) : null;
     const quota = loggedIn ? found.quota : null;
     lease.publish(target.scope, loggedIn, sync ? models : undefined, sync ? identity : undefined);
-    const error = !loggedIn ? "login_required" : !models.length ? "model_unavailable" : null;
+    const error = !loggedIn ? "login_required" : !modelCount && !quotaOnly ? "model_unavailable" : null;
     // A successful probe can report an unsigned account or an empty menu. Neither is a CLI failure.
     states.set(target.scope, { loggedIn, state: loggedIn ? "logged_in" : "logged_out", models, error,
-      identity, quota, lastCheckedAt: Date.now(), modelCount: models.length });
+      identity, quota, lastCheckedAt: Date.now(), modelCount });
   }
   async function logout(target: Target, parent?: AbortSignal) {
     const { kind, scope } = target;
@@ -172,10 +184,11 @@ export function createCliLifecycle(accounts: Accounts, files: RuntimeFiles, term
       // Never run a vendor-wide logout. Erase only the sealed private scope, then independently check
       // a fresh empty profile. A catalog still visible before authentication is not proof of login.
       files.managed.clear(kind, scope);
+      agyTiers.delete(scope);
       lease.publish(scope, false);
       if (files.managed.describe(kind).installed) {
         try {
-          const found = await probe(files, target, signal);
+          const found = await probe(files, target, signal, { probeTimeouts });
           ensure(!found.loggedIn, "unexpected_login", "conflict");
         } finally { files.managed.clear(kind, scope); }
       }
@@ -247,8 +260,9 @@ export function createCliLifecycle(accounts: Accounts, files: RuntimeFiles, term
           await Promise.all(Array.from({ length: Math.min(3, targets.length) }, async () => {
             while (next < targets.length) {
               signal.throwIfAborted();
-              const target = accounts.cliAccount({ channel: targets[next]!.channel, accountId: targets[next++]!.id });
-              try { await refresh(target, lease, signal, false); }
+              const account = targets[next++]!;
+              const target = accounts.cliAccount({ channel: account.channel, accountId: account.id });
+              try { await refresh(target, lease, signal, false, kind === "antigravity", account.quota.tier); }
               catch {
                 signal.throwIfAborted();
                 accounts.observeQuota(target.scope, quota("probe_failed", "无法更新 CLI 账号探测状态"));

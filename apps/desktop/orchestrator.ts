@@ -350,7 +350,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
           });
         } catch (error) {
           const safe = !closing && !live.controller.signal.aborted && !live.pending.size && store.getRun(r.id).state === "running";
-          if (retry.retry(error, route, safe)) continue;
+          if (await retry.retry(error, route, safe, live.controller.signal)) continue;
           throw safe ? retry.failure(error) : error;
         }
         runtime.promoteAccount(r.modelSnapshot.provider, route.accountScope, route.accountGeneration, false, preferenceRevision);
@@ -362,7 +362,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
       if (!closing) {
         const cancelled = userAborted.delete(r.id);
         if (!cancelled && !live.pending.size && state === "running" && !live.controller.signal.aborted &&
-          failover?.escalateApiFailure(store, role.title, error)) scheduleRoot(r.missionId!);
+          (failover ?? attemptFailover(runtime, r, !chat)).settleCapacityFailure(store, role.title, error)) scheduleRoot(r.missionId!);
         else supervisor.fail(r, { error, cancelled, pending: live.pending.size });
       }
     } finally {
