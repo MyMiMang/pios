@@ -68,7 +68,7 @@ impl Bootstrap {
         let p = product();
         self.validate(&p)?;
         let kind = command.get("kind").and_then(Value::as_str).ok_or("bad_request")?;
-        if kind.starts_with("desktop.") || kind.starts_with("permissions.") || kind.starts_with("memory.hindsight.") || matches!(kind, "account.put" | "channel.update" | "channel.models.discover" | "channel.test"
+        if kind.starts_with("desktop.") || kind.starts_with("permissions.") || kind.starts_with("memory.hindsight.") || matches!(kind, "account.put" | "channel.update" | "channel.models.discover" | "channel.test" | "runtime.quota.refresh"
             | "channel.failover.set" | "account.cooldown.clear"
             | "mcp.put" | "mcp.test" | "import.put"
             | "skills.import.bundle" | "skills.import.zip" | "skills.remove"

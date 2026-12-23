@@ -7,8 +7,8 @@ import {
 import { createCatalog, endpoint, isCli, lookup, solve } from "./catalog.ts";
 import { createQuotaCache, createQuotaCooldowns, projectQuota, type QuotaFiles } from "./quota-cache.ts";
 import { discover } from "./discovery.ts";
+import { cooldownRank } from "./failover.ts";
 import { accountIdentity, deferred, ensure, frozen, name, RuntimeError, shape, text } from "./guard.ts";
-
 export type AttemptFiles = Readonly<{
   cwd: string; tmp: string; config(name: string, contents: string): string; dispose(): void;
 }>;
@@ -45,7 +45,6 @@ type Settings = {
 type Lease = { stop: AbortController; finished: Promise<void> };
 export const hash = (parts: readonly string[]) =>
   createHash("sha256").update(JSON.stringify([product.productId, ...parts])).digest("hex");
-
 export function fixedEgress(channel: string, account: AccountProfile, pool: readonly ProxyProfile[]) {
   ensure(channel === account.channel, "wrong_egress", "denied");
   if (account.proxyId === null) return null;
@@ -53,12 +52,10 @@ export function fixedEgress(channel: string, account: AccountProfile, pool: read
   ensure(proxy, "proxy_unavailable", "unavailable");
   return endpoint(proxy.url, true).href;
 }
-
 function accessKey(value: unknown) {
   ensure(typeof value === "string" && value.length <= 8192 && /^[\x21-\x7e]+$/.test(value), "invalid_access_key");
   return value;
 }
-
 function validate(candidate: Settings, instance: string) {
   shape(candidate, ["productId", "instanceId", "revision", "channels", "accounts", "proxies", "bindings"]);
   ensure(candidate.productId === product.productId && candidate.instanceId === instance, "wrong_settings_owner");
@@ -114,7 +111,6 @@ type ChannelUpdate = Extract<SettingsChange, { kind: "channel.update" }>;
 function destinationChanged(old: ChannelDefinition, kind: ChannelKind, endpoint: string | undefined) {
   return old.kind !== kind || old.endpoint !== endpoint;
 }
-
 // Edit the private draft only. An untouched backup account can also be selected by failover.
 function updateApi(s: Settings, input: ChannelUpdate) {
   shape(input, ["kind", "expectedRevision", "channelId", "channel", "confirmEndpointChange", "accountUpdates"]);
@@ -152,7 +148,6 @@ function updateApi(s: Settings, input: ChannelUpdate) {
   replace(s.channels, channel.title === undefined ? { ...channel, title: old.title ?? old.id } : channel, c => c.id === channelId);
   return changed;
 }
-
 function update(s: Settings, input: Exclude<SettingsChange, ChannelUpdate>) {
   const revision = s.revision + 1;
   switch (input.kind) {
@@ -249,7 +244,6 @@ function update(s: Settings, input: Exclude<SettingsChange, ChannelUpdate>) {
     default: throw new Error("Unknown settings action");
   }
 }
-
 /** A writer owns a settings snapshot. A provider mutation seals admission before waiting for old callbacks. */
 export function createAccounts(instanceId: string, files: RuntimeFiles) {
   const raw = files.load();
@@ -318,7 +312,7 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
     ensure(b, "unknown_channel", "not_found");
     return b;
   };
-  function view(): RuntimeView {
+  function view() {
     const now = Date.now();
     const priorities = new Map<string, number>();
     return frozen({ revision: value.revision, channels: value.channels, proxies: value.proxies,
@@ -331,7 +325,7 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
         return { ...a.profile, priority, ...projectQuota(quotas.get(a.scope), state, loggedOut.has(a.scope) || (a.profile.auth === "api_key" && !configured)), generation: b.generation, profileRef: a.scope, active: a.profile.id === b.current,
           identity: a.identity ?? null, cooldownUntil: state?.until ?? null, cooldownReason: state?.reason ?? null,
           configured };
-      }) });
+      }) } satisfies RuntimeView);
   }
   async function change(input: SettingsChange): Promise<RuntimeView> {
     ensure(!saving, "switch_pending", "busy");
@@ -368,15 +362,20 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
       files.save(JSON.stringify(next));
       value = next;
       if (channel && !policyOnly) invalidateSessions(channel);
-      const kept = new Set(value.accounts.map(a => a.scope));
+      const kept = new Set(value.accounts.map(a => a.scope)); quotas.retain(kept);
       for (const group of [verified, loggedOut, cooldowns])
         for (const scope of group.keys()) if (!kept.has(scope)) group.delete(scope);
+      if (input.kind === "account.put" && input.secret !== undefined) for (const a of value.accounts)
+        if (a.profile.channel === input.account.channel && a.profile.id === input.account.id) { cooldowns.delete(a.scope); quotas.invalidate(a.scope); }
       if (input.kind === "account.select") return clearCooldown(input.channel, input.accountId);
       if (input.kind === "channel.update") {
-        if (resetCooldowns) return clearCooldown(input.channelId);
+        if (resetCooldowns) {
+          for (const a of value.accounts) if (a.profile.channel === input.channelId) quotas.invalidate(a.scope);
+          return clearCooldown(input.channelId);
+        }
         notify(input.channelId);
       }
-      if (policyOnly) notify(input.channel);
+      if (policyOnly || input.kind === "account.put" || input.kind === "account.remove" || input.kind === "channel.remove") notify(channel!);
       return view();
     } finally {
       saving = false;
@@ -526,7 +525,6 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
       return result;
     } finally { hold?.release(); }
   }
-
   function cliAccount(target: CliTarget) {
     const channel = name(target.channel), id = name(target.accountId);
     const kind = providerKind(channel);
@@ -593,7 +591,7 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
     return b.autoFailover !== false && (generation === undefined || generation === b.generation);
   };
   const accountCount = (provider: string) => value.accounts.filter(a => a.profile.channel === provider).length;
-  return Object.freeze({ view, observeQuota, apiQuotaTargets, change, acquire, inspect, inspectRole, roleCapabilities, barrier, discovery, proxyUrl, cliAccount, reserve,
+  return Object.freeze({ view, observeQuota, apiQuotaTargets, channelBusy: (channel: string) => !!live.get(channel)?.size || !!barrier(channel), change, acquire, inspect, inspectRole, roleCapabilities, barrier, discovery, proxyUrl, cliAccount, reserve,
     onChange, onSessionChange, autoFailover, accountCount, markCooldown, clearCooldown, promoteAccount, hasCandidate, lookup: (ref: Pick<ModelPick, "provider" | "model">) =>
     lookup(createCatalog(value.channels).get(ref.provider), ref) });
 }

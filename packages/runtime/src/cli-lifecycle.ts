@@ -68,7 +68,7 @@ export function createCliLifecycle(accounts: Accounts, files: RuntimeFiles, term
       for (const profile of view.accounts) {
         if (!view.channels.some(c => c.id === profile.channel && c.kind === kind)) continue;
         const key = profile.channel + ":" + profile.id;
-        const q = profile.quota;
+        const q = profile.quota ?? quota("unchecked", "尚未探测额度", "active_probe", null);
         const last = { ...(states.get(profile.profileRef) ?? { ...empty, identity: profile.identity ?? null }),
           quotaState: q.state, quotaReason: q.reason, quotaSource: q.source, unifiedQuota: q };
         try {
@@ -237,7 +237,11 @@ export function createCliLifecycle(accounts: Accounts, files: RuntimeFiles, term
         snapshot.channels.some(c => c.id === a.channel && c.kind === kind));
       if (!targets.length) return;
       try {
-        if (!files.managed.describe(kind).installed) return;
+        if (!files.managed.describe(kind).installed) {
+          for (const a of targets) accounts.observeQuota(a.profileRef, quota("unchecked", "受管 CLI 尚未安装"));
+          notify(kind);
+          return;
+        }
         const job = begin(kind, "probe", null, async (lease, signal) => {
           let next = 0;
           await Promise.all(Array.from({ length: Math.min(3, targets.length) }, async () => {

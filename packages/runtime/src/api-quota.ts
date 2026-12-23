@@ -53,6 +53,12 @@ export function readApiQuota(headers: IncomingHttpHeaders, status: number, now =
   return { observation, retryAfterMs };
 }
 
+function refreshPrevious(previous?: UnifiedAccountQuota) {
+  const now = Date.now();
+  return previous?.state === "available" && previous.balance === null && previous.groups.length &&
+    previous.groups.every(g => g.buckets.every(b => b.resetAt && Date.parse(b.resetAt) > now)) ? previous : null;
+}
+
 export async function probeApiQuota(kind: ApiChannelKind, resource: string, key: string | null, proxy: string | null,
   signal: AbortSignal, previous?: UnifiedAccountQuota) {
   const url = endpoint(resource);
@@ -65,7 +71,8 @@ export async function probeApiQuota(kind: ApiChannelKind, resource: string, key:
     else if (kind === "anthropic") { headers["x-api-key"] = key; headers["anthropic-version"] = "2023-06-01"; }
     else headers.Authorization = "Bearer " + key;
   }
-  let observed = { observation: null as UnifiedAccountQuota | null, retryAfterMs: null as number | null };
+  let response: { status: number; headers: IncomingHttpHeaders } | undefined;
+  let observed: ReturnType<typeof readApiQuota> = { observation: null, retryAfterMs: null };
   try {
     const result = await getResource(balanceRoute ? url.origin + "/user/balance" : modelsListUrl(kind, resource), proxy, headers,
       signal, 5_000, async body => {
@@ -74,18 +81,22 @@ export async function probeApiQuota(kind: ApiChannelKind, resource: string, key:
           if (!Buffer.isBuffer(chunk) || (size += chunk.length) > (balanceRoute ? 64 * 1024 : 4 * 1024 * 1024)) throw new Error("Invalid quota reply");
           if (balanceRoute) bodyText += chunk.toString("utf8");
         }
-        if (!balanceRoute) return observed.observation ?? (previous?.source === "response_header" && previous.state === "available" ? previous :
-          quota("unsupported", "该供应商未提供官方余额接口，将通过请求响应头持续监测限流"));
+        if (!balanceRoute) return observed.observation ?? refreshPrevious(previous) ??
+          quota("unsupported", "该供应商未提供官方余额接口，将通过请求响应头持续监测限流");
         const reply: unknown = JSON.parse(bodyText);
         if (!isObj(reply) || typeof reply.is_available !== "boolean" || !Array.isArray(reply.balance_infos)) throw new Error("Invalid quota reply");
         const row = reply.balance_infos.find((item: unknown) => isObj(item) && typeof item.currency === "string" && /^[A-Z]{3}$/.test(item.currency) && number(item.total_balance) !== null);
         if (!isObj(row) || typeof row.currency !== "string") throw new Error("Invalid quota reply");
         return { ...quota(reply.is_available ? "available" : "exhausted", reply.is_available ? null : "DeepSeek 余额不足"),
           balance: { currency: row.currency, amount: number(row.total_balance), granted: number(row.granted_balance), toppedUp: number(row.topped_up_balance) } };
-      }, false, (status, headers) => { observed = readApiQuota(headers, status); });
+      }, false, (status, headers) => { response = { status, headers }; observed = readApiQuota(headers, status); }, true);
     return { observation: result, retryAfterMs: observed.retryAfterMs };
   } catch (error) {
     signal.throwIfAborted();
+    if (response && error instanceof RuntimeError && (error.code === "quota_exhausted" || error.code === "rate_limited")) {
+      const report = readApiQuota(response.headers, error.code === "rate_limited" ? 429 : response.status, Date.now(), error.code === "quota_exhausted");
+      if (report.observation) return { observation: report.observation, retryAfterMs: report.retryAfterMs ?? error.retryAfterMs };
+    }
     if (observed.observation?.state === "exhausted" || observed.observation?.state === "logged_out") return { ...observed, observation: observed.observation };
     if (!balanceRoute && error instanceof RuntimeError && error.reason === "models_route_missing") return {
       observation: quota("unsupported", "该供应商不提供模型列表查询，将通过请求响应头持续监测限流"), retryAfterMs: null };

@@ -10,7 +10,7 @@ import { add, finished, installed, samples } from "./runtime-cli-fixtures.ts";
 const profilePath = (root: string, kind: CliChannelKind, ref: string) =>
   join(root, kind === "antigravity" ? "agy-acp" : "profiles", ref);
 
-test("parseAntigravityQuota 解析真实双组四桶格式、截断取整，并过滤脏数据与空壳", () => {
+test("parseAntigravityQuota 解析真实双组四桶格式、保留额度精度，并过滤脏数据与空壳", () => {
   const realSample = JSON.stringify({
     status: "SUCCESS",
     command: {
@@ -43,8 +43,8 @@ test("parseAntigravityQuota 解析真实双组四桶格式、截断取整，并�
       {
         name: "Gemini Models",
         buckets: [
-          { id: "gemini-weekly", window: "weekly", label: "Weekly Limit Remaining", remainingPercent: 91, resetAt: "2026-12-24T17:53:51.000Z" },
-          { id: "gemini-5h", window: "5h", label: "Five Hour Limit Remaining", remainingPercent: 93, resetAt: "2026-12-18T07:08:29.000Z" },
+          { id: "gemini-weekly", window: "weekly", label: "Weekly Limit Remaining", remainingPercent: 0.9124775528907776 * 100, resetAt: "2026-12-24T17:53:51.000Z" },
+          { id: "gemini-5h", window: "5h", label: "Five Hour Limit Remaining", remainingPercent: 0.9321492314338684 * 100, resetAt: "2026-12-18T07:08:29.000Z" },
         ],
       },
       {
@@ -139,7 +139,7 @@ test("parseCodexQuota 解析 primary/secondary 与 rateLimitsByLimitId，清洗�
 });
 
 for (const kind of ["antigravity", "codex"] as const) {
-  test(kind + "：登录与检测采集实时剩余额度，不写盘不抬版本，失败优雅降级且退出清零", async t => {
+  test(kind + "：登录与检测采集实时剩余额度，不写设置不抬版本，失败优雅降级且退出清零", async t => {
     const { f, call, close } = await samples(t);
     const key = kind + ":one";
     try {
@@ -156,7 +156,7 @@ for (const kind of ["antigravity", "codex"] as const) {
         assert.equal(signed.quota.tier, "Google AI Ultra");
         assert.equal(signed.quota.groups.length, 2);
         assert.deepEqual(signed.quota.groups[0]!.buckets.map(b => [b.id, b.remainingPercent]),
-          [["gemini-weekly", 91], ["gemini-5h", 93]]);
+          [["gemini-weekly", 0.9124775528907776 * 100], ["gemini-5h", 0.9321492314338684 * 100]]);
         assert.deepEqual(signed.quota.groups[1]!.buckets.map(b => [b.id, b.remainingPercent, b.resetAt === null]),
           [["3p-weekly", 50, false], ["3p-5h", 100, true]]);
       } else {

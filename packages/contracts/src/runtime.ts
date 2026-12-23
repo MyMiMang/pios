@@ -62,7 +62,7 @@ export type RuntimeView = Readonly<{
   failover: Readonly<Record<string, boolean>>;
   accounts: readonly (AccountProfile & Readonly<{
     active: boolean; generation: number; configured: boolean; profileRef: string;
-    priority: number; health: AccountHealth; quota: UnifiedAccountQuota;
+    priority?: number; health?: AccountHealth; quota?: UnifiedAccountQuota;
     readonly identity?: string | null;
     cooldownUntil: number | null; cooldownReason: AccountCooldownReason | null;
   }>)[];

@@ -187,7 +187,8 @@ export async function probe(files: RuntimeFiles, who: Profile, parent: AbortSign
     parent.throwIfAborted();
     if (error instanceof RuntimeError && error.code === "login_required") return { ...absent, unifiedQuota: observation("logged_out", "账号尚未登录") };
     const failure = signal.aborted ? new RuntimeError("request_timeout", "request_timeout") :
-      error instanceof RuntimeError ? error : new RuntimeError("probe_failed", "probe_failed");
+      error instanceof RuntimeError ? error : error instanceof Error && error.message === "integrity_error"
+        ? new RuntimeError("integrity_error", "integrity_error") : new RuntimeError("probe_failed", "probe_failed");
     return { ...absent, failure, unifiedQuota: observation("probe_failed", failure.code === "request_timeout" ? "CLI 额度探测超时" : "CLI 额度探测失败") };
   }
 }

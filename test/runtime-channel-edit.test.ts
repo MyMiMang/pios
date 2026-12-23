@@ -178,7 +178,7 @@ test("备用账号也必须换钥或确认；改址清本渠道冷却，保留�
   off();
   assert.equal(saved.failover[channelId], false);
   assert.deepEqual(saved.accounts, before.accounts.map(a => a.channel !== channelId ? a :
-    { ...a, cooldownUntil: null, cooldownReason: null, generation: a.generation + 1 }));
+    { ...a, cooldownUntil: null, cooldownReason: null, health: "unchecked", generation: a.generation + 1 }));
   const pool = createAccounts(store.instanceId, files);
   assert.equal(pool.inspect(selection()).entry.secret, "rotated-key");
   await pool.change({ kind: "account.select", channel: channelId, accountId: "two", drain: "wait", expectedRevision: saved.revision });

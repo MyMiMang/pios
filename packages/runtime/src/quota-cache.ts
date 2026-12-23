@@ -1,9 +1,9 @@
 import type { AccountCooldownReason, AccountHealth, UnifiedQuotaGroup, QuotaSource, QuotaState, UnifiedAccountQuota } from "../../contracts/src/index.ts";
-import { DEFAULT_QUOTA_COOLDOWN_MS, DEFAULT_RATE_LIMIT_COOLDOWN_MS, DEFAULT_UPSTREAM_COOLDOWN_MS, parseRetryAfterMs } from "./failover.ts";
+import { DEFAULT_QUOTA_COOLDOWN_MS, DEFAULT_RATE_LIMIT_COOLDOWN_MS, DEFAULT_UPSTREAM_COOLDOWN_MS, cooldownRank, parseRetryAfterMs } from "./failover.ts";
 import { isObj } from "./guard.ts";
 
 export interface QuotaFiles { load(): unknown; save(value: string): void }
-const sensitive = /sk-|AIza|ya29\.|eyJ|bearer\s|password|token|secret|密码|凭据|授权码|:\/\//iu;
+const sensitive = /sk-|AIza|ya29\.|eyJ|bearer\s|gh[pousr]_|xox[baprs]-|password|token|secret|密码|凭据|授权码|:\/\//iu;
 const clean = (value: unknown) => typeof value === "string" && value.length <= 160 && value.trim() &&
   !sensitive.test(value) && !/[\p{Cc}\p{Cf}]/u.test(value) ? value : null;
 const numeric = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? value : null;
@@ -45,32 +45,43 @@ function scrub(raw: unknown): UnifiedAccountQuota | null {
 export const quotaHealth = (value: UnifiedAccountQuota): AccountHealth => value.state === "available" ? "healthy" :
   value.state === "probe_failed" ? "error" : value.state === "exhausted" || value.state === "logged_out" ? value.state : "unchecked";
 
+type Cooldown = { until: number; reason: AccountCooldownReason; observed: boolean };
 export function createQuotaCache(files?: QuotaFiles) {
-  const entries = new Map<string, UnifiedAccountQuota>();
+  const entries = new Map<string, { quota: UnifiedAccountQuota; cooldown: Cooldown | null }>();
   const scopePattern = /^[a-f0-9]{64}$/;
   try {
     const raw = files?.load();
     if (isObj(raw) && raw.version === 1 && isObj(raw.entries)) for (const [scope, entry] of Object.entries(raw.entries)) {
       if (!scopePattern.test(scope) || !isObj(entry)) continue;
-      const value = scrub(entry.quota);
-      if (value) entries.set(scope, { ...value, source: "cache" });
+      const value = scrub(entry.quota), c = entry.cooldown;
+      const cooldown: Cooldown | null = isObj(c) && typeof c.until === "number" && Number.isFinite(c.until) &&
+        c.until > Date.now() && c.until <= Date.now() + 366 * 86_400_000 &&
+        (c.reason === "quota_exhausted" || c.reason === "rate_limited" || c.reason === "upstream_unavailable")
+        ? { until: c.until, reason: c.reason, observed: c.observed === true } : null;
+      if (value) entries.set(scope, { quota: { ...value, source: "cache" }, cooldown });
     }
   } catch { /* A cache miss must not block startup. */ }
   function flush() {
     if (!files) return;
-    // Do not serialize arbitrary input or trust a provider's object shape.
-    const snapshot = Object.fromEntries([...entries].map(([scope, value]) => [scope, { quota: scrub(value), health: quotaHealth(value) }]));
+    const snapshot = Object.fromEntries([...entries].map(([scope, { quota: value, cooldown }]) =>
+      [scope, { quota: scrub(value), health: projectQuota(value, cooldown, false).health, cooldown }]));
     const json = JSON.stringify({ version: 1, entries: snapshot });
     if (!sensitive.test(json)) try { files.save(json); } catch { /* Retain the latest in-memory observation. */ }
   }
   return {
-    get: (scope: string) => entries.get(scope),
-    set(scope: string, raw: UnifiedAccountQuota) {
-      const value = scrub(raw);
-      if (!value || !scopePattern.test(scope) || (value.fetchedAt ?? 0) < (entries.get(scope)?.fetchedAt ?? 0)) return false;
-      entries.set(scope, value);
+    get: (scope: string) => entries.get(scope)?.quota,
+    invalidate(scope: string) { if (entries.delete(scope)) flush(); },
+    cooldown: (scope: string) => entries.get(scope)?.cooldown ?? null,
+    set(scope: string, raw: UnifiedAccountQuota, cooldown?: Cooldown | null) {
+      const value = scrub(raw), prior = entries.get(scope);
+      if (!value || !scopePattern.test(scope) || (value.fetchedAt ?? 0) < (prior?.quota.fetchedAt ?? 0)) return false;
+      entries.set(scope, { quota: value, cooldown: cooldown === undefined ? prior?.cooldown ?? null : cooldown });
       flush();
       return true;
+    },
+    clearCooldown(scope: string) {
+      const entry = entries.get(scope);
+      if (entry?.cooldown) { entry.cooldown = null; flush(); }
     },
     retain(scopes: ReadonlySet<string>) {
       let changed = false;
@@ -80,8 +91,6 @@ export function createQuotaCache(files?: QuotaFiles) {
   };
 }
 
-
-type Cooldown = { until: number; reason: AccountCooldownReason; observed: boolean };
 export function projectQuota(cached: UnifiedAccountQuota | undefined, cooling: Cooldown | null, loggedOut: boolean) {
   let q = cached ?? quota("unchecked", "尚未探测额度", "active_probe", null);
   if (loggedOut && q.state !== "logged_out") q = quota("logged_out", "账号尚未登录或配置", "active_probe", null);
@@ -91,34 +100,44 @@ export function projectQuota(cached: UnifiedAccountQuota | undefined, cooling: C
 export function createQuotaCooldowns(quotas: ReturnType<typeof createQuotaCache>) {
   const cooldowns = new Map<string, Cooldown>();
   function get(scope: string, now: number) {
-    const current = cooldowns.get(scope);
+    const current = cooldowns.get(scope) ?? quotas.cooldown(scope);
     if (current && current.until > now) return current;
     if (current) cooldowns.delete(scope);
     return null;
   }
-  function cooldownRank(reason: AccountCooldownReason | undefined) {
-    return reason === "quota_exhausted" ? 3 : reason === "rate_limited" ? 2 : reason === "upstream_unavailable" ? 1 : 0;
-  }
-  function mark(scope: string, reason: AccountCooldownReason, retryAfterMs?: number | null, observed = false) {
-    const now = Date.now(), prior = get(scope, now);
-    if (!observed && prior?.observed) return false;
+  function nextCooldown(reason: AccountCooldownReason, retryAfterMs: number | null | undefined, observed: boolean, now: number, prior: Cooldown | null): Cooldown {
     const fallback = reason === "quota_exhausted" ? DEFAULT_QUOTA_COOLDOWN_MS
       : reason === "rate_limited" ? DEFAULT_RATE_LIMIT_COOLDOWN_MS : DEFAULT_UPSTREAM_COOLDOWN_MS;
-    const until = now + (observed && retryAfterMs != null ? Math.max(0, retryAfterMs) : parseRetryAfterMs({ retryAfterMs }) ?? fallback);
-    cooldowns.set(scope, { until: observed ? until : Math.max(until, prior?.until ?? 0), observed,
-      reason: observed || cooldownRank(prior?.reason) < cooldownRank(reason) ? reason : prior!.reason });
+    const until = now + (observed && retryAfterMs != null ? (retryAfterMs > 0 ? retryAfterMs : 1_000) : parseRetryAfterMs({ retryAfterMs }) ?? fallback);
+    return { until: observed ? until : Math.max(until, prior?.until ?? 0), observed,
+      reason: observed || !prior || cooldownRank(prior.reason) < cooldownRank(reason) ? reason : prior.reason };
+  }
+  function mark(scope: string, reason: AccountCooldownReason, retryAfterMs?: number | null) {
+    const now = Date.now(), prior = get(scope, now);
+    if (prior?.observed) return false;
+    const next = nextCooldown(reason, retryAfterMs, false, now, prior);
+    if (reason === "quota_exhausted" || reason === "rate_limited") {
+      const previous = quotas.get(scope);
+      const report = quota("exhausted", reason === "quota_exhausted" ? "账号额度已耗尽" : "账号暂时受供应商限流");
+      if (!quotas.set(scope, previous ? { ...previous, ...report, tier: previous.tier, groups: previous.groups, balance: previous.balance } : report, next)) return false;
+      cooldowns.delete(scope);
+    } else cooldowns.set(scope, next);
     return true;
   }
   function observe(scope: string, q: UnifiedAccountQuota, retryAfterMs?: number | null, reason: AccountCooldownReason = "quota_exhausted") {
-    if (!quotas.set(scope, q)) return false;
+    const now = Date.now(), prior = get(scope, now);
     if (q.state === "exhausted") {
       const resets = q.groups.flatMap(g => g.buckets.filter(b => b.remainingPercent === 0 || b.remaining === 0).map(b => Date.parse(b.resetAt ?? ""))).filter(Number.isFinite);
-      mark(scope, reason, retryAfterMs ?? (resets.length ? Math.max(...resets) - Date.now() : null), true);
-    } else {
-      if (q.state === "available") cooldowns.delete(scope);
-
+      const delay = retryAfterMs ?? (resets.length ? Math.max(...resets) - now : null);
+      const next = delay === null && prior?.observed && prior.reason === reason ? prior : nextCooldown(reason, delay, true, now, prior);
+      if (!quotas.set(scope, q, next)) return false;
+      cooldowns.delete(scope);
+      return true;
     }
+    if (!quotas.set(scope, q, q.state === "available" ? null : undefined)) return false;
+    if (q.state === "available") cooldowns.delete(scope);
     return true;
   }
-  return { get, mark, observe, delete: (scope: string) => cooldowns.delete(scope), keys: () => cooldowns.keys() };
+  function clear(scope: string) { cooldowns.delete(scope); quotas.clearCooldown(scope); }
+  return { get, mark, observe, delete: clear, keys: () => cooldowns.keys() };
 }

@@ -144,9 +144,13 @@ function decode(value: unknown): BusinessCommand {
     }
     if ((key === "proxyId?" || key === "mirror?") && v === null) continue;
     if ((raw.kind === "workspace.dir.set" || raw.kind === "department.workspace.set") && k === "path" && v === null) continue;
+    const channelObject = k === "channel" && ["channel.put", "channel.update", "ext.channels.put"].includes(String(raw.kind));
+    if (channelObject && (!v || typeof v !== "object" || Object.getPrototypeOf(v) !== Object.prototype))
+      throw new CompanyError("bad_request", "Malformed channel");
     if (v == null || (k === "confirm" && v !== true) || (k === "mirror" && typeof v !== "string") ||
       ((k === "check" || k === "takenOver" || k === "enabled" || k === "overwrite") && typeof v !== "boolean") ||
-      (/^(id|.*Id|channel|name|note|content|text|prompt|dataBase64|audioBase64|mediaType|decision|title)$/.test(k) && typeof v !== "string") ||
+      (/^(id|.*Id|channel|name|note|content|text|prompt|dataBase64|audioBase64|mediaType|decision|title)$/.test(k) &&
+        !channelObject && typeof v !== "string") ||
       (k === "path" && typeof v !== "string") ||
       (k === "bootId" && (typeof v !== "string" || !/^[0-9a-f]{64}$/.test(v))) ||
       (/^(expected.*|cursor|limit|waitMs)$/.test(k) && !Number.isSafeInteger(v)))

@@ -93,13 +93,13 @@ export function createRuntime(instanceId: string, files: RuntimeFiles, timeoutMs
       } catch (err) { attempt.dispose(); throw err; }
     } catch (err) { account.release(); throw err; }
   }
-  async function refreshQuota(channel?: string, accountId?: string, parent = new AbortController().signal) {
+  async function refreshQuota(channel?: string, accountId?: string, parent = quotaStop.signal) {
     const before = accounts.view();
     ensure(channel === undefined || before.channels.some(c => c.id === channel), "unknown_channel", "not_found");
     const matches = (a: (typeof before.accounts)[number]) => (channel === undefined || a.channel === channel) && (accountId === undefined || a.id === accountId);
     ensure(accountId === undefined || before.accounts.some(matches), "unknown_account", "not_found");
     const started = Date.now(), targets = accounts.apiQuotaTargets(channel, accountId);
-    const deadline = AbortSignal.timeout(70_000), signal = AbortSignal.any([parent, deadline]);
+    const deadline = AbortSignal.timeout(70_000), signal = AbortSignal.any([quotaStop.signal, parent, deadline]);
     let cursor = 0;
     const pending = await Promise.allSettled([cli.refreshQuotas(channel, accountId, signal), ...Array.from({ length: Math.min(4, targets.length) }, async () => {
       while (cursor < targets.length && !signal.aborted) {
@@ -121,11 +121,51 @@ export function createRuntime(instanceId: string, files: RuntimeFiles, timeoutMs
     const runtimeView = accounts.view(), checked = runtimeView.accounts.filter(a => matches(a) && (a.quota.fetchedAt ?? 0) >= started);
     return { runtimeView, cliStatus: cli.status(), refreshedCount: checked.length, failedCount: checked.filter(a => a.quota.state === "probe_failed").length };
   }
+  const quotaStop = new AbortController();
+  const recovering = new Set<string>();
+  const quotaTimers = new Map<string, { until: number; timer: ReturnType<typeof setTimeout> }>();
+  function scheduleQuotaRecovery() {
+    if (quotaStop.signal.aborted) return;
+    const eligible = new Set<string>(), present = new Set<string>();
+    for (const a of accounts.view().accounts) {
+      if (a.quota.state !== "exhausted") continue;
+      present.add(a.profileRef);
+      if (!a.cooldownUntil || recovering.has(a.profileRef)) continue;
+      const until = a.cooldownUntil, prior = quotaTimers.get(a.profileRef);
+      eligible.add(a.profileRef);
+      if (prior?.until === until) continue;
+      clearTimeout(prior?.timer);
+      const tick = () => {
+        quotaTimers.delete(a.profileRef);
+        const current = accounts.view().accounts.find(p => p.profileRef === a.profileRef);
+        if (current?.cooldownUntil) { scheduleQuotaRecovery(); return; }
+        if (current?.quota.state !== "exhausted" || quotaStop.signal.aborted) return;
+        if (accounts.channelBusy(a.channel)) {
+          const timer = setTimeout(tick, 500).unref();
+          quotaTimers.set(a.profileRef, { until, timer });
+          return;
+        }
+        recovering.add(a.profileRef);
+        const work = refreshQuota(a.channel, a.id, quotaStop.signal).catch(() => { /* A later manual refresh or turn can retry. */ });
+        recovery.add(work);
+        void work.then(() => { recovery.delete(work); });
+      };
+      const timer = setTimeout(tick, Math.max(1, Math.min(2_147_483_647, until - Date.now() + 1))).unref();
+      quotaTimers.set(a.profileRef, { until, timer });
+    }
+    for (const scope of recovering) if (!present.has(scope)) recovering.delete(scope);
+    for (const [scope, p] of quotaTimers) if (!eligible.has(scope) && p.until > Date.now()) { clearTimeout(p.timer); quotaTimers.delete(scope); }
+  }
+  const recovery = new Set<Promise<unknown>>();
+  const unsubscribeQuota = accounts.onChange(scheduleQuotaRecovery);
+  scheduleQuotaRecovery();
   return Object.freeze({
     cli, refreshQuota, discovery: accounts.discovery, onChange: accounts.onChange,
     async close() {
-      unsubscribe();
-      try { cliSessions.close(); } finally { await cli.close(); }
+      unsubscribe(); unsubscribeQuota(); quotaStop.abort();
+      for (const p of quotaTimers.values()) clearTimeout(p.timer);
+      quotaTimers.clear();
+      try { cliSessions.close(); } finally { await cli.close(); await Promise.allSettled(recovery); }
     },
     markCooldown: accounts.markCooldown, clearCooldown: accounts.clearCooldown, promoteAccount: accounts.promoteAccount,
     hasCandidate: accounts.hasCandidate, autoFailover: accounts.autoFailover, accountCount: accounts.accountCount,
