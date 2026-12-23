@@ -5,6 +5,7 @@ import {
   formatRunFailureText, isCancelledRun, resolveMessageOwnerRoleId,
 } from "./chat-format.ts";
 import type { ChatHistoryEntry } from "./coordination-client.ts";
+import { isInternalHandoffMessage, stripLegacySupplementContext } from "./host-projection-chat.ts";
 import type { StreamDraft } from "./types.ts";
 
 export interface DirectTurnLike {
@@ -22,8 +23,7 @@ export interface DirectTurnLike {
 }
 
 export function isInternalHandoffClientId(clientId: string | undefined): boolean {
-  if (!clientId) return false;
-  return clientId.startsWith("brain-escalate-") || clientId.startsWith("standing-route-");
+  return Boolean(clientId && isInternalHandoffMessage(clientId));
 }
 
 export interface AgentChatTurn {
@@ -97,7 +97,7 @@ export function mergeAgentChatTurns(params: {
     byMsgId.set(msg.id, {
       key: msg.id,
       messageId: msg.id,
-      prompt: msg.content,
+      prompt: stripLegacySupplementContext(msg.content),
       ...(hideUserBubble ? { hideUserBubble: true } : {}),
       importedFileNames: (msg.importedFiles ?? []).map(f => f.name),
       reply: repText,
@@ -138,7 +138,7 @@ export function mergeAgentChatTurns(params: {
     const merged: AgentChatTurn = {
       key: turn.id,
       messageId: turn.messageId,
-      prompt: turn.prompt,
+      prompt: stripLegacySupplementContext(turn.prompt),
       importedFileNames: turn.importedFileNames ?? [],
       reply: turn.reply,
       receipt: null,

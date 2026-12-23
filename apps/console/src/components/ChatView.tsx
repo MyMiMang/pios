@@ -8,6 +8,7 @@ import {
   filterMainChatApprovals, resolveChatApprovalOwner,
 } from "../api/chat-approvals-filter.ts";
 import { resolveAttachmentFallbackPrompt } from "../api/chat-format.ts";
+import { resolveExecutiveChatLaneState } from "../api/host-projection-chat.ts";
 import {
   buildQuotedDraft, composeQuotedPrompt, copyPlainText, findAnchorHref, formatMessageClock,
   formatMessageFullTime, getSelectionBeforeRightClick, shouldAllowNativeContextMenu,
@@ -46,6 +47,22 @@ const NOOP_CANCEL = async () => {};
 const NOOP_DISMISS = () => {};
 const NOOP_ESCALATION = async () => false;
 
+export function BrainBackgroundPill({ onOpenBrain }: { readonly onOpenBrain?: (() => void) | undefined }) {
+  return (
+    <div className="brain-bg-pill-bar">
+      <button
+        type="button"
+        className="brain-bg-pill"
+        data-brain-background-pill="true"
+        onClick={() => onOpenBrain?.()}
+      >
+        <span className="brain-bg-pill-dot orca-dot-pulse" aria-hidden="true" />
+        <span>总控大脑后台推演中 · 点击查看</span>
+      </button>
+    </div>
+  );
+}
+
 interface ChatViewProps {
   readonly isDemo: boolean;
   readonly data: ConsoleProjection;
@@ -83,6 +100,7 @@ interface ChatViewProps {
   readonly onGoFiles: (missionId?: MissionId, artifactId?: ArtifactId | null) => void;
   readonly onSetReplyMission: (id: MissionId | null) => void;
   readonly onOpenModelSettings: () => void;
+  readonly onOpenBrain?: (() => void) | undefined;
   readonly onOpenTeamPlan?: ((draft: TeamProvisionDraft) => void) | undefined;
   readonly onOpenBrowserTakeover?: ((roleId: RoleId) => void) | undefined;
   readonly onShowToast: (msg: string) => void;
@@ -130,6 +148,7 @@ export function ChatView({
   onGoFiles,
   onSetReplyMission,
   onOpenModelSettings,
+  onOpenBrain,
   onOpenTeamPlan,
   onOpenBrowserTakeover,
   onShowToast,
@@ -192,15 +211,13 @@ export function ChatView({
   const execRoleId = data.snapshot.executive.id;
   const roleNames = buildRoleNameMap(data.snapshot);
   const currentSegmentId = data.snapshot.company.segmentId;
-  const executiveStreams = activeStreams.filter(
-    s => (!s.roleId || s.roleId === execRoleId) && (!s.segmentId || s.segmentId === currentSegmentId),
-  );
-  const streamTextLen = executiveStreams.reduce((sum, s) => sum + s.text.length, 0);
+  const { frontStreams, brainRunning, activeChatRunId } = resolveExecutiveChatLaneState({
+    snapshot: data.snapshot,
+    activeStreams,
+    currentSegmentId,
+  });
+  const streamTextLen = frontStreams.reduce((sum, s) => sum + s.text.length, 0);
   const voiceTtsEnabled = Boolean(phase3.voiceConfig?.enabled && phase3.voiceConfig.ttsMode !== "off");
-  const activeChatRunId: RunId | null =
-    executiveStreams.find(s => s.missionId === null)?.runId
-    ?? data.snapshot.running.find(r => r.target.kind === "chat" && r.roleId === execRoleId && (r.state === "running" || r.state === "queued"))?.id
-    ?? null;
 
   useEffect(() => {
     setQuotedDraft(null);
@@ -214,11 +231,11 @@ export function ChatView({
     if (
       shouldAutoScrollRef.current
       && scrollRef.current
-      && (data.chat.length > 0 || executiveStreams.length > 0 || piSession.chatApprovals.length > 0)
+      && (data.chat.length > 0 || frontStreams.length > 0 || piSession.chatApprovals.length > 0)
     ) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
-  }, [data.chat.length, executiveStreams.length, streamTextLen, piSession.chatApprovals.length]);
+  }, [data.chat.length, frontStreams.length, streamTextLen, piSession.chatApprovals.length]);
 
   const handleScroll = () => {
     const el = scrollRef.current;
@@ -284,7 +301,7 @@ export function ChatView({
   };
   const mainChatApprovals = filterMainChatApprovals(piSession.chatApprovals, approvalCtx);
   const takeoverAlerts = collectBrowserTakeoverAlerts(data.snapshot, data.scenes);
-  const streamedMessageIds = new Set(executiveStreams.map(s => s.messageId).filter(Boolean));
+  const streamedMessageIds = new Set(frontStreams.map(s => s.messageId).filter(Boolean));
   let latestCacheHitLabel: string | null = null;
   for (let i = data.chat.length - 1; i >= 0; i -= 1) {
     const rec = data.chat[i]?.receipt;
@@ -336,7 +353,7 @@ export function ChatView({
       )}
       <div className="chat-scroll scroller" ref={scrollRef} onScroll={handleScroll}>
         <div className="chat-stream">
-          {data.chat.length === 0 && executiveStreams.length === 0 ? (
+          {data.chat.length === 0 && frontStreams.length === 0 ? (
             <ChatWelcomeEmpty onQuickSend={msg => void handleSend(msg)} />
           ) : (
             <>
@@ -504,7 +521,7 @@ export function ChatView({
                 <InlineConfirmCard key={card.id} approval={card} onRespond={onRespondApproval} />
               ))}
 
-              {executiveStreams
+              {frontStreams
                 .filter(draft => draft.messageId !== null || draft.text.trim().length > 0)
                 .map(draft => {
                   const streamTraces = toolTraces.filter(
@@ -554,45 +571,28 @@ export function ChatView({
 
       {showWorkTray && (
         <BackgroundWorkTray
-          items={workProgress}
-          dismissedKeys={dismissedWorkKeys ?? EMPTY_DISMISSED}
+          items={workProgress} dismissedKeys={dismissedWorkKeys ?? EMPTY_DISMISSED}
           onCancelAsyncTask={onCancelAsyncTask ?? NOOP_CANCEL}
           onDismissItem={onDismissWorkItem ?? NOOP_DISMISS}
           onOpenDepartments={onGoDepartments}
         />
       )}
 
+      {brainRunning && <BrainBackgroundPill onOpenBrain={onOpenBrain} />}
+
       <ChatComposer
-        channels={channels}
-        gmRoute={gmRoute}
-        importedFiles={data.importedFiles}
-        artifacts={data.artifacts}
-        skills={data.skillCatalog?.skills ?? []}
-        prompts={prompts}
-        replyMission={replyMission}
-        activeChatRunId={activeChatRunId}
-        importBusyKey={importBusyKey}
-        sending={sending}
-        piSession={piSession}
-        phase3={phase3}
-        permissions={permissions}
-        workspaceDir={workspaceDir}
-        latestCacheHitLabel={latestCacheHitLabel}
-        onSelectExecutiveModel={onSelectExecutiveModel}
-        onSend={handleSend}
-        onImportLocalFile={onImportLocalFile}
-        onRemoveImport={onRemoveImport}
-        onPreviewImport={onPreviewImport}
-        onTurnTopic={onTurnTopic}
-        onSetReplyMission={onSetReplyMission}
-        onOpenModelSettings={onOpenModelSettings}
-        onShowToast={onShowToast}
-        externalDragOver={viewDragOver}
-        onClearExternalDrag={clearViewDrag}
-        dropIngestRef={dropIngestRef}
-        quotedDraft={quotedDraft}
-        onClearQuote={() => setQuotedDraft(null)}
-        focusInputRef={focusInputRef}
+        channels={channels} gmRoute={gmRoute} importedFiles={data.importedFiles}
+        artifacts={data.artifacts} skills={data.skillCatalog?.skills ?? []} prompts={prompts}
+        replyMission={replyMission} activeChatRunId={activeChatRunId} importBusyKey={importBusyKey}
+        sending={sending} piSession={piSession} phase3={phase3} permissions={permissions}
+        workspaceDir={workspaceDir} latestCacheHitLabel={latestCacheHitLabel}
+        onSelectExecutiveModel={onSelectExecutiveModel} onSend={handleSend}
+        onImportLocalFile={onImportLocalFile} onRemoveImport={onRemoveImport}
+        onPreviewImport={onPreviewImport} onTurnTopic={onTurnTopic}
+        onSetReplyMission={onSetReplyMission} onOpenModelSettings={onOpenModelSettings}
+        onShowToast={onShowToast} externalDragOver={viewDragOver} onClearExternalDrag={clearViewDrag}
+        dropIngestRef={dropIngestRef} quotedDraft={quotedDraft}
+        onClearQuote={() => setQuotedDraft(null)} focusInputRef={focusInputRef}
       />
     </div>
   );

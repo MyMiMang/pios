@@ -340,8 +340,8 @@ export function ChatComposer({
         {activeChatRunId && (
           <div className={`composer-run-hint${hasAttachments ? " is-warn" : ""}`} role="status">
             {hasAttachments
-              ? "派司正在生成回复：「插话 / 排队」仅发送文字，下方待发图片和文件会保留供下轮发送。"
-              : "派司正在回复中：回车或点「插话」会立即按新要求调整，点「排队接着做」会在本轮完成后继续处理。"}
+              ? "回复中：插话或排队仅发文字，附件将保留至下轮。"
+              : "回复中：回车可插话调整，或点击排队等待本轮完成。"}
           </div>
         )}
 
@@ -424,10 +424,10 @@ export function ChatComposer({
           }}
           placeholder={
             activeChatRunId
-              ? "派司正在处理中：输入内容可「插话」调整，或「排队接着做」…"
+              ? "输入插话内容，或排队接着做…"
               : replyMission
-                ? "输入想补充给这个项目的要求…"
-                : "直接跟派司说，拖入任意文件或粘贴截图，输入 / 调用技能与模板…"
+                ? "补充给这个项目的要求…"
+                : "输入消息、/ 指令，或拖入文件与截图…"
           }
         />
 
