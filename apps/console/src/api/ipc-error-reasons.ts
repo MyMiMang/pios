@@ -1,0 +1,83 @@
+import type { IpcErrorReason } from "@pios/contracts";
+import type { CommandErrorContext } from "./ipc-errors.ts";
+
+const MAX_IPC_ERROR_DETAIL_LEN = 240;
+
+const REASON_MESSAGES: Readonly<Record<IpcErrorReason, string>> = {
+  task_already_passed: "该任务已通过验收，此卡片已自动关闭；未切换模型、未重跑任务。",
+  task_superseded: "该任务已由其他路径交付完成并自动取消，此卡片已自动关闭；未切换模型、未重跑任务。",
+  task_already_cancelled: "该任务已取消，此卡片已自动关闭；未切换模型、未重跑任务。",
+  mission_completed: "所属项目已完成交付，此卡片已自动关闭；未切换模型、未重跑任务。",
+  mission_cancelled: "所属项目已取消，此卡片已自动关闭；未切换模型、未重跑任务。",
+  mission_paused: "所属项目当前已暂停，请先恢复项目后再决定是否重试；未切换模型、未重跑任务。",
+  task_in_review: "该任务已提交待验收，无需重试；未切换模型、未重跑任务。",
+  task_already_running: "该任务当前已在执行中，无需重复启动；未切换模型、未重跑任务。",
+  task_already_queued: "该任务已排队等待执行，无需重复操作；未切换模型、未重跑任务。",
+  incident_already_resolved: "这张异常工单已关闭，不需要再操作。",
+  approval_already_settled: "这张审批卡已处理，不需要再操作。",
+  approval_expired: "这张审批卡已过期，此卡片已自动关闭，请勿再操作。",
+  approval_task_passed: "对应任务已通过验收，这张审批卡已自动关闭。",
+  approval_task_cancelled: "对应任务已取消，这张审批卡已自动关闭。",
+  approval_mission_ended: "所属项目已结束，这张审批卡已自动关闭。",
+  approval_run_ended: "这次执行已结束，这张审批卡已自动关闭。",
+  approval_action_ended: "原操作已中止，这张审批卡已关闭。",
+  approval_binding_changed: "任务、项目或规矩版本已变，这张审批卡已失效，已为你同步最新状态。",
+  approval_policy_changed: "本次审批的权限设置已变，这张审批卡已失效。",
+  owner_reconciliation_required: "该任务还有未核查结果的外部操作，请先完成核查后再重试；未切换模型、未重跑任务。",
+  role_inactive: "负责此任务的角色已停用，请先安排新的负责人；未切换模型、未重跑任务。",
+  department_inactive: "此任务所属的部门已停用，请先调整任务归属；未切换模型、未重跑任务。",
+};
+
+const RESOLVE_CONTEXT_OVERRIDES: Partial<Readonly<Record<IpcErrorReason, string>>> = {
+  task_already_passed: "对应任务已通过验收，此异常工单已自动关闭，不需要再操作。",
+  task_superseded: "对应任务已由其他路径交付完成并自动取消，此异常工单已自动关闭，不需要再操作。",
+  task_already_cancelled: "对应任务已取消，此异常工单已自动关闭，不需要再操作。",
+  mission_completed: "所属项目已完成交付，此异常工单已自动关闭，不需要再操作。",
+  mission_cancelled: "所属项目已取消，此异常工单已自动关闭，不需要再操作。",
+  owner_reconciliation_required: "这次执行还有未核查结果的外部操作，请先完成核查再关闭工单。",
+};
+
+export const KNOWN_IPC_ERROR_REASONS: ReadonlySet<string> = new Set<IpcErrorReason>(
+  Object.keys(REASON_MESSAGES) as IpcErrorReason[],
+);
+
+export function isKnownIpcErrorReason(value: unknown): value is IpcErrorReason {
+  return typeof value === "string" && KNOWN_IPC_ERROR_REASONS.has(value);
+}
+
+export function sanitizeIpcErrorDetail(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const normalized = value
+    .replace(/[\u0000-\u001f\u007f]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!normalized) return undefined;
+  if (normalized.length > MAX_IPC_ERROR_DETAIL_LEN) {
+    return `${normalized.slice(0, MAX_IPC_ERROR_DETAIL_LEN - 1)}…`;
+  }
+  return normalized;
+}
+
+export function formatIpcErrorReason(
+  reason: IpcErrorReason,
+  context: CommandErrorContext = "general",
+): string {
+  if (context === "owner_resolve") {
+    const override = RESOLVE_CONTEXT_OVERRIDES[reason];
+    if (override) return override;
+  }
+  return REASON_MESSAGES[reason];
+}
+
+export function resolveSpecificIpcErrorMessage(
+  reason?: IpcErrorReason,
+  detail?: string,
+  context: CommandErrorContext = "general",
+): string | null {
+  const safeDetail = sanitizeIpcErrorDetail(detail);
+  if (safeDetail) return safeDetail;
+  if (isKnownIpcErrorReason(reason)) {
+    return formatIpcErrorReason(reason, context);
+  }
+  return null;
+}
