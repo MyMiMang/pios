@@ -1,0 +1,88 @@
+name: Bug Report
+description: 报告 PiOS 的缺陷或异常行为（安全漏洞请走 Security Advisories，切勿公开提交）
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ### 隐私与安全提醒
+        - **切勿在此报告安全漏洞**：如涉及隔离逃逸、凭据泄露或本机护栏绕过，请严格通过 **Security → Advisories → Report a vulnerability** 私密提交（详见 `SECURITY.md`）。
+        - **切勿粘贴敏感信息**：提交前请务必脱敏，移除所有真实 API Key、Token、Cookie、密码以及个人绝对路径（请将 `/Users/<username>/...` 替换为 `$HOME/...` 或 `<REPO_ROOT>/...`）。
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: 操作系统与架构（OS & Architecture）
+      options:
+        - macOS (Apple Silicon / arm64)
+        - macOS (Intel / x86_64)
+        - Windows (Preview)
+        - Linux (Experimental)
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: PiOS 版本或 Git Commit SHA
+      description: 可填写应用内版本号、Node 24 版本或 `git rev-parse --short HEAD` 输出
+      placeholder: "例如：1.0.0-m1.1 / commit abc1234 / Node v24.20.0"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: 问题所属模块
+      options:
+        - 桌面壳与原生护栏（Tauri / Rust / Witness）
+        - 控制台界面（apps/console）
+        - 智能体运行与官方 Pi SDK 适配层
+        - 本机操控适配器（CUA / MiniSkydive）
+        - 本地语义记忆（Hindsight / uv / FlashRank）
+        - 离线构建与门禁检查（scripts / tests）
+        - 其他
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: 复现步骤
+      description: 请给出可稳定复现的最小步骤
+      placeholder: |
+        1. 启动 PiOS 并进入 ...
+        2. 执行操作 ...
+        3. 观察到异常 ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 预期行为
+      description: 你原本期望系统如何表现？
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际行为与脱敏日志
+      description: 贴出脱敏后的报错信息、控制台输出或命令结果（请确保不含任何真实密钥或个人路径）
+      render: text
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 我已确认报告正文与日志中不包含任何真实 API Key、Token、密码或个人用户名路径
+          required: true
+        - label: 我已确认该问题不属于安全漏洞（安全漏洞将走 GitHub Security Advisories 私密披露）
+          required: true
+        - label: 我已搜索现有 Issue，确认未重复提交
+          required: false
