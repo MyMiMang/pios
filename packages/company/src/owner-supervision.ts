@@ -17,7 +17,7 @@ export function ownerCancelTask(l: Ledger, taskId: TaskId, note?: string) {
   return task(l, t.id);
 }
 
-function prepareOwnerRetry(l: Ledger, taskId: TaskId, switching = false) {
+function prepareOwnerRetry(l: Ledger, taskId: TaskId, switching: boolean, incidentId?: IncidentId) {
   key(taskId);
   const t = task(l, taskId);
   const notRetried = switching ? "未切换模型、未重跑任务。" : "未重跑任务。";
@@ -25,6 +25,15 @@ function prepareOwnerRetry(l: Ledger, taskId: TaskId, switching = false) {
     throw new CompanyError(code, "Owner retry rejected", { reason, userDetail: `${detail}；${notRetried}` });
   };
   const closed = "，此卡片已自动关闭";
+  if (incidentId !== undefined) {
+    key(incidentId);
+    const item = incident(l, incidentId);
+    requireThat(item.taskId === taskId && item.escalatedTo === "owner", "Incident is not an owner card for this task", "bad_request");
+    if (item.state === "resolved") {
+      const reason = autoIncidentClosureText(l, item);
+      reject("incident_already_resolved", reason ? reason + closed : "这张异常工单已关闭");
+    }
+  }
   if (find(l, "SELECT 1 FROM runs WHERE task_id=? AND pending_unknown_effects_json!='[]'", t.id))
     reject("owner_reconciliation_required", "该任务还有未核查结果的外部操作，请先完成核查后再重试", "denied");
   const root = mission(l, t.missionId);
@@ -56,7 +65,7 @@ function clearOwnerRetryQueue(l: Ledger, t: Task) {
 
 /** Trusted owner/executive task retry; still requires explicit reconciliation of unknown effects first. */
 export function ownerRetryTask(l: Ledger, taskId: TaskId, note?: string) {
-  const { task: t } = prepareOwnerRetry(l, taskId);
+  const { task: t } = prepareOwnerRetry(l, taskId, false);
   const reason = note === undefined ? "派司按用户授权重新派发任务" : text(note);
   clearOwnerRetryQueue(l, t);
   change(l, "UPDATE tasks SET state='queued',rev=rev+1,review_note=?,result_artifact_id=NULL WHERE id=? AND rev=?",
@@ -69,8 +78,9 @@ export function ownerRetryTask(l: Ledger, taskId: TaskId, note?: string) {
 /** Direct owner retry with optional model switch; clears owner-escalated incidents except pending unknown_effects. */
 export function ownerSwitchModelAndRetry(
   l: Ledger, taskId: TaskId, selection?: ModelPick, note?: string, validateSelection?: (pick: ModelPick) => void,
+  incidentId?: IncidentId,
 ): Readonly<{ task: Task; role: RoleView | null }> {
-  const { task: t, ownerRole } = prepareOwnerRetry(l, taskId, selection !== undefined);
+  const { task: t, ownerRole } = prepareOwnerRetry(l, taskId, selection !== undefined, incidentId);
   if (selection) validateSelection?.(selection);
   clearOwnerRetryQueue(l, t);
   const org = company(l);

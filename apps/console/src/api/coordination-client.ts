@@ -34,7 +34,7 @@ export interface CoordinationTransport {
   reviewDiagnosis(id: string, status: "reviewed" | "dismissed"): Promise<Diagnosis>;
   ownerRetryTask(
     taskId: TaskId,
-    opts?: { readonly selection?: ModelPick; readonly note?: string },
+    opts?: { readonly incidentId?: IncidentId; readonly selection?: ModelPick; readonly note?: string },
   ): Promise<Readonly<{ task: Task; role: RoleView | null }>>;
   ownerResolveIncident(
     incidentId: IncidentId,
@@ -98,6 +98,7 @@ export function createHostCoordination(callBusiness: CallBusinessFn): Coordinati
       callBusiness({
         kind: "task.owner.retry",
         taskId,
+        ...(opts?.incidentId !== undefined ? { incidentId: opts.incidentId } : {}),
         ...(opts?.selection ? { selection: opts.selection } : {}),
         ...(opts?.note?.trim() ? { note: opts.note.trim() } : {}),
       }, "owner_retry"),

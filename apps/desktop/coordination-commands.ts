@@ -30,7 +30,7 @@ export const COORDINATION_FIELDS: Readonly<Record<CoordinationCommand["kind"], s
   "async_task.cancel": "id",
   "diagnosis.list": "limit?",
   "diagnosis.review": "id status",
-  "task.owner.retry": "taskId selection? note?",
+  "task.owner.retry": "taskId incidentId? selection? note?",
   "incident.owner.resolve": "incidentId note?",
   "worktree.list": "missionId?",
   "worktree.diff": "taskId maxDiffBytes?",
@@ -252,7 +252,7 @@ export function createCoordinationHandlers(
         if (c.selection !== undefined && (!c.selection || typeof c.selection !== "object" || Array.isArray(c.selection))) {
           throw new CompanyError("bad_request", "Invalid model selection");
         }
-        const retried = store.ownerSwitchModelAndRetry(c.taskId, c.selection, c.note, pick => requireTools(runtime, pick));
+        const retried = store.ownerSwitchModelAndRetry(c.taskId, c.selection, c.note, pick => requireTools(runtime, pick), c.incidentId);
         host.scheduleMission(retried.task.missionId);
         return retried;
       }

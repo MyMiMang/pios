@@ -19,7 +19,7 @@ export interface OwnerEscalationCardListProps {
   readonly popoverPlacement?: PickerPlacement | undefined;
   readonly onRetryTask: (
     taskId: TaskId,
-    opts?: { readonly selection?: ModelPick; readonly note?: string },
+    opts?: { readonly incidentId?: IncidentId; readonly selection?: ModelPick; readonly note?: string },
   ) => Promise<boolean>;
   readonly onResolveIncident: (incidentId: IncidentId, note?: string) => Promise<boolean>;
 }
@@ -89,7 +89,7 @@ function SingleEscalationCard({
     setLocalBusy(true);
     setPickerOpen(false);
     try {
-      await onRetryTask(incident.taskId, { selection: selectedModel });
+      await onRetryTask(incident.taskId, { incidentId: incident.id, selection: selectedModel });
     } finally {
       setLocalBusy(false);
     }
@@ -99,7 +99,7 @@ function SingleEscalationCard({
     if (!incident.taskId || busy || hasPendingMissionEffects) return;
     setLocalBusy(true);
     try {
-      await onRetryTask(incident.taskId);
+      await onRetryTask(incident.taskId, { incidentId: incident.id });
     } finally {
       setLocalBusy(false);
     }
