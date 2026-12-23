@@ -122,7 +122,7 @@ const fixtures = new Map([
 ]);
 
 function permittedFixture(line, file) {
-  const known = fixtures.get(file);
+  const known = fixtures.get(file.replace(/\\/g, "/"));
   return known?.includes(createHash("sha256").update(line.trim()).digest("base64url")) ?? false;
 }
 
