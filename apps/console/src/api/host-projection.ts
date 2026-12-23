@@ -140,12 +140,13 @@ export function projectHostSnapshot(params: {
   readonly completedTrees: Readonly<Record<string, MissionTree>>;
   readonly messageResults: Readonly<Record<string, MessageResult>>;
   readonly recentEvents?: readonly SelfHealEventLike[] | undefined;
+  readonly missionLifecycleUpdates?: Readonly<Record<string, string>>;
   readonly selfHealSignals?: Readonly<Record<string, SelfHealSignal>> | undefined;
 }): ConsoleProjection {
   const {
     initialized, snapshot, runtimeView, cliStatus, toolPolicy, toolCapabilities, hostDriverStatus,
     importedFiles, skills, skillCatalog, mcpExtensions, ruleBook, evolution, workerScenes, releasedSummaries,
-    artifacts, missionTrees, completedTrees, messageResults, recentEvents, selfHealSignals,
+    artifacts, missionTrees, completedTrees, messageResults, recentEvents, selfHealSignals, missionLifecycleUpdates,
   } = params;
   const catalog = runtimeView
     ? deriveExecutiveModelCatalog(runtimeView, snapshot.company.allowedModels)
@@ -189,8 +190,8 @@ export function projectHostSnapshot(params: {
 
   const unresolvedEffects: UnresolvedEffectItem[] = [];
   const seenEffectRuns = new Set<string>();
-  for (const m of snapshot.missions) {
-    const tree = missionTrees[m.id];
+  for (const m of [...snapshot.missions, ...(snapshot.completedMissions ?? [])]) {
+    const tree = missionTrees[m.id] ?? completedTrees[m.id];
     if (tree) {
       for (const item of tree.unresolvedEffects) {
         if (item.effects.length === 0 || seenEffectRuns.has(item.runId)) continue;
@@ -232,6 +233,7 @@ export function projectHostSnapshot(params: {
     messageResults,
     ...(recentEvents ? { recentEvents } : {}),
     ...(selfHealSignals ? { selfHealSignals } : {}),
+    ...(missionLifecycleUpdates ? { missionLifecycleUpdates } : {}),
   });
 
   const scenes: Record<string, SpecialistScene> = {};
@@ -271,7 +273,9 @@ export function projectHostSnapshot(params: {
             ? { status: "done" as const, label: "已完成" }
             : spTask?.state === "failed"
               ? { status: "paused" as const, label: "异常待处理" }
-              : { status: "done" as const, label: spTask ? "待推进" : "待命中" });
+              : spTask && spTask.state !== "cancelled"
+                ? { status: "done" as const, label: "待推进" }
+                : { status: "done" as const, label: "待命中" });
 
       const stepLines: string[] = [`成员已加入：${sp.profile.title}`];
       if (spTask) {

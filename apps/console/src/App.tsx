@@ -103,6 +103,10 @@ export function App() {
 
   const data = app.data;
   const isDemo = app.gate.transport.mode === "demo";
+  const cancelledTasks = new Set(data.snapshot.tasks.filter(t => t.state === "cancelled").map(t => t.id));
+  const openMissions = new Set(data.snapshot.missions.map(m => m.id));
+  const workProgress = app.coordination.workProgress.filter(item => item.kind === "async"
+    || (openMissions.has(item.task.missionId) && !cancelledTasks.has(item.task.taskId)));
 
   if (!data.initialized && data.runtimeView) {
     return (
@@ -262,7 +266,7 @@ export function App() {
                 <OrcaSidebar
                   open={ws.sidebarOpen} data={data} cliStatus={app.modelWorkbench.cliStatus}
                   channels={app.executiveChannels} piSession={app.piSession}
-                  workProgress={app.coordination.workProgress} dismissedWorkKeys={app.coordination.dismissedWorkKeys}
+                  workProgress={workProgress} dismissedWorkKeys={app.coordination.dismissedWorkKeys}
                   activeStreams={app.activeStreams}
                   departmentWorkspaces={app.piSettings.departmentWorkspaces}
                   hiddenArchivedDepts={ctx.hiddenArchivedDepts}
@@ -297,7 +301,7 @@ export function App() {
                     onOpenDesktop={() => ws.openInspectorTab("desktop")}
                     activeStreams={app.activeStreams}
                     toolTraces={app.toolTraces}
-                    workProgress={app.coordination.workProgress}
+                    workProgress={workProgress}
                     dismissedWorkKeys={app.coordination.dismissedWorkKeys}
                     onCancelAsyncTask={app.coordination.cancelAsyncTask}
                     onDismissWorkItem={app.coordination.dismissWorkItem}
@@ -329,7 +333,8 @@ export function App() {
                     onTurnTopic={() => void app.turnTopic()}
                     onPauseMission={id => void app.pauseMission(id)}
                     onResumeMission={id => void app.resumeMission(id)}
-                    onCancelMission={id => void app.cancelMission(id)}
+                    onCancelMission={app.requestCancelMission}
+                    onRestoreMission={id => void app.restoreMission(id)}
                     onConfirmEffects={(mId, rId, ep, note) => void app.confirmEffects(mId, rId, ep, note)}
                     onRespondApproval={(id, ok, ans) => void app.respondApproval(id, ok, ans)}
                     onPeekSpecialist={openRoleTab}
@@ -502,7 +507,8 @@ export function App() {
                   onConfirmEffects={(mId, rId, ep, note) => void app.confirmEffects(mId, rId, ep, note)}
                   onPauseMission={id => void app.pauseMission(id)}
                   onResumeMission={id => void app.resumeMission(id)}
-                  onCancelMission={id => void app.cancelMission(id)}
+                  onCancelMission={app.requestCancelMission}
+                  onRestoreMission={id => void app.restoreMission(id)}
                   onGoFiles={handleOpenMissionFiles}
                   onOpenDesktopSettings={() => openSettings("tools")}
                   onSelectExecutiveModel={handleSelectFrontModel}
@@ -543,6 +549,7 @@ export function App() {
                   });
                 }}
                 onPauseAll={() => void app.pauseAll()}
+                onConfirmCancelMission={id => void app.cancelMission(id)}
                 onRenameTopic={app.piSession.renameSegment} onDeleteTopic={app.piSession.removeSegment}
               />
             </Suspense>

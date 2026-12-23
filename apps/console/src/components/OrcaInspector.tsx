@@ -79,6 +79,7 @@ interface OrcaInspectorProps {
   readonly onPauseMission: (id: MissionId) => void;
   readonly onResumeMission: (id: MissionId) => void;
   readonly onCancelMission?: ((id: MissionId) => void) | undefined;
+  readonly onRestoreMission?: ((id: MissionId) => void) | undefined;
   readonly onGoFiles?: ((missionId: MissionId, artifactId?: ArtifactId | null) => void) | undefined;
   readonly onOpenDesktopSettings: () => void;
   readonly onSelectExecutiveModel: (pick: ModelPick) => void;
@@ -132,7 +133,7 @@ export function OrcaInspector({
   onConfirmEffects,
   onPauseMission,
   onResumeMission,
-  onCancelMission,
+  onCancelMission, onRestoreMission,
   onGoFiles,
   onOpenDesktopSettings,
   onSelectExecutiveModel,
@@ -342,7 +343,7 @@ export function OrcaInspector({
               onSelectRole={onSelectRole}
               onPauseMission={onPauseMission}
               onResumeMission={onResumeMission}
-              onCancelMission={onCancelMission}
+              onCancelMission={onCancelMission} onRestoreMission={onRestoreMission}
               onGoFiles={onGoFiles}
             />
 

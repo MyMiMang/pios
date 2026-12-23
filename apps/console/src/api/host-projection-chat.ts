@@ -8,7 +8,7 @@ import {
 } from "./chat-format.ts";
 import { formatMessageClock } from "./context-menu.ts";
 import {
-  collectMissionSelfHealSignals, resolveExecutionHealthBadge,
+  collectMissionLifecycleUpdates, collectMissionSelfHealSignals, resolveExecutionHealthBadge,
   type SelfHealEventLike, type SelfHealSignal,
 } from "./self-heal-format.ts";
 import type {
@@ -98,10 +98,10 @@ function missionUpdateText(mission: Mission, runs: readonly Run[], unresolvedCou
   if (mission.controlState === "cancelled") return "这件事已取消。";
   const waiting = runs.some(r => r.state === "waiting_approval");
   if (waiting) return "正在等你点个头确认，确认后会自动往下推进。";
-  const activeCount = runs.filter(r => r.state === "running" || r.state === "queued").length;
+  const activeCount = runs.filter(r => r.state === "running").length;
   return activeCount > 0
     ? `当前有 ${activeCount} 个执行步骤正在推进中。`
-    : "已立项，正在协调对应小组推进。";
+    : runs.some(r => r.state === "queued") ? "执行步骤已排队，等待调度启动。" : "已立项，正在协调对应小组推进。";
 }
 
 function formatSupplementReceiptText(
@@ -126,6 +126,7 @@ export function buildHostChatTimeline(params: {
   readonly completedTrees: Readonly<Record<string, MissionTree>>;
   readonly messageResults: Readonly<Record<string, MessageResult>>;
   readonly recentEvents?: readonly SelfHealEventLike[] | undefined;
+  readonly missionLifecycleUpdates?: Readonly<Record<string, string>>;
   readonly selfHealSignals?: Readonly<Record<string, SelfHealSignal>> | undefined;
 }): {
   readonly chat: readonly ChatItem[];
@@ -133,13 +134,14 @@ export function buildHostChatTimeline(params: {
 } {
   const {
     snapshot, catalog, artifactById, approvals, unresolvedEffects,
-    missionTrees, completedTrees, messageResults, recentEvents, selfHealSignals,
+    missionTrees, completedTrees, messageResults, recentEvents, selfHealSignals, missionLifecycleUpdates,
   } = params;
 
   const mergedSignals = recentEvents && recentEvents.length > 0
     ? collectMissionSelfHealSignals(recentEvents, selfHealSignals ?? {})
     : (selfHealSignals ?? {});
 
+  const lifecycle = recentEvents?.length ? collectMissionLifecycleUpdates(recentEvents, missionLifecycleUpdates) : missionLifecycleUpdates;
   const missionById = new Map<MissionId, Mission>();
   const missionBySourceMsg = new Map<MessageId, Mission>();
   const registerMission = (m: Mission) => {
@@ -168,7 +170,9 @@ export function buildHostChatTimeline(params: {
     });
     missionNotes[m.id] = {
       missionId: m.id,
-      latestUpdate: missionUpdateText(m, mRuns, unresolvedCount),
+      latestUpdate: (m.controlState === "active" && !mRuns.some(r => r.state === "waiting_approval") && unresolvedCount === 0
+        ? lifecycle?.[m.id] : undefined)
+        ?? missionUpdateText(m, mRuns, unresolvedCount),
       updatedAt: formatMessageClock(sourceMsg?.createdAt ?? Date.now()),
       gmSnapshotLabel: sourceMsg ? formatModelWithThinking(sourceMsg.executiveModelSnapshot, catalog) : "派司",
       ...(selfHealSignal ? { selfHealSignal } : {}),

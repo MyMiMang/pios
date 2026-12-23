@@ -352,6 +352,7 @@ export interface ConsoleTransport {
   getBrowserFrame?(target: BrowserTarget): Promise<BrowserLiveFrame | null>;
   confirmEffects?(missionId: MissionId, runId: RunId, expectedEpoch: number, note: string): Promise<ConsoleProjection>;
   cancelMission?(missionId: MissionId, expectedEpoch: number): Promise<ConsoleProjection>;
+  restoreMission?(missionId: MissionId, expectedEpoch: number, note?: string): Promise<ConsoleProjection>;
   putRule?(input: {
     readonly expectedRulesEpoch: number;
     readonly companyKind: CompanyKind;

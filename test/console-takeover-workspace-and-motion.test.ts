@@ -322,13 +322,15 @@ test("BackgroundWorkTray collapses >=2 items by default, preserves Chinese phase
   assert.equal(formatDeptPhaseLabel(cnActiveDept.task), "思考规划中");
   assert.equal(formatDeptPhaseLabel({ ...cnActiveDept.task, phase: "执行工具中" }), "执行工具中");
   assert.equal(formatDeptPhaseLabel({ ...cnActiveDept.task, phase: "返工修改中" }), "返工修改中");
+  assert.equal(formatDeptPhaseLabel({ ...cnActiveDept.task, phase: "排队中", active: false }), "等待前置或调度");
+  assert.equal(formatDeptPhaseLabel({ ...cnActiveDept.task, phase: "执行中", active: false }), "未结项");
   assert.equal(isWorkItemTicking(pausedDept), false);
   assert.equal(isWorkItemTicking(activeAsync), true);
   assert.equal(
     selectVisibleWorkItems([pausedDept, cnActiveDept, cnDoneDept, cnCancelDept, completedDept, activeAsync], new Set()).length,
     3,
   );
-  assert.match(summarizeWorkTray([activeAsync, pausedDept, cnActiveDept]).headline, /后台进行中 · 3 项（1 项轻任务 · 2 项小组推进）/);
+  assert.match(summarizeWorkTray([activeAsync, pausedDept, cnActiveDept]).headline, /后台进行中 · 3 项（1 项轻任务 · 2 项小组事项）/);
 
   const singleHtml = api.renderWorkTray([activeAsync]);
   assert.match(singleHtml, /data-work-tray-count="1"/);
@@ -338,7 +340,7 @@ test("BackgroundWorkTray collapses >=2 items by default, preserves Chinese phase
   assert.match(trayCollapsedHtml, /data-work-tray="true"/);
   assert.match(trayCollapsedHtml, /data-work-tray-count="3"/);
   assert.match(trayCollapsedHtml, /data-work-tray-collapsed="true"/);
-  assert.match(trayCollapsedHtml, /后台进行中 · 3 项（1 项轻任务 · 2 项小组推进）/);
+  assert.match(trayCollapsedHtml, /后台进行中 · 3 项（1 项轻任务 · 2 项小组事项）/);
   assert.doesNotMatch(trayCollapsedHtml, /work-tray-list|data-cancel-async-task/, "collapsed tray must not mount hidden action buttons");
 
   const trayHtml = api.renderWorkTray([pausedDept, cnActiveDept, cnDoneDept, cnCancelDept, completedDept, activeAsync], [], true);

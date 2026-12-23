@@ -256,7 +256,7 @@ test("3-6. 跨话题进度板、浏览器接管横幅、侧栏文件搜索、改
   assert.match(inspHtml, /data-global-missions-board="true"/);
   assert.match(inspHtml, /竞品定价跨话题调研/);
   assert.match(inspHtml, /增长调研组/);
-  assert.match(inspHtml, /进行中 · 1\/2/);
+  assert.match(inspHtml, /未结项 · 1\/2/);
   assert.match(inspHtml, /data-global-mission-peek="m-other-topic"/);
   assert.match(inspHtml, /data-global-mission-files="m-done-1"/);
   assert.doesNotMatch(inspHtml, /已顺利完成，最终成品已放到「文件」里|当前有 \d+ 个执行步骤正在推进中/);

@@ -1,9 +1,12 @@
 import type {
   ApiDiscoveryInput, ArtifactId, ArtifactSummary, CliChannelKind, CompanyCommand, CompanySetup,
-  ModelPick, ModelRef, RoleId, RoleView, SegmentId, SettingsChange, VersionId,
+  MissionId, ModelPick, ModelRef, RoleId, RoleView, SegmentId, SettingsChange, VersionId,
 } from "@pios/contracts";
 import { channelName, findChannelModel, formatFullModelDisplay } from "./catalog.ts";
-import { applyPauseMission, applyResumeMission, applySubmitMessage } from "./demo-actions.ts";
+import {
+  applyCancelMission, applyPauseMission, applyRestoreMission, applyResumeMission, applySubmitMessage,
+  type DemoActionContext,
+} from "./demo-actions.ts";
 import { applyDemoChannelUpdate } from "./demo-channel-update.ts";
 import { createDemoCliSim } from "./demo-cli-sim.ts";
 import { createDemoCoordination } from "./coordination-client.ts";
@@ -20,6 +23,7 @@ import {
   applyDemoSettingsChange, clearDemoAccountCooldown, pruneExpiredDemoCooldowns,
   simulateDemoDiscover, simulateDemoTest,
 } from "./demo-runtime.ts";
+import { ConsoleApiError } from "./ipc-errors.ts";
 import { refreshDemoRuntimeQuota } from "./demo-quota.ts";
 import { createDemoToolsAdmin } from "./demo-tools-admin.ts";
 import type {
@@ -47,7 +51,7 @@ export function createDemoTransport(
       : createDefaultDemoProjection();
   const prevStatusLabels = new Map<string, string>();
   const prePauseAllMissions = new Set<string>();
-  const ctx = { nextId, nowHHMM, prevStatusLabels };
+  const ctx = { nextId, nowHHMM, prevStatusLabels, cancelledTaskStates: new Map() } satisfies DemoActionContext;
   const cliSim = createDemoCliSim({ get: () => state, set: next => { state = next; } });
   const hindsightSim = createDemoHindsight();
   function newDesktop() {
@@ -249,6 +253,23 @@ export function createDemoTransport(
         case "mission.resume":
           state = applyResumeMission(state, ctx, command.missionId);
           return state;
+        case "mission.cancel":
+        case "mission.restore": {
+          const { missionId, expectedEpoch } = command;
+          const restore = command.kind === "mission.restore";
+          const mission = state.snapshot.missions.find(m => m.id === missionId)
+            ?? state.snapshot.completedMissions?.find(m => m.id === missionId);
+          if (!mission) throw new ConsoleApiError("bad_request");
+          if (mission.epoch !== expectedEpoch) throw new ConsoleApiError("stale_version");
+          if (restore ? mission.controlState !== "cancelled" : ["cancelled", "completed"].includes(mission.controlState)) {
+            throw new ConsoleApiError("bad_request");
+          }
+          if (restore && state.unresolvedEffects.some(u => u.missionId === missionId)) {
+            throw new ConsoleApiError("bad_request");
+          }
+          state = restore ? applyRestoreMission(state, ctx, missionId, command.note) : applyCancelMission(state, ctx, missionId);
+          return state;
+        }
         case "decision.respond": {
           const resp = command.response;
           const approved = resp.decision === "approve" || resp.decision === "answer";
@@ -281,6 +302,12 @@ export function createDemoTransport(
         }
         default: return state;
       }
+    },
+    cancelMission(missionId: MissionId, expectedEpoch: number) {
+      return this.dispatch({ kind: "mission.cancel", missionId, expectedEpoch });
+    },
+    restoreMission(missionId: MissionId, expectedEpoch: number, note?: string) {
+      return this.dispatch({ kind: "mission.restore", missionId, expectedEpoch, ...(note === undefined ? {} : { note }) });
     },
     async hireSpecialist(input: HireInput) {
       const dept = state.snapshot.departments.find(d => d.id === input.departmentId);
@@ -493,6 +520,7 @@ export function createDemoTransport(
       piExtrasSim.reset();
       phase3Sim.reset();
       coordinationSim.reset();
+      ctx.cancelledTaskStates.clear();
       hindsightSim.reset();
       desktopSim = newDesktop();
       permissionsSim = createDemoPermissions(() => state.toolCapabilities);

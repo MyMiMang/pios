@@ -17,7 +17,7 @@ import { createHostPiExtras } from "./host-pi-extras.ts";
 import { createSyncCoalescer, isTerminalMessageResult, type SyncOptions } from "./host-sync-coalescer.ts";
 import { createHostToolsAdmin } from "./host-tools-admin.ts";
 import { ConsoleApiError, parseIpcEnvelope, type CommandErrorContext } from "./ipc-errors.ts";
-import { collectMissionSelfHealSignals, type SelfHealSignal } from "./self-heal-format.ts";
+import { collectMissionLifecycleUpdates, collectMissionSelfHealSignals, type SelfHealSignal } from "./self-heal-format.ts";
 import type {
   ChannelUpdateChange, ConsoleProjection, ConsoleTransport, GrowthLearning, HireInput, HostGateStatus,
   TakeoverState,
@@ -57,6 +57,7 @@ export function createHostTransport(
   const releasedSummaries: Record<string, PageSummary> = {};
   let selfHealSignals: Readonly<Record<string, SelfHealSignal>> = {};
   let selfHealHydrated = false;
+  let missionLifecycleUpdates: Readonly<Record<string, string>> = {};
 
   function buildProjection(): ConsoleProjection {
     return projectHostSnapshot({
@@ -79,7 +80,7 @@ export function createHostTransport(
       missionTrees,
       completedTrees,
       messageResults,
-      selfHealSignals,
+      selfHealSignals, missionLifecycleUpdates,
     });
   }
 
@@ -123,6 +124,7 @@ export function createHostTransport(
     await Promise.allSettled(
       snapshot.missions.map(async m => {
         nextTrees[m.id] = await callBusiness({ kind: "mission.tree", missionId: m.id });
+        delete completedTrees[m.id];
       }),
     );
     missionTrees = nextTrees;
@@ -148,6 +150,7 @@ export function createHostTransport(
       ? callBusiness({ kind: "events.after", cursor: Math.max(0, snapshot.cursor - 120), waitMs: 0 })
         .then(page => {
           selfHealSignals = collectMissionSelfHealSignals(page.events, full ? {} : selfHealSignals);
+          missionLifecycleUpdates = collectMissionLifecycleUpdates(page.events, full ? {} : missionLifecycleUpdates);
           selfHealHydrated = true;
         })
         .catch(() => { /* ignore if replay cursor unavailable */ })
@@ -216,7 +219,7 @@ export function createHostTransport(
         workerScenes = [];
         artifacts = [];
         missionTrees = {};
-        selfHealSignals = {};
+        selfHealSignals = {}; missionLifecycleUpdates = {};
         selfHealHydrated = false;
         return buildProjection();
       }
@@ -427,6 +430,7 @@ export function createHostTransport(
       });
       if (page.events.length > 0) {
         selfHealSignals = collectMissionSelfHealSignals(page.events, selfHealSignals);
+        missionLifecycleUpdates = collectMissionLifecycleUpdates(page.events, missionLifecycleUpdates);
         selfHealHydrated = true;
       }
       return page;
@@ -503,6 +507,11 @@ export function createHostTransport(
     },
     async cancelMission(missionId: MissionId, expectedEpoch: number) {
       await callBusiness({ kind: "mission.cancel", missionId, expectedEpoch });
+      return syncAll();
+    },
+    async restoreMission(missionId: MissionId, expectedEpoch: number, note?: string) {
+      await callBusiness({ kind: "mission.restore", missionId, expectedEpoch, ...(note ? { note } : {}) });
+      selfHealHydrated = false;
       return syncAll();
     },
     ...createHostLearning({

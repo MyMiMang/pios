@@ -37,6 +37,7 @@ export type ActiveModal =
   | { readonly kind: "renameTopic"; readonly segmentId: SegmentId; readonly currentTitle: string }
   | { readonly kind: "deleteTopic"; readonly segmentId: SegmentId; readonly title: string }
   | { readonly kind: "revise"; readonly artifactId: ArtifactId }
+  | { readonly kind: "cancelMission"; readonly missionId: MissionId; readonly expectedEpoch: number; readonly title: string }
   | { readonly kind: "pauseAll" };
 
 export function useConsoleApp() {
@@ -360,13 +361,38 @@ export function useConsoleApp() {
     } catch (err) { await handleApiError(err); }
   }, [transport, data, showToast, handleApiError]);
 
+  const requestCancelMission = useCallback((missionId: MissionId) => {
+    const mission = data?.snapshot.missions.find(m => m.id === missionId);
+    if (mission?.controlState !== "paused") return;
+    setModal({ kind: "cancelMission", missionId, expectedEpoch: mission.epoch, title: mission.title });
+  }, [data]);
+
   const cancelMission = useCallback(async (missionId: MissionId) => {
     const mission = data?.snapshot.missions.find(m => m.id === missionId);
-    if (!transport?.cancelMission || !mission) return;
+    if (modal?.kind !== "cancelMission" || modal.missionId !== missionId || !transport?.cancelMission) return;
+    if (mission?.epoch !== modal.expectedEpoch) {
+      setModal(null); showToast("项目状态已变化，请重新确认取消"); return;
+    }
+    setModal(null);
     try {
-      const next = await transport.cancelMission(missionId, mission.epoch);
+      const next = await transport.cancelMission(missionId, modal.expectedEpoch);
       setData(next); syncSelectionDefaults(next);
-      showToast(`已取消「${mission.title}」`);
+      showToast(`已取消整个项目「${mission.title}」，可在项目列表中申请恢复`);
+    } catch (err) { await handleApiError(err); }
+  }, [transport, data, modal, syncSelectionDefaults, showToast, handleApiError]);
+
+  const restoreMission = useCallback(async (missionId: MissionId, note?: string) => {
+    const mission = data?.snapshot.missions.find(m => m.id === missionId)
+      ?? data?.snapshot.completedMissions?.find(m => m.id === missionId)
+      ?? data?.completedMissionTrees?.[missionId]?.root;
+    if (!transport?.restoreMission || mission?.controlState !== "cancelled") return;
+    if (data?.unresolvedEffects.some(u => u.missionId === missionId)) {
+      showToast("请先核实未确认的外部操作结果"); return;
+    }
+    try {
+      const next = await transport.restoreMission(missionId, mission.epoch, note);
+      setData(next); syncSelectionDefaults(next);
+      showToast(`已恢复项目「${mission.title}」，系统正在重新衔接推进`);
     } catch (err) { await handleApiError(err); }
   }, [transport, data, syncSelectionDefaults, showToast, handleApiError]);
 
@@ -546,7 +572,7 @@ export function useConsoleApp() {
     policySavingKey: toolsAdmin.policySavingKey, browserBusyRunId: toolsAdmin.browserBusyRunId,
     browserReleaseNotice: toolsAdmin.browserReleaseNotice, revisingBusy,
     initializeCompany, changeRuntimeSettings, updateAllowedModels,
-    configureExecutive, submitChat, turnTopic, pauseMission, resumeMission, cancelMission, confirmEffects,
+    configureExecutive, submitChat, turnTopic, pauseMission, resumeMission, requestCancelMission, cancelMission, restoreMission, confirmEffects,
     respondApproval, acceptArtifact, exportArtifact, pauseAll, resumeAll,
     toggleToolPolicySwitch: toolsAdmin.toggleToolPolicySwitch,
     takeoverHostBrowser: toolsAdmin.takeoverHostBrowser,

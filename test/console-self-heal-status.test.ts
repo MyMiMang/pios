@@ -1,14 +1,17 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { createServer, type ViteDevServer } from "vite";
 import type {
   CompanyId, ConsoleSnapshot, DepartmentId, Id, IncidentId, MessageId, Mission, MissionId,
-  MissionTree, ModelPick, RoleId, RoleView, RunId, SegmentId, TaskId, VersionId,
+  MissionTree, ModelPick, RoleId, RoleView, RunId, SegmentId, Task, TaskId, VersionId,
 } from "@pios/contracts";
 import { formatRunFailureText } from "../apps/console/src/api/chat-format.ts";
 import { createDefaultDemoProjection } from "../apps/console/src/api/demo-data.ts";
+import { mapErrorCodeToChinese } from "../apps/console/src/api/ipc-errors.ts";
+import { buildRoleWorklog } from "../apps/console/src/api/role-worklog.ts";
 import { emptyHostSnapshot, projectHostSnapshot } from "../apps/console/src/api/host-projection.ts";
 import {
   classifySelfHealEvent,
@@ -29,28 +32,31 @@ import {
   summarizeToolTraces,
 } from "../apps/console/src/api/tool-trace-format.ts";
 import type { ConsoleProjection, MissionProgressNote, ToolTraceEntry } from "../apps/console/src/api/types.ts";
-
 interface SelfHealRenderHarness {
+  readonly createDemoTransport: () => import("../apps/console/src/api/types.ts").ConsoleTransport;
   readonly renderProgressCard: (props: Readonly<Record<string, unknown>>) => string;
-  readonly renderGlobalBoard: (data: ConsoleProjection) => string;
+  readonly renderGlobalBoard: (data: ConsoleProjection, props?: Readonly<Record<string, unknown>>) => string;
+  readonly renderDepartmentBanner: (data: ConsoleProjection) => string;
+  readonly clickCancel: (modal: unknown, choice: "暂不取消" | "确认取消整个项目", onConfirm: (id: MissionId) => void) => void;
+  readonly renderActionDialogs: (data: ConsoleProjection, modal: unknown) => string;
+  readonly clickRestore: (where: "card" | "board", data: ConsoleProjection, mission: Mission, fn: (id: MissionId) => void) => void;
   readonly renderRolePanel: (props: Readonly<Record<string, unknown>>) => string;
 }
-
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 const consoleRoot = join(repoRoot, "apps/console");
 const virtualId = "\0console-self-heal-status-harness.tsx";
-
 const harnessSource = `
-import { createElement } from "react";
+import { Children, createElement, isValidElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { CHANNEL_CATALOG } from "/src/api/catalog.ts";
+export { createDemoTransport } from "/src/api/demo-transport.ts";
 import { aggregateRoleSupervision } from "/src/api/supervision-format.ts";
 import { ChatMissionProgressCard } from "/src/components/ChatMissionProgressCard.tsx";
 import { GlobalMissionsBoard } from "/src/components/GlobalMissionsBoard.tsx";
 import { RoleSupervisionPanel } from "/src/components/SupervisionStrip.tsx";
-
+import { ActionDialogs, CancelMissionDialogBody } from "/src/components/ActionDialogs.tsx";
+import { DepartmentMissionBanner } from "/src/components/DepartmentMissionBanner.tsx";
 const noop = () => {};
-
 function makeRoleNames(snapshot) {
   const map = new Map([[snapshot.executive.id, snapshot.executive.profile.title]]);
   for (const dept of snapshot.departments) {
@@ -59,7 +65,6 @@ function makeRoleNames(snapshot) {
   }
   return map;
 }
-
 export const renderProgressCard = (props) =>
   renderToStaticMarkup(createElement(ChatMissionProgressCard, {
     isDemo: false,
@@ -75,8 +80,7 @@ export const renderProgressCard = (props) =>
     onSetReplyMission: noop,
     ...props,
   }));
-
-export const renderGlobalBoard = (data) => {
+export const renderGlobalBoard = (data, props) => {
   const roleNames = makeRoleNames(data.snapshot);
   const supervision = aggregateRoleSupervision(data.missionTrees, roleNames);
   return renderToStaticMarkup(createElement(GlobalMissionsBoard, {
@@ -88,9 +92,34 @@ export const renderGlobalBoard = (data) => {
     onResumeMission: noop,
     onCancelMission: noop,
     onGoFiles: noop,
+    ...props,
   }));
 };
-
+export const renderDepartmentBanner = (data) => renderToStaticMarkup(createElement(DepartmentMissionBanner, {
+  snapshot: data.snapshot, department: data.snapshot.departments[0], missionTrees: data.missionTrees,
+  completedMissionTrees: data.completedMissionTrees, onSelectRole: noop,
+}));
+export const renderActionDialogs = (data, modal) => renderToStaticMarkup(createElement(ActionDialogs, {
+  data, modal, isDemo: false, drawerOpen: false,
+}));
+function getButton(nodes, attr, id) {
+  for (const node of Children.toArray(nodes)) {
+    if (!isValidElement(node)) continue;
+    if (node.type === "button" && node.props[attr] === id) return node;
+    const nested = getButton(node.props.children, attr, id);
+    if (nested) return nested;
+  }
+}
+export function clickCancel(modal, choice, onConfirm) {
+  getButton(CancelMissionDialogBody({ modal, onConfirm, onDismiss: noop }), "children", choice).props.onClick();
+}
+export function clickRestore(where, data, mission, onRestoreMission) {
+  const row = where === "board" ? GlobalMissionsBoard({ data, onRestoreMission })
+    : ChatMissionProgressCard({ mission, channels: [], onRestoreMission });
+  const button = getButton(row, where === "board" ? "data-global-mission-restore" : "data-restore-mission", mission.id);
+  if (!button || button.props.disabled) throw new Error("Expected enabled restore button");
+  button.props.onClick();
+}
 export const renderRolePanel = (props) =>
   renderToStaticMarkup(createElement(RoleSupervisionPanel, {
     roleKind: "head",
@@ -99,10 +128,114 @@ export const renderRolePanel = (props) =>
     ...props,
   }));
 `;
-
+test("A2: replaced F2 is history and zero runs are not shown as active", () => {
+  const { snapshot, mission, tree, dept, missionId } = buildFixture();
+  const template = Object.values(createDefaultDemoProjection().missionTrees).flatMap(t => t.tasks)[0]!;
+  const leader: Task = { ...template, id: "leader" as TaskId, missionId, departmentId: dept.id,
+    ownerRoleId: dept.head.id, effectiveOwnerRoleId: dept.head.id, depth: 1, parentTaskId: null, state: "queued" };
+  const specialist = dept.specialists[0]!;
+  const tasks: Task[] = [leader, ...["F2a", "F2b", "F3", "F4", "F5", "F6", "F7", "F8", "旧 F2"].map((title): Task => ({
+    ...leader, id: title as TaskId, parentTaskId: leader.id, depth: 2, spec: { ...leader.spec, title },
+    ownerRoleId: specialist.id, effectiveOwnerRoleId: specialist.id, state: title === "旧 F2" ? "cancelled" : "passed",
+  }))];
+  const missionTrees = { [missionId]: { ...tree, tasks } };
+  const nextSnapshot = { ...snapshot, tasks, running: [] };
+  const data = { ...createDefaultDemoProjection(), snapshot: nextSnapshot, missionTrees };
+  const supervision = buildMissionSupervisionSummary(missionTrees[missionId]!, new Map());
+  const card = harness.renderProgressCard({ mission, dept, supervision });
+  assert.match(card, /未结项 · 8\/8/);
+  assert.doesNotMatch(card, /8\/9|排队中/);
+  assert.match(card, /<details[^>]+data-cancelled-tasks-disclosure[\s\S]*旧 F2[\s\S]*<\/details>/);
+  const board = harness.renderGlobalBoard(data);
+  assert.match(board, /未结项 · 8\/8/);
+  assert.doesNotMatch(board, /8\/9|进行中|is-live/);
+  assert.doesNotMatch(harness.renderDepartmentBanner(data), /旧 F2/);
+  const opts = { snapshot: nextSnapshot, department: dept, missionTrees, streams: [], toolTraces: [] };
+  assert.match(buildRoleWorklog({ ...opts, role: dept.head }).activeTasks[0]?.liveStatus?.headline ?? "", /等待组长复核/);
+  const specialistLog = buildRoleWorklog({ ...opts, role: specialist });
+  assert.equal(specialistLog.activeTasks.length, 0);
+  assert.ok(specialistLog.tasks.some(t => t.taskId === "旧 F2" && t.state === "cancelled"));
+});
+test("A3: whole-project cancellation is wired only through explicit confirmation at the current epoch", () => {
+  const data = createDefaultDemoProjection();
+  const mission = data.snapshot.missions[0]!;
+  assert.doesNotMatch(harness.renderActionDialogs(data, null), /data-confirm-cancel-mission/);
+  const modal = { kind: "cancelMission", missionId: mission.id, expectedEpoch: mission.epoch, title: mission.title };
+  const html = harness.renderActionDialogs(data, modal);
+  assert.match(html, /取消整个项目.*并非取消单个子任务/);
+  assert.match(html, /<button[^>]*auto[fF]ocus[^>]*>暂不取消/);
+  assert.match(html, /data-confirm-cancel-mission="[^"]+">确认取消整个项目/);
+  assert.match(mapErrorCodeToChinese("confirmation_required"), /整个项目.*二次确认/);
+  const source = (file: string) => readFileSync(join(consoleRoot, "src", file), "utf8");
+  const app = source("App.tsx");
+  assert.equal(app.match(/onCancelMission=\{app\.requestCancelMission\}/g)?.length, 2);
+  assert.equal(app.match(/app\.cancelMission\(/g)?.length, 1);
+  assert.match(app, /onConfirmCancelMission=\{id => void app\.cancelMission\(id\)\}/);
+  const dispatched: MissionId[] = [];
+  const confirm = (id: MissionId) => { dispatched.push(id); };
+  harness.clickCancel(modal, "暂不取消", confirm);
+  assert.deepEqual(dispatched, []);
+  harness.clickCancel(modal, "确认取消整个项目", confirm);
+  assert.deepEqual(dispatched, [mission.id]);
+  const state = source("state/useConsoleApp.ts");
+  assert.match(state, /modal\?\.kind !== "cancelMission" \|\| modal\.missionId !== missionId/);
+  assert.match(state, /mission\?\.epoch !== modal\.expectedEpoch[\s\S]*transport\.cancelMission\(missionId, modal\.expectedEpoch\)/);
+});
+test("A4: both restore buttons dispatch mission.restore and preserve the task and run history", async () => {
+  for (const where of ["card", "board"] as const) {
+    const transport = harness.createDemoTransport();
+    const data = await transport.dispatch({ kind: "console.snapshot" });
+    const mission = data.snapshot.missions.find(m => m.controlState === "active" && data.missionTrees[m.id])!;
+    const originalTree = data.missionTrees[mission.id]!;
+    const oldTask = originalTree.tasks.find(t => t.state !== "passed")!;
+    const tasks = originalTree.tasks.map(t => t.id === oldTask.id ? { ...t, state: "cancelled" as const } : t);
+    Object.assign(originalTree, { tasks });
+    await assert.rejects(transport.cancelMission!(oldTask.id as string as MissionId, mission.epoch), { code: "bad_request" });
+    assert.equal((await transport.dispatch({ kind: "console.snapshot" })).snapshot.missions.find(m => m.id === mission.id)?.controlState, "active");
+    const cancelled = await transport.cancelMission!(mission.id, mission.epoch);
+    const root = cancelled.snapshot.completedMissions?.find(m => m.id === mission.id)!;
+    assert.equal(root.controlState, "cancelled");
+    await assert.rejects(transport.restoreMission!(root.id, mission.epoch), { code: "stale_version" });
+    let restore: Promise<ConsoleProjection> | undefined;
+    const dispatch = transport.dispatch.bind(transport);
+    const commands: unknown[] = [];
+    transport.dispatch = async cmd => { commands.push(cmd); return dispatch(cmd); };
+    harness.clickRestore(where, cancelled, root, id => { restore = transport.restoreMission!(id, root.epoch, "误点取消"); });
+    assert.deepEqual(commands, [{ kind: "mission.restore", missionId: root.id, expectedEpoch: root.epoch, note: "误点取消" }]);
+    const restored = await restore!;
+    const restoredTree = restored.missionTrees[root.id]!;
+    assert.equal(restoredTree.root.controlState, "active");
+    assert.equal(restoredTree.root.epoch, root.epoch + 1);
+    assert.deepEqual(restoredTree.tasks.map(t => t.state), tasks.map(t => t.state === "running" ? "queued" : t.state));
+    assert.deepEqual(restoredTree.runs, originalTree.runs);
+    assert.deepEqual(restoredTree.artifacts, originalTree.artifacts);
+    assert.deepEqual(restoredTree.reviews, originalTree.reviews);
+    const unresolved = { missionId: root.id, missionTitle: root.title, missionEpoch: root.epoch,
+      runId: "unknown-run" as RunId, effects: ["unknown"] };
+    const card = harness.renderProgressCard({ mission: root, hasUnresolved: true, onRestoreMission() {} });
+    const board = harness.renderGlobalBoard({ ...cancelled, unresolvedEffects: [unresolved] }, { onRestoreMission() {} });
+    assert.match(card, /<button(?=[^>]*disabled)[^>]*data-restore-mission=/);
+    assert.match(board, /<button(?=[^>]*disabled)[^>]*data-global-mission-restore=/);
+  }
+});
+test("A4: only the project restore event clears cancellation and a later cancellation wins", () => {
+  const missionId = "m-1" as MissionId;
+  const cancel = { kind: "mission.cancelled", missionId };
+  const restore = { kind: "mission.restored", missionId };
+  const task = { kind: "task.restored", missionId };
+  const obsolete = { kind: "task.cancelled", missionId, payload: { reason: "superseded" } };
+  assert.match(formatSelfHealEventSummary(restore) ?? "", /项目.*恢复/);
+  assert.match(formatSelfHealEventSummary(task) ?? "", /恢复.*子任务/);
+  assert.match(formatSelfHealEventSummary(obsolete) ?? "", /取代.*过期子任务/);
+  assert.equal(formatSelfHealEventSummary({ ...obsolete, payload: { reason: "manual" } }), null);
+  assert.deepEqual(collectMissionSelfHealSignals([cancel, task, obsolete]), {});
+  assert.equal(collectMissionSelfHealSignals([cancel, restore, task])[missionId]?.eventKind, restore.kind);
+  const latestSignal = classifySelfHealEvent(restore);
+  assert.equal(resolveExecutionHealthBadge({ missionState: "cancelled", latestSignal })?.kind, "self_healing");
+  assert.equal(resolveExecutionHealthBadge({ missionState: "cancelled", latestSignal, recentEvents: [restore, cancel] }), null);
+});
 let vite: ViteDevServer;
 let harness: SelfHealRenderHarness;
-
 before(async () => {
   vite = await createServer({
     root: consoleRoot,
@@ -117,11 +250,9 @@ before(async () => {
   });
   harness = (await vite.ssrLoadModule(virtualId)) as SelfHealRenderHarness;
 });
-
 after(async () => {
   await vite?.close();
 });
-
 test("1. tool-trace-format maps pi.team.*, pi.runtime.*, pi.brain.supplement, pi.diagnostics.recent and sanitizes secrets", () => {
   const expectedLabels: Readonly<Record<string, string>> = {
     "pi.team.dispatch": "派发本组任务",
@@ -138,17 +269,14 @@ test("1. tool-trace-format maps pi.team.*, pi.runtime.*, pi.brain.supplement, pi
     "pi.runtime.account_ops": "同渠道账号调度",
     "pi.diagnostics.recent": "查看近期诊断",
   };
-
   for (const [tool, label] of Object.entries(expectedLabels)) {
     assert.equal(formatToolDisplayName(tool), label);
     assert.equal(formatToolDetailText(tool), label);
     assert.equal(formatToolDetailText(`${tool} mission-1`), `${label} · mission-1`);
   }
-
   // Fallback prefix rules never leak raw English tool names
   assert.equal(formatToolDisplayName("pi.team.future_action"), "组长自助调度");
   assert.equal(formatToolDisplayName("pi.runtime.quota_check"), "运行时自省与调度");
-
   // Sensitive secrets in traces are redacted cleanly
   assert.equal(
     sanitizeTraceText("Bearer sk-secret123456789 token=abcdef123456 ok"),
@@ -158,7 +286,6 @@ test("1. tool-trace-format maps pi.team.*, pi.runtime.*, pi.brain.supplement, pi
     sanitizeTraceText("-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----"),
     "[已脱敏]",
   );
-
   const traces: readonly ToolTraceEntry[] = [{
     callId: "c-1",
     runId: "run-1" as RunId,
@@ -174,7 +301,6 @@ test("1. tool-trace-format maps pi.team.*, pi.runtime.*, pi.brain.supplement, pi
   const summary = summarizeToolTraces(traces);
   assert.equal(summary.headline, "正在组长重试子任务 · 第 1 步");
 });
-
 test("2. formatSelfHealEventSummary covers all self-heal and head-assisted events without jargon", () => {
   const cases: readonly {
     readonly event: { readonly kind: string; readonly payload?: unknown };
@@ -198,7 +324,6 @@ test("2. formatSelfHealEventSummary covers all self-heal and head-assisted event
     { event: { kind: "run.self_heal_exhausted" }, expectedKind: "owner_required", match: /需老板拍板/ },
     { event: { kind: "run.started" }, expectedKind: null, match: null },
   ];
-
   for (const item of cases) {
     const classified = classifySelfHealEvent(item.event);
     const summary = formatSelfHealEventSummary(item.event);
@@ -213,21 +338,17 @@ test("2. formatSelfHealEventSummary covers all self-heal and head-assisted event
       assert.doesNotMatch(summary, /missing_delivery|tool_spin|self_heal/i);
     }
   }
-
   // chat-format failure copy for missing_delivery & self_heal_exhausted
   assert.match(formatRunFailureText("missing_delivery"), /尚未提交正式交付/);
   assert.match(formatRunFailureText("self_heal_exhausted"), /需你拍板/);
 });
-
 test("3. resolveExecutionHealthBadge enforces strict priority and suppresses terminal false positives", () => {
   const selfHealSig = classifySelfHealEvent({ kind: "run.self_heal_scheduled", payload: { attempt: 1 } });
   const headSig = classifySelfHealEvent({ kind: "task.reopened" });
   const exhaustedSig = classifySelfHealEvent({ kind: "run.self_heal_exhausted" });
   assert.ok(selfHealSig && headSig && exhaustedSig);
-
   // Normal active mission -> null (no visual noise)
   assert.equal(resolveExecutionHealthBadge({ missionState: "active" }), null);
-
   // Head assisted alone -> 组长已自助推进 (neutral)
   const headBadge = resolveExecutionHealthBadge({
     missionState: "active",
@@ -237,7 +358,6 @@ test("3. resolveExecutionHealthBadge enforces strict priority and suppresses ter
     headBadge ? { kind: headBadge.kind, label: headBadge.label, tone: headBadge.tone } : null,
     { kind: "head_assisted", label: "组长已自助推进", tone: "neutral" },
   );
-
   // Self healing -> 自动自愈中 (accent)
   const healBadge = resolveExecutionHealthBadge({
     missionState: "active",
@@ -247,7 +367,6 @@ test("3. resolveExecutionHealthBadge enforces strict priority and suppresses ter
     healBadge ? { kind: healBadge.kind, label: healBadge.label, tone: healBadge.tone } : null,
     { kind: "self_healing", label: "自动自愈中", tone: "accent" },
   );
-
   // Owner escalated overrides self_healing & head_assisted -> 需老板拍板 (danger)
   const ownerBadge = resolveExecutionHealthBadge({
     missionState: "active",
@@ -258,7 +377,6 @@ test("3. resolveExecutionHealthBadge enforces strict priority and suppresses ter
     ownerBadge ? { kind: ownerBadge.kind, label: ownerBadge.label, tone: ownerBadge.tone } : null,
     { kind: "owner_required", label: "需老板拍板", tone: "danger" },
   );
-
   // Exhausted self-heal event also escalates to 需老板拍板
   const exhaustedBadge = resolveExecutionHealthBadge({
     missionState: "active",
@@ -382,9 +500,11 @@ test("4. host-projection, ChatMissionProgressCard, GlobalMissionsBoard, and Role
     skillCatalog: null, mcpExtensions: [], ruleBook: null, evolution: null, workerScenes: [],
     releasedSummaries: {}, artifacts: [], missionTrees: { [missionId]: tree },
     completedTrees: {}, messageResults: {},
-    recentEvents: [{ kind: "mission.ghost_wakeup", missionId, at: 2000 }],
+    recentEvents: [{ kind: "task.cancelled", missionId, payload: { reason: "superseded" } },
+      { kind: "mission.ghost_wakeup", missionId, at: 2000 }],
   });
   const healingNote = healingProj.missionNotes[missionId];
+  assert.match(healingNote?.latestUpdate ?? "", /取代.*过期子任务/);
   assert.equal(healingNote?.executionHealth?.kind, "self_healing");
   assert.equal(healingNote?.executionHealth?.label, "自动自愈中");
 

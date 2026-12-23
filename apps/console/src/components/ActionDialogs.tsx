@@ -1,6 +1,6 @@
 import { isImeEvent } from "../utils/ime.ts";
 import { useEffect, useRef, useState } from "react";
-import type { ApprovalId, ArtifactId, SegmentId } from "@pios/contracts";
+import type { ApprovalId, ArtifactId, MissionId, SegmentId } from "@pios/contracts";
 import type { ConsoleProjection } from "../api/types.ts";
 import type { ActiveModal } from "../state/useConsoleApp.ts";
 import { InlineConfirmCard } from "./ChatCards.tsx";
@@ -17,6 +17,7 @@ interface ActionDialogsProps {
   readonly onRespondApproval: (id: ApprovalId, approve: boolean, answer?: string) => void;
   readonly onRevise: (artifactId: ArtifactId, instructions: string) => void;
   readonly onPauseAll: () => void;
+  readonly onConfirmCancelMission?: ((missionId: MissionId) => void) | undefined;
   readonly onRenameTopic?: ((segmentId: SegmentId, title: string) => Promise<boolean>) | undefined;
   readonly onDeleteTopic?: ((segmentId: SegmentId) => Promise<boolean>) | undefined;
 }
@@ -33,6 +34,7 @@ export function ActionDialogs({
   onRespondApproval,
   onRevise,
   onPauseAll,
+  onConfirmCancelMission,
   onRenameTopic,
   onDeleteTopic,
 }: ActionDialogsProps) {
@@ -41,6 +43,7 @@ export function ActionDialogs({
   const [topicTitle, setTopicTitle] = useState(modal?.kind === "renameTopic" ? modal.currentTitle : "");
   const isGeneralModal = modal?.kind === "revise"
     || modal?.kind === "pauseAll"
+    || modal?.kind === "cancelMission"
     || modal?.kind === "renameTopic"
     || modal?.kind === "deleteTopic";
 
@@ -93,11 +96,13 @@ export function ActionDialogs({
     ? `让小组接着改 ${reviseArtifact?.title ?? "文件"}`
     : modal?.kind === "pauseAll"
       ? "暂停所有正在做的事？"
-      : modal?.kind === "renameTopic"
-        ? "重命名当前话题"
-        : modal?.kind === "deleteTopic"
-          ? `删除话题「${modal.title}」？`
-          : "";
+      : modal?.kind === "cancelMission"
+        ? `取消整个项目「${modal.title}」？`
+        : modal?.kind === "renameTopic"
+          ? "重命名当前话题"
+          : modal?.kind === "deleteTopic"
+            ? `删除话题「${modal.title}」？`
+            : "";
 
   const submitRenameTopic = async () => {
     if (modal?.kind !== "renameTopic" || !onRenameTopic || topicBusy || !topicTitle.trim()) return;
@@ -199,6 +204,10 @@ export function ActionDialogs({
               </>
             )}
 
+            {modal.kind === "cancelMission" && (
+              <CancelMissionDialogBody modal={modal} onDismiss={onCloseModal} onConfirm={onConfirmCancelMission} />
+            )}
+
             {modal.kind === "renameTopic" && (
               <>
                 <div className="dlg-body">
@@ -262,6 +271,33 @@ export function ActionDialogs({
           </>
         )}
       </dialog>
+    </>
+  );
+}
+
+export function CancelMissionDialogBody({ modal, onDismiss, onConfirm }: {
+  readonly modal: Extract<ActiveModal, { kind: "cancelMission" }>;
+  readonly onDismiss: () => void;
+  readonly onConfirm?: ((missionId: MissionId) => void) | undefined;
+}) {
+  return (
+    <>
+      <div className="dlg-body" data-cancel-mission-dialog={modal.missionId}>
+        <p style={{ margin: 0, lineHeight: 1.65 }}>
+          这将<strong>取消整个项目</strong>「{modal.title}」（并非取消单个子任务），项目下未完成步骤会一并停止。已产出的成品、任务树与历史记录会完整保留，后续仍可在项目列表中受控恢复。
+        </p>
+      </div>
+      <div className="dlg-foot">
+        <button type="button" className="btn" autoFocus onClick={onDismiss}>暂不取消</button>
+        <button
+          type="button"
+          className="btn btn-danger"
+          data-confirm-cancel-mission={modal.missionId}
+          onClick={() => onConfirm?.(modal.missionId)}
+        >
+          确认取消整个项目
+        </button>
+      </div>
     </>
   );
 }

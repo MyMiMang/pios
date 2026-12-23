@@ -172,6 +172,9 @@ export function OrcaSidebar({
     () => selectVisibleWorkItems(workProgress, dismissedWorkKeys),
     [workProgress, dismissedWorkKeys],
   );
+  const runningRuns = data.snapshot.running.filter(r => r.state === "running");
+  const runningMissionIds = new Set(runningRuns.map(r => r.missionId));
+  const liveRunIds = new Set(runningRuns.map(r => r.id));
   const crossTopicMissions = useMemo(() => {
     const listedMissionIds = new Set(
       visibleWork
@@ -408,11 +411,11 @@ export function OrcaSidebar({
                   </div>
                 );
               }
-              const paused = item.task.missionState === "paused" || item.task.phase.trim() === "已暂停";
+              const running = item.task.active === true && liveRunIds.has(item.task.runId);
               return (
                 <div key={key} className="orca-subtask" data-sidebar-subtask={key}>
                   <span className="orca-subtask-left">
-                    {paused ? <span className="dot muted" aria-hidden="true" /> : <span className="orca-ring-spin" aria-hidden="true" />}
+                    {running ? <span className="orca-ring-spin" aria-hidden="true" /> : <span className="dot muted" aria-hidden="true" />}
                     <span className="orca-subtask-name" title={item.task.title}>{item.task.title}</span>
                   </span>
                   <span className="tabular" style={{ fontSize: 10.5, color: "var(--text-tertiary)" }}>
@@ -426,6 +429,7 @@ export function OrcaSidebar({
               const dept = findMissionDepartment(data, m);
               const targetRole = dept?.specialists.find(s => s.status === "active") ?? dept?.head ?? null;
               const paused = m.controlState === "paused";
+              const running = m.controlState === "active" && runningMissionIds.has(m.id);
               return (
                 <button
                   key={`global-m-${m.id}`}
@@ -436,11 +440,11 @@ export function OrcaSidebar({
                   onClick={() => (targetRole ? onSelectRole(targetRole.id) : onSelectMain())}
                 >
                   <span className="orca-subtask-left">
-                    {paused ? <span className="dot muted" aria-hidden="true" /> : <span className="orca-ring-spin" aria-hidden="true" />}
+                    {running ? <span className="orca-ring-spin" aria-hidden="true" /> : <span className="dot muted" aria-hidden="true" />}
                     <span className="orca-subtask-name">{m.title}</span>
                   </span>
                   <span className="orca-subtask-badge">
-                    {paused ? "已暂停" : (dept?.name ?? "进行中")}
+                    {paused ? "已暂停" : running ? (dept?.name ?? "进行中") : "未结项"}
                   </span>
                 </button>
               );

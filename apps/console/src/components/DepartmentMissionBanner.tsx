@@ -22,9 +22,9 @@ interface MissionMemberPill {
   readonly tone: "working" | "review" | "done" | "warn" | "muted";
 }
 
-function missionControlMeta(state: Mission["controlState"]): { readonly label: string; readonly tone: string } {
+function missionControlMeta(state: Mission["controlState"], hasRunning: boolean): { readonly label: string; readonly tone: string } {
   switch (state) {
-    case "active": return { label: "推进中", tone: "tag-accent" };
+    case "active": return hasRunning ? { label: "推进中", tone: "tag-accent" } : { label: "未结项", tone: "" };
     case "pausing": return { label: "正在停下", tone: "tag-warn" };
     case "paused": return { label: "已暂停", tone: "tag-warn" };
     case "completed": return { label: "已完成", tone: "tag-ok" };
@@ -36,12 +36,14 @@ function taskStatusMeta(
   task: Task,
   running: readonly Run[],
 ): { readonly label: string; readonly tone: MissionMemberPill["tone"] } {
+  if (task.state === "cancelled") return { label: "已取消", tone: "muted" };
   const liveRun = running.find(
-    r => (r.target.kind === "task" && r.target.taskId === task.id) || r.roleId === task.effectiveOwnerRoleId,
+    r => r.target.kind === "task" && r.target.taskId === task.id,
   );
   if (liveRun?.state === "waiting_approval") return { label: "待确认", tone: "warn" };
   if (liveRun?.state === "draining") return { label: "停下中", tone: "warn" };
-  if (liveRun && (liveRun.state === "running" || liveRun.state === "queued")) {
+  if (liveRun?.state === "queued") return { label: "排队中", tone: "working" };
+  if (liveRun?.state === "running") {
     return { label: "执行中", tone: "working" };
   }
   switch (task.state) {
@@ -51,7 +53,6 @@ function taskStatusMeta(
     case "returned": return { label: "返工中", tone: "warn" };
     case "passed": return { label: "已完成", tone: "done" };
     case "failed": return { label: "需处理", tone: "warn" };
-    case "cancelled": return { label: "已取消", tone: "muted" };
   }
 }
 
@@ -106,8 +107,10 @@ function buildMemberPills(
 
   const rawTasks = (tree?.tasks ?? snapshot.tasks.filter(t => t.missionId === mission.id))
     .filter(t => t.departmentId === department.id);
-  const specialistTasks = rawTasks.filter(t => t.depth === 2);
-  const chosenTasks = specialistTasks.length > 0 ? specialistTasks : rawTasks;
+  const currentTasks = mission.controlState === "active" && rawTasks.some(t => t.state !== "cancelled")
+    ? rawTasks.filter(t => t.state !== "cancelled") : rawTasks;
+  const specialistTasks = currentTasks.filter(t => t.depth === 2);
+  const chosenTasks = specialistTasks.length > 0 ? specialistTasks : currentTasks;
 
   const pills: MissionMemberPill[] = chosenTasks.map(task => {
     const st = taskStatusMeta(task, snapshot.running);
@@ -158,7 +161,8 @@ export function DepartmentMissionBanner({
     >
       {missions.map(mission => {
         const tree = missionTrees[mission.id] ?? completedMissionTrees[mission.id];
-        const meta = missionControlMeta(mission.controlState);
+        const hasRunning = snapshot.running.some(r => r.missionId === mission.id && r.state === "running");
+        const meta = missionControlMeta(mission.controlState, hasRunning);
         const pills = buildMemberPills(mission, department, snapshot, tree);
         return (
           <div key={mission.id} className="dept-mission-row" data-dept-mission-id={mission.id}>

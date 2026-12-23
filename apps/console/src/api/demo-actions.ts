@@ -1,6 +1,6 @@
 import type {
   ArtifactId, ArtifactSummary, DepartmentId, DepartmentView, Id,
-  Mission, MissionId, ModelPick, RoleId, RoleView, RunId, VersionId,
+  Mission, MissionId, ModelPick, RoleId, RoleView, RunId, Task, TaskId, VersionId,
 } from "@pios/contracts";
 import { formatModelWithThinking } from "./catalog.ts";
 import type { ConsoleProjection, SpecialistScene } from "./types.ts";
@@ -8,6 +8,7 @@ import type { ConsoleProjection, SpecialistScene } from "./types.ts";
 export interface DemoActionContext {
   readonly nextId: (prefix: string) => string;
   readonly nowHHMM: () => string;
+  readonly cancelledTaskStates: Map<MissionId, ReadonlyMap<TaskId, Task["state"]>>;
   readonly prevStatusLabels: Map<string, string>;
 }
 
@@ -340,5 +341,106 @@ export function applyResumeMission(
       },
     },
     scenes: nextScenes,
+  };
+}
+
+export function applyCancelMission(
+  state: ConsoleProjection,
+  ctx: DemoActionContext,
+  missionId: MissionId,
+): ConsoleProjection {
+  const target = state.snapshot.missions.find(m => m.id === missionId);
+  if (!target || target.controlState === "completed" || target.controlState === "cancelled") return state;
+  const cancelledMission: Mission = {
+    ...target, controlState: "cancelled", epoch: target.epoch + 1, rev: target.rev + 1,
+  };
+  const prevTree = state.missionTrees[missionId];
+  const nextTrees = { ...state.missionTrees };
+  delete nextTrees[missionId];
+  const nextCompletedTrees = { ...(state.completedMissionTrees ?? {}) };
+  const cascade = new Map((prevTree?.tasks ?? state.snapshot.tasks.filter(t => t.missionId === missionId))
+    .filter(t => t.state !== "passed" && t.state !== "cancelled").map(t => [t.id, t.state]));
+  ctx.cancelledTaskStates.set(missionId, cascade);
+  const cancelTask = (task: Task): Task => cascade.has(task.id) ? { ...task, state: "cancelled" } : task;
+  if (prevTree) {
+    nextCompletedTrees[missionId] = {
+      ...prevTree,
+      root: cancelledMission,
+      tasks: prevTree.tasks.map(cancelTask),
+    };
+  }
+  const prevCompleted = (state.snapshot.completedMissions ?? []).filter(m => m.id !== missionId);
+  return {
+    ...state,
+    snapshot: {
+      ...state.snapshot,
+      missions: state.snapshot.missions.filter(m => m.id !== missionId),
+      completedMissions: [cancelledMission, ...prevCompleted],
+      tasks: state.snapshot.tasks.map(cancelTask),
+    },
+    missionTrees: nextTrees,
+    completedMissionTrees: nextCompletedTrees,
+    missionNotes: {
+      ...state.missionNotes,
+      [missionId]: {
+        missionId,
+        latestUpdate: "这件事已取消。",
+        updatedAt: ctx.nowHHMM(),
+        gmSnapshotLabel: state.missionNotes[missionId]?.gmSnapshotLabel ?? "",
+      },
+    },
+  };
+}
+
+export function applyRestoreMission(
+  state: ConsoleProjection,
+  ctx: DemoActionContext,
+  missionId: MissionId,
+  note?: string,
+): ConsoleProjection {
+  const target = state.snapshot.completedMissions?.find(m => m.id === missionId)
+    ?? state.snapshot.missions.find(m => m.id === missionId);
+  if (!target || target.controlState !== "cancelled") return state;
+  const restoredMission: Mission = {
+    ...target, controlState: "active", epoch: target.epoch + 1, rev: target.rev + 1,
+  };
+  const prevTree = state.completedMissionTrees?.[missionId] ?? state.missionTrees[missionId];
+  const nextCompletedTrees = { ...(state.completedMissionTrees ?? {}) };
+  delete nextCompletedTrees[missionId];
+  const nextTrees = { ...state.missionTrees };
+  const cascade = ctx.cancelledTaskStates.get(missionId);
+  ctx.cancelledTaskStates.delete(missionId);
+  const restoreTask = (task: Task): Task => {
+    const previous = cascade?.get(task.id);
+    if (task.state !== "cancelled" || !previous) return task;
+    return { ...task, state: previous === "running" ? "queued" : previous };
+  };
+  if (prevTree) {
+    nextTrees[missionId] = {
+      ...prevTree,
+      root: restoredMission,
+      tasks: prevTree.tasks.map(restoreTask),
+    };
+  }
+  const restActive = state.snapshot.missions.filter(m => m.id !== missionId);
+  return {
+    ...state,
+    snapshot: {
+      ...state.snapshot,
+      missions: [...restActive, restoredMission],
+      completedMissions: (state.snapshot.completedMissions ?? []).filter(m => m.id !== missionId),
+      tasks: state.snapshot.tasks.map(restoreTask),
+    },
+    missionTrees: nextTrees,
+    completedMissionTrees: nextCompletedTrees,
+    missionNotes: {
+      ...state.missionNotes,
+      [missionId]: {
+        missionId,
+        latestUpdate: note?.trim() ? `已恢复项目：${note.trim()}` : "项目已从误取消中恢复，正重新衔接推进。",
+        updatedAt: ctx.nowHHMM(),
+        gmSnapshotLabel: state.missionNotes[missionId]?.gmSnapshotLabel ?? "",
+      },
+    },
   };
 }
