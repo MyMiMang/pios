@@ -162,6 +162,7 @@ export function SettingsModelsPanel({
           <UnifiedAccountQuotaList
             runtimeView={runtimeView}
             cliStatus={cliStatus}
+            scope="api-only"
             refreshing={actions.quotaRefreshing}
             busyKey={actions.cliBusyKey}
             onRefresh={actions.refreshRuntimeQuota}

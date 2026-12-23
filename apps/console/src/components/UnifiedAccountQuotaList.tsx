@@ -1,6 +1,4 @@
-import {
-  isCliKind, type AccountCooldownReason, type CliStatus, type RuntimeView,
-} from "@pios/contracts";
+import { isCliKind, type ChannelKind, type CliStatus, type RuntimeView } from "@pios/contracts";
 import { channelName } from "../api/catalog.ts";
 import {
   QUOTA_SOURCE_LABELS as SOURCE_LABELS,
@@ -8,29 +6,32 @@ import {
   resolveAccountUnifiedQuota,
 } from "../api/quota-format.ts";
 import {
-  formatBalanceText, formatQuotaResetTime, formatQuotaTime, quotaTone,
+  formatBalanceText, formatCooldownLine, formatQuotaResetTime, formatQuotaTime,
+  formatShortCooldown, quotaTone,
 } from "./CliAccountQuotaBar.tsx";
 
 export { resolveAccountUnifiedQuota };
-
-const COOLDOWN_LABELS: Readonly<Record<AccountCooldownReason, string>> = {
-  quota_exhausted: "额度耗尽冷却",
-  rate_limited: "限流冷却",
-  upstream_unavailable: "上游异常冷却",
-};
 
 const GROUP_LABELS: Readonly<Record<string, string>> = {
   "Gemini Models": "Gemini",
   "Claude and GPT models": "Claude / GPT",
 };
 
-function formatCooldownLine(until: number, reason: AccountCooldownReason | null, now: number): string {
-  const label = reason ? COOLDOWN_LABELS[reason] : "临时冷却";
-  const remainMin = Math.max(1, Math.ceil((until - now) / 60_000));
-  const d = new Date(until);
-  const hh = String(d.getHours()).padStart(2, "0");
-  const mm = String(d.getMinutes()).padStart(2, "0");
-  return `${label} · 预计 ${hh}:${mm}（约 ${remainMin} 分钟后）恢复尝试`;
+type AccountItem = RuntimeView["accounts"][number];
+
+function deriveAccountView(acc: AccountItem, kind: ChannelKind, cliStatus: CliStatus | null, now: number) {
+  const cliAcc = isCliKind(kind) ? cliStatus?.[kind]?.accounts[`${acc.channel}:${acc.id}`] : undefined;
+  const quota = resolveAccountUnifiedQuota(acc, kind, cliStatus);
+  const stateMeta = STATE_META[quota.state];
+  const identity = acc.identity?.trim() || cliAcc?.identity?.trim() || null;
+  const displayName = identity ?? acc.id;
+  const balanceText = quota.balance ? formatBalanceText(quota.balance) : null;
+  const balanceSub = quota.balance?.toppedUp != null && quota.balance?.granted != null
+    ? `充值 ${quota.balance.toppedUp.toFixed(2)} · 赠金 ${quota.balance.granted.toFixed(2)}`
+    : null;
+  const reasonText = quota.reason?.trim() || (quota.state !== "available" ? stateMeta.fallbackReason : "");
+  const isCooling = acc.cooldownUntil !== null && acc.cooldownUntil > now;
+  return { quota, stateMeta, identity, displayName, balanceText, balanceSub, reasonText, isCooling };
 }
 
 function RefreshGlyph({ spinning }: { readonly spinning: boolean }) {
@@ -57,6 +58,7 @@ export interface UnifiedAccountQuotaListProps {
   readonly runtimeView: RuntimeView;
   readonly cliStatus: CliStatus | null;
   readonly channelId?: string | undefined;
+  readonly scope?: "all" | "api-only" | undefined;
   readonly compact?: boolean | undefined;
   readonly refreshing?: boolean | undefined;
   readonly busyKey?: string | null | undefined;
@@ -67,15 +69,20 @@ export function UnifiedAccountQuotaList({
   runtimeView,
   cliStatus,
   channelId,
+  scope = "all",
   compact = false,
   refreshing = false,
   busyKey = null,
   onRefresh,
 }: UnifiedAccountQuotaListProps) {
   const now = Date.now();
-  const channels = channelId
+  const isApiOnly = scope === "api-only";
+  const baseChannels = channelId
     ? runtimeView.channels.filter(c => c.id === channelId)
     : runtimeView.channels;
+  const channels = isApiOnly
+    ? baseChannels.filter(c => !isCliKind(c.kind))
+    : baseChannels;
 
   const grouped = channels
     .map(ch => {
@@ -87,8 +94,14 @@ export function UnifiedAccountQuotaList({
     })
     .filter(item => item.accounts.length > 0);
 
-  if (grouped.length === 0) return null;
+  if (grouped.length === 0 && (!isApiOnly || compact)) return null;
 
+  const cliChannelIds = isApiOnly
+    ? new Set(runtimeView.channels.filter(c => isCliKind(c.kind)).map(c => c.id))
+    : null;
+  const cliAccountCount = cliChannelIds
+    ? runtimeView.accounts.filter(a => cliChannelIds.has(a.channel)).length
+    : 0;
   const totalAccounts = grouped.reduce((sum, g) => sum + g.accounts.length, 0);
   const spinningAll = refreshing && (!busyKey || busyKey === "quota:all:all");
 
@@ -100,18 +113,25 @@ export function UnifiedAccountQuotaList({
     return false;
   };
 
+  const apiHeaderSummary = grouped.length > 0
+    ? `${grouped.length} 个 API 渠道 · ${totalAccounts} 账号${cliAccountCount > 0 ? ` · 官方订阅 ${cliAccountCount} 账号见下方` : ""}`
+    : cliAccountCount > 0
+      ? `已配置 ${cliAccountCount} 个官方订阅账号 · 在下方卡片管理与切主号`
+      : "暂无 API 渠道账号 · 可在下方管理官方订阅账号";
+
   return (
     <section
-      className={compact ? "uql-inline" : "uql-surface"}
+      className={compact ? "uql-inline" : `uql-surface${isApiOnly ? " is-api-summary" : ""}`}
       data-unified-quota-list={channelId ?? "all"}
-      aria-label="多账号健康与额度状态"
+      data-quota-scope={scope}
+      aria-label={isApiOnly ? "API 渠道余额与刷新" : "多账号健康与额度状态"}
     >
       {!compact && (
         <div className="uql-header">
           <div className="uql-header-title">
-            <h2>账号健康与实时额度</h2>
+            <h2>{isApiOnly ? "API 余额摘要" : "账号健康与实时额度"}</h2>
             <span className="uql-header-count tabular">
-              {grouped.length} 渠道 · {totalAccounts} 账号
+              {isApiOnly ? apiHeaderSummary : `${grouped.length} 渠道 · ${totalAccounts} 账号`}
             </span>
           </div>
           {onRefresh && (
@@ -129,7 +149,88 @@ export function UnifiedAccountQuotaList({
         </div>
       )}
 
-      <div className="uql-channel-list">
+      {isApiOnly && !compact ? (
+        grouped.length > 0 && (
+          <div className="uql-summary-list">
+            {grouped.map(({ channel, accounts }) => (
+              <div key={channel.id} className="uql-summary-row" data-quota-channel={channel.id}>
+                <div className="uql-summary-ch">
+                  <span className="uql-channel-name">{channelName(runtimeView, channel.id)}</span>
+                </div>
+                <div className="uql-summary-accounts">
+                  {accounts.map(({ acc, order }) => {
+                    const { quota, stateMeta, displayName, balanceText, balanceSub, reasonText, isCooling } =
+                      deriveAccountView(acc, channel.kind, cliStatus, now);
+                    const compactMetrics = quota.groups
+                      .flatMap(g => g.buckets)
+                      .filter(b => b.remainingPercent !== null && Number.isFinite(b.remainingPercent))
+                      .slice(0, 2)
+                      .map(b => `${b.label} ${Math.max(0, Math.min(100, Math.round(b.remainingPercent!)))}%`)
+                      .join(" · ");
+                    const showReason = Boolean(
+                      reasonText && (
+                        quota.state === "exhausted"
+                        || quota.state === "probe_failed"
+                        || (!isCooling && !balanceText && !compactMetrics)
+                      ),
+                    );
+                    const accKey = `${acc.channel}:${acc.id}`;
+                    return (
+                      <span
+                        key={accKey}
+                        className="uql-summary-acc"
+                        data-quota-account={accKey}
+                        data-quota-state={quota.state}
+                        title={reasonText || balanceSub || undefined}
+                      >
+                        {accounts.length > 1 && <span className="uql-order tabular">#{order}</span>}
+                        <span className="uql-summary-acc-name">{displayName}</span>
+                        <span className={`uql-state-pill is-${stateMeta.tone}`}>{stateMeta.label}</span>
+                        {balanceText && (
+                          <strong
+                            className="uql-balance-amount tabular"
+                            data-quota-balance={accKey}
+                            title={balanceSub ?? undefined}
+                          >
+                            {balanceText}
+                          </strong>
+                        )}
+                        {!balanceText && compactMetrics && (
+                          <span className="uql-summary-metric tabular">{compactMetrics}</span>
+                        )}
+                        {isCooling && acc.cooldownUntil !== null && (
+                          <span className="uql-summary-cool tabular" data-quota-cooldown={accKey}>
+                            {formatShortCooldown(acc.cooldownUntil, acc.cooldownReason, now)}
+                          </span>
+                        )}
+                        {showReason && (
+                          <span className={`uql-summary-note is-${stateMeta.tone}`} data-quota-reason={accKey}>
+                            {reasonText}
+                          </span>
+                        )}
+                      </span>
+                    );
+                  })}
+                </div>
+                {onRefresh && (
+                  <button
+                    type="button"
+                    className="uql-icon-btn"
+                    data-quota-refresh-btn={channel.id}
+                    disabled={refreshing}
+                    aria-label={`实测刷新 ${channelName(runtimeView, channel.id)}`}
+                    title="实测刷新当前渠道全部账号"
+                    onClick={() => void onRefresh(channel.id)}
+                  >
+                    <RefreshGlyph spinning={isSpinningScope(channel.id)} />
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        )
+      ) : (
+        <div className="uql-channel-list">
         {grouped.map(({ channel, accounts }) => {
           const isCli = isCliKind(channel.kind);
           const failoverOn = runtimeView.failover[channel.id] !== false;
@@ -166,20 +267,13 @@ export function UnifiedAccountQuotaList({
 
               <div className="uql-rows">
                 {accounts.map(({ acc, order }) => {
-                  const cliAcc = isCliKind(channel.kind)
-                    ? cliStatus?.[channel.kind]?.accounts[`${acc.channel}:${acc.id}`]
-                    : undefined;
-                  const quota = resolveAccountUnifiedQuota(acc, channel.kind, cliStatus);
-                  const stateMeta = STATE_META[quota.state];
-                  const identity = acc.identity?.trim() || cliAcc?.identity?.trim() || null;
-                  const displayName = identity ?? acc.id;
+                  const {
+                    quota, stateMeta, identity, displayName, balanceText, balanceSub, reasonText, isCooling,
+                  } = deriveAccountView(acc, channel.kind, cliStatus, now);
                   const showAlias = Boolean(identity && acc.id !== identity && acc.id !== "main");
-                  const reasonText = quota.reason?.trim() || (quota.state !== "available" ? stateMeta.fallbackReason : "");
-                  const isCooling = acc.cooldownUntil !== null && acc.cooldownUntil > now;
                   const accSpinning = isSpinningScope(acc.channel, acc.id);
                   const sourceText = SOURCE_LABELS[quota.source];
                   const timeText = formatQuotaTime(quota.fetchedAt);
-                  const balanceText = quota.balance ? formatBalanceText(quota.balance) : null;
                   const flatBuckets = quota.groups.flatMap(g =>
                     g.buckets.map(b => ({
                       key: `${g.name}:${b.id}`,
@@ -228,11 +322,7 @@ export function UnifiedAccountQuotaList({
                         <div className="uql-balance-line tabular" data-quota-balance={`${acc.channel}:${acc.id}`}>
                           <span className="uql-balance-label">{quota.balance?.label?.trim() || "账户余额"}</span>
                           <strong className="uql-balance-amount">{balanceText}</strong>
-                          {quota.balance?.toppedUp != null && quota.balance?.granted != null && (
-                            <span className="uql-balance-sub">
-                              充值 {quota.balance.toppedUp.toFixed(2)} · 赠金 {quota.balance.granted.toFixed(2)}
-                            </span>
-                          )}
+                          {balanceSub && <span className="uql-balance-sub">{balanceSub}</span>}
                         </div>
                       )}
 
@@ -297,7 +387,8 @@ export function UnifiedAccountQuotaList({
             </div>
           );
         })}
-      </div>
+        </div>
+      )}
     </section>
   );
 }

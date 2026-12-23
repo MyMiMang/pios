@@ -1,4 +1,8 @@
-import type { AccountBalance, CliAccountQuota, CliQuotaWindow, UnifiedAccountQuota, UnifiedQuotaGroup } from "@pios/contracts";
+import type {
+  AccountBalance, AccountCooldownReason, CliAccountQuota, CliQuotaWindow,
+  UnifiedAccountQuota, UnifiedQuotaGroup,
+} from "@pios/contracts";
+import { QUOTA_STATE_META } from "../api/quota-format.ts";
 
 const GROUP_LABELS: Readonly<Record<string, string>> = {
   "Gemini Models": "Gemini 系列",
@@ -12,14 +16,26 @@ const WINDOW_LABELS: Readonly<Record<CliQuotaWindow, string>> = {
   other: "当前窗口",
 };
 
-const UNIFIED_STATE_FALLBACKS: Readonly<Record<UnifiedAccountQuota["state"], string>> = {
-  available: "",
-  exhausted: "额度已耗尽，等待服务商重置",
-  probe_failed: "额度探测失败，请检查代理或登录态",
-  unsupported: "当前渠道暂不支持官方额度查询",
-  logged_out: "尚未登录，登录后可探测额度",
-  unchecked: "尚未实测，点击刷新获取最新额度",
+const COOLDOWN_LABELS: Readonly<Record<AccountCooldownReason, string>> = {
+  quota_exhausted: "额度耗尽冷却",
+  rate_limited: "限流冷却",
+  upstream_unavailable: "上游异常冷却",
 };
+
+export function formatCooldownLine(until: number, reason: AccountCooldownReason | null, now: number): string {
+  const label = reason ? COOLDOWN_LABELS[reason] : "临时冷却";
+  const remainMin = Math.max(1, Math.ceil((until - now) / 60_000));
+  const d = new Date(until);
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  return `${label} · 预计 ${hh}:${mm}（约 ${remainMin} 分钟后）恢复尝试`;
+}
+
+export function formatShortCooldown(until: number, reason: AccountCooldownReason | null, now: number): string {
+  const label = reason ? COOLDOWN_LABELS[reason] : "临时冷却";
+  const remainMin = Math.max(1, Math.ceil((until - now) / 60_000));
+  return `${label} · 约 ${remainMin} 分后恢复`;
+}
 
 function formatGroupName(name: string): string {
   const trimmed = name.trim();
@@ -71,20 +87,22 @@ interface CliAccountQuotaBarProps {
   readonly accKey: string;
   readonly quota?: CliAccountQuota | UnifiedAccountQuota | null | undefined;
   readonly unifiedQuota?: UnifiedAccountQuota | null | undefined;
+  readonly cooldownLine?: string | null | undefined;
 }
 
-export function CliAccountQuotaBar({ accKey, quota, unifiedQuota }: CliAccountQuotaBarProps) {
+export function CliAccountQuotaBar({ accKey, quota, unifiedQuota, cooldownLine }: CliAccountQuotaBarProps) {
   const effectiveUnified = unifiedQuota ?? (quota && isUnifiedQuota(quota) ? quota : null);
   const groups: readonly UnifiedQuotaGroup[] = effectiveUnified
     ? effectiveUnified.groups
     : (quota && !isUnifiedQuota(quota) ? quota.groups : []);
 
   const balance = effectiveUnified?.balance ?? null;
+  const stateMeta = effectiveUnified ? QUOTA_STATE_META[effectiveUnified.state] : null;
   const reason = effectiveUnified
-    ? (effectiveUnified.reason?.trim() || UNIFIED_STATE_FALLBACKS[effectiveUnified.state])
+    ? (effectiveUnified.reason?.trim() || (effectiveUnified.state !== "available" ? stateMeta!.fallbackReason : ""))
     : "";
 
-  if (groups.length === 0 && !balance && !reason) return null;
+  if (groups.length === 0 && !balance && !reason && !cooldownLine) return null;
   const showGroupHeading = groups.length > 1;
 
   return (
@@ -94,7 +112,7 @@ export function CliAccountQuotaBar({ accKey, quota, unifiedQuota }: CliAccountQu
       data-cli-quota-state={effectiveUnified?.state ?? "available"}
     >
       {balance && (
-        <div className="uql-balance-line tabular">
+        <div className="cli-quota-balance tabular">
           <span className="uql-balance-label">{balance.label?.trim() || "可用余额"}</span>
           <strong className="uql-balance-amount">{formatBalanceText(balance)}</strong>
         </div>
@@ -146,11 +164,18 @@ export function CliAccountQuotaBar({ accKey, quota, unifiedQuota }: CliAccountQu
         );
       })}
 
-      {reason && (
-        <div
-          className={`uql-reason is-${effectiveUnified?.state === "exhausted" || effectiveUnified?.state === "probe_failed" ? "danger" : effectiveUnified?.state === "logged_out" ? "warn" : "muted"}`}
-        >
-          {reason}
+      {reason && stateMeta && (
+        <div className={`cli-quota-reason is-${stateMeta.tone}`} data-cli-quota-reason={accKey}>
+          {effectiveUnified && effectiveUnified.state !== "available" && (
+            <span className={`uql-state-pill is-${stateMeta.tone}`}>{stateMeta.label}</span>
+          )}
+          <span>{reason}</span>
+        </div>
+      )}
+
+      {cooldownLine && (
+        <div className="cli-quota-cooldown tabular" data-cli-cooldown={accKey}>
+          {cooldownLine}
         </div>
       )}
     </div>

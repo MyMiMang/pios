@@ -48,76 +48,29 @@ const noop = () => {};
 const noopAsync = async () => false;
 
 const dummyPiSession = {
-  segments: [],
-  activeSegmentId: null,
-  segmentBusy: false,
-  exportPreview: null,
-  exportBusy: false,
-  refreshSegments: async () => [],
-  createNewTopic: async () => null,
-  switchTopic: noopAsync,
-  renameTopic: noopAsync,
-  deleteTopic: noopAsync,
-  exportCurrentSession: async () => null,
-  clearExportPreview: noop,
-  closeExportPreview: noop,
+  segments: [], activeSegmentId: null, segmentBusy: false, exportPreview: null, exportBusy: false,
+  refreshSegments: async () => [], createNewTopic: async () => null, switchTopic: noopAsync,
+  renameTopic: noopAsync, deleteTopic: noopAsync, exportCurrentSession: async () => null,
+  clearExportPreview: noop, closeExportPreview: noop,
 };
 
 const dummyModelActions = {
-  busyKey: null,
-  quotaRefreshing: false,
-  proxyTestingId: null,
-  proxyTestResults: {},
-  channelTestingId: null,
-  channelTestResults: {},
-  discovering: false,
-  discovered: [],
-  cliActionKey: null,
-  cliNotices: {},
-  addProxy: noopAsync,
-  removeProxy: noopAsync,
-  testProxy: noopAsync,
-  addApiChannel: noopAsync,
-  updateApiChannel: noopAsync,
-  removeApiChannel: noopAsync,
-  testApiChannel: noopAsync,
-  discoverApiModels: async () => [],
-  clearDiscovered: noop,
-  addApiAccount: noopAsync,
-  selectAccount: noopAsync,
-  removeAccount: noopAsync,
-  toggleFailover: noopAsync,
-  clearCooldown: noopAsync,
-  updateAllowedModels: noopAsync,
-  refreshRuntimeQuota: noopAsync,
-  refreshCliStatus: noopAsync,
-  installCli: noopAsync,
-  upgradeCli: noopAsync,
-  loginCli: noopAsync,
-  logoutCli: noopAsync,
-  checkCliAccount: noopAsync,
-  addCliAccount: noopAsync,
+  busyKey: null, cliBusyKey: null, quotaRefreshing: false, proxyTestingId: null, proxyTestResults: {},
+  channelTestingId: null, channelTestResults: {}, discovering: false, discovered: [], cliActionKey: null,
+  cliNotices: {}, addProxy: noopAsync, removeProxy: noopAsync, testProxy: noopAsync,
+  addApiChannel: noopAsync, updateApiChannel: noopAsync, removeApiChannel: noopAsync, testApiChannel: noopAsync,
+  discoverApiModels: async () => [], clearDiscovered: noop, addApiAccount: noopAsync, selectAccount: noopAsync,
+  removeAccount: noopAsync, toggleFailover: noopAsync, clearCooldown: noopAsync, updateAllowedModels: noopAsync,
+  refreshRuntimeQuota: noopAsync, refreshCliStatus: noopAsync, installCli: noopAsync, upgradeCli: noopAsync,
+  loginCli: noopAsync, logoutCli: noopAsync, checkCliAccount: noopAsync, addCliAccount: noopAsync,
 };
 
 const dummyPhase3 = {
-  routines: [],
-  routinesBusy: false,
-  extChannels: [],
-  extChannelsBusy: false,
-  reflectBusy: false,
-  evolutionEffects: [],
-  refreshRoutines: async () => [],
-  createRoutine: noopAsync,
-  toggleRoutine: noopAsync,
-  runRoutineNow: noopAsync,
-  deleteRoutine: noopAsync,
-  refreshExtChannels: async () => [],
-  saveExtChannel: noopAsync,
-  toggleExtChannel: noopAsync,
-  testExtChannel: noopAsync,
-  deleteExtChannel: noopAsync,
-  refreshEvolutionEffects: async () => [],
-  runEvolutionReflect: noopAsync,
+  routines: [], routinesBusy: false, extChannels: [], extChannelsBusy: false, reflectBusy: false,
+  evolutionEffects: [], refreshRoutines: async () => [], createRoutine: noopAsync, toggleRoutine: noopAsync,
+  runRoutineNow: noopAsync, deleteRoutine: noopAsync, refreshExtChannels: async () => [],
+  saveExtChannel: noopAsync, toggleExtChannel: noopAsync, testExtChannel: noopAsync,
+  deleteExtChannel: noopAsync, refreshEvolutionEffects: async () => [], runEvolutionReflect: noopAsync,
 };
 
 export const renderUnifiedQuotaList = (props) =>
@@ -128,62 +81,29 @@ export const renderCliAccountQuotaBar = (props) =>
 
 export const renderSidebar = (props) =>
   renderToStaticMarkup(createElement(OrcaSidebar, {
-    open: true,
-    channels: CHANNEL_CATALOG,
-    piSession: dummyPiSession,
-    workProgress: [],
-    dismissedWorkKeys: new Set(),
-    activeTabId: "main",
-    resolvedTheme: "dark",
-    pendingCount: 0,
-    routinesCount: 0,
-    pendingLearnCount: 0,
-    quotaRefreshing: false,
-    onSelectMain: noop,
-    onSelectBrain: noop,
-    onSelectRole: noop,
-    onOpenPending: noop,
-    onOpenAutomation: noop,
-    onOpenGrowth: noop,
-    onOpenFiles: noop,
-    onOpenCreateDept: noop,
-    onCancelAsyncTask: async () => {},
-    onToggleTheme: noop,
-    onOpenSettings: noop,
-    onRefreshQuota: noop,
-    ...props,
+    open: true, channels: CHANNEL_CATALOG, piSession: dummyPiSession, workProgress: [],
+    dismissedWorkKeys: new Set(), activeTabId: "main", resolvedTheme: "dark", pendingCount: 0,
+    routinesCount: 0, pendingLearnCount: 0, quotaRefreshing: false, onSelectMain: noop, onSelectBrain: noop,
+    onSelectRole: noop, onOpenPending: noop, onOpenAutomation: noop, onOpenGrowth: noop, onOpenFiles: noop,
+    onOpenCreateDept: noop, onCancelAsyncTask: async () => {}, onToggleTheme: noop, onOpenSettings: noop,
+    onRefreshQuota: noop, ...props,
   }));
 
 export const renderShowcaseBanner = (props) =>
-  renderToStaticMarkup(createElement(ArtifactShowcaseBanner, {
-    onSelectArtifact: noop,
-    ...props,
-  }));
+  renderToStaticMarkup(createElement(ArtifactShowcaseBanner, { onSelectArtifact: noop, ...props }));
 
 export const renderCockpitStrip = (props) =>
-  renderToStaticMarkup(createElement(OrganizationCockpitStrip, {
-    onSelectRole: noop,
-    ...props,
-  }));
+  renderToStaticMarkup(createElement(OrganizationCockpitStrip, { onSelectRole: noop, ...props }));
 
 export const renderGlobalMissions = (props) =>
   renderToStaticMarkup(createElement(GlobalMissionsBoard, {
-    isDemo: true,
-    onSelectRole: noop,
-    onPauseMission: noop,
-    onResumeMission: noop,
-    onCancelMission: noop,
-    onGoFiles: noop,
-    ...props,
+    isDemo: true, onSelectRole: noop, onPauseMission: noop, onResumeMission: noop,
+    onCancelMission: noop, onGoFiles: noop, ...props,
   }));
 
 export const renderSettingsModels = (props) =>
   renderToStaticMarkup(createElement(SettingsModelsPanel, {
-    subTab: "accounts",
-    onChangeSubTab: noop,
-    actions: dummyModelActions,
-    phase3: dummyPhase3,
-    ...props,
+    subTab: "accounts", onChangeSubTab: noop, actions: dummyModelActions, phase3: dummyPhase3, ...props,
   }));
 
 export const runDemoTransportQuotaRefresh = async (channel, accountId) => {
@@ -309,7 +229,7 @@ test("UnifiedAccountQuotaList renders all 6 explicit quota states, balance, rese
   assert.doesNotMatch(html, />100%</);
 });
 
-test("UnifiedAccountQuotaList shows GPU spinning state on targeted refresh and SettingsModelsPanel wires accounts tab", () => {
+test("UnifiedAccountQuotaList shows GPU spinning state on targeted refresh and SettingsModelsPanel deduplicates accounts tab", () => {
   const { runtimeView, cliStatus } = createDefaultDemoRuntime();
   const spinningHtml = api.renderUnifiedQuotaList({
     runtimeView,
@@ -329,9 +249,50 @@ test("UnifiedAccountQuotaList shows GPU spinning state on targeted refresh and S
     company: proj.snapshot.company,
     executive: proj.snapshot.executive,
   });
-  assert.match(settingsHtml, /data-unified-quota-list="all"/);
+
+  // Top summary uses api-only scope: keeps global refresh + API balance, omits CLI accounts
+  assert.match(settingsHtml, /data-unified-quota-list="all"[^>]*data-quota-scope="api-only"/);
+  assert.match(settingsHtml, /data-quota-refresh-btn="all"/);
   assert.match(settingsHtml, /data-quota-balance="deepseek:main"/);
-  assert.match(settingsHtml, /data-quota-account="opencode:main"/);
+  assert.match(settingsHtml, /CNY 48\.50/);
+  assert.match(settingsHtml, /data-quota-account="api:main"/);
+  assert.doesNotMatch(settingsHtml, /data-quota-account="(antigravity|codex|claude|opencode):/);
+
+  // Each CLI account renders quota bar exactly once (under its card), never duplicated on top
+  const cliChannelIds = new Set(runtimeView.channels.filter(c => c.id !== "api" && c.id !== "deepseek").map(c => c.id));
+  const cliAccounts = runtimeView.accounts.filter(a => cliChannelIds.has(a.channel));
+  assert.ok(cliAccounts.length >= 6);
+  for (const acc of cliAccounts) {
+    const key = `${acc.channel}:${acc.id}`;
+    const cliQuotaCount = (settingsHtml.match(new RegExp(`data-cli-quota="${key}"`, "g")) ?? []).length;
+    assert.equal(cliQuotaCount, 1, `Expected data-cli-quota="${key}" to render exactly once`);
+    const selectCount = (settingsHtml.match(new RegExp(`data-cli-select-btn="${key}"`, "g")) ?? []).length;
+    assert.equal(selectCount, acc.active ? 0 : 1, `Expected data-cli-select-btn="${key}" count to match !active`);
+  }
+  assert.match(settingsHtml, /当前首选/);
+
+  // Ordering (#1/#2), exhaustion/failure reasons, and cooldown recovery remain visible in cards
+  assert.match(settingsHtml, /data-cli-order="antigravity:work-main"[^>]*>#1</);
+  assert.match(settingsHtml, /data-cli-order="antigravity:backup-sg"[^>]*>#2</);
+  assert.match(settingsHtml, /data-cli-quota-reason="antigravity:backup-sg"[^>]*>[\s\S]*?5h 窗口额度已耗尽/);
+  assert.match(settingsHtml, /data-cli-cooldown="antigravity:backup-sg"[^>]*>额度耗尽冷却/);
+  assert.match(settingsHtml, /data-cli-quota-reason="codex:main"[^>]*>[\s\S]*?探测超时/);
+  assert.match(settingsHtml, /data-cli-quota-reason="opencode:main"/);
+
+  // Edge case: zero API channels still renders top bar with global refresh button
+  const cliOnlyRuntime: RuntimeView = {
+    ...runtimeView,
+    channels: runtimeView.channels.filter(c => cliChannelIds.has(c.id)),
+    accounts: cliAccounts,
+  };
+  const cliOnlyHtml = api.renderSettingsModels({
+    subTab: "accounts", runtimeView: cliOnlyRuntime, cliStatus,
+    company: proj.snapshot.company, executive: proj.snapshot.executive,
+  });
+  assert.match(cliOnlyHtml, /data-unified-quota-list="all"[^>]*data-quota-scope="api-only"/);
+  assert.match(cliOnlyHtml, /data-quota-refresh-btn="all"/);
+  assert.match(cliOnlyHtml, new RegExp(`已配置 ${cliAccounts.length} 个官方订阅账号 · 在下方卡片管理与切主号`));
+  assert.doesNotMatch(cliOnlyHtml, /data-quota-account="/);
 });
 
 test("CliAccountQuotaBar preserves legacy CliAccountQuota support and renders UnifiedAccountQuota balance & reasons", () => {

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type {
-  CliChannelStatus, ModelDefinition, ModelRef, RuntimeView,
+  CliChannelStatus, CliStatus, ModelDefinition, ModelRef, RuntimeView,
 } from "@pios/contracts";
 import { accountDisplayName } from "../api/catalog.ts";
 import { formatCliInlineError, isNetworkFailureCode } from "../api/ipc-errors.ts";
@@ -8,15 +8,17 @@ import {
   formatBytesMB, formatCapabilityBadges, formatCheckedTime, formatCliAccountBadge,
   formatInstallPhaseLabel, suggestUniqueChannelId, type CliToolMeta,
 } from "../api/model-presets.ts";
+import { QUOTA_SOURCE_LABELS, resolveAccountUnifiedQuota } from "../api/quota-format.ts";
 import type { ModelWorkbenchActions } from "../state/useModelWorkbenchActions.ts";
 import { ChannelFailoverPanel, describeAccountCooldown } from "./ChannelFailoverPanel.tsx";
-import { CliAccountQuotaBar } from "./CliAccountQuotaBar.tsx";
+import { CliAccountQuotaBar, formatCooldownLine, formatQuotaTime } from "./CliAccountQuotaBar.tsx";
 import { CustomProxyPicker } from "./CustomProxyPicker.tsx";
 import { GoToProxyButton, NetworkRetryHint } from "./NetworkRetryHint.tsx";
 
 interface CliToolCardProps {
   readonly meta: CliToolMeta;
   readonly status: CliChannelStatus | null;
+  readonly cliStatus?: CliStatus | null | undefined;
   readonly runtimeView: RuntimeView;
   readonly actions: ModelWorkbenchActions;
   readonly allowedModelKeys?: ReadonlySet<string> | undefined;
@@ -32,6 +34,7 @@ function isDefaultSlotId(id: string): boolean {
 export function CliToolCard({
   meta,
   status,
+  cliStatus = null,
   runtimeView,
   actions,
   allowedModelKeys,
@@ -46,9 +49,14 @@ export function CliToolCard({
   const [modelsExpanded, setModelsExpanded] = useState(true);
   const [togglingKey, setTogglingKey] = useState<string | null>(null);
 
+  const now = Date.now();
   const channels = runtimeView.channels.filter(c => c.kind === meta.kind);
   const channelIds = new Set(channels.map(c => c.id));
-  const accounts = runtimeView.accounts.filter(a => channelIds.has(a.channel));
+  const orderedAccounts = runtimeView.accounts
+    .filter(a => channelIds.has(a.channel))
+    .map((acc, idx) => ({ acc, order: acc.priority ?? idx + 1, idx }))
+    .sort((a, b) => a.order - b.order || a.idx - b.idx);
+  const accounts = orderedAccounts.map(x => x.acc);
   const activeAccount = accounts.find(a => a.active) ?? accounts[0] ?? null;
   const activeChannel = activeAccount
     ? channels.find(c => c.id === activeAccount.channel) ?? channels[0] ?? null
@@ -61,7 +69,7 @@ export function CliToolCard({
   const isLoggingIn = op === "login";
   const isProbing = op === "probe";
   const hasBusyOp = op !== null;
-  const cardBusy = actions.cliBusyKey !== null;
+  const cardBusy = Boolean(actions.cliBusyKey);
 
   const activeAccKey = activeAccount ? `${activeAccount.channel}:${activeAccount.id}` : null;
   const activeAccStatus = activeAccKey ? status?.accounts[activeAccKey] : undefined;
@@ -290,9 +298,10 @@ export function CliToolCard({
           </div>
         ) : (
           <div className="cli-account-list">
-            {accounts.map(acc => {
+            {orderedAccounts.map(({ acc, order }) => {
               const accKey = `${acc.channel}:${acc.id}`;
               const accSt = status?.accounts[accKey];
+              const resolvedQuota = resolveAccountUnifiedQuota(acc, meta.kind, cliStatus);
               const badge = formatCliAccountBadge(meta.kind, accSt);
               const isThisLoggingIn = isLoggingIn && status?.channel === acc.channel && status.accountId === acc.id;
               const isThisProbing = isProbing && status?.channel === acc.channel && status.accountId === acc.id;
@@ -300,36 +309,42 @@ export function CliToolCard({
               const hasLocalAuth = Boolean(accSt?.loggedIn || acc.configured || accSt?.credentialsPresent);
               const realIdentity = acc.identity?.trim() || accSt?.identity?.trim() || null;
               const displayName = accountDisplayName(acc, accSt?.identity);
+              const tier = resolvedQuota.tier ?? accSt?.quota?.tier ?? null;
               const showNoteTag = Boolean(realIdentity && acc.id !== realIdentity && !isDefaultSlotId(acc.id));
               const identityHint = !realIdentity && supportsIdentity
                 ? (hasLocalAuth ? "点「刷新模型」或「检测状态」即可自动读取真实账号 ID" : "登录完成后自动显示真实账号 ID")
                 : null;
-              const cool = acc.cooldownUntil !== null && acc.cooldownUntil > Date.now()
-                ? describeAccountCooldown(acc.cooldownReason)
+              const isCooling = acc.cooldownUntil !== null && acc.cooldownUntil > now;
+              const cool = isCooling ? describeAccountCooldown(acc.cooldownReason) : null;
+              const cooldownLine = isCooling && acc.cooldownUntil !== null
+                ? formatCooldownLine(acc.cooldownUntil, acc.cooldownReason, now)
                 : null;
+              const badgeToneCls = badge.tone === "muted" ? "" : ` tag-${badge.tone}`;
+              const checkedLabel = resolvedQuota.fetchedAt
+                ? `${QUOTA_SOURCE_LABELS[resolvedQuota.source]} · ${formatQuotaTime(resolvedQuota.fetchedAt)}`
+                : `上次检测：${formatCheckedTime(accSt?.lastCheckedAt ?? null)}`;
 
               return (
                 <div key={accKey} className="cli-account-row" data-cli-account={accKey}>
                   <div className="cli-account-info">
                     <div className="saved-channel-title-row">
-                      <strong>{displayName}</strong>
-                      {accSt?.quota?.tier && <span className="tag tag-accent">{accSt.quota.tier}</span>}
-                      {showNoteTag && <span className="tag">备注：{acc.id}</span>}
+                      <span className="cli-account-order tabular" data-cli-order={accKey} title={`同渠道顺位 #${order}`}>
+                        #{order}
+                      </span>
+                      <strong className="cli-account-name">{displayName}</strong>
                       {acc.active && <span className="tag tag-ok">当前首选</span>}
-                      {cool && (
-                        <span className={`tag ${cool.tagClass}`}>
-                          {cool.badgeLabel}
-                        </span>
+                      {cool ? (
+                        <span className={`tag ${cool.tagClass}`}>{cool.badgeLabel}</span>
+                      ) : (
+                        <span className={`tag${badgeToneCls}`}>{badge.label}</span>
                       )}
-                      <span className={`tag${badge.tone === "ok" ? " tag-ok" : badge.tone === "accent" ? " tag-accent" : badge.tone === "warn" ? " tag-warn" : badge.tone === "danger" ? " tag-danger" : ""}`}>
-                        {badge.label}
-                      </span>
-                      <span className="tag">
-                        {acc.proxyId ? `固定代理：${acc.proxyId}` : "直连出口"}
-                      </span>
                     </div>
                     <div className="cli-account-meta">
-                      <span>上次检测：{formatCheckedTime(accSt?.lastCheckedAt ?? null)}</span>
+                      {cool && <span>{badge.label} ·</span>}
+                      {tier && <span>{tier} ·</span>}
+                      {showNoteTag && <span>备注：{acc.id} ·</span>}
+                      <span>{acc.proxyId ? `代理：${acc.proxyId}` : "直连"} ·</span>
+                      <span className="tabular">{checkedLabel}</span>
                       {identityHint && <span>· {identityHint}</span>}
                       {accErr && <span className="cli-account-err">· {accErr}</span>}
                       {accErr && isNetworkFailureCode(accSt?.error ?? null) && (
@@ -350,6 +365,26 @@ export function CliToolCard({
                       </button>
                     ) : (
                       <>
+                        {!acc.active && (
+                          <button
+                            type="button"
+                            className={`btn btn-sm ${accSt?.loggedIn ? "btn-primary" : ""}`}
+                            data-cli-select-btn={accKey}
+                            disabled={cardBusy || hasBusyOp}
+                            onClick={() => void actions.changeSettings(
+                              {
+                                kind: "account.select",
+                                expectedRevision: runtimeView.revision,
+                                channel: acc.channel,
+                                accountId: acc.id,
+                                drain: "wait",
+                              },
+                              `已将「${displayName}」设为当前使用账号`,
+                            )}
+                          >
+                            设为当前使用
+                          </button>
+                        )}
                         {installed && (
                           <button
                             type="button"
@@ -370,26 +405,6 @@ export function CliToolCard({
                             onClick={() => void actions.probeCli(acc.channel, acc.id, true)}
                           >
                             {isThisProbing ? "刷新中…" : (accSt?.loggedIn ? "刷新模型与额度" : "检测状态")}
-                          </button>
-                        )}
-                        {!acc.active && (
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            data-cli-select-btn={accKey}
-                            disabled={cardBusy || hasBusyOp}
-                            onClick={() => void actions.changeSettings(
-                              {
-                                kind: "account.select",
-                                expectedRevision: runtimeView.revision,
-                                channel: acc.channel,
-                                accountId: acc.id,
-                                drain: "wait",
-                              },
-                              `已将「${displayName}」设为当前使用账号`,
-                            )}
-                          >
-                            设为当前使用
                           </button>
                         )}
                         {hasLocalAuth && (
@@ -423,13 +438,12 @@ export function CliToolCard({
                       </>
                     )}
                   </div>
-                  {((acc.quota ?? accSt?.unifiedQuota) || (accSt?.quota && accSt.quota.groups.length > 0)) && (
-                    <CliAccountQuotaBar
-                      accKey={accKey}
-                      quota={accSt?.quota}
-                      unifiedQuota={acc.quota ?? accSt?.unifiedQuota}
-                    />
-                  )}
+                  <CliAccountQuotaBar
+                    accKey={accKey}
+                    quota={accSt?.quota}
+                    unifiedQuota={resolvedQuota}
+                    cooldownLine={cooldownLine}
+                  />
                 </div>
               );
             })}
