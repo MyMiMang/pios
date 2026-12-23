@@ -5,6 +5,18 @@ import { publishRoleModelRoute } from "./organization.ts";
 import { company, department, mission, role, run, task } from "./records.ts";
 import { key, text } from "./validate.ts";
 
+import { cancelTaskBranch } from "./supervision.ts";
+
+export function ownerCancelTask(l: Ledger, taskId: TaskId, note?: string) {
+  const t = task(l, key(taskId) as TaskId);
+  const root = mission(l, t.missionId);
+  requireThat(root.controlState === "active" || root.controlState === "paused", "Project is not open");
+  requireThat(["queued", "returned", "failed"].includes(t.state), "Task is not cancellable");
+  const reason = note === undefined ? "老板已要求取消任务" : text(note);
+  cancelTaskBranch(l, t, reason, { by: "owner", reason });
+  return task(l, t.id);
+}
+
 function prepareOwnerRetry(l: Ledger, taskId: TaskId) {
   key(taskId);
   const t = task(l, taskId);

@@ -246,10 +246,10 @@ export function createSupervisor(store: CompanyStore, pause: (id: MissionId, epo
         }
       }
     }
+    // Reconcile orphaned project work before picking up the durable queue.
+    options.onSweep?.(at, [...active.values()].map(a => a.run.id));
     const work = store.schedulingWork();
     for (const id of work.queued) enqueue(id);
-    // Inspect orphaned projects before ordinary scheduling can turn them into queued runs.
-    options.onSweep?.(at, [...active.values()].map(a => a.run.id));
     for (const id of work.missions) schedule(id);
   }
 

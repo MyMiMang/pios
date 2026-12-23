@@ -1,4 +1,4 @@
-import type { ModelPick, RoleId, RunId, TaskId } from "../../contracts/src/index.ts";
+import type { ModelPick, RoleId, RunId, Task, TaskId } from "../../contracts/src/index.ts";
 import { currentRun } from "./access.ts";
 import { closeIncident, closeTaskIncidents, isOwnerBlockedIncident, isOwnerFailure, isSoftIncident, listIncidents } from "./incidents.ts";
 import { all, change, denyUnless, emit, find, now, num, optional, requireThat, str, type Ledger } from "./ledger.ts";
@@ -6,7 +6,7 @@ import { publishRoleModelRoute } from "./organization.ts";
 import { department, role, task } from "./records.ts";
 import { text } from "./validate.ts";
 
-function superviseContext(l: Ledger, actorRunId: RunId, taskId: TaskId, allowReturned = false) {
+function superviseContext(l: Ledger, actorRunId: RunId, taskId: TaskId, eligible: readonly Task["state"][] = ["failed"]) {
   const actor = currentRun(l, actorRunId);
   const executive = actor.owner.kind === "executive" && actor.run.target.kind === "mission";
   const head = actor.owner.kind === "head" && actor.task?.depth === 1;
@@ -17,7 +17,7 @@ function superviseContext(l: Ledger, actorRunId: RunId, taskId: TaskId, allowRet
   "Task outside supervisory scope");
   denyUnless(!find(l, "SELECT 1 FROM runs WHERE task_id=? AND pending_unknown_effects_json!='[]'", t.id),
     "Owner reconciliation required");
-  requireThat(t.state === "failed" || (allowReturned && t.state === "returned"), "Only a failed task can be corrected");
+  requireThat(eligible.includes(t.state), "Only a failed task can be corrected");
   return { actor, task: t };
 }
 
@@ -38,7 +38,7 @@ export function cancelTaskQueue(l: Ledger, taskId: TaskId, onlyRunIds?: Readonly
 }
 
 export function retryTask(l: Ledger, actorRunId: RunId, taskId: TaskId, note?: string) {
-  const { actor, task: t } = superviseContext(l, actorRunId, taskId, true);
+  const { actor, task: t } = superviseContext(l, actorRunId, taskId, ["failed", "returned"]);
   const reason = noteOr(note, "上级要求重试");
   requireThat(!find(l, "SELECT 1 FROM runs WHERE task_id=? AND state IN ('running','waiting_approval','draining')", t.id), "Task has a live attempt");
   const incidents = listIncidents(l, { taskId, activeOnly: true });
@@ -89,19 +89,25 @@ export function reassignTask(l: Ledger, actorRunId: RunId, taskId: TaskId, roleI
 }
 
 export function cancelSubtask(l: Ledger, actorRunId: RunId, taskId: TaskId, reason: string) {
-  const t = supervise(l, actorRunId, taskId), note = text(reason);
-  // Cancelling a department must not abandon a live descendant or let an orphan dispatch later.
-  const children = all(l, "SELECT id,rev FROM tasks WHERE parent_task_id=? AND state NOT IN ('passed','cancelled')", t.id);
-  requireThat(!find(l, `SELECT 1 FROM tasks c JOIN runs r ON r.task_id=c.id WHERE c.parent_task_id=?
-    AND r.state IN ('running','waiting_approval','draining')`, t.id), "Department still has running work", "busy");
-  for (const child of [...children.map(r => ({ id: str<TaskId>(r, "id"), rev: Number(r.rev) })), t]) {
-    for (const queued of all(l, "SELECT id,attempt FROM runs WHERE task_id=? AND state='queued'", child.id)) {
-      change(l, "UPDATE runs SET state='cancelled' WHERE id=? AND state='queued'", str(queued, "id"));
-      emit(l, "run", str(queued, "id"), Number(queued.attempt), "run.cancelled", "未启动的派发已撤销", t.missionId);
-    }
+  const { task: t } = superviseContext(l, actorRunId, taskId, ["queued", "returned", "failed"]);
+  const note = text(reason);
+  cancelTaskBranch(l, t, note, { actorRunId });
+  return task(l, t.id);
+}
+
+/** Check the entire branch before changing any record; queued attempts can be withdrawn. */
+export function cancelTaskBranch(l: Ledger, t: Task, note: string, audit: Record<string, string>) {
+  const children = all(l, "SELECT id FROM tasks WHERE parent_task_id=? AND state NOT IN ('passed','cancelled') ORDER BY rowid", t.id)
+    .map(row => task(l, str<TaskId>(row, "id")));
+  requireThat(!find(l, `SELECT 1 FROM tasks c JOIN runs r ON r.task_id=c.id WHERE (c.id=? OR c.parent_task_id=?)
+    AND r.pending_unknown_effects_json!='[]'`, t.id, t.id), "Owner reconciliation required");
+  requireThat(!find(l, `SELECT 1 FROM tasks c JOIN runs r ON r.task_id=c.id WHERE (c.id=? OR c.parent_task_id=?)
+    AND r.state IN ('running','waiting_approval','draining')`, t.id, t.id), "Task branch still has running work", "busy");
+  for (const child of [...children, t]) {
+    cancelTaskQueue(l, child.id);
     change(l, "UPDATE tasks SET state='cancelled',rev=rev+1,review_note=? WHERE id=? AND rev=?", note, child.id, child.rev);
     closeTaskIncidents(l, child.id, note);
-    emit(l, "task", child.id, child.rev + 1, "task.cancelled", "上级已取消任务", t.missionId, { actorRunId });
+    emit(l, "task", child.id, child.rev + 1, "task.cancelled", audit.by === "owner" ? "老板已取消任务" : "上级已取消任务",
+      t.missionId, { ...audit, previousState: child.state });
   }
-  return task(l, t.id);
 }

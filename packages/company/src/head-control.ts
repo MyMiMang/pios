@@ -5,6 +5,7 @@ import { closeIncident, getIncident, isOwnerBlockedIncident, isOwnerFailure, isS
 import { all, change, denyUnless, emit, num, one, requireThat, str, type Ledger } from "./ledger.ts";
 import { department, mission, role, task } from "./records.ts";
 import { inspectPassedChildren, isRunCircuitOpen } from "./runs.ts";
+import { recordedSupersededTaskIds } from "./superseded.ts";
 import { cancelTaskQueue } from "./supervision.ts";
 import { text } from "./validate.ts";
 import { getMissionTree } from "./views.ts";
@@ -54,10 +55,11 @@ export function getHeadMissionOverview(l: Ledger, actorRunId: RunId, missionId?:
   const { tree, finalRuns, visible } = scope;
   const { root } = tree;
   const last = finalRuns.at(-1);
+  const superseded = new Set(recordedSupersededTaskIds(l, root.id));
   return { mission: root, isSingleDepartment: scope.isSingleDepartment, headTask: scope.headTask,
     subtasks: scope.subtasks.map(t => {
       const r = taskRuns(scope.runs, t.id).at(-1);
-      return { id: t.id, title: t.spec.title, state: t.state, rev: t.rev, ownerRoleId: t.effectiveOwnerRoleId,
+      return { id: t.id, title: t.spec.title, state: t.state, superseded: superseded.has(t.id), rev: t.rev, ownerRoleId: t.effectiveOwnerRoleId,
         ownerTitle: role(l, t.effectiveOwnerRoleId).profile.title, criteriaIds: t.criteriaIds, resultArtifactId: t.resultArtifactId,
         reviewNote: t.reviewNote, lastRun: r ? { id: r.id, state: r.state, attempt: r.attempt,
           failureKey: r.failureKey, consecutiveFailures: r.consecutiveFailures } : null };

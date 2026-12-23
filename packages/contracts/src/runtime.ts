@@ -241,6 +241,7 @@ export type BusinessReplies = {
   "department.view": readonly import("./organization.ts").DepartmentView[];
   "mission.tree": import("./views.ts").MissionTree;
   "mission.pause": import("./work.ts").PauseResult;
+  "mission.restore": import("./work.ts").Mission;
   "mission.resume": import("./work.ts").Mission;
   "mission.cancel": import("./work.ts").Mission;
   "decision.respond": import("./work.ts").ApprovalCard;

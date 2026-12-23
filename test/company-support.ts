@@ -12,8 +12,18 @@ import { fixture } from "./support.ts";
 
 export const v2TaskScope = first(v2Statements.filter(sql => sql.startsWith("CREATE TRIGGER task_scope ")));
 
+export const v2Seals = v2Statements.filter(sql => /^CREATE TRIGGER sealed_(missions|tasks) /.test(sql));
+export const v12Replaces = (name: unknown) => name === "sealed_missions" || name === "sealed_tasks";
+
+/** Restore the pre-v12 seals only in isolated historical fixture databases. */
+export function omitTwelfth(db: DatabaseSync) {
+  db.exec(`DROP TRIGGER sealed_missions; DROP TRIGGER sealed_tasks; ${v2Seals.join(";\n")};
+    DELETE FROM schema_migrations WHERE version=12`);
+}
+
 /** Only for existing v2/v3 downgrade fixtures. Restore the released trigger replaced by v10. */
 export function omitFifth(db: DatabaseSync) {
+  omitTwelfth(db);
   db.exec(`DROP TRIGGER task_scope; ${v2TaskScope}; DROP TABLE department_memories; DELETE FROM schema_migrations WHERE version>=10;` +
     "DROP TABLE diagnoses; DROP TABLE chat_lanes; DROP TABLE chat_routes; DELETE FROM schema_migrations WHERE version=9;" +
     "DROP TABLE incidents; DROP TABLE run_heartbeats; DROP TABLE task_reassignments; DELETE FROM schema_migrations WHERE version=8;" +

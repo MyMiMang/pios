@@ -2,6 +2,8 @@ import { CompanyError, type CompanyStore } from "../../packages/company/src/inde
 import type { CompanyEventEnvelope, IncidentRecord, MissionId, MissionTree, Run, RunId, Task, TaskId } from "../../packages/contracts/src/index.ts";
 import { assertCleanSyntax, assertNamesAllowed, partitionNonGitScopes, type ScopeConflict } from "../../packages/platform/src/index.ts";
 
+import { blockedTaskIds, ready } from "./dispatch.ts";
+
 export type FailureTier = "L0" | "L1" | "L2" | "L3";
 const transient = new Set(["upstream_unavailable", "rate_limited", "transport_failed", "connection_reset", "request_timeout",
   "socket_timeout", "incomplete_stream", "cli_closed", "acp_incomplete", "empty_response"]);
@@ -98,18 +100,11 @@ function missionEvents(store: CompanyStore, id: MissionId, through: number) {
   return events;
 }
 
-function hasRunnableWork(store: CompanyStore, tree: MissionTree) {
-  const { root, tasks } = tree;
-  const pending = new Set(store.pendingIncidentIds(root.id));
-  const runnable = (t: Task) => (t.state === "queued" || t.state === "returned") && dependenciesPassed(tree, t.id);
-  for (const t of tasks.filter(t => t.depth === 1 && ["queued", "returned", "failed"].includes(t.state))) {
-    if (!dependenciesPassed(tree, t.id)) continue;
-    const children = tasks.filter(c => c.parentTaskId === t.id);
-    if (children.some(runnable) || (runnable(t) && (children.some(c => c.state === "review") || passedCoverage(children, t.criteriaIds) ||
-        !currentTaskRun(tree, t) || tree.incidents.some(i => i.supervisorRoleId === t.effectiveOwnerRoleId && pending.has(i.id))))) return true;
-  }
-  return (lastClosure(tree)?.state !== "failed" && (tasks.some(t => t.depth === 1 && t.state === "review") ||
-    tree.incidents.some(i => i.supervisorRoleId === root.executiveRoleId && pending.has(i.id)))) || canRetryClosureForRev(store, tree);
+function hasRunnableWork(store: CompanyStore, tree: MissionTree, unmergedTaskIds: readonly TaskId[]) {
+  return ready(tree, new Set(store.pendingIncidentIds(tree.root.id)), {
+    unmergedTaskIds: new Set(unmergedTaskIds), blockedTaskIds: blockedTaskIds(store, tree),
+    canRetryClosure: canRetryClosureForRev(store, tree),
+  }).length > 0;
 }
 
 type HealOptions = {
@@ -202,14 +197,17 @@ export function createSelfHealController(store: CompanyStore, scheduleRoot: (id:
     const live = new Set(activeRuns);
     for (const id of store.schedulingWork().missions) {
       if (hasPendingTimer?.(id) || [...timers.values()].some(t => t.missionId === id)) continue;
-      const tree = store.getMissionTree(id);
+      const unmerged = options.unmergedWorktreeTaskIds?.(id) ?? [];
+      const before = store.getMissionTree(id);
+      const cancelled = store.reconcileSupersededTasks(id, unmerged);
+      const tree = cancelled.length ? store.getMissionTree(id) : before;
       if (tree.root.controlState !== "active" || guarded(tree) || tree.runs.some(r => occupied(r) || live.has(r.id))) continue;
-      const history = missionEvents(store, id, tree.cursor);
+      const history = missionEvents(store, id, before.cursor);
       const at = history.findLast(e => e.kind !== "mission.ghost_wakeup")?.createdAt ?? nowMs;
       const wake = history.findLast(e => e.kind === "mission.ghost_wakeup")?.createdAt ?? -Infinity;
       if (nowMs - at < (options.ghostIdleMs ?? 60_000) || nowMs - wake < (options.ghostCooldownMs ?? 120_000)) continue;
       const last = lastClosure(tree);
-      const ready = hasRunnableWork(store, tree);
+      const ready = hasRunnableWork(store, tree, unmerged);
       if (!ready && !(last?.state === "failed" && last.failureKey && handleL1Failure(last, last.failureKey))) continue;
       const detail = { by: "system", epoch: tree.root.epoch, rev: tree.root.rev };
       store.recordSelfHealEvent(id, "mission", id, tree.root.rev, "mission.ghost_wakeup", "巡检发现项目静默，重新唤醒调度", detail);
@@ -242,7 +240,7 @@ export function createOrchestratorSelfHeal(store: CompanyStore, scheduleRoot: (i
   return {
     ...createSelfHealController(store, scheduleRoot, { ...options, unmergedWorktreeTaskIds: unmergedForMission }),
     unmergedForMission,
-    readyOptions: (tree: MissionTree) => ({ unmergedTaskIds: new Set(unmergedForMission(tree.root.id)),
+    readyOptions: (tree: MissionTree) => ({ unmergedTaskIds: new Set(unmergedForMission(tree.root.id)), blockedTaskIds: blockedTaskIds(store, tree),
       canRetryClosure: canRetryClosureForRev(store, tree, options?.maxRetriesPerRev) }),
     prerequisiteIdsFor(run: Run): readonly TaskId[] {
       const { target, missionId } = run;

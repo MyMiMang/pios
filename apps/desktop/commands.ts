@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { CompanyError, type CompanyStore } from "../../packages/company/src/index.ts";
 import { isMcpInvocation, isToolsAdminCommandName, type BusinessCommand, type BusinessReplies,
-  type IpcResult, type ModelRef, type RoleProfile, type SegmentId } from "../../packages/contracts/src/index.ts";
+  type IpcResult, type ModelRef, type RoleProfile, type SegmentId, type TaskId } from "../../packages/contracts/src/index.ts";
 import { DesktopError, imagePreviewDataUrl, ImportError, textPreview, type DesktopLifecycle } from "../../packages/platform/src/index.ts";
 import { requireTools } from "./gateway.ts";
 import { subscription } from "./subscription.ts";
@@ -94,7 +94,7 @@ const fields: Readonly<Record<BusinessCommand["kind"], string>> = {
   "company.initialize": "setup", "message.submit": "message", "message.result": "messageId",
   "executive.configure": "expectedRev selection", "company.models": "models expectedRulesEpoch",
   "mission.tree": "missionId", "mission.pause": "missionId expectedEpoch", "mission.resume": "missionId expectedEpoch",
-  "mission.cancel": "missionId expectedEpoch", "decision.respond": "response",
+  "mission.restore": "missionId expectedEpoch note?", "mission.cancel": "missionId expectedEpoch", "decision.respond": "response",
   "effects.confirm": "runId missionId expectedEpoch note",
   "artifact.accept": "id note", "artifact.export": "id", "artifact.list": "missionId?",
   "tools.policy.get": "", "tools.policy.set": "expectedRev patch", "scene.list": "",
@@ -360,7 +360,11 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
       case "mission.tree": return store.getMissionTree(c.missionId);
       case "mission.pause": return host.pauseMission(c.missionId, c.expectedEpoch);
       case "mission.resume": return host.resumeMission(c.missionId, c.expectedEpoch);
-      case "mission.cancel": return host.cancelMission(c.missionId, c.expectedEpoch);
+      case "mission.restore": return host.restoreMission(c.missionId, c.expectedEpoch, c.note);
+      case "mission.cancel":
+        if (store.hasTask(c.missionId as string as TaskId))
+          throw new CompanyError("bad_request", "这是任务 ID；禁止用整盘取消操作任务，请使用 cancel_task");
+        return host.cancelMission(c.missionId, c.expectedEpoch);
       case "effects.confirm": return store.confirmEffects(c.missionId, c.expectedEpoch, c.runId, c.note);
       case "decision.respond": return host.respondApproval(c.response);
       case "artifact.accept": return store.verifyArtifact(c.id, { level: "owner_accepted", note: c.note });

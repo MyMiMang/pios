@@ -9,7 +9,7 @@ import { test, type TestContext } from "node:test";
 import { openCompany } from "@pios/company";
 import { PRODUCT_MANIFEST } from "@pios/contracts";
 import { acquireWriter, companyFile } from "@pios/platform";
-import { action, binding, deliver, file, first, harness, omitFifth, project, rejects, v2TaskScope, worker } from "./company-support.ts";
+import { action, binding, deliver, file, first, harness, omitFifth, project, rejects, v2Seals, v2TaskScope, worker } from "./company-support.ts";
 import { fixture } from "./support.ts";
 import { migrate } from "../packages/company/src/migrations.ts";
 
@@ -31,7 +31,7 @@ function m1(t: TestContext, drift = false) {
   } finally { writer.close(); }
 }
 
-test("真实 M1 库原地升至 v11：安装身份、旧摘要与时间不变；STRICT 全表、校验和、索引和触发器漂移受保护", t => {
+test("真实 M1 库原地升至 v12：安装身份、旧摘要与时间不变；STRICT 全表、校验和、索引和触发器漂移受保护", t => {
   const { f, original } = m1(t);
   const s = openCompany(f);
   let digest: string;
@@ -40,7 +40,7 @@ test("真实 M1 库原地升至 v11：安装身份、旧摘要与时间不变；
     assert.equal(s.instanceId, original);
     assert.equal(db.prepare("SELECT created_schema FROM installation").get()?.created_schema, 1);
     const migrations = db.prepare("SELECT * FROM schema_migrations ORDER BY version").all();
-    assert.equal(migrations.length, 11);
+    assert.equal(migrations.length, 12);
     assert.deepEqual({ ...migrations[0] }, { version: 1, checksum: firstDigest, applied_at: 1234 });
     digest = String(migrations[1]?.checksum);
     assert.equal(digest, "77a93a0add78df17561dc60d2528c266ba58518573dd3264ed3568a28e091708");
@@ -53,6 +53,9 @@ test("真实 M1 库原地升至 v11：安装身份、旧摘要与时间不变；
     assert(afterScope > 0);
     const statements = v2.map(row => row.sql);
     statements.splice(afterScope, 0, v2TaskScope);
+    const afterSeals = statements.findIndex(sql => String(sql).startsWith("CREATE TRIGGER sealed_departments ")) + 1;
+    assert(afterSeals > 0);
+    statements.splice(afterSeals, 0, ...v2Seals);
     const ddl = statements.join(";\n");
     const added = ", imported_files_json TEXT NOT NULL DEFAULT '[]' CHECK(json_type(imported_files_json)='array')";
     assert.equal(ddl.split(added).length, 2);
@@ -253,7 +256,7 @@ test("写入迁移记录时突发失败：整版 DDL 连同索引和触发器一
   } finally { writer.close(); }
   const next = openCompany(f);
   try {
-    assert.equal(next.db.prepare("SELECT COUNT(*) n FROM schema_migrations").get()?.n, 11);
+    assert.equal(next.db.prepare("SELECT COUNT(*) n FROM schema_migrations").get()?.n, 12);
     assert.equal(next.instanceId, original);
   } finally { next.close(); }
 });

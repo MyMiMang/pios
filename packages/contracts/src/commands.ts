@@ -65,6 +65,7 @@ export type CompanyCommand = Readonly<
   | { kind: "segment.turn" }
   | { kind: "department.view" }
   | { kind: "mission.tree"; missionId: MissionId }
+  | { kind: "mission.restore"; missionId: MissionId; expectedEpoch: number; note?: string }
   | { kind: "mission.pause" | "mission.resume" | "mission.cancel"; missionId: MissionId; expectedEpoch: number }
   | { kind: "decision.respond"; response: ApprovalResponse }
   | { kind: "effects.confirm"; missionId: MissionId; runId: RunId; expectedEpoch: number; note: string }

@@ -3,26 +3,27 @@ import {
   headRescheduleDepartment, headResolveIncident, headResumeMission, headRetryTask, listAutoApprovedScopes,
   recordAutoScopeApproval, recordSelfHealEvent, systemSelfHealClosureRetry, systemSelfHealRequeueTask,
 } from "./head-control.ts";
+import { findSupersededTaskIds, reconcileSupersededTasks } from "./superseded.ts";
 import { chatRoutes, setChatRoutes } from "./chat-routes.ts";
 import { chatTargets, chatHistory } from "./chat-directory.ts";
 import { listDiagnoses, reviewDiagnosis, submitDiagnosis } from "./diagnoses.ts";
 import { departmentMemoryScope, listDepartmentMemories, rememberDepartmentMemory,
   revokeDepartmentMemory, searchDepartmentMemories } from "./department-memory.ts";
-import { ownerResolveIncident, ownerRetryTask, ownerSwitchModelAndRetry } from "./owner-supervision.ts";
+import { ownerCancelTask, ownerResolveIncident, ownerRetryTask, ownerSwitchModelAndRetry } from "./owner-supervision.ts";
 import { routeStanding } from "./route-standing.ts";
-import type { ApprovalRequest, DepartmentId, LearningPolicy, MessageInput, MissionId, RunId, RunInput } from "../../contracts/src/index.ts";
+import type { ApprovalRequest, DepartmentId, LearningPolicy, MessageInput, MissionId, RunId, RunInput, TaskId } from "../../contracts/src/index.ts";
 import { consumeApproval, createApproval, expireDue, respondApproval } from "./approvals.ts";
 import { exportArtifact, metadata, readArtifactSegment, reviseDeliverable, submitArtifact, verifyArtifact } from "./artifacts.ts";
 import {
   assertRecoveryReplaySafe, beginRecoveryEffect, cancelMission, confirmEffects, finishRecoveryEffect, interruptForShutdown,
-  markRecoveryTracking, markRunDrained, pauseMission, resumeMission,
+  markRecoveryTracking, markRunDrained, pauseMission, restoreMission, resumeMission,
 } from "./control.ts";
 import { clearHeartbeat, escalateIncident, listActiveHeartbeats, listIncidents, notifyIncidents, openIncident,
   pendingIncidentIds, recordHeartbeat, resolveIncident } from "./incidents.ts";
 import { learningLedger } from "./learning-ledger.ts";
 import { expireTrials } from "./trials.ts";
 import { hasRunningInSegment, hasSegment, receive, selectSegment, submitMessage, turnPage } from "./inbox.ts";
-import { all, read, requireThat, str, write, type Ledger } from "./ledger.ts";
+import { all, find, read, requireThat, str, write, type Ledger } from "./ledger.ts";
 import { rememberCompanyMemory } from "./memory.ts";
 import {
   archiveDepartment, configureExecutive, initializeCompany, publishRoleVersion, retireRole, setAllowedModels,
@@ -73,7 +74,7 @@ export function services(base: Ledger) {
           SELECT 1 FROM tasks t WHERE t.mission_id=r.id AND t.depth=1 AND t.department_id=?)
         ORDER BY r.rowid DESC LIMIT 20))) ORDER BY m.rowid DESC`, dept, Number(includeCompleted), dept).map(row => str<MissionId>(row, "id"))),
     listDiagnoses: query(listDiagnoses), reviewDiagnosis: command(reviewDiagnosis), submitDiagnosis: command(submitDiagnosis),
-    ownerRetryTask: command(ownerRetryTask), ownerSwitchModelAndRetry: command(ownerSwitchModelAndRetry),
+    ownerCancelTask: command(ownerCancelTask), ownerRetryTask: command(ownerRetryTask), ownerSwitchModelAndRetry: command(ownerSwitchModelAndRetry),
     ownerResolveIncident: command(ownerResolveIncident),
     learning: (policy: LearningPolicy) => learningLedger(l, policy),
     departmentMemoryScope: query(departmentMemoryScope), rememberDepartmentMemory: command(rememberDepartmentMemory),
@@ -133,14 +134,21 @@ export function services(base: Ledger) {
     finishRun: command(finishRun), failRun: command(failRun), saveCheckpoint: command(saveCheckpoint),
     isRunCircuitOpen: query(isRunCircuitOpen),
     getTargetFailureCount: query((ledger, runId: RunId) => getTargetFailureCount(ledger, run(ledger, runId))),
+    hasTask: query((ledger, taskId: TaskId) => !!find(ledger, "SELECT 1 FROM tasks WHERE id=?", taskId)),
+    restoreMission: command(restoreMission), findSupersededTaskIds: query(findSupersededTaskIds),
+    reconcileSupersededTasks: command(reconcileSupersededTasks),
     schedulingWork: query(ledger => ({
       queued: all(ledger, "SELECT id FROM runs WHERE state='queued' ORDER BY rowid").map(row => str<RunId>(row, "id")),
-      // Match the normal wakeup boundary: only projects handed off to this runtime, or with a durable attempt.
+      // mission.open may still be returning its acknowledgement; never infer handoff during its source chat.
       missions: all(ledger, `SELECT m.id FROM missions m WHERE m.control_state='active' AND
         (EXISTS (SELECT 1 FROM events e WHERE e.mission_id=m.id AND e.kind='mission.workspace_ready') OR
          EXISTS (SELECT 1 FROM run_outputs o WHERE o.mission_id=m.id AND
           (o.message_id=m.source_message_id OR o.message_id IS NULL)) OR
-         EXISTS (SELECT 1 FROM runs r WHERE r.mission_id=m.id AND r.target_kind!='chat'))
+         EXISTS (SELECT 1 FROM runs r WHERE r.mission_id=m.id AND r.target_kind!='chat') OR
+         EXISTS (SELECT 1 FROM events e WHERE e.mission_id=m.id AND e.kind='mission.restored') OR
+         EXISTS (SELECT 1 FROM tasks t WHERE t.mission_id=m.id AND t.state IN ('queued','returned')))
+        AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.target_kind='chat' AND r.message_id=m.source_message_id
+          AND r.state IN ('queued','running','waiting_approval','draining'))
         ORDER BY m.rowid`).map(row => str<MissionId>(row, "id")),
     })),
     openIncident: command(openIncident), listIncidents: query(listIncidents), resolveIncident: command(resolveIncident),

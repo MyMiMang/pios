@@ -61,7 +61,8 @@ async function parallelProject(t: TestContext, correction: Correction, requiredB
       if (!results.length) return callTool(res, "staffing.assign", { assignments: [
         { hire: profile("员工 A", selection({ model: "design" })), task: instruction("A", requiredBranch ? ["sources"] : ["facts"]) },
         { hire: profile("员工 B", selection({ model: "write" })), task: instruction("B") },
-        ...(requiredBranch ? [{ hire: profile("下游员工", selection({ model: "write" })), task: instruction("下游") }] : []),
+        // The downstream work needs the missing evidence; healthy B's facts cannot replace it.
+        ...(requiredBranch ? [{ hire: profile("下游员工", selection({ model: "write" })), task: instruction("下游", ["sources"]) }] : []),
       ] });
       if (requiredBranch && results.length === 1) {
         const [a, , downstream] = array(results[0]).map(obj);

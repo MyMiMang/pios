@@ -160,10 +160,28 @@ function covered(children: readonly Task[], criteria: readonly string[]) {
   return passed.length > 0 && criteria.every(id => ids.has(id));
 }
 
+export function blockedTaskIds(store: CompanyStore, tree: MissionTree): ReadonlySet<TaskId> {
+  const blocked = new Set<TaskId>();
+  const last = new Map<TaskId, Run>();
+  for (const run of tree.runs) if (run.target.kind === "task") {
+    const id = run.target.taskId;
+    last.set(id, run);
+    if (run.pendingUnknownEffects.length) blocked.add(id);
+  }
+  for (const task of tree.tasks) {
+    const run = last.get(task.id);
+    // Leave the existing mission/head breaker handling in place. A worker fuse must not block other branches.
+    if (task.depth === 2 && run?.missionEpoch === tree.root.epoch && run.targetRev === task.rev &&
+        store.isRunCircuitOpen(run.id)) blocked.add(task.id);
+  }
+  return blocked;
+}
+
 /** Work wakeups use durable edges; supervision also consumes each newly routed incident once. */
 export function ready(tree: MissionTree, pending: ReadonlySet<IncidentId>,
-  options?: { unmergedTaskIds?: ReadonlySet<TaskId>; canRetryClosure?: boolean }): RunInput[] {
-  const { root, tasks, runs, dependencies } = tree;
+  options?: { unmergedTaskIds?: ReadonlySet<TaskId>; canRetryClosure?: boolean; blockedTaskIds?: ReadonlySet<TaskId>; supersededTaskIds?: ReadonlySet<TaskId> }): RunInput[] {
+  const { root, runs, dependencies } = tree;
+  const tasks = tree.tasks.filter(t => !options?.supersededTaskIds?.has(t.id));
   if (root.controlState !== "active") return [];
   const current = runs.filter(r => r.missionEpoch === root.epoch);
   const busy = current.filter(r => ["queued", "running", "waiting_approval", "draining"].includes(r.state));
@@ -177,7 +195,7 @@ export function ready(tree: MissionTree, pending: ReadonlySet<IncidentId>,
   const hasSupplement = (id: TaskId) => tree.supplements !== undefined &&
     (tree.supplements.consumedByTarget[id] ?? 0) < tree.supplements.latestCursor;
   const runnable = (item: Task) => (item.state === "queued" || item.state === "returned") &&
-    !occupied(item.id) && dependenciesReady(item.id);
+    !options?.blockedTaskIds?.has(item.id) && !occupied(item.id) && dependenciesReady(item.id);
   const all: RunInput[] = [];
   const queue = (t: Task) => all.push({ kind: "task", taskId: t.id, expectedEpoch: root.epoch, expectedRev: t.rev });
   const departments = tasks.filter(t => t.depth === 1);
