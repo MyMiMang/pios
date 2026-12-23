@@ -22,6 +22,7 @@ import type { AssistantVaultService } from "./assistant-vault.ts";
 import {
   EXECUTIVE_TOOL_DEFINITIONS, EXECUTIVE_TOOL_NAMES, invokeExecutiveTool, type ExecutiveControlCallbacks,
 } from "./executive-tools.ts";
+import { HEAD_TOOL_DEFINITIONS, HEAD_TOOL_NAMES, invokeHeadTool } from "./head-tools.ts";
 import { createSpecialistHostAppTool, hostAppDefinition, hostErrorGuide, hostPermissionsGuide, invokeHostApp } from "./host-app-tools.ts";
 import type { createLearning } from "./learning.ts";
 import { invokeMemoryTool, memoryToolDefinitions, memoryToolNames } from "./memory-tools.ts";
@@ -35,10 +36,12 @@ import type { WorkerWorktreesService } from "./worker-worktree.ts";
 
 type LearningService = ReturnType<typeof createLearning>;
 
+type ChatDefinitionOptions = Readonly<{ hasAttachments?: boolean; roleKind?: RunContext["role"]["kind"]; chatLane?: ChatLane;
+  mission?: boolean; targetKind?: Run["target"]["kind"] }>;
 export interface ChatToolsService {
   readonly specialistHostTools: readonly HostTool[];
   chatDefinitionsFor(policy: Readonly<{ builtinBrowser: boolean; assistantDesktop: boolean; hostControl: boolean }>,
-    options?: Readonly<{ hasAttachments?: boolean; roleKind?: "executive" | "head" | "specialist"; chatLane?: ChatLane; mission?: boolean }>): readonly ToolDefinition[];
+    options?: ChatDefinitionOptions): readonly ToolDefinition[];
   hasChatTool(name: string): boolean;
   invokeChatTool(ctx: RunContext, run: Run, name: string, args: Obj, fixedProxy: string | null,
     invalidate?: (card: ApprovalCard) => void, assertLive?: () => void): Promise<ToolReply>;
@@ -128,6 +131,7 @@ export function createChatTools(
     ...wsTools.map(t => ({ name: t.name, description: t.description, inputSchema: t.inputSchema })),
     ...extraChatDefs,
     ...EXECUTIVE_TOOL_DEFINITIONS,
+    ...HEAD_TOOL_DEFINITIONS,
     ...(runtimeOps ? RUNTIME_OPS_DEFINITIONS : []),
     ...(coordination?.definitions ?? []),
     ...(piMcp ? MCP_CHAT_DEFINITIONS : []),
@@ -139,15 +143,17 @@ export function createChatTools(
   const workspaceOptions = () => ({ fullAccess: store.fullAccessState().enabled, writerRoot });
 
   function chatDefinitionsFor(policy: Readonly<{ builtinBrowser: boolean; assistantDesktop: boolean; hostControl: boolean }>,
-    options?: Readonly<{ hasAttachments?: boolean; roleKind?: "executive" | "head" | "specialist"; chatLane?: ChatLane; mission?: boolean }>): readonly ToolDefinition[] {
+    options?: ChatDefinitionOptions): readonly ToolDefinition[] {
     const browser = policy.builtinBrowser && (engines.browser?.available?.() ?? true);
     const desktop = policy.assistantDesktop && (engines.desktop?.available?.() ?? true);
     const host = policy.hostControl && (engines.host?.available?.() ?? true);
     const hasMailbox = vault?.hasMailbox() ?? false;
     const hasMcp = enabledMcp(), roleKind = options?.roleKind ?? "executive";
     return Object.freeze(allChatDefinitions.filter(d => {
+      if (options?.targetKind === "task") return roleKind === "head" && HEAD_TOOL_NAMES.has(d.name);
       if (RUNTIME_OPS_NAMES.has(d.name)) return roleKind === "executive";
-      if (options?.mission) return false;
+      if (options?.mission || options?.targetKind === "mission") return false;
+      if (HEAD_TOOL_NAMES.has(d.name)) return roleKind === "head";
       if (roleKind !== "executive" && !isRoleChatTool(d.name, roleKind)) return false;
       if (MCP_CHAT_NAMES.has(d.name)) return hasMcp;
       if (coordination?.names.has(d.name) && !coordination.visible(d.name, options?.chatLane, roleKind)) return false;
@@ -198,6 +204,10 @@ export function createChatTools(
         throw new CompanyError("denied", "Runtime tools require executive scope");
       return runtimeOps.invoke(name, args, ctx.abortSignal, (summary, parameters) =>
         approvals.gate({ run, tool: name, summary, parameters, signal: ctx.abortSignal, forceConfirm: true }).then(res => res.approved), assertLive);
+    }
+    if (HEAD_TOOL_NAMES.has(name)) {
+      ctx.abortSignal.throwIfAborted();
+      return invokeHeadTool(store, ctx, run, name, args, executiveControls?.(), worktrees);
     }
     if (ctx.target.kind !== "chat" || (ctx.role.kind !== "executive" && !isRoleChatTool(name, ctx.role.kind)))
       throw new CompanyError("denied", "Tool unavailable for this chat role");

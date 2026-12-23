@@ -190,6 +190,8 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
         cancelMission: controller.cancelMission,
         respondApproval: controller.respondApproval,
         scheduleMission: controller.scheduleMission,
+        applyHeadPaused: controller.applyPaused,
+        onHeadResumed: controller.onMissionResumed,
       } : undefined, missionWorkspaces, workerWorktrees, coordination, piMcp, runtimeOps);
 
     const orchestrator = controller = createCompanyOrchestrator(store, runtime, [], kit, learning, piSkills, {

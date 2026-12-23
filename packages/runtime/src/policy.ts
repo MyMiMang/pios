@@ -18,10 +18,14 @@ const directChatPiTools = new Set([
   "pi.read", "pi.write", "pi.edit", "pi.grep", "pi.find", "pi.ls", "pi.bash",
   "pi.memory_recall", "pi.memory_remember", "pi.attachment.read", "pi.vault.list",
 ]);
-const teamChatTools = new Set(["pi.team.dispatch", "pi.team.status"]);
+export const HEAD_SELF_SERVICE_TOOLS = ["pi.team.inspect", "pi.team.resolve_incident", "pi.team.retry_task",
+  "pi.team.reopen_review", "pi.team.control", "pi.team.retry_closure"] as const;
+const headSelfServiceSet: ReadonlySet<string> = new Set(HEAD_SELF_SERVICE_TOOLS);
+const teamChatTools = new Set(["pi.team.dispatch", "pi.team.status", ...HEAD_SELF_SERVICE_TOOLS]);
 const reserved = new Set([...employee, ...department, ...project, ...executive, ...teamChatTools]);
 const runtimeOpsTools = new Set(["pi.runtime.status", "pi.runtime.probe", "pi.runtime.account_ops", "pi.diagnostics.recent"]);
 const isExecutionTool = (name: string) => !reserved.has(name) && !runtimeOpsTools.has(name) && !isHostDriverCommandName(name) &&
+  name !== "pi.app.restart" && !/^pi\.(?:missions?|runtime)\./.test(name) &&
   !isLearningCommandName(name) && !isSettingsCommandName(name) &&
   (!isToolsAdminCommandName(name) || isMcpInvocation(name) || privateMcpChatTools.has(name)) &&
   !/^(mission|task|department|staffing|role|artifact|approval|company|run|account|proxy|channel|runtime|events|console)\./.test(name);
@@ -46,7 +50,7 @@ export function allowedTools(role: RoleVersion, target: Run["target"], available
   }
   ensure(target.kind === "task", "wrong_role", "denied");
   const execution = available.filter(n => memoryTools.has(n) || (role.toolCaps.includes(n) && isExecutionTool(n)));
-  if (role.kind === "head") return [...department, ...execution];
+  if (role.kind === "head") return [...department, ...available.filter(n => headSelfServiceSet.has(n)), ...execution];
   const canReadArtifacts = role.toolCaps.includes("artifact.read") &&
     !role.toolCaps.some(name => name !== "artifact.read" && isToolsAdminCommandName(name));
   return [...employee.filter(n => n !== "artifact.read" || canReadArtifacts), ...execution];
