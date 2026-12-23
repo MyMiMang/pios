@@ -1,5 +1,5 @@
-import { useEffect } from "react";
-import type { CliStatus, RuntimeView } from "@pios/contracts";
+import { useEffect, useMemo } from "react";
+import type { CliChannelKind, CliStatus, RuntimeView } from "@pios/contracts";
 import { CLI_TOOL_LIST } from "../api/model-presets.ts";
 import type { ModelWorkbenchActions } from "../state/useModelWorkbenchActions.ts";
 import { CliToolCard } from "./CliToolCard.tsx";
@@ -27,18 +27,28 @@ export function CliToolsSection({
     void refreshCliStatus(false);
   }, [refreshCliStatus]);
 
+  const orderedTools = useMemo(() => {
+    const rankOf = (kind: CliChannelKind): number => {
+      const chIds = new Set(runtimeView.channels.filter(c => c.kind === kind).map(c => c.id));
+      if (runtimeView.accounts.some(a => chIds.has(a.channel))) return 0;
+      if (cliStatus?.[kind]?.installed) return 1;
+      return 2;
+    };
+    return [...CLI_TOOL_LIST].sort((a, b) => rankOf(a.kind) - rankOf(b.kind));
+  }, [runtimeView.channels, runtimeView.accounts, cliStatus]);
+
   return (
     <div className="cli-section-stack" id="cli-tools-section">
-      <div className="notice-box">
-        <strong>每套官方订阅工具都在独立安全目录中运行：</strong>
-        安装一次即可按账号完全隔离登录，同一个工具可挂多个账号并分别绑定不同固定代理，绝不影响你电脑上单独打开的编辑器、终端或浏览器。
-      </div>
+      <p className="cli-section-note">
+        各官方订阅账号独立隔离运行，可分别绑定固定代理，互不影响本机其他程序。
+      </p>
 
-      {CLI_TOOL_LIST.map(meta => (
+      {orderedTools.map(meta => (
         <CliToolCard
           key={meta.kind}
           meta={meta}
           status={cliStatus ? cliStatus[meta.kind] : null}
+          cliStatus={cliStatus}
           runtimeView={runtimeView}
           actions={actions}
           allowedModelKeys={allowedModelKeys}
