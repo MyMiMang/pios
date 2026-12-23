@@ -1,11 +1,16 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod host_witness;
 mod macos_perms;
+#[cfg(any(target_os = "macos", test))]
+mod macos_witness;
 mod native_ui;
 mod protocol;
 mod session;
 mod sidecar;
 mod sidecar_log;
+#[cfg(any(target_os = "windows", test))]
+mod win32_witness;
 
 use session::Session;
 use tauri::Manager;
@@ -45,6 +50,18 @@ async fn verify_sidecar(app: tauri::AppHandle, window: tauri::WebviewWindow)
         let dir = app.path().resource_dir().map_err(|_| "unavailable")?.join("runtime");
         app.state::<Session>().verify(&dir)
     }).await.map_err(|_| "unavailable")?
+}
+
+#[tauri::command]
+async fn host_witness_snapshot(
+    window: tauri::WebviewWindow,
+    human_yield_threshold_ms: Option<u64>,
+) -> Result<host_witness::HostWitnessSnapshot, &'static str> {
+    require_local(&window)?;
+    let threshold = human_yield_threshold_ms.unwrap_or(500).max(1);
+    tauri::async_runtime::spawn_blocking(move || host_witness::probe_host_witness(threshold))
+        .await
+        .map_err(|_| "unavailable")
 }
 
 #[tauri::command]
@@ -96,6 +113,7 @@ fn main() {
         .manage(Session::default())
         .invoke_handler(tauri::generate_handler![
             verify_sidecar, company_command, host_macos_permissions, open_macos_privacy_pane,
+            host_witness_snapshot,
             open_external_url, pick_directory, save_base64_file
         ])
         .build(tauri::generate_context!())
