@@ -99,11 +99,20 @@
 
 ## 六、现成待办清单（接手后可直接评估推进）
 
-### 已完成项（已于 2026-12-22 本轮一并收口装机，勿重复返工）
+### 已完成项（已落盘装机并推送 `main`，勿重复返工）
 
-1. **前台单聊 `stalled` / 空转文案与无主工单修复** — 已落地（`packages/company/src/runs.ts`、`apps/desktop/supervisor.ts`、`apps/console/src/api/chat-format.ts` 及全部单聊调用点，附 `test/supervisor-chat-sleep-and-heartbeat.test.ts` 与 `test/console-team-simple-and-chat-errors.test.ts`）。
-2. **Mac 休眠唤醒防误杀 + 模型思考/工具流式期续心跳** — 已落地（`supervisor.ts` `fromTimer` 休眠信用扣除、`api-response.ts` / `stream-bridge.ts` / `direct.ts` / `orchestrator.ts` 轻量 `activity` 心跳）。
-3. **极简化新建小组与招人卡片（仅配模型思考强度 + 默认配齐 29 项全常用工具）** — 已落地（`TeamProvisioningForm.tsx`、`RoleProfileFormFields.tsx`、`team-plan-card.ts` 支持 `workspaceDir`、`tools-admin-format.ts` 修正 `desktop.attach`/`desktop.detach`/`artifact.read`）。
+1. **反重力多账号额度探测超时、文本态 429 自动切号与渠道瞬时故障自愈/「需老板拍板」误报根治（2026-12-24，覆盖 `e0ead485` 全部根因）** — 已由总管接手完成并换装 `/Applications/PiOS.app` + 推送 `origin/main`（提交 `225b694`）：批量刷新改为 `quotaOnly` 并发直查 `login --status` + `usage --json`（总超时 `35s`、单步 `20s`，6 账号实测 23.3s 零超时，透出账号资格受限固定中文提示）；`acp.ts` + `failover.ts` 拦截 Antigravity 1.6.x 文本态 `⚠` 限额/资格/5xx 横幅并解析 `Resets in` 精确冷却后自动同渠道同模型切号；`dispatch.ts` + `self-heal.ts` + `incidents.ts` + `runs.ts` + `self-heal-format.ts` 补齐单账号瞬时故障退避重试、L0 自动续跑、同原因技术异常合并计 `occurrences`、非老板自愈耗尽不再误报「需老板拍板」及过期红标自动清理。
+2. **前台单聊 `stalled` / 空转文案与无主工单、Mac 休眠防误杀与极简建组预配卡（2026-12-22）** — 已落地。
+
+### P1 · 现成待办（交由 PiOS 团队接手推进）
+
+1. **「设置 › 模型与连接 › 账号与额度」同屏重复展示去重与切主号合一（2026-12-24 老板实机反馈）**：
+   - **现状问题**：`SettingsModelsPanel.tsx` 的 `accounts` 分页先渲染了 `UnifiedAccountQuotaList`（上半块「账号健康与实时额度」，展示全部 API + 官方订阅账号的额度进度条，但只有刷新按钮、没有「设为当前使用」切主号按钮），紧接着下方又渲染了 `CliToolsSection` / `CliToolCard`（里面每个官方订阅账号再画一遍 `CliAccountQuotaBar` 进度条，外加登录/设为当前使用/退出/移除与顺位切号）。同一页上下把 6 个反重力账号的 24 条进度条重复画了两遍，既违背「同屏零重复」原则，又把「设为当前使用」入口挤到一屏以外难以发现。
+   - **改造方向（先确认风格或直接按推荐方案落地）**：
+     - **推荐方案 A（按渠道归口、零重复）**：顶部总览收敛为「全部实测刷新」+ API 渠道余额摘要（如 DeepSeek 余额、兼容中转状态），不再重复展开官方订阅账号的进度条；Antigravity / Codex / Claude Code / OpenCode 等官方订阅统一只在下方各自卡片里展示一次（额度条、「设为当前使用」、顺位排序、登录/退出同处操作，开页即见）。
+     - **备选方案 B（紧凑总览合一）**：保留顶部统一紧凑表并在每行直接补上「设为当前使用」快捷按钮，移除下方卡片内重复渲染的进度条，下方仅保留安装/新增账号/顺位排序等管理项。
+   - **验收注意**：须保持 `apps/console` 主包 `< 500 kB`（当前已 `498.80 kB`，去重精简顺手还能减包体！）、浅/深双主题与窄屏无头浏览器目检、前端单测与全量离线门禁全绿。
+2. **4 组已产出隔离分支按序审查与收口**：`3aa96199`（前台 `unknown_channel` 前后端修复）、`dd075a8d`（独立「待你确认」老板清单入口）、`c3df1d91`（界面降噪前置，注意与 `225b694` 中 `self-heal-format.ts`/`host-projection-chat.ts` 审阅对齐避免回退）、`6e4c04cd`（工具调用默认折叠，收尾未提交的两处文档/测试改动）。
 
 ### P2 · 按老板后续指令再立项的中远期项
 

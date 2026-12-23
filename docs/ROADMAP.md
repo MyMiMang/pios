@@ -1,6 +1,6 @@
 # PiOS（派司）· 产品现状、路线图与红线清单
 
-更新日期：2026-12-23｜主分支：`main`（远端 `https://github.com/MyMiMang/pios.git`）
+更新日期：2026-12-24｜主分支：`main`（远端 `https://github.com/MyMiMang/pios.git`）
 
 本文档明确区分**已合流并验证能力**、**明确未验证边界**、**后续待办规划**与**永久取消/暂停项**，避免新接手开发者或 Agent 重复返工、踩踏红线或将设计项误判为已上线能力。
 
@@ -11,10 +11,10 @@
 | 维度 | 当前事实 |
 | --- | --- |
 | 公开正式分发版 | **暂无公开签名/公证安装包**（未开启自动更新，未配置 Apple Developer 公证与 GitHub Release 分发；O1–O5 开源合规文档、CI 与密钥/全历史体检已就绪，仓库保持 Private，O6 切公开待统一测试与历史清洗拍板） |
-| 本地主线与装机版 | 12-23 换装回归修复（`570a75c`、`50f8343`、`96423f0`、`bd91cb7`）与 **MiniSkydive Mac Phase 1（P1-1~P1-3）+ 开源发布就绪（O1–O5）** 四泳道分支均已零冲突合入 `main`；本批为底座与开源合规收口，不自行替换 `/Applications/PiOS.app`（上一换装包由前台主助理统一验活） |
+| 本地主线与装机版 | `main` 已合入 12-23 换装回归、**MiniSkydive Mac Phase 1 + 开源发布就绪（O1–O5）**、老板过期卡片自动退场（A1–A5）及 **12-24 反重力多账号额度探测/文本态 429 自动切号/渠道瞬时故障自愈去误报（`225b694`）**，已离线重打包并原子替换本机 `/Applications/PiOS.app`（`runtime` 0 符号链接）且完成 6 账号真机额度实测与推送 `origin/main` |
 | 核心执行底座 | 官方无改版 `@earendil-works/pi-coding-agent@1.10.0` + `@earendil-works/pi-ai@1.10.0`，统一收口于 `packages/pi-adapter/` |
 | 数据库模式版本 | SQLite `v12`：追加受控恢复的终态触发器迁移；v1–v11 历史和校验和不变，兼容 v11 旧版的级联取消审计 |
-| 自动化门禁状态 | 主线总装独立全量离线门禁通过：Node `v24.20.0` **825/825**（0 失败、0 跳过），Rust **50/50**，Clippy 离线 `--all-targets -- -D warnings` 0 警告；静态 676 文件（含 CSS 零重排 32 文件、`LICENSE`/`NOTICE` 必检、`packages/tools/src/` macOS 专属 API 禁令与 `secrets audit: 0 findings`）、隔离 671 文件、类型、桌面资源暂存（0 符号链接）、前端构建及 `git diff --check` 全过；前端首屏 JS **486.48 kB**（gzip **152.92 kB**，低于 500 kB） |
+| 自动化门禁状态 | 主线全量离线门禁通过：Node `v24.20.0` **874/874**（0 失败、0 取消、0 跳过），Rust **50/50**，Clippy 离线 `--all-targets -- -D warnings` 0 警告；静态 683 文件（含 CSS 零重排 32 文件、`LICENSE`/`NOTICE` 必检、`packages/tools/src/` macOS 专属 API 禁令与 `secrets audit: 0 findings`）、隔离 678 文件、类型、桌面资源暂存（0 符号链接）、前端构建及 `git diff --check` 全过；前端首屏 JS **498.80 kB**（gzip **156.48 kB**，低于 500 kB） |
 
 ---
 
@@ -77,6 +77,8 @@
 | P0（已完成） | 新一代多智能体架构（第 2–4 步）+ 专员容错与软件透视调度 + 全仓 IME 防误发 | 已完整落地：1) 前台快模型与后台异步轻任务（`async_task.*` + 实时取消）；2) 熟活直通常设部门（`work.route`）与总控大脑按需唤醒、设置页前台/大脑模型路由卡（`ChatRoutesCard`）；3) 全层级直聊统一切换条（`ChatTargetBar`）与完全权限下直聊解禁本地读写/命令工具；4) 主聊天内嵌实时步骤/耗时条与紧凑交付摘要卡（`ChatWorkProgressStrip` + `work.progress`）；5) 柔性自我诊断三类归类与成长页优化提案审阅（`diagnosis.*` + `GrowthDiagnosisCard`）；6) 根治专员 `pi.*` 报错误冻全组 4 连环 Bug、新增主助理 `pi.missions.list`/`pi.mission.inspect`/`pi.mission.control` 受控透视调度、全通道注入 `AGENTS.md`/`.pios/agents/*.md`，以及全仓 macOS WebKit 中文输入法回车防误发 |
 | P0（已完成） | 四合一顶层升级（前后台彻底解耦、全供应商统一额度自省底座与全局苹果极简 UI 重构） | 已完整落地并全绿合入 `main`：1) `front`/`brain` 并发解耦 + `pi.brain.supplement` 静默追加/转向 + 消除「补充上下文」正文拼接污染与历史气泡展示净化；2) CLI+API 统一六态额度快照模型、脱敏缓存、多账号隔离批量探测、API 响应头采集与 DeepSeek 余额探针、同渠道切号与冷却复探闭环及 `runtime.quota.refresh` 真刷新；3) 对总经理前台与总控大脑（直聊 + mission 态）开放 `pi.runtime.status`/`pi.runtime.probe`/`pi.runtime.account_ops`/`pi.diagnostics.recent`（深层脱敏、标准模式审批、跨模型换模硬拒绝）；4) 固化 `docs/DESIGN_LANGUAGE.md` 与 CSS 零重排静态门禁，逐屏重构交付展台、右侧现场、左侧栏、主对话/成员页签/成长页及设置统一多账号额度视图 |
 | P0（已完成底座） | MiniSkydive Mac Phase 1 + GitHub 开源就绪（O1–O5） | 4 泳道零冲突合入 `main`：跨平台 `HostWitness`/`HostExecutionBackend`/`HostInputLease`、Rust 原生 macOS 探针与 Windows 槽位、MiniSkydive 钉版隔离安装与受控 4 工具适配（默认未接生产）、Apache-2.0 `LICENSE`/`NOTICE`、对外 `README.md`、6 步跟升 SOP、GitHub Actions CI、`check-secrets` 门禁及全历史安全体检；仓库维持 Private，O6 待统一测试后拍板 |
+| P0（已完成） | 反重力多账号额度探测超时、文本态 429 自动切号与渠道故障自愈去误报（2026-12-24） | `quotaOnly` 并发直查 `login --status` + `usage --json`（总超时 35s/单步 20s，6 账号真机 23.3s 零超时 + 资格受限脱敏提示）；ACP 首包横幅拦截 429/资格/5xx 伪装文本并解析 `Resets in` 精确冷却同模型切号；单账号瞬时故障有限退避重试 + L0 自愈 + 同原因技术异常合并计 `occurrences` + 非老板自愈耗尽不再误报「需老板拍板」 |
+| P1（交 PiOS 接手） | 「设置 › 模型与连接 › 账号与额度」同屏重复去重 + 4 组待审 worktree 收口 | 解决 `UnifiedAccountQuotaList` 与 `CliToolCard` 上下重复渲染同一批官方订阅账号进度条且切主号按钮藏于底部的问题（遵守同屏零重复，顺手降低前端主包体积）；按序审查并收口 `3aa96199` / `dd075a8d` / `c3df1d91` / `6e4c04cd` 四个隔离分支 |
 | P1 | MiniSkydive Mac Phase 2 真机制品联调 & O6 开源公开决策 | 生成并复验独立架构可执行制品 SHA-256、补跑真实锁屏/密码框/人工接管真机验收；由老板决定 O6 是否执行 `git filter-repo` 历史路径清洗并切换公开仓库 |
 | P1 | 飞书 / Telegram 外网实发验证 | 待用户配置真实机器人 Webhook 后实测代理出口与消息送达 |
 | P2 | 微信 / 邮箱接入（如产品确认需求） | 尚未设计，须先确认协议边界、隐私策略与审批红线后再立项 |
