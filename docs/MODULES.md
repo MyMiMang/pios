@@ -505,3 +505,18 @@ M12b 的状态、参数、密钥处理和倒退进度展示见 [交接](HANDOFF.
 | `apps/console/src/{components/{SupervisionStrip,ChatMissionProgressCard,GlobalMissionsBoard}.tsx,styles/orca-inspector.css}` | 监管条、聊天进度卡与全局项目板渐进披露自愈/阻塞状态与细节，保持轻展示及既有视觉层级 |
 | `test/{company-head-control,runtime-spin-warning-and-nudge,self-heal-gate-and-scope,self-heal-orchestrator-e2e,self-heal-head-tools-e2e,console-self-heal-status}.test.ts` | 新增 6 个离线回归文件：领域作用域与审计、黄牌/红牌与精准收尾、双门禁/快合及范围扩权、调度自愈/巡检端到端、组长双入口端到端、前端状态与轨迹展示 |
 | `test/{phase4-desktop-autoscope-and-efficiency,project-startup-recovery,supervisor-state-machine}.test.ts` | 适配既有范围、启动恢复和监督状态机回归，锁定本轮接线后的调度行为 |
+
+## 12-23 换装回归 · 调度自愈、队列口径与取消恢复
+
+| 位置 | 职责与边界 |
+| --- | --- |
+| `packages/company/src/superseded.ts`（新增）及 `packages/company/src/{head-control,services,views}.ts` | 账本内查询/事务收敛被替代的叶子任务，核对同母任务、派发轮次、验收覆盖、分支合入与 run 安全边界；保留近邻并行任务和取消审计，项目/部门读模型过滤已收敛任务。公司包不读取 Git 或调用宿主，由调用方传入未合入任务 ID |
+| `packages/company/src/schema-v12.ts`（新增）及 `packages/company/src/{control,migrations,reviews,owner-supervision,services,supervision}.ts` | v12 追加迁移，仅替换终态保护触发器以容许可审计的恢复；v1–v11 保持不可变。领域层区分单项取消和整盘级联，按取消证据恢复同批任务（含 v11 旧记录），保留成品、评审和历史 run；副作用不明时拒绝恢复 |
+| `apps/desktop/{dispatch,self-heal,orchestrator,supervisor}.ts` | 共用队列就绪判定，巡检发现 active 项目静默且无在途 run 时按安全边界重调度；调度/收尾识别过期项、未合入前置、硬工单与终审/熔断边界 |
+| `apps/desktop/{commands,coordination-commands,executive-tools,gateway,host}.ts`、`packages/contracts/src/{commands,runtime,ipc,views}.ts` | 监管快照/进度复用派发就绪口径；执行 `cancel_task`、带显式确认的整盘 `cancel`、带代次的 `mission.restore`，编排恢复后唤醒；更新命令回复、确认错误和事件中的任务 ID 列表契约，不把任务 ID 当项目 ID |
+| `scripts/stage-desktop.mjs` | 将 `packages/company/src/superseded.ts` 和 `schema-v12.ts` 纳入运行资源白名单；无新增运行期依赖 |
+| `apps/console/src/{App.tsx,state/useConsoleApp.ts,components/{ActionDialogs,ChatView,ChatMissionProgressCard,GlobalMissionsBoard}.tsx}`、`apps/console/src/api/{client,types,ipc-errors,demo-actions,demo-transport}.ts` | 控制台确认整盘取消、绑定弹窗时的项目 ID/代次；取消态项目恢复入口、未知副作用守卫、结果反馈及刷新；离线 Demo 模拟同作用域与代次约束 |
+| `apps/console/src/api/{host-projection,host-projection-chat,self-heal-format,supervision-format,role-worklog,work-tray-format}.ts`、`apps/console/src/components/{BackgroundWorkTray,DepartmentMissionBanner,OrcaSidebar,OrcaInspector,SupervisionStrip}.tsx` | 分开显示未结项与实际在途执行，过滤被替代/已取消任务并保留历史和恢复审计；前端只呈现状态，不决定任务可派发性 |
+| `test/mission-self-heal-and-cancel-guard.test.ts`（新增） | 离线覆盖无项目级尝试的静默唤醒、F2a/F2b 替代与同波次防误杀、精准进度、取消防呆与 v11 兼容恢复审计 |
+| `test/{console-phase4-sync-and-workbench,console-self-heal-status,console-takeover-workspace-and-motion,console-ui-minimal-cards}.test.ts` | 已有离线前端回归补齐 8/8 未结项、确认/恢复按钮与事件状态 |
+| `test/{company-storage,learning-storage,permissions-full-access,storage,supervisor-state-machine,tools-storage}.test.ts`、`test/company-support.ts` | 既有迁移、状态机和权限/存储回归跟进 v12 基线及受控取消边界 |
