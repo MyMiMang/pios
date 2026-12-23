@@ -12,7 +12,7 @@ import {
   aggregateRoleSupervision, buildRoleNameMap, extractClosedApprovals,
 } from "../api/supervision-format.ts";
 import { formatFileSize } from "../api/tools-admin-format.ts";
-import type { ConsoleProjection } from "../api/types.ts";
+import type { ConsoleProjection, ConsoleTransport } from "../api/types.ts";
 import {
   classifyDesktopDot, findRoleInDepartments, selectInspectorBrowserRole, type WorkbenchTab,
 } from "../api/workbench-tabs.ts";
@@ -50,6 +50,7 @@ export interface InspectorWorktreeActions {
 interface OrcaInspectorProps {
   readonly open: boolean;
   readonly activeTab: InspectorTabId;
+  readonly approvalAuditPage?: ConsoleTransport["approvalAuditPage"];
   readonly onChangeTab: (tab: InspectorTabId) => void;
   readonly isDemo: boolean;
   readonly fullAccessEnabled: boolean;
@@ -106,6 +107,7 @@ interface OrcaInspectorProps {
 export function OrcaInspector({
   open,
   activeTab,
+  approvalAuditPage,
   onChangeTab,
   isDemo,
   fullAccessEnabled,
@@ -365,6 +367,8 @@ export function OrcaInspector({
             <ClosedCardsHistoryDisclosure
               resolvedIncidents={supervision.resolvedIncidents}
               closedApprovals={closedApprovals}
+              approvalAuditPage={approvalAuditPage}
+              auditCursor={data.snapshot.cursor}
             />
           </>
         )}

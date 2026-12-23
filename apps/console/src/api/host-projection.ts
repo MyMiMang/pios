@@ -173,22 +173,29 @@ export function projectHostSnapshot(params: {
     }
   }
 
+  // Snapshot and trees are read separately. Honor a recorded settlement in a tree
+  // newer than the snapshot, but never guess from a missing tree or an old version.
   const approvals: ApprovalDisplay[] = snapshot.waiting
-    .filter(card => card.state === "pending")
+    .filter(card => {
+      if (card.state !== "pending") return false;
+      const tree = missionTrees[card.missionId] ?? completedTrees[card.missionId];
+      if (!tree || tree.cursor < snapshot.cursor) return true;
+      return !tree.approvals.some(record => record.id === card.id && record.state !== "pending");
+    })
     .map(card => ({
-    id: card.id,
-    kind: card.kind,
-    missionId: card.missionId,
-    missionEpoch: card.missionEpoch,
-    targetRev: card.targetRev,
-    actionDigest: card.actionDigest,
-    who: card.originPath.slice(0, 3).join(" · ") || "小组成员",
-    what: card.action,
-    yesText: card.kind === "question" ? "发送回答" : (card.kind === "outbound" ? "确认发送" : "仅允许这一次"),
-    noText: card.kind === "question" ? "暂不回答" : (card.kind === "outbound" ? "别发，留着我看" : "拒绝"),
-    state: card.state === "expired" ? "cancelled" : card.state,
-    note: card.decisionNote ?? "",
-  }));
+      id: card.id,
+      kind: card.kind,
+      missionId: card.missionId,
+      missionEpoch: card.missionEpoch,
+      targetRev: card.targetRev,
+      actionDigest: card.actionDigest,
+      who: card.originPath.slice(0, 3).join(" · ") || "小组成员",
+      what: card.action,
+      yesText: card.kind === "question" ? "发送回答" : (card.kind === "outbound" ? "确认发送" : "仅允许这一次"),
+      noText: card.kind === "question" ? "暂不回答" : (card.kind === "outbound" ? "别发，留着我看" : "拒绝"),
+      state: "pending",
+      note: card.decisionNote ?? "",
+    }));
 
   const unresolvedEffects: UnresolvedEffectItem[] = [];
   const seenEffectRuns = new Set<string>();

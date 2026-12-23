@@ -357,7 +357,8 @@ export function buildMissionSupervisionSummary(
 ): MissionSupervisionSummary {
   const rawTasks = tree.tasks ?? [];
   const rawRuns = tree.runs ?? [];
-  const rawIncidents = tree.incidents ?? [];
+  const terminal = tree.root.controlState === "completed" || tree.root.controlState === "cancelled";
+  const rawIncidents = (tree.incidents ?? []).filter(inc => !terminal || inc.state === "resolved");
   const rawHeartbeats = tree.heartbeats ?? [];
 
   const taskById = new Map<TaskId, Task>();
@@ -527,8 +528,11 @@ export function aggregateRoleSupervision(
     byMission[tree.root.id] = summary;
     allActiveIncidents.push(...summary.activeIncidents);
     resolvedLists.push(summary.resolvedIncidents);
+    const terminal = tree.root.controlState === "completed" || tree.root.controlState === "cancelled";
     for (const roleItem of Object.values(summary.roles)) {
       const bucket = ensureBucket(roleItem.roleId);
+      bucket.resolvedIncidents.push(...roleItem.resolvedIncidents);
+      if (terminal) continue;
       bucket.tasks.push(...roleItem.tasks);
       if (roleItem.latestHeartbeat) {
         bucket.heartbeat = pickNewerHeartbeat(bucket.heartbeat, roleItem.latestHeartbeat);
@@ -539,7 +543,6 @@ export function aggregateRoleSupervision(
           bucket.activeIncidents.push(inc);
         }
       }
-      bucket.resolvedIncidents.push(...roleItem.resolvedIncidents);
       if (roleItem.latestIncident) {
         if (!bucket.latestIncident || compareIncidents(roleItem.latestIncident, bucket.latestIncident) < 0) {
           bucket.latestIncident = roleItem.latestIncident;

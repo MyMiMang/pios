@@ -419,9 +419,16 @@ export function createHostTransport(
     },
     async missionTree(missionId: MissionId) {
       const tree = await callBusiness({ kind: "mission.tree", missionId });
-      missionTrees = { ...missionTrees, [missionId]: tree };
+      if (tree.root.controlState === "completed" || tree.root.controlState === "cancelled") {
+        completedTrees[missionId] = tree;
+        delete missionTrees[missionId];
+      } else {
+        missionTrees = { ...missionTrees, [missionId]: tree };
+        delete completedTrees[missionId];
+      }
       return tree;
     },
+    approvalAuditPage: cursor => callBusiness({ kind: "events.after", cursor, limit: 500, waitMs: 0 }),
     async eventsAfter(cursor: number, waitMs?: number): Promise<EventPage> {
       const page = await callBusiness({
         kind: "events.after",

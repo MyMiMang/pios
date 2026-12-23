@@ -1,10 +1,9 @@
 import type {
-  ApprovalCard, ApprovalId, ApprovalKind, IncidentId, IncidentRecord, MissionTree, RoleId, TaskId,
+  ApprovalCard, ApprovalId, ApprovalKind, CompanyEventEnvelope, IncidentId, IncidentRecord, MissionTree, RoleId, TaskId,
 } from "@pios/contracts";
 import type { ClosedApprovalRecord, FormattedIncident, RoleNameLookup } from "./supervision-types.ts";
 
-const AUTO_CLOSED_NOTE_RE = /系统自动关闭|自动关闭/;
-const AUTO_CLOSED_APPROVAL_HINT_RE = /系统自动关闭|自动关闭|任务已|项目已|执行已|版本已变|权限设置已变|已过期|已失效|原操作已中止/;
+const AUTO_CLOSED_INCIDENT_SUFFIX = "，系统自动关闭此过期异常工单";
 
 const APPROVAL_KIND_LABELS: Readonly<Record<ApprovalKind, string>> = {
   tool: "工具权限",
@@ -26,7 +25,7 @@ export function isAutoClosedIncident(incident: Pick<IncidentRecord, "state" | "r
     return true;
   }
   const note = incident.resolutionNote?.trim() ?? "";
-  return note.length > 0 && AUTO_CLOSED_NOTE_RE.test(note);
+  return note.endsWith(AUTO_CLOSED_INCIDENT_SUFFIX);
 }
 
 export function compareResolvedIncidents(a: FormattedIncident, b: FormattedIncident): number {
@@ -98,10 +97,7 @@ export function mergeResolvedIncidents(
 }
 
 function isClosedHistoryApproval(card: ApprovalCard): boolean {
-  if (card.state === "pending") return false;
-  if (card.state === "cancelled" || card.state === "expired") return true;
-  const note = card.decisionNote?.trim() ?? "";
-  return note.length > 0 && AUTO_CLOSED_NOTE_RE.test(note);
+  return card.state === "cancelled" || card.state === "expired";
 }
 
 function formatClosedApproval(
@@ -112,22 +108,14 @@ function formatClosedApproval(
 ): ClosedApprovalRecord {
   const note = card.decisionNote?.trim() ?? "";
   const state = card.state as Exclude<ApprovalCard["state"], "pending">;
-  const autoClosed = state === "expired"
-    || (state === "cancelled" && (note.length === 0 || AUTO_CLOSED_APPROVAL_HINT_RE.test(note)))
-    || (note.length > 0 && AUTO_CLOSED_NOTE_RE.test(note));
-  const stateLabel = autoClosed
-    ? "已自动关闭"
-    : (state === "cancelled" ? "已取消" : (state === "rejected" ? "已拒绝" : "已关闭"));
-  const reasonText = note || (
-    state === "expired"
-      ? "审批已超过有效期，系统已自动关闭。"
-      : "对应任务或项目状态已结束，此审批卡已自动关闭。"
-  );
+  const autoClosed = state === "expired" || note.includes("这张审批卡已自动关闭")
+    || note.includes("系统自动关闭此审批卡");
+  const stateLabel = autoClosed ? "已自动关闭" : "已关闭";
+  const reasonText = note || (state === "expired" ? "审批已超过有效期。" : "原记录未注明关闭原因。");
   const originText = card.originPath.filter(Boolean).slice(0, 3).join(" · ");
   const requesterLabel = originText || lookupHistoryRoleName(roleNames, card.requester) || "小组成员";
-  const closedAt = state === "expired"
-    ? card.expiresAt
-    : (card.consumedAt ?? null);
+  // Expiry and consumption timestamps are not the closure audit timestamp.
+  const closedAt = null;
   return {
     id: card.id,
     missionId: card.missionId,
@@ -173,6 +161,24 @@ export function extractClosedApprovals(
     if (timeA !== timeB) return timeB - timeA;
     return b.id.localeCompare(a.id);
   });
+}
+
+export interface ApprovalClosureAudit {
+  readonly closedAt: number;
+  readonly reasonText: string;
+}
+
+export function collectApprovalClosureAudit(
+  events: readonly CompanyEventEnvelope[],
+  target: Map<string, ApprovalClosureAudit>,
+): void {
+  for (const event of events) {
+    if (event.entityType !== "approval" || (event.kind !== "approval.cancelled" && event.kind !== "approval.expired")
+      || event.payload.by !== "system" || event.payload.autoClosed !== true) continue;
+    const { closedAt } = event.payload;
+    if (typeof closedAt !== "number" || !Number.isSafeInteger(closedAt) || closedAt <= 0 || !event.safeSummary.trim()) continue;
+    target.set(event.entityId, { closedAt, reasonText: event.safeSummary });
+  }
 }
 
 export function formatClosedCardTime(ts: number | null): { readonly short: string; readonly full: string } | null {

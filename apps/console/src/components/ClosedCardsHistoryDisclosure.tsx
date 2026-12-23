@@ -1,9 +1,13 @@
-import { formatClosedCardTime } from "../api/supervision-history.ts";
+import { useEffect, useRef, useState } from "react";
+import { collectApprovalClosureAudit, formatClosedCardTime, type ApprovalClosureAudit } from "../api/supervision-history.ts";
+import type { ConsoleTransport } from "../api/types.ts";
 import type { ClosedApprovalRecord, FormattedIncident } from "../api/supervision-types.ts";
 
 export interface ClosedCardsHistoryDisclosureProps {
   readonly resolvedIncidents: readonly FormattedIncident[];
   readonly closedApprovals: readonly ClosedApprovalRecord[];
+  readonly approvalAuditPage?: ConsoleTransport["approvalAuditPage"];
+  readonly auditCursor: number;
 }
 
 type HistoryEntry =
@@ -33,7 +37,36 @@ function buildSummaryLabel(incidentCount: number, approvalCount: number): string
 export function ClosedCardsHistoryDisclosure({
   resolvedIncidents,
   closedApprovals,
+  approvalAuditPage,
+  auditCursor,
 }: ClosedCardsHistoryDisclosureProps) {
+  const [expanded, setExpanded] = useState(false);
+  const [audit, setAudit] = useState<ReadonlyMap<string, ApprovalClosureAudit>>(() => new Map());
+  const [auditFailed, setAuditFailed] = useState(false);
+  const progress = useRef({ source: approvalAuditPage, cursor: 0, entries: new Map<string, ApprovalClosureAudit>() });
+  const hasClosedApprovals = closedApprovals.length > 0;
+  useEffect(() => {
+    if (!expanded || !hasClosedApprovals || !approvalAuditPage) return;
+    if (progress.current.source !== approvalAuditPage || progress.current.cursor > auditCursor) {
+      progress.current = { source: approvalAuditPage, cursor: 0, entries: new Map() };
+      setAudit(new Map());
+    }
+    const scan = progress.current;
+    let stopped = false;
+    setAuditFailed(false);
+    async function readAudit() {
+      while (!stopped && scan.cursor < auditCursor && approvalAuditPage) {
+        const page = await approvalAuditPage(scan.cursor);
+        if (stopped) return;
+        if (page.nextCursor <= scan.cursor) throw new Error("Approval history did not advance");
+        collectApprovalClosureAudit(page.events, scan.entries);
+        scan.cursor = page.nextCursor;
+      }
+      if (!stopped) setAudit(new Map(scan.entries));
+    }
+    void readAudit().catch(() => { if (!stopped) setAuditFailed(true); });
+    return () => { stopped = true; };
+  }, [expanded, hasClosedApprovals, approvalAuditPage, auditCursor]);
   if (resolvedIncidents.length === 0 && closedApprovals.length === 0) {
     return null;
   }
@@ -45,12 +78,11 @@ export function ClosedCardsHistoryDisclosure({
       kind: "incident" as const,
       incident,
     })),
-    ...closedApprovals.map(approval => ({
-      key: `apr:${approval.id}`,
-      sortTime: approval.closedAt ?? approval.expiresAt,
-      kind: "approval" as const,
-      approval,
-    })),
+    ...closedApprovals.map(card => {
+      const recorded = audit.get(card.id);
+      const approval = recorded ? { ...card, ...recorded, autoClosed: true } : card;
+      return { key: `apr:${card.id}`, sortTime: approval.closedAt ?? 0, kind: "approval" as const, approval };
+    }),
   ].sort((a, b) => (b.sortTime !== a.sortTime ? b.sortTime - a.sortTime : b.key.localeCompare(a.key)));
 
   const summaryLabel = buildSummaryLabel(resolvedIncidents.length, closedApprovals.length);
@@ -58,6 +90,7 @@ export function ClosedCardsHistoryDisclosure({
   return (
     <details
       className="closed-history-fold"
+      onToggle={event => setExpanded(event.currentTarget.open)}
       data-closed-cards-history="true"
       data-resolved-incidents={resolvedIncidents.length > 0 ? "true" : undefined}
       data-closed-approvals={closedApprovals.length > 0 ? "true" : undefined}
@@ -67,6 +100,7 @@ export function ClosedCardsHistoryDisclosure({
         <span className="closed-history-summary-hint tabular">历史记录</span>
       </summary>
       <div className="closed-history-list">
+        {auditFailed && <p className="closed-history-origin">暂时无法读取审批关闭时间，可收起后再展开重试。</p>}
         {entries.map(entry => {
           if (entry.kind === "incident") {
             const inc = entry.incident;

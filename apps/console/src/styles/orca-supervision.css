@@ -226,6 +226,7 @@
 
 /* Unified Closed Historical Cards Disclosure (L1 flat surface + 1px hairlines, zero nested boxes) */
 .closed-history-fold {
+  flex: 0 0 auto;
   border: 1px solid var(--border-hairline);
   border-radius: var(--r-md);
   background: var(--bg-surface);
@@ -258,9 +259,7 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .closed-history-summary-label::before {
   content: "▸";

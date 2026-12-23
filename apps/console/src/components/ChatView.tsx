@@ -399,7 +399,7 @@ export function ChatView({
                 const dept = mission ? findMissionDepartment(data, mission) : null;
                 const note = mission ? data.missionNotes[mission.id] : undefined;
                 const approval = item.approvalId
-                  ? data.approvals.find(a => a.id === item.approvalId) ?? null
+                  ? data.approvals.find(a => a.id === item.approvalId && a.state !== "cancelled") ?? null
                   : null;
                 const missionUnresolved = mission
                   ? data.unresolvedEffects.filter(u => u.missionId === mission.id)
