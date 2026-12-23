@@ -69,7 +69,7 @@ export function CliToolCard({
   const isLoggingIn = op === "login";
   const isProbing = op === "probe";
   const hasBusyOp = op !== null;
-  const cardBusy = actions.cliBusyKey !== null;
+  const cardBusy = Boolean(actions.cliBusyKey);
 
   const activeAccKey = activeAccount ? `${activeAccount.channel}:${activeAccount.id}` : null;
   const activeAccStatus = activeAccKey ? status?.accounts[activeAccKey] : undefined;
