@@ -10,11 +10,11 @@
 
 | 维度 | 当前事实 |
 | --- | --- |
-| 公开正式分发版 | **暂无公开签名/公证安装包**（未开启自动更新，未配置 Apple Developer 公证与 GitHub Release 分发） |
-| 本地主线与装机版 | 四合一顶层升级已完成；12-23 换装后发现的调度和取消缺陷修复已合入 `main`（`570a75c`、`50f8343`、`96423f0`），架构总管已完成主线全量离线门禁与离线 `PiOS.app` 打包（`pios-desktop` SHA-256 `0360bc20e73a957dd11b2ee3bd16ebd550db2f5dcda27fc77c65b8880c47b4c3`），交前台主助理统一换装 `/Applications/PiOS.app` 验活；尚未替换装机包 |
+| 公开正式分发版 | **暂无公开签名/公证安装包**（未开启自动更新，未配置 Apple Developer 公证与 GitHub Release 分发；O1–O5 开源合规文档、CI 与密钥/全历史体检已就绪，仓库保持 Private，O6 切公开待统一测试与历史清洗拍板） |
+| 本地主线与装机版 | 12-23 换装回归修复（`570a75c`、`50f8343`、`96423f0`、`bd91cb7`）与 **MiniSkydive Mac Phase 1（P1-1~P1-3）+ 开源发布就绪（O1–O5）** 四泳道分支均已零冲突合入 `main`；本批为底座与开源合规收口，不自行替换 `/Applications/PiOS.app`（上一换装包由前台主助理统一验活） |
 | 核心执行底座 | 官方无改版 `@earendil-works/pi-coding-agent@1.10.0` + `@earendil-works/pi-ai@1.10.0`，统一收口于 `packages/pi-adapter/` |
 | 数据库模式版本 | SQLite `v12`：追加受控恢复的终态触发器迁移；v1–v11 历史和校验和不变，兼容 v11 旧版的级联取消审计 |
-| 自动化门禁状态 | `96423f0` 主线独立全量离线门禁通过：Node `v24.20.0` **802/802**（0 失败、0 跳过），Rust **28/28**，Clippy 离线 `-D warnings` 通过；静态 650 文件（CSS 零重排动画守卫 32 文件）、隔离 645 文件、类型、桌面资源暂存、前端构建及 `git diff --check` 均通过；前端首屏 JS **486.48 kB**（gzip **152.92 kB**，低于 500 kB）；离线新包 `PiOS.app` 130.32 MiB（`pios-desktop` SHA-256 `0360bc20e73a957dd11b2ee3bd16ebd550db2f5dcda27fc77c65b8880c47b4c3`）已就绪 |
+| 自动化门禁状态 | 主线总装独立全量离线门禁通过：Node `v24.20.0` **825/825**（0 失败、0 跳过），Rust **50/50**，Clippy 离线 `--all-targets -- -D warnings` 0 警告；静态 676 文件（含 CSS 零重排 32 文件、`LICENSE`/`NOTICE` 必检、`packages/tools/src/` macOS 专属 API 禁令与 `secrets audit: 0 findings`）、隔离 671 文件、类型、桌面资源暂存（0 符号链接）、前端构建及 `git diff --check` 全过；前端首屏 JS **486.48 kB**（gzip **152.92 kB**，低于 500 kB） |
 
 ---
 
@@ -52,13 +52,19 @@
 - **取消防呆**：`pi.mission.control` 用 `cancel_task` 取消子任务；整盘 `cancel` 必须带 `confirmWholeMission: true`，并拒绝任务 ID。聊天项目卡和项目板有二次确认，基于打开对话框时的项目代次。
 - **可审计恢复**：`mission.restore` / `pi.mission.control(restore)` 仅恢复当前取消代次及其连带取消的任务，兼容可举证的 v11 历史批次，追加 `mission.restored` / `task.restored`；保留已通过任务、成品和评审，有未核实副作用时拒绝恢复。详见[交接与换装验活](HANDOFF.md#12-23-换装回归调度自愈队列口径与取消恢复)。
 
+### 5. MiniSkydive Mac Phase 1 底座与 GitHub 开源就绪（P1-1~P1-3、O1–O5）
+
+- **跨平台执行与护栏抽象（P1-1 + P1-2）**：新增 `HostWitness` / `HostExecutionBackend` / `HostInputLease` 共享契约（`packages/contracts/src/host-execution.ts`）与进程级单操作者互斥，`packages/tools/src/` 经静态门禁强制零 macOS 专属 API 硬编码，完整兼容既有 `CuaDriver 0.76.3`；Rust 侧零新增依赖落地 `host_witness.rs`、`macos_witness.rs`（CoreGraphics/Carbon/AX 锁屏、安全输入/密码框、窗口焦点代次与空闲采样）及 Windows fail-closed 槽位 `win32_witness.rs`。
+- **MiniSkydive 钉版隔离适配（P1-3）**：零修改上游 `MiG-NJU/MiniSkydive`（Apache-2.0），以 `miniskydive-releases.json` 固定提交 `1d828838ad9a9900a343149898f28bd771608701`、隔离运行根托管安装器与外置护栏的 4 工具白名单 MCP 适配层接入（硬拦截 `computer_delegate`、任意 `save_path` 与非 `http(s)` URL，**默认不接通生产路径直至可信原生见证与真机可执行制品验证**），并沉淀 6 步跟升 SOP（`docs/MINISKYDIVE_UPGRADE_SOP.md`）。
+- **开源发布合规、CI 与安全体检（O1–O5）**：落盘 Apache-2.0 `LICENSE`、完整三方署名 `NOTICE`、面向外部用户的 `README.md`、`CONTRIBUTING.md`、`SECURITY.md`、GitHub Issue/PR 模板与 `docs/SUPERVISOR_HANDOFF.md` 路径脱敏；新增 `.github/workflows/ci.yml`（`secrets-audit` + `macos-gate` + 非阻塞 `windows-preview`）与零依赖 `scripts/check-secrets.mjs`（已并入 `check:static`）；完成 152 提交全历史只读扫描（`docs/OPEN_SOURCE_AUDIT_REPORT.md`，零真实密钥泄露，零 `>= 1 MiB` 大文件），仓库维持 Private 待 O6 决策。
+
 ---
 
 ## 三、明确未验证边界（诚实标注，不可宣称已验证）
 
 1. **原生 macOS 硬件/系统弹窗手点细节**：真实 WKWebView 窗口内手点系统选目录/保存对话框、鼠标实点助理电脑画面键鼠接管、跳转系统隐私设置弹窗、本机麦克风实录转写（注：本机 `/Applications/PiOS.app` 打包运行时已真机实测通过助理电脑冷启动自动开机截屏+画面票据+双向互传+接管/交回+关机、内置 Chrome 浏览器打开真实网页、Hindsight 1.3.0 语义记忆、macOS `/usr/bin/say` 播报与 10ms 打断、183 KB 大附件分页与 66.5% 缓存命中、定时任务触发、多人协作与反重力原生续聊，以及 25/25 浅深色/390px 窄屏视觉巡检）。
 2. **线上特定付费通道与外发渠道**：Codex / Claude Code / OpenCode 真实付费在线多轮工具会话（Antigravity 与中转站均已真机实测闭环，其余三家已有完整离线自动化覆盖）；飞书 / Telegram / 钉钉外网机器人真实投递未实发。
-3. **跨平台与分发**：Windows 与 Linux 真机未验；Apple Developer 正式代码签名、公证（Notarization）、DMG/安装器与多平台 CI 分发未做。
+3. **跨平台与分发**：Windows 与 Linux 真机未验（`win32_witness.rs` 与 Windows 执行后端当前为 fail-closed 预览槽位）；MiniSkydive macOS 原生可执行制品真机联调与现场锁屏/密码框/人工接管验收未运行（默认不接通生产路径）；Apple Developer 正式代码签名、公证（Notarization）、DMG/安装器与 O6 切公开仓库未执行。
 4. **12-23 换装回归真机验活**：修复包换装与真实记录 `b7127a4b` 的恢复不属于离线验收；由前台换装后在源话题核验恢复入口、队列与审计。
 
 ---
@@ -70,9 +76,11 @@
 | P0（已完成底座） | 专员真实代码仓 Git `worktree` 协作 + 长任务自主上限 + 单一附件入口 | 已打通专员独立分支读写/自动提交、组长 `task.git_diff`/`task.git_merge`/`task.git_rollback` 闭环、单轮 128 轮/256 次调用自主上限，并合并聊天「图片+传文件」为单一「附件」入口（坚持单入口、零重复按钮原则） |
 | P0（已完成） | 新一代多智能体架构（第 2–4 步）+ 专员容错与软件透视调度 + 全仓 IME 防误发 | 已完整落地：1) 前台快模型与后台异步轻任务（`async_task.*` + 实时取消）；2) 熟活直通常设部门（`work.route`）与总控大脑按需唤醒、设置页前台/大脑模型路由卡（`ChatRoutesCard`）；3) 全层级直聊统一切换条（`ChatTargetBar`）与完全权限下直聊解禁本地读写/命令工具；4) 主聊天内嵌实时步骤/耗时条与紧凑交付摘要卡（`ChatWorkProgressStrip` + `work.progress`）；5) 柔性自我诊断三类归类与成长页优化提案审阅（`diagnosis.*` + `GrowthDiagnosisCard`）；6) 根治专员 `pi.*` 报错误冻全组 4 连环 Bug、新增主助理 `pi.missions.list`/`pi.mission.inspect`/`pi.mission.control` 受控透视调度、全通道注入 `AGENTS.md`/`.pios/agents/*.md`，以及全仓 macOS WebKit 中文输入法回车防误发 |
 | P0（已完成） | 四合一顶层升级（前后台彻底解耦、全供应商统一额度自省底座与全局苹果极简 UI 重构） | 已完整落地并全绿合入 `main`：1) `front`/`brain` 并发解耦 + `pi.brain.supplement` 静默追加/转向 + 消除「补充上下文」正文拼接污染与历史气泡展示净化；2) CLI+API 统一六态额度快照模型、脱敏缓存、多账号隔离批量探测、API 响应头采集与 DeepSeek 余额探针、同渠道切号与冷却复探闭环及 `runtime.quota.refresh` 真刷新；3) 对总经理前台与总控大脑（直聊 + mission 态）开放 `pi.runtime.status`/`pi.runtime.probe`/`pi.runtime.account_ops`/`pi.diagnostics.recent`（深层脱敏、标准模式审批、跨模型换模硬拒绝）；4) 固化 `docs/DESIGN_LANGUAGE.md` 与 CSS 零重排静态门禁，逐屏重构交付展台、右侧现场、左侧栏、主对话/成员页签/成长页及设置统一多账号额度视图 |
+| P0（已完成底座） | MiniSkydive Mac Phase 1 + GitHub 开源就绪（O1–O5） | 4 泳道零冲突合入 `main`：跨平台 `HostWitness`/`HostExecutionBackend`/`HostInputLease`、Rust 原生 macOS 探针与 Windows 槽位、MiniSkydive 钉版隔离安装与受控 4 工具适配（默认未接生产）、Apache-2.0 `LICENSE`/`NOTICE`、对外 `README.md`、6 步跟升 SOP、GitHub Actions CI、`check-secrets` 门禁及全历史安全体检；仓库维持 Private，O6 待统一测试后拍板 |
+| P1 | MiniSkydive Mac Phase 2 真机制品联调 & O6 开源公开决策 | 生成并复验独立架构可执行制品 SHA-256、补跑真实锁屏/密码框/人工接管真机验收；由老板决定 O6 是否执行 `git filter-repo` 历史路径清洗并切换公开仓库 |
 | P1 | 飞书 / Telegram 外网实发验证 | 待用户配置真实机器人 Webhook 后实测代理出口与消息送达 |
 | P2 | 微信 / 邮箱接入（如产品确认需求） | 尚未设计，须先确认协议边界、隐私策略与审批红线后再立项 |
-| P2 | 正式发布链路 | Apple Developer 证书签名与公证、DMG 封装、第三方完整 LICENSE/NOTICE 物料核对 |
+| P2 | 正式发布链路 | Apple Developer 证书签名与公证、DMG 封装、正式 Release 二进制与三方完整许可物料随包核对 |
 | P3 | Windows / Linux 真机适配与验证 | 核验权限模型、沙箱/代理强制限网能力、驱动与桌面容器兼容 |
 
 ---

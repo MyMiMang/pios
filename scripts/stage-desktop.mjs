@@ -19,7 +19,8 @@ const files = [
     "cli-process", "cli-quota", "quota-cache", "api-quota", "terminal-auth", "mcp", "acp", "antigravity", "codex", "claude-code", "opencode"]
     .map(x => "packages/runtime/src/" + x + ".ts"),
   ...["index", "core", "workspace", "sandbox", "sandbox-runner", "skills", "mcp-client", "browser",
-    "cdp-browser", "cdp-client", "cdp-dom", "desktop", "desktop-driver", "host-cua", "cua-observation", "cua-host", "toolkit"]
+    "cdp-browser", "cdp-client", "cdp-dom", "desktop", "desktop-driver", "host-cua", "cua-observation", "cua-host",
+    "host-backend", "host-guardrail", "miniskydive-adapter", "toolkit"]
     .map(x => "packages/tools/src/" + x + ".ts"),
   ...["index", "sanitize", "invariants", "semantic", "hindsight-adapter", "replay"].map(x => "packages/learning/src/" + x + ".ts"),
   ...["index", "skills", "skills-zip", "skills-bundle", "session-store", "workspace-config", "pi-tools", "pi-tools-guard", "mcp-hub",
@@ -32,11 +33,13 @@ const files = [
     "inbox.ts", "organization.ts", "tasks.ts", "reviews.ts", "runs.ts", "control.ts", "approvals.ts",
     "artifacts.ts", "views.ts", "services.ts", "outputs.ts", "head-control.ts"].map(x => "packages/company/src/" + x),
   ...["index.ts", "ipc.ts", "product.ts", "product.json", "organization.ts", "work.ts", "learning.ts", "commands.ts", "views.ts",
-    "runtime.ts", "desktop.ts", "permissions.ts", "incidents.ts", "pi-features.ts", "phase3.ts", "vault.ts", "coordination.ts", "tools.ts", "tools-admin.ts", "hard-guard/ports.json"].map(x => "packages/contracts/src/" + x),
+    "runtime.ts", "desktop.ts", "permissions.ts", "incidents.ts", "pi-features.ts", "phase3.ts", "vault.ts", "coordination.ts",
+    "tools.ts", "tools-admin.ts", "host-execution.ts", "hard-guard/ports.json"].map(x => "packages/contracts/src/" + x),
   ...["desktop-viewer.html", "desktop-viewer.js", "desktop-rfb.js"].map(x => "packages/platform/assets/" + x),
   ...["index.ts", "client.ts", "proof.ts", "ipc.ts", "root.ts", "ownership.ts", "writer.ts", "housekeeping.ts", "artifact-storage.ts",
     "managed-releases.json", "managed-archive.ts", "managed-install.ts", "business.ts", "runtime-files.ts", "tool-files.ts",
     "cua-releases.json", "cua-install.ts", "managed-zip.ts", "cua-focus.ts", "cua-channel.ts", "cua-session.ts",
+    "host-witness.ts", "miniskydive-releases.json", "miniskydive-install.ts", "miniskydive-mcp.ts",
     "containers.ts", "git-collab.ts", "desktop-releases.json", "desktop-cli.ts", "desktop-image.ts", "desktop-owner.ts",
     "desktop-boot.ts", "desktop-kasm.ts", "desktop-viewer.ts", "desktop-guest.ts", "desktop-exchange.ts", "desktop-lifecycle.ts",
     "process-group.ts", "hindsight-releases.json", "hindsight-store.ts", "hindsight-daemon.ts",

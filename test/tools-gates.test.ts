@@ -16,10 +16,10 @@ test("真实静态门禁：工具层禁止逆向依赖、绕过平台、隐式�
   mkdirSync(join(target, "lib"), { recursive: true });
   copyFileSync(parser, join(target, "lib/typescript.js"));
   copyFileSync(join(dirname(parser), "../package.json"), join(target, "package.json"));
-  for (const script of ["scripts/check-static.mjs", "scripts/files.mjs", "scripts/css-motion-guard.mjs"])
+  for (const script of ["scripts/check-static.mjs", "scripts/files.mjs", "scripts/css-motion-guard.mjs", "scripts/check-secrets.mjs"])
     copyFileSync(join(repo, script), join(root, script));
-  for (const doc of ["AGENTS.md", "README.md", "docs/ARCHITECTURE.md", "docs/DESIGN_LANGUAGE.md", "docs/MODULES.md",
-    "docs/HANDOFF.md", "docs/THIRD_PARTY_AND_PROVENANCE.md"]) writeFileSync(join(root, doc), "fixture\n");
+  for (const doc of ["AGENTS.md", "README.md", "LICENSE", "NOTICE", "docs/ARCHITECTURE.md", "docs/DESIGN_LANGUAGE.md",
+    "docs/MODULES.md", "docs/HANDOFF.md", "docs/THIRD_PARTY_AND_PROVENANCE.md"]) writeFileSync(join(root, doc), "fixture\n");
   const file = "packages/tools/src/probe.ts";
   const valid = 'import "../../contracts/src/index.ts";\nimport "../../platform/src/index.ts";\n';
   const cases = [
@@ -29,6 +29,7 @@ test("真实静态门禁：工具层禁止逆向依赖、绕过平台、隐式�
     ['import "external-sdk"', "undeclared runtime dependency"],
     ['import "node:sqlite"', "platform adapter required"],
     ['const f = () => import("../../company/src/index.ts")', "tools require explicit static ES imports"],
+    ['export const probe = "CGSessionCopyCurrentDictionary";', "macOS-specific host API forbidden in tools"],
   ];
   for (const [bad, reason] of cases) {
     writeFileSync(join(root, file), valid + bad + "\n");

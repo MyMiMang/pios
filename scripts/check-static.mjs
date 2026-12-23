@@ -2,12 +2,13 @@ import assert from "node:assert/strict";
 import { posix } from "node:path";
 import ts from "typescript";
 import { PRODUCT_MANIFEST as product, assertProductManifest } from "../packages/contracts/src/index.ts";
+import { scanWorkspace } from "./check-secrets.mjs";
 import { scanCssMotionViolations } from "./css-motion-guard.mjs";
-import { files, json, read } from "./files.mjs";
+import { files, json, read, root as repoRoot } from "./files.mjs";
 
 const lockfiles = new Set(["package-lock.json", "apps/desktop/src-tauri/Cargo.lock"]);
 const entries = [...files()];
-for (const file of ["README.md", "AGENTS.md", "docs/ARCHITECTURE.md", "docs/DESIGN_LANGUAGE.md",
+for (const file of ["README.md", "LICENSE", "NOTICE", "AGENTS.md", "docs/ARCHITECTURE.md", "docs/DESIGN_LANGUAGE.md",
   "docs/HANDOFF.md", "docs/MODULES.md", "docs/THIRD_PARTY_AND_PROVENANCE.md"])
   assert(read(file).trim(), "Required project document: " + file);
 for (const { name, text } of entries) {
@@ -41,11 +42,13 @@ function checkDependency(file, specifier) {
   assert(specifier.startsWith(".") && !specifier.includes("\\") &&
     /^packages\/(company|contracts|platform)\/src\/[^%?#:]+$/.test(resolved), file + ": disallowed import " + specifier);
 }
+const macosHostApiPattern = /\b(?:CGSessionCopyCurrentDictionary|IsSecureEventInputEnabled|CGEventSourceSecondsSinceLastEventType|AXUIElement|NSWorkspace|NSRunningApplication|ApplicationServices|CoreGraphics|osascript|System Events)\b/;
 for (const { name, text } of entries) {
   if (!/\.[cm]?[tj]sx?$/.test(name)) continue;
   const ast = ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true);
   const company = name.startsWith("packages/company/");
   const tools = name.startsWith("packages/tools/");
+  if (tools) assert(!macosHostApiPattern.test(text), name + ": macOS-specific host API forbidden in tools");
   const learning = name.startsWith("packages/learning/");
   const piAdapter = name.startsWith("packages/pi-adapter/");
   const allowedPiSdk = /^@earendil-works\/pi-(?:coding-agent|ai)(?:\/[a-z0-9._/-]+)?$/;
@@ -104,6 +107,15 @@ for (const layer of ["company", "tools", "learning"]) {
 }
 assert.equal(json("tsconfig.base.json").compilerOptions.strict, true);
 console.log("✓ strict TypeScript and company/tools/learning import boundaries");
+
+const secretFindings = scanWorkspace(repoRoot);
+assert.equal(
+  secretFindings.length,
+  0,
+  "Secrets or personal-path findings:\n"
+    + secretFindings.map(hit => `  ${hit.file}:${hit.line} [${hit.rule}]`).join("\n"),
+);
+console.log("✓ secrets audit: 0 findings");
 
 const conf = json("apps/desktop/src-tauri/tauri.conf.json");
 const cargo = read("apps/desktop/src-tauri/Cargo.toml");

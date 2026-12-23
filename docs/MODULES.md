@@ -520,3 +520,15 @@ M12b 的状态、参数、密钥处理和倒退进度展示见 [交接](HANDOFF.
 | `test/mission-self-heal-and-cancel-guard.test.ts`（新增） | 离线覆盖无项目级尝试的静默唤醒、F2a/F2b 替代与同波次防误杀、精准进度、取消防呆与 v11 兼容恢复审计 |
 | `test/{console-phase4-sync-and-workbench,console-self-heal-status,console-takeover-workspace-and-motion,console-ui-minimal-cards}.test.ts` | 已有离线前端回归补齐 8/8 未结项、确认/恢复按钮与事件状态 |
 | `test/{company-storage,learning-storage,permissions-full-access,storage,supervisor-state-machine,tools-storage}.test.ts`、`test/company-support.ts` | 既有迁移、状态机和权限/存储回归跟进 v12 基线及受控取消边界 |
+
+## MiniSkydive Mac Phase 1 与 GitHub 开源发布就绪（2026-12-23）
+
+| 位置 | 职责与边界 |
+| --- | --- |
+| `packages/contracts/src/host-execution.ts`、`packages/contracts/src/index.ts` | 跨平台 `HostWitnessSnapshot` / `HostWitness` / `HostExecutionBackend` / `HostInputLease` / `HostAuditRecord` 共享契约与 12 类护栏拒因枚举（camelCase / snake_case 与 Rust 对齐） |
+| `packages/platform/src/{host-witness,miniskydive-install,miniskydive-mcp,cua-focus,index}.ts`、`packages/platform/src/miniskydive-releases.json` | 见证工厂与旧前景 fail-closed 回落；`MiG-NJU/MiniSkydive`（Apache-2.0）钉死提交 `1d828838ad9a9900a343149898f28bd771608701` 完整性清单（零修改上游）、隔离运行根托管安装器与 stdio MCP 传输（macOS 制品待验、Windows 标记预览） |
+| `packages/tools/src/{host-backend,host-guardrail,miniskydive-adapter,host-cua,cua-host,index}.ts` | 进程全局单操作者租约与外置安全护栏、多后端适配与 Windows fail-closed 预览槽位、受控 MiniSkydive 4 工具白名单适配（硬拒 `computer_delegate`、任意 `save_path` 与非 `http(s)` URL）；`packages/tools/src/` 零 macOS 专属 API 硬编码 |
+| `apps/desktop/src-tauri/src/{host_witness,macos_witness,win32_witness,main}.rs` | 零新增 Cargo 依赖的跨平台 `host_witness_snapshot` 探针：macOS 毫秒级锁屏/安全输入/AX 密码框/窗口焦点代次/人工键鼠空闲采样与 Windows 安全桌面/UAC/UIPI 预留槽位（默认 fail-closed） |
+| `LICENSE`、`NOTICE`、`README.md`、`CONTRIBUTING.md`、`SECURITY.md`、`.github/{ISSUE_TEMPLATE/*,PULL_REQUEST_TEMPLATE.md}`、`docs/{MINISKYDIVE_UPGRADE_SOP,SUPERVISOR_HANDOFF,THIRD_PARTY_AND_PROVENANCE}.md` | Apache-2.0 许可与完整三方署名、面向外部用户的 README（诚实披露 macOS 完整 vs Windows 预览与未公证安装说明）、社区模板、6 步 MiniSkydive 跟升 SOP、本机路径脱敏与三方来源边界补录 |
+| `.github/workflows/ci.yml`、`scripts/check-secrets.mjs`、`docs/OPEN_SOURCE_AUDIT_REPORT.md`、`test/check-secrets.test.ts` | GitHub Actions 门禁（`secrets-audit` + `macos-gate` + 非阻塞 `windows-preview`，全固定 SHA）、零依赖密钥与个人路径扫描器（精确行 SHA-256 指纹白名单，禁宽免文档）、全历史 152 提交安全体检报告 |
+| `scripts/{stage-desktop,check-static}.mjs`、`test/{host-guardrail,miniskydive-install,miniskydive-adapter,learning-gates,tools-gates}.test.ts` | 单点总装登记 8 个 Phase 1 运行资源；静态门禁纳入 `LICENSE`/`NOTICE` 必检、`packages/tools/src/` macOS 专属 API 禁令与 `check-secrets` 工作区扫描；补齐跨平台护栏、钉版安装与受控 MCP 离线回归 |
