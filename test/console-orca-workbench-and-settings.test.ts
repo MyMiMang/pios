@@ -90,8 +90,8 @@ const makeDesktop = (status) => ({
   view: async () => { throw new Error("unused"); }, demo: true,
 });
 const modelActions = {
-  cliStatus: null, cliBusyKey: null, proxyBusyKey: null,
-  refreshRuntimeView: async () => {}, refreshCliStatus: async () => null, changeSettings: async () => null,
+  cliStatus: null, cliBusyKey: null, quotaRefreshing: false, proxyBusyKey: null,
+  refreshRuntimeView: async () => {}, refreshCliStatus: async () => null, refreshRuntimeQuota: noopAsync, changeSettings: async () => null,
   updateChannel: async () => null, removeChannel: async () => ({ ok: true }), testChannel: async () => ({ ok: false, message: "" }),
   discoverModels: async () => ({ ok: false, message: "" }), updateAllowedModels: noopAsync, enableModelsForCompany: noopAsync,
   installCli: async () => null, cancelCliInstall: async () => null, quickAddCliAccount: noopAsync, startCliLogin: async () => null,
@@ -139,7 +139,7 @@ export const renderTopBar = (tabs, activeTabId) =>
 
 export const renderSidebar = (cliStatus) =>
   renderToStaticMarkup(createElement(OrcaSidebar, {
-    open: true, data: demoProj, cliStatus, channels: CHANNEL_CATALOG, piSession,
+    open: true, data: { ...demoProj, runtimeView: null }, cliStatus, channels: CHANNEL_CATALOG, piSession,
     workProgress: [], dismissedWorkKeys: new Set(), activeTabId: "chat:main", resolvedTheme: "dark",
     pendingCount: 1, routinesCount: 2, pendingLearnCount: 1,
     onSelectMain: () => {}, onSelectBrain: () => {}, onSelectRole: () => {}, onOpenPending: () => {},

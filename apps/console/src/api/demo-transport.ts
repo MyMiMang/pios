@@ -20,6 +20,7 @@ import {
   applyDemoSettingsChange, clearDemoAccountCooldown, pruneExpiredDemoCooldowns,
   simulateDemoDiscover, simulateDemoTest,
 } from "./demo-runtime.ts";
+import { refreshDemoRuntimeQuota } from "./demo-quota.ts";
 import { createDemoToolsAdmin } from "./demo-tools-admin.ts";
 import type {
   ChannelUpdateChange, ConsoleProjection, ConsoleTransport, GrowthLearning, HireInput, SpecialistScene, TakeoverState,
@@ -201,6 +202,14 @@ export function createDemoTransport(
     async cancelCliLogin(channel: string, accountId: string) { return cliSim.cancelLogin(channel, accountId); },
     async probeCli(channel: string, accountId: string, syncChannel?: boolean) {
       return cliSim.probe(channel, accountId, syncChannel);
+    },
+    async refreshRuntimeQuota(channel?: string, accountId?: string) {
+      if (!state.runtimeView || !state.cliStatus) {
+        throw new Error("demo runtime not initialized");
+      }
+      const res = refreshDemoRuntimeQuota(state.runtimeView, state.cliStatus, channel, accountId);
+      state = { ...state, runtimeView: res.runtimeView, cliStatus: res.cliStatus };
+      return { ...res, projection: state };
     },
     async logoutCli(channel: string, accountId: string) { return cliSim.logout(channel, accountId); },
     async getBrowserFrame(target) {

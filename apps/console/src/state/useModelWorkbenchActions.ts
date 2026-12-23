@@ -19,6 +19,7 @@ export type ChannelUpdateOutcome =
 export interface ModelWorkbenchActions {
   readonly cliStatus: CliStatus | null;
   readonly cliBusyKey: string | null;
+  readonly quotaRefreshing: boolean;
   readonly discoverModels: (input: ApiDiscoveryInput) => Promise<ApiCallOutcome<DiscoveryResult>>;
   readonly testChannel: (input: ApiDiscoveryInput & { readonly modelId?: string }) => Promise<ApiCallOutcome<ChannelTestResult>>;
   readonly removeChannel: (channelId: string) => Promise<{ readonly ok: boolean; readonly message?: string }>;
@@ -46,6 +47,7 @@ export interface ModelWorkbenchActions {
   readonly startCliLogin: (channel: string, accountId: string) => Promise<boolean>;
   readonly cancelCliLogin: (channel: string, accountId: string) => Promise<boolean>;
   readonly probeCli: (channel: string, accountId: string, syncChannel?: boolean) => Promise<boolean>;
+  readonly refreshRuntimeQuota: (channel?: string, accountId?: string) => Promise<boolean>;
   readonly logoutCli: (channel: string, accountId: string) => Promise<boolean>;
   readonly handleCliChanged: () => Promise<void>;
 }
@@ -76,6 +78,7 @@ export function useModelWorkbenchActions({
 }: Params): ModelWorkbenchActions {
   const [cliStatus, setCliStatus] = useState<CliStatus | null>(null);
   const [cliBusyKey, setCliBusyKey] = useState<string | null>(null);
+  const [quotaRefreshing, setQuotaRefreshing] = useState(false);
   const prevActiveRef = useRef(false);
 
   const effectiveCliStatus = cliStatus ?? data?.cliStatus ?? null;
@@ -471,6 +474,39 @@ export function useModelWorkbenchActions({
     }
   }, [transport, setData, showToast, handleApiError]);
 
+  const refreshRuntimeQuota = useCallback(async (
+    channel?: string,
+    accountId?: string,
+  ): Promise<boolean> => {
+    if (quotaRefreshing) return false;
+    setQuotaRefreshing(true);
+    setCliBusyKey(`quota:${channel ?? "all"}:${accountId ?? "all"}`);
+    try {
+      if (transport?.refreshRuntimeQuota) {
+        const res = await transport.refreshRuntimeQuota(channel, accountId);
+        prevActiveRef.current = hasActiveCliJob(res.cliStatus);
+        setData(res.projection);
+        setCliStatus(res.cliStatus);
+        if (res.failedCount > 0) {
+          showToast(`已刷新 ${res.refreshedCount} 个账号额度，其中 ${res.failedCount} 个探测失败`);
+        } else if (res.refreshedCount > 0) {
+          showToast(`已刷新 ${res.refreshedCount} 个账号实时额度`);
+        } else {
+          showToast("当前暂无可刷新额度的账号");
+        }
+        return true;
+      }
+      await refreshRuntimeAndProjection();
+      return true;
+    } catch (err) {
+      await handleApiError(err);
+      return false;
+    } finally {
+      setQuotaRefreshing(false);
+      setCliBusyKey(null);
+    }
+  }, [quotaRefreshing, transport, setData, showToast, refreshRuntimeAndProjection, handleApiError]);
+
   const logoutCli = useCallback(async (channel: string, accountId: string): Promise<boolean> => {
     if (!transport?.logoutCli) return false;
     const ch = data?.runtimeView?.channels.find(c => c.id === channel);
@@ -498,6 +534,7 @@ export function useModelWorkbenchActions({
   return {
     cliStatus: effectiveCliStatus,
     cliBusyKey,
+    quotaRefreshing,
     discoverModels,
     testChannel,
     removeChannel,
@@ -516,6 +553,7 @@ export function useModelWorkbenchActions({
     startCliLogin,
     cancelCliLogin,
     probeCli,
+    refreshRuntimeQuota,
     logoutCli,
     handleCliChanged,
   };

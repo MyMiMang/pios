@@ -268,7 +268,7 @@ export function App() {
                   hiddenArchivedDepts={ctx.hiddenArchivedDepts}
                   activeTabId={activeTab.id} resolvedTheme={app.resolvedTheme}
                   pendingCount={totalPending} routinesCount={app.phase3.routines.filter(r => r.enabled).length}
-                  pendingLearnCount={pendingLearnCount} quotaRefreshing={app.modelWorkbench.cliBusyKey !== null}
+                  pendingLearnCount={pendingLearnCount} quotaRefreshing={app.modelWorkbench.quotaRefreshing}
                   onSelectMain={() => ws.openTab(MAIN_CHAT_TAB)} onSelectBrain={openBrainTab} onSelectRole={openRoleTab}
                   onOpenPending={() => ws.openInspectorTab(
                     pendingApprovals === 0 && pendingChatApprovals === 0 && ownerEscalatedIncidents.length === 0
@@ -279,7 +279,7 @@ export function App() {
                   onOpenCreateDept={() => app.setModal({ kind: "createDept" })}
                   onCancelAsyncTask={app.coordination.cancelAsyncTask} onToggleTheme={app.toggleLightDark}
                   onOpenSettings={(tab, sub) => openSettings(tab ?? "general", sub ?? "models")}
-                  onRefreshQuota={() => void app.modelWorkbench.refreshCliStatus(true)}
+                  onRefreshQuota={() => void app.modelWorkbench.refreshRuntimeQuota()}
                   onContextMenuMain={ctx.openMainChatMenu} onContextMenuTopic={ctx.openTopicMenu}
                   onContextMenuBrain={ctx.openBrainMenu} onContextMenuDept={ctx.openDeptMenu}
                   onContextMenuArchivedDept={ctx.openArchivedDeptMenu} onContextMenuRole={ctx.openRoleMenu}

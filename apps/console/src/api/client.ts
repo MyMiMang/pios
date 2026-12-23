@@ -3,8 +3,8 @@ import type {
   BrowserTarget, BusinessCommand, BusinessReply, ChannelTestResult, CliChannelKind, CliStatus,
   CompanyCommand, CompanySetup, ConsoleSnapshot, DepartmentId, DiscoveryResult, EventPage,
   EvolutionView, Identity, InboxMessage, MessageId, MessageInput, MessageResult, MissionId,
-  MissionTree, ModelPick, ModelRef, PageSummary, RoleId, RuleBook, RunId, RuntimeView,
-  SettingsChange, StreamPage, ToolPolicy, ToolSwitches, WorkerScene,
+  MissionTree, ModelPick, ModelRef, PageSummary, RoleId, RuleBook, RunId, RuntimeQuotaRefreshResult,
+  RuntimeView, SettingsChange, StreamPage, ToolPolicy, ToolSwitches, WorkerScene,
 } from "@pios/contracts";
 import { connect } from "../handshake.ts";
 import { createHostCoordination } from "./coordination-client.ts";
@@ -351,6 +351,22 @@ export function createHostTransport(
       cliStatus = res.status;
       runtimeView = res.runtimeView;
       return { status: res.status, projection: initialized ? await syncAll() : buildProjection() };
+    },
+    async refreshRuntimeQuota(
+      channel?: string,
+      accountId?: string,
+    ): Promise<RuntimeQuotaRefreshResult & { readonly projection: ConsoleProjection }> {
+      const res = await callBusiness(
+        {
+          kind: "runtime.quota.refresh",
+          ...(channel ? { channel } : {}),
+          ...(accountId ? { accountId } : {}),
+        },
+        "cli_manage",
+      );
+      runtimeView = res.runtimeView;
+      cliStatus = res.cliStatus;
+      return { ...res, projection: buildProjection() };
     },
     async logoutCli(channel: string, accountId: string): Promise<CliStatus> {
       cliStatus = await callBusiness({ kind: "cli.logout", channel, accountId }, "cli_manage");

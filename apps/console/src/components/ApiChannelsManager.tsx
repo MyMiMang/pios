@@ -9,6 +9,7 @@ import { ApiChannelEditor } from "./ApiChannelEditor.tsx";
 import { ChannelFailoverPanel, describeAccountCooldown } from "./ChannelFailoverPanel.tsx";
 import { CustomProxyPicker } from "./CustomProxyPicker.tsx";
 import { DiscoveredModelsPicker } from "./DiscoveredModelsPicker.tsx";
+import { UnifiedAccountQuotaList } from "./UnifiedAccountQuotaList.tsx";
 
 interface ApiChannelsManagerProps {
   readonly runtimeView: RuntimeView;
@@ -266,6 +267,16 @@ export function ApiChannelsManager({ runtimeView, actions }: ApiChannelsManagerP
                 {testMsg.text}
               </div>
             )}
+
+            <UnifiedAccountQuotaList
+              runtimeView={runtimeView}
+              cliStatus={null}
+              channelId={ch.id}
+              compact
+              refreshing={actions.quotaRefreshing}
+              busyKey={actions.cliBusyKey}
+              onRefresh={actions.refreshRuntimeQuota}
+            />
 
             {isMode("edit") && (
               <ApiChannelEditor

@@ -6,7 +6,7 @@ import type {
   McpProbe, McpToolBinding, MemoryId, MemoryPartition, MemoryView, MessageId, MessageInput,
   MessageResult, MissionId, MissionTree, ModelPick, ModelReceipt, ModelRef, PageSummary,
   PiSkillCatalog, PrivateScope, PromotionView, ProposalId, ProposalInput, ProposalView, RoleId,
-  RoleProfile, RoleView, RuleBook, RunId, RuntimeView, SegmentId, SettingsChange, SkillImportInput,
+  RoleProfile, RoleView, RuleBook, RunId, RuntimeQuotaRefreshResult, RuntimeView, SegmentId, SettingsChange, SkillImportInput,
   SkillImportResult, SkillSummary, SkillVersion, StreamPage, TextPreview, ToolCapabilities,
   ToolPolicy, ToolSwitches, WorkerScene,
 } from "@pios/contracts";
@@ -285,6 +285,10 @@ export interface ConsoleTransport {
     accountId: string,
     syncChannel?: boolean,
   ): Promise<{ readonly status: CliStatus; readonly projection: ConsoleProjection }>;
+  refreshRuntimeQuota?(
+    channel?: string,
+    accountId?: string,
+  ): Promise<RuntimeQuotaRefreshResult & { readonly projection: ConsoleProjection }>;
   logoutCli?(channel: string, accountId: string): Promise<CliStatus>;
   setToolPolicy?(expectedRev: number, patch: Partial<ToolSwitches>): Promise<ConsoleProjection>;
   getToolCapabilities?(): Promise<ToolCapabilities>;

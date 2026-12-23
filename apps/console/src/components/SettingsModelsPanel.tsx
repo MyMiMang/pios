@@ -13,6 +13,7 @@ import { ExtChannelsSection } from "./ExtChannelsSection.tsx";
 import { SettingsAllowedModelsCard } from "./SettingsAllowedModelsCard.tsx";
 import { SettingsChatRoutesCard } from "./SettingsChatRoutesCard.tsx";
 import { SettingsProxiesCard } from "./SettingsProxiesCard.tsx";
+import { UnifiedAccountQuotaList } from "./UnifiedAccountQuotaList.tsx";
 
 export type ModelsTopSegment = "models" | "accounts" | "proxies" | "channels";
 
@@ -158,6 +159,13 @@ export function SettingsModelsPanel({
 
       {subTab === "accounts" && (
         <div role="tabpanel" className="models-tabpanel" data-models-panel="accounts">
+          <UnifiedAccountQuotaList
+            runtimeView={runtimeView}
+            cliStatus={cliStatus}
+            refreshing={actions.quotaRefreshing}
+            busyKey={actions.cliBusyKey}
+            onRefresh={actions.refreshRuntimeQuota}
+          />
           <CliToolsSection
             runtimeView={runtimeView}
             cliStatus={cliStatus}

@@ -5,6 +5,7 @@ import type {
 } from "@pios/contracts";
 import { channelTitleProblem, detectHostPlatform, isCliChannelKind } from "./catalog.ts";
 import { applyDemoChannelUpdate } from "./demo-channel-update.ts";
+import { buildDemoAccountQuotas } from "./demo-quota.ts";
 import { ConsoleApiError } from "./ipc-errors.ts";
 import { normalizeEndpointPreview } from "./model-presets.ts";
 
@@ -138,8 +139,11 @@ export function createDefaultDemoRuntime(): { readonly runtimeView: RuntimeView;
   const agyModels = demoModelsForCliKind("antigravity");
   const codexModels = demoModelsForCliKind("codex");
   const claudeModels = demoModelsForCliKind("claude-code");
+  const opencodeModels = demoModelsForCliKind("opencode");
 
   const nowMs = Date.now();
+  const seeds = buildDemoAccountQuotas(nowMs);
+  const seed = (key: string) => seeds[key]!;
   const runtimeView: RuntimeView = {
     revision: 8,
     failover: {
@@ -148,6 +152,7 @@ export function createDefaultDemoRuntime(): { readonly runtimeView: RuntimeView;
       antigravity: true,
       codex: true,
       claude: true,
+      opencode: false,
     },
     proxies: [
       { id: "sg-node", url: "http://127.0.0.1:7890" },
@@ -176,47 +181,58 @@ export function createDefaultDemoRuntime(): { readonly runtimeView: RuntimeView;
       { id: "antigravity", kind: "antigravity", models: agyModels },
       { id: "codex", kind: "codex", models: codexModels },
       { id: "claude", kind: "claude-code", models: claudeModels },
+      { id: "opencode", kind: "opencode", models: opencodeModels },
     ],
     accounts: [
       {
         channel: "api", id: "main", auth: "api_key", proxyId: "sg-node",
         active: true, generation: 1, configured: true, profileRef: "demo-api-main",
-        cooldownUntil: null, cooldownReason: null,
+        cooldownUntil: null, cooldownReason: null, ...seed("api:main"),
       },
       {
         channel: "api", id: "backup-key", auth: "api_key", proxyId: "jp-node",
         active: false, generation: 1, configured: true, profileRef: "demo-api-backup",
-        cooldownUntil: nowMs + 255_000, cooldownReason: "rate_limited",
+        cooldownUntil: nowMs + 255_000, cooldownReason: "rate_limited", ...seed("api:backup-key"),
       },
       {
         channel: "deepseek", id: "main", auth: "api_key", proxyId: null,
         active: true, generation: 1, configured: true, profileRef: "demo-ds-main",
-        cooldownUntil: null, cooldownReason: null,
+        cooldownUntil: null, cooldownReason: null, ...seed("deepseek:main"),
       },
       {
         channel: "antigravity", id: "work-main", auth: "google_official", proxyId: "jp-node",
-        active: false, generation: 2, configured: true, profileRef: "demo-agy-1",
-        cooldownUntil: nowMs + 1_062_000, cooldownReason: "quota_exhausted",
+        active: true, generation: 2, configured: true, profileRef: "demo-agy-1",
+        cooldownUntil: null, cooldownReason: null, ...seed("antigravity:work-main"),
       },
       {
         channel: "antigravity", id: "backup-sg", auth: "google_official", proxyId: "sg-node",
-        active: true, generation: 2, configured: true, profileRef: "demo-agy-2",
-        cooldownUntil: null, cooldownReason: null,
+        active: false, generation: 2, configured: true, profileRef: "demo-agy-2",
+        cooldownUntil: nowMs + 1_080_000, cooldownReason: "quota_exhausted", ...seed("antigravity:backup-sg"),
       },
       {
         channel: "codex", id: "main", auth: "managed", proxyId: "sg-node",
         active: true, generation: 1, configured: true, profileRef: "demo-codex-1",
-        cooldownUntil: null, cooldownReason: null,
+        cooldownUntil: null, cooldownReason: null, ...seed("codex:main"),
       },
       {
         channel: "codex", id: "backup-pro", auth: "managed", proxyId: "jp-node",
         active: false, generation: 1, configured: true, profileRef: "demo-codex-2",
-        cooldownUntil: null, cooldownReason: null,
+        cooldownUntil: null, cooldownReason: null, ...seed("codex:backup-pro"),
       },
       {
         channel: "claude", id: "main", auth: "managed", proxyId: null,
         active: true, generation: 1, configured: true, profileRef: "demo-claude-1",
-        cooldownUntil: null, cooldownReason: null,
+        cooldownUntil: null, cooldownReason: null, ...seed("claude:main"),
+      },
+      {
+        channel: "claude", id: "backup", auth: "managed", proxyId: null,
+        active: false, generation: 1, configured: false, profileRef: "demo-claude-2",
+        cooldownUntil: null, cooldownReason: null, ...seed("claude:backup"),
+      },
+      {
+        channel: "opencode", id: "main", auth: "managed", proxyId: null,
+        active: true, generation: 1, configured: true, profileRef: "demo-opencode-1",
+        cooldownUntil: null, cooldownReason: null, ...seed("opencode:main"),
       },
     ],
   };
@@ -230,11 +246,14 @@ export function createDefaultDemoRuntime(): { readonly runtimeView: RuntimeView;
           loggedIn: true, state: "logged_in", lastCheckedAt: now,
           modelCount: agyModels.length, error: null, models: agyModels,
           identity: "demo-google@example.com", quota: demoQuotaForCli("antigravity"),
+          quotaState: "available", quotaSource: "active_probe", unifiedQuota: seed("antigravity:work-main").quota,
         },
         "antigravity:backup-sg": {
           loggedIn: true, state: "logged_in", lastCheckedAt: now - 300_000,
           modelCount: agyModels.length, error: null, models: agyModels,
-          identity: "demo-backup@example.com", quota: demoQuotaForCli("antigravity"),
+          identity: "demo-backup@example.com", quota: null,
+          quotaState: "exhausted", quotaReason: seed("antigravity:backup-sg").quota.reason,
+          quotaSource: "active_probe", unifiedQuota: seed("antigravity:backup-sg").quota,
         },
       },
     },
@@ -245,12 +264,15 @@ export function createDefaultDemoRuntime(): { readonly runtimeView: RuntimeView;
         "codex:main": {
           loggedIn: true, state: "logged_in", lastCheckedAt: now,
           modelCount: codexModels.length, error: null, credentialsPresent: true, models: codexModels,
-          identity: "demo-openai@example.com", quota: demoQuotaForCli("codex"),
+          identity: "demo-openai@example.com", quota: null,
+          quotaState: "probe_failed", quotaReason: seed("codex:main").quota.reason,
+          quotaSource: "active_probe", unifiedQuota: seed("codex:main").quota,
         },
         "codex:backup-pro": {
           loggedIn: true, state: "logged_in", lastCheckedAt: now - 180_000,
           modelCount: codexModels.length, error: null, credentialsPresent: true, models: codexModels,
           identity: "demo-pro@example.com", quota: demoQuotaForCli("codex"),
+          quotaState: "available", quotaSource: "cache", unifiedQuota: seed("codex:backup-pro").quota,
         },
       },
     },
@@ -261,13 +283,29 @@ export function createDefaultDemoRuntime(): { readonly runtimeView: RuntimeView;
         "claude:main": {
           loggedIn: true, state: "logged_in", lastCheckedAt: now,
           modelCount: claudeModels.length, error: null, models: claudeModels,
+          identity: "demo-claude@example.com", quotaState: "unchecked",
+          quotaReason: seed("claude:main").quota.reason, quotaSource: "cache", unifiedQuota: seed("claude:main").quota,
+        },
+        "claude:backup": {
+          loggedIn: false, state: "logged_out", lastCheckedAt: null,
+          modelCount: 0, error: null, models: [],
+          quotaState: "logged_out", quotaReason: seed("claude:backup").quota.reason,
+          quotaSource: "cache", unifiedQuota: seed("claude:backup").quota,
         },
       },
     },
     opencode: {
-      installed: false, version: null, availableVersion: "1.19.5",
+      installed: true, version: "1.19.5", availableVersion: "1.19.5",
       operation: null, channel: null, accountId: null, progress: null, error: null,
-      accounts: {},
+      accounts: {
+        "opencode:main": {
+          loggedIn: true, state: "logged_in", lastCheckedAt: now,
+          modelCount: opencodeModels.length, error: null, models: opencodeModels,
+          identity: "demo-opencode@example.com", quotaState: "unsupported",
+          quotaReason: seed("opencode:main").quota.reason, quotaSource: "active_probe",
+          unifiedQuota: seed("opencode:main").quota,
+        },
+      },
     },
   };
 
