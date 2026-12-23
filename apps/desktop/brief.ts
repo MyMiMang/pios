@@ -350,6 +350,7 @@ export type BriefOptions = Readonly<{
   tools?: readonly ToolDefinition[];
   recalledMemories?: readonly RecalledMemoryNote[];
   supplements?: ReturnType<CompanyStore["missionSupplementsForRun"]>["entries"];
+  retryBriefAddon?: string | null;
 }>;
 
 export function briefing(store: CompanyStore, r: Run, role: RoleVersion, executable: readonly string[],
@@ -521,6 +522,7 @@ export function briefing(store: CompanyStore, r: Run, role: RoleVersion, executa
   const system = systemText();
   const taskPayload: Record<string, unknown> = {
     goal: tree.root.goal, hardConstraints: tree.root.hardConstraints,
+    ...(options.retryBriefAddon ? { selfHealContext: options.retryBriefAddon } : {}),
     ...(activeIncidents.length ? { activeIncidents } : {}),
     ...(projectWorkspaceDir ? { projectWorkspaceDir } : {}),
     ...(taskWorktree ? { gitWorkspace: { mode: "worktree", branch: taskWorktree.branch, baseCommit: taskWorktree.baseCommit, worktreePath: taskWorktree.worktreePath } } : {}),

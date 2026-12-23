@@ -228,7 +228,34 @@ export function createSelfHealController(store: CompanyStore, scheduleRoot: (id:
     for (const entry of timers.values()) clearTimeout(entry.timer);
     timers.clear();
   }
-  return { handleL1Failure, buildRetryBriefAddon, sweepGhostMissions, cancelForMission, dispose };
+  return { handleL1Failure, buildRetryBriefAddon, sweepGhostMissions, cancelForMission, dispose,
+    isBackingOff: (id: RunId) => timers.has(id) };
+}
+
+export type SelfHealOptions = Readonly<{
+  backoffMs?: readonly number[]; maxRetriesPerRev?: number; ghostIdleMs?: number; ghostCooldownMs?: number;
+}>;
+
+export function createOrchestratorSelfHeal(store: CompanyStore, scheduleRoot: (id: MissionId) => void,
+  worktrees?: { unmergedTaskIds(id: MissionId): readonly TaskId[] }, options?: SelfHealOptions) {
+  const unmergedForMission = (id: MissionId): readonly TaskId[] => worktrees?.unmergedTaskIds(id) ?? [];
+  return {
+    ...createSelfHealController(store, scheduleRoot, { ...options, unmergedWorktreeTaskIds: unmergedForMission }),
+    unmergedForMission,
+    readyOptions: (tree: MissionTree) => ({ unmergedTaskIds: new Set(unmergedForMission(tree.root.id)),
+      canRetryClosure: canRetryClosureForRev(store, tree, options?.maxRetriesPerRev) }),
+    prerequisiteIdsFor(run: Run): readonly TaskId[] {
+      const { target, missionId } = run;
+      return target.kind === "task" && missionId ? store.getMissionTree(missionId).dependencies
+        .filter(d => d.dependent === target.taskId).map(d => d.prerequisite) : [];
+    },
+    beforeAccept(run: Run, gateway: { wouldMissDelivery(hasSupplement?: boolean): boolean;
+      pendingUnmerged(): readonly { taskId: TaskId; branch: string }[] }, hasSupplement: boolean) {
+      if (!gateway.wouldMissDelivery(hasSupplement)) return null;
+      const nudge = buildClosureNudge(store, run, { unmergedWorktrees: gateway.pendingUnmerged() });
+      return nudge ? { nudge } : null;
+    },
+  };
 }
 
 type InlineScopeResult = { approved: true; grantedPath: string } | { approved: false;
