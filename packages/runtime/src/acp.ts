@@ -299,50 +299,58 @@ export async function runAcp(ctx: ModelContext, io: AdapterIO, launch: Launch, a
       const cachedCalls = new Map<string, Obj>();
       let currentPrompt: Obj[] = initialPrompt;
       let final: Obj = {};
-      for (let attempt = 0; attempt <= MAX_RECOVERY_TURNS; attempt++) {
-        let emittedText = false;
-        let rejectedBuiltin = false;
-        let lastRejectedName = "";
-        final = object(await client.request("session/prompt", { sessionId, prompt: currentPrompt }, async row => {
-          const p = object(row.params ?? {});
-          if (row.id != null) {
-            if (row.method === "session/request_permission") {
-              io.activity?.();
-              const decision = permissionDecision(p, allowedTools, cachedCalls);
-              if (!decision.allowed && isObj(p.toolCall)) {
-                rejectedBuiltin = true;
-                lastRejectedName = rejectedToolLabel(p, cachedCalls);
-              }
-              client.respond(row.id, { outcome: decision.outcome });
-            } else client.deny(row.id); // no fs, terminal, login or arbitrary callbacks
-            return;
-          }
-          if (row.method !== "session/update" || p.sessionId !== sessionId || io.terminal()) return;
-          const u = object(p.update);
-          io.activity?.();
-          if (u.sessionUpdate === "tool_call" || u.sessionUpdate === "tool_call_update") {
-            cacheToolCall(cachedCalls, u);
-          }
-          if (u.sessionUpdate === "agent_message_chunk" && isObj(u.content) &&
-            u.content.type === "text" && typeof u.content.text === "string") {
-            if (u.content.text.trim().length > 0) emittedText = true;
-            if (u.content.text) progressed = true;
-            io.delta(u.content.text);
-          }
-          if (u.sessionUpdate === "usage_update") counts = usageCounts(u, counts);
-        }));
-        const shouldRecover = native && attempt < MAX_RECOVERY_TURNS && rejectedBuiltin &&
-          !io.terminal() && !ctx.abortSignal.aborted &&
-          (final.stopReason === "cancelled" || (!emittedText && final.stopReason === "end_turn"));
-        if (!shouldRecover) break;
-        currentPrompt = [{ type: "text", text: buildRecoveryPrompt(io.tools, lastRejectedName) }];
+      for (;;) {
+        for (let attempt = 0; attempt <= MAX_RECOVERY_TURNS; attempt++) {
+          let emittedText = false;
+          let rejectedBuiltin = false;
+          let lastRejectedName = "";
+          final = object(await client.request("session/prompt", { sessionId, prompt: currentPrompt }, async row => {
+            const p = object(row.params ?? {});
+            if (row.id != null) {
+              if (row.method === "session/request_permission") {
+                io.activity?.();
+                const decision = permissionDecision(p, allowedTools, cachedCalls);
+                if (!decision.allowed && isObj(p.toolCall)) {
+                  rejectedBuiltin = true;
+                  lastRejectedName = rejectedToolLabel(p, cachedCalls);
+                }
+                client.respond(row.id, { outcome: decision.outcome });
+              } else client.deny(row.id); // no fs, terminal, login or arbitrary callbacks
+              return;
+            }
+            if (row.method !== "session/update" || p.sessionId !== sessionId || io.terminal()) return;
+            const u = object(p.update);
+            io.activity?.();
+            if (u.sessionUpdate === "tool_call" || u.sessionUpdate === "tool_call_update") {
+              cacheToolCall(cachedCalls, u);
+            }
+            if (u.sessionUpdate === "agent_message_chunk" && isObj(u.content) &&
+              u.content.type === "text" && typeof u.content.text === "string") {
+              if (u.content.text.trim().length > 0) emittedText = true;
+              if (u.content.text) progressed = true;
+              io.delta(u.content.text);
+            }
+            if (u.sessionUpdate === "usage_update") counts = usageCounts(u, counts);
+          }));
+          const shouldRecover = native && attempt < MAX_RECOVERY_TURNS && rejectedBuiltin &&
+            !io.terminal() && !ctx.abortSignal.aborted &&
+            (final.stopReason === "cancelled" || (!emittedText && final.stopReason === "end_turn"));
+          if (!shouldRecover) break;
+          currentPrompt = [{ type: "text", text: buildRecoveryPrompt(io.tools, lastRejectedName) }];
+        }
+        if (final.stopReason !== "end_turn")
+          throw classifyQuotaSignal(final.error) ?? new RuntimeError("acp_incomplete", "unavailable");
+        prompting = false;
+        if (isObj(final.usage)) counts = usageCounts(final.usage, counts);
+        io.observed(final.modelId, null, counts);
+        if (cacheKey) io.cliSession?.set(cacheKey, sessionId);
+        const nudge = io.terminal() ? null : await io.beforeFinish?.();
+        if (!nudge) break;
+        io.dispatched(false);
+        counts = undefined;
+        prompting = true;
+        currentPrompt = [{ type: "text", text: nudge }];
       }
-      if (final.stopReason !== "end_turn")
-        throw classifyQuotaSignal(final.error) ?? new RuntimeError("acp_incomplete", "unavailable");
-      prompting = false;
-      if (isObj(final.usage)) counts = usageCounts(final.usage, counts);
-      io.observed(final.modelId, null, counts);
-      if (cacheKey) io.cliSession?.set(cacheKey, sessionId);
     }, access);
   });
   try { await turn(prior); }

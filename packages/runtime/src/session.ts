@@ -5,7 +5,7 @@ import { AGY_MAX_CHARS, AGY_TOOL_RESULT_MAX_BYTES, AGY_TURN_TOTAL_CHARS, MAX_MOD
   type AdapterIO, type ExecutionAdapter, type RunBinding, type RunContext,
   type RunInput, type SessionResult, type ToolReply } from "./protocol.ts";
 import { hash, type AccountLease, type AttemptFiles, type RuntimeFiles } from "./settings.ts";
-import { createSpinGuard } from "./spin-guard.ts";
+import { createSpinGuard, type SpinWarning } from "./spin-guard.ts";
 import { isCli } from "./catalog.ts";
 import type { createCliSessionPool } from "./cli-session-pool.ts";
 
@@ -165,11 +165,28 @@ function sessionIO(ctx: RunContext, r: Resources, input: RunInput) {
     checkLease();
     ensure(!terminal, "already_settled", "conflict");
   };
+  let nudgeCount = 0, finishChecks = 0;
+  const requested = input.maxClosureNudges ?? 2;
+  const maxNudges = Number.isFinite(requested) ? Math.max(0, Math.min(2, Math.trunc(requested))) : 2;
+  async function beforeFinish() {
+    finishChecks++;
+    if (terminal || ctx.oneShot || ctx.target.kind === "chat" || !input.beforeAccept || nudgeCount >= maxNudges || calls >= MAX_MODEL_CALLS) return null;
+    assertLive();
+    const next = await input.beforeAccept({ text: output, nudgeCount, terminal });
+    if (terminal) return null;
+    assertLive();
+    if (!next?.nudge.trim()) return null;
+    const nudge = text(next.nudge, 32_768);
+    accountPrompt(nudge.length);
+    nudgeCount += 1;
+    input.onClosureNudge?.({ count: nudgeCount, nudge });
+    return nudge;
+  }
   const io: AdapterIO = {
     account: r.account, files: r.files, attempt: r.attempt, tools: frozen(schemas), timeoutMs: r.timeoutMs,
     images: frozen(structuredClone(images)), system: text(input.system), prompt: text(input.prompt),
     ...(isCli(r.account.channel.kind) && input.resumePrompt !== undefined ? { resumePrompt: text(input.resumePrompt) } : {}),
-    assertLive, terminal: () => terminal,
+    assertLive, terminal: () => terminal, beforeFinish,
     toolWaitMs: () => hostMs + (busy ? performance.now() - entered : 0),
     disconnect() { if (busy) r.stop.abort(); },
     activity() { if (!ctx.abortSignal.aborted && !terminal) input.onActivity?.(); },
@@ -236,25 +253,33 @@ function sessionIO(ctx: RunContext, r: Resources, input: RunInput) {
           reply = await input.invoke(ctx, tool, values);
         } catch (error) {
           if (!ctx.abortSignal.aborted && !(error instanceof RuntimeError && (error.reason === "tool_spin" || error.reason === "tool_error_loop"))) {
-            try { spinGuard.recordFailure(signature); } catch (spinErr) { tripSpin(spinErr); }
+            let warning: SpinWarning | null = null;
+            try { warning = spinGuard.recordFailure(signature); } catch (spinErr) { tripSpin(spinErr); }
+            if (warning) input.onSpinWarning?.(warning);
           }
           throw error;
         }
         checkLease();
-        let fitted = reply;
-        if (!reply.terminal && r.account.channel.kind === "antigravity") {
+        if (reply.terminal) { terminal = true; return reply; }
+        assertLive();
+        let warning: SpinWarning | null = null;
+        try { warning = spinGuard.after(signature, reply); } catch (error) { tripSpin(error); }
+        if (warning) input.onSpinWarning?.(warning);
+        const value = reply.value;
+        const plain = value !== null && typeof value === "object" &&
+          (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
+        const withWarning = (result: unknown) => ({ result, _piosSpinWarning: warning });
+        let fitted = warning ? plain ? { ...value, _piosSpinWarning: warning } : withWarning(value) : value;
+        if (r.account.channel.kind === "antigravity") {
           const remaining = Math.min(AGY_TOOL_RESULT_MAX_BYTES, Math.max(0, AGY_TURN_TOTAL_CHARS - framedChars));
-          const nextValue = truncateAgyValue(reply.value, remaining);
-          const nextLen = (JSON.stringify(nextValue) ?? "null").length;
-          framedChars = Math.min(AGY_TURN_TOTAL_CHARS, framedChars + nextLen);
-          if (nextValue !== reply.value) fitted = { ...reply, value: nextValue };
+          if (warning && utf8Bytes(JSON.stringify(fitted)) > remaining) {
+            const overhead = utf8Bytes(JSON.stringify(withWarning(null))) - 4;
+            fitted = withWarning(truncateAgyValue(value, Math.max(0, remaining - overhead)));
+          }
+          if (utf8Bytes(JSON.stringify(fitted) ?? "null") > remaining) fitted = truncateAgyValue(value, remaining);
+          framedChars = Math.min(AGY_TURN_TOTAL_CHARS, framedChars + utf8Bytes(JSON.stringify(fitted) ?? "null"));
         }
-        if (fitted.terminal) terminal = true;
-        else {
-          assertLive();
-          try { spinGuard.after(signature, reply); } catch (error) { tripSpin(error); }
-        }
-        return fitted;
+        return fitted === value ? reply : { ...reply, value: fitted };
       } finally {
         hostMs += performance.now() - entered;
         busy = false;
@@ -270,7 +295,7 @@ function sessionIO(ctx: RunContext, r: Resources, input: RunInput) {
       calls, observations, route: { ...ctx.modelRoute, providerReportedModel: reported, fast }, usage,
     } });
   };
-  return { io, result, fatal: () => spinFatal };
+  return { io, result, fatal: () => spinFatal, finishChecks: () => finishChecks, beforeFinish };
 }
 
 /** The one-shot mint is bound by object identity. A spread clone, stale context or repeated start is invalid. */
@@ -300,22 +325,30 @@ export function createRunSession(ctx: RunContext) {
     let native: ReturnType<ReturnType<typeof createCliSessionPool>["lease"]>;
     let fatalError: (() => RuntimeError | null) | undefined;
     try {
-      const { io, result, fatal } = sessionIO(ctx, resources, input);
+      const { io, result, fatal, finishChecks, beforeFinish } = sessionIO(ctx, resources, input);
       fatalError = fatal;
       io.assertLive();
-      let complete = false;
       native = resources.cliSessions?.lease(ctx, io);
       if (!native && !isCli(resources.account.channel.kind)) {
         resources.cliSessions?.invalidateThread(ctx.companyId, ctx.roleId, ctx.threadKey);
       }
       const adapterContext = native ? Object.freeze({ ...ctx, workspaceRoot: native.cwd }) : ctx;
       const adapterIO = native ? { ...io, cliSession: native.store } : io;
-      for await (const event of resources.adapter.execute(adapterContext, ctx.abortSignal, adapterIO)) {
-        if (event.kind === "delta") io.delta(event.text);
-        else if (event.kind === "finished" && event.outcome === "success") { complete = true; break; }
-        else throw new RuntimeError("adapter_failed", "unavailable");
+      let nextIO = adapterIO;
+      for (;;) {
+        let complete = false;
+        const checks = finishChecks();
+        for await (const event of resources.adapter.execute(adapterContext, ctx.abortSignal, nextIO)) {
+          if (event.kind === "delta") io.delta(event.text);
+          else if (event.kind === "finished" && event.outcome === "success") { complete = true; break; }
+          else throw new RuntimeError("adapter_failed", "unavailable");
+        }
+        ensure(complete, "incomplete_stream", "unavailable");
+        const nudge = checks === finishChecks() ? await beforeFinish() : null;
+        if (!nudge) break;
+        // Compatibility for custom adapters: same context, resources, lease and accounting.
+        nextIO = { ...adapterIO, prompt: nudge, resumePrompt: nudge, images: [] };
       }
-      ensure(complete, "incomplete_stream", "unavailable");
       // A browser/desktop may still own live resources after the terminal tool frame.
       // Closing it must succeed before publication, while the account lease is still held.
       if (input.drain) {

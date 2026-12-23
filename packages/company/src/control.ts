@@ -24,7 +24,7 @@ function unresolved(l: Ledger, missionId: MissionId) {
 }
 
 /** Close the gate in the transaction. Only after commit may the host signal these exact sessions. */
-export function pauseMission(l: Ledger, missionId: MissionId, expectedEpoch: number): PauseResult {
+export function pauseMission(l: Ledger, missionId: MissionId, expectedEpoch: number, audit: Record<string, string> = {}): PauseResult {
   const root = activeMission(l, missionId, expectedEpoch);
   const live = all(l, "SELECT * FROM runs WHERE mission_id=? AND state IN ('running','waiting_approval') ORDER BY rowid",
     missionId).map(runRow);
@@ -42,7 +42,7 @@ export function pauseMission(l: Ledger, missionId: MissionId, expectedEpoch: num
     return { id, execSessionId, workspace, targetRev, missionEpoch };
   });
   emit(l, "mission", missionId, root.rev + 1, "mission." + state, live.length ? "正在暂停" : "项目已暂停",
-    missionId, { epoch: expectedEpoch + 1, count: live.length });
+    missionId, { ...audit, epoch: expectedEpoch + 1, count: live.length });
   return { mission: mission(l, missionId), draining };
 }
 
@@ -93,14 +93,14 @@ export function confirmEffects(l: Ledger, missionId: MissionId, expectedEpoch: n
   return run(l, runId);
 }
 
-export function resumeMission(l: Ledger, missionId: MissionId, expectedEpoch: number) {
+export function resumeMission(l: Ledger, missionId: MissionId, expectedEpoch: number, audit: Record<string, string> = {}) {
   const root = mission(l, missionId);
   requireThat(root.epoch === expectedEpoch, "Stale project generation");
   requireThat(!unresolved(l, missionId) && !find(l, "SELECT 1 FROM runs WHERE mission_id=? AND state IN " + inFlight, missionId),
     "Resolve unknown results and finish stopping before resuming");
   change(l, `UPDATE missions SET control_state='active',epoch=epoch+1,rev=rev+1
     WHERE id=? AND control_state='paused' AND epoch=?`, missionId, expectedEpoch);
-  emit(l, "mission", root.id, root.rev + 1, "mission.resumed", "项目已恢复", root.id, { epoch: root.epoch + 1 });
+  emit(l, "mission", root.id, root.rev + 1, "mission.resumed", "项目已恢复", root.id, { ...audit, epoch: root.epoch + 1 });
   return mission(l, root.id);
 }
 

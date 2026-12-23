@@ -65,7 +65,12 @@ export const claudeCode: Perform = async (ctx, signal, io) => {
           io.observed(reported, null, { inputTokens: count(usage.input_tokens), outputTokens: count(usage.output_tokens),
             ...(cachedInputTokens == null ? {} : { cachedInputTokens }), ...(cacheWriteTokens == null ? {} : { cacheWriteTokens }) });
           if (typeof row.session_id === "string" && row.session_id) id = row.session_id;
-          return;
+          const nudge = io.terminal() ? null : await io.beforeFinish?.();
+          if (!nudge) return;
+          io.dispatched(false);
+          streamed = false;
+          reported = undefined;
+          client.write({ type: "user", message: { role: "user", content: [{ type: "text", text: nudge }] } });
         }
       }
     }, access);

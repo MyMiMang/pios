@@ -144,8 +144,14 @@ export const directApi: Perform = async (ctx, signal, io) => {
     // the same dialog on transient transport errors, but never resubmit a rate-limited tool follow-up.
     const result = await executeDirectTurn(ctx, signal, io, dialog, turn, { rateLimit: turn === 0, markBoundary: turn === 0 });
     if (!result.calls.length) {
-      await continueTruncatedText(ctx, signal, io, dialog, result, turn);
-      return;
+      const continued = await continueTruncatedText(ctx, signal, io, dialog, result, turn);
+      turn += continued.extraCalls;
+      if (turn + 1 >= MAX_MODEL_CALLS) return;
+      const nudge = await io.beforeFinish?.();
+      if (!nudge) return;
+      const kind = io.account.channel.kind;
+      dialog.push(textMessage(kind, "assistant", continued.result.text), textMessage(kind, "user", nudge));
+      continue;
     }
     ensure(!ctx.oneShot && result.calls.every(c => io.tools.some(t => t.name === c.name)), "tool_denied", "denied");
     for (const call of result.calls) validateArguments(call.args);

@@ -1,3 +1,8 @@
+import {
+  countSelfHealEvents, getHeadMissionOverview, headPauseMission, headReopenReviewTask, headRequestClosureRetry,
+  headRescheduleDepartment, headResolveIncident, headResumeMission, headRetryTask, listAutoApprovedScopes,
+  recordAutoScopeApproval, recordSelfHealEvent, systemSelfHealClosureRetry, systemSelfHealRequeueTask,
+} from "./head-control.ts";
 import { chatRoutes, setChatRoutes } from "./chat-routes.ts";
 import { chatTargets, chatHistory } from "./chat-directory.ts";
 import { listDiagnoses, reviewDiagnosis, submitDiagnosis } from "./diagnoses.ts";
@@ -142,6 +147,13 @@ export function services(base: Ledger) {
     escalateIncident: command(escalateIncident), pendingIncidentIds: query(pendingIncidentIds),
     notifyIncidents: command(notifyIncidents), recordHeartbeat: command(recordHeartbeat),
     listActiveHeartbeats: query(listActiveHeartbeats), clearHeartbeat: command(clearHeartbeat),
+    getHeadMissionOverview: query(getHeadMissionOverview), headResolveIncident: command(headResolveIncident),
+    headRetryTask: command(headRetryTask), headReopenReviewTask: command(headReopenReviewTask),
+    headPauseMission: command(headPauseMission), headResumeMission: command(headResumeMission),
+    headRescheduleDepartment: command(headRescheduleDepartment), headRequestClosureRetry: command(headRequestClosureRetry),
+    recordAutoScopeApproval: command(recordAutoScopeApproval), listAutoApprovedScopes: query(listAutoApprovedScopes),
+    countSelfHealEvents: query(countSelfHealEvents), systemSelfHealRequeueTask: command(systemSelfHealRequeueTask),
+    systemSelfHealClosureRetry: command(systemSelfHealClosureRetry), recordSelfHealEvent: command(recordSelfHealEvent),
     retryTask: command(retryTask), switchRoleModelAndRetry: command(switchRoleModelAndRetry),
     reassignTask: command(reassignTask), cancelSubtask: command(cancelSubtask),
     pauseMission: command(pauseMission), markRunDrained: command(markRunDrained), confirmEffects: command(confirmEffects),

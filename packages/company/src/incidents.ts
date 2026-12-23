@@ -28,6 +28,32 @@ function incident(l: Ledger, incidentId: IncidentId) {
   return incidentRow(one(l, "SELECT * FROM incidents WHERE id=?", incidentId));
 }
 
+export function getIncident(l: Ledger, incidentId: IncidentId) {
+  const row = find(l, "SELECT * FROM incidents WHERE id=?", incidentId);
+  return row ? incidentRow(row) : null;
+}
+
+const ownerFailures = new Set(["quota_exhausted", "all_accounts_exhausted", "channel_quota_exhausted", "login_required",
+  "role_requires_tools", "model_not_allowed", "policy_violation", "unknown_effects", "approval_timeout", "cancelled", "blocker_ambiguous_spec"]);
+const softFailures = new Set(["missing_delivery", "tool_spin", "tool_error_loop", "read_only_spin", "stalled", "run_failed",
+  "circuit_open", "timeout", "conflict"]);
+const HEAD_RESOLVABLE_INCIDENT_KINDS = new Set<IncidentKind>(["run_failed", "stalled", "conflict", "circuit_open", "timeout"]);
+
+export const isOwnerFailure = (key?: string | null) => key != null && ownerFailures.has(key);
+export const isSoftFailure = (key?: string | null) => key != null && softFailures.has(key);
+
+export function isOwnerBlockedIncident(l: Ledger, item: IncidentRecord) {
+  const r = run(l, item.runId);
+  return item.kind === "unknown_effects" || item.kind === "policy_violation" || r.pendingUnknownEffects.length > 0 ||
+    isOwnerFailure(item.failureKey) || isOwnerFailure(r.failureKey) || item.detail.allAccountsExhausted === true ||
+    item.detail.requiresModelSwitch === true || item.detail.requiresOwner === true ||
+    (item.escalatedTo === "owner" && (!HEAD_RESOLVABLE_INCIDENT_KINDS.has(item.kind) || !isSoftFailure(item.failureKey ?? item.kind)));
+}
+
+export function isSoftIncident(l: Ledger, item: IncidentRecord) {
+  return HEAD_RESOLVABLE_INCIDENT_KINDS.has(item.kind) && !isOwnerBlockedIncident(l, item);
+}
+
 export function openIncident(l: Ledger, runId: RunId, data: IncidentInput): IncidentRecord {
   input(INCIDENT_KINDS.includes(data.kind) && INCIDENT_SEVERITIES.includes(data.severity) &&
     (data.escalatedTo === undefined || data.escalatedTo === "executive" || data.escalatedTo === "owner"));
@@ -76,11 +102,11 @@ function transition(l: Ledger, item: IncidentRecord, name: string, summary: stri
   emit(l, "incident", item.id, num(row, "rev") + 1, name, summary, item.missionId, payload);
 }
 
-function closeIncident(l: Ledger, item: IncidentRecord, note: string | null) {
+export function closeIncident(l: Ledger, item: IncidentRecord, note: string | null, audit: Record<string, string> = {}) {
   const at = now(l);
   change(l, "UPDATE incidents SET state='resolved',resolution_note=?,updated_at=?,resolved_at=? WHERE id=? AND state!='resolved'",
     note, at, at, item.id);
-  transition(l, item, "incident.resolved", "异常工单已关闭", {});
+  transition(l, item, "incident.resolved", "异常工单已关闭", audit);
   return incident(l, item.id);
 }
 
