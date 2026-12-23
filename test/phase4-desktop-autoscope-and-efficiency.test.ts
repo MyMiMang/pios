@@ -179,7 +179,8 @@ test("扩权必须由员工直接上级审批；路径冲突、越权或坏路�
     await assert.rejects(() => call("task.report_blocker", { blockerKind: "scope_request", reason: "需要补充范围", requestedPath: path }),
       (error: unknown) => { assert(error instanceof BlockerReportedError); fail(run, { error }); return true; });
   }
-  const [sibling] = s.staffAndAssign(head.id, [{ task: instruction("并行核对"), hire: profile("并行员工", selection({ model: "write" })) }]);
+  const [sibling] = s.staffAndAssign(head.id, [{ task: { ...instruction("并行核对"), instructions: "允许写入：src/busy\n禁改 src/busy/legacy/" },
+    hire: profile("并行员工", selection({ model: "write" })) }]);
   assert(sibling);
   const other = s.startRun({ kind: "task", taskId: sibling.id, expectedRev: 1, expectedEpoch: 1 });
   const installed = installedTools(kit.catalog());
@@ -197,8 +198,9 @@ test("扩权必须由员工直接上级审批；路径冲突、越权或坏路�
     assert(approval.names.includes(name) && !peer.names.includes(name));
     assert(!allowedTools(s.getRoleVersion(worker.chat.roleVersionId), worker.chat.target, []).includes(name));
     await assert.rejects(() => peer.call(name, {}));
-    await report(worker.call, worker.run, "src/free");
+    // Reserve the sibling's path in the blocker ledger used by manual approval.
     await report(peer.call, other, "src/busy");
+    await report(worker.call, worker.run, "src");
     const before = s.getMissionTree(root.id), incident = before.incidents.find(i => i.taskId === child.id);
     assert(incident);
     const approve = (grantedPath: string) => approval.call(name, { incidentId: incident.id, taskId: child.id, grantedPath, note: "已核对" });

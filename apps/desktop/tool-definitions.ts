@@ -45,8 +45,8 @@ add("staffing.assign", "一次为本任务自主聘任或复用多名员工，�
 add("role.retire", "结束空闲员工的聘任。", { roleId: string, expectedRev: integer });
 add("task.depend", "在开始前指定同组任务的先后顺序。", { prerequisite: string, dependent: string });
 add("task.review", "逐项通过或退回直属任务，必须提供 taskId、expectedRev、decision、note。正式成品应先独立复核。", {
-  taskId: string, expectedRev: integer, decision: choice("pass", "return"), note: string,
-});
+  taskId: string, expectedRev: integer, decision: choice("pass", "return"), note: string, autoMerge: { type: "boolean" },
+}, ["taskId", "expectedRev", "decision", "note"]);
 add("task.retry", "重新安排当前监管范围内可重试的任务；调用后由宿主在本轮结束后调度。",
   { taskId: string, note: string }, ["taskId"]);
 add("task.report_blocker", "遇到文件边界、依赖阻塞或规格歧义时上报直属组长。", {
