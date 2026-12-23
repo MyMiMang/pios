@@ -173,7 +173,9 @@ export function projectHostSnapshot(params: {
     }
   }
 
-  const approvals: ApprovalDisplay[] = snapshot.waiting.map(card => ({
+  const approvals: ApprovalDisplay[] = snapshot.waiting
+    .filter(card => card.state === "pending")
+    .map(card => ({
     id: card.id,
     kind: card.kind,
     missionId: card.missionId,

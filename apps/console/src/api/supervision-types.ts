@@ -1,6 +1,6 @@
 import type {
-  IncidentEscalationTarget, IncidentId, IncidentKind, IncidentSeverity, IncidentState,
-  MissionId, RoleId, RunId, RunPhase, Task, TaskId,
+  ApprovalCard, ApprovalId, ApprovalKind, IncidentEscalationTarget, IncidentId, IncidentKind,
+  IncidentSeverity, IncidentState, MissionId, RoleId, RunId, RunPhase, Task, TaskId,
 } from "@pios/contracts";
 
 export type RoleNameLookup = Readonly<Record<string, string>> | ReadonlyMap<string, string>;
@@ -56,11 +56,30 @@ export interface FormattedIncident {
   readonly escalationLabel: string | null;
   readonly level: IncidentLevel;
   readonly isActive: boolean;
+  readonly autoClosed: boolean;
   readonly summaryText: string;
   readonly resolutionNote: string | null;
   readonly createdAt: number;
   readonly updatedAt: number;
   readonly resolvedAt: number | null;
+}
+
+export interface ClosedApprovalRecord {
+  readonly id: ApprovalId;
+  readonly missionId: MissionId;
+  readonly missionTitle: string | null;
+  readonly taskId: TaskId | null;
+  readonly taskTitle: string | null;
+  readonly kind: ApprovalKind;
+  readonly kindLabel: string;
+  readonly requesterLabel: string;
+  readonly action: string;
+  readonly state: Exclude<ApprovalCard["state"], "pending">;
+  readonly stateLabel: string;
+  readonly autoClosed: boolean;
+  readonly reasonText: string;
+  readonly closedAt: number | null;
+  readonly expiresAt: number;
 }
 
 export interface TaskSupervisionItem {
@@ -86,6 +105,7 @@ export interface RoleSupervisionItem {
   readonly reassignedInCount: number;
   readonly latestHeartbeat: FormattedHeartbeat | null;
   readonly activeIncidents: readonly FormattedIncident[];
+  readonly resolvedIncidents: readonly FormattedIncident[];
   readonly latestIncident: FormattedIncident | null;
 }
 
@@ -94,6 +114,7 @@ export interface MissionSupervisionSummary {
   readonly activeIncidentCount: number;
   readonly totalIncidentCount: number;
   readonly activeIncidents: readonly FormattedIncident[];
+  readonly resolvedIncidents: readonly FormattedIncident[];
   readonly ownerEscalatedIncidents: readonly FormattedIncident[];
   readonly executiveEscalatedIncidents: readonly FormattedIncident[];
   readonly tasks: readonly TaskSupervisionItem[];
@@ -107,4 +128,5 @@ export interface AggregatedSupervision {
   readonly byRole: Readonly<Record<string, RoleSupervisionItem>>;
   readonly allActiveIncidents: readonly FormattedIncident[];
   readonly ownerEscalatedIncidents: readonly FormattedIncident[];
+  readonly resolvedIncidents: readonly FormattedIncident[];
 }

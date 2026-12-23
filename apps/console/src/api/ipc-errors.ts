@@ -1,4 +1,8 @@
-import type { ErrorCode, IpcResult } from "@pios/contracts";
+import type { ErrorCode, IpcErrorReason, IpcResult } from "@pios/contracts";
+import {
+  isKnownIpcErrorReason, ownerActionFallbackErrorText, resolveSpecificIpcErrorMessage,
+  sanitizeIpcErrorDetail, shouldRefreshForIpcErrorReason,
+} from "./ipc-error-reasons.ts";
 import { permissionErrorText } from "./permissions-format.ts";
 
 const KNOWN_CODES: ReadonlySet<string> = new Set<ErrorCode>([
@@ -73,20 +77,33 @@ export type CommandErrorContext =
   | "permissions"
   | "workspace_dir"
   | "pi_mcp"
-  | "pi_prompts";
+  | "pi_prompts"
+  | "owner_retry"
+  | "owner_resolve";
 
 export class ConsoleApiError extends Error {
   readonly code: ErrorCode | "transport_error";
+  readonly reason?: IpcErrorReason | undefined;
+  readonly detail?: string | undefined;
   readonly userMessage: string;
   readonly needsRefresh: boolean;
 
-  constructor(code: ErrorCode | "transport_error", context: CommandErrorContext = "general") {
-    const userMessage = mapErrorCodeToChinese(code, context);
+  constructor(
+    code: ErrorCode | "transport_error",
+    context: CommandErrorContext = "general",
+    reason?: IpcErrorReason,
+    detail?: string,
+  ) {
+    const safeReason = isKnownIpcErrorReason(reason) ? reason : undefined;
+    const safeDetail = sanitizeIpcErrorDetail(detail);
+    const userMessage = mapErrorCodeToChinese(code, context, safeReason, safeDetail);
     super(userMessage);
     this.name = "ConsoleApiError";
     this.code = code;
+    this.reason = safeReason;
+    this.detail = safeDetail;
     this.userMessage = userMessage;
-    this.needsRefresh = REFRESH_CODES.has(code);
+    this.needsRefresh = REFRESH_CODES.has(code) || shouldRefreshForIpcErrorReason(safeReason);
   }
 }
 
@@ -232,7 +249,15 @@ function channelUpdateErrorText(code: ErrorCode | "transport_error"): string | n
 export function mapErrorCodeToChinese(
   code: ErrorCode | "transport_error",
   context: CommandErrorContext = "general",
+  reason?: IpcErrorReason,
+  detail?: string,
 ): string {
+  const specific = resolveSpecificIpcErrorMessage(reason, detail, context);
+  if (specific) return specific;
+  if (context === "owner_retry" || context === "owner_resolve") {
+    const ownerText = ownerActionFallbackErrorText(code, context);
+    if (ownerText) return ownerText;
+  }
   if (context === "host_driver") {
     if (code === "transport_error") {
       return "暂时连不上本机服务，请稍后重试。";
@@ -541,7 +566,14 @@ export function parseIpcEnvelope<T>(raw: unknown): IpcResult<T> | null {
     return { ok: true, value: obj.value as T };
   }
   if (obj.ok === false && typeof obj.code === "string" && KNOWN_CODES.has(obj.code)) {
-    return { ok: false, code: obj.code as ErrorCode };
+    const reason = isKnownIpcErrorReason(obj.reason) ? obj.reason : undefined;
+    const detail = sanitizeIpcErrorDetail(obj.detail);
+    return {
+      ok: false,
+      code: obj.code as ErrorCode,
+      ...(reason !== undefined ? { reason } : {}),
+      ...(detail !== undefined ? { detail } : {}),
+    };
   }
   return null;
 }

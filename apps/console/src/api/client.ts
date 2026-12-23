@@ -99,7 +99,7 @@ export function createHostTransport(
       throw new ConsoleApiError("identity_mismatch", context);
     }
     if (!envelope.ok) {
-      throw new ConsoleApiError(envelope.code, context);
+      throw new ConsoleApiError(envelope.code, context, envelope.reason, envelope.detail);
     }
     return envelope.value;
   }

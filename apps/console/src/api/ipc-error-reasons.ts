@@ -1,4 +1,4 @@
-import type { IpcErrorReason } from "@pios/contracts";
+import type { ErrorCode, IpcErrorReason } from "@pios/contracts";
 import type { CommandErrorContext } from "./ipc-errors.ts";
 
 const MAX_IPC_ERROR_DETAIL_LEN = 240;
@@ -80,4 +80,38 @@ export function resolveSpecificIpcErrorMessage(
     return formatIpcErrorReason(reason, context);
   }
   return null;
+}
+
+export function shouldRefreshForIpcErrorReason(reason?: IpcErrorReason): boolean {
+  return isKnownIpcErrorReason(reason);
+}
+
+export function ownerActionFallbackErrorText(
+  code: ErrorCode | "transport_error",
+  context: "owner_retry" | "owner_resolve",
+): string | null {
+  if (context === "owner_retry") {
+    switch (code) {
+      case "conflict":
+        return "这条异常升级卡已失效或任务状态已变化，已为你同步最新进度；未切换模型、未重跑任务。";
+      case "paused":
+        return "所属项目当前已暂停，请先恢复项目后再决定是否重试；未切换模型、未重跑任务。";
+      case "denied":
+        return "当前安全规则或待核查外部操作阻止了这次重试，请先核查后再操作；未切换模型、未重跑任务。";
+      case "not_found":
+        return "找不到这条任务记录，可能已被清理或更新；未切换模型、未重跑任务。";
+      default:
+        return null;
+    }
+  }
+  switch (code) {
+    case "conflict":
+      return "这张异常工单已关闭或状态已变化，已为你同步最新记录，不需要再操作。";
+    case "denied":
+      return "这次执行还有未核查结果的外部操作，请先完成核查后再关闭工单。";
+    case "not_found":
+      return "找不到这张异常工单，可能已被处理或移除。";
+    default:
+      return null;
+  }
 }
