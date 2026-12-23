@@ -325,6 +325,12 @@
   white-space: nowrap;
   max-width: 150px;
 }
+.global-mission-health-tag {
+  padding: 0 6px;
+  font-size: 10.5px;
+  line-height: 1.55;
+  flex-shrink: 0;
+}
 .global-mission-live {
   display: inline-flex;
   align-items: center;

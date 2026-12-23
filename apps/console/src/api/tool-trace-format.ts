@@ -15,7 +15,20 @@ const TOOL_LABELS: Readonly<Record<string, string>> = {
   "pi.async_task.list": "查看后台任务",
   "pi.async_task.cancel": "取消后台任务",
   "pi.brain.escalate": "交由总控大脑",
+  "pi.brain.supplement": "补充转交总控大脑",
   "pi.standing.route": "派发常设小组",
+  "pi.team.dispatch": "派发本组任务",
+  "pi.team.status": "查看本组项目",
+  "pi.team.inspect": "查看项目诊断",
+  "pi.team.resolve_incident": "组长关闭软故障工单",
+  "pi.team.retry_task": "组长重试子任务",
+  "pi.team.reopen_review": "组长撤回返工",
+  "pi.team.control": "组长调整项目进度",
+  "pi.team.retry_closure": "组长续跑项目终审",
+  "pi.runtime.status": "查看运行状态与额度",
+  "pi.runtime.probe": "探测渠道额度",
+  "pi.runtime.account_ops": "同渠道账号调度",
+  "pi.diagnostics.recent": "查看近期诊断",
   "pi.diagnosis.record": "记录运行复盘",
   "pi.missions.list": "查看项目列表",
   "pi.mission.inspect": "查看项目详情",
@@ -81,6 +94,8 @@ export function formatToolDisplayName(tool: string): string {
     if (parts.length >= 3) return `外部扩展 · ${parts[2]}`;
     return "外部扩展工具";
   }
+  if (clean.startsWith("pi.team.")) return "组长自助调度";
+  if (clean.startsWith("pi.runtime.")) return "运行时自省与调度";
   if (clean.startsWith("task.")) return "调度小组任务";
   if (clean.startsWith("artifact.")) return "处理阶段成品";
   if (clean.startsWith("incident.")) return "处理执行异常";

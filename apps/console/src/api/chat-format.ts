@@ -126,6 +126,10 @@ export function formatRunFailureText(
       return "上次软件重启打断了正在进行的任务，系统已保留现场并记录待核查工单。";
     case "circuit_open":
       return "连续多次遇到相同故障，已触发熔断停止重复尝试，交由上级换人或调整方案处理。";
+    case "missing_delivery":
+      return "该成员结束本轮处理但尚未提交正式交付，系统已安排自愈或交由组长跟进。";
+    case "self_heal_exhausted":
+      return "自动自愈已达上限仍未恢复，需你拍板决定下一步处理方式。";
     case "read_only_spin":
       return "该成员连续多步反复翻看文件未推进改动，系统已自动刹车并交由直属组长介入诊断。";
     case "tool_spin":

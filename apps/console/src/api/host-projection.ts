@@ -9,6 +9,7 @@ import { deriveExecutiveModelCatalog } from "./catalog.ts";
 import { formatMessageClock } from "./context-menu.ts";
 import { buildHostChatTimeline } from "./host-projection-chat.ts";
 import { collectPrivateScopeOptions } from "./learning-format.ts";
+import type { SelfHealEventLike, SelfHealSignal } from "./self-heal-format.ts";
 import { isTaskReassigned, pickEffectiveTaskForRole } from "./supervision-format.ts";
 import {
   formatBrowserStateInfo, formatLastToolSummary, formatWorkerStatusTag, formatWorkerStepText,
@@ -138,11 +139,13 @@ export function projectHostSnapshot(params: {
   readonly missionTrees: Readonly<Record<string, MissionTree>>;
   readonly completedTrees: Readonly<Record<string, MissionTree>>;
   readonly messageResults: Readonly<Record<string, MessageResult>>;
+  readonly recentEvents?: readonly SelfHealEventLike[] | undefined;
+  readonly selfHealSignals?: Readonly<Record<string, SelfHealSignal>> | undefined;
 }): ConsoleProjection {
   const {
     initialized, snapshot, runtimeView, cliStatus, toolPolicy, toolCapabilities, hostDriverStatus,
     importedFiles, skills, skillCatalog, mcpExtensions, ruleBook, evolution, workerScenes, releasedSummaries,
-    artifacts, missionTrees, completedTrees, messageResults,
+    artifacts, missionTrees, completedTrees, messageResults, recentEvents, selfHealSignals,
   } = params;
   const catalog = runtimeView
     ? deriveExecutiveModelCatalog(runtimeView, snapshot.company.allowedModels)
@@ -227,6 +230,8 @@ export function projectHostSnapshot(params: {
     missionTrees,
     completedTrees,
     messageResults,
+    ...(recentEvents ? { recentEvents } : {}),
+    ...(selfHealSignals ? { selfHealSignals } : {}),
   });
 
   const scenes: Record<string, SpecialistScene> = {};

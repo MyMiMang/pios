@@ -14,6 +14,7 @@ import type { CoordinationTransport } from "./coordination-client.ts";
 import type { PrivateScopeOption } from "./learning-format.ts";
 import type { Phase3Transport } from "./phase3-types.ts";
 import type { PiExtrasTransport } from "./pi-extras-types.ts";
+import type { ExecutionHealthBadge, SelfHealSignal } from "./self-heal-format.ts";
 
 export type NavView = "chat" | "departments" | "files" | "growth";
 export type SettingsTab = "general" | "models" | "proxies" | "tools" | "computer" | "skills" | "memory" | "about";
@@ -82,6 +83,8 @@ export interface MissionProgressNote {
   readonly latestUpdate: string;
   readonly updatedAt: string;
   readonly gmSnapshotLabel: string;
+  readonly executionHealth?: ExecutionHealthBadge | null;
+  readonly selfHealSignal?: SelfHealSignal | null;
 }
 
 export interface ApprovalDisplay {

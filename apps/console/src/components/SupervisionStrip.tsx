@@ -1,8 +1,34 @@
 import type { IncidentId, RoleId, RoleView } from "@pios/contracts";
+import type { ExecutionHealthBadge } from "../api/self-heal-format.ts";
 import type {
   EffectiveTaskOwner, FormattedHeartbeat, FormattedIncident,
   MissionSupervisionSummary, RoleSupervisionItem, TaskSupervisionItem,
 } from "../api/supervision-format.ts";
+
+export function ExecutionHealthTag({
+  badge,
+  className = "",
+  incidentCount,
+}: {
+  readonly badge: ExecutionHealthBadge;
+  readonly className?: string;
+  readonly incidentCount?: number | undefined;
+}) {
+  const toneCls = badge.tone === "danger"
+    ? " tag-danger"
+    : (badge.tone === "accent" ? " tag-accent" : "");
+  const extraCls = className ? ` ${className}` : "";
+  return (
+    <span
+      className={`tag${toneCls}${extraCls}`}
+      data-execution-health={badge.kind}
+      data-mission-incident-count={incidentCount && incidentCount > 0 ? incidentCount : undefined}
+      title={badge.detail}
+    >
+      {badge.label}
+    </span>
+  );
+}
 
 export function HeartbeatPill({
   heartbeat,
@@ -195,12 +221,14 @@ export function RoleSupervisionPanel({
   roleKind,
   roleSummary,
   missionSummary,
+  healthBadge = null,
   compact = false,
   roleLabel,
 }: {
   readonly roleKind: RoleView["kind"];
   readonly roleSummary: RoleSupervisionItem | null;
   readonly missionSummary: MissionSupervisionSummary | null;
+  readonly healthBadge?: ExecutionHealthBadge | null;
   readonly compact?: boolean;
   readonly roleLabel?: string;
 }) {
@@ -217,7 +245,7 @@ export function RoleSupervisionPanel({
   const incidents = [...incidentMap.values()];
   const liveHeartbeat = roleSummary?.latestHeartbeat ?? null;
 
-  if (tasks.length === 0 && !liveHeartbeat && incidents.length === 0) {
+  if (tasks.length === 0 && !liveHeartbeat && incidents.length === 0 && !healthBadge) {
     return null;
   }
 
@@ -233,6 +261,7 @@ export function RoleSupervisionPanel({
     >
       <div className="sup-role-panel-head">
         <span className={compact ? "orca-insp-label" : "sup-role-panel-title"}>{heading}</span>
+        {healthBadge && <ExecutionHealthTag badge={healthBadge} />}
         {liveHeartbeat && <HeartbeatPill heartbeat={liveHeartbeat} compact={compact} />}
       </div>
 
