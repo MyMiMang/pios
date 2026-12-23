@@ -29,6 +29,7 @@ import { createStream } from "./stream.ts";
 import { createSupervisor, WATCHDOG } from "./supervisor.ts";
 import { definitions, installedTools, type HostTool } from "./tool-definitions.ts";
 import { traceToolInvoke } from "./tool-trace.ts";
+import { RUNTIME_OPS_NAMES } from "./runtime-ops-tools.ts";
 import type { WorkerWorktreesService } from "./worker-worktree.ts";
 
 export type ChatSettledEvent = Readonly<{
@@ -250,11 +251,12 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
       } else if (projectOperator && store.fullAccessState().enabled) role = { ...role, toolCaps: [...new Set([...role.toolCaps, ...tools.keys()])] };
       const hasAttachments = Boolean(chat?.importedFiles?.length) || (!ephemeral && !!chat &&
         store.listSegmentMessages(chat.segmentId, 100).some(m => !m.ephemeral && Boolean(m.importedFiles?.length)));
-      const chatDefs = !oneShot && chat && chatTools
-        ? chatTools.chatDefinitionsFor(store.toolsPolicy(), { hasAttachments, roleKind: role.kind, ...(chatLane !== undefined ? { chatLane } : {}) }) : [];
+      const chatDefs = !oneShot && chatTools && (chat || r.target.kind === "mission")
+        ? chatTools.chatDefinitionsFor(store.toolsPolicy(), { hasAttachments, roleKind: role.kind,
+          ...(chatLane !== undefined ? { chatLane } : {}), mission: !chat }) : [];
       const names = oneShot ? [] : allowedTools(role, r.target, [...tools.keys(), ...chatDefs.map(d => d.name)])
         .filter(n => n !== "mission.open" || role.kind !== "executive" || !chat || chatLane !== "front");
-      const specs = [...definitions(names.filter(n => !chat || !chatTools?.hasChatTool(n)), tools), ...chatDefs.filter(d => names.includes(d.name))];
+      const specs = [...definitions(names.filter(n => !chatDefs.some(d => d.name === n)), tools), ...chatDefs.filter(d => names.includes(d.name))];
       let currentProxy: string | null = null;
       if (projectOperator && role.kind === "specialist") piServices.worktrees?.prepareForRun(r, role);
       const staffToolNames = [...new Set([...tools.keys(), ...roleTools.map(t => t.name)])];
@@ -280,6 +282,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
       };
       const retry = failover = attemptFailover(runtime, r, names.length > 0);
       for (;;) {
+        const preferenceRevision = runtime.view().revision;
         const session = retry.session(binding);
         const route = session.context.modelRoute;
         currentProxy = session.fixedEgress();
@@ -301,7 +304,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
             ...retry.continuation(brief, specs, handoff.text("")), tools: specs,
             invoke: (ctx, name, args) => retry.invoke(name, args, () => supervisor.duringTool(r, live.controller.signal,
               () => traceToolInvoke(handoff, r, role.title, frameSegment, name,
-                name === "pi.brain.supplement" ? { mode: args.mode === "redirect" ? "redirect" : "append" } : args,
+                name === "pi.brain.supplement" ? { mode: args.mode === "redirect" ? "redirect" : "append" } : RUNTIME_OPS_NAMES.has(name) ? {} : args,
                 () => auditedProjectTool(store, r, name, () => gateway.invoke(ctx, name, args)), chatLane), name)),
             hasBackupAccount: () => retry.hasBackupAccount(route), onRetryBoundary: retry.markRetryBoundary,
             onTransportRetry: retry.recordRetry, onActivity: () => supervisor.activity(r),
@@ -341,7 +344,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
           if (retry.retry(error, route, safe)) continue;
           throw safe ? retry.failure(error) : error;
         }
-        runtime.promoteAccount(r.modelSnapshot.provider, route.accountScope, route.accountGeneration);
+        runtime.promoteAccount(r.modelSnapshot.provider, route.accountScope, route.accountGeneration, false, preferenceRevision);
         break;
       }
     } catch (error) {

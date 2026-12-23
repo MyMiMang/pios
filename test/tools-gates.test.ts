@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { copyFileSync, cpSync, mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { fixture, repo } from "./support.ts";
 
@@ -9,6 +10,12 @@ test("真实静态门禁：工具层禁止逆向依赖、绕过平台、隐式�
   const { root } = fixture(t);
   for (const dir of ["scripts", "packages/tools/src", "docs"]) mkdirSync(join(root, dir), { recursive: true });
   cpSync(join(repo, "packages/contracts/src"), join(root, "packages/contracts/src"), { recursive: true });
+  // The real checker uses the TypeScript parser. Supply only the installed parser and manifest
+  // inside this isolated subprocess fixture; do not rely on global resolution or fetch anything.
+  const parser = fileURLToPath(import.meta.resolve("typescript")), target = join(root, "node_modules/typescript");
+  mkdirSync(join(target, "lib"), { recursive: true });
+  copyFileSync(parser, join(target, "lib/typescript.js"));
+  copyFileSync(join(dirname(parser), "../package.json"), join(target, "package.json"));
   for (const script of ["scripts/check-static.mjs", "scripts/files.mjs", "scripts/css-motion-guard.mjs"])
     copyFileSync(join(repo, script), join(root, script));
   for (const doc of ["AGENTS.md", "README.md", "docs/ARCHITECTURE.md", "docs/DESIGN_LANGUAGE.md", "docs/MODULES.md",

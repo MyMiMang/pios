@@ -16,6 +16,7 @@ import { createAsyncWork, readOnlyWork } from "./async-work.ts";
 import { createChatApprovals } from "./chat-approvals.ts";
 import { createAssistantVaultService } from "./assistant-vault.ts";
 import { createChatTools } from "./chat-tools.ts";
+import { createRuntimeOps } from "./runtime-ops-tools.ts";
 import { createCoordinationTools } from "./coordination-tools.ts";
 import { createExtChannelsService } from "./ext-channels.ts";
 import { createDesktopPrefs } from "./desktop-prefs.ts";
@@ -175,6 +176,11 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
         controller.scheduleMission(id);
       },
     });
+    const runtimeOps = createRuntimeOps(runtime, store, () => {
+      const mcp = piMcp.list(), skills = piSkills.catalog(), routines = routinesService?.list() ?? [];
+      return { mcp: { count: mcp.length, enabled: mcp.filter(item => item.enabled).length },
+        skills: { count: skills.skills.length }, routines: { count: routines.length, enabled: routines.filter(item => item.enabled).length } };
+    });
     const chatTools = createChatTools(writer.root, store, piWorkspace, approvals, learning, resolvedEngines, kit.imports,
       provider => runtime.view().channels.find(c => c.id === provider)?.kind,
       ctx => resolveSpecialistDir(ctx), assistantVault, appRestart,
@@ -184,7 +190,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
         cancelMission: controller.cancelMission,
         respondApproval: controller.respondApproval,
         scheduleMission: controller.scheduleMission,
-      } : undefined, missionWorkspaces, workerWorktrees, coordination, piMcp);
+      } : undefined, missionWorkspaces, workerWorktrees, coordination, piMcp, runtimeOps);
 
     const orchestrator = controller = createCompanyOrchestrator(store, runtime, [], kit, learning, piSkills, {
       prompts: piPrompts, sessions: piSessions, workspace: piWorkspace, chatTools, approvals, worktrees: workerWorktrees,

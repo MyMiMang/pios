@@ -20,7 +20,8 @@ const directChatPiTools = new Set([
 ]);
 const teamChatTools = new Set(["pi.team.dispatch", "pi.team.status"]);
 const reserved = new Set([...employee, ...department, ...project, ...executive, ...teamChatTools]);
-const isExecutionTool = (name: string) => !reserved.has(name) && !isHostDriverCommandName(name) &&
+const runtimeOpsTools = new Set(["pi.runtime.status", "pi.runtime.probe", "pi.runtime.account_ops", "pi.diagnostics.recent"]);
+const isExecutionTool = (name: string) => !reserved.has(name) && !runtimeOpsTools.has(name) && !isHostDriverCommandName(name) &&
   !isLearningCommandName(name) && !isSettingsCommandName(name) &&
   (!isToolsAdminCommandName(name) || isMcpInvocation(name) || privateMcpChatTools.has(name)) &&
   !/^(mission|task|department|staffing|role|artifact|approval|company|run|account|proxy|channel|runtime|events|console)\./.test(name);
@@ -34,10 +35,10 @@ export function allowedTools(role: RoleVersion, target: Run["target"], available
   if (role.kind === "executive") {
     ensure(target.kind !== "task", "wrong_role", "denied");
     if (target.kind === "chat") {
-      return [...executive, ...available.filter(n => privateMcpChatTools.has(n) || (n.startsWith("pi.") && !reserved.has(n) &&
+      return [...executive, ...available.filter(n => runtimeOpsTools.has(n) || privateMcpChatTools.has(n) || (n.startsWith("pi.") && !reserved.has(n) &&
         !isLearningCommandName(n) && !isSettingsCommandName(n) && !isToolsAdminCommandName(n)))];
     }
-    return [...project, ...available.filter(n => memoryTools.has(n))];
+    return [...project, ...available.filter(n => memoryTools.has(n) || runtimeOpsTools.has(n))];
   }
   if (target.kind === "chat") {
     const kind = role.kind;

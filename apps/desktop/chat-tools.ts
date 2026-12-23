@@ -30,6 +30,7 @@ import type { PiMcpHub } from "../../packages/pi-adapter/src/mcp-hub.ts";
 import type { MissionWorkspacesService } from "./mission-workspaces.ts";
 import type { HostTool } from "./tool-definitions.ts";
 import { createSpecialistVaultTools, invokeVaultTool, VAULT_TOOL_DEFINITIONS, VAULT_TOOL_NAMES } from "./vault-tools.ts";
+import { RUNTIME_OPS_DEFINITIONS, RUNTIME_OPS_NAMES, type RuntimeOpsService } from "./runtime-ops-tools.ts";
 import type { WorkerWorktreesService } from "./worker-worktree.ts";
 
 type LearningService = ReturnType<typeof createLearning>;
@@ -37,10 +38,10 @@ type LearningService = ReturnType<typeof createLearning>;
 export interface ChatToolsService {
   readonly specialistHostTools: readonly HostTool[];
   chatDefinitionsFor(policy: Readonly<{ builtinBrowser: boolean; assistantDesktop: boolean; hostControl: boolean }>,
-    options?: Readonly<{ hasAttachments?: boolean; roleKind?: "executive" | "head" | "specialist"; chatLane?: ChatLane }>): readonly ToolDefinition[];
+    options?: Readonly<{ hasAttachments?: boolean; roleKind?: "executive" | "head" | "specialist"; chatLane?: ChatLane; mission?: boolean }>): readonly ToolDefinition[];
   hasChatTool(name: string): boolean;
   invokeChatTool(ctx: RunContext, run: Run, name: string, args: Obj, fixedProxy: string | null,
-    invalidate?: (card: ApprovalCard) => void): Promise<ToolReply>;
+    invalidate?: (card: ApprovalCard) => void, assertLive?: () => void): Promise<ToolReply>;
   reconcilePolicy(policy: Readonly<{ builtinBrowser: boolean; assistantDesktop: boolean }>): Promise<void>;
   finishRun(runId: RunId): Promise<void>;
   close(): Promise<void>;
@@ -63,6 +64,7 @@ export function createChatTools(
   worktrees?: WorkerWorktreesService,
   coordination?: ReturnType<typeof createCoordinationTools>,
   piMcp?: PiMcpHub,
+  runtimeOps?: RuntimeOpsService,
 ): ChatToolsService {
   const wsTools = createPiWorkspaceTools();
   const wsMap = new Map<string, PiWorkspaceToolSpec>(wsTools.map(t => [t.name, t]));
@@ -126,6 +128,7 @@ export function createChatTools(
     ...wsTools.map(t => ({ name: t.name, description: t.description, inputSchema: t.inputSchema })),
     ...extraChatDefs,
     ...EXECUTIVE_TOOL_DEFINITIONS,
+    ...(runtimeOps ? RUNTIME_OPS_DEFINITIONS : []),
     ...(coordination?.definitions ?? []),
     ...(piMcp ? MCP_CHAT_DEFINITIONS : []),
     ...(vault ? VAULT_TOOL_DEFINITIONS : []),
@@ -136,13 +139,15 @@ export function createChatTools(
   const workspaceOptions = () => ({ fullAccess: store.fullAccessState().enabled, writerRoot });
 
   function chatDefinitionsFor(policy: Readonly<{ builtinBrowser: boolean; assistantDesktop: boolean; hostControl: boolean }>,
-    options?: Readonly<{ hasAttachments?: boolean; roleKind?: "executive" | "head" | "specialist"; chatLane?: ChatLane }>): readonly ToolDefinition[] {
+    options?: Readonly<{ hasAttachments?: boolean; roleKind?: "executive" | "head" | "specialist"; chatLane?: ChatLane; mission?: boolean }>): readonly ToolDefinition[] {
     const browser = policy.builtinBrowser && (engines.browser?.available?.() ?? true);
     const desktop = policy.assistantDesktop && (engines.desktop?.available?.() ?? true);
     const host = policy.hostControl && (engines.host?.available?.() ?? true);
     const hasMailbox = vault?.hasMailbox() ?? false;
     const hasMcp = enabledMcp(), roleKind = options?.roleKind ?? "executive";
     return Object.freeze(allChatDefinitions.filter(d => {
+      if (RUNTIME_OPS_NAMES.has(d.name)) return roleKind === "executive";
+      if (options?.mission) return false;
       if (roleKind !== "executive" && !isRoleChatTool(d.name, roleKind)) return false;
       if (MCP_CHAT_NAMES.has(d.name)) return hasMcp;
       if (coordination?.names.has(d.name) && !coordination.visible(d.name, options?.chatLane, roleKind)) return false;
@@ -187,7 +192,13 @@ export function createChatTools(
   }
 
   async function invokeChatTool(ctx: RunContext, run: Run, name: string, args: Obj, fixedProxy: string | null,
-    invalidate?: (card: ApprovalCard) => void): Promise<ToolReply> {
+    invalidate?: (card: ApprovalCard) => void, assertLive?: () => void): Promise<ToolReply> {
+    if (RUNTIME_OPS_NAMES.has(name)) {
+      if (ctx.role.kind !== "executive" || !runtimeOps || (ctx.target.kind !== "chat" && ctx.target.kind !== "mission"))
+        throw new CompanyError("denied", "Runtime tools require executive scope");
+      return runtimeOps.invoke(name, args, ctx.abortSignal, (summary, parameters) =>
+        approvals.gate({ run, tool: name, summary, parameters, signal: ctx.abortSignal, forceConfirm: true }).then(res => res.approved), assertLive);
+    }
     if (ctx.target.kind !== "chat" || (ctx.role.kind !== "executive" && !isRoleChatTool(name, ctx.role.kind)))
       throw new CompanyError("denied", "Tool unavailable for this chat role");
     ctx.abortSignal.throwIfAborted();

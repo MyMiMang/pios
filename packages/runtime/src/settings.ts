@@ -434,29 +434,30 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
     try { inspect(pick, excludeScopes, needsTools); return true; }
     catch (error) { if (error instanceof RuntimeError) return false; throw error; }
   }
-  // Publication has already succeeded. Preference persistence must never fail or replay that run.
-  function promoteAccount(channel: string, scope: string, generation?: number) {
+  // Manual preference changes preserve in-flight leases; auto-promotion must not replay a run.
+  function promoteAccount(channel: string, scope: string, generation?: number, manual = false, revision?: number) {
     const b = value.bindings.find(x => x.id === channel);
     const entry = value.accounts.find(a => a.profile.channel === channel && a.scope === scope);
-    if (!b || !entry || b.autoFailover === false || b.current === entry.profile.id ||
-      (generation !== undefined && generation !== b.generation) || cooldown(scope, Date.now())) return;
-    if (live.get(channel)?.size || saving || maintenance.size || barrier(channel)) { notify(channel); return; }
+    if (!b || !entry || (!manual && b.autoFailover === false) || b.current === entry.profile.id ||
+      (generation !== undefined && generation !== b.generation) || (revision !== undefined && revision !== value.revision) ||
+      cooldown(scope, Date.now())) return;
+    if ((!manual && live.get(channel)?.size) || saving || maintenance.size || barrier(channel)) return;
     saving = true;
     try {
       const next = structuredClone(value);
       const binding = next.bindings.find(x => x.id === channel)!;
+      const previous = next.accounts.find(a => a.profile.channel === channel && a.profile.id === binding.current);
       binding.current = entry.profile.id;
-      binding.generation++;
+      if (!manual) binding.generation++;
       next.revision++;
-      if (entry.catalog) {
+      if (entry.catalog || previous?.catalog) {
         const current = next.channels.find(c => c.id === channel)!;
-        replace(next.channels, { ...current, models: entry.catalog }, c => c.id === channel);
+        replace(next.channels, { ...current, models: entry.catalog ?? [] }, c => c.id === channel);
       }
       validate(next, instanceId);
       files.save(JSON.stringify(next));
       value = next;
-    } catch { /* Keep the last atomic snapshot and in-memory cooldowns. */ }
-    finally { saving = false; }
+    } catch { /* Preserve the last atomic snapshot. */ } finally { saving = false; }
     notify(channel);
   }
   function lease(key: string, generation: number) {

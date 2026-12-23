@@ -11,6 +11,7 @@ import { assertCleanSyntax, assertNamesAllowed } from "../../packages/platform/s
 import { branch, teams } from "./brief.ts";
 import type { ChatToolsService } from "./chat-tools.ts";
 import { memoryToolNames } from "./memory-tools.ts";
+import { RUNTIME_OPS_NAMES } from "./runtime-ops-tools.ts";
 import type { MissionWorkspacesService } from "./mission-workspaces.ts";
 import { assertFields, type HostTool } from "./tool-definitions.ts";
 import type { WorkerWorktreesService } from "./worker-worktree.ts";
@@ -144,13 +145,15 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
     check(ctx);
     if (active.pending.size) throw new CompanyError("conflict", "Unconfirmed prior action");
     assertTool(ctx, name);
-    const isChatDirect = ctx.target.kind === "chat" && Boolean(chatTools?.hasChatTool(name));
+    const isChatDirect = Boolean(chatTools?.hasChatTool(name)) &&
+      (ctx.target.kind === "chat" || (ctx.target.kind === "mission" && RUNTIME_OPS_NAMES.has(name)));
     validateArguments(args, 0, name !== "pi.team.dispatch" && (installed.has(name) || isChatDirect));
     const spec = allowed.get(name);
     if (!spec) throw new CompanyError("denied", "Tool not advertised");
-    assertFields(spec, args);
+    // Runtime operations validate their own exact schema without echoing untrusted argument keys.
+    if (!RUNTIME_OPS_NAMES.has(name)) assertFields(spec, args);
     if (isChatDirect && chatTools) return chatTools.invokeChatTool(ctx, run, name, args, fixedProxy?.() ?? null,
-      card => waiters.get(card.id)?.(card));
+      card => waiters.get(card.id)?.(card), () => check(ctx));
     if (run.target.kind === "mission" && memoryToolNames.has(name)) {
       const tool = installed.get(name);
       if (ctx.role.kind !== "executive" || !tool || !("execute" in tool)) throw new CompanyError("denied", "Memory tool unavailable");
