@@ -15,3 +15,9 @@ export { createManagedHostControl, type HostDriverManager } from "./cua-host.ts"
 export type { SandboxLaunch, SandboxRunner, IsolatedProgram } from "./sandbox-runner.ts";
 export { skillRegistry, type SkillVersion } from "./skills.ts";
 export { mcpRegistry, type McpExtension } from "./mcp-client.ts";
+
+export { acquireHostInputLease, currentHostInputLeaseOwner, withHostInputLease, hostInputLease,
+  adaptCuaDriverToBackend, isHostExecutionBackend, createUnsupportedPlatformBackend, createWin32PreviewBackend } from "./host-backend.ts";
+export { checkHostWitness, sampleGuardedHost, sameHostFocus, checkMiniSkydiveAction,
+  HostGuardrailError, type GuardedFocus } from "./host-guardrail.ts";
+export { createMiniSkydiveAdapter, type MiniSkydiveAdapter } from "./miniskydive-adapter.ts";

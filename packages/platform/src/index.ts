@@ -30,3 +30,9 @@ export type { Foreground } from "./cua-focus.ts";
 export type { CuaMethod, CuaRecord } from "./cua-channel.ts";
 
 export { commitWorkerBranch, isGitRepo, inspectWorkerBranch, mergeWorkerBranch, partitionNonGitScopes, prepareWorkerBranch, removeWorkerWorktree, rollbackBranchMerge, type BranchInspection, type MergeResult, type RollbackResult, type ScopeAssignment, type ScopeConflict, type WorkerBranch, type WorkerCommitResult } from "./git-collab.ts";
+
+export { createHostWitness, hostPlatform, hostPermissionsGuide, parseHostWitness } from "./host-witness.ts";
+export { miniSkydiveInstaller, miniSkydiveRelease, verifyMiniSkydiveManifest,
+  type MiniSkydiveInstaller, type MiniSkydiveAsset } from "./miniskydive-install.ts";
+export { createMiniSkydiveMcpClient, type MiniSkydiveMcpClient, type MiniSkydiveTransport,
+  type MiniSkydiveFrame, type MiniSkydiveCommand, type MiniSkydiveArgs } from "./miniskydive-mcp.ts";
