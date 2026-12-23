@@ -95,3 +95,15 @@ npm 直接版本和所需传递项的归档元数据来自基线锁文件的依�
   - 直连 API 渠道经 `packages/pi-adapter` 驱动无改版 `createAgentSession` / `AgentSession` / `ModelRuntime`，固定使用纯内存 `InMemoryCredentialStore`、`modelsPath: null`、`allowModelNetwork: false`、`refreshOnCreate: false`、`noTools: "builtin"` 与独立隔离 `agentDir`，绝不读写 `~/.pi`、`~/.agents/skills` 或旧版 Pi Assistant 路径。
   - 技能发现与格式化复用官方 `loadSkillsFromDir` / `parseFrontmatter` / `stripFrontmatter` / `formatSkillsForPrompt` / `parseSkillBlock`，严格限定在 `<writer.root>/pi-skills/` 与 PiOS 版本化技能注册表内。
   - 桌面暂存（`scripts/stage-desktop.mjs`）仅复制运行期传递依赖中的常规文件与目录（零符号链接、不改写上游字节、跳过文档与源码映射）。正式分发前须另行核对全部传递依赖的完整 LICENSE/NOTICE 物料清单。
+
+## MiniSkydive（Mac Phase 1）· 可选受控桌面后端接入边界
+
+- 上游来源与许可：[MiG-NJU/MiniSkydive](https://github.com/MiG-NJU/MiniSkydive)，Apache License 2.0（`Apache-2.0`）。
+- 固定版本基准：钉死上游提交 `1d828838ad9a9900a343149898f28bd771608701`，官方不可变归档地址与完整 64 位小写 SHA-256 摘要固化在 `packages/platform/src/miniskydive-releases.json`；下载解压前强制核验完整校验和，不将第三方镜像视为额外信任根。
+- 上游零修改与运行期隔离：
+  - 绝不修改、补丁、分叉或向仓库内嵌上游 `MiG-NJU/MiniSkydive` 源码。
+  - 仅在用户显式启用后按需下载并部署至 PiOS 私有受管隔离运行根，不读写宿主用户全局配置、不共享其他软件目录或进程空间，不作为默认打包闭包或强制运行期依赖。
+- 外置 PiOS 安全护栏与 4 工具白名单边界：
+  - 全部本机安全护栏外置在 PiOS 层实现（`HostWitness` / `HostExecutionBackend` 跨平台抽象与 macOS 原生 Rust 探针；Windows 预留同契约 `win32_witness.rs` 槽位）：锁屏拒绝、密码框/安全输入拒绝、敏感应用与标题拒绝、目标焦点漂移即停、人工键鼠介入即刻让权、全进程单操作者租约与脱敏审计。
+  - 适配层（`packages/tools/src/miniskydive-mcp.ts`、`packages/tools/src/miniskydive-adapter.ts`）仅放行经审计的 4 工具封闭白名单，对绕过外置护栏的自主 `computer_delegate`、任意 `save_path` 与非 `http(s)` 协议一律硬拒绝。
+- 跟升与回退流程见 [MiniSkydive 6 步快速跟升 SOP](MINISKYDIVE_UPGRADE_SOP.md)；离线回归测试仅使用本地隔离替身，不联网下载或执行真实上游二进制，正式随包分发前仍须复核完整传递依赖与三方许可文本。

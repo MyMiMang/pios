@@ -1,0 +1,106 @@
+PiOS
+Copyright PiOS Contributors
+
+This product includes software developed by PiOS Contributors, licensed under
+the Apache License, Version 2.0 (see the LICENSE file).
+
+===============================================================================
+THIRD-PARTY SOFTWARE NOTICES AND ATTRIBUTIONS
+===============================================================================
+
+PiOS integrates or interoperates with the following third-party open-source
+components. Components marked as "optional on-demand managed download" are NOT
+bundled into the PiOS source repository and are downloaded only when explicitly
+enabled by the user, subject to SHA-256 integrity checks where pinned.
+
+For detailed engineering provenance, pinning manifests, and distribution
+boundaries, see docs/THIRD_PARTY_AND_PROVENANCE.md.
+
+-------------------------------------------------------------------------------
+1. Optional Controlled Host Automation Backends (Unmodified Upstream)
+-------------------------------------------------------------------------------
+
+- MiG-NJU/MiniSkydive
+  Source: https://github.com/MiG-NJU/MiniSkydive
+  License: Apache-2.0
+  Pinned Baseline Commit: 1d828838ad9a9900a343149898f28bd771608701
+  Integration Boundary: Unmodified upstream source; optional on-demand managed
+  installation into an isolated PiOS runtime root verified against
+  packages/platform/src/miniskydive-releases.json, accessed strictly through
+  the PiOS external safety-guardrail adapter layer (4-tool allowlist; hard
+  denial of computer_delegate, arbitrary save_path, and non-http(s) URLs).
+  See docs/MINISKYDIVE_UPGRADE_SOP.md.
+
+- trycua/cua (cua-driver-rs) 0.76.3
+  Source: https://github.com/trycua/cua
+  License: MIT
+  Integration Boundary: Optional on-demand managed binary download pinned by
+  SHA-256 digest; not bundled in source.
+
+-------------------------------------------------------------------------------
+2. Official Agent Runtime SDK (Unmodified Upstream)
+-------------------------------------------------------------------------------
+
+- @earendil-works/pi-coding-agent 1.10.0
+- @earendil-works/pi-ai 1.10.0
+  License: MIT
+  Integration Boundary: Unmodified upstream npm packages isolated exclusively
+  within packages/pi-adapter; zero patches or forks to upstream code.
+
+-------------------------------------------------------------------------------
+3. Optional Local Semantic Memory (On-Demand Managed Downloads)
+-------------------------------------------------------------------------------
+
+The following components are downloaded on demand only when the user enables
+local semantic memory (never bundled in source; unused in remote/off modes):
+
+- astral-sh/uv 0.13.7
+  Source: https://github.com/astral-sh/uv
+  License: MIT OR Apache-2.0
+
+- vectorize-io/hindsight 1.3.0 (hindsight-embed, hindsight-api-slim)
+  Source: https://github.com/vectorize-io/hindsight
+  License: MIT
+
+- FlashRank 0.2.10
+  Source: https://github.com/PrithivirajDamodaran/FlashRank
+  License: Apache-2.0
+
+Note: Optional local embedding and reranker weights (such as
+intfloat/multilingual-e5-small and BAAI/bge-m3) are governed by their own
+upstream model licenses and model cards and must be verified separately.
+
+-------------------------------------------------------------------------------
+4. Console Frontend, Toolchain & JavaScript Runtime
+-------------------------------------------------------------------------------
+
+- React 19.3.0 and React DOM 19.3.0
+  License: MIT
+
+- Vite 8.3.4
+  License: MIT
+
+- TypeScript 5.9.3
+  License: Apache-2.0
+
+- Node.js 24 (24.12-24.x runtime)
+  License: MIT (with embedded SQLite in the Public Domain, plus additional
+  third-party notices documented in the upstream Node.js LICENSE)
+
+-------------------------------------------------------------------------------
+5. Desktop Shell (Rust / Tauri v2)
+-------------------------------------------------------------------------------
+
+- Tauri 2 (tauri), tauri-build, serde, serde_json, reqwest, hex
+  License: Apache-2.0 OR MIT
+
+- ring 0.17
+  Source: https://github.com/briansmith/ring
+  License: Multi-license (includes BoringSSL, ISC, and OpenSSL terms)
+  IMPORTANT BINARY DISTRIBUTION NOTICE:
+  ring 0.17 incorporates code originating from BoringSSL, ISC-licensed files,
+  and legacy OpenSSL sources with distinct attribution requirements. Before any
+  formal binary release or redistribution of compiled PiOS artifacts, a full
+  third-party license bundle containing the complete upstream license texts for
+  ring (BoringSSL / ISC / OpenSSL) and all transitive Rust, npm, and runtime
+  dependencies MUST be audited and shipped alongside the distributed binary.

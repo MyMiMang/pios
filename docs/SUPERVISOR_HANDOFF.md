@@ -1,6 +1,6 @@
 # PiOS（派司）· 研发总管交接清单（给派司与维护小组）
 
-交接日期：2026-12-22｜代码仓：`/Users/dengdeng/work/pios`（`main`）｜装机路径：`/Applications/PiOS.app`
+交接日期：2026-12-22｜代码仓：`<REPO_ROOT>`（`main`）｜装机路径：`/Applications/PiOS.app`
 
 本文档用于把此前研发阶段沉淀的产品定案、老板偏好、架构红线、实操避坑与当前待办完整移交给 PiOS 团队（派司 / 总控大脑 / PiOS 专属研发维护小组），接手后结合 `AGENTS.md`、`docs/HANDOFF.md`、`docs/MODULES.md`、`docs/ROADMAP.md` 即可直接开工。
 
@@ -40,9 +40,9 @@
 
 ## 三、推荐组建的「PiOS 研发维护小组」方案
 
-按老板确认的**「一个项目 = 一个专属小组 = 一个独立工作区」**原则，建议为 PiOS 自身维护建立独立常设小组，直接绑定 `/Users/dengdeng/work/pios` 为专属工作区（不与其他项目混用，防止记忆与上下文串台）。派司或总控大脑在正式建组前，先向老板展示 `pios-team-plan` 可编辑预配卡确认岗位与模型：
+按老板确认的**「一个项目 = 一个专属小组 = 一个独立工作区」**原则，建议为 PiOS 自身维护建立独立常设小组，直接绑定 `<REPO_ROOT>` 为专属工作区（不与其他项目混用，防止记忆与上下文串台）。派司或总控大脑在正式建组前，先向老板展示 `pios-team-plan` 可编辑预配卡确认岗位与模型：
 
-- **小组名称**：`PiOS 研发维护组`（常设小组，专属目录 `/Users/dengdeng/work/pios`）
+- **小组名称**：`PiOS 研发维护组`（常设小组，专属目录 `<REPO_ROOT>`）
 - **职责分工（1 组长 + 2 专员）**：
   1. **组长 · PiOS 架构总管**（强推理模型，建议中高思考）：
      - 负责先读真代码与文档再定架构方案、接口契约与文件写入边界（同一文件同一时间只保留一位写入者）；
@@ -80,13 +80,13 @@
 
 1. **必须显式指定 Node 24 与本仓离线工具链**：
    - 本机默认 `node` 可能是 Node 25，会导致版本检查失败；执行命令前务必把 `/opt/homebrew/opt/node@24/bin` 置于 `PATH` 最前。
-   - 离线 Rust 与 Tauri CLI 均已内置于仓内：`CARGO_HOME="/Users/dengdeng/work/pios/.local/rust/cargo"`、`RUSTUP_HOME="/Users/dengdeng/work/pios/.local/rust/rustup"`、Tauri CLI 路径 `/Users/dengdeng/work/pios/.local/tauri-cli/node_modules/.bin/tauri`。
+   - 离线 Rust 与 Tauri CLI 均已内置于仓内：`CARGO_HOME="<REPO_ROOT>/.local/rust/cargo"`、`RUSTUP_HOME="<REPO_ROOT>/.local/rust/rustup"`、Tauri CLI 路径 `<REPO_ROOT>/.local/tauri-cli/node_modules/.bin/tauri`。
 2. **打包与包体完整性校验路径**：
    - 侧车在 `.app` 内的真实路径为 `Contents/Resources/runtime/apps/desktop/sidecar.ts`（不是 `runtime/sidecar.ts`）。
    - 每次打包必须确认 `Contents/Resources/runtime` 下**符号链接数为 0**，并比对 `Contents/MacOS/pios-desktop` 的 SHA-256。
 3. **命令行重开 `/Applications/PiOS.app` 的环境陷阱**：
    - 绝不能从带有受保护路径 `HOME` 的沙箱子进程直接继承环境启动 `PiOS.app`，否则会触发双产品隔离守卫导致侧车拒启并显示「未能确认服务身份」。
-   - 重开时务必使用干净的用户环境（`env -i HOME="/Users/dengdeng" USER="dengdeng" LOGNAME="dengdeng" SHELL="/bin/zsh" PATH="/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$(getconf DARWIN_USER_TEMP_DIR)" /usr/bin/open -a /Applications/PiOS.app`），启动后等 2 秒复核 `pios-desktop` 与 `sidecar.ts` 同时存活、`writer.lock` 被侧车持有、SQLite `PRAGMA quick_check` 返回 `ok`。
+   - 重开时务必使用干净的用户环境（`env -i HOME="$HOME" USER="$USER" LOGNAME="$USER" SHELL="/bin/zsh" PATH="/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$(getconf DARWIN_USER_TEMP_DIR)" /usr/bin/open -a /Applications/PiOS.app`），启动后等 2 秒复核 `pios-desktop` 与 `sidecar.ts` 同时存活、`writer.lock` 被侧车持有、SQLite `PRAGMA quick_check` 返回 `ok`。
 4. **macOS WKWebView 两项前端特坑**：
    - 中文输入法回车防误发统一复用 `apps/console/src/utils/ime.ts`（`isImeEvent`）。
    - 在 `tauri:` 协议下异步 `navigator.clipboard.writeText` 容易丢失用户手势；剪贴板复制须保持 `apps/console/src/api/context-menu.ts` 中非 HTTPS 优先同步 `execCommand("copy")` 并恢复焦点的实现，且仅在复制返回 `true` 时切为「已复制」。
@@ -116,11 +116,11 @@
 ## 七、标准全量门禁与本地换装速查
 
 ```bash
-export PATH="/opt/homebrew/opt/node@24/bin:/Users/dengdeng/work/pios/.local/rust/cargo/bin:$PATH"
-export CARGO_HOME="/Users/dengdeng/work/pios/.local/rust/cargo"
-export RUSTUP_HOME="/Users/dengdeng/work/pios/.local/rust/rustup"
+export PATH="/opt/homebrew/opt/node@24/bin:<REPO_ROOT>/.local/rust/cargo/bin:$PATH"
+export CARGO_HOME="<REPO_ROOT>/.local/rust/cargo"
+export RUSTUP_HOME="<REPO_ROOT>/.local/rust/rustup"
 
-cd /Users/dengdeng/work/pios
+cd <REPO_ROOT>
 npm run build -w @pios/console
 npm run stage:desktop
 npm run check:static
@@ -129,10 +129,10 @@ npm run typecheck
 PIOS_OFFLINE=1 npm test
 git diff --check
 
-cd /Users/dengdeng/work/pios/apps/desktop/src-tauri
+cd <REPO_ROOT>/apps/desktop/src-tauri
 cargo test --offline && cargo clippy --offline --all-targets -- -D warnings
 
-cd /Users/dengdeng/work/pios/apps/desktop
+cd <REPO_ROOT>/apps/desktop
 ../../.local/tauri-cli/node_modules/.bin/tauri build --bundles app -- --offline
 ```
 

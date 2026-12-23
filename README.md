@@ -1,44 +1,136 @@
 # PiOS · 派司
 
-独立 macOS 桌面 AI Agent OS（物理隔离于其它助理软件，零外部服务侵入，内置无改版官方 Pi SDK `@earendil-works/pi-coding-agent@1.10.0`）。
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
-当前主线已合流完成 **M1–M14、Milestone C（官方无改版 Pi SDK 适配层与 `SKILL.md`）与 Phase 1–4 完整功能闭环**：物理隔离底座与独占写锁、三层公司/小组内核、多渠道模型与 4 大官方 CLI 隔离运行/额度/多账号自动切号、DeepSeek/OpenAI 兼容多轮工具加固、完整 Pi 内置工具与多文件技能/提示词模板/私有 MCP、独立浏览器实时预览与人工接管、零目录挂载的独立助理电脑与双向文件互传、一键完全权限、Hindsight 1.3.0 本地语义记忆一键安装与启停、小组直聊/成长自动复盘/定时任务/语音/外部通知渠道，以及 6 项极简清爽全屏设置工作台。
+**本地优先、物理隔离的桌面 AI Agent OS。**
 
-桌面侧车入口为 `apps/desktop/host.ts` 的 `startHost`；本地离线的 Rust / Tauri v2 工具链与打包脚本均已就绪并完成 `PiOS.app` 打包验证（未做苹果公证）。
+PiOS 是一个面向个人与小团队的本地桌面智能体操作系统：以三层组织协同（前台接待 → 总控大脑立项终审 → 专属小组/专员隔离分支执行）为核心，内置零魔改官方 Pi SDK（`@earendil-works/pi-coding-agent@1.10.0`），并按需提供带外置硬护栏的受控本机自动化、独立预览浏览器、零目录挂载的隔离助理电脑以及可选本地语义记忆。
 
-## 环境与复验
+---
 
-- Node 24.12–24.x、npm workspaces。原生执行可擦除的 TypeScript；不用全局 TS 加载器。
-- 在独立工程根运行；把 HOME、TMPDIR、XDG、npm 和 Cargo 缓存指到本仓 `.local/` 下的专用目录。不要用在用的个人档案做测试。
-- 锁文件记录 npm 版本和包摘要。空机器先为项目自己的缓存准备已校验归档；下面的安装命令不联网。
+## 核心特性
+
+- **三层组织协同与 Git 隔离交付**：前台负责快速沟通与熟活交办，总控大脑负责立项、拆解与终审，专属小组在独立 Git worktree 分支并行执行并通过 diff 审查后合入，结果可追溯、可回滚。
+- **官方无改版 Pi SDK 底座**：`packages/pi-adapter` 封装无改版 `@earendil-works/pi-coding-agent@1.10.0` 与 `@earendil-works/pi-ai@1.10.0`，支持直连 API 与多渠道受管 CLI 隔离运行、私有 MCP、多文件 `SKILL.md` 技能与提示词模板。
+- **按需扩展的受控自动化与隔离助理电脑**：
+  - 可选开启本机桌面自动化（CUA / MiniSkydive 隔离适配层），所有安全护栏均外置在 PiOS 层强制执行；
+  - 独立内置浏览器支持实时预览与敏感页人工接管；
+  - 零目录挂载的独立助理电脑支持安全双向文件互传；
+  - 可选本地语义记忆（Hindsight 1.3.0 + uv 0.13.7 + FlashRank 0.2.10），按需受管安装，不默认静默拉取。
+- **原生桌面体验**：Tauri v2 壳 + React 19 极简工作台，支持浅/深双主题、窄屏自适应、中文输入法防误发与离线剪贴板兼容。
+
+---
+
+## 平台支持矩阵
+
+我们如实披露各平台的真实实现状态，不将路线图或契约槽位宣传为已完成能力：
+
+| 平台 | 当前状态 | 真实能力边界 |
+| --- | --- | --- |
+| **macOS**（Apple Silicon / Intel） | **完整原生支持** | Tauri v2 桌面壳、TCC（辅助功能 / 屏幕录制）权限预检、CoreGraphics / Carbon 毫秒级安全状态探针（锁屏、密码框/安全输入、敏感窗口、焦点漂移、人工键鼠抢占）、CUA 与 MiniSkydive 钉版隔离适配层及离线打包。 |
+| **Windows** | **Preview 路线** | 已建立跨平台抽象层（`HostWitness` / `HostExecutionBackend`）与 `win32_witness.rs` 契约槽位，保证 `packages/tools/` 零 macOS 专属 API 硬编码；原生 Win32 安全桌面、UI Automation 与 Raw Input 实机验证在下一阶段推进。 |
+| **Linux** | **开发 / 实验性** | 提供实验性 X11 探针与开发态调试支持，尚未完成多桌面环境（Wayland/X11）与发行版打包验收。 |
+
+---
+
+## 四条不可妥协的安全底线
+
+1. **物理与凭据隔离**
+   - PiOS 使用完全独立的私有数据根、SQLite 账本、独占写锁与受管 CLI 运行目录，绝不与其他软件混用数据目录、活跃数据库或账号会话。
+   - 严禁明文密钥或系统凭据落盘与外泄；所有运行态日志与审计记录均执行脱敏。
+2. **外置本机操控护栏**
+   - 全部本机自动化护栏由 PiOS 独立外置执行，不信任上游自动化后端的自检：锁屏拒绝、密码框/安全输入拒绝、敏感应用与标题拒绝、目标焦点一变即停、检测到人工键鼠介入即刻让权、全进程单一时段单操作者租约。
+   - 在 MiniSkydive 适配层严格执行 4 工具白名单，**硬禁绕过护栏的自主 `computer_delegate`、任意 `save_path` 以及非 `http(s)` 协议**。
+3. **显式审批与零私自换模**
+   - 高风险外发（邮件/外部消息）与越权写操作采用单次绑定事项、版本、动作与有效期的显式审批，拒绝将自然语言当成执行票据。
+   - **严禁系统或模型静默降级或私自切换模型**：上游 5xx / 429 / 闪断仅在同模型阶梯重试或同渠道同模型健康账号切换，额度耗尽直接回主对话提醒用户。
+4. **离线可复验与无后台静默更新器**
+   - 受管外部组件（`cua-driver`、`MiniSkydive`、`uv`）全部采用不可变版本与完整 64 位 SHA-256 校验；上游源码零修改。
+   - 桌面端默认关闭自动更新器（`createUpdaterArtifacts: false`），不内置远程发布源；桌面壳与本地侧车仅在 `127.0.0.1` 回环通信并执行双向 HMAC 验签。
+
+---
+
+## 权限与未公证安装说明（macOS）
+
+> **诚实披露**：当前开源预览阶段构建的 `PiOS.app` **尚未经过 Apple Developer ID 签名与 Apple 公证（Notarization）**。
+
+如果你选择安装本地构建包或预编译预览包，请按以下安全流程操作：
+
+1. **先做完整性校验（推荐直接从源码本地离线构建）**
+   ```sh
+   shasum -a 256 PiOS.app/Contents/MacOS/pios-desktop
+   ```
+   若下载了社区或自构建归档包，先比对发布页或构建日志提供的完整 SHA-256 摘要，摘要不一致请立即中止安装。
+2. **首次打开与 Gatekeeper 处理**
+   - 首次运行未公证应用时，macOS Gatekeeper 会拦截提示。请在确认包体来源可信、SHA-256 核对无误后，前往 **系统设置 → 隐私与安全性** 点击「仍要打开」。
+   - **严禁关闭 SIP（System Integrity Protection）或全局关闭 Gatekeeper（`spctl --master-disable`）**。
+3. **本机自动化所需系统权限（仅按需授予）**
+   - 仅当你希望使用本机操控能力时，才需要前往 **系统设置 → 隐私与安全性** 手动勾选授予 PiOS：
+     - **辅助功能（Accessibility）**：用于受控控件读取与获准输入操作；
+     - **屏幕录制（Screen Recording）**：用于窗口标题校验与受控界面感知。
+   - 若不开启本机操控，PiOS 的对话、多小组代码协同与离线工具无需授予上述两项权限。
+
+---
+
+## 快速开始与离线复验
+
+### 环境要求
+
+- **Node.js**：`24.12–24.x`（使用原生可擦除 TypeScript 支持与 `npm workspaces`，无需全局 TS 加载器）
+- **Rust 工具链**（仅构建/检查桌面壳时需要）：与 Tauri v2 匹配的 Rust / Cargo 与平台前置库
+- **隔离缓存约定**：在独立工程根目录运行，将临时测试目录与离线缓存留在仓库 `.local/` 下，避免读写个人日常档案
+
+### 离线安装、暂存与全量检查
 
 ```sh
+# 1. 离线安装工作区依赖（不联网、不执行生命周期脚本）
 npm ci --offline --ignore-scripts --no-audit --no-fund
+
+# 2. 为桌面侧车暂存本地 Node 运行时、必要源文件与开发图标
 npm run stage:desktop
+
+# 3. 串行执行全量门禁：check:static -> check:isolation -> typecheck -> test -> build
 npm run check
 ```
 
-`npm run check` 串行执行 `check:static`、`check:isolation`、`typecheck`、`test`、`build`。测试创建自己的临时数据根、短命子进程和真实 IPv4 回环服务；不调用模型。控制台可单独执行 `npm run typecheck -w @pios/console` 和 `npm run build -w @pios/console`。
+> 说明：
+> - 测试全程离线运行，自动创建独立临时数据根、短命子进程与 `127.0.0.1` 回环替身，**不消耗任何真实模型额度**。
+> - 控制台前端可单独检查：`npm run typecheck -w @pios/console && npm run build -w @pios/console`。
+> - 仅在浏览器中打开控制台页面时不会探测本机端口，而是提示通过桌面壳启动。
 
-## 桌面壳
+### Rust / Tauri v2 桌面壳验证
 
-`stage:desktop` 只为本机开发暂存当前 Node、必要的源文件及开发图标。它不安装或启动应用。更新侧车源码后如有旧暂存，先重新暂存再运行检查。浏览器单独打开页面时只说明需要桌面壳，不探测本机端口。
-
-已装 Rust、Tauri 2 平台前置库、离线依赖齐备时，在前端构建和资源暂存后运行：
+在前端构建与 `npm run stage:desktop` 完成后，且离线 Cargo 依赖就绪时执行：
 
 ```sh
 cd apps/desktop/src-tauri
 cargo check --offline
 cargo test --offline
+cargo clippy --offline --all-targets -- -D warnings
 ```
 
-开发暂存不是可分发的运行时。正式打包前需另行验证各平台运行时闭包、许可、签名、公证和升级/卸载。此版本关闭更新，不配置发布源。
+> **分发边界提醒**：开发态暂存（`stage:desktop`）不等于可公开再分发的正式安装包。正式对外分发二进制前，须另行完成完整三方许可文本随包打包（特别是 `ring 0.17` 的 BoringSSL / ISC / OpenSSL 条款与各传递依赖）、代码签名、公证及安装/卸载验证。
 
-## 阅读顺序
+---
 
-1. [工程规则](AGENTS.md)
-2. [产品现状、路线图与红线](docs/ROADMAP.md)
-3. [交接记录与实操手册](docs/HANDOFF.md)
-4. [系统边界及握手](docs/ARCHITECTURE.md)
-5. [模块与测试索引](docs/MODULES.md)
-6. [来源与许可](docs/THIRD_PARTY_AND_PROVENANCE.md)
+## 核心文档导航
+
+| 文档 | 说明 |
+| --- | --- |
+| [AGENTS.md](AGENTS.md) | 仓库工程规则、代码体量与隔离红线 |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 系统边界、进程隔离与双向 HMAC 握手协议 |
+| [docs/DESIGN_LANGUAGE.md](docs/DESIGN_LANGUAGE.md) | 桌面界面设计规范与零重排动画约束 |
+| [docs/ROADMAP.md](docs/ROADMAP.md) | 能力矩阵、未验证边界与迭代路线图 |
+| [docs/HANDOFF.md](docs/HANDOFF.md) | 全栈接线、迁移摘要与实测证据记录 |
+| [docs/MODULES.md](docs/MODULES.md) | 模块职责与源码/测试索引 |
+| [docs/THIRD_PARTY_AND_PROVENANCE.md](docs/THIRD_PARTY_AND_PROVENANCE.md) | 第三方组件来源、固定摘要与许可核对边界 |
+| [docs/MINISKYDIVE_UPGRADE_SOP.md](docs/MINISKYDIVE_UPGRADE_SOP.md) | MiniSkydive 零修改上游的 6 步快速跟升与回退 SOP |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | 开源贡献流程、工程红线与 PR 自查标准 |
+| [SECURITY.md](SECURITY.md) | 安全漏洞私密披露流程与响应边界 |
+| [LICENSE](LICENSE) / [NOTICE](NOTICE) | Apache-2.0 许可证与完整三方开源署名 |
+
+---
+
+## 许可证
+
+本项目以 [Apache License, Version 2.0](LICENSE) 开源。完整的第三方组件署名与分发许可提示见 [NOTICE](NOTICE)。
