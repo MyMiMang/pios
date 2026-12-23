@@ -20,6 +20,16 @@ export const SPIN_LIMITS = Object.freeze({
   maxSeenLines: 10_000,
 });
 
+export const SPIN_WARN_LIMITS = Object.freeze({
+  identicalCalls: 3, identicalFailures: 2, consecutiveFailures: 4, pollRepeats: 3, redundantReadStreak: 12,
+});
+export type SpinWarningKind = keyof typeof SPIN_WARN_LIMITS;
+export type SpinWarning = Readonly<{ level: "yellow"; kind: SpinWarningKind; message: string; hint: string; current: number; limit: number }>;
+const warningMessages: Record<SpinWarningKind, string> = {
+  identicalCalls: "连续重复调用且结果未变", identicalFailures: "同一工具调用反复失败", consecutiveFailures: "工具调用连续失败",
+  pollRepeats: "反复轮询但结果没有变化", redundantReadStreak: "连续只读且没有获得足够新信息",
+};
+
 const IDENTICAL_REPEAT_MSG =
   "连续 5 次重复调用完全相同的工具与参数且结果无任何变化，疑似原地打转，已自动停止并通知上级核查";
 const IDENTICAL_FAILURE_MSG =
@@ -151,6 +161,14 @@ export function createSpinGuard() {
   const seenLines = new Set<string>();
   const recentReadStats: { total: number; dup: number }[] = [];
 
+  const warned = new Set<SpinWarningKind>();
+  function warn(kind: SpinWarningKind, current: number): SpinWarning | null {
+    if (current < SPIN_WARN_LIMITS[kind] || warned.has(kind)) return null;
+    warned.add(kind);
+    return { level: "yellow", kind, current, limit: SPIN_WARN_LIMITS[kind], message: warningMessages[kind],
+      hint: "停止重复查询；现在实施已确定的修改、提交成果，或报告具体阻塞。" };
+  }
+
   function pushWindow(sig: string, failed: boolean): number {
     if (!failed) {
       for (const entry of recentWindow) {
@@ -176,7 +194,7 @@ export function createSpinGuard() {
     return sig;
   }
 
-  function recordFailure(sig: string): void {
+  function recordFailure(sig: string): SpinWarning | null {
     consecutiveFailures++;
     if (sig === lastSig) {
       identicalFailureStreak++;
@@ -186,6 +204,7 @@ export function createSpinGuard() {
     }
     lastResultDigest = null;
     identicalNoProgressStreak = 0;
+    warned.delete("identicalCalls");
     recentProgress.length = 0;
     const windowFailures = pushWindow(sig, true);
     if (identicalFailureStreak >= SPIN_LIMITS.identicalFailures) {
@@ -197,9 +216,10 @@ export function createSpinGuard() {
     if (consecutiveFailures >= SPIN_LIMITS.consecutiveFailures) {
       throw spinError("tool_error_loop", ERROR_LOOP_MSG);
     }
+    return warn("identicalFailures", Math.max(identicalFailureStreak, windowFailures)) ?? warn("consecutiveFailures", consecutiveFailures);
   }
 
-  function recordReadNovelty(value: unknown): void {
+  function recordReadNovelty(value: unknown): number {
     noProgressReadStreak++;
     const chunks: string[] = [];
     collectStringLeaves(value, chunks, { nodes: 0, chars: 0 });
@@ -224,7 +244,7 @@ export function createSpinGuard() {
       if (recentReadStats.length >= SPIN_LIMITS.noveltyWindow) recentReadStats.shift();
       recentReadStats.push({ total, dup });
     }
-    if (noProgressReadStreak >= SPIN_LIMITS.redundantReadStreak && recentReadStats.length >= MIN_NOVELTY_SAMPLES) {
+    if (noProgressReadStreak >= SPIN_WARN_LIMITS.redundantReadStreak && recentReadStats.length >= MIN_NOVELTY_SAMPLES) {
       let sumTotal = 0;
       let sumDup = 0;
       for (const stat of recentReadStats) {
@@ -232,25 +252,29 @@ export function createSpinGuard() {
         sumDup += stat.dup;
       }
       if (sumTotal >= SPIN_LIMITS.noveltyMinLines && sumDup / sumTotal >= SPIN_LIMITS.redundantLineRatio) {
-        throw spinError("tool_spin", REDUNDANT_READ_MSG);
+        if (noProgressReadStreak >= SPIN_LIMITS.redundantReadStreak) throw spinError("tool_spin", REDUNDANT_READ_MSG);
+        return noProgressReadStreak;
       }
     }
+    return 0;
   }
 
-  function after(sig: string, reply: Pick<ToolReply, "terminal" | "value">): void {
-    if (reply.terminal) return;
+  function after(sig: string, reply: Pick<ToolReply, "terminal" | "value">): SpinWarning | null {
+    if (reply.terminal) return null;
     if (isToolFailureResult(reply.value)) {
-      recordFailure(sig);
-      return;
+      return recordFailure(sig);
     }
     consecutiveFailures = 0;
     identicalFailureStreak = 0;
     pushWindow(sig, false);
+    warned.delete("identicalFailures");
+    warned.delete("consecutiveFailures");
     const digest = resultDigest(reply.value);
     const key = `${sig}\0${digest}`;
     if (sig === lastSig && digest === lastResultDigest) {
       identicalNoProgressStreak++;
     } else {
+      warned.delete("identicalCalls");
       lastSig = sig;
       lastResultDigest = digest;
       identicalNoProgressStreak = 1;
@@ -274,12 +298,17 @@ export function createSpinGuard() {
     if (pollCount >= SPIN_LIMITS.pollRepeats) {
       throw spinError("tool_spin", WINDOW_POLL_MSG);
     }
+    let redundant = 0;
     if (sigReadOnly.get(sig)) {
-      recordReadNovelty(reply.value);
+      redundant = recordReadNovelty(reply.value);
     } else {
       noProgressReadStreak = 0;
       recentReadStats.length = 0;
+      warned.delete("pollRepeats");
     }
+    if (!redundant) warned.delete("redundantReadStreak");
+    if (new Set(recentNoProgress).size === recentNoProgress.length) warned.delete("pollRepeats");
+    return warn("identicalCalls", identicalNoProgressStreak) ?? warn("pollRepeats", pollCount) ?? warn("redundantReadStreak", redundant);
   }
 
   return Object.freeze({ before, after, recordFailure });

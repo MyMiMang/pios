@@ -81,7 +81,7 @@ export const codex: Perform = async (ctx, _signal, io) => {
     if (created.model != null) ensure(created.model === model, "unexpected_model", "stale_version");
     const input: Obj[] = [{ type: "text", text: resumed ? io.resumePrompt ?? io.prompt : io.prompt, text_elements: [] }];
     for (const image of io.images) input.push({ type: "image", url: "data:" + image.mediaType + ";base64," + image.base64 });
-    let done = false, seenText = false, turnId: string | undefined;
+    let done = false, seenText = false, nudged = false, turnId: string | undefined;
     let counts: Usage | undefined;
     const handle = async (row: Obj) => {
       const p = object(row.params ?? {});
@@ -119,7 +119,7 @@ export const codex: Perform = async (ctx, _signal, io) => {
         typeof p.item.text === "string") io.delta(p.item.text);
       if (row.method === "thread/tokenUsage/updated" && isObj(p.tokenUsage)) {
         // A resumed thread's lifetime total can include earlier PiOS runs.
-        const use = resumed ? p.tokenUsage.last ?? p.tokenUsage.total : p.tokenUsage.total ?? p.tokenUsage.last;
+        const use = resumed || nudged ? p.tokenUsage.last ?? p.tokenUsage.total : p.tokenUsage.total ?? p.tokenUsage.last;
         if (isObj(use)) {
           const cachedInputTokens = count(use.cachedInputTokens ?? use.cached_input_tokens ?? use.cacheReadTokens);
           counts = { inputTokens: count(use.inputTokens), outputTokens: count(use.outputTokens),
@@ -137,19 +137,27 @@ export const codex: Perform = async (ctx, _signal, io) => {
         done = true;
       }
     };
-    const early: Obj[] = [];
-    io.dispatched(fast);
-    const turn = object(await client.request("turn/start", {
-      threadId, model, input, summary: "auto", ...(thinking ? { effort: thinking } : {}),
-      ...(fast ? { serviceTierForTurn: "priority" } : {}),
-    }, async row => {
-      // Updates may precede turn/start's response. Never grant a callback on an unbound turn.
-      if (row.id != null) client.deny(row.id);
-      else { ensure(early.length < 512, "too_many_early_events"); early.push(row); }
-    }));
-    turnId = text(object(turn.turn).id);
-    for (const row of early) { if (done) break; await handle(row); }
-    while (!done) await handle(await client.next());
+    let currentInput = input;
+    for (;;) {
+      done = false; seenText = false; counts = undefined; turnId = undefined;
+      const early: Obj[] = [];
+      io.dispatched(fast);
+      const turn = object(await client.request("turn/start", {
+        threadId, model, input: currentInput, summary: "auto", ...(thinking ? { effort: thinking } : {}),
+        ...(fast ? { serviceTierForTurn: "priority" } : {}),
+      }, async row => {
+        // Updates may precede turn/start's response. Never grant a callback on an unbound turn.
+        if (row.id != null) client.deny(row.id);
+        else { ensure(early.length < 512, "too_many_early_events"); early.push(row); }
+      }));
+      turnId = text(object(turn.turn).id);
+      for (const row of early) { if (done) break; await handle(row); }
+      while (!done) await handle(await client.next());
+      const nudge = io.terminal() ? null : await io.beforeFinish?.();
+      if (!nudge) break;
+      nudged = true;
+      currentInput = [{ type: "text", text: nudge, text_elements: [] }];
+    }
     if (cacheKey) io.cliSession?.set(cacheKey, threadId);
   });
 };

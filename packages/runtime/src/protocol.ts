@@ -1,3 +1,4 @@
+import type { SpinWarning } from "./spin-guard.ts";
 import type {
   ChannelCapabilities, CompanyId, Id, ModelReceipt, ModelRouteSnapshot, RoleVersion, Run, Usage,
 } from "../../contracts/src/index.ts";
@@ -23,6 +24,11 @@ export type RunInput = Readonly<{
   tools: readonly ToolDefinition[];
   invoke(context: RunContext, tool: string, args: Obj): Promise<ToolReply>;
   onDelta(text: string): void;
+  beforeAccept?(state: Readonly<{ text: string; nudgeCount: number; terminal: boolean }>):
+    Promise<Readonly<{ nudge: string }> | null | undefined> | Readonly<{ nudge: string }> | null | undefined;
+  maxClosureNudges?: number;
+  onClosureNudge?(info: Readonly<{ count: number; nudge: string }>): void;
+  onSpinWarning?(warning: SpinWarning): void;
   onActivity?(): void;
   hasBackupAccount?(): boolean;
   onRetryBoundary?(): void;
@@ -60,6 +66,7 @@ export interface AdapterIO {
   markRetryBoundary?(): void;
   onTransportRetry?(reason: string): void;
   terminal(): boolean;
+  beforeFinish?(): Promise<string | null> | string | null;
   /** Monotonic host time, including a still pending private bridge call. */
   toolWaitMs(): number;
   disconnect(): void;

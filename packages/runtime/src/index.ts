@@ -183,3 +183,5 @@ export function createRuntime(instanceId: string, files: RuntimeFiles, timeoutMs
   });
 }
 export type Runtime = ReturnType<typeof createRuntime>;
+
+export { SPIN_WARN_LIMITS, type SpinWarning, type SpinWarningKind } from "./spin-guard.ts";
