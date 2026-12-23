@@ -39,7 +39,7 @@ async function parallelProject(t: TestContext, correction: Correction, requiredB
     const results = rows.filter(x => x.role === "tool").map(x => JSON.parse(String(x.content)) as unknown);
     if (input.request) {
       const acceptance = [{ id: "facts", requirement: "核实事实", check: "可读" },
-        ...(requiredBranch ? [{ id: "sources", requirement: "提交来源", check: "有依据" }] : [])];
+        ...(requiredBranch || correction === "escalate" ? [{ id: "sources", requirement: "提交来源", check: "有依据" }] : [])];
       return callTool(res, "mission.open", { mission: { title: "监管测试", goal: "交付报告", hardConstraints: [],
         acceptance, assignments: [{ department: formation().department && { name: "报告组", kind: "standing",
           charter: "报告", head: profile("主管", selection({ model: "lead" })) },
@@ -59,9 +59,9 @@ async function parallelProject(t: TestContext, correction: Correction, requiredB
     const lead = body.model === "lead";
     if (lead && !children.length) {
       if (!results.length) return callTool(res, "staffing.assign", { assignments: [
-        { hire: profile("员工 A", selection({ model: "design" })), task: instruction("A", requiredBranch ? ["sources"] : ["facts"]) },
+        { hire: profile("员工 A", selection({ model: "design" })), task: instruction("A", requiredBranch || correction === "escalate" ? ["sources"] : ["facts"]) },
         { hire: profile("员工 B", selection({ model: "write" })), task: instruction("B") },
-        ...(requiredBranch ? [{ hire: profile("下游员工", selection({ model: "write" })), task: instruction("下游") }] : []),
+        ...(requiredBranch ? [{ hire: profile("下游员工", selection({ model: "write" })), task: instruction("下游", ["sources"]) }] : []),
       ] });
       if (requiredBranch && results.length === 1) {
         const [a, , downstream] = array(results[0]).map(obj);
@@ -230,14 +230,16 @@ test("role visibility and domain ACL reject staff and cross-department supervisi
 test("watchdog isolates a stale heartbeat, wakes the manager, and dispatches an orphaned ready run", async t => {
   const h = environment(t), s = h.store;
   s.initializeCompany(setup);
-  const root = s.openMission(chat(s, "看门狗").id, brief("看门狗", [{
+  const plan = brief("看门狗", [{
     department: { name: "看门狗组", kind: "standing", charter: "核实", head: profile("主管", selection({ model: "lead" })) },
-    task: instruction("统筹"),
-  }]));
+    task: instruction("统筹", ["facts", "sources"]),
+  }]);
+  const root = s.openMission(chat(s, "看门狗").id, { ...plan, acceptance: [...plan.acceptance,
+    { id: "sources", requirement: "提交来源", check: "有依据" }] });
   const parent = first(s.getMissionTree(root.id).tasks);
   const head = start(s, root, parent);
-  const [a, b] = s.staffAndAssign(head.id, ["超时员工", "孤立员工"].map(title => ({
-    hire: profile(title, selection({ model: "write" })), task: instruction(title),
+  const [a, b] = s.staffAndAssign(head.id, ["超时员工", "孤立员工"].map((title, i) => ({
+    hire: profile(title, selection({ model: "write" })), task: instruction(title, [i === 0 ? "sources" : "facts"]),
   })));
   assert(a && b);
   const fast = { requested: head.modelSnapshot.fast, dispatched: false, observed: "standard" } as const;

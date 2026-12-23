@@ -1,6 +1,6 @@
 import type { MissionId, Task, TaskId } from "../../contracts/src/index.ts";
 import { closeIncident, isSoftIncident, listIncidents } from "./incidents.ts";
-import { all, change, emit, num, type Ledger } from "./ledger.ts";
+import { all, change, emit, num, str, type Ledger } from "./ledger.ts";
 import { mission, taskRow } from "./records.ts";
 import { cancelTaskQueue } from "./supervision.ts";
 
@@ -37,8 +37,14 @@ function supersededTasks(l: Ledger, missionId: MissionId, unmergedTaskIds: reado
   });
 }
 
+export function recordedSupersededTaskIds(l: Ledger, missionId: MissionId) {
+  return all(l, `SELECT e.entity_id FROM events e JOIN tasks t ON t.id=e.entity_id AND t.rev=e.entity_rev
+    WHERE e.mission_id=? AND e.entity_type='task' AND e.kind='task.cancelled' AND t.state='cancelled'
+      AND json_extract(e.payload_json,'$.reason')='superseded' ORDER BY e.seq`, missionId).map(row => str<TaskId>(row, "entity_id"));
+}
+
 export function findSupersededTaskIds(l: Ledger, missionId: MissionId, unmergedTaskIds?: readonly TaskId[]) {
-  return supersededTasks(l, missionId, unmergedTaskIds).map(item => item.task.id);
+  return [...recordedSupersededTaskIds(l, missionId), ...supersededTasks(l, missionId, unmergedTaskIds).map(item => item.task.id)];
 }
 
 export function reconcileSupersededTasks(l: Ledger, missionId: MissionId, unmergedTaskIds?: readonly TaskId[]) {

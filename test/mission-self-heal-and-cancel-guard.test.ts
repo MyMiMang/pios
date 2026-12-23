@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import type { Mission, MissionId, ModelReceipt, Run, Task, TaskId } from "@pios/contracts";
 import { ready } from "../apps/desktop/dispatch.ts";
 import { invokeExecutiveTool, type ExecutiveControlCallbacks } from "../apps/desktop/executive-tools.ts";
 import { createOrchestratorSelfHeal } from "../apps/desktop/self-heal.ts";
 import { createSupervisor } from "../apps/desktop/supervisor.ts";
-import { brief, chat, file, first, formation, harness, instruction, profile, start, type Store } from "./company-support.ts";
+import { acquireWriter, companyFile } from "@pios/platform";
+import { brief, chat, file, first, formation, harness, instruction, omitTwelfth, profile, start, type Store } from "./company-support.ts";
 
 function setup(t: TestContext) {
   const h = harness(t);
@@ -85,6 +87,9 @@ test("F2a + F2b replace F2, but a fresh same-wave dependent sibling is never sup
   s.reviewTask(replacement.id, b.id, b.rev, "pass", "核对通过");
   assert.equal(s.getTask(old.id).state, "cancelled");
   assert.equal(s.getTask(sameWave.id).state, "queued");
+  const inspect = invokeExecutiveTool(s, "pi.mission.inspect", { id: root.id }).value;
+  assert.deepEqual(inspect && typeof inspect === "object" && "tasks" in inspect && Array.isArray(inspect.tasks)
+    ? inspect.tasks.find(task => task.id === old.id)?.superseded : undefined, true);
   const event = s.getEventsAfter(0).events.find(e => e.kind === "task.cancelled" && e.entityId === old.id);
   assert.deepEqual(event?.payload, { reason: "superseded", previousState: "queued", by: "system", supersededBy: [a.id, b.id] });
 });
@@ -110,6 +115,7 @@ test("executive task and project cancellation are disjoint; restore preserves tr
   assert.equal(run({ action: "cancel", projectId: root.id, confirmWholeMission: true }).ok, true);
   const cancelled = s.getMission(root.id);
   assert.equal(cancelled.controlState, "cancelled");
+  assert.equal(run({ action: "cancel", projectId: root.id, confirmWholeMission: true }).ok, false);
   assert.match(String(run({ action: "resume", projectId: root.id }).error), /restore/);
   assert.throws(() => s.restoreMission(root.id, root.epoch), /generation/);
   const before = s.getEventsAfter(0).events;
@@ -126,4 +132,43 @@ test("executive task and project cancellation are disjoint; restore preserves tr
   assert.deepEqual(appended.find(e => e.kind === "mission.restored")?.payload, {
     epoch: cancelled.epoch + 1, previousControlState: "cancelled", restoredTaskIds: [parent.id, reviewed.id], note: "误取消", by: "owner",
   });
+});
+
+test("restore from v11 recognizes only the adjacent legacy cascade and preserves review artifacts", t => {
+  const h = setup(t);
+  const { s, f, root, parent } = h;
+  const head = start(s, root, parent);
+  const [explicit, reviewed] = s.staffAndAssign(head.id, ["不应复活", "待验收"].map(title =>
+    ({ hire: profile(title), task: instruction(title) })));
+  assert(explicit && reviewed);
+  const artifact = report(s, root, reviewed);
+  yieldRun(s, head);
+  s.ownerCancelTask(explicit.id);
+  const cancellation = s.cancelMission(root.id, root.epoch);
+  s.close();
+  const writer = acquireWriter(f);
+  try {
+    const db = new DatabaseSync(companyFile(writer));
+    try {
+      // Reproduce the released v11 DDL and event format without touching a live database.
+      omitTwelfth(db);
+      const seal = db.prepare("SELECT sql FROM sqlite_schema WHERE name='freeze_events'").get()?.sql;
+      assert(typeof seal === "string");
+      db.exec("DROP TRIGGER freeze_events");
+      db.prepare(`UPDATE events SET payload_json='{}' WHERE mission_id=? AND kind='task.cancelled'
+        AND json_extract(payload_json,'$.cascade')=1`).run(root.id);
+      db.prepare(`UPDATE events SET payload_json=json_object('epoch',?) WHERE mission_id=? AND kind='mission.cancelled'`)
+        .run(cancellation.epoch, root.id);
+      db.exec(seal);
+    } finally { db.close(); }
+  } finally { writer.close(); }
+  const reopened = h.reopen();
+  const history = reopened.getEventsAfter(0).events;
+  const restored = reopened.restoreMission(root.id, cancellation.epoch);
+  assert.equal(restored.controlState, "active");
+  assert.equal(reopened.getTask(parent.id).state, "queued");
+  assert.equal(reopened.getTask(explicit.id).state, "cancelled");
+  assert.equal(reopened.getTask(reviewed.id).state, "review");
+  assert.deepEqual(reopened.getArtifact(artifact.id), artifact);
+  assert.deepEqual(reopened.getEventsAfter(0).events.slice(0, history.length), history);
 });
