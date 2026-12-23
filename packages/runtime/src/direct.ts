@@ -1,3 +1,5 @@
+import { readApiQuota } from "./api-quota.ts";
+import type { IncomingHttpHeaders } from "node:http";
 import timers from "node:timers/promises";
 import { ensure, RuntimeError, type Obj } from "./guard.ts";
 import { continueDialog, requestBody, startDialog, textMessage } from "./api-request.ts";
@@ -45,14 +47,27 @@ export async function executeDirectTurn(ctx: ModelContext, signal: AbortSignal, 
     io.assertLive();
     const reader = readTurn(io, turn);
     let result: ApiTurn;
+    const response: { headers?: IncomingHttpHeaders; status: number; at: number } = { status: 0, at: 0 };
     try {
       // Always pass the bound io.account.proxy unmodified; never bypass a fixed proxy.
-      for await (const frame of receive(url, io.account.proxy, headers, body, signal, timeout)) {
+      for await (const frame of receive(url, io.account.proxy, headers, body, signal, timeout, (status, headers) => {
+        response.headers = headers; response.status = status; response.at = Date.now();
+        if (status < 400) {
+          const q = readApiQuota(headers, status, response.at);
+          if (q.observation) io.account.observeQuota?.(q.observation, q.retryAfterMs, "rate_limited");
+        }
+      })) {
         reader.push(frame.event, frame.data);
         if (frame.event === "done") break;
       }
       result = reader.finish();
     } catch (error) {
+      if (response.headers && error instanceof RuntimeError) {
+        const exhausted = error.code === "quota_exhausted";
+        const q = readApiQuota(response.headers, error.code === "rate_limited" ? 429 : response.status, response.at, exhausted);
+        if (q.observation) io.account.observeQuota?.(q.observation, q.retryAfterMs === null ? error.retryAfterMs :
+          Math.max(0, response.at + q.retryAfterMs - Date.now()), exhausted ? "quota_exhausted" : "rate_limited");
+      }
       const beforeOutput = !signal.aborted && !io.terminal() && !reader.emitted();
       const retryable = beforeOutput && attempt < MAX_RETRIES && error instanceof RuntimeError &&
         (RETRYABLE_REASONS.has(error.reason) || (error.reason === "rate_limited" && retryPolicy.rateLimit !== false &&

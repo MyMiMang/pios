@@ -6,6 +6,7 @@ import { login, probe } from "./cli-probe.ts";
 import { ensure, frozen, name, RuntimeError } from "./guard.ts";
 import type { createAccounts, RuntimeFiles } from "./settings.ts";
 import type { TerminalAuth } from "./terminal-auth.ts";
+import { quota } from "./quota-cache.ts";
 import { cliDownloader } from "./transport.ts";
 
 type Accounts = ReturnType<typeof createAccounts>;
@@ -67,11 +68,13 @@ export function createCliLifecycle(accounts: Accounts, files: RuntimeFiles, term
       for (const profile of view.accounts) {
         if (!view.channels.some(c => c.id === profile.channel && c.kind === kind)) continue;
         const key = profile.channel + ":" + profile.id;
-        const last = states.get(profile.profileRef) ?? { ...empty, identity: profile.identity ?? null };
+        const q = profile.quota ?? quota("unchecked", "尚未探测额度", "active_probe", null);
+        const last = { ...(states.get(profile.profileRef) ?? { ...empty, identity: profile.identity ?? null }),
+          quotaState: q.state, quotaReason: q.reason, quotaSource: q.source, unifiedQuota: q };
         try {
           entries[key] = kind === "codex"
             ? { ...last, credentialsPresent: files.managed.credentials(profile.profileRef) } : last;
-        } catch { entries[key] = { ...empty, state: "error", error: "integrity_error" }; }
+        } catch { entries[key] = { ...last, state: "error", error: "integrity_error" }; }
       }
       installed[kind] = {
         ...info, operation: job?.op ?? null, channel: job?.target?.channel ?? null,
@@ -105,7 +108,7 @@ export function createCliLifecycle(accounts: Accounts, files: RuntimeFiles, term
       errors.set(kind, code);
       job.failure = code;
       if (op === "install") progress.set(kind, { ...progress.get(kind)!, phase: "error" });
-      if (target) {
+      if (target && job.op === "login") {
         lease.publish(target.scope, null); // Failure is not proof of logout.
         states.set(target.scope, { ...empty, state: "error", error: code, lastCheckedAt: Date.now() });
       }
@@ -148,6 +151,12 @@ export function createCliLifecycle(accounts: Accounts, files: RuntimeFiles, term
   async function refresh(target: Target, lease: Reservation, signal: AbortSignal, sync: boolean) {
     const found = await probe(files, target, signal);
     signal.throwIfAborted();
+    accounts.observeQuota(target.scope, found.unifiedQuota);
+    if (found.failure) {
+      const last = states.get(target.scope) ?? empty;
+      states.set(target.scope, { ...last, quota: null, state: "error", error: found.failure.code, lastCheckedAt: Date.now() });
+      return found.failure;
+    }
     const { models, loggedIn } = found;
     const identity = loggedIn ? found.identity : null;
     const quota = loggedIn ? found.quota : null;
@@ -171,6 +180,7 @@ export function createCliLifecycle(accounts: Accounts, files: RuntimeFiles, term
         } finally { files.managed.clear(kind, scope); }
       }
       signal.throwIfAborted();
+      accounts.observeQuota(scope, quota("logged_out", "账号尚未登录"));
       states.set(scope, { ...empty, state: "logged_out", lastCheckedAt: Date.now() });
     }, parent);
     await job.done;
@@ -198,7 +208,10 @@ export function createCliLifecycle(accounts: Accounts, files: RuntimeFiles, term
         if (c.kind === "cli.probe") {
           ensure(c.syncChannel === undefined || typeof c.syncChannel === "boolean");
           const sync = c.syncChannel !== false;
-          const job = begin(kind, "probe", target, (lease, signal) => refresh(target, lease, signal, sync), parent);
+          const job = begin(kind, "probe", target, async (lease, signal) => {
+            const err = await refresh(target, lease, signal, sync);
+            if (err) throw err;
+          }, parent);
           await job.done;
           if (job.failure) throw new RuntimeError(job.failure, job.failure);
           return { status: status(), runtimeView: accounts.view() };
@@ -210,11 +223,46 @@ export function createCliLifecycle(accounts: Accounts, files: RuntimeFiles, term
           signal.throwIfAborted();
           states.set(target.scope, { ...empty, state: "probing" });
           notify(kind);
-          await refresh(target, lease, signal, true);
+          const err = await refresh(target, lease, signal, true);
+          if (err) throw err;
         });
         return status();
       }
     }
+  }
+  async function refreshQuotas(channel: string | undefined, accountId: string | undefined, parent: AbortSignal) {
+    const snapshot = accounts.view();
+    await Promise.all(CLI_KINDS.map(async kind => {
+      const targets = snapshot.accounts.filter(a => (!channel || a.channel === channel) && (!accountId || a.id === accountId) &&
+        snapshot.channels.some(c => c.id === a.channel && c.kind === kind));
+      if (!targets.length) return;
+      try {
+        if (!files.managed.describe(kind).installed) {
+          for (const a of targets) accounts.observeQuota(a.profileRef, quota("unchecked", "受管 CLI 尚未安装"));
+          notify(kind);
+          return;
+        }
+        const job = begin(kind, "probe", null, async (lease, signal) => {
+          let next = 0;
+          await Promise.all(Array.from({ length: Math.min(3, targets.length) }, async () => {
+            while (next < targets.length) {
+              signal.throwIfAborted();
+              const target = accounts.cliAccount({ channel: targets[next]!.channel, accountId: targets[next++]!.id });
+              try { await refresh(target, lease, signal, false); }
+              catch {
+                signal.throwIfAborted();
+                accounts.observeQuota(target.scope, quota("probe_failed", "无法更新 CLI 账号探测状态"));
+              }
+            }
+          }));
+        }, parent);
+        await job.done;
+        parent.throwIfAborted();
+      } catch {
+        parent.throwIfAborted();
+        for (const target of targets) accounts.observeQuota(target.profileRef, quota("probe_failed", "CLI 正忙或无法读取受管安装"));
+      }
+    }));
   }
   async function close() {
     closed = true;
@@ -223,5 +271,5 @@ export function createCliLifecycle(accounts: Accounts, files: RuntimeFiles, term
     await Promise.allSettled(pending.map(job => job.done));
     watchers.clear();
   }
-  return Object.freeze({ execute, status, onChange, close });
+  return Object.freeze({ execute, status, refreshQuotas, onChange, close });
 }

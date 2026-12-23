@@ -78,6 +78,7 @@ if (kind === "antigravity" && args.join(" ") === "login --status") {
 }
 if (kind === "antigravity" && args.join(" ") === "usage --json") {
   if (!loggedIn || mode("usage-fail")) process.exit(1);
+  if (mode("usage-stall")) await new Promise(resolve => setTimeout(resolve, 30_000));
   console.log(JSON.stringify({
     status: "SUCCESS",
     command: {
@@ -87,7 +88,7 @@ if (kind === "antigravity" && args.join(" ") === "usage --json") {
           {
             name: "Gemini Models",
             buckets: [
-              { id: "gemini-weekly", name: "Weekly Limit Remaining", window: "weekly", remaining_fraction: 0.9124775528907776, reset_time: "2026-12-24T17:53:51Z" },
+              { id: "gemini-weekly", name: "Weekly Limit Remaining", window: "weekly", remaining_fraction: mode("usage-exhausted") ? 0 : 0.9124775528907776, reset_time: "2026-12-24T17:53:51Z" },
               { id: "gemini-5h", name: "Five Hour Limit Remaining", window: "5h", remaining_fraction: 0.9321492314338684, reset_time: "2026-12-18T07:08:29Z" },
             ],
           },

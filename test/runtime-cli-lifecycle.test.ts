@@ -235,7 +235,8 @@ for (const channel of CLI_KINDS) test(channel + "：空目录开户、独立登�
     assert.equal(profile.configured, false);
     const signin = { kind: "cli.login.start", ...target } as const;
     assert.deepEqual(await call(signin), { ok: false, code: "not_installed" });
-    const notice = call({ kind: "stream.after", cursor: 0, waitMs: 2000 });
+    const cursor = ok(await call({ kind: "stream.after", cursor: 0 })).frames.at(-1)?.seq ?? 0;
+    const notice = call({ kind: "stream.after", cursor, waitMs: 2000 });
     await installed(call, channel);
     const frame = ok(await notice).frames[0]!;
     assert.equal(frame.kind, "cli.changed");

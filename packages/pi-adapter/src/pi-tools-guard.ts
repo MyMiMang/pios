@@ -22,6 +22,7 @@ const APP_DATA_DIRS = new Set(["appdata", ".config", ".claude", ".codex", ".gemi
 const APP_SECRET_FILES = new Set([
   "auth.json", "credentials.json", ".credentials.json", "tokens.json", "models-store.json", "models.json", "login data", "cookies",
 ]);
+const QUOTA_FILE = /^quota-cache-v1\.json(?:\.[a-f0-9]{32})?$/i;
 const APP_DATABASE = /\.(?:db|sqlite|sqlite3)(?:-(?:wal|shm|journal))?$|^state\.vscdb(?:\.backup)?$/i;
 const KEY_FILE = /\.(?:pem|pfx|p12|key)$/;
 const SSH_KEY_NAME = /^id_(?:rsa|ed25519|ecdsa)$/;
@@ -45,6 +46,7 @@ function isAppLiveDatabase(path: string, writerRoots: readonly string[]): boolea
 }
 
 function isProtectedSecretPath(path: string, writerRoots: readonly string[]): boolean {
+  if (pathParts(path).some(part => QUOTA_FILE.test(part))) return true;
   const names = pathParts(path).map(fold);
   const leaf = names.at(-1) ?? "";
   return names.some((name, i) => FULL_PROTECTED_DIRS.has(name) || BLOCKED_WORKSPACE_FILES.has(name) ||
@@ -156,6 +158,7 @@ export function guardWorkspacePath(root: string, candidate: string, allowRoot = 
 }
 
 const COMMON_CMD_PATTERNS = [
+  /quota-cache-v1\.json/i,
   /\/etc\/(?:shadow|master\.passwd|sudoers)/i,
   /library\/keychains/i,
   /\bsecurity\s+(?:find-(?:generic|internet)-password|dump-keychain|export)\b/i,

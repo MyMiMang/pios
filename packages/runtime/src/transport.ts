@@ -106,14 +106,19 @@ async function consumeResource<T>(reply: IncomingMessage, signal: AbortSignal, c
   }
 }
 
+type HeaderObserver = (status: number, headers: IncomingMessage["headers"]) => void;
+
 /** No redirects or ambient proxies. Only catalog requests opt in; pinned releases require exact bytes. */
 export async function getResource<T>(url: string, proxy: string | null, headers: Record<string, string>,
-  parent: AbortSignal, timeout: number, consume: Consumer<T>, decompress = false) {
+  parent: AbortSignal, timeout: number, consume: Consumer<T>, decompress = false, observe?: HeaderObserver,
+  inspectQuotaError = false) {
   const signal = AbortSignal.any([parent, AbortSignal.timeout(timeout)]);
   let reply: IncomingMessage | undefined;
   try {
     reply = await resourceRequest(endpoint(url), proxy ? endpoint(proxy, true) : null, headers, null, signal);
     const status = reply.statusCode;
+    observe?.(status ?? 0, reply.headers);
+    if (inspectQuotaError && status !== 200) await checkRejection(reply, signal);
     if (status === 407) throw new RuntimeError("proxy_unavailable", "proxy_unavailable");
     if (status === 401 || status === 403) throw new RuntimeError("unauthorized", "unauthorized");
     if (status === 404 || status === 405) throw new RuntimeError("models_route_missing", "provider_rejected");
@@ -401,7 +406,7 @@ function classifyReceiveFailure(error: unknown, proxy: string | null, reply: Inc
 }
 
 export async function* receive(resource: string, proxy: string | null, headers: Record<string, string>,
-  body: Obj, parent: AbortSignal, timeout: ReceiveTimeout) {
+  body: Obj, parent: AbortSignal, timeout: ReceiveTimeout, observe?: HeaderObserver) {
   const pair = timeoutPair(timeout);
   const timeoutController = new AbortController();
   const signal = AbortSignal.any([parent, timeoutController.signal]);
@@ -442,6 +447,7 @@ export async function* receive(resource: string, proxy: string | null, headers: 
     const target = resource.endsWith("?alt=sse") ? endpoint(resource.slice(0, -8)) : endpoint(resource);
     if (resource.endsWith("?alt=sse")) target.search = "?alt=sse";
     reply = await resourceRequest(target, proxy ? endpoint(proxy, true) : null, headers, data, signal);
+    observe?.(reply.statusCode ?? 0, reply.headers);
     const onChunk = () => {
       if (firstTimer) clearTimeout(firstTimer);
       firstTimer = undefined;

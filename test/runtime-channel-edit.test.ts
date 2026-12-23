@@ -118,6 +118,8 @@ test("主台签名编辑在用渠道：拒绝静默转发旧密钥和移除总�
     const company = ok(await call({ kind: "company.initialize", setup: {
       executive: profile("总经理", selection()), allowedModels: [{ provider: channelId, model: "chat" }],
     } }));
+    const baseline = ok(await call({ kind: "stream.after", cursor: 0 })).frames;
+    const cursor = baseline.at(-1)?.seq ?? 0;
     const edit = update(channel, old.revision);
     const conflict = { ok: false, code: "conflict" };
     assert.deepEqual(await call({ kind: "channel.put", expectedRevision: old.revision, channel }), conflict);
@@ -130,14 +132,14 @@ test("主台签名编辑在用渠道：拒绝静默转发旧密钥和移除总�
     assert.deepEqual(await call({ ...edit, channel: { ...channel, models: [model("added"),
       { ...model(), platform: process.platform === "linux" ? "win32" : "linux" }] }, confirmEndpointChange: true }), conflict);
     assert.deepEqual(ok(await call({ kind: "runtime.view" })), old);
-    assert.deepEqual(ok(await call({ kind: "stream.after", cursor: 0 })).frames, []);
+    assert.deepEqual(ok(await call({ kind: "stream.after", cursor })).frames, []);
     saved = ok(await call({ ...edit, accountUpdates: [key("one", "new-private-key")] }));
     assert.equal(saved.revision, old.revision + 1);
     assert.deepEqual(saved.channels, [{ ...channel, title: channel.id }]);
     assert.deepEqual(saved.accounts, [{ ...old.accounts[0], generation: old.accounts[0]!.generation + 1 }]);
     assert.deepEqual(await call({ ...edit, confirmEndpointChange: true }), conflict);
-    const frames = ok(await call({ kind: "stream.after", cursor: 0 })).frames;
-    assert.deepEqual(frames, [{ seq: 1, kind: "runtime.changed", channel: channelId,
+    const frames = ok(await call({ kind: "stream.after", cursor })).frames;
+    assert.deepEqual(frames, [{ seq: cursor + 1, kind: "runtime.changed", channel: channelId,
       attempt: 0, runId: null, messageId: null, missionId: null, text: "" }]);
     assert(!JSON.stringify({ saved, frames }).includes("private-key"));
     assert.deepEqual(ok(await call({ kind: "console.snapshot" })).company, company);
@@ -178,7 +180,8 @@ test("备用账号也必须换钥或确认；改址清本渠道冷却，保留�
   off();
   assert.equal(saved.failover[channelId], false);
   assert.deepEqual(saved.accounts, before.accounts.map(a => a.channel !== channelId ? a :
-    { ...a, cooldownUntil: null, cooldownReason: null, generation: a.generation + 1 }));
+    { ...a, cooldownUntil: null, cooldownReason: null, health: "unchecked", generation: a.generation + 1,
+      quota: { state: "unchecked", reason: "尚未探测额度", source: "active_probe", fetchedAt: null, tier: null, groups: [], balance: null } }));
   const pool = createAccounts(store.instanceId, files);
   assert.equal(pool.inspect(selection()).entry.secret, "rotated-key");
   await pool.change({ kind: "account.select", channel: channelId, accountId: "two", drain: "wait", expectedRevision: saved.revision });

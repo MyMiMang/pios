@@ -111,12 +111,24 @@ export function attemptFailover(runtime: Runtime, r: Run, needsTools: boolean) {
         error.code === "login_required" || error.code === "unauthorized") ? lastFailure ?? error : error;
     },
     escalateApiFailure(store: CompanyStore, title: string, error: unknown) {
-      if (!r.missionId || !(error instanceof RuntimeError) || !transportFailures.has(error.reason) ||
-        !runtime.view().channels.some(channel => channel.id === provider && !isCliKind(channel.kind))) return false;
+      if (!r.missionId || !(error instanceof RuntimeError) || !transportFailures.has(error.reason)) return false;
+      const view = runtime.view(), channel = view.channels.find(c => c.id === provider);
+      const limited = error.code === "quota_exhausted" || error.code === "rate_limited";
+      if (!channel || (!limited && isCliKind(channel.kind))) return false;
+      const accounts = limited ? view.accounts.filter(a => a.channel === provider).map(a => ({
+        id: a.id, priority: a.priority, health: a.health, state: a.quota.state, cooldownUntil: a.cooldownUntil,
+        resetAt: [...new Set(a.quota.groups.flatMap(g => g.buckets.map(b => b.resetAt)).filter(Boolean))],
+      })) : [];
+      const summary = accounts.map(a => {
+        const timing = a.cooldownUntil ? `，冷却至 ${new Date(a.cooldownUntil).toISOString()}` : "";
+        const reset = a.resetAt.length ? `，供应商重置 ${a.resetAt.join("、")}` : "";
+        return `${a.id}：${a.health}/${a.state}${timing}${reset}`;
+      }).join("；");
       const reason = `${title}（${provider}/${r.modelSnapshot.model}）：${transportFailures.get(error.reason)}，本轮已重试 ${retries} 次。` +
-        "未擅自更换模型，请检查中转站或手动重试/调整模型。";
+        (summary ? `同渠道账号：${summary}。` : "") + "未擅自更换模型，请检查中转站或手动重试/调整模型。";
       store.failRun(r.id, error.reason, { kind: "run_failed", severity: "error", escalatedTo: "owner",
-        detail: { reason, role: title, channel: provider, model: r.modelSnapshot.model, retries } });
+        detail: { reason, role: title, channel: provider, model: r.modelSnapshot.model, retries,
+          ...(accounts.length ? { accountStates: JSON.stringify(accounts) } : {}) } });
       return true;
     },
   };

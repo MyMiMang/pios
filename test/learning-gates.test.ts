@@ -10,9 +10,9 @@ test("静态层次反证：账本与策略不能互引；策略不能连库、�
   for (const dir of ["scripts", "docs", "packages/company/src", "packages/learning/src", "packages/tools"])
     mkdirSync(join(root, dir), { recursive: true });
   cpSync(join(repo, "packages/contracts/src"), join(root, "packages/contracts/src"), { recursive: true });
-  for (const name of ["scripts/check-static.mjs", "scripts/files.mjs", "packages/company/package.json",
+  for (const name of ["scripts/check-static.mjs", "scripts/files.mjs", "scripts/css-motion-guard.mjs", "packages/company/package.json",
     "packages/tools/package.json", "packages/learning/package.json"]) copyFileSync(join(repo, name), join(root, name));
-  for (const name of ["AGENTS.md", "README.md", "docs/ARCHITECTURE.md", "docs/MODULES.md",
+  for (const name of ["AGENTS.md", "README.md", "docs/ARCHITECTURE.md", "docs/DESIGN_LANGUAGE.md", "docs/MODULES.md",
     "docs/HANDOFF.md", "docs/THIRD_PARTY_AND_PROVENANCE.md"]) writeFileSync(join(root, name), "fixture\n");
   const valid = 'import "../../contracts/src/index.ts";\nimport "../../platform/src/index.ts";\n';
   function rejected(reason: string) {

@@ -9,9 +9,9 @@ test("真实静态门禁：工具层禁止逆向依赖、绕过平台、隐式�
   const { root } = fixture(t);
   for (const dir of ["scripts", "packages/tools/src", "docs"]) mkdirSync(join(root, dir), { recursive: true });
   cpSync(join(repo, "packages/contracts/src"), join(root, "packages/contracts/src"), { recursive: true });
-  for (const script of ["scripts/check-static.mjs", "scripts/files.mjs"])
+  for (const script of ["scripts/check-static.mjs", "scripts/files.mjs", "scripts/css-motion-guard.mjs"])
     copyFileSync(join(repo, script), join(root, script));
-  for (const doc of ["AGENTS.md", "README.md", "docs/ARCHITECTURE.md", "docs/MODULES.md",
+  for (const doc of ["AGENTS.md", "README.md", "docs/ARCHITECTURE.md", "docs/DESIGN_LANGUAGE.md", "docs/MODULES.md",
     "docs/HANDOFF.md", "docs/THIRD_PARTY_AND_PROVENANCE.md"]) writeFileSync(join(root, doc), "fixture\n");
   const file = "packages/tools/src/probe.ts";
   const valid = 'import "../../contracts/src/index.ts";\nimport "../../platform/src/index.ts";\n';

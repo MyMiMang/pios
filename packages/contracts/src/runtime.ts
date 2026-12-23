@@ -49,15 +49,30 @@ export type AccountProfile = Readonly<{
 }>;
 export type ProxyProfile = Readonly<{ id: string; url: string }>;
 export type AccountCooldownReason = "quota_exhausted" | "rate_limited" | "upstream_unavailable";
+export type QuotaState = "available" | "exhausted" | "probe_failed" | "unsupported" | "logged_out" | "unchecked";
+export type QuotaSource = "active_probe" | "response_header" | "cache";
+export type AccountHealth = "healthy" | "cooldown" | "exhausted" | "logged_out" | "error" | "unchecked";
+export type AccountBalance = Readonly<{ currency: string; amount: number | null; granted?: number | null; toppedUp?: number | null; label?: string | null }>;
+export type UnifiedAccountQuota = Readonly<{
+  state: QuotaState; reason: string | null; source: QuotaSource; tier: string | null;
+  fetchedAt: number | null; groups: readonly UnifiedQuotaGroup[]; balance: AccountBalance | null;
+}>;
 export type RuntimeView = Readonly<{
   revision: number; channels: readonly ChannelDefinition[];
   failover: Readonly<Record<string, boolean>>;
   accounts: readonly (AccountProfile & Readonly<{
     active: boolean; generation: number; configured: boolean; profileRef: string;
+    priority?: number; health?: AccountHealth; quota?: UnifiedAccountQuota;
     readonly identity?: string | null;
     cooldownUntil: number | null; cooldownReason: AccountCooldownReason | null;
   }>)[];
   proxies: readonly ProxyProfile[];
+}>;
+/** Host projections always include these fields; older demo/snapshot inputs may omit them. */
+export type LiveRuntimeView = Omit<RuntimeView, "accounts"> & Readonly<{
+  accounts: readonly (RuntimeView["accounts"][number] & Readonly<{
+    priority: number; health: AccountHealth; quota: UnifiedAccountQuota;
+  }>)[];
 }>;
 export type SettingsChange = Readonly<{ expectedRevision: number } & (
   | { kind: "channel.failover.set"; channel: string; autoFailover: boolean; order?: readonly string[] }
@@ -110,6 +125,11 @@ export type CliQuotaGroup = Readonly<{
   name: string;
   buckets: readonly CliQuotaBucket[];
 }>;
+export type UnifiedQuotaGroup = Readonly<{
+  name: string; buckets: readonly (Omit<CliQuotaBucket, "remainingPercent"> & Readonly<{
+    remainingPercent: number | null; remaining?: number; limit?: number;
+  }>)[];
+}>;
 export type CliAccountQuota = Readonly<{
   tier: string | null;
   fetchedAt: number;
@@ -119,6 +139,7 @@ export type CliAccountStatus = Readonly<{
   loggedIn: boolean; state: "unknown" | "logging_in" | "probing" | "logged_in" | "logged_out" | "error";
   lastCheckedAt: number | null; modelCount: number; error: import("./ipc.ts").ErrorCode | null;
   readonly identity?: string | null; readonly quota?: CliAccountQuota | null;
+  quotaState?: QuotaState; quotaReason?: string | null; quotaSource?: QuotaSource; unifiedQuota?: UnifiedAccountQuota;
   credentialsPresent?: boolean; models: readonly ModelDefinition[];
 }>;
 export type CliChannelStatus = Readonly<{
@@ -137,8 +158,10 @@ export type CliCommand = Readonly<
   | ({ kind: "cli.probe"; syncChannel?: boolean } & CliTarget)
 >;
 export type ProbeResult = Readonly<{ status: CliStatus; runtimeView: RuntimeView }>;
+export type RuntimeQuotaRefreshResult = Readonly<{ runtimeView: LiveRuntimeView; cliStatus: CliStatus; refreshedCount: number; failedCount: number }>;
 export type RuntimeCommand = SettingsChange | DiscoveryCommand | CliCommand | Readonly<
   | { kind: "runtime.view" }
+  | { kind: "runtime.quota.refresh"; channel?: string; accountId?: string }
   | { kind: "account.cooldown.clear"; channel: string; accountId?: string }
   | { kind: "stream.after"; cursor: number; limit?: number; waitMs?: number; bootId?: string }
   | { kind: "message.result"; messageId: MessageId }
@@ -225,13 +248,14 @@ export type BusinessReplies = {
   "artifact.accept": import("./work.ts").ArtifactSummary;
   "artifact.export": Readonly<{ encoding: "base64"; data: string }>;
   "artifact.list": readonly import("./work.ts").ArtifactSummary[];
-  "runtime.view": RuntimeView;
+  "runtime.view": LiveRuntimeView;
+  "runtime.quota.refresh": RuntimeQuotaRefreshResult;
   "account.cooldown.clear": RuntimeView;
   "channel.models.discover": DiscoveryResult;
   "channel.test": ChannelTestResult;
   "cli.probe": ProbeResult;
   "message.result": MessageResult;
   "stream.after": StreamPage;
-} & Record<SettingsChange["kind"], RuntimeView> & Record<Exclude<CliCommand["kind"], "cli.probe">, CliStatus>
+} & Record<SettingsChange["kind"], LiveRuntimeView> & Record<Exclude<CliCommand["kind"], "cli.probe">, CliStatus>
   & ToolsReplies & LearningReplies & HindsightReplies & PermissionsReplies & ToolsAdminReplies & DesktopReplies & DesktopFilesReplies & DesktopPrefsReplies & PiFeaturesReplies & Phase3Replies & AssistantVaultReplies & CoordinationReplies;
 export type BusinessReply<T extends BusinessCommand> = BusinessReplies[T["kind"]];

@@ -1,5 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
-import type { CliAccountQuota, CliChannelKind, ModelDefinition } from "../../contracts/src/index.ts";
+import type { CliAccountQuota, CliChannelKind, ModelDefinition, UnifiedAccountQuota } from "../../contracts/src/index.ts";
+import { quota as observation } from "./quota-cache.ts";
 import { requiresLogin, type CliClient } from "./cli-child.ts";
 import { cliModels, googleModels, openCodeModels } from "./cli-models.ts";
 import { probeAuthList, probeRpc, probeText, runLogin, withProfile, type ProcessSpec, type Profile } from "./cli-process.ts";
@@ -26,6 +27,7 @@ export async function login(files: RuntimeFiles, profile: Profile, signal: Abort
 type Result = Readonly<{
   loggedIn: boolean; models: readonly ModelDefinition[]; identity: string | null; quota: CliAccountQuota | null;
 }>;
+type ProbeResult = Result & Readonly<{ unifiedQuota: UnifiedAccountQuota; failure?: RuntimeError }>;
 type Command = (flags: readonly string[]) => ProcessSpec;
 const absent: Result = { loggedIn: false, models: [], identity: null, quota: null };
 function identityFrom(data: Obj): string | null {
@@ -48,7 +50,8 @@ function authInfo(data: Obj): boolean | undefined {
 async function probeCodex(rpc: CliClient, signal: AbortSignal): Promise<Result> {
   await initializeCodex(rpc);
   const auth = object(await rpc.request("account/read", { refreshToken: false }));
-  if (authInfo(auth) !== true) return absent;
+  if (authInfo(auth) === false) return absent;
+  ensure(authInfo(auth) === true, "unknown_auth_state", "probe_failed");
   const identity = identityFrom(auth);
   const rows: unknown[] = [], seen = new Set<string>();
   let cursor: string | null = null;
@@ -109,7 +112,8 @@ async function probeClaude(command: Command, signal: AbortSignal): Promise<Resul
     identity ??= identityFrom(status);
     quota ??= parseClaudeQuota(status);
   }
-  if (!known) return absent;
+  if (known === false) return absent;
+  ensure(known === true, "unknown_auth_state", "probe_failed");
   ensure(Array.isArray(info.models), "bad_catalog", "probe_failed");
   return { loggedIn: true, models: cliModels("claude-code", info.models), identity, quota };
 }
@@ -136,11 +140,14 @@ async function probeAcp(command: Command, native: boolean, signal: AbortSignal):
       if (signal.aborted) throw error;
       return "";
     });
-    const usage = await probeText(command(["usage", "--json"]),
-      AbortSignal.any([signal, AbortSignal.timeout(10_000)])).catch((error: unknown) => {
-      if (signal.aborted) throw error;
+    if (requiresLogin(status) || /not (?:logged|signed) in/i.test(status)) return absent;
+    const usageSignal = AbortSignal.any([signal, AbortSignal.timeout(8_000)]);
+    const usage = await probeText(command(["usage", "--json"]), usageSignal).catch((error: unknown) => {
+      if (signal.aborted || (error instanceof RuntimeError && error.code === "login_required")) throw error;
+      if (usageSignal.aborted) throw new RuntimeError("request_timeout", "request_timeout");
       return "";
     });
+    if (requiresLogin(usage)) return absent;
     const meta = isObj(created.session._meta) ? created.session._meta : null;
     const agyMeta = meta && isObj(meta.antigravity) ? meta.antigravity : null;
     const tierName = agyMeta && isObj(agyMeta.tier) ? agyMeta.tier.name : undefined;
@@ -160,10 +167,10 @@ async function probeAcp(command: Command, native: boolean, signal: AbortSignal):
 }
 
 /** Probe allows metadata and authentication requests only. It never creates a model turn. */
-export async function probe(files: RuntimeFiles, who: Profile, parent: AbortSignal): Promise<Result> {
-  const signal = AbortSignal.any([parent, AbortSignal.timeout(45_000)]);
+export async function probe(files: RuntimeFiles, who: Profile, parent: AbortSignal): Promise<ProbeResult> {
+  const signal = AbortSignal.any([parent, AbortSignal.timeout(15_000)]);
   try {
-    return await withProfile(files, who, false, signal, async command => {
+    const result = await withProfile(files, who, false, signal, async command => {
       switch (who.kind) {
         case "codex": return probeRpc(command(codexServerArgs()), signal, rpc => probeCodex(rpc, signal));
         case "claude-code": return probeClaude(command, signal);
@@ -171,10 +178,17 @@ export async function probe(files: RuntimeFiles, who: Profile, parent: AbortSign
         case "opencode": return probeAcp(command, false, signal);
       }
     });
+    if (!result.loggedIn) return { ...result, unifiedQuota: observation("logged_out", "账号尚未登录") };
+    if (who.kind === "opencode") return { ...result, unifiedQuota: observation("unsupported", "OpenCode CLI 暂未提供官方额度查询接口") };
+    if (!result.quota) return { ...result, unifiedQuota: observation("probe_failed", "CLI 未返回可解析的额度窗口") };
+    const exhausted = result.quota.groups.some(g => g.buckets.some(b => b.remainingPercent === 0));
+    return { ...result, unifiedQuota: { ...observation(exhausted ? "exhausted" : "available", exhausted ? "CLI 额度窗口已耗尽" : null), ...result.quota } };
   } catch (error) {
     parent.throwIfAborted();
-    if (signal.aborted) throw new RuntimeError("request_timeout", "request_timeout");
-    if (error instanceof RuntimeError && error.code === "login_required") return absent;
-    throw error;
+    if (error instanceof RuntimeError && error.code === "login_required") return { ...absent, unifiedQuota: observation("logged_out", "账号尚未登录") };
+    const failure = signal.aborted ? new RuntimeError("request_timeout", "request_timeout") :
+      error instanceof RuntimeError ? error : error instanceof Error && error.message === "integrity_error"
+        ? new RuntimeError("integrity_error", "integrity_error") : new RuntimeError("probe_failed", "probe_failed");
+    return { ...absent, failure, unifiedQuota: observation("probe_failed", failure.code === "request_timeout" ? "CLI 额度探测超时" : "CLI 额度探测失败") };
   }
 }

@@ -145,7 +145,7 @@ for (const [kind, mode, reason] of [
     assert.notEqual(rows[0]!.home, rows[1]!.home);
     const reopened = createAccounts(store.instanceId, files).view();
     assert(entry(reopened, "b").active);
-    assert.equal(entry(reopened, "a").cooldownReason, null);
+    assert.deepEqual([entry(reopened, "a").cooldownReason, entry(reopened, "a").cooldownUntil, entry(reopened, "a").quota?.source], [reason, a.cooldownUntil, "cache"]);
   } finally { await host.close(); }
 });
 
@@ -339,7 +339,9 @@ test("同渠道耗尽不越界、不循环：保留最明确的错误，冷却�
     assert.equal(entry(cleared, "a").cooldownReason, quota);
     assert.equal(entry(cleared, "b").cooldownReason, null);
     const all = runtime.clearCooldown(channel);
-    assert.deepEqual(all, before);
+    assert.deepEqual({ ...all, accounts: all.accounts.map((a, i) => ({ ...a, quota: before.accounts[i]!.quota })) }, before);
+    assert.equal(entry(all, "a").quota?.state, "exhausted");
+    assert.equal(entry(all, "b").quota?.state, "exhausted");
     assert.throws(() => runtime.clearCooldown(channel, "x"), /unknown_account/);
     assert.throws(() => runtime.clearCooldown("unknown"), /unknown_channel/);
   } finally { await host.close(); }
@@ -450,7 +452,9 @@ test("按不可变作用域冷却：到期自动隐藏，删后重建不继承�
   assert.equal(entry(pool.view(), "a").cooldownUntil, now + 1000);
   assert.throws(() => pool.acquire(selection()), /quota_exhausted/);
   t.mock.timers.tick(1000);
-  assert.deepEqual(entry(pool.view(), "a"), a);
+  const { quota: expiredQuota, ...expired } = entry(pool.view(), "a");
+  const { quota: initialQuota, ...initial } = a;
+  assert.deepEqual([expired, initialQuota?.state, expiredQuota?.state], [initial, "unchecked", "exhausted"]);
   const lease = pool.acquire(selection());
   assert.equal(lease.entry.scope, a.profileRef);
   lease.release();
@@ -566,4 +570,30 @@ test("岗位既不能注册也不能借工具网关调用两个主台命令，�
     assert(!grants.includes(name) && !ctx.toolWhitelist.includes(name));
     await assert.rejects(call(name), /tool_denied/);
   }
+});
+
+test("供应商头被动采集：精确冷却不过度延长，过期只复探同渠道账号", async t => {
+  let headerTime = 0;
+  const { runtime, host, ask, seen } = await http(t, (id, res, body) => {
+    if (id === "a" && Object.keys(body).length === 0) {
+      res.writeHead(200, { "Content-Type": "application/json", "X-RateLimit-Limit-Requests": "99", "X-RateLimit-Remaining-Requests": "43" });
+      return res.end('{"object":"list","data":[]}');
+    }
+    if (id === "a") { headerTime = Date.now(); return reject(res, 429, "insufficient_quota", "2"); }
+    return reply(res, "openai");
+  });
+  try {
+    success(await ask());
+    const a = entry(runtime.view(), "a");
+    assert.equal(a.quota?.state, "exhausted");
+    assert.equal(a.quota?.source, "response_header");
+    assert(a.cooldownUntil && a.cooldownUntil >= headerTime + 1900 && a.cooldownUntil <= headerTime + 2200);
+    assert.deepEqual(seen, ["a", "b"]);
+    await until(() => entry(runtime.view(), "a").quota?.state === "available");
+    const restored = entry(runtime.view(), "a");
+    assert.equal(restored.cooldownUntil, null);
+    assert.equal(restored.health, "healthy");
+    assert.equal(restored.quota?.groups[0]?.buckets[0]?.remaining, 43);
+    assert.deepEqual(seen, ["a", "b", "a"]);
+  } finally { await host.close(); }
 });
