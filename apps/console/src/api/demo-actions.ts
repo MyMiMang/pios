@@ -1,6 +1,6 @@
 import type {
   ArtifactId, ArtifactSummary, DepartmentId, DepartmentView, Id,
-  Mission, MissionId, ModelPick, RoleId, RoleView, RunId, VersionId,
+  Mission, MissionId, ModelPick, RoleId, RoleView, RunId, Task, TaskId, VersionId,
 } from "@pios/contracts";
 import { formatModelWithThinking } from "./catalog.ts";
 import type { ConsoleProjection, SpecialistScene } from "./types.ts";
@@ -8,6 +8,7 @@ import type { ConsoleProjection, SpecialistScene } from "./types.ts";
 export interface DemoActionContext {
   readonly nextId: (prefix: string) => string;
   readonly nowHHMM: () => string;
+  readonly cancelledTaskStates: Map<MissionId, ReadonlyMap<TaskId, Task["state"]>>;
   readonly prevStatusLabels: Map<string, string>;
 }
 
@@ -357,11 +358,15 @@ export function applyCancelMission(
   const nextTrees = { ...state.missionTrees };
   delete nextTrees[missionId];
   const nextCompletedTrees = { ...(state.completedMissionTrees ?? {}) };
+  const cascade = new Map((prevTree?.tasks ?? state.snapshot.tasks.filter(t => t.missionId === missionId))
+    .filter(t => t.state !== "passed" && t.state !== "cancelled").map(t => [t.id, t.state]));
+  ctx.cancelledTaskStates.set(missionId, cascade);
+  const cancelTask = (task: Task): Task => cascade.has(task.id) ? { ...task, state: "cancelled" } : task;
   if (prevTree) {
     nextCompletedTrees[missionId] = {
       ...prevTree,
       root: cancelledMission,
-      tasks: prevTree.tasks.map(t => (t.state === "passed" ? t : { ...t, state: "cancelled" as const })),
+      tasks: prevTree.tasks.map(cancelTask),
     };
   }
   const prevCompleted = (state.snapshot.completedMissions ?? []).filter(m => m.id !== missionId);
@@ -371,6 +376,7 @@ export function applyCancelMission(
       ...state.snapshot,
       missions: state.snapshot.missions.filter(m => m.id !== missionId),
       completedMissions: [cancelledMission, ...prevCompleted],
+      tasks: state.snapshot.tasks.map(cancelTask),
     },
     missionTrees: nextTrees,
     completedMissionTrees: nextCompletedTrees,
@@ -402,11 +408,18 @@ export function applyRestoreMission(
   const nextCompletedTrees = { ...(state.completedMissionTrees ?? {}) };
   delete nextCompletedTrees[missionId];
   const nextTrees = { ...state.missionTrees };
+  const cascade = ctx.cancelledTaskStates.get(missionId);
+  ctx.cancelledTaskStates.delete(missionId);
+  const restoreTask = (task: Task): Task => {
+    const previous = cascade?.get(task.id);
+    if (task.state !== "cancelled" || !previous) return task;
+    return { ...task, state: previous === "running" ? "queued" : previous };
+  };
   if (prevTree) {
     nextTrees[missionId] = {
       ...prevTree,
       root: restoredMission,
-      tasks: prevTree.tasks.map(t => (t.state === "cancelled" ? { ...t, state: "queued" as const } : t)),
+      tasks: prevTree.tasks.map(restoreTask),
     };
   }
   const restActive = state.snapshot.missions.filter(m => m.id !== missionId);
@@ -416,6 +429,7 @@ export function applyRestoreMission(
       ...state.snapshot,
       missions: [...restActive, restoredMission],
       completedMissions: (state.snapshot.completedMissions ?? []).filter(m => m.id !== missionId),
+      tasks: state.snapshot.tasks.map(restoreTask),
     },
     missionTrees: nextTrees,
     completedMissionTrees: nextCompletedTrees,

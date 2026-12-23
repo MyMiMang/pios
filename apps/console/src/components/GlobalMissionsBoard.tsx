@@ -63,9 +63,9 @@ function summarizeMissionTaskProgress(
   const tree = data.missionTrees[missionId] ?? data.completedMissionTrees?.[missionId];
   const rawTasks = tree?.tasks ?? data.snapshot.tasks.filter(t => t.missionId === missionId);
   if (rawTasks.length === 0) return null;
-  const specialistTasks = rawTasks.filter(t => t.depth === 2);
-  const chosen = specialistTasks.length > 0 ? specialistTasks : rawTasks;
-  const effective = chosen.filter(t => t.state !== "cancelled");
+  const current = rawTasks.filter(t => t.state !== "cancelled");
+  const specialistTasks = current.filter(t => t.depth === 2);
+  const effective = specialistTasks.length > 0 ? specialistTasks : current;
   if (effective.length === 0) return null;
   const done = effective.filter(t => t.state === "passed").length;
   return { done, total: effective.length };
@@ -111,12 +111,12 @@ function collectStandaloneLiveRows(data: ConsoleProjection): readonly Standalone
   return rows;
 }
 
-function missionStatusMeta(state: Mission["controlState"]): {
+function missionStatusMeta(state: Mission["controlState"], hasRunning: boolean): {
   readonly label: string;
   readonly tone: "accent" | "warn" | "ok" | "muted";
 } {
   switch (state) {
-    case "active": return { label: "进行中", tone: "accent" };
+    case "active": return hasRunning ? { label: "进行中", tone: "accent" } : { label: "未结项", tone: "muted" };
     case "pausing": return { label: "停下中", tone: "warn" };
     case "paused": return { label: "已暂停", tone: "warn" };
     case "completed": return { label: "已完成", tone: "ok" };
@@ -182,7 +182,7 @@ export function GlobalMissionsBoard({
   const standaloneLive = collectStandaloneLiveRows(data);
 
   const countParts: string[] = [];
-  if (activeMissions.length > 0) countParts.push(`${activeMissions.length} 进行中`);
+  if (activeMissions.length > 0) countParts.push(`${activeMissions.length} 未结项`);
   if (recentCompleted.length > 0) countParts.push(`${recentCompleted.length} 交付`);
   if (recentCancelled.length > 0) countParts.push(`${recentCancelled.length} 已取消`);
 
@@ -222,7 +222,8 @@ export function GlobalMissionsBoard({
             const isDone = m.controlState === "completed";
             const isCancelled = m.controlState === "cancelled";
             const missionSup = supervision?.byMission[m.id] ?? null;
-            const primaryLive = isDone || isCancelled ? null : pickMissionPrimaryLive(missionSup);
+            const hasRunning = data.snapshot.running.some(r => r.missionId === m.id && r.state === "running");
+            const primaryLive = m.controlState === "active" && hasRunning ? pickMissionPrimaryLive(missionSup) : null;
             const liveRoleInDept = primaryLive && dept
               ? [dept.head, ...dept.specialists].find(r => r.id === primaryLive.heartbeat.roleId) ?? null
               : null;
@@ -233,7 +234,7 @@ export function GlobalMissionsBoard({
             const progress = summarizeMissionTaskProgress(data, m.id);
             const missionNote = data.missionNotes[m.id];
             const note = pickMeaningfulMissionNote(missionNote?.latestUpdate);
-            const status = missionStatusMeta(m.controlState);
+            const status = missionStatusMeta(m.controlState, hasRunning);
             const hasUnresolved = data.unresolvedEffects.some(u => u.missionId === m.id);
             const incidentCount = missionSup?.activeIncidentCount ?? 0;
             const executionHealth = resolveExecutionHealthBadge({
@@ -285,7 +286,7 @@ export function GlobalMissionsBoard({
                         </span>
                       ) : (
                         <span
-                          className={`global-mission-dot${m.controlState === "active" ? " is-live" : ` is-${status.tone}`}`}
+                          className={`global-mission-dot${m.controlState === "active" && hasRunning ? " is-live" : ` is-${status.tone}`}`}
                           aria-hidden="true"
                         />
                       )}

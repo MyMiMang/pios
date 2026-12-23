@@ -94,6 +94,7 @@ interface ChatViewProps {
   readonly onPauseMission: (id: MissionId) => void;
   readonly onResumeMission: (id: MissionId) => void;
   readonly onCancelMission: (id: MissionId) => void;
+  readonly onRestoreMission?: ((id: MissionId) => void) | undefined;
   readonly onConfirmEffects: (missionId: MissionId, runId: RunId, expectedEpoch: number, note: string) => void;
   readonly onRespondApproval: (id: ApprovalId, approve: boolean, answer?: string) => void;
   readonly onPeekSpecialist: (roleId: RoleId) => void;
@@ -141,7 +142,7 @@ export function ChatView({
   onTurnTopic,
   onPauseMission,
   onResumeMission,
-  onCancelMission,
+  onCancelMission, onRestoreMission,
   onConfirmEffects,
   onRespondApproval,
   onPeekSpecialist,
@@ -188,7 +189,6 @@ export function ChatView({
     e.dataTransfer.dropEffect = "copy";
     if (!viewDragOver) setViewDragOver(true);
   };
-
   const handleViewDragLeave = (e: DragEvent<HTMLDivElement>) => {
     if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
       setViewDragOver(false);
@@ -468,9 +468,9 @@ export function ChatView({
                           fallbackTime={item.time}
                           onPeekSpecialist={onPeekSpecialist}
                           onGoFiles={onGoFiles}
-                          onPauseMission={onPauseMission}
-                          onResumeMission={onResumeMission}
-                          onCancelMission={onCancelMission}
+                          onPauseMission={onPauseMission} onResumeMission={onResumeMission}
+                          hasRunning={data.snapshot.running.some(r => r.missionId === mission.id && r.state === "running")}
+                          onCancelMission={onCancelMission} onRestoreMission={onRestoreMission}
                           onSetReplyMission={onSetReplyMission}
                         />
                       )}

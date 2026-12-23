@@ -13,6 +13,7 @@ const TERMINAL_DEPT_PHASES: ReadonlySet<string> = new Set([
   "已取消",
   "已通过",
   "已完成",
+  "已停止",
 ]);
 
 export function workItemKey(item: WorkProgress): string {
@@ -42,7 +43,7 @@ export function selectVisibleWorkItems(
     }
     const ms = item.task.missionState;
     if (ms === "completed" || ms === "cancelled") return false;
-    if (TERMINAL_DEPT_PHASES.has(item.task.phase.trim())) return false;
+    if (item.task.summary?.status === "cancelled" || TERMINAL_DEPT_PHASES.has(item.task.phase.trim())) return false;
     return true;
   });
 }
@@ -72,8 +73,10 @@ export function formatDeptPhaseLabel(task: DepartmentProgress): string {
   if (task.missionState === "pausing") return "正在安全停下…";
   const raw = task.phase.trim();
   switch (raw) {
-    case "queued": return "排队待推进";
-    case "running": return "小组推进中";
+    case "排队中": return task.active === false ? "等待前置或调度" : raw;
+    case "queued": return task.active === false ? "等待前置或调度" : "排队待推进";
+    case "执行中": return task.active === false ? "未结项" : raw;
+    case "running": return task.active === false ? "未结项" : "小组推进中";
     case "review": return "内部复核中";
     case "paused": return "已暂停";
     default:
@@ -109,7 +112,7 @@ export function summarizeWorkTray(items: readonly WorkProgress[]): WorkTraySumma
   const prefix = activeCount > 0 ? "后台进行中" : (pausedCount > 0 ? "后台已暂停" : "后台事项");
   const parts: string[] = [];
   if (asyncCount > 0) parts.push(`${asyncCount} 项轻任务`);
-  if (deptCount > 0) parts.push(`${deptCount} 项小组推进`);
+  if (deptCount > 0) parts.push(`${deptCount} 项小组事项`);
   const headline = `${prefix} · ${items.length} 项${parts.length > 0 ? `（${parts.join(" · ")}）` : ""}`;
   return { total: items.length, asyncCount, deptCount, activeCount, headline, maxElapsedMs };
 }

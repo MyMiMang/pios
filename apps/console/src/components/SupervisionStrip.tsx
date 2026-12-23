@@ -170,7 +170,7 @@ export function MissionSupervisionSection({
   );
   const candidateTasks = leafTasks.length > 0 ? [...activeHeadTasks, ...leafTasks] : summary.tasks;
   const activeTasks = candidateTasks.filter(t => t.state !== "cancelled");
-  const cancelledTasks = candidateTasks.filter(t => t.state === "cancelled");
+  const cancelledTasks = summary.tasks.filter(t => t.state === "cancelled");
   if (activeTasks.length === 0 && cancelledTasks.length === 0 && summary.activeIncidents.length === 0) {
     return null;
   }

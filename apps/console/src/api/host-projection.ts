@@ -140,12 +140,13 @@ export function projectHostSnapshot(params: {
   readonly completedTrees: Readonly<Record<string, MissionTree>>;
   readonly messageResults: Readonly<Record<string, MessageResult>>;
   readonly recentEvents?: readonly SelfHealEventLike[] | undefined;
+  readonly missionLifecycleUpdates?: Readonly<Record<string, string>>;
   readonly selfHealSignals?: Readonly<Record<string, SelfHealSignal>> | undefined;
 }): ConsoleProjection {
   const {
     initialized, snapshot, runtimeView, cliStatus, toolPolicy, toolCapabilities, hostDriverStatus,
     importedFiles, skills, skillCatalog, mcpExtensions, ruleBook, evolution, workerScenes, releasedSummaries,
-    artifacts, missionTrees, completedTrees, messageResults, recentEvents, selfHealSignals,
+    artifacts, missionTrees, completedTrees, messageResults, recentEvents, selfHealSignals, missionLifecycleUpdates,
   } = params;
   const catalog = runtimeView
     ? deriveExecutiveModelCatalog(runtimeView, snapshot.company.allowedModels)
@@ -232,6 +233,7 @@ export function projectHostSnapshot(params: {
     messageResults,
     ...(recentEvents ? { recentEvents } : {}),
     ...(selfHealSignals ? { selfHealSignals } : {}),
+    ...(missionLifecycleUpdates ? { missionLifecycleUpdates } : {}),
   });
 
   const scenes: Record<string, SpecialistScene> = {};

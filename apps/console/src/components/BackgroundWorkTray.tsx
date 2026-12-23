@@ -138,12 +138,12 @@ export function BackgroundWorkTray({
             <span className="work-tray-sub">
               {isPaused
                 ? "已按要求暂停，计时已冻结，随时可在上方卡片恢复"
-                : (task.summary?.preview || "专长小组正在后台推进，无需等待")}
+                : (task.summary?.preview || (ticking ? "专长小组正在后台推进，无需等待" : "当前没有执行中的尝试"))}
             </span>
           </div>
         </div>
         <div className="work-tray-right">
-          <span className={`tag ${isPaused ? "" : "tag-accent"}`}>{formatDeptPhaseLabel(task)}</span>
+          <span className={`tag ${ticking ? "tag-accent" : ""}`}>{formatDeptPhaseLabel(task)}</span>
           <span className="work-tray-time">{formatElapsedClock(displayElapsed)}</span>
           {onOpenDepartments && (
             <button

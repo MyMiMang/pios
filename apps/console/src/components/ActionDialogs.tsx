@@ -205,24 +205,7 @@ export function ActionDialogs({
             )}
 
             {modal.kind === "cancelMission" && (
-              <>
-                <div className="dlg-body" data-cancel-mission-dialog={modal.missionId}>
-                  <p style={{ margin: 0, lineHeight: 1.65 }}>
-                    这将<strong>取消整个项目</strong>「{modal.title}」（并非取消单个子任务），项目下未完成步骤会一并停止。已产出的成品、任务树与历史记录会完整保留，后续仍可在项目列表中受控恢复。
-                  </p>
-                </div>
-                <div className="dlg-foot">
-                  <button type="button" className="btn" autoFocus onClick={onCloseModal}>暂不取消</button>
-                  <button
-                    type="button"
-                    className="btn btn-danger"
-                    data-confirm-cancel-mission={modal.missionId}
-                    onClick={() => onConfirmCancelMission?.(modal.missionId)}
-                  >
-                    确认取消整个项目
-                  </button>
-                </div>
-              </>
+              <CancelMissionDialogBody modal={modal} onDismiss={onCloseModal} onConfirm={onConfirmCancelMission} />
             )}
 
             {modal.kind === "renameTopic" && (
@@ -288,6 +271,33 @@ export function ActionDialogs({
           </>
         )}
       </dialog>
+    </>
+  );
+}
+
+export function CancelMissionDialogBody({ modal, onDismiss, onConfirm }: {
+  readonly modal: Extract<ActiveModal, { kind: "cancelMission" }>;
+  readonly onDismiss: () => void;
+  readonly onConfirm?: ((missionId: MissionId) => void) | undefined;
+}) {
+  return (
+    <>
+      <div className="dlg-body" data-cancel-mission-dialog={modal.missionId}>
+        <p style={{ margin: 0, lineHeight: 1.65 }}>
+          这将<strong>取消整个项目</strong>「{modal.title}」（并非取消单个子任务），项目下未完成步骤会一并停止。已产出的成品、任务树与历史记录会完整保留，后续仍可在项目列表中受控恢复。
+        </p>
+      </div>
+      <div className="dlg-foot">
+        <button type="button" className="btn" autoFocus onClick={onDismiss}>暂不取消</button>
+        <button
+          type="button"
+          className="btn btn-danger"
+          data-confirm-cancel-mission={modal.missionId}
+          onClick={() => onConfirm?.(modal.missionId)}
+        >
+          确认取消整个项目
+        </button>
+      </div>
     </>
   );
 }

@@ -376,7 +376,7 @@ export function buildMissionSupervisionSummary(
     const run = runById.get(rawHb.runId);
     if (run && TERMINAL_RUN_STATES.has(run.state)) continue;
     const hbTask = rawHb.taskId ? taskById.get(rawHb.taskId) : undefined;
-    if (!run && hbTask && TERMINAL_TASK_STATES.has(hbTask.state)) continue;
+    if (hbTask?.state === "cancelled" || (!run && hbTask && TERMINAL_TASK_STATES.has(hbTask.state))) continue;
     const formatted = formatHeartbeat(rawHb, roleNames);
     if (formatted.taskId) {
       hbByTask.set(formatted.taskId, pickNewerHeartbeat(hbByTask.get(formatted.taskId) ?? null, formatted));
@@ -424,7 +424,7 @@ export function buildMissionSupervisionSummary(
       latestIncident: tIncidents[0] ?? null,
       latestActiveIncident: activeForTask[0] ?? null,
       activeIncidentCount: activeForTask.length,
-      isRunning: t.state === "running" || activeRunTaskIds.has(t.id) || latestHeartbeat !== null,
+      isRunning: t.state !== "cancelled" && (t.state === "running" || activeRunTaskIds.has(t.id) || latestHeartbeat !== null),
     };
     tasks.push(item);
     tasksById[t.id] = item;

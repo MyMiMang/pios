@@ -334,12 +334,12 @@ function buildChildren(
   const allRuns = [...(tree?.runs ?? []), ...snapshot.running];
   return list.map(child => {
     const ownerId = getEffectiveTaskOwnerRoleId(child);
-    const hb = pickHeartbeat(child, ownerId, tree?.heartbeats ?? [], runById, roleNames);
+    const hb = child.state === "cancelled" ? null : pickHeartbeat(child, ownerId, tree?.heartbeats ?? [], runById, roleNames);
     const liveRun = allRuns.some(r => ACTIVE_RUNS.has(r.state) && r.target.kind === "task" && r.target.taskId === child.id);
     return {
       taskId: child.id, roleId: ownerId, roleTitle: roleNames[ownerId] ?? "小组成员",
       title: child.spec.title, state: child.state, stateLabel: formatTaskStateLabel(child.state),
-      isRunning: child.state === "running" || liveRun || hb !== null,
+      isRunning: child.state !== "cancelled" && (child.state === "running" || liveRun || hb !== null),
       heartbeatLabel: hb ? hb.phaseLabel : null,
     };
   });
@@ -450,7 +450,7 @@ export function buildRoleWorklog({
         && primaryByMission.get(task.missionId) === task.id && !taskRunMap.has(r.id)) taskRunMap.set(r.id, r);
     }
     const taskRuns = [...taskRunMap.values()];
-    const activeRun = pickActiveRun(taskRuns.filter(r => r.roleId === role.id));
+    const activeRun = task.state === "cancelled" ? null : pickActiveRun(taskRuns.filter(r => r.roleId === role.id));
 
     const outputsByRun = new Map<RunId, RunOutput[]>();
     for (const o of tree?.outputs ?? []) {
@@ -459,10 +459,10 @@ export function buildRoleWorklog({
     }
 
     const childTasks = buildChildren(task, tree, snapshot, runById, roleNames);
-    const heartbeat = pickHeartbeat(task, role.id, tree?.heartbeats ?? [], runById, roleNames);
+    const heartbeat = task.state === "cancelled" ? null : pickHeartbeat(task, role.id, tree?.heartbeats ?? [], runById, roleNames);
     const traces = tracesByTask.get(task.id) ?? [];
-    const runningTrace = [...traces].reverse().find(t => t.status === "running") ?? null;
-    const liveStreamText = streamByTask.get(task.id) ?? null;
+    const runningTrace = task.state === "cancelled" ? null : [...traces].reverse().find(t => t.status === "running") ?? null;
+    const liveStreamText = task.state === "cancelled" ? null : streamByTask.get(task.id) ?? null;
     const liveStatus = buildLiveStatus(task, activeRun, heartbeat, liveStreamText, runningTrace, childTasks);
     const runSummaries = buildRunSummaries(role.id, taskRuns, outputsByRun);
 

@@ -98,12 +98,6 @@ export function classifySelfHealEvent(event: SelfHealEventLike): SelfHealSignal 
       return makeSignal("head_assisted", event, "系统已原地放行无冲突目录权限");
     case "mission.restored":
       return makeSignal("self_healing", event, "项目已从误取消中恢复，正重新衔接推进");
-    case "task.restored":
-      return makeSignal("self_healing", event, "已恢复被连带取消的子任务，等待重新调度");
-    case "task.cancelled":
-      return readStringField(payload, "reason") === "superseded"
-        ? makeSignal("self_healing", event, "系统已收敛被新任务取代的过期子任务")
-        : null;
     case "run.self_heal_exhausted":
       return makeSignal("owner_required", event, "自动自愈次数已达上限，需老板拍板");
     default:
@@ -115,7 +109,28 @@ export function classifySelfHealEvent(event: SelfHealEventLike): SelfHealSignal 
  * 格式化自愈/组长自助推进事件的极简自然中文摘要；无关事件返回 null。
  */
 export function formatSelfHealEventSummary(event: SelfHealEventLike): string | null {
+  if (event.kind === "task.restored") return "已恢复被连带取消的子任务，等待重新调度";
+  if (event.kind === "task.cancelled" && readStringField(asRecord(event.payload), "reason") === "superseded") {
+    return "系统已收敛被新任务取代的过期子任务";
+  }
   return classifySelfHealEvent(event)?.summary ?? null;
+}
+
+/** History lines are informative, not proof that a run is executing. */
+export function collectMissionLifecycleUpdates(
+  events: readonly SelfHealEventLike[],
+  previous: Readonly<Record<string, string>> = {},
+): Readonly<Record<string, string>> {
+  const next = { ...previous };
+  for (const ev of events) {
+    const id = resolveEventMissionId(ev);
+    if (!id) continue;
+    if (isClearingTerminalEvent(ev.kind)) { delete next[id]; continue; }
+    if (ev.kind !== "mission.restored" && ev.kind !== "task.restored" && ev.kind !== "task.cancelled") continue;
+    const summary = formatSelfHealEventSummary(ev);
+    if (summary) next[id] = summary;
+  }
+  return next;
 }
 
 function isClearingTerminalEvent(kind: string): boolean {
@@ -191,10 +206,8 @@ function isRestoredAfterCancel(
   latest: SelfHealSignal | null,
   recentEvents?: readonly SelfHealEventLike[],
 ): boolean {
-  if (latest?.eventKind === "mission.restored") return true;
-  if (!recentEvents || recentEvents.length === 0) return false;
-  let restored = false;
-  for (const ev of recentEvents) {
+  let restored = latest?.eventKind === "mission.restored";
+  for (const ev of recentEvents ?? []) {
     if (ev.kind === "mission.restored") restored = true;
     else if (isClearingTerminalEvent(ev.kind)) restored = false;
   }

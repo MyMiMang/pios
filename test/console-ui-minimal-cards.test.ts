@@ -245,7 +245,7 @@ test("1. ChatMissionProgressCard filters boilerplate updates while preserving re
   });
   assert.match(boilerplateHtml, /data-proj-id="mission-1"/);
   assert.match(boilerplateHtml, /data-mission-incident-count="1"/);
-  assert.match(boilerplateHtml, /进行中 · 0\/1/);
+  assert.match(boilerplateHtml, /未结项 · 0\/1/);
   assert.match(boilerplateHtml, /class="pc-lead-name"/);
   assert.match(boilerplateHtml, /class="pc-team-sep"/);
   assert.match(boilerplateHtml, /pc-supplement-btn/);

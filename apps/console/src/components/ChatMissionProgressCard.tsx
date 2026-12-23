@@ -29,9 +29,9 @@ function summarizeTaskCount(
   supervision: MissionSupervisionSummary | null,
 ): { readonly done: number; readonly total: number } | null {
   if (!supervision || supervision.tasks.length === 0) return null;
-  const leaves = supervision.tasks.filter(t => t.depth === 2);
-  const chosen = leaves.length > 0 ? leaves : supervision.tasks;
-  const effective = chosen.filter(t => t.state !== "cancelled");
+  const current = supervision.tasks.filter(t => t.state !== "cancelled");
+  const leaves = current.filter(t => t.depth === 2);
+  const effective = leaves.length > 0 ? leaves : current;
   if (effective.length === 0) return null;
   return {
     done: effective.filter(t => t.state === "passed").length,
@@ -46,6 +46,7 @@ interface ChatMissionProgressCardProps {
   readonly note: MissionProgressNote | undefined;
   readonly supervision: MissionSupervisionSummary | null;
   readonly hasUnresolved: boolean;
+  readonly hasRunning?: boolean;
   readonly channels: readonly ChannelOption[];
   readonly fallbackModelLabel: string | undefined;
   readonly fallbackTime: string;
@@ -64,7 +65,7 @@ export function ChatMissionProgressCard({
   dept,
   note,
   supervision,
-  hasUnresolved,
+  hasUnresolved, hasRunning,
   channels,
   fallbackModelLabel,
   fallbackTime,
@@ -95,6 +96,7 @@ export function ChatMissionProgressCard({
       }
       : null),
   });
+  const activeLabel = hasRunning ? "进行中" : "未结项";
   const statusText = isDone
     ? "已完成，文件已放好"
     : isCancelled
@@ -103,11 +105,7 @@ export function ChatMissionProgressCard({
         ? "停下中…"
         : isPaused
           ? (hasUnresolved ? "已暂停 · 待核实" : "已暂停")
-          : taskProgress
-            ? `进行中 · ${taskProgress.done}/${taskProgress.total}`
-            : dept && dept.specialists.length > 0
-              ? `进行中 · ${dept.specialists.length} 人`
-              : "进行中";
+          : taskProgress ? `${activeLabel} · ${taskProgress.done}/${taskProgress.total}` : activeLabel;
   const footMeta = [note?.gmSnapshotLabel ?? fallbackModelLabel, note?.updatedAt ?? fallbackTime]
     .filter(Boolean)
     .join(" · ");
@@ -119,7 +117,7 @@ export function ChatMissionProgressCard({
           <span className="pc-title">{mission.title}</span>
           <span className="pc-status tabular">
             <span
-              className={`dot${isDone ? "" : (isPausing ? " warn" : (isPaused || isCancelled ? " muted" : " accent"))}`}
+              className={`dot${isDone ? "" : (isPausing ? " warn" : (isPaused || isCancelled || !hasRunning ? " muted" : " accent"))}`}
             />
             {statusText}
           </span>
