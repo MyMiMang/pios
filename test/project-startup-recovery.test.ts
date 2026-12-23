@@ -11,9 +11,12 @@ test("真实宿主开机即派发安全项目的新尝试，已领取未结算�
   const { store: s } = h;
   const inputs: string[] = [];
   const mock = await server(t, (body, res) => {
-    const row = obj(array(body.messages)[1]);
-    const input = obj(JSON.parse(String(row.content)));
-    if (input.assignment !== null && input.assignment !== undefined) inputs.push(String(obj(input.assignment).title));
+    // The active session retains earlier messages; count only a fresh JSON brief, not a text nudge.
+    const row = obj(array(body.messages).at(-1));
+    if (row.role === "user" && typeof row.content === "string" && row.content.startsWith("{")) {
+      const input = obj(JSON.parse(row.content));
+      if (input.assignment !== null && input.assignment !== undefined) inputs.push(String(obj(input.assignment).title));
+    }
     chatReply(res, "已收到重开后的项目任务");
   });
   await configure(h.runtime, api(mock.url));

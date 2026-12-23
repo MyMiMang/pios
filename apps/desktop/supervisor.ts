@@ -45,7 +45,11 @@ function cleanHeartbeatDetail(detail?: string | null): string | undefined {
 
 export function createSupervisor(store: CompanyStore, pause: (id: MissionId, epoch: number) => void,
   schedule: (id: MissionId, afterQuestion?: boolean) => void,
-  options: { taskMaxRunMs?: number; chatApprovalPending?(runId: RunId): boolean } = {}) {
+  options: {
+    taskMaxRunMs?: number; chatApprovalPending?(runId: RunId): boolean;
+    onRunFailed?(run: Run, failureKey: string, detail?: Readonly<Record<string, unknown>>): boolean;
+    onSweep?(at: number, activeRunIds: readonly RunId[]): void;
+  } = {}) {
   const taskMaxRunMs = options.taskMaxRunMs ?? WATCHDOG.taskMaxRunMs;
   const pulses = new Map<RunId, { phase: RunPhase; detail: string | undefined; at: number }>();
   const activeToolNames = new Map<RunId, string>();
@@ -111,8 +115,12 @@ export function createSupervisor(store: CompanyStore, pause: (id: MissionId, epo
     }
   }
 
-  function requests(tree: MissionTree) {
-    return ready(tree, new Set(store.pendingIncidentIds(tree.root.id)));
+  function requests(tree: MissionTree, readyOptions?: Parameters<typeof ready>[2], backingOff?: (id: RunId) => boolean) {
+    const pending = new Set(store.pendingIncidentIds(tree.root.id));
+    if (backingOff) for (const incident of tree.incidents) {
+      if (incident.runId && backingOff(incident.runId)) pending.delete(incident.id);
+    }
+    return ready(tree, pending, readyOptions);
   }
 
   function notify(r: Run) {
@@ -121,6 +129,12 @@ export function createSupervisor(store: CompanyStore, pause: (id: MissionId, epo
     if (!pending.size) return;
     const ids = incidentInbox(store.getMissionTree(r.missionId), r).filter(i => pending.has(i.id)).map(i => i.id);
     if (ids.length) store.notifyIncidents(r, ids);
+  }
+
+  function scheduleAfterFailure(r: Run, key: string, detail?: Readonly<Record<string, unknown>>, afterQuestion?: boolean) {
+    if (r.missionId === null) return;
+    const healed = key !== "cancelled" && r.target.kind !== "chat" && options.onRunFailed?.(store.getRun(r.id), key, detail) === true;
+    if (!healed) schedule(r.missionId, afterQuestion);
   }
 
   function fail(r: Run, options: { pending?: number; cancelled?: boolean; stalled?: boolean; budgetExceeded?: boolean; error?: unknown }) {
@@ -154,11 +168,9 @@ export function createSupervisor(store: CompanyStore, pause: (id: MissionId, epo
     if (options.budgetExceeded) {
       activeDurations.delete(r.id);
       if (seal) {
-        store.failRun(r.id, key, {
-          kind: "stalled", severity: "warning",
-          detail: { reason: `单次任务已连续执行 ${taskMaxRunMs / 60_000} 分钟仍未交付，已停止本次尝试并交由上级核查进展` },
-        });
-        schedule(r.missionId!, r.target.kind === "chat");
+        const detail = { reason: `单次任务已连续执行 ${taskMaxRunMs / 60_000} 分钟仍未交付，已停止本次尝试并交由上级核查进展` };
+        store.failRun(r.id, key, { kind: "stalled", severity: "warning", detail });
+        scheduleAfterFailure(r, key, detail, r.target.kind === "chat");
       } else {
         store.failRun(r.id, key, undefined);
       }
@@ -171,8 +183,9 @@ export function createSupervisor(store: CompanyStore, pause: (id: MissionId, epo
         key === "tool_error_loop" ? "连续多次工具调用均失败，疑似陷入死循环，已自动暂停并通知上级核查" :
         raw;
       activeDurations.delete(r.id);
-      store.failRun(r.id, key, { kind: "stalled", severity: "warning", ...(reason ? { detail: { reason } } : {}) });
-      schedule(r.missionId!);
+      const detail = reason ? { reason } : undefined;
+      store.failRun(r.id, key, { kind: "stalled", severity: "warning", ...(detail ? { detail } : {}) });
+      scheduleAfterFailure(r, key, detail);
       return;
     }
     const reason = safeFailureReason(options.error);
@@ -181,7 +194,7 @@ export function createSupervisor(store: CompanyStore, pause: (id: MissionId, epo
     store.failRun(r.id, key, r.missionId === null ? undefined : options.stalled ? { kind: "stalled", severity: "error", ...detail } :
       /(?:^|[._])timeout$/.test(key) ? { kind: "timeout", severity: "error", ...detail } :
       { kind: "run_failed", severity: "error", ...detail });
-    if (r.missionId) schedule(r.missionId, r.target.kind === "chat");
+    scheduleAfterFailure(r, key, detail.detail, r.target.kind === "chat");
   }
 
   function settle(r: Run) {
@@ -235,6 +248,8 @@ export function createSupervisor(store: CompanyStore, pause: (id: MissionId, epo
     }
     const work = store.schedulingWork();
     for (const id of work.queued) enqueue(id);
+    // Inspect orphaned projects before ordinary scheduling can turn them into queued runs.
+    options.onSweep?.(at, [...active.values()].map(a => a.run.id));
     for (const id of work.missions) schedule(id);
   }
 

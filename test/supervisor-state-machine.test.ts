@@ -118,7 +118,9 @@ async function parallelProject(t: TestContext, correction: Correction, requiredB
   const initialB = child(before, "B");
   assert.equal(taskRuns(before, initialA)[0]?.state, "running");
   assert.equal(taskRuns(before, initialB)[0]?.state, "running");
-  chatReply(firstA!, "没有取得结果");
+  // A non-retryable provider rejection bypasses L1 so the lead must intervene.
+  firstA!.writeHead(400, { "Content-Type": "application/json" });
+  firstA!.end(JSON.stringify({ error: { message: "deterministic provider rejection" } }));
   await until(() => correction === "escalate"
     ? getTree().incidents.some(i => i.escalatedTo === "owner")
     : getTree().incidents.some(i => i.taskId === initialA.id && i.state === "resolved"));

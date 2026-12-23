@@ -25,6 +25,7 @@ import { attemptFailover, auditedProjectTool } from "./dispatch.ts";
 import { checkAttempt, createGateway, type ActiveAttempt } from "./gateway.ts";
 import { createProjectMemoryTools, createRunMemorySearch } from "./memory-tools.ts";
 import type { MissionWorkspacesService } from "./mission-workspaces.ts";
+import { createOrchestratorSelfHeal, type SelfHealOptions } from "./self-heal.ts";
 import { createStream } from "./stream.ts";
 import { createSupervisor, WATCHDOG } from "./supervisor.ts";
 import { definitions, installedTools, type HostTool } from "./tool-definitions.ts";
@@ -48,6 +49,7 @@ export type PiOrchestratorServices = Readonly<{
   worktrees?: WorkerWorktreesService;
   missionWorkspaces?: MissionWorkspacesService;
   vault?: AssistantVaultService;
+  selfHeal?: SelfHealOptions;
 }>;
 
 export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime, extra: readonly HostTool[] = [],
@@ -72,8 +74,10 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
   const stopWatchingDriver = kit?.driverManager?.onChange(events.driverChanged);
   const idle = new Set<() => void>();
   let scheduled = false, closing = false, fault: unknown;
+  const selfHeal = createOrchestratorSelfHeal(store, scheduleRoot, piServices.worktrees, piServices.selfHeal);
   const supervisor = createSupervisor(store, pauseMission, scheduleRoot, {
     chatApprovalPending: id => piServices.approvals?.waiting(id) ?? false,
+    onRunFailed: selfHeal.handleL1Failure, onSweep: selfHeal.sweepGhostMissions,
   });
 
   const brainSupplements = createBrainSupplements(store, {
@@ -88,6 +92,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
   });
   function pauseMission(missionId: MissionId, expectedEpoch: number) {
     const result = store.pauseMission(missionId, expectedEpoch);
+    selfHeal.cancelForMission(missionId);
     for (const handle of result.draining) {
       const live = active.get(handle.execSessionId);
       if (live && live.run.id === handle.id && live.run.missionEpoch === handle.missionEpoch &&
@@ -105,7 +110,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     if (closing) return;
     const tree = store.getMissionTree(id);
     if (tree.root.controlState !== "active") return;
-    const requests = supervisor.requests(tree);
+    const requests = supervisor.requests(tree, selfHeal.readyOptions(tree), selfHeal.isBackingOff);
     // The M2 per-attempt breaker also applies; bound the number of successful delegation cycles.
     if (tree.runs.filter(r => r.missionEpoch === tree.root.epoch).length + requests.length > 128) {
       pauseMission(id, tree.root.epoch);
@@ -258,11 +263,11 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
         .filter(n => n !== "mission.open" || role.kind !== "executive" || !chat || chatLane !== "front");
       const specs = [...definitions(names.filter(n => !chatDefs.some(d => d.name === n)), tools), ...chatDefs.filter(d => names.includes(d.name))];
       let currentProxy: string | null = null;
-      if (projectOperator && role.kind === "specialist") piServices.worktrees?.prepareForRun(r, role);
+      if (projectOperator && role.kind === "specialist") piServices.worktrees?.prepareForRun(r, role, selfHeal.prerequisiteIdsFor(r));
       const staffToolNames = [...new Set([...tools.keys(), ...roleTools.map(t => t.name)])];
       const supplements = !chat && role.kind !== "specialist" ? store.missionSupplementsForRun(r.id) : null;
       const gateway = createGateway(store, runtime, live, waiters, specs, tools, piSkills, chatTools,
-        () => currentProxy, phase => supervisor.toolHeartbeat(r, phase), piServices.worktrees, piServices.missionWorkspaces);
+        () => currentProxy, phase => supervisor.toolHeartbeat(r, phase), piServices.worktrees, piServices.missionWorkspaces, scheduleRoot);
       const brief = briefing(store, r, role, names, runtime, staffToolNames, kit, learning, piSkills, {
         ...(piServices.prompts ? { piPrompts: piServices.prompts } : {}),
         ...(piServices.sessions ? { piSessions: piServices.sessions } : {}),
@@ -271,6 +276,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
         ...(piServices.missionWorkspaces ? { missionWorkspaces: piServices.missionWorkspaces } : {}),
         ...(piServices.vault ? { vault: piServices.vault } : {}),
         tools: specs, supportsImageInput: caps.supportsImageInput, supplements: supplements?.entries ?? [],
+        retryBriefAddon: selfHeal.buildRetryBriefAddon(r),
         recalledMemories: followup ? [] : await autoRecallMemory(memorySearch, r, chat, live.controller.signal, store),
         ...(chat && chatLane !== "brain" && role.kind === "executive" && !oneShot ? { activeBrainTask: brainSupplements.summary(chat.segmentId) } : {}),
       });
@@ -302,6 +308,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
               }
             } } : {}),
             ...retry.continuation(brief, specs, handoff.text("")), tools: specs,
+            ...(!chat && !oneShot ? { beforeAccept: () => selfHeal.beforeAccept(r, gateway, supplements?.through != null), maxClosureNudges: 2 } : {}),
             invoke: (ctx, name, args) => retry.invoke(name, args, () => supervisor.duringTool(r, live.controller.signal,
               () => traceToolInvoke(handoff, r, role.title, frameSegment, name,
                 name === "pi.brain.supplement" ? { mode: args.mode === "redirect" ? "redirect" : "append" } : RUNTIME_OPS_NAMES.has(name) ? {} : args,
@@ -551,6 +558,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
   }
   async function close() {
     closing = true;
+    selfHeal.dispose();
     clearInterval(watchdog);
     stopWatchingRuntime();
     stopWatchingCli();
@@ -574,7 +582,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
   for (const id of recovered.missions) scheduleRoot(id);
   if (queue.size) wake();
   return Object.freeze({
-    runHeartbeat: supervisor.toolHeartbeat, submitMessage, wakeAfterAsyncWork, requestRevision, pauseMission, resumeMission, cancelMission: (id: MissionId, epoch: number) => { const root = store.cancelMission(id, epoch); publishMissionProgress(store, id, events.workProgress); return root; },
+    runHeartbeat: supervisor.toolHeartbeat, submitMessage, wakeAfterAsyncWork, requestRevision, pauseMission, resumeMission, cancelMission: (id: MissionId, epoch: number) => { const root = store.cancelMission(id, epoch); selfHeal.cancelForMission(id); publishMissionProgress(store, id, events.workProgress); return root; },
     recentToolTraces: events.recentToolTraces, scheduleMission: scheduleRoot, respondApproval, whenIdle, close, sweepWatchdog,
     registerSessionControl, activeRun, abortRun, steerRun, followUpRun, onChatSettled, supplementBrain: brainSupplements.supplementBrain,
     learn: (command: LearningCommand, signal?: AbortSignal) => learning.execute(command,
