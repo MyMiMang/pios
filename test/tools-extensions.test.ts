@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { CompanyError } from "@pios/company";
 import { test, type TestContext } from "node:test";
 import { chmodSync, linkSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -134,7 +135,8 @@ test("实例私有 MCP：真实本地初始化、会话释放、SSE 与显式三
   assert.equal(card.kind, "tool");
   assert(!JSON.stringify(card).includes("内部材料"));
   assert.equal((await write).untrusted, true);
-  assert.throws(() => a.decide("approve", card), /stale/);
+  assert.throws(() => a.decide("approve", card), (error: unknown) =>
+      error instanceof CompanyError && error.code === "conflict" && error.presentation?.reason === "approval_already_settled");
   const denied = a.call("mcp.office.publish", args("不发"));
   assert.equal(a.decide("reject").kind, "outbound");
   assert.equal((await denied).denied, true);

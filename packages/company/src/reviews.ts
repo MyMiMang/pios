@@ -1,3 +1,5 @@
+import { cancelRootCards, cancelTaskCards } from "./approvals.ts";
+import { closeStaleMissionIncidents, closeStaleTaskIncidents } from "./incidents.ts";
 import { recordDiagnosis } from "./diagnoses.ts";
 import type { ArtifactId, Mission, RunId, TaskId } from "../../contracts/src/index.ts";
 import { currentRun, executiveMission } from "./access.ts";
@@ -37,7 +39,11 @@ export function reviewTask(
     passed ? "passed" : "returned", note, passed ? target.resultArtifactId : null, nextRev, taskId, expectedRev);
   emit(l, "task", target.id, nextRev, passed ? "task.passed" : "task.returned",
     passed ? "验收通过" : "已退回返工", target.missionId, { reviewerId, reviewedRev: expectedRev });
-  if (passed && target.depth === 2) reconcileSupersededTasks(l, target.missionId, unmergedTaskIds);
+  if (passed) {
+    closeStaleTaskIncidents(l, target.id, "task_already_passed");
+    cancelTaskCards(l, target.id, "approval_task_passed");
+    if (target.depth === 2) reconcileSupersededTasks(l, target.missionId, unmergedTaskIds);
+  }
   return task(l, taskId);
 }
 
@@ -63,6 +69,8 @@ export function completeMission(l: Ledger, gmId: RunId, resultId: ArtifactId) {
   const ready = inspectMissionCompletion(l, root, gmId);
   if (!ready.ok) throw new CompanyError("conflict", ready.error);
   requireDeliveryResult(l, ready.scope, resultId);
+  closeStaleMissionIncidents(l, root.id, "mission_completed");
+  cancelRootCards(l, root.id, "approval_mission_ended");
   succeed(l, run(l, gmId));
   change(l, `UPDATE missions SET control_state='completed',result_artifact_id=?,rev=rev+1
     WHERE id=? AND epoch=? AND rev=? AND control_state='active'`, resultId, root.id, root.epoch, root.rev);

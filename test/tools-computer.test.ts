@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { CompanyError } from "@pios/company";
 import { test } from "node:test";
 import { PRODUCT_MANIFEST as product } from "@pios/contracts";
 import type { CuaDriver, DesktopEngine, Focus, InputAction } from "../packages/tools/src/index.ts";
@@ -94,7 +95,8 @@ test("本机每个写动作单卡绑定，锁屏、密码弹窗、副屏失联�
     assert.equal(card.kind, "computer");
     assert(!card.action.includes(secret));
     assert.equal((await done).confirmed, true);
-    assert.throws(() => h.s.respondApproval({ ...binding(card), decision: "approve" }), /stale/);
+    assert.throws(() => h.s.respondApproval({ ...binding(card), decision: "approve" }), (error: unknown) =>
+      error instanceof CompanyError && error.code === "conflict" && error.presentation?.reason === "approval_already_settled");
     assert.equal(device.actions.length, seen.size + 1);
     seen.add(card.actionDigest);
   }
@@ -146,7 +148,7 @@ test("设置变更使尚未领用的电脑确认立刻作废：签名主台拒�
   const card = await h.card("改设置");
   ok(await h.call({ kind: "tools.policy.set", expectedRev: on.rev, patch: { hostControl: false } }));
   assert.deepEqual(await h.call({ kind: "decision.respond", response: { ...binding(card), decision: "approve" } }),
-    { ok: false, code: "conflict" });
+    { ok: false, code: "conflict", reason: "approval_policy_changed", detail: "本次审批的权限设置已变，这张审批卡已失效。" });
   await h.done("改设置");
   assert.equal(machine.actions.length, 0);
   const tree = ok(await h.call({ kind: "mission.tree", missionId: card.missionId }));

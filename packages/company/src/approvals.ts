@@ -1,8 +1,8 @@
 import type {
-  ApprovalAction, ApprovalCard, ApprovalId, ApprovalKind, ApprovalRequest, ApprovalResponse, MissionId, RunId,
+  ApprovalAction, ApprovalCard, ApprovalId, ApprovalKind, ApprovalRequest, ApprovalResponse, IpcErrorReason, MissionId, RunId, TaskId,
 } from "../../contracts/src/index.ts";
 import { currentRun } from "./access.ts";
-import { all, change, denyUnless, digest, emit, find, id, input, json, now, num, one, requireThat, str, write, type Ledger } from "./ledger.ts";
+import { all, change, CompanyError, denyUnless, digest, emit, execute, find, id, input, json, now, num, one, requireThat, str, write, type Ledger, type Row } from "./ledger.ts";
 import { approvalQuery, cardRow, company, department, version } from "./records.ts";
 import { action, shape, text } from "./validate.ts";
 
@@ -87,37 +87,112 @@ export function invalidatePolicyCards(l: Ledger, source: "tools" | "rules" | "fu
     : source === "full_access"
       ? " AND (a.kind IN ('tool','computer','org') OR EXISTS (SELECT 1 FROM tool_audit_log x WHERE x.approval_id=a.id AND x.outcome='waiting'))"
       : "";
-  const reason = source === "tools" ? "工具设置已变，本次确认已作废"
-    : source === "full_access" ? "完全权限已关闭，本次未用授权已作废" : "规矩版本已变，这张卡已失效";
-  return all(l, approvalQuery + " WHERE a.consumed_at IS NULL AND " +
-    "(a.state='pending' OR (a.state='approved' AND a.kind!='question'))" + filter).map(row => {
+  const reason = source === "rules" ? "approval_binding_changed" : "approval_policy_changed";
+  const at = now(l);
+  return all(l, approvalQuery + ` WHERE ${outstandingAlias}` + filter).map(row => {
     const a = cardRow(row);
-    change(l, "UPDATE approvals SET state='cancelled' WHERE id=? AND state=? AND consumed_at IS NULL", a.id, a.state);
+    closeCard(l, row, reason, at);
     if (a.state === "pending")
       change(l, "UPDATE runs SET state='running' WHERE id=? AND state='waiting_approval'", a.runId);
-    emit(l, "approval", a.id, a.state === "pending" ? 2 : 3, "approval.cancelled", reason, a.missionId, { runId: a.runId });
-    return { ...a, state: "cancelled" as const };
+    return card(l, a.id);
   });
 }
 
-function closeCards(l: Ledger, state: "expired" | "cancelled", where: string, parameter: string | number) {
-  for (const row of all(l, "SELECT id,run_id,state,mission_id FROM approvals WHERE " + outstanding + " AND " + where, parameter)) {
-    const runId = str(row, "run_id");
-    change(l, "UPDATE approvals SET state=? WHERE id=? AND " + outstanding, state, str(row, "id"));
-    if (row.state === "pending" && state === "expired")
-      change(l, "UPDATE runs SET state='running' WHERE id=? AND state='waiting_approval'", runId);
-    emit(l, "approval", str(row, "id"), row.state === "pending" ? 2 : 3, "approval." + state,
-      state === "expired" ? "确认已过期" : "确认已作废", str<MissionId>(row, "mission_id"), { runId });
+const closureText = {
+  approval_expired: "这张审批卡已过期，请勿再操作。",
+  approval_task_passed: "对应任务已通过验收，这张审批卡已自动关闭。",
+  approval_task_cancelled: "对应任务已取消，这张审批卡已自动关闭。",
+  approval_mission_ended: "所属项目已结束，这张审批卡已自动关闭。",
+  approval_policy_changed: "本次审批的权限设置已变，这张审批卡已失效。",
+  approval_action_ended: "原操作已中止，这张审批卡已关闭。",
+  approval_run_ended: "这次执行已结束，这张审批卡已自动关闭。",
+  approval_binding_changed: "任务、项目或规矩版本已变，这张审批卡已失效。",
+} as const satisfies Partial<Record<IpcErrorReason, string>>;
+type ClosureReason = keyof typeof closureText;
+function closeCard(l: Ledger, row: Row, reasonCode: ClosureReason, closedAt: number, resumeWait = false) {
+  const approvalId = str(row, "id");
+  const runId = str(row, "run_id");
+  const state = reasonCode === "approval_expired" ? "expired" : "cancelled";
+  const reason = closureText[reasonCode];
+  // decision_once seals the original note after approval. The audit event records the
+  // invalidation reason for all cards, including already-approved, unconsumed grants.
+  change(l, `UPDATE approvals SET state=?,decision_note=CASE WHEN state='pending' THEN ? ELSE decision_note END
+    WHERE id=? AND ${outstanding}`, state, reason, approvalId);
+  if (resumeWait && row.state === "pending") {
+    // A historical card may outlive its run or cease to bind to the live attempt.
+    execute(l, `UPDATE runs SET state='running' WHERE id=? AND state='waiting_approval'
+      AND EXISTS (SELECT 1 ${approvalScope} WHERE a.id=? AND m.control_state='active'
+        AND (t.id IS NULL OR t.state='running') AND NOT ${invalidBinding})
+      AND NOT EXISTS (SELECT 1 FROM approvals WHERE run_id=? AND state='pending')`, runId, approvalId, runId);
   }
+  emit(l, "approval", approvalId, row.state === "pending" ? 2 : 3, "approval." + state,
+    reason, str<MissionId>(row, "mission_id"), { runId, by: "system", autoClosed: true, reasonCode, closedAt });
 }
-export function cancelRunCards(l: Ledger, runId: RunId) { closeCards(l, "cancelled", "run_id=?", runId); }
-export function cancelRootCards(l: Ledger, root: string) { closeCards(l, "cancelled", "mission_id=?", root); }
+function closeCards(l: Ledger, where: string, parameter: string | number, reason: ClosureReason, at = now(l)) {
+  for (const row of all(l, `SELECT id,run_id,state,mission_id FROM approvals WHERE ${outstanding} AND ${where}`, parameter))
+    closeCard(l, row, reason, at, reason === "approval_expired");
+}
+export function cancelRunCards(l: Ledger, runId: RunId, reason: "approval_run_ended" | "approval_action_ended") {
+  closeCards(l, "run_id=?", runId, reason);
+}
+export function cancelRootCards(l: Ledger, root: MissionId, reason: "approval_mission_ended" | "approval_binding_changed") {
+  closeCards(l, "mission_id=?", root, reason);
+}
+export function cancelTaskCards(l: Ledger, taskId: TaskId, reason: "approval_task_passed" | "approval_task_cancelled") {
+  closeCards(l, "task_id=?", taskId, reason);
+}
 
 /** Expirations must survive a rejected late click. Never commit a partial reply or start a timer. */
 export function expireDue(l: Ledger) {
   const time = now(l);
-  if (find(l, "SELECT id FROM approvals WHERE " + outstanding + " AND expires_at<=? LIMIT 1", time))
-    write(l, () => closeCards(l, "expired", "expires_at<=?", time));
+  if (find(l, `SELECT 1 FROM approvals WHERE ${outstanding} AND expires_at<=? LIMIT 1`, time))
+    write(l, () => closeCards(l, "expires_at<=?", time, "approval_expired", time));
+}
+
+const outstandingAlias = "(a.state='pending' OR (a.state='approved' AND a.kind!='question' AND a.consumed_at IS NULL))";
+const approvalScope = `FROM approvals a JOIN runs r ON r.id=a.run_id JOIN missions m ON m.id=a.mission_id
+  LEFT JOIN tasks t ON t.id=a.task_id`;
+const invalidBinding = `(a.mission_epoch!=m.epoch OR a.mission_epoch IS NOT r.mission_epoch OR
+  a.target_rev!=r.target_rev OR a.target_rev!=CASE WHEN a.task_id IS NULL THEN m.rev ELSE t.rev END OR
+  a.rules_epoch!=(SELECT rules_epoch FROM company WHERE singleton=1))`;
+const staleApproval = `(${invalidBinding} OR r.state IN ('succeeded','failed','cancelled','paused') OR
+  t.state IN ('passed','cancelled') OR m.control_state IN ('completed','cancelled'))`;
+const staleApprovalScope = `${approvalScope} WHERE ${outstandingAlias} AND ${staleApproval}`;
+const closureReason = `CASE
+  WHEN t.state='passed' THEN 'approval_task_passed'
+  WHEN m.control_state IN ('completed','cancelled') THEN 'approval_mission_ended'
+  WHEN t.state='cancelled' THEN 'approval_task_cancelled'
+  WHEN r.state IN ('succeeded','failed','cancelled','paused') THEN 'approval_run_ended'
+  WHEN ${invalidBinding} THEN 'approval_binding_changed' END`;
+
+export function hasStaleApprovals(l: Ledger) {
+  return !!find(l, `SELECT 1 ${staleApprovalScope} LIMIT 1`);
+}
+export function reconcileStaleApprovals(l: Ledger) {
+  const at = now(l);
+  for (const row of all(l, `SELECT a.id,a.run_id,a.state,a.mission_id,${closureReason} AS reason ${staleApprovalScope}`))
+    closeCard(l, row, str<ClosureReason>(row, "reason"), at);
+}
+
+function closedApprovalError(l: Ledger, a: ApprovalCard) {
+  let reason: ClosureReason | null = a.state === "expired" ? "approval_expired" : null;
+  if (a.state === "cancelled") {
+    const binding = one(l, `SELECT ${closureReason} AS reason ${approvalScope} WHERE a.id=?`, a.id);
+    const current = binding.reason === null ? null : str<ClosureReason>(binding, "reason");
+    if (current === "approval_task_passed" || current === "approval_task_cancelled" || current === "approval_mission_ended") {
+      reason = current;
+    } else {
+      const audit = find(l, `SELECT json_extract(payload_json,'$.reasonCode') AS reason FROM events
+        WHERE mission_id=? AND entity_type='approval' AND entity_id=? AND kind='approval.cancelled' ORDER BY seq DESC LIMIT 1`,
+        a.missionId, a.id);
+      const recorded = audit?.reason;
+      // Old cancellation events may predate the reason code. Never display raw notes.
+      reason = typeof recorded === "string" && Object.hasOwn(closureText, recorded) ? recorded as ClosureReason : current;
+    }
+  }
+  return new CompanyError("conflict", "Approval is closed", reason
+    ? { reason, userDetail: closureText[reason] }
+    : { reason: "approval_already_settled", userDetail: "这张审批卡已处理，不需要再操作。" });
 }
 
 function confirmBinding(l: Ledger, a: ApprovalCard, state: "waiting_approval" | "running") {
@@ -129,8 +204,12 @@ function confirmBinding(l: Ledger, a: ApprovalCard, state: "waiting_approval" | 
 export function respondApproval(l: Ledger, response: ApprovalResponse) {
   const a = card(l, response.id);
   const time = now(l);
-  requireThat(a.state === "pending" && a.expiresAt > time && a.missionEpoch === response.expectedEpoch &&
-    a.targetRev === response.targetRev && a.actionDigest === response.actionDigest, "Approval is stale or already answered");
+  if (a.state !== "pending") throw closedApprovalError(l, a);
+  if (a.expiresAt <= time) throw new CompanyError("conflict", "Approval expired",
+    { reason: "approval_expired", userDetail: closureText.approval_expired });
+  if (a.missionEpoch !== response.expectedEpoch || a.targetRev !== response.targetRev || a.actionDigest !== response.actionDigest)
+    throw new CompanyError("conflict", "Approval version mismatch",
+      { reason: "approval_binding_changed", userDetail: "审批信息和当前卡片不一致，请刷新后重新确认。" });
   confirmBinding(l, a, "waiting_approval");
   const answer = response.decision === "answer";
   shape(response, ["id", "decision", "targetRev", "expectedEpoch", "actionDigest", answer ? "answer" : "note"]);

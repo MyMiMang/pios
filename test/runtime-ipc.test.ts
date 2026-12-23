@@ -200,14 +200,14 @@ test("真实认证宿主：配渠道账号代理、初始化换模、独立问�
     const approval = { ...binding(pending), decision: "answer" as const, answer: "周报" };
     const pause = ok(await call({ kind: "mission.pause", missionId, expectedEpoch: 1 }));
     assert.equal(pause.draining.length, 1);
-    assert.deepEqual(await call({ kind: "decision.respond", response: approval }), { ok: false, code: "conflict" });
+    assert.deepEqual(await call({ kind: "decision.respond", response: approval }), { ok: false, code: "conflict", reason: "approval_binding_changed", detail: "任务、项目或规矩版本已变，这张审批卡已失效。" });
     const paused = await waitFor(async () => (await current()).missions.find(m => m.controlState === "paused"));
     ok(await call({ kind: "mission.resume", missionId, expectedEpoch: paused.epoch }));
     const second = await cardFor();
     assert.notEqual(second.id, pending.id);
     const answer = { ...binding(second), decision: "answer" as const, answer: "周报" };
     assert.equal(ok(await call({ kind: "decision.respond", response: answer })).consumedAt, null);
-    assert.deepEqual(await call({ kind: "decision.respond", response: answer }), { ok: false, code: "conflict" });
+    assert.deepEqual(await call({ kind: "decision.respond", response: answer }), { ok: false, code: "conflict", reason: "approval_already_settled", detail: "这张审批卡已处理，不需要再操作。" });
     const delivery = await waitFor(async () => (await current()).recent[0]);
     const tree = ok(await call({ kind: "mission.tree", missionId }));
     assert.equal(tree.root.controlState, "completed");

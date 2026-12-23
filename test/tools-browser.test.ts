@@ -194,7 +194,7 @@ test("认证主台贯穿六条增量命令：策略乐观锁、现场、真人�
   const firstMission = await h.done("浏览材料");
   assert.deepEqual(await call({ kind: "browser.release", ...where }), { ok: false, code: "conflict" });
   assert.deepEqual(await call({ kind: "decision.respond", response: { ...binding(approved), decision: "approve" } }),
-    { ok: false, code: "conflict" });
+    { ok: false, code: "conflict", reason: "approval_already_settled", detail: "这张审批卡已处理，不需要再操作。" });
   assert(!existsSync(p.dirs[0]!));
   const id = firstMission.resultArtifactId!;
   source = id;

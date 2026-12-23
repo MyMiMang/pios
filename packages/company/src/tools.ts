@@ -122,7 +122,7 @@ export function endTool(l: Ledger, runId: RunId, name: string, approval: Approva
     requireThat(prior?.toolName === name && prior.approvalId === approval &&
       (outcome === "denied" ? prior.outcome === "waiting" : prior.outcome === "started"), "Not the live action");
   if (outcome === "denied" && approval && prior?.outcome === "waiting" &&
-      find(l, "SELECT 1 FROM approvals WHERE id=? AND state='approved' AND consumed_at IS NULL", approval)) cancelRunCards(l, runId);
+      find(l, "SELECT 1 FROM approvals WHERE id=? AND state='approved' AND consumed_at IS NULL", approval)) cancelRunCards(l, runId, "approval_action_ended");
   audit(l, runId, name, approval, outcome);
 }
 

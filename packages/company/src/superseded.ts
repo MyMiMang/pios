@@ -1,5 +1,6 @@
 import type { MissionId, Task, TaskId } from "../../contracts/src/index.ts";
-import { closeIncident, isSoftIncident, listIncidents } from "./incidents.ts";
+import { cancelTaskCards } from "./approvals.ts";
+import { closeStaleTaskIncidents } from "./incidents.ts";
 import { all, change, emit, num, str, type Ledger } from "./ledger.ts";
 import { mission, taskRow } from "./records.ts";
 import { cancelTaskQueue } from "./supervision.ts";
@@ -55,11 +56,10 @@ export function reconcileSupersededTasks(l: Ledger, missionId: MissionId, unmerg
     for (const { task, by } of batch) {
       cancelTaskQueue(l, task.id);
       change(l, "UPDATE tasks SET state='cancelled',rev=rev+1,review_note=? WHERE id=? AND rev=?", note, task.id, task.rev);
-      for (const incident of listIncidents(l, { taskId: task.id, activeOnly: true })) {
-        if (isSoftIncident(l, incident)) closeIncident(l, incident, note);
-      }
       emit(l, "task", task.id, task.rev + 1, "task.cancelled", "系统已收敛过期任务", missionId,
         { reason: "superseded", supersededBy: by, previousState: task.state, by: "system" });
+      closeStaleTaskIncidents(l, task.id, "task_superseded");
+      cancelTaskCards(l, task.id, "approval_task_cancelled");
       cancelled.push(task.id);
     }
   }

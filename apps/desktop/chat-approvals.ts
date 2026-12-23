@@ -152,7 +152,9 @@ export function createChatApprovals(
     const entry = pending.get(id);
     if (!entry) {
       const existing = cards.find(c => c.id === id);
-      if (existing) throw new CompanyError("conflict", "Chat approval already settled");
+      if (existing) throw new CompanyError("conflict", "Chat approval already settled", existing.state === "expired"
+        ? { reason: "approval_expired", userDetail: "这张审批卡已过期，请勿再操作。" }
+        : { reason: "approval_already_settled", userDetail: "这张审批卡已处理，不需要再操作。" });
       throw new CompanyError("not_found", "Unknown chat approval");
     }
     clearTimeout(entry.timer);

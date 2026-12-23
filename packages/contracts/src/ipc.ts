@@ -24,4 +24,10 @@ export type ErrorCode = "unauthorized" | "origin_denied" | "bad_request" | "not_
   | "integrity_mismatch" | "unsafe_archive" | "not_installed" | "unsupported_platform" | "login_required"
   | "quota_exhausted" | "rate_limited"
   | "confirmation_required" | "login_failed" | "probe_failed" | "cancelled";
-export type IpcResult<T> = Readonly<{ ok: true; value: T } | { ok: false; code: ErrorCode }>;
+export type IpcErrorReason = "task_already_passed" | "task_already_cancelled" | "task_superseded"
+  | "task_already_running" | "task_already_queued" | "task_in_review"
+  | "mission_completed" | "mission_cancelled" | "mission_paused" | "incident_already_resolved"
+  | "approval_already_settled" | "approval_expired" | "approval_task_passed" | "approval_task_cancelled"
+  | "approval_mission_ended" | "approval_run_ended" | "approval_action_ended" | "approval_binding_changed" | "approval_policy_changed"
+  | "owner_reconciliation_required" | "role_inactive" | "department_inactive";
+export type IpcResult<T> = Readonly<{ ok: true; value: T } | { ok: false; code: ErrorCode; reason?: IpcErrorReason; detail?: string }>;

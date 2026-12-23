@@ -394,7 +394,7 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
         const card = store.createApproval({ runId: actor, kind: "question", action: a.action, expiresAt: Date.now() + 300_000 });
         const response = await wait(ctx, card);
         check(ctx);
-        return { value: { answered: response.state === "approved", answer: response.decisionNote } };
+        return { value: response.state === "approved" ? { answered: true, answer: response.decisionNote } : { answered: false } };
       }
       case "artifact.submit":
       case "artifact.revise": {
