@@ -4,6 +4,7 @@ import { linkSync, readFileSync, readdirSync, renameSync, statSync, symlinkSync,
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import type { ImportedFileRef, ImportInput, McpToolBinding } from "@pios/contracts";
+import { ATTACHMENT_MAX_FILE_BYTES, ATTACHMENT_LIBRARY_MAX_ITEMS } from "@pios/contracts";
 import { acquireWriter, commandClient, textPreview, toolFiles } from "@pios/platform";
 import { startHost } from "../apps/desktop/host.ts";
 import { file, first, harness, project, worker } from "./company-support.ts";
@@ -70,8 +71,11 @@ test("签名导入：完整 4 MiB Base64 载荷、UTF-8 截断、容量与输入
   assert.deepEqual(ok(await call({ kind: "import.read", id: binary.id })),
     { ...binary, isText: false, content: null, truncated: false });
   assert.deepEqual(ok(await call({ kind: "import.list" })), [binary, result]);
-  const oneTooMany = Buffer.concat([bytes, Buffer.from("1")]).toString("base64");
-  assert.deepEqual(await call({ ...put, data: oneTooMany }), { ok: false, code: "bad_request" });
+  const oneTooMany = Buffer.alloc(ATTACHMENT_MAX_FILE_BYTES + 1).toString("base64");
+  const oversized = await call({ ...put, autoTransform: false, data: oneTooMany });
+  assert(!oversized.ok);
+  assert.equal(oversized.code, "bad_request");
+  assert.match(oversized.detail ?? "", /参考\.txt.+50 兆字节.+分批发送/);
   await assert.rejects(call({ kind: "skills.publish", id: "big", expectedVersion: 0, body: "x".repeat(2_097_152) }), /bad_request/);
   for (const patch of [{ name: ".." }, { name: "/etc/data" }, { name: "../file" }, { name: "c:\\out" },
     { name: "a／b" }, { name: ".env" }, { name: "CON.txt" }, { name: "a\u202eb" }, { mediaType: "text/plain\nspoof" },
@@ -83,8 +87,8 @@ test("签名导入：完整 4 MiB Base64 载荷、UTF-8 截断、容量与输入
     const after = commandClient(next.bootstrap);
     assert.equal(ok(await after({ kind: "import.read", id: result.id })).sha256, result.sha256);
     assert.deepEqual(ok(await after({ kind: "import.remove", id: result.id })), { id: result.id, removed: true });
-    assert.deepEqual(await after({ kind: "import.read", id: result.id }), { ok: false, code: "not_found" });
-    assert.deepEqual(await after({ kind: "import.remove", id: result.id }), { ok: false, code: "not_found" });
+    assert.deepEqual(await after({ kind: "import.read", id: result.id }), { ok: false, code: "not_found", detail: "这个附件找不到了，请重新添加。" });
+    assert.deepEqual(await after({ kind: "import.remove", id: result.id }), { ok: false, code: "not_found", detail: "这个附件找不到了，请重新添加。" });
     assert.deepEqual(readFileSync(original), bytes);
     assert.deepEqual(readdirSync(join(f.root, "imports")).sort(), [binary.id + ".bin", binary.id + ".json"]);
   } finally { await next.close(); }
@@ -94,14 +98,22 @@ test("导入上限按条目计数；伪造 ID、硬链接、软链接、同长�
   const f = fixture(t), writer = acquireWriter(f);
   const lib = toolFiles(writer).imports;
   try {
-    for (let i = 0; i < 200; i++) lib.put(input("同名.txt", "副本" + i));
+    // Reuse a known-good copy to fill the library without thousands of fsyncs.
+    const seed = lib.put(input("同名.txt", "副本"));
+    const folder = join(f.root, "imports");
+    for (let i = 1; i < ATTACHMENT_LIBRARY_MAX_ITEMS; i++) {
+      const id = i.toString(16).padStart(32, "0");
+      const row = { ...seed, id };
+      writeFileSync(join(folder, id + ".bin"), "副本", { mode: 0o600 });
+      writeFileSync(join(folder, id + ".json"), JSON.stringify({ file: row, hash: digest(JSON.stringify([writer.info.instanceId, row])) }), { mode: 0o600 });
+    }
     assert.throws(() => lib.put(input("超出.txt", "不可导入")), /conflict/);
     const list = lib.list();
-    assert.equal(list.length, 200);
+    assert.equal(list.length, ATTACHMENT_LIBRARY_MAX_ITEMS);
     const item = first(list);
     lib.remove(item.id);
     const copy = lib.put(input("新.txt", "原件"));
-    assert.equal(lib.list().length, 200);
+    assert.equal(lib.list().length, ATTACHMENT_LIBRARY_MAX_ITEMS);
     assert.throws(() => lib.read("../outside"), /bad_request/);
     const p = join(f.root, "imports", copy.id), original = join(f.testBase, "original");
     writeFileSync(original, "原件");
@@ -171,7 +183,7 @@ test("签名收件核验引文与幂等摘要：资料只进本项目总经理�
   writeFileSync(join(h.f.root, "imports", first(refs).id + ".bin"), "新内容");
   assert.deepEqual(await h.call({ kind: "message.submit", message: {
     clientId: "tamper", content: "新项目", importedFiles: [first(refs)],
-  } }), { ok: false, code: "integrity_error" });
+  } }), { ok: false, code: "integrity_error", detail: "附件副本已损坏或发生变化，请重新添加。" });
   assert.equal((await h.view()).messages.length, 2);
 });
 

@@ -1,3 +1,5 @@
+import type { AttachmentTransformInfo, ImportedFileChunk, ImportUploadBeginReply, ImportUploadChunkReply,
+  ImportUploadCommitReply, ImportBatchNormalizeReply, VideoFramesResult } from "./attachments.ts";
 import type { ArtifactId, DepartmentId, DepartmentView, RoleId, RoleProfile, RoleView, UtcMillis } from "./organization.ts";
 import type { ErrorCode } from "./ipc.ts";
 import type { InstallProgress } from "./runtime.ts";
@@ -21,8 +23,8 @@ export type ArtifactPreview = TextPreview & Readonly<{
 export type ImportedFileRef = Readonly<{
   id: string; name: string; mediaType: string; sizeBytes: number; sha256: string;
 }>;
-export type ImportedFileSummary = ImportedFileRef & Readonly<{ isText: boolean; createdAt: UtcMillis }>;
-export type ImportInput = Readonly<{ name: string; mediaType: string; encoding: "utf8" | "base64"; data: string }>;
+export type ImportedFileSummary = ImportedFileRef & Readonly<{ isText: boolean; createdAt: UtcMillis; transform?: AttachmentTransformInfo }>;
+export type ImportInput = Readonly<{ name: string; mediaType: string; encoding: "utf8" | "base64"; data: string; autoTransform?: boolean }>;
 
 export type SkillVersion = Readonly<{
   id: string; version: number; previous: string | null; body: string; sha256: string; ref: string;
@@ -59,6 +61,12 @@ export type ToolsAdminCommand = Readonly<
   | ({ kind: "import.put" } & ImportInput)
   | { kind: "import.list" }
   | { kind: "import.read"; id: string }
+  | { kind: "import.read_chunk"; id: string; offsetBytes?: number; maxBytes?: number }
+  | { kind: "import.upload.begin"; name: string; mediaType: string; totalBytes: number }
+  | { kind: "import.upload.chunk"; uploadId: string; offsetBytes: number; dataBase64: string }
+  | { kind: "import.upload.commit"; uploadId: string; autoTransform?: boolean }
+  | { kind: "import.batch_normalize"; items: readonly ImportedFileRef[] }
+  | { kind: "import.video_frames"; id: string; maxFrames?: number }
   | { kind: "import.remove"; id: string }
   | { kind: "skills.list" }
   | { kind: "skills.get"; id: string; version?: number }
@@ -87,6 +95,12 @@ export type ToolsAdminReplies = {
   "import.put": ImportedFileSummary;
   "import.list": readonly ImportedFileSummary[];
   "import.read": ImportedFileSummary & TextPreview;
+  "import.read_chunk": ImportedFileChunk;
+  "import.upload.begin": ImportUploadBeginReply;
+  "import.upload.chunk": ImportUploadChunkReply;
+  "import.upload.commit": ImportUploadCommitReply;
+  "import.batch_normalize": ImportBatchNormalizeReply;
+  "import.video_frames": VideoFramesResult;
   "import.remove": Removed;
   "skills.list": readonly SkillSummary[];
   "skills.get": SkillVersion;
