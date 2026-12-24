@@ -2,13 +2,13 @@ import type {
   ApiDiscoveryInput, ApprovalId, ApprovalKind, ArtifactId, ArtifactPreview, ArtifactSummary,
   BrowserLiveFrame, BrowserSessionView, BrowserTarget, ChannelTestResult, ChatLane, CliChannelKind, CliStatus, CompanyCommand, CompanyKind,
   CompanySetup, ConsoleSnapshot, DepartmentId, DepartmentMemoryView, DepartmentView, DiscoveryResult, EventPage,
-  DesktopCommand, DesktopExchangeFile, DesktopFileList, DesktopFilePull, DesktopFileRemove, DesktopStatus, DesktopView, EvolutionView, FullAccessState, HindsightPatch, HindsightStatus, HostDriverStatus, Identity, ImportedFileSummary, ImportInput, InboxMessage, McpExtensionView,
+  DesktopCommand, DesktopExchangeFile, DesktopFileList, DesktopFilePull, DesktopFileRemove, DesktopStatus, DesktopView, EvolutionView, FullAccessState, HindsightPatch, HindsightStatus, HostDriverStatus, Identity, ImportBatchNormalizeReply, ImportedFileChunk, ImportedFileRef, ImportedFileSummary, ImportInput, ImportUploadBeginReply, ImportUploadChunkReply, ImportUploadCommitReply, InboxMessage, McpExtensionView,
   McpProbe, McpToolBinding, MemoryId, MemoryPartition, MemoryView, MessageId, MessageInput,
   MessageResult, MissionId, MissionTree, ModelPick, ModelReceipt, ModelRef, PageSummary,
   PiSkillCatalog, PrivateScope, PromotionView, ProposalId, ProposalInput, ProposalView, RoleId,
   RoleProfile, RoleView, RuleBook, RunId, RuntimeQuotaRefreshResult, RuntimeView, SegmentId, SettingsChange, SkillImportInput,
   SkillImportResult, SkillSummary, SkillVersion, StreamPage, TextPreview, ToolCapabilities,
-  ToolPolicy, ToolSwitches, WorkerScene,
+  ToolPolicy, ToolSwitches, VideoFramesResult, WorkerScene,
 } from "@pios/contracts";
 import type { CoordinationTransport } from "./coordination-client.ts";
 import type { PrivateScopeOption } from "./learning-format.ts";
@@ -31,6 +31,7 @@ export interface ChatItem {
   readonly chatLane?: ChatLane;
   readonly files?: readonly string[];
   readonly importedFileNames?: readonly string[];
+  readonly importedFiles?: readonly ImportedFileRef[];
   readonly gmModelLabel?: string;
   readonly receipt?: ModelReceipt;
   readonly missionId?: MissionId;
@@ -303,6 +304,23 @@ export interface ConsoleTransport {
   putImport?(input: ImportInput): Promise<{ readonly item: ImportedFileSummary; readonly projection: ConsoleProjection }>;
   listImports?(): Promise<readonly ImportedFileSummary[]>;
   readImport?(id: string): Promise<ImportedFileSummary & TextPreview>;
+  readImportChunk?(id: string, offsetBytes?: number, maxBytes?: number): Promise<ImportedFileChunk>;
+  beginImportUpload?(input: {
+    readonly name: string;
+    readonly mediaType: string;
+    readonly totalBytes: number;
+  }): Promise<ImportUploadBeginReply>;
+  pushImportUploadChunk?(input: {
+    readonly uploadId: string;
+    readonly offsetBytes: number;
+    readonly dataBase64: string;
+  }): Promise<ImportUploadChunkReply>;
+  commitImportUpload?(input: {
+    readonly uploadId: string;
+    readonly autoTransform?: boolean;
+  }): Promise<{ readonly reply: ImportUploadCommitReply; readonly projection?: ConsoleProjection }>;
+  normalizeImportBatch?(items: readonly ImportedFileRef[]): Promise<ImportBatchNormalizeReply>;
+  readVideoFrames?(id: string, maxFrames?: number): Promise<VideoFramesResult>;
   removeImport?(id: string): Promise<ConsoleProjection>;
   listSkills?(): Promise<readonly SkillSummary[]>;
   getSkill?(id: string, version?: number): Promise<SkillVersion>;

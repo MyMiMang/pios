@@ -246,8 +246,9 @@ export function createDemoTransport(
         case "executive.configure": return updateExecutive(command.selection);
         case "message.submit": {
           const files = command.message.attachments?.map(id => state.artifacts.find(a => a.id === id)?.title ?? String(id));
-          const importedNames = command.message.importedFiles?.map(f => f.name);
-          state = applySubmitMessage(state, ctx, command.message.content, command.message.targetMissionId, files, importedNames);
+          const importedFiles = command.message.importedFiles;
+          const importedNames = importedFiles?.map(f => f.name);
+          state = applySubmitMessage(state, ctx, command.message.content, command.message.targetMissionId, files, importedNames, importedFiles);
           return state;
         }
         case "segment.turn":

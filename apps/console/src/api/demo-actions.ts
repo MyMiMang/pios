@@ -1,5 +1,5 @@
 import type {
-  ArtifactId, ArtifactSummary, DepartmentId, DepartmentView, Id,
+  ArtifactId, ArtifactSummary, DepartmentId, DepartmentView, Id, ImportedFileRef,
   Mission, MissionId, ModelPick, RoleId, RoleView, RunId, Task, TaskId, VersionId,
 } from "@pios/contracts";
 import { formatModelWithThinking } from "./catalog.ts";
@@ -19,6 +19,7 @@ export function applySubmitMessage(
   targetMissionId?: MissionId,
   attachedFiles?: readonly string[],
   importedFileNames?: readonly string[],
+  importedFiles?: readonly ImportedFileRef[],
 ): ConsoleProjection {
   const text = content.trim();
   if (!text) return state;
@@ -26,6 +27,10 @@ export function applySubmitMessage(
   const time = ctx.nowHHMM();
   const gmPick = state.snapshot.executive.profile.modelRoute;
   const gmLabel = formatModelWithThinking(gmPick);
+  const resolvedImports = importedFiles && importedFiles.length > 0 ? importedFiles : undefined;
+  const resolvedImportNames = importedFileNames && importedFileNames.length > 0
+    ? importedFileNames
+    : resolvedImports?.map(f => f.name);
   const userItem = {
     id: ctx.nextId("chat-u"),
     role: "user" as const,
@@ -33,7 +38,8 @@ export function applySubmitMessage(
     createdAt: now,
     text,
     ...(attachedFiles && attachedFiles.length > 0 ? { files: attachedFiles } : {}),
-    ...(importedFileNames && importedFileNames.length > 0 ? { importedFileNames } : {}),
+    ...(resolvedImportNames && resolvedImportNames.length > 0 ? { importedFileNames: resolvedImportNames } : {}),
+    ...(resolvedImports ? { importedFiles: resolvedImports } : {}),
   };
 
   if (/^(以后|从现在起|定条规矩|记住)/.test(text) && !targetMissionId) {

@@ -1,5 +1,5 @@
 import type {
-  ChatLane, ConsoleSnapshot, MessageId, MessageResult, ModelReceipt, RoleId, RoleView, RunId,
+  ChatLane, ConsoleSnapshot, ImportedFileRef, MessageId, MessageResult, ModelReceipt, RoleId, RoleView, RunId,
 } from "@pios/contracts";
 import {
   formatRunFailureText, isCancelledRun, resolveMessageOwnerRoleId,
@@ -15,6 +15,7 @@ export interface DirectTurnLike {
   readonly messageId: MessageId | null;
   readonly prompt: string;
   readonly importedFileNames?: readonly string[];
+  readonly importedFiles?: readonly ImportedFileRef[];
   readonly reply: string | null;
   readonly errorText?: string | null;
   readonly isError?: boolean;
@@ -32,6 +33,7 @@ export interface AgentChatTurn {
   readonly prompt: string;
   readonly hideUserBubble?: boolean;
   readonly importedFileNames: readonly string[];
+  readonly importedFiles: readonly ImportedFileRef[];
   readonly reply: string | null;
   readonly receipt: ModelReceipt | null;
   readonly errorText: string | null;
@@ -94,12 +96,14 @@ export function mergeAgentChatTurns(params: {
       isError = !cancelled;
     }
     const hideUserBubble = isInternalHandoffClientId(msg.clientId);
+    const importedFiles = msg.importedFiles ?? [];
     byMsgId.set(msg.id, {
       key: msg.id,
       messageId: msg.id,
       prompt: stripLegacySupplementContext(msg.content),
       ...(hideUserBubble ? { hideUserBubble: true } : {}),
-      importedFileNames: (msg.importedFiles ?? []).map(f => f.name),
+      importedFileNames: importedFiles.map(f => f.name),
+      importedFiles,
       reply: repText,
       receipt,
       errorText,
@@ -135,11 +139,13 @@ export function mergeAgentChatTurns(params: {
     if (!matchesTarget) continue;
     if (turn.messageId && byMsgId.has(turn.messageId)) continue;
     const liveStream = turn.messageId ? (streamByMsgId.get(turn.messageId) ?? null) : null;
+    const turnImportedFiles = turn.importedFiles ?? [];
     const merged: AgentChatTurn = {
       key: turn.id,
       messageId: turn.messageId,
       prompt: stripLegacySupplementContext(turn.prompt),
-      importedFileNames: turn.importedFileNames ?? [],
+      importedFileNames: turn.importedFileNames ?? turnImportedFiles.map(f => f.name),
+      importedFiles: turnImportedFiles,
       reply: turn.reply,
       receipt: null,
       errorText: turn.errorText ?? null,

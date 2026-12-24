@@ -1,9 +1,24 @@
-import { validPort } from "@pios/contracts";
+import {
+  ATTACHMENT_MAX_FILE_BYTES,
+  ATTACHMENT_MAX_RAW_UPLOAD_BYTES,
+  classifyAttachmentMediaType,
+  formatAttachmentBytes,
+  validPort,
+} from "@pios/contracts";
 import type {
-  EngineCapability, ImportedFileRef, ImportedFileSummary, ImportInput, InstallProgress, McpToolBinding,
+  AttachmentTransformInfo, EngineCapability, ImportedFileRef, ImportedFileSummary, ImportInput,
+  InstallProgress, McpToolBinding,
 } from "@pios/contracts";
 
-export const MAX_IMPORT_BYTES = 4 * 1024 * 1024;
+export {
+  ATTACHMENT_CHUNK_BYTES,
+  ATTACHMENT_MAX_COUNT,
+  ATTACHMENT_MAX_FILE_BYTES,
+  ATTACHMENT_MAX_FILE_BYTES as MAX_IMPORT_BYTES,
+  ATTACHMENT_MAX_RAW_UPLOAD_BYTES,
+  classifyAttachmentMediaType,
+  formatAttachmentBytes,
+} from "@pios/contracts";
 
 const EXT_MIME_MAP: Readonly<Record<string, string>> = {
   txt: "text/plain",
@@ -53,14 +68,46 @@ const EXT_MIME_MAP: Readonly<Record<string, string>> = {
   sql: "text/plain",
   log: "text/plain",
   pdf: "application/pdf",
+  rtf: "application/rtf",
+  doc: "application/msword",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  xls: "application/vnd.ms-excel",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  ppt: "application/vnd.ms-powerpoint",
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  zip: "application/zip",
+  tar: "application/x-tar",
+  gz: "application/gzip",
+  tgz: "application/gzip",
+  "7z": "application/x-7z-compressed",
+  rar: "application/vnd.rar",
+  bz2: "application/x-bzip2",
+  xz: "application/x-xz",
   png: "image/png",
   jpg: "image/jpeg",
   jpeg: "image/jpeg",
   webp: "image/webp",
   gif: "image/gif",
   svg: "image/svg+xml",
-  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  avif: "image/avif",
+  heic: "image/heic",
+  heif: "image/heif",
+  bmp: "image/bmp",
+  tif: "image/tiff",
+  tiff: "image/tiff",
+  ico: "image/x-icon",
+  mp4: "video/mp4",
+  m4v: "video/mp4",
+  mov: "video/quicktime",
+  webm: "video/webm",
+  mkv: "video/x-matroska",
+  avi: "video/x-msvideo",
+  ogv: "video/ogg",
+  mpeg: "video/mpeg",
+  mpg: "video/mpeg",
+  wmv: "video/x-ms-wmv",
+  flv: "video/x-flv",
+  "3gp": "video/3gpp",
 };
 
 const TEXT_FILENAMES: ReadonlySet<string> = new Set([
@@ -113,34 +160,79 @@ export function bytesToBase64(bytes: Uint8Array): string {
   return btoa(chunks.join(""));
 }
 
+export function buildAttachmentTransformInfo(
+  name: string,
+  mediaType: string,
+  origBytes: number,
+  finalBytes: number,
+): { readonly finalName: string; readonly finalMediaType: string; readonly transform: AttachmentTransformInfo } {
+  const cat = classifyAttachmentMediaType(mediaType, name);
+  const strategy = cat === "image" ? "image_reencode" : cat === "video" ? "video_transcode" : "archive_compress";
+  const finalName = cat === "file" && !name.endsWith(".gz") ? `${name}.gz` : name;
+  const finalMediaType = cat === "file" ? "application/gzip" : mediaType;
+  const notice = cat === "image"
+    ? `已自动将图片「${name}」从 ${formatAttachmentBytes(origBytes)} 压缩至 ${formatAttachmentBytes(finalBytes)}，现在可以正常发送和查看。`
+    : cat === "video"
+      ? `已自动将视频「${name}」从 ${formatAttachmentBytes(origBytes)} 转码压缩至 ${formatAttachmentBytes(finalBytes)}，现在可以正常发送和播放。`
+      : `已自动将文件「${name}」从 ${formatAttachmentBytes(origBytes)} 压缩打包为「${finalName}」（${formatAttachmentBytes(finalBytes)}），现在可以正常发送。`;
+  return {
+    finalName,
+    finalMediaType,
+    transform: { transformed: true, strategy, originalName: name, originalBytes: origBytes, finalBytes, notice },
+  };
+}
+
+export function base64ToBytes(base64: string): Uint8Array<ArrayBuffer> {
+  const clean = base64.replace(/\s+/g, "");
+  if (!clean) return new Uint8Array(0);
+  const bin = atob(clean);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) {
+    out[i] = bin.charCodeAt(i);
+  }
+  return out;
+}
+
 export async function readLocalFileForImport(
   file: File,
 ): Promise<{ readonly ok: true; readonly input: ImportInput } | { readonly ok: false; readonly error: string }> {
-  if (file.size > MAX_IMPORT_BYTES) {
-    return { ok: false, error: "单个文件不能超过 4 MB，请精简后再导入。" };
-  }
   const name = sanitizeImportFileName(file.name);
   if (!name) {
     return { ok: false, error: "文件名不合规（不能以点开头或含特殊路径符号），请重命名后再导入。" };
   }
+  if (file.size > ATTACHMENT_MAX_RAW_UPLOAD_BYTES) {
+    const cur = formatAttachmentBytes(file.size);
+    const limit = formatAttachmentBytes(ATTACHMENT_MAX_FILE_BYTES);
+    const maxRaw = formatAttachmentBytes(ATTACHMENT_MAX_RAW_UPLOAD_BYTES);
+    return {
+      ok: false,
+      error: `文件「${name}」当前为 ${cur}，超过单文件上限（${limit}）及系统自动压缩可受理上限（${maxRaw}），请先在本机压缩或拆分后再发送。`,
+    };
+  }
   const mediaType = inferSafeMimeType(name, file.type);
   const buffer = await file.arrayBuffer();
   const bytes = new Uint8Array(buffer);
-  if (bytes.byteLength > MAX_IMPORT_BYTES) {
-    return { ok: false, error: "单个文件不能超过 4 MB，请精简后再导入。" };
+  if (bytes.byteLength > ATTACHMENT_MAX_RAW_UPLOAD_BYTES) {
+    const cur = formatAttachmentBytes(bytes.byteLength);
+    const limit = formatAttachmentBytes(ATTACHMENT_MAX_FILE_BYTES);
+    const maxRaw = formatAttachmentBytes(ATTACHMENT_MAX_RAW_UPLOAD_BYTES);
+    return {
+      ok: false,
+      error: `文件「${name}」当前为 ${cur}，超过单文件上限（${limit}）及系统自动压缩可受理上限（${maxRaw}），请先在本机压缩或拆分后再发送。`,
+    };
   }
 
   if (TEXT_MIME_RE.test(mediaType)) {
     try {
       const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-      return { ok: true, input: { name, mediaType, encoding: "utf8", data: text } };
+      return { ok: true, input: { name, mediaType, encoding: "utf8", data: text, autoTransform: true } };
     } catch {
       // Fall back to base64 if bytes are not valid UTF-8.
     }
   }
   return {
     ok: true,
-    input: { name, mediaType, encoding: "base64", data: bytesToBase64(bytes) },
+    input: { name, mediaType, encoding: "base64", data: bytesToBase64(bytes), autoTransform: true },
   };
 }
 

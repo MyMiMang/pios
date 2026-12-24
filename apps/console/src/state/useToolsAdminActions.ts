@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import type {
-  ArtifactId, ArtifactPreview, BrowserLiveFrame, BrowserTarget, DepartmentId,
-  HostDriverStatus, ImportedFileSummary, McpProbe, McpToolBinding, RoleId, RoleProfile, RunId,
-  TextPreview, ToolCapabilities, ToolSwitches,
+  ArtifactId, ArtifactPreview, BrowserLiveFrame, BrowserTarget, DepartmentId, HostDriverStatus,
+  ImportBatchNormalizeReply, ImportedFileChunk, ImportedFileRef, ImportedFileSummary, McpProbe, McpToolBinding,
+  RoleId, RoleProfile, RunId, TextPreview, ToolCapabilities, ToolSwitches, VideoFramesResult,
 } from "@pios/contracts";
+import { uploadLocalFile } from "../api/attachment-media.ts";
 import { formatHostDriverInlineError, isConsoleApiError, persistentFailureCode } from "../api/ipc-errors.ts";
 import type {
   ProvisionDepartmentInput, ProvisionDepartmentResult,
 } from "../api/team-templates.ts";
-import { readLocalFileForImport } from "../api/tools-admin-format.ts";
 import { formatToolSwitchName } from "../api/tools-format.ts";
 import type { ConsoleProjection, ConsoleTransport } from "../api/types.ts";
 import { useSkillActions } from "./useSkillActions.ts";
@@ -301,41 +301,43 @@ export function useToolsAdminActions({
   }, [transport, handleApiError]);
 
   const importLocalFile = useCallback(async (file: File): Promise<ImportedFileSummary | null> => {
-    if (!transport?.putImport) {
-      showToast("当前环境暂不支持导入文件");
-      return null;
-    }
+    if (!transport) { showToast("当前环境暂不支持导入文件"); return null; }
     setBusyKey("import-put");
     try {
-      const prepared = await readLocalFileForImport(file);
-      if (!prepared.ok) {
-        showToast(prepared.error);
-        return null;
-      }
-      const res = await transport.putImport(prepared.input);
-      setData(res.projection);
+      const res = await uploadLocalFile(file, transport);
+      if (!res.ok) { showToast(res.message); return null; }
+      if (res.projection) setData(res.projection);
       onSelectImportAfterAdd(res.item.id);
-      showToast(`已保存只读副本「${res.item.name}」，绝不改动原件`);
+      showToast(res.notice ?? `已保存只读副本「${res.item.name}」，绝不改动原件`);
       return res.item;
-    } catch (err) {
-      await handleApiError(err);
-      return null;
-    } finally {
-      setBusyKey(null);
-    }
+    } catch (err) { await handleApiError(err); return null; }
+    finally { setBusyKey(null); }
   }, [transport, setData, onSelectImportAfterAdd, showToast, handleApiError]);
 
-  const readImportPreview = useCallback(async (
-    id: string,
-  ): Promise<(ImportedFileSummary & TextPreview) | null> => {
+  const readImportPreview = useCallback(async (id: string): Promise<(ImportedFileSummary & TextPreview) | null> => {
     if (!transport?.readImport) return null;
-    try {
-      return await transport.readImport(id);
-    } catch (err) {
-      await handleApiError(err);
-      return null;
-    }
+    try { return await transport.readImport(id); } catch (err) { await handleApiError(err); return null; }
   }, [transport, handleApiError]);
+
+  const readImportChunk = useCallback(async (id: string, offsetBytes?: number, maxBytes?: number): Promise<ImportedFileChunk | null> => {
+    if (!transport?.readImportChunk) return null;
+    try { return await transport.readImportChunk(id, offsetBytes, maxBytes); } catch (err) { await handleApiError(err); return null; }
+  }, [transport, handleApiError]);
+
+  const normalizeImportBatch = useCallback(async (items: readonly ImportedFileRef[]): Promise<ImportBatchNormalizeReply | null> => {
+    if (!transport?.normalizeImportBatch) return { ok: true, items };
+    try {
+      const res = await transport.normalizeImportBatch(items);
+      if (!res.ok) showToast(res.message);
+      else if (res.transform?.notice) showToast(res.transform.notice);
+      return res;
+    } catch (err) { await handleApiError(err); return null; }
+  }, [transport, showToast, handleApiError]);
+
+  const readVideoFrames = useCallback(async (id: string, maxFrames?: number): Promise<VideoFramesResult | null> => {
+    if (!transport?.readVideoFrames) return null;
+    try { return await transport.readVideoFrames(id, maxFrames); } catch { return null; }
+  }, [transport]);
 
   const removeImportFile = useCallback(async (id: string, name?: string): Promise<boolean> => {
     if (!transport?.removeImport) return false;
@@ -561,7 +563,8 @@ export function useToolsAdminActions({
     browserBusyRunId, browserReleaseNotice, toggleToolPolicySwitch, takeoverHostBrowser,
     releaseHostBrowser, getBrowserFrame, refreshCapabilities, refreshHostDriverStatus,
     handleDriverChanged, installHostDriver, cancelHostDriver, uninstallHostDriver,
-    readArtifactPreview, importLocalFile, readImportPreview, removeImportFile,
+    readArtifactPreview, importLocalFile, readImportPreview, readImportChunk, normalizeImportBatch,
+    readVideoFrames, removeImportFile,
     getSkillDetail: skillActions.getSkillDetail, publishSkill: skillActions.publishSkill,
     importSkill: skillActions.importSkill, refreshSkillCatalog: skillActions.refreshSkillCatalog,
     testMcpConnection, saveMcpExtension, removeMcpExtension, createDepartment,
