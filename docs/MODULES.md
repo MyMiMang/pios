@@ -373,7 +373,7 @@ M12b 的状态、参数、密钥处理和倒退进度展示见 [交接](HANDOFF.
 |---|---|
 | `packages/platform/src/{git-collab,index}.ts`、`apps/desktop/worker-worktree.ts` | 补齐 `commitWorkerBranch` / `removeWorkerWorktree` 与本地无全局配置下的安全合并身份参数；新增 `createWorkerWorktrees` 服务，为授权 `pi.*` 代码仓工具且绑定真实 Git 仓的专员自动分配/复用独立 `pios/<mission>-<task>` worktree，交稿自动提交分支改动，支持真实 Diff 检视、验收后 `--no-ff` 门禁合并与 `refs/pios/rollback/*` 本地一键回退 |
 | `packages/runtime/src/{policy,session,direct}.ts`、`packages/pi-adapter/src/stream-bridge.ts`、`apps/desktop/{tool-definitions,gateway,chat-tools,orchestrator,host,brief}.ts` | 为部门组长开放 `task.git_diff` / `task.git_merge`（强校验 `task.review` 已通过）/ `task.git_rollback`；将专员 `pi.*` 工具与 `AGENTS.md` 自动绑定到任务专属 worktree；将单轮长任务轮次与工具上限同步提升至 `128` 轮 / `256` 次调用（保留活空转看门狗与重复 ID 校验），避免复杂任务中途断停 |
-| `apps/console/src/components/{ChatComposer,ChatImportPicker,ChatImageBar,FilePreviewPane}.tsx`、`apps/console/src/api/{tools-admin-format,team-templates,team-plan-card}.ts` | 合并聊天输入框重复的「图片」与「传文件」为单一「附件」入口（自动分流图片与文档、去重勾选与移除）；角色工具目录、研发工程组模板与研发类 `pios-team-plan` 预配卡开放并预选 7 项 `pi.*` 代码仓工具 |
+| `apps/console/src/components/{ChatComposer,ChatImportPicker,ChatImageBar,FilePreviewPane}.tsx`、`apps/console/src/api/{tools-admin-format,team-templates,team-plan-card}.ts` | 合并聊天输入框重复的「图片」与「传文件」为单一「附件」入口（按类型展示，现含视频、图片与各类普通文件、去重勾选与移除）；角色工具目录、研发工程组模板与研发类 `pios-team-plan` 预配卡开放并预选 7 项 `pi.*` 代码仓工具 |
 | `test/step1-worktree-and-composer.test.ts` | 覆盖专员真实 Git worktree 隔离/自动提交/组长 Diff/未过审拒合/过审合并/一键回退、70 步连续自主调用、统一附件入口 SSR 与研发代码仓工具回归 |
 
 ## 显眼默认总目录、小组成员整机完全权限与派司专属密码箱/独立工作邮箱（2026-12-21）
@@ -544,7 +544,7 @@ M12b 的状态、参数、密钥处理和倒退进度展示见 [交接](HANDOFF.
 | `apps/console/src/components/ClosedCardsHistoryDisclosure.tsx` | 「现场」的可折叠关闭历史入口；保留原摘要、关闭原因及时间，与待处理卡片分开。 |
 | `test/stale-card-reconciliation.test.ts`、`test/console-stale-cards-and-retry-errors.test.ts` | 终态、替代路径、恢复、历史读修复、有效卡不受影响、历史投影及真实 IPC 晚点点击零重试副作用的离线回归。 |
 
-## 反重力额度探测、文本态 429 自动切号与渠道故障自愈去误报（2026-12-24）
+## 额度探测、渠道自愈、设置与界面降噪（2026-12-24）
 
 | 位置 | 职责与边界 |
 |---|---|
@@ -555,40 +555,35 @@ M12b 的状态、参数、密钥处理和倒退进度展示见 [交接](HANDOFF.
 | `test/{antigravity-failover-and-self-heal,console-self-heal-status,unified-quota-and-failover,self-heal-gate-and-scope,self-heal-orchestrator-e2e,supervision-switch-and-dept-workspace}.test.ts` | 覆盖 `quotaOnly` 并发刷新、资格受限脱敏、4 类文本态横幅拦截切号与交付、退避重试/上限/取消/非渠道拒重试、工单合并去重与前端红标分流清除的离线回归 |
 | `packages/runtime/src/{guard,index,session}.ts`、`packages/pi-adapter/src/session-runner.ts`、`apps/desktop/{chat-tools,supervisor}.ts` | `3aa96199` → `d245bb8`：`runtimeToolFeedback` 处理可恢复的工具参数与渠道引用错误，路由入场失败分类提示，保留 `probeTimeouts`。 |
 | `apps/console/src/api/{chat-format,ipc-errors,supervision-format}.ts`、`test/console-chat-error-mapping.test.ts` | `unknown_channel` 等前台渠道与路由故障转为中文提示，折叠诊断保留错误码，IPC 找不到渠道或账号时提示当前操作；同一事件过滤裸内部码但仍显示累计次数。 |
-
-## 「设置 › 模型与连接 › 账号与额度」方案 A 去重（2026-12-24，`4a4477f`）
-
-| 位置 | 职责与边界 |
-|---|---|
+| **「设置 › 模型与连接 › 账号与额度」方案 A 去重（2026-12-24，`4a4477f`）** | |
 | `apps/console/src/components/SettingsModelsPanel.tsx`、`UnifiedAccountQuotaList.tsx` | 仅 `accounts` 分页传 `scope="api-only"`，顶部只留「全部实测刷新」与 API 渠道余额摘要；无 API 也保留全量刷新。其他调用默认 `all`，不改刷新范围与底层额度快照。 |
 | `apps/console/src/components/CliToolsSection.tsx`、`CliToolCard.tsx`、`CliAccountQuotaBar.tsx` | 已配置账号的渠道优先，同渠道按 `priority` 排序。官方订阅账号只在卡片显示一次，首屏可见额度条与「设为当前使用」，同卡保留顺位、登录/退出、耗尽或探测失败原因与冷却提示。 |
 | `apps/console/src/styles/cli-tools.css`、`models.css`、`unified-quota.css` | 紧凑刷新栏、API 摘要、账号顺位与操作区布局，窄屏不挤出切号入口。 |
 | `test/console-ui-design-system.test.ts` | 回归顶部不重复列 CLI 账号、逐账号额度条仅一次、切号与顺位、冷却和错误原因可见、API 余额及无 API 仍可刷新。 |
-
-## 独立「待你确认」老板清单入口与主包瘦身（2026-12-24，`dd075a8d` → `167780f`）
-
-| 位置 | 职责与边界 |
-|---|---|
+| **独立「待你确认」老板清单入口与主包瘦身（2026-12-24，`dd075a8d` → `167780f`）** | |
 | `apps/console/src/api/pending-inbox-format.ts` | 5 类老板待确认汇聚（`collectOwnerPendingSummary`）、大白话参数与工具标签映射、空态与行动引导文案 |
 | `apps/console/src/components/OwnerPendingPanel.tsx`、`apps/console/src/styles/orca-pending.css` | 老板视角「待你确认」独立清单视图（异常升级、网页接管、对话确认、任务授权/提问、外部结果核实、极简空态与零重排 GPU 点击脉冲聚焦反馈） |
 | `apps/console/src/{App,components/OrcaInspector,components/OrcaSidebar,state/useOrcaWorkbenchLayout,style}.*` | 接入 `pending` 检视分页与 `focusSeq` 聚焦脉冲；`App.tsx` 移除 `pending-inbox-format` 静态导入并按需懒加载 `OrcaTopBar`/`StartupGate`，该波主包由 `499.06 kB` 降至 `490.18 kB` |
 | `test/console-pending-entry.test.ts` | 覆盖 5 类汇聚、空态/有待办渲染、侧栏状态、点击脉冲与零重排红线、主包零静态引入守卫及与 `225b694`/`3aa96199` 联动净化防回归 |
-
-## 界面降噪前置：任务终态过期异常净化与老板摘要纯函数（2026-12-24，`c3df1d91` → `759d3cf`）
-
-| 位置 | 职责与边界 |
-|---|---|
+| **界面降噪前置：任务终态过期异常净化与老板摘要纯函数（2026-12-24，`c3df1d91` → `759d3cf`）** | |
 | `apps/console/src/api/owner-summary.ts` | 老板全局一句话大白话摘要与 5 类待办计数纯函数（`computeOwnerPendingBreakdown`、`buildOwnerHeadlineSummary`），按待确认 → 进行中 → 已暂停 → 已完成 → 就绪优先级输出，未静态打入前端入口主包 |
 | `apps/console/src/api/{supervision-types,supervision-format,host-projection-chat}.ts` | 新增 `isActiveSupervisionIncident` 过滤项目终态或所属任务已 `passed`/`cancelled` 的过期异常（保留 `unknown_effects`），在 `supervision-format.ts` 重导出并接入 `host-projection-chat.ts` 的 `taskStates` 映射，完整保留 `225b694` 自愈分流与 `3aa96199` 裸码过滤 |
 | `test/{console-self-heal-status,console-stale-cards-and-retry-errors}.test.ts` | 覆盖任务终态异常净化、结算事件清除、老板摘要与待办计数、`225b694` `escalateTo` 分流防回退守卫 |
-
-## 工具调用与同类执行步骤默认折叠及展开受控（2026-12-24，`6e4c04cd` → `efd77f5`）
-
-| 位置 | 职责与边界 |
-|---|---|
+| **工具调用与同类执行步骤默认折叠及展开受控（2026-12-24，`6e4c04cd` → `efd77f5`）** | |
 | `apps/console/src/api/step-disclosure.ts` | `normalizeStepLimit` 校验上限，`sliceDisclosureItems` 纯函数计算可见项、总数与隐藏数，默认前 8 条；展开全部不改源数组、不丢项，统一展开/收起文案。 |
 | `apps/console/src/components/ControlledStepList.tsx` | `ControlledStepList` 默认折叠到一行摘要，收起时重置展开全部状态；`BoundedStepItems` 复用限量预览与展开全部/收起切换，支持独立指定上限。 |
 | `apps/console/src/components/ToolTraceBlock.tsx`、`RoleWorklogPanel.tsx` | 工具轨迹保留步数、异常与耗时摘要；成员验收项、硬约束及过往任务按需展开，工作日志内的执行轮次单独预览前 2 轮。 |
 | `apps/console/src/components/DepartmentAgentDetail.tsx`、`RoutinesSection.tsx`、`ClosedCardsHistoryDisclosure.tsx` | 成员最近步骤、定时任务运行记录、已关闭审批/异常历史按需展开；不折叠仍需老板处理的卡片。 |
 | `apps/console/src/styles/motion-and-trace.css`、`orca-settings.css`、`role-worklog.css`、`views.css` | 共享限高滚动、扁平列表、细分隔线与窄屏样式，无布局重排动画。 |
 | `test/console-role-worklog-and-live-progress.test.ts`、`test/console-step-disclosure.test.ts` | 原隔离工作树两处测试收尾：核对摘要、默认不铺开明细、5 处入口、45 步先看 8 步再展开 45/45、脱敏与滚动边界。 |
+
+## 聊天附件统一 50 个 / 50 MB：视频、图片、各类普通文件与超限自动转换（2026-12-24）
+
+| 位置 | 职责与边界 |
+|---|---|
+| `packages/contracts/src/attachments.ts`、`packages/contracts/src/{index,tools-admin}.ts`、`packages/company/src/inbox.ts` | 数量与单件大小唯一来源，定义分类、转换回执、分块与抽帧契约；收件校验只读副本引用、顺序和大小。 |
+| `packages/platform/src/{attachment-transform,import-upload,video-frames,tool-files,business}.ts`、`packages/platform/src/{preview,index}.ts` | 顺序分块、完整性校验、只读预览与清理；图片重编码、视频转码、ZIP 压缩或合包。macOS 转换可调用本机 sips / FFmpeg，抽帧可用本机 FFmpeg；不随包引入二进制，失败不丢原件。 |
+| `apps/desktop/{commands,brief,orchestrator}.ts`、`apps/desktop/src-tauri/src/business.rs`、`scripts/stage-desktop.mjs` | 已认证导入与分块回读、按命令限制传输体积；视觉模型共享图片与关键帧预算，抽帧失败不阻断发送；显式暂存契约和三个平台模块。 |
+| `apps/console/src/api/attachment-media.ts`、同目录 `{types,chat-format,tools-admin-format,agent-chat-merge,host-projection-chat,host-tools-admin,ipc-errors,demo-actions,demo-tools-admin,demo-transport}.ts` | 上传前缩图、渐进读取、并发去重与缓存回收；主对话、直聊和历史保留引用，兼容仅有文件名的旧记录；演示传输与中文提示。 |
+| `apps/console/src/App.tsx`、`apps/console/src/state/{usePhase3Actions,useToolsAdminActions}.ts`、`apps/console/src/components/{ChatMediaContext,ChatAttachmentGallery,ChatMediaLightbox,ChatImageBar,ChatImportPicker,FilePreviewPane,FilesView,ChatMessageQuote,ChatView,ChatComposer,DepartmentAgentChat,DepartmentAgentComposer}.tsx`、`apps/console/src/style.css`、`apps/console/src/styles/attachments.css` | 选择与发送、合包反馈、引用和文件库，画廊先展示 9 张，可展开 50 张、看大图和播放视频。 |
+| `test/{attachments-limits-and-transform,console-attachment-transport,console-attachment-ui,video-preview-and-frames,step1-worktree-and-composer,tools-admin-and-imports}.test.ts`、`business.rs` 内联测试 | 49/50/51 件、单件上限 ±1 字节、混合文件、ZIP 可还原、分块校验、历史画廊、真实视频与失败降级、桥接请求边界。 |
