@@ -3,7 +3,74 @@ use ring::{digest, hmac};
 use serde_json::Value;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+const DEFAULT_INPUT_LIMIT: usize = 2_097_152;
+// Keep the existing signed-response ceiling; it covers read chunks (at most 6 MiB of JSON)
+// and bounded video frame replies without permitting an unbounded read.
 const RESULT_LIMIT: u64 = 32 * 1024 * 1024;
+
+fn requires_verification(kind: &str) -> bool {
+    kind.starts_with("desktop.")
+        || kind.starts_with("permissions.")
+        || kind.starts_with("memory.hindsight.")
+        || matches!(kind,
+            "account.put" | "channel.update" | "channel.models.discover" | "channel.test" | "runtime.quota.refresh"
+            | "channel.failover.set" | "account.cooldown.clear"
+            | "mcp.put" | "mcp.test" | "import.put"
+            | "import.upload.begin" | "import.upload.chunk" | "import.upload.commit"
+            | "import.batch_normalize" | "import.video_frames"
+            | "skills.import.bundle" | "skills.import.zip" | "skills.remove"
+            | "workspace.dir.set" | "department.workspace.set" | "department.update" | "mcp.stdio.put" | "mcp.stdio.remove"
+            | "task.owner.retry" | "incident.owner.resolve"
+            | "routine.put" | "routine.remove" | "routine.run_now"
+            | "voice.config.set" | "voice.speak" | "voice.stop" | "voice.transcribe"
+            | "ext.channels.put" | "ext.channels.remove" | "ext.channels.test" | "ext.channels.send"
+            | "evolution.reflect"
+            | "host.driver.status" | "host.driver.install" | "host.driver.cancel"
+            | "host.driver.uninstall")
+}
+
+fn input_limit(kind: &str) -> usize {
+    match kind {
+        // JSON/Base64 wire envelopes, not business limits. The 50 MB attachment limit
+        // lives in @pios/contracts: 50 MiB encodes to 69,905,068 bytes before JSON framing.
+        "import.put" => 70 * 1024 * 1024,
+        "import.upload.chunk" => 8 * 1024 * 1024, // 4 MiB chunk plus Base64 and JSON overhead.
+        "desktop.files.push" => 18 * 1024 * 1024,
+        "voice.transcribe" => 18 * 1024 * 1024,
+        "skills.import.bundle" | "skills.import.zip" => 16 * 1024 * 1024,
+        _ => DEFAULT_INPUT_LIMIT,
+    }
+}
+
+fn command_timeout(kind: &str) -> Duration {
+    let limit = match kind {
+        "import.put" | "import.upload.commit" | "import.batch_normalize" | "import.video_frames" => 120,
+        "import.upload.begin" | "import.upload.chunk" | "import.read_chunk" => 45,
+        "account.select" => 310,
+        "desktop.control" => 65,
+        "desktop.view" => 15,
+        "desktop.files.list" | "desktop.files.push" | "desktop.files.pull" | "desktop.files.remove" => 45,
+        "desktop.status" | "desktop.start" | "desktop.stop" | "desktop.reset" | "desktop.remove" | "desktop.cancel" |
+        "memory.hindsight.start" | "memory.hindsight.stop" | "memory.hindsight.configure"
+        | "memory.hindsight.cancel" | "memory.hindsight.rebuild" => 180,
+        "runtime.quota.refresh" => 90,
+        "channel.models.discover" | "channel.test" | "cli.probe" | "cli.logout" => 40,
+        "mcp.test" | "host.driver.cancel" | "host.driver.uninstall" => 20,
+        "voice.speak" => 185,
+        "skills.import.bundle" | "skills.import.zip" | "mcp.stdio.test"
+        | "routine.put" | "routine.remove" | "routine.run_now"
+        | "voice.config.set" | "voice.transcribe"
+        | "ext.channels.put" | "ext.channels.remove" | "ext.channels.test" | "ext.channels.send"
+        | "evolution.reflect" => 30,
+        // Takeover can drain a 30s page operation before the 30s handoff. Neither waits on the user.
+        "browser.takeover" => 65,
+        "browser.release" => 35,
+        "events.after" | "stream.after" => 30,
+        "voice.stop" | "segment.rename" | "segment.remove" => 10,
+        _ => 10,
+    };
+    Duration::from_secs(limit)
+}
 
 // Requests and replies are authenticated over their actual wire bytes, not reserialized JSON.
 struct Exchange<'a> {
@@ -68,62 +135,22 @@ impl Bootstrap {
         let p = product();
         self.validate(&p)?;
         let kind = command.get("kind").and_then(Value::as_str).ok_or("bad_request")?;
-        if kind.starts_with("desktop.") || kind.starts_with("permissions.") || kind.starts_with("memory.hindsight.") || matches!(kind, "account.put" | "channel.update" | "channel.models.discover" | "channel.test" | "runtime.quota.refresh"
-            | "channel.failover.set" | "account.cooldown.clear"
-            | "mcp.put" | "mcp.test" | "import.put"
-            | "skills.import.bundle" | "skills.import.zip" | "skills.remove"
-            | "workspace.dir.set" | "department.workspace.set" | "department.update" | "mcp.stdio.put" | "mcp.stdio.remove"
-            | "task.owner.retry" | "incident.owner.resolve"
-            | "routine.put" | "routine.remove" | "routine.run_now"
-            | "voice.config.set" | "voice.speak" | "voice.stop" | "voice.transcribe"
-            | "ext.channels.put" | "ext.channels.remove" | "ext.channels.test" | "ext.channels.send"
-            | "evolution.reflect"
-            | "host.driver.status" | "host.driver.install" | "host.driver.cancel"
-            | "host.driver.uninstall") { self.verify_with_timeout(Duration::from_secs(3))?; }
+        if requires_verification(kind) {
+            self.verify_with_timeout(Duration::from_secs(3))?;
+        }
         let body = serde_json::to_vec(command).map_err(|_| "bad_request")?;
-        let max_input = match kind {
-            "import.put" => 6 * 4_194_304 + 4096,
-            "desktop.files.push" => 18 * 1024 * 1024,
-            "voice.transcribe" => 18 * 1024 * 1024,
-            "skills.import.bundle" | "skills.import.zip" => 16 * 1024 * 1024,
-            _ => 2_097_152,
-        };
-        if body.len() > max_input { return Err("bad_request"); }
+        if body.len() > input_limit(kind) { return Err("bad_request"); }
         let origin = if cfg!(windows) { &p.windows_origin } else { &p.desktop_origin };
         let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| UNAVAILABLE)?.as_millis().to_string();
         let (_, nonce) = p.hello()?;
         let exchange = Exchange { boot: self, product: &p, origin, nonce, stamp };
         let url = format!("http://{}:{}{}", p.host, self.port, p.command_path);
-        let limit = match kind {
-            "account.select" => 310,
-            "desktop.control" => 65,
-            "desktop.view" => 15,
-            "desktop.files.list" | "desktop.files.push" | "desktop.files.pull" | "desktop.files.remove" => 45,
-            "desktop.status" | "desktop.start" | "desktop.stop" | "desktop.reset" | "desktop.remove" | "desktop.cancel" |
-            "memory.hindsight.start" | "memory.hindsight.stop" | "memory.hindsight.configure"
-            | "memory.hindsight.cancel" | "memory.hindsight.rebuild" => 180,
-            "runtime.quota.refresh" => 90,
-            "channel.models.discover" | "channel.test" | "cli.probe" | "cli.logout" => 40,
-            "mcp.test" | "host.driver.cancel" | "host.driver.uninstall" => 20,
-            "voice.speak" => 185,
-            "skills.import.bundle" | "skills.import.zip" | "mcp.stdio.test"
-            | "routine.put" | "routine.remove" | "routine.run_now"
-            | "voice.config.set" | "voice.transcribe"
-            | "ext.channels.put" | "ext.channels.remove" | "ext.channels.test" | "ext.channels.send"
-            | "evolution.reflect" => 30,
-            // Takeover can drain a 30s page operation before the 30s handoff. Neither waits on the user.
-            "browser.takeover" => 65,
-            "browser.release" => 35,
-            "events.after" | "stream.after" => 30,
-            "voice.stop" | "segment.rename" | "segment.remove" => 10,
-            _ => 10,
-        };
-        let client = Client::builder().timeout(Duration::from_secs(limit))
+        let client = Client::builder().timeout(command_timeout(kind))
             .connect_timeout(Duration::from_secs(3)).no_proxy().redirect(Policy::none())
             .retry(reqwest::retry::never())
             .build().map_err(|_| UNAVAILABLE)?;
         let mut request = client.post(url);
-        if body.len() > 2_097_152 {
+        if body.len() > DEFAULT_INPUT_LIMIT {
             let envelope = format!("import.put:{}", body.len());
             request = request.header("X-Pios-Import-Proof", exchange.auth(envelope.as_bytes())?);
         }
@@ -152,6 +179,36 @@ impl Bootstrap {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn attachment_commands_keep_their_transport_policy() {
+        let mib = 1024 * 1024;
+        for (kind, envelope_mib, timeout_secs, verify) in [
+            ("import.put", 70, 120, true),
+            ("import.upload.begin", 2, 45, true),
+            ("import.upload.chunk", 8, 45, true),
+            ("import.upload.commit", 2, 120, true),
+            ("import.batch_normalize", 2, 120, true),
+            ("import.video_frames", 2, 120, true),
+            ("import.read_chunk", 2, 45, false),
+            ("runtime.view", 2, 10, false),
+        ] {
+            assert_eq!(input_limit(kind), envelope_mib * mib, "{kind}");
+            assert_eq!(command_timeout(kind), Duration::from_secs(timeout_secs), "{kind}");
+            assert_eq!(requires_verification(kind), verify, "{kind}");
+        }
+    }
+
+    #[test]
+    fn base64_attachment_payloads_fit_with_json_overhead() {
+        // Test wire byte counts, not decoded attachment limits (owned by @pios/contracts).
+        let import_put_base64 = 69_905_068;
+        let chunk_base64 = (4_usize * 1024 * 1024).div_ceil(3) * 4;
+        let json_overhead = 4096;
+        assert!(import_put_base64 + json_overhead <= input_limit("import.put"));
+        assert!(chunk_base64 + json_overhead <= input_limit("import.upload.chunk"));
+        assert!(chunk_base64 + json_overhead > input_limit("import.upload.begin"));
+    }
 
     #[test]
     fn dispatch_only_reports_unsent_before_the_http_handoff() {
