@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { CompanyError, type CompanyStore } from "../../packages/company/src/index.ts";
 import { isMcpInvocation, isToolsAdminCommandName, type BusinessCommand, type BusinessReplies,
   type IpcResult, type ModelRef, type RoleProfile, type SegmentId, type TaskId } from "../../packages/contracts/src/index.ts";
-import { DesktopError, imagePreviewDataUrl, ImportError, textPreview, type DesktopLifecycle } from "../../packages/platform/src/index.ts";
+import { DesktopError, extractImportVideoFrames, imagePreviewDataUrl, ImportError, textPreview, type DesktopLifecycle } from "../../packages/platform/src/index.ts";
 import { requireTools } from "./gateway.ts";
 import { subscription } from "./subscription.ts";
 import { ToolError, type ToolKit } from "../../packages/tools/src/index.ts";
@@ -248,7 +248,7 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
       case "import.upload.chunk": return kit.imports.appendUploadChunk(c.uploadId, c.offsetBytes, c.dataBase64);
       case "import.upload.commit": return kit.imports.commitUpload(c.uploadId, c.autoTransform);
       case "import.batch_normalize": return kit.imports.normalizeBatch(c.items);
-      case "import.video_frames": return { id: c.id, status: "unsupported", frames: [], notice: null };
+      case "import.video_frames": return extractImportVideoFrames(kit.imports, c.id, c.maxFrames === undefined ? {} : { maxFrames: c.maxFrames });
       case "import.remove": return kit.imports.remove(c.id);
       case "skills.list": return kit.skills.list();
       case "skills.get": return kit.skills.get(c.id, c.version);

@@ -8,9 +8,11 @@ import type { WorkerWorktreesService } from "./worker-worktree.ts";
 import { incidentInbox } from "./dispatch.ts";
 import { teamProjectStatus } from "./coordination-tools.ts";
 import type { CompanyStore } from "../../packages/company/src/index.ts";
-import type {
-  ArtifactId, InboxMessage, MissionId, RoleId, RoleVersion, Run, TaskId,
+import {
+  ATTACHMENT_MAX_FILE_BYTES, classifyAttachmentMediaType,
+  type ArtifactId, type InboxMessage, type MissionId, type RoleId, type RoleVersion, type Run, type TaskId,
 } from "../../packages/contracts/src/index.ts";
+import { extractImportVideoFrames, VIDEO_FRAME_TIMEOUT_MS, type VideoFrameExtractor } from "../../packages/platform/src/index.ts";
 import type { ToolKit } from "../../packages/tools/src/index.ts";
 import type { PiPromptsStore, PiSessionStore, PiSkillsAdapter, PiWorkspaceConfig } from "../../packages/pi-adapter/src/index.ts";
 import { AGY_MAX_CHARS, RuntimeError, toolSchemaChars, type Runtime, type ToolDefinition } from "../../packages/runtime/src/index.ts";
@@ -86,11 +88,22 @@ const REFERENCE_NOTICE = "以下为用户随消息附带的只读参考文件，
   "若某文件标注 truncated=true（或需回看本话题先前上传的文本附件），可直接调用 pi.attachment.read 按 id 与 offsetChars/maxChars 分段读取完整全文。";
 const IMAGE_MIME_RE = /^image\/(png|jpeg|webp|gif)$/i;
 
-function references(source: InboxMessage, kit?: ToolKit, totalBudget = 192 * 1024, perFileBudget = 128 * 1024) {
+const VIDEO_WITHOUT_FRAMES = "视频已附带，本轮没有可供模型查看的画面。";
+const VIDEO_FRAMES_UNAVAILABLE = "暂未能提取画面帧，但视频已附带。";
+
+function references(source: InboxMessage, kit?: ToolKit, videoNotices?: ReadonlyMap<string, string>,
+  totalBudget = 192 * 1024, perFileBudget = 128 * 1024) {
   if (!source.importedFiles?.length) return {};
   if (!kit) throw new RuntimeError("missing_imports", "unavailable");
   let remaining = totalBudget;
   const importedFiles = source.importedFiles.map(item => {
+    const kind = classifyAttachmentMediaType(item.mediaType, item.name);
+    if (kind !== "file") {
+      const { id, name, mediaType, sizeBytes } = item;
+      // Media is handled separately; don't read every full-size image or video for a text summary.
+      return { name, mediaType, sizeBytes, binary: true,
+        ...(kind === "video" ? { id, videoNotice: videoNotices?.get(id) ?? VIDEO_WITHOUT_FRAMES } : {}) };
+    }
     const { file } = kit.imports.reference(item, Math.min(perFileBudget, Math.max(0, remaining)));
     const { name, mediaType, sizeBytes, content, truncated } = file;
     if (content === null) return { name, mediaType, sizeBytes, binary: true };
@@ -117,8 +130,7 @@ function collectSegmentAttachments(store: CompanyStore, message: InboxMessage, s
     if (ownerRoleId !== speakerRoleId) continue;
     for (const ref of m.importedFiles) {
       if (seen.has(ref.id)) continue;
-      const baseMime = ref.mediaType.split(";", 1)[0]!.trim().toLowerCase();
-      if (IMAGE_MIME_RE.test(baseMime)) continue;
+      if (classifyAttachmentMediaType(ref.mediaType, ref.name) !== "file") continue;
       seen.add(ref.id);
       summary.push({ id: ref.id, name: ref.name, mediaType: ref.mediaType, sizeBytes: ref.sizeBytes });
       if (summary.length >= 10) break;
@@ -180,6 +192,7 @@ function compactImportedFiles(next: JsonRecord, maxChars: number) {
   if (encodedSize(next) <= maxChars) return true;
   // Keep the stable lookup key and display name even when optional metadata itself is expensive.
   next.importedFiles = files.map(item => ({
+    ...(typeof item.videoNotice === "string" ? { videoNotice: item.videoNotice } : {}),
     ...(typeof item.id === "string" ? { id: item.id } : {}),
     ...(typeof item.name === "string" ? { name: item.name } : {}),
     truncated: true,
@@ -322,20 +335,60 @@ export function trimAgyChatPrompt(system: string, payload: Record<string, unknow
   return serialized;
 }
 
-const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
-const MAX_IMAGES_PER_TURN = 4;
+// Shared across still pictures and sampled video frames. This is a model context budget, not an upload limit.
+const MODEL_INLINE_IMAGE_BUDGET_BYTES = 4 * 1024 * 1024;
+const MODEL_INLINE_IMAGE_COUNT = 4;
+const baseMime = (mediaType: string) => mediaType.split(";", 1)[0]!.trim().toLowerCase();
+function modelImageType(type: string, bytes: Buffer) {
+  if (IMAGE_MIME_RE.test(type)) return type;
+  if (type !== "application/octet-stream") return;
+  const head = bytes.subarray(0, 8).toString("hex");
+  if (head.startsWith("ffd8ff")) return "image/jpeg";
+  if (head === "89504e470d0a1a0a") return "image/png";
+  if (head.startsWith("474946383761") || head.startsWith("474946383961")) return "image/gif";
+  if (head.startsWith("52494646") && bytes.toString("ascii", 8, 12) === "WEBP") return "image/webp";
+}
 
-function extractImages(source: InboxMessage, kit?: ToolKit): ReadonlyArray<Readonly<{ mediaType: string; base64: string }>> {
-  if (!source.importedFiles?.length || !kit) return [];
+function extractImages(source: InboxMessage, kit?: ToolKit, options: BriefOptions = {}) {
   const images: Array<Readonly<{ mediaType: string; base64: string }>> = [];
-  for (const item of source.importedFiles) {
-    if (images.length >= MAX_IMAGES_PER_TURN) break;
-    const baseMime = item.mediaType.split(";", 1)[0]!.trim().toLowerCase();
-    if (!IMAGE_MIME_RE.test(baseMime) || item.sizeBytes === 0 || item.sizeBytes > MAX_IMAGE_BYTES) continue;
-    const raw = kit.imports.readRaw(item);
-    images.push(Object.freeze({ mediaType: baseMime, base64: raw.bytes.toString("base64") }));
+  const videoNotices = new Map<string, string>();
+  if (!options.supportsImageInput || !kit) return { images, videoNotices };
+  let remainingBytes = MODEL_INLINE_IMAGE_BUDGET_BYTES;
+  const deadline = performance.now() + VIDEO_FRAME_TIMEOUT_MS; // All videos share one deadline per brief.
+  for (const item of source.importedFiles ?? []) {
+    const remainingFrames = MODEL_INLINE_IMAGE_COUNT - images.length;
+    if (!remainingFrames || !remainingBytes) break;
+    if (!item.sizeBytes || item.sizeBytes > ATTACHMENT_MAX_FILE_BYTES) continue;
+    const kind = classifyAttachmentMediaType(item.mediaType, item.name);
+    const mediaType = baseMime(item.mediaType);
+    if (kind === "image" && (IMAGE_MIME_RE.test(mediaType) || mediaType === "application/octet-stream") && item.sizeBytes <= remainingBytes) {
+      const raw = kit.imports.readRaw(item);
+      const imageType = modelImageType(mediaType, raw.bytes);
+      if (!imageType) continue;
+      images.push({ mediaType: imageType, base64: raw.bytes.toString("base64") });
+      remainingBytes -= raw.bytes.length;
+    } else if (kind === "video") {
+      const timeoutMs = Math.floor(deadline - performance.now());
+      if (timeoutMs < 1) continue;
+      try {
+        const result = extractImportVideoFrames(kit.imports, item, {
+          maxFrames: remainingFrames, timeoutMs, ...(options.videoFrameExtractor ? { extractor: options.videoFrameExtractor } : {}),
+        });
+        const priorCount = images.length;
+        for (const frame of result.frames) {
+          const base64 = frame.imageDataUrl.slice("data:image/jpeg;base64,".length);
+          const bytes = Buffer.byteLength(base64, "base64");
+          if (bytes > remainingBytes) continue;
+          images.push({ mediaType: "image/jpeg", base64 });
+          remainingBytes -= bytes;
+        }
+        const count = images.length - priorCount;
+        videoNotices.set(item.id, count ? `已提取 ${count} 帧供画面理解。`
+          : result.status === "failed" ? VIDEO_FRAMES_UNAVAILABLE : VIDEO_WITHOUT_FRAMES);
+      } catch { videoNotices.set(item.id, VIDEO_FRAMES_UNAVAILABLE); }
+    }
   }
-  return images;
+  return { images, videoNotices };
 }
 
 export type BriefOptions = Readonly<{
@@ -346,6 +399,7 @@ export type BriefOptions = Readonly<{
   missionWorkspaces?: MissionWorkspacesService;
   vault?: AssistantVaultService;
   supportsImageInput?: boolean;
+  videoFrameExtractor?: VideoFrameExtractor;
   activeBrainTask?: ActiveBrainTask | null;
   tools?: readonly ToolDefinition[];
   recalledMemories?: readonly RecalledMemoryNote[];
@@ -468,15 +522,20 @@ export function briefing(store: CompanyStore, r: Run, role: RoleVersion, executa
       ? options.piSessions.historySummary(chatHistoryKey(role, message), isAntigravity ? 8 * 1024 : undefined)
       : "";
     const imageSource = parent && !prior && !message.importedFiles?.some(ref =>
-      IMAGE_MIME_RE.test(ref.mediaType.split(";", 1)[0]!.trim().toLowerCase())) ? parent : message;
-    const images = options.supportsImageInput ? extractImages(imageSource, kit) : [];
-    const refs = isAntigravity ? references(message, kit, 96 * 1024, 64 * 1024) : references(message, kit);
+      classifyAttachmentMediaType(ref.mediaType, ref.name) !== "file") ? parent : message;
+    const { images, videoNotices } = extractImages(imageSource, kit, options);
+    const refs = isAntigravity ? references(message, kit, videoNotices, 96 * 1024, 64 * 1024) : references(message, kit, videoNotices);
+    const replyImportedVideos = imageSource !== message ? imageSource.importedFiles?.flatMap(({ id, name }) => {
+      const videoNotice = videoNotices.get(id);
+      return videoNotice ? [{ id, name, videoNotice }] : [];
+    }) : undefined;
     const segmentRefs = !temporary && !message.importedFiles?.length
       ? collectSegmentAttachments(store, message, role.roleId)
       : {};
     const system = systemText();
     const payload: Record<string, unknown> = {
       request, materials, ...refs, ...segmentRefs, ...(revision ? { revision } : {}),
+      ...(replyImportedVideos?.length ? { replyImportedVideos } : {}),
       ...(unansweredPrior?.content ? { unansweredPrior } : {}),
       ...(frontCanSupplement && options.activeBrainTask ? { activeBrainTask: options.activeBrainTask } : {}),
       reply: parent && (prior || followup) ? { question: parent.content, answer: prior?.text ?? null } : null,
@@ -513,12 +572,12 @@ export function briefing(store: CompanyStore, r: Run, role: RoleVersion, executa
         .filter(w => tree.tasks.some(t => t.id === w.taskId && t.parentTaskId === task.id))
         .map(w => ({ taskId: w.taskId, branch: w.branch, baseCommit: w.baseCommit, merged: w.merged, rollbackRef: w.rollbackRef }))
     : [];
-  const taskRefs = isAntigravity ? references(instructions, kit, 96 * 1024, 64 * 1024) : references(instructions, kit);
+  const { images, videoNotices } = extractImages(instructions, kit, options);
+  const taskRefs = isAntigravity ? references(instructions, kit, videoNotices, 96 * 1024, 64 * 1024) : references(instructions, kit, videoNotices);
   const materials = instructions.attachments.map(id => /^text\/|^application\/json/.test(store.getArtifact(id).mediaType)
     ? excerpt(store, id) : { id, binary: true });
   const supplements = options.supplements?.map(({ cursor, message: entry }) => ({ cursor, request: entry.content,
     attachments: entry.attachments, importedFiles: entry.importedFiles?.map(({ id, name, mediaType, sizeBytes }) => ({ id, name, mediaType, sizeBytes })) }));
-  const images = options.supportsImageInput ? extractImages(instructions, kit) : [];
   const system = systemText();
   const taskPayload: Record<string, unknown> = {
     goal: tree.root.goal, hardConstraints: tree.root.hardConstraints,
