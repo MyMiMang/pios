@@ -62,6 +62,14 @@ export function createHostToolsAdmin(deps: {
     return state.hostDriverStatus ?? next;
   }
 
+  async function projectImportedFile(item: ImportedFileSummary): Promise<ConsoleProjection> {
+    try {
+      state.importedFiles = await deps.callBusiness({ kind: "import.list" }, "file_import");
+    } catch { /* The write already succeeded; never ask the user to upload it again. */ }
+    if (!state.importedFiles.some(f => f.id === item.id)) state.importedFiles = [item, ...state.importedFiles];
+    return deps.buildProjection();
+  }
+
   async function hydrateAlways(force = false): Promise<void> {
     const currentNow = nowFn();
     const shouldFetchLowFreq = force || lowFreqDirty || lastLowFreqAt === 0 || (currentNow - lastLowFreqAt >= ttlMs);
@@ -120,13 +128,7 @@ export function createHostToolsAdmin(deps: {
     },
     async putImport(input: ImportInput): Promise<{ readonly item: ImportedFileSummary; readonly projection: ConsoleProjection }> {
       const item = await deps.callBusiness({ kind: "import.put", ...input }, "file_import");
-      try {
-        state.importedFiles = await deps.callBusiness({ kind: "import.list" }, "file_import");
-      } catch {
-        state.importedFiles = [item, ...state.importedFiles.filter(f => f.id !== item.id)];
-      }
-      const projection = deps.isInitialized() ? await deps.syncAll() : deps.buildProjection();
-      return { item, projection };
+      return { item, projection: await projectImportedFile(item) };
     },
     async listImports(): Promise<readonly ImportedFileSummary[]> {
       state.importedFiles = await deps.callBusiness({ kind: "import.list" }, "file_import");
@@ -184,13 +186,7 @@ export function createHostToolsAdmin(deps: {
         "file_import",
       );
       if (!reply.ok) return { reply };
-      try {
-        state.importedFiles = await deps.callBusiness({ kind: "import.list" }, "file_import");
-      } catch {
-        state.importedFiles = [reply.file, ...state.importedFiles.filter(f => f.id !== reply.file.id)];
-      }
-      const projection = deps.isInitialized() ? await deps.syncAll() : deps.buildProjection();
-      return { reply, projection };
+      return { reply, projection: await projectImportedFile(reply.file) };
     },
     async normalizeImportBatch(items: readonly ImportedFileRef[]): Promise<ImportBatchNormalizeReply> {
       const reply = await deps.callBusiness({ kind: "import.batch_normalize", items }, "file_import");

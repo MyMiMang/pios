@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { ATTACHMENT_MAX_COUNT, ATTACHMENT_MAX_FILE_BYTES, formatAttachmentBytes } from "@pios/contracts";
 import type {
   ArtifactId, ArtifactPreview, BrowserLiveFrame, BrowserTarget, DepartmentId, HostDriverStatus,
   ImportBatchNormalizeReply, ImportedFileChunk, ImportedFileRef, ImportedFileSummary, McpProbe, McpToolBinding,
   RoleId, RoleProfile, RunId, TextPreview, ToolCapabilities, ToolSwitches, VideoFramesResult,
 } from "@pios/contracts";
-import { uploadLocalFile } from "../api/attachment-media.ts";
 import { formatHostDriverInlineError, isConsoleApiError, persistentFailureCode } from "../api/ipc-errors.ts";
 import type {
   ProvisionDepartmentInput, ProvisionDepartmentResult,
@@ -304,6 +304,7 @@ export function useToolsAdminActions({
     if (!transport) { showToast("当前环境暂不支持导入文件"); return null; }
     setBusyKey("import-put");
     try {
+      const { uploadLocalFile } = await import("../api/attachment-media.ts");
       const res = await uploadLocalFile(file, transport);
       if (!res.ok) { showToast(res.message); return null; }
       if (res.projection) setData(res.projection);
@@ -325,14 +326,24 @@ export function useToolsAdminActions({
   }, [transport, handleApiError]);
 
   const normalizeImportBatch = useCallback(async (items: readonly ImportedFileRef[]): Promise<ImportBatchNormalizeReply | null> => {
-    if (!transport?.normalizeImportBatch) return { ok: true, items };
+    if (!transport?.normalizeImportBatch && items.length <= ATTACHMENT_MAX_COUNT) return { ok: true, items };
+    const bytes = items.reduce((sum, f) => sum + f.sizeBytes, 0);
+    const failure = `这次有 ${items.length} 个附件，共 ${formatAttachmentBytes(bytes)}，没能自动打包。` +
+      `每条最多发 ${ATTACHMENT_MAX_COUNT} 个，单个不超过 ${formatAttachmentBytes(ATTACHMENT_MAX_FILE_BYTES)}，请分几条发送。`;
     try {
-      const res = await transport.normalizeImportBatch(items);
-      if (!res.ok) showToast(res.message);
-      else if (res.transform?.notice) showToast(res.transform.notice);
+      const res = await transport?.normalizeImportBatch?.(items);
+      if (!res?.ok || res.items.length > ATTACHMENT_MAX_COUNT || (!res.items.length && items.length) ||
+          res.items.some(f => f.sizeBytes > ATTACHMENT_MAX_FILE_BYTES)) {
+        showToast(failure);
+        return res && !res.ok ? { ...res, message: failure } : null;
+      }
+      if (res.transform?.transformed || res.items.length !== items.length) {
+        const after = res.items.reduce((sum, f) => sum + f.sizeBytes, 0);
+        showToast(`已自动打包，原来 ${items.length} 个附件（${formatAttachmentBytes(bytes)}），现在 ${res.items.length} 个（${formatAttachmentBytes(after)}）。`);
+      }
       return res;
-    } catch (err) { await handleApiError(err); return null; }
-  }, [transport, showToast, handleApiError]);
+    } catch { showToast(failure); return null; }
+  }, [transport, showToast]);
 
   const readVideoFrames = useCallback(async (id: string, maxFrames?: number): Promise<VideoFramesResult | null> => {
     if (!transport?.readVideoFrames) return null;

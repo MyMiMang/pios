@@ -1,12 +1,11 @@
 import {
   ATTACHMENT_MAX_FILE_BYTES,
   ATTACHMENT_MAX_RAW_UPLOAD_BYTES,
-  classifyAttachmentMediaType,
   formatAttachmentBytes,
   validPort,
 } from "@pios/contracts";
 import type {
-  AttachmentTransformInfo, EngineCapability, ImportedFileRef, ImportedFileSummary, ImportInput,
+  EngineCapability, ImportedFileRef, ImportedFileSummary, ImportInput,
   InstallProgress, McpToolBinding,
 } from "@pios/contracts";
 
@@ -132,9 +131,9 @@ export function inferSafeMimeType(fileName: string, browserType: string): string
   const dot = baseName.lastIndexOf(".");
   if (dot > 0 && dot < baseName.length - 1) {
     const ext = baseName.slice(dot + 1);
-    if (EXT_MIME_MAP[ext]) return EXT_MIME_MAP[ext];
+    if (Object.hasOwn(EXT_MIME_MAP, ext)) return EXT_MIME_MAP[ext]!;
   }
-  return cleanBrowser === "application/octet-stream" ? cleanBrowser : "application/octet-stream";
+  return "application/octet-stream";
 }
 
 export function sanitizeImportFileName(rawName: string): string | null {
@@ -147,42 +146,18 @@ export function sanitizeImportFileName(rawName: string): string | null {
 }
 
 export function bytesToBase64(bytes: Uint8Array): string {
+  const modern: Uint8Array & { toBase64?: () => string } = bytes;
+  if (modern.toBase64) return modern.toBase64();
   const chunks: string[] = [];
-  const step = 0x8000;
-  for (let i = 0; i < bytes.length; i += step) {
-    const slice = bytes.subarray(i, Math.min(i + step, bytes.length));
-    let bin = "";
-    for (let j = 0; j < slice.length; j += 1) {
-      bin += String.fromCharCode(slice[j]!);
-    }
-    chunks.push(bin);
+  for (let i = 0; i < bytes.length; i += 0x4000) {
+    chunks.push(String.fromCharCode(...bytes.subarray(i, i + 0x4000)));
   }
   return btoa(chunks.join(""));
 }
 
-export function buildAttachmentTransformInfo(
-  name: string,
-  mediaType: string,
-  origBytes: number,
-  finalBytes: number,
-): { readonly finalName: string; readonly finalMediaType: string; readonly transform: AttachmentTransformInfo } {
-  const cat = classifyAttachmentMediaType(mediaType, name);
-  const strategy = cat === "image" ? "image_reencode" : cat === "video" ? "video_transcode" : "archive_compress";
-  const finalName = cat === "file" && !name.endsWith(".gz") ? `${name}.gz` : name;
-  const finalMediaType = cat === "file" ? "application/gzip" : mediaType;
-  const notice = cat === "image"
-    ? `已自动将图片「${name}」从 ${formatAttachmentBytes(origBytes)} 压缩至 ${formatAttachmentBytes(finalBytes)}，现在可以正常发送和查看。`
-    : cat === "video"
-      ? `已自动将视频「${name}」从 ${formatAttachmentBytes(origBytes)} 转码压缩至 ${formatAttachmentBytes(finalBytes)}，现在可以正常发送和播放。`
-      : `已自动将文件「${name}」从 ${formatAttachmentBytes(origBytes)} 压缩打包为「${finalName}」（${formatAttachmentBytes(finalBytes)}），现在可以正常发送。`;
-  return {
-    finalName,
-    finalMediaType,
-    transform: { transformed: true, strategy, originalName: name, originalBytes: origBytes, finalBytes, notice },
-  };
-}
-
 export function base64ToBytes(base64: string): Uint8Array<ArrayBuffer> {
+  const modern: typeof Uint8Array & { fromBase64?: (input: string) => Uint8Array<ArrayBuffer> } = Uint8Array;
+  if (modern.fromBase64) return modern.fromBase64(base64);
   const clean = base64.replace(/\s+/g, "");
   if (!clean) return new Uint8Array(0);
   const bin = atob(clean);
@@ -193,6 +168,15 @@ export function base64ToBytes(base64: string): Uint8Array<ArrayBuffer> {
   return out;
 }
 
+export function formatOversizedAttachmentMessage(name: string, sizeBytes: number): string {
+  const current = formatAttachmentBytes(sizeBytes);
+  const limit = formatAttachmentBytes(ATTACHMENT_MAX_FILE_BYTES);
+  const why = sizeBytes > ATTACHMENT_MAX_RAW_UPLOAD_BYTES
+    ? `超过了自动压缩能处理的大小（${formatAttachmentBytes(ATTACHMENT_MAX_RAW_UPLOAD_BYTES)}）`
+    : "这次没能自动压缩到上限以内";
+  return `「${name}」有 ${current}，单个文件上限是 ${limit}。${why}，请先在本机压缩、裁剪或拆分后再发送。`;
+}
+
 export async function readLocalFileForImport(
   file: File,
 ): Promise<{ readonly ok: true; readonly input: ImportInput } | { readonly ok: false; readonly error: string }> {
@@ -201,38 +185,23 @@ export async function readLocalFileForImport(
     return { ok: false, error: "文件名不合规（不能以点开头或含特殊路径符号），请重命名后再导入。" };
   }
   if (file.size > ATTACHMENT_MAX_RAW_UPLOAD_BYTES) {
-    const cur = formatAttachmentBytes(file.size);
-    const limit = formatAttachmentBytes(ATTACHMENT_MAX_FILE_BYTES);
-    const maxRaw = formatAttachmentBytes(ATTACHMENT_MAX_RAW_UPLOAD_BYTES);
-    return {
-      ok: false,
-      error: `文件「${name}」当前为 ${cur}，超过单文件上限（${limit}）及系统自动压缩可受理上限（${maxRaw}），请先在本机压缩或拆分后再发送。`,
-    };
+    return { ok: false, error: formatOversizedAttachmentMessage(name, file.size) };
   }
   const mediaType = inferSafeMimeType(name, file.type);
-  const buffer = await file.arrayBuffer();
-  const bytes = new Uint8Array(buffer);
-  if (bytes.byteLength > ATTACHMENT_MAX_RAW_UPLOAD_BYTES) {
-    const cur = formatAttachmentBytes(bytes.byteLength);
-    const limit = formatAttachmentBytes(ATTACHMENT_MAX_FILE_BYTES);
-    const maxRaw = formatAttachmentBytes(ATTACHMENT_MAX_RAW_UPLOAD_BYTES);
-    return {
-      ok: false,
-      error: `文件「${name}」当前为 ${cur}，超过单文件上限（${limit}）及系统自动压缩可受理上限（${maxRaw}），请先在本机压缩或拆分后再发送。`,
-    };
-  }
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  if (bytes.byteLength !== file.size) return { ok: false, error: "文件没有读完整，请重新选择。" };
 
   if (TEXT_MIME_RE.test(mediaType)) {
     try {
-      const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-      return { ok: true, input: { name, mediaType, encoding: "utf8", data: text, autoTransform: true } };
+      const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+      return { ok: true, input: { name, mediaType, encoding: "utf8", data: text } };
     } catch {
       // Fall back to base64 if bytes are not valid UTF-8.
     }
   }
   return {
     ok: true,
-    input: { name, mediaType, encoding: "base64", data: bytesToBase64(bytes), autoTransform: true },
+    input: { name, mediaType, encoding: "base64", data: bytesToBase64(bytes) },
   };
 }
 

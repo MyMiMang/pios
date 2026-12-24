@@ -1,6 +1,6 @@
 import {
-  ATTACHMENT_CHUNK_BYTES, ATTACHMENT_LIBRARY_MAX_ITEMS, ATTACHMENT_MAX_COUNT, ATTACHMENT_MAX_FILE_BYTES,
-  ATTACHMENT_MAX_RAW_UPLOAD_BYTES, classifyAttachmentMediaType,
+  ATTACHMENT_CHUNK_BYTES, ATTACHMENT_LIBRARY_MAX_ITEMS, ATTACHMENT_MAX_FILE_BYTES,
+  ATTACHMENT_MAX_RAW_UPLOAD_BYTES, classifyAttachmentMediaType, formatAttachmentBytes,
 } from "@pios/contracts";
 import type {
   ArtifactId, ArtifactPreview, AttachmentTransformInfo, DepartmentId, DepartmentView, HostDriverStatus,
@@ -9,13 +9,13 @@ import type {
   McpToolBinding, PiSkillCatalog, RoleId, RoleProfile, RoleView, SkillImportInput, SkillImportResult,
   SkillSummary, SkillVersion, TextPreview, ToolCapabilities, VersionId, VideoFramesResult,
 } from "@pios/contracts";
-import { formatOversizedAttachmentMessage } from "./attachment-media.ts";
+import { gzipDemoFile, normalizeDemoBatch } from "./demo-actions.ts";
 import { demoNetworkFailureActive } from "./demo-flags.ts";
 import { createInitialDemoToolsAdmin, pseudoSha256 } from "./demo-tools-admin-seed.ts";
 import { ConsoleApiError } from "./ipc-errors.ts";
 import { buildDemoSkillCatalog, normalizeDemoSkillImport } from "./skill-catalog-helpers.ts";
 import {
-  base64ToBytes, buildAttachmentTransformInfo, bytesToBase64, isSafeServiceAddress, isValidLoopbackEndpoint,
+  base64ToBytes, formatOversizedAttachmentMessage, bytesToBase64, isSafeServiceAddress, isValidLoopbackEndpoint,
   isValidMcpSlug, isValidMcpToken, isValidSkillId,
 } from "./tools-admin-format.ts";
 import type { ConsoleProjection } from "./types.ts";
@@ -79,40 +79,40 @@ export function createDemoToolsAdmin(deps: {
       : new TextEncoder().encode(stored);
   }
 
-  function commitDemoBytes(
-    name: string, mediaType: string, rawBytes: Uint8Array<ArrayBuffer>, isText: boolean, declaredBytes: number, autoTransform: boolean,
-  ): { readonly reply: ImportUploadCommitReply; readonly projection?: ConsoleProjection } {
+  function saveDemoFile(
+    name: string, mediaType: string, bytes: Uint8Array<ArrayBuffer>, isText: boolean, transform?: AttachmentTransformInfo,
+  ): ImportedFileSummary {
     const st = deps.get();
     if (st.importedFiles.length >= ATTACHMENT_LIBRARY_MAX_ITEMS) throw new ConsoleApiError("conflict", "file_import");
-    const origBytes = Math.max(rawBytes.byteLength, declaredBytes);
-    if (origBytes > ATTACHMENT_MAX_RAW_UPLOAD_BYTES || (origBytes > ATTACHMENT_MAX_FILE_BYTES && !autoTransform)) {
-      return { reply: { ok: false, reason: "file_too_large", originalBytes: origBytes, limitBytes: ATTACHMENT_MAX_FILE_BYTES, message: formatOversizedAttachmentMessage(name, origBytes) } };
-    }
-    let finalName = name;
-    let finalMediaType = mediaType;
-    let storedBytes = rawBytes;
-    let transform: AttachmentTransformInfo | undefined;
-    if (origBytes > ATTACHMENT_MAX_FILE_BYTES) {
-      storedBytes = rawBytes.byteLength > ATTACHMENT_MAX_FILE_BYTES ? rawBytes.slice(0, 65_536) : (rawBytes.byteLength > 0 ? rawBytes : new TextEncoder().encode("transformed"));
-      const built = buildAttachmentTransformInfo(name, mediaType, origBytes, Math.min(Math.max(storedBytes.byteLength, 1), ATTACHMENT_MAX_FILE_BYTES));
-      finalName = built.finalName;
-      finalMediaType = built.finalMediaType;
-      transform = built.transform;
-    }
     const id = deps.nextId("imp");
-    const finalIsText = isText && !transform;
     const item: ImportedFileSummary = {
-      id, name: finalName, mediaType: finalMediaType, sizeBytes: storedBytes.byteLength,
-      sha256: pseudoSha256(`${id}:${finalName}:${storedBytes.byteLength}`), isText: finalIsText, createdAt: Date.now(),
-      ...(transform ? { transform } : {}),
+      id, name, mediaType, sizeBytes: bytes.byteLength, sha256: pseudoSha256(`${id}:${name}:${bytes.byteLength}`),
+      isText, createdAt: Date.now(), ...(transform ? { transform } : {}),
     };
-    importBytes[id] = storedBytes;
-    importBodies[id] = finalIsText
-      ? new TextDecoder("utf-8").decode(storedBytes)
-      : (finalMediaType.startsWith("image/") && storedBytes.byteLength <= ATTACHMENT_CHUNK_BYTES ? `data:${finalMediaType};base64,${bytesToBase64(storedBytes)}` : null);
-    const next: ConsoleProjection = { ...st, importedFiles: [item, ...st.importedFiles] };
-    deps.set(next);
-    return { reply: { ok: true, file: item }, projection: next };
+    importBytes[id] = bytes;
+    importBodies[id] = isText ? new TextDecoder().decode(bytes.subarray(0, 65536))
+      : (mediaType.startsWith("image/") && bytes.length <= ATTACHMENT_CHUNK_BYTES ? `data:${mediaType};base64,${bytesToBase64(bytes)}` : null);
+    deps.set({ ...st, importedFiles: [item, ...st.importedFiles] });
+    return item;
+  }
+
+  async function commitDemoBytes(
+    name: string, mediaType: string, bytes: Uint8Array<ArrayBuffer>, isText: boolean, autoTransform: boolean,
+  ): Promise<{ readonly reply: ImportUploadCommitReply; readonly projection?: ConsoleProjection }> {
+    const originalBytes = bytes.length;
+    let file: ImportedFileSummary;
+    if (originalBytes > ATTACHMENT_MAX_FILE_BYTES) {
+      const data = autoTransform && originalBytes <= ATTACHMENT_MAX_RAW_UPLOAD_BYTES ? await gzipDemoFile(bytes).catch(() => null) : null;
+      if (!data || data.length > ATTACHMENT_MAX_FILE_BYTES) return { reply: {
+        ok: false, reason: "file_too_large", originalBytes, limitBytes: ATTACHMENT_MAX_FILE_BYTES,
+        message: formatOversizedAttachmentMessage(name, originalBytes),
+      } };
+      file = saveDemoFile(`${name}.gz`, "application/gzip", data, false, {
+        transformed: true, strategy: "archive_compress", originalName: name, originalBytes, finalBytes: data.length,
+        notice: `已把「${name}」从 ${formatAttachmentBytes(originalBytes)} 压缩到 ${formatAttachmentBytes(data.length)}，解压后即可打开。`,
+      });
+    } else file = saveDemoFile(name, mediaType, bytes, isText);
+    return { reply: { ok: true, file }, projection: deps.get() };
   }
 
   return {
@@ -200,7 +200,7 @@ export function createDemoToolsAdmin(deps: {
       async putImport(input: ImportInput) {
         const isText = input.encoding === "utf8";
         const rawBytes = isText ? new TextEncoder().encode(input.data) : base64ToBytes(input.data);
-        const committed = commitDemoBytes(input.name, input.mediaType, rawBytes, isText, rawBytes.byteLength, input.autoTransform !== false);
+        const committed = await commitDemoBytes(input.name, input.mediaType, rawBytes, isText, input.autoTransform !== false);
         if (!committed.reply.ok || !committed.projection) throw new ConsoleApiError("bad_request", "file_import");
         return { item: committed.reply.file, projection: committed.projection };
       },
@@ -212,7 +212,7 @@ export function createDemoToolsAdmin(deps: {
         if (!item.isText && stored?.startsWith("data:image/")) {
           return { ...item, content: null, truncated: false, imageDataUrl: stored };
         }
-        return { ...item, content: item.isText ? (stored ?? "") : null, truncated: false };
+        return { ...item, content: item.isText ? (stored ?? "") : null, truncated: item.isText && item.sizeBytes > 65536 };
       },
       async readImportChunk(id: string, offsetBytes = 0, maxBytes = ATTACHMENT_CHUNK_BYTES): Promise<ImportedFileChunk> {
         if (!deps.get().importedFiles.some(f => f.id === id)) throw new ConsoleApiError("not_found", "file_import");
@@ -226,6 +226,7 @@ export function createDemoToolsAdmin(deps: {
       async beginImportUpload(input: { readonly name: string; readonly mediaType: string; readonly totalBytes: number }): Promise<ImportUploadBeginReply> {
         if (deps.get().importedFiles.length >= ATTACHMENT_LIBRARY_MAX_ITEMS) throw new ConsoleApiError("conflict", "file_import");
         if (input.totalBytes > ATTACHMENT_MAX_RAW_UPLOAD_BYTES) return { ok: false, reason: "file_too_large", originalBytes: input.totalBytes, limitBytes: ATTACHMENT_MAX_FILE_BYTES, message: formatOversizedAttachmentMessage(input.name, input.totalBytes) };
+        if (!Number.isSafeInteger(input.totalBytes) || input.totalBytes < 0) throw new ConsoleApiError("bad_request", "file_import");
         const uploadId = deps.nextId("upl");
         uploadSessions.set(uploadId, { name: input.name, mediaType: input.mediaType, totalBytes: input.totalBytes, chunks: [], receivedBytes: 0 });
         return { ok: true, uploadId, chunkBytes: ATTACHMENT_CHUNK_BYTES };
@@ -234,6 +235,8 @@ export function createDemoToolsAdmin(deps: {
         const session = uploadSessions.get(input.uploadId);
         if (!session) throw new ConsoleApiError("not_found", "file_import");
         const bytes = base64ToBytes(input.dataBase64);
+        if (input.offsetBytes !== session.receivedBytes || !bytes.length || bytes.length > ATTACHMENT_CHUNK_BYTES ||
+          session.receivedBytes + bytes.length > session.totalBytes) throw new ConsoleApiError("bad_request", "file_import");
         session.chunks.push(bytes);
         session.receivedBytes += bytes.byteLength;
         return { uploadId: input.uploadId, receivedBytes: session.receivedBytes };
@@ -242,34 +245,21 @@ export function createDemoToolsAdmin(deps: {
         const session = uploadSessions.get(input.uploadId);
         if (!session) throw new ConsoleApiError("not_found", "file_import");
         uploadSessions.delete(input.uploadId);
+        if (session.receivedBytes !== session.totalBytes) throw new ConsoleApiError("bad_request", "file_import");
         const merged = new Uint8Array(session.receivedBytes);
-        for (let pos = 0, i = 0; i < session.chunks.length; i += 1) { merged.set(session.chunks[i]!, pos); pos += session.chunks[i]!.byteLength; }
-        return commitDemoBytes(session.name, session.mediaType, merged, session.mediaType.startsWith("text/"), session.totalBytes, input.autoTransform !== false);
+        let pos = 0;
+        for (const chunk of session.chunks) { merged.set(chunk, pos); pos += chunk.length; }
+        session.chunks.length = 0;
+        return commitDemoBytes(session.name, session.mediaType, merged, session.mediaType.startsWith("text/"), input.autoTransform !== false);
       },
       async normalizeImportBatch(items: readonly ImportedFileRef[]): Promise<ImportBatchNormalizeReply> {
-        if (items.length <= ATTACHMENT_MAX_COUNT) return { ok: true, items };
-        const kept = items.slice(0, ATTACHMENT_MAX_COUNT - 1);
-        const overflow = items.slice(ATTACHMENT_MAX_COUNT - 1);
-        const manifest = new TextEncoder().encode(JSON.stringify({ bundled: overflow.map(f => ({ name: f.name, sizeBytes: f.sizeBytes })) }));
-        const committed = commitDemoBytes(`附件合集（含 ${overflow.length} 个文件）.zip`, "application/zip", manifest, false, manifest.byteLength, true);
-        if (!committed.reply.ok) return committed.reply;
-        const f = committed.reply.file;
-        const bundleRef: ImportedFileRef = { id: f.id, name: f.name, mediaType: f.mediaType, sizeBytes: f.sizeBytes, sha256: f.sha256 };
-        return {
-          ok: true, items: [...kept, bundleRef],
-          transform: {
-            transformed: true, strategy: "batch_bundle", originalName: `${items.length} 个附件`,
-            originalBytes: items.reduce((s, x) => s + x.sizeBytes, 0), finalBytes: kept.reduce((s, x) => s + x.sizeBytes, 0) + bundleRef.sizeBytes,
-            originalCount: items.length, finalCount: ATTACHMENT_MAX_COUNT,
-            notice: `本次共附带 ${items.length} 个附件，超过单条上限（${ATTACHMENT_MAX_COUNT} 个）；已自动保留前 ${ATTACHMENT_MAX_COUNT - 1} 个，并将多出的 ${overflow.length} 个归并打包为「${bundleRef.name}」，合并后共 ${ATTACHMENT_MAX_COUNT} 个附件，可直接发送。`,
-          },
-        };
+        return normalizeDemoBatch(items, resolveImportBytes, (name, data, info) => saveDemoFile(name, "application/zip", data, false, info));
       },
       async readVideoFrames(id: string): Promise<VideoFramesResult> {
         const item = deps.get().importedFiles.find(f => f.id === id);
         if (!item) throw new ConsoleApiError("not_found", "file_import");
         const isVideo = classifyAttachmentMediaType(item.mediaType, item.name) === "video";
-        return { id, status: "unsupported", frames: [], notice: isVideo ? "演示环境暂不解码视频帧，视频仍可正常发送和本地播放。" : "该文件不是视频，无需抽取画面帧。" };
+        return { id, status: "unsupported", frames: [], notice: isVideo ? "演示版暂时不能截取视频画面，仍可发送和播放。" : "这不是视频，不需要截取画面。" };
       },
       async removeImport(id: string) {
         const st = deps.get();
