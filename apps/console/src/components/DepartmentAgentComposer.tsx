@@ -7,7 +7,7 @@ import { toImportedFileRef } from "../api/tools-admin-format.ts";
 import type { PermissionsActions } from "../state/usePermissionsActions.ts";
 import type { PiSessionActions } from "../state/usePiSessionActions.ts";
 import { isImeEvent, useImeGuard } from "../utils/ime.ts";
-import { ChatImageBar, type useChatImageUpload } from "./ChatImageBar.tsx";
+import { ChatImageBar, countAttachmentsByCategory, type useChatImageUpload } from "./ChatImageBar.tsx";
 import { ChatQuoteBanner } from "./ChatMessageQuote.tsx";
 import { ChatPermissionToggle } from "./ChatPermissionToggle.tsx";
 import { ClipIcon, StopIcon } from "./Icons.tsx";
@@ -55,6 +55,7 @@ export function DepartmentAgentComposer({
 }: DepartmentAgentComposerProps) {
   const [text, setText] = useState("");
   const [permMenuOpen, setPermMenuOpen] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const ime = useImeGuard();
@@ -87,26 +88,28 @@ export function DepartmentAgentComposer({
   }, [permMenuOpen]);
 
   const attachCount = imgUpload.images.length + pendingDocs.length;
-  const canSend = canChat && !sending && !imgUpload.uploading && (text.trim().length > 0 || attachCount > 0);
+  const canSend = canChat && !sending && !submitting && !imgUpload.uploading && (text.trim().length > 0 || attachCount > 0);
 
   const handleSubmit = async () => {
     if (!canSend) return;
-    const raw = text.trim();
-    const payload = composeQuotedPrompt(
-      quotedDraft,
-      raw || resolveAttachmentFallbackPrompt({
-        imageCount: imgUpload.images.length,
-        fileCount: pendingDocs.length,
-      }),
-    );
     const refs: readonly ImportedFileRef[] = [
       ...imgUpload.images.map(i => i.ref),
       ...pendingDocs.map(toImportedFileRef),
     ];
-    const ok = await onSubmitMessage(payload, refs);
-    if (ok) {
-      setText("");
-      onClearQuote();
+    const raw = text.trim();
+    const payload = composeQuotedPrompt(
+      quotedDraft,
+      raw || resolveAttachmentFallbackPrompt(countAttachmentsByCategory(refs)),
+    );
+    setSubmitting(true);
+    try {
+      const ok = await onSubmitMessage(payload, refs);
+      if (ok) {
+        setText("");
+        onClearQuote();
+      }
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -153,9 +156,12 @@ export function DepartmentAgentComposer({
 
             <ChatImageBar
               images={imgUpload.images}
+              extraCount={pendingDocs.length}
               uploading={imgUpload.uploading}
+              uploadProgress={imgUpload.uploadProgress}
               modelSupportsImage
               onRemove={imgUpload.removeImage}
+              onClearAll={imgUpload.clearImages}
             />
 
             <textarea
@@ -185,7 +191,7 @@ export function DepartmentAgentComposer({
               placeholder={
                 activeRunId
                   ? `${displayName} 正在回复：输入可「插话」调整或「排队接着做」…`
-                  : `直接给 ${displayName} 发消息，支持拖入文件或粘贴截图…`
+                  : `直接给 ${displayName} 发消息，支持拖入视频、图片或文件、粘贴截图…`
               }
               aria-label={`给 ${displayName} 发消息`}
             />

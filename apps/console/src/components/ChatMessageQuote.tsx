@@ -1,5 +1,10 @@
-import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import type { ImportedFileRef } from "@pios/contracts";
 import type { QuotedMessageDraft } from "../api/context-menu.ts";
+
+const ChatAttachmentGallery = lazy(() =>
+  import("./ChatAttachmentGallery.tsx").then(m => ({ default: m.ChatAttachmentGallery })),
+);
 
 function CopyMiniIcon() {
   return (
@@ -168,6 +173,7 @@ interface UserMessageBubbleProps {
   readonly text: string;
   readonly timeLabel?: string | undefined;
   readonly fullTimeTitle?: string | undefined;
+  readonly importedFiles?: readonly ImportedFileRef[] | undefined;
   readonly importedFileNames?: readonly string[] | undefined;
   readonly artifactNames?: readonly string[] | undefined;
   readonly canQuote?: boolean | undefined;
@@ -180,6 +186,7 @@ export function UserMessageBubble({
   text,
   timeLabel,
   fullTimeTitle,
+  importedFiles,
   importedFileNames,
   artifactNames,
   canQuote = true,
@@ -187,16 +194,33 @@ export function UserMessageBubble({
   onQuote,
   onContextMenu,
 }: UserMessageBubbleProps) {
-  const hasImports = Boolean(importedFileNames && importedFileNames.length > 0);
+  const hasStructuredImports = Boolean(importedFiles && importedFiles.length > 0);
+  const hasLegacyImports = !hasStructuredImports && Boolean(importedFileNames && importedFileNames.length > 0);
   const hasFiles = Boolean(artifactNames && artifactNames.length > 0);
   return (
     <div className="msg-user-wrap">
       <div className="msg-bubble-host is-user">
         <div className="msg-user" onContextMenu={onContextMenu}>
           <UserMessageContent text={text} />
-          {(hasImports || hasFiles) && (
+          {hasStructuredImports && (
+            <Suspense
+              fallback={
+                <div className="msg-user-files" data-att-loading-fallback="true">
+                  {importedFiles!.slice(0, 6).map((file, idx) => (
+                    <span key={`imp-${file.id}-${idx}`} className="tag tag-ok">附件：{file.name}</span>
+                  ))}
+                  {importedFiles!.length > 6 && (
+                    <span className="tag">共 {importedFiles!.length} 个附件…</span>
+                  )}
+                </div>
+              }
+            >
+              <ChatAttachmentGallery importedFiles={importedFiles} importedFileNames={importedFileNames} />
+            </Suspense>
+          )}
+          {(hasLegacyImports || hasFiles) && (
             <div className="msg-user-files">
-              {importedFileNames?.map((name, idx) => (
+              {hasLegacyImports && importedFileNames?.map((name, idx) => (
                 <span key={`imp-${idx}-${name}`} className="tag tag-ok">附件：{name}</span>
               ))}
               {artifactNames?.map((f, idx) => (

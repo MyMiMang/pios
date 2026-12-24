@@ -1,14 +1,15 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
-import type {
-  ArtifactId, ArtifactSummary, ImportedFileRef, ImportedFileSummary, Mission, ModelPick,
-  PiSkillView, PromptTemplateView, RunId,
+import {
+  ATTACHMENT_MAX_COUNT,
+  type ArtifactId, type ArtifactSummary, type ImportedFileRef, type ImportedFileSummary, type Mission,
+  type ModelPick, type PiSkillView, type PromptTemplateView, type RunId,
 } from "@pios/contracts";
 import {
   findCatalogModel, formatChannelShortBadge, formatThinkingLabel, type ChannelOption,
 } from "../api/catalog.ts";
 import {
   applySlashSelection, buildSlashCandidates, detectSlashQuery, filterSlashCandidates,
-  isImageUploadFile, resolveAttachmentFallbackPrompt, type SlashCommandItem,
+  resolveAttachmentFallbackPrompt, type SlashCommandItem,
 } from "../api/chat-format.ts";
 import { composeQuotedPrompt, type QuotedMessageDraft } from "../api/context-menu.ts";
 import { toImportedFileRef } from "../api/tools-admin-format.ts";
@@ -16,7 +17,10 @@ import type { PermissionsActions } from "../state/usePermissionsActions.ts";
 import type { Phase3Actions } from "../state/usePhase3Actions.ts";
 import type { PiSessionActions } from "../state/usePiSessionActions.ts";
 import { isImeEvent, useImeGuard } from "../utils/ime.ts";
-import { ChatImageBar, useChatImageUpload } from "./ChatImageBar.tsx";
+import {
+  ChatImageBar, countAttachmentsByCategory, prepareOutgoingAttachments, useChatImageUpload,
+} from "./ChatImageBar.tsx";
+import { useChatMedia } from "./ChatMediaContext.tsx";
 import { ChatQuoteBanner } from "./ChatMessageQuote.tsx";
 import { ChatPermissionToggle } from "./ChatPermissionToggle.tsx";
 import { ChevronDownIcon, ClipIcon, SplitIcon, StopIcon } from "./Icons.tsx";
@@ -111,6 +115,8 @@ export function ChatComposer({
   const [modelPopOpen, setModelPopOpen] = useState(false);
   const [fileMenuOpen, setFileMenuOpen] = useState(false);
   const [permMenuOpen, setPermMenuOpen] = useState(false);
+  const [normalizing, setNormalizing] = useState(false);
+  const { normalizeImportBatch } = useChatMedia();
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const ime = useImeGuard();
   const composerRef = useRef<HTMLDivElement | null>(null);
@@ -210,7 +216,7 @@ export function ChatComposer({
   const validSelectedArtifacts = selectedArtifactIds.filter(id => artifacts.some(a => a.id === id));
   const attachmentCount = imgUpload.images.length + validSelectedImports.length + validSelectedArtifacts.length;
   const hasAttachments = attachmentCount > 0;
-  const canSend = !sending && !imgUpload.uploading && (text.trim().length > 0 || hasAttachments);
+  const canSend = !sending && !normalizing && !imgUpload.uploading && (text.trim().length > 0 || hasAttachments);
 
   const handleToggleImport = (id: string) => {
     setSelectedImportIds(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]));
@@ -245,12 +251,17 @@ export function ChatComposer({
   const handleSubmit = async () => {
     if (!canSend) return;
     const raw = text.trim();
-    const libraryImageCount = validSelectedImports.filter(f => isImageUploadFile({ name: f.name, type: f.mediaType })).length;
-    const payload = raw || resolveAttachmentFallbackPrompt({
-      imageCount: imgUpload.images.length + libraryImageCount,
-      fileCount: (validSelectedImports.length - libraryImageCount) + validSelectedArtifacts.length,
-    });
-    const importRefs = [...imgUpload.images.map(i => i.ref), ...validSelectedImports.map(toImportedFileRef)];
+    const rawRefs = [...imgUpload.images.map(i => i.ref), ...validSelectedImports.map(toImportedFileRef)];
+    let importRefs: readonly ImportedFileRef[] = rawRefs;
+    if (rawRefs.length > ATTACHMENT_MAX_COUNT) {
+      setNormalizing(true);
+      try {
+        const res = await prepareOutgoingAttachments(rawRefs, normalizeImportBatch, onShowToast);
+        if (!res.ok) return;
+        importRefs = res.items;
+      } finally { setNormalizing(false); }
+    }
+    const payload = raw || resolveAttachmentFallbackPrompt(countAttachmentsByCategory(importRefs, validSelectedArtifacts.length));
     const ok = await onSend(payload, validSelectedArtifacts, importRefs);
     if (ok) {
       setText("");
@@ -375,9 +386,12 @@ export function ChatComposer({
 
         <ChatImageBar
           images={imgUpload.images}
+          extraCount={validSelectedImports.length}
           uploading={imgUpload.uploading}
+          uploadProgress={imgUpload.uploadProgress}
           modelSupportsImage={modelSupportsImage}
           onRemove={imgUpload.removeImage}
+          onClearAll={imgUpload.clearImages}
         />
 
         <textarea

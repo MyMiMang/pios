@@ -7,6 +7,7 @@ import {
   collectDepartmentRoleIds, findDefaultActiveDepartmentRole, findRoleInDepartments, MAIN_CHAT_TAB,
 } from "./api/workbench-tabs.ts";
 import { ChannelDirectory } from "./components/ChannelDirectory.ts";
+import { ChatMediaProvider } from "./components/ChatMediaContext.tsx";
 import type { ModelsTopSegment } from "./components/SettingsModelsPanel.tsx";
 import { useConsoleApp } from "./state/useConsoleApp.ts";
 import { useOrcaWorkbenchLayout } from "./state/useOrcaWorkbenchLayout.ts";
@@ -201,6 +202,11 @@ export function App() {
 
   return (
     <ChannelDirectory.Provider value={data.runtimeView ? { channels: data.runtimeView.channels, accounts: data.runtimeView.accounts } : null}>
+      <ChatMediaProvider
+        isDemo={isDemo} cacheScopeKey={data.snapshot.company.id}
+        readImportChunk={app.toolsAdmin.readImportChunk} readImport={app.toolsAdmin.readImportPreview}
+        normalizeImportBatch={app.toolsAdmin.normalizeImportBatch} onPreviewImport={handleOpenImportSplit}
+      >
       {app.settingsOpen ? (
         <Suspense fallback={VIEW_FALLBACK}>
           <SettingsWorkbench
@@ -586,6 +592,7 @@ export function App() {
         </Suspense>
       )}
       {toastNode}
+      </ChatMediaProvider>
     </ChannelDirectory.Provider>
   );
 }
