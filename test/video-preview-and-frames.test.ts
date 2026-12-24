@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { openCompanyWithWriter } from "@pios/company";
@@ -60,6 +60,10 @@ test("真实 MP4：只读分块无损回放，命令抽帧，视觉模型收到 
   const ffmpeg = ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/opt/local/bin/ffmpeg", "/usr/bin/ffmpeg"].find(path =>
     spawnSync(path, ["-version"], { cwd: f.testBase, stdio: "ignore", timeout: 2000 }).status === 0);
   if (!ffmpeg) return t.skip("没有本机 FFmpeg；注入抽帧器的验证仍照常执行");
+  const features = (arg: string) => spawnSync(ffmpeg, ["-hide_banner", arg], { cwd: f.testBase, encoding: "utf8", timeout: 2000 }).stdout ?? "";
+  if (!/^\s+fd\s*$/m.test(features("-protocols")) || !/\blibx264\b/.test(features("-encoders"))) {
+    return t.skip("本机 FFmpeg 不支持只读文件描述符或测试视频编码；注入测试仍照常执行");
+  }
   const original = join(f.testBase, "test.mp4");
   const encode = spawnSync(ffmpeg, ["-nostdin", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=64x48:rate=10:duration=2",
     "-an", "-c:v", "libx264", "-threads", "1", "-pix_fmt", "yuv420p", "-movflags", "+faststart", original],
@@ -109,6 +113,11 @@ test("真实 MP4：只读分块无损回放，命令抽帧，视觉模型收到 
     assert.deepEqual([snapshot(".bin"), snapshot(".json")], before);
     assert.deepEqual(readFileSync(original), bytes);
     assert.equal(statSync(original).mtimeMs, originalTime);
+    const cacheDir = join(f.testBase, "private-staging");
+    const timedOut = extractVideoFrames({ ...video, bytes }, { cacheDir, timeoutMs: 1 });
+    assert.deepEqual(timedOut, { id: video.id, status: "failed", frames: [], notice: failureNotice });
+    assert.deepEqual(readdirSync(cacheDir), []);
+    assert(!readdirSync(f.testBase).some(name => name.startsWith("pios-video-")));
   } finally { await host.close(); }
 });
 

@@ -40,7 +40,6 @@ export type ChatSettledEvent = Readonly<{
   text: string | null;
   error: string | null;
 }>;
-
 export type PiOrchestratorServices = Readonly<{
   prompts?: PiPromptsStore;
   sessions?: PiSessionStore;
@@ -136,7 +135,8 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
   function submitMessage(data: MessageInput) {
     if (closing) throw new RuntimeError("closing", "unavailable");
     if (data.importedFiles !== undefined) {
-      if (!Array.isArray(data.importedFiles) || data.importedFiles.length > ATTACHMENT_MAX_COUNT) throw new ImportError("bad_request", Array.isArray(data.importedFiles) ? `这条消息有 ${data.importedFiles.length} 个附件，一条最多 ${ATTACHMENT_MAX_COUNT} 个。请先打包或分几条发送。` : "附件信息不完整，请重新添加。");
+      if (!Array.isArray(data.importedFiles)) throw new ImportError("bad_request", "附件信息不完整，请重新添加。");
+      if (data.importedFiles.length > ATTACHMENT_MAX_COUNT) throw new ImportError("bad_request", `这条消息有 ${data.importedFiles.length} 个附件，一条最多 ${ATTACHMENT_MAX_COUNT} 个。请先打包或分几条发送。`);
       const library = kit?.imports;
       if (!library) throw new ToolError("unavailable", "imports_unavailable");
       const ids = new Set<string>();
