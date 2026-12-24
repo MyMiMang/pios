@@ -1,5 +1,5 @@
 import { chatRoutes } from "./chat-routes.ts";
-import type { MessageInput, SegmentId } from "../../contracts/src/index.ts";
+import { ATTACHMENT_MAX_COUNT, ATTACHMENT_MAX_FILE_BYTES, type MessageInput, type SegmentId } from "../../contracts/src/index.ts";
 import { change, denyUnless, digest, emit, find, id, input, json, now, one, requireThat, str, type Ledger } from "./ledger.ts";
 import { company, department, message, messageRow, mission, role } from "./records.ts";
 import { key, list, shape, text } from "./validate.ts";
@@ -58,11 +58,11 @@ export function receive(l: Ledger, data: MessageInput, intent?: "revision" | "as
   const attachments = list(data.attachments ?? []);
   for (const value of attachments) key(value);
   input(new Set(attachments).size === attachments.length);
-  const refs = list(data.importedFiles === undefined ? [] : data.importedFiles, 0, 200).map(item => {
+  const refs = list(data.importedFiles === undefined ? [] : data.importedFiles, 0, ATTACHMENT_MAX_COUNT).map(item => {
     shape(item, ["id", "name", "mediaType", "sizeBytes", "sha256"]);
     const { id, name, mediaType, sizeBytes, sha256 } = item;
     input(/^[a-f0-9]{32}$/.test(key(id)) && /^[a-f0-9]{64}$/.test(key(sha256)));
-    input(Number.isSafeInteger(sizeBytes) && sizeBytes >= 0 && sizeBytes <= 4_194_304);
+    input(Number.isSafeInteger(sizeBytes) && sizeBytes >= 0 && sizeBytes <= ATTACHMENT_MAX_FILE_BYTES);
     return { id, name: text(name, 255), mediaType: text(mediaType, 160), sizeBytes, sha256 };
   });
   input(new Set(refs.map(ref => ref.id)).size === refs.length, "Duplicate import");

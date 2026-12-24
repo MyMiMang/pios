@@ -54,7 +54,10 @@ const fields: Readonly<Record<BusinessCommand["kind"], string>> = {
   "desktop.files.list": "", "desktop.files.push": "name dataBase64",
   "desktop.files.pull": "name", "desktop.files.remove": "name",
   "host.driver.status": "", "host.driver.install": "proxyId? mirror?", "host.driver.cancel": "", "host.driver.uninstall": "",
-  "import.put": "name mediaType encoding data", "import.list": "", "import.read": "id", "import.remove": "id",
+  "import.put": "name mediaType encoding data autoTransform?", "import.list": "", "import.read": "id", "import.remove": "id",
+  "import.read_chunk": "id offsetBytes? maxBytes?", "import.upload.begin": "name mediaType totalBytes",
+  "import.upload.chunk": "uploadId offsetBytes dataBase64", "import.upload.commit": "uploadId autoTransform?",
+  "import.batch_normalize": "items", "import.video_frames": "id maxFrames?",
   "skills.list": "", "skills.get": "id version?", "skills.publish": "id body expectedVersion",
   "skills.catalog": "", "skills.import": "content id? expectedVersion?",
   "skills.import.bundle": "id? files overwrite?", "skills.import.zip": "id? dataBase64 overwrite?",
@@ -148,12 +151,12 @@ function decode(value: unknown): BusinessCommand {
     if (channelObject && (!v || typeof v !== "object" || Object.getPrototypeOf(v) !== Object.prototype))
       throw new CompanyError("bad_request", "Malformed channel");
     if (v == null || (k === "confirm" && v !== true) || (k === "mirror" && typeof v !== "string") ||
-      ((k === "check" || k === "takenOver" || k === "enabled" || k === "overwrite") && typeof v !== "boolean") ||
+      ((k === "check" || k === "takenOver" || k === "enabled" || k === "overwrite" || k === "autoTransform") && typeof v !== "boolean") ||
       (/^(id|.*Id|channel|name|note|content|text|prompt|dataBase64|audioBase64|mediaType|decision|title)$/.test(k) &&
         !channelObject && typeof v !== "string") ||
       (k === "path" && typeof v !== "string") ||
       (k === "bootId" && (typeof v !== "string" || !/^[0-9a-f]{64}$/.test(v))) ||
-      (/^(expected.*|cursor|limit|waitMs)$/.test(k) && !Number.isSafeInteger(v)))
+      (/^(expected.*|cursor|limit|waitMs|offsetBytes|maxBytes|totalBytes|maxFrames)$/.test(k) && !Number.isSafeInteger(v)))
       throw new CompanyError("bad_request", "Malformed command");
   }
   return (normalized ?? raw) as BusinessCommand;
@@ -240,6 +243,12 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
       case "import.put": return kit.imports.put(c);
       case "import.list": return kit.imports.list();
       case "import.read": return kit.imports.read(c.id);
+      case "import.read_chunk": return kit.imports.readChunk(c.id, c.offsetBytes, c.maxBytes);
+      case "import.upload.begin": return kit.imports.beginUpload(c.name, c.mediaType, c.totalBytes);
+      case "import.upload.chunk": return kit.imports.appendUploadChunk(c.uploadId, c.offsetBytes, c.dataBase64);
+      case "import.upload.commit": return kit.imports.commitUpload(c.uploadId, c.autoTransform);
+      case "import.batch_normalize": return kit.imports.normalizeBatch(c.items);
+      case "import.video_frames": return { id: c.id, status: "unsupported", frames: [], notice: null };
       case "import.remove": return kit.imports.remove(c.id);
       case "skills.list": return kit.skills.list();
       case "skills.get": return kit.skills.get(c.id, c.version);
@@ -413,8 +422,9 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
         const { reason, userDetail } = error.presentation ?? {};
         return { ok: false, code: error.code, ...(reason ? { reason } : {}), ...(userDetail ? { detail: userDetail } : {}) };
       }
+      if (error instanceof ImportError) return { ok: false, code: error.code, detail: error.userDetail };
       if (error instanceof RuntimeError || error instanceof ToolError ||
-        error instanceof ImportError || error instanceof DesktopError) return { ok: false, code: error.code };
+        error instanceof DesktopError) return { ok: false, code: error.code };
       return { ok: false, code: error instanceof TypeError ? "bad_request" : "unavailable" };
     }
   };

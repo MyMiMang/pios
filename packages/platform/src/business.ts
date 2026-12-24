@@ -1,7 +1,7 @@
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { request, type IncomingMessage, type ServerResponse } from "node:http";
 import {
-  BUSINESS_PATH, PRODUCT_MANIFEST as product, isHex32, type BusinessCommand, type BusinessReply,
+  ATTACHMENT_IMPORT_RPC_MAX_BYTES, ATTACHMENT_UPLOAD_CHUNK_RPC_MAX_BYTES, BUSINESS_PATH, PRODUCT_MANIFEST as product, isHex32, type BusinessCommand, type BusinessReply,
   type ErrorCode, type IpcResult, type PrivateBootstrap,
 } from "../../contracts/src/index.ts";
 import { verifySidecar } from "./client.ts";
@@ -9,9 +9,6 @@ import { assertBootstrap, equalProof, permittedOrigin } from "./proof.ts";
 
 export type CommandHandler = (value: unknown, signal: AbortSignal) => Promise<IpcResult<unknown>>;
 const maxInput = 2_097_152, maxOutput = 32 * 1024 * 1024;
-// A 4 MiB UTF-8 file may occupy six bytes per control character after JSON escaping.
-// Only an authenticated import may reserve this much space. All other limits stay unchanged.
-const importLimit = 6 * 4_194_304 + 4096;
 const skillImportLimit = 16 * 1024 * 1024;
 const voiceTranscribeLimit = 18 * 1024 * 1024;
 const desktopPushLimit = 18 * 1024 * 1024;
@@ -52,7 +49,7 @@ export function commandRouter(handler: CommandHandler) {
       return reject(401, "unauthorized");
     const size = Number(single(req, "content-length"));
     if (single(req, "content-type") !== "application/json" || !Number.isSafeInteger(size) ||
-        size <= 0 || size > importLimit || req.headers["transfer-encoding"] || req.headers.expect)
+        size <= 0 || size > ATTACHMENT_IMPORT_RPC_MAX_BYTES || req.headers["transfer-encoding"] || req.headers.expect)
       return reject(400, "bad_request");
     if (size > maxInput && (used.has(nonce) || Math.abs(Math.max(Date.now(), lastTime) - Number(stamp)) > windowMs ||
       !equalProof(single(req, "x-pios-import-proof"), commandProof(boot, "command", origin, nonce, stamp, importEnvelope(size)))))
@@ -88,6 +85,7 @@ export function commandRouter(handler: CommandHandler) {
       if (size > maxInput) {
         const kind = command && typeof command === "object" && "kind" in command && typeof command.kind === "string" ? command.kind : "";
         const allowedLarge = kind === "import.put"
+          || (kind === "import.upload.chunk" && size <= ATTACHMENT_UPLOAD_CHUNK_RPC_MAX_BYTES)
           || (skillImportKinds.has(kind) && size <= skillImportLimit)
           || (kind === "voice.transcribe" && size <= voiceTranscribeLimit)
           || (kind === "desktop.files.push" && size <= desktopPushLimit);
@@ -120,6 +118,7 @@ export function commandClient(boot: PrivateBootstrap, origin = product.desktopOr
       command.kind === "host.driver.install" ||
       ["account.put", "channel.update", "channel.failover.set", "account.cooldown.clear",
       "channel.models.discover", "channel.test", "mcp.put", "mcp.test", "import.put",
+      "import.upload.begin", "import.upload.chunk", "import.upload.commit", "import.batch_normalize", "import.video_frames",
       "skills.import.bundle", "skills.import.zip", "skills.remove", "workspace.dir.set",
       "mcp.stdio.put", "mcp.stdio.remove", "routine.put", "routine.remove", "routine.run_now",
       "voice.config.set", "voice.speak", "voice.stop", "voice.transcribe", "ext.channels.put", "ext.channels.remove",
@@ -128,7 +127,8 @@ export function commandClient(boot: PrivateBootstrap, origin = product.desktopOr
       verified = true;
     }
     signal?.throwIfAborted();
-    const limit = command.kind === "import.put" ? importLimit
+    const limit = command.kind === "import.put" ? ATTACHMENT_IMPORT_RPC_MAX_BYTES
+      : command.kind === "import.upload.chunk" ? ATTACHMENT_UPLOAD_CHUNK_RPC_MAX_BYTES
       : command.kind === "desktop.files.push" ? desktopPushLimit
         : command.kind === "voice.transcribe" ? voiceTranscribeLimit
           : skillImportKinds.has(command.kind) ? skillImportLimit : maxInput;

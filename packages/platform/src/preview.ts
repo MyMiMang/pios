@@ -2,6 +2,7 @@ import { isUtf8 } from "node:buffer";
 import type { TextPreview } from "../../contracts/src/index.ts";
 
 const maximumPreview = 262_144;
+// Bounds only the inline JSON image preview, not the size of an attachment.
 const maximumImagePreview = 4 * 1024 * 1024;
 const safeImageMime = /^image\/(png|jpeg|webp|gif)$/;
 
@@ -46,8 +47,11 @@ function hasBinaryMagic(bytes: Uint8Array): boolean {
     if (b0 === 0x47 && b1 === 0x49 && b2 === 0x46 && b3 === 0x38) return true; // GIF
     if (b0 === 0x7f && b1 === 0x45 && b2 === 0x4c && b3 === 0x46) return true; // ELF
     if (b0 === 0x00 && b1 === 0x61 && b2 === 0x73 && b3 === 0x6d) return true; // WASM
+    if (b0 === 0x1a && b1 === 0x45 && b2 === 0xdf && b3 === 0xa3) return true; // WebM / Matroska
+    if (bytes.byteLength >= 12 && bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70) return true; // MP4 / MOV
     if (b0 === 0x52 && b1 === 0x49 && b2 === 0x46 && b3 === 0x46 && bytes.byteLength >= 12 &&
-      bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) return true; // WebP
+      ((bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) ||
+       (bytes[8] === 0x41 && bytes[9] === 0x56 && bytes[10] === 0x49 && bytes[11] === 0x20))) return true; // WebP / AVI
   }
   if (bytes.byteLength >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return true; // JPEG
   if (bytes.byteLength >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) return true; // GZIP

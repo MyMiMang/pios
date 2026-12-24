@@ -4,8 +4,11 @@ import {
 } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { PRODUCT_MANIFEST as product } from "../../contracts/src/index.ts";
-import type { ErrorCode, ImportedFileRef, ImportedFileSummary, ImportInput } from "../../contracts/src/index.ts";
+import { ATTACHMENT_MAX_FILE_BYTES, ATTACHMENT_CHUNK_BYTES, ATTACHMENT_LIBRARY_MAX_ITEMS,
+  ATTACHMENT_MAX_RAW_UPLOAD_BYTES, PRODUCT_MANIFEST as product } from "../../contracts/src/index.ts";
+import type { ErrorCode, ImportedFileRef, ImportedFileSummary, ImportInput, ImportedFileChunk, ImportUploadCommitReply } from "../../contracts/src/index.ts";
+import { localAttachmentAdapters, normalizeAttachmentBatch, oversizedAttachment, transformOversizedAttachment, type AttachmentBytes } from "./attachment-transform.ts";
+import { createImportUpload, importKey } from "./import-upload.ts";
 import { imagePreviewDataUrl, textPreview } from "./preview.ts";
 import { assertCleanSyntax, assertNamesAllowed, below, entry, guardPath, verifyChain } from "./hard-guard/index.ts";
 import { checkOwner } from "./ownership.ts";
@@ -15,7 +18,8 @@ import { assertWriter, writerFixtureBase, type Writer } from "./writer.ts";
 const random = () => randomBytes(16).toString("hex");
 const digest = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 const same = (a: Stats, b: Stats | undefined) => b?.dev === a.dev && a.ino === b.ino && a.birthtimeMs === b.birthtimeMs;
-const ceiling = 8 * 1024 * 1024;
+const ceiling = ATTACHMENT_MAX_FILE_BYTES;
+const workspaceCeiling = 8 * 1024 * 1024;
 type Resolve = () => string;
 function directory(path: string, create = false) {
   verifyChain(path);
@@ -46,8 +50,11 @@ function scan(path: string, maximum = 4096) {
   } finally { dir.closeSync(); }
 }
 
-function readBytes(location: Resolve, limit: number, privateMode: boolean) {
-  if (!Number.isSafeInteger(limit) || limit < 1 || limit > ceiling) throw Error("Read limit");
+function readBytes(location: Resolve, limit: number, privateMode: boolean, options?: {
+  offset?: number; staged?: Stats; verify?: (fd: number, stat: Stats) => void;
+}) {
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > (options?.staged ? ATTACHMENT_MAX_RAW_UPLOAD_BYTES : ceiling))
+    throw Error("Read limit");
   const path = location();
   verifyChain(path);
   const meta = entry(path);
@@ -57,17 +64,22 @@ function readBytes(location: Resolve, limit: number, privateMode: boolean) {
   try {
     const st = fstatSync(fd);
     if (!same(meta, st) || !st.isFile() || st.nlink !== 1) throw Error("Replaced file");
-    const bytes = Buffer.alloc(Math.min(st.size, limit));
+    if (options?.staged && (!same(st, options.staged) || st.ctimeMs !== options.staged.ctimeMs || st.size !== options.staged.size))
+      throw Error("Staged file changed");
+    const offset = options?.offset ?? 0;
+    if (offset > st.size) throw new ImportError("bad_request", "这个位置已经超出文件大小，请重新打开附件。");
+    options?.verify?.(fd, st);
+    const bytes = Buffer.alloc(Math.min(st.size - offset, limit));
     let n = 0;
     while (n < bytes.length) {
-      const got = readSync(fd, bytes, n, bytes.length - n, null);
+      const got = readSync(fd, bytes, n, bytes.length - n, offset + n);
       if (!got) throw Error("Short read");
       n += got;
     }
     const current = fstatSync(fd);
     if (!same(st, entry(location())) || current.nlink !== 1 || current.size !== st.size || current.ctimeMs !== st.ctimeMs)
       throw Error("Changed while reading");
-    return { bytes, size: st.size, truncated: n < st.size, identity: [st.dev, st.ino, st.ctimeMs].join(":") };
+    return { bytes, size: st.size, truncated: offset + n < st.size, identity: [st.dev, st.ino, st.ctimeMs].join(":") };
   } finally { closeSync(fd); }
 }
 
@@ -96,12 +108,20 @@ function replace(location: Resolve, bytes: Uint8Array, check: () => void) {
   } finally { if (same(st, entry(tmp))) unlinkSync(tmp); }
 }
 
+const importMessages: Partial<Record<ErrorCode, string>> = {
+  bad_request: "没能处理这个附件，请重新选择文件。", not_found: "这个附件找不到了，请重新添加。",
+  denied: "这个文件不能导入，请选择另一份文件。", conflict: "附件和原先选的不一样，请重新添加。",
+  integrity_error: "附件副本已损坏或发生变化，请重新添加。",
+};
 export class ImportError extends Error {
   readonly code: ErrorCode;
-  constructor(code: ErrorCode) { super(code); this.code = code; }
+  readonly userDetail: string;
+  constructor(code: ErrorCode, userDetail?: string) {
+    super(code);
+    this.code = code;
+    this.userDetail = userDetail ?? importMessages[code] ?? "暂时没能处理附件，请稍后再试。";
+  }
 }
-const maxFile = 4 * 1024 * 1024;
-const importKey = /^[a-f0-9]{32}$/;
 function validName(name: unknown, media: unknown) {
   if (typeof name !== "string" || !name || name !== name.trim() || Buffer.byteLength(name) > 255 ||
     Buffer.from(name).toString() !== name || /[\\/:\p{Cc}\p{Cf}]/u.test(name.normalize("NFKC")) ||
@@ -111,12 +131,13 @@ function validName(name: unknown, media: unknown) {
   try { assertCleanSyntax(name, true); assertNamesAllowed(name); }
   catch { throw new ImportError("denied"); }
 }
-function decodeImport({ name, mediaType, encoding, data }: ImportInput) {
+function decodeImport(input: ImportInput) {
+  const { name, mediaType, encoding, data } = input;
   validName(name, mediaType);
   if (typeof data !== "string" || (encoding !== "base64" && encoding !== "utf8") ||
-    data.length > Math.ceil(maxFile / 3) * 4) throw new ImportError("bad_request");
+    data.length > Math.ceil(ATTACHMENT_MAX_RAW_UPLOAD_BYTES / 3) * 4) throw new ImportError("bad_request");
   const value = Buffer.from(data, encoding);
-  if (value.length > maxFile || value.toString(encoding) !== data) throw new ImportError("bad_request");
+  if (value.toString(encoding) !== data) throw new ImportError("bad_request");
   return value;
 }
 function checkedImport<T>(op: () => T) {
@@ -147,7 +168,7 @@ function referenceLibrary(root: Resolve, instance: string) {
     const file = { id, name, mediaType, sizeBytes, sha256, isText, createdAt };
     verifyChain(blob());
     const stat = entry(blob());
-    if (!stat?.isFile() || stat.size !== sizeBytes || sizeBytes > maxFile ||
+    if (!stat?.isFile() || stat.size !== sizeBytes || sizeBytes > ceiling ||
       !Number.isSafeInteger(createdAt) || createdAt < 0 || typeof isText !== "boolean" ||
       typeof sha256 !== "string" || !/^[a-f0-9]{64}$/.test(sha256) ||
       parsed.hash !== stamp(file) || JSON.stringify(parsed.file) !== JSON.stringify(file))
@@ -157,13 +178,21 @@ function referenceLibrary(root: Resolve, instance: string) {
     return { file, meta, blob, stat, identity: record.identity };
   }
   function ids(dir: Resolve) {
-    const names = scan(dir(), 1024);
+    const names = scan(dir(), ATTACHMENT_LIBRARY_MAX_ITEMS * 2 + 256);
     return names.filter(n => /^[a-f0-9]{32}\.json$/.test(n)).map(n => n.slice(0, -5));
   }
-  function put(input: ImportInput): ImportedFileSummary {
-    const bytes = decodeImport(input);
+  const staging = () => {
     const dir = folder();
-    if (ids(dir).length >= 200) throw new ImportError("conflict");
+    const stage = directory(join(dir(), ".uploads"), true);
+    return () => { root(); dir(); return stage(); };
+  };
+  const adapters = localAttachmentAdapters(() => staging()());
+  function store(input: AttachmentBytes): ImportedFileSummary {
+    const { bytes } = input;
+    validName(input.name, input.mediaType);
+    if (bytes.length > ceiling) throw new ImportError("bad_request");
+    const dir = folder();
+    if (ids(dir).length >= ATTACHMENT_LIBRARY_MAX_ITEMS) throw new ImportError("conflict", "附件库已满，请先移除不再需要的附件。");
     const id = random(), { name, mediaType } = input, { meta, blob } = paths(dir, id);
     const file = { id, name, mediaType, sizeBytes: bytes.length, sha256: digest(bytes),
       isText: textPreview(mediaType, bytes, 0, name).isText, createdAt: Date.now() };
@@ -179,9 +208,50 @@ function referenceLibrary(root: Resolve, instance: string) {
     }
     return file;
   }
+  function storeUpload(input: AttachmentBytes, autoTransform: boolean): ImportUploadCommitReply {
+    if (input.bytes.length <= ceiling) return { ok: true, file: store(input) };
+    if (!autoTransform) return oversizedAttachment(input.name, input.bytes.length);
+    const result = transformOversizedAttachment(input, adapters);
+    if (!result.ok) return result;
+    return { ok: true, file: { ...store(result.file), transform: result.transform } };
+  }
+  const upload = createImportUpload({ stage: staging, names: dir => scan(dir, 4096), validateName: validName, store: storeUpload,
+    read: (location, limit, staged) => readBytes(location, limit, true, { staged }).bytes,
+    badRequest: detail => { throw new ImportError("bad_request", detail); },
+    notFound: detail => { throw new ImportError("not_found", detail); },
+  });
+  function put(input: ImportInput): ImportedFileSummary {
+    const file = input.mediaType === "" ? { ...input, mediaType: "application/octet-stream" } : input;
+    const result = storeUpload({ ...file, bytes: decodeImport(file) }, input.autoTransform !== false);
+    if (!result.ok) throw new ImportError("bad_request", result.message);
+    return result.file;
+  }
+  const verified = new Map<string, { stat: Stats; hash: string }>();
+  function verifyBlob(file: ImportedFileRef, fd: number, stat: Stats) {
+    const previous = verified.get(file.id);
+    if (previous?.hash === file.sha256 && same(stat, previous.stat) && previous.stat.ctimeMs === stat.ctimeMs && previous.stat.size === stat.size) return;
+    if (stat.size !== file.sizeBytes) throw new ImportError("integrity_error");
+    const hash = createHash("sha256"), block = Buffer.alloc(Math.min(stat.size, ATTACHMENT_CHUNK_BYTES));
+    for (let offset = 0; offset < stat.size;) {
+      const n = readSync(fd, block, 0, Math.min(block.length, stat.size - offset), offset);
+      if (!n) throw new ImportError("integrity_error");
+      hash.update(block.subarray(0, n));
+      offset += n;
+    }
+    if (hash.digest("hex") !== file.sha256 || fstatSync(fd).ctimeMs !== stat.ctimeMs) throw new ImportError("integrity_error");
+    if (verified.size >= ATTACHMENT_LIBRARY_MAX_ITEMS) verified.clear();
+    verified.set(file.id, { stat, hash: file.sha256 });
+  }
+  function readChunk(id: string, offsetBytes = 0, maxBytes = ATTACHMENT_CHUNK_BYTES): ImportedFileChunk {
+    if (!Number.isSafeInteger(offsetBytes) || offsetBytes < 0 || !Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > ATTACHMENT_CHUNK_BYTES)
+      throw new ImportError("bad_request", "没能读取这段附件，请重新打开附件。");
+    const { file, blob } = get(folder(), id);
+    const { bytes, truncated } = readBytes(blob, maxBytes, true, { offset: offsetBytes, verify: (fd, stat) => verifyBlob(file, fd, stat) });
+    return { id, offsetBytes, nextOffsetBytes: offsetBytes + bytes.length, sizeBytes: file.sizeBytes, dataBase64: bytes.toString("base64"), done: !truncated };
+  }
   function read(id: string, limit?: number) {
     const { file, blob } = get(folder(), id);
-    const { bytes, truncated } = readBytes(blob, maxFile, true);
+    const { bytes, truncated } = readBytes(blob, ceiling, true);
     if (truncated || bytes.length !== file.sizeBytes || digest(bytes) !== file.sha256)
       throw new ImportError("integrity_error");
     const preview = textPreview(file.mediaType, bytes, limit, file.name);
@@ -189,33 +259,62 @@ function referenceLibrary(root: Resolve, instance: string) {
     const imageDataUrl = imagePreviewDataUrl(file.mediaType, bytes);
     return { ...file, ...preview, ...(imageDataUrl ? { imageDataUrl } : {}) };
   }
-  function readRaw(input: ImportedFileRef) {
+  const refOf = ({ id, name, mediaType, sizeBytes, sha256 }: ImportedFileRef) => ({ id, name, mediaType, sizeBytes, sha256 });
+  function matching(input: ImportedFileRef) {
     if (!input || typeof input !== "object" || Array.isArray(input)) throw new ImportError("bad_request");
-    const { file, blob } = get(folder(), input.id);
+    const row = get(folder(), input.id);
+    const { file } = row;
     if (input.name !== file.name || input.mediaType !== file.mediaType ||
       input.sizeBytes !== file.sizeBytes || input.sha256 !== file.sha256)
       throw new ImportError("conflict");
-    const { bytes, truncated } = readBytes(blob, maxFile, true);
+    return row;
+  }
+  function readRaw(input: ImportedFileRef) {
+    const { file, blob } = matching(input);
+    const { bytes, truncated } = readBytes(blob, ceiling, true);
     if (truncated || bytes.length !== file.sizeBytes || digest(bytes) !== file.sha256)
       throw new ImportError("integrity_error");
-    return { ref: { id: file.id, name: file.name, mediaType: file.mediaType, sizeBytes: file.sizeBytes, sha256: file.sha256 }, bytes, mediaType: file.mediaType };
+    return { ref: refOf(file), bytes, mediaType: file.mediaType };
   }
   function reference(input: ImportedFileRef, limit = 0) {
     if (!input || typeof input !== "object" || Array.isArray(input) ||
-      Object.keys(input).some(k => !["id", "name", "mediaType", "sizeBytes", "sha256", "isText", "createdAt"].includes(k)))
+      Object.keys(input).some(k => !["id", "name", "mediaType", "sizeBytes", "sha256", "isText", "createdAt", "transform"].includes(k)))
       throw new ImportError("bad_request");
-    const file = read(input.id, limit);
+    const { file: summary, blob } = matching(input);
+    const file = limit === 0 ? (() => {
+      readBytes(blob, 1, true, { offset: summary.sizeBytes, verify: (fd, stat) => verifyBlob(summary, fd, stat) });
+      return { ...summary, content: summary.isText ? "" : null, truncated: summary.isText && summary.sizeBytes > 0 };
+    })() : read(input.id, limit);
     const { id, name, mediaType, sizeBytes, sha256 } = file;
     if (input.name !== name || input.mediaType !== mediaType || input.sizeBytes !== sizeBytes || input.sha256 !== sha256 ||
       ("isText" in input && input.isText !== file.isText) || ("createdAt" in input && input.createdAt !== file.createdAt))
       throw new ImportError("conflict");
     return { ref: { id, name, mediaType, sizeBytes, sha256 }, file };
   }
+  function normalizeBatch(items: readonly ImportedFileRef[]) {
+    if (!Array.isArray(items) || items.length > ATTACHMENT_LIBRARY_MAX_ITEMS)
+      throw new ImportError("bad_request", "这次选的文件太多，请分批发送。");
+    const canonical = items.map(item => refOf(matching(item).file));
+    if (new Set(canonical.map(item => item.id)).size !== canonical.length)
+      throw new ImportError("bad_request", "同一个附件选了不止一次，请去掉重复的附件再发送。");
+    const stored: ImportedFileSummary[] = [];
+    try {
+      return normalizeAttachmentBatch(canonical, ref => readRaw(ref).bytes, input => {
+        const file = store(input);
+        stored.push(file);
+        return refOf(file);
+      });
+    } catch (error) {
+      for (const file of stored) remove(file.id);
+      throw error;
+    }
+  }
   function remove(id: string) {
     const { meta, blob, stat, identity } = get(folder(), id);
     if (identity !== readBytes(meta, 4096, true).identity || !same(stat, entry(blob())))
       throw new ImportError("integrity_error");
     unlinkSync(meta());
+    verified.delete(id);
     if (!same(stat, entry(blob()))) throw new ImportError("integrity_error");
     unlinkSync(blob());
     return { id, removed: true } as const;
@@ -227,6 +326,11 @@ function referenceLibrary(root: Resolve, instance: string) {
     }),
     put: (input: ImportInput) => checkedImport(() => put(input)),
     read: (id: string) => checkedImport(() => read(id)),
+    readChunk: (id: string, offsetBytes?: number, maxBytes?: number) => checkedImport(() => readChunk(id, offsetBytes, maxBytes)),
+    beginUpload: (name: string, mediaType: string, totalBytes: number) => checkedImport(() => upload.begin(name, mediaType, totalBytes)),
+    appendUploadChunk: (id: string, offsetBytes: number, dataBase64: string) => checkedImport(() => upload.append(id, offsetBytes, dataBase64)),
+    commitUpload: (id: string, autoTransform?: boolean) => checkedImport(() => upload.commit(id, autoTransform)),
+    normalizeBatch: (items: readonly ImportedFileRef[]) => checkedImport(() => normalizeBatch(items)),
     readRaw: (input: ImportedFileRef) => checkedImport(() => readRaw(input)),
     reference: (input: ImportedFileRef, limit?: number) => checkedImport(() => reference(input, limit)),
     remove: (id: string) => checkedImport(() => remove(id)),
@@ -302,11 +406,11 @@ export function toolFiles(writer: Writer) {
       function stamp() {
         const path = location(), st = entry(path);
         if (!st) return null;
-        if (!st.isFile() || st.size > ceiling) throw Error("Invalid original");
+        if (!st.isFile() || st.size > workspaceCeiling) throw Error("Invalid original");
         checkOwner(path, st, false);
         // External content is never read to prepare the card. Bind the selected file identity instead.
         const identity = digest(Buffer.from([st.dev, st.ino, st.ctimeMs, st.size].join(":")));
-        return { identity, hash: external ? identity : digest(read(ceiling).bytes) };
+        return { identity, hash: external ? identity : digest(read(workspaceCeiling).bytes) };
       }
       function plan(bytes: Uint8Array) {
         if (bytes.length > 1_048_576) throw Error("Oversized write");
@@ -328,7 +432,7 @@ export function toolFiles(writer: Writer) {
             else {
               const versions = directory(join(anchor(), "originals"), true);
               backup = random();
-              const copy = read(ceiling);
+              const copy = read(workspaceCeiling);
               if (copy.truncated || (!external && digest(copy.bytes) !== was.hash)) throw Error("Stale original");
               createExclusive(join(versions(), backup), copy.bytes);
               replace(location, bytes, validate);
@@ -428,7 +532,7 @@ export function toolFiles(writer: Writer) {
           if (entry(dest)?.isDirectory()) visit(dest);
           else {
             const key = relative(cwd, dest).split("\\").join("/");
-            const data = readBytes(() => local(key), ceiling, false);
+            const data = readBytes(() => local(key), workspaceCeiling, false);
             if (data.truncated || (total += data.size) > 16_777_216) throw Error("Cannot guarantee backup");
             items.push({ name: key, bytes: data.bytes, hash: digest(data.bytes) });
           }

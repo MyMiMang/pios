@@ -36,3 +36,7 @@ export { miniSkydiveInstaller, miniSkydiveRelease, verifyMiniSkydiveManifest,
   type MiniSkydiveInstaller, type MiniSkydiveAsset } from "./miniskydive-install.ts";
 export { createMiniSkydiveMcpClient, type MiniSkydiveMcpClient, type MiniSkydiveTransport,
   type MiniSkydiveFrame, type MiniSkydiveCommand, type MiniSkydiveArgs } from "./miniskydive-mcp.ts";
+
+export { localAttachmentAdapters, normalizeAttachmentBatch, transformOversizedAttachment,
+  type AttachmentBytes, type AttachmentTransformAdapters } from "./attachment-transform.ts";
+export { createImportUpload } from "./import-upload.ts";
