@@ -222,7 +222,8 @@ export function buildHostChatTimeline(params: {
         const art = artifactById.get(attId);
         return art ? `${art.title}（第 ${art.version} 版）` : `附件 ${attId.slice(0, 8)}`;
       });
-      const importedFileNames = (msg.importedFiles ?? []).map(f => f.name);
+      const importedFiles = msg.importedFiles ?? [];
+      const importedFileNames = importedFiles.map(f => f.name);
       chat.push({
         id: msg.id,
         messageId: msg.id,
@@ -233,6 +234,7 @@ export function buildHostChatTimeline(params: {
         ...lanePatch,
         ...(fileLabels.length > 0 ? { files: fileLabels } : {}),
         ...(importedFileNames.length > 0 ? { importedFileNames } : {}),
+        ...(importedFiles.length > 0 ? { importedFiles } : {}),
       });
     }
 

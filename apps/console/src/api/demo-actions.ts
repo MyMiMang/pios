@@ -1,8 +1,11 @@
+import { ATTACHMENT_MAX_COUNT, ATTACHMENT_MAX_FILE_BYTES, formatAttachmentBytes } from "@pios/contracts";
 import type {
-  ArtifactId, ArtifactSummary, DepartmentId, DepartmentView, Id,
+  ArtifactId, ArtifactSummary, AttachmentTransformInfo, DepartmentId, DepartmentView, Id,
+  ImportBatchNormalizeReply, ImportedFileRef, ImportedFileSummary,
   Mission, MissionId, ModelPick, RoleId, RoleView, RunId, Task, TaskId, VersionId,
 } from "@pios/contracts";
 import { formatModelWithThinking } from "./catalog.ts";
+import { sanitizeImportFileName, toImportedFileRef } from "./tools-admin-format.ts";
 import type { ConsoleProjection, SpecialistScene } from "./types.ts";
 
 export interface DemoActionContext {
@@ -19,6 +22,7 @@ export function applySubmitMessage(
   targetMissionId?: MissionId,
   attachedFiles?: readonly string[],
   importedFileNames?: readonly string[],
+  importedFiles?: readonly ImportedFileRef[],
 ): ConsoleProjection {
   const text = content.trim();
   if (!text) return state;
@@ -26,6 +30,10 @@ export function applySubmitMessage(
   const time = ctx.nowHHMM();
   const gmPick = state.snapshot.executive.profile.modelRoute;
   const gmLabel = formatModelWithThinking(gmPick);
+  const resolvedImports = importedFiles && importedFiles.length > 0 ? importedFiles : undefined;
+  const resolvedImportNames = importedFileNames && importedFileNames.length > 0
+    ? importedFileNames
+    : resolvedImports?.map(f => f.name);
   const userItem = {
     id: ctx.nextId("chat-u"),
     role: "user" as const,
@@ -33,7 +41,8 @@ export function applySubmitMessage(
     createdAt: now,
     text,
     ...(attachedFiles && attachedFiles.length > 0 ? { files: attachedFiles } : {}),
-    ...(importedFileNames && importedFileNames.length > 0 ? { importedFileNames } : {}),
+    ...(resolvedImportNames && resolvedImportNames.length > 0 ? { importedFileNames: resolvedImportNames } : {}),
+    ...(resolvedImports ? { importedFiles: resolvedImports } : {}),
   };
 
   if (/^(以后|从现在起|定条规矩|记住)/.test(text) && !targetMissionId) {
@@ -443,4 +452,81 @@ export function applyRestoreMission(
       },
     },
   };
+}
+
+// Demo mode has no native codecs. Preserve the entire file in a lossless archive.
+export async function gzipDemoFile(bytes: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>> {
+  const stream = new Blob([bytes]).stream().pipeThrough(new CompressionStream("gzip"));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+// ZIP entries use the same raw deflate payload and CRC as the browser's gzip encoder.
+async function zipDemoFiles(
+  items: readonly ImportedFileRef[], read: (id: string) => Uint8Array<ArrayBuffer>,
+): Promise<Uint8Array<ArrayBuffer> | null> {
+  const data: BlobPart[] = [];
+  const directory: BlobPart[] = [];
+  let offset = 0;
+  let dirSize = 0;
+  for (const [i, item] of items.entries()) {
+    const bytes = read(item.id);
+    if (bytes.length !== item.sizeBytes || sanitizeImportFileName(item.name) !== item.name) return null;
+    const name = new TextEncoder().encode(`${i + 1}-${item.name}`);
+    const gzip = await gzipDemoFile(bytes);
+    if (gzip[3] !== 0) return null; // Don't guess lengths for optional gzip headers.
+    const body = gzip.subarray(10, -8);
+    const local = new DataView(new ArrayBuffer(30));
+    local.setUint32(0, 0x04034b50, true);
+    local.setUint16(4, 20, true);
+    local.setUint16(6, 0x800, true); // UTF-8
+    local.setUint16(8, 8, true); // deflate
+    local.setUint16(12, 33, true); // 1980-01-01
+    new Uint8Array(local.buffer, 14, 4).set(gzip.subarray(-8, -4));
+    local.setUint32(18, body.length, true);
+    local.setUint32(22, bytes.length, true);
+    local.setUint16(26, name.length, true);
+    const central = new DataView(new ArrayBuffer(46));
+    central.setUint32(0, 0x02014b50, true);
+    central.setUint16(4, 20, true);
+    new Uint8Array(central.buffer, 6, 26).set(new Uint8Array(local.buffer, 4));
+    central.setUint32(42, offset, true);
+    data.push(local.buffer, name, body);
+    directory.push(central.buffer, name);
+    offset += local.byteLength + name.length + body.length;
+    dirSize += central.byteLength + name.length;
+    if (offset + dirSize + 22 > ATTACHMENT_MAX_FILE_BYTES) return null;
+  }
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true);
+  end.setUint16(8, items.length, true);
+  end.setUint16(10, items.length, true);
+  end.setUint32(12, dirSize, true);
+  end.setUint32(16, offset, true);
+  return new Uint8Array(await new Blob([...data, ...directory, end.buffer]).arrayBuffer());
+}
+
+export async function normalizeDemoBatch(
+  items: readonly ImportedFileRef[], read: (id: string) => Uint8Array<ArrayBuffer>,
+  save: (name: string, data: Uint8Array<ArrayBuffer>, transform: AttachmentTransformInfo) => ImportedFileSummary,
+): Promise<ImportBatchNormalizeReply> {
+  if (items.length <= ATTACHMENT_MAX_COUNT) return { ok: true, items };
+  const kept = items.slice(0, ATTACHMENT_MAX_COUNT - 1);
+  const rest = items.slice(kept.length);
+  const originalBytes = items.reduce((sum, f) => sum + f.sizeBytes, 0);
+  const data = await zipDemoFiles(rest, read).catch(() => null);
+  if (!data) return {
+    ok: false, reason: "batch_too_large", originalBytes, limitBytes: ATTACHMENT_MAX_FILE_BYTES,
+    originalCount: items.length, limitCount: ATTACHMENT_MAX_COUNT,
+    message: `这次有 ${items.length} 个附件，共 ${formatAttachmentBytes(originalBytes)}，没能自动打包。` +
+      `每条最多发 ${ATTACHMENT_MAX_COUNT} 个，单个上限为 ${formatAttachmentBytes(ATTACHMENT_MAX_FILE_BYTES)}。请分几条发送。`,
+  };
+  const finalBytes = kept.reduce((sum, f) => sum + f.sizeBytes, data.length);
+  const transform: AttachmentTransformInfo = {
+    transformed: true, strategy: "batch_bundle", originalName: `${items.length} 个附件`, originalBytes, finalBytes,
+    originalCount: items.length, finalCount: ATTACHMENT_MAX_COUNT,
+    notice: `已把最后 ${rest.length} 个附件打成一个压缩包。原来 ${items.length} 个（${formatAttachmentBytes(originalBytes)}），` +
+      `现在 ${ATTACHMENT_MAX_COUNT} 个（${formatAttachmentBytes(finalBytes)}），可以一起发送。`,
+  };
+  const bundle = save(`附件合集（${rest.length} 个文件）.zip`, data, transform);
+  return { ok: true, items: [...kept, toImportedFileRef(bundle)], transform };
 }

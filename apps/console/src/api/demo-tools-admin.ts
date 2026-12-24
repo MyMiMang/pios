@@ -1,14 +1,23 @@
-import type {
-  ArtifactId, ArtifactPreview, DepartmentId, DepartmentView, HostDriverStatus, ImportedFileSummary,
-  ImportInput, McpExtensionView, McpProbe, McpToolBinding, PiSkillCatalog, RoleId, RoleProfile,
-  RoleView, SkillImportInput, SkillImportResult, SkillSummary, SkillVersion, TextPreview,
-  ToolCapabilities, VersionId,
+import {
+  ATTACHMENT_CHUNK_BYTES, ATTACHMENT_LIBRARY_MAX_ITEMS, ATTACHMENT_MAX_FILE_BYTES,
+  ATTACHMENT_MAX_RAW_UPLOAD_BYTES, classifyAttachmentMediaType, formatAttachmentBytes,
 } from "@pios/contracts";
+import type {
+  ArtifactId, ArtifactPreview, AttachmentTransformInfo, DepartmentId, DepartmentView, HostDriverStatus,
+  ImportBatchNormalizeReply, ImportedFileChunk, ImportedFileRef, ImportedFileSummary, ImportInput,
+  ImportUploadBeginReply, ImportUploadChunkReply, ImportUploadCommitReply, McpExtensionView, McpProbe,
+  McpToolBinding, PiSkillCatalog, RoleId, RoleProfile, RoleView, SkillImportInput, SkillImportResult,
+  SkillSummary, SkillVersion, TextPreview, ToolCapabilities, VersionId, VideoFramesResult,
+} from "@pios/contracts";
+import { gzipDemoFile, normalizeDemoBatch } from "./demo-actions.ts";
 import { demoNetworkFailureActive } from "./demo-flags.ts";
 import { createInitialDemoToolsAdmin, pseudoSha256 } from "./demo-tools-admin-seed.ts";
 import { ConsoleApiError } from "./ipc-errors.ts";
 import { buildDemoSkillCatalog, normalizeDemoSkillImport } from "./skill-catalog-helpers.ts";
-import { isSafeServiceAddress, isValidLoopbackEndpoint, isValidMcpSlug, isValidMcpToken, isValidSkillId } from "./tools-admin-format.ts";
+import {
+  base64ToBytes, formatOversizedAttachmentMessage, bytesToBase64, isSafeServiceAddress, isValidLoopbackEndpoint,
+  isValidMcpSlug, isValidMcpToken, isValidSkillId,
+} from "./tools-admin-format.ts";
 import type { ConsoleProjection } from "./types.ts";
 
 export { createInitialDemoToolsAdmin };
@@ -21,6 +30,11 @@ export function createDemoToolsAdmin(deps: {
 }) {
   const init = createInitialDemoToolsAdmin();
   const importBodies: Record<string, string | null> = { ...init.importBodies };
+  const importBytes: Record<string, Uint8Array<ArrayBuffer>> = {};
+  const uploadSessions = new Map<string, {
+    readonly name: string; readonly mediaType: string; readonly totalBytes: number;
+    readonly chunks: Uint8Array<ArrayBuffer>[]; receivedBytes: number;
+  }>();
   const artifactBodies: Record<string, string> = { ...init.artifactBodies };
   let driverTimers: ReturnType<typeof globalThis.setTimeout>[] = [];
 
@@ -50,8 +64,55 @@ export function createDemoToolsAdmin(deps: {
     clearDriverTimers();
     for (const k of Object.keys(importBodies)) delete importBodies[k];
     Object.assign(importBodies, init.importBodies);
+    for (const k of Object.keys(importBytes)) delete importBytes[k];
+    uploadSessions.clear();
     for (const k of Object.keys(artifactBodies)) delete artifactBodies[k];
     Object.assign(artifactBodies, init.artifactBodies);
+  }
+
+  function resolveImportBytes(id: string): Uint8Array<ArrayBuffer> {
+    if (importBytes[id]) return importBytes[id];
+    const stored = importBodies[id];
+    if (!stored) return new Uint8Array(0);
+    return stored.startsWith("data:") && stored.includes(";base64,")
+      ? base64ToBytes(stored.split(";base64,", 2)[1] ?? "")
+      : new TextEncoder().encode(stored);
+  }
+
+  function saveDemoFile(
+    name: string, mediaType: string, bytes: Uint8Array<ArrayBuffer>, isText: boolean, transform?: AttachmentTransformInfo,
+  ): ImportedFileSummary {
+    const st = deps.get();
+    if (st.importedFiles.length >= ATTACHMENT_LIBRARY_MAX_ITEMS) throw new ConsoleApiError("conflict", "file_import");
+    const id = deps.nextId("imp");
+    const item: ImportedFileSummary = {
+      id, name, mediaType, sizeBytes: bytes.byteLength, sha256: pseudoSha256(`${id}:${name}:${bytes.byteLength}`),
+      isText, createdAt: Date.now(), ...(transform ? { transform } : {}),
+    };
+    importBytes[id] = bytes;
+    importBodies[id] = isText ? new TextDecoder().decode(bytes.subarray(0, 65536))
+      : (mediaType.startsWith("image/") && bytes.length <= ATTACHMENT_CHUNK_BYTES ? `data:${mediaType};base64,${bytesToBase64(bytes)}` : null);
+    deps.set({ ...st, importedFiles: [item, ...st.importedFiles] });
+    return item;
+  }
+
+  async function commitDemoBytes(
+    name: string, mediaType: string, bytes: Uint8Array<ArrayBuffer>, isText: boolean, autoTransform: boolean,
+  ): Promise<{ readonly reply: ImportUploadCommitReply; readonly projection?: ConsoleProjection }> {
+    const originalBytes = bytes.length;
+    let file: ImportedFileSummary;
+    if (originalBytes > ATTACHMENT_MAX_FILE_BYTES) {
+      const data = autoTransform && originalBytes <= ATTACHMENT_MAX_RAW_UPLOAD_BYTES ? await gzipDemoFile(bytes).catch(() => null) : null;
+      if (!data || data.length > ATTACHMENT_MAX_FILE_BYTES) return { reply: {
+        ok: false, reason: "file_too_large", originalBytes, limitBytes: ATTACHMENT_MAX_FILE_BYTES,
+        message: formatOversizedAttachmentMessage(name, originalBytes),
+      } };
+      file = saveDemoFile(`${name}.gz`, "application/gzip", data, false, {
+        transformed: true, strategy: "archive_compress", originalName: name, originalBytes, finalBytes: data.length,
+        notice: `已把「${name}」从 ${formatAttachmentBytes(originalBytes)} 压缩到 ${formatAttachmentBytes(data.length)}，解压后即可打开。`,
+      });
+    } else file = saveDemoFile(name, mediaType, bytes, isText);
+    return { reply: { ok: true, file }, projection: deps.get() };
   }
 
   return {
@@ -137,28 +198,11 @@ export function createDemoToolsAdmin(deps: {
         };
       },
       async putImport(input: ImportInput) {
-        const st = deps.get();
-        if (st.importedFiles.length >= 200) throw new ConsoleApiError("conflict", "file_import");
-        const id = deps.nextId("imp");
         const isText = input.encoding === "utf8";
-        const sizeBytes = isText
-          ? new TextEncoder().encode(input.data).byteLength
-          : Math.floor((input.data.length * 3) / 4);
-        const item: ImportedFileSummary = {
-          id,
-          name: input.name,
-          mediaType: input.mediaType,
-          sizeBytes,
-          sha256: pseudoSha256(id + ":" + input.data.slice(0, 128)),
-          isText,
-          createdAt: Date.now(),
-        };
-        importBodies[id] = isText
-          ? input.data
-          : (input.mediaType.startsWith("image/") ? `data:${input.mediaType};base64,${input.data}` : null);
-        const next: ConsoleProjection = { ...st, importedFiles: [item, ...st.importedFiles] };
-        deps.set(next);
-        return { item, projection: next };
+        const rawBytes = isText ? new TextEncoder().encode(input.data) : base64ToBytes(input.data);
+        const committed = await commitDemoBytes(input.name, input.mediaType, rawBytes, isText, input.autoTransform !== false);
+        if (!committed.reply.ok || !committed.projection) throw new ConsoleApiError("bad_request", "file_import");
+        return { item: committed.reply.file, projection: committed.projection };
       },
       async listImports() { return deps.get().importedFiles; },
       async readImport(id: string): Promise<ImportedFileSummary & TextPreview> {
@@ -168,11 +212,59 @@ export function createDemoToolsAdmin(deps: {
         if (!item.isText && stored?.startsWith("data:image/")) {
           return { ...item, content: null, truncated: false, imageDataUrl: stored };
         }
-        return { ...item, content: item.isText ? (stored ?? "") : null, truncated: false };
+        return { ...item, content: item.isText ? (stored ?? "") : null, truncated: item.isText && item.sizeBytes > 65536 };
+      },
+      async readImportChunk(id: string, offsetBytes = 0, maxBytes = ATTACHMENT_CHUNK_BYTES): Promise<ImportedFileChunk> {
+        if (!deps.get().importedFiles.some(f => f.id === id)) throw new ConsoleApiError("not_found", "file_import");
+        const bytes = resolveImportBytes(id);
+        const offset = Math.max(0, Math.min(Math.trunc(offsetBytes), bytes.byteLength));
+        const limit = Math.max(1, Math.min(Math.trunc(maxBytes), ATTACHMENT_CHUNK_BYTES));
+        const slice = bytes.subarray(offset, Math.min(offset + limit, bytes.byteLength));
+        const nextOffset = offset + slice.byteLength;
+        return { id, offsetBytes: offset, nextOffsetBytes: nextOffset, sizeBytes: bytes.byteLength, dataBase64: bytesToBase64(slice), done: nextOffset >= bytes.byteLength };
+      },
+      async beginImportUpload(input: { readonly name: string; readonly mediaType: string; readonly totalBytes: number }): Promise<ImportUploadBeginReply> {
+        if (deps.get().importedFiles.length >= ATTACHMENT_LIBRARY_MAX_ITEMS) throw new ConsoleApiError("conflict", "file_import");
+        if (input.totalBytes > ATTACHMENT_MAX_RAW_UPLOAD_BYTES) return { ok: false, reason: "file_too_large", originalBytes: input.totalBytes, limitBytes: ATTACHMENT_MAX_FILE_BYTES, message: formatOversizedAttachmentMessage(input.name, input.totalBytes) };
+        if (!Number.isSafeInteger(input.totalBytes) || input.totalBytes < 0) throw new ConsoleApiError("bad_request", "file_import");
+        const uploadId = deps.nextId("upl");
+        uploadSessions.set(uploadId, { name: input.name, mediaType: input.mediaType, totalBytes: input.totalBytes, chunks: [], receivedBytes: 0 });
+        return { ok: true, uploadId, chunkBytes: ATTACHMENT_CHUNK_BYTES };
+      },
+      async pushImportUploadChunk(input: { readonly uploadId: string; readonly offsetBytes: number; readonly dataBase64: string }): Promise<ImportUploadChunkReply> {
+        const session = uploadSessions.get(input.uploadId);
+        if (!session) throw new ConsoleApiError("not_found", "file_import");
+        const bytes = base64ToBytes(input.dataBase64);
+        if (input.offsetBytes !== session.receivedBytes || !bytes.length || bytes.length > ATTACHMENT_CHUNK_BYTES ||
+          session.receivedBytes + bytes.length > session.totalBytes) throw new ConsoleApiError("bad_request", "file_import");
+        session.chunks.push(bytes);
+        session.receivedBytes += bytes.byteLength;
+        return { uploadId: input.uploadId, receivedBytes: session.receivedBytes };
+      },
+      async commitImportUpload(input: { readonly uploadId: string; readonly autoTransform?: boolean }) {
+        const session = uploadSessions.get(input.uploadId);
+        if (!session) throw new ConsoleApiError("not_found", "file_import");
+        uploadSessions.delete(input.uploadId);
+        if (session.receivedBytes !== session.totalBytes) throw new ConsoleApiError("bad_request", "file_import");
+        const merged = new Uint8Array(session.receivedBytes);
+        let pos = 0;
+        for (const chunk of session.chunks) { merged.set(chunk, pos); pos += chunk.length; }
+        session.chunks.length = 0;
+        return commitDemoBytes(session.name, session.mediaType, merged, session.mediaType.startsWith("text/"), input.autoTransform !== false);
+      },
+      async normalizeImportBatch(items: readonly ImportedFileRef[]): Promise<ImportBatchNormalizeReply> {
+        return normalizeDemoBatch(items, resolveImportBytes, (name, data, info) => saveDemoFile(name, "application/zip", data, false, info));
+      },
+      async readVideoFrames(id: string): Promise<VideoFramesResult> {
+        const item = deps.get().importedFiles.find(f => f.id === id);
+        if (!item) throw new ConsoleApiError("not_found", "file_import");
+        const isVideo = classifyAttachmentMediaType(item.mediaType, item.name) === "video";
+        return { id, status: "unsupported", frames: [], notice: isVideo ? "演示版暂时不能截取视频画面，仍可发送和播放。" : "这不是视频，不需要截取画面。" };
       },
       async removeImport(id: string) {
         const st = deps.get();
         delete importBodies[id];
+        delete importBytes[id];
         const next: ConsoleProjection = { ...st, importedFiles: st.importedFiles.filter(f => f.id !== id) };
         deps.set(next);
         return next;

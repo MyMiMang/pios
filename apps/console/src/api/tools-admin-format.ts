@@ -1,9 +1,23 @@
-import { validPort } from "@pios/contracts";
+import {
+  ATTACHMENT_MAX_FILE_BYTES,
+  ATTACHMENT_MAX_RAW_UPLOAD_BYTES,
+  formatAttachmentBytes,
+  validPort,
+} from "@pios/contracts";
 import type {
-  EngineCapability, ImportedFileRef, ImportedFileSummary, ImportInput, InstallProgress, McpToolBinding,
+  EngineCapability, ImportedFileRef, ImportedFileSummary, ImportInput,
+  InstallProgress, McpToolBinding,
 } from "@pios/contracts";
 
-export const MAX_IMPORT_BYTES = 4 * 1024 * 1024;
+export {
+  ATTACHMENT_CHUNK_BYTES,
+  ATTACHMENT_MAX_COUNT,
+  ATTACHMENT_MAX_FILE_BYTES,
+  ATTACHMENT_MAX_FILE_BYTES as MAX_IMPORT_BYTES,
+  ATTACHMENT_MAX_RAW_UPLOAD_BYTES,
+  classifyAttachmentMediaType,
+  formatAttachmentBytes,
+} from "@pios/contracts";
 
 const EXT_MIME_MAP: Readonly<Record<string, string>> = {
   txt: "text/plain",
@@ -53,14 +67,46 @@ const EXT_MIME_MAP: Readonly<Record<string, string>> = {
   sql: "text/plain",
   log: "text/plain",
   pdf: "application/pdf",
+  rtf: "application/rtf",
+  doc: "application/msword",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  xls: "application/vnd.ms-excel",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  ppt: "application/vnd.ms-powerpoint",
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  zip: "application/zip",
+  tar: "application/x-tar",
+  gz: "application/gzip",
+  tgz: "application/gzip",
+  "7z": "application/x-7z-compressed",
+  rar: "application/vnd.rar",
+  bz2: "application/x-bzip2",
+  xz: "application/x-xz",
   png: "image/png",
   jpg: "image/jpeg",
   jpeg: "image/jpeg",
   webp: "image/webp",
   gif: "image/gif",
   svg: "image/svg+xml",
-  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  avif: "image/avif",
+  heic: "image/heic",
+  heif: "image/heif",
+  bmp: "image/bmp",
+  tif: "image/tiff",
+  tiff: "image/tiff",
+  ico: "image/x-icon",
+  mp4: "video/mp4",
+  m4v: "video/mp4",
+  mov: "video/quicktime",
+  webm: "video/webm",
+  mkv: "video/x-matroska",
+  avi: "video/x-msvideo",
+  ogv: "video/ogg",
+  mpeg: "video/mpeg",
+  mpg: "video/mpeg",
+  wmv: "video/x-ms-wmv",
+  flv: "video/x-flv",
+  "3gp": "video/3gpp",
 };
 
 const TEXT_FILENAMES: ReadonlySet<string> = new Set([
@@ -85,9 +131,9 @@ export function inferSafeMimeType(fileName: string, browserType: string): string
   const dot = baseName.lastIndexOf(".");
   if (dot > 0 && dot < baseName.length - 1) {
     const ext = baseName.slice(dot + 1);
-    if (EXT_MIME_MAP[ext]) return EXT_MIME_MAP[ext];
+    if (Object.hasOwn(EXT_MIME_MAP, ext)) return EXT_MIME_MAP[ext]!;
   }
-  return cleanBrowser === "application/octet-stream" ? cleanBrowser : "application/octet-stream";
+  return "application/octet-stream";
 }
 
 export function sanitizeImportFileName(rawName: string): string | null {
@@ -100,39 +146,54 @@ export function sanitizeImportFileName(rawName: string): string | null {
 }
 
 export function bytesToBase64(bytes: Uint8Array): string {
+  const modern: Uint8Array & { toBase64?: () => string } = bytes;
+  if (modern.toBase64) return modern.toBase64();
   const chunks: string[] = [];
-  const step = 0x8000;
-  for (let i = 0; i < bytes.length; i += step) {
-    const slice = bytes.subarray(i, Math.min(i + step, bytes.length));
-    let bin = "";
-    for (let j = 0; j < slice.length; j += 1) {
-      bin += String.fromCharCode(slice[j]!);
-    }
-    chunks.push(bin);
+  for (let i = 0; i < bytes.length; i += 0x4000) {
+    chunks.push(String.fromCharCode(...bytes.subarray(i, i + 0x4000)));
   }
   return btoa(chunks.join(""));
+}
+
+export function base64ToBytes(base64: string): Uint8Array<ArrayBuffer> {
+  const modern: typeof Uint8Array & { fromBase64?: (input: string) => Uint8Array<ArrayBuffer> } = Uint8Array;
+  if (modern.fromBase64) return modern.fromBase64(base64);
+  const clean = base64.replace(/\s+/g, "");
+  if (!clean) return new Uint8Array(0);
+  const bin = atob(clean);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) {
+    out[i] = bin.charCodeAt(i);
+  }
+  return out;
+}
+
+export function formatOversizedAttachmentMessage(name: string, sizeBytes: number): string {
+  const current = formatAttachmentBytes(sizeBytes);
+  const limit = formatAttachmentBytes(ATTACHMENT_MAX_FILE_BYTES);
+  const why = sizeBytes > ATTACHMENT_MAX_RAW_UPLOAD_BYTES
+    ? `超过了自动压缩能处理的大小（${formatAttachmentBytes(ATTACHMENT_MAX_RAW_UPLOAD_BYTES)}）`
+    : "这次没能自动压缩到上限以内";
+  return `「${name}」有 ${current}，单个文件上限是 ${limit}。${why}，请先在本机压缩、裁剪或拆分后再发送。`;
 }
 
 export async function readLocalFileForImport(
   file: File,
 ): Promise<{ readonly ok: true; readonly input: ImportInput } | { readonly ok: false; readonly error: string }> {
-  if (file.size > MAX_IMPORT_BYTES) {
-    return { ok: false, error: "单个文件不能超过 4 MB，请精简后再导入。" };
-  }
   const name = sanitizeImportFileName(file.name);
   if (!name) {
     return { ok: false, error: "文件名不合规（不能以点开头或含特殊路径符号），请重命名后再导入。" };
   }
-  const mediaType = inferSafeMimeType(name, file.type);
-  const buffer = await file.arrayBuffer();
-  const bytes = new Uint8Array(buffer);
-  if (bytes.byteLength > MAX_IMPORT_BYTES) {
-    return { ok: false, error: "单个文件不能超过 4 MB，请精简后再导入。" };
+  if (file.size > ATTACHMENT_MAX_RAW_UPLOAD_BYTES) {
+    return { ok: false, error: formatOversizedAttachmentMessage(name, file.size) };
   }
+  const mediaType = inferSafeMimeType(name, file.type);
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  if (bytes.byteLength !== file.size) return { ok: false, error: "文件没有读完整，请重新选择。" };
 
   if (TEXT_MIME_RE.test(mediaType)) {
     try {
-      const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
       return { ok: true, input: { name, mediaType, encoding: "utf8", data: text } };
     } catch {
       // Fall back to base64 if bytes are not valid UTF-8.

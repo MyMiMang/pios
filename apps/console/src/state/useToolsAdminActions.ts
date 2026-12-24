@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { ATTACHMENT_MAX_COUNT, ATTACHMENT_MAX_FILE_BYTES, formatAttachmentBytes } from "@pios/contracts";
 import type {
-  ArtifactId, ArtifactPreview, BrowserLiveFrame, BrowserTarget, DepartmentId,
-  HostDriverStatus, ImportedFileSummary, McpProbe, McpToolBinding, RoleId, RoleProfile, RunId,
-  TextPreview, ToolCapabilities, ToolSwitches,
+  ArtifactId, ArtifactPreview, BrowserLiveFrame, BrowserTarget, DepartmentId, HostDriverStatus,
+  ImportBatchNormalizeReply, ImportedFileChunk, ImportedFileRef, ImportedFileSummary, McpProbe, McpToolBinding,
+  RoleId, RoleProfile, RunId, TextPreview, ToolCapabilities, ToolSwitches, VideoFramesResult,
 } from "@pios/contracts";
 import { formatHostDriverInlineError, isConsoleApiError, persistentFailureCode } from "../api/ipc-errors.ts";
 import type {
   ProvisionDepartmentInput, ProvisionDepartmentResult,
 } from "../api/team-templates.ts";
-import { readLocalFileForImport } from "../api/tools-admin-format.ts";
 import { formatToolSwitchName } from "../api/tools-format.ts";
 import type { ConsoleProjection, ConsoleTransport } from "../api/types.ts";
 import { useSkillActions } from "./useSkillActions.ts";
@@ -301,41 +301,54 @@ export function useToolsAdminActions({
   }, [transport, handleApiError]);
 
   const importLocalFile = useCallback(async (file: File): Promise<ImportedFileSummary | null> => {
-    if (!transport?.putImport) {
-      showToast("当前环境暂不支持导入文件");
-      return null;
-    }
+    if (!transport) { showToast("当前环境暂不支持导入文件"); return null; }
     setBusyKey("import-put");
     try {
-      const prepared = await readLocalFileForImport(file);
-      if (!prepared.ok) {
-        showToast(prepared.error);
-        return null;
-      }
-      const res = await transport.putImport(prepared.input);
-      setData(res.projection);
+      const { uploadLocalFile } = await import("../api/attachment-media.ts");
+      const res = await uploadLocalFile(file, transport);
+      if (!res.ok) { showToast(res.message); return null; }
+      if (res.projection) setData(res.projection);
       onSelectImportAfterAdd(res.item.id);
-      showToast(`已保存只读副本「${res.item.name}」，绝不改动原件`);
+      showToast(res.notice ?? `已保存只读副本「${res.item.name}」，绝不改动原件`);
       return res.item;
-    } catch (err) {
-      await handleApiError(err);
-      return null;
-    } finally {
-      setBusyKey(null);
-    }
+    } catch (err) { await handleApiError(err); return null; }
+    finally { setBusyKey(null); }
   }, [transport, setData, onSelectImportAfterAdd, showToast, handleApiError]);
 
-  const readImportPreview = useCallback(async (
-    id: string,
-  ): Promise<(ImportedFileSummary & TextPreview) | null> => {
+  const readImportPreview = useCallback(async (id: string): Promise<(ImportedFileSummary & TextPreview) | null> => {
     if (!transport?.readImport) return null;
-    try {
-      return await transport.readImport(id);
-    } catch (err) {
-      await handleApiError(err);
-      return null;
-    }
+    try { return await transport.readImport(id); } catch (err) { await handleApiError(err); return null; }
   }, [transport, handleApiError]);
+
+  const readImportChunk = useCallback(async (id: string, offsetBytes?: number, maxBytes?: number): Promise<ImportedFileChunk | null> => {
+    if (!transport?.readImportChunk) return null;
+    try { return await transport.readImportChunk(id, offsetBytes, maxBytes); } catch (err) { await handleApiError(err); return null; }
+  }, [transport, handleApiError]);
+
+  const normalizeImportBatch = useCallback(async (items: readonly ImportedFileRef[]): Promise<ImportBatchNormalizeReply | null> => {
+    if (!transport?.normalizeImportBatch && items.length <= ATTACHMENT_MAX_COUNT) return { ok: true, items };
+    const bytes = items.reduce((sum, f) => sum + f.sizeBytes, 0);
+    const failure = `这次有 ${items.length} 个附件，共 ${formatAttachmentBytes(bytes)}，没能自动打包。` +
+      `每条最多发 ${ATTACHMENT_MAX_COUNT} 个，单个不超过 ${formatAttachmentBytes(ATTACHMENT_MAX_FILE_BYTES)}，请分几条发送。`;
+    try {
+      const res = await transport?.normalizeImportBatch?.(items);
+      if (!res?.ok || res.items.length > ATTACHMENT_MAX_COUNT || (!res.items.length && items.length) ||
+          res.items.some(f => f.sizeBytes > ATTACHMENT_MAX_FILE_BYTES)) {
+        showToast(failure);
+        return res && !res.ok ? { ...res, message: failure } : null;
+      }
+      if (res.transform?.transformed || res.items.length !== items.length) {
+        const after = res.items.reduce((sum, f) => sum + f.sizeBytes, 0);
+        showToast(`已自动打包，原来 ${items.length} 个附件（${formatAttachmentBytes(bytes)}），现在 ${res.items.length} 个（${formatAttachmentBytes(after)}）。`);
+      }
+      return res;
+    } catch { showToast(failure); return null; }
+  }, [transport, showToast]);
+
+  const readVideoFrames = useCallback(async (id: string, maxFrames?: number): Promise<VideoFramesResult | null> => {
+    if (!transport?.readVideoFrames) return null;
+    try { return await transport.readVideoFrames(id, maxFrames); } catch { return null; }
+  }, [transport]);
 
   const removeImportFile = useCallback(async (id: string, name?: string): Promise<boolean> => {
     if (!transport?.removeImport) return false;
@@ -561,7 +574,8 @@ export function useToolsAdminActions({
     browserBusyRunId, browserReleaseNotice, toggleToolPolicySwitch, takeoverHostBrowser,
     releaseHostBrowser, getBrowserFrame, refreshCapabilities, refreshHostDriverStatus,
     handleDriverChanged, installHostDriver, cancelHostDriver, uninstallHostDriver,
-    readArtifactPreview, importLocalFile, readImportPreview, removeImportFile,
+    readArtifactPreview, importLocalFile, readImportPreview, readImportChunk, normalizeImportBatch,
+    readVideoFrames, removeImportFile,
     getSkillDetail: skillActions.getSkillDetail, publishSkill: skillActions.publishSkill,
     importSkill: skillActions.importSkill, refreshSkillCatalog: skillActions.refreshSkillCatalog,
     testMcpConnection, saveMcpExtension, removeMcpExtension, createDepartment,

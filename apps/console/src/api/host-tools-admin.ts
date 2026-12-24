@@ -1,8 +1,9 @@
 import type {
   ArtifactId, ArtifactPreview, BusinessCommand, BusinessReply, DepartmentId, DepartmentView,
-  HostDriverStatus, ImportedFileSummary, ImportInput, McpExtensionView, McpProbe, McpToolBinding,
-  PiSkillCatalog, RoleId, RoleProfile, RoleView, SkillImportInput, SkillImportResult, SkillSummary,
-  SkillVersion, TextPreview, ToolCapabilities,
+  HostDriverStatus, ImportBatchNormalizeReply, ImportedFileChunk, ImportedFileRef, ImportedFileSummary,
+  ImportInput, ImportUploadBeginReply, ImportUploadChunkReply, ImportUploadCommitReply, McpExtensionView,
+  McpProbe, McpToolBinding, PiSkillCatalog, RoleId, RoleProfile, RoleView, SkillImportInput,
+  SkillImportResult, SkillSummary, SkillVersion, TextPreview, ToolCapabilities, VideoFramesResult,
 } from "@pios/contracts";
 import { LOW_FREQ_ADMIN_TTL_MS } from "./host-sync-coalescer.ts";
 import { ConsoleApiError, type CommandErrorContext } from "./ipc-errors.ts";
@@ -59,6 +60,14 @@ export function createHostToolsAdmin(deps: {
       driverVersion += 1;
     }
     return state.hostDriverStatus ?? next;
+  }
+
+  async function projectImportedFile(item: ImportedFileSummary): Promise<ConsoleProjection> {
+    try {
+      state.importedFiles = await deps.callBusiness({ kind: "import.list" }, "file_import");
+    } catch { /* The write already succeeded; never ask the user to upload it again. */ }
+    if (!state.importedFiles.some(f => f.id === item.id)) state.importedFiles = [item, ...state.importedFiles];
+    return deps.buildProjection();
   }
 
   async function hydrateAlways(force = false): Promise<void> {
@@ -119,13 +128,7 @@ export function createHostToolsAdmin(deps: {
     },
     async putImport(input: ImportInput): Promise<{ readonly item: ImportedFileSummary; readonly projection: ConsoleProjection }> {
       const item = await deps.callBusiness({ kind: "import.put", ...input }, "file_import");
-      try {
-        state.importedFiles = await deps.callBusiness({ kind: "import.list" }, "file_import");
-      } catch {
-        state.importedFiles = [item, ...state.importedFiles.filter(f => f.id !== item.id)];
-      }
-      const projection = deps.isInitialized() ? await deps.syncAll() : deps.buildProjection();
-      return { item, projection };
+      return { item, projection: await projectImportedFile(item) };
     },
     async listImports(): Promise<readonly ImportedFileSummary[]> {
       state.importedFiles = await deps.callBusiness({ kind: "import.list" }, "file_import");
@@ -133,6 +136,72 @@ export function createHostToolsAdmin(deps: {
     },
     async readImport(id: string): Promise<ImportedFileSummary & TextPreview> {
       return deps.callBusiness({ kind: "import.read", id }, "file_import");
+    },
+    async readImportChunk(id: string, offsetBytes?: number, maxBytes?: number): Promise<ImportedFileChunk> {
+      return deps.callBusiness(
+        {
+          kind: "import.read_chunk",
+          id,
+          ...(offsetBytes !== undefined ? { offsetBytes } : {}),
+          ...(maxBytes !== undefined ? { maxBytes } : {}),
+        },
+        "file_import",
+      );
+    },
+    async beginImportUpload(input: {
+      readonly name: string;
+      readonly mediaType: string;
+      readonly totalBytes: number;
+    }): Promise<ImportUploadBeginReply> {
+      return deps.callBusiness(
+        { kind: "import.upload.begin", name: input.name, mediaType: input.mediaType, totalBytes: input.totalBytes },
+        "file_import",
+      );
+    },
+    async pushImportUploadChunk(input: {
+      readonly uploadId: string;
+      readonly offsetBytes: number;
+      readonly dataBase64: string;
+    }): Promise<ImportUploadChunkReply> {
+      return deps.callBusiness(
+        {
+          kind: "import.upload.chunk",
+          uploadId: input.uploadId,
+          offsetBytes: input.offsetBytes,
+          dataBase64: input.dataBase64,
+        },
+        "file_import",
+      );
+    },
+    async commitImportUpload(input: {
+      readonly uploadId: string;
+      readonly autoTransform?: boolean;
+    }): Promise<{ readonly reply: ImportUploadCommitReply; readonly projection?: ConsoleProjection }> {
+      const reply = await deps.callBusiness(
+        {
+          kind: "import.upload.commit",
+          uploadId: input.uploadId,
+          ...(input.autoTransform !== undefined ? { autoTransform: input.autoTransform } : {}),
+        },
+        "file_import",
+      );
+      if (!reply.ok) return { reply };
+      return { reply, projection: await projectImportedFile(reply.file) };
+    },
+    async normalizeImportBatch(items: readonly ImportedFileRef[]): Promise<ImportBatchNormalizeReply> {
+      const reply = await deps.callBusiness({ kind: "import.batch_normalize", items }, "file_import");
+      if (reply.ok && reply.transform?.transformed) {
+        try {
+          state.importedFiles = await deps.callBusiness({ kind: "import.list" }, "file_import");
+        } catch { /* Preserve prior import cache until next sync. */ }
+      }
+      return reply;
+    },
+    async readVideoFrames(id: string, maxFrames?: number): Promise<VideoFramesResult> {
+      return deps.callBusiness(
+        { kind: "import.video_frames", id, ...(maxFrames !== undefined ? { maxFrames } : {}) },
+        "file_import",
+      );
     },
     async removeImport(id: string): Promise<ConsoleProjection> {
       await deps.callBusiness({ kind: "import.remove", id }, "file_import");

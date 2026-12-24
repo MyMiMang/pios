@@ -1,3 +1,4 @@
+import { ATTACHMENT_LIBRARY_MAX_ITEMS, ATTACHMENT_MAX_FILE_BYTES, formatAttachmentBytes } from "@pios/contracts";
 import type { ErrorCode, IpcErrorReason, IpcResult } from "@pios/contracts";
 import {
   isKnownIpcErrorReason, ownerActionFallbackErrorText, resolveSpecificIpcErrorMessage,
@@ -398,7 +399,7 @@ export function mapErrorCodeToChinese(
       return "更换扩展地址必须重新填写访问令牌，系统绝不把旧令牌发给新地址；或当前配置已更新，请确认后再试。";
     }
     if (context === "file_import") {
-      return "参考资料库已达上限（最多 200 份），请先移除不再需要的旧资料后再导入。";
+      return `参考资料库已达上限（最多 ${ATTACHMENT_LIBRARY_MAX_ITEMS} 份），请先移除不再需要的旧资料后再导入。`;
     }
     if (context === "owner_org") {
       return "这个小组还有没做完的工作或待你确认的卡片（或成员状态刚变动），请先处理完再操作；已为你同步最新状态。";
@@ -504,7 +505,7 @@ export function mapErrorCodeToChinese(
       return "请检查扩展标识、本机回环地址（如 http://127.0.0.1:端口/路径）、访问令牌（16 位以上字符）以及工具映射是否填写正确。";
     }
     if (context === "file_import") {
-      return "文件大小不能超过 4 MB，且文件名不能包含路径符号，请检查后重试。";
+      return `没有导入成功。请检查文件名里有没有路径符号；单个文件上限是 ${formatAttachmentBytes(ATTACHMENT_MAX_FILE_BYTES)}，如果文件太大，请在本机压缩或拆分后重试。`;
     }
     if (context === "owner_org") {
       return "请把小组或成员的名称、职责、人设和模型信息填写完整后再提交。";

@@ -1,5 +1,5 @@
 import type {
-  ChatLane, ConsoleSnapshot, MessageId, MessageResult, ModelReceipt, RoleId, RoleView, RunId,
+  ChatLane, ConsoleSnapshot, ImportedFileRef, MessageId, MessageResult, ModelReceipt, RoleId, RoleView, RunId,
 } from "@pios/contracts";
 import {
   formatRunFailureText, isCancelledRun, resolveMessageOwnerRoleId,
@@ -15,6 +15,7 @@ export interface DirectTurnLike {
   readonly messageId: MessageId | null;
   readonly prompt: string;
   readonly importedFileNames?: readonly string[];
+  readonly importedFiles?: readonly ImportedFileRef[];
   readonly reply: string | null;
   readonly errorText?: string | null;
   readonly isError?: boolean;
@@ -32,6 +33,7 @@ export interface AgentChatTurn {
   readonly prompt: string;
   readonly hideUserBubble?: boolean;
   readonly importedFileNames: readonly string[];
+  readonly importedFiles: readonly ImportedFileRef[];
   readonly reply: string | null;
   readonly receipt: ModelReceipt | null;
   readonly errorText: string | null;
@@ -94,12 +96,14 @@ export function mergeAgentChatTurns(params: {
       isError = !cancelled;
     }
     const hideUserBubble = isInternalHandoffClientId(msg.clientId);
+    const importedFiles = msg.importedFiles ?? [];
     byMsgId.set(msg.id, {
       key: msg.id,
       messageId: msg.id,
       prompt: stripLegacySupplementContext(msg.content),
       ...(hideUserBubble ? { hideUserBubble: true } : {}),
-      importedFileNames: (msg.importedFiles ?? []).map(f => f.name),
+      importedFileNames: importedFiles.map(f => f.name),
+      importedFiles,
       reply: repText,
       receipt,
       errorText,
@@ -112,6 +116,16 @@ export function mergeAgentChatTurns(params: {
     });
   };
 
+  // A reply may arrive from history before it contains the attachment references.
+  function retainReferences(id: MessageId, files: readonly ImportedFileRef[] | undefined): boolean {
+    const turn = byMsgId.get(id);
+    if (!turn) return false;
+    if (!turn.importedFiles.length && files?.length) {
+      byMsgId.set(id, { ...turn, importedFiles: files, importedFileNames: files.map(f => f.name) });
+    }
+    return true;
+  }
+
   for (const entry of history) {
     if (mode === "brain" && entry.message.chatLane !== "brain") continue;
     upsertFromMsgAndResult(entry.message, entry.result);
@@ -123,7 +137,7 @@ export function mergeAgentChatTurns(params: {
     } else if (resolveMessageOwnerRoleId(msg, snapshot) !== role.id) {
       continue;
     }
-    if (!byMsgId.has(msg.id)) {
+    if (!retainReferences(msg.id, msg.importedFiles)) {
       upsertFromMsgAndResult(msg, messageResults?.[msg.id]);
     }
   }
@@ -133,13 +147,15 @@ export function mergeAgentChatTurns(params: {
       ? turn.chatLane === "brain"
       : (turn.roleId === role.id && turn.chatLane !== "brain");
     if (!matchesTarget) continue;
-    if (turn.messageId && byMsgId.has(turn.messageId)) continue;
+    if (turn.messageId && retainReferences(turn.messageId, turn.importedFiles)) continue;
     const liveStream = turn.messageId ? (streamByMsgId.get(turn.messageId) ?? null) : null;
+    const turnImportedFiles = turn.importedFiles ?? [];
     const merged: AgentChatTurn = {
       key: turn.id,
       messageId: turn.messageId,
       prompt: stripLegacySupplementContext(turn.prompt),
-      importedFileNames: turn.importedFileNames ?? [],
+      importedFileNames: turn.importedFileNames ?? turnImportedFiles.map(f => f.name),
+      importedFiles: turnImportedFiles,
       reply: turn.reply,
       receipt: null,
       errorText: turn.errorText ?? null,

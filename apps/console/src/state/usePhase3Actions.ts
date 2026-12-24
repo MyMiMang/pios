@@ -4,7 +4,9 @@ import type {
   ImportedFileRef, MessageId, RoleId, RoutineInput, RoutineView, VoiceConfigPatch, VoiceConfigView,
 } from "@pios/contracts";
 import { makeDirectSendKey } from "../api/chat-approvals-filter.ts";
-import { formatRunFailureText, isCancelledRun } from "../api/chat-format.ts";
+import {
+  formatRunFailureText, isCancelledRun, isImageUploadFile, isVideoUploadFile, resolveAttachmentFallbackPrompt,
+} from "../api/chat-format.ts";
 import { isConsoleApiError } from "../api/ipc-errors.ts";
 import type { ConsoleProjection, ConsoleTransport, StreamDraft } from "../api/types.ts";
 import { makeClientId } from "./console-helpers.ts";
@@ -19,6 +21,7 @@ export interface DirectChatTurn {
   readonly messageId: MessageId | null;
   readonly prompt: string;
   readonly importedFileNames?: readonly string[];
+  readonly importedFiles?: readonly ImportedFileRef[];
   readonly reply: string | null;
   readonly errorText?: string | null;
   readonly isError?: boolean;
@@ -497,7 +500,9 @@ export function usePhase3Actions({
     const lane = options?.chatLane;
     const sendKey = makeDirectSendKey(roleId, lane);
     if (!transport || (!clean && imports.length === 0) || directSendingRef.current.has(sendKey)) return false;
-    const content = clean || "请查看我附带的文件或图片";
+    const imageCount = imports.filter(f => isImageUploadFile({ name: f.name, type: f.mediaType })).length;
+    const videoCount = imports.filter(f => isVideoUploadFile({ name: f.name, type: f.mediaType })).length;
+    const content = clean || resolveAttachmentFallbackPrompt({ imageCount, videoCount, fileCount: imports.length - imageCount - videoCount });
     const importNames = imports.map(f => f.name);
     directSendingRef.current.add(sendKey);
     setDirectSendingKeys(new Set(directSendingRef.current));
@@ -511,7 +516,7 @@ export function usePhase3Actions({
           ...prev.slice(-49),
           {
             id: localId, roleId, ...(lane ? { chatLane: lane } : {}), messageId: null, prompt: content,
-            ...(importNames.length > 0 ? { importedFileNames: importNames } : {}),
+            ...(importNames.length > 0 ? { importedFileNames: importNames, importedFiles: imports } : {}),
             reply, createdAt: Date.now(), pending: false,
           },
         ]);
@@ -530,7 +535,7 @@ export function usePhase3Actions({
         ...prev.slice(-49),
         {
           id: localId, roleId, ...(lane ? { chatLane: lane } : {}), messageId: res.receipt.id, prompt: content,
-          ...(importNames.length > 0 ? { importedFileNames: importNames } : {}),
+          ...(importNames.length > 0 ? { importedFileNames: importNames, importedFiles: imports } : {}),
           reply: null, createdAt: Date.now(), pending: true,
         },
       ]);

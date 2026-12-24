@@ -1,15 +1,7 @@
+import { classifyAttachmentMediaType } from "@pios/contracts";
 import type {
   ConsoleSnapshot, InboxMessage, PiSkillView, PromptTemplateView, RoleId, Run,
 } from "@pios/contracts";
-
-const CHAT_IMAGE_MIMES: ReadonlySet<string> = new Set([
-  "image/png",
-  "image/jpeg",
-  "image/webp",
-  "image/gif",
-]);
-
-const CHAT_IMAGE_EXT_RE = /\.(?:png|jpe?g|webp|gif)$/i;
 
 const AUDIO_MIME_EXT: Readonly<Record<string, string>> = {
   "audio/mp4": "audio/mp4",
@@ -421,8 +413,11 @@ export function isDirectDepartmentMessage(
 }
 
 export function isImageUploadFile(file: Pick<File, "name" | "type">): boolean {
-  const mime = file.type.split(";")[0]?.trim().toLowerCase() ?? "";
-  return CHAT_IMAGE_MIMES.has(mime) || CHAT_IMAGE_EXT_RE.test(file.name);
+  return classifyAttachmentMediaType(file.type, file.name) === "image";
+}
+
+export function isVideoUploadFile(file: Pick<File, "name" | "type">): boolean {
+  return classifyAttachmentMediaType(file.type, file.name) === "video";
 }
 
 export function splitDroppedFiles(files: readonly File[]): {
@@ -453,9 +448,17 @@ export function normalizeClipboardFile(file: File, now = Date.now()): File {
 export function resolveAttachmentFallbackPrompt(counts: {
   readonly imageCount: number;
   readonly fileCount: number;
+  readonly videoCount?: number;
 }): string {
-  if (counts.imageCount > 0 && counts.fileCount > 0) return "请查看我发送的图片和附带的文件";
-  if (counts.imageCount > 0) return "请查看我发送的图片";
+  const img = counts.imageCount > 0;
+  const vid = (counts.videoCount ?? 0) > 0;
+  const doc = counts.fileCount > 0;
+  if (img && vid && doc) return "请查看我发送的图片、视频和附带的文件";
+  if (img && vid) return "请查看我发送的图片和视频";
+  if (vid && doc) return "请查看我发送的视频和附带的文件";
+  if (vid) return "请查看我发送的视频";
+  if (img && doc) return "请查看我发送的图片和附带的文件";
+  if (img) return "请查看我发送的图片";
   return "请查看我附带的文件";
 }
 
