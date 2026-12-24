@@ -223,8 +223,8 @@ export function createCoordinationHandlers(
       case "work.route": {
         if (!c.route || typeof c.route !== "object") throw new CompanyError("bad_request", "Invalid work route");
         if (c.route.kind === "standing") {
-          const routed = routeWithWorkspace(store, missionWorkspaces, c.route, c.message);
-          if (routed.mission) host.scheduleMission(routed.mission.id);
+          const routed = routeWithWorkspace(store, missionWorkspaces, c.route, c.message, undefined, undefined, host.onMissionOpened);
+          if (routed.mission && !missionWorkspaces) host.scheduleMission(routed.mission.id);
           return routed;
         }
         if (c.route.kind === "new_domain" || c.route.kind === "cross_department" || c.route.kind === "staffing") {

@@ -196,9 +196,9 @@ export function blockedTaskIds(store: CompanyStore, tree: MissionTree): Readonly
   }
   for (const task of tree.tasks) {
     const run = last.get(task.id);
-    // Leave the existing mission/head breaker handling in place. A worker fuse must not block other branches.
-    if (task.depth === 2 && run?.missionEpoch === tree.root.epoch && run.targetRev === task.rev &&
-        store.isRunCircuitOpen(run.id)) blocked.add(task.id);
+    // A queued head can be woken by an incident or a retry, but must not bypass a same-revision fuse.
+    if ((task.depth === 2 || (task.depth === 1 && task.state === "queued")) &&
+        run?.missionEpoch === tree.root.epoch && run.targetRev === task.rev && store.isRunCircuitOpen(run.id)) blocked.add(task.id);
   }
   return blocked;
 }
@@ -228,18 +228,18 @@ export function ready(tree: MissionTree, pending: ReadonlySet<IncidentId>,
   for (const head of departments) {
     if (!["queued", "returned", "failed", "running"].includes(head.state) || !dependenciesReady(head.id)) continue;
     const children = tasks.filter(t => t.parentTaskId === head.id);
+    const lastHeadRun = current.findLast(r => r.target.kind === "task" && r.target.taskId === head.id && r.targetRev === head.rev);
+    const headRetryPending = head.state === "queued" && lastHeadRun?.state === "failed";
     const exception = outstanding.some(i => i.supervisorRoleId === head.effectiveOwnerRoleId &&
       i.taskId !== null && byId.get(i.taskId)?.parentTaskId === head.id);
-    // Supplements wake idle supervisors, never a specialist or a head who has already handed in work.
-    // Keep normal child edges running and do not interrupt an executive already in final review.
-    const wakeHead = runnable(head) && (exception || (!executiveBusy && hasSupplement(head.id)));
+    // A failed head still needs an explicit requeue. Supplements only wake idle supervisors.
+    const wakeHead = runnable(head) && (headRetryPending || exception || (!executiveBusy && hasSupplement(head.id)));
     if (wakeHead) queue(head);
     if (occupied(head.id) || head.state === "running") continue;
     const candidates = children.filter(runnable);
     for (const worker of candidates) queue(worker);
     if (wakeHead || exception || !runnable(head) || candidates.length || children.some(c => c.state === "running" || occupied(c.id))) continue;
-    const freshRev = !current.some(r => r.target.kind === "task" && r.target.taskId === head.id && r.targetRev === head.rev);
-    if (covered(children, head.criteriaIds) || children.some(c => c.state === "review") || freshRev) queue(head);
+    if (covered(children, head.criteriaIds) || children.some(c => c.state === "review") || !lastHeadRun) queue(head);
   }
   const executiveIncident = outstanding.some(i => i.supervisorRoleId === root.executiveRoleId);
   const lastExecutive = current.findLast(r => r.target.kind === "mission");

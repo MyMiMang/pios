@@ -5,7 +5,7 @@ import {
 import { currentRun } from "./access.ts";
 import { all, change, decode, emit, find, input, json, now, num, one, optional, requireThat, str, type Ledger, type Row } from "./ledger.ts";
 import { message, messageRow, mission, runRow } from "./records.ts";
-import { completeMission } from "./reviews.ts";
+import { completeMission, completeMissionDirectlyByHead } from "./reviews.ts";
 import { finishRun, succeed } from "./runs.ts";
 import { openMission } from "./tasks.ts";
 
@@ -23,7 +23,7 @@ export const outputSchema = [
 
 export type Disposition = Readonly<
   | { type: "open"; project: MissionInput }
-  | { type: "complete"; result: ArtifactId }
+  | { type: "complete" | "complete_direct"; result: ArtifactId }
   | { type: "yield" }
   | { type: "finish"; result?: ArtifactId }
 >;
@@ -104,7 +104,7 @@ function recordSupplementRead(l: Ledger, r: Run, root: Mission, through: number)
 /** Commit the user-visible response and the true domain transition together, never from a stale callback. */
 export function settleModelRun(l: Ledger, runId: RunId,
   output: { text: string; receipt: ModelReceipt; supplementThrough?: number | null }, decision: Disposition) {
-  const { run: r, task, root } = currentRun(l, runId);
+  const { run: r, task, root, owner } = currentRun(l, runId);
   let messageId = r.target.kind === "chat" ? r.target.messageId : null;
   const receipt = checkedReceipt(output.receipt);
   input(typeof output.text === "string" && output.text.length <= 262144 && Number.isSafeInteger(receipt.calls) &&
@@ -127,14 +127,20 @@ export function settleModelRun(l: Ledger, runId: RunId,
     case "open":
       missionId = openMission(l, r.id, decision.project).id;
       break;
-    case "complete": {
-      requireThat(root && r.target.kind === "mission", "Not a project executive attempt");
+    case "complete":
+    case "complete_direct": {
+      const head = decision.type === "complete_direct" && owner.kind === "head" && task?.depth === 1 ? task : null;
+      requireThat(root && (decision.type === "complete_direct" ? head : r.target.kind === "mission"), "Not a project completion attempt");
       const pending = missionSupplementState(l, root);
-      const read = Math.max(pending?.consumedByTarget[root.id] ?? 0, supplementThrough ?? 0);
+      const read = Math.max(pending?.consumedByTarget[head?.id ?? root.id] ?? 0, supplementThrough ?? 0);
       if (pending && pending.latestCursor > read) {
+        if (head) change(l, "UPDATE tasks SET state='queued' WHERE id=? AND rev=? AND state='running'", head.id, head.rev);
         succeed(l, r);
         emit(l, "run", r.id, r.attempt, "mission.review_deferred", "验收期间收到补充，等待重新验收", root.id);
-      } else messageId = completeMission(l, r.id, decision.result).sourceMessageId;
+      } else {
+        const complete = head ? completeMissionDirectlyByHead : completeMission;
+        messageId = complete(l, r.id, decision.result).sourceMessageId;
+      }
       break;
     }
     case "yield": {

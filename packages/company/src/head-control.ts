@@ -1,9 +1,12 @@
 import type { CompanyEventEnvelope, IncidentId, IncidentRecord, MissionId, Run, RunId, Task, TaskId } from "../../contracts/src/index.ts";
 import { currentRun } from "./access.ts";
 import { pauseMission, resumeMission } from "./control.ts";
-import { closeIncident, getIncident, isOwnerBlockedIncident, isOwnerFailure, isSoftFailure, isSoftIncident } from "./incidents.ts";
-import { all, change, denyUnless, emit, num, one, requireThat, str, type Ledger } from "./ledger.ts";
-import { department, mission, role, task } from "./records.ts";
+import {
+  closeIncident, escalateHeadIncidents, getIncident, isOwnerBlockedIncident, isOwnerFailure, isSoftFailure, isSoftIncident,
+  isTechnicalIncident, openIncident, reopenTaskIncidentsForSupervisor, routeIncidentToExecutive,
+} from "./incidents.ts";
+import { all, change, denyUnless, emit, find, num, one, requireThat, str, type Ledger } from "./ledger.ts";
+import { department, mission, role, run, task } from "./records.ts";
 import { inspectPassedChildren, isRunCircuitOpen } from "./runs.ts";
 import { recordedSupersededTaskIds } from "./superseded.ts";
 import { cancelTaskQueue } from "./supervision.ts";
@@ -218,6 +221,116 @@ export function systemSelfHealRequeueTask(l: Ledger, taskId: TaskId, runId: RunI
   return task(l, taskId);
 }
 
+type MissionState = ReturnType<typeof getMissionTree>;
+const liveProjectRun = (tree: MissionState, r: Run) => r.missionId === tree.root.id && occupied(r);
+
+function canIntervene(l: Ledger, tree: MissionState) {
+  return tree.root.controlState === "active" && !tree.unresolvedEffects.length &&
+    !tree.approvals.some(a => a.state === "pending") && !tree.incidents.some(i => i.state !== "resolved" &&
+      (i.escalatedTo === "owner" || isOwnerBlockedIncident(l, i)));
+}
+
+function currentFailedRun(tree: MissionState, target: Task | MissionState["root"]) {
+  if (target.depth !== 0 && target.state !== "failed") return undefined;
+  const attempts = target.depth === 0 ? closureRuns(tree.runs) : taskRuns(tree.runs, target.id);
+  const current = attempts.at(-1);
+  const owner = target.depth === 0 ? target.executiveRoleId : target.effectiveOwnerRoleId;
+  return current?.state === "failed" && current.missionId === tree.root.id && current.missionEpoch === tree.root.epoch &&
+    current.targetRev === target.rev && current.roleId === owner && !isOwnerFailure(current.failureKey) ? current : undefined;
+}
+
+function activeHead(l: Ledger, head: Task) {
+  const d = department(l, head.departmentId), r = role(l, head.effectiveOwnerRoleId);
+  return head.depth === 1 && d.lifecycle === "active" && d.headRoleId === r.id && r.kind === "head" &&
+    r.departmentId === d.id && r.status === "active";
+}
+
+function exhaustionRecorded(l: Ledger, r: Run) {
+  return !!find(l, `SELECT 1 FROM events WHERE mission_id=? AND entity_type='run' AND entity_id=?
+    AND kind='run.self_heal_exhausted' AND json_extract(payload_json,'$.epoch')=?`, r.missionId, r.id, r.missionEpoch);
+}
+
+/** Exhaustion is a durable edge, but never a grant to retry or to bypass owner approval. */
+export function escalateSelfHealExhausted(l: Ledger, runId: RunId, escalateTo: "head" | "executive", tier?: "L0" | "L1"): boolean {
+  const r = run(l, runId);
+  if (!r.missionId || r.target.kind === "chat" || !isSoftFailure(r.failureKey)) return false;
+  const tree = getMissionTree(l, r.missionId), { root } = tree;
+  const target = r.target.kind === "task" ? task(l, r.target.taskId) : root;
+  if (target.depth !== 0 && target.missionId !== root.id) return false;
+  if (!canIntervene(l, tree) || currentFailedRun(tree, target)?.id !== r.id || exhaustionRecorded(l, r) ||
+      escalateTo !== (target.depth === 2 ? "head" : "executive")) return false;
+  const audit = { by: "system", runId, epoch: root.epoch, rev: r.targetRev, failureKey: r.failureKey, escalateTo,
+    ...(tier ? { tier } : {}) };
+  if (target.depth === 2) {
+    const head = task(l, target.parentTaskId), attempts = taskRuns(tree.runs, head.id), last = attempts.at(-1);
+    if (head.missionId !== root.id || head.departmentId !== target.departmentId || !activeHead(l, head) ||
+        head.state === "passed" || head.state === "cancelled") return false;
+    reopenTaskIncidentsForSupervisor(l, target, audit);
+    if (head.state === "failed" && currentFailedRun(tree, head) && last && !attempts.some(occupied) &&
+        !isRunCircuitOpen(l, last.id) && !exhaustionRecorded(l, last))
+      requeue(l, head, head.rev + 1, "专员自愈次数已达上限，请接管失败子任务");
+  } else if (target.depth === 1) {
+    if (!activeHead(l, target) || role(l, root.executiveRoleId).status !== "active") return false;
+    escalateHeadIncidents(l, target);
+    for (const item of tree.incidents) if (item.taskId === target.id && isTechnicalIncident(item.kind))
+      routeIncidentToExecutive(l, item, audit);
+  }
+  emit(l, "run", runId, r.attempt, "run.self_heal_exhausted", "自愈次数已达上限，由上级处理", root.id, audit);
+  return true;
+}
+
+function patrolBranch(l: Ledger, tree: MissionState, head: Task) {
+  if (head.missionId !== tree.root.id || !activeHead(l, head) || !canIntervene(l, tree) ||
+      !["queued", "returned", "failed"].includes(head.state)) return null;
+  if (tree.runs.some(r => liveProjectRun(tree, r))) return null;
+  return tree.tasks.filter(t => t.depth === 2 && t.parentTaskId === head.id && t.departmentId === head.departmentId);
+}
+
+/** Give an idle department head a fresh delivery edge without retrying its employees. */
+export function patrolWakeHead(l: Ledger, headTaskId: TaskId, reason: string): boolean {
+  const head = task(l, headTaskId), tree = getMissionTree(l, head.missionId), { root } = tree;
+  const children = patrolBranch(l, tree, head);
+  if (!children || tree.dependencies.some(d => d.dependent === head.id &&
+      !tree.tasks.some(t => t.id === d.prerequisite && t.state === "passed"))) return false;
+  const latest = taskRuns(tree.runs, head.id).at(-1);
+  if (latest?.missionEpoch === root.epoch && latest.targetRev === head.rev &&
+      (isRunCircuitOpen(l, latest.id) || exhaustionRecorded(l, latest))) return false;
+  if (head.state === "failed" && !isSoftFailure(currentFailedRun(tree, head)?.failureKey)) return false;
+  const audit = { by: "system", headTaskId, epoch: root.epoch, reason: text(reason) };
+  const failed = children.filter(t => t.state === "failed");
+  let routed = false;
+  for (const t of failed) if (reopenTaskIncidentsForSupervisor(l, t, audit)) routed = true;
+  if (!routed) {
+    const r = failed.map(t => currentFailedRun(tree, t)).find(candidate => candidate &&
+      !tree.incidents.some(i => i.runId === candidate.id));
+    if (!r) return false;
+    openIncident(l, r.id, { kind: "stalled", severity: "warning", detail: audit });
+  }
+  if (head.state === "failed") requeue(l, head, head.rev + 1, audit.reason);
+  emit(l, "mission", root.id, root.rev, "mission.head_takeover", "巡检已请求组长处理失败子任务", root.id, audit);
+  return true;
+}
+
+/** Redispatch a real exception to the brain; durable cooldown/limits are held by the patrol caller. */
+export function patrolEscalateToExecutive(l: Ledger, missionId: MissionId, headTaskId: TaskId, reason: string): boolean {
+  const head = task(l, headTaskId);
+  if (head.missionId !== missionId) return false;
+  const tree = getMissionTree(l, missionId), { root } = tree;
+  const children = patrolBranch(l, tree, head);
+  if (!children || role(l, root.executiveRoleId).status !== "active") return false;
+  const ids = new Set([headTaskId, ...children.filter(t => t.state === "failed").map(t => t.id)]);
+  const audit = { by: "system", headTaskId, epoch: root.epoch, reason: text(reason) };
+  let routed = false;
+  for (const item of tree.incidents) if (item.taskId && ids.has(item.taskId) && routeIncidentToExecutive(l, item, audit)) routed = true;
+  if (!routed) {
+    const failed = currentFailedRun(tree, head);
+    if (!failed || tree.incidents.some(i => i.runId === failed.id)) return false;
+    openIncident(l, failed.id, { kind: "stalled", severity: "warning", escalatedTo: "executive", detail: audit });
+  }
+  emit(l, "mission", root.id, root.rev, "mission.brain_escalation", "巡检已将部门异常交由大脑处理", root.id, audit);
+  return true;
+}
+
 export function recordAutoScopeApproval(l: Ledger, runId: RunId, requestedPath: string, grantedPath: string, reason: string) {
   const { task: t } = currentRun(l, runId);
   denyUnless(t, "Task run required");
@@ -235,7 +348,8 @@ export function listAutoApprovedScopes(l: Ledger, missionId: MissionId): Record<
 }
 
 export function recordSelfHealEvent(l: Ledger, missionId: MissionId, entityType: CompanyEventEnvelope["entityType"], entityId: string,
-  entityRev: number, kind: "run.self_heal_exhausted" | "mission.ghost_wakeup", summary: string, payload: CompanyEventEnvelope["payload"]) {
+  entityRev: number, kind: "run.self_heal_exhausted" | "mission.ghost_wakeup" | "mission.head_takeover" | "mission.brain_escalation" |
+    "mission.queue_enqueued" | "mission.queue_promoted" | "run.drain_forced" | "task.progress_check", summary: string, payload: CompanyEventEnvelope["payload"]) {
   mission(l, missionId);
   emit(l, entityType, entityId, entityRev, kind, text(summary), missionId, payload);
 }

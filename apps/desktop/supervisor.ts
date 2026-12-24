@@ -7,7 +7,7 @@ import { BlockerReportedError, type ActiveAttempt } from "./gateway.ts";
 import { redactTraceText } from "./tool-trace.ts";
 
 export const WATCHDOG = Object.freeze({ pollMs: 5_000, sleepJumpMs: 30_000, stallMs: 150_000,
-  approvalMs: 120_000, toolPulseMs: 30_000, taskMaxRunMs: 90 * 60_000 });
+  approvalMs: 120_000, drainMaxMs: 20_000, toolPulseMs: 30_000, taskMaxRunMs: 90 * 60_000 });
 
 function stallLimitMs(r: Run, phase: RunPhase): number {
   if (phase === "thinking" || phase === "booting" || phase === "streaming") {
@@ -46,11 +46,13 @@ function cleanHeartbeatDetail(detail?: string | null): string | undefined {
 export function createSupervisor(store: CompanyStore, pause: (id: MissionId, epoch: number) => void,
   schedule: (id: MissionId, afterQuestion?: boolean) => void,
   options: {
-    taskMaxRunMs?: number; chatApprovalPending?(runId: RunId): boolean;
+    taskMaxRunMs?: number; drainMaxMs?: number; chatApprovalPending?(runId: RunId): boolean;
     onRunFailed?(run: Run, failureKey: string, detail?: Readonly<Record<string, unknown>>): boolean;
+    onDrainForced?(run: Run): void;
     onSweep?(at: number, activeRunIds: readonly RunId[]): void;
   } = {}) {
   const taskMaxRunMs = options.taskMaxRunMs ?? WATCHDOG.taskMaxRunMs;
+  const drainMaxMs = options.drainMaxMs ?? WATCHDOG.drainMaxMs;
   const pulses = new Map<RunId, { phase: RunPhase; detail: string | undefined; at: number }>();
   const activeToolNames = new Map<RunId, string>();
   const activeDurations = new Map<RunId, { lastAt: number; activeMs: number; running: boolean }>();
@@ -207,6 +209,23 @@ export function createSupervisor(store: CompanyStore, pause: (id: MissionId, epo
     store.clearHeartbeat(r.id);
   }
 
+  function forceDrain(r: Run, live: ActiveAttempt | undefined, elapsedMs: number) {
+    const pending = [...(live?.pending ?? [])];
+    live?.controller.abort();
+    try { store.markRunDrained(r.id, pending); }
+    catch (error) {
+      if (!(error instanceof CompanyError)) throw error;
+      // A normal acknowledgement can win the race. Otherwise retain the heartbeat for the next sweep.
+      if (store.getRun(r.id).state !== "draining") settle(r);
+      return;
+    }
+    settle(r);
+    if (r.missionId) store.recordSelfHealEvent(r.missionId, "run", r.id, r.attempt, "run.drain_forced",
+      "暂停收尾超时，系统已强制完成收口",
+      { by: "system", runId: r.id, epoch: r.missionEpoch, rev: r.targetRev, elapsedMs, pendingCount: pending.length });
+    options.onDrainForced?.(r);
+  }
+
   function sweep(at: number, active: ReadonlyMap<string, ActiveAttempt>, enqueue: (id: RunId) => void,
     sweepOptions?: { fromTimer?: boolean }) {
     const fromTimer = sweepOptions?.fromTimer === true;
@@ -217,8 +236,12 @@ export function createSupervisor(store: CompanyStore, pause: (id: MissionId, epo
       const credit = sleepCredits.get(beat.runId);
       const priorMs = credit?.beatAt === beat.lastHeartbeatAt ? credit.creditMs : 0;
       if (credit && !priorMs) sleepCredits.delete(beat.runId);
-      if (beat.phase === "draining") continue;
       const r = store.getRun(beat.runId);
+      if (beat.phase === "draining") {
+        const elapsedMs = at - beat.updatedAt;
+        if (r.state === "draining" && elapsedMs >= drainMaxMs) forceDrain(r, active.get(r.execSessionId), elapsedMs);
+        continue;
+      }
       if (r.state === "waiting_approval") {
         syncActive(r.id, false, at, beat.updatedAt);
         if (at - beat.updatedAt >= WATCHDOG.approvalMs)

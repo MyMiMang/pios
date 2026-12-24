@@ -419,10 +419,13 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
       }
       case "task.report":
       case "mission.complete": {
+        if (cmd.kind === "task.report" && args.completeMission !== undefined && typeof args.completeMission !== "boolean")
+          throw new CompanyError("bad_request", "completeMission must be boolean");
+        const direct = cmd.kind === "task.report" && args.completeMission === true;
         const unmerged = pendingGit(run.target.kind === "task" ? run.target.taskId : undefined);
         if (unmerged.length) return { value: { ok: false, reason: "unmerged_worktrees", unmerged,
           error: "仍有专员分支未合入或无法核验。请由组长先 task.git_diff、task.git_merge，再上报或交付。" } };
-        const ready = cmd.kind === "task.report"
+        const ready = direct ? store.preflightHeadDirectCompletion(actor, cmd.result) : cmd.kind === "task.report"
           ? store.preflightTaskReport(actor, cmd.result) : store.preflightMissionCompletion(actor, cmd.result);
         if (!ready.ok) {
           const error = ready.reason === "invalid_result_artifact_id"
@@ -430,7 +433,7 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
             : ready.error;
           return { value: { ...ready, error } };
         }
-        return end({ type: cmd.kind === "task.report" ? "finish" : "complete", result: ready.result });
+        return end({ type: direct ? "complete_direct" : cmd.kind === "task.report" ? "finish" : "complete", result: ready.result });
       }
       default: throw new CompanyError("denied", "Unknown command");
     }

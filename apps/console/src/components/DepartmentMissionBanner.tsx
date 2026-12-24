@@ -1,5 +1,5 @@
 import type {
-  ArtifactId, ConsoleSnapshot, DepartmentView, Mission, MissionId, MissionTree, RoleId, Run, Task,
+  ArtifactId, ConsoleSnapshot, DepartmentView, Mission, MissionId, MissionQueueEntry, MissionTree, RoleId, Run, Task,
 } from "@pios/contracts";
 import { resolveMessageOwnerRoleId } from "../api/chat-format.ts";
 
@@ -22,11 +22,15 @@ interface MissionMemberPill {
   readonly tone: "working" | "review" | "done" | "warn" | "muted";
 }
 
-function missionControlMeta(state: Mission["controlState"], hasRunning: boolean): { readonly label: string; readonly tone: string } {
+function missionControlMeta(
+  state: Mission["controlState"],
+  hasRunning: boolean,
+  queueEntry?: MissionQueueEntry,
+): { readonly label: string; readonly tone: string } {
   switch (state) {
     case "active": return hasRunning ? { label: "推进中", tone: "tag-accent" } : { label: "未结项", tone: "" };
     case "pausing": return { label: "正在停下", tone: "tag-warn" };
-    case "paused": return { label: "已暂停", tone: "tag-warn" };
+    case "paused": return queueEntry ? { label: `排队 #${queueEntry.position}`, tone: "" } : { label: "已暂停", tone: "tag-warn" };
     case "completed": return { label: "已完成", tone: "tag-ok" };
     case "cancelled": return { label: "已取消", tone: "" };
   }
@@ -162,14 +166,18 @@ export function DepartmentMissionBanner({
       {missions.map(mission => {
         const tree = missionTrees[mission.id] ?? completedMissionTrees[mission.id];
         const hasRunning = snapshot.running.some(r => r.missionId === mission.id && r.state === "running");
-        const meta = missionControlMeta(mission.controlState, hasRunning);
+        const queueEntry = snapshot.missionQueue?.[mission.id];
+        const meta = missionControlMeta(mission.controlState, hasRunning, queueEntry);
         const pills = buildMemberPills(mission, department, snapshot, tree);
         return (
           <div key={mission.id} className="dept-mission-row" data-dept-mission-id={mission.id}>
             <div className="dept-mission-head">
               <div className="dept-mission-title-wrap">
                 <span className="dept-mission-title">{mission.title}</span>
-                <span className={`tag ${meta.tone}`}>{meta.label}</span>
+                <span
+                  className={`tag ${meta.tone}`}
+                  title={queueEntry ? `同仓排队中：等「${queueEntry.waitingOnTitle}」完成后自动启动` : undefined}
+                >{meta.label}</span>
               </div>
               {mission.controlState === "completed" && onGoFiles && (
                 <button

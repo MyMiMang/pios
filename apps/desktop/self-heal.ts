@@ -3,11 +3,14 @@ import type { CompanyEventEnvelope, IncidentRecord, MissionId, MissionTree, Run,
 import { assertCleanSyntax, assertNamesAllowed, partitionNonGitScopes, type ScopeConflict } from "../../packages/platform/src/index.ts";
 
 import { blockedTaskIds, isTransientFailure, ready } from "./dispatch.ts";
+import type { WorktreeWip } from "./worker-worktree.ts";
 
 export type FailureTier = "L0" | "L1" | "L2" | "L3";
-const automatic = new Set(["missing_delivery", "tool_spin", "tool_error_loop", "read_only_spin", "stalled"]);
+const automatic = new Set(["missing_delivery", "tool_spin", "tool_error_loop", "read_only_spin", "stalled", "context_too_long"]);
 const soft = new Set([...automatic, "run_failed", "circuit_open", "timeout", "conflict"]);
-const actionable = new Set(["blocker_scope_request", "blocker_dependency", "unmerged_worktrees"]);
+const actionable = new Set(["blocker_scope_request", "blocker_dependency", "unmerged_worktrees", "context_budget_exceeded",
+  "run_budget_exceeded", "turn_limit", "duplicate_or_excess_call", "response_too_large"]);
+const branchContinuation = new Set(["context_too_long", "run_budget_exceeded", "stalled"]);
 
 export function classifyFailureTier(failureKey?: string | null, detail?: Readonly<Record<string, unknown>>): FailureTier {
   if (detail?.allAccountsExhausted === true || detail?.requiresModelSwitch === true || detail?.requiresOwner === true) return "L3";
@@ -27,7 +30,7 @@ const currentTaskRun = (tree: MissionTree, t: Task) => tree.runs.findLast(r => r
 const blockedIncident = (i: IncidentRecord) => i.state !== "resolved" && (
   i.kind === "unknown_effects" || i.kind === "policy_violation" || i.escalatedTo === "owner" ||
   classifyFailureTier(i.failureKey ?? i.kind, i.detail) === "L3");
-const guarded = (tree: MissionTree) => tree.unresolvedEffects.length > 0 || tree.approvals.some(a => a.state === "pending") ||
+export const guarded = (tree: MissionTree) => tree.unresolvedEffects.length > 0 || tree.approvals.some(a => a.state === "pending") ||
   tree.incidents.some(blockedIncident);
 
 function passedCoverage(children: readonly Task[], ids: readonly string[]) {
@@ -104,13 +107,18 @@ function hasRunnableWork(store: CompanyStore, tree: MissionTree, unmergedTaskIds
   }).length > 0;
 }
 
+type RetryWorktrees = {
+  inspectTaskReadOnly?(id: TaskId, maxDiffBytes?: number): { branch: string } | null | undefined;
+  forTask?(id: TaskId): { branch: string } | null | undefined;
+  inspectWorktreeWip?(id: TaskId): WorktreeWip | null;
+};
 type HealOptions = {
   backoffMs?: readonly number[]; maxRetriesPerRev?: number; ghostIdleMs?: number; ghostCooldownMs?: number;
   onEvent?: (kind: string, detail: Record<string, unknown>) => void;
   /** Stage 2 supplies its authoritative branch check; failure to inspect must throw. */
   unmergedWorktreeTaskIds?: (id: MissionId) => readonly TaskId[];
+  worktrees?: RetryWorktrees;
 };
-
 export function createSelfHealController(store: CompanyStore, scheduleRoot: (id: MissionId) => void, options: HealOptions = {}) {
   const timers = new Map<RunId, { missionId: MissionId; timer: ReturnType<typeof setTimeout> }>();
   const max = retryCap(options.maxRetriesPerRev ?? 2);
@@ -121,7 +129,8 @@ export function createSelfHealController(store: CompanyStore, scheduleRoot: (id:
     const { target } = run;
     const escalateTo = target.kind === "task" && tree.tasks.find(t => t.id === target.taskId)?.depth === 2 ? "head" : "executive";
     const detail = { by: "system", runId: run.id, epoch: run.missionEpoch, rev: run.targetRev, failureKey, escalateTo, tier };
-    store.recordSelfHealEvent(tree.root.id, "run", run.id, run.attempt, "run.self_heal_exhausted", "自愈次数已达上限，由上级处理", detail);
+    if (!store.escalateSelfHealExhausted(run.id, escalateTo, tier)) return;
+    scheduleRoot(tree.root.id);
     options.onEvent?.("run.self_heal_exhausted", detail);
   }
 
@@ -148,15 +157,16 @@ export function createSelfHealController(store: CompanyStore, scheduleRoot: (id:
     if (!tree) return false;
     const id = target.kind === "task" ? target.taskId : missionId;
     const count = store.countSelfHealEvents(missionId, target.kind, id, tree.root.epoch, run.targetRev);
-    if (count >= max || store.isRunCircuitOpen(run.id)) { exhaust(tree, run, failureKey, tier); return false; }
+    const limit = failureKey === "context_too_long" ? Math.min(1, max) : max;
+    if (count >= limit || store.isRunCircuitOpen(run.id)) { exhaust(tree, run, failureKey, tier); return false; }
     const delay = options.backoffMs?.[count] ?? (count === 0 ? 3_000 : 10_000);
     const timer = setTimeout(() => {
       timers.delete(run.id);
       try {
         if (disposed || !current()) return;
         const reason = `自动续跑：上次执行失败（${failureKey}）`;
-        if (target.kind === "task") store.systemSelfHealRequeueTask(target.taskId, run.id, failureKey, reason, max);
-        else store.systemSelfHealClosureRetry(missionId, run.id, failureKey, reason, max, options.unmergedWorktreeTaskIds?.(missionId));
+        if (target.kind === "task") store.systemSelfHealRequeueTask(target.taskId, run.id, failureKey, reason, limit);
+        else store.systemSelfHealClosureRetry(missionId, run.id, failureKey, reason, limit, options.unmergedWorktreeTaskIds?.(missionId));
         scheduleRoot(missionId);
       } catch (error) {
         if (error instanceof CompanyError && error.code === "circuit_open") exhaust(store.getMissionTree(missionId), run, failureKey, tier);
@@ -181,19 +191,38 @@ export function createSelfHealController(store: CompanyStore, scheduleRoot: (id:
     const parent = target.kind === "mission" ? null : target.taskId;
     const passed = tree.tasks.filter(t => t.parentTaskId === parent && t.state === "passed").slice(0, 24);
     const drafts = tree.artifacts.filter(a => a.runId === prev.id && a.kind === "draft").slice(0, 24);
-    return ["自动续跑：请基于已有进展继续，不要重放副作用。", `上次死因：${prev.failureKey ?? "未知"}`,
+    const continuation: string[] = [];
+    if (target.kind === "task" && prev.failureKey && branchContinuation.has(prev.failureKey) && tree.tasks.some(t => t.id === target.taskId && t.depth === 2)) {
+      let branch: string | undefined;
+      try { branch = (options.worktrees?.forTask?.(target.taskId) ?? options.worktrees?.inspectTaskReadOnly?.(target.taskId))?.branch; }
+      catch { /* workspace preparation keeps its own checks; a hint is optional */ }
+      continuation.push("系统已保存现场并开启干净会话续接。请先核查已有改动，不要重做已完成部分；若剩余工作量仍大，请立即调用 task.report_blocker 请组长拆小。",
+        ...(branch ? [`当前 worktree 分支：${JSON.stringify(branch.slice(0, 240))}`] : []));
+      try {
+        const wip = options.worktrees?.inspectWorktreeWip?.(target.taskId);
+        if (wip) continuation.push(`worktree 只读快照：基线之后 ${wip.aheadCommits} 个提交；未提交路径（最多 20 条）：${
+          JSON.stringify(wip.dirtyFiles.slice(0, 20).map(path => path.slice(0, 240)))}`);
+      } catch { /* A failed WIP observation must not block the retry. */ }
+    }
+    return ["自动续跑：请基于已有进展继续，不要重放副作用。", `上次死因：${prev.failureKey ?? "未知"}`, ...continuation,
       `已通过子任务：${passed.map(t => `${t.spec.title} (${t.id})`).join("、") || "无"}`,
       `已有草稿 ID：${drafts.map(a => a.id).join("、") || "无"}`,
       `检查点（仅供参考）：${prev.checkpoint ? JSON.stringify(prev.checkpoint).slice(0, 2_000) : "无"}`,
       `任务备注：${tree.tasks.find(t => t.id === parent)?.reviewNote ?? "无"}`].join("\n");
   }
 
-  function sweepGhostMissions(nowMs: number, activeRuns: Iterable<RunId>, hasPendingTimer?: (id: MissionId) => boolean) {
+  function isMissionBackingOff(id: MissionId) {
+    for (const timer of timers.values()) if (timer.missionId === id) return true;
+    return false;
+  }
+
+  function sweepGhostMissions(nowMs: number, activeRuns: Iterable<RunId>, hasPendingTimer?: (id: MissionId) => boolean,
+    checkReady?: (id: MissionId) => boolean) {
     const woke: MissionId[] = [];
     if (disposed || !Number.isFinite(nowMs)) return woke;
     const live = new Set(activeRuns);
     for (const id of store.schedulingWork().missions) {
-      if (hasPendingTimer?.(id) || [...timers.values()].some(t => t.missionId === id)) continue;
+      if (hasPendingTimer?.(id) || isMissionBackingOff(id)) continue;
       const unmerged = options.unmergedWorktreeTaskIds?.(id) ?? [];
       const before = store.getMissionTree(id);
       const cancelled = store.reconcileSupersededTasks(id, unmerged);
@@ -203,12 +232,16 @@ export function createSelfHealController(store: CompanyStore, scheduleRoot: (id:
       const at = history.findLast(e => e.kind !== "mission.ghost_wakeup")?.createdAt ?? nowMs;
       const wake = history.findLast(e => e.kind === "mission.ghost_wakeup")?.createdAt ?? -Infinity;
       if (nowMs - at < (options.ghostIdleMs ?? 60_000) || nowMs - wake < (options.ghostCooldownMs ?? 120_000)) continue;
-      const last = lastClosure(tree);
-      const ready = hasRunnableWork(store, tree, unmerged);
-      if (!ready && !(last?.state === "failed" && last.failureKey && handleL1Failure(last, last.failureKey))) continue;
+      const runnable = hasRunnableWork(store, tree, unmerged);
+      if (runnable) {
+        if (checkReady && !checkReady(id)) continue;
+      } else {
+        const last = lastClosure(tree);
+        if (!(last?.state === "failed" && last.failureKey && handleL1Failure(last, last.failureKey))) continue;
+      }
       const detail = { by: "system", epoch: tree.root.epoch, rev: tree.root.rev };
       store.recordSelfHealEvent(id, "mission", id, tree.root.rev, "mission.ghost_wakeup", "巡检发现项目静默，重新唤醒调度", detail);
-      if (ready) scheduleRoot(id);
+      if (runnable) scheduleRoot(id);
       options.onEvent?.("mission.ghost_wakeup", { missionId: id, ...detail });
       woke.push(id);
     }
@@ -224,7 +257,7 @@ export function createSelfHealController(store: CompanyStore, scheduleRoot: (id:
     timers.clear();
   }
   return { handleL1Failure, buildRetryBriefAddon, sweepGhostMissions, cancelForMission, dispose,
-    isBackingOff: (id: RunId) => timers.has(id) };
+    isBackingOff: (id: RunId) => timers.has(id), isMissionBackingOff };
 }
 
 export type SelfHealOptions = Readonly<{
@@ -232,10 +265,10 @@ export type SelfHealOptions = Readonly<{
 }>;
 
 export function createOrchestratorSelfHeal(store: CompanyStore, scheduleRoot: (id: MissionId) => void,
-  worktrees?: { unmergedTaskIds(id: MissionId): readonly TaskId[] }, options?: SelfHealOptions) {
+  worktrees?: RetryWorktrees & { unmergedTaskIds(id: MissionId): readonly TaskId[] }, options?: SelfHealOptions) {
   const unmergedForMission = (id: MissionId): readonly TaskId[] => worktrees?.unmergedTaskIds(id) ?? [];
   return {
-    ...createSelfHealController(store, scheduleRoot, { ...options, unmergedWorktreeTaskIds: unmergedForMission }),
+    ...createSelfHealController(store, scheduleRoot, { ...options, ...(worktrees ? { worktrees } : {}), unmergedWorktreeTaskIds: unmergedForMission }),
     unmergedForMission,
     readyOptions: (tree: MissionTree) => ({ unmergedTaskIds: new Set(unmergedForMission(tree.root.id)), blockedTaskIds: blockedTaskIds(store, tree),
       canRetryClosure: canRetryClosureForRev(store, tree, options?.maxRetriesPerRev) }),

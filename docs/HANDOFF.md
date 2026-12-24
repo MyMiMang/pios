@@ -2,10 +2,10 @@
 
 ## 接手速览（新开发者 / Agent 必读第一屏）
 
-- **版本与状态**：`https://github.com/MyMiMang/pios.git` · `main` · `com.pios.app` · `1.0.0-m1.1`（不自动更新）。聊天附件 A/R/B/C1/C2/Z 六条泳道已串行合入 `main`（`a1d25fd`），主分支全量离线复验通过，已生成新 `PiOS.app`。待本次交接文档合入后统一推送 `origin/main`。
-- **装机状态**：尚未替换或重启 `/Applications/PiOS.app`，未在宿主机外部换装验活。上次真机记录仍为 `225b694`；`efd77f5` 旧包不再交付。
+- **版本与状态**：`https://github.com/MyMiMang/pios.git` · `main` · `com.pios.app` · `1.0.0-m1.1`（不自动更新）。在聊天附件 50 件/50 MB 总装基础上，已完成**多智能体调度治本、同仓自动排队、单组组长验真直交与执行器防假死升级**，全量离线门禁通过并已离线重打包原子替换装机 `/Applications/PiOS.app`。
+- **装机状态**：`/Applications/PiOS.app` 已原子换装最新离线包（`pios-desktop` SHA-256 `c87e79be4680a253ce226a7dc7e80cd766fb23b7a7ee218e7f5cce775f857e7a`，运行资源 0 符号链接）并用干净用户环境健康启动：`pios-desktop` + `sidecar.ts` 双进程存活、`writer.lock` 由新版侧车独占、SQLite `PRAGMA quick_check = ok`、此前卡死在 `pausing`/`draining` 的旧项目与运行已自动恢复清理，包内运行时烟雾核验通过。
 - **聊天附件**：视频、图片和各类普通文件共用每条 50 个、每个 50 MB 的限制。发送只读副本；可自动压缩、转码或合包，历史可看图、播放视频。入口见「成品预览和参考资料」。
-- **本轮离线验证**：Node **925/925**，Rust **52/52**，Clippy **0 警告**；主包 **495.28 kB**（gzip **156.50 kB**），桌面暂存和包内运行资源均 **0 符号链接**。新包路径、校验值和待办见文末。
+- **本轮离线验证**：Node **953/953**（0 失败/取消/跳过），Rust **52/52**，Clippy **0 警告**；静态 712 文件、隔离 707 文件；主包 **496.08 kB**（gzip **156.77 kB**，0 chunk 告警），桌面暂存和包内运行资源均 **0 符号链接**。详见文末。
 - **12-23 四合一升级**：`front` / `brain` 并发与流式输出解耦（保留前台最后执行槽，`pi.brain.supplement` 静默追加或转向，`replyToId` / `unansweredPrior` 不再拼进原话）；CLI/API 共用 `UnifiedAccountQuota` 六态、脱敏 `0600` 缓存、批量探测、响应头和 DeepSeek 余额探针、同渠道切号、冷却复探与 `runtime.quota.refresh`（OpenCode 不支持官方额度查询）。前台、大脑直聊与任务态的 `pi.runtime.status` / `pi.runtime.probe` / `pi.runtime.account_ops` / `pi.diagnostics.recent` 保留角色隔离、脱敏、标准模式审批和跨模型禁令；界面逐屏重构受 `scripts/css-motion-guard.mjs` 零重排门禁约束，已修复并发 `review` 与 `yield` 竞态。
 - **项目执行自愈与组长自助推进底座**：系统兜底处理空手结束、工具空转、前置未合入和范围冲突；组长只在本人负责的项目/部门内透视并安全推进，监管条、进度卡和项目板轻量披露状态。六项工具及边界见[项目执行自愈与组长自助推进](#项目执行自愈与组长自助推进2026-12-23)。
 - **12-23 MiniSkydive Mac Phase 1 与开源就绪**：B→A→D→C 合入跨平台执行与单操作者租约、原生探针（Windows fail-closed，无新增 Cargo 依赖）、上游零修改隔离适配（5 类护栏，默认不接生产，兼容 CUA `0.76.3`，拒绝 `computer_delegate`、任意 `save_path`、非 `http(s)`）、Apache-2.0 物料及 CI。`check:static` 禁止 `packages/tools/src/` 使用 macOS 专属 API，必检 `LICENSE` / `NOTICE` 与密钥；[开源审计](OPEN_SOURCE_AUDIT_REPORT.md) 覆盖当时 152 次提交，仓库保持 Private，O6 待决。文件与升级步骤见[模块地图](MODULES.md)和[升级 SOP](MINISKYDIVE_UPGRADE_SOP.md)。
@@ -563,29 +563,18 @@ M7a 只交后端。M7b 在首次引导与「设置 › 模型与渠道」共用�
 ## 最新交付状态、实测证据与接手清单（2026-12-24）
 
 ### 1. 发布与分支状态
-- **附件总装**：A → R → B → C1 → C2 → Z 已合入 `main`，含 `scripts/stage-desktop.mjs` 的四个新增资源。离线复验和打包基线为 `a1d25fd00afe9c9e093d5d9dcd46f56fb3059bdc`，打包后主仓工作区干净。
-- **反重力额度探测、文本态 429 自动切号与自愈去误报（2026-12-24）**：
-  - `packages/runtime/src/{cli-probe,cli-process,cli-lifecycle,index}.ts` 与 `apps/desktop/host.ts`：默认 CLI 探测总超时放宽至 `35s`、`usage --json` 单步放宽至 `20s`（批量 `refreshQuota` 上限 `90s`），支持测试注入短超时；批量刷新改为 `quotaOnly` 并发直查 `login --status` + `usage --json`（保留模型目录与 `tier`，不再启动 `models`/`acp` 制造空会话）；受限 8 KiB stderr 分类器识别账号资格校验失败并仅返回固定中文提示、零信息泄露。
-  - `packages/runtime/src/{failover,acp}.ts`：`parseResetDurationMs` 解析 `Resets in XhYmZs` 限幅冷却；`classifyInlineCliError` 配合 `acp.ts` 首包横幅零延迟缓冲，在未透传普通输出前拦截 Antigravity 1.6.x 把 429/限额/资格受限/5xx 伪装成 `end_turn` 文本横幅的缺陷，自动删失效会话、记冷却并无缝顺位切到同渠道同模型健康备用号（零垃圾文本外泄、零 `missing_delivery` 误判）。
-  - `apps/desktop/{dispatch,self-heal,orchestrator}.ts`、`packages/company/src/{incidents,runs}.ts` 与 `apps/console/src/api/{self-heal-format,host-projection-chat,supervision-format}.ts`：单账号瞬时渠道故障执行有限次可取消退避重试（确定性/额度/资格错绝不误重试）；`self-heal` 统一接住 L0 瞬时故障与 L1 软故障；`incidents` 同目标同原因未关闭技术故障原地合并累计 `occurrences` 并在重试成功后自动关闭；终审异常未确认前不绕过门禁；技术性故障默认转交 `executive`/`head` 而非 `owner`，仅确认全渠道耗尽（`allAccountsExhausted: true`）或硬阻塞才升级老板；前端按 `payload.escalateTo` 分流并自动清除已解决/权威无老板异常的过期红标。
-- **既有架构与隔离红线保持不变**：完全权限跨软件只读解耦（方案 1）、建组规划卡状态同步、成员页签工作日志与实时进展、SQLite 不可变迁移历史（已至 `v12`）、`node_modules/@earendil-works/*` 零修改、仅 `packages/pi-adapter/src/*.ts` 允许导入 Pi SDK、单文件 ≤ 600 行、零 `any`/原生 `<select>`/`dangerouslySetInnerHTML`/私自换模入口。
+- **多智能体调度治本、单组直交与底座韧性升级（2026-12-24，含聊天附件 50 件/50 MB 总装）**：
+  - **状态机去黑洞与逐级接管**：`incidents.ts` 扩容 `softFailures`（含 `context_too_long`/`run_budget_exceeded`/`turn_limit` 不再误锁 `guarded`），`pendingIncidentIds` 在接棒上级 run 失败/取消/暂停后自动重投；`runs.ts` 组长软故障不提前抢走子异常；`dispatch.ts` 修复组长同 `rev` 自愈重排不唤醒死锁；`self-heal.ts` 让 `context_too_long` 干净续跑 1 次并附未提交半成品清单，耗尽自动重开工单唤醒组长；`supervisor.ts` 新增 `drainMaxMs = 20s` 强制收口防卡死。
+  - **零成本巡检、同仓 FIFO 自动排队与单组直交**：`mission-patrol.ts` 零成本纯代码体检（正常推进零唤醒大脑，失败子任务先唤醒组长，仅组长失败/熔断才受限唤醒大脑，长耗时专员温和提醒）；`repo-queue.ts` 基于原子 `run/repo-queue.json` 实现同 Git 仓自动排队与完成/取消接力（隔离目录与 `.gitignore` 目录不入队）；`reviews.ts`/`outputs.ts`/`gateway.ts` 支持单组项目 `task.report({result,completeMission:true})` 一步原子结项直达主对话并触发队列接力；`brief-policies.ts` 固化「一项目一新小组」「开局按项目类型定制通用验真标准」「做→验→修→交」；前端控制台清晰区分「排队 #N」与人工暂停并展示接管/纠偏/接力状态。
+  - **底层执行器止血**：`cli-child.ts` 修复直属子进程退出后孙进程占管子导致 450s 假死与 `draining` 卡死（`< 1s` 终结进程组收口）；`mcp.ts`/`cli-egress.ts` 有界 `2s` 收尾；`acp.ts` 异常清除旧会话缓存；`session.ts` 新增反重力 75%/90% 高水位优先上下文预警。
+- **既有架构与隔离红线保持不变**：反重力 `quotaOnly` 并发探测与文本态 429 切号、完全权限跨软件只读解耦（方案 1）、SQLite `v1–v12` 不可变历史、`node_modules/@earendil-works/*` 零修改、仅 `packages/pi-adapter/src/*.ts` 导入 Pi SDK、单文件 ≤ 600 行、零 `any`/原生 `<select>`/`dangerouslySetInnerHTML`/私自换模入口。
 
 ### 2. 已验证项与实测证据
-- **主分支离线门禁（Node `v24.20.0`）**：`PIOS_OFFLINE=1 npm test` 和 `PIOS_OFFLINE=1 npm run check` 均退出 0，各 **925/925**，失败、取消、跳过均 0，含历史审批卡自动退场、45 步工具调用默认折叠回归。静态检查 705 文件（CSS 34、密钥审计 0），隔离 700 文件（19 签名、10 隔离端口），根工程和控制台类型检查、`git diff --check` 通过。
-- **构建与暂存**：`index-CKXc0keg.js` **495.28 kB**（Vite gzip **156.50 kB**）。`npm run stage:desktop` 退出 0、0 符号链接；`apps/desktop/sidecar.ts`、`packages/contracts/src/attachments.ts` 和 `packages/platform/src/` 下的 `attachment-transform.ts`、`import-upload.ts`、`video-frames.ts` 在暂存目录和包内均与源文件逐字节一致。
-- **Rust**：Cargo `1.100.1`，`RUST_TEST_THREADS=1 cargo test --offline` **52/52**，失败、忽略均 0；`cargo clippy --offline --all-targets -- -D warnings` **0 警告**。
-- **总装阶段离线抽检**：无头 Chrome 159 加载 `dist` 配模拟桥，浅/深色各测 1440×900、820×900、390×900；历史照片 9→50 张及末张大图、MP4 实播、CSV、工具步骤折叠→8→45，未见控制台错误、未捕获异常或横向溢出。另在断网沙箱启用本机转换器（不设 `PIOS_OFFLINE`）：BMP→JPEG 52,920,054→49,357 字节，AVI→MP4 149,346,098→39,402 字节，原件校验值不变、产物可解码；不代表原生 WebView 或在线模型验证。
-- **仅限旧版 `225b694` 的换装与真机实测（2026-12-24，不代表后续版本）**：
-  - 离线重打包 `PiOS.app`（130.45 MiB，`pios-desktop` SHA-256 `3eca7389c8a318695ce5505d75186ae5216238d5c357572372aca6f017fcc28d`，`runtime` **0 符号链接**）已原子替换并干净环境拉起，`pios-desktop` + `sidecar.ts` 双进程存活、`writer.lock` 独占持有、`PRAGMA quick_check = ok`。
-  - 使用装机包内置运行时对宿主机全部 6 个真实 Antigravity 账号实跑并发 `quotaOnly` 探测：总耗时 **23.3 秒、0 超时**，5 个可用账号均读出真实分桶剩余百分比，1 个资格校验受限账号精准透出固定中文提示零泄密；装机包 `classifyInlineCliError` 实测拦截真实 429 文本横幅并解析 `14m59s`（`899_000ms`）冷却。
-- **未验证项（诚实标注）**：macOS TCC 隐私受保护目录需在系统设置授权「完全磁盘访问权限」；原生 macOS WKWebView 手点弹窗、多账号 CLI 在线真实耗尽触发切号全程、外网飞书/Telegram 实发、Windows/Linux 实机与 Apple Developer 签名公证均未验。
-
-### 3. 已完成收口与待宿主机换装交接
-此前「账号与额度」方案 A、前台渠道报错、「待你确认」、过期异常净化及工具步骤折叠已推送至 `efd77f5`。原始分支、测试与合入顺序见[研发总管交接清单第六节](SUPERVISOR_HANDOFF.md#六现成待办清单接手后可直接评估推进)。本轮附件版待交接文档合入后由总管统一推送 `origin/main`。
-
-- **附件版离线包（`a1d25fd`）**：`apps/desktop/src-tauri/target/release/bundle/macos/PiOS.app`。Tauri 退出 0，报告 **130.53 MiB**；`du -sk` 实测占盘 **151824 KiB（148.265625 MiB）**。打包器另有 1 条既有标识 `com.pios.app` 以 `.app` 结尾的提示，未改应用标识。
-- **包内核验**：`Contents/Resources/runtime/apps/desktop/sidecar.ts` 和上述四个附件模块齐全，`Contents/Resources/runtime` 下 **0 符号链接**。`Contents/MacOS/pios-desktop` SHA-256：`dc329378d6f71006452d3f0ab8666a8a437f607f05de422ad063af16b4516b5b`（仅可执行文件，不是整个包）。
-- **尚未换装或验活**：维护组运行在当前应用侧车内，禁止自行退出、替换应用或访问受保护的运行数据。由前台主助理协调老板在宿主机外部终端核对新包并换装，干净环境启动后复核双进程、独占写锁和数据库完整性，再实测原生窗口中的附件发送、历史看图和视频播放，另记结果。
+- **主分支离线门禁（Node `v24.20.0`，`PIOS_OFFLINE=1`）**：`npm test` **953/953**（0 失败/取消/跳过，含本次新增 28 项核心回归）；静态检查 712 文件（CSS 34、密钥审计 0），隔离 707 文件（19 签名、10 隔离端口），双工程类型检查、`git diff --check` 通过；主包 `index-UTGuWHgd.js` **496.08 kB**（gzip **156.77 kB**，0 chunk 告警）；Rust `RUST_TEST_THREADS=1 cargo test --offline` **52/52**，`clippy --all-targets -- -D warnings` **0 警告**。
+- **离线重打包与宿主机原子换装验活（2026-12-24）**：
+  - 离线构建 `PiOS.app`（`130.57 MiB`，`Contents/Resources/runtime` **0 符号链接**，9 个核心运行文件与源码逐字节一致，`Contents/MacOS/pios-desktop` SHA-256 `c87e79be4680a253ce226a7dc7e80cd766fb23b7a7ee218e7f5cce775f857e7a`）。
+  - 清理此前失败自修复的 4 个 `73fce19d` 脏 worktree/分支、残留测试进程及卡死占锁的旧侧车后，原子替换 `/Applications/PiOS.app` 并用干净用户环境重启：`pios-desktop` 与 `sidecar.ts` 双进程健康存活、`writer.lock` 独占持有、`PRAGMA quick_check = ok`，此前卡死在 `pausing`/`draining` 的旧项目与运行自动恢复收口，装机包内置运行时烟雾核验通过。
+- **未验证项（诚实标注）**：新版已装机但尚未用真实在线模型重跑「DeepSeek 缓存优化」「左侧栏刷屏降噪」实机任务与原生窗口内附件手点；macOS TCC 隐私目录需系统授权「完全磁盘访问权限」；外网飞书/Telegram 实发、Windows/Linux 实机与 Apple 签名公证均未验。
 
 ### 4. 复验、打包与推送操作手册
 1. **工具链**：将 `/opt/homebrew/opt/node@24/bin` 置于 `PATH` 最前，确认 `node -v` 为 `v24.12–v24.x`。`CARGO_HOME="<REPO_ROOT>/.local/rust/cargo"`、`RUSTUP_HOME="<REPO_ROOT>/.local/rust/rustup"`，Tauri CLI 位于 `<REPO_ROOT>/.local/tauri-cli/node_modules/.bin/tauri`。

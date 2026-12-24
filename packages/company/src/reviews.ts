@@ -1,10 +1,10 @@
 import { cancelRootCards, cancelTaskCards } from "./approvals.ts";
-import { closeStaleMissionIncidents, closeStaleTaskIncidents } from "./incidents.ts";
+import { closeStaleMissionIncidents, closeStaleTaskIncidents, isOwnerBlockedIncident, listIncidents } from "./incidents.ts";
 import { recordDiagnosis } from "./diagnoses.ts";
 import type { ArtifactId, Mission, RunId, TaskId } from "../../contracts/src/index.ts";
-import { currentRun, executiveMission } from "./access.ts";
+import { currentRun, executiveMission, headTask } from "./access.ts";
 import { checkedResult, inspectDeliveryResult, requireDeliveryResult } from "./artifacts.ts";
-import { change, CompanyError, denyUnless, emit, find, input, now, requireThat, type Ledger } from "./ledger.ts";
+import { all, change, CompanyError, denyUnless, emit, find, input, now, requireThat, type Ledger } from "./ledger.ts";
 import { captureReview } from "./memory.ts";
 import { mission, run, task } from "./records.ts";
 import { inspectPassedChildren, requirePassedChildren, succeed } from "./runs.ts";
@@ -47,15 +47,19 @@ export function reviewTask(
   return task(l, taskId);
 }
 
+const completionBlocked = (error: string) => ({ ok: false as const, reason: "mission_not_ready" as const, error });
+
+function completionBlock(l: Ledger, root: Mission, runId: RunId) {
+  if (find(l, `SELECT 1 FROM runs WHERE mission_id=? AND (pending_unknown_effects_json!='[]' OR
+    (id!=? AND state IN ('queued','running','waiting_approval','draining')))`, root.id, runId))
+    return completionBlocked("Unsettled attempts");
+  if (find(l, "SELECT 1 FROM approvals WHERE mission_id=? AND state='pending'", root.id)) return completionBlocked("Pending decision");
+}
+
 function inspectMissionCompletion(l: Ledger, root: Mission, gmId: RunId) {
   const children = inspectPassedChildren(l, root);
   if (!children.ok) return children;
-  const blocked = (error: string) => ({ ok: false as const, reason: "mission_not_ready" as const, error });
-  if (find(l, `SELECT 1 FROM runs WHERE mission_id=? AND id!=?
-    AND (state IN ('queued','running','waiting_approval','draining') OR pending_unknown_effects_json!='[]')`, root.id, gmId))
-    return blocked("Unsettled attempts");
-  if (find(l, "SELECT 1 FROM approvals WHERE mission_id=? AND state='pending'", root.id)) return blocked("Pending decision");
-  return { ok: true as const, scope: { missionId: root.id, runId: gmId,
+  return completionBlock(l, root, gmId) ?? { ok: true as const, scope: { missionId: root.id, runId: gmId,
     passedResults: children.passedResults, ownerAcceptanceRequired: !children.hasChildren } };
 }
 
@@ -75,5 +79,47 @@ export function completeMission(l: Ledger, gmId: RunId, resultId: ArtifactId) {
   change(l, `UPDATE missions SET control_state='completed',result_artifact_id=?,rev=rev+1
     WHERE id=? AND epoch=? AND rev=? AND control_state='active'`, resultId, root.id, root.epoch, root.rev);
   emit(l, "mission", root.id, root.rev + 1, "mission.completed", "项目已交付", root.id, { resultId });
+  return mission(l, root.id);
+}
+
+function inspectHeadDirectCompletion(l: Ledger, headRunId: RunId) {
+  const { root, parent } = headTask(l, headRunId);
+  const departments = all(l, "SELECT id FROM tasks WHERE mission_id=? AND depth=1 AND state!='cancelled'", root.id);
+  if (departments.length !== 1 || departments[0]?.id !== parent.id ||
+      !root.acceptance.every(c => parent.criteriaIds.includes(c.id))) return {
+    ok: false as const, reason: "multi_department_requires_executive" as const,
+    error: "本项目涉及多个小组，须由总控大脑汇总终审；请去掉 completeMission 调用 task.report 上报。",
+  };
+  const children = inspectPassedChildren(l, parent);
+  if (!children.ok) return children;
+  const blocked = completionBlock(l, root, headRunId);
+  if (blocked) return blocked;
+  if (listIncidents(l, { missionId: root.id, activeOnly: true }).some(i => i.escalatedTo === "owner" || isOwnerBlockedIncident(l, i)))
+    return completionBlocked("Owner reconciliation required");
+  return { ok: true as const, root, parent,
+    scope: { missionId: root.id, runId: headRunId, passedResults: children.passedResults } };
+}
+
+export function preflightHeadDirectCompletion(l: Ledger, headRunId: RunId, result: unknown) {
+  const ready = inspectHeadDirectCompletion(l, headRunId);
+  return ready.ok ? inspectDeliveryResult(l, ready.scope, result) : ready;
+}
+
+/** Runs inside settleModelRun's transaction, so the disposition and user-visible output commit together. */
+export function completeMissionDirectlyByHead(l: Ledger, headRunId: RunId, resultId: ArtifactId) {
+  const ready = inspectHeadDirectCompletion(l, headRunId);
+  if (!ready.ok) throw new CompanyError("conflict", ready.error);
+  const { root, parent, scope } = ready;
+  requireDeliveryResult(l, scope, resultId);
+  change(l, "UPDATE tasks SET state='passed',result_artifact_id=? WHERE id=? AND rev=? AND state='running'", resultId, parent.id, parent.rev);
+  const payload = { resultId, by: "head", headTaskId: parent.id };
+  emit(l, "task", parent.id, parent.rev, "task.passed", "小组已验真交付", root.id, { ...payload, runId: headRunId });
+  closeStaleMissionIncidents(l, root.id, "mission_completed");
+  cancelRootCards(l, root.id, "approval_mission_ended");
+  succeed(l, run(l, headRunId));
+  change(l, `UPDATE missions SET control_state='completed',result_artifact_id=?,rev=rev+1
+    WHERE id=? AND epoch=? AND rev=? AND control_state='active'`, resultId, root.id, root.epoch, root.rev);
+  emit(l, "mission", root.id, root.rev + 1, "mission.head_completed", "小组已直接交付", root.id, payload);
+  emit(l, "mission", root.id, root.rev + 1, "mission.completed", "项目已交付", root.id, payload);
   return mission(l, root.id);
 }

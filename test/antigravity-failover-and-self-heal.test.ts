@@ -4,9 +4,9 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import type { ErrorCode, Run } from "@pios/contracts";
 import { createRuntime, RuntimeError } from "@pios/runtime";
-import { attemptFailover } from "../apps/desktop/dispatch.ts";
+import { attemptFailover, ready } from "../apps/desktop/dispatch.ts";
 import { createCompanyOrchestrator } from "../apps/desktop/orchestrator.ts";
-import { createSelfHealController } from "../apps/desktop/self-heal.ts";
+import { canRetryClosureForRev, createSelfHealController } from "../apps/desktop/self-heal.ts";
 import { AGY_USAGE_TIMEOUT_MS } from "../packages/runtime/src/cli-probe.ts";
 import { CLI_PROBE_TIMEOUT_MS } from "../packages/runtime/src/cli-process.ts";
 import { classifyInlineCliError, classifyQuotaSignal, parseResetDurationMs } from "../packages/runtime/src/failover.ts";
@@ -241,7 +241,11 @@ for (const [reason, tier] of [["upstream_unavailable", "L0"], ["missing_delivery
       if (n < 3) { await until(() => wakes.length === n); run = start(store, p.root); }
     }
     assert.equal(store.isRunCircuitOpen(run.id), true);
-    assert.deepEqual(wakes, [p.root.id, p.root.id]);
+    // Exhaustion wakes the scheduler to route the incident, not to grant another closure attempt.
+    assert.deepEqual(wakes, [p.root.id, p.root.id, p.root.id]);
+    const fused = store.getMissionTree(p.root.id), canRetryClosure = canRetryClosureForRev(store, fused);
+    assert.equal(canRetryClosure, false);
+    assert.deepEqual(ready(fused, new Set(store.pendingIncidentIds(p.root.id)), { canRetryClosure }), []);
     assert.equal(events.length, 1);
     assert.equal(first(events).tier, tier);
     assert.equal(first(events).escalateTo, "executive");

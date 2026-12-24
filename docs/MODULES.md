@@ -67,7 +67,7 @@
 | `packages/runtime/src/{acp,antigravity,opencode}.ts` | ACP 通用会话、官方档案与 OpenCode 拒绝优先配置 |
 | `packages/runtime/src/{codex,claude-code}.ts` | 独立 app-server 线程与动态工具、受管流式 JSON 会话 |
 | `apps/desktop/{host,commands}.ts` | 生产装配与关闭、主台命令分发及出错脱敏 |
-| `apps/desktop/{orchestrator,dispatch,brief}.ts` | 收件、派发、停止、切号排队、依赖与终审唤醒及按职位裁剪材料 |
+| `apps/desktop/{orchestrator,dispatch,brief,brief-policies}.ts` | 收件、派发、停止、切号排队、依赖与终审唤醒；分角色验真策略与有界简报 |
 | `apps/desktop/supervisor.ts`、`test/{supervisor-state-machine,supervisor-chat-sleep-and-heartbeat}.test.ts` | 故障隔离、安全封存、三层监管、单聊失败留痕、休眠看门狗、流式续心跳与默认岗位工具回归 |
 | `apps/desktop/{tool-definitions,gateway}.ts` | 注册工具定义、宿主授权、问卡、领票和待核实证据 |
 | `apps/desktop/{stream,subscription}.ts` | 短时增量与有界等待、游标对账和断连注销 |
@@ -76,6 +76,7 @@
 | `test/fixtures/model-cli.mjs` | 独立离线协议子进程，不启动真实厂商程序 |
 | `test/runtime-{api,cli}.test.ts` | 流、工具、计量、错误、账号切换、代理、CLI 隔离与终止 |
 | `test/runtime-{company,ipc}.test.ts` | 贯通真实账本、并行、暂停、签名、命令、游标与归档导出 |
+| `test/runtime-resilience-and-direct-delivery.test.ts`、`test/runtime-resilience-transport-cases.ts` | 离线验证进程收尾、上下文水位、组长直交与同仓接力、半成品观测 |
 
 ## M4 · 工具、现场和不可变交付
 
@@ -587,3 +588,12 @@ M12b 的状态、参数、密钥处理和倒退进度展示见 [交接](HANDOFF.
 | `apps/console/src/api/attachment-media.ts`、同目录 `{types,chat-format,tools-admin-format,agent-chat-merge,host-projection-chat,host-tools-admin,ipc-errors,demo-actions,demo-tools-admin,demo-transport}.ts` | 上传前缩图、渐进读取、并发去重与缓存回收；主对话、直聊和历史保留引用，兼容仅有文件名的旧记录；演示传输与中文提示。 |
 | `apps/console/src/App.tsx`、`apps/console/src/state/{usePhase3Actions,useToolsAdminActions}.ts`、`apps/console/src/components/{ChatMediaContext,ChatAttachmentGallery,ChatMediaLightbox,ChatImageBar,ChatImportPicker,FilePreviewPane,FilesView,ChatMessageQuote,ChatView,ChatComposer,DepartmentAgentChat,DepartmentAgentComposer}.tsx`、`apps/console/src/style.css`、`apps/console/src/styles/attachments.css` | 选择与发送、合包反馈、引用和文件库，画廊先展示 9 张，可展开 50 张、看大图和播放视频。 |
 | `test/{attachments-limits-and-transform,console-attachment-transport,console-attachment-ui,video-preview-and-frames,step1-worktree-and-composer,tools-admin-and-imports}.test.ts`、`business.rs` 内联测试 | 49/50/51 件、单件上限 ±1 字节、混合文件、ZIP 可还原、分块校验、历史画廊、真实视频与失败降级、桥接请求边界。 |
+
+## 多智能体调度治本、单组直交与底座韧性升级（2026-12-24）
+
+| 位置 | 职责与边界 |
+|---|---|
+| `packages/contracts/src/views.ts`、`apps/desktop/{repo-queue,mission-patrol,brief-policies}.ts`、`scripts/stage-desktop.mjs` | 新增 `MissionQueueEntry` 与 `ConsoleSnapshot.missionQueue`；`repo-queue.ts` 基于原子 `run/repo-queue.json` 实现同 Git 仓 FIFO 排队与完成/取消自动接力（隔离目录与 `.gitignore` 目录不入队）；`mission-patrol.ts` 零成本纯代码体检（组长优先接管、仅组长耗尽/熔断才受限唤醒大脑、长耗时专员温和提醒）；`brief-policies.ts` 固化一项目一新组与开局按项目类型定制验真规则。 |
+| `packages/company/src/{incidents,runs,head-control,reviews,outputs,views,services}.ts`、`apps/desktop/{dispatch,self-heal,supervisor,orchestrator,gateway,tool-definitions,head-tools,worker-worktree,commands,host,executive-tools,coordination-tools}.ts` | `pendingIncidentIds` 在上级 run 失败/取消后自动重投；软故障不提前抢走组长子工单、`ready()` 补齐组长自愈续跑边；`context_too_long` 不锁全项目且干净续跑 1 次后交组长；看门狗 `drainMaxMs=20s` 强制收口防卡死；单组项目 `task.report({result,completeMission:true})` 原子直交结项；`inspectWorktreeWip` 只读透视半成品脏文件。 |
+| `packages/runtime/src/{cli-child,mcp,cli-egress,acp,session}.ts`、`apps/console/src/{api/{self-heal-format,host-projection-chat,owner-summary}.ts,components/{GlobalMissionsBoard,DepartmentMissionBanner}.tsx}` | 孙进程占管子退出/取消 `< 1s` 清理整进程组、桥接与代理有界 `2s` 收尾、异常清除旧 CLI 会话、反重力 75%/90% 上下文水位预警；主台区分「排队 #N」与人工暂停并展示接管/纠偏/接力进展。 |
+| `test/{orchestration-takeover-and-queue,runtime-resilience-and-direct-delivery,console-queue-and-patrol}.test.ts`、`test/runtime-resilience-transport-cases.ts` | 离线覆盖状态机不死锁、通知重投、零成本巡检分级、强制 `drain`、同仓 FIFO 排队与重启接力、子进程占管子收口、上下文预警、单组直交与多组拦截、半成品透视及前端排队渲染。 |

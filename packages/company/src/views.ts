@@ -1,6 +1,6 @@
 import type {
   ArtifactSummary, CompanyEventEnvelope, ConsoleSnapshot, Cursor, DepartmentId, DepartmentView, EventPage,
-  InboxMessage, MissionId, MissionTree, RoleId, RoleView, SegmentId,
+  InboxMessage, MissionId, MissionTree, RoleId, RoleView, RunId, SegmentId, TaskId,
 } from "../../contracts/src/index.ts";
 import { listActiveHeartbeats, listIncidents } from "./incidents.ts";
 import { missionSupplementState, outputRow, supplementReceiptsInSegment } from "./outputs.ts";
@@ -29,6 +29,29 @@ export function getEventsAfter(l: Ledger, cursor: Cursor, limit = 100): EventPag
   const rows = all(l, "SELECT * FROM events WHERE seq>? AND seq<=? ORDER BY seq LIMIT ?", cursor, end, limit + 1);
   const events = rows.slice(0, limit).map(eventRow);
   return { events, nextCursor: events.at(-1)?.seq ?? cursor, hasMore: rows.length > limit, watermark: end };
+}
+
+/** Patrol reads a single project's durable activity index; retries and notices are not business progress. */
+export function getMissionPatrolActivity(l: Ledger, missionId: MissionId, epoch: number) {
+  const counts = one(l, `SELECT COALESCE(MAX(CASE WHEN kind NOT IN
+      ('mission.ghost_wakeup','mission.head_takeover','mission.brain_escalation','incident.updated','incident.escalated')
+      THEN created_at END),0) AS activity,
+    COALESCE(MAX(CASE WHEN kind IN ('mission.opened','mission.resumed','mission.restored','task.assigned','task.passed',
+      'task.returned','task.submitted','task.cancelled','artifact.submitted','artifact.revised','artifact.verified')
+      THEN created_at END),0) AS progress
+    FROM events WHERE mission_id=?`, missionId);
+  const headTakeovers = new Map<TaskId, number>();
+  const brainEscalations: number[] = [];
+  const exhaustedRunIds = new Set<RunId>();
+  for (const row of all(l, `SELECT kind,entity_id,created_at,json_extract(payload_json,'$.headTaskId') AS head_id
+    FROM events WHERE mission_id=? AND kind IN ('mission.head_takeover','mission.brain_escalation','run.self_heal_exhausted')
+    AND json_extract(payload_json,'$.epoch')=? ORDER BY seq`, missionId, epoch)) {
+    if (row.kind === "mission.head_takeover" && typeof row.head_id === "string")
+      headTakeovers.set(str<TaskId>(row, "head_id"), num(row, "created_at"));
+    if (row.kind === "mission.brain_escalation") brainEscalations.push(num(row, "created_at"));
+    if (row.kind === "run.self_heal_exhausted") exhaustedRunIds.add(str<RunId>(row, "entity_id"));
+  }
+  return { lastActivityAt: num(counts, "activity"), lastProgressAt: num(counts, "progress"), headTakeovers, brainEscalations, exhaustedRunIds };
 }
 
 export function getDepartmentViews(l: Ledger, selected?: DepartmentId): DepartmentView[] {

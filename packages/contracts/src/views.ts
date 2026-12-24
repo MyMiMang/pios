@@ -13,6 +13,13 @@ export type EventEnvelope = CompanyEventEnvelope;
 export type EventPage = Readonly<{
   events: readonly CompanyEventEnvelope[]; nextCursor: Cursor; hasMore: boolean; watermark: Cursor;
 }>;
+export type MissionQueueEntry = Readonly<{
+  position: number;
+  waitingOnMissionId: MissionId;
+  waitingOnTitle: string;
+  repoRoot: string;
+  queuedAt: UtcMillis;
+}>;
 export type ConsoleSnapshot = Readonly<{
   snapshotSeq: Cursor; cursor: Cursor; company: Company; executive: RoleView;
   departments: readonly DepartmentView[]; missions: readonly Mission[]; tasks: readonly Task[];
@@ -22,6 +29,7 @@ export type ConsoleSnapshot = Readonly<{
   messages: readonly InboxMessage[]; running: readonly Run[]; waiting: readonly ApprovalCard[];
   recent: readonly ArtifactSummary[];
   readonly roleVersionOwners?: Readonly<Record<string, RoleId>>;
+  readonly missionQueue?: Readonly<Record<string, MissionQueueEntry>>;
 }>;
 export type MissionTree = Readonly<{
   outputs: readonly import("./runtime.ts").RunOutput[];

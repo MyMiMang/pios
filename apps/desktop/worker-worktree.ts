@@ -1,6 +1,7 @@
+import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { CompanyError } from "../../packages/company/src/index.ts";
 import type { DepartmentId, MissionId, RoleId, RoleVersion, Run, RunId, TaskId } from "../../packages/contracts/src/index.ts";
 import type { PiWorkspaceConfig } from "../../packages/pi-adapter/src/index.ts";
@@ -40,6 +41,36 @@ export type TaskMergeOutcome = MergeResult & Readonly<{
   reason?: string;
 }>;
 
+export type WorktreeWip = Readonly<{
+  branch: string;
+  dirtyFiles: readonly string[];
+  aheadCommits: number;
+}>;
+
+function readWorktreeWip(entry: WorktreeEntry): WorktreeWip {
+  const { worktreePath, baseCommit } = entry;
+  if (!isAbsolute(worktreePath) || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(baseCommit)) throw new Error("Invalid worktree WIP entry");
+  // Do not let Git discover the main repository when this worktree has vanished or been replaced.
+  const gitFile = join(worktreePath, ".git");
+  verifyChain(gitFile);
+  if (!lstatSync(gitFile).isFile()) throw new Error("Missing linked worktree metadata");
+  const env = {
+    PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: process.env.HOME ?? "/tmp",
+    GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0",
+    GIT_OPTIONAL_LOCKS: "0", LC_ALL: "C",
+  };
+  const git = (args: readonly string[]) => execFileSync("git", args, {
+    cwd: worktreePath, env, encoding: "utf8", timeout: 2_000,
+    stdio: ["ignore", "pipe", "pipe"], maxBuffer: 1024 * 1024,
+  });
+  const status = git(["-c", "core.fsmonitor=false", "status", "--porcelain", "-z", "--untracked-files=all", "--no-renames"]);
+  const dirtyFiles = status.split("\0").filter(Boolean).slice(0, 20).map(line => line.slice(3));
+  const count = git(["rev-list", "--count", `${baseCommit}..HEAD`]).trim();
+  const aheadCommits = Number(count);
+  if (!/^\d+$/.test(count) || !Number.isSafeInteger(aheadCommits)) throw new Error("Invalid worktree commit count");
+  return Object.freeze({ branch: entry.branch, dirtyFiles: Object.freeze(dirtyFiles), aheadCommits });
+}
+
 export interface WorkerWorktreesService {
   prepareForRun(run: Run, role: RoleVersion, prerequisiteTaskIds?: readonly TaskId[]): WorktreeEntry | null;
   unmergedTaskIds(missionId: MissionId, taskIds?: ReadonlySet<TaskId>): readonly TaskId[];
@@ -53,6 +84,7 @@ export interface WorkerWorktreesService {
   inspectTask(taskId: TaskId, maxDiffBytes?: number): TaskBranchView;
   /** Inspect the committed branch without staging or snapshotting the specialist's worktree. */
   inspectTaskReadOnly(taskId: TaskId, maxDiffBytes?: number): TaskBranchView;
+  inspectWorktreeWip(taskId: TaskId): WorktreeWip | null;
   mergeTask(taskId: TaskId): Promise<TaskMergeOutcome>;
   rollbackTask(taskId: TaskId): RollbackResult;
   cleanupTask(taskId: TaskId): void;
@@ -221,6 +253,12 @@ export function createWorkerWorktrees(
     return inspectTaskReadOnly(taskId, maxDiffBytes);
   }
 
+  function inspectWorktreeWip(taskId: TaskId): WorktreeWip | null {
+    const entry = forTask(taskId);
+    if (!entry || entry.merged || !existsSync(entry.worktreePath)) return null;
+    return readWorktreeWip(entry);
+  }
+
   function inspectTaskReadOnly(taskId: TaskId, maxDiffBytes?: number): TaskBranchView {
     const entry = forTask(taskId);
     if (!entry) throw new CompanyError("not_found", "Task has no Git worktree");
@@ -353,6 +391,7 @@ export function createWorkerWorktrees(
     syncTaskBranch,
     inspectTask,
     inspectTaskReadOnly,
+    inspectWorktreeWip,
     mergeTask,
     rollbackTask,
     cleanupTask,

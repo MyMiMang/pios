@@ -6,7 +6,7 @@ import {
 import { currentRun } from "./access.ts";
 import { all, change, decode, denyUnless, emit, execute, find, id, input, json, now, num, one, optional, requireThat, str,
   type Ledger, type Row } from "./ledger.ts";
-import { department, mission, run, task } from "./records.ts";
+import { department, mission, role, run, task } from "./records.ts";
 import { key, text } from "./validate.ts";
 
 export type IncidentInput = Readonly<{
@@ -37,7 +37,8 @@ const ownerFailures = new Set(["quota_exhausted", "all_accounts_exhausted", "cha
   "role_requires_tools", "model_not_allowed", "policy_violation", "unknown_effects", "approval_timeout", "cancelled", "blocker_ambiguous_spec"]);
 const softFailures = new Set(["missing_delivery", "tool_spin", "tool_error_loop", "read_only_spin", "stalled", "run_failed",
   "circuit_open", "timeout", "conflict", "upstream_unavailable", "rate_limited", "transport_failed", "connection_reset",
-  "request_timeout", "socket_timeout", "incomplete_stream", "cli_closed", "acp_incomplete", "empty_response"]);
+  "request_timeout", "socket_timeout", "incomplete_stream", "cli_closed", "acp_incomplete", "empty_response",
+  "context_too_long", "context_budget_exceeded", "run_budget_exceeded", "turn_limit", "duplicate_or_excess_call", "response_too_large"]);
 const technicalKinds = ["run_failed", "timeout", "stalled", "circuit_open"] as const;
 const technicalKindSql = technicalKinds.map(kind => `'${kind}'`).join(",");
 export const isTechnicalIncident = (kind: IncidentKind) => technicalKinds.some(value => value === kind);
@@ -265,11 +266,46 @@ export function escalateHeadIncidents(l: Ledger, parent: Task) {
   }
 }
 
+/** Only the direct supervisor gets a new notification edge for a failed specialist. */
+export function reopenTaskIncidentsForSupervisor(l: Ledger, t: Task, audit: CompanyEventEnvelope["payload"]) {
+  if (t.depth !== 2) return false;
+  const parent = task(l, t.parentTaskId);
+  const dept = department(l, t.departmentId), head = role(l, dept.headRoleId);
+  if (parent.depth !== 1 || parent.missionId !== t.missionId || parent.departmentId !== t.departmentId ||
+      parent.effectiveOwnerRoleId !== head.id || dept.lifecycle !== "active" || head.kind !== "head" ||
+      head.status !== "active" || head.departmentId !== dept.id) return false;
+  let changed = false;
+  for (const row of all(l, `SELECT * FROM incidents WHERE mission_id=? AND task_id=? AND state!='resolved'
+    AND escalated_to IS NOT 'owner' AND kind IN (${technicalKindSql},'conflict') ORDER BY rowid`, t.missionId, t.id)) {
+    const item = incidentRow(row);
+    if (isOwnerBlockedIncident(l, item)) continue;
+    change(l, `UPDATE incidents SET state='open',escalated_to=NULL,supervisor_role_id=?,updated_at=? WHERE id=?`,
+      head.id, now(l), item.id);
+    transition(l, item, "incident.updated", "技术工单已重新交由当前组长处理",
+      { ...audit, state: "open", target: "head", taskId: t.id, runId: item.runId, supervisorRoleId: head.id });
+    changed = true;
+  }
+  return changed;
+}
+
+export function routeIncidentToExecutive(l: Ledger, item: IncidentRecord, audit: CompanyEventEnvelope["payload"]) {
+  if (!item.missionId || item.state === "resolved" || item.escalatedTo === "owner" || isOwnerBlockedIncident(l, item)) return false;
+  const { executiveRoleId } = mission(l, item.missionId);
+  change(l, `UPDATE incidents SET state='escalated',escalated_to='executive',supervisor_role_id=?,updated_at=? WHERE id=?`,
+    executiveRoleId, now(l), item.id);
+  // A deliberate re-delivery gets a new routing edge even if the destination is unchanged.
+  transition(l, item, "incident.escalated", "系统已将工单交由大脑处理",
+    { ...audit, target: "executive", taskId: item.taskId, runId: item.runId, supervisorRoleId: executiveRoleId });
+  return true;
+}
+
 // A notification is a durable delivery edge for the current routing, not resolution of the incident.
 export function pendingIncidentIds(l: Ledger, missionId: MissionId): IncidentId[] {
   return all(l, `SELECT i.id FROM incidents i WHERE i.mission_id=? AND i.state IN ('open','escalated')
     AND i.supervisor_role_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM events e
+      LEFT JOIN runs sr ON sr.id=json_extract(e.payload_json,'$.supervisorRunId')
       WHERE e.entity_type='incident' AND e.entity_id=i.id AND e.kind='incident.notified'
+      AND (sr.id IS NULL OR sr.state NOT IN ('failed','cancelled','paused'))
       AND e.seq > (SELECT MAX(route.seq) FROM events route WHERE route.entity_type='incident' AND route.entity_id=i.id
         AND route.kind IN ('incident.opened','incident.escalated','incident.updated'))) ORDER BY i.rowid`, missionId).map(r => str(r, "id"));
 }

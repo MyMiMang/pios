@@ -1,7 +1,7 @@
 import {
-  countSelfHealEvents, getHeadMissionOverview, headPauseMission, headReopenReviewTask, headRequestClosureRetry,
-  headRescheduleDepartment, headResolveIncident, headResumeMission, headRetryTask, listAutoApprovedScopes,
-  recordAutoScopeApproval, recordSelfHealEvent, systemSelfHealClosureRetry, systemSelfHealRequeueTask,
+  countSelfHealEvents, escalateSelfHealExhausted, getHeadMissionOverview, headPauseMission, headReopenReviewTask,
+  headRequestClosureRetry, headRescheduleDepartment, headResolveIncident, headResumeMission, headRetryTask, listAutoApprovedScopes,
+  patrolEscalateToExecutive, patrolWakeHead, recordAutoScopeApproval, recordSelfHealEvent, systemSelfHealClosureRetry, systemSelfHealRequeueTask,
 } from "./head-control.ts";
 import { findSupersededTaskIds, reconcileSupersededTasks } from "./superseded.ts";
 import { chatRoutes, setChatRoutes } from "./chat-routes.ts";
@@ -32,13 +32,15 @@ import {
 import { getMessageResult, missionSupplementsForRun, recordMissionSupplement, settleModelRun } from "./outputs.ts";
 import { fullAccessState, setFullAccess } from "./permissions.ts";
 import { company, department, message, mission, role, task, run, version } from "./records.ts";
-import { completeMission, preflightMissionCompletion, reviewTask } from "./reviews.ts";
+import { completeMission, preflightHeadDirectCompletion, preflightMissionCompletion, reviewTask } from "./reviews.ts";
 import { requestRevision, revisionSource } from "./revisions.ts";
 import { askTool, beginTool, browserView, endTool, recordBrowser, scenes, setToolsPolicy, toolsPolicy } from "./tools.ts";
 import { cancelQueuedBrainRun, dispatchRun, failRun, finishRun, getTargetFailureCount, isRunCircuitOpen, preflightTaskReport, queueRun, saveCheckpoint } from "./runs.ts";
 import { cancelSubtask, reassignTask, retryTask, switchRoleModelAndRetry } from "./supervision.ts";
 import { addDependency, assignDepartment, dispatchTeam, openMission, staffAndAssign } from "./tasks.ts";
-import { getConsoleSnapshot, getDepartmentViews, getEventsAfter, getMissionTree, listArtifacts, listSegmentMessages } from "./views.ts";
+import {
+  getConsoleSnapshot, getDepartmentViews, getEventsAfter, getMissionPatrolActivity, getMissionTree, listArtifacts, listSegmentMessages,
+} from "./views.ts";
 
 function startRun(l: Ledger, request: RunInput) {
   return dispatchRun(l, queueRun(l, request).id);
@@ -141,6 +143,7 @@ export function services(base: Ledger) {
     addDependency: command(addDependency), publishRoleVersion: command(publishRoleVersion), retireRole: command(retireRole),
     archiveDepartment: command(archiveDepartment), reviewTask: command(reviewTask), completeMission: command(completeMission),
     preflightMissionCompletion: query(preflightMissionCompletion), preflightTaskReport: query(preflightTaskReport),
+    preflightHeadDirectCompletion: query(preflightHeadDirectCompletion),
     queueRun: command(queueRun), dispatchRun: command(dispatchRun), startRun: command(startRun),
     finishRun: command(finishRun), failRun: command(failRun), saveCheckpoint: command(saveCheckpoint),
     isRunCircuitOpen: query(isRunCircuitOpen),
@@ -173,6 +176,8 @@ export function services(base: Ledger) {
     recordAutoScopeApproval: command(recordAutoScopeApproval), listAutoApprovedScopes: query(listAutoApprovedScopes),
     countSelfHealEvents: query(countSelfHealEvents), systemSelfHealRequeueTask: command(systemSelfHealRequeueTask),
     systemSelfHealClosureRetry: command(systemSelfHealClosureRetry), recordSelfHealEvent: command(recordSelfHealEvent),
+    escalateSelfHealExhausted: command(escalateSelfHealExhausted), patrolWakeHead: command(patrolWakeHead),
+    patrolEscalateToExecutive: command(patrolEscalateToExecutive),
     retryTask: command(retryTask), switchRoleModelAndRetry: command(switchRoleModelAndRetry),
     reassignTask: command(reassignTask), cancelSubtask: command(cancelSubtask),
     pauseMission: command(pauseMission), markRunDrained: command(markRunDrained), confirmEffects: command(confirmEffects),
@@ -190,7 +195,7 @@ export function services(base: Ledger) {
     getCompany: query(company), getDepartment: query(department), getMission: query(mission), getTask: query(task),
     getRole: query(role), getRoleVersion: query(version), getMessage: query(message), getRun: query(run),
     getConsoleSnapshot: query(getConsoleSnapshot), getDepartmentViews: query(getDepartmentViews),
-    getMissionTree: query(getMissionTree), getEventsAfter: query(getEventsAfter),
+    getMissionTree: query(getMissionTree), getEventsAfter: query(getEventsAfter), getMissionPatrolActivity: query(getMissionPatrolActivity),
     listSegmentMessages: query(listSegmentMessages),
   };
 }

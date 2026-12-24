@@ -75,7 +75,8 @@ add("artifact.read", "按字节分页读取当前责任范围内的成品；文�
 add("artifact.review", "独立复核下属提交的成品，记录真实依据。", { id: string, note: string });
 add("artifact.submit", "提交本次实际内容。专员提交正式成品即进入验收；组长和总控大脑先取得成品 id，再用它上报或结项。", { artifact });
 add("artifact.revise", "仅可修订自己当前任务产出的正式成品；组长不可直接修订专员成品，须派专员修改或用 task.report 上报已通过成品。", { parentId: string, artifact });
-add("task.report", "验收项全部覆盖且下属任务通过后，向总经理上报本部门已通过的员工成品或本轮提交的正式成品。仅传 result，" + resultId.description, { result: resultId });
+add("task.report", "验收项全部覆盖、下属通过且分支合入后上报。仅单组项目可加 completeMission: true 直接交付（先在回复正文写验收总结）；多组项目省略该字段，交总控终审。" + resultId.description,
+  { result: resultId, completeMission: { type: "boolean" } }, ["result"]);
 add("mission.complete", "各部门任务通过且验收项全部覆盖后，使用已通过的部门成品或本轮提交的正式成品结项；无部门时须有老板验收。仅传 result，" + resultId.description, { result: resultId });
 add("approval.request", "向老板提问，回复不授权工具。实际工具授权由宿主按动作创建。", {
   approval: schema({ kind: choice("question"), action: schema({ summary: string, parameters: schema({}) }) }),

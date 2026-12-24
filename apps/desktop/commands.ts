@@ -22,6 +22,7 @@ import type { ExtChannelsService } from "./ext-channels.ts";
 import type { ManagedHindsight } from "./hindsight.ts";
 import type { MissionWorkspacesService } from "./mission-workspaces.ts";
 import type { CompanyOrchestrator } from "./orchestrator.ts";
+import type { RepoQueueService } from "./repo-queue.ts";
 import type { RoutinesService } from "./routines.ts";
 import type { VoiceService } from "./voice.ts";
 import type { WorkerWorktreesService } from "./worker-worktree.ts";
@@ -41,6 +42,7 @@ export type PiCommandServices = Readonly<{
   vault: AssistantVaultService;
   asyncWork?: AsyncWorkService;
   worktrees?: WorkerWorktreesService;
+  repoQueue?: RepoQueueService;
 }>;
 
 const apiFields = "channelKind endpoint channelId? accountId? secret? anonymous? proxyId? confirmEndpointChange?";
@@ -357,7 +359,10 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
       case "company.models":
         for (const ref of c.models) runtime.checkModel(ref);
         return store.setAllowedModels(c.models, c.expectedRulesEpoch);
-      case "console.snapshot": return store.getConsoleSnapshot();
+      case "console.snapshot": {
+        const snapshot = store.getConsoleSnapshot(), missionQueue = pi?.repoQueue?.snapshot();
+        return missionQueue && Object.keys(missionQueue).length ? { ...snapshot, missionQueue } : snapshot;
+      }
       case "department.view": return store.getDepartmentViews();
       case "segment.turn": {
         const next = store.turnPage();

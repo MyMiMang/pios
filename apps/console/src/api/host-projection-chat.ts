@@ -1,6 +1,6 @@
 import type {
   ArtifactSummary, ConsoleSnapshot, MessageId, MessageResult, Mission, MissionId,
-  MissionSupplementReceipt, MissionTree, Run, RunId,
+  MissionQueueEntry, MissionSupplementReceipt, MissionTree, Run, RunId,
 } from "@pios/contracts";
 import { formatModelWithThinking, type ChannelOption } from "./catalog.ts";
 import {
@@ -88,12 +88,17 @@ export function resolveExecutiveChatLaneState(params: {
   return { frontStreams, brainStreams, activeChatRunId, brainRunning };
 }
 
-function missionUpdateText(mission: Mission, runs: readonly Run[], unresolvedCount: number): string {
+function missionUpdateText(
+  mission: Mission,
+  runs: readonly Run[],
+  unresolvedCount: number,
+  queueEntry?: MissionQueueEntry,
+): string {
   if (mission.controlState === "pausing") return "正在安全停下手头步骤，请稍候片刻…";
   if (mission.controlState === "paused") {
-    return unresolvedCount > 0
-      ? "已停下，但有尚未核实的外部步骤，需要你确认后再决定继续或取消。"
-      : "已按要求安全暂停，随时可以点击「继续做」恢复，或取消这件事。";
+    if (unresolvedCount > 0) return "已停下，但有尚未核实的外部步骤，需要你确认后再决定继续或取消。";
+    if (queueEntry) return `同仓排队中（第 ${queueEntry.position} 位），等「${queueEntry.waitingOnTitle}」完成后自动启动。`;
+    return "已按要求安全暂停，随时可以点击「继续做」恢复，或取消这件事。";
   }
   if (mission.controlState === "completed") return "已顺利完成，最终成品已放到「文件」里。";
   if (mission.controlState === "cancelled") return "这件事已取消。";
@@ -178,7 +183,7 @@ export function buildHostChatTimeline(params: {
       missionId: m.id,
       latestUpdate: (m.controlState === "active" && !mRuns.some(r => r.state === "waiting_approval") && unresolvedCount === 0
         ? lifecycle?.[m.id] : undefined)
-        ?? missionUpdateText(m, mRuns, unresolvedCount),
+        ?? missionUpdateText(m, mRuns, unresolvedCount, snapshot.missionQueue?.[m.id]),
       updatedAt: formatMessageClock(sourceMsg?.createdAt ?? Date.now()),
       gmSnapshotLabel: sourceMsg ? formatModelWithThinking(sourceMsg.executiveModelSnapshot, catalog) : "派司",
       ...(selfHealSignal ? { selfHealSignal } : {}),

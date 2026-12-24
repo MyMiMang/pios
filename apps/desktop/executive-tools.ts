@@ -5,6 +5,7 @@ import type {
 import { RuntimeError, type Obj, type ToolDefinition, type ToolReply } from "../../packages/runtime/src/index.ts";
 import { blockedTaskIds, ready } from "./dispatch.ts";
 import type { MissionWorkspacesService } from "./mission-workspaces.ts";
+import type { RepoQueueService } from "./repo-queue.ts";
 import type { WorkerWorktreesService } from "./worker-worktree.ts";
 
 export interface ExecutiveControlCallbacks {
@@ -15,6 +16,7 @@ export interface ExecutiveControlCallbacks {
   respondApproval(response: ApprovalResponse): unknown;
   scheduleMission(missionId: MissionId): void;
   applyHeadPaused?(missionId: MissionId, draining: readonly DrainHandle[]): void;
+  assertHeadResume?(missionId: MissionId): void;
   onHeadResumed?(missionId: MissionId): void;
 }
 
@@ -91,12 +93,13 @@ export function invokeExecutiveTool(
   controls?: ExecutiveControlCallbacks,
   missionWorkspaces?: MissionWorkspacesService,
   worktrees?: WorkerWorktreesService,
+  repoQueue?: Pick<RepoQueueService, "snapshot">,
 ): ToolReply {
   try {
     if (name === "pi.missions.list") {
       const limit = typeof args.limit === "number" && Number.isSafeInteger(args.limit)
         ? Math.min(Math.max(args.limit, 1), 40) : 20;
-      const snap = store.getConsoleSnapshot();
+      const snap = store.getConsoleSnapshot(), queue = repoQueue?.snapshot();
       const missions = snap.missions.slice(-limit).reverse().map(m => {
         const tree = store.getMissionTree(m.id);
         const counts = { queued: 0, running: 0, review: 0, returned: 0, passed: 0, failed: 0, cancelled: 0 };
@@ -118,6 +121,7 @@ export function invokeExecutiveTool(
           epoch: m.epoch,
           sourceMessageId: m.sourceMessageId,
           workspaceDir: missionWorkspaces?.dirForMission(m.id) ?? null,
+          ...(queue?.[m.id] ? { queueEntry: queue[m.id] } : {}),
           taskCounts: counts, runnableTaskCount: runnable.size, inFlightRunCount, supersededTaskCount: superseded.size,
           activeIncidentCount: activeIncidents.length,
           ownerAttentionCount: activeIncidents.filter(i => i.escalatedTo === "owner").length,
@@ -137,7 +141,7 @@ export function invokeExecutiveTool(
 
     if (name === "pi.mission.inspect") {
       const missionId = reqStr(args, "id") as MissionId;
-      const tree = store.getMissionTree(missionId);
+      const tree = store.getMissionTree(missionId), queueEntry = repoQueue?.snapshot()[missionId];
       const depts = store.getDepartmentViews();
       const roleMap = new Map<string, { title: string; model: string }>();
       for (const d of depts) {
@@ -158,6 +162,7 @@ export function invokeExecutiveTool(
             epoch: tree.root.epoch,
             rev: tree.root.rev,
             workspaceDir: missionWorkspaces?.dirForMission(tree.root.id) ?? null,
+            ...(queueEntry ? { queueEntry } : {}),
           },
           tasks: tree.tasks.map(t => {
             const owner = roleMap.get(t.effectiveOwnerRoleId);

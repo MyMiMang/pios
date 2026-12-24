@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { CompanyError, type CompanyStore } from "../../packages/company/src/index.ts";
-import type { ChatLane, DepartmentId, InboxMessage, MessageInput, MissionId, RoleId, RoleVersion, Run, RunId, TeamDispatchInput } from "../../packages/contracts/src/index.ts";
+import type { ChatLane, DepartmentId, InboxMessage, MessageInput, Mission, MissionId, RoleId, RoleVersion, Run, RunId, TeamDispatchInput } from "../../packages/contracts/src/index.ts";
 import { safeErrorText, schema } from "./chat-tools-format.ts";
 import { validateArguments, type Obj, type RunContext, type ToolDefinition, type ToolReply } from "../../packages/runtime/src/index.ts";
 import type { createAsyncWork } from "./async-work.ts";
@@ -103,19 +103,23 @@ function projectPlan(args: Obj) {
 
 export function routeWithWorkspace(store: CompanyStore, workspaces: MissionWorkspacesService | undefined,
   route: Parameters<CompanyStore["routeStanding"]>[0], message: Parameters<CompanyStore["routeStanding"]>[1],
-  workspaceDir?: string, sourceRunId?: RunId) {
+  workspaceDir?: string, sourceRunId?: RunId, onOpened?: (id: MissionId) => Mission) {
   const bound = workspaceDir ?? workspaces?.dirForDepartment(route.departmentId, true) ?? null;
   if (bound !== null && !workspaces) throw new CompanyError("unavailable", "项目目录服务不可用");
   const full = store.fullAccessState().enabled;
   const requested = bound === null ? null : workspaces!.validateRequested(bound, full);
-  return store.routeStanding(route, message, workspaces ? root => {
+  let opened = false;
+  const routed = store.routeStanding(route, message, workspaces ? root => {
     workspaces.bindForMission(root.id, root.title, requested, full);
+    opened = true;
   } : undefined, sourceRunId);
+  return opened && onOpened && routed.mission ? { ...routed, mission: onOpened(routed.mission.id) } : routed;
 }
 
 export function createCoordinationTools(store: CompanyStore, work: ReturnType<typeof createAsyncWork>,
   workspaces: MissionWorkspacesService,
   controls: { submitMessage(input: MessageInput): InboxMessage; scheduleMission(id: MissionId): void;
+    onMissionOpened?(id: MissionId): Mission;
     supplementBrain?(segmentId: InboxMessage["segmentId"], supplement: string, mode: BrainSupplementMode): Promise<BrainSupplementResult>;
     resolveWorkspaceRoot?(): string; requireStaffModel?(route: RoleVersion["modelRoute"]): void }) {
   const escalated = new Set<RunId>();
@@ -154,7 +158,8 @@ export function createCoordinationTools(store: CompanyStore, work: ReturnType<ty
         const { root, parent, subtasks: assigned, created } = store.dispatchTeam(run.id, { ...projectPlan(args), subtasks }, root => {
           workspaces.bindForMission(root.id, root.title, workspaceDir, full);
         });
-        controls.scheduleMission(root.id);
+        if (created && controls.onMissionOpened) controls.onMissionOpened(root.id);
+        else controls.scheduleMission(root.id);
         return { value: { ok: true, created, projectId: root.id, taskId: parent.id,
           workspaceDir: workspaces.dirForMission(root.id), subtasks: assigned.map(t => ({ taskId: t.id, roleId: t.ownerRoleId })) } };
       } catch (error) { return { value: { ok: false, error: safeErrorText(error) } }; }
@@ -222,10 +227,10 @@ export function createCoordinationTools(store: CompanyStore, work: ReturnType<ty
           const routed = routeWithWorkspace(store, workspaces, { kind: "standing", departmentId,
             mission: { ...plan, assignments: [{ department: { reuse: departmentId }, task }] } },
           { clientId: message.clientId, content: message.content, segmentId, attachments: message.attachments,
-            ...(message.importedFiles ? { importedFiles: message.importedFiles } : {}) }, optional(args.workspaceDir, 1024), run.id);
+            ...(message.importedFiles ? { importedFiles: message.importedFiles } : {}) }, optional(args.workspaceDir, 1024), run.id, controls.onMissionOpened);
           if (!routed.mission) throw new CompanyError("integrity_error", "Standing route did not create a mission");
           const projectId = routed.mission.id;
-          controls.scheduleMission(projectId);
+          if (!controls.onMissionOpened) controls.scheduleMission(projectId);
           return { value: { ok: true, route: "standing", projectId, departmentId, title: routed.mission.title,
             messageId: routed.message.id, workspaceDir: workspaces.dirForMission(projectId) } };
         } catch (error) { return { value: { ok: false, error: safeErrorText(error) } }; }

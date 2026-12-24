@@ -20,6 +20,7 @@ export interface OwnerHeadlineSummary {
   readonly pending: OwnerPendingBreakdown;
   readonly activeMissionCount: number;
   readonly pausedMissionCount: number;
+  readonly queuedMissionCount: number;
   readonly latestCompletedMissionId: MissionId | null;
   readonly latestCompletedArtifactId: ArtifactId | null;
 }
@@ -79,10 +80,13 @@ export function buildOwnerHeadlineSummary(input: {
     approvals: data.approvals, chatApprovals, ownerEscalations,
     unresolvedEffects: data.unresolvedEffects, scenes: data.scenes, departments: snapshot.departments,
   });
+  const queue = snapshot.missionQueue ?? {};
   const active = snapshot.missions.filter(m => m.controlState === "active" || m.controlState === "pausing");
-  const paused = snapshot.missions.filter(m => m.controlState === "paused");
+  const allPaused = snapshot.missions.filter(m => m.controlState === "paused");
+  const queued = allPaused.filter(m => Boolean(queue[m.id]));
+  const paused = allPaused.filter(m => !queue[m.id]);
   const base = {
-    pending, activeMissionCount: active.length, pausedMissionCount: paused.length,
+    pending, activeMissionCount: active.length, pausedMissionCount: paused.length, queuedMissionCount: queued.length,
     latestCompletedMissionId: null, latestCompletedArtifactId: null,
   };
   if (pending.total > 0) {
@@ -91,9 +95,19 @@ export function buildOwnerHeadlineSummary(input: {
       : `有 ${pending.total} 件事等你确认，确认后会继续推进` };
   }
   if (active[0]) {
+    if (queued.length > 0) {
+      return { ...base, tone: "active", text: active.length === 1
+        ? `正在推进「${clipTitle(active[0].title, 20)}」，另有 ${queued.length} 项排队待自动接力`
+        : `正在推进「${clipTitle(active[0].title, 18)}」等 ${active.length} 项工作，另有 ${queued.length} 项排队待自动接力` };
+    }
     return { ...base, tone: "active", text: active.length === 1
       ? `正在推进「${clipTitle(active[0].title, 24)}」，目前不需要你操作`
       : `正在推进「${clipTitle(active[0].title, 20)}」等 ${active.length} 项工作，目前不需要你操作` };
+  }
+  if (queued[0]) {
+    return { ...base, tone: "active", text: queued.length === 1
+      ? `「${clipTitle(queued[0].title, 24)}」正在排队等待自动启动`
+      : `「${clipTitle(queued[0].title, 20)}」等 ${queued.length} 项工作正在排队等待自动启动` };
   }
   if (paused[0]) {
     return { ...base, tone: "idle", text: paused.length === 1

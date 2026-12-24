@@ -5,6 +5,14 @@ import { ensure, object, parse, text, type Obj } from "./guard.ts";
 import type { AdapterIO } from "./protocol.ts";
 
 export type McpAccess = Readonly<{ url: string; authorization: string }>;
+
+/** A single shutdown deadline for the transport and its pending work. */
+export async function drainTransport(work: Promise<unknown>): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    await Promise.race([work, new Promise<void>(resolve => { timer = setTimeout(resolve, 2_000).unref(); })]);
+  } finally { clearTimeout(timer); }
+}
 const send = (res: ServerResponse, code: number, data?: Obj, extra?: Record<string, string>) => {
   if (res.destroyed || res.writableEnded) return;
   res.writeHead(code, { "Content-Type": "application/json", "Cache-Control": "no-store", Connection: "close", ...extra });
@@ -23,7 +31,7 @@ export async function withBridge(io: AdapterIO, execute: (access: McpAccess | nu
   const authorization = "Bearer " + randomBytes(32).toString("hex");
   const expected = Buffer.from(authorization);
   const pending = new Set<Promise<void>>();
-  let port = 0, open = false;
+  let port = 0, open = false, closing = false;
   let toolQueue: Promise<void> = Promise.resolve();
   function enqueueTool<T>(work: () => Promise<T>): Promise<T> {
     const next = toolQueue.then(work, work);
@@ -44,6 +52,7 @@ export async function withBridge(io: AdapterIO, execute: (access: McpAccess | nu
       value += String(part);
       ensure(value.length <= 1_048_576, "bridge_input_limit");
     }
+    if (closing) return;
     io.assertLive();
     const row = parse(value);
     ensure(row.jsonrpc === "2.0");
@@ -86,6 +95,7 @@ export async function withBridge(io: AdapterIO, execute: (access: McpAccess | nu
     }
   }
   for (let tries = 0; tries < 16; tries++) {
+    closing = false;
     const server = createServer({ maxHeaderSize: 4096, requestTimeout: 5000, headersTimeout: 5000 }, (req, res) => {
       const work = handle(req, res).catch(() => { if (!res.headersSent) send(res, 400); });
       pending.add(work);
@@ -103,15 +113,15 @@ export async function withBridge(io: AdapterIO, execute: (access: McpAccess | nu
       port = address.port;
       if (!validPort(port)) continue;
       io.assertLive();
-      await execute({ url: "http://" + product.host + ":" + port + "/mcp", authorization }, () => { open = true; });
+      await execute({ url: "http://" + product.host + ":" + port + "/mcp", authorization }, () => { if (!closing) open = true; });
       return;
     } finally {
+      closing = true;
       open = false;
-      io.disconnect();
       const closed = new Promise<void>(resolve => server.close(() => resolve()));
       server.closeAllConnections();
-      await closed;
-      await Promise.allSettled([...pending]);
+      try { io.disconnect(); }
+      finally { await drainTransport(Promise.allSettled([closed, ...pending])); }
     }
   }
   throw new Error("No permitted port");

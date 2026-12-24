@@ -22,6 +22,7 @@ import { createExtChannelsService } from "./ext-channels.ts";
 import { createDesktopPrefs } from "./desktop-prefs.ts";
 import { createLearning } from "./learning.ts";
 import { createMissionWorkspaces } from "./mission-workspaces.ts";
+import { createRepoQueue } from "./repo-queue.ts";
 import { mcpArgumentDenial } from "./mcp-bridge-tools.ts";
 import { PRODUCT_MANIFEST as product, type MissionId, type RoleId, type RunId } from "../../packages/contracts/src/index.ts";
 import { createRuntime, type RuntimeOptions, type TerminalAuth } from "../../packages/runtime/src/index.ts";
@@ -61,6 +62,8 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     const piSessions = createPiSessionStore(writer);
     const piWorkspace = createPiWorkspaceConfig(writer);
     const missionWorkspaces = createMissionWorkspaces(writer.root, piWorkspace);
+    const repoQueue = createRepoQueue(writer.root, store, missionWorkspaces,
+      id => controller?.scheduleMission(id), id => controller?.publishProgress(id));
     const desktopPrefs = createDesktopPrefs(writer.root);
     const workerWorktrees = createWorkerWorktrees(writer.root, piWorkspace, missionWorkspaces, id => store.getRole(id).departmentId);
     const assistantVault = createAssistantVaultService(writer);
@@ -176,6 +179,10 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
         if (!controller) throw new Error("Host not ready");
         controller.scheduleMission(id);
       },
+      onMissionOpened: id => {
+        if (!controller) throw new Error("Host not ready");
+        return controller.onMissionOpened(id);
+      },
     });
     const runtimeOps = createRuntimeOps(runtime, store, () => {
       const mcp = piMcp.list(), skills = piSkills.catalog(), routines = routinesService?.list() ?? [];
@@ -193,12 +200,13 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
         respondApproval: controller.respondApproval,
         scheduleMission: controller.scheduleMission,
         applyHeadPaused: controller.applyPaused,
+        assertHeadResume: repoQueue.assertCanResume,
         onHeadResumed: controller.onMissionResumed,
-      } : undefined, missionWorkspaces, workerWorktrees, coordination, piMcp, runtimeOps);
+      } : undefined, missionWorkspaces, workerWorktrees, coordination, piMcp, runtimeOps, repoQueue);
 
     const orchestrator = controller = createCompanyOrchestrator(store, runtime, [], kit, learning, piSkills, {
       prompts: piPrompts, sessions: piSessions, workspace: piWorkspace, chatTools, approvals, worktrees: workerWorktrees,
-      missionWorkspaces, vault: assistantVault,
+      missionWorkspaces, vault: assistantVault, repoQueue,
     });
     const voice = createVoiceService(writer, runtime);
     const extChannels = createExtChannelsService(writer, runtime);
@@ -211,7 +219,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     const handle = companyCommands(store, runtime, orchestrator, kit, hindsight, desktop, {
       skills: piSkills, sessions: piSessions, workspace: piWorkspace, missionWorkspaces, desktopPrefs,
       mcp: piMcp, prompts: piPrompts, approvals, routines, voice, extChannels, vault: assistantVault, asyncWork,
-      worktrees: workerWorktrees,
+      worktrees: workerWorktrees, repoQueue,
     });
     const pending = new Set<Promise<unknown>>();
     let closing = false, release: Promise<void> | undefined;

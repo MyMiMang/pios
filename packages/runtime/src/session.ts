@@ -137,6 +137,7 @@ function sessionIO(ctx: RunContext, r: Resources, input: RunInput) {
   const initialChars = input.system.length + 1 + input.prompt.length + toolSchemaChars(schemas);
   if (r.account.channel.kind === "antigravity") ensure(initialChars <= AGY_MAX_CHARS, "context_too_long");
   let framedChars = initialChars;
+  const contextWarnings = new Set<number>();
   function accountPrompt(length: number) {
     if (r.account.channel.kind !== "antigravity") return;
     framedChars += length;
@@ -245,6 +246,7 @@ function sessionIO(ctx: RunContext, r: Resources, input: RunInput) {
       let signature = "";
       try { signature = spinGuard.before(tool, values); } catch (error) { throw tripSpin(error); }
       accountPrompt(length + wire.length);
+      if (r.account.channel.kind === "antigravity") ensure(AGY_TURN_TOTAL_CHARS - framedChars >= 2, "context_too_long");
       entered = performance.now();
       busy = true;
       try {
@@ -277,13 +279,32 @@ function sessionIO(ctx: RunContext, r: Resources, input: RunInput) {
         const withWarning = (result: unknown) => ({ result, _piosSpinWarning: warning });
         let fitted = warning ? plain ? { ...value, _piosSpinWarning: warning } : withWarning(value) : value;
         if (r.account.channel.kind === "antigravity") {
-          const remaining = Math.min(AGY_TOOL_RESULT_MAX_BYTES, Math.max(0, AGY_TURN_TOTAL_CHARS - framedChars));
+          const remaining = Math.min(AGY_TOOL_RESULT_MAX_BYTES, AGY_TURN_TOTAL_CHARS - framedChars);
           if (warning && utf8Bytes(JSON.stringify(fitted)) > remaining) {
             const overhead = utf8Bytes(JSON.stringify(withWarning(null))) - 4;
             fitted = withWarning(truncateAgyValue(value, Math.max(0, remaining - overhead)));
           }
           if (utf8Bytes(JSON.stringify(fitted) ?? "null") > remaining) fitted = truncateAgyValue(value, remaining);
-          framedChars = Math.min(AGY_TURN_TOTAL_CHARS, framedChars + utf8Bytes(JSON.stringify(fitted) ?? "null"));
+          const used = framedChars + utf8Bytes(JSON.stringify(fitted) ?? "null");
+          const level = ([90, 75] as const).find(level => used * 100 >= AGY_TURN_TOTAL_CHARS * level && !contextWarnings.has(level));
+          if (remaining >= 256 && level !== undefined) {
+            const _piosContextWarning = level === 90
+              ? "本轮上下文即将耗尽（约 90%）。请立即整理已完成的改动并交稿，系统将自动用干净会话无缝续接。"
+              : "本轮上下文已用约 75%。请收拢探索，尽快完成当前子步并提交阶段成果或保存进度。";
+            const wrapped = (result: unknown) => ({ result, _piosContextWarning, ...(warning ? { _piosSpinWarning: warning } : {}) });
+            const overhead = utf8Bytes(JSON.stringify(wrapped(null))) - 4;
+            const base = wrapped(value);
+            const candidate = utf8Bytes(JSON.stringify(base)) <= remaining ? base
+              : wrapped(truncateAgyValue(value, remaining - overhead));
+            if (utf8Bytes(JSON.stringify(candidate)) <= remaining) {
+              fitted = candidate;
+              contextWarnings.add(level);
+              if (level === 90) contextWarnings.add(75);
+            }
+          }
+          const fittedBytes = utf8Bytes(JSON.stringify(fitted) ?? "null");
+          ensure(fittedBytes <= remaining, "context_too_long");
+          framedChars += fittedBytes;
         }
         return fitted === value ? reply : { ...reply, value: fitted };
       } finally {
@@ -367,6 +388,10 @@ export function createRunSession(ctx: RunContext) {
       if (!native) resources.cliSessions?.invalidateThread(ctx.companyId, ctx.roleId, ctx.threadKey);
       return receipt;
     } catch (error) {
+      if (!native && error instanceof RuntimeError && error.reason === "context_too_long" &&
+        resources.account.channel.kind === "antigravity") {
+        resources.cliSessions?.invalidateThread(ctx.companyId, ctx.roleId, ctx.threadKey);
+      }
       if (input.drain) resources.stop.abort();
       throw fatalError?.() ?? error;
     } finally {

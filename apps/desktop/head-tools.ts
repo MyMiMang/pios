@@ -8,6 +8,7 @@ import type { WorkerWorktreesService } from "./worker-worktree.ts";
 export interface HeadControlCallbacks {
   scheduleMission(missionId: MissionId): void;
   applyHeadPaused?(missionId: MissionId, draining: readonly DrainHandle[]): void;
+  assertHeadResume?(missionId: MissionId): void;
   onHeadResumed?(missionId: MissionId): void;
 }
 
@@ -71,7 +72,12 @@ export function invokeHeadTool(store: CompanyStore, ctx: RunContext, run: Run, n
         const overview = store.getHeadMissionOverview(run.id, projectId);
         const taskIds = new Set([overview.headTask.id, ...overview.subtasks.map(t => t.id)]);
         const gitWorktrees = (worktrees?.forMission(overview.mission.id) ?? []).filter(w => taskIds.has(w.taskId))
-          .map(({ taskId, branch, baseCommit, merged, rollbackRef }) => ({ taskId, branch, baseCommit, merged, rollbackRef }));
+          .map(({ taskId, branch, baseCommit, merged, rollbackRef }) => {
+            let dirtyFiles: readonly string[] | null = null;
+            try { dirtyFiles = merged ? [] : worktrees?.inspectWorktreeWip(taskId)?.dirtyFiles ?? null; }
+            catch { /* An unavailable inspection is not proof of a clean worktree. */ }
+            return { taskId, branch, baseCommit, merged, rollbackRef, ...(dirtyFiles?.length ? { dirtyFiles } : {}) };
+          });
         return { value: { ok: true, ...overview, gitWorktrees } };
       }
       case resolveIncident: {
@@ -101,6 +107,7 @@ export function invokeHeadTool(store: CompanyStore, ctx: RunContext, run: Run, n
           return { value: { ok: true, action, mission } };
         }
         if (action === "resume") {
+          if (controls?.assertHeadResume) controls.assertHeadResume(store.getHeadMissionOverview(run.id, projectId).mission.id);
           const mission = store.headResumeMission(run.id, projectId);
           if (controls?.onHeadResumed) controls.onHeadResumed(mission.id);
           else controls?.scheduleMission(mission.id);

@@ -5,7 +5,7 @@ import { classifyQuotaSignal } from "./failover.ts";
 import { ensure, parse, RuntimeError, type Obj } from "./guard.ts";
 import type { AdapterIO, ModelContext } from "./protocol.ts";
 import { withCliEgress } from "./cli-egress.ts";
-import type { McpAccess } from "./mcp.ts";
+import { drainTransport, type McpAccess } from "./mcp.ts";
 
 type Env = Record<string, string>;
 export function privateLaunch(io: AdapterIO) {
@@ -81,6 +81,12 @@ export function rpcClient(child: ChildProcessWithoutNullStreams, io: Pick<Adapte
       ensure(!row.done, "cli_closed", "unavailable");
       signal.throwIfAborted();
       return row.value;
+    } catch (error) {
+      if ((child.exitCode !== null || child.signalCode !== null) &&
+        error instanceof Error && "code" in error && error.code === "ERR_STREAM_PREMATURE_CLOSE") {
+        throw new RuntimeError("cli_closed", "unavailable");
+      }
+      throw error;
     } finally {
       clearTimeout(timer);
       signal.removeEventListener("abort", stop);
@@ -94,8 +100,9 @@ export function rpcClient(child: ChildProcessWithoutNullStreams, io: Pick<Adapte
     for (;;) {
       const row = await next();
       if (row.method === undefined && row.id === id) {
-        if (row.error && requiresLogin(row.error, method.startsWith("session/") || params.protocolVersion === 1))
-          throw new RuntimeError("login_required", "login_required");
+        const acp = method.startsWith("session/") || params.protocolVersion === 1;
+        if (row.error && acp && isCliContextTooLong(row.error)) throw new RuntimeError("context_too_long");
+        if (row.error && requiresLogin(row.error, acp)) throw new RuntimeError("login_required", "login_required");
         if (row.error) throw classifyQuotaSignal(row.error, row) ?? new RuntimeError("cli_request_rejected", "unavailable");
         ensure(row.result !== undefined, "cli_request_rejected", "unavailable");
         return row.result;
@@ -107,6 +114,13 @@ export function rpcClient(child: ChildProcessWithoutNullStreams, io: Pick<Adapte
   return { next, write, respond, deny, request };
 }
 export type CliClient = ReturnType<typeof rpcClient>;
+
+export function isCliContextTooLong(error: unknown, depth = 0): boolean {
+  if (typeof error === "string") return /\b(?:context[ _-]+(?:too[ _-]+long|length[ _-]+exceeded|window[ _-]+(?:is[ _-]+)?(?:full|exceeded))|(?:input|prompt)[ _-]+(?:is[ _-]+)?too[ _-]+long)\b/i.test(error.slice(0, 1024));
+  if (depth >= 2 || !error || typeof error !== "object") return false;
+  const row = error as Obj;
+  return [row.code, row.reason, row.type, row.message, row.data, row.error].some(value => isCliContextTooLong(value, depth + 1));
+}
 
 /** Never pass through CLI diagnostics (they can contain account data or an authorization URL). */
 export function requiresLogin(error: unknown, acp = false) {
@@ -130,24 +144,39 @@ async function childProcess(ctx: ModelContext, io: AdapterIO, launch: Launch, ar
     cwd: ctx.workspaceRoot, env, windowsHide: true, stdio: ["pipe", "pipe", "pipe"], shell: false,
     detached: process.platform !== "win32",
   });
-  const closed = new Promise<void>(resolve => child.once("close", () => resolve()));
+  let didClose = false;
+  const closed = new Promise<void>(resolve => child.once("close", () => { didClose = true; resolve(); }));
+  const exited = () => child.exitCode !== null || child.signalCode !== null;
   const stop = (signal: NodeJS.Signals) => {
-    if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
-    if (process.platform !== "win32") {
-      try { process.kill(-child.pid, signal); return; } catch { /* Already exited or isolated single process. */ }
-    }
-    child.kill(signal);
+    if (!child.pid) return;
+    try {
+      // On POSIX the detached process group belongs to this launch even after its leader exits.
+      if (process.platform !== "win32") process.kill(-child.pid, signal);
+      else if (!exited()) child.kill(signal);
+    } catch { /* Already gone. Never target an unrelated process. */ }
   };
-  let force: NodeJS.Timeout | undefined;
-  const terminate = () => {
-    if (force) return;
+  const destroyPipes = () => { child.stdin.destroy(); child.stdout.destroy(); child.stderr.destroy(); };
+  let exitWatch: NodeJS.Timeout | undefined, force: NodeJS.Timeout | undefined;
+  let exitDrain: Promise<void> | undefined, forced: Promise<void> | undefined;
+  const terminate = () => forced ??= new Promise<void>(resolve => {
     stop("SIGTERM");
-    force = setTimeout(() => stop("SIGKILL"), 500);
-    force.unref();
-  };
+    force = setTimeout(() => { stop("SIGKILL"); destroyPipes(); resolve(); }, 300).unref();
+  });
+  child.once("exit", () => {
+    if (forced || child.stdout.readableEnded) return;
+    exitDrain = new Promise<void>(resolve => {
+      const onEnd = () => { clearTimeout(exitWatch); resolve(); };
+      child.stdout.once("end", onEnd);
+      exitWatch = setTimeout(() => {
+        child.stdout.removeListener("end", onEnd);
+        void terminate().then(resolve);
+      }, 300).unref();
+    });
+  });
+  const stopLive = () => { if (child.pid && !didClose) void terminate(); };
   child.stderr.resume(); // Never relay login links, diagnostics or secrets.
-  child.stdin.on("error", terminate);
-  ctx.abortSignal.addEventListener("abort", terminate, { once: true });
+  child.stdin.on("error", stopLive);
+  ctx.abortSignal.addEventListener("abort", stopLive, { once: true });
   try {
     await once(child, "spawn");
     io.assertLive();
@@ -157,10 +186,12 @@ async function childProcess(ctx: ModelContext, io: AdapterIO, launch: Launch, ar
     if (err instanceof RuntimeError) throw err;
     throw new RuntimeError("cli_failed", "unavailable");
   } finally {
-    ctx.abortSignal.removeEventListener("abort", terminate);
+    ctx.abortSignal.removeEventListener("abort", stopLive);
     child.stdin.end();
-    terminate();
-    await closed;
+    stopLive();
+    await drainTransport(closed.then(() => exitDrain ?? forced));
+    clearTimeout(exitWatch);
     clearTimeout(force);
+    if (!didClose) { stop("SIGKILL"); destroyPipes(); child.unref(); }
   }
 }

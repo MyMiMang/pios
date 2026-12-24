@@ -227,7 +227,10 @@ test("L1 同一 rev 自动退避两次；下一轮继承死因及草稿，第三
   assert.equal(s.isRunCircuitOpen(run.id), true);
   assert.deepEqual(escalations, ["head"]);
   assert.equal(s.countSelfHealEvents(p.root.id, "task", w.child.id, p.root.epoch, w.child.rev), 2);
-  assert.deepEqual(wakes, [p.root.id, p.root.id]);
+  assert.deepEqual(wakes, [p.root.id, p.root.id, p.root.id]);
+  const pending = new Set(s.pendingIncidentIds(p.root.id));
+  assert(s.getMissionTree(p.root.id).incidents.some(i =>
+    i.taskId === w.child.id && i.runId === run.id && i.supervisorRoleId === p.head.roleId && pending.has(i.id)));
 });
 
 test("终审自愈受合入门禁和同版本熔断约束；巡检只唤醒静默可推进项目", async t => {

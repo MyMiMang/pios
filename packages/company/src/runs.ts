@@ -140,7 +140,7 @@ export function failRun(l: Ledger, runId: RunId, reasonKey: string, incident?: I
     (r.target.kind === "mission" ? (isSoftFailure(cause) ? "executive" : "owner") : t?.depth === 1 ? "executive" : undefined);
   const route = escalatedTo ? { escalatedTo } : {};
   const circuitOpen = repeated || count >= RUN_LIMITS.failedAttemptsPerVersion;
-  if (t?.depth === 1) escalateHeadIncidents(l, t);
+  if (t?.depth === 1 && (circuitOpen || needsOwner || !isSoftFailure(cause))) escalateHeadIncidents(l, t);
   if (circuitOpen) {
     emit(l, "run", runId, r.attempt, "run.circuit_open", repeated ? "连续遇到相同问题，已停止重试" : "失败次数达到安全上限",
       r.missionId, { streak });

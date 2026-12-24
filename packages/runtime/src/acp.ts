@@ -1,6 +1,6 @@
 import { cliSessionKey } from "./cli-session-pool.ts";
 import { PRODUCT_MANIFEST as product, type ChannelDefinition, type Usage } from "../../contracts/src/index.ts";
-import { runChild, type CliClient, type Launch } from "./cli-child.ts";
+import { isCliContextTooLong, runChild, type CliClient, type Launch } from "./cli-child.ts";
 import { classifyInlineCliError, classifyQuotaSignal } from "./failover.ts";
 import { RuntimeError, count, ensure, isObj, object, text, type Obj } from "./guard.ts";
 import { withBridge, type McpAccess } from "./mcp.ts";
@@ -239,6 +239,9 @@ function usageCounts(u: Obj, prior?: Usage): Usage {
     ...(cachedInputTokens == null ? {} : { cachedInputTokens }), ...(cacheWriteTokens == null ? {} : { cacheWriteTokens }) };
 }
 
+const RECOVER_EARLY_RESUME = new Set(["cli_closed", "acp_incomplete", "cli_request_rejected", "cli_failed"]);
+const INVALIDATE_SESSION = new Set(["context_too_long", "cli_timeout", "cli_closed", "cli_aborted", "cli_failed", "acp_incomplete"]);
+
 export async function runAcp(ctx: ModelContext, io: AdapterIO, launch: Launch, args: string[], native: boolean) {
   const cacheKey = cliSessionKey(ctx, io);
   const prior = cacheKey ? io.cliSession?.get(cacheKey) : undefined;
@@ -348,6 +351,7 @@ export async function runAcp(ctx: ModelContext, io: AdapterIO, launch: Launch, a
             if (u.sessionUpdate === "usage_update") counts = usageCounts(u, counts);
           }));
           if (!flushedText && pendingBanner && !io.terminal()) {
+            if (isCliContextTooLong(pendingBanner)) throw new RuntimeError("context_too_long");
             const error = classifyInlineCliError(pendingBanner);
             if (error) {
               if (cacheKey) io.cliSession?.delete(cacheKey);
@@ -361,6 +365,7 @@ export async function runAcp(ctx: ModelContext, io: AdapterIO, launch: Launch, a
           if (!shouldRecover) break;
           currentPrompt = [{ type: "text", text: buildRecoveryPrompt(io.tools, lastRejectedName) }];
         }
+        if (isCliContextTooLong(final.error)) throw new RuntimeError("context_too_long");
         if (final.stopReason !== "end_turn")
           throw classifyQuotaSignal(final.error) ?? new RuntimeError("acp_incomplete", "unavailable");
         prompting = false;
@@ -376,14 +381,25 @@ export async function runAcp(ctx: ModelContext, io: AdapterIO, launch: Launch, a
       }
     }, access);
   });
-  try { await turn(prior); }
+  const runTurn = async (previous?: string) => {
+    try { await turn(previous); }
+    catch (error) {
+      const reason = error instanceof RuntimeError ? error.reason : null;
+      const recover = resumed && prompting && reason !== null && RECOVER_EARLY_RESUME.has(reason);
+      if (cacheKey && (recover || ctx.abortSignal.aborted || (reason !== null && INVALIDATE_SESSION.has(reason)))) {
+        // The real leased store rejects after cancellation; lease.release(false) removes its entry.
+        try { io.cliSession?.delete(cacheKey); }
+        catch (cacheError) { if (!ctx.abortSignal.aborted) throw cacheError; }
+      }
+      throw error;
+    }
+  };
+  try { await runTurn(prior); }
   catch (error) {
-    if (!resumed || !prompting || !cacheKey || !(error instanceof RuntimeError) ||
-      !["cli_closed", "acp_incomplete", "cli_request_rejected", "cli_failed"].includes(error.reason)) throw error;
-    io.cliSession?.delete(cacheKey);
+    if (!resumed || !prompting || !cacheKey || !(error instanceof RuntimeError) || !RECOVER_EARLY_RESUME.has(error.reason)) throw error;
     // The old bridge has drained. Never replay a delivered delta or a dispatched host call.
     if (progressed || io.terminal() || ctx.abortSignal.aborted) throw error;
     io.assertLive();
-    await turn();
+    await runTurn();
   }
 }

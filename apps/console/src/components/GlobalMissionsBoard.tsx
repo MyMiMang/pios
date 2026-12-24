@@ -1,4 +1,4 @@
-import type { ArtifactId, Mission, MissionId, RoleId } from "@pios/contracts";
+import type { ArtifactId, Mission, MissionId, MissionQueueEntry, RoleId } from "@pios/contracts";
 import { findMissionDepartment, resolveMissionArtifactId } from "../api/mission-artifacts.ts";
 import { resolveExecutionHealthBadge } from "../api/self-heal-format.ts";
 import type {
@@ -111,14 +111,18 @@ function collectStandaloneLiveRows(data: ConsoleProjection): readonly Standalone
   return rows;
 }
 
-function missionStatusMeta(state: Mission["controlState"], hasRunning: boolean): {
+function missionStatusMeta(
+  state: Mission["controlState"],
+  hasRunning: boolean,
+  queueEntry?: MissionQueueEntry,
+): {
   readonly label: string;
   readonly tone: "accent" | "warn" | "ok" | "muted";
 } {
   switch (state) {
     case "active": return hasRunning ? { label: "进行中", tone: "accent" } : { label: "未结项", tone: "muted" };
     case "pausing": return { label: "停下中", tone: "warn" };
-    case "paused": return { label: "已暂停", tone: "warn" };
+    case "paused": return queueEntry ? { label: `排队 #${queueEntry.position}`, tone: "muted" } : { label: "已暂停", tone: "warn" };
     case "completed": return { label: "已完成", tone: "ok" };
     case "cancelled": return { label: "已取消", tone: "muted" };
   }
@@ -234,7 +238,8 @@ export function GlobalMissionsBoard({
             const progress = summarizeMissionTaskProgress(data, m.id);
             const missionNote = data.missionNotes[m.id];
             const note = pickMeaningfulMissionNote(missionNote?.latestUpdate);
-            const status = missionStatusMeta(m.controlState, hasRunning);
+            const queueEntry = data.snapshot.missionQueue?.[m.id];
+            const status = missionStatusMeta(m.controlState, hasRunning, queueEntry);
             const hasUnresolved = data.unresolvedEffects.some(u => u.missionId === m.id);
             const incidentCount = missionSup?.activeIncidentCount ?? 0;
             const executionHealth = resolveExecutionHealthBadge({
@@ -369,7 +374,7 @@ export function GlobalMissionsBoard({
                         type="button"
                         className="global-mission-act-btn"
                         disabled={hasUnresolved}
-                        title="恢复项目"
+                        title={queueEntry ? "同仓排队中：前序项目完成后会自动启动" : "恢复项目"}
                         aria-label={`恢复「${m.title}」`}
                         onClick={() => onResumeMission(m.id)}
                       >

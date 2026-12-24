@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { CompanyError, type CompanyStore } from "../../packages/company/src/index.ts";
 import {
-  type ApprovalCard, type ApprovalId, type AsyncTaskView, type LearningCommand, type BrowserTarget, type FullAccessCover,
+  type ApprovalCard, type ApprovalId, type AsyncTaskView, type LearningCommand, type BrowserTarget,
   type FullAccessState, type MessageId, type RevisionRequest, type SegmentId, type ToolCapabilities,
   type ToolPolicy, type ToolSwitches, type ApprovalResponse, type MessageInput, type MissionId, type Run,
   type DrainHandle, type RunControlResult, type RunId, ATTACHMENT_MAX_COUNT, RUN_LIMITS,
@@ -25,7 +25,9 @@ import { publishMissionProgress } from "./coordination-commands.ts";
 import { attemptFailover, auditedProjectTool } from "./dispatch.ts";
 import { checkAttempt, createGateway, type ActiveAttempt } from "./gateway.ts";
 import { createProjectMemoryTools, createRunMemorySearch } from "./memory-tools.ts";
+import { createMissionPatrol, type MissionPatrolOptions } from "./mission-patrol.ts";
 import type { MissionWorkspacesService } from "./mission-workspaces.ts";
+import type { RepoQueueService } from "./repo-queue.ts";
 import { createOrchestratorSelfHeal, type SelfHealOptions } from "./self-heal.ts";
 import { createStream } from "./stream.ts";
 import { createSupervisor, WATCHDOG } from "./supervisor.ts";
@@ -41,15 +43,10 @@ export type ChatSettledEvent = Readonly<{
   error: string | null;
 }>;
 export type PiOrchestratorServices = Readonly<{
-  prompts?: PiPromptsStore;
-  sessions?: PiSessionStore;
-  workspace?: PiWorkspaceConfig;
-  chatTools?: ChatToolsService;
-  approvals?: ChatApprovals;
-  worktrees?: WorkerWorktreesService;
-  missionWorkspaces?: MissionWorkspacesService;
-  vault?: AssistantVaultService;
-  selfHeal?: SelfHealOptions;
+  prompts?: PiPromptsStore; sessions?: PiSessionStore; workspace?: PiWorkspaceConfig;
+  chatTools?: ChatToolsService; approvals?: ChatApprovals; worktrees?: WorkerWorktreesService;
+  missionWorkspaces?: MissionWorkspacesService; vault?: AssistantVaultService;
+  selfHeal?: SelfHealOptions; repoQueue?: RepoQueueService; patrol?: MissionPatrolOptions;
 }>;
 
 export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime, extra: readonly HostTool[] = [],
@@ -74,10 +71,23 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
   const stopWatchingDriver = kit?.driverManager?.onChange(events.driverChanged);
   const idle = new Set<() => void>();
   let scheduled = false, closing = false, fault: unknown;
-  const selfHeal = createOrchestratorSelfHeal(store, scheduleRoot, piServices.worktrees, piServices.selfHeal);
+  const { repoQueue, worktrees } = piServices;
+  const progress = (id: MissionId) => publishMissionProgress(store, id, events.workProgress, worktrees);
+  const released = (id: MissionId) => { if (!closing) repoQueue?.onMissionReleased(id); };
+  const selfHeal = createOrchestratorSelfHeal(store, scheduleRoot, worktrees, piServices.selfHeal);
+  const patrol = createMissionPatrol(store, scheduleRoot, selfHeal, repoQueue, {
+    ...piServices.patrol, onLongRunningSpecialist: piServices.patrol?.onLongRunningSpecialist ?? ((r, elapsedMs) => {
+      if (!r.missionId || r.target.kind !== "task") return;
+      const notice = "已连续执行较长时间，请尽快阶段收拢并交稿或上报阻塞。";
+      const control = controls.get(r.id);
+      if (control) void control.followUp(notice).catch(() => {});
+      else store.recordSelfHealEvent(r.missionId, "task", r.target.taskId, r.targetRev, "task.progress_check", notice, { runId: r.id, elapsedMs, by: "system" });
+    }),
+  });
   const supervisor = createSupervisor(store, pauseMission, scheduleRoot, {
     chatApprovalPending: id => piServices.approvals?.waiting(id) ?? false,
-    onRunFailed: selfHeal.handleL1Failure, onSweep: selfHeal.sweepGhostMissions,
+    onRunFailed: selfHeal.handleL1Failure, onSweep: patrol.sweep,
+    onDrainForced: r => { if (r.missionId) { released(r.missionId); progress(r.missionId); } },
   });
 
   const brainSupplements = createBrainSupplements(store, {
@@ -102,13 +112,13 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     }
     for (const id of queue) if (store.getRun(id).missionId === missionId) queue.delete(id);
     wake();
-    publishMissionProgress(store, missionId, events.workProgress, piServices.worktrees);
+    released(missionId); progress(missionId);
   }
   function pauseMission(id: MissionId, epoch: number) { const result = store.pauseMission(id, epoch); applyPaused(id, result.draining); return result; }
   function scheduleRoot(id: MissionId) {
-    if (closing) return;
+    if (closing || store.getMission(id).controlState !== "active") return;
     const changed = store.reconcileSupersededTasks(id, selfHeal.unmergedForMission(id));
-    if (changed.length) publishMissionProgress(store, id, events.workProgress, piServices.worktrees);
+    if (changed.length) progress(id);
     const tree = store.getMissionTree(id);
     if (tree.root.controlState !== "active") return;
     const requests = supervisor.requests(tree, selfHeal.readyOptions(tree), selfHeal.isBackingOff);
@@ -125,12 +135,11 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     }
     wake();
   }
-  function onMissionResumed(id: MissionId) { scheduleRoot(id); publishMissionProgress(store, id, events.workProgress, piServices.worktrees); }
-  function resumeMission(id: MissionId, epoch: number) { const root = store.resumeMission(id, epoch); onMissionResumed(id); return root; }
+  function onMissionOpened(id: MissionId) { repoQueue?.onMissionOpened(id); scheduleRoot(id); return store.getMission(id); }
+  function onMissionResumed(id: MissionId) { repoQueue?.removeFromQueue(id); scheduleRoot(id); progress(id); }
+  function resumeMission(id: MissionId, epoch: number) { repoQueue?.assertCanResume(id); const root = store.resumeMission(id, epoch); onMissionResumed(id); return root; }
   function restoreMission(id: MissionId, epoch: number, note?: string) {
-    const root = store.restoreMission(id, epoch, note);
-    onMissionResumed(id); // scheduleRoot reconciles superseded tasks before selecting work.
-    return root;
+    repoQueue?.assertCanResume(id); const root = store.restoreMission(id, epoch, note); onMissionResumed(id); return root;
   }
   function submitMessage(data: MessageInput) {
     if (closing) throw new RuntimeError("closing", "unavailable");
@@ -149,7 +158,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     }
     const { message, queued, supplement } = store.acceptMessage(data);
     if (queued) { queue.add(queued.id); wake(); }
-    if (supplement) { scheduleRoot(supplement.missionId); publishMissionProgress(store, supplement.missionId, events.workProgress, piServices.worktrees); }
+    if (supplement) { scheduleRoot(supplement.missionId); progress(supplement.missionId); }
     return message;
   }
   function wakeAfterAsyncWork(task: AsyncTaskView) {
@@ -172,11 +181,9 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
   }
   function withUnavailable(state: FullAccessState, caps?: ToolCapabilities): FullAccessState {
     if (!state.enabled || !caps) return state;
-    const unavailable: FullAccessCover[] = [];
-    if (!caps.builtinBrowser.available) unavailable.push("builtinBrowser");
-    if (!caps.assistantDesktop.available && caps.assistantDesktop.reason !== "desktop_ready" &&
-      caps.assistantDesktop.reason !== "desktop_unchecked") unavailable.push("assistantDesktop");
-    if (!caps.hostControl.available) unavailable.push("hostControl");
+    const covers = ["builtinBrowser", "assistantDesktop", "hostControl"] as const;
+    const unavailable = covers.filter(cover => !caps[cover].available &&
+      !(cover === "assistantDesktop" && ["desktop_ready", "desktop_unchecked"].includes(caps[cover].reason ?? "")));
     return Object.freeze({ ...state, unavailable: Object.freeze(unavailable) });
   }
   async function reconcilePolicy(policy: ToolPolicy, invalidated: readonly ApprovalCard[]) {
@@ -197,9 +204,8 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     await reconcilePolicy(policy, invalidated);
     return policy;
   }
-  function getFullAccess(desktopStatus?: () => ToolCapabilities["assistantDesktop"]): FullAccessState {
-    return withUnavailable(store.fullAccessState(), kit?.capabilities(desktopStatus));
-  }
+  const getFullAccess = (desktopStatus?: () => ToolCapabilities["assistantDesktop"]) =>
+    withUnavailable(store.fullAccessState(), kit?.capabilities(desktopStatus));
   async function setFullAccess(expectedRev: number, nextEnabled: boolean,
     desktopStatus?: () => ToolCapabilities["assistantDesktop"]): Promise<FullAccessState> {
     const { state, policy, invalidated } = store.setFullAccess(expectedRev, nextEnabled);
@@ -328,12 +334,15 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
               const decision = gateway.conclude(supplements?.through != null);
               if (chat && !result.text.trim() && decision.type === "finish") throw new RuntimeError("empty_response");
               const output = store.settleModelRun(r.id, { ...result, supplementThrough: supplements?.through ?? null }, decision);
-              if (decision.type === "open" && output.missionId)
+              if (decision.type === "open" && output.missionId) {
                 piServices.missionWorkspaces?.bindForMission(output.missionId, decision.project.title, gateway.requestedWorkspaceDir(), store.fullAccessState().enabled);
+                onMissionOpened(output.missionId);
+              }
               if (chat && result.text.trim() && !ephemeral && !followup && !isBrainSupplement(chat))
                 deferMemory(() => closing, () => captureChatMemory(store, chat, role, invalidate));
-              if (decision.type === "complete" && r.missionId) {
+              if ((decision.type === "complete" || decision.type === "complete_direct") && output.messageId && r.missionId) {
                 const missionId = r.missionId;
+                released(missionId);
                 deferMemory(() => closing, () => captureMissionMemory(store, missionId, decision.result, result.text));
               }
               if (chat && !ephemeral && !followup && piServices.sessions) {
@@ -346,7 +355,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
                   ...(cwd ? { cwd } : {}),
                 });
               }
-              if (output.missionId) scheduleRoot(output.missionId);
+              if (output.missionId && decision.type !== "open") scheduleRoot(output.missionId);
             },
           });
         } catch (error) {
@@ -370,7 +379,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
       userAborted.delete(r.id);
       piServices.worktrees?.releaseRun(r.id, store.getRun(r.id).state === "succeeded");
       await piServices.chatTools?.finishRun(r.id).catch(() => {});
-      if (store.getRun(r.id).state === "draining") store.markRunDrained(r.id, [...live.pending]);
+      if (store.getRun(r.id).state === "draining") released(store.markRunDrained(r.id, [...live.pending]).id);
       supervisor.settle(r);
       events.publish(r, "settled", "", role.title, frameSegment, chatLane);
       if (r.target.kind === "chat") {
@@ -432,9 +441,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     if (runId !== undefined) return entries.find(a => a.run.id === runId);
     return entries.find(({ run }) => ownerLane(run) === "front") ?? entries.find(({ run }) => ownerLane(run) !== "brain");
   }
-  function activeRun(runId: RunId): Run | undefined {
-    return findActive(runId)?.run;
-  }
+  const activeRun = (runId: RunId): Run | undefined => findActive(runId)?.run;
   function abortRun(runId?: RunId): RunControlResult {
     const target = findActive(runId);
     if (!target) return Object.freeze({ ok: true, runId: null, action: "idle" });
@@ -444,41 +451,24 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     return Object.freeze({ ok: true, runId: target.run.id, action: "aborted" });
   }
 
-  async function steerRun(runId: RunId, text: string): Promise<RunControlResult> {
-    if (typeof text !== "string" || !text.trim() || text.length > 40_000) {
-      throw new CompanyError("bad_request", "Invalid steer text");
-    }
+  async function routeRunText(runId: RunId, text: string, steer: boolean): Promise<RunControlResult> {
+    if (typeof text !== "string" || !text.trim() || text.length > 40_000)
+      throw new CompanyError("bad_request", steer ? "Invalid steer text" : "Invalid follow-up text");
     const target = findActive(runId);
     if (!target) throw new CompanyError("not_found", "Run not active");
-    const control = controls.get(target.run.id);
+    const id = target.run.id, control = controls.get(id);
     if (control) {
-      await control.steer(text.trim());
-      return Object.freeze({ ok: true, runId: target.run.id, action: "steered" });
+      await control[steer ? "steer" : "followUp"](text.trim());
+      return Object.freeze({ ok: true, runId: id, action: steer ? "steered" : "followed_up" });
     }
-    const list = cliFollowUps.get(target.run.id) ?? [];
+    const list = cliFollowUps.get(id) ?? [];
     list.push(text);
-    cliFollowUps.set(target.run.id, list);
-    userAborted.add(target.run.id);
-    target.controller.abort();
-    return Object.freeze({ ok: true, runId: target.run.id, action: "queued" });
+    cliFollowUps.set(id, list);
+    if (steer) { userAborted.add(id); target.controller.abort(); }
+    return Object.freeze({ ok: true, runId: id, action: "queued" });
   }
-
-  async function followUpRun(runId: RunId, text: string): Promise<RunControlResult> {
-    if (typeof text !== "string" || !text.trim() || text.length > 40_000) {
-      throw new CompanyError("bad_request", "Invalid follow-up text");
-    }
-    const target = findActive(runId);
-    if (!target) throw new CompanyError("not_found", "Run not active");
-    const control = controls.get(target.run.id);
-    if (control) {
-      await control.followUp(text.trim());
-      return Object.freeze({ ok: true, runId: target.run.id, action: "followed_up" });
-    }
-    const list = cliFollowUps.get(target.run.id) ?? [];
-    list.push(text);
-    cliFollowUps.set(target.run.id, list);
-    return Object.freeze({ ok: true, runId: target.run.id, action: "queued" });
-  }
+  const steerRun = (id: RunId, text: string) => routeRunText(id, text, true);
+  const followUpRun = (id: RunId, text: string) => routeRunText(id, text, false);
   function onChatSettled(messageId: MessageId, listener: (event: ChatSettledEvent) => void): () => void {
     const set = settledWaiters.get(messageId) ?? new Set<(event: ChatSettledEvent) => void>();
     set.add(listener);
@@ -580,16 +570,17 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     await whenIdle();
   }
 
+  repoQueue?.reconcile();
   const recovered = store.schedulingWork();
   for (const id of recovered.queued) queue.add(id);
   for (const id of recovered.missions) scheduleRoot(id);
   if (queue.size) wake();
   return Object.freeze({
-    runHeartbeat: supervisor.toolHeartbeat, submitMessage, wakeAfterAsyncWork, requestRevision, pauseMission, resumeMission, restoreMission, cancelMission: (id: MissionId, epoch: number) => { const root = store.cancelMission(id, epoch); selfHeal.cancelForMission(id); publishMissionProgress(store, id, events.workProgress, piServices.worktrees); return root; },
-    recentToolTraces: events.recentToolTraces, scheduleMission: scheduleRoot, applyPaused, onMissionResumed, respondApproval, whenIdle, close, sweepWatchdog,
-    registerSessionControl, activeRun, abortRun, steerRun, followUpRun, onChatSettled, supplementBrain: brainSupplements.supplementBrain,
-    learn: (command: LearningCommand, signal?: AbortSignal) => learning.execute(command,
-      card => waiters.get(card.id)?.(card), signal),
+    runHeartbeat: supervisor.toolHeartbeat, submitMessage, wakeAfterAsyncWork, requestRevision, pauseMission, resumeMission, restoreMission,
+    cancelMission: (id: MissionId, epoch: number) => { const root = store.cancelMission(id, epoch); selfHeal.cancelForMission(id); released(id); progress(id); return root; },
+    recentToolTraces: events.recentToolTraces, publishProgress: progress, scheduleMission: scheduleRoot, onMissionOpened, applyPaused,
+    onMissionResumed, respondApproval, whenIdle, close, sweepWatchdog, registerSessionControl, activeRun, abortRun, steerRun, followUpRun,
+    onChatSettled, supplementBrain: brainSupplements.supplementBrain, learn: (command: LearningCommand, signal?: AbortSignal) => learning.execute(command, invalidate, signal),
     reflectEvolution: learning.reflect, evolutionEffects: learning.effects, scenes, setToolsPolicy, getFullAccess, setFullAccess,
     takeover: (target: BrowserTarget) => controlled(target).takeover(target),
     release: (target: BrowserTarget) => controlled(target).release(target),

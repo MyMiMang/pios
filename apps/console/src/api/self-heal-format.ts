@@ -98,6 +98,16 @@ export function classifySelfHealEvent(event: SelfHealEventLike): SelfHealSignal 
       return makeSignal("head_assisted", event, "系统已原地放行无冲突目录权限");
     case "mission.restored":
       return makeSignal("self_healing", event, "项目已从误取消中恢复，正重新衔接推进");
+    case "mission.head_takeover":
+      return makeSignal("head_assisted", event, "巡检发现异常，已自动唤醒组长接管推进");
+    case "mission.brain_escalation":
+      return makeSignal("head_assisted", event, "组长推进受阻，已转交总控大脑统筹纠偏");
+    case "mission.queue_enqueued":
+      return makeSignal("self_healing", event, "同代码仓排队中，前序项目完成后自动启动");
+    case "mission.queue_promoted":
+      return makeSignal("self_healing", event, "前序项目已完成，已自动接力启动");
+    case "run.drain_forced":
+      return makeSignal("self_healing", event, "暂停收尾超时，系统已完成安全收口");
     case "run.self_heal_exhausted": {
       const escalateTo = readStringField(payload, "escalateTo");
       if (escalateTo === "owner") {
@@ -124,6 +134,11 @@ export function formatSelfHealEventSummary(event: SelfHealEventLike): string | n
   return classifySelfHealEvent(event)?.summary ?? null;
 }
 
+const LIFECYCLE_UPDATE_EVENTS: ReadonlySet<string> = new Set([
+  "mission.restored", "task.restored", "task.cancelled",
+  "mission.queue_promoted", "mission.head_takeover", "mission.brain_escalation",
+]);
+
 /** History lines are informative, not proof that a run is executing. */
 export function collectMissionLifecycleUpdates(
   events: readonly SelfHealEventLike[],
@@ -134,7 +149,7 @@ export function collectMissionLifecycleUpdates(
     const id = resolveEventMissionId(ev);
     if (!id) continue;
     if (isClearingTerminalEvent(ev.kind)) { delete next[id]; continue; }
-    if (ev.kind !== "mission.restored" && ev.kind !== "task.restored" && ev.kind !== "task.cancelled") continue;
+    if (!LIFECYCLE_UPDATE_EVENTS.has(ev.kind)) continue;
     const summary = formatSelfHealEventSummary(ev);
     if (summary) next[id] = summary;
   }
@@ -142,7 +157,7 @@ export function collectMissionLifecycleUpdates(
 }
 
 function isClearingTerminalEvent(kind: string): boolean {
-  return kind === "mission.completed" || kind === "mission.cancelled";
+  return kind === "mission.completed" || kind === "mission.cancelled" || kind === "mission.head_completed";
 }
 
 function isSelfHealSettledEvent(kind: string): boolean {

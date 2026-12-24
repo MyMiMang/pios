@@ -3,7 +3,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import type { Duplex } from "node:stream";
 import { PRODUCT_MANIFEST as product, validPort } from "../../contracts/src/index.ts";
 import type { Launch } from "./cli-child.ts";
-import type { McpAccess } from "./mcp.ts";
+import { drainTransport, type McpAccess } from "./mcp.ts";
 import type { AdapterIO, RunContext } from "./protocol.ts";
 import { checkOffline, tunnel } from "./transport.ts";
 import { ensure, RuntimeError } from "./guard.ts";
@@ -23,40 +23,43 @@ export async function withCliEgress<T>(ctx: Pick<RunContext, "abortSignal">, io:
   checkOffline(upstream);
   const password = randomBytes(32).toString("hex");
   const expected = Buffer.from("Basic " + Buffer.from("run:" + password).toString("base64"));
-  const lifetime = new AbortController();
-  const open = new Set<Duplex>();
-  const jobs = new Set<Promise<void>>();
-  let failure = false;
-  async function connect(req: IncomingMessage, local: Duplex, head: Buffer) {
-    const auth = Buffer.from(req.headers["proxy-authorization"] ?? "");
-    if (req.socket.remoteAddress !== product.host || req.headersDistinct["proxy-authorization"]?.length !== 1 ||
-      auth.length !== expected.length || !timingSafeEqual(auth, expected) || !req.url ||
-      !/^[a-z0-9.-]{1,253}:443$/i.test(req.url)) {
-      local.destroy();
-      return;
-    }
-    try {
-      io.assertLive();
-      const signal = AbortSignal.any([ctx.abortSignal, lifetime.signal, AbortSignal.timeout(Math.min(15_000, io.timeoutMs))]);
-      const remote = await tunnel(upstream, new URL("https://" + req.url), signal);
-      if (local.destroyed || signal.aborted) { remote.destroy(); return; }
-      open.add(remote);
-      remote.once("close", () => { open.delete(remote); local.destroy(); });
-      local.once("close", () => remote.destroy());
-      remote.on("error", () => local.destroy());
-      local.write("HTTP/1.1 200 Connection Established\r\n\r\n");
-      if (head.length) remote.write(head);
-      local.pipe(remote).pipe(local);
-    } catch {
-      failure = true;
-      local.destroy();
-    }
-  }
   for (let n = 0; n < 16; n++) {
+    const lifetime = new AbortController();
+    const open = new Set<Duplex>();
+    const jobs = new Set<Promise<void>>();
+    let failure = false;
+    async function connect(req: IncomingMessage, local: Duplex, head: Buffer) {
+      if (lifetime.signal.aborted || ctx.abortSignal.aborted) { local.destroy(); return; }
+      const auth = Buffer.from(req.headers["proxy-authorization"] ?? "");
+      if (req.socket.remoteAddress !== product.host || req.headersDistinct["proxy-authorization"]?.length !== 1 ||
+        auth.length !== expected.length || !timingSafeEqual(auth, expected) || !req.url ||
+        !/^[a-z0-9.-]{1,253}:443$/i.test(req.url)) {
+        local.destroy();
+        return;
+      }
+      try {
+        io.assertLive();
+        const signal = AbortSignal.any([ctx.abortSignal, lifetime.signal, AbortSignal.timeout(Math.min(15_000, io.timeoutMs))]);
+        signal.throwIfAborted();
+        const remote = await tunnel(upstream, new URL("https://" + req.url), signal);
+        if (local.destroyed || signal.aborted) { remote.destroy(); return; }
+        open.add(remote);
+        remote.once("close", () => { open.delete(remote); local.destroy(); });
+        local.once("close", () => remote.destroy());
+        remote.on("error", () => local.destroy());
+        local.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+        if (head.length) remote.write(head);
+        local.pipe(remote).pipe(local);
+      } catch {
+        failure = true;
+        local.destroy();
+      }
+    }
     const server = createServer({ maxHeaderSize: 8192, headersTimeout: 5000, requestTimeout: 5000 },
       (_req, res) => { res.writeHead(403, { Connection: "close" }); res.end(); });
     server.maxConnections = 32;
     server.on("connection", socket => {
+      if (lifetime.signal.aborted) { socket.destroy(); return; }
       open.add(socket);
       socket.on("error", () => socket.destroy());
       socket.once("close", () => open.delete(socket));
@@ -92,9 +95,9 @@ export async function withCliEgress<T>(ctx: Pick<RunContext, "abortSignal">, io:
       }
     } finally {
       lifetime.abort();
+      const closed = new Promise<void>(resolve => server.close(() => resolve()));
       for (const stream of open) stream.destroy();
-      await Promise.allSettled([...jobs]);
-      await new Promise<void>(resolve => server.close(() => resolve()));
+      await drainTransport(Promise.allSettled([closed, ...jobs]));
     }
   }
   throw new RuntimeError("proxy_unavailable", "unavailable");

@@ -20,6 +20,7 @@ import type { createCoordinationTools } from "./coordination-tools.ts";
 import { checkAttempt } from "./gateway.ts";
 import { asText, cleanBrowserText, formatCaughtToolError, safeErrorText, sanitizeBrowserFrame, schema, summarizeArgs } from "./chat-tools-format.ts";
 import type { AssistantVaultService } from "./assistant-vault.ts";
+import type { RepoQueueService } from "./repo-queue.ts";
 import {
   EXECUTIVE_TOOL_DEFINITIONS, EXECUTIVE_TOOL_NAMES, invokeExecutiveTool, type ExecutiveControlCallbacks,
 } from "./executive-tools.ts";
@@ -69,6 +70,7 @@ export function createChatTools(
   coordination?: ReturnType<typeof createCoordinationTools>,
   piMcp?: PiMcpHub,
   runtimeOps?: RuntimeOpsService,
+  repoQueue?: RepoQueueService,
 ): ChatToolsService {
   const wsTools = createPiWorkspaceTools();
   const wsMap = new Map<string, PiWorkspaceToolSpec>(wsTools.map(t => [t.name, t]));
@@ -242,7 +244,7 @@ export function createChatTools(
     if (coordination?.names.has(name)) return await coordination.invoke(ctx, run, name, args);
     if (EXECUTIVE_TOOL_NAMES.has(name)) {
       if (ctx.role.kind !== "executive") throw new CompanyError("denied", "Executive tool requires executive role");
-      return invokeExecutiveTool(store, name, args, executiveControls?.(), missionWorkspaces, worktrees);
+      return invokeExecutiveTool(store, name, args, executiveControls?.(), missionWorkspaces, worktrees, repoQueue);
     }
 
     const wsSpec = wsMap.get(name);
