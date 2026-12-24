@@ -16,8 +16,8 @@ export interface ExecutiveControlCallbacks {
   respondApproval(response: ApprovalResponse): unknown;
   scheduleMission(missionId: MissionId): void;
   applyHeadPaused?(missionId: MissionId, draining: readonly DrainHandle[]): void;
-  assertHeadResume?(missionId: MissionId): void;
-  onHeadResumed?(missionId: MissionId): void;
+  assertHeadResume?(missionId: MissionId, expectedEpoch: number): boolean;
+  onHeadResumed?(missionId: MissionId, wasQueued: boolean): void;
 }
 
 const schema = (properties: Obj, required: readonly string[] = []): Obj => ({

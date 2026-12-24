@@ -135,11 +135,18 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     }
     wake();
   }
-  function onMissionOpened(id: MissionId) { repoQueue?.onMissionOpened(id); scheduleRoot(id); return store.getMission(id); }
+  function onMissionOpened(id: MissionId, by?: string) { repoQueue?.onMissionOpened(id, by); scheduleRoot(id); return store.getMission(id); }
   function onMissionResumed(id: MissionId) { repoQueue?.removeFromQueue(id); scheduleRoot(id); progress(id); }
-  function resumeMission(id: MissionId, epoch: number) { repoQueue?.assertCanResume(id); const root = store.resumeMission(id, epoch); onMissionResumed(id); return root; }
+  function resumeMission(id: MissionId, epoch: number) {
+    if (repoQueue?.prepareResume(id, epoch) === "queued") { progress(id); return store.getMission(id); }
+    const root = store.resumeMission(id, epoch); onMissionResumed(id); return root;
+  }
   function restoreMission(id: MissionId, epoch: number, note?: string) {
-    repoQueue?.assertCanResume(id); const root = store.restoreMission(id, epoch, note); onMissionResumed(id); return root;
+    store.restoreMission(id, epoch, note); const root = onMissionOpened(id, "owner"); progress(id); return root;
+  }
+  function onHeadResumed(id: MissionId, wasQueued: boolean) {
+    if (wasQueued) onMissionResumed(id);
+    else { onMissionOpened(id, "head"); progress(id); }
   }
   function submitMessage(data: MessageInput) {
     if (closing) throw new RuntimeError("closing", "unavailable");
@@ -579,7 +586,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     runHeartbeat: supervisor.toolHeartbeat, submitMessage, wakeAfterAsyncWork, requestRevision, pauseMission, resumeMission, restoreMission,
     cancelMission: (id: MissionId, epoch: number) => { const root = store.cancelMission(id, epoch); selfHeal.cancelForMission(id); released(id); progress(id); return root; },
     recentToolTraces: events.recentToolTraces, publishProgress: progress, scheduleMission: scheduleRoot, onMissionOpened, applyPaused,
-    onMissionResumed, respondApproval, whenIdle, close, sweepWatchdog, registerSessionControl, activeRun, abortRun, steerRun, followUpRun,
+    onMissionResumed, onHeadResumed, respondApproval, whenIdle, close, sweepWatchdog, registerSessionControl, activeRun, abortRun, steerRun, followUpRun,
     onChatSettled, supplementBrain: brainSupplements.supplementBrain, learn: (command: LearningCommand, signal?: AbortSignal) => learning.execute(command, invalidate, signal),
     reflectEvolution: learning.reflect, evolutionEffects: learning.effects, scenes, setToolsPolicy, getFullAccess, setFullAccess,
     takeover: (target: BrowserTarget) => controlled(target).takeover(target),

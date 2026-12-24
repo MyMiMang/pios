@@ -356,8 +356,12 @@ export function useConsoleApp() {
     const mission = data?.snapshot.missions.find(m => m.id === missionId);
     if (!transport || !mission) return;
     try {
-      setData(await transport.dispatch({ kind: "mission.resume", missionId, expectedEpoch: mission.epoch }));
-      showToast(`已恢复「${mission.title}」`);
+      const next = await transport.dispatch({ kind: "mission.resume", missionId, expectedEpoch: mission.epoch });
+      setData(next);
+      const queued = next.snapshot.missionQueue?.[missionId];
+      showToast(queued
+        ? `同仓有项目执行中，「${mission.title}」已排在第 ${queued.position} 位，前单完成后会自动接力`
+        : `已恢复「${mission.title}」`);
     } catch (err) { await handleApiError(err); }
   }, [transport, data, showToast, handleApiError]);
 
@@ -392,7 +396,10 @@ export function useConsoleApp() {
     try {
       const next = await transport.restoreMission(missionId, mission.epoch, note);
       setData(next); syncSelectionDefaults(next);
-      showToast(`已恢复项目「${mission.title}」，系统正在重新衔接推进`);
+      const queued = next.snapshot.missionQueue?.[missionId];
+      showToast(queued
+        ? `已恢复「${mission.title}」，同仓有项目在前，已排在第 ${queued.position} 位等待自动接力`
+        : `已恢复项目「${mission.title}」，系统正在重新衔接推进`);
     } catch (err) { await handleApiError(err); }
   }, [transport, data, syncSelectionDefaults, showToast, handleApiError]);
 
@@ -446,8 +453,13 @@ export function useConsoleApp() {
 
   const resumeAll = useCallback(async () => {
     if (!transport) return;
-    try { setData(await transport.resumeAll()); showToast("已恢复全部工作"); }
-    catch (err) { await handleApiError(err); }
+    try {
+      const next = await transport.resumeAll();
+      setData(next);
+      showToast(Object.keys(next.snapshot.missionQueue ?? {}).length > 0
+        ? "已恢复工作，同仓其余项目已自动按序排队接力"
+        : "已恢复全部工作");
+    } catch (err) { await handleApiError(err); }
   }, [transport, showToast, handleApiError]);
 
   const demoActions = useDemoActions({

@@ -8,9 +8,10 @@ import { assertCleanSyntax, below, entry, isGitRepo, verifyChain } from "../../p
 import type { MissionWorkspacesService } from "./mission-workspaces.ts";
 
 export interface RepoQueueService {
-  onMissionOpened(id: MissionId): void;
+  onMissionOpened(id: MissionId, by?: string): void;
   onMissionReleased(id: MissionId): void;
-  assertCanResume(id: MissionId): void;
+  prepareResume(id: MissionId, expectedEpoch: number, by?: string): "resume" | "queued";
+  assertQueuedCanResume(id: MissionId, expectedEpoch: number): boolean;
   removeFromQueue(id: MissionId): void;
   reconcile(): void;
   snapshot(): Readonly<Record<string, MissionQueueEntry>>;
@@ -154,15 +155,29 @@ export function createRepoQueue(root: string, store: CompanyStore, workspaces: M
     return true;
   }
 
-  function pauseForQueue(w: Waiter, blocker?: Mission | null): void {
-    // Only used for the freshly opened mission or an exact persisted admission intent, never a discovered occupant.
-    const audit = { by: "system", reason: "repo_queued", ...(blocker ? { waitingOnMissionId: blocker.id } : {}) };
-    const { mission: paused } = store.pauseMission(w.id, w.pauseEpoch - 1, audit);
-    store.recordSelfHealEvent(w.id, "mission", w.id, paused.rev, "mission.queue_enqueued", "同一 Git 仓有项目在前，已进入排队",
-      { ...audit, epoch: paused.epoch, queuedAt: w.queuedAt });
+  function append(w: Waiter): void {
+    const next = new Map(queue());
+    next.delete(w.id);
+    next.set(w.id, w);
+    save(next);
   }
 
-  function onMissionOpened(id: MissionId): void {
+  const enqueuedAudit = (by: string, blocker?: Mission | null) =>
+    ({ by, reason: "repo_queued", ...(blocker ? { waitingOnMissionId: blocker.id } : {}) });
+
+  function recordEnqueued(w: Waiter, m: Mission, audit: ReturnType<typeof enqueuedAudit>): void {
+    store.recordSelfHealEvent(w.id, "mission", w.id, m.rev, "mission.queue_enqueued", "同一 Git 仓有项目在前，已进入排队",
+      { ...audit, epoch: m.epoch, queuedAt: w.queuedAt });
+  }
+
+  function pauseForQueue(w: Waiter, blocker?: Mission | null, by = "system"): void {
+    // Only used for a newly active mission or an exact persisted admission intent, never a discovered occupant.
+    const audit = enqueuedAudit(by, blocker);
+    const { mission: paused } = store.pauseMission(w.id, w.pauseEpoch - 1, audit);
+    recordEnqueued(w, paused, audit);
+  }
+
+  function onMissionOpened(id: MissionId, by?: string): void {
     const m = store.getMission(id);
     if (m.controlState !== "active") return;
     const repos = view(), repoRoot = repos.repoFor(id);
@@ -174,13 +189,8 @@ export function createRepoQueue(root: string, store: CompanyStore, workspaces: M
     if (!intent && !blocker) return;
     if (unsafeToPause(store.getMissionTree(id))) conflict("项目仍有在途运行、待核实结果或待处理工单，暂不能加入同仓队列。");
     const w = intent ?? { id, repoRoot, queuedAt: Date.now(), pauseEpoch: m.epoch + 1 };
-    if (!intent) {
-      const next = new Map(queue());
-      next.delete(id);
-      next.set(id, w);
-      save(next); // Record FIFO position before changing the ledger; replay only this generation after a crash.
-    }
-    pauseForQueue(w, blocker);
+    if (!intent) append(w); // Record FIFO position before changing the ledger; replay only this generation after a crash.
+    pauseForQueue(w, blocker, by);
     changed?.(id);
   }
 
@@ -221,16 +231,39 @@ export function createRepoQueue(root: string, store: CompanyStore, workspaces: M
     for (const id of dirty) changed?.(id);
   }
 
-  function assertCanResume(id: MissionId): void {
-    const repos = view(), repo = repos.repoFor(id), lane = waiters(), own = lane.find(w => w.id === id);
-    if (own && own.repoRoot !== repo) conflict("项目的排队仓库当前不可用或已变更，请先核对工作区。");
-    if (!repo) return;
-    const holder = repos.holder(repo, id), head = lane.find(w => w.repoRoot === repo);
-    if (holder) {
-      const position = lane.filter(w => w.repoRoot === repo).findIndex(w => w.id === id) + 1;
-      conflict(`同一代码仓正由「${holder.title}」执行中，${position ? `当前项目排在第 ${position} 位，` : ""}前单完成后会自动接力启动；如需插队请先暂停当前项目。`);
+  function resumeLane(id: MissionId, expectedEpoch: number, onlyQueued = false) {
+    const m = mission(id);
+    if (!m || m.controlState !== "paused" || m.epoch !== expectedEpoch) return;
+    const row = queue().get(id), own = row && waiting(row, m) ? row : undefined;
+    if (onlyQueued && !own) return;
+    const tree = store.getMissionTree(id);
+    // Match the ledger's scope: a still-running source chat is not a project attempt.
+    if (projectLive(tree) || tree.runs.some(r => r.missionId === id && r.pendingUnknownEffects.length)) return;
+    const repos = view(), repoRoot = repos.repoFor(id);
+    if (own && own.repoRoot !== repoRoot) conflict("项目的排队仓库当前不可用或已变更，请先核对工作区。");
+    if (!repoRoot) return;
+    const lane = waiters().filter(w => w.repoRoot === repoRoot);
+    const holder = repos.holder(repoRoot, id), head = lane[0];
+    if (own && holder) {
+      const position = lane.findIndex(w => w.id === id) + 1;
+      conflict(`同一代码仓正由「${holder.title}」执行中，当前项目排在第 ${position} 位，前单完成后会自动接力启动；如需插队请先暂停当前项目。`);
     }
-    if (head && head.id !== id) conflict(`「${store.getMission(head.id).title}」排在前面，请等待同仓队列依次放行。`);
+    const ahead = head && head.id !== id ? store.getMission(head.id) : null;
+    if (own && ahead) conflict(`「${ahead.title}」排在前面，请等待同仓队列依次放行。`);
+    return { m, tree, repoRoot, own, blocker: holder ?? ahead };
+  }
+
+  function prepareResume(id: MissionId, expectedEpoch: number, by = "owner"): "resume" | "queued" {
+    const lane = resumeLane(id, expectedEpoch);
+    if (!lane || lane.own || !lane.blocker) return "resume";
+    const { m, tree, repoRoot, blocker } = lane;
+    if (ownerBlocked(tree) || m.epoch < 2 || tree.runs.some(r => r.missionId === id && r.state === "queued"))
+      conflict("项目仍有待批、须老板处理的事项或未派发的运行，或暂停代次无效，暂不能加入同仓队列。");
+    const w = { id, repoRoot, queuedAt: Date.now(), pauseEpoch: m.epoch };
+    append(w);
+    recordEnqueued(w, m, enqueuedAudit(by, blocker));
+    changed?.(id);
+    return "queued";
   }
 
   function snapshot(): Readonly<Record<string, MissionQueueEntry>> {
@@ -251,6 +284,7 @@ export function createRepoQueue(root: string, store: CompanyStore, workspaces: M
     return Object.freeze(Object.fromEntries(result));
   }
 
-  return Object.freeze({ onMissionOpened, onMissionReleased: reconcile, assertCanResume, reconcile: () => reconcile(), snapshot,
+  return Object.freeze({ onMissionOpened, onMissionReleased: reconcile, prepareResume, reconcile: () => reconcile(), snapshot,
+    assertQueuedCanResume: (id: MissionId, epoch: number) => !!resumeLane(id, epoch, true)?.own,
     removeFromQueue(id: MissionId) { if (remove(id) && mission(id)) changed?.(id); } });
 }

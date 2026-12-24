@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -7,6 +8,7 @@ import type {
   CompanyId, ConsoleSnapshot, DepartmentId, Id, MessageId, Mission, MissionId,
   MissionQueueEntry, MissionTree, ModelPick, RoleId, RoleView, SegmentId, VersionId,
 } from "@pios/contracts";
+import { createHostTransport } from "../apps/console/src/api/client.ts";
 import { createDefaultDemoProjection } from "../apps/console/src/api/demo-data.ts";
 import { emptyHostSnapshot, projectHostSnapshot } from "../apps/console/src/api/host-projection.ts";
 import { buildOwnerHeadlineSummary } from "../apps/console/src/api/owner-summary.ts";
@@ -249,4 +251,36 @@ test("4. GlobalMissionsBoard & DepartmentMissionBanner render queue labels disti
   const bannerHtml = harness.renderDepartmentBanner(projected);
   assert.match(bannerHtml, /data-dept-mission-id="m-queued"[\s\S]*排队 #1/);
   assert.doesNotMatch(bannerHtml, /data-dept-mission-id="m-queued"[\s\S]*tag-warn/);
+});
+
+test("5. host transport resumeAll skips queued missions and useConsoleApp formats queued resume/restore toasts", async () => {
+  const { snapshot, mActive, mQueued, mPaused, makeTree } = buildQueueFixture();
+  const resumedIds: string[] = [];
+  const transport = createHostTransport(async (method, args) => {
+    if (method !== "company_command") return { ok: true, value: null };
+    const cmd = args?.command as { kind: string; missionId?: string };
+    switch (cmd.kind) {
+      case "console.snapshot": return { ok: true, value: snapshot };
+      case "mission.tree": return { ok: true, value: makeTree(cmd.missionId === mActive.id ? mActive : cmd.missionId === mQueued.id ? mQueued : mPaused) };
+      case "message.result":
+        return { ok: true, value: { message: snapshot.messages[0], runs: [], outputs: [], missionId: null } };
+      case "mission.resume":
+        if (cmd.missionId) resumedIds.push(cmd.missionId);
+        return { ok: true, value: null };
+      case "artifact.list":
+      case "company.scenes":
+      case "events.after":
+        return { ok: true, value: cmd.kind === "events.after" ? { events: [], nextCursor: 0, hasMore: false, watermark: 0 } : [] };
+      default:
+        return { ok: true, value: null };
+    }
+  });
+  await transport.load();
+  await transport.resumeAll();
+  assert.deepEqual(resumedIds, [mPaused.id]);
+
+  const hookSrc = readFileSync(join(consoleRoot, "src/state/useConsoleApp.ts"), "utf8");
+  assert.match(hookSrc, /同仓有项目执行中，「\$\{mission\.title\}」已排在第 \$\{queued\.position\} 位，前单完成后会自动接力/);
+  assert.match(hookSrc, /已恢复「\$\{mission\.title\}」，同仓有项目在前，已排在第 \$\{queued\.position\} 位等待自动接力/);
+  assert.match(hookSrc, /已恢复工作，同仓其余项目已自动按序排队接力/);
 });

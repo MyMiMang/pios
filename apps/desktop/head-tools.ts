@@ -8,8 +8,8 @@ import type { WorkerWorktreesService } from "./worker-worktree.ts";
 export interface HeadControlCallbacks {
   scheduleMission(missionId: MissionId): void;
   applyHeadPaused?(missionId: MissionId, draining: readonly DrainHandle[]): void;
-  assertHeadResume?(missionId: MissionId): void;
-  onHeadResumed?(missionId: MissionId): void;
+  assertHeadResume?(missionId: MissionId, expectedEpoch: number): boolean;
+  onHeadResumed?(missionId: MissionId, wasQueued: boolean): void;
 }
 
 const [inspect, resolveIncident, retryTask, reopenReview, control, retryClosure] = HEAD_SELF_SERVICE_TOOLS;
@@ -107,11 +107,13 @@ export function invokeHeadTool(store: CompanyStore, ctx: RunContext, run: Run, n
           return { value: { ok: true, action, mission } };
         }
         if (action === "resume") {
-          if (controls?.assertHeadResume) controls.assertHeadResume(store.getHeadMissionOverview(run.id, projectId).mission.id);
+          const overview = controls?.assertHeadResume && store.getHeadMissionOverview(run.id, projectId);
+          const wasQueued = !!(overview?.isSingleDepartment && overview.mission.controlState === "paused" &&
+            controls?.assertHeadResume?.(overview.mission.id, overview.mission.epoch));
           const mission = store.headResumeMission(run.id, projectId);
-          if (controls?.onHeadResumed) controls.onHeadResumed(mission.id);
+          if (controls?.onHeadResumed) controls.onHeadResumed(mission.id, wasQueued);
           else controls?.scheduleMission(mission.id);
-          return { value: { ok: true, action, mission } };
+          return { value: { ok: true, action, mission: store.getMission(mission.id) } };
         }
         if (action === "reschedule_department") {
           const result = store.headRescheduleDepartment(run.id, note, projectId);

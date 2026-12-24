@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { incidentInbox, ready } from "../apps/desktop/dispatch.ts";
 import { startHost } from "../apps/desktop/host.ts";
 import { createMissionPatrol } from "../apps/desktop/mission-patrol.ts";
@@ -11,11 +11,12 @@ import { createRepoQueue } from "../apps/desktop/repo-queue.ts";
 import { createSelfHealController, guarded } from "../apps/desktop/self-heal.ts";
 import { createSupervisor } from "../apps/desktop/supervisor.ts";
 import { openCompanyWithWriter, type CompanyStore } from "../packages/company/src/index.ts";
-import type { MissionId, ModelRouteSnapshot, Run, RunId } from "../packages/contracts/src/index.ts";
+import type { Mission, MissionId, ModelRouteSnapshot, Run, RunId } from "../packages/contracts/src/index.ts";
 import { createPiWorkspaceConfig } from "../packages/pi-adapter/src/index.ts";
-import { acquireWriter, commandClient } from "../packages/platform/src/index.ts";
+import { acquireWriter, commandClient, runtimeFiles } from "../packages/platform/src/index.ts";
+import { createRuntime } from "../packages/runtime/src/index.ts";
 import { brief, chat, first, formation, harness, pool, profile, project, start, worker } from "./company-support.ts";
-import { api, array, callTool, model, obj, ok, selection, server, until } from "./runtime-support.ts";
+import { api, array, callTool, configure, model, obj, ok, selection, server, until } from "./runtime-support.ts";
 import { artifact } from "./scenario.ts";
 import { fixture } from "./support.ts";
 import { poll } from "./tools-support.ts";
@@ -333,4 +334,133 @@ test("重开独立账本和队列后保留顺位；取消前单能接力，隔�
     assert.equal(launch(title, dir).controlState, "active");
   }
   assert.deepEqual(h.queue.snapshot(), {});
+});
+
+type SeedState = "active" | "paused" | "cancelled" | "owner-blocked" | "unknown-effects";
+async function resumeFixture(t: TestContext, before: SeedState, after: SeedState) {
+  const gates = new Map(["M1", "M2"].map(title => [title, Promise.withResolvers<void>()]));
+  let close: (() => Promise<void>) | undefined;
+  t.after(async () => { for (const gate of gates.values()) gate.resolve(); await close?.(); });
+  const f = fixture(t), { repo, nested } = makeRepo(f.testBase), seen: string[] = [];
+  const lead = selection({ model: "lead" });
+  const mock = await server(t, async (body, res) => {
+    const messages = array(body.messages).map(obj);
+    const input = obj(JSON.parse(String(first(messages.filter(m => m.role === "user")).content)));
+    const replies = messages.filter(m => m.role === "tool").map(m => obj(JSON.parse(String(m.content))));
+    const title = String(input.goal), gate = gates.get(title);
+    assert(gate, title);
+    if (body.model === "lead") {
+      if (replies.length) return callTool(res, "task.report", { result: first(replies).id }, "report");
+      seen.push(title);
+      await gate.promise;
+      if (!res.destroyed) callTool(res, "artifact.submit", { artifact: artifact(`交付 ${title}`) });
+      return;
+    }
+    const child = first(array(input.children).map(obj));
+    if (!replies.length) return callTool(res, "task.review", { taskId: child.id, expectedRev: child.rev, decision: "pass", note: "核对通过" });
+    return callTool(res, "mission.complete", { result: obj(child.result).id }, "complete");
+  });
+  const writer = acquireWriter(f), store = openCompanyWithWriter(writer, f);
+  let a: Mission, b: Mission;
+  try {
+    await configure(createRuntime(store.instanceId, runtimeFiles(writer)), api(mock.url, "openai", [model(), model("lead")]));
+    store.initializeCompany({ executive: profile("大脑", selection()), allowedModels: [selection(), lead] });
+    const config = createPiWorkspaceConfig(writer);
+    config.set(repo);
+    const workspaces = createMissionWorkspaces(writer.root, config);
+    function seed(title: string, dir: string, state: SeedState) {
+      const assignment = formation(`组${title}`, "project");
+      assert("head" in assignment.department);
+      const root = store.openMission(chat(store, title).id, {
+        ...brief(title, [{ ...assignment, department: { ...assignment.department, head: profile("组长", lead) } }]), goal: title,
+      });
+      workspaces.bindForMission(root.id, title, dir, true);
+      // These projects predate the resume request and have no queue row yet.
+      if (state === "active") return root;
+      if (state === "cancelled") return store.cancelMission(root.id, root.epoch);
+      const attempt = state === "owner-blocked" || state === "unknown-effects"
+        ? start(store, root, first(store.getMissionTree(root.id).tasks)) : undefined;
+      if (attempt && state === "owner-blocked")
+        store.failRun(attempt.id, "quota_exhausted", { kind: "run_failed", severity: "error", escalatedTo: "owner" });
+      const { mission } = store.pauseMission(root.id, root.epoch);
+      return attempt && state === "unknown-effects" ? store.markRunDrained(attempt.id, ["fixture.operation"]) : mission;
+    }
+    a = seed("M1", repo, before);
+    b = seed("M2", nested, after);
+  } finally { store.close(); }
+  const host = await startHost(f);
+  close = host.close;
+  const call = commandClient(host.bootstrap);
+  const view = async () => ok(await call({ kind: "console.snapshot" }));
+  const tree = async (id: MissionId) => ok(await call({ kind: "mission.tree", missionId: id }));
+  const resume = (m: Mission) => call({ kind: "mission.resume", missionId: m.id, expectedEpoch: m.epoch });
+  const events = async (id: MissionId, kind: string) => ok(await call({ kind: "events.after", cursor: 0, limit: 500 })).events
+    .filter(e => e.missionId === id && e.kind === kind);
+  const promote = async () => {
+    gates.get(a.title)?.resolve();
+    await poll(async () => (await tree(a.id)).root.controlState === "completed" && seen.includes(b.title) ? true : undefined);
+    assert.equal((await tree(b.id)).root.controlState, "active");
+    assert.equal((await view()).missionQueue?.[b.id], undefined);
+    assert.equal((await events(b.id, "mission.queue_promoted")).length, 1);
+  };
+  return { a, b, call, view, tree, resume, events, promote, seen, repo };
+}
+
+test("同仓人工暂停项目恢复时按序入队，重复恢复报顺位，前单结项后接力", async t => {
+  const h = await resumeFixture(t, "paused", "paused");
+  const { a, b } = h;
+  assert.equal(ok(await h.resume(a)).controlState, "active");
+  await until(() => h.seen.includes(a.title));
+  const queued = ok(await h.resume(b));
+  assert.equal(queued.controlState, "paused");
+  assert.equal(queued.epoch, b.epoch);
+  const entry = (await h.view()).missionQueue?.[b.id];
+  assert(entry);
+  assert.deepEqual([entry.position, entry.waitingOnMissionId, entry.repoRoot], [1, a.id, h.repo]);
+  assert.deepEqual((await h.events(b.id, "mission.queue_enqueued")).map(e => e.payload),
+    [{ by: "owner", reason: "repo_queued", waitingOnMissionId: a.id, epoch: b.epoch, queuedAt: entry.queuedAt }]);
+  const repeated = await h.resume(b);
+  assert.equal(repeated.ok, false);
+  assert.equal(repeated.code, "conflict");
+  assert.match(repeated.detail ?? "", /「M1」.*第 1 位/);
+  assert.deepEqual(h.seen, [a.title]);
+  await h.promote();
+});
+
+test("取消的项目恢复到新代次后同仓排队，前单结项后接力", async t => {
+  const h = await resumeFixture(t, "active", "cancelled");
+  const { a, b } = h;
+  await until(() => h.seen.includes(a.title));
+  const restored = ok(await h.call({ kind: "mission.restore", missionId: b.id, expectedEpoch: b.epoch, note: "恢复误取消的项目" }));
+  assert.equal(restored.controlState, "paused");
+  assert.equal(restored.epoch, b.epoch + 2);
+  const entry = (await h.view()).missionQueue?.[b.id];
+  assert(entry);
+  assert.deepEqual([entry.position, entry.waitingOnMissionId], [1, a.id]);
+  assert.deepEqual((await h.events(b.id, "mission.queue_enqueued")).map(e => e.payload),
+    [{ by: "owner", reason: "repo_queued", waitingOnMissionId: a.id, epoch: restored.epoch, queuedAt: entry.queuedAt }]);
+  assert.deepEqual(h.seen, [a.title]);
+  await h.promote();
+});
+
+test("同仓忙碌时，有待老板处理工单的暂停项目不能排队", async t => {
+  const h = await resumeFixture(t, "active", "owner-blocked");
+  await until(() => h.seen.includes(h.a.title));
+  assert((await h.tree(h.b.id)).incidents.some(i => i.escalatedTo === "owner" && i.state !== "resolved"));
+  const denied = await h.resume(h.b);
+  assert.equal(denied.ok, false);
+  assert.equal(denied.code, "conflict");
+  assert.match(denied.detail ?? "", /须老板处理.*不能加入同仓队列/);
+  assert.equal((await h.view()).missionQueue?.[h.b.id], undefined);
+  assert.deepEqual(await h.events(h.b.id, "mission.queue_enqueued"), []);
+  assert.deepEqual((await h.tree(h.b.id)).root, h.b);
+});
+
+test("暂停项目有未核实副作用时保留账本冲突，不附加队列提示", async t => {
+  const h = await resumeFixture(t, "active", "unknown-effects");
+  await until(() => h.seen.includes(h.a.title));
+  assert.equal((await h.tree(h.b.id)).unresolvedEffects.length, 1);
+  assert.deepEqual(await h.resume(h.b), { ok: false, code: "conflict" });
+  assert.equal((await h.view()).missionQueue?.[h.b.id], undefined);
+  assert.deepEqual(await h.events(h.b.id, "mission.queue_enqueued"), []);
 });

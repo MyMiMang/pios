@@ -550,7 +550,7 @@ export function createHostTransport(
     },
     async resumeAll() {
       for (const m of snapshot.missions) {
-        if (m.controlState === "paused") {
+        if (m.controlState === "paused" && !snapshot.missionQueue?.[m.id]) {
           await callBusiness({ kind: "mission.resume", missionId: m.id, expectedEpoch: m.epoch });
         }
       }

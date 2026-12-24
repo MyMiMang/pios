@@ -2,10 +2,10 @@
 
 ## 接手速览（新开发者 / Agent 必读第一屏）
 
-- **版本与状态**：`https://github.com/MyMiMang/pios.git` · `main` · `com.pios.app` · `1.0.0-m1.1`（不自动更新）。在聊天附件 50 件/50 MB 总装基础上，已完成**多智能体调度治本、同仓自动排队、单组组长验真直交与执行器防假死升级**，全量离线门禁通过并已离线重打包原子替换装机 `/Applications/PiOS.app`。
+- **版本与状态**：`https://github.com/MyMiMang/pios.git` · `main` · `com.pios.app` · `1.0.0-m1.1`（不自动更新）。在聊天附件 50 件/50 MB 总装及多智能体调度治本（已换装 `/Applications/PiOS.app`）基础上，主线已补齐**同仓暂停/取消项目恢复时自动入队接力**前后端闭环并过全量离线门禁（本次小修待老板确认先换装还是并入下一波统一打包，尚未替换 `/Applications/PiOS.app`）。
 - **装机状态**：`/Applications/PiOS.app` 已原子换装最新离线包（`pios-desktop` SHA-256 `c87e79be4680a253ce226a7dc7e80cd766fb23b7a7ee218e7f5cce775f857e7a`，运行资源 0 符号链接）并用干净用户环境健康启动：`pios-desktop` + `sidecar.ts` 双进程存活、`writer.lock` 由新版侧车独占、SQLite `PRAGMA quick_check = ok`、此前卡死在 `pausing`/`draining` 的旧项目与运行已自动恢复清理，包内运行时烟雾核验通过。
 - **聊天附件**：视频、图片和各类普通文件共用每条 50 个、每个 50 MB 的限制。发送只读副本；可自动压缩、转码或合包，历史可看图、播放视频。入口见「成品预览和参考资料」。
-- **本轮离线验证**：Node **953/953**（0 失败/取消/跳过），Rust **52/52**，Clippy **0 警告**；静态 712 文件、隔离 707 文件；主包 **496.08 kB**（gzip **156.77 kB**，0 chunk 告警），桌面暂存和包内运行资源均 **0 符号链接**。详见文末。
+- **本轮离线验证**：Node **958/958**（0 失败/取消/跳过），Rust **52/52**，Clippy **0 警告**；静态 712 文件、隔离 707 文件；主包 **496.52 kB**（gzip **156.94 kB**，0 chunk 告警），桌面暂存运行资源 **0 符号链接**。详见文末。
 - **12-23 四合一升级**：`front` / `brain` 并发与流式输出解耦（保留前台最后执行槽，`pi.brain.supplement` 静默追加或转向，`replyToId` / `unansweredPrior` 不再拼进原话）；CLI/API 共用 `UnifiedAccountQuota` 六态、脱敏 `0600` 缓存、批量探测、响应头和 DeepSeek 余额探针、同渠道切号、冷却复探与 `runtime.quota.refresh`（OpenCode 不支持官方额度查询）。前台、大脑直聊与任务态的 `pi.runtime.status` / `pi.runtime.probe` / `pi.runtime.account_ops` / `pi.diagnostics.recent` 保留角色隔离、脱敏、标准模式审批和跨模型禁令；界面逐屏重构受 `scripts/css-motion-guard.mjs` 零重排门禁约束，已修复并发 `review` 与 `yield` 竞态。
 - **项目执行自愈与组长自助推进底座**：系统兜底处理空手结束、工具空转、前置未合入和范围冲突；组长只在本人负责的项目/部门内透视并安全推进，监管条、进度卡和项目板轻量披露状态。六项工具及边界见[项目执行自愈与组长自助推进](#项目执行自愈与组长自助推进2026-12-23)。
 - **12-23 MiniSkydive Mac Phase 1 与开源就绪**：B→A→D→C 合入跨平台执行与单操作者租约、原生探针（Windows fail-closed，无新增 Cargo 依赖）、上游零修改隔离适配（5 类护栏，默认不接生产，兼容 CUA `0.76.3`，拒绝 `computer_delegate`、任意 `save_path`、非 `http(s)`）、Apache-2.0 物料及 CI。`check:static` 禁止 `packages/tools/src/` 使用 macOS 专属 API，必检 `LICENSE` / `NOTICE` 与密钥；[开源审计](OPEN_SOURCE_AUDIT_REPORT.md) 覆盖当时 152 次提交，仓库保持 Private，O6 待决。文件与升级步骤见[模块地图](MODULES.md)和[升级 SOP](MINISKYDIVE_UPGRADE_SOP.md)。
@@ -565,13 +565,13 @@ M7a 只交后端。M7b 在首次引导与「设置 › 模型与渠道」共用�
 ### 1. 发布与分支状态
 - **多智能体调度治本、单组直交与底座韧性升级（2026-12-24，含聊天附件 50 件/50 MB 总装）**：
   - **状态机去黑洞与逐级接管**：`incidents.ts` 扩容 `softFailures`（含 `context_too_long`/`run_budget_exceeded`/`turn_limit` 不再误锁 `guarded`），`pendingIncidentIds` 在接棒上级 run 失败/取消/暂停后自动重投；`runs.ts` 组长软故障不提前抢走子异常；`dispatch.ts` 修复组长同 `rev` 自愈重排不唤醒死锁；`self-heal.ts` 让 `context_too_long` 干净续跑 1 次并附未提交半成品清单，耗尽自动重开工单唤醒组长；`supervisor.ts` 新增 `drainMaxMs = 20s` 强制收口防卡死。
-  - **零成本巡检、同仓 FIFO 自动排队与单组直交**：`mission-patrol.ts` 零成本纯代码体检（正常推进零唤醒大脑，失败子任务先唤醒组长，仅组长失败/熔断才受限唤醒大脑，长耗时专员温和提醒）；`repo-queue.ts` 基于原子 `run/repo-queue.json` 实现同 Git 仓自动排队与完成/取消接力（隔离目录与 `.gitignore` 目录不入队）；`reviews.ts`/`outputs.ts`/`gateway.ts` 支持单组项目 `task.report({result,completeMission:true})` 一步原子结项直达主对话并触发队列接力；`brief-policies.ts` 固化「一项目一新小组」「开局按项目类型定制通用验真标准」「做→验→修→交」；前端控制台清晰区分「排队 #N」与人工暂停并展示接管/纠偏/接力状态。
+  - **零成本巡检、同仓 FIFO 自动排队（含暂停/取消恢复入队）与单组直交**：`mission-patrol.ts` 零成本纯代码体检（正常推进零唤醒大脑，失败子任务先唤醒组长，仅组长失败/熔断才受限唤醒大脑，长耗时专员温和提醒）；`repo-queue.ts` + `orchestrator.ts` + `head-tools.ts` 基于原子 `run/repo-queue.json` 实现同 Git 仓新建、人工暂停恢复、取消恢复与组长恢复的自动 FIFO 排队与接力（隔离与 `.gitignore` 目录不入队；有老板工单/待批/未核实副作用/残留排队 run 时严拒入队不堵队头）；`reviews.ts`/`outputs.ts`/`gateway.ts` 支持单组项目 `task.report({result,completeMission:true})` 一步原子结项直达主对话并触发队列接力；`brief-policies.ts` 固化「一项目一新小组」「开局按项目类型定制通用验真标准」「做→验→修→交」；前端控制台清晰区分「排队 #N」与人工暂停、`resumeAll` 跳过已在同仓队内项并按队列快照展示顺位接力提示。
   - **底层执行器止血**：`cli-child.ts` 修复直属子进程退出后孙进程占管子导致 450s 假死与 `draining` 卡死（`< 1s` 终结进程组收口）；`mcp.ts`/`cli-egress.ts` 有界 `2s` 收尾；`acp.ts` 异常清除旧会话缓存；`session.ts` 新增反重力 75%/90% 高水位优先上下文预警。
 - **既有架构与隔离红线保持不变**：反重力 `quotaOnly` 并发探测与文本态 429 切号、完全权限跨软件只读解耦（方案 1）、SQLite `v1–v12` 不可变历史、`node_modules/@earendil-works/*` 零修改、仅 `packages/pi-adapter/src/*.ts` 导入 Pi SDK、单文件 ≤ 600 行、零 `any`/原生 `<select>`/`dangerouslySetInnerHTML`/私自换模入口。
 
 ### 2. 已验证项与实测证据
-- **主分支离线门禁（Node `v24.20.0`，`PIOS_OFFLINE=1`）**：`npm test` **953/953**（0 失败/取消/跳过，含本次新增 28 项核心回归）；静态检查 712 文件（CSS 34、密钥审计 0），隔离 707 文件（19 签名、10 隔离端口），双工程类型检查、`git diff --check` 通过；主包 `index-UTGuWHgd.js` **496.08 kB**（gzip **156.77 kB**，0 chunk 告警）；Rust `RUST_TEST_THREADS=1 cargo test --offline` **52/52**，`clippy --all-targets -- -D warnings` **0 警告**。
-- **离线重打包与宿主机原子换装验活（2026-12-24）**：
+- **主分支离线门禁（Node `v24.20.0`，`PIOS_OFFLINE=1`）**：`npm test` **958/958**（0 失败/取消/跳过，含同仓恢复自动入队新增前后端 5 项回归）；静态检查 712 文件（CSS 34、密钥审计 0），隔离 707 文件（19 签名、10 隔离端口），双工程类型检查、`git diff --check` 通过；主包 `index-C8y4DjqH.js` **496.52 kB**（gzip **156.94 kB**，0 chunk 告警）；桌面暂存 **0 符号链接**；Rust `RUST_TEST_THREADS=1 cargo test --offline` **52/52**，`clippy --all-targets -- -D warnings` **0 警告**。
+- **离线重打包与宿主机原子换装验活（2026-12-24，含 Wave 1/2 底座；同仓恢复入队补丁待老板确认换装时机）**：
   - 离线构建 `PiOS.app`（`130.57 MiB`，`Contents/Resources/runtime` **0 符号链接**，9 个核心运行文件与源码逐字节一致，`Contents/MacOS/pios-desktop` SHA-256 `c87e79be4680a253ce226a7dc7e80cd766fb23b7a7ee218e7f5cce775f857e7a`）。
   - 清理此前失败自修复的 4 个 `73fce19d` 脏 worktree/分支、残留测试进程及卡死占锁的旧侧车后，原子替换 `/Applications/PiOS.app` 并用干净用户环境重启：`pios-desktop` 与 `sidecar.ts` 双进程健康存活、`writer.lock` 独占持有、`PRAGMA quick_check = ok`，此前卡死在 `pausing`/`draining` 的旧项目与运行自动恢复收口，装机包内置运行时烟雾核验通过。
 - **未验证项（诚实标注）**：新版已装机但尚未用真实在线模型重跑「DeepSeek 缓存优化」「左侧栏刷屏降噪」实机任务与原生窗口内附件手点；macOS TCC 隐私目录需系统授权「完全磁盘访问权限」；外网飞书/Telegram 实发、Windows/Linux 实机与 Apple 签名公证均未验。
