@@ -322,10 +322,10 @@ export const renderPicker = (props) => renderToStaticMarkup(createElement(ChatIm
     onToggleArtifact: () => {},
     onClose: () => {},
   });
-  assert.match(pickerHtml, /添加本机图片或文件/);
-  assert.match(pickerHtml, /\+ 选择图片或文件（单文件 ≤ 4 MB）/);
+  assert.match(pickerHtml, /添加本机视频、图片或文件/);
+  assert.match(pickerHtml, /\+ 选择视频、图片或文件（单文件最大 50 兆字节）/);
   assert.match(pickerHtml, /已附待发图片/);
-  assert.doesNotMatch(pickerHtml, /accept="image\//);
+  assert.doesNotMatch(pickerHtml, /4 MB|最多 4 张|accept="image\//);
 
   // Code repo tools in role catalog, engineering template, and engineering team plan cards
   const roleToolIds = new Set(BUILTIN_ROLE_TOOLS.map(item => item.id));

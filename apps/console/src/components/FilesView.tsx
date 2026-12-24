@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
-import type {
-  ArtifactDiff, ArtifactId, ArtifactPreview, ArtifactSummary, ImportedFileSummary, TextPreview,
+import {
+  ATTACHMENT_MAX_COUNT, ATTACHMENT_MAX_FILE_BYTES, classifyAttachmentMediaType, formatAttachmentBytes,
+  type ArtifactDiff, type ArtifactId, type ArtifactPreview, type ArtifactSummary, type ImportedFileSummary, type TextPreview,
 } from "@pios/contracts";
 import { buildArtifactShowcase } from "../api/artifact-showcase-format.ts";
 import type { ContextMenuPoint } from "../api/context-menu.ts";
@@ -192,7 +193,9 @@ export function FilesView({
               }}
             >
               <div className="files-drop-text">
-                {busyKey === "import-put" ? "正在保存只读副本…" : "拖入文件或点击导入（单文件 ≤ 4 MB）"}
+                {busyKey === "import-put"
+                  ? "正在保存只读副本…"
+                  : `拖入视频、图片或各类文件导入（单文件最大 ${formatAttachmentBytes(ATTACHMENT_MAX_FILE_BYTES)}，超限自动压缩整理，单条聊天最多 ${ATTACHMENT_MAX_COUNT} 个）`}
               </div>
               <button
                 type="button"
@@ -210,6 +213,8 @@ export function FilesView({
               <div className="file-list">
                 {imports.map(item => {
                   const active = selectedImport?.id === item.id;
+                  const kind = classifyAttachmentMediaType(item.mediaType, item.name);
+                  const kindBadge = kind === "video" ? "视频" : kind === "image" ? "图片" : (item.isText ? "文本" : "文件");
                   return (
                     <button
                       key={item.id}
@@ -226,7 +231,7 @@ export function FilesView({
                     >
                       <div className="file-item-top">
                         <strong className="file-item-title">{item.name}</strong>
-                        <span className="file-item-ver">{item.isText ? "文本" : "附件"}</span>
+                        <span className="file-item-ver">{kindBadge}</span>
                       </div>
                       <div className="file-item-meta tabular">
                         {formatFileSize(item.sizeBytes)} · {formatShortDateTime(item.createdAt)}

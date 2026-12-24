@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
-import type {
-  ArtifactId, ConsoleSnapshot, DepartmentView, ImportedFileRef, ImportedFileSummary,
-  MessageResult, MissionId, MissionTree, ModelPick, RoleId, RoleView, RunId,
+import {
+  ATTACHMENT_MAX_COUNT,
+  type ArtifactId, type ConsoleSnapshot, type DepartmentView, type ImportedFileRef, type ImportedFileSummary,
+  type MessageResult, type MissionId, type MissionTree, type ModelPick, type RoleId, type RoleView, type RunId,
 } from "@pios/contracts";
 import { mergeAgentChatTurns } from "../api/agent-chat-merge.ts";
 import type { ChannelOption } from "../api/catalog.ts";
@@ -24,7 +25,8 @@ import type { PiSessionActions } from "../state/usePiSessionActions.ts";
 import { BrowserTakeoverBanner } from "./BrowserTakeoverBanner.tsx";
 import { ChatApprovalInline } from "./ChatApprovalInline.tsx";
 import { ChatErrorBubble, ModelReceiptBar, ThinkingIndicator } from "./ChatCards.tsx";
-import { useChatImageUpload } from "./ChatImageBar.tsx";
+import { prepareOutgoingAttachments, useChatImageUpload } from "./ChatImageBar.tsx";
+import { useChatMedia } from "./ChatMediaContext.tsx";
 import { MessageFooterBar, UserMessageBubble } from "./ChatMessageQuote.tsx";
 import { DepartmentAgentComposer } from "./DepartmentAgentComposer.tsx";
 import { DepartmentMissionBanner } from "./DepartmentMissionBanner.tsx";
@@ -110,6 +112,7 @@ export function DepartmentAgentChat({
   const [history, setHistory] = useState<readonly ChatHistoryEntry[]>(initialHistory);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [pendingDocs, setPendingDocs] = useState<readonly ImportedFileSummary[]>([]);
+  const { normalizeImportBatch } = useChatMedia();
   const feedRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const stickBottomRef = useRef(true);
@@ -277,8 +280,14 @@ export function DepartmentAgentChat({
   };
 
   const handleSubmitMessage = async (payload: string, refs: readonly ImportedFileRef[]): Promise<boolean> => {
+    let outgoingRefs = refs;
+    if (refs.length > ATTACHMENT_MAX_COUNT) {
+      const normalized = await prepareOutgoingAttachments(refs, normalizeImportBatch, onShowToast);
+      if (!normalized.ok) return false;
+      outgoingRefs = normalized.items;
+    }
     const ok = await phase3.sendDirectRoleMessage(role.id, displayName, payload, {
-      ...(refs.length > 0 ? { importedFiles: refs } : {}),
+      ...(outgoingRefs.length > 0 ? { importedFiles: outgoingRefs } : {}),
       ...(mode === "brain" ? { chatLane: "brain" } : {}),
     });
     if (ok) {
@@ -400,6 +409,7 @@ export function DepartmentAgentChat({
                       text={turn.prompt}
                       timeLabel={turnClock}
                       fullTimeTitle={turnFullTime}
+                      importedFiles={turn.importedFiles}
                       importedFileNames={turn.importedFileNames}
                       canQuote={canChat}
                       onCopy={() => handleCopyMessage(turn.prompt)}

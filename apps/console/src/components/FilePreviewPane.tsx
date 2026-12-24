@@ -1,12 +1,14 @@
 import { useEffect, useState } from "react";
-import type {
-  ArtifactDiff, ArtifactId, ArtifactPreview, ArtifactSummary, ImportedFileSummary, TextPreview,
+import {
+  classifyAttachmentMediaType,
+  type ArtifactDiff, type ArtifactId, type ArtifactPreview, type ArtifactSummary, type ImportedFileSummary, type TextPreview,
 } from "@pios/contracts";
 import type { ArtifactShowcaseModel } from "../api/artifact-showcase-format.ts";
-import { formatFileSize, formatShortDateTime } from "../api/tools-admin-format.ts";
+import { formatFileSize, formatShortDateTime, toImportedFileRef } from "../api/tools-admin-format.ts";
 import type { FileDetail } from "../api/types.ts";
 import { ArtifactDiffView } from "./ArtifactDiffView.tsx";
 import { ArtifactShowcaseBanner } from "./ArtifactShowcaseBanner.tsx";
+import { useChatMedia } from "./ChatMediaContext.tsx";
 import { MarkdownText } from "./MarkdownText.tsx";
 
 const SAFE_IMAGE_DATA_URL_RE = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/i;
@@ -295,12 +297,18 @@ export function ImportPreviewPane({
   onReadImport,
   onRemoveImport,
 }: ImportPreviewPaneProps) {
+  const { mediaTransport } = useChatMedia();
   const [preview, setPreview] = useState<(ImportedFileSummary & TextPreview) | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
   const [reloadTick, setReloadTick] = useState(0);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [mdMode, setMdMode] = useState<"rendered" | "source">("rendered");
+  const [mediaUrl, setMediaUrl] = useState<string | null>(null);
+  const [mediaLoading, setMediaLoading] = useState(false);
+  const [mediaFailed, setMediaFailed] = useState(false);
+
+  const category = classifyAttachmentMediaType(item.mediaType, item.name);
 
   useEffect(() => {
     let active = true;
@@ -309,6 +317,8 @@ export function ImportPreviewPane({
     setPreview(null);
     setConfirmRemove(false);
     setMdMode("rendered");
+    setMediaUrl(null);
+    setMediaFailed(false);
     void onReadImport(item.id)
       .then(res => {
         if (!active) return;
@@ -325,8 +335,37 @@ export function ImportPreviewPane({
     return () => { active = false; };
   }, [item.id, reloadTick, onReadImport]);
 
-  const imageUrl = safeImagePreviewUrl(preview?.imageDataUrl);
+  const inlineImageUrl = safeImagePreviewUrl(preview?.imageDataUrl);
+  const needsMediaUrl = category === "video" || (category === "image" && !loading && !inlineImageUrl);
+
+  useEffect(() => {
+    if (!needsMediaUrl || !mediaTransport) {
+      setMediaLoading(false);
+      return;
+    }
+    let active = true;
+    setMediaLoading(true);
+    setMediaFailed(false);
+    void import("../api/attachment-media.ts")
+      .then(mod => mod.loadImportedMediaObjectUrl(toImportedFileRef(item), mediaTransport))
+      .then(url => {
+        if (!active) return;
+        setMediaUrl(url);
+        setMediaFailed(!url);
+        setMediaLoading(false);
+      })
+      .catch(() => {
+        if (!active) return;
+        setMediaUrl(null);
+        setMediaFailed(true);
+        setMediaLoading(false);
+      });
+    return () => { active = false; };
+  }, [needsMediaUrl, mediaTransport, item.id, item.sha256, item.mediaType, item.sizeBytes, reloadTick]);
+
+  const imageUrl = inlineImageUrl ?? (category === "image" ? mediaUrl : null);
   const isMd = Boolean(preview?.isText && isMarkdownFile(item.mediaType, item.name));
+  const kindBadge = category === "video" ? "视频" : (imageUrl || category === "image" ? "图片" : (item.isText ? "文本" : "附件"));
 
   return (
     <>
@@ -337,7 +376,7 @@ export function ImportPreviewPane({
               ← 返回
             </button>
             <h2 className="file-pane-title">{item.name}</h2>
-            <span className="file-pane-ver">{imageUrl ? "图片" : (item.isText ? "文本" : "附件")}</span>
+            <span className="file-pane-ver">{kindBadge}</span>
           </div>
           <div className="file-pane-sub tabular">
             {formatFileSize(item.sizeBytes)} · 导入于 {formatShortDateTime(item.createdAt)} · {item.mediaType}
@@ -370,16 +409,33 @@ export function ImportPreviewPane({
         </div>
       </div>
 
-      {loading ? (
+      {loading || mediaLoading ? (
         <div className="notice-box">正在安全读取参考资料内容…</div>
-      ) : imageUrl ? (
+      ) : category === "video" && mediaUrl && !mediaFailed ? (
+        <div className="doc-preview-card" data-import-video-preview="true">
+          <div className="doc-preview-bar">
+            <span>视频预览播放</span>
+            <span>{formatFileSize(item.sizeBytes)}</span>
+          </div>
+          <div className="file-video-stage">
+            <video
+              className="file-video-preview"
+              src={mediaUrl}
+              controls
+              playsInline
+              preload="metadata"
+              onError={() => setMediaFailed(true)}
+            />
+          </div>
+        </div>
+      ) : imageUrl && !mediaFailed ? (
         <div className="doc-preview-card" data-import-image-preview="true">
           <div className="doc-preview-bar">
             <span>图片预览</span>
             <span>{item.mediaType} · {formatFileSize(item.sizeBytes)}</span>
           </div>
           <div className="file-image-stage">
-            <img className="file-image-preview" src={imageUrl} alt={item.name} />
+            <img className="file-image-preview" src={imageUrl} alt={item.name} onError={() => setMediaFailed(true)} />
           </div>
         </div>
       ) : preview && preview.isText ? (
@@ -412,7 +468,7 @@ export function ImportPreviewPane({
             </div>
           )}
         </div>
-      ) : loadFailed || !preview ? (
+      ) : loadFailed || !preview || mediaFailed ? (
         <div className="set-card" data-import-load-error="true">
           <div className="set-card-title">
             <span>暂时读取不到参考资料内容</span>
@@ -438,7 +494,7 @@ export function ImportPreviewPane({
             <span className="tag">{item.mediaType}</span>
           </div>
           <div className="set-row-desc">
-            已核验完整性并安全存档（{formatFileSize(item.sizeBytes)}）。当前文件不是纯文本或图片格式，无法直接展示正文，可在聊天里作为参考附件引用。
+            已核验完整性并安全存档（{formatFileSize(item.sizeBytes)}）。当前文件不是纯文本、图片或视频格式，无法直接展示正文，可在聊天里作为参考附件引用。
           </div>
         </div>
       )}

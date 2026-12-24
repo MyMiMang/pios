@@ -31,6 +31,7 @@ import {
   ModelReceiptBar, StreamingReplyCard, ThinkingIndicator, UnresolvedEffectCard,
 } from "./ChatCards.tsx";
 import { ChatComposer } from "./ChatComposer.tsx";
+import { countAttachmentsByCategory } from "./ChatImageBar.tsx";
 import { MessageFooterBar, UserMessageBubble } from "./ChatMessageQuote.tsx";
 import { ChatMissionProgressCard } from "./ChatMissionProgressCard.tsx";
 import { VolumeIcon } from "./Icons.tsx";
@@ -250,13 +251,9 @@ export function ChatView({
   ): Promise<boolean> => {
     const hasAttach = artIds.length > 0 || importRefs.length > 0;
     if ((!payload.trim() && !hasAttach) || sending) return false;
-    const imgCount = importRefs.filter(r => r.mediaType.toLowerCase().startsWith("image/")).length;
     const finalText = composeQuotedPrompt(
       quotedDraft,
-      payload.trim() || resolveAttachmentFallbackPrompt({
-        imageCount: imgCount,
-        fileCount: artIds.length + (importRefs.length - imgCount),
-      }),
+      payload.trim() || resolveAttachmentFallbackPrompt(countAttachmentsByCategory(importRefs, artIds.length)),
     );
     setSending(true);
     try {
@@ -373,6 +370,7 @@ export function ChatView({
                       text={item.text}
                       timeLabel={timeLabel}
                       fullTimeTitle={fullTimeTitle}
+                      importedFiles={item.importedFiles}
                       importedFileNames={item.importedFileNames}
                       artifactNames={item.files}
                       onCopy={() => handleCopyMessage(item.text)}
