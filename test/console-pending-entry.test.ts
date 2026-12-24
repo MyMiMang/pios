@@ -371,24 +371,15 @@ test("pending=0 renders calm plain-Chinese empty state with pulse toggle and zer
   assert.match(html2, /data-pending-focus-seq="2"/);
   assert.match(html2, /owner-pending-panel is-pulse-b/);
 
-  // Top 4 inspector tabs remain present and unselected while in dedicated pending view
-  for (const tabId of ["scene", "files", "desktop", "config"]) {
+  // Top 5 static stage tabs remain present and unselected while in dedicated pending view
+  for (const tabId of ["scene", "files", "browser", "desktop", "config"]) {
     assert.match(html1, new RegExp(`aria-selected="false"[^>]*data-inspector-tab="${tabId}"`));
   }
 
   // Zero internal engineering widgets or terms leaked
   for (const forbidden of [
-    "data-org-cockpit",
-    "data-global-missions",
-    "data-role-supervision",
-    "data-closed-cards-history",
-    "组织架构",
-    "运行轮次",
-    "runId",
-    "taskId",
-    "epoch",
-    "pendingApprovals",
-    "<select",
+    "data-org-cockpit", "data-global-missions", "data-role-supervision", "data-closed-cards-history",
+    "组织架构", "运行轮次", "runId", "taskId", "epoch", "pendingApprovals", "<select",
   ]) {
     assert.ok(!html1.includes(forbidden), `empty pending view must not include ${forbidden}`);
   }

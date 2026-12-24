@@ -1,11 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { DepartmentView, RoleId } from "@pios/contracts";
 import {
+  clampStageWidth, closeStageTab as closeStageTabState, createInitialStageState,
+  DEFAULT_STAGE_WIDTH, isWideWorkbenchTab, openOrFocusStageTab, resolveEffectiveStageWidth,
+  selectStageTab, updateGalleryStageIndex, writeSavedStageWidth,
+  type DynamicStageTab, type StageTabId,
+} from "../api/stage-tabs.ts";
+import {
   canStepBack, canStepForward, closeOtherWorkbenchTabs, closeTabsForRoles, closeTabsToRight,
   closeWorkbenchTab, createInitialTabState, MAIN_CHAT_TAB, openOrFocusTab, pruneMissingRoleTabs,
   stepHistoryBack, stepHistoryForward, syncRoleTabTitles, type WorkbenchTab,
-} from "../api/workbench-tabs.ts";
-import type { InspectorTabId } from "../components/OrcaInspector.tsx";
+} from "../api/workbench-tab-state.ts";
+
+function readViewportWidth(): number {
+  return typeof window !== "undefined" ? window.innerWidth : 1440;
+}
 
 function isNarrowViewport(): boolean {
   return typeof window !== "undefined" && window.innerWidth <= 900;
@@ -13,22 +22,34 @@ function isNarrowViewport(): boolean {
 
 export function useOrcaWorkbenchLayout() {
   const [tabState, setTabState] = useState(createInitialTabState);
+  const [viewportWidth, setViewportWidth] = useState(readViewportWidth);
   const [isNarrow, setIsNarrow] = useState(isNarrowViewport);
   const [sidebarOpen, setSidebarOpen] = useState(() => !isNarrowViewport());
-  const [inspectorOpen, setInspectorOpen] = useState(() => !isNarrowViewport());
-  const [inspectorTab, setInspectorTab] = useState<InspectorTabId>("scene");
+  const [inspectorPrefOpen, setInspectorPrefOpen] = useState(() => !isNarrowViewport());
+  const [inspectorWideOverride, setInspectorWideOverride] = useState(false);
+  const [stageState, setStageState] = useState(createInitialStageState);
   const [inspectorFocusSeq, setInspectorFocusSeq] = useState(0);
-  const [splitOpen, setSplitOpen] = useState(false);
-  const [splitMode, setSplitMode] = useState<"artifact" | "import">("artifact");
   const prevNarrowRef = useRef(isNarrow);
+
+  const activeTab = tabState.tabs.find(t => t.id === tabState.activeId) ?? MAIN_CHAT_TAB;
+  const isWideTab = isWideWorkbenchTab(activeTab.kind);
+  const inspectorOpen = isWideTab ? inspectorWideOverride : inspectorPrefOpen;
+  const effectiveStageWidthPx = resolveEffectiveStageWidth(stageState, viewportWidth, sidebarOpen);
+
+  useEffect(() => {
+    setInspectorWideOverride(false);
+  }, [activeTab.id]);
 
   useEffect(() => {
     const onResize = () => {
-      const narrow = window.innerWidth <= 900;
+      const nextVp = window.innerWidth;
+      const narrow = nextVp <= 900;
+      setViewportWidth(nextVp);
       setIsNarrow(narrow);
       if (narrow && !prevNarrowRef.current) {
         setSidebarOpen(false);
-        setInspectorOpen(false);
+        setInspectorPrefOpen(false);
+        setInspectorWideOverride(false);
       }
       prevNarrowRef.current = narrow;
     };
@@ -75,46 +96,81 @@ export function useOrcaWorkbenchLayout() {
   const goBack = useCallback(() => setTabState(stepHistoryBack), []);
   const goForward = useCallback(() => setTabState(stepHistoryForward), []);
 
-  const openSplitPane = useCallback((mode: "artifact" | "import") => {
-    setSplitMode(mode);
-    setSplitOpen(true);
-    if (typeof window !== "undefined" && window.innerWidth <= 1600) {
-      setInspectorOpen(false);
-    }
-    if (isNarrowViewport()) setSidebarOpen(false);
-  }, []);
+  const setInspectorOpen = useCallback((next: boolean) => {
+    if (isWideTab) setInspectorWideOverride(next);
+    else setInspectorPrefOpen(next);
+  }, [isWideTab]);
 
   const toggleSidebar = useCallback(() => {
     setSidebarOpen(prev => {
       const next = !prev;
-      if (next && isNarrowViewport()) setInspectorOpen(false);
-      return next;
-    });
-  }, []);
-
-  const toggleInspector = useCallback(() => {
-    setInspectorOpen(prev => {
-      const next = !prev;
-      if (next && isNarrowViewport()) setSidebarOpen(false);
-      return next;
-    });
-  }, []);
-
-  const toggleSplit = useCallback(() => {
-    setSplitOpen(prev => {
-      const next = !prev;
-      if (next && typeof window !== "undefined" && window.innerWidth <= 1600) {
-        setInspectorOpen(false);
+      if (next && isNarrowViewport()) {
+        setInspectorPrefOpen(false);
+        setInspectorWideOverride(false);
       }
       return next;
     });
   }, []);
 
-  const openInspectorTab = useCallback((tab: InspectorTabId) => {
-    setInspectorTab(tab);
-    setInspectorOpen(true);
+  const toggleInspector = useCallback(() => {
+    if (isWideTab) {
+      setInspectorWideOverride(prev => {
+        const next = !prev;
+        if (next && isNarrowViewport()) setSidebarOpen(false);
+        return next;
+      });
+      return;
+    }
+    setInspectorPrefOpen(prev => {
+      const next = !prev;
+      if (next && isNarrowViewport()) setSidebarOpen(false);
+      return next;
+    });
+  }, [isWideTab]);
+
+  const setInspectorTab = useCallback((tab: StageTabId) => {
+    setStageState(prev => selectStageTab(prev, tab));
+  }, []);
+
+  const revealStage = useCallback(() => {
+    if (isWideTab) setInspectorWideOverride(true);
+    else setInspectorPrefOpen(true);
     setInspectorFocusSeq(seq => seq + 1);
     if (isNarrowViewport()) setSidebarOpen(false);
+  }, [isWideTab]);
+
+  const openInspectorTab = useCallback((tab: StageTabId) => {
+    setStageState(prev => selectStageTab(prev, tab));
+    revealStage();
+  }, [revealStage]);
+
+  const openStageTab = useCallback((tab: DynamicStageTab) => {
+    setStageState(prev => openOrFocusStageTab(prev, tab));
+    revealStage();
+  }, [revealStage]);
+
+  const closeStageTab = useCallback((id: StageTabId) => {
+    setStageState(prev => closeStageTabState(prev, id));
+  }, []);
+
+  const setGalleryIndex = useCallback((id: StageTabId, nextIndex: number) => {
+    setStageState(prev => updateGalleryStageIndex(prev, id, nextIndex));
+  }, []);
+
+  const setStageWidth = useCallback((px: number) => {
+    const clamped = clampStageWidth(px, viewportWidth, sidebarOpen);
+    writeSavedStageWidth(clamped);
+    setStageState(prev => ({ ...prev, widthPx: clamped, expanded: false }));
+  }, [viewportWidth, sidebarOpen]);
+
+  const resetStageWidth = useCallback(() => {
+    const clamped = clampStageWidth(DEFAULT_STAGE_WIDTH, viewportWidth, sidebarOpen);
+    writeSavedStageWidth(clamped);
+    setStageState(prev => ({ ...prev, widthPx: clamped, expanded: false }));
+  }, [viewportWidth, sidebarOpen]);
+
+  const toggleStageExpanded = useCallback(() => {
+    setStageState(prev => ({ ...prev, expanded: !prev.expanded }));
   }, []);
 
   const openPendingInbox = useCallback(() => {
@@ -123,10 +179,9 @@ export function useOrcaWorkbenchLayout() {
 
   const closeMobileDrawers = useCallback(() => {
     setSidebarOpen(false);
-    setInspectorOpen(false);
+    setInspectorPrefOpen(false);
+    setInspectorWideOverride(false);
   }, []);
-
-  const activeTab = tabState.tabs.find(t => t.id === tabState.activeId) ?? MAIN_CHAT_TAB;
 
   return {
     tabs: tabState.tabs,
@@ -134,16 +189,16 @@ export function useOrcaWorkbenchLayout() {
     canBack: canStepBack(tabState),
     canForward: canStepForward(tabState),
     isNarrow,
+    viewportWidth,
+    isWideTab,
     sidebarOpen,
     inspectorOpen,
-    inspectorTab,
+    inspectorTab: stageState.activeId,
     inspectorFocusSeq,
-    splitOpen,
-    splitMode,
+    stageState,
+    effectiveStageWidthPx,
     setInspectorOpen,
     setInspectorTab,
-    setSplitMode,
-    setSplitOpen,
     openTab,
     selectTab,
     closeTab,
@@ -154,11 +209,15 @@ export function useOrcaWorkbenchLayout() {
     pruneRoleTabs,
     goBack,
     goForward,
-    openSplitPane,
     toggleSidebar,
     toggleInspector,
-    toggleSplit,
     openInspectorTab,
+    openStageTab,
+    closeStageTab,
+    setGalleryIndex,
+    setStageWidth,
+    resetStageWidth,
+    toggleStageExpanded,
     openPendingInbox,
     closeMobileDrawers,
   };

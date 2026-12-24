@@ -7,7 +7,7 @@ import type {
 } from "@pios/contracts";
 import { LOW_FREQ_ADMIN_TTL_MS } from "./host-sync-coalescer.ts";
 import { ConsoleApiError, type CommandErrorContext } from "./ipc-errors.ts";
-import { isSafeServiceAddress } from "./tools-admin-format.ts";
+import { isSafeServiceAddress } from "./service-address.ts";
 import type { ConsoleProjection } from "./types.ts";
 
 export type CallBusinessFn = <C extends BusinessCommand>(

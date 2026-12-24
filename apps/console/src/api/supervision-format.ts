@@ -7,7 +7,9 @@ import {
   compareResolvedIncidents, extractClosedApprovals, extractCompletedTreeResolvedIncidents,
   isAutoClosedIncident, mergeResolvedIncidents,
 } from "./supervision-history.ts";
-import { isActiveSupervisionIncident } from "./supervision-types.ts";
+import {
+  getEffectiveTaskOwnerRoleId, isActiveSupervisionIncident, isTaskReassigned,
+} from "./supervision-types.ts";
 import type {
   AggregatedSupervision, ClosedApprovalRecord, EffectiveTaskOwner, FormattedHeartbeat, FormattedIncident,
   HeartbeatTone, IncidentLevel, MissionSupervisionSummary, RoleNameLookup, RoleSupervisionItem,
@@ -15,7 +17,9 @@ import type {
 } from "./supervision-types.ts";
 
 export { extractClosedApprovals };
-export { isActiveSupervisionIncident } from "./supervision-types.ts";
+export {
+  getEffectiveTaskOwnerRoleId, isActiveSupervisionIncident, isTaskReassigned, pickEffectiveTaskForRole,
+} from "./supervision-types.ts";
 export type {
   AggregatedSupervision, ClosedApprovalRecord, EffectiveTaskOwner, FormattedHeartbeat, FormattedIncident,
   HeartbeatTone, IncidentLevel, MissionSupervisionSummary, RoleNameLookup, RoleSupervisionItem,
@@ -140,20 +144,6 @@ export function formatTaskStateLabel(state: Task["state"]): string {
   return TASK_STATE_LABELS[state];
 }
 
-export function getEffectiveTaskOwnerRoleId(task: TaskOwnerLike): RoleId {
-  if (typeof task.effectiveOwnerRoleId === "string" && task.effectiveOwnerRoleId.trim()) {
-    return task.effectiveOwnerRoleId;
-  }
-  if (task.reassignment?.roleId) {
-    return task.reassignment.roleId;
-  }
-  return task.ownerRoleId;
-}
-
-export function isTaskReassigned(task: TaskOwnerLike): boolean {
-  return Boolean(task.reassignment) || getEffectiveTaskOwnerRoleId(task) !== task.ownerRoleId;
-}
-
 export function resolveEffectiveTaskOwner(
   task: TaskOwnerLike,
   roleNames: RoleNameLookup,
@@ -173,23 +163,6 @@ export function resolveEffectiveTaskOwner(
     reassignmentNote,
     reassignedAt,
   };
-}
-
-export function pickEffectiveTaskForRole(
-  tasks: readonly Task[],
-  roleId: RoleId,
-): Task | undefined {
-  let best: Task | undefined;
-  let bestRank = Number.POSITIVE_INFINITY;
-  for (const task of tasks) {
-    if (getEffectiveTaskOwnerRoleId(task) !== roleId) continue;
-    const rank = TASK_STATE_PRIORITY[task.state];
-    if (rank < bestRank) {
-      best = task;
-      bestRank = rank;
-    }
-  }
-  return best;
 }
 
 function heartbeatToneForPhase(phase: RunPhase): HeartbeatTone {

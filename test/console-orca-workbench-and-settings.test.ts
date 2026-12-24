@@ -58,10 +58,10 @@ import { CHANNEL_CATALOG } from "/src/api/catalog.ts";
 import { ModelPickerPopover, sanitizeModelPick as sanitizePickFn } from "/src/components/ModelPickerPopover.tsx";
 import { OrcaInspector } from "/src/components/OrcaInspector.tsx";
 import { OrcaSidebar } from "/src/components/OrcaSidebar.tsx";
-import { OrcaSplitDiffPane } from "/src/components/OrcaSplitDiffPane.tsx";
 import { OrcaTopBar } from "/src/components/OrcaTopBar.tsx";
 import { SettingsChatRoutesCard } from "/src/components/SettingsChatRoutesCard.tsx";
 import { SettingsWorkbench } from "/src/components/SettingsWorkbench.tsx";
+import { StageDocumentTab } from "/src/components/StageDocumentTab.tsx";
 
 const noopAsync = async () => false;
 const demoProj = createDefaultDemoProjection();
@@ -131,10 +131,10 @@ const piSettings = {
 export const renderTopBar = (tabs, activeTabId) =>
   renderToStaticMarkup(createElement(OrcaTopBar, {
     isDemo: false, tabs, activeTabId, canBack: false, canForward: false,
-    sidebarOpen: true, splitOpen: false, inspectorOpen: true, pendingCount: 1, awaitingTakeoverCount: 0,
+    sidebarOpen: true, inspectorOpen: true, pendingCount: 1, awaitingTakeoverCount: 0,
     onToggleSidebar: () => {}, onBack: () => {}, onForward: () => {}, onSelectTab: () => {}, onCloseTab: () => {},
     onOpenBrain: () => {}, onOpenCreateDept: () => {}, onOpenAutomation: () => {}, onOpenGrowth: () => {},
-    onOpenFiles: () => {}, onToggleSplit: () => {}, onToggleInspector: () => {},
+    onOpenFiles: () => {}, onToggleInspector: () => {},
   }));
 
 export const renderSidebar = (cliStatus) =>
@@ -191,13 +191,27 @@ export const renderSplitDiff = (selectedArtifactId, opts = {}) => {
       }],
     }
     : demoProj;
-  return renderToStaticMarkup(createElement(OrcaSplitDiffPane, {
-    isDemo: true, data: proj, mode: "artifact", selectedArtifactId, selectedImportId: null,
-    showDiff: false, busyKey: null, feedbackDisabled: Boolean(opts.feedbackDisabled),
-    onSelectArtifact: () => {}, onSelectImport: () => {}, onToggleDiff: () => {},
-    onClose: () => {}, onOpenRevise: () => {}, onExport: () => {},
-    onReadArtifact: async () => null, onDiffArtifact: async () => null, onReadImport: async () => null,
-    onRemoveImport: noopAsync, onSendFeedback: async () => true,
+  return renderToStaticMarkup(createElement(StageDocumentTab, {
+    isDemo: true,
+    data: proj,
+    mode: opts.importOnly ? "import" : "artifact",
+    artifactId: selectedArtifactId,
+    importId: opts.importOnly ? "imp-1" : null,
+    onClose: () => {},
+    actions: {
+      showDiff: false,
+      busyKey: null,
+      feedbackDisabled: Boolean(opts.feedbackDisabled),
+      onSelectArtifact: () => {},
+      onToggleDiff: () => {},
+      onOpenRevise: () => {},
+      onExport: () => {},
+      onReadArtifact: async () => null,
+      onDiffArtifact: async () => null,
+      onReadImport: async () => null,
+      onRemoveImport: noopAsync,
+      onSendFeedback: async () => true,
+    },
   }));
 };
 
@@ -295,8 +309,9 @@ test("Zero-duplication Orca shell: single sidebar without 46px rail, no duplicat
   const topHtml = api.renderTopBar(init.tabs, init.activeId);
   assert.match(topHtml, /data-orca-topbar="true"/);
   assert.match(topHtml, /派司 · 主对话/);
-  assert.match(topHtml, /并排对照/);
-  assert.match(topHtml, /检视/);
+  assert.match(topHtml, /id="btn-toggle-inspector"/);
+  assert.match(topHtml, /工作台/);
+  assert.doesNotMatch(topHtml, /id="btn-toggle-split"|并排对照/, "top bar must remove duplicate split-pane toggle");
   assert.doesNotMatch(topHtml, /完全权限/, "top bar must not show duplicate static Full Access pill");
 
   const sideDisconnected = api.renderSidebar(null);
@@ -309,6 +324,7 @@ test("Zero-duplication Orca shell: single sidebar without 46px rail, no duplicat
     takenOver: false, hasData: false, error: null, detail: "",
   });
   assert.match(inspHtml, /data-orca-inspector="true"/);
+  assert.match(inspHtml, /data-inspector-tab="browser"/);
   assert.match(inspHtml, /data-inspector-tab="desktop"/);
   assert.match(inspHtml, /助理电脑/);
   assert.equal(classifyDesktopDot({ state: "ready", runtime: "OrbStack", version: "1", operation: null, progress: null, takenOver: false, hasData: false, error: null, detail: "" }, false), "ok");
@@ -316,8 +332,8 @@ test("Zero-duplication Orca shell: single sidebar without 46px rail, no duplicat
   assert.equal(classifyDesktopDot(null, false), "muted");
 
   const splitHtml = api.renderSplitDiff(null);
-  assert.match(splitHtml, /data-orca-split-pane="true"/);
-  assert.doesNotMatch(splitHtml, /验收通过|确认验收|打回/, "split deliverable showcase must never render blocking owner acceptance buttons");
+  assert.match(splitHtml, /data-stage-document-tab="true"/);
+  assert.doesNotMatch(splitHtml, /验收通过|确认验收|打回/, "stage deliverable showcase must never render blocking owner acceptance buttons");
 });
 
 test("summarizeCliQuotaForSidebar extracts real CLI buckets honestly and never fabricates numbers", () => {
@@ -482,10 +498,10 @@ test("P1 regressions: tab history deduplication, missing-role pruning, and brows
 });
 
 test("P1 regressions: import-only split fallback, archived config lock, sanitizeModelPick, chatRoutes guard & Enter guard", () => {
-  // 1. Import-only split view renders imported file preview instead of empty notice
+  // 1. Import-only stage document view renders imported file preview instead of empty notice
   const importSplitHtml = api.renderSplitDiff(null, { importOnly: true });
   assert.match(importSplitHtml, /需求说明\.md/);
-  assert.doesNotMatch(importSplitHtml, /目前还没有交付成品或导入文件/);
+  assert.doesNotMatch(importSplitHtml, /暂无可预览的文件/);
 
   // 2. Feedback bar disabled when feedbackDisabled=true
   const disabledSplitHtml = api.renderSplitDiff(null, { importOnly: true, feedbackDisabled: true });

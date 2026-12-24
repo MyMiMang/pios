@@ -1,4 +1,5 @@
 import type { CompanyStore } from "../../packages/company/src/index.ts";
+import { memoryRecallKey } from "../../packages/company/src/memory-query.ts";
 import {
   normalizeMemoryText, type DepartmentMemoryView, type InboxMessage, type MemorySearch, type MemoryView,
   type RoleVersion, type Run, type RunId, type SegmentId,
@@ -6,7 +7,10 @@ import {
 import { isAsyncFollowup } from "./async-followup.ts";
 import { redactTraceText, type ToolTraceEmitter } from "./tool-trace.ts";
 
-type RecalledEntry = MemoryView | DepartmentMemoryView;
+export type RecalledEntry = MemoryView | DepartmentMemoryView;
+const recallLimit = 6;
+// The run search can reserve half for the group. Leave the shared side room for 30 brief rows plus recall.
+export const recallCandidateLimit = 2 * (30 + recallLimit);
 export type RecalledMemoryNote = Readonly<{ title: string; content: string; scope: RecalledEntry["scope"]["layer"] }>;
 type MemorySearchService = { search(request: MemorySearch & { runId: RunId }, signal: AbortSignal,
   options: { localOnly: boolean }): Promise<readonly RecalledEntry[]> };
@@ -31,8 +35,8 @@ function recallQuery(run: Run, message: InboxMessage | null, store?: Pick<Compan
   return run.target.kind === "mission" && store ? store.getMission(run.target.missionId).goal : "";
 }
 
-export async function autoRecallMemory(learning: MemorySearchService, run: Run,
-  message: InboxMessage | null, signal: AbortSignal, store?: Pick<CompanyStore, "getTask" | "getMission">): Promise<readonly RecalledMemoryNote[]> {
+export async function recallMemoryCandidates(learning: MemorySearchService, run: Run, message: InboxMessage | null,
+  signal: AbortSignal, store?: Pick<CompanyStore, "getTask" | "getMission">, limit = recallLimit): Promise<readonly RecalledEntry[]> {
   if (message?.ephemeral || signal.aborted) return [];
   const recallSignal = AbortSignal.any([signal, AbortSignal.timeout(1200)]);
   let abort = () => {};
@@ -45,26 +49,39 @@ export async function autoRecallMemory(learning: MemorySearchService, run: Run,
       recallSignal.addEventListener("abort", abort, { once: true });
     });
     const hits = await Promise.race([
-      ended, learning.search({ kind: "memory.search", query, runId: run.id, limit: 6 }, recallSignal, { localOnly: true }),
+      ended, learning.search({ kind: "memory.search", query, runId: run.id, limit }, recallSignal, { localOnly: true }),
     ]);
-    if (recallSignal.aborted) return [];
-    const notes: RecalledMemoryNote[] = [];
-    let remaining = 1800;
-    for (const hit of hits.slice(0, 6)) {
-      const scope = hit.scope.layer;
-      const title = safeLine(hit.title).slice(0, Math.min(120, remaining - scope.length - 1));
-      const content = safeLine(hit.content).slice(0, Math.min(260, remaining - title.length - scope.length));
-      if (!content) continue;
-      notes.push(Object.freeze({ title, content, scope }));
-      remaining -= title.length + content.length + scope.length;
-      if (remaining < 12) break;
-    }
-    return Object.freeze(notes);
+    return recallSignal.aborted ? [] : hits.slice(0, limit);
   } catch {
     return [];
   } finally {
     recallSignal.removeEventListener("abort", abort);
   }
+}
+
+export function formatRecalledMemory(hits: readonly RecalledEntry[], excluded?: ReadonlySet<string>): readonly RecalledMemoryNote[] {
+  const visible = excluded?.size ? hits.filter(hit => !excluded.has(memoryRecallKey(hit))) : hits;
+  const group = visible.filter(hit => hit.scope.layer === "department");
+  const shared = visible.filter(hit => hit.scope.layer !== "department");
+  const sharedCount = Math.min(shared.length, Math.max(Math.floor(recallLimit / 2), recallLimit - group.length));
+  const notes: RecalledMemoryNote[] = [];
+  let remaining = 1800;
+  for (const hit of [...shared.slice(0, sharedCount), ...group.slice(0, recallLimit - sharedCount)]) {
+    const scope = hit.scope.layer;
+    const title = safeLine(hit.title).slice(0, Math.min(120, remaining - scope.length - 1));
+    const content = safeLine(hit.content).slice(0, Math.min(260, remaining - title.length - scope.length));
+    if (!content) continue;
+    notes.push(Object.freeze({ title, content, scope }));
+    remaining -= title.length + content.length + scope.length;
+    if (remaining < 12) break;
+  }
+  return Object.freeze(notes);
+}
+
+export async function autoRecallMemory(learning: MemorySearchService, run: Run, message: InboxMessage | null,
+  signal: AbortSignal, store?: Pick<CompanyStore, "getTask" | "getMission">, excluded?: ReadonlySet<string>) {
+  return formatRecalledMemory(await recallMemoryCandidates(learning, run, message, signal, store,
+    excluded?.size ? recallCandidateLimit : recallLimit), excluded);
 }
 
 export function otherLaneContext(store: Pick<CompanyStore, "chatHistory">, role: RoleVersion, message: InboxMessage) {

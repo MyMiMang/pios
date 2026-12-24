@@ -260,7 +260,20 @@ test("3-6. 跨话题进度板、浏览器接管横幅、侧栏文件搜索、改
   assert.match(inspHtml, /data-global-mission-peek="m-other-topic"/);
   assert.match(inspHtml, /data-global-mission-files="m-done-1"/);
   assert.doesNotMatch(inspHtml, /已顺利完成，最终成品已放到「文件」里|当前有 \d+ 个执行步骤正在推进中/);
-  assert.match(api.renderSidebar(data), /data-sidebar-global-mission="m-other-topic"/);
+  // Idle non-running cross-topic mission is kept out of the sidebar to prevent clutter; truly running missions stay visible.
+  assert.doesNotMatch(api.renderSidebar(data), /data-sidebar-global-mission="m-other-topic"/);
+  const activeRunForSidebar: Run = {
+    id: "r-side-active" as RunId, target: { kind: "task", taskId: "t-2" as TaskId }, targetRev: 1,
+    missionId: "m-other-topic" as MissionId, missionEpoch: 1, roleId: SP_ID, roleVersionId: sp.profileHead,
+    attempt: 1, execSessionId: "s-side" as Id<"session">, workspace: "w-side" as Id<"workspace">,
+    modelSnapshot: PICK, state: "running", checkpoint: null, pendingUnknownEffects: [],
+    reconciliation: null, failureKey: null, consecutiveFailures: 0, createdAt: 4000,
+  };
+  const runningSidebarData: ConsoleProjection = {
+    ...data,
+    snapshot: { ...data.snapshot, running: [activeRunForSidebar] },
+  };
+  assert.match(api.renderSidebar(runningSidebarData), /data-sidebar-global-mission="m-other-topic"/);
 
   const chatHtml = api.renderChatView(data);
   assert.match(chatHtml, /data-chat-takeover-banner="true"/);

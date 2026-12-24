@@ -154,6 +154,7 @@ interface AttachmentVideoCardProps {
   readonly item: ImportedFileRef;
   readonly transport: ChatMediaTransport | null;
   readonly initialFailed?: boolean | undefined;
+  readonly expandLabel?: string | undefined;
   readonly onExpand: (loadedUrl: string | null) => void;
 }
 
@@ -161,6 +162,7 @@ export function AttachmentVideoCard({
   item,
   transport,
   initialFailed = false,
+  expandLabel = "放大播放",
   onExpand,
 }: AttachmentVideoCardProps) {
   const cardRef = useRef<HTMLDivElement | null>(null);
@@ -217,7 +219,7 @@ export function AttachmentVideoCard({
             data-att-video-expand={item.id}
             onClick={() => onExpand(url)}
           >
-            放大播放
+            {expandLabel}
           </button>
         )}
       </div>
@@ -238,7 +240,7 @@ export function ChatAttachmentGallery({
   defaultExpanded = false,
   onPreviewImport,
 }: ChatAttachmentGalleryProps) {
-  const { mediaTransport, onPreviewImport: ctxPreviewImport } = useChatMedia();
+  const { mediaTransport, onPreviewImport: ctxPreviewImport, onOpenMediaInStage } = useChatMedia();
   const handlePreview = onPreviewImport ?? ctxPreviewImport;
   const [expandedImages, setExpandedImages] = useState(defaultExpanded);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
@@ -257,12 +259,37 @@ export function ChatAttachmentGallery({
     [partitioned.images, partitioned.videos, knownUrls],
   );
 
-  const openLightboxAt = useCallback((index: number, refId: string, loadedUrl: string | null) => {
-    if (loadedUrl) {
-      setKnownUrls(prev => (prev[refId] === loadedUrl ? prev : { ...prev, [refId]: loadedUrl }));
-    }
-    setLightboxIndex(index);
+  const rememberUrl = useCallback((refId: string, loadedUrl: string | null) => {
+    if (!loadedUrl) return;
+    setKnownUrls(prev => (prev[refId] === loadedUrl ? prev : { ...prev, [refId]: loadedUrl }));
   }, []);
+
+  const openImagePreview = useCallback((idx: number, img: ImportedFileRef, loadedUrl: string | null) => {
+    rememberUrl(img.id, loadedUrl);
+    if (onOpenMediaInStage) {
+      const items = partitioned.images.map(ref => ({
+        ref,
+        url: ref.id === img.id ? (loadedUrl ?? knownUrls[ref.id]) : knownUrls[ref.id],
+      }));
+      onOpenMediaInStage({
+        kind: "image",
+        activeRef: img,
+        items,
+        groupKey: partitioned.images.map(item => item.id).slice(0, 6).join(","),
+      });
+      return;
+    }
+    setLightboxIndex(idx);
+  }, [rememberUrl, onOpenMediaInStage, partitioned.images, knownUrls]);
+
+  const openVideoPreview = useCallback((idx: number, vid: ImportedFileRef, loadedUrl: string | null) => {
+    rememberUrl(vid.id, loadedUrl);
+    if (onOpenMediaInStage) {
+      onOpenMediaInStage({ kind: "video", ref: vid, url: loadedUrl ?? knownUrls[vid.id] });
+      return;
+    }
+    setLightboxIndex(partitioned.images.length + idx);
+  }, [rememberUrl, onOpenMediaInStage, knownUrls, partitioned.images.length]);
 
   if (!importedFiles || importedFiles.length === 0) {
     if (!importedFileNames || importedFileNames.length === 0) return null;
@@ -296,7 +323,7 @@ export function ChatAttachmentGallery({
                 item={img}
                 transport={mediaTransport}
                 overflowBadge={hiddenCount > 0 && idx === visibleImages.length - 1 ? hiddenCount : undefined}
-                onOpen={loadedUrl => openLightboxAt(idx, img.id, loadedUrl)}
+                onOpen={loadedUrl => openImagePreview(idx, img, loadedUrl)}
               />
             ))}
           </div>
@@ -322,7 +349,8 @@ export function ChatAttachmentGallery({
               key={`${vid.id}-${idx}`}
               item={vid}
               transport={mediaTransport}
-              onExpand={loadedUrl => openLightboxAt(partitioned.images.length + idx, vid.id, loadedUrl)}
+              expandLabel={onOpenMediaInStage ? "右侧播放" : "放大播放"}
+              onExpand={loadedUrl => openVideoPreview(idx, vid, loadedUrl)}
             />
           ))}
         </div>

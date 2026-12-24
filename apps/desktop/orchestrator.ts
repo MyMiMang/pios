@@ -14,13 +14,13 @@ import type {
 } from "../../packages/pi-adapter/src/index.ts";
 import { createLearning } from "./learning.ts";
 import { isAsyncFollowup, submitAsyncFollowup } from "./async-followup.ts";
-import { captureChatMemory, captureMissionMemory, deferMemory } from "./auto-memory.ts";
+import { captureChatMemory, captureMissionMemory, deferMemory, distillExperienceFromEvidence } from "./auto-memory.ts";
 import { createBrainSupplements, isAttachmentPlaceholder, isBrainSupplement } from "./brain-supplement.ts";
 import { briefing } from "./brief.ts";
 import type { AssistantVaultService } from "./assistant-vault.ts";
 import type { ChatApprovals } from "./chat-approvals.ts";
 import type { ChatToolsService } from "./chat-tools.ts";
-import { autoRecallMemory, chatHistoryKey, createTurnHandoff } from "./context-memory.ts";
+import { chatHistoryKey, createTurnHandoff, recallCandidateLimit, recallMemoryCandidates } from "./context-memory.ts";
 import { publishMissionProgress } from "./coordination-commands.ts";
 import { attemptFailover, auditedProjectTool } from "./dispatch.ts";
 import { checkAttempt, createGateway, type ActiveAttempt } from "./gateway.ts";
@@ -293,7 +293,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
         ...(piServices.vault ? { vault: piServices.vault } : {}),
         tools: specs, supportsImageInput: caps.supportsImageInput, supplements: supplements?.entries ?? [],
         retryBriefAddon: selfHeal.buildRetryBriefAddon(r),
-        recalledMemories: followup ? [] : await autoRecallMemory(memorySearch, r, chat, live.controller.signal, store),
+        recallCandidates: followup ? [] : await recallMemoryCandidates(memorySearch, r, chat, live.controller.signal, store, recallCandidateLimit),
         ...(chat && chatLane !== "brain" && role.kind === "executive" && !oneShot ? { activeBrainTask: brainSupplements.summary(chat.segmentId) } : {}),
       });
       const threadKey = ephemeral || followup ? null : chat ? chatHistoryKey(role, chat)
@@ -350,7 +350,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
               if ((decision.type === "complete" || decision.type === "complete_direct") && output.messageId && r.missionId) {
                 const missionId = r.missionId;
                 released(missionId);
-                deferMemory(() => closing, () => captureMissionMemory(store, missionId, decision.result, result.text));
+                deferMemory(() => closing, () => captureMissionMemory(store, missionId, decision.result, result.text, invalidate));
               }
               if (chat && !ephemeral && !followup && piServices.sessions) {
                 const cwd = piServices.workspace?.resolvedDir();
@@ -582,6 +582,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
   for (const id of recovered.queued) queue.add(id);
   for (const id of recovered.missions) scheduleRoot(id);
   if (queue.size) wake();
+  void whenIdle().then(() => deferMemory(() => closing, () => distillExperienceFromEvidence(store, invalidate))).catch(() => {});
   return Object.freeze({
     runHeartbeat: supervisor.toolHeartbeat, submitMessage, wakeAfterAsyncWork, requestRevision, pauseMission, resumeMission, restoreMission,
     cancelMission: (id: MissionId, epoch: number) => { const root = store.cancelMission(id, epoch); selfHeal.cancelForMission(id); released(id); progress(id); return root; },

@@ -7,7 +7,7 @@ import { findSupersededTaskIds, reconcileSupersededTasks } from "./superseded.ts
 import { chatRoutes, setChatRoutes } from "./chat-routes.ts";
 import { chatTargets, chatHistory } from "./chat-directory.ts";
 import { listDiagnoses, reviewDiagnosis, submitDiagnosis } from "./diagnoses.ts";
-import { departmentMemoryScope, listDepartmentMemories, rememberDepartmentMemory,
+import { consolidateDepartmentMemories, departmentMemoryScope, listDepartmentMemories, rememberDepartmentMemory,
   revokeDepartmentMemory, searchDepartmentMemories } from "./department-memory.ts";
 import { ownerCancelTask, ownerResolveIncident, ownerRetryTask, ownerSwitchModelAndRetry } from "./owner-supervision.ts";
 import { routeStanding } from "./route-standing.ts";
@@ -24,7 +24,7 @@ import { learningLedger } from "./learning-ledger.ts";
 import { expireTrials } from "./trials.ts";
 import { hasRunningInSegment, hasSegment, receive, selectSegment, submitMessage, turnPage } from "./inbox.ts";
 import { all, find, read, requireThat, str, write, type Ledger } from "./ledger.ts";
-import { rememberCompanyMemory } from "./memory.ts";
+import { consolidateCompanyMemories, rememberCompanyMemory } from "./memory.ts";
 import {
   archiveDepartment, configureExecutive, initializeCompany, publishRoleVersion, retireRole, setAllowedModels,
   ownerCreateDepartment, ownerUpdateDepartment, ownerHireRole, ownerUpdateRole, ownerRetireRole, ownerArchiveDepartment,
@@ -96,6 +96,8 @@ export function services(base: Ledger) {
     listActiveDepartmentIds: query(ledger => all(ledger, `SELECT id FROM departments WHERE company_id=? AND lifecycle!='archived'
       ORDER BY rowid`, company(ledger).id).map(row => str<DepartmentId>(row, "id"))),
     rememberCompanyMemory: command(rememberCompanyMemory),
+    consolidateCompanyMemories: command(consolidateCompanyMemories),
+    consolidateDepartmentMemories: command(consolidateDepartmentMemories),
     onCommit(ready: () => void) {
       listeners.add(ready);
       return () => { listeners.delete(ready); };

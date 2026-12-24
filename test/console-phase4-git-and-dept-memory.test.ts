@@ -27,6 +27,7 @@ interface Wave2HarnessApi {
     readonly initialConfirmRevokeId?: MemoryId | null;
   }) => string;
   readonly renderSettingsMemoryPanel: (departments: readonly DepartmentView[]) => string;
+  readonly renderGrowthDeptMemoryTab: (departments: readonly DepartmentView[]) => string;
   readonly verifyHostTransportCalls: () => Promise<{
     readonly commands: readonly Readonly<Record<string, unknown>>[];
     readonly demoCycle: { readonly initialMerged: boolean; readonly diffFiles: number; readonly afterMerge: boolean; readonly afterRollback: boolean };
@@ -43,6 +44,7 @@ import { createHostTransport } from "/src/api/client.ts";
 import { createDemoCoordination } from "/src/api/coordination-client.ts";
 import { createDefaultDemoProjection } from "/src/api/demo-data.ts";
 import { DepartmentMemoryCard } from "/src/components/DepartmentMemoryCard.tsx";
+import { GrowthView } from "/src/components/GrowthView.tsx";
 import { SettingsMemoryPanel } from "/src/components/SettingsMemoryPanel.tsx";
 import { WorktreeGitPanel } from "/src/components/WorktreeGitPanel.tsx";
 
@@ -65,10 +67,30 @@ export const renderSettingsMemoryPanel = (departments) => renderToStaticMarkup(c
   settings: { agyActive: "", agyAccounts: [], proxyOn: false, proxyText: "", builtinBrowser: true, assistantDesktop: false, hostControl: false, askBeforeOutbound: true, askBeforeEditFile: true, deptMemoryOn: true, sharedExpOn: true },
   privateScopes: [], memorySyncSeq: 0, memoryBusyId: null,
   hindsight: { status: null, pending: null, error: "", refresh: async () => {}, handleChanged: async () => {}, configure: async () => false, install: async () => {}, cancel: async () => {}, start: async () => {}, stop: async () => {}, rebuild: async () => {} },
-  proxies: [], allowedModels: [], departments,
+  proxies: [], allowedModels: [], departments, globalMemoryCount: 3, onOpenMemoryHub: noop,
   onToggleSetting: noop, onSearchMemory: noopNull, onPromoteMemory: noopBool, onRevokeMemory: noopBool,
   onListDepartmentMemories: noopNull, onRevokeDepartmentMemory: noopBool,
 }));
+
+export const renderGrowthDeptMemoryTab = (departments) => {
+  const proj = createDefaultDemoProjection();
+  return renderToStaticMarkup(createElement(GrowthView, {
+    isDemo: false,
+    data: { ...proj, snapshot: { ...proj.snapshot, departments } },
+    departments,
+    memorySyncSeq: 0,
+    initialTab: "departments",
+    hostLearning: {
+      ruleBusyId: null, proposalBusyId: null, saveRule: noopBool, toggleHostRule: async () => {},
+      revokeHostMemory: noopBool, verifyProposal: async () => {}, startProposalTrial: noopBool,
+      adoptProposal: async () => {}, revertProposal: async () => {}, dismissProposal: async () => {},
+    },
+    phase3: { evolutionEffects: [], reflectBusy: false, refreshEvolutionEffects: async () => [], runEvolutionReflect: async () => {} },
+    onListDepartmentMemories: noopNull,
+    onRevokeDepartmentMemory: noopBool,
+    onSetLearningStatus: noop, onTestLearning: noop, onAddRule: noop, onToggleRule: noop, onDeleteRule: noop,
+  }));
+};
 
 export async function verifyHostTransportCalls() {
   const commands = [];
@@ -203,8 +225,13 @@ test("2. DepartmentMemoryCard 小组筛选芯片、3 种来源中文标签、空
   assert.match(listHtml, /确认撤销/);
 
   const settingsHtml = api.renderSettingsMemoryPanel(depts);
-  assert.match(settingsHtml, /data-host-memory-search="true"/);
-  assert.match(settingsHtml, /data-dept-memory-panel="true"/);
+  assert.match(settingsHtml, /data-memory-hub-banner="true"/);
+  assert.match(settingsHtml, /data-open-memory-hub="true"/);
+  assert.doesNotMatch(settingsHtml, /data-host-memory-search="true"|data-dept-memory-panel="true"/);
+
+  const hubDeptHtml = api.renderGrowthDeptMemoryTab(depts);
+  assert.match(hubDeptHtml, /data-memory-hub="true"/);
+  assert.match(hubDeptHtml, /data-dept-memory-panel="true"/);
 });
 
 test("3. Host transport 接线 worktree.* 与 memory.department.* 及重连刷新接线", async () => {

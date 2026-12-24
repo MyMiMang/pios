@@ -30,8 +30,8 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
   { id: "skills", title: "技能库（SKILL.md 导入与发布）", pathLabel: "技能与模板 › 技能库", keywords: "技能 skill skill.md zip 导入 文件夹 目录", tab: "skills", skillsSubTab: "skills" },
   { id: "prompts", title: "提示词快捷模板（/ 调用）", pathLabel: "技能与模板 › 提示词模板", keywords: "提示词 模板 prompt 快捷 / 斜杠", tab: "skills", skillsSubTab: "prompts" },
   { id: "hindsight", title: "Hindsight 1.3.0 语义记忆引擎", pathLabel: "记忆与数据 › 语义记忆引擎", keywords: "hindsight 记忆引擎 语义 向量 安装 启动", tab: "memory" },
-  { id: "memory-search", title: "记忆搜索、私有隔离与脱敏共享", pathLabel: "记忆与数据 › 记忆搜索", keywords: "记忆 搜索 检索 私有 隔离 脱敏 共享 撤销 规矩", tab: "memory" },
-  { id: "dept-memory", title: "专属小组长期记忆与撤销", pathLabel: "记忆与数据 › 专属小组长期记忆", keywords: "小组 长期记忆 专属 沉淀 召回 撤销 部门记忆", tab: "memory" },
+  { id: "memory-search", title: "记忆与成长中心入口与三层隔离存储", pathLabel: "记忆与数据 › 记忆与成长入口", keywords: "记忆 成长 搜索 检索 私有 隔离 脱敏 共享 撤销 规矩", tab: "memory" },
+  { id: "dept-memory", title: "专属小组长期记忆与归档恢复", pathLabel: "记忆与数据 › 归档与小组记忆", keywords: "小组 长期记忆 专属 沉淀 召回 撤销 归档 恢复 部门记忆", tab: "memory" },
   { id: "about", title: "关于 PiOS、版本号与独立物理隔离", pathLabel: "关于 PiOS", keywords: "关于 版本 物理隔离 开源 更新 pios", tab: "about" },
 ];
 

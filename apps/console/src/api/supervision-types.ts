@@ -132,6 +132,47 @@ export interface AggregatedSupervision {
   readonly resolvedIncidents: readonly FormattedIncident[];
 }
 
+const TASK_STATE_PRIORITY: Readonly<Record<Task["state"], number>> = {
+  running: 0,
+  review: 1,
+  returned: 2,
+  queued: 3,
+  failed: 4,
+  passed: 5,
+  cancelled: 6,
+};
+
+export function getEffectiveTaskOwnerRoleId(task: TaskOwnerLike): RoleId {
+  if (typeof task.effectiveOwnerRoleId === "string" && task.effectiveOwnerRoleId.trim()) {
+    return task.effectiveOwnerRoleId;
+  }
+  if (task.reassignment?.roleId) {
+    return task.reassignment.roleId;
+  }
+  return task.ownerRoleId;
+}
+
+export function isTaskReassigned(task: TaskOwnerLike): boolean {
+  return Boolean(task.reassignment) || getEffectiveTaskOwnerRoleId(task) !== task.ownerRoleId;
+}
+
+export function pickEffectiveTaskForRole(
+  tasks: readonly Task[],
+  roleId: RoleId,
+): Task | undefined {
+  let best: Task | undefined;
+  let bestRank = Number.POSITIVE_INFINITY;
+  for (const task of tasks) {
+    if (getEffectiveTaskOwnerRoleId(task) !== roleId) continue;
+    const rank = TASK_STATE_PRIORITY[task.state];
+    if (rank < bestRank) {
+      best = task;
+      bestRank = rank;
+    }
+  }
+  return best;
+}
+
 export function isActiveSupervisionIncident(
   inc: IncidentRecord,
   state: MissionTree["root"]["controlState"],
@@ -139,4 +180,20 @@ export function isActiveSupervisionIncident(
 ): boolean {
   return inc.state !== "resolved" && state !== "completed" && state !== "cancelled"
     && (inc.kind === "unknown_effects" || (taskState !== "passed" && taskState !== "cancelled"));
+}
+
+export function countOwnerEscalatedIncidents(
+  missionTrees: Readonly<Record<string, MissionTree>>,
+): number {
+  let count = 0;
+  for (const tree of Object.values(missionTrees)) {
+    const taskStateById = new Map<TaskId, Task["state"]>();
+    for (const t of tree.tasks) taskStateById.set(t.id, t.state);
+    for (const inc of tree.incidents ?? []) {
+      if (inc.escalatedTo !== "owner") continue;
+      const taskState = inc.taskId ? taskStateById.get(inc.taskId) : undefined;
+      if (isActiveSupervisionIncident(inc, tree.root.controlState, taskState)) count += 1;
+    }
+  }
+  return count;
 }

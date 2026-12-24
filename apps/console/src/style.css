@@ -22,6 +22,7 @@
 @import "./styles/motion-and-trace.css";
 @import "./styles/orca-shell.css";
 @import "./styles/orca-inspector.css";
+@import "./styles/orca-stage.css";
 @import "./styles/orca-picker.css";
 @import "./styles/orca-settings.css";
 @import "./styles/orca-supervision.css";

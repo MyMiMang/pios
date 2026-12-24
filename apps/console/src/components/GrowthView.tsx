@@ -1,12 +1,18 @@
-import { isImeEvent } from "../utils/ime.ts";
-import { useEffect, useMemo, useState } from "react";
-import type { CompanyKind, Diagnosis, MemoryId, ProposalId, ProposalInput } from "@pios/contracts";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import type {
+  CompanyKind, DepartmentId, DepartmentMemoryView, DepartmentView, Diagnosis, MemoryId,
+  MemoryPartition, MemoryView, PrivateScope, ProposalId, ProposalInput,
+} from "@pios/contracts";
 import { buildRoleNameMap } from "../api/supervision-format.ts";
 import type { ConsoleProjection, GrowthLearning } from "../api/types.ts";
 import type { Phase3Actions } from "../state/usePhase3Actions.ts";
+import { DepartmentMemoryCard } from "./DepartmentMemoryCard.tsx";
 import { GrowthDiagnosisList } from "./GrowthDiagnosisList.tsx";
 import { GrowthEvolutionColumn } from "./GrowthEvolutionColumn.tsx";
-import { GrowthRulesColumn } from "./GrowthRulesColumn.tsx";
+import { MemoryGlobalSection } from "./MemoryGlobalSection.tsx";
+import { MemorySharedSection } from "./MemorySharedSection.tsx";
+
+export type MemoryHubTab = "global" | "departments" | "shared" | "review";
 
 export interface HostGrowthHandlers {
   readonly ruleBusyId: string | null;
@@ -20,7 +26,7 @@ export interface HostGrowthHandlers {
   }) => Promise<boolean>;
   readonly toggleHostRule: (id: MemoryId, expectedRev: number, enabled: boolean) => Promise<void>;
   readonly revokeHostMemory: (id: MemoryId, expectedRev: number, isPrivateSource?: boolean) => Promise<boolean>;
-  readonly submitProposal: (proposal: ProposalInput) => Promise<boolean>;
+  readonly submitProposal?: ((proposal: ProposalInput) => Promise<boolean>) | undefined;
   readonly verifyProposal: (id: ProposalId, expectedRev: number) => Promise<void>;
   readonly startProposalTrial: (id: ProposalId, expectedRev: number, limit: number, days: number) => Promise<boolean>;
   readonly adoptProposal: (id: ProposalId, expectedRev: number) => Promise<void>;
@@ -33,9 +39,30 @@ interface GrowthViewProps {
   readonly data: ConsoleProjection;
   readonly hostLearning: HostGrowthHandlers;
   readonly phase3: Phase3Actions;
+  readonly departments?: readonly DepartmentView[] | undefined;
+  readonly memorySyncSeq?: number | undefined;
   readonly diagnoses?: readonly Diagnosis[] | undefined;
   readonly diagnosisBusyId?: string | null | undefined;
+  readonly initialTab?: MemoryHubTab | undefined;
   readonly initialLeftTab?: "proposals" | "diagnoses" | undefined;
+  readonly onSearchMemory?: ((input: {
+    readonly query: string;
+    readonly layer?: MemoryPartition["layer"];
+    readonly scope?: PrivateScope;
+    readonly limit?: number;
+  }) => Promise<readonly MemoryView[] | null>) | undefined;
+  readonly onPromoteMemory?: ((input: {
+    readonly id: MemoryId;
+    readonly expectedRev: number;
+    readonly title: string;
+    readonly content: string;
+  }) => Promise<boolean>) | undefined;
+  readonly onListDepartmentMemories?: ((input?: {
+    readonly departmentId?: DepartmentId;
+    readonly query?: string;
+    readonly limit?: number;
+  }) => Promise<readonly DepartmentMemoryView[] | null>) | undefined;
+  readonly onRevokeDepartmentMemory?: ((id: MemoryId, departmentId: DepartmentId) => Promise<boolean>) | undefined;
   readonly onReviewDiagnosis?: ((id: string, status: "reviewed" | "dismissed") => Promise<boolean>) | undefined;
   readonly onRefreshDiagnoses?: (() => Promise<readonly Diagnosis[]>) | undefined;
   readonly onSetLearningStatus: (id: string, status: GrowthLearning["status"]) => void;
@@ -47,14 +74,28 @@ interface GrowthViewProps {
 
 const NOOP_REVIEW = async () => false;
 
+const HUB_TABS: readonly { readonly id: MemoryHubTab; readonly label: string }[] = [
+  { id: "global", label: "全局约定与经验" },
+  { id: "departments", label: "各小组记忆" },
+  { id: "shared", label: "共享与核对" },
+  { id: "review", label: "复盘与建议" },
+];
+
 export function GrowthView({
   isDemo,
   data,
   hostLearning,
   phase3,
+  departments,
+  memorySyncSeq = 0,
   diagnoses = [],
   diagnosisBusyId = null,
-  initialLeftTab = "proposals",
+  initialTab,
+  initialLeftTab,
+  onSearchMemory,
+  onPromoteMemory,
+  onListDepartmentMemories,
+  onRevokeDepartmentMemory,
   onReviewDiagnosis,
   onRefreshDiagnoses,
   onSetLearningStatus,
@@ -63,8 +104,10 @@ export function GrowthView({
   onToggleRule,
   onDeleteRule,
 }: GrowthViewProps) {
-  const [ruleDraft, setRuleDraft] = useState("");
-  const [leftTab, setLeftTab] = useState<"proposals" | "diagnoses">(initialLeftTab);
+  const resolvedInitial: MemoryHubTab = initialTab ?? (initialLeftTab ? "review" : "global");
+  const [activeTab, setActiveTab] = useState<MemoryHubTab>(resolvedInitial);
+  const [addOpen, setAddOpen] = useState(false);
+  const tabListRef = useRef<HTMLDivElement | null>(null);
   const { refreshEvolutionEffects } = phase3;
 
   useEffect(() => {
@@ -72,260 +115,273 @@ export function GrowthView({
   }, [refreshEvolutionEffects, data.evolution?.proposals.length, data.learnings]);
 
   useEffect(() => {
-    if (leftTab === "diagnoses") void onRefreshDiagnoses?.();
-  }, [leftTab, onRefreshDiagnoses]);
+    if (activeTab === "review") void onRefreshDiagnoses?.();
+  }, [activeTab, onRefreshDiagnoses]);
 
+  const effectiveDepts = departments ?? data.snapshot.departments;
   const roleNames = useMemo(() => buildRoleNameMap(data.snapshot), [data.snapshot]);
+  const autoEffectRuleIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const ef of phase3.evolutionEffects) {
+      if (ef.ruleId) ids.add(ef.ruleId);
+    }
+    return ids;
+  }, [phase3.evolutionEffects]);
+
+  const globalCount = isDemo ? data.rules.length : (data.ruleBook?.rules.length ?? 0);
   const pendingDesignCount = useMemo(
     () => diagnoses.filter(d => d.category === "design" && d.proposal?.status === "pending").length,
     [diagnoses],
   );
+  const pendingProposalCount = isDemo
+    ? data.learnings.filter(l => l.status === "pending").length
+    : (data.evolution?.proposals.filter(p => p.status === "proposed" || p.status === "verified").length ?? 0);
+  const reviewAttentionCount = pendingDesignCount + pendingProposalCount;
 
-  const leftSwitchBar = (
-    <div className="growth-subseg-row">
-      <div className="seg-group" role="tablist" aria-label="成长复盘视图">
-        <button
-          type="button"
-          role="tab"
-          className="seg-btn"
-          data-growth-tab="proposals"
-          aria-selected={leftTab === "proposals"}
-          aria-pressed={leftTab === "proposals"}
-          onClick={() => setLeftTab("proposals")}
-        >
-          改进提案
-        </button>
-        <button
-          type="button"
-          role="tab"
-          className="seg-btn"
-          data-growth-tab="diagnoses"
-          aria-selected={leftTab === "diagnoses"}
-          aria-pressed={leftTab === "diagnoses"}
-          onClick={() => setLeftTab("diagnoses")}
-        >
-          运行复盘
-          {pendingDesignCount > 0 && (
-            <span className="seg-badge-count" data-diagnosis-pending-count={pendingDesignCount}>
-              {pendingDesignCount}
-            </span>
-          )}
-        </button>
-      </div>
-    </div>
-  );
-
-  const submitRule = () => {
-    const clean = ruleDraft.trim();
-    if (!clean) return;
-    onAddRule(clean);
-    setRuleDraft("");
+  const handleTabKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight" && e.key !== "Home" && e.key !== "End") return;
+    e.preventDefault();
+    const ids = HUB_TABS.map(t => t.id);
+    const idx = ids.indexOf(activeTab);
+    const nextIdx = e.key === "Home"
+      ? 0
+      : e.key === "End"
+        ? ids.length - 1
+        : e.key === "ArrowRight"
+          ? (idx + 1) % ids.length
+          : (idx - 1 + ids.length) % ids.length;
+    const nextTab = ids[nextIdx];
+    if (!nextTab) return;
+    setActiveTab(nextTab);
+    tabListRef.current?.querySelector<HTMLElement>(`[data-memory-hub-tab="${nextTab}"]`)?.focus();
   };
 
-  if (!isDemo) {
-    return (
-      <div className="growth-grid">
-        {leftTab === "diagnoses" ? (
-          <div className="growth-col scroller" data-host-evolution="true">
-            <div className="section-head">
-              <h2>运行复盘</h2>
-            </div>
-            {leftSwitchBar}
-            <GrowthDiagnosisList
-              diagnoses={diagnoses}
-              busyId={diagnosisBusyId}
-              roleNames={roleNames}
-              onReview={onReviewDiagnosis ?? NOOP_REVIEW}
-            />
-          </div>
-        ) : (
-          <GrowthEvolutionColumn
-            evolution={data.evolution}
-            effects={phase3.evolutionEffects}
-            reflectBusy={phase3.reflectBusy}
-            privateScopes={data.privateScopes}
-            busyId={hostLearning.proposalBusyId}
-            topSlot={leftSwitchBar}
-            onReflect={phase3.runEvolutionReflect}
-            onPropose={hostLearning.submitProposal}
-            onVerify={hostLearning.verifyProposal}
-            onTrial={async (id, rev, limit, days) => {
-              const ok = await hostLearning.startProposalTrial(id, rev, limit, days);
-              if (ok) void refreshEvolutionEffects();
-              return ok;
-            }}
-            onAdopt={async (id, rev) => {
-              await hostLearning.adoptProposal(id, rev);
-              void refreshEvolutionEffects();
-            }}
-            onRevert={async (id, rev) => {
-              await hostLearning.revertProposal(id, rev);
-              void refreshEvolutionEffects();
-            }}
-            onDismiss={hostLearning.dismissProposal}
-          />
-        )}
-        <GrowthRulesColumn
-          ruleBook={data.ruleBook}
-          busyId={hostLearning.ruleBusyId}
-          onSaveRule={hostLearning.saveRule}
-          onToggleRule={hostLearning.toggleHostRule}
-          onRevokeRule={(id, rev) => hostLearning.revokeHostMemory(id, rev, false)}
-        />
-      </div>
-    );
-  }
-
   return (
-    <div className="growth-grid">
-      <div className="growth-col scroller">
-        <div className="section-head growth-head-row">
-          <h2>{leftTab === "diagnoses" ? "运行复盘" : "改进提案"}</h2>
-          {leftTab === "proposals" && (
+    <div className="memory-hub scroller" data-memory-hub="true">
+      <div className="memory-hub-inner">
+        <header className="memory-hub-head">
+          <div className="memory-hub-head-copy">
+            <h1 className="memory-hub-title">记忆与成长</h1>
+            <p className="memory-hub-summary tabular">
+              {isDemo
+                ? `全局记忆 ${globalCount} 条 · 演示工作区`
+                : `全局记忆 ${globalCount} 条 · 自动沉淀与去重已开启`}
+            </p>
+          </div>
+          <div className="memory-hub-head-actions">
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              data-memory-add-toggle="true"
+              onClick={() => {
+                setActiveTab("global");
+                setAddOpen(v => (activeTab === "global" ? !v : true));
+              }}
+            >
+              + 新增约定
+            </button>
             <button
               type="button"
               id="btn-evolution-reflect"
               className="btn btn-sm btn-soft"
-              disabled={phase3.reflectBusy}
-              onClick={() => void phase3.runEvolutionReflect()}
+              disabled={phase3.reflectBusy || hostLearning.proposalBusyId !== null}
+              onClick={() => {
+                setActiveTab("review");
+                void phase3.runEvolutionReflect();
+              }}
             >
-              {phase3.reflectBusy ? "复盘中…" : "AI 自动复盘"}
+              {phase3.reflectBusy ? "复盘中…" : "立即复盘"}
             </button>
-          )}
-        </div>
-        {leftSwitchBar}
-
-        {leftTab === "diagnoses" ? (
-          <GrowthDiagnosisList
-            diagnoses={diagnoses}
-            busyId={diagnosisBusyId}
-            roleNames={roleNames}
-            onReview={onReviewDiagnosis ?? NOOP_REVIEW}
-          />
-        ) : data.learnings.length === 0 ? (
-          <div className="growth-empty" data-learnings-empty="true">暂无改进提案</div>
-        ) : (
-          <div className="learning-stack">
-            {data.learnings.map(lrn => {
-              const isActive = lrn.status === "active";
-              const isPending = lrn.status === "pending";
-              const effect = phase3.evolutionEffects.find(e => e.proposalId === lrn.id);
-              return (
-                <article key={lrn.id} className="learn-card" data-learn-id={lrn.id}>
-                  <div className="learn-card-head">
-                    <div className="learn-card-title-row">
-                      <strong className="learn-card-title">{lrn.title}</strong>
-                      <span className={`tag ${isActive ? "tag-ok" : (isPending ? "tag-warn" : "")}`}>
-                        {isActive ? "生效中" : (isPending ? "建议试用" : "已撤回")}
-                      </span>
-                      {effect && (
-                        <span className={`tag ${effect.status === "active" ? "tag-ok" : ""}`} data-proposal-effect={lrn.id}>
-                          {effect.status === "reverted"
-                            ? "已撤回停用"
-                            : effect.skillId
-                              ? `技能 v${effect.skillVersion ?? 1}`
-                              : "长期规矩"}
-                        </span>
-                      )}
-                    </div>
-                    {isPending ? (
-                      <button type="button" className="btn btn-sm btn-primary" onClick={() => onSetLearningStatus(lrn.id, "active")}>
-                        试用
-                      </button>
-                    ) : isActive ? (
-                      <button type="button" className="btn btn-sm btn-danger-ghost" onClick={() => onSetLearningStatus(lrn.id, "reverted")}>
-                        撤回
-                      </button>
-                    ) : (
-                      <button type="button" className="btn btn-sm btn-soft" onClick={() => onSetLearningStatus(lrn.id, "active")}>
-                        重新启用
-                      </button>
-                    )}
-                  </div>
-
-                  <div className="learn-pair">
-                    <div className="learn-box">
-                      <div className="learn-box-label">上次遇到的问题</div>
-                      {lrn.problem}
-                    </div>
-                    <div className="learn-box next">
-                      <div className="learn-box-label">以后改成怎么做</div>
-                      {lrn.solution}
-                    </div>
-                  </div>
-
-                  {lrn.id === "lrn-overlap" && (
-                    <div className="learn-card-test">
-                      <span className="learn-card-test-text">
-                        {lrn.testResult ?? "未运行撞车排期验证"}
-                      </span>
-                      <button type="button" id="btn-test-learn" className="btn btn-sm btn-soft" onClick={() => onTestLearning(lrn.id)}>
-                        测一下效果
-                      </button>
-                    </div>
-                  )}
-                </article>
-              );
-            })}
           </div>
+        </header>
+
+        <div
+          ref={tabListRef}
+          className="memory-hub-tabs"
+          role="tablist"
+          aria-label="记忆与成长分类"
+          onKeyDown={handleTabKeyDown}
+        >
+          {HUB_TABS.map(tab => {
+            const selected = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                className={`memory-hub-tab${selected ? " is-active" : ""}`}
+                data-memory-hub-tab={tab.id}
+                onClick={() => setActiveTab(tab.id)}
+              >
+                <span>{tab.label}</span>
+                {tab.id === "review" && reviewAttentionCount > 0 && (
+                  <span
+                    className="seg-badge-count tabular"
+                    data-diagnosis-pending-count={pendingDesignCount > 0 ? pendingDesignCount : undefined}
+                  >
+                    {reviewAttentionCount}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {activeTab === "global" && (
+          <MemoryGlobalSection
+            isDemo={isDemo}
+            ruleBook={data.ruleBook}
+            demoRules={data.rules}
+            autoEffectRuleIds={autoEffectRuleIds}
+            busyId={hostLearning.ruleBusyId}
+            addOpen={addOpen}
+            onCloseAdd={() => setAddOpen(false)}
+            onSaveHostRule={hostLearning.saveRule}
+            onToggleHostRule={hostLearning.toggleHostRule}
+            onRevokeHostRule={(id, rev) => hostLearning.revokeHostMemory(id, rev, false)}
+            onAddDemoRule={onAddRule}
+            onToggleDemoRule={onToggleRule}
+            onDeleteDemoRule={onDeleteRule}
+          />
+        )}
+
+        {activeTab === "departments" && (
+          <section className="memory-hub-section" data-memory-departments-section="true">
+            {!isDemo && onListDepartmentMemories && onRevokeDepartmentMemory ? (
+              <DepartmentMemoryCard
+                departments={effectiveDepts}
+                memorySyncSeq={memorySyncSeq}
+                busyId={hostLearning.ruleBusyId}
+                onListMemories={onListDepartmentMemories}
+                onRevokeMemory={onRevokeDepartmentMemory}
+              />
+            ) : (
+              <div className="growth-empty">
+                {effectiveDepts.filter(d => d.lifecycle !== "archived").length === 0
+                  ? "暂无常设小组，新建专长小组后沉淀的专属经验会集中显示在这里。"
+                  : "演示模式暂不连接小组长期记忆数据库；正式运行中各小组的沉淀记忆会按组归类并支持一键撤销。"}
+              </div>
+            )}
+          </section>
+        )}
+
+        {activeTab === "shared" && (
+          <MemorySharedSection
+            isDemo={isDemo}
+            privateScopes={data.privateScopes}
+            memorySyncSeq={memorySyncSeq}
+            memoryBusyId={hostLearning.ruleBusyId}
+            onSearchMemory={onSearchMemory}
+            onPromoteMemory={onPromoteMemory}
+            onRevokeMemory={hostLearning.revokeHostMemory}
+          />
+        )}
+
+        {activeTab === "review" && (
+          <section className="memory-hub-review" data-memory-review-section="true">
+            <div className="memory-hub-block">
+              <h2 className="memory-hub-block-title">运行复盘</h2>
+              <GrowthDiagnosisList
+                diagnoses={diagnoses}
+                busyId={diagnosisBusyId}
+                roleNames={roleNames}
+                onReview={onReviewDiagnosis ?? NOOP_REVIEW}
+              />
+            </div>
+
+            <div className="memory-hub-block">
+              <h2 className="memory-hub-block-title">改进提案</h2>
+              {!isDemo ? (
+                <GrowthEvolutionColumn
+                  evolution={data.evolution}
+                  effects={phase3.evolutionEffects}
+                  busyId={hostLearning.proposalBusyId}
+                  onVerify={hostLearning.verifyProposal}
+                  onTrial={async (id, rev, limit, days) => {
+                    const ok = await hostLearning.startProposalTrial(id, rev, limit, days);
+                    if (ok) void refreshEvolutionEffects();
+                    return ok;
+                  }}
+                  onAdopt={async (id, rev) => {
+                    await hostLearning.adoptProposal(id, rev);
+                    void refreshEvolutionEffects();
+                  }}
+                  onRevert={async (id, rev) => {
+                    await hostLearning.revertProposal(id, rev);
+                    void refreshEvolutionEffects();
+                  }}
+                  onDismiss={hostLearning.dismissProposal}
+                />
+              ) : data.learnings.length === 0 ? (
+                <div className="growth-empty" data-learnings-empty="true">暂无改进提案</div>
+              ) : (
+                <div className="learning-stack">
+                  {data.learnings.map(lrn => {
+                    const isActive = lrn.status === "active";
+                    const isPending = lrn.status === "pending";
+                    const effect = phase3.evolutionEffects.find(e => e.proposalId === lrn.id);
+                    return (
+                      <article key={lrn.id} className="learn-card" data-learn-id={lrn.id}>
+                        <div className="learn-card-head">
+                          <div className="learn-card-title-row">
+                            <strong className="learn-card-title">{lrn.title}</strong>
+                            <span className={`tag ${isActive ? "tag-ok" : (isPending ? "tag-warn" : "")}`}>
+                              {isActive ? "生效中" : (isPending ? "建议试用" : "已撤回")}
+                            </span>
+                            {effect && (
+                              <span className={`tag ${effect.status === "active" ? "tag-ok" : ""}`} data-proposal-effect={lrn.id}>
+                                {effect.status === "reverted"
+                                  ? "已撤回停用"
+                                  : effect.skillId
+                                    ? `技能 v${effect.skillVersion ?? 1}`
+                                    : "长期规矩"}
+                              </span>
+                            )}
+                          </div>
+                          {isPending ? (
+                            <button type="button" className="btn btn-sm btn-primary" onClick={() => onSetLearningStatus(lrn.id, "active")}>
+                              试用
+                            </button>
+                          ) : isActive ? (
+                            <button type="button" className="btn btn-sm btn-danger-ghost" onClick={() => onSetLearningStatus(lrn.id, "reverted")}>
+                              撤回
+                            </button>
+                          ) : (
+                            <button type="button" className="btn btn-sm btn-soft" onClick={() => onSetLearningStatus(lrn.id, "active")}>
+                              重新启用
+                            </button>
+                          )}
+                        </div>
+                        <div className="learn-pair">
+                          <div className="learn-box">
+                            <div className="learn-box-label">遇到的问题</div>
+                            {lrn.problem}
+                          </div>
+                          <div className="learn-box next">
+                            <div className="learn-box-label">建议改为</div>
+                            {lrn.solution}
+                          </div>
+                        </div>
+                        {lrn.id === "lrn-overlap" && (
+                          <div className="learn-card-test">
+                            <span className="learn-card-test-text">
+                              {lrn.testResult ?? "未运行撞车排期验证"}
+                            </span>
+                            <button type="button" id="btn-test-learn" className="btn btn-sm btn-soft" onClick={() => onTestLearning(lrn.id)}>
+                              测一下效果
+                            </button>
+                          </div>
+                        )}
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </section>
         )}
       </div>
-
-      <aside className="growth-col right scroller" aria-label="我定过的规矩">
-        <div className="section-head growth-head-row">
-          <h2>我定过的规矩</h2>
-          {data.rules.length > 0 && (
-            <span className="growth-count tabular">{data.rules.length}</span>
-          )}
-        </div>
-
-        <div className="growth-rule-form">
-          <input
-            type="text"
-            id="new-rule-input"
-            className="text-input growth-rule-input"
-            value={ruleDraft}
-            onChange={e => setRuleDraft(e.target.value)}
-            onKeyDown={e => {
-              if (e.key === "Enter" && !isImeEvent(e)) {
-                e.preventDefault();
-                submitRule();
-              }
-            }}
-            placeholder="新增长期规矩…"
-          />
-          <button type="button" className="btn btn-primary" onClick={submitRule}>加上</button>
-        </div>
-
-        {data.rules.length === 0 ? (
-          <div className="growth-empty" data-rules-empty="true">暂无长期规矩</div>
-        ) : (
-          <div className="growth-rule-list">
-            {data.rules.map(rule => (
-              <div key={rule.id} className={`rule-item${rule.enabled ? "" : " off"}`} data-rule-id={rule.id}>
-                <div className="rule-item-text">{rule.text}</div>
-                <div className="rule-item-actions">
-                  <button
-                    type="button"
-                    className="switch-btn"
-                    role="switch"
-                    aria-checked={rule.enabled}
-                    aria-label="开关这条规矩"
-                    onClick={() => onToggleRule(rule.id)}
-                  />
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-ghost rule-item-del"
-                    onClick={() => onDeleteRule(rule.id)}
-                  >
-                    删除
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </aside>
     </div>
   );
 }

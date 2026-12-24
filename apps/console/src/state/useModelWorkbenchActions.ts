@@ -4,7 +4,6 @@ import {
   type DiscoveryResult, type ModelRef, type RuntimeView, type SettingsChange,
 } from "@pios/contracts";
 import { isConsoleApiError, persistentFailureCode } from "../api/ipc-errors.ts";
-import { CLI_TOOL_LIST, suggestUniqueChannelId } from "../api/model-presets.ts";
 import { channelName, resolveAccountLabel } from "../api/catalog.ts";
 import type { ChannelUpdateChange, ConsoleProjection, ConsoleTransport } from "../api/types.ts";
 
@@ -392,6 +391,7 @@ export function useModelWorkbenchActions({
       showToast("账号备注请用英文字母或数字开头，例如 main 或 work-2。");
       return false;
     }
+    const { CLI_TOOL_LIST, suggestUniqueChannelId } = await import("../api/model-presets.ts");
     const meta = CLI_TOOL_LIST.find(t => t.kind === kind)!;
     setCliBusyKey(`quick-add:${kind}`);
     try {

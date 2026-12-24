@@ -149,7 +149,7 @@
 | `apps/console/src/components/{OnboardingView,OnboardingChannelStep}.tsx` | 空库首次启动两步引导（厂商预设/拉模型/测通/CLI 安装登录 → 初始化公司与总经理） |
 | `apps/console/src/components/{ChatView,ChatCards,ChatImportPicker,ModelPickerPopover,ActionDialogs}.tsx` | 聊天流、冻结模型回执与自动切号轨迹、本机参考资料导入与双色附件胶囊、底部模型/思考切换、穿透确认与待核实卡片 |
 | `apps/console/src/components/{DepartmentsView,DepartmentManageDialogs,RoleProfileFormFields,HostBrowserPanel,FilesView,FilePreviewPane}.tsx` | 部门实时现场与老板建部/招人/换模/停用/归档、独立浏览器接管/交回、成品与导入资料纯文本安全阅读、续改与导出 |
-| `apps/console/src/components/{GrowthView,GrowthEvolutionColumn,GrowthProposeCard,GrowthRulesColumn}.tsx` | 真实证据改进提案/历史覆盖率回放/限次试用/采纳/一键撤回（软件建议仅人审）与永久墓碑规矩库 |
+| `apps/console/src/components/{GrowthView,GrowthEvolutionColumn,MemoryGlobalSection,MemorySharedSection}.tsx` | 「记忆与成长」4 分段合一中心：全局约定与自动沉淀经验、各小组记忆、脱敏共享与核对、证据驱动复盘提案（软件建议仅人审） |
 | `apps/console/src/components/{SettingsWorkbench,SettingsModelsPanel,ApiChannelComposer,ApiChannelsManager,ChannelFailoverPanel,DiscoveredModelsPicker,CliToolsSection,CliToolCard,CustomProxyPicker,SettingsProxiesCard,SettingsAllowedModelsCard}.tsx` | 全屏左右两栏「设置 › 模型与账号」完整工作台（8 厂商预设、发现测通删改、4 大 CLI 安装登录探测、同渠道多账号自动切号与冷却管理、固定代理与模型池） |
 | `apps/console/src/components/{SettingsToolsPanel,SettingsHostDriverCard,SettingsSkillsSection,SettingsMcpSection,SettingsMemoryPanel}.tsx` | 「设置 › 工具与电脑」（三大引擎能力、独立本机驱动安装/进度/取消/卸载与权限指引、版本化技能库、私有 MCP 管理）与三层记忆设置 |
 | `apps/console/src/{style.css,styles/{tokens,shell,views,integration,learning,models,tools-admin}.css}` | 浅色/深色主题变量、响应式桌面与移动端布局样式 |
@@ -561,22 +561,8 @@ M12b 的状态、参数、密钥处理和倒退进度展示见 [交接](HANDOFF.
 | `apps/console/src/components/CliToolsSection.tsx`、`CliToolCard.tsx`、`CliAccountQuotaBar.tsx` | 已配置账号的渠道优先，同渠道按 `priority` 排序。官方订阅账号只在卡片显示一次，首屏可见额度条与「设为当前使用」，同卡保留顺位、登录/退出、耗尽或探测失败原因与冷却提示。 |
 | `apps/console/src/styles/cli-tools.css`、`models.css`、`unified-quota.css` | 紧凑刷新栏、API 摘要、账号顺位与操作区布局，窄屏不挤出切号入口。 |
 | `test/console-ui-design-system.test.ts` | 回归顶部不重复列 CLI 账号、逐账号额度条仅一次、切号与顺位、冷却和错误原因可见、API 余额及无 API 仍可刷新。 |
-| **独立「待你确认」老板清单入口与主包瘦身（2026-12-24，`dd075a8d` → `167780f`）** | |
-| `apps/console/src/api/pending-inbox-format.ts` | 5 类老板待确认汇聚（`collectOwnerPendingSummary`）、大白话参数与工具标签映射、空态与行动引导文案 |
-| `apps/console/src/components/OwnerPendingPanel.tsx`、`apps/console/src/styles/orca-pending.css` | 老板视角「待你确认」独立清单视图（异常升级、网页接管、对话确认、任务授权/提问、外部结果核实、极简空态与零重排 GPU 点击脉冲聚焦反馈） |
-| `apps/console/src/{App,components/OrcaInspector,components/OrcaSidebar,state/useOrcaWorkbenchLayout,style}.*` | 接入 `pending` 检视分页与 `focusSeq` 聚焦脉冲；`App.tsx` 移除 `pending-inbox-format` 静态导入并按需懒加载 `OrcaTopBar`/`StartupGate`，该波主包由 `499.06 kB` 降至 `490.18 kB` |
-| `test/console-pending-entry.test.ts` | 覆盖 5 类汇聚、空态/有待办渲染、侧栏状态、点击脉冲与零重排红线、主包零静态引入守卫及与 `225b694`/`3aa96199` 联动净化防回归 |
-| **界面降噪前置：任务终态过期异常净化与老板摘要纯函数（2026-12-24，`c3df1d91` → `759d3cf`）** | |
-| `apps/console/src/api/owner-summary.ts` | 老板全局一句话大白话摘要与 5 类待办计数纯函数（`computeOwnerPendingBreakdown`、`buildOwnerHeadlineSummary`），按待确认 → 进行中 → 已暂停 → 已完成 → 就绪优先级输出，未静态打入前端入口主包 |
-| `apps/console/src/api/{supervision-types,supervision-format,host-projection-chat}.ts` | 新增 `isActiveSupervisionIncident` 过滤项目终态或所属任务已 `passed`/`cancelled` 的过期异常（保留 `unknown_effects`），在 `supervision-format.ts` 重导出并接入 `host-projection-chat.ts` 的 `taskStates` 映射，完整保留 `225b694` 自愈分流与 `3aa96199` 裸码过滤 |
-| `test/{console-self-heal-status,console-stale-cards-and-retry-errors}.test.ts` | 覆盖任务终态异常净化、结算事件清除、老板摘要与待办计数、`225b694` `escalateTo` 分流防回退守卫 |
-| **工具调用与同类执行步骤默认折叠及展开受控（2026-12-24，`6e4c04cd` → `efd77f5`）** | |
-| `apps/console/src/api/step-disclosure.ts` | `normalizeStepLimit` 校验上限，`sliceDisclosureItems` 纯函数计算可见项、总数与隐藏数，默认前 8 条；展开全部不改源数组、不丢项，统一展开/收起文案。 |
-| `apps/console/src/components/ControlledStepList.tsx` | `ControlledStepList` 默认折叠到一行摘要，收起时重置展开全部状态；`BoundedStepItems` 复用限量预览与展开全部/收起切换，支持独立指定上限。 |
-| `apps/console/src/components/ToolTraceBlock.tsx`、`RoleWorklogPanel.tsx` | 工具轨迹保留步数、异常与耗时摘要；成员验收项、硬约束及过往任务按需展开，工作日志内的执行轮次单独预览前 2 轮。 |
-| `apps/console/src/components/DepartmentAgentDetail.tsx`、`RoutinesSection.tsx`、`ClosedCardsHistoryDisclosure.tsx` | 成员最近步骤、定时任务运行记录、已关闭审批/异常历史按需展开；不折叠仍需老板处理的卡片。 |
-| `apps/console/src/styles/motion-and-trace.css`、`orca-settings.css`、`role-worklog.css`、`views.css` | 共享限高滚动、扁平列表、细分隔线与窄屏样式，无布局重排动画。 |
-| `test/console-role-worklog-and-live-progress.test.ts`、`test/console-step-disclosure.test.ts` | 原隔离工作树两处测试收尾：核对摘要、默认不铺开明细、5 处入口、45 步先看 8 步再展开 45/45、脱敏与滚动边界。 |
+| **独立「待你确认」老板清单与终态异常净化（2026-12-24，`167780f` / `759d3cf`）** | `pending-inbox-format.ts`、`owner-summary.ts`、`OwnerPendingPanel.tsx`、`orca-pending.css`、`supervision-{types,format}.ts`、`host-projection-chat.ts`、`test/console-{pending-entry,self-heal-status,stale-cards-and-retry-errors}.test.ts`：5 类老板待办汇聚与点击脉冲聚焦、过滤终态过期异常（保留 `unknown_effects`）、懒加载减重。 |
+| **工具调用与执行步骤默认折叠（2026-12-24，`efd77f5`）** | `step-disclosure.ts`、`ControlledStepList.tsx`、`ToolTraceBlock.tsx`、`RoleWorklogPanel.tsx`、`DepartmentAgentDetail.tsx`、`RoutinesSection.tsx`、`ClosedCardsHistoryDisclosure.tsx` + 4 份样式与 `test/console-{role-worklog-and-live-progress,step-disclosure}.test.ts`：5 处轨迹默认折叠、展开先看 8 条限高滚动不丢项。 |
 
 ## 聊天附件统一 50 个 / 50 MB：视频、图片、各类普通文件与超限自动转换（2026-12-24）
 
@@ -597,3 +583,14 @@ M12b 的状态、参数、密钥处理和倒退进度展示见 [交接](HANDOFF.
 | `packages/company/src/{incidents,runs,head-control,reviews,outputs,views,services}.ts`、`apps/desktop/{dispatch,self-heal,supervisor,orchestrator,gateway,tool-definitions,head-tools,worker-worktree,commands,host,executive-tools,coordination-tools}.ts` | `pendingIncidentIds` 在上级 run 失败/取消后自动重投；软故障不提前抢走组长子工单、`ready()` 补齐组长自愈续跑边；`context_too_long` 不锁全项目且干净续跑 1 次后交组长；看门狗 `drainMaxMs=20s` 强制收口防卡死；单组项目 `task.report({result,completeMission:true})` 原子直交结项；`inspectWorktreeWip` 只读透视半成品脏文件。 |
 | `packages/runtime/src/{cli-child,mcp,cli-egress,acp,session}.ts`、`apps/console/src/{api/{client,self-heal-format,host-projection-chat,owner-summary}.ts,state/useConsoleApp.ts,components/{GlobalMissionsBoard,DepartmentMissionBanner}.tsx}` | 孙进程占管子退出/取消 `< 1s` 清理整进程组、桥接与代理有界 `2s` 收尾、异常清除旧 CLI 会话、反重力 75%/90% 上下文水位预警；主台区分「排队 #N」与人工暂停、`resumeAll` 跳过已在同仓队内项、单项目/取消恢复与全部恢复按最新队列快照提示顺位接力，并展示接管/纠偏/接力进展。 |
 | `test/{orchestration-takeover-and-queue,runtime-resilience-and-direct-delivery,console-queue-and-patrol}.test.ts`、`test/runtime-resilience-transport-cases.ts` | 离线覆盖状态机不死锁、通知重投、零成本巡检分级、强制 `drain`、同仓 FIFO 排队（含暂停/取消恢复入队、老板工单与未核实副作用守卫）与重启接力、子进程占管子收口、上下文预警、单组直交与多组拦截、半成品透视及前端排队/恢复提示回归。 |
+
+## 第一波大升级：记忆自驱合流、侧栏降噪与右侧多功能多标签工作台（2026-12-25）
+
+| 位置 | 职责与边界 |
+|---|---|
+| `packages/company/src/memory-merge.ts`（新增）、同目录 `{memory,department-memory,memory-query,trials,services}.ts` | 中英文语义相似度去重合并、冲突规矩以新覆旧、同组存量合并与墓碑/安全闸门保护；`learningBrief` 按层有界注入（≤24 约定 + ≤6 经验、单条 ≤600 字）并导出 `companyBriefRecallKeys` 供召回去重。 |
+| `apps/desktop/auto-distill.ts`（新增）、同目录 `{auto-memory,brief,context-memory,orchestrator}.ts`、`scripts/stage-desktop.mjs` | 基于真实退回/核实/≥2 次独立非程序缺陷诊断摩擦的静默自驱沉淀（5 分钟冷却、严拒软件提案与程序缺陷自动生效、公司软上限 24 条），任务与对话按需召回排除已入系统简报的重复键；新模块登记进桌面暂存。 |
+| `apps/console/src/api/{stage-tabs,workbench-tab-state,learning-scopes,service-address,verification-badge}.ts`（新增）、`state/useOrcaWorkbenchLayout.ts`、`App.tsx` | 右侧多功能多标签工作台状态机（多动态标签开闭、画板切图、随视口/侧栏实时钳位拖宽与宽幅展开、宽页自动收起与回对话恢复）及前端主包瘦身拆分（主包降至 `478.01 kB`）。 |
+| `apps/console/src/components/{OrcaStageBar,StageSceneTab,StageDocumentTab,StageMediaTab,StageBrowserTab,StageDesktopTab,StageFilesList}.tsx`、`OrcaInspector.tsx`、`OrcaSidebar.tsx`、`OrcaTopBar.tsx`、`ChatAttachmentGallery.tsx`、`ChatMediaContext.tsx`、`styles/{orca-stage,orca-shell,orca-inspector}.css` | 彻底删除 `OrcaSplitDiffPane`；左侧栏降噪隐藏暂停/历史 0s 僵尸行、活跃项目上限 3 条；右侧独立多标签工作台承接现场、文档对比+直发修改意见、视频播放、图片画板、实时浏览器与助理电脑，新开标签自动滚入可视区，`@container` 容器查询保障宽幅展开与窄屏下输入栏零重叠。 |
+| `apps/console/src/components/{GrowthView,GrowthEvolutionColumn,MemoryGlobalSection,MemorySharedSection,SettingsMemoryPanel}.tsx`、`styles/learning.css` | 彻底删除 `GrowthProposeCard`/`GrowthRulesColumn`；「记忆与成长」合一为 4 分段中心（自动识别后端静默沉淀 `verified` 经验与来源筛选）；设置「记忆与数据」去重仅留引擎、三层开关与归口入口。 |
+| `test/{memory-auto-merge-and-distill,console-wave1-stage-and-memory-hub,phase3-memory-browser-mcp}.test.ts` 及 6 份适配的 `test/console-*.test.ts` | 离线覆盖语义合并/覆盖/墓碑/自驱沉淀/有界去重召回（新增 9 项）、侧栏降噪/多标签工作台/窄桌面钳位/容器查询/记忆成长合一与死代码清零守卫（新增 5 项）及 Phase 3 任务期召回不重复注入断言对齐。 |

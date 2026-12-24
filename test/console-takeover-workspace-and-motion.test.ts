@@ -436,24 +436,10 @@ test("DepartmentsView & DepartmentAgentChat support Brain direct chat, full >8 c
   const frontRunMsgId = "msg-front-run" as MessageId;
   const frontRunningSnap: ConsoleProjection["snapshot"] = {
     ...proj.snapshot,
-    messages: [{
-      id: frontRunMsgId, clientId: "c-front", requestHash: "h-front", segmentId: base.company.segmentId,
-      ephemeral: false, replyToId: null, targetMissionId: null, targetEpoch: null,
-      executiveRoleVersionId: base.executive.profileHead, executiveModelSnapshot: SAMPLE_MODEL,
-      content: "前台闲聊", attachments: [], createdAt: 5000, chatLane: "front",
-    }],
-    running: [{
-      id: "run-front-active" as RunId, target: { kind: "chat", messageId: frontRunMsgId },
-      targetRev: 1, missionId: null, missionEpoch: null, roleId: base.executive.id,
-      roleVersionId: base.executive.profileHead, attempt: 1, execSessionId: "s1" as Id<"session">,
-      workspace: "w1" as Id<"workspace">, modelSnapshot: SAMPLE_MODEL, state: "running",
-      checkpoint: null, pendingUnknownEffects: [], reconciliation: null, failureKey: null,
-      consecutiveFailures: 0, createdAt: 5000,
-    }],
+    messages: [{ id: frontRunMsgId, clientId: "c-front", requestHash: "h-front", segmentId: base.company.segmentId, ephemeral: false, replyToId: null, targetMissionId: null, targetEpoch: null, executiveRoleVersionId: base.executive.profileHead, executiveModelSnapshot: SAMPLE_MODEL, content: "前台闲聊", attachments: [], createdAt: 5000, chatLane: "front" }],
+    running: [{ id: "run-front-active" as RunId, target: { kind: "chat", messageId: frontRunMsgId }, targetRev: 1, missionId: null, missionEpoch: null, roleId: base.executive.id, roleVersionId: base.executive.profileHead, attempt: 1, execSessionId: "s1" as Id<"session">, workspace: "w1" as Id<"workspace">, modelSnapshot: SAMPLE_MODEL, state: "running", checkpoint: null, pendingUnknownEffects: [], reconciliation: null, failureKey: null, consecutiveFailures: 0, createdAt: 5000 }],
   };
-  const brainIdleHtml = api.renderAgentChat({
-    mode: "brain", role: base.executive, snapshot: frontRunningSnap, initialHistory: [], toolTraces: [],
-  });
+  const brainIdleHtml = api.renderAgentChat({ mode: "brain", role: base.executive, snapshot: frontRunningSnap, initialHistory: [], toolTraces: [] });
   assert.doesNotMatch(brainIdleHtml, /停止/, "front-lane running chat must not display stop button in Brain direct chat");
 
   // 12 cross-topic history turns must NOT be truncated to 8
@@ -558,9 +544,9 @@ test("SettingsChatRoutesCard uses custom popovers without <select>, and GrowthVi
     },
   ];
   const growthHtml = api.renderGrowthView(proj, diagnoses, "diagnoses");
-  assert.match(growthHtml, /class="growth-grid"/);
-  assert.match(growthHtml, /data-growth-tab="proposals"/);
-  assert.match(growthHtml, /data-growth-tab="diagnoses"/);
+  assert.match(growthHtml, /data-memory-hub="true"/);
+  assert.match(growthHtml, /data-memory-hub-tab="global"/);
+  assert.match(growthHtml, /data-memory-hub-tab="review"/);
   assert.match(growthHtml, /data-diagnosis-pending-count="1"/);
   assert.match(growthHtml, /偶发操作/);
   assert.match(growthHtml, /柔性经验/);

@@ -3,11 +3,13 @@ import {
   type MemoryView, type PrivateScope, type RecallHit, type RecallPlan, type RuleBook, type RuleView, type RunId,
 } from "../../contracts/src/index.ts";
 import { currentRun } from "./access.ts";
-import { all, denyUnless, digest, find, input, num, one, requireThat, str, type Ledger, type Row } from "./ledger.ts";
+import { all, denyUnless, digest, find, input, now, num, one, requireThat, str, type Ledger, type Row } from "./ledger.ts";
 import { company, department, message, mission, run } from "./records.ts";
 import { key, shape } from "./validate.ts";
 
 export const normalizedDigest = (value: string) => digest(normalizeMemoryText(value));
+export const memoryRecallKey = ({ title, content }: { title: string; content: string }) =>
+  normalizeMemoryText(title) + "\0" + normalizeMemoryText(content);
 export function blocked(l: Ledger, hash: string, scope?: PrivateScope | null, source?: MemoryId) {
   return !!find(l, `SELECT 1 FROM memory_tombstones WHERE company_id=? AND
     (source_memory_id=? OR (normalized_digest=? AND (layer!='private' OR (department_id=? AND mission_id=?)))) LIMIT 1`,
@@ -99,17 +101,19 @@ export function ruleBook(l: Ledger): RuleBook {
 }
 
 /** Task descriptions are not literal search phrases. Rank bounded, meaningful words from them. */
-export function memoryRelevance(query: string) {
+export function memoryRelevance(query: string, at = Date.now()) {
   const phrase = normalizeMemoryText(query);
   const segments = new Intl.Segmenter("zh", { granularity: "word" }).segment(query);
   const terms = [...new Set([...segments].filter(part => part.isWordLike).map(part => normalizeMemoryText(part.segment))
     .filter(word => word.length >= 2))].slice(0, 48);
-  return (entry: { title: string; content: string }): number => {
+  return (entry: { title: string; content: string; updatedAt?: number }): number => {
     if (!query.trim()) return 1;
     const title = normalizeMemoryText(entry.title), content = normalizeMemoryText(entry.content);
-    if (phrase && title.includes(phrase)) return 200;
-    if (phrase && content.includes(phrase)) return 150;
-    return terms.reduce((value, word) => value + (title.includes(word) ? 2 : content.includes(word) ? 1 : 0), 0);
+    const score = phrase && title.includes(phrase) ? 200 : phrase && content.includes(phrase) ? 150 :
+      terms.reduce((value, word) => value + (title.includes(word) ? 2 : content.includes(word) ? 1 : 0), 0);
+    // A weak tie breaker, never enough to outrank one additional lexical match or recall an irrelevant item.
+    const age = Math.max(0, at - (entry.updatedAt ?? 0));
+    return score && score + 0.2 / (1 + age / (30 * 24 * 60 * 60 * 1000));
   };
 }
 
@@ -118,7 +122,7 @@ export function localSearch(l: Ledger, request: MemorySearch, hits: readonly Rec
   const query = normalizeMemoryText(plan.query);
   input(!plan.query || query.length > 0);
   const results: MemoryView[] = [];
-  const taskScore = request.runId !== undefined && run(l, request.runId).target.kind !== "chat" ? memoryRelevance(plan.query) : null;
+  const taskScore = request.runId !== undefined && run(l, request.runId).target.kind !== "chat" ? memoryRelevance(plan.query, now(l)) : null;
   for (const layer of plan.layers) {
     // Only the position of a fully verified hit matters. Never rank a different layer above this one.
     const candidates = query ? hits.filter(hit => hit.layer === layer) : [];

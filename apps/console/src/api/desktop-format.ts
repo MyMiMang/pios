@@ -1,5 +1,5 @@
 import type { DesktopState, DesktopStatus, ErrorCode } from "@pios/contracts";
-import { isSafeServiceAddress } from "./tools-admin-format.ts";
+import { isSafeServiceAddress } from "./service-address.ts";
 
 const STATES: Record<DesktopState, readonly [string, string]> = {
   unchecked: ["自动检查中", "正在确认本机容器环境（不会下载或开机）；镜像就绪后派司需要时会自动开机。"],

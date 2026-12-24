@@ -1,0 +1,162 @@
+import type {
+  ApprovalId, ArtifactId, DepartmentView, IncidentId, MissionId, ModelPick, RoleId, RoleView,
+  RunId, TaskId,
+} from "@pios/contracts";
+import type { ChannelOption } from "../api/catalog.ts";
+import type { OrganizationCockpitSummary } from "../api/cockpit-format.ts";
+import type { OwnerPendingSummary } from "../api/pending-inbox-format.ts";
+import type {
+  AggregatedSupervision, ClosedApprovalRecord, MissionSupervisionSummary, RoleSupervisionItem,
+} from "../api/supervision-format.ts";
+import type { ConsoleProjection, ConsoleTransport } from "../api/types.ts";
+import type { PiSessionActions } from "../state/usePiSessionActions.ts";
+import { ChatApprovalInline } from "./ChatApprovalInline.tsx";
+import { InlineConfirmCard, UnresolvedEffectCard } from "./ChatCards.tsx";
+import { ClosedCardsHistoryDisclosure } from "./ClosedCardsHistoryDisclosure.tsx";
+import { GlobalMissionsBoard } from "./GlobalMissionsBoard.tsx";
+import { OrganizationCockpitStrip } from "./OrganizationCockpitStrip.tsx";
+import { OwnerEscalationCardList } from "./OwnerEscalationCard.tsx";
+import { RoleSupervisionPanel } from "./SupervisionStrip.tsx";
+
+const NOOP_RETRY = async () => false;
+const NOOP_RESOLVE = async () => false;
+
+export interface StageSceneTabProps {
+  readonly isDemo: boolean;
+  readonly data: ConsoleProjection;
+  readonly channels: readonly ChannelOption[];
+  readonly piSession: PiSessionActions;
+  readonly cockpitSummary: OrganizationCockpitSummary;
+  readonly pendingSummary: OwnerPendingSummary;
+  readonly supervision: AggregatedSupervision;
+  readonly closedApprovals: readonly ClosedApprovalRecord[];
+  readonly approvalAuditPage?: ConsoleTransport["approvalAuditPage"];
+  readonly activeRoleEntry: { readonly dept: DepartmentView; readonly role: RoleView } | null;
+  readonly activeRoleSummary: RoleSupervisionItem | null;
+  readonly activeRoleMissionSummary: MissionSupervisionSummary | null;
+  readonly shouldShowRoleSupervision: boolean;
+  readonly escalationBusyId: string | null;
+  readonly onSelectRole: (roleId: RoleId) => void;
+  readonly onOpenBrowserTakeover: (roleId: RoleId) => void;
+  readonly onRespondApproval: (id: ApprovalId, approve: boolean, answer?: string) => void;
+  readonly onConfirmEffects: (missionId: MissionId, runId: RunId, expectedEpoch: number, note: string) => void;
+  readonly onPauseMission: (id: MissionId) => void;
+  readonly onResumeMission: (id: MissionId) => void;
+  readonly onCancelMission?: ((id: MissionId) => void) | undefined;
+  readonly onRestoreMission?: ((id: MissionId) => void) | undefined;
+  readonly onGoFiles?: ((missionId: MissionId, artifactId?: ArtifactId | null) => void) | undefined;
+  readonly onOwnerRetryTask?: ((taskId: TaskId, opts?: { readonly incidentId?: IncidentId; readonly selection?: ModelPick; readonly note?: string }) => Promise<boolean>) | undefined;
+  readonly onOwnerResolveIncident?: ((incidentId: IncidentId, note?: string) => Promise<boolean>) | undefined;
+}
+
+export function StageSceneTab({
+  isDemo,
+  data,
+  channels,
+  piSession,
+  cockpitSummary,
+  pendingSummary,
+  supervision,
+  closedApprovals,
+  approvalAuditPage,
+  activeRoleEntry,
+  activeRoleSummary,
+  activeRoleMissionSummary,
+  shouldShowRoleSupervision,
+  escalationBusyId,
+  onSelectRole,
+  onOpenBrowserTakeover,
+  onRespondApproval,
+  onConfirmEffects,
+  onPauseMission,
+  onResumeMission,
+  onCancelMission,
+  onRestoreMission,
+  onGoFiles,
+  onOwnerRetryTask,
+  onOwnerResolveIncident,
+}: StageSceneTabProps) {
+  const {
+    pendingApprovals, pendingChatApprovals, awaitingTakeoverItems,
+    ownerEscalatedIncidents: ownerEscalations,
+  } = pendingSummary;
+
+  return (
+    <>
+      <OrganizationCockpitStrip summary={cockpitSummary} onSelectRole={onSelectRole} />
+      {ownerEscalations.length > 0 && (
+        <OwnerEscalationCardList
+          incidents={ownerEscalations}
+          snapshot={data.snapshot}
+          unresolvedEffects={data.unresolvedEffects}
+          channels={channels}
+          busyId={escalationBusyId}
+          popoverPlacement="below-right"
+          onRetryTask={onOwnerRetryTask ?? NOOP_RETRY}
+          onResolveIncident={onOwnerResolveIncident ?? NOOP_RESOLVE}
+        />
+      )}
+      {awaitingTakeoverItems.length > 0 && (
+        <div className="orca-insp-card is-warn" data-inspector-takeover-alert="true">
+          <div className="orca-stage-card-head">
+            <span className="orca-insp-label orca-stage-warn-label">需要人工接管内置浏览器</span>
+            <span className="orca-side-badge tabular">{awaitingTakeoverItems.length}</span>
+          </div>
+          <div className="orca-stage-card-desc">
+            {awaitingTakeoverItems.map(item => item.roleName).join("、")} 正在等待你接手验证或登录页面。
+          </div>
+          <button
+            type="button"
+            className="btn btn-sm btn-primary"
+            data-inspector-open-takeover="true"
+            onClick={() => {
+              const first = awaitingTakeoverItems[0];
+              if (first) onOpenBrowserTakeover(first.roleId);
+            }}
+          >
+            立即前往接管 →
+          </button>
+        </div>
+      )}
+      {pendingChatApprovals.length > 0 && (
+        <ChatApprovalInline
+          approvals={pendingChatApprovals}
+          busyId={piSession.approvalBusyId}
+          onRespond={piSession.respondChatApproval}
+        />
+      )}
+      {pendingApprovals.map(card => (
+        <InlineConfirmCard key={card.id} approval={card} onRespond={onRespondApproval} />
+      ))}
+      {data.unresolvedEffects.map(u => (
+        <UnresolvedEffectCard key={u.runId} item={u} onConfirm={onConfirmEffects} />
+      ))}
+      <GlobalMissionsBoard
+        isDemo={isDemo}
+        data={data}
+        supervision={supervision}
+        onSelectRole={onSelectRole}
+        onPauseMission={onPauseMission}
+        onResumeMission={onResumeMission}
+        onCancelMission={onCancelMission}
+        onRestoreMission={onRestoreMission}
+        onGoFiles={onGoFiles}
+      />
+      {activeRoleEntry && shouldShowRoleSupervision && (
+        <RoleSupervisionPanel
+          compact
+          roleLabel={activeRoleEntry.role.profile.title}
+          roleKind={activeRoleEntry.role.kind}
+          roleSummary={activeRoleSummary}
+          missionSummary={activeRoleMissionSummary}
+        />
+      )}
+      <ClosedCardsHistoryDisclosure
+        resolvedIncidents={supervision.resolvedIncidents}
+        closedApprovals={closedApprovals}
+        approvalAuditPage={approvalAuditPage}
+        auditCursor={data.snapshot.cursor}
+      />
+    </>
+  );
+}

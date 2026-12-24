@@ -29,7 +29,7 @@ interface MinimalCardsHarness {
     isDemo: boolean,
     data: ConsoleProjection,
     diagnoses: readonly Diagnosis[],
-    initialLeftTab: "proposals" | "diagnoses",
+    initialTab?: "global" | "departments" | "shared" | "review",
   ) => string;
 }
 
@@ -123,7 +123,7 @@ export const renderWorklogPanel = (props) =>
     ...props,
   }));
 
-export const renderGrowthView = (isDemo, data, diagnoses, initialLeftTab) =>
+export const renderGrowthView = (isDemo, data, diagnoses, initialTab) =>
   renderToStaticMarkup(createElement(GrowthView, {
     isDemo,
     data,
@@ -131,7 +131,7 @@ export const renderGrowthView = (isDemo, data, diagnoses, initialLeftTab) =>
     phase3: dummyPhase3,
     diagnoses,
     diagnosisBusyId: null,
-    initialLeftTab,
+    initialTab,
     onReviewDiagnosis: noopBool,
     onRefreshDiagnoses: async () => diagnoses,
     onSetLearningStatus: noop,
@@ -348,34 +348,39 @@ test("3. RoleWorklogPanel flattens child rows and status labels while preserving
   assert.doesNotMatch(html, /\sstyle="/);
 });
 
-test("4. GrowthView removes manual-style copy, hardcoded notice box, and inline styles while preserving actions", () => {
+test("4. GrowthView renders unified Memory & Growth hub without manual-style copy, propose form, or inline styles", () => {
   const demo = createDefaultDemoProjection();
-  const demoHtml = api.renderGrowthView(true, demo, [], "proposals");
-  assert.match(demoHtml, /class="growth-grid"/);
-  assert.match(demoHtml, /class="learn-card-head"/);
-  assert.match(demoHtml, /class="growth-rule-form"/);
-  assert.match(demoHtml, /class="growth-rule-list"/);
-  assert.match(demoHtml, /id="new-rule-input"/);
-  assert.match(demoHtml, /id="btn-evolution-reflect"/);
-  assert.match(demoHtml, /id="btn-test-learn"/);
-  assert.doesNotMatch(demoHtml, /真的吃过亏才提改进|你定下的话马上生效|想确认它是不是真起作用|最近完成的「供应商资质核查」很顺利/);
-  assert.doesNotMatch(demoHtml, /\sstyle="/);
+  const demoGlobalHtml = api.renderGrowthView(true, demo, [], "global");
+  assert.match(demoGlobalHtml, /data-memory-hub="true"/);
+  assert.match(demoGlobalHtml, /data-memory-hub-tab="global"/);
+  assert.match(demoGlobalHtml, /data-memory-hub-tab="departments"/);
+  assert.match(demoGlobalHtml, /data-memory-hub-tab="shared"/);
+  assert.match(demoGlobalHtml, /data-memory-hub-tab="review"/);
+  assert.match(demoGlobalHtml, /class="growth-rule-list"/);
+  assert.match(demoGlobalHtml, /id="btn-evolution-reflect"/);
+  assert.match(demoGlobalHtml, /data-memory-add-toggle="true"/);
+  assert.doesNotMatch(demoGlobalHtml, /data-propose-section|真的吃过亏才提改进|你定下的话马上生效|想确认它是不是真起作用|最近完成的「供应商资质核查」很顺利/);
+  assert.doesNotMatch(demoGlobalHtml, /\sstyle="/);
+
+  const demoReviewHtml = api.renderGrowthView(true, demo, [], "review");
+  assert.match(demoReviewHtml, /class="learn-card-head"/);
+  assert.match(demoReviewHtml, /id="btn-test-learn"/);
+  assert.doesNotMatch(demoReviewHtml, /\sstyle="/);
 
   const emptyDemo: ConsoleProjection = { ...demo, learnings: [], rules: [] };
-  const emptyHtml = api.renderGrowthView(true, emptyDemo, [], "proposals");
-  assert.match(emptyHtml, /data-learnings-empty="true"/);
-  assert.match(emptyHtml, /data-rules-empty="true"/);
+  assert.match(api.renderGrowthView(true, emptyDemo, [], "global"), /data-rules-empty="true"/);
+  assert.match(api.renderGrowthView(true, emptyDemo, [], "review"), /data-learnings-empty="true"/);
 
   const diagnoses: readonly Diagnosis[] = [{
     id: "d-design-1", createdAt: 3000, runId: "r-1" as RunId, roleId: demo.snapshot.executive.id,
     category: "design", signal: "friction", summary: "大文件预览骨架屏可提前展示",
     proposal: { title: "提前渲染骨架屏", suggestion: "读取超过 1MB 时立即展示柔和骨架状态", status: "pending" },
   }];
-  const hostDiagHtml = api.renderGrowthView(false, demo, diagnoses, "diagnoses");
-  assert.match(hostDiagHtml, /data-host-evolution="true"/);
+  const hostDiagHtml = api.renderGrowthView(false, demo, diagnoses, "review");
+  assert.match(hostDiagHtml, /data-memory-review-section="true"/);
   assert.match(hostDiagHtml, /data-diagnosis-pending-count="1"/);
   assert.match(hostDiagHtml, /data-diagnosis-review="d-design-1"/);
-  assert.doesNotMatch(hostDiagHtml, /绝不把一次小卡顿强行定成死规矩/);
+  assert.doesNotMatch(hostDiagHtml, /data-propose-section|绝不把一次小卡顿强行定成死规矩/);
 });
 
 test("5. Source hygiene & CSS coverage: zero inline styles, all classes defined, single-layer flattening verified", () => {

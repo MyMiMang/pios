@@ -3,7 +3,7 @@ import { PRODUCT_MANIFEST as product } from "@pios/contracts";
 import type { ContextMenuPoint } from "../api/context-menu.ts";
 import type { WorkbenchTab } from "../api/workbench-tabs.ts";
 import {
-  ArrowLeftIcon, ArrowRightIcon, BrandIcon, InspectorPanelIcon, SidebarPanelIcon, SplitPaneIcon,
+  ArrowLeftIcon, ArrowRightIcon, BrandIcon, InspectorPanelIcon, SidebarPanelIcon,
 } from "./Icons.tsx";
 
 interface OrcaTopBarProps {
@@ -13,7 +13,6 @@ interface OrcaTopBarProps {
   readonly canBack: boolean;
   readonly canForward: boolean;
   readonly sidebarOpen: boolean;
-  readonly splitOpen: boolean;
   readonly inspectorOpen: boolean;
   readonly pendingCount: number;
   readonly awaitingTakeoverCount: number;
@@ -28,7 +27,6 @@ interface OrcaTopBarProps {
   readonly onOpenAutomation: () => void;
   readonly onOpenGrowth: () => void;
   readonly onOpenFiles: () => void;
-  readonly onToggleSplit: () => void;
   readonly onToggleInspector: () => void;
   readonly onRunDemoScenario?: ((scenario: "onboarding" | "empty" | "pause" | "dept" | "growth" | "reset") => void) | undefined;
 }
@@ -40,7 +38,6 @@ export function OrcaTopBar({
   canBack,
   canForward,
   sidebarOpen,
-  splitOpen,
   inspectorOpen,
   pendingCount,
   awaitingTakeoverCount,
@@ -55,7 +52,6 @@ export function OrcaTopBar({
   onOpenAutomation,
   onOpenGrowth,
   onOpenFiles,
-  onToggleSplit,
   onToggleInspector,
   onRunDemoScenario,
 }: OrcaTopBarProps) {
@@ -193,7 +189,7 @@ export function OrcaTopBar({
                 <span>定时与自动化</span>
               </button>
               <button type="button" className="orca-menu-item" role="menuitem" onClick={() => { setAddMenuOpen(false); onOpenGrowth(); }}>
-                <span>成长与复盘</span>
+                <span>记忆与成长</span>
               </button>
               <button type="button" className="orca-menu-item" role="menuitem" onClick={() => { setAddMenuOpen(false); onOpenFiles(); }}>
                 <span>全部成品与参考文件</span>
@@ -221,25 +217,14 @@ export function OrcaTopBar({
       <div className="orca-top-right">
         <button
           type="button"
-          id="btn-toggle-split"
-          className={`orca-top-toggle${splitOpen ? " is-active" : ""}`}
-          aria-pressed={splitOpen}
-          title="并排查看成品与版本对比"
-          onClick={onToggleSplit}
-        >
-          <SplitPaneIcon />
-          <span className="orca-top-toggle-label">并排对照</span>
-        </button>
-        <button
-          type="button"
           id="btn-toggle-inspector"
           className={`orca-top-toggle${inspectorOpen ? " is-active" : ""}`}
           aria-pressed={inspectorOpen}
-          title="展开或收起右侧检视栏"
+          title="展开或收起右侧工作台"
           onClick={onToggleInspector}
         >
           <InspectorPanelIcon />
-          <span className="orca-top-toggle-label">检视</span>
+          <span className="orca-top-toggle-label">工作台</span>
           {!inspectorOpen && (pendingCount > 0 || awaitingTakeoverCount > 0) && (
             <span className="dot warn" aria-hidden="true" />
           )}

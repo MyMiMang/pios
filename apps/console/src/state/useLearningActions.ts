@@ -4,7 +4,7 @@ import type {
   PrivateScope, ProposalId, ProposalInput,
 } from "@pios/contracts";
 import { isConsoleApiError } from "../api/ipc-errors.ts";
-import { buildAutoRuleTitle } from "../api/learning-format.ts";
+import { buildAutoRuleTitle } from "../api/learning-scopes.ts";
 import type { ConsoleProjection, ConsoleTransport } from "../api/types.ts";
 import { makeClientId } from "./console-helpers.ts";
 

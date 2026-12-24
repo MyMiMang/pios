@@ -11,7 +11,7 @@ import {
   type MessageContextMenuRequest,
 } from "../api/context-menu.ts";
 import { hasNativeShell, pickNativeDirectory } from "../api/native-bridge.ts";
-import { findRoleInDepartments, MAIN_CHAT_TAB, type WorkbenchTab } from "../api/workbench-tabs.ts";
+import { findRoleInDepartments, MAIN_CHAT_TAB, type WorkbenchTab } from "../api/workbench-tab-state.ts";
 import type { InspectorTabId } from "../components/OrcaInspector.tsx";
 import type { ActiveModal } from "./useConsoleApp.ts";
 import type { ActionResult } from "./usePiSettingsActions.ts";
@@ -293,7 +293,7 @@ export function useWorkbenchContextMenu({
 
   const openArtifactMenu = useCallback((pos: ContextMenuPoint, art: ArtifactSummary) => {
     openMenu(pos, [
-      { id: "art-preview", label: "并排对照预览", onSelect: () => onOpenArtifactSplit(art.id) },
+      { id: "art-preview", label: "在右侧工作台打开", onSelect: () => onOpenArtifactSplit(art.id) },
       { id: "art-export", label: "导出保存到本地", onSelect: () => onExportArtifact(art.id, art.title, art.mediaType) },
       {
         id: "art-copy-name", label: "复制文件名",
@@ -304,7 +304,7 @@ export function useWorkbenchContextMenu({
 
   const openImportMenu = useCallback((pos: ContextMenuPoint, imp: ImportedFileSummary) => {
     openMenu(pos, [
-      { id: "imp-preview", label: "并排对照预览", onSelect: () => onOpenImportSplit(imp.id) },
+      { id: "imp-preview", label: "在右侧工作台打开", onSelect: () => onOpenImportSplit(imp.id) },
       {
         id: "imp-copy-name", label: "复制文件名",
         onSelect: () => { void copyPlainText(imp.name).then(ok => onShowToast(ok ? "已复制文件名" : "复制失败")); },

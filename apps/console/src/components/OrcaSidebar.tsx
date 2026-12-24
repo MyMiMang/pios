@@ -170,24 +170,21 @@ export function OrcaSidebar({
     () => aggregateRoleSupervision(data.missionTrees, roleNames),
     [data.missionTrees, roleNames],
   );
-  const visibleWork = useMemo(
-    () => selectVisibleWorkItems(workProgress, dismissedWorkKeys),
+  const visibleAsyncWork = useMemo(
+    () => selectVisibleWorkItems(workProgress, dismissedWorkKeys).filter(
+      (item): item is Extract<WorkProgress, { readonly kind: "async" }> =>
+        item.kind === "async" && ASYNC_ACTIVE_PHASES.has(item.task.phase),
+    ),
     [workProgress, dismissedWorkKeys],
   );
   const runningRuns = data.snapshot.running.filter(r => r.state === "running");
   const runningMissionIds = new Set(runningRuns.map(r => r.missionId));
-  const liveRunIds = new Set(runningRuns.map(r => r.id));
-  const crossTopicMissions = useMemo(() => {
-    const listedMissionIds = new Set(
-      visibleWork
-        .filter((item): item is Extract<WorkProgress, { readonly kind: "department" }> => item.kind === "department")
-        .map(item => item.task.missionId),
-    );
-    return data.snapshot.missions.filter(
-      m => (m.controlState === "active" || m.controlState === "pausing" || m.controlState === "paused")
-        && !listedMissionIds.has(m.id),
-    );
-  }, [visibleWork, data.snapshot.missions]);
+  const activeLiveMissions = useMemo(
+    () => data.snapshot.missions
+      .filter(m => (m.controlState === "active" && runningMissionIds.has(m.id)) || m.controlState === "pausing")
+      .slice(0, 3),
+    [data.snapshot.missions, data.snapshot.running],
+  );
   const quotaSummary = useMemo(
     () => summarizeCliQuotaForSidebar(cliStatus, data.runtimeView),
     [cliStatus, data.runtimeView],
@@ -290,7 +287,7 @@ export function OrcaSidebar({
           >
             <span className="orca-side-row-left">
               <GrowthIcon />
-              <span className="orca-side-row-title">成长与复盘</span>
+              <span className="orca-side-row-title">记忆与成长</span>
             </span>
             {pendingLearnCount > 0 && <span className="orca-side-badge tabular">{pendingLearnCount}</span>}
           </button>
@@ -392,52 +389,34 @@ export function OrcaSidebar({
               onContextMenuTopic={onContextMenuTopic}
             />
 
-            {visibleWork.map(item => {
+            {visibleAsyncWork.map(item => {
               const key = workItemKey(item);
-              if (item.kind === "async") {
-                const active = ASYNC_ACTIVE_PHASES.has(item.task.phase);
-                return (
-                  <div key={key} className="orca-subtask" data-sidebar-subtask={key}>
-                    <span className="orca-subtask-left">
-                      {active ? <span className="orca-ring-spin" aria-hidden="true" /> : <span className="dot" aria-hidden="true" />}
-                      <span className="orca-subtask-name" title={formatAsyncKindTitle(item.task)}>
-                        {formatAsyncKindTitle(item.task)}
-                      </span>
-                    </span>
-                    <span className="tabular" style={{ fontSize: 10.5, color: "var(--text-tertiary)" }}>
-                      {formatElapsedClock(item.task.elapsedMs)}
-                    </span>
-                    {active && (
-                      <button
-                        type="button"
-                        className="orca-subtask-stop"
-                        onClick={() => void onCancelAsyncTask(item.task.id)}
-                      >
-                        停
-                      </button>
-                    )}
-                  </div>
-                );
-              }
-              const running = item.task.active === true && liveRunIds.has(item.task.runId);
               return (
                 <div key={key} className="orca-subtask" data-sidebar-subtask={key}>
                   <span className="orca-subtask-left">
-                    {running ? <span className="orca-ring-spin" aria-hidden="true" /> : <span className="dot muted" aria-hidden="true" />}
-                    <span className="orca-subtask-name" title={item.task.title}>{item.task.title}</span>
+                    <span className="orca-ring-spin" aria-hidden="true" />
+                    <span className="orca-subtask-name" title={formatAsyncKindTitle(item.task)}>
+                      {formatAsyncKindTitle(item.task)}
+                    </span>
                   </span>
                   <span className="tabular" style={{ fontSize: 10.5, color: "var(--text-tertiary)" }}>
                     {formatElapsedClock(item.task.elapsedMs)}
                   </span>
+                  <button
+                    type="button"
+                    className="orca-subtask-stop"
+                    onClick={() => void onCancelAsyncTask(item.task.id)}
+                  >
+                    停
+                  </button>
                 </div>
               );
             })}
 
-            {crossTopicMissions.map(m => {
+            {activeLiveMissions.map(m => {
               const dept = findMissionDepartment(data, m);
               const targetRole = dept?.specialists.find(s => s.status === "active") ?? dept?.head ?? null;
-              const paused = m.controlState === "paused";
-              const running = m.controlState === "active" && runningMissionIds.has(m.id);
+              const pausing = m.controlState === "pausing";
               return (
                 <button
                   key={`global-m-${m.id}`}
@@ -448,11 +427,11 @@ export function OrcaSidebar({
                   onClick={() => (targetRole ? onSelectRole(targetRole.id) : onSelectMain())}
                 >
                   <span className="orca-subtask-left">
-                    {running ? <span className="orca-ring-spin" aria-hidden="true" /> : <span className="dot muted" aria-hidden="true" />}
+                    <span className="orca-ring-spin" aria-hidden="true" />
                     <span className="orca-subtask-name">{m.title}</span>
                   </span>
                   <span className="orca-subtask-badge">
-                    {paused ? "已暂停" : running ? (dept?.name ?? "进行中") : "未结项"}
+                    {pausing ? "暂停中" : (dept?.name ?? "进行中")}
                   </span>
                 </button>
               );

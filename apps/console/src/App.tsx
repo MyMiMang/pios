@@ -2,10 +2,14 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react
 import type { ArtifactId, MissionId, ModelPick, RoleId } from "@pios/contracts";
 import { formatFullModelDisplay } from "./api/catalog.ts";
 import { resolveMissionArtifactId } from "./api/mission-artifacts.ts";
-import { aggregateRoleSupervision, buildRoleNameMap } from "./api/supervision-format.ts";
+import {
+  makeArtifactStageTab, makeGalleryStageTab, makeImportStageTab, makeVideoStageTab,
+  type StageMediaOpenRequest,
+} from "./api/stage-tabs.ts";
+import { countOwnerEscalatedIncidents } from "./api/supervision-types.ts";
 import {
   collectDepartmentRoleIds, findDefaultActiveDepartmentRole, findRoleInDepartments, MAIN_CHAT_TAB,
-} from "./api/workbench-tabs.ts";
+} from "./api/workbench-tab-state.ts";
 import { ChannelDirectory } from "./components/ChannelDirectory.ts";
 import { ChatMediaProvider } from "./components/ChatMediaContext.tsx";
 import type { ModelsTopSegment } from "./components/SettingsModelsPanel.tsx";
@@ -26,7 +30,6 @@ const DepartmentManageDialogs = lazy(() => import("./components/DepartmentManage
 const FilesView = lazy(() => import("./components/FilesView.tsx").then(m => ({ default: m.FilesView })));
 const GrowthView = lazy(() => import("./components/GrowthView.tsx").then(m => ({ default: m.GrowthView })));
 const OnboardingView = lazy(() => import("./components/OnboardingView.tsx").then(m => ({ default: m.OnboardingView })));
-const OrcaSplitDiffPane = lazy(() => import("./components/OrcaSplitDiffPane.tsx").then(m => ({ default: m.OrcaSplitDiffPane })));
 const RoutinesSection = lazy(() => import("./components/RoutinesSection.tsx").then(m => ({ default: m.RoutinesSection })));
 
 const ORG_MODAL_KINDS = new Set(["createDept", "editDept", "hire", "editRole", "retireRole", "archiveDept"]);
@@ -38,6 +41,8 @@ export function App() {
   const [modelsSubTabPref, setModelsSubTabPref] = useState<ModelsTopSegment>("models");
   const [focusBrowserRoleId, setFocusBrowserRoleId] = useState<RoleId | null>(null);
   const departments = app.data?.snapshot.departments ?? [];
+  const artifacts = app.data?.artifacts ?? [];
+  const importedFiles = app.data?.importedFiles ?? [];
   const isDemoMode = app.gate.state === "ready" && app.gate.transport.mode === "demo";
 
   const roleOptions = useMemo(
@@ -69,12 +74,28 @@ export function App() {
   }, [departments, isDemoMode, app.setSelectedRoleId, app.refreshScenes, ws.openTab]);
 
   const openBrainTab = useCallback(() => ws.openTab({ id: "chat:brain", kind: "brain", title: "总控大脑" }), [ws.openTab]);
-  const handleOpenArtifactSplit = useCallback((id: ArtifactId) => { app.setSelectedArtifactId(id); ws.openSplitPane("artifact"); }, [app.setSelectedArtifactId, ws.openSplitPane]);
-  const handleOpenImportSplit = useCallback((id: string) => { app.setSelectedImportId(id); ws.openSplitPane("import"); }, [app.setSelectedImportId, ws.openSplitPane]);
+
+  const handleOpenArtifactSplit = useCallback((id: ArtifactId) => {
+    app.setSelectedArtifactId(id);
+    const title = artifacts.find(a => a.id === id)?.title;
+    ws.openStageTab(makeArtifactStageTab(id, title));
+  }, [artifacts, app.setSelectedArtifactId, ws.openStageTab]);
+
+  const handleOpenImportSplit = useCallback((id: string) => {
+    app.setSelectedImportId(id);
+    const title = importedFiles.find(f => f.id === id)?.name;
+    ws.openStageTab(makeImportStageTab(id, title));
+  }, [importedFiles, app.setSelectedImportId, ws.openStageTab]);
+
+  const handleOpenMediaInStage = useCallback((req: StageMediaOpenRequest) => {
+    if (req.kind === "video") ws.openStageTab(makeVideoStageTab(req.ref, req.url));
+    else ws.openStageTab(makeGalleryStageTab(req));
+  }, [ws.openStageTab]);
+
   const handleOpenBrowserTakeover = useCallback((roleId: RoleId) => {
     app.setSelectedRoleId(roleId);
     setFocusBrowserRoleId(roleId);
-    ws.openInspectorTab("desktop");
+    ws.openInspectorTab("browser");
     if (!isDemoMode) void app.refreshScenes();
   }, [app.setSelectedRoleId, app.refreshScenes, ws.openInspectorTab, isDemoMode]);
 
@@ -134,15 +155,16 @@ export function App() {
   const pendingApprovals = data.approvals.filter(a => a.state === "pending").length;
   const pendingChatApprovals = app.piSession.chatApprovals.filter(a => a.state === "pending").length;
   const awaitingTakeoverCount = Object.values(data.scenes).filter(s => s?.awaitingTakeover).length;
-  const ownerEscalatedIncidents = aggregateRoleSupervision(data.missionTrees, buildRoleNameMap(data.snapshot)).ownerEscalatedIncidents;
+  const ownerEscalatedCount = countOwnerEscalatedIncidents(data.missionTrees);
   const totalPending = pendingApprovals + pendingChatApprovals + awaitingTakeoverCount
-    + ownerEscalatedIncidents.length + data.unresolvedEffects.length;
+    + ownerEscalatedCount + data.unresolvedEffects.length;
   const pendingLearnCount = (isDemo
     ? data.learnings.filter(l => l.status === "pending").length
     : (data.evolution?.proposals.filter(p => p.status === "proposed" || p.status === "verified").length ?? 0)
   ) + app.coordination.pendingDesignCount;
   const fullAccessEnabled = Boolean(!app.permissions.unconfirmed && app.permissions.full?.enabled);
   const isOrgModal = Boolean(app.modal && ORG_MODAL_KINDS.has(app.modal.kind));
+  const globalMemoryCount = isDemo ? data.rules.length : (data.ruleBook?.rules.length ?? 0);
 
   const activeTab = ws.activeTab;
   const effectiveFrontRoute = app.coordination.chatRoutes?.front ?? data.snapshot.executive.profile.modelRoute;
@@ -151,8 +173,14 @@ export function App() {
   const findRoleEntry = (roleId: RoleId) => findRoleInDepartments(data.snapshot.departments, roleId);
 
   const openAutomationTab = () => ws.openTab({ id: "view:automation", kind: "automation", title: "定时与自动化" });
-  const openGrowthTab = () => { ws.openTab({ id: "view:growth", kind: "growth", title: "成长与复盘" }); if (!isDemo) void app.refreshProjection(); };
-  const openFilesTab = () => { ws.openTab({ id: "view:files", kind: "files", title: "全部文件" }); if (!isDemo) void app.refreshProjection(); };
+  const openGrowthTab = () => {
+    ws.openTab({ id: "view:growth", kind: "growth", title: "记忆与成长" });
+    if (!isDemo) void app.refreshProjection();
+  };
+  const openFilesTab = () => {
+    ws.openTab({ id: "view:files", kind: "files", title: "全部文件" });
+    if (!isDemo) void app.refreshProjection();
+  };
   const openSettings = (tab: "general" | "models" | "tools" = "general", modelsSub: ModelsTopSegment = "models") => {
     setModelsSubTabPref(modelsSub); app.setSettingsTab(tab); app.setSettingsOpen(true); app.setDrawerOpen(false);
     if (!isDemo) void app.refreshProjection();
@@ -205,393 +233,302 @@ export function App() {
       <ChatMediaProvider
         isDemo={isDemo} cacheScopeKey={data.snapshot.company.id}
         readImportChunk={app.toolsAdmin.readImportChunk} readImport={app.toolsAdmin.readImportPreview}
-        normalizeImportBatch={app.toolsAdmin.normalizeImportBatch} onPreviewImport={handleOpenImportSplit}
+        normalizeImportBatch={app.toolsAdmin.normalizeImportBatch}
+        onPreviewImport={handleOpenImportSplit}
+        onOpenMediaInStage={handleOpenMediaInStage}
       >
-      {app.settingsOpen ? (
-        <Suspense fallback={VIEW_FALLBACK}>
-          <SettingsWorkbench
-            isDemo={isDemo}
-            activeTab={app.settingsTab}
-            initialModelsSubTab={modelsSubTabPref}
-            settings={data.settings}
-            runtimeView={data.runtimeView}
-            cliStatus={app.modelWorkbench.cliStatus}
-            modelActions={app.modelWorkbench}
-            toolPolicy={data.toolPolicy}
-            toolCapabilities={data.toolCapabilities}
-            hostDriverStatus={data.hostDriverStatus}
-            skills={data.skills}
-            skillCatalog={data.skillCatalog}
-            mcpExtensions={data.mcpExtensions}
-            policySavingKey={app.policySavingKey}
-            toolsAdmin={app.toolsAdmin}
-            hindsight={app.hindsight}
-            permissions={app.permissions}
-            desktop={app.desktop}
-            piSettings={app.piSettings}
-            phase3={app.phase3}
-            coordination={app.coordination}
-            departments={data.snapshot.departments}
-            privateScopes={data.privateScopes}
-            memorySyncSeq={app.memorySyncSeq}
-            memoryBusyId={app.learning.ruleBusyId}
-            company={data.snapshot.company}
-            executive={data.snapshot.executive}
-            themePref={app.themePref}
-            onSelectTab={app.setSettingsTab}
-            onClose={() => app.setSettingsOpen(false)}
-            onSelectExecutiveModel={handleSelectFrontModel}
-            onToggleSetting={k => void app.toggleSetting(k)}
-            onToggleToolSwitch={k => void app.toggleToolPolicySwitch(k)}
-            onSetTheme={pref => app.setTheme(pref)}
-            onSearchMemory={app.learning.searchHostMemory}
-            onPromoteMemory={app.learning.promoteHostMemory}
-            onRevokeMemory={app.learning.revokeHostMemory}
-            onListDepartmentMemories={app.learning.listDepartmentMemories}
-            onRevokeDepartmentMemory={app.learning.revokeDepartmentMemory}
-            hiddenArchivedCount={ctx.hiddenArchivedCount}
-            onRestoreHiddenArchivedDepts={ctx.restoreHiddenArchivedDepts}
-          />
-        </Suspense>
-      ) : (
-        <div className="orca-root" data-orca-workbench="true">
-          <Suspense fallback={<header className="orca-topbar" aria-hidden="true" />}>
-            <OrcaTopBar
-              isDemo={isDemo} tabs={ws.tabs} activeTabId={activeTab.id}
-              canBack={ws.canBack} canForward={ws.canForward}
-              sidebarOpen={ws.sidebarOpen} splitOpen={ws.splitOpen} inspectorOpen={ws.inspectorOpen}
-              pendingCount={totalPending} awaitingTakeoverCount={awaitingTakeoverCount}
-              onToggleSidebar={ws.toggleSidebar} onBack={ws.goBack} onForward={ws.goForward}
-              onSelectTab={ws.selectTab} onCloseTab={ws.closeTab} onTabContextMenu={ctx.openTabMenu}
-              onOpenBrain={openBrainTab} onOpenCreateDept={() => app.setModal({ kind: "createDept" })}
-              onOpenAutomation={openAutomationTab} onOpenGrowth={openGrowthTab} onOpenFiles={openFilesTab}
-              onToggleSplit={ws.toggleSplit} onToggleInspector={ws.toggleInspector}
-              onRunDemoScenario={isDemo ? sc => {
-                void app.runDemoScenario(sc).then(() => {
-                  if (sc === "growth") ws.openTab({ id: "view:growth", kind: "growth", title: "成长与复盘" });
-                  else ws.openTab(MAIN_CHAT_TAB);
-                });
-              } : undefined}
+        {app.settingsOpen ? (
+          <Suspense fallback={VIEW_FALLBACK}>
+            <SettingsWorkbench
+              isDemo={isDemo} activeTab={app.settingsTab} initialModelsSubTab={modelsSubTabPref}
+              settings={data.settings} runtimeView={data.runtimeView} cliStatus={app.modelWorkbench.cliStatus}
+              modelActions={app.modelWorkbench} toolPolicy={data.toolPolicy} toolCapabilities={data.toolCapabilities}
+              hostDriverStatus={data.hostDriverStatus} skills={data.skills} skillCatalog={data.skillCatalog}
+              mcpExtensions={data.mcpExtensions} policySavingKey={app.policySavingKey} toolsAdmin={app.toolsAdmin}
+              hindsight={app.hindsight} permissions={app.permissions} desktop={app.desktop}
+              piSettings={app.piSettings} phase3={app.phase3} coordination={app.coordination}
+              departments={data.snapshot.departments} privateScopes={data.privateScopes}
+              memorySyncSeq={app.memorySyncSeq} memoryBusyId={app.learning.ruleBusyId}
+              company={data.snapshot.company} executive={data.snapshot.executive} themePref={app.themePref}
+              globalMemoryCount={globalMemoryCount}
+              onOpenMemoryHub={() => { app.setSettingsOpen(false); openGrowthTab(); }}
+              onSelectTab={app.setSettingsTab} onClose={() => app.setSettingsOpen(false)}
+              onSelectExecutiveModel={handleSelectFrontModel} onToggleSetting={k => void app.toggleSetting(k)}
+              onToggleToolSwitch={k => void app.toggleToolPolicySwitch(k)} onSetTheme={pref => app.setTheme(pref)}
+              onSearchMemory={app.learning.searchHostMemory} onPromoteMemory={app.learning.promoteHostMemory}
+              onRevokeMemory={app.learning.revokeHostMemory}
+              onListDepartmentMemories={app.learning.listDepartmentMemories}
+              onRevokeDepartmentMemory={app.learning.revokeDepartmentMemory}
+              hiddenArchivedCount={ctx.hiddenArchivedCount} onRestoreHiddenArchivedDepts={ctx.restoreHiddenArchivedDepts}
             />
           </Suspense>
+        ) : (
+          <div className="orca-root" data-orca-workbench="true">
+            <Suspense fallback={<header className="orca-topbar" aria-hidden="true" />}>
+              <OrcaTopBar
+                isDemo={isDemo} tabs={ws.tabs} activeTabId={activeTab.id}
+                canBack={ws.canBack} canForward={ws.canForward}
+                sidebarOpen={ws.sidebarOpen} inspectorOpen={ws.inspectorOpen}
+                pendingCount={totalPending} awaitingTakeoverCount={awaitingTakeoverCount}
+                onToggleSidebar={ws.toggleSidebar} onBack={ws.goBack} onForward={ws.goForward}
+                onSelectTab={ws.selectTab} onCloseTab={ws.closeTab} onTabContextMenu={ctx.openTabMenu}
+                onOpenBrain={openBrainTab} onOpenCreateDept={() => app.setModal({ kind: "createDept" })}
+                onOpenAutomation={openAutomationTab} onOpenGrowth={openGrowthTab} onOpenFiles={openFilesTab}
+                onToggleInspector={ws.toggleInspector}
+                onRunDemoScenario={isDemo ? sc => {
+                  void app.runDemoScenario(sc).then(() => {
+                    if (sc === "growth") ws.openTab({ id: "view:growth", kind: "growth", title: "记忆与成长" });
+                    else ws.openTab(MAIN_CHAT_TAB);
+                  });
+                } : undefined}
+              />
+            </Suspense>
 
-          <div className="orca-workbench">
-            {ws.sidebarOpen && (
+            <div className="orca-workbench">
+              {ws.sidebarOpen && (
+                <Suspense fallback={null}>
+                  <OrcaSidebar
+                    open={ws.sidebarOpen} data={data} cliStatus={app.modelWorkbench.cliStatus}
+                    channels={app.executiveChannels} piSession={app.piSession}
+                    workProgress={workProgress} dismissedWorkKeys={app.coordination.dismissedWorkKeys}
+                    activeStreams={app.activeStreams}
+                    departmentWorkspaces={app.piSettings.departmentWorkspaces}
+                    hiddenArchivedDepts={ctx.hiddenArchivedDepts}
+                    activeTabId={activeTab.id} pendingActive={ws.inspectorOpen && ws.inspectorTab === "pending"}
+                    resolvedTheme={app.resolvedTheme}
+                    pendingCount={totalPending} routinesCount={app.phase3.routines.filter(r => r.enabled).length}
+                    pendingLearnCount={pendingLearnCount} quotaRefreshing={app.modelWorkbench.quotaRefreshing}
+                    onSelectMain={() => ws.openTab(MAIN_CHAT_TAB)} onSelectBrain={openBrainTab} onSelectRole={openRoleTab}
+                    onOpenPending={ws.openPendingInbox}
+                    onOpenAutomation={openAutomationTab} onOpenGrowth={openGrowthTab} onOpenFiles={openFilesTab}
+                    onOpenArtifactSplit={handleOpenArtifactSplit} onOpenImportSplit={handleOpenImportSplit}
+                    onOpenCreateDept={() => app.setModal({ kind: "createDept" })}
+                    onCancelAsyncTask={app.coordination.cancelAsyncTask} onToggleTheme={app.toggleLightDark}
+                    onOpenSettings={(tab, sub) => openSettings(tab ?? "general", sub ?? "models")}
+                    onRefreshQuota={() => void app.modelWorkbench.refreshRuntimeQuota()}
+                    onContextMenuMain={ctx.openMainChatMenu} onContextMenuTopic={ctx.openTopicMenu}
+                    onContextMenuBrain={ctx.openBrainMenu} onContextMenuDept={ctx.openDeptMenu}
+                    onContextMenuArchivedDept={ctx.openArchivedDeptMenu} onContextMenuRole={ctx.openRoleMenu}
+                  />
+                </Suspense>
+              )}
+
+              <main className="orca-center">
+                <div className="orca-main-pane">
+                  {(activeTab.kind === "main" || (activeTab.kind === "role" && !activeRoleEntry)) && (
+                    <Suspense fallback={VIEW_FALLBACK}>
+                      <ChatView
+                        isDemo={isDemo} data={data} onOpenDesktop={() => ws.openInspectorTab("desktop")}
+                        activeStreams={app.activeStreams} toolTraces={app.toolTraces}
+                        workProgress={workProgress} dismissedWorkKeys={app.coordination.dismissedWorkKeys}
+                        onCancelAsyncTask={app.coordination.cancelAsyncTask} onDismissWorkItem={app.coordination.dismissWorkItem}
+                        onGoDepartments={() => {
+                          const first = findDefaultActiveDepartmentRole(data.snapshot.departments);
+                          if (first) openRoleTab(first.id);
+                          else app.setModal({ kind: "createDept" });
+                        }}
+                        piSession={app.piSession} phase3={app.phase3} permissions={app.permissions}
+                        workspaceDir={app.piSettings.workspaceDir?.path ?? null}
+                        showWorkTray={!ws.sidebarOpen || ws.isNarrow} hideMobileDesktopBtn
+                        escalationBusyId={app.coordination.escalationBusyId}
+                        onOwnerRetryTask={app.coordination.ownerRetryTask}
+                        onOwnerResolveIncident={app.coordination.ownerResolveIncident}
+                        channels={app.executiveChannels} frontModel={effectiveFrontRoute} prompts={app.piSettings.prompts}
+                        replyMissionId={app.replyMissionId} importBusyKey={app.toolsAdmin.busyKey}
+                        onSelectExecutiveModel={handleSelectFrontModel}
+                        onSend={(text, artifactIds, importedFiles) => app.submitChat(text, artifactIds, importedFiles)}
+                        onImportLocalFile={app.toolsAdmin.importLocalFile} onRemoveImport={app.toolsAdmin.removeImportFile}
+                        onPreviewImport={handleOpenImportSplit} onTurnTopic={() => void app.turnTopic()}
+                        onPauseMission={id => void app.pauseMission(id)} onResumeMission={id => void app.resumeMission(id)}
+                        onCancelMission={app.requestCancelMission} onRestoreMission={id => void app.restoreMission(id)}
+                        onConfirmEffects={(mId, rId, ep, note) => void app.confirmEffects(mId, rId, ep, note)}
+                        onRespondApproval={(id, ok, ans) => void app.respondApproval(id, ok, ans)}
+                        onPeekSpecialist={openRoleTab} onGoFiles={handleOpenMissionFiles}
+                        onSetReplyMission={app.setReplyMissionId} onOpenModelSettings={() => openSettings("models", "models")}
+                        onOpenBrain={openBrainTab} onOpenTeamPlan={draft => app.setModal({ kind: "createDept", initialDraft: draft })}
+                        onOpenBrowserTakeover={handleOpenBrowserTakeover} onShowToast={app.showToast}
+                        onMessageContextMenu={ctx.openMessageMenu}
+                      />
+                    </Suspense>
+                  )}
+
+                  {(activeTab.kind === "brain" || (activeTab.kind === "role" && activeRoleEntry)) && (
+                    <Suspense fallback={VIEW_FALLBACK}>
+                      <AgentTabPane
+                        mode={activeTab.kind === "brain" ? "brain" : "role"} data={data} activeRoleEntry={activeRoleEntry}
+                        brainPick={brainPick} brainModelLabel={brainModelLabel} channels={app.executiveChannels}
+                        activeStreams={app.activeStreams} toolTraces={app.toolTraces} coordination={app.coordination}
+                        piSession={app.piSession} permissions={app.permissions} phase3={app.phase3}
+                        workspaceDir={app.piSettings.workspaceDir?.path ?? null}
+                        departmentWorkspaces={app.piSettings.departmentWorkspaces}
+                        onOpenModelSettings={() => openSettings("models", "models")}
+                        onOpenRoleConfig={() => ws.openInspectorTab("config")}
+                        onOpenTeamPlan={draft => app.setModal({ kind: "createDept", initialDraft: draft })}
+                        onOpenBrowserTakeover={handleOpenBrowserTakeover} onSelectRole={openRoleTab}
+                        onGoFiles={handleOpenMissionFiles} onImportLocalFile={app.toolsAdmin.importLocalFile}
+                        onRemoveImport={app.toolsAdmin.removeImportFile} onShowToast={app.showToast}
+                        onMessageContextMenu={ctx.openMessageMenu}
+                      />
+                    </Suspense>
+                  )}
+
+                  {activeTab.kind === "automation" && (
+                    <Suspense fallback={VIEW_FALLBACK}>
+                      <div className="orca-special-scroll scroller">
+                        <div className="orca-special-inner">
+                          <RoutinesSection
+                            phase3={app.phase3} roleOptions={roleOptions}
+                            onOpenExtChannels={() => openSettings("models", "channels")}
+                          />
+                        </div>
+                      </div>
+                    </Suspense>
+                  )}
+
+                  {activeTab.kind === "growth" && (
+                    <Suspense fallback={VIEW_FALLBACK}>
+                      <GrowthView
+                        isDemo={isDemo} data={data} hostLearning={app.learning} phase3={app.phase3}
+                        departments={data.snapshot.departments} memorySyncSeq={app.memorySyncSeq}
+                        diagnoses={app.coordination.diagnoses} diagnosisBusyId={app.coordination.diagnosisBusyId}
+                        onSearchMemory={app.learning.searchHostMemory} onPromoteMemory={app.learning.promoteHostMemory}
+                        onListDepartmentMemories={app.learning.listDepartmentMemories}
+                        onRevokeDepartmentMemory={app.learning.revokeDepartmentMemory}
+                        onReviewDiagnosis={app.coordination.reviewDiagnosis}
+                        onRefreshDiagnoses={app.coordination.refreshDiagnoses}
+                        onSetLearningStatus={(id, st) => void app.setLearningStatus(id, st)}
+                        onTestLearning={id => void app.testLearning(id)}
+                        onAddRule={txt => void app.addRule(txt)} onToggleRule={id => void app.toggleRule(id)}
+                        onDeleteRule={id => void app.deleteRule(id)}
+                      />
+                    </Suspense>
+                  )}
+
+                  {activeTab.kind === "files" && (
+                    <Suspense fallback={VIEW_FALLBACK}>
+                      <FilesView
+                        isDemo={isDemo} data={data} filesTab={app.filesTab}
+                        selectedArtifactId={app.selectedArtifactId} selectedImportId={app.selectedImportId}
+                        showDiff={app.fileShowDiff} mobileDetailOpen={app.mobileDetailOpen} busyKey={app.toolsAdmin.busyKey}
+                        onChangeTab={app.setFilesTab}
+                        onSelectArtifact={id => { app.setSelectedArtifactId(id); app.setMobileDetailOpen(true); }}
+                        onSelectImport={id => { app.setSelectedImportId(id); app.setMobileDetailOpen(true); }}
+                        onToggleDiff={() => app.setFileShowDiff(!app.fileShowDiff)}
+                        onMobileBack={() => app.setMobileDetailOpen(false)}
+                        onOpenRevise={id => app.setModal({ kind: "revise", artifactId: id })}
+                        onAcceptArtifact={(id, note) => void app.acceptArtifact(id, note)}
+                        onExport={(id, title, mediaType) => void app.exportArtifact(id, title, mediaType)}
+                        onReadArtifact={app.toolsAdmin.readArtifactPreview} onDiffArtifact={app.piSession.diffArtifact}
+                        onReadImport={app.toolsAdmin.readImportPreview} onImportLocalFile={app.toolsAdmin.importLocalFile}
+                        onRemoveImport={app.toolsAdmin.removeImportFile}
+                        onArtifactContextMenu={ctx.openArtifactMenu} onImportContextMenu={ctx.openImportMenu}
+                      />
+                    </Suspense>
+                  )}
+                </div>
+              </main>
+
+              {ws.inspectorOpen && (
+                <Suspense fallback={null}>
+                  <OrcaInspector
+                    open={ws.inspectorOpen} isNarrow={ws.isNarrow} sidebarOpen={ws.sidebarOpen}
+                    viewportWidth={ws.viewportWidth} activeTab={ws.inspectorTab}
+                    dynamicTabs={ws.stageState.dynamicTabs} stageWidthPx={ws.effectiveStageWidthPx}
+                    stageExpanded={ws.stageState.expanded} focusSeq={ws.inspectorFocusSeq}
+                    approvalAuditPage={app.gate.transport.approvalAuditPage}
+                    onChangeTab={ws.setInspectorTab} onCloseStageTab={ws.closeStageTab}
+                    onSelectGalleryIndex={ws.setGalleryIndex} onResizeStageWidth={ws.setStageWidth}
+                    onResetStageWidth={ws.resetStageWidth} onToggleStageExpanded={ws.toggleStageExpanded}
+                    onCloseInspector={() => ws.setInspectorOpen(false)}
+                    docActions={{
+                      showDiff: app.fileShowDiff, busyKey: app.toolsAdmin.busyKey,
+                      onSelectArtifact: handleOpenArtifactSplit,
+                      onToggleDiff: () => app.setFileShowDiff(!app.fileShowDiff),
+                      onOpenRevise: id => app.setModal({ kind: "revise", artifactId: id }),
+                      onExport: (id, title, mediaType) => void app.exportArtifact(id, title, mediaType),
+                      onReadArtifact: app.toolsAdmin.readArtifactPreview, onDiffArtifact: app.piSession.diffArtifact,
+                      onReadImport: app.toolsAdmin.readImportPreview, onRemoveImport: app.toolsAdmin.removeImportFile,
+                      onSendFeedback: handleSplitFeedback, feedbackDisabled: splitFeedbackDisabled,
+                    }}
+                    isDemo={isDemo} fullAccessEnabled={fullAccessEnabled} data={data}
+                    channels={app.executiveChannels} desktop={app.desktop} proxies={data.runtimeView?.proxies ?? []}
+                    piSession={app.piSession} workbenchTab={activeTab} selectedRoleId={app.selectedRoleId}
+                    focusBrowserRoleId={focusBrowserRoleId} frontModel={effectiveFrontRoute} brainModel={brainPick}
+                    chatRoutesReady={Boolean(app.coordination.chatRoutes)} chatRoutesBusy={app.coordination.routesBusy}
+                    workspaceDir={app.piSettings.workspaceDir?.path ?? null}
+                    departmentWorkspaces={app.piSettings.departmentWorkspaces}
+                    deptWorkspaceBusyId={app.piSettings.deptWorkspaceBusyId}
+                    escalationBusyId={app.coordination.escalationBusyId}
+                    browserBusyRunId={app.browserBusyRunId} browserReleaseNotice={app.browserReleaseNotice}
+                    onSelectRole={openRoleTab} onOpenArtifactSplit={handleOpenArtifactSplit}
+                    onOpenImportSplit={handleOpenImportSplit} onOpenAllFiles={openFilesTab}
+                    onRespondApproval={(id, ok, ans) => void app.respondApproval(id, ok, ans)}
+                    onConfirmEffects={(mId, rId, ep, note) => void app.confirmEffects(mId, rId, ep, note)}
+                    onPauseMission={id => void app.pauseMission(id)} onResumeMission={id => void app.resumeMission(id)}
+                    onCancelMission={app.requestCancelMission} onRestoreMission={id => void app.restoreMission(id)}
+                    onGoFiles={handleOpenMissionFiles} onOpenDesktopSettings={() => openSettings("tools")}
+                    onSelectExecutiveModel={handleSelectFrontModel}
+                    onSelectBrainModel={pick => void app.coordination.saveChatRoutes({ brain: pick })}
+                    onSelectRoleModel={handleRoleQuickModel}
+                    onSetDepartmentWorkspace={app.piSettings.setDepartmentWorkspace}
+                    onOwnerRetryTask={app.coordination.ownerRetryTask}
+                    onOwnerResolveIncident={app.coordination.ownerResolveIncident}
+                    onOpenCreateDept={() => app.setModal({ kind: "createDept" })}
+                    onOpenEditDept={deptId => app.setModal({ kind: "editDept", departmentId: deptId })}
+                    onOpenHire={deptId => app.setModal({ kind: "hire", departmentId: deptId })}
+                    onOpenEditRole={roleId => app.setModal({ kind: "editRole", roleId })}
+                    onOpenRetireRole={roleId => app.setModal({ kind: "retireRole", roleId })}
+                    onOpenArchiveDept={deptId => app.setModal({ kind: "archiveDept", departmentId: deptId })}
+                    onArtifactContextMenu={ctx.openArtifactMenu} onImportContextMenu={ctx.openImportMenu}
+                    onHostTakeover={roleId => void app.takeoverHostBrowser(roleId)}
+                    onHostRelease={roleId => void app.releaseHostBrowser(roleId)}
+                    onFetchBrowserFrame={app.toolsAdmin.getBrowserFrame}
+                    worktrees={app.coordination}
+                  />
+                </Suspense>
+              )}
+            </div>
+
+            <div className={`orca-backdrop${showMobileBackdrop ? " is-open" : ""}`} aria-hidden="true" onClick={ws.closeMobileDrawers} />
+
+            {(app.drawerOpen || (app.modal && !isOrgModal)) && (
               <Suspense fallback={null}>
-                <OrcaSidebar
-                  open={ws.sidebarOpen} data={data} cliStatus={app.modelWorkbench.cliStatus}
-                  channels={app.executiveChannels} piSession={app.piSession}
-                  workProgress={workProgress} dismissedWorkKeys={app.coordination.dismissedWorkKeys}
-                  activeStreams={app.activeStreams}
-                  departmentWorkspaces={app.piSettings.departmentWorkspaces}
-                  hiddenArchivedDepts={ctx.hiddenArchivedDepts}
-                  activeTabId={activeTab.id} pendingActive={ws.inspectorOpen && ws.inspectorTab === "pending"}
-                  resolvedTheme={app.resolvedTheme}
-                  pendingCount={totalPending} routinesCount={app.phase3.routines.filter(r => r.enabled).length}
-                  pendingLearnCount={pendingLearnCount} quotaRefreshing={app.modelWorkbench.quotaRefreshing}
-                  onSelectMain={() => ws.openTab(MAIN_CHAT_TAB)} onSelectBrain={openBrainTab} onSelectRole={openRoleTab}
-                  onOpenPending={ws.openPendingInbox}
-                  onOpenAutomation={openAutomationTab} onOpenGrowth={openGrowthTab} onOpenFiles={openFilesTab}
-                  onOpenArtifactSplit={handleOpenArtifactSplit} onOpenImportSplit={handleOpenImportSplit}
-                  onOpenCreateDept={() => app.setModal({ kind: "createDept" })}
-                  onCancelAsyncTask={app.coordination.cancelAsyncTask} onToggleTheme={app.toggleLightDark}
-                  onOpenSettings={(tab, sub) => openSettings(tab ?? "general", sub ?? "models")}
-                  onRefreshQuota={() => void app.modelWorkbench.refreshRuntimeQuota()}
-                  onContextMenuMain={ctx.openMainChatMenu} onContextMenuTopic={ctx.openTopicMenu}
-                  onContextMenuBrain={ctx.openBrainMenu} onContextMenuDept={ctx.openDeptMenu}
-                  onContextMenuArchivedDept={ctx.openArchivedDeptMenu} onContextMenuRole={ctx.openRoleMenu}
+                <ActionDialogs
+                  isDemo={isDemo} data={data} modal={app.modal} drawerOpen={app.drawerOpen}
+                  revisingBusy={app.revisingBusy} topicBusy={app.piSession.segmentBusy}
+                  onCloseModal={() => app.setModal(null)} onCloseDrawer={() => app.setDrawerOpen(false)}
+                  onRespondApproval={(id, ok, ans) => void app.respondApproval(id, ok, ans)}
+                  onRevise={(id, txt) => {
+                    void app.requestRevision(id, txt).then(ok => {
+                      if (ok) ws.openTab(MAIN_CHAT_TAB);
+                    });
+                  }}
+                  onPauseAll={() => void app.pauseAll()} onConfirmCancelMission={id => void app.cancelMission(id)}
+                  onRenameTopic={app.piSession.renameSegment} onDeleteTopic={app.piSession.removeSegment}
                 />
               </Suspense>
             )}
 
-            <main className={`orca-center${ws.splitOpen ? " is-split" : ""}`}>
-              <div className="orca-main-pane">
-                {(activeTab.kind === "main" || (activeTab.kind === "role" && !activeRoleEntry)) && (
-                  <Suspense fallback={VIEW_FALLBACK}>
-                    <ChatView
-                      isDemo={isDemo}
-                    data={data}
-                    onOpenDesktop={() => ws.openInspectorTab("desktop")}
-                    activeStreams={app.activeStreams}
-                    toolTraces={app.toolTraces}
-                    workProgress={workProgress}
-                    dismissedWorkKeys={app.coordination.dismissedWorkKeys}
-                    onCancelAsyncTask={app.coordination.cancelAsyncTask}
-                    onDismissWorkItem={app.coordination.dismissWorkItem}
-                    onGoDepartments={() => {
-                      const first = findDefaultActiveDepartmentRole(data.snapshot.departments);
-                      if (first) openRoleTab(first.id);
-                      else app.setModal({ kind: "createDept" });
-                    }}
-                    piSession={app.piSession}
-                    phase3={app.phase3}
-                    permissions={app.permissions}
-                    workspaceDir={app.piSettings.workspaceDir?.path ?? null}
-                    showWorkTray={!ws.sidebarOpen || ws.isNarrow}
-                    hideMobileDesktopBtn
-                    ownerEscalatedIncidents={ownerEscalatedIncidents}
-                    escalationBusyId={app.coordination.escalationBusyId}
-                    onOwnerRetryTask={app.coordination.ownerRetryTask}
-                    onOwnerResolveIncident={app.coordination.ownerResolveIncident}
-                    channels={app.executiveChannels}
-                    frontModel={effectiveFrontRoute}
-                    prompts={app.piSettings.prompts}
-                    replyMissionId={app.replyMissionId}
-                    importBusyKey={app.toolsAdmin.busyKey}
-                    onSelectExecutiveModel={handleSelectFrontModel}
-                    onSend={(text, artifactIds, importedFiles) => app.submitChat(text, artifactIds, importedFiles)}
-                    onImportLocalFile={app.toolsAdmin.importLocalFile}
-                    onRemoveImport={app.toolsAdmin.removeImportFile}
-                    onPreviewImport={handleOpenImportSplit}
-                    onTurnTopic={() => void app.turnTopic()}
-                    onPauseMission={id => void app.pauseMission(id)}
-                    onResumeMission={id => void app.resumeMission(id)}
-                    onCancelMission={app.requestCancelMission}
-                    onRestoreMission={id => void app.restoreMission(id)}
-                    onConfirmEffects={(mId, rId, ep, note) => void app.confirmEffects(mId, rId, ep, note)}
-                    onRespondApproval={(id, ok, ans) => void app.respondApproval(id, ok, ans)}
-                    onPeekSpecialist={openRoleTab}
-                    onGoFiles={handleOpenMissionFiles}
-                    onSetReplyMission={app.setReplyMissionId}
-                    onOpenModelSettings={() => openSettings("models", "models")}
-                    onOpenBrain={openBrainTab}
-                    onOpenTeamPlan={draft => app.setModal({ kind: "createDept", initialDraft: draft })}
-                    onOpenBrowserTakeover={handleOpenBrowserTakeover}
-                    onShowToast={app.showToast}
-                    onMessageContextMenu={ctx.openMessageMenu}
-                  />
-                  </Suspense>
-                )}
-
-                {(activeTab.kind === "brain" || (activeTab.kind === "role" && activeRoleEntry)) && (
-                  <Suspense fallback={VIEW_FALLBACK}>
-                    <AgentTabPane
-                      mode={activeTab.kind === "brain" ? "brain" : "role"}
-                      data={data}
-                      activeRoleEntry={activeRoleEntry}
-                      brainPick={brainPick}
-                      brainModelLabel={brainModelLabel}
-                      channels={app.executiveChannels}
-                      activeStreams={app.activeStreams}
-                      toolTraces={app.toolTraces}
-                      coordination={app.coordination}
-                      piSession={app.piSession}
-                      permissions={app.permissions}
-                      phase3={app.phase3}
-                      workspaceDir={app.piSettings.workspaceDir?.path ?? null}
-                      departmentWorkspaces={app.piSettings.departmentWorkspaces}
-                      onOpenModelSettings={() => openSettings("models", "models")}
-                      onOpenRoleConfig={() => ws.openInspectorTab("config")}
-                      onOpenTeamPlan={draft => app.setModal({ kind: "createDept", initialDraft: draft })}
-                      onOpenBrowserTakeover={handleOpenBrowserTakeover}
-                      onSelectRole={openRoleTab}
-                      onGoFiles={handleOpenMissionFiles}
-                      onImportLocalFile={app.toolsAdmin.importLocalFile}
-                      onRemoveImport={app.toolsAdmin.removeImportFile}
-                      onShowToast={app.showToast}
-                      onMessageContextMenu={ctx.openMessageMenu}
-                    />
-                  </Suspense>
-                )}
-
-                {activeTab.kind === "automation" && (
-                  <Suspense fallback={VIEW_FALLBACK}>
-                    <div className="orca-special-scroll scroller">
-                      <div className="orca-special-inner">
-                        <RoutinesSection
-                          phase3={app.phase3}
-                          roleOptions={roleOptions}
-                          onOpenExtChannels={() => openSettings("models", "channels")}
-                        />
-                      </div>
-                    </div>
-                  </Suspense>
-                )}
-
-                {activeTab.kind === "growth" && (
-                  <Suspense fallback={VIEW_FALLBACK}>
-                    <GrowthView
-                      isDemo={isDemo}
-                      data={data}
-                      hostLearning={app.learning}
-                      phase3={app.phase3}
-                      diagnoses={app.coordination.diagnoses}
-                      diagnosisBusyId={app.coordination.diagnosisBusyId}
-                      onReviewDiagnosis={app.coordination.reviewDiagnosis}
-                      onRefreshDiagnoses={app.coordination.refreshDiagnoses}
-                      onSetLearningStatus={(id, st) => void app.setLearningStatus(id, st)}
-                      onTestLearning={id => void app.testLearning(id)}
-                      onAddRule={txt => void app.addRule(txt)}
-                      onToggleRule={id => void app.toggleRule(id)}
-                      onDeleteRule={id => void app.deleteRule(id)}
-                    />
-                  </Suspense>
-                )}
-
-                {activeTab.kind === "files" && (
-                  <Suspense fallback={VIEW_FALLBACK}>
-                    <FilesView
-                      isDemo={isDemo}
-                      data={data}
-                      filesTab={app.filesTab}
-                      selectedArtifactId={app.selectedArtifactId}
-                      selectedImportId={app.selectedImportId}
-                      showDiff={app.fileShowDiff}
-                      mobileDetailOpen={app.mobileDetailOpen}
-                      busyKey={app.toolsAdmin.busyKey}
-                      onChangeTab={app.setFilesTab}
-                      onSelectArtifact={id => { app.setSelectedArtifactId(id); app.setMobileDetailOpen(true); }}
-                      onSelectImport={id => { app.setSelectedImportId(id); app.setMobileDetailOpen(true); }}
-                      onToggleDiff={() => app.setFileShowDiff(!app.fileShowDiff)}
-                      onMobileBack={() => app.setMobileDetailOpen(false)}
-                      onOpenRevise={id => app.setModal({ kind: "revise", artifactId: id })}
-                      onAcceptArtifact={(id, note) => void app.acceptArtifact(id, note)}
-                      onExport={(id, title, mediaType) => void app.exportArtifact(id, title, mediaType)}
-                      onReadArtifact={app.toolsAdmin.readArtifactPreview}
-                      onDiffArtifact={app.piSession.diffArtifact}
-                      onReadImport={app.toolsAdmin.readImportPreview}
-                      onImportLocalFile={app.toolsAdmin.importLocalFile}
-                      onRemoveImport={app.toolsAdmin.removeImportFile}
-                      onArtifactContextMenu={ctx.openArtifactMenu}
-                      onImportContextMenu={ctx.openImportMenu}
-                    />
-                  </Suspense>
-                )}
-              </div>
-
-              {ws.splitOpen && (
-                <Suspense fallback={VIEW_FALLBACK}>
-                  <OrcaSplitDiffPane
-                    isDemo={isDemo}
-                    data={data}
-                    mode={ws.splitMode}
-                    selectedArtifactId={app.selectedArtifactId}
-                    selectedImportId={app.selectedImportId}
-                    showDiff={app.fileShowDiff}
-                    busyKey={app.toolsAdmin.busyKey}
-                    onSelectArtifact={id => { ws.setSplitMode("artifact"); app.setSelectedArtifactId(id); }}
-                    onSelectImport={id => { ws.setSplitMode("import"); app.setSelectedImportId(id); }}
-                    onToggleDiff={() => app.setFileShowDiff(!app.fileShowDiff)}
-                    onClose={() => ws.setSplitOpen(false)}
-                    onOpenRevise={id => app.setModal({ kind: "revise", artifactId: id })}
-                    onExport={(id, title, mediaType) => void app.exportArtifact(id, title, mediaType)}
-                    onReadArtifact={app.toolsAdmin.readArtifactPreview}
-                    onDiffArtifact={app.piSession.diffArtifact}
-                    onReadImport={app.toolsAdmin.readImportPreview}
-                    onRemoveImport={app.toolsAdmin.removeImportFile}
-                    onSendFeedback={handleSplitFeedback}
-                    feedbackDisabled={splitFeedbackDisabled}
-                  />
-                </Suspense>
-              )}
-            </main>
-
-            {ws.inspectorOpen && (
+            {isOrgModal && (
               <Suspense fallback={null}>
-                <OrcaInspector
-                  open={ws.inspectorOpen}
-                  activeTab={ws.inspectorTab}
-                  focusSeq={ws.inspectorFocusSeq}
-                  approvalAuditPage={app.gate.transport.approvalAuditPage}
-                  onChangeTab={ws.setInspectorTab}
-                  onCloseInspector={() => ws.setInspectorOpen(false)}
-                  isDemo={isDemo}
-                  fullAccessEnabled={fullAccessEnabled}
-                  data={data}
-                  channels={app.executiveChannels}
-                  desktop={app.desktop}
-                  proxies={data.runtimeView?.proxies ?? []}
-                  piSession={app.piSession}
-                  workbenchTab={activeTab}
-                  selectedRoleId={app.selectedRoleId}
-                  focusBrowserRoleId={focusBrowserRoleId}
-                  frontModel={effectiveFrontRoute}
-                  brainModel={brainPick}
-                  chatRoutesReady={Boolean(app.coordination.chatRoutes)}
-                  chatRoutesBusy={app.coordination.routesBusy}
-                  workspaceDir={app.piSettings.workspaceDir?.path ?? null}
-                  departmentWorkspaces={app.piSettings.departmentWorkspaces}
-                  deptWorkspaceBusyId={app.piSettings.deptWorkspaceBusyId}
-                  escalationBusyId={app.coordination.escalationBusyId}
-                  browserBusyRunId={app.browserBusyRunId}
-                  browserReleaseNotice={app.browserReleaseNotice}
-                  onSelectRole={openRoleTab}
-                  onOpenArtifactSplit={handleOpenArtifactSplit}
-                  onOpenImportSplit={handleOpenImportSplit}
-                  onOpenAllFiles={openFilesTab}
-                  onRespondApproval={(id, ok, ans) => void app.respondApproval(id, ok, ans)}
-                  onConfirmEffects={(mId, rId, ep, note) => void app.confirmEffects(mId, rId, ep, note)}
-                  onPauseMission={id => void app.pauseMission(id)}
-                  onResumeMission={id => void app.resumeMission(id)}
-                  onCancelMission={app.requestCancelMission}
-                  onRestoreMission={id => void app.restoreMission(id)}
-                  onGoFiles={handleOpenMissionFiles}
-                  onOpenDesktopSettings={() => openSettings("tools")}
-                  onSelectExecutiveModel={handleSelectFrontModel}
-                  onSelectBrainModel={pick => void app.coordination.saveChatRoutes({ brain: pick })}
-                  onSelectRoleModel={handleRoleQuickModel}
+                <DepartmentManageDialogs
+                  data={data} channels={app.executiveChannels} modal={app.modal}
+                  toolsAdmin={app.toolsAdmin} fullAccessEnabled={fullAccessEnabled}
                   onSetDepartmentWorkspace={app.piSettings.setDepartmentWorkspace}
-                  onOwnerRetryTask={app.coordination.ownerRetryTask}
-                  onOwnerResolveIncident={app.coordination.ownerResolveIncident}
-                  onOpenCreateDept={() => app.setModal({ kind: "createDept" })}
-                  onOpenEditDept={deptId => app.setModal({ kind: "editDept", departmentId: deptId })}
-                  onOpenHire={deptId => app.setModal({ kind: "hire", departmentId: deptId })}
-                  onOpenEditRole={roleId => app.setModal({ kind: "editRole", roleId })}
-                  onOpenRetireRole={roleId => app.setModal({ kind: "retireRole", roleId })}
-                  onOpenArchiveDept={deptId => app.setModal({ kind: "archiveDept", departmentId: deptId })}
-                  onArtifactContextMenu={ctx.openArtifactMenu}
-                  onImportContextMenu={ctx.openImportMenu}
-                  onHostTakeover={roleId => void app.takeoverHostBrowser(roleId)}
-                  onHostRelease={roleId => void app.releaseHostBrowser(roleId)}
-                  onFetchBrowserFrame={app.toolsAdmin.getBrowserFrame}
-                  worktrees={app.coordination}
+                  onAfterArchiveDept={ctx.handleAfterArchiveDept} onAfterRetireRole={ctx.handleAfterRetireRole}
+                  onCloseModal={() => app.setModal(null)}
                 />
               </Suspense>
             )}
           </div>
+        )}
 
-          <div className={`orca-backdrop${showMobileBackdrop ? " is-open" : ""}`} aria-hidden="true" onClick={ws.closeMobileDrawers} />
-
-          {(app.drawerOpen || (app.modal && !isOrgModal)) && (
-            <Suspense fallback={null}>
-              <ActionDialogs
-                isDemo={isDemo} data={data} modal={app.modal} drawerOpen={app.drawerOpen}
-                revisingBusy={app.revisingBusy} topicBusy={app.piSession.segmentBusy}
-                onCloseModal={() => app.setModal(null)} onCloseDrawer={() => app.setDrawerOpen(false)}
-                onRespondApproval={(id, ok, ans) => void app.respondApproval(id, ok, ans)}
-                onRevise={(id, txt) => {
-                  void app.requestRevision(id, txt).then(ok => {
-                    if (ok) ws.openTab(MAIN_CHAT_TAB);
-                  });
-                }}
-                onPauseAll={() => void app.pauseAll()}
-                onConfirmCancelMission={id => void app.cancelMission(id)}
-                onRenameTopic={app.piSession.renameSegment} onDeleteTopic={app.piSession.removeSegment}
-              />
-            </Suspense>
-          )}
-
-          {isOrgModal && (
-            <Suspense fallback={null}>
-              <DepartmentManageDialogs
-                data={data} channels={app.executiveChannels} modal={app.modal}
-                toolsAdmin={app.toolsAdmin} fullAccessEnabled={fullAccessEnabled}
-                onSetDepartmentWorkspace={app.piSettings.setDepartmentWorkspace}
-                onAfterArchiveDept={ctx.handleAfterArchiveDept}
-                onAfterRetireRole={ctx.handleAfterRetireRole}
-                onCloseModal={() => app.setModal(null)}
-              />
-            </Suspense>
-          )}
-        </div>
-      )}
-
-      {ctx.menu && (
-        <Suspense fallback={null}>
-          <DesktopContextMenu menu={ctx.menu} onClose={ctx.closeMenu} />
-        </Suspense>
-      )}
-      {toastNode}
+        {ctx.menu && (
+          <Suspense fallback={null}>
+            <DesktopContextMenu menu={ctx.menu} onClose={ctx.closeMenu} />
+          </Suspense>
+        )}
+        {toastNode}
       </ChatMediaProvider>
     </ChannelDirectory.Provider>
   );

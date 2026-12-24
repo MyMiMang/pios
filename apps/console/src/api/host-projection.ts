@@ -4,13 +4,13 @@ import type {
   MissionTree, ModelPick, PageSummary, PiSkillCatalog, RoleId, RuleBook, Run, RuntimeView, SegmentId,
   SkillSummary, ToolCapabilities, ToolPolicy, VersionId, WorkerScene,
 } from "@pios/contracts";
-import { formatVerificationBadge } from "./artifact-showcase-format.ts";
+import { formatVerificationBadge } from "./verification-badge.ts";
 import { deriveExecutiveModelCatalog } from "./catalog.ts";
 import { formatMessageClock } from "./context-menu.ts";
 import { buildHostChatTimeline } from "./host-projection-chat.ts";
-import { collectPrivateScopeOptions } from "./learning-format.ts";
+import { collectPrivateScopeOptions } from "./learning-scopes.ts";
 import type { SelfHealEventLike, SelfHealSignal } from "./self-heal-format.ts";
-import { isTaskReassigned, pickEffectiveTaskForRole } from "./supervision-format.ts";
+import { isTaskReassigned, pickEffectiveTaskForRole } from "./supervision-types.ts";
 import {
   formatBrowserStateInfo, formatLastToolSummary, formatWorkerStatusTag, formatWorkerStepText,
 } from "./tools-format.ts";

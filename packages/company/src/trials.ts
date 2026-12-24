@@ -3,7 +3,7 @@ import { audit, draft, eligible, proposalRow, trialInfo } from "./evolution-reco
 import {
   all, change, find, json, now, num, requireThat, str, write, type Ledger, type Row,
 } from "./ledger.ts";
-import { runScope, visible } from "./memory-query.ts";
+import { memoryRecallKey, runScope, visible } from "./memory-query.ts";
 import { company } from "./records.ts";
 import { advance, head } from "./version-heads.ts";
 
@@ -66,6 +66,10 @@ function improvements(l: Ledger, runId: RunId, scope: PrivateScope | null, polic
   return out;
 }
 
+// Keep full-content keys host-side. They are not prompt fields or part of the manual learning API.
+const recallKeys = new WeakMap<LearningBrief, ReadonlySet<string>>();
+export const companyBriefRecallKeys = (brief: LearningBrief) => recallKeys.get(brief) ?? new Set(brief.company.map(memoryRecallKey));
+
 export function learningBrief(l: Ledger, runId: RunId, policy: LearningPolicy): LearningBrief {
   const scope = runScope(l, runId);
   const safe = (r: Row) => policy.safeText(str(r, "title")) && policy.safeText(str(r, "content"));
@@ -77,11 +81,20 @@ export function learningBrief(l: Ledger, runId: RunId, policy: LearningPolicy): 
     }
     return out;
   }
-  return {
-    company: [...visible(l, "company", null)].filter(safe).map(r => ({
-      kind: str(r, "company_kind"), title: str(r, "title"), content: str(r, "content"),
-    })),
-    private: summaries("private"), published: summaries("published"),
-    improvements: improvements(l, runId, scope, policy),
-  };
+  const keys = new Set<string>(), companyNotes: LearningBrief["company"][number][] = [];
+  let conventions = 0, verified = 0;
+  for (const row of visible(l, "company", null)) {
+    const kind = str<LearningBrief["company"][number]["kind"]>(row, "company_kind");
+    if ((kind === "verified" ? verified >= 6 : conventions >= 24) || !safe(row)) continue;
+    if (kind === "verified") verified++;
+    else conventions++;
+    const note = { kind, title: str(row, "title"), content: str(row, "content") };
+    keys.add(memoryRecallKey(note));
+    companyNotes.push({ ...note, content: note.content.slice(0, 600).replace(/[\uD800-\uDBFF]$/u, "") });
+    if (verified === 6 && conventions === 24) break;
+  }
+  const result = { company: companyNotes, private: summaries("private"), published: summaries("published"),
+    improvements: improvements(l, runId, scope, policy) };
+  recallKeys.set(result, keys);
+  return result;
 }

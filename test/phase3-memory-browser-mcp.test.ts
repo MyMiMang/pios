@@ -15,7 +15,8 @@ import { connected, lab, poll } from "./tools-support.ts";
 
 const rememberName = "pi.memory_remember", recallName = "pi.memory_recall";
 const mcpList = "pi.mcp.list", mcpCall = "pi.mcp.call", echo = "stage_three_echo";
-const groupRule = "核实数据时附银杏校核清单", companyRule = "核实数据时统一标注原始出处";
+// The scenario assigns "整理成品"; the group rule must match both the task and its explicit recall query.
+const groupRule = "整理成品时核实数据并附银杏校核清单", companyRule = "核实数据时统一标注原始出处";
 const port = "http://127.0.0.1:19997";
 
 function request(body: Json) {
@@ -73,7 +74,11 @@ test("对话及结项自动沉淀；小组工具、任务期召回、私有 MCP 
       if (direct.includes(text)) {
         const turn = (directTurns.get(text) ?? 0) + 1;
         directTurns.set(text, turn);
-        if (turn === 1) { callTool(res, rememberName, { title: text, content: text + "已核准口径。" }, "direct-save"); return true; }
+        if (turn === 1) {
+          const content = text === direct[0] ? "分派任务前先核对负责人的交付时段。" : "图表中的计量单位统一用公制。";
+          callTool(res, rememberName, { title: text, content }, "direct-save");
+          return true;
+        }
         if (turn === 2) { callTool(res, recallName, { query: text }, "direct-recall"); return true; }
       }
       chatReply(res, "已确认口径");
@@ -140,7 +145,17 @@ test("对话及结项自动沉淀；小组工具、任务期召回、私有 MCP 
   assert.match(JSON.stringify(workerResults), /stage-three-mcp-result/);
   assert(workerResults.some(row => String(row.content).includes(groupRule)));
   assert.deepEqual(nativeCalls, [echo]);
-  assert(turns.some(turn => turn.payload.goal === title && JSON.stringify(turn.payload.recalledMemories ?? []).includes(companyRule)));
+  const projectTurns = turns.filter(turn => turn.payload.goal === title);
+  const projectTurn = projectTurns.find(turn => !turn.payload.assignment);
+  assert(projectTurn?.system.includes(companyRule), "项目轮系统简报缺少公司规矩");
+  for (const turn of projectTurns) {
+    const recalled = array(turn.payload.recalledMemories ?? []).map(obj);
+    assert(!recalled.some(memory => String(memory.content).includes(companyRule)), "不应重复召回已注入系统简报的公司规矩");
+  }
+  const groupTurn = projectTurns.find(turn => turn.payload.assignment && turn.system.includes("银杏组长"));
+  assert(groupTurn, "未捕获银杏组任务轮");
+  assert(array(groupTurn.payload.recalledMemories ?? []).map(obj)
+    .some(memory => memory.scope === "department" && memory.content === groupRule), "银杏组任务轮缺少自动召回的小组记忆");
 
   await h.host.close();
   const s = openCompany(h.f);

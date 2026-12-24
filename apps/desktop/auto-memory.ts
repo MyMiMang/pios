@@ -2,6 +2,8 @@ import type { CompanyStore } from "../../packages/company/src/index.ts";
 import type { ApprovalCard, ArtifactId, InboxMessage, MissionId, RoleVersion } from "../../packages/contracts/src/index.ts";
 import { learningPolicy } from "../../packages/learning/src/index.ts";
 import { isAsyncFollowup } from "./async-followup.ts";
+import { distillExperienceFromEvidence } from "./auto-distill.ts";
+export { distillExperienceFromEvidence } from "./auto-distill.ts";
 import { saveCompanyMemory } from "./memory-tools.ts";
 
 const markers = /^(?:(?:请|麻烦你?|帮我|给我)\s*)?(记住|切记|从现在起|以后|今后|统一按|不要再|务必遵循|长期偏好)[\s，、：,:]*/u;
@@ -33,7 +35,8 @@ export function captureChatMemory(store: CompanyStore, chat: InboxMessage, role:
   }
 }
 
-export function captureMissionMemory(store: CompanyStore, missionId: MissionId, resultId: ArtifactId, reply: string) {
+export function captureMissionMemory(store: CompanyStore, missionId: MissionId, resultId: ArtifactId, reply: string,
+  invalidate: (card: ApprovalCard) => void) {
   const { root, tasks } = store.getMissionTree(missionId);
   if (root.controlState !== "completed" || root.resultArtifactId !== resultId || store.getMessage(root.sourceMessageId).ephemeral) return;
   const title = root.title.trim();
@@ -43,11 +46,13 @@ export function captureMissionMemory(store: CompanyStore, missionId: MissionId, 
     .filter(line => line.length >= 4 && line.length <= 260 && learningPolicy.publishable(title, line, [])).slice(0, 3);
   const content = [`项目结项：${title}`,
     ...(learningPolicy.publishable(title, artifactTitle, []) ? [`验收交付：${artifactTitle}`] : []), ...findings].join("\n");
-  if (!learningPolicy.publishable(title, content, [])) return;
-  for (const group of new Set(tasks.filter(task => task.depth === 1 && task.state === "passed").map(task => task.departmentId))) {
-    try { store.rememberDepartmentMemory(group, { title, content, sourceKind: "auto_mission", sourceId: missionId }, learningPolicy); }
-    catch { /* A group or entry may no longer be writable; independent of delivery and other groups. */ }
+  if (learningPolicy.publishable(title, content, [])) {
+    for (const group of new Set(tasks.filter(task => task.depth === 1 && task.state === "passed").map(task => task.departmentId))) {
+      try { store.rememberDepartmentMemory(group, { title, content, sourceKind: "auto_mission", sourceId: missionId }, learningPolicy); }
+      catch { /* A group or entry may no longer be writable; independent of delivery and other groups. */ }
+    }
   }
+  distillExperienceFromEvidence(store, invalidate);
 }
 
 export function deferMemory(isClosing: () => boolean, save: () => void) {

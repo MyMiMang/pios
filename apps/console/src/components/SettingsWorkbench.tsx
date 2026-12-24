@@ -93,6 +93,8 @@ interface SettingsWorkbenchProps {
   readonly onRevokeDepartmentMemory?: ((id: MemoryId, departmentId: DepartmentId) => Promise<boolean>) | undefined;
   readonly hiddenArchivedCount?: number | undefined;
   readonly onRestoreHiddenArchivedDepts?: (() => void) | undefined;
+  readonly globalMemoryCount?: number | undefined;
+  readonly onOpenMemoryHub?: (() => void) | undefined;
 }
 
 type PrimarySettingsTab = "general" | "models" | "tools" | "skills" | "memory" | "about";
@@ -176,6 +178,8 @@ export function SettingsWorkbench({
   onRevokeDepartmentMemory,
   hiddenArchivedCount = 0,
   onRestoreHiddenArchivedDepts,
+  globalMemoryCount,
+  onOpenMemoryHub,
 }: SettingsWorkbenchProps) {
   const [navQuery, setNavQuery] = useState("");
   const [modelsSubTab, setModelsSubTab] = useState<ModelsTopSegment>(
@@ -465,6 +469,8 @@ export function SettingsWorkbench({
               hindsight={hindsight}
               proxies={runtimeView?.proxies ?? []}
               allowedModels={company.allowedModels}
+              globalMemoryCount={globalMemoryCount}
+              onOpenMemoryHub={onOpenMemoryHub}
               onToggleSetting={k => onToggleSetting(k)}
               onSearchMemory={onSearchMemory}
               onPromoteMemory={onPromoteMemory}

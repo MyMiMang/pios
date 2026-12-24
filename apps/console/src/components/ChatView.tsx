@@ -51,12 +51,7 @@ const NOOP_ESCALATION = async () => false;
 export function BrainBackgroundPill({ onOpenBrain }: { readonly onOpenBrain?: (() => void) | undefined }) {
   return (
     <div className="brain-bg-pill-bar">
-      <button
-        type="button"
-        className="brain-bg-pill"
-        data-brain-background-pill="true"
-        onClick={() => onOpenBrain?.()}
-      >
+      <button type="button" className="brain-bg-pill" data-brain-background-pill="true" onClick={() => onOpenBrain?.()}>
         <span className="brain-bg-pill-dot orca-dot-pulse" aria-hidden="true" />
         <span>总控大脑后台推演中 · 点击查看</span>
       </button>
@@ -118,50 +113,15 @@ interface ChatViewProps {
 }
 
 export function ChatView({
-  isDemo,
-  onOpenDesktop,
-  data,
-  activeStreams,
-  toolTraces = [],
-  workProgress = [],
-  dismissedWorkKeys,
-  onCancelAsyncTask,
-  onDismissWorkItem,
-  onGoDepartments,
-  piSession,
-  phase3,
-  channels,
-  frontModel,
-  prompts,
-  replyMissionId,
-  importBusyKey,
-  onSelectExecutiveModel,
-  onSend,
-  onImportLocalFile,
-  onRemoveImport,
-  onPreviewImport,
-  onTurnTopic,
-  onPauseMission,
-  onResumeMission,
-  onCancelMission, onRestoreMission,
-  onConfirmEffects,
-  onRespondApproval,
-  onPeekSpecialist,
-  onGoFiles,
-  onSetReplyMission,
-  onOpenModelSettings,
-  onOpenBrain,
-  onOpenTeamPlan,
-  onOpenBrowserTakeover,
-  onShowToast,
-  permissions,
-  workspaceDir,
-  showWorkTray = true,
-  hideMobileDesktopBtn = false,
-  ownerEscalatedIncidents = [],
-  escalationBusyId = null,
-  onOwnerRetryTask,
-  onOwnerResolveIncident,
+  isDemo, onOpenDesktop, data, activeStreams, toolTraces = [], workProgress = [],
+  dismissedWorkKeys, onCancelAsyncTask, onDismissWorkItem, onGoDepartments,
+  piSession, phase3, channels, frontModel, prompts, replyMissionId, importBusyKey,
+  onSelectExecutiveModel, onSend, onImportLocalFile, onRemoveImport, onPreviewImport,
+  onTurnTopic, onPauseMission, onResumeMission, onCancelMission, onRestoreMission,
+  onConfirmEffects, onRespondApproval, onPeekSpecialist, onGoFiles, onSetReplyMission,
+  onOpenModelSettings, onOpenBrain, onOpenTeamPlan, onOpenBrowserTakeover, onShowToast,
+  permissions, workspaceDir, showWorkTray = true, hideMobileDesktopBtn = false,
+  ownerEscalatedIncidents, escalationBusyId = null, onOwnerRetryTask, onOwnerResolveIncident,
   onMessageContextMenu,
 }: ChatViewProps) {
   const [sending, setSending] = useState(false);
@@ -211,6 +171,8 @@ export function ChatView({
   const gmRoute = frontModel ?? data.snapshot.executive.profile.modelRoute;
   const execRoleId = data.snapshot.executive.id;
   const roleNames = buildRoleNameMap(data.snapshot);
+  const resolvedOwnerEscalations = ownerEscalatedIncidents
+    ?? Object.values(data.missionTrees).flatMap(t => buildMissionSupervisionSummary(t, roleNames).ownerEscalatedIncidents);
   const currentSegmentId = data.snapshot.company.segmentId;
   const { frontStreams, brainRunning, activeChatRunId } = resolveExecutiveChatLaneState({
     snapshot: data.snapshot,
@@ -536,10 +498,10 @@ export function ChatView({
 
           <BrowserTakeoverBanner alerts={takeoverAlerts} onOpenTakeover={onOpenBrowserTakeover} />
 
-          {ownerEscalatedIncidents.length > 0 && (
+          {resolvedOwnerEscalations.length > 0 && (
             <Suspense fallback={null}>
               <OwnerEscalationCardList
-                incidents={ownerEscalatedIncidents}
+                incidents={resolvedOwnerEscalations}
                 snapshot={data.snapshot}
                 unresolvedEffects={data.unresolvedEffects}
                 channels={channels}

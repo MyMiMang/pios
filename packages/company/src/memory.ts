@@ -1,14 +1,15 @@
 import type {
-  CompanyKind, DepartmentId, LearningCheck, LearningPolicy, MissionId, PrivateScope, PromotionInput,
-  PromotionView, RuleChange, RunId, TaskId,
+  ApprovalCard, CompanyKind, DepartmentId, LearningCheck, LearningPolicy, MissionId, PrivateScope, PromotionInput,
+  PromotionView, RuleBook, RuleChange, RuleView, RunId, TaskId,
 } from "../../contracts/src/index.ts";
 import { currentRun } from "./access.ts";
 import { invalidatePolicyCards } from "./approvals.ts";
 import { originals } from "./learning-sources.ts";
 import { reviewChecks } from "./evidence.ts";
 import {
-  change, denyUnless, emit, find, id, input, json, now, num, one, optional, requireThat, str, type Ledger, type Row,
+  all, change, denyUnless, emit, find, id, input, json, now, num, one, optional, requireThat, str, type Ledger, type Row,
 } from "./ledger.ts";
+import { consolidationPairs, findMergeCandidate, mergeMemoryContent, sameMemorySource } from "./memory-merge.ts";
 import { blocked, memoryRow, normalizedDigest, permittedSource, privateScope, projectMemory, ruleBook } from "./memory-query.ts";
 import { company, task } from "./records.ts";
 import { shape, text } from "./validate.ts";
@@ -52,8 +53,7 @@ function putRule(l: Ledger, c: Extract<RuleChange, { kind: "rule.put" }>, policy
     }
     retire(l, prior);
   }
-  requireThat(!blocked(l, hash) && !find(l, `SELECT 1 FROM memory_entries
-    WHERE layer='company' AND status='verified' AND normalized_digest=?`, hash), "Duplicate or withdrawn source");
+  requireThat(!blocked(l, hash) && !hasCompanyDigest(l, hash), "Duplicate or withdrawn source");
   const ref = id<"memory">(), rev = prior ? num(prior, "rev") + 1 : 1;
   change(l, `INSERT INTO memory_entries(id,company_id,layer,company_kind,version,title,content,normalized_digest,
       provenance_json,status,enabled,rev,created_at,updated_at)
@@ -87,18 +87,86 @@ export function changeRule(l: Ledger, c: RuleChange, policy: LearningPolicy) {
   return { book: ruleBook(l), invalidated: invalidatePolicyCards(l, "rules") };
 }
 
+function hasCompanyDigest(l: Ledger, hash: string) {
+  return !!find(l, `SELECT 1 FROM memory_entries WHERE layer='company' AND status='verified' AND normalized_digest=?`, hash);
+}
+
+function writeCompanyMemory(l: Ledger, book: RuleBook, kind: CompanyKind, data: Pick<RuleView, "title" | "content">,
+  policy: LearningPolicy, prior?: RuleView) {
+  return changeRule(l, { kind: "rule.put", expectedRulesEpoch: book.rulesEpoch, companyKind: kind,
+    title: data.title, content: data.content, ...(prior ? { id: prior.id, expectedRev: prior.rev } : {}) }, policy);
+}
+
+function manuallyWithdrawn(l: Ledger, kind: CompanyKind, content: string) {
+  // rule.put already seals the previous digest. A seal from replacement or housekeeping is not a user revocation.
+  const rows = all(l, `SELECT m.content FROM memory_tombstones t
+    JOIN memory_entries m ON m.id=t.source_memory_id AND m.company_id=t.company_id
+    WHERE t.company_id=? AND t.layer='company' AND m.company_kind=? AND NOT EXISTS (
+      SELECT 1 FROM events e WHERE e.company_id=t.company_id AND e.entity_type='memory' AND
+      ((e.kind='rule.put' AND json_extract(e.payload_json,'$.rulesEpoch')=t.epoch) OR
+        (e.kind='memory.consolidated' AND e.entity_id=t.source_memory_id)))`, company(l).id, kind);
+  return rows.some(row => sameMemorySource(content, str(row, "content")));
+}
+
 /** Host-only persistence. Reuse the rules journal and epoch fence without changing state on an idempotent repeat. */
 export function rememberCompanyMemory(l: Ledger, data: { title: string; content: string; kind: CompanyKind }, policy: LearningPolicy) {
   const title = text(data.title, 120).trim(), content = text(data.content, 2048).trim();
   input(["rule", "preference", "verified"].includes(data.kind));
-  const hash = normalizedDigest(content);
-  denyUnless(policy.publishable(title, content, []) && !blocked(l, hash), "Unsafe or withdrawn company memory");
-  const book = ruleBook(l);
-  const existing = book.rules.find(entry => normalizedDigest(entry.content) === hash);
-  if (existing) return { entry: existing, rulesEpoch: book.rulesEpoch, invalidated: [] };
-  const result = changeRule(l, { kind: "rule.put", expectedRulesEpoch: book.rulesEpoch, companyKind: data.kind, title, content }, policy);
-  return { entry: result.book.rules.find(entry => entry.title === title && entry.content === content)!,
-    rulesEpoch: result.book.rulesEpoch, invalidated: result.invalidated };
+  const book = ruleBook(l), hash = normalizedDigest(content);
+  denyUnless(policy.publishable(title, content, []), "Unsafe or withdrawn company memory");
+  const sameKind = book.rules.filter(entry => entry.scope.kind === data.kind);
+  const active = sameKind.filter(entry => entry.enabled && policy.publishable(entry.title, entry.content, []));
+  const unchanged = (entry: RuleView) => ({ entry, rulesEpoch: book.rulesEpoch, invalidated: [] });
+  const exact = active.find(entry => normalizedDigest(entry.content) === hash);
+  if (exact) return unchanged(exact);
+  denyUnless(!manuallyWithdrawn(l, data.kind, content), "Unsafe or withdrawn company memory");
+  const match = findMergeCandidate({ title, content }, active);
+  const folded = match ? mergeMemoryContent(match, { title, content }) : null;
+  // A superseded digest may still be covered by a live version. Reading that version does not revive the old one.
+  if (match && folded?.action === "unchanged") return unchanged(match);
+  const merged = folded ?? { title, content }, mergedHash = normalizedDigest(merged.content);
+  denyUnless(!blocked(l, hash) && !blocked(l, mergedHash) && policy.publishable(merged.title, merged.content, []) &&
+    (mergedHash === hash || !manuallyWithdrawn(l, data.kind, merged.content)) && !sameKind.some(entry => !entry.enabled &&
+      (sameMemorySource(content, entry.content) || sameMemorySource(merged.content, entry.content))), "Unsafe or withdrawn company memory");
+  const result = writeCompanyMemory(l, book, data.kind, merged, policy, match ?? undefined);
+  const entry = result.book.rules.find(entry => entry.scope.kind === data.kind && entry.content === merged.content);
+  requireThat(entry, "Missing saved company memory", "integrity_error");
+  return { entry, rulesEpoch: result.book.rulesEpoch, invalidated: result.invalidated };
+}
+
+/** Keep manual revocation/version history and approval invalidation in the same transaction as the fold. */
+export function consolidateCompanyMemories(l: Ledger, policy: LearningPolicy, maxMerges = 10) {
+  input(Number.isSafeInteger(maxMerges) && maxMerges >= 0);
+  const invalidated: ApprovalCard[] = [];
+  let merged = 0;
+  if (!maxMerges) return { merged, invalidated };
+  let book = ruleBook(l);
+  const active = book.rules.filter(entry => entry.enabled && policy.publishable(entry.title, entry.content, []) &&
+    !manuallyWithdrawn(l, entry.scope.kind, entry.content));
+  const consumed = new Set<RuleView>();
+  for (const { incoming, prior } of consolidationPairs(active, entry => !consumed.has(entry),
+    (a, b) => a.scope.kind === b.scope.kind)) {
+    const kind = incoming.scope.kind, fold = mergeMemoryContent(prior, incoming), hash = normalizedDigest(fold.content);
+    const oldHash = normalizedDigest(prior.content), newHash = normalizedDigest(incoming.content);
+    if (blocked(l, hash) || manuallyWithdrawn(l, kind, fold.content) || !policy.publishable(fold.title, fold.content, [])) continue;
+    if (hash !== oldHash && hash !== newHash) {
+      if (hasCompanyDigest(l, hash)) continue;
+      const result = writeCompanyMemory(l, book, kind, fold, policy, prior);
+      book = result.book;
+      invalidated.push(...result.invalidated);
+    }
+    // Sealing an identical digest would also hide the keeper; disable only that legacy duplicate instead.
+    const redundant = hash === newHash ? prior : incoming;
+    const target = { id: redundant.id, expectedRev: redundant.rev, expectedRulesEpoch: book.rulesEpoch };
+    const result = changeRule(l, oldHash === newHash ? { ...target, kind: "rule.toggle", enabled: false }
+      : { ...target, kind: "rule.revoke" }, policy);
+    if (oldHash !== newHash) emit(l, "memory", redundant.id, redundant.rev + 1, "memory.consolidated", "已合并相似公司记忆");
+    book = result.book;
+    invalidated.push(...result.invalidated);
+    consumed.add(incoming); consumed.add(prior);
+    if (++merged >= maxMerges) break;
+  }
+  return { merged, invalidated };
 }
 
 const labels: Record<LearningCheck, string> = {

@@ -2,6 +2,9 @@ import { createContext, useContext, useEffect, useMemo, type ReactNode } from "r
 import type {
   ImportBatchNormalizeReply, ImportedFileChunk, ImportedFileRef, ImportedFileSummary, TextPreview,
 } from "@pios/contracts";
+import type { StageMediaOpenRequest } from "../api/stage-tabs.ts";
+
+export type { StageMediaOpenRequest };
 
 export interface ChatMediaTransport {
   readonly readImportChunk?: (
@@ -18,6 +21,7 @@ export interface ChatMediaContextValue {
     items: readonly ImportedFileRef[],
   ) => Promise<ImportBatchNormalizeReply | null>;
   readonly onPreviewImport?: (id: string) => void;
+  readonly onOpenMediaInStage?: (req: StageMediaOpenRequest) => void;
 }
 
 const DEFAULT_MEDIA_CONTEXT: ChatMediaContextValue = { mediaTransport: null };
@@ -35,6 +39,7 @@ interface ChatMediaProviderProps {
   readonly readImport?: ChatMediaTransport["readImport"] | undefined;
   readonly normalizeImportBatch?: ChatMediaContextValue["normalizeImportBatch"] | undefined;
   readonly onPreviewImport?: ChatMediaContextValue["onPreviewImport"] | undefined;
+  readonly onOpenMediaInStage?: ChatMediaContextValue["onOpenMediaInStage"] | undefined;
   readonly children: ReactNode;
 }
 
@@ -45,6 +50,7 @@ export function ChatMediaProvider({
   readImport,
   normalizeImportBatch,
   onPreviewImport,
+  onOpenMediaInStage,
   children,
 }: ChatMediaProviderProps) {
   const mediaTransport = useMemo<ChatMediaTransport | null>(() => {
@@ -65,7 +71,8 @@ export function ChatMediaProvider({
     mediaTransport,
     ...(normalizeImportBatch ? { normalizeImportBatch } : {}),
     ...(onPreviewImport ? { onPreviewImport } : {}),
-  }), [mediaTransport, normalizeImportBatch, onPreviewImport]);
+    ...(onOpenMediaInStage ? { onOpenMediaInStage } : {}),
+  }), [mediaTransport, normalizeImportBatch, onPreviewImport, onOpenMediaInStage]);
 
   return (
     <ChatMediaContext.Provider value={value}>
