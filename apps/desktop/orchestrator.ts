@@ -4,8 +4,9 @@ import {
   type ApprovalCard, type ApprovalId, type AsyncTaskView, type LearningCommand, type BrowserTarget, type FullAccessCover,
   type FullAccessState, type MessageId, type RevisionRequest, type SegmentId, type ToolCapabilities,
   type ToolPolicy, type ToolSwitches, type ApprovalResponse, type MessageInput, type MissionId, type Run,
-  type DrainHandle, type RunControlResult, type RunId, RUN_LIMITS,
+  type DrainHandle, type RunControlResult, type RunId, ATTACHMENT_MAX_COUNT, RUN_LIMITS,
 } from "../../packages/contracts/src/index.ts";
+import { ImportError } from "../../packages/platform/src/index.ts";
 import { allowedTools, RuntimeError, type Runtime } from "../../packages/runtime/src/index.ts";
 import { enabled, ToolError, type ToolKit } from "../../packages/tools/src/index.ts";
 import type {
@@ -135,7 +136,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
   function submitMessage(data: MessageInput) {
     if (closing) throw new RuntimeError("closing", "unavailable");
     if (data.importedFiles !== undefined) {
-      if (!Array.isArray(data.importedFiles) || data.importedFiles.length > 200) throw new TypeError("Invalid imports");
+      if (!Array.isArray(data.importedFiles) || data.importedFiles.length > ATTACHMENT_MAX_COUNT) throw new ImportError("bad_request", Array.isArray(data.importedFiles) ? `这条消息有 ${data.importedFiles.length} 个附件，一条最多 ${ATTACHMENT_MAX_COUNT} 个。请先打包或分几条发送。` : "附件信息不完整，请重新添加。");
       const library = kit?.imports;
       if (!library) throw new ToolError("unavailable", "imports_unavailable");
       const ids = new Set<string>();

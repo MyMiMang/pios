@@ -15,6 +15,7 @@ export { pinnedRelease, type ManagedRelease, type MirrorFixtures } from "./manag
 export { commandClient, type CommandHandler } from "./business.ts";
 
 export { toolFiles, ImportError, type ToolFiles, type AttemptPaths, type SelectedFile } from "./tool-files.ts";
+export { extractVideoFrames, extractImportVideoFrames, VIDEO_FRAME_TIMEOUT_MS, type VideoFrameExtractor } from "./video-frames.ts";
 export { imagePreviewDataUrl, textPreview } from "./preview.ts";
 export { chromiumLauncher, type ChromiumFixture, type ChromiumChild } from "./chromium.ts";
 export { cuaInstaller, cuaRelease, type CuaAsset, type CuaDownload } from "./cua-install.ts";
