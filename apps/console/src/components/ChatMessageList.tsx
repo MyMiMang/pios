@@ -12,7 +12,8 @@ import type {
 } from "../api/types.ts";
 import { resolveChatItemStableKey } from "../state/optimistic-chat.ts";
 import {
-  ChatErrorBubble, ChatSupplementNotice, InlineConfirmCard, ModelReceiptBar, ThinkingIndicator, UnresolvedEffectCard,
+  ChatCompletionReceiptCard, ChatErrorBubble, ChatSupplementNotice, InlineConfirmCard,
+  ModelReceiptBar, ThinkingIndicator, UnresolvedEffectCard,
 } from "./ChatCards.tsx";
 import { MessageFooterBar, UserMessageBubble } from "./ChatMessageQuote.tsx";
 import { ChatMissionProgressCard } from "./ChatMissionProgressCard.tsx";
@@ -94,6 +95,7 @@ interface ChatGmRowProps {
   readonly missionUnresolved: readonly UnresolvedEffectItem[];
   readonly approval: ApprovalDisplay | null;
   readonly hasRunning: boolean;
+  readonly hideMissionCard?: boolean;
   readonly voiceTtsEnabled: boolean;
   readonly isSpeaking: boolean;
   readonly speakBusy: boolean;
@@ -124,6 +126,7 @@ const ChatGmRow = memo(function ChatGmRow({
   missionUnresolved,
   approval,
   hasRunning,
+  hideMissionCard = false,
   voiceTtsEnabled,
   isSpeaking,
   speakBusy,
@@ -198,7 +201,7 @@ const ChatGmRow = memo(function ChatGmRow({
           </div>
         )}
 
-        {mission && (
+        {mission && !hideMissionCard && (
           <ChatMissionProgressCard
             isDemo={isDemo}
             mission={mission}
@@ -362,6 +365,14 @@ export const ChatMessageList = memo(function ChatMessageList({
     return set;
   }, [data.snapshot.running]);
 
+  const completionReceiptMsgIds = useMemo(() => {
+    const set = new Set<MessageId>();
+    for (const it of items) {
+      if (it.isCompletionReceipt && it.messageId) set.add(it.messageId);
+    }
+    return set;
+  }, [items]);
+
   return (
     <>
       {items.map(item => {
@@ -389,6 +400,24 @@ export const ChatMessageList = memo(function ChatMessageList({
         if (item.isSystemNotice) {
           const timeLabel = item.createdAt ? formatMessageClock(item.createdAt) : item.time;
           const fullTimeTitle = item.createdAt ? formatMessageFullTime(item.createdAt) : item.time;
+          if (item.isCompletionReceipt) {
+            const receiptMission = item.missionId ? findMissionInProjection(data, item.missionId) : null;
+            return (
+              <ChatCompletionReceiptCard
+                key={stableKey}
+                text={item.text}
+                timeLabel={timeLabel}
+                fullTimeTitle={fullTimeTitle}
+                messageId={item.messageId}
+                missionId={item.missionId}
+                missionTitle={receiptMission?.title}
+                resultArtifactId={receiptMission?.resultArtifactId}
+                statusHint={item.receiptStatusHint}
+                onGoFiles={onGoFiles}
+                onCopyText={onCopyText}
+              />
+            );
+          }
           return (
             <ChatSupplementNotice
               key={stableKey}
@@ -418,6 +447,7 @@ export const ChatMessageList = memo(function ChatMessageList({
             missionUnresolved={missionUnresolved}
             approval={approval}
             hasRunning={Boolean(item.missionId && runningMissionIds.has(item.missionId))}
+            hideMissionCard={Boolean(item.messageId && completionReceiptMsgIds.has(item.messageId))}
             voiceTtsEnabled={voiceTtsEnabled}
             isSpeaking={speakingId === item.id}
             speakBusy={voiceBusyKey === `speak:${item.id}`}

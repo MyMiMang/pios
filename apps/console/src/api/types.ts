@@ -43,6 +43,8 @@ export interface ChatItem {
   readonly missionId?: MissionId;
   readonly approvalId?: ApprovalId;
   readonly isSystemNotice?: boolean;
+  readonly isCompletionReceipt?: boolean;
+  readonly receiptStatusHint?: string;
   readonly supplementMissionId?: MissionId;
   readonly isPending?: boolean;
   readonly isError?: boolean;

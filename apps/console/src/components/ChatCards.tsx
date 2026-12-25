@@ -1,6 +1,6 @@
 import { isImeEvent } from "../utils/ime.ts";
 import { useContext, useEffect, useRef, useState } from "react";
-import type { ApprovalId, DepartmentView, MissionId, ModelReceipt, RunId } from "@pios/contracts";
+import type { ApprovalId, ArtifactId, DepartmentView, MissionId, ModelReceipt, RunId } from "@pios/contracts";
 import { formatModelReceiptSummary, formatThinkingLabel } from "../api/catalog.ts";
 import { buildRunDiagnosticSummary } from "../api/chat-format.ts";
 import { copyPlainText } from "../api/context-menu.ts";
@@ -336,6 +336,111 @@ export function ChatSupplementNotice({
         <span className="supplement-receipt-time tabular" title={fullTimeTitle}>
           {timeLabel}
         </span>
+      )}
+    </div>
+  );
+}
+
+export function ChatCompletionReceiptCard({
+  text,
+  timeLabel,
+  fullTimeTitle,
+  messageId,
+  missionId,
+  missionTitle,
+  resultArtifactId,
+  statusHint,
+  onGoFiles,
+  onCopyText,
+}: {
+  readonly text: string;
+  readonly timeLabel: string;
+  readonly fullTimeTitle: string;
+  readonly messageId?: string | undefined;
+  readonly missionId?: MissionId | undefined;
+  readonly missionTitle?: string | undefined;
+  readonly resultArtifactId?: ArtifactId | null | undefined;
+  readonly statusHint?: string | undefined;
+  readonly onGoFiles?: ((missionId?: MissionId, artifactId?: ArtifactId | null) => void) | undefined;
+  readonly onCopyText?: ((text: string) => Promise<boolean>) | undefined;
+}) {
+  const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => () => {
+    if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
+  }, []);
+
+  const handleCopy = () => {
+    if (copyTimerRef.current !== null) {
+      clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+    const copyFn = onCopyText ?? copyPlainText;
+    void copyFn(text).then(ok => {
+      setCopyState(ok ? "copied" : "failed");
+      copyTimerRef.current = setTimeout(() => {
+        setCopyState("idle");
+        copyTimerRef.current = null;
+      }, ok ? 1600 : 2000);
+    });
+  };
+
+  return (
+    <div
+      className="completion-receipt-card"
+      data-completion-receipt={messageId ?? "true"}
+      data-receipt-mission={missionId}
+      role="status"
+    >
+      <div className="cr-head">
+        <div className="cr-title-wrap">
+          <span className="cr-dot" aria-hidden="true" />
+          <span className="cr-label">结项核验回执</span>
+          {missionTitle && (
+            <>
+              <span className="cr-sep" aria-hidden="true">·</span>
+              <span className="cr-mission-title">{missionTitle}</span>
+            </>
+          )}
+        </div>
+        <div className="cr-actions">
+          {missionId && onGoFiles && (
+            <button
+              type="button"
+              className="btn btn-sm btn-soft"
+              data-mission-go-files={missionId}
+              onClick={() => onGoFiles(missionId, resultArtifactId)}
+            >
+              看文件
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn btn-sm btn-ghost"
+            data-copy-completion-receipt="true"
+            onClick={handleCopy}
+          >
+            {copyState === "copied" ? "已复制" : copyState === "failed" ? "复制失败" : "复制"}
+          </button>
+        </div>
+      </div>
+      <div className="cr-body">
+        <MarkdownText text={text} />
+      </div>
+      {(statusHint || timeLabel) && (
+        <div className="cr-foot">
+          {statusHint ? (
+            <span className="cr-status-hint" data-receipt-status-hint="true">{statusHint}</span>
+          ) : (
+            <span className="cr-status-hint">系统自动核验</span>
+          )}
+          {timeLabel && (
+            <span className="cr-time tabular" title={fullTimeTitle}>
+              {timeLabel}
+            </span>
+          )}
+        </div>
       )}
     </div>
   );
