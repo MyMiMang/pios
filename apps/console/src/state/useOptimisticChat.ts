@@ -6,6 +6,9 @@ import { isConsoleApiError } from "../api/ipc-errors.ts";
 import type { ConsoleProjection, ConsoleTransport } from "../api/types.ts";
 import { makeClientId } from "./console-helpers.ts";
 import {
+  dispatchRunTextControl, formatRunControlActionToast, formatSendErrorToast, type RunControlTarget,
+} from "./run-control-toast.ts";
+import {
   buildChatDraftKey, confirmOptimisticMessage, enqueueOptimisticMessage, failOptimisticMessage,
   formatSendFailureMessage, hasInFlightClientId, pruneSyncedOptimisticMessages, removeOptimisticMessage,
   resolveIdempotentClientId, retryOptimisticMessage, revokePendingImageUrls,
@@ -14,6 +17,7 @@ import {
 
 export interface SubmitChatOptions {
   readonly draftSnapshot?: ComposerDraftSnapshot;
+  readonly runControl?: RunControlTarget | null;
   readonly onAutoRestoreDraft?: (draft: ComposerDraftSnapshot) => boolean;
 }
 
@@ -107,6 +111,33 @@ export function useOptimisticChat({
     };
 
     try {
+      if (entry.runControl) {
+        const res = await dispatchRunTextControl(
+          activeTransport.pi,
+          entry.runControl,
+          entry.content,
+          entry.clientId,
+          entry.artifactIds,
+          entry.importedFiles,
+        );
+        entriesRef.current = confirmOptimisticMessage(entriesRef.current, entry.clientId, res.messageId ?? null);
+        setEntries(entriesRef.current);
+        showToast(formatRunControlActionToast(res.action, entry.runControl.mode));
+        try {
+          const fresh = await activeTransport.load();
+          const pruned = pruneSyncedOptimisticMessages(entriesRef.current, fresh.chat, fresh.snapshot.company.segmentId);
+          entriesRef.current = pruned.queue;
+          setEntries(pruned.queue);
+          for (const done of pruned.pruned) revokePendingImageUrls(done.draftSnapshot.pendingImages);
+          setData(fresh);
+          syncSelectionDefaults(fresh);
+          void onRefreshSegments?.();
+        } catch {
+          /* Live sync will reconcile once connection settles; keep confirmed bubble visible. */
+        }
+        return true;
+      }
+
       let nextProj: ConsoleProjection;
       let serverMessageId: MessageId | null = null;
       let matchedItemId: string | null = null;
@@ -149,10 +180,11 @@ export function useOptimisticChat({
       return true;
     } catch (err) {
       const { message: errMsg, isBusy, needsRefresh } = formatSendFailureMessage(err);
-      const restoredDraft: ComposerDraftSnapshot = isBusy
+      const dropMissionRetry = isBusy && entry.targetMissionId !== null;
+      const restoredDraft: ComposerDraftSnapshot = dropMissionRetry
         ? { ...entry.draftSnapshot, replyMissionId: null }
         : entry.draftSnapshot;
-      if (isBusy) setReplyMissionId(null);
+      if (dropMissionRetry) setReplyMissionId(null);
 
       const sameSegment = dataRef.current?.snapshot.company.segmentId === entry.segmentId;
       const autoRestored = Boolean(sameSegment && onAutoRestoreDraft?.(restoredDraft));
@@ -161,26 +193,17 @@ export function useOptimisticChat({
         const removed = removeOptimisticMessage(entriesRef.current, entry.clientId);
         entriesRef.current = removed.queue;
         setEntries(removed.queue);
-        if (isBusy) {
+        if (dropMissionRetry) {
           pendingRetryRef.current = null;
-          showToast(`${errMsg} 已为你保留原话和附件，可直接重试`);
         } else {
           if (restoredDraft.replyMissionId) setReplyMissionId(restoredDraft.replyMissionId);
           pendingRetryRef.current = { key: entry.draftKey, clientId: entry.clientId };
-          showToast(
-            isConsoleApiError(err)
-              ? `${errMsg} 已为你保留原话和附件，可直接重试`
-              : "发送失败，已为你保留原话和附件，可直接重试",
-          );
         }
+        showToast(formatSendErrorToast(errMsg, true, isConsoleApiError(err), dropMissionRetry));
       } else {
-        entriesRef.current = failOptimisticMessage(entriesRef.current, entry.clientId, errMsg, isBusy);
+        entriesRef.current = failOptimisticMessage(entriesRef.current, entry.clientId, errMsg, dropMissionRetry);
         setEntries(entriesRef.current);
-        showToast(
-          isBusy
-            ? `${errMsg} 可在失败消息处点「放回输入框」修改后重发`
-            : "发送失败，可在对话气泡中点「重试」或「放回输入框」",
-        );
+        showToast(formatSendErrorToast(errMsg, false, isConsoleApiError(err), dropMissionRetry));
       }
 
       if (needsRefresh && transportRef.current) {
@@ -218,10 +241,11 @@ export function useOptimisticChat({
       fileCount: artifactIds.length + (dedupImports.length - imgCount),
     });
 
+    const runControl = options?.runControl ?? null;
     const effectiveReplyMissionId = options?.draftSnapshot
       ? options.draftSnapshot.replyMissionId
       : replyMissionIdRef.current;
-    const targetMission = effectiveReplyMissionId
+    const targetMission = !runControl && effectiveReplyMissionId
       ? activeData.snapshot.missions.find(m => m.id === effectiveReplyMissionId) ?? null
       : null;
 
@@ -232,6 +256,7 @@ export function useOptimisticChat({
       expectedEpoch: targetMission?.epoch ?? null,
       artifactIds,
       importedFiles: dedupImports,
+      runControlMode: runControl?.mode ?? null,
     });
     const clientId = resolveIdempotentClientId(pendingRetryRef.current, draftKey, makeClientId);
     if (hasInFlightClientId(entriesRef.current, clientId)) {
@@ -261,6 +286,7 @@ export function useOptimisticChat({
       importedFileNames: dedupImports.map(f => f.name),
       targetMissionId: targetMission?.id ?? null,
       expectedEpoch: targetMission?.epoch ?? null,
+      ...(runControl ? { runControl } : {}),
       draftKey,
       draftSnapshot,
       status: "sending",

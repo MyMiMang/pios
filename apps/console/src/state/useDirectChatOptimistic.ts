@@ -6,6 +6,9 @@ import { isConsoleApiError } from "../api/ipc-errors.ts";
 import type { ConsoleProjection, ConsoleTransport, StreamDraft } from "../api/types.ts";
 import { makeClientId } from "./console-helpers.ts";
 import {
+  dispatchRunTextControl, formatRunControlActionToast, formatSendErrorToast, type RunControlTarget,
+} from "./run-control-toast.ts";
+import {
   buildChatDraftKey, buildDemoDirectReply, confirmOptimisticDirectTurn, enqueueOptimisticDirectTurn,
   failOptimisticDirectTurn, formatSendFailureMessage, hasInFlightDirectClientId, prepareDirectSubmitPayload,
   removeOptimisticDirectTurn, resolveIdempotentClientId, retryOptimisticDirectTurn, revokePendingImageUrls,
@@ -24,6 +27,7 @@ interface UseDirectChatOptimisticParams {
 export interface SendDirectRoleMessageOptions {
   readonly importedFiles?: readonly ImportedFileRef[];
   readonly chatLane?: ChatLane;
+  readonly runControl?: RunControlTarget | null;
   readonly draftSnapshot?: DirectComposerDraftSnapshot;
   readonly onAutoRestoreDraft?: (draft: DirectComposerDraftSnapshot) => boolean;
 }
@@ -71,6 +75,10 @@ export function useDirectChatOptimistic({
             pending: false,
           };
         }
+        if (snapshot.inTurnReceipts?.some(r => r.messageId === msgId)) {
+          changed = true;
+          return { ...turn, pending: false };
+        }
         const liveRun = snapshot.running.find(r => r.target.kind === "chat" && r.target.messageId === msgId);
         const liveStream = activeStreams.some(s => s.messageId === msgId);
         const resInfo = messageResults?.[msgId];
@@ -110,11 +118,43 @@ export function useDirectChatOptimistic({
     onAutoRestoreDraft?: (draft: DirectComposerDraftSnapshot) => boolean,
   ): Promise<boolean> => {
     const activeTransport = transportRef.current;
-    const submitFn = activeTransport?.submitMessageFast ?? activeTransport?.submitMessage;
-    if (!activeTransport || !submitFn || !turn.clientId) return false;
+    if (!activeTransport || !turn.clientId) return false;
     const clientId = turn.clientId;
     const sendKey = makeDirectSendKey(turn.roleId, turn.chatLane);
     try {
+      if (turn.runControl) {
+        const res = await dispatchRunTextControl(
+          activeTransport.pi,
+          turn.runControl,
+          turn.prompt,
+          clientId,
+          undefined,
+          turn.importedFiles,
+        );
+        if (turn.draftSnapshot?.pendingImages.length) {
+          revokePendingImageUrls(turn.draftSnapshot.pendingImages);
+        }
+        const expectsOwnRun = res.action !== "steered" && res.action !== "followed_up";
+        directTurnsRef.current = confirmOptimisticDirectTurn(
+          directTurnsRef.current,
+          clientId,
+          res.messageId ?? null,
+          expectsOwnRun,
+        );
+        setDirectTurns(directTurnsRef.current);
+        showToast(formatRunControlActionToast(res.action, turn.runControl.mode));
+        try {
+          const fresh = await activeTransport.load();
+          setData(fresh);
+          syncSelectionDefaults(fresh);
+        } catch {
+          /* Live sync will reconcile once connection settles; keep confirmed turn visible. */
+        }
+        return true;
+      }
+
+      const submitFn = activeTransport.submitMessageFast ?? activeTransport.submitMessage;
+      if (!submitFn) return false;
       const res = await submitFn({
         clientId,
         content: turn.prompt,
@@ -137,15 +177,11 @@ export function useDirectChatOptimistic({
         directTurnsRef.current = res.turns;
         setDirectTurns(res.turns);
         if (turn.draftKey) directPendingRetryRef.current[sendKey] = { key: turn.draftKey, clientId };
-        showToast(
-          isConsoleApiError(err)
-            ? `${errMsg} 已为你保留原话和附件，可直接重试`
-            : "发送失败，已为你保留原话和附件，可直接重试",
-        );
+        showToast(formatSendErrorToast(errMsg, true, isConsoleApiError(err)));
       } else {
         directTurnsRef.current = failOptimisticDirectTurn(directTurnsRef.current, clientId, errMsg);
         setDirectTurns(directTurnsRef.current);
-        showToast("发送失败，可在消息处点「重试」或「放回输入框」");
+        showToast(formatSendErrorToast(errMsg, false, isConsoleApiError(err)));
       }
       if (needsRefresh && transportRef.current) {
         void transportRef.current.load()
@@ -167,6 +203,7 @@ export function useDirectChatOptimistic({
     if (!activeTransport || !prepared) return Promise.resolve(false);
     const { content, imports, importNames } = prepared;
     const lane = options?.chatLane;
+    const runControl = options?.runControl ?? null;
     const sendKey = makeDirectSendKey(roleId, lane);
     const draftKey = buildChatDraftKey({
       text: content,
@@ -174,12 +211,13 @@ export function useDirectChatOptimistic({
       importedFiles: imports,
       targetRoleId: lane ? null : roleId,
       chatLane: lane ?? null,
+      runControlMode: runControl?.mode ?? null,
     });
     const clientId = resolveIdempotentClientId(directPendingRetryRef.current[sendKey] ?? null, draftKey, makeClientId);
     if (hasInFlightDirectClientId(directTurnsRef.current, clientId)) return Promise.resolve(false);
     delete directPendingRetryRef.current[sendKey];
 
-    if (activeTransport.mode === "demo" || (!activeTransport.submitMessageFast && !activeTransport.submitMessage)) {
+    if (!runControl && (activeTransport.mode === "demo" || (!activeTransport.submitMessageFast && !activeTransport.submitMessage))) {
       const reply = buildDemoDirectReply(roleTitle, content, lane);
       if (options?.draftSnapshot?.pendingImages.length) revokePendingImageUrls(options.draftSnapshot.pendingImages);
       directTurnsRef.current = enqueueOptimisticDirectTurn(directTurnsRef.current, {
@@ -198,8 +236,9 @@ export function useDirectChatOptimistic({
       messageId: null, prompt: content,
       ...(importNames.length > 0 ? { importedFileNames: importNames, importedFiles: imports } : {}),
       reply: null, sendStatus: "sending", sendErrorText: null, draftKey,
+      ...(runControl ? { runControl } : {}),
       ...(options?.draftSnapshot ? { draftSnapshot: options.draftSnapshot } : {}),
-      createdAt: Date.now(), pending: true,
+      createdAt: Date.now(), pending: !runControl,
     };
     directTurnsRef.current = enqueueOptimisticDirectTurn(directTurnsRef.current, turn);
     setDirectTurns(directTurnsRef.current);

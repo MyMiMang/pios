@@ -303,6 +303,7 @@ export function DepartmentsView({
                 messageResults={data.messageResults}
                 streams={activeStreams}
                 toolTraces={toolTraces}
+                channels={channels}
                 coordination={coordination}
                 piSession={piSession}
                 phase3={phase3}
@@ -398,6 +399,7 @@ export function DepartmentsView({
                     messageResults={data.messageResults}
                     streams={activeStreams}
                     toolTraces={toolTraces}
+                    channels={channels}
                     coordination={coordination}
                     piSession={piSession}
                     phase3={phase3}

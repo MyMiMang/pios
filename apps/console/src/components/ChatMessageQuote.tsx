@@ -1,7 +1,8 @@
 import { lazy, memo, Suspense, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
-import type { ImportedFileRef } from "@pios/contracts";
+import type { ImportedFileRef, InTurnMessageReceipt } from "@pios/contracts";
 import type { QuotedMessageDraft } from "../api/context-menu.ts";
 import type { OptimisticSendStatus } from "../api/types.ts";
+import { formatInTurnModeLabel } from "../state/run-control-feedback.ts";
 
 const ChatAttachmentGallery = lazy(() =>
   import("./ChatAttachmentGallery.tsx").then(m => ({ default: m.ChatAttachmentGallery })),
@@ -178,6 +179,7 @@ interface UserMessageBubbleProps {
   readonly importedFileNames?: readonly string[] | undefined;
   readonly artifactNames?: readonly string[] | undefined;
   readonly canQuote?: boolean | undefined;
+  readonly inTurnMode?: InTurnMessageReceipt["mode"] | undefined;
   readonly sendStatus?: OptimisticSendStatus | undefined;
   readonly sendErrorText?: string | undefined;
   readonly onCopy: () => Promise<boolean> | boolean | void;
@@ -196,6 +198,7 @@ export const UserMessageBubble = memo(function UserMessageBubble({
   importedFileNames,
   artifactNames,
   canQuote = true,
+  inTurnMode,
   sendStatus,
   sendErrorText,
   onCopy,
@@ -214,6 +217,10 @@ export const UserMessageBubble = memo(function UserMessageBubble({
     <span className="msg-send-status" data-send-indicator="sending" role="status">
       <span className="msg-send-dot" aria-hidden="true" />
       <span>发送中…</span>
+    </span>
+  ) : inTurnMode && !isFailed ? (
+    <span className="msg-send-status" data-in-turn-mode={inTurnMode}>
+      {formatInTurnModeLabel(inTurnMode)}
     </span>
   ) : undefined;
   return (

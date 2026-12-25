@@ -2,7 +2,7 @@ import type {
   ApiDiscoveryInput, ApprovalId, ApprovalKind, ArtifactId, ArtifactPreview, ArtifactSummary,
   BrowserLiveFrame, BrowserSessionView, BrowserTarget, ChannelTestResult, ChatLane, CliChannelKind, CliStatus, CompanyCommand, CompanyKind,
   CompanySetup, ConsoleSnapshot, DepartmentId, DepartmentMemoryView, DepartmentView, DiscoveryResult, EventPage,
-  DesktopCommand, DesktopExchangeFile, DesktopFileList, DesktopFilePull, DesktopFileRemove, DesktopStatus, DesktopView, EvolutionView, FullAccessState, HindsightPatch, HindsightStatus, HostDriverStatus, Identity, ImportBatchNormalizeReply, ImportedFileChunk, ImportedFileRef, ImportedFileSummary, ImportInput, ImportUploadBeginReply, ImportUploadChunkReply, ImportUploadCommitReply, InboxMessage, McpExtensionView,
+  DesktopCommand, DesktopExchangeFile, DesktopFileList, DesktopFilePull, DesktopFileRemove, DesktopStatus, DesktopView, EvolutionView, FullAccessState, HindsightPatch, HindsightStatus, HostDriverStatus, Identity, ImportBatchNormalizeReply, ImportedFileChunk, ImportedFileRef, ImportedFileSummary, ImportInput, ImportUploadBeginReply, ImportUploadChunkReply, ImportUploadCommitReply, InboxMessage, InTurnMessageReceipt, McpExtensionView,
   McpProbe, McpToolBinding, MemoryId, MemoryPartition, MemoryView, MessageId, MessageInput,
   MessageResult, MissionId, MissionTree, ModelPick, ModelReceipt, ModelRef, PageSummary,
   PiSkillCatalog, PrivateScope, PromotionView, ProposalId, ProposalInput, ProposalView, RoleId,
@@ -33,6 +33,7 @@ export interface ChatItem {
   readonly clientId?: string;
   readonly sendStatus?: OptimisticSendStatus;
   readonly sendErrorText?: string;
+  readonly inTurnMode?: InTurnMessageReceipt["mode"];
   readonly chatLane?: ChatLane;
   readonly files?: readonly string[];
   readonly importedFileNames?: readonly string[];

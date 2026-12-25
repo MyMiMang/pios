@@ -20,6 +20,7 @@ import type { SpecialistScene, StreamDraft, ToolTraceEntry } from "../api/types.
 import {
   resolveDirectTurnStableKey, type DirectChatTurn, type DirectComposerDraftSnapshot,
 } from "../state/optimistic-chat.ts";
+import { resolveActiveRunIsCli, type RunControlTarget } from "../state/run-control-feedback.ts";
 import type { CoordinationActions } from "../state/useCoordinationState.ts";
 import type { PermissionsActions } from "../state/usePermissionsActions.ts";
 import type { Phase3Actions } from "../state/usePhase3Actions.ts";
@@ -282,6 +283,7 @@ export function DepartmentAgentChat({
     payload: string,
     refs: readonly ImportedFileRef[],
     draftSnapshot?: DirectComposerDraftSnapshot,
+    runControl?: RunControlTarget,
   ): Promise<boolean> => {
     stickBottomRef.current = true;
     requestAnimationFrame(() => {
@@ -297,6 +299,7 @@ export function DepartmentAgentChat({
       ...(refs.length > 0 ? { importedFiles: refs } : {}),
       ...(mode === "brain" ? { chatLane: "brain" } : {}),
       ...(draftSnapshot ? { draftSnapshot } : {}),
+      ...(runControl ? { runControl } : {}),
       onAutoRestoreDraft,
     });
   }, [phase3, role.id, displayName, mode]);
@@ -307,12 +310,20 @@ export function DepartmentAgentChat({
     phase3.restoreDirectMessage?.(clientId, draft => { draftBridgeRef.current?.restore(draft); });
   }, [phase3]);
 
-  const handleRunControl = async (action: "steer" | "followUp", outgoing: string): Promise<boolean> => {
-    if (!piSession || !activeRunId || !outgoing.trim() || piSession.runControlBusy) return false;
-    return action === "steer"
-      ? piSession.steerActiveRun(activeRunId, outgoing)
-      : piSession.followUpActiveRun(activeRunId, outgoing);
-  };
+  const activeRunIsCli = useMemo(
+    () => resolveActiveRunIsCli({
+      activeRunId,
+      running: snapshot.running,
+      fallbackRoute: fallbackModel ?? role.profile.modelRoute,
+      channels,
+    }),
+    [activeRunId, snapshot.running, fallbackModel, role.profile.modelRoute, channels],
+  );
+  const runControlSending = useMemo(
+    () => phase3.directTurns.some(t => t.sendStatus === "sending" && Boolean(t.runControl)
+      && (mode === "brain" ? t.chatLane === "brain" : (t.roleId === role.id && t.chatLane !== "brain"))),
+    [phase3.directTurns, mode, role.id],
+  );
 
   const removeDoc = (id: string) => {
     setPendingDocs(prev => prev.filter(d => d.id !== id));
@@ -349,13 +360,14 @@ export function DepartmentAgentChat({
         const stableKey = resolveDirectTurnStableKey(clientId, turn.key);
         const sendStatus = directMeta && !turn.messageId ? directMeta.sendStatus : undefined;
         const sendErrorText = directMeta && !turn.messageId ? (directMeta.sendErrorText ?? undefined) : undefined;
-        const turnTraces = toolTraces.filter(t => {
-          if (turn.messageId && t.messageId === turn.messageId) return t.roleId === role.id;
+        const traceMsgId = turn.replyDelegated ? null : (turn.replyMessageId ?? turn.messageId);
+        const turnTraces = turn.replyDelegated ? [] : toolTraces.filter(t => {
+          if (traceMsgId && t.messageId === traceMsgId) return t.roleId === role.id;
           if (turn.streamingRunId && t.runId === turn.streamingRunId) return true;
           return false;
         });
         const isOptimisticUnsent = sendStatus === "sending" || sendStatus === "failed";
-        const hasReplySide = !isOptimisticUnsent && Boolean(
+        const hasReplySide = !turn.replyDelegated && !isOptimisticUnsent && Boolean(
           turn.reply || turn.streamingText !== null || turn.errorText || turn.pending || turnTraces.length > 0,
         );
         return { turn, turnTraces, hasReplySide, stableKey, clientId, sendStatus, sendErrorText };
@@ -449,6 +461,7 @@ export function DepartmentAgentChat({
                       importedFiles={turn.importedFiles}
                       importedFileNames={turn.importedFileNames}
                       canQuote={canChat}
+                      inTurnMode={turn.inTurnMode}
                       sendStatus={sendStatus}
                       sendErrorText={sendErrorText}
                       onCopy={() => handleCopyMessage(turn.prompt)}
@@ -563,14 +576,15 @@ export function DepartmentAgentChat({
 
       <DepartmentAgentComposer
         canChat={canChat} displayName={displayName} modelLabel={modelLabel}
-        activeRunId={activeRunId} quotedDraft={quotedDraft} pendingDocs={pendingDocs}
+        activeRunId={activeRunId} activeRunIsCli={activeRunIsCli} runControlSending={runControlSending}
+        quotedDraft={quotedDraft} pendingDocs={pendingDocs}
         imgUpload={imgUpload} inputRef={inputRef} piSession={piSession} permissions={permissions}
         workspaceDir={workspaceDir} isDepartmentWorkspace={isDepartmentWorkspace}
         hasFileImport={Boolean(onImportLocalFile)}
         onClearQuote={() => setQuotedDraft(null)} onRestoreQuote={setQuotedDraft}
         onClearDocs={handleClearDocs} onRestoreDocs={handleRestoreDocs}
         onRemoveDoc={removeDoc} onShowToast={onShowToast} draftBridgeRef={draftBridgeRef}
-        onSubmitMessage={handleSubmitMessage} onRunControl={handleRunControl}
+        onSubmitMessage={handleSubmitMessage}
       />
     </div>
   );

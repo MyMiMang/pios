@@ -1,7 +1,7 @@
 import type {
   ArtifactDiff, ArtifactId, ChatApprovalCard, DepartmentId, DepartmentWorkspaceEntry,
   PiMcpServerInput, PiMcpServerView, PiMcpTestInput, PiMcpTestResult, PromptTemplateInput,
-  PromptTemplateRemoveResult, PromptTemplateView, RunControlResult, RunId, SegmentId,
+  PromptTemplateRemoveResult, PromptTemplateView, RunControlResult, RunId, RunTextControlInput, SegmentId,
   SegmentSummary, SkillBundleImportInput, SkillDirectoryImportResult, SkillFileContent,
   SkillFilesResult, SkillRemoveResult, SkillZipImportInput, WorkspaceDirView,
 } from "@pios/contracts";
@@ -47,6 +47,23 @@ export function createHostPiExtras(deps: {
   readonly isInitialized: () => boolean;
   readonly refreshSkills: () => Promise<void>;
 }): PiExtrasTransport {
+  const sendRunText = (
+    kind: "run.steer" | "run.follow_up",
+    runId: RunId,
+    text: string,
+    extra?: Omit<RunTextControlInput, "runId" | "text">,
+  ): Promise<RunControlResult> => deps.callBusiness(
+    {
+      kind,
+      runId,
+      text,
+      ...(extra?.clientId ? { clientId: extra.clientId } : {}),
+      ...(extra?.attachments?.length ? { attachments: extra.attachments } : {}),
+      ...(extra?.importedFiles?.length ? { importedFiles: extra.importedFiles } : {}),
+    },
+    "run_control",
+  );
+
   return {
     async importSkillBundle(
       input: SkillBundleImportInput,
@@ -127,12 +144,12 @@ export function createHostPiExtras(deps: {
       );
     },
 
-    async steerRun(runId: RunId, text: string): Promise<RunControlResult> {
-      return deps.callBusiness({ kind: "run.steer", runId, text }, "general");
+    steerRun(runId: RunId, text: string, extra?: Omit<RunTextControlInput, "runId" | "text">): Promise<RunControlResult> {
+      return sendRunText("run.steer", runId, text, extra);
     },
 
-    async followUpRun(runId: RunId, text: string): Promise<RunControlResult> {
-      return deps.callBusiness({ kind: "run.follow_up", runId, text }, "general");
+    followUpRun(runId: RunId, text: string, extra?: Omit<RunTextControlInput, "runId" | "text">): Promise<RunControlResult> {
+      return sendRunText("run.follow_up", runId, text, extra);
     },
 
     async listSegments(): Promise<readonly SegmentSummary[]> {

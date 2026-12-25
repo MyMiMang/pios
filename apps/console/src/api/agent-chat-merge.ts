@@ -1,5 +1,5 @@
 import type {
-  ChatLane, ConsoleSnapshot, ImportedFileRef, MessageId, MessageResult, ModelReceipt, RoleId, RoleView, RunId,
+  ChatLane, ConsoleSnapshot, ImportedFileRef, InTurnMessageReceipt, MessageId, MessageResult, ModelReceipt, RoleId, RoleView, RunId,
 } from "@pios/contracts";
 import {
   formatRunFailureText, isCancelledRun, resolveMessageOwnerRoleId,
@@ -32,6 +32,9 @@ export interface AgentChatTurn {
   readonly messageId: MessageId | null;
   readonly prompt: string;
   readonly hideUserBubble?: boolean;
+  readonly inTurnMode?: InTurnMessageReceipt["mode"];
+  readonly replyDelegated?: boolean;
+  readonly replyMessageId?: MessageId;
   readonly importedFileNames: readonly string[];
   readonly importedFiles: readonly ImportedFileRef[];
   readonly reply: string | null;
@@ -170,5 +173,66 @@ export function mergeAgentChatTurns(params: {
     else standalone.push(merged);
   }
 
-  return [...byMsgId.values(), ...standalone].sort((a, b) => a.createdAt - b.createdAt);
+  const inTurnByParent = new Map<MessageId, Array<{ readonly turn: AgentChatTurn; readonly receipt: InTurnMessageReceipt }>>();
+  const absorbedChildIds = new Set<MessageId>();
+  for (const rec of snapshot.inTurnReceipts ?? []) {
+    if (rec.messageId === rec.parentMessageId || absorbedChildIds.has(rec.messageId)) continue;
+    const child = byMsgId.get(rec.messageId);
+    if (!child || !byMsgId.has(rec.parentMessageId) || absorbedChildIds.has(rec.parentMessageId)) continue;
+    const list = inTurnByParent.get(rec.parentMessageId) ?? [];
+    list.push({ turn: child, receipt: rec });
+    inTurnByParent.set(rec.parentMessageId, list);
+    absorbedChildIds.add(rec.messageId);
+  }
+
+  const rootTurns = [...byMsgId.values(), ...standalone]
+    .filter(turn => !(turn.messageId && absorbedChildIds.has(turn.messageId)))
+    .sort((a, b) => a.createdAt - b.createdAt);
+
+  if (absorbedChildIds.size === 0) return rootTurns;
+
+  const clearedReply = {
+    reply: null,
+    receipt: null,
+    errorText: null,
+    failureKey: null,
+    isError: false,
+    streamingText: null,
+    streamingRunId: null,
+    pending: false,
+  } as const;
+
+  const ordered: AgentChatTurn[] = [];
+  for (const root of rootTurns) {
+    const children = root.messageId ? inTurnByParent.get(root.messageId) : undefined;
+    if (!children?.length) {
+      ordered.push(root);
+      continue;
+    }
+    const sortedChildren = [...children].sort(
+      (a, b) => (a.turn.createdAt - b.turn.createdAt) || (a.receipt.createdAt - b.receipt.createdAt),
+    );
+    ordered.push({ ...root, ...clearedReply, replyDelegated: true });
+    sortedChildren.forEach(({ turn, receipt }, idx) => {
+      const isLast = idx === sortedChildren.length - 1;
+      if (!isLast) {
+        ordered.push({ ...turn, ...clearedReply, inTurnMode: receipt.mode });
+      } else {
+        ordered.push({
+          ...turn,
+          inTurnMode: receipt.mode,
+          ...(root.messageId ? { replyMessageId: root.messageId } : {}),
+          reply: root.reply,
+          receipt: root.receipt,
+          errorText: root.errorText,
+          failureKey: root.failureKey,
+          isError: root.isError,
+          streamingText: root.streamingText,
+          streamingRunId: root.streamingRunId,
+          pending: root.pending,
+        });
+      }
+    });
+  }
+  return ordered;
 }

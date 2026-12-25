@@ -1,7 +1,7 @@
 import type {
   ArtifactDiff, ArtifactId, ChatApprovalCard, DepartmentId, DepartmentWorkspaceEntry,
   PiMcpServerInput, PiMcpServerView, PiMcpTestInput, PiMcpTestResult, PromptTemplateInput,
-  PromptTemplateRemoveResult, PromptTemplateView, RunControlResult, RunId, SegmentId,
+  PromptTemplateRemoveResult, PromptTemplateView, RunControlResult, RunId, RunTextControlInput, SegmentId,
   SegmentSummary, SkillBundleImportInput, SkillDirectoryImportResult, SkillFileContent,
   SkillFilesResult, SkillRemoveResult, SkillZipImportInput, WorkspaceDirView,
 } from "@pios/contracts";
@@ -25,8 +25,8 @@ export interface PiExtrasTransport {
   removePrompt(name: string): Promise<PromptTemplateRemoveResult>;
 
   abortRun(runId?: RunId): Promise<RunControlResult>;
-  steerRun(runId: RunId, text: string): Promise<RunControlResult>;
-  followUpRun(runId: RunId, text: string): Promise<RunControlResult>;
+  steerRun(runId: RunId, text: string, extra?: Omit<RunTextControlInput, "runId" | "text">): Promise<RunControlResult>;
+  followUpRun(runId: RunId, text: string, extra?: Omit<RunTextControlInput, "runId" | "text">): Promise<RunControlResult>;
 
   listSegments(): Promise<readonly SegmentSummary[]>;
   selectSegment(

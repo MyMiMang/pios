@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState, type Dispatch, type SetStateAction } from "react";
 import type {
-  ArtifactDiff, ArtifactId, ChatApprovalCard, RunId, SegmentId, SegmentSummary,
+  ArtifactDiff, ArtifactId, ChatApprovalCard, RunControlResult, RunId, SegmentId, SegmentSummary,
 } from "@pios/contracts";
 import type { ConsoleProjection, ConsoleTransport } from "../api/types.ts";
+import { formatRunControlActionToast, type RunControlMode, type RunTextControlExtra } from "./run-control-toast.ts";
 
 interface UsePiSessionActionsParams {
   readonly transport: ConsoleTransport | null;
@@ -171,7 +172,7 @@ export function usePiSessionActions({
     setRunControlBusy(true);
     try {
       const res = await pi.abortRun(runId);
-      showToast(res.action === "idle" ? "当前没有正在运行的回复" : "已发送停止指令");
+      showToast(formatRunControlActionToast(res.action));
       return true;
     } catch (err) {
       await handleApiError(err);
@@ -181,37 +182,37 @@ export function usePiSessionActions({
     }
   }, [pi, showToast, handleApiError]);
 
-  const steerActiveRun = useCallback(async (runId: RunId, text: string): Promise<boolean> => {
+  const runTextControl = useCallback(async (
+    mode: RunControlMode,
+    runId: RunId,
+    text: string,
+    extra?: RunTextControlExtra,
+  ): Promise<RunControlResult | null> => {
     const clean = text.trim();
-    if (!pi || !clean) return false;
+    const hasAttach = Boolean(extra?.attachments?.length || extra?.importedFiles?.length);
+    if (!pi || (!clean && !hasAttach)) return null;
     setRunControlBusy(true);
     try {
-      await pi.steerRun(runId, clean);
-      showToast("已插话发给派司，会马上按新要求调整");
-      return true;
+      const res = mode === "steer" ? await pi.steerRun(runId, clean, extra) : await pi.followUpRun(runId, clean, extra);
+      showToast(formatRunControlActionToast(res.action, mode));
+      return res;
     } catch (err) {
       await handleApiError(err);
-      return false;
+      return null;
     } finally {
       setRunControlBusy(false);
     }
   }, [pi, showToast, handleApiError]);
 
-  const followUpActiveRun = useCallback(async (runId: RunId, text: string): Promise<boolean> => {
-    const clean = text.trim();
-    if (!pi || !clean) return false;
-    setRunControlBusy(true);
-    try {
-      await pi.followUpRun(runId, clean);
-      showToast("已加入排队，当前一步完成后会接着处理");
-      return true;
-    } catch (err) {
-      await handleApiError(err);
-      return false;
-    } finally {
-      setRunControlBusy(false);
-    }
-  }, [pi, showToast, handleApiError]);
+  const steerActiveRun = useCallback(
+    (runId: RunId, text: string, extra?: RunTextControlExtra) => runTextControl("steer", runId, text, extra),
+    [runTextControl],
+  );
+
+  const followUpActiveRun = useCallback(
+    (runId: RunId, text: string, extra?: RunTextControlExtra) => runTextControl("followUp", runId, text, extra),
+    [runTextControl],
+  );
 
   const diffArtifact = useCallback(async (id: ArtifactId): Promise<ArtifactDiff | null> => {
     if (!pi) return null;

@@ -106,12 +106,40 @@ export function resolveSpecificIpcErrorMessage(
 ): string | null {
   const safeDetail = sanitizeIpcErrorDetail(detail);
   if (safeDetail) {
-    return formatRuntimeBusyDetail(safeDetail, context) ?? safeDetail;
+    const busyMsg = formatRuntimeBusyDetail(safeDetail, context);
+    if (busyMsg) return busyMsg;
+    if (/[\u4e00-\u9fff]/.test(safeDetail)) return safeDetail;
   }
   if (isKnownIpcErrorReason(reason)) {
     return formatIpcErrorReason(reason, context);
   }
   return null;
+}
+
+export function runControlFallbackErrorText(
+  code: ErrorCode | "transport_error",
+): string {
+  switch (code) {
+    case "transport_error":
+    case "unavailable":
+    case "transport_failed":
+    case "request_timeout":
+      return "暂时连不上本机服务，消息未发出，请确认服务正常后重试。";
+    case "denied":
+    case "unauthorized":
+    case "origin_denied":
+      return "当前安全规则不允许这次插话/排队，请等回复结束后再发。";
+    case "conflict":
+      return "回复状态刚有变化，已同步最新进度，请核对后重试。";
+    case "not_found":
+      return "对应回复已结束，请直接按普通消息发送。";
+    case "bad_request":
+      return "消息内容或附件未通过检查，请确认后重试。";
+    case "busy":
+      return "当前正在切换状态，请稍等片刻后重试。";
+    default:
+      return "消息暂时未能送达，请稍后重试。";
+  }
 }
 
 export function shouldRefreshForIpcErrorReason(reason?: IpcErrorReason): boolean {

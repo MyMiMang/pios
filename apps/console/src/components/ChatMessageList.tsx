@@ -70,6 +70,7 @@ export const ChatUserRow = memo(function ChatUserRow({
       importedFiles={item.importedFiles}
       importedFileNames={item.importedFileNames}
       artifactNames={item.files}
+      inTurnMode={item.inTurnMode}
       sendStatus={item.sendStatus}
       sendErrorText={item.sendErrorText}
       onCopy={handleCopy}

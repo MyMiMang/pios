@@ -2,7 +2,7 @@ import { ATTACHMENT_LIBRARY_MAX_ITEMS, ATTACHMENT_MAX_FILE_BYTES, formatAttachme
 import type { ErrorCode, IpcErrorReason, IpcResult } from "@pios/contracts";
 import {
   isKnownIpcErrorReason, ownerActionFallbackErrorText, resolveSpecificIpcErrorMessage,
-  sanitizeIpcErrorDetail, shouldRefreshForIpcErrorReason,
+  runControlFallbackErrorText, sanitizeIpcErrorDetail, shouldRefreshForIpcErrorReason,
 } from "./ipc-error-reasons.ts";
 import { permissionErrorText } from "./permissions-format.ts";
 
@@ -80,7 +80,8 @@ export type CommandErrorContext =
   | "pi_mcp"
   | "pi_prompts"
   | "owner_retry"
-  | "owner_resolve";
+  | "owner_resolve"
+  | "run_control";
 
 export class ConsoleApiError extends Error {
   readonly code: ErrorCode | "transport_error";
@@ -255,6 +256,7 @@ export function mapErrorCodeToChinese(
 ): string {
   const specific = resolveSpecificIpcErrorMessage(reason, detail, context);
   if (specific) return specific;
+  if (context === "run_control") return runControlFallbackErrorText(code);
   if (context === "owner_retry" || context === "owner_resolve") {
     const ownerText = ownerActionFallbackErrorText(code, context);
     if (ownerText) return ownerText;
