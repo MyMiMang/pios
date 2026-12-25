@@ -42,7 +42,10 @@ export function submitMessage(l: Ledger, data: MessageInput) {
   return receive(l, data).message;
 }
 
-export function receive(l: Ledger, data: MessageInput, intent?: "revision" | "async_followup" | "brain_supplement" | "run_control" | Readonly<{ standing: unknown }>) {
+export const missionReceiptPrefix = "mission-receipt-";
+const receiptUuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+
+export function receive(l: Ledger, data: MessageInput, intent?: "revision" | "async_followup" | "brain_supplement" | "mission_receipt" | "run_control" | Readonly<{ standing: unknown }>) {
   shape(data, ["clientId", "content", "ephemeral", "replyToId", "targetMissionId", "targetRoleId", "segmentId",
     "expectedEpoch", "expectedProfileRev", "chatLane", "attachments", "importedFiles"]);
   const clientId = text(data.clientId, 160);
@@ -50,12 +53,16 @@ export function receive(l: Ledger, data: MessageInput, intent?: "revision" | "as
   const runControl = intent === "run_control";
   if (runControl) input(data.segmentId && hasSegment(l, data.segmentId) &&
     !/^(async-followup-|brain-supplement-|brain-escalate-|standing-route-)/.test(clientId), "Invalid run-control message");
-  const internal = intent === "async_followup" || intent === "brain_supplement";
-  if (internal) {
+  const receipt = intent === "mission_receipt";
+  const internal = receipt || intent === "async_followup" || intent === "brain_supplement";
+  if (receipt) {
+    input(clientId.startsWith(missionReceiptPrefix) && receiptUuid.test(clientId.slice(missionReceiptPrefix.length)) &&
+      data.segmentId && hasSegment(l, data.segmentId) && data.chatLane === "front" && !data.ephemeral && !data.targetRoleId && !data.targetMissionId);
+  } else if (internal) {
     const [prefix, lane] = intent === "brain_supplement" ? ["brain-supplement-", "brain"] : ["async-followup-", "front"];
     input(data.segmentId && hasSegment(l, data.segmentId) && clientId.startsWith(prefix) &&
       /^[0-9a-f-]{36}$/.test(clientId.slice(prefix.length)) && data.chatLane === lane && !data.ephemeral && !data.targetRoleId && !data.targetMissionId);
-  } else input(!/^(async-followup-|brain-supplement-)/.test(clientId), "Reserved background message id");
+  } else input(!clientId.startsWith(missionReceiptPrefix) && !/^(async-followup-|brain-supplement-)/.test(clientId), "Reserved background message id");
   input(data.ephemeral === undefined || typeof data.ephemeral === "boolean");
   const ephemeral = data.ephemeral ?? false;
   const attachments = list(data.attachments ?? []);

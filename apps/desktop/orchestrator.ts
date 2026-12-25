@@ -1,3 +1,4 @@
+import { emitMissionCompletionReceipt, isMissionCompletionReceipt, recoverPendingCompletionReceipts } from "./mission-completion-receipt.ts";
 import { CompanyError, type CompanyStore } from "../../packages/company/src/index.ts";
 import {
   type ApprovalCard, type ApprovalId, type AsyncTaskView, type LearningCommand, type BrowserTarget,
@@ -71,6 +72,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
   let scheduled = false, closing = false, fault: unknown;
   const { repoQueue, worktrees } = piServices;
   const progress = (id: MissionId) => publishMissionProgress(store, id, events.workProgress, worktrees);
+  const enqueueReceipt = (id: RunId) => { queue.add(id); wake(); };
   const released = (id: MissionId) => { if (!closing) repoQueue?.onMissionReleased(id); };
   const selfHeal = createOrchestratorSelfHeal(store, scheduleRoot, worktrees, piServices.selfHeal);
   const patrol = createMissionPatrol(store, scheduleRoot, selfHeal, repoQueue, {
@@ -250,7 +252,8 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
       if (!caps.supportsTools && (!chat || store.revisionSource(chat.id)))
         throw new RuntimeError("role_requires_tools", "denied");
       const followup = !!chat && isAsyncFollowup(chat);
-      const oneShot = ephemeral || followup || !caps.supportsTools, chatTools = piServices.chatTools;
+      const completionReceipt = !!chat && isMissionCompletionReceipt(chat);
+      const oneShot = ephemeral || followup || completionReceipt || !caps.supportsTools, chatTools = piServices.chatTools;
       const projectOperator = r.target.kind === "task" && role.kind !== "executive";
       const roleTools = chatTools?.specialistHostTools ?? [];
       const tools = installedTools(oneShot ? [] : [...extra, ...(kit?.catalog() ?? []),
@@ -283,7 +286,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
         ...(piServices.vault ? { vault: piServices.vault } : {}),
         tools: specs, supportsImageInput: caps.supportsImageInput, supplements: supplements?.entries ?? [],
         continuation, retryBriefAddon: continuation ? null : selfHeal.buildRetryBriefAddon(r),
-        recallCandidates: continuation || followup ? [] : await recallMemoryCandidates(memorySearch, r, chat, live.controller.signal, store, recallCandidateLimit),
+        recallCandidates: continuation || followup || completionReceipt ? [] : await recallMemoryCandidates(memorySearch, r, chat, live.controller.signal, store, recallCandidateLimit),
         ...(chat && chatLane !== "brain" && role.kind === "executive" && !oneShot ? { activeBrainTask: brainSupplements.summary(chat.segmentId) } : {}),
       });
       const cli = isCliKind(runtime.view().channels.find(c => c.id === r.modelSnapshot.provider)?.kind);
@@ -336,10 +339,12 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
                 piServices.missionWorkspaces?.bindForMission(output.missionId, decision.project.title, gateway.requestedWorkspaceDir(), store.fullAccessState().enabled);
                 onMissionOpened(output.missionId);
               }
-              if (chat && result.text.trim() && !ephemeral && !followup && !isBrainSupplement(chat))
+              if (chat && result.text.trim() && !ephemeral && !followup && !completionReceipt && !isBrainSupplement(chat))
                 deferMemory(() => closing, () => captureChatMemory(store, chat, role, invalidate));
-              if ((decision.type === "complete" || decision.type === "complete_direct") && output.messageId && r.missionId) {
+              if ((decision.type === "complete" || decision.type === "complete_direct") && r.missionId &&
+                store.getMission(r.missionId).controlState === "completed") {
                 const missionId = r.missionId;
+                emitMissionCompletionReceipt(store, missionId, enqueueReceipt, piServices.missionWorkspaces);
                 released(missionId);
                 deferMemory(() => closing, () => captureMissionMemory(store, missionId, decision.result, result.text, invalidate));
               }
@@ -525,6 +530,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     await whenIdle();
   }
 
+  recoverPendingCompletionReceipts(store, enqueueReceipt, piServices.missionWorkspaces, error => { fault ??= error; });
   repoQueue?.reconcile();
   runControl.recover();
   const recovered = store.schedulingWork();

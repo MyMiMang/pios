@@ -53,6 +53,7 @@ async function deliveryHarness(t: TestContext, mode: DeliveryMode) {
     const { payload: input } = parseProviderPrompt(text);
     const results = toolMessages.map(row => JSON.parse(String(row.content)) as unknown);
     if (typeof input.request === "string") {
+      if (input.request.startsWith("【项目结项回执】")) return chatReply(res, "已转达结项结果。");
       const title = input.request;
       const assignments = (mode === "multi" ? ["一组", "二组"] : ["独立组"]).map(name => {
         const assignment = formation(name + title, "project");
@@ -147,7 +148,14 @@ test("单组验真直交原子结项、总结回到原消息；同仓下一单�
     assert.equal(state.runs.filter(run => run.target.kind === "mission").length, 0);
     const events = (await h.events(mission.id)).filter(e => ["mission.head_completed", "mission.completed"].includes(e.kind));
     assert.deepEqual(events.map(e => e.kind), ["mission.head_completed", "mission.completed"]);
-    assert.deepEqual(events.map(e => e.payload), [1, 2].map(() => ({ resultId: head.resultArtifactId, by: "head", headTaskId: head.id })));
+    const payload = { resultId: head.resultArtifactId, by: "head", headTaskId: head.id };
+    assert.deepEqual(events[0]?.payload, payload);
+    assert.deepEqual(events[1]?.payload, { ...payload, receiptPending: true,
+      runId: state.runs.find(r => r.target.kind === "task" && r.target.taskId === head.id && r.state === "succeeded" &&
+        state.outputs.some(o => o.runId === r.id && o.messageId === mission.sourceMessageId))?.id });
+    const receipt = first((await h.events(mission.id)).filter(e => e.kind === "mission.completion_receipt"));
+    assert.ok(events[1] && receipt.seq > events[1].seq);
+    if (mission.id === a.id) assert.ok(receipt.seq < first((await h.events(b.id)).filter(e => e.kind === "mission.queue_promoted")).seq);
     const source = ok(await h.call({ kind: "message.result", messageId: mission.sourceMessageId }));
     assert.equal(source.outputs.at(-1)?.text, deliveryText(mission.title));
     assert.equal(source.outputs.at(-1)?.messageId, mission.sourceMessageId);

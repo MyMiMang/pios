@@ -1,3 +1,4 @@
+import { isMissionCompletionReceipt } from "./mission-completion-receipt.ts";
 import type { CompanyStore } from "../../packages/company/src/index.ts";
 import type { ApprovalCard, ArtifactId, InboxMessage, MissionId, RoleVersion } from "../../packages/contracts/src/index.ts";
 import { learningPolicy } from "../../packages/learning/src/index.ts";
@@ -12,7 +13,7 @@ const candidates = (value: string) => value.split(/[\n。！？；]+/u, 24).map(
 
 export function captureChatMemory(store: CompanyStore, chat: InboxMessage, role: RoleVersion,
   invalidate: (card: ApprovalCard) => void) {
-  if (chat.ephemeral || chat.targetMissionId || isAsyncFollowup(chat) || internal.test(chat.clientId)) return;
+  if (chat.ephemeral || chat.targetMissionId || isAsyncFollowup(chat) || isMissionCompletionReceipt(chat) || internal.test(chat.clientId)) return;
   const input = chat.content;
   const title = "用户长期约定";
   if (input.length > 800 || !learningPolicy.safeText(input)) return;

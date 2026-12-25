@@ -1,3 +1,4 @@
+import { isMissionCompletionReceipt } from "./mission-completion-receipt.ts";
 import type { CompanyStore } from "../../packages/company/src/index.ts";
 import { memoryRecallKey } from "../../packages/company/src/memory-query.ts";
 import {
@@ -102,7 +103,7 @@ export function otherLaneContext(store: Pick<CompanyStore, "chatHistory">, role:
   if (message.ephemeral || role.kind !== "executive") return {};
   const kind = message.chatLane === "brain" ? "front" : "brain";
   const pairs = store.chatHistory({ kind }, message.segmentId, 24).flatMap(({ message: prior, result }) => {
-    if (prior.targetMissionId || isAsyncFollowup(prior)) return [];
+    if (prior.targetMissionId || isAsyncFollowup(prior) || isMissionCompletionReceipt(prior)) return [];
     const answer = result.outputs.at(-1)?.text.trim();
     return answer ? [{ question: safeLine(prior.content).slice(0, 380), answer: safeLine(answer).slice(0, 620),
       attachments: prior.importedFiles?.slice(0, 12).map(file => safeLine(file.name).slice(0, 160)) ?? [] }] : [];

@@ -1,3 +1,4 @@
+import { collectMissionDeliveryFacts } from "./mission-delivery-facts.ts";
 import { toolDispatcher } from "./tool-dispatch.ts";
 import { CompanyError, type CompanyStore, type Disposition } from "../../packages/company/src/index.ts";
 import type {
@@ -90,7 +91,7 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
   const actor = run.id;
   let disposition: Disposition | undefined;
   let requestedMissionWorkspace: string | null = null;
-  let changed = false, escalated = false;
+  let changed = false, escalated = false, deliveryReminderSent = false;
   const readArtifacts = new Map<ArtifactId, string>();
   const inspectedBranches = new Set<TaskId>();
   const allowed = new Map(advertised.map(t => [t.name, t]));
@@ -462,6 +463,14 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
             ? "result 必须传入已验收正式成品的 artifactId（UUID），不能传总结正文；汇报文字请直接写在回复正文。请从以下可用成品 ID 中选择，或先调用 artifact.submit 提交正式成品后再传入返回的 id。"
             : ready.error;
           return { value: { ...ready, error } };
+        }
+        if ((direct || cmd.kind === "mission.complete") && run.missionId && !deliveryReminderSent) {
+          const { requiredMissingItems } = collectMissionDeliveryFacts(store, run.missionId, ready.result, missionWorkspaces);
+          if (requiredMissingItems.length) {
+            deliveryReminderSent = true;
+            return { value: { ok: false, reason: "delivery_checklist_incomplete", missingItems: requiredMissingItems,
+              error: "还有立项时要求的交付没齐。能补就先补；确实补不了，再次提交会结项，但会在回执中如实说明。" } };
+          }
         }
         return end({ type: direct ? "complete_direct" : cmd.kind === "task.report" ? "finish" : "complete", result: ready.result });
       }

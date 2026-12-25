@@ -78,7 +78,7 @@ export function completeMission(l: Ledger, gmId: RunId, resultId: ArtifactId) {
   succeed(l, run(l, gmId));
   change(l, `UPDATE missions SET control_state='completed',result_artifact_id=?,rev=rev+1
     WHERE id=? AND epoch=? AND rev=? AND control_state='active'`, resultId, root.id, root.epoch, root.rev);
-  emit(l, "mission", root.id, root.rev + 1, "mission.completed", "项目已交付", root.id, { resultId });
+  emit(l, "mission", root.id, root.rev + 1, "mission.completed", "项目已交付", root.id, { resultId, receiptPending: true, runId: gmId });
   return mission(l, root.id);
 }
 
@@ -120,6 +120,6 @@ export function completeMissionDirectlyByHead(l: Ledger, headRunId: RunId, resul
   change(l, `UPDATE missions SET control_state='completed',result_artifact_id=?,rev=rev+1
     WHERE id=? AND epoch=? AND rev=? AND control_state='active'`, resultId, root.id, root.epoch, root.rev);
   emit(l, "mission", root.id, root.rev + 1, "mission.head_completed", "小组已直接交付", root.id, payload);
-  emit(l, "mission", root.id, root.rev + 1, "mission.completed", "项目已交付", root.id, payload);
+  emit(l, "mission", root.id, root.rev + 1, "mission.completed", "项目已交付", root.id, { ...payload, receiptPending: true, runId: headRunId });
   return mission(l, root.id);
 }
