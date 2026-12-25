@@ -1,4 +1,5 @@
-import type { ArtifactId, DepartmentId, RunId, SegmentId, UtcMillis } from "./organization.ts";
+import type { ArtifactId, DepartmentId, MessageId, RunId, SegmentId, UtcMillis } from "./organization.ts";
+import type { ImportedFileRef } from "./tools-admin.ts";
 
 export type SkillBundleFile = Readonly<{
   path: string; content: string; encoding?: "utf8" | "base64";
@@ -24,8 +25,12 @@ export type SegmentSummary = Readonly<{
   id: SegmentId; title: string; createdAt: number; updatedAt: number;
   messageCount: number; lastPreview: string; active: boolean;
 }>;
+export type RunControlAction = "aborted" | "steered" | "followed_up" | "restarted" | "queued" | "submitted" | "idle";
 export type RunControlResult = Readonly<{
-  ok: true; runId: RunId | null; action: "aborted" | "steered" | "followed_up" | "queued" | "idle";
+  ok: true; runId: RunId | null; action: RunControlAction; messageId?: MessageId;
+}>;
+export type RunTextControlInput = Readonly<{
+  runId: RunId; text: string; clientId?: string; attachments?: readonly ArtifactId[]; importedFiles?: readonly ImportedFileRef[];
 }>;
 
 export type ProjectFolderSummary = Readonly<{
@@ -99,8 +104,8 @@ export type PiFeaturesCommand = Readonly<
   | { kind: "skills.file.read"; name: string; path: string }
   | { kind: "skills.remove"; name: string }
   | { kind: "run.abort"; runId?: RunId }
-  | { kind: "run.steer"; runId: RunId; text: string }
-  | { kind: "run.follow_up"; runId: RunId; text: string }
+  | ({ kind: "run.steer" } & RunTextControlInput)
+  | ({ kind: "run.follow_up" } & RunTextControlInput)
   | { kind: "segment.list" }
   | { kind: "segment.select"; segmentId: SegmentId }
   | { kind: "segment.create"; title?: string }

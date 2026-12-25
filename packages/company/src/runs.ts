@@ -83,14 +83,20 @@ export function queueRun(l: Ledger, request: RunInput) {
   return run(l, runId);
 }
 
+export function cancelQueuedChatRun(l: Ledger, runId: RunId, summary = "未启动的回复已改向") {
+  const r = run(l, runId);
+  requireThat(r.state === "queued" && r.target.kind === "chat", "Chat run is no longer queued");
+  change(l, "UPDATE runs SET state='cancelled' WHERE id=? AND state='queued'", r.id);
+  emit(l, "run", r.id, r.attempt, "run.cancelled", summary, r.missionId);
+}
+
 export function cancelQueuedBrainRun(l: Ledger, runId: RunId, segmentId: SegmentId) {
   const r = run(l, runId);
   requireThat(r.state === "queued" && r.target.kind === "chat", "Brain run is no longer queued");
   const msg = message(l, r.target.messageId);
   requireThat(msg.segmentId === segmentId && msg.chatLane === "brain" && version(l, r.roleVersionId).kind === "executive",
     "Not a brain run in this segment");
-  change(l, "UPDATE runs SET state='cancelled' WHERE id=? AND state='queued'", r.id);
-  emit(l, "run", r.id, r.attempt, "run.cancelled", "未启动的大脑推演已改向", null);
+  cancelQueuedChatRun(l, r.id, "未启动的大脑推演已改向");
 }
 
 export function dispatchRun(l: Ledger, runId: RunId) {

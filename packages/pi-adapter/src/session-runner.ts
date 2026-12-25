@@ -16,6 +16,7 @@ export type ActiveSessionControl = Readonly<{
   abort(): Promise<void> | void;
   steer(text: string, images?: ImageContent[]): Promise<void>;
   followUp(text: string, images?: ImageContent[]): Promise<void>;
+  drainPending(): Readonly<{ steering: readonly string[]; followUp: readonly string[] }>;
 }>;
 
 export type McpToolGate = (
@@ -251,14 +252,25 @@ export function createPiDirectPerform(options: PiDirectPerformOptions = {}): Per
 
     const unsubscribe = session.subscribe(event => trackCompaction(state, io, event));
     const onAbort = () => { session.abortCompaction(); void session.abort(); };
-    let unregister: (() => void) | undefined;
+    let unregister: (() => void) | undefined, closed = false;
+    let remaining: ReturnType<ActiveSessionControl["drainPending"]> = { steering: [], followUp: [] };
+    const deliveries = new Set<Promise<unknown>>();
+    async function deliver(method: "steer" | "followUp", text: string, images?: ImageContent[]) {
+      if (closed || signal.aborted || !session.isStreaming) throw new RuntimeError("session_closed", "conflict");
+      const pending = session[method](text, images);
+      deliveries.add(pending);
+      try {
+        if (await pending !== "queued") throw new RuntimeError("session_input_not_queued", "conflict");
+      } finally { deliveries.delete(pending); }
+    }
     signal.addEventListener("abort", onAbort, { once: true });
     try {
       if (hasMcp) await session.bindExtensions({});
       unregister = options.onSessionReady?.(ctx, {
         abort: () => { session.abortCompaction(); return session.abort(); },
-        steer: async (text, images) => { await session.steer(text, images); },
-        followUp: async (text, images) => { await session.followUp(text, images); },
+        steer: (text, images) => deliver("steer", text, images),
+        followUp: (text, images) => deliver("followUp", text, images),
+        drainPending: () => remaining,
       });
       signal.throwIfAborted();
       const images: ImageContent[] = io.images.map(img => ({
@@ -275,8 +287,11 @@ export function createPiDirectPerform(options: PiDirectPerformOptions = {}): Per
         images.length = 0;
       }
     } finally {
-      unsubscribe();
+      closed = true;
       unregister?.();
+      if (deliveries.size) await Promise.allSettled(deliveries);
+      remaining = session.clearQueue();
+      unsubscribe();
       signal.removeEventListener("abort", onAbort);
       if (hasMcp) {
         try { await session.extensionRunner?.emit({ type: "session_shutdown", reason: "quit" }); } catch { /* ignore shutdown errors */ }

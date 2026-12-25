@@ -12,7 +12,7 @@ import { consolidateDepartmentMemories, departmentMemoryScope, getDepartmentMemo
   revokeDepartmentMemory, searchDepartmentMemories, toggleDepartmentMemory } from "./department-memory.ts";
 import { ownerCancelTask, ownerResolveIncident, ownerRetryTask, ownerSwitchModelAndRetry } from "./owner-supervision.ts";
 import { routeStanding } from "./route-standing.ts";
-import type { ApprovalRequest, DepartmentId, LearningPolicy, MessageInput, MissionId, RunId, RunInput, TaskId } from "../../contracts/src/index.ts";
+import type { RunControlResult, ApprovalRequest, DepartmentId, InTurnMessageReceipt, LearningPolicy, MessageId, MessageInput, MissionId, RunId, RunInput, TaskId } from "../../contracts/src/index.ts";
 import { consumeApproval, createApproval, expireDue, hasStaleApprovals, reconcileStaleApprovals, respondApproval } from "./approvals.ts";
 import { exportArtifact, metadata, readArtifactSegment, reviseDeliverable, submitArtifact, verifyArtifact } from "./artifacts.ts";
 import {
@@ -24,24 +24,29 @@ import { clearHeartbeat, escalateIncident, listActiveHeartbeats, listIncidents, 
 import { learningLedger } from "./learning-ledger.ts";
 import { expireTrials } from "./trials.ts";
 import { hasRunningInSegment, hasSegment, receive, selectSegment, submitMessage, turnPage } from "./inbox.ts";
-import { all, find, read, requireThat, str, write, type Ledger } from "./ledger.ts";
+import { CompanyError, all, decode, emit, find, read, requireThat, str, write, type Ledger } from "./ledger.ts";
 import { consolidateCompanyMemories, rememberCompanyMemory } from "./memory.ts";
 import {
   archiveDepartment, configureExecutive, initializeCompany, publishRoleVersion, retireRole, setAllowedModels,
   ownerCreateDepartment, ownerUpdateDepartment, ownerHireRole, ownerUpdateRole, ownerRetireRole, ownerArchiveDepartment,
 } from "./organization.ts";
-import { getMessageResult, missionSupplementsForRun, recordMissionSupplement, settleModelRun } from "./outputs.ts";
+import { getMessageResult, recordInTurnMessageEvent, missionSupplementsForRun, recordMissionSupplement, settleModelRun } from "./outputs.ts";
 import { fullAccessState, setFullAccess } from "./permissions.ts";
-import { company, department, message, mission, role, task, run, version } from "./records.ts";
+import { company, department, message, mission, role, task, run, runRow, version } from "./records.ts";
 import { completeMission, preflightHeadDirectCompletion, preflightMissionCompletion, reviewTask } from "./reviews.ts";
 import { requestRevision, revisionSource } from "./revisions.ts";
 import { askTool, beginTool, browserView, endTool, recordBrowser, scenes, setToolsPolicy, toolsPolicy } from "./tools.ts";
-import { cancelQueuedBrainRun, dispatchRun, failRun, finishRun, getTargetFailureCount, isRunCircuitOpen, preflightTaskReport, queueRun, saveCheckpoint } from "./runs.ts";
+import { cancelQueuedBrainRun, cancelQueuedChatRun, dispatchRun, failRun, finishRun, getTargetFailureCount, isRunCircuitOpen, preflightTaskReport, queueRun, saveCheckpoint } from "./runs.ts";
 import { cancelSubtask, reassignTask, retryTask, switchRoleModelAndRetry } from "./supervision.ts";
 import { addDependency, assignDepartment, dispatchTeam, openMission, staffAndAssign } from "./tasks.ts";
 import {
   getConsoleSnapshot, getDepartmentViews, getEventsAfter, getMissionPatrolActivity, getMissionTree, listArtifacts, listSegmentMessages,
 } from "./views.ts";
+
+type RunControlAcceptance = RunControlResult & { messageId: NonNullable<RunControlResult["messageId"]>; requestHash: string };
+function recordRunControlAcceptance(l: Ledger, receipt: RunControlAcceptance) {
+  emit(l, "message", receipt.messageId, 1, "message.run_control", "已保留对话补充", null, receipt);
+}
 
 function startRun(l: Ledger, request: RunInput) {
   return dispatchRun(l, queueRun(l, request).id);
@@ -113,6 +118,58 @@ export function services(base: Ledger) {
       const supplement = created && message.targetMissionId ? recordMissionSupplement(ledger, message) : null;
       const queued = created && !message.targetMissionId ? queueRun(ledger, { kind: "chat", messageId: message.id }) : null;
       return { message, queued, supplement };
+    }),
+    findRun: query((ledger, id: RunId) => {
+      const row = find(ledger, "SELECT * FROM runs WHERE id=?", id);
+      return row ? runRow(row) : null;
+    }),
+    markInTurnMessagesConsumed: command((ledger, messages: readonly MessageId[]) => {
+      for (const id of messages) emit(ledger, "message", id, 1, "message.in_turn_consumed", "对话已处理补充");
+    }),
+    promoteRunControlMessage: command((ledger, messageId: MessageId) => {
+      const existing = getMessageResult(ledger, messageId);
+      if (existing.outputs.length) return null;
+      const prior = existing.runs.at(-1);
+      if (prior && prior.state !== "cancelled") return prior;
+      return queueRun(ledger, { kind: "chat", messageId });
+    }),
+    // A never-started acceptance is safe to restore. An interrupted standalone run may have effects; do not replay it.
+    recoverRunControlMessages: query(ledger => all(ledger, `SELECT m.id FROM inbox_messages m
+      JOIN events e ON e.entity_id=m.id AND e.entity_type='message' AND e.kind='message.run_control'
+      WHERE NOT EXISTS (SELECT 1 FROM events c WHERE c.entity_id=m.id AND c.kind='message.in_turn_consumed')
+        AND NOT EXISTS (SELECT 1 FROM run_outputs o WHERE o.message_id=m.id)
+        AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.message_id=m.id AND (r.state!='cancelled'
+          OR EXISTS (SELECT 1 FROM events c WHERE c.entity_id=r.id AND c.kind IN ('run.cancelled','run.started'))))
+        AND (m.target_mission_id IS NULL OR EXISTS (SELECT 1 FROM missions root WHERE root.id=m.target_mission_id
+          AND root.control_state='active' AND root.epoch=m.target_epoch)) ORDER BY m.rowid`).map(row => str<MessageId>(row, "id"))),
+    getRunControlAcceptance: query((ledger, clientId: string, requestHash: string) => {
+      const row = find(ledger, `SELECT e.entity_id, e.payload_json FROM inbox_messages m JOIN events e ON e.entity_id=m.id
+        WHERE m.client_id=? AND e.entity_type='message' AND e.kind='message.run_control'`, clientId);
+      if (!row) return null;
+      const prior = decode<RunControlAcceptance>(row, "payload_json");
+      if (prior.requestHash !== requestHash) throw new CompanyError("conflict", "Client id already used for another message",
+        { userDetail: "这条发送编号已经用过，请重新发送。" });
+      return prior;
+    }),
+    acceptRunControlMessage: command((ledger, data: MessageInput, options?: {
+      cancelQueuedRunId?: RunId; acceptance?: Omit<RunControlAcceptance, "messageId">;
+    }) => {
+      const { message, created } = receive(ledger, data, "run_control");
+      const queued = created ? queueRun(ledger, { kind: "chat", messageId: message.id }) : null;
+      if (queued && options?.cancelQueuedRunId && run(ledger, options.cancelQueuedRunId).state === "queued")
+        cancelQueuedChatRun(ledger, options.cancelQueuedRunId);
+      if (queued && options?.acceptance) recordRunControlAcceptance(ledger, { ...options.acceptance,
+        messageId: message.id, runId: options.acceptance.runId ?? queued.id });
+      return { message, created, queued };
+    }),
+    recordInTurnMessage: command((ledger, data: MessageInput, info: Pick<InTurnMessageReceipt, "runId" | "parentMessageId" | "mode">,
+      acceptance?: Omit<RunControlAcceptance, "messageId">) => {
+      const { message, created } = receive(ledger, data, "run_control");
+      if (created) {
+        recordInTurnMessageEvent(ledger, message, info);
+        if (acceptance) recordRunControlAcceptance(ledger, { ...acceptance, messageId: message.id });
+      }
+      return { message, created };
     }),
     acceptAsyncFollowup: command((ledger, data: MessageInput) => {
       const { message, created } = receive(ledger, data, "async_followup");

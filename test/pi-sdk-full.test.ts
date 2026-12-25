@@ -275,10 +275,19 @@ test("持久 Pi 会话跨轮写入 pi-sessions/*.jsonl、多话题切换与运�
 
   const mSteer = ok(await call({ kind: "message.submit", message: { clientId: "s-steer", content: "写个笔记" } }));
   const card = await poll(async () => ok(await call({ kind: "chat.approvals.list" })).find(c => c.state === "pending"));
-  const steerRes = ok(await call({ kind: "run.steer", runId: card.runId, text: "改写为中文摘要" }));
+  const steerCommand = { kind: "run.steer", runId: card.runId, text: "改写为中文摘要", clientId: "sdk-steer" } as const;
+  const steerRes = ok(await call(steerCommand));
+  assert(steerRes.messageId);
+  assert.deepEqual(ok(await call(steerCommand)), steerRes);
   assert.equal(steerRes.action, "steered");
   const followRes = ok(await call({ kind: "run.follow_up", runId: card.runId, text: "完成后再补一行结论" }));
   assert.equal(followRes.action, "followed_up");
+  assert(followRes.messageId);
+  const snapshot = ok(await call({ kind: "console.snapshot" }));
+  assert.deepEqual(snapshot.messages.filter(m => m.id === steerRes.messageId || m.id === followRes.messageId).map(m => m.content),
+    ["改写为中文摘要", "完成后再补一行结论"]);
+  assert.deepEqual(snapshot.inTurnReceipts?.map(r => [r.messageId, r.parentMessageId, r.mode]),
+    [[steerRes.messageId, mSteer.id, "steer"], [followRes.messageId, mSteer.id, "follow_up"]]);
   ok(await call({ kind: "chat.approval.respond", id: card.id, decision: "approved" }));
   const steerOut = await poll(async () => ok(await call({ kind: "message.result", messageId: mSteer.id })).outputs[0]);
   assert(steerOut.text.includes("改写为中文摘要"));
