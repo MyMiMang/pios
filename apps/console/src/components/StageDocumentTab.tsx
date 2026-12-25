@@ -3,9 +3,12 @@ import type {
   ArtifactDiff, ArtifactId, ArtifactPreview, ImportedFileSummary, TextPreview,
 } from "@pios/contracts";
 import { buildArtifactShowcase } from "../api/artifact-showcase-format.ts";
+import { formatFileSize } from "../api/tools-admin-format.ts";
 import type { ConsoleProjection } from "../api/types.ts";
 import { isImeEvent, useImeGuard } from "../utils/ime.ts";
 import { ArtifactPreviewPane, ImportPreviewPane } from "./FilePreviewPane.tsx";
+import { FilesIcon } from "./Icons.tsx";
+import { StageEmptyState, StagePanel } from "./StagePanel.tsx";
 
 export interface StageDocumentActions {
   readonly showDiff: boolean;
@@ -66,6 +69,12 @@ export function StageDocumentTab({
     ? (selectedImport?.name ?? "参考文件")
     : (selectedArtifact?.title ?? "工作区成品");
 
+  const docMeta = showingImport && selectedImport
+    ? `参考资料 · ${formatFileSize(selectedImport.sizeBytes)}`
+    : selectedArtifact
+      ? `交付成品 · 第 ${selectedArtifact.version} 版 · ${formatFileSize(selectedArtifact.sizeBytes)}`
+      : undefined;
+
   const handleSendNote = async () => {
     const clean = feedback.trim();
     if (!clean || feedbackLocked) return;
@@ -78,84 +87,90 @@ export function StageDocumentTab({
     }
   };
 
-  return (
-    <section
-      className="orca-stage-doc"
-      aria-label="文档预览与修改对照"
-      data-stage-document-tab="true"
-      data-stage-doc-mode={showingImport ? "import" : "artifact"}
-    >
-      <div className="orca-stage-doc-body scroller">
-        {showingImport && selectedImport ? (
-          <ImportPreviewPane
-            item={selectedImport}
-            busyKey={actions.busyKey}
-            onMobileBack={onClose}
-            onReadImport={actions.onReadImport}
-            onRemoveImport={async (id, name) => {
-              const ok = await actions.onRemoveImport(id, name);
-              if (ok) onClose();
-              return ok;
-            }}
-          />
-        ) : selectedArtifact ? (
-          <ArtifactPreviewPane
-            isDemo={isDemo}
-            selected={selectedArtifact}
-            detail={detail}
-            showcase={showcase}
-            showDiff={actions.showDiff}
-            canRevise={canRevise}
-            onSelectArtifact={actions.onSelectArtifact}
-            onToggleDiff={actions.onToggleDiff}
-            onMobileBack={onClose}
-            onOpenRevise={actions.onOpenRevise}
-            onExport={actions.onExport}
-            onReadArtifact={actions.onReadArtifact}
-            onDiffArtifact={actions.onDiffArtifact}
-          />
-        ) : (
-          <div className="orca-stage-empty" data-stage-doc-empty="true">
-            <div className="orca-stage-empty-title">暂无可预览的文件</div>
-            <p className="orca-stage-empty-desc">
-              小组输出成品或导入参考资料后，点击文件即可在这里与对话并排阅读与对比。
-            </p>
-          </div>
-        )}
-      </div>
-
-      <div className="orca-stage-feedback" data-stage-feedback-bar="true">
-        <input
-          type="text"
-          value={feedback}
-          disabled={feedbackLocked}
-          placeholder={
-            !hasPreview
-              ? "暂无可评论的文件，输出成品或导入文件后即可直接提意见…"
-              : feedbackDisabled
-                ? (actions.feedbackDisabledReason ?? "该成员已停用或所属小组已归档，无法发送修改意见")
-                : `针对「${activeTitle}」写一句修改意见，直接发给当前对话…`
+  const footer = (
+    <div className="orca-stage-feedback" data-stage-feedback-bar="true">
+      <input
+        type="text"
+        value={feedback}
+        disabled={feedbackLocked}
+        placeholder={
+          !hasPreview
+            ? "暂无可评论的文件，输出成品或导入文件后即可直接提意见…"
+            : feedbackDisabled
+              ? (actions.feedbackDisabledReason ?? "该成员已停用或所属小组已归档，无法发送修改意见")
+              : `针对「${activeTitle}」写一句修改意见，直接发给当前对话…`
+        }
+        aria-label="针对当前文件发送修改意见"
+        onChange={e => setFeedback(e.target.value)}
+        onCompositionStart={ime.onCompositionStart}
+        onCompositionEnd={ime.onCompositionEnd}
+        onKeyDown={e => {
+          if (e.key === "Enter" && !isImeEvent(e, ime)) {
+            e.preventDefault();
+            void handleSendNote();
           }
-          aria-label="针对当前文件发送修改意见"
-          onChange={e => setFeedback(e.target.value)}
-          onCompositionStart={ime.onCompositionStart}
-          onCompositionEnd={ime.onCompositionEnd}
-          onKeyDown={e => {
-            if (e.key === "Enter" && !isImeEvent(e, ime)) {
-              e.preventDefault();
-              void handleSendNote();
-            }
+        }}
+      />
+      <button
+        type="button"
+        className="btn btn-sm btn-primary"
+        disabled={feedbackLocked || !feedback.trim()}
+        onClick={() => void handleSendNote()}
+      >
+        {sending ? "发送中…" : "发给对话"}
+      </button>
+    </div>
+  );
+
+  return (
+    <StagePanel
+      panelId={showingImport ? "import" : "artifact"}
+      title={activeTitle}
+      meta={docMeta}
+      ariaLabel="文档预览与修改对照"
+      className="orca-stage-doc"
+      footer={footer}
+      dataAttrs={{
+        "data-stage-document-tab": "true",
+        "data-stage-doc-mode": showingImport ? "import" : "artifact",
+      }}
+    >
+      {showingImport && selectedImport ? (
+        <ImportPreviewPane
+          item={selectedImport}
+          busyKey={actions.busyKey}
+          onMobileBack={onClose}
+          onReadImport={actions.onReadImport}
+          onRemoveImport={async (id, name) => {
+            const ok = await actions.onRemoveImport(id, name);
+            if (ok) onClose();
+            return ok;
           }}
         />
-        <button
-          type="button"
-          className="btn btn-sm btn-primary"
-          disabled={feedbackLocked || !feedback.trim()}
-          onClick={() => void handleSendNote()}
-        >
-          {sending ? "发送中…" : "发给对话"}
-        </button>
-      </div>
-    </section>
+      ) : selectedArtifact ? (
+        <ArtifactPreviewPane
+          isDemo={isDemo}
+          selected={selectedArtifact}
+          detail={detail}
+          showcase={showcase}
+          showDiff={actions.showDiff}
+          canRevise={canRevise}
+          onSelectArtifact={actions.onSelectArtifact}
+          onToggleDiff={actions.onToggleDiff}
+          onMobileBack={onClose}
+          onOpenRevise={actions.onOpenRevise}
+          onExport={actions.onExport}
+          onReadArtifact={actions.onReadArtifact}
+          onDiffArtifact={actions.onDiffArtifact}
+        />
+      ) : (
+        <StageEmptyState
+          icon={<FilesIcon />}
+          title="暂无可预览的文件"
+          description="小组输出成品或导入参考资料后，点击文件即可在这里与对话并排阅读与对比。"
+          dataAttr="data-stage-doc-empty"
+        />
+      )}
+    </StagePanel>
   );
 }

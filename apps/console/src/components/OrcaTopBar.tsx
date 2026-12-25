@@ -192,7 +192,7 @@ export function OrcaTopBar({
                 <span>记忆与成长</span>
               </button>
               <button type="button" className="orca-menu-item" role="menuitem" onClick={() => { setAddMenuOpen(false); onOpenFiles(); }}>
-                <span>全部成品与参考文件</span>
+                <span>文件面板</span>
               </button>
               {isDemo && onRunDemoScenario && (
                 <>

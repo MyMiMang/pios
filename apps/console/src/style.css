@@ -23,6 +23,7 @@
 @import "./styles/orca-shell.css";
 @import "./styles/orca-inspector.css";
 @import "./styles/orca-stage.css";
+@import "./styles/stage-panel.css";
 @import "./styles/orca-stage-cards.css";
 @import "./styles/orca-picker.css";
 @import "./styles/orca-settings.css";

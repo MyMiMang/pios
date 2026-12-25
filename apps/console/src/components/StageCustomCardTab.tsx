@@ -3,9 +3,11 @@ import type { StageCard, StageCardKind, StageCardSandboxView } from "@pios/contr
 import { copyPlainText } from "../api/context-menu.ts";
 import { comparisonToMarkdown } from "../api/stage-card-formula.ts";
 import { isImeEvent, useImeGuard } from "../utils/ime.ts";
+import { InspectorPanelIcon } from "./Icons.tsx";
 import { StageChartView } from "./StageChartView.tsx";
 import { StageComparisonView } from "./StageComparisonView.tsx";
 import { StageInteractiveView } from "./StageInteractiveView.tsx";
+import { StageEmptyState, StagePanel } from "./StagePanel.tsx";
 import { StagePrototypeView } from "./StagePrototypeView.tsx";
 
 const KIND_LABELS: Readonly<Record<StageCardKind, string>> = {
@@ -51,10 +53,14 @@ export function StageCustomCardTab({
 
   if (!card) {
     return (
-      <div className="orca-stage-empty" data-stage-custom-empty="true">
-        <div className="orca-stage-empty-title">该工作台视图已移除</div>
-        <p className="orca-stage-empty-desc">可以在「文件」标签的「工作台视图」里打开其他视图。</p>
-      </div>
+      <StagePanel panelId="custom" title="工作台视图" ariaLabel="工作台视图" className="orca-stage-doc stg-card-shell">
+        <StageEmptyState
+          icon={<InspectorPanelIcon />}
+          title="该工作台视图已移除"
+          description="可以在「文件」标签的「工作台视图」里打开其他视图。"
+          dataAttr="data-stage-custom-empty"
+        />
+      </StagePanel>
     );
   }
 
@@ -89,68 +95,31 @@ export function StageCustomCardTab({
     inputRef.current?.focus();
   };
 
-  return (
-    <section
-      className="orca-stage-doc stg-card-shell"
-      aria-label={card.title}
-      data-stage-custom-card={card.id}
-      data-stage-card-kind={card.kind}
-    >
-      <header className="stg-card-head">
-        <div className="stg-card-head-main">
-          <h2 className="stg-card-title">{card.title}</h2>
-          {card.subtitle && <p className="stg-card-sub">{card.subtitle}</p>}
-          <div className="stg-card-meta tabular">
-            {card.roleTitle} · {KIND_LABELS[card.kind]} · 第 {card.revision} 版
-          </div>
-        </div>
-        <div className="stg-card-head-actions">
-          {card.kind === "comparison" && (
-            <button
-              type="button" className="btn btn-sm btn-ghost"
-              data-stage-copy-table="true"
-              onClick={() => void handleCopyComparison()}
-            >
-              {copiedTable ? "已复制" : "复制表格"}
-            </button>
-          )}
-          {onRemoveCard && (
-            <button
-              type="button" className="btn btn-sm btn-ghost"
-              aria-label={`移除视图 ${card.title}`}
-              onClick={() => void onRemoveCard(card.id)}
-            >
-              移除
-            </button>
-          )}
-        </div>
-      </header>
+  const cardActions = (card.kind === "comparison" || onRemoveCard) ? (
+    <>
+      {card.kind === "comparison" && (
+        <button
+          type="button" className="btn btn-sm btn-ghost"
+          data-stage-copy-table="true"
+          onClick={() => void handleCopyComparison()}
+        >
+          {copiedTable ? "已复制" : "复制表格"}
+        </button>
+      )}
+      {onRemoveCard && (
+        <button
+          type="button" className="btn btn-sm btn-ghost"
+          aria-label={`移除视图 ${card.title}`}
+          onClick={() => void onRemoveCard(card.id)}
+        >
+          移除
+        </button>
+      )}
+    </>
+  ) : undefined;
 
-      <div className="orca-stage-doc-body scroller">
-        {card.kind === "comparison" && (
-          <StageComparisonView card={card} captionId={`stg-cap-${card.id}`} />
-        )}
-        {card.kind === "chart" && (
-          <StageChartView card={card} />
-        )}
-        {card.kind === "interactive" && (
-          <StageInteractiveView
-            card={card}
-            submitDisabled={feedbackDisabled}
-            onSubmitToChat={onSendFeedback}
-          />
-        )}
-        {card.kind === "prototype" && (
-          <StagePrototypeView
-            card={card}
-            isDemo={isDemo}
-            resolvedTheme={resolvedTheme}
-            onRequestSandbox={onRequestSandbox}
-            onDraftFromPrototype={handleDraftFromPrototype}
-          />
-        )}
-      </div>
-
+  const footer = (
+    <>
       {draftHint && (
         <div className="stg-draft-banner" role="status" data-stage-proto-draft-hint="true">
           <span>{draftHint}</span>
@@ -189,6 +158,47 @@ export function StageCustomCardTab({
           {sending ? "发送中…" : "发给对话"}
         </button>
       </div>
-    </section>
+    </>
+  );
+
+  return (
+    <StagePanel
+      panelId="custom"
+      title={card.title}
+      subtitle={card.subtitle}
+      meta={`${card.roleTitle} · ${KIND_LABELS[card.kind]} · 第 ${card.revision} 版`}
+      actions={cardActions}
+      footer={footer}
+      ariaLabel={card.title}
+      className="orca-stage-doc stg-card-shell"
+      bodyClassName="orca-stage-doc-body"
+      dataAttrs={{
+        "data-stage-custom-card": card.id,
+        "data-stage-card-kind": card.kind,
+      }}
+    >
+      {card.kind === "comparison" && (
+        <StageComparisonView card={card} captionId={`stg-cap-${card.id}`} />
+      )}
+      {card.kind === "chart" && (
+        <StageChartView card={card} />
+      )}
+      {card.kind === "interactive" && (
+        <StageInteractiveView
+          card={card}
+          submitDisabled={feedbackDisabled}
+          onSubmitToChat={onSendFeedback}
+        />
+      )}
+      {card.kind === "prototype" && (
+        <StagePrototypeView
+          card={card}
+          isDemo={isDemo}
+          resolvedTheme={resolvedTheme}
+          onRequestSandbox={onRequestSandbox}
+          onDraftFromPrototype={handleDraftFromPrototype}
+        />
+      )}
+    </StagePanel>
   );
 }

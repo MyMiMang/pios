@@ -5,6 +5,8 @@ import type { DynamicStageTab, StageMediaItem } from "../api/stage-tabs.ts";
 import { formatFileSize } from "../api/tools-admin-format.ts";
 import { useChatMedia, type ChatMediaTransport } from "./ChatMediaContext.tsx";
 import type { LightboxMediaItem } from "./ChatMediaLightbox.tsx";
+import { ImageIcon } from "./Icons.tsx";
+import { StageEmptyState, StagePanel } from "./StagePanel.tsx";
 
 const ChatMediaLightbox = lazy(() =>
   import("./ChatMediaLightbox.tsx").then(m => ({ default: m.ChatMediaLightbox })),
@@ -86,33 +88,38 @@ export function StageMediaTab({ tab, onSelectGalleryIndex }: StageMediaTabProps)
   useEffect(() => { setReloadTick(0); setActualSize(false); }, [tab.id, activeRef?.id]);
 
   if (tab.kind === "video") {
+    const videoMeta = `视频 · ${formatFileSize(tab.ref.sizeBytes)}${loading && !url && !failed ? " · 读取中…" : ""}`;
     return (
-      <section
+      <StagePanel
+        panelId="video"
+        padding="flush"
+        title={tab.ref.name}
+        meta={videoMeta}
+        ariaLabel={`视频播放 ${tab.ref.name}`}
         className="orca-stage-media"
-        aria-label={`视频播放 ${tab.ref.name}`}
-        data-stage-media-tab="video"
-        data-stage-video-id={tab.ref.id}
-      >
-        <div className="orca-stage-media-head">
-          <div className="orca-stage-media-meta">
-            <strong className="orca-stage-media-title" title={tab.ref.name}>{tab.ref.name}</strong>
-            <span className="orca-stage-media-sub tabular">
-              视频 · {formatFileSize(tab.ref.sizeBytes)}{loading && !url && !failed ? " · 读取中…" : ""}
-            </span>
-          </div>
+        dataAttrs={{
+          "data-stage-media-tab": "video",
+          "data-stage-video-id": tab.ref.id,
+        }}
+        actions={(
           <button type="button" className="btn btn-sm btn-ghost" onClick={() => setReloadTick(n => n + 1)}>
             重新加载
           </button>
-        </div>
+        )}
+      >
         <div className="orca-stage-video-wrap">
           {failed ? (
-            <div className="orca-stage-empty" data-stage-video-error="true" role="status">
-              <div className="orca-stage-empty-title">视频暂时无法播放</div>
-              <p className="orca-stage-empty-desc">可以点击重新加载再试一次。</p>
-              <button type="button" className="btn btn-sm btn-primary" onClick={() => setReloadTick(n => n + 1)}>
-                重新加载
-              </button>
-            </div>
+            <StageEmptyState
+              title="视频暂时无法播放"
+              description="可以点击重新加载再试一次。"
+              dataAttr="data-stage-video-error"
+              role="status"
+              action={(
+                <button type="button" className="btn btn-sm btn-primary" onClick={() => setReloadTick(n => n + 1)}>
+                  重新加载
+                </button>
+              )}
+            />
           ) : (
             <video
               key={`${tab.ref.id}-${reloadTick}`}
@@ -126,7 +133,7 @@ export function StageMediaTab({ tab, onSelectGalleryIndex }: StageMediaTabProps)
             />
           )}
         </div>
-      </section>
+      </StagePanel>
     );
   }
 
@@ -138,81 +145,88 @@ export function StageMediaTab({ tab, onSelectGalleryIndex }: StageMediaTabProps)
   const stepImage = (delta: number) => {
     if (total > 1 && onSelectGalleryIndex) onSelectGalleryIndex((safeIndex + delta + total) % total);
   };
+  const galleryMeta = [
+    activeRef ? formatFileSize(activeRef.sizeBytes) : "",
+    total > 1 ? `第 ${safeIndex + 1} / ${total} 张` : "",
+  ].filter(Boolean).join(" · ") || undefined;
 
   return (
-    <section
-      className="orca-stage-media"
-      aria-label="图片画板"
-      data-stage-media-tab="gallery"
-      data-stage-gallery-count={total}
-      data-stage-gallery-index={safeIndex}
-      tabIndex={-1}
-      onKeyDown={e => {
-        if (total <= 1) return;
-        if (e.key === "ArrowLeft") { e.preventDefault(); stepImage(-1); }
-        else if (e.key === "ArrowRight") { e.preventDefault(); stepImage(1); }
-      }}
-    >
-      <div className="orca-stage-media-head">
-        <div className="orca-stage-media-meta">
-          <strong className="orca-stage-media-title" title={activeRef?.name ?? "图片画板"}>
-            {activeRef?.name ?? "图片画板"}
-          </strong>
-          <span className="orca-stage-media-sub tabular">
-            {activeRef ? formatFileSize(activeRef.sizeBytes) : ""}
-            {total > 1 ? ` · 第 ${safeIndex + 1} / ${total} 张` : ""}
-          </span>
-        </div>
-        <div className="orca-stage-media-actions">
-          {total > 1 && (
-            <>
-              <button type="button" className="btn btn-sm btn-ghost" data-stage-gallery-prev="true" aria-label="上一张图片" onClick={() => stepImage(-1)}>‹</button>
-              <button type="button" className="btn btn-sm btn-ghost" data-stage-gallery-next="true" aria-label="下一张图片" onClick={() => stepImage(1)}>›</button>
-            </>
-          )}
-          <button type="button" className="btn btn-sm btn-ghost" data-stage-gallery-zoom="true" aria-pressed={actualSize} onClick={() => setActualSize(v => !v)}>
-            {actualSize ? "适应窗口" : "原始尺寸"}
-          </button>
-          <button type="button" className="btn btn-sm btn-ghost" data-stage-gallery-fullscreen="true" onClick={() => setFullscreenOpen(true)}>
-            全屏
-          </button>
-        </div>
-      </div>
-
-      <div className={`orca-stage-canvas scroller${actualSize ? " is-actual" : ""}`}>
-        {failed ? (
-          <div className="orca-stage-empty" data-stage-gallery-error="true">
-            <div className="orca-stage-empty-title">图片暂时打不开</div>
-            <button type="button" className="btn btn-sm btn-primary" onClick={() => setReloadTick(n => n + 1)}>重新加载</button>
+    <>
+      <StagePanel
+        panelId="gallery"
+        padding="flush"
+        title={activeRef?.name ?? "图片画板"}
+        meta={galleryMeta}
+        ariaLabel="图片画板"
+        className="orca-stage-media"
+        tabIndex={-1}
+        onKeyDown={e => {
+          if (total <= 1) return;
+          if (e.key === "ArrowLeft") { e.preventDefault(); stepImage(-1); }
+          else if (e.key === "ArrowRight") { e.preventDefault(); stepImage(1); }
+        }}
+        dataAttrs={{
+          "data-stage-media-tab": "gallery",
+          "data-stage-gallery-count": total,
+          "data-stage-gallery-index": safeIndex,
+        }}
+        actions={(
+          <div className="orca-stage-media-actions">
+            {total > 1 && (
+              <>
+                <button type="button" className="btn btn-sm btn-ghost" data-stage-gallery-prev="true" aria-label="上一张图片" onClick={() => stepImage(-1)}>‹</button>
+                <button type="button" className="btn btn-sm btn-ghost" data-stage-gallery-next="true" aria-label="下一张图片" onClick={() => stepImage(1)}>›</button>
+              </>
+            )}
+            <button type="button" className="btn btn-sm btn-ghost" data-stage-gallery-zoom="true" aria-pressed={actualSize} onClick={() => setActualSize(v => !v)}>
+              {actualSize ? "适应窗口" : "原始尺寸"}
+            </button>
+            <button type="button" className="btn btn-sm btn-ghost" data-stage-gallery-fullscreen="true" onClick={() => setFullscreenOpen(true)}>
+              全屏
+            </button>
           </div>
-        ) : loading && !url ? (
-          <div className="orca-stage-empty">正在读取清晰图片…</div>
-        ) : url ? (
-          <img
-            key={`${activeRef?.id ?? "img"}-${reloadTick}`}
-            className={`orca-stage-img${actualSize ? " is-actual" : ""}`}
-            src={url}
-            alt={activeRef?.name ?? "预览图片"}
-            onError={markFailed}
-          />
-        ) : (
-          <div className="orca-stage-empty">暂未加载到预览图片</div>
         )}
-      </div>
-
-      {total > 1 && (
-        <div className="orca-stage-thumbs" data-stage-gallery-thumbs="true" aria-label="图片切换缩略图">
-          {tab.items.map((item, idx) => (
-            <StageGalleryThumb
-              key={`${item.ref.id}-${idx}`}
-              item={item}
-              active={idx === safeIndex}
-              transport={mediaTransport}
-              onSelect={() => onSelectGalleryIndex?.(idx)}
+        footer={total > 1 ? (
+          <div className="orca-stage-thumbs" data-stage-gallery-thumbs="true" aria-label="图片切换缩略图">
+            {tab.items.map((item, idx) => (
+              <StageGalleryThumb
+                key={`${item.ref.id}-${idx}`}
+                item={item}
+                active={idx === safeIndex}
+                transport={mediaTransport}
+                onSelect={() => onSelectGalleryIndex?.(idx)}
+              />
+            ))}
+          </div>
+        ) : undefined}
+      >
+        <div className={`orca-stage-canvas scroller${actualSize ? " is-actual" : ""}`}>
+          {failed ? (
+            <StageEmptyState
+              icon={<ImageIcon />}
+              title="图片暂时打不开"
+              dataAttr="data-stage-gallery-error"
+              action={(
+                <button type="button" className="btn btn-sm btn-primary" onClick={() => setReloadTick(n => n + 1)}>
+                  重新加载
+                </button>
+              )}
             />
-          ))}
+          ) : loading && !url ? (
+            <StageEmptyState icon={<ImageIcon />} title="正在读取清晰图片…" />
+          ) : url ? (
+            <img
+              key={`${activeRef?.id ?? "img"}-${reloadTick}`}
+              className={`orca-stage-img${actualSize ? " is-actual" : ""}`}
+              src={url}
+              alt={activeRef?.name ?? "预览图片"}
+              onError={markFailed}
+            />
+          ) : (
+            <StageEmptyState icon={<ImageIcon />} title="暂未加载到预览图片" />
+          )}
         </div>
-      )}
+      </StagePanel>
 
       {fullscreenOpen && lightboxItems.length > 0 && (
         <Suspense fallback={null}>
@@ -224,6 +238,6 @@ export function StageMediaTab({ tab, onSelectGalleryIndex }: StageMediaTabProps)
           />
         </Suspense>
       )}
-    </section>
+    </>
   );
 }

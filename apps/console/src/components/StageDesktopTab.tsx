@@ -2,6 +2,7 @@ import { lazy, Suspense } from "react";
 import { desktopText } from "../api/desktop-format.ts";
 import { classifyDesktopDot } from "../api/workbench-tabs.ts";
 import type { DesktopActions } from "../state/useDesktopActions.ts";
+import { StagePanel } from "./StagePanel.tsx";
 
 const DesktopExchangeCard = lazy(() =>
   import("./DesktopExchangeCard.tsx").then(m => ({ default: m.DesktopExchangeCard })),
@@ -22,18 +23,28 @@ export function StageDesktopTab({ desktop, onOpenDesktopSettings }: StageDesktop
   const desktopBusy = Boolean(desktop.pending || desktopStatus?.operation);
   const desktopCopy = desktopStatus ? desktopText(desktopStatus) : null;
 
+  const statusTag = (
+    <span className={`tag${desktopDot === "ok" ? " tag-ok" : desktopDot === "warn" ? " tag-warn" : ""}`}>
+      {desktop.uncertain ? "状态待确认" : (desktopCopy?.badge ?? "自动检查中")}
+    </span>
+  );
+
   return (
-    <section className="orca-stage-section" aria-label="助理电脑" data-stage-desktop-tab="true">
-      <div className="orca-insp-card">
-        <div className="orca-stage-card-head">
-          <span className="orca-insp-label">独立虚拟桌面</span>
-          <span className={`tag${desktopDot === "ok" ? " tag-ok" : desktopDot === "warn" ? " tag-warn" : ""}`}>
-            {desktop.uncertain ? "状态待确认" : (desktopCopy?.badge ?? "自动检查中")}
-          </span>
-        </div>
-        <div className="orca-stage-card-desc">
+    <StagePanel
+      panelId="desktop"
+      title="助理电脑"
+      badge={statusTag}
+      actions={
+        <button type="button" className="btn btn-sm btn-ghost" onClick={onOpenDesktopSettings}>
+          详细管理
+        </button>
+      }
+      dataAttrs={{ "data-stage-desktop-tab": "true" }}
+    >
+      <div className="stage-section-block">
+        <p className="stage-section-desc">
           {desktopCopy?.help ?? "正在确认本机容器环境，就绪后派司按需自动开机。"}
-        </div>
+        </p>
         <div className="orca-stage-card-actions">
           {desktopStatus?.state === "ready" && (
             <button
@@ -63,9 +74,6 @@ export function StageDesktopTab({ desktop, onOpenDesktopSettings }: StageDesktop
           >
             重新检查
           </button>
-          <button type="button" className="btn btn-sm btn-ghost" onClick={onOpenDesktopSettings}>
-            详细管理 →
-          </button>
         </div>
       </div>
 
@@ -84,6 +92,6 @@ export function StageDesktopTab({ desktop, onOpenDesktopSettings }: StageDesktop
           </details>
         </>
       )}
-    </section>
+    </StagePanel>
   );
 }
