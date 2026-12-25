@@ -152,7 +152,7 @@ function cliSpecificText(code: ErrorCode): string | null {
     case "unsupported_platform":
       return "当前电脑系统暂未提供该组件的官方发布包。";
     case "busy":
-      return "当前正有安装、登录、检测或对话任务在进行，请先等它结束或取消当前操作。";
+      return "该官方工具正在执行安装、登录或状态检测（或仍有该工具的对话在运行），暂时无法执行这项操作。请等当前操作完成后再试，或先点取消。";
     case "cancelled":
       return "已取消本次操作。";
     case "conflict":
@@ -231,7 +231,7 @@ function channelUpdateErrorText(code: ErrorCode | "transport_error"): string | n
     case "conflict":
       return "保存被拦下了：如果你去掉了某个型号，请先给用到它的成员换个模型、并取消启用后再移除；如果改了地址或协议，请先核对并勾选安全确认。";
     case "busy":
-      return "这个渠道正有对话或模型请求在运行，请等它结束后再保存。";
+      return "另一项设置保存或账号切换正在提交中，暂时未能写入这次修改。请稍等 1–2 秒后再重试保存。";
     case "bad_request":
       return "请检查服务地址（须是安全网址或本机地址，不带账号密码和参数）、协议、模型清单与账号设置后再保存。";
     case "denied":
@@ -341,15 +341,15 @@ export function mapErrorCodeToChinese(
       return "这个项目已经进入收尾复核，暂时收不进新补充。已帮你刷新最新进度，你可以直接查看结果或另发一条新消息。";
     }
     if (context === "channel_remove") {
-      return "这个渠道正有请求在运行中，请稍候片刻再删除。";
+      return "这个渠道当前还有进行中的对话或任务请求，无法直接删除。请等它们结束或中止后再试，或先到「模型与分流」切换默认模型。";
     }
     if (context === "cli_manage") {
-      return "该组件正有安装、登录、检测或对话任务在运行，请先等它结束或取消当前操作。";
+      return "该官方工具正在执行安装、登录或状态检测（或仍有该工具的对话在运行），暂时无法执行这项操作。请等当前操作完成后再试，或先点取消。";
     }
     if (context === "runtime_settings") {
-      return "这个渠道正有任务在跑，请先等它干完，或在切账号时选「立刻停下切换」。";
+      return "另一项设置保存或账号切换正在提交中（或对应的官方工具正在执行安装、登录或检测），暂时未能保存这次修改。请稍等 1–2 秒，或等当前安装/登录完成后再重试保存。";
     }
-    return "当前正有任务在处理中，请稍候片刻再试。";
+    return "另一项操作正在处理中，暂时未能提交这次请求。请稍等 1–2 秒后再试。";
   }
 
   if (code === "conflict") {

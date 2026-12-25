@@ -49,13 +49,94 @@ function formatCooldownBadge(reason: AccountCooldownReason | null, remainingSec:
   return `${shortLabel} · 冷却剩 ${formatRemainingTime(remainingSec)}`;
 }
 
+export type FailoverAccountStatusKind =
+  | "cooldown"
+  | "error"
+  | "exhausted"
+  | "unconfigured"
+  | "unverified"
+  | "standby";
+
+export interface FailoverAccountStatus {
+  readonly kind: FailoverAccountStatusKind;
+  readonly label: string;
+  readonly tagClass: "tag-danger" | "tag-warn" | "";
+  readonly eligible: boolean;
+  readonly title?: string;
+}
+
+export function describeFailoverAccountStatus(
+  acc: RuntimeView["accounts"][number],
+  nowMs: number,
+): FailoverAccountStatus {
+  const remSec = acc.cooldownUntil !== null
+    ? Math.max(0, Math.ceil((acc.cooldownUntil - nowMs) / 1000))
+    : 0;
+  if (acc.cooldownUntil !== null && remSec > 0) {
+    const cool = describeAccountCooldown(acc.cooldownReason);
+    return {
+      kind: "cooldown",
+      label: formatCooldownBadge(acc.cooldownReason, remSec),
+      tagClass: cool.tagClass,
+      eligible: false,
+    };
+  }
+  const quotaState = acc.quota?.state;
+  const quotaReason = acc.quota?.reason?.trim() || undefined;
+  if (acc.health === "error" || quotaState === "probe_failed") {
+    return {
+      kind: "error",
+      label: "资格或检测异常",
+      tagClass: "tag-danger",
+      eligible: false,
+      ...(quotaReason ? { title: quotaReason } : {}),
+    };
+  }
+  if (acc.health === "exhausted" || quotaState === "exhausted") {
+    return {
+      kind: "exhausted",
+      label: "额度已耗尽",
+      tagClass: "tag-danger",
+      eligible: false,
+      ...(quotaReason ? { title: quotaReason } : {}),
+    };
+  }
+  if (acc.auth === "api_key" && !acc.configured) {
+    return {
+      kind: "unconfigured",
+      label: "未配置密钥",
+      tagClass: "tag-warn",
+      eligible: false,
+    };
+  }
+  if (acc.health === "logged_out" || quotaState === "logged_out" || !acc.configured) {
+    return {
+      kind: "unverified",
+      label: "未登录/未验证",
+      tagClass: "tag-warn",
+      eligible: false,
+      ...(quotaReason ? { title: quotaReason } : {}),
+    };
+  }
+  return {
+    kind: "standby",
+    label: "备用可用",
+    tagClass: "",
+    eligible: true,
+  };
+}
+
 export function ChannelFailoverPanel({
   channelId,
   runtimeView,
   actions,
   disabled = false,
 }: ChannelFailoverPanelProps) {
-  const channelAccounts = runtimeView.accounts.filter(a => a.channel === channelId);
+  const channelAccounts = runtimeView.accounts
+    .filter(a => a.channel === channelId)
+    .map((acc, idx) => ({ acc, order: acc.priority ?? idx + 1, idx }))
+    .sort((a, b) => a.order - b.order || a.idx - b.idx)
+    .map(x => x.acc);
   const autoFailover = runtimeView.failover[channelId] !== false;
   const [nowMs, setNowMs] = useState(() => Date.now());
   const expiredKeysRef = useRef<Set<string>>(new Set());
@@ -92,9 +173,16 @@ export function ChannelFailoverPanel({
   if (channelAccounts.length === 0) return null;
 
   const busy = disabled || actions.cliBusyKey !== null;
-  const coolingIds = channelAccounts
-    .filter(a => a.cooldownUntil !== null && Math.ceil((a.cooldownUntil - nowMs) / 1000) > 0)
-    .map(a => a.id);
+  const accountStatuses = channelAccounts.map(acc => ({
+    acc,
+    status: describeFailoverAccountStatus(acc, nowMs),
+  }));
+  const coolingIds = accountStatuses
+    .filter(item => item.status.kind === "cooldown")
+    .map(item => item.acc.id);
+  const hasUnavailableAccounts = accountStatuses.some(
+    item => item.status.kind !== "standby" && item.status.kind !== "cooldown",
+  );
   const showPriorityList = channelAccounts.length >= 2 || coolingIds.length > 0;
 
   const handleMove = (index: number, delta: -1 | 1) => {
@@ -149,16 +237,20 @@ export function ChannelFailoverPanel({
         <div className="failover-order-wrap">
           {channelAccounts.length >= 2 && (
             <div className="failover-order-hint">
-              轮换优先级顺序（调整顺序不会打断正在进行的对话，也不立刻替换当前首选）
+              {hasUnavailableAccounts
+                ? "轮换优先级顺序（仅已验证可用账号参与自动接力；调整顺序不会打断正在进行的对话，也不立刻替换当前首选）"
+                : "轮换优先级顺序（调整顺序不会打断正在进行的对话，也不立刻替换当前首选）"}
             </div>
           )}
           <div className="failover-order-list" data-failover-order-list={channelId}>
-            {channelAccounts.map((acc, idx) => {
-              const remSec = acc.cooldownUntil !== null
-                ? Math.max(0, Math.ceil((acc.cooldownUntil - nowMs) / 1000))
-                : 0;
-              const isCooling = acc.cooldownUntil !== null && remSec > 0;
-              const coolCls = describeAccountCooldown(acc.cooldownReason).tagClass;
+            {accountStatuses.map(({ acc, status }, idx) => {
+              const isCooling = status.kind === "cooldown";
+              const showStatusTag = !acc.active || status.kind !== "standby";
+              const tagClassName = [
+                "tag",
+                status.tagClass,
+                isCooling ? "tabular" : "",
+              ].filter(Boolean).join(" ");
               const displayName = accountDisplayName(acc);
 
               return (
@@ -173,16 +265,17 @@ export function ChannelFailoverPanel({
                     )}
                     <strong className="failover-acc-id">{displayName}</strong>
                     {acc.active && <span className="tag tag-ok">当前首选</span>}
-                    {isCooling ? (
+                    {showStatusTag && (
                       <span
-                        className={`tag ${coolCls} tabular`}
-                        data-cooldown-badge={`${channelId}:${acc.id}`}
+                        className={tagClassName}
+                        data-failover-status={`${channelId}:${acc.id}`}
+                        data-failover-status-kind={status.kind}
+                        {...(isCooling ? { "data-cooldown-badge": `${channelId}:${acc.id}` } : {})}
+                        {...(status.title ? { title: status.title } : {})}
                       >
-                        {formatCooldownBadge(acc.cooldownReason, remSec)}
+                        {status.label}
                       </span>
-                    ) : !acc.active ? (
-                      <span className="tag">备用可用</span>
-                    ) : null}
+                    )}
                   </div>
 
                   <div className="failover-order-actions">

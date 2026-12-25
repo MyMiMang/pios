@@ -255,7 +255,7 @@ export function useModelWorkbenchActions({
         return { ok: false, message: msg };
       }
       await handleApiError(err);
-      return { ok: false, message: isConsoleApiError(err) ? err.userMessage : "删除渠道失败，请稍后重试。" };
+      return { ok: false, message: isConsoleApiError(err) ? err.userMessage : "删除渠道失败（连接本机服务异常），请稍等片刻后重试。" };
     }
   }, [transport, data?.runtimeView, setData, showToast, handleApiError]);
 
@@ -268,10 +268,10 @@ export function useModelWorkbenchActions({
       if (!next) return { ok: false, message: "当前环境暂不支持编辑渠道。" };
       setData(next);
       if (next.cliStatus) setCliStatus(next.cliStatus);
-      showToast(`已保存渠道「${channelName(next.runtimeView, change.channelId)}」的修改`);
+      showToast(`已保存渠道「${channelName(next.runtimeView, change.channelId)}」的修改（进行中的任务不受影响，下次发起生效）`);
       return { ok: true };
     } catch (err) {
-      if (!isConsoleApiError(err)) return { ok: false, message: "保存渠道失败，请稍后重试。" };
+      if (!isConsoleApiError(err)) return { ok: false, message: "保存渠道修改失败（连接本机服务异常），请稍等 1–2 秒后重试保存。" };
       // Never retry with a confirmation on the user's behalf; just show the newest settings.
       if (err.needsRefresh && err.code !== "busy") {
         try {
