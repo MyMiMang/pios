@@ -14,6 +14,7 @@ import { createSupervisor, WATCHDOG } from "../apps/desktop/supervisor.ts";
 import { createSpinGuard, isToolFailureResult } from "../packages/runtime/src/spin-guard.ts";
 import { action, base, binding, engineer, harness, profile, project, rejects, start, worker } from "./company-support.ts";
 import { api, array, callTool, chatReply, configure, environment, event, model, obj, ok, selection, server, turn } from "./runtime-support.ts";
+import { currentProviderTurn, parseProviderPrompt } from "./scenario.ts";
 import { fixture } from "./support.ts";
 import { poll } from "./tools-support.ts";
 
@@ -88,10 +89,10 @@ test("组长不能自主换模：目录不展示、实调被拒且不改岗位�
   let seq = 0;
   const nextId = (p: string) => `${p}-${++seq}`;
   const mock = await server(t, (body, res) => {
-    const rows = array(body.messages).map(obj);
-    const input = obj(JSON.parse(String(rows[1]!.content)));
+    const { text, toolMessages } = currentProviderTurn(body);
+    const { payload: input } = parseProviderPrompt(text);
     const tools = new Set(array(body.tools ?? []).map(v => obj(obj(v).function).name));
-    const results = rows.filter(r => r.role === "tool").map(r => JSON.parse(String(r.content)) as unknown);
+    const results = toolMessages.map(r => JSON.parse(String(r.content)) as unknown);
     // Use a departmental blocker to wake the lead rather than a transient upstream error.
     if (body.model === "blocked") return callTool(res, "task.report_blocker", {
       blockerKind: "dependency", reason: "当前执行路线缺少所需能力，需人工调整",
@@ -249,9 +250,9 @@ test("task.owner.retry（含/不含切换模型）与 incident.owner.resolve 可
   let flakyCalls = 0, seq = 0;
   const nextId = (p: string) => `${p}-${++seq}`;
   const mock = await server(t, (body, res) => {
-    const rows = array(body.messages).map(obj);
-    const input = obj(JSON.parse(String(rows[1]!.content)));
-    const results = rows.filter(r => r.role === "tool").map(r => JSON.parse(String(r.content)) as unknown);
+    const { text, toolMessages } = currentProviderTurn(body);
+    const { payload: input } = parseProviderPrompt(text);
+    const results = toolMessages.map(r => JSON.parse(String(r.content)) as unknown);
     if (body.model === "broken") return quotaExhausted(res);
     if (body.model === "flaky") {
       if (++flakyCalls === 1) return quotaExhausted(res);
@@ -345,9 +346,9 @@ test("task.owner.retry（含/不含切换模型）与 incident.owner.resolve 可
 test("department.workspace.* 绑定专属目录并在直聊中加载该目录 AGENTS.md 与 pi.ls/pi.read", async t => {
   let sawAgentsMarker = false, lsOutput = "", readOutput = "", seq = 0;
   const mock = await server(t, (body, res) => {
-    const rows = array(body.messages).map(obj);
-    const system = String(rows[0]!.content);
-    const results = rows.filter(r => r.role === "tool").map(r => JSON.parse(String(r.content)) as unknown);
+    const { messages, toolMessages } = currentProviderTurn(body);
+    const system = String(messages[0]!.content);
+    const results = toolMessages.map(r => JSON.parse(String(r.content)) as unknown);
     if (system.includes("DEPT_B_AGENT_MARKER")) sawAgentsMarker = true;
     if (!results.length) return callTool(res, "pi.ls", {}, `ls-${++seq}`);
     if (results.length === 1) {

@@ -10,7 +10,7 @@ export type RunContext = Readonly<{
   target: Run["target"]; targetRev: number; runId: Run["id"]; attempt: number; execSessionId: Run["execSessionId"];
   roleId: Run["roleId"]; roleVersionId: Run["roleVersionId"]; role: RoleVersion; depth: 0 | 1 | 2;
   modelRoute: ModelRouteSnapshot; accountGeneration: number; toolWhitelist: readonly string[];
-  workspaceRoot: string; abortSignal: AbortSignal; oneShot: boolean; threadKey?: string | null;
+  workspaceRoot: string; abortSignal: AbortSignal; oneShot: boolean; ephemeral?: boolean; threadKey?: string | null;
 }>;
 export interface CliSessionStore {
   get(key: string): string | undefined;
@@ -19,7 +19,14 @@ export interface CliSessionStore {
 }
 export type ToolDefinition = Readonly<{ name: string; description: string; inputSchema: Obj }>;
 export type ToolReply = Readonly<{ value: unknown; terminal?: boolean }>;
-export type RunInput = Readonly<{
+export type PriorDialogTurn = Readonly<{ role: "user" | "assistant"; text: string }>;
+export type DialogPromptLayout = Readonly<{
+  priorTurns?: readonly PriorDialogTurn[];
+  contextBaseline?: string;
+  contextFingerprint?: string;
+  turnPrompt?: string;
+}>;
+export type RunInput = DialogPromptLayout & Readonly<{
   system: string; prompt: string; resumePrompt?: string; images?: readonly Readonly<{ mediaType: string; base64: string }>[];
   tools: readonly ToolDefinition[];
   invoke(context: RunContext, tool: string, args: Obj): Promise<ToolReply>;
@@ -48,7 +55,7 @@ export type ExecutionEvent = Readonly<
   | { kind: "tool_request"; callId: Id<"call">; name: string; payload: unknown }
   | { kind: "finished"; outcome: "success" | "cancelled" | "failed" | "unknown" }
 >;
-export interface AdapterIO {
+export interface AdapterIO extends DialogPromptLayout {
   readonly account: AccountLease;
   readonly files: RuntimeFiles;
   readonly attempt: AttemptFiles;
@@ -67,6 +74,8 @@ export interface AdapterIO {
   onTransportRetry?(reason: string): void;
   terminal(): boolean;
   beforeFinish?(): Promise<string | null> | string | null;
+  /** Stage an in-memory dialog checkpoint; the runtime publishes it only after ledger acceptance. */
+  deferDialogCommit?(commit: () => void): void;
   /** Monotonic host time, including a still pending private bridge call. */
   toolWaitMs(): number;
   disconnect(): void;
@@ -80,7 +89,7 @@ export interface ExecutionAdapter {
   execute(context: RunContext, signal: AbortSignal, io: AdapterIO): AsyncIterable<ExecutionEvent>;
 }
 /** Transport-only context. Internal one-shot extraction cannot impersonate a ledger role. */
-export type ModelContext = Pick<RunContext, "abortSignal" | "workspaceRoot" | "oneShot" | "threadKey"> & {
+export type ModelContext = Pick<RunContext, "abortSignal" | "workspaceRoot" | "oneShot" | "ephemeral" | "threadKey"> & {
   readonly modelRoute: Pick<ModelRouteSnapshot, "sent" | "transport">;
   readonly companyId?: RunContext["companyId"];
   readonly toolWhitelist?: RunContext["toolWhitelist"];

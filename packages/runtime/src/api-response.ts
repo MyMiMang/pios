@@ -48,7 +48,7 @@ export function readTurn(io: ReaderIO, round: number) {
     const promptDetails = isObj(usage.prompt_tokens_details) ? usage.prompt_tokens_details : null;
     const cachedInputTokens = kind === "openai-responses"
       ? count(inputDetails?.cached_tokens)
-      : kind === "openai" || kind === "openai-compatible" ? count(promptDetails?.cached_tokens)
+      : kind === "openai" || kind === "openai-compatible" ? count(promptDetails?.cached_tokens ?? usage.prompt_cache_hit_tokens)
       : kind === "anthropic" ? count(usage.cache_read_input_tokens) : count(usage.cachedContentTokenCount);
     const cacheWriteTokens = kind === "anthropic" ? count(usage.cache_creation_input_tokens) : null;
     result.usage = {

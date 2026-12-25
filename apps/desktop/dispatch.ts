@@ -3,7 +3,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { CompanyStore } from "../../packages/company/src/index.ts";
 import { isCliKind, type IncidentId, type IncidentRecord, type MissionTree, type ModelRouteSnapshot,
   type Run, type RunInput, type Task, type TaskId } from "../../packages/contracts/src/index.ts";
-import { AGY_MAX_CHARS, RuntimeError, toolSchemaChars, type RunBinding, type RunInput as SessionInput,
+import { AGY_MAX_CHARS, RuntimeError, toolSchemaChars, type DialogPromptLayout, type RunBinding, type RunInput as SessionInput,
   type Obj, type Runtime, type ToolReply } from "../../packages/runtime/src/index.ts";
 
 const transportFailures = new Map<string, string>([
@@ -95,17 +95,18 @@ export function attemptFailover(runtime: Runtime, r: Run, needsTools: boolean,
     markRetryBoundary() { retryBoundary = true; },
     recordRetry() { adapterRetried = true; retries++; },
     recordDelta(text: string) { if (text) emitted = true; },
-    continuation(brief: Pick<SessionInput, "system" | "prompt" | "resumePrompt" | "images">,
+    continuation(brief: Pick<SessionInput, "system" | "prompt" | "resumePrompt" | "images"> & DialogPromptLayout,
       tools: SessionInput["tools"], summary: string) {
-      if (!priorTools.size) return brief;
-      const { system, prompt, images } = brief;
+      if (!tried.size) return brief;
+      const { turnPrompt: _warmPrompt, ...cold } = brief;
+      if (!priorTools.size) return cold;
+      const { system, prompt } = cold;
       // Never transplant a native thread or raw tool output into another account. Preserve only the
       // same redacted action summary already suitable for chat history plus the original assignment.
       const note = "同模型备用账号已接手。保留已有进展，不得重放工具。请先核查，再继续交付。" + summary;
       const budget = transport === "antigravity" ? AGY_MAX_CHARS - system.length - 1 - toolSchemaChars(tools) : 262_144;
       const suffix = "\n\n" + note;
-      return { system, prompt: prompt.length + suffix.length <= budget ? prompt + suffix : prompt,
-        ...(images ? { images } : {}) };
+      return { ...cold, prompt: prompt.length + suffix.length <= budget ? prompt + suffix : prompt };
     },
     async invoke(name: string, args: Obj, call: () => Promise<ToolReply>): Promise<ToolReply> {
       const key = actionKey(name, args);

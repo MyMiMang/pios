@@ -175,9 +175,9 @@ test("spin-guard Rule B: 多态只读 bash 重复翻看触发 tool_spin；读 25
     (k: number) => `grep -nE 'specification|checklist' qa/report.md | head -n ${10 + (k % 4)}`,
   ];
 
-  // 1) 18 consecutive polymorphic read-only bash calls returning >= 80% already-seen lines -> tool_spin
+  // 1) The first read is exploration; the next 18 redundant polymorphic reads trip tool_spin.
   const spin = createSpinGuard();
-  for (let step = 1; step <= 17; step++) {
+  for (let step = 1; step <= 18; step++) {
     const cmd = polymorphicCmds[step % polymorphicCmds.length]!(step);
     const sig = spin.before("pi.bash", { command: cmd });
     const excerpt = sharedLines.slice(step % 3, (step % 3) + 8).join("\n");

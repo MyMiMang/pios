@@ -272,7 +272,7 @@ test("Pi preserves request prefixes between folding checkpoints and reminds with
     res.end("data: [DONE]\n\n");
   });
   const base = environment(t);
-  const runtime = createRuntime(base.store.instanceId, base.files, undefined, undefined, { directPerform: createPiDirectPerform() });
+  const runtime = createRuntime(base.store.instanceId, base.files, undefined, undefined, { directPerform: createPiDirectPerform({ foldCheckpointBytes: 32_768 }) });
   await configure(runtime, api(mock.url, "openai"));
   const { session, input } = turn({ ...base, runtime }, selection(), ["pi.read"]);
   const invoked: unknown[] = [];

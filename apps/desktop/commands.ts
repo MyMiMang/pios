@@ -6,7 +6,7 @@ import { DesktopError, extractImportVideoFrames, imagePreviewDataUrl, ImportErro
 import { requireTools } from "./gateway.ts";
 import { subscription } from "./subscription.ts";
 import { ToolError, type ToolKit } from "../../packages/tools/src/index.ts";
-import { RuntimeError, type Runtime } from "../../packages/runtime/src/index.ts";
+import { RuntimeError, type DirectDialogCache, type Runtime } from "../../packages/runtime/src/index.ts";
 import type {
   PiMcpHub, PiPromptsStore, PiSessionStore, PiSkillsAdapter, PiWorkspaceConfig,
 } from "../../packages/pi-adapter/src/index.ts";
@@ -32,6 +32,7 @@ import type { WorkerWorktreesService } from "./worker-worktree.ts";
 export type PiCommandServices = Readonly<{
   skills: PiSkillsAdapter;
   sessions: PiSessionStore;
+  dialogCache?: DirectDialogCache;
   workspace: PiWorkspaceConfig;
   missionWorkspaces: MissionWorkspacesService;
   desktopPrefs: DesktopPrefsService;
@@ -295,6 +296,11 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
           throw new CompanyError("busy", "Segment has active runs");
         }
         const removed = pi.sessions.remove(c.segmentId);
+        if (companySeg !== null) {
+          const companyId = store.getCompany().id;
+          pi.dialogCache?.invalidateThread(companyId, c.segmentId);
+          pi.dialogCache?.invalidateThread(companyId, `brain-${c.segmentId}`);
+        }
         if (companySeg === c.segmentId) {
           const nextActive = pi.sessions.activeId();
           if (nextActive) store.selectSegment(nextActive);

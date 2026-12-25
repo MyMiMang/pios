@@ -6,6 +6,7 @@ import { commandClient } from "@pios/platform";
 import { startHost } from "../apps/desktop/host.ts";
 import { file, harness, profile, project, worker } from "./company-support.ts";
 import { api, array, callTool, chatReply, model, obj, ok, selection, server } from "./runtime-support.ts";
+import { currentProviderTurn } from "./scenario.ts";
 import { poll } from "./tools-support.ts";
 import { fixture } from "./support.ts";
 
@@ -32,9 +33,9 @@ test("Pi 原生工具直达、工作区绑定与 AGENTS.md 注入、聊天审批
 
   const mock = await server(t, (body, res) => {
     turnIdx++;
-    const msgs = array(body.messages).map(obj);
-    if (!capturedSystem) capturedSystem = String(msgs[0]?.content ?? "");
-    const results = msgs.filter(m => m.role === "tool").map(m => obj(JSON.parse(String(m.content ?? "{}"))));
+    const { messages, toolMessages } = currentProviderTurn(body);
+    if (!capturedSystem) capturedSystem = String(messages[0]?.content ?? "");
+    const results = toolMessages.map(m => obj(JSON.parse(String(m.content))));
 
     if (mode === "reads") {
       if (turnIdx === 1) { callTool(res, "pi.ls", {}, "r1"); return; }

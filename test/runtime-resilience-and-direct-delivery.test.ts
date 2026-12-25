@@ -13,7 +13,7 @@ import { commandClient } from "../packages/platform/src/index.ts";
 import { brief, first, formation, harness, instruction, profile, project, start, worker } from "./company-support.ts";
 import { registerRuntimeResilienceCases } from "./runtime-resilience-transport-cases.ts";
 import { api, array, callTool, chatReply, event, model, obj, ok, selection, server, until } from "./runtime-support.ts";
-import { artifact, setup } from "./scenario.ts";
+import { artifact, currentProviderTurn, parseProviderPrompt, setup } from "./scenario.ts";
 import { fixture } from "./support.ts";
 import { poll } from "./tools-support.ts";
 
@@ -49,8 +49,9 @@ async function deliveryHarness(t: TestContext, mode: DeliveryMode) {
   let close: (() => Promise<void>) | undefined, firstReport = true;
   t.after(async () => { release.resolve(); await close?.(); });
   const mocked = await server(t, async (body, res) => {
-    const rows = array(body.messages).map(obj), input = obj(JSON.parse(String(first(rows.filter(r => r.role === "user")).content)));
-    const results = rows.filter(row => row.role === "tool").map(row => JSON.parse(String(row.content)) as unknown);
+    const { text, toolMessages } = currentProviderTurn(body);
+    const { payload: input } = parseProviderPrompt(text);
+    const results = toolMessages.map(row => JSON.parse(String(row.content)) as unknown);
     if (typeof input.request === "string") {
       const title = input.request;
       const assignments = (mode === "multi" ? ["一组", "二组"] : ["独立组"]).map(name => {

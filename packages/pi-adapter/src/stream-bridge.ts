@@ -4,10 +4,11 @@ import {
   type ToolCall, type ToolResultMessage, type TranscriptContext, type Usage,
 } from "@earendil-works/pi-ai";
 import {
-  continueDialog, continueTruncatedText, executeDirectTurn, isReadOnlyBashCommand, MAX_MODEL_CALLS, RuntimeError, startDialog,
-  textMessage, validateArguments,
-  type AdapterIO, type ApiTurn, type ModelContext, type Obj, type ToolDefinition,
+  appendAssistantTurn, continueDialog, continueTruncatedText, executeDirectTurn, isReadOnlyBashCommand, MAX_MODEL_CALLS,
+  RuntimeError, textMessage, userDialogMessage, validateArguments,
+  type AdapterIO, type ApiTurn, type DirectDialogCache, type ModelContext, type Obj, type ToolDefinition,
 } from "../../runtime/src/index.ts";
+import { beginDialogPrefix, dialogLayoutHash, type DialogPrefix } from "./dialog-prefix.ts";
 
 const MAX_STEER_BYTES = 32_768;
 const MAX_TOOL_RESULT_BYTES = 32_768;
@@ -19,6 +20,11 @@ const PSEUDO_TOOL_RETRY_PROMPT =
 
 export type BridgeState = {
   dialog: Obj[] | null;
+  prefix?: DialogPrefix;
+  lastWireDialog?: Obj[] | undefined;
+  layoutHash?: string | undefined;
+  layoutChanged?: boolean;
+  imageSeen?: boolean;
   foldedUntilIndex: number;
   turn: number;
   lastTurn: ApiTurn | null;
@@ -81,7 +87,7 @@ function toolResultText(message: ToolResultMessage): string {
 }
 
 const OLD_TOOL_RESULT_LIMIT = 4_096;
-const FOLD_CHECKPOINT_BYTES = 32_768;
+const FOLD_CHECKPOINT_BYTES = 131_072;
 const OLD_TOOL_HEAD_BYTES = 1_536;
 const OLD_TOOL_TAIL_BYTES = 1_024;
 const EFFICIENCY_REMINDER =
@@ -223,17 +229,17 @@ function toolHistoryBoundary(dialog: readonly Obj[], kind: AdapterIO["account"][
 
 /** Build a request-only projection; persisted dialog remains byte-for-byte untouched. */
 export function foldToolHistory(dialog: readonly Obj[], kind: AdapterIO["account"]["channel"]["kind"],
-  foldedUntilIndex = toolHistoryBoundary(dialog, kind)): Obj[] {
-  return dialog.map((message, i) => isVendorToolResult(message, kind)
+  foldedUntilIndex = toolHistoryBoundary(dialog, kind), prefixLength = 0): Obj[] {
+  return dialog.map((message, i) => i >= prefixLength && isVendorToolResult(message, kind)
     ? projectVendorToolResult(message, kind, i < foldedUntilIndex ? foldUtf8 : clampToolResult)
     : structuredClone(message));
 }
 
-function projectDialog(state: BridgeState, kind: AdapterIO["account"]["channel"]["kind"]): Obj[] {
-  const dialog = state.dialog ?? [];
+function projectDialog(state: BridgeState, kind: AdapterIO["account"]["channel"]["kind"], checkpoint: number): Obj[] {
+  const dialog = state.dialog ?? [], prefixLength = state.prefix?.length ?? 0;
   const boundary = toolHistoryBoundary(dialog, kind);
   let bytes = 0;
-  for (let i = state.foldedUntilIndex; i < boundary && bytes <= FOLD_CHECKPOINT_BYTES; i++) {
+  for (let i = Math.max(prefixLength, state.foldedUntilIndex); i < boundary && bytes <= checkpoint; i++) {
     const message = dialog[i]!;
     if (!isVendorToolResult(message, kind)) continue;
     projectVendorToolResult(message, kind, text => {
@@ -243,8 +249,8 @@ function projectDialog(state: BridgeState, kind: AdapterIO["account"]["channel"]
     });
   }
   // A sliding cutoff rewrites the cached prefix every turn. Only advance it in batches.
-  if (bytes > FOLD_CHECKPOINT_BYTES) state.foldedUntilIndex = boundary;
-  return foldToolHistory(dialog, kind, state.foldedUntilIndex);
+  if (bytes > checkpoint) state.foldedUntilIndex = boundary;
+  return state.lastWireDialog = foldToolHistory(dialog, kind, state.foldedUntilIndex, prefixLength);
 }
 
 function textOfMessage(message: Message): string {
@@ -337,6 +343,21 @@ function mergeExtensionSystem(baseSystem: string, sections: ReadonlyMap<string, 
   return extras.length ? `${baseSystem}\n${extras.join("\n")}` : baseSystem;
 }
 
+export function deferAcceptedDialog(state: BridgeState, io: AdapterIO): void {
+  const { prefix, lastTurn, lastWireDialog } = state;
+  if (!prefix?.publish || !lastTurn || lastTurn.calls.length || state.terminated || state.fatalError !== undefined ||
+      !io.deferDialogCommit || io.terminal() || io.contextFingerprint === undefined) return;
+  const publish = prefix.publish, contextFingerprint = io.contextFingerprint;
+  // Save the precise projection the provider just saw, including its completed assistant reply.
+  // A successful image or incomplete-prefix turn ends the old epoch rather than skipping a turn.
+  if (!lastWireDialog || state.layoutChanged || state.imageSeen || lastTurn.truncated) {
+    io.deferDialogCommit(() => publish(null));
+    return;
+  }
+  appendAssistantTurn(io.account.channel.kind, lastWireDialog, lastTurn);
+  io.deferDialogCommit(() => publish({ dialog: lastWireDialog, contextFingerprint }));
+}
+
 function emptyAssistant(model: Model<Api>): AssistantMessage {
   return {
     role: "assistant", content: [], api: model.api, provider: model.provider, model: model.id,
@@ -349,7 +370,11 @@ function emptyAssistant(model: Model<Api>): AssistantMessage {
  * Preserves vendor dialog blocks, prior persisted session turns, mid-run steer/followUp messages,
  * and dynamically registered Pi MCP / tool_search extensions.
  */
-export function createPiStreamSimple(ctx: ModelContext, signal: AbortSignal, io: AdapterIO, state: BridgeState) {
+export function createPiStreamSimple(ctx: ModelContext, signal: AbortSignal, io: AdapterIO, state: BridgeState,
+  config: Readonly<{ dialogCache?: DirectDialogCache; foldCheckpointBytes?: number }> = {}) {
+  const checkpoint = config.foldCheckpointBytes ?? FOLD_CHECKPOINT_BYTES;
+  const kind = io.account.channel.kind;
+  const projected = () => projectDialog(state, kind, checkpoint);
   return function streamSimple(model: Model<Api>, context: TranscriptContext, options?: SimpleStreamOptions): AssistantMessageEventStream {
     const stream = createAssistantMessageEventStream();
     const partial = emptyAssistant(model);
@@ -368,9 +393,17 @@ export function createPiStreamSimple(ctx: ModelContext, signal: AbortSignal, io:
           stream.push({ type: "error", reason: "error", error: partial });
           return;
         }
-        const kind = io.account.channel.kind;
+        const replayed = replaySystemState(context.messages);
+        const extraTools = extraExtensionTools(ctx, io, replayed.tools);
+        const mergedSystem = mergeExtensionSystem(io.system, replayed.sections);
+        const turnIo: AdapterIO = extraTools.length || mergedSystem !== io.system
+          ? { ...io, system: mergedSystem, tools: [...io.tools, ...extraTools] } : io;
+        const layout = config.dialogCache ? JSON.stringify(dialogLayoutHash(turnIo)) : undefined;
         if (state.dialog === null) {
-          state.dialog = startDialog(io);
+          state.prefix = beginDialogPrefix(ctx, turnIo, config.dialogCache);
+          state.dialog = state.prefix.dialog;
+          state.layoutHash = layout;
+          state.imageSeen = io.images.length > 0;
           state.processedResults = context.messages.filter(m => m.role === "toolResult").length;
           state.seenMessages = context.messages.length;
         } else {
@@ -386,27 +419,27 @@ export function createPiStreamSimple(ctx: ModelContext, signal: AbortSignal, io:
               state.reminderCount++;
             }
             continueDialog(io, state.dialog, state.lastTurn, ordered);
-          } else if (state.lastTurn !== null && state.lastTurn.text) {
-            state.dialog.push(textMessage(kind, "assistant", state.lastTurn.text));
+          } else if (state.lastTurn !== null) {
+            appendAssistantTurn(kind, state.dialog, state.lastTurn);
           }
           for (let i = state.seenMessages; i < context.messages.length; i++) {
             const msg = context.messages[i]!;
             if (msg.role !== "user") continue;
             const text = textOfMessage(msg).trim();
-            if (text) appendUserMessage(kind, state.dialog, clampText(text));
+            const images = typeof msg.content === "string" ? [] : msg.content.flatMap(part =>
+              part.type === "image" ? [{ mediaType: part.mimeType, base64: part.data }] : []);
+            if (images.length) {
+              state.imageSeen = true;
+              state.dialog.push(userDialogMessage(kind, clampText(text), images));
+            } else if (text) appendUserMessage(kind, state.dialog, clampText(text));
           }
           state.seenMessages = context.messages.length;
         }
 
-        const replayed = replaySystemState(context.messages);
-        const extraTools = extraExtensionTools(ctx, io, replayed.tools);
-        const mergedSystem = mergeExtensionSystem(io.system, replayed.sections);
-        if (mergedSystem !== io.system && state.dialog.length > 0 && state.dialog[0]?.role === "system") {
+        if (state.layoutHash !== layout) state.layoutChanged = true;
+        if (state.dialog[0]?.role === "system" && state.dialog[0].content !== mergedSystem) {
           state.dialog[0] = { role: "system", content: mergedSystem };
         }
-        const turnIo: AdapterIO = extraTools.length || mergedSystem !== io.system
-          ? { ...io, system: mergedSystem, tools: [...io.tools, ...extraTools] }
-          : io;
 
         const mergedSignal = options?.signal ? AbortSignal.any([signal, options.signal]) : signal;
         const canRetryPseudo = turnIo.tools.length > 0 && !state.pseudoToolRetried && state.turn + 1 < MAX_MODEL_CALLS;
@@ -429,19 +462,19 @@ export function createPiStreamSimple(ctx: ModelContext, signal: AbortSignal, io:
               }
             },
           };
-          apiTurn = await executeDirectTurn(ctx, mergedSignal, bufferedIo, projectDialog(state, kind), state.turn);
+          apiTurn = await executeDirectTurn(ctx, mergedSignal, bufferedIo, projected(), state.turn);
           if (apiTurn.calls.length === 0 && !flushed && PSEUDO_TOOL_RE.test(apiTurn.text)) {
             buffered = "";
             state.pseudoToolRetried = true;
             state.turn++;
-            state.dialog.push(textMessage(kind, "assistant", apiTurn.text));
+            appendAssistantTurn(kind, state.dialog, apiTurn);
             appendUserMessage(kind, state.dialog, PSEUDO_TOOL_RETRY_PROMPT);
-            apiTurn = await executeDirectTurn(ctx, mergedSignal, turnIo, projectDialog(state, kind), state.turn);
+            apiTurn = await executeDirectTurn(ctx, mergedSignal, turnIo, projected(), state.turn);
           } else if (!flushed && buffered) {
             turnIo.delta(buffered);
           }
         } else {
-          apiTurn = await executeDirectTurn(ctx, mergedSignal, turnIo, projectDialog(state, kind), state.turn);
+          apiTurn = await executeDirectTurn(ctx, mergedSignal, turnIo, projected(), state.turn);
         }
         if (apiTurn.calls.length > 0) {
           if (ctx.oneShot || !apiTurn.calls.every(call => turnIo.tools.some(tool => tool.name === call.name))) {
@@ -453,9 +486,11 @@ export function createPiStreamSimple(ctx: ModelContext, signal: AbortSignal, io:
         }
 
         if (apiTurn.truncated) {
-          const continued = await continueTruncatedText(ctx, mergedSignal, turnIo, projectDialog(state, kind), apiTurn, state.turn);
+          const continued = await continueTruncatedText(ctx, mergedSignal, turnIo, projected(), apiTurn, state.turn);
           apiTurn = continued.result;
           state.turn += continued.extraCalls;
+          // The continuation helper uses a separate wire dialog; don't publish a partial prefix.
+          if (continued.extraCalls || apiTurn.truncated) state.lastWireDialog = undefined;
         }
         recordReadOnlyTools(state, apiTurn.calls);
         enforceReadOnlySpin(state);

@@ -219,8 +219,6 @@
 | `packages/platform/src/business.ts`、`apps/desktop/src-tauri/src/{business,sidecar}.rs` | 主台验签、真实暂存侧车空视图与新命令重开验证 |
 | `scripts/stage-desktop.mjs`、`test/runtime-account-failover.test.ts`、`test/fixtures/failover-cli.mjs` | 暂存限额模块；回环 HTTP、独立 CLI 替身、真实工具与并发回归 |
 
-前端收到变更帧只重取视图，不拼入聊天；按截止时间显示倒计时，到期刷新。回执按实际尝试顺序显示“从 A 切换到 B”，不用当前首选推断旧记录。字段与异常处理见 [交接](HANDOFF.md) 的 M10a 节。
-
 ## M11a 中转站编辑与 CLI 下载修复接线速查
 
 | 文件 | 职责 |
@@ -230,8 +228,6 @@
 | `apps/desktop/commands.ts` | 编辑/探测字段白名单；复用删除保护，仅核对本平台真正移除的模型引用 |
 | `packages/platform/src/business.ts`、`apps/desktop/src-tauri/src/{business,sidecar}.rs` | 两端敏感命令复验；签名编辑、拒绝未确认换址、重开持久化 |
 | `test/runtime-{cli-lifecycle,discovery,channel-edit}.test.ts` | 官方地址、作用域回环安装、协议与凭据切换、真实签名服务、岗位隔离、失败回滚和重开实发 |
-
-主台接线、一次性确认和错误提示见 [交接](HANDOFF.md) 的 M11a 节。
 
 ## M12a 下载韧性与 Hindsight 1.3.0 记忆引擎接线速查
 
@@ -247,8 +243,6 @@
 | `apps/desktop/src-tauri/src/{business,sidecar}.rs`、`scripts/stage-desktop.mjs` | 身份复验、有限时长、父通道退出排空、真实暂存侧车与模块清单 |
 | `test/{learning-hindsight,managed-download-retry,runtime-channel-edit}.test.ts`、`test/fixtures/hindsight-uv.mjs` | 离线断流重试、代理和镜像、真实子进程替身、记忆全链路、隔离及降级 |
 
-M12b 的状态、参数、密钥处理和倒退进度展示见 [交接](HANDOFF.md) M12a。
-
 ### M12 记忆专修：完成确认和撤销清理
 
 | 位置 | 责任与核验点 |
@@ -258,8 +252,6 @@ M12b 的状态、参数、密钥处理和倒退进度展示见 [交接](HANDOFF.
 | `packages/platform/src/hindsight-{daemon,http}.ts` | 受管 profile 与进程环境关闭原文轨迹并启用随文删除；精确方法/路径，握手和远端 POST 前核验版本及隐私声明。 |
 | `apps/desktop/hindsight.ts` | 按目的地隔离队列、停止时中止并等待在途请求，主台区分待同步、隐私拒绝和故障。 |
 | `test/learning-hindsight-sync.test.ts`、`test/learning-hindsight.test.ts`、`test/fixtures/hindsight-uv.mjs` | 离线表与回环服务替身、丢回执、撤销重开、批次中断、重建、排序、路由与隐私拒绝；非一键安装验收。 |
-
-真实隔离服务验证、远程部署前提、历史轨迹和中文相关性限制见 [交接](HANDOFF.md)「M12 记忆专修」。
 
 ## M13 独立助理电脑模块地图
 
@@ -598,3 +590,11 @@ M12b 的状态、参数、密钥处理和倒退进度展示见 [交接](HANDOFF.
 | `packages/contracts/src/stage-cards.ts`（新增）、同目录 `{index,runtime}.ts`、`packages/runtime/src/policy.ts`、`packages/company/src/tools.ts` | 定义 4 类工作台视图契约（`comparison`/`chart`/`interactive`/`prototype`）、`stage.cards.{list,remove}`、`stage.card.sandbox` 命令与 `stage.card` 实时流帧；向全角色放行 `pi.stage.present` 并严拒主台命令入模型工具目录。 |
 | `apps/desktop/{stage-cards,stage-sandbox}.ts`（新增）、同目录 `{stream,orchestrator,chat-tools,gateway,tool-definitions,tool-dispatch,commands,host,brief-policies}.ts`、`scripts/stage-desktop.mjs` | 严格结构化校验、离线原型外链/网络/宿主 API 扫描、原子落盘 `run/stage-cards.json`（临时问答仅内存不落盘）；独立回环 `127.0.0.1` 256-bit 票据安全沙箱（强 CSP `default-src 'none'; connect-src 'none'; sandbox allow-scripts`、双主题变量、受控 `piosStage` 桥接与对称关停）；新增模块登记暂存。 |
 | `apps/console/src/api/{stage-cards-client,stage-card-formula,demo-stage-cards,stage-tabs,types,client,demo-transport}.ts`、`state/{useStageCards,useHostLiveSync,useConsoleApp,useOrcaWorkbenchLayout}.ts`、`components/{StageCustomCardTab,StageComparisonView,StageChartView,StageChartSvg,StageInteractiveView,StagePrototypeView,StageFilesList,OrcaInspector}.tsx`、`App.tsx`、`styles/orca-stage-cards.css`、`test/{stage-cards-and-sandbox,console-wave2-stage-cards,runtime-self-inspection-and-ops}.test.ts` | 懒加载 4 类 DIY 渲染器（`35.27 kB`，主包 `482.23 kB`）：可排序稳定分组对比表与 Markdown 复制、零依赖纯 SVG 柱/折/环/指标图与数据表切换、纯递归下降无 `eval` 实时推演交互卡、`sandbox="allow-scripts"` 原型预览（深浅同步/视口源码切换/草稿回填确认）；覆盖 11 项前后端离线回归测试。 |
+
+## 底座治本、双行工作台标签栏与仿 DSH 高命中提示缓存（2026-12-25）
+
+| 位置 | 职责与边界 |
+|---|---|
+| `apps/desktop/{standing-guard,prompt-layout}.ts`（新增）、同目录 `{brief,brief-policies,coordination-tools,gateway,orchestrator,dispatch,host,commands}.ts`、`scripts/stage-desktop.mjs` | 常设组目录识别与 `StandingWorkspaceConflict` 硬拦截（拒绝为常设目录新建临时组、允许 `reuse` 复用原组，拦截 `new_domain` 不扣配额）、禁运行中侧车自退出/自换装、修复 `chatLane === undefined` 下 `pi.diagnosis.record` 误露给前台；`system` 纯静态与可变基线指纹拆分；新模块登记暂存。 |
+| `packages/runtime/src/dialog-cache.ts`（新增）、`packages/pi-adapter/src/dialog-prefix.ts`（新增）、`packages/runtime/src/{api-request,api-response,protocol,session,spin-guard,index}.ts`、`packages/pi-adapter/src/{session-store,stream-bridge,session-runner}.ts` | 仅针对互动直聊的跨轮只增 `DirectDialogCache`（LRU 32、160 KiB 换窗、账本 `accept` 后提交、仅指纹变更在尾部追加 `[上下文更新]`）、规范排序 `tools`、128 KiB 折叠检查点且保护已缓存前缀、冷启动 `historyTurns` 多轮回放、解析 DeepSeek `prompt_cache_hit_tokens`；`spin-guard` 区分真探索读与重复空转不再误杀。 |
+| `apps/console/src/{App.tsx,api/stage-tabs.ts,components/{OrcaStageBar,OrcaInspector}.tsx,state/useOrcaWorkbenchLayout.ts,styles/orca-stage.css}`、`test/{routing-guard-and-dsh-cache,console-wave1-stage-and-memory-hub}.test.ts` 及 15 份适配回归 | 右侧工作台标签栏升级为固定常驻行（40px）+ 按需动态视图横滚行（无动态标签自动收起 41px，有动态标签 77px），移除旧右栏控制按钮与激活白底线（主包 `481.89 kB`）；补齐 6 项真实本地 HTTP 字节前缀与路由/防空转回归及 15 份存量测试对齐。 |

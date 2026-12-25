@@ -1,36 +1,46 @@
-import { createHash } from "node:crypto";
+import { canonicalizeJson, sha256Hex } from "./dialog-cache.ts";
 import type { AdapterIO, ModelContext } from "./protocol.ts";
 import { ensure, type Obj } from "./guard.ts";
 import type { ApiTurn } from "./api-response.ts";
 
-type RequestIO = Pick<AdapterIO, "prompt" | "system" | "images" | "tools"> & Readonly<{
+type RequestIO = Pick<AdapterIO, "prompt" | "system" | "images" | "tools" | "priorTurns"> & Readonly<{
   account: Pick<AdapterIO["account"], "channel" | "capabilities"> & Readonly<{
     entry: Pick<AdapterIO["account"]["entry"], "secret">;
   }>;
 }>;
 
+export function userDialogMessage(kind: AdapterIO["account"]["channel"]["kind"], prompt: string, images: AdapterIO["images"]): Obj {
+  if (kind === "gemini") return { role: "user", parts: [{ text: prompt }, ...images.map(i =>
+    ({ inlineData: { mimeType: i.mediaType, data: i.base64 } }))] };
+  if (kind === "anthropic") return { role: "user", content: [{ type: "text", text: prompt }, ...images.map(i =>
+    ({ type: "image", source: { type: "base64", media_type: i.mediaType, data: i.base64 } }))] };
+  const responses = kind === "openai-responses";
+  if (!images.length) return { role: "user", content: prompt };
+  return { role: "user", content: [{ type: responses ? "input_text" : "text", text: prompt }, ...images.map(i => {
+    const url = "data:" + i.mediaType + ";base64," + i.base64;
+    return responses ? { type: "input_image", image_url: url } : { type: "image_url", image_url: { url } };
+  })] };
+}
+
 export function startDialog(io: RequestIO) {
   const { prompt, system, images } = io;
   const kind = io.account.channel.kind;
-  if (kind === "gemini") return [{ role: "user", parts: [{ text: prompt }, ...images.map(i =>
-    ({ inlineData: { mimeType: i.mediaType, data: i.base64 } }))] }] as Obj[];
-  if (kind === "anthropic") return [{ role: "user", content: [{ type: "text", text: prompt }, ...images.map(i =>
-    ({ type: "image", source: { type: "base64", media_type: i.mediaType, data: i.base64 } }))] }] as Obj[];
-  const responses = kind === "openai-responses";
-  const content = images.length ? [{ type: responses ? "input_text" : "text", text: prompt }, ...images.map(i => {
-    const url = "data:" + i.mediaType + ";base64," + i.base64;
-    return responses ? { type: "input_image", image_url: url } : { type: "image_url", image_url: { url } };
-  })] : prompt;
-  const dialog: Obj[] = [{ role: "user", content }];
-  if (!responses) dialog.unshift({ role: "system", content: system });
+  const dialog: Obj[] = [];
+  if (kind === "openai" || kind === "openai-compatible") dialog.push({ role: "system", content: system });
+  for (const prior of io.priorTurns ?? []) dialog.push(textMessage(kind, prior.role, prior.text));
+  dialog.push(userDialogMessage(kind, prompt, images));
   return dialog;
 }
 
-function promptCacheKey(ctx: ModelContext, model: string): string | undefined {
-  const session = ctx.missionId ?? ctx.execSessionId;
-  if (!ctx.companyId || !ctx.roleId || !session) return undefined;
-  const scope = JSON.stringify([ctx.companyId, ctx.roleId, session, model]);
-  return "pios-" + createHash("sha256").update(scope).digest("hex").slice(0, 48);
+function promptCacheKey(ctx: ModelContext, io: RequestIO, model: string): string | undefined {
+  const session = ctx.threadKey ?? ctx.missionId ?? ctx.execSessionId;
+  if (!ctx.companyId || !ctx.roleId || !session || ctx.ephemeral) return undefined;
+  return "pios-" + sha256Hex(JSON.stringify([ctx.companyId, ctx.roleId, session, io.account.channel.id, model])).slice(0, 48);
+}
+
+export function canonicalToolParameters(tools: AdapterIO["tools"]) {
+  return [...tools].sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
+    .map(t => ({ name: t.name, description: t.description, parameters: canonicalizeJson(t.inputSchema) }));
 }
 
 function standardOpenAiChat(kind: string, endpoint: string): boolean {
@@ -74,7 +84,7 @@ export function requestBody(ctx: ModelContext, io: RequestIO, dialog: readonly O
   const { kind } = channel;
   const stream = capabilities.supportsStreaming;
   const headers: Record<string, string> = {};
-  const tools = io.tools.map(t => ({ name: t.name, description: t.description, parameters: t.inputSchema }));
+  const tools = canonicalToolParameters(io.tools);
   const priority = fast ? { service_tier: "priority" } : {};
   ensure(channel.endpoint, "missing_endpoint");
   let url = channel.endpoint;
@@ -101,7 +111,7 @@ export function requestBody(ctx: ModelContext, io: RequestIO, dialog: readonly O
   } else {
     if (entry.secret) headers.Authorization = "Bearer " + entry.secret;
     const standardChat = standardOpenAiChat(kind, channel.endpoint);
-    const cacheKey = standardChat || kind === "openai-responses" ? promptCacheKey(ctx, model) : undefined;
+    const cacheKey = standardChat || kind === "openai-responses" ? promptCacheKey(ctx, io, model) : undefined;
     body = kind === "openai-responses" ? {
       model, instructions: io.system, store: false, input: dialog, stream, ...priority,
       ...(cacheKey ? { prompt_cache_key: cacheKey } : {}),
@@ -125,7 +135,16 @@ export function textMessage(kind: AdapterIO["account"]["channel"]["kind"], role:
   return { role, content: text };
 }
 
-/** Preserve vendor item ids and opaque thought signatures for this turn only. */
+/** Preserve the vendor's completed assistant message, including reasoning or signed blocks. */
+export function appendAssistantTurn(kind: AdapterIO["account"]["channel"]["kind"], dialog: Obj[], turn: ApiTurn) {
+  if (kind === "openai-responses" && turn.blocks.length) dialog.push(...turn.blocks);
+  else if (kind === "anthropic" && turn.blocks.length) dialog.push({ role: "assistant", content: turn.blocks });
+  else if (kind === "gemini" && turn.blocks.length) dialog.push({ role: "model", parts: turn.blocks });
+  else dialog.push({ ...textMessage(kind, "assistant", turn.text),
+    ...((kind === "openai" || kind === "openai-compatible") && turn.reasoning ? { reasoning_content: turn.reasoning } : {}) });
+}
+
+/** Preserve vendor item ids and opaque thought signatures alongside their tool results. */
 export function continueDialog(io: AdapterIO, dialog: Obj[], turn: ApiTurn, results: string[]) {
   const kind = io.account.channel.kind;
   const calls = turn.calls;

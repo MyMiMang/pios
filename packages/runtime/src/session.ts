@@ -43,7 +43,8 @@ export function issue(instanceId: string, binding: RunBinding, resources: Resour
     instanceId, companyId: binding.companyId, missionId: run.missionId, missionEpoch: run.missionEpoch,
     runId: run.id, attempt: run.attempt, target: run.target, targetRev: run.targetRev, execSessionId: run.execSessionId,
     roleId: run.roleId, roleVersionId: run.roleVersionId, role, depth: depthOf(role), modelRoute: snapshot,
-    accountGeneration: account.generation, workspaceRoot: attempt.cwd, toolWhitelist: tools, oneShot: binding.oneShot,
+    accountGeneration: account.generation, workspaceRoot: attempt.cwd, toolWhitelist: tools,
+    oneShot: binding.oneShot, ephemeral: binding.ephemeral,
     threadKey: binding.oneShot || binding.ephemeral ? null : binding.threadKey ?? null,
   }));
   const abortSignal = AbortSignal.any([binding.abortSignal, account.signal, stop.signal]);
@@ -183,9 +184,17 @@ function sessionIO(ctx: RunContext, r: Resources, input: RunInput) {
     input.onClosureNudge?.({ count: nudgeCount, nudge });
     return nudge;
   }
+  const { priorTurns, contextBaseline, contextFingerprint, turnPrompt } = input;
+  const direct = !ctx.oneShot && !ctx.ephemeral && !isCli(r.account.channel.kind);
+  let dialogCommit: (() => void) | undefined;
   const io: AdapterIO = {
     account: r.account, files: r.files, attempt: r.attempt, tools: frozen(schemas), timeoutMs: r.timeoutMs,
     images: frozen(structuredClone(images)), system: text(input.system), prompt: text(input.prompt),
+    ...(direct && priorTurns !== undefined ? { priorTurns: frozen(structuredClone(priorTurns)) } : {}),
+    ...(direct && contextBaseline !== undefined ? { contextBaseline } : {}),
+    ...(direct && contextFingerprint !== undefined ? { contextFingerprint } : {}),
+    ...(direct && turnPrompt !== undefined ? { turnPrompt } : {}),
+    ...(direct ? { deferDialogCommit(commit: () => void) { if (!terminal) dialogCommit = commit; } } : {}),
     ...(isCli(r.account.channel.kind) && input.resumePrompt !== undefined ? { resumePrompt: text(input.resumePrompt) } : {}),
     assertLive, terminal: () => terminal, beforeFinish,
     toolWaitMs: () => hostMs + (busy ? performance.now() - entered : 0),
@@ -322,7 +331,8 @@ function sessionIO(ctx: RunContext, r: Resources, input: RunInput) {
       calls, observations, route: { ...ctx.modelRoute, providerReportedModel: reported, fast }, usage,
     } });
   };
-  return { io, result, fatal: () => spinFatal, finishChecks: () => finishChecks, beforeFinish };
+  return { io, result, fatal: () => spinFatal, finishChecks: () => finishChecks, beforeFinish,
+    commitDialog() { if (!terminal && !ctx.abortSignal.aborted) dialogCommit?.(); } };
 }
 
 /** The one-shot mint is bound by object identity. A spread clone, stale context or repeated start is invalid. */
@@ -352,7 +362,7 @@ export function createRunSession(ctx: RunContext) {
     let native: ReturnType<ReturnType<typeof createCliSessionPool>["lease"]>;
     let fatalError: (() => RuntimeError | null) | undefined;
     try {
-      const { io, result, fatal, finishChecks, beforeFinish } = sessionIO(ctx, resources, input);
+      const { io, result, fatal, finishChecks, beforeFinish, commitDialog } = sessionIO(ctx, resources, input);
       fatalError = fatal;
       io.assertLive();
       native = resources.cliSessions?.lease(ctx, io);
@@ -386,6 +396,7 @@ export function createRunSession(ctx: RunContext) {
       input.accept?.(receipt);
       accepted = true;
       if (!native) resources.cliSessions?.invalidateThread(ctx.companyId, ctx.roleId, ctx.threadKey);
+      if (!fatal()) commitDialog();
       return receipt;
     } catch (error) {
       if (!native && error instanceof RuntimeError && error.reason === "context_too_long" &&

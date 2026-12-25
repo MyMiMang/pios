@@ -25,7 +25,7 @@ import { createMissionWorkspaces } from "./mission-workspaces.ts";
 import { createRepoQueue } from "./repo-queue.ts";
 import { mcpArgumentDenial } from "./mcp-bridge-tools.ts";
 import { PRODUCT_MANIFEST as product, type MissionId, type RoleId, type RunId } from "../../packages/contracts/src/index.ts";
-import { createRuntime, type RuntimeOptions, type TerminalAuth } from "../../packages/runtime/src/index.ts";
+import { createDirectDialogCache, createRuntime, type RuntimeOptions, type TerminalAuth } from "../../packages/runtime/src/index.ts";
 import { companyCommands } from "./commands.ts";
 import { requireTools } from "./gateway.ts";
 import { createCompanyOrchestrator } from "./orchestrator.ts";
@@ -49,7 +49,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
   let controller: ReturnType<typeof createCompanyOrchestrator> | undefined;
   let routinesService: RoutinesService | undefined;
   let appRestartService: AppRestartService | undefined;
-  const stageSandbox = createStageSandbox();
+  const stageSandbox = createStageSandbox(), dialogCache = createDirectDialogCache();
   try {
     const stageCards = createStageCards(writer.root, store, (card, meta) => controller?.stageCard(card, meta), stageSandbox.revoke);
     // null explicitly disables discovery; only a production writer can select the real CLI.
@@ -105,6 +105,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     const runtime = createRuntime(store.instanceId, runtimeFiles(writer, cliFixtures?.mirrors), undefined, cliFixtures?.terminal, {
       ...(cliFixtures?.probeTimeouts === undefined ? {} : { probeTimeouts: cliFixtures.probeTimeouts }),
       directPerform: createPiDirectPerform({
+        dialogCache,
         getSkills: () => piSkills.promptSkills(),
         getPrompts: () => piPrompts.promptTemplates(),
         getWorkspaceDir: ctx => ctx.role?.kind === "specialist" && ctx.target?.kind === "task"
@@ -223,7 +224,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     const handle = companyCommands(store, runtime, orchestrator, kit, hindsight, desktop, {
       skills: piSkills, sessions: piSessions, workspace: piWorkspace, missionWorkspaces, desktopPrefs,
       mcp: piMcp, prompts: piPrompts, approvals, routines, voice, extChannels, vault: assistantVault, asyncWork,
-      worktrees: workerWorktrees, repoQueue, stageCards, stageSandbox,
+      worktrees: workerWorktrees, repoQueue, stageCards, stageSandbox, dialogCache,
     });
     const pending = new Set<Promise<unknown>>();
     let closing = false, release: Promise<void> | undefined;
@@ -242,6 +243,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     appRestart.scheduleStartupResume();
     async function drain() {
       closing = true;
+      dialogCache.clear();
       desktop.seal();
       stopExpiry?.();
       appRestart.close();
@@ -263,6 +265,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     }
     return { bootstrap: service.bootstrap, close: () => release ??= close() };
   } catch (error) {
+    dialogCache.clear();
     lifecycle?.seal();
     stopExpiry?.();
     appRestartService?.close();

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { buildSessionContext, parseSessionEntries, SessionManager } from "@earendil-works/pi-coding-agent";
 import type { SegmentId, SegmentSummary } from "../../contracts/src/index.ts";
 import { below, verifyChain, type Writer } from "../../platform/src/index.ts";
-import { RuntimeError } from "../../runtime/src/index.ts";
+import { RuntimeError, type PriorDialogTurn } from "../../runtime/src/index.ts";
 
 const MAX_TITLE_LEN = 80;
 const MAX_PREVIEW_LEN = 160;
@@ -45,6 +45,7 @@ export interface PiSessionStore {
   sessionTarget(segmentId: SegmentId): SessionFileTarget;
   recordTurn(segmentId: SegmentId, userText: string, assistantText: string,
     options?: { appendJsonl?: boolean; cwd?: string; assistantLabel?: string; indexEntry?: boolean }): void;
+  historyTurns(segmentId: SegmentId, maxBytes?: number): readonly PriorDialogTurn[];
   historySummary(segmentId: SegmentId, maxBytes?: number): string;
 }
 
@@ -371,7 +372,43 @@ export function createPiSessionStore(writer: Pick<Writer, "root">): PiSessionSto
     }
   }
 
+  function historyTurns(segmentId: SegmentId, maxBytes = MAX_SUMMARY_BYTES): readonly PriorDialogTurn[] {
+    if (!validSegmentId(segmentId) || !Number.isFinite(maxBytes) || maxBytes < 1) return [];
+    const filePath = join(sessionsDir, `${segmentId}.jsonl`);
+    try {
+      verifyChain(filePath);
+      const st = lstatSync(filePath);
+      if (st.isSymbolicLink() || !st.isFile() || st.size === 0 || st.size > 8 * 1024 * 1024) return [];
+      const entries = parseSessionEntries(readFileSync(filePath, "utf8"));
+      const sessionEntries = entries.filter((e): e is Exclude<typeof e, { type: "session" }> => e.type !== "session");
+      const pairs: [PriorDialogTurn, PriorDialogTurn][] = [];
+      let pending = "";
+      for (const msg of buildSessionContext(sessionEntries).messages) {
+        if (msg.role === "user") {
+          pending = sanitizeHistoryText(extractUserDisplay(extractMessageText(msg.content)));
+        } else if (msg.role === "assistant" && msg.stopReason !== "toolUse") {
+          const answer = sanitizeHistoryText(extractMessageText(msg.content));
+          if (pending && answer && (msg.stopReason === "stop" || msg.stopReason === "length"))
+            pairs.push([{ role: "user", text: pending }, { role: "assistant", text: answer }]);
+          pending = "";
+        }
+      }
+      const limit = Math.min(MAX_SUMMARY_BYTES, Math.floor(maxBytes));
+      let bytes = 2, start = pairs.length; // JSON array framing; count escaped text and roles too.
+      while (start > 0) {
+        const pair = pairs[start - 1]!;
+        const size = Buffer.byteLength(JSON.stringify(pair), "utf8") - (start === pairs.length ? 2 : 1);
+        if (bytes + size > limit) break;
+        bytes += size;
+        start--;
+      }
+      return pairs.slice(start).flat();
+    } catch {
+      return [];
+    }
+  }
+
   return Object.freeze({
-    sessionsDir, list, ensure, create, select, rename, remove, activeId, sessionTarget, recordTurn, historySummary,
+    sessionsDir, list, ensure, create, select, rename, remove, activeId, sessionTarget, recordTurn, historyTurns, historySummary,
   });
 }

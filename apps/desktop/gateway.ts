@@ -17,6 +17,7 @@ import { RUNTIME_OPS_NAMES } from "./runtime-ops-tools.ts";
 import { STAGE_PRESENT_TOOL_NAME } from "./stage-cards.ts";
 import { canYieldForRunningChildren, evaluateInlineScopeRequest } from "./self-heal.ts";
 import type { MissionWorkspacesService } from "./mission-workspaces.ts";
+import { findStandingByWorkspaceDir, type StandingTeamSummary } from "./standing-guard.ts";
 import { assertFields, type HostTool } from "./tool-definitions.ts";
 import type { WorkerWorktreesService } from "./worker-worktree.ts";
 
@@ -43,6 +44,13 @@ function grantedScopePath(value: unknown): string {
 
 export class ReviewPolicyViolation extends CompanyError {
   constructor() { super("conflict", "Independent verification required"); }
+}
+export class StandingWorkspaceConflict extends CompanyError {
+  readonly recoveryKind = "standing_workspace_conflict";
+  constructor(team: StandingTeamSummary) {
+    super("conflict", `目录「${team.workspaceDir}」已绑定常设组「${team.name}」（ID：${team.id}），不可新建小组。` +
+      `请在 assignment 的 department.reuse 填入该 ID，或由前台调用 pi.standing.route 交回原组。`);
+  }
 }
 export class BlockerReportedError extends Error {
   readonly blockerKind: "scope_request" | "dependency" | "ambiguous_spec";
@@ -329,7 +337,6 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
             ? missionWorkspaces.validateRequested(workspaceDir, store.fullAccessState().enabled)
             : workspaceDir.trim();
         }
-        for (const d of cleanMission.assignments ?? []) validateDepartment(d);
         if (validatedDir === null && missionWorkspaces) {
           const first = cleanMission.assignments?.[0]?.department;
           if (first && "reuse" in first) {
@@ -340,13 +347,24 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
             }
           }
         }
+        const assignments = cleanMission.assignments ?? [];
+        if (assignments.some(d => isObj(d?.department) && !("reuse" in d.department))) {
+          const match = findStandingByWorkspaceDir(store, missionWorkspaces, validatedDir);
+          if (match) throw new StandingWorkspaceConflict(match);
+        }
+        for (const d of assignments) validateDepartment(d);
         requestedMissionWorkspace = validatedDir;
         return end({ type: "open", project: cleanMission });
       }
-      case "department.assign":
+      case "department.assign": {
+        if (isObj(cmd.assignment?.department) && !("reuse" in cmd.assignment.department)) {
+          const match = findStandingByWorkspaceDir(store, missionWorkspaces, missionWorkspaces?.dirForMission(run.missionId));
+          if (match) throw new StandingWorkspaceConflict(match);
+        }
         validateDepartment(cmd.assignment);
         changed = true;
         return { value: store.assignDepartment(actor, cmd.assignment) };
+      }
       case "department.archive":
         return { value: store.archiveDepartment(actor, cmd.departmentId, cmd.expectedRev) };
       case "role.configure": {

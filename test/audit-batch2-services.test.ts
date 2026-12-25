@@ -20,7 +20,8 @@ import { startHost } from "../apps/desktop/host.ts";
 import { macosSayTimeoutMs, parseMacosVoices, pickMacosVoice } from "../apps/desktop/voice.ts";
 import { profile } from "./company-support.ts";
 import { archive, quote } from "./runtime-cli-fixtures.ts";
-import { api, array, callTool, chatReply, model, obj, ok, selection, server } from "./runtime-support.ts";
+import { api, array, callTool, chatReply, model, obj, ok, selection, server, type Json } from "./runtime-support.ts";
+import { currentProviderTurn } from "./scenario.ts";
 import { fixture, repo } from "./support.ts";
 import { hash, zip } from "./tools-driver-support.ts";
 import { poll } from "./tools-support.ts";
@@ -195,11 +196,10 @@ test("orchestrator/stream/commands/views：主动取消 cancelled、stream segme
   const f = fixture(t);
   let releaseAbortReq: (() => void) | undefined;
   let directRound = 0;
-  let secondDirectPrompt = "";
+  let secondDirectHistory: Json[] = [];
   const mock = await server(t, (body, res, req) => {
-    const msgs = array(body.messages).map(obj);
-    const sys = String(msgs[0]?.content ?? "");
-    const userPrompt = String(msgs[1]?.content ?? "");
+    const { messages, userIndex, text: userPrompt } = currentProviderTurn(body);
+    const sys = String(messages[0]?.content ?? "");
     if (userPrompt.includes("慢请求等待中止")) {
       req.once("close", () => { releaseAbortReq?.(); });
       // Hold open until aborted by run.abort
@@ -211,8 +211,9 @@ test("orchestrator/stream/commands/views：主动取消 cancelled、stream segme
         chatReply(res, "组长第一轮独家结论：ALPHA-99");
         return;
       }
-      secondDirectPrompt = userPrompt;
-      chatReply(res, userPrompt.includes("ALPHA-99") ? "组长记住首轮结论" : "组长失忆了");
+      secondDirectHistory = messages.slice(0, userIndex);
+      const remembered = secondDirectHistory.some(row => row.role === "assistant" && String(row.content).includes("ALPHA-99"));
+      chatReply(res, remembered ? "组长记住首轮结论" : "组长失忆了");
       return;
     }
     chatReply(res, "派司主聊回复");
@@ -264,7 +265,8 @@ test("orchestrator/stream/commands/views：主动取消 cancelled、stream segme
   }));
   const r2 = await poll(async () => ok(await call({ kind: "message.result", messageId: m2.id })).outputs[0]);
   assert.equal(r2.text, "组长记住首轮结论");
-  assert(secondDirectPrompt.includes("研究组长"));
+  assert.match(String(secondDirectHistory[0]?.content), /研究组长/);
+  assert(secondDirectHistory.some(row => row.role === "assistant" && row.content === r1.text));
 
   // segment.select recovers earlier SQLite-known segment; segment.remove blocks removing sole active segment
   const recovered = ok(await call({ kind: "segment.select", segmentId: initialSeg }));

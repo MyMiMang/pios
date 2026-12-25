@@ -13,6 +13,7 @@ import { startHost } from "../apps/desktop/host.ts";
 import { createLearning } from "../apps/desktop/learning.ts";
 import { profile } from "./company-support.ts";
 import { api, array, callTool, chatReply, model, obj, ok, selection, server } from "./runtime-support.ts";
+import { currentProviderTurn, parseProviderPrompt } from "./scenario.ts";
 import { fixture } from "./support.ts";
 import { poll } from "./tools-support.ts";
 
@@ -97,9 +98,9 @@ test("端到端免审批分页读 150 KB 大文档 + 同话题追问轮凭 segme
   let sawReadContentOnFollowup = "";
 
   const mock = await server(t, (body, res) => {
-    const msgs = array(body.messages).map(obj);
-    const userPayload = obj(JSON.parse(String(msgs[1]?.content ?? "{}")));
-    const toolResults = msgs.filter(m => m.role === "tool").map(m => obj(JSON.parse(String(m.content ?? "{}"))));
+    const { text, toolMessages } = currentProviderTurn(body);
+    const { payload: userPayload } = parseProviderPrompt(text);
+    const toolResults = toolMessages.map(m => obj(JSON.parse(String(m.content))));
     turn += 1;
 
     if (mode === "big") {

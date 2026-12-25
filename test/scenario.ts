@@ -31,16 +31,36 @@ function batch(res: ServerResponse, calls: [string, Json][], prefix = "check") {
   })) }, finish_reason: "tool_calls" }] });
   res.end("data: [DONE]\n\n");
 }
+export function currentProviderTurn(body: Json) {
+  const messages = array(body.messages).map(obj);
+  const userIndex = messages.findLastIndex(row => row.role === "user");
+  const content = messages[userIndex]?.content;
+  const text = Array.isArray(content) ? content.map(obj).find(part => part.type === "text")?.text : content;
+  assert(typeof text === "string", "Expected the latest user message to carry text");
+  return { messages, userIndex, text, toolMessages: messages.slice(userIndex + 1).filter(row => row.role === "tool") };
+}
+
+export function parseProviderPrompt(text: string) {
+  const marker = "[上下文更新]\n";
+  if (text.startsWith(marker)) {
+    const split = text.indexOf("\n\n", marker.length);
+    assert(split >= 0, "Expected a separator after the context update");
+    return { baseline: obj(JSON.parse(text.slice(marker.length, split))), payload: obj(JSON.parse(text.slice(split + 2))) };
+  }
+  const payload = obj(JSON.parse(text));
+  return { baseline: payload.contextBaseline === undefined ? undefined : obj(payload.contextBaseline), payload };
+}
+
 /** No direct domain calls in the simulated provider. It sees only the actual provider request and tool results. */
 export async function scenario(t: TestContext, opts: Scenario = {}) {
   const received: Json[] = [];
   let returned = false;
   const mock = await server(t, (body, res) => {
     received.push(body);
-    const rows = array(body.messages).map(obj);
-    const input = obj(JSON.parse(String(rows[1]!.content)));
+    const { text, toolMessages } = currentProviderTurn(body);
+    const { payload: input } = parseProviderPrompt(text);
     const tools = new Set(array(body.tools ?? []).map(v => obj(obj(v).function).name));
-    const results = rows.filter(r => r.role === "tool").map(r => JSON.parse(String(r.content)) as unknown);
+    const results = toolMessages.map(r => JSON.parse(String(r.content)) as unknown);
     if (opts.reflect && Array.isArray(input.evidence)) {
       assert.equal(tools.size, 0);
       assert.equal(results.length, 0);

@@ -143,7 +143,7 @@ test("diagnosis tool updates pending records in place and never overwrites a rev
   const work = createAsyncWork(readOnlyWork(), () => {});
   try {
     store.initializeCompany({ executive: profile("Brain"), allowedModels: pool });
-    const message = store.submitMessage({ clientId: "stage-a-diagnosis", content: "Review execution" });
+    const message = store.submitMessage({ clientId: "stage-a-diagnosis", content: "Review execution", chatLane: "brain" });
     const run = store.startRun({ kind: "chat", messageId: message.id });
     const ctx = { target: run.target, role: store.getRoleVersion(run.roleVersionId), abortSignal: new AbortController().signal } as RunContext;
     const tools = createCoordinationTools(store, work, {} as MissionWorkspacesService, {

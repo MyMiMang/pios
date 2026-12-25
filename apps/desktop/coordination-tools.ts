@@ -5,6 +5,7 @@ import { safeErrorText, schema } from "./chat-tools-format.ts";
 import { validateArguments, type Obj, type RunContext, type ToolDefinition, type ToolReply } from "../../packages/runtime/src/index.ts";
 import type { createAsyncWork } from "./async-work.ts";
 import type { MissionWorkspacesService } from "./mission-workspaces.ts";
+import { findStandingMentionedInText } from "./standing-guard.ts";
 
 const str = (maxLength: number) => ({ type: "string", minLength: 1, maxLength });
 const enumeration = (...values: string[]) => ({ type: "string", enum: values });
@@ -39,7 +40,7 @@ const definitions = [
   definition(brainSupplement, "把明确针对本话题大脑任务的补充静默转交；默认追加、不打断，仅明确改方向时用 redirect。", {
     supplement: str(5000), mode: { ...enumeration(...supplementModes), default: "append" },
   }, ["supplement"]),
-  definition("pi.standing.route", "先用 department.view 核实现有常设部门的职责与状态，再委派明确目标和验收标准。大脑独立规划与组队，不向前台回派。", {
+  definition("pi.standing.route", "前台依在岗清单和 department.view 将常设组负责的研发、修复、迭代交办原组，提供明确目标与验收标准。", {
     departmentId: str(100), title: str(120), goal: str(3000),
     hardConstraints: { type: "array", maxItems: 30, items: str(1000) },
     acceptance: { type: "array", minItems: 1, maxItems: 30, items: schema(criterion, ["id", "requirement", "check"]) },
@@ -206,10 +207,16 @@ export function createCoordinationTools(store: CompanyStore, work: ReturnType<ty
       }
       case escalation: {
         keys(args, ["goal", "reason", "context"]);
-        if ((message.chatLane ?? "front") !== "front" || escalated.has(run.id)) return denied();
         const reason = choice(args.reason, reasons);
         const goal = text(args.goal, 3000, true);
         const context = optional(args.context, 5000, true);
+        if (reason === "new_domain") {
+          const match = findStandingMentionedInText(store, workspaces, `${goal}\n${context ?? ""}`);
+          if (match) return { value: { ok: false,
+            error: `目录「${match.workspaceDir}」已绑定常设组「${match.name}」（ID：${match.id}），不能按新领域升级。请调用 pi.standing.route，传入该 departmentId 交回原组。`,
+            standingDepartment: match } };
+        }
+        if (escalated.has(run.id)) return denied();
         const brain = controls.submitMessage({ clientId: `brain-escalate-${randomUUID()}`, segmentId, chatLane: "brain",
           content: `前台请求大脑独立规划与组队（${reason}）\n目标：${goal}${context ? `\n背景：${context}` : ""}`,
           attachments: message.attachments, ...(message.importedFiles ? { importedFiles: message.importedFiles } : {}) });
@@ -248,10 +255,13 @@ export function createCoordinationTools(store: CompanyStore, work: ReturnType<ty
     }
   }
   function visible(name: string, lane?: ChatLane, role: RoleVersion["kind"] = "executive") {
+    const effLane = lane ?? "front";
     if (name === teamDispatch || name === teamStatus) return role === "head";
-    if (name === brainSupplement) return role === "executive" && lane !== "brain" && Boolean(controls.supplementBrain);
-    return role === "executive" && (name !== escalation || lane !== "brain") &&
-      (name !== "pi.standing.route" || lane !== "brain") && (name !== "pi.diagnosis.record" || lane !== "front");
+    if (role !== "executive") return false;
+    if (name === brainSupplement) return effLane === "front" && Boolean(controls.supplementBrain);
+    if (name === escalation || name === "pi.standing.route") return effLane === "front";
+    if (name === "pi.diagnosis.record") return effLane === "brain";
+    return true;
   }
   return { definitions, names, visible, invoke, finishRun: (id: RunId) => { escalated.delete(id); } };
 }

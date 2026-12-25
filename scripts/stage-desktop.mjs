@@ -10,11 +10,11 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 const desktopRuntime = join(root, "apps/desktop/src-tauri/runtime");
 const files = [
   ...["sidecar", "host", "hindsight", "commands", "coordination-commands", "coordination-tools", "learning", "evolution-reflect", "orchestrator", "dispatch", "supervisor", "stream", "tool-trace",
-    "subscription", "gateway", "tool-dispatch", "tool-definitions", "brief", "brief-policies", "chat-approvals", "chat-tools", "chat-tools-format", "context-memory", "mcp-bridge-tools", "executive-tools", "host-app-tools", "diff",
+    "subscription", "gateway", "tool-dispatch", "tool-definitions", "brief", "brief-policies", "prompt-layout", "standing-guard", "chat-approvals", "chat-tools", "chat-tools-format", "context-memory", "mcp-bridge-tools", "executive-tools", "host-app-tools", "diff",
     "routines", "voice", "ext-channels", "worker-worktree", "mission-workspaces", "repo-queue", "mission-patrol", "desktop-prefs", "assistant-mail", "assistant-vault", "vault-tools", "app-restart", "async-work",
     "async-followup", "brain-supplement", "auto-memory", "auto-distill", "memory-tools", "self-heal", "head-tools", "runtime-ops-tools", "stage-cards", "stage-sandbox"]
     .map(x => "apps/desktop/" + x + ".ts"),
-  ...["index", "catalog", "protocol", "guard", "memory-model", "failover", "policy", "read-only-bash", "settings", "session", "spin-guard", "transport", "api-request",
+  ...["index", "catalog", "protocol", "guard", "memory-model", "failover", "policy", "read-only-bash", "settings", "session", "spin-guard", "transport", "api-request", "dialog-cache",
     "api-response", "discovery", "direct", "cli-session-pool", "cli-child", "cli-egress", "cli-lifecycle", "cli-models", "cli-probe",
     "cli-process", "cli-quota", "quota-cache", "api-quota", "terminal-auth", "mcp", "acp", "antigravity", "codex", "claude-code", "opencode"]
     .map(x => "packages/runtime/src/" + x + ".ts"),
@@ -24,7 +24,7 @@ const files = [
     .map(x => "packages/tools/src/" + x + ".ts"),
   ...["index", "sanitize", "invariants", "semantic", "hindsight-adapter", "replay"].map(x => "packages/learning/src/" + x + ".ts"),
   ...["index", "skills", "skills-zip", "skills-bundle", "session-store", "workspace-config", "pi-tools", "pi-tools-guard", "mcp-hub",
-    "prompts", "stream-bridge", "session-runner"]
+    "prompts", "stream-bridge", "dialog-prefix", "session-runner"]
     .map(x => "packages/pi-adapter/src/" + x + ".ts"),
   ...["schema-v9.ts", "chat-routes.ts", "chat-directory.ts", "route-standing.ts", "diagnoses.ts", "owner-supervision.ts",
     "schema-v12.ts", "superseded.ts", "schema-v11.ts", "department-memory.ts", "schema-v8.ts", "incidents.ts", "supervision.ts", "schema-v7.ts", "permissions.ts", "schema-v6.ts", "schema-v5.ts",

@@ -45,15 +45,17 @@ test("front and brain keep separate persisted conversations and exchange only sa
     await follow("parity-brain-2", "BRAIN_SECOND_MARKER", "brain");
     await follow("parity-front-2", "FRONT_SECOND_MARKER", "front");
     assert.equal(prompts.length, 4);
-    const payload = (index: number) => {
-      const user = array(obj(JSON.parse(prompts[index]!)).messages).map(obj).findLast(m => m.role === "user");
-      return obj(JSON.parse(String(user?.content)));
-    };
-    const brain = payload(2), frontAgain = payload(3);
-    assert.match(String(brain.conversationHistory), /BRAIN_FIRST_MARKER.*answer-for-request-2/s);
-    assert.doesNotMatch(String(brain.conversationHistory), /FRONT_FIRST_MARKER|answer-for-request-1/);
-    assert.match(String(frontAgain.conversationHistory), /FRONT_FIRST_MARKER.*answer-for-request-1/s);
-    assert.doesNotMatch(String(frontAgain.conversationHistory), /BRAIN_(?:FIRST|SECOND)_MARKER/);
+    const messages = (index: number) => array(obj(JSON.parse(prompts[index]!)).messages).map(obj);
+    const brainMessages = messages(2), frontMessages = messages(3);
+    assert.deepEqual(brainMessages.slice(1, -1), [
+      { role: "user", content: "BRAIN_FIRST_MARKER" }, { role: "assistant", content: "answer-for-request-2" },
+    ]);
+    assert.deepEqual(frontMessages.slice(1, -1), [
+      { role: "user", content: "FRONT_FIRST_MARKER" }, { role: "assistant", content: "answer-for-request-1" },
+    ]);
+    const brain = obj(JSON.parse(String(brainMessages.at(-1)?.content)));
+    const frontAgain = obj(JSON.parse(String(frontMessages.at(-1)?.content)));
+    assert(!Object.hasOwn(brain, "conversationHistory") && !Object.hasOwn(frontAgain, "conversationHistory"));
     const frontContext = obj(brain.otherLaneContext), brainContext = obj(frontAgain.otherLaneContext);
     assert.equal(frontContext.lane, "front");
     assert.deepEqual(frontContext.turns, [{ question: "FRONT_FIRST_MARKER", answer: "answer-for-request-1", attachments: [] }]);
@@ -132,7 +134,11 @@ test("memory recall is bounded and best effort, changes only the user payload, a
     async () => ({ value: { ok: false, reason: "test_failed" } }));
   const historyText = handoff.text("Done.");
   sessions.recordTurn(message.segmentId, message.content, historyText, { appendJsonl: true });
-  const history = brief().prompt;
+  const replay = brief();
+  const previous = replay.priorTurns?.at(-1);
+  assert.equal(previous?.role, "assistant");
+  const history = previous!.text;
+  assert.doesNotMatch(replay.prompt, /本轮操作记录/);
   assert.match(history, /本轮操作记录/);
   assert.match(history, /pi\.edit.*src\/example\.ts.*✓/);
   assert.match(history, /pi\.bash.*npm test.*✗/);

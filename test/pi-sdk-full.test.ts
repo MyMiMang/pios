@@ -7,6 +7,7 @@ import { commandClient } from "@pios/platform";
 import { startHost } from "../apps/desktop/host.ts";
 import { profile } from "./company-support.ts";
 import { api, array, callTool, chatReply, obj, ok, selection, server } from "./runtime-support.ts";
+import { currentProviderTurn, parseProviderPrompt } from "./scenario.ts";
 import { poll } from "./tools-support.ts";
 import { fixture } from "./support.ts";
 
@@ -187,8 +188,8 @@ test("持久 Pi 会话跨轮写入 pi-sessions/*.jsonl、多话题切换与运�
       chatReply(res, "排队续作:" + userTexts.at(-1));
       return;
     }
-    const reqJson = obj(JSON.parse(String(obj(array(body.messages)[1]).content)));
-    chatReply(res, "答复:" + String(reqJson.request));
+    const { payload } = parseProviderPrompt(currentProviderTurn(body).text);
+    chatReply(res, "答复:" + String(payload.request));
   });
 
   const f = fixture(t);
@@ -217,8 +218,11 @@ test("持久 Pi 会话跨轮写入 pi-sessions/*.jsonl、多话题切换与运�
   assert.equal(existsSync(jsonlPath), true);
   const jsonl = readFileSync(jsonlPath, "utf8");
   assert(jsonl.includes("第一句问候") && jsonl.includes("第二句追问"));
-  const turn2Payload = obj(JSON.parse(String(obj(array(seenRequests[1]?.messages)[1]).content)));
-  assert(String(turn2Payload.conversationHistory ?? "").includes("第一句问候"));
+  const second = currentProviderTurn(seenRequests[1]!);
+  const history = second.messages.slice(0, second.userIndex);
+  assert(history.some(row => row.role === "user" && String(row.content).includes("第一句问候")));
+  assert(history.some(row => row.role === "assistant" && row.content === "答复:第一句问候"));
+  assert.equal(parseProviderPrompt(second.text).payload.request, "第二句追问");
 
   // 2) Multi-topic segment.list / segment.create / segment.select
   const createdSeg = ok(await call({ kind: "segment.create", title: "第二话题" }));

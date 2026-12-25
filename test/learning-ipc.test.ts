@@ -8,11 +8,12 @@ import { commandProof } from "../packages/platform/src/business.ts";
 import { binding, first } from "./company-support.ts";
 import { proposal } from "./learning-support.ts";
 import { array, callTool, obj, ok, type Json } from "./runtime-support.ts";
-import { artifact, type Scenario } from "./scenario.ts";
+import { artifact, currentProviderTurn, parseProviderPrompt, type Scenario } from "./scenario.ts";
 import { connected, poll } from "./tools-support.ts";
 
-function system(body: Json) {
-  return String(first(array(body.messages).map(obj)).content);
+function promptContext(body: Json) {
+  const { messages, text } = currentProviderTurn(body);
+  return { system: String(messages[0]?.content), ...parseProviderPrompt(text) };
 }
 function candidate(entry: MemoryView): SemanticCandidate {
   return { sourceMemoryId: entry.id, version: entry.version, content: entry.content,
@@ -37,12 +38,20 @@ test("认证主台贯穿全部 13 条 M5 命令：本地模型替身收件、真
     banks.push(namespace);
     return external;
   } });
+  let staticHead: string | undefined;
   const ask = async (content: string, ephemeral = false) => {
+    const start = provider.received.length;
     const msg = ok(await call({ kind: "message.submit", message: { clientId: content, content, ephemeral } }));
     const output = await poll(async () => ok(await call({ kind: "message.result", messageId: msg.id })).outputs[0]);
     assert.equal(output.text, "主台答复");
-    const body = first(provider.received.filter(r => obj(JSON.parse(String(obj(array(r.messages)[1]).content))).request === content));
-    return system(body);
+    const turn = first(provider.received.slice(start).map(promptContext).filter(r => r.payload.request === content));
+    assert.doesNotMatch(turn.system, /"learning"\s*:/);
+    if (!ephemeral) {
+      staticHead ??= turn.system;
+      assert.equal(turn.system, staticHead, "Learning changes must not modify the static system prompt");
+      assert(turn.baseline?.learning, "Expected the current learning baseline or context update");
+    }
+    return JSON.stringify(turn.baseline ?? {});
   };
   const initial = ok(await call({ kind: "rule.list" }));
   assert.deepEqual(initial, { rulesEpoch: 1, rules: [] });
@@ -83,9 +92,11 @@ test("认证主台贯穿全部 13 条 M5 命令：本地模型替身收件、真
   assert.equal(workers.length, 2);
   for (const request of provider.received)
     assert.doesNotMatch(JSON.stringify(request.tools ?? []), /(?:rule|memory|evolution)__/);
-  assert(!system(first(workers)).includes(returned.content));
-  assert(system(workers[1]!).includes(returned.content), "The new attempt sees only its own previous review");
-  assert(provider.received.slice(begin).filter(r => r.model === "chat").every(r => !system(r).includes(returned.content)));
+  const workerLearning = (r: Json) => JSON.stringify(obj(promptContext(r).baseline?.learning));
+  assert(!workerLearning(first(workers)).includes(returned.content));
+  assert(workerLearning(workers[1]!).includes(returned.content), "The new attempt sees only its own previous review");
+  assert(provider.received.slice(begin).filter(r => r.model === "chat")
+    .every(r => !JSON.stringify(promptContext(r).baseline ?? {}).includes(returned.content)));
   const promote = { kind: "memory.promote", id: returned.id, expectedRev: returned.rev,
     title: "通用做法", content: "成文时分开列出事实和推断" } as const;
   assert.deepEqual(await call({ ...promote, content: "请寄至abc@example.invalid" }), { ok: false, code: "denied" });

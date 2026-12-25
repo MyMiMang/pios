@@ -220,7 +220,6 @@ export function createSpinGuard() {
   }
 
   function recordReadNovelty(value: unknown): number {
-    noProgressReadStreak++;
     const chunks: string[] = [];
     collectStringLeaves(value, chunks, { nodes: 0, chars: 0 });
     let total = 0;
@@ -239,6 +238,12 @@ export function createSpinGuard() {
     for (const hash of fresh) {
       if (seenLines.size >= SPIN_LIMITS.maxSeenLines) break;
       seenLines.add(hash);
+    }
+    if (total >= 4 && dup / total < 0.5) {
+      noProgressReadStreak = 0;
+      recentReadStats.length = 0;
+    } else if (total === 0 || dup / total >= 0.5) {
+      noProgressReadStreak++;
     }
     if (total > 0) {
       if (recentReadStats.length >= SPIN_LIMITS.noveltyWindow) recentReadStats.shift();

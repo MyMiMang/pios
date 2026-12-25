@@ -238,14 +238,15 @@ test("简报按层有界；按需召回排除已注入的全量键并补长尾�
   assert(candidates.some(row => row.title === "经验 8" && row.content.length > 600));
   const role: RoleVersion = s.getRoleVersion(head.roleVersionId);
   const { system, prompt } = briefing(s, head, role, [], runtime, [], undefined, learning, undefined, { recallCandidates: candidates });
-  const data = JSON.parse(system.split("\n").at(-1)!) as { learning: LearningBrief };
-  const company = data.learning.company;
+  const data = JSON.parse(prompt) as { contextBaseline: { learning: LearningBrief }; recalledMemories: { title: string; content: string; scope: string }[] };
+  assert.doesNotMatch(system, /"learning"\s*:/);
+  const company = data.contextBaseline.learning.company;
   assert.equal(company.length, 30);
   assert.deepEqual(company.filter(row => row.kind === "verified").map(row => row.title), ["经验 8", "经验 7", "经验 6", "经验 5", "经验 4", "经验 3"]);
   assert(!company.some(row => row.title === "规则 0" || row.title === "规则 1"));
   assert(company.every(row => row.content.length <= 600));
   assert.equal(first(company).content.length, 600);
-  const recalled = (JSON.parse(prompt) as { recalledMemories: { title: string; content: string; scope: string }[] }).recalledMemories;
+  const recalled = data.recalledMemories;
   assert(recalled.every(row => !company.some(item => item.title === row.title)));
   assert(recalled.some(row => row.scope === "company" && row.title === "经验 2"));
   assert(recalled.some(row => row.scope === "department" && row.content === groupNote.content));

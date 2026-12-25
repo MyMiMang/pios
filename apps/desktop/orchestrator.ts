@@ -4,7 +4,7 @@ import {
   type ApprovalCard, type ApprovalId, type AsyncTaskView, type LearningCommand, type BrowserTarget,
   type FullAccessState, type MessageId, type RevisionRequest, type SegmentId, type ToolCapabilities,
   type ToolPolicy, type ToolSwitches, type ApprovalResponse, type MessageInput, type MissionId, type Run,
-  type DrainHandle, type RunControlResult, type RunId, ATTACHMENT_MAX_COUNT, RUN_LIMITS,
+  type DrainHandle, type RunControlResult, type RunId, ATTACHMENT_MAX_COUNT, RUN_LIMITS, isCliKind,
 } from "../../packages/contracts/src/index.ts";
 import { ImportError } from "../../packages/platform/src/index.ts";
 import { allowedTools, RuntimeError, type Runtime } from "../../packages/runtime/src/index.ts";
@@ -17,6 +17,7 @@ import { isAsyncFollowup, submitAsyncFollowup } from "./async-followup.ts";
 import { captureChatMemory, captureMissionMemory, deferMemory, distillExperienceFromEvidence } from "./auto-memory.ts";
 import { createBrainSupplements, isAttachmentPlaceholder, isBrainSupplement } from "./brain-supplement.ts";
 import { briefing } from "./brief.ts";
+import { directProjectThreadKey } from "./prompt-layout.ts";
 import type { AssistantVaultService } from "./assistant-vault.ts";
 import type { ChatApprovals } from "./chat-approvals.ts";
 import type { ChatToolsService } from "./chat-tools.ts";
@@ -292,8 +293,9 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
         recallCandidates: followup ? [] : await recallMemoryCandidates(memorySearch, r, chat, live.controller.signal, store, recallCandidateLimit),
         ...(chat && chatLane !== "brain" && role.kind === "executive" && !oneShot ? { activeBrainTask: brainSupplements.summary(chat.segmentId) } : {}),
       });
+      const cli = isCliKind(runtime.view().channels.find(c => c.id === r.modelSnapshot.provider)?.kind);
       const threadKey = ephemeral || followup ? null : chat ? chatHistoryKey(role, chat)
-        : (r.missionId ? "mission-" + r.missionId + "-" + role.roleId : null);
+        : cli ? (r.missionId ? "mission-" + r.missionId + "-" + role.roleId : null) : directProjectThreadKey(r);
       const binding = {
         run: r, companyId: store.getCompany().id, role, tools: names, oneShot, ephemeral, threadKey,
         abortSignal: live.controller.signal, assertLive: () => checkAttempt(store, r),

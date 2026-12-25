@@ -17,7 +17,7 @@ import { acquireWriter, commandClient, runtimeFiles } from "../packages/platform
 import { createRuntime } from "../packages/runtime/src/index.ts";
 import { brief, chat, first, formation, harness, pool, profile, project, start, worker } from "./company-support.ts";
 import { api, array, callTool, configure, model, obj, ok, selection, server, until } from "./runtime-support.ts";
-import { artifact } from "./scenario.ts";
+import { artifact, currentProviderTurn, parseProviderPrompt } from "./scenario.ts";
 import { fixture } from "./support.ts";
 import { poll } from "./tools-support.ts";
 
@@ -207,9 +207,9 @@ test("宿主按仓根 FIFO 排队，主台显示等待与冲突，真实终审�
   const f = fixture(t), { repo, nested } = makeRepo(f.testBase), seen: string[] = [];
   const lead = selection({ model: "lead" });
   const mocked = await server(t, async (body, res) => {
-    const rows = array(body.messages).map(obj);
-    const input = obj(JSON.parse(String(rows[1]?.content)));
-    const replies = rows.filter(row => row.role === "tool").map(row => obj(JSON.parse(String(row.content))));
+    const { text, toolMessages } = currentProviderTurn(body);
+    const { payload: input } = parseProviderPrompt(text);
+    const replies = toolMessages.map(row => obj(JSON.parse(String(row.content))));
     if (typeof input.request === "string") {
       const title = input.request, assignment = formation(`组${title}`, "project");
       assert("head" in assignment.department && gates.has(title));
@@ -344,9 +344,9 @@ async function resumeFixture(t: TestContext, before: SeedState, after: SeedState
   const f = fixture(t), { repo, nested } = makeRepo(f.testBase), seen: string[] = [];
   const lead = selection({ model: "lead" });
   const mock = await server(t, async (body, res) => {
-    const messages = array(body.messages).map(obj);
-    const input = obj(JSON.parse(String(first(messages.filter(m => m.role === "user")).content)));
-    const replies = messages.filter(m => m.role === "tool").map(m => obj(JSON.parse(String(m.content))));
+    const { text, toolMessages } = currentProviderTurn(body);
+    const { payload: input } = parseProviderPrompt(text);
+    const replies = toolMessages.map(row => obj(JSON.parse(String(row.content))));
     const title = String(input.goal), gate = gates.get(title);
     assert(gate, title);
     if (body.model === "lead") {

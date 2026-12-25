@@ -6,9 +6,9 @@ import {
   type PromptTemplate, type ResourceLoader, type Skill, type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import { InMemoryCredentialStore, type ImageContent } from "@earendil-works/pi-ai";
-import { RuntimeError, runtimeToolFeedback, type ModelContext, type Perform } from "../../runtime/src/index.ts";
+import { RuntimeError, runtimeToolFeedback, type DirectDialogCache, type ModelContext, type Perform } from "../../runtime/src/index.ts";
 import type { SessionFileTarget } from "./session-store.ts";
-import { createBridgeState, createPiStreamSimple } from "./stream-bridge.ts";
+import { createBridgeState, createPiStreamSimple, deferAcceptedDialog } from "./stream-bridge.ts";
 
 export type ActiveSessionControl = Readonly<{
   abort(): Promise<void> | void;
@@ -24,6 +24,8 @@ export type McpToolGate = (
 ) => Promise<Readonly<{ allow: boolean; reason?: string }>>;
 
 export type PiDirectPerformOptions = Readonly<{
+  dialogCache?: DirectDialogCache;
+  foldCheckpointBytes?: number;
   getSkills?: () => Skill[];
   getPrompts?: () => PromptTemplate[];
   getAgentsFiles?: (ctx: ModelContext) => Array<{ path: string; content: string }>;
@@ -44,7 +46,10 @@ function companyToolMessage(error: unknown): string | undefined {
       return "请先独立核对完整产物内容并记录审查证据，再提交验收。";
     if (error.code === "bad_request") return "工具参数不符合要求，请检查工具说明后修正。";
     if (error.code === "not_found") return "没有找到目标，请重新查询并使用当前编号。";
-    if (error.code === "conflict") return "当前状态不允许这一步，请查询最新状态和版本，调整操作顺序。";
+    if (error.code === "conflict") {
+      if ("recoveryKind" in error && error.recoveryKind === "standing_workspace_conflict") return error.message;
+      return "当前状态不允许这一步，请查询最新状态和版本，调整操作顺序。";
+    }
   }
   return undefined;
 }
@@ -114,7 +119,7 @@ export function createPiDirectPerform(options: PiDirectPerformOptions = {}): Per
       baseUrl: "http://127.0.0.1",
       apiKey: "pios-managed",
       api: "openai-completions",
-      streamSimple: createPiStreamSimple(ctx, signal, io, state),
+      streamSimple: createPiStreamSimple(ctx, signal, io, state, options),
       models: [{
         id: modelId,
         name: modelId,
@@ -242,10 +247,12 @@ export function createPiDirectPerform(options: PiDirectPerformOptions = {}): Per
       const images: ImageContent[] = io.images.map(img => ({
         type: "image", data: img.base64, mimeType: img.mediaType,
       }));
-      await session.prompt(io.prompt, {
-        expandPromptTemplates: false,
-        ...(images.length ? { images } : {}),
-      });
+      await session.prompt(io.prompt, { expandPromptTemplates: false, ...(images.length ? { images } : {}) });
+      while (!state.terminated && state.fatalError === undefined && !signal.aborted && !io.terminal()) {
+        const nudge = await io.beforeFinish?.();
+        if (!nudge) break;
+        await session.prompt(nudge, { expandPromptTemplates: false });
+      }
     } finally {
       unregister?.();
       signal.removeEventListener("abort", onAbort);
@@ -257,5 +264,6 @@ export function createPiDirectPerform(options: PiDirectPerformOptions = {}): Per
 
     if (state.fatalError !== undefined) throw state.fatalError;
     signal.throwIfAborted();
+    deferAcceptedDialog(state, io);
   };
 }

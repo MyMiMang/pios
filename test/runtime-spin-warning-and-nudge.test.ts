@@ -57,19 +57,20 @@ test("相同失败与连续失败均预警；成功进展重新计数，红牌�
   assert.throws(() => failure(6), red("tool_error_loop"));
 });
 
-test("多态重复只读第 12 次预警；继续到第 18 次红牌；写操作重置预警", () => {
+test("首次探索不计冗余；第 12 次冗余预警、第 18 次红牌；写操作重置预警", () => {
   const lines = Array.from({ length: 12 }, (_, i) => `Checklist line ${i} with ample stable content already read in this attempt`).join("\n");
   const read = (g: ReturnType<typeof createSpinGuard>, i: number) => g.after(g.before("pi.read", { path: "README.md", offset: i }), { value: lines });
   const g = createSpinGuard();
-  for (let i = 1; i < 12; i++) assert.equal(read(g, i), null);
-  warning(read(g, 12), "redundantReadStreak");
-  for (let i = 13; i < 18; i++) assert.equal(read(g, i), null);
-  assert.throws(() => read(g, 18), red("tool_spin"));
+  for (let i = 1; i < 13; i++) assert.equal(read(g, i), null);
+  warning(read(g, 13), "redundantReadStreak");
+  for (let i = 14; i < 19; i++) assert.equal(read(g, i), null);
+  assert.throws(() => read(g, 19), red("tool_spin"));
   const reset = createSpinGuard();
-  for (let i = 1; i <= 12; i++) read(reset, i);
-  reset.after(reset.before("pi.write", { path: "note.txt" }), { value: "written" });
-  for (let i = 13; i < 24; i++) assert.equal(read(reset, i), null);
-  warning(read(reset, 24), "redundantReadStreak");
+  for (let i = 1; i < 13; i++) assert.equal(read(reset, i), null);
+  warning(read(reset, 13), "redundantReadStreak");
+  assert.equal(reset.after(reset.before("pi.write", { path: "note.txt" }), { value: "written" }), null);
+  for (let i = 14; i < 25; i++) assert.equal(read(reset, i), null);
+  warning(read(reset, 25), "redundantReadStreak");
 });
 
 async function directTurn(t: TestContext, role: "specialist" | "head" | "executive" | "chat", names: readonly string[],

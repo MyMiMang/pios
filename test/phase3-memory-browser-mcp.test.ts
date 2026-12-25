@@ -8,9 +8,9 @@ import { createLearning } from "../apps/desktop/learning.ts";
 import { createRunMemorySearch } from "../apps/desktop/memory-tools.ts";
 import { toolDispatcher } from "../apps/desktop/tool-dispatch.ts";
 import { challenge, type BrowserEngine, type BrowserFrame } from "../packages/tools/src/index.ts";
-import { first, harness, profile, project, rejects } from "./company-support.ts";
+import { harness, profile, project, rejects } from "./company-support.ts";
 import { array, callTool, chatReply, event, obj, ok, selection, server, type Json } from "./runtime-support.ts";
-import { artifact, type Scenario } from "./scenario.ts";
+import { artifact, currentProviderTurn, parseProviderPrompt, type Scenario } from "./scenario.ts";
 import { connected, lab, poll } from "./tools-support.ts";
 
 const rememberName = "pi.memory_remember", recallName = "pi.memory_recall";
@@ -20,9 +20,8 @@ const groupRule = "整理成品时核实数据并附银杏校核清单", company
 const port = "http://127.0.0.1:19997";
 
 function request(body: Json) {
-  const messages = array(body.messages).map(obj);
-  const user = first(messages.filter(message => message.role === "user"));
-  return { system: String(messages[0]?.content), payload: obj(JSON.parse(String(user.content))),
+  const { messages, text } = currentProviderTurn(body);
+  return { system: String(messages[0]?.content), ...parseProviderPrompt(text),
     tools: array(body.tools ?? []).map(tool => String(obj(obj(tool).function).name)) };
 }
 function advertises({ tools }: ReturnType<typeof request>, name: string) { return tools.includes(name.replaceAll(".", "__")); }
@@ -147,10 +146,13 @@ test("对话及结项自动沉淀；小组工具、任务期召回、私有 MCP 
   assert.deepEqual(nativeCalls, [echo]);
   const projectTurns = turns.filter(turn => turn.payload.goal === title);
   const projectTurn = projectTurns.find(turn => !turn.payload.assignment);
-  assert(projectTurn?.system.includes(companyRule), "项目轮系统简报缺少公司规矩");
+  assert(projectTurn, "未捕获项目轮");
+  assert(array(obj(projectTurn.baseline?.learning).company).map(obj)
+    .some(memory => memory.content === companyRule), "项目轮上下文基线缺少公司规矩");
+  assert(!projectTurn.system.includes(companyRule), "动态公司规矩不应进入静态系统头部");
   for (const turn of projectTurns) {
     const recalled = array(turn.payload.recalledMemories ?? []).map(obj);
-    assert(!recalled.some(memory => String(memory.content).includes(companyRule)), "不应重复召回已注入系统简报的公司规矩");
+    assert(!recalled.some(memory => String(memory.content).includes(companyRule)), "不应重复召回已注入上下文基线的公司规矩");
   }
   const groupTurn = projectTurns.find(turn => turn.payload.assignment && turn.system.includes("银杏组长"));
   assert(groupTurn, "未捕获银杏组任务轮");
