@@ -2,6 +2,7 @@ import { CompanyError, type CompanyStore } from "../../packages/company/src/inde
 import type { MissionId, MissionTree, Run, RunId, RunPhase } from "../../packages/contracts/src/index.ts";
 import { RuntimeError } from "../../packages/runtime/src/index.ts";
 import { ToolError } from "../../packages/tools/src/index.ts";
+import type { buildContextDiagnosticsDetail } from "./context-handoff.ts";
 import { incidentInbox, ready } from "./dispatch.ts";
 import { BlockerReportedError, type ActiveAttempt } from "./gateway.ts";
 import { redactTraceText } from "./tool-trace.ts";
@@ -21,7 +22,7 @@ function stallLimitMs(r: Run, phase: RunPhase): number {
 function failureKey(error: unknown): string {
   if (error instanceof RuntimeError) return error.reason;
   if (error instanceof ToolError) return "tools." + error.code;
-  if (error instanceof CompanyError) return "domain." + error.code;
+  if (error instanceof CompanyError) return error.code === "circuit_open" ? error.code : "domain." + error.code;
   return "unexpected_host_failure";
 }
 
@@ -139,7 +140,8 @@ export function createSupervisor(store: CompanyStore, pause: (id: MissionId, epo
     if (!healed) schedule(r.missionId, afterQuestion);
   }
 
-  function fail(r: Run, options: { pending?: number; cancelled?: boolean; stalled?: boolean; budgetExceeded?: boolean; error?: unknown }) {
+  function fail(r: Run, options: { pending?: number; cancelled?: boolean; stalled?: boolean; budgetExceeded?: boolean; error?: unknown;
+    contextDiagnostics?: ReturnType<typeof buildContextDiagnosticsDetail>["detail"]; fallbackCheckpoint?: Readonly<Record<string, string>> }) {
     sleepCredits.delete(r.id);
     const current = store.getRun(r.id);
     if (current.state !== "running" && current.state !== "waiting_approval") return;
@@ -192,8 +194,11 @@ export function createSupervisor(store: CompanyStore, pause: (id: MissionId, epo
       scheduleAfterFailure(r, key, detail);
       return;
     }
-    const reason = safeFailureReason(options.error);
-    const detail = reason ? { detail: { reason } } : {};
+    const overflow = key === "context_too_long";
+    if (overflow && r.target.kind === "task" && current.state === "running" && current.checkpoint?.kind !== "handoff" && options.fallbackCheckpoint)
+      store.saveCheckpoint(r.id, options.fallbackCheckpoint);
+    const reason = overflow ? "上下文已满，本次尝试已停止。" : safeFailureReason(options.error);
+    const detail = overflow && options.contextDiagnostics ? { detail: options.contextDiagnostics } : reason ? { detail: { reason } } : {};
     activeDurations.delete(r.id);
     store.failRun(r.id, key, r.missionId === null ? undefined : options.stalled ? { kind: "stalled", severity: "error", ...detail } :
       /(?:^|[._])timeout$/.test(key) ? { kind: "timeout", severity: "error", ...detail } :

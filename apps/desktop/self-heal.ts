@@ -1,7 +1,8 @@
 import { CompanyError, type CompanyStore } from "../../packages/company/src/index.ts";
-import type { CompanyEventEnvelope, IncidentRecord, MissionId, MissionTree, Run, RunId, Task, TaskId } from "../../packages/contracts/src/index.ts";
+import type { CompanyEventEnvelope, ContextBudgetSnapshot, IncidentRecord, MissionId, MissionTree, Run, RunId, Task, TaskId } from "../../packages/contracts/src/index.ts";
 import { assertCleanSyntax, assertNamesAllowed, partitionNonGitScopes, type ScopeConflict } from "../../packages/platform/src/index.ts";
 
+import { buildHandoffNudge, resolveContinuationContext } from "./context-handoff.ts";
 import { blockedTaskIds, isTransientFailure, ready } from "./dispatch.ts";
 import type { WorktreeWip } from "./worker-worktree.ts";
 
@@ -164,7 +165,8 @@ export function createSelfHealController(store: CompanyStore, scheduleRoot: (id:
       timers.delete(run.id);
       try {
         if (disposed || !current()) return;
-        const reason = `自动续跑：上次执行失败（${failureKey}）`;
+        const reason = failureKey === "context_too_long" ? "上次上下文已满；从已保存的交接或现场继续，不重放旧对话。"
+          : `自动续跑：上次执行失败（${failureKey}）`;
         if (target.kind === "task") store.systemSelfHealRequeueTask(target.taskId, run.id, failureKey, reason, limit);
         else store.systemSelfHealClosureRetry(missionId, run.id, failureKey, reason, limit, options.unmergedWorktreeTaskIds?.(missionId));
         scheduleRoot(missionId);
@@ -188,6 +190,12 @@ export function createSelfHealController(store: CompanyStore, scheduleRoot: (id:
     if (!prev || !missionEvents(store, run.missionId, tree.cursor).some(e =>
       (e.kind === "run.self_heal_scheduled" || e.kind === "mission.closure_retried") && e.payload.targetId === targetId &&
       e.payload.by === "system" && e.payload.epoch === run.missionEpoch && e.payload.rev === run.targetRev && e.payload.runId === prev.id)) return null;
+    const saved = resolveContinuationContext(store, run, options.worktrees, tree);
+    if (saved) {
+      const branch = target.kind === "task" ? options.worktrees?.forTask?.(target.taskId)?.branch : null;
+      return `自动续跑（${prev.failureKey ?? "handoff"}）：干净会话续接，从 nextStep 继续，不要重做。仍需拆分时调用 task.report_blocker。` +
+        `${branch ? `沿用分支 ${branch}。` : ""}worktree 只读快照与交接状态：${JSON.stringify(saved)}`;
+    }
     const parent = target.kind === "mission" ? null : target.taskId;
     const passed = tree.tasks.filter(t => t.parentTaskId === parent && t.state === "passed").slice(0, 24);
     const drafts = tree.artifacts.filter(a => a.runId === prev.id && a.kind === "draft").slice(0, 24);
@@ -278,7 +286,9 @@ export function createOrchestratorSelfHeal(store: CompanyStore, scheduleRoot: (i
         .filter(d => d.dependent === target.taskId).map(d => d.prerequisite) : [];
     },
     beforeAccept(run: Run, gateway: { wouldMissDelivery(hasSupplement?: boolean): boolean;
-      pendingUnmerged(): readonly { taskId: TaskId; branch: string }[] }, hasSupplement: boolean) {
+      pendingUnmerged(): readonly { taskId: TaskId; branch: string }[] }, hasSupplement: boolean, state?: { terminal: boolean; budget: ContextBudgetSnapshot; handoffRequired: boolean }) {
+      if (state?.terminal) return null;
+      if (state?.handoffRequired) return { nudge: buildHandoffNudge(state.budget) };
       if (!gateway.wouldMissDelivery(hasSupplement)) return null;
       const nudge = buildClosureNudge(store, run, { unmergedWorktrees: gateway.pendingUnmerged() });
       return nudge ? { nudge } : null;
