@@ -24,6 +24,8 @@ import type { MissionWorkspacesService } from "./mission-workspaces.ts";
 import type { CompanyOrchestrator } from "./orchestrator.ts";
 import type { RepoQueueService } from "./repo-queue.ts";
 import type { RoutinesService } from "./routines.ts";
+import { STAGE_CARD_ID, type StageCardsService } from "./stage-cards.ts";
+import type { createStageSandbox } from "./stage-sandbox.ts";
 import type { VoiceService } from "./voice.ts";
 import type { WorkerWorktreesService } from "./worker-worktree.ts";
 
@@ -43,6 +45,8 @@ export type PiCommandServices = Readonly<{
   asyncWork?: AsyncWorkService;
   worktrees?: WorkerWorktreesService;
   repoQueue?: RepoQueueService;
+  stageCards: StageCardsService;
+  stageSandbox: ReturnType<typeof createStageSandbox>;
 }>;
 
 const apiFields = "channelKind endpoint channelId? accountId? secret? anonymous? proxyId? confirmEndpointChange?";
@@ -107,6 +111,7 @@ const fields: Readonly<Record<BusinessCommand["kind"], string>> = {
   "browser.frame": "runId missionId expectedEpoch",
   "artifact.revise.request": "id clientId instruction",
   "events.after": "cursor limit? waitMs?", "stream.after": "cursor limit? waitMs? bootId?",
+  "stage.cards.list": "segmentId? missionId? limit?", "stage.cards.remove": "cardId", "stage.card.sandbox": "cardId theme?",
   "channel.models.discover": apiFields, "channel.test": apiFields + " modelId?",
   "channel.remove": "channelId expectedRevision",
   "channel.update": "expectedRevision channelId channel confirmEndpointChange? accountUpdates?",
@@ -156,7 +161,8 @@ function decode(value: unknown): BusinessCommand {
       ((k === "check" || k === "takenOver" || k === "enabled" || k === "overwrite" || k === "autoTransform") && typeof v !== "boolean") ||
       (/^(id|.*Id|channel|name|note|content|text|prompt|dataBase64|audioBase64|mediaType|decision|title)$/.test(k) &&
         !channelObject && typeof v !== "string") ||
-      (k === "path" && typeof v !== "string") ||
+      (k === "path" && typeof v !== "string") || (k === "cardId" && (typeof v !== "string" || !STAGE_CARD_ID.test(v))) ||
+      (k === "theme" && v !== "dark" && v !== "light") ||
       (k === "bootId" && (typeof v !== "string" || !/^[0-9a-f]{64}$/.test(v))) ||
       (/^(expected.*|cursor|limit|waitMs|offsetBytes|maxBytes|totalBytes|maxFrames)$/.test(k) && !Number.isSafeInteger(v)))
       throw new CompanyError("bad_request", "Malformed command");
@@ -388,6 +394,9 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
         () => store.getEventsAfter(c.cursor, c.limit), page => page.events.length > 0);
       case "stream.after": return wait(c.waitMs, signal, host.onFrame,
         () => host.streamAfter(c.cursor, c.limit, c.bootId), page => page.frames.length > 0 || page.gap);
+      case "stage.cards.list": return pi.stageCards.list(c);
+      case "stage.cards.remove": return pi.stageCards.remove(c.cardId);
+      case "stage.card.sandbox": return pi.stageSandbox.issue(pi.stageCards.get(c.cardId), c.theme);
       case "tools.policy.get": return store.toolsPolicy();
       case "tools.policy.set": return host.setToolsPolicy(c.expectedRev, c.patch);
       case "scene.list": return host.scenes();

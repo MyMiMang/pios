@@ -25,6 +25,7 @@ import {
 } from "./demo-runtime.ts";
 import { ConsoleApiError } from "./ipc-errors.ts";
 import { refreshDemoRuntimeQuota } from "./demo-quota.ts";
+import { createDemoStageCardsTransport } from "./demo-stage-cards.ts";
 import { createDemoToolsAdmin } from "./demo-tools-admin.ts";
 import type {
   ChannelUpdateChange, ConsoleProjection, ConsoleTransport, GrowthLearning, HireInput, SpecialistScene, TakeoverState,
@@ -71,6 +72,7 @@ export function createDemoTransport(
     get: () => state, set: next => { state = next; }, nextId,
   });
   const coordinationSim = createDemoCoordination({ get: () => state });
+  const stageCardsSim = createDemoStageCardsTransport();
 
   function collectInUseChannels(): Set<string> {
     const used = new Set<string>();
@@ -119,6 +121,7 @@ export function createDemoTransport(
     pi: piExtrasSim,
     phase3: phase3Sim,
     coordination: coordinationSim,
+    stageCards: stageCardsSim,
     async load() { return state; },
     async approvalAuditPage(cursor) {
       const watermark = state.snapshot.cursor;
@@ -546,6 +549,7 @@ export function createDemoTransport(
       piExtrasSim.reset();
       phase3Sim.reset();
       coordinationSim.reset();
+      stageCardsSim.reset();
       ctx.cancelledTaskStates.clear();
       hindsightSim.reset();
       desktopSim = newDesktop();

@@ -2,7 +2,8 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState, type PointerEvent
 import type {
   ApprovalId, ArtifactId, ArtifactSummary, BrowserLiveFrame, BrowserTarget, DepartmentId,
   DepartmentWorkspaceEntry, ImportedFileSummary, IncidentId, MissionId, ModelPick, ProxyProfile,
-  RoleId, RunId, TaskId, WorktreeDiffView, WorktreeMergeView, WorktreeRollbackView, WorktreeSummary,
+  RoleId, RunId, StageCard, StageCardSandboxView, TaskId, WorktreeDiffView, WorktreeMergeView,
+  WorktreeRollbackView, WorktreeSummary,
 } from "@pios/contracts";
 import type { ChannelOption } from "../api/catalog.ts";
 import { buildOrganizationCockpitSummary } from "../api/cockpit-format.ts";
@@ -31,8 +32,10 @@ import { StageMediaTab } from "./StageMediaTab.tsx";
 import { StageSceneTab } from "./StageSceneTab.tsx";
 
 const WorktreeGitPanel = lazy(() => import("./WorktreeGitPanel.tsx").then(m => ({ default: m.WorktreeGitPanel })));
+const StageCustomCardTab = lazy(() => import("./StageCustomCardTab.tsx").then(m => ({ default: m.StageCustomCardTab })));
 const NOOP_RETRY = async () => false;
 const NOOP_RESOLVE = async () => false;
+const NOOP_FEEDBACK = async () => false;
 
 export type InspectorTabId = StageTabId;
 
@@ -64,6 +67,11 @@ interface OrcaInspectorProps {
   readonly onToggleStageExpanded?: (() => void) | undefined;
   readonly onCloseInspector?: (() => void) | undefined;
   readonly docActions?: StageDocumentActions | undefined;
+  readonly stageCards?: readonly StageCard[] | undefined;
+  readonly resolvedTheme?: "dark" | "light" | undefined;
+  readonly onOpenCustomCard?: ((cardId: string) => void) | undefined;
+  readonly onRemoveStageCard?: ((cardId: string) => Promise<boolean>) | undefined;
+  readonly onRequestStageSandbox?: ((cardId: string, theme: "dark" | "light", forceRefresh?: boolean) => Promise<StageCardSandboxView | null>) | undefined;
   readonly isDemo: boolean;
   readonly fullAccessEnabled: boolean;
   readonly data: ConsoleProjection;
@@ -120,7 +128,8 @@ export function OrcaInspector({
   open, isNarrow = false, sidebarOpen = true, viewportWidth, activeTab, dynamicTabs = [], stageWidthPx = DEFAULT_STAGE_WIDTH,
   stageExpanded = false, focusSeq = 0, approvalAuditPage, onChangeTab, onCloseStageTab,
   onSelectGalleryIndex, onResizeStageWidth, onResetStageWidth, onToggleStageExpanded,
-  onCloseInspector, docActions, isDemo, fullAccessEnabled, data, channels, desktop, piSession,
+  onCloseInspector, docActions, stageCards = [], resolvedTheme = "dark", onOpenCustomCard,
+  onRemoveStageCard, onRequestStageSandbox, isDemo, fullAccessEnabled, data, channels, desktop, piSession,
   workbenchTab, selectedRoleId, focusBrowserRoleId = null, frontModel, brainModel,
   chatRoutesReady = true, chatRoutesBusy = false, workspaceDir, departmentWorkspaces = {},
   deptWorkspaceBusyId = null, escalationBusyId = null, browserBusyRunId, browserReleaseNotice,
@@ -294,7 +303,8 @@ export function OrcaInspector({
         {activeTab === "files" && (
           <>
             <StageFilesList
-              artifacts={data.artifacts} importedFiles={data.importedFiles}
+              stageCards={stageCards} artifacts={data.artifacts} importedFiles={data.importedFiles}
+              onOpenCustomCard={onOpenCustomCard} onRemoveStageCard={onRemoveStageCard}
               onOpenArtifactSplit={onOpenArtifactSplit} onOpenImportSplit={onOpenImportSplit}
               onOpenAllFiles={onOpenAllFiles} onArtifactContextMenu={onArtifactContextMenu}
               onImportContextMenu={onImportContextMenu}
@@ -359,9 +369,19 @@ export function OrcaInspector({
         )}
 
         {activeDynamicTab && activeDynamicTab.kind === "custom" && (
-          <div className="orca-stage-empty" data-stage-custom-card={activeDynamicTab.cardId}>
-            <div className="orca-stage-empty-title">{activeDynamicTab.title}</div>
-          </div>
+          <Suspense fallback={<div className="notice-box">正在加载工作台视图…</div>}>
+            <StageCustomCardTab
+              key={activeDynamicTab.cardId}
+              card={stageCards.find(c => c.id === activeDynamicTab.cardId) ?? null}
+              isDemo={isDemo}
+              resolvedTheme={resolvedTheme}
+              onSendFeedback={docActions?.onSendFeedback ?? NOOP_FEEDBACK}
+              feedbackDisabled={docActions?.feedbackDisabled}
+              feedbackDisabledReason={docActions?.feedbackDisabledReason}
+              onRequestSandbox={onRequestStageSandbox}
+              onRemoveCard={onRemoveStageCard}
+            />
+          </Suspense>
         )}
       </div>
     </aside>

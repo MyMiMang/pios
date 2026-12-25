@@ -1,9 +1,9 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ArtifactId, MissionId, ModelPick, RoleId } from "@pios/contracts";
 import { formatFullModelDisplay } from "./api/catalog.ts";
 import { resolveMissionArtifactId } from "./api/mission-artifacts.ts";
 import {
-  makeArtifactStageTab, makeGalleryStageTab, makeImportStageTab, makeVideoStageTab,
+  makeArtifactStageTab, makeCustomStageTab, makeGalleryStageTab, makeImportStageTab, makeVideoStageTab,
   type StageMediaOpenRequest,
 } from "./api/stage-tabs.ts";
 import { countOwnerEscalatedIncidents } from "./api/supervision-types.ts";
@@ -91,6 +91,40 @@ export function App() {
     if (req.kind === "video") ws.openStageTab(makeVideoStageTab(req.ref, req.url));
     else ws.openStageTab(makeGalleryStageTab(req));
   }, [ws.openStageTab]);
+
+  const isWideTabRef = useRef(ws.isWideTab);
+  isWideTabRef.current = ws.isWideTab;
+  const lastHandledCardSeqRef = useRef(0);
+
+  useEffect(() => {
+    const pushed = app.stageCards.lastPushed;
+    if (!pushed || pushed.seq === lastHandledCardSeqRef.current) return;
+    lastHandledCardSeqRef.current = pushed.seq;
+    const { card } = pushed;
+    if (isWideTabRef.current) {
+      app.showToast(`${card.roleTitle} 推送了工作台视图「${card.title}」`);
+    } else if (card.focus !== false) {
+      ws.openStageTab(makeCustomStageTab(card.id, card.title));
+    }
+  }, [app.stageCards.lastPushed, app.showToast, ws.openStageTab]);
+
+  useEffect(() => {
+    ws.syncCustomStageTitles(app.stageCards.cards);
+    if (app.stageCards.hydrated) {
+      ws.pruneCustomStageTabs(new Set(app.stageCards.cards.map(c => c.id)));
+    }
+  }, [app.stageCards.cards, app.stageCards.hydrated, ws.syncCustomStageTitles, ws.pruneCustomStageTabs]);
+
+  const handleOpenCustomCard = useCallback((cardId: string) => {
+    const title = app.stageCards.cards.find(c => c.id === cardId)?.title;
+    ws.openStageTab(makeCustomStageTab(cardId, title));
+  }, [app.stageCards.cards, ws.openStageTab]);
+
+  const handleRemoveStageCard = useCallback(async (cardId: string): Promise<boolean> => {
+    const ok = await app.stageCards.removeCard(cardId);
+    if (ok) ws.closeStageTab(`card:${cardId}`);
+    return ok;
+  }, [app.stageCards.removeCard, ws.closeStageTab]);
 
   const handleOpenBrowserTakeover = useCallback((roleId: RoleId) => {
     app.setSelectedRoleId(roleId);
@@ -440,6 +474,9 @@ export function App() {
                     onSelectGalleryIndex={ws.setGalleryIndex} onResizeStageWidth={ws.setStageWidth}
                     onResetStageWidth={ws.resetStageWidth} onToggleStageExpanded={ws.toggleStageExpanded}
                     onCloseInspector={() => ws.setInspectorOpen(false)}
+                    stageCards={app.stageCards.cards} resolvedTheme={app.resolvedTheme}
+                    onOpenCustomCard={handleOpenCustomCard} onRemoveStageCard={handleRemoveStageCard}
+                    onRequestStageSandbox={app.stageCards.loadSandboxUrl}
                     docActions={{
                       showDiff: app.fileShowDiff, busyKey: app.toolsAdmin.busyKey,
                       onSelectArtifact: handleOpenArtifactSplit,

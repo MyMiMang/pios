@@ -11,6 +11,7 @@ import type { PiFeaturesCommand, PiFeaturesReplies } from "./pi-features.ts";
 import type { Phase3Command, Phase3Replies } from "./phase3.ts";
 import type { AssistantVaultCommand, AssistantVaultReplies } from "./vault.ts";
 import type { CompanyCommand } from "./commands.ts";
+import type { StageCardCommand, StageCardFrame, StageCardReplies } from "./stage-cards.ts";
 import type { ModelRouteSnapshot, Run } from "./work.ts";
 import type { MessageId, MissionId, RoleId, RunId, SegmentId } from "./organization.ts";
 
@@ -166,7 +167,9 @@ export type RuntimeCommand = SettingsChange | DiscoveryCommand | CliCommand | Re
   | { kind: "stream.after"; cursor: number; limit?: number; waitMs?: number; bootId?: string }
   | { kind: "message.result"; messageId: MessageId }
 >;
-export type BusinessCommand = CompanyCommand | RuntimeCommand | ToolsCommand | LearningCommand | HindsightCommand | PermissionsCommand | ToolsAdminCommand | DesktopCommand | DesktopFilesCommand | DesktopPrefsCommand | PiFeaturesCommand | Phase3Command | AssistantVaultCommand | CoordinationCommand;
+export type BusinessCommand = CompanyCommand | RuntimeCommand | ToolsCommand | LearningCommand | HindsightCommand | PermissionsCommand
+  | ToolsAdminCommand | DesktopCommand | DesktopFilesCommand | DesktopPrefsCommand | PiFeaturesCommand | Phase3Command
+  | AssistantVaultCommand | CoordinationCommand | StageCardCommand;
 export const BUSINESS_PATH = PRODUCT_MANIFEST.commandPath;
 export type FastState = Readonly<{
   requested: boolean; dispatched: boolean; observed: "fast" | "standard" | "unconfirmed";
@@ -199,7 +202,7 @@ export type ToolTraceFrame = Readonly<{
   callId: string; tool: string; argsSummary: string; status: "running" | "ok" | "error";
   readonly outputPreview?: string; readonly durationMs?: number; text: "";
 }>;
-export type StreamFrame = RunFrame | ToolTraceFrame | WorkFrame | Readonly<{
+export type StreamFrame = RunFrame | ToolTraceFrame | WorkFrame | StageCardFrame | Readonly<{
   seq: number; kind: "runtime.changed"; channel: string;
   runId: null; attempt: 0; missionId: null; messageId: null; text: "";
 }> | Readonly<{
@@ -258,5 +261,6 @@ export type BusinessReplies = {
   "message.result": MessageResult;
   "stream.after": StreamPage;
 } & Record<SettingsChange["kind"], LiveRuntimeView> & Record<Exclude<CliCommand["kind"], "cli.probe">, CliStatus>
-  & ToolsReplies & LearningReplies & HindsightReplies & PermissionsReplies & ToolsAdminReplies & DesktopReplies & DesktopFilesReplies & DesktopPrefsReplies & PiFeaturesReplies & Phase3Replies & AssistantVaultReplies & CoordinationReplies;
+  & ToolsReplies & LearningReplies & HindsightReplies & PermissionsReplies & ToolsAdminReplies & DesktopReplies & DesktopFilesReplies
+  & DesktopPrefsReplies & PiFeaturesReplies & Phase3Replies & AssistantVaultReplies & CoordinationReplies & StageCardReplies;
 export type BusinessReply<T extends BusinessCommand> = BusinessReplies[T["kind"]];

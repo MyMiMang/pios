@@ -35,6 +35,7 @@ import type { HostTool } from "./tool-definitions.ts";
 import { createSpecialistVaultTools, invokeVaultTool, VAULT_TOOL_DEFINITIONS, VAULT_TOOL_NAMES } from "./vault-tools.ts";
 import { RUNTIME_OPS_DEFINITIONS, RUNTIME_OPS_NAMES, type RuntimeOpsService } from "./runtime-ops-tools.ts";
 import type { WorkerWorktreesService } from "./worker-worktree.ts";
+import { STAGE_PRESENT_TOOL_DEFINITION, STAGE_PRESENT_TOOL_NAME, type StageCardsService } from "./stage-cards.ts";
 
 type LearningService = ReturnType<typeof createLearning>;
 
@@ -71,6 +72,7 @@ export function createChatTools(
   piMcp?: PiMcpHub,
   runtimeOps?: RuntimeOpsService,
   repoQueue?: RepoQueueService,
+  stageCards?: StageCardsService,
 ): ChatToolsService {
   const wsTools = createPiWorkspaceTools();
   const wsMap = new Map<string, PiWorkspaceToolSpec>(wsTools.map(t => [t.name, t]));
@@ -140,6 +142,7 @@ export function createChatTools(
     ...(piMcp ? MCP_CHAT_DEFINITIONS : []),
     ...(vault ? VAULT_TOOL_DEFINITIONS : []),
     ...(appRestart?.available ? [APP_RESTART_TOOL_DEFINITION] : []),
+    ...(stageCards ? [STAGE_PRESENT_TOOL_DEFINITION] : []),
   ]);
   const chatToolNames = new Set(allChatDefinitions.map(d => d.name));
   const enabledMcp = () => piMcp?.list().some(server => server.enabled) ?? false;
@@ -153,6 +156,7 @@ export function createChatTools(
     const hasMailbox = vault?.hasMailbox() ?? false;
     const hasMcp = enabledMcp(), roleKind = options?.roleKind ?? "executive";
     return Object.freeze(allChatDefinitions.filter(d => {
+      if (d.name === STAGE_PRESENT_TOOL_NAME) return options?.targetKind !== "task";
       if (options?.targetKind === "task") return roleKind === "head" && HEAD_TOOL_NAMES.has(d.name);
       if (RUNTIME_OPS_NAMES.has(d.name)) return roleKind === "executive";
       if (options?.mission || options?.targetKind === "mission") return false;
@@ -192,6 +196,8 @@ export function createChatTools(
     })),
     ...(process.platform === "darwin" ? [createSpecialistHostAppTool(() => store.toolsPolicy().hostControl)] : []),
     ...(vault ? createSpecialistVaultTools(vault) : []),
+    ...(stageCards ? [{ ...STAGE_PRESENT_TOOL_DEFINITION, authorization: "read" as const,
+      async execute(ctx: RunContext, args: Readonly<Obj>) { return stageCards.present(ctx, args); } }] : []),
   ]);
 
   async function requireApproval(run: Run, tool: string, args: Obj, signal: AbortSignal): Promise<boolean> {
@@ -224,6 +230,9 @@ export function createChatTools(
 
   async function dispatchChatTool(ctx: RunContext, run: Run, name: string, args: Obj, fixedProxy: string | null,
     invalidate: ((card: ApprovalCard) => void) | undefined, assertLive: () => void): Promise<ToolReply> {
+    if (name === STAGE_PRESENT_TOOL_NAME && stageCards && (ctx.target.kind === "chat" ||
+      (ctx.role.kind === "executive" ? ctx.target.kind === "mission" : ctx.target.kind === "task")))
+      return { value: stageCards.present(ctx, args) };
     if (RUNTIME_OPS_NAMES.has(name)) {
       if (ctx.role.kind !== "executive" || !runtimeOps || (ctx.target.kind !== "chat" && ctx.target.kind !== "mission"))
         throw new CompanyError("denied", "Runtime tools require executive scope");

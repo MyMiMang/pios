@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import type { CliChannelKind, CompanyEventEnvelope, Identity, ToolTraceFrame, WorkFrame } from "@pios/contracts";
+import type {
+  CliChannelKind, CompanyEventEnvelope, Identity, StageCardFrame, StreamFrame, ToolTraceFrame, WorkFrame,
+} from "@pios/contracts";
 import { isConsoleApiError } from "../api/ipc-errors.ts";
 import type { ConsoleTransport, StreamDraft } from "../api/types.ts";
 
@@ -34,6 +36,52 @@ interface HostLiveSyncParams {
   readonly onChatApproval?: () => Promise<void>;
   readonly onToolTrace?: (frame: ToolTraceFrame) => void;
   readonly onWorkProgress?: (frame: WorkFrame) => void;
+  readonly onStageCard?: (frame: StageCardFrame) => void;
+}
+
+export function applyDraftStreamFrame(
+  drafts: Map<string, StreamDraft>,
+  frame: StreamFrame,
+): "started" | "delta" | "settled" | null {
+  if (frame.kind !== "started" && frame.kind !== "delta" && frame.kind !== "settled") return null;
+  const key = `${frame.runId}:${frame.attempt}`;
+  if (frame.kind === "started") {
+    drafts.set(key, {
+      key,
+      runId: frame.runId,
+      attempt: frame.attempt,
+      messageId: frame.messageId,
+      missionId: frame.missionId,
+      ...(frame.roleId ? { roleId: frame.roleId } : {}),
+      ...(frame.roleTitle ? { roleTitle: frame.roleTitle } : {}),
+      ...(frame.segmentId !== undefined ? { segmentId: frame.segmentId } : {}),
+      ...(frame.chatLane ? { chatLane: frame.chatLane } : {}),
+      text: "",
+    });
+    return "started";
+  }
+  if (frame.kind === "delta") {
+    const prev = drafts.get(key);
+    const roleId = frame.roleId ?? prev?.roleId;
+    const roleTitle = frame.roleTitle ?? prev?.roleTitle;
+    const segmentId = frame.segmentId !== undefined ? frame.segmentId : prev?.segmentId;
+    const chatLane = frame.chatLane ?? prev?.chatLane;
+    drafts.set(key, {
+      key,
+      runId: frame.runId,
+      attempt: frame.attempt,
+      messageId: frame.messageId ?? prev?.messageId ?? null,
+      missionId: frame.missionId ?? prev?.missionId ?? null,
+      ...(roleId ? { roleId } : {}),
+      ...(roleTitle ? { roleTitle } : {}),
+      ...(segmentId !== undefined ? { segmentId } : {}),
+      ...(chatLane ? { chatLane } : {}),
+      text: (prev?.text ?? "") + frame.text,
+    });
+    return "delta";
+  }
+  drafts.delete(key);
+  return "settled";
 }
 
 const LONG_POLL_MS = 4000;
@@ -77,6 +125,7 @@ export function useHostLiveSync({
   onChatApproval,
   onToolTrace,
   onWorkProgress,
+  onStageCard,
 }: HostLiveSyncParams): readonly StreamDraft[] {
   const [streams, setStreams] = useState<readonly StreamDraft[]>([]);
   const reconcileRef = useRef(onReconcile);
@@ -98,6 +147,8 @@ export function useHostLiveSync({
   toolTraceRef.current = onToolTrace;
   const workProgressRef = useRef(onWorkProgress);
   workProgressRef.current = onWorkProgress;
+  const stageCardRef = useRef(onStageCard);
+  stageCardRef.current = onStageCard;
   const heartbeatRefreshRef = useRef(onRefreshHeartbeats);
   heartbeatRefreshRef.current = onRefreshHeartbeats;
   const initCursorRef = useRef(initialCursor);
@@ -274,44 +325,14 @@ export function useHostLiveSync({
               toolTraceRef.current?.(frame);
               continue;
             }
-            const key = `${frame.runId}:${frame.attempt}`;
-            if (frame.kind === "started") {
+            if (frame.kind === "stage.card") {
+              stageCardRef.current?.(frame);
+              continue;
+            }
+            const draftKind = applyDraftStreamFrame(drafts, frame);
+            if (draftKind) {
               touchedDrafts = true;
-              drafts.set(key, {
-                key,
-                runId: frame.runId,
-                attempt: frame.attempt,
-                messageId: frame.messageId,
-                missionId: frame.missionId,
-                ...(frame.roleId ? { roleId: frame.roleId } : {}),
-                ...(frame.roleTitle ? { roleTitle: frame.roleTitle } : {}),
-                ...(frame.segmentId !== undefined ? { segmentId: frame.segmentId } : {}),
-                ...(frame.chatLane ? { chatLane: frame.chatLane } : {}),
-                text: "",
-              });
-            } else if (frame.kind === "delta") {
-              touchedDrafts = true;
-              const prev = drafts.get(key);
-              const roleId = frame.roleId ?? prev?.roleId;
-              const roleTitle = frame.roleTitle ?? prev?.roleTitle;
-              const segmentId = frame.segmentId !== undefined ? frame.segmentId : prev?.segmentId;
-              const chatLane = frame.chatLane ?? prev?.chatLane;
-              drafts.set(key, {
-                key,
-                runId: frame.runId,
-                attempt: frame.attempt,
-                messageId: frame.messageId ?? prev?.messageId ?? null,
-                missionId: frame.missionId ?? prev?.missionId ?? null,
-                ...(roleId ? { roleId } : {}),
-                ...(roleTitle ? { roleTitle } : {}),
-                ...(segmentId !== undefined ? { segmentId } : {}),
-                ...(chatLane ? { chatLane } : {}),
-                text: (prev?.text ?? "") + frame.text,
-              });
-            } else if (frame.kind === "settled") {
-              touchedDrafts = true;
-              drafts.delete(key);
-              sawSettled = true;
+              if (draftKind === "settled") sawSettled = true;
             }
           }
 

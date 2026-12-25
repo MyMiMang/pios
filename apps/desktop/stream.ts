@@ -1,6 +1,6 @@
 import type {
   ChatApprovalCard, CliChannelKind, MessageId, MissionId, Run, RunFrame, RunId, SegmentId, StreamFrame, StreamPage,
-  ChatLane, RoleId, ToolTraceFrame, ToolTraceQuery, ToolTraceRecord, WorkProgress,
+  ChatLane, RoleId, StageCard, ToolTraceFrame, ToolTraceQuery, ToolTraceRecord, WorkProgress,
 } from "../../packages/contracts/src/index.ts";
 import { RuntimeError } from "../../packages/runtime/src/index.ts";
 
@@ -51,8 +51,12 @@ export function createStream(bootId: string) {
       runId: card.runId, attempt, missionId: null, messageId, text: card.state,
     });
   }
-  function workProgress(work: WorkProgress, segmentId: SegmentId,
-    meta?: Readonly<{ runId?: RunId | null; missionId?: MissionId | null; messageId?: MessageId | null; attempt?: number }>) {
+  type FrameMeta = Readonly<{ runId?: RunId | null; missionId?: MissionId | null; messageId?: MessageId | null; attempt?: number }>;
+  function stageCard(card: StageCard, meta?: FrameMeta) {
+    append({ seq: ++seq, kind: "stage.card", card, text: "", runId: meta?.runId ?? null, attempt: meta?.attempt ?? 0,
+      missionId: meta?.missionId ?? card.missionId, messageId: meta?.messageId ?? card.messageId, segmentId: card.segmentId });
+  }
+  function workProgress(work: WorkProgress, segmentId: SegmentId, meta?: FrameMeta) {
     append({
       seq: ++seq, kind: "work.progress", work, segmentId,
       runId: meta?.runId ?? null, missionId: meta?.missionId ?? null,
@@ -126,15 +130,15 @@ export function createStream(bootId: string) {
       (filter.missionId == null || frame.missionId === filter.missionId),
     ).slice(-Math.min(limit, 200));
   }
+  function weight(frame: StreamFrame) {
+    if (frame.kind === "stage.card") return Buffer.byteLength(JSON.stringify(frame));
+    return frame.text.length + (frame.kind === "tool.start" || frame.kind === "tool.end"
+      ? frame.argsSummary.length + (frame.outputPreview?.length ?? 0) : 0);
+  }
   function append(frame: StreamFrame) {
     frames.push(Object.freeze(frame));
-    size += frame.text.length + (frame.kind === "tool.start" || frame.kind === "tool.end"
-      ? frame.argsSummary.length + (frame.outputPreview?.length ?? 0) : 0);
-    while (size > 524_288 || frames.length > 2048) {
-      const removed = frames.shift()!;
-      size -= removed.text.length + (removed.kind === "tool.start" || removed.kind === "tool.end"
-        ? removed.argsSummary.length + (removed.outputPreview?.length ?? 0) : 0);
-    }
+    size += weight(frame);
+    while (size > 524_288 || frames.length > 2048) size -= weight(frames.shift()!);
     for (const ready of listeners) queueMicrotask(ready);
   }
   function after(cursor: number, limit = 100, previousBoot = bootId): StreamPage {
@@ -146,6 +150,6 @@ export function createStream(bootId: string) {
   }
   return Object.freeze({
     publish, after, onFrame, cliChanged, driverChanged, runtimeChanged, hindsightChanged,
-    desktopChanged, permissionsChanged, chatApproval, workProgress, toolTrace, recentToolTraces,
+    desktopChanged, permissionsChanged, chatApproval, stageCard, workProgress, toolTrace, recentToolTraces,
   });
 }

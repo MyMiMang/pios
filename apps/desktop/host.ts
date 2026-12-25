@@ -30,6 +30,8 @@ import { companyCommands } from "./commands.ts";
 import { requireTools } from "./gateway.ts";
 import { createCompanyOrchestrator } from "./orchestrator.ts";
 import { createRoutines, type RoutinesService } from "./routines.ts";
+import { createStageCards } from "./stage-cards.ts";
+import { createStageSandbox } from "./stage-sandbox.ts";
 import { createVoiceService } from "./voice.ts";
 import { createWorkerWorktrees } from "./worker-worktree.ts";
 
@@ -47,7 +49,9 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
   let controller: ReturnType<typeof createCompanyOrchestrator> | undefined;
   let routinesService: RoutinesService | undefined;
   let appRestartService: AppRestartService | undefined;
+  const stageSandbox = createStageSandbox();
   try {
+    const stageCards = createStageCards(writer.root, store, (card, meta) => controller?.stageCard(card, meta), stageSandbox.revoke);
     // null explicitly disables discovery; only a production writer can select the real CLI.
     const desktop = lifecycle = createDesktopLifecycle(writer, fixture ? desktopCli ?? null : undefined);
     // A fixture without an explicit driver must never start a real browser during an offline test.
@@ -202,7 +206,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
         applyHeadPaused: controller.applyPaused,
         assertHeadResume: repoQueue.assertQueuedCanResume,
         onHeadResumed: controller.onHeadResumed,
-      } : undefined, missionWorkspaces, workerWorktrees, coordination, piMcp, runtimeOps, repoQueue);
+      } : undefined, missionWorkspaces, workerWorktrees, coordination, piMcp, runtimeOps, repoQueue, stageCards);
 
     const orchestrator = controller = createCompanyOrchestrator(store, runtime, [], kit, learning, piSkills, {
       prompts: piPrompts, sessions: piSessions, workspace: piWorkspace, chatTools, approvals, worktrees: workerWorktrees,
@@ -219,7 +223,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     const handle = companyCommands(store, runtime, orchestrator, kit, hindsight, desktop, {
       skills: piSkills, sessions: piSessions, workspace: piWorkspace, missionWorkspaces, desktopPrefs,
       mcp: piMcp, prompts: piPrompts, approvals, routines, voice, extChannels, vault: assistantVault, asyncWork,
-      worktrees: workerWorktrees, repoQueue,
+      worktrees: workerWorktrees, repoQueue, stageCards, stageSandbox,
     });
     const pending = new Set<Promise<unknown>>();
     let closing = false, release: Promise<void> | undefined;
@@ -244,7 +248,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
       routines.close();
       voice.stop();
       approvals.clearAll();
-      const results = await Promise.allSettled([service.close(), asyncWork.close(), hindsight.close(), orchestrator.close()]);
+      const results = await Promise.allSettled([service.close(), asyncWork.close(), hindsight.close(), orchestrator.close(), stageSandbox.close()]);
       await Promise.allSettled([...pending]);
       return results;
     }
@@ -264,7 +268,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     appRestartService?.close();
     routinesService?.close();
     try {
-      await Promise.allSettled([controller?.close(), memory?.close()]);
+      await Promise.allSettled([controller?.close(), memory?.close(), stageSandbox.close()]);
       await lifecycle?.close();
     } finally { store.close(); }
     throw error;

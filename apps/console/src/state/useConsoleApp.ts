@@ -9,9 +9,7 @@ import { resolveAttachmentFallbackPrompt } from "../api/chat-format.ts";
 import { isConsoleApiError } from "../api/ipc-errors.ts";
 import { saveBase64File } from "../api/native-bridge.ts";
 import type { TeamProvisionDraft } from "../api/team-templates.ts";
-import type {
-  ConsoleProjection, HostGateStatus, NavView, SettingsTab, ThemePref,
-} from "../api/types.ts";
+import type { ConsoleProjection, HostGateStatus, NavView, SettingsTab, ThemePref } from "../api/types.ts";
 import { makeClientId, readThemePref, resolveTheme, writeThemeToDom } from "./console-helpers.ts";
 import { useCoordinationState } from "./useCoordinationState.ts";
 import { useDemoActions } from "./useDemoActions.ts";
@@ -24,6 +22,7 @@ import { usePiSessionActions } from "./usePiSessionActions.ts";
 import { usePiSettingsActions } from "./usePiSettingsActions.ts";
 import { useHindsightActions } from "./useHindsightActions.ts";
 import { useModelWorkbenchActions } from "./useModelWorkbenchActions.ts";
+import { useStageCards } from "./useStageCards.ts";
 import { useToolsAdminActions } from "./useToolsAdminActions.ts";
 
 export type ActiveModal =
@@ -199,6 +198,7 @@ export function useConsoleApp() {
   });
 
   const desktop = useDesktopActions(data?.initialized ? transport : null, identity, permissions.refresh);
+  const stageCards = useStageCards(transport, Boolean(data?.initialized), data?.snapshot.company.segmentId ?? null);
   const activeStreams = useHostLiveSync({
     transport,
     identity,
@@ -217,6 +217,7 @@ export function useConsoleApp() {
     onChatApproval: () => chatApprovalHandlerRef.current(),
     onToolTrace: coordination.handleToolTrace,
     onWorkProgress: coordination.handleWorkProgress,
+    onStageCard: stageCards.handleStageCardFrame,
   });
 
   const executiveChannels = data?.runtimeView
@@ -560,6 +561,7 @@ export function useConsoleApp() {
       phase3.refreshRoutines(),
       phase3.refreshExtChannels(),
       phase3.refreshVoiceConfig(),
+      stageCards.refreshCards(),
     ]);
     if (reason === "boot" || reason === "reconnect") {
       showToast("后台服务已重连，工作台状态已同步");
@@ -572,7 +574,7 @@ export function useConsoleApp() {
   }, []);
 
   return {
-    gate, data, activeStreams, coordination, toolTraces: coordination.toolTraces, executiveChannels, memorySyncSeq, learning, modelWorkbench, toolsAdmin, hindsight, permissions, desktop, piSession, piSettings, phase3,
+    gate, data, activeStreams, coordination, stageCards, toolTraces: coordination.toolTraces, executiveChannels, memorySyncSeq, learning, modelWorkbench, toolsAdmin, hindsight, permissions, desktop, piSession, piSettings, phase3,
     view, setView, settingsOpen, setSettingsOpen, settingsTab, setSettingsTab,
     drawerOpen, setDrawerOpen, exampleMenuOpen, setExampleMenuOpen,
     selectedRoleId, setSelectedRoleId, selectedArtifactId, setSelectedArtifactId,

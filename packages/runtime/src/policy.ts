@@ -1,5 +1,5 @@
-import { isHostDriverCommandName, isLearningCommandName, isMcpInvocation, isSettingsCommandName, isToolsAdminCommandName,
-  type RoleVersion, type Run } from "../../contracts/src/index.ts";
+import { isHostDriverCommandName, isLearningCommandName, isMcpInvocation, isSettingsCommandName, isStageCardCommandName,
+  isToolsAdminCommandName, type RoleVersion, type Run } from "../../contracts/src/index.ts";
 import { ensure, isObj } from "./guard.ts";
 import type { RunContext } from "./protocol.ts";
 
@@ -14,9 +14,10 @@ const project = ["department.assign", "role.configure", "task.review", "task.ret
 const executive = ["mission.open", "department.archive", "department.view", "skill.read"];
 const privateMcpChatTools = new Set(["pi.mcp.list", "pi.mcp.call"]);
 const memoryTools = new Set(["pi.memory_recall", "pi.memory_remember"]);
+const stageTools = new Set(["pi.stage.present"]);
 const directChatPiTools = new Set([
   "pi.read", "pi.write", "pi.edit", "pi.grep", "pi.find", "pi.ls", "pi.bash",
-  "pi.memory_recall", "pi.memory_remember", "pi.attachment.read", "pi.vault.list",
+  "pi.memory_recall", "pi.memory_remember", "pi.attachment.read", "pi.vault.list", ...stageTools,
 ]);
 export const HEAD_SELF_SERVICE_TOOLS = ["pi.team.inspect", "pi.team.resolve_incident", "pi.team.retry_task",
   "pi.team.reopen_review", "pi.team.control", "pi.team.retry_closure"] as const;
@@ -26,7 +27,7 @@ const reserved = new Set([...employee, ...department, ...project, ...executive, 
 const runtimeOpsTools = new Set(["pi.runtime.status", "pi.runtime.probe", "pi.runtime.account_ops", "pi.diagnostics.recent"]);
 const isExecutionTool = (name: string) => !reserved.has(name) && !runtimeOpsTools.has(name) && !isHostDriverCommandName(name) &&
   name !== "pi.app.restart" && !/^pi\.(?:missions?|runtime)\./.test(name) &&
-  !isLearningCommandName(name) && !isSettingsCommandName(name) &&
+  !isLearningCommandName(name) && !isSettingsCommandName(name) && !isStageCardCommandName(name) &&
   (!isToolsAdminCommandName(name) || isMcpInvocation(name) || privateMcpChatTools.has(name)) &&
   !/^(mission|task|department|staffing|role|artifact|approval|company|run|account|proxy|channel|runtime|events|console)\./.test(name);
 export const isRoleChatTool = (name: string, kind: "head" | "specialist") =>
@@ -36,20 +37,21 @@ export const depthOf = (role: RoleVersion) => role.kind === "executive" ? 0 : ro
 
 /** Domain commands are intrinsic to each office. Non-domain tools require an intersected host capability. */
 export function allowedTools(role: RoleVersion, target: Run["target"], available: readonly string[]) {
+  available = available.filter(name => !isStageCardCommandName(name));
   if (role.kind === "executive") {
     ensure(target.kind !== "task", "wrong_role", "denied");
     if (target.kind === "chat") {
       return [...executive, ...available.filter(n => runtimeOpsTools.has(n) || privateMcpChatTools.has(n) || (n.startsWith("pi.") && !reserved.has(n) &&
         !isLearningCommandName(n) && !isSettingsCommandName(n) && !isToolsAdminCommandName(n)))];
     }
-    return [...project, ...available.filter(n => memoryTools.has(n) || runtimeOpsTools.has(n))];
+    return [...project, ...available.filter(n => memoryTools.has(n) || runtimeOpsTools.has(n) || stageTools.has(n))];
   }
   if (target.kind === "chat") {
     const kind = role.kind;
     return ["skill.read", ...available.filter(n => isRoleChatTool(n, kind))];
   }
   ensure(target.kind === "task", "wrong_role", "denied");
-  const execution = available.filter(n => memoryTools.has(n) || (role.toolCaps.includes(n) && isExecutionTool(n)));
+  const execution = available.filter(n => memoryTools.has(n) || stageTools.has(n) || (role.toolCaps.includes(n) && isExecutionTool(n)));
   if (role.kind === "head") return [...department, ...available.filter(n => headSelfServiceSet.has(n)), ...execution];
   const canReadArtifacts = role.toolCaps.includes("artifact.read") &&
     !role.toolCaps.some(name => name !== "artifact.read" && isToolsAdminCommandName(name));

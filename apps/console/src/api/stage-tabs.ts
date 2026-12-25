@@ -168,3 +168,35 @@ export function makeGalleryStageTab(
     closable: true,
   };
 }
+
+export function makeCustomStageTab(cardId: string, title?: string): DynamicStageTab {
+  return { id: `card:${cardId}`, kind: "custom", cardId, title: title?.trim() || "工作台视图", closable: true };
+}
+
+export function syncCustomStageTabTitles(
+  state: StageState,
+  cards: readonly { readonly id: string; readonly title: string }[],
+): StageState {
+  if (state.dynamicTabs.length === 0 || cards.length === 0) return state;
+  const titles = new Map(cards.map(c => [c.id, c.title]));
+  let changed = false;
+  const nextTabs = state.dynamicTabs.map(tab => {
+    if (tab.kind !== "custom") return tab;
+    const nextTitle = titles.get(tab.cardId);
+    if (!nextTitle || nextTitle === tab.title) return tab;
+    changed = true;
+    return { ...tab, title: nextTitle };
+  });
+  return changed ? { ...state, dynamicTabs: nextTabs } : state;
+}
+
+export function pruneCustomStageTabs(state: StageState, validIds: ReadonlySet<string>): StageState {
+  if (!state.dynamicTabs.some(t => t.kind === "custom" && !validIds.has(t.cardId))) return state;
+  const nextTabs = state.dynamicTabs.filter(t => t.kind !== "custom" || validIds.has(t.cardId));
+  const activeRemoved = state.dynamicTabs.some(t => t.id === state.activeId && t.kind === "custom" && !validIds.has(t.cardId));
+  return {
+    ...state,
+    dynamicTabs: nextTabs,
+    activeId: activeRemoved ? (nextTabs[nextTabs.length - 1]?.id ?? "scene") : state.activeId,
+  };
+}

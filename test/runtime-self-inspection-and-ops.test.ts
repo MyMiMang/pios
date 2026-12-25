@@ -286,7 +286,7 @@ test("深层脱敏覆盖额度、代理和近期诊断，保留数字与重置�
 test("桌面暂存白名单包含新模块；校验已暂存副本和符号链接", () => {
   const modulePath = "apps/desktop/runtime-ops-tools.ts";
   const script = readFileSync(join(repo, "scripts/stage-desktop.mjs"), "utf8");
-  assert.match(script, /"runtime-ops-tools"\]/);
+  assert.match(script, /"runtime-ops-tools"(?:,|\])/);
   const staged = join(repo, "apps/desktop/src-tauri/runtime", modulePath);
   const entry = lstatSync(staged, { throwIfNoEntry: false });
   if (entry) {

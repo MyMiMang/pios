@@ -15,6 +15,7 @@ import type { PrivateScopeOption } from "./learning-format.ts";
 import type { Phase3Transport } from "./phase3-types.ts";
 import type { PiExtrasTransport } from "./pi-extras-types.ts";
 import type { ExecutionHealthBadge, SelfHealSignal } from "./self-heal-format.ts";
+import type { StageCardsTransport } from "./stage-cards-client.ts";
 
 export type NavView = "chat" | "departments" | "files" | "growth";
 export type SettingsTab = "general" | "models" | "proxies" | "tools" | "computer" | "skills" | "memory" | "about";
@@ -267,6 +268,7 @@ export interface ConsoleTransport {
   readonly pi?: PiExtrasTransport;
   readonly phase3?: Phase3Transport;
   readonly coordination?: CoordinationTransport;
+  readonly stageCards?: StageCardsTransport;
   load(opts?: { readonly full?: boolean }): Promise<ConsoleProjection>;
   forceFullSync?(): Promise<ConsoleProjection>;
   invalidateToolsCache?(): void;

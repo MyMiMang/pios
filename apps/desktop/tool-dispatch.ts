@@ -5,6 +5,7 @@ import { assertTool, type RunContext, type ToolReply } from "../../packages/runt
 import { enabled, ToolError, type Operation } from "../../packages/tools/src/index.ts";
 import type { ActiveAttempt } from "./gateway.ts";
 import { memoryToolNames } from "./memory-tools.ts";
+import { STAGE_PRESENT_TOOL_NAME } from "./stage-cards.ts";
 import type { HostTool } from "./tool-definitions.ts";
 
 function normalized(value: unknown): unknown {
@@ -32,7 +33,7 @@ export function toolDispatcher(store: CompanyStore, active: ActiveAttempt, check
       throw new CompanyError("denied", "Wrong project session");
     const kind = store.getRoleVersion(run.roleVersionId).kind;
     if (ctx.role.kind !== kind || !((ctx.depth === 2 && kind === "specialist") ||
-      (ctx.depth === 1 && kind === "head")) || !(memoryToolNames.has(name) || ctx.role.toolCaps.includes(name)))
+      (ctx.depth === 1 && kind === "head")) || !(memoryToolNames.has(name) || name === STAGE_PRESENT_TOOL_NAME || ctx.role.toolCaps.includes(name)))
       throw new CompanyError("denied", "Not a granted project capability");
     check(ctx);
     assertTool(ctx, name);

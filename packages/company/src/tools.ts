@@ -63,9 +63,9 @@ type Permission = Readonly<{ kind: Exclude<ApprovalKind, "question">; action: Ap
 function liveTool(l: Ledger, runId: RunId, name: string, rev: number) {
   const actor = currentRun(l, runId);
   const immutable = version(l, actor.run.roleVersionId);
-  const memory = name === "pi.memory_recall" || name === "pi.memory_remember";
-  denyUnless((actor.task?.depth === 2 && immutable.kind === "specialist" && (memory || immutable.toolCaps.includes(name))) ||
-    (actor.task?.depth === 1 && immutable.kind === "head" && (memory || immutable.toolCaps.includes(name) || fullAccessState(l).enabled)));
+  const builtin = name === "pi.memory_recall" || name === "pi.memory_remember" || name === "pi.stage.present";
+  denyUnless((actor.task?.depth === 2 && immutable.kind === "specialist" && (builtin || immutable.toolCaps.includes(name))) ||
+    (actor.task?.depth === 1 && immutable.kind === "head" && (builtin || immutable.toolCaps.includes(name) || fullAccessState(l).enabled)));
   if (name === "pi.host.app") denyUnless(toolsPolicy(l).hostControl);
   const policy = toolsPolicy(l);
   requireThat(policy.rev === rev, "Tool policy changed");

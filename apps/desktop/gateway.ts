@@ -14,6 +14,7 @@ import type { ChatToolsService } from "./chat-tools.ts";
 import { HEAD_TOOL_NAMES } from "./head-tools.ts";
 import { memoryToolNames } from "./memory-tools.ts";
 import { RUNTIME_OPS_NAMES } from "./runtime-ops-tools.ts";
+import { STAGE_PRESENT_TOOL_NAME } from "./stage-cards.ts";
 import { canYieldForRunningChildren, evaluateInlineScopeRequest } from "./self-heal.ts";
 import type { MissionWorkspacesService } from "./mission-workspaces.ts";
 import { assertFields, type HostTool } from "./tool-definitions.ts";
@@ -151,13 +152,19 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
     if (active.pending.size) throw new CompanyError("conflict", "Unconfirmed prior action");
     assertTool(ctx, name);
     const isHeadTaskTool = ctx.target.kind === "task" && ctx.role.kind === "head" && HEAD_TOOL_NAMES.has(name);
+    const stage = name === STAGE_PRESENT_TOOL_NAME;
     const isChatDirect = Boolean(chatTools?.hasChatTool(name)) &&
-      (ctx.target.kind === "chat" || (ctx.target.kind === "mission" && RUNTIME_OPS_NAMES.has(name)) || isHeadTaskTool);
-    validateArguments(args, 0, name !== "pi.team.dispatch" && (installed.has(name) || isChatDirect));
+      (ctx.target.kind === "chat" || (ctx.target.kind === "mission" && (stage || RUNTIME_OPS_NAMES.has(name))) || isHeadTaskTool);
+    try { validateArguments(args, 0, name !== "pi.team.dispatch" && (installed.has(name) || isChatDirect)); }
+    catch (error) {
+      if (stage && error instanceof RuntimeError)
+        return { value: { ok: false, code: "bad_request", reason: "卡片参数含有未允许的字段或数据。" } };
+      throw error;
+    }
     const spec = allowed.get(name);
     if (!spec) throw new CompanyError("denied", "Tool not advertised");
-    // Runtime and head operations validate their own exact schema without echoing untrusted argument keys.
-    if (!RUNTIME_OPS_NAMES.has(name) && !HEAD_TOOL_NAMES.has(name)) assertFields(spec, args);
+    // These tools validate their own exact schema without echoing untrusted argument keys.
+    if (!stage && !RUNTIME_OPS_NAMES.has(name) && !HEAD_TOOL_NAMES.has(name)) assertFields(spec, args);
     if (isChatDirect && chatTools) {
       const reply = await chatTools.invokeChatTool(ctx, run, name, args, fixedProxy?.() ?? null,
         card => waiters.get(card.id)?.(card), () => check(ctx));

@@ -2,8 +2,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { DepartmentView, RoleId } from "@pios/contracts";
 import {
   clampStageWidth, closeStageTab as closeStageTabState, createInitialStageState,
-  DEFAULT_STAGE_WIDTH, isWideWorkbenchTab, openOrFocusStageTab, resolveEffectiveStageWidth,
-  selectStageTab, updateGalleryStageIndex, writeSavedStageWidth,
+  DEFAULT_STAGE_WIDTH, isWideWorkbenchTab, openOrFocusStageTab, pruneCustomStageTabs as pruneCustomStageTabsState,
+  resolveEffectiveStageWidth, selectStageTab, syncCustomStageTabTitles as syncCustomStageTabTitlesState,
+  updateGalleryStageIndex, writeSavedStageWidth,
   type DynamicStageTab, type StageTabId,
 } from "../api/stage-tabs.ts";
 import {
@@ -157,6 +158,14 @@ export function useOrcaWorkbenchLayout() {
     setStageState(prev => updateGalleryStageIndex(prev, id, nextIndex));
   }, []);
 
+  const syncCustomStageTitles = useCallback((cards: readonly { readonly id: string; readonly title: string }[]) => {
+    setStageState(prev => syncCustomStageTabTitlesState(prev, cards));
+  }, []);
+
+  const pruneCustomStageTabs = useCallback((validIds: ReadonlySet<string>) => {
+    setStageState(prev => pruneCustomStageTabsState(prev, validIds));
+  }, []);
+
   const setStageWidth = useCallback((px: number) => {
     const clamped = clampStageWidth(px, viewportWidth, sidebarOpen);
     writeSavedStageWidth(clamped);
@@ -215,6 +224,8 @@ export function useOrcaWorkbenchLayout() {
     openStageTab,
     closeStageTab,
     setGalleryIndex,
+    syncCustomStageTitles,
+    pruneCustomStageTabs,
     setStageWidth,
     resetStageWidth,
     toggleStageExpanded,

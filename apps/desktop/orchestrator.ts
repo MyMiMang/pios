@@ -63,11 +63,9 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
   const invalidate = (card: ApprovalCard) => waiters.get(card.id)?.(card);
   const memorySearch = createRunMemorySearch(store, learning);
   const projectMemory = createProjectMemoryTools(store, learning, invalidate);
-  const queue = new Set<RunId>();
-  const barriers = new Set<Promise<void>>();
+  const queue = new Set<RunId>(), barriers = new Set<Promise<void>>();
   const events = createStream(store.bootId);
-  const stopWatchingRuntime = runtime.onChange(events.runtimeChanged);
-  const stopWatchingCli = runtime.cli.onChange(events.cliChanged);
+  const stopWatchingRuntime = runtime.onChange(events.runtimeChanged), stopWatchingCli = runtime.cli.onChange(events.cliChanged);
   const stopWatchingDriver = kit?.driverManager?.onChange(events.driverChanged);
   const idle = new Set<() => void>();
   let scheduled = false, closing = false, fault: unknown;
@@ -244,12 +242,10 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     waiters.get(card.id)?.(card);
     return card;
   }
-
   async function execute(live: ActiveAttempt) {
     const { run: r } = live, chat = r.target.kind === "chat" ? store.getMessage(r.target.messageId) : null;
     let role = { ...store.getRoleVersion(r.roleVersionId), modelRoute: r.modelSnapshot };
-    const frameSegment = chat ? chat.segmentId : undefined;
-    const chatLane = chat?.chatLane, handoff = createTurnHandoff(events);
+    const frameSegment = chat?.segmentId, chatLane = chat?.chatLane, handoff = createTurnHandoff(events);
     if (chatLane === "brain") brainSupplements.started(r.id);
     events.publish(r, "started", "", role.title, frameSegment, chatLane);
     let failover: ReturnType<typeof attemptFailover> | undefined;
@@ -592,7 +588,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     reflectEvolution: learning.reflect, evolutionEffects: learning.effects, scenes, setToolsPolicy, getFullAccess, setFullAccess,
     takeover: (target: BrowserTarget) => controlled(target).takeover(target),
     release: (target: BrowserTarget) => controlled(target).release(target),
-    browserFrame, streamAfter: events.after, onFrame: events.onFrame, workProgress: events.workProgress,
+    browserFrame, streamAfter: events.after, onFrame: events.onFrame, workProgress: events.workProgress, stageCard: events.stageCard,
     hindsightChanged: events.hindsightChanged, desktopChanged: events.desktopChanged, chatApproval: events.chatApproval,
   });
 }

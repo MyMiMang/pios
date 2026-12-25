@@ -18,6 +18,7 @@ import { createSyncCoalescer, isTerminalMessageResult, type SyncOptions } from "
 import { createHostToolsAdmin } from "./host-tools-admin.ts";
 import { ConsoleApiError, parseIpcEnvelope, type CommandErrorContext } from "./ipc-errors.ts";
 import { collectMissionLifecycleUpdates, collectMissionSelfHealSignals, type SelfHealSignal } from "./self-heal-format.ts";
+import { createHostStageCards } from "./stage-cards-client.ts";
 import type {
   ChannelUpdateChange, ConsoleProjection, ConsoleTransport, GrowthLearning, HireInput, HostGateStatus,
   TakeoverState,
@@ -273,6 +274,7 @@ export function createHostTransport(
     }),
     phase3: createHostPhase3({ callBusiness, syncAll, isInitialized: () => initialized }),
     coordination: createHostCoordination(callBusiness),
+    stageCards: createHostStageCards(callBusiness),
     async load(opts?: SyncOptions) {
       return syncAll(opts);
     },
