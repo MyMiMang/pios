@@ -7,6 +7,8 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { InMemoryCredentialStore, type ImageContent } from "@earendil-works/pi-ai";
 import { RuntimeError, runtimeToolFeedback, type DirectDialogCache, type ModelContext, type Perform } from "../../runtime/src/index.ts";
+import { resolveContextBudget } from "../../contracts/src/index.ts";
+import { emptyAssistant, exhaustCompaction, trackCompaction } from "./compaction-bridge.ts";
 import type { SessionFileTarget } from "./session-store.ts";
 import { createBridgeState, createPiStreamSimple, deferAcceptedDialog } from "./stream-bridge.ts";
 
@@ -105,6 +107,9 @@ export function createPiDirectPerform(options: PiDirectPerformOptions = {}): Per
     const state = createBridgeState();
     const providerId = "pios-" + io.account.channel.id;
     const modelId = ctx.modelRoute.sent.model;
+    const budget = resolveContextBudget(io.account.channel.kind, modelId, io.contextBudget?.().spec.contextWindowTokens);
+    if (!budget.supportsInPlaceCompaction) throw new RuntimeError("unsupported_channel", "denied");
+    state.compactionEnabled = !ctx.oneShot;
     const boundCwd = options.getWorkspaceDir?.(ctx) ?? ctx.workspaceRoot;
 
     const modelRuntime = await ModelRuntime.create({
@@ -126,8 +131,8 @@ export function createPiDirectPerform(options: PiDirectPerformOptions = {}): Per
         reasoning: false,
         input: io.account.capabilities.supportsImageInput ? ["text", "image"] : ["text"],
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-        contextWindow: 200_000,
-        maxTokens: 16_384,
+        contextWindow: budget.contextWindowTokens,
+        maxTokens: budget.maxOutputTokens,
       }],
     });
     const model = modelRuntime.getModel(providerId, modelId);
@@ -176,7 +181,14 @@ export function createPiDirectPerform(options: PiDirectPerformOptions = {}): Per
     const prompts = ctx.oneShot ? [] : (options.getPrompts?.() ?? []);
     const agentsFiles = ctx.oneShot ? [] : (options.getAgentsFiles?.(ctx) ?? []);
     const agentDir = join(io.attempt.tmp, "pi-agent");
-    const settingsManager = SettingsManager.inMemory({ compaction: { enabled: false }, retry: { enabled: false } });
+    const settingsManager = SettingsManager.inMemory({
+      compaction: {
+        enabled: state.compactionEnabled, reserveTokens: budget.reserveTokens,
+        keepRecentTokens: Math.min(20_000, Math.floor(budget.contextWindowTokens * 0.25)),
+      },
+      // Fixed-proxy transport retries belong to executeDirectTurn, not the SDK's generic retry loop.
+      retry: { enabled: false },
+    });
 
     const mcpConfig = !ctx.oneShot && ctx.role && ctx.target ? options.getMcpConfig?.() : undefined;
     const hasMcp = Boolean(mcpConfig && mcpConfig.servers.some(s => s.config.enabled !== false));
@@ -216,6 +228,12 @@ export function createPiDirectPerform(options: PiDirectPerformOptions = {}): Per
     // Keep Pi SDK sessions in memory; session-store.ts writes compact turn summaries to <segmentId>.jsonl
     // so large attachment JSON or base64 images never overflow the 8 MiB session file cap.
     const sessionManager = SessionManager.inMemory(boundCwd);
+    // Seed only the ledger-provided turns: the SDK must be able to summarize the same cold history as startDialog.
+    for (const prior of io.priorTurns ?? []) {
+      sessionManager.appendMessage(prior.role === "user"
+        ? { role: "user", content: prior.text, timestamp: Date.now() }
+        : { ...emptyAssistant(model), content: [{ type: "text", text: prior.text }] });
+    }
 
     const { session } = await createAgentSession({
       cwd: boundCwd,
@@ -231,29 +249,33 @@ export function createPiDirectPerform(options: PiDirectPerformOptions = {}): Per
     });
     activeSession = session;
 
-    if (hasMcp) {
-      await session.bindExtensions({});
-    }
-
-    const unregister = options.onSessionReady?.(ctx, {
-      abort: () => session.abort(),
-      steer: async (text, images) => { await session.steer(text, images); },
-      followUp: async (text, images) => { await session.followUp(text, images); },
-    });
-
-    const onAbort = () => { void session.abort(); };
+    const unsubscribe = session.subscribe(event => trackCompaction(state, io, event));
+    const onAbort = () => { session.abortCompaction(); void session.abort(); };
+    let unregister: (() => void) | undefined;
     signal.addEventListener("abort", onAbort, { once: true });
     try {
+      if (hasMcp) await session.bindExtensions({});
+      unregister = options.onSessionReady?.(ctx, {
+        abort: () => { session.abortCompaction(); return session.abort(); },
+        steer: async (text, images) => { await session.steer(text, images); },
+        followUp: async (text, images) => { await session.followUp(text, images); },
+      });
+      signal.throwIfAborted();
       const images: ImageContent[] = io.images.map(img => ({
         type: "image", data: img.base64, mimeType: img.mediaType,
       }));
-      await session.prompt(io.prompt, { expandPromptTemplates: false, ...(images.length ? { images } : {}) });
-      while (!state.terminated && state.fatalError === undefined && !signal.aborted && !io.terminal()) {
+      let prompt = io.prompt;
+      for (;;) {
+        await session.prompt(prompt, { expandPromptTemplates: false, ...(images.length ? { images } : {}) });
+        if (state.pendingOverflow && !signal.aborted) exhaustCompaction(state, io);
+        if (state.terminated || state.fatalError !== undefined || signal.aborted || io.terminal()) break;
         const nudge = await io.beforeFinish?.();
         if (!nudge) break;
-        await session.prompt(nudge, { expandPromptTemplates: false });
+        prompt = nudge;
+        images.length = 0;
       }
     } finally {
+      unsubscribe();
       unregister?.();
       signal.removeEventListener("abort", onAbort);
       if (hasMcp) {
