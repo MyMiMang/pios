@@ -138,7 +138,7 @@ export function useModelWorkbenchActions({
     try {
       const name = channelName(data.runtimeView, channel);
       const msg = order
-        ? `已更新「${name}」账号轮换优先级（不打断当前对话，也不改变当前首选）`
+        ? `已更新「${name}」账号轮换优先级（新顺序从下次请求生效，不打断当前对话）`
         : (autoFailover
           ? `已开启「${name}」额度用完自动切换下一个账号`
           : `已关闭「${name}」自动切换，将严格只使用当前首选账号`);

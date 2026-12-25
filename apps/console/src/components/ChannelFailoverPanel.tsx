@@ -238,8 +238,8 @@ export function ChannelFailoverPanel({
           {channelAccounts.length >= 2 && (
             <div className="failover-order-hint">
               {hasUnavailableAccounts
-                ? "轮换优先级顺序（仅已验证可用账号参与自动接力；调整顺序不会打断正在进行的对话，也不立刻替换当前首选）"
-                : "轮换优先级顺序（调整顺序不会打断正在进行的对话，也不立刻替换当前首选）"}
+                ? "轮换优先级顺序（仅已验证可用账号参与自动接力；新顺序从下次请求生效，不打断当前对话）"
+                : "轮换优先级顺序（新顺序从下次请求生效，不打断当前对话）"}
             </div>
           )}
           <div className="failover-order-list" data-failover-order-list={channelId}>

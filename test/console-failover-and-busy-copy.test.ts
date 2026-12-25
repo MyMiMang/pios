@@ -433,7 +433,8 @@ test("4. ChannelFailoverPanel accurately distinguishes verified standby, cooling
 
   // Rendered HTML verification
   const html = api.renderFailoverPanel("antigravity", runtimeView);
-  assert.match(html, /仅已验证可用账号参与自动接力/);
+  assert.match(html, /仅已验证可用账号参与自动接力；新顺序从下次请求生效，不打断当前对话/);
+  assert.doesNotMatch(html, /不立刻替换当前首选|不改变当前首选/);
   assert.match(html, /data-failover-status="antigravity:account-2" data-failover-status-kind="cooldown"/);
   assert.match(html, /data-failover-status="antigravity:main" data-failover-status-kind="standby">备用可用</);
   assert.match(html, /data-failover-status="antigravity:account-3" data-failover-status-kind="unverified"[^>]*>未登录\/未验证</);
