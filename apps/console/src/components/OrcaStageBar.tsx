@@ -19,11 +19,8 @@ export interface OrcaStageBarProps {
   readonly awaitingTakeoverCount: number;
   readonly hasLiveBrowser: boolean;
   readonly desktopDot: "ok" | "warn" | "muted";
-  readonly stageExpanded: boolean;
   readonly onChangeTab: (tab: StageTabId) => void;
   readonly onCloseStageTab?: ((id: StageTabId) => void) | undefined;
-  readonly onToggleStageExpanded?: (() => void) | undefined;
-  readonly onCloseInspector?: (() => void) | undefined;
 }
 
 export function OrcaStageBar({
@@ -33,11 +30,8 @@ export function OrcaStageBar({
   awaitingTakeoverCount,
   hasLiveBrowser,
   desktopDot,
-  stageExpanded,
   onChangeTab,
   onCloseStageTab,
-  onToggleStageExpanded,
-  onCloseInspector,
 }: OrcaStageBarProps) {
   const tabListRef = useRef<HTMLDivElement | null>(null);
   const allTabIds: readonly StageTabId[] = [
@@ -52,7 +46,7 @@ export function OrcaStageBar({
       ? CSS.escape(activeTab)
       : activeTab.replace(/["\\]/g, "\\$&");
     const tabBtn = list.querySelector<HTMLElement>(`[data-inspector-tab="${escaped}"]`);
-    const target = tabBtn?.closest<HTMLElement>(".orca-stage-dyn-tab") ?? tabBtn;
+    const target = tabBtn?.closest<HTMLElement>(".orca-stage-dyn-tab");
     if (target && typeof target.scrollIntoView === "function") {
       target.scrollIntoView({ inline: "nearest", block: "nearest" });
     }
@@ -78,14 +72,14 @@ export function OrcaStageBar({
   };
 
   return (
-    <div className="orca-stage-bar">
-      <div
-        ref={tabListRef}
-        className="orca-insp-tabs"
-        role="tablist"
-        aria-label="工作台标签分类"
-        onKeyDown={handleTabListKeyDown}
-      >
+    <div
+      ref={tabListRef}
+      className={`orca-stage-bar orca-insp-tabs${dynamicTabs.length > 0 ? " has-dynamic-tabs" : ""}`}
+      role="tablist"
+      aria-label="工作台标签分类"
+      onKeyDown={handleTabListKeyDown}
+    >
+      <div className="orca-stage-fixed-row" data-stage-fixed-row="true">
         {STATIC_TABS.map(tab => {
           const selected = activeTab === tab.id;
           return (
@@ -111,63 +105,43 @@ export function OrcaStageBar({
             </button>
           );
         })}
-
-        {dynamicTabs.map(tab => {
-          const selected = activeTab === tab.id;
-          return (
-            <div
-              key={tab.id}
-              className={`orca-stage-dyn-tab${selected ? " is-active" : ""}`}
-              data-stage-dynamic-tab={tab.kind}
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={selected}
-                className={`orca-insp-tab orca-insp-tab-dyn${selected ? " is-active" : ""}`}
-                data-inspector-tab={tab.id}
-                title={tab.title}
-                onClick={() => onChangeTab(tab.id)}
-              >
-                <span className="orca-insp-tab-label">{tab.title}</span>
-              </button>
-              <button
-                type="button"
-                className="orca-stage-tab-close"
-                data-stage-tab-close={tab.id}
-                aria-label={`关闭标签 ${tab.title}`}
-                onClick={() => onCloseStageTab?.(tab.id)}
-              >
-                ×
-              </button>
-            </div>
-          );
-        })}
       </div>
 
-      <div className="orca-stage-controls">
-        <button
-          type="button"
-          className={`orca-stage-ctrl-btn${stageExpanded ? " is-active" : ""}`}
-          data-stage-expand-btn="true"
-          aria-label={stageExpanded ? "恢复默认宽度" : "宽幅展开工作台"}
-          aria-pressed={stageExpanded}
-          title={stageExpanded ? "恢复默认宽度" : "宽幅展开"}
-          onClick={() => onToggleStageExpanded?.()}
-        >
-          {stageExpanded ? "⇤" : "⇥"}
-        </button>
-        <button
-          type="button"
-          className="orca-stage-ctrl-btn"
-          data-stage-close-btn="true"
-          aria-label="收起工作台"
-          title="收起工作台"
-          onClick={() => onCloseInspector?.()}
-        >
-          ×
-        </button>
-      </div>
+      {dynamicTabs.length > 0 && (
+        <div className="orca-stage-dyn-row" data-stage-dynamic-row="true">
+          {dynamicTabs.map(tab => {
+            const selected = activeTab === tab.id;
+            return (
+              <div
+                key={tab.id}
+                className={`orca-stage-dyn-tab${selected ? " is-active" : ""}`}
+                data-stage-dynamic-tab={tab.kind}
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  className={`orca-insp-tab orca-insp-tab-dyn${selected ? " is-active" : ""}`}
+                  data-inspector-tab={tab.id}
+                  title={tab.title}
+                  onClick={() => onChangeTab(tab.id)}
+                >
+                  <span className="orca-insp-tab-label">{tab.title}</span>
+                </button>
+                <button
+                  type="button"
+                  className="orca-stage-tab-close"
+                  data-stage-tab-close={tab.id}
+                  aria-label={`关闭标签 ${tab.title}`}
+                  onClick={() => onCloseStageTab?.(tab.id)}
+                >
+                  ×
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

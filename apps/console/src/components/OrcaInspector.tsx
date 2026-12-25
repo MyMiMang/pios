@@ -11,7 +11,7 @@ import type { ContextMenuPoint } from "../api/context-menu.ts";
 import { collectOwnerPendingSummary } from "../api/pending-inbox-format.ts";
 import {
   clampStageWidth, DEFAULT_STAGE_WIDTH, MIN_STAGE_WIDTH,
-  resolveExpandedStageWidth, resolveStageMaxWidth, type DynamicStageTab, type StageTabId,
+  resolveStageMaxWidth, type DynamicStageTab, type StageTabId,
 } from "../api/stage-tabs.ts";
 import { aggregateRoleSupervision, buildRoleNameMap, extractClosedApprovals } from "../api/supervision-format.ts";
 import type { ConsoleProjection, ConsoleTransport } from "../api/types.ts";
@@ -56,7 +56,6 @@ interface OrcaInspectorProps {
   readonly activeTab: InspectorTabId;
   readonly dynamicTabs?: readonly DynamicStageTab[] | undefined;
   readonly stageWidthPx?: number | undefined;
-  readonly stageExpanded?: boolean | undefined;
   readonly focusSeq?: number | undefined;
   readonly approvalAuditPage?: ConsoleTransport["approvalAuditPage"];
   readonly onChangeTab: (tab: InspectorTabId) => void;
@@ -64,7 +63,6 @@ interface OrcaInspectorProps {
   readonly onSelectGalleryIndex?: ((id: InspectorTabId, index: number) => void) | undefined;
   readonly onResizeStageWidth?: ((px: number) => void) | undefined;
   readonly onResetStageWidth?: (() => void) | undefined;
-  readonly onToggleStageExpanded?: (() => void) | undefined;
   readonly onCloseInspector?: (() => void) | undefined;
   readonly docActions?: StageDocumentActions | undefined;
   readonly stageCards?: readonly StageCard[] | undefined;
@@ -126,8 +124,8 @@ interface OrcaInspectorProps {
 
 export function OrcaInspector({
   open, isNarrow = false, sidebarOpen = true, viewportWidth, activeTab, dynamicTabs = [], stageWidthPx = DEFAULT_STAGE_WIDTH,
-  stageExpanded = false, focusSeq = 0, approvalAuditPage, onChangeTab, onCloseStageTab,
-  onSelectGalleryIndex, onResizeStageWidth, onResetStageWidth, onToggleStageExpanded,
+  focusSeq = 0, approvalAuditPage, onChangeTab, onCloseStageTab,
+  onSelectGalleryIndex, onResizeStageWidth, onResetStageWidth,
   onCloseInspector, docActions, stageCards = [], resolvedTheme = "dark", onOpenCustomCard,
   onRemoveStageCard, onRequestStageSandbox, isDemo, fullAccessEnabled, data, channels, desktop, piSession,
   workbenchTab, selectedRoleId, focusBrowserRoleId = null, frontModel, brainModel,
@@ -213,9 +211,7 @@ export function OrcaInspector({
   const activeDynamicTab = dynamicTabs.find(t => t.id === activeTab) ?? null;
 
   const maxStageWidth = resolveStageMaxWidth(viewportWidth, sidebarOpen);
-  const effectiveWidth = stageExpanded
-    ? resolveExpandedStageWidth(viewportWidth, sidebarOpen)
-    : clampStageWidth(stageWidthPx, viewportWidth, sidebarOpen);
+  const effectiveWidth = clampStageWidth(stageWidthPx, viewportWidth, sidebarOpen);
   const panelStyle = open && !isNarrow ? { width: effectiveWidth } : undefined;
 
   const handleResizerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
@@ -238,11 +234,10 @@ export function OrcaInspector({
 
   return (
     <aside
-      className={`orca-inspector${open ? "" : " is-hidden"}${stageExpanded ? " is-expanded" : ""}${resizing ? " is-resizing" : ""}`}
+      className={`orca-inspector${open ? "" : " is-hidden"}${resizing ? " is-resizing" : ""}`}
       style={panelStyle}
       aria-label="右侧多功能工作台"
       data-orca-inspector="true"
-      data-stage-expanded={String(stageExpanded)}
     >
       {!isNarrow && (
         <div
@@ -265,9 +260,8 @@ export function OrcaInspector({
       <OrcaStageBar
         activeTab={activeTab} dynamicTabs={dynamicTabs} totalPending={totalPending}
         awaitingTakeoverCount={awaitingTakeoverItems.length} hasLiveBrowser={hasLiveBrowser}
-        desktopDot={desktopDot} stageExpanded={stageExpanded}
+        desktopDot={desktopDot}
         onChangeTab={onChangeTab} onCloseStageTab={onCloseStageTab}
-        onToggleStageExpanded={onToggleStageExpanded} onCloseInspector={onCloseInspector}
       />
 
       <div className={`orca-insp-body scroller${activeDynamicTab ? " is-stage-flush" : ""}`} ref={inspBodyRef}>

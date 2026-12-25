@@ -169,18 +169,14 @@ export function useOrcaWorkbenchLayout() {
   const setStageWidth = useCallback((px: number) => {
     const clamped = clampStageWidth(px, viewportWidth, sidebarOpen);
     writeSavedStageWidth(clamped);
-    setStageState(prev => ({ ...prev, widthPx: clamped, expanded: false }));
+    setStageState(prev => ({ ...prev, widthPx: clamped }));
   }, [viewportWidth, sidebarOpen]);
 
   const resetStageWidth = useCallback(() => {
     const clamped = clampStageWidth(DEFAULT_STAGE_WIDTH, viewportWidth, sidebarOpen);
     writeSavedStageWidth(clamped);
-    setStageState(prev => ({ ...prev, widthPx: clamped, expanded: false }));
+    setStageState(prev => ({ ...prev, widthPx: clamped }));
   }, [viewportWidth, sidebarOpen]);
-
-  const toggleStageExpanded = useCallback(() => {
-    setStageState(prev => ({ ...prev, expanded: !prev.expanded }));
-  }, []);
 
   const openPendingInbox = useCallback(() => {
     openInspectorTab("pending");
@@ -228,7 +224,6 @@ export function useOrcaWorkbenchLayout() {
     pruneCustomStageTabs,
     setStageWidth,
     resetStageWidth,
-    toggleStageExpanded,
     openPendingInbox,
     closeMobileDrawers,
   };

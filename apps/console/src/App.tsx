@@ -468,11 +468,11 @@ export function App() {
                     open={ws.inspectorOpen} isNarrow={ws.isNarrow} sidebarOpen={ws.sidebarOpen}
                     viewportWidth={ws.viewportWidth} activeTab={ws.inspectorTab}
                     dynamicTabs={ws.stageState.dynamicTabs} stageWidthPx={ws.effectiveStageWidthPx}
-                    stageExpanded={ws.stageState.expanded} focusSeq={ws.inspectorFocusSeq}
+                    focusSeq={ws.inspectorFocusSeq}
                     approvalAuditPage={app.gate.transport.approvalAuditPage}
                     onChangeTab={ws.setInspectorTab} onCloseStageTab={ws.closeStageTab}
                     onSelectGalleryIndex={ws.setGalleryIndex} onResizeStageWidth={ws.setStageWidth}
-                    onResetStageWidth={ws.resetStageWidth} onToggleStageExpanded={ws.toggleStageExpanded}
+                    onResetStageWidth={ws.resetStageWidth}
                     onCloseInspector={() => ws.setInspectorOpen(false)}
                     stageCards={app.stageCards.cards} resolvedTheme={app.resolvedTheme}
                     onOpenCustomCard={handleOpenCustomCard} onRemoveStageCard={handleRemoveStageCard}
