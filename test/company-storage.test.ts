@@ -9,7 +9,7 @@ import { test, type TestContext } from "node:test";
 import { openCompany } from "@pios/company";
 import { PRODUCT_MANIFEST } from "@pios/contracts";
 import { acquireWriter, companyFile } from "@pios/platform";
-import { action, binding, deliver, file, first, harness, omitFifth, project, rejects, v2Seals, v2TaskScope, worker } from "./company-support.ts";
+import { action, binding, deliver, file, first, harness, omitFifth, omitThirteenth, profile, project, rejects, v2Seals, v2TaskScope, worker } from "./company-support.ts";
 import { fixture } from "./support.ts";
 import { migrate } from "../packages/company/src/migrations.ts";
 
@@ -31,7 +31,7 @@ function m1(t: TestContext, drift = false) {
   } finally { writer.close(); }
 }
 
-test("真实 M1 库原地升至 v12：安装身份、旧摘要与时间不变；STRICT 全表、校验和、索引和触发器漂移受保护", t => {
+test("真实 M1 库原地升至 v13：安装身份、旧摘要与时间不变；STRICT 全表、校验和、索引和触发器漂移受保护", t => {
   const { f, original } = m1(t);
   const s = openCompany(f);
   let digest: string;
@@ -40,7 +40,7 @@ test("真实 M1 库原地升至 v12：安装身份、旧摘要与时间不变；
     assert.equal(s.instanceId, original);
     assert.equal(db.prepare("SELECT created_schema FROM installation").get()?.created_schema, 1);
     const migrations = db.prepare("SELECT * FROM schema_migrations ORDER BY version").all();
-    assert.equal(migrations.length, 12);
+    assert.equal(migrations.length, 13);
     assert.deepEqual({ ...migrations[0] }, { version: 1, checksum: firstDigest, applied_at: 1234 });
     digest = String(migrations[1]?.checksum);
     assert.equal(digest, "77a93a0add78df17561dc60d2528c266ba58518573dd3264ed3568a28e091708");
@@ -73,7 +73,7 @@ test("真实 M1 库原地升至 v12：安装身份、旧摘要与时间不变；
       "missions", "tasks", "task_deps", "runs", "approvals", "artifacts", "task_reviews", "events", "run_outputs",
       "tool_audit_log", "browser_sessions", "tool_policies", "memory_entries", "memory_tombstones",
       "version_heads", "version_history", "evolution_proposals", "evolution_events", "full_access_state",
-      "incidents", "run_heartbeats", "task_reassignments", "department_memories",
+      "incidents", "run_heartbeats", "task_reassignments", "department_memories", "department_purges",
     ].sort());
     assert.deepEqual(s.getDepartmentViews(), []);
     assert.equal(s.getEventsAfter(0).watermark, 0);
@@ -83,7 +83,7 @@ test("真实 M1 库原地升至 v12：安装身份、旧摘要与时间不变；
     assert.equal(next.db.prepare("SELECT checksum FROM schema_migrations WHERE version=2").get()?.checksum, digest);
   } finally { next.close(); }
   for (const change of ["DROP INDEX one_live_attempt", "DROP TRIGGER task_scope", "DROP TRIGGER freeze_output", "DROP INDEX outputs_root",
-    "DROP INDEX idx_department_memories_scope", `DROP TRIGGER task_scope; ${v2TaskScope}`,
+    "DROP INDEX idx_department_memories_scope", "DROP TRIGGER keep_department_purges", "DROP INDEX events_department_archive", `DROP TRIGGER task_scope; ${v2TaskScope}`,
     "UPDATE schema_migrations SET checksum='old' WHERE version=2"]) {
     const other = fixture(t);
     const db = openCompany(other);
@@ -91,6 +91,32 @@ test("真实 M1 库原地升至 v12：安装身份、旧摘要与时间不变；
     assert.throws(() => openCompany(other), /drift/);
     acquireWriter(other).close();
   }
+});
+
+test("在用 v12 升级 v13：登记失败原子回滚，原有摘要、时间、归档记录保持原样", t => {
+  const { store: s } = harness(t);
+  const dept = s.ownerCreateDepartment("历史归档", "迁移测试", profile("组长"));
+  s.ownerArchiveDepartment(dept.id, dept.rev);
+  const db = s.db;
+  omitThirteenth(db);
+  const snapshot = () => ["sqlite_schema", "schema_migrations", "departments", "roles", "events"]
+    .map(table => db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all());
+  const before = snapshot();
+  db.exec(`CREATE TEMP TRIGGER reject_thirteenth BEFORE INSERT ON main.schema_migrations WHEN NEW.version=13
+    BEGIN SELECT RAISE(ABORT,'interrupted thirteenth'); END`);
+  assert.throws(() => migrate(db, s.instanceId), /interrupted thirteenth/);
+  assert.equal(db.isTransaction, false);
+  assert.deepEqual(snapshot(), before);
+  db.exec("DROP TRIGGER temp.reject_thirteenth");
+  migrate(db, s.instanceId);
+  const after = snapshot();
+  assert.deepEqual(after[1]?.slice(0, -1), before[1]);
+  assert.equal(after[1]?.at(-1)?.version, 13);
+  assert.deepEqual(after.slice(2), before.slice(2));
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM department_purges").get()?.n, 0);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+  migrate(db, s.instanceId);
+  assert.deepEqual(snapshot(), after);
 });
 
 test("不受信的历史库拒绝升级，不残留任何 v2 表或版本号", t => {
@@ -256,7 +282,7 @@ test("写入迁移记录时突发失败：整版 DDL 连同索引和触发器一
   } finally { writer.close(); }
   const next = openCompany(f);
   try {
-    assert.equal(next.db.prepare("SELECT COUNT(*) n FROM schema_migrations").get()?.n, 12);
+    assert.equal(next.db.prepare("SELECT COUNT(*) n FROM schema_migrations").get()?.n, 13);
     assert.equal(next.instanceId, original);
   } finally { next.close(); }
 });

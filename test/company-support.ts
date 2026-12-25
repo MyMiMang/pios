@@ -15,8 +15,14 @@ export const v2TaskScope = first(v2Statements.filter(sql => sql.startsWith("CREA
 export const v2Seals = v2Statements.filter(sql => /^CREATE TRIGGER sealed_(missions|tasks) /.test(sql));
 export const v12Replaces = (name: unknown) => name === "sealed_missions" || name === "sealed_tasks";
 
+/** Restore the pre-v13 shape only in isolated historical fixture databases. */
+export function omitThirteenth(db: DatabaseSync) {
+  db.exec("DROP INDEX events_department_archive; DROP TABLE department_purges; DELETE FROM schema_migrations WHERE version=13");
+}
+
 /** Restore the pre-v12 seals only in isolated historical fixture databases. */
 export function omitTwelfth(db: DatabaseSync) {
+  omitThirteenth(db);
   db.exec(`DROP TRIGGER sealed_missions; DROP TRIGGER sealed_tasks; ${v2Seals.join(";\n")};
     DELETE FROM schema_migrations WHERE version=12`);
 }

@@ -2,6 +2,7 @@ import type {
   ArtifactSummary, CompanyEventEnvelope, ConsoleSnapshot, Cursor, DepartmentId, DepartmentView, EventPage,
   InboxMessage, MissionId, MissionTree, RoleId, RoleView, RunId, SegmentId, TaskId,
 } from "../../contracts/src/index.ts";
+import { departmentArchivedAtSql } from "./department-purge.ts";
 import { listActiveHeartbeats, listIncidents } from "./incidents.ts";
 import { missionSupplementState, outputRow, supplementReceiptsInSegment } from "./outputs.ts";
 import { all, decode, input, num, one, optional, requireThat, str, type Ledger, type Row } from "./ledger.ts";
@@ -58,14 +59,15 @@ export function getDepartmentViews(l: Ledger, selected?: DepartmentId): Departme
   const teams = new Map<DepartmentId, RoleView[]>();
   for (const row of all(l, `SELECT r.company_id,r.department_id,r.status,r.rev,r.profile_head,v.*
     FROM roles r JOIN role_versions v ON v.id=r.profile_head WHERE r.department_id IS NOT NULL
-      AND (? IS NULL OR r.department_id=?) ORDER BY r.rowid`, selected ?? null, selected ?? null)) {
+      ${selected === undefined ? "AND NOT EXISTS (SELECT 1 FROM department_purges p WHERE p.department_id=r.department_id)"
+      : "AND r.department_id=?"} ORDER BY r.rowid`, ...(selected === undefined ? [] : [selected]))) {
     const person = roleRow({ ...row, id: str(row, "role_id") });
     requireThat(person.departmentId, "Invalid department member", "integrity_error");
     const members = teams.get(person.departmentId) ?? [];
     members.push({ ...person, profile: versionRow(row) });
     teams.set(person.departmentId, members);
   }
-  return all(l, `SELECT d.*,
+  return all(l, `SELECT d.*, ${departmentArchivedAtSql} AS archived_at,
     (SELECT COUNT(*) FROM tasks t JOIN missions m ON m.id=t.mission_id WHERE t.department_id=d.id AND m.control_state='active' AND (
       (t.state IN ('queued','returned') AND NOT EXISTS (SELECT 1 FROM task_deps dep JOIN tasks p ON p.id=dep.prerequisite
         WHERE dep.dependent=t.id AND p.state!='passed') AND NOT EXISTS (SELECT 1 FROM runs r
@@ -75,13 +77,15 @@ export function getDepartmentViews(l: Ledger, selected?: DepartmentId): Departme
     (SELECT COUNT(*) FROM runs r JOIN roles p ON p.id=r.role_id WHERE p.department_id=d.id
       AND r.state IN ('running','waiting_approval','draining')) live_runs,
     (SELECT COUNT(*) FROM approvals a WHERE a.department_id=d.id AND a.state='pending') waiting
-    FROM departments d WHERE (? IS NULL OR d.id=?) ORDER BY d.rowid`, selected ?? null, selected ?? null).map(row => {
+    FROM departments d WHERE ${selected === undefined ? "NOT EXISTS (SELECT 1 FROM department_purges p WHERE p.department_id=d.id)"
+    : "d.id=?"} ORDER BY d.rowid`, ...(selected === undefined ? [] : [selected])).map(row => {
     const dept = departmentRow(row);
     const members = teams.get(dept.id) ?? [];
     const head = members.find(person => person.id === dept.headRoleId && person.kind === "head");
     requireThat(head, "Head missing", "integrity_error");
     return {
-      ...dept, head, specialists: members.filter(p => p.kind === "specialist"),
+      ...dept, archivedAt: row.archived_at === null ? null : num(row, "archived_at"),
+      head, specialists: members.filter(p => p.kind === "specialist"),
       activeTasks: num(row, "active_tasks"), liveRuns: num(row, "live_runs"), waiting: num(row, "waiting"),
     };
   });

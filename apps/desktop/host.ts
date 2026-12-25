@@ -21,6 +21,7 @@ import { createCoordinationTools } from "./coordination-tools.ts";
 import { createExtChannelsService } from "./ext-channels.ts";
 import { createDesktopPrefs } from "./desktop-prefs.ts";
 import { createLearning } from "./learning.ts";
+import { createArchivedDepartmentPurgeObserver } from "./archived-department-purge.ts";
 import { createMissionWorkspaces } from "./mission-workspaces.ts";
 import { createRepoQueue } from "./repo-queue.ts";
 import { mcpArgumentDenial } from "./mcp-bridge-tools.ts";
@@ -47,6 +48,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
   const store = openCompanyWithWriter(writer);
   let memory: ManagedHindsight | undefined;
   let stopExpiry: (() => void) | undefined;
+  let stopArchivedPurge: (() => void) | undefined;
   let lifecycle: DesktopLifecycle | undefined;
   let controller: ReturnType<typeof createCompanyOrchestrator> | undefined;
   let routinesService: RoutinesService | undefined;
@@ -246,6 +248,9 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
       pending.add(job);
       try { return await job; } finally { pending.delete(job); }
     });
+    stopArchivedPurge = createArchivedDepartmentPurgeObserver(store, {
+      onPurged: id => { missionWorkspaces.clearDepartmentWorkspace(id); },
+    }).start();
     if (!semantic) setImmediate(hindsight.boot);
     if (!fixture && process.env[product.envPrefix + "OFFLINE"] !== "1" && store.toolsPolicy().assistantDesktop && desktopPrefs.get().enabled) {
       setImmediate(() => { void desktop.execute({ kind: "desktop.start" }).catch(() => {}); });
@@ -257,6 +262,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
       dialogCache.clear();
       desktop.seal();
       stopExpiry?.();
+      stopArchivedPurge?.();
       appRestart.close();
       routines.close();
       voice.stop();
@@ -279,6 +285,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     dialogCache.clear();
     lifecycle?.seal();
     stopExpiry?.();
+    stopArchivedPurge?.();
     appRestartService?.close();
     routinesService?.close();
     try {

@@ -3,6 +3,7 @@ import {
   headRequestClosureRetry, headRescheduleDepartment, headResolveIncident, headResumeMission, headRetryTask, listAutoApprovedScopes,
   patrolEscalateToExecutive, patrolWakeHead, recordAutoScopeApproval, recordSelfHealEvent, systemSelfHealClosureRetry, systemSelfHealRequeueTask,
 } from "./head-control.ts";
+import { listPurgedDepartmentIds, nextArchivedDepartmentPurgeDelay, purgeExpiredArchivedDepartments } from "./department-purge.ts";
 import { findSupersededTaskIds, reconcileSupersededTasks } from "./superseded.ts";
 import { chatRoutes, setChatRoutes } from "./chat-routes.ts";
 import { chatTargets, chatHistory } from "./chat-directory.ts";
@@ -99,6 +100,9 @@ export function services(base: Ledger) {
     rememberCompanyMemory: command(rememberCompanyMemory),
     consolidateCompanyMemories: command(consolidateCompanyMemories),
     consolidateDepartmentMemories: command(consolidateDepartmentMemories),
+    purgeExpiredArchivedDepartments: command(purgeExpiredArchivedDepartments),
+    nextArchivedDepartmentPurgeDelay: query(nextArchivedDepartmentPurgeDelay),
+    listPurgedDepartmentIds: query(listPurgedDepartmentIds),
     onCommit(ready: () => void) {
       listeners.add(ready);
       return () => { listeners.delete(ready); };
