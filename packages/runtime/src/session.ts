@@ -211,7 +211,7 @@ function sessionIO(ctx: RunContext, r: Resources, input: RunInput, options: Cont
     let nudge: string;
     if (handoffRequired && !handoffNudged && calls < MAX_MODEL_CALLS) {
       handoffNudged = true;
-      nudge = CONTEXT_HANDOFF_NUDGE;
+      nudge = next?.nudge.trim() ? text(next.nudge, 32_768) : CONTEXT_HANDOFF_NUDGE;
     } else {
       ensure(!handoffRequired, "context_too_long");
       if (!next?.nudge.trim() || calls >= MAX_MODEL_CALLS) return null;

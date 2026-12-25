@@ -109,6 +109,7 @@ const input: RunInput = { system: "rules", prompt: "task", tools, onDelta() {},
 for (const kind of ["antigravity", "codex", "claude-code", "opencode", "openai"] as const) {
   test(`ctx-1: ${kind} live critical watermarks negotiate a bounded handoff`, async () => {
     const seen: ContextBudgetSnapshot[] = [];
+    const budgetNudge = "当前上下文水位 92%，请立即调用 task.handoff 保存进度。";
     const fixture = setup(kind, async (io, ctx) => {
       assert.equal(ctx.threadKey, null);
       assert.equal(io.cliSession, undefined);
@@ -131,6 +132,7 @@ for (const kind of ["antigravity", "codex", "claude-code", "opencode", "openai"]
       io.observed(null, null);
       const nudge = await io.beforeFinish?.();
       assert.match(nudge ?? "", /task\.handoff/);
+      if (kind === "codex") assert.equal(nudge, budgetNudge);
       io.dispatched(false);
       assert.equal((await io.tool("handoff", wireName("task.handoff"), {})).terminal, true);
       io.observed(null, null, { inputTokens: 12, outputTokens: 4 });
@@ -143,7 +145,7 @@ for (const kind of ["antigravity", "codex", "claude-code", "opencode", "openai"]
         assert.equal(handoffRequired, true);
         assert.equal(budget.watermark, "critical");
         closeouts++;
-        return null;
+        return kind === "codex" ? { nudge: budgetNudge } : null;
       } });
     assert(seen.some(x => x.watermark === "warning" && x.source === "usage"));
     assert.equal(closeouts, 1);
