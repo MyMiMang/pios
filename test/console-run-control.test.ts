@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import type {
   ArtifactId, ConsoleSnapshot, DepartmentId, DepartmentView, Id, ImportedFileRef,
   InboxMessage, InTurnMessageReceipt, MessageId, MissionId, ModelPick, ModelReceipt,
@@ -27,7 +28,7 @@ import {
   formatInTurnModeLabel, formatRunControlActionToast, resolveActiveRunIsCli, resolveRunControlHint,
 } from "../apps/console/src/state/run-control-feedback.ts";
 
-const consoleRoot = join(process.cwd(), "apps/console");
+const consoleRoot = fileURLToPath(new URL("../apps/console", import.meta.url));
 const BASE_SNAP = emptyHostSnapshot();
 const SEG_ID = "seg-1" as SegmentId;
 const EXEC_ROLE_ID = BASE_SNAP.executive.id;
