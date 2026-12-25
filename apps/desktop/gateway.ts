@@ -1,7 +1,7 @@
 import { toolDispatcher } from "./tool-dispatch.ts";
 import { CompanyError, type CompanyStore, type Disposition } from "../../packages/company/src/index.ts";
 import type {
-  ApprovalCard, ApprovalId, ArtifactId, IncidentEscalationTarget, IncidentId, MissionId, ModelPick, RoleCommand, RoleId, Run, RunPhase, TaskId,
+  ApprovalCard, ApprovalId, ArtifactId, ContextBudgetSnapshot, IncidentEscalationTarget, IncidentId, MissionId, ModelPick, RoleCommand, RoleId, Run, RunPhase, TaskId,
 } from "../../packages/contracts/src/index.ts";
 import { assertTool, isExecutiveManagementTool, RuntimeError, validateArguments, type RunContext, type Runtime,
   type ToolDefinition, type ToolReply } from "../../packages/runtime/src/index.ts";
@@ -10,6 +10,7 @@ import type { PiSkillsAdapter } from "../../packages/pi-adapter/src/index.ts";
 import { partitionNonGitScopes } from "../../packages/platform/src/git-collab.ts";
 import { assertCleanSyntax, assertNamesAllowed } from "../../packages/platform/src/hard-guard/index.ts";
 import { branch, teams } from "./brief.ts";
+import { executeTaskHandoff } from "./context-handoff.ts";
 import type { ChatToolsService } from "./chat-tools.ts";
 import { HEAD_TOOL_NAMES } from "./head-tools.ts";
 import { MEMORY_FORGET, memoryToolNames } from "./memory-tools.ts";
@@ -84,7 +85,7 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
   advertised: readonly ToolDefinition[], installed: ReadonlyMap<string, HostTool>, piSkills?: PiSkillsAdapter,
   chatTools?: ChatToolsService, fixedProxy?: () => string | null, heartbeat?: (phase: RunPhase) => void,
   worktrees?: WorkerWorktreesService, missionWorkspaces?: MissionWorkspacesService,
-  scheduleMission?: (id: MissionId) => void) {
+  scheduleMission?: (id: MissionId) => void, budget?: () => ContextBudgetSnapshot | undefined) {
   const { run } = active;
   const actor = run.id;
   let disposition: Disposition | undefined;
@@ -187,6 +188,7 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
       if (ctx.role.kind !== "executive" || !tool || !("execute" in tool)) throw new CompanyError("denied", "Memory tool unavailable");
       return { value: await tool.execute(ctx, args) };
     }
+    if (name === "task.handoff") return end(executeTaskHandoff(store, run, args, worktrees, budget?.()));
     if (name === "task.report_blocker") {
       if (run.target.kind !== "task") throw new CompanyError("denied", "Blockers require a task run");
       const blockerKind = args.blockerKind;
@@ -486,7 +488,7 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
     if (canYield(hasSupplement)) return { type: "yield" };
     throw new RuntimeError("missing_delivery", "conflict");
   }
-  return { invoke, conclude,
+  return { invoke, conclude, isHandoffSettled: () => disposition?.type === "handoff",
     wouldMissDelivery: (hasSupplement = false) => !disposition && run.target.kind !== "chat" && !canYield(hasSupplement),
     pendingUnmerged: () => pendingGit(run.target.kind === "task" ? run.target.taskId : undefined),
     requestedWorkspaceDir: () => requestedMissionWorkspace };

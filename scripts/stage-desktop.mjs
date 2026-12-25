@@ -10,7 +10,7 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 const desktopRuntime = join(root, "apps/desktop/src-tauri/runtime");
 const files = [
   ...["sidecar", "host", "hindsight", "commands", "coordination-commands", "coordination-tools", "learning", "evolution-reflect", "orchestrator", "dispatch", "supervisor", "stream", "tool-trace",
-    "subscription", "gateway", "tool-dispatch", "tool-definitions", "brief", "brief-policies", "prompt-layout", "standing-guard", "chat-approvals", "chat-tools", "chat-tools-format", "context-memory", "mcp-bridge-tools", "executive-tools", "host-app-tools", "diff",
+    "subscription", "gateway", "tool-dispatch", "tool-definitions", "context-handoff", "brief", "brief-policies", "prompt-layout", "standing-guard", "chat-approvals", "chat-tools", "chat-tools-format", "context-memory", "mcp-bridge-tools", "executive-tools", "host-app-tools", "diff",
     "routines", "voice", "ext-channels", "worker-worktree", "mission-workspaces", "repo-queue", "mission-patrol", "desktop-prefs", "assistant-mail", "assistant-vault", "vault-tools", "app-restart", "async-work",
     "async-followup", "brain-supplement", "auto-memory", "auto-distill", "memory-tools", "self-heal", "head-tools", "runtime-ops-tools", "stage-cards", "stage-sandbox", "org-manage-tools", "self-manage-tools", "archived-department-purge"]
     .map(x => "apps/desktop/" + x + ".ts"),

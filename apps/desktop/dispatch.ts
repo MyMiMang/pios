@@ -24,7 +24,7 @@ const continuationReads = new Set([
   "department.view", "artifact.read", "task.inspect", "pi.read", "pi.find", "pi.grep", "pi.ls",
   "workspace.list", "workspace.read", "workspace.diff", "text.count", "pi.team.status", "pi.runtime.status", "pi.diagnostics.recent",
 ]);
-const deliveryTools = new Set(["artifact.submit", "artifact.revise", "task.report", "mission.complete"]);
+const deliveryTools = new Set(["artifact.submit", "artifact.revise", "task.report", "mission.complete", "task.handoff"]);
 
 function actionKey(name: string, args: Obj) {
   if (!continuationReads.has(name)) return name;
@@ -234,7 +234,8 @@ export function ready(tree: MissionTree, pending: ReadonlySet<IncidentId>,
     const exception = outstanding.some(i => i.supervisorRoleId === head.effectiveOwnerRoleId &&
       i.taskId !== null && byId.get(i.taskId)?.parentTaskId === head.id);
     // A failed head still needs an explicit requeue. Supplements only wake idle supervisors.
-    const wakeHead = runnable(head) && (headRetryPending || exception || (!executiveBusy && hasSupplement(head.id)));
+    const headHandoffPending = lastHeadRun?.state === "succeeded" && lastHeadRun.checkpoint?.kind === "handoff";
+    const wakeHead = runnable(head) && (headRetryPending || headHandoffPending || exception || (!executiveBusy && hasSupplement(head.id)));
     if (wakeHead) queue(head);
     if (occupied(head.id) || head.state === "running") continue;
     const candidates = children.filter(runnable);

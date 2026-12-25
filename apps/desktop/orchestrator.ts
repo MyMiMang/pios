@@ -18,6 +18,7 @@ import { captureChatMemory, captureMissionMemory, deferMemory, distillExperience
 import { createBrainSupplements, isAttachmentPlaceholder, isBrainSupplement } from "./brain-supplement.ts";
 import { briefing } from "./brief.ts";
 import { directProjectThreadKey } from "./prompt-layout.ts";
+import { contextFailureOptions, resolveContinuationContext } from "./context-handoff.ts";
 import type { AssistantVaultService } from "./assistant-vault.ts";
 import type { ChatApprovals } from "./chat-approvals.ts";
 import type { ChatToolsService } from "./chat-tools.ts";
@@ -249,7 +250,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     const frameSegment = chat?.segmentId, chatLane = chat?.chatLane, handoff = createTurnHandoff(events);
     if (chatLane === "brain") brainSupplements.started(r.id);
     events.publish(r, "started", "", role.title, frameSegment, chatLane);
-    let failover: ReturnType<typeof attemptFailover> | undefined;
+    let failover: ReturnType<typeof attemptFailover> | undefined, session: ReturnType<Runtime["createRunSession"]> | undefined;
     try {
       supervisor.heartbeat(r, "booting");
       if (r.missionId && !chat) store.markRecoveryTracking(r.id);
@@ -272,15 +273,15 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
       const chatDefs = !oneShot && chatTools && (chat || r.target.kind === "mission" || (r.target.kind === "task" && role.kind === "head"))
         ? chatTools.chatDefinitionsFor(store.toolsPolicy(), { hasAttachments, roleKind: role.kind,
           ...(chatLane !== undefined ? { chatLane } : {}), targetKind: r.target.kind }) : [];
-      const names = oneShot ? [] : allowedTools(role, r.target, [...tools.keys(), ...chatDefs.map(d => d.name)])
+      const names = oneShot ? [] : allowedTools(role, r.target, [...tools.keys(), ...chatDefs.map(d => d.name), ...(projectOperator ? ["task.handoff"] : [])])
         .filter(n => n !== "mission.open" || role.kind !== "executive" || !chat || chatLane !== "front");
       const specs = [...definitions(names.filter(n => !chatDefs.some(d => d.name === n)), tools), ...chatDefs.filter(d => names.includes(d.name))];
       let currentProxy: string | null = null;
       if (projectOperator && role.kind === "specialist") piServices.worktrees?.prepareForRun(r, role, selfHeal.prerequisiteIdsFor(r));
       const staffToolNames = [...new Set([...tools.keys(), ...roleTools.map(t => t.name)])];
       const supplements = !chat && role.kind !== "specialist" ? store.missionSupplementsForRun(r.id) : null;
-      const gateway = createGateway(store, runtime, live, waiters, specs, tools, piSkills, chatTools,
-        () => currentProxy, phase => supervisor.toolHeartbeat(r, phase), piServices.worktrees, piServices.missionWorkspaces, scheduleRoot);
+      const continuation = resolveContinuationContext(store, r, piServices.worktrees), gateway = createGateway(store, runtime, live, waiters, specs, tools, piSkills, chatTools,
+        () => currentProxy, phase => supervisor.toolHeartbeat(r, phase), piServices.worktrees, piServices.missionWorkspaces, scheduleRoot, () => session?.budget());
       const brief = briefing(store, r, role, names, runtime, staffToolNames, kit, learning, piSkills, {
         ...(piServices.prompts ? { piPrompts: piServices.prompts } : {}),
         ...(piServices.sessions ? { piSessions: piServices.sessions } : {}),
@@ -289,21 +290,22 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
         ...(piServices.missionWorkspaces ? { missionWorkspaces: piServices.missionWorkspaces } : {}),
         ...(piServices.vault ? { vault: piServices.vault } : {}),
         tools: specs, supportsImageInput: caps.supportsImageInput, supplements: supplements?.entries ?? [],
-        retryBriefAddon: selfHeal.buildRetryBriefAddon(r),
-        recallCandidates: followup ? [] : await recallMemoryCandidates(memorySearch, r, chat, live.controller.signal, store, recallCandidateLimit),
+        continuation, retryBriefAddon: continuation ? null : selfHeal.buildRetryBriefAddon(r),
+        recallCandidates: continuation || followup ? [] : await recallMemoryCandidates(memorySearch, r, chat, live.controller.signal, store, recallCandidateLimit),
         ...(chat && chatLane !== "brain" && role.kind === "executive" && !oneShot ? { activeBrainTask: brainSupplements.summary(chat.segmentId) } : {}),
       });
       const cli = isCliKind(runtime.view().channels.find(c => c.id === r.modelSnapshot.provider)?.kind);
       const threadKey = ephemeral || followup ? null : chat ? chatHistoryKey(role, chat)
         : cli ? (r.missionId ? "mission-" + r.missionId + "-" + role.roleId : null) : directProjectThreadKey(r);
       const binding = {
-        run: r, companyId: store.getCompany().id, role, tools: names, oneShot, ephemeral, threadKey,
+        run: r, companyId: store.getCompany().id, role, tools: names, oneShot, ephemeral, threadKey, freshSession: brief.freshSession === true,
+        handoffSupported: !chat && !oneShot && names.includes("task.handoff"), shouldInvalidateCliSession: gateway.isHandoffSettled,
         abortSignal: live.controller.signal, assertLive: () => checkAttempt(store, r),
       };
       const retry = failover = attemptFailover(runtime, r, names.length > 0);
       for (;;) {
         const preferenceRevision = runtime.view().revision;
-        const session = retry.session(binding);
+        session = retry.session(binding);
         const route = session.context.modelRoute;
         currentProxy = session.fixedEgress();
         if (kit && projectOperator) {
@@ -322,10 +324,10 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
               }
             } } : {}),
             ...retry.continuation(brief, specs, handoff.text("")), tools: specs,
-            ...(!chat && !oneShot ? { beforeAccept: () => selfHeal.beforeAccept(r, gateway, supplements?.through != null), maxClosureNudges: 2 } : {}),
+            ...(!chat && !oneShot ? { beforeAccept: state => selfHeal.beforeAccept(r, gateway, !continuation && supplements?.through != null, state), maxClosureNudges: 2 } : {}),
             invoke: (ctx, name, args) => retry.invoke(name, args, () => supervisor.duringTool(r, live.controller.signal,
               () => traceToolInvoke(handoff, r, role.title, frameSegment, name,
-                name === "pi.brain.supplement" ? { mode: args.mode === "redirect" ? "redirect" : "append" } : RUNTIME_OPS_NAMES.has(name) ? {} : args,
+                name === "pi.brain.supplement" ? { mode: args.mode === "redirect" ? "redirect" : "append" } : (name === "task.handoff" || RUNTIME_OPS_NAMES.has(name)) ? {} : args,
                 () => auditedProjectTool(store, r, name, () => gateway.invoke(ctx, name, args)), chatLane), name)),
             hasBackupAccount: () => retry.hasBackupAccount(route), onRetryBoundary: retry.markRetryBoundary,
             onTransportRetry: retry.recordRetry, onActivity: () => supervisor.activity(r),
@@ -336,9 +338,9 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
             },
             accept(result) {
               checkAttempt(store, r);
-              const decision = gateway.conclude(supplements?.through != null);
+              const decision = gateway.conclude(!continuation && supplements?.through != null);
               if (chat && !result.text.trim() && decision.type === "finish") throw new RuntimeError("empty_response");
-              const output = store.settleModelRun(r.id, { ...result, supplementThrough: supplements?.through ?? null }, decision);
+              const output = store.settleModelRun(r.id, { ...result, supplementThrough: continuation ? null : supplements?.through ?? null }, decision);
               if (decision.type === "open" && output.missionId) {
                 piServices.missionWorkspaces?.bindForMission(output.missionId, decision.project.title, gateway.requestedWorkspaceDir(), store.fullAccessState().enabled);
                 onMissionOpened(output.missionId);
@@ -378,7 +380,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
         const cancelled = userAborted.delete(r.id);
         if (!cancelled && !live.pending.size && state === "running" && !live.controller.signal.aborted &&
           (failover ?? attemptFailover(runtime, r, !chat)).settleCapacityFailure(store, role.title, error)) scheduleRoot(r.missionId!);
-        else supervisor.fail(r, { error, cancelled, pending: live.pending.size });
+        else supervisor.fail(r, { error, cancelled, pending: live.pending.size, ...contextFailureOptions(store, r, error, session?.diagnostics(), piServices.worktrees) });
       }
     } finally {
       userAborted.delete(r.id);
