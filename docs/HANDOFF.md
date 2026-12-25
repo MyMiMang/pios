@@ -2,6 +2,7 @@
 
 ## 接手速览（新开发者 / Agent 必读第一屏）
 
+- **本轮：自动切号与运行中保存**（前端合入 `dfe37cb`、后端合入 `b62b12f`）：只让有验证依据且当前可用的同渠道账号接手，临时接手不改首选；普通保存立即持久化，在途请求保留旧快照。见[架构规则](ARCHITECTURE.md#同渠道账号准入与配置快照)、[轮换与回执](#m10a-多账号额度用完自动切换接线速查)、[渠道编辑](#m11a-中转站编辑与-cli-下载修复接线速查)。
 - **版本与状态**：`https://github.com/MyMiMang/pios.git` · `main` · `com.pios.app` · `1.0.0-m1.1`（不自动更新）。在消息发送链路乐观回显与去卡顿（`05b3ffa` + `5734b14`）、左中右三栏统一框架（`9cab47c6`）、已归档小组超 60 天清理（`707d0e7`，SQLite `v13`）、记忆安全两级过滤（`a9da902`）、完整 Hindsight 1.3.0 / 可逆记忆清理 / 自管权限（`487d9d0`）、仿 DSH 提示缓存（`c0d5978`）与双行标签栏（`ee58f99`）基础上，主线现已完成**上下文预算、阈值前强制交棒、受控续跑与直连 Pi SDK Compaction 底层机制改造（`08bc67e` + `ebdcde1` + `24f0406`，零数据库迁移、零新增依赖）**：在 `@pios/contracts` 与 `@pios/runtime` 建立按通道/模型窗口与最近单次真实 usage（叠加观察后字节增量）的统一 token 预算与 `safe`/`warning`/`critical` 水位 SSOT，将 Antigravity 字符硬闸门降级为最后保险；直连 API 通道接回 Pi SDK 原生 compaction（阈值压缩 + 单次有界 overflow 压缩重试、摘要隔离、五协议 vendor dialog 重建与失败回退）；受管 CLI 通道在临界水位注入收尾指令，由 `task.handoff` 提交 worktree 分支、落盘已核验草稿交接单并通过账本 `Disposition: handoff` 正常结清为同版 `queued` 待续（零失败工单、`MAX_HANDOFFS_PER_REV = 8`）；续跑经 `brief.ts` 严格受控拼装并置 `freshSession: true` 杜绝旧对话重放；真撞墙 `context_too_long` 降为兜底并记录脱敏诊断与检查点交 `self-heal` 续接。
 - **装机与待换装离线包状态**：本轮已完成主线全量离线总验与新离线包构建（`apps/desktop/src-tauri/target/release/bundle/macos/PiOS.app`，`130.82 MiB`，`Contents/MacOS/pios-desktop` SHA-256 `7d6bba4111bff634175de1ccd44c8dd0117febdd82384616cec3666fc709c252`，运行资源 0 符号链接，新增四模块与源码逐字节一致）；严格遵循红线未在运行中自行退出或替换 `/Applications/PiOS.app`（待外部宿主换装验活）。
 - **聊天附件**：视频、图片和各类普通文件共用每条 50 个、每个 50 MB 的限制。发送只读副本；可自动压缩、转码或合包，点击视频与图片组默认直接在右侧工作台多标签打开（全屏灯箱退为次级放大按钮）。入口见「成品预览和参考资料」。
@@ -126,7 +127,7 @@
 
 - 所有设置写入携带上次 `runtime.view.revision` 作为 `expectedRevision`。`channel.put` 定义实际平台和模型能力；API 给出完整 POST 资源，不自动补路径。支持 OpenAI Chat、Responses、自定义兼容、Anthropic 和 Gemini。Gemini 路径含字面量 `{model}`；按是否流式选择对应生成资源。生产目的地须 HTTPS，明文直接服务只允许明确的本机回环。兼容服务才可选匿名。
 - `proxy.put` 注册固定 HTTP 代理，`account.put` 显式选 `proxyId` 或 null。禁止改写被绑定的代理；先改绑，再 `proxy.remove`。连接失败不传到其他出口。`channel.put` 不可重写已有渠道的目的地与协议；API 原地编辑见末尾 M11a。API 密钥仅在设置写入或用户主动发起本次测试、发现时传入，不进入主台回读、事件和模型回执。不要把原始业务请求打印到日志。
-- `account.select` 的 `drain:wait` 封新准入等待既有尝试，`cancel` 明确中止旧账号下的运行。等候时仍可收件，受影响渠道的新尝试先排队；绑定发生在真实启动时。切换账号不是暂停某一个项目。`account.remove` 去掉设置绑定，重建同名账号会取得新作用域，不自动接管旧登录数据。删除绑定不是擦除第三方档案。`profileRef` 是实例分配的档案散列，不是可由调用方指定的路径。CLI 的 `configured` 以本次启动后最近已确认的认证事实为准；未知时先探测，不读取宿主账号。
+- `account.select` 的 `drain:wait` 封新准入等待既有尝试，`cancel` 明确中止旧账号下的运行。等候时仍可收件，受影响渠道的新尝试先排队；绑定发生在真实启动时。切换账号不是暂停某一个项目。`account.remove` 去掉设置绑定，重建同名账号会取得新作用域，不自动接管旧登录数据。删除绑定不是擦除第三方档案。`profileRef` 是实例分配的档案散列，不是可由调用方指定的路径。CLI 的 `configured` 综合持久化验证、账号模型清单或身份、额度观测和适用的受管档案证据；缺乏依据先验证，不读取宿主账号。明确拒绝或登出优先，普通探测超时不能抹掉拒绝记录。
 - 优先使用本实例受管安装清单；仍兼容旧的私有单文件 `managed/{agy,codex,claude,opencode}`（Windows 加 .exe）。没有 PATH 回退、刷新令牌导入或第三方共用登录。反重力只接受 `google_official`，其他 CLI 用 `managed`。独立安装与授权见下方 M7a。受管程序缺失、权限不符、工具或选档能力不足时停止，不换型号继续。
 - 本地 `runtime-v1.json` 为所有者私有文件，含 API 访问材料，不是加密保险库。不要提交、复制到诊断或交给前端。账号档案独立不等于恶意二进制隔离，必须核验受管程序来源。绑定代理的 CLI 需要 OS 级限制，当前仅有 macOS 实现，其他平台拒绝该组合。
 
@@ -367,22 +368,22 @@ M7a 只交后端。M7b 在首次引导与「设置 › 模型与渠道」共用�
 
 ## M10a 多账号额度用完自动切换接线速查
 
-本节更新旧版“只用当前账号”的运行规则。只在同一个已登记的渠道 ID 下选择账号，不按渠道种类、供应商或相同模型名跨渠道替换。每个账号仍用自己的私有档案、密钥和固定出口，不改系统 CLI 登录。本阶段不改主台界面。
+本节更新旧版“只用当前账号”的运行规则。只在同一个已登记的渠道 ID 下选择账号，不按渠道种类、供应商或相同模型名跨渠道替换。每个账号仍用自己的私有档案、密钥和固定出口，不改系统 CLI 登录。设置页的轮换面板分开展示未验证、资格或检测异常、额度耗尽与冷却。
 
 ### 设置页与实时刷新
 
 | 主台命令 | 输入及成功值 |
 | --- | --- |
-| `runtime.view` | 无参数。返回 `RuntimeView`：`failover` 为渠道 ID 到布尔值的映射，旧配置缺开关视作开启。空库为 `{"revision":0,"channels":[],"accounts":[],"proxies":[],"failover":{}}`。每个账号新增只读 `cooldownUntil: number 或 null` 和 `cooldownReason: quota_exhausted / rate_limited / null`。 |
-| `channel.failover.set` | `expectedRevision, channel, autoFailover, order?`。可选顺序必须完整列出该渠道当前所有账号 ID，每个恰好一次；不传保留原顺序。返回新视图。配置持久化，修改顺序不改变当前首选，不中断已开始的请求。版本冲突重取，不盲重试。 |
+| `runtime.view` | 无参数。返回 `RuntimeView`：`failover` 为渠道 ID 到布尔值的映射，旧配置缺开关视作开启。空库为 `{"revision":0,"channels":[],"accounts":[],"proxies":[],"failover":{}}`。每个账号新增只读 `cooldownUntil: number 或 null` 和 `cooldownReason: quota_exhausted / rate_limited / upstream_unavailable / null`。 |
+| `channel.failover.set` | `expectedRevision, channel, autoFailover, order?`。可选顺序必须完整列出该渠道当前所有账号 ID，每个恰好一次；不传保留原顺序。返回新视图。显式提交 `order` 清除旧手选偏好，下一次请求按新顺序，不中断已开始的请求。版本冲突重取，不盲重试。 |
 | `account.cooldown.clear` | `channel, accountId?`。省略账号表示清除该渠道全部冷却；不传版本，不增修订，返回新视图并广播。手动 `account.select` 成功也清除选中账号冷却，原等待或取消规则不变。清除不代表供应商已恢复，也不会重发消息。 |
 
-- 只走认证主台命令，不能注册为岗位工具。主台演示数据同步补齐视图、账号及新增账号的默认字段，设置模拟器也需处理新增分支。
-- 沿用启动代次和 `stream.after` 游标。收到 `{seq,kind:"runtime.changed",channel,runId:null,attempt:0,missionId:null,messageId:null,text:""}` 时合并刷新 `runtime.view`，不要生成聊天或用量记录。冷却变动不增加 revision，不能只按版本过滤；首选晋升会增加版本并可能更新模型目录。重连或 gap 后重读。
-- 冷却截止为 UTC 毫秒；用 `max(0,ceil((cooldownUntil-Date.now())/1000))` 显示秒数。到期停止倒计时并刷新，不等额外通知；过期两字段都返回 null。额度用完默认 30 分钟，限流默认 5 分钟；有效的 Retry-After 或结构化重试间隔优先，限 1 秒至 24 小时。冷却只在本次宿主内存中存在，按不可变档案作用域隔离，移除重建不继承。
-- 建议把“首选”“冷却中”“本次实际使用”分开展示。按返回的 accounts 过滤渠道，保持数组顺序，从首选开始循环。跳过已试、冷却、缺凭据、已确认登出或模型档位不支持的账号。关闭开关后严格只走首选，即便它处在冷却中。未知登录态不等于已登出。
-- 运行未停止、未输出任何正文且没进入过工具网关时，限额或单账号认证失败才可换号；至多尝试同渠道账号数与 16 的较小值。前一会话必须排空，沿用原运行、冻结岗位和一次简报，为后续账号重新签发独立工作目录与会话。已经输出、进入工具调用、取消或清理未确认都不当场重放。仅限额错误标冷却，普通拒绝、网络与代理失败不触发切换。
-- 切号成功且同渠道已无在途租约、不在保存或维护期间，才可原子晋升首选；并发时保留冷却，不强推代次。若全部冷却，优先展示 `quota_exhausted`（额度耗尽），否则 `rate_limited`（请求受限）。不要显示原始供应商错误或密钥。
+- 设置页只走认证主台命令，不把原始设置命令直接注册为岗位工具。主台演示数据同步补齐视图、账号及新增账号的默认字段，设置模拟器也需处理新增分支。
+- 沿用启动代次和 `stream.after` 游标。收到 `{seq,kind:"runtime.changed",channel,runId:null,attempt:0,missionId:null,messageId:null,text:""}` 时合并刷新 `runtime.view`，不要生成聊天或用量记录。冷却变动和自动接手不增加 revision，不能只按版本过滤；显式修改首选或顺序才是设置写入。重连或 gap 后重读。
+- `cooldownUntil` 为 UTC 毫秒，到期刷新视图，不等额外通知。额度用尽、限流、上游波动默认分别为 30 分钟、5 分钟、60 秒；优先采用有效重试或重置时间。额度与限流冷却随脱敏额度缓存按档案作用域保存，上游波动短冷却在内存中。到期或复探 `available` 后，下次路由重新检查首选。
+- `preferred` 手选优先，其余按列表顺序；旧 `current` 不代表手选。余量决定是否冷却，不按非零百分比重排。例如 `main` 排第一且可用，旧 `current` 指向 `account-2` 也先用 `main`；显式手选 `account-2` 后则优先用它。关闭轮换只检查首位，不绕过额度或限流冷却。`active` 是视图标记，全不可用时仍标首位，不能替代本次回执。
+- `route()` 与 `hasCandidate()` 排除已试、未验证、资格受限、已登出、冷却或能力不符的账号，跳过不计重试。单项列表的上游波动短冷却例外，见[架构规则](ARCHITECTURE.md#同渠道账号准入与配置快照)。`dispatch.ts` 在同一账本尝试内最多尝试 16 个账号。已输出正文不重放；已有工具调用时必须能安全交接，换新会话后只允许未执行过的白名单读取和交付动作。不得跨渠道或偷偷换模型。
+- 无候选保留额度、限流、上游、能力、资格、登录或账号不可用等实际原因；已识别的 ACP 错误不当正常结束处理，不误记 `missing_delivery`。项目遇到硬限制或限流且无切换屏障时，只有同渠道已配置账号非空且全部耗尽或处于剩余至少 60 秒的限流冷却，才按整渠道耗尽升级。未验证或未登录不算耗尽。
 - 通过 `message.result` 或 `mission.tree` 的 `outputs[].receipt.route` 读取 `ModelRouteSnapshot.accountId`（本次实际账号）和 `failoverFrom`（本轮实际失败后换掉的账号 ID，按先后顺序）。例如 `["a","b"]` 和 `"c"` 显示“本次从 a → b → c，最终使用 c”。未发请求就被跳过的账号不列入。旧记录缺字段则隐藏，不能用当前配置补造历史。
 - 验证使用仓内独立临时实例、回环 HTTP 和模拟官方 CLI，没有使用真实登录或付费请求。在线供应商错误格式、实际额度恢复、真实双账号与跨平台表现须另验。
 
@@ -394,8 +395,9 @@ M7a 只交后端。M7b 在首次引导与「设置 › 模型与渠道」共用�
 - 必填 `expectedRevision, channelId, channel`。传完整 `ChannelDefinition`，`channel.id` 等于原 ID，`endpoint` 是实发 POST 资源（不是目录 GET 地址），Gemini 保留字面量 `{model}`。协议切换后重核平台、能力和模型列表。允许新增和移除未引用型号；本平台仍在公司启用清单或绑定总经理、在岗主管/员工的型号不能移除，先改绑定和启用清单。保留型号时，公司引用不阻止换地址、协议、密钥或代理。
 - 可选 `accountUpdates` 仅列有改动的已登记账号，每项 `{id,auth,proxyId,secret?}`，同一渠道内 ID 不得重复。必须带当前或新固定代理 ID，解除填 null。代理先用 `proxy.put` 登记。选 `api_key` 时，空白输入应**省略** secret（保留原密钥），从匿名转回必须重填。仅 `openai-compatible` 可保存 `anonymous`，这会清掉密钥，切换到其他协议前须同时更新所有匿名账号。不要回填占位符、回显或记录密钥。
 - **确认只对当前操作生效**。协议或完整地址逐字不同（包括只改路径），若任何一个密钥账号没有重填密钥，包括未编辑的备用账号，先展示旧、新目的地、协议及受影响账号，用户明确同意后才带 `confirmEndpointChange:true`；否则后端以 `conflict` 拒绝。全部重填或不再使用旧密钥无需确认。每次改变目的地、账号、配置版本或重新打开表单都要重置确认，不能收到冲突就自动补 true。
-- `channel.models.discover` 和 `channel.test` 在编辑时同样带 `channelId`、可选 `accountId`（默认首选）。使用新 `secret` 或 `anonymous:true` 时绝不借用存量密钥；两者互斥。改址/改协议借旧密钥必须在**发出探测前**单独确认并传 `confirmEndpointChange:true`。探测继承原账号出口，确认改址不能覆盖绑定的代理。仅 GET 模型目录，不改配置，不替代保存确认；需要试新出口可不带渠道和账号 ID，仅用新凭据或匿名及已登记的代理。
-- 成功只返回脱敏 `RuntimeView` 并发一条 `runtime.changed`，按 M10a 刷新，不进聊天。修订与该渠道账号代次各加一；保留账号作用域、顺序、首选和自动切换策略。换址或改协议只在成功落盘后清除该渠道全部旧冷却。在途执行或目录请求返回 `busy`，等结束后再保存。遇 `conflict` 先重取版本，再查绑定和确认；主台只收到错误码，不依赖内部原因字符串。
+- `channel.models.discover` 和 `channel.test` 在编辑时同样带 `channelId`、可选 `accountId`（默认使用视图中 `active` 的账号）。使用新 `secret` 或 `anonymous:true` 时绝不借用存量密钥；两者互斥。改址/改协议借旧密钥必须在**发出探测前**单独确认并传 `confirmEndpointChange:true`。探测继承原账号出口，确认改址不能覆盖绑定的代理。仅 GET 模型目录，不改配置，不替代保存确认；需要试新出口可不带渠道和账号 ID，仅用新凭据或匿名及已登记的代理。
+- 模型运行或 API 目录探测中也可保存。`channel.update` 成功即持久化并返回脱敏 `RuntimeView`，广播 `runtime.changed`；修订与该渠道代次各加一。已准入请求用旧快照跑完，新请求读新配置。换址或改协议成功后才清理该渠道旧冷却，旧请求的额度回写不能污染新配置。强制切号与删除渠道另按各自规则处理。
+- `RuntimeError` 经主台通常只返回错误码。保存遇 `busy` 按操作场景提示稍后重试或等待切号、CLI 维护结束；遇 `conflict` 重新读取版本，核对绑定和换址确认后再提交。不要让用户为普通编辑先停任务。
 - 前端除真实表单还需在 `apps/console/src/api/demo-runtime.ts` 的设置分支中处理 `channel.update`，演示数据不存真实密钥。
 
 ### 官方 CLI 安装
@@ -459,7 +461,7 @@ M7a 只交后端。M7b 在首次引导与「设置 › 模型与渠道」共用�
 ### 模型上游 5xx / 断线有界自动重连与自动切号
 
 - **精准分类与有界重连**：`transport.ts` 识别 HTTP `500 / 502 / 503 / 504 / 529`（含中转站 `502 upstream_error`）为 `upstream_unavailable`，识别连接重置/断流/超时为 `transport_failed / incomplete_stream / request_timeout`。`direct.ts` 在每个逻辑轮次（`io.dispatched` 仅计 1 次）尚未吐字且未触发本轮工具副作用时，按有界退避最多原地重试 **2 次**，始终监听 `AbortSignal`；多步任务第 N 轮断线只重连第 N 轮模型请求，绝不重放已执行工具；已吐字断流和 4xx 请求错绝不重连。
-- **同渠道切号与固定代理红线**：原地重试耗尽且本尝试未吐字、未调工具、开启 `autoFailover` 且有健康备用号时，`orchestrator.ts` 将故障号标为 `upstream_unavailable` 短暂冷却（默认 60 秒，前端显示「上游波动」并支持手动清除）并切至同渠道下一备用账号；所有账号耗尽即有界停机。代理不可达或 `407`（`proxy_unavailable`）绝不重试、绝不借切号绕过固定代理改直连。
+- **同渠道切号与固定代理红线**：在上述重连仍失败、满足 M10a 安全重试条件、开启 `autoFailover` 且有健康备用号时，`dispatch.ts` 将故障号标为 `upstream_unavailable` 短暂冷却（默认 60 秒，前端显示「上游波动」并支持手动清除）并切至同渠道下一备用账号；所有账号耗尽即有界停机。代理不可达或 `407`（`proxy_unavailable`）绝不重试、绝不借切号绕过固定代理改直连。
 
 ## Milestone C · 官方原版 Pi SDK 底座、Agent Skills 与体验全面升级
 
@@ -576,6 +578,11 @@ M7a 只交后端。M7b 在首次引导与「设置 › 模型与渠道」共用�
 - **前序大升级与 Hindsight 1.3.0 / 自管权限完整保留**：完整 Hindsight 1.3.0、可逆记忆清理与派司自管完全权限（`487d9d0`）、双行标签栏（`ee58f99`）、仿 DSH 提示缓存（`c0d5978`）、Wave 1/2 及调度治本完整保留；SQLite `v1–v13` 不可变、`node_modules` 零改、单文件 ≤ 600 行红线维持不变。
 
 ### 2. 已验证项与实测证据
+
+- **本轮合入后预检**（基线 `b62b12f`，Node `v24.20.0`）：`npm run check:static` 781 文件、38 CSS、密钥扫描 0 命中；`npm run check:isolation` 776 文件、19 条签名、10 个排除端口；`npm run typecheck` 根项目与主台通过；`npm test` 离线串行 156 个测试文件，**1072/1072**，失败、取消、跳过均为 0。覆盖六账号仅请求 `account-2 → main`、下一轮直接 `main`，冷却到期与复探回切、在途快照及轮换提示。仅离线替身，非生产账号实测。
+
+以下构建、包摘要与未验证项属于上一轮上下文预算改造，不是本轮切号与运行中保存的发布证据。
+
 - **主分支离线门禁（2026-12-26，`08bc67e` + `ebdcde1` + `24f0406` + 总装暂存与文档同步，Node `v24.20.0`，`PIOS_OFFLINE=1`）**：全仓 `npm run check`（155 个 `.test.ts` 文件串行实跑）**1061/1061**（0 失败/取消/跳过，含新增 `test/context-budget.test.ts` 13 项、`test/direct-compaction.test.ts` 11 项、`test/context-handoff.test.ts` 7 项共 31 项覆盖 `ctx-1`–`ctx-5` 正反边界）；静态 **781 文件**（CSS 零重排 **38 文件**、密钥审计 0），隔离 **776 文件**（19 签名、10 隔离端口），双工程类型检查、`git diff --check` 通过；主包 **493.93 kB**（gzip **154.23 kB**，0 chunk 告警，`< 500 kB`）；桌面暂存 **0 符号链接**（4 个新增模块逐字节一致）；Rust `cargo check --locked --offline` / `RUST_TEST_THREADS=1 cargo test --locked --offline` **52/52** / `cargo clippy --locked --offline --all-targets -- -D warnings` **0 警告**。
 - **离线打包与待换装产物（2026-12-26）**：已离线构建 `apps/desktop/src-tauri/target/release/bundle/macos/PiOS.app`（`130.82 MiB`，`com.pios.app` / `1.0.0-m1.1`，运行资源 **0 符号链接**，4 个新增模块逐字节一致，`Contents/MacOS/pios-desktop` SHA-256 `7d6bba4111bff634175de1ccd44c8dd0117febdd82384616cec3666fc709c252`）；严格遵守不自退/不自换装红线，未触碰正在运行的 `/Applications/PiOS.app`（待外部宿主换装验活）。
 - **未验证项（诚实标注）**：本轮未修改前端界面（未重跑无头 Chrome UI 巡检，前端主包 493.93 kB 零变更）；新建离线包尚未由外部宿主原子换装至 `/Applications/PiOS.app` 并在真机运行中实测；真实外网供应商长对话、macOS TCC、Windows/Linux 与 Apple 签名公证仍待后续实机/线上验证。
