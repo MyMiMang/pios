@@ -72,7 +72,7 @@ export const companyBriefRecallKeys = (brief: LearningBrief) => recallKeys.get(b
 
 export function learningBrief(l: Ledger, runId: RunId, policy: LearningPolicy): LearningBrief {
   const scope = runScope(l, runId);
-  const safe = (r: Row) => policy.safeText(str(r, "title")) && policy.safeText(str(r, "content"));
+  const safe = (r: Row) => policy.safeMemory(str(r, "title"), str(r, "content"));
   function summaries(layer: "private" | "published") {
     const out: string[] = [];
     for (const entry of visible(l, layer, scope)) {

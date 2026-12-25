@@ -38,9 +38,10 @@ function retire(l: Ledger, row: Row) {
 
 function putRule(l: Ledger, c: Extract<RuleChange, { kind: "rule.put" }>, policy: LearningPolicy, prior?: Row) {
   shape(c, ["kind", "id", "expectedRev", "expectedRulesEpoch", "companyKind", "title", "content"]);
-  const title = text(c.title, 120).trim(), content = text(c.content, 2048).trim();
+  const rawTitle = text(c.title, 120), rawContent = text(c.content, 2048);
+  const title = rawTitle.trim(), content = rawContent.trim();
   input(["rule", "preference", "verified"].includes(c.companyKind));
-  denyUnless(policy.safeText(title) && policy.safeText(content), "Unsafe record");
+  denyUnless(policy.safeMemory(rawTitle, rawContent), "Unsafe record");
   const hash = normalizedDigest(content), at = now(l);
   if (prior) {
     denyUnless(prior.layer === "company" && prior.company_kind === c.companyKind);
@@ -118,12 +119,13 @@ function manuallyWithdrawn(l: Ledger, kind: CompanyKind, content: string) {
 
 /** Host-only persistence. Reuse the rules journal and epoch fence without changing state on an idempotent repeat. */
 export function rememberCompanyMemory(l: Ledger, data: { title: string; content: string; kind: CompanyKind }, policy: LearningPolicy) {
-  const title = text(data.title, 120).trim(), content = text(data.content, 2048).trim();
+  const rawTitle = text(data.title, 120), rawContent = text(data.content, 2048);
+  const title = rawTitle.trim(), content = rawContent.trim();
   input(["rule", "preference", "verified"].includes(data.kind));
   const book = ruleBook(l), hash = normalizedDigest(content);
-  denyUnless(policy.publishable(title, content, []), "Unsafe or withdrawn company memory");
+  denyUnless(policy.safeMemory(rawTitle, rawContent), "Unsafe or withdrawn company memory");
   const sameKind = book.rules.filter(entry => entry.scope.kind === data.kind);
-  const active = sameKind.filter(entry => entry.enabled && policy.publishable(entry.title, entry.content, []));
+  const active = sameKind.filter(entry => entry.enabled && policy.safeMemory(entry.title, entry.content));
   const unchanged = (entry: RuleView) => ({ entry, rulesEpoch: book.rulesEpoch, invalidated: [] });
   const exact = active.find(entry => normalizedDigest(entry.content) === hash);
   if (exact) return unchanged(exact);
@@ -133,7 +135,7 @@ export function rememberCompanyMemory(l: Ledger, data: { title: string; content:
   // A superseded digest may still be covered by a live version. Reading that version does not revive the old one.
   if (match && folded?.action === "unchanged") return unchanged(match);
   const merged = folded ?? { title, content }, mergedHash = normalizedDigest(merged.content);
-  denyUnless(!blocked(l, hash) && !blocked(l, mergedHash) && policy.publishable(merged.title, merged.content, []) &&
+  denyUnless(!blocked(l, hash) && !blocked(l, mergedHash) && policy.safeMemory(merged.title, merged.content) &&
     (mergedHash === hash || !manuallyWithdrawn(l, data.kind, merged.content)) &&
     (mergedHash === hash || !matchesDisabledMemory({ title, content }, disabledCompanyMemories(l, data.kind))),
     "Unsafe, paused or withdrawn company memory");
@@ -150,14 +152,14 @@ export function consolidateCompanyMemories(l: Ledger, policy: LearningPolicy, ma
   let merged = 0;
   if (!maxMerges) return { merged, invalidated };
   let book = ruleBook(l);
-  const active = book.rules.filter(entry => entry.enabled && policy.publishable(entry.title, entry.content, []) &&
+  const active = book.rules.filter(entry => entry.enabled && policy.safeMemory(entry.title, entry.content) &&
     !manuallyWithdrawn(l, entry.scope.kind, entry.content));
   const consumed = new Set<RuleView>();
   for (const { incoming, prior } of consolidationPairs(active, entry => !consumed.has(entry),
     (a, b) => a.scope.kind === b.scope.kind)) {
     const kind = incoming.scope.kind, fold = mergeMemoryContent(prior, incoming), hash = normalizedDigest(fold.content);
     const oldHash = normalizedDigest(prior.content), newHash = normalizedDigest(incoming.content);
-    if (blocked(l, hash) || manuallyWithdrawn(l, kind, fold.content) || !policy.publishable(fold.title, fold.content, [])) continue;
+    if (blocked(l, hash) || manuallyWithdrawn(l, kind, fold.content) || !policy.safeMemory(fold.title, fold.content)) continue;
     if (hash !== oldHash && hash !== newHash) {
       if (hasCompanyDigest(l, hash) || matchesDisabledMemory(fold, disabledCompanyMemories(l, kind))) continue;
       const result = writeCompanyMemory(l, book, kind, fold, policy, prior);

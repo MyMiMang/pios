@@ -29,6 +29,7 @@ export type HindsightCommand = Readonly<
 >;
 export type HindsightReplies = Record<HindsightCommand["kind"], HindsightStatus>;
 
+export type MemorySafetyTier = "standard" | "strict";
 export type CompanyKind = "rule" | "preference" | "verified";
 export type PrivateScope = Readonly<{ departmentId: DepartmentId; missionId: MissionId }>;
 export type MemoryPartition = Readonly<{ companyId: CompanyId } & (
@@ -157,6 +158,9 @@ export type LearningBrief = Readonly<{
 /** Synchronous, stateless policy port. The desktop host supplies the implementation, not an IPC caller. */
 export type LearningPolicy = Readonly<{
   safeText(value: string): boolean;
+  /** Standard safety for ordinary company and department memory. */
+  safeMemory(title: string, content: string): boolean;
+  /** Strict disclosure checks for private promotion, evolution and data leaving the host. */
   publishable(title: string, content: string, originals: readonly string[]): boolean;
   permits(input: ProposalInput): boolean;
   replay(checks: readonly LearningCheck[], baseline: readonly LearningCheck[], cases: readonly EvidenceSummary[]): ReplayResult;

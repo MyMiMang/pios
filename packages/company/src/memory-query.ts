@@ -135,7 +135,8 @@ export function indexEntries(l: Ledger, policy: LearningPolicy) {
     const scope = privateScope(l, { departmentId: str(row, "department_id"), missionId: str(row, "mission_id") }, false);
     for (const item of visible(l, "private", scope)) rows.push(item);
   }
-  return rows.map(projectMemory).filter(item => policy.publishable(item.title, item.content, []));
+  return rows.map(projectMemory).filter(item => item.scope.layer === "company" ?
+    policy.safeMemory(item.title, item.content) : policy.publishable(item.title, item.content, []));
 }
 
 export function ruleBook(l: Ledger): RuleBook {
@@ -174,7 +175,7 @@ export function localSearch(l: Ledger, request: MemorySearch, hits: readonly Rec
     const remaining = plan.limit - results.length;
     for (const row of visible(l, layer, plan.scope)) {
       const entry = projectMemory(row);
-      if (!policy.safeText(entry.content) || !policy.safeText(entry.title)) continue;
+      if (!policy.safeMemory(entry.title, entry.content)) continue;
       const rank = candidates.findIndex(hit => hit.sourceMemoryId === entry.id && hit.version === entry.version &&
         hit.normalizedDigest === row.normalized_digest);
       if (rank >= 0) ranked[rank] = entry;

@@ -64,8 +64,9 @@ export function createLearning(store: CompanyStore, semantic?: SemanticAdapter, 
     return local.brief(runId);
   }
   function canQuery(query: string, options?: SemanticOptions) {
-    return !!normalizeMemoryText(query) && (!options?.localOnly || semantic?.isLocal?.() === true) &&
-      learningPolicy.publishable("检索", query, []);
+    const localAdapter = semantic?.isLocal?.() === true;
+    return !!normalizeMemoryText(query) && (!options?.localOnly || localAdapter) &&
+      (localAdapter ? learningPolicy.safeMemory("检索", query) : learningPolicy.publishable("检索", query, []));
   }
   async function search(request: MemorySearch, signal?: AbortSignal, options?: SemanticOptions) {
     if (request.runId !== undefined) permanent(request.runId);

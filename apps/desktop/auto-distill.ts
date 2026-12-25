@@ -80,7 +80,7 @@ function writeLessons(store: CompanyStore, invalidate: (card: ApprovalCard) => v
     if (result.written >= 2) break;
     if (check === "review" && evidence.size < 2) continue;
     const data = lessons[check];
-    if (!learningPolicy.publishable(data.title, data.content, [])) continue;
+    if (!learningPolicy.safeMemory(data.title, data.content)) continue;
     const sources = [...evidence.values()].sort((a, b) => b.createdAt - a.createdAt);
     const departments = new Set(sources.map(sample => sample.departmentId));
     const department = departments.size === 1 ? sources[0]!.departmentId : null;
@@ -94,7 +94,7 @@ function writeLessons(store: CompanyStore, invalidate: (card: ApprovalCard) => v
         const book = local.rules();
         const verified = book.rules.filter(entry => entry.enabled && entry.scope.kind === "verified");
         if (verified.length >= softLimit && !findMergeCandidate(data, verified.filter(entry =>
-          learningPolicy.publishable(entry.title, entry.content, [])))) continue;
+          learningPolicy.safeMemory(entry.title, entry.content)))) continue;
         const saved = saveCompanyMemory(store, { ...data, kind: "verified" }, invalidate);
         if (saved.rulesEpoch !== book.rulesEpoch) result.written++;
       }

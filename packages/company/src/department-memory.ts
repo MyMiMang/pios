@@ -59,11 +59,12 @@ function updateDepartmentMemory(l: Ledger, entry: DepartmentMemoryView, title: s
 
 export function rememberDepartmentMemory(l: Ledger, departmentId: DepartmentId, data: DepartmentMemoryInput, policy: LearningPolicy) {
   shape(data, ["title", "content", "sourceKind", "sourceId"]);
-  const title = text(data.title, 120).trim(), content = text(data.content, 2048).trim();
+  const rawTitle = text(data.title, 120), rawContent = text(data.content, 2048);
+  const title = rawTitle.trim(), content = rawContent.trim();
   input(["agent", "auto_chat", "auto_mission"].includes(data.sourceKind));
   const source = data.sourceId == null ? null : key(data.sourceId);
   const d = partition(l, departmentId);
-  denyUnless(d.lifecycle === "active" && policy.publishable(title, content, []), "Unsafe or inactive department memory");
+  denyUnless(d.lifecycle === "active" && policy.safeMemory(rawTitle, rawContent), "Unsafe or inactive department memory");
   const hash = normalizedDigest(content), exact = departmentDigest(l, d, hash);
   denyUnless(exact?.status !== "revoked" && !blocked(l, hash), "Withdrawn source");
   if (exact) {
@@ -81,7 +82,7 @@ export function rememberDepartmentMemory(l: Ledger, departmentId: DepartmentId, 
     if (merged.action === "unchanged") return match;
     const digest = normalizedDigest(merged.content), duplicate = departmentDigest(l, d, digest);
     denyUnless(!blocked(l, digest) && duplicate?.status !== "revoked" && duplicate?.enabled !== 0 &&
-      policy.publishable(merged.title, merged.content, []) && (digest === hash ||
+      policy.safeMemory(merged.title, merged.content) && (digest === hash ||
       (!withdrawnDepartmentSource(l, d, merged.content) && !matchesDisabledMemory(merged, disabled))),
     "Unsafe, paused or withdrawn department memory");
     if (duplicate) {
@@ -123,7 +124,7 @@ function checkedView(row: Row, policy?: LearningPolicy): DepartmentMemoryView | 
   const entry = project(row);
   if (entry.createdAt < 0 || entry.updatedAt < entry.createdAt || row.normalized_digest === emptyDigest ||
     normalizedDigest(entry.content) !== row.normalized_digest ||
-    (policy && !policy.publishable(entry.title, entry.content, []))) return null;
+    (policy && !policy.safeMemory(entry.title, entry.content))) return null;
   return entry;
 }
 
@@ -194,7 +195,7 @@ export function consolidateDepartmentMemories(l: Ledger, departmentId: Departmen
   for (const { incoming, prior } of consolidationPairs(active, entry => !consumed.has(entry))) {
     const fold = mergeMemoryContent(prior, incoming), digest = normalizedDigest(fold.content);
     const duplicate = departmentDigest(l, d, digest);
-    if (blocked(l, digest) || withdrawnDepartmentSource(l, d, fold.content) || !policy.publishable(fold.title, fold.content, []) ||
+    if (blocked(l, digest) || withdrawnDepartmentSource(l, d, fold.content) || !policy.safeMemory(fold.title, fold.content) ||
       (duplicate && (duplicate.status === "revoked" || (duplicate.id !== incoming.id && duplicate.id !== prior.id))) ||
       (fold.action !== "unchanged" && matchesDisabledMemory(fold, disabled))) continue;
     if (fold.action !== "unchanged") updateDepartmentMemory(l, prior, fold.title, fold.content, digest);
