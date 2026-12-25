@@ -83,15 +83,25 @@
    - 尺寸与几何：`width`、`height`、`max-height`、`min-height`、`max-width`、`min-width`、`inline-size`、`block-size`、`max-inline-size`、`min-inline-size`、`max-block-size`、`min-block-size`
    - 定位与间距：`top`、`left`、`right`、`bottom`、`inset`、`margin`（含 `margin-*`）、`padding`（含 `padding-*`）
    - 排版与通配：`font-size`、`border-width`、`all`（严禁 `transition: all`）
-3. **统一动效曲线与无障碍降级**：
-   - 主缓动统一使用 `--ease-apple: cubic-bezier(0.22, 1, 0.36, 1)`，微交互使用 `--ease-snappy: cubic-bezier(0.2, 0, 0, 1)`；
+3. **统一动效曲线、节奏与无障碍降级**：
+   - 主缓动统一使用 `--ease-apple: cubic-bezier(0.22, 1, 0.36, 1)`，微交互使用 `--ease-snappy: cubic-bezier(0.2, 0, 0, 1)`，统一时长阶梯 `--dur-instant: 110ms` / `--dur-fast: 160ms` / `--dur-base: 220ms` / `--dur-panel: 260ms`；
+   - 右栏切标签入场动效仅用纯 GPU `opacity + translateY(4px)`（`.stage-panel-enter`）；
    - 进度条与滑块开关一律用 `transform: scaleX(...)` / `transform: translateX(...)` 实现；
    - 旋转刷新图标仅对 `transform: rotate(...)` 做关键帧动画；
    - 所有循环与入场动效必须配套 `@media (prefers-reduced-motion: reduce)` 降级。
 
 ---
 
-## 七、交互与工程硬红线
+## 七、左中右三栏统一框架与右栏面板契约
+
+- **三栏骨架**：左栏导航与状态（`--sidebar-w: 258px`）+ 中栏核心对话与主视口 + 右栏多功能多标签工作台（可拖拽分隔条 `.orca-stage-resizer` 配纯 `opacity` 居中柔和抓手胶囊 `.orca-stage-resizer-grip`）。
+- **右栏两行标签栏（永久守卫）**：顶部固定行（`data-stage-fixed-row="true"`，一行不滚动，固定「现场 / 文件 / 浏览器 / 助理电脑 / 配置」5 项）+ 按需动态行（`data-stage-dynamic-row="true"`，仅存在动态标签时出现，横向滚动）。
+- **唯一右栏面板原语（`StagePanel` + `StageEmptyState`）**：右栏全部固定、待办与动态标签均须包裹于 `StagePanel`（`data-stage-panel={panelId}`），统一使用 `.stage-panel-head` / `.stage-panel-toolbar` / `.stage-panel-body.scroller` / `.stage-panel-footer` 槽位与统一 Token（`--space-1..6`、`--text-meta/body/title/page`、`--r-xs..pill`、`--stage-pad-x/y`），空态一律使用 `StageEmptyState`。
+- **右栏独立完整文件面板**：所有「文件」入口（左侧栏、顶栏、任务卡与右栏固定标签）统一聚焦右栏「文件」标签（不跳中栏、不折叠右栏），内置分段筛选（`role="tablist"`）、实时搜索、点击/拖放本机只读导入、单层 1px hairline 扁平列表行与 `WorktreeGitPanel` 整合；设计依据与参考源采纳详见 [`docs/UI_THREE_COLUMN_UNIFICATION.md`](UI_THREE_COLUMN_UNIFICATION.md)。
+
+---
+
+## 八、交互与工程硬红线
 
 - **零原生下拉框**：严禁 `<select>`，所有选择器使用定制弹层组件。
 - **零危险 HTML 注入**：严禁 `dangerouslySetInnerHTML`，Markdown 走纯 React AST 渲染。
