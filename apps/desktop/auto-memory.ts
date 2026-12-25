@@ -24,7 +24,7 @@ export function captureChatMemory(store: CompanyStore, chat: InboxMessage, role:
     let content = preserve.test(match[1]!) ? line : line.slice(match[0].length);
     const nested = markers.exec(content);
     if (nested && !preserve.test(nested[1]!)) content = content.slice(nested[0].length);
-    if (content.length < 4 || content.length > 360 || !learningPolicy.publishable(title, content, [])) continue;
+    if (content.length < 4 || content.length > 360 || !learningPolicy.safeMemory(title, content)) continue;
     if (role.kind === "executive") saveCompanyMemory(store, { title, content, kind }, invalidate);
     else {
       const owner = store.getRole(role.roleId);
@@ -43,10 +43,10 @@ export function captureMissionMemory(store: CompanyStore, missionId: MissionId, 
   const artifactTitle = store.getArtifact(resultId).title;
   // Use the executive's delivered summary, never any group's private artifact body or transcript.
   const findings = candidates(reply).map(line => line.replace(/^(?:#+\s+|[-*]\s+|\d+[.、]\s*)/u, ""))
-    .filter(line => line.length >= 4 && line.length <= 260 && learningPolicy.publishable(title, line, [])).slice(0, 3);
+    .filter(line => line.length >= 4 && line.length <= 260 && learningPolicy.safeMemory(title, line)).slice(0, 3);
   const content = [`项目结项：${title}`,
-    ...(learningPolicy.publishable(title, artifactTitle, []) ? [`验收交付：${artifactTitle}`] : []), ...findings].join("\n");
-  if (learningPolicy.publishable(title, content, [])) {
+    ...(learningPolicy.safeMemory(title, artifactTitle) ? [`验收交付：${artifactTitle}`] : []), ...findings].join("\n");
+  if (learningPolicy.safeMemory(title, content)) {
     for (const group of new Set(tasks.filter(task => task.depth === 1 && task.state === "passed").map(task => task.departmentId))) {
       try { store.rememberDepartmentMemory(group, { title, content, sourceKind: "auto_mission", sourceId: missionId }, learningPolicy); }
       catch { /* A group or entry may no longer be writable; independent of delivery and other groups. */ }

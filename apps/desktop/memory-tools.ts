@@ -149,10 +149,11 @@ export async function invokeMemoryTool(store: CompanyStore, learning: Search, ct
       return { value: { source: "local_fallback", answer, evidenceCount: memories.length, memories } };
     }
     if (name !== remember) throw new RuntimeError("tool_denied", "denied");
-    const title = asText(args.title, "title", 120), content = asText(args.content, "content", 2048);
+    const { title: rawTitle, content: rawContent } = args;
+    const title = asText(rawTitle, "title", 120), content = asText(rawContent, "content", 2048);
     const kind = args.kind ?? "preference";
     if (kind !== "rule" && kind !== "preference" && kind !== "verified") throw new RuntimeError("invalid_kind", "bad_request");
-    if (!learningPolicy.publishable(title, content, [])) {
+    if (typeof rawTitle !== "string" || typeof rawContent !== "string" || !learningPolicy.safeMemory(rawTitle, rawContent)) {
       return { value: { denied: true, reason: "contains_sensitive_or_unpublishable_content" } };
     }
     if (group) {

@@ -87,7 +87,8 @@ export function createManagedHindsight(writer: Writer, store: CompanyStore, runt
       if ([...indexedVersions].some(([id, version]) => next.get(id as typeof entries[number]["id"]) !== version)) onMemoryWithdrawal();
       indexedVersions = next;
     }
-    return entries;
+    // Check withdrawals against the local snapshot, even for records that never leave this host.
+    return config.mode === "remote" ? entries.filter(row => learningPolicy.publishable(row.title, row.content, [])) : entries;
   }
   function makeIndex() {
     const target = config.mode === "local" ? "local" : createHash("sha256").update(config.remoteUrl ?? "").digest("hex");
