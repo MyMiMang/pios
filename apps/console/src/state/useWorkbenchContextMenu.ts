@@ -1,12 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type {
   ArtifactId, ArtifactSummary, DepartmentId, DepartmentView, DepartmentWorkspaceEntry,
   ImportedFileSummary, RoleId, RoleView, SegmentId, SegmentSummary,
 } from "@pios/contracts";
 import {
   buildGlobalContextMenuItems, buildMessageContextMenuItems, buildTopicContextMenuItems,
-  copyPlainText, findAnchorHref, getSelectionBeforeRightClick, readHiddenArchivedDepts,
-  rememberSelectionBeforeRightClick, shouldAllowNativeContextMenu, writeHiddenArchivedDepts,
+  copyPlainText, findAnchorHref, getSelectionBeforeRightClick,
+  rememberSelectionBeforeRightClick, shouldAllowNativeContextMenu,
   type ContextMenuPoint, type ContextMenuState, type DesktopContextMenuItem,
   type MessageContextMenuRequest,
 } from "../api/context-menu.ts";
@@ -65,7 +65,6 @@ export function useWorkbenchContextMenu({
   onShowToast,
 }: UseWorkbenchContextMenuParams) {
   const [menu, setMenu] = useState<ContextMenuState | null>(null);
-  const [hiddenArchivedDepts, setHiddenArchivedDepts] = useState<ReadonlySet<string>>(readHiddenArchivedDepts);
 
   const closeMenu = useCallback(() => setMenu(null), []);
 
@@ -100,36 +99,10 @@ export function useWorkbenchContextMenu({
     };
   }, [onShowToast]);
 
-  const hideArchivedDept = useCallback((deptId: DepartmentId, silent = false) => {
-    setHiddenArchivedDepts(prev => {
-      if (prev.has(deptId)) return prev;
-      const next = new Set(prev);
-      next.add(deptId);
-      writeHiddenArchivedDepts(next);
-      return next;
-    });
-    if (!silent) onShowToast("已从侧栏移除显示，需要查历史可在设置中找回");
-  }, [onShowToast]);
-
-  const restoreHiddenArchivedDepts = useCallback(() => {
-    setHiddenArchivedDepts(() => {
-      const next = new Set<string>();
-      writeHiddenArchivedDepts(next);
-      return next;
-    });
-    onShowToast("已恢复全部历史归档小组在侧栏显示");
-  }, [onShowToast]);
-
-  const hiddenArchivedCount = useMemo(
-    () => departments.filter(d => d.lifecycle === "archived" && hiddenArchivedDepts.has(d.id)).length,
-    [departments, hiddenArchivedDepts],
-  );
-
-  const handleAfterArchiveDept = useCallback((dept: DepartmentView, hideFromSidebar: boolean) => {
+  const handleAfterArchiveDept = useCallback((dept: DepartmentView) => {
     const roleIds = new Set<RoleId>([dept.head.id, ...dept.specialists.map(s => s.id)]);
     onCloseRoleTabs(roleIds);
-    if (hideFromSidebar) hideArchivedDept(dept.id, true);
-  }, [onCloseRoleTabs, hideArchivedDept]);
+  }, [onCloseRoleTabs]);
 
   const handleAfterRetireRole = useCallback((roleId: RoleId) => {
     onCloseRoleTabs(new Set<RoleId>([roleId]));
@@ -163,13 +136,6 @@ export function useWorkbenchContextMenu({
       { id: "dept-delete", label: "删除小组", danger: true, onSelect: () => onSetModal({ kind: "archiveDept", departmentId: dept.id }) },
     ]);
   }, [openMenu, onOpenRoleTab, onSetModal, handleChangeDeptWorkspace]);
-
-  const openArchivedDeptMenu = useCallback((pos: ContextMenuPoint, dept: DepartmentView) => {
-    openMenu(pos, [
-      { id: "arch-view", label: "查看历史对话", onSelect: () => onOpenRoleTab(dept.head.id) },
-      { id: "arch-hide", label: "从侧栏移除显示", danger: true, onSelect: () => hideArchivedDept(dept.id) },
-    ]);
-  }, [openMenu, onOpenRoleTab, hideArchivedDept]);
 
   const openRoleMenu = useCallback((pos: ContextMenuPoint, dept: DepartmentView, role: RoleView) => {
     const readOnly = dept.lifecycle === "archived" || role.status !== "active";
@@ -317,14 +283,9 @@ export function useWorkbenchContextMenu({
   return {
     menu,
     closeMenu,
-    hiddenArchivedDepts,
-    hiddenArchivedCount,
-    hideArchivedDept,
-    restoreHiddenArchivedDepts,
     handleAfterArchiveDept,
     handleAfterRetireRole,
     openDeptMenu,
-    openArchivedDeptMenu,
     openRoleMenu,
     openMainChatMenu,
     openTopicMenu,

@@ -30,12 +30,12 @@ interface ContextMenuHarness {
     readonly blankBadRequest: boolean;
     readonly syncedTabTitle: string;
   }>;
-  readonly renderSidebarWithArchived: (hideArchived: boolean) => string;
+  readonly renderSidebarWithArchived: () => string;
   readonly renderContextMenu: () => string;
   readonly renderOrgDialog: (kind: "editDept" | "archiveDept") => string;
   readonly renderTopicDialog: (kind: "renameTopic" | "deleteTopic") => string;
   readonly renderInspectorConfigForSpecialist: () => string;
-  readonly renderMemoryPanel: (hiddenArchivedCount: number) => string;
+  readonly renderMemoryPanel: (withArchivedDept: boolean) => string;
   readonly renderChatAndAgentBubbles: () => {
     readonly chatHtml: string;
     readonly agentHtml: string;
@@ -154,30 +154,24 @@ export const runDemoUpdateDepartment = async () => {
   };
 };
 
-export const renderSidebarWithArchived = (hideArchived) => {
-  const archivedDept = {
-    ...firstDept,
-    id: "dept-archived-1",
-    name: "旧活动筹备组",
-    lifecycle: "archived",
-  };
+const sampleArchivedDept = {
+  ...firstDept, id: "dept-archived-1", name: "旧活动筹备组", lifecycle: "archived",
+  archivedAt: Date.now() - 5 * 24 * 60 * 60 * 1000,
+};
+
+export const renderSidebarWithArchived = () => {
   const proj = {
     ...demoProj,
-    snapshot: {
-      ...demoProj.snapshot,
-      departments: [...demoProj.snapshot.departments, archivedDept],
-    },
+    snapshot: { ...demoProj.snapshot, departments: [...demoProj.snapshot.departments, sampleArchivedDept] },
   };
   return renderToStaticMarkup(createElement(OrcaSidebar, {
     open: true, data: proj, cliStatus: null, channels: CHANNEL_CATALOG, piSession,
     workProgress: [], dismissedWorkKeys: new Set(), departmentWorkspaces: {},
-    hiddenArchivedDepts: hideArchived ? new Set(["dept-archived-1"]) : new Set(),
     activeTabId: "chat:main", resolvedTheme: "dark", pendingCount: 0, routinesCount: 0, pendingLearnCount: 0,
     onSelectMain: noop, onSelectBrain: noop, onSelectRole: noop, onOpenPending: noop,
     onOpenAutomation: noop, onOpenGrowth: noop, onOpenFiles: noop, onOpenCreateDept: noop,
     onCancelAsyncTask: async () => {}, onToggleTheme: noop, onOpenSettings: noop, onRefreshQuota: noop,
-    onContextMenuMain: noop, onContextMenuBrain: noop, onContextMenuDept: noop,
-    onContextMenuArchivedDept: noop, onContextMenuRole: noop,
+    onContextMenuMain: noop, onContextMenuBrain: noop, onContextMenuDept: noop, onContextMenuRole: noop,
   }));
 };
 
@@ -239,27 +233,18 @@ export const renderInspectorConfigForSpecialist = () => {
   }));
 };
 
-export const renderMemoryPanel = (hiddenArchivedCount) =>
+export const renderMemoryPanel = (withArchivedDept) =>
   renderToStaticMarkup(createElement(SettingsMemoryPanel, {
-    isDemo: true,
-    settings: demoProj.settings,
-    privateScopes: [],
-    memorySyncSeq: 0,
-    memoryBusyId: null,
+    isDemo: true, settings: demoProj.settings, privateScopes: [], memorySyncSeq: 0, memoryBusyId: null,
     hindsight: {
       status: null, loading: false, busyKey: null, error: null,
       refresh: async () => null, configure: noopAsync, toggleEnabled: noopAsync,
-      installRuntime: noopAsync, startService: noopAsync, stopService: noopAsync,
-      testConnection: async () => null,
+      installRuntime: noopAsync, startService: noopAsync, stopService: noopAsync, testConnection: async () => null,
     },
-    proxies: [],
-    allowedModels: demoProj.snapshot.company.allowedModels,
-    onToggleSetting: noop,
-    onSearchMemory: async () => [],
-    onPromoteMemory: noopAsync,
-    onRevokeMemory: noopAsync,
-    hiddenArchivedCount,
-    onRestoreHiddenArchivedDepts: noop,
+    proxies: [], allowedModels: demoProj.snapshot.company.allowedModels,
+    departments: withArchivedDept ? [...demoProj.snapshot.departments, sampleArchivedDept] : demoProj.snapshot.departments,
+    onToggleSetting: noop, onSearchMemory: async () => [], onPromoteMemory: noopAsync, onRevokeMemory: noopAsync,
+    onOpenArchivedRole: noop,
   }));
 
 export const renderChatAndAgentBubbles = () => {
@@ -419,23 +404,21 @@ test("4. Demo department.update persists name/charter, increments rev, syncs tab
   assert.match(res.syncedTabTitle, /^核心研发与交付组 · /);
 });
 
-test("5. OrcaSidebar renders hover overflow triggers and hides archived section completely when all archived depts are hidden", () => {
-  const visibleHtml = api.renderSidebarWithArchived(false);
-  assert.match(visibleHtml, new RegExp(`data-dept-more="${api.firstDeptId}"`));
-  assert.match(visibleHtml, new RegExp(`data-role-more="${api.firstHeadId}"`));
-  assert.match(visibleHtml, new RegExp(`data-role-more="${api.firstSpecialistId}"`));
-  assert.match(visibleHtml, /data-main-more="true"/);
-  assert.match(visibleHtml, /data-brain-more="true"/);
-  assert.match(visibleHtml, /data-archived-depts-section="true"/);
-  assert.match(visibleHtml, /data-archived-dept-more="dept-archived-1"/);
-  assert.doesNotMatch(visibleHtml, /<select\b/i);
-
-  const hiddenHtml = api.renderSidebarWithArchived(true);
-  assert.doesNotMatch(hiddenHtml, /data-archived-depts-section="true"/);
-  assert.doesNotMatch(hiddenHtml, /旧活动筹备组/);
+test("5. OrcaSidebar renders hover overflow triggers and never renders archived departments section", () => {
+  const sidebarHtml = api.renderSidebarWithArchived();
+  assert.match(sidebarHtml, new RegExp(`data-dept-more="${api.firstDeptId}"`));
+  assert.match(sidebarHtml, new RegExp(`data-role-more="${api.firstHeadId}"`));
+  assert.match(sidebarHtml, new RegExp(`data-role-more="${api.firstSpecialistId}"`));
+  assert.match(sidebarHtml, /data-main-more="true"/);
+  assert.match(sidebarHtml, /data-brain-more="true"/);
+  assert.doesNotMatch(sidebarHtml, /data-archived-depts-section/);
+  assert.doesNotMatch(sidebarHtml, /data-archived-dept-more/);
+  assert.doesNotMatch(sidebarHtml, /已归档小组/);
+  assert.doesNotMatch(sidebarHtml, /旧活动筹备组/);
+  assert.doesNotMatch(sidebarHtml, /<select\b/i);
 });
 
-test("6. DesktopContextMenu, Org/Topic dialogs, Inspector config tab, and Settings restore card render cleanly", () => {
+test("6. DesktopContextMenu, Org/Topic dialogs, Inspector config tab, and Settings archived departments card render cleanly", () => {
   const menuHtml = api.renderContextMenu();
   assert.match(menuHtml, /data-desktop-context-menu="true"/);
   assert.match(menuHtml, /role="menu"/);
@@ -453,8 +436,9 @@ test("6. DesktopContextMenu, Org/Topic dialogs, Inspector config tab, and Settin
   const archiveDeptHtml = api.renderOrgDialog("archiveDept");
   assert.match(archiveDeptHtml, /删除小组「/);
   assert.match(archiveDeptHtml, /确认删除小组/);
-  assert.match(archiveDeptHtml, /data-archive-hide-checkbox="true"[^>]*checked=""/);
+  assert.doesNotMatch(archiveDeptHtml, /data-archive-hide-checkbox/);
   assert.match(archiveDeptHtml, /设置 › 记忆与数据/);
+  assert.match(archiveDeptHtml, /保留 60 天，超期后自动清理/);
 
   const renameTopicHtml = api.renderTopicDialog("renameTopic");
   assert.match(renameTopicHtml, /id="input-rename-topic"/);
@@ -471,13 +455,18 @@ test("6. DesktopContextMenu, Org/Topic dialogs, Inspector config tab, and Settin
   assert.match(cfgHtml, new RegExp(`data-inspector-delete-dept="${api.firstDeptId}"`));
   assert.match(cfgHtml, /删除小组/);
 
-  const memVisibleHtml = api.renderMemoryPanel(2);
-  assert.match(memVisibleHtml, /data-hidden-archived-restore="true"/);
-  assert.match(memVisibleHtml, /已隐藏 2 个历史删除的小组/);
-  assert.match(memVisibleHtml, /恢复在侧栏显示/);
+  const memWithArchivedHtml = api.renderMemoryPanel(true);
+  assert.match(memWithArchivedHtml, /data-settings-archived-depts="true"/);
+  assert.match(memWithArchivedHtml, /data-settings-archived-dept="dept-archived-1"/);
+  assert.match(memWithArchivedHtml, /旧活动筹备组/);
+  assert.match(memWithArchivedHtml, /data-open-archived-dept="dept-archived-1"/);
+  assert.match(memWithArchivedHtml, /超 60 天自动清理/);
+  assert.doesNotMatch(memWithArchivedHtml, /data-hidden-archived-restore|恢复在侧栏显示/);
 
-  const memEmptyHtml = api.renderMemoryPanel(0);
-  assert.doesNotMatch(memEmptyHtml, /data-hidden-archived-restore="true"/);
+  const memEmptyHtml = api.renderMemoryPanel(false);
+  assert.match(memEmptyHtml, /data-settings-archived-depts="true"/);
+  assert.match(memEmptyHtml, /data-settings-archived-empty="true"/);
+  assert.doesNotMatch(memEmptyHtml, /data-hidden-archived-restore/);
 });
 
 test("7. Exact-to-second clock, always-visible message footers, pre-right-click selection & global/message menus", () => {

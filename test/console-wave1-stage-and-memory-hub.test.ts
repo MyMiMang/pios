@@ -159,7 +159,7 @@ export const renderSettingsMemory = (departments) =>
     isDemo: false, settings: demoProj.settings, privateScopes: [], memorySyncSeq: 0, memoryBusyId: null,
     hindsight: { status: null, pending: null, error: "", refresh: async () => {}, handleChanged: async () => {}, configure: async () => false, install: async () => {}, cancel: async () => {}, start: async () => {}, stop: async () => {}, rebuild: async () => {} },
     proxies: [], allowedModels: [], departments, globalMemoryCount: 4, onOpenMemoryHub: noop,
-    onToggleSetting: noop, hiddenArchivedCount: 1, onRestoreHiddenArchivedDepts: noop,
+    onToggleSetting: noop, onOpenArchivedRole: noop,
   }));
 
 export const filterGlobalRules = (rules, autoIds, sourceFilter, query) =>
@@ -429,7 +429,8 @@ test("4. 记忆与成长合一中心 4 分段无手工填表，设置 › 记忆
   assert.match(settingsHtml, /data-memory-hub-banner="true"/);
   assert.match(settingsHtml, /前往记忆与成长 →/);
   assert.match(settingsHtml, /data-host-memory-layers="true"/);
-  assert.match(settingsHtml, /data-hidden-archived-restore="true"/);
+  assert.match(settingsHtml, /data-settings-archived-depts="true"/);
+  assert.doesNotMatch(settingsHtml, /data-hidden-archived-restore="true"/);
   assert.doesNotMatch(settingsHtml, /data-host-memory-search="true"|data-dept-memory-panel="true"/);
 });
 

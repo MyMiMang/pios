@@ -261,7 +261,7 @@ export function DepartmentsView({
 
           {archivedDepts.length > 0 && (
             <details className="archived-depts-fold" data-archived-depts="true">
-              <summary>已归档小组（{archivedDepts.length}）</summary>
+              <summary>已归档小组（{archivedDepts.length}） · 超 60 天自动清理</summary>
               <div className="archived-depts-list">
                 {archivedDepts.map(dept => renderDeptCard(dept, true))}
               </div>

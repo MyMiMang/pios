@@ -34,7 +34,6 @@ function moreButtonPos(e: ReactMouseEvent<HTMLButtonElement>): ContextMenuPoint 
 
 interface OrcaSidebarDepartmentsProps {
   readonly filteredDepts: readonly DepartmentView[];
-  readonly visibleArchivedDepts: readonly DepartmentView[];
   readonly queryText: string;
   readonly collapsedDepts: ReadonlySet<string>;
   readonly departmentWorkspaces: Readonly<Record<string, string>>;
@@ -45,13 +44,11 @@ interface OrcaSidebarDepartmentsProps {
   readonly onToggleDeptCollapsed: (deptId: string) => void;
   readonly onSelectRole: (roleId: RoleId) => void;
   readonly onContextMenuDept?: ((pos: ContextMenuPoint, dept: DepartmentView, collapsed: boolean, toggle: () => void) => void) | undefined;
-  readonly onContextMenuArchivedDept?: ((pos: ContextMenuPoint, dept: DepartmentView) => void) | undefined;
   readonly onContextMenuRole?: ((pos: ContextMenuPoint, dept: DepartmentView, role: RoleView) => void) | undefined;
 }
 
 export function OrcaSidebarDepartments({
   filteredDepts,
-  visibleArchivedDepts,
   queryText,
   collapsedDepts,
   departmentWorkspaces,
@@ -61,7 +58,6 @@ export function OrcaSidebarDepartments({
   onToggleDeptCollapsed,
   onSelectRole,
   onContextMenuDept,
-  onContextMenuArchivedDept,
   onContextMenuRole,
 }: OrcaSidebarDepartmentsProps) {
   return (
@@ -200,50 +196,6 @@ export function OrcaSidebarDepartments({
           </div>
         );
       })}
-
-      {visibleArchivedDepts.length > 0 && !queryText && (
-        <details style={{ padding: "4px 6px", fontSize: 11.5, color: "var(--text-tertiary)" }} data-archived-depts-section="true">
-          <summary style={{ cursor: "pointer" }}>已归档小组（{visibleArchivedDepts.length}）</summary>
-          <div style={{ display: "flex", flexDirection: "column", gap: 2, marginTop: 4 }}>
-            {visibleArchivedDepts.map(d => (
-              <div
-                key={d.id}
-                className="orca-side-item-wrap"
-                onContextMenu={e => {
-                  if (!onContextMenuArchivedDept) return;
-                  e.preventDefault();
-                  e.stopPropagation();
-                  onContextMenuArchivedDept({ x: e.clientX, y: e.clientY }, d);
-                }}
-              >
-                <button
-                  type="button"
-                  className="orca-side-row"
-                  data-archived-dept={d.id}
-                  onClick={() => onSelectRole(d.head.id)}
-                >
-                  <span className="orca-side-row-title">{d.name}</span>
-                </button>
-                {onContextMenuArchivedDept && (
-                  <button
-                    type="button"
-                    className="orca-side-more-btn"
-                    data-archived-dept-more={d.id}
-                    aria-label={`已归档小组「${d.name}」更多操作`}
-                    title="更多操作"
-                    onClick={e => {
-                      e.stopPropagation();
-                      onContextMenuArchivedDept(moreButtonPos(e), d);
-                    }}
-                  >
-                    ⋯
-                  </button>
-                )}
-              </div>
-            ))}
-          </div>
-        </details>
-      )}
     </>
   );
 }

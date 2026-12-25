@@ -572,10 +572,11 @@ export function createDemoToolsAdmin(deps: {
         if (target.rev !== expectedRev || target.lifecycle === "archived") {
           throw new ConsoleApiError("conflict", "owner_org");
         }
-        const archived: DepartmentView = {
+        const archived: DepartmentView & { readonly archivedAt?: number | null } = {
           ...target,
           rev: target.rev + 1,
           lifecycle: "archived",
+          archivedAt: Date.now(),
           head: { ...target.head, rev: target.head.rev + 1, status: "retired" },
           specialists: target.specialists.map(s => ({ ...s, rev: s.rev + 1, status: "retired" })),
         };

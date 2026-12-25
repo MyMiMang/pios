@@ -21,7 +21,7 @@ interface DepartmentManageDialogsProps {
   readonly toolsAdmin: ToolsAdminActions;
   readonly fullAccessEnabled: boolean;
   readonly onSetDepartmentWorkspace?: ((departmentId: DepartmentId, path?: string | null) => Promise<ActionResult<DepartmentWorkspaceEntry>>) | undefined;
-  readonly onAfterArchiveDept?: ((dept: DepartmentView, hideFromSidebar: boolean) => void) | undefined;
+  readonly onAfterArchiveDept?: ((dept: DepartmentView) => void) | undefined;
   readonly onAfterRetireRole?: ((roleId: RoleId) => void) | undefined;
   readonly onCloseModal: () => void;
 }
@@ -55,7 +55,6 @@ export function DepartmentManageDialogs({
   const [createdMemberCount, setCreatedMemberCount] = useState(0);
   const [editDeptName, setEditDeptName] = useState(initEditDept?.name ?? "");
   const [editDeptCharter, setEditDeptCharter] = useState(initEditDept?.charter ?? "");
-  const [hideAfterDelete, setHideAfterDelete] = useState(true);
 
   const [title, setTitle] = useState("");
   const [responsibilities, setResponsibilities] = useState("");
@@ -101,8 +100,6 @@ export function DepartmentManageDialogs({
           setEditDeptName(dept.name);
           setEditDeptCharter(dept.charter);
         }
-      } else if (modal.kind === "archiveDept") {
-        setHideAfterDelete(true);
       } else if (modal.kind === "hire") {
         setTitle("内容校对员");
         setResponsibilities("逐段通读交付草稿，核对核心事实并改成自然顺口的中文大白话");
@@ -303,7 +300,7 @@ export function DepartmentManageDialogs({
     if (!targetDept) return;
     const ok = await toolsAdmin.archiveDepartment(targetDept.id, targetDept.rev);
     if (ok) {
-      onAfterArchiveDept?.(targetDept, hideAfterDelete);
+      onAfterArchiveDept?.(targetDept);
       onCloseModal();
     }
   };
@@ -522,18 +519,8 @@ export function DepartmentManageDialogs({
             <>
               <div className="dlg-body">
                 <p style={{ margin: 0, lineHeight: 1.65 }}>
-                  删除「{targetDept.name}」会停止该小组所有活跃成员，并关闭他们已打开的标签页；所有历史成品、聊天记录与账本都会完整保存在本地。如果小组还有进行中的任务或待确认卡片，系统会先拦下提醒你处理。
+                  删除「{targetDept.name}」会停用组内所有成员并关闭对应标签页；该小组会移入「设置 › 记忆与数据」的已归档小组列表保留 60 天，超期后自动清理，期间随时可回看历史记录。如果小组还有进行中的任务或待确认卡片，系统会先拦下提醒你处理。
                 </p>
-                <label className="archive-hide-option">
-                  <input
-                    type="checkbox"
-                    data-archive-hide-checkbox="true"
-                    checked={hideAfterDelete}
-                    disabled={submitting}
-                    onChange={e => setHideAfterDelete(e.target.checked)}
-                  />
-                  <span>同时从侧栏彻底移除显示（保留本地历史账本，日后可在「设置 › 记忆与数据」一键恢复查看）</span>
-                </label>
               </div>
               <div className="dlg-foot">
                 <button type="button" className="btn" disabled={submitting} onClick={onCloseModal}>取消</button>
