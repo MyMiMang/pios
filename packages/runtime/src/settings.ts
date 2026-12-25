@@ -274,9 +274,9 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
     if (!value.accounts.some(a => a.scope === scope && a.profile.channel === channel)) return;
     observeQuota(scope, reason === "account_ineligible" ? quota("probe_failed", INELIGIBLE_REASON) : quota("logged_out", "账号尚未登录"));
   }
-  function observeQuota(scope: string, q: UnifiedAccountQuota, retryAfterMs?: number | null, reason?: AccountCooldownReason) {
+  function observeQuota(scope: string, q: UnifiedAccountQuota, retryAfterMs?: number | null, reason?: AccountCooldownReason, authenticated = false) {
     const channel = value.accounts.find(a => a.scope === scope)?.profile.channel;
-    if (channel && cooldowns.observe(scope, q, retryAfterMs, reason)) notify(channel);
+    if (channel && cooldowns.observe(scope, q, retryAfterMs, reason, authenticated)) notify(channel);
   }
   function apiQuotaTargets(channel?: string, accountId?: string) {
     return value.accounts.flatMap(a => {

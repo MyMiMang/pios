@@ -136,11 +136,11 @@ export function createQuotaCooldowns(quotas: ReturnType<typeof createQuotaCache>
     } else cooldowns.set(scope, next);
     return true;
   }
-  function observe(scope: string, q: UnifiedAccountQuota, retryAfterMs?: number | null, reason: AccountCooldownReason = "quota_exhausted") {
+  function observe(scope: string, q: UnifiedAccountQuota, retryAfterMs?: number | null, reason: AccountCooldownReason = "quota_exhausted", authenticated = false) {
     const now = Date.now(), prior = get(scope, now), last = quotas.get(scope);
     // Neither a timeout nor a malformed probe is evidence that a prior denial was lifted.
-    if (q.state === "probe_failed" && q.reason !== INELIGIBLE_REASON &&
-        (last?.reason === INELIGIBLE_REASON || last?.state === "logged_out")) return false;
+    if ((q.state === "unchecked" || q.state === "probe_failed" && q.reason !== INELIGIBLE_REASON) &&
+        (last?.reason === INELIGIBLE_REASON || !authenticated && last?.state === "logged_out")) return false;
     if (q.state === "exhausted") {
       const resets = q.groups.flatMap(g => g.buckets.filter(b => b.remainingPercent === 0 || b.remaining === 0).map(b => Date.parse(b.resetAt ?? ""))).filter(Number.isFinite);
       const delay = retryAfterMs ?? (resets.length ? Math.max(...resets) - now : null);

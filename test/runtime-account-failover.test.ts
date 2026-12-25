@@ -17,7 +17,6 @@ import { api, array, callTool, chatReply, environment, event, model, obj, ok, se
 import { artifact } from "./scenario.ts";
 import { fixture, repo } from "./support.ts";
 import { connected, lab, poll } from "./tools-support.ts";
-
 const channel = "loop", quota = "quota_exhausted", rate = "rate_limited";
 const secret = "private-error-canary";
 const setup = { executive: profile("总经理", selection()), allowedModels: [{ provider: channel, model: "chat" }] };

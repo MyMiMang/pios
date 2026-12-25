@@ -181,6 +181,23 @@ test("Codex 原生续聊用增量简报，恢复拒绝回全量，模型/话题/
   await h.runtime.close();
 });
 
+test("A4 在飞原生续聊可用旧快照跑完；保存账号后再开新会话", async t => {
+  const h = await setup(t, "codex");
+  try {
+    const one = await h.ask();
+    const inFlight = h.ask();
+    await h.addAccount("two");
+    const old = await inFlight;
+    assert.deepEqual(names(old.data), ["thread/resume"]);
+    assert.equal(old.data.sessionId, one.data.sessionId);
+    assert.equal(old.data.cwd, one.data.cwd);
+    const next = await h.ask();
+    assert.deepEqual(names(next.data), ["thread/start"]);
+    assert.notEqual(next.data.cwd, old.data.cwd);
+    assert.notEqual(next.data.sessionId, old.data.sessionId);
+  } finally { await h.runtime.close(); }
+});
+
 test("Claude Code 只在隔离档案内续聊；早期失败回全量、吐字后不重试、临时轮不持久化", async t => {
   const h = await setup(t, "claude-code");
   const first = await h.ask();

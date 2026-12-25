@@ -432,7 +432,8 @@ export function createRunSession(ctx: RunContext) {
     let drained = false, accepted = false;
     let native: ReturnType<ReturnType<typeof createCliSessionPool>["lease"]>;
     let fatalError: (() => RuntimeError | null) | undefined;
-    const options = { ...budgetOptions, ...input };
+    // A handoff must start from the redacted cold brief, not resume an earlier native thread on the backup.
+    const options = { ...budgetOptions, ...input, ...(ctx.modelRoute.failoverFrom?.length ? { freshSession: true } : {}) };
     const invalidate = () => resources.cliSessions?.invalidateThread(ctx.companyId, ctx.roleId, ctx.threadKey);
     const cli = isCli(resources.account.channel.kind);
     try {
