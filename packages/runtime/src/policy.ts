@@ -55,10 +55,11 @@ export function allowedTools(role: RoleVersion, target: Run["target"], available
   }
   ensure(target.kind === "task", "wrong_role", "denied");
   const execution = available.filter(n => memoryTools.has(n) || stageTools.has(n) || (role.toolCaps.includes(n) && isExecutionTool(n)));
-  if (role.kind === "head") return [...department, ...available.filter(n => headSelfServiceSet.has(n)), ...execution];
+  const handoff = (role.kind === "head" || role.kind === "specialist") && available.includes("task.handoff") ? ["task.handoff"] : [];
+  if (role.kind === "head") return [...department, ...handoff, ...available.filter(n => headSelfServiceSet.has(n)), ...execution];
   const canReadArtifacts = role.toolCaps.includes("artifact.read") &&
     !role.toolCaps.some(name => name !== "artifact.read" && isToolsAdminCommandName(name));
-  return [...employee.filter(n => n !== "artifact.read" || canReadArtifacts), ...execution];
+  return [...employee.filter(n => n !== "artifact.read" || canReadArtifacts), ...handoff, ...execution];
 }
 
 export function assertTool(ctx: RunContext, name: string) {

@@ -337,7 +337,11 @@ export async function* streamRecords(response: IncomingMessage, onChunk?: () => 
 }
 
 const transientStatuses = new Set([500, 502, 503, 504, 529]);
-const inspectedStatuses = new Set([402, 403, 429, 500, 502, 503, 504, 529]);
+const inspectedStatuses = new Set([400, 402, 403, 413, 429, 500, 502, 503, 504, 529]);
+
+export function isApiContextOverflowText(value: unknown): boolean {
+  return typeof value === "string" && /\b(?:context_length_exceeded|maximum context length|prompt (?:is )?too long|input exceeds|exceeds the maximum number of tokens|context window)\b/i.test(value.slice(0, 8192));
+}
 
 /** Inspect only a short prefix. A stalled or truncated peer cannot hide the HTTP status. */
 async function checkRejection(reply: IncomingMessage, signal: AbortSignal, onChunk?: () => void) {
@@ -372,6 +376,10 @@ async function checkRejection(reply: IncomingMessage, signal: AbortSignal, onChu
   });
   signal.throwIfAborted();
   const raw = prefix.toString("utf8", 0, used);
+  if (status === 400 || status === 413) {
+    if (isApiContextOverflowText(raw)) throw new RuntimeError("context_too_long", "bad_request");
+    return;
+  }
   let detail: unknown = raw;
   try { detail = JSON.parse(raw); } catch { /* Plain text or truncated JSON. */ }
   const retryAfter = parseRetryAfterMs(reply.headers["retry-after"]);

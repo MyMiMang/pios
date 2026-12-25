@@ -1,8 +1,9 @@
-import type { CallObservation, FastState, Id, ModelPick, ModelRouteSnapshot, Usage } from "../../contracts/src/index.ts";
+import { resolveContextBudget, type CallObservation, type FastState, type Id, type ModelPick, type ModelRouteSnapshot, type Usage } from "../../contracts/src/index.ts";
+import { CONTEXT_HANDOFF_NUDGE, createContextBudgetTracker } from "./context-budget.ts";
 import { ensure, frozen, object, RuntimeError, runtimeToolFeedback, text } from "./guard.ts";
 import { allowedTools, assertTool, depthOf, validateArguments } from "./policy.ts";
 import { AGY_MAX_CHARS, AGY_TOOL_RESULT_MAX_BYTES, AGY_TURN_TOTAL_CHARS, MAX_MODEL_CALLS, toolSchemaChars, wireName,
-  type AdapterIO, type ExecutionAdapter, type RunBinding, type RunContext,
+  type AdapterIO, type ContextBudgetOptions, type ExecutionAdapter, type RunBinding, type RunContext,
   type RunInput, type SessionResult, type ToolReply } from "./protocol.ts";
 import { hash, type AccountLease, type AttemptFiles, type RuntimeFiles } from "./settings.ts";
 import { createSpinGuard, type SpinWarning } from "./spin-guard.ts";
@@ -13,7 +14,7 @@ type Resources = Readonly<{
   account: AccountLease; files: RuntimeFiles; attempt: AttemptFiles; adapter: ExecutionAdapter; timeoutMs: number;
   assertLive(): void; stop: AbortController; cliSessions?: ReturnType<typeof createCliSessionPool>;
 }>;
-const issued = new WeakMap<RunContext, Resources>();
+const issued = new WeakMap<RunContext, { resources: Resources; budgetOptions: ContextBudgetOptions }>();
 const samePick = (a: ModelPick, b: ModelPick) =>
   a.provider === b.provider && a.model === b.model && a.thinking === b.thinking && a.fast === b.fast;
 
@@ -49,7 +50,14 @@ export function issue(instanceId: string, binding: RunBinding, resources: Resour
   }));
   const abortSignal = AbortSignal.any([binding.abortSignal, account.signal, stop.signal]);
   const ctx: RunContext = Object.freeze({ ...immutable, abortSignal });
-  issued.set(ctx, resources);
+  const { freshSession, contextWindowTokens, handoffSupported, onContextBudget, shouldInvalidateCliSession } = binding;
+  issued.set(ctx, { resources, budgetOptions: {
+    ...(freshSession === undefined ? {} : { freshSession }),
+    ...(contextWindowTokens === undefined ? {} : { contextWindowTokens }),
+    ...(handoffSupported === undefined ? {} : { handoffSupported }),
+    ...(onContextBudget ? { onContextBudget } : {}),
+    ...(shouldInvalidateCliSession ? { shouldInvalidateCliSession } : {}),
+  } });
   return ctx;
 }
 
@@ -121,7 +129,8 @@ function truncateAgyValue(value: unknown, maxBytes: number): unknown {
   return { truncated: true };
 }
 
-function sessionIO(ctx: RunContext, r: Resources, input: RunInput) {
+function sessionIO(ctx: RunContext, r: Resources, input: RunInput, options: ContextBudgetOptions,
+  tracker: ReturnType<typeof createContextBudgetTracker>) {
   const tools = new Map<string, string>(), seen = new Set<string>();
   const schemas = input.tools.map(t => {
     assertTool(ctx, t.name);
@@ -135,14 +144,33 @@ function sessionIO(ctx: RunContext, r: Resources, input: RunInput) {
   ensure(!images.length || r.account.capabilities.supportsImageInput, "images_unavailable");
   ensure(images.length <= 4 && images.every(image => /^image\/(png|jpeg|webp|gif)$/.test(image.mediaType) &&
     image.base64.length <= maxImageBase64Chars && /^[A-Za-z0-9+/]+=*$/.test(image.base64)));
+  const agy = r.account.channel.kind === "antigravity";
+  const canHandoff = options.handoffSupported === true && !ctx.oneShot && ctx.target.kind === "task" && tools.has(wireName("task.handoff"));
+  let compactionExhausted = false, handoffAdvised = false;
+  let liveContextUsage: Usage | undefined;
   const initialChars = input.system.length + 1 + input.prompt.length + toolSchemaChars(schemas);
-  if (r.account.channel.kind === "antigravity") ensure(initialChars <= AGY_MAX_CHARS, "context_too_long");
-  let framedChars = initialChars;
-  const contextWarnings = new Set<number>();
-  function accountPrompt(length: number) {
-    if (r.account.channel.kind !== "antigravity") return;
-    framedChars += length;
-    ensure(framedChars <= AGY_TURN_TOTAL_CHARS, "context_too_long");
+  let framedChars = agy ? initialChars : 0;
+  const legacyAgy = agy && !canHandoff && options.contextWindowTokens === undefined;
+  const notify = () => {
+    const snapshot = tracker.snapshot();
+    if (canHandoff && snapshot.watermark === "critical" && (!snapshot.spec.supportsInPlaceCompaction || compactionExhausted)) {
+      tracker.requireHandoff();
+    }
+    options.onContextBudget?.(snapshot);
+  };
+  tracker.track(input.system + "\n" + input.prompt);
+  if (schemas.length) tracker.track(JSON.stringify(schemas));
+  if (!options.freshSession) for (const turn of input.priorTurns ?? []) tracker.track(turn.text);
+  notify();
+  if (agy) ensure(initialChars <= AGY_MAX_CHARS, "context_too_long");
+  // Keep the ordinary framing limits intact; only bounded closeout frames can use the extra allowance.
+  const closeoutAllowance = Math.min(12_288, tracker.snapshot().spec.reserveTokens * 3);
+  function accountPrompt(content: string, closeout = false) {
+    tracker.track(content);
+    notify();
+    if (!agy) return;
+    framedChars += content.length;
+    ensure(framedChars <= AGY_TURN_TOTAL_CHARS + (closeout && tracker.handoffRequired() ? closeoutAllowance : 0), "context_too_long");
   }
   const observations: CallObservation[] = [];
   const spinGuard = createSpinGuard();
@@ -167,25 +195,35 @@ function sessionIO(ctx: RunContext, r: Resources, input: RunInput) {
     checkLease();
     ensure(!terminal, "already_settled", "conflict");
   };
-  let nudgeCount = 0, finishChecks = 0;
+  let nudgeCount = 0, finishChecks = 0, handoffNudged = false;
   const requested = input.maxClosureNudges ?? 2;
   const maxNudges = Number.isFinite(requested) ? Math.max(0, Math.min(2, Math.trunc(requested))) : 2;
   async function beforeFinish() {
     finishChecks++;
-    if (terminal || ctx.oneShot || ctx.target.kind === "chat" || !input.beforeAccept || nudgeCount >= maxNudges || calls >= MAX_MODEL_CALLS) return null;
+    if (terminal || ctx.oneShot || ctx.target.kind === "chat") return null;
+    if (calls >= MAX_MODEL_CALLS && !tracker.handoffRequired()) return null;
     assertLive();
-    const next = await input.beforeAccept({ text: output, nudgeCount, terminal });
+    const handoffRequired = tracker.handoffRequired();
+    const next = (!handoffRequired && nudgeCount < maxNudges) || (handoffRequired && !handoffNudged)
+      ? await input.beforeAccept?.({ text: output, nudgeCount, terminal, budget: tracker.snapshot(), handoffRequired }) : null;
     if (terminal) return null;
     assertLive();
-    if (!next?.nudge.trim()) return null;
-    const nudge = text(next.nudge, 32_768);
-    accountPrompt(nudge.length);
+    let nudge: string;
+    if (handoffRequired && !handoffNudged && calls < MAX_MODEL_CALLS) {
+      handoffNudged = true;
+      nudge = next?.nudge.trim() ? text(next.nudge, 32_768) : CONTEXT_HANDOFF_NUDGE;
+    } else {
+      ensure(!handoffRequired, "context_too_long");
+      if (!next?.nudge.trim() || calls >= MAX_MODEL_CALLS) return null;
+      nudge = text(next.nudge, 32_768);
+    }
+    accountPrompt(nudge, handoffRequired);
     nudgeCount += 1;
     input.onClosureNudge?.({ count: nudgeCount, nudge });
     return nudge;
   }
   const { priorTurns, contextBaseline, contextFingerprint, turnPrompt } = input;
-  const direct = !ctx.oneShot && !ctx.ephemeral && !isCli(r.account.channel.kind);
+  const direct = !options.freshSession && !ctx.oneShot && !ctx.ephemeral && !isCli(r.account.channel.kind);
   let dialogCommit: (() => void) | undefined;
   const io: AdapterIO = {
     account: r.account, files: r.files, attempt: r.attempt, tools: frozen(schemas), timeoutMs: r.timeoutMs,
@@ -195,7 +233,7 @@ function sessionIO(ctx: RunContext, r: Resources, input: RunInput) {
     ...(direct && contextFingerprint !== undefined ? { contextFingerprint } : {}),
     ...(direct && turnPrompt !== undefined ? { turnPrompt } : {}),
     ...(direct ? { deferDialogCommit(commit: () => void) { if (!terminal) dialogCommit = commit; } } : {}),
-    ...(isCli(r.account.channel.kind) && input.resumePrompt !== undefined ? { resumePrompt: text(input.resumePrompt) } : {}),
+    ...(!options.freshSession && isCli(r.account.channel.kind) && input.resumePrompt !== undefined ? { resumePrompt: text(input.resumePrompt) } : {}),
     assertLive, terminal: () => terminal, beforeFinish,
     toolWaitMs: () => hostMs + (busy ? performance.now() - entered : 0),
     disconnect() { if (busy) r.stop.abort(); },
@@ -207,15 +245,20 @@ function sessionIO(ctx: RunContext, r: Resources, input: RunInput) {
       assertLive();
       ensure(typeof chunk === "string" && output.length + chunk.length <= 262_144, "response_too_large");
       output += chunk;
-      if (chunk) input.onDelta(chunk);
+      if (chunk) { tracker.track(chunk); notify(); input.onDelta(chunk); }
     },
     dispatched(priority) {
       assertLive();
       ensure(++calls <= MAX_MODEL_CALLS && (!priority || fast.requested), "turn_limit");
+      tracker.dispatched();
+      liveContextUsage = undefined;
       fast = { ...fast, dispatched: priority, observed: "unconfirmed" };
       reported = null;
     },
-    observed(model, tier, counts) {
+    contextBudget: tracker.snapshot,
+    liveUsage(counts) { checkLease(); liveContextUsage = counts; tracker.observe(counts); notify(); },
+    markCompactionExhausted() { checkLease(); compactionExhausted = true; notify(); },
+    observed(model, tier, counts, contextUsage = counts) {
       checkLease();
       ensure(calls === observations.length + 1, "duplicate_usage");
       reported = typeof model === "string" && model.length <= 240 ? model : null;
@@ -240,6 +283,12 @@ function sessionIO(ctx: RunContext, r: Resources, input: RunInput) {
         ...(cacheWriteTokens !== undefined ? { cacheWriteTokens } : {}),
       };
       observations.push({ reportedModel: reported, fast, usage: counts ?? { inputTokens: null, outputTokens: null } });
+      // Some providers echo the last live counters in the terminal receipt. Keep the growth after that live frame.
+      const duplicate = liveContextUsage && contextUsage &&
+        liveContextUsage.inputTokens === contextUsage.inputTokens && liveContextUsage.outputTokens === contextUsage.outputTokens &&
+        liveContextUsage.cachedInputTokens === contextUsage.cachedInputTokens && liveContextUsage.cacheWriteTokens === contextUsage.cacheWriteTokens;
+      tracker.observe(duplicate ? undefined : contextUsage, true);
+      notify();
     },
     async tool(id, wire, args) {
       assertLive();
@@ -250,12 +299,15 @@ function sessionIO(ctx: RunContext, r: Resources, input: RunInput) {
       seen.add(id);
       const values = object(args);
       validateArguments(values);
-      const length = JSON.stringify(values).length;
-      ensure(length <= 1_048_576, "tool_input_too_large");
+      const serialized = JSON.stringify(values);
+      ensure(serialized.length <= 1_048_576, "tool_input_too_large");
       let signature = "";
       try { signature = spinGuard.before(tool, values); } catch (error) { throw tripSpin(error); }
-      accountPrompt(length + wire.length);
-      if (r.account.channel.kind === "antigravity") ensure(AGY_TURN_TOTAL_CHARS - framedChars >= 2, "context_too_long");
+      tracker.tool(tool);
+      const closeout = tool === "task.handoff" && tracker.handoffRequired();
+      accountPrompt(wire + serialized, closeout);
+      const frameLimit = AGY_TURN_TOTAL_CHARS + (closeout ? closeoutAllowance : 0);
+      if (agy) ensure(frameLimit - framedChars >= 2, "context_too_long");
       entered = performance.now();
       busy = true;
       try {
@@ -277,7 +329,12 @@ function sessionIO(ctx: RunContext, r: Resources, input: RunInput) {
           reply = { value: feedback };
         }
         checkLease();
-        if (reply.terminal) { terminal = true; return reply; }
+        if (reply.terminal) {
+          terminal = true;
+          tracker.track(JSON.stringify(reply.value) ?? "null");
+          notify();
+          return reply;
+        }
         assertLive();
         let warning: SpinWarning | null = null;
         try { warning = spinGuard.after(signature, reply); } catch (error) { tripSpin(error); }
@@ -287,34 +344,44 @@ function sessionIO(ctx: RunContext, r: Resources, input: RunInput) {
           (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
         const withWarning = (result: unknown) => ({ result, _piosSpinWarning: warning });
         let fitted = warning ? plain ? { ...value, _piosSpinWarning: warning } : withWarning(value) : value;
-        if (r.account.channel.kind === "antigravity") {
-          const remaining = Math.min(AGY_TOOL_RESULT_MAX_BYTES, AGY_TURN_TOTAL_CHARS - framedChars);
-          if (warning && utf8Bytes(JSON.stringify(fitted)) > remaining) {
-            const overhead = utf8Bytes(JSON.stringify(withWarning(null))) - 4;
-            fitted = withWarning(truncateAgyValue(value, Math.max(0, remaining - overhead)));
-          }
-          if (utf8Bytes(JSON.stringify(fitted) ?? "null") > remaining) fitted = truncateAgyValue(value, remaining);
-          const used = framedChars + utf8Bytes(JSON.stringify(fitted) ?? "null");
-          const level = ([90, 75] as const).find(level => used * 100 >= AGY_TURN_TOTAL_CHARS * level && !contextWarnings.has(level));
-          if (remaining >= 256 && level !== undefined) {
-            const _piosContextWarning = level === 90
-              ? "本轮上下文即将耗尽（约 90%）。请立即整理已完成的改动并交稿，系统将自动用干净会话无缝续接。"
-              : "本轮上下文已用约 75%。请收拢探索，尽快完成当前子步并提交阶段成果或保存进度。";
-            const wrapped = (result: unknown) => ({ result, _piosContextWarning, ...(warning ? { _piosSpinWarning: warning } : {}) });
-            const overhead = utf8Bytes(JSON.stringify(wrapped(null))) - 4;
+        const remaining = agy ? Math.min(AGY_TOOL_RESULT_MAX_BYTES, frameLimit - framedChars) : Infinity;
+        const size = (result: unknown) => utf8Bytes(JSON.stringify(result) ?? "null");
+        if (warning && size(fitted) > remaining) {
+          fitted = withWarning(truncateAgyValue(value, Math.max(0, remaining - size(withWarning(null)) + 4)));
+        }
+        if (size(fitted) > remaining) fitted = truncateAgyValue(value, remaining);
+        const projected = tracker.snapshot(size(fitted));
+        const handoff = canHandoff && (tracker.handoffRequired() || (projected.watermark === "critical" &&
+          (!projected.spec.supportsInPlaceCompaction || compactionExhausted))) && tool !== "task.handoff";
+        // Old unnegotiated Antigravity clients keep the framing advisories when no real usage is available.
+        // Framing percentages are not used to decide handoff or reported as token watermarks.
+        const legacy = legacyAgy && projected.source !== "usage";
+        const ratio = (framedChars + size(fitted)) / AGY_TURN_TOTAL_CHARS;
+        const level = legacy ? ratio >= .9 ? "critical" : ratio >= .75 ? "warning" : "safe" : projected.watermark;
+        if (remaining >= (handoff ? 1024 : 256)) {
+          const advisory = tracker.advisory(level);
+          if (advisory || (handoff && !handoffAdvised)) {
+            const percent = legacy ? advisory === "critical" ? 90 : 75 : Math.round((projected.ratio ?? 0) * 100);
+            const _piosContextWarning = handoff ? `本轮工作内存估算约 ${percent}%。请立即收尾交棒。`
+              : advisory === "critical" ? `本轮上下文已到临界水位（约 ${percent}%）。请立即收拢并保存进度。`
+              : `本轮上下文已用约 ${percent}%。请收拢探索，尽快完成当前子步并保存进度。`;
+            const wrapped = (result: unknown) => ({ ...(!agy && plain ? result as Record<string, unknown> : { result }),
+              _piosContextWarning, ...(warning ? { _piosSpinWarning: warning } : {}),
+              ...(handoff ? { _piosContextHandoff: CONTEXT_HANDOFF_NUDGE } : {}) });
             const base = wrapped(value);
-            const candidate = utf8Bytes(JSON.stringify(base)) <= remaining ? base
-              : wrapped(truncateAgyValue(value, remaining - overhead));
-            if (utf8Bytes(JSON.stringify(candidate)) <= remaining) {
+            const candidate = size(base) <= remaining ? base : wrapped(truncateAgyValue(value, remaining - size(wrapped(null)) + 4));
+            if (size(candidate) <= remaining) {
               fitted = candidate;
-              contextWarnings.add(level);
-              if (level === 90) contextWarnings.add(75);
+              if (handoff) { tracker.requireHandoff(); handoffAdvised = true; }
             }
           }
-          const fittedBytes = utf8Bytes(JSON.stringify(fitted) ?? "null");
-          ensure(fittedBytes <= remaining, "context_too_long");
-          framedChars += fittedBytes;
         }
+        const frame = JSON.stringify(fitted) ?? "null";
+        const bytes = utf8Bytes(frame);
+        ensure(bytes <= remaining, "context_too_long");
+        if (agy) framedChars += bytes;
+        tracker.track(frame);
+        notify();
         return fitted === value ? reply : { ...reply, value: fitted };
       } finally {
         hostMs += performance.now() - entered;
@@ -324,10 +391,11 @@ function sessionIO(ctx: RunContext, r: Resources, input: RunInput) {
   };
   const result = (): SessionResult => {
     checkLease();
+    ensure(!tracker.handoffRequired() || terminal, "context_too_long");
     ensure(!busy && calls && observations.length === calls, "missing_completion");
     if (observations.some(o => o.fast.observed !== fast.observed)) fast = { ...fast, observed: "unconfirmed" };
     if (observations.some(o => o.reportedModel !== reported)) reported = null;
-    return frozen({ text: output, receipt: {
+    return frozen({ text: output, contextBudget: tracker.snapshot(), receipt: {
       calls, observations, route: { ...ctx.modelRoute, providerReportedModel: reported, fast }, usage,
     } });
   };
@@ -340,7 +408,10 @@ export function createRunSession(ctx: RunContext) {
   const minted = issued.get(ctx);
   ensure(minted, "unissued_context", "denied");
   issued.delete(ctx);
-  const resources = minted;
+  const { resources, budgetOptions } = minted;
+  const makeTracker = (windowTokens?: number) => createContextBudgetTracker(resolveContextBudget(
+    resources.account.channel.kind, ctx.modelRoute.sent.model, windowTokens));
+  let tracker = makeTracker(budgetOptions.contextWindowTokens);
   let started = false, disposed = false;
   const dispose = () => {
     if (disposed) return;
@@ -361,15 +432,18 @@ export function createRunSession(ctx: RunContext) {
     let drained = false, accepted = false;
     let native: ReturnType<ReturnType<typeof createCliSessionPool>["lease"]>;
     let fatalError: (() => RuntimeError | null) | undefined;
+    const options = { ...budgetOptions, ...input };
+    const invalidate = () => resources.cliSessions?.invalidateThread(ctx.companyId, ctx.roleId, ctx.threadKey);
+    const cli = isCli(resources.account.channel.kind);
     try {
-      const { io, result, fatal, finishChecks, beforeFinish, commitDialog } = sessionIO(ctx, resources, input);
+      tracker = makeTracker(options.contextWindowTokens);
+      const { io, result, fatal, finishChecks, beforeFinish, commitDialog } = sessionIO(ctx, resources, input, options, tracker);
       fatalError = fatal;
       io.assertLive();
-      native = resources.cliSessions?.lease(ctx, io);
-      if (!native && !isCli(resources.account.channel.kind)) {
-        resources.cliSessions?.invalidateThread(ctx.companyId, ctx.roleId, ctx.threadKey);
-      }
-      const adapterContext = native ? Object.freeze({ ...ctx, workspaceRoot: native.cwd }) : ctx;
+      if (options.freshSession || !cli) invalidate();
+      else native = resources.cliSessions?.lease(ctx, io);
+      const adapterContext = options.freshSession ? Object.freeze({ ...ctx, threadKey: null })
+        : native ? Object.freeze({ ...ctx, workspaceRoot: native.cwd }) : ctx;
       const adapterIO = native ? { ...io, cliSession: native.store } : io;
       let nextIO = adapterIO;
       for (;;) {
@@ -393,16 +467,14 @@ export function createRunSession(ctx: RunContext) {
         await input.drain();
       }
       const receipt = result();
+      const dropNative = !native || tracker.handoffRequired() || (cli && options.shouldInvalidateCliSession?.());
       input.accept?.(receipt);
       accepted = true;
-      if (!native) resources.cliSessions?.invalidateThread(ctx.companyId, ctx.roleId, ctx.threadKey);
+      if (dropNative) invalidate();
       if (!fatal()) commitDialog();
       return receipt;
     } catch (error) {
-      if (!native && error instanceof RuntimeError && error.reason === "context_too_long" &&
-        resources.account.channel.kind === "antigravity") {
-        resources.cliSessions?.invalidateThread(ctx.companyId, ctx.roleId, ctx.threadKey);
-      }
+      if (cli && error instanceof RuntimeError && error.reason === "context_too_long") invalidate();
       if (input.drain) resources.stop.abort();
       throw fatalError?.() ?? error;
     } finally {
@@ -417,5 +489,6 @@ export function createRunSession(ctx: RunContext) {
     resources.account.assertCurrent();
     return resources.account.proxy;
   }
-  return Object.freeze({ context: ctx, execute, abort, fixedEgress });
+  return Object.freeze({ context: ctx, execute, abort, fixedEgress,
+    budget: () => tracker.snapshot(), diagnostics: () => tracker.diagnostics() });
 }

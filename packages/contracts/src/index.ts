@@ -8,6 +8,7 @@ export * from "./commands.ts";
 export * from "./views.ts";
 
 export * from "./runtime.ts";
+export * from "./context-budget.ts";
 export * from "./desktop.ts";
 export * from "./tools.ts";
 export * from "./tools-admin.ts";

@@ -1,7 +1,7 @@
 import { PRODUCT_MANIFEST as product, type Usage } from "../../contracts/src/index.ts";
 import { cliSessionKey } from "./cli-session-pool.ts";
 import { classifyQuotaSignal } from "./failover.ts";
-import { privateLaunch, requiresLogin, runChild, type CliClient } from "./cli-child.ts";
+import { isCliContextTooLong, privateLaunch, requiresLogin, runChild, type CliClient } from "./cli-child.ts";
 import { modelMetadata } from "./discovery.ts";
 import { RuntimeError, count, ensure, isObj, object, text, type Obj } from "./guard.ts";
 import type { Perform, ModelContext } from "./protocol.ts";
@@ -70,8 +70,9 @@ export const codex: Perform = async (ctx, _signal, io) => {
         ensure(object(reply.thread).id === prior, "wrong_thread", "denied");
         if (reply.model != null) ensure(reply.model === model, "unexpected_model", "stale_version");
         resumed = reply;
-      } catch {
+      } catch (error) {
         ctx.abortSignal.throwIfAborted();
+        if (error instanceof RuntimeError && error.reason === "context_too_long") throw error;
         io.assertLive();
         io.cliSession?.delete(cacheKey);
       }
@@ -82,7 +83,7 @@ export const codex: Perform = async (ctx, _signal, io) => {
     const input: Obj[] = [{ type: "text", text: resumed ? io.resumePrompt ?? io.prompt : io.prompt, text_elements: [] }];
     for (const image of io.images) input.push({ type: "image", url: "data:" + image.mediaType + ";base64," + image.base64 });
     let done = false, seenText = false, nudged = false, turnId: string | undefined;
-    let counts: Usage | undefined;
+    let counts: Usage | undefined, contextCounts: Usage | undefined;
     const handle = async (row: Obj) => {
       const p = object(row.params ?? {});
       if (p.threadId !== undefined && p.threadId !== threadId) {
@@ -100,7 +101,7 @@ export const codex: Perform = async (ctx, _signal, io) => {
             const reply = await io.tool(text(p.callId), text(p.tool), object(p.arguments ?? {}));
             client.respond(row.id, { success: true, contentItems: [{ type: "inputText", text: JSON.stringify(reply.value) }] });
           } catch (error) {
-            if (ctx.abortSignal.aborted) throw error;
+            if (ctx.abortSignal.aborted || (error instanceof RuntimeError && error.reason === "context_too_long")) throw error;
             try { io.assertLive(); } catch { throw error; }
             client.respond(row.id, { success: false, contentItems: [{ type: "inputText", text: safeCodexToolError(error) }] });
           }
@@ -120,26 +121,32 @@ export const codex: Perform = async (ctx, _signal, io) => {
       if (row.method === "thread/tokenUsage/updated" && isObj(p.tokenUsage)) {
         // A resumed thread's lifetime total can include earlier PiOS runs.
         const use = resumed || nudged ? p.tokenUsage.last ?? p.tokenUsage.total : p.tokenUsage.total ?? p.tokenUsage.last;
-        if (isObj(use)) {
-          const cachedInputTokens = count(use.cachedInputTokens ?? use.cached_input_tokens ?? use.cacheReadTokens);
-          counts = { inputTokens: count(use.inputTokens), outputTokens: count(use.outputTokens),
+        const decode = (value: unknown): Usage | undefined => {
+          if (!isObj(value)) return;
+          const cachedInputTokens = count(value.cachedInputTokens ?? value.cached_input_tokens ?? value.cacheReadTokens);
+          return { inputTokens: count(value.inputTokens), outputTokens: count(value.outputTokens),
             ...(cachedInputTokens === null ? {} : { cachedInputTokens }) };
-        }
+        };
+        counts = decode(use) ?? counts;
+        const latest = decode(p.tokenUsage.last);
+        if (latest) { contextCounts = latest; io.liveUsage?.(latest); }
       }
       if (row.method === "turn/completed") {
         const turn = object(p.turn);
         ensure(!turnId || turn.id === turnId, "turn_failed", "unavailable");
         if (turn.status !== "completed") {
+          if (isCliContextTooLong(turn)) throw new RuntimeError("context_too_long", "bad_request");
           if (requiresLogin(turn.error)) throw new RuntimeError("login_required", "login_required");
           throw classifyQuotaSignal(turn.error) ?? new RuntimeError("turn_failed", "unavailable");
         }
-        io.observed(turn.model ?? created.model, turn.serviceTier ?? turn.service_tier, counts);
+        io.observed(turn.model ?? created.model, turn.serviceTier ?? turn.service_tier, counts,
+          contextCounts ?? { inputTokens: null, outputTokens: null });
         done = true;
       }
     };
     let currentInput = input;
     for (;;) {
-      done = false; seenText = false; counts = undefined; turnId = undefined;
+      done = false; seenText = false; counts = contextCounts = undefined; turnId = undefined;
       const early: Obj[] = [];
       io.dispatched(fast);
       const turn = object(await client.request("turn/start", {

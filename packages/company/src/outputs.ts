@@ -3,11 +3,12 @@ import {
   type MissionSupplementReceipt, type ModelReceipt, type Run, type RunId, type RunOutput,
 } from "../../contracts/src/index.ts";
 import { currentRun } from "./access.ts";
-import { all, change, decode, emit, find, input, json, now, num, one, optional, requireThat, str, type Ledger, type Row } from "./ledger.ts";
+import { all, change, CompanyError, decode, emit, find, input, json, now, num, one, optional, requireThat, str, type Ledger, type Row } from "./ledger.ts";
 import { message, messageRow, mission, runRow } from "./records.ts";
 import { completeMission, completeMissionDirectlyByHead } from "./reviews.ts";
 import { finishRun, succeed } from "./runs.ts";
 import { openMission } from "./tasks.ts";
+import { record } from "./validate.ts";
 
 export const outputSchema = [
   `CREATE TABLE run_outputs (
@@ -21,10 +22,13 @@ export const outputSchema = [
   "CREATE TRIGGER keep_output BEFORE DELETE ON run_outputs BEGIN SELECT RAISE(ABORT,'immutable output'); END",
 ] as const;
 
+export const MAX_HANDOFFS_PER_REV = 8;
+
 export type Disposition = Readonly<
   | { type: "open"; project: MissionInput }
   | { type: "complete" | "complete_direct"; result: ArtifactId }
   | { type: "yield" }
+  | { type: "handoff"; artifactId?: ArtifactId; checkpoint: Readonly<Record<string, string>> }
   | { type: "finish"; result?: ArtifactId }
 >;
 
@@ -154,6 +158,24 @@ export function settleModelRun(l: Ledger, runId: RunId,
       if (task) change(l, "UPDATE tasks SET state='queued' WHERE id=? AND rev=? AND state='running'", task.id, task.rev);
       succeed(l, r);
       emit(l, "run", runId, r.attempt, "run.delegated", "已交办，等下级回报", root.id);
+      break;
+    }
+    case "handoff": {
+      requireThat(root && task && r.target.kind === "task" && (owner.kind === "head" || owner.kind === "specialist"),
+        "Not an active task attempt");
+      const { artifactId } = decision;
+      const handoffs = num(one(l, `SELECT COUNT(*) AS n FROM events WHERE kind='task.handoff' AND mission_id=?
+        AND entity_type='task' AND entity_id=? AND entity_rev=? AND json_extract(payload_json,'$.epoch')=?`,
+      root.id, task.id, task.rev, root.epoch), "n");
+      if (handoffs >= MAX_HANDOFFS_PER_REV) throw new CompanyError("circuit_open", "Handoff limit reached");
+      if (artifactId !== undefined) requireThat(find(l, `SELECT 1 FROM artifacts
+        WHERE id=? AND run_id=? AND task_id=? AND mission_id=? AND kind='draft'`, artifactId, r.id, task.id, root.id),
+      "Handoff draft is not from this attempt");
+      change(l, "UPDATE runs SET checkpoint_json=? WHERE id=? AND state='running'", json(record(decision.checkpoint)), r.id);
+      change(l, "UPDATE tasks SET state='queued' WHERE id=? AND rev=? AND state='running'", task.id, task.rev);
+      succeed(l, r);
+      emit(l, "task", task.id, task.rev, "task.handoff", "本次执行已保存交接，等待续跑", root.id,
+        { epoch: root.epoch, runId: r.id, artifactId: artifactId ?? null });
       break;
     }
     case "finish":

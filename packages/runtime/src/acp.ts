@@ -235,7 +235,7 @@ function permissionDecision(params: Obj, allowed: ReadonlySet<string>, cachedCal
 function usageCounts(u: Obj, prior?: Usage): Usage {
   const cachedInputTokens = count(u.cachedInputTokens ?? u.cacheReadInputTokens ?? u.cached_tokens) ?? prior?.cachedInputTokens;
   const cacheWriteTokens = count(u.cacheWriteTokens ?? u.cacheCreationInputTokens) ?? prior?.cacheWriteTokens;
-  return { inputTokens: count(u.inputTokens), outputTokens: count(u.outputTokens),
+  return { inputTokens: count(u.inputTokens) ?? prior?.inputTokens ?? null, outputTokens: count(u.outputTokens) ?? prior?.outputTokens ?? null,
     ...(cachedInputTokens == null ? {} : { cachedInputTokens }), ...(cacheWriteTokens == null ? {} : { cacheWriteTokens }) };
 }
 
@@ -275,8 +275,9 @@ export async function runAcp(ctx: ModelContext, io: AdapterIO, launch: Launch, a
             ensure(loaded.sessionId == null || loaded.sessionId === previous, "wrong_acp_session", "denied");
             await select(client, loaded, previous, ctx, io.account.channel);
             resumed = true;
-          } catch {
+          } catch (error) {
             ctx.abortSignal.throwIfAborted();
+            if (error instanceof RuntimeError && error.reason === "context_too_long") throw error;
             io.assertLive();
           }
         }
@@ -348,7 +349,10 @@ export async function runAcp(ctx: ModelContext, io: AdapterIO, launch: Launch, a
                     !prefix.startsWith("Error:") && !"Error:".startsWith(prefix) : pendingBanner.length >= 16)) flush();
               }
             }
-            if (u.sessionUpdate === "usage_update") counts = usageCounts(u, counts);
+            if (u.sessionUpdate === "usage_update") {
+              counts = usageCounts(u, counts);
+              io.liveUsage?.(counts);
+            }
           }));
           if (!flushedText && pendingBanner && !io.terminal()) {
             if (isCliContextTooLong(pendingBanner)) throw new RuntimeError("context_too_long");
@@ -365,7 +369,7 @@ export async function runAcp(ctx: ModelContext, io: AdapterIO, launch: Launch, a
           if (!shouldRecover) break;
           currentPrompt = [{ type: "text", text: buildRecoveryPrompt(io.tools, lastRejectedName) }];
         }
-        if (isCliContextTooLong(final.error)) throw new RuntimeError("context_too_long");
+        if (isCliContextTooLong(final.error) || isCliContextTooLong(final.stopReason)) throw new RuntimeError("context_too_long");
         if (final.stopReason !== "end_turn")
           throw classifyQuotaSignal(final.error) ?? new RuntimeError("acp_incomplete", "unavailable");
         prompting = false;

@@ -1,6 +1,6 @@
 import type { SpinWarning } from "./spin-guard.ts";
 import type {
-  ChannelCapabilities, CompanyId, Id, ModelReceipt, ModelRouteSnapshot, RoleVersion, Run, Usage,
+  ChannelCapabilities, CompanyId, ContextBudgetSnapshot, Id, ModelReceipt, ModelRouteSnapshot, RoleVersion, Run, Usage,
 } from "../../contracts/src/index.ts";
 import type { AccountLease, AttemptFiles, RuntimeFiles } from "./settings.ts";
 import type { Obj } from "./guard.ts";
@@ -26,12 +26,19 @@ export type DialogPromptLayout = Readonly<{
   contextFingerprint?: string;
   turnPrompt?: string;
 }>;
-export type RunInput = DialogPromptLayout & Readonly<{
+export type ContextBudgetOptions = Readonly<{
+  freshSession?: boolean;
+  contextWindowTokens?: number;
+  handoffSupported?: boolean;
+  onContextBudget?(snapshot: ContextBudgetSnapshot): void;
+  shouldInvalidateCliSession?(): boolean;
+}>;
+export type RunInput = ContextBudgetOptions & DialogPromptLayout & Readonly<{
   system: string; prompt: string; resumePrompt?: string; images?: readonly Readonly<{ mediaType: string; base64: string }>[];
   tools: readonly ToolDefinition[];
   invoke(context: RunContext, tool: string, args: Obj): Promise<ToolReply>;
   onDelta(text: string): void;
-  beforeAccept?(state: Readonly<{ text: string; nudgeCount: number; terminal: boolean }>):
+  beforeAccept?(state: Readonly<{ text: string; nudgeCount: number; terminal: boolean; budget: ContextBudgetSnapshot; handoffRequired: boolean }>):
     Promise<Readonly<{ nudge: string }> | null | undefined> | Readonly<{ nudge: string }> | null | undefined;
   maxClosureNudges?: number;
   onClosureNudge?(info: Readonly<{ count: number; nudge: string }>): void;
@@ -45,8 +52,8 @@ export type RunInput = DialogPromptLayout & Readonly<{
   /** The account lease lasts until all attempt-local resources have stopped. */
   drain?(): Promise<void>;
 }>;
-export type SessionResult = Readonly<{ text: string; receipt: ModelReceipt }>;
-export type RunBinding = Readonly<{
+export type SessionResult = Readonly<{ text: string; receipt: ModelReceipt; contextBudget?: ContextBudgetSnapshot }>;
+export type RunBinding = ContextBudgetOptions & Readonly<{
   companyId: CompanyId; run: Run; role: RoleVersion; tools: readonly string[];
   abortSignal: AbortSignal; oneShot: boolean; ephemeral: boolean; threadKey?: string | null; assertLive(): void;
 }>;
@@ -81,7 +88,11 @@ export interface AdapterIO extends DialogPromptLayout {
   disconnect(): void;
   tool(id: string, wireName: string, args: unknown): Promise<ToolReply>;
   dispatched(fast: boolean): void;
-  observed(model: unknown, tier: unknown, usage?: Usage): void;
+  /** Billing receipt and latest-call occupancy may use different counters on managed CLIs. */
+  observed(model: unknown, tier: unknown, usage?: Usage, contextUsage?: Usage): void;
+  liveUsage?(usage: Usage): void;
+  contextBudget?(): ContextBudgetSnapshot;
+  markCompactionExhausted?(): void;
 }
 export interface ExecutionAdapter {
   readonly id: string;
