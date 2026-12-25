@@ -162,7 +162,8 @@ export function createCliLifecycle(accounts: Accounts, files: RuntimeFiles, term
       if (!found.failure && !found.loggedIn) agyTiers.delete(target.scope);
       else if (tier) agyTiers.set(target.scope, tier);
     }
-    accounts.observeQuota(target.scope, found.unifiedQuota);
+    // A confirmed login can supersede logout even if this CLI exposes no usable quota window.
+    accounts.observeQuota(target.scope, found.unifiedQuota, undefined, undefined, !found.failure && found.loggedIn);
     if (found.failure) {
       states.set(target.scope, { ...previous, quota: null, state: "error", error: found.failure.code, lastCheckedAt: Date.now() });
       return found.failure;

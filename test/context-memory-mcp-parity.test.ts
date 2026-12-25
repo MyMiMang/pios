@@ -321,7 +321,7 @@ test("CLI keeps native continuation only across consecutive turns on the same en
       callTool(res, "pi.ls", { path: "." });
     } else chatReply(res, "API_MIDDLE_ANSWER");
   });
-  const h = environment(t, { program: () => mockAcp(upstream.url) });
+  const h = environment(t, { signedInCli: true, program: () => mockAcp(upstream.url) });
   const apiPick = selection({ provider: "loop-api" });
   await configure(h.runtime, cliChannel);
   await configure(h.runtime, { ...api(upstream.url), id: apiPick.provider });
@@ -380,7 +380,7 @@ test("private MCP is advertised on demand to ACP, shares approval gates, and rej
     }
     res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id: body.id, result }));
   });
-  const h = environment(t, { program: () => mockAcp(upstream.url, "mcp") });
+  const h = environment(t, { signedInCli: true, program: () => mockAcp(upstream.url, "mcp") });
   await configure(h.runtime, cliChannel);
   const { store, writer } = h;
   initialize(store);

@@ -177,7 +177,7 @@ export function createRuntime(instanceId: string, files: RuntimeFiles, timeoutMs
       quotaTimers.clear();
       try { cliSessions.close(); } finally { await cli.close(); await Promise.allSettled(recovery); }
     },
-    markCooldown: accounts.markCooldown, clearCooldown: accounts.clearCooldown, promoteAccount: accounts.promoteAccount,
+    markCooldown: accounts.markCooldown, markAccountFailure: accounts.markAccountFailure, clearCooldown: accounts.clearCooldown, promoteAccount: accounts.promoteAccount,
     hasCandidate: accounts.hasCandidate, autoFailover: accounts.autoFailover, accountCount: accounts.accountCount,
     driverDownload: (proxyId?: string | null, mirror?: string | null) => driverDownloader(accounts.proxyUrl(proxyId), mirror),
     proxyUrl: accounts.proxyUrl, memoryModel: memoryModel(accounts, files, instanceId, implementations),

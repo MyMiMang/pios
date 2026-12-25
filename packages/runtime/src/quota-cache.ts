@@ -13,6 +13,17 @@ const windows = new Set<unknown>(["5h", "weekly", "daily", "other"]);
 export const quota = (state: QuotaState, reason: string | null, source: QuotaSource = "active_probe", fetchedAt: number | null = Date.now()): UnifiedAccountQuota =>
   ({ state, reason, source, fetchedAt, tier: null, groups: [], balance: null });
 
+export const INELIGIBLE_REASON = "该账号未通过 Antigravity 资格校验，请先验证账号";
+
+/** Transient probe failures do not erase proof of login; an explicit denial always wins. */
+export function cliEligibility(q: UnifiedAccountQuota | undefined, saved: boolean | undefined, legacyAccount: boolean, credentials: () => boolean) {
+  if (q?.state === "probe_failed" && q.reason === INELIGIBLE_REASON) return "account_ineligible";
+  if (q?.state === "logged_out" || saved === false) return "login_required";
+  if (saved || legacyAccount || q?.state === "available" || q?.state === "exhausted") return "configured";
+  try { if (credentials()) return "configured"; } catch { /* Invalid storage does not prove eligibility. */ }
+  return "account_unavailable";
+}
+
 function scrub(raw: unknown): UnifiedAccountQuota | null {
   if (!isObj(raw) || !states.has(raw.state) || !sources.has(raw.source)) return null;
   const groups: UnifiedQuotaGroup[] = [];
@@ -125,8 +136,11 @@ export function createQuotaCooldowns(quotas: ReturnType<typeof createQuotaCache>
     } else cooldowns.set(scope, next);
     return true;
   }
-  function observe(scope: string, q: UnifiedAccountQuota, retryAfterMs?: number | null, reason: AccountCooldownReason = "quota_exhausted") {
-    const now = Date.now(), prior = get(scope, now);
+  function observe(scope: string, q: UnifiedAccountQuota, retryAfterMs?: number | null, reason: AccountCooldownReason = "quota_exhausted", authenticated = false) {
+    const now = Date.now(), prior = get(scope, now), last = quotas.get(scope);
+    // Neither a timeout nor a malformed probe is evidence that a prior denial was lifted.
+    if ((q.state === "unchecked" || q.state === "probe_failed" && q.reason !== INELIGIBLE_REASON) &&
+        (last?.reason === INELIGIBLE_REASON || !authenticated && last?.state === "logged_out")) return false;
     if (q.state === "exhausted") {
       const resets = q.groups.flatMap(g => g.buckets.filter(b => b.remainingPercent === 0 || b.remaining === 0).map(b => Date.parse(b.resetAt ?? ""))).filter(Number.isFinite);
       const delay = retryAfterMs ?? (resets.length ? Math.max(...resets) - now : null);

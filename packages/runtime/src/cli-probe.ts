@@ -1,3 +1,4 @@
+import { INELIGIBLE_REASON } from "./quota-cache.ts";
 import { setTimeout as delay } from "node:timers/promises";
 import type { CliAccountQuota, CliChannelKind, ModelDefinition, UnifiedAccountQuota } from "../../contracts/src/index.ts";
 import { quota as observation } from "./quota-cache.ts";
@@ -45,7 +46,6 @@ export function resolveProbeTimeouts(overrides?: ProbeTimeouts): Required<ProbeT
   return { totalMs, agyUsageMs };
 }
 
-const INELIGIBLE_REASON = "该账号未通过 Antigravity 资格校验，请先验证账号";
 const absent: Result = { loggedIn: false, models: [], identity: null, quota: null };
 function identityFrom(data: Obj): string | null {
   return accountIdentity((isObj(data.account) ? data.account.email : undefined) ?? data.email);

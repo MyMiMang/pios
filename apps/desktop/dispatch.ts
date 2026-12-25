@@ -41,7 +41,7 @@ export function attemptFailover(runtime: Runtime, r: Run, needsTools: boolean,
   options: { transientBackoffMs?: readonly number[] } = {}) {
   const provider = r.modelSnapshot.provider;
   const tried = new Set<string>(), skipped: string[] = [], executed = new Set<string>();
-  const maxAccounts = Math.min(16, runtime.accountCount(provider));
+  const maxAccounts = 16;
   const backoffs = (options.transientBackoffMs ?? defaultBackoff).slice(0, defaultBackoff.length);
   let emitted = false, retryBoundary = false, sameRetries = 0, retries = 0, adapterRetried = false;
   let priorTools: ReadonlySet<string> = new Set(), original: ModelRouteSnapshot["sent"] | undefined;
@@ -54,10 +54,10 @@ export function attemptFailover(runtime: Runtime, r: Run, needsTools: boolean,
     if (!r.missionId || !(error instanceof RuntimeError) || (!hardLimit(error.reason) && error.reason !== "rate_limited") ||
         runtime.switchBarrier(provider)) return false;
     // A disabled switch, a per-turn attempt cap or short transport cooldown is not proof of exhaustion.
-    const accounts = runtime.view().accounts.filter(a => a.channel === provider);
+    const accounts = runtime.view().accounts.filter(a => a.channel === provider && a.configured);
     const now = Date.now();
-    if (!accounts.length || !accounts.every(a => a.health === "logged_out" || (a.cooldownUntil !== null &&
-      (a.cooldownReason === "quota_exhausted" || (a.cooldownReason === "rate_limited" && a.cooldownUntil - now >= longRateLimitMs))))) return false;
+    if (!accounts.length || !accounts.every(a => a.cooldownUntil !== null &&
+      (a.cooldownReason === "quota_exhausted" || (a.cooldownReason === "rate_limited" && a.cooldownUntil - now >= longRateLimitMs)))) return false;
     const states = accounts.map(a => ({ id: a.id, priority: a.priority, health: a.health, state: a.quota.state,
       cooldownUntil: a.cooldownUntil, resetAt: [...new Set(a.quota.groups.flatMap(g => g.buckets.map(b => b.resetAt)).filter(Boolean))] }));
     const reason = `${title}（${provider}/${r.modelSnapshot.model}）：${transportFailures.get(error.reason)}，本轮已重试 ${retries} 次。` +
@@ -134,9 +134,14 @@ export function attemptFailover(runtime: Runtime, r: Run, needsTools: boolean,
         sameRetries++; retries++;
         return true;
       }
+      if (reason === "account_ineligible" || code === "login_required") {
+        if (isCliKind(route.transport)) runtime.markAccountFailure(provider, route.accountScope,
+          reason === "account_ineligible" ? reason : "login_required");
+      } else if (limited || transient) {
+        const cooldown = reason === "quota_exhausted" || reason === "rate_limited" ? reason : "upstream_unavailable";
+        runtime.markCooldown(provider, route.accountScope, cooldown, error.retryAfterMs, route.accountGeneration);
+      }
       if (limited || transient) {
-        const cooldown = hardLimit(reason) ? "quota_exhausted" : reason === "rate_limited" ? reason : "upstream_unavailable";
-        runtime.markCooldown(provider, route.accountScope, cooldown, error.retryAfterMs);
         if (!lastFailure || failureRank(lastFailure.reason) < failureRank(reason)) lastFailure = error;
       }
       if (!canTry || !candidate) return false;

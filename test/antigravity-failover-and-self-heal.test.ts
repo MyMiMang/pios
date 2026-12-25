@@ -3,16 +3,17 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import type { ErrorCode, Run } from "@pios/contracts";
-import { createRuntime, RuntimeError } from "@pios/runtime";
+import { createAccounts, createRuntime, RuntimeError } from "@pios/runtime";
 import { attemptFailover, ready } from "../apps/desktop/dispatch.ts";
 import { createCompanyOrchestrator } from "../apps/desktop/orchestrator.ts";
 import { canRetryClosureForRev, createSelfHealController } from "../apps/desktop/self-heal.ts";
 import { AGY_USAGE_TIMEOUT_MS } from "../packages/runtime/src/cli-probe.ts";
 import { CLI_PROBE_TIMEOUT_MS } from "../packages/runtime/src/cli-process.ts";
-import { classifyInlineCliError, classifyQuotaSignal, parseResetDurationMs } from "../packages/runtime/src/failover.ts";
+import { quota, INELIGIBLE_REASON } from "../packages/runtime/src/quota-cache.ts";
+import { classifyCliError, classifyInlineCliError, classifyQuotaSignal, parseResetDurationMs } from "../packages/runtime/src/failover.ts";
 import { brief, chat, file, first, harness, instruction, profile, project, start, taskRequest } from "./company-support.ts";
 import { add, finished, installed, samples } from "./runtime-cli-fixtures.ts";
-import { api, configure, environment, model, obj, ok, selection, until } from "./runtime-support.ts";
+import { api, configure, environment, model, obj, ok, selection, signedInCli, until } from "./runtime-support.ts";
 import { repo } from "./support.ts";
 
 const agy = "antigravity";
@@ -83,11 +84,12 @@ test("只分类首部错误横幅，解析并限幅相对恢复时间", () => {
 });
 
 type CliReply = { chunks: readonly string[]; stopReason?: string; deliver?: ReturnType<typeof file> };
-async function cli(t: TestContext, replies: Record<string, CliReply>) {
+async function cli(t: TestContext, replies: Record<string, CliReply>, eligible = Object.keys(replies)) {
   const h = environment(t), trace = join(h.f.testBase, "failover-calls");
   const plan: Record<string, CliReply & { account: string }> = {};
-  const runtime = createRuntime(h.store.instanceId, { ...h.files,
-    managed: { ...h.files.managed, describe: () => ({ installed: true, availableVersion: null, version: null }) },
+  const files = signedInCli(h.files, scope => eligible.includes(plan[scope]?.account ?? ""));
+  const runtime = createRuntime(h.store.instanceId, { ...files,
+    managed: { ...files.managed, describe: () => ({ installed: true, availableVersion: null, version: null }) },
     program: () => ({ file: process.execPath, args: [join(repo, "test/fixtures/failover-cli.mjs"), agy, JSON.stringify(plan), trace] }),
   }, 4000);
   await runtime.change({ kind: "channel.put", expectedRevision: 0,
@@ -105,7 +107,7 @@ async function cli(t: TestContext, replies: Record<string, CliReply>) {
 const normalChunks = ["\n", "正常答复 / Normal output: quota", " or 429 示例；⚠ 仅作说明。"] as const;
 for (const [name, banner, reason, span, stopReason] of [
   ["额度用尽", quotaBanner, "quota_exhausted", 899_000, "end_turn"],
-  ["账号资格", "\n⚠ Eligibility check failed. Verify your account.\n", "quota_exhausted", 21_600_000, "end_turn"],
+  ["账号资格", "\n⚠ Eligibility check failed. Verify your account.\n", "account_ineligible", 0, "end_turn"],
   ["限流", "⚠️ HTTP 429: Too many requests. Try again in 1m30s.", "rate_limited", 90_000, "cancelled"],
   ["瞬时故障", "Error: HTTP 503 upstream service unavailable", "upstream_unavailable", 60_000, "end_turn"],
 ] as const) test(`ACP ${name}横幅不外泄；按顺位切到同模型，正常回复仍逐块输出`, async t => {
@@ -126,8 +128,14 @@ for (const [name, banner, reason, span, stopReason] of [
     const deltas = host.streamAfter(0).frames.filter(f => f.kind === "delta" && f.messageId === msg.id).map(f => f.text);
     assert.deepEqual(deltas, [normalChunks[0] + normalChunks[1], normalChunks[2]]);
     const cooled = runtime.view().accounts.find(a => a.id === "a")!;
-    assert.equal(cooled.cooldownReason, reason);
-    assert(cooled.cooldownUntil && cooled.cooldownUntil >= now + span && cooled.cooldownUntil <= Date.now() + span);
+    if (reason === "account_ineligible") {
+      assert.equal(cooled.quota.state, "probe_failed");
+      assert.equal(cooled.configured, false);
+      assert.equal(cooled.cooldownReason, null);
+    } else {
+      assert.equal(cooled.cooldownReason, reason);
+      assert(cooled.cooldownUntil && cooled.cooldownUntil >= now + span && cooled.cooldownUntil <= Date.now() + span);
+    }
   } finally { await host.close(); }
 });
 
@@ -293,4 +301,124 @@ test("硬阻塞仍升级老板，不进入自动重试", t => {
     assert.equal(controller.handleL1Failure(run, reason, detail), false);
     assert.equal(first(store.getMissionTree(p.root.id).incidents).escalatedTo, "owner");
   }
+});
+
+test("A1/A2 六账号：长多行无图标报错只试 account-2 → main，下一轮直接 main", async t => {
+  const unused = { chunks: ["不应调用"] };
+  const { store, runtime, calls } = await cli(t, {
+    "account-2": { chunks: ["Er", "ror:\n", "x".repeat(840), "\nRESOURCE_EXHAUSTED\nresetDuration: 3000s"] },
+    account: unused, "account-3": unused, "account-4": unused, "account-5": unused, main: { chunks: ["正常结束"] },
+  }, ["account-2", "main", "account-4"]);
+  const restricted = runtime.view().accounts.find(a => a.id === "account-4")!;
+  runtime.markAccountFailure(ref.provider, restricted.profileRef, "account_ineligible");
+  const host = createCompanyOrchestrator(store, runtime);
+  try {
+    const now = Date.now();
+    assert.deepEqual(runtime.view().accounts.filter(a => a.configured).map(a => a.id), ["account-2", "main"]);
+    for (const round of [1, 2]) {
+      const message = host.submitMessage({ clientId: "six-" + round, content: "继续" });
+      await host.whenIdle();
+      const result = store.getMessageResult(message.id);
+      assert.deepEqual(result.runs.map(r => [r.state, r.failureKey]), [["succeeded", null]]);
+      const route = first(result.outputs).receipt.route;
+      assert.equal(route.accountId, "main");
+      assert.deepEqual(route.failoverFrom, round === 1 ? ["account-2"] : undefined);
+      assert.deepEqual(calls(), round === 1 ? ["account-2", "main"] : ["account-2", "main", "main"]);
+    }
+    const exhausted = first(runtime.view().accounts);
+    assert.equal(exhausted.cooldownReason, "quota_exhausted");
+    assert(exhausted.cooldownUntil && exhausted.cooldownUntil >= now + 3_000_000 && exhausted.cooldownUntil <= Date.now() + 3_000_000);
+    assert.equal(runtime.hasCandidate(pick, new Set([runtime.view().accounts.find(a => a.id === "main")!.profileRef])), false);
+  } finally { await host.close(); }
+});
+
+test("A2 只依赖正向证据准入，重开仍区分未验证、资格失败、未登录、耗尽与限流", async t => {
+  const { store, runtime, files } = environment(t);
+  t.after(() => runtime.close());
+  await configure(runtime, { id: pick.provider, kind: agy, models: [model(ref.model, { requiresIsolatedHome: true })] });
+  const pool = createAccounts(store.instanceId, files);
+  const scope = first(pool.view().accounts).profileRef;
+  const denied = (reason: string) => {
+    for (const p of [pool, createAccounts(store.instanceId, files)]) {
+      assert.throws(() => p.acquire(pick), { reason });
+      assert.equal(p.hasCandidate(pick, new Set()), false);
+    }
+  };
+  denied("account_unavailable");
+  pool.observeQuota(scope, quota("probe_failed", INELIGIBLE_REASON));
+  pool.observeQuota(scope, quota("probe_failed", "超时"));
+  denied("account_ineligible");
+  pool.observeQuota(scope, quota("logged_out", "账号尚未登录"));
+  denied("login_required");
+  pool.observeQuota(scope, remaining(85.8));
+  assert.equal(createAccounts(store.instanceId, files).inspect(pick).entry.profile.id, "one");
+  pool.markCooldown(pick.provider, scope, "rate_limited");
+  denied("rate_limited");
+  pool.markCooldown(pick.provider, scope, "quota_exhausted");
+  denied("quota_exhausted");
+});
+
+function remaining(weekly: number) {
+  return { ...quota("available", null), groups: [{ name: "Gemini", buckets: [
+    { id: "5h", label: "5h", window: "5h" as const, remainingPercent: 100, resetAt: null },
+    { id: "weekly", label: "weekly", window: "weekly" as const, remainingPercent: weekly, resetAt: null },
+  ] }] };
+}
+
+test("A3 旧 current 不是偏好；主号自然到期、复探可用即回切；手选跨重启优先", async t => {
+  const { store, runtime, files } = environment(t);
+  t.after(() => runtime.close());
+  const channel = pick.provider;
+  await runtime.change({ kind: "channel.put", expectedRevision: 0,
+    channel: { id: channel, kind: agy, models: [model(ref.model, { requiresIsolatedHome: true })] } });
+  for (const id of ["main", "account-2"]) await runtime.change({ kind: "account.put", expectedRevision: runtime.view().revision,
+    account: { id, channel, auth: "google_official", proxyId: null } });
+  const pool = createAccounts(store.instanceId, { ...files, load() {
+    const legacy = obj(files.load());
+    assert(Array.isArray(legacy.bindings));
+    obj(legacy.bindings[0]).current = "account-2";
+    return legacy;
+  } });
+  const [main, backup] = pool.view().accounts;
+  assert(main && backup);
+  pool.observeQuota(main.profileRef, remaining(85.8));
+  pool.observeQuota(backup.profileRef, remaining(50.4));
+  const check = (id: string) => {
+    assert.equal(pool.inspect(pick).entry.profile.id, id);
+    assert.deepEqual(pool.view().accounts.filter(a => a.active).map(a => a.id), [id]);
+  };
+  check("main");
+  pool.markCooldown(channel, main.profileRef, "quota_exhausted", 3000);
+  check("account-2");
+  const until = first(pool.view().accounts).cooldownUntil!;
+  t.mock.method(Date, "now", () => until);
+  check("main");
+  pool.markCooldown(channel, main.profileRef, "quota_exhausted", 5000);
+  check("account-2");
+  pool.observeQuota(main.profileRef, remaining(85.8));
+  check("main");
+  await pool.change({ kind: "account.select", expectedRevision: pool.view().revision, accountId: "account-2", channel, drain: "wait" });
+  check("account-2");
+  assert.equal(createAccounts(store.instanceId, files).inspect(pick).entry.profile.id, "account-2");
+  pool.markCooldown(channel, backup.profileRef, "quota_exhausted", 5000);
+  check("main");
+  pool.observeQuota(backup.profileRef, remaining(50.4));
+  check("account-2");
+  await pool.change({ kind: "channel.failover.set", expectedRevision: pool.view().revision, channel,
+    autoFailover: true, order: ["main", "account-2"] });
+  check("main");
+});
+
+test("ACP 错误信封和无图标横幅分类，不吞正常段落", () => {
+  for (const [text, reason] of [["Individual quota reached. Resets in 50m", "quota_exhausted"],
+    ["Error:\nNot signed in", "login_required"], ["Eligibility check failed", "account_ineligible"],
+    ["Rate limit exceeded", "rate_limited"], ["RESOURCE_EXHAUSTED", "quota_exhausted"]])
+    assert.equal(classifyInlineCliError(text!)?.reason, reason);
+  const error = { code: -32000, data: { details: [{ reason: "QUOTA_EXCEEDED", resetDuration: { seconds: "3000" } }] } };
+  assert.equal(classifyCliError(error)?.retryAfterMs, 3_000_000);
+  assert.equal(classifyInlineCliError(JSON.stringify({ jsonrpc: "2.0", id: 1, error }))?.reason, "quota_exhausted");
+  assert.equal(classifyCliError({ code: -32000, data: { status: 401 } })?.reason, "login_required");
+  assert.equal(classifyCliError({ code: -32000, data: { reason: "ACCOUNT_INELIGIBLE" } })?.reason, "account_ineligible");
+  assert.equal(classifyCliError({ code: 429, data: { retryAfter: "3.5s" } })?.retryAfterMs, 3500);
+  assert.equal(classifyInlineCliError("这是分析，不是错误：\nError: quota exceeded"), null);
 });

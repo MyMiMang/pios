@@ -8,7 +8,7 @@ import { startHost } from "../apps/desktop/host.ts";
 import { installedTools } from "../apps/desktop/tool-definitions.ts";
 import { profile } from "./company-support.ts";
 import { archive, asset, entry, finished, installed } from "./runtime-cli-fixtures.ts";
-import { api, chatReply, configure, environment, model, ok, selection, server } from "./runtime-support.ts";
+import { api, chatReply, configure, environment, model, ok, selection, server, turn } from "./runtime-support.ts";
 import { fixture } from "./support.ts";
 import { lab, poll } from "./tools-support.ts";
 
@@ -21,6 +21,83 @@ const update = (channel: ChannelDefinition, expectedRevision: number) =>
 const key = (id: string, secret?: string, proxyId: string | null = null) =>
   ({ id, auth: "api_key", proxyId, ...(secret === undefined ? {} : { secret }) } as const);
 const anonymous = { id: "one", auth: "anonymous", proxyId: null } as const;
+
+test("A4 在飞保留旧快照；更新渠道、增删账号、重排轮换均持久化并立即用于新请求", async t => {
+  const waiting = Promise.withResolvers<void>(), unblock = Promise.withResolvers<void>();
+  const requests: string[] = [];
+  const mock = await server(t, async (_body, res, req) => {
+    const path = req.url ?? "";
+    requests.push(path);
+    if (path === "/old") { waiting.resolve(); await unblock.promise; }
+    chatReply(res, path);
+  });
+  const h = environment(t), { runtime: r } = h;
+  t.after(() => r.close());
+  const old = api(mock.url + "/old"), next = api(mock.url + "/new");
+  await configure(r, old);
+  const first = turn(h), initialRoute = first.session.context.modelRoute;
+  const result = first.session.execute(first.input);
+  const revision = () => r.view().revision;
+  const verify = () => {
+    assert.deepEqual(createAccounts(h.store.instanceId, h.files).view(), r.view());
+    assert.equal(first.session.context.abortSignal.aborted, false);
+    assert.equal(first.session.context.modelRoute, initialRoute);
+  };
+  try {
+    await waiting.promise;
+    await r.change({ ...update(next, revision()), confirmEndpointChange: true });
+    verify();
+    await r.change({ kind: "channel.put", channel: { ...next, title: "新配置" }, expectedRevision: revision() });
+    verify();
+    for (const id of ["two", "three"]) {
+      await r.change({ kind: "account.put", expectedRevision: revision(), secret: "offline-" + id,
+        account: { ...key(id), channel: channelId } });
+      verify();
+    }
+    await r.change({ kind: "account.remove", channel: channelId, accountId: "one", expectedRevision: revision() });
+    verify();
+    await r.change({ kind: "channel.failover.set", channel: channelId, autoFailover: true,
+      order: ["three", "two"], expectedRevision: revision() });
+    verify();
+    await assert.rejects(r.change(update(old, revision() - 1)), { reason: "stale_settings" });
+    assert.equal(r.autoFailover(channelId, initialRoute.accountGeneration), true);
+    assert.equal(initialRoute.accountId, "one");
+    const second = turn(h);
+    assert.equal(second.session.context.modelRoute.accountId, "three");
+    assert(second.session.context.modelRoute.accountGeneration > initialRoute.accountGeneration);
+    assert.equal((await second.session.execute(second.input)).text, "/new");
+  } finally { unblock.resolve(); }
+  assert.equal((await result).text, "/old");
+  assert.deepEqual(requests, ["/old", "/new"]);
+});
+
+test("A1 旧代次遇限额仍可采用新加入的备用；显式强切拦住旧代次", async t => {
+  const { files, store, runtime } = environment(t);
+  const pool = createAccounts(store.instanceId, files);
+  t.after(() => runtime.close());
+  await pool.change({ kind: "channel.put", expectedRevision: 0, channel: initial });
+  const add = (id: string) => pool.change({ kind: "account.put", account: { ...key(id), channel: channelId },
+    secret: "offline-" + id, expectedRevision: pool.view().revision });
+  await add("one");
+  const old = pool.acquire(selection());
+  try {
+    await add("two");
+    assert(pool.autoFailover(channelId, old.generation));
+    pool.markCooldown(channelId, old.entry.scope, "quota_exhausted", 30_000, old.generation);
+    assert(pool.hasCandidate(selection(), new Set([old.entry.scope])));
+    assert.equal(pool.inspect(selection()).entry.profile.id, "two");
+    assert.equal(pool.view().accounts.find(a => a.active)?.id, "two");
+    old.assertCurrent();
+    const pending = pool.change({ kind: "account.select", channel: channelId, accountId: "two",
+      drain: "cancel", expectedRevision: pool.view().revision });
+    assert(!pool.autoFailover(channelId, old.generation));
+    assert(old.signal.aborted);
+    old.release();
+    await pending;
+    assert(!pool.autoFailover(channelId, old.generation));
+    assert(pool.autoFailover(channelId, pool.inspect(selection()).generation));
+  } finally { old.release(); }
+});
 
 test("渠道及绑定以同一个快照发布：未提交、持久化失败、删除和重建", async t => {
   const { files, runtime, store } = environment(t);
@@ -48,11 +125,13 @@ test("渠道及绑定以同一个快照发布：未提交、持久化失败、�
   await assert.rejects(remove(), /save failed/);
   assert.deepEqual(pool.view(), baseline);
   const lease = pool.acquire(selection());
-  await assert.rejects(remove(), { code: "busy", reason: "channel_busy" });
+  await assert.rejects(remove(), /save failed/);
   lease.assertCurrent();
-  lease.release();
   checkSave = () => { assert.equal(pool.inspectRole(selection()).sent.provider, channelId); };
   await remove();
+  assert(lease.signal.aborted);
+  assert.throws(lease.assertCurrent, /stale_account/);
+  lease.release();
   assert.equal(pool.view().channels.length, 0);
   assert.throws(() => pool.inspect(selection()), missing);
   checkSave = () => { assert.throws(() => pool.inspectRole(selection()), missing); };
@@ -222,8 +301,10 @@ test("备用账号也必须换钥或确认；改址清本渠道冷却，保留�
     { ...a, cooldownUntil: null, cooldownReason: null, health: "unchecked", generation: a.generation + 1,
       quota: { state: "unchecked", reason: "尚未探测额度", source: "active_probe", fetchedAt: null, tier: null, groups: [], balance: null } }));
   const pool = createAccounts(store.instanceId, files);
+  assert.equal(pool.inspect(selection()).entry.secret, "backup-key");
+  await pool.change({ kind: "account.select", channel: channelId, accountId: "one", drain: "wait", expectedRevision: saved.revision });
   assert.equal(pool.inspect(selection()).entry.secret, "rotated-key");
-  await pool.change({ kind: "account.select", channel: channelId, accountId: "two", drain: "wait", expectedRevision: saved.revision });
+  await pool.change({ kind: "account.select", channel: channelId, accountId: "two", drain: "wait", expectedRevision: pool.view().revision });
   assert.equal(pool.inspect(selection()).entry.secret, "backup-key");
   const rekeyed = await pool.change({ ...update(initial, pool.view().revision),
     accountUpdates: [key("two", "fresh-two"), key("one", "fresh-one")] });
@@ -305,7 +386,7 @@ test("拒绝跨渠道、CLI、无效目录、重复与陌生账号、非法密�
   const lease = pool.acquire(selection());
   const cmd = { ...update(replacement, 5), confirmEndpointChange: true };
   try {
-    await assert.rejects(pool.change(cmd), { code: "busy", reason: "channel_busy" });
+    await assert.rejects(pool.change(cmd), /simulated failure/);
     lease.assertCurrent();
     assert.equal(lease.signal.aborted, false);
   } finally { lease.release(); }

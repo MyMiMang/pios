@@ -82,12 +82,17 @@ export function callTool(res: ServerResponse, name: string, args: Json, id = "ca
   res.end("data: [DONE]\n\n");
 }
 
-export function environment(t: TestContext, options: { program?: RuntimeFiles["program"]; timeout?: number; runtime?: RuntimeOptions } = {}) {
+// Mock CLIs do not perform vendor login. Opt in only when the fixture represents signed-in profiles.
+export function signedInCli<T extends RuntimeFiles>(files: T, credentials: (scope: string) => boolean = () => true) {
+  return { ...files, managed: { ...files.managed, credentials } };
+}
+export function environment(t: TestContext, options: { signedInCli?: boolean; program?: RuntimeFiles["program"]; timeout?: number; runtime?: RuntimeOptions } = {}) {
   let close = () => {};
   t.after(() => close());
   const f = fixture(t);
   const writer = acquireWriter(f);
-  const files = runtimeFiles(writer);
+  const storage = runtimeFiles(writer);
+  const files = options.signedInCli ? signedInCli(storage) : storage;
   const store = openCompanyWithWriter(writer);
   close = store.close;
   const runtime = createRuntime(store.instanceId, options.program ? { ...files, program: options.program } : files,

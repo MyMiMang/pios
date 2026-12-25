@@ -322,7 +322,7 @@ test("已存账号默认只发往原渠道、原协议和绑定出口；真实 C
   });
 });
 
-test("请求在途不能删渠道；完成后安全移除账号及绑定，同名重建绝不复用密钥", async t => {
+test("探测在途可改渠道，整删显式中止；完成后安全移除账号及绑定，同名重建绝不复用密钥", async t => {
   const unblock = Promise.withResolvers<void>();
   let first = true;
   const provider = await server(t, async (_body, res, req) => {
@@ -339,12 +339,13 @@ test("请求在途不能删渠道；完成后安全移除账号及绑定，同�
     const remove = { kind: "channel.remove", expectedRevision: saved.revision, channelId: "loop" } as const;
     try {
       await until(() => !first);
-      assert.deepEqual(await call(remove), { ok: false, code: "busy" });
-      assert.deepEqual(await call({ ...remove, kind: "channel.update", channel: api(provider.url + "/new"),
-        confirmEndpointChange: true }), { ok: false, code: "busy" });
+      const updated = ok(await call({ ...remove, kind: "channel.update", channel: api(provider.url + "/new"),
+        confirmEndpointChange: true }));
+      assert.equal(updated.revision, saved.revision + 1);
+      ok(await call({ ...remove, expectedRevision: updated.revision }));
     } finally { unblock.resolve(); }
-    ok(await pending);
-    const result = ok(await call(remove));
+    assert.equal((await pending).ok, false);
+    const result = ok(await call({ kind: "runtime.view" }));
     assert.equal(result.accounts.length + result.channels.length, 0);
     assert.deepEqual(await call(remove), { ok: false, code: "conflict" });
     assert(!readFileSync(join(root, "runtime-v1.json"), "utf8").includes("temporary-local"));

@@ -44,16 +44,30 @@ function delay(value: unknown, milliseconds: boolean): number | null {
 
 export function parseRetryAfterMs(value: unknown): number | null {
   if (!isObj(value)) return delay(value, false);
-  for (const key of ["retryAfterMs", "retry_after_ms", "resetsInSeconds", "retry_after", "retry-after", "Retry-After"]) {
+  for (const key of ["retryAfterMs", "retry_after_ms", "resetsInSeconds", "retryAfter", "retryDelay", "resetDuration", "reset_duration", "retry_delay", "retry_after", "retry-after", "Retry-After"]) {
     if (!Object.hasOwn(value, key)) continue;
-    const ms = delay(value[key], key === "retryAfterMs" || key === "retry_after_ms");
+    const duration = value[key];
+    const proto = typeof duration === "string" ? /^(\d{1,9}(?:\.\d{1,9})?)s$/.exec(duration) : null;
+    if (proto) return bounded(Number(proto[1]) * 1000);
+    if (isObj(duration)) {
+      const seconds = duration.seconds, nanos = duration.nanos ?? 0;
+      const sec = typeof seconds === "string" && /^\d{1,12}$/.test(seconds) ? Number(seconds) : seconds;
+      if (typeof sec === "number" && Number.isSafeInteger(sec) && sec >= 0 && typeof nanos === "number" &&
+          Number.isInteger(nanos) && nanos >= 0 && nanos < 1_000_000_000) return bounded(sec * 1000 + nanos / 1e6);
+    }
+    const ms = delay(duration, key === "retryAfterMs" || key === "retry_after_ms");
     if (ms !== null) return ms;
   }
   return null;
 }
 
+export const MAX_CLI_DIAGNOSTIC = 16_384;
+
 export function parseResetDurationMs(text: string): number | null {
-  const m = /\b(?:resets|try again)\s+in\s+(?=\d)(?:(\d+)h[ \t]*)?(?:(\d+)m[ \t]*)?(?:(\d+)s)?(?!\w)/i.exec(text.slice(0, 8192));
+  const msg = text.slice(0, MAX_CLI_DIAGNOSTIC);
+  const field = /\b(retry[_-]?after(?:_?ms)?|reset_?duration|retry_?delay)["']?\s*[:=]\s*["']?(\d{1,12}(?:\.\d{1,9})?)(ms|s)?\b/i.exec(msg);
+  if (field) return bounded(Number(field[2]) * (/ms$/i.test(field[3] ?? field[1]!) ? 1 : 1000));
+  const m = /\b(?:resets?|try again|retry)\s+in\s+(?=\d)(?:(\d+)h[ \t]*)?(?:(\d+)m[ \t]*)?(?:(\d+(?:\.\d+)?)s)?(?!\w)/i.exec(msg);
   if (!m || !m[1] && !m[2] && !m[3]) return null;
   return bounded((Number(m[1] ?? 0) * 3600 + Number(m[2] ?? 0) * 60 + Number(m[3] ?? 0)) * 1000);
 }
@@ -61,7 +75,7 @@ export function parseResetDurationMs(text: string): number | null {
 // Only examine a bounded error envelope or an isolated error banner, never a whole transcript.
 // A specific usage/quota signal takes precedence over a generic HTTP/RPC 429.
 function classifyText(text: string): AccountCooldownReason | null {
-  const s = text.slice(0, 8192).toLowerCase().replace(/[_-]+/g, " ");
+  const s = text.slice(0, MAX_CLI_DIAGNOSTIC).toLowerCase().replace(/[_-]+/g, " ");
   if (/insufficient quota|quota exceeded|resource exhausted|usage ?limit|billing hard limit|credit balance is too low|exceeded your current quota|out of credits|hit your limit/.test(s))
     return "quota_exhausted";
   if (/rate ?limit|too many requests|overloaded|capacity|throttl/.test(s)) return "rate_limited";
@@ -83,7 +97,7 @@ export function classifyQuotaSignal(input: unknown, envelope?: unknown): Runtime
       retry ??= parseRetryAfterMs(value);
       for (const field in value) {
         if (remaining <= 0) break;
-        if (!Object.hasOwn(value, field) || /^(?:retry.*|resetsInSeconds|request_?id|trace_?id)$/i.test(field)) continue;
+        if (!Object.hasOwn(value, field) || /^(?:retry.*|resetsInSeconds|resetDuration|request_?id|trace_?id)$/i.test(field)) continue;
         // Codex also encodes error variants as a tagged object instead of a string.
         if (/^(usageLimitExceeded|rateLimitExceeded|resource_exhausted|quota_exceeded)$/i.test(field))
           visit(field, "type", depth + 1);
@@ -103,21 +117,60 @@ export function classifyQuotaSignal(input: unknown, envelope?: unknown): Runtime
 }
 
 export function isAccountIneligibleSignal(text: string): boolean {
-  return /eligibility check failed|not eligible for antigravity|verify your account/i.test(text.slice(0, 8192));
+  return /eligibility[ _-]+check[ _-]+failed|(?:not eligible for|ineligible for) antigravity|verify your account|account[ _-]+ineligible/i.test(text.slice(0, MAX_CLI_DIAGNOSTIC));
 }
 
+const login = /\b(?:(?:sign|log)[ _-]*in[ _-]+(?:required|first)|please[ _-]+(?:sign|log)[ _-]*in|not[ _-]*(?:logged|signed)[ _-]*in|unauthenticated|unauthorized|oauth session expired|token[^\r\n]*revoked|auth(?:entication)?[ _-]+required)\b/i;
+export function classifyCliError(input: unknown, envelope?: unknown): RuntimeError | null {
+  let left = 256;
+  function visit(value: unknown, depth: number): RuntimeError | null {
+    if (--left <= 0 || depth > 10) return null;
+    if (typeof value === "string") {
+      const text = value.slice(0, MAX_CLI_DIAGNOSTIC);
+      if (isAccountIneligibleSignal(text) || /\baccount_ineligible\b/i.test(text)) return new RuntimeError("account_ineligible", "unavailable");
+      if (login.test(text)) return new RuntimeError("login_required", "login_required");
+    } else if (isObj(value) || Array.isArray(value)) {
+      for (const field in value) {
+        if (left <= 0) break;
+        if (!Object.hasOwn(value, field)) continue;
+        const nested: unknown = (value as Record<string, unknown>)[field];
+        if (/^(?:status|code)$/i.test(field) && (nested === 401 || nested === "401")) return new RuntimeError("login_required", "login_required");
+        const found = visit(nested, depth + 1);
+        if (found) return found;
+      }
+    }
+    return null;
+  }
+  return visit(input, 0) ?? classifyQuotaSignal(input, envelope) ??
+    (isUpstreamTransientSignal(input) || typeof input === "string" &&
+      /transport error|deadline exceeded|stream ended prematurely|connection reset|econnreset|socket hang up|\bhttp\s+(?:500|502|503|504|529)\b/i.test(input)
+      ? new RuntimeError("upstream_unavailable", "unavailable") : null);
+}
+
+// Only a leading diagnostic may suppress message text; mentions later in normal prose are not errors.
+const cliPrefixes = ["⚠", "error:", "error ", "http 429", "resource_exhausted", "quota_exceeded", "individual quota reached",
+  "quota reached", "quota exhausted", "quota exceeded", "quota has been exhausted", "you have exhausted", "usage limit reached",
+  "rate limit exceeded", "rate_limit_exceeded", "too many requests", "eligibility check failed", "not eligible for antigravity",
+  "account_ineligible", "verify your account", "not logged in", "not signed in", "login required", "authentication required",
+  "please sign in", "please log in", "unauthenticated", "oauth session expired", '{"error"', '{"jsonrpc"'];
+export function couldBeCliError(text: string) {
+  const prefix = text.trimStart().toLowerCase();
+  return cliPrefixes.some(marker => marker.startsWith(prefix) || prefix.startsWith(marker));
+}
 export function classifyInlineCliError(text: string): RuntimeError | null {
-  const banner = text.trim();
-  if (banner.length > 600 || !(banner.startsWith("⚠") || /^Error:[^\r\n]+$/.test(banner))) return null;
-  if (isAccountIneligibleSignal(banner))
-    return new RuntimeError("account_ineligible", "unavailable", 6 * 3_600_000);
-  const quota = classifyQuotaSignal(banner);
-  if (quota) return quota;
-  if (isUpstreamTransientSignal(banner) || /transport error|deadline exceeded|stream ended prematurely|connection reset|econnreset|socket hang up|\bhttp\s+(?:500|502|503|504|529)\b/i.test(banner))
-    return new RuntimeError("upstream_unavailable", "unavailable");
-  if (/not[ _-]*(?:logged|signed)[ _-]*in|oauth session expired|token[^\r\n]*revoked|authentication required/i.test(banner))
-    return new RuntimeError("login_required", "login_required");
-  return null;
+  const banner = text.trimStart().slice(0, MAX_CLI_DIAGNOSTIC);
+  if (!couldBeCliError(banner)) return null;
+  if (banner.startsWith("{")) {
+    try {
+      const parsed: unknown = JSON.parse(banner);
+      return isObj(parsed) && parsed.error ? classifyCliError(parsed.error, parsed) : null;
+    } catch { return null; }
+  }
+  const error = classifyCliError(banner);
+  // A bare number, or merely discussing quotas in an example, is not an upstream denial.
+  if (error?.reason === "quota_exhausted" && !/exceed|exhaust|reach|limit|insufficient|out of|too low|depleted|billing/i.test(banner)) return null;
+  if (error?.reason === "rate_limited" && !/rate[ _-]*limit|too many requests|overload|throttl|capacity|(?:http|status|code|error:?)\s*[:=]?\s*429|^⚠\uFE0F?\s*429/i.test(banner)) return null;
+  return error;
 }
 
 const transientStatuses = new Set([500, 502, 503, 504, 529]);
