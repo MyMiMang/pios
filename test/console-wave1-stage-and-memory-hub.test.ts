@@ -14,7 +14,7 @@ import {
   clampStageWidth, closeStageTab, createInitialStageState, DEFAULT_STAGE_WIDTH,
   isWideWorkbenchTab, makeArtifactStageTab, makeGalleryStageTab, makeImportStageTab,
   makeVideoStageTab, MAX_STAGE_WIDTH, MIN_STAGE_WIDTH, openOrFocusStageTab,
-  resolveEffectiveStageWidth, resolveExpandedStageWidth, selectStageTab,
+  resolveEffectiveStageWidth, selectStageTab,
   updateGalleryStageIndex, type DynamicStageTab, type StageTabId,
 } from "../apps/console/src/api/stage-tabs.ts";
 import type { ConsoleProjection } from "../apps/console/src/api/types.ts";
@@ -37,7 +37,6 @@ interface Wave1HarnessApi {
     readonly data: ConsoleProjection;
     readonly activeTab: StageTabId;
     readonly dynamicTabs?: readonly DynamicStageTab[];
-    readonly stageExpanded?: boolean;
     readonly isDemo?: boolean;
   }) => string;
   readonly renderGalleryWithStage: (items: readonly ImportedFileRef[]) => string;
@@ -108,12 +107,12 @@ export const renderTopBar = () =>
     onToggleInspector: noop,
   }));
 
-export const renderInspector = ({ data, activeTab, dynamicTabs = [], stageExpanded = false, isDemo = false }) =>
+export const renderInspector = ({ data, activeTab, dynamicTabs = [], isDemo = false }) =>
   renderToStaticMarkup(createElement(ChatMediaContext.Provider, { value: { mediaTransport: null } },
     createElement(OrcaInspector, {
-      open: true, activeTab, dynamicTabs, stageExpanded, stageWidthPx: 460, onChangeTab: noop,
+      open: true, activeTab, dynamicTabs, stageWidthPx: 460, onChangeTab: noop,
       onCloseStageTab: noop, onSelectGalleryIndex: noop, onResizeStageWidth: noop, onResetStageWidth: noop,
-      onToggleStageExpanded: noop, onCloseInspector: noop, isDemo, fullAccessEnabled: true, data,
+      onCloseInspector: noop, isDemo, fullAccessEnabled: true, data,
       channels: CHANNEL_CATALOG, desktop, proxies: [], piSession,
       workbenchTab: { id: "chat:main", kind: "main", title: "派司 · 主对话" }, selectedRoleId: null,
       brainModel: data.snapshot.executive.profile.modelRoute, workspaceDir: "/Users/boss/pios",
@@ -306,23 +305,21 @@ test("2. 右侧多标签工作台纯状态机（stage-tabs.ts）：多开、切�
   assert.equal(afterAllClosed.dynamicTabs.length, 0);
   assert.equal(selectStageTab(afterAllClosed, "browser").activeId, "browser");
 
-  // Width clamping & expanded calculation (respecting sidebar + center min width budget)
+  // Width clamping (respecting sidebar + center min width budget, without legacy expanded state)
+  assert.equal("expanded" in createInitialStageState(420), false);
   assert.equal(clampStageWidth(200, 1440, true), MIN_STAGE_WIDTH);
   assert.equal(clampStageWidth(1200, 1440, false), MAX_STAGE_WIDTH);
   assert.equal(clampStageWidth(1200, 1440, true), 802);
-  assert.equal(resolveExpandedStageWidth(1440, false), Math.floor(1440 * 0.56));
-  assert.equal(resolveExpandedStageWidth(1440, true), 802);
-  // Narrow desktop (1180px): sidebar open caps at <= 542px; sidebar closed relaxes to <= 660px expanded / 731px drag
+  // Narrow desktop (1180px): sidebar open caps at <= 542px; sidebar closed relaxes to <= 731px
   assert.ok(clampStageWidth(800, 1180, true) <= 542);
-  assert.equal(resolveExpandedStageWidth(1180, true), 542);
-  assert.equal(resolveExpandedStageWidth(1180, false), 660);
   assert.equal(clampStageWidth(800, 1180, false), 731);
   // Compact desktop (<= 1080px): center min relaxes to 300px, preventing overflow down to 901px
   assert.equal(clampStageWidth(700, 1000, true), 442);
   assert.equal(clampStageWidth(700, 1000, false), 620);
   assert.equal(clampStageWidth(500, 910, true), 352);
-  assert.equal(resolveEffectiveStageWidth({ widthPx: 700, expanded: true }, 1180, true), 542);
-  assert.equal(resolveEffectiveStageWidth({ widthPx: 700, expanded: true }, 1180, false), 660);
+  assert.equal(resolveEffectiveStageWidth({ widthPx: 700 }, 1180, true), 542);
+  assert.equal(resolveEffectiveStageWidth({ widthPx: 700 }, 1180, false), 700);
+  assert.equal(resolveEffectiveStageWidth({ widthPx: 800 }, 1180, false), 731);
 
   // Wide workbench pages auto-hide stage, conversation tabs restore it
   assert.equal(isWideWorkbenchTab("automation"), true);
@@ -352,8 +349,11 @@ test("3. 右侧多标签工作台 SSR：文档对比+意见栏、视频播放、
   assert.match(docHtml, /data-stage-resizer="true"/);
   assert.match(docHtml, /role="separator"/);
   assert.match(docHtml, /aria-orientation="vertical"/);
-  assert.match(docHtml, /data-stage-expand-btn="true"/);
-  assert.match(docHtml, /data-stage-close-btn="true"/);
+  assert.match(docHtml, /data-stage-fixed-row="true"/);
+  assert.match(docHtml, /data-stage-dynamic-row="true"/);
+  assert.match(docHtml, /data-stage-tab-close="doc:artifact:art-1"/);
+  assert.match(docHtml, /data-stage-tab-close="media:video:vid-1"/);
+  assert.doesNotMatch(docHtml, /orca-stage-controls|orca-stage-ctrl-btn|data-stage-expand-btn|data-stage-close-btn|data-stage-expanded|is-expanded|暂无新打开的视图/);
   assert.match(docHtml, /data-stage-document-tab="true"/);
   assert.match(docHtml, /data-stage-feedback-bar="true"/);
   assert.match(docHtml, /交付方案\.md/);
@@ -363,8 +363,8 @@ test("3. 右侧多标签工作台 SSR：文档对比+意见栏、视频播放、
   assert.match(vidHtml, /<video[^>]*controls/);
   assert.match(vidHtml, /录屏\.mp4/);
 
-  const galHtml = api.renderInspector({ data: proj, activeTab: galTab.id, dynamicTabs: [galTab], stageExpanded: true });
-  assert.match(galHtml, /data-stage-expanded="true"/);
+  const galHtml = api.renderInspector({ data: proj, activeTab: galTab.id, dynamicTabs: [galTab] });
+  assert.doesNotMatch(galHtml, /data-stage-expanded|is-expanded/);
   assert.match(galHtml, /data-stage-media-tab="gallery"/);
   assert.match(galHtml, /data-stage-gallery-zoom="true"/);
   assert.match(galHtml, /data-stage-gallery-thumbs="true"/);
@@ -372,6 +372,11 @@ test("3. 右侧多标签工作台 SSR：文档对比+意见栏、视频播放、
   assert.match(galHtml, /data-stage-gallery-thumb="img-2"/);
 
   const browserHtml = api.renderInspector({ data: proj, activeTab: "browser" });
+  assert.match(browserHtml, /data-stage-fixed-row="true"/);
+  for (const id of ["scene", "files", "browser", "desktop", "config"]) {
+    assert.match(browserHtml, new RegExp(`data-inspector-tab="${id}"`));
+  }
+  assert.doesNotMatch(browserHtml, /data-stage-dynamic-row="true"|orca-stage-dyn-row|暂无新打开的视图|orca-stage-controls|data-stage-expand-btn|data-stage-close-btn/);
   assert.match(browserHtml, /data-stage-browser-tab="true"/);
   assert.match(browserHtml, /data-stage-browser-empty="true"/);
   assert.doesNotMatch(browserHtml, /data-stage-desktop-tab="true"/);
@@ -489,4 +494,30 @@ test("5. Wave 1 工程守卫：单文件 <= 580 行、彻底清除死文件与�
   assert.match(stageBarSrc, /closest<HTMLElement>\("\.orca-stage-dyn-tab"\)/);
   assert.match(stageBarSrc, /scrollIntoView\(\{\s*inline:\s*"nearest",\s*block:\s*"nearest"\s*\}\)/);
   assert.doesNotMatch(stageBarSrc, /behavior:\s*"smooth"/);
+  assert.doesNotMatch(stageBarSrc, /orca-stage-controls|data-stage-expand-btn|data-stage-close-btn|暂无新打开的视图/);
+
+  const stageCss = readFileSync(join(consoleRoot, "src/styles/orca-stage.css"), "utf8");
+  assert.match(stageCss, /\.orca-stage-fixed-row\b/);
+  assert.match(stageCss, /\.orca-stage-dyn-row\b/);
+  assert.doesNotMatch(stageCss, /\.orca-insp-tab\.is-active::after|\.orca-stage-controls|\.orca-stage-ctrl-btn/);
+  const inspCss = readFileSync(join(consoleRoot, "src/styles/orca-inspector.css"), "utf8");
+  assert.doesNotMatch(inspCss, /\.orca-insp-tab\.is-active::after/);
+
+  for (const rel of [
+    "src/components/OrcaStageBar.tsx",
+    "src/components/OrcaInspector.tsx",
+    "src/state/useOrcaWorkbenchLayout.ts",
+    "src/api/stage-tabs.ts",
+    "src/App.tsx",
+  ]) {
+    const src = readFileSync(join(consoleRoot, rel), "utf8");
+    assert.doesNotMatch(
+      src,
+      /\bstageExpanded\b|\btoggleStageExpanded\b|\bresolveExpandedStageWidth\b|data-stage-expanded|data-stage-expand-btn|data-stage-close-btn/,
+      `${rel} must not contain removed stageExpanded or stage control dead code`,
+    );
+  }
+  const inspectorSrc = readFileSync(join(consoleRoot, "src/components/OrcaInspector.tsx"), "utf8");
+  assert.match(inspectorSrc, /data-stage-resizer="true"/);
+  assert.match(inspectorSrc, /onCloseInspector=\{onCloseInspector\}/);
 });

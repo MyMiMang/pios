@@ -26,38 +26,50 @@
   background: var(--accent);
 }
 
-.orca-stage-bar {
-  height: 40px;
+.orca-stage-bar,
+.orca-stage-bar.orca-insp-tabs {
+  height: auto;
   flex-shrink: 0;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 4px;
-  padding: 0 6px 0 8px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  padding: 0;
   border-bottom: 1px solid var(--border-hairline);
   background: var(--bg-inspector);
   min-width: 0;
 }
 
-.orca-stage-bar .orca-insp-tabs {
-  flex: 1;
-  min-width: 0;
+.orca-stage-fixed-row {
   height: 40px;
-  padding: 0;
-  border-bottom: 0;
+  flex-shrink: 0;
+  padding: 0 8px;
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 3px;
+  overflow: hidden;
+  min-width: 0;
+}
+
+.orca-stage-dyn-row {
+  height: 36px;
+  flex-shrink: 0;
+  padding: 0 8px;
+  border-top: 1px solid var(--border-hairline);
+  display: flex;
+  align-items: center;
+  gap: 4px;
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
+  min-width: 0;
 }
-.orca-stage-bar .orca-insp-tabs::-webkit-scrollbar { display: none; }
+.orca-stage-dyn-row::-webkit-scrollbar { display: none; }
 
 .orca-stage-bar .orca-insp-tab {
   position: relative;
-  flex: 0 0 auto;
-  height: 30px;
+  flex: 0 1 auto;
+  height: 28px;
   padding: 0 9px;
   border-radius: 6px;
   font-size: 12px;
@@ -79,16 +91,6 @@
   color: var(--text-primary);
   font-weight: 600;
 }
-.orca-stage-bar .orca-insp-tab.is-active::after {
-  content: "";
-  position: absolute;
-  left: 8px;
-  right: 8px;
-  bottom: -5px;
-  height: 2px;
-  border-radius: 2px;
-  background: var(--text-primary);
-}
 .orca-insp-tab-label {
   min-inline-size: 0;
   overflow: hidden;
@@ -100,22 +102,30 @@
   display: inline-flex;
   align-items: center;
   flex: 0 0 auto;
-  max-width: 168px;
+  height: 26px;
+  max-width: 176px;
   border-radius: 6px;
-  border: 1px solid transparent;
-  transition: background-color var(--dur-fast) var(--ease-snappy), border-color var(--dur-fast) var(--ease-snappy);
+  transition: background-color var(--dur-fast) var(--ease-snappy), color var(--dur-fast) var(--ease-snappy);
+}
+.orca-stage-dyn-tab:hover {
+  background: var(--bg-hover);
 }
 .orca-stage-dyn-tab.is-active {
   background: var(--bg-active);
-  border-color: var(--border-hairline);
 }
 .orca-stage-dyn-tab .orca-insp-tab-dyn {
-  max-width: 142px;
-  padding: 0 5px 0 8px;
+  height: 26px;
+  max-width: 146px;
+  padding: 0 4px 0 8px;
+  background: transparent;
+}
+.orca-stage-dyn-tab .orca-insp-tab-dyn:hover {
   background: transparent;
 }
 .orca-stage-dyn-tab .orca-insp-tab-dyn.is-active {
   background: transparent;
+  color: var(--text-primary);
+  font-weight: 600;
 }
 .orca-stage-tab-close {
   width: 18px;
@@ -133,34 +143,6 @@
 }
 .orca-stage-tab-close:hover {
   background: var(--bg-hover);
-  color: var(--text-primary);
-}
-
-.orca-stage-controls {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  flex-shrink: 0;
-  padding-left: 4px;
-  border-left: 1px solid var(--border-hairline);
-}
-.orca-stage-ctrl-btn {
-  width: 26px;
-  height: 26px;
-  border-radius: 6px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 13px;
-  color: var(--text-secondary);
-  transition: background-color var(--dur-fast) var(--ease-snappy), color var(--dur-fast) var(--ease-snappy);
-}
-.orca-stage-ctrl-btn:hover {
-  background: var(--bg-hover);
-  color: var(--text-primary);
-}
-.orca-stage-ctrl-btn.is-active {
-  background: var(--bg-active);
   color: var(--text-primary);
 }
 
@@ -393,6 +375,16 @@
 }
 
 /* Container queries inside right stage & center chat */
+@container (max-width: 379px) {
+  .orca-stage-fixed-row {
+    padding: 0 6px;
+    gap: 2px;
+  }
+  .orca-stage-fixed-row .orca-insp-tab {
+    padding: 0 6px;
+    gap: 4px;
+  }
+}
 @container (min-width: 500px) {
   .orca-stage-thumbs {
     grid-template-columns: repeat(6, minmax(0, 1fr));
@@ -412,7 +404,6 @@
   .orca-stage-bar .orca-insp-tab,
   .orca-stage-dyn-tab,
   .orca-stage-tab-close,
-  .orca-stage-ctrl-btn,
   .orca-stage-thumb {
     transition: none;
   }

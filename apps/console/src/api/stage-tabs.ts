@@ -25,7 +25,6 @@ export interface StageState {
   readonly activeId: StageTabId;
   readonly dynamicTabs: readonly DynamicStageTab[];
   readonly widthPx: number;
-  readonly expanded: boolean;
 }
 
 export const DEFAULT_STAGE_WIDTH = 420;
@@ -60,19 +59,12 @@ export function clampStageWidth(px: number, viewportWidth?: number, sidebarOpen 
   return Math.max(MIN_STAGE_WIDTH, Math.min(upper, safePx));
 }
 
-export function resolveExpandedStageWidth(viewportWidth?: number, sidebarOpen = true): number {
-  const vp = viewportWidth ?? (typeof window !== "undefined" ? window.innerWidth : 1440);
-  return clampStageWidth(Math.floor(vp * 0.56), vp, sidebarOpen);
-}
-
 export function resolveEffectiveStageWidth(
-  state: Pick<StageState, "widthPx" | "expanded">,
+  state: Pick<StageState, "widthPx">,
   viewportWidth?: number,
   sidebarOpen = true,
 ): number {
-  return state.expanded
-    ? resolveExpandedStageWidth(viewportWidth, sidebarOpen)
-    : clampStageWidth(state.widthPx, viewportWidth, sidebarOpen);
+  return clampStageWidth(state.widthPx, viewportWidth, sidebarOpen);
 }
 
 export function readSavedStageWidth(viewportWidth?: number, sidebarOpen = true): number {
@@ -97,7 +89,7 @@ export function writeSavedStageWidth(px: number): void {
 
 export function createInitialStageState(initialWidth?: number): StageState {
   const widthPx = initialWidth !== undefined ? clampStageWidth(initialWidth) : readSavedStageWidth();
-  return { activeId: "scene", dynamicTabs: [], widthPx, expanded: false };
+  return { activeId: "scene", dynamicTabs: [], widthPx };
 }
 
 export function selectStageTab(state: StageState, id: StageTabId): StageState {
