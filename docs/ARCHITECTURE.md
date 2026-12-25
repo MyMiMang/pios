@@ -233,3 +233,10 @@ M12a 起，宿主装配默认关闭的独立语义服务，显式注入的只读
 - **会话内**：`beforeAccept` 收尾催办最多 2 次。**跨尝试**：同一任务或终审在每个 `(epoch, rev)` 的自动重试或终审续跑总计最多 2 次，依据持久化审计事件计数；达到上限后拒绝后续请求（`circuit_open`），自愈耗尽记录 `run.self_heal_exhausted` 并升级上级。退避中不提前派发，暂停、取消或关闭时清理相应定时器。该预算不替代公司账本已有的运行失败门禁。
 - **隔离与审批**：组长不得跨项目、跨部门或自批 `mission.complete`；不得关闭 `unknown_effects`、`policy_violation`、整渠道耗尽工单；不得绕过审批卡，尤其是外发、锁屏、密码框，或破坏安全输入、凭据保护及双产品隔离；不得私自换模型。
 - **部署**：禁止走非前台主助理路径替换或重启 `/Applications/PiOS.app`；项目交付离线包与证据，不代为换装验活。
+
+## 已归档小组迁入设置与超 60 天自动清理（v13 迁移，2026-12-25）
+
+1. **不可变清理墓碑与历史引用保全**：SQLite 仅追加 `schema-v13.ts`（`v1–v12` 保持字节不可变），新建 `department_purges` 清理墓碑表、`events_department_archive` 部分索引及 `keep_department_purges`/`freeze_department_purges` 不可变保护触发器。超期清理在同一事务内写入墓碑、仅清除该组 `status='verified'` 的活 `department_memories`、递增 `company.org_rev` 并写入 `department.purged` 审计事件；绝不物理删除 `departments`/`roles`/`role_versions`/`tasks`/`runs`/`approvals`/`artifacts`/`memory_entries`/`memory_tombstones`/`events` 或 `status='revoked'` 墓碑行，确保 `PRAGMA foreign_key_check` 洁净、软停用与墓碑防复活机制完好且历史审计可按 ID 追溯。
+2. **精确 60 天边界与双重安全守卫**：契约层 `@pios/contracts` 统一导出 `ARCHIVED_DEPARTMENT_RETENTION_DAYS = 60`、`ARCHIVED_DEPARTMENT_RETENTION_MS`、`DepartmentView.archivedAt`。归档时间取 `events` 中该部门最新 `department.archived` 的 `MAX(created_at)`（无效值或时钟回拨不回退旧值且跳过）。仅当 `lifecycle='archived'`、未写墓碑、无未结项目/任务/待用审批/在途运行或未知副作用且严格满足 `now - archivedAt > 60d`（满 60 天当天保留、`60d + 1ms` 起清理）才自动清理；重复执行完全幂等。`getDepartmentViews()` 在列表与快照中过滤已清理小组，按单 ID 查询继续保留历史追溯。
+3. **非阻塞宿主观察器与外围索引自愈**：`apps/desktop/archived-department-purge.ts` 仅在宿主绑定 IPC 后通过 `setImmediate` 启动首轮（绝不阻塞启动或界面渲染），长延时按 `2_147_000_000 ms` 分段 `.unref()` 调度防止 32 位定时器溢出，内置防重入、1ms 边界防热轮询与 `try/catch` 60 秒退避，异常绝不阻断宿主；清理后仅通过 `missionWorkspaces.clearDepartmentWorkspace` 移出 `department-workspaces.json` 索引绑定（绝不删用户项目目录），重启自动对账历史未清索引并在停机/异常分支对称释放定时器与订阅。
+4. **前端单点归口**：左侧栏（`OrcaSidebar`/`OrcaSidebarDepartments`）彻底移除「已归档小组」折叠区与冗余侧栏隐藏补丁；真实「设置」严守 6 个一级入口，在「设置 › 记忆与数据」落位单层清透的 `SettingsArchivedDeptsCard`（展示归档日期、60 天清理倒计时、历史成员渐进披露与一键打开只读历史对话）并打通全局设置搜索。

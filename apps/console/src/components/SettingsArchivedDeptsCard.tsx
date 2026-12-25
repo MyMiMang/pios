@@ -1,9 +1,14 @@
-import type { DepartmentView, RoleId } from "@pios/contracts";
+import {
+  ARCHIVED_DEPARTMENT_RETENTION_DAYS,
+  ARCHIVED_DEPARTMENT_RETENTION_MS,
+  type DepartmentView,
+  type RoleId,
+} from "@pios/contracts";
 
-export type DepartmentWithArchiveMeta = DepartmentView & { readonly archivedAt?: number | null };
+export type DepartmentWithArchiveMeta = DepartmentView;
 
-export const ARCHIVED_RETENTION_DAYS = 60;
-export const ARCHIVED_RETENTION_MS = ARCHIVED_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+export const ARCHIVED_RETENTION_DAYS = ARCHIVED_DEPARTMENT_RETENTION_DAYS;
+export const ARCHIVED_RETENTION_MS = ARCHIVED_DEPARTMENT_RETENTION_MS;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
