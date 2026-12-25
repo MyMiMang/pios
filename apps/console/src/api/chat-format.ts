@@ -95,11 +95,13 @@ export function formatRunFailureText(
     case "account_unavailable":
       return "当前模型渠道下暂时没有可用账号（可能尚未配置、未登录或均在冷却中），请前往「设置 › 模型与连接」检查账号状态、补充备用账号，或点左下角切换其他模型后再试。";
     case "account_switching":
+      return "当前模型渠道正在切换账号或同步登录状态，本次请求未能启动。请稍等 1–2 秒后重试；若持续无法恢复，请前往「设置 › 模型与连接」查看该渠道账号状态。";
     case "switch_pending":
-      return "当前模型渠道正在切换账号或保存配置，不需要你手动调整，请稍等几秒再发一次。";
+      return "另一项模型配置保存或账号切换正在提交中，本次请求暂未发出。请稍等 1–2 秒后重试一次。";
     case "channel_busy":
+      return "当前模型渠道正在切换账号或调整渠道配置，本次请求未能启动。请稍等 1–2 秒后重试；如需更换模型，也可直接从输入框下方切换。";
     case "cli_busy":
-      return "当前模型渠道或本地工具正忙于其他操作，不需要你手动修改配置，请稍等片刻再发一次。";
+      return "该官方模型工具正在执行安装、登录或状态检测，暂时无法响应对话。请等当前操作完成后再试，或前往「设置 › 模型与连接」查看进度或取消。";
     case "stale_settings":
     case "stale_account":
     case "stale_cli":
@@ -153,12 +155,12 @@ export function formatRunFailureText(
       return "模型单次返回的内容超出了安全上限，已自动中止，请缩小问题范围或分步提问后再试。";
     case "closing":
     case "runtime_closed":
-      return "本机服务正在重启或收尾，本次回复未能启动，无需手动处理，请稍等片刻后重试一次。";
+      return "本机服务正在重启或收尾，本次回复未能启动。请稍等几秒待服务恢复后重新发送。";
     case "turn_failed":
     case "adapter_failed":
     case "inactive_session":
     case "session_already_used":
-      return "本次模型会话未能正常完成，无需手动调整配置。请先确认上一条请求是否已办完；若多次出现，可点「翻篇」或切换其他模型。";
+      return "本次模型会话未能正常完成（执行中途异常中断）。请先确认上一条请求是否已结束再重试；若连续出现，可点「翻篇」开启新话题，或从输入框下方切换其他模型。";
     case "proxy_unavailable":
       return "指定的固定出口代理连不上，请前往「设置 › 模型与连接 › 固定代理」检查代理状态或改选直连。";
     case "request_timeout":
@@ -247,7 +249,7 @@ export function formatRunFailureText(
       return "本地执行过程遇到未预期异常，系统已记录自我诊断信息，请查看详情或重试。";
     default: {
       if (scope === "chat") {
-        return "本次回复未能顺利完成，暂时不需要你手动排查。请先确认上一条请求是否已办完；若连续出现，可从输入框下方切换其他模型，或展开下方「查看诊断详情」辅助定位。";
+        return "本次回复未能顺利完成，未能拿到有效结果。请先确认上一条请求是否已办完；若连续出现，可从输入框下方切换其他模型，或展开下方「查看诊断详情」查看具体原因。";
       }
       const code = sanitizeFailureCode(key);
       return code && code !== "unknown"

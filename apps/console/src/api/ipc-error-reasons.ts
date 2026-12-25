@@ -69,13 +69,45 @@ export function formatIpcErrorReason(
   return REASON_MESSAGES[reason];
 }
 
+function formatRuntimeBusyDetail(
+  detail: string,
+  context: CommandErrorContext,
+): string | null {
+  const isSettingsSave = context === "channel_update" || context === "runtime_settings";
+  switch (detail) {
+    case "switch_pending":
+      return isSettingsSave
+        ? "另一项设置保存或账号切换正在提交中，暂时未能写入这次修改。请稍等 1–2 秒后再重试保存。"
+        : "另一项配置保存或账号切换正在提交中，本次操作暂未发出。请稍等 1–2 秒后重试。";
+    case "account_switching":
+      return isSettingsSave
+        ? "该渠道正在切换账号，暂时未能保存这次修改。请稍等 1–2 秒待切换完成后再重试保存。"
+        : "该渠道正在切换账号，本次请求暂未发出。请稍等 1–2 秒后重试。";
+    case "cli_busy":
+      return isSettingsSave
+        ? "该官方工具正在执行安装、登录或状态检测，暂时未能保存这次修改。请等当前安装或登录完成后再重试保存。"
+        : "该官方工具正在执行安装、登录或状态检测，暂时无法执行这项操作。请等当前操作完成后再试，或先点取消。";
+    case "channel_busy":
+      if (context === "channel_remove") {
+        return "这个渠道当前还有进行中的对话或任务请求，无法直接删除。请等它们结束或中止后再试，或先到「模型与分流」切换默认模型。";
+      }
+      return isSettingsSave
+        ? "另一项渠道变更或账号切换正在提交中，暂时未能写入这次修改。请稍等 1–2 秒后再重试保存。"
+        : "当前模型渠道正在切换账号或调整渠道配置，暂时无法响应。请稍等 1–2 秒后重试。";
+    default:
+      return null;
+  }
+}
+
 export function resolveSpecificIpcErrorMessage(
   reason?: IpcErrorReason,
   detail?: string,
   context: CommandErrorContext = "general",
 ): string | null {
   const safeDetail = sanitizeIpcErrorDetail(detail);
-  if (safeDetail) return safeDetail;
+  if (safeDetail) {
+    return formatRuntimeBusyDetail(safeDetail, context) ?? safeDetail;
+  }
   if (isKnownIpcErrorReason(reason)) {
     return formatIpcErrorReason(reason, context);
   }
