@@ -5,7 +5,7 @@ import { isImageUploadFile, isVideoUploadFile, resolveAttachmentFallbackPrompt }
 import type { QuotedMessageDraft } from "../api/context-menu.ts";
 import { isConsoleApiError } from "../api/ipc-errors.ts";
 import type { ChatItem, OptimisticSendStatus } from "../api/types.ts";
-import type { RunControlMode, RunControlTarget } from "./run-control-feedback.ts";
+import type { RunControlMode, RunControlTarget } from "./run-control-toast.ts";
 
 export type { OptimisticSendStatus };
 

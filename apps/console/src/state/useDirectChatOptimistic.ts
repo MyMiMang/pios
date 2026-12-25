@@ -2,12 +2,12 @@ import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateA
 import type { ChatLane, ImportedFileRef, RoleId } from "@pios/contracts";
 import { makeDirectSendKey } from "../api/chat-approvals-filter.ts";
 import { formatRunFailureText, isCancelledRun } from "../api/chat-format.ts";
-import { ConsoleApiError, isConsoleApiError } from "../api/ipc-errors.ts";
+import { isConsoleApiError } from "../api/ipc-errors.ts";
 import type { ConsoleProjection, ConsoleTransport, StreamDraft } from "../api/types.ts";
 import { makeClientId } from "./console-helpers.ts";
 import {
-  formatRunControlActionToast, type RunControlTarget, type RunTextControlExtra,
-} from "./run-control-feedback.ts";
+  dispatchRunTextControl, formatRunControlActionToast, formatSendErrorToast, type RunControlTarget,
+} from "./run-control-toast.ts";
 import {
   buildChatDraftKey, buildDemoDirectReply, confirmOptimisticDirectTurn, enqueueOptimisticDirectTurn,
   failOptimisticDirectTurn, formatSendFailureMessage, hasInFlightDirectClientId, prepareDirectSubmitPayload,
@@ -123,14 +123,14 @@ export function useDirectChatOptimistic({
     const sendKey = makeDirectSendKey(turn.roleId, turn.chatLane);
     try {
       if (turn.runControl) {
-        if (!activeTransport.pi) throw new ConsoleApiError("unavailable", "run_control");
-        const extra: RunTextControlExtra = {
+        const res = await dispatchRunTextControl(
+          activeTransport.pi,
+          turn.runControl,
+          turn.prompt,
           clientId,
-          ...(turn.importedFiles && turn.importedFiles.length > 0 ? { importedFiles: turn.importedFiles } : {}),
-        };
-        const res = turn.runControl.mode === "steer"
-          ? await activeTransport.pi.steerRun(turn.runControl.runId, turn.prompt, extra)
-          : await activeTransport.pi.followUpRun(turn.runControl.runId, turn.prompt, extra);
+          undefined,
+          turn.importedFiles,
+        );
         if (turn.draftSnapshot?.pendingImages.length) {
           revokePendingImageUrls(turn.draftSnapshot.pendingImages);
         }
@@ -177,19 +177,11 @@ export function useDirectChatOptimistic({
         directTurnsRef.current = res.turns;
         setDirectTurns(res.turns);
         if (turn.draftKey) directPendingRetryRef.current[sendKey] = { key: turn.draftKey, clientId };
-        showToast(
-          isConsoleApiError(err)
-            ? `${errMsg} 已为你保留原话和附件，可直接重试`
-            : "发送失败，已为你保留原话和附件，可直接重试",
-        );
+        showToast(formatSendErrorToast(errMsg, true, isConsoleApiError(err)));
       } else {
         directTurnsRef.current = failOptimisticDirectTurn(directTurnsRef.current, clientId, errMsg);
         setDirectTurns(directTurnsRef.current);
-        showToast(
-          isConsoleApiError(err)
-            ? `${errMsg} 可在消息处点「重试」或「放回输入框」`
-            : "发送失败，可在消息处点「重试」或「放回输入框」",
-        );
+        showToast(formatSendErrorToast(errMsg, false, isConsoleApiError(err)));
       }
       if (needsRefresh && transportRef.current) {
         void transportRef.current.load()

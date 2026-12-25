@@ -559,7 +559,7 @@ test("P1 regressions: import-only split fallback, archived config lock, sanitize
 
   // 6. Active run Enter guard and sidebar topic switch-to-main guard
   const composerSrc = readFileSync(join(consoleRoot, "src/components/ChatComposer.tsx"), "utf8");
-  assert.match(composerSrc, /if \(activeChatRunId\)\s*\{\s*if \(text\.trim\(\)\) void handleRunControl\("steer"\);\s*\}\s*else\s*\{\s*void handleSubmit\(\);\s*\}/);
+  assert.match(composerSrc, /if \(activeChatRunId\)\s*\{\s*if \(canSend && !controlBusy\) handleSubmit\(\{ runId: activeChatRunId, mode: "steer" \}\);\s*\}\s*else\s*\{\s*handleSubmit\(\);\s*\}/);
   const sidebarSrc = readFileSync(join(consoleRoot, "src/components/OrcaSidebar.tsx"), "utf8");
   assert.match(sidebarSrc, /const ok = await piSession\.selectSegment\(segId\);\s*if \(ok\) onSelectMain\(\);/);
   assert.match(sidebarSrc, /const ok = await piSession\.createSegment\(\);\s*if \(ok\) onSelectMain\(\);/);

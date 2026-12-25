@@ -2,12 +2,12 @@ import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateA
 import type { ArtifactId, ImportedFileRef, MessageId, MessageInput, MissionId } from "@pios/contracts";
 import { resolveAttachmentFallbackPrompt } from "../api/chat-format.ts";
 import { formatMessageClock } from "../api/context-menu.ts";
-import { ConsoleApiError, isConsoleApiError } from "../api/ipc-errors.ts";
+import { isConsoleApiError } from "../api/ipc-errors.ts";
 import type { ConsoleProjection, ConsoleTransport } from "../api/types.ts";
 import { makeClientId } from "./console-helpers.ts";
 import {
-  formatRunControlActionToast, type RunControlTarget, type RunTextControlExtra,
-} from "./run-control-feedback.ts";
+  dispatchRunTextControl, formatRunControlActionToast, formatSendErrorToast, type RunControlTarget,
+} from "./run-control-toast.ts";
 import {
   buildChatDraftKey, confirmOptimisticMessage, enqueueOptimisticMessage, failOptimisticMessage,
   formatSendFailureMessage, hasInFlightClientId, pruneSyncedOptimisticMessages, removeOptimisticMessage,
@@ -112,15 +112,14 @@ export function useOptimisticChat({
 
     try {
       if (entry.runControl) {
-        if (!activeTransport.pi) throw new ConsoleApiError("unavailable", "run_control");
-        const extra: RunTextControlExtra = {
-          clientId: entry.clientId,
-          ...(entry.artifactIds.length > 0 ? { attachments: entry.artifactIds } : {}),
-          ...(entry.importedFiles.length > 0 ? { importedFiles: entry.importedFiles } : {}),
-        };
-        const res = entry.runControl.mode === "steer"
-          ? await activeTransport.pi.steerRun(entry.runControl.runId, entry.content, extra)
-          : await activeTransport.pi.followUpRun(entry.runControl.runId, entry.content, extra);
+        const res = await dispatchRunTextControl(
+          activeTransport.pi,
+          entry.runControl,
+          entry.content,
+          entry.clientId,
+          entry.artifactIds,
+          entry.importedFiles,
+        );
         entriesRef.current = confirmOptimisticMessage(entriesRef.current, entry.clientId, res.messageId ?? null);
         setEntries(entriesRef.current);
         showToast(formatRunControlActionToast(res.action, entry.runControl.mode));
@@ -196,26 +195,15 @@ export function useOptimisticChat({
         setEntries(removed.queue);
         if (dropMissionRetry) {
           pendingRetryRef.current = null;
-          showToast(`${errMsg} 已为你保留原话和附件，可直接重试`);
         } else {
           if (restoredDraft.replyMissionId) setReplyMissionId(restoredDraft.replyMissionId);
           pendingRetryRef.current = { key: entry.draftKey, clientId: entry.clientId };
-          showToast(
-            isConsoleApiError(err)
-              ? `${errMsg} 已为你保留原话和附件，可直接重试`
-              : "发送失败，已为你保留原话和附件，可直接重试",
-          );
         }
+        showToast(formatSendErrorToast(errMsg, true, isConsoleApiError(err), dropMissionRetry));
       } else {
         entriesRef.current = failOptimisticMessage(entriesRef.current, entry.clientId, errMsg, dropMissionRetry);
         setEntries(entriesRef.current);
-        showToast(
-          dropMissionRetry
-            ? `${errMsg} 可在失败消息处点「放回输入框」修改后重发`
-            : isConsoleApiError(err)
-              ? `${errMsg} 可在失败消息处点「重试」或「放回输入框」`
-              : "发送失败，可在对话气泡中点「重试」或「放回输入框」",
-        );
+        showToast(formatSendErrorToast(errMsg, false, isConsoleApiError(err), dropMissionRetry));
       }
 
       if (needsRefresh && transportRef.current) {

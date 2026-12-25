@@ -1,48 +1,18 @@
 import {
   isCliKind,
-  type InTurnMessageReceipt, type ModelPick, type Run, type RunControlAction, type RunId, type RunTextControlInput,
+  type InTurnMessageReceipt, type ModelPick, type Run, type RunId,
 } from "@pios/contracts";
 import type { ChannelOption } from "../api/catalog.ts";
 
-export type RunControlMode = "steer" | "followUp";
-
-export interface RunControlTarget {
-  readonly runId: RunId;
-  readonly mode: RunControlMode;
-}
-
-export type RunTextControlExtra = Omit<RunTextControlInput, "runId" | "text">;
+export {
+  dispatchRunTextControl, formatRunControlActionToast,
+  type RunControlMode, type RunControlTarget, type RunTextControlExtra,
+} from "./run-control-toast.ts";
 
 export interface RunControlHintCopy {
   readonly hint: string;
   readonly steerTitle: string;
   readonly followUpTitle: string;
-}
-
-export function formatRunControlActionToast(
-  action: RunControlAction,
-  fallbackMode: RunControlMode = "steer",
-): string {
-  switch (action) {
-    case "steered":
-      return "已插话，派司会在下一步按新要求调整";
-    case "followed_up":
-      return "已加入本轮末尾，当前步骤完成后会紧接着处理";
-    case "restarted":
-      return "当前通道不支持中途插入，已停下上一条回复并按新要求重新回答";
-    case "queued":
-      return "已加入排队，等当前这条回复完成后会自动接着处理";
-    case "submitted":
-      return "上一条刚回复完，已把这条消息直接发给派司";
-    case "aborted":
-      return "已发送停止指令";
-    case "idle":
-      return "当前没有正在运行的回复";
-    default:
-      return fallbackMode === "followUp"
-        ? "已加入排队，等当前这条回复完成后会自动接着处理"
-        : "已插话，派司会在下一步按新要求调整";
-  }
 }
 
 export function resolveActiveRunIsCli(params: {

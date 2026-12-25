@@ -3,13 +3,15 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import type {
-  ArtifactId, Company, ConsoleSnapshot, DepartmentId, ImportedFileRef, InTurnMessageReceipt,
-  MessageId, MissionId, ModelPick, RoleId, RoleView, Run, RunId, RunOutput, SegmentId,
+  ArtifactId, ConsoleSnapshot, DepartmentId, DepartmentView, Id, ImportedFileRef,
+  InboxMessage, InTurnMessageReceipt, MessageId, MissionId, ModelPick, ModelReceipt,
+  RoleId, RoleView, Run, RunId, RunOutput, SegmentId, VersionId,
 } from "@pios/contracts";
 import { mergeAgentChatTurns } from "../apps/console/src/api/agent-chat-merge.ts";
 import type { ChannelOption } from "../apps/console/src/api/catalog.ts";
 import { createDemoPiExtras } from "../apps/console/src/api/demo-pi-extras.ts";
 import { createHostPiExtras } from "../apps/console/src/api/host-pi-extras.ts";
+import { emptyHostSnapshot } from "../apps/console/src/api/host-projection.ts";
 import { buildHostChatTimeline } from "../apps/console/src/api/host-projection-chat.ts";
 import { ConsoleApiError, mapErrorCodeToChinese, parseIpcEnvelope } from "../apps/console/src/api/ipc-errors.ts";
 import {
@@ -26,102 +28,155 @@ import {
 } from "../apps/console/src/state/run-control-feedback.ts";
 
 const consoleRoot = join(process.cwd(), "apps/console");
+const BASE_SNAP = emptyHostSnapshot();
 const SEG_ID = "seg-1" as SegmentId;
-const EXEC_ROLE_ID = "role-exec" as RoleId;
+const EXEC_ROLE_ID = BASE_SNAP.executive.id;
 const DEPT_ID = "dept-eng" as DepartmentId;
+const LEAD_ROLE_ID = "role-lead" as RoleId;
 const SPEC_ROLE_ID = "role-fe" as RoleId;
+const SPEC_VER_ID = "ver-fe-1" as VersionId;
 
-const DIRECT_ROUTE: ModelPick = { channel: "anthropic", model: "claude-sonnet-4" };
-const CLI_ROUTE: ModelPick = { channel: "antigravity-cli", model: "gemini-2.5-pro" };
+const DIRECT_ROUTE: ModelPick = { provider: "anthropic", model: "claude-sonnet-4", thinking: null, fast: false };
+const CLI_ROUTE: ModelPick = { provider: "antigravity", model: "gemini-2.5-pro", thinking: null, fast: false };
+const CODEX_ROUTE: ModelPick = { provider: "codex", model: "gpt-5", thinking: null, fast: false };
 
 const CHANNELS: readonly ChannelOption[] = [
-  { id: "anthropic", kind: "anthropic", label: "Anthropic", configured: true, isCli: false, models: [] },
-  { id: "antigravity-cli", kind: "antigravity-cli", label: "Antigravity CLI", configured: true, isCli: true, models: [] },
-  { id: "codex-cli", kind: "codex-cli", label: "Codex CLI", configured: true, isCli: true, models: [] },
+  { id: "anthropic", name: "Anthropic", note: "", kind: "anthropic", models: [] },
+  { id: "antigravity", name: "Antigravity", note: "", kind: "antigravity", models: [] },
+  { id: "codex", name: "Codex", note: "", kind: "codex", models: [] },
 ];
 
-function makeRole(id: RoleId, kind: RoleView["kind"], title: string, modelRoute: ModelPick): RoleView {
+function makeDeptRole(id: RoleId, kind: "head" | "specialist", title: string, modelRoute: ModelPick, profileHead: VersionId): RoleView {
   return {
     id,
+    companyId: BASE_SNAP.company.id,
+    departmentId: DEPT_ID,
     kind,
-    departmentId: kind === "executive" ? null : DEPT_ID,
     status: "active",
-    version: 1,
-    profile: { title, persona: title, responsibilities: [title], modelRoute },
+    profileHead,
+    rev: 1,
+    profile: {
+      id: profileHead,
+      roleId: id,
+      kind,
+      parentId: null,
+      version: 1,
+      authoredBy: BASE_SNAP.company.ownerPrincipal,
+      createdAt: 1,
+      title,
+      persona: title,
+      responsibilities: [title],
+      modelRoute,
+      skillRefs: [],
+      toolCaps: [],
+      workspaceTemplate: "",
+      hireReason: "测试角色",
+    },
   };
 }
 
 function makeRun(id: RunId, roleId: RoleId, messageId: MessageId, modelSnapshot: ModelPick, state: Run["state"] = "running"): Run {
   return {
     id,
-    attempt: 1,
-    state,
-    roleId,
-    roleVersionId: `${roleId}@1` as Run["roleVersionId"],
     target: { kind: "chat", messageId },
+    targetRev: 1,
+    missionId: null,
+    missionEpoch: null,
+    roleId,
+    roleVersionId: BASE_SNAP.executive.profileHead,
+    attempt: 1,
+    execSessionId: "sess-1" as Id<"session">,
+    workspace: "ws-1" as Id<"workspace">,
     modelSnapshot,
+    state,
+    checkpoint: null,
+    pendingUnknownEffects: [],
+    reconciliation: null,
     failureKey: null,
+    consecutiveFailures: 0,
     createdAt: 1000,
-    startedAt: 1001,
-    finishedAt: state === "succeeded" ? 2000 : null,
   };
 }
 
-function makeSnapshot(overrides: Partial<ConsoleSnapshot> = {}): ConsoleSnapshot {
-  const executive = makeRole(EXEC_ROLE_ID, "executive", "派司", DIRECT_ROUTE);
-  const spec = makeRole(SPEC_ROLE_ID, "specialist", "前端专员", CLI_ROUTE);
-  const company: Company = {
-    id: "co-1" as Company["id"],
-    name: "测试公司",
-    initializedAt: 1,
-    segmentId: SEG_ID,
-    executiveRoleId: EXEC_ROLE_ID,
-  };
+function makeMessage(overrides: Partial<InboxMessage> & { readonly id: MessageId; readonly content: string }): InboxMessage {
   return {
-    snapshotSeq: 10,
-    cursor: 10,
-    company,
-    executive,
-    departments: [{
-      id: DEPT_ID,
-      name: "研发组",
-      charter: "研发",
-      lifecycle: "active",
-      rev: 1,
-      head: makeRole("role-lead" as RoleId, "head", "组长", DIRECT_ROUTE),
-      specialists: [spec],
-    }],
-    missions: [],
-    tasks: [],
-    replies: [],
-    messages: [],
-    running: [],
-    waiting: [],
-    recent: [],
-    ...overrides,
+    id: overrides.id,
+    clientId: overrides.clientId ?? `cid-${overrides.id}`,
+    requestHash: overrides.requestHash ?? `hash-${overrides.id}`,
+    segmentId: overrides.segmentId ?? SEG_ID,
+    ephemeral: overrides.ephemeral ?? false,
+    replyToId: overrides.replyToId ?? null,
+    targetMissionId: overrides.targetMissionId ?? null,
+    targetEpoch: overrides.targetEpoch ?? null,
+    executiveRoleVersionId: overrides.executiveRoleVersionId ?? BASE_SNAP.executive.profileHead,
+    executiveModelSnapshot: overrides.executiveModelSnapshot ?? DIRECT_ROUTE,
+    content: overrides.content,
+    attachments: overrides.attachments ?? [],
+    createdAt: overrides.createdAt ?? 1000,
+    ...(overrides.chatLane ? { chatLane: overrides.chatLane } : {}),
+  };
+}
+
+function makeReceipt(route: ModelPick = DIRECT_ROUTE): ModelReceipt {
+  return {
+    route: {
+      selected: route,
+      sent: route,
+      transport: "demo",
+      providerReportedModel: route.model,
+      fast: { requested: false, dispatched: false, observed: "standard" },
+      accountScope: "acct-1" as Id<"profile">,
+      accountGeneration: 1,
+      endpointRef: "ep-1" as Id<"endpoint">,
+    },
+    usage: { inputTokens: 10, outputTokens: 20 },
+    calls: 1,
+    observations: [],
   };
 }
 
 function makeOutput(messageId: MessageId, runId: RunId, text: string, createdAt = 2000): RunOutput {
-  return {
-    id: `out-${messageId}` as RunOutput["id"],
-    runId,
+  return { runId, missionId: null, messageId, text, receipt: makeReceipt(), createdAt };
+}
+
+function makeSnapshot(overrides: Partial<ConsoleSnapshot> = {}): ConsoleSnapshot {
+  const head = makeDeptRole(LEAD_ROLE_ID, "head", "组长", DIRECT_ROUTE, "ver-lead-1" as VersionId);
+  const spec = makeDeptRole(SPEC_ROLE_ID, "specialist", "前端专员", CLI_ROUTE, SPEC_VER_ID);
+  const dept: DepartmentView = {
+    companyId: BASE_SNAP.company.id,
+    id: DEPT_ID,
+    name: "研发组",
+    charter: "研发",
+    headRoleId: LEAD_ROLE_ID,
+    kind: "standing",
     missionId: null,
-    messageId,
-    text,
-    receipt: { channel: "anthropic", model: "claude-sonnet-4", usage: { input: 10, output: 20 } },
-    createdAt,
+    lifecycle: "active",
+    rev: 1,
+    head,
+    specialists: [spec],
+    activeTasks: 0,
+    liveRuns: 0,
+    waiting: 0,
+  };
+  return {
+    ...BASE_SNAP,
+    company: { ...BASE_SNAP.company, segmentId: SEG_ID },
+    departments: [dept],
+    ...overrides,
   };
 }
 
 test("transport forwards clientId, attachments, and importedFiles with run_control context", async () => {
-  const calls: Array<{ cmd: unknown; ctx: string }> = [];
+  const calls: Array<{ cmd: unknown; ctx: string | undefined }> = [];
   const hostPi = createHostPiExtras({
     callBusiness: async (cmd, ctx) => {
       calls.push({ cmd, ctx });
       return { ok: true, runId: "run-1" as RunId, action: "steered", messageId: "msg-2" as MessageId } as never;
     },
-    loadProjection: async () => { throw new Error("unused"); },
+    syncAll: async () => { throw new Error("unused"); },
+    buildProjection: () => { throw new Error("unused"); },
+    isInitialized: () => true,
+    refreshSkills: async () => {},
   });
   const imported: ImportedFileRef = {
     id: "imp-1",
@@ -162,11 +217,10 @@ test("transport forwards clientId, attachments, and importedFiles with run_contr
 
   let seq = 0;
   const demoPi = createDemoPiExtras({
+    get: () => { throw new Error("unused"); },
+    set: () => {},
     nextId: p => `${p}-${++seq}`,
-    getCompanySegmentId: () => SEG_ID,
-    buildProjection: () => { throw new Error("unused"); },
-    getApprovalCards: () => [],
-    updateApprovalCard: () => null,
+    nowHHMM: () => "09:00",
   });
   const demoSteer = await demoPi.steerRun("run-demo" as RunId, "测试插话", { clientId: "cid-demo" });
   const demoFollow = await demoPi.followUpRun("run-demo" as RunId, "测试排队", { clientId: "cid-demo-2" });
@@ -231,7 +285,6 @@ test("A1: front & direct steer/followUp enqueue optimistically and replace in-pl
   assert.equal(pruned.queue.length, 0);
   assert.equal(pruned.pruned.length, 1);
 
-  // Direct brain lane optimistic turn
   const directTurn: DirectChatTurn = {
     id: "direct-client-cid-brain-1",
     clientId: "cid-brain-1",
@@ -269,7 +322,7 @@ test("A2 & A4: honest channel hints & action toasts across direct API, CLI, brai
 
   const directRun = makeRun("run-direct" as RunId, EXEC_ROLE_ID, "msg-1" as MessageId, DIRECT_ROUTE);
   const cliRun = makeRun("run-cli" as RunId, EXEC_ROLE_ID, "msg-2" as MessageId, CLI_ROUTE);
-  const roleCliRun = makeRun("run-role" as RunId, SPEC_ROLE_ID, "msg-3" as MessageId, { channel: "codex-cli", model: "gpt-5" });
+  const roleCliRun = makeRun("run-role" as RunId, SPEC_ROLE_ID, "msg-3" as MessageId, CODEX_ROUTE);
 
   assert.equal(resolveActiveRunIsCli({ activeRunId: directRun.id, running: [directRun], fallbackRoute: CLI_ROUTE, channels: CHANNELS }), false);
   assert.equal(resolveActiveRunIsCli({ activeRunId: cliRun.id, running: [cliRun], fallbackRoute: DIRECT_ROUTE, channels: CHANNELS }), true);
@@ -298,10 +351,10 @@ test("A2 & A4: inTurnReceipts keep front, brain, and role timelines non-inverted
   ];
   const frontSnapshot = makeSnapshot({
     messages: [
-      { id: m1, segmentId: SEG_ID, content: "帮我写方案", attachments: [], createdAt: 1000, executiveRoleVersionId: "role-exec@1" as never, clientId: "c1" },
-      { id: m2, segmentId: SEG_ID, content: "重点写成本", attachments: [], createdAt: 1200, executiveRoleVersionId: "role-exec@1" as never, clientId: "c2" },
-      { id: m3, segmentId: SEG_ID, content: "最后加风险清单", attachments: [], createdAt: 1300, executiveRoleVersionId: "role-exec@1" as never, clientId: "c3" },
-      { id: m4, segmentId: SEG_ID, content: "独立兜底消息", attachments: [], createdAt: 1400, executiveRoleVersionId: "role-exec@1" as never, clientId: "c4" },
+      makeMessage({ id: m1, content: "帮我写方案", createdAt: 1000, clientId: "c1" }),
+      makeMessage({ id: m2, content: "重点写成本", createdAt: 1200, clientId: "c2" }),
+      makeMessage({ id: m3, content: "最后加风险清单", createdAt: 1300, clientId: "c3" }),
+      makeMessage({ id: m4, content: "独立兜底消息", createdAt: 1400, clientId: "c4" }),
     ],
     replies: [
       makeOutput(m1, run1, "已按成本与风险清单给出方案", 2000),
@@ -310,16 +363,18 @@ test("A2 & A4: inTurnReceipts keep front, brain, and role timelines non-inverted
     inTurnReceipts: frontReceipts,
   });
 
-  const timeline = buildHostChatTimeline({
+  const { chat } = buildHostChatTimeline({
     snapshot: frontSnapshot,
-    missionTrees: {},
+    catalog: CHANNELS,
+    artifactById: new Map(),
     approvals: [],
+    unresolvedEffects: [],
+    missionTrees: {},
+    completedTrees: {},
     messageResults: {},
-    unresolvedByMission: new Map(),
-    channels: CHANNELS,
   });
   assert.deepEqual(
-    timeline.map(i => [i.role, i.messageId ?? i.id, i.inTurnMode ?? null]),
+    chat.map(i => [i.role, i.messageId ?? i.id, i.inTurnMode ?? null]),
     [
       ["user", m1, null],
       ["user", m2, "steer"],
@@ -330,16 +385,16 @@ test("A2 & A4: inTurnReceipts keep front, brain, and role timelines non-inverted
     ],
   );
 
-  // Brain lane: inTurnReceipts delegate parent reply/streaming to last absorbed child; brain-supplement-* remains hidden
+  // Brain lane: inTurnReceipts delegate parent reply to last absorbed child; brain-supplement-* stays hidden
   const b1 = "msg-b1" as MessageId;
   const b2 = "msg-b2" as MessageId;
   const bHandoff = "msg-b-handoff" as MessageId;
   const runB1 = "run-b1" as RunId;
   const brainSnapshot = makeSnapshot({
     messages: [
-      { id: bHandoff, segmentId: SEG_ID, content: "前台代转补充", chatLane: "brain", attachments: [], createdAt: 900, executiveRoleVersionId: "role-exec@1" as never, clientId: "brain-supplement-1" },
-      { id: b1, segmentId: SEG_ID, content: "分析架构", chatLane: "brain", attachments: [], createdAt: 1000, executiveRoleVersionId: "role-exec@1" as never, clientId: "cb1" },
-      { id: b2, segmentId: SEG_ID, content: "补充对比两套方案", chatLane: "brain", attachments: [], createdAt: 1100, executiveRoleVersionId: "role-exec@1" as never, clientId: "cb2" },
+      makeMessage({ id: bHandoff, content: "前台代转补充", chatLane: "brain", createdAt: 900, clientId: "brain-supplement-1" }),
+      makeMessage({ id: b1, content: "分析架构", chatLane: "brain", createdAt: 1000, clientId: "cb1" }),
+      makeMessage({ id: b2, content: "补充对比两套方案", chatLane: "brain", createdAt: 1100, clientId: "cb2" }),
     ],
     replies: [makeOutput(b1, runB1, "已完成双方案架构对比", 2100)],
     inTurnReceipts: [{ messageId: b2, parentMessageId: b1, runId: runB1, mode: "steer", createdAt: 1100 }],
@@ -372,8 +427,8 @@ test("A2 & A4: inTurnReceipts keep front, brain, and role timelines non-inverted
   const specRole = brainSnapshot.departments[0]!.specialists[0]!;
   const roleSnapshot = makeSnapshot({
     messages: [
-      { id: r1, segmentId: SEG_ID, content: "检查样式", targetRoleId: SPEC_ROLE_ID, attachments: [], createdAt: 1000, executiveRoleVersionId: "role-fe@1" as never, clientId: "cr1" },
-      { id: r2, segmentId: SEG_ID, content: "顺便看暗色主题", targetRoleId: SPEC_ROLE_ID, attachments: [], createdAt: 1050, executiveRoleVersionId: "role-fe@1" as never, clientId: "cr2" },
+      makeMessage({ id: r1, content: "检查样式", executiveRoleVersionId: SPEC_VER_ID, createdAt: 1000, clientId: "cr1" }),
+      makeMessage({ id: r2, content: "顺便看暗色主题", executiveRoleVersionId: SPEC_VER_ID, createdAt: 1050, clientId: "cr2" }),
     ],
     running: [makeRun(runR1, SPEC_ROLE_ID, r1, CLI_ROUTE)],
     inTurnReceipts: [{ messageId: r2, parentMessageId: r1, runId: runR1, mode: "follow_up", createdAt: 1050 }],
@@ -383,7 +438,7 @@ test("A2 & A4: inTurnReceipts keep front, brain, and role timelines non-inverted
     role: specRole,
     snapshot: roleSnapshot,
     history: [],
-    streams: [{ key: "s1", runId: runR1, roleId: SPEC_ROLE_ID, missionId: null, messageId: r1, text: "正在检查暗色主题…", updatedAt: 1100 }],
+    streams: [{ key: "s1", runId: runR1, attempt: 1, roleId: SPEC_ROLE_ID, missionId: null, messageId: r1, text: "正在检查暗色主题…" }],
     directTurns: [],
   });
   assert.equal(roleTurns.length, 2);
@@ -397,7 +452,6 @@ test("A2 & A4: inTurnReceipts keep front, brain, and role timelines non-inverted
 });
 
 test("A3: run_control errors stay plain Chinese (with or without userDetail) and restore full draft with idempotent clientId", () => {
-  // Backend Chinese userDetail is preserved verbatim
   const withDetail = new ConsoleApiError(
     "conflict",
     "run_control",
@@ -406,7 +460,6 @@ test("A3: run_control errors stay plain Chinese (with or without userDetail) and
   );
   assert.equal(withDetail.userMessage, "当前是项目执行步骤，请在对应项目下发补充要求，不支持直接插话");
 
-  // Raw English internal detail must NOT leak
   const rawCases: ReadonlyArray<readonly [ConsoleApiError["code"], string | undefined]> = [
     ["transport_error", "ECONNREFUSED"],
     ["unavailable", "closing"],
@@ -425,14 +478,13 @@ test("A3: run_control errors stay plain Chinese (with or without userDetail) and
   const parsed = parseIpcEnvelope({ ok: false, code: "conflict", detail: "这条发送编号已经用于另一条消息，请重新发送。" });
   assert.ok(parsed && !parsed.ok && parsed.detail?.includes("发送编号"));
 
-  // Full draft capture (text + quote + pendingImages + imports + artifacts) + idempotent retry clientId
   const imported: ImportedFileRef = { id: "imp-img-1", name: "bug.png", mediaType: "image/png", sizeBytes: 512, sha256: "ff" };
   const frontDraft: ComposerDraftSnapshot = {
     rawText: "请看截图里的报错",
     quotedDraft: { author: "派司", excerpt: "之前的结果", fullText: "之前的结果全文" },
     selectedArtifactIds: ["art-7" as ArtifactId],
     selectedImportIds: ["imp-doc-1"],
-    pendingImages: [{ id: "imp-img-1", name: "bug.png", previewUrl: "blob:local-1", mediaType: "image/png", ref: imported }],
+    pendingImages: [{ id: "imp-img-1", name: "bug.png", previewUrl: "blob:local-1", category: "image", ref: imported }],
     replyMissionId: "mis-1" as MissionId,
   };
   const steerKey = buildChatDraftKey({
@@ -488,11 +540,10 @@ test("A3: run_control errors stay plain Chinese (with or without userDetail) and
   );
   assert.equal(reusedClientId, origClientId);
 
-  // Direct chat failed runControl turn preserves full DirectComposerDraftSnapshot and non-pending retry
   const directDraft: DirectComposerDraftSnapshot = {
     rawText: "请补充测试用例",
     quotedDraft: { author: "总控大脑", excerpt: "原计划", fullText: "原计划全文" },
-    pendingDocs: [{ id: "imp-doc-2", name: "spec.md", mediaType: "text/markdown", sizeBytes: 100, sha256: "aa", createdAt: 1 }],
+    pendingDocs: [{ id: "imp-doc-2", name: "spec.md", mediaType: "text/markdown", sizeBytes: 100, sha256: "aa", isText: true, createdAt: 1 }],
     pendingImages: frontDraft.pendingImages,
   };
   let dTurns = enqueueOptimisticDirectTurn([], {

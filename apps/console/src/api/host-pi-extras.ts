@@ -47,6 +47,23 @@ export function createHostPiExtras(deps: {
   readonly isInitialized: () => boolean;
   readonly refreshSkills: () => Promise<void>;
 }): PiExtrasTransport {
+  const sendRunText = (
+    kind: "run.steer" | "run.follow_up",
+    runId: RunId,
+    text: string,
+    extra?: Omit<RunTextControlInput, "runId" | "text">,
+  ): Promise<RunControlResult> => deps.callBusiness(
+    {
+      kind,
+      runId,
+      text,
+      ...(extra?.clientId ? { clientId: extra.clientId } : {}),
+      ...(extra?.attachments?.length ? { attachments: extra.attachments } : {}),
+      ...(extra?.importedFiles?.length ? { importedFiles: extra.importedFiles } : {}),
+    },
+    "run_control",
+  );
+
   return {
     async importSkillBundle(
       input: SkillBundleImportInput,
@@ -127,40 +144,12 @@ export function createHostPiExtras(deps: {
       );
     },
 
-    async steerRun(
-      runId: RunId,
-      text: string,
-      extra?: Omit<RunTextControlInput, "runId" | "text">,
-    ): Promise<RunControlResult> {
-      return deps.callBusiness(
-        {
-          kind: "run.steer",
-          runId,
-          text,
-          ...(extra?.clientId ? { clientId: extra.clientId } : {}),
-          ...(extra?.attachments?.length ? { attachments: extra.attachments } : {}),
-          ...(extra?.importedFiles?.length ? { importedFiles: extra.importedFiles } : {}),
-        },
-        "run_control",
-      );
+    steerRun(runId: RunId, text: string, extra?: Omit<RunTextControlInput, "runId" | "text">): Promise<RunControlResult> {
+      return sendRunText("run.steer", runId, text, extra);
     },
 
-    async followUpRun(
-      runId: RunId,
-      text: string,
-      extra?: Omit<RunTextControlInput, "runId" | "text">,
-    ): Promise<RunControlResult> {
-      return deps.callBusiness(
-        {
-          kind: "run.follow_up",
-          runId,
-          text,
-          ...(extra?.clientId ? { clientId: extra.clientId } : {}),
-          ...(extra?.attachments?.length ? { attachments: extra.attachments } : {}),
-          ...(extra?.importedFiles?.length ? { importedFiles: extra.importedFiles } : {}),
-        },
-        "run_control",
-      );
+    followUpRun(runId: RunId, text: string, extra?: Omit<RunTextControlInput, "runId" | "text">): Promise<RunControlResult> {
+      return sendRunText("run.follow_up", runId, text, extra);
     },
 
     async listSegments(): Promise<readonly SegmentSummary[]> {
