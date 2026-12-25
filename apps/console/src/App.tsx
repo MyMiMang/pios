@@ -293,7 +293,7 @@ export function App() {
               onRevokeMemory={app.learning.revokeHostMemory}
               onListDepartmentMemories={app.learning.listDepartmentMemories}
               onRevokeDepartmentMemory={app.learning.revokeDepartmentMemory}
-              hiddenArchivedCount={ctx.hiddenArchivedCount} onRestoreHiddenArchivedDepts={ctx.restoreHiddenArchivedDepts}
+              onOpenArchivedRole={roleId => { app.setSettingsOpen(false); openRoleTab(roleId); }}
             />
           </Suspense>
         ) : (
@@ -327,7 +327,6 @@ export function App() {
                     workProgress={workProgress} dismissedWorkKeys={app.coordination.dismissedWorkKeys}
                     activeStreams={app.activeStreams}
                     departmentWorkspaces={app.piSettings.departmentWorkspaces}
-                    hiddenArchivedDepts={ctx.hiddenArchivedDepts}
                     activeTabId={activeTab.id} pendingActive={ws.inspectorOpen && ws.inspectorTab === "pending"}
                     resolvedTheme={app.resolvedTheme}
                     pendingCount={totalPending} routinesCount={app.phase3.routines.filter(r => r.enabled).length}
@@ -342,7 +341,7 @@ export function App() {
                     onRefreshQuota={() => void app.modelWorkbench.refreshRuntimeQuota()}
                     onContextMenuMain={ctx.openMainChatMenu} onContextMenuTopic={ctx.openTopicMenu}
                     onContextMenuBrain={ctx.openBrainMenu} onContextMenuDept={ctx.openDeptMenu}
-                    onContextMenuArchivedDept={ctx.openArchivedDeptMenu} onContextMenuRole={ctx.openRoleMenu}
+                    onContextMenuRole={ctx.openRoleMenu}
                   />
                 </Suspense>
               )}

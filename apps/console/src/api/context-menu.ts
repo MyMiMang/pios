@@ -330,30 +330,6 @@ export function clampContextMenuPosition(
   };
 }
 
-export const HIDDEN_ARCHIVED_DEPTS_KEY = "pios-hidden-archived-depts";
-
-export function readHiddenArchivedDepts(): Set<string> {
-  try {
-    const store = browserGlobals().localStorage;
-    if (!store) return new Set();
-    const raw = store.getItem(HIDDEN_ARCHIVED_DEPTS_KEY);
-    if (!raw) return new Set();
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return new Set();
-    return new Set(parsed.filter((item): item is string => typeof item === "string" && item.trim().length > 0));
-  } catch {
-    return new Set();
-  }
-}
-
-export function writeHiddenArchivedDepts(ids: ReadonlySet<string>): void {
-  try {
-    browserGlobals().localStorage?.setItem(HIDDEN_ARCHIVED_DEPTS_KEY, JSON.stringify([...ids]));
-  } catch {
-    // Ignore storage quota or privacy-mode failures.
-  }
-}
-
 function copyViaExecCommand(text: string): boolean {
   const doc = browserGlobals().document;
   if (!doc?.createElement || !doc.body || !doc.execCommand) return false;

@@ -3,7 +3,7 @@ import {
   PRODUCT_MANIFEST as product, type CliStatus, type Company, type DepartmentId,
   type DepartmentMemoryView, type DepartmentView, type HostDriverStatus, type McpExtensionView,
   type MemoryId, type MemoryPartition, type MemoryView, type ModelPick, type PiSkillCatalog,
-  type PrivateScope, type RoleView, type RuntimeView, type SkillSummary, type ToolCapabilities,
+  type PrivateScope, type RoleId, type RoleView, type RuntimeView, type SkillSummary, type ToolCapabilities,
   type ToolPolicy, type ToolSwitches,
 } from "@pios/contracts";
 import type { PrivateScopeOption } from "../api/learning-format.ts";
@@ -92,8 +92,7 @@ interface SettingsWorkbenchProps {
     readonly includeDisabled?: boolean;
   }) => Promise<readonly DepartmentMemoryView[] | null>) | undefined;
   readonly onRevokeDepartmentMemory?: ((id: MemoryId, departmentId: DepartmentId) => Promise<boolean>) | undefined;
-  readonly hiddenArchivedCount?: number | undefined;
-  readonly onRestoreHiddenArchivedDepts?: (() => void) | undefined;
+  readonly onOpenArchivedRole?: ((roleId: RoleId) => void) | undefined;
   readonly globalMemoryCount?: number | undefined;
   readonly onOpenMemoryHub?: (() => void) | undefined;
 }
@@ -177,8 +176,7 @@ export function SettingsWorkbench({
   onRevokeMemory,
   onListDepartmentMemories,
   onRevokeDepartmentMemory,
-  hiddenArchivedCount = 0,
-  onRestoreHiddenArchivedDepts,
+  onOpenArchivedRole,
   globalMemoryCount,
   onOpenMemoryHub,
 }: SettingsWorkbenchProps) {
@@ -479,8 +477,7 @@ export function SettingsWorkbench({
               departments={departments}
               onListDepartmentMemories={onListDepartmentMemories}
               onRevokeDepartmentMemory={onRevokeDepartmentMemory}
-              hiddenArchivedCount={hiddenArchivedCount}
-              onRestoreHiddenArchivedDepts={onRestoreHiddenArchivedDepts}
+              onOpenArchivedRole={onOpenArchivedRole}
             />
           )}
 

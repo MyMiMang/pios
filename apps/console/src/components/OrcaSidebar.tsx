@@ -34,7 +34,6 @@ interface OrcaSidebarProps {
   readonly activeStreams?: readonly StreamDraft[] | undefined;
   readonly brainRunning?: boolean | undefined;
   readonly departmentWorkspaces?: Readonly<Record<string, string>> | undefined;
-  readonly hiddenArchivedDepts?: ReadonlySet<string> | undefined;
   readonly activeTabId: WorkbenchTab["id"];
   readonly pendingActive?: boolean | undefined;
   readonly resolvedTheme: "light" | "dark";
@@ -60,7 +59,6 @@ interface OrcaSidebarProps {
   readonly onContextMenuTopic?: ((pos: ContextMenuPoint, seg: SegmentSummary, canDelete: boolean) => void) | undefined;
   readonly onContextMenuBrain?: ((pos: ContextMenuPoint) => void) | undefined;
   readonly onContextMenuDept?: ((pos: ContextMenuPoint, dept: DepartmentView, collapsed: boolean, toggle: () => void) => void) | undefined;
-  readonly onContextMenuArchivedDept?: ((pos: ContextMenuPoint, dept: DepartmentView) => void) | undefined;
   readonly onContextMenuRole?: ((pos: ContextMenuPoint, dept: DepartmentView, role: RoleView) => void) | undefined;
 }
 
@@ -104,7 +102,6 @@ export function OrcaSidebar({
   activeStreams,
   brainRunning,
   departmentWorkspaces = {},
-  hiddenArchivedDepts,
   activeTabId,
   pendingActive = false,
   resolvedTheme,
@@ -130,7 +127,6 @@ export function OrcaSidebar({
   onContextMenuTopic,
   onContextMenuBrain,
   onContextMenuDept,
-  onContextMenuArchivedDept,
   onContextMenuRole,
 }: OrcaSidebarProps) {
   const [query, setQuery] = useState("");
@@ -198,8 +194,6 @@ export function OrcaSidebar({
   );
 
   const activeDepts = data.snapshot.departments.filter(d => d.lifecycle !== "archived");
-  const archivedDepts = data.snapshot.departments.filter(d => d.lifecycle === "archived");
-  const visibleArchivedDepts = archivedDepts.filter(d => !hiddenArchivedDepts?.has(d.id));
 
   const filteredDepts = useMemo(() => {
     if (!q) return activeDepts;
@@ -484,7 +478,6 @@ export function OrcaSidebar({
 
           <OrcaSidebarDepartments
             filteredDepts={filteredDepts}
-            visibleArchivedDepts={visibleArchivedDepts}
             queryText={q}
             collapsedDepts={collapsedDepts}
             departmentWorkspaces={departmentWorkspaces}
@@ -495,7 +488,6 @@ export function OrcaSidebar({
             onToggleDeptCollapsed={toggleDeptCollapsed}
             onSelectRole={onSelectRole}
             onContextMenuDept={onContextMenuDept}
-            onContextMenuArchivedDept={onContextMenuArchivedDept}
             onContextMenuRole={onContextMenuRole}
           />
 

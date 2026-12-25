@@ -1,10 +1,11 @@
 import type {
-  DepartmentId, DepartmentMemoryView, DepartmentView, MemoryId, MemoryPartition, MemoryView,
-  ModelRef, PrivateScope, ProxyProfile,
+  DepartmentId, DepartmentMemoryView, MemoryId, MemoryPartition, MemoryView,
+  ModelRef, PrivateScope, ProxyProfile, RoleId,
 } from "@pios/contracts";
 import type { PrivateScopeOption } from "../api/learning-format.ts";
 import type { ConsoleSettings } from "../api/types.ts";
 import type { HindsightActions } from "../state/useHindsightActions.ts";
+import { SettingsArchivedDeptsCard, type DepartmentWithArchiveMeta } from "./SettingsArchivedDeptsCard.tsx";
 import { SettingsHindsightCard } from "./SettingsHindsightCard.tsx";
 
 interface SettingsMemoryPanelProps {
@@ -32,7 +33,7 @@ interface SettingsMemoryPanelProps {
     readonly content: string;
   }) => Promise<boolean>) | undefined;
   readonly onRevokeMemory?: ((id: MemoryId, expectedRev: number, isPrivateSource?: boolean) => Promise<boolean>) | undefined;
-  readonly departments?: readonly DepartmentView[] | undefined;
+  readonly departments?: readonly DepartmentWithArchiveMeta[] | undefined;
   readonly onListDepartmentMemories?: ((input?: {
     readonly departmentId?: DepartmentId;
     readonly query?: string;
@@ -40,8 +41,7 @@ interface SettingsMemoryPanelProps {
     readonly includeDisabled?: boolean;
   }) => Promise<readonly DepartmentMemoryView[] | null>) | undefined;
   readonly onRevokeDepartmentMemory?: ((id: MemoryId, departmentId: DepartmentId) => Promise<boolean>) | undefined;
-  readonly hiddenArchivedCount?: number | undefined;
-  readonly onRestoreHiddenArchivedDepts?: (() => void) | undefined;
+  readonly onOpenArchivedRole?: ((roleId: RoleId) => void) | undefined;
 }
 
 export function SettingsMemoryPanel({
@@ -55,8 +55,7 @@ export function SettingsMemoryPanel({
   onOpenMemoryHub,
   onToggleSetting,
   departments = [],
-  hiddenArchivedCount = 0,
-  onRestoreHiddenArchivedDepts,
+  onOpenArchivedRole,
 }: SettingsMemoryPanelProps) {
   const activeDeptCount = departments.filter(d => d.lifecycle !== "archived").length;
 
@@ -64,7 +63,7 @@ export function SettingsMemoryPanel({
     <>
       <div>
         <h1>记忆与数据</h1>
-        <p className="settings-sub">管理语义记忆引擎、本地隔离存储边界与归档恢复；日常记忆条目与复盘统一归口到「记忆与成长」。</p>
+        <p className="settings-sub">管理语义记忆引擎、本地隔离存储边界与已归档小组（保留 60 天超期自动清理）；日常记忆条目与复盘统一归口到「记忆与成长」。</p>
       </div>
 
       <section className="set-card memory-hub-banner" data-memory-hub-banner="true">
@@ -159,30 +158,10 @@ export function SettingsMemoryPanel({
         </details>
       )}
 
-      {hiddenArchivedCount > 0 && onRestoreHiddenArchivedDepts && (
-        <section className="set-card" data-hidden-archived-restore="true">
-          <div className="set-card-title">
-            <span>历史删除的小组记录</span>
-            <span className="tag">{hiddenArchivedCount} 个已隐藏</span>
-          </div>
-          <div className="set-row">
-            <div>
-              <div className="set-row-name">已隐藏 {hiddenArchivedCount} 个历史删除的小组</div>
-              <div className="set-row-desc">
-                历史对话与交付账本仍完整保存在本地，需要查阅往期记录时可随时恢复到侧栏底部显示。
-              </div>
-            </div>
-            <button
-              type="button"
-              className="btn btn-sm btn-soft"
-              data-restore-hidden-archived="true"
-              onClick={onRestoreHiddenArchivedDepts}
-            >
-              恢复在侧栏显示
-            </button>
-          </div>
-        </section>
-      )}
+      <SettingsArchivedDeptsCard
+        departments={departments}
+        onOpenArchivedRole={onOpenArchivedRole}
+      />
     </>
   );
 }
