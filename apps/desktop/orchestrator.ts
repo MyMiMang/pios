@@ -1,12 +1,10 @@
-import { randomUUID } from "node:crypto";
 import { CompanyError, type CompanyStore } from "../../packages/company/src/index.ts";
 import {
   type ApprovalCard, type ApprovalId, type AsyncTaskView, type LearningCommand, type BrowserTarget,
   type FullAccessState, type MessageId, type RevisionRequest, type SegmentId, type ToolCapabilities,
   type ToolPolicy, type ToolSwitches, type ApprovalResponse, type MessageInput, type MissionId, type Run,
-  type DrainHandle, type RunControlResult, type RunId, ATTACHMENT_MAX_COUNT, RUN_LIMITS, isCliKind,
+  type DrainHandle, type RunControlResult, type RunId, RUN_LIMITS, isCliKind,
 } from "../../packages/contracts/src/index.ts";
-import { ImportError } from "../../packages/platform/src/index.ts";
 import { allowedTools, RuntimeError, type Runtime } from "../../packages/runtime/src/index.ts";
 import { enabled, ToolError, type ToolKit } from "../../packages/tools/src/index.ts";
 import type {
@@ -15,7 +13,7 @@ import type {
 import { createLearning } from "./learning.ts";
 import { isAsyncFollowup, submitAsyncFollowup } from "./async-followup.ts";
 import { captureChatMemory, captureMissionMemory, deferMemory, distillExperienceFromEvidence } from "./auto-memory.ts";
-import { createBrainSupplements, isAttachmentPlaceholder, isBrainSupplement } from "./brain-supplement.ts";
+import { createBrainSupplements, isBrainSupplement } from "./brain-supplement.ts";
 import { briefing } from "./brief.ts";
 import { directProjectThreadKey } from "./prompt-layout.ts";
 import { contextFailureOptions, resolveContinuationContext } from "./context-handoff.ts";
@@ -31,6 +29,7 @@ import { createMissionPatrol, type MissionPatrolOptions } from "./mission-patrol
 import type { MissionWorkspacesService } from "./mission-workspaces.ts";
 import type { RepoQueueService } from "./repo-queue.ts";
 import { createOrchestratorSelfHeal, type SelfHealOptions } from "./self-heal.ts";
+import { createRunControl, validateMessageImports } from "./run-control.ts";
 import { createStream } from "./stream.ts";
 import { createSupervisor, WATCHDOG } from "./supervisor.ts";
 import { definitions, installedTools, type HostTool } from "./tool-definitions.ts";
@@ -58,7 +57,6 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
   installedTools(extra);
   const active = new Map<string, ActiveAttempt>();
   const controls = new Map<RunId, ActiveSessionControl>();
-  const cliFollowUps = new Map<RunId, string[]>();
   const userAborted = new Set<RunId>();
   const settledWaiters = new Map<MessageId, Set<(event: ChatSettledEvent) => void>>();
   const waiters = new Map<ApprovalId, (card: ApprovalCard) => void>();
@@ -90,6 +88,12 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     onDrainForced: r => { if (r.missionId) { released(r.missionId); progress(r.missionId); } },
   });
 
+  const runControl = createRunControl(store, runtime, kit?.imports, {
+    active: findActive, control: id => controls.get(id), abort: abortRun, closing: () => closing, queue, wake,
+    canReadAttachments: id => attachmentReaders.has(id),
+  });
+  const attachmentReaders = new Set<RunId>();
+  const lastControl = new Map<RunId, ActiveSessionControl>();
   const brainSupplements = createBrainSupplements(store, {
     *runs() { for (const { run } of active.values()) if (!userAborted.has(run.id)) yield run.id; yield* queue; },
     control: id => controls.get(id), abort: abortRun, closing: () => closing,
@@ -150,20 +154,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
   }
   function submitMessage(data: MessageInput) {
     if (closing) throw new RuntimeError("closing", "unavailable");
-    if (data.importedFiles !== undefined) {
-      if (!Array.isArray(data.importedFiles)) throw new ImportError("bad_request", "附件信息不完整，请重新添加。");
-      if (data.importedFiles.length > ATTACHMENT_MAX_COUNT) throw new ImportError("bad_request", `这条消息有 ${data.importedFiles.length} 个附件，一条最多 ${ATTACHMENT_MAX_COUNT} 个。请先打包或分几条发送。`);
-      const library = kit?.imports;
-      if (!library) throw new ToolError("unavailable", "imports_unavailable");
-      const ids = new Set<string>();
-      const importedFiles = data.importedFiles.map(value => {
-        if (ids.has(value.id)) throw new TypeError("Duplicate import");
-        ids.add(value.id);
-        return library.reference(value).ref;
-      });
-      data = { ...data, importedFiles };
-    }
-    const { message, queued, supplement } = store.acceptMessage(data);
+    const { message, queued, supplement } = store.acceptMessage(validateMessageImports(data, kit?.imports));
     if (queued) { queue.add(queued.id); wake(); }
     if (supplement) { scheduleRoot(supplement.missionId); progress(supplement.missionId); }
     return message;
@@ -275,6 +266,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
           ...(chatLane !== undefined ? { chatLane } : {}), targetKind: r.target.kind }) : [];
       const names = oneShot ? [] : allowedTools(role, r.target, [...tools.keys(), ...chatDefs.map(d => d.name), ...(projectOperator ? ["task.handoff"] : [])])
         .filter(n => n !== "mission.open" || role.kind !== "executive" || !chat || chatLane !== "front");
+      if (names.includes("pi.attachment.read")) attachmentReaders.add(r.id);
       const specs = [...definitions(names.filter(n => !chatDefs.some(d => d.name === n)), tools), ...chatDefs.filter(d => names.includes(d.name))];
       let currentProxy: string | null = null;
       if (projectOperator && role.kind === "specialist") piServices.worktrees?.prepareForRun(r, role, selfHeal.prerequisiteIdsFor(r));
@@ -365,6 +357,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
             },
           });
         } catch (error) {
+          lastControl.delete(r.id); // A failover session must not claim earlier input.
           const safe = !closing && !live.controller.signal.aborted && !live.pending.size && store.getRun(r.id).state === "running";
           if (await retry.retry(error, route, safe, live.controller.signal)) continue;
           throw safe ? retry.failure(error) : error;
@@ -407,38 +400,11 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
         }
       }
       if (chatLane === "brain" && chat) brainSupplements.flush(r, chat);
-      const queuedTexts = cliFollowUps.get(r.id);
-      if (queuedTexts?.length) {
-        cliFollowUps.delete(r.id);
-        if (!closing && r.target.kind === "chat") {
-          const orig = store.getMessage(r.target.messageId);
-          const origRole = store.getRoleVersion(orig.executiveRoleVersionId);
-          const targetRoleId = origRole.kind !== "executive" ? origRole.roleId : undefined;
-          const origAnswered = store.getMessageResult(orig.id).outputs.length > 0;
-          let carryOriginal = !origAnswered;
-          let replyToId: MessageId | undefined = !orig.ephemeral && (origAnswered || !isAttachmentPlaceholder(orig.content)) ? orig.id : undefined;
-          for (const nextText of queuedTexts) {
-            try {
-              const submitted = submitMessage({
-                clientId: "followup-" + randomUUID(),
-                content: nextText,
-                segmentId: orig.segmentId,
-                ...(orig.ephemeral ? { ephemeral: true } : {}),
-                ...(!targetRoleId && orig.targetMissionId ? { targetMissionId: orig.targetMissionId } : {}),
-                ...(targetRoleId ? { targetRoleId } : {}), ...(orig.chatLane ? { chatLane: orig.chatLane } : {}),
-                ...(replyToId ? { replyToId } : {}),
-                ...(carryOriginal ? { attachments: orig.attachments, ...(orig.importedFiles?.length ? { importedFiles: orig.importedFiles } : {}) } : {}),
-              });
-              carryOriginal = false;
-              replyToId = orig.ephemeral ? undefined : submitted.id;
-            } catch { /* ignore if segment switched or closed */ }
-          }
-        }
-      }
     }
   }
   function registerSessionControl(runId: RunId, control: ActiveSessionControl) {
     controls.set(runId, control);
+    lastControl.set(runId, control);
     return () => { if (controls.get(runId) === control) controls.delete(runId); };
   }
   function findActive(runId?: RunId): ActiveAttempt | undefined {
@@ -456,24 +422,6 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     return Object.freeze({ ok: true, runId: target.run.id, action: "aborted" });
   }
 
-  async function routeRunText(runId: RunId, text: string, steer: boolean): Promise<RunControlResult> {
-    if (typeof text !== "string" || !text.trim() || text.length > 40_000)
-      throw new CompanyError("bad_request", steer ? "Invalid steer text" : "Invalid follow-up text");
-    const target = findActive(runId);
-    if (!target) throw new CompanyError("not_found", "Run not active");
-    const id = target.run.id, control = controls.get(id);
-    if (control) {
-      await control[steer ? "steer" : "followUp"](text.trim());
-      return Object.freeze({ ok: true, runId: id, action: steer ? "steered" : "followed_up" });
-    }
-    const list = cliFollowUps.get(id) ?? [];
-    list.push(text);
-    cliFollowUps.set(id, list);
-    if (steer) { userAborted.add(id); target.controller.abort(); }
-    return Object.freeze({ ok: true, runId: id, action: "queued" });
-  }
-  const steerRun = (id: RunId, text: string) => routeRunText(id, text, true);
-  const followUpRun = (id: RunId, text: string) => routeRunText(id, text, false);
   function onChatSettled(messageId: MessageId, listener: (event: ChatSettledEvent) => void): () => void {
     const set = settledWaiters.get(messageId) ?? new Set<(event: ChatSettledEvent) => void>();
     set.add(listener);
@@ -490,10 +438,10 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
       run: r, controller: new AbortController(), pending: new Set(), ended: Promise.resolve(),
     };
     active.set(r.execSessionId, live);
-    live.ended = execute(live).catch(error => { fault = error; }).finally(() => {
-      active.delete(r.execSessionId);
-      wake();
-    });
+    live.ended = execute(live).finally(async () => {
+      try { await runControl.onRunSettled(r, store.getRun(r.id).state, lastControl.get(r.id)); }
+      finally { lastControl.delete(r.id); attachmentReaders.delete(r.id); active.delete(r.execSessionId); wake(); }
+    }).catch(error => { fault = error; });
   }
   function ownerLane(r: Run, chat = r.target.kind === "chat" ? store.getMessage(r.target.messageId) : null) {
     return chat && store.getRoleVersion(r.roleVersionId).kind === "executive" ? chat.chatLane ?? "front" : null;
@@ -505,6 +453,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
         if (active.size >= RUN_LIMITS.concurrent) break;
         const r = store.getRun(id);
         if (r.state !== "queued") { queue.delete(id); continue; }
+        if (runControl.hasPendingPredecessor(id)) continue;
         // A provider switch seals only that provider’s admission, not its inbox.
         const barrier = runtime.switchBarrier(r.modelSnapshot.provider);
         if (barrier) {
@@ -563,19 +512,21 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     stopWatchingDriver?.();
     const attempts = [...active.values()];
     queue.clear();
-    cliFollowUps.clear(); brainSupplements.clear();
+    brainSupplements.clear();
     userAborted.clear();
     settledWaiters.clear();
     for (const control of controls.values()) void control.abort();
     for (const live of attempts) live.controller.abort();
     const drained = await Promise.allSettled([runtime.close(), kit?.driverManager?.close(),
       piServices.chatTools?.close(), ...attempts.map(l => l.ended)]);
+    runControl.clear();
     store.interruptForShutdown(attempts.map(l => ({ runId: l.run.id, pending: [...l.pending] })));
     for (const result of drained) if (result.status === "rejected") throw result.reason;
     await whenIdle();
   }
 
   repoQueue?.reconcile();
+  runControl.recover();
   const recovered = store.schedulingWork();
   for (const id of recovered.queued) queue.add(id);
   for (const id of recovered.missions) scheduleRoot(id);
@@ -585,7 +536,8 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     runHeartbeat: supervisor.toolHeartbeat, submitMessage, wakeAfterAsyncWork, requestRevision, pauseMission, resumeMission, restoreMission,
     cancelMission: (id: MissionId, epoch: number) => { const root = store.cancelMission(id, epoch); selfHeal.cancelForMission(id); released(id); progress(id); return root; },
     recentToolTraces: events.recentToolTraces, publishProgress: progress, scheduleMission: scheduleRoot, onMissionOpened, applyPaused,
-    onMissionResumed, onHeadResumed, respondApproval, whenIdle, close, sweepWatchdog, registerSessionControl, activeRun, abortRun, steerRun, followUpRun,
+    onMissionResumed, onHeadResumed, respondApproval, whenIdle, close, sweepWatchdog, registerSessionControl, activeRun, abortRun,
+    steerRun: runControl.steerRun, followUpRun: runControl.followUpRun,
     onChatSettled, supplementBrain: brainSupplements.supplementBrain, learn: (command: LearningCommand, signal?: AbortSignal) => learning.execute(command, invalidate, signal),
     reflectEvolution: learning.reflect, evolutionEffects: learning.effects, scenes, setToolsPolicy, getFullAccess, setFullAccess,
     takeover: (target: BrowserTarget) => controlled(target).takeover(target),

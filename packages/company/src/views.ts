@@ -4,7 +4,7 @@ import type {
 } from "../../contracts/src/index.ts";
 import { departmentArchivedAtSql } from "./department-purge.ts";
 import { listActiveHeartbeats, listIncidents } from "./incidents.ts";
-import { missionSupplementState, outputRow, supplementReceiptsInSegment } from "./outputs.ts";
+import { inTurnReceiptsInSegment, missionSupplementState, outputRow, supplementReceiptsInSegment } from "./outputs.ts";
 import { all, decode, input, num, one, optional, requireThat, str, type Ledger, type Row } from "./ledger.ts";
 import {
   approvalQuery, artifactRow, cardRow, company, departmentRow, messageRow, mission, missionRow,
@@ -141,6 +141,7 @@ export function getConsoleSnapshot(l: Ledger): ConsoleSnapshot {
     snapshotSeq: cursor, cursor, company: org, executive: role(l, org.executiveRoleId),
     departments: getDepartmentViews(l),
     roleVersionOwners,
+    inTurnReceipts: inTurnReceiptsInSegment(l, org.segmentId),
     supplementReceipts: supplementReceiptsInSegment(l, org.segmentId),
     replies: all(l, `SELECT * FROM run_outputs WHERE message_id IN
       (SELECT id FROM inbox_messages WHERE segment_id=? ORDER BY rowid DESC LIMIT 100) ORDER BY rowid`,

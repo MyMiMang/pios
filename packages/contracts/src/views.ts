@@ -25,6 +25,7 @@ export type ConsoleSnapshot = Readonly<{
   departments: readonly DepartmentView[]; missions: readonly Mission[]; tasks: readonly Task[];
   completedMissions?: readonly Mission[];
   replies: readonly import("./runtime.ts").RunOutput[];
+  readonly inTurnReceipts?: readonly import("./runtime.ts").InTurnMessageReceipt[];
   supplementReceipts?: readonly import("./runtime.ts").MissionSupplementReceipt[];
   messages: readonly InboxMessage[]; running: readonly Run[]; waiting: readonly ApprovalCard[];
   recent: readonly ArtifactSummary[];

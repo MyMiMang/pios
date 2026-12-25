@@ -83,6 +83,7 @@ test("brain streams in the background while independent front turns answer and s
   const followups: string[] = [], steers: string[] = [];
   let aborts = 0;
   const detach = o.registerSessionControl(run.id, {
+    drainPending: () => ({ steering: [], followUp: [] }),
     abort: () => { aborts++; }, followUp: async text => { followups.push(text); }, steer: async text => { steers.push(text); },
   });
   const front = o.submitMessage({ clientId: "front", chatLane: "front", content: "新需求：报时" });
@@ -209,7 +210,7 @@ test("real front steer persists only verbatim user text and carries unanswered c
   });
   const old = o.submitMessage({ clientId: "old", content: original, chatLane: "front" });
   await until(() => started);
-  assert.equal((await o.steerRun(s.getMessageResult(old.id).runs[0]!.id, next)).action, "queued");
+  assert.equal((await o.steerRun(s.getMessageResult(old.id).runs[0]!.id, next)).action, "restarted");
   await o.whenIdle();
   const [first, second] = s.listSegmentMessages(old.segmentId);
   assert.equal(first?.content, original);

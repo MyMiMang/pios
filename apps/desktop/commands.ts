@@ -69,7 +69,7 @@ const fields: Readonly<Record<BusinessCommand["kind"], string>> = {
   "skills.catalog": "", "skills.import": "content id? expectedVersion?",
   "skills.import.bundle": "id? files overwrite?", "skills.import.zip": "id? dataBase64 overwrite?",
   "skills.files": "name", "skills.file.read": "name path", "skills.remove": "name",
-  "run.abort": "runId?", "run.steer": "runId text", "run.follow_up": "runId text",
+  "run.abort": "runId?", "run.steer": "runId text clientId? attachments? importedFiles?", "run.follow_up": "runId text clientId? attachments? importedFiles?",
   "segment.list": "", "segment.select": "segmentId", "segment.create": "title?",
   "segment.rename": "segmentId title", "segment.remove": "segmentId",
   "workspace.dir.get": "", "workspace.dir.set": "path",
@@ -272,8 +272,8 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
       case "skills.file.read": return pi.skills.readFile(c.name, c.path);
       case "skills.remove": return pi.skills.removeSkill(c.name);
       case "run.abort": return host.abortRun(c.runId);
-      case "run.steer": return host.steerRun(c.runId, c.text);
-      case "run.follow_up": return host.followUpRun(c.runId, c.text);
+      case "run.steer": return host.steerRun(c.runId, c.text, c);
+      case "run.follow_up": return host.followUpRun(c.runId, c.text, c);
       case "segment.list": return pi.sessions.list(currentCompanySegment());
       case "segment.create": {
         const segId = currentCompanySegment() !== null ? store.turnPage() : (randomUUID() as SegmentId);

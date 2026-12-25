@@ -13,7 +13,7 @@ import type { AssistantVaultCommand, AssistantVaultReplies } from "./vault.ts";
 import type { CompanyCommand } from "./commands.ts";
 import type { StageCardCommand, StageCardFrame, StageCardReplies } from "./stage-cards.ts";
 import type { ModelRouteSnapshot, Run } from "./work.ts";
-import type { MessageId, MissionId, RoleId, RunId, SegmentId } from "./organization.ts";
+import type { MessageId, MissionId, RoleId, RunId, SegmentId, UtcMillis } from "./organization.ts";
 
 export type ChannelKind = "openai" | "openai-compatible" | "openai-responses" | "anthropic" | "gemini"
   | "antigravity" | "codex" | "claude-code" | "opencode";
@@ -228,6 +228,9 @@ export type StreamPage = Readonly<{
 export type MissionSupplementReceipt = Readonly<{
   messageId: MessageId; missionId: MissionId; cursor: number;
   epoch: number; revision: number; text: string; createdAt: number;
+}>;
+export type InTurnMessageReceipt = Readonly<{
+  messageId: MessageId; parentMessageId: MessageId; runId: RunId; mode: "steer" | "follow_up"; createdAt: UtcMillis;
 }>;
 export type MessageResult = Readonly<{
   runs: readonly Run[]; outputs: readonly RunOutput[]; supplementReceipt?: MissionSupplementReceipt;

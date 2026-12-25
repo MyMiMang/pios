@@ -3,7 +3,7 @@ import { linkSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFile
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { PRODUCT_MANIFEST as product } from "@pios/contracts";
+import { PRODUCT_MANIFEST as product, type ChatTarget, type MessageInput } from "@pios/contracts";
 import { toolFiles, type CuaSession } from "@pios/platform";
 import { createCompanyOrchestrator } from "../apps/desktop/orchestrator.ts";
 import { createSupervisor } from "../apps/desktop/supervisor.ts";
@@ -427,7 +427,7 @@ test("steering an unanswered CLI picture message preserves the attachment withou
   await until(() => count() === 1);
   const run = store.getMessageResult(message.id).runs[0];
   assert(run);
-  assert.equal((await host.steerRun(run.id, "请描述颜色")).action, "queued");
+  assert.equal((await host.steerRun(run.id, "请描述颜色")).action, "restarted");
   await until(() => count() === 2);
   await host.whenIdle();
   const follow = store.listSegmentMessages(message.segmentId, 10).find(m => m.content === "请描述颜色");
@@ -437,6 +437,50 @@ test("steering an unanswered CLI picture message preserves the attachment withou
   assert(output);
   assert.equal(obj(JSON.parse(String(obj(JSON.parse(output.text)).prompt))).reply, null);
 });
+
+for (const lane of ["front", "brain", "role"] as const) {
+  for (const action of ["steer", "followUp"] as const) {
+    test(`native CLI ${lane} ${action}: durable acceptance and handoff across a topic change`, async t => {
+      const { store, host, kit, count } = await orchestratedCli(t, "steer");
+      const head = store.ownerCreateDepartment("测接力", "离线测试", profile("负责人", selection())).headRoleId;
+      const input: Partial<MessageInput> = lane === "role" ? { targetRoleId: head } : { chatLane: lane };
+      const target: ChatTarget = lane === "role" ? { kind: "role", roleId: head } : { kind: lane };
+      const file = kit.imports.put({ name: "old.txt", mediaType: "text/plain", encoding: "utf8", data: "file context" });
+      const message = host.submitMessage({ clientId: lane === "brain" ? "brain-escalate-original" : "old",
+        content: "请核对原始细节", importedFiles: [file], ...input });
+      const original = store.getMessageResult(message.id).runs[0]!;
+      await until(() => count() === 1);
+      store.turnPage();
+      const send = action === "steer" ? host.steerRun : host.followUpRun;
+      const text = "  要求：只核对第一点  ";
+      const extra = { clientId: "operator-control" };
+      const reply = await send(original.id, text, extra);
+      assert.equal(reply.action, action === "steer" ? "restarted" : "queued");
+      assert(reply.messageId);
+      assert.deepEqual(await send(original.id, text, extra), reply);
+      const rows = store.chatHistory(target, message.segmentId);
+      const accepted = rows.find(row => row.message.id === reply.messageId);
+      assert.equal(accepted?.message.content, text);
+      assert.equal(accepted?.message.clientId, extra.clientId);
+      assert.equal(accepted?.message.replyToId, message.id);
+      assert.equal(accepted?.result.runs[0]?.state, "queued");
+      assert(!store.listSegmentMessages(store.getCompany().segmentId).length);
+      if (action === "followUp") {
+        assert.equal(store.getRun(original.id).state, "running");
+        assert.equal(count(), 1);
+        host.abortRun(original.id);
+      } else assert.equal(accepted?.message.importedFiles?.[0]?.id, file.id);
+      await host.whenIdle();
+      assert.equal(count(), 2);
+      const output = store.getMessageResult(reply.messageId).outputs[0];
+      assert(output);
+      const prompt = obj(JSON.parse(String(obj(JSON.parse(output.text)).prompt)));
+      assert.equal(prompt.request, text);
+      assert.equal(obj(prompt.unansweredPrior).content, message.content);
+      assert.equal(store.getConsoleSnapshot().inTurnReceipts?.length, 0);
+    });
+  }
+}
 
 test("macOS app tool keeps sensitive apps and clipboard material behind the guard", async () => {
   const signal = new AbortController().signal;

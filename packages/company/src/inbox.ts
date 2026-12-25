@@ -42,11 +42,14 @@ export function submitMessage(l: Ledger, data: MessageInput) {
   return receive(l, data).message;
 }
 
-export function receive(l: Ledger, data: MessageInput, intent?: "revision" | "async_followup" | "brain_supplement" | Readonly<{ standing: unknown }>) {
+export function receive(l: Ledger, data: MessageInput, intent?: "revision" | "async_followup" | "brain_supplement" | "run_control" | Readonly<{ standing: unknown }>) {
   shape(data, ["clientId", "content", "ephemeral", "replyToId", "targetMissionId", "targetRoleId", "segmentId",
     "expectedEpoch", "expectedProfileRev", "chatLane", "attachments", "importedFiles"]);
   const clientId = text(data.clientId, 160);
   const content = text(data.content, 200_000);
+  const runControl = intent === "run_control";
+  if (runControl) input(data.segmentId && hasSegment(l, data.segmentId) &&
+    !/^(async-followup-|brain-supplement-|brain-escalate-|standing-route-)/.test(clientId), "Invalid run-control message");
   const internal = intent === "async_followup" || intent === "brain_supplement";
   if (internal) {
     const [prefix, lane] = intent === "brain_supplement" ? ["brain-supplement-", "brain"] : ["async-followup-", "front"];
@@ -97,7 +100,7 @@ export function receive(l: Ledger, data: MessageInput, intent?: "revision" | "as
     speaker = chosen;
   }
   // Trusted internal messages stay in the captured segment without switching the UI.
-  const segment = internal ? data.segmentId! : org.segmentId;
+  const segment = internal || runControl ? data.segmentId! : org.segmentId;
   requireThat(data.segmentId === undefined || segment === data.segmentId, "Segment changed");
   requireThat(data.expectedProfileRev === undefined || data.expectedProfileRev === speaker.rev, "Executive changed");
   denyUnless(!ephemeral || (!data.replyToId && !data.targetMissionId), "Temporary turns are independent");

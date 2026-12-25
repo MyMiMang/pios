@@ -67,7 +67,7 @@
 | `packages/runtime/src/{acp,antigravity,opencode}.ts` | ACP 通用会话、官方档案与 OpenCode 拒绝优先配置 |
 | `packages/runtime/src/{codex,claude-code}.ts` | 独立 app-server 线程与动态工具、受管流式 JSON 会话 |
 | `apps/desktop/{host,commands}.ts` | 生产装配与关闭、主台命令分发及出错脱敏 |
-| `apps/desktop/{orchestrator,dispatch,brief,brief-policies}.ts` | 收件、派发、停止、切号排队、依赖与终审唤醒；分角色验真策略与有界简报 |
+| `apps/desktop/{orchestrator,dispatch,brief,brief-policies}.ts`、`apps/desktop/run-control.ts` | 收件、派发、停止、切号排队、依赖与终审唤醒；分角色验真策略与有界简报；插话与排队先入账，按会话能力分流，收尾未送达时用原消息接力（复用事件表，无迁移） |
 | `apps/desktop/supervisor.ts`、`test/{supervisor-state-machine,supervisor-chat-sleep-and-heartbeat}.test.ts` | 故障隔离、安全封存、三层监管、单聊失败留痕、休眠看门狗、流式续心跳与默认岗位工具回归 |
 | `apps/desktop/{tool-definitions,gateway}.ts` | 注册工具定义、宿主授权、问卡、领票和待核实证据 |
 | `apps/desktop/{stream,subscription}.ts` | 短时增量与有界等待、游标对账和断连注销 |
