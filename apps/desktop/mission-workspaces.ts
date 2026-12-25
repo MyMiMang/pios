@@ -3,7 +3,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, unlinkSync,
 import { join } from "node:path";
 import type { DepartmentId, DepartmentWorkspaceEntry, MissionId } from "../../packages/contracts/src/index.ts";
 import type { PiWorkspaceConfig } from "../../packages/pi-adapter/src/index.ts";
-import { verifyChain } from "../../packages/platform/src/index.ts";
+import { entry, verifyChain } from "../../packages/platform/src/index.ts";
 
 export type MissionWorkspaceEntry = Readonly<{
   missionId: MissionId;
@@ -51,7 +51,9 @@ function isExistingDir(dirPath: string): boolean {
  * Tracks each mission's and department's concrete project directory so projects under the default
  * PiOS hub folder stay neatly separated, while explicit repo directories work on demand.
  */
-export function createMissionWorkspaces(writerRoot: string, workspaceConfig: PiWorkspaceConfig): MissionWorkspacesService {
+export function createMissionWorkspaces(writerRoot: string, workspaceConfig: PiWorkspaceConfig): MissionWorkspacesService & {
+  clearDepartmentWorkspace(departmentId: DepartmentId): boolean;
+} {
   const indexPath = join(writerRoot, "run", "mission-workspaces.json");
   const deptIndexPath = join(writerRoot, "run", "department-workspaces.json");
   const entries = new Map<MissionId, MissionWorkspaceEntry>();
@@ -59,32 +61,36 @@ export function createMissionWorkspaces(writerRoot: string, workspaceConfig: PiW
   let loaded = false;
   let deptLoaded = false;
 
-  function loadArray(filePath: string): unknown[] {
-    if (!existsSync(filePath)) return [];
-    try {
-      verifyChain(filePath);
-      const st = lstatSync(filePath);
-      if (st.isSymbolicLink() || !st.isFile() || st.size > 1_048_576) return [];
-      const parsed: unknown = JSON.parse(readFileSync(filePath, "utf8"));
-      return Array.isArray(parsed) ? parsed : [];
-    } catch {
-      return [];
-    }
+  function readIndex(filePath: string): unknown[] {
+    verifyChain(filePath);
+    const st = entry(filePath);
+    if (!st) return [];
+    if (!st.isFile() || st.size > 1_048_576) throw Error("Invalid workspace index");
+    const parsed: unknown = JSON.parse(readFileSync(filePath, "utf8"));
+    if (!Array.isArray(parsed)) throw Error("Invalid workspace index");
+    return parsed;
   }
 
   function ensureLoaded(): void {
     if (loaded) return;
     loaded = true;
-    for (const item of loadArray(indexPath)) {
-      if (isValidEntry(item)) entries.set(item.missionId, Object.freeze({ ...item }));
-    }
+    try {
+      for (const item of readIndex(indexPath)) {
+        if (isValidEntry(item)) entries.set(item.missionId, Object.freeze({ ...item }));
+      }
+    } catch { /* Preserve the existing best-effort mission index read. */ }
   }
 
-  function ensureDeptLoaded(): void {
+  function ensureDeptLoaded(strict = false): void {
     if (deptLoaded) return;
-    deptLoaded = true;
-    for (const item of loadArray(deptIndexPath)) {
-      if (isValidDeptEntry(item)) deptEntries.set(item.departmentId, Object.freeze({ ...item }));
+    try {
+      for (const item of readIndex(deptIndexPath)) {
+        if (isValidDeptEntry(item)) deptEntries.set(item.departmentId, Object.freeze({ ...item }));
+      }
+      deptLoaded = true;
+    } catch (error) {
+      // An unreadable file is not an empty index. Let the purge observer retry.
+      if (strict) throw error;
     }
   }
 
@@ -94,8 +100,8 @@ export function createMissionWorkspaces(writerRoot: string, workspaceConfig: PiW
     verifyChain(dir);
     const tmp = join(dir, `.${prefix}-${randomBytes(6).toString("hex")}.tmp`);
     verifyChain(tmp);
-    writeFileSync(tmp, JSON.stringify(payload, null, 2), { mode: 0o600 });
     try {
+      writeFileSync(tmp, JSON.stringify(payload, null, 2), { mode: 0o600 });
       renameSync(tmp, filePath);
     } catch (error) {
       try { unlinkSync(tmp); } catch { /* ignore */ }
@@ -193,6 +199,16 @@ export function createMissionWorkspaces(writerRoot: string, workspaceConfig: PiW
     return entry;
   }
 
+  /** Remove only the index binding. Never delete the project directory or its contents. */
+  function clearDepartmentWorkspace(departmentId: DepartmentId): boolean {
+    ensureDeptLoaded(true);
+    if (!deptEntries.has(departmentId)) return false;
+    verifyChain(deptIndexPath);
+    saveJsonAtomic(deptIndexPath, "department-workspaces", [...deptEntries.values()].filter(entry => entry.departmentId !== departmentId));
+    deptEntries.delete(departmentId);
+    return true;
+  }
+
   function dirForDepartment(departmentId: DepartmentId | null | undefined, includeUnavailable = false): string | null {
     if (!departmentId) return null;
     ensureDeptLoaded();
@@ -212,6 +228,6 @@ export function createMissionWorkspaces(writerRoot: string, workspaceConfig: PiW
 
   return Object.freeze({
     validateRequested, bindForMission, getForMission, dirForMission, list,
-    bindForDepartment, dirForDepartment, listDepartments,
+    bindForDepartment, clearDepartmentWorkspace, dirForDepartment, listDepartments,
   });
 }

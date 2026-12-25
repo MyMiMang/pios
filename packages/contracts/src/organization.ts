@@ -42,6 +42,13 @@ export type RoleVersion = RoleProfile & Readonly<{
   version: number; authoredBy: RoleId | Id<"owner">; createdAt: UtcMillis;
 }>;
 export type RoleView = Role & Readonly<{ profile: RoleVersion }>;
+export const ARCHIVED_DEPARTMENT_RETENTION_DAYS = 60;
+export const ARCHIVED_DEPARTMENT_RETENTION_MS = ARCHIVED_DEPARTMENT_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+export type ArchivedDepartmentPurgeResult = Readonly<{
+  purgedDepartmentIds: readonly DepartmentId[];
+  nextDueInMs: number | null;
+}>;
 export type DepartmentView = Department & Readonly<{
+  readonly archivedAt?: UtcMillis | null;
   head: RoleView; specialists: readonly RoleView[]; activeTasks: number; liveRuns: number; waiting: number;
 }>;
