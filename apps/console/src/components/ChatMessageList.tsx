@@ -1,9 +1,11 @@
 import { memo, useCallback, useMemo, type MouseEvent as ReactMouseEvent } from "react";
-import type { ApprovalId, ArtifactId, DepartmentView, MissionId, ModelPick, RoleId, RunId } from "@pios/contracts";
+import type {
+  ApprovalId, ArtifactId, DepartmentView, MessageId, MissionId, ModelPick, RoleId, RunId,
+} from "@pios/contracts";
 import type { ChannelOption } from "../api/catalog.ts";
 import { formatMessageClock, formatMessageFullTime } from "../api/context-menu.ts";
 import { findMissionDepartment, findMissionInProjection } from "../api/mission-artifacts.ts";
-import { buildMissionSupervisionSummary } from "../api/supervision-format.ts";
+import { buildMissionSupervisionSummary, type RoleNameLookup } from "../api/supervision-format.ts";
 import type { TeamProvisionDraft } from "../api/team-templates.ts";
 import type {
   ApprovalDisplay, ChatItem, ConsoleProjection, ToolTraceEntry, UnresolvedEffectItem,
@@ -86,7 +88,7 @@ interface ChatGmRowProps {
   readonly data: ConsoleProjection;
   readonly channels: readonly ChannelOption[];
   readonly gmRoute: ModelPick;
-  readonly roleNames: ReadonlyMap<RoleId, string>;
+  readonly roleNames: RoleNameLookup;
   readonly itemTraces: readonly ToolTraceEntry[];
   readonly missionUnresolved: readonly UnresolvedEffectItem[];
   readonly approval: ApprovalDisplay | null;
@@ -261,13 +263,13 @@ const ChatGmRow = memo(function ChatGmRow({
 
 export interface ChatMessageListProps {
   readonly items: readonly ChatItem[];
-  readonly streamedMessageIds: ReadonlySet<string>;
+  readonly streamedMessageIds: ReadonlySet<MessageId>;
   readonly isDemo: boolean;
   readonly data: ConsoleProjection;
   readonly channels: readonly ChannelOption[];
   readonly gmRoute: ModelPick;
   readonly execRoleId: RoleId;
-  readonly roleNames: ReadonlyMap<RoleId, string>;
+  readonly roleNames: RoleNameLookup;
   readonly toolTraces: readonly ToolTraceEntry[];
   readonly voiceTtsEnabled: boolean;
   readonly speakingId: string | null;

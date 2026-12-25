@@ -5,16 +5,12 @@ import {
 } from "@pios/contracts";
 import { normalizeClipboardFile } from "../api/chat-format.ts";
 import { formatFileSize, toImportedFileRef } from "../api/tools-admin-format.ts";
+import {
+  revokePendingImageUrls, safeRevokeObjectUrl, type PendingChatImage,
+} from "../state/optimistic-chat.ts";
 
 export const COMPOSER_PREVIEW_LIMIT = 8;
-
-export interface PendingChatImage {
-  readonly id: string;
-  readonly name: string;
-  readonly previewUrl: string;
-  readonly category: "image" | "video";
-  readonly ref: ImportedFileRef;
-}
+export { revokePendingImageUrls, type PendingChatImage };
 
 function safeCreateObjectUrl(file: File): string {
   try {
@@ -24,21 +20,6 @@ function safeCreateObjectUrl(file: File): string {
   } catch {
     return "";
   }
-}
-
-function safeRevokeObjectUrl(url: string): void {
-  if (!url) return;
-  try {
-    if (typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
-      URL.revokeObjectURL(url);
-    }
-  } catch {
-    /* Ignore in non-browser or already-revoked envs. */
-  }
-}
-
-export function revokePendingImageUrls(items: readonly PendingChatImage[]): void {
-  for (const img of items) safeRevokeObjectUrl(img.previewUrl);
 }
 
 export function validateChatAttachmentFile(file: File): string | null {

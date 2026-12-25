@@ -6,15 +6,15 @@ import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { createServer, type ViteDevServer } from "vite";
 import type {
-  ArtifactId, ConsoleSnapshot, ImportedFileRef, InboxMessage, MessageId, MissionId, ModelPick,
-  RoleId, SegmentId,
+  ArtifactId, ConsoleSnapshot, ImportBatchNormalizeReply, ImportedFileRef, InboxMessage, MessageId, MissionId,
+  ModelPick, RoleId, SegmentId, VersionId,
 } from "@pios/contracts";
 import { CHANNEL_CATALOG } from "../apps/console/src/api/catalog.ts";
 import { createFastMessageSubmitter, patchSnapshotWithSubmittedMessage } from "../apps/console/src/api/client-optimistic.ts";
 import { createDefaultDemoProjection } from "../apps/console/src/api/demo-data.ts";
 import { buildHostChatTimeline } from "../apps/console/src/api/host-projection-chat.ts";
 import { ConsoleApiError } from "../apps/console/src/api/ipc-errors.ts";
-import type { ChatItem, ConsoleProjection } from "../apps/console/src/api/types.ts";
+import type { ConsoleProjection } from "../apps/console/src/api/types.ts";
 import {
   buildChatDraftKey, confirmOptimisticDirectTurn, confirmOptimisticMessage, enqueueOptimisticDirectTurn,
   enqueueOptimisticMessage, failOptimisticDirectTurn, failOptimisticMessage, formatSendFailureMessage,
@@ -23,7 +23,6 @@ import {
   resolveDirectTurnStableKey, resolveIdempotentClientId, retryOptimisticDirectTurn, retryOptimisticMessage,
   type ComposerDraftSnapshot, type DirectChatTurn, type OptimisticChatEntry,
 } from "../apps/console/src/state/optimistic-chat.ts";
-import { prepareOutgoingAttachments } from "../apps/console/src/components/ChatImageBar.tsx";
 
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 const consoleRoot = join(repoRoot, "apps/console");
@@ -34,6 +33,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { CHANNEL_CATALOG } from "/src/api/catalog.ts";
 import { ChatView } from "/src/components/ChatView.tsx";
+import { prepareOutgoingAttachments } from "/src/components/ChatImageBar.tsx";
 import { ChatMessageList, ChatUserRow } from "/src/components/ChatMessageList.tsx";
 import { UserMessageBubble } from "/src/components/ChatMessageQuote.tsx";
 import { DepartmentAgentChat } from "/src/components/DepartmentAgentChat.tsx";
@@ -156,6 +156,8 @@ export const renderAgentChat = ({ data, role, directTurns = [] }) =>
     onShowToast: noop,
   }));
 
+export { prepareOutgoingAttachments };
+
 export const renderDirectChat = ({ data, role, directTurns = [] }) =>
   renderToStaticMarkup(createElement(DepartmentDirectChat, {
     role,
@@ -186,6 +188,14 @@ interface HarnessApi {
     readonly role: ConsoleSnapshot["departments"][number]["head"];
     readonly directTurns?: readonly DirectChatTurn[];
   }) => string;
+  readonly prepareOutgoingAttachments: (
+    importRefs: readonly ImportedFileRef[],
+    normalizeImportBatch?: (items: readonly ImportedFileRef[]) => Promise<ImportBatchNormalizeReply | null>,
+    onNotify?: (msg: string) => void,
+  ) => Promise<
+    | { readonly ok: true; readonly items: readonly ImportedFileRef[] }
+    | { readonly ok: false; readonly message: string }
+  >;
 }
 
 let viteServer: ViteDevServer | null = null;
@@ -273,6 +283,30 @@ function makeOptimisticEntry(overrides?: Partial<OptimisticChatEntry>): Optimist
   };
 }
 
+function makeInboxMessage(overrides: {
+  readonly id: MessageId;
+  readonly segmentId: SegmentId;
+  readonly clientId: string;
+  readonly content: string;
+  readonly createdAt?: number;
+}): InboxMessage {
+  return {
+    id: overrides.id,
+    clientId: overrides.clientId,
+    requestHash: `hash-${overrides.clientId}`,
+    segmentId: overrides.segmentId,
+    ephemeral: false,
+    replyToId: null,
+    targetMissionId: null,
+    targetEpoch: null,
+    executiveRoleVersionId: "rv-exec-1" as VersionId,
+    executiveModelSnapshot: { provider: "openai", model: "gpt-5.4", thinking: null, fast: false },
+    content: overrides.content,
+    attachments: [],
+    createdAt: overrides.createdAt ?? Date.now(),
+  };
+}
+
 test("AC1: optimistic send enters queue synchronously (< 50ms) and fast submit does not block on slow syncAll", async () => {
   const proj = createDefaultDemoProjection();
   let snap = proj.snapshot;
@@ -281,19 +315,27 @@ test("AC1: optimistic send enters queue synchronously (< 50ms) and fast submit d
   let backgroundSyncStarted = false;
   let backgroundSyncDone = false;
   const submitFast = createFastMessageSubmitter({
-    submitBusiness: async (message) => ({
+    submitBusiness: async (message) => makeInboxMessage({
       id: "msg-fast-1" as MessageId,
       segmentId: segId,
       clientId: message.clientId,
       content: message.content,
-      createdAt: Date.now(),
     }),
     getSnapshot: () => snap,
     setSnapshot: next => { snap = next; },
     buildProjection: () => ({
       ...proj,
       snapshot: snap,
-      chat: buildHostChatTimeline({ snapshot: snap, messageResults: {} }),
+      chat: buildHostChatTimeline({
+        snapshot: snap,
+        catalog: CHANNEL_CATALOG,
+        artifactById: new Map(),
+        approvals: proj.approvals,
+        unresolvedEffects: proj.unresolvedEffects,
+        missionTrees: proj.missionTrees,
+        completedTrees: proj.completedMissionTrees ?? {},
+        messageResults: {},
+      }).chat,
     }),
     triggerBackgroundSync: () => new Promise(resolve => {
       backgroundSyncStarted = true;
@@ -339,13 +381,12 @@ test("AC1: optimistic send enters queue synchronously (< 50ms) and fast submit d
 test("AC1: patchSnapshotWithSubmittedMessage deduplicates by id/clientId and ignores other segments", () => {
   const proj = createDefaultDemoProjection();
   const segId = proj.snapshot.company.segmentId;
-  const msg: InboxMessage = {
+  const msg = makeInboxMessage({
     id: "m-101" as MessageId,
     segmentId: segId,
     clientId: "cid-101",
     content: "hello",
-    createdAt: Date.now(),
-  };
+  });
   const patched1 = patchSnapshotWithSubmittedMessage(proj.snapshot, msg);
   assert.equal(patched1.messages.length, proj.snapshot.messages.length + 1);
   const patchedDup = patchSnapshotWithSubmittedMessage(patched1, msg);
@@ -500,7 +541,7 @@ test("AC3: >50 attachment normalization, IME guard, slash commands, quote compos
     sha256: `sha-${i}`,
   }));
   let normalizedCalled = 0;
-  const normRes = await prepareOutgoingAttachments(refs55, async (items) => {
+  const normRes = await harness.prepareOutgoingAttachments(refs55, async (items: readonly ImportedFileRef[]) => {
     normalizedCalled += 1;
     assert.equal(items.length, 55);
     return {
@@ -532,7 +573,7 @@ test("AC3: >50 attachment normalization, IME guard, slash commands, quote compos
   assert.doesNotMatch(directChatSrc, /disabled=\{sending\}/);
 
   // Ensure demo mode ModelPick typing remains strict (zero any)
-  const route: ModelPick = { provider: "openai", model: "gpt-5.4" };
+  const route: ModelPick = { provider: "openai", model: "gpt-5.4", thinking: null, fast: false };
   assert.equal(route.provider, "openai");
   const fakeRole: RoleId = "role-check" as RoleId;
   assert.ok(fakeRole);

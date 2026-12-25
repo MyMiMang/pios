@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
-  ApprovalId, ArtifactId, CompanyEventEnvelope, CompanySetup, DepartmentId, ImportedFileRef,
+  ApprovalId, ArtifactId, CompanyEventEnvelope, CompanySetup, DepartmentId,
   MissionId, ModelPick, ModelRef, RoleId, RunId, RuntimeView, SegmentId, SettingsChange,
 } from "@pios/contracts";
 import { CHANNEL_CATALOG, deriveExecutiveModelCatalog, findCatalogModel, formatThinkingLabel } from "../api/catalog.ts";

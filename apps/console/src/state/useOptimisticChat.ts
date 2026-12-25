@@ -4,12 +4,11 @@ import { resolveAttachmentFallbackPrompt } from "../api/chat-format.ts";
 import { formatMessageClock } from "../api/context-menu.ts";
 import { isConsoleApiError } from "../api/ipc-errors.ts";
 import type { ConsoleProjection, ConsoleTransport } from "../api/types.ts";
-import { revokePendingImageUrls } from "../components/ChatImageBar.tsx";
 import { makeClientId } from "./console-helpers.ts";
 import {
   buildChatDraftKey, confirmOptimisticMessage, enqueueOptimisticMessage, failOptimisticMessage,
   formatSendFailureMessage, hasInFlightClientId, pruneSyncedOptimisticMessages, removeOptimisticMessage,
-  resolveIdempotentClientId, retryOptimisticMessage,
+  resolveIdempotentClientId, retryOptimisticMessage, revokePendingImageUrls,
   type ComposerDraftSnapshot, type OptimisticChatEntry, type PendingRetryDraft,
 } from "./optimistic-chat.ts";
 

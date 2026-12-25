@@ -5,9 +5,31 @@ import { isImageUploadFile, isVideoUploadFile, resolveAttachmentFallbackPrompt }
 import type { QuotedMessageDraft } from "../api/context-menu.ts";
 import { isConsoleApiError } from "../api/ipc-errors.ts";
 import type { ChatItem, OptimisticSendStatus } from "../api/types.ts";
-import type { PendingChatImage } from "../components/ChatImageBar.tsx";
 
 export type { OptimisticSendStatus };
+
+export interface PendingChatImage {
+  readonly id: string;
+  readonly name: string;
+  readonly previewUrl: string;
+  readonly category: "image" | "video";
+  readonly ref: ImportedFileRef;
+}
+
+export function safeRevokeObjectUrl(url: string): void {
+  if (!url) return;
+  try {
+    if (typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
+      URL.revokeObjectURL(url);
+    }
+  } catch {
+    /* Ignore in non-browser or already-revoked envs. */
+  }
+}
+
+export function revokePendingImageUrls(items: readonly PendingChatImage[]): void {
+  for (const img of items) safeRevokeObjectUrl(img.previewUrl);
+}
 
 export interface ComposerDraftSnapshot {
   readonly rawText: string;

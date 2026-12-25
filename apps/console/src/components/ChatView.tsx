@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent as ReactMouseEvent } from "react";
 import type {
-  ApprovalId, ArtifactId, ImportedFileRef, ImportedFileSummary, IncidentId, MissionId, ModelPick,
+  ApprovalId, ArtifactId, ImportedFileRef, ImportedFileSummary, IncidentId, MessageId, MissionId, ModelPick,
   PromptTemplateView, RoleId, RunId, TaskId, WorkProgress,
 } from "@pios/contracts";
 import { formatCacheHitBadge, type ChannelOption } from "../api/catalog.ts";
@@ -281,7 +281,7 @@ export function ChatView({
     [data.snapshot, data.scenes],
   );
   const streamedMessageIds = useMemo(
-    () => new Set(frontStreams.map(s => s.messageId).filter((id): id is string => Boolean(id))),
+    () => new Set(frontStreams.map(s => s.messageId).filter((id): id is MessageId => Boolean(id))),
     [frontStreams],
   );
   const latestCacheHitLabel = useMemo(() => {

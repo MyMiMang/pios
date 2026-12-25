@@ -454,9 +454,9 @@ export function DepartmentAgentChat({
                       onCopy={() => handleCopyMessage(turn.prompt)}
                       onQuote={() => handleQuoteMessage("我", turn.prompt)}
                       onContextMenu={e => handleBubbleContextMenu(e, "我", turn.prompt)}
-                      onRetry={clientId && phase3.retryDirectMessage ? () => void phase3.retryDirectMessage(clientId) : undefined}
-                      onRestore={clientId && phase3.restoreDirectMessage ? () => handleRestoreDirectBubble(clientId) : undefined}
-                      onDismiss={clientId && phase3.dismissDirectMessage ? () => phase3.dismissDirectMessage(clientId) : undefined}
+                      onRetry={clientId ? () => void phase3.retryDirectMessage(clientId) : undefined}
+                      onRestore={clientId ? () => handleRestoreDirectBubble(clientId) : undefined}
+                      onDismiss={clientId ? () => phase3.dismissDirectMessage(clientId) : undefined}
                     />
                   )}
 
