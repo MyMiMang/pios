@@ -77,7 +77,7 @@ interface ChatViewProps {
   readonly replyMissionId: MissionId | null;
   readonly importBusyKey: string | null;
   readonly optimisticEntries?: readonly OptimisticChatEntry[] | undefined;
-  readonly onRetryOptimistic?: ((clientId: string) => void) | undefined;
+  readonly onRetryOptimistic?: ((clientId: string) => void | Promise<boolean>) | undefined;
   readonly onRestoreOptimistic?: ((clientId: string, onRestore: (draft: ComposerDraftSnapshot) => void) => void) | undefined;
   readonly onDismissOptimistic?: ((clientId: string) => void) | undefined;
   readonly onSelectExecutiveModel: (next: ModelPick) => void;

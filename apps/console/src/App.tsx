@@ -369,7 +369,7 @@ export function App() {
                         channels={app.executiveChannels} frontModel={effectiveFrontRoute} prompts={app.piSettings.prompts}
                         replyMissionId={app.replyMissionId} importBusyKey={app.toolsAdmin.busyKey}
                         optimisticEntries={app.optimisticChat.entries}
-                        onRetryOptimistic={id => void app.optimisticChat.retryMessage(id)}
+                        onRetryOptimistic={app.optimisticChat.retryMessage}
                         onRestoreOptimistic={app.optimisticChat.restoreMessage}
                         onDismissOptimistic={app.optimisticChat.dismissMessage}
                         onSelectExecutiveModel={handleSelectFrontModel}

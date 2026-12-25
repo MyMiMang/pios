@@ -29,7 +29,7 @@ interface ChatUserRowProps {
   readonly onCopyText: (text: string) => Promise<boolean>;
   readonly onQuoteText: (author: string, text: string) => void;
   readonly onContextMenuText: (e: ReactMouseEvent, author: string, text: string) => void;
-  readonly onRetryOptimistic?: ((clientId: string) => void) | undefined;
+  readonly onRetryOptimistic?: ((clientId: string) => void | Promise<boolean>) | undefined;
   readonly onRestoreOptimistic?: ((clientId: string) => void) | undefined;
   readonly onDismissOptimistic?: ((clientId: string) => void) | undefined;
 }
@@ -53,7 +53,7 @@ export const ChatUserRow = memo(function ChatUserRow({
   );
   const clientId = item.clientId;
   const handleRetry = useCallback(() => {
-    if (clientId) onRetryOptimistic?.(clientId);
+    if (clientId) void onRetryOptimistic?.(clientId);
   }, [clientId, onRetryOptimistic]);
   const handleRestore = useCallback(() => {
     if (clientId) onRestoreOptimistic?.(clientId);
@@ -278,7 +278,7 @@ export interface ChatMessageListProps {
   readonly onCopyText: (text: string) => Promise<boolean>;
   readonly onQuoteText: (author: string, text: string) => void;
   readonly onContextMenuText: (e: ReactMouseEvent, author: string, text: string) => void;
-  readonly onRetryOptimistic?: ((clientId: string) => void) | undefined;
+  readonly onRetryOptimistic?: ((clientId: string) => void | Promise<boolean>) | undefined;
   readonly onRestoreOptimistic?: ((clientId: string) => void) | undefined;
   readonly onDismissOptimistic?: ((clientId: string) => void) | undefined;
   readonly onOpenTeamPlan?: ((draft: TeamProvisionDraft) => void) | undefined;
