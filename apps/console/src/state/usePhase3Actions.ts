@@ -1,34 +1,24 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import type {
   AssistantVaultEntryInput, AssistantVaultEntryView, ChatLane, EvolutionEffectView, ExtChannelInput, ExtChannelView,
-  ImportedFileRef, MessageId, RoleId, RoutineInput, RoutineView, VoiceConfigPatch, VoiceConfigView,
+  ImportedFileRef, RoleId, RoutineInput, RoutineView, VoiceConfigPatch, VoiceConfigView,
 } from "@pios/contracts";
 import { makeDirectSendKey } from "../api/chat-approvals-filter.ts";
-import {
-  formatRunFailureText, isCancelledRun, isImageUploadFile, isVideoUploadFile, resolveAttachmentFallbackPrompt,
-} from "../api/chat-format.ts";
+import { formatRunFailureText, isCancelledRun } from "../api/chat-format.ts";
 import { isConsoleApiError } from "../api/ipc-errors.ts";
 import type { ConsoleProjection, ConsoleTransport, StreamDraft } from "../api/types.ts";
+import { revokePendingImageUrls } from "../components/ChatImageBar.tsx";
 import { makeClientId } from "./console-helpers.ts";
+import {
+  buildChatDraftKey, confirmOptimisticDirectTurn, enqueueOptimisticDirectTurn, failOptimisticDirectTurn,
+  formatSendFailureMessage, hasInFlightDirectClientId, prepareDirectSubmitPayload, removeOptimisticDirectTurn,
+  resolveIdempotentClientId, retryOptimisticDirectTurn,
+  type DirectChatTurn, type DirectComposerDraftSnapshot, type PendingRetryDraft,
+} from "./optimistic-chat.ts";
 import type { ActionResult } from "./usePiSettingsActions.ts";
 
 export { makeDirectSendKey };
-
-export interface DirectChatTurn {
-  readonly id: string;
-  readonly roleId: RoleId;
-  readonly chatLane?: ChatLane;
-  readonly messageId: MessageId | null;
-  readonly prompt: string;
-  readonly importedFileNames?: readonly string[];
-  readonly importedFiles?: readonly ImportedFileRef[];
-  readonly reply: string | null;
-  readonly errorText?: string | null;
-  readonly isError?: boolean;
-  readonly createdAt: number;
-  readonly pending: boolean;
-  readonly sawActive?: boolean;
-}
+export type { DirectChatTurn, DirectComposerDraftSnapshot };
 
 interface UsePhase3ActionsParams {
   readonly transport: ConsoleTransport | null;
@@ -70,8 +60,12 @@ export function usePhase3Actions({
   const [reflectBusy, setReflectBusy] = useState(false);
 
   const [directTurns, setDirectTurns] = useState<readonly DirectChatTurn[]>([]);
-  const [directSendingKeys, setDirectSendingKeys] = useState<ReadonlySet<string>>(() => new Set());
-  const directSendingRef = useRef<Set<string>>(new Set());
+  const directTurnsRef = useRef<readonly DirectChatTurn[]>(directTurns);
+  directTurnsRef.current = directTurns;
+  const directPendingRetryRef = useRef<Record<string, PendingRetryDraft>>({});
+  const [directSendingKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const transportRef = useRef<ConsoleTransport | null>(transport);
+  transportRef.current = transport;
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const speakTokenRef = useRef(0);
@@ -204,7 +198,12 @@ export function usePhase3Actions({
     }
   }, [p3, initialized, refreshVoiceConfig, refreshEvolutionEffects, refreshRoutines, refreshExtChannels]);
 
-  useEffect(() => () => { stopAudio(false); }, [stopAudio]);
+  useEffect(() => () => {
+    stopAudio(false);
+    for (const t of directTurnsRef.current) {
+      if (t.draftSnapshot?.pendingImages.length) revokePendingImageUrls(t.draftSnapshot.pendingImages);
+    }
+  }, [stopAudio]);
 
   // Converge pending directTurns once snapshot/replies/results/streams settle.
   useEffect(() => {
@@ -486,105 +485,161 @@ export function usePhase3Actions({
     }
   }, [p3, reflectBusy, setData, syncSelectionDefaults, showToast, handleApiError, refreshEvolutionEffects]);
 
-  const sendDirectRoleMessage = useCallback(async (
+  const dispatchDirectTurn = useCallback(async (
+    turn: DirectChatTurn,
+    onAutoRestoreDraft?: (draft: DirectComposerDraftSnapshot) => boolean,
+  ): Promise<boolean> => {
+    const activeTransport = transportRef.current;
+    const submitFn = activeTransport?.submitMessageFast ?? activeTransport?.submitMessage;
+    if (!activeTransport || !submitFn || !turn.clientId) return false;
+    const clientId = turn.clientId;
+    const sendKey = makeDirectSendKey(turn.roleId, turn.chatLane);
+    try {
+      const res = await submitFn({
+        clientId,
+        content: turn.prompt,
+        ...(turn.chatLane ? { chatLane: turn.chatLane } : { targetRoleId: turn.roleId }),
+        ...(turn.importedFiles && turn.importedFiles.length > 0 ? { importedFiles: turn.importedFiles } : {}),
+      });
+      if (turn.draftSnapshot?.pendingImages.length) {
+        revokePendingImageUrls(turn.draftSnapshot.pendingImages);
+      }
+      directTurnsRef.current = confirmOptimisticDirectTurn(directTurnsRef.current, clientId, res.receipt.id);
+      setDirectTurns(directTurnsRef.current);
+      setData(res.projection);
+      syncSelectionDefaults(res.projection);
+      return true;
+    } catch (err) {
+      const { message: errMsg, needsRefresh } = formatSendFailureMessage(err);
+      const restored = Boolean(turn.draftSnapshot && onAutoRestoreDraft?.(turn.draftSnapshot));
+      if (restored) {
+        const res = removeOptimisticDirectTurn(directTurnsRef.current, clientId);
+        directTurnsRef.current = res.turns;
+        setDirectTurns(res.turns);
+        if (turn.draftKey) directPendingRetryRef.current[sendKey] = { key: turn.draftKey, clientId };
+        showToast(
+          isConsoleApiError(err)
+            ? `${errMsg} 已为你保留原话和附件，可直接重试`
+            : "发送失败，已为你保留原话和附件，可直接重试",
+        );
+      } else {
+        directTurnsRef.current = failOptimisticDirectTurn(directTurnsRef.current, clientId, errMsg);
+        setDirectTurns(directTurnsRef.current);
+        showToast("发送失败，可在消息处点「重试」或「放回输入框」");
+      }
+      if (needsRefresh && transportRef.current) {
+        void transportRef.current.load()
+          .then(fresh => { setData(fresh); syncSelectionDefaults(fresh); })
+          .catch(() => {});
+      }
+      return false;
+    }
+  }, [setData, syncSelectionDefaults, showToast]);
+
+  const sendDirectRoleMessage = useCallback((
     roleId: RoleId,
     roleTitle: string,
     text: string,
     options?: {
       readonly importedFiles?: readonly ImportedFileRef[];
       readonly chatLane?: ChatLane;
+      readonly draftSnapshot?: DirectComposerDraftSnapshot;
+      readonly onAutoRestoreDraft?: (draft: DirectComposerDraftSnapshot) => boolean;
     },
   ): Promise<boolean> => {
-    const clean = text.trim();
-    const imports = options?.importedFiles ?? [];
+    const activeTransport = transportRef.current;
+    const prepared = prepareDirectSubmitPayload(text, options?.importedFiles);
+    if (!activeTransport || !prepared) return Promise.resolve(false);
+    const { content, imports, importNames } = prepared;
     const lane = options?.chatLane;
     const sendKey = makeDirectSendKey(roleId, lane);
-    if (!transport || (!clean && imports.length === 0) || directSendingRef.current.has(sendKey)) return false;
-    const imageCount = imports.filter(f => isImageUploadFile({ name: f.name, type: f.mediaType })).length;
-    const videoCount = imports.filter(f => isVideoUploadFile({ name: f.name, type: f.mediaType })).length;
-    const content = clean || resolveAttachmentFallbackPrompt({ imageCount, videoCount, fileCount: imports.length - imageCount - videoCount });
-    const importNames = imports.map(f => f.name);
-    directSendingRef.current.add(sendKey);
-    setDirectSendingKeys(new Set(directSendingRef.current));
-    const localId = `direct-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    try {
-      if (transport.mode === "demo" || !transport.submitMessage) {
-        const reply = lane === "brain"
-          ? `总控大脑已收到你的直接指令：「${content.slice(0, 48)}${content.length > 48 ? "…" : ""}」。我已结合全局项目与各小组状态完成梳理，如需立项或跨组调度随时告诉我。`
-          : `收到，我是「${roleTitle}」。关于「${content.slice(0, 48)}${content.length > 48 ? "…" : ""}」，我已记下并结合手头职责优先核对，有进展会第一时间同步在这里。`;
-        setDirectTurns(prev => [
-          ...prev.slice(-49),
-          {
-            id: localId, roleId, ...(lane ? { chatLane: lane } : {}), messageId: null, prompt: content,
-            ...(importNames.length > 0 ? { importedFileNames: importNames, importedFiles: imports } : {}),
-            reply, createdAt: Date.now(), pending: false,
-          },
-        ]);
-        showToast(lane === "brain" ? "已发送给总控大脑" : `已向「${roleTitle}」发送直聊消息`);
-        return true;
-      }
-      const res = await transport.submitMessage({
-        clientId: makeClientId(),
-        content,
-        ...(lane ? { chatLane: lane } : { targetRoleId: roleId }),
-        ...(imports.length > 0 ? { importedFiles: imports } : {}),
+    const draftKey = buildChatDraftKey({
+      text: content,
+      quotedDraft: options?.draftSnapshot?.quotedDraft ?? null,
+      importedFiles: imports,
+      targetRoleId: lane ? null : roleId,
+      chatLane: lane ?? null,
+    });
+    const clientId = resolveIdempotentClientId(directPendingRetryRef.current[sendKey] ?? null, draftKey, makeClientId);
+    if (hasInFlightDirectClientId(directTurnsRef.current, clientId)) return Promise.resolve(false);
+    delete directPendingRetryRef.current[sendKey];
+
+    if (activeTransport.mode === "demo" || (!activeTransport.submitMessageFast && !activeTransport.submitMessage)) {
+      const reply = lane === "brain"
+        ? `总控大脑已收到你的直接指令：「${content.slice(0, 48)}${content.length > 48 ? "…" : ""}」。我已结合全局项目与各小组状态完成梳理，如需立项或跨组调度随时告诉我。`
+        : `收到，我是「${roleTitle}」。关于「${content.slice(0, 48)}${content.length > 48 ? "…" : ""}」，我已记下并结合手头职责优先核对，有进展会第一时间同步在这里。`;
+      if (options?.draftSnapshot?.pendingImages.length) revokePendingImageUrls(options.draftSnapshot.pendingImages);
+      directTurnsRef.current = enqueueOptimisticDirectTurn(directTurnsRef.current, {
+        id: `direct-client-${clientId}`, clientId, roleId, ...(lane ? { chatLane: lane } : {}),
+        messageId: null, prompt: content,
+        ...(importNames.length > 0 ? { importedFileNames: importNames, importedFiles: imports } : {}),
+        reply, sendStatus: "confirmed", createdAt: Date.now(), pending: false,
       });
-      setData(res.projection);
-      syncSelectionDefaults(res.projection);
-      setDirectTurns(prev => [
-        ...prev.slice(-49),
-        {
-          id: localId, roleId, ...(lane ? { chatLane: lane } : {}), messageId: res.receipt.id, prompt: content,
-          ...(importNames.length > 0 ? { importedFileNames: importNames, importedFiles: imports } : {}),
-          reply: null, createdAt: Date.now(), pending: true,
-        },
-      ]);
-      return true;
-    } catch (err) {
-      await handleApiError(err);
-      return false;
-    } finally {
-      directSendingRef.current.delete(sendKey);
-      setDirectSendingKeys(new Set(directSendingRef.current));
+      setDirectTurns(directTurnsRef.current);
+      showToast(lane === "brain" ? "已发送给总控大脑" : `已向「${roleTitle}」发送直聊消息`);
+      return Promise.resolve(true);
     }
-  }, [transport, setData, syncSelectionDefaults, showToast, handleApiError]);
+
+    const turn: DirectChatTurn = {
+      id: `direct-client-${clientId}`, clientId, roleId, ...(lane ? { chatLane: lane } : {}),
+      messageId: null, prompt: content,
+      ...(importNames.length > 0 ? { importedFileNames: importNames, importedFiles: imports } : {}),
+      reply: null, sendStatus: "sending", sendErrorText: null, draftKey,
+      ...(options?.draftSnapshot ? { draftSnapshot: options.draftSnapshot } : {}),
+      createdAt: Date.now(), pending: true,
+    };
+    directTurnsRef.current = enqueueOptimisticDirectTurn(directTurnsRef.current, turn);
+    setDirectTurns(directTurnsRef.current);
+    return dispatchDirectTurn(turn, options?.onAutoRestoreDraft);
+  }, [dispatchDirectTurn, showToast]);
+
+  const retryDirectMessage = useCallback(async (clientId: string): Promise<boolean> => {
+    const res = retryOptimisticDirectTurn(directTurnsRef.current, clientId);
+    if (!res.target) return false;
+    directTurnsRef.current = res.turns;
+    setDirectTurns(res.turns);
+    return dispatchDirectTurn(res.target);
+  }, [dispatchDirectTurn]);
+
+  const restoreDirectMessage = useCallback((
+    clientId: string,
+    onRestore: (draft: DirectComposerDraftSnapshot) => void,
+  ) => {
+    const res = removeOptimisticDirectTurn(directTurnsRef.current, clientId);
+    if (!res.removed) return;
+    directTurnsRef.current = res.turns;
+    setDirectTurns(res.turns);
+    const sendKey = makeDirectSendKey(res.removed.roleId, res.removed.chatLane);
+    if (res.removed.draftKey && res.removed.clientId) {
+      directPendingRetryRef.current[sendKey] = { key: res.removed.draftKey, clientId: res.removed.clientId };
+    }
+    onRestore(res.removed.draftSnapshot ?? {
+      rawText: res.removed.prompt, quotedDraft: null, pendingDocs: [], pendingImages: [],
+    });
+  }, []);
+
+  const dismissDirectMessage = useCallback((clientId: string) => {
+    const res = removeOptimisticDirectTurn(directTurnsRef.current, clientId);
+    if (!res.removed) return;
+    directTurnsRef.current = res.turns;
+    setDirectTurns(res.turns);
+    if (res.removed.draftSnapshot?.pendingImages.length) {
+      revokePendingImageUrls(res.removed.draftSnapshot.pendingImages);
+    }
+    const sendKey = makeDirectSendKey(res.removed.roleId, res.removed.chatLane);
+    if (directPendingRetryRef.current[sendKey]?.clientId === clientId) {
+      delete directPendingRetryRef.current[sendKey];
+    }
+  }, []);
 
   return {
-    routines,
-    routineBusyKey,
-    refreshRoutines,
-    saveRoutine,
-    toggleRoutine,
-    removeRoutine,
-    runRoutineNow,
-    voiceConfig,
-    voiceBusyKey,
-    speakingId,
-    refreshVoiceConfig,
-    saveVoiceConfig,
-    speakText,
-    stopAudio,
-    transcribeAudio,
-    extChannels,
-    channelBusyKey,
-    refreshExtChannels,
-    saveExtChannel,
-    removeExtChannel,
-    testExtChannel,
-    sendExtChannelMessage,
-    vaultEntries,
-    vaultBusyKey,
-    refreshVaultEntries,
-    saveVaultEntry,
-    removeVaultEntry,
-    testVaultEntry,
-    evolutionEffects,
-    reflectBusy,
-    refreshEvolutionEffects,
-    runEvolutionReflect,
-    directTurns,
-    directSendingKeys,
-    sendDirectRoleMessage,
+    routines, routineBusyKey, refreshRoutines, saveRoutine, toggleRoutine, removeRoutine, runRoutineNow,
+    voiceConfig, voiceBusyKey, speakingId, refreshVoiceConfig, saveVoiceConfig, speakText, stopAudio, transcribeAudio,
+    extChannels, channelBusyKey, refreshExtChannels, saveExtChannel, removeExtChannel, testExtChannel, sendExtChannelMessage,
+    vaultEntries, vaultBusyKey, refreshVaultEntries, saveVaultEntry, removeVaultEntry, testVaultEntry,
+    evolutionEffects, reflectBusy, refreshEvolutionEffects, runEvolutionReflect,
+    directTurns, directSendingKeys, sendDirectRoleMessage,
+    retryDirectMessage, restoreDirectMessage, dismissDirectMessage,
   };
 }
 

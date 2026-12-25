@@ -232,6 +232,7 @@ export function buildHostChatTimeline(params: {
       chat.push({
         id: msg.id,
         messageId: msg.id,
+        ...(msg.clientId ? { clientId: msg.clientId } : {}),
         role: "user",
         time: formatMessageClock(msg.createdAt),
         createdAt: msg.createdAt,

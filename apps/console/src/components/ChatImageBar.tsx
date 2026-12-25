@@ -37,6 +37,10 @@ function safeRevokeObjectUrl(url: string): void {
   }
 }
 
+export function revokePendingImageUrls(items: readonly PendingChatImage[]): void {
+  for (const img of items) safeRevokeObjectUrl(img.previewUrl);
+}
+
 export function validateChatAttachmentFile(file: File): string | null {
   if (file.size === 0) {
     const label = file.name?.trim() || "未命名文件";
@@ -231,6 +235,18 @@ export function useChatImageUpload(deps: {
     });
   }, []);
 
+  const detachImagesForSend = useCallback((): readonly PendingChatImage[] => {
+    const current = imagesRef.current;
+    imagesRef.current = [];
+    setImages([]);
+    return current;
+  }, []);
+
+  const restoreImages = useCallback((items: readonly PendingChatImage[]) => {
+    if (items.length === 0) return;
+    appendVisualItems(items);
+  }, [appendVisualItems]);
+
   const handlePaste = useCallback((e: ClipboardEvent<HTMLTextAreaElement>) => {
     const files: File[] = [];
     const items = e.clipboardData?.items;
@@ -282,6 +298,8 @@ export function useChatImageUpload(deps: {
     detachImage,
     removeImage,
     clearImages,
+    detachImagesForSend,
+    restoreImages,
     handlePaste,
     handleDragOver,
     handleDragLeave,

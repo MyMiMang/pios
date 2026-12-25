@@ -368,8 +368,12 @@ export function App() {
                         onOwnerResolveIncident={app.coordination.ownerResolveIncident}
                         channels={app.executiveChannels} frontModel={effectiveFrontRoute} prompts={app.piSettings.prompts}
                         replyMissionId={app.replyMissionId} importBusyKey={app.toolsAdmin.busyKey}
+                        optimisticEntries={app.optimisticChat.entries}
+                        onRetryOptimistic={id => void app.optimisticChat.retryMessage(id)}
+                        onRestoreOptimistic={app.optimisticChat.restoreMessage}
+                        onDismissOptimistic={app.optimisticChat.dismissMessage}
                         onSelectExecutiveModel={handleSelectFrontModel}
-                        onSend={(text, artifactIds, importedFiles) => app.submitChat(text, artifactIds, importedFiles)}
+                        onSend={app.submitChat}
                         onImportLocalFile={app.toolsAdmin.importLocalFile} onRemoveImport={app.toolsAdmin.removeImportFile}
                         onPreviewImport={handleOpenImportSplit} onTurnTopic={() => void app.turnTopic()}
                         onPauseMission={id => void app.pauseMission(id)} onResumeMission={id => void app.resumeMission(id)}

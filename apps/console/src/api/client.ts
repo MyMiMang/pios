@@ -7,6 +7,7 @@ import type {
   RuntimeView, SettingsChange, StreamPage, ToolPolicy, ToolSwitches, WorkerScene,
 } from "@pios/contracts";
 import { connect } from "../handshake.ts";
+import { createFastMessageSubmitter } from "./client-optimistic.ts";
 import { createHostCoordination } from "./coordination-client.ts";
 import { emptyHostSnapshot, projectHostSnapshot } from "./host-projection.ts";
 import { createHostHindsight } from "./host-hindsight.ts";
@@ -410,6 +411,11 @@ export function createHostTransport(
       const projection = await syncAll();
       return { projection, receipt };
     },
+    submitMessageFast: createFastMessageSubmitter({
+      submitBusiness: (message, ctx) => callBusiness({ kind: "message.submit", message }, ctx),
+      getSnapshot: () => snapshot, setSnapshot: next => { snapshot = next; },
+      buildProjection, triggerBackgroundSync: () => syncAll(),
+    }),
     async dispatch(command: CompanyCommand) {
       const ctx: CommandErrorContext = command.kind === "decision.respond"
         ? "approval"
@@ -528,9 +534,7 @@ export function createHostTransport(
       syncAll,
       setRuleBook: next => { ruleBook = next; },
     }),
-    async hireSpecialist(_input: HireInput) {
-      return { projection: buildProjection(), newRoleId: snapshot.executive.id };
-    },
+    async hireSpecialist(_input: HireInput) { return { projection: buildProjection(), newRoleId: snapshot.executive.id }; },
     async swapRoleModel(_roleId: RoleId, _model: ModelPick) { return buildProjection(); },
     async setTakeover(_roleId: RoleId, _next: TakeoverState) { return buildProjection(); },
     async updateBrowserScene(_roleId: RoleId) { return buildProjection(); },

@@ -1,0 +1,440 @@
+import { memo, useCallback, useMemo, type MouseEvent as ReactMouseEvent } from "react";
+import type { ApprovalId, ArtifactId, DepartmentView, MissionId, ModelPick, RoleId, RunId } from "@pios/contracts";
+import type { ChannelOption } from "../api/catalog.ts";
+import { formatMessageClock, formatMessageFullTime } from "../api/context-menu.ts";
+import { findMissionDepartment, findMissionInProjection } from "../api/mission-artifacts.ts";
+import { buildMissionSupervisionSummary } from "../api/supervision-format.ts";
+import type { TeamProvisionDraft } from "../api/team-templates.ts";
+import type {
+  ApprovalDisplay, ChatItem, ConsoleProjection, ToolTraceEntry, UnresolvedEffectItem,
+} from "../api/types.ts";
+import { resolveChatItemStableKey } from "../state/optimistic-chat.ts";
+import {
+  ChatErrorBubble, ChatSupplementNotice, InlineConfirmCard, ModelReceiptBar, ThinkingIndicator, UnresolvedEffectCard,
+} from "./ChatCards.tsx";
+import { MessageFooterBar, UserMessageBubble } from "./ChatMessageQuote.tsx";
+import { ChatMissionProgressCard } from "./ChatMissionProgressCard.tsx";
+import { VolumeIcon } from "./Icons.tsx";
+import { MarkdownText } from "./MarkdownText.tsx";
+import { PixelCatAvatar } from "./PixelCatAvatar.tsx";
+import { ToolTraceBlock } from "./ToolTraceBlock.tsx";
+
+const EMPTY_TRACES: readonly ToolTraceEntry[] = [];
+const EMPTY_UNRESOLVED: readonly UnresolvedEffectItem[] = [];
+
+interface ChatUserRowProps {
+  readonly item: ChatItem;
+  readonly onCopyText: (text: string) => Promise<boolean>;
+  readonly onQuoteText: (author: string, text: string) => void;
+  readonly onContextMenuText: (e: ReactMouseEvent, author: string, text: string) => void;
+  readonly onRetryOptimistic?: ((clientId: string) => void) | undefined;
+  readonly onRestoreOptimistic?: ((clientId: string) => void) | undefined;
+  readonly onDismissOptimistic?: ((clientId: string) => void) | undefined;
+}
+
+export const ChatUserRow = memo(function ChatUserRow({
+  item,
+  onCopyText,
+  onQuoteText,
+  onContextMenuText,
+  onRetryOptimistic,
+  onRestoreOptimistic,
+  onDismissOptimistic,
+}: ChatUserRowProps) {
+  const timeLabel = item.createdAt ? formatMessageClock(item.createdAt) : item.time;
+  const fullTimeTitle = item.createdAt ? formatMessageFullTime(item.createdAt) : item.time;
+  const handleCopy = useCallback(() => onCopyText(item.text), [onCopyText, item.text]);
+  const handleQuote = useCallback(() => onQuoteText("我", item.text), [onQuoteText, item.text]);
+  const handleContextMenu = useCallback(
+    (e: ReactMouseEvent) => onContextMenuText(e, "我", item.text),
+    [onContextMenuText, item.text],
+  );
+  const clientId = item.clientId;
+  const handleRetry = useCallback(() => {
+    if (clientId) onRetryOptimistic?.(clientId);
+  }, [clientId, onRetryOptimistic]);
+  const handleRestore = useCallback(() => {
+    if (clientId) onRestoreOptimistic?.(clientId);
+  }, [clientId, onRestoreOptimistic]);
+  const handleDismiss = useCallback(() => {
+    if (clientId) onDismissOptimistic?.(clientId);
+  }, [clientId, onDismissOptimistic]);
+
+  return (
+    <UserMessageBubble
+      text={item.text}
+      timeLabel={timeLabel}
+      fullTimeTitle={fullTimeTitle}
+      importedFiles={item.importedFiles}
+      importedFileNames={item.importedFileNames}
+      artifactNames={item.files}
+      sendStatus={item.sendStatus}
+      sendErrorText={item.sendErrorText}
+      onCopy={handleCopy}
+      onQuote={handleQuote}
+      onContextMenu={handleContextMenu}
+      onRetry={clientId && onRetryOptimistic ? handleRetry : undefined}
+      onRestore={clientId && onRestoreOptimistic ? handleRestore : undefined}
+      onDismiss={clientId && onDismissOptimistic ? handleDismiss : undefined}
+    />
+  );
+});
+
+interface ChatGmRowProps {
+  readonly item: ChatItem;
+  readonly isDemo: boolean;
+  readonly data: ConsoleProjection;
+  readonly channels: readonly ChannelOption[];
+  readonly gmRoute: ModelPick;
+  readonly roleNames: ReadonlyMap<RoleId, string>;
+  readonly itemTraces: readonly ToolTraceEntry[];
+  readonly missionUnresolved: readonly UnresolvedEffectItem[];
+  readonly approval: ApprovalDisplay | null;
+  readonly hasRunning: boolean;
+  readonly voiceTtsEnabled: boolean;
+  readonly isSpeaking: boolean;
+  readonly speakBusy: boolean;
+  readonly onSpeakText: (text: string, id: string) => void;
+  readonly onCopyText: (text: string) => Promise<boolean>;
+  readonly onQuoteText: (author: string, text: string) => void;
+  readonly onContextMenuText: (e: ReactMouseEvent, author: string, text: string) => void;
+  readonly onOpenTeamPlan?: ((draft: TeamProvisionDraft) => void) | undefined;
+  readonly onPeekSpecialist: (roleId: RoleId) => void;
+  readonly onGoFiles: (missionId?: MissionId, artifactId?: ArtifactId | null) => void;
+  readonly onPauseMission: (id: MissionId) => void;
+  readonly onResumeMission: (id: MissionId) => void;
+  readonly onCancelMission: (id: MissionId) => void;
+  readonly onRestoreMission?: ((id: MissionId) => void) | undefined;
+  readonly onSetReplyMission: (id: MissionId | null) => void;
+  readonly onConfirmEffects: (missionId: MissionId, runId: RunId, expectedEpoch: number, note: string) => void;
+  readonly onRespondApproval: (id: ApprovalId, approve: boolean, answer?: string) => void;
+}
+
+const ChatGmRow = memo(function ChatGmRow({
+  item,
+  isDemo,
+  data,
+  channels,
+  gmRoute,
+  roleNames,
+  itemTraces,
+  missionUnresolved,
+  approval,
+  hasRunning,
+  voiceTtsEnabled,
+  isSpeaking,
+  speakBusy,
+  onSpeakText,
+  onCopyText,
+  onQuoteText,
+  onContextMenuText,
+  onOpenTeamPlan,
+  onPeekSpecialist,
+  onGoFiles,
+  onPauseMission,
+  onResumeMission,
+  onCancelMission,
+  onRestoreMission,
+  onSetReplyMission,
+  onConfirmEffects,
+  onRespondApproval,
+}: ChatGmRowProps) {
+  const timeLabel = item.createdAt ? formatMessageClock(item.createdAt) : item.time;
+  const fullTimeTitle = item.createdAt ? formatMessageFullTime(item.createdAt) : item.time;
+  const mission = item.missionId ? findMissionInProjection(data, item.missionId) : null;
+  const dept = mission ? findMissionDepartment(data, mission) : null;
+  const note = mission ? data.missionNotes[mission.id] : undefined;
+  const hasUnresolved = missionUnresolved.length > 0;
+  const missionTree = mission
+    ? (data.missionTrees[mission.id] ?? data.completedMissionTrees?.[mission.id])
+    : undefined;
+  const supervision = missionTree ? buildMissionSupervisionSummary(missionTree, roleNames) : null;
+  const authorLabel = item.chatLane === "brain" ? "总控大脑" : "派司";
+
+  const handleOpenCreatedDepartment = useCallback(
+    (d: DepartmentView) => onPeekSpecialist(d.head.id),
+    [onPeekSpecialist],
+  );
+
+  return (
+    <div className="msg-gm" data-chat-item={item.id} data-chat-lane={item.chatLane}>
+      <PixelCatAvatar variant="pios" size="md" thinking={Boolean(item.isPending)} />
+      <div className="msg-gm-body">
+        {item.chatLane === "brain" && (
+          <div className="chat-lane-row">
+            <span className="chat-lane-badge" data-lane-badge="brain">
+              <span className="chat-lane-dot" aria-hidden="true" />
+              总控大脑
+            </span>
+          </div>
+        )}
+        {itemTraces.length > 0 && <ToolTraceBlock traces={itemTraces} />}
+        {item.isPending ? (
+          <ThinkingIndicator />
+        ) : item.isError ? (
+          <ChatErrorBubble
+            text={item.text}
+            failureKey={item.failureKey}
+            diagnosticSummary={item.diagnosticSummary}
+            gmModelLabel={item.gmModelLabel}
+            time={item.time}
+          />
+        ) : (
+          <div
+            className="msg-gm-prose"
+            onContextMenu={e => onContextMenuText(e, authorLabel, item.text)}
+          >
+            <MarkdownText
+              text={item.text}
+              onOpenTeamPlan={onOpenTeamPlan}
+              teamPlanChannels={channels}
+              teamPlanFallbackModel={gmRoute}
+              teamPlanDepartments={data.snapshot.departments}
+              onOpenCreatedDepartment={handleOpenCreatedDepartment}
+            />
+          </div>
+        )}
+
+        {mission && (
+          <ChatMissionProgressCard
+            isDemo={isDemo}
+            mission={mission}
+            dept={dept}
+            note={note}
+            supervision={supervision}
+            hasUnresolved={hasUnresolved}
+            channels={channels}
+            fallbackModelLabel={item.gmModelLabel}
+            fallbackTime={item.time}
+            onPeekSpecialist={onPeekSpecialist}
+            onGoFiles={onGoFiles}
+            onPauseMission={onPauseMission}
+            onResumeMission={onResumeMission}
+            hasRunning={hasRunning}
+            onCancelMission={onCancelMission}
+            onRestoreMission={onRestoreMission}
+            onSetReplyMission={onSetReplyMission}
+          />
+        )}
+
+        {missionUnresolved.map(u => (
+          <UnresolvedEffectCard key={u.runId} item={u} onConfirm={onConfirmEffects} />
+        ))}
+
+        {approval && <InlineConfirmCard approval={approval} onRespond={onRespondApproval} />}
+
+        {!item.isPending && (
+          <MessageFooterBar
+            align="left"
+            timeLabel={timeLabel}
+            fullTimeTitle={fullTimeTitle}
+            copyText={item.isError ? "" : item.text}
+            canQuote={!item.isError}
+            onCopy={() => onCopyText(item.text)}
+            onQuote={() => onQuoteText(authorLabel, item.text)}
+            extra={(
+              <>
+                {voiceTtsEnabled && !item.isError && item.text.trim() && (
+                  <button
+                    type="button"
+                    className={`msg-speak-btn${isSpeaking ? " is-speaking" : ""}`}
+                    data-speak-msg={item.id}
+                    disabled={!isSpeaking && speakBusy}
+                    onClick={() => onSpeakText(item.text, item.id)}
+                  >
+                    <VolumeIcon />
+                    <span>{isSpeaking ? "停止" : "朗读"}</span>
+                  </button>
+                )}
+                {!item.receipt && !mission && item.gmModelLabel && (
+                  <span className="msg-footer-model-tag">{item.gmModelLabel}</span>
+                )}
+              </>
+            )}
+          />
+        )}
+        {item.receipt && <ModelReceiptBar receipt={item.receipt} time="" />}
+      </div>
+    </div>
+  );
+});
+
+export interface ChatMessageListProps {
+  readonly items: readonly ChatItem[];
+  readonly streamedMessageIds: ReadonlySet<string>;
+  readonly isDemo: boolean;
+  readonly data: ConsoleProjection;
+  readonly channels: readonly ChannelOption[];
+  readonly gmRoute: ModelPick;
+  readonly execRoleId: RoleId;
+  readonly roleNames: ReadonlyMap<RoleId, string>;
+  readonly toolTraces: readonly ToolTraceEntry[];
+  readonly voiceTtsEnabled: boolean;
+  readonly speakingId: string | null;
+  readonly voiceBusyKey: string | null;
+  readonly onSpeakText: (text: string, id: string) => void;
+  readonly onCopyText: (text: string) => Promise<boolean>;
+  readonly onQuoteText: (author: string, text: string) => void;
+  readonly onContextMenuText: (e: ReactMouseEvent, author: string, text: string) => void;
+  readonly onRetryOptimistic?: ((clientId: string) => void) | undefined;
+  readonly onRestoreOptimistic?: ((clientId: string) => void) | undefined;
+  readonly onDismissOptimistic?: ((clientId: string) => void) | undefined;
+  readonly onOpenTeamPlan?: ((draft: TeamProvisionDraft) => void) | undefined;
+  readonly onPeekSpecialist: (roleId: RoleId) => void;
+  readonly onGoFiles: (missionId?: MissionId, artifactId?: ArtifactId | null) => void;
+  readonly onPauseMission: (id: MissionId) => void;
+  readonly onResumeMission: (id: MissionId) => void;
+  readonly onCancelMission: (id: MissionId) => void;
+  readonly onRestoreMission?: ((id: MissionId) => void) | undefined;
+  readonly onSetReplyMission: (id: MissionId | null) => void;
+  readonly onConfirmEffects: (missionId: MissionId, runId: RunId, expectedEpoch: number, note: string) => void;
+  readonly onRespondApproval: (id: ApprovalId, approve: boolean, answer?: string) => void;
+}
+
+export const ChatMessageList = memo(function ChatMessageList({
+  items,
+  streamedMessageIds,
+  isDemo,
+  data,
+  channels,
+  gmRoute,
+  execRoleId,
+  roleNames,
+  toolTraces,
+  voiceTtsEnabled,
+  speakingId,
+  voiceBusyKey,
+  onSpeakText,
+  onCopyText,
+  onQuoteText,
+  onContextMenuText,
+  onRetryOptimistic,
+  onRestoreOptimistic,
+  onDismissOptimistic,
+  onOpenTeamPlan,
+  onPeekSpecialist,
+  onGoFiles,
+  onPauseMission,
+  onResumeMission,
+  onCancelMission,
+  onRestoreMission,
+  onSetReplyMission,
+  onConfirmEffects,
+  onRespondApproval,
+}: ChatMessageListProps) {
+  const tracesByMsgId = useMemo(() => {
+    const map = new Map<string, ToolTraceEntry[]>();
+    for (const t of toolTraces) {
+      if (!t.messageId || t.roleId !== execRoleId) continue;
+      const list = map.get(t.messageId);
+      if (list) list.push(t);
+      else map.set(t.messageId, [t]);
+    }
+    return map;
+  }, [toolTraces, execRoleId]);
+
+  const unresolvedByMissionId = useMemo(() => {
+    const map = new Map<MissionId, UnresolvedEffectItem[]>();
+    for (const u of data.unresolvedEffects) {
+      const list = map.get(u.missionId);
+      if (list) list.push(u);
+      else map.set(u.missionId, [u]);
+    }
+    return map;
+  }, [data.unresolvedEffects]);
+
+  const approvalById = useMemo(() => {
+    const map = new Map<ApprovalId, ApprovalDisplay>();
+    for (const a of data.approvals) {
+      if (a.state !== "cancelled") map.set(a.id, a);
+    }
+    return map;
+  }, [data.approvals]);
+
+  const runningMissionIds = useMemo(() => {
+    const set = new Set<MissionId>();
+    for (const r of data.snapshot.running) {
+      if (r.missionId && r.state === "running") set.add(r.missionId);
+    }
+    return set;
+  }, [data.snapshot.running]);
+
+  return (
+    <>
+      {items.map(item => {
+        if (item.isPending && item.messageId && streamedMessageIds.has(item.messageId)) {
+          return null;
+        }
+        const stableKey = resolveChatItemStableKey(item);
+        if (item.role === "divider") {
+          return <div key={stableKey} className="topic-divider"><span>{item.text}</span></div>;
+        }
+        if (item.role === "user") {
+          return (
+            <ChatUserRow
+              key={stableKey}
+              item={item}
+              onCopyText={onCopyText}
+              onQuoteText={onQuoteText}
+              onContextMenuText={onContextMenuText}
+              onRetryOptimistic={onRetryOptimistic}
+              onRestoreOptimistic={onRestoreOptimistic}
+              onDismissOptimistic={onDismissOptimistic}
+            />
+          );
+        }
+        if (item.isSystemNotice) {
+          const timeLabel = item.createdAt ? formatMessageClock(item.createdAt) : item.time;
+          const fullTimeTitle = item.createdAt ? formatMessageFullTime(item.createdAt) : item.time;
+          return (
+            <ChatSupplementNotice
+              key={stableKey}
+              text={item.text}
+              timeLabel={timeLabel}
+              fullTimeTitle={fullTimeTitle}
+              messageId={item.messageId}
+              missionId={item.supplementMissionId}
+            />
+          );
+        }
+        const itemTraces = item.messageId ? (tracesByMsgId.get(item.messageId) ?? EMPTY_TRACES) : EMPTY_TRACES;
+        const missionUnresolved = item.missionId
+          ? (unresolvedByMissionId.get(item.missionId) ?? EMPTY_UNRESOLVED)
+          : EMPTY_UNRESOLVED;
+        const approval = item.approvalId ? (approvalById.get(item.approvalId) ?? null) : null;
+        return (
+          <ChatGmRow
+            key={stableKey}
+            item={item}
+            isDemo={isDemo}
+            data={data}
+            channels={channels}
+            gmRoute={gmRoute}
+            roleNames={roleNames}
+            itemTraces={itemTraces}
+            missionUnresolved={missionUnresolved}
+            approval={approval}
+            hasRunning={Boolean(item.missionId && runningMissionIds.has(item.missionId))}
+            voiceTtsEnabled={voiceTtsEnabled}
+            isSpeaking={speakingId === item.id}
+            speakBusy={voiceBusyKey === `speak:${item.id}`}
+            onSpeakText={onSpeakText}
+            onCopyText={onCopyText}
+            onQuoteText={onQuoteText}
+            onContextMenuText={onContextMenuText}
+            onOpenTeamPlan={onOpenTeamPlan}
+            onPeekSpecialist={onPeekSpecialist}
+            onGoFiles={onGoFiles}
+            onPauseMission={onPauseMission}
+            onResumeMission={onResumeMission}
+            onCancelMission={onCancelMission}
+            onRestoreMission={onRestoreMission}
+            onSetReplyMission={onSetReplyMission}
+            onConfirmEffects={onConfirmEffects}
+            onRespondApproval={onRespondApproval}
+          />
+        );
+      })}
+    </>
+  );
+});

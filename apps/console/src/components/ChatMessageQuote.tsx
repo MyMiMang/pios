@@ -1,6 +1,7 @@
-import { lazy, Suspense, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { lazy, memo, Suspense, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import type { ImportedFileRef } from "@pios/contracts";
 import type { QuotedMessageDraft } from "../api/context-menu.ts";
+import type { OptimisticSendStatus } from "../api/types.ts";
 
 const ChatAttachmentGallery = lazy(() =>
   import("./ChatAttachmentGallery.tsx").then(m => ({ default: m.ChatAttachmentGallery })),
@@ -177,12 +178,17 @@ interface UserMessageBubbleProps {
   readonly importedFileNames?: readonly string[] | undefined;
   readonly artifactNames?: readonly string[] | undefined;
   readonly canQuote?: boolean | undefined;
+  readonly sendStatus?: OptimisticSendStatus | undefined;
+  readonly sendErrorText?: string | undefined;
   readonly onCopy: () => Promise<boolean> | boolean | void;
   readonly onQuote: () => void;
   readonly onContextMenu: (e: ReactMouseEvent) => void;
+  readonly onRetry?: (() => void) | undefined;
+  readonly onRestore?: (() => void) | undefined;
+  readonly onDismiss?: (() => void) | undefined;
 }
 
-export function UserMessageBubble({
+export const UserMessageBubble = memo(function UserMessageBubble({
   text,
   timeLabel,
   fullTimeTitle,
@@ -190,17 +196,33 @@ export function UserMessageBubble({
   importedFileNames,
   artifactNames,
   canQuote = true,
+  sendStatus,
+  sendErrorText,
   onCopy,
   onQuote,
   onContextMenu,
+  onRetry,
+  onRestore,
+  onDismiss,
 }: UserMessageBubbleProps) {
   const hasStructuredImports = Boolean(importedFiles && importedFiles.length > 0);
   const hasLegacyImports = !hasStructuredImports && Boolean(importedFileNames && importedFileNames.length > 0);
   const hasFiles = Boolean(artifactNames && artifactNames.length > 0);
+  const isSending = sendStatus === "sending";
+  const isFailed = sendStatus === "failed";
+  const statusExtra = isSending ? (
+    <span className="msg-send-status" data-send-indicator="sending" role="status">
+      <span className="msg-send-dot" aria-hidden="true" />
+      <span>发送中…</span>
+    </span>
+  ) : undefined;
   return (
-    <div className="msg-user-wrap">
+    <div className="msg-user-wrap" data-send-status={sendStatus}>
       <div className="msg-bubble-host is-user">
-        <div className="msg-user" onContextMenu={onContextMenu}>
+        <div
+          className={`msg-user${isSending ? " is-sending" : isFailed ? " is-failed" : ""}`}
+          onContextMenu={onContextMenu}
+        >
           <UserMessageContent text={text} />
           {hasStructuredImports && (
             <Suspense
@@ -229,16 +251,56 @@ export function UserMessageBubble({
             </div>
           )}
         </div>
+        {isFailed && (
+          <div className="msg-send-failed-bar" data-send-failed-bar="true" role="alert">
+            <span className="msg-send-failed-reason" title={sendErrorText || "发送失败"}>
+              {sendErrorText || "发送失败"}
+            </span>
+            <span className="msg-send-failed-actions">
+              {onRetry && (
+                <button
+                  type="button"
+                  className="msg-send-action-btn is-retry"
+                  data-send-action="retry"
+                  onClick={onRetry}
+                >
+                  重试
+                </button>
+              )}
+              {onRestore && (
+                <button
+                  type="button"
+                  className="msg-send-action-btn"
+                  data-send-action="restore"
+                  onClick={onRestore}
+                >
+                  放回输入框
+                </button>
+              )}
+              {onDismiss && (
+                <button
+                  type="button"
+                  className="msg-send-action-btn"
+                  data-send-action="dismiss"
+                  onClick={onDismiss}
+                >
+                  移除
+                </button>
+              )}
+            </span>
+          </div>
+        )}
         <MessageFooterBar
           align="right"
           timeLabel={timeLabel}
           fullTimeTitle={fullTimeTitle}
           copyText={text}
-          canQuote={canQuote}
+          canQuote={canQuote && !isFailed}
           onCopy={onCopy}
           onQuote={onQuote}
+          extra={statusExtra}
         />
       </div>
     </div>
   );
-}
+});

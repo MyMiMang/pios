@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type DragEvent, type MouseEvent as ReactMouseEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent as ReactMouseEvent } from "react";
 import type {
   ApprovalId, ArtifactId, ImportedFileRef, ImportedFileSummary, IncidentId, MissionId, ModelPick,
   PromptTemplateView, RoleId, RunId, TaskId, WorkProgress,
@@ -10,16 +10,20 @@ import {
 import { resolveAttachmentFallbackPrompt } from "../api/chat-format.ts";
 import { resolveExecutiveChatLaneState } from "../api/host-projection-chat.ts";
 import {
-  buildQuotedDraft, composeQuotedPrompt, copyPlainText, findAnchorHref, formatMessageClock,
-  formatMessageFullTime, getSelectionBeforeRightClick, shouldAllowNativeContextMenu,
+  buildQuotedDraft, composeQuotedPrompt, copyPlainText, findAnchorHref,
+  getSelectionBeforeRightClick, shouldAllowNativeContextMenu,
   type ContextMenuPoint, type MessageContextMenuRequest, type QuotedMessageDraft,
 } from "../api/context-menu.ts";
-import { findMissionDepartment, findMissionInProjection } from "../api/mission-artifacts.ts";
+import { findMissionInProjection } from "../api/mission-artifacts.ts";
 import {
   buildMissionSupervisionSummary, buildRoleNameMap, type FormattedIncident,
 } from "../api/supervision-format.ts";
 import type { TeamProvisionDraft } from "../api/team-templates.ts";
 import type { ConsoleProjection, StreamDraft, ToolTraceEntry } from "../api/types.ts";
+import {
+  mergeChatTimelineWithOptimistic, type ComposerDraftSnapshot, type OptimisticChatEntry,
+} from "../state/optimistic-chat.ts";
+import type { SubmitChatOptions } from "../state/useOptimisticChat.ts";
 import type { PermissionsActions } from "../state/usePermissionsActions.ts";
 import type { Phase3Actions } from "../state/usePhase3Actions.ts";
 import type { PiSessionActions } from "../state/usePiSessionActions.ts";
@@ -27,23 +31,18 @@ import { BackgroundWorkTray } from "./BackgroundWorkTray.tsx";
 import { BrowserTakeoverBanner, collectBrowserTakeoverAlerts } from "./BrowserTakeoverBanner.tsx";
 import { ChatApprovalInline } from "./ChatApprovalInline.tsx";
 import {
-  ChatDragOverlay, ChatErrorBubble, ChatSupplementNotice, ChatWelcomeEmpty, InlineConfirmCard,
-  ModelReceiptBar, StreamingReplyCard, ThinkingIndicator, UnresolvedEffectCard,
+  ChatDragOverlay, ChatWelcomeEmpty, InlineConfirmCard, StreamingReplyCard, UnresolvedEffectCard,
 } from "./ChatCards.tsx";
-import { ChatComposer } from "./ChatComposer.tsx";
+import { ChatComposer, type ChatComposerDraftBridge } from "./ChatComposer.tsx";
 import { countAttachmentsByCategory } from "./ChatImageBar.tsx";
-import { MessageFooterBar, UserMessageBubble } from "./ChatMessageQuote.tsx";
-import { ChatMissionProgressCard } from "./ChatMissionProgressCard.tsx";
-import { VolumeIcon } from "./Icons.tsx";
-import { MarkdownText } from "./MarkdownText.tsx";
-import { PixelCatAvatar } from "./PixelCatAvatar.tsx";
-import { ToolTraceBlock } from "./ToolTraceBlock.tsx";
+import { ChatMessageList } from "./ChatMessageList.tsx";
 
 const OwnerEscalationCardList = lazy(() =>
   import("./OwnerEscalationCard.tsx").then(m => ({ default: m.OwnerEscalationCardList })),
 );
 
 const EMPTY_DISMISSED: ReadonlySet<string> = new Set();
+const EMPTY_OPTIMISTIC: readonly OptimisticChatEntry[] = [];
 const NOOP_CANCEL = async () => {};
 const NOOP_DISMISS = () => {};
 const NOOP_ESCALATION = async () => false;
@@ -77,11 +76,16 @@ interface ChatViewProps {
   readonly prompts: readonly PromptTemplateView[];
   readonly replyMissionId: MissionId | null;
   readonly importBusyKey: string | null;
+  readonly optimisticEntries?: readonly OptimisticChatEntry[] | undefined;
+  readonly onRetryOptimistic?: ((clientId: string) => void) | undefined;
+  readonly onRestoreOptimistic?: ((clientId: string, onRestore: (draft: ComposerDraftSnapshot) => void) => void) | undefined;
+  readonly onDismissOptimistic?: ((clientId: string) => void) | undefined;
   readonly onSelectExecutiveModel: (next: ModelPick) => void;
   readonly onSend: (
     text: string,
     artifactIds: readonly ArtifactId[],
     importedFiles: readonly ImportedFileRef[],
+    options?: SubmitChatOptions,
   ) => Promise<boolean>;
   readonly onImportLocalFile: (file: File) => Promise<ImportedFileSummary | null>;
   readonly onRemoveImport: (id: string, name?: string) => Promise<boolean>;
@@ -116,6 +120,7 @@ export function ChatView({
   isDemo, onOpenDesktop, data, activeStreams, toolTraces = [], workProgress = [],
   dismissedWorkKeys, onCancelAsyncTask, onDismissWorkItem, onGoDepartments,
   piSession, phase3, channels, frontModel, prompts, replyMissionId, importBusyKey,
+  optimisticEntries = EMPTY_OPTIMISTIC, onRetryOptimistic, onRestoreOptimistic, onDismissOptimistic,
   onSelectExecutiveModel, onSend, onImportLocalFile, onRemoveImport, onPreviewImport,
   onTurnTopic, onPauseMission, onResumeMission, onCancelMission, onRestoreMission,
   onConfirmEffects, onRespondApproval, onPeekSpecialist, onGoFiles, onSetReplyMission,
@@ -124,13 +129,15 @@ export function ChatView({
   ownerEscalatedIncidents, escalationBusyId = null, onOwnerRetryTask, onOwnerResolveIncident,
   onMessageContextMenu,
 }: ChatViewProps) {
-  const [sending, setSending] = useState(false);
   const [viewDragOver, setViewDragOver] = useState(false);
   const [quotedDraft, setQuotedDraft] = useState<QuotedMessageDraft | null>(null);
+  const quotedDraftRef = useRef<QuotedMessageDraft | null>(quotedDraft);
+  quotedDraftRef.current = quotedDraft;
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const shouldAutoScrollRef = useRef(true);
   const dropIngestRef = useRef<((files: readonly File[]) => Promise<void>) | null>(null);
   const focusInputRef = useRef<(() => void) | null>(null);
+  const draftBridgeRef = useRef<ChatComposerDraftBridge | null>(null);
   const clearViewDrag = useCallback(() => setViewDragOver(false), []);
 
   useEffect(() => {
@@ -151,17 +158,11 @@ export function ChatView({
     if (!viewDragOver) setViewDragOver(true);
   };
   const handleViewDragLeave = (e: DragEvent<HTMLDivElement>) => {
-    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-      setViewDragOver(false);
-    }
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setViewDragOver(false);
   };
-
   const handleViewDrop = (e: DragEvent<HTMLDivElement>) => {
     const list = e.dataTransfer?.files;
-    if (!list || list.length === 0) {
-      setViewDragOver(false);
-      return;
-    }
+    if (!list || list.length === 0) { setViewDragOver(false); return; }
     e.preventDefault();
     e.stopPropagation();
     setViewDragOver(false);
@@ -170,35 +171,39 @@ export function ChatView({
 
   const gmRoute = frontModel ?? data.snapshot.executive.profile.modelRoute;
   const execRoleId = data.snapshot.executive.id;
-  const roleNames = buildRoleNameMap(data.snapshot);
-  const resolvedOwnerEscalations = ownerEscalatedIncidents
-    ?? Object.values(data.missionTrees).flatMap(t => buildMissionSupervisionSummary(t, roleNames).ownerEscalatedIncidents);
   const currentSegmentId = data.snapshot.company.segmentId;
-  const { frontStreams, brainRunning, activeChatRunId } = resolveExecutiveChatLaneState({
-    snapshot: data.snapshot,
-    activeStreams,
-    currentSegmentId,
-  });
+  const roleNames = useMemo(() => buildRoleNameMap(data.snapshot), [data.snapshot]);
+  const resolvedOwnerEscalations = useMemo(
+    () => ownerEscalatedIncidents
+      ?? Object.values(data.missionTrees).flatMap(t => buildMissionSupervisionSummary(t, roleNames).ownerEscalatedIncidents),
+    [ownerEscalatedIncidents, data.missionTrees, roleNames],
+  );
+  const { frontStreams, brainRunning, activeChatRunId } = useMemo(
+    () => resolveExecutiveChatLaneState({ snapshot: data.snapshot, activeStreams, currentSegmentId }),
+    [data.snapshot, activeStreams, currentSegmentId],
+  );
+  const mergedChat = useMemo(
+    () => mergeChatTimelineWithOptimistic(data.chat, optimisticEntries, currentSegmentId),
+    [data.chat, optimisticEntries, currentSegmentId],
+  );
   const streamTextLen = frontStreams.reduce((sum, s) => sum + s.text.length, 0);
   const voiceTtsEnabled = Boolean(phase3.voiceConfig?.enabled && phase3.voiceConfig.ttsMode !== "off");
 
   useEffect(() => {
     setQuotedDraft(null);
     shouldAutoScrollRef.current = true;
-    if (scrollRef.current) {
-      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-    }
+    if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
   }, [currentSegmentId]);
 
   useEffect(() => {
     if (
       shouldAutoScrollRef.current
       && scrollRef.current
-      && (data.chat.length > 0 || frontStreams.length > 0 || piSession.chatApprovals.length > 0)
+      && (mergedChat.length > 0 || frontStreams.length > 0 || piSession.chatApprovals.length > 0)
     ) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
-  }, [data.chat.length, frontStreams.length, streamTextLen, piSession.chatApprovals.length]);
+  }, [mergedChat.length, frontStreams.length, streamTextLen, piSession.chatApprovals.length]);
 
   const handleScroll = () => {
     const el = scrollRef.current;
@@ -206,80 +211,101 @@ export function ChatView({
     shouldAutoScrollRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 80;
   };
 
-  const handleSend = async (
+  const handleSend = useCallback((
     payload: string,
     artIds: readonly ArtifactId[] = [],
     importRefs: readonly ImportedFileRef[] = [],
+    draftSnapshot?: ComposerDraftSnapshot,
   ): Promise<boolean> => {
     const hasAttach = artIds.length > 0 || importRefs.length > 0;
-    if ((!payload.trim() && !hasAttach) || sending) return false;
+    if (!payload.trim() && !hasAttach) return Promise.resolve(false);
+    const effectiveQuote = draftSnapshot ? draftSnapshot.quotedDraft : quotedDraftRef.current;
     const finalText = composeQuotedPrompt(
-      quotedDraft,
+      effectiveQuote,
       payload.trim() || resolveAttachmentFallbackPrompt(countAttachmentsByCategory(importRefs, artIds.length)),
     );
-    setSending(true);
-    try {
-      const ok = await onSend(finalText, artIds, importRefs);
-      if (ok) {
-        setQuotedDraft(null);
-        shouldAutoScrollRef.current = true;
-        requestAnimationFrame(() => {
-          if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-        });
-      }
-      return ok;
-    } finally {
-      setSending(false);
-    }
-  };
+    setQuotedDraft(null);
+    shouldAutoScrollRef.current = true;
+    requestAnimationFrame(() => {
+      if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    });
+    const onAutoRestoreDraft = (draft: ComposerDraftSnapshot): boolean => {
+      const bridge = draftBridgeRef.current;
+      if (!bridge || !bridge.isEmpty()) return false;
+      bridge.restore(draft);
+      return true;
+    };
+    return onSend(finalText, artIds, importRefs, {
+      ...(draftSnapshot ? { draftSnapshot } : {}),
+      onAutoRestoreDraft,
+    });
+  }, [onSend]);
 
-  const replyMission = replyMissionId
-    ? data.snapshot.missions.find(m => m.id === replyMissionId) ?? null
-    : null;
-
-  const renderedApprovalIds = new Set(
-    data.chat.map(item => item.approvalId).filter((id): id is ApprovalId => Boolean(id)),
+  const replyMission = useMemo(
+    () => (replyMissionId ? data.snapshot.missions.find(m => m.id === replyMissionId) ?? null : null),
+    [replyMissionId, data.snapshot.missions],
   );
-  const orphanPendingApprovals = data.approvals.filter(
-    a => a.state === "pending" && !renderedApprovalIds.has(a.id),
+  const renderedApprovalIds = useMemo(
+    () => new Set(data.chat.map(item => item.approvalId).filter((id): id is ApprovalId => Boolean(id))),
+    [data.chat],
   );
-  const renderedMissionIds = new Set(
-    data.chat
-      .map(item => item.missionId)
-      .filter((id): id is MissionId => Boolean(id && findMissionInProjection(data, id))),
+  const orphanPendingApprovals = useMemo(
+    () => data.approvals.filter(a => a.state === "pending" && !renderedApprovalIds.has(a.id)),
+    [data.approvals, renderedApprovalIds],
   );
-  const orphanUnresolvedEffects = data.unresolvedEffects.filter(
-    u => !renderedMissionIds.has(u.missionId),
+  const renderedMissionIds = useMemo(
+    () => new Set(
+      data.chat
+        .map(item => item.missionId)
+        .filter((id): id is MissionId => Boolean(id && findMissionInProjection(data, id))),
+    ),
+    [data],
   );
-  const approvalCtx = {
+  const orphanUnresolvedEffects = useMemo(
+    () => data.unresolvedEffects.filter(u => !renderedMissionIds.has(u.missionId)),
+    [data.unresolvedEffects, renderedMissionIds],
+  );
+  const approvalCtx = useMemo(() => ({
     snapshot: data.snapshot,
     streams: activeStreams,
     toolTraces,
     messageResults: data.messageResults,
     directTurns: phase3.directTurns,
-  };
-  const mainChatApprovals = filterMainChatApprovals(piSession.chatApprovals, approvalCtx);
-  const takeoverAlerts = collectBrowserTakeoverAlerts(data.snapshot, data.scenes);
-  const streamedMessageIds = new Set(frontStreams.map(s => s.messageId).filter(Boolean));
-  let latestCacheHitLabel: string | null = null;
-  for (let i = data.chat.length - 1; i >= 0; i -= 1) {
-    const rec = data.chat[i]?.receipt;
-    if (rec) {
-      latestCacheHitLabel = formatCacheHitBadge(rec.usage);
-      if (latestCacheHitLabel) break;
+  }), [data.snapshot, activeStreams, toolTraces, data.messageResults, phase3.directTurns]);
+  const mainChatApprovals = useMemo(
+    () => filterMainChatApprovals(piSession.chatApprovals, approvalCtx),
+    [piSession.chatApprovals, approvalCtx],
+  );
+  const takeoverAlerts = useMemo(
+    () => collectBrowserTakeoverAlerts(data.snapshot, data.scenes),
+    [data.snapshot, data.scenes],
+  );
+  const streamedMessageIds = useMemo(
+    () => new Set(frontStreams.map(s => s.messageId).filter((id): id is string => Boolean(id))),
+    [frontStreams],
+  );
+  const latestCacheHitLabel = useMemo(() => {
+    for (let i = data.chat.length - 1; i >= 0; i -= 1) {
+      const rec = data.chat[i]?.receipt;
+      if (rec) {
+        const label = formatCacheHitBadge(rec.usage);
+        if (label) return label;
+      }
     }
-  }
+    return null;
+  }, [data.chat]);
 
-  const handleCopyMessage = (text: string): Promise<boolean> =>
-    copyPlainText(text).then(ok => { onShowToast(ok ? "已复制全文" : "复制失败，请手动选中复制"); return ok; });
-
-  const handleQuoteMessage = (author: string, text: string) => {
+  const handleCopyMessage = useCallback(
+    (text: string): Promise<boolean> =>
+      copyPlainText(text).then(ok => { onShowToast(ok ? "已复制全文" : "复制失败，请手动选中复制"); return ok; }),
+    [onShowToast],
+  );
+  const handleQuoteMessage = useCallback((author: string, text: string) => {
     if (!text.trim()) return;
     setQuotedDraft(buildQuotedDraft(author, text));
     focusInputRef.current?.();
-  };
-
-  const handleBubbleContextMenu = (e: ReactMouseEvent, author: string, text: string) => {
+  }, []);
+  const handleBubbleContextMenu = useCallback((e: ReactMouseEvent, author: string, text: string) => {
     if (!onMessageContextMenu || !text.trim()) return;
     if (shouldAllowNativeContextMenu(e.target)) return;
     e.preventDefault();
@@ -293,7 +319,16 @@ export function ChatView({
         onQuote: () => handleQuoteMessage(author, text),
       },
     );
-  };
+  }, [onMessageContextMenu, handleQuoteMessage]);
+  const handleSpeakText = useCallback((text: string, id: string) => {
+    void phase3.speakText(text, id);
+  }, [phase3.speakText]);
+  const handleRestoreFromBubble = useCallback((clientId: string) => {
+    if (!onRestoreOptimistic) return;
+    onRestoreOptimistic(clientId, draft => { draftBridgeRef.current?.restore(draft); });
+  }, [onRestoreOptimistic]);
+  const handleClearQuote = useCallback(() => setQuotedDraft(null), []);
+  const handleRestoreQuote = useCallback((draft: QuotedMessageDraft | null) => setQuotedDraft(draft), []);
 
   return (
     <div
@@ -312,170 +347,26 @@ export function ChatView({
       )}
       <div className="chat-scroll scroller" ref={scrollRef} onScroll={handleScroll}>
         <div className="chat-stream">
-          {data.chat.length === 0 && frontStreams.length === 0 ? (
+          {mergedChat.length === 0 && frontStreams.length === 0 ? (
             <ChatWelcomeEmpty onQuickSend={msg => void handleSend(msg)} />
           ) : (
             <>
-              {data.chat.map(item => {
-                if (item.isPending && item.messageId && streamedMessageIds.has(item.messageId)) {
-                  return null;
-                }
-                if (item.role === "divider") {
-                  return <div key={item.id} className="topic-divider"><span>{item.text}</span></div>;
-                }
-                const timeLabel = item.createdAt ? formatMessageClock(item.createdAt) : item.time;
-                const fullTimeTitle = item.createdAt ? formatMessageFullTime(item.createdAt) : item.time;
-                if (item.role === "user") {
-                  return (
-                    <UserMessageBubble
-                      key={item.id}
-                      text={item.text}
-                      timeLabel={timeLabel}
-                      fullTimeTitle={fullTimeTitle}
-                      importedFiles={item.importedFiles}
-                      importedFileNames={item.importedFileNames}
-                      artifactNames={item.files}
-                      onCopy={() => handleCopyMessage(item.text)}
-                      onQuote={() => handleQuoteMessage("我", item.text)}
-                      onContextMenu={e => handleBubbleContextMenu(e, "我", item.text)}
-                    />
-                  );
-                }
-
-                if (item.isSystemNotice) {
-                  return (
-                    <ChatSupplementNotice
-                      key={item.id}
-                      text={item.text}
-                      timeLabel={timeLabel}
-                      fullTimeTitle={fullTimeTitle}
-                      messageId={item.messageId}
-                      missionId={item.supplementMissionId}
-                    />
-                  );
-                }
-
-                const mission = item.missionId ? findMissionInProjection(data, item.missionId) : null;
-                const dept = mission ? findMissionDepartment(data, mission) : null;
-                const note = mission ? data.missionNotes[mission.id] : undefined;
-                const approval = item.approvalId
-                  ? data.approvals.find(a => a.id === item.approvalId && a.state !== "cancelled") ?? null
-                  : null;
-                const missionUnresolved = mission
-                  ? data.unresolvedEffects.filter(u => u.missionId === mission.id)
-                  : [];
-                const hasUnresolved = missionUnresolved.length > 0;
-                const missionTree = mission
-                  ? (data.missionTrees[mission.id] ?? data.completedMissionTrees?.[mission.id])
-                  : undefined;
-                const supervision = missionTree ? buildMissionSupervisionSummary(missionTree, roleNames) : null;
-                const itemTraces = item.messageId
-                  ? toolTraces.filter(t => t.messageId === item.messageId && t.roleId === execRoleId)
-                  : [];
-
-                return (
-                  <div
-                    key={item.id}
-                    className="msg-gm"
-                    data-chat-item={item.id}
-                    data-chat-lane={item.chatLane}
-                  >
-                    <PixelCatAvatar variant="pios" size="md" thinking={Boolean(item.isPending)} />
-                    <div className="msg-gm-body">
-                      {item.chatLane === "brain" && (
-                        <div className="chat-lane-row">
-                          <span className="chat-lane-badge" data-lane-badge="brain">
-                            <span className="chat-lane-dot" aria-hidden="true" />
-                            总控大脑
-                          </span>
-                        </div>
-                      )}
-                      {itemTraces.length > 0 && <ToolTraceBlock traces={itemTraces} />}
-                      {item.isPending ? (
-                        <ThinkingIndicator />
-                      ) : item.isError ? (
-                        <ChatErrorBubble
-                          text={item.text}
-                          failureKey={item.failureKey}
-                          diagnosticSummary={item.diagnosticSummary}
-                          gmModelLabel={item.gmModelLabel}
-                          time={item.time}
-                        />
-                      ) : (
-                        <div
-                          className="msg-gm-prose"
-                          onContextMenu={e => handleBubbleContextMenu(e, item.chatLane === "brain" ? "总控大脑" : "派司", item.text)}
-                        >
-                          <MarkdownText
-                            text={item.text} onOpenTeamPlan={onOpenTeamPlan}
-                            teamPlanChannels={channels} teamPlanFallbackModel={gmRoute}
-                            teamPlanDepartments={data.snapshot.departments}
-                            onOpenCreatedDepartment={dept => onPeekSpecialist(dept.head.id)}
-                          />
-                        </div>
-                      )}
-
-                      {mission && (
-                        <ChatMissionProgressCard
-                          isDemo={isDemo}
-                          mission={mission}
-                          dept={dept}
-                          note={note}
-                          supervision={supervision}
-                          hasUnresolved={hasUnresolved}
-                          channels={channels}
-                          fallbackModelLabel={item.gmModelLabel}
-                          fallbackTime={item.time}
-                          onPeekSpecialist={onPeekSpecialist}
-                          onGoFiles={onGoFiles}
-                          onPauseMission={onPauseMission} onResumeMission={onResumeMission}
-                          hasRunning={data.snapshot.running.some(r => r.missionId === mission.id && r.state === "running")}
-                          onCancelMission={onCancelMission} onRestoreMission={onRestoreMission}
-                          onSetReplyMission={onSetReplyMission}
-                        />
-                      )}
-
-                      {missionUnresolved.map(u => (
-                        <UnresolvedEffectCard key={u.runId} item={u} onConfirm={onConfirmEffects} />
-                      ))}
-
-                      {approval && <InlineConfirmCard approval={approval} onRespond={onRespondApproval} />}
-
-                      {!item.isPending && (
-                        <MessageFooterBar
-                          align="left"
-                          timeLabel={timeLabel}
-                          fullTimeTitle={fullTimeTitle}
-                          copyText={item.isError ? "" : item.text}
-                          canQuote={!item.isError}
-                          onCopy={() => handleCopyMessage(item.text)}
-                          onQuote={() => handleQuoteMessage(item.chatLane === "brain" ? "总控大脑" : "派司", item.text)}
-                          extra={(
-                            <>
-                              {voiceTtsEnabled && !item.isError && item.text.trim() && (
-                                <button
-                                  type="button"
-                                  className={`msg-speak-btn${phase3.speakingId === item.id ? " is-speaking" : ""}`}
-                                  data-speak-msg={item.id}
-                                  disabled={phase3.speakingId !== item.id && phase3.voiceBusyKey === `speak:${item.id}`}
-                                  onClick={() => void phase3.speakText(item.text, item.id)}
-                                >
-                                  <VolumeIcon />
-                                  <span>{phase3.speakingId === item.id ? "停止" : "朗读"}</span>
-                                </button>
-                              )}
-                              {!item.receipt && !mission && item.gmModelLabel && (
-                                <span className="msg-footer-model-tag">{item.gmModelLabel}</span>
-                              )}
-                            </>
-                          )}
-                        />
-                      )}
-                      {item.receipt && <ModelReceiptBar receipt={item.receipt} time="" />}
-                    </div>
-                  </div>
-                );
-              })}
+              <ChatMessageList
+                items={mergedChat} streamedMessageIds={streamedMessageIds} isDemo={isDemo}
+                data={data} channels={channels} gmRoute={gmRoute} execRoleId={execRoleId}
+                roleNames={roleNames} toolTraces={toolTraces} voiceTtsEnabled={voiceTtsEnabled}
+                speakingId={phase3.speakingId} voiceBusyKey={phase3.voiceBusyKey}
+                onSpeakText={handleSpeakText} onCopyText={handleCopyMessage}
+                onQuoteText={handleQuoteMessage} onContextMenuText={handleBubbleContextMenu}
+                onRetryOptimistic={onRetryOptimistic}
+                onRestoreOptimistic={onRestoreOptimistic ? handleRestoreFromBubble : undefined}
+                onDismissOptimistic={onDismissOptimistic}
+                onOpenTeamPlan={onOpenTeamPlan} onPeekSpecialist={onPeekSpecialist} onGoFiles={onGoFiles}
+                onPauseMission={onPauseMission} onResumeMission={onResumeMission}
+                onCancelMission={onCancelMission} onRestoreMission={onRestoreMission}
+                onSetReplyMission={onSetReplyMission} onConfirmEffects={onConfirmEffects}
+                onRespondApproval={onRespondApproval}
+              />
 
               {orphanPendingApprovals.map(card => (
                 <InlineConfirmCard key={card.id} approval={card} onRespond={onRespondApproval} />
@@ -487,11 +378,13 @@ export function ChatView({
                   const streamTraces = toolTraces.filter(
                     t => t.runId === draft.runId || (draft.messageId !== null && t.messageId === draft.messageId),
                   );
-                  return <StreamingReplyCard
-                    key={draft.key} draft={draft} traces={streamTraces}
-                    teamPlanDepartments={data.snapshot.departments}
-                    onOpenCreatedDepartment={dept => onPeekSpecialist(dept.head.id)}
-                  />;
+                  return (
+                    <StreamingReplyCard
+                      key={draft.key} draft={draft} traces={streamTraces}
+                      teamPlanDepartments={data.snapshot.departments}
+                      onOpenCreatedDepartment={dept => onPeekSpecialist(dept.head.id)}
+                    />
+                  );
                 })}
             </>
           )}
@@ -501,11 +394,8 @@ export function ChatView({
           {resolvedOwnerEscalations.length > 0 && (
             <Suspense fallback={null}>
               <OwnerEscalationCardList
-                incidents={resolvedOwnerEscalations}
-                snapshot={data.snapshot}
-                unresolvedEffects={data.unresolvedEffects}
-                channels={channels}
-                busyId={escalationBusyId}
+                incidents={resolvedOwnerEscalations} snapshot={data.snapshot}
+                unresolvedEffects={data.unresolvedEffects} channels={channels} busyId={escalationBusyId}
                 onRetryTask={onOwnerRetryTask ?? NOOP_ESCALATION}
                 onResolveIncident={onOwnerResolveIncident ?? NOOP_ESCALATION}
               />
@@ -521,8 +411,7 @@ export function ChatView({
           )}
 
           <ChatApprovalInline
-            approvals={mainChatApprovals}
-            busyId={piSession.approvalBusyId}
+            approvals={mainChatApprovals} busyId={piSession.approvalBusyId}
             ownerLabel={card => resolveChatApprovalOwner(card, approvalCtx).label}
             onRespond={piSession.respondChatApproval}
           />
@@ -544,7 +433,7 @@ export function ChatView({
         channels={channels} gmRoute={gmRoute} importedFiles={data.importedFiles}
         artifacts={data.artifacts} skills={data.skillCatalog?.skills ?? []} prompts={prompts}
         replyMission={replyMission} activeChatRunId={activeChatRunId} importBusyKey={importBusyKey}
-        sending={sending} piSession={piSession} phase3={phase3} permissions={permissions}
+        piSession={piSession} phase3={phase3} permissions={permissions}
         workspaceDir={workspaceDir} latestCacheHitLabel={latestCacheHitLabel}
         onSelectExecutiveModel={onSelectExecutiveModel} onSend={handleSend}
         onImportLocalFile={onImportLocalFile} onRemoveImport={onRemoveImport}
@@ -552,7 +441,8 @@ export function ChatView({
         onSetReplyMission={onSetReplyMission} onOpenModelSettings={onOpenModelSettings}
         onShowToast={onShowToast} externalDragOver={viewDragOver} onClearExternalDrag={clearViewDrag}
         dropIngestRef={dropIngestRef} quotedDraft={quotedDraft}
-        onClearQuote={() => setQuotedDraft(null)} focusInputRef={focusInputRef}
+        onClearQuote={handleClearQuote} onRestoreQuote={handleRestoreQuote}
+        focusInputRef={focusInputRef} draftBridgeRef={draftBridgeRef}
       />
     </div>
   );

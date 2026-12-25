@@ -1,22 +1,31 @@
-import { useEffect, useRef, useState } from "react";
-import type { ImportedFileRef, ImportedFileSummary, RunId } from "@pios/contracts";
+import { useEffect, useRef, useState, type MutableRefObject } from "react";
+import { ATTACHMENT_MAX_COUNT, type ImportedFileRef, type ImportedFileSummary, type RunId } from "@pios/contracts";
 import { formatWorkspaceDirLabel } from "../api/chat-approvals-filter.ts";
 import { resolveAttachmentFallbackPrompt } from "../api/chat-format.ts";
 import { composeQuotedPrompt, type QuotedMessageDraft } from "../api/context-menu.ts";
 import { toImportedFileRef } from "../api/tools-admin-format.ts";
+import type { DirectComposerDraftSnapshot } from "../state/optimistic-chat.ts";
 import type { PermissionsActions } from "../state/usePermissionsActions.ts";
 import type { PiSessionActions } from "../state/usePiSessionActions.ts";
 import { isImeEvent, useImeGuard } from "../utils/ime.ts";
-import { ChatImageBar, countAttachmentsByCategory, type useChatImageUpload } from "./ChatImageBar.tsx";
+import {
+  ChatImageBar, countAttachmentsByCategory, prepareOutgoingAttachments, type useChatImageUpload,
+} from "./ChatImageBar.tsx";
+import { useChatMedia } from "./ChatMediaContext.tsx";
 import { ChatQuoteBanner } from "./ChatMessageQuote.tsx";
 import { ChatPermissionToggle } from "./ChatPermissionToggle.tsx";
 import { ClipIcon, StopIcon } from "./Icons.tsx";
+
+export interface DepartmentAgentDraftBridge {
+  readonly isEmpty: () => boolean;
+  readonly restore: (draft: DirectComposerDraftSnapshot) => void;
+}
 
 interface DepartmentAgentComposerProps {
   readonly canChat: boolean;
   readonly displayName: string;
   readonly modelLabel: string;
-  readonly sending: boolean;
+  readonly sending?: boolean | undefined;
   readonly activeRunId: RunId | null;
   readonly quotedDraft: QuotedMessageDraft | null;
   readonly pendingDocs: readonly ImportedFileSummary[];
@@ -28,41 +37,70 @@ interface DepartmentAgentComposerProps {
   readonly isDepartmentWorkspace?: boolean | undefined;
   readonly hasFileImport: boolean;
   readonly onClearQuote: () => void;
+  readonly onRestoreQuote?: ((draft: QuotedMessageDraft | null) => void) | undefined;
+  readonly onClearDocs?: (() => void) | undefined;
+  readonly onRestoreDocs?: ((docs: readonly ImportedFileSummary[]) => void) | undefined;
   readonly onRemoveDoc: (id: string) => void;
-  readonly onSubmitMessage: (payload: string, refs: readonly ImportedFileRef[]) => Promise<boolean>;
+  readonly onShowToast?: ((msg: string) => void) | undefined;
+  readonly draftBridgeRef?: MutableRefObject<DepartmentAgentDraftBridge | null> | undefined;
+  readonly onSubmitMessage: (
+    payload: string,
+    refs: readonly ImportedFileRef[],
+    draftSnapshot?: DirectComposerDraftSnapshot,
+  ) => Promise<boolean>;
   readonly onRunControl: (action: "steer" | "followUp", text: string) => Promise<boolean>;
 }
 
 export function DepartmentAgentComposer({
-  canChat,
-  displayName,
-  modelLabel,
-  sending,
-  activeRunId,
-  quotedDraft,
-  pendingDocs,
-  imgUpload,
-  inputRef,
-  piSession,
-  permissions,
-  workspaceDir,
-  isDepartmentWorkspace = false,
-  hasFileImport,
-  onClearQuote,
-  onRemoveDoc,
-  onSubmitMessage,
-  onRunControl,
+  canChat, displayName, modelLabel, sending = false, activeRunId, quotedDraft, pendingDocs,
+  imgUpload, inputRef, piSession, permissions, workspaceDir, isDepartmentWorkspace = false,
+  hasFileImport, onClearQuote, onRestoreQuote, onClearDocs, onRestoreDocs, onRemoveDoc,
+  onShowToast, draftBridgeRef, onSubmitMessage, onRunControl,
 }: DepartmentAgentComposerProps) {
+  void sending;
   const [text, setText] = useState("");
   const [permMenuOpen, setPermMenuOpen] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
+  const [normalizing, setNormalizing] = useState(false);
+  const { normalizeImportBatch } = useChatMedia();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const ime = useImeGuard();
+  const draftStateRef = useRef({ text, quotedDraft, pendingDocs, images: imgUpload.images });
+  draftStateRef.current = { text, quotedDraft, pendingDocs, images: imgUpload.images };
+
+  useEffect(() => {
+    if (!draftBridgeRef) return;
+    const bridge: DepartmentAgentDraftBridge = {
+      isEmpty: () => {
+        const cur = draftStateRef.current;
+        return cur.text.trim().length === 0 && cur.quotedDraft === null
+          && cur.pendingDocs.length === 0 && cur.images.length === 0;
+      },
+      restore: (draft: DirectComposerDraftSnapshot) => {
+        draftStateRef.current = {
+          text: draft.rawText, quotedDraft: draft.quotedDraft,
+          pendingDocs: draft.pendingDocs, images: draft.pendingImages,
+        };
+        setText(draft.rawText);
+        if (onRestoreQuote) onRestoreQuote(draft.quotedDraft);
+        else if (!draft.quotedDraft) onClearQuote();
+        if (draft.pendingDocs.length > 0) onRestoreDocs?.(draft.pendingDocs);
+        imgUpload.restoreImages(draft.pendingImages);
+        requestAnimationFrame(() => inputRef.current?.focus());
+      },
+    };
+    draftBridgeRef.current = bridge;
+    return () => { if (draftBridgeRef.current === bridge) draftBridgeRef.current = null; };
+  }, [draftBridgeRef, imgUpload.restoreImages, onRestoreQuote, onClearQuote, onRestoreDocs, inputRef]);
 
   useEffect(() => {
     const el = inputRef.current;
     if (!el) return;
+    if (!text) {
+      el.style.height = "40px";
+      el.style.overflowY = "hidden";
+      return;
+    }
     el.style.height = "auto";
     const h = Math.max(40, Math.min(150, el.scrollHeight));
     el.style.height = `${h}px`;
@@ -88,29 +126,54 @@ export function DepartmentAgentComposer({
   }, [permMenuOpen]);
 
   const attachCount = imgUpload.images.length + pendingDocs.length;
-  const canSend = canChat && !sending && !submitting && !imgUpload.uploading && (text.trim().length > 0 || attachCount > 0);
+  const canSend = canChat && !normalizing && !imgUpload.uploading && (text.trim().length > 0 || attachCount > 0);
 
-  const handleSubmit = async () => {
-    if (!canSend) return;
-    const refs: readonly ImportedFileRef[] = [
-      ...imgUpload.images.map(i => i.ref),
-      ...pendingDocs.map(toImportedFileRef),
-    ];
-    const raw = text.trim();
+  const commitOptimisticClearAndSend = (
+    rawText: string,
+    docs: readonly ImportedFileSummary[],
+    refs: readonly ImportedFileRef[],
+  ) => {
+    const detachedImages = imgUpload.detachImagesForSend();
+    const draftSnapshot: DirectComposerDraftSnapshot = {
+      rawText,
+      quotedDraft,
+      pendingDocs: docs,
+      pendingImages: detachedImages,
+    };
     const payload = composeQuotedPrompt(
       quotedDraft,
-      raw || resolveAttachmentFallbackPrompt(countAttachmentsByCategory(refs)),
+      rawText.trim() || resolveAttachmentFallbackPrompt(countAttachmentsByCategory(refs)),
     );
-    setSubmitting(true);
-    try {
-      const ok = await onSubmitMessage(payload, refs);
-      if (ok) {
-        setText("");
-        onClearQuote();
-      }
-    } finally {
-      setSubmitting(false);
+    draftStateRef.current = { text: "", quotedDraft: null, pendingDocs: [], images: [] };
+    setText("");
+    onClearQuote();
+    onClearDocs?.();
+    if (inputRef.current) {
+      inputRef.current.style.height = "40px";
+      inputRef.current.style.overflowY = "hidden";
     }
+    void onSubmitMessage(payload, refs, draftSnapshot);
+  };
+
+  const handleSubmit = () => {
+    if (!canSend) return;
+    const rawText = text;
+    const docs = pendingDocs;
+    const rawRefs: readonly ImportedFileRef[] = [
+      ...imgUpload.images.map(i => i.ref),
+      ...docs.map(toImportedFileRef),
+    ];
+    if (rawRefs.length <= ATTACHMENT_MAX_COUNT) {
+      commitOptimisticClearAndSend(rawText, docs, rawRefs);
+      return;
+    }
+    setNormalizing(true);
+    void prepareOutgoingAttachments(rawRefs, normalizeImportBatch, onShowToast)
+      .then(res => {
+        if (!res.ok) return;
+        commitOptimisticClearAndSend(rawText, docs, res.items);
+      })
+      .finally(() => { setNormalizing(false); });
   };
 
   const handleControl = async (action: "steer" | "followUp") => {
@@ -254,7 +317,7 @@ export function DepartmentAgentComposer({
                   <button
                     type="button"
                     className="send-circle"
-                    aria-label={sending ? "发送中" : "发送"}
+                    aria-label="发送"
                     title="发送"
                     disabled={!canSend}
                     onClick={() => void handleSubmit()}
