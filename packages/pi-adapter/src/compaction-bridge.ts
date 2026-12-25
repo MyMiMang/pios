@@ -47,6 +47,7 @@ export function runCompactionSummaryTurn(ctx: ModelContext, signal: AbortSignal,
   const stream = createAssistantMessageEventStream();
   const partial = emptyAssistant(model);
   void (async () => {
+    let awaitingObservation = false;
     try {
       signal.throwIfAborted();
       io.assertLive();
@@ -58,7 +59,11 @@ export function runCompactionSummaryTurn(ctx: ModelContext, signal: AbortSignal,
         delta() { io.activity?.(); },
         // Bill the call, but the summary request's length does not measure the main transcript.
         liveUsage() { io.activity?.(); },
-        observed(model, tier, usage) { io.observed(model, tier, usage, { inputTokens: null, outputTokens: null }); },
+        dispatched(fast) { io.dispatched(fast); awaitingObservation = true; },
+        observed(model, tier, usage) {
+          io.observed(model, tier, usage, { inputTokens: null, outputTokens: null });
+          awaitingObservation = false;
+        },
       };
       const result = await executeDirectTurn(ctx, signal, summaryIO, startDialog(summaryIO), turn, { markBoundary: false });
       signal.throwIfAborted();
@@ -72,6 +77,11 @@ export function runCompactionSummaryTurn(ctx: ModelContext, signal: AbortSignal,
       stream.push({ type: "text_end", contentIndex: 0, content: result.text, partial });
       stream.push({ type: "done", reason: "stop", message: partial });
     } catch {
+      if (awaitingObservation) {
+        // Settle only an outstanding dispatch; unknown usage must not replace the main context reading.
+        try { io.observed(null, null, { inputTokens: null, outputTokens: null }, { inputTokens: null, outputTokens: null }); }
+        catch { /* A lost lease must not prevent the SDK error stream from settling. */ }
+      }
       partial.stopReason = signal.aborted ? "aborted" : "error";
       partial.errorMessage = "pios_summary_failed";
       stream.push({ type: "error", reason: partial.stopReason, error: partial });

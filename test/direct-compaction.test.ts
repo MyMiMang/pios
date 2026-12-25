@@ -3,8 +3,8 @@ import { readFileSync } from "node:fs";
 import type { ServerResponse } from "node:http";
 import { test, type TestContext } from "node:test";
 import { AgentSession, type AgentSessionEventListener } from "@earendil-works/pi-coding-agent";
-import { resolveContextBudget } from "@pios/contracts";
-import { createDirectDialogCache, RuntimeError } from "@pios/runtime";
+import { evaluateContextBudget, resolveContextBudget } from "@pios/contracts";
+import { createDirectDialogCache, RuntimeError, type AdapterIO } from "@pios/runtime";
 import { createPiDirectPerform } from "@pios/pi-adapter";
 import { toPiUsage } from "../packages/pi-adapter/src/stream-bridge.ts";
 import { api, array, callTool, chatReply, configure, environment, event, obj, server, turn, type Json } from "./runtime-support.ts";
@@ -12,8 +12,10 @@ import { api, array, callTool, chatReply, configure, environment, event, obj, se
 const WINDOW = 8_192;
 const summary = "previous-work-checkpoint";
 const old = "historical-entry:" + "x".repeat(10_000);
-const prompt = "current-task:" + "p".repeat(8_400);
-const history = [{ role: "user", text: old }, { role: "assistant", text: "earlier answer" }] as const;
+// The SDK's 2,048-token tail includes system/tool definitions, not only the current user message.
+const prompt = "current-task:" + "p".repeat(3_000);
+const largePrompt = prompt + "p".repeat(5_400);
+const history = [{ role: "user", text: old }, { role: "assistant", text: "earlier answer".repeat(420) }] as const;
 
 function overflow(res: ServerResponse, status = 400) {
   res.writeHead(status, { "Content-Type": "application/json" });
@@ -23,6 +25,7 @@ function overflow(res: ServerResponse, status = 400) {
 // Instrument the public subscription only. All decisions, summaries, projections and retries run in the real SDK.
 async function setup(t: TestContext, handle: (body: Json, res: ServerResponse, n: number) => void, oneShot = false) {
   const events: string[] = [], requests: Json[] = [], deltas: string[] = [];
+  const observations: Parameters<AdapterIO["observed"]>[] = [];
   const states = { exhausted: 0, deferred: 0, toolCalls: 0, window: 0, maxTokens: 0, enabled: false };
   const subscribe = AgentSession.prototype.subscribe;
   t.mock.method(AgentSession.prototype, "subscribe", function(this: AgentSession, listener: AgentSessionEventListener) {
@@ -41,6 +44,7 @@ async function setup(t: TestContext, handle: (body: Json, res: ServerResponse, n
     directPerform(ctx, signal, io) {
       return perform({ ...ctx, threadKey: "compaction" }, signal, {
         ...io,
+        observed(...args) { observations.push(args); io.observed(...args); },
         markCompactionExhausted() { states.exhausted++; io.markCompactionExhausted?.(); },
         deferDialogCommit(commit) { states.deferred++; io.deferDialogCommit?.(commit); },
       });
@@ -48,13 +52,13 @@ async function setup(t: TestContext, handle: (body: Json, res: ServerResponse, n
   } });
   await configure(h.runtime, api(mock.url));
   const { session, input, controller } = turn(h, undefined, oneShot ? [] : ["department.view"]);
-  const execute = (withHistory = true) => session.execute({
-    ...input, system: "main-system", prompt, contextWindowTokens: WINDOW,
+  const execute = (withHistory = true, request = prompt) => session.execute({
+    ...input, system: "main-system", prompt: request, contextWindowTokens: WINDOW,
     ...(withHistory ? { priorTurns: history } : {}), contextFingerprint: "fixture",
     async invoke() { states.toolCalls++; return { value: { result: "recent-tool-result:" + "z".repeat(8_500) } }; },
     onDelta(text) { deltas.push(text); },
   });
-  return { execute, events, states, requests, deltas, controller };
+  return { execute, events, states, requests, deltas, observations, controller };
 }
 
 function threshold(res: ServerResponse) {
@@ -101,7 +105,7 @@ test("ctx-4: SDK threshold silently summarizes before the next tool turn, shrink
     else if (n === 2) chatReply(res, summary, { usage: { prompt_tokens: 2_900, completion_tokens: 20 } });
     else chatReply(res, "finished", { usage: { prompt_tokens: 2_400, completion_tokens: 1 } });
   });
-  const result = await r.execute(false);
+  const result = await r.execute(false, largePrompt);
   assert.deepEqual(r.events, ["start:threshold", "end:threshold:ok:false"]);
   const budget = resolveContextBudget("openai", "chat", WINDOW);
   assert.deepEqual(r.states, { exhausted: 0, deferred: 0, toolCalls: 1, enabled: true,
@@ -116,7 +120,10 @@ test("ctx-4: SDK threshold silently summarizes before the next tool turn, shrink
   assert.equal(after[0]?.content, "main-system");
   assert.equal(result.receipt.calls, 3);
   assert.equal(result.receipt.usage.inputTokens, 13_080);
-  assert.equal(result.contextBudget?.usedTokens, 2_401);
+  // Buffered text is delivered after the final usage frame, so it counts as post-observation growth.
+  const expected = evaluateContextBudget(budget, { usage: { inputTokens: 2_400, outputTokens: 1 },
+    postObservationBytes: Buffer.byteLength("finished") });
+  assert.equal(result.contextBudget?.usedTokens, expected.usedTokens);
   assert.equal(result.text, "finished");
   assert.equal(r.deltas.join(""), "finished");
 });
@@ -145,6 +152,25 @@ for (const status of [400, 413]) {
   });
 }
 
+test("ctx-4: a split history and oversized user turn require two private summaries but only one retry", { timeout: 8_000 }, async t => {
+  const r = await setup(t, (_body, res, n) => {
+    if (n === 1) overflow(res);
+    else if (n === 2) chatReply(res, summary);
+    else if (n === 3) chatReply(res, "turn-checkpoint");
+    else chatReply(res, "recovered");
+  });
+  const result = await r.execute(true, largePrompt);
+  assert.deepEqual(r.events, ["start:overflow", "end:overflow:ok:true"]);
+  assert.equal(r.requests.length, 4);
+  assertSummaryRequest(r.requests[1]!, "historical-entry:");
+  assertSummaryRequest(r.requests[2]!, "current-task:");
+  const after = JSON.stringify(r.requests[3]?.messages);
+  assert.ok(after.includes(summary) && after.includes("turn-checkpoint") && !after.includes(old));
+  assert.equal(result.receipt.calls, 4);
+  assert.equal(result.receipt.observations.length, 4);
+  assert.deepEqual(r.deltas, ["recovered"]);
+});
+
 for (const failure of ["summary overflow", "summary tool", "retry overflow", "threshold summary"] as const) {
   test(`ctx-4: ${failure} fails closed once, never loops or leaks summary output`, { timeout: 8_000 }, async t => {
     const r = await setup(t, (_body, res, n) => {
@@ -157,6 +183,13 @@ for (const failure of ["summary overflow", "summary tool", "retry overflow", "th
     assert.equal(r.states.exhausted, 1);
     assert.equal(r.states.toolCalls, failure === "threshold summary" ? 1 : 0);
     assert.equal(r.requests.length, failure === "retry overflow" ? 3 : 2);
+    if (failure !== "retry overflow") {
+      assert.equal(r.observations.length, 2, "exactly one receipt for the main turn and one for the summary");
+      if (failure !== "summary tool") {
+        const unknown = { inputTokens: null, outputTokens: null };
+        assert.deepEqual(r.observations[1], [null, null, unknown, unknown]);
+      }
+    }
     assert.equal(r.events.length, 2);
     assert.equal(r.states.deferred, 0);
     assert.deepEqual(r.deltas, []);
