@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | 右栏内容容器（`OrcaInspector`） | 固定标签走 `.orca-insp-body` 外滚动 + padding，动态标签切 `.is-stage-flush` 自管滚动 + `--bg-canvas`；分隔拖条无视觉抓手 | 统一为纯净 Flex 视口 `.orca-insp-viewport`（`data-stage-viewport="true"`），面板自身按 `StagePanel` 契约管理标题/滚动/底栏；`.orca-stage-resizer` 增加居中柔和抓手胶囊 `.orca-stage-resizer-grip` |
 | 「文件」入口与面板（`App` / `OrcaSidebar` / `OrcaTopBar` / `StageFilesList`） | 点左侧栏/顶栏「文件」或右栏「全部文件 →」跳往中栏 `view:files` 并收起右栏；右栏 `StageFilesList` 缺筛选/搜索/导入，存在 `.orca-insp-card > .orca-insp-file` 双层嵌套，`WorktreeGitPanel` 游离于外部 | 全应用文件入口统一路由至右栏 `ws.openInspectorTab("files")`（侧栏 `filesActive` 与「待你确认」一致）；`StageFilesList` 升级为独立完整文件面板：分段筛选 + 实时搜索 + 点击/拖放本机只读导入 + 扁平 1px hairline 行（去卡片嵌套与冗余装饰标签）+ 内部整合 `WorktreeGitPanel` |
-| 现场（`StageSceneTab`） | 缺少统一顶部标题栏与面板语义容器 | 接入 `StagePanel`（`panelId="scene"`），单行清爽顶栏 + 态势计数，保留驾驶舱/待办/任务/监管/历史折叠极简结构 |
+| 现场（`StageSceneTab`） | 缺少统一顶部标题栏与面板语义容器 | 接入 `StagePanel`（`panelId="scene"`），单行清爽顶栏 + 待确认状态标（避免与下方驾驶舱计数重复），保留驾驶舱/待办/任务/监管/历史折叠极简结构 |
 | 浏览器（`StageBrowserTab`） | 多成员接管切换与标题栏散落，空态手写 | 接入 `StagePanel`（`panelId="browser"`），多成员接管切换入 `toolbar`，空态统一 `StageEmptyState` |
 | 助理电脑（`StageDesktopTab`） | 无统一标题栏，状态标散落卡片内 | 接入 `StagePanel`（`panelId="desktop"`），语义状态标入 `badge`，详细管理入 `actions`，单层 hairline 分区 |
 | 配置（`OrcaInspectorConfigTab`） | 缺少统一面板顶栏，存在卡片套卡片层级 | 接入 `StagePanel`（`panelId="config"`），当前对象名称/职责入 `meta`，内部收口为单层 `.stage-section-block` + 1px hairline 分隔 |

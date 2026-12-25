@@ -82,17 +82,10 @@ export function StageSceneTab({
     ownerEscalatedIncidents: ownerEscalations, totalPending,
   } = pendingSummary;
 
-  const sceneMeta = [
-    `${cockpitSummary.activeDepartmentCount} 组`,
-    `${cockpitSummary.activeMemberCount} 人`,
-    cockpitSummary.liveHeartbeatCount > 0 ? `${cockpitSummary.liveHeartbeatCount} 运行中` : null,
-  ].filter(Boolean).join(" · ");
-
   return (
     <StagePanel
       panelId="scene"
       title="现场"
-      meta={sceneMeta}
       badge={totalPending > 0 ? <span className="orca-side-badge tabular">{totalPending} 待确认</span> : undefined}
       dataAttrs={{ "data-stage-scene-tab": "true" }}
     >
