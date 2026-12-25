@@ -31,7 +31,6 @@ import { StageFilesList } from "./StageFilesList.tsx";
 import { StageMediaTab } from "./StageMediaTab.tsx";
 import { StageSceneTab } from "./StageSceneTab.tsx";
 
-const WorktreeGitPanel = lazy(() => import("./WorktreeGitPanel.tsx").then(m => ({ default: m.WorktreeGitPanel })));
 const StageCustomCardTab = lazy(() => import("./StageCustomCardTab.tsx").then(m => ({ default: m.StageCustomCardTab })));
 const NOOP_RETRY = async () => false;
 const NOOP_RESOLVE = async () => false;
@@ -93,7 +92,9 @@ interface OrcaInspectorProps {
   readonly onSelectRole: (roleId: RoleId) => void;
   readonly onOpenArtifactSplit: (id: ArtifactId) => void;
   readonly onOpenImportSplit: (id: string) => void;
-  readonly onOpenAllFiles: () => void;
+  readonly onOpenAllFiles?: (() => void) | undefined;
+  readonly onImportLocalFile?: ((file: File) => Promise<ImportedFileSummary | null>) | undefined;
+  readonly importBusyKey?: string | null | undefined;
   readonly onRespondApproval: (id: ApprovalId, approve: boolean, answer?: string) => void;
   readonly onConfirmEffects: (missionId: MissionId, runId: RunId, expectedEpoch: number, note: string) => void;
   readonly onPauseMission: (id: MissionId) => void;
@@ -131,7 +132,7 @@ export function OrcaInspector({
   workbenchTab, selectedRoleId, focusBrowserRoleId = null, frontModel, brainModel,
   chatRoutesReady = true, chatRoutesBusy = false, workspaceDir, departmentWorkspaces = {},
   deptWorkspaceBusyId = null, escalationBusyId = null, browserBusyRunId, browserReleaseNotice,
-  onSelectRole, onOpenArtifactSplit, onOpenImportSplit, onOpenAllFiles, onRespondApproval,
+  onSelectRole, onOpenArtifactSplit, onOpenImportSplit, onOpenAllFiles, onImportLocalFile, importBusyKey, onRespondApproval,
   onConfirmEffects, onPauseMission, onResumeMission, onCancelMission, onRestoreMission, onGoFiles,
   onOpenDesktopSettings, onSelectExecutiveModel, onSelectBrainModel, onSelectRoleModel,
   onSetDepartmentWorkspace, onOwnerRetryTask, onOwnerResolveIncident, onOpenCreateDept,
@@ -151,6 +152,8 @@ export function OrcaInspector({
   useEffect(() => {
     if (!open || activeTab !== "pending" || focusSeq <= 0) return;
     if (inspBodyRef.current) inspBodyRef.current.scrollTop = 0;
+    const body = inspBodyRef.current?.querySelector<HTMLElement>(".stage-panel-body");
+    if (body) body.scrollTop = 0;
     pendingPanelRef.current?.focus({ preventScroll: true });
   }, [open, activeTab, focusSeq]);
 
@@ -254,7 +257,9 @@ export function OrcaInspector({
             else if (e.key === "ArrowRight") { e.preventDefault(); onResizeStageWidth(clampStageWidth(effectiveWidth - 24, viewportWidth, sidebarOpen)); }
             else if (e.key === "Enter") { e.preventDefault(); onResetStageWidth?.(); }
           }}
-        />
+        >
+          <span className="orca-stage-resizer-grip" aria-hidden="true" />
+        </div>
       )}
 
       <OrcaStageBar
@@ -264,9 +269,10 @@ export function OrcaInspector({
         onChangeTab={onChangeTab} onCloseStageTab={onCloseStageTab}
       />
 
-      <div className={`orca-insp-body scroller${activeDynamicTab ? " is-stage-flush" : ""}`} ref={inspBodyRef}>
+      <div className="orca-insp-viewport" ref={inspBodyRef} data-stage-viewport="true">
         {activeTab === "pending" && (
           <OwnerPendingPanel
+            key={activeTab}
             panelRef={pendingPanelRef} focusSeq={focusSeq} summary={pendingSummary} snapshot={data.snapshot}
             channels={channels} escalationBusyId={escalationBusyId} chatApprovalBusyId={piSession.approvalBusyId}
             onBackToScene={() => onChangeTab("scene")} onCloseInspector={onCloseInspector}
@@ -279,6 +285,7 @@ export function OrcaInspector({
 
         {activeTab === "scene" && (
           <StageSceneTab
+            key={activeTab}
             isDemo={isDemo} data={data} channels={channels} piSession={piSession}
             cockpitSummary={cockpitSummary} pendingSummary={pendingSummary} supervision={supervision}
             closedApprovals={closedApprovals} approvalAuditPage={approvalAuditPage}
@@ -295,29 +302,20 @@ export function OrcaInspector({
         )}
 
         {activeTab === "files" && (
-          <>
-            <StageFilesList
-              stageCards={stageCards} artifacts={data.artifacts} importedFiles={data.importedFiles}
-              onOpenCustomCard={onOpenCustomCard} onRemoveStageCard={onRemoveStageCard}
-              onOpenArtifactSplit={onOpenArtifactSplit} onOpenImportSplit={onOpenImportSplit}
-              onOpenAllFiles={onOpenAllFiles} onArtifactContextMenu={onArtifactContextMenu}
-              onImportContextMenu={onImportContextMenu}
-            />
-
-            {worktrees && (
-              <Suspense fallback={<div className="notice-box">正在加载代码分支…</div>}>
-                <WorktreeGitPanel
-                  worktrees={worktrees.worktrees} busyTaskId={worktrees.worktreeBusyId}
-                  onRefresh={worktrees.refreshWorktrees} onLoadDiff={worktrees.loadWorktreeDiff}
-                  onMerge={worktrees.mergeWorktree} onRollback={worktrees.rollbackWorktree}
-                />
-              </Suspense>
-            )}
-          </>
+          <StageFilesList
+            key={activeTab}
+            stageCards={stageCards} artifacts={data.artifacts} importedFiles={data.importedFiles}
+            onOpenCustomCard={onOpenCustomCard} onRemoveStageCard={onRemoveStageCard}
+            onOpenArtifactSplit={onOpenArtifactSplit} onOpenImportSplit={onOpenImportSplit}
+            onOpenAllFiles={onOpenAllFiles} onArtifactContextMenu={onArtifactContextMenu}
+            onImportContextMenu={onImportContextMenu}
+            onImportLocalFile={onImportLocalFile} importBusyKey={importBusyKey} worktrees={worktrees}
+          />
         )}
 
         {activeTab === "browser" && (
           <StageBrowserTab
+            key={activeTab}
             isDemo={isDemo} browserRole={browserRole} browserScene={browserScene}
             awaitingTakeoverItems={awaitingTakeoverItems.map(i => ({ roleId: i.roleId, roleName: i.roleName }))}
             browserBusyRunId={browserBusyRunId} browserReleaseNotice={browserReleaseNotice}
@@ -327,11 +325,12 @@ export function OrcaInspector({
         )}
 
         {activeTab === "desktop" && (
-          <StageDesktopTab desktop={desktop} onOpenDesktopSettings={onOpenDesktopSettings} />
+          <StageDesktopTab key={activeTab} desktop={desktop} onOpenDesktopSettings={onOpenDesktopSettings} />
         )}
 
         {activeTab === "config" && (
           <OrcaInspectorConfigTab
+            key={activeTab}
             workbenchTab={workbenchTab} activeRoleEntry={activeRoleEntry}
             activeDeptCount={data.snapshot.departments.filter(d => d.lifecycle !== "archived").length}
             channels={channels} frontModel={frontModel ?? data.snapshot.executive.profile.modelRoute}
@@ -348,6 +347,7 @@ export function OrcaInspector({
 
         {activeDynamicTab && (activeDynamicTab.kind === "artifact" || activeDynamicTab.kind === "import") && docActions && (
           <StageDocumentTab
+            key={activeTab}
             isDemo={isDemo} data={data} mode={activeDynamicTab.kind}
             artifactId={activeDynamicTab.kind === "artifact" ? activeDynamicTab.artifactId : null}
             importId={activeDynamicTab.kind === "import" ? activeDynamicTab.importId : null}
@@ -357,6 +357,7 @@ export function OrcaInspector({
 
         {activeDynamicTab && (activeDynamicTab.kind === "video" || activeDynamicTab.kind === "gallery") && (
           <StageMediaTab
+            key={activeTab}
             tab={activeDynamicTab}
             onSelectGalleryIndex={idx => onSelectGalleryIndex?.(activeDynamicTab.id, idx)}
           />
@@ -365,7 +366,7 @@ export function OrcaInspector({
         {activeDynamicTab && activeDynamicTab.kind === "custom" && (
           <Suspense fallback={<div className="notice-box">正在加载工作台视图…</div>}>
             <StageCustomCardTab
-              key={activeDynamicTab.cardId}
+              key={activeTab}
               card={stageCards.find(c => c.id === activeDynamicTab.cardId) ?? null}
               isDemo={isDemo}
               resolvedTheme={resolvedTheme}

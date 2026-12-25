@@ -16,6 +16,7 @@ import { ClosedCardsHistoryDisclosure } from "./ClosedCardsHistoryDisclosure.tsx
 import { GlobalMissionsBoard } from "./GlobalMissionsBoard.tsx";
 import { OrganizationCockpitStrip } from "./OrganizationCockpitStrip.tsx";
 import { OwnerEscalationCardList } from "./OwnerEscalationCard.tsx";
+import { StagePanel } from "./StagePanel.tsx";
 import { RoleSupervisionPanel } from "./SupervisionStrip.tsx";
 
 const NOOP_RETRY = async () => false;
@@ -78,11 +79,16 @@ export function StageSceneTab({
 }: StageSceneTabProps) {
   const {
     pendingApprovals, pendingChatApprovals, awaitingTakeoverItems,
-    ownerEscalatedIncidents: ownerEscalations,
+    ownerEscalatedIncidents: ownerEscalations, totalPending,
   } = pendingSummary;
 
   return (
-    <>
+    <StagePanel
+      panelId="scene"
+      title="现场"
+      badge={totalPending > 0 ? <span className="orca-side-badge tabular">{totalPending} 待确认</span> : undefined}
+      dataAttrs={{ "data-stage-scene-tab": "true" }}
+    >
       <OrganizationCockpitStrip summary={cockpitSummary} onSelectRole={onSelectRole} />
       {ownerEscalations.length > 0 && (
         <OwnerEscalationCardList
@@ -157,6 +163,6 @@ export function StageSceneTab({
         approvalAuditPage={approvalAuditPage}
         auditCursor={data.snapshot.cursor}
       />
-    </>
+    </StagePanel>
   );
 }

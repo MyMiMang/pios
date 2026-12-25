@@ -36,6 +36,7 @@ interface OrcaSidebarProps {
   readonly departmentWorkspaces?: Readonly<Record<string, string>> | undefined;
   readonly activeTabId: WorkbenchTab["id"];
   readonly pendingActive?: boolean | undefined;
+  readonly filesActive?: boolean | undefined;
   readonly resolvedTheme: "light" | "dark";
   readonly pendingCount: number;
   readonly routinesCount: number;
@@ -104,6 +105,7 @@ export function OrcaSidebar({
   departmentWorkspaces = {},
   activeTabId,
   pendingActive = false,
+  filesActive = false,
   resolvedTheme,
   pendingCount,
   routinesCount,
@@ -288,7 +290,8 @@ export function OrcaSidebar({
 
           <button
             type="button"
-            className={`orca-side-row${activeTabId === "view:files" ? " is-active" : ""}`}
+            className={`orca-side-row${filesActive || activeTabId === "view:files" ? " is-active" : ""}`}
+            aria-pressed={filesActive || activeTabId === "view:files"}
             data-side-entry="files"
             onClick={onOpenFiles}
           >

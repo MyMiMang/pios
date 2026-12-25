@@ -3,6 +3,8 @@ import type {
 } from "@pios/contracts";
 import type { SpecialistScene } from "../api/types.ts";
 import { HostBrowserPanel } from "./HostBrowserPanel.tsx";
+import { GlobeIcon } from "./Icons.tsx";
+import { StageEmptyState, StagePanel } from "./StagePanel.tsx";
 
 export interface StageBrowserTakeoverItem {
   readonly roleId: RoleId;
@@ -41,27 +43,37 @@ export function StageBrowserTab({
     && (browserScene.awaitingTakeover || browserScene.liveBrowser || browserScene.lastPageSummary),
   );
 
-  return (
-    <section className="orca-stage-section" aria-label="实时浏览器" data-stage-browser-tab="true">
-      {awaitingTakeoverItems.length > 1 && (
-        <div className="orca-stage-browser-switch" role="group" aria-label="切换等待接管的成员">
-          {awaitingTakeoverItems.map(item => {
-            const active = browserRole?.id === item.roleId;
-            return (
-              <button
-                key={item.roleId}
-                type="button"
-                className={`pill-choice${active ? " is-selected" : ""}`}
-                aria-pressed={active}
-                onClick={() => onSelectBrowserRole(item.roleId)}
-              >
-                {item.roleName} · 等接管
-              </button>
-            );
-          })}
-        </div>
-      )}
+  const toolbar = awaitingTakeoverItems.length > 1 ? (
+    <div className="orca-stage-browser-switch" role="group" aria-label="切换等待接管的成员">
+      {awaitingTakeoverItems.map(item => {
+        const active = browserRole?.id === item.roleId;
+        return (
+          <button
+            key={item.roleId}
+            type="button"
+            className={`pill-choice${active ? " is-selected" : ""}`}
+            aria-pressed={active}
+            onClick={() => onSelectBrowserRole(item.roleId)}
+          >
+            {item.roleName} · 等接管
+          </button>
+        );
+      })}
+    </div>
+  ) : undefined;
 
+  return (
+    <StagePanel
+      panelId="browser"
+      title="浏览器"
+      ariaLabel="实时浏览器"
+      meta={hasLiveSession && browserRole ? browserRole.profile.title : undefined}
+      badge={awaitingTakeoverItems.length > 0
+        ? <span className="orca-side-badge tabular">{awaitingTakeoverItems.length} 待接管</span>
+        : undefined}
+      toolbar={toolbar}
+      dataAttrs={{ "data-stage-browser-tab": "true" }}
+    >
       {hasLiveSession && browserRole && browserScene ? (
         <HostBrowserPanel
           roleId={browserRole.id}
@@ -76,15 +88,15 @@ export function StageBrowserTab({
           onFetchFrame={onFetchBrowserFrame}
         />
       ) : (
-        <div className="orca-stage-empty" data-stage-browser-empty="true">
-          <div className="orca-stage-empty-title">暂无活跃的内置浏览器</div>
-          <p className="orca-stage-empty-desc">
-            {isDemo
-              ? "演示模式下未连接真实浏览器实例；正式运行中，派司或小组打开网页、需要你亲自登录或完成验证时，实时画面会出现在这里。"
-              : "派司或小组访问网页、或需要你亲自登录和验证时，实时画面与一键接管会直接显示在这里。"}
-          </p>
-        </div>
+        <StageEmptyState
+          icon={<GlobeIcon />}
+          title="暂无活跃的内置浏览器"
+          description={isDemo
+            ? "演示模式下未连接真实浏览器实例；正式运行中，派司或小组打开网页、需要你亲自登录或完成验证时，实时画面会出现在这里。"
+            : "派司或小组访问网页、或需要你亲自登录和验证时，实时画面与一键接管会直接显示在这里。"}
+          dataAttr="data-stage-browser-empty"
+        />
       )}
-    </section>
+    </StagePanel>
   );
 }

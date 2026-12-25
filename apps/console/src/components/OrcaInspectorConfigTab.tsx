@@ -11,6 +11,7 @@ import type { WorkbenchTab } from "../api/workbench-tabs.ts";
 import type { ActionResult } from "../state/usePiSettingsActions.ts";
 import { ChevronDownIcon } from "./Icons.tsx";
 import { ModelPickerPopover } from "./ModelPickerPopover.tsx";
+import { StagePanel } from "./StagePanel.tsx";
 
 interface OrcaInspectorConfigTabProps {
   readonly workbenchTab: WorkbenchTab;
@@ -147,11 +148,14 @@ export function OrcaInspectorConfigTab({
   };
 
   return (
-    <>
-      <div className="orca-insp-card" ref={pickerRef}>
-        <span className="orca-insp-label">当前对象配置</span>
-        <strong style={{ fontSize: 14 }}>{configTarget.title}</strong>
-        <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>{configTarget.subtitle}</div>
+    <StagePanel
+      panelId="config"
+      title="配置"
+      meta={`${configTarget.title} · ${configTarget.subtitle}`}
+      dataAttrs={{ "data-stage-config-tab": "true" }}
+    >
+      <div className="stage-section-block" ref={pickerRef}>
+        <span className="stage-section-label">模型通道</span>
         <div className="mp-trigger-wrap">
           <button
             type="button"
@@ -185,19 +189,21 @@ export function OrcaInspectorConfigTab({
           )}
         </div>
         {roleReadOnly && (
-          <div style={{ fontSize: 11.5, color: "var(--text-tertiary)" }}>
+          <div className="stage-section-note">
             该成员已停用或所属小组已归档，当前配置为只读。
           </div>
         )}
         {brainRouteUnavailable && (
-          <div style={{ fontSize: 11.5, color: "var(--text-tertiary)" }}>
+          <div className="stage-section-note">
             {chatRoutesBusy ? "正在保存大脑分流配置…" : "正在读取大脑分流配置，请稍候…"}
           </div>
         )}
+      </div>
 
+      <div className="stage-section-block" data-inspector-dept-workspace={deptId ?? undefined}>
+        <span className="stage-section-label">{deptId && activeRoleEntry ? "小组专属目录" : "工作目录"}</span>
         {deptId && activeRoleEntry ? (
-          <div className="orca-insp-ws-box" data-inspector-dept-workspace={deptId}>
-            <span className="orca-insp-label">小组专属目录</span>
+          <>
             <div className="orca-insp-ws-path" title={deptWorkspace ?? workspaceDir ?? undefined}>
               {deptWorkspace || "沿用全局默认目录"}
             </div>
@@ -226,11 +232,10 @@ export function OrcaInspectorConfigTab({
               </div>
             )}
             {manualWsOpen && (
-              <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+              <div className="stage-manual-ws-row">
                 <input
                   type="text"
-                  className="text-input"
-                  style={{ flex: 1, minWidth: 0, height: 28, fontSize: 11.5 }}
+                  className="text-input stage-manual-ws-input"
                   value={manualWsDraft}
                   placeholder="/Users/…/my-project"
                   disabled={deptWsBusy}
@@ -246,36 +251,36 @@ export function OrcaInspectorConfigTab({
                 </button>
               </div>
             )}
-          </div>
+          </>
         ) : (
-          <div style={{ fontSize: 11.5, color: "var(--text-tertiary)" }}>
+          <div className="stage-section-note">
             默认工作目录：{workspaceDir || "派司独立工作区"}
           </div>
         )}
       </div>
 
       {workbenchTab.kind === "role" && activeRoleEntry ? (
-        <div className="orca-insp-card" data-inspector-role-actions="true">
-          <span className="orca-insp-label">成员职责与授权</span>
-          <div style={{ fontSize: 12, color: "var(--text-secondary)", lineHeight: 1.55 }}>
+        <div className="stage-section-block" data-inspector-role-actions="true">
+          <span className="stage-section-label">成员职责与授权</span>
+          <p className="stage-section-desc">
             {activeRoleEntry.role.profile.responsibilities.join("；") || activeRoleEntry.dept.charter}
-          </div>
+          </p>
           {activeRoleEntry.role.profile.skillRefs.length > 0 && (
-            <div style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>
+            <div className="stage-section-tags">
               {activeRoleEntry.role.profile.skillRefs.map(ref => (
                 <span key={ref} className="tag tag-ok">{formatSkillRefLabel(ref)}</span>
               ))}
             </div>
           )}
           {activeRoleEntry.role.profile.toolCaps.length > 0 && (
-            <div style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>
+            <div className="stage-section-tags">
               {activeRoleEntry.role.profile.toolCaps.slice(0, 6).map(cap => (
                 <span key={cap} className="tag">{formatRoleToolCapLabel(cap)}</span>
               ))}
             </div>
           )}
           {activeRoleEntry.dept.lifecycle !== "archived" && activeRoleEntry.role.status === "active" && (
-            <div style={{ display: "flex", gap: 6, flexWrap: "wrap", paddingTop: 6, borderTop: "1px solid var(--border-hairline)" }}>
+            <div className="stage-section-actions">
               <button type="button" className="btn btn-sm btn-soft" onClick={() => onOpenEditRole(activeRoleEntry.role.id)}>
                 编辑成员
               </button>
@@ -314,16 +319,18 @@ export function OrcaInspectorConfigTab({
           )}
         </div>
       ) : (
-        <div className="orca-insp-card">
-          <span className="orca-insp-label">团队管理</span>
-          <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>
+        <div className="stage-section-block">
+          <span className="stage-section-label">团队管理</span>
+          <p className="stage-section-desc">
             当前共有 {activeDeptCount} 个活跃专长小组。
+          </p>
+          <div>
+            <button type="button" className="btn btn-sm btn-primary" onClick={onOpenCreateDept}>
+              + 新建专长小组
+            </button>
           </div>
-          <button type="button" className="btn btn-sm btn-primary" onClick={onOpenCreateDept}>
-            + 新建专长小组
-          </button>
         </div>
       )}
-    </>
+    </StagePanel>
   );
 }

@@ -25,6 +25,27 @@
 .orca-stage-resizer.is-dragging::after {
   background: var(--accent);
 }
+.orca-stage-resizer-grip {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 4px;
+  height: 40px;
+  border-radius: var(--r-pill);
+  background: var(--border-strong);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-fast) var(--ease-snappy), background-color var(--dur-fast) var(--ease-snappy);
+}
+.orca-stage-resizer:hover .orca-stage-resizer-grip,
+.orca-stage-resizer:focus-visible .orca-stage-resizer-grip,
+.orca-stage-resizer.is-dragging .orca-stage-resizer-grip {
+  opacity: 1;
+}
+.orca-stage-resizer.is-dragging .orca-stage-resizer-grip {
+  background: var(--accent);
+}
 
 .orca-stage-bar,
 .orca-stage-bar.orca-insp-tabs {
@@ -41,9 +62,9 @@
 }
 
 .orca-stage-fixed-row {
-  height: 40px;
+  height: var(--stage-fixed-row-h);
   flex-shrink: 0;
-  padding: 0 8px;
+  padding: 0 var(--space-2);
   display: flex;
   align-items: center;
   gap: 3px;
@@ -52,13 +73,13 @@
 }
 
 .orca-stage-dyn-row {
-  height: 36px;
+  height: var(--stage-dyn-row-h);
   flex-shrink: 0;
-  padding: 0 8px;
+  padding: 0 var(--space-2);
   border-top: 1px solid var(--border-hairline);
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
@@ -71,8 +92,8 @@
   flex: 0 1 auto;
   height: 28px;
   padding: 0 9px;
-  border-radius: 6px;
-  font-size: 12px;
+  border-radius: var(--r-xs);
+  font-size: var(--text-meta);
   color: var(--text-secondary);
   display: inline-flex;
   align-items: center;
@@ -104,7 +125,7 @@
   flex: 0 0 auto;
   height: 26px;
   max-width: 176px;
-  border-radius: 6px;
+  border-radius: var(--r-xs);
   transition: background-color var(--dur-fast) var(--ease-snappy), color var(--dur-fast) var(--ease-snappy);
 }
 .orca-stage-dyn-tab:hover {
@@ -116,7 +137,7 @@
 .orca-stage-dyn-tab .orca-insp-tab-dyn {
   height: 26px;
   max-width: 146px;
-  padding: 0 4px 0 8px;
+  padding: 0 var(--space-1) 0 var(--space-2);
   background: transparent;
 }
 .orca-stage-dyn-tab .orca-insp-tab-dyn:hover {
@@ -130,8 +151,8 @@
 .orca-stage-tab-close {
   width: 18px;
   height: 18px;
-  margin-right: 4px;
-  border-radius: 4px;
+  margin-right: var(--space-1);
+  border-radius: var(--r-xs);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -144,12 +165,6 @@
 .orca-stage-tab-close:hover {
   background: var(--bg-hover);
   color: var(--text-primary);
-}
-
-.orca-insp-body.is-stage-flush {
-  padding: 0;
-  gap: 0;
-  overflow: hidden;
 }
 
 .orca-stage-section {
@@ -184,94 +199,54 @@
 
 /* Stage Document Tab + Feedback Footer */
 .orca-stage-doc {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
-  min-width: 0;
   background: var(--bg-canvas);
 }
 .orca-stage-doc-body {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 14px 16px 20px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
+  padding: var(--stage-pad-y) var(--stage-pad-x) var(--space-5);
+  gap: var(--space-3);
 }
 .orca-stage-feedback {
   flex-shrink: 0;
-  padding: 9px 12px;
+  padding: 9px var(--space-3);
   border-top: 1px solid var(--border-hairline);
   background: var(--bg-inspector);
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
+}
+.stage-panel-footer > .orca-stage-feedback,
+.stage-panel-footer > .orca-stage-thumbs {
+  border-top: 0;
 }
 .orca-stage-feedback input {
   flex: 1;
   min-width: 0;
   height: 30px;
   padding: 0 10px;
-  border-radius: 7px;
+  border-radius: var(--r-sm);
   background: var(--bg-surface);
   border: 1px solid var(--border-default);
-  font-size: 12px;
+  font-size: var(--text-body);
   color: var(--text-primary);
   outline: none;
+  transition: border-color var(--dur-fast) var(--ease-snappy);
 }
 .orca-stage-feedback input:focus { border-color: var(--border-strong); }
 
 /* Stage Video & Image Gallery Tabs */
 .orca-stage-media {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
-  min-width: 0;
   background: var(--bg-canvas);
-}
-.orca-stage-media-head {
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 10px 14px;
-  border-bottom: 1px solid var(--border-hairline);
-  background: var(--bg-inspector);
-  flex-wrap: wrap;
-}
-.orca-stage-media-meta {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  min-width: 0;
-  flex: 1 1 150px;
-}
-.orca-stage-media-title {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.orca-stage-media-sub {
-  font-size: 11px;
-  color: var(--text-tertiary);
 }
 .orca-stage-media-actions {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   flex-shrink: 0;
 }
 .orca-stage-video-wrap {
   flex: 1;
   min-height: 0;
-  padding: 16px;
+  padding: var(--space-4);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -289,7 +264,7 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 14px;
+  padding: var(--stage-pad-y);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -312,7 +287,7 @@
 }
 .orca-stage-thumbs {
   flex-shrink: 0;
-  padding: 10px 12px;
+  padding: 10px var(--space-3);
   border-top: 1px solid var(--border-hairline);
   background: var(--bg-inspector);
   display: grid;
@@ -326,7 +301,7 @@
   aspect-ratio: 1;
   width: 100%;
   padding: 0;
-  border-radius: 6px;
+  border-radius: var(--r-xs);
   border: 1.5px solid var(--border-hairline);
   background: var(--bg-surface);
   overflow: hidden;
@@ -353,27 +328,6 @@
   max-width: 100%;
 }
 
-.orca-stage-empty {
-  padding: 32px 18px;
-  text-align: center;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-}
-.orca-stage-empty-title {
-  font-size: 13.5px;
-  font-weight: 600;
-  color: var(--text-primary);
-}
-.orca-stage-empty-desc {
-  margin: 0;
-  max-width: 300px;
-  font-size: 12px;
-  line-height: 1.58;
-  color: var(--text-secondary);
-}
-
 /* Container queries inside right stage & center chat */
 @container (max-width: 379px) {
   .orca-stage-fixed-row {
@@ -389,9 +343,6 @@
   .orca-stage-thumbs {
     grid-template-columns: repeat(6, minmax(0, 1fr));
   }
-  .orca-stage-media-head {
-    flex-wrap: nowrap;
-  }
 }
 @container (min-width: 680px) {
   .orca-stage-thumbs {
@@ -401,9 +352,11 @@
 
 @media (prefers-reduced-motion: reduce) {
   .orca-stage-resizer::after,
+  .orca-stage-resizer-grip,
   .orca-stage-bar .orca-insp-tab,
   .orca-stage-dyn-tab,
   .orca-stage-tab-close,
+  .orca-stage-feedback input,
   .orca-stage-thumb {
     transition: none;
   }

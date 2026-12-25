@@ -212,7 +212,7 @@ export function App() {
     if (!isDemo) void app.refreshProjection();
   };
   const openFilesTab = () => {
-    ws.openTab({ id: "view:files", kind: "files", title: "全部文件" });
+    ws.openInspectorTab("files");
     if (!isDemo) void app.refreshProjection();
   };
   const openSettings = (tab: "general" | "models" | "tools" = "general", modelsSub: ModelsTopSegment = "models") => {
@@ -328,7 +328,7 @@ export function App() {
                     activeStreams={app.activeStreams}
                     departmentWorkspaces={app.piSettings.departmentWorkspaces}
                     activeTabId={activeTab.id} pendingActive={ws.inspectorOpen && ws.inspectorTab === "pending"}
-                    resolvedTheme={app.resolvedTheme}
+                    filesActive={ws.inspectorOpen && ws.inspectorTab === "files"} resolvedTheme={app.resolvedTheme}
                     pendingCount={totalPending} routinesCount={app.phase3.routines.filter(r => r.enabled).length}
                     pendingLearnCount={pendingLearnCount} quotaRefreshing={app.modelWorkbench.quotaRefreshing}
                     onSelectMain={() => ws.openTab(MAIN_CHAT_TAB)} onSelectBrain={openBrainTab} onSelectRole={openRoleTab}
@@ -499,6 +499,7 @@ export function App() {
                     browserBusyRunId={app.browserBusyRunId} browserReleaseNotice={app.browserReleaseNotice}
                     onSelectRole={openRoleTab} onOpenArtifactSplit={handleOpenArtifactSplit}
                     onOpenImportSplit={handleOpenImportSplit} onOpenAllFiles={openFilesTab}
+                    onImportLocalFile={app.toolsAdmin.importLocalFile} importBusyKey={app.toolsAdmin.busyKey}
                     onRespondApproval={(id, ok, ans) => void app.respondApproval(id, ok, ans)}
                     onConfirmEffects={(mId, rId, ep, note) => void app.confirmEffects(mId, rId, ep, note)}
                     onPauseMission={id => void app.pauseMission(id)} onResumeMission={id => void app.resumeMission(id)}

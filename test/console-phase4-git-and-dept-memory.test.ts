@@ -250,7 +250,8 @@ test("3. Host transport 接线 worktree.* 与 memory.department.* 及重连刷�
   const read = (rel: string) => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), "utf8");
   assert.match(read("../apps/console/src/state/useConsoleApp.ts"), /coordination\.refreshWorktrees\(\)/);
   assert.match(read("../apps/console/src/state/useLearningActions.ts"), /已撤销该小组长期记忆，后续任务不再召回/);
-  assert.match(read("../apps/console/src/components/OrcaInspector.tsx"), /<WorktreeGitPanel[\s\S]*onRollback=/);
+  assert.match(read("../apps/console/src/components/OrcaInspector.tsx"), /<StageFilesList[\s\S]*worktrees=\{worktrees\}/);
+  assert.match(read("../apps/console/src/components/StageFilesList.tsx"), /<WorktreeGitPanel[\s\S]*onRollback=/);
   assert.match(read("../apps/console/src/App.tsx"), /onListDepartmentMemories=\{app\.learning\.listDepartmentMemories\}/);
   assert.match(read("../apps/console/src/App.tsx"), /worktrees=\{app\.coordination\}/);
 });

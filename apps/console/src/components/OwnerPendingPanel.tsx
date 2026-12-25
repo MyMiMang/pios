@@ -14,6 +14,7 @@ import type { ApprovalDisplay } from "../api/types.ts";
 import { isImeEvent } from "../utils/ime.ts";
 import { UnresolvedEffectCard } from "./ChatCards.tsx";
 import { OwnerEscalationCardList } from "./OwnerEscalationCard.tsx";
+import { StageEmptyState, StagePanel } from "./StagePanel.tsx";
 
 export interface OwnerPendingPanelProps {
   readonly panelRef?: RefObject<HTMLElement | null> | undefined;
@@ -114,6 +115,13 @@ function PendingApprovalItemCard({
   );
 }
 
+const CHECK_CIRCLE_ICON = (
+  <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
+    <circle cx="10" cy="10" r="8" stroke="currentColor" strokeWidth="1.4" />
+    <path d="M6.7 10.2l2.1 2.1 4.5-4.6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);
+
 export function OwnerPendingPanel({
   panelRef,
   focusSeq,
@@ -133,55 +141,52 @@ export function OwnerPendingPanel({
 }: OwnerPendingPanelProps) {
   const pulseClass = focusSeq > 0 ? (focusSeq % 2 === 1 ? " is-pulse-a" : " is-pulse-b") : "";
 
-  return (
-    <section
-      ref={panelRef}
-      tabIndex={-1}
-      aria-label="待你确认"
-      data-owner-pending-panel="true"
-      data-pending-focus-seq={focusSeq}
-      className={`owner-pending-panel${pulseClass}`}
-    >
-      <header className="owner-pending-head">
-        <div className="owner-pending-head-left">
-          <h2 className="owner-pending-title">待你确认</h2>
-          {summary.totalPending > 0 && (
-            <span className="orca-side-badge tabular" data-owner-pending-count={summary.totalPending}>
-              {summary.totalPending} 项
-            </span>
-          )}
-        </div>
-        <div className="owner-pending-head-actions">
-          <button
-            type="button"
-            className="owner-pending-link-btn"
-            data-pending-back-scene="true"
-            onClick={onBackToScene}
-          >
-            返回现场
-          </button>
-          <button
-            type="button"
-            className="owner-pending-link-btn"
-            data-pending-close="true"
-            onClick={() => onCloseInspector?.()}
-          >
-            收起
-          </button>
-        </div>
-      </header>
+  const actions = (
+    <>
+      <button
+        type="button"
+        className="owner-pending-link-btn"
+        data-pending-back-scene="true"
+        onClick={onBackToScene}
+      >
+        返回现场
+      </button>
+      <button
+        type="button"
+        className="owner-pending-link-btn"
+        data-pending-close="true"
+        onClick={() => onCloseInspector?.()}
+      >
+        收起
+      </button>
+    </>
+  );
 
+  return (
+    <StagePanel
+      panelId="pending"
+      title="待你确认"
+      badge={summary.totalPending > 0 ? (
+        <span className="orca-side-badge tabular" data-owner-pending-count={summary.totalPending}>
+          {summary.totalPending} 项
+        </span>
+      ) : undefined}
+      actions={actions}
+      panelRef={panelRef}
+      tabIndex={-1}
+      className={`owner-pending-panel${pulseClass}`}
+      dataAttrs={{
+        "data-owner-pending-panel": "true",
+        "data-pending-focus-seq": focusSeq,
+      }}
+    >
       {summary.totalPending === 0 ? (
-        <div className="owner-pending-empty" data-owner-pending-empty="true">
-          <div className="owner-pending-empty-icon" aria-hidden="true">
-            <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
-              <circle cx="10" cy="10" r="8" stroke="currentColor" strokeWidth="1.4" />
-              <path d="M6.7 10.2l2.1 2.1 4.5-4.6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-          </div>
-          <div className="owner-pending-empty-title">{OWNER_PENDING_EMPTY_TITLE}</div>
-          <p className="owner-pending-empty-desc">{OWNER_PENDING_EMPTY_DESC}</p>
-        </div>
+        <StageEmptyState
+          icon={CHECK_CIRCLE_ICON}
+          title={OWNER_PENDING_EMPTY_TITLE}
+          description={OWNER_PENDING_EMPTY_DESC}
+          dataAttr="data-owner-pending-empty"
+        />
       ) : (
         <div className="owner-pending-list" data-owner-pending-list="true">
           {summary.ownerEscalatedIncidents.length > 0 && (
@@ -345,6 +350,6 @@ export function OwnerPendingPanel({
           )}
         </div>
       )}
-    </section>
+    </StagePanel>
   );
 }
