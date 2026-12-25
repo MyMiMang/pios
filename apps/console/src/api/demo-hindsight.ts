@@ -146,6 +146,15 @@ export function createDemoHindsight(): { readonly api: HindsightTransport; reado
       later(2400, () => set({ operation: null, detail: "运行正常", syncedCount: total, pendingSync: 0 }));
       return status;
     },
+    async consolidate() {
+      requireIdle();
+      if (status.state !== "ready") throw new ConsoleApiError("conflict", "hindsight");
+      set({ detail: "已触发 2 个记忆库的深度整理" });
+      later(1800, () => {
+        if (status.state === "ready" && status.operation === null) set({ detail: "运行正常" });
+      });
+      return status;
+    },
   };
 
   return { api, reset: () => { clearTimers(); status = initialStatus(); } };

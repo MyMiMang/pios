@@ -503,7 +503,15 @@
   flex-direction: column;
   gap: 8px;
 }
-.memory-item-head,
+.memory-item-card.off {
+  opacity: 0.62;
+}
+.memory-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
 .memory-item-foot {
   display: flex;
   align-items: center;

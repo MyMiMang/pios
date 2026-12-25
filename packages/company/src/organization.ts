@@ -4,7 +4,7 @@ import type {
 } from "../../contracts/src/index.ts";
 import { currentRun, executiveChat, headTask } from "./access.ts";
 import { change, denyUnless, emit, execute, find, id, json, now, requireThat, type Ledger } from "./ledger.ts";
-import { company, department, role } from "./records.ts";
+import { company, department, message, role } from "./records.ts";
 import { allowed, model, modelPool, profile, shape, text } from "./validate.ts";
 import { getDepartmentViews } from "./views.ts";
 
@@ -81,12 +81,18 @@ export function configureExecutive(l: Ledger, selection: ModelPick, expectedRev:
   return publish(l, gm, expectedRev, data, org.ownerPrincipal, null);
 }
 
-export function setAllowedModels(l: Ledger, models: readonly ModelRef[], expectedRulesEpoch: number) {
+export function setAllowedModels(l: Ledger, models: readonly ModelRef[], expectedRulesEpoch: number, chatRunId?: RunId) {
   const org = company(l);
   const pool = modelPool(models);
   allowed(pool, role(l, org.executiveRoleId).profile.modelRoute);
-  // A policy edit cannot strand a live attempt or carry an outstanding ticket across policy generations.
-  requireThat(!find(l, "SELECT 1 FROM runs WHERE state IN ('queued','running','waiting_approval','draining') LIMIT 1"),
+  if (chatRunId !== undefined) {
+    const { run, owner } = currentRun(l, chatRunId);
+    denyUnless(owner.id === org.executiveRoleId && run.target.kind === "chat" && !message(l, run.target.messageId).ephemeral);
+    allowed(pool, run.modelSnapshot); // The requesting chat must still be able to finish on its pinned route.
+  }
+  // Only the authenticated management chat can remain running; all other work retains the original gate.
+  requireThat(!find(l, "SELECT 1 FROM runs WHERE state IN ('queued','running','waiting_approval','draining') AND (? IS NULL OR id<>?) LIMIT 1",
+    chatRunId ?? null, chatRunId ?? null),
     "Pause or finish active work before changing policy");
   requireThat(org.rulesEpoch === expectedRulesEpoch, "Policy changed");
   change(l, "UPDATE company SET allowed_models_json=?,rules_epoch=rules_epoch+1 WHERE rules_epoch=?", json(pool), expectedRulesEpoch);

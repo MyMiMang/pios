@@ -7,8 +7,8 @@ import { findSupersededTaskIds, reconcileSupersededTasks } from "./superseded.ts
 import { chatRoutes, setChatRoutes } from "./chat-routes.ts";
 import { chatTargets, chatHistory } from "./chat-directory.ts";
 import { listDiagnoses, reviewDiagnosis, submitDiagnosis } from "./diagnoses.ts";
-import { consolidateDepartmentMemories, departmentMemoryScope, listDepartmentMemories, rememberDepartmentMemory,
-  revokeDepartmentMemory, searchDepartmentMemories } from "./department-memory.ts";
+import { consolidateDepartmentMemories, departmentMemoryScope, getDepartmentMemory, listDepartmentMemories, rememberDepartmentMemory,
+  revokeDepartmentMemory, searchDepartmentMemories, toggleDepartmentMemory } from "./department-memory.ts";
 import { ownerCancelTask, ownerResolveIncident, ownerRetryTask, ownerSwitchModelAndRetry } from "./owner-supervision.ts";
 import { routeStanding } from "./route-standing.ts";
 import type { ApprovalRequest, DepartmentId, LearningPolicy, MessageInput, MissionId, RunId, RunInput, TaskId } from "../../contracts/src/index.ts";
@@ -92,6 +92,7 @@ export function services(base: Ledger) {
     learning: (policy: LearningPolicy) => learningLedger(l, policy),
     departmentMemoryScope: query(departmentMemoryScope), rememberDepartmentMemory: command(rememberDepartmentMemory),
     searchDepartmentMemories: query(searchDepartmentMemories), listDepartmentMemories: query(listDepartmentMemories),
+    getDepartmentMemory: query(getDepartmentMemory), toggleDepartmentMemory: command(toggleDepartmentMemory),
     revokeDepartmentMemory: command(revokeDepartmentMemory),
     listActiveDepartmentIds: query(ledger => all(ledger, `SELECT id FROM departments WHERE company_id=? AND lifecycle!='archived'
       ORDER BY rowid`, company(ledger).id).map(row => str<DepartmentId>(row, "id"))),

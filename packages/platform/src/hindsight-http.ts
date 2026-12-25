@@ -33,10 +33,11 @@ function serviceRoute(path: string, method: string) {
   const prefix = "/v1/default/banks/" + product.productId + "-";
   if (!path.startsWith(prefix) || /[\s\\?#%]/.test(path)) return;
   const [bank, ...segments] = path.slice(prefix.length).split("/");
-  if (!bank || !/^(company|published|private)-[a-f0-9]{64}$/.test(bank)) return;
+  if (!bank || !/^(company|published|private|department)-[a-f0-9]{64}$/.test(bank)) return;
   if (!segments.length && (method === "PUT" || method === "DELETE")) return "bank";
   const tail = segments.join("/");
   if (method === "POST" && (tail === "memories" || tail === "memories/recall")) return "memories";
+  if (method === "POST" && (tail === "consolidate" || tail === "reflect")) return tail;
   if ((method === "GET" || method === "DELETE") && /^documents\/[a-f0-9]{64}$/.test(tail)) return "document";
   if (segments[0] !== "operations" || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(segments[1] ?? "")) return;
   if (method === "GET" && segments.length === 2) return "operation";
@@ -102,9 +103,9 @@ export function hindsightHttp(open: OpenHttp, proxyUrl: string | null, fixture?:
     const root = base.replace(/\/+$/, "");
     let verified = false;
     async function exchange(path: string, method: string, data: unknown, parent: AbortSignal, negative = false) {
-      const signal = AbortSignal.any([parent, lifetime, AbortSignal.timeout(8000)]);
       const url = new URL(root + path);
       const route = serviceRoute(path, method);
+      const signal = AbortSignal.any([parent, lifetime, AbortSignal.timeout(route === "reflect" ? 45_000 : 8000)]);
       valid(url.origin === new URL(root).origin && route && (!negative || route === "probe") &&
         ((method !== "GET" && method !== "DELETE") || data === undefined), "denied");
       const headers: Record<string,string> = { Accept: "application/json" };

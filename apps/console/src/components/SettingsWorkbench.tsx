@@ -89,6 +89,7 @@ interface SettingsWorkbenchProps {
     readonly departmentId?: DepartmentId;
     readonly query?: string;
     readonly limit?: number;
+    readonly includeDisabled?: boolean;
   }) => Promise<readonly DepartmentMemoryView[] | null>) | undefined;
   readonly onRevokeDepartmentMemory?: ((id: MemoryId, departmentId: DepartmentId) => Promise<boolean>) | undefined;
   readonly hiddenArchivedCount?: number | undefined;

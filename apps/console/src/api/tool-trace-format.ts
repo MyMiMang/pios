@@ -11,6 +11,18 @@ const TOOL_LABELS: Readonly<Record<string, string>> = {
   "pi.attachment.read": "读取附件",
   "pi.memory_recall": "检索记忆",
   "pi.memory_remember": "记住偏好",
+  "pi.memory_forget": "清理过时记忆",
+  "pi.memory.forget": "清理过时记忆",
+  "pi.memory_reflect": "综合反思记忆",
+  "pi.memory.reflect": "综合反思记忆",
+  "pi.org.manage": "管理小组与成员",
+  "pi.org_manage": "管理小组与成员",
+  "pi.routine.manage": "管理定时任务",
+  "pi.routine_manage": "管理定时任务",
+  "pi.app.manage": "管理 PiOS 配置",
+  "pi.app_manage": "管理 PiOS 配置",
+  "pi.stage.present": "推送工作台视图",
+  "pi.stage_present": "推送工作台视图",
   "pi.async_task.start": "启动后台轻任务",
   "pi.async_task.list": "查看后台任务",
   "pi.async_task.cancel": "取消后台任务",
@@ -87,28 +99,29 @@ const SENSITIVE_TRACE_RE = /(?:Bearer\s+\S+|(?:sk|pk|ghp|gho|ghu|xox|eyJ|AIza)[-
 
 export function formatToolDisplayName(tool: string): string {
   const clean = tool.trim();
-  const mapped = TOOL_LABELS[clean];
+  const normalized = clean.replace(/__/g, ".");
+  const mapped = TOOL_LABELS[clean] ?? TOOL_LABELS[normalized];
   if (mapped) return mapped;
-  if (clean.startsWith("mcp.")) {
-    const parts = clean.split(".");
+  if (normalized.startsWith("mcp.")) {
+    const parts = normalized.split(".");
     if (parts.length >= 3) return `外部扩展 · ${parts[2]}`;
     return "外部扩展工具";
   }
-  if (clean.startsWith("pi.team.")) return "组长自助调度";
-  if (clean.startsWith("pi.runtime.")) return "运行时自省与调度";
-  if (clean.startsWith("task.")) return "调度小组任务";
-  if (clean.startsWith("artifact.")) return "处理阶段成品";
-  if (clean.startsWith("incident.")) return "处理执行异常";
-  if (clean.startsWith("role.")) return "调整岗位配置";
-  if (clean.startsWith("pi.mail.")) return "处理工作邮件";
-  if (clean.startsWith("browser.")) return "操作内置网页";
-  if (clean.startsWith("desktop.")) return "操作助理电脑";
-  if (clean.startsWith("host.")) return "操作本机应用";
-  if (clean.startsWith("workspace.")) return "处理工作区文件";
+  if (normalized.startsWith("pi.team.")) return "组长自助调度";
+  if (normalized.startsWith("pi.runtime.")) return "运行时自省与调度";
+  if (normalized.startsWith("task.")) return "调度小组任务";
+  if (normalized.startsWith("artifact.")) return "处理阶段成品";
+  if (normalized.startsWith("incident.")) return "处理执行异常";
+  if (normalized.startsWith("role.")) return "调整岗位配置";
+  if (normalized.startsWith("pi.mail.")) return "处理工作邮件";
+  if (normalized.startsWith("browser.")) return "操作内置网页";
+  if (normalized.startsWith("desktop.")) return "操作助理电脑";
+  if (normalized.startsWith("host.")) return "操作本机应用";
+  if (normalized.startsWith("workspace.")) return "处理工作区文件";
   return "调用内置能力";
 }
 
-const TOOL_TOKEN_RE = /^[a-z][a-z0-9_]*\.[a-z0-9_.-]+$/i;
+const TOOL_TOKEN_RE = /^[a-z][a-z0-9_]*(?:\.|__)[a-z0-9_.-]+$/i;
 
 export function formatToolDetailText(raw: string | null | undefined): string | null {
   const clean = raw?.trim() ?? "";

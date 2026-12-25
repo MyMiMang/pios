@@ -13,11 +13,13 @@ const project = ["department.assign", "role.configure", "task.review", "task.ret
   "incident.escalate", "incident.resolve", "artifact.read", "artifact.submit", "mission.complete", "mission.view", "skill.read"];
 const executive = ["mission.open", "department.archive", "department.view", "skill.read"];
 const privateMcpChatTools = new Set(["pi.mcp.list", "pi.mcp.call"]);
-const memoryTools = new Set(["pi.memory_recall", "pi.memory_remember"]);
+const memoryTools = new Set(["pi.memory_recall", "pi.memory_remember", "pi.memory_forget", "pi.memory_reflect"]);
 const stageTools = new Set(["pi.stage.present"]);
+const executiveManagement = new Set(["pi.org.manage", "pi.routine.manage", "pi.app.manage"]);
+export const isExecutiveManagementTool = (name: string): boolean => executiveManagement.has(name);
 const directChatPiTools = new Set([
   "pi.read", "pi.write", "pi.edit", "pi.grep", "pi.find", "pi.ls", "pi.bash",
-  "pi.memory_recall", "pi.memory_remember", "pi.attachment.read", "pi.vault.list", ...stageTools,
+  ...memoryTools, "pi.attachment.read", "pi.vault.list", ...stageTools,
 ]);
 export const HEAD_SELF_SERVICE_TOOLS = ["pi.team.inspect", "pi.team.resolve_incident", "pi.team.retry_task",
   "pi.team.reopen_review", "pi.team.control", "pi.team.retry_closure"] as const;
@@ -25,7 +27,8 @@ const headSelfServiceSet: ReadonlySet<string> = new Set(HEAD_SELF_SERVICE_TOOLS)
 const teamChatTools = new Set(["pi.team.dispatch", "pi.team.status", ...HEAD_SELF_SERVICE_TOOLS]);
 const reserved = new Set([...employee, ...department, ...project, ...executive, ...teamChatTools]);
 const runtimeOpsTools = new Set(["pi.runtime.status", "pi.runtime.probe", "pi.runtime.account_ops", "pi.diagnostics.recent"]);
-const isExecutionTool = (name: string) => !reserved.has(name) && !runtimeOpsTools.has(name) && !isHostDriverCommandName(name) &&
+const isExecutionTool = (name: string) => !reserved.has(name) && !isExecutiveManagementTool(name) &&
+  !runtimeOpsTools.has(name) && !isHostDriverCommandName(name) &&
   name !== "pi.app.restart" && !/^pi\.(?:missions?|runtime)\./.test(name) &&
   !isLearningCommandName(name) && !isSettingsCommandName(name) && !isStageCardCommandName(name) &&
   (!isToolsAdminCommandName(name) || isMcpInvocation(name) || privateMcpChatTools.has(name)) &&
@@ -41,7 +44,7 @@ export function allowedTools(role: RoleVersion, target: Run["target"], available
   if (role.kind === "executive") {
     ensure(target.kind !== "task", "wrong_role", "denied");
     if (target.kind === "chat") {
-      return [...executive, ...available.filter(n => runtimeOpsTools.has(n) || privateMcpChatTools.has(n) || (n.startsWith("pi.") && !reserved.has(n) &&
+      return [...executive, ...available.filter(n => isExecutiveManagementTool(n) || runtimeOpsTools.has(n) || privateMcpChatTools.has(n) || (n.startsWith("pi.") && !reserved.has(n) &&
         !isLearningCommandName(n) && !isSettingsCommandName(n) && !isToolsAdminCommandName(n)))];
     }
     return [...project, ...available.filter(n => memoryTools.has(n) || runtimeOpsTools.has(n) || stageTools.has(n))];
@@ -59,7 +62,7 @@ export function allowedTools(role: RoleVersion, target: Run["target"], available
 }
 
 export function assertTool(ctx: RunContext, name: string) {
-  ensure(!ctx.oneShot && !isHostDriverCommandName(name) && ctx.toolWhitelist.includes(name) &&
+  ensure(!ctx.oneShot && !(ctx.ephemeral && isExecutiveManagementTool(name)) && !isHostDriverCommandName(name) && ctx.toolWhitelist.includes(name) &&
     allowedTools(ctx.role, ctx.target, ctx.toolWhitelist).includes(name), "tool_denied", "denied");
 }
 

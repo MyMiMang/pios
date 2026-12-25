@@ -8,8 +8,8 @@
 
 ## 一、项目现状速览
 
-- **接手速览**：在多智能体调度治本（`e2920c5`）与第一/二波大升级（记忆自驱合并、多标签工作台、4 类 DIY 卡片与回环强 CSP 安全沙箱）基础上，`main` 现已完成**右侧工作台两行分区精简（`ee58f99`）、底座四项治本（常设组目录硬拦截、禁侧车自换装、真探索防误杀、前台诊断工具收敛）与仿 DSH 高命中提示缓存架构**，全仓离线总验、无头 Chrome 复核、离线打包与 `/Applications/PiOS.app` 原子换装开机验活均已完成。
-- **装机状态**：`/Applications/PiOS.app` 已原子换装最新离线包（`130.69 MiB`，`Contents/MacOS/pios-desktop` SHA-256 `6cbb490588d239b38e456868fa17fc52c3eb9f2bd9501a0c4b4d236e7a0d8b38`，运行资源 0 符号链接）；干净环境启动后已复核 `pios-desktop` + `sidecar.ts` 双进程稳定存活、`writer.lock` 持有、SQLite `PRAGMA quick_check` 返回 `ok`、零报错日志；回滚备份保留于 `.local/backups/PiOS.app.bak-20261225-5104d627`（及前序 `.local/backups/PiOS.app.bak-20261225-c87e79be`）。
+- **接手速览**：在多智能体调度治本（`e2920c5`）、第一/二波大升级、双行工作台标签栏（`ee58f99`）与仿 DSH 高命中提示缓存（`c0d5978`）基础上，`main` 现已完成**完整 Hindsight 1.3.0 语义整理/反思接入、可逆防误删记忆清理、派司全套 PiOS 自管完全权限与前端配套升级**，全仓离线总验、无头 Chrome 复核、离线打包与 `/Applications/PiOS.app` 原子换装开机及隔离 Hindsight 进程验活均已完成。
+- **装机状态**：`/Applications/PiOS.app` 已原子换装最新离线包（`130.76 MiB`，`Contents/MacOS/pios-desktop` SHA-256 `80ca3e5505bef9872afc77b065a75b5e24d0eb75ff5f94e9a95f4dc019247947`，运行资源 0 符号链接）；干净环境启动后已复核 `pios-desktop` + `sidecar.ts` 双进程稳定存活、`writer.lock` 持有、SQLite `PRAGMA quick_check` 返回 `ok`、零报错日志、隔离 Hindsight 1.3.0 守护进程正常拉起；回滚备份保留于 `.local/backups/PiOS.app.bak-20261225-6cbb4905`（及前序 `.local/backups/PiOS.app.bak-20261225-5104d627`）。
 - **已落地核心能力**：
   1. 官方无改版 Pi SDK 1.10.0 执行底座（统一收口于 `packages/pi-adapter/`）、SQLite `v12` 不可变账本（含 v10 组长直聊派本组专员、v11 `department_memories`、v12 受控取消恢复）、双向 HMAC 验签与物理隔离数据根。
   2. 多小组协同闭环：前台仅查组/交办熟活、总控大脑接管立项与顶层终审、原子化立项与目录绑定、组长直聊派本组专员、worktree 依赖复用与未合入禁上报/结项、过期异常/审批卡片自动退场与主对话永久交付卡。
@@ -17,7 +17,7 @@
   4. 真长期记忆、浏览器重构与全角色工具统一：专属小组跨任务记忆继承与跨组严隔离、对话与结项自动沉淀、项目任务自动召回、前台↔大脑同话题摘要互通、后台轻任务 2400 字预览与防循环回醒；内置浏览器完全权限畅通浏览、精准防导航栏「登录/Sign in」误冻、保留可读路径与普通数字（真实密码/验证码/登录页仍严接管）；全角色统一私有 MCP、目录技能与本机应用只读列表免审批。
   5. 全自动盯盘收官与 Orca 三栏工作台：Owner Git 分支差异/合并/安全回滚检视面板、专属小组记忆查看/撤销面板、真模型驱动复盘（离线优雅降级）、IPC 并发降载与单飞合并、断线/侧车重启全量重同步、跨话题全局进度板、主对话/直聊一键接管浏览器横幅、侧栏真全局搜索、改版跳转与定时提醒补齐。
 - **聊天附件**：视频、图片及普通文件共享每条 50 个、单件 50 MB，入口见[模块地图](MODULES.md)。只处理副本，超量自动合包，超大尝试缩图、转码或 ZIP 压缩，失败提示大小、上限和可行操作。
-- **本轮离线门禁**：Node **989/989**（0 失败/取消/跳过）、Rust **52/52**、Clippy **0 警告**，主包 **481.89 kB**（gzip **150.96 kB**，0 chunk 告警，DIY 渲染器独立懒加载 `35.27 kB`），静态 **749 文件**（CSS 36）、隔离 **744 文件**，无头 Chrome 双行标签栏 5 场景 + Wave 2 16 场景浅/深色实测 0 报错/0 溢出/0 重叠，桌面暂存与离线包运行资源均为 **0 符号链接**。详情见第六节。
+- **本轮离线门禁**：Node **1002/1002**（0 失败/取消/跳过）、Rust **52/52**、Clippy **0 警告**，主包 **482.79 kB**（gzip **151.16 kB**，0 chunk 告警，DIY 渲染器独立懒加载 `35.27 kB`），静态 **755 文件**（CSS 36）、隔离 **750 文件**，无头 Chrome 记忆停用恢复与 Hindsight 整理卡 4 场景浅/深色实测 0 报错/0 溢出，桌面暂存与离线包运行资源均为 **0 符号链接**。详情见第六节。
 
 ---
 
@@ -126,11 +126,15 @@
    - 底座治本：新增 `standing-guard.ts` 与 `StandingWorkspaceConflict`，前台/大脑注入常设组目录并硬拦截对常设目录新建临时组（允许 `reuse` 复用、拦 `new_domain` 不扣配额）；`brief-policies.ts` 严禁侧车自退出/自换装；修复 `chatLane === undefined` 下 `pi.diagnosis.record` 误露给前台；`spin-guard.ts` 区分真探索读新文件与重复空转不再误杀；
    - 仿 DSH 高命中提示缓存：新增 `prompt-layout.ts`、`dialog-cache.ts`、`dialog-prefix.ts`，保持静态 `system` 与规范排序 `tools`，仅互动直聊启用跨轮只增 `DirectDialogCache`（LRU 32、160 KiB 换窗、账本 `accept` 后提交，项目/任务维持单轮最新态）与指纹尾部 `[上下文更新]` 增量，工具折叠检查点升至 128 KiB 且保护已缓存前缀，补齐冷启动 `historyTurns` 多轮回放与 DeepSeek `prompt_cache_hit_tokens` 解析；
    - 双行工作台标签栏精简（`ee58f99`）：`OrcaStageBar` 改为固定常驻行（40px）+ 按需动态横滚行（0 动态标签收起 41px、有动态标签 77px），去右栏冗余按钮与白底线，主包降至 **481.89 kB**；全仓 **989/989** + Rust **52/52** + 无头 Chrome 5 场景复核全过。
-11. **前台单聊 `stalled` / 空转文案与无主工单、Mac 休眠防误杀与极简建组预配卡（2026-12-22）** — 已落地。
+11. **完整 Hindsight 1.3.0、可逆防误删记忆清理与派司全套 PiOS 自管完全权限（2026-12-25，已原子换装 `/Applications/PiOS.app` 并完成开机与隔离 Hindsight 验活）**：
+   - 记忆与 Hindsight：新增 `pi.memory_forget`（先用 `pi.memory_recall` 查 ID，默认软停用随时可恢复且清 DSH 热缓存，仅显式永久撤销写墓碑）与 `pi.memory_reflect`；打通 Hindsight 1.3.0 小组独立分库、自动整理与观察结论消费（停用删文档、归档删库、删除挂起期零采用）、开放 `memory.hindsight.consolidate` 与 `memory.department.toggle`；
+   - 派司全套 PiOS 自管完全权限：新增 `org-manage-tools.ts` + `self-manage-tools.ts`（仅 `executive` 非临时直聊开放 `pi.org.manage`/`pi.routine.manage`/`pi.app.manage`），完全权限零弹窗、标准模式审批，覆盖小组/成员/模型池/路由/定时/目录/工具策略/助理电脑/技能模板/可接入新 stdio MCP（带私存凭据扩展禁改启动命令）/Hindsight/话题与复盘草案，严守禁自提权、禁传明文凭据、后台禁私自换模；
+   - 前端配套：小组记忆新增一键停用/恢复开关，设置 Hindsight 卡新增「立即整理记忆」按钮与新说明，补齐 6 项新工具中文标签（主包 **482.79 kB**）；全仓 **1002/1002** + Rust **52/52** + 无头 Chrome 4 场景全过。
+12. **前台单聊 `stalled` / 空转文案与无主工单、Mac 休眠防误杀与极简建组预配卡（2026-12-22）** — 已落地。
 
 ### P1 · 待推进事项（真机交互实测与后续项）
 
-- **新版 `/Applications/PiOS.app` 真机交互与 DeepSeek 线上缓存实测**：已完成原子换装与开机健康验活（`130.69 MiB`，SHA-256 `6cbb490588d239b38e456868fa17fc52c3eb9f2bd9501a0c4b4d236e7a0d8b38`，0 符号链接，回滚备份位于 `.local/backups/PiOS.app.bak-20261225-5104d627`）；后续可在真实窗口与在线 DeepSeek 模型上实测多轮提示缓存实际命中率、双行工作台标签栏、常设组冲突路由提示、Wave 2 4 类 DIY 卡片与 WKWebView 原型沙箱、同仓恢复排队及记忆静默沉淀（旧临时组「右侧工作台标签栏精简与两行改造组」与旧暂停单「DeepSeek 提示缓存命中率低」可直接归档/取消）。
+- **新版 `/Applications/PiOS.app` 真机交互与在线模型实测**：已完成原子换装与开机健康/隔离 Hindsight 进程验活（`130.76 MiB`，SHA-256 `80ca3e5505bef9872afc77b065a75b5e24d0eb75ff5f94e9a95f4dc019247947`，0 符号链接，回滚备份位于 `.local/backups/PiOS.app.bak-20261225-6cbb4905`）；后续可在真实窗口直接口头指挥派司清理旧暂停单/停用过时记忆/调整研发组模型，并在真实在线模型上核验 Hindsight 自动整理/反思效果、DeepSeek 线上多轮提示缓存命中率、小组记忆一键恢复、「立即整理记忆」按钮与前序 Wave 2/双行标签栏交互。
 
 ### P2 · 按老板后续指令再立项的中远期项
 

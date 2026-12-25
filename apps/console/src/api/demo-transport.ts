@@ -13,6 +13,7 @@ import { createDemoCoordination } from "./coordination-client.ts";
 import { createDemoBrowserFrame } from "./demo-desktop-extras.ts";
 import { createDemoDesktop } from "./demo-desktop.ts";
 import { createDemoHindsight } from "./demo-hindsight.ts";
+import { createDemoLearning } from "./demo-learning.ts";
 import { createDemoPermissions } from "./demo-permissions.ts";
 import { createDemoPhase3 } from "./demo-phase3.ts";
 import { createDemoPiExtras } from "./demo-pi-extras.ts";
@@ -55,6 +56,7 @@ export function createDemoTransport(
   const ctx = { nextId, nowHHMM, prevStatusLabels, cancelledTaskStates: new Map() } satisfies DemoActionContext;
   const cliSim = createDemoCliSim({ get: () => state, set: next => { state = next; } });
   const hindsightSim = createDemoHindsight();
+  const learningSim = createDemoLearning(initialScenario === "default");
   function newDesktop() {
     return createDemoDesktop(assistantDesktop => {
       if (state.toolCapabilities) state = { ...state, toolCapabilities: { ...state.toolCapabilities, assistantDesktop } };
@@ -243,6 +245,7 @@ export function createDemoTransport(
       return createDemoBrowserFrame(match.screenshotIndex);
     },
     ...toolsAdminSim.methods,
+    ...learningSim.methods,
     async dispatch(command: CompanyCommand) {
       switch (command.kind) {
         case "console.snapshot": return state;
@@ -552,6 +555,7 @@ export function createDemoTransport(
       stageCardsSim.reset();
       ctx.cancelledTaskStates.clear();
       hindsightSim.reset();
+      learningSim.reset(scenario === "default");
       desktopSim = newDesktop();
       permissionsSim = createDemoPermissions(() => state.toolCapabilities);
       state = scenario === "onboarding"

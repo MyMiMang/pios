@@ -25,6 +25,7 @@ type HostLearningMethods = Pick<
   | "searchMemory"
   | "promoteMemory"
   | "listDepartmentMemories"
+  | "toggleDepartmentMemory"
   | "revokeDepartmentMemory"
   | "proposeEvolution"
   | "verifyEvolution"
@@ -112,6 +113,7 @@ export function createHostLearning({
       readonly departmentId?: DepartmentId;
       readonly query?: string;
       readonly limit?: number;
+      readonly includeDisabled?: boolean;
     }): Promise<readonly DepartmentMemoryView[]> {
       const cleanQuery = input?.query?.trim();
       return callBusiness({
@@ -119,6 +121,19 @@ export function createHostLearning({
         ...(input?.departmentId ? { departmentId: input.departmentId } : {}),
         ...(cleanQuery ? { query: cleanQuery } : {}),
         ...(input?.limit !== undefined ? { limit: input.limit } : {}),
+        ...(input?.includeDisabled !== undefined ? { includeDisabled: input.includeDisabled } : {}),
+      }, "learning_memory");
+    },
+    async toggleDepartmentMemory(input: {
+      readonly id: MemoryId;
+      readonly departmentId: DepartmentId;
+      readonly enabled: boolean;
+    }): Promise<DepartmentMemoryView> {
+      return callBusiness({
+        kind: "memory.department.toggle",
+        id: input.id,
+        departmentId: input.departmentId,
+        enabled: input.enabled,
       }, "learning_memory");
     },
     async revokeDepartmentMemory(input: {

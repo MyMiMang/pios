@@ -251,6 +251,7 @@ export interface HindsightTransport {
   start(): Promise<HindsightStatus>;
   stop(): Promise<HindsightStatus>;
   rebuild(): Promise<HindsightStatus>;
+  consolidate(): Promise<HindsightStatus>;
 }
 
 export interface PermissionsTransport {
@@ -409,7 +410,13 @@ export interface ConsoleTransport {
     readonly departmentId?: DepartmentId;
     readonly query?: string;
     readonly limit?: number;
+    readonly includeDisabled?: boolean;
   }): Promise<readonly DepartmentMemoryView[]>;
+  toggleDepartmentMemory?(input: {
+    readonly id: MemoryId;
+    readonly departmentId: DepartmentId;
+    readonly enabled: boolean;
+  }): Promise<DepartmentMemoryView>;
   revokeDepartmentMemory?(input: {
     readonly id: MemoryId;
     readonly departmentId: DepartmentId;

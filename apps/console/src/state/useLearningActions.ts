@@ -175,6 +175,7 @@ export function useLearningActions({
     readonly departmentId?: DepartmentId;
     readonly query?: string;
     readonly limit?: number;
+    readonly includeDisabled?: boolean;
   }): Promise<readonly DepartmentMemoryView[] | null> => {
     if (!transport?.listDepartmentMemories) return null;
     try {
@@ -184,6 +185,26 @@ export function useLearningActions({
       return null;
     }
   }, [transport, handleApiError]);
+
+  const toggleDepartmentMemory = useCallback(async (
+    id: MemoryId,
+    departmentId: DepartmentId,
+    enabled: boolean,
+  ): Promise<DepartmentMemoryView | null> => {
+    if (!transport?.toggleDepartmentMemory) return null;
+    setRuleBusyId(id);
+    try {
+      const updated = await transport.toggleDepartmentMemory({ id, departmentId, enabled });
+      bumpMemorySync();
+      showToast(enabled ? "已恢复这条小组记忆，后续任务会继续参考" : "已停用这条小组记忆，随时可以恢复");
+      return updated;
+    } catch (err) {
+      await handleApiError(err);
+      return null;
+    } finally {
+      setRuleBusyId(null);
+    }
+  }, [transport, bumpMemorySync, showToast, handleApiError]);
 
   const revokeDepartmentMemory = useCallback(async (
     id: MemoryId,
@@ -335,6 +356,7 @@ export function useLearningActions({
     searchHostMemory,
     promoteHostMemory,
     listDepartmentMemories,
+    toggleDepartmentMemory,
     revokeDepartmentMemory,
     submitProposal,
     verifyProposal,

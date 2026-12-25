@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { CompanyStore } from "../../packages/company/src/index.ts";
 import { isCliKind, type ErrorCode, type HindsightCommand, type HindsightConfig, type HindsightPatch,
   type HindsightStatus, type ModelPick } from "../../packages/contracts/src/index.ts";
-import { learningPolicy, type SemanticAdapter } from "../../packages/learning/src/index.ts";
+import { departmentSemanticNamespace, learningPolicy, type SemanticAdapter } from "../../packages/learning/src/index.ts";
 import { hindsightIndex } from "../../packages/learning/src/hindsight-adapter.ts";
 import { daemon } from "../../packages/platform/src/hindsight-daemon.ts";
 import { hindsightHttp, HindsightPrivacyError } from "../../packages/platform/src/hindsight-http.ts";
@@ -47,11 +47,13 @@ function reason(error: unknown): ErrorCode {
   return error instanceof Error && error.name === "TimeoutError" ? "request_timeout" : "unavailable";
 }
 
-export function createManagedHindsight(writer: Writer, store: CompanyStore, runtime: Runtime, fixture?: HindsightFixture) {
+export function createManagedHindsight(writer: Writer, store: CompanyStore, runtime: Runtime, fixture?: HindsightFixture,
+  onMemoryWithdrawal?: () => void) {
   const disk = hindsightStore(writer), installer = hindsightInstaller(disk, fixture);
   const ledger = store.learning(learningPolicy);
   const observers = new Set<() => void>();
-  let closed = false, paused = false, cursor = 0;
+  let closed = false, paused = false, cursor = 0, departmentStamp = "";
+  let consolidating: Promise<number> | undefined;
   let config = defaults, state: HindsightStatus["state"] = "off", detail = "未启用";
   let operation: HindsightStatus["operation"] = null, progress: HindsightStatus["progress"] = null;
   let lastError: ErrorCode | null = null;
@@ -75,22 +77,40 @@ export function createManagedHindsight(writer: Writer, store: CompanyStore, runt
     check(data === null || saved.instance === store.instanceId, "integrity_error");
     return { ...saved, instance: store.instanceId } as Record<string,unknown>;
   }
+  let indexedVersions = new Map<string, string | number>();
+  function liveEntries() {
+    const entries = [...ledger.indexEntries(), ...ledger.indexDepartmentEntries()];
+    if (onMemoryWithdrawal) {
+      const next = new Map(entries.map(row => [row.id, "version" in row ? row.version : row.updatedAt]));
+      // A hot provider dialogue can contain earlier baseline, recall and tool results. A withdrawal
+      // must discard that prefix and any in-flight snapshot, not merely append a context update.
+      if ([...indexedVersions].some(([id, version]) => next.get(id as typeof entries[number]["id"]) !== version)) onMemoryWithdrawal();
+      indexedVersions = next;
+    }
+    return entries;
+  }
   function makeIndex() {
     const target = config.mode === "local" ? "local" : createHash("sha256").update(config.remoteUrl ?? "").digest("hex");
     const saved = queues(), name = "queue-" + target;
     return hindsightIndex(store.instanceId, config.embeddingModel, {
       read: () => saved[name] ?? null,
       write(q) { disk.save("sync-queue.json", { ...saved, [name]: q }); },
-    }, ledger.indexEntries, notify);
+    }, liveEntries, notify, () => new Set(store.getDepartmentViews()
+      .filter(team => team.kind === "standing" && team.lifecycle === "active")
+      .map(team => departmentSemanticNamespace(store.instanceId, team.companyId, team.id))));
   }
   let index: ReturnType<typeof makeIndex> | undefined;
   function refresh(force = false) {
     index ??= makeIndex();
     index.reconcile(force);
   }
+  const readyIndex = () => !closed && config.enabled && state === "ready" ? index : undefined;
   const adapter: SemanticAdapter = {
-    isLocal: () => config.mode === "local" && state === "ready" && config.enabled && Boolean(index),
-    recall: input => state === "ready" && config.enabled && index ? index.adapter.recall(input) : Promise.resolve([]),
+    isLocal: () => config.mode === "local" && Boolean(readyIndex()),
+    recall: input => readyIndex()?.adapter.recall(input) ?? Promise.resolve([]),
+    recallObservations: input => readyIndex()?.adapter.recallObservations(input) ?? Promise.resolve([]),
+    reflect: input => (hasMemoryModel() && readyIndex()?.adapter.reflect(input)) || Promise.resolve(null),
+    consolidate,
   };
   function status(): HindsightStatus {
     let flags;
@@ -103,25 +123,32 @@ export function createManagedHindsight(writer: Writer, store: CompanyStore, runt
       syncedCount: index?.synced() ?? 0, lastError, lastErrorDetail: lastError ? detail : null, config };
   }
   function choose(): ModelPick | null {
+    const channels = runtime.view().channels.filter(channel => !isCliKind(channel.kind));
     const usable = (pick: ModelPick) => {
+      if (!channels.some(channel => channel.id === pick.provider)) return null;
       try { runtime.capabilities(pick); return pick; } catch { return null; }
     };
     if (config.llmModel) return usable({ ...config.llmModel, fast: false, thinking: null });
     try {
       const executive = store.getRole(store.getCompany().executiveRoleId);
-      const route = store.getRoleVersion(executive.profileHead).modelRoute;
-      const channel = runtime.view().channels.find(c => c.id === route.provider);
-      const pick = channel && !isCliKind(channel.kind) ? usable(route) : null;
+      const pick = usable(store.getRoleVersion(executive.profileHead).modelRoute);
       if (pick) return pick;
     } catch { /* No company yet. */ }
-    for (const c of runtime.view().channels) {
-      if (isCliKind(c.kind)) continue;
-      for (const m of c.models) {
-        const pick = usable({ provider: c.id, model: m.id, fast: false, thinking: null });
-        if (pick) return pick;
-      }
+    for (const channel of channels) for (const model of channel.models) {
+      const pick = usable({ provider: channel.id, model: model.id, fast: false, thinking: null });
+      if (pick) return pick;
     }
     return null;
+  }
+  function hasMemoryModel() { return config.mode === "remote" || !!choose(); }
+  async function consolidate() {
+    const connected = readyIndex();
+    check(connected, "unavailable");
+    check(!operation && !consolidating, "busy");
+    check(hasMemoryModel(), "model_unavailable");
+    consolidating = connected.consolidate(controller.signal, hasMemoryModel);
+    try { return await consolidating; }
+    finally { consolidating = undefined; }
   }
   function network() {
     const proxy = runtime.proxyUrl(config.proxyId);
@@ -147,7 +174,7 @@ export function createManagedHindsight(writer: Writer, store: CompanyStore, runt
     clearTimeout(syncTimer);
     batch = new AbortController();
     const signal = AbortSignal.any([controller.signal, batch.signal]);
-    drain = index.drain(signal, () => config.mode === "remote" || !!choose()).then(() => {
+    drain = index.drain(signal, hasMemoryModel).then(() => {
       if (!signal.aborted && state === "ready") {
         const label = index?.pending() ? (config.mode === "local" && !choose() ? "等待可用的记忆模型" : "等待语义引擎完成同步") : "语义检索就绪";
         if (detail !== label) set("ready", label);
@@ -164,9 +191,12 @@ export function createManagedHindsight(writer: Writer, store: CompanyStore, runt
   const unsubscribe = store.onCommit(() => {
     if (closed || damaged) return;
     try {
-      const result = ledger.indexChanged(cursor);
-      if (result.changed) { refresh(); sync(); }
+      const result = ledger.indexChanged(cursor), stamp = ledger.departmentIndexStamp();
+      // Temporary project teams are not indexed remotely, but their direct-chat prefixes still need fencing.
+      if (departmentStamp && stamp !== departmentStamp) onMemoryWithdrawal?.();
+      if (result.changed || stamp !== departmentStamp) { refresh(); sync(); }
       cursor = result.cursor;
+      departmentStamp = stamp;
     } catch { set("error", "本地同步队列不可用", "integrity_error"); }
   });
   async function halt() {
@@ -293,7 +323,7 @@ export function createManagedHindsight(writer: Writer, store: CompanyStore, runt
       check(operation === "install", "conflict");
       controller.abort(); await task; return status();
     }
-    check(!closed && !operation, "busy");
+    check(!closed && !operation && !consolidating, "busy");
     switch (command.kind) {
       case "memory.hindsight.configure": await configure(command.patch); break;
       case "memory.hindsight.install": {
@@ -336,6 +366,11 @@ export function createManagedHindsight(writer: Writer, store: CompanyStore, runt
           sync();
         });
         break;
+      case "memory.hindsight.consolidate": {
+        const count = await consolidate();
+        if (readyIndex()) set("ready", count ? `已触发 ${count} 个记忆库的深度整理` : "暂无可整理的记忆库，稍后可重试");
+        break;
+      }
     }
     return status();
   }
@@ -344,6 +379,7 @@ export function createManagedHindsight(writer: Writer, store: CompanyStore, runt
     try {
       refresh();
       cursor = ledger.indexChanged(cursor).cursor;
+      departmentStamp = ledger.departmentIndexStamp();
       if (config.enabled && !paused) {
         if (config.mode === "local" && !installer.ready(config).installed) set("not_installed", "请先安装本地环境");
         else void launch();
@@ -353,7 +389,7 @@ export function createManagedHindsight(writer: Writer, store: CompanyStore, runt
   async function close() {
     closed = true;
     unsubscribe(); observers.clear(); controller.abort();
-    await task;
+    await Promise.allSettled([task, consolidating]);
     await halt();
   }
   return { adapter, execute, boot, close, onChange(fn: () => void) { observers.add(fn); return () => observers.delete(fn); } };

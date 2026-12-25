@@ -30,12 +30,15 @@ export function hindsightIsBusy(status: HindsightStatus | null): boolean {
   return status.operation !== null || status.state === "installing" || status.state === "starting";
 }
 
-export function hindsightOperationLabel(op: NonNullable<HindsightStatus["operation"]>): string {
+export type HindsightOperationName = NonNullable<HindsightStatus["operation"]> | "consolidate";
+
+export function hindsightOperationLabel(op: HindsightOperationName): string {
   switch (op) {
     case "install": return "正在安装…";
     case "start": return "正在启动…";
     case "stop": return "正在停止…";
     case "rebuild": return "正在按本机记忆重新整理索引…";
+    case "consolidate": return "正在整理记忆";
   }
 }
 

@@ -1,10 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
-import { PRODUCT_MANIFEST as product, normalizeMemoryText, type MemoryView, type RecallHit } from "../../contracts/src/index.ts";
-import { semanticNamespace, type SemanticAdapter, type SemanticCandidate } from "./semantic.ts";
+import { PRODUCT_MANIFEST as product, normalizeMemoryText, type DepartmentMemoryView, type MemoryView, type RecallHit } from "../../contracts/src/index.ts";
+import { departmentSemanticNamespace, semanticNamespace, type SemanticAdapter, type SemanticCandidate,
+  type SemanticObservation, type SemanticReflection } from "./semantic.ts";
 
 export type BankRequest = (path: string, method: "GET" | "PUT" | "POST" | "DELETE", body: unknown,
   signal: AbortSignal, beforePost?: () => void) => Promise<unknown>;
-type Doc = RecallHit & { bank: string; document: string };
+type IndexEntry = MemoryView | DepartmentMemoryView;
+type Doc = Omit<RecallHit, "layer"> & { layer: SemanticObservation["layer"]; bank: string; document: string };
 /** Persist before POST. These keys, never the text, survive revocation, rebuild and lost replies. */
 type Flight = Doc & { operationId: string; phase: "sending" | "accepted" | "completed" | "failed"; children?: string[] };
 const uuid = (id: unknown): id is string => typeof id === "string" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id);
@@ -15,15 +17,19 @@ const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 const bankPath = (bank: string) => "/v1/default/banks/" + encodeURIComponent(bank);
 const object = (v: unknown): v is Record<string, unknown> => typeof v === "object" && !!v && !Array.isArray(v);
 const validBank = (s: string) => typeof s === "string" && s.startsWith(product.productId + "-") &&
-  /^(company|private|published)-[a-f0-9]{64}$/.test(s.slice(product.productId.length + 1));
+  /^(company|private|published|department)-[a-f0-9]{64}$/.test(s.slice(product.productId.length + 1));
+const departmentBank = (bank: string) => bank.startsWith(product.productId + "-department-");
+export const departmentDocumentVersion = (entry: DepartmentMemoryView): Doc["version"] => `dept-${entry.updatedAt}` as Doc["version"];
 
-function describe(instance: string, item: MemoryView): Doc {
-  const { scope, content, id, version } = item;
-  const bank = semanticNamespace(instance, { companyId: scope.companyId, query: "", limit: 1, layers: [scope.layer],
-    scope: scope.layer === "private" ? { departmentId: scope.departmentId, missionId: scope.missionId } : null }, scope.layer);
+function describe(instance: string, item: IndexEntry): Doc {
+  const { scope, content, id } = item;
+  const bank = scope.layer === "department" ? departmentSemanticNamespace(instance, scope.companyId, scope.departmentId) :
+    semanticNamespace(instance, { companyId: scope.companyId, query: "", limit: 1, layers: [scope.layer],
+      scope: scope.layer === "private" ? { departmentId: scope.departmentId, missionId: scope.missionId } : null }, scope.layer);
+  const version = "version" in item ? item.version : departmentDocumentVersion(item);
   const normalizedDigest = sha(normalizeMemoryText(content));
   return { sourceMemoryId: id, version, layer: scope.layer, normalizedDigest, bank,
-    document: sha(JSON.stringify([bank, id, version, normalizedDigest, item.rev])) };
+    document: sha(JSON.stringify([bank, id, version, normalizedDigest, "rev" in item ? item.rev : item.title])) };
 }
 
 function restore(raw: unknown): Queue {
@@ -45,8 +51,8 @@ function restore(raw: unknown): Queue {
 }
 
 /** Only references are durable. Re-read the live SQLite projection before every outbound retain. */
-export function hindsightIndex(instance: string, signature: string, storage: Storage, entries: () => readonly MemoryView[],
-  changed: () => void) {
+export function hindsightIndex(instance: string, signature: string, storage: Storage, entries: () => readonly IndexEntry[],
+  changed: () => void, activeDepartments?: () => ReadonlySet<string>) {
   let queue = restore(storage.read());
   let request: BankRequest | undefined;
   const pending = () => queue.drop.length + new Set([...queue.retain, ...queue.remove, ...queue.flights].map(d => d.document)).size;
@@ -59,6 +65,9 @@ export function hindsightIndex(instance: string, signature: string, storage: Sto
     const live = entries().map(item => describe(instance, item));
     const keep = new Set(live.map(d => d.document));
     const known = [...queue.synced, ...queue.retain];
+    const active = activeDepartments?.();
+    const archived = new Set(active ? [...Object.keys(queue.banks), ...known.map(d => d.bank),
+      ...queue.flights.map(d => d.bank), ...queue.remove.map(d => d.bank)].filter(b => departmentBank(b) && !active.has(b)) : []);
     const stale = Object.keys(queue.banks).some(bank => queue.banks[bank] !== signature);
     if (rebuild || stale) {
       const drop = [...new Set([...queue.drop, ...Object.keys(queue.banks), ...known.map(d => d.bank),
@@ -69,7 +78,9 @@ export function hindsightIndex(instance: string, signature: string, storage: Sto
     const synced = queue.synced.filter(d => keep.has(d.document));
     const done = new Set(synced.map(d => d.document));
     const remove = [...new Map([...queue.remove, ...known].filter(d => !keep.has(d.document)).map(d => [d.document, d])).values()];
-    const next = { ...queue, synced, remove, retain: live.filter(d => !done.has(d.document)) };
+    const banks = Object.fromEntries(Object.entries(queue.banks).filter(([b]) => !archived.has(b)));
+    const next = { ...queue, banks, synced, remove: remove.filter(d => !archived.has(d.bank)),
+      drop: [...new Set([...queue.drop, ...archived])], retain: live.filter(d => !done.has(d.document)) };
     if (JSON.stringify(next) !== JSON.stringify(queue)) commit(next);
   }
   function connect(client?: BankRequest) { request = client; }
@@ -210,19 +221,53 @@ export function hindsightIndex(instance: string, signature: string, storage: Sto
     }
     if (failure) throw failure;
   }
-  const adapter: SemanticAdapter = {
+  const currentBank = (bank: string) => validBank(bank) && queue.banks[bank] === signature && !queue.drop.includes(bank);
+  const cleanBank = (bank: string) => currentBank(bank) && queue.synced.some(d => d.bank === bank) &&
+    ![queue.remove, queue.retain, queue.flights].some(list => list.some(d => d.bank === bank));
+  const recallBody = (query: string, limit: number) => ({ query, types: ["world", "experience", "observation"],
+    prefer_observations: true, budget: "low", max_tokens: Math.min(4096, limit * 160) });
+
+  async function derived(bank: string, route: string, body: unknown, signal: AbortSignal,
+    hasModel = () => true): Promise<{ value: unknown; docs: readonly Doc[] } | null> {
+    const call = request, docs = queue.synced.filter(d => d.bank === bank);
+    const live = () => !signal.aborted && call === request && hasModel() && cleanBank(bank) &&
+      docs.length === queue.synced.filter(d => d.bank === bank).length && docs.every(d => queue.synced.includes(d));
+    if (!call || !live()) return null;
+    try {
+      const value = await call(bankPath(bank) + route, "POST", body, signal, () => {
+        if (!live()) throw Error("cancelled");
+      });
+      return live() && !(object(value) && value.success === false) ? { value, docs } : null;
+    } catch { return null; }
+  }
+  const consolidated = new Map<string, number>();
+  async function consolidate(signal: AbortSignal, hasModel: () => boolean) {
+    const banks = Object.keys(queue.banks).filter(bank => cleanBank(bank) && Date.now() - (consolidated.get(bank) ?? 0) >= 300_000);
+    let count = 0;
+    for (const bank of [...consolidated.keys()]) if (!Object.hasOwn(queue.banks, bank)) consolidated.delete(bank);
+    const worker = async () => {
+      while (banks.length && !signal.aborted && hasModel()) {
+        const bank = banks.shift()!;
+        if (!cleanBank(bank) || Date.now() - (consolidated.get(bank) ?? 0) < 300_000) continue;
+        consolidated.set(bank, Date.now());
+        if (await derived(bank, "/consolidate", undefined, signal, hasModel)) count++;
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(4, banks.length) }, worker));
+    return count;
+  }
+  const adapter = {
     async recall({ namespace, query, limit, signal }) {
       const call = request;
-      if (!call || !validBank(namespace) || queue.banks[namespace] !== signature || signal.aborted) return [];
+      if (!call || !currentBank(namespace) || signal.aborted) return [];
       try {
-        const result = await call(bankPath(namespace) + "/memories/recall",
-          "POST", { query, budget: "low", max_tokens: Math.min(4096, limit * 128) }, signal);
-        if (signal.aborted || request !== call || !object(result) || !Array.isArray(result.results)) return [];
+        const result = await call(bankPath(namespace) + "/memories/recall", "POST", recallBody(query, limit), signal);
+        if (signal.aborted || request !== call || !currentBank(namespace) || !object(result) || !Array.isArray(result.results)) return [];
         const hits: SemanticCandidate[] = [];
         const seen = new Set<string>();
         // Retained facts can repeat one document. Filter stale or foreign rows before counting distinct hits.
         for (const row of result.results as unknown[]) {
-          if (!object(row)) continue;
+          if (!object(row) || row.type === "observation") continue;
           const meta = object(row.metadata) ? row.metadata : null;
           const doc = queue.synced.find(d => d.bank === namespace &&
             (typeof row.document_id === "string" ? d.document === row.document_id :
@@ -238,6 +283,40 @@ export function hindsightIndex(instance: string, signature: string, storage: Sto
         return hits;
       } catch { return []; }
     },
-  };
-  return { adapter, reconcile, connect, drain, pending, synced: () => queue.synced.length };
+    async recallObservations({ namespaces, query, limit, signal }) {
+      const max = Math.min(3, limit);
+      if (!(max > 0)) return [];
+      const byDepartment = new Map(entries().flatMap(item => item.scope.layer === "department" ?
+        [[departmentSemanticNamespace(instance, item.scope.companyId, item.scope.departmentId), item.scope.departmentId] as const] : []));
+      const pages = await Promise.all([...new Set(namespaces)].slice(0, 4).map(async bank => {
+        const result = await derived(bank, "/memories/recall", recallBody(query, Math.max(max, 12)), signal);
+        if (!result || !object(result.value) || !Array.isArray(result.value.results)) return [];
+        const layer = result.docs[0]!.layer, departmentId = byDepartment.get(bank);
+        if (layer === "department" && !departmentId) return [];
+        const notes: SemanticObservation[] = [];
+        for (const row of result.value.results as unknown[]) {
+          if (!object(row) || row.type !== "observation" || typeof row.text !== "string" ||
+              !row.text.trim() || row.text.length > 260) continue;
+          notes.push({ layer, text: row.text.trim(), ...(departmentId ? { departmentId } : {}) });
+          if (notes.length === max) break;
+        }
+        return notes;
+      }));
+      return pages.flat().slice(0, max);
+    },
+    async reflect({ namespaces, query, budget, maxTokens, signal }): Promise<SemanticReflection | null> {
+      const pages = await Promise.all([...new Set(namespaces)].slice(0, 3).map(async bank => {
+        const result = await derived(bank, "/reflect", { query, budget: budget ?? "low",
+          max_tokens: Math.min(2048, maxTokens ?? 1024), include: { facts: {} } }, signal);
+        if (!result || !object(result.value) || typeof result.value.text !== "string" ||
+            !result.value.text.trim() || result.value.text.length > 4096) return null;
+        const basedOn = result.value.based_on;
+        const facts = Array.isArray(basedOn) ? basedOn.length : object(basedOn) ? Object.values(basedOn)
+          .reduce<number>((total, items) => total + (Array.isArray(items) ? items.length : 0), 0) : 0;
+        return { text: result.value.text.trim(), basedOnCount: Math.min(facts || result.docs.length, result.docs.length) };
+      }));
+      return pages.find(page => page !== null) ?? null;
+    },
+  } satisfies SemanticAdapter;
+  return { adapter, reconcile, connect, drain, consolidate, pending, synced: () => queue.synced.length };
 }

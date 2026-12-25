@@ -3,7 +3,7 @@ import { CompanyError, type CompanyStore, type Disposition } from "../../package
 import type {
   ApprovalCard, ApprovalId, ArtifactId, IncidentEscalationTarget, IncidentId, MissionId, ModelPick, RoleCommand, RoleId, Run, RunPhase, TaskId,
 } from "../../packages/contracts/src/index.ts";
-import { assertTool, RuntimeError, validateArguments, type RunContext, type Runtime,
+import { assertTool, isExecutiveManagementTool, RuntimeError, validateArguments, type RunContext, type Runtime,
   type ToolDefinition, type ToolReply } from "../../packages/runtime/src/index.ts";
 import { isObj } from "../../packages/runtime/src/guard.ts";
 import type { PiSkillsAdapter } from "../../packages/pi-adapter/src/index.ts";
@@ -12,7 +12,7 @@ import { assertCleanSyntax, assertNamesAllowed } from "../../packages/platform/s
 import { branch, teams } from "./brief.ts";
 import type { ChatToolsService } from "./chat-tools.ts";
 import { HEAD_TOOL_NAMES } from "./head-tools.ts";
-import { memoryToolNames } from "./memory-tools.ts";
+import { MEMORY_FORGET, memoryToolNames } from "./memory-tools.ts";
 import { RUNTIME_OPS_NAMES } from "./runtime-ops-tools.ts";
 import { STAGE_PRESENT_TOOL_NAME } from "./stage-cards.ts";
 import { canYieldForRunningChildren, evaluateInlineScopeRequest } from "./self-heal.ts";
@@ -162,8 +162,11 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
     const isHeadTaskTool = ctx.target.kind === "task" && ctx.role.kind === "head" && HEAD_TOOL_NAMES.has(name);
     const stage = name === STAGE_PRESENT_TOOL_NAME;
     const isChatDirect = Boolean(chatTools?.hasChatTool(name)) &&
-      (ctx.target.kind === "chat" || (ctx.target.kind === "mission" && (stage || RUNTIME_OPS_NAMES.has(name))) || isHeadTaskTool);
-    try { validateArguments(args, 0, name !== "pi.team.dispatch" && (installed.has(name) || isChatDirect)); }
+      (ctx.target.kind === "chat" || (ctx.target.kind === "mission" && (stage || name === MEMORY_FORGET || RUNTIME_OPS_NAMES.has(name))) || isHeadTaskTool);
+    // This is the employee being managed, not an actor supplied by the model. Nested identities stay guarded.
+    const bindings = name === "pi.org.manage" && typeof args.roleId === "string"
+      ? Object.fromEntries(Object.entries(args).filter(([key]) => key !== "roleId")) : args;
+    try { validateArguments(bindings, 0, name !== "pi.team.dispatch" && (installed.has(name) || isChatDirect)); }
     catch (error) {
       if (stage && error instanceof RuntimeError)
         return { value: { ok: false, code: "bad_request", reason: "卡片参数含有未允许的字段或数据。" } };
@@ -172,7 +175,7 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
     const spec = allowed.get(name);
     if (!spec) throw new CompanyError("denied", "Tool not advertised");
     // These tools validate their own exact schema without echoing untrusted argument keys.
-    if (!stage && !RUNTIME_OPS_NAMES.has(name) && !HEAD_TOOL_NAMES.has(name)) assertFields(spec, args);
+    if (!stage && !RUNTIME_OPS_NAMES.has(name) && !HEAD_TOOL_NAMES.has(name) && !isExecutiveManagementTool(name)) assertFields(spec, args);
     if (isChatDirect && chatTools) {
       const reply = await chatTools.invokeChatTool(ctx, run, name, args, fixedProxy?.() ?? null,
         card => waiters.get(card.id)?.(card), () => check(ctx));

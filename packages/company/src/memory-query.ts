@@ -1,15 +1,25 @@
 import {
-  normalizeMemoryText, type CompanyKind, type LearningPolicy, type MemoryId, type MemorySearch,
+  normalizeMemoryText, type CompanyKind, type DepartmentId, type LearningPolicy, type MemoryId, type MemorySearch,
   type MemoryView, type PrivateScope, type RecallHit, type RecallPlan, type RuleBook, type RuleView, type RunId,
 } from "../../contracts/src/index.ts";
 import { currentRun } from "./access.ts";
 import { all, denyUnless, digest, find, input, now, num, one, requireThat, str, type Ledger, type Row } from "./ledger.ts";
+import { findMergeCandidate, hasPolarityConflict } from "./memory-merge.ts";
 import { company, department, message, mission, run } from "./records.ts";
 import { key, shape } from "./validate.ts";
 
 export const normalizedDigest = (value: string) => digest(normalizeMemoryText(value));
 export const memoryRecallKey = ({ title, content }: { title: string; content: string }) =>
   normalizeMemoryText(title) + "\0" + normalizeMemoryText(content);
+
+/** A paused item still fences writes that would have matched it while live. A contrary rule is not a revival. */
+export function matchesDisabledMemory(incoming: Pick<MemoryView, "title" | "content">,
+  disabled: readonly Pick<MemoryView, "title" | "content" | "updatedAt">[]) {
+  const normalized = normalizeMemoryText(incoming.content);
+  return disabled.some(entry => normalizeMemoryText(entry.content) === normalized) ||
+    !!findMergeCandidate(incoming, disabled.filter(entry => !hasPolarityConflict(incoming.content, entry.content)));
+}
+
 export function blocked(l: Ledger, hash: string, scope?: PrivateScope | null, source?: MemoryId) {
   return !!find(l, `SELECT 1 FROM memory_tombstones WHERE company_id=? AND
     (source_memory_id=? OR (normalized_digest=? AND (layer!='private' OR (department_id=? AND mission_id=?)))) LIMIT 1`,
@@ -45,6 +55,40 @@ export function recallPlan(l: Ledger, request: MemorySearch): RecallPlan {
   input(request.layer === undefined || ["company", "published", "private"].includes(request.layer));
   return { companyId: company(l).id, scope, query: request.query.trim(), limit,
     layers: layers.filter(value => request.layer === undefined || request.layer === value) };
+}
+
+/** Only a projection veto; retired text and even the matching partition never leave the ledger. */
+export function withdrawnText(l: Ledger, plan: RecallPlan, departmentId: DepartmentId | null, text: string): boolean {
+  // Projection fields are short. An oversized candidate or incomplete scan is not safe to project.
+  if (text.length > 16_384) return true;
+  const candidate = normalizeMemoryText(text);
+  if (!candidate) return false;
+  const org = company(l).id, hash = digest(candidate);
+  denyUnless(plan.companyId === org, "Foreign memory plan");
+  const group = departmentId === null ? null : department(l, key(departmentId) as DepartmentId);
+  denyUnless(!group || (group.companyId === org && (!plan.scope || group.id === plan.scope.departmentId)), "Foreign memory scope");
+  const privatePart = plan.scope && plan.layers.includes("private") ? privateScope(l, plan.scope, false) : null;
+  let remaining = 512;
+  function withdrawn(rows: Iterable<Row>) {
+    for (const row of rows) {
+      if (remaining-- === 0 || row.normalized_digest === hash) return true;
+      const source = normalizeMemoryText(str(row, "content"));
+      if (source && (source.includes(candidate) || candidate.includes(source))) return true;
+    }
+    return false;
+  }
+  for (const layer of new Set(plan.layers)) {
+    if (layer === "private" && !privatePart) continue;
+    const scope = layer === "private" ? privatePart : null;
+    const partition = [org, layer, scope?.departmentId ?? null, scope?.missionId ?? null] as const;
+    if (find(l, `SELECT 1 FROM memory_tombstones WHERE company_id=? AND layer=? AND department_id IS ? AND mission_id IS ?
+      AND normalized_digest=? LIMIT 1`, ...partition, hash)) return true;
+    if (withdrawn(l.db.prepare(`SELECT content,normalized_digest FROM memory_entries WHERE company_id=? AND layer=?
+      AND department_id IS ? AND mission_id IS ? AND status IN ('verified','revoked') AND enabled=0 LIMIT ?`)
+      .iterate(...partition, remaining + 1))) return true;
+  }
+  return !!group && withdrawn(l.db.prepare(`SELECT content,normalized_digest FROM department_memories WHERE company_id=?
+    AND department_id=? AND status IN ('verified','revoked') AND enabled=0 LIMIT ?`).iterate(org, group.id, remaining + 1));
 }
 
 export function memoryRow(l: Ledger, id: MemoryId) {

@@ -3,7 +3,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileS
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { PRODUCT_MANIFEST, validPort, type HindsightPatch, type HindsightStatus } from "@pios/contracts";
-import { semanticNamespace } from "@pios/learning";
+import { departmentSemanticNamespace, semanticNamespace } from "@pios/learning";
 import { commandClient } from "@pios/platform";
 import { allowedTools } from "@pios/runtime";
 import { startHost } from "../apps/desktop/host.ts";
@@ -324,6 +324,7 @@ async function seeded(t: TestContext, privateData = false) {
   const inner = review && semanticNamespace(h.store.instanceId, l.plan({ kind: "memory.search", query: "",
     scope: review.scope }), "private");
   const shared = semanticNamespace(h.store.instanceId, l.plan({ ...query, layer: "published" }), "published");
+  const group = review && departmentSemanticNamespace(h.store.instanceId, entry.scope.companyId, review.scope.departmentId);
   h.store.close();
   const { injected } = await distribution(t);
   const open = async () => {
@@ -331,7 +332,7 @@ async function seeded(t: TestContext, privateData = false) {
     return commandClient(handle.bootstrap);
   };
   const call = await open();
-  return { call, open, close: () => handle!.close(), entry, remote, review, bank, inner, shared,
+  return { call, open, close: () => handle!.close(), entry, remote, review, bank, inner, shared, group,
     root: join(h.f.root, "hindsight") };
 }
 const synced = (call: Client, count: number) => wait(call, s =>
@@ -396,17 +397,18 @@ test("远程密钥加密且绑定地址，关闭不联网，重开保留；拒�
 });
 
 test("三层库名与项目范围固定，晋升仅同步脱敏经验；远程正文、跨层及过期版本都不能入账", async t => {
-  const { call, remote, entry, review, bank, inner, shared } = await seeded(t, true);
-  assert(review && inner);
+  const { call, remote, entry, review, bank, inner, shared, group } = await seeded(t, true);
+  assert(review && inner && group);
   await patch(call, remote.patch);
   assert.equal((await start(call)).state, "ready");
-  await synced(call, 2);
+  await synced(call, 3); // 启动时从退回证据提炼的常设小组经验进入独立库。
   const result = ok(await call({ kind: "memory.promote", id: review.memory.id, expectedRev: review.memory.rev,
     title: "通用经验", content: "先明确依据，再区分推断与结论" }));
-  await synced(call, 3);
+  await synced(call, 4);
   const base = "/v1/default/banks/";
   assert.deepEqual(remote.calls.filter(c => c.method === "PUT").map(c => c.path).sort(),
-    [bank,inner,shared].map(v => base + v).sort());
+    [bank,inner,shared,group].map(v => base + v).sort());
+  assert(remote.calls.some(c => c.path === base + group + "/memories" && obj(obj(first(array(c.data.items))).metadata).layer === "department"));
   for (const [name, id] of [[bank,entry.id],[inner,review.memory.id],[shared,result.entry.id]] as const)
     assert(remote.calls.some(c => c.path === base + name + "/memories" &&
       obj(obj(first(array(c.data.items))).metadata).sourceMemoryId === id));
@@ -424,7 +426,7 @@ test("三层库名与项目范围固定，晋升仅同步脱敏经验；远程�
   remote.behavior.stale = false;
   ok(await call({ kind: "rule.revoke", id: first(priv).id, expectedRev: first(priv).rev,
     expectedRulesEpoch: ok(await call({ kind: "rule.list" })).rulesEpoch }));
-  await synced(call, 1);
+  await synced(call, 2);
   assert.deepEqual(ok(await call({ ...query, layer: "published" })), []);
   assert.deepEqual(ok(await call({ ...query, layer: "private", scope: review.scope })), []);
 });

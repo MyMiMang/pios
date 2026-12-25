@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { ChatLane, Run, SegmentId } from "../../packages/contracts/src/index.ts";
-import type { ToolReply } from "../../packages/runtime/src/index.ts";
+import { isExecutiveManagementTool, type ToolReply } from "../../packages/runtime/src/index.ts";
 
 export interface ToolTraceEmitter {
   toolTrace(
@@ -86,6 +86,8 @@ function privateArgKeys(tool: string | undefined, args: TraceArgs): readonly str
   switch (tool) {
     case "pi.read": case "pi.write": case "pi.edit": return ["path", "offset", "limit"];
     case "pi.attachment.read": return ["id", "offsetChars", "maxChars"];
+    case "pi.memory_forget": return ["id"];
+    case "pi.memory_recall": case "pi.memory_reflect": case "pi.memory_remember": return [];
     case "pi.mail.read": return ["accountId", "uid"];
     case "pi.mail.send": return ["accountId"];
     case "pi.host.app": return args.action === "clipboard_read" ? ["action"] : undefined;
@@ -95,6 +97,8 @@ function privateArgKeys(tool: string | undefined, args: TraceArgs): readonly str
 
 export function summarizeToolArgs(args: TraceArgs, tool?: string): string {
   if (!args || typeof args !== "object") return "";
+  if (tool && isExecutiveManagementTool(tool)) return typeof args.action === "string" && /^[a-z]{2,14}(?:_[a-z]{2,14}){0,3}$/.test(args.action)
+    ? `action: ${args.action}` : "管理操作";
   const safeKeys = privateArgKeys(tool, args);
   const entries: string[] = [];
   function collect(keys: readonly string[], maxLen: number) {
@@ -124,6 +128,8 @@ function privatePreview(tool: string | undefined, args: TraceArgs | undefined, v
     }
     case "pi.write": return "已写入文件";
     case "pi.edit": return "已更新文件";
+    case "pi.memory_recall": case "pi.memory_reflect": return "已查询记忆（轨迹中已隐藏正文）";
+    case "pi.memory_forget": return obj?.mode === "revoked" ? "已永久撤销记忆" : "已停用记忆，可恢复";
     default: return tool?.startsWith("pi.vault.") ? "已获取密码箱条目摘要（敏感信息已隐藏）" : undefined;
   }
 }
@@ -138,6 +144,7 @@ function firstPreview(obj: TraceArgs | undefined, keys: readonly string[], maxLe
 export function summarizeToolOutput(value: unknown, tool?: string, args?: TraceArgs): Readonly<{ failed: boolean; preview: string }> {
   const obj = value && typeof value === "object" && !Array.isArray(value) ? value as TraceArgs : undefined;
   const failed = obj?.ok === false || obj?.denied === true || (typeof obj?.error === "string" && obj.error.trim().length > 0);
+  if (tool && isExecutiveManagementTool(tool)) return { failed, preview: failed ? "管理操作未完成" : "管理操作已完成" };
   if (failed) {
     return { failed, preview: firstPreview(obj, ["error", "reason"], ERROR_PREVIEW_LIMIT) ?? "工具执行返回异常" };
   }
@@ -186,7 +193,7 @@ export async function traceToolInvoke(
       tool,
       argsSummary,
       status: "error",
-      outputPreview: clampText(msg || "工具调用异常", ERROR_PREVIEW_LIMIT),
+      outputPreview: isExecutiveManagementTool(tool) ? "管理操作未完成" : clampText(msg || "工具调用异常", ERROR_PREVIEW_LIMIT),
       durationMs: Math.max(0, Date.now() - startedAt),
       ...scope,
     });

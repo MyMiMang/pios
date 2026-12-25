@@ -23,6 +23,7 @@ export type HindsightStatus = Readonly<{
 export type HindsightPatch = Partial<Omit<HindsightConfig, "hasRemoteKey"> & { readonly remoteKey: string }>;
 export type HindsightCommand = Readonly<
   | { kind: "memory.hindsight.configure"; patch: HindsightPatch }
+  | { kind: "memory.hindsight.consolidate" }
   | { kind: "memory.hindsight.status" | "memory.hindsight.install" | "memory.hindsight.cancel"
       | "memory.hindsight.start" | "memory.hindsight.stop" | "memory.hindsight.rebuild" }
 >;
@@ -132,7 +133,8 @@ export function isLearningCommandName(name: string): boolean {
 }
 export type LearningCommand = RuleChange | MemorySearch | PromotionInput | ProposalStep | Readonly<
   | { kind: "rule.list" }
-  | { kind: "memory.department.list"; departmentId?: DepartmentId; query?: string; limit?: number }
+  | { kind: "memory.department.list"; departmentId?: DepartmentId; query?: string; limit?: number; includeDisabled?: boolean }
+  | { kind: "memory.department.toggle"; id: MemoryId; departmentId: DepartmentId; enabled: boolean }
   | { kind: "memory.department.revoke"; id: MemoryId; departmentId: DepartmentId }
   | { kind: "evolution.list" }
   | { kind: "evolution.propose"; clientId: string; proposal: ProposalInput }
@@ -142,6 +144,7 @@ export type LearningReplies = {
   "memory.search": readonly MemoryView[];
   "memory.promote": PromotionView;
   "memory.department.list": readonly DepartmentMemoryView[];
+  "memory.department.toggle": DepartmentMemoryView;
   "memory.department.revoke": Readonly<{ id: MemoryId; departmentId: DepartmentId; revoked: true }>;
   "evolution.list": EvolutionView;
 } & Record<RuleChange["kind"], RuleBook> & Record<ProposalStep["kind"] | "evolution.propose", ProposalView>;

@@ -85,10 +85,12 @@ const fields: Readonly<Record<BusinessCommand["kind"], string>> = {
   "role.retire": "roleId expectedRev",
   "memory.hindsight.status": "", "memory.hindsight.configure": "patch", "memory.hindsight.install": "",
   "memory.hindsight.cancel": "", "memory.hindsight.start": "", "memory.hindsight.stop": "", "memory.hindsight.rebuild": "",
+  "memory.hindsight.consolidate": "",
   "rule.list": "", "rule.put": "expectedRulesEpoch id? expectedRev? companyKind title content",
   "rule.toggle": "id expectedRev expectedRulesEpoch enabled", "rule.revoke": "id expectedRev expectedRulesEpoch",
   "memory.search": "query layer? runId? scope? limit?", "memory.promote": "id expectedRev title content",
-  "memory.department.list": "departmentId? query? limit?", "memory.department.revoke": "id departmentId",
+  "memory.department.list": "departmentId? query? limit? includeDisabled?", "memory.department.toggle": "id departmentId enabled",
+  "memory.department.revoke": "id departmentId",
   "evolution.list": "", "evolution.propose": "clientId proposal", "evolution.verify": "id expectedRev",
   "evolution.trial": "id expectedRev limit expiresAt", "evolution.adopt": "id expectedRev",
   "evolution.revert": "id expectedRev", "evolution.dismiss": "id expectedRev",
@@ -159,7 +161,7 @@ function decode(value: unknown): BusinessCommand {
     if (channelObject && (!v || typeof v !== "object" || Object.getPrototypeOf(v) !== Object.prototype))
       throw new CompanyError("bad_request", "Malformed channel");
     if (v == null || (k === "confirm" && v !== true) || (k === "mirror" && typeof v !== "string") ||
-      ((k === "check" || k === "takenOver" || k === "enabled" || k === "overwrite" || k === "autoTransform") && typeof v !== "boolean") ||
+      ((k === "check" || k === "takenOver" || k === "enabled" || k === "overwrite" || k === "autoTransform" || k === "includeDisabled") && typeof v !== "boolean") ||
       (/^(id|.*Id|channel|name|note|content|text|prompt|dataBase64|audioBase64|mediaType|decision|title)$/.test(k) &&
         !channelObject && typeof v !== "string") ||
       (k === "path" && typeof v !== "string") || (k === "cardId" && (typeof v !== "string" || !STAGE_CARD_ID.test(v))) ||
@@ -235,7 +237,7 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
       case "host.driver.install": return driver().install(runtime.driverDownload(c.proxyId, c.mirror));
       case "memory.hindsight.status": case "memory.hindsight.configure": case "memory.hindsight.install":
       case "memory.hindsight.cancel": case "memory.hindsight.start": case "memory.hindsight.stop":
-      case "memory.hindsight.rebuild": return hindsight.execute(c);
+      case "memory.hindsight.rebuild": case "memory.hindsight.consolidate": return hindsight.execute(c);
       case "host.driver.cancel": return driver().cancel();
       case "host.driver.uninstall": return driver().uninstall();
       case "artifact.read": {
@@ -336,7 +338,7 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
       case "role.update": return store.ownerUpdateRole(c.roleId, c.expectedRev, validated(c.profile));
       case "role.retire": return store.ownerRetireRole(c.roleId, c.expectedRev);
       case "rule.list": case "rule.put": case "rule.toggle": case "rule.revoke":
-      case "memory.search": case "memory.promote": case "memory.department.list": case "memory.department.revoke":
+      case "memory.search": case "memory.promote": case "memory.department.list": case "memory.department.toggle": case "memory.department.revoke":
       case "evolution.list": case "evolution.propose": case "evolution.verify": case "evolution.trial":
       case "evolution.adopt": case "evolution.revert": case "evolution.dismiss":
         return host.learn(c, signal);

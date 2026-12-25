@@ -30,6 +30,8 @@ import { companyCommands } from "./commands.ts";
 import { requireTools } from "./gateway.ts";
 import { createCompanyOrchestrator } from "./orchestrator.ts";
 import { createRoutines, type RoutinesService } from "./routines.ts";
+import { createOrgManagement } from "./org-manage-tools.ts";
+import { createSelfManagement } from "./self-manage-tools.ts";
 import { createStageCards } from "./stage-cards.ts";
 import { createStageSandbox } from "./stage-sandbox.ts";
 import { createVoiceService } from "./voice.ts";
@@ -152,7 +154,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
       }),
     });
 
-    const hindsight = memory = createManagedHindsight(writer, store, runtime, hindsightFixture);
+    const hindsight = memory = createManagedHindsight(writer, store, runtime, hindsightFixture, dialogCache.clear);
     const learning = createLearning(store, semantic ?? hindsight.adapter, { writer, kit, runtime });
     stopExpiry = learning.observeExpiry();
     const appRestart = appRestartService = createAppRestartService(writer, store, {
@@ -194,6 +196,15 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
       return { mcp: { count: mcp.length, enabled: mcp.filter(item => item.enabled).length },
         skills: { count: skills.skills.length }, routines: { count: routines.length, enabled: routines.filter(item => item.enabled).length } };
     });
+    let handle: ReturnType<typeof companyCommands> | undefined;
+    const selfManage = createSelfManagement({ store, runtime, approvals, mcp: piMcp,
+      org: createOrgManagement({ store, runtime, missionWorkspaces, skills: kit.skills }),
+      routines: () => {
+        if (!routinesService) throw new Error("Host not ready");
+        return routinesService;
+      },
+      execute: (command, signal) => handle?.(command, signal) ?? Promise.resolve({ ok: false, code: "unavailable" }),
+    });
     const chatTools = createChatTools(writer.root, store, piWorkspace, approvals, learning, resolvedEngines, kit.imports,
       provider => runtime.view().channels.find(c => c.id === provider)?.kind,
       ctx => resolveSpecialistDir(ctx), assistantVault, appRestart,
@@ -207,7 +218,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
         applyHeadPaused: controller.applyPaused,
         assertHeadResume: repoQueue.assertQueuedCanResume,
         onHeadResumed: controller.onHeadResumed,
-      } : undefined, missionWorkspaces, workerWorktrees, coordination, piMcp, runtimeOps, repoQueue, stageCards);
+      } : undefined, missionWorkspaces, workerWorktrees, coordination, piMcp, runtimeOps, repoQueue, stageCards, selfManage);
 
     const orchestrator = controller = createCompanyOrchestrator(store, runtime, [], kit, learning, piSkills, {
       prompts: piPrompts, sessions: piSessions, workspace: piWorkspace, chatTools, approvals, worktrees: workerWorktrees,
@@ -221,7 +232,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     });
     hindsight.onChange(orchestrator.hindsightChanged);
     desktop.onChange(orchestrator.desktopChanged);
-    const handle = companyCommands(store, runtime, orchestrator, kit, hindsight, desktop, {
+    const commandHandler = handle = companyCommands(store, runtime, orchestrator, kit, hindsight, desktop, {
       skills: piSkills, sessions: piSessions, workspace: piWorkspace, missionWorkspaces, desktopPrefs,
       mcp: piMcp, prompts: piPrompts, approvals, routines, voice, extChannels, vault: assistantVault, asyncWork,
       worktrees: workerWorktrees, repoQueue, stageCards, stageSandbox, dialogCache,
@@ -231,7 +242,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     let drained: Promise<PromiseSettledResult<unknown>[]> | undefined;
     const service = await startIpc(store.instanceId, store.bootId, async (command, signal) => {
       if (closing) return { ok: false, code: "unavailable" };
-      const job = handle(command, signal);
+      const job = commandHandler(command, signal);
       pending.add(job);
       try { return await job; } finally { pending.delete(job); }
     });

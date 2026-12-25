@@ -9,7 +9,8 @@ import { ImportError } from "../../packages/platform/src/index.ts";
 import {
   createPiWorkspaceTools, type PiWorkspaceConfig, type PiWorkspaceToolSpec,
 } from "../../packages/pi-adapter/src/index.ts";
-import { isRoleChatTool, RuntimeError, runtimeToolFeedback, type Obj, type RunContext, type ToolDefinition, type ToolReply } from "../../packages/runtime/src/index.ts";
+import { isExecutiveManagementTool, isRoleChatTool, RuntimeError, runtimeToolFeedback,
+  type Obj, type RunContext, type ToolDefinition, type ToolReply } from "../../packages/runtime/src/index.ts";
 import {
   challenge, checkFocus, desktopInputSchema, inputSchema, parseDesktopInput, parseInput, ToolError,
   type BrowserPort, type DesktopHandle, type ToolEngines, type ToolKit,
@@ -27,7 +28,7 @@ import {
 import { HEAD_TOOL_DEFINITIONS, HEAD_TOOL_NAMES, invokeHeadTool } from "./head-tools.ts";
 import { createSpecialistHostAppTool, hostAppDefinition, hostErrorGuide, hostPermissionsGuide, invokeHostApp } from "./host-app-tools.ts";
 import type { createLearning } from "./learning.ts";
-import { invokeMemoryTool, memoryToolDefinitions, memoryToolNames } from "./memory-tools.ts";
+import { invokeMemoryTool, MEMORY_FORGET, memoryForgetApproval, memoryToolDefinitions, memoryToolNames } from "./memory-tools.ts";
 import { createProjectMcpTools, MCP_CHAT_DEFINITIONS, MCP_CHAT_NAMES, invokeMcpBridge } from "./mcp-bridge-tools.ts";
 import type { PiMcpHub } from "../../packages/pi-adapter/src/mcp-hub.ts";
 import type { MissionWorkspacesService } from "./mission-workspaces.ts";
@@ -36,11 +37,12 @@ import { createSpecialistVaultTools, invokeVaultTool, VAULT_TOOL_DEFINITIONS, VA
 import { RUNTIME_OPS_DEFINITIONS, RUNTIME_OPS_NAMES, type RuntimeOpsService } from "./runtime-ops-tools.ts";
 import type { WorkerWorktreesService } from "./worker-worktree.ts";
 import { STAGE_PRESENT_TOOL_DEFINITION, STAGE_PRESENT_TOOL_NAME, type StageCardsService } from "./stage-cards.ts";
+import type { SelfManageService } from "./self-manage-tools.ts";
 
 type LearningService = ReturnType<typeof createLearning>;
 
 type ChatDefinitionOptions = Readonly<{ hasAttachments?: boolean; roleKind?: RunContext["role"]["kind"]; chatLane?: ChatLane;
-  mission?: boolean; targetKind?: Run["target"]["kind"] }>;
+  mission?: boolean; ephemeral?: boolean; targetKind?: Run["target"]["kind"] }>;
 export interface ChatToolsService {
   readonly specialistHostTools: readonly HostTool[];
   chatDefinitionsFor(policy: Readonly<{ builtinBrowser: boolean; assistantDesktop: boolean; hostControl: boolean }>,
@@ -73,6 +75,7 @@ export function createChatTools(
   runtimeOps?: RuntimeOpsService,
   repoQueue?: RepoQueueService,
   stageCards?: StageCardsService,
+  selfManage?: SelfManageService,
 ): ChatToolsService {
   const wsTools = createPiWorkspaceTools();
   const wsMap = new Map<string, PiWorkspaceToolSpec>(wsTools.map(t => [t.name, t]));
@@ -143,6 +146,7 @@ export function createChatTools(
     ...(vault ? VAULT_TOOL_DEFINITIONS : []),
     ...(appRestart?.available ? [APP_RESTART_TOOL_DEFINITION] : []),
     ...(stageCards ? [STAGE_PRESENT_TOOL_DEFINITION] : []),
+    ...(selfManage?.definitions ?? []),
   ]);
   const chatToolNames = new Set(allChatDefinitions.map(d => d.name));
   const enabledMcp = () => piMcp?.list().some(server => server.enabled) ?? false;
@@ -156,6 +160,7 @@ export function createChatTools(
     const hasMailbox = vault?.hasMailbox() ?? false;
     const hasMcp = enabledMcp(), roleKind = options?.roleKind ?? "executive";
     return Object.freeze(allChatDefinitions.filter(d => {
+      if (isExecutiveManagementTool(d.name)) return roleKind === "executive" && options?.targetKind === "chat" && !options.ephemeral && !options.mission;
       if (d.name === STAGE_PRESENT_TOOL_NAME) return options?.targetKind !== "task";
       if (options?.targetKind === "task") return roleKind === "head" && HEAD_TOOL_NAMES.has(d.name);
       if (RUNTIME_OPS_NAMES.has(d.name)) return roleKind === "executive";
@@ -201,7 +206,7 @@ export function createChatTools(
   ]);
 
   async function requireApproval(run: Run, tool: string, args: Obj, signal: AbortSignal): Promise<boolean> {
-    const { summary, parameters } = summarizeArgs(tool, args);
+    const { summary, parameters } = tool === MEMORY_FORGET ? memoryForgetApproval(args).action : summarizeArgs(tool, args);
     const res = await approvals.gate({ run, tool, summary, parameters, signal });
     return res.approved;
   }
@@ -230,6 +235,10 @@ export function createChatTools(
 
   async function dispatchChatTool(ctx: RunContext, run: Run, name: string, args: Obj, fixedProxy: string | null,
     invalidate: ((card: ApprovalCard) => void) | undefined, assertLive: () => void): Promise<ToolReply> {
+    if (isExecutiveManagementTool(name)) {
+      if (!selfManage) throw new CompanyError("denied", "Management tool unavailable");
+      return selfManage.invoke(ctx, run, name, args, assertLive);
+    }
     if (name === STAGE_PRESENT_TOOL_NAME && stageCards && (ctx.target.kind === "chat" ||
       (ctx.role.kind === "executive" ? ctx.target.kind === "mission" : ctx.target.kind === "task")))
       return { value: stageCards.present(ctx, args) };
@@ -243,7 +252,8 @@ export function createChatTools(
       ctx.abortSignal.throwIfAborted();
       return invokeHeadTool(store, ctx, run, name, args, executiveControls?.(), worktrees);
     }
-    if (ctx.target.kind !== "chat" || (ctx.role.kind !== "executive" && !isRoleChatTool(name, ctx.role.kind)))
+    const missionForget = name === MEMORY_FORGET && ctx.target.kind === "mission" && ctx.role.kind === "executive";
+    if (!missionForget && (ctx.target.kind !== "chat" || (ctx.role.kind !== "executive" && !isRoleChatTool(name, ctx.role.kind))))
       throw new CompanyError("denied", "Tool unavailable for this chat role");
     ctx.abortSignal.throwIfAborted();
     if (memoryToolNames.has(name)) return invokeMemoryTool(store, learning, ctx, name, args, invalidate,

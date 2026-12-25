@@ -440,6 +440,7 @@
 | `packages/company/src/runs.ts`、`apps/desktop/{supervisor,orchestrator,commands,brief}.ts`、`packages/runtime/src/{protocol,api-response,direct,session}.ts`、`packages/pi-adapter/src/stream-bridge.ts` | 独立单聊（`missionId === null`）失败或超时不再创建无主监管工单；看门狗在定时器路径识别 `>= 30s` 系统休眠跳变并扣除休眠时长防唤醒 1 秒误杀 `stalled`；打通轻量 `onActivity`/`activity` 心跳覆盖思考流（`reasoning_content`/`thinking_delta`）、工具参数流、512 字伪工具缓冲期与瞬态 5xx 重试退避；`commands.ts` 精确放行岗位级 `artifact.read` 能力校验；`brief.ts` 的 `pios-team-plan` 范例支持可选 `workspaceDir` 并声明默认配齐常用工具 |
 | `apps/console/src/{api/{chat-format,host-projection,agent-chat-merge,tools-admin-format,team-templates,team-plan-card}.ts,components/{TeamProvisioningForm,RoleProfileFormFields,DepartmentManageDialogs,TeamPlanInlineCard,ChatCards,DepartmentAgentChat,DepartmentDirectChat}.tsx,state/usePhase3Actions.ts,styles/{team-provision,orca-picker,tokens}.css}` | 区分 `scope="chat"` 与 `scope="task"` 失败文案与阶段（单聊不再提示「交由直属上级接手」）；修正 `desktop.start` 为真实工具 `desktop.attach`/`desktop.detach` 并补齐 `artifact.read`，导出 29 项标准工作工具 `DEFAULT_FULL_ROLE_TOOL_CAPS` 默认赋予所有模板、规划卡、加成员与手动招人；`parseTeamPlanBlock` 解析并透传 `workspaceDir`；重构 `TeamProvisioningForm` 为仅突出小组名、专属目录与「组长 + 成员」单行 `InlineModelPicker`（`position: fixed` 视口防裁切）的极简弹窗，所有职责/人设/技能/工具明细默认折叠进关闭状态的「高级设置」与「技能与工具权限」 |
 | `test/{supervisor-chat-sleep-and-heartbeat,console-team-simple-and-chat-errors,console-phase2b-cache-and-team-card}.test.ts` | 覆盖单聊无孤儿工单、定时休眠跳变防误杀、四协议思考与工具流/512 字缓冲/瞬态重试续心跳、29 项默认全工具策略校验，以及前端 `chat`/`task` 报错文案分流、`workspaceDir` 规划卡透传与极简建组默认折叠 SSR 回归 |
+| `apps/console/src/{App.tsx,api/{team-plan-card,workbench-tabs}.ts,components/{TeamPlanInlineCard,MarkdownText,ChatView,ChatCards,DepartmentAgentChat}.tsx,styles/team-provision.css}`、`test/console-team-plan-status.test.ts` | 建组后规划卡状态同步修复：`findCreatedDepartmentForTeamPlan` 按持久化活跃常设组匹配、`findDefaultActiveDepartmentRole` 过滤归档/离任、已建组切为「已创建小组」+「前往小组」按钮（归档后恢复可创建），补齐 5 项前端回归 |
 
 ## PiOS 四阶段全链路彻底改造（2026-12-22）
 
@@ -459,13 +460,6 @@
 | `apps/desktop/{brief,chat-tools,host,mcp-bridge-tools}.ts` | 更新完全权限系统提示语（完整说明本机读写与 Git/SSH 复用 + 跨软件只读查看 + 活跃库只读模式与两条底线）；MCP 参数守卫 `mcpArgumentDenial` 按 `fullAccess` 与 `writerRoot` 联动复用 `isProtectedLocalReference` |
 | `apps/console/src/{api/permissions-format.ts,components/{SettingsFullAccessCard,FullAccessConfirmDialog,SettingsToolsPanel}.tsx}` | 统一更新「完全权限」设置卡片、开启确认弹窗与工具页说明，清晰写明跨软件只读能力与「软件自身核心数据与活跃库防写红线」 |
 | `test/{full-access-cross-app-read,pios-live-overhaul-backend,console-live-overhaul-frontend}.test.ts` | 新增 6 组跨软件只读/隐藏凭据/真实 SQLite WAL 只读与写改/危险点命令全拒/PiOS 自身核心数据双禁/MCP 联动/标准模式回归用例并同步前端文案断言，全仓离线测试升至 670/670 全绿 |
-
-## 建组后规划卡状态同步修复（2026-12-22）
-
-| 位置 | 职责 |
-|---|---|
-| `apps/console/src/{App.tsx,api/{team-plan-card,workbench-tabs}.ts,components/{TeamPlanInlineCard,MarkdownText,ChatView,ChatCards,DepartmentAgentChat}.tsx,styles/team-provision.css}` | `team-plan-card.ts` 新增 `findCreatedDepartmentForTeamPlan` 按持久化活跃常设小组快照匹配规划卡（规范化名称、组长职称与高版本消歧、归档后自动恢复可创建不硬拦截）；`workbench-tabs.ts` 新增 `findDefaultActiveDepartmentRole` 修复 `App.tsx` `onGoDepartments` 未过滤归档部门与离任成员的同类边界缺陷；主对话/流式回复/大脑与成员直聊全链路透传 `departments` 与组长跳转回调至 `MarkdownText` 与 `TeamPlanInlineCard`，已建组后即时切换为「已创建小组」+ 在岗编制 + 「前往小组」按钮（移除重复建组入口），未创建时保留原预配卡流程；`team-provision.css` 补齐 `.team-plan-card.is-created` 浅/深双主题与窄屏样式 |
-| `test/console-team-plan-status.test.ts` | 新增 5 项前端回归测试，覆盖未创建保持预配流程、建组后即时状态同步、刷新/重开持久还原、归档恢复可创建与同名消歧、主对话/总控大脑/成员直聊/流式回复全链路及 `findDefaultActiveDepartmentRole` 边界核验 |
 
 ## 成员页签任务上下文、历史执行记录与实时进展修复（2026-12-22）
 
@@ -526,21 +520,11 @@
 | `.github/workflows/ci.yml`、`scripts/check-secrets.mjs`、`docs/OPEN_SOURCE_AUDIT_REPORT.md`、`test/check-secrets.test.ts` | GitHub Actions 门禁（`secrets-audit` + `macos-gate` + 非阻塞 `windows-preview`，全固定 SHA）、零依赖密钥与个人路径扫描器（精确行 SHA-256 指纹白名单，禁宽免文档）、全历史 152 提交安全体检报告 |
 | `scripts/{stage-desktop,check-static}.mjs`、`test/{host-guardrail,miniskydive-install,miniskydive-adapter,learning-gates,tools-gates}.test.ts` | 单点总装登记 8 个 Phase 1 运行资源；静态门禁纳入 `LICENSE`/`NOTICE` 必检、`packages/tools/src/` macOS 专属 API 禁令与 `check-secrets` 工作区扫描；补齐跨平台护栏、钉版安装与受控 MCP 离线回归 |
 
-## 老板待处理卡片自动退场
-
-| 路径 | 责任 |
-|---|---|
-| `packages/company/src/{incidents,approvals,services}.ts` | 以终态或审批绑定证据关闭过期卡；不关闭含未核查外部操作的异常工单。独立提交历史修复并留存原因与时间；未用授权的原批准备注保持封存。 |
-| `apps/console/src/api/ipc-error-reasons.ts` | 将共享错误原因转为人话；优先保留宿主提供的安全说明，并标记需要刷新卡片的过期状态。 |
-| `apps/console/src/api/supervision-history.ts` | 汇总、去重当前及已结束项目的卡片历史；从审批审计事件读取关闭原因与时间，不用到期或消费时间代替。 |
-| `apps/console/src/api/demo-owner-supervision.ts` | 离线演示中模拟具体的关闭、重试拒绝原因；拒绝后不改变模型或执行数据。 |
-| `apps/console/src/components/ClosedCardsHistoryDisclosure.tsx` | 「现场」的可折叠关闭历史入口；保留原摘要、关闭原因及时间，与待处理卡片分开。 |
-| `test/stale-card-reconciliation.test.ts`、`test/console-stale-cards-and-retry-errors.test.ts` | 终态、替代路径、恢复、历史读修复、有效卡不受影响、历史投影及真实 IPC 晚点点击零重试副作用的离线回归。 |
-
 ## 额度探测、渠道自愈、设置与界面降噪（2026-12-24）
 
 | 位置 | 职责与边界 |
 |---|---|
+| `packages/company/src/{incidents,approvals,services}.ts`、`apps/console/src/{api/{ipc-error-reasons,supervision-history,demo-owner-supervision}.ts,components/ClosedCardsHistoryDisclosure.tsx}`、`test/{stale-card-reconciliation,console-stale-cards-and-retry-errors}.test.ts` | 老板待处理卡片自动退场：以终态或审批绑定证据关闭过期卡（保留含未核查外部操作的异常工单与原批准备注），独立提交历史修复；前端安全透传拒绝原因并在「现场」可折叠历史区展示关闭原因与时间，补齐离线回归。 |
 | `packages/runtime/src/{cli-probe,cli-process,cli-lifecycle,index}.ts`、`apps/desktop/host.ts` | 反重力探测默认总超时 `35s`、`usage --json` 单步 `20s`（支持测试注入短超时）、批量刷新 `90s`；批量额度刷新改为 `quotaOnly` 并发直查 `login --status` + `usage --json`（保留模型目录与 `tier`，不拉起 `models`/`acp`）；受限 8 KiB stderr 分类器精准透出账号资格受限固定文案 |
 | `packages/runtime/src/{failover,acp}.ts` | `parseResetDurationMs` 限幅解析相对冷却时长；`classifyInlineCliError` 与 `acp.ts` 首包横幅缓冲拦截 Antigravity 1.6.x 伪装成 `end_turn` 文本的 429/限额/资格受限/5xx 横幅，未外泄文本即触发冷却并无缝顺位切到同渠道同模型健康号 |
 | `apps/desktop/{dispatch,self-heal,orchestrator}.ts`、`packages/company/src/{incidents,runs}.ts` | 单账号瞬时故障可取消阶梯退避重试、确定性错绝不误重试；`self-heal` 统一接住 L0 瞬时故障与 L1 软故障；同目标同原因未关闭技术异常原地合并计 `occurrences` 并在恢复后自动关闭；终审未确认异常门禁；仅全渠道耗尽（`allAccountsExhausted: true`）或硬阻塞才升级老板 |
@@ -598,3 +582,11 @@
 | `apps/desktop/{standing-guard,prompt-layout}.ts`（新增）、同目录 `{brief,brief-policies,coordination-tools,gateway,orchestrator,dispatch,host,commands}.ts`、`scripts/stage-desktop.mjs` | 常设组目录识别与 `StandingWorkspaceConflict` 硬拦截（拒绝为常设目录新建临时组、允许 `reuse` 复用原组，拦截 `new_domain` 不扣配额）、禁运行中侧车自退出/自换装、修复 `chatLane === undefined` 下 `pi.diagnosis.record` 误露给前台；`system` 纯静态与可变基线指纹拆分；新模块登记暂存。 |
 | `packages/runtime/src/dialog-cache.ts`（新增）、`packages/pi-adapter/src/dialog-prefix.ts`（新增）、`packages/runtime/src/{api-request,api-response,protocol,session,spin-guard,index}.ts`、`packages/pi-adapter/src/{session-store,stream-bridge,session-runner}.ts` | 仅针对互动直聊的跨轮只增 `DirectDialogCache`（LRU 32、160 KiB 换窗、账本 `accept` 后提交、仅指纹变更在尾部追加 `[上下文更新]`）、规范排序 `tools`、128 KiB 折叠检查点且保护已缓存前缀、冷启动 `historyTurns` 多轮回放、解析 DeepSeek `prompt_cache_hit_tokens`；`spin-guard` 区分真探索读与重复空转不再误杀。 |
 | `apps/console/src/{App.tsx,api/stage-tabs.ts,components/{OrcaStageBar,OrcaInspector}.tsx,state/useOrcaWorkbenchLayout.ts,styles/orca-stage.css}`、`test/{routing-guard-and-dsh-cache,console-wave1-stage-and-memory-hub}.test.ts` 及 15 份适配回归 | 右侧工作台标签栏升级为固定常驻行（40px）+ 按需动态视图横滚行（无动态标签自动收起 41px，有动态标签 77px），移除旧右栏控制按钮与激活白底线（主包 `481.89 kB`）；补齐 6 项真实本地 HTTP 字节前缀与路由/防空转回归及 15 份存量测试对齐。 |
+
+## 完整 Hindsight 1.3.0、可逆记忆清理与派司全套自管权限（2026-12-25）
+
+| 位置 | 职责与边界 |
+|---|---|
+| `packages/contracts/src/learning.ts`、`packages/company/src/{department-memory,learning-ledger,memory-query,memory,organization,services,tools}.ts`、`packages/learning/src/{hindsight-adapter,semantic,index}.ts`、`packages/platform/src/{hindsight-daemon,hindsight-http}.ts`、`apps/desktop/src-tauri/src/business.rs` | 零 SQLite 迁移接入 Hindsight 1.3.0 小组独立分库、自动整理与观察结论/反思（`observations`/`auto_consolidation` 显式开启、停用同步删文档、归档同步删库、删除挂起期零采用、`memory.hindsight.consolidate` 45s 反思/整理路由）；新增 `memory.department.toggle` 软停用/恢复与 `includeDisabled`；`setAllowedModels` 支持在岗派司直聊调整模型池并保活当前路由。 |
+| `apps/desktop/{memory-tools,hindsight,learning,context-memory,org-manage-tools,self-manage-tools}.ts`、`apps/desktop/{brief-policies,brief,chat-tools,commands,gateway,host,tool-trace}.ts`、`packages/runtime/src/{policy,index}.ts`、`scripts/stage-desktop.mjs` | 新增 `pi.memory_forget`（默认软停用可恢复、`permanent:true` 永久墓碑、先查 ID 再删、停用联动清 DSH 热缓存）与 `pi.memory_reflect`（优先 Hindsight 反思、离线降级本地）；新增仅限派司非临时直聊的 `pi.org.manage`/`pi.routine.manage`/`pi.app.manage`（完全权限零弹窗、标准模式走审批卡，覆盖小组/成员/模型池/路由/定时/工作目录/工具策略/助理电脑/技能模板/可接入新 stdio MCP 且禁重绑带凭据启动器/Hindsight/话题/复盘草案，严守禁自提权、禁传明文凭据、后台禁私自换模红线）；新模块登记桌面暂存。 |
+| `apps/console/src/{App.tsx,api/{demo-hindsight,demo-learning,demo-transport,hindsight-format,host-hindsight,host-learning,pending-inbox-format,tool-trace-format,types}.ts,components/{ChatApprovalInline,DepartmentMemoryCard,GrowthView,SettingsHindsightCard,SettingsMemoryPanel,SettingsWorkbench}.tsx,state/{useHindsightActions,useLearningActions}.ts,styles/learning.css}`、`test/{hindsight-full-and-memory-forget,executive-self-manage-tools,console-memory-toggle-hindsight-and-tools,learning-hindsight,console-settings-cards}.test.ts` | 前端「记忆与成长 › 各小组记忆」支持展示停用条目并一键恢复/停用；「设置 › 记忆与数据」Hindsight 卡更新简介并新增「立即整理记忆」按钮；补齐 6 项新工具中文轨迹/审批/待办标签（主包 `482.79 kB`）；新增 13 项前后端离线回归，全仓 `1002/1002` + Rust `52/52` + 无头 Chrome 4 场景通过。 |

@@ -10,7 +10,7 @@ import {
   all, change, denyUnless, emit, find, id, input, json, now, num, one, optional, requireThat, str, type Ledger, type Row,
 } from "./ledger.ts";
 import { consolidationPairs, findMergeCandidate, mergeMemoryContent, sameMemorySource } from "./memory-merge.ts";
-import { blocked, memoryRow, normalizedDigest, permittedSource, privateScope, projectMemory, ruleBook } from "./memory-query.ts";
+import { blocked, matchesDisabledMemory, memoryRow, normalizedDigest, permittedSource, privateScope, projectMemory, ruleBook } from "./memory-query.ts";
 import { company, task } from "./records.ts";
 import { shape, text } from "./validate.ts";
 import { advance, head, initial, subjectKey } from "./version-heads.ts";
@@ -51,9 +51,11 @@ function putRule(l: Ledger, c: Extract<RuleChange, { kind: "rule.put" }>, policy
       emit(l, "memory", str(prior, "id"), num(prior, "rev") + 1, "rule.renamed", "规矩标题已更新");
       return;
     }
-    retire(l, prior);
   }
   requireThat(!blocked(l, hash) && !hasCompanyDigest(l, hash), "Duplicate or withdrawn source");
+  if (prior?.enabled !== 0) denyUnless(!matchesDisabledMemory({ title, content },
+    disabledCompanyMemories(l, c.companyKind)), "Paused company memory");
+  if (prior) retire(l, prior);
   const ref = id<"memory">(), rev = prior ? num(prior, "rev") + 1 : 1;
   change(l, `INSERT INTO memory_entries(id,company_id,layer,company_kind,version,title,content,normalized_digest,
       provenance_json,status,enabled,rev,created_at,updated_at)
@@ -91,6 +93,12 @@ function hasCompanyDigest(l: Ledger, hash: string) {
   return !!find(l, `SELECT 1 FROM memory_entries WHERE layer='company' AND status='verified' AND normalized_digest=?`, hash);
 }
 
+function disabledCompanyMemories(l: Ledger, kind: CompanyKind) {
+  const rows = all(l, `SELECT title,content,updated_at FROM memory_entries WHERE company_id=? AND layer='company'
+    AND department_id IS NULL AND mission_id IS NULL AND status='verified' AND enabled=0 AND company_kind=?`, company(l).id, kind);
+  return rows.map(row => ({ title: str(row, "title"), content: str(row, "content"), updatedAt: num(row, "updated_at") }));
+}
+
 function writeCompanyMemory(l: Ledger, book: RuleBook, kind: CompanyKind, data: Pick<RuleView, "title" | "content">,
   policy: LearningPolicy, prior?: RuleView) {
   return changeRule(l, { kind: "rule.put", expectedRulesEpoch: book.rulesEpoch, companyKind: kind,
@@ -126,8 +134,9 @@ export function rememberCompanyMemory(l: Ledger, data: { title: string; content:
   if (match && folded?.action === "unchanged") return unchanged(match);
   const merged = folded ?? { title, content }, mergedHash = normalizedDigest(merged.content);
   denyUnless(!blocked(l, hash) && !blocked(l, mergedHash) && policy.publishable(merged.title, merged.content, []) &&
-    (mergedHash === hash || !manuallyWithdrawn(l, data.kind, merged.content)) && !sameKind.some(entry => !entry.enabled &&
-      (sameMemorySource(content, entry.content) || sameMemorySource(merged.content, entry.content))), "Unsafe or withdrawn company memory");
+    (mergedHash === hash || !manuallyWithdrawn(l, data.kind, merged.content)) &&
+    (mergedHash === hash || !matchesDisabledMemory({ title, content }, disabledCompanyMemories(l, data.kind))),
+    "Unsafe, paused or withdrawn company memory");
   const result = writeCompanyMemory(l, book, data.kind, merged, policy, match ?? undefined);
   const entry = result.book.rules.find(entry => entry.scope.kind === data.kind && entry.content === merged.content);
   requireThat(entry, "Missing saved company memory", "integrity_error");
@@ -150,7 +159,7 @@ export function consolidateCompanyMemories(l: Ledger, policy: LearningPolicy, ma
     const oldHash = normalizedDigest(prior.content), newHash = normalizedDigest(incoming.content);
     if (blocked(l, hash) || manuallyWithdrawn(l, kind, fold.content) || !policy.publishable(fold.title, fold.content, [])) continue;
     if (hash !== oldHash && hash !== newHash) {
-      if (hasCompanyDigest(l, hash)) continue;
+      if (hasCompanyDigest(l, hash) || matchesDisabledMemory(fold, disabledCompanyMemories(l, kind))) continue;
       const result = writeCompanyMemory(l, book, kind, fold, policy, prior);
       book = result.book;
       invalidated.push(...result.invalidated);

@@ -43,6 +43,8 @@ if (args[0] === "sync") {
 } else {
   assert.equal(e.HINDSIGHT_API_HOST,"127.0.0.1");
   assert.equal(e.HINDSIGHT_API_MCP_ENABLED,"false");
+  assert.equal(e.HINDSIGHT_API_ENABLE_OBSERVATIONS, "true");
+  assert.equal(e.HINDSIGHT_API_ENABLE_AUTO_CONSOLIDATION, "true");
   assert.equal(e.HINDSIGHT_API_LLM_MODEL, "memory");
   assert.equal(e.HINDSIGHT_API_LLM_TRACE_ENABLED, "false");
   assert.equal(e.HINDSIGHT_API_LLM_TRACE_DELETE_WITH_DOCUMENT, "true");
@@ -62,6 +64,8 @@ if (args[0] === "sync") {
   assert.match(bridge, /^http:\/\/127\.0\.0\.1:\d+\/v1$/);
   if (args.includes("create")) {
     assert(args.includes("--merge") && args.includes("pios"));
+    assert(args.includes("HINDSIGHT_API_ENABLE_OBSERVATIONS=true"));
+    assert(args.includes("HINDSIGHT_API_ENABLE_AUTO_CONSOLIDATION=true"));
     assert(args.includes("HINDSIGHT_API_LLM_TRACE_ENABLED=false"));
     assert(args.includes("HINDSIGHT_API_LLM_TRACE_DELETE_WITH_DOCUMENT=true"));
     const port = Number(args[args.indexOf("--port") + 1]);
@@ -103,6 +107,23 @@ if (args[0] === "sync") {
         }
         if (req.url === "/v1/default/banks") { res.end('{"banks":[]}'); return; }
         const [,bank,resource,id] = req.url.split("/banks/").at(-1).match(/^([^/]+)(?:\/([^/]+)(?:\/([^/]+).*)?)?$/);
+        if (flag("derived") && req.method === "POST" && (id === "recall" || resource === "reflect" || resource === "consolidate")) {
+          let text = "";
+          for await (const chunk of req) text += chunk;
+          const data = text ? JSON.parse(text) : {};
+          const facts = [...docs.values()].filter(doc => doc.bank_id === bank).map(doc => ({
+            type: "observation", text: "整理证据：" + doc.original_text, document_id: doc.id,
+          }));
+          log({ derived: id ?? resource, bank, data });
+          if (id === "recall") res.end(JSON.stringify({ results: facts }));
+          else if (resource === "reflect") res.end(JSON.stringify({ text: facts.map(fact => fact.text).join("\n"), based_on: { observation: facts } }));
+          else res.end('{"success":true}');
+          return;
+        }
+        if (flag("derived") && !resource && req.method === "DELETE") {
+          for (const [key, doc] of docs) if (doc.bank_id === bank) docs.delete(key);
+          res.end('{}'); return;
+        }
         if (resource === "memories" && req.method === "POST") {
           let text = "";
           for await (const chunk of req) text += chunk;
@@ -114,7 +135,10 @@ if (args[0] === "sync") {
           res.end(JSON.stringify({ operation_id: id, success: true, operation_type: "retain", status: "completed" })); return;
         }
         if (resource === "documents") {
-          if (req.method === "DELETE") docs.delete(id);
+          if (req.method === "DELETE") {
+            if (flag("hold-delete")) { res.writeHead(503).end('{}'); return; }
+            docs.delete(id);
+          }
           if (!docs.has(id)) { res.writeHead(404).end(); return; }
           res.end(JSON.stringify(docs.get(id))); return;
         }

@@ -63,7 +63,8 @@ type Permission = Readonly<{ kind: Exclude<ApprovalKind, "question">; action: Ap
 function liveTool(l: Ledger, runId: RunId, name: string, rev: number) {
   const actor = currentRun(l, runId);
   const immutable = version(l, actor.run.roleVersionId);
-  const builtin = name === "pi.memory_recall" || name === "pi.memory_remember" || name === "pi.stage.present";
+  const builtin = name === "pi.memory_recall" || name === "pi.memory_remember" ||
+    name === "pi.memory_forget" || name === "pi.memory_reflect" || name === "pi.stage.present";
   denyUnless((actor.task?.depth === 2 && immutable.kind === "specialist" && (builtin || immutable.toolCaps.includes(name))) ||
     (actor.task?.depth === 1 && immutable.kind === "head" && (builtin || immutable.toolCaps.includes(name) || fullAccessState(l).enabled)));
   if (name === "pi.host.app") denyUnless(toolsPolicy(l).hostControl);
@@ -109,7 +110,7 @@ export function beginTool(l: Ledger, runId: RunId, name: string, rev: number, ti
   } else {
     idleLane(prior);
     denyUnless(!["host.input", "desktop.input", "desktop.start", "desktop.stop", "desktop.attach", "desktop.detach",
-      "workspace.write", "browser.open", "browser.type", "browser.click", "pi.memory_remember"].includes(name));
+      "workspace.write", "browser.open", "browser.type", "browser.click", "pi.memory_remember", "pi.memory_forget"].includes(name));
   }
   audit(l, runId, name, ticket?.id ?? null, "started");
 }

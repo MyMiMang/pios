@@ -52,7 +52,7 @@ fn command_timeout(kind: &str) -> Duration {
         "desktop.files.list" | "desktop.files.push" | "desktop.files.pull" | "desktop.files.remove" => 45,
         "desktop.status" | "desktop.start" | "desktop.stop" | "desktop.reset" | "desktop.remove" | "desktop.cancel" |
         "memory.hindsight.start" | "memory.hindsight.stop" | "memory.hindsight.configure"
-        | "memory.hindsight.cancel" | "memory.hindsight.rebuild" => 180,
+        | "memory.hindsight.cancel" | "memory.hindsight.rebuild" | "memory.hindsight.consolidate" => 180,
         "runtime.quota.refresh" => 90,
         "channel.models.discover" | "channel.test" | "cli.probe" | "cli.logout" => 40,
         "mcp.test" | "host.driver.cancel" | "host.driver.uninstall" => 20,

@@ -4,16 +4,22 @@ import {
   normalizeMemoryText, type DepartmentMemoryView, type InboxMessage, type MemorySearch, type MemoryView,
   type RoleVersion, type Run, type RunId, type SegmentId,
 } from "../../packages/contracts/src/index.ts";
+import type { SemanticObservation } from "../../packages/learning/src/index.ts";
 import { isAsyncFollowup } from "./async-followup.ts";
 import { redactTraceText, type ToolTraceEmitter } from "./tool-trace.ts";
 
-export type RecalledEntry = MemoryView | DepartmentMemoryView;
+type MemoryEntry = MemoryView | DepartmentMemoryView;
+type ObservationEntry = Readonly<{ title: "整理结论"; content: string; scope: Readonly<{ layer: "observation" }> }>;
+export type RecalledEntry = MemoryEntry | ObservationEntry;
 const recallLimit = 6;
 // The run search can reserve half for the group. Leave the shared side room for 30 brief rows plus recall.
 export const recallCandidateLimit = 2 * (30 + recallLimit);
 export type RecalledMemoryNote = Readonly<{ title: string; content: string; scope: RecalledEntry["scope"]["layer"] }>;
-type MemorySearchService = { search(request: MemorySearch & { runId: RunId }, signal: AbortSignal,
-  options: { localOnly: boolean }): Promise<readonly RecalledEntry[]> };
+type RunSearch = MemorySearch & { runId: RunId };
+type MemorySearchService = {
+  search(request: RunSearch, signal: AbortSignal, options: { localOnly: boolean }): Promise<readonly MemoryEntry[]>;
+  recallObservations?(request: RunSearch, signal: AbortSignal, options: { localOnly: boolean }): Promise<readonly SemanticObservation[]>;
+};
 type TurnTool = Readonly<{ tool: string; argsSummary: string; ok: boolean }>;
 
 export function chatHistoryKey(role: Pick<RoleVersion, "kind" | "roleId">,
@@ -48,10 +54,16 @@ export async function recallMemoryCandidates(learning: MemorySearchService, run:
       abort = () => reject(recallSignal.reason);
       recallSignal.addEventListener("abort", abort, { once: true });
     });
-    const hits = await Promise.race([
-      ended, learning.search({ kind: "memory.search", query, runId: run.id, limit }, recallSignal, { localOnly: true }),
-    ]);
-    return recallSignal.aborted ? [] : hits.slice(0, limit);
+    const request = { kind: "memory.search", query, runId: run.id, limit } as const;
+    const options = { localOnly: true } as const;
+    const [hits, observations] = await Promise.race([ended, Promise.all([
+      learning.search(request, recallSignal, options),
+      learning.recallObservations?.(request, recallSignal, options).catch(() => [] as readonly SemanticObservation[]) ?? [],
+    ])]);
+    if (recallSignal.aborted) return [];
+    const notes = observations.slice(0, Math.min(3, limit)).map(({ text }): ObservationEntry =>
+      ({ title: "整理结论", content: text, scope: { layer: "observation" } }));
+    return [...hits.slice(0, limit - notes.length), ...notes];
   } catch {
     return [];
   } finally {
@@ -60,13 +72,15 @@ export async function recallMemoryCandidates(learning: MemorySearchService, run:
 }
 
 export function formatRecalledMemory(hits: readonly RecalledEntry[], excluded?: ReadonlySet<string>): readonly RecalledMemoryNote[] {
-  const visible = excluded?.size ? hits.filter(hit => !excluded.has(memoryRecallKey(hit))) : hits;
+  const visible = hits.filter(hit => hit.scope.layer === "observation" || !excluded?.has(memoryRecallKey(hit as MemoryEntry)));
+  const observations = visible.filter(hit => hit.scope.layer === "observation").slice(0, 3);
   const group = visible.filter(hit => hit.scope.layer === "department");
-  const shared = visible.filter(hit => hit.scope.layer !== "department");
-  const sharedCount = Math.min(shared.length, Math.max(Math.floor(recallLimit / 2), recallLimit - group.length));
+  const shared = visible.filter(hit => hit.scope.layer !== "department" && hit.scope.layer !== "observation");
+  const slots = recallLimit - observations.length;
+  const sharedCount = Math.min(shared.length, Math.max(Math.floor(slots / 2), slots - group.length));
   const notes: RecalledMemoryNote[] = [];
   let remaining = 1800;
-  for (const hit of [...shared.slice(0, sharedCount), ...group.slice(0, recallLimit - sharedCount)]) {
+  for (const hit of [...observations, ...shared.slice(0, sharedCount), ...group.slice(0, slots - sharedCount)]) {
     const scope = hit.scope.layer;
     const title = safeLine(hit.title).slice(0, Math.min(120, remaining - scope.length - 1));
     const content = safeLine(hit.content).slice(0, Math.min(260, remaining - title.length - scope.length));

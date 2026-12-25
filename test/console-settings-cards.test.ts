@@ -41,6 +41,7 @@ function makeHindsightActions(busyKey) {
     start: noop,
     stop: noop,
     rebuild: noop,
+    consolidate: noop,
   };
 }
 

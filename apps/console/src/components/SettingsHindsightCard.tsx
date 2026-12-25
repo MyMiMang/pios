@@ -24,8 +24,8 @@ const TONE_CLASS: Readonly<Record<string, string>> = {
 function Description() {
   return (
     <div className="set-row-desc hs-desc">
-      让派司和成员按「意思」找回记忆，而不只是对关键词。个人习惯、小组项目、共享经验三层记忆仍然互相隔离；
-      临时聊天不会写进来；删掉的记忆不会再被找回。
+      让派司和各小组按「意思」联想找回记忆，而不只是碰关键词；现已支持全局与各小组记忆的语义联想、
+      自动整理最新结论和综合反思。各层记忆依然互相隔离，删除或停用后立即生效，不会再次复活。
     </div>
   );
 }
@@ -203,6 +203,20 @@ export function SettingsHindsightCard({ status, actions, proxies, allowedModels 
                     {status.state === "error" ? "重新启动" : "启动引擎"}
                   </button>
                 )
+              )}
+              {showRebuild && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-soft"
+                  id="btn-hs-consolidate"
+                  disabled={busy}
+                  onClick={() => {
+                    setConfirmRebuild(false);
+                    void actions.consolidate();
+                  }}
+                >
+                  {actions.busyKey === "consolidate" ? "整理中…" : "立即整理记忆"}
+                </button>
               )}
               {showRebuild && !confirmRebuild && (
                 <button type="button" className="btn btn-sm btn-soft" id="btn-hs-rebuild" disabled={busy} onClick={() => setConfirmRebuild(true)}>

@@ -182,6 +182,7 @@ export function daemon(store: HindsightStore, installer: Installer, config: Hind
       HINDSIGHT_API_WORKER_SHUTDOWN_DRAIN_SECONDS: "2",
       HINDSIGHT_API_TENANT_EXTENSION: "hindsight_api.extensions.builtin.tenant:ApiKeyTenantExtension",
       HINDSIGHT_API_MCP_ENABLED: "false", HINDSIGHT_API_LLM_PROVIDER: "openai",
+      HINDSIGHT_API_ENABLE_OBSERVATIONS: "true", HINDSIGHT_API_ENABLE_AUTO_CONSOLIDATION: "true",
       // 1.3.0 otherwise persists prompts and responses, even after a document is revoked.
       HINDSIGHT_API_LLM_TRACE_ENABLED: "false", HINDSIGHT_API_LLM_TRACE_DELETE_WITH_DOCUMENT: "true",
       HINDSIGHT_API_LLM_BASE_URL: bridge.base, HINDSIGHT_API_LLM_MODEL: "memory",

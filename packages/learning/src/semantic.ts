@@ -1,17 +1,25 @@
 import { createHash } from "node:crypto";
 import {
-  normalizeMemoryText, PRODUCT_MANIFEST, type MemoryId, type RecallHit, type RecallPlan, type VersionId,
+  normalizeMemoryText, PRODUCT_MANIFEST, type CompanyId, type DepartmentId, type MemoryId, type RecallHit, type RecallPlan, type VersionId,
 } from "../../contracts/src/index.ts";
 
 export type SemanticCandidate = Readonly<{
   sourceMemoryId: MemoryId; version: VersionId; normalizedDigest: string; content?: string;
 }>;
+export type SemanticObservation = Readonly<{
+  text: string; layer: RecallHit["layer"] | "department"; departmentId?: DepartmentId;
+}>;
+export type SemanticQuery = Readonly<{ query: string; namespaces: readonly string[]; signal: AbortSignal }>;
+export type SemanticReflection = Readonly<{ text: string; basedOnCount: number }>;
 export interface SemanticAdapter {
   readonly timeoutMs?: number;
   readonly isLocal?: () => boolean;
   /** A read-only bank. The host never ships a conversation or grants a write capability. */
   recall(input: Readonly<{ namespace: string; query: string; limit: number; signal: AbortSignal }>):
     Promise<readonly SemanticCandidate[]>;
+  recallObservations?(input: SemanticQuery & Readonly<{ limit: number }>): Promise<readonly SemanticObservation[]>;
+  reflect?(input: SemanticQuery & Readonly<{ budget?: "low" | "mid"; maxTokens?: number }>): Promise<SemanticReflection | null>;
+  consolidate?(): Promise<number>;
 }
 function sha(value: string) { return createHash("sha256").update(value).digest("hex"); }
 export function semanticNamespace(instanceId: string, plan: RecallPlan, layer: RecallHit["layer"]) {
@@ -19,6 +27,11 @@ export function semanticNamespace(instanceId: string, plan: RecallPlan, layer: R
     throw Error("Unbound recall namespace");
   const key = layer === "private" ? [plan.scope!.departmentId, plan.scope!.missionId] : [];
   return PRODUCT_MANIFEST.productId + "-" + layer + "-" + sha(JSON.stringify([instanceId, plan.companyId, layer, ...key]));
+}
+
+export function departmentSemanticNamespace(instanceId: string, companyId: CompanyId, departmentId: DepartmentId) {
+  if (!instanceId || !companyId || !departmentId) throw Error("Unbound department namespace");
+  return PRODUCT_MANIFEST.productId + "-department-" + sha(JSON.stringify([instanceId, companyId, "department", departmentId]));
 }
 
 function collect(values: readonly SemanticCandidate[], layer: RecallHit["layer"], limit: number) {

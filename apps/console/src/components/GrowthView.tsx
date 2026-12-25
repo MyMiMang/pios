@@ -26,6 +26,7 @@ export interface HostGrowthHandlers {
   }) => Promise<boolean>;
   readonly toggleHostRule: (id: MemoryId, expectedRev: number, enabled: boolean) => Promise<void>;
   readonly revokeHostMemory: (id: MemoryId, expectedRev: number, isPrivateSource?: boolean) => Promise<boolean>;
+  readonly toggleDepartmentMemory?: ((id: MemoryId, departmentId: DepartmentId, enabled: boolean) => Promise<DepartmentMemoryView | null>) | undefined;
   readonly submitProposal?: ((proposal: ProposalInput) => Promise<boolean>) | undefined;
   readonly verifyProposal: (id: ProposalId, expectedRev: number) => Promise<void>;
   readonly startProposalTrial: (id: ProposalId, expectedRev: number, limit: number, days: number) => Promise<boolean>;
@@ -61,7 +62,13 @@ interface GrowthViewProps {
     readonly departmentId?: DepartmentId;
     readonly query?: string;
     readonly limit?: number;
+    readonly includeDisabled?: boolean;
   }) => Promise<readonly DepartmentMemoryView[] | null>) | undefined;
+  readonly onToggleDepartmentMemory?: ((
+    id: MemoryId,
+    departmentId: DepartmentId,
+    enabled: boolean,
+  ) => Promise<DepartmentMemoryView | null>) | undefined;
   readonly onRevokeDepartmentMemory?: ((id: MemoryId, departmentId: DepartmentId) => Promise<boolean>) | undefined;
   readonly onReviewDiagnosis?: ((id: string, status: "reviewed" | "dismissed") => Promise<boolean>) | undefined;
   readonly onRefreshDiagnoses?: (() => Promise<readonly Diagnosis[]>) | undefined;
@@ -95,6 +102,7 @@ export function GrowthView({
   onSearchMemory,
   onPromoteMemory,
   onListDepartmentMemories,
+  onToggleDepartmentMemory,
   onRevokeDepartmentMemory,
   onReviewDiagnosis,
   onRefreshDiagnoses,
@@ -248,19 +256,18 @@ export function GrowthView({
 
         {activeTab === "departments" && (
           <section className="memory-hub-section" data-memory-departments-section="true">
-            {!isDemo && onListDepartmentMemories && onRevokeDepartmentMemory ? (
+            {onListDepartmentMemories && onRevokeDepartmentMemory ? (
               <DepartmentMemoryCard
                 departments={effectiveDepts}
                 memorySyncSeq={memorySyncSeq}
                 busyId={hostLearning.ruleBusyId}
                 onListMemories={onListDepartmentMemories}
+                onToggleMemory={onToggleDepartmentMemory ?? hostLearning.toggleDepartmentMemory}
                 onRevokeMemory={onRevokeDepartmentMemory}
               />
             ) : (
               <div className="growth-empty">
-                {effectiveDepts.filter(d => d.lifecycle !== "archived").length === 0
-                  ? "暂无常设小组，新建专长小组后沉淀的专属经验会集中显示在这里。"
-                  : "演示模式暂不连接小组长期记忆数据库；正式运行中各小组的沉淀记忆会按组归类并支持一键撤销。"}
+                暂无常设小组，新建专长小组后沉淀的专属经验会集中显示在这里。
               </div>
             )}
           </section>

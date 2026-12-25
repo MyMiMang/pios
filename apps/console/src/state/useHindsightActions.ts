@@ -19,6 +19,7 @@ export interface HindsightActions {
   readonly start: () => Promise<boolean>;
   readonly stop: () => Promise<boolean>;
   readonly rebuild: () => Promise<boolean>;
+  readonly consolidate: () => Promise<boolean>;
 }
 
 interface Params {
@@ -26,7 +27,7 @@ interface Params {
   readonly showToast: (msg: string) => void;
 }
 
-type Simple = "install" | "cancel" | "start" | "stop" | "rebuild";
+type Simple = "install" | "cancel" | "start" | "stop" | "rebuild" | "consolidate";
 
 const POLL_MS = 900;
 
@@ -128,7 +129,8 @@ export function useHindsightActions({ transport, showToast }: Params): Hindsight
         showToast(warning);
         return false;
       }
-      if (okMsg) showToast(okMsg);
+      const toastMsg = action === "consolidate" ? (next.detail.trim() || okMsg) : okMsg;
+      if (toastMsg) showToast(toastMsg);
       return true;
     } catch (err) {
       if (ticket !== sequence.current) return false;
@@ -172,5 +174,6 @@ export function useHindsightActions({ transport, showToast }: Params): Hindsight
     start: () => write("start"),
     stop: () => write("stop", "已停止，记忆暂时用本机检索"),
     rebuild: () => write("rebuild", "已开始重新整理索引，你的记忆不会丢"),
+    consolidate: () => write("consolidate", "已开始整理记忆，最新结论会在后台更新"),
   };
 }

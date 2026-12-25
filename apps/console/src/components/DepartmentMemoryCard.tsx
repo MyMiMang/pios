@@ -11,7 +11,13 @@ export interface DepartmentMemoryCardProps {
     readonly departmentId?: DepartmentId;
     readonly query?: string;
     readonly limit?: number;
+    readonly includeDisabled?: boolean;
   }) => Promise<readonly DepartmentMemoryView[] | null>;
+  readonly onToggleMemory?: ((
+    id: MemoryId,
+    departmentId: DepartmentId,
+    enabled: boolean,
+  ) => Promise<DepartmentMemoryView | boolean | null>) | undefined;
   readonly onRevokeMemory: (id: MemoryId, departmentId: DepartmentId) => Promise<boolean>;
   readonly initialItems?: readonly DepartmentMemoryView[] | undefined;
   readonly initialLoaded?: boolean | undefined;
@@ -23,6 +29,7 @@ export function DepartmentMemoryCard({
   memorySyncSeq,
   busyId = null,
   onListMemories,
+  onToggleMemory,
   onRevokeMemory,
   initialItems,
   initialLoaded = false,
@@ -34,6 +41,7 @@ export function DepartmentMemoryCard({
   const [items, setItems] = useState<readonly DepartmentMemoryView[]>(() => initialItems ?? []);
   const [loaded, setLoaded] = useState(() => initialLoaded || Boolean(initialItems));
   const [confirmRevokeId, setConfirmRevokeId] = useState<MemoryId | null>(initialConfirmRevokeId);
+  const [togglingId, setTogglingId] = useState<MemoryId | null>(null);
   const [revokingId, setRevokingId] = useState<MemoryId | null>(null);
 
   const reqSeqRef = useRef(0);
@@ -57,6 +65,7 @@ export function DepartmentMemoryCard({
         ...(deptFilter !== "all" ? { departmentId: deptFilter } : {}),
         ...(cleanQuery ? { query: cleanQuery } : {}),
         limit: 40,
+        includeDisabled: true,
       });
       if (seq !== reqSeqRef.current) return;
       if (list) setItems(list);
@@ -78,6 +87,17 @@ export function DepartmentMemoryCard({
     const timer = window.setTimeout(() => { void loadMemories(undefined, queryText); }, 300);
     return () => window.clearTimeout(timer);
   }, [queryText, loadMemories]);
+
+  const handleToggle = async (entry: DepartmentMemoryView) => {
+    if (!onToggleMemory) return;
+    setTogglingId(entry.id);
+    try {
+      const updated = await onToggleMemory(entry.id, entry.scope.departmentId, !entry.enabled);
+      if (updated) void loadMemories();
+    } finally {
+      setTogglingId(null);
+    }
+  };
 
   const handleConfirmRevoke = async (entry: DepartmentMemoryView) => {
     setRevokingId(entry.id);
@@ -111,7 +131,7 @@ export function DepartmentMemoryCard({
       </div>
 
       <p className="learning-hint" style={{ margin: 0 }}>
-        各常设小组在日常对话、结项复盘或任务中沉淀的专属经验，仅对该小组后续任务生效；撤销后立即不再召回。
+        各常设小组在日常对话、结项复盘或任务中沉淀的专属经验，仅对该小组后续任务生效。点开关停用可随时恢复；永久撤销后不可恢复且不再召回。
       </p>
 
       <div className="memory-search-bar">
@@ -174,16 +194,17 @@ export function DepartmentMemoryCard({
           {items.map(entry => {
             const deptName = deptNameMap.get(entry.scope.departmentId) ?? "常设小组";
             const src = formatDepartmentMemorySource(entry.sourceKind);
-            const srcTagCls = src.tone === "ok" ? "tag-ok" : (src.tone === "accent" ? "tag-accent" : "");
-            const isRowBusy = revokingId === entry.id || busyId === entry.id;
+            const srcTagCls = !entry.enabled ? "" : (src.tone === "ok" ? "tag-ok" : (src.tone === "accent" ? "tag-accent" : ""));
+            const isRowBusy = revokingId === entry.id || togglingId === entry.id || busyId === entry.id;
             const isConfirming = confirmRevokeId === entry.id;
 
             return (
               <article
                 key={entry.id}
-                className="memory-item-card"
+                className={`memory-item-card${entry.enabled ? "" : " off"}`}
                 data-dept-memory-id={entry.id}
                 data-dept-memory-source={entry.sourceKind}
+                data-dept-memory-enabled={String(entry.enabled)}
               >
                 <div className="memory-item-head">
                   <div className="rule-card-title-wrap">
@@ -191,32 +212,42 @@ export function DepartmentMemoryCard({
                     <span className={`tag ${srcTagCls}`} data-dept-memory-source-badge={entry.sourceKind}>
                       {src.label}
                     </span>
-                    <strong>{entry.title}</strong>
+                    <strong className="rule-card-title">{entry.title}</strong>
                   </div>
-                  <span className="learning-hint">{formatShortDateTime(entry.updatedAt)}</span>
+                  <button
+                    type="button"
+                    className="switch-btn"
+                    role="switch"
+                    data-dept-memory-toggle={entry.id}
+                    aria-checked={entry.enabled}
+                    disabled={isRowBusy}
+                    aria-label={`开关小组记忆：${entry.title}`}
+                    onClick={() => void handleToggle(entry)}
+                  />
                 </div>
 
                 <div className="rule-card-content">{entry.content}</div>
 
                 <div className="memory-item-foot">
-                  <span className="learning-hint">{entry.enabled ? "召回中" : "已停用"}</span>
+                  <span className="learning-hint tabular">
+                    {entry.enabled ? "生效中" : "已停用（可随时恢复）"} · {formatShortDateTime(entry.updatedAt)}
+                  </span>
                   <div className="learning-inline-actions">
                     <button
                       type="button"
-                      className="btn btn-sm btn-ghost"
-                      style={{ color: "var(--danger)" }}
+                      className="btn btn-sm btn-ghost rule-revoke-btn"
                       data-dept-memory-revoke-ask={entry.id}
                       disabled={isRowBusy}
                       onClick={() => setConfirmRevokeId(isConfirming ? null : entry.id)}
                     >
-                      撤销记忆
+                      永久撤销
                     </button>
                   </div>
                 </div>
 
                 {isConfirming && (
                   <div className="revoke-confirm-bar" data-dept-memory-revoke-confirm={entry.id}>
-                    <span>撤销后该小组后续任务将不再召回这条长期记忆。确定撤销吗？</span>
+                    <span>永久撤销后不可恢复，该小组后续任务将不再召回；若只是暂不需要，可点右上角开关停用。确定永久撤销吗？</span>
                     <div className="learning-inline-actions">
                       <button type="button" className="btn btn-sm" data-dept-memory-revoke-cancel={entry.id} onClick={() => setConfirmRevokeId(null)}>
                         取消

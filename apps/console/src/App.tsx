@@ -427,6 +427,7 @@ export function App() {
                         diagnoses={app.coordination.diagnoses} diagnosisBusyId={app.coordination.diagnosisBusyId}
                         onSearchMemory={app.learning.searchHostMemory} onPromoteMemory={app.learning.promoteHostMemory}
                         onListDepartmentMemories={app.learning.listDepartmentMemories}
+                        onToggleDepartmentMemory={app.learning.toggleDepartmentMemory}
                         onRevokeDepartmentMemory={app.learning.revokeDepartmentMemory}
                         onReviewDiagnosis={app.coordination.reviewDiagnosis}
                         onRefreshDiagnoses={app.coordination.refreshDiagnoses}

@@ -196,16 +196,23 @@ export function formatChatApprovalParamsForOwner(
 }
 
 export function formatPendingChatActionLabel(tool: string): string {
-  if (tool === "pi.write") return "写入工作区文件";
-  if (tool === "pi.edit") return "修改工作区文件";
-  if (tool === "pi.bash") return "执行终端命令";
-  if (tool.startsWith("pi.browser.")) return "操作内置浏览器";
-  if (tool.startsWith("pi.desktop.")) return "操作助理电脑";
-  if (tool.startsWith("pi.host.")) return "操作本机桌面";
-  if (tool === "pi.mail.send") return "对外发送工作邮件";
-  if (tool === "pi.app.restart") return "重启并续跑 PiOS 应用";
-  if (tool === "pi.memory_remember" || tool === "pi.memory.remember") return "记录长期规矩或偏好";
-  if (tool === "pi.mcp.call" || tool.startsWith("pi.mcp.") || tool.startsWith("mcp__") || tool.startsWith("mcp.")) {
+  const normalized = tool.trim().replace(/__/g, ".");
+  if (normalized === "pi.write") return "写入工作区文件";
+  if (normalized === "pi.edit") return "修改工作区文件";
+  if (normalized === "pi.bash") return "执行终端命令";
+  if (normalized.startsWith("pi.browser.")) return "操作内置浏览器";
+  if (normalized.startsWith("pi.desktop.")) return "操作助理电脑";
+  if (normalized.startsWith("pi.host.")) return "操作本机桌面";
+  if (normalized === "pi.mail.send") return "对外发送工作邮件";
+  if (normalized === "pi.app.restart") return "重启并续跑 PiOS 应用";
+  if (normalized === "pi.app.manage" || normalized === "pi.app_manage") return "管理 PiOS 配置";
+  if (normalized === "pi.memory_remember" || normalized === "pi.memory.remember") return "记录长期规矩或偏好";
+  if (normalized === "pi.memory_forget" || normalized === "pi.memory.forget") return "清理过时记忆";
+  if (normalized === "pi.memory_reflect" || normalized === "pi.memory.reflect") return "综合反思记忆";
+  if (normalized === "pi.org.manage" || normalized === "pi.org_manage") return "管理小组与成员";
+  if (normalized === "pi.routine.manage" || normalized === "pi.routine_manage") return "管理定时任务";
+  if (normalized === "pi.stage.present" || normalized === "pi.stage_present") return "推送工作台视图";
+  if (normalized === "pi.mcp.call" || normalized.startsWith("pi.mcp.") || normalized.startsWith("mcp.")) {
     return "调用已登记的外部扩展";
   }
   return "执行辅助操作";
