@@ -1,6 +1,6 @@
 import type {
-  ArtifactSummary, ConsoleSnapshot, MessageId, MessageResult, Mission, MissionId,
-  MissionQueueEntry, MissionSupplementReceipt, MissionTree, Run, RunId,
+  ArtifactSummary, ConsoleSnapshot, InboxMessage, InTurnMessageReceipt, MessageId, MessageResult,
+  Mission, MissionId, MissionQueueEntry, MissionSupplementReceipt, MissionTree, Run, RunId,
 } from "@pios/contracts";
 import { formatModelWithThinking, type ChannelOption } from "./catalog.ts";
 import {
@@ -218,30 +218,55 @@ export function buildHostChatTimeline(params: {
   const attachedApprovalIds = new Set<string>();
   const chat: ChatItem[] = [];
 
+  const eligibleMsgs = new Map<MessageId, InboxMessage>();
   for (const msg of snapshot.messages) {
-    if (isDirectDepartmentMessage(msg, snapshot)) continue;
-    const isInternalHandoff = isInternalHandoffMessage(msg.clientId);
+    if (!isDirectDepartmentMessage(msg, snapshot)) eligibleMsgs.set(msg.id, msg);
+  }
+  const inTurnByParent = new Map<MessageId, Array<{ readonly msg: InboxMessage; readonly receipt: InTurnMessageReceipt }>>();
+  const absorbedMsgIds = new Set<MessageId>();
+  for (const rec of snapshot.inTurnReceipts ?? []) {
+    if (rec.messageId === rec.parentMessageId || absorbedMsgIds.has(rec.messageId)) continue;
+    const child = eligibleMsgs.get(rec.messageId);
+    if (!child || !eligibleMsgs.has(rec.parentMessageId) || absorbedMsgIds.has(rec.parentMessageId)) continue;
+    const list = inTurnByParent.get(rec.parentMessageId) ?? [];
+    list.push({ msg: child, receipt: rec });
+    inTurnByParent.set(rec.parentMessageId, list);
+    absorbedMsgIds.add(rec.messageId);
+  }
+
+  const pushUserMessage = (m: InboxMessage, inTurnMode?: InTurnMessageReceipt["mode"]) => {
+    if (isInternalHandoffMessage(m.clientId)) return;
+    const lanePatch = m.chatLane ? { chatLane: m.chatLane } : {};
+    const fileLabels = m.attachments.map(attId => {
+      const art = artifactById.get(attId);
+      return art ? `${art.title}（第 ${art.version} 版）` : `附件 ${attId.slice(0, 8)}`;
+    });
+    const importedFiles = m.importedFiles ?? [];
+    const importedFileNames = importedFiles.map(f => f.name);
+    chat.push({
+      id: m.id,
+      messageId: m.id,
+      ...(m.clientId ? { clientId: m.clientId } : {}),
+      ...(inTurnMode ? { inTurnMode } : {}),
+      role: "user",
+      time: formatMessageClock(m.createdAt),
+      createdAt: m.createdAt,
+      text: stripLegacySupplementContext(m.content),
+      ...lanePatch,
+      ...(fileLabels.length > 0 ? { files: fileLabels } : {}),
+      ...(importedFileNames.length > 0 ? { importedFileNames } : {}),
+      ...(importedFiles.length > 0 ? { importedFiles } : {}),
+    });
+  };
+
+  for (const msg of snapshot.messages) {
+    if (isDirectDepartmentMessage(msg, snapshot) || absorbedMsgIds.has(msg.id)) continue;
     const lanePatch = msg.chatLane ? { chatLane: msg.chatLane } : {};
-    if (!isInternalHandoff) {
-      const fileLabels = msg.attachments.map(attId => {
-        const art = artifactById.get(attId);
-        return art ? `${art.title}（第 ${art.version} 版）` : `附件 ${attId.slice(0, 8)}`;
-      });
-      const importedFiles = msg.importedFiles ?? [];
-      const importedFileNames = importedFiles.map(f => f.name);
-      chat.push({
-        id: msg.id,
-        messageId: msg.id,
-        ...(msg.clientId ? { clientId: msg.clientId } : {}),
-        role: "user",
-        time: formatMessageClock(msg.createdAt),
-        createdAt: msg.createdAt,
-        text: stripLegacySupplementContext(msg.content),
-        ...lanePatch,
-        ...(fileLabels.length > 0 ? { files: fileLabels } : {}),
-        ...(importedFileNames.length > 0 ? { importedFileNames } : {}),
-        ...(importedFiles.length > 0 ? { importedFiles } : {}),
-      });
+    pushUserMessage(msg);
+    const absorbedChildren = inTurnByParent.get(msg.id);
+    if (absorbedChildren?.length) {
+      const ordered = [...absorbedChildren].sort((a, b) => (a.msg.createdAt - b.msg.createdAt) || (a.receipt.createdAt - b.receipt.createdAt));
+      for (const item of ordered) pushUserMessage(item.msg, item.receipt.mode);
     }
 
     const msgReplies = repliesByMsg.get(msg.id) ?? [];

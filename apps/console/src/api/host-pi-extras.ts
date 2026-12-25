@@ -1,7 +1,7 @@
 import type {
   ArtifactDiff, ArtifactId, ChatApprovalCard, DepartmentId, DepartmentWorkspaceEntry,
   PiMcpServerInput, PiMcpServerView, PiMcpTestInput, PiMcpTestResult, PromptTemplateInput,
-  PromptTemplateRemoveResult, PromptTemplateView, RunControlResult, RunId, SegmentId,
+  PromptTemplateRemoveResult, PromptTemplateView, RunControlResult, RunId, RunTextControlInput, SegmentId,
   SegmentSummary, SkillBundleImportInput, SkillDirectoryImportResult, SkillFileContent,
   SkillFilesResult, SkillRemoveResult, SkillZipImportInput, WorkspaceDirView,
 } from "@pios/contracts";
@@ -127,12 +127,40 @@ export function createHostPiExtras(deps: {
       );
     },
 
-    async steerRun(runId: RunId, text: string): Promise<RunControlResult> {
-      return deps.callBusiness({ kind: "run.steer", runId, text }, "general");
+    async steerRun(
+      runId: RunId,
+      text: string,
+      extra?: Omit<RunTextControlInput, "runId" | "text">,
+    ): Promise<RunControlResult> {
+      return deps.callBusiness(
+        {
+          kind: "run.steer",
+          runId,
+          text,
+          ...(extra?.clientId ? { clientId: extra.clientId } : {}),
+          ...(extra?.attachments?.length ? { attachments: extra.attachments } : {}),
+          ...(extra?.importedFiles?.length ? { importedFiles: extra.importedFiles } : {}),
+        },
+        "run_control",
+      );
     },
 
-    async followUpRun(runId: RunId, text: string): Promise<RunControlResult> {
-      return deps.callBusiness({ kind: "run.follow_up", runId, text }, "general");
+    async followUpRun(
+      runId: RunId,
+      text: string,
+      extra?: Omit<RunTextControlInput, "runId" | "text">,
+    ): Promise<RunControlResult> {
+      return deps.callBusiness(
+        {
+          kind: "run.follow_up",
+          runId,
+          text,
+          ...(extra?.clientId ? { clientId: extra.clientId } : {}),
+          ...(extra?.attachments?.length ? { attachments: extra.attachments } : {}),
+          ...(extra?.importedFiles?.length ? { importedFiles: extra.importedFiles } : {}),
+        },
+        "run_control",
+      );
     },
 
     async listSegments(): Promise<readonly SegmentSummary[]> {

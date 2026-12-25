@@ -5,6 +5,7 @@ import { isImageUploadFile, isVideoUploadFile, resolveAttachmentFallbackPrompt }
 import type { QuotedMessageDraft } from "../api/context-menu.ts";
 import { isConsoleApiError } from "../api/ipc-errors.ts";
 import type { ChatItem, OptimisticSendStatus } from "../api/types.ts";
+import type { RunControlMode, RunControlTarget } from "./run-control-feedback.ts";
 
 export type { OptimisticSendStatus };
 
@@ -57,6 +58,7 @@ export interface OptimisticChatEntry {
   readonly importedFileNames: readonly string[];
   readonly targetMissionId: MissionId | null;
   readonly expectedEpoch: number | null;
+  readonly runControl?: RunControlTarget | null;
   readonly draftKey: string;
   readonly draftSnapshot: ComposerDraftSnapshot;
   readonly status: OptimisticSendStatus;
@@ -89,6 +91,7 @@ export interface DirectChatTurn {
   readonly sendErrorText?: string | null;
   readonly draftKey?: string;
   readonly draftSnapshot?: DirectComposerDraftSnapshot;
+  readonly runControl?: RunControlTarget | null;
   readonly createdAt: number;
   readonly pending: boolean;
   readonly sawActive?: boolean;
@@ -118,6 +121,7 @@ export interface ChatDraftKeyInput {
   readonly importedFiles?: readonly ImportedFileRef[] | undefined;
   readonly targetRoleId?: RoleId | null | undefined;
   readonly chatLane?: ChatLane | null | undefined;
+  readonly runControlMode?: RunControlMode | null | undefined;
 }
 
 export function buildChatDraftKey(input: ChatDraftKeyInput): string {
@@ -135,6 +139,7 @@ export function buildChatDraftKey(input: ChatDraftKeyInput): string {
     imports,
     input.targetRoleId ?? null,
     input.chatLane ?? null,
+    ...(input.runControlMode ? [input.runControlMode] : []),
   ]);
 }
 
@@ -438,14 +443,15 @@ export function enqueueOptimisticDirectTurn(
 export function confirmOptimisticDirectTurn(
   turns: readonly DirectChatTurn[],
   clientId: string,
-  messageId: MessageId,
+  messageId: MessageId | null,
+  pending = true,
 ): readonly DirectChatTurn[] {
   let changed = false;
   const next = turns.map(t => {
     if (t.clientId !== clientId) return t;
     changed = true;
     const { draftSnapshot: _drop, ...rest } = t;
-    return { ...rest, messageId, sendStatus: "confirmed" as const, sendErrorText: null, pending: true };
+    return { ...rest, messageId, sendStatus: "confirmed" as const, sendErrorText: null, pending };
   });
   return changed ? next : turns;
 }
@@ -470,7 +476,13 @@ export function retryOptimisticDirectTurn(
 ): { readonly turns: readonly DirectChatTurn[]; readonly target: DirectChatTurn | null } {
   const idx = turns.findIndex(t => t.clientId === clientId && t.sendStatus === "failed");
   if (idx < 0) return { turns, target: null };
-  const updated: DirectChatTurn = { ...turns[idx]!, sendStatus: "sending", sendErrorText: null, pending: true };
+  const target = turns[idx]!;
+  const updated: DirectChatTurn = {
+    ...target,
+    sendStatus: "sending",
+    sendErrorText: null,
+    pending: !target.runControl,
+  };
   const next = [...turns];
   next[idx] = updated;
   return { turns: next, target: updated };

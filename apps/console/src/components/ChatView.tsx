@@ -23,6 +23,7 @@ import type { ConsoleProjection, StreamDraft, ToolTraceEntry } from "../api/type
 import {
   mergeChatTimelineWithOptimistic, type ComposerDraftSnapshot, type OptimisticChatEntry,
 } from "../state/optimistic-chat.ts";
+import { resolveActiveRunIsCli, type RunControlTarget } from "../state/run-control-feedback.ts";
 import type { SubmitChatOptions } from "../state/useOptimisticChat.ts";
 import type { PermissionsActions } from "../state/usePermissionsActions.ts";
 import type { Phase3Actions } from "../state/usePhase3Actions.ts";
@@ -182,6 +183,19 @@ export function ChatView({
     () => resolveExecutiveChatLaneState({ snapshot: data.snapshot, activeStreams, currentSegmentId }),
     [data.snapshot, activeStreams, currentSegmentId],
   );
+  const activeRunIsCli = useMemo(
+    () => resolveActiveRunIsCli({
+      activeRunId: activeChatRunId,
+      running: data.snapshot.running,
+      fallbackRoute: gmRoute,
+      channels,
+    }),
+    [activeChatRunId, data.snapshot.running, gmRoute, channels],
+  );
+  const runControlSending = useMemo(
+    () => optimisticEntries.some(e => e.status === "sending" && Boolean(e.runControl)),
+    [optimisticEntries],
+  );
   const mergedChat = useMemo(
     () => mergeChatTimelineWithOptimistic(data.chat, optimisticEntries, currentSegmentId),
     [data.chat, optimisticEntries, currentSegmentId],
@@ -216,6 +230,7 @@ export function ChatView({
     artIds: readonly ArtifactId[] = [],
     importRefs: readonly ImportedFileRef[] = [],
     draftSnapshot?: ComposerDraftSnapshot,
+    runControl?: RunControlTarget,
   ): Promise<boolean> => {
     const hasAttach = artIds.length > 0 || importRefs.length > 0;
     if (!payload.trim() && !hasAttach) return Promise.resolve(false);
@@ -237,6 +252,7 @@ export function ChatView({
     };
     return onSend(finalText, artIds, importRefs, {
       ...(draftSnapshot ? { draftSnapshot } : {}),
+      ...(runControl ? { runControl } : {}),
       onAutoRestoreDraft,
     });
   }, [onSend]);
@@ -432,7 +448,9 @@ export function ChatView({
       <ChatComposer
         channels={channels} gmRoute={gmRoute} importedFiles={data.importedFiles}
         artifacts={data.artifacts} skills={data.skillCatalog?.skills ?? []} prompts={prompts}
-        replyMission={replyMission} activeChatRunId={activeChatRunId} importBusyKey={importBusyKey}
+        replyMission={replyMission} activeChatRunId={activeChatRunId}
+        activeRunIsCli={activeRunIsCli} runControlSending={runControlSending}
+        importBusyKey={importBusyKey}
         piSession={piSession} phase3={phase3} permissions={permissions}
         workspaceDir={workspaceDir} latestCacheHitLabel={latestCacheHitLabel}
         onSelectExecutiveModel={onSelectExecutiveModel} onSend={handleSend}

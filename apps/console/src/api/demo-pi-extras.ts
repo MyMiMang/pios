@@ -1,10 +1,10 @@
 import type {
   ArtifactDiff, ArtifactId, ChatApprovalCard, DepartmentId, DepartmentWorkspaceEntry, DiffLine,
-  PiMcpServerInput, PiMcpServerView, PiMcpTestInput, PiMcpTestResult, PiSkillCatalog,
+  MessageId, PiMcpServerInput, PiMcpServerView, PiMcpTestInput, PiMcpTestResult, PiSkillCatalog,
   PiSkillDiagnostic, PiSkillView, PromptTemplateInput, PromptTemplateRemoveResult,
-  PromptTemplateView, RunControlResult, RunId, SegmentId, SegmentSummary, SkillBundleImportInput,
-  SkillDirectoryImportResult, SkillFileContent, SkillFilesResult, SkillRemoveResult,
-  SkillZipImportInput, WorkspaceDirView,
+  PromptTemplateView, RunControlResult, RunId, RunTextControlInput, SegmentId, SegmentSummary,
+  SkillBundleImportInput, SkillDirectoryImportResult, SkillFileContent, SkillFilesResult,
+  SkillRemoveResult, SkillZipImportInput, WorkspaceDirView,
 } from "@pios/contracts";
 import { ConsoleApiError } from "./ipc-errors.ts";
 import type { PiExtrasTransport } from "./pi-extras-types.ts";
@@ -335,12 +335,12 @@ export function createDemoPiExtras(deps: {
       return { ok: true, runId: runId ?? null, action: runId ? "aborted" : "idle" };
     },
 
-    async steerRun(runId: RunId, _text: string): Promise<RunControlResult> {
-      return { ok: true, runId, action: "steered" };
+    async steerRun(runId: RunId, _text: string, _extra?: Omit<RunTextControlInput, "runId" | "text">): Promise<RunControlResult> {
+      return { ok: true, runId, action: "steered", messageId: deps.nextId("msg") as MessageId };
     },
 
-    async followUpRun(runId: RunId, _text: string): Promise<RunControlResult> {
-      return { ok: true, runId, action: "followed_up" };
+    async followUpRun(runId: RunId, _text: string, _extra?: Omit<RunTextControlInput, "runId" | "text">): Promise<RunControlResult> {
+      return { ok: true, runId, action: "followed_up", messageId: deps.nextId("msg") as MessageId };
     },
 
     async listSegments(): Promise<readonly SegmentSummary[]> {

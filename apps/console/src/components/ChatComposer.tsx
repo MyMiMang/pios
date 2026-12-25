@@ -11,9 +11,10 @@ import {
   applySlashSelection, buildSlashCandidates, detectSlashQuery, filterSlashCandidates,
   resolveAttachmentFallbackPrompt, type SlashCommandItem,
 } from "../api/chat-format.ts";
-import { composeQuotedPrompt, type QuotedMessageDraft } from "../api/context-menu.ts";
+import type { QuotedMessageDraft } from "../api/context-menu.ts";
 import { toImportedFileRef } from "../api/tools-admin-format.ts";
 import type { ComposerDraftSnapshot } from "../state/optimistic-chat.ts";
+import { resolveRunControlHint, type RunControlTarget } from "../state/run-control-feedback.ts";
 import type { PermissionsActions } from "../state/usePermissionsActions.ts";
 import type { Phase3Actions } from "../state/usePhase3Actions.ts";
 import type { PiSessionActions } from "../state/usePiSessionActions.ts";
@@ -45,6 +46,8 @@ interface ChatComposerProps {
   readonly prompts: readonly PromptTemplateView[];
   readonly replyMission: Mission | null;
   readonly activeChatRunId: RunId | null;
+  readonly activeRunIsCli?: boolean | undefined;
+  readonly runControlSending?: boolean | undefined;
   readonly importBusyKey: string | null;
   readonly sending?: boolean | undefined;
   readonly piSession: PiSessionActions;
@@ -58,6 +61,7 @@ interface ChatComposerProps {
     artifactIds: readonly ArtifactId[],
     importedFiles: readonly ImportedFileRef[],
     draftSnapshot?: ComposerDraftSnapshot,
+    runControl?: RunControlTarget,
   ) => Promise<boolean>;
   readonly onImportLocalFile: (file: File) => Promise<ImportedFileSummary | null>;
   readonly onRemoveImport: (id: string, name?: string) => Promise<boolean>;
@@ -84,6 +88,7 @@ function formatWorkspaceShort(dir: string | null | undefined): string {
 
 export function ChatComposer({
   channels, gmRoute, importedFiles, artifacts, skills, prompts, replyMission, activeChatRunId,
+  activeRunIsCli = false, runControlSending = false,
   importBusyKey, sending = false, piSession, phase3, permissions, workspaceDir, latestCacheHitLabel,
   onSelectExecutiveModel, onSend, onImportLocalFile, onRemoveImport, onPreviewImport, onTurnTopic,
   onSetReplyMission, onOpenModelSettings, onShowToast, externalDragOver = false, onClearExternalDrag,
@@ -255,11 +260,15 @@ export function ChatComposer({
     });
   };
 
+  const controlBusy = piSession.runControlBusy || runControlSending;
+  const runHint = useMemo(() => resolveRunControlHint(activeRunIsCli), [activeRunIsCli]);
+
   const commitOptimisticClearAndSend = (
     rawText: string,
     artIds: readonly ArtifactId[],
     impIds: readonly string[],
     importRefs: readonly ImportedFileRef[],
+    runControl?: RunControlTarget,
   ) => {
     const detachedImages = imgUpload.detachImagesForSend();
     const draftSnapshot: ComposerDraftSnapshot = {
@@ -286,22 +295,22 @@ export function ChatComposer({
       inputRef.current.style.height = "36px";
       inputRef.current.style.overflowY = "hidden";
     }
-    void onSend(payload, artIds, importRefs, draftSnapshot);
+    void onSend(payload, artIds, importRefs, draftSnapshot, runControl);
   };
 
-  const handleSubmit = () => {
-    if (!canSend) return;
+  const handleSubmit = (runControl?: RunControlTarget) => {
+    if (!canSend || (runControl && controlBusy)) return;
     const rawText = text;
     const artIds = validSelectedArtifacts;
     const impIds = selectedImportIds;
     const rawRefs = [...imgUpload.images.map(i => i.ref), ...validSelectedImports.map(toImportedFileRef)];
     if (rawRefs.length <= ATTACHMENT_MAX_COUNT) {
-      commitOptimisticClearAndSend(rawText, artIds, impIds, rawRefs);
+      commitOptimisticClearAndSend(rawText, artIds, impIds, rawRefs, runControl);
       return;
     }
     setNormalizing(true);
     void prepareOutgoingAttachments(rawRefs, normalizeImportBatch, onShowToast)
-      .then(res => { if (res.ok) commitOptimisticClearAndSend(rawText, artIds, impIds, res.items); })
+      .then(res => { if (res.ok) commitOptimisticClearAndSend(rawText, artIds, impIds, res.items, runControl); })
       .finally(() => { setNormalizing(false); });
   };
 
@@ -313,22 +322,6 @@ export function ChatComposer({
     setSlashDismissed(true);
     onClearQuote?.();
     onTurnTopic();
-  };
-
-  const handleRunControl = async (action: "steer" | "followUp") => {
-    if (!activeChatRunId || !text.trim() || piSession.runControlBusy) return;
-    if (hasAttachments) {
-      onShowToast("已发送文字指令；下方待发图片与文件仍保留，等本轮结束后可单独发送。");
-    }
-    const outgoing = composeQuotedPrompt(quotedDraft, text);
-    const ok = action === "steer"
-      ? await piSession.steerActiveRun(activeChatRunId, outgoing)
-      : await piSession.followUpActiveRun(activeChatRunId, outgoing);
-    if (ok) {
-      setText("");
-      setCaretPos(0);
-      onClearQuote?.();
-    }
   };
 
   const channelBadge = formatChannelShortBadge(gmModelInfo.channel);
@@ -367,10 +360,8 @@ export function ChatComposer({
         )}
 
         {activeChatRunId && (
-          <div className={`composer-run-hint${hasAttachments ? " is-warn" : ""}`} role="status">
-            {hasAttachments
-              ? "回复中：插话或排队仅发文字，附件将保留至下轮。"
-              : "回复中：回车可插话调整，或点击排队等待本轮完成。"}
+          <div className="composer-run-hint" data-run-control-channel={activeRunIsCli ? "cli" : "direct"} role="status">
+            {runHint.hint}
           </div>
         )}
 
@@ -445,9 +436,9 @@ export function ChatComposer({
             if (e.key === "Enter" && !e.shiftKey && !isImeEvent(e, ime)) {
               e.preventDefault();
               if (activeChatRunId) {
-                if (text.trim()) void handleRunControl("steer");
+                if (canSend && !controlBusy) handleSubmit({ runId: activeChatRunId, mode: "steer" });
               } else {
-                void handleSubmit();
+                handleSubmit();
               }
             }
           }}
@@ -521,17 +512,19 @@ export function ChatComposer({
 
             {activeChatRunId ? (
               <>
-                {text.trim() && (
+                {canSend && (
                   <>
                     <button
                       type="button" id="btn-run-follow-up" className="btn btn-sm btn-soft"
-                      disabled={piSession.runControlBusy} onClick={() => void handleRunControl("followUp")}
+                      title={runHint.followUpTitle} disabled={controlBusy}
+                      onClick={() => handleSubmit({ runId: activeChatRunId, mode: "followUp" })}
                     >
                       排队
                     </button>
                     <button
                       type="button" id="btn-run-steer" className="btn btn-sm btn-primary"
-                      disabled={piSession.runControlBusy} onClick={() => void handleRunControl("steer")}
+                      title={runHint.steerTitle} disabled={controlBusy}
+                      onClick={() => handleSubmit({ runId: activeChatRunId, mode: "steer" })}
                     >
                       插话
                     </button>
@@ -549,7 +542,7 @@ export function ChatComposer({
               <button
                 type="button" id="btn-send" className="send-circle"
                 aria-label="发送" title="发送" disabled={!canSend}
-                onClick={() => void handleSubmit()}
+                onClick={() => handleSubmit()}
               >
                 ↑
               </button>
