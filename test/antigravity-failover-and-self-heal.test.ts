@@ -404,6 +404,9 @@ test("A3 旧 current 不是偏好；主号自然到期、复探可用即回切�
   check("main");
   pool.observeQuota(backup.profileRef, remaining(50.4));
   check("account-2");
+  await pool.change({ kind: "channel.failover.set", expectedRevision: pool.view().revision, channel,
+    autoFailover: true, order: ["main", "account-2"] });
+  check("main");
 });
 
 test("ACP 错误信封和无图标横幅分类，不吞正常段落", () => {

@@ -178,6 +178,7 @@ function update(s: Settings, input: Exclude<SettingsChange, ChannelUpdate>) {
           Array.from(order).every(key => members.has(key)), "invalid_account_order");
         let i = 0;
         s.accounts = s.accounts.map(a => a.profile.channel === id ? members.get(order[i++]!)! : a);
+        delete b.preferred;
       }
       return id;
     }
