@@ -213,11 +213,11 @@
 | `packages/contracts/src/{ipc,runtime,work}.ts` | 两种限额错误；`RuntimeView.failover[channelId]`、账号 `cooldownUntil / cooldownReason`；主台命令、变更帧、可选账号审计和重试工作目录派生 |
 | `packages/runtime/src/{guard,failover}.ts` | 只保留分类和有界重试间隔；HTTP 日期、秒数、结构化重试字段、嵌套错误分类 |
 | `packages/runtime/src/{transport,api-response,cli-child,acp,codex,claude-code}.ts` | 五种直接 API 的 HTTP / SSE / JSON 错误和四种受管 CLI 协议错误；不转交原文 |
-| `packages/runtime/src/{settings,cli-lifecycle,index,session}.ts` | 同渠道顺序、独立目录求解、登录事实、作用域冷却与租约；空闲时原子晋升；重试会话及冻结回执 |
-| `apps/desktop/{commands,orchestrator,stream}.ts` | `channel.failover.set`、`account.cooldown.clear`、单次运行上限与无重放窗口、`stream.after` 的 `runtime.changed` |
+| `packages/runtime/src/{settings,quota-cache,cli-lifecycle,index,session,cli-session-pool}.ts` | 账号验证与目录求解、手选及顺序、冷却到期回切；保存时保留在途快照，旧会话释放后回收；换号新开会话 |
+| `apps/desktop/{commands,orchestrator,dispatch,stream}.ts` | `channel.failover.set`、`account.cooldown.clear`、同模型切号与无重放边界、整渠道耗尽判定、`stream.after` 的 `runtime.changed` |
 | `packages/tools/src/toolkit.ts`、`packages/company/src/outputs.ts` | 工具绑定校验本轮独立工作目录；按原 SQLite 回执 JSON 校验读写 `ModelRouteSnapshot.accountId / failoverFrom`，不回填旧记录 |
 | `packages/platform/src/business.ts`、`apps/desktop/src-tauri/src/{business,sidecar}.rs` | 主台验签、真实暂存侧车空视图与新命令重开验证 |
-| `scripts/stage-desktop.mjs`、`test/runtime-account-failover.test.ts`、`test/fixtures/failover-cli.mjs` | 暂存限额模块；回环 HTTP、独立 CLI 替身、真实工具与并发回归 |
+| `scripts/stage-desktop.mjs`、`test/{runtime-account-failover,antigravity-failover-and-self-heal}.test.ts`、`test/console-failover-and-busy-copy.test.ts`、`test/fixtures/failover-cli.mjs` | 暂存限额模块；回环 HTTP、CLI 替身、真实工具与并发回归；六账号切换、首选回切、轮换标签与保存提示回归 |
 
 ## M11a 中转站编辑与 CLI 下载修复接线速查
 
