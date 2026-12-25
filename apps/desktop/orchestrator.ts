@@ -304,7 +304,6 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
       };
       const retry = failover = attemptFailover(runtime, r, names.length > 0);
       for (;;) {
-        const preferenceRevision = runtime.view().revision;
         session = retry.session(binding);
         const route = session.context.modelRoute;
         currentProxy = session.fixedEgress();
@@ -370,7 +369,6 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
           if (await retry.retry(error, route, safe, live.controller.signal)) continue;
           throw safe ? retry.failure(error) : error;
         }
-        runtime.promoteAccount(r.modelSnapshot.provider, route.accountScope, route.accountGeneration, false, preferenceRevision);
         break;
       }
     } catch (error) {

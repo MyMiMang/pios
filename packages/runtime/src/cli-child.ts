@@ -1,7 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { once } from "node:events";
 import { delimiter, dirname, isAbsolute } from "node:path";
-import { classifyQuotaSignal } from "./failover.ts";
+import { classifyCliError, MAX_CLI_DIAGNOSTIC } from "./failover.ts";
 import { ensure, parse, RuntimeError, type Obj } from "./guard.ts";
 import { isApiContextOverflowText } from "./transport.ts";
 import type { AdapterIO, ModelContext } from "./protocol.ts";
@@ -104,7 +104,7 @@ export function rpcClient(child: ChildProcessWithoutNullStreams, io: Pick<Adapte
         const acp = method.startsWith("session/") || params.protocolVersion === 1;
         if (row.error && isCliContextTooLong(row.error)) throw new RuntimeError("context_too_long");
         if (row.error && requiresLogin(row.error, acp)) throw new RuntimeError("login_required", "login_required");
-        if (row.error) throw classifyQuotaSignal(row.error, row) ?? new RuntimeError("cli_request_rejected", "unavailable");
+        if (row.error) throw classifyCliError(row.error, row) ?? new RuntimeError("cli_request_rejected", "unavailable");
         ensure(row.result !== undefined, "cli_request_rejected", "unavailable");
         return row.result;
       }
@@ -179,7 +179,10 @@ async function childProcess(ctx: ModelContext, io: AdapterIO, launch: Launch, ar
     });
   });
   const stopLive = () => { if (child.pid && !didClose) void terminate(); };
-  child.stderr.resume(); // Never relay login links, diagnostics or secrets.
+  let diagnostic = "";
+  child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+    diagnostic = (diagnostic + chunk).slice(-MAX_CLI_DIAGNOSTIC);
+  }); // Classify only; raw diagnostics are never relayed.
   child.stdin.on("error", stopLive);
   ctx.abortSignal.addEventListener("abort", stopLive, { once: true });
   try {
@@ -188,7 +191,11 @@ async function childProcess(ctx: ModelContext, io: AdapterIO, launch: Launch, ar
     await operate(rpcClient(child, io, ctx.abortSignal, ctx.modelRoute.sent.thinking));
   } catch (err) {
     ctx.abortSignal.throwIfAborted();
-    if (err instanceof RuntimeError) throw err;
+    if (err instanceof RuntimeError) {
+      if (err.reason === "cli_closed" || err.reason === "cli_timeout" || err.reason === "cli_request_rejected")
+        throw classifyCliError(diagnostic) ?? err;
+      throw err;
+    }
     throw new RuntimeError("cli_failed", "unavailable");
   } finally {
     ctx.abortSignal.removeEventListener("abort", stopLive);

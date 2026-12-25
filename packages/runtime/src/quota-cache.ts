@@ -13,6 +13,18 @@ const windows = new Set<unknown>(["5h", "weekly", "daily", "other"]);
 export const quota = (state: QuotaState, reason: string | null, source: QuotaSource = "active_probe", fetchedAt: number | null = Date.now()): UnifiedAccountQuota =>
   ({ state, reason, source, fetchedAt, tier: null, groups: [], balance: null });
 
+export const INELIGIBLE_REASON = "该账号未通过 Antigravity 资格校验，请先验证账号";
+
+/** Transient probe failures do not erase proof of login; an explicit denial always wins. */
+export function cliEligibility(q: UnifiedAccountQuota | undefined, loggedOut: boolean, verified: boolean,
+  saved: boolean | undefined, legacyAccount: boolean, credentials: () => boolean) {
+  if (q?.state === "probe_failed" && q.reason === INELIGIBLE_REASON) return "account_ineligible";
+  if (loggedOut || q?.state === "logged_out" || (saved === false && !verified)) return "login_required";
+  if (verified || saved || legacyAccount || q?.state === "available" || q?.state === "exhausted") return "configured";
+  try { if (credentials()) return "configured"; } catch { /* Invalid storage does not prove eligibility. */ }
+  return "account_unavailable";
+}
+
 function scrub(raw: unknown): UnifiedAccountQuota | null {
   if (!isObj(raw) || !states.has(raw.state) || !sources.has(raw.source)) return null;
   const groups: UnifiedQuotaGroup[] = [];

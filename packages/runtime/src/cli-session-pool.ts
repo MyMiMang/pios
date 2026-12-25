@@ -21,7 +21,7 @@ export function cliSessionKey(ctx: ModelContext, io: AdapterIO): string | undefi
   if (parts) return sha256(JSON.stringify([...parts.prefix, ctx.workspaceRoot, ...parts.suffix]));
 }
 
-type Entry = { threadScope: string; channelId: string; area: LoginArea; busy: boolean; revoked: boolean; id?: string };
+type Entry = { threadScope: string; channelId: string; area: LoginArea; busy: boolean; revoked: boolean; retire?: true; id?: string };
 const threadIdentity = (companyId: string, roleId: string, threadKey: string) => JSON.stringify([companyId, roleId, threadKey]);
 
 /** The native CLI has a private, stable cwd; PiOS tools still use the current attempt's own workspace. */
@@ -81,12 +81,15 @@ export function createCliSessionPool() {
       if (released) return;
       released = true;
       row.busy = false;
-      if (!success || row.revoked || !pending) remove(scope, row);
+      if (!success || row.revoked || row.retire || !pending) remove(scope, row);
       else row.id = pending;
     } };
   }
   function clearChannel(channelId: string) {
-    for (const [key, row] of workspaces) if (row.channelId === channelId) remove(key, row);
+    for (const [key, row] of workspaces) if (row.channelId === channelId) {
+      if (!row.busy) remove(key, row);
+      else { row.retire = true; workspaces.delete(key); }
+    }
   }
   function close() {
     closed = true;

@@ -5,7 +5,7 @@ import {
   type DiscoveryCommand, type InstallProgress, type ModelDefinition,
 } from "../../contracts/src/index.ts";
 import { createCatalog, endpoint, isCli, lookup, solve } from "./catalog.ts";
-import { createQuotaCache, createQuotaCooldowns, projectQuota, type QuotaFiles } from "./quota-cache.ts";
+import { createQuotaCache, createQuotaCooldowns, cliEligibility, INELIGIBLE_REASON, projectQuota, quota, type QuotaFiles } from "./quota-cache.ts";
 import { discover } from "./discovery.ts";
 import { cooldownRank } from "./failover.ts";
 import { accountIdentity, deferred, ensure, frozen, name, RuntimeError, shape, text } from "./guard.ts";
@@ -34,8 +34,8 @@ export interface RuntimeFiles {
   profile(kind: ChannelKind, scope: string): Readonly<Record<string, string> & { HOME: string; vendor: string }>;
 }
 type Account = { profile: AccountProfile; secret: string | null; createdRevision: number; scope: string;
-  catalog?: readonly ModelDefinition[]; identity?: string };
-type Slot = { id: string; current: string | null; generation: number; autoFailover?: boolean };
+  catalog?: readonly ModelDefinition[]; identity?: string; verified?: boolean };
+type Slot = { id: string; current: string | null; preferred?: string; generation: number; autoFailover?: boolean };
 type Settings = {
   productId: string; instanceId: string; revision: number; channels: ChannelDefinition[];
   accounts: Account[]; bindings: Slot[]; proxies: ProxyProfile[];
@@ -70,7 +70,7 @@ function validate(candidate: Settings, instance: string) {
   }
   const keys = new Set<string>();
   for (const entry of candidate.accounts) {
-    shape(entry, ["profile", "secret", "scope", "createdRevision", "catalog", "identity"]);
+    shape(entry, ["profile", "secret", "scope", "createdRevision", "catalog", "identity", "verified"]);
     const { profile: a, secret } = entry;
     shape(a, ["channel", "id", "auth", "proxyId"]);
     const channel = catalog.get(a.channel);
@@ -83,6 +83,7 @@ function validate(candidate: Settings, instance: string) {
       ensure(isCli(channel.kind));
       createCatalog([{ ...channel, models: entry.catalog }]);
     }
+    ensure(entry.verified === undefined || (isCli(channel.kind) && typeof entry.verified === "boolean"));
     if (entry.identity !== undefined) ensure(isCli(channel.kind) && accountIdentity(entry.identity) === entry.identity);
     if (isCli(channel.kind)) {
       ensure(a.auth === (channel.kind === "antigravity" ? "google_official" : "managed") && secret === null,
@@ -95,9 +96,9 @@ function validate(candidate: Settings, instance: string) {
   for (const channel of candidate.channels) {
     const slot = candidate.bindings.find(x => x.id === channel.id);
     ensure(slot && Number.isSafeInteger(slot.generation) && slot.generation > 0);
-    shape(slot, ["id", "current", "generation", "autoFailover"]);
+    shape(slot, ["id", "current", "generation", "autoFailover", "preferred"]);
     ensure(slot.autoFailover === undefined || typeof slot.autoFailover === "boolean");
-    ensure(slot.current === null || candidate.accounts.some(a => a.profile.channel === slot.id && a.profile.id === slot.current));
+    for (const id of [slot.current, slot.preferred]) ensure(id == null || candidate.accounts.some(a => a.profile.channel === slot.id && a.profile.id === id));
   }
   return frozen(candidate);
 }
@@ -225,10 +226,11 @@ function update(s: Settings, input: Exclude<SettingsChange, ChannelUpdate>) {
       const previous = s.accounts.find(a => a.profile.channel === slot.id && a.profile.id === slot.current);
       if (select) {
         ensure(["wait", "cancel"].includes(input.drain));
-        slot.current = input.accountId;
+        slot.current = slot.preferred = input.accountId;
       } else {
         s.accounts = s.accounts.filter(a => a !== item);
         if (slot.current === input.accountId) slot.current = null;
+        if (slot.preferred === input.accountId) delete slot.preferred;
       }
       // A discovered list belongs to exactly one scope. A fresh account must never inherit a
       // sibling's private model ids. Retain a legacy, manually configured shared catalog.
@@ -277,6 +279,14 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
   function markCooldown(channel: string, scope: string, reason: AccountCooldownReason, retryAfterMs?: number | null) {
     if (value.accounts.some(a => a.profile.channel === channel && a.scope === scope) && cooldowns.mark(scope, reason, retryAfterMs)) notify(channel);
   }
+  function markAccountFailure(channel: string, scope: string, reason: "account_ineligible" | "login_required") {
+    if (!value.accounts.some(a => a.scope === scope && a.profile.channel === channel)) return;
+    if (reason === "login_required") {
+      verified.delete(scope);
+      loggedOut.add(scope);
+    }
+    observeQuota(scope, reason === "account_ineligible" ? quota("probe_failed", INELIGIBLE_REASON) : quota("logged_out", "账号尚未登录"));
+  }
   function observeQuota(scope: string, q: UnifiedAccountQuota, retryAfterMs?: number | null, reason?: AccountCooldownReason) {
     const channel = value.accounts.find(a => a.scope === scope)?.profile.channel;
     if (channel && cooldowns.observe(scope, q, retryAfterMs, reason)) notify(channel);
@@ -288,7 +298,7 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
       if (isCli(c.kind) || !c.endpoint) return [];
       const generation = slot(c.id).generation;
       return [{ scope: a.scope, kind: c.kind, endpoint: c.endpoint, secret: a.secret,
-        configured: a.profile.auth === "anonymous" || a.secret !== null, proxy: fixedEgress(c.id, a.profile, value.proxies), previous: quotas.get(a.scope),
+        configured: eligibility(a, c.kind) === "configured", proxy: fixedEgress(c.id, a.profile, value.proxies), previous: quotas.get(a.scope),
         stillCurrent: () => value.bindings.some(b => b.id === c.id && b.generation === generation) && value.accounts.some(row => row.scope === a.scope) }];
     });
   }
@@ -313,22 +323,42 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
     ensure(b, "unknown_channel", "not_found");
     return b;
   };
+  const forceEpoch = new Map<string, number>();
+  function eligibility(a: Account, kind: ChannelKind) {
+    if (!isCli(kind)) return a.secret !== null || a.profile.auth === "anonymous" ? "configured" : "login_required";
+    return cliEligibility(quotas.get(a.scope), loggedOut.has(a.scope), verified.has(a.scope), a.verified, !!a.catalog?.length || !!a.identity,
+      () => kind === "codex" && files.managed.credentials(a.scope));
+  }
+  // Explicit choice wins over configured order. Temporary takeovers never change either;
+  // a healthy preferred profile wins again as soon as its hard cooldown clears, regardless of soft percentages.
+  function ordered(b: Slot) {
+    const pool = value.accounts.filter(a => a.profile.channel === b.id);
+    const preference = pool.findIndex(a => a.profile.id === b.preferred);
+    if (preference > 0) pool.unshift(...pool.splice(preference, 1));
+    return b.autoFailover === false ? pool.slice(0, 1) : pool;
+  }
   function view() {
     const now = Date.now();
     const priorities = new Map<string, number>();
+    const kinds = new Map(value.channels.map(c => [c.id, c.kind]));
+    const states = new Map(value.accounts.map(a => [a.scope, eligibility(a, kinds.get(a.profile.channel)!)]));
+    const currents = new Map(value.bindings.map(b => {
+      const pool = ordered(b);
+      return [b.id, (pool.find(a => states.get(a.scope) === "configured" && !cooldown(a.scope, now)) ?? pool[0])?.profile.id];
+    }));
     return frozen({ revision: value.revision, channels: value.channels, proxies: value.proxies,
       failover: Object.fromEntries(value.bindings.map(b => [b.id, b.autoFailover !== false])),
       accounts: value.accounts.map(a => {
         const b = slot(a.profile.channel), state = cooldown(a.scope, now);
-        const configured = a.secret !== null || a.profile.auth === "anonymous" || verified.has(a.scope);
+        const configured = states.get(a.scope) === "configured";
         const priority = priorities.get(a.profile.channel) ?? 0;
         priorities.set(a.profile.channel, priority + 1);
-        return { ...a.profile, priority, ...projectQuota(quotas.get(a.scope), state, loggedOut.has(a.scope) || (a.profile.auth === "api_key" && !configured)), generation: b.generation, profileRef: a.scope, active: a.profile.id === b.current,
+        return { ...a.profile, priority, ...projectQuota(quotas.get(a.scope), state, states.get(a.scope) === "login_required"), generation: b.generation, profileRef: a.scope, active: a.profile.id === currents.get(b.id),
           identity: a.identity ?? null, cooldownUntil: state?.until ?? null, cooldownReason: state?.reason ?? null,
           configured };
       }) } satisfies LiveRuntimeView);
   }
-  async function change(input: SettingsChange): Promise<LiveRuntimeView> {
+  async function save(input: SettingsChange, keepLeases = false): Promise<LiveRuntimeView> {
     ensure(!saving, "switch_pending", "busy");
     ensure(input.expectedRevision === value.revision, "stale_settings", "conflict");
     const next = structuredClone(value);
@@ -336,7 +366,6 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
     let resetCooldowns = false;
     if (input.kind === "channel.update") {
       channel = name(input.channelId);
-      ensure(!live.get(channel)?.size, "channel_busy", "busy");
       resetCooldowns = updateApi(next, structuredClone(input));
     } else channel = update(next, structuredClone(input));
     next.revision++;
@@ -344,39 +373,35 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
       const kind = providerKind(channel) ?? next.channels.find(c => c.id === channel)?.kind;
       ensure(!kind || !isCli(kind) || !maintenance.has(kind), "cli_busy", "busy");
     }
-    // Reordering or disabling failover cannot invalidate a lease already in flight.
-    const policyOnly = input.kind === "channel.failover.set";
-    if (channel && !policyOnly && input.kind !== "channel.remove") {
-      const b = next.bindings.find(x => x.id === channel);
-      ensure(b);
-      b.generation = input.kind === "channel.update" ? b.generation + 1 : next.revision;
-    }
+    const forced = input.kind === "account.select" || input.kind === "channel.remove";
+    const binding = next.bindings.find(b => b.id === channel);
+    if (binding) binding.generation = next.revision;
     validate(next, instanceId);
-    const active = channel && !policyOnly ? [...(live.get(channel) ?? [])] : [];
-    ensure(!active.length || input.kind === "account.select", "channel_busy", "busy");
+    const active = channel && forced ? [...(live.get(channel) ?? [])] : [];
     saving = true;
     const release = deferred<void>();
     gate = channel ? { channel, opened: release.promise } : null;
     try {
-      if (input.kind === "account.select" && input.drain === "cancel") for (const w of active) w.stop.abort();
-      if (active.length) await Promise.all(active.map(l => l.finished));
+      if (input.kind === "account.select" && input.drain === "wait" && !keepLeases) await Promise.all(active.map(l => l.finished));
       files.save(JSON.stringify(next));
       value = next;
-      if (channel && !policyOnly) invalidateSessions(channel);
+      if (forced && channel) {
+        forceEpoch.set(channel, next.revision);
+        // Do not cancel anyone until the replacement snapshot is durable.
+        if (!keepLeases && (input.kind !== "account.select" || input.drain === "cancel")) for (const l of active) l.stop.abort();
+      }
+      if (channel) invalidateSessions(channel);
       const kept = new Set(value.accounts.map(a => a.scope)); quotas.retain(kept);
       for (const group of [verified, loggedOut, cooldowns])
         for (const scope of group.keys()) if (!kept.has(scope)) group.delete(scope);
       if (input.kind === "account.put" && input.secret !== undefined) for (const a of value.accounts)
         if (a.profile.channel === input.account.channel && a.profile.id === input.account.id) { cooldowns.delete(a.scope); quotas.invalidate(a.scope); }
       if (input.kind === "account.select") return clearCooldown(input.channel, input.accountId);
-      if (input.kind === "channel.update") {
-        if (resetCooldowns) {
-          for (const a of value.accounts) if (a.profile.channel === input.channelId) quotas.invalidate(a.scope);
-          return clearCooldown(input.channelId);
-        }
-        notify(input.channelId);
+      if (input.kind === "channel.update" && resetCooldowns) {
+        for (const a of value.accounts) if (a.profile.channel === input.channelId) quotas.invalidate(a.scope);
+        return clearCooldown(input.channelId);
       }
-      if (policyOnly || input.kind === "account.put" || input.kind === "account.remove" || input.kind === "channel.remove") notify(channel!);
+      if (channel) notify(channel);
       return view();
     } finally {
       saving = false;
@@ -384,28 +409,33 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
       release.resolve();
     }
   }
+  const change = (input: SettingsChange) => save(input);
+  // The approved operations tool explicitly changes preference without draining current work.
+  function promoteAccount(channel: string, scope: string, generation?: number, manual = false) {
+    const target = value.accounts.find(a => a.profile.channel === channel && a.scope === scope);
+    if (!manual || !target || saving || barrier(channel) || slot(channel).generation !== generation || cooldown(scope, Date.now())) return;
+    void save({ kind: "account.select", expectedRevision: value.revision, channel, accountId: target.profile.id, drain: "wait" }, true).catch(() => {});
+  }
   function route(pick: ModelPick, excludeScopes?: ReadonlySet<string>, admission = true, needsTools = false) {
     const provider = pick.provider, b = slot(provider);
     const base = value.channels.find(c => c.id === provider);
     ensure(base, "unknown_channel", "not_found");
-    const pool = value.accounts.filter(a => a.profile.channel === provider);
-    const start = pool.findIndex(a => a.profile.id === b.current);
-    const auto = b.autoFailover !== false;
     const now = Date.now();
-    let cooling: AccountCooldownReason | undefined, unsupported: RuntimeError | undefined, unsigned = false;
-    for (let i = 0; i < pool.length; i++) {
-      const entry = pool[(Math.max(0, start) + i) % pool.length]!;
-      if (!auto && b.current !== entry.profile.id) break;
+    let cooling: AccountCooldownReason | undefined, unsupported: RuntimeError | undefined, unsigned = false, ineligible = false;
+    for (const entry of ordered(b)) {
       if (excludeScopes?.has(entry.scope)) continue;
-      if (!isCli(base.kind) && entry.profile.auth === "api_key" && !entry.secret) continue;
-      if (auto && admission) {
-        const state = cooldown(entry.scope, now);
-        // One relay account can expose many independent models.
-        if (state && (pool.length > 1 || state.reason !== "upstream_unavailable")) {
-          if (cooldownRank(state.reason) > cooldownRank(cooling)) cooling = state.reason;
+      if (admission) {
+        const state = eligibility(entry, base.kind);
+        if (state !== "configured") {
+          unsigned ||= state === "login_required";
+          ineligible ||= state === "account_ineligible";
           continue;
         }
-        if (loggedOut.has(entry.scope) || quotas.get(entry.scope)?.state === "logged_out") { unsigned = true; continue; }
+        const limited = cooldown(entry.scope, now);
+        if (limited) {
+          if (cooldownRank(limited.reason) > cooldownRank(cooling)) cooling = limited.reason;
+          continue;
+        }
       }
       const channel = entry.catalog ? Object.freeze({ ...base, models: entry.catalog }) : base;
       let solved;
@@ -414,7 +444,7 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
         if (admission) ensure(solved.capabilities.supportsAbort, "cancellation_unavailable", "denied");
         if (needsTools) ensure(solved.capabilities.supportsTools, "tools_unavailable", "denied");
       } catch (err) {
-        if (!auto || !(err instanceof RuntimeError)) throw err;
+        if (!(err instanceof RuntimeError)) throw err;
         unsupported ??= err;
         continue;
       }
@@ -423,6 +453,7 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
     }
     if (cooling) throw new RuntimeError(cooling, cooling === "upstream_unavailable" ? "unavailable" : cooling);
     if (unsupported) throw unsupported;
+    if (ineligible) throw new RuntimeError("account_ineligible", "unavailable");
     if (unsigned) throw new RuntimeError("login_required", "login_required");
     throw new RuntimeError("account_unavailable", "unavailable");
   }
@@ -434,33 +465,7 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
     try { inspect(pick, excludeScopes, needsTools); return true; }
     catch (error) { if (error instanceof RuntimeError) return false; throw error; }
   }
-  // Manual preference changes preserve in-flight leases; auto-promotion must not replay a run.
-  function promoteAccount(channel: string, scope: string, generation?: number, manual = false, revision?: number) {
-    const b = value.bindings.find(x => x.id === channel);
-    const entry = value.accounts.find(a => a.profile.channel === channel && a.scope === scope);
-    if (!b || !entry || (!manual && b.autoFailover === false) || b.current === entry.profile.id ||
-      (generation !== undefined && generation !== b.generation) || (revision !== undefined && revision !== value.revision) ||
-      cooldown(scope, Date.now())) return;
-    if ((!manual && live.get(channel)?.size) || saving || maintenance.size || barrier(channel)) return;
-    saving = true;
-    try {
-      const next = structuredClone(value);
-      const binding = next.bindings.find(x => x.id === channel)!;
-      const previous = next.accounts.find(a => a.profile.channel === channel && a.profile.id === binding.current);
-      binding.current = entry.profile.id;
-      if (!manual) binding.generation++;
-      next.revision++;
-      if (entry.catalog || previous?.catalog) {
-        const current = next.channels.find(c => c.id === channel)!;
-        replace(next.channels, { ...current, models: entry.catalog ?? [] }, c => c.id === channel);
-      }
-      validate(next, instanceId);
-      files.save(JSON.stringify(next));
-      value = next;
-    } catch { /* Preserve the last atomic snapshot. */ } finally { saving = false; }
-    notify(channel);
-  }
-  function lease(key: string, generation: number) {
+  function lease(key: string) {
     const leases = live.get(key) ?? new Set<Lease>();
     const stop = new AbortController();
     const end = deferred<void>();
@@ -470,7 +475,7 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
     return {
       signal: stop.signal,
       assertCurrent() {
-        ensure(!stop.signal.aborted && leases.has(lease) && slot(key).generation === generation,
+        ensure(!stop.signal.aborted && leases.has(lease),
           "stale_account", "conflict");
       },
       release() {
@@ -482,7 +487,7 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
   }
   function acquire(pick: ModelPick, excludeScopes?: ReadonlySet<string>, needsTools = false) {
     const route = inspect(pick, excludeScopes, needsTools);
-    return { ...route, ...lease(route.channel.id, route.generation) };
+    return { ...route, ...lease(route.channel.id) };
   }
   function proxyUrl(id: string | null | undefined) {
     if (id == null) return null;
@@ -518,7 +523,7 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
         proxy = fixedEgress(key, entry.profile, value.proxies);
         if (secret === null && !anonymous) secret = entry.secret;
       }
-      hold = lease(key, b.generation);
+      hold = lease(key);
     }
     try {
       const signal = hold ? AbortSignal.any([parent, hold.signal]) : parent;
@@ -551,7 +556,8 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
       const syncModels = Boolean(loggedIn && models?.length);
       const syncIdentity = Boolean(loggedIn && models !== undefined && clean && account.identity !== clean);
       const clearIdentity = loggedIn === false && account.identity !== undefined;
-      if (syncModels || syncIdentity || clearIdentity) {
+      const saveAuth = loggedIn !== null && account.verified !== loggedIn;
+      if (syncModels || syncIdentity || clearIdentity || saveAuth) {
         ensure(!saving, "switch_pending", "busy");
         next.revision++;
         if (syncModels && models) {
@@ -565,6 +571,7 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
             replace(next.channels, { ...channel, models }, c => c.id === channel.id);
           }
         }
+        if (loggedIn !== null) account.verified = loggedIn;
         if (syncIdentity && clean) account.identity = clean;
         if (clearIdentity) delete account.identity;
         validate(next, instanceId);
@@ -581,20 +588,19 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
     }
     return { publish, release };
   }
-  // Checking a proposed role is not a new execution. Do not expose the underlying
-  // credential or permit a new lease via this projection while the old account drains.
+  // Role planning is a catalog projection, not a lease.
   function inspectRole(pick: ModelPick) {
     const { sent, capabilities } = route(pick, undefined, false);
     return { sent, capabilities };
   }
   const roleCapabilities = (pick: ModelPick) => inspectRole(pick).capabilities;
   const autoFailover = (provider: string, generation?: number) => {
-    const b = slot(provider);
-    return b.autoFailover !== false && (generation === undefined || generation === b.generation);
+    const b = value.bindings.find(b => b.id === provider);
+    return !!b && !barrier(provider) && b.autoFailover !== false && (generation === undefined || generation >= (forceEpoch.get(provider) ?? 0));
   };
   const accountCount = (provider: string) => value.accounts.filter(a => a.profile.channel === provider).length;
   return Object.freeze({ view, observeQuota, apiQuotaTargets, channelBusy: (channel: string) => !!live.get(channel)?.size || !!barrier(channel), change, acquire, inspect, inspectRole, roleCapabilities, barrier, discovery, proxyUrl, cliAccount, reserve,
-    onChange, onSessionChange, autoFailover, accountCount, markCooldown, clearCooldown, promoteAccount, hasCandidate, lookup: (ref: Pick<ModelPick, "provider" | "model">) =>
+    onChange, onSessionChange, autoFailover, accountCount, markCooldown, markAccountFailure, clearCooldown, promoteAccount, hasCandidate, lookup: (ref: Pick<ModelPick, "provider" | "model">) =>
     lookup(createCatalog(value.channels).get(ref.provider), ref) });
 }
 export type AccountLease = ReturnType<ReturnType<typeof createAccounts>["acquire"]>;
