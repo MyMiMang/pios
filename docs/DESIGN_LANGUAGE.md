@@ -107,4 +107,5 @@
 - **零危险 HTML 注入**：严禁 `dangerouslySetInnerHTML`，Markdown 走纯 React AST 渲染。
 - **中文输入法安全**：所有回车提交监听必须通过 `isImeEvent(e)` 拦截组字态。
 - **离线剪贴板兼容**：复制操作一律走 `copyPlainText`（`apps/console/src/api/context-menu.ts`），仅真实返回 `true` 时反馈「已复制」。
+- **乐观发送与零跳动交互**：主聊与直聊点击发送必须同 tick 清空输入框并以柔和「发送中…」乐观上屏（纯 GPU `opacity` 动效），不得以 IPC 往返阻塞继续输入；用户消息须绑定稳定 `clientId` key 并经 `React.memo` 隔离列表渲染，确保回执确认零闪烁、零滚动跳动；失败时输入框为空自动原样恢复草稿与附件并复用原 `clientId` 幂等，非空则就地提供「重试 / 放回输入框 / 移除」。
 - **窄屏与性能红线**：`1440px` / 分屏 / `390px` 零横向溢出；单文件 `≤ 600` 行；前端主包 `< 500 kB`。
