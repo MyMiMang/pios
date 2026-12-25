@@ -1,7 +1,7 @@
 import {
-  createAssistantMessageEventStream, type Api, type AssistantMessage, type AssistantMessageEventStream,
+  createAssistantMessageEventStream, type Api, type AssistantMessageEventStream,
   type JsonObject, type Message, type Model, type SimpleStreamOptions, type SystemMessage, type Tool,
-  type ToolCall, type ToolResultMessage, type TranscriptContext, type Usage,
+  type ToolCall, type ToolResultMessage, type TranscriptContext,
 } from "@earendil-works/pi-ai";
 import {
   appendAssistantTurn, continueDialog, continueTruncatedText, executeDirectTurn, isReadOnlyBashCommand, MAX_MODEL_CALLS,
@@ -9,6 +9,12 @@ import {
   type AdapterIO, type ApiTurn, type DirectDialogCache, type ModelContext, type Obj, type ToolDefinition,
 } from "../../runtime/src/index.ts";
 import { beginDialogPrefix, dialogLayoutHash, type DialogPrefix } from "./dialog-prefix.ts";
+
+import {
+  emptyAssistant, exhaustCompaction, rebuildDialogFromContext, requestOverflowRecovery, runCompactionSummaryTurn,
+  toPiUsage, type CompactionState,
+} from "./compaction-bridge.ts";
+export { toPiUsage };
 
 const MAX_STEER_BYTES = 32_768;
 const MAX_TOOL_RESULT_BYTES = 32_768;
@@ -18,7 +24,7 @@ const PSEUDO_TOOL_RE = /\[Archived tool records|调用参数原文[:：]|等待�
 const PSEUDO_TOOL_RETRY_PROMPT =
   "刚才输出了纯文本工具记录或占位提示，并未真正调用工具。如需使用工具请直接通过标准工具接口调用，否则直接给出最终结论。";
 
-export type BridgeState = {
+export type BridgeState = CompactionState & {
   dialog: Obj[] | null;
   prefix?: DialogPrefix;
   lastWireDialog?: Obj[] | undefined;
@@ -42,20 +48,11 @@ export type BridgeState = {
 
 export function createBridgeState(): BridgeState {
   return {
+    compactionEnabled: false, compacting: false, compacted: false, compactionFailed: false,
+    pendingOverflow: undefined, overflowRetryCount: 0, vendorTurns: new WeakMap(),
     dialog: null, foldedUntilIndex: 0, turn: 0, lastTurn: null, processedResults: 0, seenMessages: 0,
     pseudoToolRetried: false, fatalError: undefined, terminated: false,
     readOnlySteps: 0, lastReadOnlySignature: null, repeatedReadOnly: 0, reminderPending: false, reminderCount: 0,
-  };
-}
-
-export function toPiUsage(usage: ApiTurn["usage"]): Usage {
-  const input = usage.inputTokens ?? 0;
-  const output = usage.outputTokens ?? 0;
-  const cacheRead = usage.cachedInputTokens ?? 0;
-  const cacheWrite = usage.cacheWriteTokens ?? 0;
-  return {
-    input, output, cacheRead, cacheWrite, totalTokens: input + output,
-    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
   };
 }
 
@@ -358,13 +355,6 @@ export function deferAcceptedDialog(state: BridgeState, io: AdapterIO): void {
   io.deferDialogCommit(() => publish({ dialog: lastWireDialog, contextFingerprint }));
 }
 
-function emptyAssistant(model: Model<Api>): AssistantMessage {
-  return {
-    role: "assistant", content: [], api: model.api, provider: model.provider, model: model.id,
-    usage: toPiUsage({ inputTokens: null, outputTokens: null }), stopReason: "stop", timestamp: Date.now(),
-  };
-}
-
 /**
  * Bridges Pi SDK's AssistantMessageEventStream to PiOS's pinned-proxy, bounded-retry direct HTTP transport.
  * Preserves vendor dialog blocks, prior persisted session turns, mid-run steer/followUp messages,
@@ -376,10 +366,16 @@ export function createPiStreamSimple(ctx: ModelContext, signal: AbortSignal, io:
   const kind = io.account.channel.kind;
   const projected = () => projectDialog(state, kind, checkpoint);
   return function streamSimple(model: Model<Api>, context: TranscriptContext, options?: SimpleStreamOptions): AssistantMessageEventStream {
+    const mergedSignal = options?.signal ? AbortSignal.any([signal, options.signal]) : signal;
+    if (state.compacting && state.compactionEnabled && !state.terminated && state.fatalError === undefined) {
+      return runCompactionSummaryTurn(ctx, mergedSignal, io, model, context, state.turn++);
+    }
     const stream = createAssistantMessageEventStream();
     const partial = emptyAssistant(model);
+    let dispatched = false, delivered = false;
     void (async () => {
       try {
+        if (state.pendingOverflow && !state.compacted) exhaustCompaction(state, io);
         if (state.terminated || state.fatalError !== undefined) {
           partial.stopReason = "aborted";
           partial.errorMessage = "pios_stream_stopped";
@@ -396,10 +392,16 @@ export function createPiStreamSimple(ctx: ModelContext, signal: AbortSignal, io:
         const replayed = replaySystemState(context.messages);
         const extraTools = extraExtensionTools(ctx, io, replayed.tools);
         const mergedSystem = mergeExtensionSystem(io.system, replayed.sections);
-        const turnIo: AdapterIO = extraTools.length || mergedSystem !== io.system
-          ? { ...io, system: mergedSystem, tools: [...io.tools, ...extraTools] } : io;
+        const turnIo: AdapterIO = {
+          ...io, system: mergedSystem, tools: [...io.tools, ...extraTools],
+          delta(chunk) { delivered ||= Boolean(chunk); io.delta(chunk); },
+          dispatched(fast) { io.dispatched(fast); dispatched = true; },
+          observed(...args) { dispatched = false; io.observed(...args); },
+        };
         const layout = config.dialogCache ? JSON.stringify(dialogLayoutHash(turnIo)) : undefined;
-        if (state.dialog === null) {
+        if (state.compacted || context.messages.length < state.seenMessages) {
+          rebuildDialogFromContext(state, turnIo, context.messages);
+        } else if (state.dialog === null) {
           state.prefix = beginDialogPrefix(ctx, turnIo, config.dialogCache);
           state.dialog = state.prefix.dialog;
           state.layoutHash = layout;
@@ -436,12 +438,12 @@ export function createPiStreamSimple(ctx: ModelContext, signal: AbortSignal, io:
           state.seenMessages = context.messages.length;
         }
 
+        if (!state.dialog) throw new RuntimeError("invalid_dialog");
         if (state.layoutHash !== layout) state.layoutChanged = true;
         if (state.dialog[0]?.role === "system" && state.dialog[0].content !== mergedSystem) {
           state.dialog[0] = { role: "system", content: mergedSystem };
         }
 
-        const mergedSignal = options?.signal ? AbortSignal.any([signal, options.signal]) : signal;
         const canRetryPseudo = turnIo.tools.length > 0 && !state.pseudoToolRetried && state.turn + 1 < MAX_MODEL_CALLS;
         let apiTurn: ApiTurn;
         if (canRetryPseudo) {
@@ -496,7 +498,10 @@ export function createPiStreamSimple(ctx: ModelContext, signal: AbortSignal, io:
         enforceReadOnlySpin(state);
         state.lastTurn = apiTurn;
         state.turn++;
-        partial.usage = toPiUsage(apiTurn.usage);
+        state.pendingOverflow = undefined;
+        state.overflowRetryCount = 0;
+        state.vendorTurns.set(partial, apiTurn);
+        partial.usage = toPiUsage(apiTurn.usage, kind);
         if (typeof apiTurn.model === "string") partial.responseModel = apiTurn.model;
 
         stream.push({ type: "start", partial });
@@ -521,10 +526,12 @@ export function createPiStreamSimple(ctx: ModelContext, signal: AbortSignal, io:
         partial.stopReason = reason;
         stream.push({ type: "done", reason, message: partial });
       } catch (error) {
-        state.fatalError ??= error;
-        const aborted = signal.aborted || Boolean(options?.signal?.aborted);
+        const aborted = mergedSignal.aborted;
+        const recover = !aborted && error instanceof RuntimeError && error.reason === "context_too_long" &&
+          requestOverflowRecovery(state, io, error, dispatched && !delivered);
+        if (!recover) state.fatalError ??= error;
         partial.stopReason = aborted ? "aborted" : "error";
-        partial.errorMessage = aborted ? "pios_stream_aborted" : "pios_stream_error";
+        partial.errorMessage = recover ? "prompt is too long" : aborted ? "pios_stream_aborted" : "pios_stream_error";
         stream.push({ type: "error", reason: aborted ? "aborted" : "error", error: partial });
       }
     })();
