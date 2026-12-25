@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
-  ApprovalId, ArtifactId, CompanyEventEnvelope, CompanySetup, DepartmentId, ImportedFileRef,
+  ApprovalId, ArtifactId, CompanyEventEnvelope, CompanySetup, DepartmentId,
   MissionId, ModelPick, ModelRef, RoleId, RunId, RuntimeView, SegmentId, SettingsChange,
 } from "@pios/contracts";
 import { CHANNEL_CATALOG, deriveExecutiveModelCatalog, findCatalogModel, formatThinkingLabel } from "../api/catalog.ts";
 import { bootstrapConsoleHost } from "../api/client.ts";
-import { resolveAttachmentFallbackPrompt } from "../api/chat-format.ts";
 import { isConsoleApiError } from "../api/ipc-errors.ts";
 import { saveBase64File } from "../api/native-bridge.ts";
 import type { TeamProvisionDraft } from "../api/team-templates.ts";
@@ -16,6 +15,7 @@ import { useDemoActions } from "./useDemoActions.ts";
 import { isLearningTriggerEvent, useHostLiveSync, type LiveResyncReason } from "./useHostLiveSync.ts";
 import { useLearningActions } from "./useLearningActions.ts";
 import { useDesktopActions } from "./useDesktopActions.ts";
+import { useOptimisticChat } from "./useOptimisticChat.ts";
 import { usePermissionsActions } from "./usePermissionsActions.ts";
 import { usePhase3Actions } from "./usePhase3Actions.ts";
 import { usePiSessionActions } from "./usePiSessionActions.ts";
@@ -62,7 +62,6 @@ export function useConsoleApp() {
   const [memorySyncSeq, setMemorySyncSeq] = useState(0);
 
   const toastTimerRef = useRef<number | null>(null);
-  const pendingDraftRef = useRef<{ readonly key: string; readonly clientId: string } | null>(null);
   const pendingReviseRef = useRef<{ readonly key: string; readonly clientId: string } | null>(null);
 
   const showToast = useCallback((msg: string) => {
@@ -265,82 +264,31 @@ export function useConsoleApp() {
     } catch (err) { await handleApiError(err); }
   }, [transport, data, executiveChannels, showToast, handleApiError]);
 
-  const submitChat = useCallback(async (
-    content: string,
-    artifactIds: readonly ArtifactId[],
-    importedFiles: readonly ImportedFileRef[] = [],
-  ): Promise<boolean> => {
-    if (!transport || !data) return false;
-    const seenImports = new Set<string>();
-    const dedupImports = importedFiles.filter(f => {
-      if (seenImports.has(f.id)) return false;
-      seenImports.add(f.id);
-      return true;
-    });
-    const rawTrimmed = content.trim();
-    const hasAttachments = artifactIds.length > 0 || dedupImports.length > 0;
-    if (!rawTrimmed && !hasAttachments) return false;
-    const imgCount = dedupImports.filter(f => f.mediaType.toLowerCase().startsWith("image/")).length;
-    const trimmed = rawTrimmed || resolveAttachmentFallbackPrompt({
-      imageCount: imgCount,
-      fileCount: artifactIds.length + (dedupImports.length - imgCount),
-    });
-    const targetMission = replyMissionId
-      ? data.snapshot.missions.find(m => m.id === replyMissionId) ?? null
-      : null;
-    const draftKey = JSON.stringify([
-      trimmed,
-      targetMission?.id ?? null,
-      targetMission?.epoch ?? null,
-      artifactIds,
-      dedupImports.map(f => [f.id, f.sha256]),
-    ]);
-    const clientId = pendingDraftRef.current?.key === draftKey ? pendingDraftRef.current.clientId : makeClientId();
-    pendingDraftRef.current = { key: draftKey, clientId };
-
-    const msgInput = {
-      clientId,
-      content: trimmed,
-      ...(targetMission ? { targetMissionId: targetMission.id, expectedEpoch: targetMission.epoch } : {}),
-      ...(artifactIds.length > 0 ? { attachments: artifactIds } : {}),
-      ...(dedupImports.length > 0 ? { importedFiles: dedupImports } : {}),
-    };
-
-    try {
-      const next = transport.submitMessage
-        ? (await transport.submitMessage(msgInput)).projection
-        : await transport.dispatch({ kind: "message.submit", message: msgInput });
-      pendingDraftRef.current = null;
-      setData(next);
-      syncSelectionDefaults(next);
-      if (targetMission) {
-        setReplyMissionId(null);
-        showToast("已把补充要求转给对应组长");
-      } else if (transport.mode === "demo" && /^(以后|从现在起|定条规矩|记住)/.test(trimmed)) {
-        showToast("新规矩已马上生效");
-      }
-      return true;
-    } catch (err) {
-      if (isConsoleApiError(err) && err.code === "busy") {
-        pendingDraftRef.current = null;
-        setReplyMissionId(null);
-      }
-      await handleApiError(err);
-      return false;
-    }
-  }, [transport, data, replyMissionId, syncSelectionDefaults, showToast, handleApiError]);
+  const triggerRefreshSegments = useCallback(() => refreshSegmentsRef.current(), []);
+  const optimisticChat = useOptimisticChat({
+    transport,
+    data,
+    replyMissionId,
+    setReplyMissionId,
+    setData,
+    syncSelectionDefaults,
+    showToast,
+    onRefreshSegments: triggerRefreshSegments,
+  });
+  const submitChat = optimisticChat.submitChat;
 
   const turnTopic = useCallback(async () => {
     if (!transport) return;
     try {
       setData(await transport.dispatch({ kind: "segment.turn" }));
       setReplyMissionId(null);
+      optimisticChat.clearPendingRetry();
       void refreshSegmentsRef.current();
       showToast("已翻篇，下面开始新话题");
     } catch (err) {
       await handleApiError(err);
     }
-  }, [transport, showToast, handleApiError]);
+  }, [transport, optimisticChat.clearPendingRetry, showToast, handleApiError]);
 
   const pauseMission = useCallback(async (missionId: MissionId) => {
     const mission = data?.snapshot.missions.find(m => m.id === missionId);
@@ -586,7 +534,7 @@ export function useConsoleApp() {
     policySavingKey: toolsAdmin.policySavingKey, browserBusyRunId: toolsAdmin.browserBusyRunId,
     browserReleaseNotice: toolsAdmin.browserReleaseNotice, revisingBusy,
     initializeCompany, changeRuntimeSettings, updateAllowedModels,
-    configureExecutive, submitChat, turnTopic, pauseMission, resumeMission, requestCancelMission, cancelMission, restoreMission, confirmEffects,
+    configureExecutive, submitChat, optimisticChat, turnTopic, pauseMission, resumeMission, requestCancelMission, cancelMission, restoreMission, confirmEffects,
     respondApproval, acceptArtifact, exportArtifact, pauseAll, resumeAll,
     toggleToolPolicySwitch: toolsAdmin.toggleToolPolicySwitch,
     takeoverHostBrowser: toolsAdmin.takeoverHostBrowser,

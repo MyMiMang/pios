@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ConsoleSnapshot, MessageId, MessageResult, RoleView } from "@pios/contracts";
 import { formatRunFailureText, isCancelledRun, resolveMessageOwnerRoleId } from "../api/chat-format.ts";
-import type { StreamDraft } from "../api/types.ts";
-import { makeDirectSendKey, type Phase3Actions } from "../state/usePhase3Actions.ts";
+import type { OptimisticSendStatus, StreamDraft } from "../api/types.ts";
+import { resolveDirectTurnStableKey, type DirectComposerDraftSnapshot } from "../state/optimistic-chat.ts";
+import type { Phase3Actions } from "../state/usePhase3Actions.ts";
 import { isImeEvent, useImeGuard } from "../utils/ime.ts";
 import { MarkdownText } from "./MarkdownText.tsx";
 
@@ -63,6 +64,9 @@ interface DepartmentDirectChatProps {
 
 interface MergedDirectItem {
   readonly key: string;
+  readonly clientId?: string | undefined;
+  readonly sendStatus?: OptimisticSendStatus | undefined;
+  readonly sendErrorText?: string | undefined;
   readonly messageId: MessageId | null;
   readonly prompt: string;
   readonly reply: string | null;
@@ -88,10 +92,11 @@ export function DepartmentDirectChat({
   phase3,
 }: DepartmentDirectChatProps) {
   const [draft, setDraft] = useState("");
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
   const ime = useImeGuard();
   const listRef = useRef<HTMLDivElement | null>(null);
   const canChat = role.status === "active" && !departmentArchived;
-  const sending = Boolean(phase3.directSendingKeys?.has(makeDirectSendKey(role.id)));
 
   const items = useMemo<readonly MergedDirectItem[]>(() => {
     const replyByMsgId = new Map<MessageId, string>();
@@ -126,7 +131,8 @@ export function DepartmentDirectChat({
         isError = !cancelled;
       }
       byMsgId.set(msg.id, {
-        key: msg.id,
+        key: resolveDirectTurnStableKey(msg.clientId, msg.id),
+        clientId: msg.clientId,
         messageId: msg.id,
         prompt: msg.content,
         reply: repText,
@@ -159,8 +165,13 @@ export function DepartmentDirectChat({
         errorText = cancelled ? "这条回复已中途停下。" : formatRunFailureText(latestRun.failureKey, "chat");
         isError = !cancelled;
       }
+      const sendStatus = !turn.messageId ? turn.sendStatus : undefined;
+      const sendErrorText = !turn.messageId ? (turn.sendErrorText ?? undefined) : undefined;
       const merged: MergedDirectItem = {
-        key: turn.id,
+        key: resolveDirectTurnStableKey(turn.clientId, turn.id),
+        clientId: turn.clientId,
+        sendStatus,
+        sendErrorText,
         messageId: turn.messageId,
         prompt: turn.prompt,
         reply: repText,
@@ -168,7 +179,7 @@ export function DepartmentDirectChat({
         isError,
         streamingText: !repText && liveStream ? liveStream.text : null,
         createdAt: turn.createdAt,
-        pending: !repText && !errorText && (Boolean(liveStream) || turn.pending),
+        pending: sendStatus !== "sending" && sendStatus !== "failed" && !repText && !errorText && (Boolean(liveStream) || turn.pending),
       };
       if (turn.messageId) byMsgId.set(turn.messageId, merged);
       else standalone.push(merged);
@@ -185,11 +196,24 @@ export function DepartmentDirectChat({
     }
   }, [items]);
 
-  const handleSubmit = async () => {
-    if (!canChat || !draft.trim() || sending) return;
-    const text = draft.trim();
-    const ok = await phase3.sendDirectRoleMessage(role.id, role.profile.title, text);
-    if (ok) setDraft("");
+  const handleSubmit = () => {
+    if (!canChat || !draft.trim()) return;
+    const rawText = draft;
+    const text = rawText.trim();
+    const draftSnapshot: DirectComposerDraftSnapshot = {
+      rawText, quotedDraft: null, pendingDocs: [], pendingImages: [],
+    };
+    draftRef.current = "";
+    setDraft("");
+    void phase3.sendDirectRoleMessage(role.id, role.profile.title, text, {
+      draftSnapshot,
+      onAutoRestoreDraft: restored => {
+        if (draftRef.current.trim().length > 0) return false;
+        draftRef.current = restored.rawText;
+        setDraft(restored.rawText);
+        return true;
+      },
+    });
   };
 
   return (
@@ -201,38 +225,84 @@ export function DepartmentDirectChat({
 
       {items.length > 0 && (
         <div ref={listRef} className="dept-direct-feed scroller">
-          {items.map(turn => (
-            <div key={turn.key} className="dept-direct-turn">
-              <div className="dept-direct-q">
-                <span>{turn.prompt}</span>
-                <span className="dept-direct-time">{fmtHHMM(turn.createdAt)}</span>
-              </div>
-              {turn.reply ? (
-                <div className="dept-direct-a">
-                  <MarkdownText text={turn.reply} />
-                </div>
-              ) : turn.streamingText !== null ? (
-                <div className="dept-direct-a is-streaming">
-                  {turn.streamingText.trim() ? (
-                    <>
-                      <MarkdownText text={turn.streamingText} />
-                      <span className="stream-caret" aria-hidden="true" />
-                    </>
-                  ) : (
-                    <span className="field-help">正在组织回复…</span>
+          {items.map(turn => {
+            const isSending = turn.sendStatus === "sending";
+            const isFailed = turn.sendStatus === "failed";
+            return (
+              <div key={turn.key} className="dept-direct-turn" data-send-status={turn.sendStatus}>
+                <div className={`dept-direct-q${isSending ? " is-sending" : isFailed ? " is-failed" : ""}`}>
+                  <span>{turn.prompt}</span>
+                  {isSending && (
+                    <span className="dept-direct-send-meta" data-send-indicator="sending" role="status">
+                      <span className="msg-send-dot" aria-hidden="true" />
+                      发送中…
+                    </span>
                   )}
+                  <span className="dept-direct-time">{fmtHHMM(turn.createdAt)}</span>
                 </div>
-              ) : turn.errorText ? (
-                <div className={`dept-direct-a${turn.isError ? " is-error" : ""}`} role={turn.isError ? "alert" : "status"}>
-                  {turn.errorText}
-                </div>
-              ) : turn.pending ? (
-                <div className="dept-direct-a is-streaming">
-                  <span className="field-help">已送达，正在等待回复…</span>
-                </div>
-              ) : null}
-            </div>
-          ))}
+                {isFailed && (
+                  <div className="msg-send-failed-bar" data-send-failed-bar="true" role="alert">
+                    <span className="msg-send-failed-reason">{turn.sendErrorText || "发送失败"}</span>
+                    {turn.clientId && (
+                      <span className="msg-send-failed-actions">
+                        {phase3.retryDirectMessage && (
+                          <button
+                            type="button" className="msg-send-action-btn is-retry" data-send-action="retry"
+                            onClick={() => void phase3.retryDirectMessage(turn.clientId!)}
+                          >
+                            重试
+                          </button>
+                        )}
+                        {phase3.restoreDirectMessage && (
+                          <button
+                            type="button" className="msg-send-action-btn" data-send-action="restore"
+                            onClick={() => phase3.restoreDirectMessage(turn.clientId!, restored => {
+                              draftRef.current = restored.rawText;
+                              setDraft(restored.rawText);
+                            })}
+                          >
+                            放回输入框
+                          </button>
+                        )}
+                        {phase3.dismissDirectMessage && (
+                          <button
+                            type="button" className="msg-send-action-btn" data-send-action="dismiss"
+                            onClick={() => phase3.dismissDirectMessage(turn.clientId!)}
+                          >
+                            移除
+                          </button>
+                        )}
+                      </span>
+                    )}
+                  </div>
+                )}
+                {turn.reply ? (
+                  <div className="dept-direct-a">
+                    <MarkdownText text={turn.reply} />
+                  </div>
+                ) : turn.streamingText !== null ? (
+                  <div className="dept-direct-a is-streaming">
+                    {turn.streamingText.trim() ? (
+                      <>
+                        <MarkdownText text={turn.streamingText} />
+                        <span className="stream-caret" aria-hidden="true" />
+                      </>
+                    ) : (
+                      <span className="field-help">正在组织回复…</span>
+                    )}
+                  </div>
+                ) : turn.errorText ? (
+                  <div className={`dept-direct-a${turn.isError ? " is-error" : ""}`} role={turn.isError ? "alert" : "status"}>
+                    {turn.errorText}
+                  </div>
+                ) : turn.pending ? (
+                  <div className="dept-direct-a is-streaming">
+                    <span className="field-help">已送达，正在等待回复…</span>
+                  </div>
+                ) : null}
+              </div>
+            );
+          })}
         </div>
       )}
 
@@ -243,14 +313,13 @@ export function DepartmentDirectChat({
             className="text-input"
             style={{ flex: 1 }}
             value={draft}
-            disabled={sending}
             onChange={e => setDraft(e.target.value)}
             onCompositionStart={ime.onCompositionStart}
             onCompositionEnd={ime.onCompositionEnd}
             onKeyDown={e => {
               if (e.key === "Enter" && !isImeEvent(e, ime)) {
                 e.preventDefault();
-                void handleSubmit();
+                handleSubmit();
               }
             }}
             placeholder={`直接问 ${role.profile.title} 一句…`}
@@ -259,10 +328,10 @@ export function DepartmentDirectChat({
           <button
             type="button"
             className="btn btn-sm btn-primary"
-            disabled={sending || !draft.trim()}
-            onClick={() => void handleSubmit()}
+            disabled={!draft.trim()}
+            onClick={handleSubmit}
           >
-            {sending ? "发送中…" : "发送"}
+            发送
           </button>
         </div>
       ) : (

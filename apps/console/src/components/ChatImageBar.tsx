@@ -5,16 +5,12 @@ import {
 } from "@pios/contracts";
 import { normalizeClipboardFile } from "../api/chat-format.ts";
 import { formatFileSize, toImportedFileRef } from "../api/tools-admin-format.ts";
+import {
+  revokePendingImageUrls, safeRevokeObjectUrl, type PendingChatImage,
+} from "../state/optimistic-chat.ts";
 
 export const COMPOSER_PREVIEW_LIMIT = 8;
-
-export interface PendingChatImage {
-  readonly id: string;
-  readonly name: string;
-  readonly previewUrl: string;
-  readonly category: "image" | "video";
-  readonly ref: ImportedFileRef;
-}
+export { revokePendingImageUrls, type PendingChatImage };
 
 function safeCreateObjectUrl(file: File): string {
   try {
@@ -23,17 +19,6 @@ function safeCreateObjectUrl(file: File): string {
       : "";
   } catch {
     return "";
-  }
-}
-
-function safeRevokeObjectUrl(url: string): void {
-  if (!url) return;
-  try {
-    if (typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
-      URL.revokeObjectURL(url);
-    }
-  } catch {
-    /* Ignore in non-browser or already-revoked envs. */
   }
 }
 
@@ -231,6 +216,18 @@ export function useChatImageUpload(deps: {
     });
   }, []);
 
+  const detachImagesForSend = useCallback((): readonly PendingChatImage[] => {
+    const current = imagesRef.current;
+    imagesRef.current = [];
+    setImages([]);
+    return current;
+  }, []);
+
+  const restoreImages = useCallback((items: readonly PendingChatImage[]) => {
+    if (items.length === 0) return;
+    appendVisualItems(items);
+  }, [appendVisualItems]);
+
   const handlePaste = useCallback((e: ClipboardEvent<HTMLTextAreaElement>) => {
     const files: File[] = [];
     const items = e.clipboardData?.items;
@@ -282,6 +279,8 @@ export function useChatImageUpload(deps: {
     detachImage,
     removeImage,
     clearImages,
+    detachImagesForSend,
+    restoreImages,
     handlePaste,
     handleDragOver,
     handleDragLeave,

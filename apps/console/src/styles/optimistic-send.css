@@ -1,0 +1,118 @@
+/* Optimistic send state: understated native macOS cadence, zero layout-reflow motion */
+
+.msg-user.is-sending {
+  opacity: 0.88;
+  transition: opacity var(--dur-fast) var(--ease-snappy);
+}
+
+.msg-user.is-failed {
+  border-color: var(--danger-border);
+}
+
+.msg-send-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+
+.msg-send-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--text-tertiary);
+  animation: optimistic-send-pulse 1.2s var(--ease-apple) infinite;
+}
+
+@keyframes optimistic-send-pulse {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 0.92; }
+}
+
+.msg-send-failed-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: var(--danger);
+}
+
+.msg-send-failed-reason {
+  max-width: 360px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.msg-send-failed-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.msg-send-action-btn {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  background: transparent;
+  border: 1px solid var(--border-hairline);
+  white-space: nowrap;
+  transition: color var(--dur-fast) var(--ease-snappy), background-color var(--dur-fast) var(--ease-snappy), border-color var(--dur-fast) var(--ease-snappy);
+}
+
+.msg-send-action-btn:hover,
+.msg-send-action-btn:focus-visible {
+  color: var(--text-primary);
+  background-color: var(--bg-hover);
+  border-color: var(--border-default);
+}
+
+.msg-send-action-btn.is-retry {
+  color: var(--danger);
+  border-color: var(--danger-border);
+  background-color: var(--danger-soft);
+}
+
+.msg-send-action-btn.is-retry:hover,
+.msg-send-action-btn.is-retry:focus-visible {
+  color: var(--text-primary);
+  border-color: var(--danger);
+}
+
+.dept-direct-q.is-sending {
+  opacity: 0.85;
+}
+
+.dept-direct-q.is-failed {
+  border-color: var(--danger-border);
+}
+
+.dept-direct-send-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 8px;
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+.dept-direct-send-meta.is-failed {
+  color: var(--danger);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .msg-send-dot {
+    animation: none;
+    opacity: 0.72;
+  }
+}

@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import {
-  ATTACHMENT_MAX_COUNT,
   type ArtifactId, type ConsoleSnapshot, type DepartmentView, type ImportedFileRef, type ImportedFileSummary,
   type MessageResult, type MissionId, type MissionTree, type ModelPick, type RoleId, type RoleView, type RunId,
 } from "@pios/contracts";
@@ -18,17 +17,19 @@ import type { TeamProvisionDraft } from "../api/team-templates.ts";
 import { formatTakeoverReason } from "../api/tools-format.ts";
 import { buildRoleWorklog } from "../api/role-worklog.ts";
 import type { SpecialistScene, StreamDraft, ToolTraceEntry } from "../api/types.ts";
+import {
+  resolveDirectTurnStableKey, type DirectChatTurn, type DirectComposerDraftSnapshot,
+} from "../state/optimistic-chat.ts";
 import type { CoordinationActions } from "../state/useCoordinationState.ts";
 import type { PermissionsActions } from "../state/usePermissionsActions.ts";
-import { makeDirectSendKey, type Phase3Actions } from "../state/usePhase3Actions.ts";
+import type { Phase3Actions } from "../state/usePhase3Actions.ts";
 import type { PiSessionActions } from "../state/usePiSessionActions.ts";
 import { BrowserTakeoverBanner } from "./BrowserTakeoverBanner.tsx";
 import { ChatApprovalInline } from "./ChatApprovalInline.tsx";
 import { ChatErrorBubble, ModelReceiptBar, ThinkingIndicator } from "./ChatCards.tsx";
-import { prepareOutgoingAttachments, useChatImageUpload } from "./ChatImageBar.tsx";
-import { useChatMedia } from "./ChatMediaContext.tsx";
+import { useChatImageUpload } from "./ChatImageBar.tsx";
 import { MessageFooterBar, UserMessageBubble } from "./ChatMessageQuote.tsx";
-import { DepartmentAgentComposer } from "./DepartmentAgentComposer.tsx";
+import { DepartmentAgentComposer, type DepartmentAgentDraftBridge } from "./DepartmentAgentComposer.tsx";
 import { DepartmentMissionBanner } from "./DepartmentMissionBanner.tsx";
 import { MarkdownText } from "./MarkdownText.tsx";
 import { PixelCatAvatar } from "./PixelCatAvatar.tsx";
@@ -112,14 +113,12 @@ export function DepartmentAgentChat({
   const [history, setHistory] = useState<readonly ChatHistoryEntry[]>(initialHistory);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [pendingDocs, setPendingDocs] = useState<readonly ImportedFileSummary[]>([]);
-  const { normalizeImportBatch } = useChatMedia();
   const feedRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const draftBridgeRef = useRef<DepartmentAgentDraftBridge | null>(null);
   const stickBottomRef = useRef(true);
 
   const canChat = mode === "brain" || (role.status === "active" && !departmentArchived);
-  const sendKey = makeDirectSendKey(role.id, mode === "brain" ? "brain" : undefined);
-  const sending = Boolean(phase3.directSendingKeys?.has(sendKey));
   const targetKey = mode === "brain" ? `brain:${snapshot.company.segmentId}` : `role:${role.id}`;
   const prevTargetKeyRef = useRef(targetKey);
   const loadedTargetKeyRef = useRef<string | null>(initialHistory.length > 0 ? targetKey : null);
@@ -279,24 +278,34 @@ export function DepartmentAgentChat({
     stickBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 80;
   };
 
-  const handleSubmitMessage = async (payload: string, refs: readonly ImportedFileRef[]): Promise<boolean> => {
-    let outgoingRefs = refs;
-    if (refs.length > ATTACHMENT_MAX_COUNT) {
-      const normalized = await prepareOutgoingAttachments(refs, normalizeImportBatch, onShowToast);
-      if (!normalized.ok) return false;
-      outgoingRefs = normalized.items;
-    }
-    const ok = await phase3.sendDirectRoleMessage(role.id, displayName, payload, {
-      ...(outgoingRefs.length > 0 ? { importedFiles: outgoingRefs } : {}),
-      ...(mode === "brain" ? { chatLane: "brain" } : {}),
+  const handleSubmitMessage = useCallback((
+    payload: string,
+    refs: readonly ImportedFileRef[],
+    draftSnapshot?: DirectComposerDraftSnapshot,
+  ): Promise<boolean> => {
+    stickBottomRef.current = true;
+    requestAnimationFrame(() => {
+      if (feedRef.current) feedRef.current.scrollTop = feedRef.current.scrollHeight;
     });
-    if (ok) {
-      setPendingDocs([]);
-      imgUpload.clearImages();
-      stickBottomRef.current = true;
-    }
-    return ok;
-  };
+    const onAutoRestoreDraft = (draft: DirectComposerDraftSnapshot): boolean => {
+      const bridge = draftBridgeRef.current;
+      if (!bridge || !bridge.isEmpty()) return false;
+      bridge.restore(draft);
+      return true;
+    };
+    return phase3.sendDirectRoleMessage(role.id, displayName, payload, {
+      ...(refs.length > 0 ? { importedFiles: refs } : {}),
+      ...(mode === "brain" ? { chatLane: "brain" } : {}),
+      ...(draftSnapshot ? { draftSnapshot } : {}),
+      onAutoRestoreDraft,
+    });
+  }, [phase3, role.id, displayName, mode]);
+
+  const handleClearDocs = useCallback(() => setPendingDocs([]), []);
+  const handleRestoreDocs = useCallback((docs: readonly ImportedFileSummary[]) => setPendingDocs(docs), []);
+  const handleRestoreDirectBubble = useCallback((clientId: string) => {
+    phase3.restoreDirectMessage?.(clientId, draft => { draftBridgeRef.current?.restore(draft); });
+  }, [phase3]);
 
   const handleRunControl = async (action: "steer" | "followUp", outgoing: string): Promise<boolean> => {
     if (!piSession || !activeRunId || !outgoing.trim() || piSession.runControlBusy) return false;
@@ -310,21 +319,49 @@ export function DepartmentAgentChat({
     void onRemoveImport?.(id);
   };
 
+  const directMetaLookup = useMemo(() => {
+    const clientByMsgId = new Map<string, string>();
+    for (const h of history) {
+      if (h.message.clientId) clientByMsgId.set(h.message.id, h.message.clientId);
+    }
+    for (const m of snapshot.messages) {
+      if (m.clientId) clientByMsgId.set(m.id, m.clientId);
+    }
+    const byId = new Map<string, DirectChatTurn>();
+    const byMsgId = new Map<string, DirectChatTurn>();
+    for (const dt of phase3.directTurns) {
+      byId.set(dt.id, dt);
+      if (dt.messageId) {
+        byMsgId.set(dt.messageId, dt);
+        if (dt.clientId) clientByMsgId.set(dt.messageId, dt.clientId);
+      }
+    }
+    return { clientByMsgId, byId, byMsgId };
+  }, [history, snapshot.messages, phase3.directTurns]);
+
   const renderedTurns = useMemo(
     () => turns
       .map(turn => {
+        const directMeta = (turn.messageId ? directMetaLookup.byMsgId.get(turn.messageId) : undefined)
+          ?? directMetaLookup.byId.get(turn.key);
+        const clientId = (turn.messageId ? directMetaLookup.clientByMsgId.get(turn.messageId) : undefined)
+          ?? directMeta?.clientId;
+        const stableKey = resolveDirectTurnStableKey(clientId, turn.key);
+        const sendStatus = directMeta && !turn.messageId ? directMeta.sendStatus : undefined;
+        const sendErrorText = directMeta && !turn.messageId ? (directMeta.sendErrorText ?? undefined) : undefined;
         const turnTraces = toolTraces.filter(t => {
           if (turn.messageId && t.messageId === turn.messageId) return t.roleId === role.id;
           if (turn.streamingRunId && t.runId === turn.streamingRunId) return true;
           return false;
         });
-        const hasReplySide = Boolean(
+        const isOptimisticUnsent = sendStatus === "sending" || sendStatus === "failed";
+        const hasReplySide = !isOptimisticUnsent && Boolean(
           turn.reply || turn.streamingText !== null || turn.errorText || turn.pending || turnTraces.length > 0,
         );
-        return { turn, turnTraces, hasReplySide };
+        return { turn, turnTraces, hasReplySide, stableKey, clientId, sendStatus, sendErrorText };
       })
       .filter(({ turn, hasReplySide }) => !turn.hideUserBubble || hasReplySide),
-    [turns, toolTraces, role.id],
+    [turns, toolTraces, role.id, directMetaLookup],
   );
 
   const handleCopyMessage = (body: string): Promise<boolean> =>
@@ -399,11 +436,11 @@ export function DepartmentAgentChat({
               />
             )}
 
-            {renderedTurns.map(({ turn, turnTraces, hasReplySide }) => {
+            {renderedTurns.map(({ turn, turnTraces, hasReplySide, stableKey, clientId, sendStatus, sendErrorText }) => {
               const turnClock = formatMessageClock(turn.createdAt);
               const turnFullTime = formatMessageFullTime(turn.createdAt);
               return (
-                <div key={turn.key} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                <div key={stableKey} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
                   {!turn.hideUserBubble && (
                     <UserMessageBubble
                       text={turn.prompt}
@@ -412,9 +449,14 @@ export function DepartmentAgentChat({
                       importedFiles={turn.importedFiles}
                       importedFileNames={turn.importedFileNames}
                       canQuote={canChat}
+                      sendStatus={sendStatus}
+                      sendErrorText={sendErrorText}
                       onCopy={() => handleCopyMessage(turn.prompt)}
                       onQuote={() => handleQuoteMessage("我", turn.prompt)}
                       onContextMenu={e => handleBubbleContextMenu(e, "我", turn.prompt)}
+                      onRetry={clientId ? () => void phase3.retryDirectMessage(clientId) : undefined}
+                      onRestore={clientId ? () => handleRestoreDirectBubble(clientId) : undefined}
+                      onDismiss={clientId ? () => phase3.dismissDirectMessage(clientId) : undefined}
                     />
                   )}
 
@@ -520,24 +562,15 @@ export function DepartmentAgentChat({
       )}
 
       <DepartmentAgentComposer
-        canChat={canChat}
-        displayName={displayName}
-        modelLabel={modelLabel}
-        sending={sending}
-        activeRunId={activeRunId}
-        quotedDraft={quotedDraft}
-        pendingDocs={pendingDocs}
-        imgUpload={imgUpload}
-        inputRef={inputRef}
-        piSession={piSession}
-        permissions={permissions}
-        workspaceDir={workspaceDir}
-        isDepartmentWorkspace={isDepartmentWorkspace}
+        canChat={canChat} displayName={displayName} modelLabel={modelLabel}
+        activeRunId={activeRunId} quotedDraft={quotedDraft} pendingDocs={pendingDocs}
+        imgUpload={imgUpload} inputRef={inputRef} piSession={piSession} permissions={permissions}
+        workspaceDir={workspaceDir} isDepartmentWorkspace={isDepartmentWorkspace}
         hasFileImport={Boolean(onImportLocalFile)}
-        onClearQuote={() => setQuotedDraft(null)}
-        onRemoveDoc={removeDoc}
-        onSubmitMessage={handleSubmitMessage}
-        onRunControl={handleRunControl}
+        onClearQuote={() => setQuotedDraft(null)} onRestoreQuote={setQuotedDraft}
+        onClearDocs={handleClearDocs} onRestoreDocs={handleRestoreDocs}
+        onRemoveDoc={removeDoc} onShowToast={onShowToast} draftBridgeRef={draftBridgeRef}
+        onSubmitMessage={handleSubmitMessage} onRunControl={handleRunControl}
       />
     </div>
   );

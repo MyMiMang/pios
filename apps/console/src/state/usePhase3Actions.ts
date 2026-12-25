@@ -1,34 +1,17 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import type {
-  AssistantVaultEntryInput, AssistantVaultEntryView, ChatLane, EvolutionEffectView, ExtChannelInput, ExtChannelView,
-  ImportedFileRef, MessageId, RoleId, RoutineInput, RoutineView, VoiceConfigPatch, VoiceConfigView,
+  AssistantVaultEntryInput, AssistantVaultEntryView, EvolutionEffectView, ExtChannelInput, ExtChannelView,
+  RoutineInput, RoutineView, VoiceConfigPatch, VoiceConfigView,
 } from "@pios/contracts";
 import { makeDirectSendKey } from "../api/chat-approvals-filter.ts";
-import {
-  formatRunFailureText, isCancelledRun, isImageUploadFile, isVideoUploadFile, resolveAttachmentFallbackPrompt,
-} from "../api/chat-format.ts";
 import { isConsoleApiError } from "../api/ipc-errors.ts";
 import type { ConsoleProjection, ConsoleTransport, StreamDraft } from "../api/types.ts";
-import { makeClientId } from "./console-helpers.ts";
+import type { DirectChatTurn, DirectComposerDraftSnapshot } from "./optimistic-chat.ts";
+import { useDirectChatOptimistic } from "./useDirectChatOptimistic.ts";
 import type { ActionResult } from "./usePiSettingsActions.ts";
 
 export { makeDirectSendKey };
-
-export interface DirectChatTurn {
-  readonly id: string;
-  readonly roleId: RoleId;
-  readonly chatLane?: ChatLane;
-  readonly messageId: MessageId | null;
-  readonly prompt: string;
-  readonly importedFileNames?: readonly string[];
-  readonly importedFiles?: readonly ImportedFileRef[];
-  readonly reply: string | null;
-  readonly errorText?: string | null;
-  readonly isError?: boolean;
-  readonly createdAt: number;
-  readonly pending: boolean;
-  readonly sawActive?: boolean;
-}
+export type { DirectChatTurn, DirectComposerDraftSnapshot };
 
 interface UsePhase3ActionsParams {
   readonly transport: ConsoleTransport | null;
@@ -69,9 +52,14 @@ export function usePhase3Actions({
   const [evolutionEffects, setEvolutionEffects] = useState<readonly EvolutionEffectView[]>([]);
   const [reflectBusy, setReflectBusy] = useState(false);
 
-  const [directTurns, setDirectTurns] = useState<readonly DirectChatTurn[]>([]);
-  const [directSendingKeys, setDirectSendingKeys] = useState<ReadonlySet<string>>(() => new Set());
-  const directSendingRef = useRef<Set<string>>(new Set());
+  const directChat = useDirectChatOptimistic({
+    transport,
+    data,
+    activeStreams,
+    setData,
+    syncSelectionDefaults,
+    showToast,
+  });
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const speakTokenRef = useRef(0);
@@ -204,62 +192,9 @@ export function usePhase3Actions({
     }
   }, [p3, initialized, refreshVoiceConfig, refreshEvolutionEffects, refreshRoutines, refreshExtChannels]);
 
-  useEffect(() => () => { stopAudio(false); }, [stopAudio]);
-
-  // Converge pending directTurns once snapshot/replies/results/streams settle.
-  useEffect(() => {
-    if (!data) return;
-    const { snapshot, messageResults } = data;
-    setDirectTurns(prev => {
-      if (!prev.some(t => t.pending && t.messageId)) return prev;
-      let changed = false;
-      const next = prev.map(turn => {
-        if (!turn.pending || !turn.messageId) return turn;
-        const msgId = turn.messageId;
-        const reps = snapshot.replies.filter(r => r.messageId === msgId);
-        if (reps.length > 0) {
-          changed = true;
-          return {
-            ...turn,
-            reply: reps.map(r => r.text).filter(Boolean).join("\n\n") || "已处理完成。",
-            errorText: null,
-            isError: false,
-            pending: false,
-          };
-        }
-        const liveRun = snapshot.running.find(r => r.target.kind === "chat" && r.target.messageId === msgId);
-        const liveStream = activeStreams.some(s => s.messageId === msgId);
-        const resInfo = messageResults?.[msgId];
-        const latestRun = liveRun ?? resInfo?.runs.at(-1);
-        if (latestRun && (latestRun.state === "failed" || latestRun.state === "cancelled")) {
-          changed = true;
-          const cancelled = isCancelledRun(latestRun);
-          return {
-            ...turn,
-            pending: false,
-            errorText: cancelled ? "这条回复已中途停下。" : formatRunFailureText(latestRun.failureKey, "chat"),
-            isError: !cancelled,
-          };
-        }
-        const isActive = Boolean(liveStream || (liveRun && (liveRun.state === "running" || liveRun.state === "queued")));
-        if (isActive && !turn.sawActive) {
-          changed = true;
-          return { ...turn, sawActive: true };
-        }
-        if (!isActive && (turn.sawActive || latestRun?.state === "succeeded")) {
-          changed = true;
-          const outText = resInfo?.outputs.map(o => o.text).filter(Boolean).join("\n\n") || null;
-          return {
-            ...turn,
-            ...(outText ? { reply: outText } : {}),
-            pending: false,
-          };
-        }
-        return turn;
-      });
-      return changed ? next : prev;
-    });
-  }, [data, activeStreams]);
+  useEffect(() => () => {
+    stopAudio(false);
+  }, [stopAudio]);
 
   const saveRoutine = useCallback(async (input: RoutineInput): Promise<ActionResult<RoutineView>> => {
     if (!p3) return { ok: false, message: "当前环境暂不支持定时任务。" };
@@ -486,105 +421,13 @@ export function usePhase3Actions({
     }
   }, [p3, reflectBusy, setData, syncSelectionDefaults, showToast, handleApiError, refreshEvolutionEffects]);
 
-  const sendDirectRoleMessage = useCallback(async (
-    roleId: RoleId,
-    roleTitle: string,
-    text: string,
-    options?: {
-      readonly importedFiles?: readonly ImportedFileRef[];
-      readonly chatLane?: ChatLane;
-    },
-  ): Promise<boolean> => {
-    const clean = text.trim();
-    const imports = options?.importedFiles ?? [];
-    const lane = options?.chatLane;
-    const sendKey = makeDirectSendKey(roleId, lane);
-    if (!transport || (!clean && imports.length === 0) || directSendingRef.current.has(sendKey)) return false;
-    const imageCount = imports.filter(f => isImageUploadFile({ name: f.name, type: f.mediaType })).length;
-    const videoCount = imports.filter(f => isVideoUploadFile({ name: f.name, type: f.mediaType })).length;
-    const content = clean || resolveAttachmentFallbackPrompt({ imageCount, videoCount, fileCount: imports.length - imageCount - videoCount });
-    const importNames = imports.map(f => f.name);
-    directSendingRef.current.add(sendKey);
-    setDirectSendingKeys(new Set(directSendingRef.current));
-    const localId = `direct-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    try {
-      if (transport.mode === "demo" || !transport.submitMessage) {
-        const reply = lane === "brain"
-          ? `总控大脑已收到你的直接指令：「${content.slice(0, 48)}${content.length > 48 ? "…" : ""}」。我已结合全局项目与各小组状态完成梳理，如需立项或跨组调度随时告诉我。`
-          : `收到，我是「${roleTitle}」。关于「${content.slice(0, 48)}${content.length > 48 ? "…" : ""}」，我已记下并结合手头职责优先核对，有进展会第一时间同步在这里。`;
-        setDirectTurns(prev => [
-          ...prev.slice(-49),
-          {
-            id: localId, roleId, ...(lane ? { chatLane: lane } : {}), messageId: null, prompt: content,
-            ...(importNames.length > 0 ? { importedFileNames: importNames, importedFiles: imports } : {}),
-            reply, createdAt: Date.now(), pending: false,
-          },
-        ]);
-        showToast(lane === "brain" ? "已发送给总控大脑" : `已向「${roleTitle}」发送直聊消息`);
-        return true;
-      }
-      const res = await transport.submitMessage({
-        clientId: makeClientId(),
-        content,
-        ...(lane ? { chatLane: lane } : { targetRoleId: roleId }),
-        ...(imports.length > 0 ? { importedFiles: imports } : {}),
-      });
-      setData(res.projection);
-      syncSelectionDefaults(res.projection);
-      setDirectTurns(prev => [
-        ...prev.slice(-49),
-        {
-          id: localId, roleId, ...(lane ? { chatLane: lane } : {}), messageId: res.receipt.id, prompt: content,
-          ...(importNames.length > 0 ? { importedFileNames: importNames, importedFiles: imports } : {}),
-          reply: null, createdAt: Date.now(), pending: true,
-        },
-      ]);
-      return true;
-    } catch (err) {
-      await handleApiError(err);
-      return false;
-    } finally {
-      directSendingRef.current.delete(sendKey);
-      setDirectSendingKeys(new Set(directSendingRef.current));
-    }
-  }, [transport, setData, syncSelectionDefaults, showToast, handleApiError]);
-
   return {
-    routines,
-    routineBusyKey,
-    refreshRoutines,
-    saveRoutine,
-    toggleRoutine,
-    removeRoutine,
-    runRoutineNow,
-    voiceConfig,
-    voiceBusyKey,
-    speakingId,
-    refreshVoiceConfig,
-    saveVoiceConfig,
-    speakText,
-    stopAudio,
-    transcribeAudio,
-    extChannels,
-    channelBusyKey,
-    refreshExtChannels,
-    saveExtChannel,
-    removeExtChannel,
-    testExtChannel,
-    sendExtChannelMessage,
-    vaultEntries,
-    vaultBusyKey,
-    refreshVaultEntries,
-    saveVaultEntry,
-    removeVaultEntry,
-    testVaultEntry,
-    evolutionEffects,
-    reflectBusy,
-    refreshEvolutionEffects,
-    runEvolutionReflect,
-    directTurns,
-    directSendingKeys,
-    sendDirectRoleMessage,
+    routines, routineBusyKey, refreshRoutines, saveRoutine, toggleRoutine, removeRoutine, runRoutineNow,
+    voiceConfig, voiceBusyKey, speakingId, refreshVoiceConfig, saveVoiceConfig, speakText, stopAudio, transcribeAudio,
+    extChannels, channelBusyKey, refreshExtChannels, saveExtChannel, removeExtChannel, testExtChannel, sendExtChannelMessage,
+    vaultEntries, vaultBusyKey, refreshVaultEntries, saveVaultEntry, removeVaultEntry, testVaultEntry,
+    evolutionEffects, reflectBusy, refreshEvolutionEffects, runEvolutionReflect,
+    ...directChat,
   };
 }
 

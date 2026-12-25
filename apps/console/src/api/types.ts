@@ -21,6 +21,7 @@ export type NavView = "chat" | "departments" | "files" | "growth";
 export type SettingsTab = "general" | "models" | "proxies" | "tools" | "computer" | "skills" | "memory" | "about";
 export type ThemePref = "light" | "dark" | "system";
 export type TakeoverState = "idle" | "taking" | "taken" | "returning" | "returned";
+export type OptimisticSendStatus = "sending" | "confirmed" | "failed";
 
 export interface ChatItem {
   readonly id: string;
@@ -29,6 +30,9 @@ export interface ChatItem {
   readonly createdAt?: number;
   readonly text: string;
   readonly messageId?: MessageId;
+  readonly clientId?: string;
+  readonly sendStatus?: OptimisticSendStatus;
+  readonly sendErrorText?: string;
   readonly chatLane?: ChatLane;
   readonly files?: readonly string[];
   readonly importedFileNames?: readonly string[];
@@ -347,6 +351,7 @@ export interface ConsoleTransport {
   archiveDepartment?(departmentId: DepartmentId, expectedRev: number): Promise<{ readonly department: DepartmentView; readonly projection: ConsoleProjection }>;
   updateAllowedModels?(models: readonly ModelRef[], expectedRulesEpoch: number): Promise<ConsoleProjection>;
   submitMessage?(message: MessageInput): Promise<{ readonly projection: ConsoleProjection; readonly receipt: InboxMessage }>;
+  submitMessageFast?(message: MessageInput): Promise<{ readonly projection: ConsoleProjection; readonly receipt: InboxMessage }>;
   dispatch(command: CompanyCommand): Promise<ConsoleProjection>;
   missionTree?(missionId: MissionId): Promise<MissionTree | null>;
   eventsAfter?(cursor: number, waitMs?: number): Promise<EventPage>;
