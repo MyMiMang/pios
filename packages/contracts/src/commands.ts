@@ -85,6 +85,7 @@ export type RoleCommand = Readonly<
   | { kind: "task.depend"; prerequisite: TaskId; dependent: TaskId }
   | { kind: "task.review"; taskId: TaskId; expectedRev: number; decision: "pass" | "return"; note: string }
   | { kind: "approval.request"; approval: Readonly<{ kind: "question"; action: ApprovalAction }> }
+  | { kind: "task.handoff"; summary: string; done: readonly string[]; tested: readonly string[]; remaining: readonly string[]; nextStep: string }
   | { kind: "task.report"; result: ArtifactId }
   | { kind: "department.view" | "mission.view" | "task.view" }
   | { kind: "skill.read"; name: string; path?: string }

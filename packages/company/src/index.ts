@@ -4,7 +4,7 @@ import { recoverInterrupted } from "./control.ts";
 import { migrate, utcNow } from "./migrations.ts";
 import { services } from "./services.ts";
 
-export type { Disposition } from "./outputs.ts";
+export { MAX_HANDOFFS_PER_REV, type Disposition } from "./outputs.ts";
 export { CompanyError } from "./ledger.ts";
 export { utcNow } from "./migrations.ts";
 

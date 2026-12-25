@@ -3,6 +3,7 @@ import { once } from "node:events";
 import { delimiter, dirname, isAbsolute } from "node:path";
 import { classifyQuotaSignal } from "./failover.ts";
 import { ensure, parse, RuntimeError, type Obj } from "./guard.ts";
+import { isApiContextOverflowText } from "./transport.ts";
 import type { AdapterIO, ModelContext } from "./protocol.ts";
 import { withCliEgress } from "./cli-egress.ts";
 import { drainTransport, type McpAccess } from "./mcp.ts";
@@ -101,7 +102,7 @@ export function rpcClient(child: ChildProcessWithoutNullStreams, io: Pick<Adapte
       const row = await next();
       if (row.method === undefined && row.id === id) {
         const acp = method.startsWith("session/") || params.protocolVersion === 1;
-        if (row.error && acp && isCliContextTooLong(row.error)) throw new RuntimeError("context_too_long");
+        if (row.error && isCliContextTooLong(row.error)) throw new RuntimeError("context_too_long");
         if (row.error && requiresLogin(row.error, acp)) throw new RuntimeError("login_required", "login_required");
         if (row.error) throw classifyQuotaSignal(row.error, row) ?? new RuntimeError("cli_request_rejected", "unavailable");
         ensure(row.result !== undefined, "cli_request_rejected", "unavailable");
@@ -116,10 +117,14 @@ export function rpcClient(child: ChildProcessWithoutNullStreams, io: Pick<Adapte
 export type CliClient = ReturnType<typeof rpcClient>;
 
 export function isCliContextTooLong(error: unknown, depth = 0): boolean {
-  if (typeof error === "string") return /\b(?:context[ _-]+(?:too[ _-]+long|length[ _-]+exceeded|window[ _-]+(?:is[ _-]+)?(?:full|exceeded))|(?:input|prompt)[ _-]+(?:is[ _-]+)?too[ _-]+long)\b/i.test(error.slice(0, 1024));
-  if (depth >= 2 || !error || typeof error !== "object") return false;
+  if (typeof error === "string") return isApiContextOverflowText(error) ||
+    /\b(?:context[ _-]+(?:too[ _-]+long|length[ _-]+exceeded|window[ _-]+(?:is[ _-]+)?(?:full|exceeded))|contextWindowExceeded|(?:input|prompt)[ _-]+(?:is[ _-]+)?too[ _-]+long)\b/i.test(error.slice(0, 8192));
+  if (depth >= 3 || !error || typeof error !== "object") return false;
   const row = error as Obj;
-  return [row.code, row.reason, row.type, row.message, row.data, row.error].some(value => isCliContextTooLong(value, depth + 1));
+  if (Object.hasOwn(row, "contextWindowExceeded")) return true;
+  const details = Array.isArray(error) ? error.slice(0, 16)
+    : [row.code, row.reason, row.type, row.message, row.data, row.error, row.codexErrorInfo];
+  return details.some(value => isCliContextTooLong(value, depth + 1));
 }
 
 /** Never pass through CLI diagnostics (they can contain account data or an authorization URL). */
