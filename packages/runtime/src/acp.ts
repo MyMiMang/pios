@@ -277,7 +277,8 @@ export async function runAcp(ctx: ModelContext, io: AdapterIO, launch: Launch, a
             resumed = true;
           } catch (error) {
             ctx.abortSignal.throwIfAborted();
-            if (error instanceof RuntimeError && error.reason === "context_too_long") throw error;
+            if (error instanceof RuntimeError && ["context_too_long", "quota_exhausted", "account_ineligible",
+              "login_required", "rate_limited"].includes(error.reason)) throw error;
             io.assertLive();
           }
         }
@@ -305,7 +306,7 @@ export async function runAcp(ctx: ModelContext, io: AdapterIO, launch: Launch, a
       let final: Obj = {};
       for (;;) {
         for (let attempt = 0; attempt <= MAX_RECOVERY_TURNS; attempt++) {
-          let emittedText = false, flushedText = !native, pendingBanner = "";
+          let emittedText = false, flushedText = false, pendingBanner = "";
           let rejectedBuiltin = false;
           let lastRejectedName = "";
           const emitText = (value: string) => {
@@ -356,7 +357,8 @@ export async function runAcp(ctx: ModelContext, io: AdapterIO, launch: Launch, a
               io.liveUsage?.(counts);
             }
           }));
-          const reported = classifyCliError(final.error, final);
+          const reported = classifyCliError(final.error ?? final.stopReason, final) ??
+            (typeof final.message === "string" ? classifyInlineCliError(final.message) : null);
           if (reported) throw reported;
           if (!flushedText && pendingBanner && !io.terminal()) {
             if (isCliContextTooLong(pendingBanner)) throw new RuntimeError("context_too_long");

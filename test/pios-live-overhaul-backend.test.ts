@@ -99,7 +99,7 @@ createInterface({ input: process.stdin }).on('line', async line => {
 test("ACP resume keeps eager MCP metadata, recovers rejected builtins after a prefix, and retries stale sessions once", async t => {
   let mode = "normal", closeRuntime = () => {};
   t.after(() => closeRuntime());
-  const h = environment(t, { program: () => ({ file: process.execPath, args: ["-e", acpProgram, mode] }) });
+  const h = environment(t, { signedInCli: true, program: () => ({ file: process.execPath, args: ["-e", acpProgram, mode] }) });
   closeRuntime = () => h.runtime.close();
   await configure(h.runtime, { id: "loop", kind: "antigravity", models: [model("chat", {
     requiresIsolatedHome: true, nativeExecution: true, history: "retained",
@@ -157,7 +157,7 @@ test("ACP resume keeps eager MCP metadata, recovers rejected builtins after a pr
 test("Antigravity separates initial, per-result and cumulative budgets", async t => {
   let closeRuntime = () => {};
   t.after(() => closeRuntime());
-  const h = environment(t, { program: () => ({ file: process.execPath, args: ["-e", acpProgram, "budget"] }) });
+  const h = environment(t, { signedInCli: true, program: () => ({ file: process.execPath, args: ["-e", acpProgram, "budget"] }) });
   closeRuntime = () => h.runtime.close();
   await configure(h.runtime, { id: "loop", kind: "antigravity", models: [model("chat", {
     requiresIsolatedHome: true, nativeExecution: true, history: "retained",
@@ -396,7 +396,7 @@ async function orchestratedCli(t: TestContext, mode: string) {
   let closeRuntime = () => {};
   t.after(() => closeRuntime());
   let marker = "";
-  const { store, runtime, f, writer } = environment(t, { program: () => ({ file: process.execPath, args: ["-e", acpProgram, mode, marker] }) });
+  const { store, runtime, f, writer } = environment(t, { signedInCli: true, program: () => ({ file: process.execPath, args: ["-e", acpProgram, mode, marker] }) });
   marker = join(f.testBase, "prompt-count");
   await configure(runtime, { id: "loop", kind: "antigravity", models: [model("chat", { nativeExecution: true, requiresIsolatedHome: true })] });
   store.initializeCompany(setup);

@@ -103,7 +103,7 @@ async function register(runtime: Runtime, definition: ChannelDefinition, ids: st
   }
 }
 async function cli(t: TestContext, kind: CliChannelKind, modes: Record<string, string>) {
-  const h = environment(t);
+  const h = environment(t, { signedInCli: true });
   const trace = join(h.f.testBase, "calls");
   const plan: Json = {};
   const runtime = createRuntime(h.store.instanceId, {
@@ -121,7 +121,7 @@ async function cli(t: TestContext, kind: CliChannelKind, modes: Record<string, s
 for (const [kind, mode, reason] of [
   ["codex", "codex", quota], ["codex", "rate", rate], ["codex", "rpc", rate], ["antigravity", "grpc", quota],
   ["antigravity", "acp", rate], ["opencode", "acp", rate], ["claude-code", "claude", rate],
-] as const) test(kind + " " + mode + "：私有档案切换、独立工作目录、冻结回执、通知与成功晋升", async t => {
+] as const) test(kind + " " + mode + "：私有档案切换、独立工作目录、冻结回执、一次通知、临时接管不改配置", async t => {
   const { runtime, ask, host, calls, store, files } = await cli(t, kind, { a: mode, b: "ok" });
   try {
     const before = runtime.view(), now = Date.now();
@@ -131,11 +131,11 @@ for (const [kind, mode, reason] of [
     assert(a.cooldownUntil && a.cooldownUntil >= now + 34000 && a.cooldownUntil <= Date.now() + 34000);
     assert.equal(route.accountScope, b.profileRef);
     assert.equal(route.accountGeneration, entry(before, "a").generation);
-    assert.equal(view.revision, before.revision + 1);
-    assert.equal(b.generation, route.accountGeneration + 1);
+    assert.equal(view.revision, before.revision);
+    assert.equal(b.generation, route.accountGeneration);
     assert(b.active && !a.active);
     const notifications = host.streamAfter(0).frames.filter(f => f.kind === "runtime.changed");
-    assert.equal(notifications.length, 2);
+    assert.equal(notifications.length, 1);
     for (const f of notifications) assert.deepEqual(f, { seq: f.seq, kind: "runtime.changed", channel,
       runId: null, attempt: 0, missionId: null, messageId: null, text: "" });
     success(await ask(), "b", []);
@@ -293,7 +293,7 @@ test("员工绑定先排空再切号，第二个独立目录能执行已授权�
   assert.equal(requests, 3);
 });
 
-test("自动切换关闭：只用首选；调整顺序后从当前账号环绕，校验排列并跨重开保留", async t => {
+test("自动切换关闭：只用首选；调整顺序后尊重新首选，校验排列并跨重开保留", async t => {
   const { runtime, host, ask, seen, policy, files, store, def } = await http(t,
     (id, res) => id === "a" ? reject(res) : chatReply(res, "ok"), ["a", "b", "c"]);
   try {
@@ -307,16 +307,18 @@ test("自动切换关闭：只用首选；调整顺序后从当前账号环绕�
     assert(!off.failover.loop);
     assert.deepEqual(off.accounts.map(a => a.id), ["c", "b", "a", "x", "y"]);
     assert.deepEqual(createAccounts(store.instanceId, files).view(), off);
+    success(await ask(), "c", []);
+    await policy(false, ["a", "c", "b"]);
     failed(await ask(), quota);
     failed(await ask(), quota);
-    assert.deepEqual(seen, ["a", "a"]);
+    assert.deepEqual(seen, ["c", "a"]);
     assert.equal(entry(runtime.view(), "a").cooldownReason, quota);
     await policy(true);
     await runtime.change({ kind: "account.select", channel, accountId: "a", drain: "wait",
       expectedRevision: runtime.view().revision });
     assert.equal(entry(runtime.view(), "a").cooldownUntil, null);
     success(await ask(), "c");
-    assert.deepEqual(seen, ["a", "a", "a", "c"]);
+    assert.deepEqual(seen, ["c", "a", "a", "c"]);
     assert(runtime.view().accounts.some(a => a.channel === "other" && a.id === "x" && a.active));
   } finally { await host.close(); }
 });
@@ -358,7 +360,7 @@ test("每条消息至多 16 个账号；认证失效不标冷却，混合失败�
   } finally { await host.close(); }
 });
 
-test("两轮并发：A 正常回调不被 B 成功承接打断；空闲后才晋升，租约代次不漂移", async t => {
+test("两轮并发：A 正常回调不被 B 成功承接打断；B 立即接管，租约代次不漂移", async t => {
   let held: ServerResponse | undefined;
   const { runtime, host, store, post, ask, seen } = await http(t, (id, res) => {
     if (!held) { held = res; return; }
@@ -372,7 +374,7 @@ test("两轮并发：A 正常回调不被 B 成功承接打断；空闲后才晋
     await until(() => store.getMessageResult(second.id).outputs.length > 0);
     success(store.getMessageResult(second.id));
     assert.equal(runtime.view().revision, initial.revision);
-    assert(entry(runtime.view(), "a").active);
+    assert(entry(runtime.view(), "b").active);
     assert.equal(first(store.getMessageResult(firstMessage.id).runs).state, "running");
     chatReply(held!, "正常结束");
     await host.whenIdle();
@@ -471,7 +473,7 @@ test("按不可变作用域冷却：到期自动隐藏，删后重建不继承�
 });
 
 test("手动切号和维护期间不准入、不自动晋升；显式选中立刻清除冷却", async t => {
-  const h = environment(t);
+  const h = environment(t, { signedInCli: true });
   await register(h.runtime, { id: channel, kind: "codex", models: [model("chat", { requiresIsolatedHome: true })] }, ["a", "b"]);
   const pool = createAccounts(h.store.instanceId, h.files);
   const a = entry(pool.view(), "a"), b = entry(pool.view(), "b");
@@ -523,7 +525,7 @@ test("真实主台验签：空视图、配置修订、错误字段、清除通�
     await poll(async () => ok(await call({ kind: "message.result", messageId })).outputs[0]);
     const v = ok(await call({ kind: "runtime.view" }));
     assert.equal(entry(v, "a").cooldownReason, quota);
-    assert.equal(v.revision, 5);
+    assert.equal(v.revision, 4);
     const cursor = ok(await call({ kind: "stream.after", cursor: 0 })).nextCursor;
     const fresh = ok(await call({ ...clear, accountId: "a" }));
     assert.equal(fresh.revision, v.revision);
@@ -536,7 +538,7 @@ test("真实主台验签：空视图、配置修订、错误字段、清除通�
   try {
     const reload = commandClient(second.bootstrap);
     success(ok(await reload({ kind: "message.result", messageId: message.id })));
-    assert(entry(ok(await reload({ kind: "runtime.view" })), "b").active);
+    assert(entry(ok(await reload({ kind: "runtime.view" })), "a").active);
   } finally { await second.close(); }
 });
 

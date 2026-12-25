@@ -10,7 +10,7 @@ import { createRuntime } from "@pios/runtime";
 import { withBridge } from "../packages/runtime/src/mcp.ts";
 import { profile } from "./company-support.ts";
 import { quote } from "./runtime-cli-fixtures.ts";
-import { array, obj } from "./runtime-support.ts";
+import { signedInCli, array, obj } from "./runtime-support.ts";
 import { fixture } from "./support.ts";
 
 test("MCP 桥接：放行所有合法 JSON-RPC notifications/* 返回 202，非通知缺 id 仍严格 400，且并发 tools/call 自动串行防 busy 误拒", async () => {
@@ -289,7 +289,7 @@ rl.on("line", async line => {
   const fakeBin = join(managedDir, "agy");
   writeFileSync(fakeBin, "#!/bin/sh\nexec " + [process.execPath, cliScript].map(quote).join(" ") + ' "$@"\n', { mode: 0o755 });
 
-  const rt = createRuntime(store.instanceId, runtimeFiles(writer));
+  const rt = createRuntime(store.instanceId, signedInCli(runtimeFiles(writer)));
   await rt.change({
     kind: "channel.put", expectedRevision: 0,
     channel: {
@@ -518,7 +518,7 @@ rl.on("line", async line => {
   const fakeBin = join(managedDir, "agy");
   writeFileSync(fakeBin, "#!/bin/sh\nexec " + [process.execPath, cliScript].map(quote).join(" ") + ' "$@"\n', { mode: 0o755 });
 
-  const rt = createRuntime(store.instanceId, runtimeFiles(writer));
+  const rt = createRuntime(store.instanceId, signedInCli(runtimeFiles(writer)));
   await rt.change({
     kind: "channel.put", expectedRevision: 0,
     channel: {

@@ -24,7 +24,7 @@ const channel = (kind: ChannelKind): ChannelDefinition => ({ id: "loop", kind, m
   }),
 ] });
 const cli = (t: TestContext, scenario = "normal", timeout = 4000) => environment(t, {
-  program: kind => ({ file: process.execPath, args: [join(repo, "test", "fixtures", "model-cli.mjs"), kind, scenario] }),
+  signedInCli: true, program: kind => ({ file: process.execPath, args: [join(repo, "test", "fixtures", "model-cli.mjs"), kind, scenario] }),
   timeout,
 });
 
@@ -255,7 +255,7 @@ test("本机代理策略：受限子进程只能连临时工具桥与指定出�
     socket.on("end", () => socket.destroy());
     socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
   });
-  const h = environment(t, { program: kind => ({ file: process.execPath, args: [
+  const h = environment(t, { signedInCli: true, program: kind => ({ file: process.execPath, args: [
     join(repo, "test", "fixtures", "model-cli.mjs"), kind, "pinned:" + new URL(direct.url).port,
   ], localPortsOnly }), timeout: 4000 });
   await h.runtime.change({ kind: "proxy.put", expectedRevision: 0, proxy: { id: "fixed", url: proxy.url } });

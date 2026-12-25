@@ -75,7 +75,7 @@ async function lab(t: TestContext, mode: "handoff" | "overflow" | "cap" | "api")
   let close = async () => {};
   t.after(() => close());
   let log = "", apiTurns = 0;
-  const h = environment(t, mode === "api" ? {} : { program: () => ({ file: process.execPath,
+  const h = environment(t, mode === "api" ? {} : { signedInCli: true, program: () => ({ file: process.execPath,
     args: ["-e", cli, mode, log, JSON.stringify(q), old, raw, JSON.stringify(final)] }) });
   const { store, runtime, writer, f } = h;
   const base = realpathSync(f.testBase), repository = join(base, "project");

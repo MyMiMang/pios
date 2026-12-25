@@ -110,7 +110,7 @@ const increment = JSON.stringify({ request: "当前问题", importedFiles: ["新
 type Mode = "normal" | "reject" | "unsupported" | "after-text";
 async function setup(t: TestContext, kind: CliChannelKind) {
   let mode: Mode = "normal";
-  const h = environment(t, { program: () => ({ file: process.execPath, args: ["-e", mock, kind, mode] }) });
+  const h = environment(t, { signedInCli: true, program: () => ({ file: process.execPath, args: ["-e", mock, kind, mode] }) });
   const models = ["chat", "other"].map(id => model(id, { requiresIsolatedHome: true, nativeExecution: kind === "codex" }));
   await configure(h.runtime, { kind, id: "loop", models });
   const pick = selection();

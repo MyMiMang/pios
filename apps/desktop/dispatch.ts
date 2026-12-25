@@ -139,7 +139,7 @@ export function attemptFailover(runtime: Runtime, r: Run, needsTools: boolean,
           reason === "account_ineligible" ? reason : "login_required");
       } else if (limited || transient) {
         const cooldown = reason === "quota_exhausted" || reason === "rate_limited" ? reason : "upstream_unavailable";
-        runtime.markCooldown(provider, route.accountScope, cooldown, error.retryAfterMs);
+        runtime.markCooldown(provider, route.accountScope, cooldown, error.retryAfterMs, route.accountGeneration);
       }
       if (limited || transient) {
         if (!lastFailure || failureRank(lastFailure.reason) < failureRank(reason)) lastFailure = error;

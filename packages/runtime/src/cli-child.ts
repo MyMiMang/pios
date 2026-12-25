@@ -103,8 +103,13 @@ export function rpcClient(child: ChildProcessWithoutNullStreams, io: Pick<Adapte
       if (row.method === undefined && row.id === id) {
         const acp = method.startsWith("session/") || params.protocolVersion === 1;
         if (row.error && isCliContextTooLong(row.error)) throw new RuntimeError("context_too_long");
-        if (row.error && requiresLogin(row.error, acp)) throw new RuntimeError("login_required", "login_required");
-        if (row.error) throw classifyCliError(row.error, row) ?? new RuntimeError("cli_request_rejected", "unavailable");
+        if (row.error) {
+          // Some ACP servers use -32000 for every provider error, not just authentication.
+          const provider = classifyCliError(row.error, row);
+          if (provider) throw provider;
+          if (requiresLogin(row.error, acp)) throw new RuntimeError("login_required", "login_required");
+          throw new RuntimeError("cli_request_rejected", "unavailable");
+        }
         ensure(row.result !== undefined, "cli_request_rejected", "unavailable");
         return row.result;
       }

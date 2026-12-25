@@ -406,7 +406,7 @@ test("精确取消登录：杀灭隐藏后代、拒绝串号取消、并发探�
 });
 
 test("已有真实尝试租约未释放前，换程序、探测或退出都不得碰该账号；关机释放登录维护锁", async t => {
-  const h = environment(t);
+  const h = environment(t, { signedInCli: true });
   const { runtime, f } = h;
   const dir = join(f.root, "managed");
   mkdirSync(dir, { mode: 0o700 });

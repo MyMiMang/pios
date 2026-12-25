@@ -20,7 +20,7 @@ import { createPiWorkspaceTools } from "../packages/pi-adapter/src/pi-tools.ts";
 import { createPiWorkspaceConfig } from "../packages/pi-adapter/src/workspace-config.ts";
 import { startHost } from "../apps/desktop/host.ts";
 import { profile } from "./company-support.ts";
-import { api, array, callTool, chatReply, model, obj, ok, selection, server } from "./runtime-support.ts";
+import { signedInCli, api, array, callTool, chatReply, model, obj, ok, selection, server } from "./runtime-support.ts";
 import { fixture } from "./support.ts";
 import { poll } from "./tools-support.ts";
 import { quote } from "./runtime-cli-fixtures.ts";
@@ -154,7 +154,7 @@ rl.on("line", async line => {
   mkdirSync(managedDir, { recursive: true, mode: 0o700 });
   const fakeBin = join(managedDir, "agy");
   writeFileSync(fakeBin, "#!/bin/sh\nexec " + [process.execPath, cliScript].map(quote).join(" ") + ' "$@"\n', { mode: 0o755 });
-  const rt = createRuntime(store.instanceId, runtimeFiles(writer));
+  const rt = createRuntime(store.instanceId, signedInCli(runtimeFiles(writer)));
   await rt.change({
     kind: "channel.put", expectedRevision: 0,
     channel: {

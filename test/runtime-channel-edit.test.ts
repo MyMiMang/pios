@@ -48,11 +48,13 @@ test("渠道及绑定以同一个快照发布：未提交、持久化失败、�
   await assert.rejects(remove(), /save failed/);
   assert.deepEqual(pool.view(), baseline);
   const lease = pool.acquire(selection());
-  await assert.rejects(remove(), { code: "busy", reason: "channel_busy" });
+  await assert.rejects(remove(), /save failed/);
   lease.assertCurrent();
-  lease.release();
   checkSave = () => { assert.equal(pool.inspectRole(selection()).sent.provider, channelId); };
   await remove();
+  assert(lease.signal.aborted);
+  assert.throws(lease.assertCurrent, /stale_account/);
+  lease.release();
   assert.equal(pool.view().channels.length, 0);
   assert.throws(() => pool.inspect(selection()), missing);
   checkSave = () => { assert.throws(() => pool.inspectRole(selection()), missing); };
@@ -222,8 +224,10 @@ test("备用账号也必须换钥或确认；改址清本渠道冷却，保留�
     { ...a, cooldownUntil: null, cooldownReason: null, health: "unchecked", generation: a.generation + 1,
       quota: { state: "unchecked", reason: "尚未探测额度", source: "active_probe", fetchedAt: null, tier: null, groups: [], balance: null } }));
   const pool = createAccounts(store.instanceId, files);
+  assert.equal(pool.inspect(selection()).entry.secret, "backup-key");
+  await pool.change({ kind: "account.select", channel: channelId, accountId: "one", drain: "wait", expectedRevision: saved.revision });
   assert.equal(pool.inspect(selection()).entry.secret, "rotated-key");
-  await pool.change({ kind: "account.select", channel: channelId, accountId: "two", drain: "wait", expectedRevision: saved.revision });
+  await pool.change({ kind: "account.select", channel: channelId, accountId: "two", drain: "wait", expectedRevision: pool.view().revision });
   assert.equal(pool.inspect(selection()).entry.secret, "backup-key");
   const rekeyed = await pool.change({ ...update(initial, pool.view().revision),
     accountUpdates: [key("two", "fresh-two"), key("one", "fresh-one")] });
@@ -305,7 +309,7 @@ test("拒绝跨渠道、CLI、无效目录、重复与陌生账号、非法密�
   const lease = pool.acquire(selection());
   const cmd = { ...update(replacement, 5), confirmEndpointChange: true };
   try {
-    await assert.rejects(pool.change(cmd), { code: "busy", reason: "channel_busy" });
+    await assert.rejects(pool.change(cmd), /simulated failure/);
     lease.assertCurrent();
     assert.equal(lease.signal.aborted, false);
   } finally { lease.release(); }

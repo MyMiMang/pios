@@ -153,9 +153,12 @@ export function runtimeFiles(writer: Writer, mirrors?: MirrorFixtures) {
   }
   const managed = Object.freeze({
     install: programs.install, describe: programs.describe,
-    credentials(scope: string) {
-      // Presence is not authentication. Never read or decode the contents of this file.
-      const path = join(profileRoot("codex", scope), "vendor", "auth.json");
+    credentials(scope: string, kind: CliChannelKind = "codex") {
+      // Check only known private leaves, never read the file or infer login from an empty profile directory.
+      // Antigravity's managed login is attested by its probe/catalog, not generic Gemini configuration.
+      if (kind === "antigravity") return false;
+      const leaf = { codex: "vendor/auth.json", "claude-code": "vendor/.credentials.json", opencode: "data/opencode/auth.json" }[kind];
+      const path = join(profileRoot(kind, scope), leaf);
       verifyChain(path);
       const st = entry(path);
       if (!st) return false;

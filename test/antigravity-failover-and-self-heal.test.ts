@@ -84,7 +84,7 @@ test("只分类首部错误横幅，解析并限幅相对恢复时间", () => {
 
 type CliReply = { chunks: readonly string[]; stopReason?: string; deliver?: ReturnType<typeof file> };
 async function cli(t: TestContext, replies: Record<string, CliReply>) {
-  const h = environment(t), trace = join(h.f.testBase, "failover-calls");
+  const h = environment(t, { signedInCli: true }), trace = join(h.f.testBase, "failover-calls");
   const plan: Record<string, CliReply & { account: string }> = {};
   const runtime = createRuntime(h.store.instanceId, { ...h.files,
     managed: { ...h.files.managed, describe: () => ({ installed: true, availableVersion: null, version: null }) },
@@ -105,7 +105,7 @@ async function cli(t: TestContext, replies: Record<string, CliReply>) {
 const normalChunks = ["\n", "正常答复 / Normal output: quota", " or 429 示例；⚠ 仅作说明。"] as const;
 for (const [name, banner, reason, span, stopReason] of [
   ["额度用尽", quotaBanner, "quota_exhausted", 899_000, "end_turn"],
-  ["账号资格", "\n⚠ Eligibility check failed. Verify your account.\n", "quota_exhausted", 21_600_000, "end_turn"],
+  ["账号资格", "\n⚠ Eligibility check failed. Verify your account.\n", "account_ineligible", 0, "end_turn"],
   ["限流", "⚠️ HTTP 429: Too many requests. Try again in 1m30s.", "rate_limited", 90_000, "cancelled"],
   ["瞬时故障", "Error: HTTP 503 upstream service unavailable", "upstream_unavailable", 60_000, "end_turn"],
 ] as const) test(`ACP ${name}横幅不外泄；按顺位切到同模型，正常回复仍逐块输出`, async t => {
@@ -126,8 +126,14 @@ for (const [name, banner, reason, span, stopReason] of [
     const deltas = host.streamAfter(0).frames.filter(f => f.kind === "delta" && f.messageId === msg.id).map(f => f.text);
     assert.deepEqual(deltas, [normalChunks[0] + normalChunks[1], normalChunks[2]]);
     const cooled = runtime.view().accounts.find(a => a.id === "a")!;
-    assert.equal(cooled.cooldownReason, reason);
-    assert(cooled.cooldownUntil && cooled.cooldownUntil >= now + span && cooled.cooldownUntil <= Date.now() + span);
+    if (reason === "account_ineligible") {
+      assert.equal(cooled.quota.state, "probe_failed");
+      assert.equal(cooled.configured, false);
+      assert.equal(cooled.cooldownReason, null);
+    } else {
+      assert.equal(cooled.cooldownReason, reason);
+      assert(cooled.cooldownUntil && cooled.cooldownUntil >= now + span && cooled.cooldownUntil <= Date.now() + span);
+    }
   } finally { await host.close(); }
 });
 
