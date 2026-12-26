@@ -56,6 +56,7 @@ pub struct Identity {
 
 impl Identity {
     pub(crate) fn instance_id(&self) -> &str { &self.instance_id }
+    pub(crate) fn boot_id(&self) -> &str { &self.boot_id }
 
     pub(crate) fn replaces(&self, previous: &Self) -> bool {
         self.instance_id == previous.instance_id && self.boot_id != previous.boot_id
@@ -222,6 +223,7 @@ impl Bootstrap {
 
 #[path = "business.rs"]
 mod business;
+pub(crate) use business::is_voice_mode;
 pub(crate) use business::{CommandFailure, WITNESS_BIND};
 
 #[cfg(test)]

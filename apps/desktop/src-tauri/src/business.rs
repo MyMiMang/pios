@@ -10,8 +10,14 @@ const DEFAULT_INPUT_LIMIT: usize = 2_097_152;
 // and bounded video frame replies without permitting an unbounded read.
 const RESULT_LIMIT: u64 = 32 * 1024 * 1024;
 
+pub(crate) fn is_voice_mode(kind: &str) -> bool {
+    matches!(kind, "voice.mode.start" | "voice.mode.keepalive" | "voice.mode.capture"
+        | "voice.mode.transcribe" | "voice.mode.submit" | "voice.mode.stop" | "voice.mode.status")
+}
+
 fn requires_verification(kind: &str) -> bool {
-    kind.starts_with("desktop.")
+    is_voice_mode(kind)
+        || kind.starts_with("desktop.")
         || kind.starts_with("permissions.")
         || kind.starts_with("memory.hindsight.")
         || matches!(kind,
@@ -39,12 +45,17 @@ fn input_limit(kind: &str) -> usize {
         "import.upload.chunk" => 8 * 1024 * 1024, // 4 MiB chunk plus Base64 and JSON overhead.
         "desktop.files.push" => 18 * 1024 * 1024,
         "voice.transcribe" => 18 * 1024 * 1024,
+        "voice.mode.transcribe" => 6 * 1024 * 1024,
         "skills.import.bundle" | "skills.import.zip" => 16 * 1024 * 1024,
         _ => DEFAULT_INPUT_LIMIT,
     }
 }
 
 fn command_timeout(kind: &str) -> Duration {
+    if is_voice_mode(kind) {
+        return if kind == "voice.mode.transcribe" { Duration::from_secs(10) }
+            else { Duration::from_millis(500) };
+    }
     let limit = match kind {
         "import.put" | "import.upload.commit" | "import.batch_normalize" | "import.video_frames" => 120,
         "import.upload.begin" | "import.upload.chunk" | "import.read_chunk" => 45,
@@ -142,18 +153,22 @@ impl Bootstrap {
     }
 
     fn exchange(&self, command: &Value, deadline: Option<Instant>, before_send: impl FnOnce() -> Result<()>) -> Result<Value> {
+        let kind = command.get("kind").and_then(Value::as_str).ok_or("bad_request")?;
+        let deadline = if is_voice_mode(kind) {
+            let at = Instant::now() + command_timeout(kind);
+            Some(deadline.map_or(at, |earlier| earlier.min(at)))
+        } else { deadline };
         let within = |max: Duration| {
             let timeout = deadline.map_or(max, |at| max.min(at.saturating_duration_since(Instant::now())));
             if timeout.is_zero() { Err(UNAVAILABLE) } else { Ok(timeout) }
         };
         let p = product();
         self.validate(&p)?;
-        let kind = command.get("kind").and_then(Value::as_str).ok_or("bad_request")?;
+        let body = serde_json::to_vec(command).map_err(|_| "bad_request")?;
+        if body.len() > input_limit(kind) { return Err("bad_request"); }
         if requires_verification(kind) {
             self.verify_with_timeout(within(Duration::from_secs(3))?)?;
         }
-        let body = serde_json::to_vec(command).map_err(|_| "bad_request")?;
-        if body.len() > input_limit(kind) { return Err("bad_request"); }
         let origin = if cfg!(windows) { &p.windows_origin } else { &p.desktop_origin };
         let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| UNAVAILABLE)?.as_millis().to_string();
         let (_, nonce) = p.hello()?;
@@ -186,7 +201,9 @@ impl Bootstrap {
         let mut data = Vec::new();
         res.take(RESULT_LIMIT + 1).read_to_end(&mut data).map_err(|_| UNAVAILABLE)?;
         if data.len() as u64 > RESULT_LIMIT { return Err(MISMATCH); }
-        exchange.accept(kind, &data, &proof)
+        let reply = exchange.accept(kind, &data, &proof)?;
+        if is_voice_mode(kind) && deadline.is_some_and(|at| Instant::now() >= at) { return Err(UNAVAILABLE); }
+        Ok(reply)
     }
 }
 
@@ -211,6 +228,29 @@ mod tests {
             assert_eq!(command_timeout(kind), Duration::from_secs(timeout_secs), "{kind}");
             assert_eq!(requires_verification(kind), verify, "{kind}");
         }
+    }
+
+    #[test]
+    fn only_mode_transcribe_gets_the_larger_bounded_envelope_and_deadline() {
+        let boot = super::super::tests::sample();
+        for kind in ["voice.mode.start", "voice.mode.keepalive", "voice.mode.capture",
+                     "voice.mode.transcribe", "voice.mode.submit", "voice.mode.stop", "voice.mode.status"] {
+            let transcribe = kind == "voice.mode.transcribe";
+            let size = if transcribe { 6 * 1024 * 1024 } else { DEFAULT_INPUT_LIMIT };
+            assert_eq!(input_limit(kind), size);
+            assert_eq!(command_timeout(kind).as_millis(), if transcribe { 10_000 } else { 500 });
+            assert!(requires_verification(kind));
+            let mut command = serde_json::json!({"kind":kind,"padding":""});
+            let overhead = serde_json::to_vec(&command).unwrap().len();
+            // Expired by construction: exactly the limit passes size validation but
+            // cannot reach verification or HTTP; one extra byte fails size validation.
+            for (length, expected) in [(size, UNAVAILABLE), (size + 1, "bad_request")] {
+                command["padding"] = "A".repeat(length - overhead).into();
+                assert_eq!(boot.exchange(&command, Some(Instant::now()), || panic!("offline")), Err(expected));
+            }
+        }
+        assert_eq!(input_limit("voice.mode.transcribe.extra"), DEFAULT_INPUT_LIMIT);
+        assert_eq!(input_limit("voice.transcribe"), 18 * 1024 * 1024);
     }
 
     #[test]
