@@ -43,6 +43,7 @@ export interface ChatItem {
   readonly missionId?: MissionId;
   readonly approvalId?: ApprovalId;
   readonly isSystemNotice?: boolean;
+  readonly proactiveKind?: "reminder" | "ack";
   readonly isCompletionReceipt?: boolean;
   readonly receiptStatusHint?: string;
   readonly supplementMissionId?: MissionId;

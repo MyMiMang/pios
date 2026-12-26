@@ -1,7 +1,9 @@
 import type {
   AssistantVaultEntryInput, AssistantVaultEntryView, EvolutionEffectView, EvolutionReflectResult,
-  ExtChannelInput, ExtChannelSendResult, ExtChannelView, RoutineInput, RoutineRunResult,
-  RoutineView, VoiceConfigPatch, VoiceConfigView, VoiceSpeakResult, VoiceTranscribeResult,
+  ExtChannelInput, ExtChannelSendResult, ExtChannelView, ProactiveCreateInput, ProactiveDeliveryView,
+  ProactiveItemView, ProactiveListFilter, ProactivePolicyPatch, ProactivePolicyView,
+  ProactiveRescheduleInput, RoutineInput, RoutineRunResult, RoutineView, VoiceConfigPatch,
+  VoiceConfigView, VoiceSpeakResult, VoiceTranscribeResult,
 } from "@pios/contracts";
 import type { ConsoleProjection } from "./types.ts";
 
@@ -34,4 +36,12 @@ export interface Phase3Transport {
   putVaultEntry(entry: AssistantVaultEntryInput): Promise<AssistantVaultEntryView>;
   removeVaultEntry(id: string): Promise<Readonly<{ id: string; removed: true }>>;
   testVaultEntry(id: string): Promise<AssistantVaultEntryView>;
+
+  listProactiveItems(filter?: ProactiveListFilter): Promise<readonly ProactiveItemView[]>;
+  createProactiveItem(input: ProactiveCreateInput): Promise<ProactiveItemView>;
+  rescheduleProactiveItem(input: ProactiveRescheduleInput): Promise<ProactiveItemView>;
+  cancelProactiveItem(id: string, expectedRev?: number, reason?: string): Promise<ProactiveItemView>;
+  getProactivePolicy(): Promise<ProactivePolicyView>;
+  setProactivePolicy(expectedRev: number, patch: ProactivePolicyPatch): Promise<ProactivePolicyView>;
+  listProactiveDeliveries(filter?: { itemId?: string; limit?: number }): Promise<readonly ProactiveDeliveryView[]>;
 }
