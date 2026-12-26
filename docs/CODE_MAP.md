@@ -2,7 +2,7 @@
 
 | 校验字段 | 值 |
 | --- | --- |
-| `lastVerifiedCommit` | `81be7f0`（本波派单基线；条目已对照当前子任务工作树，总装组长以合入后的源码提交刷新此头） |
+| `lastVerifiedCommit` | `059e1bf`（已核对后端 `1fd8643` 与前端 `059e1bf` 合入后的源码树） |
 | `lastVerifiedDate` | `2026-12-26` |
 | 维护责任人 | PiOS 架构总管／对应波次组长；专员按图定位并报告失效 |
 
@@ -45,8 +45,8 @@
 
 | 改什么 | 第一落点 | 接着核对 | 代表性回归 |
 | --- | --- | --- | --- |
-| 主对话顶部布局、正在做的活摘要 | `apps/console/src/components/OrcaTopBar.tsx`（全局顶栏）；`apps/console/src/components/ChatView.tsx`（对话区及工作提示接入） | `apps/console/src/components/BackgroundWorkTray.tsx`、`apps/console/src/App.tsx`；确认摘要可消失、动作不在多处重复 | `test/console-orca-workbench-and-settings.test.ts`、`test/console-role-worklog-and-live-progress.test.ts` |
-| 对话流的任务卡片、结项回执 | `apps/console/src/components/ChatMessageList.tsx` | `apps/console/src/components/ChatMissionProgressCard.tsx`、`apps/console/src/components/ChatCards.tsx`、`apps/console/src/api/agent-chat-merge.ts`；展示收敛不删除真实回执 | `test/console-mission-completion-receipt.test.ts`、`test/console-stale-cards-and-retry-errors.test.ts` |
+| 主对话与小组顶部单行“正在干的活”摘要 | `apps/console/src/components/ActiveWorkSummaryBar.tsx`、`apps/console/src/components/ChatView.tsx`、`apps/console/src/components/DepartmentMissionBanner.tsx`、`apps/console/src/styles/active-work-summary.css` | `apps/console/src/api/work-tray-format.ts`、`apps/console/src/components/OrcaTopBar.tsx`、`apps/console/src/App.tsx`；无活跃任务时零占位（`0px`），多条任务默认单行可展开、动作不在多处重复 | `test/console-top-summary-and-compact-receipt.test.ts`、`test/console-orca-workbench-and-settings.test.ts`、`test/console-role-worklog-and-live-progress.test.ts` |
+| 对话流的紧凑结项回执与去重复 | `apps/console/src/components/ChatMessageList.tsx`、`apps/console/src/components/ChatCards.tsx`、`apps/console/src/api/completion-receipt-format.ts` | `apps/console/src/api/agent-chat-merge.ts`、`apps/console/src/styles/phase2.css`；四要素紧凑回执默认折叠核验原文，移除消息流重复大号项目状态卡，保留审批/未核实卡，历史与操控归右侧现场 | `test/console-top-summary-and-compact-receipt.test.ts`、`test/console-mission-completion-receipt.test.ts`、`test/console-stale-cards-and-retry-errors.test.ts` |
 | 右侧工作台、现场、历史与操控 | `apps/console/src/components/OrcaInspector.tsx`、`apps/console/src/components/StageSceneTab.tsx` | `apps/console/src/components/OrcaStageBar.tsx`、`apps/console/src/components/ClosedCardsHistoryDisclosure.tsx`、`apps/console/src/components/StagePanel.tsx` | `test/console-unified-three-column-stage.test.ts` |
 | 同岗 CLI 并行、续聊或交棒 | `apps/desktop/orchestrator.ts`、`apps/desktop/prompt-layout.ts` | `packages/runtime/src/cli-session-pool.ts`、`packages/runtime/src/session.ts`、`apps/desktop/context-handoff.ts` | `test/same-role-parallel-and-cache-key.test.ts`、`test/phase2c-cli-session-reuse.test.ts`、`test/context-handoff.test.ts` |
 | 直连请求前缀缓存和回放界限 | `apps/desktop/prompt-layout.ts`、`packages/runtime/src/api-request.ts` | `packages/pi-adapter/src/dialog-prefix.ts`（对话回放与项目路由域不是一件事） | `test/same-role-parallel-and-cache-key.test.ts`、`test/phase2b-prompt-cache-and-efficiency.test.ts` |
@@ -131,11 +131,11 @@
 | --- | --- | --- |
 | 应用组合与右栏开合 | `apps/console/src/App.tsx`、`apps/console/src/state/useOrcaWorkbenchLayout.ts` | 组装顶栏、主区、右栏，管理工作台布局。 |
 | 宿主对话投影和消息合流 | `apps/console/src/api/host-projection-chat.ts`、`apps/console/src/api/agent-chat-merge.ts` | 正式消息、运行回显和结项回执去重；不要把回执认作用户消息。 |
-| 主对话容器与输入 | `apps/console/src/components/ChatView.tsx`、`apps/console/src/components/ChatComposer.tsx` | 展示区/输入区职责分开；动作和历史归属先定再改 JSX。 |
-| 实时消息与业务卡片 | `apps/console/src/components/ChatMessageList.tsx`、`apps/console/src/components/ChatCards.tsx` | 回执留消息时间线，不能变成反复占位的致顶状态。 |
+| 主对话容器、单行摘要与输入 | `apps/console/src/components/ChatView.tsx`、`apps/console/src/components/ActiveWorkSummaryBar.tsx`、`apps/console/src/components/DepartmentMissionBanner.tsx`、`apps/console/src/components/ChatComposer.tsx` | 展示区/摘要条/输入区职责分开；无活跃项自动退场零占位，动作与历史归右栏现场。 |
+| 实时消息与紧凑回执卡片 | `apps/console/src/components/ChatMessageList.tsx`、`apps/console/src/components/ChatCards.tsx`、`apps/console/src/api/completion-receipt-format.ts` | 结项回执以单层四要素紧凑卡留时间线并默认折叠原文，移除重复项目状态卡，保留审批/未核实卡。 |
 | 工作台布局、待办与现场 | `apps/console/src/components/OrcaInspector.tsx`、`apps/console/src/components/OwnerPendingPanel.tsx`、`apps/console/src/components/StageSceneTab.tsx` | 审批、待处理信息与完成历史渐进披露；核对每个入口实际挂载位置。 |
 | 工作台标签、卡片状态 | `apps/console/src/components/OrcaStageBar.tsx`、`apps/console/src/api/stage-tabs.ts`、`apps/console/src/state/useStageCards.ts` | 固定入口与新开的工作台视图分开；订阅投影不代替持久状态。 |
-| 风格与布局 | `apps/console/src/styles/tokens.css`、`apps/console/src/styles/orca-shell.css`、`apps/console/src/styles/orca-stage.css`、`apps/console/src/styles/stage-panel.css` | 设计规范见 `docs/DESIGN_LANGUAGE.md`：单层容器、零布局重排动画、主包预算和渐进披露。 |
+| 风格与布局 | `apps/console/src/styles/tokens.css`、`apps/console/src/styles/orca-shell.css`、`apps/console/src/styles/orca-stage.css`、`apps/console/src/styles/stage-panel.css`、`apps/console/src/styles/active-work-summary.css` | 设计规范见 `docs/DESIGN_LANGUAGE.md`：单层容器、零布局重排动画、主包预算和渐进披露。 |
 
 验收不要只截一张静态图：分别验证进行中、完成/取消/失败、恢复和历史打开，覆盖回执去重与审批仍可操作。
 已有回归见 `test/console-phase4-sync-and-workbench.test.ts`、`test/console-supervision-workspace-ux.test.ts`；回执与三栏专测见速查表。
