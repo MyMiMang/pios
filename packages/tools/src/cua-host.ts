@@ -147,7 +147,7 @@ export function createManagedHostControl(writer: Writer, enabled: () => boolean 
       }));
     },
     input(action: InputAction, expected: string, signal: AbortSignal) {
-      const parsed = parseInput({ ...action });
+      const parsed = parseInput({ ...action }, { allowScroll: true });
       return use(signal, false, expected, async (conn, view, current) => {
         await sendInput(conn, view, parsed, current);
         // A write can invalidate both the element layout and the active window.

@@ -1,3 +1,4 @@
+import type { VoiceModeFrame } from "./voice-control-mode.ts";
 import type { CoordinationCommand, CoordinationReplies, WorkFrame } from "./coordination.ts";
 import { PRODUCT_MANIFEST } from "./product.ts";
 import type { HindsightCommand, HindsightReplies, LearningCommand, LearningReplies } from "./learning.ts";
@@ -208,7 +209,7 @@ export type HostActionFrame = Readonly<{
   seq: number; kind: "host.action"; runId: RunId; attempt: number; missionId: MissionId | null;
   messageId: MessageId | null; callId: string; phase: "started" | "ended"; text: "";
 }>;
-export type StreamFrame = HostActionFrame | RunFrame | ToolTraceFrame | WorkFrame | StageCardFrame | Readonly<{
+export type StreamFrame = VoiceModeFrame | HostActionFrame | RunFrame | ToolTraceFrame | WorkFrame | StageCardFrame | Readonly<{
   seq: number; kind: "runtime.changed"; channel: string;
   runId: null; attempt: 0; missionId: null; messageId: null; text: "";
 }> | Readonly<{

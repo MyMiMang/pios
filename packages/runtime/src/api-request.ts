@@ -115,13 +115,13 @@ export function requestBody(ctx: ModelContext, io: RequestIO, dialog: readonly O
     body = kind === "openai-responses" ? {
       model, instructions: io.system, store: false, input: dialog, stream, ...priority,
       ...(cacheKey ? { prompt_cache_key: cacheKey } : {}),
-      ...(thinking ? { reasoning: { effort: thinking }, include: ["reasoning.encrypted_content"] } : {}),
+      ...(thinking ? { reasoning: { effort: thinking === "off" ? "none" : thinking }, ...(thinking === "off" ? {} : { include: ["reasoning.encrypted_content"] }) } : {}),
       ...(tools.length ? { tools: tools.map(t => ({ type: "function", ...t })) } : {}),
     } : {
       model, messages: dialog, stream, ...priority,
       ...(cacheKey ? { prompt_cache_key: cacheKey } : {}),
       ...(stream && standardChat ? { stream_options: { include_usage: true } } : {}),
-      ...(thinking ? { reasoning_effort: thinking } : {}),
+      ...(thinking ? { reasoning_effort: thinking === "off" ? "none" : thinking } : {}),
       ...(tools.length ? { tools: tools.map(t => ({ type: "function", function: t })) } : {}),
     };
   }

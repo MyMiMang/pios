@@ -35,6 +35,7 @@ type StoredVoiceConfig = {
   ttsMode: VoiceTtsMode;
   ttsVoice: string;
   sttMode: VoiceSttMode;
+  localLocale: "zh-CN" | "en-US";
   endpoint: string;
   ttsModel: string;
   sttModel: string;
@@ -47,6 +48,7 @@ function defaultConfig(): StoredVoiceConfig {
     ttsMode: process.platform === "darwin" ? "macos_say" : "off",
     ttsVoice: "Tingting",
     sttMode: "off",
+    localLocale: "zh-CN",
     endpoint: "https://api.openai.com/v1",
     ttsModel: "tts-1",
     sttModel: "whisper-1",
@@ -213,7 +215,8 @@ export function createVoiceService(writer: Writer, runtime: Runtime, deps: Voice
       enabled: typeof raw.enabled === "boolean" ? raw.enabled : base.enabled,
       ttsMode: raw.ttsMode === "off" || raw.ttsMode === "macos_say" || raw.ttsMode === "openai_compat" ? raw.ttsMode : base.ttsMode,
       ttsVoice: typeof raw.ttsVoice === "string" && VOICE_NAME_RE.test(raw.ttsVoice) ? raw.ttsVoice : base.ttsVoice,
-      sttMode: raw.sttMode === "off" || raw.sttMode === "openai_compat" ? raw.sttMode : base.sttMode,
+      sttMode: raw.sttMode === "off" || raw.sttMode === "openai_compat" || raw.sttMode === "local_streaming" ? raw.sttMode : base.sttMode,
+      localLocale: raw.localLocale === "en-US" ? "en-US" : base.localLocale,
       endpoint: typeof raw.endpoint === "string" && raw.endpoint.trim() ? raw.endpoint.trim() : base.endpoint,
       ttsModel: typeof raw.ttsModel === "string" && raw.ttsModel.trim() ? raw.ttsModel.trim() : base.ttsModel,
       sttModel: typeof raw.sttModel === "string" && raw.sttModel.trim() ? raw.sttModel.trim() : base.sttModel,
@@ -266,10 +269,14 @@ export function createVoiceService(writer: Writer, runtime: Runtime, deps: Voice
       next.ttsVoice = patch.ttsVoice.trim();
     }
     if (patch.sttMode !== undefined) {
-      if (patch.sttMode !== "off" && patch.sttMode !== "openai_compat") {
+      if (patch.sttMode !== "off" && patch.sttMode !== "openai_compat" && patch.sttMode !== "local_streaming") {
         throw new CompanyError("bad_request", "Invalid sttMode");
       }
       next.sttMode = patch.sttMode;
+    }
+    if (patch.localLocale !== undefined) {
+      if (patch.localLocale !== "zh-CN" && patch.localLocale !== "en-US") throw new CompanyError("bad_request", "Invalid localLocale");
+      next.localLocale = patch.localLocale;
     }
     if (patch.endpoint !== undefined) {
       if (typeof patch.endpoint !== "string" || !patch.endpoint.trim()) {

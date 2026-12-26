@@ -232,11 +232,11 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
         guard, onFrame: (run, callId, phase) => controller?.hostAction(run, callId, phase),
       }, legacyFixture);
 
+    const voice = createVoiceService(writer, runtime);
     const orchestrator = controller = createCompanyOrchestrator(store, runtime, [], kit, learning, piSkills, {
       prompts: piPrompts, sessions: piSessions, workspace: piWorkspace, chatTools, approvals, worktrees: workerWorktrees,
-      missionWorkspaces, vault: assistantVault, repoQueue,
+      missionWorkspaces, vault: assistantVault, repoQueue, voice,
     });
-    const voice = createVoiceService(writer, runtime);
     const extChannels = createExtChannelsService(writer, runtime);
     const proactiveEngine = proactive = createProactiveEngine({ store, runtime, notifyChannel: extChannels.send });
     const routines = routinesService = createRoutines(writer, store, input => orchestrator.submitMessage(input), {
@@ -247,7 +247,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     desktop.onChange(orchestrator.desktopChanged);
     const commandHandler = handle = companyCommands(store, runtime, orchestrator, kit, hindsight, desktop, {
       skills: piSkills, sessions: piSessions, workspace: piWorkspace, missionWorkspaces, desktopPrefs,
-      mcp: piMcp, prompts: piPrompts, approvals, routines, proactiveEngine, voice, extChannels, vault: assistantVault, asyncWork,
+      mcp: piMcp, prompts: piPrompts, approvals, routines, proactiveEngine, voice, ...(orchestrator.voiceMode ? { voiceMode: orchestrator.voiceMode } : {}), extChannels, vault: assistantVault, asyncWork,
       worktrees: workerWorktrees, repoQueue, stageCards, stageSandbox, dialogCache,
     });
     const pending = new Set<Promise<unknown>>();

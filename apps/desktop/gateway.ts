@@ -119,7 +119,7 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
       if (ctx.abortSignal.aborted) stop();
     });
   }
-  const hostTool = toolDispatcher(store, active, check, wait);
+  const hostTool = toolDispatcher(store, active, check, wait, chatTools);
   function end(result: Disposition): ToolReply {
     disposition = result;
     return { terminal: true, value: { accepted: true } };
@@ -487,6 +487,19 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
       canYieldForRunningChildren(tree, run);
   }
 
+  async function voiceHost(name: "pi.host.screen" | "pi.host.input" | "pi.host.app", args: Record<string, unknown>,
+    signal: AbortSignal, generation?: string): Promise<ToolReply> {
+    signal.throwIfAborted(); active.controller.signal.throwIfAborted();
+    checkAttempt(store, run);
+    if (invoking || active.pending.size) throw new CompanyError("busy", "Action in progress");
+    if (disposition || !chatTools || run.target.kind !== "chat" ||
+        !store.getMessage(run.target.messageId).clientId.startsWith("voice-mode:") ||
+        (name !== "pi.host.screen" && !generation)) throw new CompanyError("denied", "Wrong voice step");
+    invoking = true;
+    try { return await chatTools.guardedHost(run, signal, name, args, generation); }
+    finally { invoking = false; }
+  }
+
   function conclude(hasSupplement = false): Disposition {
     if (invoking || active.pending.size) throw new CompanyError("conflict", "Unconfirmed action");
     if (disposition) return disposition;
@@ -497,7 +510,7 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
     if (canYield(hasSupplement)) return { type: "yield" };
     throw new RuntimeError("missing_delivery", "conflict");
   }
-  return { invoke, conclude, isHandoffSettled: () => disposition?.type === "handoff",
+  return { invoke, voiceHost, conclude, isHandoffSettled: () => disposition?.type === "handoff",
     wouldMissDelivery: (hasSupplement = false) => !disposition && run.target.kind !== "chat" && !canYield(hasSupplement),
     pendingUnmerged: () => pendingGit(run.target.kind === "task" ? run.target.taskId : undefined),
     requestedWorkspaceDir: () => requestedMissionWorkspace };

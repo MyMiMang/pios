@@ -1,3 +1,5 @@
+import { streamModelText } from "./model-text-stream.ts";
+export { streamModelText } from "./model-text-stream.ts";
 import { workspaceSession, type ChannelKind, type ModelPick, type ModelRef } from "../../contracts/src/index.ts";
 import { probeApiQuota } from "./api-quota.ts";
 import { quota } from "./quota-cache.ts";
@@ -182,6 +184,7 @@ export function createRuntime(instanceId: string, files: RuntimeFiles, timeoutMs
     hasCandidate: accounts.hasCandidate, autoFailover: accounts.autoFailover, accountCount: accounts.accountCount,
     driverDownload: (proxyId?: string | null, mirror?: string | null) => driverDownloader(accounts.proxyUrl(proxyId), mirror),
     proxyUrl: accounts.proxyUrl, memoryModel: memoryModel(accounts, files, instanceId, implementations),
+    streamModelText: streamModelText(accounts, files, instanceId, options?.directPerform),
     createRunSession: start, view: accounts.view, change: accounts.change, staffingOptions,
     roleCapabilities: accounts.roleCapabilities, switchBarrier: accounts.barrier,
     capabilities: (pick: ModelPick) => accounts.inspect(pick).capabilities,
