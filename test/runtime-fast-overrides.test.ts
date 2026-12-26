@@ -98,7 +98,7 @@ test("modelMetadata 精确区分未上报/空数组与显式否认，catalog 严
 
 test("中转站 openai-compatible：fastOverrides 仅放行已声明模型，真实请求带 service_tier 且如实回执并覆盖 Pi SDK 路径", async t => {
   const seen: Json[] = [];
-  let replyMode: "priority" | "default" | "omit" | "reject400" = "priority";
+  let replyMode: "priority" | "default" | "omit" | "sse-echo" | "reject400" = "priority";
   const { url } = await server(t, (body, res, req) => {
     if (req.method === "GET" && req.url === "/v1/models") {
       res.writeHead(200, { "Content-Type": "application/json" });
@@ -111,9 +111,13 @@ test("中转站 openai-compatible：fastOverrides 仅放行已声明模型，真
       res.end(JSON.stringify({ error: { message: "Unknown parameter: 'service_tier'", param: "service_tier", type: "invalid_request_error" } }));
       return;
     }
-    if (replyMode === "priority") return chatReply(res, "ok-fast", { service_tier: "priority" });
-    if (replyMode === "default") return chatReply(res, "ok-std", { service_tier: "default" });
-    return chatReply(res, "ok-plain");
+    if (replyMode === "sse-echo") return chatReply(res, "ok-sse", { service_tier: "priority" });
+    res.writeHead(200, { "Content-Type": "application/json" });
+    const tier = replyMode === "priority" ? { service_tier: "priority" }
+      : replyMode === "default" ? { service_tier: "default" } : {};
+    res.end(JSON.stringify({
+      model: "gpt-5", ...tier, choices: [{ message: { content: "ok-" + replyMode }, finish_reason: "stop" }],
+    }));
   });
 
   const runDirect = async (withPiAdapter: boolean) => {
@@ -158,8 +162,19 @@ test("中转站 openai-compatible：fastOverrides 仅放行已声明模型，真
     assert.equal(seen.at(-1)?.service_tier, "priority");
     assert.deepEqual(r3.receipt.route.fast, { requested: true, dispatched: true, observed: "unconfirmed" });
 
-    // 4) fast: false -> never sends service_tier
-    const tOff = turn(h, selection({ model: "gpt-5", fast: false }));
+    // 3b) SSE chunk echo of service_tier -> unconfirmed (streaming chunk is not authoritative tier proof)
+    replyMode = "sse-echo";
+    const tSse = turn(h, selection({ model: "gpt-5", fast: true }));
+    const rSse = await tSse.session.execute(tSse.input);
+    assert.equal(seen.at(-1)?.service_tier, "priority");
+    assert.deepEqual(rSse.receipt.route.fast, { requested: true, dispatched: true, observed: "unconfirmed" });
+
+    // 4) fast: false -> never sends service_tier even when model has fastOverrides: true
+    replyMode = "omit";
+    const hOff = environment(t, withPiAdapter ? { runtime: { directPerform: createPiDirectPerform() } } : {});
+    t.after(() => hOff.runtime.close());
+    await configure(hOff.runtime, def);
+    const tOff = turn(hOff, selection({ model: "gpt-5", fast: false }));
     const rOff = await tOff.session.execute(tOff.input);
     assert.equal(seen.at(-1)?.service_tier, undefined);
     assert.deepEqual(rOff.receipt.route.fast, { requested: false, dispatched: false, observed: "unconfirmed" });
