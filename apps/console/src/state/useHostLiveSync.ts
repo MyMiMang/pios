@@ -5,6 +5,9 @@ import type {
 import type { ActiveHostActionsByRun } from "../api/voice-control.ts";
 import { isConsoleApiError } from "../api/ipc-errors.ts";
 import type { ConsoleTransport, StreamDraft } from "../api/types.ts";
+import {
+  emitVoiceModeStreamFrame, emitVoiceModeStreamLost, registerVoiceModeTransport,
+} from "./useVoiceModeFrames.ts";
 
 export type LiveResyncReason = "boot" | "reconnect" | "gap";
 
@@ -197,6 +200,8 @@ export function useHostLiveSync({
   const initializedRef = useRef(initialized);
   initializedRef.current = initialized;
 
+  useEffect(() => registerVoiceModeTransport(transport?.phase3 ?? null), [transport]);
+
   // Durable company event loop: runs only after company initialization.
   useEffect(() => {
     if (!transport || transport.mode !== "host" || !initialized || !transport.eventsAfter) {
@@ -300,6 +305,7 @@ export function useHostLiveSync({
           const bootChanged = Boolean(bootId && page.bootId !== bootId);
           const recoveryReason = classifyStreamRecovery({ bootChanged, reconnected, gap: page.gap });
           if (recoveryReason) {
+            emitVoiceModeStreamLost(recoveryReason);
             drafts.clear();
             flush();
             clearHostActions();
@@ -386,6 +392,10 @@ export function useHostLiveSync({
               stageCardRef.current?.(frame);
               continue;
             }
+            if (frame.kind === "voice.mode") {
+              emitVoiceModeStreamFrame(page.bootId, frame);
+              continue;
+            }
             const draftKind = applyDraftStreamFrame(drafts, frame);
             if (draftKind) {
               touchedDrafts = true;
@@ -440,6 +450,7 @@ export function useHostLiveSync({
         } catch {
           if (cancelled) return;
           disconnected = true;
+          emitVoiceModeStreamLost("disconnected");
           clearHostActions();
           await sleep(900);
         }

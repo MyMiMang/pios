@@ -257,7 +257,7 @@ export function ChatComposer({
   }, [onDirectVoiceSend, onSend]);
   const voice = useVoiceControlController({
     phase3, piSession, currentSegmentId, activeChatRunId, activeHostActions,
-    hasUnsentDraft, hasPendingApproval, hostControlDisabled, latestAssistantReply,
+    hasUnsentDraft, hasAttachments, hasPendingApproval, hostControlDisabled, latestAssistantReply,
     onDirectSend: handleVoiceSend, onAppendDraft: handleVoiceAppendDraft, onShowToast,
     onOpenVoiceSettings, onOpenPermissionsSettings,
   });

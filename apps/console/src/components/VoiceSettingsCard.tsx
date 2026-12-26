@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import type { ProxyProfile, VoiceSttMode, VoiceTtsMode } from "@pios/contracts";
+import type { ProxyProfile, VoiceLocalLocale, VoiceModeSend, VoiceSttMode, VoiceTtsMode } from "@pios/contracts";
 import type { Phase3Actions } from "../state/usePhase3Actions.ts";
+import { useVoiceModePrefs } from "../state/voice-mode-prefs.ts";
 import { CustomProxyPicker } from "./CustomProxyPicker.tsx";
 
 interface VoiceSettingsCardProps {
@@ -12,12 +13,16 @@ const PREVIEW_TEXT = "你好，我是派司，语音朗读已经准备好了。"
 
 export function VoiceSettingsCard({ phase3, proxies }: VoiceSettingsCardProps) {
   const { voiceConfig, refreshVoiceConfig } = phase3;
-  const [ttsVoice, setTtsVoice] = useState("Ting-Ting");
-  const [sttMode, setSttMode] = useState<VoiceSttMode>("off");
-  const [endpoint, setEndpoint] = useState("https://api.openai.com/v1");
-  const [ttsModel, setTtsModel] = useState("tts-1");
-  const [sttModel, setSttModel] = useState("whisper-1");
-  const [proxyId, setProxyId] = useState<string | null>(null);
+  const [voiceModePrefs, updateVoiceModePrefs] = useVoiceModePrefs();
+  const [ttsVoice, setTtsVoice] = useState(() => voiceConfig?.ttsVoice ?? "Ting-Ting");
+  const [sttMode, setSttMode] = useState<VoiceSttMode>(() => voiceConfig?.sttMode ?? "off");
+  const [localLocale, setLocalLocale] = useState<VoiceLocalLocale>(() =>
+    voiceConfig?.localLocale === "en-US" ? "en-US" : "zh-CN",
+  );
+  const [endpoint, setEndpoint] = useState(() => voiceConfig?.endpoint ?? "https://api.openai.com/v1");
+  const [ttsModel, setTtsModel] = useState(() => voiceConfig?.ttsModel ?? "tts-1");
+  const [sttModel, setSttModel] = useState(() => voiceConfig?.sttModel ?? "whisper-1");
+  const [proxyId, setProxyId] = useState<string | null>(() => voiceConfig?.proxyId ?? null);
   const [apiKeyDraft, setApiKeyDraft] = useState("");
   const [formErr, setFormErr] = useState<string | null>(null);
 
@@ -29,6 +34,7 @@ export function VoiceSettingsCard({ phase3, proxies }: VoiceSettingsCardProps) {
     if (!voiceConfig) return;
     setTtsVoice(voiceConfig.ttsVoice);
     setSttMode(voiceConfig.sttMode);
+    setLocalLocale(voiceConfig.localLocale === "en-US" ? "en-US" : "zh-CN");
     setEndpoint(voiceConfig.endpoint);
     setTtsModel(voiceConfig.ttsModel);
     setSttModel(voiceConfig.sttModel);
@@ -72,6 +78,7 @@ export function VoiceSettingsCard({ phase3, proxies }: VoiceSettingsCardProps) {
       {
         ttsVoice: cleanVoice,
         sttMode,
+        localLocale,
         endpoint: cleanEndpoint,
         ttsModel: ttsModel.trim() || "tts-1",
         sttModel: sttModel.trim() || "whisper-1",
@@ -164,6 +171,59 @@ export function VoiceSettingsCard({ phase3, proxies }: VoiceSettingsCardProps) {
         </div>
       </div>
 
+      <div className="set-row">
+        <div>
+          <div className="set-row-name">语音操控方式</div>
+          <div className="set-row-desc">默认单句发送；切为连续操控后，聊天栏同一按钮点一次即可连续收音，退出即释放麦克风。</div>
+        </div>
+        <div className="seg-group" role="group" aria-label="语音操控入口模式">
+          <button
+            type="button"
+            className="seg-btn"
+            aria-pressed={voiceModePrefs.entryMode === "single"}
+            onClick={() => updateVoiceModePrefs({ entryMode: "single" })}
+          >
+            单句发送
+          </button>
+          <button
+            type="button"
+            className="seg-btn"
+            aria-pressed={voiceModePrefs.entryMode === "continuous"}
+            onClick={() => updateVoiceModePrefs({ entryMode: "continuous" })}
+          >
+            连续操控
+          </button>
+        </div>
+      </div>
+
+      <div className="set-row">
+        <div>
+          <div className="set-row-name">连续模式发句策略</div>
+          <div className="set-row-desc">
+            {voiceModePrefs.sendPolicy === "direct"
+              ? "这次会直接发送；电脑操作仍需逐次确认。"
+              : "只改变识别后发句方式，不改变电脑操作的逐次确认审批边界。"}
+          </div>
+        </div>
+        <div className="seg-group" role="group" aria-label="连续模式发句策略">
+          {([
+            ["preview_2s", "2 秒可撤回"],
+            ["manual", "先确认再发"],
+            ["direct", "连续直达"],
+          ] as readonly (readonly [VoiceModeSend, string])[]).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              className="seg-btn"
+              aria-pressed={voiceModePrefs.sendPolicy === key}
+              onClick={() => updateVoiceModePrefs({ sendPolicy: key })}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+
       <details className="fold-steps" data-voice-advanced="true">
         <summary>语音接口高级配置</summary>
         <div className="p3-fold-form">
@@ -187,9 +247,39 @@ export function VoiceSettingsCard({ phase3, proxies }: VoiceSettingsCardProps) {
                 <button type="button" className="seg-btn" aria-pressed={sttMode === "openai_compat"} onClick={() => setSttMode("openai_compat")}>
                   自定义接口
                 </button>
+                <button type="button" className="seg-btn" aria-pressed={sttMode === "local_streaming"} onClick={() => setSttMode("local_streaming")}>
+                  本地流式
+                </button>
               </div>
+              <span className="set-row-desc">
+                本地流式默认关闭，仅使用 macOS 本机离线识别，音频不上传云端；不可用时不会自动回退上传。
+              </span>
             </div>
           </div>
+
+          {sttMode === "local_streaming" && (
+            <div className="field-label">
+              <span>本地流式识别语言</span>
+              <div className="seg-group" role="group" aria-label="本地流式识别语言">
+                <button
+                  type="button"
+                  className="seg-btn"
+                  aria-pressed={localLocale === "zh-CN"}
+                  onClick={() => setLocalLocale("zh-CN")}
+                >
+                  中文（zh-CN）
+                </button>
+                <button
+                  type="button"
+                  className="seg-btn"
+                  aria-pressed={localLocale === "en-US"}
+                  onClick={() => setLocalLocale("en-US")}
+                >
+                  English（en-US）
+                </button>
+              </div>
+            </div>
+          )}
 
           <label className="field-label">
             <span>自定义语音接口地址（OpenAI 兼容 `/v1`）</span>

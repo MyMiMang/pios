@@ -1,4 +1,6 @@
-import type { RunId, SegmentId, VoiceConfigView } from "@pios/contracts";
+import type {
+  RunId, SegmentId, VoiceConfigView, VoiceModePhase, VoiceModeReason, VoiceModeSend,
+} from "@pios/contracts";
 
 export type VoiceControlPhase =
   | "idle"
@@ -57,11 +59,19 @@ export function resolveVoiceReadiness(
       actionLabel: "去设置语音",
     };
   }
+  if (voiceConfig.sttMode === "local_streaming") {
+    return {
+      state: "ready",
+      title: "本地流式语音已就绪",
+      detail: "点击后使用 macOS 本机离线识别，音频不上传云端。",
+      actionLabel: null,
+    };
+  }
   if (voiceConfig.sttMode !== "openai_compat" || !/^https?:\/\//i.test(voiceConfig.endpoint.trim())) {
     return {
       state: "stt_off",
       title: "还没有配置语音识别",
-      detail: "请到「设置 › 通用 › 语音」开启自定义语音识别接口并填写可用地址。",
+      detail: "请到「设置 › 通用 › 语音」开启语音识别接口或本地流式识别。",
       actionLabel: "去设置语音",
     };
   }
@@ -285,4 +295,178 @@ export function scrollToSettingsAnchor(selector: string): void {
     } else if (tries < 6) { tries += 1; window.setTimeout(locate, 80); }
   };
   window.setTimeout(locate, 60);
+}
+
+export interface ContinuousSendGateInput {
+  readonly sendPolicy: VoiceModeSend;
+  readonly hasUnsentDraft: boolean;
+  readonly hasAttachments: boolean;
+  readonly hasOtherActiveRun: boolean;
+  readonly hasPendingApproval: boolean;
+  readonly routeChanged: boolean;
+  readonly pageInactive: boolean;
+}
+
+export interface ContinuousSendGateResult {
+  readonly allowAutoSend: boolean;
+  readonly allowDirect: boolean;
+  readonly reason: string | null;
+}
+
+export function evaluateContinuousSendGate(input: ContinuousSendGateInput): ContinuousSendGateResult {
+  if (input.pageInactive) {
+    return { allowAutoSend: false, allowDirect: false, reason: "窗口已切走，已暂停自动发送" };
+  }
+  if (input.routeChanged) {
+    return { allowAutoSend: false, allowDirect: false, reason: "对话目标已变化，已暂停自动发送" };
+  }
+  if (input.hasPendingApproval) {
+    return { allowAutoSend: false, allowDirect: false, reason: "当前有待你确认的事项，暂不自动发送" };
+  }
+  if (input.hasOtherActiveRun) {
+    return { allowAutoSend: false, allowDirect: false, reason: "当前对话还在处理中，暂不自动发送" };
+  }
+  if (input.hasAttachments) {
+    return {
+      allowAutoSend: false,
+      allowDirect: false,
+      reason: "当前有未发送附件，已暂停自动发送；不会覆盖或附带草稿",
+    };
+  }
+  if (input.hasUnsentDraft) {
+    return {
+      allowAutoSend: false,
+      allowDirect: false,
+      reason: "输入框有未发送内容，已暂停自动发送；可点「改成编辑」合并或点「立即发送」只发这句",
+    };
+  }
+  if (input.sendPolicy === "manual") {
+    return {
+      allowAutoSend: false,
+      allowDirect: false,
+      reason: "已设为先确认再发，确认无误后点击「立即发送」",
+    };
+  }
+  if (input.sendPolicy === "direct") {
+    return { allowAutoSend: true, allowDirect: true, reason: null };
+  }
+  return { allowAutoSend: true, allowDirect: false, reason: null };
+}
+
+export function hasConfiguredCloudStt(voiceConfig: VoiceConfigView | null | undefined): boolean {
+  if (!voiceConfig || !voiceConfig.enabled) return false;
+  return /^https?:\/\//i.test(voiceConfig.endpoint.trim());
+}
+
+export function describeVoiceModeSendPolicy(policy: VoiceModeSend): string {
+  switch (policy) {
+    case "preview_2s": return "2 秒可撤回";
+    case "manual": return "先确认再发";
+    case "direct": return "连续直达";
+  }
+}
+
+export interface VoiceModeReasonInfo {
+  readonly summary: string;
+  readonly technical: string | null;
+  readonly isLocalFallbackCandidate: boolean;
+}
+
+export function formatVoiceModeReason(
+  reason: VoiceModeReason | string | null | undefined,
+  extraDetail?: string | null,
+): VoiceModeReasonInfo {
+  const tech = extraDetail?.trim() ? `${reason ?? "error"}: ${extraDetail.trim()}` : (reason ? String(reason) : null);
+  switch (reason) {
+    case "completed":
+      return { summary: "本句已处理完成", technical: null, isLocalFallbackCandidate: false };
+    case "user_stopped":
+      return { summary: "已停止连续语音操控", technical: null, isLocalFallbackCandidate: false };
+    case "focus_lost":
+      return { summary: "窗口切走或话题已切换，已自动停止收音", technical: tech, isLocalFallbackCandidate: false };
+    case "stream_lost":
+      return { summary: "与本地主台连接中断，已停止收音", technical: tech, isLocalFallbackCandidate: false };
+    case "mic_unavailable":
+      return { summary: "麦克风已断开或不可用，已停止收音", technical: tech, isLocalFallbackCandidate: false };
+    case "local_unavailable":
+      return {
+        summary: "本地流式识别当前不可用，音频未上传云端；可改用已配置云端后下次再开启",
+        technical: tech,
+        isLocalFallbackCandidate: true,
+      };
+    case "stt_failed":
+      return { summary: "语音识别暂时失败，请稍后重试", technical: tech, isLocalFallbackCandidate: false };
+    case "route_unavailable":
+      return { summary: "当前没有可用的模型渠道，请检查模型配置", technical: tech, isLocalFallbackCandidate: false };
+    case "busy":
+      return { summary: "当前有其他对话或本机操作正在进行，请稍后再试", technical: tech, isLocalFallbackCandidate: false };
+    case "owner_denied":
+      return { summary: "你已拒绝本次操作，本句已结束", technical: tech, isLocalFallbackCandidate: false };
+    case "approval_expired":
+      return { summary: "操作确认已超时，本句已结束", technical: tech, isLocalFallbackCandidate: false };
+    case "need_user":
+      return { summary: "需要你补充信息或亲自处理", technical: tech, isLocalFallbackCandidate: false };
+    case "screen_locked":
+      return { summary: "屏幕已锁定，已安全中止电脑操作", technical: tech, isLocalFallbackCandidate: false };
+    case "secure_input":
+      return { summary: "检测到密码框或安全输入，已安全中止电脑操作", technical: tech, isLocalFallbackCandidate: false };
+    case "sensitive_window":
+      return { summary: "当前窗口受安全保护，已安全中止电脑操作", technical: tech, isLocalFallbackCandidate: false };
+    case "focus_changed":
+      return { summary: "目标窗口焦点已变化，已中止电脑操作", technical: tech, isLocalFallbackCandidate: false };
+    case "human_takeover":
+      return { summary: "检测到你正在使用键鼠，已立即让权并停下", technical: tech, isLocalFallbackCandidate: false };
+    case "unknown_effect":
+      return { summary: "上一动作已发出但结果不明，已停下待你核实", technical: tech, isLocalFallbackCandidate: false };
+    case "deadline":
+      return { summary: "本轮连续操控已达到时限，已自动停止", technical: tech, isLocalFallbackCandidate: false };
+    case "budget":
+      return { summary: "本句已达到执行轮次上限，已停下", technical: tech, isLocalFallbackCandidate: false };
+    case "malformed_action":
+      return { summary: "模型返回的动作格式无效，已安全停下", technical: tech, isLocalFallbackCandidate: false };
+    default:
+      return {
+        summary: reason ? "连续语音操控已安全停止" : "",
+        technical: tech,
+        isLocalFallbackCandidate: false,
+      };
+  }
+}
+
+export function describeContinuousPhaseHeading(
+  phase: VoiceModePhase,
+  opts: {
+    readonly round?: number;
+    readonly action?: number;
+    readonly sendPolicy?: VoiceModeSend;
+    readonly countdownRemainingMs?: number;
+    readonly autoSendPaused?: boolean;
+    readonly hasPendingApproval?: boolean;
+  } = {},
+): string {
+  switch (phase) {
+    case "arming": return "准备麦克风…";
+    case "listening": return "在听…";
+    case "recognizing": return "正在识别…";
+    case "preview":
+      return opts.sendPolicy === "manual" || opts.autoSendPaused
+        ? "在想 · 等发送（先确认）"
+        : `在想 · 等发送（${formatVoiceCountdownLabel(opts.countdownRemainingMs ?? VOICE_VAD_CONFIG.countdownMs)}）`;
+    case "thinking":
+      return opts.hasPendingApproval ? "在想 · 等你确认" : "在想…";
+    case "awaiting_approval":
+      return "在想 · 等你确认";
+    case "acting":
+      return opts.round && opts.round > 0 && opts.action && opts.action > 0
+        ? `在做 · 第 ${opts.round} 轮第 ${opts.action} 步`
+        : "在做…";
+    case "speaking":
+      return "正在朗读…";
+    case "stopping":
+      return "正在停止…";
+    case "error":
+      return "语音操控已暂停";
+    case "ended":
+      return "";
+  }
 }

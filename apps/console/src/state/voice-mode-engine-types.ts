@@ -1,0 +1,128 @@
+import type {
+  RunId, SegmentId, VoiceConfigView, VoiceLocalLocale, VoiceModePhase,
+  VoiceModeReason, VoiceModeScope, VoiceModeSend, VoiceModeStopWhy, VoiceModeStt,
+} from "@pios/contracts";
+import type { VoiceMicErrorInfo } from "../api/voice-control.ts";
+import { VOICE_MODE_TIMING, type ContinuousMicCallbacks, type ContinuousMicController } from "../api/voice-mode-capture.ts";
+import type { VoiceLocalBridge, VoiceModeClient } from "../api/voice-mode-client.ts";
+import type { VoiceModeStreamSubscriber } from "./useVoiceModeFrames.ts";
+
+export interface ContinuousReplySnapshot {
+  readonly id: string;
+  readonly text: string;
+}
+
+export interface ContinuousEnvSnapshot {
+  readonly voiceConfig: VoiceConfigView | null;
+  readonly currentSegmentId: SegmentId | null;
+  readonly activeChatRunId: RunId | null;
+  readonly hasUnsentDraft: boolean;
+  readonly hasAttachments: boolean;
+  readonly hasPendingApproval: boolean;
+  readonly pageInactive: boolean;
+  readonly sendPolicy: VoiceModeSend;
+  readonly autoSpeak: boolean;
+  readonly ttsAvailable: boolean;
+  readonly latestAssistantReply: ContinuousReplySnapshot | null;
+}
+
+export interface ContinuousVoicePreview {
+  readonly utteranceId: string;
+  readonly text: string;
+  readonly autoDisarmed: boolean;
+  readonly pauseReason: string | null;
+}
+
+export interface ContinuousVoiceState {
+  readonly phase: VoiceModePhase;
+  readonly active: boolean;
+  readonly stt: VoiceModeStt | null;
+  readonly scope: VoiceModeScope | null;
+  readonly bootId: string | null;
+  readonly segmentId: SegmentId | null;
+  readonly utteranceId: string | null;
+  readonly boundRun: Readonly<{ runId: RunId; attempt: number }> | null;
+  readonly round: number;
+  readonly action: number;
+  readonly approvalId: string | null;
+  readonly partialText: string;
+  readonly preview: ContinuousVoicePreview | null;
+  readonly countdownRemainingMs: number;
+  readonly canSayStop: boolean;
+  readonly reason: VoiceModeReason | null;
+  readonly reasonSummary: string;
+  readonly technicalReason: string | null;
+  readonly micError: VoiceMicErrorInfo | null;
+  readonly canSwitchToCloud: boolean;
+  readonly notice: string | null;
+}
+
+export type ContinuousMicFactory = (opts: {
+  readonly stt: VoiceModeStt;
+  readonly scope: VoiceModeScope;
+  readonly locale: VoiceLocalLocale;
+  readonly localBridge: VoiceLocalBridge;
+  readonly callbacks: ContinuousMicCallbacks;
+}) => ContinuousMicController;
+
+export interface ContinuousVoiceEngineDeps {
+  readonly getClient: () => VoiceModeClient;
+  readonly getEnv: () => ContinuousEnvSnapshot;
+  readonly subscribeStream: VoiceModeStreamSubscriber;
+  readonly speakText: (text: string, id: string) => Promise<unknown>;
+  readonly stopAudio: () => void;
+  readonly onAppendDraft: (text: string) => void;
+  readonly onShowToast: (msg: string) => void;
+  readonly onSwitchToCloudStt: () => Promise<boolean>;
+  readonly onStateChange: (state: ContinuousVoiceState) => void;
+  readonly micFactory?: ContinuousMicFactory | undefined;
+  readonly nowMono?: (() => number) | undefined;
+  readonly setIntervalFn?: ((cb: () => void, ms: number) => ReturnType<typeof setInterval>) | undefined;
+  readonly clearIntervalFn?: ((id: ReturnType<typeof setInterval>) => void) | undefined;
+}
+
+export interface ContinuousVoiceEngine {
+  readonly getState: () => ContinuousVoiceState;
+  readonly start: () => Promise<boolean>;
+  readonly stop: (why: VoiceModeStopWhy) => void;
+  readonly finishCurrentUtterance: () => void;
+  readonly sendPreviewNow: () => void;
+  readonly cancelPreviewToListening: () => void;
+  readonly editPreviewDraft: () => void;
+  readonly switchToCloudStt: () => Promise<void>;
+  readonly dismissError: () => void;
+  readonly syncEnv: () => void;
+  readonly dispose: () => void;
+}
+
+export const INITIAL_CONTINUOUS_VOICE_STATE: ContinuousVoiceState = {
+  phase: "ended",
+  active: false,
+  stt: null,
+  scope: null,
+  bootId: null,
+  segmentId: null,
+  utteranceId: null,
+  boundRun: null,
+  round: 0,
+  action: 0,
+  approvalId: null,
+  partialText: "",
+  preview: null,
+  countdownRemainingMs: VOICE_MODE_TIMING.countdownMs,
+  canSayStop: false,
+  reason: null,
+  reasonSummary: "",
+  technicalReason: null,
+  micError: null,
+  canSwitchToCloud: false,
+  notice: null,
+};
+
+export function isActiveVoiceModePhase(phase: VoiceModePhase): boolean {
+  return phase !== "ended" && phase !== "error";
+}
+
+export function isVoiceModeStoppablePhase(phase: VoiceModePhase): boolean {
+  return phase === "thinking" || phase === "awaiting_approval" || phase === "acting" || phase === "speaking";
+}
