@@ -2,8 +2,8 @@
 
 | 校验字段 | 值 |
 | --- | --- |
-| `lastVerifiedCommit` | `39594f6`（已核对 MiniSkydive Mac Phase 2 A5 诊断 `908c622` 与 A1–A4 路线 C 制品/安装链 `39594f6` 合入后的源码树） |
-| `lastVerifiedDate` | `2026-12-26` |
+| `lastVerifiedCommit` | `a12c518`（已核对语音操控电脑入口 T1–T4 机制设计、Rust↔Node 原生见证桥、统一护栏与前端一键状态机合入及 `App.tsx` 580 行守卫修复后的源码树） |
+| `lastVerifiedDate` | `2026-12-27` |
 | 维护责任人 | PiOS 架构总管／对应波次组长；专员按图定位并报告失效 |
 
 ## 1. 先读、派单与维护
@@ -104,7 +104,7 @@
 | --- | --- | --- |
 | 工具工作区文件读写 | `packages/tools/src/workspace.ts`、`packages/platform/src/tool-files.ts` | `test/tools-workspace.test.ts` |
 | 浏览器及宿主工具执行 | `packages/tools/src/browser.ts`、`packages/tools/src/cdp-browser.ts`、`packages/tools/src/host-guardrail.ts` | `test/tools-browser.test.ts`、`test/tools-host-driver.test.ts`、`test/tools-gates.test.ts` |
-| MiniSkydive 钉版制品与受控护栏 | `packages/platform/src/{miniskydive-releases.json,miniskydive-install.ts,miniskydive-dmg.ts,miniskydive-mcp.ts,host-witness.ts}`、`packages/tools/src/{miniskydive-adapter.ts,host-guardrail.ts,host-backend.ts}`、`apps/desktop/src-tauri/src/{host_witness.rs,macos_witness.rs,win32_witness.rs}` | `test/miniskydive-install.test.ts`、`test/miniskydive-adapter.test.ts`、`test/host-guardrail.test.ts`；默认未接生产入口，`packages/tools/src/` 严禁 macOS 专属 API |
+| MiniSkydive 钉版制品、原生见证桥与受控护栏 | `packages/platform/src/{miniskydive-releases.json,miniskydive-install.ts,miniskydive-dmg.ts,miniskydive-mcp.ts,host-witness.ts}`、`packages/tools/src/{miniskydive-adapter.ts,host-guardrail.ts,host-backend.ts,cua-host.ts,host-cua.ts}`、`apps/desktop/host-witness-bridge.ts`、`apps/desktop/src-tauri/src/{host_witness.rs,macos_witness.rs,win32_witness.rs,witness_bridge.rs}` | `test/miniskydive-install.test.ts`、`test/miniskydive-adapter.test.ts`、`test/host-guardrail.test.ts`、`test/host-witness-bridge.test.ts`；生产 `pi.host.*` 已接入原生见证桥，MiniSkydive 生产入口默认仍未接通，`packages/tools/src/` 严禁 macOS 专属 API |
 | 连接、根目录与生命周期 | `packages/platform/src/ipc.ts`、`packages/platform/src/root.ts`、`packages/platform/src/ownership.ts`、`packages/platform/src/process-group.ts` | `test/storage.test.ts`；桌面 Rust/sidecar 端到端门禁 |
 | Git 单任务隔离 | `packages/platform/src/git-collab.ts` | `test/step1-git-workspace.test.ts`、`test/same-role-parallel-and-cache-key.test.ts` |
 | 学习事实与语义适配 | `packages/learning/src/sanitize.ts`、`packages/learning/src/replay.ts`、`packages/learning/src/hindsight-adapter.ts` | `test/learning-storage.test.ts` |
@@ -113,7 +113,7 @@
 
 | 入口 / 环节 | 落点 | 排查要点 |
 | --- | --- | --- |
-| Sidecar 入口与宿主组装 | `apps/desktop/sidecar.ts`、`apps/desktop/host.ts` | 显式打开资源、退出对称清理；测试不用真实运行数据。 |
+| Sidecar 入口、宿主组装与原生见证桥 | `apps/desktop/sidecar.ts`、`apps/desktop/host.ts`、`apps/desktop/host-witness-bridge.ts`、`apps/desktop/chat-tools.ts`、`apps/desktop/host-app-tools.ts`、`apps/desktop/stream.ts` | 显式打开资源、退出对称清理；一次性绑定的 Rust→Node 原生见证桥注入 `pi.host.*` 护栏，真正分派后投影 `host.action`；未绑定/断桥一律 fail-closed，测试不用真实运行数据。 |
 | 业务命令与订阅 | `apps/desktop/commands.ts`、`apps/desktop/dispatch.ts`、`apps/desktop/subscription.ts` | 交互投影由状态和订阅产生，不能仅在 UI 客户端补写状态。 |
 | 工具调用守门 | `apps/desktop/gateway.ts`、`apps/desktop/tool-definitions.ts` | 检查尝试、路由与可用工具；有说明不代表获得审批。 |
 | 任务派单与合入 | `apps/desktop/head-tools.ts`、`apps/desktop/worker-worktree.ts` | 白名单、任务身份、验收和合入分离；同岗兄弟任务不共享工作树，按 `taskId` 定位。 |
@@ -142,6 +142,7 @@
 | 工作台标签、卡片状态 | `apps/console/src/components/OrcaStageBar.tsx`、`apps/console/src/api/stage-tabs.ts`、`apps/console/src/state/useStageCards.ts` | 固定入口与新开的工作台视图分开；订阅投影不代替持久状态。 |
 | 风格与布局 | `apps/console/src/styles/tokens.css`、`apps/console/src/styles/orca-shell.css`、`apps/console/src/styles/orca-stage.css`、`apps/console/src/styles/stage-panel.css`、`apps/console/src/styles/active-work-summary.css` | 设计规范见 `docs/DESIGN_LANGUAGE.md`：单层容器、零布局重排动画、主包预算和渐进披露。 |
 | 主动提醒管理与聊天标识 | `apps/console/src/components/ProactiveRemindersSection.tsx`、`apps/console/src/state/useProactiveActions.ts`、`apps/console/src/styles/proactive.css` | 挂在设置通用面板（维持 6 个一级入口），支持新建、改期、取消、静默时段/频控与投递记录；聊天时间线对提醒消息显式标明提醒来源。 |
+| 语音操控电脑一键入口与状态条 | `apps/console/src/components/ChatVoiceInputBtn.tsx`、`apps/console/src/components/VoiceControlBar.tsx`、`apps/console/src/api/voice-control.ts`、`apps/console/src/styles/voice-control.css`、`apps/console/src/state/useHostLiveSync.ts` | 方案 C2 统一主会话入口（设计见 `docs/VOICE_CONTROL_DESIGN.md`）：常驻主对话输入栏，空闲状态条 `0px` 零占位，未开启/未配置或无麦克风权限明确引导；停顿自动结束、2 秒可撤回自动送出、实时订阅 `host.action` 投影「正在听/正在想/正在操作电脑/正在朗读」并支持一键/语音口令随时停；回归见 `test/console-voice-control.test.ts`。 |
 
 验收不要只截一张静态图：分别验证进行中、完成/取消/失败、恢复和历史打开，覆盖回执去重与审批仍可操作。
 已有回归见 `test/console-phase4-sync-and-workbench.test.ts`、`test/console-supervision-workspace-ux.test.ts`；回执与三栏专测见速查表。
@@ -151,7 +152,7 @@
 | 环节 | 落点 | 核对点 |
 | --- | --- | --- |
 | App 壳命令和启动 | `apps/desktop/src-tauri/src/main.rs`、`apps/desktop/src-tauri/src/business.rs` | 本机窗口、命令验证、业务结果返回；不要用公开发现或任意代理。 |
-| Sidecar 监管与协议 | `apps/desktop/src-tauri/src/session.rs`、`apps/desktop/src-tauri/src/sidecar.rs`、`apps/desktop/src-tauri/src/protocol.rs` | 验证后连接；启动失败、退出、重启的资源归属。 |
+| Sidecar 监管、协议与原生见证桥 | `apps/desktop/src-tauri/src/session.rs`、`apps/desktop/src-tauri/src/sidecar.rs`、`apps/desktop/src-tauri/src/protocol.rs`、`apps/desktop/src-tauri/src/witness_bridge.rs` | 验证后连接；启动失败、退出、重启的资源归属；仅回环一次性绑定的原生见证 HTTP 桥，双端 HMAC-SHA256 + 256 条防重放窗。 |
 | App 身份与打包输入 | `apps/desktop/src-tauri/tauri.conf.json`、`apps/desktop/src-tauri/Cargo.toml`、`apps/desktop/src-tauri/Info.plist` | 身份对照契约；运行资源从本波源码暂存，禁止提交生成的运行目录。 |
 | 运行资源暂存 | `scripts/stage-desktop.mjs`、`apps/desktop/src-tauri/runtime/README.md` | `npm run stage:desktop` 后重查静态门禁；没有暂存证据不能宣称桌面资源通过。 |
 | 静态质量、隔离与 CSS | `scripts/check-static.mjs`、`scripts/check-isolation.mjs`、`scripts/css-motion-guard.mjs` | `npm run check:static`、`npm run check:isolation`；手写文件与生成物的边界见 `scripts/files.mjs`。 |
