@@ -61,24 +61,61 @@ const PREFERRED_MIMES = ["audio/webm", "audio/mp4", "audio/ogg"] as const;
 
 function bufferToBase64(buf: ArrayBuffer): string {
   const bytes = new Uint8Array(buf);
-  const chunk = 0x8000;
   const parts: string[] = [];
-  for (let i = 0; i < bytes.length; i += chunk) {
-    parts.push(String.fromCharCode(...bytes.subarray(i, i + chunk)));
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    parts.push(String.fromCharCode(...bytes.subarray(i, i + 0x8000)));
   }
   return btoa(parts.join(""));
 }
 
 function nowMono(): number {
-  return typeof performance !== "undefined" && typeof performance.now === "function"
-    ? performance.now()
-    : Date.now();
+  return typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now();
 }
 
 function isDocumentInactive(): boolean {
   if (typeof document === "undefined") return false;
-  if (document.hidden) return true;
-  return typeof document.hasFocus === "function" && !document.hasFocus();
+  return document.hidden || (typeof document.hasFocus === "function" && !document.hasFocus());
+}
+
+function stopMediaTracks(stream: MediaStream | null): void {
+  if (!stream) return;
+  for (const track of stream.getTracks()) {
+    try { track.stop(); } catch { /* ignore */ }
+  }
+}
+
+function startLocalVad(
+  stream: MediaStream,
+  isCurrent: () => boolean,
+  onDecision: (decision: "finish" | "discard_silent") => void,
+): { readonly ctx: AudioContext; readonly source: MediaStreamAudioSourceNode; readonly timer: number } | null {
+  if (typeof window === "undefined") return null;
+  const AudioCtxCtor = window.AudioContext
+    ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (typeof AudioCtxCtor !== "function") return null;
+  try {
+    const ctx = new AudioCtxCtor();
+    const source = ctx.createMediaStreamSource(stream);
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 1024;
+    source.connect(analyser);
+    const samples = new Float32Array(analyser.fftSize);
+    let vadState = createVoicePauseDetectorState();
+    let lastTick = nowMono();
+    const timer = window.setInterval(() => {
+      if (!isCurrent()) return;
+      const now = nowMono();
+      const dt = Math.max(1, now - lastTick);
+      lastTick = now;
+      analyser.getFloatTimeDomainData(samples);
+      const step = stepVoicePauseDetector(vadState, computePcmRms(samples), dt);
+      vadState = step.state;
+      if (step.decision !== "continue") onDecision(step.decision);
+    }, VOICE_VAD_CONFIG.sampleIntervalMs);
+    return { ctx, source, timer };
+  } catch {
+    return null;
+  }
 }
 
 export function useVoiceControlController({
@@ -140,21 +177,23 @@ export function useVoiceControlController({
   activeRunIdRef.current = activeChatRunId;
   boundRunIdRef.current = boundRunId;
 
-  const readiness = useMemo(
-    () => resolveVoiceReadiness(phase3.voiceConfig, false),
-    [phase3.voiceConfig],
-  );
+  const readiness = useMemo(() => resolveVoiceReadiness(phase3.voiceConfig, false), [phase3.voiceConfig]);
   const ttsAvailable = Boolean(phase3.voiceConfig?.enabled && phase3.voiceConfig.ttsMode !== "off");
   const speaking = Boolean(
-    phase3.speakingId
-    && lastSpokenReplyIdRef.current
-    && phase3.speakingId === lastSpokenReplyIdRef.current,
+    phase3.speakingId && lastSpokenReplyIdRef.current && phase3.speakingId === lastSpokenReplyIdRef.current,
   );
 
+  const isTxValid = useCallback((gen: number, seg: SegmentId | null, checkHidden = true) => shouldAcceptVoiceTransaction({
+    expectedGeneration: gen,
+    currentGeneration: generationRef.current,
+    expectedSegmentId: seg,
+    currentSegmentId: activeSegmentRef.current,
+    cancelled: cancelledGenRef.current >= gen,
+    pageInactive: checkHidden && typeof document !== "undefined" && document.hidden,
+  }), []);
+
   const stopAudioSafely = useCallback((notifyHost: boolean) => {
-    if (typeof phase3.stopAudio === "function") {
-      phase3.stopAudio(notifyHost);
-    }
+    if (typeof phase3.stopAudio === "function") phase3.stopAudio(notifyHost);
   }, [phase3]);
 
   const releaseCaptureResources = useCallback(() => {
@@ -175,38 +214,29 @@ export function useVoiceControlController({
       audioCtxRef.current = null;
       void ctx.close().catch(() => {});
     }
-    if (streamRef.current) {
-      for (const track of streamRef.current.getTracks()) {
-        try { track.stop(); } catch { /* ignore */ }
-      }
-      streamRef.current = null;
-    }
+    stopMediaTracks(streamRef.current);
+    streamRef.current = null;
     recorderRef.current = null;
     chunksRef.current = [];
+  }, []);
+
+  const resetCaptureState = useCallback(() => {
+    setCapturePhase("idle");
+    setStopSubRound(false);
+    stopSubRoundRef.current = false;
   }, []);
 
   const stopRecorderNow = useCallback((discard: boolean) => {
     discardOnStopRef.current = discard;
     const rec = recorderRef.current;
     if (rec && rec.state !== "inactive") {
-      try {
-        rec.stop();
-      } catch {
-        releaseCaptureResources();
-        setCapturePhase("idle");
-        setStopSubRound(false);
-        stopSubRoundRef.current = false;
-      }
-    } else {
-      releaseCaptureResources();
-      setCapturePhase("idle");
-      setStopSubRound(false);
-      stopSubRoundRef.current = false;
+      try { rec.stop(); return; } catch { /* fall through to immediate cleanup */ }
     }
-  }, [releaseCaptureResources]);
+    releaseCaptureResources();
+    resetCaptureState();
+  }, [releaseCaptureResources, resetCaptureState]);
 
-  const abortBoundOrActiveRun = useCallback(async (onlyBound: boolean) => {
-    const targetRunId = boundRunIdRef.current ?? (onlyBound ? null : activeRunIdRef.current);
+  const abortRun = useCallback(async (targetRunId: RunId | null) => {
     awaitingReplySpeakRef.current = false;
     stopAudioSafely(true);
     if (submittingRef.current && !targetRunId) {
@@ -244,27 +274,14 @@ export function useVoiceControlController({
     invalidatePendingInput(true);
     awaitingReplySpeakRef.current = false;
     stopAudioSafely(true);
-    if (boundRunIdRef.current || submittingRef.current) {
-      void abortBoundOrActiveRun(true);
-    }
-  }, [invalidatePendingInput, stopAudioSafely, abortBoundOrActiveRun]);
+    if (boundRunIdRef.current || submittingRef.current) void abortRun(boundRunIdRef.current);
+  }, [invalidatePendingInput, stopAudioSafely, abortRun]);
 
   const commitVoiceSend = useCallback((draft: PreviewDraft) => {
     const clean = draft.text.trim();
-    if (!clean) return;
-    if (submittingRef.current || committedGenRef.current === draft.generation) return;
-    if (
-      !shouldAcceptVoiceTransaction({
-        expectedGeneration: draft.generation,
-        currentGeneration: generationRef.current,
-        expectedSegmentId: draft.segmentId,
-        currentSegmentId: activeSegmentRef.current,
-        cancelled: cancelledGenRef.current >= draft.generation,
-        pageInactive: false,
-      })
-    ) {
-      return;
-    }
+    if (!clean || submittingRef.current || committedGenRef.current === draft.generation) return;
+    if (!isTxValid(draft.generation, draft.segmentId, false)) return;
+
     committedGenRef.current = draft.generation;
     submittingRef.current = true;
     pendingRunBindRef.current = true;
@@ -290,12 +307,11 @@ export function useVoiceControlController({
         }
         const liveRun = activeRunIdRef.current;
         if (liveRun) {
+          pendingRunBindRef.current = false;
           if (pendingStopLatchRef.current) {
             pendingStopLatchRef.current = false;
-            pendingRunBindRef.current = false;
-            void abortBoundOrActiveRun(false);
+            void abortRun(liveRun);
           } else {
-            pendingRunBindRef.current = false;
             setBoundRunId(liveRun);
           }
         }
@@ -309,7 +325,7 @@ export function useVoiceControlController({
         setSubmitting(false);
         setStopping(false);
       });
-  }, [latestAssistantReply?.id, autoSpeak, ttsAvailable, onDirectSend, abortBoundOrActiveRun]);
+  }, [isTxValid, latestAssistantReply?.id, autoSpeak, ttsAvailable, onDirectSend, abortRun]);
 
   const startCapture = useCallback(async (opts: { readonly stopSubRound: boolean }) => {
     if (capturePhase !== "idle") return;
@@ -323,27 +339,21 @@ export function useVoiceControlController({
       setSetupNeeded(true);
       return;
     }
-    if (
-      typeof navigator === "undefined"
-      || !navigator.mediaDevices?.getUserMedia
-      || typeof MediaRecorder === "undefined"
-    ) {
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
       setSetupNeeded(false);
       setMicError(formatMicError({ name: "NotSupportedError" }));
       return;
     }
 
-    if (opts.stopSubRound) {
-      stopAudioSafely(true);
-    } else {
-      setPreview(null);
-    }
+    if (opts.stopSubRound) stopAudioSafely(true);
+    else setPreview(null);
     setSetupNeeded(false);
     setMicError(null);
 
     generationRef.current += 1;
     const gen = generationRef.current;
     const capturedSegment = activeSegmentRef.current;
+    const capturedRunId = boundRunIdRef.current ?? activeRunIdRef.current;
     stopSubRoundRef.current = opts.stopSubRound;
     discardOnStopRef.current = false;
 
@@ -353,21 +363,13 @@ export function useVoiceControlController({
     } catch (err) {
       if (unmountedRef.current || generationRef.current !== gen) return;
       releaseCaptureResources();
-      setStopSubRound(false);
-      stopSubRoundRef.current = false;
+      resetCaptureState();
       setMicError(formatMicError(err));
       return;
     }
 
-    if (
-      unmountedRef.current
-      || generationRef.current !== gen
-      || activeSegmentRef.current !== capturedSegment
-      || isDocumentInactive()
-    ) {
-      for (const track of stream.getTracks()) {
-        try { track.stop(); } catch { /* ignore */ }
-      }
+    if (unmountedRef.current || generationRef.current !== gen || activeSegmentRef.current !== capturedSegment || isDocumentInactive()) {
+      stopMediaTracks(stream);
       return;
     }
 
@@ -378,15 +380,11 @@ export function useVoiceControlController({
       const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
       recorderRef.current = recorder;
 
-      recorder.ondataavailable = ev => {
-        if (ev.data.size > 0) chunksRef.current.push(ev.data);
-      };
+      recorder.ondataavailable = ev => { if (ev.data.size > 0) chunksRef.current.push(ev.data); };
       recorder.onerror = () => {
         releaseCaptureResources();
         if (unmountedRef.current || generationRef.current !== gen) return;
-        setCapturePhase("idle");
-        setStopSubRound(false);
-        stopSubRoundRef.current = false;
+        resetCaptureState();
         onShowToast("录音过程出现异常，请重试。");
       };
       recorder.onstop = () => {
@@ -396,70 +394,30 @@ export function useVoiceControlController({
         const resolvedMime = normalizeAudioMime(recorder.mimeType || mimeType || "audio/webm");
         releaseCaptureResources();
 
-        if (
-          unmountedRef.current
-          || shouldDiscard
-          || parts.length === 0
-          || !shouldAcceptVoiceTransaction({
-            expectedGeneration: gen,
-            currentGeneration: generationRef.current,
-            expectedSegmentId: capturedSegment,
-            currentSegmentId: activeSegmentRef.current,
-            cancelled: cancelledGenRef.current >= gen,
-            pageInactive: typeof document !== "undefined" && document.hidden,
-          })
-        ) {
-          if (!unmountedRef.current && generationRef.current === gen) {
-            setCapturePhase("idle");
-            setStopSubRound(false);
-            stopSubRoundRef.current = false;
-          }
+        if (unmountedRef.current || shouldDiscard || parts.length === 0 || !isTxValid(gen, capturedSegment)) {
+          if (!unmountedRef.current && generationRef.current === gen) resetCaptureState();
           return;
         }
 
         setCapturePhase("transcribing");
-        const blob = new Blob(parts, { type: resolvedMime });
-        void blob.arrayBuffer()
-          .then(buf => {
-            if (
-              unmountedRef.current
-              || !shouldAcceptVoiceTransaction({
-                expectedGeneration: gen,
-                currentGeneration: generationRef.current,
-                expectedSegmentId: capturedSegment,
-                currentSegmentId: activeSegmentRef.current,
-                cancelled: cancelledGenRef.current >= gen,
-                pageInactive: typeof document !== "undefined" && document.hidden,
-              })
-            ) {
-              return null;
-            }
-            return phase3.transcribeAudio(bufferToBase64(buf), resolvedMime);
-          })
+        void new Blob(parts, { type: resolvedMime }).arrayBuffer()
+          .then(buf => (unmountedRef.current || !isTxValid(gen, capturedSegment)
+            ? null
+            : phase3.transcribeAudio(bufferToBase64(buf), resolvedMime)))
           .then(spoken => {
             if (unmountedRef.current || generationRef.current !== gen) return;
-            setCapturePhase("idle");
-            setStopSubRound(false);
-            stopSubRoundRef.current = false;
-            if (
-              !shouldAcceptVoiceTransaction({
-                expectedGeneration: gen,
-                currentGeneration: generationRef.current,
-                expectedSegmentId: capturedSegment,
-                currentSegmentId: activeSegmentRef.current,
-                cancelled: cancelledGenRef.current >= gen,
-                pageInactive: typeof document !== "undefined" && document.hidden,
-              })
-            ) {
-              return;
-            }
+            resetCaptureState();
+            if (!isTxValid(gen, capturedSegment)) return;
             const clean = spoken?.trim() ?? "";
             if (!clean) return;
 
             if (isVoiceCancelCommand(clean)) {
-              const target = boundRunIdRef.current ?? activeRunIdRef.current;
-              if (target || submittingRef.current) {
-                void abortBoundOrActiveRun(false);
+              const liveTarget = capturedRunId
+                && (boundRunIdRef.current === capturedRunId || activeRunIdRef.current === capturedRunId)
+                ? capturedRunId
+                : null;
+              if (liveTarget || submittingRef.current) {
+                void abortRun(liveTarget);
                 onShowToast("收到停止口令，正在停止当前操作");
               } else {
                 stopAudioSafely(true);
@@ -467,27 +425,16 @@ export function useVoiceControlController({
               }
               return;
             }
-
             if (isStopRound) {
               onShowToast("运行中「说停止」只响应「停止」「取消」等口令，未发送该内容");
               return;
             }
-
             setPageInactive(isDocumentInactive());
             setCountdownRemainingMs(VOICE_VAD_CONFIG.countdownMs);
-            setPreview({
-              text: clean,
-              generation: gen,
-              segmentId: capturedSegment,
-              autoDisarmed: false,
-            });
+            setPreview({ text: clean, generation: gen, segmentId: capturedSegment, autoDisarmed: false });
           })
           .catch(() => {
-            if (!unmountedRef.current && generationRef.current === gen) {
-              setCapturePhase("idle");
-              setStopSubRound(false);
-              stopSubRoundRef.current = false;
-            }
+            if (!unmountedRef.current && generationRef.current === gen) resetCaptureState();
           });
       };
 
@@ -500,59 +447,31 @@ export function useVoiceControlController({
           if (generationRef.current === gen) stopRecorderNow(false);
         }, VOICE_VAD_CONFIG.maxRecordMs);
 
-        const AudioCtxCtor = window.AudioContext
-          ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-        if (typeof AudioCtxCtor === "function") {
-          try {
-            const ctx = new AudioCtxCtor();
-            audioCtxRef.current = ctx;
-            const source = ctx.createMediaStreamSource(stream);
-            sourceNodeRef.current = source;
-            const analyser = ctx.createAnalyser();
-            analyser.fftSize = 1024;
-            source.connect(analyser);
-            const samples = new Float32Array(analyser.fftSize);
-            let vadState = createVoicePauseDetectorState();
-            let lastTick = nowMono();
-            vadTimerRef.current = window.setInterval(() => {
-              if (generationRef.current !== gen) return;
-              const now = nowMono();
-              const dt = Math.max(1, now - lastTick);
-              lastTick = now;
-              analyser.getFloatTimeDomainData(samples);
-              const step = stepVoicePauseDetector(vadState, computePcmRms(samples), dt);
-              vadState = step.state;
-              if (step.decision === "finish") {
-                stopRecorderNow(false);
-              } else if (step.decision === "discard_silent") {
-                stopRecorderNow(true);
-                onShowToast("未检测到清晰说话声，已自动结束");
-              }
-            }, VOICE_VAD_CONFIG.sampleIntervalMs);
-          } catch {
-            // AudioContext unavailable in restricted WebView; manual "说完了" remains available.
+        const vad = startLocalVad(stream, () => generationRef.current === gen, decision => {
+          if (decision === "finish") {
+            stopRecorderNow(false);
+          } else {
+            stopRecorderNow(true);
+            onShowToast("未检测到清晰说话声，已自动结束");
           }
+        });
+        if (vad) {
+          audioCtxRef.current = vad.ctx;
+          sourceNodeRef.current = vad.source;
+          vadTimerRef.current = vad.timer;
         }
       }
     } catch (err) {
       releaseCaptureResources();
-      setCapturePhase("idle");
-      setStopSubRound(false);
-      stopSubRoundRef.current = false;
+      resetCaptureState();
       setMicError(formatMicError(err));
     }
   }, [
-    capturePhase,
-    readiness.state,
-    phase3,
-    onShowToast,
-    stopAudioSafely,
-    releaseCaptureResources,
-    stopRecorderNow,
-    abortBoundOrActiveRun,
+    capturePhase, readiness.state, phase3, onShowToast, stopAudioSafely,
+    releaseCaptureResources, resetCaptureState, stopRecorderNow, isTxValid, abortRun,
   ]);
 
-  // Unmount cleanup.
+  // Unmount cleanup: immediately stop recorder, audio context, timers & tracks.
   useEffect(() => {
     unmountedRef.current = false;
     return () => {
@@ -580,12 +499,9 @@ export function useVoiceControlController({
     setStopping(false);
   }, [currentSegmentId, invalidatePendingInput]);
 
-  // Stop pending input if voice config is revoked or becomes unready mid-round.
+  // Stop pending input if voice config becomes unready mid-round.
   useEffect(() => {
-    if (readiness.state === "ready") {
-      setSetupNeeded(false);
-      return;
-    }
+    if (readiness.state === "ready") { setSetupNeeded(false); return; }
     if (capturePhase !== "idle" || preview !== null) {
       invalidatePendingInput(false);
       if (readiness.state !== "loading") setSetupNeeded(true);
@@ -595,15 +511,14 @@ export function useVoiceControlController({
   // Bind runId once activeChatRunId appears after a voice submission, and clear when settled.
   useEffect(() => {
     if (activeChatRunId && (pendingRunBindRef.current || submittingRef.current) && !boundRunId) {
+      pendingRunBindRef.current = false;
       if (pendingStopLatchRef.current) {
         pendingStopLatchRef.current = false;
-        pendingRunBindRef.current = false;
         void piSession.abortActiveRun(activeChatRunId).finally(() => {
           if (!unmountedRef.current) setStopping(false);
         });
         return;
       }
-      pendingRunBindRef.current = false;
       setBoundRunId(activeChatRunId);
       return;
     }
@@ -616,14 +531,8 @@ export function useVoiceControlController({
   // Auto-speak final public reply once when enabled for this round.
   useEffect(() => {
     if (!awaitingReplySpeakRef.current || !autoSpeak || !ttsAvailable) return;
-    if (submitting || boundRunId || activeChatRunId) return;
-    if (!latestAssistantReply) return;
-    if (
-      latestAssistantReply.id === baselineReplyIdRef.current
-      || latestAssistantReply.id === lastSpokenReplyIdRef.current
-    ) {
-      return;
-    }
+    if (submitting || boundRunId || activeChatRunId || !latestAssistantReply) return;
+    if (latestAssistantReply.id === baselineReplyIdRef.current || latestAssistantReply.id === lastSpokenReplyIdRef.current) return;
     awaitingReplySpeakRef.current = false;
     lastSpokenReplyIdRef.current = latestAssistantReply.id;
     if (typeof phase3.speakText === "function") {
@@ -631,25 +540,19 @@ export function useVoiceControlController({
     }
   }, [autoSpeak, ttsAvailable, submitting, boundRunId, activeChatRunId, latestAssistantReply, phase3]);
 
-  // Block auto-send / discard capture on visibilitychange, blur, or Escape.
+  // Block auto-send / discard capture on visibilitychange, blur, or Escape (respecting IME).
   useEffect(() => {
     if (typeof window === "undefined" || typeof document === "undefined") return;
     const handleInactive = () => {
       setPageInactive(true);
-      if (capturePhase === "listening" || capturePhase === "transcribing") {
-        invalidatePendingInput(false);
-      }
+      setPreview(cur => (cur ? { ...cur, autoDisarmed: true } : cur));
+      if (capturePhase === "listening" || capturePhase === "transcribing") invalidatePendingInput(false);
     };
     const handleFocus = () => { setPageInactive(document.hidden); };
-    const handleVis = () => {
-      if (document.hidden) handleInactive();
-      else setPageInactive(false);
-    };
+    const handleVis = () => { if (document.hidden) handleInactive(); else setPageInactive(false); };
     const handleKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.isComposing) return;
-      if (capturePhase !== "idle" || preview !== null || setupNeeded || micError !== null) {
-        invalidatePendingInput(true);
-      }
+      if (capturePhase !== "idle" || preview !== null || setupNeeded || micError !== null) invalidatePendingInput(true);
     };
     window.addEventListener("blur", handleInactive);
     window.addEventListener("focus", handleFocus);
@@ -663,17 +566,14 @@ export function useVoiceControlController({
     };
   }, [capturePhase, preview, setupNeeded, micError, invalidatePendingInput]);
 
-  const gate = useMemo(
-    () => evaluateVoiceAutoSendGate({
-      sendMode,
-      hasUnsentDraft,
-      hasOtherActiveRun: Boolean(activeChatRunId),
-      hasPendingApproval,
-      routeChanged: preview !== null && preview.segmentId !== currentSegmentId,
-      pageInactive,
-    }),
-    [sendMode, hasUnsentDraft, activeChatRunId, hasPendingApproval, preview, currentSegmentId, pageInactive],
-  );
+  const gate = useMemo(() => evaluateVoiceAutoSendGate({
+    sendMode,
+    hasUnsentDraft,
+    hasOtherActiveRun: Boolean(activeChatRunId),
+    hasPendingApproval,
+    routeChanged: preview !== null && preview.segmentId !== currentSegmentId,
+    pageInactive,
+  }), [sendMode, hasUnsentDraft, activeChatRunId, hasPendingApproval, preview, currentSegmentId, pageInactive]);
 
   const autoSendPaused = Boolean(preview && (preview.autoDisarmed || !gate.allowAutoSend));
   const autoSendPauseReason = preview?.autoDisarmed
@@ -683,8 +583,7 @@ export function useVoiceControlController({
   // Monotonic 2000ms countdown timer for auto-send preview.
   useEffect(() => {
     if (!preview || autoSendPaused || typeof window === "undefined") return;
-    const startMono = nowMono();
-    const deadline = startMono + VOICE_VAD_CONFIG.countdownMs;
+    const deadline = nowMono() + VOICE_VAD_CONFIG.countdownMs;
     setCountdownRemainingMs(VOICE_VAD_CONFIG.countdownMs);
     const id = window.setInterval(() => {
       const rem = Math.max(0, deadline - nowMono());
@@ -697,25 +596,22 @@ export function useVoiceControlController({
     return () => { window.clearInterval(id); };
   }, [preview, autoSendPaused, commitVoiceSend]);
 
-  const phase = useMemo(
-    () => deriveVoiceControlPhase({
-      setupNeeded,
-      micError: micError !== null,
-      capturePhase,
-      hasCountdownPreview: preview !== null,
-      submitting,
-      boundRunId,
-      activeHostActions: hasPendingApproval ? null : activeHostActions,
-      speaking,
-    }),
-    [setupNeeded, micError, capturePhase, preview, submitting, boundRunId, hasPendingApproval, activeHostActions, speaking],
-  );
+  const phase = useMemo(() => deriveVoiceControlPhase({
+    setupNeeded,
+    micError: micError !== null,
+    capturePhase,
+    hasCountdownPreview: preview !== null,
+    submitting,
+    boundRunId,
+    hasPendingApproval,
+    activeHostActions,
+    speaking,
+  }), [setupNeeded, micError, capturePhase, preview, submitting, boundRunId, hasPendingApproval, activeHostActions, speaking]);
 
   const handleToggleSendMode = useCallback(() => {
     setSendMode(prev => {
-      const next: VoiceSendMode = prev === "auto" ? "confirm" : "auto";
       setPreview(cur => (cur ? { ...cur, autoDisarmed: true } : cur));
-      return next;
+      return prev === "auto" ? "confirm" : "auto";
     });
   }, []);
 
@@ -727,23 +623,13 @@ export function useVoiceControlController({
   }, [preview, invalidatePendingInput, onAppendDraft]);
 
   const handleMainButtonClick = useCallback(() => {
-    if (phase === "idle") {
-      void startCapture({ stopSubRound: false });
-      return;
-    }
+    if (phase === "idle") { void startCapture({ stopSubRound: false }); return; }
     if (phase === "setup_needed") {
-      if (readiness.state === "ready") {
-        setSetupNeeded(false);
-        void startCapture({ stopSubRound: false });
-      } else {
-        setSetupNeeded(false);
-      }
+      setSetupNeeded(false);
+      if (readiness.state === "ready") void startCapture({ stopSubRound: false });
       return;
     }
-    if (phase === "mic_error") {
-      setMicError(null);
-      return;
-    }
+    if (phase === "mic_error") { setMicError(null); return; }
     handleStop();
   }, [phase, readiness.state, startCapture, handleStop]);
 
@@ -778,49 +664,23 @@ export function useVoiceControlController({
     onOpenPermissionsSettings,
   };
 
-  const buttonProps: ChatVoiceInputBtnProps = {
-    phase,
-    disabled: stopping,
-    onClick: handleMainButtonClick,
-  };
-
-  return { phase, barProps, buttonProps };
+  return { phase, barProps, buttonProps: { phase, disabled: stopping, onClick: handleMainButtonClick } };
 }
 
 function resolveButtonLabel(phase: VoiceControlPhase): string {
   switch (phase) {
-    case "listening":
-    case "transcribing":
-    case "thinking":
-    case "acting":
-    case "speaking":
-      return "停止语音操控";
-    case "countdown":
-      return "取消语音发送";
-    case "setup_needed":
-    case "mic_error":
-      return "关闭语音提示";
-    case "idle":
-      return "语音操控";
+    case "listening": case "transcribing": case "thinking": case "acting": case "speaking": return "停止语音操控";
+    case "countdown": return "取消语音发送";
+    case "setup_needed": case "mic_error": return "关闭语音提示";
+    case "idle": return "语音操控";
   }
 }
 
-export function ChatVoiceInputBtn({
-  phase,
-  disabled = false,
-  onClick,
-}: ChatVoiceInputBtnProps) {
-  const isActiveStop = phase === "listening"
-    || phase === "transcribing"
-    || phase === "countdown"
-    || phase === "thinking"
-    || phase === "acting"
-    || phase === "speaking";
+export function ChatVoiceInputBtn({ phase, disabled = false, onClick }: ChatVoiceInputBtnProps) {
+  const isActiveStop = phase !== "idle" && phase !== "setup_needed" && phase !== "mic_error";
   const cls = phase === "listening"
     ? "icon-action is-recording"
-    : phase !== "idle"
-      ? "icon-action is-voice-active"
-      : "icon-action";
+    : phase !== "idle" ? "icon-action is-voice-active" : "icon-action";
 
   return (
     <button

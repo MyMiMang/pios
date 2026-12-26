@@ -39,16 +39,7 @@ export const VOICE_VAD_CONFIG = {
 } as const;
 
 export const VOICE_CANCEL_COMMANDS: ReadonlySet<string> = new Set([
-  "停止",
-  "停下",
-  "停一下",
-  "取消",
-  "算了",
-  "别做了",
-  "不要做了",
-  "终止",
-  "stop",
-  "cancel",
+  "停止", "停下", "停一下", "取消", "算了", "别做了", "不要做了", "终止", "stop", "cancel",
 ]);
 
 export function resolveVoiceReadiness(
@@ -56,12 +47,7 @@ export function resolveVoiceReadiness(
   loading = false,
 ): VoiceReadinessInfo {
   if (loading || !voiceConfig) {
-    return {
-      state: "loading",
-      title: "正在读取语音设置",
-      detail: "请稍等片刻再开始语音操控。",
-      actionLabel: null,
-    };
+    return { state: "loading", title: "正在读取语音设置", detail: "请稍等片刻再开始语音操控。", actionLabel: null };
   }
   if (!voiceConfig.enabled) {
     return {
@@ -71,8 +57,7 @@ export function resolveVoiceReadiness(
       actionLabel: "去设置语音",
     };
   }
-  const endpoint = voiceConfig.endpoint.trim();
-  if (voiceConfig.sttMode !== "openai_compat" || !/^https?:\/\//i.test(endpoint)) {
+  if (voiceConfig.sttMode !== "openai_compat" || !/^https?:\/\//i.test(voiceConfig.endpoint.trim())) {
     return {
       state: "stt_off",
       title: "还没有配置语音识别",
@@ -100,61 +85,31 @@ export function isVoiceCancelCommand(text: string): boolean {
 }
 
 export function formatMicError(err: unknown): VoiceMicErrorInfo {
-  const name = typeof err === "object" && err !== null && "name" in err && typeof err.name === "string"
-    ? err.name
-    : "";
+  const name = typeof err === "object" && err !== null && "name" in err && typeof err.name === "string" ? err.name : "";
   const message = typeof err === "string"
     ? err
-    : (typeof err === "object" && err !== null && "message" in err && typeof err.message === "string"
-      ? err.message
-      : "");
+    : (typeof err === "object" && err !== null && "message" in err && typeof err.message === "string" ? err.message : "");
   const combined = `${name} ${message}`.toLowerCase();
 
   if (
-    name === "NotAllowedError"
-    || name === "PermissionDeniedError"
-    || name === "SecurityError"
-    || combined.includes("permission")
-    || combined.includes("denied")
-    || combined.includes("notallowed")
+    name === "NotAllowedError" || name === "PermissionDeniedError" || name === "SecurityError"
+    || combined.includes("permission") || combined.includes("denied") || combined.includes("notallowed")
   ) {
-    return {
-      kind: "denied",
-      title: "没有麦克风权限",
-      detail: "请在系统设置 › 隐私与安全性 › 麦克风允许 PiOS",
-    };
+    return { kind: "denied", title: "没有麦克风权限", detail: "请在系统设置 › 隐私与安全性 › 麦克风允许 PiOS" };
   }
   if (
-    name === "NotFoundError"
-    || name === "DevicesNotFoundError"
-    || name === "OverconstrainedError"
-    || combined.includes("no_device")
-    || combined.includes("not found")
-    || combined.includes("requested device not found")
+    name === "NotFoundError" || name === "DevicesNotFoundError" || name === "OverconstrainedError"
+    || combined.includes("no_device") || combined.includes("not found") || combined.includes("requested device not found")
   ) {
-    return {
-      kind: "no_device",
-      title: "未检测到可用麦克风",
-      detail: "请连接可用的麦克风设备后再点击重试。",
-    };
+    return { kind: "no_device", title: "未检测到可用麦克风", detail: "请连接可用的麦克风设备后再点击重试。" };
   }
   if (
-    name === "NotSupportedError"
-    || combined.includes("unsupported")
-    || combined.includes("mediadevices")
-    || combined.includes("mediarecorder")
+    name === "NotSupportedError" || combined.includes("unsupported")
+    || combined.includes("mediadevices") || combined.includes("mediarecorder")
   ) {
-    return {
-      kind: "unsupported",
-      title: "当前窗口不支持录音",
-      detail: "这个窗口不能录音，请使用 PiOS 桌面版",
-    };
+    return { kind: "unsupported", title: "当前窗口不支持录音", detail: "这个窗口不能录音，请使用 PiOS 桌面版" };
   }
-  return {
-    kind: "unknown",
-    title: "暂时无法打开麦克风",
-    detail: "请检查麦克风设备与系统权限后再试。",
-  };
+  return { kind: "unknown", title: "暂时无法打开麦克风", detail: "请检查麦克风设备与系统权限后再试。" };
 }
 
 export interface VoicePauseDetectorState {
@@ -167,12 +122,7 @@ export interface VoicePauseDetectorState {
 export type VoicePauseDecision = "continue" | "finish" | "discard_silent";
 
 export function createVoicePauseDetectorState(): VoicePauseDetectorState {
-  return {
-    elapsedMs: 0,
-    speechRunMs: 0,
-    silenceRunMs: 0,
-    heardSpeech: false,
-  };
+  return { elapsedMs: 0, speechRunMs: 0, silenceRunMs: 0, heardSpeech: false };
 }
 
 export function computePcmRms(samples: Float32Array | readonly number[]): number {
@@ -194,33 +144,19 @@ export function stepVoicePauseDetector(
   const dt = Math.max(0, Number.isFinite(deltaMs) ? deltaMs : VOICE_VAD_CONFIG.sampleIntervalMs);
   const elapsedMs = prev.elapsedMs + dt;
   const voiced = Number.isFinite(rms) && rms >= VOICE_VAD_CONFIG.rmsThreshold;
-
   if (!prev.heardSpeech) {
     const speechRunMs = voiced ? prev.speechRunMs + dt : 0;
     const heardSpeech = speechRunMs >= VOICE_VAD_CONFIG.speechConfirmMs;
-    const next: VoicePauseDetectorState = {
-      elapsedMs,
-      speechRunMs,
-      silenceRunMs: 0,
-      heardSpeech,
-    };
-    if (!heardSpeech && elapsedMs >= VOICE_VAD_CONFIG.noSpeechTimeoutMs) {
-      return { state: next, decision: "discard_silent" };
-    }
-    return { state: next, decision: "continue" };
+    const next: VoicePauseDetectorState = { elapsedMs, speechRunMs, silenceRunMs: 0, heardSpeech };
+    return !heardSpeech && elapsedMs >= VOICE_VAD_CONFIG.noSpeechTimeoutMs
+      ? { state: next, decision: "discard_silent" }
+      : { state: next, decision: "continue" };
   }
-
   const silenceRunMs = voiced ? 0 : prev.silenceRunMs + dt;
-  const next: VoicePauseDetectorState = {
-    elapsedMs,
-    speechRunMs: prev.speechRunMs,
-    silenceRunMs,
-    heardSpeech: true,
-  };
-  if (silenceRunMs >= VOICE_VAD_CONFIG.silenceFinishMs) {
-    return { state: next, decision: "finish" };
-  }
-  return { state: next, decision: "continue" };
+  const next: VoicePauseDetectorState = { elapsedMs, speechRunMs: prev.speechRunMs, silenceRunMs, heardSpeech: true };
+  return silenceRunMs >= VOICE_VAD_CONFIG.silenceFinishMs
+    ? { state: next, decision: "finish" }
+    : { state: next, decision: "continue" };
 }
 
 export type ActiveHostActionsByRun = Readonly<Record<string, readonly string[]>>;
@@ -241,6 +177,7 @@ export interface VoiceControlPhaseInput {
   readonly hasCountdownPreview: boolean;
   readonly submitting: boolean;
   readonly boundRunId: RunId | null;
+  readonly hasPendingApproval?: boolean | undefined;
   readonly activeHostActions?: ActiveHostActionsByRun | null | undefined;
   readonly speaking: boolean;
 }
@@ -252,6 +189,7 @@ export function deriveVoiceControlPhase(input: VoiceControlPhaseInput): VoiceCon
   if (input.setupNeeded) return "setup_needed";
   if (input.micError) return "mic_error";
   if (input.boundRunId) {
+    if (input.hasPendingApproval) return "thinking";
     return hasActiveHostActionForRun(input.activeHostActions, input.boundRunId) ? "acting" : "thinking";
   }
   if (input.submitting) return "thinking";
@@ -275,18 +213,10 @@ export function evaluateVoiceAutoSendGate(input: VoiceAutoSendGateInput): {
   if (input.sendMode === "confirm") {
     return { allowAutoSend: false, reason: "已设为先确认再发，确认无误后点击「立即发送」" };
   }
-  if (input.pageInactive) {
-    return { allowAutoSend: false, reason: "窗口已切走，已暂停自动发送" };
-  }
-  if (input.routeChanged) {
-    return { allowAutoSend: false, reason: "对话目标已变化，已暂停自动发送" };
-  }
-  if (input.hasPendingApproval) {
-    return { allowAutoSend: false, reason: "当前有待你确认的事项，暂不自动发送" };
-  }
-  if (input.hasOtherActiveRun) {
-    return { allowAutoSend: false, reason: "当前对话还在处理中，暂不自动发送" };
-  }
+  if (input.pageInactive) return { allowAutoSend: false, reason: "窗口已切走，已暂停自动发送" };
+  if (input.routeChanged) return { allowAutoSend: false, reason: "对话目标已变化，已暂停自动发送" };
+  if (input.hasPendingApproval) return { allowAutoSend: false, reason: "当前有待你确认的事项，暂不自动发送" };
+  if (input.hasOtherActiveRun) return { allowAutoSend: false, reason: "当前对话还在处理中，暂不自动发送" };
   if (input.hasUnsentDraft) {
     return {
       allowAutoSend: false,
@@ -305,14 +235,11 @@ export function shouldAcceptVoiceTransaction(opts: {
   readonly pageInactive: boolean;
 }): boolean {
   if (opts.cancelled || opts.pageInactive) return false;
-  if (opts.expectedGeneration !== opts.currentGeneration) return false;
-  if (opts.expectedSegmentId !== opts.currentSegmentId) return false;
-  return true;
+  return opts.expectedGeneration === opts.currentGeneration && opts.expectedSegmentId === opts.currentSegmentId;
 }
 
 export function formatVoiceCountdownLabel(remainingMs: number): string {
-  const secs = Math.max(1, Math.ceil(Math.max(0, remainingMs) / 1000));
-  return `${secs} 秒后发送`;
+  return `${Math.max(1, Math.ceil(Math.max(0, remainingMs) / 1000))} 秒后发送`;
 }
 
 export function describeVoicePhaseHeading(
@@ -330,27 +257,20 @@ export function describeVoicePhaseHeading(
   } = {},
 ): string {
   switch (phase) {
-    case "listening":
-      return opts.stopSubRound ? "请说「停止」或「取消」…" : "正在听…";
-    case "transcribing":
-      return opts.stopSubRound ? "正在识别停止口令…" : "正在识别…";
+    case "listening": return opts.stopSubRound ? "请说「停止」或「取消」…" : "正在听…";
+    case "transcribing": return opts.stopSubRound ? "正在识别停止口令…" : "正在识别…";
     case "countdown":
-      if (opts.sendMode === "confirm" || opts.autoSendPaused) return "确认后发送";
-      return formatVoiceCountdownLabel(opts.countdownRemainingMs ?? VOICE_VAD_CONFIG.countdownMs);
+      return opts.sendMode === "confirm" || opts.autoSendPaused
+        ? "确认后发送"
+        : formatVoiceCountdownLabel(opts.countdownRemainingMs ?? VOICE_VAD_CONFIG.countdownMs);
     case "thinking":
       if (opts.stopping) return "正在停止…";
       if (opts.submitting) return "正在发送…";
-      if (opts.hasPendingApproval) return "等你确认";
-      return "派司正在想…";
-    case "acting":
-      return opts.stopping ? "正在停止…" : "正在操作电脑…";
-    case "speaking":
-      return opts.stopping ? "正在停止…" : "正在朗读…";
-    case "setup_needed":
-      return opts.readinessTitle || "还没有配置语音识别";
-    case "mic_error":
-      return opts.micErrorTitle || "无法使用麦克风";
-    case "idle":
-      return "";
+      return opts.hasPendingApproval ? "等你确认" : "派司正在想…";
+    case "acting": return opts.stopping ? "正在停止…" : "正在操作电脑…";
+    case "speaking": return opts.stopping ? "正在停止…" : "正在朗读…";
+    case "setup_needed": return opts.readinessTitle || "还没有配置语音识别";
+    case "mic_error": return opts.micErrorTitle || "无法使用麦克风";
+    case "idle": return "";
   }
 }
