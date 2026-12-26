@@ -89,7 +89,7 @@ impl ParentFrame {
     }
 }
 
-fn bytes(s: &str) -> Result<[u8; 32]> {
+pub(crate) fn bytes(s: &str) -> Result<[u8; 32]> {
     if s.len() != 64 || s.bytes().any(|b| b.is_ascii_uppercase()) {
         return Err(MISMATCH);
     }
@@ -98,11 +98,61 @@ fn bytes(s: &str) -> Result<[u8; 32]> {
     Ok(out)
 }
 
+pub(crate) fn forbidden_ports() -> Result<Vec<u16>> {
+    serde_json::from_str(include_str!("../../../../packages/contracts/src/hard-guard/ports.json"))
+        .map_err(|_| MISMATCH)
+}
+
+// Opaque, non-serializable per-boot key handles. Raw bootstrap fields stay private.
+pub(crate) struct WitnessAuth {
+    identity: Identity,
+    node_port: u16,
+    request_key: hmac::Key,
+    response_key: hmac::Key,
+}
+
+impl WitnessAuth {
+    pub(crate) fn node_port(&self) -> u16 { self.node_port }
+
+    pub(crate) fn frame_prefix(&self, side: &str, port: u16) -> String {
+        let i = &self.identity;
+        format!("witness-{side}\n{}\n{}\n{}\n{}\n{}\n{port}",
+                i.product_id, i.instance_id, i.boot_id, i.build_id, i.protocol_version)
+    }
+
+    pub(crate) fn accept(&self, frame: &str, mac: &[u8; 32]) -> bool {
+        hmac::verify(&self.request_key, frame.as_bytes(), mac).is_ok()
+    }
+
+    pub(crate) fn sign(&self, frame: &str) -> String {
+        hex::encode(hmac::sign(&self.response_key, frame.as_bytes()).as_ref())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fixture() -> Self {
+        Self {
+            identity: Identity {
+                product_id: "fixture-product".into(), instance_id: "fixture-instance".into(),
+                boot_id: "fixture-boot".into(), build_id: "fixture-build".into(), protocol_version: 1,
+            },
+            node_port: 49152,
+            request_key: hmac::Key::new(hmac::HMAC_SHA256, &[0x11; 32]),
+            response_key: hmac::Key::new(hmac::HMAC_SHA256, &[0x22; 32]),
+        }
+    }
+}
+
 impl Bootstrap {
+    pub(crate) fn witness_auth(&self) -> Result<WitnessAuth> {
+        Ok(WitnessAuth {
+            identity: self.identity.clone(), node_port: self.port,
+            request_key: hmac::Key::new(hmac::HMAC_SHA256, &bytes(&self.session_token)?),
+            response_key: hmac::Key::new(hmac::HMAC_SHA256, &bytes(&self.challenge_secret)?),
+        })
+    }
+
     pub fn validate(&self, p: &Product) -> Result<()> {
-        let forbidden: Vec<u16> = serde_json::from_str(include_str!(
-            "../../../../packages/contracts/src/hard-guard/ports.json"
-        )).map_err(|_| MISMATCH)?;
+        let forbidden = forbidden_ports()?;
         if self.port == 0 || forbidden.contains(&self.port) {
             return Err("forbidden_port");
         }
@@ -172,7 +222,7 @@ impl Bootstrap {
 
 #[path = "business.rs"]
 mod business;
-pub(crate) use business::CommandFailure;
+pub(crate) use business::{CommandFailure, WITNESS_BIND};
 
 #[cfg(test)]
 mod tests {
