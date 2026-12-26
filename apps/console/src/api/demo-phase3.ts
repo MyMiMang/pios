@@ -23,7 +23,7 @@ function parseCnNum(raw: string): number {
 function parseDemoWhenText(rawText: string, nowMs: number): number | null {
   const s = rawText.normalize("NFKC").trim();
   if (!s || s.length > 500) return null;
-  const rel = /(半|[0-9零〇一二两三四五六七八九十百]+)(?:个)?(小时|钟头|分钟|分|秒钟|秒)(?:之)?后/.exec(s);
+  const rel = /(半|[0-9零〇一二两三四五六七八九十百]+)\s*(?:个)?\s*(小时|钟头|分钟|分|秒钟|秒)(?:之)?后/.exec(s);
   if (rel?.[1] && rel[2]) {
     const n = rel[1] === "半" ? 0.5 : parseCnNum(rel[1]);
     if (!Number.isFinite(n) || n <= 0) return null;
@@ -34,7 +34,7 @@ function parseDemoWhenText(rawText: string, nowMs: number): number | null {
   const dayM = /(?:([0-9]{4})年)?([0-9零〇一二两三四五六七八九十]+)月([0-9零〇一二两三四五六七八九十]+)[日号]|(大后天|后天|明天|今天)|(下个?|本|这)?(?:周|星期)([一二三四五六日天])/.exec(s);
   const part = /(凌晨|早上|清晨|上午|中午|下午|傍晚|晚上|夜里)/.exec(s)?.[1];
   const colon = /([0-9]{1,2}):([0-9]{2})(?::([0-9]{2}))?/.exec(s);
-  const pt = /([0-9零〇一二两三四五六七八九十]+)点(半|[一三]刻|[0-9零〇一二两三四五六七八九十]+)?(?:分(?:钟)?)?/.exec(s);
+  const pt = /([0-9零〇一二两三四五六七八九十]+)\s*点\s*(半|[一三]刻|[0-9零〇一二两三四五六七八九十]+)?(?:分(?:钟)?)?/.exec(s);
   if (!colon && !pt) return null;
   let hour = colon ? Number(colon[1]) : parseCnNum(pt?.[1] ?? "");
   const minute = colon ? Number(colon[2]) : pt?.[2] === "半" ? 30 : pt?.[2] === "一刻" ? 15 : pt?.[2] === "三刻" ? 45 : pt?.[2] ? parseCnNum(pt[2]) : 0;
@@ -98,100 +98,51 @@ export function createDemoPhase3(deps: {
   readonly nextId: (prefix: string) => string;
 }): Phase3Transport & { readonly reset: () => void } {
   let routines: RoutineView[] = [];
-  let voiceConfig: VoiceConfigView = {
-    enabled: false,
-    ttsMode: "macos_say",
-    ttsVoice: "Ting-Ting",
-    sttMode: "off",
-    endpoint: "https://api.openai.com/v1",
-    ttsModel: "tts-1",
-    sttModel: "whisper-1",
-    proxyId: null,
-    hasApiKey: false,
-  };
+  let voiceConfig!: VoiceConfigView;
   let extChannels: ExtChannelView[] = [];
   let vaultEntries: AssistantVaultEntryView[] = [];
   let effects: EvolutionEffectView[] = [];
   let proactiveItems: ProactiveItemView[] = [];
   let proactiveDeliveries: ProactiveDeliveryView[] = [];
-  let proactivePolicy: ProactivePolicyView = {
-    quietHoursEnabled: true,
-    quietStartMinute: 1380,
-    quietEndMinute: 480,
-    maxPerHour: 3,
-    maxPerDay: 12,
-    cooldownMinutes: 30,
-    rev: 1,
-    updatedAt: Date.now(),
-  };
+  let proactivePolicy!: ProactivePolicyView;
   let reflectedOnce = false;
 
   function seed() {
     const now = Date.now();
-    routines = [
-      {
-        id: "rt_demo_morning",
-        name: "每日晨间事项汇总",
-        prompt: "帮我整理今天正在进行的小组项目进展，列出需要我确认的事项。",
-        enabled: true,
-        schedule: { kind: "daily", hour: 9, minute: 0 },
-        targetRoleId: null,
-        notifyChannelId: "ch_demo_feishu",
-        createdAt: now - 86_400_000 * 3,
-        updatedAt: now - 3_600_000,
-        lastRunAt: now - 3_600_000,
-        nextRunAt: computeNextDemoRun({ kind: "daily", hour: 9, minute: 0 }, now),
-        lastStatus: "ok",
-        history: [
-          {
-            runAt: now - 3_600_000,
-            status: "ok",
-            messageId: "msg-demo-rt-1" as MessageId,
-            detail: "已派发给派司处理（演示记录）",
-          },
-        ],
-      },
-    ];
+    routines = [{
+      id: "rt_demo_morning",
+      name: "每日晨间事项汇总",
+      prompt: "帮我整理今天正在进行的小组项目进展，列出需要我确认的事项。",
+      enabled: true,
+      schedule: { kind: "daily", hour: 9, minute: 0 },
+      targetRoleId: null,
+      notifyChannelId: "ch_demo_feishu",
+      createdAt: now - 86_400_000 * 3,
+      updatedAt: now - 3_600_000,
+      lastRunAt: now - 3_600_000,
+      nextRunAt: computeNextDemoRun({ kind: "daily", hour: 9, minute: 0 }, now),
+      lastStatus: "ok",
+      history: [{
+        runAt: now - 3_600_000, status: "ok",
+        messageId: "msg-demo-rt-1" as MessageId, detail: "已派发给派司处理（演示记录）",
+      }],
+    }];
     voiceConfig = {
-      enabled: false,
-      ttsMode: "macos_say",
-      ttsVoice: "Ting-Ting",
-      sttMode: "off",
-      endpoint: "https://api.openai.com/v1",
-      ttsModel: "tts-1",
-      sttModel: "whisper-1",
-      proxyId: null,
-      hasApiKey: false,
+      enabled: false, ttsMode: "macos_say", ttsVoice: "Ting-Ting", sttMode: "off",
+      endpoint: "https://api.openai.com/v1", ttsModel: "tts-1", sttModel: "whisper-1",
+      proxyId: null, hasApiKey: false,
     };
-    extChannels = [
-      {
-        id: "ch_demo_feishu",
-        name: "项目进展飞书群（示例）",
-        kind: "feishu",
-        enabled: true,
-        endpoint: "https://open.feishu.cn/open-apis/bot/v2/hook/demo-placeholder",
-        chatId: null,
-        proxyId: null,
-        hasSecret: true,
-        lastTestAt: now - 7_200_000,
-        lastTestOk: true,
-        lastError: null,
-      },
-    ];
-    effects = [
-      {
-        proposalId: "lrn-overlap" as ProposalId,
-        kind: "rule",
-        subject: "schedule",
-        title: "排期自动核查时间冲突",
-        status: "active",
-        ruleId: "mem-demo-overlap" as MemoryId,
-        skillId: null,
-        skillVersion: null,
-        appliedAt: now - 43_200_000,
-        revertedAt: null,
-      },
-    ];
+    extChannels = [{
+      id: "ch_demo_feishu", name: "项目进展飞书群（示例）", kind: "feishu", enabled: true,
+      endpoint: "https://open.feishu.cn/open-apis/bot/v2/hook/demo-placeholder",
+      chatId: null, proxyId: null, hasSecret: true,
+      lastTestAt: now - 7_200_000, lastTestOk: true, lastError: null,
+    }];
+    effects = [{
+      proposalId: "lrn-overlap" as ProposalId, kind: "rule", subject: "schedule",
+      title: "排期自动核查时间冲突", status: "active", ruleId: "mem-demo-overlap" as MemoryId,
+      skillId: null, skillVersion: null, appliedAt: now - 43_200_000, revertedAt: null,
+    }];
     const companyId = deps.get().snapshot.company.id;
     const segmentId = deps.get().snapshot.company.segmentId;
     const tomorrow15 = new Date(now);
@@ -200,71 +151,37 @@ export function createDemoPhase3(deps: {
     const tomorrowFireAt = tomorrow15.getTime();
     proactiveItems = [
       {
-        id: "pro_demo_rent",
-        companyId,
-        title: "交下月房租",
+        id: "pro_demo_rent", companyId, title: "交下月房租",
         body: "记得转账交下月房租，并顺手核对水电费账单。",
-        trigger: { kind: "once", fireAt: tomorrowFireAt },
-        status: "pending",
-        segmentId,
-        sourceMessageId: null,
-        nextFireAt: tomorrowFireAt,
-        firedAt: null,
-        attemptCount: 0,
-        cooldownUntil: null,
-        claimUntil: null,
-        lastDecision: null,
-        lastDecisionReason: null,
-        deliveredMessageId: null,
-        dedupeKey: null,
-        notifyChannelId: null,
-        rev: 1,
-        createdAt: now - 1_800_000,
-        updatedAt: now - 1_800_000,
+        trigger: { kind: "once", fireAt: tomorrowFireAt }, status: "pending", segmentId,
+        sourceMessageId: null, nextFireAt: tomorrowFireAt, firedAt: null, attemptCount: 0,
+        cooldownUntil: null, claimUntil: null, lastDecision: null, lastDecisionReason: null,
+        deliveredMessageId: null, dedupeKey: null, notifyChannelId: null, rev: 1,
+        createdAt: now - 1_800_000, updatedAt: now - 1_800_000,
       },
       {
-        id: "pro_demo_mission_done",
-        companyId,
-        title: "项目结项后提醒我验收",
+        id: "pro_demo_mission_done", companyId, title: "项目结项后提醒我验收",
         body: "新品发布会方案结项后，提醒我检查最终交付文档。",
         trigger: { kind: "event", eventKind: "mission.completed", missionId: null, departmentId: null },
-        status: "pending",
-        segmentId,
-        sourceMessageId: null,
-        nextFireAt: null,
-        firedAt: null,
-        attemptCount: 0,
-        cooldownUntil: null,
-        claimUntil: null,
-        lastDecision: null,
-        lastDecisionReason: null,
-        deliveredMessageId: null,
-        dedupeKey: null,
-        notifyChannelId: null,
-        rev: 1,
-        createdAt: now - 3_600_000,
-        updatedAt: now - 3_600_000,
+        status: "pending", segmentId, sourceMessageId: null, nextFireAt: null, firedAt: null,
+        attemptCount: 0, cooldownUntil: null, claimUntil: null, lastDecision: null,
+        lastDecisionReason: null, deliveredMessageId: null, dedupeKey: null, notifyChannelId: null,
+        rev: 1, createdAt: now - 3_600_000, updatedAt: now - 3_600_000,
       },
     ];
     proactivePolicy = {
-      quietHoursEnabled: true,
-      quietStartMinute: 1380,
-      quietEndMinute: 480,
-      maxPerHour: 3,
-      maxPerDay: 12,
-      cooldownMinutes: 30,
-      rev: 1,
-      updatedAt: now - 7_200_000,
+      quietHoursEnabled: true, quietStartMinute: 1380, quietEndMinute: 480,
+      maxPerHour: 3, maxPerDay: 12, cooldownMinutes: 30, rev: 1, updatedAt: now - 7_200_000,
     };
     proactiveDeliveries = [
       {
-        id: "pdel_demo_1",
-        companyId,
-        itemId: "pro_demo_rent",
-        action: "deferred",
-        reason: "当前在静默时段，已自动推迟到白天再提醒",
-        messageId: null,
-        createdAt: now - 900_000,
+        id: "pdel_demo_1", companyId, itemId: "pro_demo_rent", action: "deferred",
+        reason: "当前在静默时段，已自动推迟到白天再提醒", messageId: null, createdAt: now - 900_000,
+      },
+      {
+        id: "pdel_demo_2", companyId, itemId: "pro_demo_mission_done", action: "speak",
+        reason: "事项已到验收节点且近期未重复打扰，已在主对话轻声提醒", messageId: null,
+        createdAt: now - 5_400_000,
       },
     ];
     reflectedOnce = false;
@@ -286,41 +203,22 @@ export function createDemoPhase3(deps: {
       const patchVer = deps.nextId("ver") as VersionId;
       const evId = deps.nextId("ev") as EvidenceId;
       const created: ProposalView = {
-        id: propId,
-        proposer: cur.snapshot.executive.id,
+        id: propId, proposer: cur.snapshot.executive.id,
         scope: { companyId: cur.snapshot.company.id, layer: "company", kind: "rule" },
-        rev: 1,
-        kind: "rule",
+        rev: 1, kind: "rule",
         target: { subject: "delivery-check" as Id<"subject">, version: patchVer, previous: null, rev: 1 },
-        patch: patchVer,
-        subject: "delivery-check",
-        title: "交付前自动补全风险与前置条件说明",
+        patch: patchVer, subject: "delivery-check", title: "交付前自动补全风险与前置条件说明",
         problemSummary: "近期有两次项目方案因为缺少场地进场前置条件说明被打回返工。",
         proposedChange: "所有排期与方案类交付在提交前自动附带前置条件和风险提醒清单。",
-        checks: ["criteria", "review"],
-        evidence: [evId],
-        status: "proposed",
-        active: false,
-        evaluation: null,
-        trial: null,
-        applied: null,
-        rollbackRef: null,
-        createdAt: now,
-        updatedAt: now,
+        checks: ["criteria", "review"], evidence: [evId], status: "proposed", active: false,
+        evaluation: null, trial: null, applied: null, rollbackRef: null, createdAt: now, updatedAt: now,
       };
       const next: ConsoleProjection = {
         ...cur,
-        learnings: [
-          {
-            id: propId,
-            title: created.title,
-            status: "pending",
-            problem: created.problemSummary,
-            solution: created.proposedChange,
-            testResult: null,
-          },
-          ...cur.learnings,
-        ],
+        learnings: [{
+          id: propId, title: created.title, status: "pending",
+          problem: created.problemSummary, solution: created.proposedChange, testResult: null,
+        }, ...cur.learnings],
       };
       deps.set(next);
       return { result: { created: [created], skippedReason: null }, projection: next };
@@ -352,23 +250,14 @@ export function createDemoPhase3(deps: {
       const existing = routines.find(r => r.id === id);
       const enabled = input.enabled ?? existing?.enabled ?? true;
       const next: RoutineView = {
-        id,
-        name: cleanName,
-        prompt: cleanPrompt,
-        enabled,
-        schedule: input.schedule,
-        targetRoleId: input.targetRoleId ?? null,
-        notifyChannelId: input.notifyChannelId ?? null,
-        createdAt: existing?.createdAt ?? now,
-        updatedAt: now,
+        id, name: cleanName, prompt: cleanPrompt, enabled, schedule: input.schedule,
+        targetRoleId: input.targetRoleId ?? null, notifyChannelId: input.notifyChannelId ?? null,
+        createdAt: existing?.createdAt ?? now, updatedAt: now,
         lastRunAt: existing?.lastRunAt ?? null,
         nextRunAt: enabled ? computeNextDemoRun(input.schedule, now) : null,
-        lastStatus: existing?.lastStatus ?? "idle",
-        history: existing?.history ?? [],
+        lastStatus: existing?.lastStatus ?? "idle", history: existing?.history ?? [],
       };
-      routines = existing
-        ? routines.map(r => (r.id === id ? next : r))
-        : [next, ...routines];
+      routines = existing ? routines.map(r => (r.id === id ? next : r)) : [next, ...routines];
       return next;
     },
 
@@ -377,9 +266,7 @@ export function createDemoPhase3(deps: {
       if (!found) throw new ConsoleApiError("not_found");
       const now = Date.now();
       const next: RoutineView = {
-        ...found,
-        enabled,
-        updatedAt: now,
+        ...found, enabled, updatedAt: now,
         nextRunAt: enabled ? computeNextDemoRun(found.schedule, now) : null,
       };
       routines = routines.map(r => (r.id === id ? next : r));
@@ -398,14 +285,9 @@ export function createDemoPhase3(deps: {
       const now = Date.now();
       const msgId = deps.nextId("msg-rt") as MessageId;
       const next: RoutineView = {
-        ...found,
-        lastRunAt: now,
-        lastStatus: "ok",
+        ...found, lastRunAt: now, lastStatus: "ok",
         nextRunAt: found.enabled ? computeNextDemoRun(found.schedule, now) : null,
-        history: [
-          { runAt: now, status: "ok", messageId: msgId, detail: "已立即触发演示运行" },
-          ...found.history.slice(0, 19),
-        ],
+        history: [{ runAt: now, status: "ok", messageId: msgId, detail: "已立即触发演示运行" }, ...found.history.slice(0, 19)],
       };
       routines = routines.map(r => (r.id === id ? next : r));
       return { routine: next, messageId: msgId };
@@ -445,10 +327,7 @@ export function createDemoPhase3(deps: {
 
     async transcribeVoice(_audioBase64: string, _mediaType: string): Promise<VoiceTranscribeResult> {
       if (!voiceConfig.enabled || voiceConfig.sttMode === "off") throw new ConsoleApiError("conflict");
-      return {
-        text: "（演示转写）帮我总结一下当前活跃小组的最新进展。",
-        model: voiceConfig.sttModel,
-      };
+      return { text: "（演示转写）帮我总结一下当前活跃小组的最新进展。", model: voiceConfig.sttModel };
     },
 
     async listExtChannels() {
@@ -470,21 +349,14 @@ export function createDemoPhase3(deps: {
         ? false
         : (channel.secret && channel.secret.trim() ? true : (existing?.hasSecret ?? false));
       const next: ExtChannelView = {
-        id,
-        name: cleanName,
-        kind: channel.kind,
-        enabled: channel.enabled ?? existing?.enabled ?? true,
+        id, name: cleanName, kind: channel.kind, enabled: channel.enabled ?? existing?.enabled ?? true,
         endpoint: channel.endpoint?.trim() ? channel.endpoint.trim() : null,
         chatId: channel.chatId?.trim() ? channel.chatId.trim() : null,
         proxyId: channel.proxyId !== undefined ? channel.proxyId : (existing?.proxyId ?? null),
-        hasSecret,
-        lastTestAt: existing?.lastTestAt ?? null,
-        lastTestOk: existing?.lastTestOk ?? null,
-        lastError: existing?.lastError ?? null,
+        hasSecret, lastTestAt: existing?.lastTestAt ?? null,
+        lastTestOk: existing?.lastTestOk ?? null, lastError: existing?.lastError ?? null,
       };
-      extChannels = existing
-        ? extChannels.map(c => (c.id === id ? next : c))
-        : [next, ...extChannels];
+      extChannels = existing ? extChannels.map(c => (c.id === id ? next : c)) : [next, ...extChannels];
       return next;
     },
 
@@ -542,7 +414,9 @@ export function createDemoPhase3(deps: {
     async testVaultEntry(id: string) {
       const found = vaultEntries.find(v => v.id === id);
       if (!found) throw new ConsoleApiError("not_found");
-      const next: AssistantVaultEntryView = { ...found, lastTestedAt: Date.now(), lastTestOk: found.hasSecret, lastError: found.hasSecret ? null : "conflict" };
+      const next: AssistantVaultEntryView = {
+        ...found, lastTestedAt: Date.now(), lastTestOk: found.hasSecret, lastError: found.hasSecret ? null : "conflict",
+      };
       vaultEntries = vaultEntries.map(v => (v.id === id ? next : v));
       return next;
     },
@@ -578,27 +452,12 @@ export function createDemoPhase3(deps: {
           ? computeNextDemoRun(trigger.schedule, now)
           : null;
       const created: ProactiveItemView = {
-        id: deps.nextId("pro"),
-        companyId: cur.company.id,
-        title,
-        body,
-        trigger,
-        status: "pending",
-        segmentId: input.segmentId ?? cur.company.segmentId,
-        sourceMessageId: input.sourceMessageId ?? null,
-        nextFireAt,
-        firedAt: null,
-        attemptCount: 0,
-        cooldownUntil: null,
-        claimUntil: null,
-        lastDecision: null,
-        lastDecisionReason: null,
-        deliveredMessageId: null,
-        dedupeKey: input.dedupeKey ?? null,
-        notifyChannelId: input.notifyChannelId ?? null,
-        rev: 1,
-        createdAt: now,
-        updatedAt: now,
+        id: deps.nextId("pro"), companyId: cur.company.id, title, body, trigger, status: "pending",
+        segmentId: input.segmentId ?? cur.company.segmentId, sourceMessageId: input.sourceMessageId ?? null,
+        nextFireAt, firedAt: null, attemptCount: 0, cooldownUntil: null, claimUntil: null,
+        lastDecision: null, lastDecisionReason: null, deliveredMessageId: null,
+        dedupeKey: input.dedupeKey ?? null, notifyChannelId: input.notifyChannelId ?? null,
+        rev: 1, createdAt: now, updatedAt: now,
       };
       proactiveItems = [created, ...proactiveItems];
       return created;
@@ -607,9 +466,7 @@ export function createDemoPhase3(deps: {
     async rescheduleProactiveItem(input: ProactiveRescheduleInput) {
       const found = proactiveItems.find(it => it.id === input.id);
       if (!found) throw new ConsoleApiError("not_found");
-      if (input.expectedRev !== undefined && found.rev !== input.expectedRev) {
-        throw new ConsoleApiError("conflict");
-      }
+      if (input.expectedRev !== undefined && found.rev !== input.expectedRev) throw new ConsoleApiError("conflict");
       if (!isDemoActiveProactive(found)) throw new ConsoleApiError("conflict");
       const now = Date.now();
       const nextFireAt = input.fireAt !== undefined ? input.fireAt : parseDemoWhenText(input.whenText ?? "", now);
@@ -618,30 +475,16 @@ export function createDemoPhase3(deps: {
       }
       const reason = input.reason?.trim() || "按你的要求改期";
       const next: ProactiveItemView = {
-        ...found,
-        status: "snoozed",
+        ...found, status: "snoozed",
         trigger: found.trigger.kind === "once" ? { kind: "once", fireAt: nextFireAt } : found.trigger,
-        nextFireAt,
-        claimUntil: null,
-        cooldownUntil: null,
-        lastDecision: "reschedule",
-        lastDecisionReason: reason,
-        rev: found.rev + 1,
-        updatedAt: now,
+        nextFireAt, claimUntil: null, cooldownUntil: null,
+        lastDecision: "reschedule", lastDecisionReason: reason, rev: found.rev + 1, updatedAt: now,
       };
       proactiveItems = proactiveItems.map(it => (it.id === next.id ? next : it));
-      proactiveDeliveries = [
-        {
-          id: deps.nextId("pdel"),
-          companyId: found.companyId,
-          itemId: found.id,
-          action: "reschedule",
-          reason,
-          messageId: null,
-          createdAt: now,
-        },
-        ...proactiveDeliveries,
-      ];
+      proactiveDeliveries = [{
+        id: deps.nextId("pdel"), companyId: found.companyId, itemId: found.id,
+        action: "reschedule", reason, messageId: null, createdAt: now,
+      }, ...proactiveDeliveries];
       return next;
     },
 
@@ -653,14 +496,8 @@ export function createDemoPhase3(deps: {
       if (!isDemoActiveProactive(found)) throw new ConsoleApiError("conflict");
       const now = Date.now();
       const next: ProactiveItemView = {
-        ...found,
-        status: "cancelled",
-        nextFireAt: null,
-        claimUntil: null,
-        cooldownUntil: null,
-        lastDecisionReason: reason?.trim() || "按你的要求取消",
-        rev: found.rev + 1,
-        updatedAt: now,
+        ...found, status: "cancelled", nextFireAt: null, claimUntil: null, cooldownUntil: null,
+        lastDecisionReason: reason?.trim() || "按你的要求取消", rev: found.rev + 1, updatedAt: now,
       };
       proactiveItems = proactiveItems.map(it => (it.id === next.id ? next : it));
       return next;
@@ -689,9 +526,7 @@ export function createDemoPhase3(deps: {
     },
 
     async listProactiveDeliveries(filter?: { itemId?: string; limit?: number }) {
-      const base = filter?.itemId
-        ? proactiveDeliveries.filter(d => d.itemId === filter.itemId)
-        : proactiveDeliveries;
+      const base = filter?.itemId ? proactiveDeliveries.filter(d => d.itemId === filter.itemId) : proactiveDeliveries;
       const limit = Math.max(1, Math.min(500, filter?.limit ?? 50));
       return base.slice(0, limit);
     },

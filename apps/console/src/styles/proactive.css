@@ -1,0 +1,264 @@
+/* Proactive reminders: chat stream presentation & management panel (zero layout-reflow motion) */
+
+/* Chat stream: proactive reminder indicator (restrained native hairline accent, no nested card) */
+.proactive-chat-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.proactive-chat-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: var(--r-pill);
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid var(--accent-border);
+}
+
+.proactive-chat-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+.msg-gm-prose.is-proactive-reminder-prose {
+  padding-left: 11px;
+  border-left: 2px solid var(--accent-border);
+}
+
+/* Chat stream: compact proactive ack confirmation row */
+.proactive-ack-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 12px;
+  margin: 2px 0;
+  border-left: 2px solid var(--ok-border);
+  border-radius: 0 var(--r-sm) var(--r-sm) 0;
+  background: var(--ok-soft);
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.proactive-ack-mark {
+  color: var(--ok);
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.proactive-ack-text {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.proactive-ack-time {
+  font-size: 11px;
+  color: var(--text-tertiary);
+  flex-shrink: 0;
+}
+
+/* Proactive reminders section controls & flat disclosure */
+.proactive-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.proactive-quick-chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.proactive-chip {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-soft);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition:
+    background-color var(--dur-fast) var(--ease-snappy),
+    border-color var(--dur-fast) var(--ease-snappy),
+    color var(--dur-fast) var(--ease-snappy);
+}
+
+.proactive-chip:hover:not(:disabled) {
+  background: var(--bg-active);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.proactive-event-group {
+  flex-wrap: wrap;
+}
+
+.proactive-item-body {
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.proactive-item-reason {
+  color: var(--text-secondary);
+}
+
+.proactive-reschedule-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-hairline);
+}
+
+.proactive-reschedule-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.proactive-reschedule-input {
+  flex: 1;
+  min-width: 180px;
+}
+
+.proactive-disclosure {
+  border-top: 1px solid var(--border-hairline);
+  padding-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.proactive-disclosure-trigger {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 4px 2px;
+  text-align: left;
+  border-radius: var(--r-xs);
+  color: var(--text-primary);
+  transition: background-color var(--dur-fast) var(--ease-snappy);
+}
+
+.proactive-disclosure-trigger:hover {
+  background: var(--bg-hover);
+}
+
+.proactive-disclosure-title {
+  font-size: 13px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.proactive-disclosure-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.proactive-disclosure-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 4px;
+}
+
+.proactive-policy-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.proactive-policy-limits {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.proactive-time-stepper {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.proactive-time-input {
+  width: 84px;
+  text-align: center;
+  padding: 0 8px;
+}
+
+.proactive-stepper-btn {
+  width: 28px;
+  padding: 0;
+  flex-shrink: 0;
+}
+
+.proactive-delivery-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--r-pill);
+  font-size: 11px;
+  font-weight: 550;
+  flex-shrink: 0;
+  background: var(--bg-soft);
+  color: var(--text-secondary);
+}
+
+.proactive-delivery-tag.is-speak {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.proactive-delivery-tag.is-warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.proactive-delivery-tag.is-muted {
+  background: var(--bg-soft);
+  color: var(--text-tertiary);
+}
+
+@media (max-width: 600px) {
+  .proactive-policy-grid,
+  .proactive-policy-limits {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .proactive-disclosure-trigger {
+    flex-wrap: wrap;
+  }
+  .proactive-disclosure-meta {
+    white-space: normal;
+  }
+  .proactive-reschedule-input {
+    min-width: 0;
+    width: 100%;
+  }
+}

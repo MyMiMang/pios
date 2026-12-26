@@ -4,6 +4,7 @@ import type { JumpTarget } from "../api/permissions-format.ts";
 import type { PermissionsActions } from "../state/usePermissionsActions.ts";
 import type { Phase3Actions } from "../state/usePhase3Actions.ts";
 import type { PiSettingsActions } from "../state/usePiSettingsActions.ts";
+import { ProactiveRemindersSection } from "./ProactiveRemindersSection.tsx";
 import { RoutinesSection, type RoutineRoleOption } from "./RoutinesSection.tsx";
 import { SettingsFullAccessCard } from "./SettingsFullAccessCard.tsx";
 import { VoiceSettingsCard } from "./VoiceSettingsCard.tsx";
@@ -49,7 +50,7 @@ export function SettingsGeneralPanel({
       <div>
         <h1>常规</h1>
         <p className="settings-sub">
-          界面外观、默认工作目录、全局权限、定时任务与语音都在这里集中管理。
+          界面外观、默认工作目录、全局权限、主动提醒、定时任务与语音都在这里集中管理。
         </p>
       </div>
 
@@ -140,6 +141,8 @@ export function SettingsGeneralPanel({
           <span className="tag">统一管控</span>
         </div>
       </section>
+
+      <ProactiveRemindersSection phase3={phase3} />
 
       <RoutinesSection phase3={phase3} roleOptions={roleOptions} onOpenExtChannels={onOpenExtChannels} />
 
