@@ -71,7 +71,7 @@ test("2. all channel/account/routing/switching/capability runtime failure keys m
     ["unexpected_model", /模型在渠道目录中找不到/, "模型渠道与鉴权"],
     ["tools_unavailable", /不支持调用工具/, "模型渠道与鉴权"],
     ["cancellation_unavailable", /不支持安全中断能力/, "模型渠道与鉴权"],
-    ["unsupported_fast", /思考深度或加速档位/, "模型渠道与鉴权"],
+    ["unsupported_fast", /未启用响应加速.*拒绝了加速参数.*关闭左下角.*响应加速/, "模型渠道与鉴权"],
     ["unsupported_level", /思考深度或加速档位/, "模型渠道与鉴权"],
     ["option_not_applied", /思考深度或加速档位/, "模型渠道与鉴权"],
     ["variant_conflict", /思考深度或加速档位/, "模型渠道与鉴权"],

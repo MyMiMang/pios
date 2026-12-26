@@ -135,10 +135,16 @@ export function buildUpdateChange(params: {
   readonly kind: ApiChannelKind;
   readonly endpoint: string;
   readonly models: readonly ModelDefinition[];
+  readonly fastOverrides?: Readonly<Record<string, boolean>> | undefined;
   readonly drafts: readonly EditAccountDraft[];
   readonly sendConfirm: boolean;
 }): ChannelUpdateChange {
   const updates = buildAccountUpdates(params.drafts);
+  const effectiveFastOverrides = channelSupportsFast(params.kind)
+    && params.fastOverrides
+    && Object.keys(params.fastOverrides).length > 0
+    ? params.fastOverrides
+    : undefined;
   return {
     kind: "channel.update",
     expectedRevision: params.revision,
@@ -149,6 +155,7 @@ export function buildUpdateChange(params: {
       kind: params.kind,
       endpoint: params.endpoint,
       models: params.models === params.original.models ? params.models : sanitizeModelsForKind(params.models, params.kind),
+      ...(effectiveFastOverrides ? { fastOverrides: effectiveFastOverrides } : {}),
     },
     ...(params.sendConfirm ? { confirmEndpointChange: true } : {}),
     ...(updates.length > 0 ? { accountUpdates: updates } : {}),

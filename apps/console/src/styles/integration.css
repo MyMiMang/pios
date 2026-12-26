@@ -104,6 +104,8 @@
   color: var(--text-primary);
   overflow-wrap: anywhere;
 }
+.receipt-grid strong.receipt-fast-warn { color: var(--warn); }
+.receipt-grid strong.receipt-fast-ok { color: var(--ok); }
 
 .is-error-prose {
   color: var(--danger);

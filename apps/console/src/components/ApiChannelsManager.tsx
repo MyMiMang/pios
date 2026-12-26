@@ -3,7 +3,7 @@ import type {
   ApiChannelKind, ChannelDefinition, DiscoveredModel, DiscoveryResult, RuntimeView,
 } from "@pios/contracts";
 import { channelName, CHANNEL_KIND_LABELS, detectHostPlatform, isCliChannelKind } from "../api/catalog.ts";
-import { buildModelsFromSelection } from "../api/model-presets.ts";
+import { buildFastOverridesMap, buildModelsFromSelection } from "../api/model-presets.ts";
 import type { ModelWorkbenchActions } from "../state/useModelWorkbenchActions.ts";
 import { ApiChannelEditor } from "./ApiChannelEditor.tsx";
 import { ChannelFailoverPanel, describeAccountCooldown } from "./ChannelFailoverPanel.tsx";
@@ -93,20 +93,26 @@ export function ApiChannelsManager({ runtimeView, actions }: ApiChannelsManagerP
     }
     const map = new Map<string, DiscoveredModel>();
     for (const m of rediscoverData?.models ?? []) map.set(m.id, m);
+    const nextFastOverrides = buildFastOverridesMap(ch.kind, chosen, ch.fastOverrides);
     const nextModels = buildModelsFromSelection({
       kind: ch.kind as ApiChannelKind,
       discoveredMap: map,
       selectedIds: chosen,
       existingModels: ch.models,
+      fastOverrides: nextFastOverrides,
       platform: detectHostPlatform(),
     });
+    const { fastOverrides: _prevFastOverrides, ...channelRest } = ch;
+    const nextChannel: ChannelDefinition = nextFastOverrides
+      ? { ...channelRest, models: nextModels, fastOverrides: nextFastOverrides }
+      : { ...channelRest, models: nextModels };
     setBusyId(`save-models:${ch.id}`);
     try {
       const res = await actions.changeSettings(
         {
           kind: "channel.put",
           expectedRevision: runtimeView.revision,
-          channel: { ...ch, models: nextModels },
+          channel: nextChannel,
         },
         `已更新渠道「${channelName(runtimeView, ch.id)}」的模型清单（共 ${nextModels.length} 个）`,
       );

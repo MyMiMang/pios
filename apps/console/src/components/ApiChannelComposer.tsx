@@ -4,12 +4,13 @@ import type {
   ApiChannelKind, DiscoveredModel, DiscoveryResult, ModelRef, RuntimeView,
 } from "@pios/contracts";
 import { ChannelTitleField } from "./ChannelTitleField.tsx";
-import { channelName, channelTitleProblem, detectHostPlatform } from "../api/catalog.ts";
+import { channelName, channelSupportsFast, channelTitleProblem, detectHostPlatform } from "../api/catalog.ts";
 import {
-  API_PROTOCOL_OPTIONS, API_PROVIDER_PRESETS, buildModelsFromSelection, normalizeEndpointPreview,
-  suggestUniqueChannelId, type ApiProviderPreset,
+  API_PROTOCOL_OPTIONS, API_PROVIDER_PRESETS, apiConfigurableThinkingLevels, buildFastOverridesMap,
+  buildModelsFromSelection, normalizeEndpointPreview, suggestUniqueChannelId, type ApiProviderPreset,
 } from "../api/model-presets.ts";
 import type { ModelWorkbenchActions } from "../state/useModelWorkbenchActions.ts";
+import { ApiModelCapabilitiesPanel } from "./ApiModelCapabilitiesPanel.tsx";
 import { CustomProxyPicker } from "./CustomProxyPicker.tsx";
 import { DiscoveredModelsPicker } from "./DiscoveredModelsPicker.tsx";
 
@@ -53,6 +54,8 @@ export function ApiChannelComposer({
   const [selectedIds, setSelectedIds] = useState<readonly string[]>([]);
   const [manualInput, setManualInput] = useState("");
   const [manualIds, setManualIds] = useState<readonly string[]>([]);
+  const [thinkingOverrides, setThinkingOverrides] = useState<Readonly<Record<string, readonly string[]>>>({});
+  const [fastOverrides, setFastOverrides] = useState<Readonly<Record<string, boolean>>>({});
   const [formError, setFormError] = useState<string | null>(null);
 
   const activePreset = API_PROVIDER_PRESETS.find(p => p.id === presetId) ?? initialPreset;
@@ -76,8 +79,31 @@ export function ApiChannelComposer({
     setDiscovery(null);
     setSelectedIds([]);
     setManualIds([]);
+    setThinkingOverrides({});
+    setFastOverrides({});
     setSearchText("");
     setFormError(null);
+  };
+
+  const protocolThinkingOptions = apiConfigurableThinkingLevels(apiKind);
+
+  const toggleModelThinking = (modelId: string, level: string) => {
+    const cur = Object.prototype.hasOwnProperty.call(thinkingOverrides, modelId)
+      ? (thinkingOverrides[modelId] ?? [])
+      : (discoveredMap.get(modelId)?.exactThinkingLevels ?? []);
+    const nextSet = new Set(cur);
+    if (nextSet.has(level)) nextSet.delete(level);
+    else nextSet.add(level);
+    const ordered = protocolThinkingOptions.filter(opt => nextSet.has(opt));
+    setThinkingOverrides(prev => ({ ...prev, [modelId]: ordered }));
+  };
+
+  const resetModelThinking = (modelId: string) => {
+    setThinkingOverrides(prev => ({ ...prev, [modelId]: [] }));
+  };
+
+  const toggleModelFast = (modelId: string, nextValue: boolean) => {
+    setFastOverrides(prev => ({ ...prev, [modelId]: nextValue }));
   };
 
   const buildProbeInput = () => {
@@ -215,16 +241,26 @@ export function ApiChannelComposer({
 
     setSaving(true);
     try {
+      const nextFastOverrides = buildFastOverridesMap(apiKind, allChosen, undefined, fastOverrides);
       const models = buildModelsFromSelection({
         kind: apiKind,
         discoveredMap,
         selectedIds: allChosen,
+        thinkingOverrides,
+        fastOverrides: nextFastOverrides,
         platform: detectHostPlatform(),
       });
       const afterCh = await actions.changeSettings({
         kind: "channel.put",
         expectedRevision: runtimeView.revision,
-        channel: { id: cleanCh, title: name.trim(), kind: apiKind, endpoint: finalEndpoint, models },
+        channel: {
+          id: cleanCh,
+          title: name.trim(),
+          kind: apiKind,
+          endpoint: finalEndpoint,
+          models,
+          ...(nextFastOverrides ? { fastOverrides: nextFastOverrides } : {}),
+        },
       });
       if (!afterCh) return;
 
@@ -252,7 +288,11 @@ export function ApiChannelComposer({
     }
   };
 
-  const totalChosen = new Set([...selectedIds, ...manualIds]).size;
+  const chosenPreviewIds = useMemo(
+    () => [...new Set([...selectedIds, ...manualIds])],
+    [selectedIds, manualIds],
+  );
+  const totalChosen = chosenPreviewIds.length;
 
   return (
     <div className="api-composer" id="api-channel-composer">
@@ -289,6 +329,15 @@ export function ApiChannelComposer({
                 onClick={() => {
                   setApiKind(opt.kind);
                   if (opt.kind !== "openai-compatible") setAnonymous(false);
+                  if (!channelSupportsFast(opt.kind)) setFastOverrides({});
+                  const allowed = new Set(apiConfigurableThinkingLevels(opt.kind));
+                  setThinkingOverrides(prev => {
+                    const pruned: Record<string, readonly string[]> = {};
+                    for (const [id, levels] of Object.entries(prev)) {
+                      pruned[id] = levels.filter(l => allowed.has(l));
+                    }
+                    return pruned;
+                  });
                   setDiscovery(null);
                   setTestBanner(null);
                 }}
@@ -492,6 +541,18 @@ export function ApiChannelComposer({
           </div>
         )}
       </div>
+
+      <ApiModelCapabilitiesPanel
+        kind={apiKind}
+        selectedIds={chosenPreviewIds}
+        discoveredMap={discoveredMap}
+        fastOverrides={fastOverrides}
+        thinkingOverrides={thinkingOverrides}
+        disabled={saving || testing || discovering}
+        onToggleFast={toggleModelFast}
+        onToggleThinking={toggleModelThinking}
+        onResetThinking={resetModelThinking}
+      />
 
       {formError && <div className="notice-box warn" role="alert">{formError}</div>}
 

@@ -375,6 +375,7 @@
   flex-wrap: wrap;
 }
 .cli-model-pill-top strong { font-size: 13px; font-weight: 650; overflow-wrap: anywhere; }
+.cli-model-pill-actions { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 
 @media (max-width: 768px) {
   .cli-model-grid { grid-template-columns: minmax(0, 1fr); }

@@ -1,5 +1,5 @@
 import type {
-  ApiChannelKind, CliAccountStatus, CliChannelKind, DiscoveredModel, InstallProgress,
+  ApiChannelKind, ChannelKind, CliAccountStatus, CliChannelKind, DiscoveredModel, InstallProgress,
   ModelDefinition, RuntimePlatform,
 } from "@pios/contracts";
 import { channelSupportsFast, detectHostPlatform, formatThinkingLabel } from "./catalog.ts";
@@ -257,12 +257,35 @@ export function apiConfigurableThinkingLevels(kind: ApiChannelKind): readonly st
   }
 }
 
+export function buildFastOverridesMap(
+  kind: ChannelKind,
+  selectedIds: readonly string[],
+  existingOverrides?: Readonly<Record<string, boolean>>,
+  draftOverrides?: Readonly<Record<string, boolean>>,
+): Readonly<Record<string, boolean>> | undefined {
+  if (!channelSupportsFast(kind)) return undefined;
+  const selectedSet = new Set(selectedIds.map(s => s.trim()).filter(Boolean));
+  const merged: Record<string, boolean> = {};
+  if (existingOverrides) {
+    for (const [id, val] of Object.entries(existingOverrides)) {
+      if (selectedSet.has(id) && typeof val === "boolean") merged[id] = val;
+    }
+  }
+  if (draftOverrides) {
+    for (const [id, val] of Object.entries(draftOverrides)) {
+      if (selectedSet.has(id) && typeof val === "boolean") merged[id] = val;
+    }
+  }
+  return Object.keys(merged).length > 0 ? merged : undefined;
+}
+
 export function buildModelsFromSelection(params: {
   readonly kind: ApiChannelKind;
   readonly discoveredMap: ReadonlyMap<string, DiscoveredModel>;
   readonly selectedIds: readonly string[];
   readonly existingModels?: readonly ModelDefinition[];
   readonly thinkingOverrides?: Readonly<Record<string, readonly string[]>> | undefined;
+  readonly fastOverrides?: Readonly<Record<string, boolean>> | undefined;
   readonly platform?: RuntimePlatform;
 }): ModelDefinition[] {
   const platform = params.platform ?? detectHostPlatform();
@@ -278,7 +301,19 @@ export function buildModelsFromSelection(params: {
     const overrideLevels = hasOverride
       ? [...new Set((params.thinkingOverrides?.[id] ?? []).map(s => s.trim()).filter(Boolean))]
       : null;
+    const hasFastOverride = Boolean(
+      params.fastOverrides && Object.prototype.hasOwnProperty.call(params.fastOverrides, id),
+    );
     const disc = params.discoveredMap.get(id);
+    const prev = existingById.get(id);
+    const resolvedFast = fastAllowed
+      ? (hasFastOverride
+        ? Boolean(params.fastOverrides?.[id])
+        : (disc?.supportsFast === true
+          ? true
+          : prev?.capabilities.supportsFast === true))
+      : false;
+
     if (disc) {
       return {
         id: disc.id,
@@ -287,7 +322,7 @@ export function buildModelsFromSelection(params: {
           supportsTools: true,
           supportsStreaming: true,
           exactThinkingLevels: overrideLevels ?? (disc.exactThinkingLevels ? [...disc.exactThinkingLevels] : []),
-          supportsFast: disc.supportsFast === true && fastAllowed,
+          supportsFast: resolvedFast,
           nativeExecution: false,
           requiresIsolatedHome: false,
           supportsAbort: true,
@@ -296,14 +331,14 @@ export function buildModelsFromSelection(params: {
         },
       };
     }
-    const prev = existingById.get(id);
     if (prev) {
-      if (overrideLevels !== null) {
+      if (overrideLevels !== null || prev.capabilities.supportsFast !== resolvedFast) {
         return {
           ...prev,
           capabilities: {
             ...prev.capabilities,
-            exactThinkingLevels: overrideLevels,
+            exactThinkingLevels: overrideLevels ?? prev.capabilities.exactThinkingLevels,
+            supportsFast: resolvedFast,
           },
         };
       }
@@ -316,7 +351,7 @@ export function buildModelsFromSelection(params: {
         supportsTools: true,
         supportsStreaming: true,
         exactThinkingLevels: overrideLevels ?? [],
-        supportsFast: false,
+        supportsFast: resolvedFast,
         nativeExecution: false,
         requiresIsolatedHome: false,
         supportsAbort: true,
