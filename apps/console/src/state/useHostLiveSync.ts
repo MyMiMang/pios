@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import type {
-  CliChannelKind, CompanyEventEnvelope, Identity, StageCardFrame, StreamFrame, ToolTraceFrame, WorkFrame,
+  CliChannelKind, CompanyEventEnvelope, Identity, RunId, StageCardFrame, StreamFrame, ToolTraceFrame, WorkFrame,
 } from "@pios/contracts";
+import type { ActiveHostActionsByRun } from "../api/voice-control.ts";
 import { isConsoleApiError } from "../api/ipc-errors.ts";
 import type { ConsoleTransport, StreamDraft } from "../api/types.ts";
 
@@ -37,6 +38,43 @@ interface HostLiveSyncParams {
   readonly onToolTrace?: (frame: ToolTraceFrame) => void;
   readonly onWorkProgress?: (frame: WorkFrame) => void;
   readonly onStageCard?: (frame: StageCardFrame) => void;
+  readonly onHostActionsChange?: (activeByRun: ActiveHostActionsByRun) => void;
+}
+
+export function applyHostActionFrame(
+  activeByRun: Map<RunId, Set<string>>,
+  frame: StreamFrame,
+): boolean {
+  if (frame.kind === "host.action") {
+    if (frame.phase === "started") {
+      let set = activeByRun.get(frame.runId);
+      if (!set) {
+        set = new Set<string>();
+        activeByRun.set(frame.runId, set);
+      }
+      if (set.has(frame.callId)) return false;
+      set.add(frame.callId);
+      return true;
+    }
+    const existing = activeByRun.get(frame.runId);
+    if (!existing || !existing.delete(frame.callId)) return false;
+    if (existing.size === 0) activeByRun.delete(frame.runId);
+    return true;
+  }
+  if (frame.kind === "settled") {
+    return activeByRun.delete(frame.runId);
+  }
+  return false;
+}
+
+export function snapshotHostActions(
+  activeByRun: ReadonlyMap<RunId, ReadonlySet<string>>,
+): ActiveHostActionsByRun {
+  const out: Record<string, readonly string[]> = {};
+  for (const [runId, calls] of activeByRun.entries()) {
+    if (calls.size > 0) out[runId] = [...calls];
+  }
+  return out;
 }
 
 export function applyDraftStreamFrame(
@@ -126,6 +164,7 @@ export function useHostLiveSync({
   onToolTrace,
   onWorkProgress,
   onStageCard,
+  onHostActionsChange,
 }: HostLiveSyncParams): readonly StreamDraft[] {
   const [streams, setStreams] = useState<readonly StreamDraft[]>([]);
   const reconcileRef = useRef(onReconcile);
@@ -149,6 +188,8 @@ export function useHostLiveSync({
   workProgressRef.current = onWorkProgress;
   const stageCardRef = useRef(onStageCard);
   stageCardRef.current = onStageCard;
+  const hostActionsChangeRef = useRef(onHostActionsChange);
+  hostActionsChangeRef.current = onHostActionsChange;
   const heartbeatRefreshRef = useRef(onRefreshHeartbeats);
   heartbeatRefreshRef.current = onRefreshHeartbeats;
   const initCursorRef = useRef(initialCursor);
@@ -225,6 +266,7 @@ export function useHostLiveSync({
   useEffect(() => {
     if (!transport || transport.mode !== "host" || !transport.streamAfter) {
       setStreams([]);
+      hostActionsChangeRef.current?.({});
       return;
     }
     const streamAfter = transport.streamAfter;
@@ -235,9 +277,18 @@ export function useHostLiveSync({
       let streamCursor = 0;
       let disconnected = false;
       const drafts = new Map<string, StreamDraft>();
+      const activeHostActions = new Map<RunId, Set<string>>();
 
       const flush = () => {
         if (!cancelled) setStreams([...drafts.values()]);
+      };
+      const flushHostActions = () => {
+        if (!cancelled) hostActionsChangeRef.current?.(snapshotHostActions(activeHostActions));
+      };
+      const clearHostActions = () => {
+        if (activeHostActions.size === 0) return;
+        activeHostActions.clear();
+        flushHostActions();
       };
 
       while (!cancelled) {
@@ -251,6 +302,7 @@ export function useHostLiveSync({
           if (recoveryReason) {
             drafts.clear();
             flush();
+            clearHostActions();
             bootId = page.bootId;
             streamCursor = page.nextCursor;
             // Never let an unrelated failed or slow refresh swallow a permission notice.
@@ -279,6 +331,7 @@ export function useHostLiveSync({
           streamCursor = page.nextCursor;
           let sawSettled = false;
           let touchedDrafts = false;
+          let touchedHostActions = false;
           let sawDriverChanged = false;
           let sawRuntimeChanged = false;
           let sawHindsightChanged = false;
@@ -325,6 +378,10 @@ export function useHostLiveSync({
               toolTraceRef.current?.(frame);
               continue;
             }
+            if (frame.kind === "host.action") {
+              if (applyHostActionFrame(activeHostActions, frame)) touchedHostActions = true;
+              continue;
+            }
             if (frame.kind === "stage.card") {
               stageCardRef.current?.(frame);
               continue;
@@ -332,7 +389,10 @@ export function useHostLiveSync({
             const draftKind = applyDraftStreamFrame(drafts, frame);
             if (draftKind) {
               touchedDrafts = true;
-              if (draftKind === "settled") sawSettled = true;
+              if (draftKind === "settled") {
+                sawSettled = true;
+                if (applyHostActionFrame(activeHostActions, frame)) touchedHostActions = true;
+              }
             }
           }
 
@@ -340,6 +400,7 @@ export function useHostLiveSync({
           if (sawPermissionsChanged) void onPermissionsChanged?.();
           if (sawChatApproval) void chatApprovalRef.current?.();
           if (touchedDrafts) flush();
+          if (touchedHostActions) flushHostActions();
           if (cliChangedKinds.size > 0 && !cancelled) {
             const firstKind = cliChangedKinds.size === 1 ? [...cliChangedKinds][0]! : "all";
             try {
@@ -379,6 +440,7 @@ export function useHostLiveSync({
         } catch {
           if (cancelled) return;
           disconnected = true;
+          clearHostActions();
           await sleep(900);
         }
       }
@@ -388,6 +450,7 @@ export function useHostLiveSync({
     return () => {
       cancelled = true;
       setStreams([]);
+      hostActionsChangeRef.current?.({});
     };
   }, [transport, identity, onPermissionsChanged, onDesktopChanged]);
 
