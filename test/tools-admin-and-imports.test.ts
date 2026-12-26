@@ -184,7 +184,12 @@ test("签名收件核验引文与幂等摘要：资料只进本项目总经理�
   assert.deepEqual(await h.call({ kind: "message.submit", message: {
     clientId: "tamper", content: "新项目", importedFiles: [first(refs)],
   } }), { ok: false, code: "integrity_error", detail: "附件副本已损坏或发生变化，请重新添加。" });
-  assert.equal((await h.view()).messages.length, 2);
+  const messages = (await h.view()).messages;
+  assert.equal(messages.length, 3);
+  const receipt = first(messages.filter(row => row.clientId.startsWith("mission-receipt-")));
+  assert.equal(receipt.replyToId, message.id);
+  assert.equal(receipt.importedFiles?.length ?? 0, 0);
+  assert(!receipt.content.includes("不可信"));
 });
 
 test("技能管理：乐观锁发布、按版本回读、单个坏版本不拖垮健康目录", async t => {

@@ -42,15 +42,29 @@ export function model(id = "chat", caps: Partial<ChannelCapabilities> = {}): Mod
 export function selection(patch: Partial<ModelPick> = {}): ModelPick {
   return { provider: "loop", model: "chat", thinking: null, fast: false, ...patch };
 }
+function isReceiptRelay(body: Json) {
+  // Unrelated provider fixtures need not implement the new tool-free system turn.
+  if (!Array.isArray(body.messages) || (Array.isArray(body.tools) && body.tools.length)) return false;
+  const messages = body.messages.filter((message: unknown): message is Json =>
+    typeof message === "object" && message !== null && !Array.isArray(message));
+  const request = messages.findLast(message => message.role === "user")?.content;
+  return typeof request === "string" && request.includes('"request":"【项目结项回执】') && messages.some(message =>
+    message.role === "system" && typeof message.content === "string" &&
+    message.content.includes("本轮是系统已经写入原话题的项目结项回执。"));
+}
+
 export async function server(t: TestContext,
-  handle: (body: Json, res: ServerResponse, req: IncomingMessage) => void | Promise<void>) {
+  handle: (body: Json, res: ServerResponse, req: IncomingMessage) => void | Promise<void>,
+  { handleReceipt = false } = {}) {
   const errors: unknown[] = [];
   const h = createServer(async (req, res) => {
     try {
       const parts: Buffer[] = [];
       for await (const p of req) { assert(Buffer.isBuffer(p)); parts.push(p); }
       const data = Buffer.concat(parts).toString();
-      await handle(data ? obj(JSON.parse(data)) : {}, res, req);
+      const body = data ? obj(JSON.parse(data)) : {};
+      if (!handleReceipt && isReceiptRelay(body)) return chatReply(res, "已转达结项回执。");
+      await handle(body, res, req);
     } catch (error) { errors.push(error); res.destroy(); }
   });
   for (;;) {

@@ -1,3 +1,4 @@
+import { isMissionCompletionReceipt } from "./mission-completion-receipt.ts";
 import { resolveContinuationContext } from "./context-handoff.ts";
 import { createLearning } from "./learning.ts";
 import type { AssistantVaultService } from "./assistant-vault.ts";
@@ -391,6 +392,7 @@ export function briefing(store: CompanyStore, r: Run, role: RoleVersion, executa
   const task = target.kind === "task" ? store.getTask(target.taskId) : null;
   const message = target.kind === "chat" ? store.getMessage(target.messageId) : null;
   const temporary = message?.ephemeral ?? false, followup = !!message && isAsyncFollowup(message);
+  const completionReceipt = !!message && isMissionCompletionReceipt(message);
   const brainSupplement = !!message && isBrainSupplement(message);
   const frontCanSupplement = role.kind === "executive" && !!message && message.chatLane !== "brain" && executable.includes("pi.brain.supplement");
   const lane = message?.chatLane;
@@ -399,9 +401,9 @@ export function briefing(store: CompanyStore, r: Run, role: RoleVersion, executa
   const source = !temporary && (message?.id ?? (r.missionId ? store.getMission(r.missionId).sourceMessageId : null));
   const revision = source ? store.revisionSource(source) : null;
   const continuation = options.continuation === undefined ? resolveContinuationContext(store, r, options.worktrees) : options.continuation;
-  const learningContext = temporary || followup || continuation ? null : learning.brief(r.id);
+  const learningContext = temporary || followup || completionReceipt || continuation ? null : learning.brief(r.id);
   const baseline = buildContextBaseline(store, learningContext,
-    !!message && !message.targetMissionId && role.kind === "executive" && !temporary && !followup, options.missionWorkspaces);
+    !!message && !message.targetMissionId && role.kind === "executive" && !temporary && !followup && !completionReceipt, options.missionWorkspaces);
   const memories = learningContext && (options.recallCandidates
     ? formatRecalledMemory(options.recallCandidates, companyBriefRecallKeys(learningContext)) : options.recalledMemories);
   const recalled = memories?.length ? {
@@ -416,10 +418,13 @@ export function briefing(store: CompanyStore, r: Run, role: RoleVersion, executa
     : null;
   const system = staticSystem(store, runtime, executable, installed, manager, !!revision, agentDir, options.workspace, {
     role, target: target.kind, lane, tools: executable.length > 0, fullAccess: store.fullAccessState().enabled,
-    temporary, followup, brainSupplement, frontCanSupplement, hubDir: options.workspace?.resolvedDir() ?? null,
+    temporary, followup, completionReceipt, brainSupplement, frontCanSupplement, hubDir: options.workspace?.resolvedDir() ?? null,
     mailboxes: options.vault?.mailboxSummariesSync() ?? [],
   }, kit?.skills, piSkills);
   const serialize = (data: Record<string, unknown>) => isAntigravity ? trimAgyChatPrompt(system, data, options.tools) : JSON.stringify(data);
+  if (message && completionReceipt) {
+    return { system, ...arrangePrompt({ request: message.content }, baseline, serialize, cli) };
+  }
   if (message) {
     const parent = message.replyToId ? store.getMessage(message.replyToId) : null;
     const prior = parent ? store.getMessageResult(parent.id).outputs.at(-1) : undefined;

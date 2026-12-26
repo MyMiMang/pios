@@ -1,3 +1,4 @@
+import { acceptMissionCompletionReceipt, missionCompletionReceiptContext, pendingMissionCompletionReceipts } from "./completion-receipt.ts";
 import {
   countSelfHealEvents, escalateSelfHealExhausted, getHeadMissionOverview, headPauseMission, headReopenReviewTask,
   headRequestClosureRetry, headRescheduleDepartment, headResolveIncident, headResumeMission, headRetryTask, listAutoApprovedScopes,
@@ -171,6 +172,9 @@ export function services(base: Ledger) {
       }
       return { message, created };
     }),
+    acceptMissionCompletionReceipt: command(acceptMissionCompletionReceipt),
+    missionCompletionReceiptContext: query(missionCompletionReceiptContext),
+    pendingMissionCompletionReceipts: query(pendingMissionCompletionReceipts),
     acceptAsyncFollowup: command((ledger, data: MessageInput) => {
       const { message, created } = receive(ledger, data, "async_followup");
       const queued = created ? queueRun(ledger, { kind: "chat", messageId: message.id }) : null;
