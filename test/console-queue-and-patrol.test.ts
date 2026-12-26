@@ -251,8 +251,9 @@ test("4. GlobalMissionsBoard & DepartmentMissionBanner render queue labels disti
 
   const collapsedBannerHtml = harness.renderDepartmentBanner(projected, false);
   assert.match(collapsedBannerHtml, /data-active-work-expanded="false"/);
-  assert.match(collapsedBannerHtml, /3 项进行中/);
-  assert.match(collapsedBannerHtml, /支付重构/);
+  assert.match(collapsedBannerHtml, /1 项排队中/);
+  assert.match(collapsedBannerHtml, /订单改版/);
+  assert.match(collapsedBannerHtml, /排队 #1/);
   assert.doesNotMatch(collapsedBannerHtml, /data-active-work-details="true"/);
 
   const bannerHtml = harness.renderDepartmentBanner(projected, true);

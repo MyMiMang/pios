@@ -204,6 +204,25 @@ interface ActiveWorkSummaryBarProps {
   readonly sceneActionLabel?: string | undefined;
 }
 
+function tagClassForTone(tone: ActiveWorkItem["statusTone"]): string {
+  if (tone === "accent") return "tag tag-accent";
+  if (tone === "warn") return "tag tag-warn";
+  return "tag";
+}
+
+function memberChipClass(tone: ActiveWorkMemberChip["tone"], isCurrent: boolean): string {
+  const toneClass = tone === "working"
+    ? "is-working"
+    : tone === "review"
+      ? "is-review"
+      : tone === "done"
+        ? "is-done"
+        : tone === "warn"
+          ? "is-warn"
+          : "is-muted";
+  return isCurrent ? `dept-mission-chip ${toneClass} is-current` : `dept-mission-chip ${toneClass}`;
+}
+
 export function ActiveWorkSummaryBar({
   scope,
   items,
@@ -241,12 +260,6 @@ export function ActiveWorkSummaryBar({
   const summaryElapsed = hasTicking && hasElapsed ? summary.maxElapsedMs + extraMs : summary.maxElapsedMs;
   const primaryItem = items.find(i => i.ticking) ?? items[0]!;
   const showSingleStatusBadge = items.length === 1 && primaryItem.statusLabel && primaryItem.statusLabel !== "推进中";
-
-  const tagClassForTone = (tone: ActiveWorkItem["statusTone"]): string => {
-    if (tone === "accent") return "tag tag-accent";
-    if (tone === "warn") return "tag tag-warn";
-    return "tag";
-  };
 
   return (
     <section
@@ -377,7 +390,7 @@ export function ActiveWorkSummaryBar({
                         <button
                           key={chip.key}
                           type="button"
-                          className={`dept-mission-chip is-${chip.tone}${isCurrent ? " is-current" : ""}`}
+                          className={memberChipClass(chip.tone, isCurrent)}
                           data-dept-mission-role={chip.roleId}
                           title={chip.taskTitle ? `${chip.roleTitle} · ${chip.taskTitle}` : chip.roleTitle}
                           onClick={() => onSelectRole?.(chip.roleId)}

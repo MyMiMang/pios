@@ -506,7 +506,8 @@ test("ChatView and DepartmentsView render read-only supervision posture without 
   assert.match(boardHtml, /data-mission-live-heartbeat="tool"/);
   assert.match(boardHtml, /执行工具/);
   assert.match(boardHtml, /读取数据源/);
-  assert.match(boardHtml, /需老板核查/);
+  assert.match(boardHtml, /data-execution-health="owner_required"/);
+  assert.match(boardHtml, /需老板拍板/);
   assert.doesNotMatch(boardHtml, /验收通过|打回重写|审批通过/);
 
   const deptHtml = harness.renderDepartmentsView(proj, SP_B);
@@ -530,5 +531,5 @@ test("ChatView and DepartmentsView render read-only supervision posture without 
   const resolvedDeptHtml = harness.renderDepartmentsView(resolvedProj, SP_B);
   assert.doesNotMatch(resolvedDeptHtml, /data-dept-owner-incidents="true"/);
   const resolvedBoardHtml = harness.renderGlobalBoard(resolvedProj);
-  assert.doesNotMatch(resolvedBoardHtml, /需老板核查/);
+  assert.doesNotMatch(resolvedBoardHtml, /data-execution-health="owner_required"|需老板拍板/);
 });
