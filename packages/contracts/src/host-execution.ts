@@ -36,7 +36,8 @@ export type Focus = Readonly<{
   generation: string; displays: readonly Readonly<{ id: string; width: number; height: number; scale: number }>[];
 }>;
 export type Screen = Readonly<{
-  generation: string; index: number; display: string; elements: readonly Readonly<{ label: string; role: string }>[];
+  generation: string; index: number; display: string; elements: readonly Readonly<{ label: string; role: string; enabled?: boolean; focused?: boolean;
+    frame?: Readonly<{ x: number; y: number; width: number; height: number }> }>[];
 }>;
 export interface HostExecutionBackend {
   readonly id: string;

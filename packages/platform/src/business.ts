@@ -30,6 +30,8 @@ export function routeInternalCommands(handler: CommandHandler, bind?: BindWitnes
 }
 const maxInput = 2_097_152, maxOutput = 32 * 1024 * 1024;
 const skillImportLimit = 16 * 1024 * 1024;
+const voiceModeTranscribeLimit = 6 * 1024 * 1024;
+const voiceModeTranscribeTimeout = 10_000, voiceModeTimeout = 2_000, voiceModeLimit = 32 * 1024;
 const voiceTranscribeLimit = 18 * 1024 * 1024;
 const desktopPushLimit = 18 * 1024 * 1024;
 const skillImportKinds = new Set(["skills.import.bundle", "skills.import.zip"]);
@@ -105,16 +107,20 @@ export function commandRouter(handler: CommandHandler) {
       const command: unknown = JSON.parse(json);
       if (command && typeof command === "object" && "kind" in command && command.kind === bindKind &&
         (size > 1024 || !bindEnvelope.test(json))) throw new Error("bad_request");
+      const kind = command && typeof command === "object" && "kind" in command && typeof command.kind === "string" ? command.kind : "";
+      if (kind.startsWith("voice.mode.") && kind !== "voice.mode.transcribe" && size > voiceModeLimit) throw new Error("bad_request");
       if (size > maxInput) {
-        const kind = command && typeof command === "object" && "kind" in command && typeof command.kind === "string" ? command.kind : "";
         const allowedLarge = kind === "import.put"
           || (kind === "import.upload.chunk" && size <= ATTACHMENT_UPLOAD_CHUNK_RPC_MAX_BYTES)
           || (skillImportKinds.has(kind) && size <= skillImportLimit)
+          || (kind === "voice.mode.transcribe" && size <= voiceModeTranscribeLimit)
           || (kind === "voice.transcribe" && size <= voiceTranscribeLimit)
           || (kind === "desktop.files.push" && size <= desktopPushLimit);
         if (!allowedLarge) throw new Error("bad_request");
       }
-      reply = await handler(command, connection.signal, boot);
+      const signal = kind.startsWith("voice.mode.") ? AbortSignal.any([connection.signal,
+        AbortSignal.timeout(kind === "voice.mode.transcribe" ? voiceModeTranscribeTimeout : voiceModeTimeout)]) : connection.signal;
+      reply = await handler(command, signal, boot);
     }
     catch { reply = { ok: false, code: "bad_request" }; }
     finally { res.off("close", detached); }
@@ -153,12 +159,15 @@ export function commandClient(boot: PrivateBootstrap, origin = product.desktopOr
     const limit = command.kind === "import.put" ? ATTACHMENT_IMPORT_RPC_MAX_BYTES
       : command.kind === "import.upload.chunk" ? ATTACHMENT_UPLOAD_CHUNK_RPC_MAX_BYTES
       : command.kind === "desktop.files.push" ? desktopPushLimit
-        : command.kind === "voice.transcribe" ? voiceTranscribeLimit
+        : command.kind === "voice.mode.transcribe" ? voiceModeTranscribeLimit
+          : command.kind === "voice.transcribe" ? voiceTranscribeLimit
+          : command.kind.startsWith("voice.mode.") ? voiceModeLimit
           : skillImportKinds.has(command.kind) ? skillImportLimit : maxInput;
     if (!body.length || body.length > limit) throw new Error("bad_request");
     const nonce = randomBytes(32).toString("hex"), time = String(Date.now());
     const auth = commandProof(boot, "command", origin, nonce, time, body);
-    const deadline = AbortSignal.timeout(timeout);
+    const deadline = AbortSignal.timeout(command.kind === "voice.mode.transcribe" ? voiceModeTranscribeTimeout
+      : command.kind.startsWith("voice.mode.") ? voiceModeTimeout : timeout);
     return new Promise((resolve, reject) => {
       const req = request({
         host: product.host, port: boot.port, method: "POST", path: BUSINESS_PATH,

@@ -69,7 +69,7 @@ type AppGate = (dispatch: (signal: AbortSignal) => Promise<ToolReply>) => Promis
 export type HostAppGuard = Readonly<{ guard: HostActionGuard; onFrame?: HostActionSink }>;
 
 export async function invokeHostApp(args: Obj, signal: AbortSignal, enabled: () => boolean, approve: () => Promise<boolean>,
-  platform: NodeJS.Platform = process.platform, command: MacCommand = macCommand, gate?: AppGate): Promise<ToolReply> {
+  platform: NodeJS.Platform = process.platform, command: MacCommand = macCommand, gate?: AppGate, guardList = false): Promise<ToolReply> {
   signal.throwIfAborted();
   if (!enabled()) return deny("host_disabled");
   if (platform !== "darwin") return deny("host_app_unsupported_platform");
@@ -110,7 +110,7 @@ export async function invokeHostApp(args: Obj, signal: AbortSignal, enabled: () 
       return deny(reason);
     }
   }
-  if (action === "list") return dispatch(signal);
+  if (action === "list") return gate && guardList ? gate(dispatch) : dispatch(signal);
   if (gate) return gate(dispatch);
   if (command === macCommand || process.env.PIOS_OFFLINE !== "1") return deny("witness_unavailable");
   return await approve() ? dispatch(signal) : deny("owner_denied");
@@ -118,17 +118,18 @@ export async function invokeHostApp(args: Obj, signal: AbortSignal, enabled: () 
 
 export async function guardedHostApp(args: Obj, run: Run, signal: AbortSignal, enabled: () => boolean,
   live: () => void, guard?: HostAppGuard,
-  approve?: () => Promise<HostApproval | false>, beforeDispatch?: () => void) {
+  approve?: () => Promise<HostApproval | false>, beforeDispatch?: () => void, check?: () => void) {
   return invokeHostApp(args, signal, enabled, async () => false, process.platform, macCommand, async dispatch => {
     if (!guard || !approve) throw new HostGuardrailError("witness_unavailable");
-    const execute = await guard.guard.prepare(run, signal, () => { live(); if (!enabled()) throw new HostGuardrailError("permission_missing"); }, guard.onFrame);
-    const approval = await approve();
-    if (!approval) return deny("owner_denied");
+    const read = args.action === "list";
+    const execute = await guard.guard.prepare(run, signal, () => { live(); if (!enabled()) throw new HostGuardrailError("permission_missing"); }, read ? undefined : guard.onFrame);
+    const approval = read ? undefined : await approve();
+    if (approval === false) return deny("owner_denied");
     return execute(approval, () => {
       if (!enabled()) throw new HostGuardrailError("permission_missing");
-      beforeDispatch?.();
-    }, dispatch);
-  });
+      check?.();
+    }, async active => { beforeDispatch?.(); return dispatch(active); });
+  }, true);
 }
 
 type SpecialistHostApp = HostTool & { [prepareSpecialistHostApp](ctx: RunContext, run: Run, args: Obj, live: () => void,

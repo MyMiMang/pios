@@ -11,6 +11,8 @@ type Outcome = MiniSkydiveFrame | { confirmed: true };
 export interface MiniSkydiveAdapter {
   /** Trusted caller supplies a previously approved foreground, not user/model-provided IDs. */
   perform(tool: unknown, args: unknown, expected: GuardedFocus, signal: AbortSignal): Promise<Outcome>;
+  // Internal, non-model seam. The outer guarded executor retains ownership of the supplied lease.
+  performUnderLease(tool: unknown, args: unknown, expected: GuardedFocus, signal: AbortSignal, lease: HostInputLeaseGrant): Promise<Outcome>;
   backend: HostExecutionBackend;
 }
 
@@ -177,5 +179,6 @@ export function createMiniSkydiveAdapter(options: Readonly<{
       return { confirmed: true };
     },
   });
-  return Object.freeze<MiniSkydiveAdapter>({ backend, perform: (tool, args, expected, signal) => run(tool, args, () => expected, signal) });
+  return Object.freeze<MiniSkydiveAdapter>({ backend, perform: (tool, args, expected, signal) => run(tool, args, () => expected, signal),
+    performUnderLease: (tool, args, expected, signal, lease) => run(tool, args, () => expected, signal, lease) });
 }

@@ -1,3 +1,7 @@
+import { isVoiceClient } from "../../packages/company/src/inbox.ts";
+import { createVoiceMode } from "./voice-mode.ts";
+import { executeVoiceRun, voiceDescendantTool, voicePicks } from "./voice-mode-orchestrator.ts";
+import type { VoiceService } from "./voice.ts";
 import { parseProactiveChatIntent } from "./proactive-nlp.ts";
 import { emitMissionCompletionReceipt, isMissionCompletionReceipt, recoverPendingCompletionReceipts } from "./mission-completion-receipt.ts";
 import { CompanyError, type CompanyStore } from "../../packages/company/src/index.ts";
@@ -38,7 +42,6 @@ import { definitions, installedTools, type HostTool } from "./tool-definitions.t
 import { traceToolInvoke } from "./tool-trace.ts";
 import { RUNTIME_OPS_NAMES } from "./runtime-ops-tools.ts";
 import type { WorkerWorktreesService } from "./worker-worktree.ts";
-
 export type ChatSettledEvent = Readonly<{
   messageId: MessageId;
   status: "ok" | "error";
@@ -49,9 +52,8 @@ export type PiOrchestratorServices = Readonly<{
   prompts?: PiPromptsStore; sessions?: PiSessionStore; workspace?: PiWorkspaceConfig;
   chatTools?: ChatToolsService; approvals?: ChatApprovals; worktrees?: WorkerWorktreesService;
   missionWorkspaces?: MissionWorkspacesService; vault?: AssistantVaultService;
-  selfHeal?: SelfHealOptions; repoQueue?: RepoQueueService; patrol?: MissionPatrolOptions;
+  voice?: VoiceService; selfHeal?: SelfHealOptions; repoQueue?: RepoQueueService; patrol?: MissionPatrolOptions;
 }>;
-
 export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime, extra: readonly HostTool[] = [],
   kit?: ToolKit, learning = createLearning(store), piSkills?: PiSkillsAdapter, piServices: PiOrchestratorServices = {}) {
   if (extra.some(t => /^(host|desktop|browser|workspace|sandbox|mcp)\./.test(t.name)))
@@ -91,7 +93,6 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     onRunFailed: selfHeal.handleL1Failure, onSweep: patrol.sweep,
     onDrainForced: r => { if (r.missionId) { released(r.missionId); progress(r.missionId); } },
   });
-
   const runControl = createRunControl(store, runtime, kit?.imports, {
     active: findActive, control: id => controls.get(id), abort: abortRun, closing: () => closing, queue, wake,
     canReadAttachments: id => attachmentReaders.has(id),
@@ -280,6 +281,9 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     let failover: ReturnType<typeof attemptFailover> | undefined, session: ReturnType<Runtime["createRunSession"]> | undefined;
     try {
       supervisor.heartbeat(r, "booting");
+      if (chat && isVoiceClient(chat.clientId)) {
+        if (!voiceMode || !piServices.chatTools || !voiceMode.queued(r)) throw new RuntimeError("voice_run_unbound", "denied");
+        await executeVoiceRun(store, runtime, live, voiceMode, piServices.chatTools, events); return; }
       if (r.missionId && !chat) store.markRecoveryTracking(r.id);
       const caps = runtime.capabilities(r.modelSnapshot);
       const ephemeral = !!chat?.ephemeral;
@@ -301,8 +305,9 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
       const chatDefs = !oneShot && chatTools && (chat || r.target.kind === "mission" || (r.target.kind === "task" && role.kind === "head"))
         ? chatTools.chatDefinitionsFor(store.toolsPolicy(), { hasAttachments, roleKind: role.kind,
           ...(chatLane !== undefined ? { chatLane } : {}), targetKind: r.target.kind }) : [];
+      const restricted = r.missionId && isVoiceClient(store.getMessage(store.getMission(r.missionId).sourceMessageId).clientId);
       const names = oneShot ? [] : allowedTools(role, r.target, [...tools.keys(), ...chatDefs.map(d => d.name), ...(projectOperator ? ["task.handoff"] : [])])
-        .filter(n => n !== "mission.open" || role.kind !== "executive" || !chat || chatLane !== "front");
+        .filter(n => (!restricted || voiceDescendantTool(n)) && (n !== "mission.open" || role.kind !== "executive" || !chat || chatLane !== "front"));
       if (names.includes("pi.attachment.read")) attachmentReaders.add(r.id);
       const specs = [...definitions(names.filter(n => !chatDefs.some(d => d.name === n)), tools), ...chatDefs.filter(d => names.includes(d.name))];
       let currentProxy: string | null = null;
@@ -413,7 +418,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
       if (state === "succeeded") throw error;
       if (!closing) {
         const cancelled = userAborted.delete(r.id);
-        if (!cancelled && !live.pending.size && state === "running" && !live.controller.signal.aborted &&
+        if (!cancelled && !(chat && isVoiceClient(chat.clientId)) && !live.pending.size && state === "running" && !live.controller.signal.aborted &&
           (failover ?? attemptFailover(runtime, r, !chat)).settleCapacityFailure(store, role.title, error)) scheduleRoot(r.missionId!);
         else supervisor.fail(r, { error, cancelled, pending: live.pending.size, ...contextFailureOptions(store, r, error, session?.diagnostics(), piServices.worktrees) });
       }
@@ -422,7 +427,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
       piServices.worktrees?.releaseRun(r.id, store.getRun(r.id).state === "succeeded");
       await piServices.chatTools?.finishRun(r.id).catch(() => {});
       if (store.getRun(r.id).state === "draining") released(store.markRunDrained(r.id, [...live.pending]).id);
-      supervisor.settle(r);
+      supervisor.settle(r); if (chat && isVoiceClient(chat.clientId)) voiceMode?.settled(r, "user_stopped");
       events.publish(r, "settled", "", role.title, frameSegment, chatLane);
       if (r.target.kind === "chat") {
         const listeners = settledWaiters.get(r.target.messageId);
@@ -465,7 +470,6 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     target.controller.abort();
     return Object.freeze({ ok: true, runId: target.run.id, action: "aborted" });
   }
-
   function onChatSettled(messageId: MessageId, listener: (event: ChatSettledEvent) => void): () => void {
     const set = settledWaiters.get(messageId) ?? new Set<(event: ChatSettledEvent) => void>();
     set.add(listener);
@@ -497,6 +501,8 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
         if (active.size >= RUN_LIMITS.concurrent) break;
         const r = store.getRun(id);
         if (r.state !== "queued") { queue.delete(id); continue; }
+        if (r.target.kind === "chat" && isVoiceClient(store.getMessage(r.target.messageId).clientId) && !voiceMode?.queued(r)) {
+          store.cancelQueuedVoice(r.id, r.attempt, r.target.messageId); queue.delete(id); continue; }
         if (runControl.hasPendingPredecessor(id)) continue;
         // A provider switch seals only that provider’s admission, not its inbox.
         const barrier = runtime.switchBarrier(r.modelSnapshot.provider);
@@ -537,28 +543,18 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     if (closing) return;
     supervisor.sweep(at, active, id => { queue.add(id); wake(); }, { fromTimer });
   }
-  const watchdog = setInterval(() => {
-    try { sweepWatchdog(Date.now(), true); }
-    catch (error) { fault = error; wake(); }
-  }, WATCHDOG.pollMs);
+  const watchdog = setInterval(() => { try { sweepWatchdog(Date.now(), true); } catch (error) { fault = error; wake(); } }, WATCHDOG.pollMs);
   watchdog.unref();
-
   async function whenIdle() {
     if (scheduled || active.size || queue.size) await new Promise<void>(resolve => idle.add(resolve));
     if (fault) throw fault;
   }
   async function close() {
-    closing = true;
-    selfHeal.dispose();
-    clearInterval(watchdog);
-    stopWatchingRuntime();
-    stopWatchingCli();
-    stopWatchingDriver?.();
+    closing = true; voiceMode?.close();
+    selfHeal.dispose(); clearInterval(watchdog);
+    stopWatchingRuntime(); stopWatchingCli(); stopWatchingDriver?.();
     const attempts = [...active.values()];
-    queue.clear();
-    brainSupplements.clear();
-    userAborted.clear();
-    settledWaiters.clear();
+    queue.clear(); brainSupplements.clear(); userAborted.clear(); settledWaiters.clear();
     for (const control of controls.values()) void control.abort();
     for (const live of attempts) live.controller.abort();
     const drained = await Promise.allSettled([runtime.close(), kit?.driverManager?.close(),
@@ -568,14 +564,18 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     for (const result of drained) if (result.status === "rejected") throw result.reason;
     await whenIdle();
   }
-
+  const voiceMode = piServices.voice && createVoiceMode(store, piServices.voice, {
+    emit: events.voiceMode, busy: () => Boolean(findActive()) || [...queue].some(id => ownerLane(store.getRun(id)) === "front") ||
+      (piServices.approvals?.list().some(c => c.state === "pending") ?? false),
+    enqueue: enqueueReceipt, cancel: b => store.cancelQueuedVoice(b.runId, b.attempt, b.messageId),
+    abort: b => { if (activeRun(b.runId)?.attempt === b.attempt) abortRun(b.runId); },
+    checkRoute: () => { voicePicks(runtime, store.chatRoutes().effective.front); },
+  });
   recoverPendingCompletionReceipts(store, enqueueReceipt, piServices.missionWorkspaces, warnReceipt);
   repoQueue?.reconcile();
   runControl.recover();
-  const recovered = store.schedulingWork();
-  for (const id of recovered.queued) queue.add(id);
-  for (const id of recovered.missions) scheduleRoot(id);
-  if (queue.size) wake();
+  const recovered = store.schedulingWork(); for (const id of recovered.queued) queue.add(id);
+  for (const id of recovered.missions) scheduleRoot(id); if (queue.size) wake();
   void whenIdle().then(() => deferMemory(() => closing, () => distillExperienceFromEvidence(store, invalidate))).catch(() => {});
   return Object.freeze({
     runHeartbeat: supervisor.toolHeartbeat, submitMessage, wakeAfterAsyncWork, requestRevision, pauseMission, resumeMission, restoreMission,
@@ -587,8 +587,14 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     reflectEvolution: learning.reflect, evolutionEffects: learning.effects, scenes, setToolsPolicy, getFullAccess, setFullAccess,
     takeover: (target: BrowserTarget) => controlled(target).takeover(target),
     release: (target: BrowserTarget) => controlled(target).release(target),
-    browserFrame, hostAction: events.hostAction, streamAfter: events.after, onFrame: events.onFrame, workProgress: events.workProgress, stageCard: events.stageCard,
-    hindsightChanged: events.hindsightChanged, desktopChanged: events.desktopChanged, chatApproval: events.chatApproval,
+    voiceMode, browserFrame, hostAction: (run: Run, callId: string, phase: "started" | "ended") => {
+      events.hostAction(run, callId, phase);
+      if (phase === "started") voiceMode?.project(run, { phase: "acting", callId });
+    }, streamAfter: events.after, onFrame: events.onFrame, workProgress: events.workProgress, stageCard: events.stageCard,
+    hindsightChanged: events.hindsightChanged, desktopChanged: events.desktopChanged, chatApproval: (...args: Parameters<typeof events.chatApproval>) => {
+      events.chatApproval(...args); const [card, attempt] = args, run = activeRun(card.runId);
+      if (run?.attempt === attempt && card.state === "pending") voiceMode?.project(run, { approvalId: card.id });
+    },
   });
 }
 export type CompanyOrchestrator = ReturnType<typeof createCompanyOrchestrator>;

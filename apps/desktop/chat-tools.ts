@@ -12,7 +12,7 @@ import {
 import { isExecutiveManagementTool, isRoleChatTool, RuntimeError, runtimeToolFeedback,
   type Obj, type RunContext, type ToolDefinition, type ToolReply } from "../../packages/runtime/src/index.ts";
 import {
-  challenge, checkFocus, desktopInputSchema, inputSchema, parseDesktopInput, parseInput, ToolError,
+  challenge, checkFocus, desktopInputSchema, inputSchema, parseDesktopInput, ToolError,
   type BrowserPort, type DesktopHandle, type ToolEngines, type ToolKit,
 } from "../../packages/tools/src/index.ts";
 import { APP_RESTART_TOOL_DEFINITION, APP_RESTART_TOOL_NAME, type AppRestartService } from "./app-restart.ts";
@@ -26,10 +26,8 @@ import {
   EXECUTIVE_TOOL_DEFINITIONS, EXECUTIVE_TOOL_NAMES, invokeExecutiveTool, type ExecutiveControlCallbacks,
 } from "./executive-tools.ts";
 import { HEAD_TOOL_DEFINITIONS, HEAD_TOOL_NAMES, invokeHeadTool } from "./head-tools.ts";
-import { adaptCuaDriverToBackend } from "../../packages/tools/src/host-backend.ts";
-import { HostActionUnconfirmed } from "./host-witness-bridge.ts";
-import { HostGuardrailError } from "../../packages/tools/src/host-guardrail.ts";
-import { createSpecialistHostAppTool, guardedHostApp, hostAppDefinition, hostErrorGuide, type HostAppGuard } from "./host-app-tools.ts";
+import { executeGuardedHost, type GuardedHostCall, type GuardedHostContext } from "./host-action-executor.ts";
+import { createSpecialistHostAppTool, hostAppDefinition, type HostAppGuard } from "./host-app-tools.ts";
 import type { createLearning } from "./learning.ts";
 import { invokeMemoryTool, MEMORY_FORGET, memoryForgetApproval, memoryToolDefinitions, memoryToolNames } from "./memory-tools.ts";
 import { createProjectMcpTools, MCP_CHAT_DEFINITIONS, MCP_CHAT_NAMES, invokeMcpBridge } from "./mcp-bridge-tools.ts";
@@ -51,6 +49,8 @@ export interface ChatToolsService {
   chatDefinitionsFor(policy: Readonly<{ builtinBrowser: boolean; assistantDesktop: boolean; hostControl: boolean }>,
     options?: ChatDefinitionOptions): readonly ToolDefinition[];
   hasChatTool(name: string): boolean;
+  guardedAgentHost(call: GuardedHostCall, context: Pick<GuardedHostContext, "run" | "signal" | "assertLive" | "authorize" | "begin">): Promise<ToolReply>;
+  guardedHost: (run: Run, signal: AbortSignal, name: "pi.host.screen" | "pi.host.input" | "pi.host.app", args: Obj, generation?: string) => Promise<ToolReply>;
   invokeChatTool(ctx: RunContext, run: Run, name: string, args: Obj, fixedProxy: string | null,
     invalidate?: (card: ApprovalCard) => void, assertLive?: () => void): Promise<ToolReply>;
   reconcilePolicy(policy: Readonly<{ builtinBrowser: boolean; assistantDesktop: boolean }>): Promise<void>;
@@ -202,6 +202,13 @@ export function createChatTools(
         }
       },
     })),
+    ...(hostGuard && engines.host ? [
+      { name: "host.screen", description: "只读当前经授权的本机窗口。", inputSchema: schema({}), authorization: "read" as const,
+        async execute() { throw new ToolError("denied", "guard_required"); } },
+      { name: "host.input", description: "经本机护栏和岗位审批后执行一个本机动作。", inputSchema,
+        authorization: (args: Obj) => ({ kind: "computer" as const, action: summarizeArgs("host.input", args) }),
+        async execute() { throw new ToolError("denied", "guard_required"); } },
+    ] : []),
     ...(process.platform === "darwin" ? [createSpecialistHostAppTool(() => store.toolsPolicy().hostControl, hostGuard)] : []),
     ...(vault ? createSpecialistVaultTools(vault) : []),
     ...(stageCards ? [{ ...STAGE_PRESENT_TOOL_DEFINITION, authorization: "read" as const,
@@ -213,6 +220,12 @@ export function createChatTools(
     return res.approved;
   }
 
+  function executeFastHost(run: Run, signal: AbortSignal, name: "pi.host.screen" | "pi.host.input" | "pi.host.app", args: Obj, generation?: string) {
+    return executeGuardedHost({ name, args }, {
+      run, signal, driver: engines.host, hostGuard, approvals, source: "fast", enabled: () => store.toolsPolicy().hostControl,
+      ...(generation === undefined ? {} : { expectedGeneration: generation }), assertLive: () => checkAttempt(store, run),
+    });
+  }
   async function invokeChatTool(ctx: RunContext, run: Run, name: string, args: Obj, fixedProxy: string | null,
     invalidate?: (card: ApprovalCard) => void, assertLive?: () => void): Promise<ToolReply> {
     const live = () => {
@@ -487,57 +500,10 @@ export function createChatTools(
       }
     }
 
-    if (name === hostAppDefinition.name || name === "pi.host.screen" || name === "pi.host.input") {
-      const enabled = () => store.toolsPolicy().hostControl;
-      const live = () => { checkAttempt(store, run); assertLive?.(); if (!enabled()) throw new HostGuardrailError("permission_missing"); };
-      const approve = async () => {
-        const details = summarizeArgs(name, args);
-        const receipt = await approvals.gate({ run, tool: name, ...details,
-          signal: ctx.abortSignal, forceConfirm: true });
-        return receipt.approved && receipt.card ? { manual: !receipt.auto, expiresAt: receipt.card.expiresAt } : false as const;
-      };
-      if (!enabled()) return { value: { ok: false, denied: true, reason: "host_disabled" } };
-      let release: (() => void) | undefined;
-      try {
-        if (name === hostAppDefinition.name) return await guardedHostApp(args, run, ctx.abortSignal, enabled, live, hostGuard, approve);
-        const execute = await hostGuard?.guard.prepare(run, ctx.abortSignal, live, hostGuard.onFrame);
-        if (!execute && !legacyHostFixture) throw new HostGuardrailError("witness_unavailable");
-        const driver = engines.host;
-        if (!driver || driver.available?.() === false) throw new ToolError("unavailable", "host_unavailable");
-        const backend = adaptCuaDriverToBackend(driver), action = name === "pi.host.input" ? parseInput(args, { allowScroll: true }) : undefined;
-        release = driver.reserve?.();
-        await driver.refresh?.(ctx.abortSignal, false);
-        const focus = driver.inspect();
-        const validate = () => {
-          if (!enabled()) throw new HostGuardrailError("permission_missing");
-          const current = driver.inspect();
-          checkFocus(current, action);
-          if (current.generation !== focus.generation) throw new HostGuardrailError("focus_changed");
-          if (action) driver.validate?.(action);
-        };
-        validate();
-        const approval = action ? await approve() : undefined;
-        if (approval === false) return { value: { ok: false, denied: true, reason: "owner_denied" } };
-        const dispatch = async (signal: AbortSignal, lease?: Parameters<typeof backend.screen>[2]) => {
-          if (action) {
-            const result = await backend.input(action, focus.generation, signal, lease);
-            if (result?.confirmed !== true) throw new ToolError("unavailable", "input_unconfirmed");
-            return { value: result };
-          }
-          const screen = await backend.screen(focus.generation, signal, lease);
-          return { value: { application: focus.application, title: focus.title, display: screen.display, elements: screen.elements } };
-        };
-        if (execute) return await execute(approval, validate, dispatch, (signal, lease) => driver.refresh?.(signal, true, lease) ?? Promise.resolve());
-        await driver.refresh?.(ctx.abortSignal, true);
-        validate();
-        return await dispatch(ctx.abortSignal);
-      } catch (error) {
-        ctx.abortSignal.throwIfAborted();
-        const reason = error instanceof ToolError ? error.message : "witness_unavailable";
-        return { value: { ok: false, reason, ...hostErrorGuide(reason), ...(error instanceof HostActionUnconfirmed
-          ? { outcome: "unknown", hint: "派司已停止，但无法确认电脑是否已收到动作。请先核对，不要重试。" } : { denied: true }) } };
-      } finally { release?.(); }
-    }
+    if (name === "pi.host.app" || name === "pi.host.screen" || name === "pi.host.input") return executeGuardedHost({ name, args }, {
+      run, signal: ctx.abortSignal, enabled: () => store.toolsPolicy().hostControl, approvals, driver: engines.host, hostGuard,
+      legacyHostFixture, assertLive: () => { checkAttempt(store, run); assertLive?.(); },
+    });
     if (vault && VAULT_TOOL_NAMES.has(name)) {
       return invokeVaultTool(vault, name, args, ctx.abortSignal, async (summary, parameters) => {
         const res = await approvals.gate({ run, tool: name, summary, parameters, signal: ctx.abortSignal, forceConfirm: true });
@@ -592,7 +558,9 @@ export function createChatTools(
   }
 
   return Object.freeze({
-    chatDefinitionsFor, get specialistHostTools() {
+    guardedAgentHost: (call: GuardedHostCall, context: Parameters<ChatToolsService["guardedAgentHost"]>[1]) => executeGuardedHost(call, { ...context, driver: engines.host, hostGuard, source: "agent",
+      enabled: () => store.toolsPolicy().hostControl }),
+    guardedHost: executeFastHost, chatDefinitionsFor, get specialistHostTools() {
       return piMcp && enabledMcp() ? [...specialistHostTools, ...createProjectMcpTools(piMcp, workspaceOptions)] : specialistHostTools;
     }, hasChatTool: (name: string) => chatToolNames.has(name),
     invokeChatTool, reconcilePolicy, finishRun, close,

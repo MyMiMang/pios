@@ -3,6 +3,7 @@ import { CompanyError, type CompanyStore } from "../../packages/company/src/inde
 import type { ApprovalCard, ApprovalId } from "../../packages/contracts/src/index.ts";
 import { assertTool, type RunContext, type ToolReply } from "../../packages/runtime/src/index.ts";
 import { enabled, ToolError, type Operation } from "../../packages/tools/src/index.ts";
+import type { ChatToolsService } from "./chat-tools.ts";
 import type { ActiveAttempt } from "./gateway.ts";
 import { HostActionUnconfirmed } from "./host-witness-bridge.ts";
 import { hasSpecialistHostAppGate, hostErrorGuide, prepareSpecialistHostApp } from "./host-app-tools.ts";
@@ -26,7 +27,7 @@ function planFor(tool: HostTool, ctx: RunContext, args: Readonly<Record<string, 
 
 /** Model input never carries a principal, approval kind, reusable token, trusted file path or adapter. */
 export function toolDispatcher(store: CompanyStore, active: ActiveAttempt, check: (ctx: RunContext) => void,
-  wait: (ctx: RunContext, card: ApprovalCard) => Promise<ApprovalCard>) {
+  wait: (ctx: RunContext, card: ApprovalCard) => Promise<ApprovalCard>, chatTools?: ChatToolsService) {
   return async (ctx: RunContext, tool: HostTool, args: Record<string, unknown>): Promise<ToolReply> => {
     const { name } = tool, run = active.run, actor = run.id;
     if (run.target.kind !== "task" || ctx.target.kind !== "task" || ctx.target.taskId !== run.target.taskId ||
@@ -41,10 +42,11 @@ export function toolDispatcher(store: CompanyStore, active: ActiveAttempt, check
     assertTool(ctx, name);
     const action = Object.freeze(structuredClone(args));
     const policy = store.toolsPolicy();
+    const host = name === "host.input" ? "pi.host.input" : name === "host.screen" ? "pi.host.screen" : name === "pi.host.app" ? name : null;
     let ticket: ApprovalId | null = null, token: string | null = null, started = false;
     let release: (() => void) | undefined;
     try {
-      if (!enabled(name, policy)) throw new ToolError("denied", "tool_disabled");
+      if ((host && !policy.hostControl) || !enabled(name, policy)) throw new ToolError("denied", "tool_disabled");
       const lease = "preflight" in tool && tool.preflight ? tool.preflight(ctx, action) : null;
       if (lease) {
         release = lease.release;
@@ -81,7 +83,12 @@ export function toolDispatcher(store: CompanyStore, active: ActiveAttempt, check
         }
       }
       let value: unknown;
-      if (hasSpecialistHostAppGate(tool) && action.action !== "list") {
+      if (host && chatTools && !("prepare" in tool)) {
+        value = (await chatTools.guardedAgentHost({ name: host, args: action }, {
+          run, signal: ctx.abortSignal, authorize: approve, begin, assertLive: () => check(ctx),
+        })).value;
+        if (!started) { store.endTool(actor, name, ticket, "denied"); return { value }; }
+      } else if (hasSpecialistHostAppGate(tool) && action.action !== "list") {
         value = (await tool[prepareSpecialistHostApp](ctx, run, action, () => check(ctx), approve, begin)).value;
         if (!started) {
           store.endTool(actor, name, ticket, "denied");

@@ -20,7 +20,7 @@ import { consolidateDepartmentMemories, departmentMemoryScope, getDepartmentMemo
   revokeDepartmentMemory, searchDepartmentMemories, toggleDepartmentMemory } from "./department-memory.ts";
 import { ownerCancelTask, ownerResolveIncident, ownerRetryTask, ownerSwitchModelAndRetry } from "./owner-supervision.ts";
 import { routeStanding } from "./route-standing.ts";
-import type { RunControlResult, ApprovalRequest, DepartmentId, InTurnMessageReceipt, LearningPolicy, MessageId, MessageInput, MissionId, RunId, RunInput, TaskId } from "../../contracts/src/index.ts";
+import type { RunControlResult, ApprovalRequest, DepartmentId, InTurnMessageReceipt, LearningPolicy, MessageId, MessageInput, MissionId, RunId, RunInput, SegmentId, TaskId } from "../../contracts/src/index.ts";
 import { consumeApproval, createApproval, expireDue, hasStaleApprovals, reconcileStaleApprovals, respondApproval } from "./approvals.ts";
 import { exportArtifact, metadata, readArtifactSegment, reviseDeliverable, submitArtifact, verifyArtifact } from "./artifacts.ts";
 import {
@@ -31,7 +31,7 @@ import { clearHeartbeat, escalateIncident, listActiveHeartbeats, listIncidents, 
   hasStaleIncidents, pendingIncidentIds, reconcileStaleIncidents, recordHeartbeat, resolveIncident } from "./incidents.ts";
 import { learningLedger } from "./learning-ledger.ts";
 import { expireTrials } from "./trials.ts";
-import { hasRunningInSegment, hasSegment, needsModelReply, receive, selectSegment, submitMessage, turnPage } from "./inbox.ts";
+import { hasRunningInSegment, hasSegment, isVoiceClient, needsModelReply, receive, voiceClientPrefix, selectSegment, submitMessage, turnPage } from "./inbox.ts";
 import { CompanyError, all, decode, emit, find, input, read, requireThat, str, write, type Ledger } from "./ledger.ts";
 import { consolidateCompanyMemories, rememberCompanyMemory } from "./memory.ts";
 import {
@@ -162,6 +162,41 @@ export function services(base: Ledger) {
       const supplement = created && message.targetMissionId ? recordMissionSupplement(ledger, message) : null;
       const queued = created && !message.targetMissionId ? queueRun(ledger, { kind: "chat", messageId: message.id }) : null;
       return { message, queued, supplement };
+    }),
+    acceptVoiceMessage: command((ledger, segmentId: SegmentId, utteranceId: string, content: string) => {
+      const { message: accepted, created } = receive(ledger, {
+        clientId: voiceClientPrefix + utteranceId, segmentId, content, chatLane: "front",
+      }, "voice_mode");
+      input(created, "这句语音已提交");
+      return queueRun(ledger, { kind: "chat", messageId: accepted.id });
+    }),
+    acceptVoiceReminder: command((ledger, id: RunId, attempt: number, messageId: MessageId,
+      reminder: { title: string; body: string; fireAt: number }, confirmText: string) => {
+      const r = run(ledger, id), source = message(ledger, messageId);
+      requireThat(r.state === "running" && r.attempt === attempt && r.target.kind === "chat" && r.target.messageId === messageId &&
+        isVoiceClient(source.clientId) && source.segmentId === company(ledger).segmentId, "语音执行已过期");
+      const clientId = PROACTIVE_ACK_PREFIX + messageId;
+      const previous = find(ledger, "SELECT id FROM inbox_messages WHERE client_id=?", clientId);
+      if (previous) return message(ledger, str<MessageId>(previous, "id"));
+      createProactiveItem(ledger, { title: reminder.title, body: reminder.body,
+        trigger: { kind: "once", fireAt: reminder.fireAt }, sourceMessageId: messageId });
+      return deliverProactiveMessage(ledger, { clientId, intent: "proactive_ack", segmentId: source.segmentId,
+        content: confirmText, replyToId: messageId });
+    }),
+    finishVoiceRun: command((ledger, id: RunId, attempt: number, messageId: MessageId, content: string) => {
+      const r = run(ledger, id), source = message(ledger, messageId);
+      requireThat(r.state === "running" && r.attempt === attempt && r.target.kind === "chat" && r.target.messageId === messageId &&
+        isVoiceClient(source.clientId), "语音执行已过期");
+      deliverProactiveMessage(ledger, { clientId: PROACTIVE_ACK_PREFIX + messageId, intent: "proactive_ack",
+        segmentId: source.segmentId, content, replyToId: messageId });
+      return finishRun(ledger, id);
+    }),
+    cancelQueuedVoice: command((ledger, id: RunId, attempt: number, messageId: MessageId) => {
+      const r = run(ledger, id);
+      if (r.state !== "queued" || r.attempt !== attempt || r.target.kind !== "chat" || r.target.messageId !== messageId ||
+          !isVoiceClient(message(ledger, messageId).clientId)) return false;
+      cancelQueuedChatRun(ledger, id, "未启动的语音指令已取消");
+      return true;
     }),
     findRun: query((ledger, id: RunId) => {
       const row = find(ledger, "SELECT * FROM runs WHERE id=?", id);

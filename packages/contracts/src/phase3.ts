@@ -1,3 +1,4 @@
+import type { VoiceModeCommand, VoiceModeReplies } from "./voice-control-mode.ts";
 import type { ProactiveCommand, ProactiveReplies } from "./proactive.ts";
 export * from "./proactive.ts";
 import type { EvolutionProposal, MemoryId, ProposalId, ProposalView } from "./learning.ts";
@@ -61,12 +62,14 @@ export type RoutineRunResult = Readonly<{
 }>;
 
 export type VoiceTtsMode = "off" | "macos_say" | "openai_compat";
-export type VoiceSttMode = "off" | "openai_compat";
+export type VoiceSttMode = "off" | "openai_compat" | "local_streaming";
+export type VoiceLocalLocale = "zh-CN" | "en-US";
 export type VoiceConfigView = Readonly<{
   enabled: boolean;
   ttsMode: VoiceTtsMode;
   ttsVoice: string;
   sttMode: VoiceSttMode;
+  localLocale?: VoiceLocalLocale;
   endpoint: string;
   ttsModel: string;
   sttModel: string;
@@ -122,7 +125,7 @@ export type ExtChannelSendResult = Readonly<{
   detail: string;
 }>;
 
-export type Phase3Command = ProactiveCommand | Readonly<
+export type Phase3Command = ProactiveCommand | VoiceModeCommand | Readonly<
   | { kind: "evolution.reflect" }
   | { kind: "evolution.effects" }
   | { kind: "routine.list" }
@@ -142,7 +145,7 @@ export type Phase3Command = ProactiveCommand | Readonly<
   | { kind: "ext.channels.send"; id: string; text: string }
 >;
 
-export type Phase3Replies = ProactiveReplies & {
+export type Phase3Replies = ProactiveReplies & VoiceModeReplies & {
   "evolution.reflect": EvolutionReflectResult;
   "evolution.effects": readonly EvolutionEffectView[];
   "routine.list": readonly RoutineView[];

@@ -50,11 +50,19 @@ export const needsModelReply = `m.client_id NOT LIKE '${PROACTIVE_REMINDER_PREFI
   AND m.client_id NOT LIKE '${PROACTIVE_ACK_PREFIX}%'
   AND NOT EXISTS (SELECT 1 FROM inbox_messages a WHERE a.client_id='${PROACTIVE_ACK_PREFIX}' || m.id)`;
 
-export function receive(l: Ledger, data: MessageInput, intent?: "revision" | "async_followup" | "brain_supplement" | "mission_receipt" | "run_control" | "proactive_reminder" | "proactive_ack" | Readonly<{ standing: unknown }>) {
+export const voiceClientPrefix = "voice-mode:";
+export const isVoiceClient = (id: string) => id.toLowerCase().startsWith(voiceClientPrefix);
+
+export function receive(l: Ledger, data: MessageInput, intent?: "revision" | "async_followup" | "brain_supplement" | "mission_receipt" | "run_control" | "proactive_reminder" | "proactive_ack" | "voice_mode" | Readonly<{ standing: unknown }>) {
   shape(data, ["clientId", "content", "ephemeral", "replyToId", "targetMissionId", "targetRoleId", "segmentId",
     "expectedEpoch", "expectedProfileRev", "chatLane", "attachments", "importedFiles"]);
   const clientId = text(data.clientId, 160);
   const content = text(data.content, 200_000);
+  denyUnless(isVoiceClient(clientId) === (intent === "voice_mode"), "这个对话编号仅供内部语音操控使用");
+  if (intent === "voice_mode") input(clientId.startsWith(voiceClientPrefix) &&
+    receiptUuid.test(clientId.slice(voiceClientPrefix.length)) && data.segmentId === company(l).segmentId &&
+    data.chatLane === "front" && !data.ephemeral && !data.targetRoleId && !data.targetMissionId &&
+    !data.replyToId && !data.attachments?.length && !data.importedFiles?.length);
   const runControl = intent === "run_control";
   if (runControl) input(data.segmentId && hasSegment(l, data.segmentId) &&
     !/^(async-followup-|brain-supplement-|brain-escalate-|standing-route-)/.test(clientId), "Invalid run-control message");

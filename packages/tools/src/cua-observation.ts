@@ -54,7 +54,13 @@ function visibleElements(state: CuaRecord, needsSecureEvidence: boolean) {
     // Never return values, URLs, screenshots, token handles, or a provider's raw result object.
     if (item.hidden === true || item.visible === false) continue;
     geometry.push([role, label, item.enabled, item.focused, item.frame]);
-    if (elements.length < 256) elements.push({ role, label: label.slice(0, 512) });
+    if (elements.length < 256) {
+      let frame: ReturnType<typeof bounds> | undefined;
+      if (item.frame != null) { try { frame = bounds(item.frame); } catch { /* missing target evidence */ } }
+      elements.push({ role, label: label.slice(0, 512), ...(frame ? { frame } : {}),
+        ...(typeof item.enabled === "boolean" ? { enabled: item.enabled } : {}),
+        ...(typeof item.focused === "boolean" ? { focused: item.focused } : {}) });
+    }
   }
   return { elements, layout: digest(JSON.stringify(geometry)) };
 }

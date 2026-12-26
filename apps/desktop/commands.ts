@@ -44,6 +44,7 @@ export type PiCommandServices = Readonly<{
   routines: RoutinesService;
   proactiveEngine?: Pick<ProactiveEngine, "nudge">;
   voice: VoiceService;
+  voiceMode?: ReturnType<typeof import("./voice-mode.ts").createVoiceMode>;
   extChannels: ExtChannelsService;
   vault: AssistantVaultService;
   asyncWork?: AsyncWorkService;
@@ -103,6 +104,9 @@ const fields: Readonly<Record<BusinessCommand["kind"], string>> = {
   "proactive.policy.get": "", "proactive.policy.set": "expectedRev patch", "proactive.deliveries": "itemId? limit?",
   "routine.list": "", "routine.put": "id? name prompt enabled? schedule targetRoleId? notifyChannelId?",
   "routine.toggle": "id enabled", "routine.remove": "id", "routine.run_now": "id",
+  "voice.mode.start": "segmentId stt send", "voice.mode.keepalive": "modeId generation",
+  "voice.mode.capture": "modeId generation phase utteranceId", "voice.mode.transcribe": "modeId generation purpose utteranceId audioBase64 mediaType",
+  "voice.mode.submit": "modeId generation utteranceId text", "voice.mode.stop": "modeId generation why", "voice.mode.status": "modeId generation",
   "voice.config.get": "", "voice.config.set": "patch",
   "voice.speak": "text", "voice.stop": "", "voice.transcribe": "audioBase64 mediaType",
   "ext.channels.list": "", "ext.channels.put": "channel",
@@ -166,6 +170,7 @@ function decode(value: unknown): BusinessCommand {
     const channelObject = k === "channel" && ["channel.put", "channel.update", "ext.channels.put"].includes(String(raw.kind));
     if (channelObject && (!v || typeof v !== "object" || Object.getPrototypeOf(v) !== Object.prototype))
       throw new CompanyError("bad_request", "Malformed channel");
+    if (raw.kind === "voice.mode.capture" && k === "utteranceId" && v === null) continue;
     if (v == null || (k === "confirm" && v !== true) || (k === "mirror" && typeof v !== "string") ||
       ((k === "check" || k === "takenOver" || k === "enabled" || k === "overwrite" || k === "autoTransform" || k === "includeDisabled") && typeof v !== "boolean") ||
       (/^(id|.*Id|channel|name|note|content|text|prompt|dataBase64|audioBase64|mediaType|decision|title)$/.test(k) &&
@@ -385,6 +390,11 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
       case "routine.toggle": return pi.routines.toggle(c.id, c.enabled);
       case "routine.remove": return pi.routines.remove(c.id);
       case "routine.run_now": return pi.routines.runNow(c.id);
+      case "voice.mode.start": case "voice.mode.keepalive": case "voice.mode.capture": case "voice.mode.transcribe":
+      case "voice.mode.submit": case "voice.mode.stop": case "voice.mode.status": {
+        if (!pi.voiceMode) throw new CompanyError("unavailable", "连续语音操控暂不可用");
+        return pi.voiceMode.command(c, signal ?? new AbortController().signal);
+      }
       case "voice.config.get": return pi.voice.getConfig(signal);
       case "voice.config.set": return pi.voice.setConfig(c.patch, signal);
       case "voice.speak": return pi.voice.speak(c.text, signal);

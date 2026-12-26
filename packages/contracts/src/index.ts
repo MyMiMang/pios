@@ -21,3 +21,4 @@ export * from "./coordination.ts";
 export * from "./host-execution.ts";
 export * from "./attachments.ts";
 export * from "./stage-cards.ts";
+export * from "./voice-control-mode.ts";

@@ -1,6 +1,6 @@
 import type {
   ChatApprovalCard, CliChannelKind, HostActionFrame, MessageId, MissionId, Run, RunFrame, RunId, SegmentId, StreamFrame, StreamPage,
-  ChatLane, RoleId, StageCard, ToolTraceFrame, ToolTraceQuery, ToolTraceRecord, WorkProgress,
+  ChatLane, RoleId, StageCard, ToolTraceFrame, ToolTraceQuery, ToolTraceRecord, VoiceModeFrame, WorkProgress,
 } from "../../packages/contracts/src/index.ts";
 import { RuntimeError } from "../../packages/runtime/src/index.ts";
 
@@ -25,6 +25,11 @@ export function createStream(bootId: string) {
       ...(segmentId !== undefined ? { segmentId } : {}),
       ...(chatLane !== undefined ? { chatLane } : {}),
     });
+  }
+  function voiceMode(snapshot: Omit<VoiceModeFrame, "seq" | "kind" | "text" | "missionId">): VoiceModeFrame {
+    const frame: VoiceModeFrame = Object.freeze({ ...snapshot, seq: ++seq, kind: "voice.mode", text: "", missionId: null });
+    append(frame);
+    return frame;
   }
   function hostAction(run: Run, callId: string, phase: HostActionFrame["phase"]) {
     append({ seq: ++seq, kind: "host.action", runId: run.id, attempt: run.attempt, missionId: run.missionId,
@@ -135,7 +140,7 @@ export function createStream(bootId: string) {
     ).slice(-Math.min(limit, 200));
   }
   function weight(frame: StreamFrame) {
-    if (frame.kind === "stage.card") return Buffer.byteLength(JSON.stringify(frame));
+    if (frame.kind === "stage.card" || frame.kind === "voice.mode") return Buffer.byteLength(JSON.stringify(frame));
     return frame.text.length + (frame.kind === "tool.start" || frame.kind === "tool.end"
       ? frame.argsSummary.length + (frame.outputPreview?.length ?? 0) : 0);
   }
@@ -153,7 +158,7 @@ export function createStream(bootId: string) {
     return { bootId, frames: page, nextCursor: page.at(-1)?.seq ?? seq, watermark: seq, gap };
   }
   return Object.freeze({
-    publish, hostAction, after, onFrame, cliChanged, driverChanged, runtimeChanged, hindsightChanged,
+    publish, hostAction, voiceMode, after, onFrame, cliChanged, driverChanged, runtimeChanged, hindsightChanged,
     desktopChanged, permissionsChanged, chatApproval, stageCard, workProgress, toolTrace, recentToolTraces,
   });
 }

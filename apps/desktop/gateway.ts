@@ -119,7 +119,7 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
       if (ctx.abortSignal.aborted) stop();
     });
   }
-  const hostTool = toolDispatcher(store, active, check, wait);
+  const hostTool = toolDispatcher(store, active, check, wait, chatTools);
   function end(result: Disposition): ToolReply {
     disposition = result;
     return { terminal: true, value: { accepted: true } };
