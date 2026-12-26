@@ -1,5 +1,6 @@
 import type { Usage } from "../../contracts/src/index.ts";
 import { classifyQuotaSignal, isUpstreamTransientSignal, parseRetryAfterMs } from "./failover.ts";
+import { isUnsupportedFastError } from "./fast-overrides.ts";
 import { RuntimeError, count, ensure, isObj, object, parse, text, type Obj } from "./guard.ts";
 import type { AdapterIO } from "./protocol.ts";
 
@@ -241,6 +242,7 @@ export function readTurn(io: ReaderIO, round: number) {
       (kind === "openai-responses" && (p.status === "failed" || (isObj(p.response) && p.response.error)))) {
       const nested = isObj(p.response) ? p.response.error : null;
       const errPayload = p.error ?? nested ?? p;
+      if (isUnsupportedFastError(errPayload)) throw new RuntimeError("unsupported_fast", "bad_request");
       const quota = classifyQuotaSignal(errPayload, p);
       if (quota) throw quota;
       if (isUpstreamTransientSignal(errPayload)) {

@@ -3,6 +3,7 @@ import { cliSessionKey } from "./cli-session-pool.ts";
 import { classifyQuotaSignal } from "./failover.ts";
 import { isCliContextTooLong, privateLaunch, requiresLogin, runChild, type CliClient } from "./cli-child.ts";
 import { modelMetadata } from "./discovery.ts";
+import { isUnsupportedFastError } from "./fast-overrides.ts";
 import { RuntimeError, count, ensure, isObj, object, text, type Obj } from "./guard.ts";
 import type { Perform, ModelContext } from "./protocol.ts";
 
@@ -14,7 +15,7 @@ function safeCodexToolError(error: unknown) {
 }
 
 /** Validate the selected profile's live catalog before starting any thread or paid turn. */
-async function confirmModel(client: CliClient, ctx: ModelContext, image: boolean) {
+async function confirmModel(client: CliClient, ctx: ModelContext, image: boolean, userFastOverride: boolean) {
   const pick = ctx.modelRoute.sent;
   let cursor: string | null = null;
   for (let page = 0; page < 10; page++) {
@@ -24,7 +25,10 @@ async function confirmModel(client: CliClient, ctx: ModelContext, image: boolean
     if (entry) {
       const observed = modelMetadata(entry);
       if (pick.thinking) ensure(observed.exactThinkingLevels?.includes(pick.thinking), "stale_thinking", "stale_version");
-      if (pick.fast) ensure(observed.supportsFast !== false, "unsupported_fast", "stale_version");
+      if (pick.fast) {
+        ensure(entry.supportsFast !== false, "unsupported_fast", "stale_version");
+        if (!userFastOverride) ensure(observed.supportsFast !== false, "unsupported_fast", "stale_version");
+      }
       if (image) ensure(observed.supportsImageInput, "images_unavailable");
       return;
     }
@@ -55,7 +59,8 @@ export const codex: Perform = async (ctx, _signal, io) => {
   const { model, thinking, fast } = ctx.modelRoute.sent;
   await runChild(ctx, io, launch, codexServerArgs(), async client => {
     await initializeCodex(client);
-    await confirmModel(client, ctx, io.images.length > 0);
+    const userFastOverride = io.account.channel.fastOverrides?.[model] === true;
+    await confirmModel(client, ctx, io.images.length > 0, userFastOverride);
     const tools = io.tools.map(t => ({ type: "function", ...t }));
     const cacheKey = cliSessionKey(ctx, io);
     const prior = cacheKey ? io.cliSession?.get(cacheKey) : undefined;
@@ -136,6 +141,7 @@ export const codex: Perform = async (ctx, _signal, io) => {
         ensure(!turnId || turn.id === turnId, "turn_failed", "unavailable");
         if (turn.status !== "completed") {
           if (isCliContextTooLong(turn)) throw new RuntimeError("context_too_long", "bad_request");
+          if (fast && isUnsupportedFastError(turn.error ?? turn)) throw new RuntimeError("unsupported_fast", "bad_request");
           if (requiresLogin(turn.error)) throw new RuntimeError("login_required", "login_required");
           throw classifyQuotaSignal(turn.error) ?? new RuntimeError("turn_failed", "unavailable");
         }

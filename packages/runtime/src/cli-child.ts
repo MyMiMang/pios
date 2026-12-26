@@ -2,6 +2,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { once } from "node:events";
 import { delimiter, dirname, isAbsolute } from "node:path";
 import { classifyCliError, MAX_CLI_DIAGNOSTIC } from "./failover.ts";
+import { isUnsupportedFastError } from "./fast-overrides.ts";
 import { ensure, parse, RuntimeError, type Obj } from "./guard.ts";
 import { isApiContextOverflowText } from "./transport.ts";
 import type { AdapterIO, ModelContext } from "./protocol.ts";
@@ -103,6 +104,7 @@ export function rpcClient(child: ChildProcessWithoutNullStreams, io: Pick<Adapte
       if (row.method === undefined && row.id === id) {
         const acp = method.startsWith("session/") || params.protocolVersion === 1;
         if (row.error && isCliContextTooLong(row.error)) throw new RuntimeError("context_too_long");
+        if (row.error && isUnsupportedFastError(row.error)) throw new RuntimeError("unsupported_fast", "bad_request");
         if (row.error) {
           // Some ACP servers use -32000 for every provider error, not just authentication.
           const provider = classifyCliError(row.error, row);

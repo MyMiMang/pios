@@ -79,7 +79,7 @@ export function modelMetadata(row: Obj, secret: string | null = null) {
       : typeof row.supportsImageInput === "boolean" ? { supportsImageInput: row.supportsImageInput } : {}),
     ...(levels.length ? { exactThinkingLevels: [...new Set(levels)].slice(0, 32) } : {}),
     ...(fast || row.supportsFast === true ? { supportsFast: true }
-      : tiers.some(Array.isArray) || row.supportsFast === false ? { supportsFast: false } : {}),
+      : tiers.some(t => Array.isArray(t) && t.length > 0) || row.supportsFast === false ? { supportsFast: false } : {}),
   };
 }
 

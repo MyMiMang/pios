@@ -6,6 +6,7 @@ import type { Socket } from "node:net";
 import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
 import { PRODUCT_MANIFEST as product } from "../../contracts/src/index.ts";
 import { classifyQuotaSignal, parseRetryAfterMs } from "./failover.ts";
+import { isUnsupportedFastError } from "./fast-overrides.ts";
 import { endpoint } from "./catalog.ts";
 import { ensure, parse, RuntimeError, type Obj } from "./guard.ts";
 import type { ManagedDownload } from "./settings.ts";
@@ -337,7 +338,7 @@ export async function* streamRecords(response: IncomingMessage, onChunk?: () => 
 }
 
 const transientStatuses = new Set([500, 502, 503, 504, 529]);
-const inspectedStatuses = new Set([400, 402, 403, 413, 429, 500, 502, 503, 504, 529]);
+const inspectedStatuses = new Set([400, 402, 403, 413, 422, 429, 500, 502, 503, 504, 529]);
 
 export function isApiContextOverflowText(value: unknown): boolean {
   return typeof value === "string" && /\b(?:context_length_exceeded|maximum context length|prompt (?:is )?too long|input exceeds|exceeds the maximum number of tokens|context window)\b/i.test(value.slice(0, 8192));
@@ -376,12 +377,14 @@ async function checkRejection(reply: IncomingMessage, signal: AbortSignal, onChu
   });
   signal.throwIfAborted();
   const raw = prefix.toString("utf8", 0, used);
-  if (status === 400 || status === 413) {
-    if (isApiContextOverflowText(raw)) throw new RuntimeError("context_too_long", "bad_request");
-    return;
-  }
   let detail: unknown = raw;
   try { detail = JSON.parse(raw); } catch { /* Plain text or truncated JSON. */ }
+  if (status === 400 || status === 413 || status === 422) {
+    if (isApiContextOverflowText(raw)) throw new RuntimeError("context_too_long", "bad_request");
+    if ((status === 400 || status === 422) && (isUnsupportedFastError(raw) || isUnsupportedFastError(detail)))
+      throw new RuntimeError("unsupported_fast", "bad_request");
+    return;
+  }
   const retryAfter = parseRetryAfterMs(reply.headers["retry-after"]);
   const found = classifyQuotaSignal({ status, detail });
   if (found) throw new RuntimeError(found.reason, found.code, retryAfter ?? found.retryAfterMs);
