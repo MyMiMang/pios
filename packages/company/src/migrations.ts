@@ -1,3 +1,4 @@
+import { v14Statements } from "./schema-v14.ts";
 import { v9Statements } from "./schema-v9.ts";
 import { v13Statements } from "./schema-v13.ts";
 import { v11Statements } from "./schema-v11.ts";
@@ -63,6 +64,7 @@ const migrations = [
   { version: 11, statements: v11Statements },
   { version: 12, statements: v12Statements },
   { version: 13, statements: v13Statements },
+  { version: 14, statements: v14Statements },
 ] as const;
 function checksum(sql: string) { return createHash("sha256").update(sql).digest("hex"); }
 
@@ -111,6 +113,8 @@ export function migrate(db: DatabaseSync, instanceId: string) {
       db.prepare("INSERT INTO schema_migrations VALUES(?,?,?)").run(migration.version, hash, utcNow());
       if (migration.version === 4) db.exec("INSERT INTO tool_policies VALUES(1,1,0,0,1,1,1)");
       if (migration.version === 7) db.exec("INSERT INTO full_access_state VALUES(1,0,1,NULL,NULL)");
+      if (migration.version === 14)
+        db.prepare("INSERT INTO proactive_policy VALUES(1,1,1380,480,3,12,30,1,?)").run(utcNow());
       if (migration.version === 1)
         db.prepare("INSERT INTO installation VALUES(1,?,?,?)").run(product.productId, instanceId, migration.version);
     }

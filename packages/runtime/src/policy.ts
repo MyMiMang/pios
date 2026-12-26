@@ -15,7 +15,7 @@ const executive = ["mission.open", "department.archive", "department.view", "ski
 const privateMcpChatTools = new Set(["pi.mcp.list", "pi.mcp.call"]);
 const memoryTools = new Set(["pi.memory_recall", "pi.memory_remember", "pi.memory_forget", "pi.memory_reflect"]);
 const stageTools = new Set(["pi.stage.present"]);
-const executiveManagement = new Set(["pi.org.manage", "pi.routine.manage", "pi.app.manage"]);
+const executiveManagement = new Set(["pi.org.manage", "pi.routine.manage", "pi.reminder.manage", "pi.app.manage"]);
 export const isExecutiveManagementTool = (name: string): boolean => executiveManagement.has(name);
 const directChatPiTools = new Set([
   "pi.read", "pi.write", "pi.edit", "pi.grep", "pi.find", "pi.ls", "pi.bash",

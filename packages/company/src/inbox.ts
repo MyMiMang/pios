@@ -1,5 +1,5 @@
 import { chatRoutes } from "./chat-routes.ts";
-import { ATTACHMENT_MAX_COUNT, ATTACHMENT_MAX_FILE_BYTES, type MessageInput, type SegmentId } from "../../contracts/src/index.ts";
+import { ATTACHMENT_MAX_COUNT, ATTACHMENT_MAX_FILE_BYTES, PROACTIVE_ACK_PREFIX, PROACTIVE_REMINDER_PREFIX, type MessageInput, type SegmentId } from "../../contracts/src/index.ts";
 import { change, denyUnless, digest, emit, find, id, input, json, now, one, requireThat, str, type Ledger } from "./ledger.ts";
 import { company, department, message, messageRow, mission, role } from "./records.ts";
 import { key, list, shape, text } from "./validate.ts";
@@ -45,7 +45,12 @@ export function submitMessage(l: Ledger, data: MessageInput) {
 export const missionReceiptPrefix = "mission-receipt-";
 const receiptUuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
-export function receive(l: Ledger, data: MessageInput, intent?: "revision" | "async_followup" | "brain_supplement" | "mission_receipt" | "run_control" | Readonly<{ standing: unknown }>) {
+// Keep restart and pending-chat scans aligned with the deterministic reply path (alias: m).
+export const needsModelReply = `m.client_id NOT LIKE '${PROACTIVE_REMINDER_PREFIX}%'
+  AND m.client_id NOT LIKE '${PROACTIVE_ACK_PREFIX}%'
+  AND NOT EXISTS (SELECT 1 FROM inbox_messages a WHERE a.client_id='${PROACTIVE_ACK_PREFIX}' || m.id)`;
+
+export function receive(l: Ledger, data: MessageInput, intent?: "revision" | "async_followup" | "brain_supplement" | "mission_receipt" | "run_control" | "proactive_reminder" | "proactive_ack" | Readonly<{ standing: unknown }>) {
   shape(data, ["clientId", "content", "ephemeral", "replyToId", "targetMissionId", "targetRoleId", "segmentId",
     "expectedEpoch", "expectedProfileRev", "chatLane", "attachments", "importedFiles"]);
   const clientId = text(data.clientId, 160);
@@ -54,8 +59,18 @@ export function receive(l: Ledger, data: MessageInput, intent?: "revision" | "as
   if (runControl) input(data.segmentId && hasSegment(l, data.segmentId) &&
     !/^(async-followup-|brain-supplement-|brain-escalate-|standing-route-)/.test(clientId), "Invalid run-control message");
   const receipt = intent === "mission_receipt";
-  const internal = receipt || intent === "async_followup" || intent === "brain_supplement";
-  if (receipt) {
+  const proactive = intent === "proactive_reminder" || intent === "proactive_ack";
+  const reserved = /^(?:proactive-reminder-|proactive-ack-)/i.test(clientId);
+  denyUnless(proactive || !reserved, "这个对话编号仅供内部使用");
+  const internal = receipt || intent === "async_followup" || intent === "brain_supplement" || proactive;
+  if (proactive) {
+    const prefix = intent === "proactive_ack" ? PROACTIVE_ACK_PREFIX : PROACTIVE_REMINDER_PREFIX;
+    // A reminder can be created from settings before the topic has its first message.
+    const segmentExists = data.segmentId && (hasSegment(l, data.segmentId) ||
+      find(l, "SELECT 1 FROM proactive_items WHERE company_id=? AND segment_id=? LIMIT 1", company(l).id, data.segmentId));
+    input(clientId.startsWith(prefix) && clientId.length > prefix.length && segmentExists &&
+      data.chatLane === "front" && !data.ephemeral && !data.targetRoleId && !data.targetMissionId, "只能在原话题发送提醒");
+  } else if (receipt) {
     input(clientId.startsWith(missionReceiptPrefix) && receiptUuid.test(clientId.slice(missionReceiptPrefix.length)) &&
       data.segmentId && hasSegment(l, data.segmentId) && data.chatLane === "front" && !data.ephemeral && !data.targetRoleId && !data.targetMissionId);
   } else if (internal) {
