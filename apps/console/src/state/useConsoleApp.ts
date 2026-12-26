@@ -9,6 +9,7 @@ import { isConsoleApiError } from "../api/ipc-errors.ts";
 import { saveBase64File } from "../api/native-bridge.ts";
 import type { TeamProvisionDraft } from "../api/team-templates.ts";
 import type { ConsoleProjection, HostGateStatus, NavView, SettingsTab, ThemePref } from "../api/types.ts";
+import type { ActiveHostActionsByRun } from "../api/voice-control.ts";
 import { makeClientId, readThemePref, resolveTheme, writeThemeToDom } from "./console-helpers.ts";
 import { useCoordinationState } from "./useCoordinationState.ts";
 import { useDemoActions } from "./useDemoActions.ts";
@@ -60,6 +61,7 @@ export function useConsoleApp() {
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [revisingBusy, setRevisingBusy] = useState(false);
   const [memorySyncSeq, setMemorySyncSeq] = useState(0);
+  const [activeHostActions, setActiveHostActions] = useState<ActiveHostActionsByRun>({});
 
   const toastTimerRef = useRef<number | null>(null);
   const pendingReviseRef = useRef<{ readonly key: string; readonly clientId: string } | null>(null);
@@ -217,7 +219,13 @@ export function useConsoleApp() {
     onToolTrace: coordination.handleToolTrace,
     onWorkProgress: coordination.handleWorkProgress,
     onStageCard: stageCards.handleStageCardFrame,
+    onHostActionsChange: setActiveHostActions,
   });
+
+  const currentSegmentId = data?.snapshot.company.segmentId ?? null;
+  useEffect(() => {
+    setActiveHostActions(prev => (Object.keys(prev).length === 0 ? prev : {}));
+  }, [currentSegmentId]);
 
   const executiveChannels = data?.runtimeView
     ? deriveExecutiveModelCatalog(data.runtimeView, data.snapshot.company.allowedModels)
@@ -522,7 +530,7 @@ export function useConsoleApp() {
   }, []);
 
   return {
-    gate, data, activeStreams, coordination, stageCards, toolTraces: coordination.toolTraces, executiveChannels, memorySyncSeq, learning, modelWorkbench, toolsAdmin, hindsight, permissions, desktop, piSession, piSettings, phase3,
+    gate, data, activeStreams, activeHostActions, coordination, stageCards, toolTraces: coordination.toolTraces, executiveChannels, memorySyncSeq, learning, modelWorkbench, toolsAdmin, hindsight, permissions, desktop, piSession, piSettings, phase3,
     view, setView, settingsOpen, setSettingsOpen, settingsTab, setSettingsTab,
     drawerOpen, setDrawerOpen, exampleMenuOpen, setExampleMenuOpen,
     selectedRoleId, setSelectedRoleId, selectedArtifactId, setSelectedArtifactId,
