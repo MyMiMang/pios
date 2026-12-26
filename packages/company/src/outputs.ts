@@ -1,3 +1,4 @@
+import { needsModelReply } from "./inbox.ts";
 import {
   MAX_MODEL_CALLS, type ArtifactId, type InboxMessage, type InTurnMessageReceipt, type MessageId, type MessageResult, type Mission, type MissionInput,
   type MissionSupplementReceipt, type ModelReceipt, type Run, type RunId, type RunOutput, type SegmentId,
@@ -205,9 +206,10 @@ export function recordInTurnMessageEvent(l: Ledger, msg: InboxMessage, info: InT
 
 export function inTurnReceiptsInSegment(l: Ledger, segmentId: SegmentId): InTurnMessageReceipt[] {
   return all(l, `SELECT m.id, m.created_at, e.payload_json FROM
-    (SELECT id, created_at FROM inbox_messages WHERE segment_id=? ORDER BY rowid DESC LIMIT 100) m
+    (SELECT id, client_id, created_at FROM inbox_messages WHERE segment_id=? ORDER BY rowid DESC LIMIT 100) m
     JOIN events e ON e.entity_id=m.id AND e.entity_type='message' AND e.kind='message.in_turn'
-    WHERE NOT EXISTS (SELECT 1 FROM runs r WHERE r.message_id=m.id AND r.state!='cancelled')
+    WHERE ${needsModelReply}
+      AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.message_id=m.id AND r.state!='cancelled')
       AND NOT EXISTS (SELECT 1 FROM run_outputs o WHERE o.message_id=m.id)
     ORDER BY e.seq`, segmentId).map(row => ({ messageId: str<MessageId>(row, "id"),
     createdAt: num(row, "created_at"), ...decode<InTurnInfo>(row, "payload_json") }));

@@ -1,3 +1,5 @@
+import type { ProactiveCommand, ProactiveReplies } from "./proactive.ts";
+export * from "./proactive.ts";
 import type { EvolutionProposal, MemoryId, ProposalId, ProposalView } from "./learning.ts";
 import type { MessageId, RoleId, UtcMillis } from "./organization.ts";
 
@@ -120,7 +122,7 @@ export type ExtChannelSendResult = Readonly<{
   detail: string;
 }>;
 
-export type Phase3Command = Readonly<
+export type Phase3Command = ProactiveCommand | Readonly<
   | { kind: "evolution.reflect" }
   | { kind: "evolution.effects" }
   | { kind: "routine.list" }
@@ -140,7 +142,7 @@ export type Phase3Command = Readonly<
   | { kind: "ext.channels.send"; id: string; text: string }
 >;
 
-export type Phase3Replies = {
+export type Phase3Replies = ProactiveReplies & {
   "evolution.reflect": EvolutionReflectResult;
   "evolution.effects": readonly EvolutionEffectView[];
   "routine.list": readonly RoutineView[];
@@ -162,5 +164,5 @@ export type Phase3Replies = {
 
 export function isPhase3CommandName(name: string): boolean {
   const normalized = name.normalize("NFKC").replaceAll("__", ".").toLowerCase();
-  return /^(?:routine|voice|ext\.channels|evolution\.(?:reflect|effects))(?:\.|$)/.test(normalized);
+  return /^(?:proactive|routine|voice|ext\.channels|evolution\.(?:reflect|effects))(?:\.|$)/.test(normalized);
 }

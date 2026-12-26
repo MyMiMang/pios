@@ -1,3 +1,4 @@
+import { parseChineseTimeExpression } from "./proactive-nlp.ts";
 import { randomUUID } from "node:crypto";
 import { CompanyError, type CompanyStore } from "../../packages/company/src/index.ts";
 import { isMcpInvocation, isToolsAdminCommandName, type BusinessCommand, type BusinessReplies,
@@ -95,6 +96,9 @@ const fields: Readonly<Record<BusinessCommand["kind"], string>> = {
   "evolution.trial": "id expectedRev limit expiresAt", "evolution.adopt": "id expectedRev",
   "evolution.revert": "id expectedRev", "evolution.dismiss": "id expectedRev",
   "evolution.reflect": "", "evolution.effects": "",
+  "proactive.list": "status? includeFinished?", "proactive.create": "title body segmentId? sourceMessageId? dedupeKey? notifyChannelId? trigger? whenText?",
+  "proactive.reschedule": "id expectedRev? fireAt? whenText? reason?", "proactive.cancel": "id expectedRev? reason?",
+  "proactive.policy.get": "", "proactive.policy.set": "expectedRev patch", "proactive.deliveries": "itemId? limit?",
   "routine.list": "", "routine.put": "id? name prompt enabled? schedule targetRoleId? notifyChannelId?",
   "routine.toggle": "id enabled", "routine.remove": "id", "routine.run_now": "id",
   "voice.config.get": "", "voice.config.set": "patch",
@@ -221,6 +225,13 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
     kit.skills.freeze(profile.skillRefs);
     return profile;
   }
+  function reminderTime(value: unknown) {
+    const expression = typeof value === "string" ? value.trim().normalize("NFKC") : "";
+    const time = parseChineseTimeExpression(expression, Date.now());
+    if (!time || time.matchedText !== expression)
+      throw new CompanyError("bad_request", "请说清楚提醒时间", { userDetail: "请说清楚提醒时间，例如明天下午3点。" });
+    return time.fireAt;
+  }
   async function execute(c: BusinessCommand, signal?: AbortSignal): Promise<BusinessReplies[BusinessCommand["kind"]]> {
     if (isCoordinationCommand(c)) return handleCoordination(c);
     switch (c.kind) {
@@ -344,6 +355,21 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
         return host.learn(c, signal);
       case "evolution.reflect": return await host.reflectEvolution(signal);
       case "evolution.effects": return host.evolutionEffects();
+      case "proactive.list": { const { kind: _kind, ...filter } = c; return store.listProactiveItems(filter); }
+      case "proactive.create": {
+        const { kind: _kind, whenText, trigger, ...data } = c;
+        if (trigger !== undefined && whenText !== undefined) throw new CompanyError("bad_request", "请只填写一种提醒时间");
+        return store.createProactiveItem({ ...data, trigger: trigger === undefined ? { kind: "once", fireAt: reminderTime(whenText) } : trigger });
+      }
+      case "proactive.reschedule": {
+        const { kind: _kind, whenText, fireAt, ...data } = c;
+        if (fireAt !== undefined && whenText !== undefined) throw new CompanyError("bad_request", "请只填写一种提醒时间");
+        return store.rescheduleProactiveItem({ ...data, fireAt: fireAt === undefined ? reminderTime(whenText) : fireAt });
+      }
+      case "proactive.cancel": return store.cancelProactiveItem(c.id, c.expectedRev, c.reason);
+      case "proactive.policy.get": return store.getProactivePolicy();
+      case "proactive.policy.set": return store.setProactivePolicy(c.expectedRev, c.patch);
+      case "proactive.deliveries": { const { kind: _kind, ...filter } = c; return store.listProactiveDeliveries(filter); }
       case "routine.list": return pi.routines.list();
       case "routine.put": return pi.routines.put(c);
       case "routine.toggle": return pi.routines.toggle(c.id, c.enabled);

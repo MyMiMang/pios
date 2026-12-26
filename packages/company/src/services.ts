@@ -1,3 +1,10 @@
+import { PROACTIVE_ACK_PREFIX } from "../../contracts/src/index.ts";
+import {
+  cancelProactiveItem, claimProactiveItem, countProactiveSpeaksSince, createProactiveItem, deliverProactiveMessage,
+  getProactiveItem, getProactivePolicy, listActiveConditionProactiveItems, listDueProactiveItems, listIdleActiveMissions,
+  listMatchingEventProactiveItems, listProactiveDeliveries, listProactiveItems, rescheduleProactiveItem, setProactivePolicy,
+  settleProactiveDeferred, settleProactiveMerged, settleProactiveReschedule, settleProactiveSilent, settleProactiveSpeak,
+} from "./proactive.ts";
 import { acceptMissionCompletionReceipt, missionCompletionReceiptContext, pendingMissionCompletionReceipts } from "./completion-receipt.ts";
 import {
   countSelfHealEvents, escalateSelfHealExhausted, getHeadMissionOverview, headPauseMission, headReopenReviewTask,
@@ -24,8 +31,8 @@ import { clearHeartbeat, escalateIncident, listActiveHeartbeats, listIncidents, 
   hasStaleIncidents, pendingIncidentIds, reconcileStaleIncidents, recordHeartbeat, resolveIncident } from "./incidents.ts";
 import { learningLedger } from "./learning-ledger.ts";
 import { expireTrials } from "./trials.ts";
-import { hasRunningInSegment, hasSegment, receive, selectSegment, submitMessage, turnPage } from "./inbox.ts";
-import { CompanyError, all, decode, emit, find, read, requireThat, str, write, type Ledger } from "./ledger.ts";
+import { hasRunningInSegment, hasSegment, needsModelReply, receive, selectSegment, submitMessage, turnPage } from "./inbox.ts";
+import { CompanyError, all, decode, emit, find, input, read, requireThat, str, write, type Ledger } from "./ledger.ts";
 import { consolidateCompanyMemories, rememberCompanyMemory } from "./memory.ts";
 import {
   archiveDepartment, configureExecutive, initializeCompany, publishRoleVersion, retireRole, setAllowedModels,
@@ -113,6 +120,42 @@ export function services(base: Ledger) {
       listeners.add(ready);
       return () => { listeners.delete(ready); };
     },
+    createProactiveItem: command(createProactiveItem), getProactiveItem: query(getProactiveItem),
+    listProactiveItems: query(listProactiveItems), listDueProactiveItems: query(listDueProactiveItems),
+    listMatchingEventProactiveItems: query(listMatchingEventProactiveItems), listActiveConditionProactiveItems: query(listActiveConditionProactiveItems),
+    claimProactiveItem: command(claimProactiveItem), settleProactiveSpeak: command(settleProactiveSpeak),
+    settleProactiveSilent: command(settleProactiveSilent), settleProactiveReschedule: command(settleProactiveReschedule),
+    settleProactiveDeferred: command(settleProactiveDeferred), settleProactiveMerged: command(settleProactiveMerged),
+    rescheduleProactiveItem: command(rescheduleProactiveItem), cancelProactiveItem: command(cancelProactiveItem),
+    getProactivePolicy: query(getProactivePolicy), setProactivePolicy: command(setProactivePolicy),
+    countProactiveSpeaksSince: query(countProactiveSpeaksSince), listProactiveDeliveries: query(listProactiveDeliveries),
+    listIdleActiveMissions: query(listIdleActiveMissions), deliverProactiveMessage: command(deliverProactiveMessage),
+    // The host parses first; the source message, mutation and acknowledgement then commit together, without a run.
+    acceptProactiveChat: command((ledger, data: MessageInput, action: Readonly<
+      | { kind: "create"; title: string; body: string; trigger: Parameters<typeof createProactiveItem>[1]["trigger"] }
+      | { kind: "reschedule"; id: string; expectedRev?: number; fireAt: number }
+      | { kind: "cancel"; id: string; expectedRev?: number }
+    >, confirmText: string) => {
+      input(!data.ephemeral && !data.targetMissionId && !data.targetRoleId && data.chatLane !== "brain" &&
+        !data.attachments?.length && !data.importedFiles?.length, "这句话不适合走快捷提醒");
+      const accepted = receive(ledger, data);
+      const clientId = PROACTIVE_ACK_PREFIX + accepted.message.id;
+      if (!accepted.created) {
+        const prior = find(ledger, "SELECT id FROM inbox_messages WHERE client_id=?", clientId);
+        requireThat(prior, "这句话已经走普通对话处理");
+        return { message: accepted.message, acknowledgement: message(ledger, str<MessageId>(prior, "id")) };
+      }
+      if (action.kind === "create") createProactiveItem(ledger, { title: action.title, body: action.body,
+        trigger: action.trigger, sourceMessageId: accepted.message.id });
+      else if (action.kind === "reschedule") {
+        const { kind: _kind, ...changeTime } = action;
+        rescheduleProactiveItem(ledger, changeTime);
+      } else if (action.kind === "cancel") cancelProactiveItem(ledger, action.id, action.expectedRev);
+      else input(false, "不支持这种提醒操作");
+      const acknowledgement = deliverProactiveMessage(ledger, { clientId, intent: "proactive_ack",
+        content: confirmText, segmentId: accepted.message.segmentId, replyToId: accepted.message.id });
+      return { message: accepted.message, acknowledgement };
+    }),
     acceptMessage: command((ledger, data: MessageInput) => {
       const { message, created } = receive(ledger, data);
       // Idempotent replays neither schedule work nor append a second receipt.
@@ -128,6 +171,7 @@ export function services(base: Ledger) {
       for (const id of messages) emit(ledger, "message", id, 1, "message.in_turn_consumed", "对话已处理补充");
     }),
     promoteRunControlMessage: command((ledger, messageId: MessageId) => {
+      if (!find(ledger, `SELECT 1 FROM inbox_messages m WHERE m.id=? AND ${needsModelReply}`, messageId)) return null;
       const existing = getMessageResult(ledger, messageId);
       if (existing.outputs.length) return null;
       const prior = existing.runs.at(-1);
@@ -137,7 +181,8 @@ export function services(base: Ledger) {
     // A never-started acceptance is safe to restore. An interrupted standalone run may have effects; do not replay it.
     recoverRunControlMessages: query(ledger => all(ledger, `SELECT m.id FROM inbox_messages m
       JOIN events e ON e.entity_id=m.id AND e.entity_type='message' AND e.kind='message.run_control'
-      WHERE NOT EXISTS (SELECT 1 FROM events c WHERE c.entity_id=m.id AND c.kind='message.in_turn_consumed')
+      WHERE ${needsModelReply}
+        AND NOT EXISTS (SELECT 1 FROM events c WHERE c.entity_id=m.id AND c.kind='message.in_turn_consumed')
         AND NOT EXISTS (SELECT 1 FROM run_outputs o WHERE o.message_id=m.id)
         AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.message_id=m.id AND (r.state!='cancelled'
           OR EXISTS (SELECT 1 FROM events c WHERE c.entity_id=r.id AND c.kind IN ('run.cancelled','run.started'))))

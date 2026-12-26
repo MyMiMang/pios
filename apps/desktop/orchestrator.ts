@@ -1,3 +1,4 @@
+import { parseProactiveChatIntent } from "./proactive-nlp.ts";
 import { emitMissionCompletionReceipt, isMissionCompletionReceipt, recoverPendingCompletionReceipts } from "./mission-completion-receipt.ts";
 import { CompanyError, type CompanyStore } from "../../packages/company/src/index.ts";
 import {
@@ -155,9 +156,41 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     if (wasQueued) onMissionResumed(id);
     else { onMissionOpened(id, "head"); progress(id); }
   }
+  function tryProactiveChat(data: MessageInput) {
+    if (typeof data.clientId !== "string" || typeof data.content !== "string" || data.ephemeral || data.targetMissionId ||
+      data.targetRoleId || data.chatLane === "brain" || data.attachments?.length || data.importedFiles?.length ||
+      /^(?:routine-|restart_resume_|brain-|async-followup-|mission-receipt-|proactive-)/u.test(data.clientId)) return null;
+    const intent = parseProactiveChatIntent(data.content, Date.now());
+    if (!intent) return null;
+    if (intent.kind === "create_once") return store.acceptProactiveChat(data, {
+      kind: "create", title: intent.title, body: intent.body, trigger: { kind: "once", fireAt: intent.fireAt },
+    }, intent.confirmText).message;
+    const segment = data.segmentId ?? store.getCompany().segmentId;
+    if (intent.kind === "create_event") {
+      const projects = intent.currentMission ? store.getConsoleSnapshot().missions.filter(root =>
+        root.controlState === "active" && store.getMessage(root.sourceMessageId).segmentId === segment) : [];
+      if (intent.currentMission && projects.length !== 1) return null;
+      const scope = projects[0] ? { missionId: projects[0].id } : {};
+      const trigger = "eventKind" in intent ? { kind: "event" as const, eventKind: intent.eventKind, ...scope }
+        : { kind: "condition" as const, conditionKind: intent.conditionKind, idleMinutes: intent.idleMinutes, ...scope };
+      return store.acceptProactiveChat(data, { kind: "create", title: intent.title, body: intent.body, trigger }, intent.confirmText).message;
+    }
+    const matches = store.listProactiveItems().filter(row => row.segmentId === segment &&
+      (!intent.targetQuery || row.title.normalize("NFKC") === intent.targetQuery || row.body.normalize("NFKC") === intent.targetQuery));
+    const target = matches[0];
+    if (!target || matches.length !== 1) return null;
+    const selection = { id: target.id, expectedRev: target.rev };
+    return intent.kind === "cancel"
+      ? store.acceptProactiveChat(data, { kind: "cancel", ...selection }, `已取消提醒：${target.title}。`).message
+      : store.acceptProactiveChat(data, { kind: "reschedule", ...selection, fireAt: intent.fireAt },
+        `改好了，${intent.formattedTime} 提醒你：${target.title}。`).message;
+  }
   function submitMessage(data: MessageInput) {
     if (closing) throw new RuntimeError("closing", "unavailable");
-    const { message, queued, supplement } = store.acceptMessage(validateMessageImports(data, kit?.imports));
+    const validated = validateMessageImports(data, kit?.imports);
+    const proactive = tryProactiveChat(validated);
+    if (proactive) return proactive;
+    const { message, queued, supplement } = store.acceptMessage(validated);
     if (queued) { queue.add(queued.id); wake(); }
     if (supplement) { scheduleRoot(supplement.missionId); progress(supplement.missionId); }
     return message;

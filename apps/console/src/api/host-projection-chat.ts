@@ -1,3 +1,4 @@
+import { PROACTIVE_ACK_PREFIX, PROACTIVE_REMINDER_PREFIX } from "@pios/contracts";
 import type {
   ArtifactSummary, ConsoleSnapshot, InboxMessage, InTurnMessageReceipt, MessageId, MessageResult,
   Mission, MissionId, MissionQueueEntry, MissionSupplementReceipt, MissionTree, Run, RunId,
@@ -276,6 +277,11 @@ export function buildHostChatTimeline(params: {
   for (const msg of snapshot.messages) {
     if (isDirectDepartmentMessage(msg, snapshot) || absorbedMsgIds.has(msg.id)) continue;
     const lanePatch = msg.chatLane ? { chatLane: msg.chatLane } : {};
+    if (msg.clientId.startsWith(PROACTIVE_ACK_PREFIX) || msg.clientId.startsWith(PROACTIVE_REMINDER_PREFIX)) {
+      chat.push({ id: msg.id, messageId: msg.id, role: "gm", time: formatMessageClock(msg.createdAt),
+        createdAt: msg.createdAt, text: msg.content, isSystemNotice: true, ...lanePatch });
+      continue;
+    }
     const receiptMissionId = parseMissionReceiptClientId(msg.clientId);
     if (receiptMissionId !== null) {
       const msgReplies = repliesByMsg.get(msg.id) ?? [];
