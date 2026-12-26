@@ -198,6 +198,145 @@ pub fn probe_host_witness(human_yield_threshold_ms: u64) -> HostWitnessSnapshot 
     probe_unsupported(std::env::consts::OS, human_yield_threshold_ms)
 }
 
+#[cfg(all(test, target_os = "macos"))]
+mod real_machine_diagnostics {
+    use super::*;
+    use serde_json::json;
+    use std::{thread, time::Duration};
+
+    const YIELD_MS: u64 = 350;
+
+    #[link(name = "Carbon", kind = "framework")]
+    extern "C" {
+        fn EnableSecureEventInput() -> i32;
+        fn DisableSecureEventInput() -> i32;
+        fn IsSecureEventInputEnabled() -> u8;
+    }
+
+    // Created only after a successful enable by this process. Carbon maintains
+    // a per-process count; never balance an enable we didn't perform.
+    struct SecureInputGuard<'a>(&'a mut Option<i32>);
+
+    impl Drop for SecureInputGuard<'_> {
+        fn drop(&mut self) {
+            // SAFETY: balances the one successful, synchronous Carbon enable on this thread.
+            *self.0 = Some(unsafe { DisableSecureEventInput() });
+        }
+    }
+
+    fn carbon_enabled() -> bool {
+        // SAFETY: read-only Carbon query without arguments.
+        unsafe { IsSecureEventInputEnabled() != 0 }
+    }
+
+    fn print_evidence(phase: &str, payload: serde_json::Value) {
+        let sampled_at_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_millis();
+        println!(
+            "{}",
+            json!({ "phase": phase, "evidenceAtMs": sampled_at_ms, "payload": payload })
+        );
+    }
+
+    fn evidence_snapshot(snapshot: &HostWitnessSnapshot) -> serde_json::Value {
+        let mut payload = serde_json::to_value(snapshot).unwrap();
+        // Redact private foreground metadata before it reaches stdout, even
+        // for an allowed observation. Preserve empty fields as sampled.
+        for (key, value) in [
+            ("frontmostApp", &snapshot.frontmost_app),
+            ("frontmostTitle", &snapshot.frontmost_title),
+            ("focusGeneration", &snapshot.focus_generation),
+        ] {
+            if !value.is_empty() {
+                payload[key] = json!("[redacted]");
+            }
+        }
+        payload
+    }
+
+    fn capture(snapshot: HostWitnessSnapshot, phase: &str, threshold_ms: u64) -> GuardrailEvaluation {
+        let evidence = evidence_snapshot(&snapshot);
+        let evaluation = evaluate_guardrails(snapshot, None, threshold_ms);
+        print_evidence(
+            phase,
+            json!({
+                "thresholdMs": threshold_ms,
+                "probe": evidence,
+                "evaluation": {
+                    "allowed": evaluation.allowed,
+                    "blockedReasons": evaluation.blocked_reasons,
+                    "snapshot": evidence_snapshot(&evaluation.snapshot),
+                },
+            }),
+        );
+        evaluation
+    }
+
+    #[test]
+    #[ignore = "manual macOS diagnostic; briefly enables Secure Event Input if initially off"]
+    fn real_machine_guardrail_probe_evidence() {
+        print_evidence("tcc", json!(crate::macos_perms::probe_permissions()));
+        capture(probe_host_witness(YIELD_MS), "baseline", YIELD_MS);
+        thread::sleep(Duration::from_millis(450));
+        let second = capture(probe_host_witness(YIELD_MS), "idle_second", YIELD_MS);
+        if let Some(threshold) = second.snapshot.human_idle_ms.and_then(|idle| idle.checked_add(1)) {
+            // Retest the same reading, not a later native sample.
+            let higher = capture(second.snapshot, "idle_second_higher_threshold", threshold);
+            assert!(higher.snapshot.human_input_active && !higher.allowed);
+            assert!(higher.blocked_reasons.contains(&GuardrailBlockReason::HumanTakeover));
+        } else {
+            print_evidence("idle_threshold_skipped", json!({ "reason": "idle_unavailable_or_overflow" }));
+        }
+
+        // The wrapper can deny on conservative defaults. The native reason
+        // is needed to distinguish a direct Carbon detection.
+        let native_before = crate::macos_witness::probe(YIELD_MS);
+        print_evidence("carbon_native_before", evidence_snapshot(&native_before));
+        capture(probe_host_witness(YIELD_MS), "carbon_public_before", YIELD_MS);
+        let initially_enabled = carbon_enabled();
+        print_evidence("carbon_before", json!({ "enabled": initially_enabled }));
+        if initially_enabled || native_before.locked {
+            print_evidence("carbon_skipped", json!({ "lastProbeLocked": native_before.locked }));
+            return;
+        }
+        let mut disable_status = None;
+        // SAFETY: explicit ignored test, single thread; no event posting or GUI action.
+        let enable_status = unsafe { EnableSecureEventInput() };
+        if enable_status != 0 {
+            print_evidence("carbon_enable_error", json!({ "enableStatus": enable_status }));
+            panic!("Carbon enable did not succeed");
+        }
+        let guard = SecureInputGuard(&mut disable_status);
+        let enabled_during = carbon_enabled();
+        let native_during = crate::macos_witness::probe(YIELD_MS);
+        let public_during = probe_host_witness(YIELD_MS);
+        drop(guard);
+        let enabled_after = carbon_enabled();
+        print_evidence(
+            "carbon_transition",
+            json!({
+                "enableStatus": enable_status, "enabledDuring": enabled_during,
+                "disableStatus": disable_status, "enabledAfter": enabled_after,
+            }),
+        );
+        print_evidence("carbon_native_during", evidence_snapshot(&native_during));
+        let during = capture(public_during, "carbon_public_during", YIELD_MS);
+        let native_after = crate::macos_witness::probe(YIELD_MS);
+        print_evidence("carbon_native_after", evidence_snapshot(&native_after));
+        capture(probe_host_witness(YIELD_MS), "carbon_public_after", YIELD_MS);
+
+        let secure = GuardrailBlockReason::SecureInput;
+        assert_eq!(disable_status, Some(0), "failed to balance this test's Carbon enable");
+        assert!(enabled_during && !enabled_after, "Carbon state did not flip and restore");
+        assert!(!native_before.blocked_reasons.contains(&secure));
+        assert!(native_during.secure_input && native_during.blocked_reasons.contains(&secure));
+        assert!(!native_after.blocked_reasons.contains(&secure));
+        assert!(during.snapshot.secure_input && !during.allowed && during.blocked_reasons.contains(&secure));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
