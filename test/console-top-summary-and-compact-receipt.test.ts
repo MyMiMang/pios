@@ -535,7 +535,7 @@ test("4. A2 zero 3-way duplication: top bar + message stream + right scene have 
     missions: [mActive],
     completedMissions: [mDone, mCancel],
     running: [activeRun],
-    approvals: [pendingApproval],
+    waiting: [pendingApproval],
     messages: [
       makeMessage("msg-a" as MessageId, "推进并发通道治理"),
       makeMessage("msg-d" as MessageId, "推进单行摘要改造"),
@@ -551,7 +551,7 @@ test("4. A2 zero 3-way duplication: top bar + message stream + right scene have 
     artifacts: [artDone],
     missionTrees: {
       [activeId]: {
-        root: mActive, tasks: [], runs: [activeRun], outputs: [], approvals: snapshot.approvals,
+        root: mActive, tasks: [], runs: [activeRun], outputs: [], approvals: snapshot.waiting,
         artifacts: [], dependencies: [], unresolvedEffects: [{
           runId: "run-eff" as RunId, effects: ["已发起外部通知"],
         }],
