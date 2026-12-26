@@ -3,6 +3,7 @@ import {
   type CliStatus, type ErrorCode, type InstallProgress, type ProbeResult,
 } from "../../contracts/src/index.ts";
 import { login, probe, type ProbeTimeouts } from "./cli-probe.ts";
+import { applyFastOverrides } from "./fast-overrides.ts";
 import { ensure, frozen, name, RuntimeError } from "./guard.ts";
 import type { createAccounts, RuntimeFiles } from "./settings.ts";
 import type { TerminalAuth } from "./terminal-auth.ts";
@@ -69,10 +70,12 @@ export function createCliLifecycle(accounts: Accounts, files: RuntimeFiles, term
       }
       const entries: Record<string, CliAccountStatus> = {};
       for (const profile of view.accounts) {
-        if (!view.channels.some(c => c.id === profile.channel && c.kind === kind)) continue;
+        const channel = view.channels.find(c => c.id === profile.channel && c.kind === kind);
+        if (!channel) continue;
         const key = profile.channel + ":" + profile.id;
         const q = profile.quota ?? quota("unchecked", "尚未探测额度", "active_probe", null);
-        const last = { ...(states.get(profile.profileRef) ?? { ...empty, identity: profile.identity ?? null }),
+        const stored = states.get(profile.profileRef) ?? { ...empty, identity: profile.identity ?? null };
+        const last = { ...stored, models: applyFastOverrides(kind, stored.models, channel.fastOverrides),
           quotaState: q.state, quotaReason: q.reason, quotaSource: q.source, unifiedQuota: q };
         try {
           entries[key] = kind === "codex"

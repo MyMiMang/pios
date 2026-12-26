@@ -24,6 +24,7 @@ export type { TerminalAuth } from "./terminal-auth.ts";
 export type { ModelRouteSnapshot, ChannelCapabilities } from "../../contracts/src/index.ts";
 export * from "./protocol.ts";
 export { endpoint, channelDefinition, createCatalog, effectiveThinkingLevels, lookup, solve } from "./catalog.ts";
+export { applyFastOverrides, FAST_CAPABLE_KINDS, isFastCapableKind, isUnsupportedFastError, validateFastOverrides } from "./fast-overrides.ts";
 export { createAccounts, fixedEgress, type RuntimeFiles } from "./settings.ts";
 export { accountIdentity, RuntimeError, runtimeToolFeedback, type Obj } from "./guard.ts";
 export { continueDialog, continueTruncatedText, executeDirectTurn, startDialog, textMessage, type ApiTurn } from "./direct.ts";

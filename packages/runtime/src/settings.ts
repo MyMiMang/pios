@@ -5,6 +5,7 @@ import {
   type DiscoveryCommand, type InstallProgress, type ModelDefinition,
 } from "../../contracts/src/index.ts";
 import { createCatalog, endpoint, isCli, lookup, solve } from "./catalog.ts";
+import { applyFastOverrides, sameModelIdSet, syncCatalogFast, withAppliedFastOverrides } from "./fast-overrides.ts";
 import { createQuotaCache, createQuotaCooldowns, cliEligibility, INELIGIBLE_REASON, projectQuota, quota, type QuotaFiles } from "./quota-cache.ts";
 import { discover } from "./discovery.ts";
 import { cooldownRank } from "./failover.ts";
@@ -142,7 +143,7 @@ function updateApi(s: Settings, input: ChannelUpdate) {
   if (changed && confirmEndpointChange !== true)
     ensure(accounts.every(a => a.profile.auth !== "api_key" || supplied.has(a.profile.id)),
       "endpoint_change_confirmation_required", "conflict");
-  replace(s.channels, channel.title === undefined ? { ...channel, title: old.title ?? old.id } : channel, c => c.id === channelId);
+  replace(s.channels, withAppliedFastOverrides(channel.title === undefined ? { ...channel, title: old.title ?? old.id } : channel), c => c.id === channelId);
   return changed;
 }
 function update(s: Settings, input: Exclude<SettingsChange, ChannelUpdate>) {
@@ -155,12 +156,11 @@ function update(s: Settings, input: Exclude<SettingsChange, ChannelUpdate>) {
       // Never send an existing account credential to a replacement endpoint.
       ensure(!old || (old.kind === c.kind && old.endpoint === c.endpoint), "immutable_channel", "conflict");
       // A manual catalog edit supersedes any stored probe of the currently selected profile.
-      if (old && isCli(c.kind)) {
-        const selected = s.bindings.find(b => b.id === c.id)?.current;
-        const active = s.accounts.find(a => a.profile.channel === c.id && a.profile.id === selected);
-        if (active) delete active.catalog;
-      }
-      replace(s.channels, old && c.title === undefined ? { ...c, title: old.title ?? old.id } : c, x => x.id === c.id);
+      const nextChannel = withAppliedFastOverrides(old && c.title === undefined ? { ...c, title: old.title ?? old.id } : c);
+      const active = old && isCli(c.kind) ? s.accounts.find(a => a.profile.channel === c.id && a.profile.id === s.bindings.find(b => b.id === c.id)?.current) : undefined;
+      if (active?.catalog && c.kind === "codex" && sameModelIdSet(active.catalog, nextChannel.models)) active.catalog = syncCatalogFast(c.kind, active.catalog, nextChannel.models, nextChannel.fastOverrides);
+      else if (active) delete active.catalog;
+      replace(s.channels, nextChannel, x => x.id === c.id);
       if (!old) s.bindings.push({ id: c.id, generation: revision, current: null });
       return c.id;
     }
@@ -236,7 +236,7 @@ function update(s: Settings, input: Exclude<SettingsChange, ChannelUpdate>) {
       if ((select && item.catalog) || (previous?.catalog && previous.profile.id !== slot.current)) {
         const current = s.channels.find(c => c.id === input.channel);
         ensure(current);
-        replace(s.channels, { ...current, models: select ? item.catalog ?? [] : [] }, other => other.id === current.id);
+        replace(s.channels, { ...current, models: select ? applyFastOverrides(current.kind, item.catalog ?? [], current.fastOverrides) : [] }, other => other.id === current.id);
       }
       return input.channel;
     }
@@ -338,7 +338,7 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
       const selected = ordered(slot(c.id))[0];
       if (!selected || states.get(selected.scope) === "account_unavailable") return c;
       const catalog = value.accounts.find(a => a.profile.channel === c.id && a.profile.id === currents.get(c.id))?.catalog;
-      return catalog ? { ...c, models: catalog } : c;
+      return catalog ? { ...c, models: applyFastOverrides(c.kind, catalog, c.fastOverrides) } : withAppliedFastOverrides(c);
     });
     return frozen({ revision: value.revision, channels, proxies: value.proxies,
       failover: Object.fromEntries(value.bindings.map(b => [b.id, b.autoFailover !== false])),
@@ -429,7 +429,7 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
           continue;
         }
       }
-      const channel = entry.catalog ? Object.freeze({ ...base, models: entry.catalog }) : base;
+      const channel = entry.catalog ? Object.freeze({ ...base, models: applyFastOverrides(base.kind, entry.catalog, base.fastOverrides) }) : base;
       let solved;
       try {
         solved = solve(channel, pick);
@@ -558,11 +558,11 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
           const binding = next.bindings.find(b => b.id === account.profile.channel);
           const channel = next.channels.find(c => c.id === account.profile.channel);
           ensure(binding && channel);
-          // Probing another profile must not change the active account's capabilities.
-          account.catalog = models;
+          const applied = applyFastOverrides(channel.kind, models, channel.fastOverrides);
+          account.catalog = applied;
           if (binding.current === account.profile.id) {
             binding.generation = next.revision;
-            replace(next.channels, { ...channel, models }, c => c.id === channel.id);
+            replace(next.channels, { ...channel, models: applied }, c => c.id === channel.id);
           }
         }
         if (loggedIn !== null) account.verified = loggedIn;

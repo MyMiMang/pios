@@ -2,6 +2,7 @@ import {
   isCliKind, validPort, type ChannelDefinition, type ChannelKind, type ModelDefinition, type ModelPick, type ModelRef,
 } from "../../contracts/src/index.ts";
 import { ensure, frozen, modelId, name, shape, text } from "./guard.ts";
+import { applyFastOverrides, isFastCapableKind, validateFastOverrides } from "./fast-overrides.ts";
 
 export const isCli = isCliKind;
 const platforms = ["darwin", "linux", "win32"];
@@ -48,7 +49,7 @@ function checkModel(kind: ChannelKind, model: ModelDefinition) {
   shape(c, [...flags, "exactThinkingLevels", "history"]);
   ensure(flags.every(k => typeof c[k] === "boolean") && ["ephemeral", "retained", "unknown"].includes(c.history));
   ensure(isCli(kind) ? c.requiresIsolatedHome : !c.nativeExecution && !c.requiresIsolatedHome, "unsafe_channel");
-  ensure(!c.supportsFast || ["openai", "openai-compatible", "openai-responses", "codex"].includes(kind), "unsupported_fast");
+  ensure(!c.supportsFast || isFastCapableKind(kind), "unsupported_fast");
   const levels = c.exactThinkingLevels;
   ensure(Array.isArray(levels) && levels.length <= 32 && new Set(levels).size === levels.length, "invalid_levels");
   for (const level of levels) {
@@ -71,7 +72,7 @@ function checkModel(kind: ChannelKind, model: ModelDefinition) {
 
 export function channelDefinition(source: ChannelDefinition): ChannelDefinition {
   const data = structuredClone(source);
-  shape(data, ["id", "title", "kind", "models", "endpoint"]);
+  shape(data, ["id", "title", "kind", "models", "endpoint", "fastOverrides"]);
   name(data.id);
   if (data.title !== undefined) ensure(typeof data.title === "string" && data.title.length <= 96 &&
     data.title.trim().length > 0 && !/[\p{Cc}\p{Zl}\p{Zp}\u202a-\u202e\u2066-\u2069]/u.test(data.title), "invalid_channel_title");
@@ -83,6 +84,7 @@ export function channelDefinition(source: ChannelDefinition): ChannelDefinition 
       data.endpoint.split("{model}").length === 2, "missing_model_template");
     else ensure(!data.endpoint.includes("{"), "unexpected_template");
   }
+  validateFastOverrides(data.kind, data.fastOverrides);
   ensure(Array.isArray(data.models) && (isCli(data.kind) || data.models.length > 0) && data.models.length <= 1024, "invalid_catalog");
   const ids = new Set<string>();
   for (const model of data.models) {
@@ -95,7 +97,8 @@ export function channelDefinition(source: ChannelDefinition): ChannelDefinition 
       ids.add(key);
     }
   }
-  return frozen(data);
+  const applied = applyFastOverrides(data.kind, data.models, data.fastOverrides);
+  return frozen(applied === data.models ? data : { ...data, models: applied });
 }
 
 export function lookup(channel: ChannelDefinition, ref: ModelRef, platform: string = process.platform) {
@@ -110,7 +113,9 @@ export function lookup(channel: ChannelDefinition, ref: ModelRef, platform: stri
 export function solve(channel: ChannelDefinition, pick: ModelPick, platform: string = process.platform) {
   const model = lookup(channel, pick, platform);
   const c = model.capabilities;
-  ensure(typeof pick.fast === "boolean" && (!pick.fast || c.supportsFast), "unsupported_fast");
+  const supportsFast = channel.fastOverrides && isFastCapableKind(channel.kind) && Object.hasOwn(channel.fastOverrides, model.id)
+    ? Boolean(channel.fastOverrides[model.id]) : c.supportsFast;
+  ensure(typeof pick.fast === "boolean" && (!pick.fast || supportsFast), "unsupported_fast");
   const allowedLevels = effectiveThinkingLevels(channel.kind, c.exactThinkingLevels);
   let level = pick.thinking;
   if (level !== null) ensure(allowedLevels.includes(level), "stale_thinking", "stale_version");
@@ -126,7 +131,7 @@ export function solve(channel: ChannelDefinition, pick: ModelPick, platform: str
     wire = id;
   }
   const sent: ModelPick = { provider: channel.id, model: wire, thinking: level, fast: pick.fast };
-  return frozen({ sent, capabilities: structuredClone(c) });
+  return frozen({ sent, capabilities: { ...structuredClone(c), supportsFast } });
 }
 
 export function createCatalog(sources: readonly ChannelDefinition[]) {
