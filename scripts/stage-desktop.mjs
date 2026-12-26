@@ -12,7 +12,7 @@ const files = [
   ...["sidecar", "host", "hindsight", "commands", "coordination-commands", "coordination-tools", "learning", "evolution-reflect", "orchestrator", "run-control", "dispatch", "supervisor", "stream", "tool-trace",
     "subscription", "gateway", "tool-dispatch", "tool-definitions", "context-handoff", "brief", "brief-policies", "prompt-layout", "standing-guard", "chat-approvals", "chat-tools", "chat-tools-format", "context-memory", "mcp-bridge-tools", "executive-tools", "host-app-tools", "diff",
     "routines", "proactive-nlp", "proactive-engine", "proactive-tools", "voice", "ext-channels", "worker-worktree", "mission-workspaces", "repo-queue", "mission-patrol", "mission-delivery-facts", "mission-completion-receipt", "desktop-prefs", "assistant-mail", "assistant-vault", "vault-tools", "app-restart", "async-work",
-    "async-followup", "brain-supplement", "auto-memory", "auto-distill", "memory-tools", "self-heal", "head-tools", "runtime-ops-tools", "stage-cards", "stage-sandbox", "org-manage-tools", "self-manage-tools", "archived-department-purge"]
+    "async-followup", "brain-supplement", "auto-memory", "auto-distill", "memory-tools", "self-heal", "head-tools", "runtime-ops-tools", "stage-cards", "stage-sandbox", "org-manage-tools", "self-manage-tools", "archived-department-purge", "host-witness-bridge"]
     .map(x => "apps/desktop/" + x + ".ts"),
   ...["index", "catalog", "protocol", "guard", "memory-model", "failover", "policy", "read-only-bash", "settings", "session", "context-budget", "spin-guard", "transport", "api-request", "dialog-cache",
     "api-response", "discovery", "fast-overrides", "direct", "cli-session-pool", "cli-child", "cli-egress", "cli-lifecycle", "cli-models", "cli-probe",

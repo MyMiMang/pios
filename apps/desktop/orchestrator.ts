@@ -587,7 +587,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     reflectEvolution: learning.reflect, evolutionEffects: learning.effects, scenes, setToolsPolicy, getFullAccess, setFullAccess,
     takeover: (target: BrowserTarget) => controlled(target).takeover(target),
     release: (target: BrowserTarget) => controlled(target).release(target),
-    browserFrame, streamAfter: events.after, onFrame: events.onFrame, workProgress: events.workProgress, stageCard: events.stageCard,
+    browserFrame, hostAction: events.hostAction, streamAfter: events.after, onFrame: events.onFrame, workProgress: events.workProgress, stageCard: events.stageCard,
     hindsightChanged: events.hindsightChanged, desktopChanged: events.desktopChanged, chatApproval: events.chatApproval,
   });
 }

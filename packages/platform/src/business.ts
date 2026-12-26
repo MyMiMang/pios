@@ -7,7 +7,27 @@ import {
 import { verifySidecar } from "./client.ts";
 import { assertBootstrap, equalProof, permittedOrigin } from "./proof.ts";
 
-export type CommandHandler = (value: unknown, signal: AbortSignal) => Promise<IpcResult<unknown>>;
+type BindWitness = (boot: PrivateBootstrap, port: number) => "bound" | "conflict" | "bad_request" | "unavailable";
+type CommandResult = IpcResult<unknown> | Readonly<{ ok: true }>;
+const bindKind = "internal.host_witness.bind";
+// A flat wire object with exactly two members; JSON.parse alone would silently collapse duplicate keys.
+const bindMember = /"(?:[^"\\]|\\.)*"[ \t\r\n]*:[ \t\r\n]*(?:"(?:[^"\\]|\\.)*"|-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)/.source;
+const bindEnvelope = new RegExp(`^[ \t\r\n]*\\{[ \t\r\n]*${bindMember}[ \t\r\n]*,[ \t\r\n]*${bindMember}[ \t\r\n]*\\}[ \t\r\n]*$`);
+export type CommandHandler = (value: unknown, signal: AbortSignal, boot: PrivateBootstrap) => Promise<CommandResult>;
+
+/** An internal command never reaches the public dispatcher. Called only by the authenticated router. */
+export function routeInternalCommands(handler: CommandHandler, bind?: BindWitness): CommandHandler {
+  return async (value, signal, boot) => {
+    if (value && typeof value === "object" && "kind" in value && typeof value.kind === "string" && value.kind.startsWith("internal.")) {
+      if (!bind || value.kind !== bindKind) return { ok: false, code: "bad_request" };
+      if (Object.keys(value).length !== 2 || !("port" in value) || typeof value.port !== "number") return { ok: false, code: "bad_request" };
+      signal.throwIfAborted();
+      const result = bind(boot, value.port);
+      return result === "bound" ? { ok: true } : { ok: false, code: result };
+    }
+    return handler(value, signal, boot);
+  };
+}
 const maxInput = 2_097_152, maxOutput = 32 * 1024 * 1024;
 const skillImportLimit = 16 * 1024 * 1024;
 const voiceTranscribeLimit = 18 * 1024 * 1024;
@@ -79,9 +99,12 @@ export function commandRouter(handler: CommandHandler) {
     const connection = new AbortController();
     const detached = () => connection.abort();
     res.once("close", detached);
-    let reply: IpcResult<unknown>;
+    let reply: CommandResult;
     try {
-      const command: unknown = JSON.parse(new TextDecoder("utf8", { fatal: true }).decode(body));
+      const json = new TextDecoder("utf8", { fatal: true }).decode(body);
+      const command: unknown = JSON.parse(json);
+      if (command && typeof command === "object" && "kind" in command && command.kind === bindKind &&
+        (size > 1024 || !bindEnvelope.test(json))) throw new Error("bad_request");
       if (size > maxInput) {
         const kind = command && typeof command === "object" && "kind" in command && typeof command.kind === "string" ? command.kind : "";
         const allowedLarge = kind === "import.put"
@@ -91,7 +114,7 @@ export function commandRouter(handler: CommandHandler) {
           || (kind === "desktop.files.push" && size <= desktopPushLimit);
         if (!allowedLarge) throw new Error("bad_request");
       }
-      reply = await handler(command, connection.signal);
+      reply = await handler(command, connection.signal, boot);
     }
     catch { reply = { ok: false, code: "bad_request" }; }
     finally { res.off("close", detached); }

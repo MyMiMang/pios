@@ -26,7 +26,10 @@ import {
   EXECUTIVE_TOOL_DEFINITIONS, EXECUTIVE_TOOL_NAMES, invokeExecutiveTool, type ExecutiveControlCallbacks,
 } from "./executive-tools.ts";
 import { HEAD_TOOL_DEFINITIONS, HEAD_TOOL_NAMES, invokeHeadTool } from "./head-tools.ts";
-import { createSpecialistHostAppTool, hostAppDefinition, hostErrorGuide, hostPermissionsGuide, invokeHostApp } from "./host-app-tools.ts";
+import { adaptCuaDriverToBackend } from "../../packages/tools/src/host-backend.ts";
+import { HostActionUnconfirmed } from "./host-witness-bridge.ts";
+import { HostGuardrailError } from "../../packages/tools/src/host-guardrail.ts";
+import { createSpecialistHostAppTool, guardedHostApp, hostAppDefinition, hostErrorGuide, type HostAppGuard } from "./host-app-tools.ts";
 import type { createLearning } from "./learning.ts";
 import { invokeMemoryTool, MEMORY_FORGET, memoryForgetApproval, memoryToolDefinitions, memoryToolNames } from "./memory-tools.ts";
 import { createProjectMcpTools, MCP_CHAT_DEFINITIONS, MCP_CHAT_NAMES, invokeMcpBridge } from "./mcp-bridge-tools.ts";
@@ -76,6 +79,8 @@ export function createChatTools(
   repoQueue?: RepoQueueService,
   stageCards?: StageCardsService,
   selfManage?: SelfManageService,
+  hostGuard?: HostAppGuard,
+  legacyHostFixture = false,
 ): ChatToolsService {
   const wsTools = createPiWorkspaceTools();
   const wsMap = new Map<string, PiWorkspaceToolSpec>(wsTools.map(t => [t.name, t]));
@@ -179,8 +184,6 @@ export function createChatTools(
     }));
   }
 
-  // Specialists use pi.* in their bound project/worktree root; fullAccess unlocks non-protected host dirs & git/ssh.
-  // Wrap errors cleanly so edit mismatch / bash timeout / protected_path return to the model instead of freezing the mission.
   const specialistHostTools: readonly HostTool[] = Object.freeze([
     ...wsTools.map(spec => ({
       name: spec.name,
@@ -199,12 +202,11 @@ export function createChatTools(
         }
       },
     })),
-    ...(process.platform === "darwin" ? [createSpecialistHostAppTool(() => store.toolsPolicy().hostControl)] : []),
+    ...(process.platform === "darwin" ? [createSpecialistHostAppTool(() => store.toolsPolicy().hostControl, hostGuard)] : []),
     ...(vault ? createSpecialistVaultTools(vault) : []),
     ...(stageCards ? [{ ...STAGE_PRESENT_TOOL_DEFINITION, authorization: "read" as const,
       async execute(ctx: RunContext, args: Readonly<Obj>) { return stageCards.present(ctx, args); } }] : []),
   ]);
-
   async function requireApproval(run: Run, tool: string, args: Obj, signal: AbortSignal): Promise<boolean> {
     const { summary, parameters } = tool === MEMORY_FORGET ? memoryForgetApproval(args).action : summarizeArgs(tool, args);
     const res = await approvals.gate({ run, tool, summary, parameters, signal });
@@ -485,44 +487,57 @@ export function createChatTools(
       }
     }
 
-    if (name === hostAppDefinition.name) return invokeHostApp(args, ctx.abortSignal, () => store.toolsPolicy().hostControl,
-      () => requireApproval(run, name, args, ctx.abortSignal));
-
-    if (name === "pi.host.screen" || name === "pi.host.input") {
-      if (!store.toolsPolicy().hostControl) return { value: { ok: false, denied: true, reason: "host_disabled" } };
-      const driver = engines.host;
-      if (!driver || driver.available?.() === false)
-        return { value: { ok: false, denied: true, reason: "host_unavailable", permissionsGuide: hostPermissionsGuide } };
+    if (name === hostAppDefinition.name || name === "pi.host.screen" || name === "pi.host.input") {
+      const enabled = () => store.toolsPolicy().hostControl;
+      const live = () => { checkAttempt(store, run); assertLive?.(); if (!enabled()) throw new HostGuardrailError("permission_missing"); };
+      const approve = async () => {
+        const details = summarizeArgs(name, args);
+        const receipt = await approvals.gate({ run, tool: name, ...details,
+          signal: ctx.abortSignal, forceConfirm: true });
+        return receipt.approved && receipt.card ? { manual: !receipt.auto, expiresAt: receipt.card.expiresAt } : false as const;
+      };
+      if (!enabled()) return { value: { ok: false, denied: true, reason: "host_disabled" } };
       let release: (() => void) | undefined;
       try {
+        if (name === hostAppDefinition.name) return await guardedHostApp(args, run, ctx.abortSignal, enabled, live, hostGuard, approve);
+        const execute = await hostGuard?.guard.prepare(run, ctx.abortSignal, live, hostGuard.onFrame);
+        if (!execute && !legacyHostFixture) throw new HostGuardrailError("witness_unavailable");
+        const driver = engines.host;
+        if (!driver || driver.available?.() === false) throw new ToolError("unavailable", "host_unavailable");
+        const backend = adaptCuaDriverToBackend(driver), action = name === "pi.host.input" ? parseInput(args, { allowScroll: true }) : undefined;
         release = driver.reserve?.();
-        if (driver.refresh) await driver.refresh(ctx.abortSignal, false);
+        await driver.refresh?.(ctx.abortSignal, false);
         const focus = driver.inspect();
-        if (name === "pi.host.screen") {
-          checkFocus(focus);
-          const screen = await driver.screen(focus.generation, ctx.abortSignal);
+        const validate = () => {
+          if (!enabled()) throw new HostGuardrailError("permission_missing");
+          const current = driver.inspect();
+          checkFocus(current, action);
+          if (current.generation !== focus.generation) throw new HostGuardrailError("focus_changed");
+          if (action) driver.validate?.(action);
+        };
+        validate();
+        const approval = action ? await approve() : undefined;
+        if (approval === false) return { value: { ok: false, denied: true, reason: "owner_denied" } };
+        const dispatch = async (signal: AbortSignal, lease?: Parameters<typeof backend.screen>[2]) => {
+          if (action) {
+            const result = await backend.input(action, focus.generation, signal, lease);
+            if (result?.confirmed !== true) throw new ToolError("unavailable", "input_unconfirmed");
+            return { value: result };
+          }
+          const screen = await backend.screen(focus.generation, signal, lease);
           return { value: { application: focus.application, title: focus.title, display: screen.display, elements: screen.elements } };
-        }
-        const action = parseInput(args, { allowScroll: true, allowClipboard: true });
-        checkFocus(focus, action);
-        if (!(await requireApproval(run, name, args, ctx.abortSignal))) return { value: { ok: false, denied: true, reason: "owner_denied" } };
-        if (driver.refresh) await driver.refresh(ctx.abortSignal, true);
-        const rechecked = driver.inspect();
-        checkFocus(rechecked, action);
-        if (rechecked.generation !== focus.generation) return { value: { ok: false, denied: true, reason: "focus_changed" } };
-        return { value: await driver.input(action, rechecked.generation, ctx.abortSignal) };
+        };
+        if (execute) return await execute(approval, validate, dispatch, (signal, lease) => driver.refresh?.(signal, true, lease) ?? Promise.resolve());
+        await driver.refresh?.(ctx.abortSignal, true);
+        validate();
+        return await dispatch(ctx.abortSignal);
       } catch (error) {
-        if (ctx.abortSignal.aborted) throw error;
-        const guide = error instanceof Error ? hostErrorGuide(error.message) : {};
-        if (error instanceof RuntimeError || error instanceof ToolError) {
-          return { value: { ok: false, denied: true, code: error.code, reason: error.message, error: safeErrorText(error), ...guide } };
-        }
-        return { value: { ok: false, error: safeErrorText(error), ...guide } };
-      } finally {
-        release?.();
-      }
+        ctx.abortSignal.throwIfAborted();
+        const reason = error instanceof ToolError ? error.message : "witness_unavailable";
+        return { value: { ok: false, reason, ...hostErrorGuide(reason), ...(error instanceof HostActionUnconfirmed
+          ? { outcome: "unknown", hint: "派司已停止，但无法确认电脑是否已收到动作。请先核对，不要重试。" } : { denied: true }) } };
+      } finally { release?.(); }
     }
-
     if (vault && VAULT_TOOL_NAMES.has(name)) {
       return invokeVaultTool(vault, name, args, ctx.abortSignal, async (summary, parameters) => {
         const res = await approvals.gate({ run, tool: name, summary, parameters, signal: ctx.abortSignal, forceConfirm: true });
@@ -555,9 +570,9 @@ export function createChatTools(
     }
     if (tasks.length) await Promise.allSettled(tasks);
   }
-
   async function finishRun(runId: RunId) {
     coordination?.finishRun(runId);
+    hostGuard?.guard.finishRun(runId);
     const b = browsers.get(runId);
     if (b) {
       browsers.delete(runId);
@@ -570,7 +585,6 @@ export function createChatTools(
       await d.close().catch(() => {});
     }
   }
-
   async function close() {
     approvals.clearAll();
     const ids = new Set<RunId>([...browsers.keys(), ...desktops.keys()]);

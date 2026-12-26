@@ -204,7 +204,11 @@ export type ToolTraceFrame = Readonly<{
   callId: string; tool: string; argsSummary: string; status: "running" | "ok" | "error";
   readonly outputPreview?: string; readonly durationMs?: number; text: "";
 }>;
-export type StreamFrame = RunFrame | ToolTraceFrame | WorkFrame | StageCardFrame | Readonly<{
+export type HostActionFrame = Readonly<{
+  seq: number; kind: "host.action"; runId: RunId; attempt: number; missionId: MissionId | null;
+  messageId: MessageId | null; callId: string; phase: "started" | "ended"; text: "";
+}>;
+export type StreamFrame = HostActionFrame | RunFrame | ToolTraceFrame | WorkFrame | StageCardFrame | Readonly<{
   seq: number; kind: "runtime.changed"; channel: string;
   runId: null; attempt: 0; missionId: null; messageId: null; text: "";
 }> | Readonly<{

@@ -1,19 +1,23 @@
 import type { RunId } from "../../contracts/src/index.ts";
-import type { Focus, HostExecutionBackend, InputAction, Screen } from "../../contracts/src/host-execution.ts";
+import type { Focus, HostExecutionBackend, HostInputLeaseGrant, InputAction, Screen } from "../../contracts/src/host-execution.ts";
 import { hostPlatform } from "../../platform/src/host-witness.ts";
 import { adaptCuaDriverToBackend, currentHostInputLeaseOwner, isHostExecutionBackend, withHostInputLease } from "./host-backend.ts";
 import { protectedText } from "./host-guardrail.ts";
 import { approval, digest, driverCall, fields, guard, integer, numberSchema, spec, string, textSchema,
-  type Fields, type Specification } from "./core.ts";
+  ToolError, type Fields, type Specification } from "./core.ts";
 
 export type { Focus, InputAction, Screen } from "../../contracts/src/host-execution.ts";
+/** The managed process could not attest shutdown. Never relinquish its active lease. */
+export class UnconfirmedHostTeardown extends ToolError {
+  constructor() { super("unavailable", "witness_unavailable"); }
+}
 export interface CuaDriver {
   readonly version: "0.76.3";
   available?(): boolean;
   /** Pin the component over a whole action, including the approval wait. */
   reserve?(): () => void;
   validate?(action: InputAction): void;
-  refresh?(signal: AbortSignal, recheck: boolean): Promise<void>;
+  refresh?(signal: AbortSignal, recheck: boolean, lease?: HostInputLeaseGrant): Promise<void>;
   /** Read-only, synchronous foreground snapshot from the explicitly owned adapter, never a process scan. */
   inspect(): Focus;
   screen(expectedGeneration: string, signal: AbortSignal): Promise<Screen>;

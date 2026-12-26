@@ -4,6 +4,8 @@ import type { ApprovalCard, ApprovalId } from "../../packages/contracts/src/inde
 import { assertTool, type RunContext, type ToolReply } from "../../packages/runtime/src/index.ts";
 import { enabled, ToolError, type Operation } from "../../packages/tools/src/index.ts";
 import type { ActiveAttempt } from "./gateway.ts";
+import { HostActionUnconfirmed } from "./host-witness-bridge.ts";
+import { hasSpecialistHostAppGate, hostErrorGuide, prepareSpecialistHostApp } from "./host-app-tools.ts";
 import { memoryToolNames } from "./memory-tools.ts";
 import { STAGE_PRESENT_TOOL_NAME } from "./stage-cards.ts";
 import type { HostTool } from "./tool-definitions.ts";
@@ -57,30 +59,45 @@ export function toolDispatcher(store: CompanyStore, active: ActiveAttempt, check
           ...auth.action.parameters, operation: name, inputs: hash, policyRev: String(policy.rev),
         } },
       };
-      if (details) {
+      async function approve() {
+        if (!details) return false as const;
         const card = store.askTool(actor, name, policy.rev, details);
         ticket = card.id;
-        if (card.state !== "approved") {
-          const decision = await wait(ctx, card);
-          if (decision.id !== ticket || decision.state !== "approved") {
+        const manual = card.state !== "approved";
+        const decision = manual ? await wait(ctx, card) : card;
+        return decision.id === ticket && decision.state === "approved"
+          ? { manual, expiresAt: decision.expiresAt } : false as const;
+      }
+      function begin() {
+        check(ctx);
+        assertTool(ctx, name);
+        plan.validate?.();
+        // No await here: ticket redemption and the start audit share a single transaction.
+        store.beginTool(actor, name, policy.rev, details && ticket ? { ...details, id: ticket } : null);
+        started = true;
+        if (ticket) {
+          token = name + ":" + ticket;
+          active.pending.add(token);
+        }
+      }
+      let value: unknown;
+      if (hasSpecialistHostAppGate(tool) && action.action !== "list") {
+        value = (await tool[prepareSpecialistHostApp](ctx, run, action, () => check(ctx), approve, begin)).value;
+        if (!started) {
+          store.endTool(actor, name, ticket, "denied");
+          return { value };
+        }
+      } else {
+        if (details) {
+          if (!(await approve())) {
             store.endTool(actor, name, ticket, "denied");
             return { value: { denied: true } };
           }
+          if (lease) await lease.refresh(true);
         }
-        // Confirm the native focus again before the one-shot ticket is consumed.
-        if (lease) await lease.refresh(true);
+        begin();
+        value = await plan.dispatch();
       }
-      check(ctx);
-      assertTool(ctx, name);
-      plan.validate?.();
-      // No await here: ticket redemption and the start audit share a single transaction.
-      store.beginTool(actor, name, policy.rev, details && ticket ? { ...details, id: ticket } : null);
-      started = true;
-      if (ticket) {
-        token = name + ":" + ticket;
-        active.pending.add(token);
-      }
-      const value = await plan.dispatch();
       check(ctx);
       store.endTool(actor, name, ticket, "succeeded");
       if (token) active.pending.delete(token);
@@ -92,8 +109,10 @@ export function toolDispatcher(store: CompanyStore, active: ActiveAttempt, check
       if (safeLocalFailure && token) active.pending.delete(token);
       // A redeemed ticket without a confirmed terminal result stays outstanding until owner reconciliation.
       store.endTool(actor, name, ticket, started ? (token && !safeLocalFailure ? "unknown" : "failed") : "denied");
+      if (error instanceof HostActionUnconfirmed && !ctx.abortSignal.aborted)
+        return { value: { ok: false, outcome: "unknown", reason: error.reason, hint: "派司已停止；请先核对电脑是否已收到动作，不要重试。" } };
       if ((!token || safeLocalFailure) && !ctx.abortSignal.aborted && error instanceof ToolError)
-        return { value: { denied: true, code: error.code, reason: error.message } };
+        return { value: { denied: true, code: error.code, reason: error.message, ...hostErrorGuide(error.message) } };
       throw error;
     } finally { release?.(); }
   };

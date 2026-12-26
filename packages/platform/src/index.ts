@@ -12,7 +12,7 @@ export { artifactStorage, type ArtifactStorage } from "./artifact-storage.ts";
 export { runtimeFiles } from "./runtime-files.ts";
 export { pinnedRelease, type ManagedRelease, type MirrorFixtures } from "./managed-install.ts";
 
-export { commandClient, type CommandHandler } from "./business.ts";
+export { commandClient, routeInternalCommands, type CommandHandler } from "./business.ts";
 
 export { toolFiles, ImportError, type ToolFiles, type AttemptPaths, type SelectedFile } from "./tool-files.ts";
 export { extractVideoFrames, extractImportVideoFrames, VIDEO_FRAME_TIMEOUT_MS, type VideoFrameExtractor } from "./video-frames.ts";
