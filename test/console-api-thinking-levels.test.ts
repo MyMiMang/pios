@@ -337,7 +337,10 @@ test("ApiChannelEditor renders protocol-appropriate thinking controls without na
     };
     const html = api.renderEditor(ch, makeRuntimeView([ch]));
     assert.match(html, /data-edit-thinking-panel="true"/);
-    assert.match(html, /思考档位设置（可选）/);
+    assert.match(
+      html,
+      kind === "openai-compatible" ? /模型能力设置（响应加速与思考档位）/ : /思考档位设置（可选）/,
+    );
     assert.match(html, /默认不额外传参，可在聊天栏随时切换/);
     assert.match(html, /data-edit-thinking-model="relay-std"/);
     assert.match(html, /data-edit-thinking-reset="relay-custom"/);
