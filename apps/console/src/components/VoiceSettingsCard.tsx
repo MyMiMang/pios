@@ -14,13 +14,15 @@ const PREVIEW_TEXT = "你好，我是派司，语音朗读已经准备好了。"
 export function VoiceSettingsCard({ phase3, proxies }: VoiceSettingsCardProps) {
   const { voiceConfig, refreshVoiceConfig } = phase3;
   const [voiceModePrefs, updateVoiceModePrefs] = useVoiceModePrefs();
-  const [ttsVoice, setTtsVoice] = useState("Ting-Ting");
-  const [sttMode, setSttMode] = useState<VoiceSttMode>("off");
-  const [localLocale, setLocalLocale] = useState<VoiceLocalLocale>("zh-CN");
-  const [endpoint, setEndpoint] = useState("https://api.openai.com/v1");
-  const [ttsModel, setTtsModel] = useState("tts-1");
-  const [sttModel, setSttModel] = useState("whisper-1");
-  const [proxyId, setProxyId] = useState<string | null>(null);
+  const [ttsVoice, setTtsVoice] = useState(() => voiceConfig?.ttsVoice ?? "Ting-Ting");
+  const [sttMode, setSttMode] = useState<VoiceSttMode>(() => voiceConfig?.sttMode ?? "off");
+  const [localLocale, setLocalLocale] = useState<VoiceLocalLocale>(() =>
+    voiceConfig?.localLocale === "en-US" ? "en-US" : "zh-CN",
+  );
+  const [endpoint, setEndpoint] = useState(() => voiceConfig?.endpoint ?? "https://api.openai.com/v1");
+  const [ttsModel, setTtsModel] = useState(() => voiceConfig?.ttsModel ?? "tts-1");
+  const [sttModel, setSttModel] = useState(() => voiceConfig?.sttModel ?? "whisper-1");
+  const [proxyId, setProxyId] = useState<string | null>(() => voiceConfig?.proxyId ?? null);
   const [apiKeyDraft, setApiKeyDraft] = useState("");
   const [formErr, setFormErr] = useState<string | null>(null);
 

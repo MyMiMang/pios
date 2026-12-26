@@ -36,12 +36,7 @@ import {
 } from "../apps/console/src/state/voice-mode-engine.ts";
 
 interface ModeRenderHarness {
-  readonly renderTrigger: (opts: {
-    readonly entryMode: "single" | "continuous";
-    readonly continuousPhase?: VoiceModePhase;
-    readonly sendPolicy?: VoiceModeSend;
-    readonly menuOpen?: boolean;
-  }) => string;
+  readonly renderTrigger: (opts: { readonly entryMode: "single" | "continuous"; readonly continuousPhase?: VoiceModePhase; readonly sendPolicy?: VoiceModeSend; readonly menuOpen?: boolean }) => string;
   readonly renderBar: (state: ContinuousVoiceState, sendPolicy?: VoiceModeSend) => string;
   readonly renderSettings: (cfg: VoiceConfigView) => string;
   readonly renderChatViewIdle: (data: ConsoleProjection, cfg: VoiceConfigView) => string;
@@ -50,7 +45,6 @@ interface ModeRenderHarness {
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 const consoleRoot = join(repoRoot, "apps/console");
 const virtualId = "\0console-voice-mode-harness.tsx";
-
 const harnessSource = `
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -61,105 +55,34 @@ import { VoiceControlBar } from "/src/components/VoiceControlBar.tsx";
 import { VoiceSettingsCard } from "/src/components/VoiceSettingsCard.tsx";
 const noop = () => {};
 const noopAsync = async () => false;
-const piStub = {
-  segments: [], segmentsLoading: false, segmentBusy: false, runControlBusy: false, chatApprovals: [],
-  approvalBusyId: null, refreshSegments: async () => [], selectSegment: noopAsync, createSegment: noopAsync,
-  renameSegment: noopAsync, removeSegment: noopAsync, steerActiveRun: noopAsync, followUpActiveRun: noopAsync,
-  abortActiveRun: noopAsync, refreshChatApprovals: async () => [], respondChatApproval: noopAsync, diffArtifact: async () => null,
-};
-const makePhase3 = (voiceConfig) => ({
-  routines: [], routineBusyKey: null, refreshRoutines: async () => [], saveRoutine: async () => ({ ok: false, message: "" }),
-  toggleRoutine: noopAsync, removeRoutine: noopAsync, runRoutineNow: noopAsync,
-  voiceConfig, voiceBusyKey: null, speakingId: null, refreshVoiceConfig: async () => voiceConfig,
-  saveVoiceConfig: async () => ({ ok: true, message: "" }), speakText: noopAsync, stopAudio: noop, transcribeAudio: async () => null,
-  extChannels: [], channelBusyKey: null, refreshExtChannels: async () => [], saveExtChannel: async () => ({ ok: false, message: "" }),
-  removeExtChannel: noopAsync, testExtChannel: async () => null, sendExtChannelMessage: noopAsync,
-  vaultEntries: [], vaultBusyKey: null, refreshVaultEntries: async () => [], saveVaultEntry: async () => ({ ok: false, message: "" }),
-  removeVaultEntry: noopAsync, testVaultEntry: async () => null, evolutionEffects: [], refreshEvolutionEffects: async () => [],
-  reflectBusy: false, reflectMemory: async () => null, directTurns: [], directBusyRoleId: null, sendDirectToRole: noopAsync,
-  proactive: { triggers: [], recentEvents: [], busyKey: null, refresh: async () => [], saveTrigger: async () => ({ ok: false, message: "" }), toggleTrigger: noopAsync, removeTrigger: noopAsync, triggerNow: noopAsync },
-});
-export const renderTrigger = ({ entryMode, continuousPhase, sendPolicy = "preview_2s", menuOpen = false }) =>
-  renderToStaticMarkup(createElement(ChatVoiceInputBtn, {
-    phase: "idle", entryMode, continuousPhase, sendPolicy, menuOpen, onClick: noop, onToggleMenu: noop,
-    onCloseMenu: noop, onSelectEntryMode: noop, onSelectSendPolicy: noop, onOpenVoiceSettings: noop,
-  }));
-export const renderBar = (state, sendPolicy = "preview_2s") =>
-  renderToStaticMarkup(createElement(VoiceControlBar, {
-    phase: "idle", readiness: { state: "ready", title: "", detail: "", actionLabel: null },
-    continuousState: state, continuousSendPolicy: sendPolicy, sendMode: "auto", countdownRemainingMs: 2000,
-    ttsAvailable: true, autoSpeak: true, hostControlDisabled: false,
-    onFinishRecording: noop, onStop: noop, onSendNow: noop, onEditDraft: noop, onToggleSendMode: noop,
-    onToggleAutoSpeak: noop, onStartStopVoice: noop, onRetryMic: noop, onDismiss: noop,
-    onContinuousFinish: noop, onContinuousStop: noop, onContinuousSendNow: noop, onContinuousCancelPreview: noop,
-    onContinuousEditDraft: noop, onContinuousSelectSendPolicy: noop, onContinuousSwitchToCloud: noop,
-    onContinuousRetry: noop, onContinuousDismiss: noop, onOpenVoiceSettings: noop, onOpenPermissionsSettings: noop,
-  }));
-export const renderSettings = (cfg) =>
-  renderToStaticMarkup(createElement(VoiceSettingsCard, { phase3: makePhase3(cfg), proxies: [], onShowToast: noop }));
-export const renderChatViewIdle = (data, cfg) =>
-  renderToStaticMarkup(createElement(ChatView, {
-    isDemo: false, data, onOpenDesktop: noop, activeStreams: [], activeHostActions: {}, workProgress: [],
-    onCancelAsyncTask: async () => {}, onGoDepartments: noop, piSession: piStub, phase3: makePhase3(cfg),
-    channels: CHANNEL_CATALOG, prompts: [], replyMissionId: null, importBusyKey: null, onSelectExecutiveModel: noop,
-    onSend: noopAsync, onImportLocalFile: async () => null, onRemoveImport: noopAsync, onPreviewImport: noop,
-    onTurnTopic: noop, onPauseMission: noop, onResumeMission: noop, onCancelMission: noop, onRestoreMission: noop,
-    onConfirmEffects: noop, onRespondApproval: noop, onPeekSpecialist: noop, onGoFiles: noop, onSetReplyMission: noop,
-    onOpenModelSettings: noop, onOpenVoiceSettings: noop, onOpenPermissionsSettings: noop, onOpenBrain: noop, onShowToast: noop,
-  }));
+const piStub = { segments: [], segmentsLoading: false, segmentBusy: false, runControlBusy: false, chatApprovals: [], approvalBusyId: null, refreshSegments: async () => [], selectSegment: noopAsync, createSegment: noopAsync, renameSegment: noopAsync, removeSegment: noopAsync, steerActiveRun: noopAsync, followUpActiveRun: noopAsync, abortActiveRun: noopAsync, refreshChatApprovals: async () => [], respondChatApproval: noopAsync, diffArtifact: async () => null };
+const makePhase3 = (voiceConfig) => ({ routines: [], routineBusyKey: null, refreshRoutines: async () => [], saveRoutine: async () => ({ ok: false, message: "" }), toggleRoutine: noopAsync, removeRoutine: noopAsync, runRoutineNow: noopAsync, voiceConfig, voiceBusyKey: null, speakingId: null, refreshVoiceConfig: async () => voiceConfig, saveVoiceConfig: async () => ({ ok: true, message: "" }), speakText: noopAsync, stopAudio: noop, transcribeAudio: async () => null, extChannels: [], channelBusyKey: null, refreshExtChannels: async () => [], saveExtChannel: async () => ({ ok: false, message: "" }), removeExtChannel: noopAsync, testExtChannel: async () => null, sendExtChannelMessage: noopAsync, vaultEntries: [], vaultBusyKey: null, refreshVaultEntries: async () => [], saveVaultEntry: async () => ({ ok: false, message: "" }), removeVaultEntry: noopAsync, testVaultEntry: async () => null, evolutionEffects: [], refreshEvolutionEffects: async () => [], reflectBusy: false, reflectMemory: async () => null, directTurns: [], directBusyRoleId: null, sendDirectToRole: noopAsync, proactive: { triggers: [], recentEvents: [], busyKey: null, refresh: async () => [], saveTrigger: async () => ({ ok: false, message: "" }), toggleTrigger: noopAsync, removeTrigger: noopAsync, triggerNow: noopAsync } });
+export const renderTrigger = ({ entryMode, continuousPhase, sendPolicy = "preview_2s", menuOpen = false }) => renderToStaticMarkup(createElement(ChatVoiceInputBtn, { phase: "idle", entryMode, continuousPhase, sendPolicy, menuOpen, onClick: noop, onToggleMenu: noop, onCloseMenu: noop, onSelectEntryMode: noop, onSelectSendPolicy: noop, onOpenVoiceSettings: noop }));
+export const renderBar = (state, sendPolicy = "preview_2s") => renderToStaticMarkup(createElement(VoiceControlBar, { phase: "idle", readiness: { state: "ready", title: "", detail: "", actionLabel: null }, continuousState: state, continuousSendPolicy: sendPolicy, sendMode: "auto", countdownRemainingMs: 2000, ttsAvailable: true, autoSpeak: true, hostControlDisabled: false, onFinishRecording: noop, onStop: noop, onSendNow: noop, onEditDraft: noop, onToggleSendMode: noop, onToggleAutoSpeak: noop, onStartStopVoice: noop, onRetryMic: noop, onDismiss: noop, onContinuousFinish: noop, onContinuousStop: noop, onContinuousSendNow: noop, onContinuousCancelPreview: noop, onContinuousEditDraft: noop, onContinuousSelectSendPolicy: noop, onContinuousSwitchToCloud: noop, onContinuousRetry: noop, onContinuousDismiss: noop, onOpenVoiceSettings: noop, onOpenPermissionsSettings: noop }));
+export const renderSettings = (cfg) => renderToStaticMarkup(createElement(VoiceSettingsCard, { phase3: makePhase3(cfg), proxies: [], onShowToast: noop }));
+export const renderChatViewIdle = (data, cfg) => renderToStaticMarkup(createElement(ChatView, { isDemo: false, data, onOpenDesktop: noop, activeStreams: [], activeHostActions: {}, workProgress: [], onCancelAsyncTask: async () => {}, onGoDepartments: noop, piSession: piStub, phase3: makePhase3(cfg), channels: CHANNEL_CATALOG, prompts: [], replyMissionId: null, importBusyKey: null, onSelectExecutiveModel: noop, onSend: noopAsync, onImportLocalFile: async () => null, onRemoveImport: noopAsync, onPreviewImport: noop, onTurnTopic: noop, onPauseMission: noop, onResumeMission: noop, onCancelMission: noop, onRestoreMission: noop, onConfirmEffects: noop, onRespondApproval: noop, onPeekSpecialist: noop, onGoFiles: noop, onSetReplyMission: noop, onOpenModelSettings: noop, onOpenVoiceSettings: noop, onOpenPermissionsSettings: noop, onOpenBrain: noop, onShowToast: noop }));
 `;
 
-const CLOUD_CFG: VoiceConfigView = {
-  enabled: true, ttsMode: "macos_say", sttMode: "openai_compat", localLocale: "zh-CN",
-  endpoint: "https://voice.example.test/v1", ttsModel: "tts-1", sttModel: "whisper-1",
-  ttsVoice: "Tingting", hasApiKey: true, proxyId: null,
-};
+const CLOUD_CFG: VoiceConfigView = { enabled: true, ttsMode: "macos_say", sttMode: "openai_compat", localLocale: "zh-CN", endpoint: "https://voice.example.test/v1", ttsModel: "tts-1", sttModel: "whisper-1", ttsVoice: "Tingting", hasApiKey: true, proxyId: null };
 const LOCAL_CFG: VoiceConfigView = { ...CLOUD_CFG, sttMode: "local_streaming", localLocale: "zh-CN" };
-const SEG_A = "seg-a" as SegmentId;
-const SEG_B = "seg-b" as SegmentId;
-const BOOT_A = "boot-a";
-const MODE_ID = "00000000-0000-4000-8000-000000000001";
-
-function makeProjection(snapshot: ConsoleSnapshot): ConsoleProjection {
-  return projectHostSnapshot({
-    initialized: true, snapshot, runtimeView: null, cliStatus: null, toolPolicy: null,
-    toolCapabilities: null, hostDriverStatus: null, importedFiles: [], skills: [], skillCatalog: null,
-    mcpExtensions: [], ruleBook: null, evolution: null, workerScenes: [], releasedSummaries: {},
-    artifacts: [], missionTrees: {}, completedTrees: {}, messageResults: {},
-  });
-}
+const SEG_A = "seg-a" as SegmentId, SEG_B = "seg-b" as SegmentId, BOOT_A = "boot-a", MODE_ID = "00000000-0000-4000-8000-000000000001";
+const makeProjection = (snapshot: ConsoleSnapshot): ConsoleProjection => projectHostSnapshot({ initialized: true, snapshot, runtimeView: null, cliStatus: null, toolPolicy: null, toolCapabilities: null, hostDriverStatus: null, importedFiles: [], skills: [], skillCatalog: null, mcpExtensions: [], ruleBook: null, evolution: null, workerScenes: [], releasedSummaries: {}, artifacts: [], missionTrees: {}, completedTrees: {}, messageResults: {} });
 
 let vite: ViteDevServer | null = null;
 let ui: ModeRenderHarness;
-
 before(async () => {
-  vite = await createServer({
-    root: consoleRoot, configFile: join(consoleRoot, "vite.config.ts"), logLevel: "error",
-    server: { middlewareMode: true, hmr: false, ws: false }, optimizeDeps: { noDiscovery: true },
-    plugins: [{ name: "console-voice-mode-harness", resolveId: id => (id === virtualId ? id : null), load: id => (id === virtualId ? harnessSource : null) }],
-  });
+  vite = await createServer({ root: consoleRoot, configFile: join(consoleRoot, "vite.config.ts"), logLevel: "error", server: { middlewareMode: true, hmr: false, ws: false }, optimizeDeps: { noDiscovery: true }, plugins: [{ name: "console-voice-mode-harness", resolveId: id => (id === virtualId ? id : null), load: id => (id === virtualId ? harnessSource : null) }] });
   ui = (await vite.ssrLoadModule(virtualId)) as ModeRenderHarness;
 });
-
 after(async () => { if (vite) await vite.close(); });
-
-const flushMicrotasks = async (rounds = 12) => {
-  for (let i = 0; i < rounds; i += 1) await Promise.resolve();
-};
-
-function makeFrame(overrides: Partial<VoiceModeFrame> & { readonly seq: number; readonly phase: VoiceModePhase }): VoiceModeFrame {
-  return {
-    kind: "voice.mode", text: "", missionId: null, modeId: MODE_ID, generation: 1, segmentId: SEG_A,
-    utteranceId: null, runId: null, messageId: null, attempt: 0, step: "capture", round: 0, action: 0,
-    callId: null, approvalId: null, reason: null, effect: "none", ...overrides,
-  };
-}
+const flushMicrotasks = async (rounds = 12) => { for (let i = 0; i < rounds; i += 1) await Promise.resolve(); };
+const makeFrame = (overrides: Partial<VoiceModeFrame> & { readonly seq: number; readonly phase: VoiceModePhase }): VoiceModeFrame => ({ kind: "voice.mode", text: "", missionId: null, modeId: MODE_ID, generation: 1, segmentId: SEG_A, utteranceId: null, runId: null, messageId: null, attempt: 0, step: "capture", round: 0, action: 0, callId: null, approvalId: null, reason: null, effect: "none", ...overrides });
 
 function createEngineHarness(opts: {
   readonly voiceConfig?: VoiceConfigView;
   readonly sendPolicy?: VoiceModeSend;
   readonly autoSpeak?: boolean;
-  readonly transcribeResponder?: (purpose: "command" | "stop_only") => string;
+  readonly transcribeResponder?: (purpose: "command" | "stop_only") => string | Promise<string>;
   readonly localProbe?: () => Promise<VoiceLocalProbeReply>;
   readonly statusReply?: VoiceModeFrame | null;
 } = {}) {
@@ -170,19 +93,11 @@ function createEngineHarness(opts: {
     submit: [] as Array<{ readonly utteranceId: string; readonly text: string }>,
     stop: [] as Array<{ readonly why: VoiceModeStopWhy }>,
     speak: [] as Array<{ readonly text: string; readonly id: string }>,
-    appendDraft: [] as string[],
-    toasts: [] as string[],
+    appendDraft: [] as string[], toasts: [] as string[],
   };
   const mic = { stoppedCount: 0, listenModes: [] as ContinuousListenMode[], callbacks: null as ContinuousMicCallbacks | null };
-  let env: ContinuousEnvSnapshot = {
-    voiceConfig: opts.voiceConfig ?? CLOUD_CFG, currentSegmentId: SEG_A, activeChatRunId: null,
-    hasUnsentDraft: false, hasAttachments: false, hasPendingApproval: false, pageInactive: false,
-    sendPolicy: opts.sendPolicy ?? "preview_2s", autoSpeak: opts.autoSpeak ?? false,
-    ttsAvailable: true, latestAssistantReply: null,
-  };
-  let nowMs = 1_000;
-  let nextTimerId = 1;
-  let runSeq = 0;
+  let env: ContinuousEnvSnapshot = { voiceConfig: opts.voiceConfig ?? CLOUD_CFG, currentSegmentId: SEG_A, activeChatRunId: null, hasUnsentDraft: false, hasAttachments: false, hasPendingApproval: false, pageInactive: false, sendPolicy: opts.sendPolicy ?? "preview_2s", autoSpeak: opts.autoSpeak ?? false, ttsAvailable: true, latestAssistantReply: null };
+  let nowMs = 1_000, nextTimerId = 1, runSeq = 0;
   let speakResolver: (() => void) | null = null;
   const timers = new Map<number, { readonly cb: () => void; readonly ms: number; nextAt: number }>();
   const streamListeners = new Set<(event: VoiceModeStreamEvent) => void>();
@@ -200,55 +115,38 @@ function createEngineHarness(opts: {
     async capture(input) { calls.capture.push({ phase: input.phase, utteranceId: input.utteranceId }); return { ok: true }; },
     async transcribe(input) {
       calls.transcribe.push({ purpose: input.purpose, utteranceId: input.utteranceId });
-      return { text: opts.transcribeResponder ? opts.transcribeResponder(input.purpose) : "帮我记一个明天九点的提醒" };
+      const text = opts.transcribeResponder ? await opts.transcribeResponder(input.purpose) : "帮我记一个明天九点的提醒";
+      return { text };
     },
-    async submit(input) {
-      calls.submit.push({ utteranceId: input.utteranceId, text: input.text });
-      runSeq += 1;
-      return { messageId: `msg-${runSeq}` as MessageId, runId: `run-${runSeq}` as RunId, attempt: 1 };
-    },
+    async submit(input) { calls.submit.push({ utteranceId: input.utteranceId, text: input.text }); runSeq += 1; return { messageId: `msg-${runSeq}` as MessageId, runId: `run-${runSeq}` as RunId, attempt: 1 }; },
     async stop(input) { calls.stop.push({ why: input.why }); return { ok: true, state: "ended" }; },
     async status() { calls.status += 1; return opts.statusReply ?? null; },
     local,
   };
   const engine = createContinuousVoiceEngine({
-    getClient: () => client,
-    getEnv: () => env,
+    getClient: () => client, getEnv: () => env,
     subscribeStream: fn => { streamListeners.add(fn); return () => { streamListeners.delete(fn); }; },
     speakText: (text, id) => { calls.speak.push({ text, id }); return new Promise<void>(r => { speakResolver = r; }); },
     stopAudio: () => { calls.stopAudio += 1; },
     onAppendDraft: text => { calls.appendDraft.push(text); },
     onShowToast: msg => { calls.toasts.push(msg); },
     onSwitchToCloudStt: async () => { calls.switchCloud += 1; return true; },
-    onStateChange: () => {},
-    nowMono: () => nowMs,
-    setIntervalFn: (cb, ms) => {
-      const id = nextTimerId++;
-      timers.set(id, { cb, ms, nextAt: nowMs + ms });
-      return id as unknown as ReturnType<typeof setInterval>;
-    },
+    onStateChange: () => {}, nowMono: () => nowMs,
+    setIntervalFn: (cb, ms) => { const id = nextTimerId++; timers.set(id, { cb, ms, nextAt: nowMs + ms }); return id as unknown as ReturnType<typeof setInterval>; },
     clearIntervalFn: id => { timers.delete(id as unknown as number); },
     micFactory: ({ callbacks }): ContinuousMicController => {
       mic.callbacks = callbacks;
-      return {
-        async start() { callbacks.onReady(); return true; },
-        setListenMode(mode) { mic.listenModes.push(mode); },
-        finishCurrentUtterance() {},
-        stop() { mic.stoppedCount += 1; },
-      };
+      return { async start() { callbacks.onReady(); return true; }, setListenMode(mode) { mic.listenModes.push(mode); }, finishCurrentUtterance() {}, stop() { mic.stoppedCount += 1; } };
     },
   });
   return {
     calls, mic, engine,
-    get env() { return env; },
-    set env(next: ContinuousEnvSnapshot) { env = next; },
+    get env() { return env; }, set env(next: ContinuousEnvSnapshot) { env = next; },
     tickTimers(advanceMs: number) {
       const target = nowMs + advanceMs;
       while (nowMs < target) {
         nowMs = Math.min(target, nowMs + 40);
-        for (const t of [...timers.values()]) {
-          if (nowMs >= t.nextAt) { t.nextAt = nowMs + t.ms; t.cb(); }
-        }
+        for (const t of [...timers.values()]) { if (nowMs >= t.nextAt) { t.nextAt = nowMs + t.ms; t.cb(); } }
       }
     },
     emitStream(event: VoiceModeStreamEvent) { for (const fn of [...streamListeners]) fn(event); },
@@ -278,7 +176,7 @@ test("1. 统一入口、零第二常驻按钮、空闲 0px、双主题与 390px 
 
   const actingHtml = ui.renderBar({ ...INITIAL_CONTINUOUS_VOICE_STATE, phase: "acting", active: true, canSayStop: true, round: 2, action: 3 });
   assert.match(actingHtml, /在做 · 第 2 轮第 3 步/);
-  assert.match(actingHtml, /可说「停」/);
+  assert.match(actingHtml, /可说停/);
 
   const approvalHtml = ui.renderBar({ ...INITIAL_CONTINUOUS_VOICE_STATE, phase: "awaiting_approval", active: true, canSayStop: true, approvalId: "apr-1" });
   assert.match(approvalHtml, /在想 · 等你确认/);
@@ -453,10 +351,42 @@ test("4. 裸停词精确命中、反例与 partial 保护、全阶段即时中�
   assert.equal(h.mic.stoppedCount, 1);
   assert.equal(h.calls.stop.at(-1)?.why, "spoken");
 
-  for (const why of ["button", "escape"] as const) {
-    const h2 = createEngineHarness({ sendPolicy: "direct" });
+  // STT（recognizing）阶段 Esc 中断
+  const sttBox: { resolve: ((text: string) => void) | null } = { resolve: null };
+  const hStt = createEngineHarness({ transcribeResponder: () => new Promise<string>(r => { sttBox.resolve = r; }) });
+  await hStt.engine.start();
+  hStt.mic.callbacks?.onSpeechStart("command");
+  hStt.mic.callbacks?.onCloudUtterance({ purpose: "command", audioBase64: "AAAA", mediaType: "audio/webm" });
+  await flushMicrotasks(2);
+  assert.equal(hStt.engine.getState().phase, "recognizing");
+  hStt.engine.stop("escape");
+  sttBox.resolve?.("迟到转写结果");
+  await flushMicrotasks();
+  assert.equal(hStt.engine.getState().phase, "ended");
+  assert.equal(hStt.calls.submit.length, 0);
+
+  // thinking / acting / speaking 阶段按钮、Esc 与口头停词即时中断
+  for (const [phase, why] of [["thinking", "button"], ["acting", "escape"], ["speaking", "spoken"]] as const) {
+    const h2 = createEngineHarness({ sendPolicy: "direct", autoSpeak: phase === "speaking", transcribeResponder: p => (p === "stop_only" ? "停止" : "打开记事本") });
     await h2.engine.start();
-    h2.engine.stop(why);
+    h2.mic.callbacks?.onSpeechStart("command");
+    const u = h2.engine.getState().utteranceId!;
+    h2.mic.callbacks?.onCloudUtterance({ purpose: "command", audioBase64: "AAAA", mediaType: "audio/webm" });
+    await flushMicrotasks();
+    if (phase === "thinking" || phase === "acting") {
+      h2.emitStream({ kind: "frame", bootId: BOOT_A, frame: makeFrame({ seq: 1, phase, utteranceId: u, runId: "run-1" as RunId, attempt: 1, round: 1, action: 1 }) });
+    } else {
+      h2.env = { ...h2.env, latestAssistantReply: { id: "r-spk", text: "已打开" } };
+      h2.emitStream({ kind: "frame", bootId: BOOT_A, frame: makeFrame({ seq: 1, phase: "listening", utteranceId: u, reason: "completed", step: "cleanup" }) });
+      await flushMicrotasks();
+    }
+    assert.equal(h2.engine.getState().phase, phase);
+    if (why === "spoken") {
+      h2.mic.callbacks?.onCloudUtterance({ purpose: "stop_only", audioBase64: "EEEE", mediaType: "audio/webm" });
+      await flushMicrotasks();
+    } else {
+      h2.engine.stop(why);
+    }
     assert.equal(h2.engine.getState().phase, "ended");
     assert.equal(h2.mic.stoppedCount, 1);
     assert.equal(h2.calls.stop.at(-1)?.why, why);
@@ -465,14 +395,29 @@ test("4. 裸停词精确命中、反例与 partial 保护、全阶段即时中�
   assert.match(hookSrc, /e\.key !== "Escape" \|\| e\.isComposing \|\| e\.keyCode === 229/, "IME 组合态 Esc 不可误触发");
 });
 
-test("5. 失焦、切话题、卸载、断链 gap、迟到 getUserMedia tracks 彻底释放与 VAD 边界", async () => {
-  const hBlur = createEngineHarness();
-  await hBlur.engine.start();
-  hBlur.env = { ...hBlur.env, currentSegmentId: SEG_B };
-  hBlur.engine.syncEnv();
-  assert.equal(hBlur.engine.getState().phase, "ended");
-  assert.equal(hBlur.mic.stoppedCount, 1);
-  assert.equal(hBlur.calls.stop.at(-1)?.why, "blur");
+test("5. 失焦、切话题、卸载、断链 gap、采集报错、迟到 getUserMedia tracks 彻底释放与 VAD 边界", async () => {
+  const hSeg = createEngineHarness();
+  await hSeg.engine.start();
+  hSeg.env = { ...hSeg.env, currentSegmentId: SEG_B };
+  hSeg.engine.syncEnv();
+  assert.equal(hSeg.engine.getState().phase, "ended");
+  assert.equal(hSeg.mic.stoppedCount, 1);
+  assert.equal(hSeg.calls.stop.at(-1)?.why, "blur");
+
+  const hInactive = createEngineHarness();
+  await hInactive.engine.start();
+  hInactive.env = { ...hInactive.env, pageInactive: true };
+  hInactive.engine.syncEnv();
+  assert.equal(hInactive.engine.getState().phase, "ended");
+  assert.equal(hInactive.mic.stoppedCount, 1);
+  assert.equal(hInactive.calls.stop.at(-1)?.why, "blur");
+
+  const hCapErr = createEngineHarness();
+  await hCapErr.engine.start();
+  hCapErr.mic.callbacks?.onError(new DOMException("denied", "NotAllowedError"));
+  assert.equal(hCapErr.engine.getState().phase, "error");
+  assert.equal(hCapErr.mic.stoppedCount, 1);
+  assert.equal(hCapErr.calls.stop.at(-1)?.why, "capture_error");
 
   const hGap = createEngineHarness({ statusReply: makeFrame({ seq: 9, phase: "ended", reason: "stream_lost" }) });
   await hGap.engine.start();
@@ -534,7 +479,7 @@ test("5. 失焦、切话题、卸载、断链 gap、迟到 getUserMedia tracks �
   assert.equal(ended, true);
   const longStep = stepContinuousVad({ ...createContinuousVadState(0), heardSpeech: true, utteranceMs: 14_990 }, 0.08, 20, { silenceFinishMs: 900, maxUtteranceMs: 15_000, checkIdleTimeout: true });
   assert.equal(longStep.decision, "utterance_too_long");
-  const idleStep = stepContinuousVad({ ...createContinuousVadState(0), idleMs: VOICE_MODE_TIMING.idleTimeoutMs - 10 }, 0.001, 20, { silenceFinishMs: 900, maxUtteranceMs: 15_000, checkIdleTimeout: true });
+  const idleStep = stepContinuousVad({ ...createContinuousVadState(0), idleMs: VOICE_MODE_TIMING.idleNoSpeechTimeoutMs - 10 }, 0.001, 20, { silenceFinishMs: 900, maxUtteranceMs: 15_000, checkIdleTimeout: true });
   assert.equal(idleStep.decision, "idle_timeout");
   const maxStep = stepContinuousVad({ ...createContinuousVadState(0), sessionElapsedMs: VOICE_MODE_TIMING.sessionMaxMs - 10 }, 0.001, 20, { silenceFinishMs: 900, maxUtteranceMs: 15_000, checkIdleTimeout: true });
   assert.equal(maxStep.decision, "session_timeout");
@@ -577,7 +522,7 @@ test("6. 本地流式 PCM16LE 切片校验与不可用/拒权绝不自动上传�
   assert.equal(pushed[2]?.finalize, true);
   assert.equal(pushed[2]?.len, 0);
   assert.equal(endedCount, 1);
-  assert.deepEqual(partials, ["打", "打", "打开"]);
+  assert.deepEqual(partials, ["打", "打", "打开", "打开"]);
 
   const hLocalFail = createEngineHarness({ voiceConfig: LOCAL_CFG, localProbe: async () => ({ available: false, reason: "permission_denied" }) });
   assert.equal(await hLocalFail.engine.start(), false);
