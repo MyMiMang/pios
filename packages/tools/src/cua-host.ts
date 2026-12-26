@@ -1,9 +1,10 @@
+import type { HostInputLeaseGrant } from "../../contracts/src/host-execution.ts";
 import type { ErrorCode, HostDriverStatus, InstallProgress } from "../../contracts/src/index.ts";
 import { cuaSystem, hostPermissionsGuide, type CuaDownload, type CuaFixture, type CuaSession, type Writer } from "../../platform/src/index.ts";
 import { guard, ToolError } from "./core.ts";
 import { observe, sendInput, validateAction, type Observation } from "./cua-observation.ts";
-import { parseInput, type CuaDriver, type Focus, type InputAction } from "./host-cua.ts";
-import { adaptCuaDriverToBackend, registerManagedCuaBackend, withHostInputLease } from "./host-backend.ts";
+import { parseInput, UnconfirmedHostTeardown, type CuaDriver, type Focus, type InputAction } from "./host-cua.ts";
+import { adaptCuaDriverToBackend, registerManagedCuaBackend, quarantineHostInputLease, runUnderHostInputLease, withHostInputLease } from "./host-backend.ts";
 
 const blocked: Focus = Object.freeze({ locked: true, sensitive: true, secureInput: true,
   generation: "", displays: Object.freeze([]), application: "", title: "" });
@@ -57,7 +58,7 @@ export function createManagedHostControl(writer: Writer, enabled: () => boolean 
     const old = session;
     cached = undefined;
     if (!old) return;
-    await old.stop();
+    try { await old.stop(); } catch { throw new UnconfirmedHostTeardown(); }
     if (old === session) { session = undefined; changed(); }
   }
   function stop() {
@@ -124,8 +125,17 @@ export function createManagedHostControl(writer: Writer, enabled: () => boolean 
   }
   const rawDriver = Object.freeze({
     version: "0.76.3" as const, available: () => status().installed, inspect, isRunning, reserve, stop,
-    async refresh(signal: AbortSignal, recheck: boolean) {
-      await withHostInputLease("cua-driver", () => use(signal, !recheck, recheck ? cached?.focus.generation : undefined, async () => {}));
+    async refresh(signal: AbortSignal, recheck: boolean, lease?: HostInputLeaseGrant) {
+      const refresh = () => use(signal, !recheck, recheck ? cached?.focus.generation : undefined, async () => {});
+      const apply = async (grant: HostInputLeaseGrant) => {
+        try { await runUnderHostInputLease(grant, refresh); }
+        catch (error) {
+          if (error instanceof UnconfirmedHostTeardown) quarantineHostInputLease(grant);
+          throw error;
+        }
+      };
+      if (lease) await apply(lease);
+      else await withHostInputLease("cua-driver", apply);
     },
     validate(action: InputAction) {
       guard(cached && inspect() === cached.focus, "focus_changed", "conflict");

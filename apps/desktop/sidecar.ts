@@ -25,7 +25,7 @@ export async function runSidecar(fixture?: Fixture) {
       const nonce = received.slice(prefix.length, -1);
       if (!received.startsWith(prefix) || !received.endsWith("\n") || !isHex32(nonce)) throw new Error("Wrong parent frame");
       clearTimeout(deadline);
-      session = await startHost(fixture);
+      session = await startHost(fixture, undefined, undefined, undefined, undefined, undefined, undefined, { nativeWitness: true });
       const frame: ParentFrame = {
         bootstrap: session.bootstrap, parentProof: proof(session.bootstrap, "parent", "pipe", nonce),
       };

@@ -33,7 +33,8 @@ export function enabled(name: string, policy: ToolPolicy) {
 }
 
 /** No configuration on the model surface. Each host owns its registries; no ambient workspace discovery. */
-export function createToolKit(files: ToolFiles, ledger: ToolLedger, drivers: ToolEngines = {}, driverManager?: HostDriverManager) {
+export function createToolKit(files: ToolFiles, ledger: ToolLedger, drivers: ToolEngines = {}, driverManager?: HostDriverManager,
+  options?: { legacyHostTools: boolean }) {
   const attempts = new Map<RunId, Binding>();
   const shots = new Map<RunId, number>();
   const capture = (id: RunId, index: number) => { if (attempts.get(id)?.sealed === false) shots.set(id, index); };
@@ -42,7 +43,8 @@ export function createToolKit(files: ToolFiles, ledger: ToolLedger, drivers: Too
   const workspace = workspaceTools();
   const skills = skillRegistry(files);
   const mcp = mcpRegistry(files);
-  const base = [...workspace.tools, sandboxTool(drivers.sandbox), ...browser.tools, ...desktop.tools, ...hostTools(drivers.host, capture)];
+  const base = [...workspace.tools, sandboxTool(drivers.sandbox), ...browser.tools, ...desktop.tools,
+    ...(options?.legacyHostTools === false ? [] : hostTools(drivers.host, capture))];
 
   function close(id: RunId, binding: Binding) {
     if (binding.closing) return binding.closing;

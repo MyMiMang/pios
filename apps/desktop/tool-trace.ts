@@ -90,6 +90,8 @@ function privateArgKeys(tool: string | undefined, args: TraceArgs): readonly str
     case "pi.memory_recall": case "pi.memory_reflect": case "pi.memory_remember": return [];
     case "pi.mail.read": return ["accountId", "uid"];
     case "pi.mail.send": return ["accountId"];
+    case "pi.host.input": return ["kind"];
+    case "pi.host.screen": return [];
     case "pi.host.app": return args.action === "clipboard_read" ? ["action"] : undefined;
     default: return tool?.startsWith("pi.vault.") ? [] : undefined;
   }
@@ -119,6 +121,7 @@ export function summarizeToolArgs(args: TraceArgs, tool?: string): string {
 function privatePreview(tool: string | undefined, args: TraceArgs | undefined, value: unknown, obj: TraceArgs | undefined): string | undefined {
   switch (tool) {
     case "pi.mail.read": return "已读取邮件正文（轨迹中已隐藏正文）";
+    case "pi.host.screen": return "已查看本机窗口（轨迹中已隐藏内容）";
     case "pi.host.app": return args?.action === "clipboard_read" ? "已读取剪贴板（轨迹中已隐藏内容）" : undefined;
     case "pi.read": case "pi.attachment.read": {
       const chars = obj?.returnedChars ?? obj?.totalChars ?? (typeof value === "string" ? value.length :

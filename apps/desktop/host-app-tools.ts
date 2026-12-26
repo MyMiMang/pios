@@ -1,4 +1,7 @@
 import { execFile } from "node:child_process";
+import type { Run } from "../../packages/contracts/src/index.ts";
+import { HostGuardrailError } from "../../packages/tools/src/host-guardrail.ts";
+import type { HostActionGuard, HostActionSink, HostApproval } from "./host-witness-bridge.ts";
 import type { Obj, RunContext, ToolDefinition, ToolReply } from "../../packages/runtime/src/index.ts";
 import { protectedText } from "../../packages/tools/src/host-cua.ts";
 import type { HostTool } from "./tool-definitions.ts";
@@ -16,6 +19,16 @@ export const hostAppDefinition: ToolDefinition = {
 
 export const hostPermissionsGuide = "在 macOS 的「系统设置 › 隐私与安全性」中，给 PiOS 开启「辅助功能」和「屏幕录制」，然后重启应用再试。";
 export function hostErrorGuide(reason: string): Readonly<Record<string, string>> {
+  switch (reason) {
+    case "screen_locked": return { hint: "电脑已锁屏，请本人解锁后再试。" };
+    case "secure_input": return { hint: "当前是密码框或安全输入区域，请本人操作。" };
+    case "sensitive_window": return { hint: "当前窗口涉及系统授权或敏感内容，派司不会操作。" };
+    case "human_takeover": return { hint: "检测到你正在使用键鼠，派司已停止并让出控制。" };
+    case "focus_changed": return { hint: "前台窗口已变化，本次操作没有继续；请核对目标窗口。" };
+    case "lease_busy": return { hint: "另一项操作正在使用本机控制，派司没有并行执行。" };
+    case "witness_unavailable": return { hint: "暂时无法核实本机窗口是否安全，派司已停止操作。" };
+    case "permission_missing": return { permissionsGuide: hostPermissionsGuide };
+  }
   if (reason === "accessibility_permission_missing") {
     return { permissionsGuide: "请在 macOS 的「系统设置 › 隐私与安全性 › 辅助功能」中，给 PiOS（及独立 CuaDriver）开启授权后重试。" };
   }
@@ -36,61 +49,99 @@ const APP_LIST = 'tell application "System Events" to get name of every process 
 
 type MacCommand = (file: string, args: string[], signal: AbortSignal) => Promise<string>;
 const macCommand: MacCommand = (file, args, signal) => new Promise((resolve, reject) => {
-  execFile(file, args, { signal, encoding: "utf8", timeout: 5000, maxBuffer: 32_768 }, (error, output) => {
-    if (error) reject(error);
-    else resolve(output);
+  if (signal.aborted) { reject(signal.reason); return; }
+  let result: { error: Error | null; output: string } | undefined;
+  const child = execFile(file, args, { encoding: "utf8", timeout: 5000, killSignal: "SIGKILL", maxBuffer: 32_768 },
+    (error, output) => { result = { error, output }; });
+  const stop = () => { child.kill("SIGKILL"); };
+  signal.addEventListener("abort", stop, { once: true });
+  child.once("close", () => {
+    signal.removeEventListener("abort", stop);
+    if (signal.aborted) reject(signal.reason);
+    else if (!result || result.error) reject(result?.error ?? new Error("unconfirmed"));
+    else resolve(result.output);
   });
 });
 
-const deny = (reason: string): ToolReply => ({ value: { ok: false, denied: true, reason } });
+const deny = (reason: string): ToolReply => ({ value: { ok: false, denied: true, reason, ...hostErrorGuide(reason) } });
+export const prepareSpecialistHostApp = Symbol("prepareSpecialistHostApp");
+type AppGate = (dispatch: (signal: AbortSignal) => Promise<ToolReply>) => Promise<ToolReply>;
+export type HostAppGuard = Readonly<{ guard: HostActionGuard; onFrame?: HostActionSink }>;
 
 export async function invokeHostApp(args: Obj, signal: AbortSignal, enabled: () => boolean, approve: () => Promise<boolean>,
-  platform: NodeJS.Platform = process.platform, command: MacCommand = macCommand): Promise<ToolReply> {
+  platform: NodeJS.Platform = process.platform, command: MacCommand = macCommand, gate?: AppGate): Promise<ToolReply> {
   signal.throwIfAborted();
   if (!enabled()) return deny("host_disabled");
   if (platform !== "darwin") return deny("host_app_unsupported_platform");
   const { action, appName } = args;
   if (action !== "list" && action !== "open" && action !== "activate" && action !== "clipboard_read") return deny("invalid_app_action");
-  if (action === "open" || action === "activate") {
-    const name = typeof appName === "string" ? appName.normalize("NFKC").trim() : "";
+  if (Object.keys(args).some(key => key !== "action" && key !== "appName")) return deny("invalid_app_action");
+  const opens = action === "open" || action === "activate";
+  const name = typeof appName === "string" ? appName.normalize("NFKC").trim() : "";
+  if (opens) {
     if (!/^[\p{L}\p{N}][\p{L}\p{M}\p{N} ._+&()’-]{0,119}$/u.test(name)) return deny("invalid_app_name");
     if (protectedText.test(name)) return deny("protected_app");
-    if (!(await approve())) return deny("owner_denied");
-    signal.throwIfAborted();
+  } else if (appName !== undefined) return deny("invalid_app_name");
+
+  async function dispatch(active: AbortSignal): Promise<ToolReply> {
+    active.throwIfAborted();
     if (!enabled()) return deny("host_disabled");
     try {
-      await command("/usr/bin/open", ["-a", name], signal);
-      signal.throwIfAborted();
-      return { value: { ok: true, appName: name } };
+      if (opens) {
+        await command("/usr/bin/open", ["-a", name], active);
+        active.throwIfAborted();
+        return { value: { ok: true, appName: name } };
+      }
+      if (action === "list") {
+        const names = await command("/usr/bin/osascript", ["-e", APP_LIST], active);
+        active.throwIfAborted();
+        const apps = [...new Set(names.split(/,\s*|\r?\n/).map(item => item.trim()).filter(Boolean))].slice(0, 128);
+        return { value: { ok: true, apps } };
+      }
+      const text = await command("/usr/bin/pbpaste", [], active);
+      active.throwIfAborted();
+      if (SENSITIVE_CLIPBOARD.test(text.normalize("NFKC"))) return deny("sensitive_clipboard_redacted");
+      if (text.length > MAX_CLIPBOARD_CHARS) return deny("clipboard_too_large");
+      return { value: { ok: true, text } };
     } catch {
-      signal.throwIfAborted();
-      return deny("host_app_open_failed");
+      active.throwIfAborted();
+      const reason = opens ? "host_app_open_failed" : action === "list" ? "host_app_list_failed" : "clipboard_unavailable";
+      if (gate) throw new HostGuardrailError("witness_unavailable");
+      return deny(reason);
     }
   }
-  if (appName !== undefined) return deny("invalid_app_name");
-  if (action === "clipboard_read" && !(await approve())) return deny("owner_denied");
-  signal.throwIfAborted();
-  if (!enabled()) return deny("host_disabled");
-  try {
-    if (action === "list") {
-      const names = await command("/usr/bin/osascript", ["-e", APP_LIST], signal);
-      signal.throwIfAborted();
-      const apps = [...new Set(names.split(/,\s*|\r?\n/).map(name => name.trim()).filter(Boolean))].slice(0, 128);
-      return { value: { ok: true, apps } };
-    }
-    const text = await command("/usr/bin/pbpaste", [], signal);
-    signal.throwIfAborted();
-    if (SENSITIVE_CLIPBOARD.test(text.normalize("NFKC"))) return deny("sensitive_clipboard_redacted");
-    if (text.length > MAX_CLIPBOARD_CHARS) return deny("clipboard_too_large");
-    return { value: { ok: true, text } };
-  } catch {
-    signal.throwIfAborted();
-    return deny(action === "list" ? "host_app_list_failed" : "clipboard_unavailable");
-  }
+  if (action === "list") return dispatch(signal);
+  if (gate) return gate(dispatch);
+  if (command === macCommand || process.env.PIOS_OFFLINE !== "1") return deny("witness_unavailable");
+  return await approve() ? dispatch(signal) : deny("owner_denied");
 }
 
-export function createSpecialistHostAppTool(enabled: () => boolean): HostTool {
-  return {
+export async function guardedHostApp(args: Obj, run: Run, signal: AbortSignal, enabled: () => boolean,
+  live: () => void, guard?: HostAppGuard,
+  approve?: () => Promise<HostApproval | false>, beforeDispatch?: () => void) {
+  return invokeHostApp(args, signal, enabled, async () => false, process.platform, macCommand, async dispatch => {
+    if (!guard || !approve) throw new HostGuardrailError("witness_unavailable");
+    const execute = await guard.guard.prepare(run, signal, () => { live(); if (!enabled()) throw new HostGuardrailError("permission_missing"); }, guard.onFrame);
+    const approval = await approve();
+    if (!approval) return deny("owner_denied");
+    return execute(approval, () => {
+      if (!enabled()) throw new HostGuardrailError("permission_missing");
+      beforeDispatch?.();
+    }, dispatch);
+  });
+}
+
+type SpecialistHostApp = HostTool & { [prepareSpecialistHostApp](ctx: RunContext, run: Run, args: Obj, live: () => void,
+  approve: () => Promise<HostApproval | false>, begin: () => void): Promise<ToolReply> };
+export function hasSpecialistHostAppGate(tool: HostTool): tool is SpecialistHostApp {
+  return prepareSpecialistHostApp in tool && typeof tool[prepareSpecialistHostApp] === "function";
+}
+
+export function createSpecialistHostAppTool(enabled: () => boolean, guard?: HostAppGuard): SpecialistHostApp {
+  const tool = {
+    [prepareSpecialistHostApp]: (ctx: RunContext, run: Run, args: Obj, live: () => void,
+      approve: () => Promise<HostApproval | false>, begin: () => void) =>
+      guardedHostApp(args, run, ctx.abortSignal, enabled, live, guard, approve, begin),
     name: hostAppDefinition.name,
     description: hostAppDefinition.description,
     inputSchema: hostAppDefinition.inputSchema,
@@ -108,4 +159,5 @@ export function createSpecialistHostAppTool(enabled: () => boolean): HostTool {
       return reply.value;
     },
   };
+  return tool;
 }

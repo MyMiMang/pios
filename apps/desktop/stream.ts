@@ -1,5 +1,5 @@
 import type {
-  ChatApprovalCard, CliChannelKind, MessageId, MissionId, Run, RunFrame, RunId, SegmentId, StreamFrame, StreamPage,
+  ChatApprovalCard, CliChannelKind, HostActionFrame, MessageId, MissionId, Run, RunFrame, RunId, SegmentId, StreamFrame, StreamPage,
   ChatLane, RoleId, StageCard, ToolTraceFrame, ToolTraceQuery, ToolTraceRecord, WorkProgress,
 } from "../../packages/contracts/src/index.ts";
 import { RuntimeError } from "../../packages/runtime/src/index.ts";
@@ -25,6 +25,10 @@ export function createStream(bootId: string) {
       ...(segmentId !== undefined ? { segmentId } : {}),
       ...(chatLane !== undefined ? { chatLane } : {}),
     });
+  }
+  function hostAction(run: Run, callId: string, phase: HostActionFrame["phase"]) {
+    append({ seq: ++seq, kind: "host.action", runId: run.id, attempt: run.attempt, missionId: run.missionId,
+      messageId: run.target.kind === "chat" ? run.target.messageId : null, callId, phase, text: "" });
   }
   // Also works before a company has been initialized. No account or authentication details in the stream.
   function cliChanged(channelKind: CliChannelKind) {
@@ -149,7 +153,7 @@ export function createStream(bootId: string) {
     return { bootId, frames: page, nextCursor: page.at(-1)?.seq ?? seq, watermark: seq, gap };
   }
   return Object.freeze({
-    publish, after, onFrame, cliChanged, driverChanged, runtimeChanged, hindsightChanged,
+    publish, hostAction, after, onFrame, cliChanged, driverChanged, runtimeChanged, hindsightChanged,
     desktopChanged, permissionsChanged, chatApproval, stageCard, workProgress, toolTrace, recentToolTraces,
   });
 }

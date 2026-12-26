@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { openCompanyWithWriter } from "../../packages/company/src/index.ts";
-import { acquireWriter, createDesktopLifecycle, runtimeFiles, toolFiles, startIpc, type CuaFixture,
+import { acquireWriter, createDesktopLifecycle, runtimeFiles, toolFiles, startIpc, createHostWitness, routeInternalCommands, type CuaFixture,
   type DesktopCli, type DesktopLifecycle, type DesktopLifecycleFixture, type Fixture, type MirrorFixtures } from "../../packages/platform/src/index.ts";
 import { createCdpBrowserEngine, createManagedDesktopEngine, createManagedHostControl, createToolKit,
   type ToolEngines } from "../../packages/tools/src/index.ts";
@@ -15,6 +15,7 @@ import { createAppRestartService, type AppRestartService } from "./app-restart.t
 import { createAsyncWork, readOnlyWork } from "./async-work.ts";
 import { createChatApprovals } from "./chat-approvals.ts";
 import { createAssistantVaultService } from "./assistant-vault.ts";
+import { createHostActionGuard, createHostWitnessBridge } from "./host-witness-bridge.ts";
 import { createChatTools } from "./chat-tools.ts";
 import { createRuntimeOps } from "./runtime-ops-tools.ts";
 import { createCoordinationTools } from "./coordination-tools.ts";
@@ -42,7 +43,7 @@ import { createWorkerWorktrees } from "./worker-worktree.ts";
 /** The only production composition root. No raw company handle or model credential crosses the pipe. */
 export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, semantic?: SemanticAdapter,
   cliFixtures?: { mirrors?: MirrorFixtures; terminal?: TerminalAuth } & Pick<RuntimeOptions, "probeTimeouts">, driverFixture?: CuaFixture,
-  hindsightFixture?: HindsightFixture, desktopCli?: DesktopCli | DesktopLifecycleFixture) {
+  hindsightFixture?: HindsightFixture, desktopCli?: DesktopCli | DesktopLifecycleFixture, internal?: { nativeWitness: true }) {
   if ((cliFixtures || driverFixture || hindsightFixture || desktopCli !== undefined) &&
     (!fixture || process.env[product.envPrefix + "OFFLINE"] !== "1")) throw Error("Not a fixture");
   const writer = acquireWriter(fixture);
@@ -57,6 +58,9 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
   let ipc: Awaited<ReturnType<typeof startIpc>> | undefined;
   let appRestartService: AppRestartService | undefined;
   const stageSandbox = createStageSandbox(), dialogCache = createDirectDialogCache();
+  const bridge = createHostWitnessBridge();
+  const legacyFixture = !!(fixture && (engines.host || driverFixture) && !internal && process.env[product.envPrefix + "OFFLINE"] === "1");
+  const guard = createHostActionGuard(createHostWitness({ probe: bridge.probe }), bridge.signal);
   try {
     const stageCards = createStageCards(writer.root, store, (card, meta) => controller?.stageCard(card, meta), stageSandbox.revoke);
     // null explicitly disables discovery; only a production writer can select the real CLI.
@@ -67,7 +71,8 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     const managed = engines.host ? undefined :
       createManagedHostControl(writer, () => store.toolsPolicy().hostControl, driverFixture);
     const resolvedEngines: ToolEngines = managed ? { ...withDesktop, host: managed.driver } : withDesktop;
-    const kit = createToolKit(toolFiles(writer), store, resolvedEngines, managed?.driverManager);
+    // Legacy project host.* tools do not accept native evidence: no production bypass.
+    const kit = createToolKit(toolFiles(writer), store, resolvedEngines, managed?.driverManager, { legacyHostTools: legacyFixture });
 
     const piSkills = createPiSkillsAdapter(writer, kit.skills);
     const piSessions = createPiSessionStore(writer);
@@ -223,7 +228,9 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
         applyHeadPaused: controller.applyPaused,
         assertHeadResume: repoQueue.assertQueuedCanResume,
         onHeadResumed: controller.onHeadResumed,
-      } : undefined, missionWorkspaces, workerWorktrees, coordination, piMcp, runtimeOps, repoQueue, stageCards, selfManage);
+      } : undefined, missionWorkspaces, workerWorktrees, coordination, piMcp, runtimeOps, repoQueue, stageCards, selfManage, legacyFixture ? undefined : {
+        guard, onFrame: (run, callId, phase) => controller?.hostAction(run, callId, phase),
+      }, legacyFixture);
 
     const orchestrator = controller = createCompanyOrchestrator(store, runtime, [], kit, learning, piSkills, {
       prompts: piPrompts, sessions: piSessions, workspace: piWorkspace, chatTools, approvals, worktrees: workerWorktrees,
@@ -246,12 +253,12 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     const pending = new Set<Promise<unknown>>();
     let closing = false, release: Promise<void> | undefined;
     let drained: Promise<PromiseSettledResult<unknown>[]> | undefined;
-    const service = ipc = await startIpc(store.instanceId, store.bootId, async (command, signal) => {
+    const service = ipc = await startIpc(store.instanceId, store.bootId, routeInternalCommands(async (command, signal) => {
       if (closing) return { ok: false, code: "unavailable" };
       const job = commandHandler(command, signal);
       pending.add(job);
       try { return await job; } finally { pending.delete(job); }
-    });
+    }, internal?.nativeWitness ? bridge.bind : undefined));
     void proactiveEngine.start();
     stopArchivedPurge = createArchivedDepartmentPurgeObserver(store, {
       onPurged: id => { missionWorkspaces.clearDepartmentWorkspace(id); },
@@ -264,6 +271,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     appRestart.scheduleStartupResume();
     async function drain() {
       closing = true;
+      bridge.close();
       dialogCache.clear();
       desktop.seal();
       stopExpiry?.();
@@ -287,6 +295,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     }
     return { bootstrap: service.bootstrap, close: () => release ??= close() };
   } catch (error) {
+    bridge.close();
     dialogCache.clear();
     lifecycle?.seal();
     stopExpiry?.();
