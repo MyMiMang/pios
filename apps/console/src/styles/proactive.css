@@ -69,6 +69,10 @@
 }
 
 /* Proactive reminders section controls & flat disclosure */
+.proactive-lead-desc {
+  margin-top: -4px;
+}
+
 .proactive-head-actions {
   display: flex;
   align-items: center;
