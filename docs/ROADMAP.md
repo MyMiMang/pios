@@ -1,6 +1,6 @@
 # PiOS（派司）· 产品现状、路线图与红线清单
 
-更新日期：2026-12-25｜主分支：`main`（远端 `https://github.com/MyMiMang/pios.git`）
+更新日期：2026-12-26｜主分支：`main`（远端 `https://github.com/MyMiMang/pios.git`）
 
 本文档明确区分**已合流并验证能力**、**明确未验证边界**、**后续待办规划**与**永久取消/暂停项**，避免新接手开发者或 Agent 重复返工、踩踏红线或将设计项误判为已上线能力。
 
@@ -14,7 +14,7 @@
 | 本地主线与装机版 | `main` 在多智能体调度治本（`e2920c5`）、第一/二波大升级、双行标签栏（`ee58f99`）与仿 DSH 高命中提示缓存（`c0d5978`）基础上，现已完成**完整 Hindsight 1.3.0 语义整理/反思、可逆防误删记忆清理、派司全套 PiOS 自管完全权限与前端配套升级**，全仓离线门禁与无头 Chrome 复核全过，并已原子换装 `/Applications/PiOS.app` 完成开机双进程/写锁/数据库与隔离 Hindsight 进程验活。 |
 | 核心执行底座 | 官方无改版 `@earendil-works/pi-coding-agent@1.10.0` + `@earendil-works/pi-ai@1.10.0`，统一收口于 `packages/pi-adapter/` |
 | 数据库模式版本 | SQLite `v12`：追加受控恢复的终态触发器迁移；v1–v11 历史和校验和不变，第一/二波大升级、缓存升级与本轮 Hindsight/自管权限升级均零新增迁移 |
-| 自动化门禁状态 | 本轮全量离线门禁通过：Node `v24.20.0`、`PIOS_OFFLINE=1` **1002/1002**（0 失败、0 取消、0 跳过），Rust **52/52**、Clippy **0 警告**。静态 **755 文件**（CSS 零重排 **36 文件**、`secrets audit: 0 findings`）、隔离 **750 文件**（19 签名、10 隔离端口）、类型检查、桌面暂存（0 符号链接）、前端构建及 `git diff --check` 通过。主包 **482.79 kB**（gzip **151.16 kB**，严格 `< 500 kB`，DIY 渲染器独立懒加载 **35.27 kB**）；无头 Chrome 记忆恢复开关与 Hindsight 整理卡 4 场景浅/深色目检 0 报错/0 溢出 |
+| 自动化门禁状态 | 本轮 MiniSkydive Mac Phase 2 离线全量门禁通过（`main@39594f6`）：Node `v24.20.0`、`PIOS_OFFLINE=1` **1151/1151**（167 个测试文件，0 失败、0 取消、0 跳过），Rust **52/52**（+1 `#[ignore]` 真机诊断）、Clippy **0 警告**。静态 **818 文件**（CSS 零重排 **40 文件**、`secrets audit: 0 findings`）、隔离 **813 文件**（19 签名、10 隔离端口）、类型检查、桌面暂存（0 符号链接）、前端构建（主包 **289.82 kB**，严格 `< 500 kB`）及 `git diff --check` 通过。生产执行路径未接通，不触发 `/Applications/PiOS.app` 换装 |
 
 ---
 
@@ -53,10 +53,10 @@
 - **取消防呆**：`pi.mission.control` 用 `cancel_task` 取消子任务；整盘 `cancel` 必须带 `confirmWholeMission: true`，并拒绝任务 ID。聊天项目卡和项目板有二次确认，基于打开对话框时的项目代次。
 - **可审计恢复**：`mission.restore` / `pi.mission.control(restore)` 仅恢复当前取消代次及其连带取消的任务，兼容可举证的 v11 历史批次，追加 `mission.restored` / `task.restored`；保留已通过任务、成品和评审，有未核实副作用时拒绝恢复。详见[交接与换装验活](HANDOFF.md#12-23-换装回归调度自愈队列口径与取消恢复)。
 
-### 5. MiniSkydive Mac Phase 1 底座与 GitHub 开源就绪（P1-1~P1-3、O1–O5）
+### 5. MiniSkydive Mac Phase 1–2 受控制品链与 GitHub 开源就绪（P1-1~P1-3、Phase 2 A1–A5、O1–O5）
 
 - **跨平台执行与护栏抽象（P1-1 + P1-2）**：新增 `HostWitness` / `HostExecutionBackend` / `HostInputLease` 共享契约（`packages/contracts/src/host-execution.ts`）与进程级单操作者互斥，`packages/tools/src/` 经静态门禁强制零 macOS 专属 API 硬编码，完整兼容既有 `CuaDriver 0.76.3`；Rust 侧零新增依赖落地 `host_witness.rs`、`macos_witness.rs`（CoreGraphics/Carbon/AX 锁屏、安全输入/密码框、窗口焦点代次与空闲采样）及 Windows fail-closed 槽位 `win32_witness.rs`。
-- **MiniSkydive 钉版隔离适配（P1-3）**：零修改上游 `MiG-NJU/MiniSkydive`（Apache-2.0），以 `miniskydive-releases.json` 固定提交 `1d828838ad9a9900a343149898f28bd771608701`、隔离运行根托管安装器与外置护栏的 4 工具白名单 MCP 适配层接入（硬拦截 `computer_delegate`、任意 `save_path` 与非 `http(s)` URL，**默认不接通生产路径直至可信原生见证与真机可执行制品验证**），并沉淀 6 步跟升 SOP（`docs/MINISKYDIVE_UPGRADE_SOP.md`）。
+- **MiniSkydive 钉版隔离适配与 Phase 2 路线 C 真机制品链（P1-3 + Phase 2 A1–A5）**：零修改上游 `MiG-NJU/MiniSkydive`（Apache-2.0），经方案比选裁定**路线 C（接纳上游官方 `v0.2.0` `darwin-arm64` DMG + 整包 64 位 SHA-256 校验 + 只读挂载/固定子树安全提取）**，钉版提交升级至 `9cd2a19eb423d320017a5c50df64576580139c64`（`v0.2.0` DMG SHA-256 `f439c45f09e52e164a5b05ca1e6eeffb4379b6d32061ff95d554b2313fce4b1b`，源码 `codeload` SHA-256 `fde57bcaa8b98d0b7d5fa2f50f5f8146e9b4711f7b5f41a6ac51bbf5f35fe361`，内嵌 `manifestSha256` 同步为 `843b1da1ad95498ac643336d60587f01af07f92f156409001ada27649e6d2720`）；`miniSkydiveRelease()` 现为 `darwin-arm64` 返回真实冻结 asset，`darwin-x64`（`awaiting_verified_binary`）与 Windows（`preview`）继续 fail-closed；新增 `packages/platform/src/miniskydive-dmg.ts`（登记桌面暂存），隔离档真 DMG 托管提取与连续两次独立 MCP `initialize` 握手已验通，4 工具封闭白名单与硬拒 `computer_delegate`/任意 `save_path`/非 `http(s)` URL 保持不变；A5 真机护栏诊断已留证（`docs/MINISKYDIVE_PHASE2_REAL_MACHINE_REPORT.md`）：Carbon Secure Event Input 开启/关闭切换与 Quartz 空闲时钟/阈值拒因已实测，真实 OS 锁屏、GUI `AXSecureTextField` 与生产 MCP 期间真人物理打断让权仍如实标为**未验证**；**应用生产执行路径默认仍未接通**，待 Rust→Node 原生见证桥接与三项现场验收闭环后再启用。详见 `docs/MINISKYDIVE_UPGRADE_SOP.md`。
 - **开源发布合规、CI 与安全体检（O1–O5）**：落盘 Apache-2.0 `LICENSE`、完整三方署名 `NOTICE`、面向外部用户的 `README.md`、`CONTRIBUTING.md`、`SECURITY.md`、GitHub Issue/PR 模板与 `docs/SUPERVISOR_HANDOFF.md` 路径脱敏；新增 `.github/workflows/ci.yml`（`secrets-audit` + `macos-gate` + 非阻塞 `windows-preview`）与零依赖 `scripts/check-secrets.mjs`（已并入 `check:static`）；完成 152 提交全历史只读扫描（`docs/OPEN_SOURCE_AUDIT_REPORT.md`，零真实密钥泄露，零 `>= 1 MiB` 大文件），仓库维持 Private 待 O6 决策。
 
 ---
@@ -65,7 +65,7 @@
 
 1. **原生 macOS 硬件/系统弹窗手点细节**：真实 WKWebView 窗口内手点系统选目录/保存对话框、鼠标实点助理电脑画面键鼠接管、跳转系统隐私设置弹窗、本机麦克风实录转写（注：本机 `/Applications/PiOS.app` 打包运行时已真机实测通过助理电脑冷启动自动开机截屏+画面票据+双向互传+接管/交回+关机、内置 Chrome 浏览器打开真实网页、Hindsight 1.3.0 语义记忆、macOS `/usr/bin/say` 播报与 10ms 打断、183 KB 大附件分页与 66.5% 缓存命中、定时任务触发、多人协作与反重力原生续聊，以及 25/25 浅深色/390px 窄屏视觉巡检）。
 2. **线上特定付费通道与外发渠道**：Codex / Claude Code / OpenCode 真实付费在线多轮工具会话（Antigravity 与中转站均已真机实测闭环，其余三家已有完整离线自动化覆盖）；飞书 / Telegram / 钉钉外网机器人真实投递未实发。
-3. **跨平台与分发**：Windows 与 Linux 真机未验（`win32_witness.rs` 与 Windows 执行后端当前为 fail-closed 预览槽位）；MiniSkydive macOS 原生可执行制品真机联调与现场锁屏/密码框/人工接管验收未运行（默认不接通生产路径）；Apple Developer 正式代码签名、公证（Notarization）、DMG/安装器与 O6 切公开仓库未执行。
+3. **跨平台与分发**：Windows 与 Linux 真机未验（`win32_witness.rs` 与 Windows 执行后端当前为 fail-closed 预览槽位）；MiniSkydive `darwin-x64` 制品未验（保持 `awaiting_verified_binary` fail-closed）；A5 真机护栏中真实 OS 锁屏、GUI `AXSecureTextField` 焦点与生产 MCP 执行期间真人物理键鼠打断让权三项**未验证**（详见 `docs/MINISKYDIVE_PHASE2_REAL_MACHINE_REPORT.md`），且 Rust→Node 可信原生见证尚未接线，故应用生产执行路径仍默认未接通；Apple Developer 正式代码签名、公证（Notarization）、DMG/安装器与 O6 切公开仓库未执行。
 4. **12-23 换装回归真机验活**：真实记录 `b7127a4b` 的恢复不属于离线验收，仍需在源话题核验恢复入口、队列与审计。
 5. **新版 `/Applications/PiOS.app` 实机交互与在线模型实测待验**：主线已通过全部 1002 项离线测试、Rust 52 项测试、记忆恢复开关与 Hindsight 整理卡无头 Chrome 浅/深色 4 场景视觉复核，并已完成离线打包与 `/Applications/PiOS.app` 原子换装及开机健康/隔离 Hindsight 进程验活（`130.76 MiB`，SHA-256 `80ca3e5505bef9872afc77b065a75b5e24d0eb75ff5f94e9a95f4dc019247947`），但真实在线模型下的 Hindsight 自动整理/反思效果与 DeepSeek 线上多轮提示缓存命中率（离线仅以本地 HTTP 回环验证），以及真实 macOS WKWebView 下的派司自管组织/配置、记忆停用恢复与「立即整理记忆」、双行标签栏、沙箱原型等交互尚待实机体验核验。
 
@@ -87,7 +87,8 @@
 | P0（已完成并换装） | 第二波大升级：助理主动推送右侧 DIY 工作台内容与本地安全沙箱（2026-12-25） | 零云端依赖、零新依赖、零 SQLite 迁移：全角色开放 `pi.stage.present` 工具与 `stage.card` 实时流帧，支持结构化对比表（稳定分组/无障碍排序/差异筛选/复制）、纯 SVG 数据图表（柱/折/环/指标+数据明细）、5 类控件声明式交互推演（纯递归下降无 `eval` 实时求值并回发对话）、以及独立 `127.0.0.1` 256-bit 票据强 CSP 安全沙箱原型（`sandbox="allow-scripts"` 无 `allow-same-origin`、深浅色同步、视口/源码切换、草稿回填人工确认）；DIY 渲染器独立懒加载 `35.27 kB`，主包 `482.23 kB`，全仓 **983/983** + Rust **52/52** + 16 场景无头 Chrome 截图复核全过。 |
 | P0（已完成并换装） | 底座四项治本、右侧双行工作台标签栏与仿 DSH 高命中提示缓存（2026-12-25） | 落地常设组目录 `StandingWorkspaceConflict` 硬拦截（允许 `reuse` 复用、拦 `new_domain` 不扣配额）、禁运行中侧车自退出/自换装、修复前台 `pi.diagnosis.record` 误露、`spin-guard` 区分真探索读与重复空转防误杀；实现仿 DSH 静态 `system`/排序 `tools`/互动直聊跨轮只增 `DirectDialogCache`/指纹尾部增量 `[上下文更新]`/128 KiB 折叠检查点/冷启动 `historyTurns` 回放与 DeepSeek `prompt_cache_hit_tokens` 解析（项目/任务仍单轮独立取最新态）；合入双行标签栏精简（`ee58f99`，0 动态标签单行 41px、有动态标签双行 77px，去冗余按钮，主包降至 `481.89 kB`）；全仓 **989/989** + Rust **52/52** + 无头 Chrome 复核全过并原子换装 `/Applications/PiOS.app` 开机验活。 |
 | P0（已完成并换装） | 完整 Hindsight 1.3.0、可逆防误删记忆清理与派司全套 PiOS 自管完全权限（2026-12-25） | 零 SQLite 迁移、零新依赖：1) 打通 Hindsight 1.3.0 小组独立分库、自动整理与观察结论/反思（`observations`、`auto_consolidation`、`pi.memory_reflect`、`memory.hindsight.consolidate`），新增可逆防误删清理 `pi.memory_forget`（先查 ID、默认软停用随时可恢复且清 DSH 缓存，仅显式永久撤销写墓碑，停用/归档同步清理远端分库）；2) 面向派司非临时直聊开放 `pi.org.manage`、`pi.routine.manage`、`pi.app.manage` 覆盖全套 PiOS 自管（完全权限零弹窗、标准模式审批、允许接入新 stdio MCP 且禁重绑带凭据启动器，死守禁自提权、禁明文凭据、后台禁私自换模）；3) 前端补齐小组记忆一键停用/恢复开关、Hindsight「立即整理记忆」按钮与 6 项新工具中文标签（主包 `482.79 kB`）；全仓 **1002/1002** + Rust **52/52** + 无头 Chrome 4 场景全过并原子换装 `/Applications/PiOS.app` 完成双进程与隔离 Hindsight 验活。 |
-| P1 | MiniSkydive Mac Phase 2 真机制品联调 & O6 开源公开决策 | 生成并复验独立架构可执行制品 SHA-256、补跑真实锁屏/密码框/人工接管真机验收；由老板决定 O6 是否执行 `git filter-repo` 历史路径清洗并切换公开仓库 |
+| P0（受控制品链已完成，生产未接通） | MiniSkydive Mac Phase 2：路线 C 真机制品复验、清单/安装链与 A5 真机护栏诊断（2026-12-26） | 合入 `main`（`908c622` + `39594f6`）：裁定路线 C 并写进 SOP（对比 A/B/C）；固定 `v0.2.0`（`9cd2a19e...`）`darwin-arm64` DMG 64 位 SHA-256 与内嵌 `manifestSha256`，`miniSkydiveRelease()` 在 `darwin-arm64` 返回真实 asset，`darwin-x64`/Windows 继续 fail-closed；新增 `miniskydive-dmg.ts` 经隔离档真 DMG 提取与双次 MCP `initialize` 验通，4 工具护栏零旁路；A5 真机诊断验证 Carbon Secure Event Input 切换与 Quartz 空闲时钟/阈值拒因，诚实标注 OS 锁屏/GUI 密码框/生产 MCP 真人打断未验证；生产路径未接通故不换装 `/Applications/PiOS.app` |
+| P1 | MiniSkydive 生产路径启用（原生见证桥接与现场三项验收） & O6 开源公开决策 | 补齐 Rust→Node 可信原生见证桥接、`darwin-x64` 制品复验，以及本人参与的真实 OS 锁屏/GUI `AXSecureTextField`/生产 MCP 物理打断让权三项现场验收后再接通生产入口并离线打包换装；由老板决定 O6 是否执行 `git filter-repo` 历史路径清洗并切换公开仓库 |
 | P1 | 飞书 / Telegram 外网实发验证 | 待用户配置真实机器人 Webhook 后实测代理出口与消息送达 |
 | P2 | 微信 / 邮箱接入（如产品确认需求） | 尚未设计，须先确认协议边界、隐私策略与审批红线后再立项 |
 | P2 | 正式发布链路 | Apple Developer 证书签名与公证、DMG 封装、正式 Release 二进制与三方完整许可物料随包核对 |

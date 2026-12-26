@@ -2,7 +2,7 @@
 
 | 校验字段 | 值 |
 | --- | --- |
-| `lastVerifiedCommit` | `10a152e`（已核对前台主动引擎 Wave 1 `907aa4b`、Wave 2A `bf12b92` 与 Wave 2B `10a152e` 合入后的源码树） |
+| `lastVerifiedCommit` | `39594f6`（已核对 MiniSkydive Mac Phase 2 A5 诊断 `908c622` 与 A1–A4 路线 C 制品/安装链 `39594f6` 合入后的源码树） |
 | `lastVerifiedDate` | `2026-12-26` |
 | 维护责任人 | PiOS 架构总管／对应波次组长；专员按图定位并报告失效 |
 
@@ -104,6 +104,7 @@
 | --- | --- | --- |
 | 工具工作区文件读写 | `packages/tools/src/workspace.ts`、`packages/platform/src/tool-files.ts` | `test/tools-workspace.test.ts` |
 | 浏览器及宿主工具执行 | `packages/tools/src/browser.ts`、`packages/tools/src/cdp-browser.ts`、`packages/tools/src/host-guardrail.ts` | `test/tools-browser.test.ts`、`test/tools-host-driver.test.ts`、`test/tools-gates.test.ts` |
+| MiniSkydive 钉版制品与受控护栏 | `packages/platform/src/{miniskydive-releases.json,miniskydive-install.ts,miniskydive-dmg.ts,miniskydive-mcp.ts,host-witness.ts}`、`packages/tools/src/{miniskydive-adapter.ts,host-guardrail.ts,host-backend.ts}`、`apps/desktop/src-tauri/src/{host_witness.rs,macos_witness.rs,win32_witness.rs}` | `test/miniskydive-install.test.ts`、`test/miniskydive-adapter.test.ts`、`test/host-guardrail.test.ts`；默认未接生产入口，`packages/tools/src/` 严禁 macOS 专属 API |
 | 连接、根目录与生命周期 | `packages/platform/src/ipc.ts`、`packages/platform/src/root.ts`、`packages/platform/src/ownership.ts`、`packages/platform/src/process-group.ts` | `test/storage.test.ts`；桌面 Rust/sidecar 端到端门禁 |
 | Git 单任务隔离 | `packages/platform/src/git-collab.ts` | `test/step1-git-workspace.test.ts`、`test/same-role-parallel-and-cache-key.test.ts` |
 | 学习事实与语义适配 | `packages/learning/src/sanitize.ts`、`packages/learning/src/replay.ts`、`packages/learning/src/hindsight-adapter.ts` | `test/learning-storage.test.ts` |
