@@ -30,6 +30,7 @@ const DepartmentManageDialogs = lazy(() => import("./components/DepartmentManage
 const FilesView = lazy(() => import("./components/FilesView.tsx").then(m => ({ default: m.FilesView })));
 const GrowthView = lazy(() => import("./components/GrowthView.tsx").then(m => ({ default: m.GrowthView })));
 const OnboardingView = lazy(() => import("./components/OnboardingView.tsx").then(m => ({ default: m.OnboardingView })));
+const ProactiveRemindersSection = lazy(() => import("./components/ProactiveRemindersSection.tsx").then(m => ({ default: m.ProactiveRemindersSection })));
 const RoutinesSection = lazy(() => import("./components/RoutinesSection.tsx").then(m => ({ default: m.RoutinesSection })));
 
 const ORG_MODAL_KINDS = new Set(["createDept", "editDept", "hire", "editRole", "retireRole", "archiveDept"]);
@@ -413,6 +414,7 @@ export function App() {
                     <Suspense fallback={VIEW_FALLBACK}>
                       <div className="orca-special-scroll scroller">
                         <div className="orca-special-inner">
+                          <ProactiveRemindersSection phase3={app.phase3} />
                           <RoutinesSection
                             phase3={app.phase3} roleOptions={roleOptions}
                             onOpenExtChannels={() => openSettings("models", "channels")}

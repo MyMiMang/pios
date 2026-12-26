@@ -278,8 +278,18 @@ export function buildHostChatTimeline(params: {
     if (isDirectDepartmentMessage(msg, snapshot) || absorbedMsgIds.has(msg.id)) continue;
     const lanePatch = msg.chatLane ? { chatLane: msg.chatLane } : {};
     if (msg.clientId.startsWith(PROACTIVE_ACK_PREFIX) || msg.clientId.startsWith(PROACTIVE_REMINDER_PREFIX)) {
-      chat.push({ id: msg.id, messageId: msg.id, role: "gm", time: formatMessageClock(msg.createdAt),
-        createdAt: msg.createdAt, text: msg.content, isSystemNotice: true, ...lanePatch });
+      const proactiveKind = msg.clientId.startsWith(PROACTIVE_REMINDER_PREFIX) ? "reminder" : "ack";
+      chat.push({
+        id: msg.id,
+        messageId: msg.id,
+        role: "gm",
+        time: formatMessageClock(msg.createdAt),
+        createdAt: msg.createdAt,
+        text: msg.content,
+        isSystemNotice: true,
+        proactiveKind,
+        ...lanePatch,
+      });
       continue;
     }
     const receiptMissionId = parseMissionReceiptClientId(msg.clientId);

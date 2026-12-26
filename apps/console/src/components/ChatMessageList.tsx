@@ -143,10 +143,24 @@ const ChatGmRow = memo(function ChatGmRow({
     [onPeekSpecialist],
   );
 
+  const isProactiveReminder = item.proactiveKind === "reminder";
   return (
-    <div className="msg-gm" data-chat-item={item.id} data-chat-lane={item.chatLane}>
+    <div
+      className={`msg-gm${isProactiveReminder ? " is-proactive-reminder" : ""}`}
+      data-chat-item={item.id}
+      data-chat-lane={item.chatLane}
+      data-proactive-kind={item.proactiveKind}
+    >
       <PixelCatAvatar variant="pios" size="md" thinking={Boolean(item.isPending)} />
       <div className="msg-gm-body">
+        {isProactiveReminder && (
+          <div className="proactive-chat-head">
+            <span className="proactive-chat-badge" data-proactive-badge="reminder">
+              <span className="proactive-chat-dot" aria-hidden="true" />
+              主动提醒
+            </span>
+          </div>
+        )}
         {item.chatLane === "brain" && (
           <div className="chat-lane-row">
             <span className="chat-lane-badge" data-lane-badge="brain">
@@ -168,7 +182,7 @@ const ChatGmRow = memo(function ChatGmRow({
           />
         ) : (
           <div
-            className="msg-gm-prose"
+            className={`msg-gm-prose${isProactiveReminder ? " is-proactive-reminder-prose" : ""}`}
             onContextMenu={e => onContextMenuText(e, authorLabel, item.text)}
           >
             <MarkdownText
@@ -356,9 +370,28 @@ export const ChatMessageList = memo(function ChatMessageList({
             />
           );
         }
-        if (item.isSystemNotice) {
+        if (item.isSystemNotice && item.proactiveKind !== "reminder") {
           const timeLabel = item.createdAt ? formatMessageClock(item.createdAt) : item.time;
           const fullTimeTitle = item.createdAt ? formatMessageFullTime(item.createdAt) : item.time;
+          if (item.proactiveKind === "ack") {
+            return (
+              <div
+                key={stableKey}
+                className="proactive-ack-row"
+                data-proactive-kind="ack"
+                data-proactive-msg={item.messageId ?? item.id}
+                role="status"
+              >
+                <span className="proactive-ack-mark" aria-hidden="true">✓</span>
+                <span className="proactive-ack-text">{item.text}</span>
+                {timeLabel && (
+                  <span className="proactive-ack-time tabular" title={fullTimeTitle}>
+                    {timeLabel}
+                  </span>
+                )}
+              </div>
+            );
+          }
           if (item.isCompletionReceipt) {
             const receiptMission = item.missionId ? findMissionInProjection(data, item.missionId) : null;
             return (

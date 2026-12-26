@@ -8,6 +8,7 @@ import { isConsoleApiError } from "../api/ipc-errors.ts";
 import type { ConsoleProjection, ConsoleTransport, StreamDraft } from "../api/types.ts";
 import type { DirectChatTurn, DirectComposerDraftSnapshot } from "./optimistic-chat.ts";
 import { useDirectChatOptimistic } from "./useDirectChatOptimistic.ts";
+import { useProactiveActions } from "./useProactiveActions.ts";
 import type { ActionResult } from "./usePiSettingsActions.ts";
 
 export { makeDirectSendKey };
@@ -64,6 +65,7 @@ export function usePhase3Actions({
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const speakTokenRef = useRef(0);
   const p3 = transport?.phase3 ?? null;
+  const proactive = useProactiveActions({ p3, showToast, handleApiError });
 
   const stopAudio = useCallback((notifyHost = true) => {
     speakTokenRef.current += 1;
@@ -427,6 +429,7 @@ export function usePhase3Actions({
     extChannels, channelBusyKey, refreshExtChannels, saveExtChannel, removeExtChannel, testExtChannel, sendExtChannelMessage,
     vaultEntries, vaultBusyKey, refreshVaultEntries, saveVaultEntry, removeVaultEntry, testVaultEntry,
     evolutionEffects, reflectBusy, refreshEvolutionEffects, runEvolutionReflect,
+    ...proactive,
     ...directChat,
   };
 }

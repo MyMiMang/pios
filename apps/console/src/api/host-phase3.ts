@@ -1,5 +1,6 @@
 import type {
-  AssistantVaultEntryInput, ExtChannelInput, RoutineInput, VoiceConfigPatch,
+  AssistantVaultEntryInput, ExtChannelInput, ProactiveCreateInput, ProactiveListFilter,
+  ProactivePolicyPatch, ProactiveRescheduleInput, RoutineInput, VoiceConfigPatch,
 } from "@pios/contracts";
 import type { CallBusinessFn } from "./host-tools-admin.ts";
 import type { Phase3Transport } from "./phase3-types.ts";
@@ -93,6 +94,50 @@ export function createHostPhase3(deps: {
     },
     async testVaultEntry(id: string) {
       return callBusiness({ kind: "vault.test", id }, "general");
+    },
+
+    async listProactiveItems(filter?: ProactiveListFilter) {
+      return callBusiness(
+        {
+          kind: "proactive.list",
+          ...(filter?.status !== undefined ? { status: filter.status } : {}),
+          ...(filter?.includeFinished !== undefined ? { includeFinished: filter.includeFinished } : {}),
+        },
+        "general",
+      );
+    },
+    async createProactiveItem(input: ProactiveCreateInput) {
+      return callBusiness({ kind: "proactive.create", ...input }, "general");
+    },
+    async rescheduleProactiveItem(input: ProactiveRescheduleInput) {
+      return callBusiness({ kind: "proactive.reschedule", ...input }, "general");
+    },
+    async cancelProactiveItem(id: string, expectedRev?: number, reason?: string) {
+      return callBusiness(
+        {
+          kind: "proactive.cancel",
+          id,
+          ...(expectedRev !== undefined ? { expectedRev } : {}),
+          ...(reason !== undefined ? { reason } : {}),
+        },
+        "general",
+      );
+    },
+    async getProactivePolicy() {
+      return callBusiness({ kind: "proactive.policy.get" }, "general");
+    },
+    async setProactivePolicy(expectedRev: number, patch: ProactivePolicyPatch) {
+      return callBusiness({ kind: "proactive.policy.set", expectedRev, patch }, "general");
+    },
+    async listProactiveDeliveries(filter?: { itemId?: string; limit?: number }) {
+      return callBusiness(
+        {
+          kind: "proactive.deliveries",
+          ...(filter?.itemId !== undefined ? { itemId: filter.itemId } : {}),
+          ...(filter?.limit !== undefined ? { limit: filter.limit } : {}),
+        },
+        "general",
+      );
     },
   };
 }
