@@ -8,6 +8,7 @@ import { RuntimeError, type Obj, type Runtime, type RunContext, type ToolDefinit
 import type { ChatApprovals } from "./chat-approvals.ts";
 import { requireTools } from "./gateway.ts";
 import { ORG_MANAGE_DEFINITION, type createOrgManagement } from "./org-manage-tools.ts";
+import { planReminder, REMINDER_MANAGE_DEFINITION } from "./proactive-tools.ts";
 import type { RoutinesService } from "./routines.ts";
 import { redactTraceText } from "./tool-trace.ts";
 
@@ -56,7 +57,7 @@ const APP = definition("pi.app.manage", "管理 PiOS 工作目录、模型池、
     embeddingModel: { type: "string", enum: ["intfloat/multilingual-e5-small", "BAAI/bge-m3"] },
     reranker: { type: "string", enum: ["ms-marco-MultiBERT-L-12", "ms-marco-MiniLM-L-12-v2", "off"] },
     llmModel: { ...modelRef, type: ["object", "null"] }, segmentId: string, title: string });
-const definitions = Object.freeze([ORG_MANAGE_DEFINITION, ROUTINE, APP]);
+const definitions = Object.freeze([ORG_MANAGE_DEFINITION, ROUTINE, REMINDER_MANAGE_DEFINITION, APP]);
 
 function fail(message: string, code: "bad_request" | "denied" | "not_found" | "conflict" = "bad_request"): never {
   throw new CompanyError(code, message);
@@ -317,6 +318,8 @@ export function createSelfManagement({ store, runtime, approvals, org, routines,
       const signal = ctx.abortSignal, a = structuredClone(args);
       if (Object.hasOwn(a, "env") && Object.keys(record(a.env)).length) fail("不得提交 MCP 环境变量值", "denied");
       const plan = tool === ORG_MANAGE_DEFINITION.name ? org(a) : (() => {
+        if (tool === REMINDER_MANAGE_DEFINITION.name && run.target.kind === "chat")
+          return planReminder(a, store.getMessage(run.target.messageId), execute, signal);
         if (tool === ROUTINE.name) {
           const action = actionOf(a, routineFields);
           return { write: action !== "list", summary: "管理定时任务", parameters: { action }, execute: () => routineAction(action, a, routines()) };
@@ -333,7 +336,8 @@ export function createSelfManagement({ store, runtime, approvals, org, routines,
           if ((typeof raw === "string" && /^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,79}$/u.test(raw) && !credential.test(raw) && redactTraceText(raw) === raw) ||
               typeof raw === "number" || typeof raw === "boolean") parameters[key] = String(raw);
         }
-        const decision = await approvals.gate({ run, tool, summary: plan.summary, parameters, signal });
+        const decision = await approvals.gate({ run, tool, summary: plan.summary, parameters, signal,
+          ...("forceConfirm" in plan && plan.forceConfirm === true ? { forceConfirm: true } : {}) });
         if (!decision.approved) return { value: { ok: false, denied: true, reason: "owner_denied" } };
         check();
         if (decision.auto && !store.fullAccessState().enabled) fail("权限已变更，请重新确认", "conflict");

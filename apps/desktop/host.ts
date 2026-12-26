@@ -25,6 +25,7 @@ import { createArchivedDepartmentPurgeObserver } from "./archived-department-pur
 import { createMissionWorkspaces } from "./mission-workspaces.ts";
 import { createRepoQueue } from "./repo-queue.ts";
 import { mcpArgumentDenial } from "./mcp-bridge-tools.ts";
+import { createProactiveEngine, type ProactiveEngine } from "./proactive-engine.ts";
 import { PRODUCT_MANIFEST as product, type MissionId, type RoleId, type RunId } from "../../packages/contracts/src/index.ts";
 import { createDirectDialogCache, createRuntime, type RuntimeOptions, type TerminalAuth } from "../../packages/runtime/src/index.ts";
 import { companyCommands } from "./commands.ts";
@@ -52,6 +53,8 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
   let lifecycle: DesktopLifecycle | undefined;
   let controller: ReturnType<typeof createCompanyOrchestrator> | undefined;
   let routinesService: RoutinesService | undefined;
+  let proactive: ProactiveEngine | undefined;
+  let ipc: Awaited<ReturnType<typeof startIpc>> | undefined;
   let appRestartService: AppRestartService | undefined;
   const stageSandbox = createStageSandbox(), dialogCache = createDirectDialogCache();
   try {
@@ -228,6 +231,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     });
     const voice = createVoiceService(writer, runtime);
     const extChannels = createExtChannelsService(writer, runtime);
+    const proactiveEngine = proactive = createProactiveEngine({ store, runtime, notifyChannel: extChannels.send });
     const routines = routinesService = createRoutines(writer, store, input => orchestrator.submitMessage(input), {
       notifyChannel: (channelId, text, signal) => extChannels.send(channelId, text, signal),
       onChatSettled: orchestrator.onChatSettled,
@@ -236,18 +240,19 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     desktop.onChange(orchestrator.desktopChanged);
     const commandHandler = handle = companyCommands(store, runtime, orchestrator, kit, hindsight, desktop, {
       skills: piSkills, sessions: piSessions, workspace: piWorkspace, missionWorkspaces, desktopPrefs,
-      mcp: piMcp, prompts: piPrompts, approvals, routines, voice, extChannels, vault: assistantVault, asyncWork,
+      mcp: piMcp, prompts: piPrompts, approvals, routines, proactiveEngine, voice, extChannels, vault: assistantVault, asyncWork,
       worktrees: workerWorktrees, repoQueue, stageCards, stageSandbox, dialogCache,
     });
     const pending = new Set<Promise<unknown>>();
     let closing = false, release: Promise<void> | undefined;
     let drained: Promise<PromiseSettledResult<unknown>[]> | undefined;
-    const service = await startIpc(store.instanceId, store.bootId, async (command, signal) => {
+    const service = ipc = await startIpc(store.instanceId, store.bootId, async (command, signal) => {
       if (closing) return { ok: false, code: "unavailable" };
       const job = commandHandler(command, signal);
       pending.add(job);
       try { return await job; } finally { pending.delete(job); }
     });
+    void proactiveEngine.start();
     stopArchivedPurge = createArchivedDepartmentPurgeObserver(store, {
       onPurged: id => { missionWorkspaces.clearDepartmentWorkspace(id); },
     }).start();
@@ -267,7 +272,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
       routines.close();
       voice.stop();
       approvals.clearAll();
-      const results = await Promise.allSettled([service.close(), asyncWork.close(), hindsight.close(), orchestrator.close(), stageSandbox.close()]);
+      const results = await Promise.allSettled([service.close(), asyncWork.close(), hindsight.close(), orchestrator.close(), proactiveEngine.close(), stageSandbox.close()]);
       await Promise.allSettled([...pending]);
       return results;
     }
@@ -289,7 +294,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     appRestartService?.close();
     routinesService?.close();
     try {
-      await Promise.allSettled([controller?.close(), memory?.close(), stageSandbox.close()]);
+      await Promise.allSettled([ipc?.close(), controller?.close(), memory?.close(), proactive?.close(), stageSandbox.close()]);
       await lifecycle?.close();
     } finally { store.close(); }
     throw error;

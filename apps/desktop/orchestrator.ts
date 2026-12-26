@@ -332,6 +332,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
         abortSignal: live.controller.signal, assertLive: () => checkAttempt(store, r),
       };
       const retry = failover = attemptFailover(runtime, r, names.length > 0);
+      let managedReminder = false;
       for (;;) {
         session = retry.session(binding);
         const route = session.context.modelRoute;
@@ -356,7 +357,10 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
             invoke: (ctx, name, args) => retry.invoke(name, args, () => supervisor.duringTool(r, live.controller.signal,
               () => traceToolInvoke(handoff, r, role.title, frameSegment, name,
                 name === "pi.brain.supplement" ? { mode: args.mode === "redirect" ? "redirect" : "append" } : (name === "task.handoff" || RUNTIME_OPS_NAMES.has(name)) ? {} : args,
-                () => auditedProjectTool(store, r, name, () => gateway.invoke(ctx, name, args)), chatLane), name)),
+                () => auditedProjectTool(store, r, name, () => {
+                  managedReminder ||= name === "pi.reminder.manage" && args.action !== "list" && args.action !== "deliveries" && args.action !== "policy_get";
+                  return gateway.invoke(ctx, name, args);
+                }), chatLane), name)),
             hasBackupAccount: () => retry.hasBackupAccount(route), onRetryBoundary: retry.markRetryBoundary,
             onTransportRetry: retry.recordRetry, onActivity: () => supervisor.activity(r),
             onDelta(text) {
@@ -373,7 +377,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
                 piServices.missionWorkspaces?.bindForMission(output.missionId, decision.project.title, gateway.requestedWorkspaceDir(), store.fullAccessState().enabled);
                 onMissionOpened(output.missionId);
               }
-              if (chat && result.text.trim() && !ephemeral && !followup && !completionReceipt && !isBrainSupplement(chat))
+              if (chat && result.text.trim() && !ephemeral && !followup && !completionReceipt && !managedReminder && !isBrainSupplement(chat))
                 deferMemory(() => closing, () => captureChatMemory(store, chat, role, invalidate));
               if ((decision.type === "complete" || decision.type === "complete_direct") && r.missionId &&
                 store.getMission(r.missionId).controlState === "completed") {

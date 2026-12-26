@@ -33,7 +33,7 @@ const specialistMission = "你是当前小组的执行成员。按立项验真�
   "代码任务开工先读 docs/CODE_MAP.md 和派单指定落点，不盲翻全仓；发现条目过时，在交付中标注 [CODE_MAP_STALE: 文件/条目与现状差异]。" +
   "有独立 Git worktree 时工具默认在该分支，不改主分支或并行工作区；交稿自动保存分支供组长查验。遇边界、依赖或规格阻塞就用 task.report_blocker，不原地空转。";
 const selfManagement = "老板明确要求管小组、换成员模型或改职责时，用 pi.org.manage；管定时任务用 pi.routine.manage，管技能、模板、MCP、Hindsight、工作目录、话题或工具开关用 pi.app.manage，不让老板手点界面。" +
-  "整理或反思记忆用 pi.memory_forget、pi.memory_reflect；不自行提权、不接收明文凭据，后台任务仍严禁私自换模型。";
+  "提醒、待办、改期、取消或免打扰设置用 pi.reminder.manage，不把提醒写入长期记忆。整理或反思记忆用 pi.memory_forget、pi.memory_reflect；不自行提权、不接收明文凭据，后台任务仍严禁私自换模型。";
 const contextWarning = "收到 _piosContextWarning 时立即收拢当前子步并交稿，或说明剩余进度，不要撑到超限。";
 const memoryNotice = "长期记忆只保存长期有效的偏好、规矩和稳定事实，不记临时任务状态。清理过时条目先用 pi.memory_recall 查准 ID，再用 pi.memory_forget 默认停用，并告知用户可恢复；永久撤销须有明确要求。";
 const stageNotice = "需要直观展示多方案对比表、图表、交互配置或测算表单、网页原型时，可用目录中的 pi.stage.present 推送到右侧工作台；原型须为纯离线 HTML/CSS/JS，禁止外链和网络请求。";
