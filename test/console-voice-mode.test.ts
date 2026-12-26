@@ -559,6 +559,19 @@ test("7. VoiceModeFrame 严格按 seq/代次/话题/Run 过滤与 Demo/文本边
   assert.equal(rEnd.accepted, true);
   assert.equal(applyVoiceModeFrame(rEnd.state, BOOT_A, { ...f1, seq: 10, phase: "listening" }, expected).accepted, false);
 
+  const hs = createEngineHarness();
+  assert.equal(await hs.engine.start(), true);
+  hs.emitStream({ kind: "frame", bootId: BOOT_A, frame: makeFrame({ seq: 1, phase: "acting", round: 1, action: 1 }) });
+  hs.emitStream({ kind: "frame", bootId: BOOT_A, frame: makeFrame({ seq: 2, phase: "stopping", reason: "human_takeover" }) });
+  assert.equal(hs.engine.getState().phase, "stopping");
+  assert.equal(hs.mic.stoppedCount, 1, "stopping 帧到达应立即释放麦克风");
+  hs.emitStream({ kind: "frame", bootId: BOOT_A, frame: makeFrame({ seq: 3, phase: "acting", round: 1, action: 2 }) });
+  assert.equal(hs.engine.getState().phase, "stopping", "stopping 后不得回跳非终态");
+  hs.emitStream({ kind: "frame", bootId: BOOT_A, frame: makeFrame({ seq: 4, phase: "ended", reason: "human_takeover" }) });
+  assert.equal(hs.engine.getState().phase, "error");
+  assert.equal(hs.engine.getState().active, false);
+  assert.equal(hs.engine.getState().reason, "human_takeover");
+
   assert.equal(isValidVoiceSubmitText(""), false);
   assert.equal(isValidVoiceSubmitText("a".repeat(2001)), false);
   assert.equal(isValidVoiceSubmitText("中".repeat(2731)), false);

@@ -152,8 +152,10 @@ test("reserved voice IDs cannot be forged, stop cancels the exact queued run, an
   assert.ok(started && "modeId" in started);
   const scope = { modeId: started.modeId, generation: started.generation };
   await controller.command({ kind: "voice.mode.capture", ...scope, phase: "recognizing", utteranceId }, sig());
-  const command = { kind: "voice.mode.submit", ...scope, utteranceId, text: "查一下项目" } as const;
-  await assert.rejects(controller.command({ ...command, text: "停" }, sig()), /无效/);
+  const command = { kind: "voice.mode.submit", ...scope, utteranceId, text: "帮我取消明天提醒" } as const;
+  for (const w of ["停", "取消", "取消，", "ＳＴＯＰ！", "Ｃａｎｃｅｌ；", "停下、"]) {
+    await assert.rejects(controller.command({ ...command, text: w }, sig()), /无效/);
+  }
   const accepted = await controller.command(command, sig()); assert.ok(accepted && "runId" in accepted && accepted.runId);
   assert.deepEqual(await controller.command(command, sig()), accepted);
   await assert.rejects(controller.command({ ...command, text: "改成别的任务" }, sig()), /结束/);

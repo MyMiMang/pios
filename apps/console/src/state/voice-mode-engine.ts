@@ -45,6 +45,7 @@ export function createContinuousVoiceEngine(deps: ContinuousVoiceEngineDeps): Co
   let state: ContinuousVoiceState = INITIAL_CONTINUOUS_VOICE_STATE;
   let disposed = false;
   let localGen = 0;
+  let streamGen = 0;
   let mic: ContinuousMicController | null = null;
   let unsubStream: (() => void) | null = null;
   let keepaliveTimer: ReturnType<typeof setInterval> | null = null;
@@ -77,15 +78,19 @@ export function createContinuousVoiceEngine(deps: ContinuousVoiceEngineDeps): Co
     if (countdownTimer !== null) { clearIntervalFn(countdownTimer); countdownTimer = null; }
   };
 
-  const releaseLocal = () => {
+  const releaseCaptureLocal = () => {
     if (keepaliveTimer !== null) { clearIntervalFn(keepaliveTimer); keepaliveTimer = null; }
     clearCountdown();
-    if (unsubStream) { unsubStream(); unsubStream = null; }
     if (mic) { const m = mic; mic = null; m.stop(); }
     commandTranscribing = false;
     stopOnlyTranscribing = false;
     pendingSpeakUtteranceId = null;
     deps.stopAudio();
+  };
+
+  const releaseLocal = () => {
+    releaseCaptureLocal();
+    if (unsubStream) { unsubStream(); unsubStream = null; }
   };
 
   const enterTerminal = (opts: {
@@ -131,6 +136,7 @@ export function createContinuousVoiceEngine(deps: ContinuousVoiceEngineDeps): Co
     const priorScope = state.scope;
     const wasActive = state.active || mic !== null || priorScope !== null;
     localGen += 1;
+    streamGen += 1;
     releaseLocal();
 
     const mappedReason: VoiceModeReason | null = opts.reasonOverride !== undefined
@@ -279,24 +285,27 @@ export function createContinuousVoiceEngine(deps: ContinuousVoiceEngineDeps): Co
     enterPreview(gen, utteranceId, text, !gate.allowAutoSend, gate.reason);
   };
 
-  const handleHostFrame = (gen: number, frame: VoiceModeFrame) => {
-    if (disposed || gen !== localGen) return;
+  const handleHostFrame = (sGen: number, gen: number, frame: VoiceModeFrame) => {
+    if (disposed || sGen !== streamGen) return;
     if (frame.phase === "stopping") {
       localGen += 1;
-      releaseLocal();
+      releaseCaptureLocal();
       patch({
-        phase: "stopping", round: frame.round, action: frame.action, reason: frame.reason,
+        phase: "stopping", preview: null, partialText: "", approvalId: null,
+        round: frame.round, action: frame.action, reason: frame.reason,
         reasonSummary: frame.reason ? formatVoiceModeReason(frame.reason).summary : "正在停止…",
       });
       return;
     }
     if (frame.phase === "ended") {
       localGen += 1;
+      streamGen += 1;
       releaseLocal();
       const showError = frame.reason !== null && frame.reason !== "user_stopped" && frame.reason !== "completed";
       enterTerminal({ phase: showError ? "error" : "ended", reason: frame.reason });
       return;
     }
+    if (gen !== localGen) return;
     if (frame.phase === "thinking" || frame.phase === "awaiting_approval" || frame.phase === "acting") {
       mic?.setListenMode("stop_only");
       patch({
@@ -324,8 +333,8 @@ export function createContinuousVoiceEngine(deps: ContinuousVoiceEngineDeps): Co
     }
   };
 
-  const handleStreamEvent = (gen: number, event: VoiceModeStreamEvent) => {
-    if (disposed || gen !== localGen) return;
+  const handleStreamEvent = (sGen: number, gen: number, event: VoiceModeStreamEvent) => {
+    if (disposed || sGen !== streamGen) return;
     if (event.kind === "lost") {
       stopInternal("stream_lost", { targetPhase: "error", reasonOverride: "stream_lost", extraDetail: event.reason });
       return;
@@ -336,7 +345,7 @@ export function createContinuousVoiceEngine(deps: ContinuousVoiceEngineDeps): Co
     });
     if (!res.accepted) return;
     projection = res.state;
-    if (res.state.frame) handleHostFrame(gen, res.state.frame);
+    if (res.state.frame) handleHostFrame(sGen, gen, res.state.frame);
   };
 
   const handleCaptureError = (gen: number, stt: VoiceModeStt, err: unknown) => {
@@ -379,6 +388,7 @@ export function createContinuousVoiceEngine(deps: ContinuousVoiceEngineDeps): Co
       const stt: VoiceModeStt = env.voiceConfig.sttMode === "local_streaming" ? "local_streaming" : "openai_compat";
       const locale: VoiceLocalLocale = env.voiceConfig.localLocale === "en-US" ? "en-US" : "zh-CN";
       const gen = (localGen += 1);
+      const sGen = (streamGen += 1);
       submittedUtterances = new Set();
       pendingSpeakUtteranceId = null;
       emit({ ...INITIAL_CONTINUOUS_VOICE_STATE, phase: "arming", active: true, stt, segmentId: env.currentSegmentId });
@@ -416,7 +426,7 @@ export function createContinuousVoiceEngine(deps: ContinuousVoiceEngineDeps): Co
         }
       }
 
-      unsubStream = deps.subscribeStream(event => handleStreamEvent(gen, event));
+      unsubStream = deps.subscribeStream(event => handleStreamEvent(sGen, gen, event));
       const callbacks: ContinuousMicCallbacks = {
         onReady: () => {
           if (disposed || gen !== localGen) return;

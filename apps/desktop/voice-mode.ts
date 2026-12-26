@@ -4,7 +4,7 @@ import type { Run, VoiceModeBinding, VoiceModeCommand, VoiceModeFrame, VoiceMode
 import type { VoiceService } from "./voice.ts";
 
 const uuid = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value);
-const stopWord = (text: string) => /^(?:停|停止|停下|别动|住手|取消操作|stop|cancel)[。.!！?？\s]*$/iu.test(text.trim());
+const stopWord = (text: string) => /^(?:停|停止|停下|取消|别动|住手|取消操作|stop|cancel)[。.!！?？,，、;；\s]*$/u.test(text.normalize("NFKC").trim().replace(/[A-Z]/g, ch => ch.toLowerCase()));
 const bad = () => new CompanyError("bad_request", "无效的语音操控参数");
 const busy = () => new CompanyError("busy", "当前还有语音或主台操作在进行");
 const stale = () => new CompanyError("conflict", "本次语音操控已结束");
