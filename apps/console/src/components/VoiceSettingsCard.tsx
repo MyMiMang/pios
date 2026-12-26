@@ -46,7 +46,7 @@ export function VoiceSettingsCard({ phase3, proxies }: VoiceSettingsCardProps) {
     const next = !voiceConfig.enabled;
     void phase3.saveVoiceConfig(
       { enabled: next },
-      next ? "已开启语音功能，聊天页已按需显示语音按钮" : "已关闭语音功能，聊天页保持极简",
+      next ? "已开启语音功能，可直接点聊天框「语音操控」说话" : "已关闭语音功能，点击聊天框「语音操控」会引导重新开启",
     );
   };
 
@@ -103,7 +103,7 @@ export function VoiceSettingsCard({ phase3, proxies }: VoiceSettingsCardProps) {
       <div className="set-row">
         <div>
           <div className="set-row-name">启用语音朗读与识别</div>
-          <div className="set-row-desc">关闭时聊天页保持极简不出现任何语音按钮；开启后按需显示朗读或语音输入。</div>
+          <div className="set-row-desc">聊天框始终保留「语音操控」入口；关闭后点击会引导回到这里开启，开启后按需提供朗读与语音识别。</div>
         </div>
         <button
           type="button"
@@ -200,6 +200,9 @@ export function VoiceSettingsCard({ phase3, proxies }: VoiceSettingsCardProps) {
               placeholder="https://api.openai.com/v1"
               onChange={e => setEndpoint(e.target.value)}
             />
+            <span className="set-row-desc">
+              录音仅在内存转写并发送至上方你开启的接口，PiOS 不落盘留存；该接口服务商的数据保留政策由对应服务方控制。
+            </span>
           </label>
 
           <div className="p3-form-row">

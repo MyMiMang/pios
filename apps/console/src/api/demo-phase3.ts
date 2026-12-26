@@ -327,7 +327,7 @@ export function createDemoPhase3(deps: {
 
     async transcribeVoice(_audioBase64: string, _mediaType: string): Promise<VoiceTranscribeResult> {
       if (!voiceConfig.enabled || voiceConfig.sttMode === "off") throw new ConsoleApiError("conflict");
-      return { text: "（演示转写）帮我总结一下当前活跃小组的最新进展。", model: voiceConfig.sttModel };
+      return { text: "帮我总结一下当前活跃小组的最新进展。", model: voiceConfig.sttModel };
     },
 
     async listExtChannels() {

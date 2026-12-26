@@ -1,124 +1,560 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { RunId, SegmentId } from "@pios/contracts";
 import { normalizeAudioMime } from "../api/chat-format.ts";
+import {
+  computePcmRms, createVoicePauseDetectorState, deriveVoiceControlPhase, evaluateVoiceAutoSendGate,
+  formatMicError, isVoiceCancelCommand, resolveVoiceReadiness, shouldAcceptVoiceTransaction,
+  stepVoicePauseDetector, VOICE_VAD_CONFIG, type ActiveHostActionsByRun, type VoiceControlPhase,
+  type VoiceMicErrorInfo, type VoiceSendMode,
+} from "../api/voice-control.ts";
+import type { Phase3Actions } from "../state/usePhase3Actions.ts";
+import type { PiSessionActions } from "../state/usePiSessionActions.ts";
 import { MicIcon, StopIcon } from "./Icons.tsx";
+import type { VoiceControlBarProps } from "./VoiceControlBar.tsx";
 
-interface ChatVoiceInputBtnProps {
-  readonly busy: boolean;
-  readonly onTranscribe: (audioBase64: string, mediaType: string) => Promise<string | null>;
-  readonly onResult: (text: string) => void;
-  readonly onNotify: (msg: string) => void;
+export interface LatestAssistantReply {
+  readonly id: string;
+  readonly text: string;
+}
+
+export interface UseVoiceControlControllerParams {
+  readonly phase3: Phase3Actions;
+  readonly piSession: PiSessionActions;
+  readonly currentSegmentId?: SegmentId | null | undefined;
+  readonly activeChatRunId: RunId | null;
+  readonly activeHostActions?: ActiveHostActionsByRun | null | undefined;
+  readonly hasUnsentDraft: boolean;
+  readonly hasPendingApproval: boolean;
+  readonly hostControlDisabled: boolean;
+  readonly latestAssistantReply?: LatestAssistantReply | null | undefined;
+  readonly onDirectSend: (text: string) => Promise<boolean>;
+  readonly onAppendDraft: (text: string) => void;
+  readonly onShowToast: (msg: string) => void;
+  readonly onOpenVoiceSettings?: (() => void) | undefined;
+  readonly onOpenPermissionsSettings?: (() => void) | undefined;
+}
+
+export interface ChatVoiceInputBtnProps {
+  readonly phase: VoiceControlPhase;
+  readonly disabled?: boolean | undefined;
+  readonly onClick: () => void;
+}
+
+interface PreviewDraft {
+  readonly text: string;
+  readonly generation: number;
+  readonly segmentId: SegmentId | null;
+  readonly autoDisarmed: boolean;
 }
 
 const PREFERRED_MIMES = ["audio/webm", "audio/mp4", "audio/ogg"] as const;
-const MAX_RECORD_MS = 60_000;
+const MAX_AUDIO_BYTES = 12 * 1024 * 1024;
 
 function bufferToBase64(buf: ArrayBuffer): string {
   const bytes = new Uint8Array(buf);
-  const chunk = 0x8000;
   const parts: string[] = [];
-  for (let i = 0; i < bytes.length; i += chunk) {
-    parts.push(String.fromCharCode(...bytes.subarray(i, i + chunk)));
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    parts.push(String.fromCharCode(...bytes.subarray(i, i + 0x8000)));
   }
   return btoa(parts.join(""));
 }
 
-export function ChatVoiceInputBtn({
-  busy,
-  onTranscribe,
-  onResult,
-  onNotify,
-}: ChatVoiceInputBtnProps) {
-  const [recording, setRecording] = useState(false);
-  const recorderRef = useRef<MediaRecorder | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
-  const chunksRef = useRef<Blob[]>([]);
-  const timerRef = useRef<number | null>(null);
+const nowMono = (): number =>
+  typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now();
 
-  const releaseMedia = () => {
-    if (timerRef.current !== null) {
-      window.clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
-    if (streamRef.current) {
-      for (const track of streamRef.current.getTracks()) track.stop();
-      streamRef.current = null;
-    }
-    recorderRef.current = null;
-  };
+const isDocumentInactive = (): boolean =>
+  typeof document !== "undefined" && (document.hidden || (typeof document.hasFocus === "function" && !document.hasFocus()));
 
-  useEffect(() => () => {
-    if (recorderRef.current && recorderRef.current.state !== "inactive") {
-      try { recorderRef.current.stop(); } catch { /* ignore */ }
-    }
-    releaseMedia();
+function stopMediaTracks(stream: MediaStream | null): void {
+  if (!stream) return;
+  for (const track of stream.getTracks()) { try { track.stop(); } catch { /* ignore */ } }
+}
+
+function startLocalVad(
+  stream: MediaStream,
+  isCurrent: () => boolean,
+  onDecision: (decision: "finish" | "discard_silent") => void,
+): { readonly ctx: AudioContext; readonly source: MediaStreamAudioSourceNode; readonly timer: number } | null {
+  if (typeof window === "undefined") return null;
+  const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (typeof Ctor !== "function") return null;
+  try {
+    const ctx = new Ctor();
+    const source = ctx.createMediaStreamSource(stream);
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 1024;
+    source.connect(analyser);
+    const samples = new Float32Array(analyser.fftSize);
+    let vadState = createVoicePauseDetectorState();
+    let lastTick = nowMono();
+    const timer = window.setInterval(() => {
+      if (!isCurrent()) return;
+      const now = nowMono();
+      const dt = Math.max(1, now - lastTick);
+      lastTick = now;
+      analyser.getFloatTimeDomainData(samples);
+      const step = stepVoicePauseDetector(vadState, computePcmRms(samples), dt);
+      vadState = step.state;
+      if (step.decision !== "continue") onDecision(step.decision);
+    }, VOICE_VAD_CONFIG.sampleIntervalMs);
+    return { ctx, source, timer };
+  } catch { return null; }
+}
+
+export function useVoiceControlController({
+  phase3, piSession, currentSegmentId = null, activeChatRunId, activeHostActions = null,
+  hasUnsentDraft, hasPendingApproval, hostControlDisabled, latestAssistantReply = null,
+  onDirectSend, onAppendDraft, onShowToast, onOpenVoiceSettings, onOpenPermissionsSettings,
+}: UseVoiceControlControllerParams) {
+  const [setupNeeded, setSetupNeeded] = useState(false);
+  const [micError, setMicError] = useState<VoiceMicErrorInfo | null>(null);
+  const [capturePhase, setCapturePhase] = useState<"idle" | "listening" | "transcribing">("idle");
+  const [stopSubRound, setStopSubRound] = useState(false);
+  const [preview, setPreview] = useState<PreviewDraft | null>(null);
+  const [sendMode, setSendMode] = useState<VoiceSendMode>("auto");
+  const [countdownRemainingMs, setCountdownRemainingMs] = useState<number>(VOICE_VAD_CONFIG.countdownMs);
+  const [pageInactive, setPageInactive] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const [boundRunId, setBoundRunId] = useState<RunId | null>(null);
+  const [autoSpeak, setAutoSpeak] = useState(false);
+  const [hasUsedVoice, setHasUsedVoice] = useState(false);
+
+  const r = useRef({
+    gen: 0, cancelledGen: 0, committedGen: 0,
+    submitting: false, pendingRunBind: false, pendingStopLatch: false,
+    stopSubRound: false, discardOnStop: false, unmounted: false, awaitingSpeak: false,
+    segmentId: currentSegmentId as SegmentId | null, prevSegmentId: currentSegmentId as SegmentId | null,
+    activeRunId: activeChatRunId as RunId | null, boundRunId: null as RunId | null,
+    recorder: null as MediaRecorder | null, stream: null as MediaStream | null, chunks: [] as Blob[],
+    maxTimer: null as number | null, vadTimer: null as number | null,
+    audioCtx: null as AudioContext | null, sourceNode: null as MediaStreamAudioSourceNode | null,
+    baselineReplyId: null as string | null, lastSpokenReplyId: null as string | null,
+  });
+  r.current.segmentId = currentSegmentId;
+  r.current.activeRunId = activeChatRunId;
+  r.current.boundRunId = boundRunId;
+
+  const readiness = useMemo(() => resolveVoiceReadiness(phase3.voiceConfig, false), [phase3.voiceConfig]);
+  const ttsAvailable = Boolean(phase3.voiceConfig?.enabled && phase3.voiceConfig.ttsMode !== "off");
+  const speaking = Boolean(
+    phase3.speakingId && r.current.lastSpokenReplyId && phase3.speakingId === r.current.lastSpokenReplyId,
+  );
+
+  const isTxValid = useCallback((gen: number, seg: SegmentId | null, checkHidden = true) => shouldAcceptVoiceTransaction({
+    expectedGeneration: gen, currentGeneration: r.current.gen,
+    expectedSegmentId: seg, currentSegmentId: r.current.segmentId,
+    cancelled: r.current.cancelledGen >= gen,
+    pageInactive: checkHidden && typeof document !== "undefined" && document.hidden,
+  }), []);
+
+  const stopAudioSafely = useCallback((notifyHost: boolean) => {
+    if (typeof phase3.stopAudio === "function") phase3.stopAudio(notifyHost);
+  }, [phase3]);
+
+  const clearRunLatches = useCallback(() => {
+    r.current.pendingRunBind = false;
+    r.current.pendingStopLatch = false;
+    r.current.awaitingSpeak = false;
   }, []);
 
-  const stopRecording = () => {
-    const rec = recorderRef.current;
-    if (rec && rec.state !== "inactive") {
-      try { rec.stop(); } catch { releaseMedia(); setRecording(false); }
-    } else {
-      releaseMedia();
-      setRecording(false);
-    }
-  };
+  const releaseCaptureResources = useCallback(() => {
+    const s = r.current;
+    if (s.maxTimer !== null && typeof window !== "undefined") { window.clearTimeout(s.maxTimer); s.maxTimer = null; }
+    if (s.vadTimer !== null && typeof window !== "undefined") { window.clearInterval(s.vadTimer); s.vadTimer = null; }
+    if (s.sourceNode) { try { s.sourceNode.disconnect(); } catch { /* ignore */ } s.sourceNode = null; }
+    if (s.audioCtx) { const ctx = s.audioCtx; s.audioCtx = null; void ctx.close().catch(() => {}); }
+    stopMediaTracks(s.stream);
+    s.stream = null;
+    s.recorder = null;
+    s.chunks = [];
+  }, []);
 
-  const startRecording = async () => {
-    if (busy || recording) return;
-    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
-      onNotify("当前运行环境不支持麦克风录音，请改用文字输入。");
+  const resetCaptureState = useCallback(() => {
+    setCapturePhase("idle");
+    setStopSubRound(false);
+    r.current.stopSubRound = false;
+  }, []);
+
+  const stopRecorderNow = useCallback((discard: boolean) => {
+    r.current.discardOnStop = discard;
+    const rec = r.current.recorder;
+    if (rec && rec.state !== "inactive") { try { rec.stop(); return; } catch { /* fall through */ } }
+    releaseCaptureResources();
+    resetCaptureState();
+  }, [releaseCaptureResources, resetCaptureState]);
+
+  const abortRun = useCallback(async (targetRunId: RunId | null) => {
+    r.current.awaitingSpeak = false;
+    stopAudioSafely(true);
+    if (r.current.submitting && !targetRunId) { r.current.pendingStopLatch = true; setStopping(true); return; }
+    if (!targetRunId) return;
+    setStopping(true);
+    try { await piSession.abortActiveRun(targetRunId); } finally {
+      if (!r.current.unmounted) {
+        setStopping(false);
+        setBoundRunId(prev => (prev === targetRunId ? null : prev));
+        r.current.pendingRunBind = false;
+        r.current.pendingStopLatch = false;
+      }
+    }
+  }, [piSession, stopAudioSafely]);
+
+  const invalidatePendingInput = useCallback((clearNotice = true) => {
+    r.current.gen += 1;
+    r.current.cancelledGen = r.current.gen;
+    stopRecorderNow(true);
+    setPreview(null);
+    setCountdownRemainingMs(VOICE_VAD_CONFIG.countdownMs);
+    if (clearNotice) { setSetupNeeded(false); setMicError(null); }
+  }, [stopRecorderNow]);
+
+  const handleStop = useCallback(() => {
+    invalidatePendingInput(true);
+    r.current.awaitingSpeak = false;
+    stopAudioSafely(true);
+    if (r.current.boundRunId || r.current.submitting) void abortRun(r.current.boundRunId);
+  }, [invalidatePendingInput, stopAudioSafely, abortRun]);
+
+  const commitVoiceSend = useCallback((draft: PreviewDraft) => {
+    const clean = draft.text.trim();
+    if (!clean || r.current.submitting || r.current.committedGen === draft.generation) return;
+    if (!isTxValid(draft.generation, draft.segmentId, false)) return;
+
+    const s = r.current;
+    s.committedGen = draft.generation;
+    s.submitting = true;
+    s.pendingRunBind = true;
+    s.pendingStopLatch = false;
+    s.baselineReplyId = latestAssistantReply?.id ?? null;
+    s.awaitingSpeak = autoSpeak && ttsAvailable;
+    setHasUsedVoice(true);
+    setPreview(null);
+    setSubmitting(true);
+    setStopping(false);
+
+    void onDirectSend(clean)
+      .then(ok => {
+        if (s.unmounted) return;
+        s.submitting = false;
+        setSubmitting(false);
+        if (!ok) { clearRunLatches(); setStopping(false); return; }
+        const liveRun = s.activeRunId;
+        if (liveRun) {
+          s.pendingRunBind = false;
+          if (s.pendingStopLatch) { s.pendingStopLatch = false; void abortRun(liveRun); }
+          else setBoundRunId(liveRun);
+        }
+      })
+      .catch(() => {
+        if (s.unmounted) return;
+        s.submitting = false;
+        clearRunLatches();
+        setSubmitting(false);
+        setStopping(false);
+      });
+  }, [isTxValid, latestAssistantReply?.id, autoSpeak, ttsAvailable, onDirectSend, clearRunLatches, abortRun]);
+
+  const startCapture = useCallback(async (opts: { readonly stopSubRound: boolean }) => {
+    if (capturePhase !== "idle") return;
+    if (readiness.state === "loading") {
+      if (typeof phase3.refreshVoiceConfig === "function") void phase3.refreshVoiceConfig();
+      onShowToast("正在读取语音设置，请稍等片刻再试。");
       return;
     }
+    if (readiness.state !== "ready") { setMicError(null); setSetupNeeded(true); return; }
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      setSetupNeeded(false);
+      setMicError(formatMicError({ name: "NotSupportedError" }));
+      return;
+    }
+
+    if (opts.stopSubRound) stopAudioSafely(true);
+    else setPreview(null);
+    setSetupNeeded(false);
+    setMicError(null);
+
+    const s = r.current;
+    const gen = (s.gen += 1);
+    const capturedSegment = s.segmentId;
+    const capturedRunId = s.boundRunId ?? s.activeRunId;
+    s.stopSubRound = opts.stopSubRound;
+    s.discardOnStop = false;
+
+    let stream: MediaStream;
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch (err) {
+      if (s.unmounted || s.gen !== gen) return;
+      releaseCaptureResources();
+      resetCaptureState();
+      setMicError(formatMicError(err));
+      return;
+    }
+    if (s.unmounted || s.gen !== gen || s.segmentId !== capturedSegment || isDocumentInactive()) {
+      stopMediaTracks(stream);
+      return;
+    }
+
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      streamRef.current = stream;
-      chunksRef.current = [];
+      s.stream = stream;
+      s.chunks = [];
       const mimeType = PREFERRED_MIMES.find(m => MediaRecorder.isTypeSupported(m));
       const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
-      recorderRef.current = recorder;
-
-      recorder.ondataavailable = ev => {
-        if (ev.data.size > 0) chunksRef.current.push(ev.data);
+      s.recorder = recorder;
+      recorder.ondataavailable = ev => { if (ev.data.size > 0) s.chunks.push(ev.data); };
+      recorder.onerror = () => {
+        releaseCaptureResources();
+        if (s.unmounted || s.gen !== gen) return;
+        resetCaptureState();
+        onShowToast("录音过程出现异常，请重试。");
       };
       recorder.onstop = () => {
-        const parts = chunksRef.current;
-        chunksRef.current = [];
+        const parts = s.chunks.slice();
+        const shouldDiscard = s.discardOnStop;
+        const isStopRound = s.stopSubRound;
         const resolvedMime = normalizeAudioMime(recorder.mimeType || mimeType || "audio/webm");
-        releaseMedia();
-        setRecording(false);
-        if (parts.length === 0) return;
-        const blob = new Blob(parts, { type: resolvedMime });
-        void blob.arrayBuffer()
-          .then(buf => onTranscribe(bufferToBase64(buf), resolvedMime))
-          .then(text => { if (text) onResult(text); });
-      };
-      recorder.onerror = () => {
-        releaseMedia();
-        setRecording(false);
-        onNotify("录音过程出现异常，请稍后再试。");
+        releaseCaptureResources();
+        if (s.unmounted || shouldDiscard || parts.length === 0 || !isTxValid(gen, capturedSegment)) {
+          if (!s.unmounted && s.gen === gen) resetCaptureState();
+          return;
+        }
+        setCapturePhase("transcribing");
+        void new Blob(parts, { type: resolvedMime }).arrayBuffer()
+          .then(buf => {
+            if (s.unmounted || !isTxValid(gen, capturedSegment)) return null;
+            if (buf.byteLength > MAX_AUDIO_BYTES) { onShowToast("单次录音超过 12 MB 上限，请缩短后再说。"); return null; }
+            return phase3.transcribeAudio(bufferToBase64(buf), resolvedMime);
+          })
+          .then(spoken => {
+            if (s.unmounted || s.gen !== gen) return;
+            resetCaptureState();
+            if (!isTxValid(gen, capturedSegment)) return;
+            const clean = spoken?.trim() ?? "";
+            if (!clean) return;
+            if (isVoiceCancelCommand(clean)) {
+              const liveTarget = capturedRunId
+                && (s.boundRunId === capturedRunId || s.activeRunId === capturedRunId) ? capturedRunId : null;
+              if (liveTarget || s.submitting) {
+                void abortRun(liveTarget);
+                onShowToast("收到停止口令，正在停止当前操作");
+              } else {
+                stopAudioSafely(true);
+                onShowToast("已取消本次语音指令");
+              }
+              return;
+            }
+            if (isStopRound) { onShowToast("运行中「说停止」只响应「停止」「取消」等口令，未发送该内容"); return; }
+            setPageInactive(isDocumentInactive());
+            setCountdownRemainingMs(VOICE_VAD_CONFIG.countdownMs);
+            setPreview({ text: clean, generation: gen, segmentId: capturedSegment, autoDisarmed: false });
+          })
+          .catch(() => { if (!s.unmounted && s.gen === gen) resetCaptureState(); });
       };
 
       recorder.start();
-      setRecording(true);
-      timerRef.current = window.setTimeout(() => stopRecording(), MAX_RECORD_MS);
-    } catch {
-      releaseMedia();
-      setRecording(false);
-      onNotify("未能获得麦克风权限，请在系统设置中允许 PiOS 访问麦克风后重试。");
+      setStopSubRound(opts.stopSubRound);
+      setCapturePhase("listening");
+      if (typeof window !== "undefined") {
+        s.maxTimer = window.setTimeout(() => { if (s.gen === gen) stopRecorderNow(false); }, VOICE_VAD_CONFIG.maxRecordMs);
+        const vad = startLocalVad(stream, () => s.gen === gen, decision => {
+          if (decision === "finish") stopRecorderNow(false);
+          else { stopRecorderNow(true); onShowToast("未检测到清晰说话声，已自动结束"); }
+        });
+        if (vad) { s.audioCtx = vad.ctx; s.sourceNode = vad.source; s.vadTimer = vad.timer; }
+      }
+    } catch (err) {
+      releaseCaptureResources();
+      resetCaptureState();
+      setMicError(formatMicError(err));
     }
+  }, [
+    capturePhase, readiness.state, phase3, onShowToast, stopAudioSafely,
+    releaseCaptureResources, resetCaptureState, stopRecorderNow, isTxValid, abortRun,
+  ]);
+
+  // Unmount cleanup: immediately stop recorder, audio context, timers & tracks.
+  useEffect(() => {
+    r.current.unmounted = false;
+    return () => {
+      const s = r.current;
+      s.unmounted = true;
+      s.gen += 1;
+      s.cancelledGen = s.gen;
+      s.discardOnStop = true;
+      if (s.recorder && s.recorder.state !== "inactive") { try { s.recorder.stop(); } catch { /* ignore */ } }
+      releaseCaptureResources();
+    };
+  }, [releaseCaptureResources]);
+
+  // Topic switch cancels pending input and detaches bound run from previous topic.
+  useEffect(() => {
+    if (r.current.prevSegmentId === currentSegmentId) return;
+    r.current.prevSegmentId = currentSegmentId;
+    invalidatePendingInput(false);
+    clearRunLatches();
+    setBoundRunId(null);
+    setStopping(false);
+  }, [currentSegmentId, invalidatePendingInput, clearRunLatches]);
+
+  // Stop pending input if voice config becomes unready mid-round.
+  useEffect(() => {
+    if (readiness.state === "ready") { setSetupNeeded(false); return; }
+    if (capturePhase !== "idle" || preview !== null) {
+      invalidatePendingInput(false);
+      if (readiness.state !== "loading") setSetupNeeded(true);
+    }
+  }, [readiness.state, capturePhase, preview, invalidatePendingInput]);
+
+  // Bind runId once activeChatRunId appears after a voice submission, and clear when settled.
+  useEffect(() => {
+    const s = r.current;
+    if (activeChatRunId && (s.pendingRunBind || s.submitting) && !boundRunId) {
+      s.pendingRunBind = false;
+      if (s.pendingStopLatch) {
+        s.pendingStopLatch = false;
+        void piSession.abortActiveRun(activeChatRunId).finally(() => { if (!s.unmounted) setStopping(false); });
+        return;
+      }
+      setBoundRunId(activeChatRunId);
+      return;
+    }
+    if (boundRunId && activeChatRunId !== boundRunId) { setBoundRunId(null); setStopping(false); }
+  }, [activeChatRunId, boundRunId, piSession]);
+
+  // Auto-speak final public reply once when enabled for this round.
+  useEffect(() => {
+    const s = r.current;
+    if (!s.awaitingSpeak || !autoSpeak || !ttsAvailable || submitting || boundRunId || activeChatRunId || !latestAssistantReply) return;
+    if (latestAssistantReply.id === s.baselineReplyId || latestAssistantReply.id === s.lastSpokenReplyId) return;
+    s.awaitingSpeak = false;
+    s.lastSpokenReplyId = latestAssistantReply.id;
+    if (typeof phase3.speakText === "function") void phase3.speakText(latestAssistantReply.text, latestAssistantReply.id);
+  }, [autoSpeak, ttsAvailable, submitting, boundRunId, activeChatRunId, latestAssistantReply, phase3]);
+
+  // Block auto-send / discard capture on visibilitychange, blur, or Escape (respecting IME).
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof document === "undefined") return;
+    const handleInactive = () => {
+      setPageInactive(true);
+      setPreview(cur => (cur ? { ...cur, autoDisarmed: true } : cur));
+      if (capturePhase === "listening" || capturePhase === "transcribing") invalidatePendingInput(false);
+    };
+    const handleFocus = () => setPageInactive(document.hidden);
+    const handleVis = () => { if (document.hidden) handleInactive(); else setPageInactive(false); };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.isComposing) return;
+      if (capturePhase !== "idle" || preview !== null || setupNeeded || micError !== null) invalidatePendingInput(true);
+    };
+    window.addEventListener("blur", handleInactive);
+    window.addEventListener("focus", handleFocus);
+    document.addEventListener("visibilitychange", handleVis);
+    document.addEventListener("keydown", handleKey);
+    return () => {
+      window.removeEventListener("blur", handleInactive);
+      window.removeEventListener("focus", handleFocus);
+      document.removeEventListener("visibilitychange", handleVis);
+      document.removeEventListener("keydown", handleKey);
+    };
+  }, [capturePhase, preview, setupNeeded, micError, invalidatePendingInput]);
+
+  const gate = useMemo(() => evaluateVoiceAutoSendGate({
+    sendMode, hasUnsentDraft, hasOtherActiveRun: Boolean(activeChatRunId), hasPendingApproval,
+    routeChanged: preview !== null && preview.segmentId !== currentSegmentId, pageInactive,
+  }), [sendMode, hasUnsentDraft, activeChatRunId, hasPendingApproval, preview, currentSegmentId, pageInactive]);
+
+  const autoSendPaused = Boolean(preview && (preview.autoDisarmed || !gate.allowAutoSend));
+  const autoSendPauseReason = preview?.autoDisarmed
+    ? "当前预览需手动点击「立即发送」，下一轮恢复自动发送"
+    : gate.reason;
+
+  // Monotonic 2000ms countdown timer for auto-send preview.
+  useEffect(() => {
+    if (!preview || autoSendPaused || typeof window === "undefined") return;
+    const deadline = nowMono() + VOICE_VAD_CONFIG.countdownMs;
+    setCountdownRemainingMs(VOICE_VAD_CONFIG.countdownMs);
+    const id = window.setInterval(() => {
+      if (isDocumentInactive()) {
+        window.clearInterval(id);
+        setPageInactive(true);
+        setPreview(cur => (cur ? { ...cur, autoDisarmed: true } : cur));
+        return;
+      }
+      const rem = Math.max(0, deadline - nowMono());
+      setCountdownRemainingMs(rem);
+      if (rem <= 0) { window.clearInterval(id); commitVoiceSend(preview); }
+    }, 40);
+    return () => { window.clearInterval(id); };
+  }, [preview, autoSendPaused, commitVoiceSend]);
+
+  const phase = useMemo(() => deriveVoiceControlPhase({
+    setupNeeded, micError: micError !== null, capturePhase, hasCountdownPreview: preview !== null,
+    submitting, boundRunId, hasPendingApproval, activeHostActions, speaking,
+  }), [setupNeeded, micError, capturePhase, preview, submitting, boundRunId, hasPendingApproval, activeHostActions, speaking]);
+
+  const handleToggleSendMode = useCallback(() => {
+    setSendMode(prev => {
+      setPreview(cur => (cur ? { ...cur, autoDisarmed: true } : cur));
+      return prev === "auto" ? "confirm" : "auto";
+    });
+  }, []);
+
+  const handleEditDraft = useCallback(() => {
+    if (!preview) return;
+    const spoken = preview.text;
+    invalidatePendingInput(true);
+    onAppendDraft(spoken);
+  }, [preview, invalidatePendingInput, onAppendDraft]);
+
+  const handleMainButtonClick = useCallback(() => {
+    if (phase === "idle") { void startCapture({ stopSubRound: false }); return; }
+    if (phase === "setup_needed") {
+      setSetupNeeded(false);
+      if (readiness.state === "ready") void startCapture({ stopSubRound: false });
+      return;
+    }
+    if (phase === "mic_error") { setMicError(null); return; }
+    handleStop();
+  }, [phase, readiness.state, startCapture, handleStop]);
+
+  const barProps: VoiceControlBarProps = {
+    phase, readiness, micError, previewText: preview?.text ?? "", sendMode, countdownRemainingMs,
+    autoSendPaused, autoSendPauseReason, stopSubRound, stopping, submitting, hasPendingApproval,
+    hostControlDisabled, ttsAvailable, autoSpeak,
+    firstUseNotice: !hasUsedVoice && (phase === "listening" || phase === "countdown"),
+    canSayStop: readiness.state === "ready" && capturePhase === "idle" && (boundRunId !== null || speaking),
+    onFinishRecording: () => stopRecorderNow(false), onStop: handleStop,
+    onSendNow: () => { if (preview) commitVoiceSend(preview); }, onEditDraft: handleEditDraft,
+    onToggleSendMode: handleToggleSendMode, onToggleAutoSpeak: () => setAutoSpeak(prev => !prev),
+    onStartStopVoice: () => { void startCapture({ stopSubRound: true }); },
+    onRetryMic: () => { setMicError(null); void startCapture({ stopSubRound: false }); },
+    onDismiss: () => { setSetupNeeded(false); setMicError(null); },
+    onOpenVoiceSettings, onOpenPermissionsSettings,
   };
 
+  return { phase, barProps, buttonProps: { phase, disabled: stopping, onClick: handleMainButtonClick } };
+}
+
+function resolveButtonLabel(phase: VoiceControlPhase): string {
+  switch (phase) {
+    case "listening": case "transcribing": case "thinking": case "acting": case "speaking": return "停止语音操控";
+    case "countdown": return "取消语音发送";
+    case "setup_needed": case "mic_error": return "关闭语音提示";
+    case "idle": return "语音操控";
+  }
+}
+
+export function ChatVoiceInputBtn({ phase, disabled = false, onClick }: ChatVoiceInputBtnProps) {
+  const isActiveStop = phase !== "idle" && phase !== "setup_needed" && phase !== "mic_error";
+  const cls = phase === "listening"
+    ? "icon-action is-recording"
+    : phase !== "idle" ? "icon-action is-voice-active" : "icon-action";
   return (
     <button
-      type="button"
-      id="btn-chat-voice-input"
-      className={`icon-action${recording ? " is-recording" : ""}`}
-      disabled={busy && !recording}
-      aria-pressed={recording}
-      aria-label={recording ? "停止录音并转写" : "语音输入"}
-      onClick={() => (recording ? stopRecording() : void startRecording())}
+      type="button" id="btn-chat-voice-input" className={cls}
+      data-voice-control-trigger="true" data-voice-phase={phase}
+      disabled={disabled} aria-pressed={isActiveStop} aria-label={resolveButtonLabel(phase)}
+      onClick={onClick}
     >
-      {recording ? <><StopIcon /> 结束说话</> : busy ? <><MicIcon /> 识别中…</> : <><MicIcon /> 语音</>}
+      {isActiveStop ? <><StopIcon /> 停止</> : <><MicIcon /> 语音操控</>}
     </button>
   );
 }

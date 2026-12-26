@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type
 import {
   ATTACHMENT_MAX_COUNT,
   type ArtifactId, type ArtifactSummary, type ImportedFileRef, type ImportedFileSummary, type Mission,
-  type ModelPick, type PiSkillView, type PromptTemplateView, type RunId,
+  type ModelPick, type PiSkillView, type PromptTemplateView, type RunId, type SegmentId,
 } from "@pios/contracts";
 import {
   findCatalogModel, formatChannelShortBadge, formatThinkingLabel, type ChannelOption,
@@ -13,6 +13,7 @@ import {
 } from "../api/chat-format.ts";
 import type { QuotedMessageDraft } from "../api/context-menu.ts";
 import { toImportedFileRef } from "../api/tools-admin-format.ts";
+import type { ActiveHostActionsByRun } from "../api/voice-control.ts";
 import type { ComposerDraftSnapshot } from "../state/optimistic-chat.ts";
 import { resolveRunControlHint, type RunControlTarget } from "../state/run-control-feedback.ts";
 import type { PermissionsActions } from "../state/usePermissionsActions.ts";
@@ -25,11 +26,12 @@ import {
 import { useChatMedia } from "./ChatMediaContext.tsx";
 import { ChatQuoteBanner } from "./ChatMessageQuote.tsx";
 import { ChatPermissionToggle } from "./ChatPermissionToggle.tsx";
+import { ChatVoiceInputBtn, useVoiceControlController, type LatestAssistantReply } from "./ChatVoiceInputBtn.tsx";
 import { ChevronDownIcon, ClipIcon, SplitIcon, StopIcon } from "./Icons.tsx";
+import { VoiceControlBar } from "./VoiceControlBar.tsx";
 
 const ChatImportPicker = lazy(() => import("./ChatImportPicker.tsx").then(m => ({ default: m.ChatImportPicker })));
 const ChatSlashMenu = lazy(() => import("./ChatSlashMenu.tsx").then(m => ({ default: m.ChatSlashMenu })));
-const ChatVoiceInputBtn = lazy(() => import("./ChatVoiceInputBtn.tsx").then(m => ({ default: m.ChatVoiceInputBtn })));
 const ModelPickerPopover = lazy(() => import("./ModelPickerPopover.tsx").then(m => ({ default: m.ModelPickerPopover })));
 
 export interface ChatComposerDraftBridge {
@@ -46,6 +48,11 @@ interface ChatComposerProps {
   readonly prompts: readonly PromptTemplateView[];
   readonly replyMission: Mission | null;
   readonly activeChatRunId: RunId | null;
+  readonly activeHostActions?: ActiveHostActionsByRun | null | undefined;
+  readonly currentSegmentId?: SegmentId | null | undefined;
+  readonly hasPendingApproval?: boolean | undefined;
+  readonly hostControlDisabled?: boolean | undefined;
+  readonly latestAssistantReply?: LatestAssistantReply | null | undefined;
   readonly activeRunIsCli?: boolean | undefined;
   readonly runControlSending?: boolean | undefined;
   readonly importBusyKey: string | null;
@@ -63,12 +70,15 @@ interface ChatComposerProps {
     draftSnapshot?: ComposerDraftSnapshot,
     runControl?: RunControlTarget,
   ) => Promise<boolean>;
+  readonly onDirectVoiceSend?: ((text: string) => Promise<boolean>) | undefined;
   readonly onImportLocalFile: (file: File) => Promise<ImportedFileSummary | null>;
   readonly onRemoveImport: (id: string, name?: string) => Promise<boolean>;
   readonly onPreviewImport: (id: string) => void;
   readonly onTurnTopic: () => void;
   readonly onSetReplyMission: (id: Mission["id"] | null) => void;
   readonly onOpenModelSettings: () => void;
+  readonly onOpenVoiceSettings?: (() => void) | undefined;
+  readonly onOpenPermissionsSettings?: (() => void) | undefined;
   readonly onShowToast: (msg: string) => void;
   readonly externalDragOver?: boolean;
   readonly onClearExternalDrag?: () => void;
@@ -88,10 +98,13 @@ function formatWorkspaceShort(dir: string | null | undefined): string {
 
 export function ChatComposer({
   channels, gmRoute, importedFiles, artifacts, skills, prompts, replyMission, activeChatRunId,
+  activeHostActions = null, currentSegmentId = null, hasPendingApproval = false,
+  hostControlDisabled = false, latestAssistantReply = null,
   activeRunIsCli = false, runControlSending = false,
   importBusyKey, sending = false, piSession, phase3, permissions, workspaceDir, latestCacheHitLabel,
-  onSelectExecutiveModel, onSend, onImportLocalFile, onRemoveImport, onPreviewImport, onTurnTopic,
-  onSetReplyMission, onOpenModelSettings, onShowToast, externalDragOver = false, onClearExternalDrag,
+  onSelectExecutiveModel, onSend, onDirectVoiceSend, onImportLocalFile, onRemoveImport, onPreviewImport,
+  onTurnTopic, onSetReplyMission, onOpenModelSettings, onOpenVoiceSettings, onOpenPermissionsSettings,
+  onShowToast, externalDragOver = false, onClearExternalDrag,
   dropIngestRef, quotedDraft = null, onClearQuote, onRestoreQuote, focusInputRef, draftBridgeRef,
 }: ChatComposerProps) {
   void sending;
@@ -139,7 +152,6 @@ export function ChatComposer({
     return () => { if (focusInputRef.current === focusFn) focusInputRef.current = null; };
   }, [focusInputRef]);
 
-  const voiceSttEnabled = Boolean(phase3.voiceConfig?.enabled && phase3.voiceConfig.sttMode === "openai_compat");
   const allSlashItems = useMemo(() => buildSlashCandidates(skills, prompts), [skills, prompts]);
   const slashRange = useMemo(() => (slashDismissed ? null : detectSlashQuery(text, caretPos)), [text, caretPos, slashDismissed]);
   const slashItems = useMemo(
@@ -231,7 +243,24 @@ export function ChatComposer({
   const validSelectedArtifacts = selectedArtifactIds.filter(id => artifacts.some(a => a.id === id));
   const attachmentCount = imgUpload.images.length + validSelectedImports.length + validSelectedArtifacts.length;
   const hasAttachments = attachmentCount > 0;
+  const hasUnsentDraft = text.trim().length > 0 || hasAttachments || quotedDraft !== null || replyMission !== null;
   const canSend = !normalizing && !imgUpload.uploading && (text.trim().length > 0 || hasAttachments);
+
+  const handleVoiceAppendDraft = useCallback((spoken: string) => {
+    setText(prev => (prev.trim() ? `${prev.trim()} ${spoken}` : spoken));
+    setSlashDismissed(true);
+    requestAnimationFrame(() => inputRef.current?.focus());
+  }, []);
+  const handleVoiceSend = useCallback((spoken: string): Promise<boolean> => {
+    if (onDirectVoiceSend) return onDirectVoiceSend(spoken);
+    return onSend(spoken, [], []);
+  }, [onDirectVoiceSend, onSend]);
+  const voice = useVoiceControlController({
+    phase3, piSession, currentSegmentId, activeChatRunId, activeHostActions,
+    hasUnsentDraft, hasPendingApproval, hostControlDisabled, latestAssistantReply,
+    onDirectSend: handleVoiceSend, onAppendDraft: handleVoiceAppendDraft, onShowToast,
+    onOpenVoiceSettings, onOpenPermissionsSettings,
+  });
 
   const handleToggleImport = (id: string) => {
     setSelectedImportIds(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]));
@@ -336,6 +365,8 @@ export function ChatComposer({
         onDragLeave={imgUpload.handleDragLeave}
         onDrop={e => { onClearExternalDrag?.(); imgUpload.handleDrop(e); }}
       >
+        <VoiceControlBar {...voice.barProps} />
+
         {fileMenuOpen && (
           <Suspense fallback={null}>
             <ChatImportPicker
@@ -475,16 +506,7 @@ export function ChatComposer({
           </div>
 
           <div className="composer-right-actions">
-            {voiceSttEnabled && (
-              <Suspense fallback={null}>
-                <ChatVoiceInputBtn
-                  busy={phase3.voiceBusyKey === "transcribe"}
-                  onTranscribe={phase3.transcribeAudio}
-                  onResult={spoken => { setText(prev => (prev.trim() ? `${prev.trim()} ${spoken}` : spoken)); }}
-                  onNotify={onShowToast}
-                />
-              </Suspense>
-            )}
+            <ChatVoiceInputBtn {...voice.buttonProps} />
 
             <div className="mp-trigger-wrap">
               <button
