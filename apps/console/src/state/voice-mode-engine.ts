@@ -451,7 +451,7 @@ export function createContinuousVoiceEngine(deps: ContinuousVoiceEngineDeps): Co
                 }
               })
               .catch(() => {})
-              .finally(() => { stopOnlyTranscribing = false; });
+              .finally(() => { if (gen === localGen) stopOnlyTranscribing = false; });
             return;
           }
           if (commandTranscribing || state.phase !== "listening") return;
@@ -459,16 +459,22 @@ export function createContinuousVoiceEngine(deps: ContinuousVoiceEngineDeps): Co
           const utteranceId = state.utteranceId ?? generateVoiceUuid();
           mic?.setListenMode("stop_only");
           patch({ phase: "recognizing", utteranceId, partialText: "", notice: null });
-          void deps.getClient().capture({ ...activeScope, phase: "recognizing", utteranceId })
-            .then(() => (disposed || gen !== localGen ? null
-              : deps.getClient().transcribe({ ...activeScope, utteranceId, purpose: "command", audioBase64, mediaType })))
-            .then(res => (res && !disposed && gen === localGen ? handleFinalText(gen, utteranceId, res.text) : undefined))
-            .catch(err => {
+          void (async () => {
+            let res: { readonly text: string } | null = null;
+            try {
+              await deps.getClient().capture({ ...activeScope, phase: "recognizing", utteranceId });
+              if (disposed || gen !== localGen) return;
+              res = await deps.getClient().transcribe({ ...activeScope, utteranceId, purpose: "command", audioBase64, mediaType });
+            } catch (err) {
               if (!disposed && gen === localGen) {
                 stopInternal("capture_error", { targetPhase: "error", reasonOverride: "stt_failed", extraDetail: extractVoiceLocalErrorReason(err) });
               }
-            })
-            .finally(() => { commandTranscribing = false; });
+              return;
+            } finally {
+              if (gen === localGen) commandTranscribing = false;
+            }
+            if (res && !disposed && gen === localGen) await handleFinalText(gen, utteranceId, res.text);
+          })();
         },
         onLocalPartial: text => {
           if (!disposed && gen === localGen && (state.phase === "listening" || state.phase === "recognizing")) {
