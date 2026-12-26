@@ -186,7 +186,7 @@ function audit(l: Ledger, target: ProactiveItemView, action: ProactiveDecision, 
 }
 
 type SettleBase = Readonly<{ id: string; expectedRev: number; reason: string; nowMs?: number }>;
-type Speak = SettleBase & Readonly<{ content: string }>;
+type Speak = SettleBase & Readonly<{ content: string; merged?: readonly SettleBase[] }>;
 type Postpone = SettleBase & Readonly<{ fireAt: number }>;
 
 function settle(l: Ledger, request: SettleBase, action: ProactiveDecision, content?: string, nextAt?: number): ProactiveItemView {
@@ -209,14 +209,26 @@ function settle(l: Ledger, request: SettleBase, action: ProactiveDecision, conte
     clientId: `${PROACTIVE_REMINDER_PREFIX}${target.id}-${target.attemptCount}`, segmentId: target.segmentId,
     intent: "proactive_reminder", content: text(content),
   }).id : null;
-  const cooldown = action === "speak" ? instant(at + getProactivePolicy(l).cooldownMinutes * minMs) : target.cooldownUntil;
+  const cooldown = action === "speak" || action === "merged"
+    ? instant(at + getProactivePolicy(l).cooldownMinutes * minMs) : target.cooldownUntil;
   change(l, `UPDATE proactive_items SET status=?,next_fire_at=?,fired_at=?,last_decision=?,last_decision_reason=?,
     delivered_message_id=?,cooldown_until=?,claim_until=NULL,rev=rev+1,updated_at=? WHERE id=? AND rev=?`,
   status, next, action === "speak" ? at : target.firedAt, action, reason, delivered ?? target.deliveredMessageId, cooldown, at, target.id, target.rev);
   audit(l, target, action, reason, at, delivered);
   return getProactiveItem(l, target.id);
 }
-export const settleProactiveSpeak = (l: Ledger, request: Speak) => settle(l, request, "speak", request.content);
+export function settleProactiveSpeak(l: Ledger, request: Speak) {
+  // A crash must not leave a sibling pending after it has already appeared in a combined message.
+  const nowMs = request.nowMs ?? now(l);
+  const target = settle(l, { ...request, nowMs }, "speak", request.content);
+  for (const sibling of request.merged ?? []) {
+    const row = getProactiveItem(l, sibling.id);
+    requireThat(row.segmentId === target.segmentId && row.notifyChannelId === target.notifyChannelId,
+      "只能合并同一话题和通知渠道的提醒");
+    settleProactiveMerged(l, { ...sibling, nowMs });
+  }
+  return target;
+}
 export const settleProactiveSilent = (l: Ledger, request: SettleBase) => settle(l, request, "silent");
 export const settleProactiveReschedule = (l: Ledger, request: Postpone) => settle(l, request, "reschedule", undefined, instant(request.fireAt));
 export const settleProactiveDeferred = (l: Ledger, request: Postpone) => settle(l, request, "deferred", undefined, instant(request.fireAt));

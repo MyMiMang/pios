@@ -28,6 +28,7 @@ import type { RoutinesService } from "./routines.ts";
 import { STAGE_CARD_ID, type StageCardsService } from "./stage-cards.ts";
 import type { createStageSandbox } from "./stage-sandbox.ts";
 import type { VoiceService } from "./voice.ts";
+import type { ProactiveEngine } from "./proactive-engine.ts";
 import type { WorkerWorktreesService } from "./worker-worktree.ts";
 
 export type PiCommandServices = Readonly<{
@@ -41,6 +42,7 @@ export type PiCommandServices = Readonly<{
   prompts: PiPromptsStore;
   approvals: ChatApprovals;
   routines: RoutinesService;
+  proactiveEngine?: Pick<ProactiveEngine, "nudge">;
   voice: VoiceService;
   extChannels: ExtChannelsService;
   vault: AssistantVaultService;
@@ -359,16 +361,24 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
       case "proactive.create": {
         const { kind: _kind, whenText, trigger, ...data } = c;
         if (trigger !== undefined && whenText !== undefined) throw new CompanyError("bad_request", "请只填写一种提醒时间");
-        return store.createProactiveItem({ ...data, trigger: trigger === undefined ? { kind: "once", fireAt: reminderTime(whenText) } : trigger });
+        const item = store.createProactiveItem({ ...data, trigger: trigger === undefined ? { kind: "once", fireAt: reminderTime(whenText) } : trigger });
+        void pi.proactiveEngine?.nudge();
+        return item;
       }
       case "proactive.reschedule": {
         const { kind: _kind, whenText, fireAt, ...data } = c;
         if (fireAt !== undefined && whenText !== undefined) throw new CompanyError("bad_request", "请只填写一种提醒时间");
-        return store.rescheduleProactiveItem({ ...data, fireAt: fireAt === undefined ? reminderTime(whenText) : fireAt });
+        const item = store.rescheduleProactiveItem({ ...data, fireAt: fireAt === undefined ? reminderTime(whenText) : fireAt });
+        void pi.proactiveEngine?.nudge();
+        return item;
       }
       case "proactive.cancel": return store.cancelProactiveItem(c.id, c.expectedRev, c.reason);
       case "proactive.policy.get": return store.getProactivePolicy();
-      case "proactive.policy.set": return store.setProactivePolicy(c.expectedRev, c.patch);
+      case "proactive.policy.set": {
+        const policy = store.setProactivePolicy(c.expectedRev, c.patch);
+        void pi.proactiveEngine?.nudge();
+        return policy;
+      }
       case "proactive.deliveries": { const { kind: _kind, ...filter } = c; return store.listProactiveDeliveries(filter); }
       case "routine.list": return pi.routines.list();
       case "routine.put": return pi.routines.put(c);
