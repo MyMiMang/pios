@@ -11,7 +11,9 @@ mod sidecar;
 mod sidecar_log;
 #[cfg(any(target_os = "windows", test))]
 mod win32_witness;
+mod witness_bridge;
 
+use serde_json::Value;
 use session::Session;
 use tauri::Manager;
 
@@ -25,11 +27,19 @@ fn require_local(window: &tauri::WebviewWindow) -> Result<(), &'static str> {
     Ok(())
 }
 
+fn reject_internal_webview_command(command: &Value) -> Result<(), &'static str> {
+    if command.get("kind").and_then(Value::as_str).is_some_and(|kind| kind.starts_with("internal.")) {
+        return Err("denied");
+    }
+    Ok(())
+}
+
 #[tauri::command]
-async fn company_command(app: tauri::AppHandle, window: tauri::WebviewWindow, command: serde_json::Value)
-    -> Result<serde_json::Value, &'static str>
+async fn company_command(app: tauri::AppHandle, window: tauri::WebviewWindow, command: Value)
+    -> Result<Value, &'static str>
 {
     require_local(&window)?;
+    reject_internal_webview_command(&command)?;
     // Never hold the lifecycle mutex while waiting for a model account to drain:
     // an independent pause or decision request must still be able to enter.
     tauri::async_runtime::spawn_blocking(move || {
@@ -123,4 +133,20 @@ fn main() {
                 app.state::<Session>().shutdown();
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn webview_cannot_forward_internal_commands() {
+        for kind in ["internal.host_witness.bind", "internal.", "internal.future.command"] {
+            assert_eq!(reject_internal_webview_command(&json!({"kind": kind, "port": 41234})), Err("denied"));
+        }
+        for public in [json!({"kind": "runtime.view"}), json!({"kind": 1}), json!({})] {
+            assert_eq!(reject_internal_webview_command(&public), Ok(()));
+        }
+    }
 }

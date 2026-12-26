@@ -1,6 +1,7 @@
 use crate::{
-    protocol::{self, CommandFailure, Bootstrap, Identity},
+    protocol::{self, CommandFailure, Bootstrap, Identity, WITNESS_BIND},
     sidecar_log::{self, Diagnostics, LogTarget},
+    witness_bridge::WitnessBridge,
 };
 use std::{
     env,
@@ -22,6 +23,7 @@ struct OwnedChild {
     child: Child,
     drains: Vec<JoinHandle<()>>,
     stop: sidecar_log::Stop,
+    bridge: Option<WitnessBridge>,
     ready: bool,
 }
 
@@ -41,11 +43,27 @@ impl Sidecar {
         if previous.is_some_and(|old| !identity.replaces(old)) {
             return Err("identity_mismatch");
         }
-        child.child.get_mut().map_err(|_| FAILED)?.as_mut().ok_or(FAILED)?.ready = true;
+        let bridge = child.bind_witness(deadline);
+        if !child.is_alive() { return Err(FAILED); }
+        let owned = child.child.get_mut().map_err(|_| FAILED)?.as_mut().ok_or(FAILED)?;
+        owned.bridge = bridge;
+        owned.ready = true;
         if home.is_none() {
             diagnostics.bind(LogTarget::production(identity.instance_id()));
         }
         Ok((std::sync::Arc::new(child), identity))
+    }
+
+    fn bind_witness(&self, deadline: Instant) -> Option<WitnessBridge> {
+        let bridge = WitnessBridge::start(self.boot.witness_auth().ok()?, deadline).ok()?;
+        let command = serde_json::json!({"kind": WITNESS_BIND, "port": bridge.port()});
+        let reply = self.boot.dispatch_until(&command, || self.is_alive(), Some(deadline));
+        // Any failure (including an older Node's signed bad_request) drops the listener.
+        // Do not retry a bind whose outcome may be ambiguous, or break verified chat.
+        match reply {
+            Ok(ack) if ack["ok"] == true && Instant::now() < deadline => Some(bridge),
+            _ => None,
+        }
     }
 
     #[cfg(test)]
@@ -103,7 +121,7 @@ impl Sidecar {
         remaining(deadline, Duration::from_secs(7))?;
         let mut owned = OwnedChild {
             child: cmd.spawn().map_err(|_| FAILED)?, drains: Vec::new(),
-            stop: sidecar_log::Stop::default(), ready: false,
+            stop: sidecar_log::Stop::default(), bridge: None, ready: false,
         };
         let stdout = owned.child.stdout.take().ok_or(FAILED)?;
         let stderr = owned.child.stderr.take().ok_or(FAILED)?;
@@ -180,6 +198,7 @@ fn read_parent(stdout: impl Read, tx: mpsc::SyncSender<Result<protocol::ParentFr
 
 impl Drop for OwnedChild {
     fn drop(&mut self) {
+        drop(self.bridge.take());
         // Keep drains running as EOF releases the ledger and managed processes.
         drop(self.child.stdin.take());
         let deadline = Instant::now() + Duration::from_secs(if self.ready { 25 } else { 0 });
@@ -199,7 +218,7 @@ impl Drop for OwnedChild {
 
 #[cfg(test)]
 pub(super) mod tests {
-    use super::Sidecar;
+    use super::{Diagnostics, Instant, Sidecar};
     use ring::rand::{SecureRandom, SystemRandom};
     use serde_json::{json, Value};
     use std::{
@@ -277,6 +296,31 @@ pub(super) mod tests {
             .expect("signed response");
         assert_eq!(reply["ok"], true, "command failed: {}", reply["code"]);
         reply["value"].clone()
+    }
+
+    #[test]
+    fn staged_node_witness_bind_preserves_verified_chat_and_follows_sidecar_drop() {
+        use std::{net::{Ipv4Addr, TcpListener, TcpStream}, time::Duration};
+
+        let home = TestHome::new();
+        let runtime = Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime");
+        let (sidecar, _) = Sidecar::start_at(&runtime, Some(home.path()), &Diagnostics::disabled(),
+            Instant::now() + Duration::from_secs(10), None).expect("verified startup");
+        let port = sidecar.child.lock().unwrap().as_ref().unwrap().bridge.as_ref().map(|bridge| bridge.port());
+        assert_eq!(sidecar.command(&json!({"kind":"runtime.view"})).ok().unwrap()["ok"], true);
+        let (bind_port, expected) = if let Some(port) = port {
+            assert!(TcpStream::connect((Ipv4Addr::LOCALHOST, port)).is_ok());
+            (port, "conflict")
+        } else {
+            // Old staged Node rejects the command itself, not the startup or chat session.
+            let reserved = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            (reserved.local_addr().unwrap().port(), "bad_request")
+        };
+        let reply = sidecar.command(&json!({"kind":super::WITNESS_BIND,"port":bind_port})).ok().unwrap();
+        assert_eq!(reply["ok"], false);
+        assert_eq!(reply["code"], expected);
+        drop(sidecar);
+        if let Some(port) = port { assert!(TcpStream::connect((Ipv4Addr::LOCALHOST, port)).is_err()); }
     }
 
     #[test]
