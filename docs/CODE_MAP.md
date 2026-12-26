@@ -2,7 +2,7 @@
 
 | 校验字段 | 值 |
 | --- | --- |
-| `lastVerifiedCommit` | `059e1bf`（已核对后端 `1fd8643` 与前端 `059e1bf` 合入后的源码树） |
+| `lastVerifiedCommit` | `10a152e`（已核对前台主动引擎 Wave 1 `907aa4b`、Wave 2A `bf12b92` 与 Wave 2B `10a152e` 合入后的源码树） |
 | `lastVerifiedDate` | `2026-12-26` |
 | 维护责任人 | PiOS 架构总管／对应波次组长；专员按图定位并报告失效 |
 
@@ -47,6 +47,7 @@
 | --- | --- | --- | --- |
 | 主对话与小组顶部单行“正在干的活”摘要 | `apps/console/src/components/ActiveWorkSummaryBar.tsx`、`apps/console/src/components/ChatView.tsx`、`apps/console/src/components/DepartmentMissionBanner.tsx`、`apps/console/src/styles/active-work-summary.css` | `apps/console/src/api/work-tray-format.ts`、`apps/console/src/components/OrcaTopBar.tsx`、`apps/console/src/App.tsx`；无活跃任务时零占位（`0px`），多条任务默认单行可展开、动作不在多处重复 | `test/console-top-summary-and-compact-receipt.test.ts`、`test/console-orca-workbench-and-settings.test.ts`、`test/console-role-worklog-and-live-progress.test.ts` |
 | 对话流的紧凑结项回执与去重复 | `apps/console/src/components/ChatMessageList.tsx`、`apps/console/src/components/ChatCards.tsx`、`apps/console/src/api/completion-receipt-format.ts` | `apps/console/src/api/agent-chat-merge.ts`、`apps/console/src/styles/phase2.css`；四要素紧凑回执默认折叠核验原文，移除消息流重复大号项目状态卡，保留审批/未核实卡，历史与操控归右侧现场 | `test/console-top-summary-and-compact-receipt.test.ts`、`test/console-mission-completion-receipt.test.ts`、`test/console-stale-cards-and-retry-errors.test.ts` |
+| 前台主动提醒、事件跟进、防打扰与记忆防误抓 | `apps/desktop/proactive-engine.ts`、`apps/desktop/proactive-nlp.ts`、`apps/desktop/proactive-tools.ts`、`packages/company/src/proactive.ts`、`apps/console/src/components/ProactiveRemindersSection.tsx` | `packages/contracts/src/proactive.ts`、`packages/company/src/schema-v14.ts`、`apps/desktop/auto-memory.ts`、`apps/desktop/host.ts`、`apps/console/src/state/useProactiveActions.ts`、`apps/console/src/components/ChatMessageList.tsx`、`apps/console/src/styles/proactive.css`；触发前零模型调用、不写入长期记忆 | `test/proactive-ledger-and-nlp.test.ts`、`test/proactive-engine.test.ts`、`test/console-proactive.test.ts` |
 | 右侧工作台、现场、历史与操控 | `apps/console/src/components/OrcaInspector.tsx`、`apps/console/src/components/StageSceneTab.tsx` | `apps/console/src/components/OrcaStageBar.tsx`、`apps/console/src/components/ClosedCardsHistoryDisclosure.tsx`、`apps/console/src/components/StagePanel.tsx` | `test/console-unified-three-column-stage.test.ts` |
 | 同岗 CLI 并行、续聊或交棒 | `apps/desktop/orchestrator.ts`、`apps/desktop/prompt-layout.ts` | `packages/runtime/src/cli-session-pool.ts`、`packages/runtime/src/session.ts`、`apps/desktop/context-handoff.ts` | `test/same-role-parallel-and-cache-key.test.ts`、`test/phase2c-cli-session-reuse.test.ts`、`test/context-handoff.test.ts` |
 | 直连请求前缀缓存和回放界限 | `apps/desktop/prompt-layout.ts`、`packages/runtime/src/api-request.ts` | `packages/pi-adapter/src/dialog-prefix.ts`（对话回放与项目路由域不是一件事） | `test/same-role-parallel-and-cache-key.test.ts`、`test/phase2b-prompt-cache-and-efficiency.test.ts` |
@@ -66,6 +67,7 @@
 | `packages/contracts/src/work.ts`、`packages/contracts/src/organization.ts`、`packages/contracts/src/views.ts` | 项目、岗位、任务、尝试与视图类型；类型不是业务状态实现。 |
 | `packages/contracts/src/runtime.ts`、`packages/contracts/src/context-budget.ts` | 通道、路由、上下文预算等共享字段。 |
 | `packages/contracts/src/tools.ts`、`packages/contracts/src/permissions.ts`、`packages/contracts/src/stage-cards.ts` | 工具、权限、工作台卡片形状；工具说明不能代替授权。 |
+| `packages/contracts/src/proactive.ts` | 主动提醒触发器、状态、决策、策略、命令与 `proactive-reminder-` / `proactive-ack-` 前缀只读契约。 |
 
 ### `@pios/company`：项目与任务状态追踪
 
@@ -78,6 +80,7 @@
 | 成品、验收和完成事实 | `packages/company/src/artifacts.ts`、`packages/company/src/reviews.ts`、`packages/company/src/completion-receipt.ts` | 成品、评审与完成判定分别验证；回执与项目绑定且可恢复。 |
 | 审批、待办与投影 | `packages/company/src/approvals.ts`、`packages/company/src/owner-supervision.ts`、`packages/company/src/views.ts` | 审批绑定动作和版本；右侧操控读投影而不越过账本。 |
 | 工作邮箱式收件与记忆 | `packages/company/src/inbox.ts`、`packages/company/src/memory.ts`、`packages/company/src/department-memory.ts` | 对话收件与语义记忆分开；记忆生命周期不作为会话状态。 |
+| 主动提醒账本与投递 | `packages/company/src/schema-v14.ts`、`packages/company/src/proactive.ts` | v14 增量迁移不可改旧校验和；事务认领防重、去重唯一索引、原话题免切投递与不可变投递审计。 |
 
 ### `@pios/runtime` 与 `@pios/pi-adapter`：三类身份不混用
 
@@ -119,6 +122,7 @@
 | 交棒、自愈与巡检 | `apps/desktop/context-handoff.ts`、`apps/desktop/self-heal.ts`、`apps/desktop/mission-patrol.ts` | 复用已明确核查的成品或 WIP，不重放未核实的副作用。 |
 | 结项回执与验收事实 | `apps/desktop/mission-completion-receipt.ts`、`apps/desktop/mission-delivery-facts.ts` | 账本完成事实 → 幂等回执 → 消息流；不能用缺失/失败的换装记录冒充成功。 |
 | 右侧结构化卡片与离线原型 | `apps/desktop/stage-cards.ts`、`apps/desktop/stage-sandbox.ts` | 结构化事件进工作台；原型离线、无外链和宿主访问。 |
+| 前台主动提醒与记忆排除 | `apps/desktop/proactive-engine.ts`、`apps/desktop/proactive-nlp.ts`、`apps/desktop/proactive-tools.ts`、`apps/desktop/auto-memory.ts` | 确定性骨架零 token 等候，到点/事件/条件命中后经单次轻量思考决定说/静默/改期，开机补发不漏不重；`isReminderUtterance` 拦截提醒误写长期记忆。 |
 
 关键回归入口：`test/orchestration-takeover-and-queue.test.ts`（队列和代次），
 `test/self-heal-orchestrator-e2e.test.ts`（真实编排链路、假模型、Git 依赖），
@@ -136,6 +140,7 @@
 | 工作台布局、待办与现场 | `apps/console/src/components/OrcaInspector.tsx`、`apps/console/src/components/OwnerPendingPanel.tsx`、`apps/console/src/components/StageSceneTab.tsx` | 审批、待处理信息与完成历史渐进披露；核对每个入口实际挂载位置。 |
 | 工作台标签、卡片状态 | `apps/console/src/components/OrcaStageBar.tsx`、`apps/console/src/api/stage-tabs.ts`、`apps/console/src/state/useStageCards.ts` | 固定入口与新开的工作台视图分开；订阅投影不代替持久状态。 |
 | 风格与布局 | `apps/console/src/styles/tokens.css`、`apps/console/src/styles/orca-shell.css`、`apps/console/src/styles/orca-stage.css`、`apps/console/src/styles/stage-panel.css`、`apps/console/src/styles/active-work-summary.css` | 设计规范见 `docs/DESIGN_LANGUAGE.md`：单层容器、零布局重排动画、主包预算和渐进披露。 |
+| 主动提醒管理与聊天标识 | `apps/console/src/components/ProactiveRemindersSection.tsx`、`apps/console/src/state/useProactiveActions.ts`、`apps/console/src/styles/proactive.css` | 挂在设置通用面板（维持 6 个一级入口），支持新建、改期、取消、静默时段/频控与投递记录；聊天时间线对提醒消息显式标明提醒来源。 |
 
 验收不要只截一张静态图：分别验证进行中、完成/取消/失败、恢复和历史打开，覆盖回执去重与审批仍可操作。
 已有回归见 `test/console-phase4-sync-and-workbench.test.ts`、`test/console-supervision-workspace-ux.test.ts`；回执与三栏专测见速查表。
