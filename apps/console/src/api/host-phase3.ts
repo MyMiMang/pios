@@ -67,6 +67,69 @@ export function createHostPhase3(deps: {
       return callBusiness({ kind: "voice.transcribe", audioBase64, mediaType }, "general");
     },
 
+    async voiceModeStart(input) {
+      return callBusiness(
+        { kind: "voice.mode.start", segmentId: input.segmentId, stt: input.stt, send: input.send },
+        "general",
+      );
+    },
+    async voiceModeKeepalive(scope) {
+      return callBusiness(
+        { kind: "voice.mode.keepalive", modeId: scope.modeId, generation: scope.generation },
+        "general",
+      );
+    },
+    async voiceModeCapture(input) {
+      return callBusiness(
+        {
+          kind: "voice.mode.capture",
+          modeId: input.modeId,
+          generation: input.generation,
+          phase: input.phase,
+          utteranceId: input.utteranceId,
+        },
+        "general",
+      );
+    },
+    async voiceModeTranscribe(input) {
+      return callBusiness(
+        {
+          kind: "voice.mode.transcribe",
+          modeId: input.modeId,
+          generation: input.generation,
+          utteranceId: input.utteranceId,
+          purpose: input.purpose,
+          audioBase64: input.audioBase64,
+          mediaType: input.mediaType,
+        },
+        "general",
+      );
+    },
+    async voiceModeSubmit(input) {
+      return callBusiness(
+        {
+          kind: "voice.mode.submit",
+          modeId: input.modeId,
+          generation: input.generation,
+          utteranceId: input.utteranceId,
+          text: input.text,
+        },
+        "general",
+      );
+    },
+    async voiceModeStop(input) {
+      return callBusiness(
+        { kind: "voice.mode.stop", modeId: input.modeId, generation: input.generation, why: input.why },
+        "general",
+      );
+    },
+    async voiceModeStatus(scope) {
+      return callBusiness(
+        { kind: "voice.mode.status", modeId: scope.modeId, generation: scope.generation },
+        "general",
+      );
+    },
+
     async listExtChannels() {
       return callBusiness({ kind: "ext.channels.list" }, "general");
     },

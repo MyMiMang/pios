@@ -1,4 +1,26 @@
+import type { VoiceLocalLocale, VoiceModeScope } from "@pios/contracts";
+
 type TauriInvokeFn = (command: string, args?: Readonly<Record<string, unknown>>) => Promise<unknown>;
+
+export interface VoiceLocalProbeReply {
+  readonly available: boolean;
+  readonly reason: string | null;
+}
+
+export interface VoiceLocalCaptureReply {
+  readonly captureId: string;
+}
+
+export interface VoiceLocalPushReply {
+  readonly ackedSeq: number;
+  readonly partial: string | null;
+  readonly final: string | null;
+  readonly done: boolean;
+}
+
+export interface VoiceLocalAck {
+  readonly ok: true;
+}
 
 interface BridgeLinkElement {
   href: string;
@@ -185,3 +207,84 @@ export async function saveBase64File(
     return { saved: false, cancelled: false };
   }
 }
+
+function asRecord(raw: unknown): Record<string, unknown> | null {
+  return raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : null;
+}
+
+function makeScopeArg(scope: VoiceModeScope): { readonly modeId: string; readonly generation: number } {
+  return { modeId: scope.modeId, generation: scope.generation };
+}
+
+export async function voiceLocalProbe(
+  scope: VoiceModeScope,
+  locale: VoiceLocalLocale,
+): Promise<VoiceLocalProbeReply> {
+  const invoke = getTauriInvoke();
+  if (!invoke) return { available: false, reason: "unavailable" };
+  try {
+    const raw = await invoke("voice_local_probe", { scope: makeScopeArg(scope), locale });
+    const rec = asRecord(raw);
+    if (!rec || typeof rec.available !== "boolean") return { available: false, reason: "unavailable" };
+    return {
+      available: rec.available,
+      reason: typeof rec.reason === "string" ? rec.reason : null,
+    };
+  } catch (err) {
+    const reason = typeof err === "string" ? err : err instanceof Error && err.message ? err.message : "unavailable";
+    return { available: false, reason };
+  }
+}
+
+export async function voiceLocalBegin(
+  scope: VoiceModeScope,
+  locale: VoiceLocalLocale,
+): Promise<VoiceLocalCaptureReply> {
+  const invoke = getTauriInvoke();
+  if (!invoke) throw new Error("unavailable");
+  const raw = await invoke("voice_local_begin", { scope: makeScopeArg(scope), locale });
+  const rec = asRecord(raw);
+  if (!rec || typeof rec.captureId !== "string" || !rec.captureId) throw new Error("stt_failed");
+  return { captureId: rec.captureId };
+}
+
+export async function voiceLocalPush(input: {
+  readonly scope: VoiceModeScope;
+  readonly captureId: string;
+  readonly seq: number;
+  readonly pcmBase64: string;
+  readonly finalize: boolean;
+}): Promise<VoiceLocalPushReply> {
+  const invoke = getTauriInvoke();
+  if (!invoke) throw new Error("unavailable");
+  const raw = await invoke("voice_local_push", {
+    scope: makeScopeArg(input.scope),
+    captureId: input.captureId,
+    seq: input.seq,
+    pcmBase64: input.pcmBase64,
+    finalize: input.finalize,
+  });
+  const rec = asRecord(raw);
+  if (!rec || typeof rec.ackedSeq !== "number" || typeof rec.done !== "boolean") {
+    throw new Error("stt_failed");
+  }
+  return {
+    ackedSeq: rec.ackedSeq,
+    partial: typeof rec.partial === "string" ? rec.partial : null,
+    final: typeof rec.final === "string" ? rec.final : null,
+    done: rec.done,
+  };
+}
+
+export async function voiceLocalEnd(
+  scope: VoiceModeScope,
+  captureId: string,
+): Promise<VoiceLocalAck> {
+  const invoke = getTauriInvoke();
+  if (!invoke) return { ok: true };
+  const raw = await invoke("voice_local_end", { scope: makeScopeArg(scope), captureId });
+  const rec = asRecord(raw);
+  if (!rec || rec.ok !== true) throw new Error("invalid_capture");
+  return { ok: true };
+}
+

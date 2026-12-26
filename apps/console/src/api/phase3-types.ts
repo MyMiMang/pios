@@ -2,8 +2,9 @@ import type {
   AssistantVaultEntryInput, AssistantVaultEntryView, EvolutionEffectView, EvolutionReflectResult,
   ExtChannelInput, ExtChannelSendResult, ExtChannelView, ProactiveCreateInput, ProactiveDeliveryView,
   ProactiveItemView, ProactiveListFilter, ProactivePolicyPatch, ProactivePolicyView,
-  ProactiveRescheduleInput, RoutineInput, RoutineRunResult, RoutineView, VoiceConfigPatch,
-  VoiceConfigView, VoiceSpeakResult, VoiceTranscribeResult,
+  ProactiveRescheduleInput, RoutineInput, RoutineRunResult, RoutineView, SegmentId, VoiceConfigPatch,
+  VoiceConfigView, VoiceModeCapturePhase, VoiceModeReplies, VoiceModeScope, VoiceModeSend,
+  VoiceModeStopWhy, VoiceModeStt, VoiceSpeakResult, VoiceTranscribeResult,
 } from "@pios/contracts";
 import type { ConsoleProjection } from "./types.ts";
 
@@ -25,6 +26,31 @@ export interface Phase3Transport {
   speakVoice(text: string): Promise<VoiceSpeakResult>;
   stopVoice(): Promise<Readonly<{ stopped: boolean }>>;
   transcribeVoice(audioBase64: string, mediaType: string): Promise<VoiceTranscribeResult>;
+
+  voiceModeStart?(input: {
+    readonly segmentId: SegmentId;
+    readonly stt: VoiceModeStt;
+    readonly send: VoiceModeSend;
+  }): Promise<VoiceModeReplies["voice.mode.start"]>;
+  voiceModeKeepalive?(scope: VoiceModeScope): Promise<VoiceModeReplies["voice.mode.keepalive"]>;
+  voiceModeCapture?(
+    input: VoiceModeScope & { readonly phase: VoiceModeCapturePhase; readonly utteranceId: string | null },
+  ): Promise<VoiceModeReplies["voice.mode.capture"]>;
+  voiceModeTranscribe?(
+    input: VoiceModeScope & {
+      readonly utteranceId: string;
+      readonly purpose: "command" | "stop_only";
+      readonly audioBase64: string;
+      readonly mediaType: string;
+    },
+  ): Promise<VoiceModeReplies["voice.mode.transcribe"]>;
+  voiceModeSubmit?(
+    input: VoiceModeScope & { readonly utteranceId: string; readonly text: string },
+  ): Promise<VoiceModeReplies["voice.mode.submit"]>;
+  voiceModeStop?(
+    input: VoiceModeScope & { readonly why: VoiceModeStopWhy },
+  ): Promise<VoiceModeReplies["voice.mode.stop"]>;
+  voiceModeStatus?(scope: VoiceModeScope): Promise<VoiceModeReplies["voice.mode.status"]>;
 
   listExtChannels(): Promise<readonly ExtChannelView[]>;
   putExtChannel(channel: ExtChannelInput): Promise<ExtChannelView>;
