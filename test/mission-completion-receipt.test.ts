@@ -9,9 +9,10 @@ import { PRODUCT_MANIFEST, type InboxMessage, type Mission, type MissionInput, t
 import { createPiSessionStore, createPiWorkspaceConfig } from "@pios/pi-adapter";
 import { chatHistoryKey } from "../apps/desktop/context-memory.ts";
 import { emitMissionCompletionReceipt, isMissionCompletionReceipt } from "../apps/desktop/mission-completion-receipt.ts";
-import { collectMissionDeliveryFacts } from "../apps/desktop/mission-delivery-facts.ts";
+import { collectMissionDeliveryFacts, formatMissionCompletionReceipt } from "../apps/desktop/mission-delivery-facts.ts";
 import { createMissionWorkspaces } from "../apps/desktop/mission-workspaces.ts";
-import { createCompanyOrchestrator } from "../apps/desktop/orchestrator.ts";
+import { createCompanyOrchestrator, type PiOrchestratorServices } from "../apps/desktop/orchestrator.ts";
+import { createRepoQueue } from "../apps/desktop/repo-queue.ts";
 import { brief, file, first, formation, harness, instruction, profile, rejects, start } from "./company-support.ts";
 import { api, array, callTool, chatReply, configure, environment, obj, selection, server } from "./runtime-support.ts";
 import { currentProviderTurn, parseProviderPrompt } from "./scenario.ts";
@@ -78,14 +79,14 @@ async function rig(t: TestContext, handler: Parameters<typeof server>[1]) {
   let close: (() => Promise<void>) | undefined;
   t.after(async () => { await close?.(); });
   const { store, writer, runtime, f } = environment(t);
-  const mock = await server(t, handler);
+  const mock = await server(t, handler, { handleReceipt: true });
   const pick = selection();
   await configure(runtime, api(mock.url));
   store.initializeCompany({ executive: profile("值班前台", pick), allowedModels: [pick] });
   const sessions = createPiSessionStore(writer);
   const workspace = createPiWorkspaceConfig(writer), workspaces = createMissionWorkspaces(writer.root, workspace);
-  const launch = () => {
-    const host = createCompanyOrchestrator(store, runtime, [], undefined, undefined, undefined, { sessions, missionWorkspaces: workspaces });
+  const launch = (options: Pick<PiOrchestratorServices, "repoQueue"> = {}) => {
+    const host = createCompanyOrchestrator(store, runtime, [], undefined, undefined, undefined, { sessions, missionWorkspaces: workspaces, ...options });
     close = host.close;
     return host;
   };
@@ -104,7 +105,12 @@ for (const mode of ["fresh", "missing", "stale", "required", "non-git", "relay-f
         assert.equal((Array.isArray(body.tools) ? body.tools : []).length, 0);
         if (key) assert(payload.request.includes(key));
         if (path) assert(payload.request.includes(path));
-        return chatReply(res, mode === "relay-fails" ? "" : "老板，已经把验收和实际交付情况告诉你了。");
+        if (mode === "relay-fails") {
+          res.writeHead(400, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: { message: "fixture rejects relay" } }));
+          return;
+        }
+        return chatReply(res, "老板，已经把验收和实际交付情况告诉你了。");
       }
       if (!result) {
         const current = first(h.store.getMissionTree(mission.id).runs.filter(run => run.state === "running"));
@@ -152,10 +158,11 @@ for (const mode of ["fresh", "missing", "stale", "required", "non-git", "relay-f
     assert.match(row.content, /总控验收交付[\s\S]+结论：.+《核对结果》/);
     if (key) assert(row.content.includes(key));
     if (path) assert(row.content.includes(path));
-    if (mode === "fresh") assert.match(row.content, /已推送至 origin\/main[\s\S]+构建时间：\d{4}-\d\d-\d\d \d\d:\d\d:\d\d[\s\S]+无缺失项/);
+    if (mode === "fresh") assert.match(row.content, /已推送至 origin\/main[\s\S]+构建时间：\d{4}-\d\d-\d\d \d\d:\d\d:\d\d[\s\S]+无缺失项[\s\S]+无需你操作，新离线包已就绪/);
     else if (mode === "stale") assert.match(row.content, /只找到旧包：[\s\S]+重新打本次离线包/);
     else if (outside) assert.match(row.content, /非代码仓库项目（不涉及推送 origin\/main 与离线打包）/);
     else assert.match(row.content, /本地领先 1 个提交[\s\S]+没有找到可核对的离线包[\s\S]+打出本次离线包/);
+    if (mode === "missing" || mode === "stale") assert.match(row.content, /如需补推主分支或补打离线包请告知，暂不需要则无需你操作/);
     assert.equal(reminders, mode === "required" ? 1 : 0);
     assert.equal(relay, 1);
     const relayed = store.getMessageResult(row.id);
@@ -221,6 +228,45 @@ test("恢复只补发新项目，临时来源跳过，大脑/组长直聊回原�
   assert.equal(receipts(store, pending.source).length, 2);
 });
 
+test("回执写入失败不阻断结项与同仓释放，下次启动补发一次", async t => {
+  let missionId: Mission["id"], relayed = 0;
+  const h = await rig(t, (body, res) => {
+    const { payload } = parseProviderPrompt(currentProviderTurn(body).text);
+    if (typeof payload.request === "string" && payload.request.startsWith("【项目结项回执】")) {
+      relayed++;
+      return chatReply(res, "已转达结项。");
+    }
+    const run = first(h.store.getMissionTree(missionId).runs.filter(item => item.state === "running"));
+    return callTool(res, "mission.complete", { result: verified(h.store, run, "完成验真").id });
+  });
+  const { store } = h;
+  const { root, source } = open(store, brief("回执暂不可写", []));
+  missionId = root.id;
+  const db = new DatabaseSync(join(h.writer.root, PRODUCT_MANIFEST.dbFileName));
+  t.after(() => db.close());
+  db.exec(`CREATE TRIGGER receipt_test_abort BEFORE INSERT ON inbox_messages
+    WHEN NEW.client_id LIKE 'mission-receipt-%' BEGIN SELECT RAISE(ABORT,'fixture rejects receipt'); END`);
+  const released: Mission["id"][] = [];
+  const repoQueue = createRepoQueue(h.writer.root, store, h.workspaces, () => {});
+  store.queueRun({ kind: "mission", missionId, expectedEpoch: root.epoch, expectedRev: root.rev });
+  const host = h.launch({ repoQueue: { ...repoQueue, onMissionReleased(id) { released.push(id); repoQueue.onMissionReleased(id); } } });
+  await host.whenIdle();
+  assert.equal(store.getMission(missionId).controlState, "completed");
+  assert.deepEqual(released, [missionId]);
+  assert.deepEqual(receipts(store, source), []);
+  assert.deepEqual(store.pendingMissionCompletionReceipts(), [missionId]);
+  await host.close();
+  const stillFailing = h.launch();
+  await stillFailing.whenIdle();
+  assert.deepEqual(store.pendingMissionCompletionReceipts(), [missionId]);
+  await stillFailing.close();
+  db.exec("DROP TRIGGER receipt_test_abort");
+  await h.launch().whenIdle();
+  assert.equal(receipts(store, source).length, 1);
+  assert.equal(relayed, 1);
+  assert.deepEqual(store.pendingMissionCompletionReceipts(), []);
+});
+
 test("取消、暂停、失败、延后复核不会出回执，外部不能伪造回执编号", t => {
   const { store } = harness(t);
   const cancelled = open(store, brief("取消", []));
@@ -257,7 +303,7 @@ test("部门工作目录回退，验证报告包路径、代码提交时间和�
   h.workspace.set(repo.root);
   h.workspaces.bindForDepartment(task.departmentId, "验真组", repo.root, false);
   const run = start(store, root, task);
-  const path = join(repo.root, "packages-out", "带空格的 安装包.dmg");
+  const path = join(repo.root, "packages-out", "带两个空格的  安装包.dmg");
   mkdirSync(dirname(path));
   writeFileSync(path, "fixture-package");
   const artifact = verified(store, run, `离线包在 \`${path}\``);
@@ -271,4 +317,7 @@ test("部门工作目录回退，验证报告包路径、代码提交时间和�
   assert.equal(facts.bundle.status, "fresh");
   assert.equal(facts.pushedToOriginMain, false);
   assert.equal(facts.git?.dirtyFilesCount, 1);
+  const { content } = formatMissionCompletionReceipt({ title: root.title, goal: root.goal, artifactTitle: artifact.title,
+    conclusion: "已核对", completionPath: "head" }, facts);
+  assert(content.includes(path));
 });

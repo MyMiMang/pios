@@ -73,6 +73,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
   const { repoQueue, worktrees } = piServices;
   const progress = (id: MissionId) => publishMissionProgress(store, id, events.workProgress, worktrees);
   const enqueueReceipt = (id: RunId) => { queue.add(id); wake(); };
+  const warnReceipt = () => process.emitWarning("结项回执未能发出，未入账的回执将在下次启动时重试。");
   const released = (id: MissionId) => { if (!closing) repoQueue?.onMissionReleased(id); };
   const selfHeal = createOrchestratorSelfHeal(store, scheduleRoot, worktrees, piServices.selfHeal);
   const patrol = createMissionPatrol(store, scheduleRoot, selfHeal, repoQueue, {
@@ -344,7 +345,8 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
               if ((decision.type === "complete" || decision.type === "complete_direct") && r.missionId &&
                 store.getMission(r.missionId).controlState === "completed") {
                 const missionId = r.missionId;
-                emitMissionCompletionReceipt(store, missionId, enqueueReceipt, piServices.missionWorkspaces);
+                try { emitMissionCompletionReceipt(store, missionId, enqueueReceipt, piServices.missionWorkspaces); }
+                catch { warnReceipt(); }
                 released(missionId);
                 deferMemory(() => closing, () => captureMissionMemory(store, missionId, decision.result, result.text, invalidate));
               }
@@ -530,7 +532,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     await whenIdle();
   }
 
-  recoverPendingCompletionReceipts(store, enqueueReceipt, piServices.missionWorkspaces, error => { fault ??= error; });
+  recoverPendingCompletionReceipts(store, enqueueReceipt, piServices.missionWorkspaces, warnReceipt);
   repoQueue?.reconcile();
   runControl.recover();
   const recovered = store.schedulingWork();

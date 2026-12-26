@@ -113,6 +113,7 @@ function reportedPaths(text: string) {
 }
 
 function probeBundle(path: string, canonical: boolean) {
+  if (/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/u.test(path)) return null;
   const info = safeStat(path);
   if (!info) return null;
   if (/\.app$/i.test(path)) {
@@ -195,15 +196,18 @@ export function formatMissionCompletionReceipt(details: { title: string; goal: s
     : facts.gitUnavailable ? "工作目录或 Git 状态未能核对，不能确认是否已推送至 origin/main。"
       : "非代码仓库项目（不涉及推送 origin/main 与离线打包）。";
   const bundleNote = bundle.status === "fresh" || bundle.status === "stale"
-    ? `${bundle.status === "stale" ? "只找到旧包：" : "找到本次离线包："}${line(bundle.path, 4096)}（构建时间：${localTime(bundle.builtAt)}，本机时间）。`
+    ? `${bundle.status === "stale" ? "只找到旧包：" : "找到本次离线包："}${bundle.path}（构建时间：${localTime(bundle.builtAt)}，本机时间）。`
     : bundle.status === "missing" ? "没有找到可核对的离线包。" : "本单不涉及离线打包。";
   const needsOwnerAction = facts.requiredMissingItems.length > 0;
+  const ownerAction = needsOwnerAction ? "不用你亲自补；如需按立项要求继续交付，请确认何时安排补齐上面的缺项。"
+    : facts.missingItems.length ? "如需补推主分支或补打离线包请告知，暂不需要则无需你操作。"
+    : bundle.status === "fresh" ? "无需你操作，新离线包已就绪，可按上述路径换装。" : "无需你操作。";
   const conclusion = line(details.conclusion.split(/\r?\n/u).find(value => /[\p{L}\p{N}]/u.test(value)) ?? "", 280);
   return { needsOwnerAction, content: [
     `【项目结项回执】${line(details.title, 240)}（${details.completionPath === "head" ? "小组直接交付" : "总控验收交付"}）`,
     `结论：${line(details.goal, 220)}；已验收并交付《${line(details.artifactTitle, 240)}》。${conclusion ? `验收说明：${conclusion}` : ""}`,
     `代码与推送：${code}`, `离线包：${bundleNote}`,
     `还差什么：${facts.missingItems.length ? `\n${facts.missingItems.map(item => `- ${item}`).join("\n")}` : "无缺失项"}`,
-    `是否需要你操作：${needsOwnerAction ? "不用你亲自补；如需按立项要求继续交付，请确认何时安排补齐上面的缺项。" : "无需你操作。"}`,
+    `是否需要你操作：${ownerAction}`,
   ].join("\n") };
 }
