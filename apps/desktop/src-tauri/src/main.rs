@@ -9,6 +9,7 @@ mod protocol;
 mod session;
 mod sidecar;
 mod sidecar_log;
+mod voice_local;
 #[cfg(any(target_os = "windows", test))]
 mod win32_witness;
 mod witness_bridge;
@@ -40,10 +41,22 @@ async fn company_command(app: tauri::AppHandle, window: tauri::WebviewWindow, co
 {
     require_local(&window)?;
     reject_internal_webview_command(&command)?;
-    // Never hold the lifecycle mutex while waiting for a model account to drain:
-    // an independent pause or decision request must still be able to enter.
+    let voice = command["kind"].as_str().is_some_and(protocol::is_voice_mode);
+    let ticket = if voice {
+        let ticket = app.state::<Session>().voice_ingress(window.label(), &command)?;
+        if ticket.is_some() && !window.is_focused().unwrap_or(false) { return Err("invalid_scope"); }
+        ticket
+    } else { None };
+    // Never hold the lifecycle mutex while waiting for model/sidecar I/O.
     tauri::async_runtime::spawn_blocking(move || {
-        app.state::<Session>().command(command)
+        let session = app.state::<Session>();
+        if voice {
+            session.voice_command(window.label(), command, ticket, || {
+                require_local(&window).is_ok() && window.is_focused().unwrap_or(false)
+            })
+        } else {
+            session.command(command)
+        }
     })
     .await.map_err(|_| "unavailable")?
 }
@@ -121,9 +134,17 @@ async fn save_base64_file(window: tauri::WebviewWindow, default_name: String, ba
 fn main() {
     tauri::Builder::default()
         .manage(Session::default())
+        .on_window_event(|window, event| {
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Focused(false)
+                | tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed) {
+                window.state::<Session>().invalidate_voice_window();
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             verify_sidecar, company_command, host_macos_permissions, open_macos_privacy_pane,
             host_witness_snapshot,
+            voice_local::voice_local_probe, voice_local::voice_local_begin,
+            voice_local::voice_local_push, voice_local::voice_local_end,
             open_external_url, pick_directory, save_base64_file
         ])
         .build(tauri::generate_context!())

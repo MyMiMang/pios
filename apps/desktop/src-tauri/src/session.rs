@@ -1,4 +1,4 @@
-use crate::{protocol::Identity, sidecar::Sidecar, sidecar_log::Diagnostics};
+use crate::{protocol::Identity, sidecar::Sidecar, sidecar_log::Diagnostics, voice_local::{Mirror, StartTicket}};
 use serde_json::Value;
 use std::{
     path::{Path, PathBuf},
@@ -15,7 +15,10 @@ const POLL: Duration = Duration::from_millis(100);
 type Result<T> = std::result::Result<T, &'static str>;
 
 #[derive(Default)]
-pub struct Session(Mutex<Lifecycle>);
+pub struct Session {
+    lifecycle: Mutex<Lifecycle>,
+    voice: Arc<Mutex<Mirror>>,
+}
 
 #[derive(Default)]
 enum Lifecycle {
@@ -33,6 +36,7 @@ struct Supervisor {
 struct Shared {
     state: Mutex<State>,
     changed: Condvar,
+    voice: Arc<Mutex<Mirror>>,
 }
 
 struct State {
@@ -43,50 +47,130 @@ struct State {
 enum Slot {
     Starting,
     Recovering,
-    Online(Arc<Sidecar>),
+    Online(Arc<Sidecar>, String),
     Failed(&'static str),
 }
 
 impl Session {
     pub fn command(&self, command: Value) -> Result<Value> {
         let (shared, worker) = {
-            let owner = self.0.lock().map_err(|_| UNAVAILABLE)?;
+            let owner = self.lifecycle.lock().map_err(|_| UNAVAILABLE)?;
             let Lifecycle::Running(owner) = &*owner else { return Err(UNAVAILABLE); };
             (Arc::clone(&owner.shared), owner.worker.thread().clone())
         };
         let deadline = Instant::now() + WINDOW;
-        let first = shared.command_target(deadline)?;
+        let (first, boot_id) = shared.command_target(deadline)?;
         match first.command(&command) {
             Ok(value) => Ok(value),
-            Err(failure) if failure.unsent && !first.is_alive() => {
+            Err(failure) => {
+                self.invalidate_voice_transport(&boot_id, failure.code);
+                if !failure.unsent || first.is_alive() { return Err(failure.code); }
                 worker.unpark();
-                let replacement = shared.replacement(&first, deadline)?;
-                replacement.command(&command).map_err(|err| err.code)
+                let (replacement, boot_id) = shared.replacement(&first, deadline)?;
+                replacement.command(&command).map_err(|err| {
+                    self.invalidate_voice_transport(&boot_id, err.code);
+                    err.code
+                })
             }
-            Err(failure) => Err(failure.code),
+        }
+    }
+
+    pub fn invalidate_voice_window(&self) {
+        if let Ok(mut voice) = self.voice.lock() { voice.invalidate(); }
+    }
+
+    pub fn with_voice<T>(&self, op: impl FnOnce(&mut Mirror) -> Result<T>) -> Result<T> {
+        let lifecycle = self.lifecycle.lock().map_err(|_| UNAVAILABLE)?;
+        let Lifecycle::Running(owner) = &*lifecycle else { return Err(UNAVAILABLE); };
+        let (sidecar, boot_id) = owner.shared.voice_target()?;
+        let mut voice = self.voice.lock().map_err(|_| UNAVAILABLE)?;
+        if voice.boot_id() != Some(boot_id.as_str()) || !sidecar.is_alive() {
+            voice.invalidate_connection(&boot_id);
+            return Err(UNAVAILABLE);
+        }
+        let result = op(&mut voice);
+        owner.worker.thread().unpark();
+        result
+    }
+
+    // Stop at IPC ingress even if the blocking pool or sidecar is unavailable.
+    pub fn voice_ingress(&self, window: &str, command: &Value) -> Result<Option<StartTicket>> {
+        match command["kind"].as_str() {
+            Some("voice.mode.stop") => {
+                self.voice.lock().map_err(|_| UNAVAILABLE)?.stop(window, command);
+                Ok(None)
+            }
+            Some("voice.mode.start") => self.with_voice(|voice| Ok(Some(voice.ticket()))),
+            _ => Ok(None),
+        }
+    }
+
+    pub fn voice_command(&self, window: &str, command: Value, ticket: Option<StartTicket>,
+                         still_focused: impl FnOnce() -> bool) -> Result<Value> {
+        let shared = {
+            let lifecycle = self.lifecycle.lock().map_err(|_| UNAVAILABLE)?;
+            let Lifecycle::Running(owner) = &*lifecycle else { return Err(UNAVAILABLE); };
+            Arc::clone(&owner.shared)
+        };
+        // Voice commands never wait on recovery or replay across boots.
+        let (sidecar, boot_id) = shared.voice_target()?;
+        if let Some(ticket) = &ticket {
+            self.with_voice(|voice| {
+                if voice.boot_id() == Some(boot_id.as_str()) && voice.accepts(ticket) { Ok(()) }
+                else { Err("invalid_scope") }
+            })?;
+        }
+        let response = match sidecar.command(&command) {
+            Ok(response) => response,
+            Err(failure) => {
+                self.invalidate_voice_transport(&boot_id, failure.code);
+                return Err(failure.code);
+            }
+        };
+        if let Some(ticket) = ticket.filter(|_| response["ok"] == true) {
+            let focused = still_focused();
+            self.with_voice(|voice| {
+                if voice.boot_id() != Some(boot_id.as_str()) { return Err(UNAVAILABLE); }
+                voice.register(ticket, window, focused, &command, &response, Instant::now())
+            })?;
+        } else if command["kind"] == "voice.mode.keepalive" {
+            self.with_voice(|voice| {
+                if voice.boot_id() != Some(boot_id.as_str()) { return Err(UNAVAILABLE); }
+                voice.keepalive(window, &command, &response, Instant::now());
+                Ok(())
+            })?;
+        }
+        Ok(response)
+    }
+
+    fn invalidate_voice_transport(&self, boot_id: &str, code: &str) {
+        if matches!(code, "identity_mismatch" | UNAVAILABLE) {
+            if let Ok(mut voice) = self.voice.lock() { voice.invalidate_connection(boot_id); }
         }
     }
 
     pub fn verify(&self, dir: &Path) -> Result<Identity> {
         // One worker owns all launches. Don't make concurrent IPC wait on its startup I/O.
         let sidecar = {
-            let mut supervisor = self.0.try_lock().map_err(|_| UNAVAILABLE)?;
+            let mut supervisor = self.lifecycle.try_lock().map_err(|_| UNAVAILABLE)?;
             match &*supervisor {
-                Lifecycle::Running(owner) => owner.shared.online()?,
+                Lifecycle::Running(owner) => owner.shared.voice_target()?,
                 Lifecycle::Closed => return Err(UNAVAILABLE),
                 Lifecycle::Idle => {
-                    let (owner, initial) = Supervisor::start(dir.to_owned())?;
+                    let (owner, initial) = Supervisor::start(dir.to_owned(), Arc::clone(&self.voice))?;
                     *supervisor = Lifecycle::Running(owner);
                     drop(supervisor);
                     return initial.recv().map_err(|_| UNAVAILABLE)?;
                 }
             }
         };
-        sidecar.verify()
+        let (sidecar, boot_id) = sidecar;
+        sidecar.verify().inspect_err(|code| self.invalidate_voice_transport(&boot_id, code))
     }
 
     pub fn shutdown(&self) {
-        let owner = self.0.lock().ok().map(|mut slot| std::mem::replace(&mut *slot, Lifecycle::Closed));
+        if let Ok(mut voice) = self.voice.lock() { voice.disconnected(); }
+        let owner = self.lifecycle.lock().ok().map(|mut slot| std::mem::replace(&mut *slot, Lifecycle::Closed));
         if let Some(Lifecycle::Running(owner)) = owner {
             if let Ok(mut state) = owner.shared.state.lock() {
                 state.stopping = true;
@@ -103,41 +187,41 @@ impl Drop for Session {
 }
 
 impl Shared {
-    fn online(&self) -> Result<Arc<Sidecar>> {
+    fn voice_target(&self) -> Result<(Arc<Sidecar>, String)> {
         let state = self.state.lock().map_err(|_| UNAVAILABLE)?;
         match &state.slot {
-            Slot::Online(sidecar) if !state.stopping => Ok(Arc::clone(sidecar)),
+            Slot::Online(sidecar, boot_id) if !state.stopping => Ok((Arc::clone(sidecar), boot_id.clone())),
             Slot::Failed(code) => Err(code),
             _ => Err(UNAVAILABLE),
         }
     }
 
-    fn command_target(&self, deadline: Instant) -> Result<Arc<Sidecar>> {
+    fn command_target(&self, deadline: Instant) -> Result<(Arc<Sidecar>, String)> {
         let state = self.state.lock().map_err(|_| UNAVAILABLE)?;
         let time_left = deadline.saturating_duration_since(Instant::now());
         let (state, _) = self.changed.wait_timeout_while(state, time_left, |state| {
             !state.stopping && matches!(state.slot, Slot::Recovering)
         }).map_err(|_| UNAVAILABLE)?;
         match &state.slot {
-            Slot::Online(current) if !state.stopping => Ok(Arc::clone(current)),
+            Slot::Online(current, boot_id) if !state.stopping => Ok((Arc::clone(current), boot_id.clone())),
             Slot::Failed(code) => Err(code),
             _ => Err(UNAVAILABLE),
         }
     }
 
-    fn replacement(&self, first: &Arc<Sidecar>, deadline: Instant) -> Result<Arc<Sidecar>> {
+    fn replacement(&self, first: &Arc<Sidecar>, deadline: Instant) -> Result<(Arc<Sidecar>, String)> {
         let state = self.state.lock().map_err(|_| UNAVAILABLE)?;
         let time_left = deadline.saturating_duration_since(Instant::now());
         let (state, _) = self.changed.wait_timeout_while(state, time_left, |state| {
             !state.stopping && match &state.slot {
-                Slot::Online(current) => Arc::ptr_eq(first, current),
+                Slot::Online(current, _) => Arc::ptr_eq(first, current),
                 Slot::Recovering => true,
                 Slot::Starting | Slot::Failed(_) => false,
             }
         }).map_err(|_| UNAVAILABLE)?;
         match &state.slot {
-            Slot::Online(current) if !state.stopping && !Arc::ptr_eq(first, current)
-                && Instant::now() < deadline => Ok(Arc::clone(current)),
+            Slot::Online(current, boot_id) if !state.stopping && !Arc::ptr_eq(first, current)
+                && Instant::now() < deadline => Ok((Arc::clone(current), boot_id.clone())),
             Slot::Failed(code) => Err(code),
             _ => Err(UNAVAILABLE),
         }
@@ -145,10 +229,11 @@ impl Shared {
 }
 
 impl Supervisor {
-    fn start(dir: PathBuf) -> Result<(Self, std::sync::mpsc::Receiver<Result<Identity>>)> {
+    fn start(dir: PathBuf, voice: Arc<Mutex<Mirror>>) -> Result<(Self, std::sync::mpsc::Receiver<Result<Identity>>)> {
         let shared = Arc::new(Shared {
             state: Mutex::new(State { slot: Slot::Starting, stopping: false }),
             changed: Condvar::new(),
+            voice,
         });
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
         let state = Arc::clone(&shared);
@@ -196,14 +281,21 @@ fn supervise_with(
             Ok((sidecar, identity)) => {
                 if let Ok(mut guard) = state.lock() {
                     if guard.stopping { return; }
-                    guard.slot = Slot::Online(Arc::clone(&sidecar));
+                    if let Ok(mut voice) = shared.voice.lock() { voice.connected(identity.boot_id()); }
+                    guard.slot = Slot::Online(Arc::clone(&sidecar), identity.boot_id().to_owned());
                 } else { return; }
                 shared.changed.notify_all();
                 if let Some(tx) = initial.take() { let _ = tx.send(Ok(identity.clone())); }
                 previous = Some(identity);
                 while sidecar.is_alive() && !stopping(state) {
-                    thread::park_timeout(POLL);
+                    let wait = shared.voice.lock().map_or(POLL, |mut voice| {
+                        let now = Instant::now();
+                        voice.expire(now);
+                        voice.next_expiry().map_or(POLL, |at| POLL.min(at.saturating_duration_since(now)))
+                    });
+                    thread::park_timeout(wait);
                 }
+                if let Ok(mut voice) = shared.voice.lock() { voice.disconnected(); }
                 let exited = !sidecar.is_alive();
                 recovery_deadline = Some(Instant::now() + WINDOW);
                 if let Ok(mut guard) = state.lock() { guard.slot = Slot::Recovering; }
@@ -265,6 +357,7 @@ mod tests {
         let shared = Arc::new(Shared {
             state: Mutex::new(State { slot: Slot::Starting, stopping: false }),
             changed: Condvar::new(),
+            voice: Arc::default(),
         });
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
         let state = Arc::clone(&shared);
@@ -273,14 +366,31 @@ mod tests {
         let worker = thread::spawn(move || supervise_with(&state, tx, |diag, deadline, prev| {
             Sidecar::start_at(&runtime, Some(worker_home.path()), diag, deadline, prev)
         }));
-        let session = Session(Mutex::new(Lifecycle::Running(Supervisor { shared: Arc::clone(&shared), worker })));
+        let session = Session {
+            lifecycle: Mutex::new(Lifecycle::Running(Supervisor { shared: Arc::clone(&shared), worker })),
+            voice: Arc::clone(&shared.voice),
+        };
         let identity = rx.recv_timeout(Duration::from_secs(12)).unwrap().unwrap();
-        let old = shared.online().unwrap();
+        let (old, _) = shared.voice_target().unwrap();
         let view = json!({"kind": "runtime.view"});
         let snapshot = session.command(view.clone()).unwrap();
         assert_eq!(snapshot["ok"], true);
+        // Synthetic signed-reply shape avoids depending on the parallel Node voice lane.
+        let command = json!({"kind":"voice.mode.start","segmentId":"front","stt":"local_streaming"});
+        let receipt = json!({"ok":true,"value":{"modeId":"12345678-abcd-43ff-a422-123456789abc",
+            "generation":1,"bootId":identity.boot_id(),"leaseMs":3000}});
+        session.with_voice(|voice| {
+            voice.register(voice.ticket(), "main", true, &command, &receipt, Instant::now())
+        }).unwrap();
+        let old_ticket = session.voice_ingress("main", &command).unwrap().unwrap();
         terminate(&old);
-        let new = shared.replacement(&old, Instant::now() + WINDOW).unwrap();
+        let (new, boot) = shared.replacement(&old, Instant::now() + WINDOW).unwrap();
+        session.with_voice(|voice| {
+            assert_eq!(voice.boot_id(), Some(boot.as_str()));
+            assert!(voice.next_expiry().is_none());
+            assert!(!voice.accepts(&old_ticket));
+            Ok(())
+        }).unwrap();
         assert!(matches!(shared.replacement(&old, Instant::now()), Err(UNAVAILABLE)));
         assert!(!old.is_alive());
         assert!(new.verify().unwrap().replaces(&identity));
@@ -301,6 +411,7 @@ mod tests {
         let shared = Shared {
             state: Mutex::new(State { slot: Slot::Starting, stopping: false }),
             changed: Condvar::new(),
+            voice: Arc::default(),
         };
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
         let mut attempts = 0;
@@ -308,12 +419,12 @@ mod tests {
             attempts += 1;
             assert!(previous.is_none());
             assert!(deadline > Instant::now());
-            assert!(matches!(shared.online(), Err(UNAVAILABLE)));
+            assert!(matches!(shared.voice_target(), Err(UNAVAILABLE)));
             Err(UNAVAILABLE)
         });
         assert_eq!(attempts, 1 + RETRIES);
         assert!(matches!(rx.recv().unwrap(), Err(UNAVAILABLE)));
-        assert!(matches!(shared.online(), Err(UNAVAILABLE)));
+        assert!(matches!(shared.voice_target(), Err(UNAVAILABLE)));
     }
 
     #[test]
@@ -321,6 +432,7 @@ mod tests {
         let shared = Shared {
             state: Mutex::new(State { slot: Slot::Starting, stopping: false }),
             changed: Condvar::new(),
+            voice: Arc::default(),
         };
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
         let mut attempts = 0;
@@ -330,7 +442,7 @@ mod tests {
         });
         assert_eq!(attempts, 1);
         assert!(matches!(rx.recv().unwrap(), Err("identity_mismatch")));
-        assert!(matches!(shared.online(), Err("identity_mismatch")));
+        assert!(matches!(shared.voice_target(), Err("identity_mismatch")));
     }
 
     #[test]
