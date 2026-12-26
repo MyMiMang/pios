@@ -9,6 +9,7 @@ import type {
 import { ConsoleApiError } from "./ipc-errors.ts";
 import type { Phase3Transport } from "./phase3-types.ts";
 import type { ConsoleProjection } from "./types.ts";
+import { createDemoVoiceModeHandlers } from "./voice-mode-demo.ts";
 
 function parseCnNum(raw: string): number {
   if (/^\d+$/.test(raw)) return Number(raw);
@@ -104,6 +105,10 @@ export function createDemoPhase3(deps: {
   let effects: EvolutionEffectView[] = [];
   let proactiveItems: ProactiveItemView[] = [];
   let proactiveDeliveries: ProactiveDeliveryView[] = [];
+  const demoVoiceMode = createDemoVoiceModeHandlers({
+    getVoiceConfig: () => voiceConfig,
+    nextId: deps.nextId,
+  });
   let proactivePolicy!: ProactivePolicyView;
   let reflectedOnce = false;
 
@@ -128,10 +133,11 @@ export function createDemoPhase3(deps: {
       }],
     }];
     voiceConfig = {
-      enabled: false, ttsMode: "macos_say", ttsVoice: "Ting-Ting", sttMode: "off",
+      enabled: false, ttsMode: "macos_say", ttsVoice: "Ting-Ting", sttMode: "off", localLocale: "zh-CN",
       endpoint: "https://api.openai.com/v1", ttsModel: "tts-1", sttModel: "whisper-1",
       proxyId: null, hasApiKey: false,
     };
+    demoVoiceMode.reset();
     extChannels = [{
       id: "ch_demo_feishu", name: "项目进展飞书群（示例）", kind: "feishu", enabled: true,
       endpoint: "https://open.feishu.cn/open-apis/bot/v2/hook/demo-placeholder",
@@ -306,6 +312,7 @@ export function createDemoPhase3(deps: {
         ttsMode: patch.ttsMode ?? voiceConfig.ttsMode,
         ttsVoice: patch.ttsVoice ?? voiceConfig.ttsVoice,
         sttMode: patch.sttMode ?? voiceConfig.sttMode,
+        localLocale: patch.localLocale ?? voiceConfig.localLocale ?? "zh-CN",
         endpoint: patch.endpoint ?? voiceConfig.endpoint,
         ttsModel: patch.ttsModel ?? voiceConfig.ttsModel,
         sttModel: patch.sttModel ?? voiceConfig.sttModel,
@@ -329,6 +336,14 @@ export function createDemoPhase3(deps: {
       if (!voiceConfig.enabled || voiceConfig.sttMode === "off") throw new ConsoleApiError("conflict");
       return { text: "帮我总结一下当前活跃小组的最新进展。", model: voiceConfig.sttModel };
     },
+
+    voiceModeStart: input => demoVoiceMode.voiceModeStart(input),
+    voiceModeKeepalive: scope => demoVoiceMode.voiceModeKeepalive(scope),
+    voiceModeCapture: input => demoVoiceMode.voiceModeCapture(input),
+    voiceModeTranscribe: input => demoVoiceMode.voiceModeTranscribe(input),
+    voiceModeSubmit: input => demoVoiceMode.voiceModeSubmit(input),
+    voiceModeStop: input => demoVoiceMode.voiceModeStop(input),
+    voiceModeStatus: scope => demoVoiceMode.voiceModeStatus(scope),
 
     async listExtChannels() {
       return [...extChannels];
