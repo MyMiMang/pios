@@ -7,6 +7,7 @@ import {
   type StageMediaOpenRequest,
 } from "./api/stage-tabs.ts";
 import { countOwnerEscalatedIncidents } from "./api/supervision-types.ts";
+import { scrollToSettingsAnchor } from "./api/voice-control.ts";
 import {
   collectDepartmentRoleIds, findDefaultActiveDepartmentRole, findRoleInDepartments, MAIN_CHAT_TAB,
 } from "./api/workbench-tab-state.ts";
@@ -208,30 +209,13 @@ export function App() {
   const findRoleEntry = (roleId: RoleId) => findRoleInDepartments(data.snapshot.departments, roleId);
 
   const openAutomationTab = () => ws.openTab({ id: "view:automation", kind: "automation", title: "定时与自动化" });
-  const openGrowthTab = () => {
-    ws.openTab({ id: "view:growth", kind: "growth", title: "记忆与成长" });
-    if (!isDemo) void app.refreshProjection();
-  };
-  const openFilesTab = () => {
-    ws.openInspectorTab("files");
-    if (!isDemo) void app.refreshProjection();
-  };
+  const openGrowthTab = () => { ws.openTab({ id: "view:growth", kind: "growth", title: "记忆与成长" }); if (!isDemo) void app.refreshProjection(); };
+  const openFilesTab = () => { ws.openInspectorTab("files"); if (!isDemo) void app.refreshProjection(); };
   const openSettings = (tab: "general" | "models" | "tools" = "general", modelsSub: ModelsTopSegment = "models") => {
     setModelsSubTabPref(modelsSub); app.setSettingsTab(tab); app.setSettingsOpen(true); app.setDrawerOpen(false);
     if (!isDemo) void app.refreshProjection();
   };
-  const openSettingsAnchor = (tab: "general" | "models" | "tools", selector: string) => {
-    openSettings(tab, "models");
-    let tries = 0;
-    const locate = () => {
-      const el = document.querySelector(selector);
-      if (el) {
-        const calm = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
-        el.scrollIntoView({ behavior: calm ? "auto" : "smooth", block: "center" });
-      } else if (tries < 6) { tries += 1; window.setTimeout(locate, 80); }
-    };
-    window.setTimeout(locate, 60);
-  };
+  const openSettingsAnchor = (tab: "general" | "models" | "tools", selector: string) => { openSettings(tab, "models"); scrollToSettingsAnchor(selector); };
 
   const handleOpenMissionFiles = (missionId?: MissionId, artifactId?: ArtifactId | null) => {
     const targetArtifactId = resolveMissionArtifactId(data, missionId, artifactId);

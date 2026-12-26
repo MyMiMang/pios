@@ -274,3 +274,15 @@ export function describeVoicePhaseHeading(
     case "idle": return "";
   }
 }
+
+export function scrollToSettingsAnchor(selector: string): void {
+  let tries = 0;
+  const locate = () => {
+    const el = document.querySelector(selector);
+    if (el) {
+      const calm = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+      el.scrollIntoView({ behavior: calm ? "auto" : "smooth", block: "center" });
+    } else if (tries < 6) { tries += 1; window.setTimeout(locate, 80); }
+  };
+  window.setTimeout(locate, 60);
+}
