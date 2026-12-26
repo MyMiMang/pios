@@ -27,7 +27,7 @@
 | **C · 官方 DMG，按内容固定并只提取后端** | 零上游修改、可复验官方原始字节，避免运行 GUI 与依赖全局 Python | 依赖只读挂载与受限拷贝；明确核验源码对齐、处理 tag 可变性。**本轮采用** |
 
 - 唯一已验证平台为 `darwin-arm64`；官方 `v0.2.0` 的 `MiniSkydive-macOS-arm64.dmg`（280,963,867 B，GitHub 记录创建于 `2026-12-22T08:38:57Z`）SHA-256 为 `f439c45f09e52e164a5b05ca1e6eeffb4379b6d32061ff95d554b2313fce4b1b`。同一 Release 列出 x86_64 DMG，但未在 Intel Mac 复验，不写入 pin；两个 Windows 槽位仅预览，均不返回下载资产；其他平台不支持。
-- GitHub Release 为 `immutable: false`。tag URL **只作定位器**，不称其为 commit 不可变 URL；下载器只从清单起始 URL 发起 HTTPS 请求，最多跳转两次，仅限 GitHub 官方发布资产主机；在挂载前强校验完整 64 位小写 SHA-256，替换 tag 资产字节只会得到 `integrity_mismatch`。代码内另钉 `JSON.stringify(pins)` 的 `manifestSha256`；这不是上游签名。源码使用含完整 commit 的 `codeload` URL，下载归档 SHA-256 为 `fde57bcaa8b98d0b7d5fa2f50f8146e9b4711f7b5f41a6ac51bbf5f35fe361`。
+- GitHub Release 为 `immutable: false`。tag URL **只作定位器**，不称其为 commit 不可变 URL；下载器只从清单起始 URL 发起 HTTPS 请求，最多跳转两次，仅限 GitHub 官方发布资产主机；在挂载前强校验完整 64 位小写 SHA-256，替换 tag 资产字节只会得到 `integrity_mismatch`。代码内另钉 `JSON.stringify(pins)` 的 `manifestSha256`；这不是上游签名。源码使用含完整 commit 的 `codeload` URL，下载归档 SHA-256 为 `fde57bcaa8b98d0b7d5fa2f50f5f8146e9b4711f7b5f41a6ac51bbf5f35fe361`。
 - 对照 DMG 内 `skydive_agent/mcp_server.py`（`f4afed8ece700e2f91c56616313808f158c49d6fc94810eda3d7018ae5195b3f`）和 `actions/executor.py`（`f5aa64bc2aad9e4f4f75b6ebea3629411965a39e2d5ef9ab7422b1ec96cdf0b6`），与该提交归档同路径模块逐字节对齐；这不等于宣称整包可复现或每项构建输入均已追溯。
 - 校验后只读挂载，仅从 `MiniSkydive.app/Contents/Resources/backend/python` 复制普通目录和文件至私有受管根：跳过符号链接，拒绝特殊文件、越界及超过 8192 项/768 MiB；退出卸载。凭 `current.json` 的参数和全树指纹复核后，使用 `python/bin/python3.12 -m skydive_agent.mcp_server`，不继承宿主 HOME 或配置，设置 `PYTHONDONTWRITEBYTECODE=1`。
 
