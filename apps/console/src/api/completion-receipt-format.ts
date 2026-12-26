@@ -97,26 +97,28 @@ function parseWhatDone(lines: readonly string[], fallbackTitle?: string): string
 }
 
 function parseGitPush(text: string, lines: readonly string[]): ReceiptGitPushFact {
-  const line = extractLabeledLine(lines, ["代码与推送", "推没推 main", "代码推送", "Git 状态"]) ?? text;
-  const shortMatch = line.match(/短号\s*([0-9a-f]{6,12})/i)
-    ?? line.match(/(?:提交|commit)\s*([0-9a-f]{7,40})/i)
-    ?? line.match(/\bmain\s*[·:：]\s*([0-9a-f]{7,12})\b/i);
+  const line = extractLabeledLine(lines, ["代码与推送", "代码提交", "推没推 main", "代码推送", "Git 状态"]) ?? text;
+  const cleanLine = line.replace(/`/g, "");
+  const shortMatch = cleanLine.match(/短号\s*([0-9a-f]{6,12})/i)
+    ?? cleanLine.match(/(?:提交|commit)[:：\s]*([0-9a-f]{7,40})/i)
+    ?? cleanLine.match(/\bmain\s*[·:：]\s*([0-9a-f]{7,12})\b/i)
+    ?? cleanLine.match(/^([0-9a-f]{7,40})\b/i);
   const rawCommit = shortMatch?.[1] ?? null;
   const shortCommit = rawCommit ? (rawCommit.length > 12 ? rawCommit.slice(0, 7) : rawCommit) : null;
 
   const extraParts: string[] = [];
-  const aheadMatch = line.match(/本地领先\s*(\d+)\s*个提交/);
+  const aheadMatch = cleanLine.match(/本地领先\s*(\d+)\s*个提交/);
   if (aheadMatch?.[1]) extraParts.push(`领先 ${aheadMatch[1]} 提交`);
-  const behindMatch = line.match(/本地落后\s*(\d+)\s*个提交/);
+  const behindMatch = cleanLine.match(/本地落后\s*(\d+)\s*个提交/);
   if (behindMatch?.[1]) extraParts.push(`落后 ${behindMatch[1]} 提交`);
-  const dirtyMatch = line.match(/还有\s*(\d+)\s*个文件未提交/);
+  const dirtyMatch = cleanLine.match(/还有\s*(\d+)\s*个文件未提交/);
   if (dirtyMatch?.[1]) extraParts.push(`${dirtyMatch[1]} 文件未提交`);
   const detail = extraParts.length > 0 ? extraParts.join(" · ") : null;
 
-  if (/非代码仓库|不涉及推送/.test(line)) {
+  if (/非代码仓库|不涉及推送/.test(cleanLine)) {
     return { badge: "非代码仓", detail: null, tone: "muted", shortCommit: null };
   }
-  if (/未能确认|未能核对/.test(line)) {
+  if (/未能确认|未能核对/.test(cleanLine)) {
     return {
       badge: shortCommit ? `待确认 · ${shortCommit}` : "未确认推送",
       detail,
@@ -124,7 +126,7 @@ function parseGitPush(text: string, lines: readonly string[]): ReceiptGitPushFac
       shortCommit,
     };
   }
-  if (/尚未.*推送|未推(?:送)?(?:至|到)?\s*(?:origin\/)?main/.test(line)) {
+  if (/尚未.*推送|未推(?:送)?(?:至|到)?\s*(?:origin\/)?main/.test(cleanLine)) {
     return {
       badge: shortCommit ? `未推 main · ${shortCommit}` : "未推 main",
       detail,
@@ -132,7 +134,7 @@ function parseGitPush(text: string, lines: readonly string[]): ReceiptGitPushFac
       shortCommit,
     };
   }
-  if (/已推(?:送)?(?:至|到)?\s*(?:origin\/)?main/i.test(line)) {
+  if (/已推(?:送)?(?:至|到)?\s*(?:origin\/)?main/i.test(cleanLine)) {
     return {
       badge: shortCommit ? `已推 main · ${shortCommit}` : "已推 main",
       detail,
@@ -147,11 +149,12 @@ function parseGitPush(text: string, lines: readonly string[]): ReceiptGitPushFac
 }
 
 function extractBundlePath(line: string): string | null {
-  const prefixed = line.match(/(?:找到本次离线包|只找到旧包|安装包路径|离线包路径)[:：]\s*([^\s（()）"'，。；;]+)/);
+  const cleanLine = line.replace(/`/g, "");
+  const prefixed = cleanLine.match(/(?:找到本次离线包|只找到旧包|安装包路径|离线包路径)[:：]\s*([^\s（()）"'，。；;]+)/);
   if (prefixed?.[1]) return prefixed[1].trim();
-  const absPath = line.match(/((?:\/|~\/)[^\s（()）"'，。；;]+\.(?:dmg|app|pkg|zip|tar\.gz|exe|AppImage))/i);
+  const absPath = cleanLine.match(/((?:\/|~\/)[^\s（()）"'，。；;]+\.(?:dmg|app|pkg|zip|tar\.gz|exe|AppImage))/i);
   if (absPath?.[1]) return absPath[1].trim();
-  const appPath = line.match(/(\/Applications\/[^\s（()）"'，。；;]+)/);
+  const appPath = cleanLine.match(/(\/Applications\/[^\s（()）"'，。；;]+)/);
   if (appPath?.[1]) return appPath[1].trim();
   return null;
 }
@@ -163,7 +166,7 @@ function basenameOfPath(filePath: string): string {
 }
 
 function parseBundle(text: string, lines: readonly string[]): ReceiptBundleFact {
-  const line = extractLabeledLine(lines, ["离线包", "包在哪", "安装包"]) ?? text;
+  const line = extractLabeledLine(lines, ["离线安装包", "离线包", "包在哪", "安装包"]) ?? text;
   if (/不涉及离线打包|不涉及打包|无需打包/.test(line)) {
     return { label: "不涉及打包", path: null, tone: "muted" };
   }

@@ -274,7 +274,11 @@ test("2. when front replies after wake-up, both verified receipt and front reply
   assert.match(html, /a1b2c3d4e5f6/);
   assert.match(html, /\/opt\/releases\/pios\/PiOS-0\.1\.0-arm64\.dmg/);
   assert.match(html, /已经全部做完并推到主分支/);
-  assert.equal((html.match(new RegExp(`data-proj-id="${MISSION_UUID}"`, "g")) ?? []).length, 1, "前台回执回复下方不重复堆叠第二张进度卡");
+  assert.equal((html.match(new RegExp(`data-proj-id="${MISSION_UUID}"`, "g")) ?? []).length, 0, "消息流内不再重复渲染大号项目进度卡");
+  assert.equal((html.match(new RegExp(`data-receipt-mission="${MISSION_UUID}"`, "g")) ?? []).length, 1, "结项后消息流内仅保留唯一一条紧凑结项回执卡片");
+  assert.match(html, /data-receipt-compact="true"/);
+  assert.match(html, /已推 main · a1b2c3d4e5f6/);
+  assert.match(html, /data-copy-bundle-path="\/opt\/releases\/pios\/PiOS-0\.1\.0-arm64\.dmg"/);
   assert.doesNotMatch(html, /msg-error-card/);
   assert.doesNotMatch(html, /<select\b/i);
 });

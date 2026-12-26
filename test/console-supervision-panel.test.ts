@@ -20,6 +20,7 @@ import type { ConsoleProjection } from "../apps/console/src/api/types.ts";
 
 interface SupervisionHarnessApi {
   readonly renderChatView: (data: ConsoleProjection) => string;
+  readonly renderGlobalBoard: (data: ConsoleProjection) => string;
   readonly renderDepartmentsView: (data: ConsoleProjection, selectedRoleId: RoleId | null) => string;
 }
 
@@ -31,6 +32,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ChatView } from "/src/components/ChatView.tsx";
 import { DepartmentsView } from "/src/components/DepartmentsView.tsx";
+import { GlobalMissionsBoard } from "/src/components/GlobalMissionsBoard.tsx";
+import { aggregateRoleSupervision, buildRoleNameMap } from "/src/api/supervision-format.ts";
 
 const noop = async () => false;
 const phase3 = {
@@ -60,6 +63,16 @@ export const renderChatView = (data) =>
     onConfirmEffects: () => {}, onRespondApproval: () => {}, onPeekSpecialist: () => {}, onGoFiles: () => {},
     onSetReplyMission: () => {}, onOpenModelSettings: () => {}, onShowToast: () => {},
   }));
+
+export const renderGlobalBoard = (data) => {
+  const roleNames = buildRoleNameMap(data.snapshot);
+  const supervision = aggregateRoleSupervision(data.missionTrees, roleNames);
+  return renderToStaticMarkup(createElement(GlobalMissionsBoard, {
+    isDemo: false, data, supervision,
+    onSelectRole: () => {}, onPauseMission: () => {}, onResumeMission: () => {},
+    onCancelMission: () => {}, onGoFiles: () => {},
+  }));
+};
 
 export const renderDepartmentsView = (data, selectedRoleId) =>
   renderToStaticMarkup(createElement(DepartmentsView, {
@@ -483,16 +496,18 @@ test("ChatView and DepartmentsView render read-only supervision posture without 
   });
 
   const chatHtml = harness.renderChatView(proj);
-  assert.match(chatHtml, /data-mission-supervision="mission-sup"/);
-  assert.match(chatHtml, /data-effective-owner="role-sp-b"/);
-  assert.match(chatHtml, /已改派/);
-  assert.match(chatHtml, /data-heartbeat-phase="tool"/);
-  assert.match(chatHtml, /执行工具/);
-  assert.match(chatHtml, /data-supervision-incidents="true"/);
-  assert.match(chatHtml, /需老板关注/);
-  assert.match(chatHtml, /当前处理：需老板核查/);
-  assert.match(chatHtml, /多次熔断请老板留意方向/);
+  assert.match(chatHtml, /data-active-work-bar="main"/);
+  assert.match(chatHtml, /data-active-work-count="1"/);
+  assert.doesNotMatch(chatHtml, /data-proj-id="mission-sup"/, "主对话流不再重复堆叠大号项目进度卡");
   assert.doesNotMatch(chatHtml, /验收通过|打回重写|审批通过/);
+
+  const boardHtml = harness.renderGlobalBoard(proj);
+  assert.match(boardHtml, /data-global-mission-id="mission-sup"/);
+  assert.match(boardHtml, /data-mission-live-heartbeat="tool"/);
+  assert.match(boardHtml, /执行工具/);
+  assert.match(boardHtml, /读取数据源/);
+  assert.match(boardHtml, /需老板核查/);
+  assert.doesNotMatch(boardHtml, /验收通过|打回重写|审批通过/);
 
   const deptHtml = harness.renderDepartmentsView(proj, SP_B);
   assert.match(deptHtml, /data-dept-owner-incidents="true"/);
@@ -502,7 +517,7 @@ test("ChatView and DepartmentsView render read-only supervision posture without 
   assert.match(deptHtml, /读取数据源/);
   assert.doesNotMatch(deptHtml, /验收通过|打回重写|审批通过/);
 
-  // Once resolved, incident strip disappears cleanly
+  // Once resolved, owner incident strip disappears cleanly in DepartmentsView & right-hand scene
   const resolvedProj: ConsoleProjection = {
     ...proj,
     missionTrees: {
@@ -512,6 +527,8 @@ test("ChatView and DepartmentsView render read-only supervision posture without 
       },
     },
   };
-  const resolvedChatHtml = harness.renderChatView(resolvedProj);
-  assert.doesNotMatch(resolvedChatHtml, /data-supervision-incidents="true"/);
+  const resolvedDeptHtml = harness.renderDepartmentsView(resolvedProj, SP_B);
+  assert.doesNotMatch(resolvedDeptHtml, /data-dept-owner-incidents="true"/);
+  const resolvedBoardHtml = harness.renderGlobalBoard(resolvedProj);
+  assert.doesNotMatch(resolvedBoardHtml, /需老板核查/);
 });

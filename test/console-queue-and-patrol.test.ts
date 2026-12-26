@@ -24,7 +24,7 @@ import type { ConsoleProjection } from "../apps/console/src/api/types.ts";
 
 interface QueueRenderHarness {
   readonly renderGlobalBoard: (data: ConsoleProjection) => string;
-  readonly renderDepartmentBanner: (data: ConsoleProjection) => string;
+  readonly renderDepartmentBanner: (data: ConsoleProjection, defaultExpanded?: boolean) => string;
 }
 
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
@@ -41,9 +41,10 @@ const noop = () => {};
 export const renderGlobalBoard = (data) => renderToStaticMarkup(createElement(GlobalMissionsBoard, {
   isDemo: false, data, onSelectRole: noop, onPauseMission: noop, onResumeMission: noop, onCancelMission: noop, onGoFiles: noop,
 }));
-export const renderDepartmentBanner = (data) => renderToStaticMarkup(createElement(DepartmentMissionBanner, {
+export const renderDepartmentBanner = (data, defaultExpanded = false) => renderToStaticMarkup(createElement(DepartmentMissionBanner, {
   department: data.snapshot.departments[0], currentRoleId: data.snapshot.departments[0].head.id,
-  snapshot: data.snapshot, missionTrees: data.missionTrees, completedMissionTrees: data.completedMissionTrees, onSelectRole: noop,
+  snapshot: data.snapshot, missionTrees: data.missionTrees, completedMissionTrees: data.completedMissionTrees,
+  defaultExpanded, onSelectRole: noop,
 }));
 `;
 
@@ -248,7 +249,13 @@ test("4. GlobalMissionsBoard & DepartmentMissionBanner render queue labels disti
   assert.match(boardHtml, /aria-label="取消整个项目「订单改版」"/);
   assert.match(boardHtml, /data-global-mission-id="m-paused"[\s\S]*已暂停/);
 
-  const bannerHtml = harness.renderDepartmentBanner(projected);
+  const collapsedBannerHtml = harness.renderDepartmentBanner(projected, false);
+  assert.match(collapsedBannerHtml, /data-active-work-expanded="false"/);
+  assert.match(collapsedBannerHtml, /3 项进行中/);
+  assert.match(collapsedBannerHtml, /支付重构/);
+  assert.doesNotMatch(collapsedBannerHtml, /data-active-work-details="true"/);
+
+  const bannerHtml = harness.renderDepartmentBanner(projected, true);
   assert.match(bannerHtml, /data-dept-mission-id="m-queued"[\s\S]*排队 #1/);
   assert.doesNotMatch(bannerHtml, /data-dept-mission-id="m-queued"[\s\S]*tag-warn/);
 });

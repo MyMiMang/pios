@@ -3,7 +3,7 @@ import { useContext, useEffect, useRef, useState } from "react";
 import type { ApprovalId, ArtifactId, DepartmentView, MissionId, ModelReceipt, RunId } from "@pios/contracts";
 import { formatModelReceiptSummary, formatThinkingLabel } from "../api/catalog.ts";
 import { buildRunDiagnosticSummary } from "../api/chat-format.ts";
-import { parseCompletionReceipt } from "../api/completion-receipt-format.ts";
+import { parseCompletionReceipt, type ReceiptTone } from "../api/completion-receipt-format.ts";
 import { copyPlainText } from "../api/context-menu.ts";
 import type { ApprovalDisplay, StreamDraft, ToolTraceEntry, UnresolvedEffectItem } from "../api/types.ts";
 import { ChannelDirectory } from "./ChannelDirectory.ts";
@@ -347,6 +347,11 @@ export function ChatSupplementNotice({
   );
 }
 
+function receiptBadgeClass(tone: ReceiptTone, extra?: string): string {
+  const toneCls = tone === "ok" ? "is-ok" : tone === "warn" ? "is-warn" : "is-muted";
+  return extra ? `cr-fact-badge ${toneCls} ${extra}` : `cr-fact-badge ${toneCls}`;
+}
+
 export function ChatCompletionReceiptCard({
   text,
   timeLabel,
@@ -461,7 +466,7 @@ export function ChatCompletionReceiptCard({
         <div className="cr-fact-row" data-receipt-field="git">
           <span className="cr-fact-key">推没推 main</span>
           <span className="cr-fact-val">
-            <span className={`cr-fact-badge is-${parsed.gitPush.tone} tabular`}>
+            <span className={receiptBadgeClass(parsed.gitPush.tone, "tabular")}>
               {parsed.gitPush.badge}
             </span>
             {parsed.gitPush.detail && (
@@ -473,7 +478,7 @@ export function ChatCompletionReceiptCard({
           <span className="cr-fact-key">包在哪</span>
           <span className="cr-fact-val">
             <span
-              className={`cr-fact-badge is-${parsed.bundle.tone}`}
+              className={receiptBadgeClass(parsed.bundle.tone)}
               title={parsed.bundle.path ?? undefined}
             >
               {parsed.bundle.label}
@@ -494,7 +499,7 @@ export function ChatCompletionReceiptCard({
         <div className="cr-fact-row" data-receipt-field="action">
           <span className="cr-fact-key">要不要动手</span>
           <span className="cr-fact-val">
-            <span className={`cr-fact-badge is-${parsed.ownerAction.tone}`}>
+            <span className={receiptBadgeClass(parsed.ownerAction.tone)}>
               {parsed.ownerAction.label}
             </span>
             {parsed.ownerAction.detail && (
