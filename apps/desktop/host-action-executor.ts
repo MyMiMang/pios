@@ -43,16 +43,18 @@ export async function executeGuardedHost({ name, args }: GuardedHostCall, ctx: G
   try {
     live();
     if (name === "pi.host.app") {
+      const refresh = bounded ? driver?.refresh?.bind(driver) : undefined;
       if (bounded) {
-        if (!expectedGeneration || !driver || !hostGuard) throw new HostGuardrailError("witness_unavailable");
-        release = driver.reserve?.();
-        await driver.refresh?.(signal, false);
+        if (!expectedGeneration || !refresh || !hostGuard) throw new HostGuardrailError("witness_unavailable");
+        release = driver?.reserve?.();
+        await refresh(signal, false);
       }
       const check = () => {
         if (bounded && driver?.inspect().generation !== expectedGeneration) throw new HostGuardrailError("focus_changed");
       };
       check();
-      return await guardedHostApp(args, run, signal, enabled, live, hostGuard, approve, begin, check);
+      return await guardedHostApp(args, run, signal, enabled, live, hostGuard, approve, begin, check,
+        refresh ? (active, lease) => refresh(active, true, lease) : undefined);
     }
     const execute = await hostGuard?.guard.prepare(run, signal, live, name === "pi.host.input" ? hostGuard.onFrame : undefined);
     if (!execute && !legacyHostFixture) throw new HostGuardrailError("witness_unavailable");

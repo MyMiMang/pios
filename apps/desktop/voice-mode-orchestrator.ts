@@ -20,12 +20,18 @@ export async function executeVoiceRun(store: CompanyStore, runtime: Runtime, liv
   const { signal: modeSignal, report } = mode.bind(run);
   const signal = AbortSignal.any([modeSignal, live.controller.signal]);
   let answer = "", confirmedPios = false, writing = false;
+  const specs = chatTools.chatDefinitionsFor(store.toolsPolicy(), { roleKind: role.kind, chatLane: "front", targetKind: "chat" })
+    .filter(d => piosTools.has(d.name));
+  let session: ReturnType<Runtime["createRunSession"]> | undefined;
+  const gateway = createGateway(store, runtime, live, new Map(), specs, new Map(), undefined, chatTools,
+    () => session?.fixedEgress() ?? null);
   const publish = (text: string) => { if (text) events.publish(run, "delta", text, role.title, message.segmentId, "front"); };
   try {
     const result = await runVoiceMode(message.content, runtime, run.modelSnapshot, signal, {
       report,
-      host: (name, args, active, generation) => chatTools.guardedHost(run, active, name, args, generation),
+      host: gateway.voiceHost,
       async pios(text, active, priorConfirmed) {
+        let readSucceeded = false;
         active.throwIfAborted(); checkAttempt(store, run);
         const reminder = parseProactiveChatIntent(text, Date.now());
         if (reminder?.kind === "create_once") {
@@ -35,29 +41,29 @@ export async function executeVoiceRun(store: CompanyStore, runtime: Runtime, liv
           confirmedPios = true;
           return true;
         }
-        const specs = chatTools.chatDefinitionsFor(store.toolsPolicy(), { roleKind: role.kind, chatLane: "front", targetKind: "chat" })
-          .filter(d => piosTools.has(d.name));
-        let session: ReturnType<Runtime["createRunSession"]> | undefined;
-        const gateway = createGateway(store, runtime, live, new Map(), specs, new Map(), undefined, chatTools,
-          () => session?.fixedEgress() ?? null);
         session = runtime.createRunSession({ run, companyId: store.getCompany().id, role, tools: specs.map(s => s.name),
           oneShot: false, ephemeral: false, freshSession: true, abortSignal: active, assertLive: () => checkAttempt(store, run) });
         const result = await session.execute({
           system: "你是派司前台。只处理本阶段给你的原话，不操作本机，不外发；未获工具成功回执不得声称创建、修改或确认成功。不能借任务派遣执行本机动作；不明确则询问。",
           prompt: priorConfirmed ? `固定前步结果：本机操作已确认并经复核。用户本阶段原话：\n${text}` : text, tools: specs, onDelta() {},
           async invoke(ctx, name, args) {
-            if (!piosTools.has(name)) throw new RuntimeError("tool_denied", "denied");
+            if (!piosTools.has(name) || (name === "pi.reminder.manage" && Object.hasOwn(args, "notifyChannelId")))
+              throw new RuntimeError("tool_denied", "denied");
             const writes = name === "pi.standing.route" || (name === "pi.reminder.manage" && !["list", "deliveries", "policy_get"].includes(String(args.action)));
             if (writes && writing) throw new RuntimeError("voice_step_once", "denied");
             if (writes) writing = true;
             const reply = await gateway.invoke(ctx, name, args);
-            if (writes && reply.value && typeof reply.value === "object" && "ok" in reply.value && reply.value.ok === true) confirmedPios = true;
+            const value = reply.value;
+            if (value && typeof value === "object" && !("denied" in value && value.denied === true) && !("error" in value)) {
+              if (writes && "ok" in value && value.ok === true) confirmedPios = true;
+              if (!writes && !("ok" in value && value.ok === false)) readSucceeded = true;
+            }
             return reply;
           },
         });
         if (gateway.conclude().type !== "finish") throw new RuntimeError("voice_step_disposition", "denied");
         answer = result.text;
-        return confirmedPios || (!writing && !/任务|提醒/u.test(text) && Boolean(answer.trim()));
+        return confirmedPios || (!writing && readSucceeded && Boolean(answer.trim()) && !/^(?:请|能否|可以请|你想|您想|需要.*确认)|[?？]$/u.test(answer.trim()));
       },
     });
     checkAttempt(store, run);

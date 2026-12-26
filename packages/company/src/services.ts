@@ -187,8 +187,13 @@ export function services(base: Ledger) {
       const r = run(ledger, id), source = message(ledger, messageId);
       requireThat(r.state === "running" && r.attempt === attempt && r.target.kind === "chat" && r.target.messageId === messageId &&
         isVoiceClient(source.clientId), "语音执行已过期");
-      deliverProactiveMessage(ledger, { clientId: PROACTIVE_ACK_PREFIX + messageId, intent: "proactive_ack",
+      const clientId = PROACTIVE_ACK_PREFIX + messageId;
+      const previous = find(ledger, "SELECT id FROM inbox_messages WHERE client_id=?", clientId);
+      if (!previous) deliverProactiveMessage(ledger, { clientId, intent: "proactive_ack",
         segmentId: source.segmentId, content, replyToId: messageId });
+      else if (message(ledger, str<MessageId>(previous, "id")).content !== content)
+        receive(ledger, { clientId: `${clientId}-voice-result`, chatLane: "front",
+          segmentId: source.segmentId, content, replyToId: messageId }, "proactive_ack");
       return finishRun(ledger, id);
     }),
     cancelQueuedVoice: command((ledger, id: RunId, attempt: number, messageId: MessageId) => {

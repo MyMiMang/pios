@@ -118,7 +118,7 @@ export async function invokeHostApp(args: Obj, signal: AbortSignal, enabled: () 
 
 export async function guardedHostApp(args: Obj, run: Run, signal: AbortSignal, enabled: () => boolean,
   live: () => void, guard?: HostAppGuard,
-  approve?: () => Promise<HostApproval | false>, beforeDispatch?: () => void, check?: () => void) {
+  approve?: () => Promise<HostApproval | false>, beforeDispatch?: () => void, check?: () => void, refresh?: Parameters<Awaited<ReturnType<HostActionGuard["prepare"]>>>[3]) {
   return invokeHostApp(args, signal, enabled, async () => false, process.platform, macCommand, async dispatch => {
     if (!guard || !approve) throw new HostGuardrailError("witness_unavailable");
     const read = args.action === "list";
@@ -128,7 +128,7 @@ export async function guardedHostApp(args: Obj, run: Run, signal: AbortSignal, e
     return execute(approval, () => {
       if (!enabled()) throw new HostGuardrailError("permission_missing");
       check?.();
-    }, async active => { beforeDispatch?.(); return dispatch(active); });
+    }, async active => { beforeDispatch?.(); return dispatch(active); }, refresh);
   }, true);
 }
 

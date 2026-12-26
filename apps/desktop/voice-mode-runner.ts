@@ -97,7 +97,7 @@ export function safeTarget(action: Action, observation: Observation) {
 export async function runFastRound(produce: (signal: AbortSignal, feed: (chunk: Uint8Array) => void) => Promise<unknown>,
   dispatch: (action: Action, signal: AbortSignal) => Promise<void>, parent: AbortSignal) {
   const abort = new AbortController(), signal = AbortSignal.any([abort.signal, parent]);
-  let count = 0, pending: Action | undefined, work: Promise<void> | undefined, clipped = false, ended = false;
+  let count = 0, pending: Action | undefined, work: Promise<void> | undefined, clipped = false, eof = false;
   let generateMs = 0, started = performance.now(), timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = () => abort.abort(new VoiceModeFailure("deadline"));
   function arm() {
@@ -115,11 +115,11 @@ export async function runFastRound(produce: (signal: AbortSignal, feed: (chunk: 
         if (next.op === "app") { clipped = true; abort.abort(new VoiceModeFailure("completed")); break; }
         next = pending; pending = undefined;
       }
-    })().catch(error => { abort.abort(error); }).finally(() => { work = undefined; if (!signal.aborted && !ended) arm(); });
+    })().catch(error => { abort.abort(error); }).finally(() => { work = undefined; if (!signal.aborted && !eof) arm(); });
   }
   const decoder = createFastDecoder(line => {
     signal.throwIfAborted();
-    if (line.op === "end") { ended = true; if (!work) arm(); return; }
+    if (line.op === "end") { if (!work) arm(); return; }
     if (++count > 3 || pending) fail("budget");
     if (work) pending = line;
     else launch(line);
@@ -134,7 +134,7 @@ export async function runFastRound(produce: (signal: AbortSignal, feed: (chunk: 
       catch (error) { abort.abort(error); throw error; }
     });
     await Promise.race([producer, cancelled.promise]);
-    decoder.finish();
+    eof = true; decoder.finish();
     clearTimeout(timer);
     await work;
     signal.throwIfAborted();
@@ -230,7 +230,6 @@ export async function runVoiceMode(text: string, runtime: Runtime, pick: ModelPi
     }
     return { completed, effect } as { completed: number; effect: "none" | "confirmed" | "unknown" };
   } catch (error) {
-    if (parent.aborted) throw parent.reason;
-    throw new VoiceModeFailure(signal.aborted ? "deadline" : error instanceof VoiceModeFailure ? error.reason : "need_user", completed, effect);
+    throw new VoiceModeFailure(parent.aborted ? "user_stopped" : signal.aborted ? "deadline" : error instanceof VoiceModeFailure ? error.reason : "need_user", completed, effect);
   }
 }

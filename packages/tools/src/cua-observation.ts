@@ -122,7 +122,7 @@ export type Observation = Awaited<ReturnType<typeof observe>>;
 
 export function validateAction(view: Observation, action: InputAction) {
   checkFocus(view.focus, action);
-  if (action.kind === "click") {
+  if (action.kind === "click" || action.kind === "scroll") {
     const { x, y, width, height } = view.box;
     guard(Number.isSafeInteger(action.x) && Number.isSafeInteger(action.y) &&
       action.x >= Math.max(0, x) && action.y >= Math.max(0, y) &&

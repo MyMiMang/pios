@@ -42,6 +42,9 @@ test("Fast proposes before EOF; only one line may queue during an action, and st
   await entered.promise; assert.equal(eof, false);
   approved.resolve(); await dispatched.promise; assert.equal(eof, false);
   next.resolve(); assert.equal(await running, 1);
+  await assert.rejects(runFastRound(async (_signal, feed) => {
+    feed(Buffer.from(line(1) + end(2))); await new Promise(() => {});
+  }, async () => {}, sig()), /deadline/);
   const abort = new AbortController();
   await assert.rejects(runFastRound(async (_signal, feed) => feed(Buffer.from(line(1) + line(2) + line(3) + end(4))),
     (_line, signal) => delay(1000, undefined, { signal }), sig()), /budget/);
@@ -164,4 +167,22 @@ test("reserved voice IDs cannot be forged, stop cancels the exact queued run, an
   await host.whenIdle();
   assert.equal(store.getRun(orphan.id).state, "cancelled");
   await host.close();
+});
+
+
+test("a bound voice reminder commits once while the final mixed result remains visible", async t => {
+  const { fixture } = await import("./support.ts"), { setup } = await import("./scenario.ts");
+  const { openCompany } = await import("../packages/company/src/index.ts");
+  const store = openCompany(fixture(t)); t.after(store.close); store.initializeCompany(setup);
+  const { segmentId } = store.getCompany();
+  const queued = store.acceptVoiceMessage(segmentId, randomUUID(), "十分钟后提醒我，然后向下滚动");
+  assert.equal(queued.target.kind, "chat");
+  const id = queued.target.messageId, run = store.dispatchRun(queued.id);
+  const reminder = { title: "交付", body: "交付", fireAt: Date.now() + 600_000 };
+  const ack = store.acceptVoiceReminder(run.id, run.attempt, id, reminder, "已设提醒");
+  assert.equal(store.acceptVoiceReminder(run.id, run.attempt, id, reminder, "已设提醒").id, ack.id);
+  assert.equal(store.listProactiveItems().length, 1);
+  store.finishVoiceRun(run.id, run.attempt, id, "已设提醒；本机动作未执行。");
+  assert.equal(store.getRun(run.id).state, "succeeded");
+  assert.ok(store.getConsoleSnapshot().messages.some(msg => msg.replyToId === id && msg.content.includes("本机动作未执行")));
 });
