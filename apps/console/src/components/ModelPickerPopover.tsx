@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { ModelPick } from "@pios/contracts";
 import {
-  findCatalogModel, formatThinkingLabel, getThinkingMeta, resolveChannelFilterGroup,
+  channelSupportsFast, findCatalogModel, formatThinkingLabel, getThinkingMeta, resolveChannelFilterGroup,
   type ChannelOption,
 } from "../api/catalog.ts";
 import { SearchIcon } from "./Icons.tsx";
@@ -84,6 +84,13 @@ export function ModelPickerPopover({
   }, [current.provider, current.model, current.thinking, current.fast]);
 
   const currentInfo = findCatalogModel(channels, draft.provider, draft.model);
+  const currentChannelKind = currentInfo.channel.kind;
+  const canConfigureFast = Boolean(currentChannelKind && channelSupportsFast(currentChannelKind));
+  const fastDisabledReason = currentChannelKind === "codex"
+    ? "Codex 未上报此模型加速标记；若账号支持，可在「渠道设置 → Codex」手动开启。"
+    : canConfigureFast
+      ? "未检测到此模型加速标记；若上游支持，可在渠道编辑中手动勾选。"
+      : "当前通道协议不支持响应加速。";
 
   const flatModels = useMemo(
     () => channels.flatMap(ch => {
@@ -297,6 +304,21 @@ export function ModelPickerPopover({
                 onClick={handleFastToggle}
               />
             </div>
+            {!currentInfo.model.supportsFast && (
+              <div className="mp-fast-hint" data-mp-fast-hint="true">
+                <span>{fastDisabledReason}</span>
+                {canConfigureFast && onOpenSettings && (
+                  <button
+                    type="button"
+                    className="mp-fast-hint-link"
+                    data-mp-fast-settings="true"
+                    onClick={onOpenSettings}
+                  >
+                    去设置 →
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         </div>
       )}

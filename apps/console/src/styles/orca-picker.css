@@ -251,6 +251,23 @@
   color: var(--text-secondary);
 }
 .mp-fast-row.is-disabled { opacity: 0.45; }
+.mp-fast-hint {
+  margin-top: 5px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--text-tertiary);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px;
+}
+.mp-fast-hint-link {
+  font-size: 11px;
+  font-weight: 550;
+  color: var(--accent);
+  padding: 0 2px;
+}
+.mp-fast-hint-link:hover { text-decoration: underline; }
 
 .mp-foot {
   padding: 7px 10px;

@@ -405,11 +405,14 @@ export function formatModelWithThinking(pick: ModelPick, channels: readonly Chan
   return pick.thinking ? `${model.shortName}（${formatThinkingLabel(pick.thinking)}思考）` : model.shortName;
 }
 
+export type ReceiptFastTone = "ok" | "warn" | "muted";
+
 export interface ReceiptSummary {
   readonly selectedLabel: string;
   readonly sentLabel: string;
   readonly reportedLabel: string;
   readonly fastLabel: string;
+  readonly fastTone: ReceiptFastTone;
   readonly usageLabel: string;
   readonly cacheHitLabel: string | null;
   readonly hasCacheDetails: boolean;
@@ -473,10 +476,27 @@ export function formatModelReceiptSummary(receipt: ModelReceipt, directory?: Cha
     const think = p.thinking ? ` · ${formatThinkingLabel(p.thinking)}思考` : "";
     return `${channelName(directory, p.provider)} / ${p.model}${think}`;
   };
-  let fastLabel = "标准速度";
-  if (fast.observed === "fast") fastLabel = "加速已生效";
-  else if (fast.observed === "standard") fastLabel = fast.requested ? "服务按标准速度返回" : "标准速度";
-  else fastLabel = fast.requested ? "已请求加速（服务未确认）" : "速度未回显确认";
+  let fastLabel: string;
+  let fastTone: ReceiptFastTone;
+  if (fast.observed === "fast") {
+    fastLabel = fast.requested && fast.dispatched ? "加速已生效" : "服务按加速返回";
+    fastTone = "ok";
+  } else if (fast.requested && !fast.dispatched) {
+    fastLabel = "已请求加速（未下发加速参数）";
+    fastTone = "warn";
+  } else if (fast.requested && fast.dispatched && fast.observed === "standard") {
+    fastLabel = "已下发加速，但服务按标准速度返回";
+    fastTone = "warn";
+  } else if (fast.requested && fast.dispatched && fast.observed === "unconfirmed") {
+    fastLabel = "已下发加速，服务未回显确认";
+    fastTone = "warn";
+  } else if (!fast.requested && fast.observed === "standard") {
+    fastLabel = "标准速度";
+    fastTone = "muted";
+  } else {
+    fastLabel = "速度未回显确认";
+    fastTone = "muted";
+  }
 
   const usage: UsageWithCache = receipt.usage;
   const usageLabel = formatUsageSummary(usage);
@@ -498,6 +518,7 @@ export function formatModelReceiptSummary(receipt: ModelReceipt, directory?: Cha
     sentLabel: formatPick(sent),
     reportedLabel: providerReportedModel ?? "服务未回显确认",
     fastLabel,
+    fastTone,
     usageLabel,
     cacheHitLabel,
     hasCacheDetails,

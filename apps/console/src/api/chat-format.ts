@@ -117,6 +117,7 @@ export function formatRunFailureText(
     case "cancellation_unavailable":
       return "当前所选模型渠道不支持安全中断能力，暂时无法用于本次执行，请点左下角切换其他可用模型或渠道后再试。";
     case "unsupported_fast":
+      return "当前模型未启用响应加速，或上游服务拒绝了加速参数（service_tier / priority）。请关闭左下角「⚡ 响应加速」后重试，或在「设置 › 模型与连接」核对该模型的加速声明。";
     case "unsupported_level":
     case "option_not_applied":
     case "variant_conflict":

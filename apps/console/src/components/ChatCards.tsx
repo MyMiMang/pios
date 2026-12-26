@@ -118,7 +118,12 @@ export function ModelReceiptBar({
         <div><span>当时所选</span><strong>{info.selectedLabel}</strong></div>
         <div><span>实际发送</span><strong>{info.sentLabel}</strong></div>
         <div><span>服务确认</span><strong>{info.reportedLabel}</strong></div>
-        <div><span>加速状态</span><strong>{info.fastLabel}</strong></div>
+        <div data-receipt-fast-tone={info.fastTone}>
+          <span>加速状态</span>
+          <strong className={info.fastTone === "warn" ? "receipt-fast-warn" : info.fastTone === "ok" ? "receipt-fast-ok" : undefined}>
+            {info.fastLabel}
+          </strong>
+        </div>
         <div className={info.hasCacheDetails ? "receipt-span-wide" : undefined}>
           <span>本次用量</span>
           <strong className="tabular">{info.usageLabel}</strong>

@@ -2,15 +2,16 @@ import { isImeEvent } from "../utils/ime.ts";
 import { useMemo, useState } from "react";
 import type { ApiChannelKind, ChannelDefinition, DiscoveredModel, DiscoveryResult, RuntimeView } from "@pios/contracts";
 import { ChannelTitleField } from "./ChannelTitleField.tsx";
-import { channelName, channelTitleProblem, detectHostPlatform, formatThinkingLabel } from "../api/catalog.ts";
+import { channelName, channelSupportsFast, channelTitleProblem, detectHostPlatform } from "../api/catalog.ts";
 import {
   analyzeEndpointChange, buildEditProbe, buildUpdateChange, resolveEditEndpoint, splitModelIds,
   stripEndpointSuffix, syncDrafts, validateDrafts, type EditAccountDraft,
 } from "../api/channel-edit.ts";
 import {
-  API_PROTOCOL_OPTIONS, apiConfigurableThinkingLevels, buildModelsFromSelection,
+  API_PROTOCOL_OPTIONS, apiConfigurableThinkingLevels, buildFastOverridesMap, buildModelsFromSelection,
 } from "../api/model-presets.ts";
 import type { ModelWorkbenchActions } from "../state/useModelWorkbenchActions.ts";
+import { ApiModelCapabilitiesPanel } from "./ApiModelCapabilitiesPanel.tsx";
 import { DiscoveredModelsPicker } from "./DiscoveredModelsPicker.tsx";
 import { EditAccountRows, EndpointChangeConfirm } from "./ApiChannelEditParts.tsx";
 
@@ -34,6 +35,7 @@ export function ApiChannelEditor({ channel, runtimeView, actions, onClose }: Api
   const [draftEdits, setDraftEdits] = useState<readonly EditAccountDraft[]>([]);
   const [selectedIds, setSelectedIds] = useState<readonly string[]>(() => channel.models.map(m => m.id));
   const [thinkingOverrides, setThinkingOverrides] = useState<Readonly<Record<string, readonly string[]>>>({});
+  const [fastOverrides, setFastOverrides] = useState<Readonly<Record<string, boolean>>>({});
   const [discovery, setDiscovery] = useState<DiscoveryResult | null>(null);
   const [title, setTitle] = useState(channel.title ?? channel.id);
   const [searchText, setSearchText] = useState("");
@@ -93,6 +95,10 @@ export function ApiChannelEditor({ channel, runtimeView, actions, onClose }: Api
     setThinkingOverrides(prev => ({ ...prev, [modelId]: [] }));
   };
 
+  const toggleModelFast = (modelId: string, nextValue: boolean) => {
+    setFastOverrides(prev => ({ ...prev, [modelId]: nextValue }));
+  };
+
   const patchDraft = (id: string, patch: Partial<Pick<EditAccountDraft, "auth" | "proxyId" | "secret">>) => {
     setFormError(null);
     setConfirmedKey(null);
@@ -113,6 +119,7 @@ export function ApiChannelEditor({ channel, runtimeView, actions, onClose }: Api
       }
       return pruned;
     });
+    if (!channelSupportsFast(next)) setFastOverrides({});
     setBanner(null);
     setFormError(null);
   };
@@ -191,7 +198,27 @@ export function ApiChannelEditor({ channel, runtimeView, actions, onClose }: Api
       const prevLevels = existingById.get(id) ?? [];
       return nextLevels.length !== prevLevels.length || nextLevels.some((l, idx) => prevLevels[idx] !== l);
     });
-    const keepModels = kind === channel.kind && !discovery && !hasThinkingChanges
+    const nextFastOverrides = buildFastOverridesMap(
+      kind,
+      chosen,
+      channelSupportsFast(kind) ? channel.fastOverrides : undefined,
+      fastOverrides,
+    );
+    const prevFastOverrides = channel.fastOverrides && Object.keys(channel.fastOverrides).length > 0
+      ? channel.fastOverrides
+      : undefined;
+    const existingFastById = new Map(channel.models.map(m => [m.id, m.capabilities.supportsFast]));
+    const hasFastChanges = JSON.stringify(nextFastOverrides ?? null) !== JSON.stringify(prevFastOverrides ?? null)
+      || chosen.some(id => {
+        const hasOv = Boolean(nextFastOverrides && Object.prototype.hasOwnProperty.call(nextFastOverrides, id));
+        const expectedFast = channelSupportsFast(kind)
+          ? (hasOv
+            ? Boolean(nextFastOverrides?.[id])
+            : (discoveredMap.get(id)?.supportsFast === true || existingFastById.get(id) === true))
+          : false;
+        return existingFastById.get(id) !== expectedFast;
+      });
+    const keepModels = kind === channel.kind && !discovery && !hasThinkingChanges && !hasFastChanges
       && chosen.length === channel.models.length
       && chosen.every((id, i) => channel.models[i]?.id === id);
     const models = keepModels ? channel.models : buildModelsFromSelection({
@@ -200,6 +227,7 @@ export function ApiChannelEditor({ channel, runtimeView, actions, onClose }: Api
       selectedIds: chosen,
       existingModels: channel.models,
       thinkingOverrides,
+      fastOverrides: nextFastOverrides,
       platform: detectHostPlatform(),
     });
     setConfirmedKey(null);
@@ -212,6 +240,7 @@ export function ApiChannelEditor({ channel, runtimeView, actions, onClose }: Api
         kind,
         endpoint,
         models,
+        fastOverrides: nextFastOverrides,
         drafts,
         sendConfirm: info.needsConfirm && confirmed,
       }));
@@ -368,70 +397,19 @@ export function ApiChannelEditor({ channel, runtimeView, actions, onClose }: Api
         正被已启用清单、派司或成员使用的型号不能直接移除；请先给相关成员换个模型、并取消启用，再回来移除。
       </span>
 
-      {selectedIds.length > 0 && (
-        <details className="edit-thinking-box" data-edit-thinking-panel="true">
-          <summary className="edit-thinking-summary">
-            <span>思考档位设置（可选）</span>
-            <span className="tag">
-              {selectedIds.filter(id => resolveExplicitThinking(id).length > 0).length > 0
-                ? `已自定义 ${selectedIds.filter(id => resolveExplicitThinking(id).length > 0).length} 个`
-                : "默认走标准档位"}
-            </span>
-          </summary>
-          <div className="edit-thinking-body">
-            <div className="field-help">
-              未单独指定时，中转与直连模型默认开放标准思考档位（默认不额外传参，可在聊天栏随时切换）。
-            </div>
-            <div className="edit-thinking-list scroller">
-              {selectedIds.map(id => {
-                const explicit = resolveExplicitThinking(id);
-                const isCustom = explicit.length > 0;
-                return (
-                  <div key={id} className="edit-thinking-row" data-edit-thinking-model={id}>
-                    <div className="edit-thinking-head">
-                      <span className="edit-thinking-id">{id}</span>
-                      <div className="edit-thinking-meta">
-                        <span className={`tag${isCustom ? " tag-accent" : ""}`}>
-                          {isCustom ? "已指定档位" : "标准回退"}
-                        </span>
-                        {isCustom && (
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-ghost"
-                            data-edit-thinking-reset={id}
-                            disabled={working}
-                            onClick={() => resetModelThinking(id)}
-                          >
-                            恢复默认
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                    <div className="edit-thinking-pills" role="group" aria-label={`${id} 思考档位`}>
-                      {protocolThinkingOptions.map(lvl => {
-                        const active = explicit.includes(lvl);
-                        return (
-                          <button
-                            key={lvl}
-                            type="button"
-                            className={`pill-choice${active ? " is-selected" : ""}`}
-                            data-edit-thinking-level={`${id}:${lvl}`}
-                            aria-pressed={active}
-                            disabled={working}
-                            onClick={() => toggleModelThinking(id, lvl)}
-                          >
-                            {formatThinkingLabel(lvl)}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        </details>
-      )}
+      <ApiModelCapabilitiesPanel
+        kind={kind}
+        selectedIds={selectedIds}
+        discoveredMap={discoveredMap}
+        existingModels={channel.models}
+        existingFastOverrides={channel.fastOverrides}
+        fastOverrides={fastOverrides}
+        thinkingOverrides={thinkingOverrides}
+        disabled={working}
+        onToggleFast={toggleModelFast}
+        onToggleThinking={toggleModelThinking}
+        onResetThinking={resetModelThinking}
+      />
 
       {formError && <div className="notice-box warn" role="alert" data-edit-error="true">{formError}</div>}
 

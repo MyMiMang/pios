@@ -1,17 +1,18 @@
 import { useState } from "react";
 import type {
-  CliChannelStatus, CliStatus, ModelDefinition, ModelRef, RuntimeView,
+  CliChannelStatus, CliStatus, ModelDefinition, RuntimeView,
 } from "@pios/contracts";
 import { accountDisplayName } from "../api/catalog.ts";
 import { formatCliInlineError, isNetworkFailureCode } from "../api/ipc-errors.ts";
 import {
-  formatBytesMB, formatCapabilityBadges, formatCheckedTime, formatCliAccountBadge,
+  formatBytesMB, formatCheckedTime, formatCliAccountBadge,
   formatInstallPhaseLabel, suggestUniqueChannelId, type CliToolMeta,
 } from "../api/model-presets.ts";
 import { QUOTA_SOURCE_LABELS, resolveAccountUnifiedQuota } from "../api/quota-format.ts";
 import type { ModelWorkbenchActions } from "../state/useModelWorkbenchActions.ts";
 import { ChannelFailoverPanel, describeAccountCooldown } from "./ChannelFailoverPanel.tsx";
 import { CliAccountQuotaBar, formatCooldownLine, formatQuotaTime } from "./CliAccountQuotaBar.tsx";
+import { CliModelsGrid } from "./CliModelsGrid.tsx";
 import { CustomProxyPicker } from "./CustomProxyPicker.tsx";
 import { GoToProxyButton, NetworkRetryHint } from "./NetworkRetryHint.tsx";
 
@@ -46,8 +47,6 @@ export function CliToolCard({
   const [showAddAcc, setShowAddAcc] = useState(false);
   const [newAccId, setNewAccId] = useState("");
   const [newAccProxyId, setNewAccProxyId] = useState<string | null>(null);
-  const [modelsExpanded, setModelsExpanded] = useState(true);
-  const [togglingKey, setTogglingKey] = useState<string | null>(null);
 
   const now = Date.now();
   const channels = runtimeView.channels.filter(c => c.kind === meta.kind);
@@ -73,9 +72,15 @@ export function CliToolCard({
 
   const activeAccKey = activeAccount ? `${activeAccount.channel}:${activeAccount.id}` : null;
   const activeAccStatus = activeAccKey ? status?.accounts[activeAccKey] : undefined;
-  const probedModels: readonly ModelDefinition[] = (activeAccStatus?.models?.length
+  const persistedById = new Map<string, ModelDefinition>();
+  for (const m of activeChannel?.models ?? []) persistedById.set(m.id, m);
+  const rawProbedModels: readonly ModelDefinition[] = (activeAccStatus?.models?.length
     ? activeAccStatus.models
     : activeChannel?.models) ?? [];
+  const probedModels: readonly ModelDefinition[] = rawProbedModels.map(m => {
+    const persisted = persistedById.get(m.id);
+    return persisted ? { ...m, capabilities: persisted.capabilities } : m;
+  });
 
   const handleOpenAddAcc = () => {
     if (!showAddAcc) {
@@ -93,12 +98,6 @@ export function CliToolCard({
       setNewAccId("");
       setNewAccProxyId(null);
     }
-  };
-
-  const handleEnableAll = async () => {
-    if (!activeChannel || probedModels.length === 0) return;
-    const refs: ModelRef[] = probedModels.map(m => ({ provider: activeChannel.id, model: m.id }));
-    await actions.enableModelsForCompany(refs);
   };
 
   const renderInstallStatusBadge = () => {
@@ -511,71 +510,17 @@ export function CliToolCard({
       </div>
 
       {probedModels.length > 0 && activeChannel && (
-        <div className="cli-models-section" data-cli-models={meta.kind}>
-          <div className="cli-models-head">
-            <button
-              type="button"
-              className="cli-models-toggle"
-              aria-expanded={modelsExpanded}
-              onClick={() => setModelsExpanded(v => !v)}
-            >
-              <span>{modelsExpanded ? "▾" : "▸"} 已同步的真实模型（{probedModels.length}）</span>
-            </button>
-            {allowedModelKeys && (
-              <button
-                type="button"
-                className="btn btn-sm btn-ghost"
-                onClick={() => void handleEnableAll()}
-              >
-                全部启用
-              </button>
-            )}
-          </div>
-
-          {modelsExpanded && (
-            <div className="cli-model-grid">
-              {probedModels.map(m => {
-                const badges = formatCapabilityBadges(m.capabilities);
-                const key = `${activeChannel.id}\0${m.id}`;
-                const enabled = allowedModelKeys?.has(key) ?? false;
-                const isExec = execModelKey === key;
-                const familyCount = m.family ? Object.keys(m.family.variants).length : 0;
-
-                return (
-                  <div key={m.id} className="cli-model-pill-card">
-                    <div className="cli-model-pill-top">
-                      <strong>{m.id}</strong>
-                      {allowedModelKeys && onToggleCompanyModel && (
-                        <button
-                          type="button"
-                          className={`btn btn-sm ${enabled ? "btn-soft" : "btn-ghost"}`}
-                          style={{ height: 24, padding: "0 8px", fontSize: 11.5 }}
-                          disabled={isExec || togglingKey === key}
-                          onClick={async () => {
-                            setTogglingKey(key);
-                            try { await onToggleCompanyModel(activeChannel.id, m.id); }
-                            finally { setTogglingKey(null); }
-                          }}
-                        >
-                          {isExec ? "派司使用中" : (enabled ? "已启用" : "+ 启用")}
-                        </button>
-                      )}
-                    </div>
-                    <div className="cap-badge-row">
-                      {badges.map(b => (
-                        <span key={b.label} className={`tag${b.tone === "ok" ? " tag-ok" : " tag-accent"}`}>
-                          {b.label}
-                        </span>
-                      ))}
-                      {familyCount > 0 && <span className="tag">原生变体 {familyCount} 档</span>}
-                      {badges.length === 0 && familyCount === 0 && <span className="tag">标准对话</span>}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
+        <CliModelsGrid
+          kind={meta.kind}
+          activeChannel={activeChannel}
+          probedModels={probedModels}
+          runtimeView={runtimeView}
+          actions={actions}
+          disabled={cardBusy || hasBusyOp}
+          allowedModelKeys={allowedModelKeys}
+          execModelKey={execModelKey}
+          onToggleCompanyModel={onToggleCompanyModel}
+        />
       )}
     </article>
   );
