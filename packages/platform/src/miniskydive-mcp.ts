@@ -171,11 +171,11 @@ function stdio(installer: MiniSkydiveInstaller): MiniSkydiveTransport {
   const runtime = miniSkydiveRuntime(installer);
   let child: ChildProcessByStdio<Writable, Readable, null>;
   try {
-    child = spawn(runtime.file, [], { shell: false, cwd: runtime.cwd, windowsHide: true,
+    child = spawn(runtime.file, [...runtime.args], { shell: false, cwd: runtime.cwd, windowsHide: true,
       detached: true, stdio: ["pipe", "pipe", "ignore"],
       env: { HOME: runtime.cwd, USERPROFILE: runtime.cwd, TMPDIR: runtime.cwd, TMP: runtime.cwd, TEMP: runtime.cwd,
         XDG_CONFIG_HOME: runtime.cwd, XDG_DATA_HOME: runtime.cwd, XDG_CACHE_HOME: runtime.cwd, PYTHONNOUSERSITE: "1",
-        PATH: "/usr/bin:/bin", LANG: "C.UTF-8" } });
+        PYTHONDONTWRITEBYTECODE: "1", PATH: "/usr/bin:/bin", LANG: "C.UTF-8" } });
   } catch { runtime.cleanup(); throw Error("mcp_unconfirmed"); }
   const closed = new Promise<void>(resolve => child.once("close", () => resolve()));
   let pending: { ok(value: unknown): void; fail(): void } | undefined;

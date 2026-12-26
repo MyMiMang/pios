@@ -23,8 +23,11 @@ boundaries, see docs/THIRD_PARTY_AND_PROVENANCE.md.
 - MiG-NJU/MiniSkydive
   Source: https://github.com/MiG-NJU/MiniSkydive
   License: Apache-2.0
-  Pinned Baseline Commit: 1d828838ad9a9900a343149898f28bd771608701
-  Integration Boundary: Unmodified upstream source; optional on-demand managed
+  Pinned Baseline Commit: 9cd2a19eb423d320017a5c50df64576580139c64
+  Verified binary: Official v0.2.0 macOS arm64 DMG. The tag URL is a locator;
+  its full SHA-256 and the manifest digest are pinned. No upstream code is
+  vendored or modified.
+  Integration Boundary: Optional on-demand managed
   installation into an isolated PiOS runtime root verified against
   packages/platform/src/miniskydive-releases.json, accessed strictly through
   the PiOS external safety-guardrail adapter layer (4-tool allowlist; hard

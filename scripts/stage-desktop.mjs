@@ -40,7 +40,7 @@ const files = [
     "managed-releases.json", "managed-archive.ts", "managed-install.ts", "business.ts", "runtime-files.ts", "tool-files.ts",
     "attachment-transform.ts", "import-upload.ts", "video-frames.ts",
     "cua-releases.json", "cua-install.ts", "managed-zip.ts", "cua-focus.ts", "cua-channel.ts", "cua-session.ts",
-    "host-witness.ts", "miniskydive-releases.json", "miniskydive-install.ts", "miniskydive-mcp.ts",
+    "host-witness.ts", "miniskydive-releases.json", "miniskydive-install.ts", "miniskydive-dmg.ts", "miniskydive-mcp.ts",
     "containers.ts", "git-collab.ts", "desktop-releases.json", "desktop-cli.ts", "desktop-image.ts", "desktop-owner.ts",
     "desktop-boot.ts", "desktop-kasm.ts", "desktop-viewer.ts", "desktop-guest.ts", "desktop-exchange.ts", "desktop-lifecycle.ts",
     "process-group.ts", "hindsight-releases.json", "hindsight-store.ts", "hindsight-daemon.ts",
