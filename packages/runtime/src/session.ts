@@ -434,7 +434,7 @@ export function createRunSession(ctx: RunContext) {
     let fatalError: (() => RuntimeError | null) | undefined;
     // A handoff must start from the redacted cold brief, not resume an earlier native thread on the backup.
     const options = { ...budgetOptions, ...input, ...(ctx.modelRoute.failoverFrom?.length ? { freshSession: true } : {}) };
-    const invalidate = () => resources.cliSessions?.invalidateThread(ctx.companyId, ctx.roleId, ctx.threadKey);
+    const invalidate = () => resources.cliSessions?.invalidateThread(ctx);
     const cli = isCli(resources.account.channel.kind);
     try {
       tracker = makeTracker(options.contextWindowTokens);
@@ -443,7 +443,8 @@ export function createRunSession(ctx: RunContext) {
       io.assertLive();
       if (options.freshSession || !cli) invalidate();
       else native = resources.cliSessions?.lease(ctx, io);
-      const adapterContext = options.freshSession ? Object.freeze({ ...ctx, threadKey: null })
+      // Project direct runs are cold even with a provider routing key. Keep it on handoff/failover too.
+      const adapterContext = options.freshSession && (cli || ctx.target.kind === "chat") ? Object.freeze({ ...ctx, threadKey: null })
         : native ? Object.freeze({ ...ctx, workspaceRoot: native.cwd }) : ctx;
       const adapterIO = native ? { ...io, cliSession: native.store } : io;
       let nextIO = adapterIO;

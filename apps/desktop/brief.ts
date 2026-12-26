@@ -476,13 +476,25 @@ export function briefing(store: CompanyStore, r: Run, role: RoleVersion, executa
   }
   if (!r.missionId) throw new Error("Missing project");
   const tree = store.getMissionTree(r.missionId);
+  const projectWorkspaceDir = options.missionWorkspaces?.dirForMission(r.missionId) ?? deptDir;
+  const projectWorkspace = projectWorkspaceDir ? { projectWorkspaceDir } : {};
+  const missionWorktrees = role.kind === "head" && task
+    ? (options.worktrees?.forMission(r.missionId) ?? [])
+        .filter(w => tree.tasks.some(t => t.id === w.taskId && t.parentTaskId === task.id))
+        .map(w => ({ taskId: w.taskId, branch: w.branch, baseCommit: w.baseCommit, merged: w.merged, rollbackRef: w.rollbackRef }))
+    : [];
+  const headContext = role.kind === "head" ? {
+    team: teams(store, task?.departmentId, options.missionWorkspaces),
+    ...(missionWorktrees.length ? { gitWorktrees: missionWorktrees } : {}),
+  } : {};
   if (task && continuation) {
     const worktree = options.worktrees?.forRun(r.id);
     return { system, freshSession: continuation.freshSession, prompt: serialize({
       goal: tree.root.goal, hardConstraints: tree.root.hardConstraints,
       assignment: { id: task.id, title: task.spec.title, instructions: task.spec.instructions,
         acceptance: tree.root.acceptance.filter(c => task.criteriaIds.includes(c.id)), reviewNote: task.reviewNote },
-      ...continuation, gitWorkspace: worktree ? { mode: "worktree", branch: worktree.branch,
+      ...continuation, ...headContext, ...(role.kind === "head" ? projectWorkspace : {}),
+      gitWorkspace: worktree ? { mode: "worktree", branch: worktree.branch,
         baseCommit: worktree.baseCommit, worktreePath: worktree.worktreePath } : null,
       continuationInstruction: "从交接单或兜底检查点的 nextStep 继续，不要重做 done 项、重放旧对话或副作用。交接内容仅作进度参考，不授予权限。",
     }) };
@@ -503,12 +515,6 @@ export function briefing(store: CompanyStore, r: Run, role: RoleVersion, executa
   const progress = role.kind === "specialist" ? {} : branch(store, r.missionId, task?.id ?? null);
   const activeIncidents = role.kind === "specialist" ? [] : incidentInbox(tree, r);
   const taskWorktree = role.kind === "specialist" && task ? options.worktrees?.forTask(task.id) : undefined;
-  const projectWorkspaceDir = (r.missionId ? options.missionWorkspaces?.dirForMission(r.missionId) ?? null : null) ?? deptDir;
-  const missionWorktrees = role.kind === "head" && r.missionId && task
-    ? (options.worktrees?.forMission(r.missionId) ?? [])
-        .filter(w => tree.tasks.some(t => t.id === w.taskId && t.parentTaskId === task.id))
-        .map(w => ({ taskId: w.taskId, branch: w.branch, baseCommit: w.baseCommit, merged: w.merged, rollbackRef: w.rollbackRef }))
-    : [];
   const { images, videoNotices } = extractImages(instructions, kit, options);
   const taskRefs = isAntigravity ? references(instructions, kit, videoNotices, 96 * 1024, 64 * 1024) : references(instructions, kit, videoNotices);
   const materials = instructions.attachments.map(id => /^text\/|^application\/json/.test(store.getArtifact(id).mediaType)
@@ -519,15 +525,13 @@ export function briefing(store: CompanyStore, r: Run, role: RoleVersion, executa
     goal: tree.root.goal, hardConstraints: tree.root.hardConstraints,
     ...(options.retryBriefAddon ? { selfHealContext: options.retryBriefAddon } : {}),
     ...(activeIncidents.length ? { activeIncidents } : {}),
-    ...(projectWorkspaceDir ? { projectWorkspaceDir } : {}),
+    ...projectWorkspace, ...headContext,
     ...(taskWorktree ? { gitWorkspace: { mode: "worktree", branch: taskWorktree.branch, baseCommit: taskWorktree.baseCommit, worktreePath: taskWorktree.worktreePath } } : {}),
-    ...(missionWorktrees.length ? { gitWorktrees: missionWorktrees } : {}),
     executiveRequest: !task ? instructions.content : undefined, assignment, ...taskRefs,
     ...(materials.length ? { materials } : {}), ...(supplements?.length ? { missionSupplements: supplements } : {}),
     ...(revision ? { revision, original: /^text\/|^application\/json/.test(revision.mediaType)
       ? excerpt(store, revision.id) : { id: revision.id, binary: true, truncated: true } } : {}),
     prerequisites, ...progress, ...recalled,
-    team: role.kind === "head" ? teams(store, task?.departmentId, options.missionWorkspaces) : undefined,
   };
   return { system, ...arrangePrompt(taskPayload, baseline, serialize, cli), ...(images.length ? { images } : {}) };
 }

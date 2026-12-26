@@ -40,7 +40,7 @@ add("mission.open", "按老板目标开项目并一次分派给部门。原样�
 add("department.assign", "给当前项目任命或增派部门。", { assignment });
 add("department.archive", "已结清的部门方可封存。", { departmentId: string, expectedRev: integer });
 add("role.configure", "发布直属下级岗位的下一版。", { roleId: string, expectedRev: integer, profile });
-add("staffing.assign", "一次为本任务自主聘任或复用多名员工，派发可核验的工作；所派子任务的 criteriaIds 并集必须完整覆盖本部门任务的全部 criteriaIds（含分派与复核类验收项），否则缺项将无法 task.report 交活。设好依赖后结束本轮，等待回报。",
+add("staffing.assign", "优先复用本组常设专员，禁止为单任务或任务编号建临时岗；需要并行就同岗多任务并发，划定各任务独占文件白名单。代码任务说明须引用 docs/CODE_MAP.md 并指明落点文件与写入边界。派发可核验的工作；所派子任务的 criteriaIds 并集必须完整覆盖本部门任务的全部 criteriaIds（含分派与复核类验收项），否则缺项将无法 task.report 交活。设好依赖后结束本轮，等待回报。",
   { assignments: list({ anyOf: [schema({ task, hire: profile }), schema({ task, roleId: string })] }) });
 add("role.retire", "结束空闲员工的聘任。", { roleId: string, expectedRev: integer });
 add("task.depend", "在开始前指定同组任务的先后顺序。", { prerequisite: string, dependent: string });
