@@ -4,8 +4,8 @@ import type {
 } from "@pios/contracts";
 import type { ChannelOption } from "../api/catalog.ts";
 import { formatMessageClock, formatMessageFullTime } from "../api/context-menu.ts";
-import { findMissionDepartment, findMissionInProjection } from "../api/mission-artifacts.ts";
-import { buildMissionSupervisionSummary, type RoleNameLookup } from "../api/supervision-format.ts";
+import { findMissionInProjection } from "../api/mission-artifacts.ts";
+import type { RoleNameLookup } from "../api/supervision-format.ts";
 import type { TeamProvisionDraft } from "../api/team-templates.ts";
 import type {
   ApprovalDisplay, ChatItem, ConsoleProjection, ToolTraceEntry, UnresolvedEffectItem,
@@ -16,7 +16,6 @@ import {
   ModelReceiptBar, ThinkingIndicator, UnresolvedEffectCard,
 } from "./ChatCards.tsx";
 import { MessageFooterBar, UserMessageBubble } from "./ChatMessageQuote.tsx";
-import { ChatMissionProgressCard } from "./ChatMissionProgressCard.tsx";
 import { VolumeIcon } from "./Icons.tsx";
 import { MarkdownText } from "./MarkdownText.tsx";
 import { PixelCatAvatar } from "./PixelCatAvatar.tsx";
@@ -117,16 +116,12 @@ interface ChatGmRowProps {
 
 const ChatGmRow = memo(function ChatGmRow({
   item,
-  isDemo,
   data,
   channels,
   gmRoute,
-  roleNames,
   itemTraces,
   missionUnresolved,
   approval,
-  hasRunning,
-  hideMissionCard = false,
   voiceTtsEnabled,
   isSpeaking,
   speakBusy,
@@ -136,25 +131,11 @@ const ChatGmRow = memo(function ChatGmRow({
   onContextMenuText,
   onOpenTeamPlan,
   onPeekSpecialist,
-  onGoFiles,
-  onPauseMission,
-  onResumeMission,
-  onCancelMission,
-  onRestoreMission,
-  onSetReplyMission,
   onConfirmEffects,
   onRespondApproval,
 }: ChatGmRowProps) {
   const timeLabel = item.createdAt ? formatMessageClock(item.createdAt) : item.time;
   const fullTimeTitle = item.createdAt ? formatMessageFullTime(item.createdAt) : item.time;
-  const mission = item.missionId ? findMissionInProjection(data, item.missionId) : null;
-  const dept = mission ? findMissionDepartment(data, mission) : null;
-  const note = mission ? data.missionNotes[mission.id] : undefined;
-  const hasUnresolved = missionUnresolved.length > 0;
-  const missionTree = mission
-    ? (data.missionTrees[mission.id] ?? data.completedMissionTrees?.[mission.id])
-    : undefined;
-  const supervision = missionTree ? buildMissionSupervisionSummary(missionTree, roleNames) : null;
   const authorLabel = item.chatLane === "brain" ? "总控大脑" : "派司";
 
   const handleOpenCreatedDepartment = useCallback(
@@ -201,28 +182,6 @@ const ChatGmRow = memo(function ChatGmRow({
           </div>
         )}
 
-        {mission && !hideMissionCard && (
-          <ChatMissionProgressCard
-            isDemo={isDemo}
-            mission={mission}
-            dept={dept}
-            note={note}
-            supervision={supervision}
-            hasUnresolved={hasUnresolved}
-            channels={channels}
-            fallbackModelLabel={item.gmModelLabel}
-            fallbackTime={item.time}
-            onPeekSpecialist={onPeekSpecialist}
-            onGoFiles={onGoFiles}
-            onPauseMission={onPauseMission}
-            onResumeMission={onResumeMission}
-            hasRunning={hasRunning}
-            onCancelMission={onCancelMission}
-            onRestoreMission={onRestoreMission}
-            onSetReplyMission={onSetReplyMission}
-          />
-        )}
-
         {missionUnresolved.map(u => (
           <UnresolvedEffectCard key={u.runId} item={u} onConfirm={onConfirmEffects} />
         ))}
@@ -252,7 +211,7 @@ const ChatGmRow = memo(function ChatGmRow({
                     <span>{isSpeaking ? "停止" : "朗读"}</span>
                   </button>
                 )}
-                {!item.receipt && !mission && item.gmModelLabel && (
+                {!item.receipt && item.gmModelLabel && (
                   <span className="msg-footer-model-tag">{item.gmModelLabel}</span>
                 )}
               </>

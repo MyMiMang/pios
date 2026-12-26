@@ -373,10 +373,11 @@ test("阶段1-主对话完结交付永久留存、多回复仅末条挂项目卡
   assert.match(supNotice?.text ?? "", /接口重构.*将在下一轮核对处理/);
 
   const html = harness.renderChatView({ data: proj });
-  assert.match(html, /已完成，文件已放好/);
-  assert.match(html, new RegExp(`data-mission-go-files="${doneMissionId}"`));
+  assert.match(html, /data-active-work-bar="main"/);
+  assert.match(html, /接口重构/);
+  assert.match(html, /春季发布方案已终审交付，核心结论如下。/);
   assert.match(html, new RegExp(`data-supplement-receipt="${supMsgId}"`));
-  assert.equal((html.match(new RegExp(`data-proj-id="${doneMissionId}"`, "g")) ?? []).length, 1, "同一消息仅渲染一张项目卡");
+  assert.equal((html.match(new RegExp(`data-proj-id="${doneMissionId}"`, "g")) ?? []).length, 0, "消息流内不再重复渲染大号项目状态卡");
 });
 
 test("阶段1-看文件精准定位当前项目成品而非盲开全局 artifacts[0]", () => {
@@ -509,7 +510,7 @@ test("阶段1-直聊补齐建组卡、审批卡过滤与中文标签、小组进
     reviews: [],
   };
 
-  // Role direct chat: DepartmentMissionBanner + specialist clickable chips + completed 看文件 + dept workspace + scoped approval
+  // Role direct chat: single-line DepartmentMissionBanner (active only, completed excluded) + dept workspace + scoped approval
   const headHtml = harness.renderAgentChat({
     mode: "role",
     role: dept.head,
@@ -523,11 +524,10 @@ test("阶段1-直聊补齐建组卡、审批卡过滤与中文标签、小组进
     directSendingKeys: new Set([makeDirectSendKey(SP1_ID)]),
   });
   assert.match(headHtml, new RegExp(`data-dept-mission-banner="${DEPT_ID}"`));
+  assert.match(headHtml, /data-active-work-expanded="false"/);
+  assert.match(headHtml, /正在干的活/);
   assert.match(headHtml, /登录页改版/);
-  assert.match(headHtml, new RegExp(`data-dept-mission-role="${SP1_ID}"`));
-  assert.match(headHtml, new RegExp(`data-dept-mission-role="${SP2_ID}"`));
-  assert.match(headHtml, /待验收/);
-  assert.match(headHtml, new RegExp(`data-dept-mission-files="${doneMissionId}"`));
+  assert.doesNotMatch(headHtml, new RegExp(`data-dept-mission-files="${doneMissionId}"`), "已完成项目不再钉死在顶部横幅");
   assert.match(headHtml, /data-chat-approval-id="apr-head"/);
   assert.match(headHtml, /小组目录：~\/work\/dept-dev/);
   assert.notEqual(makeDirectSendKey(HEAD_ID), makeDirectSendKey(SP1_ID));
