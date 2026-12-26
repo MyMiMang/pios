@@ -4,11 +4,10 @@ import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { createServer, type ViteDevServer } from "vite";
 import type {
-  ApprovalId, ArtifactId, ArtifactSummary, CompanyId, ConsoleSnapshot, DepartmentId,
+  ApprovalCard, ApprovalId, ArtifactId, ArtifactSummary, CompanyId, ConsoleSnapshot, DepartmentId,
   DepartmentView, Id, InboxMessage, MessageId, Mission, MissionId, MissionQueueEntry,
-  MissionTree, ModelPick, RoleId, RoleView, Run, RunId, Task, TaskId, VersionId, WorkProgress,
+  MissionTree, ModelPick, ModelReceipt, RoleId, RoleView, Run, RunId, RunOutput, Task, TaskId, VersionId, WorkProgress,
 } from "@pios/contracts";
-import { CHANNEL_CATALOG } from "../apps/console/src/api/catalog.ts";
 import { parseCompletionReceipt } from "../apps/console/src/api/completion-receipt-format.ts";
 import { emptyHostSnapshot, projectHostSnapshot } from "../apps/console/src/api/host-projection.ts";
 import type { ConsoleProjection } from "../apps/console/src/api/types.ts";
@@ -149,6 +148,120 @@ function makeMission(
   };
 }
 
+function makeReceipt(): ModelReceipt {
+  return {
+    route: {
+      selected: PICK,
+      sent: PICK,
+      transport: "api",
+      providerReportedModel: PICK.model,
+      fast: { requested: false, dispatched: false, observed: "standard" },
+      accountScope: "default" as Id<"profile">,
+      accountGeneration: 1,
+      endpointRef: "ep-1" as Id<"endpoint">,
+    },
+    usage: { inputTokens: 80, outputTokens: 40 },
+    calls: 1,
+    observations: [],
+  };
+}
+
+function makeRun(
+  id: RunId,
+  roleId: RoleId,
+  missionId: MissionId,
+  taskId: TaskId,
+  createdAt = 2000,
+): Run {
+  return {
+    id,
+    target: { kind: "task", taskId },
+    targetRev: 1,
+    missionId,
+    missionEpoch: 1,
+    roleId,
+    roleVersionId: (`ver-${roleId}`) as VersionId,
+    attempt: 1,
+    execSessionId: (`sess-${id}`) as Id<"session">,
+    workspace: (`ws-${id}`) as Id<"workspace">,
+    modelSnapshot: PICK,
+    state: "running",
+    checkpoint: null,
+    pendingUnknownEffects: [],
+    reconciliation: null,
+    failureKey: null,
+    consecutiveFailures: 0,
+    createdAt,
+  };
+}
+
+function makeTask(id: TaskId, missionId: MissionId, title: string, assignedByRunId: RunId): Task {
+  return {
+    id,
+    missionId,
+    departmentId: DEPT_ID,
+    depth: 2,
+    parentTaskId: "task-parent" as TaskId,
+    ownerRoleId: SP_ID,
+    effectiveOwnerRoleId: SP_ID,
+    assignedByRunId,
+    spec: { title, instructions: title, hardConstraints: [] },
+    criteriaIds: [],
+    rev: 1,
+    resultArtifactId: null,
+    reviewNote: null,
+    state: "running",
+  };
+}
+
+function makeArtifact(id: ArtifactId, missionId: MissionId, title: string, createdAt = 4000): ArtifactSummary {
+  return {
+    id,
+    missionId,
+    taskId: null,
+    runId: "run-art" as RunId,
+    logicalId: (`asset-${id}`) as Id<"asset">,
+    version: 1,
+    parentArtifactId: null,
+    kind: "deliverable",
+    title,
+    mediaType: "text/markdown",
+    contentHash: "abc123",
+    sizeBytes: 2048,
+    checks: [],
+    verificationLevel: "owner_accepted",
+    createdAt,
+  };
+}
+
+function makeReply(runId: RunId, messageId: MessageId, missionId: MissionId, text: string, createdAt: number): RunOutput {
+  return { runId, messageId, missionId, text, receipt: makeReceipt(), createdAt };
+}
+
+function makePendingApproval(id: ApprovalId, missionId: MissionId, taskId: TaskId, runId: RunId): ApprovalCard {
+  return {
+    id,
+    kind: "tool",
+    missionId,
+    taskId,
+    runId,
+    requester: SP_ID,
+    roleVersionId: (`ver-${SP_ID}`) as VersionId,
+    departmentId: DEPT_ID,
+    originPath: ["研发工程组", "前端专员"],
+    model: PICK,
+    action: "确认是否写入生产配置",
+    actionDigest: "dig-1",
+    missionEpoch: 1,
+    targetRev: 1,
+    rulesEpoch: 1,
+    expiresAt: 9_999_999_999_000,
+    state: "pending",
+    decisionNote: null,
+    consumedAt: null,
+  };
+}
+
 function makeMessage(id: MessageId, content: string, clientId?: string): InboxMessage {
   const base = emptyHostSnapshot();
   return {
@@ -213,13 +326,22 @@ test("1. A1 zero placeholder: main chat & dept banner render nothing when idle o
     },
   ];
 
+  // Completely idle (zero missions, zero workProgress)
+  const idleProj = project({ ...base, departments: [makeDepartment(base.company.id, null)] });
+  assert.equal(harness.renderActiveBar(idleProj, []), "", "空闲时主顶栏必须返回 null");
+  assert.equal(harness.renderDeptBanner(idleProj), "", "空闲时小组顶栏必须返回 null");
+  const idleChatHtml = harness.renderChatView(idleProj, []);
+  assert.doesNotMatch(idleChatHtml, /data-active-work-bar=/, "空闲时主对话不渲染顶部摘要条");
+  assert.doesNotMatch(idleChatHtml, /data-work-tray=/, "空闲时主对话不渲染底部托盘");
+
   assert.equal(harness.renderActiveBar(proj, finishedWorkProgress), "", "仅有已完成/已取消项时主顶栏必须返回 null");
   assert.equal(harness.renderDeptBanner(proj), "", "仅有已完成项目时小组顶栏必须返回 null");
 
   const chatHtml = harness.renderChatView(proj, finishedWorkProgress);
   assert.doesNotMatch(chatHtml, /data-active-work-bar=/, "主对话无进行中任务时不渲染顶部摘要条");
+  assert.doesNotMatch(chatHtml, /data-dept-mission-banner=/, "主对话无小组大卡片占位");
   assert.doesNotMatch(chatHtml, /data-work-tray=/, "主对话不再在底部堆叠重复的 BackgroundWorkTray");
-  assert.doesNotMatch(chatHtml, /已完成改造/);
+  assert.doesNotMatch(chatHtml, /data-proj-id=/, "已完成项目不渲染消息流大号状态卡");
 });
 
 test("2. A1 single & multi active tasks: collapsed single-line by default, expandable details, disappears when finished", () => {
@@ -228,17 +350,8 @@ test("2. A1 single & multi active tasks: collapsed single-line by default, expan
   const m2Id = "44444444-4444-4444-8444-444444444444" as MissionId;
   const m1 = makeMission(base.company.id, base.executive.id, m1Id, "重构顶栏摘要", "active", "msg-1" as MessageId);
   const m2 = makeMission(base.company.id, base.executive.id, m2Id, "梳理代码地图", "paused", "msg-2" as MessageId);
-  const task1: Task = {
-    id: "task-1" as TaskId, missionId: m1Id, parentId: null, depth: 2, departmentId: DEPT_ID,
-    assignedTo: SP_ID, ownerRoleId: SP_ID, effectiveOwnerRoleId: SP_ID,
-    title: "实现单行摘要组件", goal: "实现单行摘要", acceptance: [], hardConstraints: [],
-    state: "running", rev: 1,
-  };
-  const run1: Run = {
-    id: "run-1" as RunId, companyId: base.company.id, roleId: SP_ID, roleVersionId: (`ver-${SP_ID}`) as VersionId,
-    missionId: m1Id, target: { kind: "task", taskId: task1.id }, attempt: 1, state: "running",
-    startedAt: 2000, endedAt: null,
-  };
+  const run1 = makeRun("run-1" as RunId, SP_ID, m1Id, "task-1" as TaskId, 2000);
+  const task1 = makeTask("task-1" as TaskId, m1Id, "实现单行摘要组件", run1.id);
   const queueEntry: MissionQueueEntry = {
     position: 1, waitingOnMissionId: m1Id, waitingOnTitle: m1.title, repoRoot: "/tmp/repo", queuedAt: 2500,
   };
@@ -373,14 +486,10 @@ test("3. A2 compact completion receipt parses all variants and folds full verifi
   const receiptMsg = makeMessage(
     "msg-r" as MessageId,
     pushedReceipt,
-    `mission-receipt:${doneId}:1700000001000`,
+    `mission-receipt-${doneId}`,
   );
   const doneMission = makeMission(base.company.id, base.executive.id, doneId, "A1/A2 界面重构", "completed", userMsg.id, artId);
-  const art: ArtifactSummary = {
-    id: artId, companyId: base.company.id, missionId: doneId, taskId: null, runId: null,
-    parentId: null, version: 1, title: "A1/A2 交付报告", kind: "deliverable", mediaType: "text/markdown",
-    sizeBytes: 2048, sha256: "abc", state: "released", createdAt: 1_700_000_001_000,
-  };
+  const art = makeArtifact(artId, doneId, "A1/A2 交付报告", 1_700_000_001_000);
   const proj = project(
     {
       ...base,
@@ -388,7 +497,7 @@ test("3. A2 compact completion receipt parses all variants and folds full verifi
       missions: [],
       completedMissions: [doneMission],
       messages: [userMsg, receiptMsg],
-      replies: [{ id: "rep-1" as Id<"reply">, messageId: userMsg.id, missionId: doneId, text: "已立项推进。", createdAt: 1_700_000_000_100 }],
+      replies: [makeReply("run-rep-1" as RunId, userMsg.id, doneId, "已立项推进。", 1_700_000_000_100)],
     },
     { artifacts: [art] },
   );
@@ -416,16 +525,9 @@ test("4. A2 zero 3-way duplication: top bar + message stream + right scene have 
   const mDone = makeMission(base.company.id, base.executive.id, doneId, "单行摘要改造", "completed", "msg-d" as MessageId, artDoneId);
   const mCancel = makeMission(base.company.id, base.executive.id, cancelId, "旧方案试验", "cancelled", "msg-c" as MessageId);
 
-  const activeRun: Run = {
-    id: "run-active" as RunId, companyId: base.company.id, roleId: SP_ID, roleVersionId: (`ver-${SP_ID}`) as VersionId,
-    missionId: activeId, target: { kind: "task", taskId: "task-a" as TaskId }, attempt: 1, state: "running",
-    startedAt: 3000, endedAt: null,
-  };
-  const artDone: ArtifactSummary = {
-    id: artDoneId, companyId: base.company.id, missionId: doneId, taskId: null, runId: null,
-    parentId: null, version: 1, title: "单行摘要改造交付", kind: "deliverable", mediaType: "text/markdown",
-    sizeBytes: 1024, sha256: "def", state: "released", createdAt: 4000,
-  };
+  const activeRun = makeRun("run-active" as RunId, SP_ID, activeId, "task-a" as TaskId, 3000);
+  const artDone = makeArtifact(artDoneId, doneId, "单行摘要改造交付", 4000);
+  const pendingApproval = makePendingApproval("appr-1" as ApprovalId, activeId, "task-a" as TaskId, activeRun.id);
 
   const snapshot: ConsoleSnapshot = {
     ...base,
@@ -433,21 +535,15 @@ test("4. A2 zero 3-way duplication: top bar + message stream + right scene have 
     missions: [mActive],
     completedMissions: [mDone, mCancel],
     running: [activeRun],
-    approvals: [{
-      id: "appr-1" as ApprovalId, companyId: base.company.id, missionId: activeId, taskId: "task-a" as TaskId,
-      runId: activeRun.id, roleId: SP_ID, kind: "tool_write", state: "pending",
-      summary: "确认是否写入生产配置", detail: "写入前需要老板确认", createdAt: 3100,
-      expiresAt: 9_999_999_999_000, missionEpoch: 1, roleVersionId: (`ver-${SP_ID}`) as VersionId,
-      actionDigest: "dig-1", decisionBy: null, decisionAt: null, decisionNote: null,
-    }],
+    approvals: [pendingApproval],
     messages: [
       makeMessage("msg-a" as MessageId, "推进并发通道治理"),
       makeMessage("msg-d" as MessageId, "推进单行摘要改造"),
-      makeMessage("msg-d-receipt" as MessageId, "【项目结项回执】单行摘要改造\n结论：已完成。\n代码与推送：已推送到 main（短号 1234567）。\n离线包：不涉及离线打包。\n是否需要你操作：无需操作。", `mission-receipt:${doneId}:4000`),
+      makeMessage("msg-d-receipt" as MessageId, "【项目结项回执】单行摘要改造\n结论：已完成。\n代码与推送：已推送到 main（短号 1234567）。\n离线包：不涉及离线打包。\n是否需要你操作：无需操作。", `mission-receipt-${doneId}`),
     ],
     replies: [
-      { id: "rep-a" as Id<"reply">, messageId: "msg-a" as MessageId, missionId: activeId, text: "已交给研发工程组推进。", createdAt: 3010 },
-      { id: "rep-d" as Id<"reply">, messageId: "msg-d" as MessageId, missionId: doneId, text: "已立项。", createdAt: 3500 },
+      makeReply("run-rep-a" as RunId, "msg-a" as MessageId, activeId, "已交给研发工程组推进。", 3010),
+      makeReply("run-rep-d" as RunId, "msg-d" as MessageId, doneId, "已立项。", 3500),
     ],
   };
 
@@ -457,8 +553,7 @@ test("4. A2 zero 3-way duplication: top bar + message stream + right scene have 
       [activeId]: {
         root: mActive, tasks: [], runs: [activeRun], outputs: [], approvals: snapshot.approvals,
         artifacts: [], dependencies: [], unresolvedEffects: [{
-          runId: "run-eff" as RunId, missionId: activeId, taskId: "task-a" as TaskId,
-          missionEpoch: 1, effects: ["已发起外部通知"], createdAt: 3200,
+          runId: "run-eff" as RunId, effects: ["已发起外部通知"],
         }],
         incidents: [], heartbeats: [], reviews: [], cursor: 1,
       },
