@@ -20,6 +20,7 @@ import {
 } from "../api/supervision-format.ts";
 import type { TeamProvisionDraft } from "../api/team-templates.ts";
 import type { ConsoleProjection, StreamDraft, ToolTraceEntry } from "../api/types.ts";
+import type { ActiveHostActionsByRun } from "../api/voice-control.ts";
 import {
   mergeChatTimelineWithOptimistic, type ComposerDraftSnapshot, type OptimisticChatEntry,
 } from "../state/optimistic-chat.ts";
@@ -63,6 +64,7 @@ interface ChatViewProps {
   readonly data: ConsoleProjection;
   readonly onOpenDesktop: () => void;
   readonly activeStreams: readonly StreamDraft[];
+  readonly activeHostActions?: ActiveHostActionsByRun | undefined;
   readonly toolTraces?: readonly ToolTraceEntry[] | undefined;
   readonly workProgress?: readonly WorkProgress[] | undefined;
   readonly dismissedWorkKeys?: ReadonlySet<string> | undefined;
@@ -101,6 +103,8 @@ interface ChatViewProps {
   readonly onGoFiles: (missionId?: MissionId, artifactId?: ArtifactId | null) => void;
   readonly onSetReplyMission: (id: MissionId | null) => void;
   readonly onOpenModelSettings: () => void;
+  readonly onOpenVoiceSettings?: (() => void) | undefined;
+  readonly onOpenPermissionsSettings?: (() => void) | undefined;
   readonly onOpenBrain?: (() => void) | undefined;
   readonly onOpenTeamPlan?: ((draft: TeamProvisionDraft) => void) | undefined;
   readonly onOpenBrowserTakeover?: ((roleId: RoleId) => void) | undefined;
@@ -117,14 +121,15 @@ interface ChatViewProps {
 }
 
 export function ChatView({
-  isDemo, onOpenDesktop, data, activeStreams, toolTraces = [], workProgress = [],
+  isDemo, onOpenDesktop, data, activeStreams, activeHostActions, toolTraces = [], workProgress = [],
   dismissedWorkKeys, onCancelAsyncTask, onGoDepartments,
   piSession, phase3, channels, frontModel, prompts, replyMissionId, importBusyKey,
   optimisticEntries = EMPTY_OPTIMISTIC, onRetryOptimistic, onRestoreOptimistic, onDismissOptimistic,
   onSelectExecutiveModel, onSend, onImportLocalFile, onRemoveImport, onPreviewImport,
   onTurnTopic, onPauseMission, onResumeMission, onCancelMission, onRestoreMission,
   onConfirmEffects, onRespondApproval, onPeekSpecialist, onGoFiles, onSetReplyMission,
-  onOpenModelSettings, onOpenBrain, onOpenTeamPlan, onOpenBrowserTakeover, onShowToast,
+  onOpenModelSettings, onOpenVoiceSettings, onOpenPermissionsSettings, onOpenBrain, onOpenTeamPlan,
+  onOpenBrowserTakeover, onShowToast,
   permissions, workspaceDir, hideMobileDesktopBtn = false,
   ownerEscalatedIncidents, escalationBusyId = null, onOwnerRetryTask, onOwnerResolveIncident,
   onMessageContextMenu,
@@ -256,6 +261,16 @@ export function ChatView({
     });
   }, [onSend]);
 
+  const handleVoiceDirectSend = useCallback((spokenText: string): Promise<boolean> => {
+    const clean = spokenText.trim();
+    if (!clean) return Promise.resolve(false);
+    shouldAutoScrollRef.current = true;
+    requestAnimationFrame(() => {
+      if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    });
+    return onSend(clean, [], []);
+  }, [onSend]);
+
   const replyMission = useMemo(
     () => (replyMissionId ? data.snapshot.missions.find(m => m.id === replyMissionId) ?? null : null),
     [replyMissionId, data.snapshot.missions],
@@ -309,6 +324,29 @@ export function ChatView({
       if (rec) {
         const label = formatCacheHitBadge(rec.usage);
         if (label) return label;
+      }
+    }
+    return null;
+  }, [data.chat]);
+
+  const hasPendingApproval = useMemo(
+    () => mainChatApprovals.some(a => a.state === "pending") || orphanPendingApprovals.length > 0,
+    [mainChatApprovals, orphanPendingApprovals],
+  );
+  const latestAssistantReply = useMemo(() => {
+    for (let i = data.chat.length - 1; i >= 0; i -= 1) {
+      const item = data.chat[i];
+      if (
+        item
+        && item.role === "gm"
+        && !item.approvalId
+        && !item.isSystemNotice
+        && !item.isPending
+        && !item.isError
+        && item.chatLane !== "brain"
+        && item.text.trim().length > 0
+      ) {
+        return { id: item.messageId ?? item.id, text: item.text };
       }
     }
     return null;
@@ -451,14 +489,19 @@ export function ChatView({
         channels={channels} gmRoute={gmRoute} importedFiles={data.importedFiles}
         artifacts={data.artifacts} skills={data.skillCatalog?.skills ?? []} prompts={prompts}
         replyMission={replyMission} activeChatRunId={activeChatRunId}
+        activeHostActions={activeHostActions} currentSegmentId={currentSegmentId}
+        hasPendingApproval={hasPendingApproval} hostControlDisabled={!data.settings.hostControl}
+        latestAssistantReply={latestAssistantReply}
         activeRunIsCli={activeRunIsCli} runControlSending={runControlSending}
         importBusyKey={importBusyKey}
         piSession={piSession} phase3={phase3} permissions={permissions}
         workspaceDir={workspaceDir} latestCacheHitLabel={latestCacheHitLabel}
         onSelectExecutiveModel={onSelectExecutiveModel} onSend={handleSend}
+        onDirectVoiceSend={handleVoiceDirectSend}
         onImportLocalFile={onImportLocalFile} onRemoveImport={onRemoveImport}
         onPreviewImport={onPreviewImport} onTurnTopic={onTurnTopic}
         onSetReplyMission={onSetReplyMission} onOpenModelSettings={onOpenModelSettings}
+        onOpenVoiceSettings={onOpenVoiceSettings} onOpenPermissionsSettings={onOpenPermissionsSettings}
         onShowToast={onShowToast} externalDragOver={viewDragOver} onClearExternalDrag={clearViewDrag}
         dropIngestRef={dropIngestRef} quotedDraft={quotedDraft}
         onClearQuote={handleClearQuote} onRestoreQuote={handleRestoreQuote}

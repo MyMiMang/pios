@@ -220,6 +220,18 @@ export function App() {
     setModelsSubTabPref(modelsSub); app.setSettingsTab(tab); app.setSettingsOpen(true); app.setDrawerOpen(false);
     if (!isDemo) void app.refreshProjection();
   };
+  const openSettingsAnchor = (tab: "general" | "models" | "tools", selector: string) => {
+    openSettings(tab, "models");
+    let tries = 0;
+    const locate = () => {
+      const el = document.querySelector(selector);
+      if (el) {
+        const calm = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+        el.scrollIntoView({ behavior: calm ? "auto" : "smooth", block: "center" });
+      } else if (tries < 6) { tries += 1; window.setTimeout(locate, 80); }
+    };
+    window.setTimeout(locate, 60);
+  };
 
   const handleOpenMissionFiles = (missionId?: MissionId, artifactId?: ArtifactId | null) => {
     const targetArtifactId = resolveMissionArtifactId(data, missionId, artifactId);
@@ -353,7 +365,7 @@ export function App() {
                     <Suspense fallback={VIEW_FALLBACK}>
                       <ChatView
                         isDemo={isDemo} data={data} onOpenDesktop={() => ws.openInspectorTab("desktop")}
-                        activeStreams={app.activeStreams} toolTraces={app.toolTraces}
+                        activeStreams={app.activeStreams} activeHostActions={app.activeHostActions} toolTraces={app.toolTraces}
                         workProgress={workProgress} dismissedWorkKeys={app.coordination.dismissedWorkKeys}
                         onCancelAsyncTask={app.coordination.cancelAsyncTask} onDismissWorkItem={app.coordination.dismissWorkItem}
                         onGoDepartments={() => {
@@ -383,6 +395,8 @@ export function App() {
                         onRespondApproval={(id, ok, ans) => void app.respondApproval(id, ok, ans)}
                         onPeekSpecialist={openRoleTab} onGoFiles={handleOpenMissionFiles}
                         onSetReplyMission={app.setReplyMissionId} onOpenModelSettings={() => openSettings("models", "models")}
+                        onOpenVoiceSettings={() => openSettingsAnchor("general", "#settings-voice-card")}
+                        onOpenPermissionsSettings={() => openSettingsAnchor("general", "[data-permissions-unified]")}
                         onOpenBrain={openBrainTab} onOpenTeamPlan={draft => app.setModal({ kind: "createDept", initialDraft: draft })}
                         onOpenBrowserTakeover={handleOpenBrowserTakeover} onShowToast={app.showToast}
                         onMessageContextMenu={ctx.openMessageMenu}
