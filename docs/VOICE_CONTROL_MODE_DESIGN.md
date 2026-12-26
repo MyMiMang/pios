@@ -55,7 +55,7 @@
 - 扩 `sttMode` 为 `off | openai_compat | local_streaming`，维持总开关与原默认；新选项默认关闭。`localLocale` 只收 `zh-CN/en-US`（默认 `zh-CN`）。macOS 用系统 Speech on-device，目标机须已有语言资产；明确 `requiresOnDeviceRecognition=true`，不可用即拒绝，不用可能出网的 Web Speech API。不内置/下载权重，零新增运行依赖，非 macOS 提示不可用。
 - 音频仍来自同一只 WebView 麦。AudioContext 输出 PCM16LE、16kHz、单声道，40–80ms/帧，单飞有界；原生只接 PCM，不自行开麦。仅本人第一次操作时由系统提示语音识别权限；不自动改权限、不读文件，不让客户端选任意设备或端点。触发失焦、异常或末句关闭原生 task。
 - 本地 partial 只作预览；稳定断句用 320–450ms 静音及最终结果，8KiB 文本防线内仍只收 2000 字符。final 最多再等 800ms；失败丢本句，释放资源，明确提供「改用已配置云端」供本人下次选择；旧 PCM 不得自动上传回退。识别原始音频/中间结果不入日志、流和 DB。
-- 原生接口均要求已验证主台、当前 `Scope`（§5.1）和当前 capture。`voice_local_probe({locale}) → {available:boolean,reason:string|null}`，不弹权限；`voice_local_begin({scope,locale}) → {captureId:UUID}`；`voice_local_push({scope,captureId,seq,pcmBase64,finalize}) → {ackedSeq,partial:string|null,final:string|null,done:boolean}`；`voice_local_end({scope,captureId}) → {ok:true}`，幂等。seq 从 1 连续递增、解码每帧 ≤2560B；`finalize:true` 必须空帧，之后只可用递增序号空帧轮询 final。每有声段用独立识别 task；原生只认当前模式代次，验证失效时关闭，不由任意 WebView 自建。
+- 原生接口均要求已验证主台、当前 `Scope`（§5.1）；push/end 另核对当前 capture。`voice_local_probe({scope,locale}) → {available:boolean,reason:string|null}`，不弹权限；`voice_local_begin({scope,locale}) → {captureId:UUID}`；`voice_local_push({scope,captureId,seq,pcmBase64,finalize}) → {ackedSeq,partial:string|null,final:string|null,done:boolean}`；`voice_local_end({scope,captureId}) → {ok:true}`，幂等。seq 从 1 连续递增、解码每帧 ≤2560B；`finalize:true` 必须空帧，之后只可用递增序号空帧轮询 final。每有声段用独立识别 task；原生只认当前模式代次，验证失效时关闭，不由任意 WebView 自建。
 
 ## 3. 一个真实 Run、三种路由、两类模型调用
 
@@ -84,12 +84,12 @@
 
 ```ts
 type FastLine =
-  | { n: number; op: 'input'; args: InputAction } // 已有严格 click/scroll/type/hotkey 参数
+  | { n: number; op: 'input'; args: InputAction & { kind: 'click' | 'scroll' | 'type' | 'hotkey' } } // 已有严格 click/scroll/type/hotkey 参数
   | { n: number; op: 'app'; args: { action: 'open' | 'activate'; appName: string } }
   | { n: number; op: 'end' };
 ```
 
-- 第一条合法行收到即送既有 gateway，不等 EOF：检查 Run/阶段/工具/策略 → 前见证 → 逐动作真实卡 → 350ms → 同全局租约刷新/复验 → `host.action:started` → 在途 150ms → 收尾。使用现有 `parseInput` 与焦点/显示边界；模型不传能力、租约、焦点代次、任意 URL、shell 或执行器名称。从不替人点击审批、登录、验证码、权限、凭据或外发 UI；命中对象不能安全确认即拒。应用打开/激活或改变目标的提案在第一条同类动作后截断本轮余项；意外焦点漂移停止，不把新窗口纳入授权。
+- 第一条合法行收到即送既有 gateway，不等 EOF：检查 Run/阶段/工具/策略 → 前见证 → 逐动作真实卡 → 350ms → 同全局租约刷新/复验 → `host.action:started` → 在途 150ms → 收尾。使用现有 `parseInput(args, {allowScroll:true, allowClipboard:false})` 与焦点/显示边界；模型不传能力、租约、焦点代次、任意 URL、shell 或执行器名称。从不替人点击审批、登录、验证码、权限、凭据或外发 UI；命中对象不能安全确认即拒。应用打开/激活或改变目标的提案在第一条同类动作后截断本轮余项；意外焦点漂移停止，不把新窗口纳入授权。
 - 首完整行硬限 2.5s，其余行等待 1.5s、生成累计 6s（排除已发送真实审批/驱动的暂停段），单张卡另设 ≤30s 且不晚于原 TTL，原驱动 28s 上限、单句墙钟 90s。读流若不能有界暂停，销毁生产者，已确认动作可进 Slow，不宣称余命令执行过；无显式 end/错格式→显示失败原因，保留已知效果、取消剩余。不自动重试/重开流，尤其不重播已派发动作。不因 timeout 参数变成虚假的在途完成。
 
 ### 3.3 慢通道 Slow Verifier：复核、纠偏与终止
@@ -113,7 +113,7 @@ type VerifyDecision =
 | 句末至最终转写 | 900ms 静音＋400–1200ms 上传/识别；模式请求硬限 4s | 320–450ms 静音＋80–350ms final，等待 final 最多 800ms |
 | 发句 | 默认＋2000ms，手动等本人，明确直达＋0ms | 同左 |
 | 路由 / 首观察 | 规则 ≤50ms；路由模型 ≤550ms 目标/1.2s 硬限；前台观察 100–400ms/1s 硬限 | 同左 |
-| 首条快提案 | 250–750ms（含 TTFT 和成行）；直达累计约 1.7–3.8s | 同左；直达累计约 0.75–2.1s |
+| 首条快提案 | 250–750ms（含 TTFT 和成行）；直达累计约 1.7–3.8s | 同左；直达累计约 0.75–2.5s |
 | 首实际分派 | 另计本人点卡时间、≥350ms 准备窗及约 100–400ms 临门复采 | 同左；本地识别不豁免审批 |
 | 每轮慢复核 | 复采 100–400ms＋判断 0.6–2.5s/5s 硬限，再决定续快 | 同左 |
 | 中断 | 点停/Esc 本地释放目标 <100ms；口头停词需最终 STT，掉线不承诺 | 同左，口令无网络往返；在途 150ms 是采样间隔，不是物理停机 SLA |
@@ -183,7 +183,7 @@ type VoiceModeFrame = Readonly<{
 | T2 Node／Runtime | `apps/desktop/{voice-mode,voice-mode-runner,voice-mode-ndjson,host-action-executor}.ts`；`packages/runtime/src/model-text-stream.ts`；`packages/contracts/src/voice-control-mode.ts`；`test/{voice-mode-backend,voice-mode-guarded-executor}.test.ts` | `apps/desktop/{host,commands,stream,orchestrator,gateway,chat-tools,host-app-tools,tool-dispatch,voice}.ts`（594 行 orchestrator、600 行 chat-tools 只迁出和接薄针脚，净减行）；`packages/runtime/src/{index,catalog,api-request}.ts`；`packages/contracts/src/{index,phase3,runtime}.ts`；`packages/platform/src/business.ts`；`packages/company/src/{inbox,services}.ts`（保留前缀与受限排队取消，不改迁移）；`packages/tools/src/miniskydive-adapter.ts`（仅受控接缝）。 |
 | T2 原生（和 T2 同一泳道） | `apps/desktop/src-tauri/{src/voice_local.rs,native/voice_local.m}` | `apps/desktop/src-tauri/{src/main.rs,src/business.rs,build.rs,Info.plist}`：以系统 Speech/AVFoundation/Foundation 及 SDK 编译极薄 Obj-C shim，零 Cargo/NPM 新依赖；非 macOS stub；不改 HostWitness 协议。 |
 | T3 Console | `apps/console/src/state/{useContinuousVoiceMode,useVoiceModeFrames}.ts`、`apps/console/src/api/{voice-mode-client,voice-mode-capture}.ts`、`test/console-voice-mode.test.ts` | `apps/console/src/{components/ChatVoiceInputBtn.tsx,components/VoiceControlBar.tsx,components/VoiceSettingsCard.tsx,api/voice-control.ts,state/useHostLiveSync.ts,styles/voice-control.css}`；560 行按钮仅接 hook 并迁出共享收音，不堆 reducer。不动 577 行 App、582 行 ChatComposer。 |
-| 总装（组长独占） | 无 | `scripts/stage-desktop.mjs`：desktop 增 `voice-mode`、`voice-mode-runner`、`voice-mode-ndjson`、`host-action-executor`，runtime 增 `model-text-stream`，contracts 清单增 `voice-control-mode`；原生 shim 随 Rust 编译，不进 Node 暂存。`docs/{CODE_MAP,MODULES,HANDOFF}.md` 统一登记。 |
+| 总装（组长独占） | 无 | `scripts/stage-desktop.mjs`：desktop 增 `voice-mode`、`voice-mode-runner`、`voice-mode-ndjson`、`host-action-executor`，runtime 增 `model-text-stream`，contracts 清单增 `voice-control-mode.ts`；原生 shim 随 Rust 编译，不进 Node 暂存。`docs/{CODE_MAP,MODULES,HANDOFF}.md` 统一登记。 |
 
 T3 先按 §5.1 用本地 transport fixture 做 UI 和状态，公开类型依 T2 契约提交，不建立第二份生成/手写契约；共享路径争议先报组长。不更换 `/Applications/PiOS.app`，不自动调权限，不碰运行中数据；先全量离线、桌面资源与 Rust 验证全绿，再走验收和合入推送。
 
@@ -192,8 +192,8 @@ T3 先按 §5.1 用本地 transport fixture 做 UI 和状态，公开类型依 T
 | 项 | 离线回归（串行、仓内 `.local`、回环与替身、不付费） | 老板本人真机见证 |
 | --- | --- | --- |
 | A2 入口、收音与状态 | 旧单句保持；同按钮进模式后三句自动回听，2 秒撤回/先确认/直达/草稿；裸停与「停止播放音乐」、部分「停止」反例；STT/模型/卡/动作/TTS 各状态可停；Esc/失焦/卸载/断链/迟到 tracks 全释放；空闲 0px、双主题 390px 不溢出；本地 PCM 校验、有界与拒权不上传。 | 本人首开麦拒绝、同意各一次，核对采集提示、权限恢复和退出后指示消失；连续三句不重按，真实切焦退出；本地开关默认关，本地资产能用才实测，不可用本人选择云端；验证回声与停词/Esc。 |
-| A3 快慢与混合 | 多字节拆块；首条未 EOF 即真实排审批，批准/见证后在 EOF 前分派；坏行/乱序/超跨/缓冲、实际 wire off/fast 和慢档；Slow 四判决、同指纹熔断；派司任务/提醒/查及混合两顺序，部分完成不重播；停止提交竞态和重启取消无绑定队列。 | 普通窗口动作+提醒两种顺序，核对真实效果和已有任务/提醒受理不撤销；云和可选本地各一组短句，实录阶段 p50/p95 和人工等待，不把模型提案冒充动作。 |
-| A4 Agent 复用 | 禁 hostControl、无 caps、无活 Run 均拒；有权岗位须原账本，和主台/语音/四适配工具共一租约；`computer_delegate`/别名/未知工具、直接 raw adapter 和公共控制面拒. | 已授权员工的无害试任务见证其动作审计；与前台并发清楚提示忙、不撞操作；对照生产配置无 MiniSkydive 默认入口。 |
+| A3 快慢与混合 | 多字节拆块；首条未 EOF 即真实排审批，批准/见证后在 EOF 前分派；坏行/乱序/超时/缓冲、实际 wire off/fast 和慢档；Slow 四判决、同指纹熔断；派司任务/提醒/查及混合两顺序，部分完成不重播；停止提交竞态和重启取消无绑定队列。 | 普通窗口动作+提醒两种顺序，核对真实效果和已有任务/提醒受理不撤销；云和可选本地各一组短句，实录阶段 p50/p95 和人工等待，不把模型提案冒充动作。 |
+| A4 Agent 复用 | 禁 hostControl、无 caps、无活 Run 均拒；有权岗位须原账本，和主台/语音/四适配工具共一租约；`computer_delegate`/别名/未知工具、直接 raw adapter 和公共控制面拒绝。 | 已授权员工的无害试任务见证其动作审计；与前台并发清楚提示忙、不撞操作；对照生产配置无 MiniSkydive 默认入口。 |
 | A5 护栏 | fullAccess 下 input/非 list app 仍逐卡；进入或说确认不通行，票据/批准不能重放；外发与项目限制、锁屏/安全输入/敏感窗、350ms 准备与 150ms 在途、焦点/让权/断桥、未知不重试、gap/旧帧不恢复；仅真分派出 `host.action`。 | 本人卡确认/拒绝/不点各一次；真实锁屏、普通应用的密码框/安全输入、敏感窗、焦点漂移；准备与在途分别实体键鼠让权；在隔离真机另验获准适配器，不开启生产默认入口；不以替身冒充真机。 |
 
 T1 只交本设计文档。验收 `npm run check:static`、新文件空白/行数和 `git diff --check`；评审回执另报全量 Node、桌面资源、Rust 验证真实结果。后续须同一基线全绿并出真机证据，才能称功能已交付。
