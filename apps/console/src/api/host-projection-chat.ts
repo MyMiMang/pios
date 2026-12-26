@@ -23,10 +23,19 @@ export function stripLegacySupplementContext(text: string): string {
   return stripped.length > 0 ? stripped : text;
 }
 
+const MISSION_RECEIPT_PREFIX = "mission-receipt-";
+
+export function parseMissionReceiptClientId(clientId: string | undefined): MissionId | null {
+  if (!clientId || !clientId.startsWith(MISSION_RECEIPT_PREFIX)) return null;
+  const missionId = clientId.slice(MISSION_RECEIPT_PREFIX.length).trim();
+  return missionId.length > 0 ? (missionId as MissionId) : null;
+}
+
 export function isInternalHandoffMessage(clientId: string): boolean {
   return clientId.startsWith("brain-escalate-")
     || clientId.startsWith("standing-route-")
-    || clientId.startsWith("brain-supplement-");
+    || clientId.startsWith("brain-supplement-")
+    || parseMissionReceiptClientId(clientId) !== null;
 }
 
 function isBrainHandoffClientId(clientId: string | undefined): boolean {
@@ -219,8 +228,12 @@ export function buildHostChatTimeline(params: {
   const chat: ChatItem[] = [];
 
   const eligibleMsgs = new Map<MessageId, InboxMessage>();
+  const receiptMissionIdsInSegment = new Set<MissionId>();
   for (const msg of snapshot.messages) {
-    if (!isDirectDepartmentMessage(msg, snapshot)) eligibleMsgs.set(msg.id, msg);
+    if (isDirectDepartmentMessage(msg, snapshot)) continue;
+    eligibleMsgs.set(msg.id, msg);
+    const rMid = parseMissionReceiptClientId(msg.clientId);
+    if (rMid) receiptMissionIdsInSegment.add(rMid);
   }
   const inTurnByParent = new Map<MessageId, Array<{ readonly msg: InboxMessage; readonly receipt: InTurnMessageReceipt }>>();
   const absorbedMsgIds = new Set<MessageId>();
@@ -228,6 +241,7 @@ export function buildHostChatTimeline(params: {
     if (rec.messageId === rec.parentMessageId || absorbedMsgIds.has(rec.messageId)) continue;
     const child = eligibleMsgs.get(rec.messageId);
     if (!child || !eligibleMsgs.has(rec.parentMessageId) || absorbedMsgIds.has(rec.parentMessageId)) continue;
+    if (parseMissionReceiptClientId(child.clientId) !== null) continue;
     const list = inTurnByParent.get(rec.parentMessageId) ?? [];
     list.push({ msg: child, receipt: rec });
     inTurnByParent.set(rec.parentMessageId, list);
@@ -262,6 +276,52 @@ export function buildHostChatTimeline(params: {
   for (const msg of snapshot.messages) {
     if (isDirectDepartmentMessage(msg, snapshot) || absorbedMsgIds.has(msg.id)) continue;
     const lanePatch = msg.chatLane ? { chatLane: msg.chatLane } : {};
+    const receiptMissionId = parseMissionReceiptClientId(msg.clientId);
+    if (receiptMissionId !== null) {
+      const msgReplies = repliesByMsg.get(msg.id) ?? [];
+      const liveRun = snapshot.running.find(r => r.target.kind === "chat" && r.target.messageId === msg.id);
+      const isFrontThinking = Boolean(liveRun && (liveRun.state === "running" || liveRun.state === "queued"));
+      const receiptMission = missionById.get(receiptMissionId);
+      const receiptText = msg.content.trim()
+        || (receiptMission?.title
+          ? `「${receiptMission.title}」已结项，请前往「文件」查看交付成品。`
+          : "项目已结项，请前往「文件」查看交付成品。");
+      const receiptStatusHint = msgReplies.length > 0
+        ? undefined
+        : isFrontThinking
+          ? "正在由前台整理转达…"
+          : "前台暂未在线，以上为系统自动核验的结项回执";
+      attachedMissionIds.add(receiptMissionId);
+      chat.push({
+        id: `mission-receipt-${msg.id}`,
+        messageId: msg.id,
+        role: "gm",
+        time: formatMessageClock(msg.createdAt),
+        createdAt: msg.createdAt,
+        text: receiptText,
+        isSystemNotice: true,
+        isCompletionReceipt: true,
+        missionId: receiptMissionId,
+        ...lanePatch,
+        ...(receiptStatusHint ? { receiptStatusHint } : {}),
+      });
+      for (const rep of msgReplies) {
+        chat.push({
+          id: `reply-${rep.runId}`,
+          messageId: msg.id,
+          role: "gm",
+          time: formatMessageClock(rep.createdAt),
+          createdAt: rep.createdAt,
+          text: rep.text || "项目已结项，详情见上方自动核验回执。",
+          gmModelLabel: formatModelWithThinking(rep.receipt.route.selected, catalog),
+          receipt: rep.receipt,
+          missionId: receiptMissionId,
+          ...lanePatch,
+        });
+      }
+      continue;
+    }
+
     pushUserMessage(msg);
     const absorbedChildren = inTurnByParent.get(msg.id);
     if (absorbedChildren?.length) {
@@ -272,10 +332,25 @@ export function buildHostChatTimeline(params: {
     const msgReplies = repliesByMsg.get(msg.id) ?? [];
     const linkedMission = missionBySourceMsg.get(msg.id);
     const supplement = supplementByMsg.get(msg.id);
+    const hasReceiptForLinkedMission = Boolean(linkedMission && receiptMissionIdsInSegment.has(linkedMission.id));
 
-    if (msgReplies.length > 0) {
+    let visibleReplies = msgReplies;
+    if (hasReceiptForLinkedMission && linkedMission && msgReplies.length > 0) {
+      const nonLinkedReplies = msgReplies.filter(rep => rep.missionId !== linkedMission.id);
+      if (nonLinkedReplies.length < msgReplies.length) {
+        if (nonLinkedReplies.length > 0) {
+          visibleReplies = nonLinkedReplies;
+        } else if (msgReplies.length > 1) {
+          visibleReplies = msgReplies.slice(0, -1);
+        } else if (isInternalHandoffMessage(msg.clientId)) {
+          visibleReplies = [];
+        }
+      }
+    }
+
+    if (visibleReplies.length > 0) {
       let effectiveMissionId: MissionId | undefined = linkedMission?.id;
-      for (const rep of msgReplies) {
+      for (const rep of visibleReplies) {
         if (rep.missionId) effectiveMissionId = rep.missionId;
       }
       if (effectiveMissionId) attachedMissionIds.add(effectiveMissionId);
@@ -284,8 +359,8 @@ export function buildHostChatTimeline(params: {
         : undefined;
       if (pendingApproval) attachedApprovalIds.add(pendingApproval.id);
 
-      msgReplies.forEach((rep, idx) => {
-        const isLast = idx === msgReplies.length - 1;
+      visibleReplies.forEach((rep, idx) => {
+        const isLast = idx === visibleReplies.length - 1;
         chat.push({
           id: `reply-${rep.runId}`,
           messageId: msg.id,
@@ -300,6 +375,8 @@ export function buildHostChatTimeline(params: {
           ...(isLast && pendingApproval ? { approvalId: pendingApproval.id } : {}),
         });
       });
+    } else if (hasReceiptForLinkedMission && linkedMission && isInternalHandoffMessage(msg.clientId)) {
+      attachedMissionIds.add(linkedMission.id);
     } else if (supplement) {
       const targetMission = missionById.get(supplement.missionId);
       const targetTree = missionTrees[supplement.missionId] ?? completedTrees[supplement.missionId];
@@ -356,7 +433,7 @@ export function buildHostChatTimeline(params: {
           a => a.missionId === linkedMission.id && a.state === "pending" && !attachedApprovalIds.has(a.id),
         );
         if (pendingApproval) attachedApprovalIds.add(pendingApproval.id);
-        const doneText = linkedMission.controlState === "completed"
+        const doneText = linkedMission.controlState === "completed" && !hasReceiptForLinkedMission
           ? `「${linkedMission.title}」已完成并交付，请前往「文件」查看或导出成品。`
           : linkedMission.controlState === "cancelled"
             ? `「${linkedMission.title}」已取消。`

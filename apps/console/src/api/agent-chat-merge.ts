@@ -5,7 +5,9 @@ import {
   formatRunFailureText, isCancelledRun, resolveMessageOwnerRoleId,
 } from "./chat-format.ts";
 import type { ChatHistoryEntry } from "./coordination-client.ts";
-import { isInternalHandoffMessage, stripLegacySupplementContext } from "./host-projection-chat.ts";
+import {
+  isInternalHandoffMessage, parseMissionReceiptClientId, stripLegacySupplementContext,
+} from "./host-projection-chat.ts";
 import type { StreamDraft } from "./types.ts";
 
 export interface DirectTurnLike {
@@ -73,12 +75,14 @@ export function mergeAgentChatTurns(params: {
   }
 
   const byMsgId = new Map<MessageId, AgentChatTurn>();
+  const receiptMsgIds = new Set<MessageId>();
   const standalone: AgentChatTurn[] = [];
 
   const upsertFromMsgAndResult = (
     msg: ChatHistoryEntry["message"],
     resInfo: MessageResult | undefined,
   ) => {
+    if (parseMissionReceiptClientId(msg.clientId) !== null) receiptMsgIds.add(msg.id);
     const repSnap = replyByMsgId.get(msg.id);
     const outText = resInfo?.outputs.length
       ? resInfo.outputs.map(o => o.text).filter(Boolean).join("\n\n")
@@ -179,6 +183,7 @@ export function mergeAgentChatTurns(params: {
     if (rec.messageId === rec.parentMessageId || absorbedChildIds.has(rec.messageId)) continue;
     const child = byMsgId.get(rec.messageId);
     if (!child || !byMsgId.has(rec.parentMessageId) || absorbedChildIds.has(rec.parentMessageId)) continue;
+    if (receiptMsgIds.has(rec.messageId)) continue;
     const list = inTurnByParent.get(rec.parentMessageId) ?? [];
     list.push({ turn: child, receipt: rec });
     inTurnByParent.set(rec.parentMessageId, list);
