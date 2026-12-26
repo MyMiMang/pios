@@ -1,16 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { RunId, SegmentId } from "@pios/contracts";
 import { normalizeAudioMime } from "../api/chat-format.ts";
+import { arrayBufferToBase64 } from "../api/voice-mode-audio.ts";
 import {
   computePcmRms, createVoicePauseDetectorState, deriveVoiceControlPhase, evaluateVoiceAutoSendGate,
   formatMicError, isVoiceCancelCommand, resolveVoiceReadiness, shouldAcceptVoiceTransaction,
-  stepVoicePauseDetector, VOICE_VAD_CONFIG, type ActiveHostActionsByRun, type VoiceControlPhase,
+  stepVoicePauseDetector, VOICE_VAD_CONFIG, type ActiveHostActionsByRun,
   type VoiceMicErrorInfo, type VoiceSendMode,
 } from "../api/voice-control.ts";
 import type { Phase3Actions } from "../state/usePhase3Actions.ts";
 import type { PiSessionActions } from "../state/usePiSessionActions.ts";
-import { MicIcon, StopIcon } from "./Icons.tsx";
+import { useContinuousVoiceMode } from "../state/useContinuousVoiceMode.ts";
+import type { VoiceEntryMode } from "../state/voice-mode-prefs.ts";
 import type { VoiceControlBarProps } from "./VoiceControlBar.tsx";
+import { ChatVoiceInputBtn, type ChatVoiceInputBtnProps } from "./voice-mode-trigger.tsx";
+
+export { ChatVoiceInputBtn, type ChatVoiceInputBtnProps };
 
 export interface LatestAssistantReply {
   readonly id: string;
@@ -24,6 +29,7 @@ export interface UseVoiceControlControllerParams {
   readonly activeChatRunId: RunId | null;
   readonly activeHostActions?: ActiveHostActionsByRun | null | undefined;
   readonly hasUnsentDraft: boolean;
+  readonly hasAttachments?: boolean | undefined;
   readonly hasPendingApproval: boolean;
   readonly hostControlDisabled: boolean;
   readonly latestAssistantReply?: LatestAssistantReply | null | undefined;
@@ -32,12 +38,6 @@ export interface UseVoiceControlControllerParams {
   readonly onShowToast: (msg: string) => void;
   readonly onOpenVoiceSettings?: (() => void) | undefined;
   readonly onOpenPermissionsSettings?: (() => void) | undefined;
-}
-
-export interface ChatVoiceInputBtnProps {
-  readonly phase: VoiceControlPhase;
-  readonly disabled?: boolean | undefined;
-  readonly onClick: () => void;
 }
 
 interface PreviewDraft {
@@ -49,15 +49,7 @@ interface PreviewDraft {
 
 const PREFERRED_MIMES = ["audio/webm", "audio/mp4", "audio/ogg"] as const;
 const MAX_AUDIO_BYTES = 12 * 1024 * 1024;
-
-function bufferToBase64(buf: ArrayBuffer): string {
-  const bytes = new Uint8Array(buf);
-  const parts: string[] = [];
-  for (let i = 0; i < bytes.length; i += 0x8000) {
-    parts.push(String.fromCharCode(...bytes.subarray(i, i + 0x8000)));
-  }
-  return btoa(parts.join(""));
-}
+const bufferToBase64 = arrayBufferToBase64;
 
 const nowMono = (): number =>
   typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now();
@@ -103,10 +95,11 @@ function startLocalVad(
 
 export function useVoiceControlController({
   phase3, piSession, currentSegmentId = null, activeChatRunId, activeHostActions = null,
-  hasUnsentDraft, hasPendingApproval, hostControlDisabled, latestAssistantReply = null,
+  hasUnsentDraft, hasAttachments = false, hasPendingApproval, hostControlDisabled, latestAssistantReply = null,
   onDirectSend, onAppendDraft, onShowToast, onOpenVoiceSettings, onOpenPermissionsSettings,
 }: UseVoiceControlControllerParams) {
   const [setupNeeded, setSetupNeeded] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [micError, setMicError] = useState<VoiceMicErrorInfo | null>(null);
   const [capturePhase, setCapturePhase] = useState<"idle" | "listening" | "transcribing">("idle");
   const [stopSubRound, setStopSubRound] = useState(false);
@@ -504,19 +497,53 @@ export function useVoiceControlController({
     onAppendDraft(spoken);
   }, [preview, invalidatePendingInput, onAppendDraft]);
 
+  const continuous = useContinuousVoiceMode({
+    phase3, currentSegmentId, activeChatRunId, hasUnsentDraft, hasAttachments,
+    hasPendingApproval, ttsAvailable, autoSpeak, latestAssistantReply, onAppendDraft, onShowToast,
+  });
+  const isContinuousVisible = continuous.state.active || continuous.state.phase === "error";
+
+  const handleSelectEntryMode = useCallback((mode: VoiceEntryMode) => {
+    continuous.updatePrefs({ entryMode: mode });
+    if (mode === "single" && continuous.state.active) continuous.stop();
+    if (mode === "continuous" && phase !== "idle") handleStop();
+    setSetupNeeded(false);
+    setMicError(null);
+  }, [continuous, phase, handleStop]);
+
   const handleMainButtonClick = useCallback(() => {
+    setMenuOpen(false);
+    if (continuous.state.active) { continuous.stop(); return; }
+    if (continuous.state.phase === "error") { continuous.dismissError(); return; }
+    if (phase === "idle" && continuous.prefs.entryMode === "continuous") {
+      if (readiness.state === "loading") {
+        if (typeof phase3.refreshVoiceConfig === "function") void phase3.refreshVoiceConfig();
+        onShowToast("正在读取语音设置，请稍等片刻再试。");
+        return;
+      }
+      if (readiness.state !== "ready") { setMicError(null); setSetupNeeded(true); return; }
+      setSetupNeeded(false);
+      setMicError(null);
+      void continuous.start();
+      return;
+    }
     if (phase === "idle") { void startCapture({ stopSubRound: false }); return; }
     if (phase === "setup_needed") {
       setSetupNeeded(false);
-      if (readiness.state === "ready") void startCapture({ stopSubRound: false });
+      if (readiness.state === "ready") {
+        if (continuous.prefs.entryMode === "continuous") void continuous.start();
+        else void startCapture({ stopSubRound: false });
+      }
       return;
     }
     if (phase === "mic_error") { setMicError(null); return; }
     handleStop();
-  }, [phase, readiness.state, startCapture, handleStop]);
+  }, [continuous, phase, readiness.state, phase3, onShowToast, startCapture, handleStop]);
 
   const barProps: VoiceControlBarProps = {
     phase, readiness, micError, previewText: preview?.text ?? "", sendMode, countdownRemainingMs,
+    continuousState: isContinuousVisible ? continuous.state : null,
+    continuousSendPolicy: continuous.prefs.sendPolicy,
     autoSendPaused, autoSendPauseReason, stopSubRound, stopping, submitting, hasPendingApproval,
     hostControlDisabled, ttsAvailable, autoSpeak,
     firstUseNotice: !hasUsedVoice && (phase === "listening" || phase === "countdown"),
@@ -527,34 +554,19 @@ export function useVoiceControlController({
     onStartStopVoice: () => { void startCapture({ stopSubRound: true }); },
     onRetryMic: () => { setMicError(null); void startCapture({ stopSubRound: false }); },
     onDismiss: () => { setSetupNeeded(false); setMicError(null); },
+    onContinuousFinish: continuous.finishCurrentUtterance, onContinuousStop: continuous.stop,
+    onContinuousSendNow: continuous.sendPreviewNow, onContinuousCancelPreview: continuous.cancelPreviewToListening,
+    onContinuousEditDraft: continuous.editPreviewDraft, onContinuousSelectSendPolicy: continuous.setSendPolicy,
+    onContinuousSwitchToCloud: continuous.switchToCloudStt, onContinuousDismiss: continuous.dismissError,
+    onContinuousRetry: () => { continuous.dismissError(); void continuous.start(); },
     onOpenVoiceSettings, onOpenPermissionsSettings,
   };
-
-  return { phase, barProps, buttonProps: { phase, disabled: stopping, onClick: handleMainButtonClick } };
-}
-
-function resolveButtonLabel(phase: VoiceControlPhase): string {
-  switch (phase) {
-    case "listening": case "transcribing": case "thinking": case "acting": case "speaking": return "停止语音操控";
-    case "countdown": return "取消语音发送";
-    case "setup_needed": case "mic_error": return "关闭语音提示";
-    case "idle": return "语音操控";
-  }
-}
-
-export function ChatVoiceInputBtn({ phase, disabled = false, onClick }: ChatVoiceInputBtnProps) {
-  const isActiveStop = phase !== "idle" && phase !== "setup_needed" && phase !== "mic_error";
-  const cls = phase === "listening"
-    ? "icon-action is-recording"
-    : phase !== "idle" ? "icon-action is-voice-active" : "icon-action";
-  return (
-    <button
-      type="button" id="btn-chat-voice-input" className={cls}
-      data-voice-control-trigger="true" data-voice-phase={phase}
-      disabled={disabled} aria-pressed={isActiveStop} aria-label={resolveButtonLabel(phase)}
-      onClick={onClick}
-    >
-      {isActiveStop ? <><StopIcon /> 停止</> : <><MicIcon /> 语音操控</>}
-    </button>
-  );
+  const buttonProps: ChatVoiceInputBtnProps = {
+    phase, continuousPhase: isContinuousVisible ? continuous.state.phase : undefined,
+    entryMode: continuous.prefs.entryMode, sendPolicy: continuous.prefs.sendPolicy,
+    disabled: stopping || continuous.state.phase === "stopping", menuOpen,
+    onClick: handleMainButtonClick, onToggleMenu: () => setMenuOpen(v => !v), onCloseMenu: () => setMenuOpen(false),
+    onSelectEntryMode: handleSelectEntryMode, onSelectSendPolicy: continuous.setSendPolicy, onOpenVoiceSettings,
+  };
+  return { phase, barProps, buttonProps };
 }

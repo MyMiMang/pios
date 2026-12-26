@@ -78,6 +78,87 @@
   overflow-wrap: anywhere;
 }
 
+.vc-partial-text {
+  font-size: var(--text-meta);
+  line-height: 1.45;
+  color: var(--text-secondary);
+  padding-top: 4px;
+  border-top: 1px solid var(--border-hairline);
+  overflow-wrap: anywhere;
+}
+
+.vc-say-stop-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+
+.vc-tech-fold {
+  font-size: var(--text-meta);
+  color: var(--text-tertiary);
+  padding-top: 4px;
+  border-top: 1px solid var(--border-hairline);
+}
+
+.vc-tech-fold > summary {
+  cursor: pointer;
+  user-select: none;
+  color: var(--text-secondary);
+}
+
+.vc-tech-fold > code {
+  display: block;
+  margin-top: 4px;
+  color: var(--text-tertiary);
+  overflow-wrap: anywhere;
+}
+
+.vc-trigger-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+}
+
+.vc-trigger-caret {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 26px;
+  margin-left: -4px;
+  border-radius: var(--r-xs);
+  color: var(--text-tertiary);
+  transition: background-color var(--dur-fast) var(--ease-snappy), color var(--dur-fast) var(--ease-snappy);
+}
+
+.vc-trigger-caret:hover,
+.vc-trigger-caret[aria-expanded="true"] {
+  background-color: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.vc-mode-pop {
+  right: 0;
+  left: auto;
+  min-width: 248px;
+  max-width: min(300px, calc(100vw - 24px));
+}
+
+.vc-menu-sep {
+  border-top: 1px solid var(--border-hairline);
+  margin-top: 4px;
+  padding-top: 6px;
+}
+
 .vc-progress-track {
   position: relative;
   height: 2px;
@@ -191,7 +272,28 @@
   50% { opacity: 0.42; transform: scale(0.86); }
 }
 
+@media (max-width: 480px) {
+  .vc-bar {
+    padding: 8px 10px;
+    gap: 6px;
+  }
+
+  .vc-head,
+  .vc-meta-row {
+    align-items: flex-start;
+  }
+
+  .vc-actions {
+    max-width: 100%;
+  }
+
+  .vc-mode-pop {
+    min-width: 210px;
+    max-width: calc(100vw - 20px);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .vc-bar, .vc-dot.is-listening, .vc-dot.is-thinking, .vc-dot.is-transcribing, .vc-dot.is-acting { animation: none; }
-  .vc-progress-fill, .vc-link-btn, .vc-chip-toggle, .vc-stop-btn { transition: none; }
+  .vc-progress-fill, .vc-link-btn, .vc-chip-toggle, .vc-stop-btn, .vc-trigger-caret { transition: none; }
 }

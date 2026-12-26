@@ -1,3 +1,4 @@
+import type { VoiceModeSend } from "@pios/contracts";
 import {
   describeVoicePhaseHeading,
   VOICE_VAD_CONFIG,
@@ -6,11 +7,15 @@ import {
   type VoiceReadinessInfo,
   type VoiceSendMode,
 } from "../api/voice-control.ts";
+import type { ContinuousVoiceState } from "../state/voice-mode-engine-types.ts";
 import { MicIcon, StopIcon } from "./Icons.tsx";
+import { ContinuousVoiceControlBar } from "./voice-mode-bar.tsx";
 
 export interface VoiceControlBarProps {
   readonly phase: VoiceControlPhase;
   readonly readiness: VoiceReadinessInfo;
+  readonly continuousState?: ContinuousVoiceState | null | undefined;
+  readonly continuousSendPolicy?: VoiceModeSend | undefined;
   readonly micError?: VoiceMicErrorInfo | null | undefined;
   readonly previewText?: string | undefined;
   readonly sendMode: VoiceSendMode;
@@ -35,6 +40,15 @@ export interface VoiceControlBarProps {
   readonly onStartStopVoice: () => void;
   readonly onRetryMic: () => void;
   readonly onDismiss: () => void;
+  readonly onContinuousFinish?: (() => void) | undefined;
+  readonly onContinuousStop?: (() => void) | undefined;
+  readonly onContinuousSendNow?: (() => void) | undefined;
+  readonly onContinuousCancelPreview?: (() => void) | undefined;
+  readonly onContinuousEditDraft?: (() => void) | undefined;
+  readonly onContinuousSelectSendPolicy?: ((policy: VoiceModeSend) => void) | undefined;
+  readonly onContinuousSwitchToCloud?: (() => void) | undefined;
+  readonly onContinuousRetry?: (() => void) | undefined;
+  readonly onContinuousDismiss?: (() => void) | undefined;
   readonly onOpenVoiceSettings?: (() => void) | undefined;
   readonly onOpenPermissionsSettings?: (() => void) | undefined;
 }
@@ -94,6 +108,8 @@ function resolveDetailText(
 export function VoiceControlBar({
   phase,
   readiness,
+  continuousState = null,
+  continuousSendPolicy = "preview_2s",
   micError = null,
   previewText = "",
   sendMode,
@@ -118,9 +134,41 @@ export function VoiceControlBar({
   onStartStopVoice,
   onRetryMic,
   onDismiss,
+  onContinuousFinish,
+  onContinuousStop,
+  onContinuousSendNow,
+  onContinuousCancelPreview,
+  onContinuousEditDraft,
+  onContinuousSelectSendPolicy,
+  onContinuousSwitchToCloud,
+  onContinuousRetry,
+  onContinuousDismiss,
   onOpenVoiceSettings,
   onOpenPermissionsSettings,
 }: VoiceControlBarProps) {
+  if (continuousState && continuousState.phase !== "ended") {
+    return (
+      <ContinuousVoiceControlBar
+        state={continuousState}
+        sendPolicy={continuousSendPolicy}
+        hostControlDisabled={hostControlDisabled}
+        ttsAvailable={ttsAvailable}
+        autoSpeak={autoSpeak}
+        onFinishUtterance={onContinuousFinish ?? onFinishRecording}
+        onStop={onContinuousStop ?? onStop}
+        onSendNow={onContinuousSendNow ?? onSendNow}
+        onCancelPreview={onContinuousCancelPreview ?? onStop}
+        onEditDraft={onContinuousEditDraft ?? onEditDraft}
+        onSelectSendPolicy={onContinuousSelectSendPolicy ?? (() => {})}
+        onToggleAutoSpeak={onToggleAutoSpeak}
+        onSwitchToCloud={onContinuousSwitchToCloud ?? (() => {})}
+        onRetry={onContinuousRetry ?? onRetryMic}
+        onDismiss={onContinuousDismiss ?? onDismiss}
+        onOpenVoiceSettings={onOpenVoiceSettings}
+        onOpenPermissionsSettings={onOpenPermissionsSettings}
+      />
+    );
+  }
   if (phase === "idle") return null;
 
   const headingOpts = {
