@@ -81,7 +81,10 @@ test("外置护栏在启动 MCP 前拒绝基础危险状态与提案；传输层
   state.witness.humanInputActive = false;
   const blocked: [string, MiniSkydiveArgs, RegExp][] = [
     ["screenshot", { save_path: "another.jpg" }, /unsafe_path/], ["computer_delegate", {}, /disallowed_tool/],
-    ["open_url", { url: "file:///outside" }, /disallowed_protocol/], ["open_app", { app: "Calc;open" }, /disallowed_tool/],
+    ["computer_screenshot", {}, /disallowed_tool/], ["open_app", { app: "Calc;open" }, /disallowed_tool/],
+    ["screenshot", { save_path: null }, /unsafe_path/], ["open_url", { url: "https://example.test/", save_path: "./inside" }, /unsafe_path/],
+    ...(["file:///outside", "javascript:void(0)", "data:text/plain,test", "ftp://example.test/"] as const)
+      .map((url): [string, MiniSkydiveArgs, RegExp] => ["open_url", { url }, /disallowed_protocol/]),
     ["batch_actions", { actions: Array(9).fill({ verb: "click", x: 1, y: 1 }) }, /disallowed_tool/],
     ["batch_actions", { actions: [{ verb: "type", text: "first\nsecond" }] }, /disallowed_tool/],
   ];
