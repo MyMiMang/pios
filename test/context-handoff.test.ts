@@ -123,8 +123,8 @@ async function lab(t: TestContext, mode: "handoff" | "overflow" | "cap" | "api")
   close = scheduler.close;
   const tree = () => store.getMissionTree(root.id);
   const runs = () => tree().runs.filter(r => r.target.kind === "task" && r.target.taskId === task.id);
-  const wait = async (check: () => boolean) => {
-    try { await until(check, 8000); }
+  const wait = async (check: () => boolean, timeoutMs = 8000) => {
+    try { await until(check, timeoutMs); }
     catch (error) { throw new Error(JSON.stringify({ runs: runs().map(r => [r.state, r.failureKey]), incidents: tree().incidents,
       native: mode === "api" ? [] : native().slice(-5).map(x => x.reply ?? String(x.prompt).slice(0, 80)) }), { cause: error }); }
   };
@@ -206,7 +206,8 @@ test("ctx-5: overflow keeps WIP, records sanitized diagnostics and self-heals in
 
 test("handoff circuit breaker stops a handoff loop per task revision", async t => {
   const h = await lab(t, "cap");
-  await h.wait(() => h.runs().at(-1)?.state === "failed");
+  // This fixture must start and drain four fresh CLI processes, not just one retry.
+  await h.wait(() => h.runs().at(-1)?.state === "failed", 12_000);
   assert.equal(h.runs().length, MAX_HANDOFFS_PER_REV + 1);
   assert.equal(h.runs().at(-1)?.failureKey, "circuit_open");
   assert.equal(h.events().filter(e => e.kind === "task.handoff").length, MAX_HANDOFFS_PER_REV);

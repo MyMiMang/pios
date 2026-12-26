@@ -7,7 +7,6 @@ import type { CompanyId, Id, Run } from "@pios/contracts";
 import { createPiWorkspaceConfig } from "@pios/pi-adapter";
 import type { ModelContext } from "@pios/runtime";
 import { briefing } from "../apps/desktop/brief.ts";
-import { resolveContinuationContext } from "../apps/desktop/context-handoff.ts";
 import { createCompanyOrchestrator } from "../apps/desktop/orchestrator.ts";
 import { cliProjectThreadKey, directProjectThreadKey } from "../apps/desktop/prompt-layout.ts";
 import { definitions } from "../apps/desktop/tool-definitions.ts";
@@ -97,6 +96,13 @@ for (const scenario of ["both-complete", "handoff"] as const) {
     const a = first(store.staffAndAssign(head.id, [{ hire: { ...profile("常设专员", workerPick), toolCaps: ["pi.read"] }, task: spec("A") }]));
     const b = first(store.staffAndAssign(head.id, [{ roleId: a.ownerRoleId, task: spec("B") }]));
     assert.equal(a.ownerRoleId, b.ownerRoleId);
+    const usage = { inputTokens: null, outputTokens: null };
+    const fast = { requested: false, dispatched: false, observed: "standard" } as const;
+    store.settleModelRun(head.id, { text: "等待并行任务", receipt: {
+      route: { selected: pick, sent: pick, transport: "codex", providerReportedModel: null, fast,
+        accountScope: id("fixture-profile"), accountGeneration: 0, endpointRef: id("fixture-endpoint") },
+      calls: 1, usage, observations: [{ reportedModel: null, fast, usage }],
+    } }, { type: "yield" });
     const scheduler = createCompanyOrchestrator(store, runtime, [], undefined, undefined, undefined, { workspace, worktrees, missionWorkspaces });
     close = scheduler.close;
     const runs = () => store.getMissionTree(root.id).runs;
@@ -114,6 +120,8 @@ for (const scenario of ["both-complete", "handoff"] as const) {
     const runA = runFor(a.id), runB = runFor(b.id);
     assert.equal(runA.state, "running");
     assert.equal(runB.state, "running");
+    const specialist = briefing(store, runB, store.getRoleVersion(runB.roleVersionId), ["pi.read"], runtime, []);
+    for (const rule of ["开工先读 docs/CODE_MAP.md", "CODE_MAP_STALE"]) assert(specialist.system.includes(rule));
     assert.notEqual(cliProjectThreadKey(runA), cliProjectThreadKey(runB));
     assert.notEqual(firstA.thread, firstB.thread);
     assert.notEqual(firstA.cwd, firstB.cwd);
@@ -162,8 +170,6 @@ for (const scenario of ["both-complete", "handoff"] as const) {
     assert.equal(employee.rev, store.getRole(a.ownerRoleId).rev);
     assert.deepEqual(array(prompt.gitWorktrees).map(w => obj(w).taskId).sort(), [a.id, b.id].sort());
     for (const rule of ["常设专员", "同岗多任务并发", "docs/CODE_MAP.md", "落点文件与写入边界"]) assert(brief.system.includes(rule));
-    const specialist = briefing(store, runB, store.getRoleVersion(runB.roleVersionId), ["pi.read"], runtime, []);
-    for (const rule of ["开工先读 docs/CODE_MAP.md", "CODE_MAP_STALE"]) assert(specialist.system.includes(rule));
   });
 }
 
@@ -204,6 +210,14 @@ test("project prefix routing stays stable across tasks, revisions and missions, 
     for (const body of [request(peer), request(mission), request(a, "different"), request(a, "chat", "other"),
       request(a, "chat", "loop", "other-company")]) assert.notEqual(body.prompt_cache_key, key);
   }
+});
+
+test("the repository code map names its maintenance triggers, stale marker and core directories", () => {
+  const map = readFileSync(new URL("../docs/CODE_MAP.md", import.meta.url), "utf8");
+  for (const text of ["lastVerifiedCommit", "lastVerifiedDate", "更新时机", "[CODE_MAP_STALE:",
+    "`packages/contracts/`", "`packages/company/`", "`packages/runtime/`", "`packages/tools/`",
+    "`packages/pi-adapter/`", "`apps/desktop/`", "`apps/desktop/src-tauri/`", "`apps/console/src/`",
+    "`scripts/`", "`test/`", "常见改动落点速查表"]) assert(map.includes(text), `missing code map entry: ${text}`);
 });
 
 test("staffing tool exposes standing roles, isolated parallel assignments and the code map", () => {

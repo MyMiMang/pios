@@ -1,0 +1,204 @@
+# PiOS 仓内代码地图
+
+| 校验字段 | 值 |
+| --- | --- |
+| `lastVerifiedCommit` | `81be7f0`（本波派单基线；条目已对照当前子任务工作树，总装组长以合入后的源码提交刷新此头） |
+| `lastVerifiedDate` | `2026-12-26` |
+| 维护责任人 | PiOS 架构总管／对应波次组长；专员按图定位并报告失效 |
+
+## 1. 先读、派单与维护
+
+- **组长派单前**：查本图和源码，子任务说明显式引用 `docs/CODE_MAP.md`，指明入口、需核对的下游、独占可写文件与验收测试。
+- **专员开工前**：读 `AGENTS.md`、本图和派单指定落点，再按对应里程碑规格核对 `docs/ARCHITECTURE.md`、`docs/DESIGN_LANGUAGE.md`、`docs/HANDOFF.md`；不要从根目录盲翻全仓。
+- **编制与并行**：按职能建常设岗，不为单任务或任务编号建岗；需并行时同岗多任务并发，每条任务独占文件白名单与 Git worktree；同仓不同维护项目仍按仓根串行。
+- **更新时机**：增加、迁移、删除或改变核心模块、路由、状态机、前端核心组件，或主数据流／架构在总装合入时，组长须同一波核对路径、入口、测试与边界，并同步刷新本图及校验头。
+- **怎么校验**：以 `git ls-files` 验证受版本控制的路径，对照调用／投影／回归断言；`lastVerifiedCommit` 指已核对的源码提交，不要求填包含本文件自身改动的提交。
+- **失效标记**：专员发现路径、职责或测试和源码不符时，在交付写 `[CODE_MAP_STALE: 文件/条目与现状差异]`；若暂不能修，组长可先标 `[STALE]`，本波总装时修正并去标。
+- **边界**：本图指路，不扩大当前派单权限。模块登记与来源不在此重复，见 `docs/MODULES.md`；换装与验活只认本波实际结果，见 `docs/HANDOFF.md`。
+
+## 2. 一张图看分层
+
+```text
+用户交互：console → Tauri 壳 → 验证后的 desktop TS sidecar
+项目指令：desktop commands / gateway → company 状态、审批和成品
+尝试执行：desktop orchestrator → runtime → pi-adapter / 模型通道
+工具执行：desktop gateway → tools → platform 或受控外部驱动
+状态回显：company 投影 / desktop 订阅 → console 状态 → 聊天 / 工作台
+```
+
+| 目录 | 一句话职责 | 先从这里读 |
+| --- | --- | --- |
+| `packages/contracts/` | 公司、协议、品牌、命令和投影的共享类型与只读清单 | `packages/contracts/src/index.ts` |
+| `packages/company/` | 账本、责任树、项目、尝试、审批和成品，不依赖 UI 或模型执行器 | `packages/company/src/index.ts` |
+| `packages/runtime/` | 模型路由、账号能力、尝试会话、直接请求和 CLI 会话池 | `packages/runtime/src/index.ts` |
+| `packages/tools/` | 工具能力、边界和执行驱动；不拥有项目状态机 | `packages/tools/src/index.ts` |
+| `packages/pi-adapter/` | Pi SDK 收口、提示/工具桥、会话执行与技能包 | `packages/pi-adapter/src/index.ts` |
+| `packages/platform/` | 本机 IPC、存储、Git、受管子进程等底座 | `packages/platform/src/index.ts` |
+| `packages/learning/` | 学习事实清洗、约束、回放与语义层适配 | `packages/learning/src/index.ts` |
+| `apps/desktop/` | TS 宿主与 sidecar，把账本、模型与工具编排成一个应用 | `apps/desktop/sidecar.ts` |
+| `apps/desktop/src-tauri/` | Rust 桌面壳、本机验证与 sidecar 生命周期、应用打包 | `apps/desktop/src-tauri/src/main.rs` |
+| `apps/console/src/` | WebView 前端、交互和视图投影；不权威改写账本 | `apps/console/src/App.tsx` |
+| `scripts/` | 静态门禁、隔离检查、离线测试、桌面资源暂存 | `package.json` |
+| `test/` | 离线跨包回归与本地 mock/fixture | `scripts/test.mjs` |
+
+## 3. 常见改动落点速查表
+
+| 改什么 | 第一落点 | 接着核对 | 代表性回归 |
+| --- | --- | --- | --- |
+| 主对话顶部布局、正在做的活摘要 | `apps/console/src/components/OrcaTopBar.tsx`（全局顶栏）；`apps/console/src/components/ChatView.tsx`（对话区及工作提示接入） | `apps/console/src/components/BackgroundWorkTray.tsx`、`apps/console/src/App.tsx`；确认摘要可消失、动作不在多处重复 | `test/console-orca-workbench-and-settings.test.ts`、`test/console-role-worklog-and-live-progress.test.ts` |
+| 对话流的任务卡片、结项回执 | `apps/console/src/components/ChatMessageList.tsx` | `apps/console/src/components/ChatMissionProgressCard.tsx`、`apps/console/src/components/ChatCards.tsx`、`apps/console/src/api/agent-chat-merge.ts`；展示收敛不删除真实回执 | `test/console-mission-completion-receipt.test.ts`、`test/console-stale-cards-and-retry-errors.test.ts` |
+| 右侧工作台、现场、历史与操控 | `apps/console/src/components/OrcaInspector.tsx`、`apps/console/src/components/StageSceneTab.tsx` | `apps/console/src/components/OrcaStageBar.tsx`、`apps/console/src/components/ClosedCardsHistoryDisclosure.tsx`、`apps/console/src/components/StagePanel.tsx` | `test/console-unified-three-column-stage.test.ts` |
+| 同岗 CLI 并行、续聊或交棒 | `apps/desktop/orchestrator.ts`、`apps/desktop/prompt-layout.ts` | `packages/runtime/src/cli-session-pool.ts`、`packages/runtime/src/session.ts`、`apps/desktop/context-handoff.ts` | `test/same-role-parallel-and-cache-key.test.ts`、`test/phase2c-cli-session-reuse.test.ts`、`test/context-handoff.test.ts` |
+| 直连请求前缀缓存和回放界限 | `apps/desktop/prompt-layout.ts`、`packages/runtime/src/api-request.ts` | `packages/pi-adapter/src/dialog-prefix.ts`（对话回放与项目路由域不是一件事） | `test/same-role-parallel-and-cache-key.test.ts`、`test/phase2b-prompt-cache-and-efficiency.test.ts` |
+| 简报、常设岗、派单和工具声明 | `apps/desktop/brief.ts`、`apps/desktop/brief-policies.ts`、`apps/desktop/tool-definitions.ts` | `apps/desktop/gateway.ts`、`apps/desktop/head-tools.ts`、`packages/company/src/tasks.ts`；区别提示/说明与账本的实际授权 | `test/same-role-parallel-and-cache-key.test.ts`、`test/routing-guard-and-dsh-cache.test.ts` |
+| Worktree 文件隔离、审验与依赖刷新 | `apps/desktop/worker-worktree.ts` | `packages/platform/src/git-collab.ts`、`apps/desktop/mission-workspaces.ts`、`apps/desktop/repo-queue.ts` | `test/step1-git-workspace.test.ts`、`test/phase3-blocker-spin-and-git-merge.test.ts` |
+| 打包、Rust 壳、sidecar 起停 | `apps/desktop/src-tauri/tauri.conf.json`、`apps/desktop/src-tauri/src/main.rs` | `scripts/stage-desktop.mjs`、`apps/desktop/src-tauri/src/session.rs`、`apps/desktop/src-tauri/src/sidecar.rs` | Rust 离线门禁；资源暂存后重跑静态检查 |
+| 离线门禁及跨包测试 | `package.json`、`scripts/test.mjs` | `scripts/test-workspaces.mjs`、`scripts/check-static.mjs`、`scripts/check-isolation.mjs` | `npm run check`；离线测试、产物与 Rust 结果分别记录 |
+
+## 4. 契约、账本与执行底座
+
+### `@pios/contracts`：从类型声明追到实现
+
+| 入口 | 核心边界 |
+| --- | --- |
+| `packages/contracts/src/product.json`、`packages/contracts/src/product.ts` | 产品身份和配置的只读基线，不从 UI 文案反推产品协议。 |
+| `packages/contracts/src/ipc.ts`、`packages/contracts/src/commands.ts` | 证明、帧与业务命令声明；执行落在宿主/Rust 边界、命令分派和账本。 |
+| `packages/contracts/src/work.ts`、`packages/contracts/src/organization.ts`、`packages/contracts/src/views.ts` | 项目、岗位、任务、尝试与视图类型；类型不是业务状态实现。 |
+| `packages/contracts/src/runtime.ts`、`packages/contracts/src/context-budget.ts` | 通道、路由、上下文预算等共享字段。 |
+| `packages/contracts/src/tools.ts`、`packages/contracts/src/permissions.ts`、`packages/contracts/src/stage-cards.ts` | 工具、权限、工作台卡片形状；工具说明不能代替授权。 |
+
+### `@pios/company`：项目与任务状态追踪
+
+| 改什么 | 准确落点 | 核对点 |
+| --- | --- | --- |
+| 本地账本入口与迁移 | `packages/company/src/ledger.ts`、`packages/company/src/migrations.ts` | 增量迁移只追加，不能改旧校验和；`test/company-storage.test.ts`。 |
+| 岗位/组织/路由 | `packages/company/src/organization.ts`、`packages/company/src/route-standing.ts` | 责任树到专员；组织事实不可从简报或提示词反推；`test/routing-guard-and-dsh-cache.test.ts`。 |
+| 建项、分派、依赖和尝试 | `packages/company/src/tasks.ts`、`packages/company/src/runs.ts` | 一尝试一执行会话；依赖生效时才放行。 |
+| 项目暂停/取消与组长控制 | `packages/company/src/control.ts`、`packages/company/src/head-control.ts` | 区分单任务、整盘、代次与待核实副作用；`test/orchestration-takeover-and-queue.test.ts`。 |
+| 成品、验收和完成事实 | `packages/company/src/artifacts.ts`、`packages/company/src/reviews.ts`、`packages/company/src/completion-receipt.ts` | 成品、评审与完成判定分别验证；回执与项目绑定且可恢复。 |
+| 审批、待办与投影 | `packages/company/src/approvals.ts`、`packages/company/src/owner-supervision.ts`、`packages/company/src/views.ts` | 审批绑定动作和版本；右侧操控读投影而不越过账本。 |
+| 工作邮箱式收件与记忆 | `packages/company/src/inbox.ts`、`packages/company/src/memory.ts`、`packages/company/src/department-memory.ts` | 对话收件与语义记忆分开；记忆生命周期不作为会话状态。 |
+
+### `@pios/runtime` 与 `@pios/pi-adapter`：三类身份不混用
+
+| 职责 | 落点 | 变更时核对 |
+| --- | --- | --- |
+| 模型路由、账号清单和响应加速 | `packages/runtime/src/settings.ts`、`packages/runtime/src/catalog.ts`、`packages/runtime/src/fast-overrides.ts` | 路由快照与实际发出参数分开；能力声明不能默认为真。 |
+| 实际执行、取消、资源收尾 | `packages/runtime/src/session.ts`、`packages/pi-adapter/src/session-runner.ts` | 执行会话对应尝试；失败、交棒及账户变更清理有对称路径。 |
+| CLI 原生续聊与租约 | `packages/runtime/src/cli-session-pool.ts`、`apps/desktop/prompt-layout.ts` | 任务按任务目标隔离，mission 级 run 用 mission 域；版本、代次、账号、模型、工具或系统前缀变化只作废相应旧续聊。 |
+| 直连序列化与用量 | `packages/runtime/src/api-request.ts`、`packages/runtime/src/api-response.ts`、`packages/runtime/src/direct.ts` | `prompt_cache_key` 是上游路由，不是本地存储命名或尝试身份；项目域按同岗和目标类别稳定，仍按公司、渠道和模型分开。 |
+| 对话前缀快照与 SDK | `packages/runtime/src/dialog-cache.ts`、`packages/pi-adapter/src/dialog-prefix.ts` | 只有实际聊天才回放已验收的本地前缀；项目任务读取各自账本简报，不跨任务回放。 |
+| SDK 工具、技能与工作区配置 | `packages/pi-adapter/src/pi-tools.ts`、`packages/pi-adapter/src/skills.ts`、`packages/pi-adapter/src/workspace-config.ts` | SDK 依赖收口在适配器；工作区权限和技能资料不等于批准。 |
+| 压缩与流式事件 | `packages/pi-adapter/src/compaction-bridge.ts`、`packages/pi-adapter/src/stream-bridge.ts` | 流事件是观测；尝试结论、回执和状态仍走宿主与账本。 |
+
+排查顺序：先分清**尝试执行身份**、**CLI 续聊/作废域**、**上游提示缓存域**。
+回归覆盖不能只断言 key 长相：验证同岗任务实际并发、互不撤销、独立文件与同岗直连请求的缓存键一致。
+`test/context-handoff.test.ts` 覆盖警戒阈值、已核实进度、恢复与新线程；不同 revision/epoch 不复用旧进度。
+
+### `@pios/tools`、`@pios/platform` 与 `@pios/learning`
+
+| 范围 | 核心落点 | 回归 |
+| --- | --- | --- |
+| 工具工作区文件读写 | `packages/tools/src/workspace.ts`、`packages/platform/src/tool-files.ts` | `test/tools-workspace.test.ts` |
+| 浏览器及宿主工具执行 | `packages/tools/src/browser.ts`、`packages/tools/src/cdp-browser.ts`、`packages/tools/src/host-guardrail.ts` | `test/tools-browser.test.ts`、`test/tools-host-driver.test.ts`、`test/tools-gates.test.ts` |
+| 连接、根目录与生命周期 | `packages/platform/src/ipc.ts`、`packages/platform/src/root.ts`、`packages/platform/src/ownership.ts`、`packages/platform/src/process-group.ts` | `test/storage.test.ts`；桌面 Rust/sidecar 端到端门禁 |
+| Git 单任务隔离 | `packages/platform/src/git-collab.ts` | `test/step1-git-workspace.test.ts`、`test/same-role-parallel-and-cache-key.test.ts` |
+| 学习事实与语义适配 | `packages/learning/src/sanitize.ts`、`packages/learning/src/replay.ts`、`packages/learning/src/hindsight-adapter.ts` | `test/learning-storage.test.ts` |
+
+## 5. Desktop 宿主、尝试与验收
+
+| 入口 / 环节 | 落点 | 排查要点 |
+| --- | --- | --- |
+| Sidecar 入口与宿主组装 | `apps/desktop/sidecar.ts`、`apps/desktop/host.ts` | 显式打开资源、退出对称清理；测试不用真实运行数据。 |
+| 业务命令与订阅 | `apps/desktop/commands.ts`、`apps/desktop/dispatch.ts`、`apps/desktop/subscription.ts` | 交互投影由状态和订阅产生，不能仅在 UI 客户端补写状态。 |
+| 工具调用守门 | `apps/desktop/gateway.ts`、`apps/desktop/tool-definitions.ts` | 检查尝试、路由与可用工具；有说明不代表获得审批。 |
+| 任务派单与合入 | `apps/desktop/head-tools.ts`、`apps/desktop/worker-worktree.ts` | 白名单、任务身份、验收和合入分离；同岗兄弟任务不共享工作树，按 `taskId` 定位。 |
+| 同仓队列与工作区绑定 | `apps/desktop/repo-queue.ts`、`apps/desktop/mission-workspaces.ts` | 仓根负责波次串行；任务仍可在独立 worktree 并行，不能把仓根当作子任务工作目录。 |
+| 执行尝试与人工控制 | `apps/desktop/orchestrator.ts`、`apps/desktop/run-control.ts` | 尝试绑定运行上下文；插话、取消与续跑按当前尝试判定。 |
+| 首次/续跑简报 | `apps/desktop/brief.ts`、`apps/desktop/brief-policies.ts`、`apps/desktop/prompt-layout.ts` | 稳定政策和易变事实分开；组长续跑保留本组名录和工作区授权信息。 |
+| 交棒、自愈与巡检 | `apps/desktop/context-handoff.ts`、`apps/desktop/self-heal.ts`、`apps/desktop/mission-patrol.ts` | 复用已明确核查的成品或 WIP，不重放未核实的副作用。 |
+| 结项回执与验收事实 | `apps/desktop/mission-completion-receipt.ts`、`apps/desktop/mission-delivery-facts.ts` | 账本完成事实 → 幂等回执 → 消息流；不能用缺失/失败的换装记录冒充成功。 |
+| 右侧结构化卡片与离线原型 | `apps/desktop/stage-cards.ts`、`apps/desktop/stage-sandbox.ts` | 结构化事件进工作台；原型离线、无外链和宿主访问。 |
+
+关键回归入口：`test/orchestration-takeover-and-queue.test.ts`（队列和代次），
+`test/self-heal-orchestrator-e2e.test.ts`（真实编排链路、假模型、Git 依赖），
+`test/step1-worktree-and-composer.test.ts`（工作区和界面接续），
+`test/stage-cards-and-sandbox.test.ts`（卡片与离线原型）。
+
+## 6. Console：先找投影，再改显示
+
+| 入口 | 文件 | 职责 |
+| --- | --- | --- |
+| 应用组合与右栏开合 | `apps/console/src/App.tsx`、`apps/console/src/state/useOrcaWorkbenchLayout.ts` | 组装顶栏、主区、右栏，管理工作台布局。 |
+| 宿主对话投影和消息合流 | `apps/console/src/api/host-projection-chat.ts`、`apps/console/src/api/agent-chat-merge.ts` | 正式消息、运行回显和结项回执去重；不要把回执认作用户消息。 |
+| 主对话容器与输入 | `apps/console/src/components/ChatView.tsx`、`apps/console/src/components/ChatComposer.tsx` | 展示区/输入区职责分开；动作和历史归属先定再改 JSX。 |
+| 实时消息与业务卡片 | `apps/console/src/components/ChatMessageList.tsx`、`apps/console/src/components/ChatCards.tsx` | 回执留消息时间线，不能变成反复占位的致顶状态。 |
+| 工作台布局、待办与现场 | `apps/console/src/components/OrcaInspector.tsx`、`apps/console/src/components/OwnerPendingPanel.tsx`、`apps/console/src/components/StageSceneTab.tsx` | 审批、待处理信息与完成历史渐进披露；核对每个入口实际挂载位置。 |
+| 工作台标签、卡片状态 | `apps/console/src/components/OrcaStageBar.tsx`、`apps/console/src/api/stage-tabs.ts`、`apps/console/src/state/useStageCards.ts` | 固定入口与新开的工作台视图分开；订阅投影不代替持久状态。 |
+| 风格与布局 | `apps/console/src/styles/tokens.css`、`apps/console/src/styles/orca-shell.css`、`apps/console/src/styles/orca-stage.css`、`apps/console/src/styles/stage-panel.css` | 设计规范见 `docs/DESIGN_LANGUAGE.md`：单层容器、零布局重排动画、主包预算和渐进披露。 |
+
+验收不要只截一张静态图：分别验证进行中、完成/取消/失败、恢复和历史打开，覆盖回执去重与审批仍可操作。
+已有回归见 `test/console-phase4-sync-and-workbench.test.ts`、`test/console-supervision-workspace-ux.test.ts`；回执与三栏专测见速查表。
+
+## 7. Rust 壳、脚本与离线门禁
+
+| 环节 | 落点 | 核对点 |
+| --- | --- | --- |
+| App 壳命令和启动 | `apps/desktop/src-tauri/src/main.rs`、`apps/desktop/src-tauri/src/business.rs` | 本机窗口、命令验证、业务结果返回；不要用公开发现或任意代理。 |
+| Sidecar 监管与协议 | `apps/desktop/src-tauri/src/session.rs`、`apps/desktop/src-tauri/src/sidecar.rs`、`apps/desktop/src-tauri/src/protocol.rs` | 验证后连接；启动失败、退出、重启的资源归属。 |
+| App 身份与打包输入 | `apps/desktop/src-tauri/tauri.conf.json`、`apps/desktop/src-tauri/Cargo.toml`、`apps/desktop/src-tauri/Info.plist` | 身份对照契约；运行资源从本波源码暂存，禁止提交生成的运行目录。 |
+| 运行资源暂存 | `scripts/stage-desktop.mjs`、`apps/desktop/src-tauri/runtime/README.md` | `npm run stage:desktop` 后重查静态门禁；没有暂存证据不能宣称桌面资源通过。 |
+| 静态质量、隔离与 CSS | `scripts/check-static.mjs`、`scripts/check-isolation.mjs`、`scripts/css-motion-guard.mjs` | `npm run check:static`、`npm run check:isolation`；手写文件与生成物的边界见 `scripts/files.mjs`。 |
+| 串行离线测试 | `scripts/test.mjs`、`scripts/test-workspaces.mjs` | Node 24；临时 HOME、`PIOS_OFFLINE=1`、只绑定回环、受测私有包解析回当前工作树。 |
+| 前端构建与自动 CI | `apps/console/vite.config.ts`、`.github/workflows/ci.yml` | `npm run typecheck` 与 `npm run build`；本机发布不以 CI 配置代替实际命令执行。 |
+
+本地总装命令速查：
+
+```bash
+# 根目录：静态、隔离、TS 类型、串行测试和 console 构建
+npm run check
+# 暂存桌面运行资源后复检
+npm run stage:desktop
+npm run check:static
+# 在已就绪的 Rust 离线工具链与缓存下执行
+cd apps/desktop/src-tauri
+cargo check --offline
+RUST_TEST_THREADS=1 cargo test --offline
+cargo clippy --offline --all-targets -- -D warnings
+```
+
+未运行、失败和跳过分别写入交付；不要把工作树单测写成离线打包、换装或验活已经完成。
+离线打包、替换安装、验证、回滚顺序见 `docs/SUPERVISOR_HANDOFF.md` 的「标准全量门禁与本地换装速查」及 `docs/HANDOFF.md`；由总装按本波证据执行。
+
+## 8. 三条数据链怎么追
+
+**任务从哪里开始，改动写到哪？**
+
+1. 从 `apps/desktop/head-tools.ts` 的派单入口找到 `packages/company/src/tasks.ts` 的分派逻辑，先确认任务与尝试分别属于谁。
+2. 在 `apps/desktop/orchestrator.ts` 核对尝试拿到的工作区；在 `apps/desktop/worker-worktree.ts` 按任务定位工作树，再查 `packages/platform/src/git-collab.ts` 的分支创建和合入。
+3. 看 `test/same-role-parallel-and-cache-key.test.ts` 是否验证了两个任务实际重叠执行，不能把两条串行运行的任务当并发验收。
+
+**项目为何已经结束，主对话仍显示在做？**
+
+1. 从 `packages/company/src/reviews.ts` 查真实结项，再到 `apps/desktop/mission-completion-receipt.ts` 核对回执产生、恢复和幂等身份。
+2. 在 `apps/console/src/api/agent-chat-merge.ts` 查消息合并；在 `apps/console/src/components/ChatView.tsx` 和 `apps/console/src/components/ChatMessageList.tsx` 分别核对工作摘要和回执的显示条件。
+3. 确认关掉或移除显示位置不等于丢失历史；需要操作或回查就定位 `apps/console/src/components/StageSceneTab.tsx`。
+
+**组长续跑为什么看不到本组？**
+
+1. `apps/desktop/context-handoff.ts` 提供已核实的接续上下文，不是组织名录来源。
+2. 在 `apps/desktop/brief.ts` 对照首次和 continuation 分支，核对权限范围内的 `team`、`projectWorkspaceDir` 和 `gitWorktrees`；组长行为规则查 `apps/desktop/brief-policies.ts`。
+3. 用 `test/same-role-parallel-and-cache-key.test.ts` 验证续跑简报实际渲染名录和工作区，而不只看类型声明。
+
+## 9. 接单时用的最小模板
+
+```text
+地图：docs/CODE_MAP.md → §3 [改什么]、§[对应层]
+先读：[入口文件]、[决定该行为的下游]、[对应规格/验收]
+可写：[独占文件清单]；其他只读；独立 worktree 分支：[派发值]
+验收：[指定回归] + [失败/并行/恢复等至少一个反例]
+改完：[是否改变模块入口/数据流]；如有地图不符，逐条标记
+```
+
+读到跨层变化时先确认边界：类型形状找契约，状态迁移找账本，工具副作用找宿主，消息呈现找前端。
+先定位再放大检索范围；有只读边界或发现共享文件需改时，由组长协调，不跨任务工作树直接落盘。

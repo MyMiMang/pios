@@ -111,7 +111,8 @@ for (const kind of ["antigravity", "codex", "claude-code", "opencode", "openai"]
     const seen: ContextBudgetSnapshot[] = [];
     const budgetNudge = "当前上下文水位 92%，请立即调用 task.handoff 保存进度。";
     const fixture = setup(kind, async (io, ctx) => {
-      assert.equal(ctx.threadKey, null);
+      // Fresh project runs discard local history, but retain the direct provider's prefix routing hint.
+      assert.equal(ctx.threadKey, kind === "openai" ? "thread" : null);
       assert.equal(io.cliSession, undefined);
       assert.equal(io.priorTurns, undefined);
       assert.equal(io.resumePrompt, undefined);
