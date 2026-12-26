@@ -33,13 +33,11 @@ export function isWorkItemTicking(item: WorkProgress): boolean {
 
 export function selectVisibleWorkItems(
   items: readonly WorkProgress[],
-  dismissedKeys: ReadonlySet<string>,
+  _dismissedKeys?: ReadonlySet<string>,
 ): readonly WorkProgress[] {
   return items.filter(item => {
-    const key = workItemKey(item);
     if (item.kind === "async") {
-      if (ASYNC_ACTIVE_PHASES.has(item.task.phase)) return true;
-      return !dismissedKeys.has(key);
+      return ASYNC_ACTIVE_PHASES.has(item.task.phase);
     }
     const ms = item.task.missionState;
     if (ms === "completed" || ms === "cancelled") return false;

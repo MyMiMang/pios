@@ -28,7 +28,7 @@ import type { SubmitChatOptions } from "../state/useOptimisticChat.ts";
 import type { PermissionsActions } from "../state/usePermissionsActions.ts";
 import type { Phase3Actions } from "../state/usePhase3Actions.ts";
 import type { PiSessionActions } from "../state/usePiSessionActions.ts";
-import { BackgroundWorkTray } from "./BackgroundWorkTray.tsx";
+import { ActiveWorkSummaryBar, collectMainActiveWorkItems } from "./ActiveWorkSummaryBar.tsx";
 import { BrowserTakeoverBanner, collectBrowserTakeoverAlerts } from "./BrowserTakeoverBanner.tsx";
 import { ChatApprovalInline } from "./ChatApprovalInline.tsx";
 import {
@@ -45,7 +45,6 @@ const OwnerEscalationCardList = lazy(() =>
 const EMPTY_DISMISSED: ReadonlySet<string> = new Set();
 const EMPTY_OPTIMISTIC: readonly OptimisticChatEntry[] = [];
 const NOOP_CANCEL = async () => {};
-const NOOP_DISMISS = () => {};
 const NOOP_ESCALATION = async () => false;
 
 export function BrainBackgroundPill({ onOpenBrain }: { readonly onOpenBrain?: (() => void) | undefined }) {
@@ -119,14 +118,14 @@ interface ChatViewProps {
 
 export function ChatView({
   isDemo, onOpenDesktop, data, activeStreams, toolTraces = [], workProgress = [],
-  dismissedWorkKeys, onCancelAsyncTask, onDismissWorkItem, onGoDepartments,
+  dismissedWorkKeys, onCancelAsyncTask, onGoDepartments,
   piSession, phase3, channels, frontModel, prompts, replyMissionId, importBusyKey,
   optimisticEntries = EMPTY_OPTIMISTIC, onRetryOptimistic, onRestoreOptimistic, onDismissOptimistic,
   onSelectExecutiveModel, onSend, onImportLocalFile, onRemoveImport, onPreviewImport,
   onTurnTopic, onPauseMission, onResumeMission, onCancelMission, onRestoreMission,
   onConfirmEffects, onRespondApproval, onPeekSpecialist, onGoFiles, onSetReplyMission,
   onOpenModelSettings, onOpenBrain, onOpenTeamPlan, onOpenBrowserTakeover, onShowToast,
-  permissions, workspaceDir, showWorkTray = true, hideMobileDesktopBtn = false,
+  permissions, workspaceDir, hideMobileDesktopBtn = false,
   ownerEscalatedIncidents, escalationBusyId = null, onOwnerRetryTask, onOwnerResolveIncident,
   onMessageContextMenu,
 }: ChatViewProps) {
@@ -300,6 +299,10 @@ export function ChatView({
     () => new Set(frontStreams.map(s => s.messageId).filter((id): id is MessageId => Boolean(id))),
     [frontStreams],
   );
+  const activeWorkItems = useMemo(
+    () => collectMainActiveWorkItems(data, workProgress, dismissedWorkKeys ?? EMPTY_DISMISSED),
+    [data, workProgress, dismissedWorkKeys],
+  );
   const latestCacheHitLabel = useMemo(() => {
     for (let i = data.chat.length - 1; i >= 0; i -= 1) {
       const rec = data.chat[i]?.receipt;
@@ -361,6 +364,14 @@ export function ChatView({
           助理电脑 · 实时画面
         </button>
       )}
+      <ActiveWorkSummaryBar
+        scope="main"
+        items={activeWorkItems}
+        onSelectRole={onPeekSpecialist}
+        onCancelAsyncTask={onCancelAsyncTask ?? NOOP_CANCEL}
+        onOpenScene={onGoDepartments}
+        sceneActionLabel="看小组"
+      />
       <div className="chat-scroll scroller" ref={scrollRef} onScroll={handleScroll}>
         <div className="chat-stream">
           {mergedChat.length === 0 && frontStreams.length === 0 ? (
@@ -433,15 +444,6 @@ export function ChatView({
           />
         </div>
       </div>
-
-      {showWorkTray && (
-        <BackgroundWorkTray
-          items={workProgress} dismissedKeys={dismissedWorkKeys ?? EMPTY_DISMISSED}
-          onCancelAsyncTask={onCancelAsyncTask ?? NOOP_CANCEL}
-          onDismissItem={onDismissWorkItem ?? NOOP_DISMISS}
-          onOpenDepartments={onGoDepartments}
-        />
-      )}
 
       {brainRunning && <BrainBackgroundPill onOpenBrain={onOpenBrain} />}
 
