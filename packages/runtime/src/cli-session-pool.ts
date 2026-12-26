@@ -22,7 +22,15 @@ export function cliSessionKey(ctx: ModelContext, io: AdapterIO): string | undefi
 }
 
 type Entry = { threadScope: string; channelId: string; area: LoginArea; busy: boolean; revoked: boolean; retire?: true; id?: string };
-const threadIdentity = (companyId: string, roleId: string, threadKey: string) => JSON.stringify([companyId, roleId, threadKey]);
+type ThreadContext = Pick<RunContext, "companyId" | "roleId" | "threadKey" | "missionId" | "target">;
+function threadIdentity(ctx: ThreadContext) {
+  const { companyId, roleId, missionId, target, threadKey } = ctx;
+  if (!threadKey) return;
+  // Revocation follows the ledger target, not the provider cache key or native session fingerprint.
+  const targetScope = target.kind === "task" ? ["task", missionId, target.taskId]
+    : target.kind === "mission" ? ["mission", missionId] : ["chat", threadKey];
+  return JSON.stringify([companyId, roleId, targetScope]);
+}
 
 /** The native CLI has a private, stable cwd; PiOS tools still use the current attempt's own workspace. */
 export function createCliSessionPool() {
@@ -34,19 +42,21 @@ export function createCliSessionPool() {
     delete entry.id;
     if (!entry.busy) entry.area.dispose();
   }
-  function invalidateThread(companyId: string, roleId: string, threadKey: string | null | undefined, keepScope?: string) {
-    if (!threadKey) return;
-    const threadScope = threadIdentity(companyId, roleId, threadKey);
+  function invalidateScope(threadScope: string, keepScope?: string) {
     for (const [key, row] of workspaces) if (row.threadScope === threadScope && key !== keepScope) remove(key, row);
+  }
+  function invalidateThread(ctx: ThreadContext) {
+    const threadScope = threadIdentity(ctx);
+    if (threadScope) invalidateScope(threadScope);
   }
   function lease(ctx: RunContext, io: AdapterIO) {
     const parts = identity(ctx, io);
+    const threadScope = threadIdentity(ctx);
     const { channel, entry: account } = io.account;
-    if (closed || !parts || !ctx.threadKey || !isCli(channel.kind)) return;
-    // Never share a native cwd across different project targets, even within one role/mission.
-    const scope = sha256(JSON.stringify([...parts.prefix, ...parts.suffix,
-      ctx.target.kind === "task" ? ctx.target.taskId : ctx.target.kind, ctx.missionEpoch]));
-    invalidateThread(ctx.companyId, ctx.roleId, ctx.threadKey, scope);
+    if (closed || !parts || !threadScope || !isCli(channel.kind)) return;
+    const version = ctx.target.kind === "task" ? ctx.targetRev : null;
+    const scope = sha256(JSON.stringify([threadScope, ...parts.prefix, ...parts.suffix, ctx.missionEpoch, version]));
+    invalidateScope(threadScope, scope);
     let entry = workspaces.get(scope);
     if (entry?.busy) return;
     if (!entry) {
@@ -55,7 +65,7 @@ export function createCliSessionPool() {
         if (!oldest) return;
         remove(...oldest);
       }
-      entry = { threadScope: threadIdentity(ctx.companyId, ctx.roleId, ctx.threadKey), channelId: channel.id,
+      entry = { threadScope, channelId: channel.id,
         area: io.files.managed.area(channel.kind, account.scope), busy: false, revoked: false };
     }
     const row = entry;

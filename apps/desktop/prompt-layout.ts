@@ -104,8 +104,14 @@ export function replyAnchor(parent: InboxMessage | null, answer: string | undefi
   return { question: parent.content, answer: answer ?? null };
 }
 
-/** 直连项目仅用此键区分上游 prompt_cache_key，不跨 run 回放消息。 */
+/** CLI 原生线程保存历史：每条项目任务拥有自己的线程，项目级 run 仍按项目和岗位续接。 */
+export function cliProjectThreadKey(run: Run) {
+  if (run.target.kind === "chat" || !run.missionId) return null;
+  const missionKey = `mission-${run.missionId}-${run.roleId}`;
+  return run.target.kind === "task" ? `${missionKey}-task-${run.target.taskId}` : missionKey;
+}
+
+/** 直连项目键只路由上游提示前缀缓存；每次 run 仍从本轮账本简报冷启动。 */
 export function directProjectThreadKey(run: Run) {
-  return run.target.kind === "chat" || !run.missionId || run.missionEpoch === null ? null :
-    JSON.stringify([run.missionId, run.roleId, run.missionEpoch, run.target.kind, run.target.kind === "task" ? run.target.taskId : null, run.targetRev]);
+  return run.target.kind === "chat" || !run.missionId ? null : JSON.stringify(["project-prefix", run.roleId, run.target.kind]);
 }
