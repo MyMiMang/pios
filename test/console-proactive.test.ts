@@ -7,8 +7,8 @@ import { fileURLToPath } from "node:url";
 import { createServer, type ViteDevServer } from "vite";
 import { PROACTIVE_ACK_PREFIX, PROACTIVE_REMINDER_PREFIX } from "@pios/contracts";
 import type {
-  CompanyId, ConsoleSnapshot, InboxMessage, MessageId, ProactiveDeliveryView, ProactiveItemView,
-  ProactivePolicyView, SegmentId,
+  ConsoleSnapshot, InboxMessage, MessageId, ProactiveDeliveryView, ProactiveItemView,
+  ProactivePolicyView,
 } from "@pios/contracts";
 import { createDefaultDemoProjection } from "../apps/console/src/api/demo-data.ts";
 import { createDemoPhase3 } from "../apps/console/src/api/demo-phase3.ts";
@@ -94,22 +94,30 @@ function makePhase3Stub({ items = [], deliveries = [], policy = null, filter = "
 export function renderChatList(chat) {
   const demo = createDefaultDemoProjection();
   return renderToStaticMarkup(createElement(ChatMessageList, {
-    data: { ...demo, chat },
-    activeStreams: [],
+    items: chat,
+    streamedMessageIds: new Set(),
     isDemo: true,
-    busy: false,
+    data: { ...demo, chat },
+    channels: [],
+    gmRoute: demo.snapshot.executive.profile.modelRoute,
+    execRoleId: demo.snapshot.executive.id,
+    roleNames: new Map(),
+    toolTraces: [],
+    voiceTtsEnabled: false,
     speakingId: null,
-    onRetryOptimistic: noop,
-    onRestoreOptimistic: noop,
-    onDismissOptimistic: noop,
-    onQuickPrompt: noop,
-    onApprove: noop,
-    onContextMenuText: noop,
-    onGoFiles: noop,
+    voiceBusyKey: null,
     onSpeakText: noop,
-    onPeekMission: noop,
+    onCopyText: noopAsync,
+    onQuoteText: noop,
+    onContextMenuText: noop,
     onPeekSpecialist: noop,
-    onOpenSettings: noop,
+    onGoFiles: noop,
+    onPauseMission: noop,
+    onResumeMission: noop,
+    onCancelMission: noop,
+    onSetReplyMission: noop,
+    onConfirmEffects: noop,
+    onRespondApproval: noop,
   }));
 }
 
@@ -123,23 +131,34 @@ export function renderProactiveSection(params) {
 }
 
 export function renderSettingsGeneral({ items, policy }) {
+  const demo = createDefaultDemoProjection();
   return renderToStaticMarkup(createElement(SettingsGeneralPanel, {
-    theme: "dark",
-    onSetTheme: noop,
-    piSettings: {
-      config: null, loading: false, saving: false, error: null,
-      refresh: async () => null, save: async () => ({ ok: false, message: "" }),
-    },
+    isDemo: true,
+    settings: demo.settings,
+    toolPolicy: demo.toolPolicy,
+    policySavingKey: null,
     permissions: {
-      view: { fullAccess: false, hostControlEnabled: false, desktopHostEnabled: false, activeGrants: [], recentAudit: [], workspaceRoot: "/tmp/pios" },
-      loading: false, busyKey: null, error: null,
-      refresh: async () => null, setFullAccess: noopAsync, setHostControl: noopAsync,
-      setDesktopHost: noopAsync, revokeGrant: noopAsync,
+      full: null,
+      busy: false,
+      unconfirmed: false,
+      feedback: null,
+      refresh: noopAsync,
+      setFull: noopAsync,
+      clearFeedback: noop,
+    },
+    piSettings: {
+      workspaceDir: null,
+      workspaceBusy: false,
+      refreshWorkspaceDir: async () => null,
+      saveWorkspaceDir: async () => ({ ok: false, message: "" }),
     },
     phase3: makePhase3Stub({ items, policy }),
     roleOptions: [],
     proxies: [],
-    onJumpTarget: noop,
+    themePref: "dark",
+    onSetTheme: noop,
+    onToggleToolSwitch: noop,
+    onNavigateTools: noop,
     onOpenExtChannels: noop,
   }));
 }
@@ -193,38 +212,53 @@ function makeDemoPhase3Harness() {
 test("1. buildHostChatTimeline projects proactive-ack and proactive-reminder messages with proactiveKind in chronological order", () => {
   const demo = createDefaultDemoProjection();
   const baseSnapshot = demo.snapshot;
-  const companyId = baseSnapshot.company.id;
   const segmentId = baseSnapshot.company.segmentId;
+  const execVerId = baseSnapshot.executive.profileHead;
   const modelSnap = baseSnapshot.executive.profile.modelRoute;
 
   const userMsg: InboxMessage = {
     id: "msg-user-1" as MessageId,
-    companyId,
-    segmentId,
     clientId: "cli-user-1",
+    requestHash: "hash-user-1",
+    segmentId,
+    ephemeral: false,
+    replyToId: null,
+    targetMissionId: null,
+    targetEpoch: null,
+    executiveRoleVersionId: execVerId,
+    executiveModelSnapshot: modelSnap,
     content: "记得明天下午3点提醒我交房租",
     attachments: [],
-    executiveModelSnapshot: modelSnap,
     createdAt: 1_760_000_000_000,
   };
   const ackMsg: InboxMessage = {
     id: "msg-ack-1" as MessageId,
-    companyId,
-    segmentId,
     clientId: `${PROACTIVE_ACK_PREFIX}pro-1`,
+    requestHash: "hash-ack-1",
+    segmentId,
+    ephemeral: false,
+    replyToId: userMsg.id,
+    targetMissionId: null,
+    targetEpoch: null,
+    executiveRoleVersionId: execVerId,
+    executiveModelSnapshot: modelSnap,
     content: "记下了，明天 15:00 提醒你交房租。",
     attachments: [],
-    executiveModelSnapshot: modelSnap,
     createdAt: 1_760_000_001_000,
   };
   const reminderMsg: InboxMessage = {
     id: "msg-rem-1" as MessageId,
-    companyId,
-    segmentId,
     clientId: `${PROACTIVE_REMINDER_PREFIX}pro-1`,
+    requestHash: "hash-rem-1",
+    segmentId,
+    ephemeral: false,
+    replyToId: null,
+    targetMissionId: null,
+    targetEpoch: null,
+    executiveRoleVersionId: execVerId,
+    executiveModelSnapshot: modelSnap,
     content: "到点啦，提醒你交下月房租，顺便核对水电费。",
     attachments: [],
-    executiveModelSnapshot: modelSnap,
     createdAt: 1_760_086_400_000,
   };
 
@@ -233,17 +267,17 @@ test("1. buildHostChatTimeline projects proactive-ack and proactive-reminder mes
     messages: [userMsg, ackMsg, reminderMsg],
     running: [],
     missions: [],
-    approvals: [],
   };
 
   const { chat } = buildHostChatTimeline({
     snapshot,
     catalog: [],
+    artifactById: new Map(),
+    approvals: [],
+    unresolvedEffects: [],
     missionTrees: {},
     completedTrees: {},
     messageResults: {},
-    approvals: [],
-    incidents: [],
   });
 
   assert.equal(chat.length, 3);
@@ -449,9 +483,9 @@ test("3. ChatMessageList and ProactiveRemindersSection render proactive badges, 
   // SettingsGeneralPanel mounts ProactiveRemindersSection alongside existing RoutinesSection
   const generalHtml = renderApi.renderSettingsGeneral({ items, policy });
   assert.match(generalHtml, /data-settings-proactive="true"/);
-  assert.match(generalHtml, /定时任务/);
-  const proactivePos = generalHtml.indexOf("data-settings-proactive");
-  const routinesPos = generalHtml.indexOf("定时任务");
+  assert.match(generalHtml, /data-settings-routines="true"/);
+  const proactivePos = generalHtml.indexOf("data-settings-proactive=\"true\"");
+  const routinesPos = generalHtml.indexOf("data-settings-routines=\"true\"");
   assert.ok(proactivePos > 0 && routinesPos > proactivePos);
 });
 
