@@ -50,25 +50,31 @@ export function sameModelIdSet(a: readonly ModelDefinition[], b: readonly ModelD
   return b.every(m => keys.has(m.platform + ":" + m.id));
 }
 
-/** Synchronize supportsFast on an existing probed CLI catalog when fastOverrides/models are updated for the same model set. */
-export function syncCatalogFast(
-  kind: ChannelKind,
-  catalog: readonly ModelDefinition[],
-  nextModels: readonly ModelDefinition[],
-  fastOverrides?: Readonly<Record<string, boolean>>,
-): readonly ModelDefinition[] {
-  if (!isFastCapableKind(kind)) return catalog;
-  const byKey = new Map(nextModels.map(m => [m.platform + ":" + m.id, m.capabilities.supportsFast]));
-  let changed = false;
-  const next = catalog.map(m => {
-    const target = fastOverrides && Object.hasOwn(fastOverrides, m.id)
-      ? Boolean(fastOverrides[m.id])
-      : (byKey.get(m.platform + ":" + m.id) ?? m.capabilities.supportsFast);
-    if (m.capabilities.supportsFast === target) return m;
-    changed = true;
-    return { ...m, capabilities: { ...m.capabilities, supportsFast: target } };
-  });
-  return changed ? next : catalog;
+/** Check whether two model lists with the same ids agree on capabilities.supportsFast. */
+export function sameModelFast(a: readonly ModelDefinition[], b: readonly ModelDefinition[]): boolean {
+  if (!sameModelIdSet(a, b)) return false;
+  const byKey = new Map(a.map(m => [m.platform + ":" + m.id, m.capabilities.supportsFast]));
+  return b.every(m => byKey.get(m.platform + ":" + m.id) === m.capabilities.supportsFast);
+}
+
+/**
+ * Resolve models for a Codex channel.put when the active account holds a raw probed catalog.
+ * Returns the updated models to preserve the untouched raw catalog when the edit only changes
+ * fastOverrides (or matches the raw catalog's fast flags), or null on manual catalog edits.
+ */
+export function resolveCodexPutModels(
+  old: ChannelDefinition,
+  next: ChannelDefinition,
+  rawCatalog: readonly ModelDefinition[],
+): readonly ModelDefinition[] | null {
+  if (next.kind !== "codex" || !sameModelIdSet(rawCatalog, next.models)) return null;
+  const applied = applyFastOverrides(next.kind, rawCatalog, next.fastOverrides);
+  if (next.fastOverrides !== undefined || sameModelFast(applied, next.models)) return applied;
+  if (old.fastOverrides && Object.keys(old.fastOverrides).length > 0) {
+    const prevApplied = applyFastOverrides(old.kind, rawCatalog, old.fastOverrides);
+    if (JSON.stringify(next.models) === JSON.stringify(prevApplied)) return applied;
+  }
+  return null;
 }
 
 /** Apply fastOverrides onto a channel's models (preserving original reference if unchanged). */

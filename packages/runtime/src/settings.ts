@@ -5,7 +5,7 @@ import {
   type DiscoveryCommand, type InstallProgress, type ModelDefinition,
 } from "../../contracts/src/index.ts";
 import { createCatalog, endpoint, isCli, lookup, solve } from "./catalog.ts";
-import { applyFastOverrides, sameModelIdSet, syncCatalogFast, withAppliedFastOverrides } from "./fast-overrides.ts";
+import { applyFastOverrides, resolveCodexPutModels, withAppliedFastOverrides } from "./fast-overrides.ts";
 import { createQuotaCache, createQuotaCooldowns, cliEligibility, INELIGIBLE_REASON, projectQuota, quota, type QuotaFiles } from "./quota-cache.ts";
 import { discover } from "./discovery.ts";
 import { cooldownRank } from "./failover.ts";
@@ -156,9 +156,10 @@ function update(s: Settings, input: Exclude<SettingsChange, ChannelUpdate>) {
       // Never send an existing account credential to a replacement endpoint.
       ensure(!old || (old.kind === c.kind && old.endpoint === c.endpoint), "immutable_channel", "conflict");
       // A manual catalog edit supersedes any stored probe of the currently selected profile.
-      const nextChannel = withAppliedFastOverrides(old && c.title === undefined ? { ...c, title: old.title ?? old.id } : c);
+      let nextChannel = withAppliedFastOverrides(old && c.title === undefined ? { ...c, title: old.title ?? old.id } : c);
       const active = old && isCli(c.kind) ? s.accounts.find(a => a.profile.channel === c.id && a.profile.id === s.bindings.find(b => b.id === c.id)?.current) : undefined;
-      if (active?.catalog && c.kind === "codex" && sameModelIdSet(active.catalog, nextChannel.models)) active.catalog = syncCatalogFast(c.kind, active.catalog, nextChannel.models, nextChannel.fastOverrides);
+      const preserved = old && active?.catalog ? resolveCodexPutModels(old, nextChannel, active.catalog) : null;
+      if (preserved) nextChannel = { ...nextChannel, models: preserved };
       else if (active) delete active.catalog;
       replace(s.channels, nextChannel, x => x.id === c.id);
       if (!old) s.bindings.push({ id: c.id, generation: revision, current: null });
@@ -336,7 +337,7 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
     }));
     const channels = value.channels.map(c => {
       const selected = ordered(slot(c.id))[0];
-      if (!selected || states.get(selected.scope) === "account_unavailable") return c;
+      if (!selected || states.get(selected.scope) === "account_unavailable") return withAppliedFastOverrides(c);
       const catalog = value.accounts.find(a => a.profile.channel === c.id && a.profile.id === currents.get(c.id))?.catalog;
       return catalog ? { ...c, models: applyFastOverrides(c.kind, catalog, c.fastOverrides) } : withAppliedFastOverrides(c);
     });
@@ -429,7 +430,7 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
           continue;
         }
       }
-      const channel = entry.catalog ? Object.freeze({ ...base, models: applyFastOverrides(base.kind, entry.catalog, base.fastOverrides) }) : base;
+      const channel = entry.catalog ? Object.freeze({ ...base, models: applyFastOverrides(base.kind, entry.catalog, base.fastOverrides) }) : withAppliedFastOverrides(base);
       let solved;
       try {
         solved = solve(channel, pick);
@@ -461,17 +462,12 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
   }
   function lease(key: string) {
     const leases = live.get(key) ?? new Set<Lease>();
-    const stop = new AbortController();
-    const end = deferred<void>();
-    const lease = { stop, finished: end.promise };
+    const stop = new AbortController(), end = deferred<void>(), lease = { stop, finished: end.promise };
     leases.add(lease);
     live.set(key, leases);
     return {
       signal: stop.signal,
-      assertCurrent() {
-        ensure(!stop.signal.aborted && leases.has(lease),
-          "stale_account", "conflict");
-      },
+      assertCurrent() { ensure(!stop.signal.aborted && leases.has(lease), "stale_account", "conflict"); },
       release() {
         leases.delete(lease);
         if (!leases.size && live.get(key) === leases) live.delete(key);
@@ -480,13 +476,12 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
     };
   }
   function acquire(pick: ModelPick, excludeScopes?: ReadonlySet<string>, needsTools = false) {
-    const route = inspect(pick, excludeScopes, needsTools);
-    return { ...route, ...lease(route.channel.id) };
+    const picked = inspect(pick, excludeScopes, needsTools);
+    return { ...picked, ...lease(picked.channel.id) };
   }
   function proxyUrl(id: string | null | undefined) {
     if (id == null) return null;
-    const key = name(id);
-    const proxy = value.proxies.find(p => p.id === key);
+    const proxy = value.proxies.find(p => p.id === name(id));
     ensure(proxy, "proxy_unavailable", "proxy_unavailable");
     return endpoint(proxy.url, true).href;
   }
@@ -558,11 +553,10 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
           const binding = next.bindings.find(b => b.id === account.profile.channel);
           const channel = next.channels.find(c => c.id === account.profile.channel);
           ensure(binding && channel);
-          const applied = applyFastOverrides(channel.kind, models, channel.fastOverrides);
-          account.catalog = applied;
+          account.catalog = models;
           if (binding.current === account.profile.id) {
             binding.generation = next.revision;
-            replace(next.channels, { ...channel, models: applied }, c => c.id === channel.id);
+            replace(next.channels, { ...channel, models: applyFastOverrides(channel.kind, models, channel.fastOverrides) }, c => c.id === channel.id);
           }
         }
         if (loggedIn !== null) account.verified = loggedIn;
@@ -574,17 +568,11 @@ export function createAccounts(instanceId: string, files: RuntimeFiles) {
         notify(account.profile.channel);
       }
     }
-    function release() {
-      if (maintenance.get(kind) === done) maintenance.delete(kind);
-      done.resolve();
-    }
+    function release() { if (maintenance.get(kind) === done) maintenance.delete(kind); done.resolve(); }
     return { publish, release };
   }
   // Role planning is a catalog projection, not a lease.
-  function inspectRole(pick: ModelPick) {
-    const { sent, capabilities } = route(pick, undefined, false);
-    return { sent, capabilities };
-  }
+  const inspectRole = (pick: ModelPick) => { const { sent, capabilities } = route(pick, undefined, false); return { sent, capabilities }; };
   const roleCapabilities = (pick: ModelPick) => inspectRole(pick).capabilities;
   const autoFailover = (provider: string, generation?: number) => {
     const b = value.bindings.find(b => b.id === provider);

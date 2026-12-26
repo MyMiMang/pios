@@ -32,9 +32,11 @@ for await (const raw of line) {
   if (method === "model/list") {
     const entry = mode === "explicit-false"
       ? { id: "gpt-5.3-codex", supportsFast: false, serviceTiers: [] }
-      : mode === "default-only" || mode === "default-only-override"
-        ? { id: "gpt-5.3-codex", serviceTiers: ["default"] }
-        : { id: "gpt-5.3-codex", serviceTiers: [], additionalSpeedTiers: [] };
+      : mode === "upstream-priority"
+        ? { id: "gpt-5.3-codex", serviceTiers: [{ id: "priority" }] }
+        : mode === "default-only" || mode === "default-only-override"
+          ? { id: "gpt-5.3-codex", serviceTiers: ["default"] }
+          : { id: "gpt-5.3-codex", serviceTiers: [], additionalSpeedTiers: [] };
     rpc(id, { data: [entry, { id: "other-model", serviceTiers: [] }] });
     continue;
   }
@@ -318,8 +320,112 @@ test("Codex 通道：空 serviceTiers 不误杀，真实 cli.probe 探活与切�
       ],
     },
   });
+  assert.equal(runtime.view().channels.find(c => c.id === "loop")?.models.find(m => m.id === "gpt-5.3-codex")?.capabilities.supportsFast, true);
   mode = "default-only";
   const t8 = turn(h, selection({ model: "gpt-5.3-codex", fast: true }));
   await assert.rejects(t8.session.execute(t8.input),
     e => e instanceof RuntimeError && e.reason === "unsupported_fast");
+});
+
+test("Codex 多账号撤销 fastOverrides 零脏残留与恢复上游原生 supportsFast", async t => {
+  let mode = "priority";
+  const f = fixture(t);
+  const writer = acquireWriter(f);
+  const baseFiles = signedInCli(runtimeFiles(writer));
+  const files = {
+    ...baseFiles,
+    managed: { ...baseFiles.managed, describe: () => ({ installed: true, version: "0.161.0", availableVersion: "0.161.0" }) },
+    program: () => ({ file: process.execPath, args: [codexFixture(f.root), mode] }),
+  };
+  const store = openCompanyWithWriter(writer);
+  const runtime = createRuntime(store.instanceId, files, 4000);
+  t.after(async () => { await runtime.close(); store.close(); });
+
+  const emptyModels = [
+    model("gpt-5.3-codex", { nativeExecution: true, requiresIsolatedHome: true, history: "unknown", supportsFast: false }),
+    model("other-model", { nativeExecution: true, requiresIsolatedHome: true, history: "unknown", supportsFast: false }),
+  ];
+  const baseChannel: ChannelDefinition = { id: "loop", kind: "codex", models: emptyModels };
+  await configure(runtime, baseChannel);
+  await runtime.change({
+    kind: "account.put", expectedRevision: runtime.view().revision,
+    account: { channel: "loop", id: "two", auth: "managed", proxyId: null },
+  });
+
+  // Scenario A: empty serviceTiers -> set override true -> re-probe two -> revoke ({} and undefined) -> switch to two -> zero residue
+  await runtime.cli.execute({ kind: "cli.probe", channel: "loop", accountId: "one" });
+  await runtime.cli.execute({ kind: "cli.probe", channel: "loop", accountId: "two" });
+  await runtime.change({
+    kind: "channel.put", expectedRevision: runtime.view().revision,
+    channel: { ...runtime.view().channels.find(c => c.id === "loop")!, fastOverrides: { "gpt-5.3-codex": true } },
+  });
+  await runtime.cli.execute({ kind: "cli.probe", channel: "loop", accountId: "two" });
+  assert.equal(runtime.cli.status().codex.accounts["loop:two"]?.models.find(m => m.id === "gpt-5.3-codex")?.capabilities.supportsFast, true);
+
+  // Revoke by passing fastOverrides: {} on runtime.view() channel (whose models still carry prior override)
+  await runtime.change({
+    kind: "channel.put", expectedRevision: runtime.view().revision,
+    channel: { ...runtime.view().channels.find(c => c.id === "loop")!, fastOverrides: {} },
+  });
+  assert.equal(runtime.view().channels.find(c => c.id === "loop")?.models.find(m => m.id === "gpt-5.3-codex")?.capabilities.supportsFast, false);
+  assert.equal(runtime.cli.status().codex.accounts["loop:one"]?.models.find(m => m.id === "gpt-5.3-codex")?.capabilities.supportsFast, false);
+  await runtime.change({
+    kind: "account.select", expectedRevision: runtime.view().revision,
+    channel: "loop", accountId: "two", drain: "cancel",
+  });
+  const twoAfterRevokeEmpty = runtime.view().channels.find(c => c.id === "loop")!;
+  assert.equal(twoAfterRevokeEmpty.models.find(m => m.id === "gpt-5.3-codex")?.capabilities.supportsFast, false);
+  assert.equal(runtime.cli.status().codex.accounts["loop:two"]?.models.find(m => m.id === "gpt-5.3-codex")?.capabilities.supportsFast, false);
+  assert.throws(() => solve(twoAfterRevokeEmpty, selection({ model: "gpt-5.3-codex", fast: true })), /unsupported_fast/);
+
+  // Re-enable, re-probe two, then revoke by deleting fastOverrides (undefined) from runtime.view() channel
+  await runtime.change({
+    kind: "channel.put", expectedRevision: runtime.view().revision,
+    channel: { ...runtime.view().channels.find(c => c.id === "loop")!, fastOverrides: { "gpt-5.3-codex": true } },
+  });
+  await runtime.cli.execute({ kind: "cli.probe", channel: "loop", accountId: "two" });
+  const { fastOverrides: _dropA, ...withoutOverridesA } = runtime.view().channels.find(c => c.id === "loop")!;
+  await runtime.change({
+    kind: "channel.put", expectedRevision: runtime.view().revision,
+    channel: withoutOverridesA,
+  });
+  assert.equal(runtime.view().channels.find(c => c.id === "loop")?.models.find(m => m.id === "gpt-5.3-codex")?.capabilities.supportsFast, false);
+  assert.equal(runtime.cli.status().codex.accounts["loop:two"]?.models.find(m => m.id === "gpt-5.3-codex")?.capabilities.supportsFast, false);
+
+  // Scenario B: upstream returns serviceTiers: [{ id: "priority" }] -> override false -> re-probe -> revoke restores supportsFast: true
+  mode = "upstream-priority";
+  await runtime.cli.execute({ kind: "cli.probe", channel: "loop", accountId: "two" });
+  assert.equal(runtime.view().channels.find(c => c.id === "loop")?.models.find(m => m.id === "gpt-5.3-codex")?.capabilities.supportsFast, true);
+  assert.equal(runtime.cli.status().codex.accounts["loop:two"]?.models.find(m => m.id === "gpt-5.3-codex")?.capabilities.supportsFast, true);
+
+  await runtime.change({
+    kind: "channel.put", expectedRevision: runtime.view().revision,
+    channel: { ...runtime.view().channels.find(c => c.id === "loop")!, fastOverrides: { "gpt-5.3-codex": false } },
+  });
+  assert.equal(runtime.view().channels.find(c => c.id === "loop")?.models.find(m => m.id === "gpt-5.3-codex")?.capabilities.supportsFast, false);
+  await runtime.cli.execute({ kind: "cli.probe", channel: "loop", accountId: "two" });
+  assert.equal(runtime.view().channels.find(c => c.id === "loop")?.models.find(m => m.id === "gpt-5.3-codex")?.capabilities.supportsFast, false);
+  assert.equal(runtime.cli.status().codex.accounts["loop:two"]?.models.find(m => m.id === "gpt-5.3-codex")?.capabilities.supportsFast, false);
+
+  // Revoke via fastOverrides: {} restores upstream native supportsFast: true
+  await runtime.change({
+    kind: "channel.put", expectedRevision: runtime.view().revision,
+    channel: { ...runtime.view().channels.find(c => c.id === "loop")!, fastOverrides: {} },
+  });
+  assert.equal(runtime.view().channels.find(c => c.id === "loop")?.models.find(m => m.id === "gpt-5.3-codex")?.capabilities.supportsFast, true);
+  assert.equal(runtime.cli.status().codex.accounts["loop:two"]?.models.find(m => m.id === "gpt-5.3-codex")?.capabilities.supportsFast, true);
+
+  // Override false again, re-probe, then revoke via omitting fastOverrides (undefined) -> also restores supportsFast: true
+  await runtime.change({
+    kind: "channel.put", expectedRevision: runtime.view().revision,
+    channel: { ...runtime.view().channels.find(c => c.id === "loop")!, fastOverrides: { "gpt-5.3-codex": false } },
+  });
+  await runtime.cli.execute({ kind: "cli.probe", channel: "loop", accountId: "two" });
+  const { fastOverrides: _dropB, ...withoutOverridesB } = runtime.view().channels.find(c => c.id === "loop")!;
+  await runtime.change({
+    kind: "channel.put", expectedRevision: runtime.view().revision,
+    channel: withoutOverridesB,
+  });
+  assert.equal(runtime.view().channels.find(c => c.id === "loop")?.models.find(m => m.id === "gpt-5.3-codex")?.capabilities.supportsFast, true);
+  assert.equal(runtime.cli.status().codex.accounts["loop:two"]?.models.find(m => m.id === "gpt-5.3-codex")?.capabilities.supportsFast, true);
 });
