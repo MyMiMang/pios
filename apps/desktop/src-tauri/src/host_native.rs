@@ -246,6 +246,21 @@ fn millis(end: Instant) -> Result<u64> {
     if n < 100 { Err("deadline_exceeded") } else { Ok(n) }
 }
 
+fn attach_capture_metadata(reply: &mut Value, display: &Display, snap: &HostWitnessSnapshot, capture_id: &str) {
+    let scale = if display.logical_bounds.width > 0.0 {
+        f64::from(display.pixel_width) / display.logical_bounds.width
+    } else { 1.0 };
+    reply["displayId"] = json!(display.display_id);
+    reply["scale"] = json!(scale);
+    reply["focusGeneration"] = json!(snap.focus_generation);
+    reply["captureGeneration"] = json!(capture_id);
+    reply["logicalBounds"] = json!(display.logical_bounds);
+    reply["frontmostApp"] = json!(snap.frontmost_app);
+    reply["frontmostTitle"] = json!(snap.frontmost_title);
+    reply["frontmostPid"] = json!(snap.frontmost_pid);
+    reply["frontmostWindowId"] = json!(snap.frontmost_window_id);
+}
+
 fn capture(display: Option<u32>, edge: Option<u32>, quality: Option<f64>, end: Instant) -> Result<Value> {
     let edge = edge.unwrap_or(1280);
     let quality = quality.unwrap_or(0.75);
@@ -261,10 +276,7 @@ fn capture(display: Option<u32>, edge: Option<u32>, quality: Option<f64>, end: I
     let width = reply["width"].as_u64().and_then(|x| u32::try_from(x).ok()).filter(|w| (1..=edge).contains(w)).ok_or("capture_failed")?;
     let height = reply["height"].as_u64().and_then(|x| u32::try_from(x).ok()).filter(|h| (1..=edge).contains(h)).ok_or("capture_failed")?;
     let id = random_id()?;
-    reply["displayId"] = json!(before.display_id);
-    reply["focusGeneration"] = json!(snap.focus_generation);
-    reply["captureGeneration"] = json!(id);
-    reply["logicalBounds"] = json!(before.logical_bounds);
+    attach_capture_metadata(&mut reply, &before, &snap, &id);
     with_state(|state| {
         let now = Instant::now();
         state.frames.retain(|_, frame| now.duration_since(frame.captured_at) < Duration::from_secs(60));

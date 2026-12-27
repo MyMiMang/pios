@@ -111,3 +111,26 @@ fn missing_recording_permission_denies_capture_before_pixels() {
     let reply = dispatch(br#"{"op":"capture"}"#, Instant::now() + Duration::from_secs(5));
     assert_eq!(reply, json!({"ok":false,"code":"screen_recording_permission_missing"}));
 }
+
+#[test]
+fn capture_reply_includes_same_generation_foreground_metadata() {
+    let display = Display {
+        display_id: 7, is_primary: false,
+        logical_bounds: Bounds { x: -1920.0, y: 0.0, width: 1920.0, height: 1080.0 },
+        pixel_width: 3840, pixel_height: 2160,
+    };
+    let mut snap = HostWitnessSnapshot::fail_closed("macos", true);
+    snap.set_foreground(4242, 9001, "Google Chrome".into(), "Search".into());
+    let expected_gen = snap.focus_generation.clone();
+    assert!(!expected_gen.is_empty());
+    let mut reply = json!({ "ok": true, "width": 1280, "height": 720, "mimeType": "image/jpeg" });
+    attach_capture_metadata(&mut reply, &display, &snap, "cap-1");
+    assert_eq!(reply["displayId"], 7);
+    assert_eq!(reply["scale"], 2.0);
+    assert_eq!(reply["focusGeneration"], expected_gen);
+    assert_eq!(reply["captureGeneration"], "cap-1");
+    assert_eq!(reply["frontmostApp"], "Google Chrome");
+    assert_eq!(reply["frontmostTitle"], "Search");
+    assert_eq!(reply["frontmostPid"], 4242);
+    assert_eq!(reply["frontmostWindowId"], 9001);
+}
