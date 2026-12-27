@@ -1,0 +1,113 @@
+use super::*;
+
+fn parse(value: Value) -> Action {
+    let mut action: Action = serde_json::from_value(value).unwrap();
+    action.normalize().unwrap();
+    action
+}
+
+#[test]
+fn retina_mapping_uses_actual_frame_and_negative_global_origin() {
+    for _scale in [2, 3] {
+        let bounds = Bounds { x: -1920.0, y: -80.0, width: 1920.0, height: 1080.0 };
+        for frame in [[1280, 720], [1000, 563]] {
+            let logical = [-960.0, 460.0];
+            let image = policy::map_point(bounds, frame, logical, Space::Image).unwrap();
+            assert_eq!(image, [f64::from(frame[0]) / 2.0, f64::from(frame[1]) / 2.0]);
+            assert_eq!(policy::map_point(bounds, frame, image, Space::Logical), Some(logical));
+            assert_eq!(policy::map_point(bounds, frame, [-1.0, -1.0], Space::Logical), Some([-1920.0, -80.0]));
+            assert!(policy::map_point(bounds, frame, [f64::NAN, 0.0], Space::Logical).is_none());
+        }
+    }
+}
+
+#[test]
+fn selected_text_and_hotkeys_are_separate() {
+    for app in ["com.apple.TextEdit", "com.apple.Notes", "com.apple.iWork.Pages"] {
+        assert!(policy::multiline_allowed("AXTextArea", true, app, false));
+        assert!(!policy::multiline_allowed("AXTextField", true, app, true));
+        assert!(!policy::multiline_allowed("AXTextArea", false, app, true));
+    }
+    assert!(!policy::multiline_allowed("AXTextArea", true, "com.microsoft.VSCode", false));
+    assert!(policy::multiline_allowed("AXTextArea", true, "com.example.other", true));
+    for (keys, direct, approved) in [
+        (vec!["Ctrl", "Cmd", "Q"], Err("blocked_hotkey"), Err("blocked_hotkey")),
+        (vec!["opt", "cmd", "esc"], Err("blocked_hotkey"), Err("blocked_hotkey")),
+        (vec!["shift", "cmd", "delete"], Err("blocked_hotkey"), Err("blocked_hotkey")),
+        (vec!["cmd", "enter"], Err("approval_required_submit"), Ok(())),
+        (vec!["cmd", "backspace"], Err("approval_required_submit"), Ok(())),
+        (vec!["cmd", "v"], Ok(()), Ok(())),
+        (vec!["shift", "tab"], Ok(()), Ok(())),
+        (vec!["cmd", "s"], Err("approval_required_hotkey"), Ok(())),
+    ] {
+        let a = parse(json!({"kind":"hotkey","keys":keys}));
+        assert_eq!(policy::hotkey_policy(&a.keys, false), direct);
+        assert_eq!(policy::hotkey_policy(&a.keys, true), approved);
+    }
+}
+
+#[test]
+fn digest_and_approval_are_bound_to_normalized_payload_and_generation() {
+    let input = parse(json!({"kind":"type","text":"你好\r\nPiOS\r🌱"}));
+    assert_eq!(input.text.as_deref(), Some("你好\nPiOS\n🌱"));
+    let mut state = State::default();
+    let make = |action_digest| Authorization::Approved { approval_id: "a1".into(), action_digest };
+    let hash = input.action_digest("gen-7");
+    assert_eq!(hash, "72007d6289617a246830a737fac0a2f7d1fe51a3841a335565436525c83729c7");
+    let scroll = parse(json!({"kind":"scroll","displayId":7,"x":-1920.125,"y":-0.0,"deltaX":-24,"deltaY":120}));
+    assert_eq!(scroll.action_digest("gen-7"), "da92f23125d39270763330315f59aa0c03e6504d6faaafe721c9ca860a852f49");
+    let hotkey = parse(json!({"kind":"hotkey","keys":["CMD","Shift","Enter"]}));
+    assert_eq!(hotkey.action_digest("gen-7"), "d4c59dea39043647e4bc4e332acf815095f9c752782d53420f8c4db768049ab5");
+    assert_eq!(state.authorize(&input, "gen-8", &make(hash.clone())), Err("approval_digest_mismatch"));
+    assert_eq!(state.authorize(&input, "gen-7", &make(hash.clone())), Ok(true));
+    assert_eq!(state.authorize(&input, "gen-7", &make(hash)), Err("approval_replayed"));
+    assert_eq!(parse(json!({"kind":"type","text":"电脑操作🙂abc".repeat(20)})).text.unwrap().chars().count(), 160);
+}
+
+#[test]
+fn one_operator_and_stop_survive_attempted_reacquisition() {
+    let now = Instant::now();
+    let mut state = State::default();
+    let first = state.acquire("agent", 5000, now).unwrap();
+    let id = first["leaseId"].as_str().unwrap();
+    assert_eq!(state.acquire("voice", 5000, now), Err("lease_busy"));
+    state.interrupt(Stop::Human);
+    assert_eq!(state.lease(id, now).err(), Some("human_takeover"));
+    assert!(state.acquire("voice", 5000, now).is_ok());
+    state.interrupt(Stop::Escape);
+    assert_eq!(state.acquire("agent", 5000, now), Err("emergency_stopped"));
+}
+
+#[test]
+fn only_included_owners_are_screen_capture_exceptions() {
+    assert_eq!(policy::window_exception(true, false, None, false), Err("sensitive_window_unowned"));
+    assert_eq!(policy::window_exception(true, false, Some(42), false), Ok(false));
+    assert_eq!(policy::window_exception(true, false, Some(42), true), Ok(true));
+    assert_eq!(policy::window_exception(false, true, Some(42), true), Ok(true));
+    assert_eq!(policy::window_exception(false, false, Some(42), true), Ok(false));
+}
+
+#[test]
+fn macos_display_and_offscreen_production_jpeg() {
+    let monitors = displays().unwrap();
+    assert!(monitors.iter().any(|d| d.is_primary));
+    for d in &monitors {
+        eprintln!("display logical={}x{} backing={}x{} scale={}", d.logical_bounds.width, d.logical_bounds.height,
+            d.pixel_width, d.pixel_height, f64::from(d.pixel_width) / d.logical_bounds.width);
+    }
+    assert!(monitors.iter().all(|d| d.pixel_width > 0 && d.pixel_height > 0));
+    let jpeg = native(3, &Value::Null, 0).unwrap();
+    assert_eq!(jpeg["ok"], true);
+    assert_eq!(jpeg["width"], 1280);
+    assert_eq!(jpeg["height"], 800);
+    assert_eq!(jpeg["mimeType"], "image/jpeg");
+    assert!(jpeg["imageBase64"].as_str().unwrap().starts_with("/9j/"));
+}
+
+#[test]
+fn missing_recording_permission_denies_capture_before_pixels() {
+    let granted = crate::macos_perms::probe_permissions().screen_recording;
+    if granted { eprintln!("permission present; negative scenario not executed"); return; }
+    let reply = dispatch(br#"{"op":"capture"}"#, Instant::now() + Duration::from_secs(5));
+    assert_eq!(reply, json!({"ok":false,"code":"screen_recording_permission_missing"}));
+}

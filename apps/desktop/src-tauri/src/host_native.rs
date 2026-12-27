@@ -1,0 +1,369 @@
+use crate::{
+    host_native_policy::{self as policy, Action, Bounds, Kind, Space},
+    host_overlay::{Overlay, Phase},
+    host_witness::{is_sensitive, GuardrailBlockReason as Reason, HostWitnessSnapshot},
+};
+use ring::rand::{SecureRandom, SystemRandom};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::{collections::{HashMap, HashSet}, ffi::{c_char, c_void, CStr}, sync::{Mutex, OnceLock}, time::{Duration, Instant}};
+
+#[cfg(test)]
+#[path = "host_native_tests.rs"]
+mod tests;
+
+const MAX_TTL: u64 = 60_000;
+const MAX_APPROVALS: usize = 65_536;
+type Result<T> = std::result::Result<T, &'static str>;
+
+extern "C" {
+    fn pios_host_call(command: i32, json: *const u8, len: usize, budget: u64) -> *mut c_char;
+    fn pios_host_idle() -> i64;
+    fn pios_host_tap(enabled: bool, seed_idle: i64);
+    fn free(ptr: *mut c_void);
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", rename_all_fields = "camelCase", deny_unknown_fields)]
+enum Request {
+    Displays,
+    Capture { display_id: Option<u32>, max_edge: Option<u32>, quality: Option<f64> },
+    LeaseAcquire { owner_id: String, ttl_ms: u64 },
+    LeaseRelease { lease_id: String },
+    Action { lease_id: String, expected_generation: String, authorization: Authorization, action: Box<Action> },
+    Overlay { lease_id: Option<String>, phase: Phase, text: Option<String> },
+    EmergencyStopState { stop: Option<bool> },
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "mode", rename_all = "snake_case", rename_all_fields = "camelCase", deny_unknown_fields)]
+enum Authorization { DirectSafe, Approved { approval_id: String, action_digest: String } }
+
+#[derive(Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+struct Display { display_id: u32, is_primary: bool, logical_bounds: Bounds, pixel_width: u32, pixel_height: u32 }
+struct Frame { display: Display, image: [u32; 2], witness: String, captured_at: Instant }
+struct Lease { id: String, expires: Instant }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stop { Escape, Overlay, Requested, Human, Monitor }
+impl Stop {
+    fn name(self) -> &'static str {
+        match self { Self::Escape => "escape", Self::Overlay => "overlay_stop", Self::Requested => "requested",
+            Self::Human => "human_takeover", Self::Monitor => "input_monitor_lost" }
+    }
+    fn emergency(self) -> bool { !matches!(self, Self::Human | Self::Monitor) }
+}
+
+#[derive(Default)]
+struct State {
+    lease: Option<Lease>,
+    stop: Option<Stop>,
+    tap: bool,
+    overlay: Overlay,
+    listening: bool,
+    frames: HashMap<String, Frame>,
+    consumed: HashSet<String>,
+    serial: u64,
+    active: Option<(u64, Instant)>,
+}
+
+static STATE: Mutex<Option<State>> = Mutex::new(None);
+static ON_EMERGENCY: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
+
+pub(crate) fn on_emergency(callback: impl Fn() + Send + Sync + 'static) {
+    let _ = ON_EMERGENCY.set(Box::new(callback));
+}
+fn with_state<T>(f: impl FnOnce(&mut State) -> Result<T>) -> Result<T> {
+    let mut value = STATE.lock().map_err(|_| "witness_unavailable")?;
+    f(value.get_or_insert_with(State::default))
+}
+
+impl State {
+    fn sync_tap(&mut self) {
+        let wanted = self.lease.is_some() || self.listening;
+        if self.tap != wanted {
+            let seed = crate::macos_witness::sample_idle().and_then(|idle| i64::try_from(idle).ok()).unwrap_or(-1);
+            unsafe { pios_host_tap(wanted, seed); }
+            self.tap = wanted;
+        }
+    }
+    fn expire(&mut self, now: Instant) {
+        if self.lease.as_ref().is_some_and(|lease| now >= lease.expires) {
+            self.lease = None;
+            self.sync_tap();
+        }
+    }
+    fn interrupt(&mut self, stop: Stop) -> bool {
+        if self.stop.is_some_and(Stop::emergency) { return false; }
+        if stop == Stop::Human && self.lease.is_none() { return false; }
+        self.lease = None;
+        self.frames.clear();
+        self.stop = Some(stop);
+        if stop.emergency() || stop == Stop::Monitor { self.listening = false; }
+        self.overlay.stop();
+        self.sync_tap();
+        stop.emergency()
+    }
+    fn acquire(&mut self, owner: &str, ttl: u64, now: Instant) -> Result<Value> {
+        if !policy::token(owner) || !(1..=MAX_TTL).contains(&ttl) { return Err("bad_request"); }
+        self.expire(now);
+        if self.stop.is_some_and(Stop::emergency) { return Err("emergency_stopped"); }
+        if self.lease.is_some() || self.active.is_some() { return Err("lease_busy"); }
+        let id = random_id()?;
+        self.lease = Some(Lease { id: id.clone(), expires: now + Duration::from_millis(ttl) });
+        self.stop = None;
+        self.sync_tap();
+        Ok(json!({"ok":true,"leaseId":id,"ownerId":owner,"ttlMs":ttl}))
+    }
+    fn lease(&mut self, id: &str, now: Instant) -> Result<&Lease> {
+        self.expire(now);
+        match self.stop {
+            Some(stop) if stop.emergency() => return Err("emergency_stopped"),
+            Some(Stop::Human) => return Err("human_takeover"),
+            Some(Stop::Monitor) => return Err("human_input_monitor_unavailable"),
+            _ => (),
+        }
+        self.lease.as_ref().filter(|lease| lease.id == id).ok_or("lease_expired")
+    }
+    fn authorize(&mut self, action: &Action, generation: &str, auth: &Authorization) -> Result<bool> {
+        let Authorization::Approved { approval_id, action_digest } = auth else { return Ok(false); };
+        if !policy::token(approval_id) { return Err("invalid_approval"); }
+        if self.consumed.contains(approval_id) { return Err("approval_replayed"); }
+        if action.action_digest(generation) != *action_digest { return Err("approval_digest_mismatch"); }
+        if self.consumed.len() == MAX_APPROVALS { return Err("approval_capacity"); }
+        self.consumed.insert(approval_id.clone());
+        Ok(true)
+    }
+}
+
+fn random_id() -> Result<String> {
+    let mut bytes = [0u8; 24];
+    SystemRandom::new().fill(&mut bytes).map_err(|_| "witness_unavailable")?;
+    Ok(hex::encode(bytes))
+}
+
+pub(crate) fn idle() -> Option<u64> { u64::try_from(unsafe { pios_host_idle() }).ok() }
+pub(crate) fn expire() { let _ = with_state(|state| { state.expire(Instant::now()); Ok(()) }); }
+pub(crate) fn reset_bridge() {
+    let _ = with_state(|state| {
+        state.lease = None;
+        state.listening = false;
+        state.frames.clear();
+        state.overlay.update(Phase::Hidden, "", false);
+        state.sync_tap();
+        Ok(())
+    });
+}
+
+pub(crate) fn reset_emergency() -> Result<()> {
+    with_state(|state| {
+        if state.active.is_some() { return Err("lease_busy"); }
+        state.stop = None;
+        Ok(())
+    })
+}
+
+#[no_mangle]
+extern "C" fn pios_host_stop(source: i32) {
+    let stop = match source { 0 => Stop::Human, 1 => Stop::Escape, 2 => Stop::Overlay, _ => Stop::Monitor };
+    interrupt(stop);
+}
+
+fn interrupt(stop: Stop) {
+    if with_state(|state| Ok(state.interrupt(stop))).unwrap_or(false) {
+        if let Some(notify) = ON_EMERGENCY.get() { notify(); }
+    }
+}
+
+#[no_mangle]
+extern "C" fn pios_host_action_check(operation: u64) -> i32 {
+    with_state(|state| {
+        let now = Instant::now();
+        state.expire(now);
+        Ok(match state.stop {
+            Some(stop) if stop.emergency() => 2,
+            Some(Stop::Human) => 3,
+            _ if state.lease.is_some() && state.active.is_some_and(|(id, end)| id == operation && now < end) => 0,
+            _ => 1,
+        })
+    }).unwrap_or(1)
+}
+
+unsafe fn string<'a>(ptr: *const c_char) -> Option<&'a str> {
+    if ptr.is_null() { None } else { unsafe { CStr::from_ptr(ptr).to_str().ok() } }
+}
+
+#[no_mangle]
+extern "C" fn pios_host_sensitive(app: *const c_char, title: *const c_char) -> bool {
+    match unsafe { (string(app), string(title)) } { (Some(a), Some(t)) => is_sensitive(a, t), _ => true }
+}
+
+#[no_mangle]
+extern "C" fn pios_host_multiline_allowed(role: *const c_char, settable: bool, bundle: *const c_char, approved: bool) -> bool {
+    match unsafe { (string(role), string(bundle)) } {
+        (Some(r), Some(b)) => policy::multiline_allowed(r, settable, b, approved), _ => false,
+    }
+}
+
+#[no_mangle]
+extern "C" fn pios_host_capture_exception(sensitive: bool, overlay: bool, owner: u32, included: bool) -> i32 {
+    policy::window_exception(sensitive, overlay, (owner != 0).then_some(owner), included).map(i32::from).unwrap_or(-1)
+}
+
+fn native(command: i32, request: &Value, budget: u64) -> Result<Value> {
+    let json = serde_json::to_vec(request).map_err(|_| "bad_request")?;
+    let ptr = unsafe { pios_host_call(command, json.as_ptr(), json.len(), budget) };
+    if ptr.is_null() { return Err("native_unavailable"); }
+    let result = serde_json::from_slice(unsafe { CStr::from_ptr(ptr) }.to_bytes());
+    unsafe { free(ptr.cast()); }
+    result.map_err(|_| "native_unavailable")
+}
+
+fn displays() -> Result<Vec<Display>> {
+    let reply = native(0, &Value::Null, 0)?;
+    serde_json::from_value(reply["displays"].clone()).map_err(|_| "display_unavailable")
+}
+
+fn witness(capture: bool) -> Result<HostWitnessSnapshot> {
+    let snapshot = crate::macos_witness::probe_native(if capture { 0 } else { 350 }, true);
+    for (reason, code) in [
+        (Reason::ScreenLocked, "screen_locked"), (Reason::SecureInput, "secure_input_active"),
+        (Reason::SensitiveWindow, "blocked_target_window"), (Reason::FocusChanged, "focus_changed"),
+        (Reason::HumanTakeover, "human_takeover"),
+    ] {
+        if snapshot.blocked_reasons.contains(&reason) { return Err(code); }
+    }
+    if !snapshot.blocked_reasons.is_empty() || snapshot.locked || snapshot.secure_input || snapshot.sensitive || snapshot.focus_generation.is_empty() {
+        return Err("witness_unavailable");
+    }
+    if !capture && snapshot.human_input_active { return Err("human_takeover"); }
+    Ok(snapshot)
+}
+
+fn millis(end: Instant) -> Result<u64> {
+    let n = end.saturating_duration_since(Instant::now()).as_millis() as u64;
+    if n < 100 { Err("deadline_exceeded") } else { Ok(n) }
+}
+
+fn capture(display: Option<u32>, edge: Option<u32>, quality: Option<f64>, end: Instant) -> Result<Value> {
+    let edge = edge.unwrap_or(1280);
+    let quality = quality.unwrap_or(0.75);
+    if !(320..=1920).contains(&edge) || !(0.1..=0.95).contains(&quality) { return Err("bad_request"); }
+    if !crate::macos_perms::probe_permissions().screen_recording { return Err("screen_recording_permission_missing"); }
+    let snap = witness(true)?;
+    let before = displays()?.into_iter().find(|d| display.map_or(d.is_primary, |id| id == d.display_id)).ok_or("display_unavailable")?;
+    let budget = millis(end)?.checked_sub(850).filter(|ms| *ms > 100).ok_or("deadline_exceeded")?;
+    let mut reply = native(1, &json!({"displayId":before.display_id,"maxEdge":edge,"quality":quality}), budget)?;
+    if reply["ok"] != true { return Ok(reply); }
+    let after = witness(true)?;
+    if snap.focus_generation != after.focus_generation || !displays()?.contains(&before) { return Err("focus_changed"); }
+    let width = reply["width"].as_u64().and_then(|x| u32::try_from(x).ok()).filter(|w| (1..=edge).contains(w)).ok_or("capture_failed")?;
+    let height = reply["height"].as_u64().and_then(|x| u32::try_from(x).ok()).filter(|h| (1..=edge).contains(h)).ok_or("capture_failed")?;
+    let id = random_id()?;
+    reply["displayId"] = json!(before.display_id);
+    reply["focusGeneration"] = json!(snap.focus_generation);
+    reply["captureGeneration"] = json!(id);
+    reply["logicalBounds"] = json!(before.logical_bounds);
+    with_state(|state| {
+        let now = Instant::now();
+        state.frames.retain(|_, frame| now.duration_since(frame.captured_at) < Duration::from_secs(60));
+        if state.frames.len() >= 32 {
+            if let Some(oldest) = state.frames.iter().min_by_key(|(_, f)| f.captured_at).map(|(id, _)| id.clone()) { state.frames.remove(&oldest); }
+        }
+        state.frames.insert(id, Frame { display: before, image: [width, height], witness: snap.focus_generation, captured_at: now });
+        Ok(reply)
+    })
+}
+
+fn action(lease: &str, expected: &str, authorization: Authorization, mut action: Action, end: Instant) -> Result<Value> {
+    if !policy::token(expected) { return Err("invalid_action"); }
+    action.normalize()?;
+    let approved = matches!(authorization, Authorization::Approved { .. });
+    if action.kind == Kind::Hotkey { policy::hotkey_policy(&action.keys, approved)?; }
+    with_state(|state| state.lease(lease, Instant::now()).map(|_| ()))?;
+    let permissions = crate::macos_perms::probe_permissions();
+    if !permissions.accessibility { return Err("accessibility_permission_missing"); }
+    if idle().is_none() { return Err("human_input_monitor_unavailable"); }
+    let snap = witness(false)?;
+    let pid = snap.frontmost_pid.ok_or("witness_unavailable")?;
+    let current_displays = if action.x.is_some() { displays()? } else { Vec::new() };
+    let (op, approved) = with_state(|state| {
+        let now = Instant::now();
+        let lease_end = state.lease(lease, now)?.expires;
+        let ending = end.min(lease_end);
+        millis(ending)?;
+        if state.active.is_some() { return Err("lease_busy"); }
+        let mapped = if action.coord_space == Space::Image {
+            let frame = state.frames.get(expected).filter(|f| now.duration_since(f.captured_at) < Duration::from_secs(60)
+                && f.witness == snap.focus_generation && Some(f.display.display_id) == action.display_id && current_displays.contains(&f.display)).ok_or("focus_changed")?;
+            let map = |x, y| policy::map_point(frame.display.logical_bounds, frame.image, [x, y], Space::Logical).ok_or("invalid_action");
+            let first = map(action.x.ok_or("invalid_action")?, action.y.ok_or("invalid_action")?)?;
+            let last = action.to_x.zip(action.to_y).map(|(x, y)| map(x, y)).transpose()?;
+            Some((first, last))
+        } else {
+            if expected != snap.focus_generation { return Err("focus_changed"); }
+            let contains = |x, y| current_displays.iter().any(|d| {
+                let b = d.logical_bounds;
+                action.display_id.is_none_or(|id| d.display_id == id) && x >= b.x && x < b.x + b.width && y >= b.y && y < b.y + b.height
+            });
+            if action.x.zip(action.y).is_some_and(|(x, y)| !contains(x, y)) || action.to_x.zip(action.to_y).is_some_and(|(x, y)| !contains(x, y)) { return Err("display_unavailable"); }
+            None
+        };
+        let approved = state.authorize(&action, expected, &authorization)?;
+        if let Some(([x, y], last)) = mapped {
+            action.x = Some(x); action.y = Some(y);
+            if let Some([x, y]) = last { action.to_x = Some(x); action.to_y = Some(y); }
+        }
+        state.serial = state.serial.checked_add(1).ok_or("witness_unavailable")?;
+        state.active = Some((state.serial, ending));
+        Ok((state.serial, approved))
+    })?;
+    let reply = (|| {
+        let current = witness(false)?;
+        if snap.focus_generation != current.focus_generation { return Err("focus_changed"); }
+        native(2, &json!({"action":action,"pid":pid,"operation":op,"approved":approved}), millis(end)?)
+    })();
+    with_state(|state| { state.active = None; Ok(()) })?;
+    reply
+}
+
+pub(crate) fn dispatch(bytes: &[u8], end: Instant) -> Value {
+    let result = (|| {
+        let request = serde_json::from_slice(bytes).map_err(|_| "bad_request")?;
+        millis(end)?;
+        match request {
+            Request::Displays => native(0, &Value::Null, 0),
+            Request::Capture { display_id, max_edge, quality } => capture(display_id, max_edge, quality, end),
+            Request::Action { lease_id, expected_generation, authorization, action: input } => action(&lease_id, &expected_generation, authorization, *input, end),
+            Request::EmergencyStopState { stop } => {
+                if stop == Some(false) { return Err("requires_local_resume"); }
+                if stop == Some(true) { interrupt(Stop::Requested); }
+                with_state(|state| Ok(json!({"ok":true,"emergencyStop":state.stop.is_some_and(Stop::emergency),
+                    "humanTakeover":state.stop == Some(Stop::Human),"reason":state.stop.map(Stop::name),"humanIdleMs":idle()})))
+            }
+            other => with_state(|state| {
+                let now = Instant::now();
+                state.expire(now);
+                match other {
+                    Request::LeaseAcquire { owner_id, ttl_ms } => state.acquire(&owner_id, ttl_ms, now),
+                    Request::LeaseRelease { lease_id } => {
+                        if state.lease.as_ref().is_none_or(|l| l.id != lease_id) { return Err("lease_expired"); }
+                        state.lease = None;
+                        state.sync_tap();
+                        Ok(json!({"ok":true}))
+                    }
+                    Request::Overlay { lease_id, phase, text } => {
+                        if matches!(phase, Phase::Looking | Phase::Acting) { state.lease(lease_id.as_deref().ok_or("lease_expired")?, now)?; }
+                        state.listening = phase != Phase::Hidden;
+                        state.sync_tap();
+                        state.overlay.update(phase, text.as_deref().unwrap_or(""), state.stop.is_some());
+                        Ok(json!({"ok":true}))
+                    }
+                    _ => Err("bad_request"),
+                }
+            }),
+        }
+    })();
+    result.unwrap_or_else(|code| json!({"ok":false,"code":code}))
+}

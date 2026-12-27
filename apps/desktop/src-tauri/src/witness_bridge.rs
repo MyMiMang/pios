@@ -8,12 +8,16 @@ use std::{
     collections::HashMap,
     io::{self, Read, Write},
     net::{Ipv4Addr, TcpListener, TcpStream},
-    sync::{atomic::{AtomicBool, Ordering}, Arc},
+    sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex},
     thread::{self, JoinHandle},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 const PATH: &str = "/v1/host-witness";
+const NATIVE_PATH: &str = "/v1/host-native";
+const NATIVE_BODY: usize = 262_144;
+const NATIVE_RESPONSE: usize = 2_097_152;
+const NATIVE_BUDGET: Duration = Duration::from_millis(5000);
 const HEAD_LIMIT: usize = 8192;
 const BODY_LIMIT: usize = 1024;
 const RESPONSE_LIMIT: usize = 32768;
@@ -39,7 +43,7 @@ impl WitnessBridge {
     }
 
     fn with_probe(auth: WitnessAuth, deadline: Instant,
-        probe: impl Fn(u64) -> HostWitnessSnapshot + Send + 'static,
+        probe: impl Fn(u64) -> HostWitnessSnapshot + Send + Sync + 'static,
     ) -> WireResult<Self> {
         let forbidden = forbidden_ports()?;
         for _ in 0..8 {
@@ -52,12 +56,22 @@ impl WitnessBridge {
             let stop = Arc::new(AtomicBool::new(false));
             let quitting = Arc::clone(&stop);
             let worker = thread::Builder::new().name("pios-host-witness".into()).spawn(move || {
-                let mut replay = Replay::default();
+                let replay = Arc::new(Mutex::new(Replay::default()));
+                let auth = Arc::new(auth);
+                let probe = Arc::new(probe);
+                let mut jobs: Vec<JoinHandle<()>> = Vec::new();
                 while !quitting.load(Ordering::Acquire) {
+                    jobs.retain(|job| !job.is_finished());
+                    #[cfg(target_os = "macos")]
+                    crate::host_native::expire();
                     match listener.accept() {
-                        Ok((stream, _)) if stream.set_nonblocking(true).is_ok() => {
-                            let io = RequestIo { deadline: Instant::now() + IO_BUDGET, stop: &quitting };
-                            serve(stream, &io, &auth, &host, port, &mut replay, &probe);
+                        Ok((stream, _)) if jobs.len() < 8 && stream.set_nonblocking(true).is_ok() => {
+                            let (stop, replay, auth, probe, host) = (quitting.clone(), replay.clone(), auth.clone(), probe.clone(), host.clone());
+                            let accepted = Instant::now();
+                            if let Ok(job) = thread::Builder::new().name("pios-host-request".into()).spawn(move || {
+                                let io = RequestIo { deadline: accepted + IO_BUDGET, stop: &stop };
+                                serve(stream, io, &auth, &host, port, &replay, &*probe);
+                            }) { jobs.push(job); }
                         }
                         Ok(_) => (),
                         Err(err) if err.kind() == io::ErrorKind::WouldBlock => thread::park_timeout(POLL),
@@ -65,6 +79,9 @@ impl WitnessBridge {
                         Err(_) => break,
                     }
                 }
+                #[cfg(target_os = "macos")]
+                crate::host_native::reset_bridge();
+                for job in jobs { let _ = job.join(); }
             }).map_err(|_| "unavailable")?;
             return Ok(Self { port, stop, worker: Some(worker) });
         }
@@ -147,9 +164,13 @@ fn threshold(body: &[u8]) -> WireResult<u64> {
     Ok(value)
 }
 
-fn parse_headers(head: &[u8]) -> WireResult<HashMap<String, &str>> {
+fn parse_headers(head: &[u8]) -> WireResult<(&'static str, HashMap<String, &str>)> {
     let mut lines = std::str::from_utf8(head).map_err(|_| BAD)?.split("\r\n");
-    if lines.next() != Some("POST /v1/host-witness HTTP/1.1") { return Err(MISSING); }
+    let path = match lines.next() {
+        Some("POST /v1/host-witness HTTP/1.1") => PATH,
+        Some("POST /v1/host-native HTTP/1.1") => NATIVE_PATH,
+        _ => return Err(MISSING),
+    };
     let mut fields = HashMap::new();
     for line in lines {
         let (name, value) = line.split_once(':').ok_or(BAD)?;
@@ -159,7 +180,7 @@ fn parse_headers(head: &[u8]) -> WireResult<HashMap<String, &str>> {
         if matches!(key.as_str(), "origin" | "transfer-encoding" | "content-encoding" | "expect")
             || fields.insert(key, value.trim_matches([' ', '\t'])).is_some() { return Err(BAD); }
     }
-    Ok(fields)
+    Ok((path, fields))
 }
 
 fn decimal(value: Option<&&str>) -> WireResult<u64> {
@@ -169,18 +190,18 @@ fn decimal(value: Option<&&str>) -> WireResult<u64> {
     text.parse().map_err(|_| BAD)
 }
 
-fn frame(auth: &WitnessAuth, port: u16, nonce: &str, stamp: &str, response: bool, body: &[u8]) -> String {
+fn frame(auth: &WitnessAuth, port: u16, path: &str, nonce: &str, stamp: &str, response: bool, body: &[u8]) -> String {
     let (side, status) = if response { ("response", "200\n") } else { ("request", "") };
     let prefix = auth.frame_prefix(side, port);
     let hash = hex::encode(digest::digest(&digest::SHA256, body).as_ref());
-    format!("{prefix}\n{PATH}\n{nonce}\n{stamp}\n{status}{hash}")
+    format!("{prefix}\n{path}\n{nonce}\n{stamp}\n{status}{hash}")
 }
 
-fn serve(mut stream: TcpStream, io: &RequestIo<'_>, auth: &WitnessAuth, host: &str, port: u16,
-    replay: &mut Replay, probe: &impl Fn(u64) -> HostWitnessSnapshot,
+fn serve(mut stream: TcpStream, mut io: RequestIo<'_>, auth: &WitnessAuth, host: &str, port: u16,
+    replay: &Mutex<Replay>, probe: &impl Fn(u64) -> HostWitnessSnapshot,
 ) {
     let answer = (|| {
-        let mut message = [0; HEAD_LIMIT + BODY_LIMIT];
+        let mut message = [0; HEAD_LIMIT];
         let mut length = 0_usize;
         let end = loop {
             let start = length.saturating_sub(3);
@@ -191,16 +212,20 @@ fn serve(mut stream: TcpStream, io: &RequestIo<'_>, auth: &WitnessAuth, host: &s
                 break start + i + 4;
             }
         };
-        let (head, body) = message.split_at_mut(end);
-        let headers = parse_headers(&head[..end - 4])?;
+        let (path, headers) = parse_headers(&message[..end - 4])?;
+        let native = path == NATIVE_PATH;
+        if native { io.deadline += NATIVE_BUDGET - IO_BUDGET; }
         if headers.get("host") != Some(&host) || headers.get("content-type") != Some(&"application/json") {
             return Err(BAD);
         }
         let size = decimal(headers.get("content-length"))?;
-        if size == 0 || size > BODY_LIMIT as u64 { return Err(BAD); }
+        let limit = if native { NATIVE_BODY } else { BODY_LIMIT };
+        if size == 0 || size > limit as u64 { return Err(BAD); }
         let size = size as usize;
         let mut read = length - end;
         if read > size { return Err(BAD); }
+        let mut body = message[end..length].to_vec();
+        body.resize(size, 0);
         while read < size {
             let n = io.poll(|| stream.read(&mut body[read..size]))?;
             if n == 0 { return Err(BAD); }
@@ -212,24 +237,30 @@ fn serve(mut stream: TcpStream, io: &RequestIo<'_>, auth: &WitnessAuth, host: &s
         if stamp > 9_007_199_254_740_991 { return Err(BAD); }
         let stamp_text = headers["x-pios-time"];
         let mac = headers.get("authorization").and_then(|v| v.strip_prefix("Pios-HMAC ")).ok_or(DENIED)?;
-        let request = frame(auth, port, nonce, stamp_text, false, &body[..size]);
+        let request = frame(auth, port, path, nonce, stamp_text, false, &body);
         if !auth.accept(&request, &bytes(mac).map_err(|_| DENIED)?) { return Err(DENIED); }
-        let threshold = threshold(&body[..size])?;
-        replay.admit(nonce_bytes, stamp, now_ms()?)?;
+        let witness_threshold = if native { None } else { Some(threshold(&body)?) };
+        replay.lock().map_err(|_| DENIED)?.admit(nonce_bytes, stamp, now_ms()?)?;
         io.check()?;
         // Skip abandoned sockets, and reject extra bytes already pending on the single-request connection.
         match stream.peek(&mut [0; 1]) {
             Err(err) if err.kind() == io::ErrorKind::WouldBlock => (),
             _ => return Err(BAD),
         }
-        let sample = probe(threshold);
-        io.check()?; // Late native results are never issued as evidence.
+        let output = match witness_threshold {
+            Some(threshold) => serde_json::to_vec(&probe(threshold)),
+            #[cfg(target_os = "macos")]
+            None => serde_json::to_vec(&crate::host_native::dispatch(&body, io.deadline)),
+            #[cfg(not(target_os = "macos"))]
+            None => serde_json::to_vec(&serde_json::json!({"ok":false,"code":"unsupported_platform"})),
+        }.map_err(|_| DENIED)?;
+        io.check()?;
+        let mut replay = replay.lock().map_err(|_| DENIED)?;
         let now = now_ms()?;
         replay.observe(now)?;
         if now.abs_diff(stamp) > WINDOW_MS { return Err(DENIED); }
-        let output = serde_json::to_vec(&sample).map_err(|_| DENIED)?;
-        if output.len() > RESPONSE_LIMIT { return Err(DENIED); }
-        let proof = auth.sign(&frame(auth, port, nonce, stamp_text, true, &output));
+        if output.len() > if native { NATIVE_RESPONSE } else { RESPONSE_LIMIT } { return Err(DENIED); }
+        let proof = auth.sign(&frame(auth, port, path, nonce, stamp_text, true, &output));
         Ok((proof, output))
     })();
     match answer {
@@ -276,7 +307,7 @@ mod tests {
         s
     }
 
-    fn bridge(probe: impl Fn(u64) -> HostWitnessSnapshot + Send + 'static) -> WitnessBridge {
+    fn bridge(probe: impl Fn(u64) -> HostWitnessSnapshot + Send + Sync + 'static) -> WitnessBridge {
         WitnessBridge::with_probe(WitnessAuth::fixture(), Instant::now() + IO_BUDGET, probe).unwrap()
     }
 
@@ -286,9 +317,13 @@ mod tests {
     }
 
     fn request(port: u16, body: &str, nonce: u8, stamp: u64, key: u8) -> String {
+        request_for(PATH, port, body, nonce, stamp, key)
+    }
+
+    fn request_for(path: &str, port: u16, body: &str, nonce: u8, stamp: u64, key: u8) -> String {
         let nonce = hex::encode([nonce; 32]);
-        let text = frame(&WitnessAuth::fixture(), port, &nonce, &stamp.to_string(), false, body.as_bytes());
-        format!("POST {PATH} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nAuthorization: Pios-HMAC {}\r\nX-Pios-Challenge: {nonce}\r\nX-Pios-Time: {stamp}\r\n\r\n{body}", body.len(), signed(&text, key))
+        let text = frame(&WitnessAuth::fixture(), port, path, &nonce, &stamp.to_string(), false, body.as_bytes());
+        format!("POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nAuthorization: Pios-HMAC {}\r\nX-Pios-Challenge: {nonce}\r\nX-Pios-Time: {stamp}\r\n\r\n{body}", body.len(), signed(&text, key))
     }
 
     fn connect(port: u16) -> TcpStream {
@@ -321,8 +356,8 @@ mod tests {
         let auth = WitnessAuth::fixture();
         let nonce = "a5".repeat(32);
         let stamp = STAMP.to_string();
-        let req = frame(&auth, 41234, &nonce, &stamp, false, BODY.as_bytes());
-        let res = frame(&auth, 41234, &nonce, &stamp, true, OUT.as_bytes());
+        let req = frame(&auth, 41234, PATH, &nonce, &stamp, false, BODY.as_bytes());
+        let res = frame(&auth, 41234, PATH, &nonce, &stamp, true, OUT.as_bytes());
         let mac = bytes("af0ef42f19b99092177f70d56c8c54337e3302abf125181a244d04ce4c92873f").unwrap();
         assert!(auth.accept(&req, &mac));
         assert_eq!(auth.sign(&res), "4f1b09332d4e3a963a707534f7c8457e9a09d7652f332edfcb281916992bedbb");
@@ -341,7 +376,7 @@ mod tests {
         assert!(head.starts_with("HTTP/1.1 200 OK\r\n"));
         assert_eq!(body, OUT);
         assert_eq!(serde_json::from_str::<Value>(body).unwrap()["frontmostPid"], 42);
-        let text = frame(&WitnessAuth::fixture(), port, &"01".repeat(32), &stamp.to_string(), true, body.as_bytes());
+        let text = frame(&WitnessAuth::fixture(), port, PATH, &"01".repeat(32), &stamp.to_string(), true, body.as_bytes());
         assert!(head.lines().any(|line| line == format!("X-Pios-Proof: {}", signed(&text, 0x22))));
         rejected(port, &wire, DENIED);
         rejected(port, &request(port, BODY, 1, stamp + 1, 0x11), DENIED);
@@ -350,6 +385,28 @@ mod tests {
         rejected(port, &request(port, BODY, 4, stamp - WINDOW_MS - 1, 0x11), DENIED);
         rejected(port, &request(port, BODY, 5, stamp + WINDOW_MS + 10_000, 0x11), DENIED);
         assert_eq!(threshold.load(Ordering::Relaxed), MIN_THRESHOLD);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn native_displays_use_signed_path_and_shared_nonce_store() {
+        let bridge = bridge(sample);
+        let port = bridge.port();
+        let stamp = now_ms().unwrap();
+        let wire = request_for(NATIVE_PATH, port, r#"{"op":"displays"}"#, 6, stamp, 0x11);
+        rejected(port, &wire.replace(NATIVE_PATH, PATH), DENIED);
+        let reply = exchange(port, &wire);
+        let (head, body) = reply.split_once("\r\n\r\n").unwrap();
+        assert!(head.starts_with("HTTP/1.1 200 OK\r\n"));
+        let data: Value = serde_json::from_str(body).unwrap();
+        assert_eq!(data["ok"], true);
+        assert!(!data["displays"].as_array().unwrap().is_empty());
+        let text = frame(&WitnessAuth::fixture(), port, NATIVE_PATH, &"06".repeat(32), &stamp.to_string(), true, body.as_bytes());
+        assert!(head.lines().any(|line| line == format!("X-Pios-Proof: {}", signed(&text, 0x22))));
+        rejected(port, &wire, DENIED);
+        rejected(port, &request(port, BODY, 6, stamp, 0x11), DENIED);
+        let too_large = wire.replace("Content-Length: 17", "Content-Length: 262145");
+        rejected(port, &too_large, BAD);
     }
 
     #[test]

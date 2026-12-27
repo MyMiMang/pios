@@ -1,5 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(target_os = "macos")]
+mod host_native;
+#[cfg(target_os = "macos")]
+mod host_native_policy;
+#[cfg(target_os = "macos")]
+mod host_overlay;
 mod host_witness;
 mod macos_perms;
 #[cfg(any(target_os = "macos", test))]
@@ -45,6 +51,8 @@ async fn company_command(app: tauri::AppHandle, window: tauri::WebviewWindow, co
     let ticket = if voice {
         let ticket = app.state::<Session>().voice_ingress(window.label(), &command)?;
         if ticket.is_some() && !window.is_focused().unwrap_or(false) { return Err("invalid_scope"); }
+        #[cfg(target_os = "macos")]
+        if ticket.is_some() { host_native::reset_emergency()?; }
         ticket
     } else { None };
     // Never hold the lifecycle mutex while waiting for model/sidecar I/O.
@@ -134,9 +142,21 @@ async fn save_base64_file(window: tauri::WebviewWindow, default_name: String, ba
 fn main() {
     tauri::Builder::default()
         .manage(Session::default())
+        .setup(|app| {
+            #[cfg(target_os = "macos")]
+            {
+                let handle = app.handle().clone();
+                host_native::on_emergency(move || {
+                    let handle = handle.clone();
+                    tauri::async_runtime::spawn_blocking(move || handle.state::<Session>().invalidate_voice_window());
+                });
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = app;
+            Ok(())
+        })
         .on_window_event(|window, event| {
-            if window.label() == "main" && matches!(event, tauri::WindowEvent::Focused(false)
-                | tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed) {
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed) {
                 window.state::<Session>().invalidate_voice_window();
             }
         })
