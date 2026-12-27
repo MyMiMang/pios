@@ -474,8 +474,16 @@ export function createVoiceService(writer: Writer, runtime: Runtime, deps: Voice
       throw new CompanyError("bad_request", "Invalid audio base64");
     }
     const cfg = loadConfig();
-    if (!cfg.enabled || cfg.sttMode !== "openai_compat") {
-      const detail = cfg.enabled ? "语音识别未开启，请在语音设置中开启并配置识别服务。" : "语音总开关未开启，请先在语音设置中开启。";
+    if (!cfg.enabled) {
+      const detail = "语音总开关未开启，请先在语音设置中开启。";
+      throw new CompanyError("conflict", detail, { userDetail: detail });
+    }
+    if (cfg.sttMode === "local_streaming") {
+      const detail = "当前已设为本地流式识别，不走云端转写接口；请直接使用本机流式语音或在语音设置中改回自定义接口。";
+      throw new CompanyError("conflict", detail, { userDetail: detail });
+    }
+    if (cfg.sttMode !== "openai_compat") {
+      const detail = "语音识别未开启，请在语音设置中开启并配置识别服务。";
       throw new CompanyError("conflict", detail, { userDetail: detail });
     }
 
