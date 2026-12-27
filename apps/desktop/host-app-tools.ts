@@ -4,6 +4,7 @@ import { HostGuardrailError } from "../../packages/tools/src/host-guardrail.ts";
 import type { HostActionGuard, HostActionSink, HostApproval } from "./host-witness-bridge.ts";
 import type { Obj, RunContext, ToolDefinition, ToolReply } from "../../packages/runtime/src/index.ts";
 import { protectedText } from "../../packages/tools/src/host-cua.ts";
+import { classifyHostRisk } from "./host-risk-policy.ts";
 import type { HostTool } from "./tool-definitions.ts";
 
 export const hostAppDefinition: ToolDefinition = {
@@ -27,6 +28,15 @@ export function hostErrorGuide(reason: string): Readonly<Record<string, string>>
     case "focus_changed": return { hint: "前台窗口已变化，本次操作没有继续；请核对目标窗口。" };
     case "lease_busy": return { hint: "另一项操作正在使用本机控制，派司没有并行执行。" };
     case "witness_unavailable": return { hint: "暂时无法核实本机窗口是否安全，派司已停止操作。" };
+    case "emergency_stopped": return { hint: "已触发急停，派司已立即停止本机操控。" };
+    case "blocked_hotkey": return { hint: "该快捷键属于系统高危快捷键，已被安全策略硬拦截。" };
+    case "capture_blocked_sensitive": return { hint: "当前屏幕包含受保护或敏感窗口，派司已停止截屏观察。" };
+    case "capture_failed":
+    case "capture_unavailable": return { hint: "本机截屏失败，请检查屏幕录制权限与当前显示器后重试。" };
+    case "human_input_monitor_unavailable": return { hint: "无法监听真人键鼠让权信号，请检查辅助功能权限后重试。" };
+    case "approval_replayed":
+    case "approval_digest_mismatch": return { hint: "操作审批校验未通过，请重新确认后再执行。" };
+    case "sensitive_app": return { hint: "目标应用属于系统设置、钥匙串或敏感安全应用，派司不会打开或操作。" };
     case "permission_missing": return { permissionsGuide: hostPermissionsGuide };
   }
   if (reason === "accessibility_permission_missing") {
@@ -116,14 +126,25 @@ export async function invokeHostApp(args: Obj, signal: AbortSignal, enabled: () 
   return await approve() ? dispatch(signal) : deny("owner_denied");
 }
 
+export type HostAppAuthorize = (options?: Readonly<{ forceConfirm?: boolean }>) => Promise<HostApproval | false>;
+
 export async function guardedHostApp(args: Obj, run: Run, signal: AbortSignal, enabled: () => boolean,
   live: () => void, guard?: HostAppGuard,
-  approve?: () => Promise<HostApproval | false>, beforeDispatch?: () => void, check?: () => void, refresh?: Parameters<Awaited<ReturnType<HostActionGuard["prepare"]>>>[3]) {
+  approve?: HostAppAuthorize, beforeDispatch?: () => void, check?: () => void, refresh?: Parameters<Awaited<ReturnType<HostActionGuard["prepare"]>>>[3]) {
   return invokeHostApp(args, signal, enabled, async () => false, process.platform, macCommand, async dispatch => {
     if (!guard || !approve) throw new HostGuardrailError("witness_unavailable");
     const read = args.action === "list";
+    const isAppSwitch = args.action === "open" || args.action === "activate";
+    let forceConfirm = false;
+    if (isAppSwitch && typeof args.appName === "string") {
+      const risk = classifyHostRisk({
+        action: { kind: args.action === "activate" ? "activate_app" : "open_app", appNameOrBundleId: args.appName },
+      });
+      if (risk.tier === "hard_block") throw new HostGuardrailError("sensitive_window");
+      forceConfirm = risk.tier === "force_confirm";
+    }
     const execute = await guard.guard.prepare(run, signal, () => { live(); if (!enabled()) throw new HostGuardrailError("permission_missing"); }, read ? undefined : guard.onFrame);
-    const approval = read ? undefined : await approve();
+    const approval = read ? undefined : await approve({ forceConfirm });
     if (approval === false) return deny("owner_denied");
     return execute(approval, () => {
       if (!enabled()) throw new HostGuardrailError("permission_missing");
@@ -133,7 +154,7 @@ export async function guardedHostApp(args: Obj, run: Run, signal: AbortSignal, e
 }
 
 type SpecialistHostApp = HostTool & { [prepareSpecialistHostApp](ctx: RunContext, run: Run, args: Obj, live: () => void,
-  approve: () => Promise<HostApproval | false>, begin: () => void): Promise<ToolReply> };
+  approve: HostAppAuthorize, begin: () => void): Promise<ToolReply> };
 export function hasSpecialistHostAppGate(tool: HostTool): tool is SpecialistHostApp {
   return prepareSpecialistHostApp in tool && typeof tool[prepareSpecialistHostApp] === "function";
 }
@@ -141,7 +162,7 @@ export function hasSpecialistHostAppGate(tool: HostTool): tool is SpecialistHost
 export function createSpecialistHostAppTool(enabled: () => boolean, guard?: HostAppGuard): SpecialistHostApp {
   const tool = {
     [prepareSpecialistHostApp]: (ctx: RunContext, run: Run, args: Obj, live: () => void,
-      approve: () => Promise<HostApproval | false>, begin: () => void) =>
+      approve: HostAppAuthorize, begin: () => void) =>
       guardedHostApp(args, run, ctx.abortSignal, enabled, live, guard, approve, begin),
     name: hostAppDefinition.name,
     description: hostAppDefinition.description,

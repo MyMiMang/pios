@@ -9,12 +9,13 @@ import { executeGuardedHost, type GuardedHostContext } from "../apps/desktop/hos
 import { createHostActionGuard } from "../apps/desktop/host-witness-bridge.ts";
 import { createChatApprovals } from "../apps/desktop/chat-approvals.ts";
 import type { CompanyStore } from "../packages/company/src/index.ts";
-import { runFastRound, safeTarget } from "../apps/desktop/voice-mode-runner.ts";
+import { classifyFastAction, runFastRound, safeTarget } from "../apps/desktop/voice-mode-runner.ts";
 
 const signal = () => new AbortController().signal;
 const run = { id: randomUUID() as RunId, attempt: 1, target: { kind: "chat", messageId: randomUUID() } } as Run;
 const read = { name: "pi.host.screen", args: {} } as const;
 const click = { name: "pi.host.input", args: { kind: "click", display: "primary", x: 2, y: 4 } } as const;
+const submitKey = { name: "pi.host.input", args: { kind: "hotkey", keys: ["return"] } } as const;
 const focus: Focus = { locked: false, sensitive: false, secureInput: false, application: "Notes", title: "Work", generation: "focus",
   displays: [{ id: "primary", width: 512, height: 512, scale: 1 }] };
 function fixture() {
@@ -38,14 +39,30 @@ function fixture() {
   return { context, pending, dispatched, approvals, frames, count: () => count, change: (patch: Partial<HostWitnessSnapshot>) => { os = patch; } };
 }
 
-test("guarded fast dispatch requires a real full-access card and does not wait for the model EOF", async () => {
+test("guarded fast dispatch runs direct_safe immediately before EOF and still forces manual approval on high-risk actions", async () => {
+  // 1) direct_safe click runs smoothly before EOF without popping an approval card.
+  const safe = fixture(), safeEof = Promise.withResolvers<void>();
+  let safeStreamEnded = false;
+  const safeOp = runFastRound(async (_abort, feed) => {
+    feed(Buffer.from(JSON.stringify({ n: 1, op: "input", args: click.args }) + "\n"));
+    await safeEof.promise; safeStreamEnded = true; feed(Buffer.from('{"n":2,"op":"end"}\n'));
+  }, async (_action, abort) => {
+    assert.deepEqual(await executeGuardedHost(click, { ...safe.context, signal: abort, source: "fast", expectedGeneration: "focus" }), { value: { confirmed: true } });
+  }, signal());
+  await safe.dispatched.promise;
+  assert.equal(safeStreamEnded, false);
+  assert.deepEqual(safe.approvals.list(), []);
+  safeEof.resolve(); await safeOp;
+  assert.deepEqual(safe.frames, ["started", "ended"]);
+
+  // 2) force_confirm hotkey (return) still forces a real manual confirmation card even under full access, before EOF.
   const f = fixture(), eof = Promise.withResolvers<void>();
   let streamEnded = false;
   const operation = runFastRound(async (_abort, feed) => {
-    feed(Buffer.from(JSON.stringify({ n: 1, op: "input", args: click.args }) + "\n"));
+    feed(Buffer.from(JSON.stringify({ n: 1, op: "input", args: submitKey.args }) + "\n"));
     await eof.promise; streamEnded = true; feed(Buffer.from('{"n":2,"op":"end"}\n'));
   }, async (_action, abort) => {
-    assert.deepEqual(await executeGuardedHost(click, { ...f.context, signal: abort, source: "fast", expectedGeneration: "focus" }), { value: { confirmed: true } });
+    assert.deepEqual(await executeGuardedHost(submitKey, { ...f.context, signal: abort, source: "fast", expectedGeneration: "focus" }), { value: { confirmed: true } });
   }, signal());
   const id = await f.pending.promise;
   assert.equal(f.count(), 0); assert.equal(streamEnded, false); assert.deepEqual(f.frames, []);
@@ -76,10 +93,16 @@ test("shared executor refuses stale attempts, disabled host, missing approval ca
   assert.deepEqual(f.frames, []);
 });
 
-test("locking, secure input, sensitive window, human takeover and focus drift stop a fast write", async () => {
+test("locking, secure input, sensitive window, human takeover and focus drift stop both direct_safe and force_confirm writes", async () => {
+  for (const patch of [{ locked: true }, { secureInput: true }, { sensitive: true }, { humanInputActive: true }]) {
+    const f = fixture();
+    f.change(patch as Partial<HostWitnessSnapshot>);
+    assert.equal(((await executeGuardedHost(click, { ...f.context, source: "fast", expectedGeneration: "focus" })).value as { ok: boolean }).ok, false);
+    assert.equal(f.count(), 0); assert.deepEqual(f.frames, []);
+  }
   for (const patch of [{ locked: true }, { secureInput: true }, { sensitive: true }, { humanInputActive: true }, { frontmostWindowId: 11 }]) {
     const f = fixture();
-    const operation = executeGuardedHost(click, { ...f.context, source: "fast", expectedGeneration: "focus" });
+    const operation = executeGuardedHost(submitKey, { ...f.context, source: "fast", expectedGeneration: "focus" });
     const id = await f.pending.promise;
     f.change(patch as Partial<HostWitnessSnapshot>);
     f.approvals.respond(id, "approved");
@@ -88,14 +111,30 @@ test("locking, secure input, sensitive window, human takeover and focus drift st
   }
 });
 
-test("fast target requires positive editable/visible evidence; sensitive hits are never actionable", () => {
+test("fast risk classifier allows visual-only Electron screens and safe hotkeys while blocking sensitive targets and confirming high-risk ones", () => {
   const frame = { x: 0, y: 0, width: 20, height: 20 };
   const base = { application: "Notes", title: "Work", generation: "guarded", display: "primary" };
   const action = { n: 1, op: "input", args: click.args } as const;
   const element = { role: "AXButton", enabled: true, frame };
+  assert.equal(classifyFastAction(action, { ...base, elements: [{ ...element, label: "Expand outline" }] }).tier, "direct_safe");
   assert.equal(safeTarget(action, { ...base, elements: [{ ...element, label: "Expand outline" }] }), true);
-  for (const label of ["批准审批", "Login", "验证码", "Send", "API key", "权限授权"]) {
-    assert.equal(safeTarget(action, { ...base, elements: [{ ...element, label }] }), false);
+  // Visual-only Electron/Chrome screens with empty AX elements are actionable via coordinates.
+  assert.equal(classifyFastAction(action, { ...base, application: "Google Chrome", elements: [] }).tier, "direct_safe");
+  assert.equal(safeTarget(action, { ...base, application: "Google Chrome", elements: [] }), true);
+  // Safe hotkeys and multiline text in Notes are direct_safe.
+  assert.equal(classifyFastAction({ n: 1, op: "input", args: { kind: "hotkey", keys: ["cmd", "c"] } }, { ...base, elements: [] }).tier, "direct_safe");
+  assert.equal(classifyFastAction({ n: 1, op: "input", args: { kind: "type", text: "第一行\n第二行" } }, { ...base, elements: [] }).tier, "direct_safe");
+  // Payment/outbound/delete/return require force_confirm.
+  for (const label of ["Send", "确认付款", "删除"]) {
+    assert.equal(classifyFastAction(action, { ...base, elements: [{ ...element, label }] }).tier, "force_confirm", label);
   }
-  assert.equal(safeTarget(action, { ...base, elements: [] }), false);
+  assert.equal(classifyFastAction({ n: 1, op: "input", args: submitKey.args }, { ...base, elements: [] }).tier, "force_confirm");
+  // Passwords, secure fields, Keychain, System Settings, and cmd+q remain hard_block.
+  for (const label of ["密码", "验证码", "凭据", "Passkey"]) {
+    assert.equal(classifyFastAction(action, { ...base, elements: [{ ...element, label }] }).tier, "hard_block", label);
+    assert.equal(safeTarget(action, { ...base, elements: [{ ...element, label }] }), false, label);
+  }
+  assert.equal(classifyFastAction(action, { ...base, elements: [{ ...element, role: "AXSecureTextField", label: "Input" }] }).tier, "hard_block");
+  assert.equal(classifyFastAction(action, { ...base, application: "System Settings", elements: [] }).tier, "hard_block");
+  assert.equal(classifyFastAction({ n: 1, op: "input", args: { kind: "hotkey", keys: ["cmd", "q"] } }, { ...base, elements: [] }).tier, "hard_block");
 });

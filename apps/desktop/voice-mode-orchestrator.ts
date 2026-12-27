@@ -1,8 +1,11 @@
 import { CompanyError, type CompanyStore } from "../../packages/company/src/index.ts";
-import type { ChatRoutesView, ModelPick, ModelRef, VoiceModeReason } from "../../packages/contracts/src/index.ts";
+import type {
+  ChatRoutesView, HostNativeOverlayRequest, ModelPick, ModelRef, VoiceModeReason,
+} from "../../packages/contracts/src/index.ts";
 import { RuntimeError, type Runtime } from "../../packages/runtime/src/index.ts";
 import type { ChatToolsService } from "./chat-tools.ts";
 import { checkAttempt, createGateway, type ActiveAttempt } from "./gateway.ts";
+import type { NativeMacHostBackend } from "./host-native-backend.ts";
 import { parseProactiveChatIntent } from "./proactive-nlp.ts";
 import type { createStream } from "./stream.ts";
 import type { createVoiceMode } from "./voice-mode.ts";
@@ -58,9 +61,23 @@ function queryLedger(store: CompanyStore, target: Extract<DeterministicVoiceInte
   return summarize("未结束的项目", snapshot.missions.map(project => `${project.title}（${states[project.controlState]}）`));
 }
 
+export function voiceNativeHooks(nativeBackend?: NativeMacHostBackend) {
+  if (!nativeBackend) return {};
+  return {
+    overlay(request: HostNativeOverlayRequest) {
+      if (!nativeBackend.available?.()) return;
+      return nativeBackend.setOverlay(request, AbortSignal.timeout(1_500)).catch(() => {});
+    },
+    triggerEmergencyStop() {
+      if (!nativeBackend.available?.()) return;
+      return nativeBackend.emergencyStopState(AbortSignal.timeout(1_500), { stop: true }).then(() => {}, () => {});
+    },
+  };
+}
+
 export async function executeVoiceRun(store: CompanyStore, runtime: Runtime, live: ActiveAttempt,
   mode: ReturnType<typeof createVoiceMode>, chatTools: ChatToolsService, events: ReturnType<typeof createStream>,
-  controlModel: ModelRef | null) {
+  controlModel: ModelRef | null, nativeBackend?: NativeMacHostBackend) {
   const run = live.run;
   if (run.target.kind !== "chat") throw new RuntimeError("voice_run_mismatch");
   const message = store.getMessage(run.target.messageId), role = { ...store.getRoleVersion(run.roleVersionId), modelRoute: run.modelSnapshot };
@@ -73,10 +90,21 @@ export async function executeVoiceRun(store: CompanyStore, runtime: Runtime, liv
   const gateway = createGateway(store, runtime, live, new Map(), specs, new Map(), undefined, chatTools,
     () => session?.fixedEgress() ?? null);
   const publish = (text: string) => { if (text) events.publish(run, "delta", text, role.title, message.segmentId, "front"); };
+  const hooks = voiceNativeHooks(nativeBackend);
+  const emergencyStopState = nativeBackend
+    ? (active: AbortSignal, opts?: Readonly<{ stop?: true }>) => nativeBackend.available?.()
+      ? nativeBackend.emergencyStopState(active, opts)
+      : Promise.resolve({ emergencyStop: false, humanTakeover: false, reason: null, humanIdleMs: null })
+    : undefined;
   try {
     const result = await runVoiceMode(message.content, runtime, run.modelSnapshot, signal, {
       report,
-      host: gateway.voiceHost,
+      ...(hooks.overlay ? { overlay: hooks.overlay } : {}),
+      ...(emergencyStopState ? { emergencyStopState } : {}),
+      host: (name, args, active, generation, userIntent) => gateway.voiceHost(name, args, active, generation, {
+        ...(userIntent !== undefined ? { userIntent } : {}),
+        ...(hooks.overlay ? { onOverlay: hooks.overlay } : {}),
+      }),
       async pios(text, active, priorConfirmed, intent) {
         let readSucceeded = false;
         active.throwIfAborted(); checkAttempt(store, run);
@@ -126,7 +154,8 @@ export async function executeVoiceRun(store: CompanyStore, runtime: Runtime, liv
           answer = "未取得创建任务的成功回执。请核对主台项目列表或补充任务所需信息。";
           return false;
         }
-        const answered = !writing && readSucceeded && Boolean(answer.trim()) && !/^(?:请|能否|可以请|你想|您想|需要.*确认)|[?？]$/u.test(answer.trim());
+        const answered = !writing && (intent?.kind === "query" ? readSucceeded : true) &&
+          Boolean(answer.trim()) && !/^(?:请|能否|可以请|你想|您想|需要.*确认)|[?？]$/u.test(answer.trim());
         if (!answered && intent?.kind === "query") { answer = queryLedger(store, intent.target); return true; }
         return confirmedPios || answered;
       },

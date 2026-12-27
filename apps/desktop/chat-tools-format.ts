@@ -27,12 +27,15 @@ export function summarizeArgs(tool: string, args: Obj): { summary: string; param
   for (const [k, v] of Object.entries(args)) {
     if (k === "content" || k === "newText" || k === "text") {
       params[k] = typeof v === "string" ? `(${v.length} 字符)` : "...";
+    } else if (k === "keys" && Array.isArray(v)) {
+      params[k] = v.filter((item): item is string => typeof item === "string").join("+").slice(0, 160);
     } else if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") {
       params[k] = (tool === "pi.browser.open" && k === "url"
         ? sanitizeBrowserUrl(String(v)) : String(v)).slice(0, 160);
     }
   }
-  const target = params.path ?? params.command ?? params.url ?? params.kind ?? "";
+  const target = params.path ?? params.command ?? params.url ?? params.appName
+    ?? (params.keys ? `${params.kind ?? "hotkey"} ${params.keys}` : params.kind) ?? "";
   return { summary: target ? `执行 ${tool}: ${target}` : `执行 ${tool}`, parameters: params };
 }
 

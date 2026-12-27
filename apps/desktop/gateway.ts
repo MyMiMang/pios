@@ -13,6 +13,7 @@ import { assertCleanSyntax, assertNamesAllowed } from "../../packages/platform/s
 import { branch, teams } from "./brief.ts";
 import { executeTaskHandoff } from "./context-handoff.ts";
 import type { ChatToolsService } from "./chat-tools.ts";
+import type { GuardedHostOverlay } from "./host-action-executor.ts";
 import { HEAD_TOOL_NAMES } from "./head-tools.ts";
 import { MEMORY_FORGET, memoryToolNames } from "./memory-tools.ts";
 import { RUNTIME_OPS_NAMES } from "./runtime-ops-tools.ts";
@@ -488,7 +489,7 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
   }
 
   async function voiceHost(name: "pi.host.screen" | "pi.host.input" | "pi.host.app", args: Record<string, unknown>,
-    signal: AbortSignal, generation?: string): Promise<ToolReply> {
+    signal: AbortSignal, generation?: string, options?: Readonly<{ userIntent?: string; onOverlay?: GuardedHostOverlay }>): Promise<ToolReply> {
     signal.throwIfAborted(); active.controller.signal.throwIfAborted();
     checkAttempt(store, run);
     if (invoking || active.pending.size) throw new CompanyError("busy", "Action in progress");
@@ -496,7 +497,7 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
         !store.getMessage(run.target.messageId).clientId.startsWith("voice-mode:") ||
         (name !== "pi.host.screen" && !generation)) throw new CompanyError("denied", "Wrong voice step");
     invoking = true;
-    try { return await chatTools.guardedHost(run, signal, name, args, generation); }
+    try { return await chatTools.guardedHost(run, signal, name, args, generation, options); }
     finally { invoking = false; }
   }
 

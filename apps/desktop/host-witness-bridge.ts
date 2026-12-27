@@ -99,7 +99,7 @@ export class HostActionUnconfirmed extends HostGuardrailError {
   constructor(reason: HostGuardrailReason = "witness_unavailable") { super(reason); }
 }
 export type HostActionSink = (run: Run, callId: string, phase: "started" | "ended") => void;
-export type HostApproval = Readonly<{ manual: boolean; expiresAt?: number }>;
+export type HostApproval = Readonly<{ manual: boolean; id?: string; expiresAt?: number }>;
 
 /** One prepared attempt and one dispatch. Keep the global lease until the driver has finished unwinding. */
 export function createHostActionGuard(witness: HostWitness, lifetime?: AbortSignal) {

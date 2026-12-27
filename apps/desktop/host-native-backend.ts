@@ -72,6 +72,8 @@ export interface NativeMacHostBackend extends HostExecutionBackend {
     signal: AbortSignal,
   ): Promise<HostNativeActionResult>;
   resolveApp(nameOrBundleId: string): string;
+  toNativeAction(action: InputAction): HostNativeAction;
+  resolveWireGeneration(action: HostNativeAction, expectedGeneration: string): string;
   lastCapture(): HostNativeCaptureResult | null;
 }
 
@@ -192,7 +194,12 @@ export function createNativeMacHostBackend(options: NativeMacHostBackendOptions)
   }
 
   function resolveDisplayId(displayKey: string): number {
-    if (!cachedDisplays.length) throw new ToolError("unavailable", "display_unavailable");
+    if (!cachedDisplays.length) {
+      if (cachedCapture && (displayKey === "primary" || String(cachedCapture.displayId) === displayKey)) {
+        return cachedCapture.displayId;
+      }
+      throw new ToolError("unavailable", "display_unavailable");
+    }
     if (displayKey === "primary") {
       const primary = cachedDisplays.find(d => d.isPrimary) ?? cachedDisplays[0]!;
       return primary.displayId;
@@ -260,7 +267,8 @@ export function createNativeMacHostBackend(options: NativeMacHostBackendOptions)
 
   function resolveWireGeneration(action: HostNativeAction, expectedGeneration: string): string {
     if (!("coordSpace" in action) || action.coordSpace !== "image") {
-      return expectedGeneration;
+      const direct = captureByGeneration.get(expectedGeneration);
+      return direct ? direct.focusGeneration : expectedGeneration;
     }
     const direct = captureByGeneration.get(expectedGeneration);
     if (direct) {
@@ -543,6 +551,8 @@ export function createNativeMacHostBackend(options: NativeMacHostBackendOptions)
     emergencyStopState,
     openApp,
     resolveApp: resolveMacAppAlias,
+    toNativeAction,
+    resolveWireGeneration,
     lastCapture: () => cachedCapture,
   });
 

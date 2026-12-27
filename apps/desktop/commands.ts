@@ -2,7 +2,7 @@ import { parseChineseTimeExpression } from "./proactive-nlp.ts";
 import { randomUUID } from "node:crypto";
 import { CompanyError, type CompanyStore } from "../../packages/company/src/index.ts";
 import { isMcpInvocation, isToolsAdminCommandName, type BusinessCommand, type BusinessReplies,
-  type IpcResult, type ModelRef, type RoleProfile, type SegmentId, type TaskId } from "../../packages/contracts/src/index.ts";
+  type HostDriverStatus, type IpcResult, type ModelRef, type RoleProfile, type SegmentId, type TaskId } from "../../packages/contracts/src/index.ts";
 import { DesktopError, extractImportVideoFrames, imagePreviewDataUrl, ImportError, textPreview, type DesktopLifecycle } from "../../packages/platform/src/index.ts";
 import { requireTools } from "./gateway.ts";
 import { subscription } from "./subscription.ts";
@@ -215,6 +215,9 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
     if (!kit.driverManager) throw new ToolError("unavailable", "missing_driver_manager");
     return kit.driverManager;
   }
+  function decorateDriverStatus(status: HostDriverStatus): HostDriverStatus {
+    return process.platform === "darwin" ? { ...status, engineKind: "native_macos", nativeReady: true } : status;
+  }
   function requireAbort(route: RoleProfile["modelRoute"]) {
     if (!runtime.roleCapabilities(route).supportsAbort) throw new RuntimeError("cancellation_unavailable", "denied");
   }
@@ -251,13 +254,13 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
       case "desktop.view": case "desktop.control": case "desktop.reset": case "desktop.remove":
       case "desktop.files.list": case "desktop.files.push": case "desktop.files.pull": case "desktop.files.remove":
         return desktop.execute(c);
-      case "host.driver.status": return driver().status();
-      case "host.driver.install": return driver().install(runtime.driverDownload(c.proxyId, c.mirror));
+      case "host.driver.status": return decorateDriverStatus(driver().status());
+      case "host.driver.install": return decorateDriverStatus(driver().install(runtime.driverDownload(c.proxyId, c.mirror)));
       case "memory.hindsight.status": case "memory.hindsight.configure": case "memory.hindsight.install":
       case "memory.hindsight.cancel": case "memory.hindsight.start": case "memory.hindsight.stop":
       case "memory.hindsight.rebuild": case "memory.hindsight.consolidate": return hindsight.execute(c);
-      case "host.driver.cancel": return driver().cancel();
-      case "host.driver.uninstall": return driver().uninstall();
+      case "host.driver.cancel": return decorateDriverStatus(await driver().cancel());
+      case "host.driver.uninstall": return decorateDriverStatus(await driver().uninstall());
       case "artifact.read": {
         const { id, title, mediaType, sizeBytes, contentHash } = store.getArtifact(c.id);
         const raw = store.exportArtifact(id);

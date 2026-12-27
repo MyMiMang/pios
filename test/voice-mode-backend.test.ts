@@ -116,10 +116,11 @@ test("unchanged evidence and max rounds prevent an endless fast/slow loop", asyn
   const go = '{"kind":"continue","correction":"more"}';
   for (const unchanged of [true, false]) {
     const events: string[] = [];
-    await assert.rejects(runVoiceMode("当前页往下滚一屏", runtime([line(1) + end(2), go, line(1, "primary", 2) + end(2), go,
-      line(1, "primary", 3) + end(2), go]), pick, sig(), { report() {}, host: observations(events, unchanged), async pios() { return false; } }),
-    { reason: unchanged ? "need_user" : "budget" });
-    assert.equal(events.length, unchanged ? 1 : 3);
+    const rounds = Array.from({ length: 8 }, (_, idx) => [line(1, "primary", idx + 1) + end(2), go]).flat();
+    await assert.rejects(runVoiceMode("当前页往下滚一屏", runtime(rounds), pick, sig(), {
+      report() {}, host: observations(events, unchanged), async pios() { return false; },
+    }), { reason: unchanged ? "need_user" : "budget" });
+    assert.equal(events.length, unchanged ? 1 : 8);
   }
 });
 

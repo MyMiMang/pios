@@ -50,7 +50,7 @@ export function strictJson(input: string): unknown {
   return result;
 }
 
-function parseLine(source: string, n: number): FastLine {
+export function parseLine(source: string, n: number): FastLine {
   const value = strictJson(source);
   if (exact(value, "n", "op") && value.n === n && value.op === "end") return { n, op: "end" };
   if (!exact(value, "n", "op", "args") || value.n !== n || !value.args ||
@@ -63,9 +63,12 @@ function parseLine(source: string, n: number): FastLine {
     } catch { return invalid(); }
   }
   if (value.op !== "app" || !exact(value.args, "action", "appName") ||
-      (value.args.action !== "open" && value.args.action !== "activate") || typeof value.args.appName !== "string" ||
-      !value.args.appName.trim() || value.args.appName.length > 120) return invalid();
-  return { n, op: "app", args: { action: value.args.action, appName: value.args.appName } };
+      (value.args.action !== "open" && value.args.action !== "activate") || typeof value.args.appName !== "string") {
+    return invalid();
+  }
+  const appName = value.args.appName.normalize("NFKC").trim();
+  if (!appName || appName.length > 120 || /[\u0000-\u001f\u007f/\\|:]/.test(appName)) return invalid();
+  return { n, op: "app", args: { action: value.args.action, appName } };
 }
 
 export function createFastDecoder(accept: (line: FastLine) => void) {

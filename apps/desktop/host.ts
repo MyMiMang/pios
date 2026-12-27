@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { openCompanyWithWriter } from "../../packages/company/src/index.ts";
-import { acquireWriter, createDesktopLifecycle, runtimeFiles, toolFiles, startIpc, createHostWitness, routeInternalCommands, type CuaFixture,
+import { acquireWriter, createDesktopLifecycle, runtimeFiles, toolFiles, startIpc, createHostNativeClient, createHostWitness, routeInternalCommands, type CuaFixture,
   type DesktopCli, type DesktopLifecycle, type DesktopLifecycleFixture, type Fixture, type MirrorFixtures } from "../../packages/platform/src/index.ts";
 import { createCdpBrowserEngine, createManagedDesktopEngine, createManagedHostControl, createToolKit,
   type ToolEngines } from "../../packages/tools/src/index.ts";
@@ -16,6 +16,7 @@ import { createAsyncWork, readOnlyWork } from "./async-work.ts";
 import { createChatApprovals } from "./chat-approvals.ts";
 import { createAssistantVaultService } from "./assistant-vault.ts";
 import { createHostActionGuard, createHostWitnessBridge } from "./host-witness-bridge.ts";
+import { createNativeMacHostBackend } from "./host-native-backend.ts";
 import { createChatTools } from "./chat-tools.ts";
 import { createRuntimeOps } from "./runtime-ops-tools.ts";
 import { createCoordinationTools } from "./coordination-tools.ts";
@@ -61,8 +62,11 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
   let appRestartService: AppRestartService | undefined;
   const stageSandbox = createStageSandbox(), dialogCache = createDirectDialogCache();
   const bridge = createHostWitnessBridge();
+  const witness = createHostWitness({ probe: bridge.probe });
+  const nativeClient = createHostNativeClient();
+  const nativeBackend = engines.host ? undefined : createNativeMacHostBackend({ client: nativeClient, witness });
   const legacyFixture = !!(fixture && (engines.host || driverFixture) && !internal && process.env[product.envPrefix + "OFFLINE"] === "1");
-  const guard = createHostActionGuard(createHostWitness({ probe: bridge.probe }), bridge.signal);
+  const guard = createHostActionGuard(witness, bridge.signal);
   try {
     const stageCards = createStageCards(writer.root, store, (card, meta) => controller?.stageCard(card, meta), stageSandbox.revoke);
     // null explicitly disables discovery; only a production writer can select the real CLI.
@@ -74,7 +78,10 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
       createManagedHostControl(writer, () => store.toolsPolicy().hostControl, driverFixture);
     const resolvedEngines: ToolEngines = managed ? { ...withDesktop, host: managed.driver } : withDesktop;
     // Legacy project host.* tools do not accept native evidence: no production bypass.
-    const kit = createToolKit(toolFiles(writer), store, resolvedEngines, managed?.driverManager, { legacyHostTools: legacyFixture });
+    const kit = createToolKit(toolFiles(writer), store, resolvedEngines, managed?.driverManager, {
+      legacyHostTools: legacyFixture,
+      nativeHostAvailable: () => Boolean(nativeBackend?.available?.()),
+    });
 
     const piSkills = createPiSkillsAdapter(writer, kit.skills);
     const piSessions = createPiSessionStore(writer);
@@ -232,7 +239,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
         onHeadResumed: controller.onHeadResumed,
       } : undefined, missionWorkspaces, workerWorktrees, coordination, piMcp, runtimeOps, repoQueue, stageCards, selfManage, legacyFixture ? undefined : {
         guard, onFrame: (run, callId, phase) => controller?.hostAction(run, callId, phase),
-      }, legacyFixture);
+      }, legacyFixture, nativeBackend);
 
     const voice = createVoiceService(writer, runtime, {
       allowedModels: () => store.getCompany().allowedModels,
@@ -240,7 +247,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     });
     const orchestrator = controller = createCompanyOrchestrator(store, runtime, [], kit, learning, piSkills, {
       prompts: piPrompts, sessions: piSessions, workspace: piWorkspace, chatTools, approvals, worktrees: workerWorktrees,
-      missionWorkspaces, vault: assistantVault, repoQueue, voice,
+      missionWorkspaces, vault: assistantVault, repoQueue, voice, ...(nativeBackend ? { nativeBackend } : {}),
     });
     const extChannels = createExtChannelsService(writer, runtime);
     const proactiveEngine = proactive = createProactiveEngine({ store, runtime, notifyChannel: extChannels.send });
@@ -264,8 +271,20 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
       pending.add(job);
       try { return await job; } finally { pending.delete(job); }
     }
+    const bindNativeBridge = internal?.nativeWitness
+      ? (boot: Parameters<typeof bridge.bind>[0], port: number) => {
+        const witnessBound = bridge.bind(boot, port);
+        if (witnessBound !== "bound") return witnessBound;
+        const nativeBound = nativeClient.bind(boot, port);
+        if (nativeBound !== "bound") {
+          bridge.close();
+          return nativeBound;
+        }
+        return "bound" as const;
+      }
+      : undefined;
     const service = ipc = await startIpc(store.instanceId, store.bootId,
-      routeInternalCommands(dispatchCommand, internal?.nativeWitness ? bridge.bind : undefined));
+      routeInternalCommands(dispatchCommand, bindNativeBridge));
     const localControl = ownerSocket = await startOwnerSocket(writer, dispatchCommand);
     void proactiveEngine.start();
     stopArchivedPurge = createArchivedDepartmentPurgeObserver(store, {
@@ -280,6 +299,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     async function drain() {
       closing = true;
       bridge.close();
+      nativeClient.close();
       dialogCache.clear();
       desktop.seal();
       stopExpiry?.();
@@ -305,6 +325,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     return { bootstrap: service.bootstrap, close: () => release ??= close() };
   } catch (error) {
     bridge.close();
+    nativeClient.close();
     dialogCache.clear();
     lifecycle?.seal();
     stopExpiry?.();

@@ -61,14 +61,14 @@ export function toolDispatcher(store: CompanyStore, active: ActiveAttempt, check
           ...auth.action.parameters, operation: name, inputs: hash, policyRev: String(policy.rev),
         } },
       };
-      async function approve() {
+      async function approve(options?: Readonly<{ forceConfirm?: boolean }>) {
         if (!details) return false as const;
-        const card = store.askTool(actor, name, policy.rev, details);
+        const card = store.askTool(actor, name, policy.rev, details, options);
         ticket = card.id;
         const manual = card.state !== "approved";
         const decision = manual ? await wait(ctx, card) : card;
         return decision.id === ticket && decision.state === "approved"
-          ? { manual, expiresAt: decision.expiresAt } : false as const;
+          ? { manual, id: decision.id, expiresAt: decision.expiresAt } : false as const;
       }
       function begin() {
         check(ctx);
