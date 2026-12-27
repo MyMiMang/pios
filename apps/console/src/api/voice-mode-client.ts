@@ -2,6 +2,7 @@ import type {
   SegmentId, VoiceLocalLocale, VoiceModeCapturePhase, VoiceModeReplies, VoiceModeScope,
   VoiceModeSend, VoiceModeStopWhy, VoiceModeStt,
 } from "@pios/contracts";
+import { ConsoleApiError } from "./ipc-errors.ts";
 import {
   voiceLocalBegin, voiceLocalEnd, voiceLocalProbe, voiceLocalPush,
   type VoiceLocalAck, type VoiceLocalCaptureReply, type VoiceLocalProbeReply, type VoiceLocalPushReply,
@@ -99,6 +100,47 @@ export function extractVoiceLocalErrorReason(err: unknown): string {
     return err.message.trim();
   }
   return "local_unavailable";
+}
+
+function readVoiceErrorField(err: object, key: "code" | "reason"): string | null {
+  if (key === "code" && "code" in err && typeof err.code === "string") {
+    const trimmed = err.code.trim();
+    return trimmed ? trimmed.toLowerCase() : null;
+  }
+  if (key === "reason" && "reason" in err && typeof err.reason === "string") {
+    const trimmed = err.reason.trim();
+    return trimmed ? trimmed.toLowerCase() : null;
+  }
+  return null;
+}
+
+export function extractVoiceErrorCode(err: unknown): string | null {
+  if (err instanceof ConsoleApiError) {
+    const code = err.code.trim().toLowerCase();
+    return code || (err.reason?.trim().toLowerCase() ?? null);
+  }
+  if (typeof err === "object" && err !== null) {
+    return readVoiceErrorField(err, "code") ?? readVoiceErrorField(err, "reason");
+  }
+  return null;
+}
+
+export function hasVoiceErrorCode(err: unknown, expected: string): boolean {
+  const target = expected.trim().toLowerCase();
+  if (!target) return false;
+  if (err instanceof ConsoleApiError) {
+    return err.code.trim().toLowerCase() === target
+      || err.reason?.trim().toLowerCase() === target;
+  }
+  if (typeof err === "object" && err !== null) {
+    return readVoiceErrorField(err, "code") === target
+      || readVoiceErrorField(err, "reason") === target;
+  }
+  return false;
+}
+
+export function isVoiceModeBusyError(err: unknown): boolean {
+  return hasVoiceErrorCode(err, "busy");
 }
 
 function requireFn<T>(fn: T | undefined, name: string): T {

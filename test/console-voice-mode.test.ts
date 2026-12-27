@@ -10,6 +10,7 @@ import type {
 } from "@pios/contracts";
 import { createDemoPhase3 } from "../apps/console/src/api/demo-phase3.ts";
 import { emptyHostSnapshot, projectHostSnapshot } from "../apps/console/src/api/host-projection.ts";
+import { ConsoleApiError } from "../apps/console/src/api/ipc-errors.ts";
 import {
   voiceLocalBegin, voiceLocalProbe, type VoiceLocalProbeReply,
 } from "../apps/console/src/api/native-bridge.ts";
@@ -24,8 +25,8 @@ import {
   type ContinuousListenMode, type ContinuousMicCallbacks, type ContinuousMicController,
 } from "../apps/console/src/api/voice-mode-capture.ts";
 import {
-  createVoiceModeClient, isValidVoiceSubmitText, VOICE_MODE_LOCAL_PCM_MAX_BYTES,
-  type VoiceLocalBridge, type VoiceModeClient,
+  createVoiceModeClient, extractVoiceErrorCode, hasVoiceErrorCode, isValidVoiceSubmitText,
+  isVoiceModeBusyError, VOICE_MODE_LOCAL_PCM_MAX_BYTES, type VoiceLocalBridge, type VoiceModeClient,
 } from "../apps/console/src/api/voice-mode-client.ts";
 import {
   applyVoiceModeFrame, createVoiceModeProjectionState, type VoiceModeStreamEvent,
@@ -85,6 +86,8 @@ function createEngineHarness(opts: {
   readonly transcribeResponder?: (purpose: "command" | "stop_only") => string | Promise<string>;
   readonly localProbe?: () => Promise<VoiceLocalProbeReply>;
   readonly statusReply?: VoiceModeFrame | null;
+  readonly onStart?: () => void | Promise<void>;
+  readonly onSubmit?: () => void | Promise<void>;
 } = {}) {
   const calls = {
     start: 0, keepalive: 0, status: 0, stopAudio: 0, switchCloud: 0,
@@ -110,15 +113,19 @@ function createEngineHarness(opts: {
   };
   const client: VoiceModeClient = {
     hasBackend: true,
-    async start() { calls.start += 1; return { ...scope, bootId: BOOT_A, leaseMs: 3000 }; },
+    async start() { calls.start += 1; await opts.onStart?.(); return { ...scope, bootId: BOOT_A, leaseMs: 3000 }; },
     async keepalive() { calls.keepalive += 1; return { ok: true }; },
     async capture(input) { calls.capture.push({ phase: input.phase, utteranceId: input.utteranceId }); return { ok: true }; },
     async transcribe(input) {
       calls.transcribe.push({ purpose: input.purpose, utteranceId: input.utteranceId });
-      const text = opts.transcribeResponder ? await opts.transcribeResponder(input.purpose) : "帮我记一个明天九点的提醒";
-      return { text };
+      return { text: opts.transcribeResponder ? await opts.transcribeResponder(input.purpose) : "帮我记一个明天九点的提醒" };
     },
-    async submit(input) { calls.submit.push({ utteranceId: input.utteranceId, text: input.text }); runSeq += 1; return { messageId: `msg-${runSeq}` as MessageId, runId: `run-${runSeq}` as RunId, attempt: 1 }; },
+    async submit(input) {
+      calls.submit.push({ utteranceId: input.utteranceId, text: input.text });
+      await opts.onSubmit?.();
+      runSeq += 1;
+      return { messageId: `msg-${runSeq}` as MessageId, runId: `run-${runSeq}` as RunId, attempt: 1 };
+    },
     async stop(input) { calls.stop.push({ why: input.why }); return { ok: true, state: "ended" }; },
     async status() { calls.status += 1; return opts.statusReply ?? null; },
     local,
@@ -397,43 +404,24 @@ test("4. 裸停词精确命中、反例与 partial 保护、全阶段即时中�
 
 test("5. 失焦、切话题、卸载、断链 gap、采集报错、迟到 getUserMedia tracks 彻底释放与 VAD 边界", async () => {
   const hSeg = createEngineHarness();
-  await hSeg.engine.start();
-  hSeg.env = { ...hSeg.env, currentSegmentId: SEG_B };
-  hSeg.engine.syncEnv();
-  assert.equal(hSeg.engine.getState().phase, "ended");
-  assert.equal(hSeg.mic.stoppedCount, 1);
-  assert.equal(hSeg.calls.stop.at(-1)?.why, "blur");
+  await hSeg.engine.start(); hSeg.env = { ...hSeg.env, currentSegmentId: SEG_B }; hSeg.engine.syncEnv();
+  assert.deepEqual([hSeg.engine.getState().phase, hSeg.mic.stoppedCount, hSeg.calls.stop.at(-1)?.why], ["ended", 1, "blur"]);
 
   const hInactive = createEngineHarness();
-  await hInactive.engine.start();
-  hInactive.env = { ...hInactive.env, pageInactive: true };
-  hInactive.engine.syncEnv();
-  assert.equal(hInactive.engine.getState().phase, "ended");
-  assert.equal(hInactive.mic.stoppedCount, 1);
-  assert.equal(hInactive.calls.stop.at(-1)?.why, "blur");
+  await hInactive.engine.start(); hInactive.env = { ...hInactive.env, pageInactive: true }; hInactive.engine.syncEnv();
+  assert.deepEqual([hInactive.engine.getState().phase, hInactive.mic.stoppedCount, hInactive.calls.stop.at(-1)?.why], ["ended", 1, "blur"]);
 
   const hCapErr = createEngineHarness();
-  await hCapErr.engine.start();
-  hCapErr.mic.callbacks?.onError(new DOMException("denied", "NotAllowedError"));
-  assert.equal(hCapErr.engine.getState().phase, "error");
-  assert.equal(hCapErr.mic.stoppedCount, 1);
-  assert.equal(hCapErr.calls.stop.at(-1)?.why, "capture_error");
+  await hCapErr.engine.start(); hCapErr.mic.callbacks?.onError(new DOMException("denied", "NotAllowedError"));
+  assert.deepEqual([hCapErr.engine.getState().phase, hCapErr.mic.stoppedCount, hCapErr.calls.stop.at(-1)?.why], ["error", 1, "capture_error"]);
 
   const hGap = createEngineHarness({ statusReply: makeFrame({ seq: 9, phase: "ended", reason: "stream_lost" }) });
-  await hGap.engine.start();
-  hGap.emitStream({ kind: "lost", reason: "gap" });
-  await flushMicrotasks();
-  assert.equal(hGap.engine.getState().phase, "error");
-  assert.equal(hGap.engine.getState().active, false);
-  assert.equal(hGap.mic.stoppedCount, 1);
-  assert.equal(hGap.calls.stop.at(-1)?.why, "stream_lost");
-  assert.equal(hGap.calls.status, 1);
+  await hGap.engine.start(); hGap.emitStream({ kind: "lost", reason: "gap" }); await flushMicrotasks();
+  assert.deepEqual([hGap.engine.getState().phase, hGap.engine.getState().active, hGap.mic.stoppedCount, hGap.calls.stop.at(-1)?.why, hGap.calls.status], ["error", false, 1, "stream_lost", 1]);
 
   const hDispose = createEngineHarness();
-  await hDispose.engine.start();
-  hDispose.engine.dispose();
-  assert.equal(hDispose.mic.stoppedCount, 1);
-  assert.equal(hDispose.calls.stop.at(-1)?.why, "unmount");
+  await hDispose.engine.start(); hDispose.engine.dispose();
+  assert.deepEqual([hDispose.mic.stoppedCount, hDispose.calls.stop.at(-1)?.why], [1, "unmount"]);
 
   // 迟到 getUserMedia tracks 必须立即 stop
   const prevNav = Object.getOwnPropertyDescriptor(globalThis, "navigator");
@@ -462,27 +450,14 @@ test("5. 失焦、切话题、卸载、断链 gap、采集报错、迟到 getUse
   }
 
   // VAD 边界：120ms 有声 / 900ms 静音 / >15s 截断 / 60s 无声与 10min 会话自动退出
-  let vad = createContinuousVadState(0);
-  let started = false;
-  for (let i = 0; i < 6; i += 1) {
-    const s = stepContinuousVad(vad, 0.08, 20, { silenceFinishMs: 900, maxUtteranceMs: 15_000, checkIdleTimeout: true });
-    vad = s.state;
-    if (s.decision === "speech_started") started = true;
-  }
-  assert.equal(started, true);
-  let ended = false;
-  for (let i = 0; i < 45; i += 1) {
-    const s = stepContinuousVad(vad, 0.001, 20, { silenceFinishMs: 900, maxUtteranceMs: 15_000, checkIdleTimeout: true });
-    vad = s.state;
-    if (s.decision === "utterance_end") ended = true;
-  }
-  assert.equal(ended, true);
-  const longStep = stepContinuousVad({ ...createContinuousVadState(0), heardSpeech: true, utteranceMs: 14_990 }, 0.08, 20, { silenceFinishMs: 900, maxUtteranceMs: 15_000, checkIdleTimeout: true });
-  assert.equal(longStep.decision, "utterance_too_long");
-  const idleStep = stepContinuousVad({ ...createContinuousVadState(0), idleMs: VOICE_MODE_TIMING.idleNoSpeechTimeoutMs - 10 }, 0.001, 20, { silenceFinishMs: 900, maxUtteranceMs: 15_000, checkIdleTimeout: true });
-  assert.equal(idleStep.decision, "idle_timeout");
-  const maxStep = stepContinuousVad({ ...createContinuousVadState(0), sessionElapsedMs: VOICE_MODE_TIMING.sessionMaxMs - 10 }, 0.001, 20, { silenceFinishMs: 900, maxUtteranceMs: 15_000, checkIdleTimeout: true });
-  assert.equal(maxStep.decision, "session_timeout");
+  const vadCfg = { silenceFinishMs: 900, maxUtteranceMs: 15_000, checkIdleTimeout: true };
+  let vad = createContinuousVadState(0), started = false, ended = false;
+  for (let i = 0; i < 6; i += 1) { const s = stepContinuousVad(vad, 0.08, 20, vadCfg); vad = s.state; if (s.decision === "speech_started") started = true; }
+  for (let i = 0; i < 45; i += 1) { const s = stepContinuousVad(vad, 0.001, 20, vadCfg); vad = s.state; if (s.decision === "utterance_end") ended = true; }
+  assert.deepEqual([started, ended], [true, true]);
+  assert.equal(stepContinuousVad({ ...createContinuousVadState(0), heardSpeech: true, utteranceMs: 14_990 }, 0.08, 20, vadCfg).decision, "utterance_too_long");
+  assert.equal(stepContinuousVad({ ...createContinuousVadState(0), idleMs: VOICE_MODE_TIMING.idleNoSpeechTimeoutMs - 10 }, 0.001, 20, vadCfg).decision, "idle_timeout");
+  assert.equal(stepContinuousVad({ ...createContinuousVadState(0), sessionElapsedMs: VOICE_MODE_TIMING.sessionMaxMs - 10 }, 0.001, 20, vadCfg).decision, "session_timeout");
 });
 
 test("6. 本地流式 PCM16LE 切片校验与不可用/拒权绝不自动上传云端", async () => {
@@ -526,13 +501,10 @@ test("6. 本地流式 PCM16LE 切片校验与不可用/拒权绝不自动上传�
 
   const hLocalFail = createEngineHarness({ voiceConfig: LOCAL_CFG, localProbe: async () => ({ available: false, reason: "permission_denied" }) });
   assert.equal(await hLocalFail.engine.start(), false);
-  assert.equal(hLocalFail.engine.getState().phase, "error");
-  assert.equal(hLocalFail.engine.getState().reason, "local_unavailable");
-  assert.equal(hLocalFail.engine.getState().canSwitchToCloud, true);
-  assert.equal(hLocalFail.calls.transcribe.length, 0, "本地不可用绝不自动回退上传云端");
+  const lf = hLocalFail.engine.getState();
+  assert.deepEqual([lf.phase, lf.reason, lf.canSwitchToCloud, hLocalFail.calls.transcribe.length], ["error", "local_unavailable", true, 0]);
   await hLocalFail.engine.switchToCloudStt();
-  assert.equal(hLocalFail.calls.switchCloud, 1);
-  assert.equal(hLocalFail.calls.transcribe.length, 0);
+  assert.deepEqual([hLocalFail.calls.switchCloud, hLocalFail.calls.transcribe.length], [1, 0]);
 });
 
 test("7. VoiceModeFrame 严格按 seq/代次/话题/Run 过滤与 Demo/文本边界校验", async () => {
@@ -591,4 +563,64 @@ test("7. VoiceModeFrame 严格按 seq/代次/话题/Run 过滤与 Demo/文本边
   assert.ok(sub.runId);
   assert.equal((await demoClient.stop({ ...demoScope, why: "button" })).ok, true);
   assert.equal((await demoClient.status(demoScope))?.phase, "ended");
+});
+
+test("8. 结构化错误码判类 busy（非文案匹配）、非 busy 保持 stream_lost、可重试复原与源码守卫", async () => {
+  const busyErr = new ConsoleApiError("busy");
+  assert.equal(busyErr.message.includes("busy"), false, "真实 ConsoleApiError(busy) 文案为中文，不含 busy");
+  assert.equal(extractVoiceErrorCode(busyErr), "busy");
+  assert.equal(isVoiceModeBusyError(busyErr), true);
+  assert.equal(isVoiceModeBusyError({ code: "busy" }), true);
+  assert.equal(isVoiceModeBusyError({ reason: "busy" }), true);
+  assert.equal(isVoiceModeBusyError({ code: "conflict", reason: "busy" }), true);
+  assert.equal(hasVoiceErrorCode({ reason: "route_unavailable" }, "route_unavailable"), true);
+  for (const nonBusy of [new ConsoleApiError("unavailable"), new ConsoleApiError("transport_error"), new Error("socket closed"), new Error("host is busy"), "busy"]) {
+    assert.equal(isVoiceModeBusyError(nonBusy), false);
+  }
+
+  let startErr: unknown = busyErr;
+  let submitErr: unknown = null;
+  const hBusy = createEngineHarness({
+    sendPolicy: "direct",
+    transcribeResponder: () => "打开计算器",
+    onStart: () => { if (startErr) throw startErr; },
+    onSubmit: () => { if (submitErr) throw submitErr; },
+  });
+  assert.equal(await hBusy.engine.start(), false);
+  const busyState = hBusy.engine.getState();
+  assert.deepEqual([busyState.phase, busyState.active, busyState.reason], ["error", false, "busy"]);
+  assert.equal(busyState.reasonSummary, "当前有其他对话或本机操作正在进行，请稍后再试");
+  assert.equal(busyState.reasonSummary.includes("与本地主台连接中断"), false);
+  assert.equal(busyState.technicalReason?.startsWith("busy:"), true);
+  assert.equal(busyState.technicalReason?.includes("stream_lost"), false);
+
+  const busyHtml = ui.renderBar(busyState);
+  assert.match(busyHtml, /当前有其他对话或本机操作正在进行，请稍后再试/);
+  assert.doesNotMatch(busyHtml, /与本地主台连接中断/);
+  assert.match(busyHtml, /id="btn-voice-retry-mic"[^>]*>\s*重试\s*</);
+  assert.doesNotMatch(busyHtml, /btn-voice-open-settings|btn-voice-switch-cloud/);
+
+  // 宿主恢复空闲后点击重试（再次 start）恢复正常活跃/监听态，且 submit 遇到 ConsoleApiError("busy") 命中回听提示
+  startErr = null;
+  assert.equal(await hBusy.engine.start(), true);
+  assert.deepEqual([hBusy.engine.getState().phase, hBusy.engine.getState().active, hBusy.calls.start], ["listening", true, 2]);
+  submitErr = new ConsoleApiError("busy");
+  hBusy.mic.callbacks?.onSpeechStart("command");
+  hBusy.mic.callbacks?.onCloudUtterance({ purpose: "command", audioBase64: "AAAA", mediaType: "audio/webm" });
+  await flushMicrotasks();
+  assert.deepEqual([hBusy.engine.getState().phase, hBusy.engine.getState().active, hBusy.engine.getState().notice], ["listening", true, "当前有其他对话正在处理，本句未发送"]);
+
+  // 非 busy 错误保持 stream_lost 语义不变
+  const streamLostSummary = formatVoiceModeReason("stream_lost").summary;
+  for (const err of [new ConsoleApiError("unavailable"), new ConsoleApiError("transport_error"), new Error("socket closed"), new Error("host says busy")]) {
+    const hErr = createEngineHarness({ onStart: () => { throw err; } });
+    assert.equal(await hErr.engine.start(), false);
+    const st = hErr.engine.getState();
+    assert.deepEqual([st.phase, st.active, st.reason, st.reasonSummary], ["error", false, "stream_lost", streamLostSummary]);
+    assert.equal(st.technicalReason?.startsWith("stream_lost:"), true);
+  }
+
+  // 源码静态守卫：voice-mode-engine.ts 绝不再用 includes("busy") 字符串判类
+  const engineSrc = readFileSync(join(consoleRoot, "src/state/voice-mode-engine.ts"), "utf8");
+  assert.equal(/includes\(\s*["'`]busy["'`]\s*\)/.test(engineSrc), false, "voice-mode-engine.ts 禁止 includes(\"busy\") 字符串判类");
 });
