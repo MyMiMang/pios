@@ -2,11 +2,24 @@ import { cliSessionKey } from "./cli-session-pool.ts";
 import { PRODUCT_MANIFEST as product, type ChannelDefinition, type Usage } from "../../contracts/src/index.ts";
 import { isCliContextTooLong, runChild, type CliClient, type Launch } from "./cli-child.ts";
 import { classifyInlineCliError, classifyCliError, couldBeCliError, MAX_CLI_DIAGNOSTIC } from "./failover.ts";
-import { RuntimeError, count, ensure, isObj, object, text, type Obj } from "./guard.ts";
+import { RuntimeError, count, ensure, isObj, type Obj } from "./guard.ts";
 import { withBridge, type McpAccess } from "./mcp.ts";
 import type { AdapterIO, ModelContext } from "./protocol.ts";
 
+function acpResult(value: unknown, nullable = false): Obj {
+  if (nullable && value === null) return {};
+  ensure(isObj(value), "acp_invalid_payload", "unavailable");
+  return value;
+}
+
+function acpText(value: unknown): string {
+  ensure(typeof value === "string" && value.length > 0 && value.length <= 262144 && !value.includes("\0"),
+    "acp_invalid_payload", "unavailable");
+  return value;
+}
+
 function options(input: unknown) { return Array.isArray(input) ? input.filter(isObj) : []; }
+const isModelOption = (o: Obj) => o.category === "model" || o.id === "model";
 function values(option: Obj) {
   return options(option.options).flatMap(row => row.value !== undefined ? [row.value] : options(row.options).map(o => o.value));
 }
@@ -18,14 +31,16 @@ async function select(client: CliClient, created: Obj, sessionId: string, ctx: M
   async function set(o: Obj, value: string) {
     ensure(values(o).includes(value), "unsupported_option", "stale_version");
     if (o.currentValue === value) return;
-    const res = object(await client.request("session/set_config_option", { sessionId, configId: text(o.id), value }));
+    const configId = acpText(o.id);
+    const res = acpResult(await client.request("session/set_config_option", { sessionId, configId, value }), true);
+    ensure(res.sessionId == null || res.sessionId === sessionId, "wrong_acp_session", "denied");
     const refreshed = options(res.configOptions);
     const echoed = refreshed.find(k => k.id === o.id)?.currentValue;
     if (echoed != null) ensure(echoed === value, "option_not_applied", "stale_version");
     if (refreshed.length) choices = refreshed;
   }
   let usedFamilyId = false;
-  const modelOption = choices.find(o => o.category === "model" || o.id === "model");
+  const modelOption = choices.find(isModelOption);
   if (modelOption) {
     const allowed = values(modelOption);
     if (allowed.includes(model)) await set(modelOption, model);
@@ -37,9 +52,13 @@ async function select(client: CliClient, created: Obj, sessionId: string, ctx: M
       await set(modelOption, def.id);
     } else throw new RuntimeError("unsupported_option", "stale_version");
   } else {
-    const models = object(created.models);
+    const models = acpResult(created.models);
     ensure(options(models.availableModels).some(m => m.modelId === model), "model_unavailable", "unavailable");
-    if (models.currentModelId !== model) await client.request("session/set_model", { sessionId, modelId: model });
+    if (models.currentModelId !== model) {
+      const res = acpResult(await client.request("session/set_model", { sessionId, modelId: model }), true);
+      ensure(res.sessionId == null || res.sessionId === sessionId, "wrong_acp_session", "denied");
+      ensure(res.modelId == null || res.modelId === model, "option_not_applied", "stale_version");
+    }
   }
   const effort = choices.find(o => o.category === "thought_level" || o.id === "effort" || o.id === "thought_level");
   // A confirmed full variant id carries its own level; a split family id requires an explicit thought_level option.
@@ -239,8 +258,8 @@ function usageCounts(u: Obj, prior?: Usage): Usage {
     ...(cachedInputTokens == null ? {} : { cachedInputTokens }), ...(cacheWriteTokens == null ? {} : { cacheWriteTokens }) };
 }
 
-const RECOVER_EARLY_RESUME = new Set(["cli_closed", "acp_incomplete", "cli_request_rejected", "cli_failed"]);
-const INVALIDATE_SESSION = new Set(["context_too_long", "cli_timeout", "cli_closed", "cli_aborted", "cli_failed", "acp_incomplete"]);
+const RECOVER_EARLY_RESUME = new Set(["cli_closed", "acp_incomplete", "cli_request_rejected", "cli_failed", "acp_invalid_payload"]);
+const INVALIDATE_SESSION = new Set(["context_too_long", "cli_timeout", "cli_closed", "cli_aborted", "cli_failed", "acp_incomplete", "wrong_acp_session", "option_not_applied", "acp_invalid_payload"]);
 
 export async function runAcp(ctx: ModelContext, io: AdapterIO, launch: Launch, args: string[], native: boolean) {
   const cacheKey = cliSessionKey(ctx, io);
@@ -252,11 +271,13 @@ export async function runAcp(ctx: ModelContext, io: AdapterIO, launch: Launch, a
   } };
   const turn = (previous?: string) => withBridge(bridgeIO, async (access, activate) => {
     await runChild(ctx, io, launch, args, async client => {
-      const init = object(await client.request("initialize", { protocolVersion: 1, clientCapabilities: {} }));
+      const init = acpResult(await client.request("initialize", { protocolVersion: 1, clientCapabilities: {} }));
+      ensure(Number.isSafeInteger(init.protocolVersion), "acp_invalid_payload", "unavailable");
       ensure(init.protocolVersion === 1, "bad_acp_version");
       if (access && native) {
-        const caps = object(init.agentCapabilities);
-        ensure(isObj(caps.mcpCapabilities) && caps.mcpCapabilities.http === true, "acp_bridge_unavailable", "denied");
+        const caps = init.agentCapabilities;
+        ensure(caps == null || isObj(caps), "acp_invalid_payload", "unavailable");
+        ensure(caps && isObj(caps.mcpCapabilities) && caps.mcpCapabilities.http === true, "acp_bridge_unavailable", "denied");
       }
       const systemText = native && io.tools.length > 0
         ? `${io.system}\n\n${nativeToolRoutingRule(io.tools)}`
@@ -271,14 +292,17 @@ export async function runAcp(ctx: ModelContext, io: AdapterIO, launch: Launch, a
       if (previous && cacheKey) {
         if (isObj(init.agentCapabilities) && init.agentCapabilities.loadSession === true) {
           try {
-            const loaded = object(await client.request("session/load", { ...params, sessionId: previous }));
+            // Null is an acknowledgement, not evidence that the model/options match.
+            const loaded = acpResult(await client.request("session/load", { ...params, sessionId: previous }), true);
             ensure(loaded.sessionId == null || loaded.sessionId === previous, "wrong_acp_session", "denied");
-            await select(client, loaded, previous, ctx, io.account.channel);
-            resumed = true;
+            if (loaded.models != null || options(loaded.configOptions).some(isModelOption)) {
+              await select(client, loaded, previous, ctx, io.account.channel);
+              resumed = true;
+            }
           } catch (error) {
             ctx.abortSignal.throwIfAborted();
             if (error instanceof RuntimeError && ["context_too_long", "quota_exhausted", "account_ineligible",
-              "login_required", "rate_limited"].includes(error.reason)) throw error;
+              "login_required", "rate_limited", "wrong_acp_session", "option_not_applied", "acp_invalid_payload"].includes(error.reason)) throw error;
             io.assertLive();
           }
         }
@@ -287,8 +311,8 @@ export async function runAcp(ctx: ModelContext, io: AdapterIO, launch: Launch, a
       let sessionId: string;
       if (resumed && previous) sessionId = previous;
       else {
-        const created = object(await client.request("session/new", params));
-        sessionId = text(created.sessionId);
+        const created = acpResult(await client.request("session/new", params));
+        sessionId = acpText(created.sessionId);
         await select(client, created, sessionId, ctx, io.account.channel);
       }
       const initialPrompt: Obj[] = [{
@@ -319,10 +343,10 @@ export async function runAcp(ctx: ModelContext, io: AdapterIO, launch: Launch, a
             emitText(pendingBanner);
             pendingBanner = "";
           };
-          final = object(await client.request("session/prompt", { sessionId, prompt: currentPrompt }, async row => {
-            const p = object(row.params ?? {});
+          final = acpResult(await client.request("session/prompt", { sessionId, prompt: currentPrompt }, async row => {
             if (row.id != null) {
-              if (row.method === "session/request_permission") {
+              const p = row.params;
+              if (row.method === "session/request_permission" && isObj(p) && p.sessionId === sessionId && !io.terminal()) {
                 io.activity?.();
                 const decision = permissionDecision(p, allowedTools, cachedCalls);
                 if (!decision.allowed && isObj(p.toolCall)) {
@@ -333,8 +357,10 @@ export async function runAcp(ctx: ModelContext, io: AdapterIO, launch: Launch, a
               } else client.deny(row.id); // no fs, terminal, login or arbitrary callbacks
               return;
             }
-            if (row.method !== "session/update" || p.sessionId !== sessionId || io.terminal()) return;
-            const u = object(p.update);
+            if (row.method !== "session/update" || io.terminal()) return;
+            const p = row.params;
+            if (!isObj(p) || p.sessionId !== sessionId || !isObj(p.update)) return;
+            const u = p.update;
             io.activity?.();
             if (u.sessionUpdate === "tool_call" || u.sessionUpdate === "tool_call_update") {
               cacheToolCall(cachedCalls, u);
@@ -357,9 +383,12 @@ export async function runAcp(ctx: ModelContext, io: AdapterIO, launch: Launch, a
               io.liveUsage?.(counts);
             }
           }));
+          ensure(final.sessionId == null || final.sessionId === sessionId, "wrong_acp_session", "denied");
           const reported = classifyCliError(final.error ?? final.stopReason, final) ??
             (typeof final.message === "string" ? classifyInlineCliError(final.message) : null);
           if (reported) throw reported;
+          if (isCliContextTooLong(final.error) || isCliContextTooLong(final.stopReason)) throw new RuntimeError("context_too_long");
+          acpText(final.stopReason);
           if (!flushedText && pendingBanner && !io.terminal()) {
             if (isCliContextTooLong(pendingBanner)) throw new RuntimeError("context_too_long");
             const error = classifyInlineCliError(pendingBanner);
@@ -375,7 +404,6 @@ export async function runAcp(ctx: ModelContext, io: AdapterIO, launch: Launch, a
           if (!shouldRecover) break;
           currentPrompt = [{ type: "text", text: buildRecoveryPrompt(io.tools, lastRejectedName) }];
         }
-        if (isCliContextTooLong(final.error) || isCliContextTooLong(final.stopReason)) throw new RuntimeError("context_too_long");
         if (final.stopReason !== "end_turn")
           throw new RuntimeError("acp_incomplete", "unavailable");
         prompting = false;

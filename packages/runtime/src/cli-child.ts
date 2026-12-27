@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { delimiter, dirname, isAbsolute } from "node:path";
 import { classifyCliError, MAX_CLI_DIAGNOSTIC } from "./failover.ts";
 import { isUnsupportedFastError } from "./fast-overrides.ts";
-import { ensure, parse, RuntimeError, type Obj } from "./guard.ts";
+import { ensure, isObj, parse, RuntimeError, type Obj } from "./guard.ts";
 import { isApiContextOverflowText } from "./transport.ts";
 import type { AdapterIO, ModelContext } from "./protocol.ts";
 import { withCliEgress } from "./cli-egress.ts";
@@ -27,7 +27,15 @@ export function privateLaunch(io: AdapterIO) {
 }
 export type Launch = ReturnType<typeof privateLaunch>;
 
-async function* frames(child: ChildProcessWithoutNullStreams) {
+async function* frames(child: ChildProcessWithoutNullStreams, acp: boolean) {
+  const frame = (line: string) => {
+    try { return parse(line); }
+    catch (error) {
+      if (acp && error instanceof RuntimeError && error.reason === "malformed_response")
+        throw new RuntimeError("acp_invalid_payload", "unavailable");
+      throw error;
+    }
+  };
   let buffer = "", total = 0;
   child.stdout.setEncoding("utf8");
   for await (const value of child.stdout) {
@@ -38,11 +46,11 @@ async function* frames(child: ChildProcessWithoutNullStreams) {
       if (at < 0) break;
       const line = buffer.slice(0, at).trim();
       buffer = buffer.slice(at + 1);
-      if (line) yield parse(line);
+      if (line) yield frame(line);
     }
     ensure(buffer.length < 2_097_152, "cli_frame_limit");
   }
-  if (buffer.trim()) yield parse(buffer);
+  if (buffer.trim()) yield frame(buffer);
 }
 
 export function cliTimeoutMs(timeoutMs: number, thinking?: string | null): number {
@@ -51,9 +59,9 @@ export function cliTimeoutMs(timeoutMs: number, thinking?: string | null): numbe
 }
 
 export function rpcClient(child: ChildProcessWithoutNullStreams, io: Pick<AdapterIO, "timeoutMs" | "toolWaitMs">,
-  signal: AbortSignal, thinking?: string | null) {
+  signal: AbortSignal, thinking?: string | null, acp = false) {
   const timeoutMs = cliTimeoutMs(io.timeoutMs, thinking);
-  const input = frames(child);
+  const input = frames(child, acp);
   let serial = 0;
   const write = (row: Obj) => {
     signal.throwIfAborted();
@@ -102,17 +110,19 @@ export function rpcClient(child: ChildProcessWithoutNullStreams, io: Pick<Adapte
     for (;;) {
       const row = await next();
       if (row.method === undefined && row.id === id) {
-        const acp = method.startsWith("session/") || params.protocolVersion === 1;
+        const acpRequest = acp || method.startsWith("session/") || params.protocolVersion === 1;
+        if (acp && ((row.error != null && (!isObj(row.error) || Object.hasOwn(row, "result"))) ||
+          (row.jsonrpc !== undefined && row.jsonrpc !== "2.0"))) throw new RuntimeError("acp_invalid_payload", "unavailable");
         if (row.error && isCliContextTooLong(row.error)) throw new RuntimeError("context_too_long");
         if (row.error && isUnsupportedFastError(row.error)) throw new RuntimeError("unsupported_fast", "bad_request");
         if (row.error) {
           // Some ACP servers use -32000 for every provider error, not just authentication.
           const provider = classifyCliError(row.error, row);
           if (provider) throw provider;
-          if (requiresLogin(row.error, acp)) throw new RuntimeError("login_required", "login_required");
+          if (requiresLogin(row.error, acpRequest)) throw new RuntimeError("login_required", "login_required");
           throw new RuntimeError("cli_request_rejected", "unavailable");
         }
-        ensure(row.result !== undefined, "cli_request_rejected", "unavailable");
+        ensure(row.result !== undefined, acp ? "acp_invalid_payload" : "cli_request_rejected", "unavailable");
         return row.result;
       }
       if (onFrame) await onFrame(row);
@@ -195,7 +205,8 @@ async function childProcess(ctx: ModelContext, io: AdapterIO, launch: Launch, ar
   try {
     await once(child, "spawn");
     io.assertLive();
-    await operate(rpcClient(child, io, ctx.abortSignal, ctx.modelRoute.sent.thinking));
+    const acp = ctx.modelRoute.transport === "antigravity" || ctx.modelRoute.transport === "opencode";
+    await operate(rpcClient(child, io, ctx.abortSignal, ctx.modelRoute.sent.thinking, acp));
   } catch (err) {
     ctx.abortSignal.throwIfAborted();
     if (err instanceof RuntimeError) {
