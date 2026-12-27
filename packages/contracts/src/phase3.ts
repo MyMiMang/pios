@@ -2,7 +2,7 @@ import type { VoiceModeCommand, VoiceModeReplies } from "./voice-control-mode.ts
 import type { ProactiveCommand, ProactiveReplies } from "./proactive.ts";
 export * from "./proactive.ts";
 import type { EvolutionProposal, MemoryId, ProposalId, ProposalView } from "./learning.ts";
-import type { MessageId, RoleId, UtcMillis } from "./organization.ts";
+import type { MessageId, ModelRef, RoleId, UtcMillis } from "./organization.ts";
 
 export type EvolutionReflectResult = Readonly<{
   created: readonly ProposalView[];
@@ -64,6 +64,15 @@ export type RoutineRunResult = Readonly<{
 export type VoiceTtsMode = "off" | "macos_say" | "openai_compat";
 export type VoiceSttMode = "off" | "openai_compat" | "local_streaming";
 export type VoiceLocalLocale = "zh-CN" | "en-US";
+export type VoiceControlModelIssue = "not_in_allowed_models" | "channel_unavailable" | "unsupported_transport" |
+  "no_streaming" | "no_abort" | "no_thinking_off" | "no_slow_thinking";
+export type VoiceControlModelStatus = Readonly<{
+  usable: boolean;
+  source: "front" | "override";
+  effective: ModelRef | null;
+  issue: VoiceControlModelIssue | null;
+  message: string | null;
+}>;
 export type VoiceConfigView = Readonly<{
   enabled: boolean;
   ttsMode: VoiceTtsMode;
@@ -75,9 +84,11 @@ export type VoiceConfigView = Readonly<{
   sttModel: string;
   proxyId: string | null;
   hasApiKey: boolean;
+  controlModel?: ModelRef | null;
+  controlModelStatus?: VoiceControlModelStatus;
 }>;
 export type VoiceConfigPatch = Readonly<
-  Partial<Omit<VoiceConfigView, "hasApiKey">> & {
+  Partial<Omit<VoiceConfigView, "hasApiKey" | "controlModelStatus">> & {
     apiKey?: string;
     clearApiKey?: boolean;
   }

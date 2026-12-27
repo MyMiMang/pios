@@ -2,7 +2,7 @@ import { requestBody, startDialog } from "./api-request.ts";
 import { readTurn } from "./api-response.ts";
 import { receive } from "./transport.ts";
 import { randomUUID } from "node:crypto";
-import type { ModelPick } from "../../contracts/src/index.ts";
+import type { ModelPick, VoiceControlModelIssue } from "../../contracts/src/index.ts";
 import { offOnWire } from "./catalog.ts";
 import { ensure, RuntimeError, text } from "./guard.ts";
 import type { AdapterIO, Perform } from "./protocol.ts";
@@ -16,19 +16,49 @@ export { offOnWire };
 export function streamModelText(accounts: ReturnType<typeof createAccounts>, files: RuntimeFiles, instanceId: string,
   fixturePerform?: Perform) {
   type Account = ReturnType<typeof accounts.acquire>;
-  function acquire(selection: ModelPick, kind: "fast" | "slow"): Account {
-    if ((kind === "fast" && selection.thinking !== "off") || (kind === "slow" && (!selection.thinking || selection.thinking === "off" || selection.fast))) throw unavailable();
+  type Kind = "fast" | "slow";
+  type Issue = Exclude<VoiceControlModelIssue, "not_in_allowed_models">;
+  const direct = ["openai", "openai-responses", "openai-compatible", "anthropic", "gemini"];
+  const thinkingIssue = (kind: Kind) => kind === "fast" ? "no_thinking_off" : "no_slow_thinking";
+  function admit(selection: ModelPick, kind: Kind): { account: Account } | { issue: Issue } {
+    if ((kind === "fast" && selection.thinking !== "off") || (kind === "slow" && (!selection.thinking || selection.thinking === "off" || selection.fast)))
+      return { issue: thinkingIssue(kind) };
     try {
       const capability = accounts.inspectRole({ ...selection, fast: false }).capabilities;
       const account = accounts.acquire({ ...selection, fast: selection.fast && capability.supportsFast });
+      let accepted = false;
       try {
         const { channel, sent, capabilities } = account;
-        if (!["openai", "openai-responses", "openai-compatible", "anthropic", "gemini"].includes(channel.kind) ||
-          !capabilities.supportsAbort || !capabilities.supportsStreaming || sent.thinking !== selection.thinking ||
-          (kind === "fast" && !offOnWire(channel.kind, channel.endpoint, sent.model))) throw unavailable();
-        return account;
-      } catch (error) { account.release(); throw error; }
-    } catch { throw unavailable(); }
+        if (!direct.includes(channel.kind)) return { issue: "unsupported_transport" };
+        if (!capabilities.supportsAbort) return { issue: "no_abort" };
+        if (!capabilities.supportsStreaming) return { issue: "no_streaming" };
+        if (sent.thinking !== selection.thinking || (kind === "fast" && !offOnWire(channel.kind, channel.endpoint, sent.model)))
+          return { issue: thinkingIssue(kind) };
+        accepted = true;
+        return { account };
+      } finally { if (!accepted) account.release(); }
+    } catch (error) {
+      const reason = error instanceof RuntimeError ? error.reason : "";
+      if (reason === "cancellation_unavailable") return { issue: "no_abort" };
+      if (["stale_thinking", "missing_variant", "variant_conflict"].includes(reason)) return { issue: thinkingIssue(kind) };
+      return { issue: "channel_unavailable" };
+    }
+  }
+  function acquire(selection: ModelPick, kind: Kind): Account {
+    const result = admit(selection, kind);
+    if ("issue" in result) throw unavailable();
+    return result.account;
+  }
+  function diagnose(selection: ModelPick, kind: Kind): Readonly<{ ok: true } | { ok: false; issue: Issue }> {
+    if (!(kind === "fast" && selection.thinking !== "off")) {
+      const channel = accounts.view().channels.find(c => c.id === selection.provider);
+      // Exact-level solving on a CLI can reject "off" before its unsupported transport is seen.
+      if (channel && !direct.includes(channel.kind)) return { ok: false, issue: "unsupported_transport" };
+    }
+    const result = admit(selection, kind);
+    if ("issue" in result) return { ok: false, issue: result.issue };
+    try { return { ok: true }; }
+    finally { result.account.release(); }
   }
   const run = async (pick: ModelPick, kind: "fast" | "slow", system: string, prompt: string, parent: AbortSignal,
     budget: ModelTextBudget, onDelta: (chunk: string) => void) => {
@@ -74,5 +104,5 @@ export function streamModelText(accounts: ReturnType<typeof createAccounts>, fil
       } finally { clearTimeout(idle); clearTimeout(total); stop.abort(); attempt.dispose(); }
     } finally { account.release(); }
   };
-  return Object.assign(run, { available(selection: ModelPick, kind: "fast" | "slow") { acquire(selection, kind).release(); } });
+  return Object.assign(run, { diagnose, available(selection: ModelPick, kind: Kind) { acquire(selection, kind).release(); } });
 }

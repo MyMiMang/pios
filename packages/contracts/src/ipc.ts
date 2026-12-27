@@ -20,7 +20,7 @@ export function isIdentity(value: unknown): value is Identity {
 export type ErrorCode = "unauthorized" | "origin_denied" | "bad_request" | "not_found" | "replay"
   | "denied" | "cursor_expired" | "stale_version" | "unavailable" | "identity_mismatch" | "forbidden_port"
   | "conflict" | "paused" | "circuit_open" | "busy" | "integrity_error"
-  | "proxy_unavailable" | "provider_rejected" | "transport_failed" | "request_timeout" | "model_unavailable"
+  | "proxy_unavailable" | "provider_rejected" | "transport_failed" | "request_timeout" | "model_unavailable" | "route_unavailable"
   | "integrity_mismatch" | "unsafe_archive" | "not_installed" | "unsupported_platform" | "login_required"
   | "quota_exhausted" | "rate_limited"
   | "confirmation_required" | "login_failed" | "probe_failed" | "cancelled";

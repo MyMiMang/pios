@@ -232,7 +232,10 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
         guard, onFrame: (run, callId, phase) => controller?.hostAction(run, callId, phase),
       }, legacyFixture);
 
-    const voice = createVoiceService(writer, runtime);
+    const voice = createVoiceService(writer, runtime, {
+      allowedModels: () => store.getCompany().allowedModels,
+      frontPick: () => store.chatRoutes().effective.front,
+    });
     const orchestrator = controller = createCompanyOrchestrator(store, runtime, [], kit, learning, piSkills, {
       prompts: piPrompts, sessions: piSessions, workspace: piWorkspace, chatTools, approvals, worktrees: workerWorktrees,
       missionWorkspaces, vault: assistantVault, repoQueue, voice,
