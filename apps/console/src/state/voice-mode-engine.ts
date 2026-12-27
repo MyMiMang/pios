@@ -36,6 +36,15 @@ interface StopOpts {
   readonly canSwitchToCloud?: boolean;
 }
 
+function extractRouteDetail(err: unknown): string {
+  if (typeof err === "object" && err !== null) {
+    const rec = err as { readonly userDetail?: unknown; readonly detail?: unknown };
+    if (typeof rec.userDetail === "string" && rec.userDetail.trim()) return rec.userDetail.trim();
+    if (typeof rec.detail === "string" && rec.detail.trim()) return rec.detail.trim();
+  }
+  return extractVoiceLocalErrorReason(err);
+}
+
 export function createContinuousVoiceEngine(deps: ContinuousVoiceEngineDeps): ContinuousVoiceEngine {
   const nowMono = deps.nowMono ?? (() => (typeof performance !== "undefined" ? performance.now() : Date.now()));
   const setIntervalFn = deps.setIntervalFn ?? ((cb, ms) => setInterval(cb, ms));
@@ -232,7 +241,7 @@ export function createContinuousVoiceEngine(deps: ContinuousVoiceEngineDeps): Co
       });
     } catch (err) {
       if (disposed || gen !== localGen) return;
-      const reasonText = extractVoiceLocalErrorReason(err);
+      const reasonText = extractRouteDetail(err);
       if (isVoiceModeBusyError(err)) { resumeListening(gen, "当前有其他对话正在处理，本句未发送"); return; }
       if (hasVoiceErrorCode(err, "route_unavailable") || reasonText.includes("route_unavailable")) {
         stopInternal("capture_error", { targetPhase: "error", reasonOverride: "route_unavailable", extraDetail: reasonText });
@@ -302,7 +311,7 @@ export function createContinuousVoiceEngine(deps: ContinuousVoiceEngineDeps): Co
       streamGen += 1;
       releaseLocal();
       const showError = frame.reason !== null && frame.reason !== "user_stopped" && frame.reason !== "completed";
-      enterTerminal({ phase: showError ? "error" : "ended", reason: frame.reason });
+      enterTerminal({ phase: showError ? "error" : "ended", reason: frame.reason, extraDetail: frame.text.trim() || null });
       return;
     }
     if (gen !== localGen) return;
@@ -329,7 +338,7 @@ export function createContinuousVoiceEngine(deps: ContinuousVoiceEngineDeps): Co
         }
         return;
       }
-      resumeListening(gen, frame.reason ? formatVoiceModeReason(frame.reason).summary : null);
+      resumeListening(gen, frame.reason ? formatVoiceModeReason(frame.reason, frame.text.trim() || null).summary : null);
     }
   };
 
@@ -398,8 +407,12 @@ export function createContinuousVoiceEngine(deps: ContinuousVoiceEngineDeps): Co
         started = await client.start({ segmentId: env.currentSegmentId, stt, send: env.sendPolicy });
       } catch (err) {
         if (disposed || gen !== localGen) return false;
-        const msg = extractVoiceLocalErrorReason(err);
-        enterTerminal({ phase: "error", reason: isVoiceModeBusyError(err) ? "busy" : "stream_lost", extraDetail: msg });
+        const routeUnavailable = hasVoiceErrorCode(err, "route_unavailable");
+        const reason: VoiceModeReason = isVoiceModeBusyError(err)
+          ? "busy"
+          : (routeUnavailable ? "route_unavailable" : "stream_lost");
+        const msg = routeUnavailable ? extractRouteDetail(err) : extractVoiceLocalErrorReason(err);
+        enterTerminal({ phase: "error", reason, extraDetail: msg });
         return false;
       }
 

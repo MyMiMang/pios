@@ -27,7 +27,7 @@ const KNOWN_CODES: ReadonlySet<string> = new Set<ErrorCode>([
   "provider_rejected",
   "transport_failed",
   "request_timeout",
-  "model_unavailable",
+  "model_unavailable", "route_unavailable",
   "integrity_mismatch",
   "unsafe_archive",
   "not_installed",
@@ -559,6 +559,8 @@ export function mapErrorCodeToChinese(
     case "replay":
     case "identity_mismatch":
       return "本机安全连接需要重新核验，请回到桌面应用重试。";
+    case "route_unavailable":
+      return "当前语音操控模型暂不可用于快慢回路，请在「设置 → 常规 → 语音」更换模型或恢复「跟随前台对话模型」。";
     case "transport_error":
     default:
       return "暂时连不上本机服务或所选模型渠道，请检查网络、代理或桌面服务状态后再试。";

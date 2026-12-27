@@ -484,8 +484,13 @@ export function formatVoiceModeReason(
       };
     case "stt_failed":
       return { summary: "语音识别暂时失败，请稍后重试", technical: tech, isLocalFallbackCandidate: false };
-    case "route_unavailable":
-      return { summary: "当前没有可用的模型渠道，请检查模型配置", technical: tech, isLocalFallbackCandidate: false };
+    case "route_unavailable": {
+      const clean = extraDetail?.trim() ?? "";
+      const summary = clean && /[\u4e00-\u9fff]/.test(clean)
+        ? clean
+        : "当前语音操控模型暂不可用于快慢回路，请在「设置 → 常规 → 语音」更换模型或恢复「跟随前台对话模型」";
+      return { summary, technical: tech, isLocalFallbackCandidate: false };
+    }
     case "busy":
       return { summary: "当前有其他对话或本机操作正在进行，请稍后再试", technical: tech, isLocalFallbackCandidate: false };
     case "owner_denied":
