@@ -78,7 +78,9 @@
 
 ### 3.2 快通道 Fast Actor：边产生命令边执行
 
-- 用老板已有渠道与账号，优先主会话的 API 渠道/模型，兼容不了只用本人另选的现有 `ModelPick`；不隐式切供应商/模型/CLI/出口。Fast 必须 `thinking:'off'` 且该模型实际可显式关思考，离线断言 wire 生效；明确无推理模型才可将 off 映射到有证据的模型行为，不把 `null`、省略、`minimal` 或兼容宣传当 off。`fast:true` 仅目录有效且账号策略允许（可能加价），否则 `false`。Slow 要明确非 off 档，优先有效 `medium`，`fast:false`。Fast 需真实 streaming，两者均需 abort；无合格已有渠道时引导配置或显式回 C2，不暗降级。
+- **语音操控独立模型配置（已落地，基线 `7bebe46`）**：`VoiceConfigView` 新增可选 `controlModel: ModelRef | null`（默认 `null`，即「跟随前台对话模型」，沿用主对话 `chatRoutes.effective.front` / `run.modelSnapshot`，零改动普通对话与大脑路由）及只读诊断 `controlModelStatus: VoiceControlModelStatus`。用户可在「设置 → 常规 → 语音」通过非原生选择器（`VoiceControlModelPicker`）从现有 `company.allowedModels` 与已配置渠道中另选模型专用于语音操控快/慢回路；不新增供应商、不写死模型名、不改变既有护栏与逐次审批。
+- **快慢回路解析与不兼容提示**：`voicePicks(runtime, frontPick, { controlModel, allowedModels })` 与 `streamModelText.diagnose` 核验候选模型，组装快通道（显式 `thinking:'off'` + 真实 `offOnWire` 线缆关思考 + 按能力决定的 `fast`）与慢通道（有效非 `off` 思考档、优先 `medium`、`fast:false`），并校验直连流式与中途打断（abort）。7 类不可用情形（`not_in_allowed_models`、`channel_unavailable`、`unsupported_transport`、`no_streaming`、`no_abort`、`no_thinking_off`、`no_slow_thinking`）均生成明确中文说明：设置卡片即时告警并提供「恢复跟随前台对话模型」按钮；运行期 `checkVoiceRoute` / `executeVoiceRun` 返回结构化 `route_unavailable` 及 `userDetail` 中文详情，前端无损展示并引导前往语音设置更换，绝不静默失败或误判为 `stream_lost`。
+- 用老板已有渠道与账号，未选 `controlModel` 时沿用主会话前台渠道/模型，不隐式切供应商/模型/CLI/出口。Fast 必须 `thinking:'off'` 且该模型实际可显式关思考，离线断言 wire 生效；明确无推理模型才可将 off 映射到有证据的模型行为，不把 `null`、省略、`minimal` 或兼容宣传当 off。`fast:true` 仅目录有效且账号策略允许（可能加价），否则 `false`。Slow 要明确非 off 档，优先有效 `medium`，`fast:false`。Fast 需真实 streaming，两者均需 abort；无合格已有渠道时明确中文报错引导配置或切回跟随，不暗降级。
 - Runtime 增无工具 `streamModelText`，沿 `memory-model.ts` 的隔离账号租用与 Perform，不从 `direct.ts` 拉新会话；提供 `AbortSignal`、文本增量、首项/绝对期限及大小上限，不暴露思考链。输入限对应 span 和可信观察/摘要：受护栏前台 AX 字段，最多 80 元素/8KiB、过滤敏感/凭据文本。默认不传图像；以后启用 MiniSkydive 像素仍须独立验收并明确同意发送至现有模型渠道。
 - 仅 NDJSON：一行一个严格对象，UTF-8 完整解包；拒重复键、非法编码、未知字段、非对象/非有限值、未知 op、缺终结行、Markdown、无换行残尾。每行 ≤4KiB、全流 ≤16KiB，`n` 从 1 连续递增。每轮最多 3 个写动作、最多 3 轮（全句 9 个）；一个动作在途，最多缓冲 **1 条**已校验行，超量熔断，不并行派发。
 
