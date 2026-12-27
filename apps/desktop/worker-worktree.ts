@@ -5,7 +5,7 @@ import { isAbsolute, join } from "node:path";
 import { CompanyError } from "../../packages/company/src/index.ts";
 import type { DepartmentId, MissionId, RoleId, RoleVersion, Run, RunId, TaskId } from "../../packages/contracts/src/index.ts";
 import type { PiWorkspaceConfig } from "../../packages/pi-adapter/src/index.ts";
-import { linkWorkerDependencies } from "../../packages/platform/src/git-collab.ts";
+import { linkWorkerDependencies, reattachWorkerWorktree, workerBranchHasCommits } from "../../packages/platform/src/git-collab.ts";
 import type { MissionWorkspacesService } from "./mission-workspaces.ts";
 import {
   commitWorkerBranch, inspectWorkerBranch, isGitRepo, mergeWorkerBranch, prepareWorkerBranch,
@@ -88,6 +88,7 @@ export interface WorkerWorktreesService {
   mergeTask(taskId: TaskId): Promise<TaskMergeOutcome>;
   rollbackTask(taskId: TaskId): RollbackResult;
   cleanupTask(taskId: TaskId): void;
+  cleanupMission(missionId: MissionId, options?: Readonly<{ keepBranches?: boolean }>): void;
 }
 
 function hasCodeToolCap(role: RoleVersion): boolean {
@@ -158,8 +159,10 @@ export function createWorkerWorktrees(
     }
     const taskId = run.target.taskId;
     const existing = entries.get(taskId);
-    if (existing && !existing.merged && existsSync(existing.worktreePath)) {
-      linkWorkerDependencies(existing);
+    if (existing && !existing.merged) {
+      if (existing.missionId !== run.missionId) throw new CompanyError("conflict", "Worktree belongs to another project");
+      if (existsSync(existing.worktreePath)) linkWorkerDependencies(existing);
+      else reattachWorkerWorktree({ ...existing, worktreeRoot });
       runToTask.set(run.id, taskId);
       return existing;
     }
@@ -173,7 +176,7 @@ export function createWorkerWorktrees(
       try {
         removeWorkerWorktree({
           repoRoot: existing.repoRoot, worktreePath: existing.worktreePath,
-          branch: existing.branch, deleteBranch: !existing.merged,
+          branch: existing.branch,
         });
       } catch { /* best-effort stale cleanup */ }
       entries.delete(taskId);
@@ -206,8 +209,7 @@ export function createWorkerWorktrees(
     const entry = entries.get(taskId);
     if (!entry || entry.merged || !existsSync(entry.worktreePath)) return null;
     return commitWorkerBranch({
-      worktreePath: entry.worktreePath,
-      branch: entry.branch,
+      repoRoot: entry.repoRoot, worktreePath: entry.worktreePath, branch: entry.branch,
       message: message ?? `pios(task): ${taskId}`,
     });
   }
@@ -379,6 +381,22 @@ export function createWorkerWorktrees(
     save();
   }
 
+  function cleanupMission(missionId: MissionId, options?: Readonly<{ keepBranches?: boolean }>): void {
+    const activeTasks = new Set(runToTask.values());
+    let changed = false;
+    for (const entry of forMission(missionId)) {
+      if (activeTasks.has(entry.taskId)) continue;
+      try {
+        // If saving or inspecting fails, leave this checkout and ref intact for recovery.
+        if (options?.keepBranches && !entry.merged) syncTaskBranch(entry.taskId);
+        const retain = entry.merged || (options?.keepBranches === true && workerBranchHasCommits(entry));
+        if (existsSync(entry.worktreePath) || !retain) removeWorkerWorktree({ ...entry, deleteBranch: !retain });
+        if (!retain) { entries.delete(entry.taskId); changed = true; }
+      } catch { /* best effort per entry; continue with the rest of the project */ }
+    }
+    if (changed) try { save(); } catch { /* best-effort index update */ }
+  }
+
   return Object.freeze({
     prepareForRun,
     unmergedTaskIds,
@@ -395,5 +413,6 @@ export function createWorkerWorktrees(
     mergeTask,
     rollbackTask,
     cleanupTask,
+    cleanupMission,
   });
 }

@@ -121,7 +121,9 @@ for (const scenario of ["both-complete", "handoff"] as const) {
     assert.equal(runA.state, "running");
     assert.equal(runB.state, "running");
     const specialist = briefing(store, runB, store.getRoleVersion(runB.roleVersionId), ["pi.read"], runtime, []);
-    for (const rule of ["开工先读 docs/CODE_MAP.md", "CODE_MAP_STALE"]) assert(specialist.system.includes(rule));
+    for (const rule of ["只读派单指定落点", "仅找不到入口时按关键词检索 docs/CODE_MAP.md", "禁止重读文档或重扫仓库",
+      "直接按 nextStep 推进", "CODE_MAP_STALE", "npm run typecheck", "npm run check:static", "非 Rust 改动不跑 cargo"])
+      assert(specialist.system.includes(rule), rule);
     assert.notEqual(cliProjectThreadKey(runA), cliProjectThreadKey(runB));
     assert.notEqual(firstA.thread, firstB.thread);
     assert.notEqual(firstA.cwd, firstB.cwd);
@@ -169,7 +171,8 @@ for (const scenario of ["both-complete", "handoff"] as const) {
     assert.equal(employee.roleId, a.ownerRoleId);
     assert.equal(employee.rev, store.getRole(a.ownerRoleId).rev);
     assert.deepEqual(array(prompt.gitWorktrees).map(w => obj(w).taskId).sort(), [a.id, b.id].sort());
-    for (const rule of ["常设专员", "同岗多任务并发", "docs/CODE_MAP.md", "落点文件与写入边界"]) assert(brief.system.includes(rule));
+    for (const rule of ["常设专员", "同岗多任务并发", "按需检索 docs/CODE_MAP.md", "落点文件、接口契约与写入边界",
+      "禁止要求专员先通读大文档", "由组长合入主工作区后统一执行一次"]) assert(brief.system.includes(rule), rule);
   });
 }
 

@@ -77,6 +77,10 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
   const progress = (id: MissionId) => publishMissionProgress(store, id, events.workProgress, worktrees);
   const enqueueReceipt = (id: RunId) => { queue.add(id); wake(); };
   const warnReceipt = () => process.emitWarning("结项回执未能发出，未入账的回执将在下次启动时重试。");
+  function cleanupTerminalWorktrees(id: MissionId) {
+    const state = worktrees && store.getMission(id).controlState;
+    if (state === "completed" || state === "cancelled") worktrees?.cleanupMission(id, { keepBranches: state === "cancelled" });
+  }
   const released = (id: MissionId) => { if (!closing) repoQueue?.onMissionReleased(id); };
   const selfHeal = createOrchestratorSelfHeal(store, scheduleRoot, worktrees, piServices.selfHeal);
   const patrol = createMissionPatrol(store, scheduleRoot, selfHeal, repoQueue, {
@@ -89,13 +93,11 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     }),
   });
   const supervisor = createSupervisor(store, pauseMission, scheduleRoot, {
-    chatApprovalPending: id => piServices.approvals?.waiting(id) ?? false,
-    onRunFailed: selfHeal.handleL1Failure, onSweep: patrol.sweep,
+    chatApprovalPending: id => piServices.approvals?.waiting(id) ?? false, onRunFailed: selfHeal.handleL1Failure, onSweep: patrol.sweep,
     onDrainForced: r => { if (r.missionId) { released(r.missionId); progress(r.missionId); } },
   });
   const runControl = createRunControl(store, runtime, kit?.imports, {
-    active: findActive, control: id => controls.get(id), abort: abortRun, closing: () => closing, queue, wake,
-    canReadAttachments: id => attachmentReaders.has(id),
+    active: findActive, control: id => controls.get(id), abort: abortRun, closing: () => closing, queue, wake, canReadAttachments: id => attachmentReaders.has(id),
   });
   const attachmentReaders = new Set<RunId>();
   const lastControl = new Map<RunId, ActiveSessionControl>();
@@ -239,10 +241,8 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     await reconcilePolicy(policy, invalidated);
     return policy;
   }
-  const getFullAccess = (desktopStatus?: () => ToolCapabilities["assistantDesktop"]) =>
-    withUnavailable(store.fullAccessState(), kit?.capabilities(desktopStatus));
-  async function setFullAccess(expectedRev: number, nextEnabled: boolean,
-    desktopStatus?: () => ToolCapabilities["assistantDesktop"]): Promise<FullAccessState> {
+  const getFullAccess = (desktopStatus?: () => ToolCapabilities["assistantDesktop"]) => withUnavailable(store.fullAccessState(), kit?.capabilities(desktopStatus));
+  async function setFullAccess(expectedRev: number, nextEnabled: boolean, desktopStatus?: () => ToolCapabilities["assistantDesktop"]): Promise<FullAccessState> {
     const { state, policy, invalidated } = store.setFullAccess(expectedRev, nextEnabled);
     if (nextEnabled) piServices.approvals?.autoApprovePending();
     await reconcilePolicy(policy, invalidated);
@@ -384,12 +384,10 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
               }
               if (chat && result.text.trim() && !ephemeral && !followup && !completionReceipt && !managedReminder && !isBrainSupplement(chat))
                 deferMemory(() => closing, () => captureChatMemory(store, chat, role, invalidate));
-              if ((decision.type === "complete" || decision.type === "complete_direct") && r.missionId &&
-                store.getMission(r.missionId).controlState === "completed") {
+              if ((decision.type === "complete" || decision.type === "complete_direct") && r.missionId && store.getMission(r.missionId).controlState === "completed") {
                 const missionId = r.missionId;
-                try { emitMissionCompletionReceipt(store, missionId, enqueueReceipt, piServices.missionWorkspaces); }
-                catch { warnReceipt(); }
-                released(missionId);
+                try { emitMissionCompletionReceipt(store, missionId, enqueueReceipt, piServices.missionWorkspaces); } catch { warnReceipt(); }
+                cleanupTerminalWorktrees(missionId); released(missionId);
                 deferMemory(() => closing, () => captureMissionMemory(store, missionId, decision.result, result.text, invalidate));
               }
               if (chat && !ephemeral && !followup && piServices.sessions) {
@@ -424,7 +422,9 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
       }
     } finally {
       userAborted.delete(r.id);
-      piServices.worktrees?.releaseRun(r.id, store.getRun(r.id).state === "succeeded");
+      const boundWorktree = worktrees?.forRun(r.id);
+      worktrees?.releaseRun(r.id, store.getRun(r.id).state === "succeeded");
+      if (boundWorktree) cleanupTerminalWorktrees(boundWorktree.missionId);
       await piServices.chatTools?.finishRun(r.id).catch(() => {});
       if (store.getRun(r.id).state === "draining") released(store.markRunDrained(r.id, [...live.pending]).id);
       supervisor.settle(r); if (chat && isVoiceClient(chat.clientId)) voiceMode?.settled(r, "user_stopped");
@@ -552,8 +552,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
   async function close() {
     closing = true; voiceMode?.close();
     selfHeal.dispose(); clearInterval(watchdog);
-    stopWatchingRuntime(); stopWatchingCli(); stopWatchingDriver?.();
-    const attempts = [...active.values()];
+    stopWatchingRuntime(); stopWatchingCli(); stopWatchingDriver?.(); const attempts = [...active.values()];
     queue.clear(); brainSupplements.clear(); userAborted.clear(); settledWaiters.clear();
     for (const control of controls.values()) void control.abort();
     for (const live of attempts) live.controller.abort();
@@ -579,7 +578,8 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
   void whenIdle().then(() => deferMemory(() => closing, () => distillExperienceFromEvidence(store, invalidate))).catch(() => {});
   return Object.freeze({
     runHeartbeat: supervisor.toolHeartbeat, submitMessage, wakeAfterAsyncWork, requestRevision, pauseMission, resumeMission, restoreMission,
-    cancelMission: (id: MissionId, epoch: number) => { const root = store.cancelMission(id, epoch); selfHeal.cancelForMission(id); released(id); progress(id); return root; },
+    cancelMission: (id: MissionId, epoch: number) => { const root = store.cancelMission(id, epoch); selfHeal.cancelForMission(id);
+      if (root.controlState === "cancelled") cleanupTerminalWorktrees(id); released(id); progress(id); return root; },
     recentToolTraces: events.recentToolTraces, publishProgress: progress, scheduleMission: scheduleRoot, onMissionOpened, applyPaused,
     onMissionResumed, onHeadResumed, respondApproval, whenIdle, close, sweepWatchdog, registerSessionControl, activeRun, abortRun,
     steerRun: runControl.steerRun, followUpRun: runControl.followUpRun,

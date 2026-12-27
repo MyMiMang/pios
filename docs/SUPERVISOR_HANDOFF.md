@@ -131,10 +131,15 @@
    - 派司全套 PiOS 自管完全权限：新增 `org-manage-tools.ts` + `self-manage-tools.ts`（仅 `executive` 非临时直聊开放 `pi.org.manage`/`pi.routine.manage`/`pi.app.manage`），完全权限零弹窗、标准模式审批，覆盖小组/成员/模型池/路由/定时/目录/工具策略/助理电脑/技能模板/可接入新 stdio MCP（带私存凭据扩展禁改启动命令）/Hindsight/话题与复盘草案，严守禁自提权、禁传明文凭据、后台禁私自换模；
    - 前端配套：小组记忆新增一键停用/恢复开关，设置 Hindsight 卡新增「立即整理记忆」按钮与新说明，补齐 6 项新工具中文标签（主包 **482.79 kB**）；全仓 **1002/1002** + Rust **52/52** + 无头 Chrome 4 场景全过。
 12. **前台单聊 `stalled` / 空转文案与无主工单、Mac 休眠防误杀与极简建组预配卡（2026-12-22）** — 已落地。
+13. **底座四项治本优化、陈旧工作树清理与离线换装验活（2026-12-28，已原子换装 `/Applications/PiOS.app` 并完成开机验活）**：
+    - 工程规则与分级门禁：`AGENTS.md`、`brief-policies.ts`、`brief.ts`、`self-heal.ts` 明确 `docs/CODE_MAP.md`/大文档仅按关键词按需检索（严禁开工全文通读与续跑重扫仓库），专员在 worktree 仅跑相关定向单测、`typecheck` 与 `check:static`（非 Rust 改动禁跑 `cargo`），全仓门禁与 Rust 校验由组长合入主工作区后统一执行一次；
+    - Antigravity 百万上下文：`context-budget.ts` + `session.ts` 将 Antigravity 默认窗口按模型族解析（`gemini-*` `1_000_000`、`claude-*`/`gpt-[56]`/`o[134]` `200_000`、未知 `160_000`），并动态对齐 `agyTurnLimit` 帧限避免 1M Gemini 会话在 640k 字符处误杀；
+    - Rust 桌面壳启动锁冲突与优雅退出收口：`session.rs` 为首次启动加入 18.5s 阶梯退避（Condvar 监听退出即时唤醒，仍守 30s 上限且 `identity_mismatch` 绝不重试），修复 `Slot::Failed` 后 `Session::verify()` 可回收旧线程真重启并跨失败保留 `previous` 身份校验；`sidecar.rs` 将 `OwnedChild::drop` 优雅等待收口至 8s 防止主线程长挂与残留锁；
+    - 终态工作树自动清理与存量瘦身：`worker-worktree.ts` + `git-collab.ts` + `orchestrator.ts` 新增 `cleanupMission`（完成清废弃目录/分支并保留已合入 `rollbackRef`，取消先同步再清目录、删空分支并保留有提交分支供 `mission.restore` 无缝 `reattachWorkerBranch` 复挂，运行中工位防误删）；停机换装前一次性安全清理 13 个已完成/已取消旧工作树，回收 `8.3 GB`（`8.3G -> 32K`）；全仓 **1232/1232** + Rust **70/70** + Clippy 0 警告、主包 **308.21 kB**。
 
 ### P1 · 待推进事项（真机交互实测与后续项）
 
-- **新版 `/Applications/PiOS.app` 真机交互与在线模型实测**：已完成原子换装与开机健康/隔离 Hindsight 进程验活（`130.76 MiB`，SHA-256 `80ca3e5505bef9872afc77b065a75b5e24d0eb75ff5f94e9a95f4dc019247947`，0 符号链接，回滚备份位于 `.local/backups/PiOS.app.bak-20261225-6cbb4905`）；后续可在真实窗口直接口头指挥派司清理旧暂停单/停用过时记忆/调整研发组模型，并在真实在线模型上核验 Hindsight 自动整理/反思效果、DeepSeek 线上多轮提示缓存命中率、小组记忆一键恢复、「立即整理记忆」按钮与前序 Wave 2/双行标签栏交互。
+- **新版 `/Applications/PiOS.app` 真机交互与在线模型实测**：已完成 2026-12-28 离线打包与原子换装及开机健康/隔离 Hindsight 进程验活（`131.22 MiB`，SHA-256 `6f14802f18b8f1563c86a3eeba5a284af58aa55f1d06a3744fc6f1a401243afc`，0 符号链接，回滚备份位于 `.local/backups/PiOS.app.bak-20261228-dde97389`，含前序语音操控模式与独立模型配置以及本轮底座四项治本）；待在后续真实研发任务与日常使用中核验反重力百万上下文实际少交棒提速效果、重启瞬时锁碰撞恢复，以及麦克风本地流式/语音操控独立模型/锁屏密码框打断等真机交互。
 
 ### P2 · 按老板后续指令再立项的中远期项
 

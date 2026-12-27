@@ -14,6 +14,8 @@ use std::{
 };
 
 const FAILED: &str = "unavailable";
+const GRACEFUL: Duration = Duration::from_secs(8);
+
 pub struct Sidecar {
     child: Mutex<Option<OwnedChild>>,
     boot: Bootstrap,
@@ -44,7 +46,7 @@ impl Sidecar {
             return Err("identity_mismatch");
         }
         let bridge = child.bind_witness(deadline);
-        if !child.is_alive() { return Err(FAILED); }
+        if !child.is_alive() || Instant::now() >= deadline { return Err(FAILED); }
         let owned = child.child.get_mut().map_err(|_| FAILED)?.as_mut().ok_or(FAILED)?;
         owned.bridge = bridge;
         owned.ready = true;
@@ -201,15 +203,16 @@ impl Drop for OwnedChild {
         drop(self.bridge.take());
         // Keep drains running as EOF releases the ledger and managed processes.
         drop(self.child.stdin.take());
-        let deadline = Instant::now() + Duration::from_secs(if self.ready { 25 } else { 0 });
+        let deadline = Instant::now() + if self.ready { GRACEFUL } else { Duration::ZERO };
         loop {
             if matches!(self.child.try_wait(), Ok(Some(_))) { break; }
-            if Instant::now() >= deadline {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
                 let _ = self.child.kill();
                 let _ = self.child.wait();
                 break;
             }
-            thread::sleep(Duration::from_millis(25));
+            thread::sleep(left.min(Duration::from_millis(25)));
         }
         self.stop.finish();
         for drain in self.drains.drain(..) { let _ = drain.join(); }

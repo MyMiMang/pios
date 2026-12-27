@@ -145,6 +145,7 @@ function sessionIO(ctx: RunContext, r: Resources, input: RunInput, options: Cont
   ensure(images.length <= 4 && images.every(image => /^image\/(png|jpeg|webp|gif)$/.test(image.mediaType) &&
     image.base64.length <= maxImageBase64Chars && /^[A-Za-z0-9+/]+=*$/.test(image.base64)));
   const agy = r.account.channel.kind === "antigravity";
+  const agyTurnLimit = agy ? Math.max(AGY_TURN_TOTAL_CHARS, Math.min(3_000_000, tracker.snapshot().budgetTokens * 3)) : AGY_TURN_TOTAL_CHARS;
   const canHandoff = options.handoffSupported === true && !ctx.oneShot && ctx.target.kind === "task" && tools.has(wireName("task.handoff"));
   let compactionExhausted = false, handoffAdvised = false;
   let liveContextUsage: Usage | undefined;
@@ -170,7 +171,7 @@ function sessionIO(ctx: RunContext, r: Resources, input: RunInput, options: Cont
     notify();
     if (!agy) return;
     framedChars += content.length;
-    ensure(framedChars <= AGY_TURN_TOTAL_CHARS + (closeout && tracker.handoffRequired() ? closeoutAllowance : 0), "context_too_long");
+    ensure(framedChars <= agyTurnLimit + (closeout && tracker.handoffRequired() ? closeoutAllowance : 0), "context_too_long");
   }
   const observations: CallObservation[] = [];
   const spinGuard = createSpinGuard();
@@ -306,7 +307,7 @@ function sessionIO(ctx: RunContext, r: Resources, input: RunInput, options: Cont
       tracker.tool(tool);
       const closeout = tool === "task.handoff" && tracker.handoffRequired();
       accountPrompt(wire + serialized, closeout);
-      const frameLimit = AGY_TURN_TOTAL_CHARS + (closeout ? closeoutAllowance : 0);
+      const frameLimit = agyTurnLimit + (closeout ? closeoutAllowance : 0);
       if (agy) ensure(frameLimit - framedChars >= 2, "context_too_long");
       entered = performance.now();
       busy = true;
@@ -356,7 +357,7 @@ function sessionIO(ctx: RunContext, r: Resources, input: RunInput, options: Cont
         // Old unnegotiated Antigravity clients keep the framing advisories when no real usage is available.
         // Framing percentages are not used to decide handoff or reported as token watermarks.
         const legacy = legacyAgy && projected.source !== "usage";
-        const ratio = (framedChars + size(fitted)) / AGY_TURN_TOTAL_CHARS;
+        const ratio = (framedChars + size(fitted)) / agyTurnLimit;
         const level = legacy ? ratio >= .9 ? "critical" : ratio >= .75 ? "warning" : "safe" : projected.watermark;
         if (remaining >= (handoff ? 1024 : 256)) {
           const advisory = tracker.advisory(level);

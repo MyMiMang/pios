@@ -33,8 +33,10 @@ const tokenCount = (value: number | null | undefined) => nonNegative(value) ? va
 export function resolveContextBudget(channelKind: ChannelKind, model: string, overrideWindowTokens?: number): ContextBudgetSpec {
   const cli = isCliKind(channelKind);
   const family = model.split("/").at(-1)?.toLowerCase() ?? "";
-  const defaultWindow = cli ? cliWindows[channelKind] : /^gemini(?:-|$)/.test(family) ? 1_000_000
-    : /^(?:claude|gpt-[56]|o[134])(?:[-.]|$)/.test(family) ? 200_000 : 128_000;
+  const defaultWindow = cli && channelKind !== "antigravity" ? cliWindows[channelKind]
+    : /^gemini(?:-|$)/.test(family) ? 1_000_000
+    : /^(?:claude|gpt-[56]|o[134])(?:[-.]|$)/.test(family) ? 200_000
+    : channelKind === "antigravity" ? cliWindows.antigravity : 128_000;
   const contextWindowTokens = nonNegative(overrideWindowTokens) && overrideWindowTokens > 0 ? overrideWindowTokens : defaultWindow;
   // Withhold output and closeout headroom even when using a provider's full model window.
   const maxOutputTokens = Math.min(16_384, Math.floor(contextWindowTokens / 8));

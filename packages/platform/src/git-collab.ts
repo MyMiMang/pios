@@ -110,13 +110,17 @@ function dependencySlots(root: string): string[] {
   return slots;
 }
 
+function workerRegistration(repoRoot: string, path: string): string[] | undefined {
+  const rows = git(repoRoot, ["worktree", "list", "--porcelain", "-z"]).split("\0\0");
+  return rows.slice(1).map(row => row.split("\0")).find(row => row[0] === `worktree ${path}`);
+}
+
 function registeredWorker(repoRoot: string, rawPath: string, branch?: string): string {
   assertCleanSyntax(rawPath);
   verifyChain(rawPath);
   const path = existingDirectory(rawPath);
   if (path === repoRoot) throw new Error("Not the registered worker worktree");
-  const rows = git(repoRoot, ["worktree", "list", "--porcelain", "-z"]).split("\0\0");
-  const worker = rows.slice(1).map(row => row.split("\0")).find(row => row[0] === `worktree ${path}`);
+  const worker = workerRegistration(repoRoot, path);
   const ref = worker?.find(field => field.startsWith("branch refs/heads/"))?.slice("branch refs/heads/".length);
   if (!ref || !ref.startsWith("pios/") || safeBranch(ref) !== (branch === undefined ? ref : safeBranch(branch)))
     throw new Error("Not the registered worker worktree");
@@ -165,11 +169,39 @@ export function prepareWorkerBranch(input: Readonly<{
   return { branch, baseCommit, worktreePath };
 }
 
-export function commitWorkerBranch(input: Readonly<{
-  worktreePath: string; branch: string; message: string;
-}>): WorkerCommitResult {
-  const worktreePath = existingDirectory(input.worktreePath);
+export function reattachWorkerWorktree(input: Readonly<WorkerBranch & { repoRoot: string; worktreeRoot: string }>): void {
+  const repoRoot = repoTopLevel(existingDirectory(input.repoRoot));
   const branch = safeBranch(input.branch);
+  const path = join(input.worktreeRoot, branch.slice("pios/".length));
+  if (path !== input.worktreePath) throw new Error("Invalid worker worktree path");
+  assertCleanSyntax(path);
+  verifyChain(path);
+  if (stat(path)) throw new Error("Worktree path already exists");
+  commitId(repoRoot, `refs/heads/${branch}`);
+  const registration = workerRegistration(repoRoot, path);
+  if (registration) {
+    if (!registration.includes(`branch refs/heads/${branch}`) || !registration.some(field => field.startsWith("prunable ")))
+      throw new Error("Worktree path is still registered");
+    // Clear just this missing checkout's metadata; don't override a lock or another checkout.
+    git(repoRoot, ["worktree", "remove", "--", path]);
+  }
+  mkdirSync(input.worktreeRoot, { recursive: true, mode: 0o700 });
+  git(repoRoot, ["worktree", "add", "--no-guess-remote", "--", path, branch]);
+  linkWorkerDependencies(input);
+}
+
+export function workerBranchHasCommits(input: Readonly<Pick<WorkerBranch, "branch" | "baseCommit"> & { repoRoot: string }>): boolean {
+  const repoRoot = repoTopLevel(existingDirectory(input.repoRoot));
+  const base = commitId(repoRoot, input.baseCommit), tip = commitId(repoRoot, `refs/heads/${safeBranch(input.branch)}`);
+  return Boolean(git(repoRoot, ["rev-list", "-1", `${base}..${tip}`]).trim());
+}
+
+export function commitWorkerBranch(input: Readonly<{
+  repoRoot?: string; worktreePath: string; branch: string; message: string;
+}>): WorkerCommitResult {
+  const branch = safeBranch(input.branch);
+  const worktreePath = input.repoRoot === undefined ? existingDirectory(input.worktreePath)
+    : registeredWorker(repoTopLevel(existingDirectory(input.repoRoot)), input.worktreePath, branch);
   const current = git(worktreePath, ["rev-parse", "--abbrev-ref", "HEAD"]).trim();
   if (current !== branch) throw new Error("Worker branch mismatch");
   const head = git(worktreePath, ["rev-parse", "--verify", "HEAD"]).trim();

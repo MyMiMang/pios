@@ -18,7 +18,8 @@ test("ctx-1: channel budgets, model families, and validated window override", ()
     ["openai", "gpt-5.4", 200_000, true], ["openai-responses", "o4-mini", 200_000, true],
     ["openai-compatible", "vendor/gpt-6", 200_000, true], ["openai-compatible", "qwen3", 128_000, true],
     ["openai", "gpt-4o", 128_000, true], ["openai-compatible", "unknown", 128_000, true],
-    ["antigravity", "gemini-3-pro", 160_000, false], ["codex", "unknown", 200_000, false],
+    ["antigravity", "gemini-3-pro", 1_000_000, false], ["antigravity", "claude-sonnet-4.6", 200_000, false],
+    ["antigravity", "unknown", 160_000, false], ["codex", "unknown", 200_000, false],
     ["claude-code", "unknown", 200_000, false], ["opencode", "claude-test", 128_000, false],
   ];
   for (const [channel, model, window, compacts] of cases) {
@@ -82,8 +83,8 @@ test("ctx-1: latest live usage replaces history, UTF-8 growth and diagnostics re
 
 const tools = ["task.view", "task.handoff"].map(name => ({ name, description: "Fixture", inputSchema: { type: "object" } })) satisfies ToolDefinition[];
 function setup(kind: ChannelKind, perform: (io: AdapterIO, ctx: Parameters<ExecutionAdapter["execute"]>[0]) => Promise<void>,
-  options: Pick<RunInput, "freshSession" | "contextWindowTokens" | "handoffSupported"> = {}) {
-  const model = { provider: "fixture", model: "fixture", thinking: null, fast: false } as const;
+  { modelId = "fixture", ...options }: Pick<RunInput, "freshSession" | "contextWindowTokens" | "handoffSupported"> & { modelId?: string } = {}) {
+  const model = { provider: "fixture", model: modelId, thinking: null, fast: false } as const;
   const abortSignal = new AbortController().signal;
   const role = { id: "version", roleId: "role", kind: "head", modelRoute: model, toolCaps: [] };
   const run = { id: "run", roleId: role.roleId, roleVersionId: role.id, target: { kind: "task", taskId: "task" },
@@ -220,6 +221,35 @@ test("Antigravity: only handoff closeout can use the bounded framing allowance",
     io.observed(null, null);
   }, { handoffSupported: true });
   await fixture.open().execute(input);
+});
+
+test("Antigravity Gemini passes the legacy framing limit and hands off at the actual token watermark", async () => {
+  const fixture = setup("antigravity", async io => {
+    io.dispatched(false);
+    const { budgetTokens, spec } = io.contextBudget!();
+    assert.equal(spec.contextWindowTokens, 1_000_000);
+    assert.equal(budgetTokens, 979_520);
+    const wire = wireName("task.view");
+    for (let page = 0; page < 2; page++) {
+      const reply = await io.tool(`page-${page}`, wire, { page, padding: "x".repeat(350_000) });
+      assert.doesNotMatch(JSON.stringify(reply.value), /_piosContextHandoff/);
+    }
+    assert(io.contextBudget!().framedChars > AGY_TURN_TOTAL_CHARS);
+    assert.equal(io.contextBudget!().watermark, "safe");
+    const critical = Math.ceil(budgetTokens * .85);
+    io.liveUsage?.({ inputTokens: critical - 1, outputTokens: 0 });
+    assert.equal(io.contextBudget!().watermark, "warning");
+    io.liveUsage?.({ inputTokens: critical, outputTokens: 0 });
+    assert.equal(io.contextBudget!().watermark, "critical");
+    const reply = await io.tool("at-critical", wire, { page: 2 });
+    assert.match(JSON.stringify(reply.value), /_piosContextHandoff/);
+    assert.match(await io.beforeFinish?.() ?? "", /task\.handoff/);
+    assert.equal((await io.tool("done", wireName("task.handoff"), { summary: "已保存进度" })).terminal, true);
+    io.observed(null, null);
+  }, { modelId: "gemini-3-pro", handoffSupported: true });
+  const session = fixture.open();
+  await session.execute(input);
+  assert.equal(session.diagnostics().handoffTriggered, true);
 });
 
 test("overflow classification is bounded, status-specific, and never publishes upstream body", async t => {

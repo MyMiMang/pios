@@ -94,7 +94,8 @@ test("专员上下文超限只续跑一次，提示接续分支，耗尽时重�
   const retry = start(s, p.root, s.getTask(w.child.id));
   assert.notEqual(retry.execSessionId, failed.execSessionId);
   const addon = heal.buildRetryBriefAddon(retry) ?? "";
-  for (const text of ["context_too_long", "干净会话续接", "不要重做", branch, "task.report_blocker"]) assert(addon.includes(text), addon);
+  for (const text of ["context_too_long", "干净会话续接", "不要重做", branch, "task.report_blocker",
+    "禁止重读 HANDOFF、ARCHITECTURE、CODE_MAP 等大文档或重扫全仓，直接按 nextStep 推进"]) assert(addon.includes(text), addon);
   const exhausted = s.failRun(retry.id, "context_too_long");
   assert.equal(heal.handleL1Failure(exhausted, "context_too_long"), false);
   assert.deepEqual(wakes, [p.root.id, p.root.id]);

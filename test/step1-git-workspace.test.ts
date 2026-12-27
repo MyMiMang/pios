@@ -9,6 +9,7 @@ import { createWorkerWorktrees } from "../apps/desktop/worker-worktree.ts";
 import type { DepartmentId, RoleVersion, Run } from "../packages/contracts/src/index.ts";
 import { createPiWorkspaceConfig } from "../packages/pi-adapter/src/index.ts";
 import { commitWorkerBranch, mergeWorkerBranch, prepareWorkerBranch, removeWorkerWorktree } from "../packages/platform/src/git-collab.ts";
+import { deliver, first, harness, instruction, profile, project, start } from "./company-support.ts";
 
 function git(cwd: string, ...args: string[]): string {
   return execFileSync("git", args, {
@@ -125,6 +126,119 @@ test("专员工位回退到所属小组；只读审查不暂存或提交工位�
   assert.notEqual(withCommit.branchHead, withCommit.baseCommit);
   assert.equal(withCommit.branchHead, git(entry.worktreePath, "rev-parse", "HEAD").trim());
   assert.deepEqual(service.inspectTask(run.target.taskId).changedFiles, ["draft.txt", "worker.txt"]);
+});
+
+function worktreeProject(t: TestContext) {
+  const { repoRoot } = fixture(t);
+  const { f, store } = harness(t);
+  const p = project(store, "工位清理");
+  const workspace = createPiWorkspaceConfig(f);
+  workspace.set(repoRoot);
+  const openWorktrees = () => createWorkerWorktrees(f.root, workspace);
+  const worktrees = openWorktrees();
+  function assign(title: string) {
+    const child = first(store.staffAndAssign(p.head.id, [{
+      hire: { ...profile(title), toolCaps: ["pi.write"] }, task: instruction(title),
+    }]));
+    const employee = start(store, p.root, child);
+    const entry = worktrees.prepareForRun(employee, store.getRoleVersion(employee.roleVersionId));
+    assert(entry);
+    return { child, employee, entry };
+  }
+  const branchRef = (branch: string) => git(repoRoot, "for-each-ref", "--format=%(objectname)", `refs/heads/${branch}`).trim();
+  return { store, p, repoRoot, worktrees, openWorktrees, assign, branchRef };
+}
+
+test("项目完成清理废弃目录与分支，已合入记录保留且可回滚", async t => {
+  const { store, p, repoRoot, worktrees, openWorktrees, assign, branchRef } = worktreeProject(t);
+  const accepted = assign("已验收"), abandoned = assign("已废弃");
+  put(accepted.entry.worktreePath, "worker.txt", "合入的成果\n");
+  put(abandoned.entry.worktreePath, "abandoned.txt", "废弃稿件\n");
+  worktrees.releaseRun(abandoned.employee.id, true);
+  store.failRun(abandoned.employee.id, "cancelled");
+  store.cancelSubtask(p.head.id, abandoned.child.id, "确认废弃");
+  assert.notEqual(branchRef(abandoned.entry.branch), abandoned.entry.baseCommit);
+  assert.ok(branchRef(abandoned.entry.branch));
+
+  const merged = await worktrees.mergeTask(accepted.child.id);
+  assert.ok(merged.merged && merged.rollbackRef && merged.mergeCommit);
+  worktrees.releaseRun(accepted.employee.id);
+  deliver(store, p, accepted, "已验收的成果");
+  // A merged branch normally leaves no checkout; recreate a registered leftover to exercise cleanup.
+  git(repoRoot, "worktree", "add", "--", accepted.entry.worktreePath, accepted.entry.branch);
+  const acceptedHead = branchRef(accepted.entry.branch);
+  const recorded = worktrees.forTask(accepted.child.id);
+  assert.equal(recorded?.rollbackRef, merged.rollbackRef);
+  assert.equal(store.getMission(p.root.id).controlState, "completed");
+
+  worktrees.cleanupMission(p.root.id, { keepBranches: false });
+
+  assert.equal(existsSync(abandoned.entry.worktreePath), false);
+  assert.equal(branchRef(abandoned.entry.branch), "");
+  assert.equal(existsSync(accepted.entry.worktreePath), false);
+  assert.equal(branchRef(accepted.entry.branch), acceptedHead);
+  const reopened = openWorktrees();
+  assert.equal(reopened.forTask(abandoned.child.id), null);
+  assert.deepEqual(reopened.forTask(accepted.child.id), recorded);
+  assert.equal(git(repoRoot, "rev-parse", "HEAD").trim(), merged.mergeCommit);
+  assert.deepEqual(reopened.rollbackTask(accepted.child.id), {
+    rolledBackTo: accepted.entry.baseCommit, rollbackRef: merged.rollbackRef,
+  });
+  assert.equal(git(repoRoot, "rev-parse", "HEAD").trim(), accepted.entry.baseCommit);
+  assert.equal(readFileSync(join(repoRoot, "worker.txt"), "utf8"), "base\n");
+});
+
+test("项目取消腾出工位，保留进度并恢复同一分支；空分支删除，运行绑定不误删", t => {
+  const { store, p, repoRoot, worktrees, openWorktrees, assign, branchRef } = worktreeProject(t);
+  const draft = assign("进行中稿件"), empty = assign("无进度"), active = assign("仍绑定运行");
+  put(draft.entry.worktreePath, "worker.txt", "已有提交\n");
+  const original = worktrees.syncTaskBranch(draft.child.id);
+  assert.ok(original?.committed);
+  put(draft.entry.worktreePath, "draft.txt", "尚未提交的进度\n");
+  put(active.entry.worktreePath, "still-running.txt", "活跃工位内容\n");
+  assert.equal(branchRef(empty.entry.branch), empty.entry.baseCommit);
+  assert.equal(store.getRun(active.employee.id).state, "running");
+  assert.throws(() => store.cancelMission(p.root.id, p.root.epoch), /Stop and reconcile running work first/);
+  const pause = store.pauseMission(p.root.id, p.root.epoch);
+  for (const run of pause.draining) store.markRunDrained(run.id);
+  for (const item of [draft, empty]) worktrees.releaseRun(item.employee.id);
+  // Model a terminal ledger with an in-process worktree binding still being released.
+  const cancelled = store.cancelMission(p.root.id, pause.mission.epoch);
+  assert.equal(cancelled.controlState, "cancelled");
+
+  worktrees.cleanupMission(p.root.id, { keepBranches: true });
+
+  assert.equal(existsSync(draft.entry.worktreePath), false);
+  const savedHead = branchRef(draft.entry.branch);
+  assert.ok(savedHead && savedHead !== original.commit);
+  assert.equal(git(repoRoot, "rev-parse", `${savedHead}^`).trim(), original.commit);
+  assert.equal(git(repoRoot, "show", `${savedHead}:draft.txt`), "尚未提交的进度\n");
+  assert.equal(existsSync(empty.entry.worktreePath), false);
+  assert.equal(branchRef(empty.entry.branch), "");
+  assert.equal(worktrees.worktreePathForRun(active.employee.id), active.entry.worktreePath);
+  assert.equal(branchRef(active.entry.branch), active.entry.baseCommit);
+  assert.equal(readFileSync(join(active.entry.worktreePath, "still-running.txt"), "utf8"), "活跃工位内容\n");
+
+  worktrees.releaseRun(active.employee.id);
+  worktrees.cleanupMission(p.root.id, { keepBranches: true });
+  assert.equal(existsSync(active.entry.worktreePath), false);
+  assert.equal(git(repoRoot, "show", `${active.entry.branch}:still-running.txt`), "活跃工位内容\n");
+  assert.equal(branchRef(draft.entry.branch), savedHead);
+
+  const reopened = openWorktrees();
+  assert.equal(reopened.forTask(empty.child.id), null);
+  assert.deepEqual(reopened.forTask(draft.child.id), draft.entry);
+  const restored = store.restoreMission(p.root.id, cancelled.epoch, "恢复继续做");
+  assert.equal(restored.controlState, "active");
+  const retry = start(store, restored, store.getTask(draft.child.id));
+  assert.notEqual(retry.id, draft.employee.id);
+  assert.deepEqual(reopened.prepareForRun(retry, store.getRoleVersion(retry.roleVersionId)), draft.entry);
+  assert.equal(reopened.worktreePathForRun(retry.id), draft.entry.worktreePath);
+  assert.equal(git(draft.entry.worktreePath, "symbolic-ref", "--short", "HEAD").trim(), draft.entry.branch);
+  assert.equal(git(draft.entry.worktreePath, "rev-parse", "HEAD").trim(), savedHead);
+  assert.equal(readFileSync(join(draft.entry.worktreePath, "worker.txt"), "utf8"), "已有提交\n");
+  assert.equal(readFileSync(join(draft.entry.worktreePath, "draft.txt"), "utf8"), "尚未提交的进度\n");
+  reopened.releaseRun(retry.id);
 });
 
 test("互不相交时 no-ff 合并后恢复混合脏树及原暂存态，不应用旧 stash", async t => {

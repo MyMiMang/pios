@@ -146,6 +146,7 @@ function continuationPrompt(h: Awaited<ReturnType<typeof lab>>) {
   assert.deepEqual(Object.keys(input).sort(), ["assignment", "continuationInstruction", "freshSession", "gitWorkspace", "goal",
     "hardConstraints", "isContinuation", "worktreeWip", input.handoffNote ? "handoffNote" : "fallbackCheckpoint"].sort());
   assert.equal(input.freshSession, true);
+  assert.match(String(input.continuationInstruction), /禁止重读 HANDOFF、ARCHITECTURE、CODE_MAP 等大文档或重扫全仓，直接按 nextStep 推进/);
   assert.equal(input.goal, h.root.goal);
   assert.deepEqual(input.hardConstraints, h.root.hardConstraints);
   assert.deepEqual(obj(input.assignment).acceptance, acceptance);

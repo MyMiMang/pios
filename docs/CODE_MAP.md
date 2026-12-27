@@ -2,14 +2,14 @@
 
 | 校验字段 | 值 |
 | --- | --- |
-| `lastVerifiedCommit` | `7bebe46e66d76c160b68e0851466702f1c28dc49`（语音操控独立模型选择配置 `controlModel`、快慢回路覆盖、能力诊断与前端非原生选择器/不可用中文提示均已合入的源码树） |
-| `lastVerifiedDate` | `2026-12-27` |
+| `lastVerifiedCommit` | `27926a7` + 2026-12-28 底座四项治本优化（按需查地图与分级门禁、Antigravity 1M 上下文、Rust 启动锁退避恢复与终态 worktree 清理） |
+| `lastVerifiedDate` | `2026-12-28` |
 | 维护责任人 | PiOS 架构总管／对应波次组长；专员按图定位并报告失效 |
 
 ## 1. 先读、派单与维护
 
-- **组长派单前**：查本图和源码，子任务说明显式引用 `docs/CODE_MAP.md`，指明入口、需核对的下游、独占可写文件与验收测试。
-- **专员开工前**：读 `AGENTS.md`、本图和派单指定落点，再按对应里程碑规格核对 `docs/ARCHITECTURE.md`、`docs/DESIGN_LANGUAGE.md`、`docs/HANDOFF.md`；不要从根目录盲翻全仓。
+- **组长派单前**：按需检索本图和源码，在子任务说明中直接写明入口落点、接口契约、独占可写文件与定向单测；**禁止要求专员先通读 `HANDOFF`/`ARCHITECTURE`/`CODE_MAP` 等整篇大文档**。全仓 `npm run check`、桌面资源与 Rust 验证由组长合入主工作区后统一执行一次。
+- **专员开工前**：读 `AGENTS.md` 与派单指定落点（及直接相关 1–2 个文件）；本图与 `docs/ARCHITECTURE.md`、`docs/DESIGN_LANGUAGE.md`、`docs/HANDOFF.md` 均作**按关键词按需查阅的字典**，严禁开工前全文通读大文档或盲翻全仓；续跑（`attempt > 1`）严禁重读文档或重扫仓库，直接按 `nextStep` 继续；自检仅跑本次改动相关定向单测、`typecheck` 与 `check:static`（非 Rust 改动禁在 worktree 跑 `cargo`）。
 - **编制与并行**：按职能建常设岗，不为单任务或任务编号建岗；需并行时同岗多任务并发，每条任务独占文件白名单与 Git worktree；同仓不同维护项目仍按仓根串行。
 - **更新时机**：增加、迁移、删除或改变核心模块、路由、状态机、前端核心组件，或主数据流／架构在总装合入时，组长须同一波核对路径、入口、测试与边界，并同步刷新本图及校验头。
 - **怎么校验**：以 `git ls-files` 验证受版本控制的路径，对照调用／投影／回归断言；`lastVerifiedCommit` 指已核对的源码提交，不要求填包含本文件自身改动的提交。
@@ -53,7 +53,7 @@
 | Antigravity ACP 回包容错与任务自愈 | `packages/runtime/src/acp.ts`、`packages/runtime/src/cli-child.ts` | `apps/desktop/{dispatch,self-heal}.ts`、`packages/company/src/incidents.ts`；仅上游 ACP 畸形必选回包归专用软故障，不放宽裸 `invalid_payload`；审批或未知副作用仍不重放 | `test/acp-invalid-payload-recovery.test.ts`（本地假 CLI 与回环 MCP，同一尝试续跑交付）、`test/antigravity-failover-and-self-heal.test.ts` |
 | 直连请求前缀缓存和回放界限 | `apps/desktop/prompt-layout.ts`、`packages/runtime/src/api-request.ts` | `packages/pi-adapter/src/dialog-prefix.ts`（对话回放与项目路由域不是一件事） | `test/same-role-parallel-and-cache-key.test.ts`、`test/phase2b-prompt-cache-and-efficiency.test.ts` |
 | 简报、常设岗、派单和工具声明 | `apps/desktop/brief.ts`、`apps/desktop/brief-policies.ts`、`apps/desktop/tool-definitions.ts` | `apps/desktop/gateway.ts`、`apps/desktop/head-tools.ts`、`packages/company/src/tasks.ts`；区别提示/说明与账本的实际授权 | `test/same-role-parallel-and-cache-key.test.ts`、`test/routing-guard-and-dsh-cache.test.ts` |
-| Worktree 文件隔离、审验与依赖刷新 | `apps/desktop/worker-worktree.ts` | `packages/platform/src/git-collab.ts`、`apps/desktop/mission-workspaces.ts`、`apps/desktop/repo-queue.ts` | `test/step1-git-workspace.test.ts`、`test/phase3-blocker-spin-and-git-merge.test.ts` |
+| Worktree 文件隔离、终态清理与依赖刷新 | `apps/desktop/worker-worktree.ts` | `packages/platform/src/git-collab.ts`、`apps/desktop/mission-workspaces.ts`、`apps/desktop/repo-queue.ts` | `test/step1-git-workspace.test.ts`、`test/phase3-blocker-spin-and-git-merge.test.ts` |
 | 打包、Rust 壳、sidecar 起停 | `apps/desktop/src-tauri/tauri.conf.json`、`apps/desktop/src-tauri/src/main.rs` | `scripts/stage-desktop.mjs`、`apps/desktop/src-tauri/src/session.rs`、`apps/desktop/src-tauri/src/sidecar.rs` | Rust 离线门禁；资源暂存后重跑静态检查 |
 | 语音操控模式（单句与连续收音、本地流式、快慢双模与独立操控模型、混合路由与统一本机执行） | `docs/VOICE_CONTROL_MODE_DESIGN.md`、`apps/desktop/{voice,voice-mode,voice-mode-runner,voice-mode-ndjson,voice-mode-orchestrator,host-action-executor}.ts`、`apps/console/src/api/{voice-control,voice-single-local,ipc-errors}.ts`、`apps/console/src/state/{useContinuousVoiceMode,voice-mode-engine}.ts` | `packages/contracts/src/{voice-control-mode,phase3,ipc}.ts`、`packages/runtime/src/model-text-stream.ts`、`apps/desktop/src-tauri/src/{voice_local,voice_local_native,session}.rs`、`apps/desktop/src-tauri/native/voice_local.m`、`apps/console/src/components/{ChatVoiceInputBtn,VoiceControlBar,voice-mode-trigger,voice-mode-bar,VoiceSettingsCard,VoiceControlModelPicker,SettingsGeneralPanel,SettingsWorkbench}.tsx`；语音操控模型默认 `controlModel:null` 跟随前台快模型、不改普通对话/大脑路由，可选 `allowedModels` 内已配渠道模型覆盖快（`thinking:'off'`）/慢（有效非 `off` 档、优先 `medium`）回路，不可用时经 `diagnoseVoiceControlModel` 与结构化 `route_unavailable` 透传中文提示；单句与连续路径均原生支持本地流式且不静默回退云端；纯派司整句不进 Fast；本机步骤仍逐动作真卡确认，`computer_delegate` 硬拒，MiniSkydive 默认不接生产 | `test/console-voice-control.test.ts`、`test/console-voice-control-model.test.ts`、`test/voice-control-model.test.ts`、`test/phase3-collab-routines-voice-channels.test.ts`、`test/voice-mode-backend.test.ts`、`test/voice-mode-guarded-executor.test.ts`、`test/console-voice-mode.test.ts`、`voice_local_tests.rs` |
 | 离线门禁及跨包测试 | `package.json`、`scripts/test.mjs` | `scripts/test-workspaces.mjs`、`scripts/check-static.mjs`、`scripts/check-isolation.mjs` | `npm run check`；离线测试、产物与 Rust 结果分别记录 |
@@ -156,7 +156,7 @@
 | 环节 | 落点 | 核对点 |
 | --- | --- | --- |
 | App 壳命令和启动 | `apps/desktop/src-tauri/src/main.rs`、`apps/desktop/src-tauri/src/business.rs` | 本机窗口、命令验证、业务结果返回；不要用公开发现或任意代理。 |
-| Sidecar 监管、协议与原生见证桥 | `apps/desktop/src-tauri/src/session.rs`、`apps/desktop/src-tauri/src/sidecar.rs`、`apps/desktop/src-tauri/src/protocol.rs`、`apps/desktop/src-tauri/src/witness_bridge.rs` | 验证后连接；启动失败、退出、重启的资源归属；仅回环一次性绑定的原生见证 HTTP 桥，双端 HMAC-SHA256 + 256 条防重放窗；`session.rs` 同时托管连续语音模式 `Scope` 与本地识别窗口失焦/断链同步收尾。 |
+| Sidecar 监管、协议与原生见证桥 | `apps/desktop/src-tauri/src/session.rs`、`apps/desktop/src-tauri/src/sidecar.rs`、`apps/desktop/src-tauri/src/protocol.rs`、`apps/desktop/src-tauri/src/witness_bridge.rs` | 验证后连接；首次启动 18.5s 阶梯退避与 `Slot::Failed` 后保留旧身份真重启、8s 优雅退出收口；仅回环一次性绑定的原生见证 HTTP 桥，双端 HMAC-SHA256 + 256 条防重放窗；`session.rs` 同时托管连续语音模式 `Scope` 与本地识别窗口失焦/断链同步收尾。 |
 | 本地流式语音识别（macOS Speech） | `apps/desktop/src-tauri/src/voice_local.rs`、`apps/desktop/src-tauri/src/voice_local_native.rs`、`apps/desktop/src-tauri/src/voice_local_tests.rs`、`apps/desktop/src-tauri/native/voice_local.m`、`apps/desktop/src-tauri/{build.rs,Info.plist}` | 默认关闭且零 Cargo/NPM 新依赖；经系统 `Speech`/`AVFoundation`/`Foundation` Obj-C shim 提供有界 PCM 本地流式识别（非 macOS stub），严守 `Scope` 租约与窗口聚焦，停止/失焦/断链同步释放原生资源。 |
 | App 身份与打包输入 | `apps/desktop/src-tauri/tauri.conf.json`、`apps/desktop/src-tauri/Cargo.toml`、`apps/desktop/src-tauri/Info.plist` | 身份对照契约；运行资源从本波源码暂存，禁止提交生成的运行目录。 |
 | 运行资源暂存 | `scripts/stage-desktop.mjs`、`apps/desktop/src-tauri/runtime/README.md` | `npm run stage:desktop` 后重查静态门禁；没有暂存证据不能宣称桌面资源通过。 |

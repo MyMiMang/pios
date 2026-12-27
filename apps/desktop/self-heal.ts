@@ -192,10 +192,11 @@ export function createSelfHealController(store: CompanyStore, scheduleRoot: (id:
     if (!prev || !missionEvents(store, run.missionId, tree.cursor).some(e =>
       (e.kind === "run.self_heal_scheduled" || e.kind === "mission.closure_retried") && e.payload.targetId === targetId &&
       e.payload.by === "system" && e.payload.epoch === run.missionEpoch && e.payload.rev === run.targetRev && e.payload.runId === prev.id)) return null;
+    const resumeInstruction = "禁止重读 HANDOFF、ARCHITECTURE、CODE_MAP 等大文档或重扫全仓，直接按 nextStep 推进。";
     const saved = resolveContinuationContext(store, run, options.worktrees, tree);
     if (saved) {
       const branch = target.kind === "task" ? options.worktrees?.forTask?.(target.taskId)?.branch : null;
-      return `自动续跑（${prev.failureKey ?? "handoff"}）：干净会话续接，从 nextStep 继续，不要重做。仍需拆分时调用 task.report_blocker。` +
+      return `自动续跑（${prev.failureKey ?? "handoff"}）：干净会话续接，从 nextStep 继续，不要重做。仍需拆分时调用 task.report_blocker。${resumeInstruction}` +
         `${branch ? `沿用分支 ${branch}。` : ""}worktree 只读快照与交接状态：${JSON.stringify(saved)}`;
     }
     const parent = target.kind === "mission" ? null : target.taskId;
@@ -214,7 +215,7 @@ export function createSelfHealController(store: CompanyStore, scheduleRoot: (id:
           JSON.stringify(wip.dirtyFiles.slice(0, 20).map(path => path.slice(0, 240)))}`);
       } catch { /* A failed WIP observation must not block the retry. */ }
     }
-    return ["自动续跑：请基于已有进展继续，不要重放副作用。", `上次死因：${prev.failureKey ?? "未知"}`, ...continuation,
+    return ["自动续跑：请基于已有进展继续，不要重放副作用。", resumeInstruction, `上次死因：${prev.failureKey ?? "未知"}`, ...continuation,
       `已通过子任务：${passed.map(t => `${t.spec.title} (${t.id})`).join("、") || "无"}`,
       `已有草稿 ID：${drafts.map(a => a.id).join("、") || "无"}`,
       `检查点（仅供参考）：${prev.checkpoint ? JSON.stringify(prev.checkpoint).slice(0, 2_000) : "无"}`,
