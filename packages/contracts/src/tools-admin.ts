@@ -8,6 +8,7 @@ export type HostDriverStatus = Readonly<{
   installed: boolean; version: string | null; availableVersion: string | null;
   operation: "install" | "uninstall" | null; progress: InstallProgress | null;
   error: ErrorCode | null; daemonRunning: boolean; permissionsGuide: string;
+  engineKind?: "native_macos" | "cua" | "win32" | "unsupported"; nativeReady?: boolean;
 }>;
 
 export type EngineCapability = Readonly<{ available: boolean; detail: string; reason: string | null }>;

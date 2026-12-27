@@ -236,7 +236,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
 
     const voice = createVoiceService(writer, runtime, {
       allowedModels: () => store.getCompany().allowedModels,
-      frontPick: () => store.chatRoutes().effective.front,
+      chatRoutes: () => store.chatRoutes(),
     });
     const orchestrator = controller = createCompanyOrchestrator(store, runtime, [], kit, learning, piSkills, {
       prompts: piPrompts, sessions: piSessions, workspace: piWorkspace, chatTools, approvals, worktrees: workerWorktrees,

@@ -15,8 +15,23 @@ export const v2TaskScope = first(v2Statements.filter(sql => sql.startsWith("CREA
 export const v2Seals = v2Statements.filter(sql => /^CREATE TRIGGER sealed_(missions|tasks) /.test(sql));
 export const v12Replaces = (name: unknown) => name === "sealed_missions" || name === "sealed_tasks";
 
+/** Restore the published v14 shape only in isolated historical fixture databases. */
+export function omitFifteenth(db: DatabaseSync) {
+  if (!db.prepare("SELECT version FROM schema_migrations WHERE version=15").get()) return;
+  db.exec(`CREATE TEMP TABLE chat_routes_v15 AS SELECT singleton,rev,front_json,brain_json FROM main.chat_routes;
+    DROP TABLE main.chat_routes;
+    CREATE TABLE chat_routes (
+    singleton INTEGER PRIMARY KEY CHECK(singleton=1), rev INTEGER NOT NULL CHECK(rev>0),
+    front_json TEXT, brain_json TEXT
+  ) STRICT;
+    INSERT INTO main.chat_routes SELECT * FROM temp.chat_routes_v15;
+    DROP TABLE temp.chat_routes_v15;
+    DELETE FROM schema_migrations WHERE version=15`);
+}
+
 /** Restore the pre-v14 shape only in isolated historical fixture databases. */
 export function omitFourteenth(db: DatabaseSync) {
+  omitFifteenth(db);
   db.exec("DROP TABLE proactive_deliveries; DROP TABLE proactive_policy; DROP TABLE proactive_items; DELETE FROM schema_migrations WHERE version=14");
 }
 

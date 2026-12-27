@@ -6,12 +6,16 @@ import type { InboxMessage, Mission, Run, Task } from "./work.ts";
 import type { MessageResult, ToolTraceFrame } from "./runtime.ts";
 
 export type ChatLane = "front" | "brain";
+export type ChatRouteSlot = ChatLane | "voiceFast" | "voiceSlow";
 export type ChatTarget = Readonly<{ kind: ChatLane } | { kind: "role"; roleId: RoleId }>;
 export type ChatTargetView = ChatTarget & Readonly<{
   title: string; departmentId: DepartmentId | null; profileRev: number;
 }>;
-export type ChatRouteSettings = Readonly<{ rev: number; front: ModelPick | null; brain: ModelPick | null }>;
-export type ChatRoutesView = ChatRouteSettings & Readonly<{ effective: Record<ChatLane, ModelPick> }>;
+export type ChatRouteSettings = Readonly<{ rev: number; front: ModelPick | null; brain: ModelPick | null;
+  voiceFast?: ModelPick | null; voiceSlow?: ModelPick | null;
+}>;
+export type ChatRoutesView = ChatRouteSettings & Readonly<{ effective: Record<ChatLane, ModelPick> &
+  Readonly<{ voiceFast?: ModelPick | null; voiceSlow?: ModelPick | null }>; }>;
 export type WorkRoute = Readonly<{ kind: "standing"; departmentId: DepartmentId; mission: MissionInput } |
   { kind: "new_domain" | "cross_department" | "staffing" }>;
 export type WorkRouted = Readonly<{ route: "standing" | "brain"; message: InboxMessage; mission: Mission | null }>;
@@ -69,7 +73,7 @@ export type WorktreeRollbackView = Readonly<{ taskId: TaskId; rolledBackTo: stri
 
 export type CoordinationCommand =
   | { kind: "chat.routes.get" }
-  | { kind: "chat.routes.set"; expectedRev: number; routes: Pick<ChatRouteSettings, "front" | "brain"> }
+  | { kind: "chat.routes.set"; expectedRev: number; routes: Pick<ChatRouteSettings, ChatRouteSlot> }
   | { kind: "chat.targets" }
   | { kind: "chat.send"; target: ChatTarget; message: Omit<MessageInput, "targetRoleId" | "chatLane"> }
   | { kind: "chat.history"; target: { kind: "front" } | { kind: "brain" }; segmentId: SegmentId; limit?: number; before?: MessageId }

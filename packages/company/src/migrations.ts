@@ -1,4 +1,5 @@
 import { v14Statements } from "./schema-v14.ts";
+import { expectedV15Object, v15Statements } from "./schema-v15.ts";
 import { v9Statements } from "./schema-v9.ts";
 import { v13Statements } from "./schema-v13.ts";
 import { v11Statements } from "./schema-v11.ts";
@@ -65,6 +66,7 @@ const migrations = [
   { version: 12, statements: v12Statements },
   { version: 13, statements: v13Statements },
   { version: 14, statements: v14Statements },
+  { version: 15, statements: v15Statements },
 ] as const;
 function checksum(sql: string) { return createHash("sha256").update(sql).digest("hex"); }
 
@@ -75,15 +77,16 @@ function objects(db: DatabaseSync) {
 
 function verify(db: DatabaseSync, instanceId: string, through: number) {
   const actual = objects(db);
-  const ddl = [ledger, ...migrations.slice(0, through).flatMap(m => m.version === 6 || m.version === 10 || m.version === 12 ? [] : [...m.statements])]
+  const ddl = [ledger, ...migrations.slice(0, through).flatMap(m => m.version === 6 || m.version === 10 || m.version === 12 || m.version === 15 ? [] : [...m.statements])]
     .map(sql => through >= 10 && sql.startsWith("CREATE TRIGGER task_scope ") ? taskScopeV10 : sql)
     .map(sql => through < 12 ? sql : sql.startsWith("CREATE TRIGGER sealed_missions ") ? sealedMissionsV12
       : sql.startsWith("CREATE TRIGGER sealed_tasks ") ? sealedTasksV12 : sql);
   if (actual.size !== ddl.length) throw new Error("Unsupported schema or DDL drift");
   for (const sql of ddl) {
     const name = /^CREATE (?:UNIQUE )?(?:TABLE|INDEX|TRIGGER) (\w+)\b/.exec(sql)?.[1];
-    if (!name || actual.get(name) !== (through >= 6 ? expectedV6Object(sql) : sql))
-      throw new Error("DDL drift: " + name);
+    const expected = through >= 15 ? expectedV15Object(through >= 6 ? expectedV6Object(sql) : sql)
+      : through >= 6 ? expectedV6Object(sql) : sql;
+    if (!name || actual.get(name) !== expected) throw new Error("DDL drift: " + name);
   }
   const row = db.prepare("SELECT * FROM installation WHERE singleton=1").get();
   if (row?.product !== product.productId || row.instance !== instanceId || row.created_schema !== 1)

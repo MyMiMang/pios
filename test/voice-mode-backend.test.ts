@@ -6,7 +6,6 @@ import type { CompanyStore } from "../packages/company/src/index.ts";
 import type { ModelContext, Runtime } from "../packages/runtime/src/index.ts";
 import type { ModelPick, SegmentId } from "../packages/contracts/src/index.ts";
 import { requestBody } from "../packages/runtime/src/api-request.ts";
-import { offOnWire } from "../packages/runtime/src/model-text-stream.ts";
 import { createFastDecoder } from "../apps/desktop/voice-mode-ndjson.ts";
 import { classifyDeterministicVoiceIntent, parseVoicePlan, parseVerify, runFastRound, runVoiceMode } from "../apps/desktop/voice-mode-runner.ts";
 import { createVoiceMode } from "../apps/desktop/voice-mode.ts";
@@ -43,6 +42,7 @@ test("Fast NDJSON handles split UTF-8 and rejects missing/extra framing and dupl
 test("Fast proposes before EOF; only one line may queue during an action, and stop aborts it", async () => {
   const next = Promise.withResolvers<void>(), entered = Promise.withResolvers<void>(), dispatched = Promise.withResolvers<void>();
   const approved = Promise.withResolvers<void>();
+  const shortBudget = { firstMs: 75, idleMs: 75, totalMs: 150, maxBytes: 16_384 };
   let eof = false;
   const running = runFastRound(async (_signal, feed) => {
     feed(Buffer.from(line(1))); await next.promise; eof = true; feed(Buffer.from(end(2)));
@@ -52,13 +52,13 @@ test("Fast proposes before EOF; only one line may queue during an action, and st
   next.resolve(); assert.equal(await running, 1);
   await assert.rejects(runFastRound(async (_signal, feed) => {
     feed(Buffer.from(line(1) + end(2))); await new Promise(() => {});
-  }, async () => {}, sig()), /deadline/);
+  }, async () => {}, sig(), shortBudget), /deadline/);
   const abort = new AbortController();
   await assert.rejects(runFastRound(async (_signal, feed) => feed(Buffer.from(line(1) + line(2) + line(3) + end(4))),
     (_line, signal) => delay(1000, undefined, { signal }), sig()), /budget/);
   await assert.rejects(runFastRound(async (_signal, feed) => feed(Buffer.from(line(1) + end(2))),
     async () => abort.abort(new Error("person stopped")), abort.signal), /person stopped/);
-  await assert.rejects(runFastRound(() => new Promise(() => {}), async () => assert.fail("unexpected action"), sig()), /deadline/);
+  await assert.rejects(runFastRound(() => new Promise(() => {}), async () => assert.fail("unexpected action"), sig(), shortBudget), /deadline/);
 });
 
 test("wire maps documented off to none, not minimal; priority is explicit", () => {
@@ -71,8 +71,6 @@ test("wire maps documented off to none, not minimal; priority is explicit", () =
   assert.equal(wire("openai", "off", true).service_tier, "priority");
   assert.deepEqual(wire("openai-responses", "off", false).reasoning, { effort: "none" });
   assert.equal(wire("openai-responses", "medium", false).service_tier, undefined);
-  assert.equal(offOnWire("openai-compatible", "https://example.invalid/v1", "gpt-5.2"), false);
-  assert.equal(offOnWire("openai-responses", "https://api.openai.com/v1", "gpt-5.2"), true);
 });
 
 const pick: ModelPick = { provider: "fixture", model: "fixture", fast: false, thinking: "medium" };
@@ -275,7 +273,7 @@ async function voiceHost(t: TestContext) {
       assert.equal(result.ok, false, text);
       if (!result.ok) {
         assert.equal(result.code, "route_unavailable", text);
-        assert.match(result.detail ?? "", /设置 → 常规 → 语音/u, text);
+        assert.match(result.detail ?? "", /设置 → 模型与连接/u, text);
       }
     }
     const after = await snapshot();

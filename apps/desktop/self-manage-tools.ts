@@ -18,7 +18,7 @@ const routineFields = {
 } as const;
 const appFields = {
   workspace_get: "", workspace_set: "path", company_models_get: "", company_models_set: "models addModel removeModel",
-  chat_routes_get: "", chat_routes_set: "front brain executive", channel_discover: "channelId", channel_test: "channelId modelId",
+  chat_routes_get: "", chat_routes_set: "front brain voiceFast voiceSlow executive", channel_discover: "channelId", channel_test: "channelId modelId",
   tools_policy_get: "", tools_policy_set: "builtinBrowser assistantDesktop hostControl askBeforeOutbound askBeforeEditFile",
   desktop_status: "", desktop_start: "", desktop_stop: "", desktop_autostart_set: "enabled",
   skills_list: "", skills_save: "name content", skills_remove: "name", prompts_list: "",
@@ -49,7 +49,7 @@ const ROUTINE = definition("pi.routine.manage", "管理定时任务：list 查�
     everyMinutes: integer, hour: integer, minute: integer, weekday: integer, enabled: flag, targetRoleId: nullable, notifyChannelId: nullable });
 const APP = definition("pi.app.manage", "管理 PiOS 工作目录、模型池、直聊路由、工具策略、助理电脑、技能、模板、MCP、Hindsight 和话题。复盘仅生成草案。可接入、启停和测试 stdio MCP；带私存凭据的扩展不能更换启动命令或参数，不接受密钥、env 值或权限提升。",
   appFields, { path: nullable, models: { type: "array", items: modelRef }, addModel: modelRef, removeModel: modelRef,
-    front: route, brain: route, executive: route, channelId: string, modelId: string,
+    front: route, brain: route, voiceFast: route, voiceSlow: route, executive: route, channelId: string, modelId: string,
     builtinBrowser: flag, assistantDesktop: flag, hostControl: flag, askBeforeOutbound: flag, askBeforeEditFile: flag,
     enabled: flag, name: string, content: string, description: string, id: string, command: string,
     args: { type: "array", items: string }, cwd: string, env: { type: "object", properties: {}, additionalProperties: false },
@@ -178,21 +178,26 @@ export function createSelfManagement({ store, runtime, approvals, org, routines,
     return { ...store.chatRoutes(), executive: gm.profile.modelRoute, executiveRev: gm.rev };
   }
   function routesSet(a: Obj) {
-    if (a.front === undefined && a.brain === undefined && a.executive === undefined) fail("没有指定聊天路由变更");
+    if (a.front === undefined && a.brain === undefined && a.voiceFast === undefined && a.voiceSlow === undefined && a.executive === undefined) fail("没有指定聊天路由变更");
     const gm = store.getRole(store.getCompany().executiveRoleId), routes = store.chatRoutes();
-    function pick(raw: unknown, base: ModelPick): ModelPick {
+    function pick(raw: unknown, base: ModelPick, needsTools = true): ModelPick {
       const patch = record(raw);
       if (!Object.keys(patch).length) fail("模型路由补丁不能为空");
       const next = { ...parseRef(patch, base, true), fast: patch.fast === undefined ? base.fast : bool(patch.fast),
         thinking: patch.thinking === undefined ? base.thinking : patch.thinking === null ? null : text(patch.thinking, 80) };
       enabledModel(next);
-      requireTools(runtime, next);
+      if (needsTools) requireTools(runtime, next);
       return next;
     }
     const front = a.front === undefined ? routes.front : a.front === null ? null : pick(a.front, routes.effective.front);
     const brain = a.brain === undefined ? routes.brain : a.brain === null ? null : pick(a.brain, routes.effective.brain);
+    const voicePatch = (raw: unknown, base: ModelPick) => raw === null ? null : pick(raw, base, false);
     const executive = a.executive === undefined ? null : pick(a.executive, gm.profile.modelRoute);
-    if (a.front !== undefined || a.brain !== undefined) store.setChatRoutes(routes.rev, { front, brain });
+    if (a.front !== undefined || a.brain !== undefined || a.voiceFast !== undefined || a.voiceSlow !== undefined) {
+      store.setChatRoutes(routes.rev, { front, brain,
+        ...(a.voiceFast === undefined ? {} : { voiceFast: voicePatch(a.voiceFast, routes.effective.voiceFast ?? routes.effective.front) }),
+        ...(a.voiceSlow === undefined ? {} : { voiceSlow: voicePatch(a.voiceSlow, routes.effective.voiceSlow ?? routes.effective.front) }) });
+    }
     if (executive) store.configureExecutive(executive, gm.rev);
     return routesGet();
   }

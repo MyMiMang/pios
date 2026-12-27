@@ -9,7 +9,7 @@ import { test, type TestContext } from "node:test";
 import { openCompany } from "@pios/company";
 import { PRODUCT_MANIFEST } from "@pios/contracts";
 import { acquireWriter, companyFile } from "@pios/platform";
-import { action, binding, deliver, file, first, harness, omitFifth, omitThirteenth, profile, project, rejects, v2Seals, v2TaskScope, worker } from "./company-support.ts";
+import { action, base, binding, deliver, designer, engineer, file, first, harness, omitFifteenth, omitFifth, omitThirteenth, profile, project, rejects, v2Seals, v2TaskScope, worker } from "./company-support.ts";
 import { fixture } from "./support.ts";
 import { migrate } from "../packages/company/src/migrations.ts";
 
@@ -40,7 +40,7 @@ test("真实 M1 库原地升至 v13：安装身份、旧摘要与时间不变；
     assert.equal(s.instanceId, original);
     assert.equal(db.prepare("SELECT created_schema FROM installation").get()?.created_schema, 1);
     const migrations = db.prepare("SELECT * FROM schema_migrations ORDER BY version").all();
-    assert.equal(migrations.length, 14);
+    assert.equal(migrations.length, 15);
     assert.deepEqual({ ...migrations[0] }, { version: 1, checksum: firstDigest, applied_at: 1234 });
     digest = String(migrations[1]?.checksum);
     assert.equal(digest, "77a93a0add78df17561dc60d2528c266ba58518573dd3264ed3568a28e091708");
@@ -110,8 +110,8 @@ test("在用 v12 升级 v13：登记失败原子回滚，原有摘要、时间�
   db.exec("DROP TRIGGER temp.reject_thirteenth");
   migrate(db, s.instanceId);
   const after = snapshot();
-  assert.deepEqual(after[1]?.slice(0, -2), before[1]);
-  assert.deepEqual(after[1]?.slice(-2).map(row => row.version), [13, 14]);
+  assert.deepEqual(after[1]?.slice(0, -3), before[1]);
+  assert.deepEqual(after[1]?.slice(-3).map(row => row.version), [13, 14, 15]);
   assert.deepEqual(after.slice(2), before.slice(2));
   assert.equal(db.prepare("SELECT COUNT(*) n FROM department_purges").get()?.n, 0);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
@@ -282,7 +282,7 @@ test("写入迁移记录时突发失败：整版 DDL 连同索引和触发器一
   } finally { writer.close(); }
   const next = openCompany(f);
   try {
-    assert.equal(next.db.prepare("SELECT COUNT(*) n FROM schema_migrations").get()?.n, 14);
+    assert.equal(next.db.prepare("SELECT COUNT(*) n FROM schema_migrations").get()?.n, 15);
     assert.equal(next.instanceId, original);
   } finally { next.close(); }
 });
@@ -335,4 +335,28 @@ test("收件和首个运行原子入账；断电未发出的对话不得卡住�
   assert.equal(reopened.getConsoleSnapshot().running.length, 0);
   const stable = reopened.getConsoleSnapshot();
   assert.deepEqual(h.reopen().getConsoleSnapshot(), stable);
+});
+
+test("v14→v15 保留原路由与迁移校验和，语音槽可独立更新、清空并重开复检", t => {
+  const h = harness(t);
+  const old = h.store.setChatRoutes(1, { front: engineer, brain: designer });
+  omitFifteenth(h.store.db);
+  const history = h.store.db.prepare("SELECT * FROM schema_migrations WHERE version<15 ORDER BY version").all();
+  assert.equal(history.length, 14);
+  assert.deepEqual(h.store.db.prepare("PRAGMA table_info(chat_routes)").all().map(c => c.name),
+    ["singleton", "rev", "front_json", "brain_json"]);
+  const s = h.reopen();
+  assert.deepEqual(s.chatRoutes(), old);
+  assert.deepEqual(s.db.prepare("SELECT * FROM schema_migrations WHERE version<15 ORDER BY version").all(), history);
+  assert.ok(s.db.prepare("SELECT checksum FROM schema_migrations WHERE version=15").get());
+  const firstVoice = s.setChatRoutes(old.rev, { front: old.front, brain: old.brain, voiceFast: base });
+  const configured = s.setChatRoutes(firstVoice.rev, { front: old.front, brain: old.brain, voiceSlow: designer });
+  assert.deepEqual(configured.effective, { ...old.effective, voiceFast: base, voiceSlow: designer });
+  const restarted = h.reopen();
+  assert.deepEqual(restarted.chatRoutes(), configured);
+  const cleared = restarted.setChatRoutes(configured.rev, { front: old.front, brain: old.brain, voiceFast: null });
+  assert.deepEqual(cleared.effective, { ...old.effective, voiceFast: null, voiceSlow: designer });
+  assert.throws(() => restarted.setChatRoutes(cleared.rev, { front: old.front, brain: old.brain,
+    voiceFast: { ...base, model: "not-allowed" } }));
+  assert.deepEqual(h.reopen().chatRoutes(), cleared);
 });

@@ -19,8 +19,7 @@ const signal = () => new AbortController().signal;
 const ref = ({ provider, model }: ModelRef): ModelRef => ({ provider, model });
 const instruction = "当前页往下滚一屏";
 const action = '{"n":1,"op":"input","args":{"kind":"scroll","display":"primary","x":2,"y":4,"direction":"down","amount":1}}\n{"n":2,"op":"end"}\n';
-// The existing off-on-wire predicate requires these IDs and this origin. The direct
-// perform fixture below intercepts every request before transport; no external I/O.
+// The direct perform fixtures intercept requests; no external I/O.
 const openAI = "https://api.openai.com/v1";
 const front = selection({ model: "gpt-5.1", thinking: "medium" });
 const chosen = selection({ model: "gpt-5.2", thinking: "medium" });
@@ -49,7 +48,7 @@ test("voice configuration persists independently; default and override stream th
     assert.equal(io.tools.length, 0);
     const pick = ctx.modelRoute.sent;
     calls.push(pick);
-    io.delta(pick.thinking === "off" ? action : '{"kind":"done"}');
+    io.delta(io.system.includes("NDJSON") ? action : '{"kind":"done"}');
   } } });
   await configure(runtime, api(openAI, "openai", [model(front.model), model(chosen.model), model(brain.model),
     model(other.model, { exactThinkingLevels: ["off", "high"] })]));
@@ -67,7 +66,8 @@ test("voice configuration persists independently; default and override stream th
   store.initializeCompany({ executive: profile("总经理", front), allowedModels: allowed });
   const routes = store.setChatRoutes(store.chatRoutes().rev, { front, brain });
   assert.deepEqual((await svc().getConfig()).controlModelStatus, {
-    usable: true, source: "front", effective: ref(front), issue: null, message: null,
+    usable: true, source: "front", effective: ref(front), issue: null, message: null, candidates: [],
+    effectiveFast: { ...front, thinking: null }, effectiveSlow: { ...front, thinking: null },
   });
 
   for (const modelRef of [null, ref(chosen), ref(other), null]) {
@@ -78,7 +78,8 @@ test("voice configuration persists independently; default and override stream th
       const saved = await voice.setConfig({ controlModel: modelRef });
       assert.deepEqual(saved.controlModel, modelRef);
       assert.deepEqual(saved.controlModelStatus, {
-        usable: true, source: modelRef ? "override" : "front", effective: ref(pick), issue: null, message: null,
+        usable: true, source: modelRef ? "override" : "front", effective: ref(pick), issue: null, message: null, candidates: [],
+        effectiveFast: { ...pick, thinking: pick === other ? "off" : null }, effectiveSlow: { ...pick, thinking: pick === other ? "high" : null },
       });
       assert(!readdirSync(writer.root).some(name => /^voice-config\..*\.tmp$/.test(name)));
       assert.deepEqual(JSON.parse(readFileSync(path, "utf8")).controlModel, modelRef);
@@ -93,7 +94,7 @@ test("voice configuration persists independently; default and override stream th
     assert.deepEqual(await runVoiceMode(instruction, runtime, currentFront, signal(), host, undefined,
       { controlModel: restarted.getControlModel(), allowedModels: allowed }), { completed: 1, effect: "confirmed" });
     assert.equal(host.clicks(), 1);
-    assert.deepEqual(calls.splice(0), [{ ...pick, thinking: "off" }, pick]);
+    assert.deepEqual(calls.splice(0), [{ ...pick, thinking: pick === other ? "off" : null }, { ...pick, thinking: pick === other ? "high" : null }]);
     assert.deepEqual(store.chatRoutes(), routes);
     for (const chatLane of ["front", "brain"] as const) {
       const message = store.submitMessage({ clientId: randomUUID(), content: "普通对话", chatLane });
@@ -114,37 +115,35 @@ const issueText = {
   no_abort: /不支持.*中途打断/u,
   no_thinking_off: /不能显式关闭思考/u,
   no_slow_thinking: /没有.*思考档位/u,
+  no_image_input: /不支持视觉输入/u,
 } satisfies Record<VoiceControlModelIssue, RegExp>;
 
 function explained(issue: VoiceControlModelIssue, value: string | null | undefined) {
   assert.ok(value, `missing user-facing detail for ${issue}`);
   assert.match(value, issueText[issue]);
-  assert.match(value, /设置 → 常规 → 语音.*跟随前台对话模型/u);
+  assert.match(value, /设置 → 模型与连接/u);
   return value;
 }
 
 test("runtime capability failures remain strict and produce the same readable explanation in settings, preflight and execution", async t => {
   let calls = 0;
   const { runtime, writer } = environment(t, { runtime: { async directPerform() { calls++; } } });
-  const noOff = ref(selection({ model: "fixture-thinks" }));
   const noStream = ref(selection({ provider: "no-stream", model: front.model }));
   const noAbort = ref(selection({ provider: "no-abort", model: front.model }));
-  const noSlow = ref(selection({ provider: "no-slow", model: front.model }));
   const noAccount = ref(selection({ provider: "no-account", model: front.model }));
   const native = ref(selection({ provider: "native", model: "fixture-cli" }));
-  await configure(runtime, api(openAI, "openai", [model(front.model), model(noOff.model, { exactThinkingLevels: ["off", "medium"] })]));
-  for (const [target, flags] of [[noStream, { supportsStreaming: false }], [noAbort, { supportsAbort: false }],
-    [noSlow, { exactThinkingLevels: ["off"] }]] as const) {
+  await configure(runtime, api(openAI, "openai", [model(front.model)]));
+  for (const [target, flags] of [[noStream, { supportsStreaming: false }], [noAbort, { supportsAbort: false }]] as const) {
     await configure(runtime, { ...api(openAI, "openai", [model(target.model, flags)]), id: target.provider });
   }
   const put = async (channel: Parameters<typeof configure>[1]) => runtime.change({ kind: "channel.put", channel,
     expectedRevision: runtime.view().revision });
   await put({ ...api(openAI, "openai", [model(noAccount.model)]), id: noAccount.provider });
   await put({ id: native.provider, kind: "codex", models: [model(native.model, { nativeExecution: true, requiresIsolatedHome: true })] });
-  let allowed = [ref(front), noOff, noStream, noAbort, noSlow, noAccount, native];
+  let allowed = [ref(front), noStream, noAbort, noAccount, native];
   const voice = createVoiceService(writer, runtime, { allowedModels: () => allowed, frontPick: () => front });
-  for (const [target, issue] of [[noOff, "no_thinking_off"], [noStream, "no_streaming"], [noAbort, "no_abort"],
-    [native, "unsupported_transport"], [noSlow, "no_slow_thinking"], [noAccount, "channel_unavailable"],
+  for (const [target, issue] of [[noStream, "no_streaming"], [noAbort, "no_abort"],
+    [native, "channel_unavailable"], [noAccount, "channel_unavailable"],
     [ref(front), "not_in_allowed_models"]] as const) {
     await voice.setConfig({ controlModel: target });
     if (issue === "not_in_allowed_models") allowed = allowed.filter(item => item.model !== front.model);
@@ -164,8 +163,8 @@ test("runtime capability failures remain strict and produce the same readable ex
     assert.equal(host.clicks(), 0);
     assert.equal(calls, 0);
     if (issue !== "not_in_allowed_models") {
-      const kind = issue === "no_slow_thinking" ? "slow" : "fast";
-      const pick = { ...target, fast: false, thinking: kind === "fast" ? "off" : "medium" };
+      const kind = "fast";
+      const pick = { ...target, fast: false, thinking: null };
       assert.deepEqual(runtime.streamModelText.diagnose(pick, kind), { ok: false, issue });
       assert.throws(() => runtime.streamModelText.available(pick, kind), { reason: "route_unavailable", code: "unavailable" });
     }
@@ -182,9 +181,9 @@ test("runtime capability failures remain strict and produce the same readable ex
 test("voice execution reports a route lost after preflight; stopping remains distinguishable", async t => {
   let stop = false;
   const parent = new AbortController();
-  const { runtime } = environment(t, { runtime: { async directPerform(ctx, active, io) {
+  const { runtime } = environment(t, { runtime: { async directPerform(_ctx, active, io) {
     if (stop) { parent.abort(); active.throwIfAborted(); }
-    if (ctx.modelRoute.sent.thinking === "off") io.delta(action);
+    if (io.system.includes("NDJSON")) io.delta(action);
     else throw new RuntimeError("stale_account", "conflict");
   } } });
   await configure(runtime, api(openAI, "openai", [model(front.model)]));
@@ -215,17 +214,17 @@ test("signed commands reject unsafe routes with Chinese detail while ordinary fr
   const call = commandClient(host.bootstrap);
   const fresh = ok(await call({ kind: "voice.config.get" }));
   assert.equal(fresh.controlModel, null);
-  assert.equal(fresh.controlModelStatus?.source, "front");
-  const channel = ok(await call({ kind: "channel.put", channel: api(relay.url, "openai-compatible", [model(front.model), model(brain.model), model(chosen.model)]), expectedRevision: 0 }));
+  assert.equal(fresh.controlModelStatus?.source, "auto");
+  const channel = ok(await call({ kind: "channel.put", channel: api(relay.url, "openai-compatible", [model(front.model, { supportsImageInput: true, exactThinkingLevels: ["medium"] }),
+    model(brain.model, { supportsImageInput: true, exactThinkingLevels: ["high"] }), model(chosen.model)]), expectedRevision: 0 }));
   let revision = ok(await call({ kind: "account.put", expectedRevision: channel.revision,
     account: { channel: "loop", id: "one", proxyId: null, auth: "api_key" }, secret: "local-only" })).revision;
   const negative = [
-    { issue: "no_streaming", channel: { ...api(openAI, "openai", [model(front.model, { supportsStreaming: false })]), id: "voice-no-stream" }, account: true },
-    { issue: "no_abort", channel: { ...api(openAI, "openai", [model(front.model, { supportsAbort: false })]), id: "voice-no-abort" }, account: true },
-    { issue: "no_slow_thinking", channel: { ...api(openAI, "openai", [model(front.model, { exactThinkingLevels: ["off"] })]), id: "voice-no-slow" }, account: true },
-    { issue: "channel_unavailable", channel: { ...api(openAI, "openai", [model(front.model)]), id: "voice-no-account" }, account: false },
-    { issue: "unsupported_transport", channel: { id: "voice-cli", kind: "codex",
-      models: [model(front.model, { nativeExecution: true, requiresIsolatedHome: true })] }, account: false },
+    { issue: "no_streaming", channel: { ...api(openAI, "openai", [model(front.model, { supportsStreaming: false, supportsImageInput: true })]), id: "voice-no-stream" }, account: true },
+    { issue: "no_abort", channel: { ...api(openAI, "openai", [model(front.model, { supportsAbort: false, supportsImageInput: true })]), id: "voice-no-abort" }, account: true },
+    { issue: "channel_unavailable", channel: { ...api(openAI, "openai", [model(front.model, { supportsImageInput: true })]), id: "voice-no-account" }, account: false },
+    { issue: "channel_unavailable", channel: { id: "voice-cli", kind: "codex",
+      models: [model(front.model, { nativeExecution: true, requiresIsolatedHome: true, supportsImageInput: true })] }, account: false },
   ] as const;
   for (const sample of negative) {
     const added = ok(await call({ kind: "channel.put", channel: sample.channel, expectedRevision: revision }));
@@ -236,9 +235,9 @@ test("signed commands reject unsafe routes with Chinese detail while ordinary fr
   const org = ok(await call({ kind: "company.initialize", setup: { executive: profile("总经理", front),
     allowedModels: [...[front, brain, chosen].map(ref), ...negative.map(({ channel }) => ({ provider: channel.id, model: front.model }))] } }));
   const settings = ok(await call({ kind: "chat.routes.get" }));
-  const routes = ok(await call({ kind: "chat.routes.set", expectedRev: settings.rev, routes: { front, brain } }));
+  let routes = ok(await call({ kind: "chat.routes.set", expectedRev: settings.rev, routes: { front, brain } }));
   const configured = ok(await call({ kind: "voice.config.set", patch: { enabled: true, sttMode: "local_streaming", controlModel: ref(chosen) } }));
-  const first = explained("no_thinking_off", configured.controlModelStatus?.message);
+  const first = explained("no_image_input", configured.controlModelStatus?.message);
   const scope = ok(await call({ kind: "voice.mode.start", segmentId: org.segmentId, stt: "local_streaming", send: "direct" }));
   const { modeId, generation } = scope;
   async function submit(text: string) {
@@ -247,6 +246,20 @@ test("signed commands reject unsafe routes with Chinese detail while ordinary fr
     return call({ kind: "voice.mode.submit", modeId, generation, utteranceId, text });
   }
   assert.deepEqual(await submit(instruction), { ok: false, code: "route_unavailable", detail: first });
+  const outsidePool = await call({ kind: "chat.routes.set", expectedRev: routes.rev, routes: {
+    front, brain, voiceFast: selection({ model: "not-allowed" }),
+  } });
+  assert.equal(outsidePool.ok, false);
+  const voiceRoutes = ok(await call({ kind: "chat.routes.set", expectedRev: routes.rev, routes: {
+    front, brain, voiceFast: front, voiceSlow: brain,
+  } }));
+  assert.deepEqual(voiceRoutes.effective, { front, brain, voiceFast: front, voiceSlow: brain });
+  const voiceStatus = ok(await call({ kind: "voice.config.get" })).controlModelStatus;
+  assert.deepEqual({ source: voiceStatus?.source, fast: voiceStatus?.effectiveFast, slow: voiceStatus?.effectiveSlow },
+    { source: "chat_routes", fast: front, slow: brain });
+  const partialClear = ok(await call({ kind: "chat.routes.set", expectedRev: voiceRoutes.rev, routes: { front, brain, voiceFast: null } }));
+  assert.deepEqual(partialClear.effective, { front, brain, voiceFast: null, voiceSlow: brain });
+  routes = ok(await call({ kind: "chat.routes.set", expectedRev: partialClear.rev, routes: { front, brain, voiceSlow: null } }));
   // Changing settings does not revoke or relax the utterance protocol; each failed submit is new.
   for (const { issue, channel: { id } } of negative) {
     const view = ok(await call({ kind: "voice.config.set", patch: { controlModel: { provider: id, model: front.model } } }));
