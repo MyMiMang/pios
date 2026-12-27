@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { CompanyError, type CompanyStore } from "../../packages/company/src/index.ts";
 import type { Run, VoiceModeBinding, VoiceModeCommand, VoiceModeFrame, VoiceModeReason, VoiceModeReplies, VoiceModeScope } from "../../packages/contracts/src/index.ts";
 import type { VoiceService } from "./voice.ts";
+import type { DeterministicVoiceIntent } from "./voice-mode-runner.ts";
 
 const uuid = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value);
 const stopWord = (text: string) => /^(?:停|停止|停下|取消|别动|住手|取消操作|stop|cancel)[。.!！?？,，、;；\s]*$/u.test(text.normalize("NFKC").trim().replace(/[A-Z]/g, ch => ch.toLowerCase()));
@@ -17,12 +18,13 @@ type Host = {
   enqueue(id: Run["id"]): void;
   cancel(binding: VoiceModeBinding): boolean;
   abort(binding: VoiceModeBinding): void;
-  checkRoute(): void;
+  checkRoute(text: string): DeterministicVoiceIntent | null;
 };
 type Mode = {
   scope: VoiceModeScope; segmentId: Snapshot["segmentId"]; stt: string; expires: number; deadline: number;
   stop: AbortController; timer?: ReturnType<typeof setTimeout>; frame?: VoiceModeFrame;
-  transcribing: Set<string>; accepted: Map<string, { text: string; binding: VoiceModeBinding }>; bound?: VoiceModeBinding;
+  transcribing: Set<string>; accepted: Map<string, { text: string; binding: VoiceModeBinding }>;
+  bound?: VoiceModeBinding & { intent: DeterministicVoiceIntent | null };
 };
 export function createVoiceMode(store: CompanyStore, voice: VoiceService, host: Host) {
   let active: Mode | undefined, generation = 0, closed = false;
@@ -135,10 +137,11 @@ export function createVoiceMode(store: CompanyStore, voice: VoiceService, host: 
     if (previous) { if (previous.text !== c.text) throw stale(); return previous.binding; }
     if (mode.bound || host.busy() || mode.accepted.size >= 128) throw busy();
     if (mode.frame?.utteranceId !== c.utteranceId) throw stale();
-    host.checkRoute();
+    const intent = host.checkRoute(c.text);
     const run = store.acceptVoiceMessage(mode.segmentId, c.utteranceId, c.text);
     if (run.target.kind !== "chat") throw stale();
-    const bound = mode.bound = { runId: run.id, messageId: run.target.messageId, attempt: run.attempt };
+    const bound = { runId: run.id, messageId: run.target.messageId, attempt: run.attempt };
+    mode.bound = { ...bound, intent };
     mode.accepted.set(c.utteranceId, { text: c.text, binding: bound });
     publish(mode, { phase: "thinking", step: "route", utteranceId: c.utteranceId, reason: null, effect: "none",
       action: 0, round: 0, callId: null, approvalId: null });
@@ -149,9 +152,9 @@ export function createVoiceMode(store: CompanyStore, voice: VoiceService, host: 
     queued(run: Run) { const mode = binding(run); return !!mode && !mode.stop.signal.aborted; },
     bind(run: Run) {
       const mode = binding(run);
-      if (!mode) throw stale();
+      if (!mode?.bound) throw stale();
       check(mode);
-      return { signal: mode.stop.signal, report: (patch: VoiceModeProgress) => {
+      return { signal: mode.stop.signal, intent: mode.bound.intent, report: (patch: VoiceModeProgress) => {
         if (active === mode && !mode.stop.signal.aborted) { check(mode); publish(mode, patch); }
       } };
     },

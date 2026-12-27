@@ -1,6 +1,6 @@
 import { isVoiceClient } from "../../packages/company/src/inbox.ts";
 import { createVoiceMode } from "./voice-mode.ts";
-import { executeVoiceRun, voiceDescendantTool, voicePicks } from "./voice-mode-orchestrator.ts";
+import { checkVoiceRoute, executeVoiceRun, voiceDescendantTool } from "./voice-mode-orchestrator.ts";
 import type { VoiceService } from "./voice.ts";
 import { parseProactiveChatIntent } from "./proactive-nlp.ts";
 import { emitMissionCompletionReceipt, isMissionCompletionReceipt, recoverPendingCompletionReceipts } from "./mission-completion-receipt.ts";
@@ -569,7 +569,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
       (piServices.approvals?.list().some(c => c.state === "pending") ?? false),
     enqueue: enqueueReceipt, cancel: b => store.cancelQueuedVoice(b.runId, b.attempt, b.messageId),
     abort: b => { if (activeRun(b.runId)?.attempt === b.attempt) abortRun(b.runId); },
-    checkRoute: () => { voicePicks(runtime, store.chatRoutes().effective.front); },
+    checkRoute: text => checkVoiceRoute(text, runtime, () => store.chatRoutes().effective.front),
   });
   recoverPendingCompletionReceipts(store, enqueueReceipt, piServices.missionWorkspaces, warnReceipt);
   repoQueue?.reconcile();
