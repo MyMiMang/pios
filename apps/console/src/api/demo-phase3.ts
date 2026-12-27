@@ -6,6 +6,7 @@ import type {
   RoutineSchedule, RoutineView, VersionId, VoiceConfigPatch, VoiceConfigView,
   VoiceControlModelStatus, VoiceSpeakResult, VoiceTranscribeResult,
 } from "@pios/contracts";
+import { isCliChannelKind } from "./catalog.ts";
 import { ConsoleApiError } from "./ipc-errors.ts";
 import type { Phase3Transport } from "./phase3-types.ts";
 import type { ConsoleProjection } from "./types.ts";
@@ -127,12 +128,25 @@ export function createDemoPhase3(deps: {
       return fail("not_in_allowed_models", "所选模型已不在当前可用模型列表中。");
     }
     const channel = state.runtimeView?.channels.find(c => c.id === target.provider);
-    if (channel && !channel.ready) return fail("channel_unavailable", "语音操控模型的渠道暂未就绪，请检查模型与账号是否可用。");
+    if (state.runtimeView && !channel) {
+      return fail("channel_unavailable", "语音操控模型的渠道暂未就绪，请检查模型与账号是否可用。");
+    }
+    if (channel && isCliChannelKind(channel.kind)) {
+      return fail("unsupported_transport", "这个模型的渠道不支持语音操控所需的直连流式输出。");
+    }
+    const accounts = state.runtimeView?.accounts.filter(a => a.channelId === target.provider) ?? [];
+    if (accounts.length > 0 && !accounts.some(a => a.configured && a.active)) {
+      return fail("channel_unavailable", "语音操控模型的渠道暂未就绪，请检查模型与账号是否可用。");
+    }
+    const modelDef = channel?.models.find(m => m.id === target.model);
+    if (modelDef && !modelDef.capabilities.supportsStreaming) {
+      return fail("no_streaming", "这个模型不支持流式输出，无法用于语音操控的快速响应。");
+    }
+    if (modelDef && !modelDef.capabilities.supportsAbort) {
+      return fail("no_abort", "这个模型不支持中途打断，无法用于语音操控。");
+    }
     if (/reasoner|no[-_]?thinking[-_]?off/i.test(target.model)) {
       return fail("no_thinking_off", "这个模型不能显式关闭思考，无法用于语音操控的快速响应。");
-    }
-    if (channel?.kind === "cli") {
-      return fail("unsupported_transport", "这个模型的渠道不支持语音操控所需的直连流式输出。");
     }
     return { usable: true, source, effective: target, issue: null, message: null };
   }

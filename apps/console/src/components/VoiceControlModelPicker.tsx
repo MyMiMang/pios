@@ -11,6 +11,7 @@ interface VoiceControlModelPickerProps {
   readonly value: ModelRef | null;
   readonly frontModel?: ModelRef | null | undefined;
   readonly disabled?: boolean;
+  readonly menuOpen?: boolean | undefined;
   readonly onChange: (next: ModelRef | null) => void;
 }
 
@@ -25,11 +26,13 @@ export function VoiceControlModelPicker({
   value,
   frontModel = null,
   disabled = false,
+  menuOpen,
   onChange,
 }: VoiceControlModelPickerProps) {
   const directory = useContext(ChannelDirectory);
   const labelOf = (ref: ModelRef) => `${channelName(directory, ref.provider)} · ${ref.model}`;
-  const { rootRef, trigger, listId, open, setOpen, close, onKeyDown } = useSettingsPicker(disabled);
+  const { rootRef, trigger, listId, open: pickerOpen, setOpen, close, onKeyDown } = useSettingsPicker(disabled);
+  const open = !disabled && (menuOpen ?? pickerOpen);
 
   const uniqueModels = useMemo(() => {
     const seen = new Set<string>();
