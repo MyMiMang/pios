@@ -298,6 +298,7 @@ test("语音引擎（凭据加密不回显 + 回环 speak/transcribe）与外部
   const f = fixture(t);
 
   const hits: Array<{ path: string; headers: Record<string, string | string[] | undefined>; body: Buffer }> = [];
+  let connections = 0;
   const sockets = new Set<Socket>();
   const mockApi = createServer((req, res) => {
     const chunks: Buffer[] = [];
@@ -320,7 +321,11 @@ test("语音引擎（凭据加密不回显 + 回环 speak/transcribe）与外部
       res.end(JSON.stringify({ ok: true }));
     });
   });
-  mockApi.on("connection", s => { sockets.add(s); s.once("close", () => sockets.delete(s)); });
+  mockApi.on("connection", s => {
+    connections += 1;
+    sockets.add(s);
+    s.once("close", () => sockets.delete(s));
+  });
   await new Promise<void>(resolve => mockApi.listen(0, product.host, () => resolve()));
   const addr = mockApi.address();
   assert(addr && typeof addr !== "string");
@@ -360,6 +365,22 @@ test("语音引擎（凭据加密不回显 + 回环 speak/transcribe）与外部
   const stt = ok(await call({ kind: "voice.transcribe", audioBase64: audioPayload, mediaType: "audio/wav" }));
   assert.equal(stt.text, "你好，派司语音识别通过");
   assert.equal(stt.model, "whisper-1");
+
+  // Keep a valid cloud endpoint configured: rejected modes must not contact it.
+  const providerTraffic = () => ({ connections, requests: hits.length });
+  const expectedTraffic = providerTraffic();
+  const blockedModes = [
+    { enabled: true, sttMode: "local_streaming", detail: "当前已设为本地流式识别，不走云端转写接口；请直接使用本机流式语音或在语音设置中改回自定义接口。" },
+    { enabled: true, sttMode: "off", detail: "语音识别未开启，请在语音设置中开启并配置识别服务。" },
+    { enabled: false, sttMode: "local_streaming", detail: "语音总开关未开启，请先在语音设置中开启。" },
+  ] as const;
+  for (const { detail, ...patch } of blockedModes) {
+    ok(await call({ kind: "voice.config.set", patch }));
+    const result = await call({ kind: "voice.transcribe", audioBase64: "YXVkaW8=", mediaType: "audio/wav" });
+    assert.deepEqual(result, { ok: false, code: "conflict", detail });
+    assert.deepEqual(providerTraffic(), expectedTraffic);
+  }
+  ok(await call({ kind: "voice.config.set", patch: { enabled: true, sttMode: "openai_compat" } }));
 
   // 2) External channels: Webhook + Feishu + Telegram over loopback with encrypted secrets
   const webhookSecret = "whsec-test-only-123";
