@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import type { CompanyStore } from "../packages/company/src/index.ts";
 import type { ModelContext, Runtime } from "../packages/runtime/src/index.ts";
@@ -8,10 +8,18 @@ import type { ModelPick, SegmentId } from "../packages/contracts/src/index.ts";
 import { requestBody } from "../packages/runtime/src/api-request.ts";
 import { offOnWire } from "../packages/runtime/src/model-text-stream.ts";
 import { createFastDecoder } from "../apps/desktop/voice-mode-ndjson.ts";
-import { parseVoicePlan, parseVerify, runFastRound, runVoiceMode } from "../apps/desktop/voice-mode-runner.ts";
+import { classifyDeterministicVoiceIntent, parseVoicePlan, parseVerify, runFastRound, runVoiceMode } from "../apps/desktop/voice-mode-runner.ts";
 import { createVoiceMode } from "../apps/desktop/voice-mode.ts";
 import { createStream } from "../apps/desktop/stream.ts";
 import type { VoiceService } from "../apps/desktop/voice.ts";
+import { startHost } from "../apps/desktop/host.ts";
+import { openCompany } from "../packages/company/src/index.ts";
+import { commandClient } from "../packages/platform/src/index.ts";
+import { brief, chat, first, formation } from "./company-support.ts";
+import { api, array, callTool, chatReply, model, obj, ok, selection, server } from "./runtime-support.ts";
+import { fixture } from "./support.ts";
+import { setup } from "./scenario.ts";
+import { poll } from "./tools-support.ts";
 
 const sig = () => new AbortController().signal;
 const line = (n: number, display = "primary", x = n) => JSON.stringify({ n, op: "input", args: { kind: "click", display, x, y: 1 } }) + "\n";
@@ -122,7 +130,7 @@ test("continuous mode lease ends on missed keepalive; stopping an old scope cann
   const store = { bootId: "fixture", getCompany: () => ({ segmentId }) } as CompanyStore;
   const voice = { async getConfig() { return { enabled: true, sttMode: "local_streaming" }; } } as VoiceService;
   const mode = createVoiceMode(store, voice, { emit: createStream(store.bootId).voiceMode, busy: () => false,
-    enqueue() {}, cancel: () => false, abort() {}, checkRoute() {} });
+    enqueue() {}, cancel: () => false, abort() {}, checkRoute: () => null });
   const start = { kind: "voice.mode.start", segmentId, stt: "local_streaming", send: "preview_2s" } as const;
   const first = await mode.command(start, sig()); assert.ok(first && "modeId" in first);
   const scope = { modeId: first.modeId, generation: first.generation };
@@ -147,7 +155,7 @@ test("reserved voice IDs cannot be forged, stop cancels the exact queued run, an
   assert.throws(() => store.submitMessage({ content: "不应被接收", clientId: "voice-mode:" + utteranceId }));
   const voice = { async getConfig() { return { enabled: true, sttMode: "local_streaming" }; } } as VoiceService;
   const controller = createVoiceMode(store, voice, { emit: createStream(store.bootId).voiceMode, busy: () => false, enqueue() {},
-    cancel: binding => store.cancelQueuedVoice(binding.runId, binding.attempt, binding.messageId), abort() {}, checkRoute() {} });
+    cancel: binding => store.cancelQueuedVoice(binding.runId, binding.attempt, binding.messageId), abort() {}, checkRoute: () => null });
   const started = await controller.command({ kind: "voice.mode.start", segmentId, stt: "local_streaming", send: "direct" }, sig());
   assert.ok(started && "modeId" in started);
   const scope = { modeId: started.modeId, generation: started.generation };
@@ -187,4 +195,172 @@ test("a bound voice reminder commits once while the final mixed result remains v
   store.finishVoiceRun(run.id, run.attempt, id, "已设提醒；本机动作未执行。");
   assert.equal(store.getRun(run.id).state, "succeeded");
   assert.ok(store.getConsoleSnapshot().messages.some(msg => msg.replyToId === id && msg.content.includes("本机动作未执行")));
+});
+
+const hostOnly = ["打开备忘录", "当前页往下滚一屏"];
+const mixed = ["十分钟后提醒我交稿，然后向下滚动", "查项目;再打开备忘录", "建任务：整理材料，点击确定", "创建滚动网页任务",
+  "建任务：输入资料", "查公司状态\n查任务", "查任务，再查项目", "十分钟后提醒我点击按钮", "打开任务列表",
+  "建任务：整理材料以及退出备忘录", "建任务：整理材料 / 锁屏", "十分钟后提醒我交稿｜锁屏", "十分钟后提醒我交稿也要打字"];
+
+test("pure voice classification refuses compound clauses, host actions, and vague requests", () => {
+  for (const [text, kind] of [["十分钟后提醒我交稿", "reminder"], ["设提醒：明天上午9:00提醒我交稿", "reminder"],
+    ["请帮我新建一个测试任务。", "create_task"],
+    ["请帮我建任务：整理材料", "create_task"], ["查一下当前项目", "query"], ["查任务", "query"], ["查提醒", "query"],
+    ["查公司状态", "query"], ["查团队状态", "query"]] as const) {
+    assert.equal(classifyDeterministicVoiceIntent(text)?.kind, kind, text);
+  }
+  for (const text of [...hostOnly, ...mixed, "帮我看看怎么处理"]) assert.equal(classifyDeterministicVoiceIntent(text), null, text);
+});
+
+test("runner never probes either model for pure intents; host and ambiguous routes fail before any action when either model is unavailable", async () => {
+  let probes = 0;
+  for (const missing of ["fast", "slow"] as const) {
+    const fake = runtime([]);
+    fake.streamModelText.available = (_pick, kind) => {
+      probes++;
+      if (kind === missing) throw Error("no " + missing);
+    };
+    const seen: string[] = [];
+    const deps = { report() {}, host: observations(seen), async pios(text: string) { seen.push(text); return true; } };
+    const before = probes;
+    await runVoiceMode("查项目", fake, pick, sig(), deps);
+    assert.equal(probes, before); assert.deepEqual(seen, ["查项目"]);
+    seen.length = 0;
+    for (const text of [...hostOnly, ...mixed]) await assert.rejects(runVoiceMode(text, fake, pick, sig(), deps), { reason: "route_unavailable" });
+    assert.deepEqual(seen, []);
+  }
+});
+
+async function voiceHost(t: TestContext) {
+  const f = fixture(t);
+  const store = openCompany(f);
+  let projectId, departmentId;
+  try {
+    store.initializeCompany(setup);
+    const group = formation("交付组");
+    assert.ok("head" in group.department);
+    const seeded = store.openMission(chat(store, "演示项目").id, brief("演示项目", [{
+      department: { ...group.department, head: { ...group.department.head, modelRoute: selection({ model: "lead" }) } },
+      task: { ...group.task, title: "核对演示材料" },
+    }]));
+    projectId = seeded.id;
+    departmentId = first(store.getDepartmentViews()).id;
+  } finally { store.close(); }
+  const h = await startHost(f); t.after(h.close);
+  const call = commandClient(h.bootstrap);
+  const snapshot = async () => ok(await call({ kind: "console.snapshot" }));
+  const { segmentId } = (await snapshot()).company;
+  ok(await call({ kind: "voice.config.set", patch: { enabled: true, sttMode: "local_streaming" } }));
+  const scope = ok(await call({ kind: "voice.mode.start", segmentId, stt: "local_streaming", send: "direct" }));
+  const { modeId, generation } = scope;
+  const submit = async (text: string) => {
+    const utteranceId = randomUUID();
+    ok(await call({ kind: "voice.mode.capture", modeId, generation, phase: "recognizing", utteranceId }));
+    return call({ kind: "voice.mode.submit", modeId, generation, utteranceId, text });
+  };
+  async function answer(text: string) {
+    const accepted = ok(await submit(text));
+    assert.ok(accepted.runId && accepted.messageId);
+    const reply = await poll(async () => {
+      const result = ok(await call({ kind: "message.result", messageId: accepted.messageId }));
+      if (!result.runs.some(run => run.id === accepted.runId && run.state === "succeeded")) return;
+      return (await snapshot()).messages.findLast(msg => msg.replyToId === accepted.messageId);
+    }, 2300);
+    return reply.content;
+  }
+  async function refusesHost() {
+    const before = await snapshot();
+    for (const text of [...hostOnly, ...mixed]) {
+      const result = await submit(text);
+      assert.equal(result.ok, false, text);
+      if (!result.ok) assert.equal(result.code, "unavailable", text);
+    }
+    const after = await snapshot();
+    assert.deepEqual(after.running, before.running);
+    assert.deepEqual(after.messages, before.messages);
+    assert.deepEqual(after.waiting, before.waiting);
+  }
+  return { call, answer, refusesHost, snapshot, projectId, departmentId };
+}
+
+test("voice.mode.submit without any model writes one reminder, reads four real ledger views, and honestly declines to create a task", async t => {
+  const h = await voiceHost(t);
+  await h.refusesHost();
+  assert.match(await h.answer("十分钟后提醒我交稿"), /交稿/u);
+  const reminders = ok(await h.call({ kind: "proactive.list" }));
+  assert.equal(reminders.length, 1);
+  assert.equal(first(reminders).title, "交稿");
+  assert.match(await h.answer("查项目"), /演示项目（在办）/u);
+  assert.match(await h.answer("查任务"), /核对演示材料/u);
+  assert.match(await h.answer("查提醒"), /交稿/u);
+  assert.match(await h.answer("查公司状态"), /交付组/u);
+  assert.match(await h.answer("帮我建一个测试任务"), /未创建任务/u);
+  const snap = await h.snapshot();
+  assert.deepEqual(snap.missions.map(m => m.id), [h.projectId]);
+  assert.deepEqual(snap.tasks.map(task => task.spec.title), ["核对演示材料"]);
+  assert.deepEqual(ok(await h.call({ kind: "proactive.list" })), reminders);
+  assert.deepEqual(snap.waiting, []);
+});
+
+test("a configured front model blocked by the offline transport still allows ledger queries and declines task creation", async t => {
+  assert.equal(process.env.PIOS_OFFLINE, "1", "This fixture requires the offline transport guard");
+  const h = await voiceHost(t);
+  const channel = ok(await h.call({ kind: "channel.put", channel: api("https://voice-fixture.example.invalid/v1", "openai-compatible"), expectedRevision: 0 }));
+  ok(await h.call({ kind: "account.put", expectedRevision: channel.revision, account: { channel: "loop", id: "one", proxyId: null, auth: "api_key" }, secret: "local-only" }));
+  assert.match(await h.answer("查项目"), /演示项目（在办）/u);
+  assert.match(await h.answer("帮我建一个测试任务"), /未创建任务/u);
+  const snapshot = await h.snapshot();
+  assert.deepEqual(snapshot.missions.map(m => m.id), [h.projectId]);
+  assert.deepEqual(snapshot.waiting, []);
+});
+
+test("voice.mode.submit uses ordinary front tools without Fast, keeps project queries read-only, and records a real task", async t => {
+  let departmentId: string;
+  let frontCalls = 0;
+  const relay = await server(t, (body, res) => {
+    const messages = array(body.messages).map(obj);
+    const tools = array(body.tools).map(tool => obj(obj(tool).function).name);
+    const text = String(messages.findLast(message => message.role === "user")?.content);
+    if (!messages.some(message => message.role === "system" && String(message.content).includes("只处理本阶段给你的原话")))
+      return chatReply(res, "测试夹具只处理前台语音。");
+    if (text.includes("测试任务")) return chatReply(res, "测试任务已创建。");
+    assert.ok(text.includes("查项目") || text.includes("整理材料"));
+    frontCalls++;
+    assert.equal(body.reasoning_effort, undefined);
+    assert.equal(body.service_tier, undefined);
+    assert.ok(tools.includes("pi__missions__list"));
+    assert.ok(tools.every(name => !/host|computer_delegate/u.test(String(name))));
+    const outputs = messages.filter(message => message.role === "tool");
+    if (text.includes("查项目")) {
+      assert.ok(!tools.includes("pi__standing__route"));
+      if (!outputs.length) return callTool(res, "pi.reminder.manage", { action: "create", title: "禁止写入", body: "禁止写入", whenText: "十分钟后" });
+      if (outputs.length === 1) return callTool(res, "pi.missions.list", {}, "list-projects");
+      assert.match(String(outputs.at(-1)?.content), /演示项目/u);
+      return chatReply(res, "当前有演示项目。");
+    }
+    assert.ok(tools.includes("pi__standing__route"));
+    if (!outputs.length) return callTool(res, "pi.standing.route", { departmentId, title: "整理材料",
+      goal: "整理本轮材料", hardConstraints: ["不要外发"], acceptance: [{ id: "facts", requirement: "材料齐全", check: "逐项核对" }],
+      taskTitle: "整理材料任务", taskInstructions: "按清单整理已有材料" });
+    assert.equal(obj(JSON.parse(String(outputs.at(-1)?.content))).ok, true);
+    chatReply(res, "整理材料任务已创建。");
+  });
+  const h = await voiceHost(t); departmentId = h.departmentId;
+  const channel = ok(await h.call({ kind: "channel.put", channel: api(relay.url, "openai-compatible", [model()]), expectedRevision: 0 }));
+  ok(await h.call({ kind: "account.put", expectedRevision: channel.revision, account: { channel: "loop", id: "one", proxyId: null, auth: "api_key" }, secret: "local-only" }));
+  await h.refusesHost();
+  assert.match(await h.answer("设提醒：十分钟后提醒我交稿"), /交稿/u);
+  const reminders = ok(await h.call({ kind: "proactive.list" }));
+  assert.deepEqual(reminders.map(item => item.title), ["交稿"]);
+  assert.equal(frontCalls, 0);
+  assert.equal(await h.answer("查项目"), "当前有演示项目。");
+  assert.deepEqual(ok(await h.call({ kind: "proactive.list" })), reminders);
+  assert.match(await h.answer("帮我建一个测试任务"), /未取得创建任务的成功回执/u);
+  assert.deepEqual((await h.snapshot()).missions.map(m => m.id), [h.projectId]);
+  assert.equal(await h.answer("帮我建任务：整理材料"), "整理材料任务已创建。");
+  assert.equal(frontCalls, 5);
+  const snap = await h.snapshot();
+  const created = snap.missions.find(m => m.title === "整理材料");
+  assert.ok(created);
+  assert.ok(snap.tasks.some(task => task.missionId === created.id && task.spec.title === "整理材料任务"));
 });
