@@ -226,7 +226,7 @@ fn displays() -> Result<Vec<Display>> {
 }
 
 fn witness(capture: bool) -> Result<HostWitnessSnapshot> {
-    let snapshot = crate::macos_witness::probe_native(if capture { 0 } else { 350 }, true);
+    let snapshot = crate::macos_witness::probe_native(if capture { 0 } else { 350 }, capture);
     for (reason, code) in [
         (Reason::ScreenLocked, "screen_locked"), (Reason::SecureInput, "secure_input_active"),
         (Reason::SensitiveWindow, "blocked_target_window"), (Reason::FocusChanged, "focus_changed"),

@@ -39,12 +39,10 @@ static CGRect windowRect(NSDictionary *window) {
         CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)bounds, &rect);
     return rect;
 }
-
 static NSArray<NSDictionary *> *windows(void) {
     return CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly |
         kCGWindowListExcludeDesktopElements, kCGNullWindowID));
 }
-
 static NSDictionary *displays(void) {
     uint32_t count = 0;
     if (CGGetActiveDisplayList(0, NULL, &count) || count == 0 || count > 128) return failure(@"display_unavailable");
@@ -72,7 +70,6 @@ static id ax(AXUIElementRef element, CFStringRef key) {
     if (element) AXUIElementCopyAttributeValue(element, key, &value);
     return CFBridgingRelease(value);
 }
-
 static AXUIElementRef focused(pid_t pid) CF_RETURNS_RETAINED;
 static AXUIElementRef focused(pid_t pid) {
     if (!AXIsProcessTrusted() || pid <= 0) return NULL;
@@ -85,11 +82,20 @@ static AXUIElementRef focused(pid_t pid) {
     AXUIElementSetMessagingTimeout(element, 0.035f);
     return (AXUIElementRef)CFRetain(element);
 }
-
-static bool secureElement(AXUIElementRef el) {
-    NSString *role = safeString(ax(el, kAXRoleAttribute)), *subrole = safeString(ax(el, kAXSubroleAttribute));
-    return [role isEqualToString:@"AXSecureTextField"] || [subrole isEqualToString:@"AXSecureTextField"] ||
-        sensitive(safeString(ax(el, kAXTitleAttribute)), safeString(ax(el, kAXIdentifierAttribute)));
+static bool axText(AXUIElementRef el, CFStringRef key, bool req, NSString **out) {
+    CFTypeRef v = NULL; AXError e = el ? AXUIElementCopyAttributeValue(el, key, &v) : kAXErrorInvalidUIElement;
+    id item = CFBridgingRelease(v); *out = e == kAXErrorSuccess ? safeString(item) : @"";
+    return e == kAXErrorSuccess ? (!req || (*out).length > 0) : (!req && (e == kAXErrorAttributeUnsupported || e == kAXErrorNoValue));
+}
+static int elementSafety(AXUIElementRef el) {
+    NSString *r = @"", *sr = @"", *t = @"", *i = @"";
+    if (!axText(el, kAXRoleAttribute, true, &r) || !axText(el, kAXSubroleAttribute, false, &sr) ||
+        !axText(el, kAXTitleAttribute, false, &t) || !axText(el, kAXIdentifierAttribute, false, &i)) return 2;
+    return [r isEqualToString:@"AXSecureTextField"] || [sr isEqualToString:@"AXSecureTextField"] || sensitive(t, i) ? 1 : 0;
+}
+static NSString *focusGuard(pid_t pid) {
+    AXUIElementRef el = focused(pid); if (!el) return @"witness_unavailable";
+    int s = elementSafety(el); CFRelease(el); return s == 1 ? @"secure_input_active" : s ? @"witness_unavailable" : nil;
 }
 static NSDictionary *axSummary(void) {
     NSMutableArray *items = [NSMutableArray array];
@@ -110,7 +116,7 @@ static NSDictionary *axSummary(void) {
         if (CFGetTypeID((__bridge CFTypeRef)entry) != AXUIElementGetTypeID()) continue;
         AXUIElementRef el = (__bridge AXUIElementRef)entry;
         AXUIElementSetMessagingTimeout(el, 0.025f);
-        if (secureElement(el)) continue;
+        if (elementSafety(el) != 0) continue;
         NSString *role = safeString(ax(el, kAXRoleAttribute));
         id position = ax(el, kAXPositionAttribute), size = ax(el, kAXSizeAttribute);
         CGPoint p; CGSize s;
@@ -373,32 +379,29 @@ static NSString *pointGuard(CGPoint p, NSDictionary *action) {
     CFRelease(system);
     if (status != kAXErrorSuccess || !target) { if (target) CFRelease(target); return @"target_accessibility_unavailable"; }
     AXUIElementSetMessagingTimeout(target, .035f);
-    bool secure = secureElement(target);
-    CFRelease(target);
-    return secure ? @"secure_input_active" : nil;
+    int safety = elementSafety(target); CFRelease(target);
+    return safety == 1 ? @"secure_input_active" : safety ? @"target_accessibility_unavailable" : nil;
 }
-
 static bool post(CGEventRef event) {
     if (!event) return false;
     CGEventSetIntegerValueField(event, kCGEventSourceUserData, PIOS_SYNTHETIC_EVENT_TAG);
     CGEventPost(kCGHIDEventTap, event);
     return true;
 }
-
 static bool pair(CGEventRef down, CGEventRef up) {
     bool okay = down && up && post(down) && post(up);
     if (down) CFRelease(down);
     if (up) CFRelease(up);
     return okay;
 }
-
 static NSDictionary *insertText(NSString *text, pid_t pid, uint64_t op, bool approved) {
     NSString *blocked = liveCheck(op, pid);
     if (blocked) return failure(blocked);
     AXUIElementRef element = focused(pid);
     bool multiline = [text containsString:@"\n"];
     if (!element) return failure(multiline ? @"multiline_insert_unsupported" : @"witness_unavailable");
-    if (secureElement(element)) { CFRelease(element); return failure(@"secure_input_active"); }
+    int safety = elementSafety(element);
+    if (safety) { CFRelease(element); return failure(safety == 1 ? @"secure_input_active" : @"witness_unavailable"); }
     if (multiline) {
         NSString *bundle = NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier ?: @"";
         NSString *role = safeString(ax(element, kAXRoleAttribute));
@@ -453,10 +456,7 @@ static NSDictionary *hotkey(NSArray<NSString *> *keys, pid_t pid, uint64_t op) {
         @"opt": @(kCGEventFlagMaskAlternate), @"shift": @(kCGEventFlagMaskShift)};
     CGEventFlags modifiers = 0;
     for (NSUInteger i = 0; i + 1 < keys.count; i++) modifiers |= [flags[keys[i]] unsignedLongLongValue];
-    AXUIElementRef el = focused(pid);
-    if (!el) return failure(@"witness_unavailable");
-    bool secure = secureElement(el); CFRelease(el);
-    NSString *guard = secure ? @"secure_input_active" : liveCheck(op, pid);
+    NSString *guard = focusGuard(pid) ?: liveCheck(op, pid);
     if (guard) return failure(guard);
     CGEventRef down = CGEventCreateKeyboardEvent(NULL, key.unsignedShortValue, true);
     CGEventRef up = CGEventCreateKeyboardEvent(NULL, key.unsignedShortValue, false);
@@ -535,7 +535,7 @@ static NSDictionary *openApp(NSString *name, bool activateOnly, pid_t pid, uint6
     NSString *label = safeString(bundle.localizedInfoDictionary[@"CFBundleDisplayName"] ?: bundle.infoDictionary[@"CFBundleName"]);
     if (sensitive(bundle.bundleIdentifier, label) || sensitive(url.lastPathComponent, name)) return failure(@"blocked_target_window");
     if (activateOnly && ![NSRunningApplication runningApplicationsWithBundleIdentifier:bundle.bundleIdentifier].count) return failure(@"app_not_running");
-    NSString *guard = liveCheck(op, pid);
+    NSString *guard = focusGuard(pid) ?: liveCheck(op, pid);
     if (guard) return failure(guard);
     if (@available(macOS 10.15, *)) {
         NSWorkspaceOpenConfiguration *config = NSWorkspaceOpenConfiguration.configuration;
