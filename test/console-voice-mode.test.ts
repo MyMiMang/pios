@@ -158,6 +158,13 @@ function createEngineHarness(opts: {
     },
     emitStream(event: VoiceModeStreamEvent) { for (const fn of [...streamListeners]) fn(event); },
     resolveSpeak() { const fn = speakResolver; speakResolver = null; fn?.(); },
+    async speakCloud(audioBase64 = "AAAA", rounds = 12): Promise<string> {
+      mic.callbacks?.onSpeechStart("command");
+      const uid = engine.getState().utteranceId!;
+      mic.callbacks?.onCloudUtterance({ purpose: "command", audioBase64, mediaType: "audio/webm" });
+      await flushMicrotasks(rounds);
+      return uid;
+    },
   };
 }
 
@@ -172,30 +179,24 @@ test("1. 统一入口、零第二常驻按钮、空闲 0px、双主题与 390px 
     assert.match(menuBtn, pat);
   }
   const activeBtn = ui.renderTrigger({ entryMode: "continuous", continuousPhase: "acting" });
-  assert.match(activeBtn, /id="btn-chat-voice-input"/);
-  assert.match(activeBtn, />.*停止</);
+  for (const pat of [/id="btn-chat-voice-input"/, />.*停止</]) assert.match(activeBtn, pat);
 
   const settingsHtml = ui.renderSettings(LOCAL_CFG);
-  assert.match(settingsHtml, /本地流式/);
-  assert.match(settingsHtml, /中文（zh-CN）/);
-  assert.match(settingsHtml, /English（en-US）/);
+  for (const pat of [/本地流式/, /中文（zh-CN）/, /English（en-US）/]) assert.match(settingsHtml, pat);
   assert.equal(/<select[\s>]/i.test(settingsHtml), false, "禁止原生 <select>");
 
   const actingHtml = ui.renderBar({ ...INITIAL_CONTINUOUS_VOICE_STATE, phase: "acting", active: true, canSayStop: true, round: 2, action: 3 });
-  assert.match(actingHtml, /在做 · 第 2 轮第 3 步/);
-  assert.match(actingHtml, /可说停/);
+  for (const pat of [/在做 · 第 2 轮第 3 步/, /可说停/]) assert.match(actingHtml, pat);
 
   const approvalHtml = ui.renderBar({ ...INITIAL_CONTINUOUS_VOICE_STATE, phase: "awaiting_approval", active: true, canSayStop: true, approvalId: "apr-1" });
-  assert.match(approvalHtml, /在想 · 等你确认/);
-  assert.match(approvalHtml, /口头「确认」不会代为批准/);
+  for (const pat of [/在想 · 等你确认/, /口头「确认」不会代为批准/]) assert.match(approvalHtml, pat);
 
   const errHtml = ui.renderBar({
     ...INITIAL_CONTINUOUS_VOICE_STATE, phase: "error", reason: "local_unavailable",
     reasonSummary: formatVoiceModeReason("local_unavailable").summary,
     technicalReason: "local_unavailable: permission_denied", canSwitchToCloud: true,
   });
-  assert.match(errHtml, /改用已配置云端/);
-  assert.match(errHtml, /<details[^>]*data-voice-technical-reason="true"/);
+  for (const pat of [/改用已配置云端/, /<details[^>]*data-voice-technical-reason="true"/]) assert.match(errHtml, pat);
 
   const css = readFileSync(join(consoleRoot, "src/styles/voice-control.css"), "utf8");
   assert.match(css, /@media \(max-width: 480px\)/, "需兼容 390px 窄屏");
@@ -227,35 +228,27 @@ test("2. 一键进入连续模式 → 连续三句自动回听无需重按（派
   assert.equal(h.calls.keepalive, 1, "活动态须按 1000ms 发送 keepalive");
 
   // 第 1 句：纯派司指令，2 秒撤回自动发 + 朗读去重回听
-  h.mic.callbacks?.onSpeechStart("command");
-  const uid1 = h.engine.getState().utteranceId!;
-  h.mic.callbacks?.onCloudUtterance({ purpose: "command", audioBase64: "AAAA", mediaType: "audio/webm" });
-  await flushMicrotasks();
-  assert.equal(h.engine.getState().phase, "preview");
-  assert.equal(h.calls.capture.some(c => c.phase === "recognizing" && c.utteranceId === uid1), true);
-  assert.equal(h.calls.capture.some(c => c.phase === "preview" && c.utteranceId === uid1), true);
+  const uid1 = await h.speakCloud("AAAA");
+  assert.deepEqual([
+    h.engine.getState().phase,
+    h.calls.capture.some(c => c.phase === "recognizing" && c.utteranceId === uid1),
+    h.calls.capture.some(c => c.phase === "preview" && c.utteranceId === uid1),
+  ], ["preview", true, true]);
   h.tickTimers(2050);
   await flushMicrotasks();
-  assert.equal(h.calls.submit.length, 1);
-  assert.equal(h.calls.submit[0]?.text, spoken[0]);
+  assert.deepEqual([h.calls.submit.length, h.calls.submit[0]?.text], [1, spoken[0]]);
   h.env = { ...h.env, latestAssistantReply: { id: "reply-1", text: "已为你设置明天九点开会提醒。" } };
   h.emitStream({ kind: "frame", bootId: BOOT_A, frame: makeFrame({ seq: 1, phase: "thinking", utteranceId: uid1, runId: "run-1" as RunId, attempt: 1, step: "pios" }) });
   h.emitStream({ kind: "frame", bootId: BOOT_A, frame: makeFrame({ seq: 2, phase: "listening", utteranceId: uid1, reason: "completed", step: "cleanup" }) });
   await flushMicrotasks();
-  assert.equal(h.engine.getState().phase, "speaking");
-  assert.equal(h.calls.capture.at(-1)?.phase, "speaking");
-  assert.equal(h.calls.speak.length, 1);
+  assert.deepEqual([h.engine.getState().phase, h.calls.capture.at(-1)?.phase, h.calls.speak.length], ["speaking", "speaking", 1]);
   h.resolveSpeak();
   await flushMicrotasks();
-  assert.equal(h.engine.getState().phase, "listening");
-  assert.equal(h.mic.listenModes.at(-1), "command");
+  assert.deepEqual([h.engine.getState().phase, h.mic.listenModes.at(-1)], ["listening", "command"]);
 
   // 第 2 句：直达 + 本机多轮（在想 -> 待批 -> 在做第 2 轮第 3 步 -> 回听）
   h.env = { ...h.env, sendPolicy: "direct", autoSpeak: false };
-  h.mic.callbacks?.onSpeechStart("command");
-  const uid2 = h.engine.getState().utteranceId!;
-  h.mic.callbacks?.onCloudUtterance({ purpose: "command", audioBase64: "BBBB", mediaType: "audio/webm" });
-  await flushMicrotasks();
+  const uid2 = await h.speakCloud("BBBB");
   assert.equal(h.calls.submit.length, 2);
   h.emitStream({ kind: "frame", bootId: BOOT_A, frame: makeFrame({ seq: 3, phase: "awaiting_approval", utteranceId: uid2, runId: "run-2" as RunId, attempt: 1, approvalId: "apr-2", step: "fast" }) });
   assert.equal(h.engine.getState().phase, "awaiting_approval");
@@ -265,12 +258,8 @@ test("2. 一键进入连续模式 → 连续三句自动回听无需重按（派
   assert.equal(h.engine.getState().phase, "listening");
 
   // 第 3 句：混合句，全程不重按
-  h.mic.callbacks?.onSpeechStart("command");
-  const uid3 = h.engine.getState().utteranceId!;
-  h.mic.callbacks?.onCloudUtterance({ purpose: "command", audioBase64: "CCCC", mediaType: "audio/webm" });
-  await flushMicrotasks();
-  assert.equal(h.calls.submit.length, 3);
-  assert.equal(h.calls.submit[2]?.text, spoken[2]);
+  const uid3 = await h.speakCloud("CCCC");
+  assert.deepEqual([h.calls.submit.length, h.calls.submit[2]?.text], [3, spoken[2]]);
   h.emitStream({ kind: "frame", bootId: BOOT_A, frame: makeFrame({ seq: 6, phase: "listening", utteranceId: uid3, reason: "completed", step: "cleanup" }) });
   assert.equal(h.engine.getState().phase, "listening");
   assert.equal(h.calls.start, 1, "连续三句全程仅进入一次");
@@ -287,35 +276,25 @@ test("3. 发句策略（2 秒撤回 / 先确认再发 / 连续直达）与草稿
     { hasPendingApproval: true }, { routeChanged: true }, { pageInactive: true },
   ]) {
     const res = evaluateContinuousSendGate({ ...base, ...blocked });
-    assert.equal(res.allowAutoSend, false);
-    assert.equal(res.allowDirect, false);
-    assert.ok(res.reason);
+    assert.deepEqual([res.allowAutoSend, res.allowDirect, Boolean(res.reason)], [false, false, true]);
   }
   const manual = evaluateContinuousSendGate({ ...base, sendPolicy: "manual" });
-  assert.equal(manual.allowAutoSend, false);
-  assert.equal(manual.allowDirect, false);
+  assert.deepEqual([manual.allowAutoSend, manual.allowDirect], [false, false]);
 
   const h = createEngineHarness({ sendPolicy: "direct", transcribeResponder: () => "帮我整理今天笔记" });
   await h.engine.start();
   h.env = { ...h.env, hasAttachments: true };
-  h.mic.callbacks?.onSpeechStart("command");
-  h.mic.callbacks?.onCloudUtterance({ purpose: "command", audioBase64: "AAAA", mediaType: "audio/webm" });
-  await flushMicrotasks();
-  assert.equal(h.engine.getState().phase, "preview");
-  assert.equal(h.engine.getState().preview?.autoDisarmed, true);
+  await h.speakCloud("AAAA");
+  assert.deepEqual([h.engine.getState().phase, h.engine.getState().preview?.autoDisarmed], ["preview", true]);
   h.tickTimers(3000);
   assert.equal(h.calls.submit.length, 0, "附件存在时绝不自动提交");
 
   h.engine.cancelPreviewToListening();
   assert.equal(h.engine.getState().phase, "listening");
   h.env = { ...h.env, hasAttachments: false, sendPolicy: "manual" };
-  h.mic.callbacks?.onSpeechStart("command");
-  h.mic.callbacks?.onCloudUtterance({ purpose: "command", audioBase64: "BBBB", mediaType: "audio/webm" });
-  await flushMicrotasks();
+  await h.speakCloud("BBBB");
   h.engine.editPreviewDraft();
-  assert.deepEqual(h.calls.appendDraft, ["帮我整理今天笔记"]);
-  assert.equal(h.engine.getState().phase, "listening");
-  assert.equal(h.calls.submit.length, 0);
+  assert.deepEqual([h.calls.appendDraft, h.engine.getState().phase, h.calls.submit.length], [["帮我整理今天笔记"], "listening", 0]);
 });
 
 test("4. 裸停词精确命中、反例与 partial 保护、全阶段即时中断与零静默提权", async () => {
@@ -336,50 +315,35 @@ test("4. 裸停词精确命中、反例与 partial 保护、全阶段即时中�
     transcribeResponder: purpose => (purpose === "stop_only" ? stopOnlyText : "点一下左上角按钮"),
   });
   await h.engine.start();
-  h.mic.callbacks?.onSpeechStart("command");
-  const uid = h.engine.getState().utteranceId!;
-  h.mic.callbacks?.onCloudUtterance({ purpose: "command", audioBase64: "AAAA", mediaType: "audio/webm" });
-  await flushMicrotasks();
+  const uid = await h.speakCloud("AAAA");
   h.emitStream({ kind: "frame", bootId: BOOT_A, frame: makeFrame({ seq: 1, phase: "awaiting_approval", utteranceId: uid, runId: "run-1" as RunId, attempt: 1, approvalId: "apr-9" }) });
   assert.equal(h.engine.getState().phase, "awaiting_approval");
 
-  // 待批期口头「确认」绝不批准审批、不中断、不排新句
+  // 待批期口头「确认」绝不批准审批、不中断、不排新句；口头「停」立即中断并释放麦克风
   h.mic.callbacks?.onCloudUtterance({ purpose: "stop_only", audioBase64: "CCCC", mediaType: "audio/webm" });
   await flushMicrotasks();
-  assert.equal(h.engine.getState().phase, "awaiting_approval");
-  assert.equal(h.calls.submit.length, 1);
-  assert.equal(h.calls.stop.length, 0);
-
-  // 待批期口头「停」立即中断并释放麦克风
+  assert.deepEqual([h.engine.getState().phase, h.calls.submit.length, h.calls.stop.length], ["awaiting_approval", 1, 0]);
   stopOnlyText = "停";
   h.mic.callbacks?.onCloudUtterance({ purpose: "stop_only", audioBase64: "DDDD", mediaType: "audio/webm" });
   await flushMicrotasks();
-  assert.equal(h.engine.getState().phase, "ended");
-  assert.equal(h.mic.stoppedCount, 1);
-  assert.equal(h.calls.stop.at(-1)?.why, "spoken");
+  assert.deepEqual([h.engine.getState().phase, h.mic.stoppedCount, h.calls.stop.at(-1)?.why], ["ended", 1, "spoken"]);
 
   // STT（recognizing）阶段 Esc 中断
   const sttBox: { resolve: ((text: string) => void) | null } = { resolve: null };
   const hStt = createEngineHarness({ transcribeResponder: () => new Promise<string>(r => { sttBox.resolve = r; }) });
   await hStt.engine.start();
-  hStt.mic.callbacks?.onSpeechStart("command");
-  hStt.mic.callbacks?.onCloudUtterance({ purpose: "command", audioBase64: "AAAA", mediaType: "audio/webm" });
-  await flushMicrotasks(2);
+  await hStt.speakCloud("AAAA", 2);
   assert.equal(hStt.engine.getState().phase, "recognizing");
   hStt.engine.stop("escape");
   sttBox.resolve?.("迟到转写结果");
   await flushMicrotasks();
-  assert.equal(hStt.engine.getState().phase, "ended");
-  assert.equal(hStt.calls.submit.length, 0);
+  assert.deepEqual([hStt.engine.getState().phase, hStt.calls.submit.length], ["ended", 0]);
 
   // thinking / acting / speaking 阶段按钮、Esc 与口头停词即时中断
   for (const [phase, why] of [["thinking", "button"], ["acting", "escape"], ["speaking", "spoken"]] as const) {
     const h2 = createEngineHarness({ sendPolicy: "direct", autoSpeak: phase === "speaking", transcribeResponder: p => (p === "stop_only" ? "停止" : "打开记事本") });
     await h2.engine.start();
-    h2.mic.callbacks?.onSpeechStart("command");
-    const u = h2.engine.getState().utteranceId!;
-    h2.mic.callbacks?.onCloudUtterance({ purpose: "command", audioBase64: "AAAA", mediaType: "audio/webm" });
-    await flushMicrotasks();
+    const u = await h2.speakCloud("AAAA");
     if (phase === "thinking" || phase === "acting") {
       h2.emitStream({ kind: "frame", bootId: BOOT_A, frame: makeFrame({ seq: 1, phase, utteranceId: u, runId: "run-1" as RunId, attempt: 1, round: 1, action: 1 }) });
     } else {
@@ -394,9 +358,7 @@ test("4. 裸停词精确命中、反例与 partial 保护、全阶段即时中�
     } else {
       h2.engine.stop(why);
     }
-    assert.equal(h2.engine.getState().phase, "ended");
-    assert.equal(h2.mic.stoppedCount, 1);
-    assert.equal(h2.calls.stop.at(-1)?.why, why);
+    assert.deepEqual([h2.engine.getState().phase, h2.mic.stoppedCount, h2.calls.stop.at(-1)?.why], ["ended", 1, why]);
   }
   const hookSrc = readFileSync(join(consoleRoot, "src/state/useContinuousVoiceMode.ts"), "utf8");
   assert.match(hookSrc, /e\.key !== "Escape" \|\| e\.isComposing \|\| e\.keyCode === 229/, "IME 组合态 Esc 不可误触发");
@@ -540,14 +502,8 @@ test("7. VoiceModeFrame 严格按 seq/代次/话题/Run 过滤与 Demo/文本边
   hs.emitStream({ kind: "frame", bootId: BOOT_A, frame: makeFrame({ seq: 3, phase: "acting", round: 1, action: 2 }) });
   assert.equal(hs.engine.getState().phase, "stopping", "stopping 后不得回跳非终态");
   hs.emitStream({ kind: "frame", bootId: BOOT_A, frame: makeFrame({ seq: 4, phase: "ended", reason: "human_takeover" }) });
-  assert.equal(hs.engine.getState().phase, "error");
-  assert.equal(hs.engine.getState().active, false);
-  assert.equal(hs.engine.getState().reason, "human_takeover");
-
-  assert.equal(isValidVoiceSubmitText(""), false);
-  assert.equal(isValidVoiceSubmitText("a".repeat(2001)), false);
-  assert.equal(isValidVoiceSubmitText("中".repeat(2731)), false);
-  assert.equal(isValidVoiceSubmitText("帮我查一下今天的安排"), true);
+  assert.deepEqual([hs.engine.getState().phase, hs.engine.getState().active, hs.engine.getState().reason], ["error", false, "human_takeover"]);
+  assert.deepEqual([isValidVoiceSubmitText(""), isValidVoiceSubmitText("a".repeat(2001)), isValidVoiceSubmitText("中".repeat(2731)), isValidVoiceSubmitText("帮我查一下今天的安排")], [false, false, false, true]);
 
   let demoProj = makeProjection(emptyHostSnapshot());
   let seq = 0;
@@ -595,19 +551,17 @@ test("8. 结构化错误码判类 busy（非文案匹配）、非 busy 保持 st
   assert.equal(busyState.technicalReason?.includes("stream_lost"), false);
 
   const busyHtml = ui.renderBar(busyState);
-  assert.match(busyHtml, /当前有其他对话或本机操作正在进行，请稍后再试/);
-  assert.doesNotMatch(busyHtml, /与本地主台连接中断/);
-  assert.match(busyHtml, /id="btn-voice-retry-mic"[^>]*>\s*重试\s*</);
-  assert.doesNotMatch(busyHtml, /btn-voice-open-settings|btn-voice-switch-cloud/);
+  for (const pat of [/当前有其他对话或本机操作正在进行，请稍后再试/, /id="btn-voice-retry-mic"[^>]*>\s*重试\s*</, />\s*关闭\s*</]) {
+    assert.match(busyHtml, pat);
+  }
+  assert.doesNotMatch(busyHtml, /与本地主台连接中断|btn-voice-open-settings|btn-voice-switch-cloud/);
 
   // 宿主恢复空闲后点击重试（再次 start）恢复正常活跃/监听态，且 submit 遇到 ConsoleApiError("busy") 命中回听提示
   startErr = null;
   assert.equal(await hBusy.engine.start(), true);
   assert.deepEqual([hBusy.engine.getState().phase, hBusy.engine.getState().active, hBusy.calls.start], ["listening", true, 2]);
   submitErr = new ConsoleApiError("busy");
-  hBusy.mic.callbacks?.onSpeechStart("command");
-  hBusy.mic.callbacks?.onCloudUtterance({ purpose: "command", audioBase64: "AAAA", mediaType: "audio/webm" });
-  await flushMicrotasks();
+  await hBusy.speakCloud("AAAA");
   assert.deepEqual([hBusy.engine.getState().phase, hBusy.engine.getState().active, hBusy.engine.getState().notice], ["listening", true, "当前有其他对话正在处理，本句未发送"]);
 
   // 非 busy 错误保持 stream_lost 语义不变
