@@ -2,68 +2,68 @@ import { requestBody, startDialog } from "./api-request.ts";
 import { readTurn } from "./api-response.ts";
 import { receive } from "./transport.ts";
 import { randomUUID } from "node:crypto";
-import type { ModelPick, VoiceControlModelIssue } from "../../contracts/src/index.ts";
-import { offOnWire } from "./catalog.ts";
+import type { ChannelKind, ModelPick, VoiceControlModelIssue } from "../../contracts/src/index.ts";
 import { ensure, RuntimeError, text } from "./guard.ts";
 import type { AdapterIO, Perform } from "./protocol.ts";
 import { hash, type createAccounts, type RuntimeFiles } from "./settings.ts";
 
 export type ModelTextBudget = Readonly<{ firstMs: number; idleMs: number; totalMs: number; maxBytes: number }>;
+export type ModelTextImage = Readonly<{ mediaType: string; base64: string }>;
 const unavailable = () => new RuntimeError("route_unavailable", "unavailable");
+const apiKinds = new Set<ChannelKind>(["openai", "openai-responses", "openai-compatible", "anthropic", "gemini"]);
+type VoiceKind = "fast" | "slow";
+type VoiceIssue = Exclude<VoiceControlModelIssue, "not_in_allowed_models">;
+type Account = ReturnType<ReturnType<typeof createAccounts>["acquire"]>;
 
-export { offOnWire };
+function firstLevel(levels: readonly string[], preferred: readonly string[]): string | null {
+  return preferred.find(level => levels.includes(level)) ?? levels[0] ?? null;
+}
+
+export function resolveVoiceThinkingLevel(capabilities: Readonly<{ exactThinkingLevels: readonly string[] }>,
+  kind: VoiceKind, preferred?: string | null): string | null {
+  const levels = capabilities.exactThinkingLevels;
+  if (preferred && levels.includes(preferred)) return preferred;
+  if (kind === "fast") return firstLevel(levels, ["off", "minimal", "none", "low"]);
+  return firstLevel(levels, ["medium", "low", "high"]);
+}
 
 export function streamModelText(accounts: ReturnType<typeof createAccounts>, files: RuntimeFiles, instanceId: string,
-  fixturePerform?: Perform) {
-  type Account = ReturnType<typeof accounts.acquire>;
-  type Kind = "fast" | "slow";
-  type Issue = Exclude<VoiceControlModelIssue, "not_in_allowed_models">;
-  const direct = ["openai", "openai-responses", "openai-compatible", "anthropic", "gemini"];
-  const thinkingIssue = (kind: Kind) => kind === "fast" ? "no_thinking_off" : "no_slow_thinking";
-  function admit(selection: ModelPick, kind: Kind): { account: Account } | { issue: Issue } {
-    if ((kind === "fast" && selection.thinking !== "off") || (kind === "slow" && (!selection.thinking || selection.thinking === "off" || selection.fast)))
-      return { issue: thinkingIssue(kind) };
+  fixturePerform?: Perform, implementations?: Readonly<Record<ChannelKind, Perform>>) {
+  function admit(selection: ModelPick, kind: VoiceKind, vision: boolean): { account: Account } | { issue: VoiceIssue } {
+    const channel = accounts.view().channels.find(c => c.id === selection.provider);
+    if (channel && !implementations?.[channel.kind] && !apiKinds.has(channel.kind) && !fixturePerform)
+      return { issue: "unsupported_transport" };
     try {
-      const capability = accounts.inspectRole({ ...selection, fast: false }).capabilities;
-      const account = accounts.acquire({ ...selection, fast: selection.fast && capability.supportsFast });
-      let accepted = false;
-      try {
-        const { channel, sent, capabilities } = account;
-        if (!direct.includes(channel.kind)) return { issue: "unsupported_transport" };
-        if (!capabilities.supportsAbort) return { issue: "no_abort" };
-        if (!capabilities.supportsStreaming) return { issue: "no_streaming" };
-        if (sent.thinking !== selection.thinking || (kind === "fast" && !offOnWire(channel.kind, channel.endpoint, sent.model)))
-          return { issue: thinkingIssue(kind) };
-        accepted = true;
-        return { account };
-      } finally { if (!accepted) account.release(); }
+      const model = accounts.lookup(selection);
+      const capability = model.capabilities;
+      if (vision && !capability.supportsImageInput) return { issue: "no_image_input" };
+      if (!capability.supportsAbort) return { issue: "no_abort" };
+      if (!capability.supportsStreaming) return { issue: "no_streaming" };
+      const fixed = Object.entries(model.family?.variants ?? {}).find(([, id]) => id === selection.model)?.[0];
+      const thinking = fixed ?? resolveVoiceThinkingLevel(capability, kind, selection.thinking);
+      const account = accounts.acquire({ ...selection, thinking, fast: kind === "fast" && selection.fast && capability.supportsFast });
+      return { account };
     } catch (error) {
-      const reason = error instanceof RuntimeError ? error.reason : "";
-      if (reason === "cancellation_unavailable") return { issue: "no_abort" };
-      if (["stale_thinking", "missing_variant", "variant_conflict"].includes(reason)) return { issue: thinkingIssue(kind) };
-      return { issue: "channel_unavailable" };
+      if (!(error instanceof RuntimeError)) throw error;
+      return { issue: error.reason === "cancellation_unavailable" ? "no_abort" : "channel_unavailable" };
     }
   }
-  function acquire(selection: ModelPick, kind: Kind): Account {
-    const result = admit(selection, kind);
+  function acquire(selection: ModelPick, kind: VoiceKind, vision = false): Account {
+    const result = admit(selection, kind, vision);
     if ("issue" in result) throw unavailable();
     return result.account;
   }
-  function diagnose(selection: ModelPick, kind: Kind): Readonly<{ ok: true } | { ok: false; issue: Issue }> {
-    if (!(kind === "fast" && selection.thinking !== "off")) {
-      const channel = accounts.view().channels.find(c => c.id === selection.provider);
-      // Exact-level solving on a CLI can reject "off" before its unsupported transport is seen.
-      if (channel && !direct.includes(channel.kind)) return { ok: false, issue: "unsupported_transport" };
-    }
-    const result = admit(selection, kind);
+  function diagnose(selection: ModelPick, kind: VoiceKind, vision = false): Readonly<
+    { ok: true; thinking?: string | null; fast?: boolean } | { ok: false; issue: VoiceIssue }> {
+    const result = admit(selection, kind, vision);
     if ("issue" in result) return { ok: false, issue: result.issue };
-    try { return { ok: true }; }
+    try { return { ok: true, thinking: result.account.sent.thinking, fast: result.account.sent.fast }; }
     finally { result.account.release(); }
   }
-  const run = async (pick: ModelPick, kind: "fast" | "slow", system: string, prompt: string, parent: AbortSignal,
-    budget: ModelTextBudget, onDelta: (chunk: string) => void) => {
+  const run = async (pick: ModelPick, kind: VoiceKind, system: string, prompt: string, parent: AbortSignal,
+    budget: ModelTextBudget, onDelta: (chunk: string) => void, images: readonly ModelTextImage[] = []) => {
     parent.throwIfAborted();
-    const account = acquire(pick, kind);
+    const account = acquire(pick, kind, images.length > 0);
     try {
       const attempt = files.attempt(hash([instanceId, "model-text-stream", randomUUID()]));
       const stop = new AbortController(), timeout = () => stop.abort(new RuntimeError("model_text_deadline", "unavailable"));
@@ -73,7 +73,7 @@ export function streamModelText(accounts: ReturnType<typeof createAccounts>, fil
       const check = () => { signal.throwIfAborted(); account.assertCurrent(); };
       try {
         const io: AdapterIO = {
-          account, files, attempt, tools: [], images: [], timeoutMs: budget.totalMs,
+          account, files, attempt, tools: [], images, timeoutMs: budget.totalMs,
           system: text(system), prompt: text(prompt), assertLive: check, terminal: () => false, toolWaitMs: () => 0,
           disconnect() {}, dispatched: check, observed: check,
           async tool() { throw new RuntimeError("tool_denied", "denied"); },
@@ -88,8 +88,10 @@ export function streamModelText(accounts: ReturnType<typeof createAccounts>, fil
         };
         const transport = account.channel.kind;
         const ctx = { modelRoute: { sent: account.sent, transport }, oneShot: true, workspaceRoot: attempt.cwd, abortSignal: signal };
-        if (fixturePerform) await fixturePerform(ctx, signal, io);
+        const perform = fixturePerform ?? (apiKinds.has(transport) ? undefined : implementations?.[transport]);
+        if (perform) await perform(ctx, signal, io);
         else {
+          ensure(apiKinds.has(transport), "unsupported_transport", "unavailable");
           const { url, headers, body } = requestBody(ctx, io, startDialog(io));
           const reader = readTurn(io, 0);
           for await (const frame of receive(url, account.proxy, headers, body, signal, budget.totalMs)) {
@@ -104,5 +106,5 @@ export function streamModelText(accounts: ReturnType<typeof createAccounts>, fil
       } finally { clearTimeout(idle); clearTimeout(total); stop.abort(); attempt.dispose(); }
     } finally { account.release(); }
   };
-  return Object.assign(run, { diagnose, available(selection: ModelPick, kind: Kind) { acquire(selection, kind).release(); } });
+  return Object.assign(run, { diagnose, available(selection: ModelPick, kind: VoiceKind) { acquire(selection, kind).release(); } });
 }

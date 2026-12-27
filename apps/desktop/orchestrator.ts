@@ -568,7 +568,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
       (piServices.approvals?.list().some(c => c.state === "pending") ?? false),
     enqueue: enqueueReceipt, cancel: b => store.cancelQueuedVoice(b.runId, b.attempt, b.messageId),
     abort: b => { if (activeRun(b.runId)?.attempt === b.attempt) abortRun(b.runId); },
-    checkRoute: text => checkVoiceRoute(text, runtime, () => store.chatRoutes().effective.front, piServices.voice?.getControlModel() ?? null, store.getCompany().allowedModels),
+    checkRoute: text => checkVoiceRoute(text, runtime, () => store.chatRoutes(), piServices.voice?.getControlModel() ?? null, store.getCompany().allowedModels),
   });
   recoverPendingCompletionReceipts(store, enqueueReceipt, piServices.missionWorkspaces, warnReceipt);
   repoQueue?.reconcile();

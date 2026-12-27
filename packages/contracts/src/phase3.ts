@@ -2,7 +2,7 @@ import type { VoiceModeCommand, VoiceModeReplies } from "./voice-control-mode.ts
 import type { ProactiveCommand, ProactiveReplies } from "./proactive.ts";
 export * from "./proactive.ts";
 import type { EvolutionProposal, MemoryId, ProposalId, ProposalView } from "./learning.ts";
-import type { MessageId, ModelRef, RoleId, UtcMillis } from "./organization.ts";
+import type { MessageId, ModelPick, ModelRef, RoleId, UtcMillis } from "./organization.ts";
 
 export type EvolutionReflectResult = Readonly<{
   created: readonly ProposalView[];
@@ -65,11 +65,19 @@ export type VoiceTtsMode = "off" | "macos_say" | "openai_compat";
 export type VoiceSttMode = "off" | "openai_compat" | "local_streaming";
 export type VoiceLocalLocale = "zh-CN" | "en-US";
 export type VoiceControlModelIssue = "not_in_allowed_models" | "channel_unavailable" | "unsupported_transport" |
-  "no_streaming" | "no_abort" | "no_thinking_off" | "no_slow_thinking";
+  "no_streaming" | "no_abort" | "no_thinking_off" | "no_slow_thinking" | "no_image_input";
+export type VoiceModelCandidateDiagnosis = Readonly<{
+  provider: string; model: string; supportsImageInput: boolean; ready: boolean;
+  canUseAsVoiceFast: boolean; canUseAsVoiceSlow: boolean;
+  effectiveFastThinking: string | null; effectiveSlowThinking: string | null;
+  issue: VoiceControlModelIssue | null; reason: string | null;
+}>;
 export type VoiceControlModelStatus = Readonly<{
   usable: boolean;
-  source: "front" | "override";
+  source: "front" | "override" | "chat_routes" | "auto";
   effective: ModelRef | null;
+  effectiveFast?: ModelPick | null; effectiveSlow?: ModelPick | null;
+  candidates?: readonly VoiceModelCandidateDiagnosis[];
   issue: VoiceControlModelIssue | null;
   message: string | null;
 }>;

@@ -118,7 +118,7 @@ export function solve(channel: ChannelDefinition, pick: ModelPick, platform: str
   ensure(typeof pick.fast === "boolean" && (!pick.fast || supportsFast), "unsupported_fast");
   const allowedLevels = effectiveThinkingLevels(channel.kind, c.exactThinkingLevels);
   let level = pick.thinking;
-  if (level !== null) ensure(allowedLevels.includes(level) || (level === "off" && offOnWire(channel.kind, channel.endpoint, model.id)), "stale_thinking", "stale_version");
+  if (level !== null) ensure(allowedLevels.includes(level), "stale_thinking", "stale_version");
   let wire = pick.model;
   const f = model.family;
   if (f) {
@@ -147,9 +147,4 @@ export function createCatalog(sources: readonly ChannelDefinition[]) {
     return channel;
   };
   return Object.freeze({ get, list: () => [...entries.values()], solve: (pick: ModelPick) => solve(get(pick.provider), pick) });
-}
-
-export function offOnWire(kind: ChannelKind, endpoint: string | null | undefined, model: string): boolean {
-  if (!endpoint || (kind !== "openai" && kind !== "openai-responses")) return false;
-  return new URL(endpoint).origin === "https://api.openai.com" && /^gpt-5\.[125](?:-\d{4}-\d{2}-\d{2})?$/.test(model);
 }

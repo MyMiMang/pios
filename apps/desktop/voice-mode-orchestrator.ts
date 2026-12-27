@@ -1,5 +1,5 @@
 import { CompanyError, type CompanyStore } from "../../packages/company/src/index.ts";
-import type { ModelPick, ModelRef, VoiceModeReason } from "../../packages/contracts/src/index.ts";
+import type { ChatRoutesView, ModelPick, ModelRef, VoiceModeReason } from "../../packages/contracts/src/index.ts";
 import { RuntimeError, type Runtime } from "../../packages/runtime/src/index.ts";
 import type { ChatToolsService } from "./chat-tools.ts";
 import { checkAttempt, createGateway, type ActiveAttempt } from "./gateway.ts";
@@ -12,11 +12,13 @@ const piosTools = new Set(["pi.missions.list", "pi.mission.inspect", "pi.reminde
   "department.view", "pi.company.status", "pi.memory_recall", "pi.async_task.list"]);
 export const voiceDescendantTool = (name: string) => !/^(?:pi\.(?:host|desktop|browser|mcp|mail|vault|runtime)|host\.|desktop\.|browser\.|mcp\.|(?:pi\.)?bash$)/u.test(name);
 
-export function checkVoiceRoute(text: string, runtime: Runtime, frontPick: () => ModelPick, controlModel: ModelRef | null = null,
-  allowedModels?: readonly ModelRef[]) {
+export function checkVoiceRoute(text: string, runtime: Runtime, getRoute: () => ModelPick | ChatRoutesView,
+  controlModel: ModelRef | null = null, allowedModels?: readonly ModelRef[]) {
   const intent = classifyDeterministicVoiceIntent(text);
   if (!intent) {
-    try { voicePicks(runtime, frontPick(), { controlModel, allowedModels }); }
+    const route = getRoute();
+    const chatRoutes = "effective" in route ? route : undefined;
+    try { voicePicks(runtime, "effective" in route ? route.effective.front : route, { controlModel, allowedModels, chatRoutes }); }
     catch (error) {
       if (error instanceof VoiceModeFailure && error.reason === "route_unavailable" && error.detail)
         throw new CompanyError("route_unavailable", error.detail, { userDetail: error.detail });
@@ -128,7 +130,7 @@ export async function executeVoiceRun(store: CompanyStore, runtime: Runtime, liv
         if (!answered && intent?.kind === "query") { answer = queryLedger(store, intent.target); return true; }
         return confirmedPios || answered;
       },
-    }, acceptedIntent, { controlModel, allowedModels: controlModel ? store.getCompany().allowedModels : undefined });
+    }, acceptedIntent, { controlModel, allowedModels: store.getCompany().allowedModels, chatRoutes: store.chatRoutes() });
     checkAttempt(store, run);
     answer = answer || (result.effect === "confirmed" ? "已完成并复核本机操作。" : "已处理本次语音指令。");
     store.finishVoiceRun(run.id, run.attempt, message.id, answer);

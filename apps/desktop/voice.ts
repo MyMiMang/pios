@@ -4,6 +4,7 @@ import { existsSync, lstatSync, readFileSync, renameSync, unlinkSync, writeFileS
 import type { IncomingMessage } from "node:http";
 import { join } from "node:path";
 import { CompanyError } from "../../packages/company/src/index.ts";
+import type { ChatRoutesView } from "../../packages/contracts/src/coordination.ts";
 import type { ModelPick, ModelRef } from "../../packages/contracts/src/organization.ts";
 import type {
   VoiceConfigPatch, VoiceConfigView, VoiceSpeakResult, VoiceSttMode, VoiceTranscribeResult, VoiceTtsMode,
@@ -162,6 +163,7 @@ export type VoiceMacosDeps = Readonly<{
 type VoiceServiceOptions = VoiceMacosDeps & Readonly<{
   allowedModels?: () => readonly ModelRef[];
   frontPick?: () => ModelPick;
+  chatRoutes?: () => ChatRoutesView;
 }>;
 
 export function createVoiceService(writer: Writer, runtime: Runtime, deps: VoiceServiceOptions = {}) {
@@ -264,16 +266,18 @@ export function createVoiceService(writer: Writer, runtime: Runtime, deps: Voice
   async function getConfig(signal?: AbortSignal): Promise<VoiceConfigView> {
     const cfg = loadConfig();
     const hasApiKey = Boolean(await secrets.get("apiKey", signal));
-    let frontPick: ModelPick | null = null, allowed: readonly ModelRef[] | undefined;
+    let routes: ChatRoutesView | undefined, frontPick: ModelPick | null = null, allowed: readonly ModelRef[] | undefined;
     try {
-      if (cfg.controlModel) allowed = deps.allowedModels?.();
-      else frontPick = deps.frontPick?.() ?? null;
+      routes = deps.chatRoutes?.();
+      allowed = deps.allowedModels?.();
+      frontPick = routes?.effective.front ?? deps.frontPick?.() ?? null;
     } catch (error) {
       // The voice settings remain readable before a company is initialized.
       if (!(error instanceof CompanyError) || error.code !== "not_found") throw error;
-      if (cfg.controlModel) allowed = [];
+      allowed = [];
     }
-    const { status } = diagnoseVoiceControlModel(runtime, frontPick, cfg.controlModel, allowed);
+    const normalized = deps.chatRoutes ? { voiceFast: routes?.voiceFast ?? null, voiceSlow: routes?.voiceSlow ?? null } : undefined;
+    const { status } = diagnoseVoiceControlModel(runtime, frontPick, cfg.controlModel, allowed, normalized);
     return Object.freeze({ ...cfg, hasApiKey, controlModelStatus: Object.freeze(status) });
   }
 

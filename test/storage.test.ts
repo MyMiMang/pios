@@ -136,7 +136,7 @@ test("WAL、UTC、外键实际拒绝非法写入；重复迁移不增行且保�
   const second = openCompany(f);
   try {
     const rows = second.db.prepare("SELECT * FROM schema_migrations ORDER BY version").all();
-    assert.deepEqual(rows.map(r => r.version), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
+    assert.deepEqual(rows.map(r => r.version), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
     // Frozen released v1–v10 checksums in order, independent of the migration implementation.
     assert.deepEqual(rows.slice(0, 10).map(r => r.checksum), [
       "82a9b3e73843acd1afd0fb3dd5ef997388c9f02241ed71462be0ae2552ca1860",

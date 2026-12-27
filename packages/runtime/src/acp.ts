@@ -352,6 +352,7 @@ export async function runAcp(ctx: ModelContext, io: AdapterIO, launch: Launch, a
                 if (!decision.allowed && isObj(p.toolCall)) {
                   rejectedBuiltin = true;
                   lastRejectedName = rejectedToolLabel(p, cachedCalls);
+                  if (ctx.oneShot && io.tools.length === 0) throw new RuntimeError("tool_denied", "denied");
                 }
                 client.respond(row.id, { outcome: decision.outcome });
               } else client.deny(row.id); // no fs, terminal, login or arbitrary callbacks

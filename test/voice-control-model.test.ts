@@ -114,12 +114,13 @@ const issueText = {
   no_abort: /不支持.*中途打断/u,
   no_thinking_off: /不能显式关闭思考/u,
   no_slow_thinking: /没有.*思考档位/u,
+  no_image_input: /不支持视觉输入/u,
 } satisfies Record<VoiceControlModelIssue, RegExp>;
 
 function explained(issue: VoiceControlModelIssue, value: string | null | undefined) {
   assert.ok(value, `missing user-facing detail for ${issue}`);
   assert.match(value, issueText[issue]);
-  assert.match(value, /设置 → 常规 → 语音.*跟随前台对话模型/u);
+  assert.match(value, /设置 → (?:模型与连接|常规 → 语音).*前台对话模型/u);
   return value;
 }
 

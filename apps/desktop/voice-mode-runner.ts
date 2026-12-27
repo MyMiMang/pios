@@ -1,5 +1,6 @@
 import { performance } from "node:perf_hooks";
-import { HOST_GUARDRAIL_REASONS, type ModelPick, type ModelRef, type VoiceControlModelIssue, type VoiceControlModelStatus, type VoiceModeReason } from "../../packages/contracts/src/index.ts";
+import { HOST_GUARDRAIL_REASONS, type ChatRoutesView, type ModelPick, type ModelRef, type VoiceControlModelIssue, type VoiceControlModelStatus,
+  type VoiceModelCandidateDiagnosis, type VoiceModeReason } from "../../packages/contracts/src/index.ts";
 import { parseProactiveChatIntent } from "./proactive-nlp.ts";
 import { RuntimeError, type Runtime, type ToolReply } from "../../packages/runtime/src/index.ts";
 import { createFastDecoder, exact, strictJson, type FastLine } from "./voice-mode-ndjson.ts";
@@ -95,56 +96,69 @@ const routeMessages: Readonly<Record<VoiceControlModelIssue, string>> = {
   no_abort: "这个模型不支持中途打断，无法用于语音操控。",
   no_thinking_off: "这个模型不能显式关闭思考，无法用于语音操控的快速响应。",
   no_slow_thinking: "这个模型没有可用于语音操控复核的思考档位。",
+  no_image_input: "这个模型不支持视觉输入，无法用于语音操控看图。",
 };
 
 function routeMessage(issue: VoiceControlModelIssue) {
-  return `${routeMessages[issue]}请前往「设置 → 常规 → 语音」更换模型，或切回「跟随前台对话模型」。`;
+  return `${routeMessages[issue]}请前往「设置 → 模型与连接」更换模型，或切回前台对话模型。`;
 }
 
-export function voiceControlStatus(frontPick: ModelPick | null, controlModel: ModelRef | null,
-  issue: VoiceControlModelIssue | null): VoiceControlModelStatus {
-  const ref = controlModel ?? frontPick;
-  return { usable: !issue, source: controlModel ? "override" : "front",
-    effective: !issue && ref ? { provider: ref.provider, model: ref.model } : null, issue, message: issue ? routeMessage(issue) : null };
+const sameRef = (a: ModelRef, b: ModelRef) => a.provider === b.provider && a.model === b.model;
+const basePick = (ref: ModelRef): ModelPick => ({ provider: ref.provider, model: ref.model, thinking: null, fast: false });
+const voicePick = (runtime: Runtime, pick: ModelPick, kind: "fast" | "slow", vision: boolean) => {
+  const result = runtime.streamModelText.diagnose(pick, kind, vision);
+  return result.ok ? { pick: { ...pick, thinking: result.thinking === undefined ? pick.thinking : result.thinking,
+    fast: result.fast ?? pick.fast }, issue: null } : { pick: null, issue: result.issue };
+};
+
+function candidateDiagnosis(runtime: Runtime, ref: ModelRef): VoiceModelCandidateDiagnosis {
+  let supportsImageInput = false;
+  try { supportsImageInput = runtime.checkModel(ref).supportsImageInput; }
+  catch (error) { if (!(error instanceof RuntimeError)) throw error; }
+  const fast = voicePick(runtime, basePick(ref), "fast", true), slow = voicePick(runtime, basePick(ref), "slow", true);
+  const issue = fast.issue ?? slow.issue;
+  return { provider: ref.provider, model: ref.model, supportsImageInput, ready: Boolean(fast.pick || slow.pick),
+    canUseAsVoiceFast: !!fast.pick, canUseAsVoiceSlow: !!slow.pick,
+    effectiveFastThinking: fast.pick?.thinking ?? null, effectiveSlowThinking: slow.pick?.thinking ?? null,
+    issue, reason: issue ? routeMessages[issue] : null };
 }
 
+type VoiceRoutes = Pick<ChatRoutesView, "voiceFast" | "voiceSlow">;
 export function resolveVoiceControlCandidate(runtime: Runtime, frontPick: ModelPick | null, controlModel: ModelRef | null,
-  allowedModels?: readonly ModelRef[]) {
-  const failed = (issue: VoiceControlModelIssue) => ({ pick: null, models: null, status: voiceControlStatus(frontPick, controlModel, issue) });
-  if (controlModel && allowedModels && !allowedModels.some(m => m.provider === controlModel.provider && m.model === controlModel.model))
-    return failed("not_in_allowed_models");
-  let pick = frontPick;
-  if (controlModel) {
-    const channel = runtime.view?.().channels.find(c => c.id === controlModel.provider);
-    const model = channel?.models.find(m => m.platform === process.platform && (m.id === controlModel.model ||
-      m.family?.base === controlModel.model || Object.values(m.family?.variants ?? {}).includes(controlModel.model)));
-    const levels = model?.capabilities.exactThinkingLevels ?? [];
-    pick = { ...controlModel, fast: false, thinking: levels.includes("medium") ? "medium" : levels.find(level => level !== "off") ?? "medium" };
-  }
-  if (!pick) return failed("channel_unavailable");
-  const fast = { ...pick, thinking: "off" };
-  const fastResult = runtime.streamModelText.diagnose(fast, "fast");
-  if (!fastResult.ok) return failed(fastResult.issue);
-  let slow: ModelPick = { ...pick, thinking: "medium", fast: false };
-  let slowResult = runtime.streamModelText.diagnose(slow, "slow");
-  if (!slowResult.ok && pick.thinking && pick.thinking !== "off" && pick.thinking !== "medium") {
-    // This is the legacy fallback for a front pick; overrides use the catalog-derived fallback.
-    slow = { ...slow, thinking: pick.thinking };
-    slowResult = runtime.streamModelText.diagnose(slow, "slow");
-  }
-  if (!slowResult.ok) return failed(slowResult.issue);
-  return { pick, models: { fast, slow }, status: voiceControlStatus(frontPick, controlModel, null) };
+  allowedModels?: readonly ModelRef[], chatRoutes?: VoiceRoutes) {
+  const vision = chatRoutes !== undefined;
+  const candidates = (vision ? allowedModels ?? [] : []).map(ref => candidateDiagnosis(runtime, ref));
+  const automatic = candidates.find(candidate => candidate.canUseAsVoiceFast);
+  const source: VoiceControlModelStatus["source"] = chatRoutes?.voiceFast || chatRoutes?.voiceSlow ? "chat_routes"
+    : controlModel ? "override" : vision ? "auto" : "front";
+  const configured = chatRoutes?.voiceFast ?? (controlModel ? basePick(controlModel) : null);
+  const fastRequested = configured ?? (automatic ? basePick(automatic) : vision ? null : frontPick && { ...frontPick, thinking: null });
+  const resolve = (pick: ModelPick | null, kind: "fast" | "slow") => !pick
+    ? { pick: null, issue: "channel_unavailable" as const }
+    : allowedModels && !allowedModels.some(ref => sameRef(ref, pick)) && (vision || !!configured)
+      ? { pick: null, issue: "not_in_allowed_models" as const }
+      : voicePick(runtime, pick, kind, vision);
+  const fast = resolve(fastRequested, "fast");
+  const slow = fast.pick ? resolve(chatRoutes?.voiceSlow ?? basePick(fast.pick), "slow") : { pick: null, issue: null };
+  const issue = fast.issue ?? slow.issue;
+  const models = fast.pick && slow.pick ? { fast: fast.pick, slow: slow.pick } : null;
+  const status: VoiceControlModelStatus = { usable: !!models, source,
+    effective: models ? { provider: models.fast.provider, model: models.fast.model } : null,
+    effectiveFast: fast.pick, effectiveSlow: slow.pick, candidates, issue, message: issue ? routeMessage(issue) : null };
+  return { pick: models?.fast ?? null, models, status };
 }
 
 export function diagnoseVoiceControlModel(runtime: Runtime, frontPick: ModelPick | null, controlModel: ModelRef | null,
-  allowedModels?: readonly ModelRef[]): { pick: ModelPick | null; status: VoiceControlModelStatus } {
-  const { pick, status } = resolveVoiceControlCandidate(runtime, frontPick, controlModel, allowedModels);
+  allowedModels?: readonly ModelRef[], chatRoutes?: VoiceRoutes) {
+  const { pick, status } = resolveVoiceControlCandidate(runtime, frontPick, controlModel, allowedModels, chatRoutes);
   return { pick, status };
 }
 
-type VoiceControlOverride = Readonly<{ controlModel: ModelRef | null; allowedModels?: readonly ModelRef[] | undefined }>;
+type VoiceControlOverride = Readonly<{ controlModel: ModelRef | null; allowedModels?: readonly ModelRef[] | undefined;
+  chatRoutes?: VoiceRoutes | undefined }>;
 export function voicePicks(runtime: Runtime, pick: ModelPick, override?: VoiceControlOverride) {
-  const { models, status } = resolveVoiceControlCandidate(runtime, pick, override?.controlModel ?? null, override?.allowedModels);
+  const { models, status } = resolveVoiceControlCandidate(runtime, pick, override?.controlModel ?? null,
+    override?.allowedModels, override?.chatRoutes);
   if (!models) throw new VoiceModeFailure("route_unavailable", 0, "none", status.message ?? routeMessage("channel_unavailable"));
   return models;
 }
@@ -249,7 +263,7 @@ export async function runVoiceMode(text: string, runtime: Runtime, pick: ModelPi
   signal.throwIfAborted();
   const plan = deterministic ? { kind: "pios" as const, span: [0, text.length] as const }
     : hostRule.test(text) ? { kind: "host" as const, span: [0, text.length] as const }
-      : parseVoicePlan(await call("fast", routePrompt, text, 1200), text);
+      : parseVoicePlan(await call("fast", routePrompt, text, 20_000), text);
   if (plan.kind === "need_user") return fail("need_user");
   const steps = plan.kind === "mixed" ? plan.steps : [plan];
   let completed = 0, effect: "none" | "confirmed" | "unknown" = "none";
@@ -301,7 +315,7 @@ export async function runVoiceMode(text: string, runtime: Runtime, pick: ModelPi
       if (!count) return fail("need_user");
       report({ phase: "thinking", step: "verify" });
       const after = await observe(), fresh = projection(after);
-      const verdict = parseVerify(await call("slow", verifyPrompt, { instruction, before: view, after: fresh, nextPios }, 5000));
+      const verdict = parseVerify(await call("slow", verifyPrompt, { instruction, before: view, after: fresh, nextPios }, 30_000));
       if (verdict.kind === "done" || (verdict.kind === "delegate_pios" && nextPios && verdict.step === 2)) return;
       if (verdict.kind !== "continue" || before.application !== after.application || before.title !== after.title ||
           JSON.stringify(view) === JSON.stringify(fresh)) return fail("need_user");

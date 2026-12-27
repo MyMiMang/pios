@@ -6,7 +6,6 @@ import type { CompanyStore } from "../packages/company/src/index.ts";
 import type { ModelContext, Runtime } from "../packages/runtime/src/index.ts";
 import type { ModelPick, SegmentId } from "../packages/contracts/src/index.ts";
 import { requestBody } from "../packages/runtime/src/api-request.ts";
-import { offOnWire } from "../packages/runtime/src/model-text-stream.ts";
 import { createFastDecoder } from "../apps/desktop/voice-mode-ndjson.ts";
 import { classifyDeterministicVoiceIntent, parseVoicePlan, parseVerify, runFastRound, runVoiceMode } from "../apps/desktop/voice-mode-runner.ts";
 import { createVoiceMode } from "../apps/desktop/voice-mode.ts";
@@ -71,8 +70,6 @@ test("wire maps documented off to none, not minimal; priority is explicit", () =
   assert.equal(wire("openai", "off", true).service_tier, "priority");
   assert.deepEqual(wire("openai-responses", "off", false).reasoning, { effort: "none" });
   assert.equal(wire("openai-responses", "medium", false).service_tier, undefined);
-  assert.equal(offOnWire("openai-compatible", "https://example.invalid/v1", "gpt-5.2"), false);
-  assert.equal(offOnWire("openai-responses", "https://api.openai.com/v1", "gpt-5.2"), true);
 });
 
 const pick: ModelPick = { provider: "fixture", model: "fixture", fast: false, thinking: "medium" };
