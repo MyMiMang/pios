@@ -2,7 +2,7 @@
 
 | 校验字段 | 值 |
 | --- | --- |
-| `lastVerifiedCommit` | `211d332`（已核对语音操控模式 T1–T3 方案 C 连续收音、快慢双模回路、统一受护栏本机执行接缝、macOS 原生流式语音识别 shim 与主台同入口增量改造合入后的源码树） |
+| `lastVerifiedCommit` | `70d3a826f5959d8145303c095de3ceee210a2458`（A1 ACP 回包容错与 A2 纯派司语音免 Fast 均已合入的源码树） |
 | `lastVerifiedDate` | `2026-12-27` |
 | 维护责任人 | PiOS 架构总管／对应波次组长；专员按图定位并报告失效 |
 
@@ -50,11 +50,12 @@
 | 前台主动提醒、事件跟进、防打扰与记忆防误抓 | `apps/desktop/proactive-engine.ts`、`apps/desktop/proactive-nlp.ts`、`apps/desktop/proactive-tools.ts`、`packages/company/src/proactive.ts`、`apps/console/src/components/ProactiveRemindersSection.tsx` | `packages/contracts/src/proactive.ts`、`packages/company/src/schema-v14.ts`、`apps/desktop/auto-memory.ts`、`apps/desktop/host.ts`、`apps/console/src/state/useProactiveActions.ts`、`apps/console/src/components/ChatMessageList.tsx`、`apps/console/src/styles/proactive.css`；触发前零模型调用、不写入长期记忆 | `test/proactive-ledger-and-nlp.test.ts`、`test/proactive-engine.test.ts`、`test/console-proactive.test.ts` |
 | 右侧工作台、现场、历史与操控 | `apps/console/src/components/OrcaInspector.tsx`、`apps/console/src/components/StageSceneTab.tsx` | `apps/console/src/components/OrcaStageBar.tsx`、`apps/console/src/components/ClosedCardsHistoryDisclosure.tsx`、`apps/console/src/components/StagePanel.tsx` | `test/console-unified-three-column-stage.test.ts` |
 | 同岗 CLI 并行、续聊或交棒 | `apps/desktop/orchestrator.ts`、`apps/desktop/prompt-layout.ts` | `packages/runtime/src/cli-session-pool.ts`、`packages/runtime/src/session.ts`、`apps/desktop/context-handoff.ts` | `test/same-role-parallel-and-cache-key.test.ts`、`test/phase2c-cli-session-reuse.test.ts`、`test/context-handoff.test.ts` |
+| Antigravity ACP 回包容错与任务自愈 | `packages/runtime/src/acp.ts`、`packages/runtime/src/cli-child.ts` | `apps/desktop/{dispatch,self-heal}.ts`、`packages/company/src/incidents.ts`；仅上游 ACP 畸形必选回包归专用软故障，不放宽裸 `invalid_payload`；审批或未知副作用仍不重放 | `test/acp-invalid-payload-recovery.test.ts`（本地假 CLI 与回环 MCP，同一尝试续跑交付）、`test/antigravity-failover-and-self-heal.test.ts` |
 | 直连请求前缀缓存和回放界限 | `apps/desktop/prompt-layout.ts`、`packages/runtime/src/api-request.ts` | `packages/pi-adapter/src/dialog-prefix.ts`（对话回放与项目路由域不是一件事） | `test/same-role-parallel-and-cache-key.test.ts`、`test/phase2b-prompt-cache-and-efficiency.test.ts` |
 | 简报、常设岗、派单和工具声明 | `apps/desktop/brief.ts`、`apps/desktop/brief-policies.ts`、`apps/desktop/tool-definitions.ts` | `apps/desktop/gateway.ts`、`apps/desktop/head-tools.ts`、`packages/company/src/tasks.ts`；区别提示/说明与账本的实际授权 | `test/same-role-parallel-and-cache-key.test.ts`、`test/routing-guard-and-dsh-cache.test.ts` |
 | Worktree 文件隔离、审验与依赖刷新 | `apps/desktop/worker-worktree.ts` | `packages/platform/src/git-collab.ts`、`apps/desktop/mission-workspaces.ts`、`apps/desktop/repo-queue.ts` | `test/step1-git-workspace.test.ts`、`test/phase3-blocker-spin-and-git-merge.test.ts` |
 | 打包、Rust 壳、sidecar 起停 | `apps/desktop/src-tauri/tauri.conf.json`、`apps/desktop/src-tauri/src/main.rs` | `scripts/stage-desktop.mjs`、`apps/desktop/src-tauri/src/session.rs`、`apps/desktop/src-tauri/src/sidecar.rs` | Rust 离线门禁；资源暂存后重跑静态检查 |
-| 语音操控模式（连续收音、快慢双模、混合路由与统一本机执行） | `docs/VOICE_CONTROL_MODE_DESIGN.md`、`apps/desktop/{voice-mode,voice-mode-runner,voice-mode-ndjson,voice-mode-orchestrator,host-action-executor}.ts`、`apps/console/src/state/{useContinuousVoiceMode,voice-mode-engine}.ts` | `packages/contracts/src/voice-control-mode.ts`、`packages/runtime/src/model-text-stream.ts`、`apps/desktop/src-tauri/src/{voice_local,voice_local_native,session}.rs`、`apps/desktop/src-tauri/native/voice_local.m`、`apps/console/src/components/{voice-mode-trigger,voice-mode-bar,VoiceSettingsCard}.tsx`；不新增常驻按钮，本波仍逐动作真卡确认，MiniSkydive `computer_delegate` 继续硬拒 | `test/voice-mode-backend.test.ts`、`test/voice-mode-guarded-executor.test.ts`、`test/console-voice-mode.test.ts`、`voice_local_tests.rs` |
+| 语音操控模式（连续收音、快慢双模、混合路由与统一本机执行） | `docs/VOICE_CONTROL_MODE_DESIGN.md`、`apps/desktop/{voice-mode,voice-mode-runner,voice-mode-ndjson,voice-mode-orchestrator,host-action-executor}.ts`、`apps/console/src/state/{useContinuousVoiceMode,voice-mode-engine}.ts` | `packages/contracts/src/voice-control-mode.ts`、`packages/runtime/src/model-text-stream.ts`、`apps/desktop/src-tauri/src/{voice_local,voice_local_native,session}.rs`、`apps/desktop/src-tauri/native/voice_local.m`、`apps/console/src/components/{voice-mode-trigger,voice-mode-bar,VoiceSettingsCard}.tsx`；纯派司整句由 `orchestrator.ts`/`voice-mode-orchestrator.ts` 判定，不进 Fast；本机步骤仍逐动作真卡确认，`computer_delegate` 硬拒，MiniSkydive 默认不接生产 | `test/voice-mode-backend.test.ts`、`test/voice-mode-guarded-executor.test.ts`、`test/console-voice-mode.test.ts`、`voice_local_tests.rs` |
 | 离线门禁及跨包测试 | `package.json`、`scripts/test.mjs` | `scripts/test-workspaces.mjs`、`scripts/check-static.mjs`、`scripts/check-isolation.mjs` | `npm run check`；离线测试、产物与 Rust 结果分别记录 |
 
 ## 4. 契约、账本与执行底座
@@ -126,7 +127,7 @@
 | 结项回执与验收事实 | `apps/desktop/mission-completion-receipt.ts`、`apps/desktop/mission-delivery-facts.ts` | 账本完成事实 → 幂等回执 → 消息流；不能用缺失/失败的换装记录冒充成功。 |
 | 右侧结构化卡片与离线原型 | `apps/desktop/stage-cards.ts`、`apps/desktop/stage-sandbox.ts` | 结构化事件进工作台；原型离线、无外链和宿主访问。 |
 | 前台主动提醒与记忆排除 | `apps/desktop/proactive-engine.ts`、`apps/desktop/proactive-nlp.ts`、`apps/desktop/proactive-tools.ts`、`apps/desktop/auto-memory.ts` | 确定性骨架零 token 等候，到点/事件/条件命中后经单次轻量思考决定说/静默/改期，开机补发不漏不重；`isReminderUtterance` 拦截提醒误写长期记忆。 |
-| 语音操控模式与统一受护栏本机执行 | `apps/desktop/voice-mode.ts`、`apps/desktop/voice-mode-runner.ts`、`apps/desktop/voice-mode-ndjson.ts`、`apps/desktop/voice-mode-orchestrator.ts`、`apps/desktop/host-action-executor.ts` | 方案 C（见 `docs/VOICE_CONTROL_MODE_DESIGN.md`）：模式租约与 `Scope` 绑定、`Fast` NDJSON 边吐边排真审批、`Slow` 复核与熔断、派司/混合两步有序路由；主台/岗位/语音经 `executeGuardedHost` 汇合同一护栏与全局租约。 |
+| 语音操控模式与统一受护栏本机执行 | `apps/desktop/voice-mode.ts`、`apps/desktop/voice-mode-runner.ts`、`apps/desktop/voice-mode-ndjson.ts`、`apps/desktop/voice-mode-orchestrator.ts`、`apps/desktop/host-action-executor.ts` | 方案 C（见 `docs/VOICE_CONTROL_MODE_DESIGN.md`）：模式租约与 `Scope` 绑定、`Fast` NDJSON 边吐边排真审批、`Slow` 复核与熔断、派司/混合两步有序路由；确定性纯派司整句免 Fast：一次性提醒落账、离线查询读账本，有普通前台模型时经工具实证查项目或建任务；无可用模型时回执明确未建任务。本机、混合与模糊路由仍守生产快慢准入；主台/岗位/语音经 `executeGuardedHost` 汇合同一护栏与全局租约。 |
 
 关键回归入口：`test/orchestration-takeover-and-queue.test.ts`（队列和代次），
 `test/self-heal-orchestrator-e2e.test.ts`（真实编排链路、假模型、Git 依赖），
@@ -160,7 +161,7 @@
 | App 身份与打包输入 | `apps/desktop/src-tauri/tauri.conf.json`、`apps/desktop/src-tauri/Cargo.toml`、`apps/desktop/src-tauri/Info.plist` | 身份对照契约；运行资源从本波源码暂存，禁止提交生成的运行目录。 |
 | 运行资源暂存 | `scripts/stage-desktop.mjs`、`apps/desktop/src-tauri/runtime/README.md` | `npm run stage:desktop` 后重查静态门禁；没有暂存证据不能宣称桌面资源通过。 |
 | 静态质量、隔离与 CSS | `scripts/check-static.mjs`、`scripts/check-isolation.mjs`、`scripts/css-motion-guard.mjs` | `npm run check:static`、`npm run check:isolation`；手写文件与生成物的边界见 `scripts/files.mjs`。 |
-| 串行离线测试 | `scripts/test.mjs`、`scripts/test-workspaces.mjs` | Node 24；临时 HOME、`PIOS_OFFLINE=1`、只绑定回环、受测私有包解析回当前工作树。 |
+| 串行离线测试 | `scripts/test.mjs`、`scripts/test-workspaces.mjs` | Node 24；自动枚举并排序 `test/*.test.ts`（含 ACP 新回归，无手工清单）；临时 HOME、`PIOS_OFFLINE=1`、只绑定回环、受测私有包解析回当前工作树。 |
 | 前端构建与自动 CI | `apps/console/vite.config.ts`、`.github/workflows/ci.yml` | `npm run typecheck` 与 `npm run build`；本机发布不以 CI 配置代替实际命令执行。 |
 
 本地总装命令速查：
