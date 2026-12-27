@@ -9,7 +9,7 @@ import { test, type TestContext } from "node:test";
 import { openCompany } from "@pios/company";
 import { PRODUCT_MANIFEST } from "@pios/contracts";
 import { acquireWriter, companyFile } from "@pios/platform";
-import { action, binding, deliver, file, first, harness, omitFifth, omitThirteenth, profile, project, rejects, v2Seals, v2TaskScope, worker } from "./company-support.ts";
+import { action, base, binding, deliver, designer, engineer, file, first, harness, omitFifteenth, omitFifth, omitThirteenth, profile, project, rejects, v2Seals, v2TaskScope, worker } from "./company-support.ts";
 import { fixture } from "./support.ts";
 import { migrate } from "../packages/company/src/migrations.ts";
 
@@ -335,4 +335,28 @@ test("收件和首个运行原子入账；断电未发出的对话不得卡住�
   assert.equal(reopened.getConsoleSnapshot().running.length, 0);
   const stable = reopened.getConsoleSnapshot();
   assert.deepEqual(h.reopen().getConsoleSnapshot(), stable);
+});
+
+test("v14→v15 保留原路由与迁移校验和，语音槽可独立更新、清空并重开复检", t => {
+  const h = harness(t);
+  const old = h.store.setChatRoutes(1, { front: engineer, brain: designer });
+  omitFifteenth(h.store.db);
+  const history = h.store.db.prepare("SELECT * FROM schema_migrations WHERE version<15 ORDER BY version").all();
+  assert.equal(history.length, 14);
+  assert.deepEqual(h.store.db.prepare("PRAGMA table_info(chat_routes)").all().map(c => c.name),
+    ["singleton", "rev", "front_json", "brain_json"]);
+  const s = h.reopen();
+  assert.deepEqual(s.chatRoutes(), old);
+  assert.deepEqual(s.db.prepare("SELECT * FROM schema_migrations WHERE version<15 ORDER BY version").all(), history);
+  assert.ok(s.db.prepare("SELECT checksum FROM schema_migrations WHERE version=15").get());
+  const firstVoice = s.setChatRoutes(old.rev, { front: old.front, brain: old.brain, voiceFast: base });
+  const configured = s.setChatRoutes(firstVoice.rev, { front: old.front, brain: old.brain, voiceSlow: designer });
+  assert.deepEqual(configured.effective, { ...old.effective, voiceFast: base, voiceSlow: designer });
+  const restarted = h.reopen();
+  assert.deepEqual(restarted.chatRoutes(), configured);
+  const cleared = restarted.setChatRoutes(configured.rev, { front: old.front, brain: old.brain, voiceFast: null });
+  assert.deepEqual(cleared.effective, { ...old.effective, voiceFast: null, voiceSlow: designer });
+  assert.throws(() => restarted.setChatRoutes(cleared.rev, { front: old.front, brain: old.brain,
+    voiceFast: { ...base, model: "not-allowed" } }));
+  assert.deepEqual(h.reopen().chatRoutes(), cleared);
 });

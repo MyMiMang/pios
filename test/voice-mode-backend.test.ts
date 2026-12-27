@@ -42,6 +42,7 @@ test("Fast NDJSON handles split UTF-8 and rejects missing/extra framing and dupl
 test("Fast proposes before EOF; only one line may queue during an action, and stop aborts it", async () => {
   const next = Promise.withResolvers<void>(), entered = Promise.withResolvers<void>(), dispatched = Promise.withResolvers<void>();
   const approved = Promise.withResolvers<void>();
+  const shortBudget = { firstMs: 75, idleMs: 75, totalMs: 150, maxBytes: 16_384 };
   let eof = false;
   const running = runFastRound(async (_signal, feed) => {
     feed(Buffer.from(line(1))); await next.promise; eof = true; feed(Buffer.from(end(2)));
@@ -51,13 +52,13 @@ test("Fast proposes before EOF; only one line may queue during an action, and st
   next.resolve(); assert.equal(await running, 1);
   await assert.rejects(runFastRound(async (_signal, feed) => {
     feed(Buffer.from(line(1) + end(2))); await new Promise(() => {});
-  }, async () => {}, sig()), /deadline/);
+  }, async () => {}, sig(), shortBudget), /deadline/);
   const abort = new AbortController();
   await assert.rejects(runFastRound(async (_signal, feed) => feed(Buffer.from(line(1) + line(2) + line(3) + end(4))),
     (_line, signal) => delay(1000, undefined, { signal }), sig()), /budget/);
   await assert.rejects(runFastRound(async (_signal, feed) => feed(Buffer.from(line(1) + end(2))),
     async () => abort.abort(new Error("person stopped")), abort.signal), /person stopped/);
-  await assert.rejects(runFastRound(() => new Promise(() => {}), async () => assert.fail("unexpected action"), sig()), /deadline/);
+  await assert.rejects(runFastRound(() => new Promise(() => {}), async () => assert.fail("unexpected action"), sig(), shortBudget), /deadline/);
 });
 
 test("wire maps documented off to none, not minimal; priority is explicit", () => {
@@ -272,7 +273,7 @@ async function voiceHost(t: TestContext) {
       assert.equal(result.ok, false, text);
       if (!result.ok) {
         assert.equal(result.code, "route_unavailable", text);
-        assert.match(result.detail ?? "", /设置 → 常规 → 语音/u, text);
+        assert.match(result.detail ?? "", /设置 → 模型与连接/u, text);
       }
     }
     const after = await snapshot();

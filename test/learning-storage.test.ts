@@ -33,6 +33,11 @@ const old = [
 const install = "CREATE TABLE installation (singleton INTEGER PRIMARY KEY CHECK(singleton=1), product TEXT NOT NULL, instance TEXT NOT NULL, created_schema INTEGER NOT NULL REFERENCES schema_migrations(version)) STRICT";
 const checksum = (ddl: readonly string[]) => createHash("sha256").update(ddl.join(";\n")).digest("hex");
 const v11Objects = ["department_memories", "idx_department_memories_scope"];
+function withVoiceColumns(row: Readonly<Record<string, unknown>>) {
+  if (row.name !== "chat_routes") return { ...row };
+  assert(typeof row.sql === "string" && row.sql.endsWith(") STRICT"));
+  return { ...row, sql: row.sql.slice(0, -8) + ", voice_fast_json TEXT, voice_slow_json TEXT) STRICT" };
+}
 
 // A frozen, pre-v6 insert (including the original request digest). Never use the new writer on old DDL.
 function oldMessage(db: DatabaseSync, clientId: string, content: string, ephemeral: boolean) {
@@ -80,7 +85,7 @@ test("在用 M4 原库直接升级：历史不变、校验 v6/v10 DDL 变更；v
     migrate(db, instanceId);
     const once = versions(), current = schema();
     assert.deepEqual(once.slice(0, 4), saved);
-    assert.equal(once.length, 14);
+    assert.equal(once.length, 15);
     assert.equal(once[4]?.checksum, checksum(v5Statements));
     assert.equal(once[4]?.checksum, "25b590af20b901a4cdce821dffbfecb7cb62423e22718b5106bb1518a611aecc");
     // v10 replaces exactly one object. Check it separately, since DROP/CREATE moves its rowid.
@@ -95,7 +100,8 @@ test("在用 M4 原库直接升级：历史不变、校验 v6/v10 DDL 变更；v
       ", imported_files_json TEXT NOT NULL DEFAULT '[]' CHECK(json_type(imported_files_json)='array')", "") })),
     oldObjects.map(row => ({ ...row, sql: String(row.sql) })));
     const added = otherObjects.slice(oldObjects.length).filter(r => !String(r.name).startsWith("sqlite_") && !laterAdds(r));
-    assert.deepEqual(added.slice(0, -2).map(r => r.sql), [...v5Statements, ...v7Statements, ...v8Statements, ...v9Statements]);
+    assert.deepEqual(added.slice(0, -2).map(r => r.sql), [...v5Statements, ...v7Statements, ...v8Statements,
+      ...v9Statements.map(sql => withVoiceColumns({ name: sql.startsWith("CREATE TABLE chat_routes (") ? "chat_routes" : null, sql }).sql)]);
     assert.deepEqual(added.slice(-2).map(r => r.name), v11Objects);
     migrate(db, instanceId);
     assert.deepEqual(schema(), current);
@@ -154,7 +160,7 @@ test("真实 v5 在用收件原地升 v6：登记失败整版回滚；历史请�
     migrate(db, instance);
     assert.equal(messages()[0]?.imported_files_json, "[]");
     const once = migrations();
-    assert.equal(once.length, 14);
+    assert.equal(once.length, 15);
     assert.deepEqual(once.slice(0, 5), before[2]);
     assert.equal(once[5]?.checksum, "1c02ed517fe933f81b2f665f8e0dd4dc3dfb8a890b53ef84e754a762f673a128");
     assert.throws(() => db.exec(`INSERT INTO inbox_messages
@@ -174,7 +180,7 @@ test("真实 v5 在用收件原地升 v6：登记失败整版回滚；历史请�
   } finally { s.close(); }
 });
 
-test("真实 v9 在用原库经 v10 升至 v13：v10 登记失败恢复原 task_scope 与历史，原库重试成功且幂等", t => {
+test("真实 v9 在用原库经 v10 升至 v15：v10 登记失败恢复原 task_scope 与历史，原库重试成功且幂等", t => {
   const f = fixture(t), writer = acquireWriter(f), instance = writer.info.instanceId;
   const db = new DatabaseSync(companyFile(writer));
   try {
@@ -211,11 +217,11 @@ test("真实 v9 在用原库经 v10 升至 v13：v10 登记失败恢复原 task_
     assert.equal(scope.length, 1);
     assert.equal(scope[0]?.type, "trigger");
     assert.notEqual(scope[0]?.sql, v2TaskScope);
-    assert.deepEqual(after.history.slice(-5).map(row => row.version), [10, 11, 12, 13, 14]);
+    assert.deepEqual(after.history.slice(-6).map(row => row.version), [10, 11, 12, 13, 14, 15]);
     assert.deepEqual(after.objects.filter(row => v11Objects.includes(String(row.name))).map(row => row.name), v11Objects);
-    assert.deepEqual({ ...after, objects: after.objects.filter(row => row.name !== "task_scope" && !v12Replaces(row.name) && row.tbl_name !== "department_memories" && !laterAdds(row)),
-      history: after.history.slice(0, -5) },
-    { ...before, objects: before.objects.filter(row => row.name !== "task_scope" && !v12Replaces(row.name)) });
+    const unchanged = (row: (typeof before.objects)[number]) => row.name !== "task_scope" && !v12Replaces(row.name);
+    assert.deepEqual({ ...after, objects: after.objects.filter(row => unchanged(row) && row.tbl_name !== "department_memories" && !laterAdds(row)).map(row => ({ ...row })),
+      history: after.history.slice(0, -6) }, { ...before, objects: before.objects.filter(unchanged).map(withVoiceColumns) });
     assert.equal(db.prepare("PRAGMA foreign_key_check").get(), undefined);
     migrate(db, instance);
     assert.deepEqual(snapshot(), after);
@@ -243,15 +249,15 @@ test("v10 原库升级：登记失败回滚新表及索引，重试验证 v11 �
   const afterObjects = objects(), afterHistory = history();
   const unchanged = beforeObjects.filter(row => !v12Replaces(row.name));
   const afterWithoutSeals = afterObjects.filter(row => !v12Replaces(row.name));
-  assert.deepEqual(afterWithoutSeals.slice(0, unchanged.length), unchanged);
+  assert.deepEqual(afterWithoutSeals.slice(0, unchanged.length).map(row => ({ ...row })), unchanged.map(withVoiceColumns));
   const added = afterWithoutSeals.slice(unchanged.length).filter(row => !laterAdds(row) && !String(row.name).startsWith("sqlite_"));
   assert.deepEqual(added.map(row => [row.name, row.type, row.tbl_name]), [
     ["department_memories", "table", "department_memories"],
     ["idx_department_memories_scope", "index", "department_memories"],
   ]);
-  assert.deepEqual(afterHistory.slice(0, -4), beforeHistory);
-  assert.equal(afterHistory.at(-4)?.version, 11);
-  assert.equal(afterHistory.at(-4)?.checksum, checksum(added.map(row => String(row.sql))));
+  assert.deepEqual(afterHistory.slice(0, -5), beforeHistory);
+  const eleventh = afterHistory.find(row => row.version === 11);
+  assert.equal(eleventh?.checksum, checksum(added.map(row => String(row.sql))));
   assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name='department_memories'").get()?.strict, 1);
   assert.equal(db.prepare("SELECT count(*) n FROM department_memories").get()?.n, 0);
   assert.deepEqual(db.prepare("SELECT name FROM pragma_index_info('idx_department_memories_scope') ORDER BY seqno")

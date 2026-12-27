@@ -262,6 +262,7 @@ const RECOVER_EARLY_RESUME = new Set(["cli_closed", "acp_incomplete", "cli_reque
 const INVALIDATE_SESSION = new Set(["context_too_long", "cli_timeout", "cli_closed", "cli_aborted", "cli_failed", "acp_incomplete", "wrong_acp_session", "option_not_applied", "acp_invalid_payload"]);
 
 export async function runAcp(ctx: ModelContext, io: AdapterIO, launch: Launch, args: string[], native: boolean) {
+  const noTools = ctx.oneShot && io.tools.length === 0;
   const cacheKey = cliSessionKey(ctx, io);
   const prior = cacheKey ? io.cliSession?.get(cacheKey) : undefined;
   let resumed = false, progressed = false, dispatched = false, prompting = false;
@@ -279,9 +280,8 @@ export async function runAcp(ctx: ModelContext, io: AdapterIO, launch: Launch, a
         ensure(caps == null || isObj(caps), "acp_invalid_payload", "unavailable");
         ensure(caps && isObj(caps.mcpCapabilities) && caps.mcpCapabilities.http === true, "acp_bridge_unavailable", "denied");
       }
-      const systemText = native && io.tools.length > 0
-        ? `${io.system}\n\n${nativeToolRoutingRule(io.tools)}`
-        : io.system;
+      const systemText = noTools ? `${io.system}\n本轮只返回推理结果；没有可用工具，不要调用内置工具或 MCP。`
+        : native && io.tools.length > 0 ? `${io.system}\n\n${nativeToolRoutingRule(io.tools)}` : io.system;
       const appendSystem = native && supportsAppendSystemPrompt(init);
       const agyMeta: Obj = {};
       if (appendSystem) agyMeta.systemPrompt = { append: systemText };
@@ -346,13 +346,17 @@ export async function runAcp(ctx: ModelContext, io: AdapterIO, launch: Launch, a
           final = acpResult(await client.request("session/prompt", { sessionId, prompt: currentPrompt }, async row => {
             if (row.id != null) {
               const p = row.params;
+              if (noTools && (row.method === "session/request_permission" ||
+                  (typeof row.method === "string" && /^(?:fs|terminal)\//u.test(row.method)))) {
+                client.deny(row.id);
+                throw new RuntimeError("tool_denied", "denied");
+              }
               if (row.method === "session/request_permission" && isObj(p) && p.sessionId === sessionId && !io.terminal()) {
                 io.activity?.();
                 const decision = permissionDecision(p, allowedTools, cachedCalls);
                 if (!decision.allowed && isObj(p.toolCall)) {
                   rejectedBuiltin = true;
                   lastRejectedName = rejectedToolLabel(p, cachedCalls);
-                  if (ctx.oneShot && io.tools.length === 0) throw new RuntimeError("tool_denied", "denied");
                 }
                 client.respond(row.id, { outcome: decision.outcome });
               } else client.deny(row.id); // no fs, terminal, login or arbitrary callbacks
@@ -364,6 +368,7 @@ export async function runAcp(ctx: ModelContext, io: AdapterIO, launch: Launch, a
             const u = p.update;
             io.activity?.();
             if (u.sessionUpdate === "tool_call" || u.sessionUpdate === "tool_call_update") {
+              if (noTools) throw new RuntimeError("tool_denied", "denied");
               cacheToolCall(cachedCalls, u);
             }
             if (u.sessionUpdate === "agent_message_chunk" && isObj(u.content) &&

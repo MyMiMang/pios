@@ -1,4 +1,4 @@
-import type { ChatLane, ChatRouteSettings, ChatRoutesView, ModelPick } from "../../contracts/src/index.ts";
+import type { ChatRouteSettings, ChatRouteSlot, ChatRoutesView, ModelPick } from "../../contracts/src/index.ts";
 import { change, find, input, json, requireThat, type Ledger } from "./ledger.ts";
 import { company, role } from "./records.ts";
 import { model, shape } from "./validate.ts";
@@ -19,7 +19,7 @@ export function chatRoutes(l: Ledger): ChatRoutesView {
     effective: { front: resolve(front), brain: resolve(brain), voiceFast: resolveVoice(voiceFast), voiceSlow: resolveVoice(voiceSlow) } };
 }
 
-export function setChatRoutes(l: Ledger, expectedRev: number, routes: Pick<ChatRouteSettings, ChatLane | "voiceFast" | "voiceSlow">) {
+export function setChatRoutes(l: Ledger, expectedRev: number, routes: Pick<ChatRouteSettings, ChatRouteSlot>) {
   shape(routes, ["front", "brain", "voiceFast", "voiceSlow"]);
   input(Number.isSafeInteger(expectedRev));
   const current = chatRoutes(l);

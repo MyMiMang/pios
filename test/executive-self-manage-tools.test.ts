@@ -28,7 +28,7 @@ async function managementHost(t: TestContext) {
   const f = fixture(t), plans = new Map<string, { name: string; args: Json }>();
   const advertised = new Map<string, string[]>(), replies = new Map<string, unknown>();
   const schemas = new Map<string, Json>(), discovery: string[] = [];
-  const models = [...setup.allowedModels.map(ref => model(ref.model)), model(extra.model), model(withoutTools.model, { supportsTools: false })];
+  const models = [...setup.allowedModels.map(ref => model(ref.model)), model(extra.model), model(withoutTools.model, { supportsTools: false, supportsImageInput: true })];
   const provider = await server(t, (body, res, req) => {
     if (req.method === "GET") {
       discovery.push(req.url!);
@@ -180,7 +180,16 @@ function assertDenied(result: unknown) {
     [...setup.allowedModels, withoutTools]);
   const invalidRoute = obj(await appCall("chat_routes_set", { front: withoutTools }));
   assert.equal(invalidRoute.ok, false);
-  assert.deepEqual(obj(await appCall("chat_routes_get")).front, routes.front);
+  const voiceFast = selection(withoutTools), voiceSlow = selection({ model: "design" });
+  const withVoice = obj(await appCall("chat_routes_set", { voiceFast, voiceSlow }));
+  assert.deepEqual(withVoice.voiceFast, voiceFast);
+  assert.deepEqual(withVoice.voiceSlow, voiceSlow);
+  assert.deepEqual(withVoice.front, routes.front);
+  assertDenied(await appCall("chat_routes_set", { voiceSlow: extra }));
+  const cleared = obj(await appCall("chat_routes_set", { voiceSlow: null }));
+  assert.deepEqual(cleared.voiceFast, voiceFast);
+  assert.equal(cleared.voiceSlow, null);
+  assert.deepEqual(cleared.brain, routes.brain);
   const initial = obj(await appCall("tools_policy_get"));
   const policy = obj(await appCall("tools_policy_set", { askBeforeEditFile: !initial.askBeforeEditFile }));
   assert.equal(policy.rev, Number(initial.rev) + 1);

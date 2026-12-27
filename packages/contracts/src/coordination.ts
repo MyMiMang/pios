@@ -73,7 +73,7 @@ export type WorktreeRollbackView = Readonly<{ taskId: TaskId; rolledBackTo: stri
 
 export type CoordinationCommand =
   | { kind: "chat.routes.get" }
-  | { kind: "chat.routes.set"; expectedRev: number; routes: Pick<ChatRouteSettings, "front" | "brain" | "voiceFast" | "voiceSlow"> }
+  | { kind: "chat.routes.set"; expectedRev: number; routes: Pick<ChatRouteSettings, ChatRouteSlot> }
   | { kind: "chat.targets" }
   | { kind: "chat.send"; target: ChatTarget; message: Omit<MessageInput, "targetRoleId" | "chatLane"> }
   | { kind: "chat.history"; target: { kind: "front" } | { kind: "brain" }; segmentId: SegmentId; limit?: number; before?: MessageId }

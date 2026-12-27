@@ -299,7 +299,7 @@ export function createVoiceService(writer: Writer, runtime: Runtime, deps: Voice
         allowed = [];
       }
       if (model && allowed && !allowed.some(m => m.provider === model.provider && m.model === model.model)) {
-        const detail = "所选模型不在当前可用模型列表中，请先在「模型」设置里启用。";
+        const detail = "所选模型不在当前可用模型列表中，请先在「设置 → 模型与连接」启用。";
         throw new CompanyError("bad_request", detail, { userDetail: detail });
       }
       next.controlModel = model;

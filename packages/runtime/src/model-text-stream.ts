@@ -63,6 +63,8 @@ export function streamModelText(accounts: ReturnType<typeof createAccounts>, fil
   const run = async (pick: ModelPick, kind: VoiceKind, system: string, prompt: string, parent: AbortSignal,
     budget: ModelTextBudget, onDelta: (chunk: string) => void, images: readonly ModelTextImage[] = []) => {
     parent.throwIfAborted();
+    ensure(images.length <= 4 && images.every(image => /^image\/(png|jpeg|webp|gif)$/u.test(image.mediaType) &&
+      image.base64.length <= Math.ceil(4_194_304 / 3) * 4 && /^[A-Za-z0-9+/]+=*$/u.test(image.base64)), "invalid_images");
     const account = acquire(pick, kind, images.length > 0);
     try {
       const attempt = files.attempt(hash([instanceId, "model-text-stream", randomUUID()]));
@@ -99,7 +101,8 @@ export function streamModelText(accounts: ReturnType<typeof createAccounts>, fil
             if (frame.event === "done") break;
           }
           const result = reader.finish();
-          ensure(!result.calls.length && !result.truncated, "incomplete_model_text", "unavailable");
+          ensure(!result.calls.length, "tool_denied", "denied");
+          ensure(!result.truncated, "incomplete_model_text", "unavailable");
         }
         check();
         return text(output);
