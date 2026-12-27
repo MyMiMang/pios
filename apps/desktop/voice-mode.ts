@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { CompanyError, type CompanyStore } from "../../packages/company/src/index.ts";
-import type { Run, VoiceModeBinding, VoiceModeCommand, VoiceModeFrame, VoiceModeReason, VoiceModeReplies, VoiceModeScope } from "../../packages/contracts/src/index.ts";
+import type {
+  HostNativeOverlayRequest, Run, VoiceModeBinding, VoiceModeCommand, VoiceModeFrame, VoiceModeReason,
+  VoiceModeReplies, VoiceModeScope,
+} from "../../packages/contracts/src/index.ts";
 import type { VoiceService } from "./voice.ts";
 import type { DeterministicVoiceIntent } from "./voice-mode-runner.ts";
 
@@ -19,6 +22,8 @@ type Host = {
   cancel(binding: VoiceModeBinding): boolean;
   abort(binding: VoiceModeBinding): void;
   checkRoute(text: string): DeterministicVoiceIntent | null;
+  overlay?: (request: HostNativeOverlayRequest) => Promise<void> | void;
+  triggerEmergencyStop?: () => Promise<void> | void;
 };
 type Mode = {
   scope: VoiceModeScope; segmentId: Snapshot["segmentId"]; stt: string; expires: number; deadline: number;
@@ -29,6 +34,15 @@ type Mode = {
 export function createVoiceMode(store: CompanyStore, voice: VoiceService, host: Host) {
   let active: Mode | undefined, generation = 0, closed = false;
   const ended = new Map<string, VoiceModeFrame>();
+  function syncOverlay(phase: "listening" | "stopped" | "hidden", text?: string) {
+    if (!host.overlay) return;
+    const clean = text ? [...text.replace(/[\r\n\p{Cc}]+/gu, " ").trim()].slice(0, 40).join("") : undefined;
+    try { void Promise.resolve(host.overlay(clean ? { phase, text: clean } : { phase })).catch(() => {}); } catch { /* non-blocking */ }
+  }
+  function triggerStop() {
+    if (!host.triggerEmergencyStop) return;
+    try { void Promise.resolve(host.triggerEmergencyStop()).catch(() => {}); } catch { /* non-blocking */ }
+  }
   function publish(mode: Mode, patch: Partial<Snapshot> = {}) {
     const prior = mode.frame;
     return mode.frame = host.emit({
@@ -45,14 +59,19 @@ export function createVoiceMode(store: CompanyStore, voice: VoiceService, host: 
     if (!mode.frame) return;
     ended.set(mode.scope.modeId, publish(mode, { phase: "ended", step: "cleanup", reason }));
     if (ended.size > 16) ended.delete(ended.keys().next().value!);
+    syncOverlay("hidden");
   }
   function finish(mode: Mode, reason: VoiceModeReason) {
     if (active !== mode) return;
     clearTimeout(mode.timer);
     mode.stop.abort(stale());
     if (!mode.bound || host.cancel(mode.bound)) terminal(mode, reason);
-    else { publish(mode, { phase: "stopping", step: "cleanup", reason,
-      ...(mode.frame?.phase === "acting" ? { effect: "unknown" as const } : {}) }); host.abort(mode.bound); }
+    else {
+      publish(mode, { phase: "stopping", step: "cleanup", reason,
+        ...(mode.frame?.phase === "acting" ? { effect: "unknown" as const } : {}) });
+      syncOverlay("stopped", "已停手");
+      host.abort(mode.bound);
+    }
   }
   function check(mode: Mode) {
     if (active !== mode || closed || mode.stop.signal.aborted) throw stale();
@@ -88,6 +107,7 @@ export function createVoiceMode(store: CompanyStore, voice: VoiceService, host: 
         if (!config.enabled || config.sttMode !== c.stt || (c.stt === "openai_compat" && !config.hasApiKey)) throw stale();
         if (host.busy()) throw busy();
         publish(mode);
+        syncOverlay("listening", "语音操控已开启");
         return { ...mode.scope, bootId: store.bootId, leaseMs };
       } catch (error) { finish(mode, "stt_failed"); throw error; }
     }
@@ -100,8 +120,10 @@ export function createVoiceMode(store: CompanyStore, voice: VoiceService, host: 
     if (c.kind === "voice.mode.stop") {
       if (!["button", "escape", "spoken", "blur", "unmount", "stream_lost", "capture_error"].includes(c.why)) throw bad();
       if (!candidate && final?.generation !== c.generation) throw stale();
+      if (c.why === "button" || c.why === "escape" || c.why === "spoken") triggerStop();
       if (candidate && !candidate.stop.signal.aborted) finish(candidate,
         c.why === "blur" || c.why === "unmount" ? "focus_lost" : c.why === "stream_lost" ? "stream_lost" : "user_stopped");
+      else syncOverlay("hidden");
       return { ok: true, state: matches(c) ? "stopping" : "ended" };
     }
     if (!candidate?.frame) throw stale();
@@ -114,6 +136,8 @@ export function createVoiceMode(store: CompanyStore, voice: VoiceService, host: 
       if (c.phase === "speaking" && (mode.frame?.utteranceId !== c.utteranceId || mode.frame?.reason !== "completed")) throw stale();
       publish(mode, { phase: c.phase, step: "capture", utteranceId: c.utteranceId,
         reason: c.phase === "speaking" ? "completed" : null, effect: "none", action: 0, round: 0, callId: null, approvalId: null });
+      const label = c.phase === "recognizing" ? "正在识别语音" : c.phase === "speaking" ? "正在播报回复" : "正在聆听";
+      syncOverlay("listening", label);
       return { ok: true };
     }
     if (!("utteranceId" in c) || !uuid(c.utteranceId)) throw bad();
@@ -166,8 +190,12 @@ export function createVoiceMode(store: CompanyStore, voice: VoiceService, host: 
       const mode = binding(run);
       if (!mode) return;
       if (mode.stop.signal.aborted) terminal(mode, mode.frame?.reason ?? reason);
-      else { publish(mode, { phase: "listening", step: "capture", reason }); delete mode.bound; }
+      else {
+        publish(mode, { phase: "listening", step: "capture", reason });
+        syncOverlay("listening", reason === "human_takeover" ? "真人接管，请继续说话" : "正在聆听");
+        delete mode.bound;
+      }
     },
-    close() { closed = true; if (active && !active.stop.signal.aborted) finish(active, "stream_lost"); },
+    close() { closed = true; if (active && !active.stop.signal.aborted) finish(active, "stream_lost"); else syncOverlay("hidden"); },
   });
 }

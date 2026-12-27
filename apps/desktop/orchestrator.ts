@@ -1,6 +1,7 @@
 import { isVoiceClient } from "../../packages/company/src/inbox.ts";
 import { createVoiceMode } from "./voice-mode.ts";
-import { checkVoiceRoute, executeVoiceRun, voiceDescendantTool } from "./voice-mode-orchestrator.ts";
+import { checkVoiceRoute, executeVoiceRun, voiceDescendantTool, voiceNativeHooks } from "./voice-mode-orchestrator.ts";
+import type { NativeMacHostBackend } from "./host-native-backend.ts";
 import type { VoiceService } from "./voice.ts";
 import { parseProactiveChatIntent } from "./proactive-nlp.ts";
 import { emitMissionCompletionReceipt, isMissionCompletionReceipt, recoverPendingCompletionReceipts } from "./mission-completion-receipt.ts";
@@ -42,16 +43,11 @@ import { definitions, installedTools, type HostTool } from "./tool-definitions.t
 import { traceToolInvoke } from "./tool-trace.ts";
 import { RUNTIME_OPS_NAMES } from "./runtime-ops-tools.ts";
 import type { WorkerWorktreesService } from "./worker-worktree.ts";
-export type ChatSettledEvent = Readonly<{
-  messageId: MessageId;
-  status: "ok" | "error";
-  text: string | null;
-  error: string | null;
-}>;
+export type ChatSettledEvent = Readonly<{ messageId: MessageId; status: "ok" | "error"; text: string | null; error: string | null }>;
 export type PiOrchestratorServices = Readonly<{
   prompts?: PiPromptsStore; sessions?: PiSessionStore; workspace?: PiWorkspaceConfig;
   chatTools?: ChatToolsService; approvals?: ChatApprovals; worktrees?: WorkerWorktreesService;
-  missionWorkspaces?: MissionWorkspacesService; vault?: AssistantVaultService;
+  missionWorkspaces?: MissionWorkspacesService; vault?: AssistantVaultService; nativeBackend?: NativeMacHostBackend;
   voice?: VoiceService; selfHeal?: SelfHealOptions; repoQueue?: RepoQueueService; patrol?: MissionPatrolOptions;
 }>;
 export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime, extra: readonly HostTool[] = [],
@@ -283,7 +279,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
       supervisor.heartbeat(r, "booting");
       if (chat && isVoiceClient(chat.clientId)) {
         if (!voiceMode || !piServices.chatTools || !voiceMode.queued(r)) throw new RuntimeError("voice_run_unbound", "denied");
-        await executeVoiceRun(store, runtime, live, voiceMode, piServices.chatTools, events, piServices.voice?.getControlModel() ?? null); return; }
+        await executeVoiceRun(store, runtime, live, voiceMode, piServices.chatTools, events, piServices.voice?.getControlModel() ?? null, piServices.nativeBackend); return; }
       if (r.missionId && !chat) store.markRecoveryTracking(r.id);
       const caps = runtime.capabilities(r.modelSnapshot);
       const ephemeral = !!chat?.ephemeral;
@@ -569,6 +565,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     enqueue: enqueueReceipt, cancel: b => store.cancelQueuedVoice(b.runId, b.attempt, b.messageId),
     abort: b => { if (activeRun(b.runId)?.attempt === b.attempt) abortRun(b.runId); },
     checkRoute: text => checkVoiceRoute(text, runtime, () => store.chatRoutes(), piServices.voice?.getControlModel() ?? null, store.getCompany().allowedModels),
+    ...voiceNativeHooks(piServices.nativeBackend),
   });
   recoverPendingCompletionReceipts(store, enqueueReceipt, piServices.missionWorkspaces, warnReceipt);
   repoQueue?.reconcile();

@@ -26,8 +26,9 @@ import {
   EXECUTIVE_TOOL_DEFINITIONS, EXECUTIVE_TOOL_NAMES, invokeExecutiveTool, type ExecutiveControlCallbacks,
 } from "./executive-tools.ts";
 import { HEAD_TOOL_DEFINITIONS, HEAD_TOOL_NAMES, invokeHeadTool } from "./head-tools.ts";
-import { executeGuardedHost, type GuardedHostCall, type GuardedHostContext } from "./host-action-executor.ts";
+import { executeGuardedHost, type GuardedHostCall, type GuardedHostContext, type GuardedHostOverlay } from "./host-action-executor.ts";
 import { createSpecialistHostAppTool, hostAppDefinition, type HostAppGuard } from "./host-app-tools.ts";
+import type { NativeMacHostBackend } from "./host-native-backend.ts";
 import type { createLearning } from "./learning.ts";
 import { invokeMemoryTool, MEMORY_FORGET, memoryForgetApproval, memoryToolDefinitions, memoryToolNames } from "./memory-tools.ts";
 import { createProjectMcpTools, MCP_CHAT_DEFINITIONS, MCP_CHAT_NAMES, invokeMcpBridge } from "./mcp-bridge-tools.ts";
@@ -50,7 +51,8 @@ export interface ChatToolsService {
     options?: ChatDefinitionOptions): readonly ToolDefinition[];
   hasChatTool(name: string): boolean;
   guardedAgentHost(call: GuardedHostCall, context: Pick<GuardedHostContext, "run" | "signal" | "assertLive" | "authorize" | "begin">): Promise<ToolReply>;
-  guardedHost: (run: Run, signal: AbortSignal, name: "pi.host.screen" | "pi.host.input" | "pi.host.app", args: Obj, generation?: string) => Promise<ToolReply>;
+  guardedHost: (run: Run, signal: AbortSignal, name: "pi.host.screen" | "pi.host.input" | "pi.host.app", args: Obj,
+    generation?: string, options?: Readonly<{ userIntent?: string; onOverlay?: GuardedHostOverlay }>) => Promise<ToolReply>;
   invokeChatTool(ctx: RunContext, run: Run, name: string, args: Obj, fixedProxy: string | null,
     invalidate?: (card: ApprovalCard) => void, assertLive?: () => void): Promise<ToolReply>;
   reconcilePolicy(policy: Readonly<{ builtinBrowser: boolean; assistantDesktop: boolean }>): Promise<void>;
@@ -81,6 +83,7 @@ export function createChatTools(
   selfManage?: SelfManageService,
   hostGuard?: HostAppGuard,
   legacyHostFixture = false,
+  nativeBackend?: NativeMacHostBackend,
 ): ChatToolsService {
   const wsTools = createPiWorkspaceTools();
   const wsMap = new Map<string, PiWorkspaceToolSpec>(wsTools.map(t => [t.name, t]));
@@ -161,7 +164,7 @@ export function createChatTools(
     options?: ChatDefinitionOptions): readonly ToolDefinition[] {
     const browser = policy.builtinBrowser && (engines.browser?.available?.() ?? true);
     const desktop = policy.assistantDesktop && (engines.desktop?.available?.() ?? true);
-    const host = policy.hostControl && (engines.host?.available?.() ?? true);
+    const host = policy.hostControl && (Boolean(nativeBackend?.available?.()) || (engines.host?.available?.() ?? true));
     const hasMailbox = vault?.hasMailbox() ?? false;
     const hasMcp = enabledMcp(), roleKind = options?.roleKind ?? "executive";
     return Object.freeze(allChatDefinitions.filter(d => {
@@ -202,7 +205,7 @@ export function createChatTools(
         }
       },
     })),
-    ...(hostGuard && engines.host ? [
+    ...(hostGuard && (engines.host || nativeBackend) ? [
       { name: "host.screen", description: "只读当前经授权的本机窗口。", inputSchema: schema({}), authorization: "read" as const,
         async execute() { throw new ToolError("denied", "guard_required"); } },
       { name: "host.input", description: "经本机护栏和岗位审批后执行一个本机动作。", inputSchema,
@@ -220,10 +223,15 @@ export function createChatTools(
     return res.approved;
   }
 
-  function executeFastHost(run: Run, signal: AbortSignal, name: "pi.host.screen" | "pi.host.input" | "pi.host.app", args: Obj, generation?: string) {
+  function executeFastHost(run: Run, signal: AbortSignal, name: "pi.host.screen" | "pi.host.input" | "pi.host.app", args: Obj,
+    generation?: string, options?: Readonly<{ userIntent?: string; onOverlay?: GuardedHostOverlay }>) {
     return executeGuardedHost({ name, args }, {
-      run, signal, driver: engines.host, hostGuard, approvals, source: "fast", enabled: () => store.toolsPolicy().hostControl,
-      ...(generation === undefined ? {} : { expectedGeneration: generation }), assertLive: () => checkAttempt(store, run),
+      run, signal, driver: engines.host, nativeBackend, hostGuard, approvals, source: "fast",
+      enabled: () => store.toolsPolicy().hostControl,
+      ...(generation === undefined ? {} : { expectedGeneration: generation }),
+      ...(options?.userIntent === undefined ? {} : { userIntent: options.userIntent }),
+      ...(options?.onOverlay === undefined ? {} : { onOverlay: options.onOverlay }),
+      assertLive: () => checkAttempt(store, run),
     });
   }
   async function invokeChatTool(ctx: RunContext, run: Run, name: string, args: Obj, fixedProxy: string | null,
@@ -501,8 +509,8 @@ export function createChatTools(
     }
 
     if (name === "pi.host.app" || name === "pi.host.screen" || name === "pi.host.input") return executeGuardedHost({ name, args }, {
-      run, signal: ctx.abortSignal, enabled: () => store.toolsPolicy().hostControl, approvals, driver: engines.host, hostGuard,
-      legacyHostFixture, assertLive: () => { checkAttempt(store, run); assertLive?.(); },
+      run, signal: ctx.abortSignal, enabled: () => store.toolsPolicy().hostControl, approvals, driver: engines.host, nativeBackend,
+      hostGuard, legacyHostFixture, assertLive: () => { checkAttempt(store, run); assertLive?.(); },
     });
     if (vault && VAULT_TOOL_NAMES.has(name)) {
       return invokeVaultTool(vault, name, args, ctx.abortSignal, async (summary, parameters) => {
@@ -558,8 +566,10 @@ export function createChatTools(
   }
 
   return Object.freeze({
-    guardedAgentHost: (call: GuardedHostCall, context: Parameters<ChatToolsService["guardedAgentHost"]>[1]) => executeGuardedHost(call, { ...context, driver: engines.host, hostGuard, source: "agent",
-      enabled: () => store.toolsPolicy().hostControl }),
+    guardedAgentHost: (call: GuardedHostCall, context: Parameters<ChatToolsService["guardedAgentHost"]>[1]) => executeGuardedHost(call, {
+      ...context, driver: engines.host, nativeBackend, hostGuard, source: "agent",
+      enabled: () => store.toolsPolicy().hostControl,
+    }),
     guardedHost: executeFastHost, chatDefinitionsFor, get specialistHostTools() {
       return piMcp && enabledMcp() ? [...specialistHostTools, ...createProjectMcpTools(piMcp, workspaceOptions)] : specialistHostTools;
     }, hasChatTool: (name: string) => chatToolNames.has(name),

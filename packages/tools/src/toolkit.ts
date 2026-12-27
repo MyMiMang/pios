@@ -34,7 +34,7 @@ export function enabled(name: string, policy: ToolPolicy) {
 
 /** No configuration on the model surface. Each host owns its registries; no ambient workspace discovery. */
 export function createToolKit(files: ToolFiles, ledger: ToolLedger, drivers: ToolEngines = {}, driverManager?: HostDriverManager,
-  options?: { legacyHostTools: boolean }) {
+  options?: { legacyHostTools?: boolean; nativeHostAvailable?: () => boolean }) {
   const attempts = new Map<RunId, Binding>();
   const shots = new Map<RunId, number>();
   const capture = (id: RunId, index: number) => { if (attempts.get(id)?.sealed === false) shots.set(id, index); };
@@ -169,12 +169,15 @@ export function createToolKit(files: ToolFiles, ledger: ToolLedger, drivers: Too
       drivers.desktop && !(desktopStatus && drivers.desktop.managed) && (drivers.desktop.available?.() ?? true)
         ? { available: true, detail: "已接入独立桌面", reason: null }
         : status;
+    const nativeHost = options?.nativeHostAvailable?.() === true;
     return {
       builtinBrowser: describe(browser, "独立浏览器可用", "browser_not_found", "未找到支持的浏览器"),
       assistantDesktop,
-      hostControl: describe(!!drivers.host && (drivers.host.available?.() ?? true),
-        "已安装独立本机驱动 v0.76.3（默认关闭，每次动作前需单次确认）",
-        "host_driver_not_installed", "尚未安装独立本机驱动，可按需一键安装"),
+      hostControl: nativeHost
+        ? { available: true, detail: "macOS 原生视觉操控引擎内置就绪", reason: null }
+        : describe(!!drivers.host && (drivers.host.available?.() ?? true),
+          "已安装独立本机驱动 v0.76.3（默认关闭，每次动作前需单次确认）",
+          "host_driver_not_installed", "尚未安装独立本机驱动，可按需一键安装"),
     };
   }
   function selectFile(runId: RunId, selection: SelectedFile) {
