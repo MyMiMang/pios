@@ -60,9 +60,7 @@ import { ChatView } from "/src/components/ChatView.tsx";
 import { ChatVoiceInputBtn } from "/src/components/ChatVoiceInputBtn.tsx";
 import { VoiceControlBar } from "/src/components/VoiceControlBar.tsx";
 import { VoiceSettingsCard } from "/src/components/VoiceSettingsCard.tsx";
-
-const noop = () => {};
-const noopAsync = async () => false;
+const noop = () => {}; const noopAsync = async () => false;
 const piSessionStub = {
   segments: [], segmentsLoading: false, segmentBusy: false, runControlBusy: false, chatApprovals: [],
   approvalBusyId: null, refreshSegments: async () => [], selectSegment: noopAsync, createSegment: noopAsync,
@@ -70,70 +68,49 @@ const piSessionStub = {
   abortActiveRun: noopAsync, refreshChatApprovals: async () => [], respondChatApproval: noopAsync, diffArtifact: async () => null,
 };
 const makePhase3 = (voiceConfig) => ({
-  routines: [], routineBusyKey: null, refreshRoutines: async () => [],
-  saveRoutine: async () => ({ ok: false, message: "" }), toggleRoutine: noopAsync,
-  removeRoutine: noopAsync, runRoutineNow: noopAsync,
-  voiceConfig, voiceBusyKey: null, speakingId: null,
-  refreshVoiceConfig: async () => voiceConfig, saveVoiceConfig: async () => ({ ok: false, message: "" }),
-  speakText: noopAsync, stopAudio: noop, transcribeAudio: async () => null,
-  extChannels: [], channelBusyKey: null, refreshExtChannels: async () => [],
-  saveExtChannel: async () => ({ ok: false, message: "" }), removeExtChannel: noopAsync,
-  testExtChannel: async () => null, sendExtChannelMessage: noopAsync,
-  vaultEntries: [], vaultBusyKey: null, refreshVaultEntries: async () => [],
-  saveVaultEntry: async () => ({ ok: false, message: "" }), removeVaultEntry: noopAsync,
-  testVaultEntry: async () => ({ ok: false, message: "" }),
+  routines: [], routineBusyKey: null, refreshRoutines: async () => [], saveRoutine: async () => ({ ok: false, message: "" }),
+  toggleRoutine: noopAsync, removeRoutine: noopAsync, runRoutineNow: noopAsync,
+  voiceConfig, voiceBusyKey: null, speakingId: null, refreshVoiceConfig: async () => voiceConfig,
+  saveVoiceConfig: async () => ({ ok: false, message: "" }), speakText: noopAsync, stopAudio: noop, transcribeAudio: async () => null,
+  extChannels: [], channelBusyKey: null, refreshExtChannels: async () => [], saveExtChannel: async () => ({ ok: false, message: "" }),
+  removeExtChannel: noopAsync, testExtChannel: async () => null, sendExtChannelMessage: noopAsync,
+  vaultEntries: [], vaultBusyKey: null, refreshVaultEntries: async () => [], saveVaultEntry: async () => ({ ok: false, message: "" }),
+  removeVaultEntry: noopAsync, testVaultEntry: async () => ({ ok: false, message: "" }),
   evolutionEffects: [], refreshEvolutionEffects: async () => [], reflectBusy: false, reflectMemory: async () => null,
   directTurns: [], directBusyRoleId: null, sendDirectToRole: noopAsync,
-  proactive: {
-    triggers: [], recentEvents: [], busyKey: null, refresh: async () => [],
-    saveTrigger: async () => ({ ok: false, message: "" }), toggleTrigger: noopAsync,
-    removeTrigger: noopAsync, triggerNow: noopAsync,
-  },
+  proactive: { triggers: [], recentEvents: [], busyKey: null, refresh: async () => [], saveTrigger: async () => ({ ok: false, message: "" }), toggleTrigger: noopAsync, removeTrigger: noopAsync, triggerNow: noopAsync },
 });
-
 export const renderChatView = ({ data, voiceConfig, activeHostActions = {} }) =>
   renderToStaticMarkup(createElement(ChatView, {
     isDemo: false, data, onOpenDesktop: noop, activeStreams: [], activeHostActions, workProgress: [],
-    onCancelAsyncTask: async () => {}, onGoDepartments: noop,
-    piSession: piSessionStub, phase3: makePhase3(voiceConfig), channels: CHANNEL_CATALOG, prompts: [],
-    replyMissionId: null, importBusyKey: null, onSelectExecutiveModel: noop, onSend: noopAsync,
-    onImportLocalFile: async () => null, onRemoveImport: noopAsync, onPreviewImport: noop,
-    onTurnTopic: noop, onPauseMission: noop, onResumeMission: noop, onCancelMission: noop,
-    onRestoreMission: noop, onConfirmEffects: noop, onRespondApproval: noop,
-    onPeekSpecialist: noop, onGoFiles: noop, onSetReplyMission: noop,
-    onOpenModelSettings: noop, onOpenVoiceSettings: noop, onOpenPermissionsSettings: noop,
-    onOpenBrain: noop, onShowToast: noop,
+    onCancelAsyncTask: async () => {}, onGoDepartments: noop, piSession: piSessionStub, phase3: makePhase3(voiceConfig),
+    channels: CHANNEL_CATALOG, prompts: [], replyMissionId: null, importBusyKey: null, onSelectExecutiveModel: noop,
+    onSend: noopAsync, onImportLocalFile: async () => null, onRemoveImport: noopAsync, onPreviewImport: noop,
+    onTurnTopic: noop, onPauseMission: noop, onResumeMission: noop, onCancelMission: noop, onRestoreMission: noop,
+    onConfirmEffects: noop, onRespondApproval: noop, onPeekSpecialist: noop, onGoFiles: noop, onSetReplyMission: noop,
+    onOpenModelSettings: noop, onOpenVoiceSettings: noop, onOpenPermissionsSettings: noop, onOpenBrain: noop, onShowToast: noop,
   }));
-
 export const renderVoiceBar = (opts) =>
   renderToStaticMarkup(createElement(VoiceControlBar, {
     phase: opts.phase, readiness: opts.readiness, micError: opts.micError ?? null,
-    sttMode: opts.sttMode ?? "off", partialText: opts.partialText ?? "",
-    previewText: opts.previewText ?? "", sendMode: opts.sendMode ?? "auto",
-    countdownRemainingMs: opts.countdownRemainingMs ?? 2000,
+    sttMode: opts.sttMode ?? "off", partialText: opts.partialText ?? "", previewText: opts.previewText ?? "",
+    sendMode: opts.sendMode ?? "auto", countdownRemainingMs: opts.countdownRemainingMs ?? 2000,
     autoSendPaused: opts.autoSendPaused ?? false, autoSendPauseReason: opts.autoSendPauseReason ?? null,
-    stopSubRound: opts.stopSubRound ?? false, stopping: opts.stopping ?? false,
-    submitting: opts.submitting ?? false, hasPendingApproval: opts.hasPendingApproval ?? false,
-    hostControlDisabled: opts.hostControlDisabled ?? false, ttsAvailable: opts.ttsAvailable ?? false,
-    autoSpeak: opts.autoSpeak ?? false, firstUseNotice: opts.firstUseNotice ?? false,
-    canSayStop: opts.canSayStop ?? false,
-    onFinishRecording: noop, onStop: noop, onSendNow: noop, onEditDraft: noop,
-    onToggleSendMode: noop, onToggleAutoSpeak: noop, onStartStopVoice: noop,
-    onRetryMic: noop, onDismiss: noop, onOpenVoiceSettings: noop, onOpenPermissionsSettings: noop,
+    stopSubRound: opts.stopSubRound ?? false, stopping: opts.stopping ?? false, submitting: opts.submitting ?? false,
+    hasPendingApproval: opts.hasPendingApproval ?? false, hostControlDisabled: opts.hostControlDisabled ?? false,
+    ttsAvailable: opts.ttsAvailable ?? false, autoSpeak: opts.autoSpeak ?? false,
+    firstUseNotice: opts.firstUseNotice ?? false, canSayStop: opts.canSayStop ?? false,
+    onFinishRecording: noop, onStop: noop, onSendNow: noop, onEditDraft: noop, onToggleSendMode: noop,
+    onToggleAutoSpeak: noop, onStartStopVoice: noop, onRetryMic: noop, onDismiss: noop,
+    onOpenVoiceSettings: noop, onOpenPermissionsSettings: noop,
   }));
-
 export const renderVoiceButton = (phase, disabled = false) =>
   renderToStaticMarkup(createElement(ChatVoiceInputBtn, { phase, disabled, onClick: noop }));
-
 export const renderVoiceSettingsCard = (cfg) =>
   renderToStaticMarkup(createElement(VoiceSettingsCard, { phase3: makePhase3(cfg), proxies: [] }));
 `;
-
 function makeVoiceConfig(patch: Partial<VoiceConfigView> = {}): VoiceConfigView {
-  return {
-    enabled: false, ttsMode: "macos_say", ttsVoice: "Tingting", sttMode: "off", endpoint: "",
-    ttsModel: "gpt-4o-mini-tts", sttModel: "whisper-1", proxyId: null, hasApiKey: false, ...patch,
-  };
+  return { enabled: false, ttsMode: "macos_say", ttsVoice: "Tingting", sttMode: "off", endpoint: "", ttsModel: "gpt-4o-mini-tts", sttModel: "whisper-1", proxyId: null, hasApiKey: false, ...patch };
 }
 
 function makeProjection(snapshot: ConsoleSnapshot): ConsoleProjection {
@@ -178,46 +155,27 @@ test("1. resolveVoiceReadiness 全分支与 demo-phase3 默认未配置引导", 
   assert.equal(sttOff.actionLabel, "去设置语音");
   assert.equal(resolveVoiceReadiness(makeVoiceConfig({ enabled: true, sttMode: "openai_compat", endpoint: "ftp://bad" })).state, "stt_off");
 
-  const ready = resolveVoiceReadiness(makeVoiceConfig({
-    enabled: true, sttMode: "openai_compat", endpoint: "https://api.example.com/v1",
-  }));
-  assert.equal(ready.state, "ready");
-  assert.equal(ready.actionLabel, null);
-
-  let demoProj = makeProjection(emptyHostSnapshot());
-  let demoSeq = 0;
-  const demo = createDemoPhase3({
-    get: () => demoProj,
-    set: next => { demoProj = next; },
-    nextId: prefix => `${prefix}-${++demoSeq}`,
-  });
+  const ready = resolveVoiceReadiness(makeVoiceConfig({ enabled: true, sttMode: "openai_compat", endpoint: "https://api.example.com/v1" }));
+  assert.equal(ready.state, "ready"); assert.equal(ready.actionLabel, null);
+  let demoProj = makeProjection(emptyHostSnapshot()), demoSeq = 0;
+  const demo = createDemoPhase3({ get: () => demoProj, set: next => { demoProj = next; }, nextId: prefix => `${prefix}-${++demoSeq}` });
   const initCfg = await demo.getVoiceConfig();
-  assert.equal(initCfg.enabled, false);
-  assert.equal(initCfg.sttMode, "off");
+  assert.equal(initCfg.enabled, false); assert.equal(initCfg.sttMode, "off");
   await assert.rejects(() => demo.transcribeVoice("AAAA", "audio/webm"));
-
   await demo.setVoiceConfig({ enabled: true, sttMode: "openai_compat", endpoint: "https://api.example.com/v1" });
   const tr = await demo.transcribeVoice("AAAA", "audio/webm");
-  assert.ok(tr.text.length > 0);
-  assert.doesNotMatch(tr.text, /演示转写/);
+  assert.ok(tr.text.length > 0); assert.doesNotMatch(tr.text, /演示转写/);
 });
 
 test("2. formatMicError 拒权、窗口不支持、无设备与未知错误提示", () => {
   const denied = formatMicError({ name: "NotAllowedError", message: "Permission denied" });
-  assert.equal(denied.kind, "denied");
-  assert.match(denied.detail, /系统设置 › 隐私与安全性 › 麦克风允许 PiOS/);
-
+  assert.equal(denied.kind, "denied"); assert.match(denied.detail, /系统设置 › 隐私与安全性 › 麦克风允许 PiOS/);
   const unsupported = formatMicError({ name: "NotSupportedError" });
-  assert.equal(unsupported.kind, "unsupported");
-  assert.match(unsupported.detail, /这个窗口不能录音，请使用 PiOS 桌面版/);
-
+  assert.equal(unsupported.kind, "unsupported"); assert.match(unsupported.detail, /这个窗口不能录音，请使用 PiOS 桌面版/);
   const noDevice = formatMicError({ name: "NotFoundError", message: "Requested device not found" });
-  assert.equal(noDevice.kind, "no_device");
-  assert.match(noDevice.detail, /麦克风/);
-
+  assert.equal(noDevice.kind, "no_device"); assert.match(noDevice.detail, /麦克风/);
   const unknown = formatMicError(new Error("unexpected-internal-code-500"));
-  assert.equal(unknown.kind, "unknown");
-  assert.doesNotMatch(unknown.detail, /500|unexpected-internal-code/);
+  assert.equal(unknown.kind, "unknown"); assert.doesNotMatch(unknown.detail, /500|unexpected-internal-code/);
 });
 
 test("3. 裸停止词精确命中与带宾语句反例", () => {
@@ -229,11 +187,7 @@ test("3. 裸停止词精确命中与带宾语句反例", () => {
     assert.equal(isVoiceCancelCommand(variant), true, `expected normalized match: ${variant}`);
   }
   assert.equal(normalizeVoiceCancelPhrase("  ＳＴＯＰ！？ "), "stop");
-
-  for (const counter of [
-    "停止播放音乐", "取消明天的提醒", "帮我停止", "请取消", "stop music",
-    "cancel meeting", "停，止", "不要做了吗", "算了吧", "", "  。！？",
-  ]) {
+  for (const counter of ["停止播放音乐", "取消明天的提醒", "帮我停止", "请取消", "stop music", "cancel meeting", "停，止", "不要做了吗", "算了吧", "", "  。！？"]) {
     assert.equal(isVoiceCancelCommand(counter), false, `must not match: ${counter}`);
   }
 });
@@ -245,111 +199,64 @@ test("4. 本地纯内存停顿检测（120ms 有声 / 900ms 停顿收尾 / 8s �
   });
   assert.equal(computePcmRms([]), 0);
   assert.ok(Math.abs(computePcmRms([0.05, -0.05, 0.05, -0.05]) - 0.05) < 1e-9);
-
   let st = createVoicePauseDetectorState();
   for (let i = 0; i < 5; i += 1) st = stepVoicePauseDetector(st, 0.05, 20).state;
   assert.equal(st.heardSpeech, false);
-  st = stepVoicePauseDetector(st, 0.001, 20).state;
-  assert.equal(st.speechRunMs, 0);
+  st = stepVoicePauseDetector(st, 0.001, 20).state; assert.equal(st.speechRunMs, 0);
   let silentDecision = "continue";
-  for (let ms = st.elapsedMs; ms < 8000; ms += 20) {
-    const res = stepVoicePauseDetector(st, 0.001, 20);
-    st = res.state;
-    silentDecision = res.decision;
-  }
+  for (let ms = st.elapsedMs; ms < 8000; ms += 20) { const res = stepVoicePauseDetector(st, 0.001, 20); st = res.state; silentDecision = res.decision; }
   assert.equal(silentDecision, "discard_silent");
-
   let voiced = createVoicePauseDetectorState();
   for (let i = 0; i < 6; i += 1) voiced = stepVoicePauseDetector(voiced, 0.03, 20).state;
   assert.equal(voiced.heardSpeech, true);
   let finishDecision = "continue";
-  for (let i = 0; i < 44; i += 1) {
-    const res = stepVoicePauseDetector(voiced, 0.005, 20);
-    voiced = res.state;
-    finishDecision = res.decision;
-  }
+  for (let i = 0; i < 44; i += 1) { const res = stepVoicePauseDetector(voiced, 0.005, 20); voiced = res.state; finishDecision = res.decision; }
   assert.equal(finishDecision, "continue");
   assert.equal(stepVoicePauseDetector(voiced, 0.005, 20).decision, "finish");
 });
 
 test("5. 自动发送闸门、草稿保护、切题/失焦阻断与 2 秒边界", () => {
-  const baseGate = {
-    sendMode: "auto" as VoiceSendMode, hasUnsentDraft: false, hasOtherActiveRun: false,
-    hasPendingApproval: false, routeChanged: false, pageInactive: false,
-  };
+  const baseGate = { sendMode: "auto" as VoiceSendMode, hasUnsentDraft: false, hasOtherActiveRun: false, hasPendingApproval: false, routeChanged: false, pageInactive: false };
   assert.deepEqual(evaluateVoiceAutoSendGate(baseGate), { allowAutoSend: true, reason: null });
-
   const confirmGate = evaluateVoiceAutoSendGate({ ...baseGate, sendMode: "confirm" });
-  assert.equal(confirmGate.allowAutoSend, false);
-  assert.match(confirmGate.reason ?? "", /先确认再发/);
-
+  assert.equal(confirmGate.allowAutoSend, false); assert.match(confirmGate.reason ?? "", /先确认再发/);
   const draftGate = evaluateVoiceAutoSendGate({ ...baseGate, hasUnsentDraft: true });
-  assert.equal(draftGate.allowAutoSend, false);
-  assert.match(draftGate.reason ?? "", /改成编辑/);
-
-  for (const blocked of [
-    { hasOtherActiveRun: true }, { hasPendingApproval: true }, { routeChanged: true }, { pageInactive: true },
-  ] as const) {
+  assert.equal(draftGate.allowAutoSend, false); assert.match(draftGate.reason ?? "", /改成编辑/);
+  for (const blocked of [{ hasOtherActiveRun: true }, { hasPendingApproval: true }, { routeChanged: true }, { pageInactive: true }] as const) {
     assert.equal(evaluateVoiceAutoSendGate({ ...baseGate, ...blocked }).allowAutoSend, false);
   }
-
-  const segA = "seg-a" as SegmentId;
-  const segB = "seg-b" as SegmentId;
-  const baseTx = {
-    expectedGeneration: 3, currentGeneration: 3, expectedSegmentId: segA, currentSegmentId: segA,
-    cancelled: false, pageInactive: false,
-  };
+  const segA = "seg-a" as SegmentId, segB = "seg-b" as SegmentId;
+  const baseTx = { expectedGeneration: 3, currentGeneration: 3, expectedSegmentId: segA, currentSegmentId: segA, cancelled: false, pageInactive: false };
   assert.equal(shouldAcceptVoiceTransaction(baseTx), true);
   assert.equal(shouldAcceptVoiceTransaction({ ...baseTx, currentGeneration: 4 }), false);
   assert.equal(shouldAcceptVoiceTransaction({ ...baseTx, currentSegmentId: segB }), false);
   assert.equal(shouldAcceptVoiceTransaction({ ...baseTx, cancelled: true }), false);
   assert.equal(shouldAcceptVoiceTransaction({ ...baseTx, pageInactive: true }), false);
-
-  assert.equal(formatVoiceCountdownLabel(2000), "2 秒后发送");
-  assert.equal(formatVoiceCountdownLabel(1001), "2 秒后发送");
-  assert.equal(formatVoiceCountdownLabel(1000), "1 秒后发送");
-  assert.equal(formatVoiceCountdownLabel(0), "1 秒后发送");
+  assert.equal(formatVoiceCountdownLabel(2000), "2 秒后发送"); assert.equal(formatVoiceCountdownLabel(1001), "2 秒后发送");
+  assert.equal(formatVoiceCountdownLabel(1000), "1 秒后发送"); assert.equal(formatVoiceCountdownLabel(0), "1 秒后发送");
 });
 
 test("6. host.action 实时投影驱动 acting，待审批与他轮运行绝不冒充 acting", () => {
-  const runA = "run-a" as RunId;
-  const runB = "run-b" as RunId;
+  const runA = "run-a" as RunId, runB = "run-b" as RunId;
   const map = new Map<RunId, Set<string>>();
-
-  const start1: StreamFrame = {
-    seq: 1, kind: "host.action", runId: runA, attempt: 1, missionId: null, messageId: null,
-    callId: "call-1", phase: "started", text: "",
-  };
+  const start1: StreamFrame = { seq: 1, kind: "host.action", runId: runA, attempt: 1, missionId: null, messageId: null, callId: "call-1", phase: "started", text: "" };
   const start2: StreamFrame = { ...start1, seq: 2, callId: "call-2" };
   const end1: StreamFrame = { ...start1, seq: 3, phase: "ended" };
   const startB: StreamFrame = { ...start1, seq: 4, runId: runB, callId: "call-b" };
-  const settledA: StreamFrame = {
-    seq: 5, kind: "settled", runId: runA, attempt: 1, missionId: null, messageId: null, text: "",
-  };
-
-  assert.equal(applyHostActionFrame(map, start1), true);
-  assert.equal(applyHostActionFrame(map, start1), false);
-  assert.equal(applyHostActionFrame(map, start2), true);
-  assert.equal(applyHostActionFrame(map, startB), true);
+  const settledA: StreamFrame = { seq: 5, kind: "settled", runId: runA, attempt: 1, missionId: null, messageId: null, text: "" };
+  assert.equal(applyHostActionFrame(map, start1), true); assert.equal(applyHostActionFrame(map, start1), false);
+  assert.equal(applyHostActionFrame(map, start2), true); assert.equal(applyHostActionFrame(map, startB), true);
   assert.deepEqual(snapshotHostActions(map)[runA], ["call-1", "call-2"]);
   assert.equal(hasActiveHostActionForRun(snapshotHostActions(map), runA), true);
-
-  assert.equal(applyHostActionFrame(map, end1), true);
-  assert.deepEqual(snapshotHostActions(map)[runA], ["call-2"]);
-
-  const basePhase = {
-    setupNeeded: false, micError: false, capturePhase: "idle" as const, hasCountdownPreview: false,
-    submitting: false, boundRunId: runA, hasPendingApproval: false, speaking: false,
-  };
+  assert.equal(applyHostActionFrame(map, end1), true); assert.deepEqual(snapshotHostActions(map)[runA], ["call-2"]);
+  const basePhase = { setupNeeded: false, micError: false, capturePhase: "idle" as const, hasCountdownPreview: false, submitting: false, boundRunId: runA, hasPendingApproval: false, speaking: false };
   const snapActive = snapshotHostActions(map);
   assert.equal(deriveVoiceControlPhase({ ...basePhase, activeHostActions: snapActive }), "acting");
   assert.equal(deriveVoiceControlPhase({ ...basePhase, hasPendingApproval: true, activeHostActions: snapActive }), "thinking");
   assert.equal(describeVoicePhaseHeading("thinking", { hasPendingApproval: true }), "等你确认");
-
   assert.equal(applyHostActionFrame(map, settledA), true);
   const snapAfter = snapshotHostActions(map);
-  assert.equal(hasActiveHostActionForRun(snapAfter, runA), false);
-  assert.equal(hasActiveHostActionForRun(snapAfter, runB), true);
+  assert.equal(hasActiveHostActionForRun(snapAfter, runA), false); assert.equal(hasActiveHostActionForRun(snapAfter, runB), true);
   assert.equal(deriveVoiceControlPhase({ ...basePhase, activeHostActions: snapAfter }), "thinking");
   assert.equal(classifyStreamRecovery({ bootChanged: false, reconnected: false, gap: true }), "gap");
 });
