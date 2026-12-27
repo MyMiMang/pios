@@ -5,17 +5,18 @@ import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { createServer, type ViteDevServer } from "vite";
 import type {
-  ConsoleSnapshot, ModelRef, RunId, SegmentId, VoiceConfigPatch, VoiceConfigView,
-  VoiceControlModelStatus, VoiceModeFrame, VoiceModeScope, VoiceModeSend,
+  ConsoleSnapshot, MessageId, ModelRef, RunId, SegmentId, VoiceConfigPatch, VoiceConfigView,
+  VoiceControlModelStatus, VoiceModeFrame, VoiceModeSend,
 } from "@pios/contracts";
 import { createDemoPhase3 } from "../apps/console/src/api/demo-phase3.ts";
 import { ConsoleApiError, mapErrorCodeToChinese, parseIpcEnvelope } from "../apps/console/src/api/ipc-errors.ts";
 import type { ConsoleProjection } from "../apps/console/src/api/types.ts";
 import { formatVoiceModeReason } from "../apps/console/src/api/voice-control.ts";
-import type { ContinuousMicCallbacks, ContinuousMicController } from "../apps/console/src/api/voice-mode-capture.ts";
+import type { ContinuousMicCallbacks } from "../apps/console/src/api/voice-mode-capture.ts";
 import type { VoiceModeClient } from "../apps/console/src/api/voice-mode-client.ts";
+import type { VoiceModeStreamEvent } from "../apps/console/src/state/useVoiceModeFrames.ts";
 import {
-  createContinuousVoiceEngine, INITIAL_CONTINUOUS_VOICE_STATE,
+  createContinuousVoiceEngine,
   type ContinuousEnvSnapshot, type ContinuousVoiceState,
 } from "../apps/console/src/state/voice-mode-engine.ts";
 
@@ -60,11 +61,13 @@ import { ContinuousVoiceControlBar } from "/src/components/voice-mode-bar.tsx";
 
 const noop = () => {};
 const noopAsync = async () => false;
-const DIRECTORY = new Map([
-  ["deepseek", { title: "DeepSeek" }],
-  ["openai", { title: "OpenAI" }],
-  ["anthropic", { title: "Anthropic" }],
-]);
+const DIRECTORY = {
+  channels: [
+    { id: "deepseek", title: "DeepSeek" },
+    { id: "openai", title: "OpenAI" },
+    { id: "anthropic", title: "Anthropic" },
+  ],
+};
 
 const makePhase3 = (voiceConfig, onSave) => ({
   routines: [], routineBusyKey: null, refreshRoutines: async () => [],
@@ -349,60 +352,80 @@ test("3. A3: formatVoiceModeReason / ipc-errors / voice-mode-engine / VoiceModeB
   assert.deepEqual(parsed, { ok: false, code: "route_unavailable", detail });
   assert.match(mapErrorCodeToChinese("route_unavailable"), /语音操控模型/);
 
-  // 连续模式引擎启动失败：route_unavailable 带 userDetail/detail 绝不误归类为 stream_lost
-  const mic: ContinuousMicController = {
-    start: async () => true,
-    setListenMode: () => {},
-    flushUtterance: () => {},
-    stop: async () => {},
-  };
+  // 连续模式引擎：start / submit / ended 帧遇到 route_unavailable 必须透传中文提示，绝不误归类为 stream_lost
+  const MODE_ID = "00000000-0000-4000-8000-000000000001";
   const makeClient = (startErr?: unknown, submitErr?: unknown): VoiceModeClient => ({
     hasBackend: true,
     start: async () => {
       if (startErr) throw startErr;
-      return { modeId: "00000000-0000-4000-8000-000000000001", generation: 1, bootId: "boot-1", leaseMs: 3000 };
+      return { modeId: MODE_ID, generation: 1, bootId: "boot-1", leaseMs: 3000 };
     },
     keepalive: async () => ({ ok: true }),
     capture: async () => ({ ok: true }),
-    transcribe: async () => ({ text: "打开计算器", model: "whisper-1" }),
+    transcribe: async () => ({ text: "打开计算器" }),
     submit: async () => {
       if (submitErr) throw submitErr;
-      return { utteranceId: "u-1", runId: "run-1" as RunId, route: "local" };
+      return { messageId: "msg-1" as MessageId, runId: "run-1" as RunId, attempt: 1 };
     },
-    stop: async () => ({ ok: true }),
-    status: async () => ({ active: false, scope: null, phase: "ended", utteranceId: null, runId: null, round: 0, action: 0, reason: null, lastSeq: 0 }),
+    stop: async () => ({ ok: true, state: "ended" }),
+    status: async () => null,
     local: {
       probe: async () => ({ available: false, reason: "unsupported" }),
-      begin: async () => ({ ok: false, captureId: null, reason: "unsupported" }),
-      push: async () => ({ ok: false, partial: "", finalText: null, reason: "unsupported" }),
+      begin: async () => ({ captureId: "cap-1" }),
+      push: async input => ({ ackedSeq: input.seq, partial: null, final: null, done: input.finalize }),
       end: async () => ({ ok: true }),
     },
   });
   const baseEnv: ContinuousEnvSnapshot = {
     currentSegmentId: "seg-1" as SegmentId,
     voiceConfig: { ...BASE_VOICE_CFG, sttMode: "openai_compat" },
+    activeChatRunId: null,
     sendPolicy: "direct",
     autoSpeak: false,
+    ttsAvailable: true,
     hasUnsentDraft: false,
-    hasOtherActiveRun: false,
+    hasAttachments: false,
     hasPendingApproval: false,
     pageInactive: false,
     latestAssistantReply: null,
   };
+  const makeEngine = (startErr?: unknown, submitErr?: unknown) => {
+    const states: ContinuousVoiceState[] = [];
+    const listeners = new Set<(event: VoiceModeStreamEvent) => void>();
+    let micCallbacks: ContinuousMicCallbacks | null = null;
+    const client = makeClient(startErr, submitErr);
+    const engine = createContinuousVoiceEngine({
+      getClient: () => client,
+      getEnv: () => baseEnv,
+      subscribeStream: fn => { listeners.add(fn); return () => { listeners.delete(fn); }; },
+      speakText: async () => true,
+      stopAudio: () => {},
+      onAppendDraft: () => {},
+      onShowToast: () => {},
+      onSwitchToCloudStt: async () => true,
+      onStateChange: s => states.push(s),
+      micFactory: ({ callbacks }) => {
+        micCallbacks = callbacks;
+        return {
+          start: async () => { callbacks.onReady(); return true; },
+          setListenMode: () => {},
+          finishCurrentUtterance: () => {},
+          stop: () => {},
+        };
+      },
+    });
+    return {
+      engine,
+      states,
+      getMicCallbacks: () => micCallbacks,
+      emitStream: (ev: VoiceModeStreamEvent) => { for (const fn of [...listeners]) fn(ev); },
+    };
+  };
 
   // 场景 A: start() 抛出 ConsoleApiError("route_unavailable", ..., detail)
-  const statesA: ContinuousVoiceState[] = [];
-  const engineA = createContinuousVoiceEngine({
-    client: makeClient(new ConsoleApiError("route_unavailable", "general", undefined, detail)),
-    getEnv: () => baseEnv,
-    onState: s => statesA.push(s),
-    speakReply: async () => true,
-    stopSpeak: () => {},
-    editDraft: () => {},
-    createMic: (_cb: ContinuousMicCallbacks) => mic,
-  });
-  assert.equal(await engineA.start(), false);
-  const stA = statesA.at(-1)!;
+  const runA = makeEngine(new ConsoleApiError("route_unavailable", "general", undefined, detail));
+  assert.equal(await runA.engine.start(), false);
+  const stA = runA.states.at(-1)!;
   assert.equal(stA.phase, "error");
   assert.equal(stA.reason, "route_unavailable");
   assert.equal(stA.reasonSummary, detail);
@@ -412,45 +435,43 @@ test("3. A3: formatVoiceModeReason / ipc-errors / voice-mode-engine / VoiceModeB
   assert.match(barHtml, /所选语音操控模型不支持显式关闭思考/);
   assert.match(barHtml, /id="btn-voice-open-settings"/);
   assert.match(barHtml, /去设置语音/);
+  runA.engine.dispose();
 
   // 场景 B: start() 抛出带 userDetail 的结构化对象，同样无损透传
-  const statesB: ContinuousVoiceState[] = [];
-  const engineB = createContinuousVoiceEngine({
-    client: makeClient({ code: "route_unavailable", userDetail: detail }),
-    getEnv: () => baseEnv,
-    onState: s => statesB.push(s),
-    speakReply: async () => true,
-    stopSpeak: () => {},
-    editDraft: () => {},
-    createMic: () => mic,
-  });
-  assert.equal(await engineB.start(), false);
-  assert.equal(statesB.at(-1)?.reason, "route_unavailable");
-  assert.equal(statesB.at(-1)?.reasonSummary, detail);
+  const runB = makeEngine({ code: "route_unavailable", userDetail: detail });
+  assert.equal(await runB.engine.start(), false);
+  assert.equal(runB.states.at(-1)?.reason, "route_unavailable");
+  assert.equal(runB.states.at(-1)?.reasonSummary, detail);
+  runB.engine.dispose();
 
-  // 场景 C: 运行中服务端推来 ended(route_unavailable) 帧，透传中文 frame.text
-  const statesC: ContinuousVoiceState[] = [];
-  const engineC = createContinuousVoiceEngine({
-    client: makeClient(),
-    getEnv: () => baseEnv,
-    onState: s => statesC.push(s),
-    speakReply: async () => true,
-    stopSpeak: () => {},
-    editDraft: () => {},
-    createMic: () => mic,
-  });
-  assert.equal(await engineC.start(), true);
-  const endedFrame: VoiceModeFrame = {
-    seq: 2, kind: "voice.mode", modeId: "00000000-0000-4000-8000-000000000001", generation: 1,
-    phase: "ended", utteranceId: "u-1", runId: null, attempt: null,
-    round: 0, action: 0, approvalId: null, reason: "route_unavailable", step: "route", text: detail,
-  };
-  engineC.handleStreamEvent({ kind: "frame", bootId: "boot-1", frame: endedFrame });
-  const stC = statesC.at(-1)!;
+  // 场景 C: 运行中 submit() 抛出 route_unavailable（真实后端 checkVoiceRoute 路径）
+  const runC = makeEngine(undefined, new ConsoleApiError("route_unavailable", "general", undefined, detail));
+  assert.equal(await runC.engine.start(), true);
+  runC.getMicCallbacks()?.onSpeechStart("command");
+  runC.getMicCallbacks()?.onCloudUtterance({ purpose: "command", audioBase64: "AAAA", mediaType: "audio/webm" });
+  for (let i = 0; i < 12; i += 1) await Promise.resolve();
+  const stC = runC.states.at(-1)!;
   assert.equal(stC.phase, "error");
   assert.equal(stC.reason, "route_unavailable");
   assert.equal(stC.reasonSummary, detail);
-  engineC.dispose();
+  runC.engine.dispose();
+
+  // 场景 D: 运行中服务端推来 ended(route_unavailable) 帧，回退清晰中文提示
+  const runD = makeEngine();
+  assert.equal(await runD.engine.start(), true);
+  const endedFrame: VoiceModeFrame = {
+    seq: 2, kind: "voice.mode", text: "", missionId: null,
+    modeId: MODE_ID, generation: 1, segmentId: "seg-1" as SegmentId,
+    utteranceId: "u-1", runId: null, messageId: null, attempt: 1,
+    phase: "ended", step: "route", round: 0, action: 0,
+    callId: null, approvalId: null, reason: "route_unavailable", effect: "none",
+  };
+  runD.emitStream({ kind: "frame", bootId: "boot-1", frame: endedFrame });
+  const stD = runD.states.at(-1)!;
+  assert.equal(stD.phase, "error");
+  assert.equal(stD.reason, "route_unavailable");
+  assert.match(stD.reasonSummary, /当前语音操控模型暂不可用于快慢回路/);
+  runD.engine.dispose();
 });
 
 test("4. demo-phase3.ts 保存/读取 controlModel 持久化与兼容/不兼容模型判定回归", async () => {
@@ -479,8 +500,8 @@ test("4. demo-phase3.ts 保存/读取 controlModel 持久化与兼容/不兼容�
       ],
       failover: {},
       accounts: [
-        { id: "a1", channelId: "deepseek", label: "ds", active: true, generation: 1, configured: true, profileRef: "p1", cooldownUntil: null, cooldownReason: null },
-        { id: "a2", channelId: "openai", label: "oa", active: true, generation: 1, configured: true, profileRef: "p2", cooldownUntil: null, cooldownReason: null },
+        { id: "a1", channel: "deepseek", auth: "api_key", proxyId: null, active: true, generation: 1, configured: true, cooldownUntil: null, cooldownReason: null },
+        { id: "a2", channel: "openai", auth: "api_key", proxyId: null, active: true, generation: 1, configured: true, cooldownUntil: null, cooldownReason: null },
       ],
       proxies: [],
     },
@@ -488,7 +509,7 @@ test("4. demo-phase3.ts 保存/读取 controlModel 持久化与兼容/不兼容�
 
   let seq = 1;
   const demo = createDemoPhase3({ get: () => proj, set: () => {}, nextId: p => `${p}_${seq++}` });
-  demo.seed();
+  demo.reset();
 
   // 默认跟随前台模型
   const initCfg = await demo.getVoiceConfig();
@@ -498,7 +519,7 @@ test("4. demo-phase3.ts 保存/读取 controlModel 持久化与兼容/不兼容�
   assert.deepEqual(initCfg.controlModelStatus?.effective, { provider: "deepseek", model: "deepseek-flash" });
 
   // 切换至兼容模型并重读验证持久化
-  const savedOk = await demo.updateVoiceConfig({ controlModel: { provider: "openai", model: "gpt-4o-mini" } });
+  const savedOk = await demo.setVoiceConfig({ controlModel: { provider: "openai", model: "gpt-4o-mini" } });
   assert.deepEqual(savedOk.controlModel, { provider: "openai", model: "gpt-4o-mini" });
   assert.equal(savedOk.controlModelStatus?.usable, true);
   assert.equal(savedOk.controlModelStatus?.source, "override");
@@ -506,13 +527,13 @@ test("4. demo-phase3.ts 保存/读取 controlModel 持久化与兼容/不兼容�
   assert.deepEqual(rereadOk.controlModel, { provider: "openai", model: "gpt-4o-mini" });
 
   // 切换至不可关思考的 reasoner 模型 -> usable=false + 中文说明
-  const savedBad = await demo.updateVoiceConfig({ controlModel: { provider: "deepseek", model: "deepseek-reasoner" } });
+  const savedBad = await demo.setVoiceConfig({ controlModel: { provider: "deepseek", model: "deepseek-reasoner" } });
   assert.equal(savedBad.controlModelStatus?.usable, false);
   assert.equal(savedBad.controlModelStatus?.issue, "no_thinking_off");
   assert.match(savedBad.controlModelStatus?.message ?? "", /不能显式关闭思考/);
 
   // 一键恢复跟随前台模型
-  const resetCfg = await demo.updateVoiceConfig({ controlModel: null });
+  const resetCfg = await demo.setVoiceConfig({ controlModel: null });
   assert.equal(resetCfg.controlModel, null);
   assert.equal(resetCfg.controlModelStatus?.usable, true);
   assert.equal(resetCfg.controlModelStatus?.source, "front");

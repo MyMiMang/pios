@@ -134,7 +134,7 @@ export function createDemoPhase3(deps: {
     if (channel && isCliChannelKind(channel.kind)) {
       return fail("unsupported_transport", "这个模型的渠道不支持语音操控所需的直连流式输出。");
     }
-    const accounts = state.runtimeView?.accounts.filter(a => a.channelId === target.provider) ?? [];
+    const accounts = state.runtimeView?.accounts.filter(a => a.channel === target.provider) ?? [];
     if (accounts.length > 0 && !accounts.some(a => a.configured && a.active)) {
       return fail("channel_unavailable", "语音操控模型的渠道暂未就绪，请检查模型与账号是否可用。");
     }
