@@ -172,7 +172,7 @@ static bool fallbackAllowed(CGRect bounds) {
         CGRect rect = windowRect(window);
         if (CGRectIsNull(rect)) return false;
         if (!CGRectIntersectsRect(bounds, rect)) continue;
-        if ([window[(id)kCGWindowNumber] unsignedIntValue] == pios_overlay_window()) return false;
+        if ([window[(id)kCGWindowNumber] unsignedIntValue] == pios_overlay_window()) { if ([window[(id)kCGWindowSharingState] intValue] == kCGWindowSharingNone) continue; return false; }
         pid_t pid = [window[(id)kCGWindowOwnerPID] intValue];
         NSString *app = safeString(window[(id)kCGWindowOwnerName]), *title = safeString(window[(id)kCGWindowName]);
         NSRunningApplication *owner = [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
