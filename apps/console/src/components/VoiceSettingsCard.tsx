@@ -252,7 +252,7 @@ export function VoiceSettingsCard({ phase3, proxies }: VoiceSettingsCardProps) {
                 </button>
               </div>
               <span className="set-row-desc">
-                本地流式默认关闭，仅使用 macOS 本机离线识别，音频不上传云端；不可用时不会自动回退上传。
+                本地流式默认关闭，仅使用 macOS 本机离线识别，音频不上传云端；单句发送与连续操控均支持，不可用时不会自动回退上传。
               </span>
             </div>
           </div>

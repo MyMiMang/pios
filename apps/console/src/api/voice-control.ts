@@ -15,7 +15,7 @@ export type VoiceControlPhase =
 
 export type VoiceSendMode = "auto" | "confirm";
 export type VoiceReadinessState = "loading" | "voice_disabled" | "stt_off" | "ready";
-export type VoiceMicErrorKind = "denied" | "unsupported" | "no_device" | "unknown";
+export type VoiceMicErrorKind = "denied" | "unsupported" | "no_device" | "local_unavailable" | "unknown";
 
 export interface VoiceReadinessInfo {
   readonly state: VoiceReadinessState;
@@ -63,7 +63,7 @@ export function resolveVoiceReadiness(
     return {
       state: "ready",
       title: "本地流式语音已就绪",
-      detail: "点击后使用 macOS 本机离线识别，音频不上传云端。",
+      detail: "单句发送与连续操控均可使用，仅使用 macOS 本机离线识别，音频不上传云端。",
       actionLabel: null,
     };
   }
@@ -122,6 +122,92 @@ export function formatMicError(err: unknown): VoiceMicErrorInfo {
   return { kind: "unknown", title: "暂时无法打开麦克风", detail: "请检查麦克风设备与系统权限后再试。" };
 }
 
+const HAS_CJK_RE = /[\u4e00-\u9fff]/;
+
+function readTrimmedString(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function mapVoiceTranscribeErrorCode(raw: string): string | null {
+  const lower = raw.trim().toLowerCase();
+  if (!lower) return null;
+  if (lower === "conflict" || lower.includes("conflict")) {
+    return "语音识别未开启或接口配置已变化，请到「设置 › 通用 › 语音」检查后再试。";
+  }
+  if (lower === "busy" || lower.includes("busy")) {
+    return "当前有其他对话或待确认事项正在处理，请先停止当前操作或处理审批后再试。";
+  }
+  if (lower === "unauthorized" || lower.includes("unauthorized")) {
+    return "语音识别服务认证未通过，请到「设置 › 通用 › 语音」检查 API 密钥。";
+  }
+  if (lower === "proxy_unavailable" || lower.includes("proxy_unavailable")) {
+    return "指定的固定代理暂时连不上，请检查代理服务或在语音设置中改选不设代理。";
+  }
+  if (lower === "provider_rejected" || lower.includes("provider_rejected")) {
+    return "语音识别服务拒绝了本次请求，请检查语音接口地址、模型名与密钥设置。";
+  }
+  if (lower === "local_unavailable" || lower.includes("local_unavailable") || lower.includes("unsupported")) {
+    return "本机离线语音识别当前不可用，音频未上传云端；请在「设置 › 通用 › 语音」检查或改用云端识别。";
+  }
+  if (lower === "stt_failed" || lower.includes("stt_failed")) {
+    return "语音识别暂时失败，请稍后重试。";
+  }
+  if (lower === "request_timeout" || lower.includes("timeout")) {
+    return "语音识别请求超时，请检查网络或代理设置后重试。";
+  }
+  if (lower === "transport_failed" || lower === "transport_error" || lower === "unavailable") {
+    return "暂时连不上语音识别服务，请检查网络、代理或桌面服务状态后再试。";
+  }
+  if (lower === "bad_request" || lower.includes("bad_request")) {
+    return "这段录音格式或长度不符合识别要求，请重试。";
+  }
+  if (lower === "denied" || lower.includes("denied") || lower.includes("permission")) {
+    return "系统权限或安全保护拦截了本次语音识别，请检查麦克风与语音识别权限设置。";
+  }
+  if (lower === "rate_limited" || lower === "quota_exhausted") {
+    return "当前语音识别服务请求受限或额度不足，请稍后再试或更换语音接口。";
+  }
+  return null;
+}
+
+export function formatVoiceTranscribeError(err: unknown): string {
+  if (typeof err === "string") {
+    const clean = err.trim();
+    if (HAS_CJK_RE.test(clean)) return clean;
+    return mapVoiceTranscribeErrorCode(clean) ?? "语音识别暂时失败，请稍后重试。";
+  }
+  if (typeof err === "object" && err !== null) {
+    const obj = err as {
+      readonly userDetail?: unknown;
+      readonly detail?: unknown;
+      readonly userMessage?: unknown;
+      readonly message?: unknown;
+      readonly code?: unknown;
+      readonly reason?: unknown;
+    };
+    for (const candidate of [
+      readTrimmedString(obj.userDetail),
+      readTrimmedString(obj.detail),
+      readTrimmedString(obj.userMessage),
+      readTrimmedString(obj.message),
+    ]) {
+      if (HAS_CJK_RE.test(candidate)) return candidate;
+    }
+    for (const candidate of [
+      readTrimmedString(obj.code),
+      readTrimmedString(obj.reason),
+      readTrimmedString(obj.detail),
+      readTrimmedString(obj.userDetail),
+      readTrimmedString(obj.userMessage),
+      readTrimmedString(obj.message),
+    ]) {
+      const mapped = mapVoiceTranscribeErrorCode(candidate);
+      if (mapped) return mapped;
+    }
+  }
+  return "语音识别暂时失败，请稍后重试。";
+}
+
 export interface VoicePauseDetectorState {
   readonly elapsedMs: number;
   readonly speechRunMs: number;
@@ -150,6 +236,7 @@ export function stepVoicePauseDetector(
   prev: VoicePauseDetectorState,
   rms: number,
   deltaMs: number = VOICE_VAD_CONFIG.sampleIntervalMs,
+  opts?: { readonly silenceFinishMs?: number | undefined },
 ): { readonly state: VoicePauseDetectorState; readonly decision: VoicePauseDecision } {
   const dt = Math.max(0, Number.isFinite(deltaMs) ? deltaMs : VOICE_VAD_CONFIG.sampleIntervalMs);
   const elapsedMs = prev.elapsedMs + dt;
@@ -163,8 +250,9 @@ export function stepVoicePauseDetector(
       : { state: next, decision: "continue" };
   }
   const silenceRunMs = voiced ? 0 : prev.silenceRunMs + dt;
+  const silenceFinishMs = opts?.silenceFinishMs ?? VOICE_VAD_CONFIG.silenceFinishMs;
   const next: VoicePauseDetectorState = { elapsedMs, speechRunMs: prev.speechRunMs, silenceRunMs, heardSpeech: true };
-  return silenceRunMs >= VOICE_VAD_CONFIG.silenceFinishMs
+  return silenceRunMs >= silenceFinishMs
     ? { state: next, decision: "finish" }
     : { state: next, decision: "continue" };
 }
