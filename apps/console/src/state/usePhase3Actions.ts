@@ -320,7 +320,10 @@ export function usePhase3Actions({
   }, [p3, speakingId, stopAudio, transport?.mode, showToast, handleApiError]);
 
   const transcribeAudio = useCallback(async (audioBase64: string, mediaType: string): Promise<string | null> => {
-    if (!p3) return null;
+    if (!p3) {
+      showToast("当前环境暂不支持语音转写。");
+      return null;
+    }
     setVoiceBusyKey("transcribe");
     try {
       const res = await p3.transcribeVoice(audioBase64, mediaType);
