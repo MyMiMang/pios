@@ -1,0 +1,550 @@
+import type {
+  Focus, FocusDisplay, HostExecutionBackend, HostInputLeaseGrant, HostNativeAction,
+  HostNativeActionResult, HostNativeAuthorization, HostNativeCaptureOptions,
+  HostNativeCaptureResult, HostNativeDisplay, HostNativeEmergencyStopState,
+  HostNativeLease, HostNativeOverlayRequest, HostPlatform, HostWitness,
+  HostWitnessSnapshot, InputAction, Screen,
+} from "../../packages/contracts/src/host-execution.ts";
+import {
+  HostNativeError, normalizeHostNativeAction, type HostNativeClient,
+} from "../../packages/platform/src/host-native-client.ts";
+import { hostPlatform } from "../../packages/platform/src/host-witness.ts";
+import { ToolError } from "../../packages/tools/src/core.ts";
+import {
+  quarantineHostInputLease, runUnderHostInputLease, withHostInputLease,
+} from "../../packages/tools/src/host-backend.ts";
+import { UnconfirmedHostTeardown } from "../../packages/tools/src/host-cua.ts";
+import {
+  checkHostWitness, HostGuardrailError, sampleGuardedHost, type GuardedFocus,
+} from "../../packages/tools/src/host-guardrail.ts";
+import {
+  isHardBlockedSensitiveText, MAC_APP_ALIASES, resolveMacAppAlias,
+} from "./host-risk-policy.ts";
+
+export { MAC_APP_ALIASES, resolveMacAppAlias };
+
+const DEFAULT_YIELD_THRESHOLD_MS = 350;
+const DEFAULT_LEASE_TTL_MS = 15_000;
+const DEFAULT_MAX_EDGE = 1_280;
+const DEFAULT_QUALITY = 0.75;
+const DEFAULT_SCROLL_PIXELS_PER_STEP = 36;
+const MAX_SCROLL_DELTA = 1_920;
+
+export type NativeMacHostBackendOptions = Readonly<{
+  client: HostNativeClient;
+  witness: HostWitness;
+  platform?: HostPlatform;
+  yieldThresholdMs?: number;
+  defaultLeaseTtlMs?: number;
+  defaultMaxEdge?: number;
+  defaultQuality?: number;
+  scrollPixelsPerStep?: number;
+}>;
+
+export interface NativeMacHostBackend extends HostExecutionBackend {
+  readonly kind: "native_macos";
+  displays(signal: AbortSignal): Promise<readonly HostNativeDisplay[]>;
+  acquireLease(ownerId: string, ttlMs: number, signal: AbortSignal): Promise<HostNativeLease>;
+  releaseLease(leaseId: string, signal: AbortSignal): Promise<void>;
+  capture(options: HostNativeCaptureOptions | undefined, signal: AbortSignal): Promise<HostNativeCaptureResult>;
+  executeAction(
+    params: Readonly<{
+      leaseId: string;
+      expectedGeneration: string;
+      authorization: HostNativeAuthorization;
+      action: HostNativeAction;
+    }>,
+    signal: AbortSignal,
+  ): Promise<HostNativeActionResult>;
+  setOverlay(request: HostNativeOverlayRequest, signal: AbortSignal): Promise<void>;
+  emergencyStopState(signal: AbortSignal, options?: Readonly<{ stop?: true }>): Promise<HostNativeEmergencyStopState>;
+  openApp(
+    appNameOrBundleId: string,
+    options: Readonly<{
+      activateOnly?: boolean;
+      expectedGeneration: string;
+      authorization?: HostNativeAuthorization;
+      lease?: HostInputLeaseGrant;
+      leaseId?: string;
+      ownerId?: string;
+      ttlMs?: number;
+    }>,
+    signal: AbortSignal,
+  ): Promise<HostNativeActionResult>;
+  resolveApp(nameOrBundleId: string): string;
+  lastCapture(): HostNativeCaptureResult | null;
+}
+
+function toFocusDisplay(d: HostNativeDisplay): FocusDisplay {
+  return Object.freeze({
+    id: String(d.displayId),
+    width: Math.max(1, Math.round(d.logicalBounds.width)),
+    height: Math.max(1, Math.round(d.logicalBounds.height)),
+    scale: d.scale,
+    x: d.logicalBounds.x,
+    y: d.logicalBounds.y,
+    isPrimary: d.isPrimary,
+  });
+}
+
+function mapNativeError(error: unknown, lease?: HostInputLeaseGrant): never {
+  if (error instanceof HostGuardrailError || error instanceof ToolError) throw error;
+  if (error instanceof HostNativeError) {
+    switch (error.code) {
+      case "screen_locked": throw new HostGuardrailError("screen_locked");
+      case "secure_input_active": throw new HostGuardrailError("secure_input");
+      case "blocked_target_window": throw new HostGuardrailError("sensitive_window");
+      case "focus_changed": throw new HostGuardrailError("focus_changed");
+      case "human_takeover": throw new HostGuardrailError("human_takeover");
+      case "lease_busy":
+      case "lease_expired": throw new HostGuardrailError("lease_busy");
+      case "witness_unavailable": throw new HostGuardrailError("witness_unavailable");
+      case "unsupported_platform": throw new HostGuardrailError("unsupported_platform");
+      case "dispatch_unconfirmed": {
+        if (lease) quarantineHostInputLease(lease);
+        throw new UnconfirmedHostTeardown();
+      }
+      case "bad_request":
+      case "invalid_action":
+      case "invalid_hotkey":
+      case "invalid_approval":
+        throw new ToolError("bad_request", error.code);
+      case "display_unavailable":
+      case "capture_failed":
+      case "capture_unavailable":
+      case "native_unavailable":
+      case "deadline_exceeded":
+      case "input_dispatch_failed":
+      case "multiline_insert_failed":
+        throw new ToolError("unavailable", error.code);
+      default:
+        throw new ToolError("denied", error.code);
+    }
+  }
+  throw new HostGuardrailError("witness_unavailable");
+}
+
+function validateSafeAppTarget(raw: string): string {
+  const trimmed = raw.normalize("NFKC").trim();
+  if (!trimmed || trimmed.length > 255 || /[|/\\:\r\n\0]/.test(trimmed)) {
+    throw new ToolError("bad_request", "invalid_action");
+  }
+  const resolved = resolveMacAppAlias(trimmed);
+  if (!resolved || resolved.length > 255 || /[|/\\:\r\n\0]/.test(resolved)) {
+    throw new ToolError("bad_request", "invalid_action");
+  }
+  if (isHardBlockedSensitiveText(trimmed, resolved)) {
+    throw new HostGuardrailError("sensitive_window");
+  }
+  return resolved;
+}
+
+function validateCaptureMetadata(result: HostNativeCaptureResult, expectedGeneration?: string): void {
+  if (!result.focusGeneration.trim() || !result.captureGeneration.trim() ||
+    result.frontmostPid === null || result.frontmostWindowId === null ||
+    !result.frontmostApp.trim()) {
+    throw new HostGuardrailError("witness_unavailable");
+  }
+  if (isHardBlockedSensitiveText(result.frontmostApp, result.frontmostTitle)) {
+    throw new HostGuardrailError("sensitive_window");
+  }
+  if (expectedGeneration !== undefined && result.focusGeneration !== expectedGeneration) {
+    throw new HostGuardrailError("focus_changed");
+  }
+}
+
+/** Route-C macOS native visual + input backend backed by the Per-Boot HMAC `/v1/host-native` bridge. */
+export function createNativeMacHostBackend(options: NativeMacHostBackendOptions): NativeMacHostBackend {
+  const {
+    client,
+    witness,
+    platform = hostPlatform(),
+    yieldThresholdMs = DEFAULT_YIELD_THRESHOLD_MS,
+    defaultLeaseTtlMs = DEFAULT_LEASE_TTL_MS,
+    defaultMaxEdge = DEFAULT_MAX_EDGE,
+    defaultQuality = DEFAULT_QUALITY,
+    scrollPixelsPerStep = DEFAULT_SCROLL_PIXELS_PER_STEP,
+  } = options;
+
+  let cachedWitness: HostWitnessSnapshot | undefined;
+  let cachedDisplays: readonly HostNativeDisplay[] = [];
+  let cachedLayoutKey = "";
+  let cachedCapture: HostNativeCaptureResult | null = null;
+  const captureByGeneration = new Map<string, HostNativeCaptureResult>();
+  let shotIndex = 0;
+
+  function ensureAvailable() {
+    if (platform !== "darwin") throw new HostGuardrailError("unsupported_platform");
+    if (!client.bound() || client.signal.aborted) throw new HostGuardrailError("witness_unavailable");
+  }
+
+  function layoutKey(list: readonly HostNativeDisplay[]): string {
+    return JSON.stringify(list.map(d => [d.displayId, d.isPrimary, d.logicalBounds, d.pixelWidth, d.pixelHeight, d.scale]));
+  }
+
+  function rememberCapture(result: HostNativeCaptureResult) {
+    cachedCapture = result;
+    captureByGeneration.set(result.captureGeneration, result);
+    if (captureByGeneration.size > 32) {
+      const oldest = captureByGeneration.keys().next().value;
+      if (oldest) captureByGeneration.delete(oldest);
+    }
+  }
+
+  function resolveDisplayId(displayKey: string): number {
+    if (!cachedDisplays.length) throw new ToolError("unavailable", "display_unavailable");
+    if (displayKey === "primary") {
+      const primary = cachedDisplays.find(d => d.isPrimary) ?? cachedDisplays[0]!;
+      return primary.displayId;
+    }
+    const found = cachedDisplays.find(d => String(d.displayId) === displayKey);
+    if (!found) throw new ToolError("unavailable", "display_unavailable");
+    return found.displayId;
+  }
+
+  function toNativeAction(action: InputAction): HostNativeAction {
+    switch (action.kind) {
+      case "clipboard":
+        // Strict zero-NSPasteboard boundary: clipboard writes are never permitted on NativeMacHostBackend.
+        throw new HostGuardrailError("disallowed_tool");
+      case "click":
+      case "double_click":
+      case "right_click": {
+        const displayId = resolveDisplayId(action.display);
+        return normalizeHostNativeAction({
+          kind: action.kind,
+          ...(action.coordSpace ? { coordSpace: action.coordSpace } : {}),
+          displayId,
+          x: action.x,
+          y: action.y,
+        });
+      }
+      case "drag": {
+        const displayId = resolveDisplayId(action.display);
+        return normalizeHostNativeAction({
+          kind: "drag",
+          ...(action.coordSpace ? { coordSpace: action.coordSpace } : {}),
+          displayId,
+          x: action.x,
+          y: action.y,
+          toX: action.toX,
+          toY: action.toY,
+        });
+      }
+      case "scroll": {
+        const displayId = resolveDisplayId(action.display);
+        const step = Math.min(MAX_SCROLL_DELTA, Math.max(1, Math.round(action.amount * scrollPixelsPerStep)));
+        const deltaX = action.direction === "left" ? step : action.direction === "right" ? -step : 0;
+        const deltaY = action.direction === "up" ? step : action.direction === "down" ? -step : 0;
+        return normalizeHostNativeAction({
+          kind: "scroll",
+          ...(action.coordSpace ? { coordSpace: action.coordSpace } : {}),
+          displayId,
+          x: action.x,
+          y: action.y,
+          deltaX,
+          deltaY,
+        });
+      }
+      case "type":
+        return normalizeHostNativeAction({ kind: "type", text: action.text });
+      case "hotkey":
+        return normalizeHostNativeAction({ kind: "hotkey", keys: action.keys });
+      default: {
+        const unused: never = action;
+        void unused;
+        throw new HostGuardrailError("disallowed_tool");
+      }
+    }
+  }
+
+  function resolveWireGeneration(action: HostNativeAction, expectedGeneration: string): string {
+    if (!("coordSpace" in action) || action.coordSpace !== "image") {
+      return expectedGeneration;
+    }
+    const direct = captureByGeneration.get(expectedGeneration);
+    if (direct) {
+      if (action.displayId !== undefined && direct.displayId !== action.displayId) {
+        throw new HostGuardrailError("focus_changed");
+      }
+      return direct.captureGeneration;
+    }
+    if (cachedCapture && cachedCapture.focusGeneration === expectedGeneration &&
+      (action.displayId === undefined || cachedCapture.displayId === action.displayId)) {
+      return cachedCapture.captureGeneration;
+    }
+    throw new HostGuardrailError("focus_changed");
+  }
+
+  async function runUnderLease<T>(
+    ownerId: string,
+    lease: HostInputLeaseGrant | undefined,
+    work: (grant: HostInputLeaseGrant) => Promise<T>,
+  ): Promise<T> {
+    const wrapped = (grant: HostInputLeaseGrant) => runUnderHostInputLease(grant, () => work(grant));
+    return lease ? wrapped(lease) : withHostInputLease(ownerId, wrapped);
+  }
+
+  async function displays(signal: AbortSignal): Promise<readonly HostNativeDisplay[]> {
+    ensureAvailable();
+    try {
+      const list = await client.displays(signal);
+      cachedDisplays = list;
+      cachedLayoutKey = layoutKey(list);
+      return list;
+    } catch (error) {
+      signal.throwIfAborted();
+      mapNativeError(error);
+    }
+  }
+
+  async function acquireLease(ownerId: string, ttlMs: number, signal: AbortSignal): Promise<HostNativeLease> {
+    ensureAvailable();
+    try {
+      return await client.leaseAcquire(ownerId, ttlMs, signal);
+    } catch (error) {
+      signal.throwIfAborted();
+      mapNativeError(error);
+    }
+  }
+
+  async function releaseLease(leaseId: string, signal: AbortSignal): Promise<void> {
+    ensureAvailable();
+    try {
+      await client.leaseRelease(leaseId, signal);
+    } catch (error) {
+      signal.throwIfAborted();
+      mapNativeError(error);
+    }
+  }
+
+  async function capture(
+    opts: HostNativeCaptureOptions | undefined,
+    signal: AbortSignal,
+  ): Promise<HostNativeCaptureResult> {
+    ensureAvailable();
+    try {
+      const result = await client.capture(opts, signal);
+      validateCaptureMetadata(result);
+      rememberCapture(result);
+      return result;
+    } catch (error) {
+      signal.throwIfAborted();
+      mapNativeError(error);
+    }
+  }
+
+  async function executeAction(
+    params: Readonly<{
+      leaseId: string;
+      expectedGeneration: string;
+      authorization: HostNativeAuthorization;
+      action: HostNativeAction;
+    }>,
+    signal: AbortSignal,
+  ): Promise<HostNativeActionResult> {
+    ensureAvailable();
+    let action = params.action;
+    if (action.kind === "open_app" || action.kind === "activate_app") {
+      action = Object.freeze({ kind: action.kind, appNameOrBundleId: validateSafeAppTarget(action.appNameOrBundleId) });
+    }
+    try {
+      return await client.action({ ...params, action }, signal);
+    } catch (error) {
+      signal.throwIfAborted();
+      mapNativeError(error);
+    }
+  }
+
+  async function setOverlay(req: HostNativeOverlayRequest, signal: AbortSignal): Promise<void> {
+    ensureAvailable();
+    try {
+      await client.overlay(req, signal);
+    } catch (error) {
+      signal.throwIfAborted();
+      mapNativeError(error);
+    }
+  }
+
+  async function emergencyStopState(
+    signal: AbortSignal,
+    opts?: Readonly<{ stop?: true }>,
+  ): Promise<HostNativeEmergencyStopState> {
+    ensureAvailable();
+    try {
+      return await client.emergencyStopState(signal, opts);
+    } catch (error) {
+      signal.throwIfAborted();
+      mapNativeError(error);
+    }
+  }
+
+  async function openApp(
+    appNameOrBundleId: string,
+    opts: Readonly<{
+      activateOnly?: boolean;
+      expectedGeneration: string;
+      authorization?: HostNativeAuthorization;
+      lease?: HostInputLeaseGrant;
+      leaseId?: string;
+      ownerId?: string;
+      ttlMs?: number;
+    }>,
+    signal: AbortSignal,
+  ): Promise<HostNativeActionResult> {
+    ensureAvailable();
+    const resolved = validateSafeAppTarget(appNameOrBundleId);
+    const kind = opts.activateOnly ? "activate_app" as const : "open_app" as const;
+    const authorization: HostNativeAuthorization = opts.authorization ?? { mode: "direct_safe" };
+    if (opts.leaseId) {
+      return executeAction({
+        leaseId: opts.leaseId,
+        expectedGeneration: opts.expectedGeneration,
+        authorization,
+        action: { kind, appNameOrBundleId: resolved },
+      }, signal);
+    }
+    const ownerId = opts.ownerId ?? "native-macos";
+    const ttlMs = opts.ttlMs ?? defaultLeaseTtlMs;
+    return runUnderLease(ownerId, opts.lease, async grant => {
+      let nativeLease: HostNativeLease | undefined;
+      try {
+        nativeLease = await client.leaseAcquire(ownerId, ttlMs, signal);
+        return await client.action({
+          leaseId: nativeLease.leaseId,
+          expectedGeneration: opts.expectedGeneration,
+          authorization,
+          action: { kind, appNameOrBundleId: resolved },
+        }, signal);
+      } catch (error) {
+        signal.throwIfAborted();
+        mapNativeError(error, grant);
+      } finally {
+        if (nativeLease) {
+          try { await client.leaseRelease(nativeLease.leaseId, AbortSignal.timeout(1_500)); } catch { /* expire on TTL */ }
+        }
+      }
+    });
+  }
+
+  const backend: NativeMacHostBackend = Object.freeze({
+    id: "native-macos",
+    kind: "native_macos" as const,
+    version: "1.0.0",
+    supportedPlatforms: Object.freeze(["darwin"] as const),
+    available: () => platform === "darwin" && client.bound() && !client.signal.aborted,
+    async refresh(signal: AbortSignal, recheck: boolean) {
+      ensureAvailable();
+      const expected: GuardedFocus | undefined = recheck ? cachedWitness : undefined;
+      if (recheck && !expected) throw new HostGuardrailError("witness_unavailable");
+      const snap = await sampleGuardedHost(witness, platform, signal, expected, yieldThresholdMs);
+      const list = await displays(signal);
+      const nextKey = layoutKey(list);
+      if (recheck && nextKey !== cachedLayoutKey) throw new HostGuardrailError("focus_changed");
+      cachedWitness = snap;
+      cachedDisplays = list;
+      cachedLayoutKey = nextKey;
+    },
+    inspect(): Focus {
+      ensureAvailable();
+      const snapshot = witness.inspect?.() ?? cachedWitness;
+      if (!snapshot || !cachedWitness || !cachedDisplays.length) {
+        throw new HostGuardrailError("witness_unavailable");
+      }
+      const checked = checkHostWitness(snapshot, cachedWitness, yieldThresholdMs);
+      return Object.freeze({
+        locked: false,
+        secureInput: false,
+        sensitive: false,
+        application: checked.frontmostApp,
+        title: checked.frontmostTitle,
+        generation: checked.focusGeneration,
+        displays: Object.freeze(cachedDisplays.map(toFocusDisplay)),
+      });
+    },
+    validate(action: InputAction) {
+      toNativeAction(action);
+    },
+    async screen(expectedGeneration: string, signal: AbortSignal, lease?: HostInputLeaseGrant): Promise<Screen> {
+      ensureAvailable();
+      return runUnderLease("native-macos", lease, async () => {
+        await sampleGuardedHost(witness, platform, signal, expectedGeneration, yieldThresholdMs);
+        let result: HostNativeCaptureResult;
+        try {
+          result = await client.capture({ maxEdge: defaultMaxEdge, quality: defaultQuality }, signal);
+        } catch (error) {
+          signal.throwIfAborted();
+          mapNativeError(error);
+        }
+        validateCaptureMetadata(result, expectedGeneration);
+        rememberCapture(result);
+        const elements = Object.freeze(result.ax.map(el => Object.freeze({
+          role: el.role,
+          label: el.title,
+          frame: Object.freeze({ x: el.x, y: el.y, width: el.width, height: el.height }),
+        })));
+        return Object.freeze({
+          generation: result.focusGeneration,
+          index: ++shotIndex,
+          display: String(result.displayId),
+          elements,
+          image: Object.freeze({
+            mimeType: result.mimeType,
+            base64: result.imageBase64,
+            width: result.width,
+            height: result.height,
+          }),
+          logicalBounds: result.logicalBounds,
+          captureGeneration: result.captureGeneration,
+          axTruncated: result.axTruncated,
+          scale: result.scale,
+        });
+      });
+    },
+    async input(
+      action: InputAction,
+      expectedGeneration: string,
+      signal: AbortSignal,
+      lease?: HostInputLeaseGrant,
+      authorization: HostNativeAuthorization = { mode: "direct_safe" },
+    ): Promise<{ confirmed: true }> {
+      ensureAvailable();
+      if (action.kind === "clipboard") throw new HostGuardrailError("disallowed_tool");
+      const nativeAction = toNativeAction(action);
+      const wireGeneration = resolveWireGeneration(nativeAction, expectedGeneration);
+      return runUnderLease("native-macos", lease, async grant => {
+        await sampleGuardedHost(witness, platform, signal, cachedWitness ?? expectedGeneration, yieldThresholdMs);
+        let nativeLease: HostNativeLease | undefined;
+        try {
+          nativeLease = await client.leaseAcquire(grant.ownerId, defaultLeaseTtlMs, signal);
+          const result = await client.action({
+            leaseId: nativeLease.leaseId,
+            expectedGeneration: wireGeneration,
+            authorization,
+            action: nativeAction,
+          }, signal);
+          return { confirmed: result.confirmed };
+        } catch (error) {
+          signal.throwIfAborted();
+          mapNativeError(error, grant);
+        } finally {
+          if (nativeLease) {
+            try { await client.leaseRelease(nativeLease.leaseId, AbortSignal.timeout(1_500)); } catch { /* expire on TTL */ }
+          }
+        }
+      });
+    },
+    displays,
+    acquireLease,
+    releaseLease,
+    capture,
+    executeAction,
+    setOverlay,
+    emergencyStopState,
+    openApp,
+    resolveApp: resolveMacAppAlias,
+    lastCapture: () => cachedCapture,
+  });
+
+  return backend;
+}

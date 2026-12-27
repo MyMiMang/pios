@@ -30,11 +30,13 @@ export function createMiniSkydiveAdapter(options: Readonly<{
   const evidence = (signal: AbortSignal, expected?: GuardedFocus) => sampleGuardedHost(witness, platform, signal, expected, yieldThresholdMs);
   const current = () => {
     const available = structuredClone(displays());
-    // The pinned upstream targets the primary fullscreen frame, not an arbitrary display id.
-    const first = available[0];
-    guard(available.length === 1 && first && first.id && Number.isSafeInteger(first.width) && first.width > 0 &&
-      Number.isSafeInteger(first.height) && first.height > 0 && first.scale === 1, "witness_unavailable", "unavailable");
-    return { layout: available, display: first, binding: JSON.stringify(available) };
+    guard(Array.isArray(available) && available.length >= 1 && available.length <= 64 &&
+      new Set(available.map(d => d.id)).size === available.length &&
+      available.every(d => d && typeof d.id === "string" && !!d.id.trim() &&
+        Number.isSafeInteger(d.width) && d.width > 0 && Number.isSafeInteger(d.height) && d.height > 0 &&
+        Number.isFinite(d.scale) && d.scale > 0 && d.scale <= 10), "witness_unavailable", "unavailable");
+    const primary = available.find(d => d.isPrimary === true || d.id === "primary") ?? available[0]!;
+    return { layout: available, display: primary, binding: JSON.stringify(available) };
   };
   function currentExpected(generation: string) {
     if (!cached) throw new HostGuardrailError("witness_unavailable");
@@ -93,8 +95,10 @@ export function createMiniSkydiveAdapter(options: Readonly<{
                 if (action.verb === "click" || action.verb === "scroll") {
                   const frame = await monitored(cancel => invoke("screenshot", {}, cancel));
                   await check();
-                  guard("width" in frame && frame.width === screen.display.width && frame.height === screen.display.height &&
-                    action.x < frame.width && action.y < frame.height, "coordinate_unavailable", "denied");
+                  guard("width" in frame && Number.isSafeInteger(frame.width) && frame.width > 0 &&
+                    Number.isSafeInteger(frame.height) && frame.height > 0 &&
+                    action.x >= 0 && action.y >= 0 && action.x < frame.width && action.y < frame.height,
+                  "coordinate_unavailable", "denied");
                 }
                 result = await monitored(cancel => {
                   outcome = "unknown";
@@ -136,18 +140,40 @@ export function createMiniSkydiveAdapter(options: Readonly<{
   function command(action: InputAction): MiniSkydiveCommand {
     switch (action.kind) {
       case "click": case "scroll": {
-        const { display } = current();
-        if (action.display !== display.id || action.x >= display.width || action.y >= display.height)
+        const { layout } = current();
+        const targetDisplay = layout.find(d => d.id === action.display);
+        if (!targetDisplay) throw new HostGuardrailError("disallowed_tool");
+        const maxW = action.coordSpace === "image"
+          ? Math.ceil(targetDisplay.width * Math.max(1, targetDisplay.scale))
+          : targetDisplay.width;
+        const maxH = action.coordSpace === "image"
+          ? Math.ceil(targetDisplay.height * Math.max(1, targetDisplay.scale))
+          : targetDisplay.height;
+        if (!Number.isSafeInteger(action.x) || !Number.isSafeInteger(action.y) ||
+          action.x < 0 || action.y < 0 || action.x >= maxW || action.y >= maxH) {
           throw new HostGuardrailError("disallowed_tool");
-        const { kind: verb, x, y } = action;
-        if (verb === "click") return { verb, x, y };
-        const { direction, amount } = action;
-        return { verb, x, y, dx: direction === "left" ? -amount : direction === "right" ? amount : 0,
+        }
+        if (action.kind === "click") return { verb: "click", x: action.x, y: action.y };
+        const { direction, amount, x, y } = action;
+        return { verb: "scroll", x, y, dx: direction === "left" ? -amount : direction === "right" ? amount : 0,
           dy: direction === "up" ? -amount : direction === "down" ? amount : 0 };
       }
       case "type": return { verb: "type", text: action.text };
-      case "hotkey": return { verb: "hotkey", keys: action.keys.map(key => key === "escape" ? "esc" : key) };
-      default: throw new HostGuardrailError("disallowed_tool");
+      case "hotkey":
+        return {
+          verb: "hotkey",
+          keys: action.keys.map(key => key === "escape" ? "esc" : key === "return" ? "enter" : key === "opt" ? "alt" : key),
+        };
+      case "double_click":
+      case "right_click":
+      case "drag":
+      case "clipboard":
+        throw new HostGuardrailError("disallowed_tool");
+      default: {
+        const unused: never = action;
+        void unused;
+        throw new HostGuardrailError("disallowed_tool");
+      }
     }
   }
   const backend = Object.freeze<HostExecutionBackend>({
@@ -170,11 +196,20 @@ export function createMiniSkydiveAdapter(options: Readonly<{
     validate(action) { checkMiniSkydiveAction("batch_actions", { actions: [command(action)] }); },
     async screen(generation, signal, lease) {
       const { display } = current();
-      await run("screenshot", {}, () => currentExpected(generation), signal, lease);
-      // The existing Screen contract carries accessibility metadata, not image bytes. Use perform for JPEG.
-      return { generation, index: ++index, display: display.id, elements: [] };
+      const frame = await run("screenshot", {}, () => currentExpected(generation), signal, lease);
+      const image = "data" in frame
+        ? { mimeType: frame.mimeType, base64: frame.data, width: frame.width, height: frame.height }
+        : undefined;
+      return {
+        generation,
+        index: ++index,
+        display: display.id,
+        elements: [],
+        ...(image ? { image } : {}),
+        scale: display.scale,
+      };
     },
-    async input(action, generation, signal, lease) {
+    async input(action, generation, signal, lease, _authorization) {
       await run("batch_actions", { actions: [command(action)] }, () => currentExpected(generation), signal, lease);
       return { confirmed: true };
     },

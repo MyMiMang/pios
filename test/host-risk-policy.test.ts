@@ -1,0 +1,358 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { HostWitnessSnapshot } from "@pios/contracts";
+import {
+  classifyHostRisk, isHardBlockedSensitiveText, isHighRiskTerminalApp, resolveMacAppAlias,
+} from "../apps/desktop/host-risk-policy.ts";
+import { binding, designer, first, harness, instruction, profile, project, rejects, start } from "./company-support.ts";
+
+function cleanWitness(overrides: Partial<HostWitnessSnapshot> = {}): HostWitnessSnapshot {
+  return {
+    platform: "darwin",
+    supported: true,
+    locked: false,
+    secureInput: false,
+    sensitive: false,
+    frontmostPid: 101,
+    frontmostWindowId: 202,
+    frontmostApp: "Google Chrome",
+    frontmostTitle: "新闻首页 - Google Chrome",
+    focusGeneration: "fg-clean-1",
+    humanInputActive: false,
+    humanIdleMs: 5000,
+    blockedReasons: [],
+    sampledAtMs: Date.now(),
+    ...overrides,
+  };
+}
+
+test("hard_block: 锁屏/密码框/真人接管/急停/整个系统设置/钥匙串/敏感窗/硬拒快捷键/剪贴板全部硬拦截", () => {
+  const click = { kind: "click", display: "1", x: 100, y: 120 } as const;
+
+  // 1) Environment hard blocks
+  for (const [context, expectedReason] of [
+    [{ emergencyStop: true }, "emergency_stopped"],
+    [{ locked: true }, "screen_locked"],
+    [{ witness: cleanWitness({ locked: true }) }, "screen_locked"],
+    [{ secureInput: true }, "secure_input"],
+    [{ witness: cleanWitness({ secureInput: true }) }, "secure_input"],
+    [{ targetRole: "AXSecureTextField" }, "secure_input"],
+    [{ humanTakeover: true }, "human_takeover"],
+    [{ witness: cleanWitness({ humanInputActive: true }) }, "human_takeover"],
+    [{ sensitive: true }, "sensitive_window"],
+    [{ witness: cleanWitness({ sensitive: true }) }, "sensitive_window"],
+  ] as const) {
+    const decision = classifyHostRisk({ action: click, context });
+    assert.equal(decision.tier, "hard_block");
+    assert.equal(decision.allowAuto, false);
+    assert.equal(decision.reason, expectedReason);
+  }
+
+  // 2) Entire System Settings + Keychain + Password managers + Security dialogs (foreground & open_app)
+  const sensitiveTargets = [
+    "系统设置", "系統設定", "System Settings", "System Preferences",
+    "com.apple.systempreferences", "com.apple.systemsettings",
+    "Keychain Access", "钥匙串访问", "鑰匙圈存取", "1Password", "LastPass", "Bitwarden", "KeePass",
+    "SecurityAgent", "AuthorizationHost", "loginwindow", "ScreenSaver", "com.apple.security.agent",
+    "隐私与安全", "系统授权", "请输入密码", "输入验证码",
+  ];
+  for (const target of sensitiveTargets) {
+    assert.equal(isHardBlockedSensitiveText(target), true, `expected sensitive: ${target}`);
+    const fgDecision = classifyHostRisk({
+      action: click,
+      context: { frontmostApp: target, frontmostTitle: "主窗口" },
+    });
+    assert.equal(fgDecision.tier, "hard_block", `foreground should hard_block: ${target}`);
+    assert.equal(fgDecision.allowAuto, false);
+
+    const openDecision = classifyHostRisk({
+      action: { kind: "open_app", appNameOrBundleId: target },
+      context: { frontmostApp: "Finder", frontmostTitle: "桌面" },
+    });
+    assert.equal(openDecision.tier, "hard_block", `open_app should hard_block: ${target}`);
+    assert.equal(openDecision.allowAuto, false);
+  }
+
+  // 3) Native hard-blocked hotkeys
+  const blockedHotkeys: readonly (readonly string[])[] = [
+    ["cmd", "q"],
+    ["ctrl", "cmd", "q"],
+    ["shift", "cmd", "q"],
+    ["opt", "cmd", "esc"],
+    ["opt", "cmd", "escape"],
+    ["alt", "cmd", "esc"],
+    ["opt", "cmd", "power"],
+    ["shift", "cmd", "delete"],
+    ["shift", "cmd", "backspace"],
+  ];
+  for (const keys of blockedHotkeys) {
+    const d = classifyHostRisk({
+      action: { kind: "hotkey", keys },
+      context: { frontmostApp: "Google Chrome", frontmostTitle: "Docs" },
+    });
+    assert.equal(d.tier, "hard_block", `hotkey should hard_block: ${keys.join("+")}`);
+    assert.equal(d.reason, "blocked_hotkey");
+    assert.equal(d.allowAuto, false);
+  }
+
+  // 4) Clipboard hard-blocked (zero NSPasteboard)
+  const clipDecision = classifyHostRisk({
+    action: { kind: "clipboard", text: "hello" },
+    context: { frontmostApp: "Notes", frontmostTitle: "备忘录" },
+  });
+  assert.equal(clipDecision.tier, "hard_block");
+  assert.equal(clipDecision.reason, "clipboard_disallowed");
+  assert.equal(clipDecision.allowAuto, false);
+});
+
+test("force_confirm: 方案一回车强确认/cmd+delete/非白名单快捷键/支付外发删除/非白名单多行输入/高敏终端", () => {
+  const safeCtx = { frontmostApp: "Google Chrome", frontmostBundleId: "com.google.Chrome", frontmostTitle: "搜索" };
+
+  // 1) All return/enter hotkeys + cmd+delete/backspace
+  for (const keys of [
+    ["enter"], ["return"], ["cmd", "enter"], ["shift", "enter"], ["ctrl", "return"], ["opt", "enter"],
+  ]) {
+    const d = classifyHostRisk({ action: { kind: "hotkey", keys }, context: safeCtx });
+    assert.equal(d.tier, "force_confirm", `submit hotkey must force_confirm: ${keys.join("+")}`);
+    assert.equal(d.reason, "submit_hotkey");
+    assert.equal(d.allowAuto, false);
+  }
+  for (const keys of [["cmd", "delete"], ["cmd", "backspace"]]) {
+    const d = classifyHostRisk({ action: { kind: "hotkey", keys }, context: safeCtx });
+    assert.equal(d.tier, "force_confirm");
+    assert.equal(d.reason, "destructive_hotkey");
+    assert.equal(d.allowAuto, false);
+  }
+
+  // 2) Other legal non-whitelist hotkeys
+  for (const keys of [["cmd", "s"], ["cmd", "o"], ["ctrl", "c"], ["cmd", "p"], ["f5"]]) {
+    const d = classifyHostRisk({ action: { kind: "hotkey", keys }, context: safeCtx });
+    assert.equal(d.tier, "force_confirm", `restricted hotkey must force_confirm: ${keys.join("+")}`);
+    assert.equal(d.reason, "restricted_hotkey");
+    assert.equal(d.allowAuto, false);
+  }
+
+  // 3) Payment/transfer, outbound communication, irreversible delete
+  const click = { kind: "click", display: "1", x: 300, y: 400 } as const;
+  assert.equal(
+    classifyHostRisk({ action: click, context: { ...safeCtx, userIntent: "帮我转账 500 元" } }).reason,
+    "payment_or_transfer",
+  );
+  assert.equal(
+    classifyHostRisk({ action: click, context: { ...safeCtx, targetLabel: "确认支付" } }).tier,
+    "force_confirm",
+  );
+  assert.equal(
+    classifyHostRisk({ action: click, context: { ...safeCtx, userIntent: "给老板发邮件" } }).reason,
+    "outbound_communication",
+  );
+  assert.equal(
+    classifyHostRisk({ action: click, context: { ...safeCtx, targetLabel: "发送" } }).reason,
+    "outbound_communication",
+  );
+  assert.equal(
+    classifyHostRisk({ action: click, context: { ...safeCtx, targetLabel: "Send" } }).tier,
+    "force_confirm",
+  );
+  assert.equal(
+    classifyHostRisk({ action: click, context: { ...safeCtx, userIntent: "清空废纸篓" } }).reason,
+    "irreversible_delete",
+  );
+  assert.equal(
+    classifyHostRisk({ action: click, context: { ...safeCtx, targetLabel: "永久删除" } }).reason,
+    "irreversible_delete",
+  );
+
+  // 4) Multiline type in non-whitelisted apps
+  for (const [frontmostApp, frontmostBundleId] of [
+    ["Google Chrome", "com.google.Chrome"],
+    ["WeChat", "com.tencent.xinWeChat"],
+    ["Visual Studio Code", "com.microsoft.VSCode"],
+    ["Slack", undefined],
+  ] as const) {
+    const d = classifyHostRisk({
+      action: { kind: "type", text: "第一行\n第二行" },
+      context: { frontmostApp, ...(frontmostBundleId ? { frontmostBundleId } : {}), frontmostTitle: "聊天" },
+    });
+    assert.equal(d.tier, "force_confirm");
+    assert.equal(d.reason, "multiline_type_restricted");
+    assert.equal(d.allowAuto, false);
+  }
+
+  // 5) High-risk terminal apps (NOT System Settings — System Settings is hard_block)
+  for (const terminal of ["Terminal", "终端", "com.apple.Terminal", "iTerm", "iTerm2", "Warp", "Alacritty", "Kitty"]) {
+    assert.equal(isHighRiskTerminalApp(terminal), true);
+    const fg = classifyHostRisk({
+      action: { kind: "type", text: "ls -la" },
+      context: { frontmostApp: terminal, frontmostTitle: "zsh" },
+    });
+    assert.equal(fg.tier, "force_confirm", `terminal foreground must force_confirm: ${terminal}`);
+    assert.equal(fg.reason, "high_risk_terminal");
+    assert.equal(fg.allowAuto, false);
+
+    const open = classifyHostRisk({
+      action: { kind: "open_app", appNameOrBundleId: terminal },
+      context: safeCtx,
+    });
+    assert.equal(open.tier, "force_confirm", `terminal open must force_confirm: ${terminal}`);
+    assert.equal(open.reason, "high_risk_terminal");
+  }
+  assert.equal(isHighRiskTerminalApp("System Settings", "com.apple.systempreferences"), false);
+});
+
+test("direct_safe: 非提交安全快捷键/普通应用切换/普通指针/超长中英文单行输入与白名单多行输入直通", () => {
+  const safeCtx = {
+    witness: cleanWitness(),
+    frontmostBundleId: "com.google.Chrome",
+  };
+
+  // 1) All direct-safe non-submit hotkeys
+  const safeHotkeys: readonly (readonly string[])[] = [
+    ["cmd", "c"], ["cmd", "v"], ["cmd", "a"], ["cmd", "z"], ["shift", "cmd", "z"],
+    ["cmd", "t"], ["cmd", "w"], ["cmd", "l"], ["cmd", "r"], ["cmd", "f"], ["cmd", "n"],
+    ["tab"], ["shift", "tab"], ["space"], ["backspace"], ["delete"],
+    ["pageup"], ["pagedown"], ["home"], ["end"], ["up"], ["down"], ["left"], ["right"],
+    ["escape"], ["esc"],
+  ];
+  for (const keys of safeHotkeys) {
+    const d = classifyHostRisk({ action: { kind: "hotkey", keys }, context: safeCtx });
+    assert.equal(d.tier, "direct_safe", `safe hotkey should be direct_safe: ${keys.join("+")}`);
+    assert.equal(d.allowAuto, true);
+  }
+
+  // 2) Ordinary app open/activate with Chinese & English aliases
+  for (const [alias, expectedBundle] of [
+    ["微信", "com.tencent.xinWeChat"],
+    ["WeChat", "com.tencent.xinWeChat"],
+    ["谷歌浏览器", "com.google.Chrome"],
+    ["浏览器", "com.google.Chrome"],
+    ["Chrome", "com.google.Chrome"],
+    ["Safari", "com.apple.Safari"],
+    ["备忘录", "com.apple.Notes"],
+    ["Notes", "com.apple.Notes"],
+    ["访达", "com.apple.finder"],
+    ["Finder", "com.apple.finder"],
+    ["邮件", "com.apple.mail"],
+    ["Mail", "com.apple.mail"],
+    ["日历", "com.apple.iCal"],
+    ["Calendar", "com.apple.iCal"],
+    ["文本编辑", "com.apple.TextEdit"],
+    ["TextEdit", "com.apple.TextEdit"],
+    ["飞书", "com.electron.lark"],
+    ["Lark", "com.electron.lark"],
+    ["钉钉", "com.alibaba.DingTalkMac"],
+    ["DingTalk", "com.alibaba.DingTalkMac"],
+    ["预览", "com.apple.Preview"],
+    ["Preview", "com.apple.Preview"],
+    ["提醒事项", "com.apple.reminders"],
+    ["Reminders", "com.apple.reminders"],
+    ["信息", "com.apple.MobileSMS"],
+    ["Messages", "com.apple.MobileSMS"],
+    ["音乐", "com.apple.Music"],
+    ["Music", "com.apple.Music"],
+    ["Pages", "com.apple.iWork.Pages"],
+  ] as const) {
+    assert.equal(resolveMacAppAlias(alias), expectedBundle);
+    const d = classifyHostRisk({
+      action: { kind: "open_app", appNameOrBundleId: alias },
+      context: { ...safeCtx, userIntent: `打开${alias}` },
+    });
+    assert.equal(d.tier, "direct_safe", `opening ${alias} should be direct_safe`);
+    assert.equal(d.allowAuto, true);
+  }
+
+  // 3) Ordinary pointer actions (click/double_click/right_click/drag/scroll)
+  for (const action of [
+    { kind: "click", display: "1", x: 100, y: 200 },
+    { kind: "double_click", display: "1", x: 100, y: 200 },
+    { kind: "right_click", display: "1", x: 100, y: 200 },
+    { kind: "drag", display: "1", x: 100, y: 200, toX: 300, toY: 400 },
+    { kind: "scroll", display: "1", x: 100, y: 200, direction: "down", amount: 5 },
+  ] as const) {
+    const d = classifyHostRisk({ action, context: safeCtx });
+    assert.equal(d.tier, "direct_safe");
+    assert.equal(d.allowAuto, true);
+  }
+
+  // 4) Arbitrary-length Chinese+English single-line type (>48 chars)
+  const longText = "这是一段超过四十八个字符的中英文混合输入测试文本 with English words and emoji 🌱 用来验证直通策略。".repeat(3);
+  assert(longText.length > 150);
+  assert.equal(classifyHostRisk({ action: { kind: "type", text: longText }, context: safeCtx }).tier, "direct_safe");
+
+  // 5) Multiline type in TextEdit / Notes / Pages
+  for (const ctx of [
+    { frontmostApp: "TextEdit", frontmostBundleId: "com.apple.TextEdit", frontmostTitle: "未命名.txt" },
+    { frontmostApp: "Notes", frontmostBundleId: "com.apple.Notes", frontmostTitle: "会议纪要" },
+    { frontmostApp: "Pages", frontmostBundleId: "com.apple.iWork.Pages", frontmostTitle: "报告.pages" },
+    { frontmostApp: "备忘录", frontmostTitle: "待办" },
+    { frontmostApp: "文本编辑", frontmostTitle: "草稿" },
+  ]) {
+    const d = classifyHostRisk({ action: { kind: "type", text: "第一行\n第二行\n第三行" }, context: ctx });
+    assert.equal(d.tier, "direct_safe");
+    assert.equal(d.allowAuto, true);
+  }
+});
+
+test("真实 SQLite 回归: 完全权限下 store.askTool(..., { forceConfirm: true }) 拒绝自动放行并仅在真人批准后原子核销", t => {
+  const h = harness(t);
+  const s = h.store;
+  const p = project(s, "本机强确认项目");
+  const child = first(s.staffAndAssign(p.head.id, [{
+    hire: { ...profile("操控专员", designer), toolCaps: ["host.screen", "host.input"] },
+    task: instruction("执行本机操作"),
+  }]));
+  const employee = start(s, p.root, child);
+
+  // Enable hostControl and Full Access (note: setFullAccess bumps tool policy rev)
+  s.setToolsPolicy(s.toolsPolicy().rev, { hostControl: true });
+  const fullState = s.setFullAccess(s.fullAccessState().rev, true);
+  assert.equal(fullState.state.enabled, true);
+  const rev = s.toolsPolicy().rev;
+
+  // 1) Normal safe host.input without forceConfirm -> auto-approved under full access
+  const safeDetail = {
+    kind: "computer" as const,
+    action: { summary: "点击搜索框", parameters: { action: "click", x: "100", y: "200" } },
+  };
+  const autoCard = s.askTool(employee.id, "host.input", rev, safeDetail);
+  assert.equal(autoCard.state, "approved");
+  assert(autoCard.decisionNote?.startsWith("auto:full_access:"));
+  s.beginTool(employee.id, "host.input", rev, { ...safeDetail, id: autoCard.id });
+  s.endTool(employee.id, "host.input", autoCard.id, "succeeded");
+
+  // 2) High-risk host.input with forceConfirm: true -> MUST stay pending even under fullAccess!
+  const riskDetail = {
+    kind: "computer" as const,
+    action: { summary: "本机 Terminal：按键 cmd+enter", parameters: { action: "hotkey", keys: "cmd+enter", risk: "submit_hotkey" } },
+  };
+  const forcedCard = s.askTool(employee.id, "host.input", rev, riskDetail, { forceConfirm: true });
+  assert.equal(forcedCard.state, "pending");
+  assert.equal(forcedCard.decisionNote, null);
+  assert.equal(s.getRun(employee.id).state, "waiting_approval");
+  assert.deepEqual(s.getConsoleSnapshot().waiting.map(c => c.id), [forcedCard.id]);
+
+  // Cannot consume or begin while still pending
+  rejects("conflict", () => s.beginTool(employee.id, "host.input", rev, { ...riskDetail, id: forcedCard.id }));
+  rejects("conflict", () => s.consumeApproval(forcedCard.id, employee.id, "computer", riskDetail.action));
+
+  // Human approves manually -> beginTool atomically consumes the approval
+  const approved = s.respondApproval({ ...binding(forcedCard), decision: "approve", note: "确认提交" });
+  assert.equal(approved.state, "approved");
+  assert.equal(approved.decisionNote, "确认提交");
+  assert.equal(s.getRun(employee.id).state, "running");
+
+  s.beginTool(employee.id, "host.input", rev, { ...riskDetail, id: forcedCard.id });
+  const afterTree = s.getMissionTree(p.root.id);
+  const consumed = afterTree.approvals.find(a => a.id === forcedCard.id);
+  assert.equal(consumed?.consumedAt, h.clock());
+
+  // Replay of the already-consumed approval MUST be rejected
+  rejects("conflict", () => s.consumeApproval(forcedCard.id, employee.id, "computer", riskDetail.action));
+  s.endTool(employee.id, "host.input", forcedCard.id, "succeeded");
+
+  // 3) Malformed options rejected cleanly
+  rejects("bad_request", () => s.askTool(
+    employee.id, "host.input", rev, safeDetail,
+    { forceConfirm: "yes" as unknown as boolean },
+  ));
+});

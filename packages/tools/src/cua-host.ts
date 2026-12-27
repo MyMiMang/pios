@@ -144,6 +144,7 @@ export function createManagedHostControl(writer: Writer, enabled: () => boolean 
     screen(expected: string, signal: AbortSignal) {
       return use(signal, false, expected, async (_conn, view) => ({
         generation: view.focus.generation, display: "primary", index: ++index, elements: view.elements,
+        ...(view.image ? { image: view.image } : {}),
       }));
     },
     input(action: InputAction, expected: string, signal: AbortSignal) {

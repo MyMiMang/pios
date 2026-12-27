@@ -88,12 +88,19 @@ function confirmPolicy(rules: readonly string[], name: string, detail: Permissio
     if (detail.action.parameters.egress !== "offline") requireOutboundAllowed(rules);
   }
 }
-export function askTool(l: Ledger, runId: RunId, name: string, rev: number, details: Permission) {
+export type AskToolOptions = Readonly<{ forceConfirm?: boolean }>;
+export function askTool(l: Ledger, runId: RunId, name: string, rev: number, details: Permission,
+  options?: AskToolOptions) {
+  if (options !== undefined) {
+    shape(options, ["forceConfirm"]);
+    input(options.forceConfirm === undefined || typeof options.forceConfirm === "boolean");
+  }
   const actor = liveTool(l, runId, name, rev);
   idleLane(latest(l, runId));
   confirmPolicy(actor.root!.hardConstraints, name, details);
   const sandboxEgress = name === "sandbox.exec" && details.action.parameters.egress !== "offline";
-  const ticket = createApproval(l, { runId, ...details, expiresAt: now(l) + 300_000 }, { allowAuto: !sandboxEgress });
+  const allowAuto = !sandboxEgress && !options?.forceConfirm;
+  const ticket = createApproval(l, { runId, ...details, expiresAt: now(l) + 300_000 }, { allowAuto });
   audit(l, runId, name, ticket.id, "waiting");
   return ticket;
 }

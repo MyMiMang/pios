@@ -45,7 +45,7 @@ export const hostInputLease: HostInputLease = Object.freeze({
 export function isHostExecutionBackend(value: unknown): value is HostExecutionBackend {
   if (value === null || typeof value !== "object") return false;
   const b = value as Record<string, unknown>;
-  return ["cua", "miniskydive", "win32", "custom"].some(k => k === b.kind) &&
+  return ["native_macos", "miniskydive", "cua_driver", "cua", "win32", "custom"].some(k => k === b.kind) &&
     typeof b.id === "string" && !!b.id.trim() && typeof b.version === "string" && !!b.version.trim() &&
     Array.isArray(b.supportedPlatforms) && b.supportedPlatforms.every(p => typeof p === "string" &&
       (p === "unknown" || hostPlatform(p) !== "unknown")) &&
@@ -69,7 +69,7 @@ export function adaptCuaDriverToBackend(driver: CuaDriver): HostExecutionBackend
       const act = (grant: HostInputLeaseGrant) => runUnderHostInputLease(grant, () => driver.screen(generation, signal));
       return lease ? act(lease) : withHostInputLease("cua-driver", act);
     },
-    input(action, generation, signal, lease) {
+    input(action, generation, signal, lease, _authorization) {
       const act = (grant: HostInputLeaseGrant) => runUnderHostInputLease(grant, () => driver.input(action, generation, signal));
       return lease ? act(lease) : withHostInputLease("cua-driver", act);
     },

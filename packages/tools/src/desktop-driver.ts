@@ -145,6 +145,10 @@ export function createManagedDesktopEngine(lifecycle: DesktopLifecycle): Desktop
 
       function validate(action: InputAction) {
         guard(action.kind !== "clipboard", "clipboard_unsupported", "bad_request");
+        guard(action.kind !== "drag", "unsupported_action", "bad_request");
+        if (action.kind === "click" || action.kind === "double_click" || action.kind === "right_click" || action.kind === "scroll") {
+          guard(action.coordSpace !== "image", "unsupported_coord_space", "bad_request");
+        }
         guard(!lifecycle.guest.isTakenOver(), "desktop_taken_over", "conflict");
         guard(cached && inspect() === cached.focus, "desktop_changed", "conflict");
         checkFocus(cached.focus, action);
@@ -182,36 +186,61 @@ export function createManagedDesktopEngine(lifecycle: DesktopLifecycle): Desktop
             signal.throwIfAborted();
             const now = currentLive();
             let view = cached;
+            const isClickKind = action.kind === "click" || action.kind === "double_click" || action.kind === "right_click";
             if (!view || view.launch !== mine.launch || view.focus.generation !== expectedGeneration ||
-              (action.kind === "click" && view.captureUsed)) {
+              (isClickKind && view.captureUsed)) {
               view = await observe(signal, expectedGeneration);
             }
             checkFocus(view.focus, action);
             let tool: DesktopGuestTool;
             let params: DesktopGuestRecord;
-            if (action.kind === "click") {
-              const captureId = view.captureId;
-              view.captureUsed = true;
-              tool = "click";
-              params = {
-                scope: "desktop", x: action.x, y: action.y, button: "left", count: 1,
-                ...(captureId ? { capture_id: captureId } : {}),
-              };
-            } else if (action.kind === "type") {
-              tool = "type_text";
-              params = { scope: "desktop", text: action.text };
-            } else if (action.kind === "hotkey") {
-              const key = action.keys.at(-1);
-              guard(key, "invalid_keys", "bad_request");
-              const modifiers = action.keys.slice(0, -1).map(m => m === "cmd" ? "super" : m);
-              tool = "press_key";
-              params = { scope: "desktop", key, ...(modifiers.length ? { modifiers } : {}) };
-            } else {
-              guard(action.kind === "scroll", "clipboard_unsupported", "bad_request");
-              tool = "scroll";
-              params = {
-                scope: "desktop", direction: action.direction, amount: action.amount, x: action.x, y: action.y,
-              };
+            switch (action.kind) {
+              case "click":
+              case "double_click":
+              case "right_click": {
+                const captureId = view.captureId;
+                view.captureUsed = true;
+                tool = "click";
+                params = {
+                  scope: "desktop",
+                  x: action.x,
+                  y: action.y,
+                  button: action.kind === "right_click" ? "right" : "left",
+                  count: action.kind === "double_click" ? 2 : 1,
+                  ...(captureId ? { capture_id: captureId } : {}),
+                };
+                break;
+              }
+              case "type":
+                tool = "type_text";
+                params = { scope: "desktop", text: action.text };
+                break;
+              case "hotkey": {
+                const rawKey = action.keys.at(-1);
+                guard(rawKey, "invalid_keys", "bad_request");
+                const key = rawKey === "return" ? "enter" : rawKey === "esc" ? "escape" : rawKey;
+                const modifiers = action.keys.slice(0, -1).map(m => m === "cmd" ? "super" : m === "opt" ? "alt" : m);
+                tool = "press_key";
+                params = { scope: "desktop", key, ...(modifiers.length ? { modifiers } : {}) };
+                break;
+              }
+              case "scroll":
+                tool = "scroll";
+                params = {
+                  scope: "desktop", direction: action.direction, amount: action.amount, x: action.x, y: action.y,
+                };
+                break;
+              case "drag":
+                guard(false, "unsupported_action", "bad_request");
+                return { confirmed: true as const };
+              case "clipboard":
+                guard(false, "clipboard_unsupported", "bad_request");
+                return { confirmed: true as const };
+              default: {
+                const unused: never = action;
+                void unused;
+                throw new ToolError("bad_request", "unsupported_action");
+              }
             }
             const reply = await invoke(now.client, tool, params, signal, "desktop_unconfirmed");
             guard(!reply.error, "desktop_unconfirmed", "unavailable");
