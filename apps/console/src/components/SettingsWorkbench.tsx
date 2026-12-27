@@ -10,6 +10,7 @@ import type { PrivateScopeOption } from "../api/learning-format.ts";
 import type { JumpTarget } from "../api/permissions-format.ts";
 import type { ConsoleSettings, SettingsTab, ThemePref } from "../api/types.ts";
 import { searchSettingsIndex, type SettingsSearchEntry } from "../api/settings-search.ts";
+import { scrollToSettingsAnchor } from "../api/voice-control.ts";
 import { requestFullAccessFocus, subscribeFullAccessFocus } from "../state/full-access-focus.ts";
 import { subscribeProxySetup } from "../state/proxy-shortcut.ts";
 import type { CoordinationActions } from "../state/useCoordinationState.ts";
@@ -227,6 +228,13 @@ export function SettingsWorkbench({
     onSelectTab(hit.tab);
     setNavQuery("");
     if (hit.focusFullAccess) requestFullAccessFocus();
+    if (hit.anchorSelector) scrollToSettingsAnchor(hit.anchorSelector);
+  };
+
+  const handleOpenModelRoutes = () => {
+    setModelsSubTab("models");
+    onSelectTab("models");
+    scrollToSettingsAnchor("#settings-chat-routes-card");
   };
 
   const roleOptions = useMemo(
@@ -359,6 +367,7 @@ export function SettingsWorkbench({
               phase3={phase3}
               roleOptions={roleOptions}
               proxies={runtimeView?.proxies ?? []}
+              chatRoutes={coordination?.chatRoutes ?? null}
               allowedModels={company.allowedModels}
               frontModel={coordination?.chatRoutes?.effective.front ?? executive.profile.modelRoute}
               themePref={themePref}
@@ -366,6 +375,7 @@ export function SettingsWorkbench({
               onToggleToolSwitch={onToggleToolSwitch}
               onNavigateTools={handleNavigateTools}
               onOpenExtChannels={() => { setModelsSubTab("channels"); onSelectTab("models"); }}
+              onOpenModelRoutes={handleOpenModelRoutes}
             />
           )}
 

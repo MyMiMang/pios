@@ -110,16 +110,9 @@ export function useContinuousVoiceMode({
 
   useEffect(() => {
     if (typeof window === "undefined" || typeof document === "undefined") return;
-    const onBlur = () => {
-      setPageInactive(true);
-      if (engineRef.current?.getState().active) engineRef.current.stop("blur");
-    };
+    const onBlur = () => setPageInactive(true);
     const onFocus = () => setPageInactive(isDocInactive());
-    const onVisibility = () => {
-      const inactive = isDocInactive();
-      setPageInactive(inactive);
-      if (inactive && engineRef.current?.getState().active) engineRef.current.stop("blur");
-    };
+    const onVisibility = () => setPageInactive(isDocInactive());
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.isComposing || e.keyCode === 229) return;
       if (!engineRef.current?.getState().active) return;

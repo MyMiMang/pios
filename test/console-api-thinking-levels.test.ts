@@ -5,7 +5,7 @@ import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { createServer, type ViteDevServer } from "vite";
 import type {
-  ApiChannelKind, ChannelDefinition, ChatLane, ChatRouteSettings, ChatRoutesView,
+  ApiChannelKind, ChannelDefinition, ChatRouteSettings, ChatRouteSlot, ChatRoutesView,
   DiscoveredModel, ModelDefinition, ModelPick, RuntimeView,
 } from "@pios/contracts";
 import {
@@ -21,13 +21,13 @@ interface ApiThinkingHarness {
   readonly renderEditor: (channel: ChannelDefinition, runtimeView: RuntimeView) => string;
   readonly renderChatRoutes: (channels: readonly ChannelOption[], mainModel: ModelPick, routes: ChatRoutesView | null) => string;
   readonly resolveChatRouteSelection: (params: {
-    readonly lane: ChatLane;
+    readonly lane: ChatRouteSlot;
     readonly pick: ModelPick;
     readonly routes: ChatRoutesView | null;
     readonly busy: boolean;
     readonly onSelectFrontModel?: ((next: ModelPick) => void) | undefined;
-    readonly onSave: (next: Partial<Pick<ChatRouteSettings, "front" | "brain">>) => Promise<boolean>;
-  }) => "front" | "brain" | "noop";
+    readonly onSave: (next: Partial<Pick<ChatRouteSettings, ChatRouteSlot>>) => Promise<boolean>;
+  }) => ChatRouteSlot | "noop";
 }
 
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
@@ -234,6 +234,7 @@ test("sanitizeModelPick preserves null default on API models, falls back safely 
         defaultThinking: null,
         allowDefaultThinking: true,
         supportsFast: true,
+        supportsImageInput: true,
       }],
     },
     {
@@ -250,6 +251,7 @@ test("sanitizeModelPick preserves null default on API models, falls back safely 
         defaultThinking: "medium",
         allowDefaultThinking: false,
         supportsFast: false,
+        supportsImageInput: true,
       }],
     },
   ];
@@ -356,33 +358,43 @@ test("ApiChannelEditor renders protocol-appropriate thinking controls without na
   checkKind("gemini", "https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent", ["minimal", "low", "medium", "high"]);
 });
 
-test("SettingsChatRoutesCard renders strictly 2 lanes and routes front picks through unified front callback", () => {
+test("SettingsChatRoutesCard renders unified 4 slots (front/brain/voiceFast/voiceSlow) and routes selections cleanly", () => {
   const channels: readonly ChannelOption[] = [{
     id: "relay", name: "中转站", note: "", kind: "openai-compatible",
     models: [
-      { id: "fast-m", name: "Fast M", shortName: "Fast M", desc: "", thinkingLevels: ["low", "high"], defaultThinking: null, allowDefaultThinking: true, supportsFast: false },
-      { id: "brain-m", name: "Brain M", shortName: "Brain M", desc: "", thinkingLevels: ["low", "high"], defaultThinking: null, allowDefaultThinking: true, supportsFast: false },
+      { id: "fast-m", name: "Fast M", shortName: "Fast M", desc: "", thinkingLevels: ["low", "high"], defaultThinking: null, allowDefaultThinking: true, supportsFast: false, supportsImageInput: true },
+      { id: "brain-m", name: "Brain M", shortName: "Brain M", desc: "", thinkingLevels: ["low", "high"], defaultThinking: null, allowDefaultThinking: true, supportsFast: false, supportsImageInput: true },
     ],
   }];
   const mainPick: ModelPick = { provider: "relay", model: "fast-m", thinking: null, fast: false };
   const brainPick: ModelPick = { provider: "relay", model: "brain-m", thinking: "high", fast: false };
 
-  const customBrainHtml = api.renderChatRoutes(channels, mainPick, {
-    rev: 4, front: null, brain: brainPick, effective: { front: mainPick, brain: brainPick },
+  const customRoutesHtml = api.renderChatRoutes(channels, mainPick, {
+    rev: 4, front: null, brain: brainPick, voiceFast: mainPick, voiceSlow: brainPick,
+    effective: { front: mainPick, brain: brainPick, voiceFast: mainPick, voiceSlow: brainPick },
   });
-  const rowMatches = customBrainHtml.match(/data-chat-route-row="[a-z]+"/g) ?? [];
-  assert.deepEqual(rowMatches, ['data-chat-route-row="front"', 'data-chat-route-row="brain"']);
-  assert.match(customBrainHtml, /对话模型与智能分流/);
-  assert.match(customBrainHtml, /日常主力/);
-  assert.match(customBrainHtml, /独立强模型/);
-  assert.match(customBrainHtml, /data-route-reset="brain"/);
-  assert.match(customBrainHtml, /同前台/);
-  assert.doesNotMatch(customBrainHtml, /data-route-reset="front"/);
-  assert.doesNotMatch(customBrainHtml, /派司主模型/);
+  const rowMatches = customRoutesHtml.match(/data-chat-route-row="[A-Za-z]+"/g) ?? [];
+  assert.deepEqual(rowMatches, [
+    'data-chat-route-row="front"',
+    'data-chat-route-row="brain"',
+    'data-chat-route-row="voiceFast"',
+    'data-chat-route-row="voiceSlow"',
+  ]);
+  assert.match(customRoutesHtml, /对话模型与智能分流/);
+  assert.match(customRoutesHtml, /电脑操控快模型（视觉执行）/);
+  assert.match(customRoutesHtml, /电脑操控慢模型（复核与规划）/);
+  assert.match(customRoutesHtml, /日常主力/);
+  assert.match(customRoutesHtml, /独立强模型/);
+  assert.match(customRoutesHtml, /data-route-reset="brain"/);
+  assert.match(customRoutesHtml, /同前台/);
+  assert.match(customRoutesHtml, /data-route-reset="voiceFast"[^>]*>恢复自动选择/);
+  assert.match(customRoutesHtml, /data-route-reset="voiceSlow"[^>]*>恢复同快模型/);
+  assert.doesNotMatch(customRoutesHtml, /data-route-reset="front"/);
+  assert.doesNotMatch(customRoutesHtml, /派司主模型/);
 
   // Front selection invokes unified callback and never writes split front route directly
   const frontCalls: ModelPick[] = [];
-  const saveCalls: Partial<Pick<ChatRouteSettings, "front" | "brain">>[] = [];
+  const saveCalls: Partial<Pick<ChatRouteSettings, ChatRouteSlot>>[] = [];
   const resFront = api.resolveChatRouteSelection({
     lane: "front",
     pick: brainPick,
@@ -395,20 +407,32 @@ test("SettingsChatRoutesCard renders strictly 2 lanes and routes front picks thr
   assert.deepEqual(frontCalls, [brainPick]);
   assert.equal(saveCalls.length, 0);
 
-  // Brain selection blocks while routes=null, then saves only { brain } when loaded
+  // Brain & voice slots block while routes=null, then save only their own slot when loaded
   assert.equal(api.resolveChatRouteSelection({
     lane: "brain", pick: brainPick, routes: null, busy: false,
     onSelectFrontModel: p => frontCalls.push(p),
     onSave: async patch => { saveCalls.push(patch); return true; },
   }), "noop");
+  const loadedRoutes: ChatRoutesView = {
+    rev: 4, front: null, brain: null, voiceFast: null, voiceSlow: null,
+    effective: { front: mainPick, brain: mainPick, voiceFast: null, voiceSlow: null },
+  };
   assert.equal(api.resolveChatRouteSelection({
-    lane: "brain", pick: brainPick,
-    routes: { rev: 4, front: null, brain: null, effective: { front: mainPick, brain: mainPick } },
-    busy: false,
+    lane: "brain", pick: brainPick, routes: loadedRoutes, busy: false,
     onSelectFrontModel: p => frontCalls.push(p),
     onSave: async patch => { saveCalls.push(patch); return true; },
   }), "brain");
-  assert.deepEqual(saveCalls, [{ brain: brainPick }]);
+  assert.equal(api.resolveChatRouteSelection({
+    lane: "voiceFast", pick: mainPick, routes: loadedRoutes, busy: false,
+    onSelectFrontModel: p => frontCalls.push(p),
+    onSave: async patch => { saveCalls.push(patch); return true; },
+  }), "voiceFast");
+  assert.equal(api.resolveChatRouteSelection({
+    lane: "voiceSlow", pick: brainPick, routes: loadedRoutes, busy: false,
+    onSelectFrontModel: p => frontCalls.push(p),
+    onSave: async patch => { saveCalls.push(patch); return true; },
+  }), "voiceSlow");
+  assert.deepEqual(saveCalls, [{ brain: brainPick }, { voiceFast: mainPick }, { voiceSlow: brainPick }]);
 
   // App.tsx wires unified handleSelectFrontModel & clears legacy front override
   const appSrc = readFileSync(join(consoleRoot, "src/App.tsx"), "utf8");

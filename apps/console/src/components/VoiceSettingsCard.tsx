@@ -1,19 +1,21 @@
 import { useContext, useEffect, useState } from "react";
 import type {
-  ModelRef, ProxyProfile, VoiceLocalLocale, VoiceModeSend, VoiceSttMode, VoiceTtsMode,
+  ChatRoutesView, ModelPick, ModelRef, ProxyProfile, VoiceLocalLocale, VoiceModeSend,
+  VoiceSttMode, VoiceTtsMode,
 } from "@pios/contracts";
 import { channelName } from "../api/catalog.ts";
 import type { Phase3Actions } from "../state/usePhase3Actions.ts";
 import { useVoiceModePrefs } from "../state/voice-mode-prefs.ts";
 import { ChannelDirectory } from "./ChannelDirectory.ts";
 import { CustomProxyPicker } from "./CustomProxyPicker.tsx";
-import { VoiceControlModelPicker } from "./VoiceControlModelPicker.tsx";
 
 interface VoiceSettingsCardProps {
   readonly phase3: Phase3Actions;
   readonly proxies: readonly ProxyProfile[];
+  readonly chatRoutes?: ChatRoutesView | null | undefined;
   readonly allowedModels?: readonly ModelRef[] | undefined;
   readonly frontModel?: ModelRef | null | undefined;
+  readonly onOpenModelRoutes?: (() => void) | undefined;
 }
 
 const PREVIEW_TEXT = "你好，我是派司，语音朗读已经准备好了。";
@@ -21,8 +23,8 @@ const PREVIEW_TEXT = "你好，我是派司，语音朗读已经准备好了。"
 export function VoiceSettingsCard({
   phase3,
   proxies,
-  allowedModels = [],
-  frontModel = null,
+  chatRoutes = null,
+  onOpenModelRoutes,
 }: VoiceSettingsCardProps) {
   const directory = useContext(ChannelDirectory);
   const { voiceConfig, refreshVoiceConfig } = phase3;
@@ -59,22 +61,36 @@ export function VoiceSettingsCard({
   const enabled = voiceConfig?.enabled === true;
   const ttsMode: VoiceTtsMode = voiceConfig?.ttsMode ?? "macos_say";
   const canPreview = isPreviewSpeaking || (enabled && ttsMode !== "off" && !busy);
-  const controlModel: ModelRef | null = voiceConfig?.controlModel ?? null;
   const controlStatus = voiceConfig?.controlModelStatus ?? null;
-  const effectiveFrontModel: ModelRef | null = frontModel ?? (controlStatus?.source === "front" ? controlStatus.effective : null);
-  const controlUnusable = controlStatus?.usable === false;
-
-  const handleSelectControlModel = (next: ModelRef | null) => {
-    if (!voiceConfig || busy) return;
-    const unchanged = next === null
-      ? controlModel === null
-      : (controlModel !== null && controlModel.provider === next.provider && controlModel.model === next.model);
-    if (unchanged) return;
-    const toastText = next
-      ? `语音操控模型已切换为「${channelName(directory, next.provider)} · ${next.model}」`
-      : "语音操控模型已恢复为「跟随前台对话模型」";
-    void phase3.saveVoiceConfig({ controlModel: next }, toastText);
-  };
+  const effectiveFast: ModelPick | null = controlStatus?.effectiveFast
+    ?? chatRoutes?.effective.voiceFast
+    ?? chatRoutes?.voiceFast
+    ?? (controlStatus?.effective ? { ...controlStatus.effective, thinking: null, fast: false } : null);
+  const effectiveSlow: ModelPick | null = controlStatus?.effectiveSlow
+    ?? chatRoutes?.effective.voiceSlow
+    ?? chatRoutes?.voiceSlow
+    ?? effectiveFast;
+  const routeAssigned = Boolean(chatRoutes?.voiceFast || chatRoutes?.voiceSlow);
+  const sourceKind = controlStatus?.source
+    ?? (routeAssigned ? "chat_routes" : effectiveFast ? "auto" : "auto");
+  const sourceMeta = sourceKind === "chat_routes" || routeAssigned
+    ? { label: "已指定", cls: "tag tag-accent" }
+    : sourceKind === "override"
+      ? { label: "兼容旧配置", cls: "tag" }
+      : sourceKind === "front"
+        ? { label: "跟随前台", cls: "tag" }
+        : { label: "自动择优", cls: "tag tag-ok" };
+  const formatRef = (ref: ModelRef) => `${channelName(directory, ref.provider)} · ${ref.model}`;
+  const sameFastSlow = Boolean(
+    effectiveFast && effectiveSlow
+    && effectiveFast.provider === effectiveSlow.provider
+    && effectiveFast.model === effectiveSlow.model,
+  );
+  const modelSummaryText = effectiveFast
+    ? (sameFastSlow || !effectiveSlow
+      ? `快/慢共用：${formatRef(effectiveFast)}（单视觉兼任）`
+      : `快模型：${formatRef(effectiveFast)} ｜ 慢模型：${formatRef(effectiveSlow)}`)
+    : "暂未选定可用的看图模型，请前往「模型与连接」启用或指定支持看图的模型。";
 
   const handleToggleEnabled = () => {
     if (!voiceConfig || busy) return;
@@ -253,51 +269,42 @@ export function VoiceSettingsCard({
         </div>
       </div>
 
-      <div className="set-row" data-voice-control-model-row="true">
+      <div className="set-row" data-voice-control-model-row="true" data-voice-control-model-summary="true">
         <div>
-          <div className="set-row-name">语音操控模型</div>
-          <div className="set-row-desc">
-            专用于语音操控的快/慢回路（快通道关思考，慢通道复核）；默认跟随前台对话模型，不影响普通对话。
+          <div className="vc-summary-title-row">
+            <span className="set-row-name">电脑操控模型</span>
+            <span className={sourceMeta.cls} data-voice-model-source={sourceKind}>{sourceMeta.label}</span>
+            {controlStatus && (
+              <span
+                className={`tag ${controlStatus.usable ? "tag-ok" : "tag-warn"}`}
+                data-voice-model-ready={controlStatus.usable ? "true" : "false"}
+              >
+                {controlStatus.usable ? "已就绪" : "待配置"}
+              </span>
+            )}
           </div>
+          <div className="set-row-desc" data-voice-model-summary-text="true">
+            {modelSummaryText}
+          </div>
+          {controlStatus?.usable === false && controlStatus.message && (
+            <div className="set-row-desc vc-model-summary-hint" role="status" data-voice-model-summary-hint="true">
+              {controlStatus.message}
+            </div>
+          )}
         </div>
         <div className="p3-voice-controls">
-          <VoiceControlModelPicker
-            id="voice-control-model-picker"
-            models={allowedModels}
-            value={controlModel}
-            frontModel={effectiveFrontModel}
-            disabled={!voiceConfig || busy}
-            onChange={handleSelectControlModel}
-          />
+          <button
+            type="button"
+            id="btn-voice-goto-model-routes"
+            className="btn btn-sm btn-soft"
+            data-voice-goto-model-routes="true"
+            disabled={!onOpenModelRoutes}
+            onClick={() => onOpenModelRoutes?.()}
+          >
+            前往模型与连接配置
+          </button>
         </div>
       </div>
-
-      {controlUnusable && controlModel !== null && (
-        <div className="release-warn-box" role="alert" data-voice-control-model-warning="true">
-          <div>
-            {controlStatus?.message?.trim()
-              || "当前所选语音操控模型暂不可用于快慢回路，请更换其他模型或恢复「跟随前台对话模型」。"}
-          </div>
-          <div className="vc-model-warn-actions">
-            <button
-              type="button"
-              id="btn-voice-control-model-reset"
-              className="btn btn-sm btn-soft"
-              disabled={!voiceConfig || busy}
-              onClick={() => handleSelectControlModel(null)}
-            >
-              恢复跟随前台对话模型
-            </button>
-          </div>
-        </div>
-      )}
-
-      {controlUnusable && controlModel === null && (
-        <div className="set-row-desc vc-model-front-hint" role="status" data-voice-control-model-front-hint="true">
-          {controlStatus?.message?.trim()
-            || "当前前台对话模型暂不支持语音操控的快慢回路，建议在上方单独选择一个兼容模型。"}
-        </div>
-      )}
 
       <details className="fold-steps" data-voice-advanced="true">
         <summary>语音接口高级配置</summary>

@@ -272,33 +272,16 @@
   50% { opacity: 0.42; transform: scale(0.86); }
 }
 
-.vc-model-picker {
-  min-width: min(240px, 100%);
-  max-width: 100%;
+.vc-summary-title-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
 }
 
-.vc-model-picker .proxy-picker-menu {
-  left: auto;
-  right: 0;
-}
-
-.vc-model-warn-actions {
-  margin-top: 8px;
-}
-
-.vc-model-front-hint {
-  margin-top: 6px;
-}
-
-@media (max-width: 700px) {
-  .vc-model-picker {
-    width: 100%;
-  }
-
-  .vc-model-picker .proxy-picker-menu {
-    left: 0;
-    right: 0;
-  }
+.vc-model-summary-hint {
+  margin-top: 4px;
+  color: var(--warn);
 }
 
 @media (max-width: 480px) {

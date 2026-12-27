@@ -166,7 +166,7 @@ export function createContinuousVoiceEngine(deps: ContinuousVoiceEngineDeps): Co
       micError: opts.micError ?? null,
       canSwitchToCloud: opts.canSwitchToCloud ?? false,
     });
-    if (!showError && why === "blur") deps.onShowToast("窗口失焦或话题已切换，连续语音操控已自动停止并释放麦克风");
+    if (!showError && why === "blur") deps.onShowToast("话题已切换，连续语音操控已自动停止并释放麦克风");
   };
 
   const currentGate = () => {
@@ -392,15 +392,20 @@ export function createContinuousVoiceEngine(deps: ContinuousVoiceEngineDeps): Co
         enterTerminal({ phase: "error", reason: "stream_lost", extraDetail: "voice_mode_transport_missing" });
         return false;
       }
-      if (env.pageInactive) { deps.onShowToast("请先回到 PiOS 窗口再开启连续语音操控"); return false; }
-
       const stt: VoiceModeStt = env.voiceConfig.sttMode === "local_streaming" ? "local_streaming" : "openai_compat";
       const locale: VoiceLocalLocale = env.voiceConfig.localLocale === "en-US" ? "en-US" : "zh-CN";
       const gen = (localGen += 1);
       const sGen = (streamGen += 1);
       submittedUtterances = new Set();
       pendingSpeakUtteranceId = null;
-      emit({ ...INITIAL_CONTINUOUS_VOICE_STATE, phase: "arming", active: true, stt, segmentId: env.currentSegmentId });
+      emit({
+        ...INITIAL_CONTINUOUS_VOICE_STATE,
+        phase: "arming",
+        active: true,
+        stt,
+        segmentId: env.currentSegmentId,
+        backgrounded: env.pageInactive,
+      });
 
       let started: { readonly modeId: string; readonly generation: number; readonly bootId: string; readonly leaseMs: number };
       try {
@@ -417,7 +422,7 @@ export function createContinuousVoiceEngine(deps: ContinuousVoiceEngineDeps): Co
       }
 
       const scope: VoiceModeScope = { modeId: started.modeId, generation: started.generation };
-      if (disposed || gen !== localGen || deps.getEnv().currentSegmentId !== env.currentSegmentId || deps.getEnv().pageInactive) {
+      if (disposed || gen !== localGen || deps.getEnv().currentSegmentId !== env.currentSegmentId) {
         sendStopToHost(scope, "blur", false);
         return false;
       }
@@ -568,9 +573,12 @@ export function createContinuousVoiceEngine(deps: ContinuousVoiceEngineDeps): Co
     syncEnv() {
       if (disposed || !state.active) return;
       const env = deps.getEnv();
-      if ((state.segmentId !== null && env.currentSegmentId !== state.segmentId) || env.pageInactive) {
+      if (state.segmentId !== null && env.currentSegmentId !== state.segmentId) {
         stopInternal("blur");
         return;
+      }
+      if (Boolean(state.backgrounded) !== env.pageInactive) {
+        patch({ backgrounded: env.pageInactive });
       }
       if (pendingSpeakUtteranceId && state.phase === "listening") maybeSpeakReply(localGen, pendingSpeakUtteranceId);
     },

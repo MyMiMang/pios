@@ -17,7 +17,7 @@ export interface ModelOption {
   readonly defaultThinking: string | null;
   readonly allowDefaultThinking?: boolean;
   readonly supportsFast: boolean;
-  readonly supportsImageInput?: boolean;
+  readonly supportsImageInput: boolean;
 }
 
 export interface ChannelOption {
@@ -216,6 +216,7 @@ export const CHANNEL_CATALOG: readonly ChannelOption[] = [
         thinkingLevels: ["低", "中", "高", "极高"],
         defaultThinking: "高",
         supportsFast: true,
+        supportsImageInput: true,
       },
       {
         id: "gpt-5-4",
@@ -225,6 +226,7 @@ export const CHANNEL_CATALOG: readonly ChannelOption[] = [
         thinkingLevels: ["低", "中", "高", "极高"],
         defaultThinking: "高",
         supportsFast: true,
+        supportsImageInput: true,
       },
       {
         id: "gemini-2-5-pro",
@@ -234,6 +236,7 @@ export const CHANNEL_CATALOG: readonly ChannelOption[] = [
         thinkingLevels: ["低", "中", "高"],
         defaultThinking: "中",
         supportsFast: false,
+        supportsImageInput: true,
       },
     ],
   },
@@ -250,6 +253,7 @@ export const CHANNEL_CATALOG: readonly ChannelOption[] = [
         thinkingLevels: ["低", "中", "高", "极高"],
         defaultThinking: "极高",
         supportsFast: true,
+        supportsImageInput: true,
       },
       {
         id: "claude-sonnet-4-6",
@@ -259,6 +263,7 @@ export const CHANNEL_CATALOG: readonly ChannelOption[] = [
         thinkingLevels: ["低", "中", "高"],
         defaultThinking: "高",
         supportsFast: false,
+        supportsImageInput: true,
       },
     ],
   },
@@ -275,6 +280,7 @@ export const CHANNEL_CATALOG: readonly ChannelOption[] = [
         thinkingLevels: ["中", "高", "极高", "深度"],
         defaultThinking: "高",
         supportsFast: true,
+        supportsImageInput: true,
       },
     ],
   },
@@ -291,6 +297,7 @@ export const CHANNEL_CATALOG: readonly ChannelOption[] = [
         thinkingLevels: ["低", "中", "高"],
         defaultThinking: "高",
         supportsFast: false,
+        supportsImageInput: true,
       },
     ],
   },
@@ -307,6 +314,7 @@ export const CHANNEL_CATALOG: readonly ChannelOption[] = [
         thinkingLevels: ["中", "高"],
         defaultThinking: "高",
         supportsFast: false,
+        supportsImageInput: false,
       },
     ],
   },
@@ -343,7 +351,7 @@ export function deriveExecutiveModelCatalog(
           defaultThinking: cli ? (explicit[0] ?? null) : null,
           allowDefaultThinking: !cli,
           supportsFast: m.capabilities.supportsFast,
-          supportsImageInput: m.capabilities.supportsImageInput,
+          supportsImageInput: Boolean(m.capabilities.supportsImageInput),
         };
       });
     if (matched.length > 0) {
@@ -377,6 +385,7 @@ export function findCatalogModel(
     thinkingLevels: [],
     defaultThinking: null,
     supportsFast: false,
+    supportsImageInput: false,
   };
   return {
     channel: channel ?? { id: provider, name: provider, note: "当前渠道", models: [fallback] },

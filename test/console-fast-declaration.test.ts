@@ -448,8 +448,8 @@ test("A1/A3/A4: ModelPickerPopover enables declared fast models and explains dis
       note: "",
       kind: "openai-compatible",
       models: [
-        { id: "gpt-5.4", name: "GPT-5.4", shortName: "GPT-5.4", desc: "", thinkingLevels: ["low", "high"], defaultThinking: null, allowDefaultThinking: true, supportsFast: true },
-        { id: "deepseek-r1", name: "DeepSeek R1", shortName: "DeepSeek R1", desc: "", thinkingLevels: ["low", "high"], defaultThinking: null, allowDefaultThinking: true, supportsFast: false },
+        { id: "gpt-5.4", name: "GPT-5.4", shortName: "GPT-5.4", desc: "", thinkingLevels: ["low", "high"], defaultThinking: null, allowDefaultThinking: true, supportsFast: true, supportsImageInput: true },
+        { id: "deepseek-r1", name: "DeepSeek R1", shortName: "DeepSeek R1", desc: "", thinkingLevels: ["low", "high"], defaultThinking: null, allowDefaultThinking: true, supportsFast: false, supportsImageInput: false },
       ],
     },
     {
@@ -458,7 +458,7 @@ test("A1/A3/A4: ModelPickerPopover enables declared fast models and explains dis
       note: "",
       kind: "codex",
       models: [
-        { id: "gpt-5.3-codex", name: "gpt-5.3-codex", shortName: "gpt-5.3-codex", desc: "", thinkingLevels: ["low", "high"], defaultThinking: "high", allowDefaultThinking: false, supportsFast: false },
+        { id: "gpt-5.3-codex", name: "gpt-5.3-codex", shortName: "gpt-5.3-codex", desc: "", thinkingLevels: ["low", "high"], defaultThinking: "high", allowDefaultThinking: false, supportsFast: false, supportsImageInput: true },
       ],
     },
     {
@@ -467,7 +467,7 @@ test("A1/A3/A4: ModelPickerPopover enables declared fast models and explains dis
       note: "",
       kind: "anthropic",
       models: [
-        { id: "claude-4", name: "Claude 4", shortName: "Claude 4", desc: "", thinkingLevels: ["low", "high"], defaultThinking: null, allowDefaultThinking: true, supportsFast: false },
+        { id: "claude-4", name: "Claude 4", shortName: "Claude 4", desc: "", thinkingLevels: ["low", "high"], defaultThinking: null, allowDefaultThinking: true, supportsFast: false, supportsImageInput: true },
       ],
     },
   ];

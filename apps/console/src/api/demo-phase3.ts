@@ -1,12 +1,13 @@
 import type {
   AssistantVaultEntryInput, AssistantVaultEntryView, EvidenceId, EvolutionEffectView, ExtChannelInput,
-  ExtChannelSendResult, ExtChannelView, Id, MemoryId, MessageId, ModelRef, ProactiveCreateInput,
+  ExtChannelSendResult, ExtChannelView, Id, MemoryId, MessageId, ModelPick, ModelRef, ProactiveCreateInput,
   ProactiveDeliveryView, ProactiveItemView, ProactiveListFilter, ProactivePolicyPatch,
   ProactivePolicyView, ProactiveRescheduleInput, ProposalId, ProposalView, RoutineInput,
   RoutineSchedule, RoutineView, VersionId, VoiceConfigPatch, VoiceConfigView,
-  VoiceControlModelStatus, VoiceSpeakResult, VoiceTranscribeResult,
+  VoiceControlModelIssue, VoiceControlModelStatus, VoiceModelCandidateDiagnosis,
+  VoiceSpeakResult, VoiceTranscribeResult,
 } from "@pios/contracts";
-import { isCliChannelKind } from "./catalog.ts";
+import { getDemoVoiceRoutes } from "./coordination-demo.ts";
 import { ConsoleApiError } from "./ipc-errors.ts";
 import type { Phase3Transport } from "./phase3-types.ts";
 import type { ConsoleProjection } from "./types.ts";
@@ -114,41 +115,43 @@ export function createDemoPhase3(deps: {
   let reflectedOnce = false;
 
   function evaluateDemoControlModelStatus(controlModel: ModelRef | null): VoiceControlModelStatus {
-    const state = deps.get();
-    const frontRoute = state.snapshot.executive.profile.modelRoute;
-    const target: ModelRef = controlModel ?? { provider: frontRoute.provider, model: frontRoute.model };
-    const source: "front" | "override" = controlModel ? "override" : "front";
-    const fail = (issue: NonNullable<VoiceControlModelStatus["issue"]>, prefix: string): VoiceControlModelStatus => ({
-      usable: false, source, effective: null, issue,
-      message: `${prefix}请前往「设置 → 常规 → 语音」更换模型，或切回「跟随前台对话模型」。`,
+    const state = deps.get(), routes = getDemoVoiceRoutes(state.snapshot.company.id);
+    const candidates: VoiceModelCandidateDiagnosis[] = state.snapshot.company.allowedModels.map(ref => {
+      const ch = state.runtimeView?.channels.find(c => c.id === ref.provider);
+      const accs = state.runtimeView?.accounts.filter(a => a.channel === ref.provider) ?? [];
+      const m = ch?.models.find(x => x.id === ref.model);
+      const supportsImageInput = m ? Boolean(m.capabilities.supportsImageInput) : true;
+      const levels = m?.capabilities.exactThinkingLevels ?? [];
+      const effectiveFastThinking = levels.includes("off") ? "off" : (levels.includes("minimal") ? "minimal" : (levels.includes("low") ? "low" : null));
+      const effectiveSlowThinking = levels.includes("medium") ? "medium" : (levels.includes("high") ? "high" : (levels[0] ?? null));
+      const prob: readonly [VoiceControlModelIssue, string] | null =
+        (state.runtimeView && !ch) || (accs.length > 0 && !accs.some(a => a.configured && a.active)) ? ["channel_unavailable", "渠道或账号暂未就绪"]
+        : m && !m.capabilities.supportsStreaming ? ["no_streaming", "不支持流式输出"]
+        : m && !m.capabilities.supportsAbort ? ["no_abort", "不支持中途打断"]
+        : !supportsImageInput ? ["no_image_input", "仅文本，不可用于看图操控"] : null;
+      const ok = prob === null;
+      return { provider: ref.provider, model: ref.model, supportsImageInput, ready: ok, canUseAsVoiceFast: ok, canUseAsVoiceSlow: ok, effectiveFastThinking, effectiveSlowThinking, issue: prob?.[0] ?? null, reason: prob?.[1] ?? null };
     });
-    if (controlModel && !state.snapshot.company.allowedModels.some(
-      m => m.provider === controlModel.provider && m.model === controlModel.model,
-    )) {
-      return fail("not_in_allowed_models", "所选模型已不在当前可用模型列表中。");
-    }
-    const channel = state.runtimeView?.channels.find(c => c.id === target.provider);
-    if (state.runtimeView && !channel) {
-      return fail("channel_unavailable", "语音操控模型的渠道暂未就绪，请检查模型与账号是否可用。");
-    }
-    if (channel && isCliChannelKind(channel.kind)) {
-      return fail("unsupported_transport", "这个模型的渠道不支持语音操控所需的直连流式输出。");
-    }
-    const accounts = state.runtimeView?.accounts.filter(a => a.channel === target.provider) ?? [];
-    if (accounts.length > 0 && !accounts.some(a => a.configured && a.active)) {
-      return fail("channel_unavailable", "语音操控模型的渠道暂未就绪，请检查模型与账号是否可用。");
-    }
-    const modelDef = channel?.models.find(m => m.id === target.model);
-    if (modelDef && !modelDef.capabilities.supportsStreaming) {
-      return fail("no_streaming", "这个模型不支持流式输出，无法用于语音操控的快速响应。");
-    }
-    if (modelDef && !modelDef.capabilities.supportsAbort) {
-      return fail("no_abort", "这个模型不支持中途打断，无法用于语音操控。");
-    }
-    if (/reasoner|no[-_]?thinking[-_]?off/i.test(target.model)) {
-      return fail("no_thinking_off", "这个模型不能显式关闭思考，无法用于语音操控的快速响应。");
-    }
-    return { usable: true, source, effective: target, issue: null, message: null };
+    const source: VoiceControlModelStatus["source"] = routes?.voiceFast || routes?.voiceSlow ? "chat_routes" : controlModel ? "override" : "auto";
+    const autoCand = candidates.find(c => c.canUseAsVoiceFast) ?? null;
+    const fail = (issue: VoiceControlModelIssue, reason: string): VoiceControlModelStatus => ({
+      usable: false, source, effective: null, effectiveFast: null, effectiveSlow: null, candidates, issue,
+      message: `${reason}。请前往「设置 → 模型与连接」选择已就绪且支持看图的电脑操控模型。`,
+    });
+    const resolveSlot = (pick: ModelPick | null, kind: "fast" | "slow") => {
+      if (!pick) return { pick: null, issue: "no_image_input" as const, reason: "当前已启用的模型中暂无支持看图的就绪模型" };
+      const diag = candidates.find(c => c.provider === pick.provider && c.model === pick.model);
+      if (!diag) return { pick: null, issue: "not_in_allowed_models" as const, reason: "所选模型已不在当前可用模型列表中" };
+      if (!diag.ready) return { pick: null, issue: diag.issue ?? ("channel_unavailable" as const), reason: diag.reason ?? "模型暂不可用" };
+      const thinking = pick.thinking ?? (kind === "fast" ? diag.effectiveFastThinking : diag.effectiveSlowThinking);
+      return { pick: { provider: pick.provider, model: pick.model, thinking, fast: Boolean(pick.fast) }, issue: null, reason: null };
+    };
+    const fastReq = routes?.voiceFast ?? (controlModel ? { ...controlModel, thinking: null, fast: false } : autoCand ? { provider: autoCand.provider, model: autoCand.model, thinking: autoCand.effectiveFastThinking, fast: false } : null);
+    const fastRes = resolveSlot(fastReq, "fast");
+    if (!fastRes.pick) return fail(fastRes.issue!, fastRes.reason!);
+    const slowRes = resolveSlot(routes?.voiceSlow ?? fastRes.pick, "slow");
+    if (!slowRes.pick) return fail(slowRes.issue!, slowRes.reason!);
+    return { usable: true, source, effective: { provider: fastRes.pick.provider, model: fastRes.pick.model }, effectiveFast: fastRes.pick, effectiveSlow: slowRes.pick, candidates, issue: null, message: null };
   }
 
   function seed() {

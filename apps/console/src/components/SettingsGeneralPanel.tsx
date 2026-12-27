@@ -1,4 +1,4 @@
-import type { ModelRef, ProxyProfile, ToolPolicy, ToolSwitches } from "@pios/contracts";
+import type { ChatRoutesView, ModelRef, ProxyProfile, ToolPolicy, ToolSwitches } from "@pios/contracts";
 import type { ConsoleSettings, ThemePref } from "../api/types.ts";
 import type { JumpTarget } from "../api/permissions-format.ts";
 import type { PermissionsActions } from "../state/usePermissionsActions.ts";
@@ -20,6 +20,7 @@ interface SettingsGeneralPanelProps {
   readonly phase3: Phase3Actions;
   readonly roleOptions: readonly RoutineRoleOption[];
   readonly proxies: readonly ProxyProfile[];
+  readonly chatRoutes?: ChatRoutesView | null | undefined;
   readonly allowedModels?: readonly ModelRef[] | undefined;
   readonly frontModel?: ModelRef | null | undefined;
   readonly themePref: ThemePref;
@@ -27,6 +28,7 @@ interface SettingsGeneralPanelProps {
   readonly onToggleToolSwitch: (key: keyof ToolSwitches) => void;
   readonly onNavigateTools: (target: JumpTarget) => void;
   readonly onOpenExtChannels?: (() => void) | undefined;
+  readonly onOpenModelRoutes?: (() => void) | undefined;
 }
 
 export function SettingsGeneralPanel({
@@ -39,6 +41,7 @@ export function SettingsGeneralPanel({
   phase3,
   roleOptions,
   proxies,
+  chatRoutes,
   allowedModels,
   frontModel,
   themePref,
@@ -46,6 +49,7 @@ export function SettingsGeneralPanel({
   onToggleToolSwitch,
   onNavigateTools,
   onOpenExtChannels,
+  onOpenModelRoutes,
 }: SettingsGeneralPanelProps) {
   const toolSwitchDisabled = (!isDemo && !toolPolicy) || policySavingKey !== null;
 
@@ -153,8 +157,10 @@ export function SettingsGeneralPanel({
       <VoiceSettingsCard
         phase3={phase3}
         proxies={proxies}
+        chatRoutes={chatRoutes}
         allowedModels={allowedModels}
         frontModel={frontModel}
+        onOpenModelRoutes={onOpenModelRoutes}
       />
     </>
   );

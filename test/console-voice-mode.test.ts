@@ -271,10 +271,8 @@ test("3. 发句策略（2 秒撤回 / 先确认再发 / 连续直达）与草稿
     hasOtherActiveRun: false, hasPendingApproval: false, routeChanged: false, pageInactive: false,
   };
   assert.deepEqual(evaluateContinuousSendGate(base), { allowAutoSend: true, allowDirect: true, reason: null });
-  for (const blocked of [
-    { hasUnsentDraft: true }, { hasAttachments: true }, { hasOtherActiveRun: true },
-    { hasPendingApproval: true }, { routeChanged: true }, { pageInactive: true },
-  ]) {
+  assert.deepEqual(evaluateContinuousSendGate({ ...base, pageInactive: true }), { allowAutoSend: true, allowDirect: true, reason: null });
+  for (const blocked of [{ hasUnsentDraft: true }, { hasAttachments: true }, { hasOtherActiveRun: true }, { hasPendingApproval: true }, { routeChanged: true }]) {
     const res = evaluateContinuousSendGate({ ...base, ...blocked });
     assert.deepEqual([res.allowAutoSend, res.allowDirect, Boolean(res.reason)], [false, false, true]);
   }
@@ -364,14 +362,24 @@ test("4. 裸停词精确命中、反例与 partial 保护、全阶段即时中�
   assert.match(hookSrc, /e\.key !== "Escape" \|\| e\.isComposing \|\| e\.keyCode === 229/, "IME 组合态 Esc 不可误触发");
 });
 
-test("5. 失焦、切话题、卸载、断链 gap、采集报错、迟到 getUserMedia tracks 彻底释放与 VAD 边界", async () => {
+test("5. 失焦不断麦保持后台收音，切话题/卸载/断链/急停/真人让权立即退出与迟到 tracks 释放", async () => {
   const hSeg = createEngineHarness();
   await hSeg.engine.start(); hSeg.env = { ...hSeg.env, currentSegmentId: SEG_B }; hSeg.engine.syncEnv();
   assert.deepEqual([hSeg.engine.getState().phase, hSeg.mic.stoppedCount, hSeg.calls.stop.at(-1)?.why], ["ended", 1, "blur"]);
 
-  const hInactive = createEngineHarness();
+  // 失焦/切到浏览器或微信：不断麦、保持后台收音并允许继续提交；human_takeover/emergency_stop 立即退出
+  const hInactive = createEngineHarness({ sendPolicy: "direct", transcribeResponder: () => "点开搜索框" });
   await hInactive.engine.start(); hInactive.env = { ...hInactive.env, pageInactive: true }; hInactive.engine.syncEnv();
-  assert.deepEqual([hInactive.engine.getState().phase, hInactive.mic.stoppedCount, hInactive.calls.stop.at(-1)?.why], ["ended", 1, "blur"]);
+  assert.deepEqual([hInactive.engine.getState().phase, hInactive.engine.getState().active, hInactive.engine.getState().backgrounded, hInactive.mic.stoppedCount, hInactive.calls.stop.length], ["listening", true, true, 0, 0]);
+  const bgBarHtml = ui.renderBar(hInactive.engine.getState(), "direct");
+  assert.match(bgBarHtml, /data-voice-background-listening="true"/);
+  assert.match(bgBarHtml, /已切到后台持续收音，按 Esc 或点悬浮条可秒停/);
+  await hInactive.speakCloud("BG01");
+  assert.deepEqual([hInactive.calls.submit.length, hInactive.calls.submit[0]?.text], [1, "点开搜索框"]);
+  hInactive.emitStream({ kind: "frame", bootId: BOOT_A, frame: makeFrame({ seq: 2, phase: "ended", reason: "human_takeover" }) });
+  assert.deepEqual([hInactive.engine.getState().phase, hInactive.engine.getState().reason, hInactive.mic.stoppedCount], ["error", "human_takeover", 1]);
+  assert.equal(formatVoiceModeReason("emergency_stop").summary, "已通过全局紧急停止中止电脑操作并释放麦克风");
+  assert.doesNotMatch(readFileSync(join(consoleRoot, "src/state/useContinuousVoiceMode.ts"), "utf8"), /stop\("blur"\)/);
 
   const hCapErr = createEngineHarness();
   await hCapErr.engine.start(); hCapErr.mic.callbacks?.onError(new DOMException("denied", "NotAllowedError"));

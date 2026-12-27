@@ -478,3 +478,101 @@
     grid-column: auto;
   }
 }
+
+/* Unified Chat & Vision Control Routes + Capability Badges */
+.chat-routes-subhead {
+  margin-top: 4px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-hairline);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-tertiary);
+  letter-spacing: 0.01em;
+}
+
+.mp-model-name-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.mp-cap-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: var(--r-pill);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  flex-shrink: 0;
+  white-space: nowrap;
+  border: 1px solid transparent;
+}
+
+.mp-cap-badge.is-vision {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.mp-cap-badge.is-text {
+  background: var(--bg-soft);
+  color: var(--text-tertiary);
+  border-color: var(--border-hairline);
+}
+
+.mp-cap-badge.is-ready {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.mp-cap-badge.is-recommended {
+  background: var(--ok-soft);
+  color: var(--ok);
+  border-color: var(--ok);
+}
+
+.mp-model-row.is-vision-blocked {
+  opacity: 0.56;
+  cursor: not-allowed;
+}
+
+.mp-model-row.is-vision-blocked:hover {
+  background: transparent;
+}
+
+.mp-vision-note {
+  padding: 8px 10px;
+  margin-bottom: 4px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-soft);
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+#settings-chat-routes-card .chat-route-actions,
+#settings-chat-routes-card .chat-route-popover-host,
+#settings-chat-routes-card .mp-trigger {
+  max-width: 100%;
+  min-width: 0;
+}
+
+@media (max-width: 560px) {
+  #settings-chat-routes-card .chat-route-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+  #settings-chat-routes-card .chat-route-popover-host {
+    position: static;
+  }
+  #settings-chat-routes-card .mp-popover {
+    left: 0;
+    right: 0;
+    width: 100%;
+    max-width: 100%;
+  }
+}

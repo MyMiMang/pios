@@ -1,9 +1,10 @@
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  CLI_KINDS, type ChatRouteSettings, type ChatRoutesView, type CliStatus, type Company,
+  CLI_KINDS, type ChatRoutesView, type CliStatus, type Company,
   type ModelPick, type ModelRef, type RoleView, type RuntimeView,
 } from "@pios/contracts";
 import { deriveExecutiveModelCatalog, isCliChannelKind } from "../api/catalog.ts";
+import type { ChatRoutePatch } from "../state/useCoordinationState.ts";
 import type { ModelWorkbenchActions } from "../state/useModelWorkbenchActions.ts";
 import type { Phase3Actions } from "../state/usePhase3Actions.ts";
 import { ApiChannelComposer } from "./ApiChannelComposer.tsx";
@@ -29,7 +30,7 @@ interface SettingsModelsPanelProps {
   readonly chatRoutes?: ChatRoutesView | null | undefined;
   readonly routesBusy?: boolean | undefined;
   readonly onSelectMainModel?: ((pick: ModelPick) => void) | undefined;
-  readonly onSaveChatRoutes?: ((next: Partial<Pick<ChatRouteSettings, "front" | "brain">>) => Promise<boolean>) | undefined;
+  readonly onSaveChatRoutes?: ((next: ChatRoutePatch) => Promise<boolean>) | undefined;
 }
 
 export function SettingsModelsPanel({
@@ -47,6 +48,18 @@ export function SettingsModelsPanel({
   onSaveChatRoutes,
 }: SettingsModelsPanelProps) {
   const [showAddApi, setShowAddApi] = useState(false);
+
+  const { refreshVoiceConfig } = phase3;
+  useEffect(() => {
+    if (subTab === "models") void refreshVoiceConfig();
+  }, [subTab, refreshVoiceConfig]);
+
+  const handleSaveRoutes = useCallback(async (patch: ChatRoutePatch): Promise<boolean> => {
+    if (!onSaveChatRoutes) return false;
+    const ok = await onSaveChatRoutes(patch);
+    if (ok) void refreshVoiceConfig();
+    return ok;
+  }, [onSaveChatRoutes, refreshVoiceConfig]);
 
   const allowedModelKeys = useMemo(
     () => new Set(company.allowedModels.map(m => `${m.provider}\0${m.model}`)),
@@ -185,9 +198,10 @@ export function SettingsModelsPanel({
               channels={routeChannels}
               mainModel={executive.profile.modelRoute}
               routes={chatRoutes}
+              voiceControlStatus={phase3.voiceConfig?.controlModelStatus ?? null}
               busy={routesBusy}
               onSelectMainModel={onSelectMainModel}
-              onSave={onSaveChatRoutes}
+              onSave={handleSaveRoutes}
             />
           )}
 

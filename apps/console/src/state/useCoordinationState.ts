@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
-  ChatRouteSettings, ChatRoutesView, ChatTarget, Diagnosis, IncidentId, MessageId, ModelPick,
+  ChatRouteSettings, ChatRouteSlot, ChatRoutesView, ChatTarget, Diagnosis, IncidentId, MessageId, ModelPick,
   RoleId, SegmentId, TaskId, ToolTraceFrame, ToolTraceRecord, WorkFrame, WorkProgress,
 } from "@pios/contracts";
 import type { ChatHistoryEntry } from "../api/coordination-client.ts";
@@ -157,13 +157,19 @@ export function mergeTraceList(
   return [...kept.values()].sort(compareTraceAsc);
 }
 
+export type ChatRoutePatch = Partial<Pick<ChatRouteSettings, ChatRouteSlot>>;
+
 export function mergeChatRoutePatch(
-  current: Pick<ChatRouteSettings, "front" | "brain">,
-  patch: Partial<Pick<ChatRouteSettings, "front" | "brain">>,
-): Pick<ChatRouteSettings, "front" | "brain"> {
+  current: Pick<ChatRouteSettings, ChatRouteSlot>,
+  patch: ChatRoutePatch,
+): Pick<ChatRouteSettings, ChatRouteSlot> {
+  const hasVoiceFast = "voiceFast" in patch || current.voiceFast !== undefined;
+  const hasVoiceSlow = "voiceSlow" in patch || current.voiceSlow !== undefined;
   return {
     front: "front" in patch ? (patch.front ?? null) : current.front,
     brain: "brain" in patch ? (patch.brain ?? null) : current.brain,
+    ...(hasVoiceFast ? { voiceFast: "voiceFast" in patch ? (patch.voiceFast ?? null) : (current.voiceFast ?? null) } : {}),
+    ...(hasVoiceSlow ? { voiceSlow: "voiceSlow" in patch ? (patch.voiceSlow ?? null) : (current.voiceSlow ?? null) } : {}),
   };
 }
 
@@ -277,7 +283,7 @@ export function useCoordinationState({
   }, [coord, initialized]);
 
   const saveChatRoutes = useCallback(async (
-    patch: Partial<Pick<ChatRouteSettings, "front" | "brain">>,
+    patch: ChatRoutePatch,
   ): Promise<boolean> => {
     if (!coord || !initialized) return false;
     setRoutesBusy(true);
@@ -286,7 +292,8 @@ export function useCoordinationState({
       const merged = mergeChatRoutePatch(current, patch);
       const updated = await coord.setChatRoutes(current.rev, merged);
       setChatRoutes(updated);
-      showToast("前台与总控大脑分流模型已保存");
+      const voiceOnly = !("front" in patch) && !("brain" in patch) && ("voiceFast" in patch || "voiceSlow" in patch);
+      showToast(voiceOnly ? "电脑操控模型分流已保存" : "对话与分流模型已保存");
       return true;
     } catch (err) {
       if (isConsoleApiError(err) && (err.code === "conflict" || err.code === "stale_version")) {
