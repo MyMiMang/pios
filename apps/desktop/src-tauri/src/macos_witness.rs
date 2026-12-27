@@ -24,7 +24,7 @@ fn is_secure_ax_role(role: &str, subrole: Option<&str>) -> bool {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) use native::probe;
+pub(crate) use native::{probe, probe_native, sample_idle};
 
 #[cfg(target_os = "macos")]
 mod native {
@@ -266,7 +266,7 @@ mod native {
                 let pid = window.value(kCGWindowOwnerPID)?.integer()?.try_into().ok()?;
                 let id = window.value(kCGWindowNumber)?.integer()?.try_into().ok()?;
                 let app = window.value(kCGWindowOwnerName)?.string()?;
-                let title = window.value(kCGWindowName)?.string()?;
+                let title = window.value(kCGWindowName).and_then(BorrowedCf::string).unwrap_or_default();
                 if pid == 0 || id == 0 || app.trim().is_empty() {
                     return None;
                 }
@@ -331,14 +331,18 @@ mod native {
         if is_secure_ax_role(&role, subrole.as_deref()) {
             return Some(true);
         }
-        // A text entry control with no subrole does not positively establish non-secure input.
-        if role.is_empty() || ((role == "AXTextField" || role == "AXTextArea") && subrole.is_none()) {
+        for name in ["AXTitle", "AXIdentifier"] {
+            if ax_attribute(&focused, name).ok().flatten().and_then(|value| value.borrow().string())
+                .is_some_and(|value| is_sensitive("", &value)) { return Some(true); }
+        }
+        if role.is_empty() {
             return None;
         }
         let focused_window = ax_attribute(&app, "AXFocusedWindow").ok()??;
         bound_ax_element(&focused_window, window.pid)?;
-        let title = ax_attribute(&focused_window, "AXTitle").ok()??.borrow().string()?;
-        if title != window.title {
+        let title = ax_attribute(&focused_window, "AXTitle").ok()?.and_then(|v| v.borrow().string()).unwrap_or_default();
+        if is_sensitive("", &title) { return Some(true); }
+        if !window.title.is_empty() && title != window.title {
             return None;
         }
         let confirmed_focus = ax_attribute(&app, "AXFocusedUIElement").ok()??;
@@ -355,12 +359,18 @@ mod native {
         snapshot.blocked_reasons.push(GuardrailBlockReason::WitnessUnavailable);
     }
 
-    fn sample_idle() -> Option<u64> {
-        // SAFETY: these are the SDK constants for the combined session and any event.
-        idle_ms(unsafe { CGEventSourceSecondsSinceLastEventType(COMBINED_SESSION_STATE, ANY_INPUT_EVENT) })
+    pub(crate) fn sample_idle() -> Option<u64> {
+        crate::host_native::idle().or_else(|| {
+            // SAFETY: these are the SDK constants for the combined session and any event.
+            idle_ms(unsafe { CGEventSourceSecondsSinceLastEventType(COMBINED_SESSION_STATE, ANY_INPUT_EVENT) })
+        })
     }
 
     pub(crate) fn probe(yield_threshold_ms: u64) -> HostWitnessSnapshot {
+        probe_native(yield_threshold_ms, false)
+    }
+
+    pub(crate) fn probe_native(yield_threshold_ms: u64, allow_missing_ax: bool) -> HostWitnessSnapshot {
         let mut snapshot = HostWitnessSnapshot::fail_closed("macos", true);
         let Ok(_sampling) = SAMPLING.try_lock() else {
             mark_unavailable(&mut snapshot);
@@ -398,7 +408,7 @@ mod native {
             return snapshot;
         }
         let permissions = crate::macos_perms::probe_permissions();
-        if !permissions.accessibility || !permissions.screen_recording {
+        if !permissions.screen_recording || (!allow_missing_ax && !permissions.accessibility) {
             mark_unavailable(&mut snapshot);
             return snapshot;
         }
@@ -410,13 +420,16 @@ mod native {
             snapshot.blocked_reasons.push(GuardrailBlockReason::SensitiveWindow);
             return snapshot;
         }
-        let Some(secure) = focused_secure_field(&foreground) else {
-            mark_unavailable(&mut snapshot);
-            return snapshot;
-        };
-        if secure {
-            snapshot.blocked_reasons.push(GuardrailBlockReason::SecureInput);
-            return snapshot;
+        match focused_secure_field(&foreground) {
+            Some(true) => {
+                snapshot.blocked_reasons.push(GuardrailBlockReason::SecureInput);
+                return snapshot;
+            }
+            None if !allow_missing_ax => {
+                mark_unavailable(&mut snapshot);
+                return snapshot;
+            }
+            _ => (),
         }
         let Some(confirmed) = foreground_window() else {
             mark_unavailable(&mut snapshot);

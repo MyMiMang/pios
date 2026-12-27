@@ -109,6 +109,7 @@ pub(crate) fn is_sensitive(app: &str, title: &str) -> bool {
         "keychain", "keyring", "1password", "lastpass", "bitwarden", "keepass", "password",
         "passcode", "passkey", "credential", "securityagent", "authorizationhost", "loginwindow",
         "screensaver", "screen saver", "lock screen", "system settings", "system preferences",
+        "com.apple.systempreferences", "com.apple.systemsettings", "com.apple.security.",
         "user account control", "consent.exe", "锁屏", "鑰匙圈", "钥匙串", "密码", "密碼", "凭据",
         "憑證", "验证码", "驗證碼", "系统授权", "系統授權", "系统设置", "系統設定", "用户账户控制",
         "使用者帳戶控制",

@@ -44,9 +44,9 @@ fn registration_requires_verified_boot_focused_window_and_current_ticket() {
     assert_eq!(mirror.register(mirror.ticket(), WINDOW, true, &start(), &receipt(), now), Err(INVALID));
     mirror.connected(BOOT);
     assert_eq!(mirror.register(mirror.ticket(), WINDOW, false, &start(), &receipt(), now), Err(INVALID));
-    let before_blur = mirror.ticket();
+    let before_close = mirror.ticket();
     mirror.invalidate();
-    assert_eq!(mirror.register(before_blur, WINDOW, true, &start(), &receipt(), now), Err(INVALID));
+    assert_eq!(mirror.register(before_close, WINDOW, true, &start(), &receipt(), now), Err(INVALID));
     for (field, bad) in [("generation", json!(0)), ("generation", json!(1.5)),
                          ("generation", json!(MAX_SAFE_INTEGER + 1)), ("modeId", json!("bad")),
                          ("bootId", json!("other")), ("leaseMs", json!(3001))] {
@@ -93,7 +93,23 @@ fn keepalive_renews_only_the_correct_live_scope_and_never_the_wall_limit() {
 }
 
 #[test]
-fn stop_blur_and_disconnect_drop_the_task_synchronously() {
+fn registered_stream_stays_live_without_a_foreground_window_check() {
+    let now = Instant::now();
+    let mut mirror = running(now);
+    let drops = Rc::new(Cell::new(0));
+    let id = capture(&mut mirror, now, &drops);
+    // The window lost OS focus: no lifecycle invalidation, and no focused flag
+    // is required for a previously registered window's push or finalization.
+    let mode = mirror.local_mode(WINDOW, &scope(), now + Duration::from_millis(80)).unwrap();
+    let pcm = format!("{}AA==", "A".repeat(3412));
+    assert!(mode.push(&id, 1, &pcm, false, now, |_, _, _| Ok(SpeechText::Partial("仍在听".into()))).is_ok());
+    assert!(mode.push(&id, 2, "", true, now, |_, _, _| Ok(SpeechText::Final("继续".into()))).unwrap().done);
+    assert!(mode.end(&id).unwrap().ok);
+    assert_eq!(drops.get(), 1);
+}
+
+#[test]
+fn stop_close_and_disconnect_drop_the_task_synchronously() {
     let now = Instant::now();
     let drops = Rc::new(Cell::new(0));
     let mut mirror = running(now);
@@ -106,7 +122,7 @@ fn stop_blur_and_disconnect_drop_the_task_synchronously() {
 
     let mut mirror = running(now);
     capture(&mut mirror, now, &drops);
-    mirror.invalidate(); // blur / close / destroy
+    mirror.invalidate(); // close / destroy
     assert_eq!(drops.get(), 2);
 
     let mut mirror = running(now);

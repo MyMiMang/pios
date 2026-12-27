@@ -278,11 +278,8 @@ fn with_mode<R>(window: &WebviewWindow, scope: &Scope,
                 op: impl FnOnce(&mut Mode<native::NativeTask>, Instant) -> Result<R>) -> Result<R> {
     crate::require_local(window)?;
     let session = window.state::<Session>();
-    // Do not make a native window query while holding the mirror mutex (main-thread dispatch).
-    if !window.is_focused().unwrap_or(false) {
-        session.invalidate_voice_window();
-        return Err(INVALID);
-    }
+    // Registration requires a focused local window; subsequent audio follows
+    // its live scope and boot, not its z-order. require_local still gates IPC.
     session.with_voice(|mirror| {
         let now = Instant::now();
         op(mirror.local_mode(window.label(), scope, now)?, now)

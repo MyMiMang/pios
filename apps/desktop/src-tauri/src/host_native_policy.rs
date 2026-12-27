@@ -1,0 +1,169 @@
+use ring::digest::{digest, SHA256};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq)]
+pub(crate) struct Bounds {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Space { #[default] Logical, Image }
+
+pub(crate) fn map_point(bounds: Bounds, frame: [u32; 2], point: [f64; 2], to: Space) -> Option<[f64; 2]> {
+    let mut result = [0.0; 2];
+    for (i, (origin, extent)) in [(bounds.x, bounds.width), (bounds.y, bounds.height)].into_iter().enumerate() {
+        let pixels = f64::from(frame[i]);
+        if !origin.is_finite() || !extent.is_finite() || extent < 1.0 || pixels == 0.0 || !point[i].is_finite() {
+            return None;
+        }
+        result[i] = match to {
+            Space::Logical => (origin + point[i].clamp(0.0, pixels - 1.0) * extent / pixels).min((origin + extent).next_down()),
+            Space::Image => ((point[i] - origin) * pixels / extent).clamp(0.0, pixels - 1.0),
+        };
+    }
+    Some(result)
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Kind { Click, DoubleClick, RightClick, Drag, Scroll, Type, Hotkey, OpenApp, ActivateApp }
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Action {
+    pub kind: Kind,
+    #[serde(default)] pub coord_space: Space,
+    pub display_id: Option<u32>,
+    pub x: Option<f64>,
+    pub y: Option<f64>,
+    pub to_x: Option<f64>,
+    pub to_y: Option<f64>,
+    pub delta_x: Option<i32>,
+    pub delta_y: Option<i32>,
+    #[serde(default)] pub keys: Vec<String>,
+    pub app_name_or_bundle_id: Option<String>,
+    pub text: Option<String>,
+    pub expected_app_bundle_id: Option<String>,
+    pub expected_window_id: Option<u32>,
+}
+
+pub(crate) fn token(value: &str) -> bool {
+    !value.is_empty() && value.len() <= 255 && !value.contains(['|', '\r', '\n', '\0'])
+}
+
+fn number(value: Option<f64>) -> String {
+    let Some(value) = value else { return String::new(); };
+    let units = (value * 1_000_000.0).round() as i64;
+    let magnitude = units.unsigned_abs();
+    let sign = if units < 0 { "-" } else { "" };
+    let whole = magnitude / 1_000_000;
+    let remainder = magnitude % 1_000_000;
+    if remainder == 0 { format!("{sign}{whole}") }
+    else {
+        let digits = format!("{remainder:06}");
+        format!("{sign}{whole}.{}", digits.trim_end_matches('0'))
+    }
+}
+
+impl Action {
+    pub(crate) fn normalize(&mut self) -> Result<(), &'static str> {
+        for n in [self.x, self.y, self.to_x, self.to_y].into_iter().flatten() {
+            if !n.is_finite() || n.abs() > 1_000_000.0 || (n * 1_000_000.0).round() / 1_000_000.0 != n {
+                return Err("invalid_action");
+            }
+        }
+        let from = match (self.x, self.y) { (Some(_), Some(_)) => true, (None, None) => false, _ => return Err("invalid_action") };
+        let to = self.to_x.is_some() && self.to_y.is_some();
+        if self.to_x.is_some() != self.to_y.is_some() || to != (self.kind == Kind::Drag) { return Err("invalid_action"); }
+        let coordinates = matches!(self.kind, Kind::Click | Kind::DoubleClick | Kind::RightClick | Kind::Drag | Kind::Scroll);
+        if coordinates != from || (!coordinates && (self.display_id.is_some() || self.expected_window_id.is_some() || self.expected_app_bundle_id.is_some()))
+            || (self.coord_space == Space::Image && (!coordinates || self.display_id.is_none())) {
+            return Err("invalid_action");
+        }
+        if self.kind == Kind::Scroll {
+            let deltas = [self.delta_x.unwrap_or_default(), self.delta_y.unwrap_or_default()];
+            if deltas == [0, 0] || deltas.iter().any(|d| d.unsigned_abs() > 1920) { return Err("invalid_action"); }
+        } else if self.delta_x.is_some() || self.delta_y.is_some() { return Err("invalid_action"); }
+        if self.kind == Kind::Hotkey {
+            self.keys.iter_mut().for_each(|key| key.make_ascii_lowercase());
+            if !valid_keys(&self.keys) { return Err("invalid_hotkey"); }
+        } else if !self.keys.is_empty() { return Err("invalid_action"); }
+        if matches!(self.kind, Kind::OpenApp | Kind::ActivateApp) != self.app_name_or_bundle_id.is_some()
+            || self.app_name_or_bundle_id.as_ref().is_some_and(|app| !token(app) || app.contains(['/', '\\', ':'])) {
+            return Err("invalid_action");
+        }
+        if (self.kind == Kind::Type) != self.text.is_some() { return Err("invalid_action"); }
+        if let Some(text) = &mut self.text {
+            if text.is_empty() || text.chars().any(|c| c.is_control() && !matches!(c, '\r' | '\n' | '\t')) {
+                return Err("invalid_action");
+            }
+            *text = text.replace("\r\n", "\n").replace('\r', "\n");
+        }
+        Ok(())
+    }
+
+    pub(crate) fn action_digest(&self, generation: &str) -> String {
+        let kind = match self.kind {
+            Kind::Click => "click", Kind::DoubleClick => "double_click", Kind::RightClick => "right_click",
+            Kind::Drag => "drag", Kind::Scroll => "scroll", Kind::Type => "type", Kind::Hotkey => "hotkey",
+            Kind::OpenApp => "open_app", Kind::ActivateApp => "activate_app",
+        };
+        let space = match self.coord_space { Space::Logical => "logical", Space::Image => "image" };
+        let display = self.display_id.unwrap_or_default();
+        let app = self.app_name_or_bundle_id.as_deref().unwrap_or_default();
+        let text = self.text.as_deref().unwrap_or_default();
+        let text_len = text.len();
+        let sha = hex::encode(digest(&SHA256, text.as_bytes()).as_ref());
+        let dx = self.delta_x.map(|n| n.to_string()).unwrap_or_default();
+        let dy = self.delta_y.map(|n| n.to_string()).unwrap_or_default();
+        let keys = self.keys.join(",");
+        let wire = format!("v1|gen={generation}|kind={kind}|coordSpace={space}|displayId={display}|x={}|y={}|toX={}|toY={}|dx={dx}|dy={dy}|keys={keys}|app={app}|textLen={text_len}|textSha256={sha}",
+            number(self.x), number(self.y), number(self.to_x), number(self.to_y));
+        hex::encode(digest(&SHA256, wire.as_bytes()).as_ref())
+    }
+}
+
+fn modifier(name: &str) -> Option<u8> {
+    match name { "cmd" => Some(1), "ctrl" => Some(2), "opt" => Some(4), "shift" => Some(8), _ => None }
+}
+
+fn valid_keys(keys: &[String]) -> bool {
+    let Some((base, modifiers)) = keys.split_last() else { return false; };
+    if keys.len() > 5 || base.is_empty() || base.len() > 16 || !base.bytes().all(|c| c.is_ascii_alphanumeric())
+        || modifier(base).is_some() { return false; }
+    let mut used = 0;
+    modifiers.iter().all(|key| {
+        let Some(bit) = modifier(key) else { return false; };
+        if used & bit != 0 { return false; }
+        used |= bit;
+        true
+    })
+}
+
+pub(crate) fn hotkey_policy(keys: &[String], approved: bool) -> Result<(), &'static str> {
+    let (base, modifiers) = keys.split_last().ok_or("invalid_hotkey")?;
+    let mask = modifiers.iter().filter_map(|key| modifier(key)).fold(0, |a, b| a | b);
+    let base = match base.as_str() { "enter" => "return", "backspace" => "delete", "esc" => "escape", key => key };
+    match (mask, base) {
+        (1 | 3 | 9, "q") | (5, "escape" | "power") | (9, "delete") => Err("blocked_hotkey"),
+        (_, "return") | (1, "delete") if !approved => Err("approval_required_submit"),
+        (_, "return") | (1, "delete") => Ok(()),
+        (1, "c" | "v" | "a" | "z" | "t" | "w" | "l" | "r" | "f" | "n") | (9, "z") | (8, "tab")
+        | (0, "tab" | "space" | "delete" | "pageup" | "pagedown" | "home" | "end" | "up" | "down" | "left" | "right" | "escape") => Ok(()),
+        _ if approved => Ok(()),
+        _ => Err("approval_required_hotkey"),
+    }
+}
+
+pub(crate) fn multiline_allowed(role: &str, settable: bool, bundle: &str, approved: bool) -> bool {
+    role == "AXTextArea" && settable && (approved || matches!(bundle, "com.apple.TextEdit" | "com.apple.Notes" | "com.apple.iWork.Pages"))
+}
+
+pub(crate) fn window_exception(sensitive: bool, overlay: bool, owner: Option<u32>, included: bool) -> Result<bool, &'static str> {
+    if sensitive && owner.is_none() { return Err("sensitive_window_unowned"); }
+    Ok((sensitive || overlay) && included && owner.is_some())
+}
