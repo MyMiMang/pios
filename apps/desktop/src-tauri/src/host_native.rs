@@ -89,6 +89,7 @@ impl State {
         }
     }
     fn expire(&mut self, now: Instant) {
+        if self.active.is_some_and(|(_, deadline)| now >= deadline) { self.active = None; }
         if self.lease.as_ref().is_some_and(|lease| now >= lease.expires) {
             self.lease = None;
             self.sync_tap();
@@ -300,7 +301,7 @@ fn action(lease: &str, expected: &str, authorization: Authorization, mut action:
     let snap = witness(false)?;
     let pid = snap.frontmost_pid.ok_or("witness_unavailable")?;
     let current_displays = if action.x.is_some() { displays()? } else { Vec::new() };
-    let (op, approved) = with_state(|state| {
+    let (op, approved, ending) = with_state(|state| {
         let now = Instant::now();
         let lease_end = state.lease(lease, now)?.expires;
         let ending = end.min(lease_end);
@@ -329,14 +330,15 @@ fn action(lease: &str, expected: &str, authorization: Authorization, mut action:
         }
         state.serial = state.serial.checked_add(1).ok_or("witness_unavailable")?;
         state.active = Some((state.serial, ending));
-        Ok((state.serial, approved))
+        Ok((state.serial, approved, ending))
     })?;
     let reply = (|| {
         let current = witness(false)?;
         if snap.focus_generation != current.focus_generation { return Err("focus_changed"); }
-        native(2, &json!({"action":action,"pid":pid,"operation":op,"approved":approved}), millis(end)?)
+        native(2, &json!({"action":action,"pid":pid,"operation":op,"approved":approved}), millis(ending)?)
     })();
-    with_state(|state| { state.active = None; Ok(()) })?;
+    let unconfirmed = matches!(&reply, Ok(value) if value["code"] == "dispatch_unconfirmed");
+    with_state(|state| { if !unconfirmed { state.active = None; } Ok(()) })?;
     reply
 }
 

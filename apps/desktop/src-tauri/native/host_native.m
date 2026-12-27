@@ -5,7 +5,6 @@
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <stdatomic.h>
-
 #define PIOS_SYNTHETIC_EVENT_TAG INT64_C(0x50494F5353594E54)
 extern uint32_t pios_overlay_window(void);
 extern void pios_host_stop(int source);
@@ -13,7 +12,6 @@ extern bool pios_host_sensitive(const char *app, const char *title);
 extern int pios_host_action_check(uint64_t operation);
 extern int pios_host_capture_exception(bool sensitive, bool overlay, uint32_t owner, bool included);
 extern bool pios_host_multiline_allowed(const char *role, bool settable, const char *bundle, bool approved);
-
 static NSDictionary *failure(NSString *code) { return @{@"ok": @NO, @"code": code}; }
 static NSString *safeString(id item) { return [item isKindOfClass:NSString.class] ? item : @""; }
 static bool sensitive(NSString *app, NSString *title) { return pios_host_sensitive(app.UTF8String, title.UTF8String); }
@@ -534,24 +532,27 @@ static NSDictionary *openApp(NSString *name, bool activateOnly, pid_t pid, uint6
     if (!bundle.bundleIdentifier.length || ![url.pathExtension.lowercaseString isEqualToString:@"app"]) return failure(@"app_not_found");
     NSString *label = safeString(bundle.localizedInfoDictionary[@"CFBundleDisplayName"] ?: bundle.infoDictionary[@"CFBundleName"]);
     if (sensitive(bundle.bundleIdentifier, label) || sensitive(url.lastPathComponent, name)) return failure(@"blocked_target_window");
-    if (activateOnly && ![NSRunningApplication runningApplicationsWithBundleIdentifier:bundle.bundleIdentifier].count) return failure(@"app_not_running");
+    NSRunningApplication *running = [NSRunningApplication runningApplicationsWithBundleIdentifier:bundle.bundleIdentifier].firstObject;
+    if (activateOnly && !running) return failure(@"app_not_running");
     NSString *guard = focusGuard(pid) ?: liveCheck(op, pid);
     if (guard) return failure(guard);
-    if (@available(macOS 10.15, *)) {
-        NSWorkspaceOpenConfiguration *config = NSWorkspaceOpenConfiguration.configuration;
-        config.activates = YES;
-        config.addsToRecentItems = NO;
-        config.createsNewApplicationInstance = NO;
-        dispatch_semaphore_t done = dispatch_semaphore_create(0);
-        __block BOOL okay = NO;
-        [workspace openApplicationAtURL:url configuration:config completionHandler:^(NSRunningApplication *app, NSError *error) {
-            okay = app != nil && error == nil;
-            dispatch_semaphore_signal(done);
-        }];
-        if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, (int64_t)budget * NSEC_PER_MSEC))) return failure(@"dispatch_unconfirmed");
-        if (okay) return @{@"ok": @YES, @"confirmed": @YES, @"appBundleId": bundle.bundleIdentifier};
+    if (!running) {
+        if (@available(macOS 10.15, *)) {
+            NSWorkspaceOpenConfiguration *config = NSWorkspaceOpenConfiguration.configuration;
+            config.activates = NO; config.addsToRecentItems = NO; config.createsNewApplicationInstance = NO;
+            dispatch_semaphore_t done = dispatch_semaphore_create(0);
+            __block NSRunningApplication *launched = nil;
+            [workspace openApplicationAtURL:url configuration:config completionHandler:^(NSRunningApplication *app, NSError *error) {
+                if (app && !error) launched = app;
+                dispatch_semaphore_signal(done);
+            }];
+            if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, (int64_t)budget * NSEC_PER_MSEC))) return failure(@"dispatch_unconfirmed");
+            running = launched;
+        }
     }
-    return failure(@"input_dispatch_failed");
+    if (!running) return failure(@"input_dispatch_failed");
+    if ((guard = focusGuard(pid) ?: liveCheck(op, pid))) return failure(guard);
+    return [running activateWithOptions:0] ? @{@"ok": @YES, @"confirmed": @YES, @"appBundleId": bundle.bundleIdentifier} : failure(@"input_dispatch_failed");
 }
 static NSDictionary *action(NSDictionary *a, pid_t pid, uint64_t operation, bool approved, uint64_t budget) {
     NSString *kind = a[@"kind"];
@@ -576,7 +577,6 @@ static NSDictionary *sampleJPEG(void) {
     if (image) CGImageRelease(image);
     return result;
 }
-
 char *pios_host_call(int command, const uint8_t *json, size_t len, uint64_t budget) {
     @autoreleasepool {
         NSDictionary *request = nil;
