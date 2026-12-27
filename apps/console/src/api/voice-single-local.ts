@@ -238,21 +238,12 @@ export function startSingleLocalVoiceCapture(opts: SingleLocalVoiceCaptureOption
   };
 
   const clearKeepalive = () => {
-    if (keepaliveTimer !== null) {
-      clearIntervalFn(keepaliveTimer);
-      keepaliveTimer = null;
-    }
+    if (keepaliveTimer !== null) { clearIntervalFn(keepaliveTimer); keepaliveTimer = null; }
   };
 
   const clearAudioAndTimers = () => {
-    if (vadTimer !== null) {
-      clearIntervalFn(vadTimer);
-      vadTimer = null;
-    }
-    if (maxTimer !== null) {
-      clearTimeoutFn(maxTimer);
-      maxTimer = null;
-    }
+    if (vadTimer !== null) { clearIntervalFn(vadTimer); vadTimer = null; }
+    if (maxTimer !== null) { clearTimeoutFn(maxTimer); maxTimer = null; }
     if (pipeline) {
       const p = pipeline;
       pipeline = null;
@@ -380,14 +371,12 @@ export function startSingleLocalVoiceCapture(opts: SingleLocalVoiceCaptureOption
   };
 
   const runStartup = async (): Promise<void> => {
+    if (aborted) { notifyCleanupOnce(); resolveReady(false); resolveDone(); return; }
     if (!opts.segmentId) {
       notifyCleanupOnce();
       if (!aborted && isCurrent()) opts.onToast("请先进入一个对话话题后再使用本地流式语音");
-      resolveReady(false);
-      resolveDone();
-      return;
+      resolveReady(false); resolveDone(); return;
     }
-
     if (!opts.client.hasBackend) {
       notifyCleanupOnce();
       if (!aborted && isCurrent()) {
@@ -397,24 +386,17 @@ export function startSingleLocalVoiceCapture(opts: SingleLocalVoiceCaptureOption
           detail: "本地流式识别仅支持 PiOS 桌面端，音频未上传云端；可在语音设置中改用云端识别。",
         });
       }
-      resolveReady(false);
-      resolveDone();
-      return;
+      resolveReady(false); resolveDone(); return;
     }
-
     if (!deps?.getUserMedia && (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia)) {
       notifyCleanupOnce();
       if (!aborted && isCurrent()) opts.onMicError(formatMicError({ name: "NotSupportedError" }));
-      resolveReady(false);
-      resolveDone();
-      return;
+      resolveReady(false); resolveDone(); return;
     }
     if (!deps?.createAudioPipeline && !resolveAudioContextCtor()) {
       notifyCleanupOnce();
       if (!aborted && isCurrent()) opts.onMicError(formatMicError({ name: "NotSupportedError" }));
-      resolveReady(false);
-      resolveDone();
-      return;
+      resolveReady(false); resolveDone(); return;
     }
 
     try {
@@ -585,14 +567,7 @@ export function startSingleLocalVoiceCapture(opts: SingleLocalVoiceCaptureOption
     resolveReady(true);
   };
 
-  void runStartup();
+  void Promise.resolve().then(runStartup);
 
-  return {
-    ready,
-    done,
-    finish() {
-      void finishInternal();
-    },
-    abort,
-  };
+  return { ready, done, finish() { void finishInternal(); }, abort };
 }
