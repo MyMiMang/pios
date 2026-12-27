@@ -372,7 +372,7 @@ test("语音 MIME 映射保留 Safari/WKWebView 格式，朗读中停止按钮�
   assert(api);
   const voiceCfg: VoiceConfigView = {
     enabled: true, ttsMode: "macos_say", ttsVoice: "Ting-Ting", sttMode: "off",
-    endpoint: "https://api.openai.com/v1", ttsModel: "tts-1", sttModel: "whisper-1", proxyId: null, hasApiKey: false, controlModel: null,
+    endpoint: "https://api.openai.com/v1", ttsModel: "tts-1", sttModel: "whisper-1", proxyId: null, hasApiKey: false,
   };
   const cardHtml = api.renderVoiceCard(voiceCfg, "settings-preview", "speak:settings-preview");
   const previewBtn = cardHtml.match(/<button[^>]*id="btn-voice-preview"[^>]*>停止试听<\/button>/);

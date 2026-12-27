@@ -115,7 +115,7 @@ export function resolveVoiceControlCandidate(runtime: Runtime, frontPick: ModelP
     return failed("not_in_allowed_models");
   let pick = frontPick;
   if (controlModel) {
-    const channel = runtime.view().channels.find(c => c.id === controlModel.provider);
+    const channel = runtime.view?.().channels.find(c => c.id === controlModel.provider);
     const model = channel?.models.find(m => m.platform === process.platform && (m.id === controlModel.model ||
       m.family?.base === controlModel.model || Object.values(m.family?.variants ?? {}).includes(controlModel.model)));
     const levels = model?.capabilities.exactThinkingLevels ?? [];

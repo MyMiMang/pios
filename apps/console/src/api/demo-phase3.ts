@@ -135,7 +135,7 @@ export function createDemoPhase3(deps: {
     voiceConfig = {
       enabled: false, ttsMode: "macos_say", ttsVoice: "Ting-Ting", sttMode: "off", localLocale: "zh-CN",
       endpoint: "https://api.openai.com/v1", ttsModel: "tts-1", sttModel: "whisper-1",
-      proxyId: null, hasApiKey: false, controlModel: null,
+      proxyId: null, hasApiKey: false,
     };
     demoVoiceMode.reset();
     extChannels = [{

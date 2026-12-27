@@ -110,7 +110,7 @@ export const renderVoiceSettingsCard = (cfg) =>
   renderToStaticMarkup(createElement(VoiceSettingsCard, { phase3: makePhase3(cfg), proxies: [] }));
 `;
 function makeVoiceConfig(patch: Partial<VoiceConfigView> = {}): VoiceConfigView {
-  return { enabled: false, ttsMode: "macos_say", ttsVoice: "Tingting", sttMode: "off", endpoint: "", ttsModel: "gpt-4o-mini-tts", sttModel: "whisper-1", proxyId: null, hasApiKey: false, controlModel: null, ...patch };
+  return { enabled: false, ttsMode: "macos_say", ttsVoice: "Tingting", sttMode: "off", endpoint: "", ttsModel: "gpt-4o-mini-tts", sttModel: "whisper-1", proxyId: null, hasApiKey: false, ...patch };
 }
 
 function makeProjection(snapshot: ConsoleSnapshot): ConsoleProjection {

@@ -84,7 +84,7 @@ export type VoiceConfigView = Readonly<{
   sttModel: string;
   proxyId: string | null;
   hasApiKey: boolean;
-  controlModel: ModelRef | null;
+  controlModel?: ModelRef | null;
   controlModelStatus?: VoiceControlModelStatus;
 }>;
 export type VoiceConfigPatch = Readonly<
