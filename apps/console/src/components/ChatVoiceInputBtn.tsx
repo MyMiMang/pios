@@ -266,14 +266,18 @@ export function useVoiceControlController({
     setPreview({ text: clean, generation: gen, segmentId: capturedSegment, autoDisarmed: false });
   }, [abortRun, onShowToast, stopAudioSafely]);
 
-  const startCapture = useCallback(async (opts: { readonly stopSubRound: boolean }) => {
-    if (capturePhase !== "idle" || r.current.localCapture !== null) return;
+  const ensureReadyForCapture = useCallback((): boolean => {
     if (readiness.state === "loading") {
       if (typeof phase3.refreshVoiceConfig === "function") void phase3.refreshVoiceConfig();
       onShowToast("正在读取语音设置，请稍等片刻再试。");
-      return;
+      return false;
     }
-    if (readiness.state !== "ready") { setMicError(null); setSetupNeeded(true); return; }
+    if (readiness.state !== "ready") { setMicError(null); setSetupNeeded(true); return false; }
+    return true;
+  }, [readiness.state, phase3, onShowToast]);
+
+  const startCapture = useCallback(async (opts: { readonly stopSubRound: boolean }) => {
+    if (capturePhase !== "idle" || r.current.localCapture !== null || !ensureReadyForCapture()) return;
 
     if (opts.stopSubRound) stopAudioSafely(true);
     else setPreview(null);
@@ -291,45 +295,25 @@ export function useVoiceControlController({
       setStopSubRound(opts.stopSubRound);
       setPartialText("");
       const locale = phase3.voiceConfig.localLocale === "en-US" ? "en-US" : "zh-CN";
-      const handle = startSingleLocalVoiceCapture({
-        client: localClientRef.current,
-        segmentId: capturedSegment,
-        locale,
+      const finishLocal = (cap: SingleLocalVoiceCaptureHandle, fn: () => void) => {
+        if (s.unmounted || s.gen !== gen) return;
+        if (s.localCapture === cap) s.localCapture = null;
+        resetCaptureState();
+        fn();
+      };
+      const handle: SingleLocalVoiceCaptureHandle = startSingleLocalVoiceCapture({
+        client: localClientRef.current, segmentId: capturedSegment, locale,
         isCurrent: () => !s.unmounted && s.gen === gen && s.segmentId === capturedSegment && !isDocumentInactive(),
         onListening: () => { if (!s.unmounted && s.gen === gen) setCapturePhase("listening"); },
         onPartial: text => { if (!s.unmounted && s.gen === gen) setPartialText(text); },
         onTranscribing: () => { if (!s.unmounted && s.gen === gen) setCapturePhase("transcribing"); },
-        onResult: text => {
-          if (s.unmounted || s.gen !== gen) return;
-          if (s.localCapture === handle) s.localCapture = null;
-          resetCaptureState();
-          if (!isTxValid(gen, capturedSegment)) return;
-          handleSpokenText(text, gen, capturedSegment, capturedRunId, opts.stopSubRound);
-        },
-        onEmpty: () => {
-          if (s.unmounted || s.gen !== gen) return;
-          if (s.localCapture === handle) s.localCapture = null;
-          resetCaptureState();
-          onShowToast("没有识别到清晰语音，请再试一次");
-        },
-        onSilentTimeout: () => {
-          if (s.unmounted || s.gen !== gen) return;
-          if (s.localCapture === handle) s.localCapture = null;
-          resetCaptureState();
-          onShowToast("未检测到清晰说话声，已自动结束");
-        },
-        onMicError: info => {
-          if (s.unmounted || s.gen !== gen) return;
-          if (s.localCapture === handle) s.localCapture = null;
-          resetCaptureState();
-          setMicError(info);
-        },
-        onToast: msg => {
-          if (s.unmounted || s.gen !== gen) return;
-          if (s.localCapture === handle) s.localCapture = null;
-          resetCaptureState();
-          onShowToast(msg);
-        },
+        onResult: text => finishLocal(handle, () => {
+          if (isTxValid(gen, capturedSegment)) handleSpokenText(text, gen, capturedSegment, capturedRunId, opts.stopSubRound);
+        }),
+        onEmpty: () => finishLocal(handle, () => onShowToast("没有识别到清晰语音，请再试一次")),
+        onSilentTimeout: () => finishLocal(handle, () => onShowToast("未检测到清晰说话声，已自动结束")),
+        onMicError: info => finishLocal(handle, () => setMicError(info)),
+        onToast: msg => finishLocal(handle, () => onShowToast(msg)),
         onCleanup: () => { if (s.localCapture === handle) s.localCapture = null; },
       });
       s.localCapture = handle;
@@ -344,19 +328,15 @@ export function useVoiceControlController({
     let stream: MediaStream;
     try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch (err) {
       if (s.unmounted || s.gen !== gen) return;
-      releaseCaptureResources();
-      resetCaptureState();
-      setMicError(formatMicError(err));
+      releaseCaptureResources(); resetCaptureState(); setMicError(formatMicError(err));
       return;
     }
     if (s.unmounted || s.gen !== gen || s.segmentId !== capturedSegment || isDocumentInactive()) {
-      stopMediaTracks(stream);
-      return;
+      stopMediaTracks(stream); return;
     }
 
     try {
-      s.stream = stream;
-      s.chunks = [];
+      s.stream = stream; s.chunks = [];
       const mimeType = PREFERRED_MIMES.find(m => MediaRecorder.isTypeSupported(m));
       const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
       s.recorder = recorder;
@@ -364,8 +344,7 @@ export function useVoiceControlController({
       recorder.onerror = () => {
         releaseCaptureResources();
         if (s.unmounted || s.gen !== gen) return;
-        resetCaptureState();
-        onShowToast("录音过程出现异常，请重试。");
+        resetCaptureState(); onShowToast("录音过程出现异常，请重试。");
       };
       recorder.onstop = () => {
         const parts = s.chunks.slice();
@@ -389,17 +368,11 @@ export function useVoiceControlController({
             resetCaptureState();
             if (!isTxValid(gen, capturedSegment) || spoken === null) return;
             const clean = spoken.trim();
-            if (!clean) {
-              onShowToast("没有识别到清晰语音，请再试一次");
-              return;
-            }
+            if (!clean) { onShowToast("没有识别到清晰语音，请再试一次"); return; }
             handleSpokenText(clean, gen, capturedSegment, capturedRunId, isStopRound);
           })
           .catch(err => {
-            if (!s.unmounted && s.gen === gen) {
-              resetCaptureState();
-              onShowToast(formatVoiceTranscribeError(err));
-            }
+            if (!s.unmounted && s.gen === gen) { resetCaptureState(); onShowToast(formatVoiceTranscribeError(err)); }
           });
       };
 
@@ -415,12 +388,10 @@ export function useVoiceControlController({
         if (vad) { s.audioCtx = vad.ctx; s.sourceNode = vad.source; s.vadTimer = vad.timer; }
       }
     } catch (err) {
-      releaseCaptureResources();
-      resetCaptureState();
-      setMicError(formatMicError(err));
+      releaseCaptureResources(); resetCaptureState(); setMicError(formatMicError(err));
     }
   }, [
-    capturePhase, readiness.state, phase3, onShowToast, stopAudioSafely,
+    capturePhase, ensureReadyForCapture, phase3, onShowToast, stopAudioSafely,
     releaseCaptureResources, resetCaptureState, stopRecorderNow, isTxValid, handleSpokenText,
   ]);
 
@@ -581,15 +552,8 @@ export function useVoiceControlController({
     if (continuous.state.active) { continuous.stop(); return; }
     if (continuous.state.phase === "error") { continuous.dismissError(); return; }
     if (phase === "idle" && continuous.prefs.entryMode === "continuous") {
-      if (readiness.state === "loading") {
-        if (typeof phase3.refreshVoiceConfig === "function") void phase3.refreshVoiceConfig();
-        onShowToast("正在读取语音设置，请稍等片刻再试。");
-        return;
-      }
-      if (readiness.state !== "ready") { setMicError(null); setSetupNeeded(true); return; }
-      setSetupNeeded(false);
-      setMicError(null);
-      void continuous.start();
+      if (!ensureReadyForCapture()) return;
+      setSetupNeeded(false); setMicError(null); void continuous.start();
       return;
     }
     if (r.current.localCapture !== null) { handleStop(); return; }
@@ -604,7 +568,7 @@ export function useVoiceControlController({
     }
     if (phase === "mic_error") { setMicError(null); return; }
     handleStop();
-  }, [continuous, phase, readiness.state, phase3, onShowToast, startCapture, handleStop]);
+  }, [continuous, phase, readiness.state, ensureReadyForCapture, startCapture, handleStop]);
 
   const barProps: VoiceControlBarProps = {
     phase, readiness, micError, sttMode, partialText, previewText: preview?.text ?? "", sendMode, countdownRemainingMs,

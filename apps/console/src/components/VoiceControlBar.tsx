@@ -1,4 +1,4 @@
-import type { VoiceModeSend } from "@pios/contracts";
+import type { VoiceConfigView, VoiceModeSend } from "@pios/contracts";
 import {
   describeVoicePhaseHeading,
   VOICE_VAD_CONFIG,
@@ -17,6 +17,8 @@ export interface VoiceControlBarProps {
   readonly continuousState?: ContinuousVoiceState | null | undefined;
   readonly continuousSendPolicy?: VoiceModeSend | undefined;
   readonly micError?: VoiceMicErrorInfo | null | undefined;
+  readonly sttMode?: VoiceConfigView["sttMode"] | undefined;
+  readonly partialText?: string | undefined;
   readonly previewText?: string | undefined;
   readonly sendMode: VoiceSendMode;
   readonly countdownRemainingMs: number;
@@ -73,6 +75,7 @@ function resolveDetailText(
   opts: {
     readonly readinessDetail: string;
     readonly micErrorDetail?: string | undefined;
+    readonly isLocalStt: boolean;
     readonly stopSubRound: boolean;
     readonly firstUseNotice: boolean;
     readonly stopping: boolean;
@@ -86,10 +89,17 @@ function resolveDetailText(
       return opts.micErrorDetail ?? "请检查麦克风设备与系统权限后再试。";
     case "listening":
       if (opts.stopSubRound) return "说出「停止」或「取消」即可终止当前执行，其他语句不会发送。";
+      if (opts.isLocalStt) {
+        if (opts.firstUseNotice) return "仅使用 macOS 本机离线识别，音频不上传云端；说完稍停会自动结束。";
+        return "本机离线收音中，说完稍作停顿会自动识别，也可点击「说完了」立即结束。";
+      }
       if (opts.firstUseNotice) return "音频将发往你在「设置 › 通用 › 语音」中配置的接口转写；说完稍停会自动结束。";
       return "说完稍作停顿会自动识别，也可点击「说完了」立即结束。";
     case "transcribing":
-      return opts.stopSubRound ? "识别到停止口令后将立即中止当前任务。" : "正在把刚才说的话转成文字，仅用于本轮指令。";
+      if (opts.stopSubRound) return "识别到停止口令后将立即中止当前任务。";
+      return opts.isLocalStt
+        ? "正在本机离线整理刚才说的话，音频不上传云端。"
+        : "正在把刚才说的话转成文字，仅用于本轮指令。";
     case "countdown":
       return null;
     case "thinking":
@@ -111,6 +121,8 @@ export function VoiceControlBar({
   continuousState = null,
   continuousSendPolicy = "preview_2s",
   micError = null,
+  sttMode = "off",
+  partialText = "",
   previewText = "",
   sendMode,
   countdownRemainingMs,
@@ -196,9 +208,12 @@ export function VoiceControlBar({
   const showHostNotice = hostControlDisabled && !stopSubRound
     && (phase === "listening" || phase === "countdown" || isRunningPhase);
   const showMetaRow = phase === "countdown" || showHostNotice || (isRunningPhase && ttsAvailable);
+  const isLocalStt = sttMode === "local_streaming";
+  const showPartial = Boolean(partialText.trim() && (phase === "listening" || phase === "transcribing"));
   const detailText = resolveDetailText(phase, {
     readinessDetail: readiness.detail,
     micErrorDetail: micError?.detail,
+    isLocalStt,
     stopSubRound,
     firstUseNotice,
     stopping,
@@ -236,8 +251,18 @@ export function VoiceControlBar({
 
           {phase === "mic_error" && (
             <>
+              {micError?.kind === "local_unavailable" && onOpenVoiceSettings && (
+                <button type="button" id="btn-voice-open-settings" className="btn btn-sm btn-primary" onClick={onOpenVoiceSettings}>
+                  去设置语音
+                </button>
+              )}
               {micError?.kind !== "unsupported" && (
-                <button type="button" id="btn-voice-retry-mic" className="btn btn-sm btn-primary" onClick={onRetryMic}>
+                <button
+                  type="button"
+                  id="btn-voice-retry-mic"
+                  className={micError?.kind === "local_unavailable" ? "btn btn-sm btn-soft" : "btn btn-sm btn-primary"}
+                  onClick={onRetryMic}
+                >
                   重试
                 </button>
               )}
@@ -291,6 +316,10 @@ export function VoiceControlBar({
           )}
         </div>
       </div>
+
+      {showPartial && (
+        <div className="vc-partial-text" data-voice-partial-text="true">{partialText}</div>
+      )}
 
       {phase === "countdown" && (
         <>
