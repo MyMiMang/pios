@@ -116,7 +116,9 @@ export function resolveVoiceControlCandidate(runtime: Runtime, frontPick: ModelP
   let pick = frontPick;
   if (controlModel) {
     const channel = runtime.view().channels.find(c => c.id === controlModel.provider);
-    const levels = channel?.models.find(m => m.id === controlModel.model)?.capabilities.exactThinkingLevels ?? [];
+    const model = channel?.models.find(m => m.platform === process.platform && (m.id === controlModel.model ||
+      m.family?.base === controlModel.model || Object.values(m.family?.variants ?? {}).includes(controlModel.model)));
+    const levels = model?.capabilities.exactThinkingLevels ?? [];
     pick = { ...controlModel, fast: false, thinking: levels.includes("medium") ? "medium" : levels.find(level => level !== "off") ?? "medium" };
   }
   if (!pick) return failed("channel_unavailable");
@@ -125,7 +127,7 @@ export function resolveVoiceControlCandidate(runtime: Runtime, frontPick: ModelP
   if (!fastResult.ok) return failed(fastResult.issue);
   let slow: ModelPick = { ...pick, thinking: "medium", fast: false };
   let slowResult = runtime.streamModelText.diagnose(slow, "slow");
-  if (!slowResult.ok && pick.thinking && pick.thinking !== "off") {
+  if (!slowResult.ok && pick.thinking && pick.thinking !== "off" && pick.thinking !== "medium") {
     // This is the legacy fallback for a front pick; overrides use the catalog-derived fallback.
     slow = { ...slow, thinking: pick.thinking };
     slowResult = runtime.streamModelText.diagnose(slow, "slow");

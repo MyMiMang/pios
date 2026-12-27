@@ -288,7 +288,12 @@ export function createVoiceService(writer: Writer, runtime: Runtime, deps: Voice
         const detail = "语音操控模型的格式不正确，请重新选择。";
         throw new CompanyError("bad_request", detail, { userDetail: detail });
       }
-      const allowed = model && deps.allowedModels?.();
+      let allowed: readonly ModelRef[] | undefined;
+      try { if (model) allowed = deps.allowedModels?.(); }
+      catch (error) {
+        if (!(error instanceof CompanyError) || error.code !== "not_found") throw error;
+        allowed = [];
+      }
       if (model && allowed && !allowed.some(m => m.provider === model.provider && m.model === model.model)) {
         const detail = "所选模型不在当前可用模型列表中，请先在「模型」设置里启用。";
         throw new CompanyError("bad_request", detail, { userDetail: detail });

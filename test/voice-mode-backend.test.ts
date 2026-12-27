@@ -273,7 +273,10 @@ async function voiceHost(t: TestContext) {
     for (const text of [...hostOnly, ...mixed]) {
       const result = await submit(text);
       assert.equal(result.ok, false, text);
-      if (!result.ok) assert.equal(result.code, "unavailable", text);
+      if (!result.ok) {
+        assert.equal(result.code, "route_unavailable", text);
+        assert.match(result.detail ?? "", /设置 → 常规 → 语音/u, text);
+      }
     }
     const after = await snapshot();
     assert.deepEqual(after.running, before.running);
