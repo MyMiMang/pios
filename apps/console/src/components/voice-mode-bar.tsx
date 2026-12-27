@@ -61,6 +61,9 @@ function resolveDetailText(state: ContinuousVoiceState): string | null {
       return "正在打开麦克风并建立本地连接，请稍候。";
     case "listening":
       if (state.notice) return state.notice;
+      if (state.backgrounded) {
+        return "已切到后台持续收音，按 Esc 或点悬浮条可秒停。";
+      }
       return state.stt === "local_streaming"
         ? "本机离线连续收音中，说完稍停自动识别；随时可说「停」或按 Esc 退出。"
         : "连续收音中，说完稍停自动识别；随时可说「停」或按 Esc 退出。";
@@ -159,6 +162,9 @@ export function ContinuousVoiceControlBar({
           {state.canSayStop && (
             <span className="vc-say-stop-tag" data-voice-can-say-stop="true">可说停</span>
           )}
+          {state.backgrounded && state.active && state.phase !== "stopping" && (
+            <span className="vc-say-stop-tag" data-voice-background-listening="true">后台收音中</span>
+          )}
           {detailText && <span className="vc-detail">{detailText}</span>}
         </div>
 
@@ -235,7 +241,7 @@ export function ContinuousVoiceControlBar({
               )}
               {(state.reason === "local_unavailable" || state.reason === "route_unavailable") && onOpenVoiceSettings && (
                 <button type="button" id="btn-voice-open-settings" className="btn btn-sm btn-soft" onClick={onOpenVoiceSettings}>
-                  去设置语音
+                  {state.reason === "route_unavailable" ? "去配置操控模型" : "去设置语音"}
                 </button>
               )}
               <button type="button" className="btn btn-sm btn-soft" onClick={onDismiss}>关闭</button>

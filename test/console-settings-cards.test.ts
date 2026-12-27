@@ -286,3 +286,22 @@ test("本机操控驱动卡片区分完整性状态异常与系统平台暂不�
     assert.doesNotMatch(unsupported, /驱动状态异常/);
   }
 });
+
+test("macOS 原生视觉操控引擎就绪态直显内置就绪并折叠外部 CuaDriver 兼容区", () => {
+  assert(api);
+  const nativeHtml = api.renderHostDriverCard(makeDriverStatus({
+    installed: true,
+    version: "native-macos",
+    daemonRunning: true,
+    engineKind: "native_macos",
+    nativeReady: true,
+  }));
+  assert.match(nativeHtml, /data-driver-state="native_ready"/);
+  assert.match(nativeHtml, /data-native-engine="native_macos"/);
+  assert.match(nativeHtml, /macOS 原生视觉操控引擎 · 内置就绪/);
+  assert.match(nativeHtml, /data-native-ready-badge="true">内置就绪/);
+  assert.match(nativeHtml, /免安装外部驱动/);
+  assert.match(nativeHtml, /<details[^>]*data-legacy-cua-compat="true"[^>]*>/);
+  assert.doesNotMatch(nativeHtml, /<details[^>]*open[^>]*data-legacy-cua-compat="true"/);
+  assert.doesNotMatch(nativeHtml, /id="btn-driver-install"/, "macOS 原生引擎就绪后不再引导安装外部 CuaDriver");
+});

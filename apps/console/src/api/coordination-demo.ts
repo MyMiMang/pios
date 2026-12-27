@@ -16,6 +16,17 @@ function clonePick(pick: ModelPick): ModelPick {
   };
 }
 
+export interface DemoVoiceRouteSnapshot {
+  readonly voiceFast: ModelPick | null;
+  readonly voiceSlow: ModelPick | null;
+}
+
+const demoVoiceRoutesByCompany = new Map<string, DemoVoiceRouteSnapshot>();
+
+export function getDemoVoiceRoutes(companyId: string): DemoVoiceRouteSnapshot | null {
+  return demoVoiceRoutesByCompany.get(companyId) ?? null;
+}
+
 interface DemoWorktreeRecord {
   summary: WorktreeSummary;
   readonly branchHead: string;
@@ -30,6 +41,8 @@ export function createDemoCoordination(deps: {
   let routeRev = 1;
   let frontRoute: ModelPick | null = null;
   let brainRoute: ModelPick | null = null;
+  let voiceFastRoute: ModelPick | null = null;
+  let voiceSlowRoute: ModelPick | null = null;
   let demoTraces: readonly ToolTraceRecord[] = [];
   let demoAsyncTasks: readonly AsyncTaskView[] = [];
   let demoDiagnoses: readonly Diagnosis[] = [];
@@ -257,15 +270,29 @@ export function createDemoCoordination(deps: {
     ] : [];
   };
 
+  const syncVoiceRouteStore = () => {
+    const companyId = deps.get().snapshot.company.id;
+    demoVoiceRoutesByCompany.set(companyId, {
+      voiceFast: voiceFastRoute ? clonePick(voiceFastRoute) : null,
+      voiceSlow: voiceSlowRoute ? clonePick(voiceSlowRoute) : null,
+    });
+  };
+
   const buildRoutesView = (): ChatRoutesView => {
     const main = clonePick(deps.get().snapshot.executive.profile.modelRoute);
+    const vf = voiceFastRoute ? clonePick(voiceFastRoute) : null;
+    const vs = voiceSlowRoute ? clonePick(voiceSlowRoute) : null;
     return {
       rev: routeRev,
       front: frontRoute ? clonePick(frontRoute) : null,
       brain: brainRoute ? clonePick(brainRoute) : null,
+      voiceFast: vf,
+      voiceSlow: vs,
       effective: {
         front: frontRoute ? clonePick(frontRoute) : main,
         brain: brainRoute ? clonePick(brainRoute) : main,
+        voiceFast: vf,
+        voiceSlow: vs,
       },
     };
   };
@@ -390,6 +417,9 @@ export function createDemoCoordination(deps: {
       routeRev = 1;
       frontRoute = null;
       brainRoute = null;
+      voiceFastRoute = null;
+      voiceSlowRoute = null;
+      demoVoiceRoutesByCompany.delete(deps.get().snapshot.company.id);
       seeded = false;
       demoTraces = [];
       demoAsyncTasks = [];
@@ -405,6 +435,9 @@ export function createDemoCoordination(deps: {
       routeRev += 1;
       frontRoute = routes.front ? clonePick(routes.front) : null;
       brainRoute = routes.brain ? clonePick(routes.brain) : null;
+      if ("voiceFast" in routes) voiceFastRoute = routes.voiceFast ? clonePick(routes.voiceFast) : null;
+      if ("voiceSlow" in routes) voiceSlowRoute = routes.voiceSlow ? clonePick(routes.voiceSlow) : null;
+      syncVoiceRouteStore();
       return buildRoutesView();
     },
     async getChatHistory(target) {

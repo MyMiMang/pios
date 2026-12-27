@@ -1,6 +1,7 @@
 import type {
   HostDriverStatus, ImportedFileSummary, McpExtensionView, PiSkillCatalog, SkillSummary, ToolCapabilities,
 } from "@pios/contracts";
+import { detectHostPlatform } from "./catalog.ts";
 import { buildDemoSkillCatalog } from "./skill-catalog-helpers.ts";
 
 export function pseudoSha256(seed: string): string {
@@ -93,6 +94,8 @@ export function createInitialDemoToolsAdmin(): {
     "file-supply": `供应商名称,证照状态,剩余有效期,建议动作\n华盛印务,即将到期,18 天,本周提醒续期并补交回执\n星河搭建,即将到期,26 天,同步备选一家备用搭建方\n青蓝视听,正常有效,14 个月,正常合作\n明光舞美,正常有效,11 个月,正常合作`,
   };
 
+  const isMac = detectHostPlatform() === "darwin";
+
   return {
     toolCapabilities: {
       builtinBrowser: { available: true, detail: "检测到本机 Chrome（独立隔离运行）", reason: null },
@@ -101,18 +104,39 @@ export function createInitialDemoToolsAdmin(): {
         detail: "已检测到本机容器工具（OrbStack），但尚未配置独立虚拟桌面镜像；绝不借用你的本机代替",
         reason: "desktop_image_not_configured",
       },
-      hostControl: { available: false, detail: "尚未安装独立本机驱动", reason: "host_driver_not_installed" },
+      hostControl: isMac
+        ? {
+            available: true,
+            detail: "macOS 原生视觉操控引擎内置就绪（免安装外部驱动，授予辅助功能与屏幕录制权限即可使用）",
+            reason: null,
+          }
+        : { available: false, detail: "尚未安装独立本机驱动", reason: "host_driver_not_installed" },
     },
-    hostDriverStatus: {
-      installed: false,
-      version: null,
-      availableVersion: "0.76.3",
-      operation: null,
-      progress: null,
-      error: null,
-      daemonRunning: false,
-      permissionsGuide: "macOS 请打开「系统设置 › 隐私与安全性」，分别为「辅助功能」和「屏幕录制」允许 PiOS 独立的 CuaDriver；装好驱动不等于已授权系统权限，也不会自动开启总开关。",
-    },
+    hostDriverStatus: isMac
+      ? {
+          installed: true,
+          version: "native-macos",
+          availableVersion: "0.76.3",
+          operation: null,
+          progress: null,
+          error: null,
+          daemonRunning: true,
+          engineKind: "native_macos",
+          nativeReady: true,
+          permissionsGuide: "macOS 已内置原生视觉操控引擎，无需下载安装外部驱动。请打开「系统设置 › 隐私与安全性」，分别为「辅助功能」和「屏幕录制」勾选允许 PiOS；授权后开启本机操控总开关即可使用。",
+        }
+      : {
+          installed: false,
+          version: null,
+          availableVersion: "0.76.3",
+          operation: null,
+          progress: null,
+          error: null,
+          daemonRunning: false,
+          engineKind: "cua",
+          nativeReady: false,
+          permissionsGuide: "请在本机系统设置中授予 PiOS 独立的 CuaDriver 辅助功能与屏幕录制权限；装好驱动不等于已授权系统权限，也不会自动开启总开关。",
+        },
     importedFiles: [imp1, imp2],
     skills,
     skillCatalog: buildDemoSkillCatalog(skills),

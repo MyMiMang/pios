@@ -392,7 +392,7 @@ export interface ContinuousSendGateInput {
   readonly hasOtherActiveRun: boolean;
   readonly hasPendingApproval: boolean;
   readonly routeChanged: boolean;
-  readonly pageInactive: boolean;
+  readonly pageInactive?: boolean;
 }
 
 export interface ContinuousSendGateResult {
@@ -402,9 +402,6 @@ export interface ContinuousSendGateResult {
 }
 
 export function evaluateContinuousSendGate(input: ContinuousSendGateInput): ContinuousSendGateResult {
-  if (input.pageInactive) {
-    return { allowAutoSend: false, allowDirect: false, reason: "窗口已切走，已暂停自动发送" };
-  }
   if (input.routeChanged) {
     return { allowAutoSend: false, allowDirect: false, reason: "对话目标已变化，已暂停自动发送" };
   }
@@ -470,8 +467,10 @@ export function formatVoiceModeReason(
       return { summary: "本句已处理完成", technical: null, isLocalFallbackCandidate: false };
     case "user_stopped":
       return { summary: "已停止连续语音操控", technical: null, isLocalFallbackCandidate: false };
+    case "emergency_stop":
+      return { summary: "已通过全局紧急停止中止电脑操作并释放麦克风", technical: tech, isLocalFallbackCandidate: false };
     case "focus_lost":
-      return { summary: "窗口切走或话题已切换，已自动停止收音", technical: tech, isLocalFallbackCandidate: false };
+      return { summary: "话题已切换，已自动停止收音", technical: tech, isLocalFallbackCandidate: false };
     case "stream_lost":
       return { summary: "与本地主台连接中断，已停止收音", technical: tech, isLocalFallbackCandidate: false };
     case "mic_unavailable":
@@ -488,7 +487,7 @@ export function formatVoiceModeReason(
       const clean = extraDetail?.trim() ?? "";
       const summary = clean && /[\u4e00-\u9fff]/.test(clean)
         ? clean
-        : "当前语音操控模型暂不可用于快慢回路，请在「设置 → 常规 → 语音」更换模型或恢复「跟随前台对话模型」";
+        : "当前电脑操控模型暂不可用，请前往「设置 → 模型与连接」选择已就绪且支持看图的模型";
       return { summary, technical: tech, isLocalFallbackCandidate: false };
     }
     case "busy":

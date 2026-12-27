@@ -242,6 +242,7 @@ test("createDraftFromTemplate assigns role-appropriate thinking tiers with fast=
           thinkingLevels: ["low", "medium", "high", "xhigh"],
           defaultThinking: "high",
           supportsFast: true,
+          supportsImageInput: true,
         },
         {
           id: "claude-sonnet-4-6",
@@ -251,6 +252,7 @@ test("createDraftFromTemplate assigns role-appropriate thinking tiers with fast=
           thinkingLevels: ["minimal", "medium", "high"],
           defaultThinking: "medium",
           supportsFast: true,
+          supportsImageInput: true,
         },
       ],
     },

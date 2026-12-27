@@ -390,7 +390,7 @@ test("Dual-column ModelPickerPopover renders search, channel filters, effort bar
     id: "anthropic", name: "Anthropic 官方", note: "", kind: "anthropic",
     models: [{
       id: "claude-opus-4-6", name: "Claude Opus 4.6", shortName: "Opus 4.6", desc: "旗舰",
-      thinkingLevels: ["off", "low", "medium", "high", "xhigh", "max"], defaultThinking: "high", supportsFast: true,
+      thinkingLevels: ["off", "low", "medium", "high", "xhigh", "max"], defaultThinking: "high", supportsFast: true, supportsImageInput: true,
     }],
   }];
   const pick: ModelPick = { provider: "anthropic", model: "claude-opus-4-6", thinking: "high", fast: false };
@@ -430,6 +430,13 @@ test("6-group full-screen SettingsWorkbench, global cross-page search index, and
   assert.equal(searchSettingsIndex("反重力")[0]?.modelsSubTab, "accounts");
   assert.equal(searchSettingsIndex("qwen")[0]?.tab, "models");
   assert.equal(searchSettingsIndex("hindsight")[0]?.tab, "memory");
+  for (const query of ["语音操控模型", "电脑操控模型", "视觉模型"]) {
+    const hit = searchSettingsIndex(query)[0];
+    assert.equal(hit?.id, "chat-routes", `搜索「${query}」应直达对话与电脑操控模型分流`);
+    assert.equal(hit?.tab, "models");
+    assert.equal(hit?.modelsSubTab, "models");
+    assert.equal(hit?.anchorSelector, "#settings-chat-routes-card");
+  }
 
   // 5 newly added API presets
   const ids = new Set(API_PROVIDER_PRESETS.map(p => p.id));
@@ -526,8 +533,8 @@ test("P1 regressions: import-only split fallback, archived config lock, sanitize
   const strictChannels: readonly ChannelOption[] = [{
     id: "openai", name: "OpenAI", note: "", kind: "openai",
     models: [
-      { id: "m-basic", name: "Basic", shortName: "Basic", desc: "", thinkingLevels: [], defaultThinking: null, supportsFast: false },
-      { id: "m-pro", name: "Pro", shortName: "Pro", desc: "", thinkingLevels: ["low", "high"], defaultThinking: "low", supportsFast: false },
+      { id: "m-basic", name: "Basic", shortName: "Basic", desc: "", thinkingLevels: [], defaultThinking: null, supportsFast: false, supportsImageInput: false },
+      { id: "m-pro", name: "Pro", shortName: "Pro", desc: "", thinkingLevels: ["low", "high"], defaultThinking: "low", supportsFast: false, supportsImageInput: true },
     ],
   }];
   assert.deepEqual(
@@ -542,13 +549,17 @@ test("P1 regressions: import-only split fallback, archived config lock, sanitize
   assert.match(busyPickerHtml, /disabled=""[^>]*data-model="m-pro"/);
   assert.match(busyPickerHtml, /disabled=""[^>]*data-mp-effort="low"/);
 
-  // 5. SettingsChatRoutesCard renders strictly 2 rows (front & brain), disables brain when routes=null, and mergeChatRoutePatch never wipes peer lane
+  // 5. SettingsChatRoutesCard renders 4 rows (front, brain, voiceFast, voiceSlow), disables non-front slots when routes=null, and mergeChatRoutePatch never wipes peer slots
   const routesLoadingHtml = api.renderChatRoutesCard(null, false);
   assert.match(routesLoadingHtml, /data-chat-route-row="front"/);
   assert.match(routesLoadingHtml, /data-chat-route-row="brain"/);
+  assert.match(routesLoadingHtml, /data-chat-route-row="voiceFast"/);
+  assert.match(routesLoadingHtml, /data-chat-route-row="voiceSlow"/);
   assert.doesNotMatch(routesLoadingHtml, /data-chat-route-row="main"/);
   assert.doesNotMatch(routesLoadingHtml, /data-route-picker="front"[^>]*disabled=""/);
   assert.match(routesLoadingHtml, /data-route-picker="brain"[^>]*disabled=""/);
+  assert.match(routesLoadingHtml, /data-route-picker="voiceFast"[^>]*disabled=""/);
+  assert.match(routesLoadingHtml, /data-route-picker="voiceSlow"[^>]*disabled=""/);
   assert.match(routesLoadingHtml, /加载中…/);
 
   const pickA: ModelPick = { provider: "api", model: "a", thinking: "low", fast: false };
@@ -556,6 +567,14 @@ test("P1 regressions: import-only split fallback, archived config lock, sanitize
   const pickC: ModelPick = { provider: "api", model: "c", thinking: "max", fast: true };
   assert.deepEqual(mergeChatRoutePatch({ front: pickA, brain: pickB }, { brain: pickC }), { front: pickA, brain: pickC });
   assert.deepEqual(mergeChatRoutePatch({ front: pickA, brain: pickB }, { front: null }), { front: null, brain: pickB });
+  assert.deepEqual(
+    mergeChatRoutePatch({ front: pickA, brain: pickB, voiceFast: null, voiceSlow: null }, { voiceFast: pickC }),
+    { front: pickA, brain: pickB, voiceFast: pickC, voiceSlow: null },
+  );
+  assert.deepEqual(
+    mergeChatRoutePatch({ front: pickA, brain: pickB, voiceFast: pickC, voiceSlow: pickB }, { voiceSlow: null }),
+    { front: pickA, brain: pickB, voiceFast: pickC, voiceSlow: null },
+  );
 
   // 6. Active run Enter guard and sidebar topic switch-to-main guard
   const composerSrc = readFileSync(join(consoleRoot, "src/components/ChatComposer.tsx"), "utf8");

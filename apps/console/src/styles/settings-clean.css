@@ -484,11 +484,11 @@
 }
 
 @media (max-width: 768px) {
-  .settings-shell {
+  #settings-shell.settings-shell {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);
   }
-  .settings-nav {
+  #settings-shell .settings-nav {
     flex-direction: column;
     align-items: stretch;
     padding: 10px 12px;
@@ -497,23 +497,23 @@
     border-right: none;
     border-bottom: 1px solid var(--line-subtle);
   }
-  .settings-nav-top-mobile {
+  #settings-shell .settings-nav-top-mobile {
     display: flex;
     align-items: center;
     gap: 8px;
   }
-  .settings-back {
+  #settings-shell .settings-back {
     margin-bottom: 0;
     height: 32px;
     padding: 0 8px;
     flex-shrink: 0;
   }
-  .settings-search-box {
+  #settings-shell .settings-search-box {
     margin-bottom: 0;
     flex: 1;
     min-width: 0;
   }
-  .settings-nav-scroll {
+  #settings-shell .settings-nav-scroll {
     display: flex;
     flex-direction: row;
     align-items: center;
@@ -521,32 +521,32 @@
     overflow-x: auto;
     padding-bottom: 2px;
   }
-  .settings-nav-group {
+  #settings-shell .settings-nav-group {
     display: contents;
   }
-  .settings-nav-group-label {
+  #settings-shell .settings-nav-group-label {
     display: none;
   }
-  .settings-nav-btn {
+  #settings-shell .settings-nav-btn {
     padding: 6px 10px;
     font-size: 12.5px;
     flex-shrink: 0;
     white-space: nowrap;
   }
-  .settings-body {
+  #settings-shell .settings-body {
     padding: 20px 16px 48px;
   }
-  .settings-inner h1 {
+  #settings-shell .settings-inner h1 {
     font-size: 20px;
   }
-  .settings-inner .fa-head {
+  #settings-shell .settings-inner .fa-head {
     flex-direction: row;
     align-items: center;
   }
-  .settings-inner .fa-switch {
+  #settings-shell .settings-inner .fa-switch {
     width: 44px;
   }
-  .engine-flat-row {
+  #settings-shell .engine-flat-row {
     flex-direction: column;
     align-items: flex-start;
     gap: 8px;

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import type { ModelPick } from "@pios/contracts";
+import type { ModelPick, VoiceModelCandidateDiagnosis } from "@pios/contracts";
 import {
   channelSupportsFast, findCatalogModel, formatThinkingLabel, getThinkingMeta, resolveChannelFilterGroup,
   type ChannelOption,
@@ -50,13 +50,16 @@ export type PickerPlacement = "above-right" | "above-left" | "below-right" | "be
 
 interface ModelPickerPopoverProps {
   readonly channels: readonly ChannelOption[];
-  readonly current: ModelPick;
+  readonly current: ModelPick | null;
   readonly title?: string | undefined;
   readonly subtitle?: string | undefined;
   readonly showSettingsLink?: boolean | undefined;
   readonly placement?: PickerPlacement | undefined;
   readonly closeOnModelPick?: boolean | undefined;
   readonly disabled?: boolean | undefined;
+  readonly visionOnlyHint?: boolean | undefined;
+  readonly voiceSlot?: "voiceFast" | "voiceSlow" | undefined;
+  readonly candidates?: readonly VoiceModelCandidateDiagnosis[] | undefined;
   readonly onSelect: (next: ModelPick) => void;
   readonly onClose: () => void;
   readonly onOpenSettings?: (() => void) | undefined;
@@ -71,20 +74,31 @@ export function ModelPickerPopover({
   placement = "above-right",
   closeOnModelPick = false,
   disabled = false,
+  visionOnlyHint = false,
+  voiceSlot = "voiceFast",
+  candidates,
   onSelect,
   onClose,
   onOpenSettings,
 }: ModelPickerPopoverProps) {
   const [searchText, setSearchText] = useState("");
   const [channelFilter, setChannelFilter] = useState<ChannelFilterId>("all");
-  const [draft, setDraft] = useState<ModelPick>(current);
+  const [draft, setDraft] = useState<ModelPick | null>(current);
 
   useEffect(() => {
     setDraft(current);
-  }, [current.provider, current.model, current.thinking, current.fast]);
+  }, [current?.provider, current?.model, current?.thinking, current?.fast]);
 
-  const currentInfo = findCatalogModel(channels, draft.provider, draft.model);
-  const currentChannelKind = currentInfo.channel.kind;
+  const candidateMap = useMemo(() => {
+    const map = new Map<string, VoiceModelCandidateDiagnosis>();
+    for (const item of candidates ?? []) {
+      map.set(`${item.provider}\0${item.model}`, item);
+    }
+    return map;
+  }, [candidates]);
+
+  const currentInfo = draft ? findCatalogModel(channels, draft.provider, draft.model) : null;
+  const currentChannelKind = currentInfo?.channel.kind;
   const canConfigureFast = Boolean(currentChannelKind && channelSupportsFast(currentChannelKind));
   const fastDisabledReason = currentChannelKind === "codex"
     ? "Codex 未上报此模型加速标记；若账号支持，可在「渠道设置 → Codex」手动开启。"
@@ -95,14 +109,35 @@ export function ModelPickerPopover({
   const flatModels = useMemo(
     () => channels.flatMap(ch => {
       const group = resolveChannelFilterGroup(ch);
-      return ch.models.map(m => ({ channel: ch, model: m, group }));
+      return ch.models.map(m => {
+        const diag = candidateMap.get(`${ch.id}\0${m.id}`) ?? null;
+        const supportsVision = diag ? diag.supportsImageInput : Boolean(m.supportsImageInput);
+        const canUseVision = diag
+          ? (voiceSlot === "voiceSlow" ? diag.canUseAsVoiceSlow : diag.canUseAsVoiceFast)
+          : supportsVision;
+        const blockedReason = !visionOnlyHint || canUseVision
+          ? null
+          : (!supportsVision ? "仅文本，不可用于看图操控" : (diag?.reason ?? "暂不可用于看图操控"));
+        return { channel: ch, model: m, group, diag, supportsVision, canUseVision, blockedReason };
+      });
     }),
-    [channels],
+    [channels, candidateMap, visionOnlyHint, voiceSlot],
+  );
+
+  const recommendedKey = useMemo(() => {
+    if (!visionOnlyHint) return null;
+    const hit = flatModels.find(entry => entry.canUseVision);
+    return hit ? `${hit.channel.id}\0${hit.model.id}` : null;
+  }, [flatModels, visionOnlyHint]);
+
+  const visionReadyCount = useMemo(
+    () => flatModels.filter(entry => entry.canUseVision).length,
+    [flatModels],
   );
 
   const filteredModels = useMemo(() => {
     const q = searchText.trim().toLowerCase();
-    return flatModels.filter(entry => {
+    const list = flatModels.filter(entry => {
       if (channelFilter !== "all" && entry.group !== channelFilter) return false;
       if (!q) return true;
       return entry.model.name.toLowerCase().includes(q)
@@ -110,15 +145,18 @@ export function ModelPickerPopover({
         || entry.channel.name.toLowerCase().includes(q)
         || entry.model.desc.toLowerCase().includes(q);
     });
-  }, [flatModels, channelFilter, searchText]);
+    if (!visionOnlyHint) return list;
+    const rank = (entry: (typeof list)[number]) => (entry.canUseVision ? 0 : entry.supportsVision ? 1 : 2);
+    return [...list].sort((a, b) => rank(a) - rank(b));
+  }, [flatModels, channelFilter, searchText, visionOnlyHint]);
 
-  const handleModelClick = (provider: string, modelId: string) => {
-    if (disabled) return;
+  const handleModelClick = (provider: string, modelId: string, blocked: boolean) => {
+    if (disabled || blocked) return;
     const next = sanitizeModelPick(channels, {
       provider,
       model: modelId,
-      thinking: draft.thinking,
-      fast: draft.fast,
+      thinking: draft?.thinking ?? null,
+      fast: draft?.fast ?? false,
     });
     setDraft(next);
     onSelect(next);
@@ -126,7 +164,7 @@ export function ModelPickerPopover({
   };
 
   const handleThinkingClick = (level: string | null) => {
-    if (disabled) return;
+    if (disabled || !draft) return;
     const info = findCatalogModel(channels, draft.provider, draft.model);
     if (level === null) {
       if (!info.model.allowDefaultThinking) return;
@@ -139,7 +177,7 @@ export function ModelPickerPopover({
   };
 
   const handleFastToggle = () => {
-    if (disabled) return;
+    if (disabled || !draft) return;
     const info = findCatalogModel(channels, draft.provider, draft.model);
     if (!info.model.supportsFast) return;
     const next = sanitizeModelPick(channels, { ...draft, fast: !draft.fast });
@@ -197,26 +235,56 @@ export function ModelPickerPopover({
       ) : (
         <div className="mp-body">
           <div className="mp-col-models scroller" role="listbox" aria-label="可选模型列表">
+            {visionOnlyHint && visionReadyCount === 0 && (
+              <div className="mp-vision-note" role="status" data-mp-vision-empty-hint="true">
+                当前已启用的模型暂不支持看图或渠道未就绪，可在下方「已保存的 API 渠道」或「已启用模型」中开启支持看图的模型。
+              </div>
+            )}
             {filteredModels.length === 0 ? (
               <div className="mp-effort-empty">没有找到匹配的模型，试试清空筛选或搜索关键词。</div>
             ) : (
-              filteredModels.map(({ channel, model }) => {
-                const isSelected = draft.provider === channel.id && draft.model === model.id;
+              filteredModels.map(({ channel, model, diag, supportsVision, canUseVision, blockedReason }) => {
+                const key = `${channel.id}\0${model.id}`;
+                const isSelected = Boolean(draft && draft.provider === channel.id && draft.model === model.id);
+                const blocked = Boolean(visionOnlyHint && !canUseVision);
+                const isRecommended = Boolean(visionOnlyHint && key === recommendedKey);
+                const showReadyBadge = Boolean((visionOnlyHint || diag) && canUseVision);
                 return (
                   <button
                     key={`${channel.id}:${model.id}`}
                     type="button"
                     role="option"
                     aria-selected={isSelected}
-                    disabled={disabled}
-                    className={`mp-model-row${isSelected ? " is-selected" : ""}`}
+                    aria-disabled={blocked || undefined}
+                    disabled={disabled || blocked}
+                    className={`mp-model-row${isSelected ? " is-selected" : ""}${blocked ? " is-vision-blocked" : ""}`}
                     data-model={model.id}
                     data-provider={channel.id}
-                    onClick={() => handleModelClick(channel.id, model.id)}
+                    data-supports-vision={supportsVision ? "true" : "false"}
+                    data-vision-usable={canUseVision ? "true" : "false"}
+                    onClick={() => handleModelClick(channel.id, model.id, blocked)}
                   >
                     <span className="mp-model-info">
-                      <span className="mp-model-name">{model.name}</span>
-                      <span className="mp-model-src">{channel.name}</span>
+                      <span className="mp-model-name-row">
+                        <span className="mp-model-name">{model.name}</span>
+                        <span
+                          className={`mp-cap-badge ${supportsVision ? "is-vision" : "is-text"}`}
+                          data-mp-vision-badge={supportsVision ? "vision" : "text"}
+                        >
+                          {supportsVision ? "看图" : "仅文本"}
+                        </span>
+                        {showReadyBadge && (
+                          <span
+                            className={`mp-cap-badge ${isRecommended ? "is-recommended" : "is-ready"}`}
+                            data-mp-ready-badge={isRecommended ? "recommended" : "ready"}
+                          >
+                            {isRecommended ? "推荐" : "就绪"}
+                          </span>
+                        )}
+                      </span>
+                      <span className="mp-model-src">
+                        {blockedReason ? `${channel.name} · ${blockedReason}` : channel.name}
+                      </span>
                     </span>
                     <span className="mp-check" aria-hidden="true">{isSelected ? "✓" : ""}</span>
                   </button>
@@ -228,7 +296,11 @@ export function ModelPickerPopover({
           <div className="mp-col-effort" data-mp-effort-col="true">
             <div>
               <div className="mp-col-title">思考等级</div>
-              {currentInfo.model.thinkingLevels.length > 0 ? (
+              {!currentInfo || !draft ? (
+                <div className="mp-effort-empty">
+                  请在左侧选择一个支持看图的就绪模型。
+                </div>
+              ) : currentInfo.model.thinkingLevels.length > 0 ? (
                 <div className="mp-effort-list" role="radiogroup" aria-label="思考等级">
                   {currentInfo.model.allowDefaultThinking && (
                     <button
@@ -291,33 +363,37 @@ export function ModelPickerPopover({
               )}
             </div>
 
-            <div className={`mp-fast-row${currentInfo.model.supportsFast ? "" : " is-disabled"}`}>
-              <span>⚡ 响应加速</span>
-              <button
-                type="button"
-                className="switch-btn"
-                role="switch"
-                data-mp-fast-switch="true"
-                aria-checked={Boolean(draft.fast && currentInfo.model.supportsFast)}
-                disabled={disabled || !currentInfo.model.supportsFast}
-                aria-label="切换响应加速"
-                onClick={handleFastToggle}
-              />
-            </div>
-            {!currentInfo.model.supportsFast && (
-              <div className="mp-fast-hint" data-mp-fast-hint="true">
-                <span>{fastDisabledReason}</span>
-                {canConfigureFast && onOpenSettings && (
+            {currentInfo && draft && (
+              <>
+                <div className={`mp-fast-row${currentInfo.model.supportsFast ? "" : " is-disabled"}`}>
+                  <span>⚡ 响应加速</span>
                   <button
                     type="button"
-                    className="mp-fast-hint-link"
-                    data-mp-fast-settings="true"
-                    onClick={onOpenSettings}
-                  >
-                    去设置 →
-                  </button>
+                    className="switch-btn"
+                    role="switch"
+                    data-mp-fast-switch="true"
+                    aria-checked={Boolean(draft.fast && currentInfo.model.supportsFast)}
+                    disabled={disabled || !currentInfo.model.supportsFast}
+                    aria-label="切换响应加速"
+                    onClick={handleFastToggle}
+                  />
+                </div>
+                {!currentInfo.model.supportsFast && (
+                  <div className="mp-fast-hint" data-mp-fast-hint="true">
+                    <span>{fastDisabledReason}</span>
+                    {canConfigureFast && onOpenSettings && (
+                      <button
+                        type="button"
+                        className="mp-fast-hint-link"
+                        data-mp-fast-settings="true"
+                        onClick={onOpenSettings}
+                      >
+                        去设置 →
+                      </button>
+                    )}
+                  </div>
                 )}
-              </div>
+              </>
             )}
           </div>
         </div>

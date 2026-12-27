@@ -1,5 +1,5 @@
 import type {
-  AsyncTaskView, BusinessCommand, BusinessReply, ChatLane, ChatRouteSettings, ChatRoutesView,
+  AsyncTaskView, BusinessCommand, BusinessReply, ChatLane, ChatRouteSettings, ChatRouteSlot, ChatRoutesView,
   ChatTarget, Diagnosis, InboxMessage, IncidentId, MessageId, MessageResult, MissionId, ModelPick,
   RoleId, RoleView, SegmentId, Task, TaskId, ToolTraceQuery, ToolTraceRecord, UtcMillis,
   WorkProgress, WorktreeDiffView, WorktreeMergeView, WorktreeRollbackView, WorktreeSummary,
@@ -17,7 +17,7 @@ export interface CoordinationTransport {
   getChatRoutes(): Promise<ChatRoutesView>;
   setChatRoutes(
     expectedRev: number,
-    routes: Pick<ChatRouteSettings, "front" | "brain">,
+    routes: Pick<ChatRouteSettings, ChatRouteSlot>,
   ): Promise<ChatRoutesView>;
   getChatHistory(
     target: Readonly<{ readonly kind: ChatLane }>,

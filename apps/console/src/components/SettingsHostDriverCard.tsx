@@ -15,6 +15,7 @@ interface SettingsHostDriverCardProps {
 }
 
 const FALLBACK_PERMISSIONS_GUIDE = "安装完成后，请在本机「系统设置 › 隐私与安全性」里手动勾选允许 PiOS 独立的 CuaDriver 使用辅助功能与屏幕录制；PiOS 不会自动替你修改系统权限。";
+const NATIVE_MACOS_PERMISSIONS_GUIDE = "macOS 已内置原生视觉操控引擎，无需下载安装外部驱动。请打开「系统设置 › 隐私与安全性」，为 PiOS 手动勾选「辅助功能」与「屏幕录制」权限；授权后开启本机操控总开关即可使用。";
 
 export function SettingsHostDriverCard({
   status,
@@ -31,9 +32,11 @@ export function SettingsHostDriverCard({
   const [blockedPaste, setBlockedPaste] = useState(false);
   const [confirmUninstall, setConfirmUninstall] = useState(false);
 
+  const isNativeMacos = status?.engineKind === "native_macos" && status?.nativeReady === true;
   const isWorking = status?.operation === "install" || status?.operation === "uninstall";
   const isInstalling = status?.operation === "install";
   const isInstalled = Boolean(status?.installed);
+  const hasLegacyDriverInstalled = isNativeMacos && isInstalled && Boolean(status?.version && status.version !== "native-macos");
   const availableVersion = status?.availableVersion ?? null;
   const hasIntegrityError = status?.error === "integrity_error" || status?.error === "integrity_mismatch";
   const blockedByIntegrity = hasIntegrityError && (!availableVersion || status?.error === "integrity_error");
@@ -63,7 +66,86 @@ export function SettingsHostDriverCard({
   const hasKnownTotal = Boolean(progress && progress.totalBytes !== null && progress.totalBytes > 0);
   const phaseLabel = formatDriverPhaseLabel(status?.operation ?? null, progress?.phase ?? null);
   const bytesLabel = formatDriverProgressBytes(progress);
-  const guideText = status?.permissionsGuide?.trim() || FALLBACK_PERMISSIONS_GUIDE;
+  const guideText = status?.permissionsGuide?.trim()
+    || (isNativeMacos ? NATIVE_MACOS_PERMISSIONS_GUIDE : FALLBACK_PERMISSIONS_GUIDE);
+
+  if (isNativeMacos) {
+    return (
+      <div
+        className="driver-panel"
+        id="host-driver-panel"
+        data-driver-state="native_ready"
+        data-native-engine="native_macos"
+      >
+        <div className="driver-panel-head">
+          <div className="driver-title-group">
+            <div style={{ display: "flex", alignItems: "center", gap: 7, flexWrap: "wrap" }}>
+              <strong>macOS 原生视觉操控引擎 · 内置就绪</strong>
+              <span className="tag tag-ok" data-native-ready-badge="true">内置就绪</span>
+              <span className="tag">免安装外部驱动</span>
+            </div>
+            <div className="set-row-desc">
+              PiOS 已内置 macOS 原生截屏缩放、Retina 精准映射、键鼠注入与外置原生安全护栏，无需下载安装外部 CuaDriver；仅需在系统设置授予辅助功能与屏幕录制权限即可使用。
+            </div>
+          </div>
+        </div>
+
+        <div className="driver-guide-box" data-driver-permissions-guide="true">
+          <div className="driver-guide-title">系统权限说明（仅需系统授权与开启总开关）</div>
+          <div className="driver-guide-text">{guideText}</div>
+          <div className="driver-guide-note">
+            提醒：引擎内置就绪 ≠ 已授权系统权限，也 ≠ 开启本机操控总开关；遇锁屏、密码框、支付外发或你动键鼠会自动拦截让权。
+          </div>
+        </div>
+
+        <details className="fold-steps driver-advanced" data-legacy-cua-compat="true">
+          <summary>高级兼容 · 外部 CuaDriver（macOS 无需安装）</summary>
+          <div className="set-row-desc" style={{ marginTop: 8 }}>
+            当前 macOS 已由内置原生视觉引擎接管，无需下载或运行外部 CuaDriver。
+          </div>
+          {hasLegacyDriverInstalled && (
+            <div className="admin-item-actions" style={{ marginTop: 10 }}>
+              {confirmUninstall ? (
+                <>
+                  <button
+                    type="button"
+                    id="btn-driver-uninstall-confirm"
+                    className="btn btn-sm btn-danger"
+                    disabled={actionBusy}
+                    onClick={() => {
+                      void onUninstall().then(ok => {
+                        if (ok) setConfirmUninstall(false);
+                      });
+                    }}
+                  >
+                    {busyKey === "driver-uninstall" ? "卸载中…" : "确认清理旧驱动"}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={actionBusy}
+                    onClick={() => setConfirmUninstall(false)}
+                  >
+                    取消
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  id="btn-driver-uninstall"
+                  className="btn btn-sm btn-danger-ghost"
+                  disabled={actionBusy}
+                  onClick={() => setConfirmUninstall(true)}
+                >
+                  清理历史外部驱动（v{status?.version}）
+                </button>
+              )}
+            </div>
+          )}
+        </details>
+      </div>
+    );
+  }
 
   return (
     <div className="driver-panel" id="host-driver-panel" data-driver-state={isWorking ? status.operation : (isInstalled ? "installed" : "not_installed")}>

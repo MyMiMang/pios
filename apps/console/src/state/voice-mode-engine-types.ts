@@ -55,6 +55,7 @@ export interface ContinuousVoiceState {
   readonly micError: VoiceMicErrorInfo | null;
   readonly canSwitchToCloud: boolean;
   readonly notice: string | null;
+  readonly backgrounded?: boolean;
 }
 
 export type ContinuousMicFactory = (opts: {
@@ -117,6 +118,7 @@ export const INITIAL_CONTINUOUS_VOICE_STATE: ContinuousVoiceState = {
   micError: null,
   canSwitchToCloud: false,
   notice: null,
+  backgrounded: false,
 };
 
 export function isActiveVoiceModePhase(phase: VoiceModePhase): boolean {

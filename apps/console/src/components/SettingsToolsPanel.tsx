@@ -58,7 +58,15 @@ export function SettingsToolsPanel({
 
   const caps = toolsAdmin.liveCapabilities ?? toolCapabilities;
   const driverStatus = toolsAdmin.hostDriverStatus ?? hostDriverStatus;
-  const hostCap = formatEngineCapabilityText("hostControl", caps?.hostControl ?? null);
+  const isNativeMacosHost = driverStatus?.engineKind === "native_macos" && driverStatus?.nativeReady === true;
+  const hostCap = isNativeMacosHost
+    ? {
+        available: true,
+        tone: "ok" as const,
+        badge: "内置就绪",
+        detail: "macOS 原生视觉操控引擎内置就绪，免下载外部驱动；授予辅助功能与屏幕录制权限即可使用。",
+      }
+    : formatEngineCapabilityText("hostControl", caps?.hostControl ?? null);
   const browserCap = formatEngineCapabilityText("builtinBrowser", caps?.builtinBrowser ?? null);
 
   const capTagCls = (tone: "ok" | "warn" | "muted") =>
@@ -155,7 +163,7 @@ export function SettingsToolsPanel({
               <div className="engine-flat-row" data-cap-card="hostControl">
                 <div className="engine-flat-main">
                   <div className="engine-flat-head">
-                    <strong>本机操控驱动</strong>
+                    <strong>{isNativeMacosHost ? "macOS 原生视觉操控引擎" : "本机操控驱动"}</strong>
                     <span className={`tag${capTagCls(hostCap.tone)}`}>{hostCap.badge}</span>
                   </div>
                   <div className="set-row-desc">{hostCap.detail}</div>

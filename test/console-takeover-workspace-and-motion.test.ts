@@ -172,8 +172,8 @@ const SAMPLE_MODEL: ModelPick = { provider: "api", model: "claude-opus-4-6", thi
 const SAMPLE_CHANNELS: readonly ChannelOption[] = [{
   id: "api", name: "主模型渠道", note: "",
   models: [
-    { id: "claude-opus-4-6", name: "Claude Opus 4.6", shortName: "Opus", desc: "深度推理", thinkingLevels: ["medium", "high"], defaultThinking: "high", supportsFast: false },
-    { id: "gemini-3-flash", name: "Gemini 3 Flash", shortName: "Flash", desc: "快速响应", thinkingLevels: ["low", "medium"], defaultThinking: "low", supportsFast: false },
+    { id: "claude-opus-4-6", name: "Claude Opus 4.6", shortName: "Opus", desc: "深度推理", thinkingLevels: ["medium", "high"], defaultThinking: "high", supportsFast: false, supportsImageInput: true },
+    { id: "gemini-3-flash", name: "Gemini 3 Flash", shortName: "Flash", desc: "快速响应", thinkingLevels: ["low", "medium"], defaultThinking: "low", supportsFast: false, supportsImageInput: true },
   ],
 }];
 
@@ -519,9 +519,13 @@ test("SettingsChatRoutesCard uses custom popovers without <select>, and GrowthVi
   assert.match(routesHtml, /data-settings-chat-routes="true"/);
   assert.match(routesHtml, /data-chat-route-row="front"/);
   assert.match(routesHtml, /data-chat-route-row="brain"/);
+  assert.match(routesHtml, /data-chat-route-row="voiceFast"/);
+  assert.match(routesHtml, /data-chat-route-row="voiceSlow"/);
   assert.doesNotMatch(routesHtml, /data-chat-route-row="main"/);
   assert.match(routesHtml, /data-route-picker="front"/);
   assert.match(routesHtml, /data-route-picker="brain"/);
+  assert.match(routesHtml, /data-route-picker="voiceFast"/);
+  assert.match(routesHtml, /data-route-picker="voiceSlow"/);
   assert.doesNotMatch(routesHtml, /data-route-reset="front"/);
   assert.match(routesHtml, /日常主力/);
   assert.match(routesHtml, /当前同前台/);

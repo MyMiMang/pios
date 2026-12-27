@@ -111,6 +111,7 @@ const SAMPLE_CHANNELS: readonly ChannelOption[] = [
         thinkingLevels: ["low", "medium", "high"],
         defaultThinking: "medium",
         supportsFast: false,
+        supportsImageInput: true,
       },
       {
         id: "gemini-3-flash",
@@ -120,6 +121,7 @@ const SAMPLE_CHANNELS: readonly ChannelOption[] = [
         thinkingLevels: ["low", "medium", "high"],
         defaultThinking: "low",
         supportsFast: false,
+        supportsImageInput: true,
       },
     ],
   },
