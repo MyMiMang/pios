@@ -80,7 +80,7 @@ function runtime(replies: string[]) {
   const perform: Runtime["streamModelText"] = Object.assign(async (...args: Parameters<Runtime["streamModelText"]>) => {
     const reply = replies.shift(); assert.notEqual(reply, undefined);
     args[6](reply!); return reply!;
-  }, { available() {} });
+  }, { available() {}, diagnose: () => ({ ok: true } as const) });
   return { streamModelText: perform } as Runtime;
 }
 function observations(events: string[], unchanged = false) {
@@ -216,9 +216,9 @@ test("runner never probes either model for pure intents; host and ambiguous rout
   let probes = 0;
   for (const missing of ["fast", "slow"] as const) {
     const fake = runtime([]);
-    fake.streamModelText.available = (_pick, kind) => {
+    fake.streamModelText.diagnose = (_pick, kind) => {
       probes++;
-      if (kind === missing) throw Error("no " + missing);
+      return kind === missing ? { ok: false, issue: "channel_unavailable" } : { ok: true };
     };
     const seen: string[] = [];
     const deps = { report() {}, host: observations(seen), async pios(text: string) { seen.push(text); return true; } };

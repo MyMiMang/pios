@@ -1,5 +1,5 @@
-import type { CompanyStore } from "../../packages/company/src/index.ts";
-import type { ModelPick, VoiceModeReason } from "../../packages/contracts/src/index.ts";
+import { CompanyError, type CompanyStore } from "../../packages/company/src/index.ts";
+import type { ModelPick, ModelRef, VoiceModeReason } from "../../packages/contracts/src/index.ts";
 import { RuntimeError, type Runtime } from "../../packages/runtime/src/index.ts";
 import type { ChatToolsService } from "./chat-tools.ts";
 import { checkAttempt, createGateway, type ActiveAttempt } from "./gateway.ts";
@@ -12,9 +12,17 @@ const piosTools = new Set(["pi.missions.list", "pi.mission.inspect", "pi.reminde
   "department.view", "pi.company.status", "pi.memory_recall", "pi.async_task.list"]);
 export const voiceDescendantTool = (name: string) => !/^(?:pi\.(?:host|desktop|browser|mcp|mail|vault|runtime)|host\.|desktop\.|browser\.|mcp\.|(?:pi\.)?bash$)/u.test(name);
 
-export function checkVoiceRoute(text: string, runtime: Runtime, frontPick: () => ModelPick) {
+export function checkVoiceRoute(text: string, runtime: Runtime, frontPick: () => ModelPick, controlModel: ModelRef | null = null,
+  allowedModels?: readonly ModelRef[]) {
   const intent = classifyDeterministicVoiceIntent(text);
-  if (!intent) voicePicks(runtime, frontPick());
+  if (!intent) {
+    try { voicePicks(runtime, frontPick(), { controlModel, allowedModels }); }
+    catch (error) {
+      if (error instanceof VoiceModeFailure && error.reason === "route_unavailable" && error.detail)
+        throw new CompanyError("route_unavailable", error.detail, { userDetail: error.detail });
+      throw error;
+    }
+  }
   return intent;
 }
 
@@ -49,7 +57,8 @@ function queryLedger(store: CompanyStore, target: Extract<DeterministicVoiceInte
 }
 
 export async function executeVoiceRun(store: CompanyStore, runtime: Runtime, live: ActiveAttempt,
-  mode: ReturnType<typeof createVoiceMode>, chatTools: ChatToolsService, events: ReturnType<typeof createStream>) {
+  mode: ReturnType<typeof createVoiceMode>, chatTools: ChatToolsService, events: ReturnType<typeof createStream>,
+  controlModel: ModelRef | null) {
   const run = live.run;
   if (run.target.kind !== "chat") throw new RuntimeError("voice_run_mismatch");
   const message = store.getMessage(run.target.messageId), role = { ...store.getRoleVersion(run.roleVersionId), modelRoute: run.modelSnapshot };
@@ -119,7 +128,7 @@ export async function executeVoiceRun(store: CompanyStore, runtime: Runtime, liv
         if (!answered && intent?.kind === "query") { answer = queryLedger(store, intent.target); return true; }
         return confirmedPios || answered;
       },
-    }, acceptedIntent);
+    }, acceptedIntent, { controlModel, allowedModels: controlModel ? store.getCompany().allowedModels : undefined });
     checkAttempt(store, run);
     answer = answer || (result.effect === "confirmed" ? "已完成并复核本机操作。" : "已处理本次语音指令。");
     store.finishVoiceRun(run.id, run.attempt, message.id, answer);
@@ -128,7 +137,7 @@ export async function executeVoiceRun(store: CompanyStore, runtime: Runtime, liv
     const why: VoiceModeReason = error instanceof VoiceModeFailure ? error.reason : signal.aborted ? "user_stopped" : "need_user";
     const hadEffect = confirmedPios || (error instanceof VoiceModeFailure && (error.completed > 0 || error.effect !== "none"));
     const status = why === "unknown_effect" ? "无法确认电脑是否收到最后一个动作。请先核对，不要重试。"
-      : `${hadEffect ? "前面的步骤已有结果；" : ""}剩余步骤未继续。${why === "need_user" ? "请确认接下来要做什么。" : ""}`;
+      : `${hadEffect ? "前面的步骤已有结果；" : ""}剩余步骤未继续。${error instanceof VoiceModeFailure && error.detail ? error.detail : why === "need_user" ? "请确认接下来要做什么。" : ""}`;
     if (signal.aborted) { if (hadEffect) publish(status); throw error; }
     checkAttempt(store, run);
     const response = answer && acceptedIntent && !hadEffect ? answer : answer ? `${answer}\n${status}` : status;

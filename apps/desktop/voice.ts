@@ -4,11 +4,15 @@ import { existsSync, lstatSync, readFileSync, renameSync, unlinkSync, writeFileS
 import type { IncomingMessage } from "node:http";
 import { join } from "node:path";
 import { CompanyError } from "../../packages/company/src/index.ts";
+import type { ModelPick, ModelRef } from "../../packages/contracts/src/organization.ts";
 import type {
   VoiceConfigPatch, VoiceConfigView, VoiceSpeakResult, VoiceSttMode, VoiceTranscribeResult, VoiceTtsMode,
 } from "../../packages/contracts/src/phase3.ts";
 import { assertWriter, createSecretBox, verifyChain, type Writer } from "../../packages/platform/src/index.ts";
 import { endpoint, resourceRequest, RuntimeError, type Runtime } from "../../packages/runtime/src/index.ts";
+
+import { modelId, name } from "../../packages/runtime/src/guard.ts";
+import { diagnoseVoiceControlModel } from "./voice-mode-runner.ts";
 
 const VOICE_NAME_RE = /^[A-Za-z0-9 _()-]{1,48}$/;
 const CONTROL_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
@@ -40,6 +44,7 @@ type StoredVoiceConfig = {
   ttsModel: string;
   sttModel: string;
   proxyId: string | null;
+  controlModel: ModelRef | null;
 };
 
 function defaultConfig(): StoredVoiceConfig {
@@ -53,7 +58,16 @@ function defaultConfig(): StoredVoiceConfig {
     ttsModel: "tts-1",
     sttModel: "whisper-1",
     proxyId: null,
+    controlModel: null,
   };
+}
+
+function parseControlModel(value: unknown): ModelRef | null {
+  if (!value || typeof value !== "object" || Object.getPrototypeOf(value) !== Object.prototype ||
+      Object.keys(value).length !== 2 || !Object.hasOwn(value, "provider") || !Object.hasOwn(value, "model") ||
+      !("provider" in value) || !("model" in value)) return null;
+  try { return Object.freeze({ provider: name(value.provider), model: modelId(value.model) }); }
+  catch { return null; }
 }
 
 export type MacosVoice = Readonly<{ name: string; locale: string }>;
@@ -145,7 +159,12 @@ export type VoiceMacosDeps = Readonly<{
   spawnSay?: (args: readonly string[]) => SayProcess;
 }>;
 
-export function createVoiceService(writer: Writer, runtime: Runtime, deps: VoiceMacosDeps = {}) {
+type VoiceServiceOptions = VoiceMacosDeps & Readonly<{
+  allowedModels?: () => readonly ModelRef[];
+  frontPick?: () => ModelPick;
+}>;
+
+export function createVoiceService(writer: Writer, runtime: Runtime, deps: VoiceServiceOptions = {}) {
   const secrets = createSecretBox(writer, "voice");
   const platform = deps.platform ?? process.platform;
   let cachedVoices: readonly MacosVoice[] | null = null;
@@ -220,6 +239,7 @@ export function createVoiceService(writer: Writer, runtime: Runtime, deps: Voice
       endpoint: typeof raw.endpoint === "string" && raw.endpoint.trim() ? raw.endpoint.trim() : base.endpoint,
       ttsModel: typeof raw.ttsModel === "string" && raw.ttsModel.trim() ? raw.ttsModel.trim() : base.ttsModel,
       sttModel: typeof raw.sttModel === "string" && raw.sttModel.trim() ? raw.sttModel.trim() : base.sttModel,
+      controlModel: parseControlModel(raw.controlModel),
       proxyId: typeof raw.proxyId === "string" && raw.proxyId.trim() ? raw.proxyId.trim() : null,
     };
   }
@@ -244,7 +264,17 @@ export function createVoiceService(writer: Writer, runtime: Runtime, deps: Voice
   async function getConfig(signal?: AbortSignal): Promise<VoiceConfigView> {
     const cfg = loadConfig();
     const hasApiKey = Boolean(await secrets.get("apiKey", signal));
-    return Object.freeze({ ...cfg, hasApiKey });
+    let frontPick: ModelPick | null = null, allowed: readonly ModelRef[] | undefined;
+    try {
+      if (cfg.controlModel) allowed = deps.allowedModels?.();
+      else frontPick = deps.frontPick?.() ?? null;
+    } catch (error) {
+      // The voice settings remain readable before a company is initialized.
+      if (!(error instanceof CompanyError) || error.code !== "not_found") throw error;
+      if (cfg.controlModel) allowed = [];
+    }
+    const { status } = diagnoseVoiceControlModel(runtime, frontPick, cfg.controlModel, allowed);
+    return Object.freeze({ ...cfg, hasApiKey, controlModelStatus: Object.freeze(status) });
   }
 
   async function setConfig(patch: VoiceConfigPatch, signal?: AbortSignal): Promise<VoiceConfigView> {
@@ -252,6 +282,19 @@ export function createVoiceService(writer: Writer, runtime: Runtime, deps: Voice
       throw new CompanyError("bad_request", "Invalid voice patch");
     }
     const next = loadConfig();
+    if (patch.controlModel !== undefined) {
+      const model = parseControlModel(patch.controlModel);
+      if (patch.controlModel !== null && model === null) {
+        const detail = "语音操控模型的格式不正确，请重新选择。";
+        throw new CompanyError("bad_request", detail, { userDetail: detail });
+      }
+      const allowed = model && deps.allowedModels?.();
+      if (model && allowed && !allowed.some(m => m.provider === model.provider && m.model === model.model)) {
+        const detail = "所选模型不在当前可用模型列表中，请先在「模型」设置里启用。";
+        throw new CompanyError("bad_request", detail, { userDetail: detail });
+      }
+      next.controlModel = model;
+    }
     if (patch.enabled !== undefined) {
       if (typeof patch.enabled !== "boolean") throw new CompanyError("bad_request", "Invalid enabled flag");
       next.enabled = patch.enabled;
@@ -517,6 +560,6 @@ export function createVoiceService(writer: Writer, runtime: Runtime, deps: Voice
     }
   }
 
-  return Object.freeze({ getConfig, setConfig, speak, stop, transcribe });
+  return Object.freeze({ getConfig, setConfig, getControlModel: () => loadConfig().controlModel, speak, stop, transcribe });
 }
 export type VoiceService = ReturnType<typeof createVoiceService>;

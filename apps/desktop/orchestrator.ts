@@ -283,7 +283,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
       supervisor.heartbeat(r, "booting");
       if (chat && isVoiceClient(chat.clientId)) {
         if (!voiceMode || !piServices.chatTools || !voiceMode.queued(r)) throw new RuntimeError("voice_run_unbound", "denied");
-        await executeVoiceRun(store, runtime, live, voiceMode, piServices.chatTools, events); return; }
+        await executeVoiceRun(store, runtime, live, voiceMode, piServices.chatTools, events, piServices.voice?.getControlModel() ?? null); return; }
       if (r.missionId && !chat) store.markRecoveryTracking(r.id);
       const caps = runtime.capabilities(r.modelSnapshot);
       const ephemeral = !!chat?.ephemeral;
@@ -569,7 +569,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
       (piServices.approvals?.list().some(c => c.state === "pending") ?? false),
     enqueue: enqueueReceipt, cancel: b => store.cancelQueuedVoice(b.runId, b.attempt, b.messageId),
     abort: b => { if (activeRun(b.runId)?.attempt === b.attempt) abortRun(b.runId); },
-    checkRoute: text => checkVoiceRoute(text, runtime, () => store.chatRoutes().effective.front),
+    checkRoute: text => checkVoiceRoute(text, runtime, () => store.chatRoutes().effective.front, piServices.voice?.getControlModel() ?? null, store.getCompany().allowedModels),
   });
   recoverPendingCompletionReceipts(store, enqueueReceipt, piServices.missionWorkspaces, warnReceipt);
   repoQueue?.reconcile();
