@@ -8,6 +8,7 @@ export { MAX_HANDOFFS_PER_REV, type Disposition } from "./outputs.ts";
 export { nextProactiveOccurrence, PROACTIVE_CLAIM_MS } from "./proactive.ts";
 export { CompanyError } from "./ledger.ts";
 export { utcNow } from "./migrations.ts";
+export type { AskToolOptions } from "./tools.ts";
 
 export type CompanyStore = Readonly<ReturnType<typeof services> & {
   instanceId: string; bootId: string; close(): void;

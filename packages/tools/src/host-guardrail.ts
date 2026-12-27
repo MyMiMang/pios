@@ -4,7 +4,7 @@ import { parseHostWitness } from "../../platform/src/host-witness.ts";
 import { miniSkydiveRequest } from "../../platform/src/miniskydive-mcp.ts";
 import { ToolError } from "./core.ts";
 
-export const protectedText = /keychain|keyring|1password|lastpass|bitwarden|keepass|password|passcode|passkey|credential|securityagent|authorizationhost|security dialog|secure ?text|system[ ._-]?settings|system preferences|permission dialog|user account control|\buac\b|consent\.exe|loginwindow|screensaver|锁屏|钥匙串|密钥链|凭据|密码|口令|验证码|安全验证|身份验证|系统授权|系统设置|隐私与安全|用户账户控制/i;
+export const protectedText = /keychain|keyring|1password|lastpass|bitwarden|keepass|password|passcode|passkey|credential|securityagent|authorizationhost|security dialog|secure ?text|system[ ._-]?settings|system preferences|com\.apple\.systempreferences|com\.apple\.systemsettings|com\.apple\.security\.|permission dialog|user account control|\buac\b|consent\.exe|loginwindow|screensaver|screen saver|lock screen|锁屏|钥匙串|鑰匙圈|密钥链|凭据|憑證|密码|密碼|口令|验证码|驗證碼|安全验证|身份验证|系统授权|系統授權|系统设置|系統設定|隐私与安全|用户账户控制|使用者帳戶控制/i;
 export type GuardedFocus = Pick<HostWitnessSnapshot, "platform" | "focusGeneration" | "frontmostPid" |
   "frontmostWindowId" | "frontmostApp" | "frontmostTitle">;
 export class HostGuardrailError extends ToolError {

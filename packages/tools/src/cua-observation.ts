@@ -75,9 +75,28 @@ async function permissions(session: CuaSession, signal: AbortSignal) {
   guard(row.screen_recording === true && row.screen_recording_capturable !== false, "screen_recording_permission_missing");
 }
 
+function extractScreenshot(state: CuaRecord): Screen["image"] | undefined {
+  const raw = state.screenshot ?? state.image;
+  if (!object(raw)) return undefined;
+  const mime = raw.mimeType ?? raw.mime_type;
+  const data = raw.base64 ?? raw.data;
+  const width = raw.width;
+  const height = raw.height;
+  if ((mime !== "image/jpeg" && mime !== "image/png") || typeof data !== "string" || !data.length ||
+    typeof width !== "number" || !Number.isSafeInteger(width) || width < 1 ||
+    typeof height !== "number" || !Number.isSafeInteger(height) || height < 1) {
+    return undefined;
+  }
+  return Object.freeze({ mimeType: mime, base64: data, width, height });
+}
+
 /** Bind to the OS foreground, not the first enumerated window. Neither a null z-index
  * nor a model-supplied display/element constitutes proof of foreground ownership. */
-export async function observe(session: CuaSession, signal: AbortSignal) {
+export async function observe(
+  session: CuaSession,
+  signal: AbortSignal,
+  options: Readonly<{ includeScreenshot?: boolean }> = {},
+) {
   sameWindow(session, await session.witness(signal));
   const { pid, windowId: window_id } = session.first;
   await permissions(session, signal);
@@ -103,26 +122,30 @@ export async function observe(session: CuaSession, signal: AbortSignal) {
   guard(typeof scale === "number" && scale > 0 && scale <= 10 && box.x < width && box.y < height &&
     box.x + box.width > 0 && box.y + box.height > 0, "unknown_display");
   const displays = Object.freeze([Object.freeze({ id: "primary", width, height, scale })]);
-  const state = await session.call("get_window_state", { pid, window_id, include_screenshot: false,
+  const includeScreenshot = options.includeScreenshot === true;
+  const state = await session.call("get_window_state", { pid, window_id, include_screenshot: includeScreenshot,
     include_accessibility_tree: true, tree_format: "elements", max_elements: 4096, timeout_ms: 4000 }, signal);
   safeState(state);
   guard(state.pid === pid && state.window_id === window_id && (state.app_name == null || state.app_name === application) &&
     (state.window_title == null || state.window_title === title) && (state.window_bounds == null ||
       JSON.stringify(bounds(state.window_bounds)) === JSON.stringify(box)), "focus_changed", "conflict");
   const { elements, layout } = visibleElements(state, session.first.secureInput === "accessibility");
+  const image = includeScreenshot ? extractScreenshot(state) : undefined;
   const target = { kind: "window", pid, window_id };
   const generation = digest(JSON.stringify([session.id, target, application, title, box, displays, layout]));
   const focus: Focus = Object.freeze({ locked: false, secureInput: false, sensitive: false,
     application, title, generation, displays });
   checkFocus(focus);
   sameWindow(session, await session.witness(signal));
-  return { focus, target, box, elements };
+  return { focus, target, box, elements, ...(image ? { image } : {}) };
 }
 export type Observation = Awaited<ReturnType<typeof observe>>;
 
 export function validateAction(view: Observation, action: InputAction) {
   checkFocus(view.focus, action);
-  if (action.kind === "click" || action.kind === "scroll") {
+  if (action.kind === "drag") guard(false, "unsupported_action", "bad_request");
+  if (action.kind === "click" || action.kind === "double_click" || action.kind === "right_click" || action.kind === "scroll") {
+    guard(action.coordSpace !== "image", "unsupported_coord_space", "bad_request");
     const { x, y, width, height } = view.box;
     guard(Number.isSafeInteger(action.x) && Number.isSafeInteger(action.y) &&
       action.x >= Math.max(0, x) && action.y >= Math.max(0, y) &&
@@ -135,21 +158,47 @@ export async function sendInput(session: CuaSession, view: Observation, action: 
   validateAction(view, action);
   const { target, box } = view;
   const send = session.call;
-  if (action.kind === "clipboard") {
-    const reply = await send("clipboard_write", { text: action.text }, signal);
-    guard(reply.supported === true && reply.written_type === "text" && Array.isArray(reply.types) &&
-      !reply.error, "input_unconfirmed", "unavailable");
-    return;
+  let reply: CuaRecord;
+  switch (action.kind) {
+    case "clipboard": {
+      const copied = await send("clipboard_write", { text: action.text }, signal);
+      guard(copied.supported === true && copied.written_type === "text" && Array.isArray(copied.types) &&
+        !copied.error, "input_unconfirmed", "unavailable");
+      return;
+    }
+    case "scroll":
+      reply = await send("scroll", { target, direction: action.direction, amount: action.amount ?? 3, delivery_mode: "foreground" }, signal);
+      break;
+    case "click":
+      reply = await send("click", { target, x: action.x - box.x, y: action.y - box.y,
+        button: "left", count: 1, delivery_mode: "foreground" }, signal);
+      break;
+    case "double_click":
+      reply = await send("click", { target, x: action.x - box.x, y: action.y - box.y,
+        button: "left", count: 2, delivery_mode: "foreground" }, signal);
+      break;
+    case "right_click":
+      reply = await send("click", { target, x: action.x - box.x, y: action.y - box.y,
+        button: "right", count: 1, delivery_mode: "foreground" }, signal);
+      break;
+    case "drag":
+      guard(false, "unsupported_action", "bad_request");
+      return;
+    case "hotkey": {
+      const normalized = action.keys.map(k => k === "opt" ? "alt" : k === "return" ? "enter" : k === "esc" ? "escape" : k);
+      reply = normalized.length === 1
+        ? await send("press_key", { target, key: normalized[0] }, signal)
+        : await send("hotkey", { target, keys: normalized }, signal);
+      break;
+    }
+    case "type":
+      reply = await send("type_text", { target, text: action.text }, signal);
+      break;
+    default: {
+      const exhaustive: never = action;
+      throw new Error("unsupported_action:" + String(exhaustive));
+    }
   }
-  const reply = action.kind === "scroll"
-    ? await send("scroll", { target, direction: action.direction, amount: action.amount ?? 3, delivery_mode: "foreground" }, signal)
-    : action.kind === "click"
-    ? await send("click", { target, x: action.x - box.x, y: action.y - box.y,
-      button: "left", count: 1, delivery_mode: "foreground" }, signal)
-    : action.kind === "hotkey"
-      ? action.keys.length === 1 ? await send("press_key", { target, key: action.keys[0] }, signal)
-        : await send("hotkey", { target, keys: action.keys }, signal)
-      : await send("type_text", { target, text: action.text }, signal);
   guard(reply.effect === "confirmed" && (reply.committed == null || reply.committed === "committed") &&
     !reply.error, "input_unconfirmed", "unavailable");
 }

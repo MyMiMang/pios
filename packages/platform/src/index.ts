@@ -33,6 +33,12 @@ export type { CuaMethod, CuaRecord } from "./cua-channel.ts";
 export { commitWorkerBranch, isGitRepo, inspectWorkerBranch, mergeWorkerBranch, partitionNonGitScopes, prepareWorkerBranch, removeWorkerWorktree, rollbackBranchMerge, type BranchInspection, type MergeResult, type RollbackResult, type ScopeAssignment, type ScopeConflict, type WorkerBranch, type WorkerCommitResult } from "./git-collab.ts";
 
 export { createHostWitness, hostPlatform, hostPermissionsGuide, parseHostWitness } from "./host-witness.ts";
+export {
+  computeHostNativeActionDigest, createHostNativeClient, HOST_NATIVE_MAX_REQUEST_BYTES,
+  HOST_NATIVE_MAX_RESPONSE_BYTES, HOST_NATIVE_PATH, HOST_NATIVE_TIMEOUT_MS, HostNativeError,
+  hostNativeProof, mapHostNativePoint, normalizeHostNativeAction,
+  type HostNativeClient, type HostNativeClientOptions, type HostNativeFrameSize, type HostNativePoint,
+} from "./host-native-client.ts";
 export { miniSkydiveInstaller, miniSkydiveRelease, verifyMiniSkydiveManifest,
   type MiniSkydiveInstaller, type MiniSkydiveAsset } from "./miniskydive-install.ts";
 export { createMiniSkydiveMcpClient, type MiniSkydiveMcpClient, type MiniSkydiveTransport,
