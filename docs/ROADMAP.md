@@ -11,10 +11,10 @@
 | 维度 | 当前事实 |
 | --- | --- |
 | 公开正式分发版 | **暂无公开签名/公证安装包**（未开启自动更新，未配置 Apple Developer 公证与 GitHub Release 分发；O1–O5 开源合规文档、CI 与密钥/全历史体检已就绪，仓库保持 Private，O6 切公开待统一测试与历史清洗拍板） |
-| 本地主线与装机版 | `main` 在前序完整 Hindsight 1.3.0 / 自管权限、上下文预算交棒、主动提醒、连续/单句语音操控与语音操控独立模型配置基础上，现已完成**底座四项治本优化**（`AGENTS.md`/简报按需检索代码地图+续跑禁重读+分级门禁、Antigravity `gemini-*` 1M 上下文窗口与动态帧限对齐、Rust 桌面壳启动锁 18.5s 阶梯退避+`Slot::Failed` 后「重试连接」真恢复+8s 退出收口、终态任务自动清理工作树并保活 `rollbackRef` 与 `mission.restore`），并已清理 13 个历史陈旧工作树（回收 `8.3 GB`）、原子换装 `/Applications/PiOS.app` 完成双进程/写锁/数据库与隔离 Hindsight 进程验活。 |
+| 本地主线与装机版 | `main` 在底座四项治本优化（`78215f0`）基础上，现已完成**通用思维质疑架构重构与本机账号独占私有控台通道**（前台复杂/设计/新功能/疑难事项即便归常设组也经 `pi.brain.escalate(complex_analysis)` 唤醒总控大脑、大脑先验真与真实主路径验收、组长解锁 `task.report_blocker` 与专员共同支持前提打回唤醒大脑；新增 `<dataDir>/ctl/ctl.sock` `0600` + 启动令牌私有本机控台通道与 `scripts/pios-ctl.mjs`，零破网/零破隔离/零绕写锁），并已原子换装 `/Applications/PiOS.app` 完成双进程/写锁/数据库/隔离 Hindsight 与真机 `pios-ctl.mjs` 连通验活。 |
 | 核心执行底座 | 官方无改版 `@earendil-works/pi-coding-agent@1.10.0` + `@earendil-works/pi-ai@1.10.0`，统一收口于 `packages/pi-adapter/` |
-| 数据库模式版本 | SQLite `v14`（`v12` 终态恢复、`v13` 归档超 60 天清理、`v14` 主动提醒账本；`v1–v14` 校验和不可变，本轮四项治本优化零新增迁移） |
-| 自动化门禁状态 | 本轮底座四项治本离线全量门禁全绿（2026-12-28，Node `v24.20.0`、`PIOS_OFFLINE=1`）：全仓 Node **1232/1232**（0 失败、0 取消、0 跳过），Rust **70/70**（+1 `#[ignore]` 手动 macOS 真机诊断）、Clippy **0 警告**；静态检查（857 文件、0 密钥告警）、隔离检查（852 文件、19 签名、10 隔离端口）、类型检查、桌面暂存（0 符号链接）、前端构建（主包 **308.21 kB**，严格 `< 500 kB`）与 `git diff --check` 全通；已离线打包（`131.22 MiB`）并原子换装 `/Applications/PiOS.app` 验活。 |
+| 数据库模式版本 | SQLite `v14`（`v12` 终态恢复、`v13` 归档超 60 天清理、`v14` 主动提醒账本；`v1–v14` 校验和不可变，本轮零新增迁移） |
+| 自动化门禁状态 | 本轮离线全量门禁全绿（2026-12-28，Node `v24.20.0`、`PIOS_OFFLINE=1`）：全仓 Node **1237/1237**（0 失败、0 取消、0 跳过），Rust **70/70**（+1 `#[ignore]` 手动 macOS 真机诊断）、Clippy **0 警告**；静态检查（860 文件、0 密钥告警）、隔离检查（855 文件、19 签名、10 隔离端口）、类型检查、桌面暂存（0 符号链接）、前端构建（主包 **308.21 kB**，严格 `< 500 kB`）与 `git diff --check` 全通；已离线打包（`131.23 MiB`）并原子换装 `/Applications/PiOS.app` 验活。 |
 
 ---
 
@@ -67,7 +67,7 @@
 2. **线上特定付费通道与外发渠道**：Codex / Claude Code / OpenCode 真实付费在线多轮工具会话（Antigravity 与中转站均已真机实测闭环，其余三家已有完整离线自动化覆盖）；飞书 / Telegram / 钉钉外网机器人真实投递未实发。
 3. **跨平台与分发**：Windows 与 Linux 真机未验（`win32_witness.rs` 与 Windows 执行后端当前为 fail-closed 预览槽位）；MiniSkydive `darwin-x64` 制品未验（保持 `awaiting_verified_binary` fail-closed）；A5 真机护栏中真实 OS 锁屏、GUI `AXSecureTextField` 焦点与生产 MCP 执行期间真人物理键鼠打断让权三项**未验证**（详见 `docs/MINISKYDIVE_PHASE2_REAL_MACHINE_REPORT.md`），且 Rust→Node 可信原生见证尚未接线，故应用生产执行路径仍默认未接通；Apple Developer 正式代码签名、公证（Notarization）、DMG/安装器与 O6 切公开仓库未执行。
 4. **12-23 换装回归真机验活**：真实记录 `b7127a4b` 的恢复不属于离线验收，仍需在源话题核验恢复入口、队列与审计。
-5. **新版 `/Applications/PiOS.app` 实机交互与在线模型实测待验**：主线已通过全部 **1232/1232** 离线 Node 测试、Rust **70/70** 测试与 Clippy 0 警告，并已完成离线打包与 `/Applications/PiOS.app` 原子换装及开机健康/隔离 Hindsight 进程验活（`131.22 MiB`，SHA-256 `6f14802f18b8f1563c86a3eeba5a284af58aa55f1d06a3744fc6f1a401243afc`）；但本轮四项治本在真实在线多轮研发任务中的加速与防提前交棒效果、重启瞬时锁碰撞实测、以及真实麦克风本地流式/语音操控独立模型/锁屏与密码框打断尚待后续真机体验核验。
+5. **新版 `/Applications/PiOS.app` 实机交互与在线模型实测待验**：主线已通过全部 **1237/1237** 离线 Node 测试、Rust **70/70** 测试与 Clippy 0 警告，并已完成离线打包与 `/Applications/PiOS.app` 原子换装及开机健康/隔离 Hindsight/私有控台 `pios-ctl.mjs` 连通验活（`131.23 MiB`）；但本轮通用思维质疑链在真实在线多轮研发任务中的前台升级大脑与组长打回实测效果、真实麦克风本地流式/锁屏与密码框打断尚待后续真机体验核验。
 
 ---
 
@@ -89,6 +89,7 @@
 | P0（已完成并换装） | 完整 Hindsight 1.3.0、可逆防误删记忆清理与派司全套 PiOS 自管完全权限（2026-12-25） | 零 SQLite 迁移、零新依赖：1) 打通 Hindsight 1.3.0 小组独立分库、自动整理与观察结论/反思（`observations`、`auto_consolidation`、`pi.memory_reflect`、`memory.hindsight.consolidate`），新增可逆防误删清理 `pi.memory_forget`（先查 ID、默认软停用随时可恢复且清 DSH 缓存，仅显式永久撤销写墓碑，停用/归档同步清理远端分库）；2) 面向派司非临时直聊开放 `pi.org.manage`、`pi.routine.manage`、`pi.app.manage` 覆盖全套 PiOS 自管（完全权限零弹窗、标准模式审批、允许接入新 stdio MCP 且禁重绑带凭据启动器，死守禁自提权、禁明文凭据、后台禁私自换模）；3) 前端补齐小组记忆一键停用/恢复开关、Hindsight「立即整理记忆」按钮与 6 项新工具中文标签（主包 `482.79 kB`）；全仓 **1002/1002** + Rust **52/52** + 无头 Chrome 4 场景全过并原子换装 `/Applications/PiOS.app` 完成双进程与隔离 Hindsight 验活。 |
 | P0（受控制品链已完成，生产未接通） | MiniSkydive Mac Phase 2：路线 C 真机制品复验、清单/安装链与 A5 真机护栏诊断（2026-12-26） | 合入 `main`（`908c622` + `39594f6`）：裁定路线 C 并写进 SOP（对比 A/B/C）；固定 `v0.2.0`（`9cd2a19e...`）`darwin-arm64` DMG 64 位 SHA-256 与内嵌 `manifestSha256`，`miniSkydiveRelease()` 在 `darwin-arm64` 返回真实 asset，`darwin-x64`/Windows 继续 fail-closed；新增 `miniskydive-dmg.ts` 经隔离档真 DMG 提取与双次 MCP `initialize` 验通，4 工具护栏零旁路；A5 真机诊断验证 Carbon Secure Event Input 切换与 Quartz 空闲时钟/阈值拒因，诚实标注 OS 锁屏/GUI 密码框/生产 MCP 真人打断未验证；生产路径未接通故不换装 `/Applications/PiOS.app` |
 | P0（已完成并换装） | 底座四项治本优化：按需查地图与分级门禁、反重力 1M 上下文、Rust 启动锁退避恢复与终态工作树清理（2026-12-28） | 零迁移、零新依赖：1) `AGENTS.md`/`brief-policies.ts`/`brief.ts`/`self-heal.ts` 禁止开工通读大文档与续跑重扫，专员仅跑定向单测与类型/静态检查、组长合入后统一跑全仓/Rust；2) `context-budget.ts` + `session.ts` 按模型族解锁 Antigravity `gemini-*` `1_000_000` 上下文窗口（`claude-*` `200_000`、未知 `160_000`）并动态对齐帧限；3) `session.rs` + `sidecar.rs` 增加首次启动 18.5s 阶梯退避（退出即时 Condvar 唤醒）、修复 `Slot::Failed` 后「重试连接」真拉起并保留旧身份替身校验、收口退出等待为 8s；4) `worker-worktree.ts` + `git-collab.ts` + `orchestrator.ts` 在完成/取消时自动清 worktree 目录（保留已合入 `rollbackRef` 与取消有提交分支的 `mission.restore` 复挂），并一次性清理 13 个历史陈旧工作树回收 `8.3 GB`。全仓 **1232/1232** + Rust **70/70** + Clippy 0 警告，主包 **308.21 kB**，已原子换装 `/Applications/PiOS.app` 验活。 |
+| P0（已完成并换装） | 通用思维质疑架构重构与本机账号独占私有控台通道（2026-12-28） | 零迁移、零新依赖：1) 重构前台/总控大脑/组长/专员四层思维与质疑链（适用于任意领域项目）：前台遇复杂/设计/新功能/疑难/外部参考（含常设专长小组）经 `pi.brain.escalate(complex_analysis)` 唤醒总控大脑并传常设组上下文，大脑先验真与真实主路径验收，组长（`depth=1`）解锁 `task.report_blocker` 与专员共同支持前提打回质疑并唤醒总控大脑；2) 新增 POSIX 私有本机账号独占控台 `apps/desktop/owner-socket.ts`（`<dataDir>/ctl/` `0700`、`ctl.sock`/`ctl.json` `0600` + 每启动 256-bit 令牌、`timingSafeEqual`、禁 `internal.*`、复用宿主 `commandHandler` 与 `writer.lock`，不破网/浏览器隔离且对内部 Agent 读写双禁）与外部运维 CLI `scripts/pios-ctl.mjs`。全仓 **1237/1237** + Rust **70/70** + Clippy 0 警告，主包 **308.21 kB**，已原子换装 `/Applications/PiOS.app` 并实测 `pios-ctl.mjs` 连通验活。 |
 | P1 | MiniSkydive 生产路径启用（原生见证桥接与现场三项验收） & O6 开源公开决策 | 补齐 Rust→Node 可信原生见证桥接、`darwin-x64` 制品复验，以及本人参与的真实 OS 锁屏/GUI `AXSecureTextField`/生产 MCP 物理打断让权三项现场验收后再接通生产入口并离线打包换装；由老板决定 O6 是否执行 `git filter-repo` 历史路径清洗并切换公开仓库 |
 | P1 | 飞书 / Telegram 外网实发验证 | 待用户配置真实机器人 Webhook 后实测代理出口与消息送达 |
 | P2 | 微信 / 邮箱接入（如产品确认需求） | 尚未设计，须先确认协议边界、隐私策略与审批红线后再立项 |

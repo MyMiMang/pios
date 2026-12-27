@@ -34,13 +34,13 @@ const definitions = [
   }, ["taskKind"]),
   definition("pi.async_task.list", "列出本对话话题的后台读取任务。", {}),
   definition("pi.async_task.cancel", "停止本对话话题的后台读取任务。", { id: str(80) }, ["id"]),
-  definition("pi.brain.escalate", "前台把新领域、跨部门、组队或复杂分析交给大脑；每次运行仅一次，不等待结论。", {
+  definition("pi.brain.escalate", "前台将新领域、跨组统筹或复杂分析交给大脑。新功能规划、方案设计、跨模块改造、未知根因排查或外部方案对比，即使已有常设组，也用 complex_analysis；在 context 附原组 ID 和绑定目录，供大脑定方案后复用。每次运行仅一次，不等待结论。", {
     goal: str(3000), reason: enumeration(...reasons), context: str(5000),
   }, ["goal", "reason"]),
   definition(brainSupplement, "把明确针对本话题大脑任务的补充静默转交；默认追加、不打断，仅明确改方向时用 redirect。", {
     supplement: str(5000), mode: { ...enumeration(...supplementModes), default: "append" },
   }, ["supplement"]),
-  definition("pi.standing.route", "前台依在岗清单和 department.view 将常设组负责的研发、修复、迭代交办原组，提供明确目标与验收标准。", {
+  definition("pi.standing.route", "前台依在岗清单和 department.view，仅把目标确定、简单且无方案取舍的小事交回原常设组，提供明确目标和验收。复杂规划、未知根因排查或外部方案对比用 pi.brain.escalate（complex_analysis）。", {
     departmentId: str(100), title: str(120), goal: str(3000),
     hardConstraints: { type: "array", maxItems: 30, items: str(1000) },
     acceptance: { type: "array", minItems: 1, maxItems: 30, items: schema(criterion, ["id", "requirement", "check"]) },
@@ -213,12 +213,12 @@ export function createCoordinationTools(store: CompanyStore, work: ReturnType<ty
         if (reason === "new_domain") {
           const match = findStandingMentionedInText(store, workspaces, `${goal}\n${context ?? ""}`);
           if (match) return { value: { ok: false,
-            error: `目录「${match.workspaceDir}」已绑定常设组「${match.name}」（ID：${match.id}），不能按新领域升级。请调用 pi.standing.route，传入该 departmentId 交回原组。`,
+            error: `目录「${match.workspaceDir}」已绑定常设组「${match.name}」（ID：${match.id}），不能按新领域升级。简单事项请调用 pi.standing.route，传入该 departmentId 交回原组；复杂规划用 pi.brain.escalate（complex_analysis），附原组 ID 和绑定目录。`,
             standingDepartment: match } };
         }
         if (escalated.has(run.id)) return denied();
         const brain = controls.submitMessage({ clientId: `brain-escalate-${randomUUID()}`, segmentId, chatLane: "brain",
-          content: `前台请求大脑独立规划与组队（${reason}）\n目标：${goal}${context ? `\n背景：${context}` : ""}`,
+          content: `前台请求大脑先核查现实并规划（${reason}）\n目标：${goal}${context ? `\n背景：${context}` : ""}`,
           attachments: message.attachments, ...(message.importedFiles ? { importedFiles: message.importedFiles } : {}) });
         escalated.add(run.id);
         return { value: { ok: true, escalated: true, brainMessageId: brain.id, effectiveModel: brain.executiveModelSnapshot } };

@@ -201,7 +201,7 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
         throw new CompanyError("bad_request", "Invalid blocker reason");
       if (requestedPath !== undefined && (typeof requestedPath !== "string" || requestedPath.length > 260 || /[\u0000-\u001f\u007f]/.test(requestedPath)))
         throw new CompanyError("bad_request", "Invalid blocker path");
-      if (blockerKind === "scope_request" && typeof requestedPath === "string" && requestedPath.trim() && run.missionId) {
+      if (ctx.depth === 2 && blockerKind === "scope_request" && typeof requestedPath === "string" && requestedPath.trim() && run.missionId) {
         const verdict = evaluateInlineScopeRequest({ tree: store.getMissionTree(run.missionId),
           task: store.getTask(run.target.taskId), requestedPath, reason: reason.trim(),
           autoApprovedScopes: store.listAutoApprovedScopes(run.missionId) });

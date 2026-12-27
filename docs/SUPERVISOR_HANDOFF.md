@@ -137,9 +137,13 @@
     - Rust 桌面壳启动锁冲突与优雅退出收口：`session.rs` 为首次启动加入 18.5s 阶梯退避（Condvar 监听退出即时唤醒，仍守 30s 上限且 `identity_mismatch` 绝不重试），修复 `Slot::Failed` 后 `Session::verify()` 可回收旧线程真重启并跨失败保留 `previous` 身份校验；`sidecar.rs` 将 `OwnedChild::drop` 优雅等待收口至 8s 防止主线程长挂与残留锁；
     - 终态工作树自动清理与存量瘦身：`worker-worktree.ts` + `git-collab.ts` + `orchestrator.ts` 新增 `cleanupMission`（完成清废弃目录/分支并保留已合入 `rollbackRef`，取消先同步再清目录、删空分支并保留有提交分支供 `mission.restore` 无缝 `reattachWorkerBranch` 复挂，运行中工位防误删）；停机换装前一次性安全清理 13 个已完成/已取消旧工作树，回收 `8.3 GB`（`8.3G -> 32K`）；全仓 **1232/1232** + Rust **70/70** + Clippy 0 警告、主包 **308.21 kB**。
 
+14. **通用思维质疑架构重构与本机账号独占私有控台通道（2026-12-28，已原子换装 `/Applications/PiOS.app` 并实测连通验活）**：
+    - 通用三层思维与质疑重构：`AGENTS.md`、`brief-policies.ts`、`coordination-tools.ts`、`tool-definitions.ts`、`gateway.ts`、`packages/runtime/src/policy.ts` 建立面向所有领域的「先核实真实现场 → 审慎定真实主路径可用性验收 → 组长/专员发现前提失实可主动 `task.report_blocker` 打回唤醒大脑」闭环；前台遇复杂分析/设计/新功能/疑难根因/外部参考时（即使归常设专长小组）走 `pi.brain.escalate(complex_analysis)` 并透传常设组上下文交总控大脑先分析，不再把复杂改造直塞 `pi.standing.route`；
+    - 本机账号独占私有控台：`apps/desktop/owner-socket.ts`（登记 `stage-desktop.mjs`）+ `scripts/pios-ctl.mjs` 在 `<dataDir>/ctl/`（`0700`）监听 `0600` Unix 域套接字 `ctl.sock` 并以每启动 256-bit 令牌 `ctl.json`（`0600`、`timingSafeEqual`、禁 `internal.*`）鉴权，复用同一 `commandHandler` 与 `writer.lock`，不破坏任何浏览器/网络隔离且对内部 Agent 读写双禁；全仓 **1237/1237** + Rust **70/70** + Clippy 0 警告、主包 **308.21 kB**。
+
 ### P1 · 待推进事项（真机交互实测与后续项）
 
-- **新版 `/Applications/PiOS.app` 真机交互与在线模型实测**：已完成 2026-12-28 离线打包与原子换装及开机健康/隔离 Hindsight 进程验活（`131.22 MiB`，SHA-256 `6f14802f18b8f1563c86a3eeba5a284af58aa55f1d06a3744fc6f1a401243afc`，0 符号链接，回滚备份位于 `.local/backups/PiOS.app.bak-20261228-dde97389`，含前序语音操控模式与独立模型配置以及本轮底座四项治本）；待在后续真实研发任务与日常使用中核验反重力百万上下文实际少交棒提速效果、重启瞬时锁碰撞恢复，以及麦克风本地流式/语音操控独立模型/锁屏密码框打断等真机交互。
+- **新版 `/Applications/PiOS.app` 真机交互与在线模型实测**：已完成 2026-12-28 离线打包与原子换装及开机健康/隔离 Hindsight/私有控台 `pios-ctl.mjs` 连通验活（`131.23 MiB`，0 符号链接，回滚备份位于 `.local/backups/PiOS.app.bak-20261228-wave1`）；待在真实在线研发与日常使用中核验前台自动升级大脑、组长质疑打回、反重力百万上下文少交棒效果，以及麦克风/锁屏/密码框打断等真机交互。
 
 ### P2 · 按老板后续指令再立项的中远期项
 

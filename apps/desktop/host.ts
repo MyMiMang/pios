@@ -32,6 +32,7 @@ import { createDirectDialogCache, createRuntime, type RuntimeOptions, type Termi
 import { companyCommands } from "./commands.ts";
 import { requireTools } from "./gateway.ts";
 import { createCompanyOrchestrator } from "./orchestrator.ts";
+import { startOwnerSocket } from "./owner-socket.ts";
 import { createRoutines, type RoutinesService } from "./routines.ts";
 import { createOrgManagement } from "./org-manage-tools.ts";
 import { createSelfManagement } from "./self-manage-tools.ts";
@@ -56,6 +57,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
   let routinesService: RoutinesService | undefined;
   let proactive: ProactiveEngine | undefined;
   let ipc: Awaited<ReturnType<typeof startIpc>> | undefined;
+  let ownerSocket: Awaited<ReturnType<typeof startOwnerSocket>> | undefined;
   let appRestartService: AppRestartService | undefined;
   const stageSandbox = createStageSandbox(), dialogCache = createDirectDialogCache();
   const bridge = createHostWitnessBridge();
@@ -256,12 +258,15 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     const pending = new Set<Promise<unknown>>();
     let closing = false, release: Promise<void> | undefined;
     let drained: Promise<PromiseSettledResult<unknown>[]> | undefined;
-    const service = ipc = await startIpc(store.instanceId, store.bootId, routeInternalCommands(async (command, signal) => {
-      if (closing) return { ok: false, code: "unavailable" };
+    async function dispatchCommand(command: unknown, signal: AbortSignal): ReturnType<typeof commandHandler> {
+      if (closing || signal.aborted) return { ok: false, code: "unavailable" };
       const job = commandHandler(command, signal);
       pending.add(job);
       try { return await job; } finally { pending.delete(job); }
-    }, internal?.nativeWitness ? bridge.bind : undefined));
+    }
+    const service = ipc = await startIpc(store.instanceId, store.bootId,
+      routeInternalCommands(dispatchCommand, internal?.nativeWitness ? bridge.bind : undefined));
+    const localControl = ownerSocket = await startOwnerSocket(writer, dispatchCommand);
     void proactiveEngine.start();
     stopArchivedPurge = createArchivedDepartmentPurgeObserver(store, {
       onPurged: id => { missionWorkspaces.clearDepartmentWorkspace(id); },
@@ -283,7 +288,8 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
       routines.close();
       voice.stop();
       approvals.clearAll();
-      const results = await Promise.allSettled([service.close(), asyncWork.close(), hindsight.close(), orchestrator.close(), proactiveEngine.close(), stageSandbox.close()]);
+      const results = await Promise.allSettled([service.close(), localControl.close(), asyncWork.close(), hindsight.close(),
+        orchestrator.close(), proactiveEngine.close(), stageSandbox.close()]);
       await Promise.allSettled([...pending]);
       return results;
     }
@@ -306,7 +312,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     appRestartService?.close();
     routinesService?.close();
     try {
-      await Promise.allSettled([ipc?.close(), controller?.close(), memory?.close(), proactive?.close(), stageSandbox.close()]);
+      await Promise.allSettled([ipc?.close(), ownerSocket?.close(), controller?.close(), memory?.close(), proactive?.close(), stageSandbox.close()]);
       await lifecycle?.close();
     } finally { store.close(); }
     throw error;
