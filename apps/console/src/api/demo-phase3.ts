@@ -1,10 +1,10 @@
 import type {
   AssistantVaultEntryInput, AssistantVaultEntryView, EvidenceId, EvolutionEffectView, ExtChannelInput,
-  ExtChannelSendResult, ExtChannelView, Id, MemoryId, MessageId, ProactiveCreateInput,
+  ExtChannelSendResult, ExtChannelView, Id, MemoryId, MessageId, ModelRef, ProactiveCreateInput,
   ProactiveDeliveryView, ProactiveItemView, ProactiveListFilter, ProactivePolicyPatch,
   ProactivePolicyView, ProactiveRescheduleInput, ProposalId, ProposalView, RoutineInput,
-  RoutineSchedule, RoutineView, VersionId, VoiceConfigPatch, VoiceConfigView, VoiceSpeakResult,
-  VoiceTranscribeResult,
+  RoutineSchedule, RoutineView, VersionId, VoiceConfigPatch, VoiceConfigView,
+  VoiceControlModelStatus, VoiceSpeakResult, VoiceTranscribeResult,
 } from "@pios/contracts";
 import { ConsoleApiError } from "./ipc-errors.ts";
 import type { Phase3Transport } from "./phase3-types.ts";
@@ -112,6 +112,31 @@ export function createDemoPhase3(deps: {
   let proactivePolicy!: ProactivePolicyView;
   let reflectedOnce = false;
 
+  function evaluateDemoControlModelStatus(controlModel: ModelRef | null): VoiceControlModelStatus {
+    const state = deps.get();
+    const frontRoute = state.snapshot.executive.profile.modelRoute;
+    const target: ModelRef = controlModel ?? { provider: frontRoute.provider, model: frontRoute.model };
+    const source: "front" | "override" = controlModel ? "override" : "front";
+    const fail = (issue: NonNullable<VoiceControlModelStatus["issue"]>, prefix: string): VoiceControlModelStatus => ({
+      usable: false, source, effective: null, issue,
+      message: `${prefix}请前往「设置 → 常规 → 语音」更换模型，或切回「跟随前台对话模型」。`,
+    });
+    if (controlModel && !state.snapshot.company.allowedModels.some(
+      m => m.provider === controlModel.provider && m.model === controlModel.model,
+    )) {
+      return fail("not_in_allowed_models", "所选模型已不在当前可用模型列表中。");
+    }
+    const channel = state.runtimeView?.channels.find(c => c.id === target.provider);
+    if (channel && !channel.ready) return fail("channel_unavailable", "语音操控模型的渠道暂未就绪，请检查模型与账号是否可用。");
+    if (/reasoner|no[-_]?thinking[-_]?off/i.test(target.model)) {
+      return fail("no_thinking_off", "这个模型不能显式关闭思考，无法用于语音操控的快速响应。");
+    }
+    if (channel?.kind === "cli") {
+      return fail("unsupported_transport", "这个模型的渠道不支持语音操控所需的直连流式输出。");
+    }
+    return { usable: true, source, effective: target, issue: null, message: null };
+  }
+
   function seed() {
     const now = Date.now();
     routines = [{
@@ -135,7 +160,8 @@ export function createDemoPhase3(deps: {
     voiceConfig = {
       enabled: false, ttsMode: "macos_say", ttsVoice: "Ting-Ting", sttMode: "off", localLocale: "zh-CN",
       endpoint: "https://api.openai.com/v1", ttsModel: "tts-1", sttModel: "whisper-1",
-      proxyId: null, hasApiKey: false,
+      proxyId: null, hasApiKey: false, controlModel: null,
+      controlModelStatus: evaluateDemoControlModelStatus(null),
     };
     demoVoiceMode.reset();
     extChannels = [{
@@ -300,6 +326,8 @@ export function createDemoPhase3(deps: {
     },
 
     async getVoiceConfig() {
+      const controlModel = voiceConfig.controlModel ?? null;
+      voiceConfig = { ...voiceConfig, controlModel, controlModelStatus: evaluateDemoControlModelStatus(controlModel) };
       return voiceConfig;
     },
 
@@ -307,6 +335,7 @@ export function createDemoPhase3(deps: {
       const hasApiKey = patch.clearApiKey
         ? false
         : (patch.apiKey !== undefined && patch.apiKey.trim() !== "" ? true : voiceConfig.hasApiKey);
+      const controlModel = patch.controlModel !== undefined ? patch.controlModel : (voiceConfig.controlModel ?? null);
       voiceConfig = {
         enabled: patch.enabled ?? voiceConfig.enabled,
         ttsMode: patch.ttsMode ?? voiceConfig.ttsMode,
@@ -318,6 +347,8 @@ export function createDemoPhase3(deps: {
         sttModel: patch.sttModel ?? voiceConfig.sttModel,
         proxyId: patch.proxyId !== undefined ? patch.proxyId : voiceConfig.proxyId,
         hasApiKey,
+        controlModel,
+        controlModelStatus: evaluateDemoControlModelStatus(controlModel),
       };
       return voiceConfig;
     },

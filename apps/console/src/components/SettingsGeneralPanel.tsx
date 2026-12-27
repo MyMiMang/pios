@@ -1,4 +1,4 @@
-import type { ProxyProfile, ToolPolicy, ToolSwitches } from "@pios/contracts";
+import type { ModelRef, ProxyProfile, ToolPolicy, ToolSwitches } from "@pios/contracts";
 import type { ConsoleSettings, ThemePref } from "../api/types.ts";
 import type { JumpTarget } from "../api/permissions-format.ts";
 import type { PermissionsActions } from "../state/usePermissionsActions.ts";
@@ -20,6 +20,8 @@ interface SettingsGeneralPanelProps {
   readonly phase3: Phase3Actions;
   readonly roleOptions: readonly RoutineRoleOption[];
   readonly proxies: readonly ProxyProfile[];
+  readonly allowedModels?: readonly ModelRef[] | undefined;
+  readonly frontModel?: ModelRef | null | undefined;
   readonly themePref: ThemePref;
   readonly onSetTheme: (pref: ThemePref) => void;
   readonly onToggleToolSwitch: (key: keyof ToolSwitches) => void;
@@ -37,6 +39,8 @@ export function SettingsGeneralPanel({
   phase3,
   roleOptions,
   proxies,
+  allowedModels,
+  frontModel,
   themePref,
   onSetTheme,
   onToggleToolSwitch,
@@ -146,7 +150,12 @@ export function SettingsGeneralPanel({
 
       <RoutinesSection phase3={phase3} roleOptions={roleOptions} onOpenExtChannels={onOpenExtChannels} />
 
-      <VoiceSettingsCard phase3={phase3} proxies={proxies} />
+      <VoiceSettingsCard
+        phase3={phase3}
+        proxies={proxies}
+        allowedModels={allowedModels}
+        frontModel={frontModel}
+      />
     </>
   );
 }

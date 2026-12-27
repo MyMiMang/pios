@@ -1,17 +1,30 @@
-import { useEffect, useState } from "react";
-import type { ProxyProfile, VoiceLocalLocale, VoiceModeSend, VoiceSttMode, VoiceTtsMode } from "@pios/contracts";
+import { useContext, useEffect, useState } from "react";
+import type {
+  ModelRef, ProxyProfile, VoiceLocalLocale, VoiceModeSend, VoiceSttMode, VoiceTtsMode,
+} from "@pios/contracts";
+import { channelName } from "../api/catalog.ts";
 import type { Phase3Actions } from "../state/usePhase3Actions.ts";
 import { useVoiceModePrefs } from "../state/voice-mode-prefs.ts";
+import { ChannelDirectory } from "./ChannelDirectory.ts";
 import { CustomProxyPicker } from "./CustomProxyPicker.tsx";
+import { VoiceControlModelPicker } from "./VoiceControlModelPicker.tsx";
 
 interface VoiceSettingsCardProps {
   readonly phase3: Phase3Actions;
   readonly proxies: readonly ProxyProfile[];
+  readonly allowedModels?: readonly ModelRef[] | undefined;
+  readonly frontModel?: ModelRef | null | undefined;
 }
 
 const PREVIEW_TEXT = "你好，我是派司，语音朗读已经准备好了。";
 
-export function VoiceSettingsCard({ phase3, proxies }: VoiceSettingsCardProps) {
+export function VoiceSettingsCard({
+  phase3,
+  proxies,
+  allowedModels = [],
+  frontModel = null,
+}: VoiceSettingsCardProps) {
+  const directory = useContext(ChannelDirectory);
   const { voiceConfig, refreshVoiceConfig } = phase3;
   const [voiceModePrefs, updateVoiceModePrefs] = useVoiceModePrefs();
   const [ttsVoice, setTtsVoice] = useState(() => voiceConfig?.ttsVoice ?? "Ting-Ting");
@@ -46,6 +59,22 @@ export function VoiceSettingsCard({ phase3, proxies }: VoiceSettingsCardProps) {
   const enabled = voiceConfig?.enabled === true;
   const ttsMode: VoiceTtsMode = voiceConfig?.ttsMode ?? "macos_say";
   const canPreview = isPreviewSpeaking || (enabled && ttsMode !== "off" && !busy);
+  const controlModel: ModelRef | null = voiceConfig?.controlModel ?? null;
+  const controlStatus = voiceConfig?.controlModelStatus ?? null;
+  const effectiveFrontModel: ModelRef | null = frontModel ?? (controlStatus?.source === "front" ? controlStatus.effective : null);
+  const controlUnusable = controlStatus?.usable === false;
+
+  const handleSelectControlModel = (next: ModelRef | null) => {
+    if (!voiceConfig || busy) return;
+    const unchanged = next === null
+      ? controlModel === null
+      : (controlModel !== null && controlModel.provider === next.provider && controlModel.model === next.model);
+    if (unchanged) return;
+    const toastText = next
+      ? `语音操控模型已切换为「${channelName(directory, next.provider)} · ${next.model}」`
+      : "语音操控模型已恢复为「跟随前台对话模型」";
+    void phase3.saveVoiceConfig({ controlModel: next }, toastText);
+  };
 
   const handleToggleEnabled = () => {
     if (!voiceConfig || busy) return;
@@ -223,6 +252,52 @@ export function VoiceSettingsCard({ phase3, proxies }: VoiceSettingsCardProps) {
           ))}
         </div>
       </div>
+
+      <div className="set-row" data-voice-control-model-row="true">
+        <div>
+          <div className="set-row-name">语音操控模型</div>
+          <div className="set-row-desc">
+            专用于语音操控的快/慢回路（快通道关思考，慢通道复核）；默认跟随前台对话模型，不影响普通对话。
+          </div>
+        </div>
+        <div className="p3-voice-controls">
+          <VoiceControlModelPicker
+            id="voice-control-model-picker"
+            models={allowedModels}
+            value={controlModel}
+            frontModel={effectiveFrontModel}
+            disabled={!voiceConfig || busy}
+            onChange={handleSelectControlModel}
+          />
+        </div>
+      </div>
+
+      {controlUnusable && controlModel !== null && (
+        <div className="release-warn-box" role="alert" data-voice-control-model-warning="true">
+          <div>
+            {controlStatus?.message?.trim()
+              || "当前所选语音操控模型暂不可用于快慢回路，请更换其他模型或恢复「跟随前台对话模型」。"}
+          </div>
+          <div className="vc-model-warn-actions">
+            <button
+              type="button"
+              id="btn-voice-control-model-reset"
+              className="btn btn-sm btn-soft"
+              disabled={!voiceConfig || busy}
+              onClick={() => handleSelectControlModel(null)}
+            >
+              恢复跟随前台对话模型
+            </button>
+          </div>
+        </div>
+      )}
+
+      {controlUnusable && controlModel === null && (
+        <div className="set-row-desc vc-model-front-hint" role="status" data-voice-control-model-front-hint="true">
+          {controlStatus?.message?.trim()
+            || "当前前台对话模型暂不支持语音操控的快慢回路，建议在上方单独选择一个兼容模型。"}
+        </div>
+      )}
 
       <details className="fold-steps" data-voice-advanced="true">
         <summary>语音接口高级配置</summary>

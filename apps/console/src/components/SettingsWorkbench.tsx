@@ -359,6 +359,8 @@ export function SettingsWorkbench({
               phase3={phase3}
               roleOptions={roleOptions}
               proxies={runtimeView?.proxies ?? []}
+              allowedModels={company.allowedModels}
+              frontModel={coordination?.chatRoutes?.effective.front ?? executive.profile.modelRoute}
               themePref={themePref}
               onSetTheme={onSetTheme}
               onToggleToolSwitch={onToggleToolSwitch}
