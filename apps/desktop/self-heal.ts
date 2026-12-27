@@ -15,6 +15,8 @@ const branchContinuation = new Set(["context_too_long", "run_budget_exceeded", "
 
 export function classifyFailureTier(failureKey?: string | null, detail?: Readonly<Record<string, unknown>>): FailureTier {
   if (detail?.allAccountsExhausted === true || detail?.requiresModelSwitch === true || detail?.requiresOwner === true) return "L3";
+  // Typed upstream protocol faults use the same bounded L0 path as transport failures.
+  // Bare invalid_payload remains a hard failure: persisted keys carry no error provenance.
   if (failureKey && isTransientFailure(failureKey)) return "L0";
   if (failureKey && soft.has(failureKey)) return "L1";
   if (failureKey && actionable.has(failureKey)) return "L2";
