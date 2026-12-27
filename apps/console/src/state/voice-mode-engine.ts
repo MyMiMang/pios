@@ -10,8 +10,8 @@ import {
   type ContinuousMicCallbacks, type ContinuousMicController,
 } from "../api/voice-mode-capture.ts";
 import {
-  extractVoiceLocalErrorReason, generateVoiceUuid, isValidVoiceSubmitText,
-  VOICE_MODE_STOP_ONLY_MAX_AUDIO_BYTES,
+  extractVoiceLocalErrorReason, generateVoiceUuid, hasVoiceErrorCode, isValidVoiceSubmitText,
+  isVoiceModeBusyError, VOICE_MODE_STOP_ONLY_MAX_AUDIO_BYTES,
 } from "../api/voice-mode-client.ts";
 import {
   applyVoiceModeFrame, createVoiceModeProjectionState, type VoiceModeProjectionState,
@@ -233,8 +233,8 @@ export function createContinuousVoiceEngine(deps: ContinuousVoiceEngineDeps): Co
     } catch (err) {
       if (disposed || gen !== localGen) return;
       const reasonText = extractVoiceLocalErrorReason(err);
-      if (reasonText.includes("busy")) { resumeListening(gen, "当前有其他对话正在处理，本句未发送"); return; }
-      if (reasonText.includes("route_unavailable")) {
+      if (isVoiceModeBusyError(err)) { resumeListening(gen, "当前有其他对话正在处理，本句未发送"); return; }
+      if (hasVoiceErrorCode(err, "route_unavailable") || reasonText.includes("route_unavailable")) {
         stopInternal("capture_error", { targetPhase: "error", reasonOverride: "route_unavailable", extraDetail: reasonText });
         return;
       }
@@ -399,7 +399,7 @@ export function createContinuousVoiceEngine(deps: ContinuousVoiceEngineDeps): Co
       } catch (err) {
         if (disposed || gen !== localGen) return false;
         const msg = extractVoiceLocalErrorReason(err);
-        enterTerminal({ phase: "error", reason: msg.includes("busy") ? "busy" : "stream_lost", extraDetail: msg });
+        enterTerminal({ phase: "error", reason: isVoiceModeBusyError(err) ? "busy" : "stream_lost", extraDetail: msg });
         return false;
       }
 
