@@ -372,7 +372,7 @@ export function useVoiceControlController({
   useEffect(() => {
     if (r.current.prevSegmentId === currentSegmentId) return;
     r.current.prevSegmentId = currentSegmentId;
-    invalidatePendingInput(false, "topic_switch"); clearRunLatches(); setBoundRunId(null); setStopping(false);
+    invalidatePendingInput(false, "blur"); clearRunLatches(); setBoundRunId(null); setStopping(false);
   }, [currentSegmentId, invalidatePendingInput, clearRunLatches]);
 
   useEffect(() => {

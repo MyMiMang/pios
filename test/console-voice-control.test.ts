@@ -473,45 +473,42 @@ test("8. 深链、幂等防重发、晚回执范围、资源释放与零布局�
 });
 
 function makeLocalSingleHarness(opts?: {
-  readonly hasBackend?: boolean;
-  readonly startErr?: unknown;
-  readonly probeRes?: { readonly available: boolean; readonly reason?: string };
-  readonly finalizeText?: string;
-  readonly finalizeErr?: unknown;
+  readonly hasBackend?: boolean; readonly startErr?: unknown;
+  readonly probeRes?: { readonly available: boolean; readonly reason: string | null };
+  readonly partialText?: string | null; readonly finalizeText?: string; readonly finalizeErr?: unknown;
 }) {
   const events: string[] = [];
-  const scope: VoiceModeScope = { modeId: "vm-single-1", generation: 1, segmentId: "seg-1" as SegmentId };
-  let now = 0;
-  let nextTimerId = 1;
+  const scope: VoiceModeScope = { modeId: "vm-single-1", generation: 1 };
+  let now = 0, nextTimerId = 1, rmsLevel = 0, pushCount = 0;
   const intervals = new Map<number, { fn: () => void; ms: number; nextAt: number }>();
   const timeouts = new Map<number, { fn: () => void; at: number }>();
-  let rmsLevel = 0;
   let frameHandler: ((samples: Float32Array) => void) | null = null;
-  let pushCount = 0;
-  const localListeners = new Set<(ev: { kind: string; sessionId: string; text?: string }) => void>();
   const client: VoiceModeClient = {
     hasBackend: opts?.hasBackend ?? true,
     start: async input => {
       events.push(`start:${input.stt}:${input.send}`);
       if (opts?.startErr) throw opts.startErr;
-      return { scope, phase: "listening", active: true, stt: input.stt, send: input.send };
+      return { ...scope, bootId: "boot-1", leaseMs: 3000 };
     },
-    keepalive: async () => ({ active: true }),
-    submit: async () => ({ accepted: true, utteranceId: "u-1" }),
+    keepalive: async () => ({ ok: true }),
+    capture: async () => ({ ok: true }),
     transcribe: async () => ({ text: "" }),
-    interrupt: async () => ({ accepted: true }),
-    stop: async req => { events.push(`scope_stop:${req.why}`); return { stopped: true }; },
+    submit: async () => ({ messageId: "m-1" as MessageId, runId: "r-1" as RunId, attempt: 1 }),
+    stop: async req => { events.push(`scope_stop:${req.why}`); return { ok: true, state: "ended" }; },
+    status: async () => null,
     local: {
-      probe: async () => { events.push("probe"); return opts?.probeRes ?? { available: true, locale: "zh-CN" }; },
-      begin: async () => { events.push("local_begin"); return { sessionId: "ls-1" }; },
-      pushPcm: async () => { pushCount += 1; },
-      end: async () => {
-        events.push("local_end");
+      probe: async () => { events.push("probe"); return opts?.probeRes ?? { available: true, reason: null }; },
+      begin: async () => { events.push("local_begin"); return { captureId: "cap-1" }; },
+      push: async input => {
+        if (!input.finalize) {
+          pushCount += 1;
+          return { ackedSeq: input.seq, partial: opts?.partialText === undefined ? "帮我打开" : opts.partialText, final: null, done: false };
+        }
+        events.push("local_finalize");
         if (opts?.finalizeErr) throw opts.finalizeErr;
-        return { text: opts?.finalizeText ?? "帮我打开日历" };
+        return { ackedSeq: input.seq, partial: null, final: opts?.finalizeText ?? "帮我打开日历", done: true };
       },
-      abort: async () => { events.push("local_abort"); },
-      onEvent: handler => { localListeners.add(handler); return () => { localListeners.delete(handler); }; },
+      end: async () => { events.push("local_end"); return { ok: true }; },
     },
   };
   const pipeline: SingleLocalAudioPipeline = {
@@ -523,9 +520,7 @@ function makeLocalSingleHarness(opts?: {
   };
   const fakeStream = { getTracks: () => [{ stop: () => { events.push("track_stop"); } }] } as unknown as MediaStream;
   const deps = {
-    getUserMedia: async () => fakeStream,
-    createAudioPipeline: () => pipeline,
-    nowMs: () => now,
+    getUserMedia: async () => fakeStream, createAudioPipeline: () => pipeline, nowMs: () => now,
     setIntervalFn: (fn: () => void, ms: number) => {
       const id = nextTimerId++; intervals.set(id, { fn, ms, nextAt: now + ms });
       return id as unknown as ReturnType<typeof setInterval>;
@@ -539,40 +534,30 @@ function makeLocalSingleHarness(opts?: {
   };
   const tick = (ms: number) => {
     now += ms;
-    for (const entry of [...intervals.values()]) {
-      while (entry.nextAt <= now) { entry.nextAt += entry.ms; entry.fn(); }
-    }
-    for (const [id, entry] of [...timeouts.entries()]) {
-      if (entry.at <= now) { timeouts.delete(id); entry.fn(); }
-    }
+    for (const entry of [...intervals.values()]) { while (entry.nextAt <= now) { entry.nextAt += entry.ms; entry.fn(); } }
+    for (const [id, entry] of [...timeouts.entries()]) { if (entry.at <= now) { timeouts.delete(id); entry.fn(); } }
   };
-  const emitPartial = (text: string) => { for (const fn of localListeners) fn({ kind: "partial", sessionId: "ls-1", text }); };
   const feedFrame = () => { frameHandler?.(new Float32Array(320).fill(0.1)); };
   const setRms = (v: number) => { rmsLevel = v; };
-  return { events, client, deps, tick, emitPartial, feedFrame, setRms, getPushCount: () => pushCount };
+  const startCap = (hooks: Partial<Parameters<typeof startSingleLocalVoiceCapture>[0]> = {}) =>
+    startSingleLocalVoiceCapture({
+      client, segmentId: "seg-1" as SegmentId, locale: "zh-CN", deps,
+      onListening: () => {}, onPartial: () => {}, onTranscribing: () => {}, onResult: () => {},
+      onEmpty: () => {}, onSilentTimeout: () => {}, onMicError: () => {}, onToast: () => {}, ...hooks,
+    });
+  return { events, tick, feedFrame, setRms, startCap, getPushCount: () => pushCount };
 }
 
 test("9. 单句本地流式（a1）：出字与锁释放顺序、探针不可用不回退云端、busy/finalize 异常与 abort 清理", async () => {
-  // (a) 正常流式收音 -> partial -> VAD 停顿收尾 -> 先停麦/断流 -> transcribing -> finalize -> scope_stop -> onResult
-  const ok = makeLocalSingleHarness({ finalizeText: "帮我打开日历" });
-  const partials: string[] = [];
-  const results: string[] = [];
-  const cap = startSingleLocalVoiceCapture({
-    client: ok.client, segmentId: "seg-1" as SegmentId, locale: "zh-CN", deps: ok.deps,
-    onListening: () => ok.events.push("listening"),
-    onPartial: t => { partials.push(t); ok.events.push(`partial:${t}`); },
-    onTranscribing: () => ok.events.push("transcribing"),
-    onResult: t => { results.push(t); ok.events.push(`result:${t}`); },
-    onEmpty: () => ok.events.push("empty"),
-    onSilentTimeout: () => ok.events.push("silent_timeout"),
-    onMicError: e => ok.events.push(`mic_error:${e.kind}`),
-    onToast: m => ok.events.push(`toast:${m}`),
+  const ok = makeLocalSingleHarness({ partialText: "帮我打开", finalizeText: "帮我打开日历" });
+  const partials: string[] = [], results: string[] = [];
+  const cap = ok.startCap({
+    onListening: () => ok.events.push("listening"), onPartial: t => { partials.push(t); ok.events.push(`partial:${t}`); },
+    onTranscribing: () => ok.events.push("transcribing"), onResult: t => { results.push(t); ok.events.push(`result:${t}`); },
   });
   assert.equal(await cap.ready, true);
-  ok.feedFrame();
-  ok.setRms(0.08); ok.tick(140);
-  await Promise.resolve();
-  ok.emitPartial("帮我打开");
+  ok.feedFrame(); ok.setRms(0.08); ok.tick(140);
+  await Promise.resolve(); await Promise.resolve();
   ok.setRms(0.001); ok.tick(1200);
   await cap.done;
   assert.deepEqual(partials, ["帮我打开"]);
@@ -580,83 +565,46 @@ test("9. 单句本地流式（a1）：出字与锁释放顺序、探针不可用
   assert.ok(ok.getPushCount() >= 1);
   assert.ok(ok.events.indexOf("audio_disconnect") < ok.events.indexOf("transcribing"));
   assert.ok(ok.events.indexOf("track_stop") < ok.events.indexOf("transcribing"));
-  assert.ok(ok.events.indexOf("local_end") < ok.events.indexOf("scope_stop:button"));
+  assert.ok(ok.events.indexOf("local_finalize") < ok.events.indexOf("scope_stop:button"));
   assert.ok(ok.events.indexOf("scope_stop:button") < ok.events.indexOf("result:帮我打开日历"));
 
-  // (b) 探针不可用：立刻释放 scope，不回退云端，回调 local_unavailable
   const unavail = makeLocalSingleHarness({ probeRes: { available: false, reason: "Speech permission denied" } });
   let unavailErr: VoiceMicErrorInfo | null = null;
-  const cap2 = startSingleLocalVoiceCapture({
-    client: unavail.client, segmentId: "seg-1" as SegmentId, locale: "zh-CN", deps: unavail.deps,
-    onListening: () => unavail.events.push("listening"), onPartial: () => {}, onTranscribing: () => {},
-    onResult: () => {}, onEmpty: () => {}, onSilentTimeout: () => {},
-    onMicError: e => { unavailErr = e; }, onToast: () => {},
-  });
-  assert.equal(await cap2.ready, false);
-  await cap2.done;
+  const cap2 = unavail.startCap({ onMicError: e => { unavailErr = e; } });
+  assert.equal(await cap2.ready, false); await cap2.done;
   assert.ok(unavail.events.includes("scope_stop:capture_error"));
   assert.equal((unavailErr as VoiceMicErrorInfo | null)?.kind, "local_unavailable");
   assert.match((unavailErr as VoiceMicErrorInfo | null)?.detail ?? "", /语音识别/);
 
-  // (c) start 返回 busy：给可读中文提示，绝不静默回 idle
   const busy = makeLocalSingleHarness({ startErr: { code: "busy", message: "busy" } });
   let busyToast = "";
-  const cap3 = startSingleLocalVoiceCapture({
-    client: busy.client, segmentId: "seg-1" as SegmentId, locale: "zh-CN", deps: busy.deps,
-    onListening: () => {}, onPartial: () => {}, onTranscribing: () => {}, onResult: () => {},
-    onEmpty: () => {}, onSilentTimeout: () => {}, onMicError: () => {}, onToast: m => { busyToast = m; },
-  });
-  assert.equal(await cap3.ready, false);
-  await cap3.done;
+  const cap3 = busy.startCap({ onToast: m => { busyToast = m; } });
+  assert.equal(await cap3.ready, false); await cap3.done;
   assert.match(busyToast, /请先停止当前操作或处理审批后再试/);
 
-  // (d) finalize 报错与空结果：均释放租约并给出明确反馈
   const fail = makeLocalSingleHarness({ finalizeErr: new Error("stt_failed") });
   let failToast = "";
-  const cap4 = startSingleLocalVoiceCapture({
-    client: fail.client, segmentId: "seg-1" as SegmentId, locale: "zh-CN", deps: fail.deps,
-    onListening: () => {}, onPartial: () => {}, onTranscribing: () => {}, onResult: () => {},
-    onEmpty: () => {}, onSilentTimeout: () => {}, onMicError: () => {}, onToast: m => { failToast = m; },
-  });
-  assert.equal(await cap4.ready, true);
-  fail.feedFrame(); cap4.finish(); await cap4.done;
+  const cap4 = fail.startCap({ onToast: m => { failToast = m; } });
+  assert.equal(await cap4.ready, true); fail.feedFrame(); cap4.finish(); await cap4.done;
   assert.ok(fail.events.includes("scope_stop:button"));
-  assert.match(failToast, /语音识别暂时失败/);
-  assert.doesNotMatch(failToast, /stt_failed/);
+  assert.match(failToast, /语音识别暂时失败/); assert.doesNotMatch(failToast, /stt_failed/);
 
   const empty = makeLocalSingleHarness({ finalizeText: "   " });
   let emptyCalled = false;
-  const cap5 = startSingleLocalVoiceCapture({
-    client: empty.client, segmentId: "seg-1" as SegmentId, locale: "zh-CN", deps: empty.deps,
-    onListening: () => {}, onPartial: () => {}, onTranscribing: () => {}, onResult: () => {},
-    onEmpty: () => { emptyCalled = true; }, onSilentTimeout: () => {}, onMicError: () => {}, onToast: () => {},
-  });
-  assert.equal(await cap5.ready, true);
-  empty.feedFrame(); cap5.finish(); await cap5.done;
-  assert.equal(emptyCalled, true);
-  assert.ok(empty.events.includes("scope_stop:button"));
+  const cap5 = empty.startCap({ onEmpty: () => { emptyCalled = true; } });
+  assert.equal(await cap5.ready, true); empty.feedFrame(); cap5.finish(); await cap5.done;
+  assert.equal(emptyCalled, true); assert.ok(empty.events.includes("scope_stop:button"));
 
-  // (e) abort("escape") 幂等清理 + 非桌面端提示不上传云端
   const ab = makeLocalSingleHarness();
-  const cap6 = startSingleLocalVoiceCapture({
-    client: ab.client, segmentId: "seg-1" as SegmentId, locale: "zh-CN", deps: ab.deps,
-    onListening: () => {}, onPartial: () => {}, onTranscribing: () => {}, onResult: () => {},
-    onEmpty: () => {}, onSilentTimeout: () => {}, onMicError: () => {}, onToast: () => {},
-  });
-  assert.equal(await cap6.ready, true);
-  ab.setRms(0.08); ab.tick(140);
+  const cap6 = ab.startCap();
+  assert.equal(await cap6.ready, true); ab.setRms(0.08); ab.tick(140);
   await Promise.all([cap6.abort("escape"), cap6.abort("escape")]);
   assert.equal(ab.events.filter(e => e.startsWith("scope_stop:")).length, 1);
-  assert.ok(ab.events.includes("scope_stop:escape"));
-  assert.ok(ab.events.includes("track_stop"));
+  assert.ok(ab.events.includes("scope_stop:escape")); assert.ok(ab.events.includes("track_stop"));
 
   const noBackend = makeLocalSingleHarness({ hasBackend: false });
   let noBackendErr: VoiceMicErrorInfo | null = null;
-  const cap7 = startSingleLocalVoiceCapture({
-    client: noBackend.client, segmentId: "seg-1" as SegmentId, locale: "zh-CN", deps: noBackend.deps,
-    onListening: () => {}, onPartial: () => {}, onTranscribing: () => {}, onResult: () => {},
-    onEmpty: () => {}, onSilentTimeout: () => {}, onMicError: e => { noBackendErr = e; }, onToast: () => {},
-  });
+  const cap7 = noBackend.startCap({ onMicError: e => { noBackendErr = e; } });
   assert.equal(await cap7.ready, false); await cap7.done;
   assert.equal((noBackendErr as VoiceMicErrorInfo | null)?.kind, "local_unavailable");
   assert.match((noBackendErr as VoiceMicErrorInfo | null)?.detail ?? "", /仅支持 PiOS 桌面端/);
@@ -672,7 +620,6 @@ test("10. 错误反吞没（a2）与本地流式文案/实时出字同步（a3�
     assert.match(text, /[\u4e00-\u9fff]/);
     assert.doesNotMatch(text, new RegExp(code, "i"));
   }
-
   const ctrlSrc = readFileSync(join(consoleRoot, "src/components/ChatVoiceInputBtn.tsx"), "utf8");
   const p3Src = readFileSync(join(consoleRoot, "src/state/usePhase3Actions.ts"), "utf8");
   assert.match(ctrlSrc, /startSingleLocalVoiceCapture/);
@@ -682,8 +629,7 @@ test("10. 错误反吞没（a2）与本地流式文案/实时出字同步（a3�
   const localCfg = makeVoiceConfig({ enabled: true, sttMode: "local_streaming", localLocale: "zh-CN" });
   const localReady = resolveVoiceReadiness(localCfg);
   assert.equal(localReady.state, "ready");
-  assert.match(localReady.detail, /单句发送与连续操控/);
-  assert.match(localReady.detail, /不上传云端/);
+  assert.match(localReady.detail, /单句发送与连续操控/); assert.match(localReady.detail, /不上传云端/);
 
   const localSettingsHtml = harness.renderVoiceSettingsCard(localCfg);
   assert.match(localSettingsHtml, /单句发送与连续操控均支持/);
@@ -693,16 +639,14 @@ test("10. 错误反吞没（a2）与本地流式文案/实时出字同步（a3�
     phase: "listening", readiness: localReady, sttMode: "local_streaming",
     firstUseNotice: true, partialText: "<b>打开</b>备忘录",
   });
-  assert.match(listenHtml, /本机离线识别/);
-  assert.match(listenHtml, /不上传云端/);
+  assert.match(listenHtml, /本机离线识别/); assert.match(listenHtml, /不上传云端/);
   assert.doesNotMatch(listenHtml, /音频将发往/);
   assert.match(listenHtml, /data-voice-partial-text="true"[^>]*>&lt;b&gt;打开&lt;\/b&gt;备忘录/);
 
   const transHtml = harness.renderVoiceBar({
     phase: "transcribing", readiness: localReady, sttMode: "local_streaming", partialText: "正在说",
   });
-  assert.match(transHtml, /本机离线/);
-  assert.match(transHtml, /data-voice-partial-text="true"/);
+  assert.match(transHtml, /本机离线/); assert.match(transHtml, /data-voice-partial-text="true"/);
 
   const localUnavailHtml = harness.renderVoiceBar({
     phase: "mic_error", readiness: localReady, sttMode: "local_streaming",
@@ -710,5 +654,6 @@ test("10. 错误反吞没（a2）与本地流式文案/实时出字同步（a3�
   });
   assert.match(localUnavailHtml, /id="btn-voice-open-settings"/);
   assert.match(localUnavailHtml, /去设置语音/);
-  assert.match(localUnavailHtml, /id="btn-voice-control-stop"/);
+  assert.match(localUnavailHtml, /id="btn-voice-retry-mic"/);
+  assert.match(localUnavailHtml, />关闭<\/button>/);
 });

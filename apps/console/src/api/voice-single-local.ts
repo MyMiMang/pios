@@ -12,7 +12,7 @@ import { extractVoiceLocalErrorReason, type VoiceModeClient } from "./voice-mode
 export interface SingleLocalAudioPipeline {
   readonly sampleRate: number;
   readonly analyserFftSize: number;
-  getTimeDomainSamples(target: Float32Array): void;
+  getTimeDomainSamples(target: Float32Array<ArrayBuffer>): void;
   onAudioFrame(handler: (samples: Float32Array) => void): void;
   disconnect(): void;
   close(): Promise<void>;
@@ -129,7 +129,7 @@ function createBrowserAudioPipeline(stream: MediaStream): SingleLocalAudioPipeli
   return {
     sampleRate: ctx.sampleRate,
     analyserFftSize: analyser.fftSize,
-    getTimeDomainSamples(target: Float32Array): void {
+    getTimeDomainSamples(target: Float32Array<ArrayBuffer>): void {
       analyser.getFloatTimeDomainData(target);
     },
     onAudioFrame(handler: (samples: Float32Array) => void): void {
@@ -312,7 +312,7 @@ export function startSingleLocalVoiceCapture(opts: SingleLocalVoiceCaptureOption
       if (sess) await sess.abort().catch(() => {});
     } finally {
       clearKeepalive();
-      await stopScopeOnce("idle_timeout");
+      await stopScopeOnce("button");
       notifyCleanupOnce();
     }
     if (!aborted && isCurrent()) {
@@ -399,13 +399,15 @@ export function startSingleLocalVoiceCapture(opts: SingleLocalVoiceCaptureOption
       resolveReady(false); resolveDone(); return;
     }
 
+    let activeScope: VoiceModeScope;
     try {
       const started = await opts.client.start({
         segmentId: opts.segmentId,
         stt: "local_streaming",
         send: "manual",
       });
-      scope = started.scope;
+      activeScope = { modeId: started.modeId, generation: started.generation };
+      scope = activeScope;
     } catch (err) {
       notifyCleanupOnce();
       if (!aborted && isCurrent()) {
@@ -429,7 +431,6 @@ export function startSingleLocalVoiceCapture(opts: SingleLocalVoiceCaptureOption
     }
 
     let keepaliveFailed = false;
-    const activeScope = scope;
     keepaliveTimer = setIntervalFn(() => {
       if (aborted || finishing || !scope) return;
       void opts.client.keepalive(activeScope).catch(err => {
