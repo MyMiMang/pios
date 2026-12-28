@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
+import { EventEmitter } from "node:events";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { Socket } from "node:net";
@@ -9,8 +10,9 @@ import { PRODUCT_MANIFEST as product } from "@pios/contracts";
 import { commandClient } from "@pios/platform";
 import { parseClaudeQuota, parseOpenCodeAuthOutput } from "@pios/runtime";
 import { startHost } from "../apps/desktop/host.ts";
+import { createVoiceService } from "../apps/desktop/voice.ts";
 import { first, profile } from "./company-support.ts";
-import { api, array, callTool, chatReply, model, obj, ok, selection, server } from "./runtime-support.ts";
+import { api, array, callTool, chatReply, environment, model, obj, ok, selection, server } from "./runtime-support.ts";
 import { artifact, type Scenario } from "./scenario.ts";
 import { fixture } from "./support.ts";
 import { connected, poll } from "./tools-support.ts";
@@ -290,6 +292,45 @@ test("OpenCode auth list 真实身份提取（含 ANSI/多行/凭据过滤）与
   assert.equal(parsedQuota.groups[0]?.buckets.length, 2);
   assert.equal(parsedQuota.groups[0]?.buckets[0]?.remainingPercent, 80);
   assert.equal(parsedQuota.groups[0]?.buckets[1]?.remainingPercent, 75);
+});
+
+test("云端播报发请求前先停止正在运行的 macOS say", async t => {
+  const { writer, runtime } = environment(t);
+  const signals: Array<NodeJS.Signals | number | undefined> = [];
+  const mock = await server(t, (body, res, req) => {
+    assert.equal(req.url, "/v1/audio/speech");
+    assert.equal(body.input, "新的云端播报");
+    assert.deepEqual(signals, ["SIGTERM"]);
+    res.writeHead(200, { "Content-Type": "audio/mpeg" });
+    res.end("offline-audio");
+  });
+  const spawned = Promise.withResolvers<void>();
+  const child = new EventEmitter();
+  const voice = createVoiceService(writer, runtime, {
+    platform: "darwin",
+    loadVoices: async () => [],
+    spawnSay() {
+      spawned.resolve();
+      return {
+        exitCode: null, signalCode: null,
+        kill(signal) {
+          signals.push(signal);
+          queueMicrotask(() => child.emit("close", null, signal));
+          return true;
+        },
+        onError: listener => { child.once("error", listener); },
+        onClose: listener => { child.once("close", listener); },
+      };
+    },
+  });
+  t.after(() => { voice.stop(); });
+  await voice.setConfig({ enabled: true, ttsMode: "macos_say", ttsVoice: "Tingting" });
+  const local = voice.speak("旧的本机播报");
+  await spawned.promise;
+  await voice.setConfig({ ttsMode: "openai_compat", endpoint: mock.url + "/v1" });
+  const [spoken] = await Promise.all([voice.speak("新的云端播报"), assert.rejects(local, { code: "cancelled" })]);
+  assert.equal(spoken.mode, "openai_compat");
+  assert.equal(spoken.audioBase64, Buffer.from("offline-audio").toString("base64"));
 });
 
 test("语音引擎（凭据加密不回显 + 回环 speak/transcribe）与外部渠道（Webhook/Feishu/Telegram + 离线拦截）", async t => {

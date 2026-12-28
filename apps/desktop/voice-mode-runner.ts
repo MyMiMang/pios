@@ -244,7 +244,7 @@ function toModelImage(img: ObservationImage | undefined): ModelTextImage | null 
 }
 
 function visionOptions(turns: PriorDialogTurn[], cacheKey: string, images: readonly ModelTextImage[]) {
-  let excess = turns.reduce((count, turn) => count + (turn.images?.length ?? 0), images.length) - 4;
+  let excess = turns.reduce((count, turn) => count + (turn.images?.length ?? 0), images.length) - 6;
   for (let i = 0; excess > 0 && i < turns.length; i++) {
     const { role, text, images: old } = turns[i]!;
     if (old?.length) { excess -= old.length; turns[i] = { role, text }; }

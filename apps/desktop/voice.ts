@@ -484,6 +484,7 @@ export function createVoiceService(writer: Writer, runtime: Runtime, deps: Voice
       : AbortSignal.timeout(30_000);
     const url = endpoint(cfg.endpoint.replace(/\/+$/, "") + "/audio/speech");
     const proxy = resolveProxy(cfg.proxyId);
+    stop();
     const apiKey = await secrets.get("apiKey", reqStop);
     const payload = Buffer.from(JSON.stringify({ model: cfg.ttsModel, input: text, voice: cfg.ttsVoice || "alloy" }), "utf8");
     const headers: Record<string, string> = {

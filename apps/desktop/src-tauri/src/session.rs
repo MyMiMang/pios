@@ -73,12 +73,13 @@ impl Session {
         match first.command(&command) {
             Ok(value) => Ok(value),
             Err(failure) => {
-                self.invalidate_voice_transport(&boot_id, failure.code);
-                if !failure.unsent || first.is_alive() { return Err(failure.code); }
+                let alive = first.is_alive();
+                self.invalidate_voice_transport(&boot_id, failure.code, alive);
+                if !failure.unsent || alive { return Err(failure.code); }
                 worker.unpark();
                 let (replacement, boot_id) = shared.replacement(&first, deadline)?;
                 replacement.command(&command).map_err(|err| {
-                    self.invalidate_voice_transport(&boot_id, err.code);
+                    self.invalidate_voice_transport(&boot_id, err.code, replacement.is_alive());
                     err.code
                 })
             }
@@ -134,13 +135,10 @@ impl Session {
                 else { Err("invalid_scope") }
             })?;
         }
-        let response = match sidecar.command(&command) {
-            Ok(response) => response,
-            Err(failure) => {
-                self.invalidate_voice_transport(&boot_id, failure.code);
-                return Err(failure.code);
-            }
-        };
+        let response = sidecar.command(&command).map_err(|err| {
+            self.invalidate_voice_transport(&boot_id, err.code, sidecar.is_alive());
+            err.code
+        })?;
         if let Some(ticket) = ticket.filter(|_| response["ok"] == true) {
             let focused = still_focused();
             self.with_voice(|voice| {
@@ -157,10 +155,9 @@ impl Session {
         Ok(response)
     }
 
-    fn invalidate_voice_transport(&self, boot_id: &str, code: &str) {
-        if matches!(code, "identity_mismatch" | UNAVAILABLE) {
-            if let Ok(mut voice) = self.voice.lock() { voice.invalidate_connection(boot_id); }
-        }
+    fn invalidate_voice_transport(&self, boot_id: &str, code: &str, alive: bool) {
+        if code != "identity_mismatch" && (code != UNAVAILABLE || alive) { return; }
+        if let Ok(mut voice) = self.voice.lock() { voice.invalidate_connection(boot_id); }
     }
 
     pub fn verify(&self, dir: &Path) -> Result<Identity> {
@@ -169,8 +166,7 @@ impl Session {
     }
 
     fn verify_with(&self, launch: impl FnMut(&Diagnostics, Instant, Option<&Identity>) -> Started + Send + 'static)
-        -> Result<Identity>
-    {
+        -> Result<Identity> {
         // One worker owns all launches. Don't make concurrent IPC wait on startup I/O.
         let mut lifecycle = self.lifecycle.try_lock().map_err(|_| UNAVAILABLE)?;
         let previous = match &*lifecycle {
@@ -186,7 +182,7 @@ impl Session {
                         let (sidecar, boot_id) = (Arc::clone(sidecar), boot_id.clone());
                         drop(state);
                         drop(lifecycle);
-                        return sidecar.verify().inspect_err(|code| self.invalidate_voice_transport(&boot_id, code));
+                        return sidecar.verify().inspect_err(|code| self.invalidate_voice_transport(&boot_id, code, sidecar.is_alive()));
                     }
                 }
             }
@@ -412,9 +408,7 @@ mod tests {
             Sidecar::start_at(&runtime, Some(home.path()), diag, deadline, prev)
         }).unwrap();
         let shared = Arc::clone(&owner.shared);
-        let session = Session {
-            lifecycle: Mutex::new(Lifecycle::Running(owner)), voice: Arc::clone(&shared.voice),
-        };
+        let session = Session { lifecycle: Mutex::new(Lifecycle::Running(owner)), voice: Arc::clone(&shared.voice) };
         let identity = rx.recv_timeout(Duration::from_secs(12)).unwrap().unwrap();
         let (old, _) = shared.voice_target().unwrap();
         let view = json!({"kind": "runtime.view"});
@@ -428,7 +422,14 @@ mod tests {
             voice.register(voice.ticket(), "main", true, &command, &receipt, Instant::now())
         }).unwrap();
         let old_ticket = session.voice_ingress("main", &command).unwrap().unwrap();
+        let probe = Session::default(); // No supervisor competes to invalidate this mirror.
+        probe.voice.lock().unwrap().connected(identity.boot_id());
+        let ticket = probe.voice.lock().unwrap().ticket();
+        probe.invalidate_voice_transport(identity.boot_id(), UNAVAILABLE, old.is_alive());
+        assert!(probe.voice.lock().unwrap().accepts(&ticket));
         terminate(&old);
+        probe.invalidate_voice_transport(identity.boot_id(), UNAVAILABLE, old.is_alive());
+        assert!(!probe.voice.lock().unwrap().accepts(&ticket));
         let (new, boot) = shared.replacement(&old, Instant::now() + WINDOW).unwrap();
         session.with_voice(|voice| {
             assert_eq!(voice.boot_id(), Some(boot.as_str()));

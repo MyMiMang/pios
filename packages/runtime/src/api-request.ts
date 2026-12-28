@@ -88,12 +88,13 @@ function anthropicMessages(dialog: readonly Obj[]): Obj[] {
     const message = messages[i]!;
     if (message.role !== "user" || !Array.isArray(message.content)) continue;
     const blocks = message.content as unknown[];
-    const index = blocks.length - 1;
-    const block = blocks[index];
-    if (block && typeof block === "object") {
+    for (let index = blocks.length - 1; index >= 0; index--) {
+      const block = blocks[index];
+      if (!block || typeof block !== "object") continue;
       const typed = block as Obj;
-      if (typed.type === "text" || typed.type === "tool_result") {
+      if (typed.type === "text" || typed.type === "tool_result" || typed.type === "image") {
         blocks[index] = { ...typed, cache_control: { type: "ephemeral" } };
+        break;
       }
     }
     break;

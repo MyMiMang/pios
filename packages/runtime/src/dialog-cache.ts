@@ -42,7 +42,7 @@ export const dialogBytes = (dialog: readonly Obj[]): number => Buffer.byteLength
 /** Memory only. The caller publishes snapshots after the owning turn is accepted. */
 export function createDirectDialogCache(options: Readonly<{ maxEntries?: number; maxDialogBytes?: number }> = {}) {
   const limit = (n: number | undefined, fallback: number) => Number.isSafeInteger(n) && n! > 0 ? n! : fallback;
-  const maxEntries = limit(options.maxEntries, 32), maxDialogBytes = limit(options.maxDialogBytes, 160_000);
+  const maxEntries = limit(options.maxEntries, 32), maxDialogBytes = limit(options.maxDialogBytes, 512_000);
   const entries = new Map<string, DialogCacheEntry>();
   let invalidation = 0;
   const scopeOf = (key: string) => key.slice(0, key.lastIndexOf(":") + 1);

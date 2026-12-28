@@ -252,9 +252,13 @@ function permissionDecision(params: Obj, allowed: ReadonlySet<string>, cachedCal
 }
 
 function usageCounts(u: Obj, prior?: Usage): Usage {
-  const cachedInputTokens = count(u.cachedInputTokens ?? u.cacheReadInputTokens ?? u.cached_tokens) ?? prior?.cachedInputTokens;
-  const cacheWriteTokens = count(u.cacheWriteTokens ?? u.cacheCreationInputTokens) ?? prior?.cacheWriteTokens;
-  return { inputTokens: count(u.inputTokens) ?? prior?.inputTokens ?? null, outputTokens: count(u.outputTokens) ?? prior?.outputTokens ?? null,
+  const cachedInputTokens = count(u.cachedInputTokens ?? u.cachedReadTokens ?? u.cacheReadInputTokens ?? u.cached_tokens) ?? prior?.cachedInputTokens;
+  const cacheWriteTokens = count(u.cacheWriteTokens ?? u.cachedWriteTokens ?? u.cacheCreationInputTokens) ?? prior?.cacheWriteTokens;
+  // A thoughts-only frame must not add to an already combined output count.
+  const output = count(u.outputTokens);
+  const totalOutput = output === null ? null : output + (count(u.thoughtTokens) ?? 0);
+  const outputTokens = totalOutput !== null && Number.isSafeInteger(totalOutput) ? totalOutput : output ?? prior?.outputTokens ?? null;
+  return { inputTokens: count(u.inputTokens) ?? prior?.inputTokens ?? null, outputTokens,
     ...(cachedInputTokens == null ? {} : { cachedInputTokens }), ...(cacheWriteTokens == null ? {} : { cacheWriteTokens }) };
 }
 

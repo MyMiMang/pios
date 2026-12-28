@@ -1,6 +1,10 @@
-import type { MessageResult } from "@pios/contracts";
+import {
+  PROACTIVE_ACK_PREFIX, PROACTIVE_REMINDER_PREFIX,
+  type InboxMessage, type MessageId, type MessageResult,
+} from "@pios/contracts";
 
 export const LOW_FREQ_ADMIN_TTL_MS = 15_000;
+const VOICE_CLIENT_PREFIX = "voice-mode:";
 
 export interface SyncOptions {
   readonly full?: boolean;
@@ -13,6 +17,40 @@ export function isTerminalMessageResult(res: MessageResult | undefined): boolean
   return res.runs.every(
     r => r.state === "succeeded" || r.state === "failed" || r.state === "cancelled",
   );
+}
+
+export function selectMessagesNeedingResult(
+  messages: readonly InboxMessage[],
+  repliedIds: ReadonlySet<MessageId>,
+  liveMsgIds: ReadonlySet<MessageId>,
+  messageResults: Readonly<Record<string, MessageResult | undefined>>,
+  full: boolean,
+): readonly InboxMessage[] {
+  const voiceAckedIds = new Set<MessageId>();
+  for (const msg of messages) {
+    if (!msg.clientId.startsWith(PROACTIVE_ACK_PREFIX)) continue;
+    if (msg.replyToId) voiceAckedIds.add(msg.replyToId);
+    const rawSuffix = msg.clientId.slice(PROACTIVE_ACK_PREFIX.length);
+    const baseId = rawSuffix.endsWith("-voice-result")
+      ? rawSuffix.slice(0, -"-voice-result".length)
+      : rawSuffix;
+    if (baseId) voiceAckedIds.add(baseId as MessageId);
+  }
+  return messages
+    .filter(msg => {
+      if (
+        msg.clientId.startsWith(PROACTIVE_ACK_PREFIX)
+        || msg.clientId.startsWith(PROACTIVE_REMINDER_PREFIX)
+      ) {
+        return false;
+      }
+      if (msg.clientId.startsWith(VOICE_CLIENT_PREFIX) && voiceAckedIds.has(msg.id)) {
+        return false;
+      }
+      return !repliedIds.has(msg.id) && !liveMsgIds.has(msg.id);
+    })
+    .slice(-20)
+    .filter(msg => full || !isTerminalMessageResult(messageResults[msg.id]));
 }
 
 interface TrailingSlot<T> {

@@ -2,7 +2,7 @@ import type {
   VoiceLocalLocale, VoiceModeFrame, VoiceModeReason, VoiceModeScope, VoiceModeStopWhy, VoiceModeStt,
 } from "@pios/contracts";
 import {
-  evaluateContinuousSendGate, formatMicError, formatVoiceModeReason, hasConfiguredCloudStt,
+  evaluateContinuousSendGate, formatVoiceModeReason, hasConfiguredCloudStt,
   resolveVoiceReadiness, type VoiceMicErrorInfo,
 } from "../api/voice-control.ts";
 import {
@@ -18,7 +18,10 @@ import {
   type VoiceModeStreamEvent,
 } from "./useVoiceModeFrames.ts";
 import {
-  extractVoiceRouteDetail, INITIAL_CONTINUOUS_VOICE_STATE, isActiveVoiceModePhase, isVoiceModeStoppablePhase,
+  buildTerminalVoiceState, classifyCaptureStopOpts, extractVoiceRouteDetail,
+  INITIAL_CONTINUOUS_VOICE_STATE, isActiveVoiceModePhase, isTerminalKeepaliveError,
+  isVoiceModeStoppablePhase, mapVoiceStopReason, VOICE_MODE_KEEPALIVE_MAX_TRANSIENT_FAILURES,
+  VOICE_MODE_PENDING_SPEAK_TIMEOUT_MS,
   type ContinuousVoiceEngine, type ContinuousVoiceEngineDeps, type ContinuousVoiceState, type VoiceEngineStopOpts,
 } from "./voice-mode-engine-types.ts";
 
@@ -41,7 +44,10 @@ export function createContinuousVoiceEngine(deps: ContinuousVoiceEngineDeps): Co
   let mic: ContinuousMicController | null = null;
   let unsubStream: (() => void) | null = null;
   let keepaliveTimer: ReturnType<typeof setInterval> | null = null;
+  let keepaliveInFlight = false;
+  let keepaliveFailures = 0;
   let countdownTimer: ReturnType<typeof setInterval> | null = null;
+  let pendingSpeakTimer: ReturnType<typeof setInterval> | null = null;
   let projection: VoiceModeProjectionState = createVoiceModeProjectionState(null);
   let commandTranscribing = false;
   let stopOnlyTranscribing = false;
@@ -50,29 +56,46 @@ export function createContinuousVoiceEngine(deps: ContinuousVoiceEngineDeps): Co
   let baselineReplyId: string | null = null;
   let pendingSpeakUtteranceId: string | null = null;
 
-  const emit = (next: ContinuousVoiceState) => {
-    state = next;
-    if (!disposed) deps.onStateChange(state);
-  };
+  const emit = (next: ContinuousVoiceState) => { state = next; if (!disposed) deps.onStateChange(state); };
 
   const patch = (partial: Partial<ContinuousVoiceState>) => {
     const nextPhase = partial.phase ?? state.phase;
-    emit({
-      ...state,
-      ...partial,
-      phase: nextPhase,
-      active: isActiveVoiceModePhase(nextPhase),
-      canSayStop: isVoiceModeStoppablePhase(nextPhase),
-    });
+    emit({ ...state, ...partial, phase: nextPhase, active: isActiveVoiceModePhase(nextPhase), canSayStop: isVoiceModeStoppablePhase(nextPhase) });
   };
 
   const clearCountdown = () => {
     if (countdownTimer !== null) { clearIntervalFn(countdownTimer); countdownTimer = null; }
   };
 
+  const clearPendingSpeakTimer = () => {
+    if (pendingSpeakTimer !== null) { clearIntervalFn(pendingSpeakTimer); pendingSpeakTimer = null; }
+  };
+
+  const startKeepalive = (gen: number) => {
+    if (keepaliveTimer !== null) return;
+    keepaliveInFlight = false;
+    keepaliveFailures = 0;
+    keepaliveTimer = setIntervalFn(() => {
+      if (disposed || gen !== localGen || !state.scope || keepaliveInFlight) return;
+      keepaliveInFlight = true;
+      void deps.getClient().keepalive(state.scope)
+        .then(() => { if (gen === localGen) keepaliveFailures = 0; })
+        .catch(err => {
+          if (disposed || gen !== localGen) return;
+          if (isTerminalKeepaliveError(err) || (keepaliveFailures += 1) >= VOICE_MODE_KEEPALIVE_MAX_TRANSIENT_FAILURES) {
+            stopInternal("stream_lost", { targetPhase: "error", reasonOverride: "stream_lost", extraDetail: "keepalive_failed" });
+          }
+        })
+        .finally(() => { if (gen === localGen) keepaliveInFlight = false; });
+    }, VOICE_MODE_TIMING.keepaliveIntervalMs);
+  };
+
   const releaseCaptureLocal = () => {
     if (keepaliveTimer !== null) { clearIntervalFn(keepaliveTimer); keepaliveTimer = null; }
+    keepaliveInFlight = false;
+    keepaliveFailures = 0;
     clearCountdown();
+    clearPendingSpeakTimer();
     if (mic) { const m = mic; mic = null; m.stop(); }
     commandTranscribing = false;
     stopOnlyTranscribing = false;
@@ -91,18 +114,7 @@ export function createContinuousVoiceEngine(deps: ContinuousVoiceEngineDeps): Co
     readonly extraDetail?: string | null;
     readonly micError?: VoiceMicErrorInfo | null;
     readonly canSwitchToCloud?: boolean;
-  }) => {
-    const info = opts.reason ? formatVoiceModeReason(opts.reason, opts.extraDetail) : null;
-    emit({
-      ...INITIAL_CONTINUOUS_VOICE_STATE,
-      phase: opts.phase,
-      reason: opts.reason,
-      reasonSummary: opts.micError ? opts.micError.title : (info?.summary ?? ""),
-      technicalReason: opts.micError ? opts.micError.detail : (info?.technical ?? null),
-      micError: opts.micError ?? null,
-      canSwitchToCloud: Boolean(opts.canSwitchToCloud),
-    });
-  };
+  }) => { emit(buildTerminalVoiceState(opts)); };
 
   const sendStopToHost = (scope: VoiceModeScope, why: VoiceModeStopWhy, checkStatusAfter: boolean) => {
     const client = deps.getClient();
@@ -113,12 +125,7 @@ export function createContinuousVoiceEngine(deps: ContinuousVoiceEngineDeps): Co
         return client.status(scope).then(snap => {
           if (disposed || state.active || !snap?.reason) return;
           const info = formatVoiceModeReason(snap.reason);
-          emit({
-            ...state,
-            reason: snap.reason,
-            reasonSummary: info.summary || state.reasonSummary,
-            technicalReason: info.technical ?? state.technicalReason,
-          });
+          emit({ ...state, reason: snap.reason, reasonSummary: info.summary || state.reasonSummary, technicalReason: info.technical ?? state.technicalReason });
         });
       })
       .catch(() => {});
@@ -130,17 +137,9 @@ export function createContinuousVoiceEngine(deps: ContinuousVoiceEngineDeps): Co
     localGen += 1;
     streamGen += 1;
     releaseLocal();
-
-    const mappedReason: VoiceModeReason | null = opts.reasonOverride !== undefined
-      ? opts.reasonOverride
-      : why === "blur" || why === "unmount" ? "focus_lost"
-        : why === "stream_lost" ? "stream_lost"
-          : why === "capture_error" ? "stt_failed"
-            : "user_stopped";
-
+    const mappedReason = mapVoiceStopReason(why, opts.reasonOverride);
     if (priorScope) sendStopToHost(priorScope, why, why === "stream_lost");
     if (!wasActive && opts.targetPhase !== "error") { emit(INITIAL_CONTINUOUS_VOICE_STATE); return; }
-
     const showError = opts.targetPhase === "error" || why === "stream_lost" || why === "capture_error" || Boolean(opts.micError);
     enterTerminal({
       phase: showError ? "error" : "ended",
@@ -168,6 +167,7 @@ export function createContinuousVoiceEngine(deps: ContinuousVoiceEngineDeps): Co
   const resumeListening = (gen: number, notice: string | null = null) => {
     if (disposed || gen !== localGen || !state.scope) return;
     clearCountdown();
+    clearPendingSpeakTimer();
     pendingSpeakUtteranceId = null;
     patch({
       phase: "listening", utteranceId: null, boundRun: null, round: 0, action: 0, approvalId: null,
@@ -186,6 +186,7 @@ export function createContinuousVoiceEngine(deps: ContinuousVoiceEngineDeps): Co
       return false;
     }
     spokenReplyIds.add(reply.id);
+    clearPendingSpeakTimer();
     pendingSpeakUtteranceId = null;
     patch({ phase: "speaking", utteranceId, boundRun: null, round: 0, action: 0, approvalId: null, notice: null });
     mic?.setListenMode("paused");
@@ -206,6 +207,8 @@ export function createContinuousVoiceEngine(deps: ContinuousVoiceEngineDeps): Co
     if (submittedUtterances.has(utteranceId)) return;
     submittedUtterances.add(utteranceId);
     clearCountdown();
+    clearPendingSpeakTimer();
+    pendingSpeakUtteranceId = null;
 
     const scope = state.scope;
     baselineReplyId = deps.getEnv().latestAssistantReply?.id ?? null;
@@ -262,7 +265,15 @@ export function createContinuousVoiceEngine(deps: ContinuousVoiceEngineDeps): Co
   const handleFinalText = async (gen: number, utteranceId: string, rawText: string) => {
     if (disposed || gen !== localGen || !state.scope) return;
     const text = rawText.trim();
-    if (!text) { resumeListening(gen); return; }
+    if (!text) {
+      if (pendingSpeakUtteranceId) {
+        patch({ phase: "listening", utteranceId: null, partialText: "", preview: null });
+        mic?.setListenMode(pendingSpeakTimer !== null ? "paused" : "command");
+        return;
+      }
+      resumeListening(gen);
+      return;
+    }
     if (isVoiceModeStopCommand(text, true)) {
       stopInternal("spoken");
       deps.onShowToast("收到停止口令，已停止连续语音操控");
@@ -315,12 +326,25 @@ export function createContinuousVoiceEngine(deps: ContinuousVoiceEngineDeps): Co
         : null;
       if (frame.reason !== "user_stopped") {
         if (maybeSpeakReply(gen, doneUtterance)) return;
+        const env = deps.getEnv();
+        const wantSpeakWait = env.autoSpeak && env.ttsAvailable;
         pendingSpeakUtteranceId = doneUtterance ?? state.boundRun?.runId ?? "reply";
+        clearPendingSpeakTimer();
         patch({
           phase: "listening", utteranceId: null, boundRun: null, round: 0, action: 0,
           approvalId: null, reason: frame.reason ?? "completed", notice: doneNotice,
         });
-        mic?.setListenMode("command");
+        if (wantSpeakWait) {
+          mic?.setListenMode("paused");
+          pendingSpeakTimer = setIntervalFn(() => {
+            clearPendingSpeakTimer();
+            if (disposed || gen !== localGen || state.phase !== "listening" || !pendingSpeakUtteranceId) return;
+            pendingSpeakUtteranceId = null;
+            mic?.setListenMode("command");
+          }, VOICE_MODE_PENDING_SPEAK_TIMEOUT_MS);
+        } else {
+          mic?.setListenMode("command");
+        }
         return;
       }
       resumeListening(gen, doneNotice);
@@ -344,23 +368,7 @@ export function createContinuousVoiceEngine(deps: ContinuousVoiceEngineDeps): Co
 
   const handleCaptureError = (gen: number, stt: VoiceModeStt, err: unknown) => {
     if (disposed || gen !== localGen) return;
-    const raw = extractVoiceLocalErrorReason(err);
-    const low = raw.toLowerCase();
-    const isMicPerm = low.includes("notallowed") || low.includes("denied") || low.includes("mic_unavailable");
-    if (stt === "local_streaming" && !isMicPerm) {
-      stopInternal("capture_error", {
-        targetPhase: "error",
-        reasonOverride: "local_unavailable",
-        extraDetail: raw,
-        canSwitchToCloud: hasConfiguredCloudStt(deps.getEnv().voiceConfig),
-      });
-      return;
-    }
-    stopInternal("capture_error", {
-      targetPhase: "error",
-      reasonOverride: "mic_unavailable",
-      micError: formatMicError(err),
-    });
+    stopInternal("capture_error", classifyCaptureStopOpts(stt, err, deps.getEnv().voiceConfig));
   };
 
   return {
@@ -413,6 +421,7 @@ export function createContinuousVoiceEngine(deps: ContinuousVoiceEngineDeps): Co
       }
       projection = createVoiceModeProjectionState(started.bootId);
       patch({ scope, bootId: started.bootId });
+      startKeepalive(gen);
 
       if (stt === "local_streaming") {
         let probe: { readonly available: boolean; readonly reason: string | null };
@@ -433,14 +442,7 @@ export function createContinuousVoiceEngine(deps: ContinuousVoiceEngineDeps): Co
       const callbacks: ContinuousMicCallbacks = {
         onReady: () => {
           if (disposed || gen !== localGen) return;
-          keepaliveTimer = setIntervalFn(() => {
-            if (disposed || gen !== localGen || !state.scope) return;
-            void deps.getClient().keepalive(state.scope).catch(() => {
-              if (!disposed && gen === localGen) {
-                stopInternal("stream_lost", { targetPhase: "error", reasonOverride: "stream_lost", extraDetail: "keepalive_failed" });
-              }
-            });
-          }, VOICE_MODE_TIMING.keepaliveIntervalMs);
+          startKeepalive(gen);
           resumeListening(gen);
         },
         onSpeechStart: mode => {
@@ -571,6 +573,12 @@ export function createContinuousVoiceEngine(deps: ContinuousVoiceEngineDeps): Co
         patch({ backgrounded: env.pageInactive });
       }
       if (pendingSpeakUtteranceId && state.phase === "listening") {
+        if (!env.autoSpeak || !env.ttsAvailable) {
+          clearPendingSpeakTimer();
+          pendingSpeakUtteranceId = null;
+          mic?.setListenMode("command");
+          return;
+        }
         maybeSpeakReply(localGen, pendingSpeakUtteranceId === "reply" ? null : pendingSpeakUtteranceId);
       }
     },

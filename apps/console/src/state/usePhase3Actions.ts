@@ -74,6 +74,54 @@ export function playAudioElementUntilDone(
   });
 }
 
+export async function runSpeakVoiceRequest(opts: {
+  readonly cleanText: string;
+  readonly isSameItemSpeaking: boolean;
+  readonly stopAudio: (notifyHost?: boolean) => void;
+  readonly getToken: () => number;
+  readonly speakVoice: (text: string) => Promise<{
+    readonly audioBase64?: string | null;
+    readonly mediaType?: string | null;
+  }>;
+  readonly onStartSpeaking: () => void;
+  readonly onClearSpeaking: () => void;
+  readonly onPlayAudio: (audioBase64: string, mediaType: string) => Promise<void>;
+  readonly onDemoFallback?: (() => void) | undefined;
+  readonly onError: (err: unknown) => Promise<void>;
+  readonly onFinally?: (() => void) | undefined;
+}): Promise<boolean> {
+  if (opts.isSameItemSpeaking) {
+    opts.stopAudio(true);
+    return true;
+  }
+  opts.stopAudio(false);
+  const token = opts.getToken();
+  opts.onStartSpeaking();
+  try {
+    const res = await opts.speakVoice(opts.cleanText);
+    if (opts.getToken() !== token) return true;
+    if (
+      res.audioBase64 && res.mediaType
+      && SAFE_AUDIO_MIME_RE.test(res.mediaType)
+      && VALID_BASE64_RE.test(res.audioBase64)
+    ) {
+      await opts.onPlayAudio(res.audioBase64, res.mediaType);
+    } else {
+      opts.onClearSpeaking();
+      opts.onDemoFallback?.();
+    }
+    return true;
+  } catch (err) {
+    if (opts.getToken() !== token) return true;
+    opts.stopAudio(false);
+    if (isConsoleApiError(err) && err.code === "cancelled") return false;
+    await opts.onError(err);
+    return false;
+  } finally {
+    if (opts.getToken() === token) opts.onFinally?.();
+  }
+}
+
 export function usePhase3Actions({
   transport,
   initialized,
@@ -336,19 +384,19 @@ export function usePhase3Actions({
     if (!p3) return false;
     const clean = text.trim().slice(0, 1900);
     if (!clean) return false;
-    if (speakingId === itemId) {
-      stopAudio(true);
-      return true;
-    }
-    stopAudio(true);
-    const token = speakTokenRef.current;
-    setSpeakingId(itemId);
-    setVoiceBusyKey(`speak:${itemId}`);
-    try {
-      const res = await p3.speakVoice(clean);
-      if (speakTokenRef.current !== token) return true;
-      if (res.audioBase64 && res.mediaType && SAFE_AUDIO_MIME_RE.test(res.mediaType) && VALID_BASE64_RE.test(res.audioBase64)) {
-        const audio = new Audio(`data:${res.mediaType};base64,${res.audioBase64.replace(/\s+/g, "")}`);
+    return runSpeakVoiceRequest({
+      cleanText: clean,
+      isSameItemSpeaking: speakingId === itemId,
+      stopAudio,
+      getToken: () => speakTokenRef.current,
+      speakVoice: input => p3.speakVoice(input),
+      onStartSpeaking: () => {
+        setSpeakingId(itemId);
+        setVoiceBusyKey(`speak:${itemId}`);
+      },
+      onClearSpeaking: () => setSpeakingId(null),
+      onPlayAudio: async (audioBase64, mediaType) => {
+        const audio = new Audio(`data:${mediaType};base64,${audioBase64.replace(/\s+/g, "")}`);
         audioRef.current = audio;
         await playAudioElementUntilDone(
           audio,
@@ -360,23 +408,13 @@ export function usePhase3Actions({
             }
           },
         );
-      } else {
-        setSpeakingId(null);
-        if (transport?.mode === "demo") {
-          showToast("演示模式已模拟语音朗读；桌面端将使用系统语音或你配置的语音接口朗读");
-        }
-      }
-      return true;
-    } catch (err) {
-      if (speakTokenRef.current !== token) return true;
-      stopAudio(false);
-      await handleApiError(err);
-      return false;
-    } finally {
-      if (speakTokenRef.current === token) {
-        setVoiceBusyKey(prev => (prev === `speak:${itemId}` ? null : prev));
-      }
-    }
+      },
+      onDemoFallback: transport?.mode === "demo"
+        ? () => showToast("演示模式已模拟语音朗读；桌面端将使用系统语音或你配置的语音接口朗读")
+        : undefined,
+      onError: handleApiError,
+      onFinally: () => setVoiceBusyKey(prev => (prev === `speak:${itemId}` ? null : prev)),
+    });
   }, [p3, speakingId, stopAudio, transport?.mode, showToast, handleApiError]);
 
   const transcribeAudio = useCallback(async (audioBase64: string, mediaType: string): Promise<string | null> => {

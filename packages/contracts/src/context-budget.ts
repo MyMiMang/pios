@@ -49,7 +49,7 @@ export function resolveContextBudget(channelKind: ChannelKind, model: string, ov
 export function observedContextTokens(channelKind: ChannelKind, usage?: Usage | null): number | null {
   if (!nonNegative(usage?.inputTokens)) return null;
   const cached = tokenCount(usage.cachedInputTokens), output = tokenCount(usage.outputTokens);
-  const used = channelKind === "anthropic" || channelKind === "claude-code"
+  const used = channelKind === "anthropic" || channelKind === "claude-code" || channelKind === "antigravity" || channelKind === "opencode"
     ? usage.inputTokens + cached + tokenCount(usage.cacheWriteTokens) + output
     : Math.max(usage.inputTokens, cached) + output;
   return Math.min(Number.MAX_SAFE_INTEGER, used);

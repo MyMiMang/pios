@@ -54,7 +54,7 @@ fn input_limit(kind: &str) -> usize {
 fn command_timeout(kind: &str) -> Duration {
     if is_voice_mode(kind) {
         return if kind == "voice.mode.transcribe" { Duration::from_secs(10) }
-            else { Duration::from_millis(500) };
+            else { Duration::from_millis(2_000) };
     }
     let limit = match kind {
         "import.put" | "import.upload.commit" | "import.batch_normalize" | "import.video_frames" => 120,
@@ -238,7 +238,7 @@ mod tests {
             let transcribe = kind == "voice.mode.transcribe";
             let size = if transcribe { 6 * 1024 * 1024 } else { DEFAULT_INPUT_LIMIT };
             assert_eq!(input_limit(kind), size);
-            assert_eq!(command_timeout(kind).as_millis(), if transcribe { 10_000 } else { 500 });
+            assert_eq!(command_timeout(kind).as_millis(), if transcribe { 10_000 } else { 2_000 });
             assert!(requires_verification(kind));
             let mut command = serde_json::json!({"kind":kind,"padding":""});
             let overhead = serde_json::to_vec(&command).unwrap().len();

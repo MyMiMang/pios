@@ -74,7 +74,7 @@ export async function startIpc(instanceId: string, bootId = randomBytes(32).toSt
       respond(req, res, boot, used);
     });
     server.setTimeout(3000, socket => socket.destroy());
-    server.maxConnections = 32;
+    server.maxConnections = 64;
     server.on("checkContinue", (_req, res) => answer(res, 400, { code: "bad_request" }));
     const port = await listen(server);
     if (!validPort(port)) { await close(server); continue; }

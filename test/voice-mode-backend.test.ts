@@ -202,7 +202,7 @@ test("Fast remembers only the last eight confirmed actions; Slow sees this round
     else { firstPrompt = prompt; cacheKey = options?.cacheKey; assert(cacheKey); }
     assert.equal(options?.cacheKey, cacheKey);
     sentFrames.push(...(images ?? []).map(image => image.base64));
-    assert.deepEqual([...prior.flatMap(turn => turn.images ?? []), ...images ?? []].map(image => image.base64), sentFrames.slice(-4));
+    assert.deepEqual([...prior.flatMap(turn => turn.images ?? []), ...images ?? []].map(image => image.base64), sentFrames.slice(-6));
     const payload = obj(JSON.parse(prompt));
     if (kind === "fast") {
       assert.match(system, /只输出 NDJSON.*history/u);

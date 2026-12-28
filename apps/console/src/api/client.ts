@@ -15,7 +15,7 @@ import { createHostLearning } from "./host-learning.ts";
 import { createHostPermissions } from "./host-permissions.ts";
 import { createHostPhase3 } from "./host-phase3.ts";
 import { createHostPiExtras } from "./host-pi-extras.ts";
-import { createSyncCoalescer, isTerminalMessageResult, type SyncOptions } from "./host-sync-coalescer.ts";
+import { createSyncCoalescer, selectMessagesNeedingResult, type SyncOptions } from "./host-sync-coalescer.ts";
 import { createHostToolsAdmin } from "./host-tools-admin.ts";
 import { ConsoleApiError, parseIpcEnvelope, type CommandErrorContext } from "./ipc-errors.ts";
 import { collectMissionLifecycleUpdates, collectMissionSelfHealSignals, type SelfHealSignal } from "./self-heal-format.ts";
@@ -142,10 +142,7 @@ export function createHostTransport(
         .map(r => (r.target.kind === "chat" ? r.target.messageId : null))
         .filter((x): x is MessageId => x !== null),
     );
-    const unreplied = snapshot.messages
-      .filter(msg => !repliedIds.has(msg.id) && !liveMsgIds.has(msg.id))
-      .slice(-20)
-      .filter(msg => full || !isTerminalMessageResult(messageResults[msg.id]));
+    const unreplied = selectMessagesNeedingResult(snapshot.messages, repliedIds, liveMsgIds, messageResults, full);
 
     // Wave A: run all independent auxiliary lookups concurrently instead of serially.
     const replaySelfHeal = (!selfHealHydrated || full) && snapshot.missions.length > 0

@@ -2,10 +2,12 @@ import type {
   RunId, SegmentId, VoiceConfigView, VoiceLocalLocale, VoiceModePhase,
   VoiceModeReason, VoiceModeScope, VoiceModeSend, VoiceModeStopWhy, VoiceModeStt,
 } from "@pios/contracts";
-import type { VoiceMicErrorInfo } from "../api/voice-control.ts";
+import {
+  formatMicError, formatVoiceModeReason, hasConfiguredCloudStt, type VoiceMicErrorInfo,
+} from "../api/voice-control.ts";
 import { VOICE_MODE_TIMING, type ContinuousMicCallbacks, type ContinuousMicController } from "../api/voice-mode-capture.ts";
 import {
-  extractVoiceLocalErrorReason, type VoiceLocalBridge, type VoiceModeClient,
+  extractVoiceLocalErrorReason, hasVoiceErrorCode, type VoiceLocalBridge, type VoiceModeClient,
 } from "../api/voice-mode-client.ts";
 import type { VoiceModeStreamSubscriber } from "./useVoiceModeFrames.ts";
 
@@ -107,6 +109,19 @@ export interface VoiceEngineStopOpts {
   readonly canSwitchToCloud?: boolean;
 }
 
+export const VOICE_MODE_PENDING_SPEAK_TIMEOUT_MS = 1500;
+export const VOICE_MODE_KEEPALIVE_MAX_TRANSIENT_FAILURES = 2;
+
+export function isTerminalKeepaliveError(err: unknown): boolean {
+  return (
+    hasVoiceErrorCode(err, "conflict")
+    || hasVoiceErrorCode(err, "invalid_scope")
+    || hasVoiceErrorCode(err, "identity_mismatch")
+    || hasVoiceErrorCode(err, "origin_denied")
+    || hasVoiceErrorCode(err, "bad_request")
+  );
+}
+
 export function extractVoiceRouteDetail(err: unknown): string {
   if (typeof err === "object" && err !== null) {
     const rec = err as { readonly userDetail?: unknown; readonly detail?: unknown };
@@ -114,6 +129,56 @@ export function extractVoiceRouteDetail(err: unknown): string {
     if (typeof rec.detail === "string" && rec.detail.trim()) return rec.detail.trim();
   }
   return extractVoiceLocalErrorReason(err);
+}
+
+export function mapVoiceStopReason(why: VoiceModeStopWhy, override?: VoiceModeReason | null): VoiceModeReason | null {
+  if (override !== undefined) return override;
+  if (why === "blur" || why === "unmount") return "focus_lost";
+  if (why === "stream_lost") return "stream_lost";
+  if (why === "capture_error") return "stt_failed";
+  return "user_stopped";
+}
+
+export function buildTerminalVoiceState(opts: {
+  readonly phase: "ended" | "error";
+  readonly reason: VoiceModeReason | null;
+  readonly extraDetail?: string | null;
+  readonly micError?: VoiceMicErrorInfo | null;
+  readonly canSwitchToCloud?: boolean;
+}): ContinuousVoiceState {
+  const info = opts.reason ? formatVoiceModeReason(opts.reason, opts.extraDetail) : null;
+  return {
+    ...INITIAL_CONTINUOUS_VOICE_STATE,
+    phase: opts.phase,
+    reason: opts.reason,
+    reasonSummary: opts.micError ? opts.micError.title : (info?.summary ?? ""),
+    technicalReason: opts.micError ? opts.micError.detail : (info?.technical ?? null),
+    micError: opts.micError ?? null,
+    canSwitchToCloud: Boolean(opts.canSwitchToCloud),
+  };
+}
+
+export function classifyCaptureStopOpts(
+  stt: VoiceModeStt,
+  err: unknown,
+  voiceConfig: VoiceConfigView | null,
+): VoiceEngineStopOpts {
+  const raw = extractVoiceLocalErrorReason(err);
+  const low = raw.toLowerCase();
+  const isMicPerm = low.includes("notallowed") || low.includes("denied") || low.includes("mic_unavailable");
+  if (stt === "local_streaming" && !isMicPerm) {
+    return {
+      targetPhase: "error",
+      reasonOverride: "local_unavailable",
+      extraDetail: raw,
+      canSwitchToCloud: hasConfiguredCloudStt(voiceConfig),
+    };
+  }
+  return {
+    targetPhase: "error",
+    reasonOverride: "mic_unavailable",
+    micError: formatMicError(err),
+  };
 }
 
 export const INITIAL_CONTINUOUS_VOICE_STATE: ContinuousVoiceState = {
