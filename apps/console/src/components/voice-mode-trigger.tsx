@@ -2,6 +2,7 @@ import { useEffect, useRef, type MouseEvent as ReactMouseEvent } from "react";
 import type { VoiceModePhase, VoiceModeSend } from "@pios/contracts";
 import type { VoiceControlPhase } from "../api/voice-control.ts";
 import type { VoiceEntryMode } from "../state/voice-mode-prefs.ts";
+import { IconSwapSlot } from "./ActionIconButton.tsx";
 import { ChevronDownIcon, MicIcon, StopIcon } from "./Icons.tsx";
 
 export interface ChatVoiceInputBtnProps {
@@ -83,15 +84,15 @@ export function ChatVoiceInputBtn({
   const isActiveStop = isContinuousActive || isSingleActive;
   const isListening = continuousPhase === "listening" || (!hasContinuous && phase === "listening");
   const effectivePhase = hasContinuous && continuousPhase ? continuousPhase : phase;
-  const cls = isListening
-    ? "icon-action is-recording"
-    : isActiveStop || phase !== "idle" || hasContinuous
-      ? "icon-action is-voice-active"
-      : "icon-action";
+  const canOpenMenu = Boolean(onToggleMenu && onSelectEntryMode && !isActiveStop);
+  const cls = [
+    "composer-icon-btn vc-icon-trigger",
+    !canOpenMenu ? "is-solo" : "",
+    isListening ? "is-recording is-voice-active" : isActiveStop || phase !== "idle" || hasContinuous ? "is-voice-active" : "",
+  ].filter(Boolean).join(" ");
   const ariaLabel = hasContinuous && continuousPhase
     ? resolveContinuousButtonLabel(continuousPhase)
     : resolveSingleButtonLabel(phase, entryMode);
-  const canOpenMenu = Boolean(onToggleMenu && onSelectEntryMode && !isActiveStop);
 
   const handleContextMenu = (e: ReactMouseEvent<HTMLButtonElement>) => {
     if (!canOpenMenu || !onToggleMenu) return;
@@ -110,13 +111,13 @@ export function ChatVoiceInputBtn({
       disabled={disabled || continuousPhase === "stopping"}
       aria-pressed={isActiveStop}
       aria-label={ariaLabel}
+      title={ariaLabel}
       onClick={onClick}
       onContextMenu={handleContextMenu}
     >
-      {isActiveStop ? (
-        <><StopIcon /> {continuousPhase === "stopping" ? "正在停止…" : "停止"}</>
-      ) : (
-        <><MicIcon /> {entryMode === "continuous" ? "开始连续操控" : "语音操控"}</>
+      <IconSwapSlot icon={<MicIcon />} activeIcon={<StopIcon />} active={isActiveStop} />
+      {!isActiveStop && entryMode === "continuous" && (
+        <span className="vc-cont-dot" aria-hidden="true" />
       )}
     </button>
   );
@@ -124,7 +125,7 @@ export function ChatVoiceInputBtn({
   if (!onSelectEntryMode) return buttonNode;
 
   return (
-    <div ref={wrapRef} className="vc-trigger-wrap">
+    <div ref={wrapRef} className="vc-trigger-wrap is-compact">
       {buttonNode}
       {canOpenMenu && (
         <button
@@ -137,7 +138,7 @@ export function ChatVoiceInputBtn({
           title="切换单句发送或连续操控"
           onClick={onToggleMenu}
         >
-          <ChevronDownIcon />
+          <span className="pios-chevron is-caret" aria-hidden="true"><ChevronDownIcon /></span>
         </button>
       )}
       {menuOpen && canOpenMenu && (

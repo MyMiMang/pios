@@ -233,6 +233,13 @@
   justify-content: center;
   padding: 20px;
   background: var(--backdrop-dim);
+  backdrop-filter: blur(3px);
+  animation: pios-motion-fade var(--dur-fast) var(--ease-apple) both;
+}
+
+.att-lightbox-backdrop[data-state="exiting"] {
+  pointer-events: none;
+  animation: pios-motion-fade-out var(--dur-fast) var(--ease-exit) both;
 }
 
 .att-lightbox-panel {
@@ -245,6 +252,27 @@
   background: var(--bg-surface);
   box-shadow: var(--shadow-lg);
   overflow: hidden;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .att-lightbox-panel {
+    animation: pios-motion-pop var(--dur-panel) var(--ease-apple) both;
+  }
+  .att-lightbox-backdrop[data-state="exiting"] .att-lightbox-panel {
+    animation: pios-motion-pop-out var(--dur-fast) var(--ease-exit) both;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .att-lightbox-backdrop,
+  .att-lightbox-panel {
+    animation: pios-motion-fade var(--dur-reduced) linear both;
+  }
+  .att-lightbox-backdrop[data-state="exiting"],
+  .att-lightbox-backdrop[data-state="exiting"] .att-lightbox-panel {
+    animation: pios-motion-fade-out var(--dur-reduced) linear both;
+    transform: none;
+  }
 }
 
 .att-lightbox-head {

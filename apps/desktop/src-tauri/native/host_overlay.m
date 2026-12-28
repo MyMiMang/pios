@@ -1,4 +1,5 @@
-#import <AppKit/AppKit.h>
+#import "host_native_private.h"
+#import <QuartzCore/QuartzCore.h>
 #import <stdatomic.h>
 
 extern void pios_host_stop(int source);
@@ -23,6 +24,173 @@ static atomic_uint_fast64_t revision;
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { (void)event; return YES; }
 - (void)stop:(id)sender { (void)sender; pios_host_stop(2); }
 @end
+
+@interface PIOSCursorPanel : PIOSHostPanel
+@end
+@implementation PIOSCursorPanel
+- (NSRect)constrainFrameRect:(NSRect)frame toScreen:(NSScreen *)screen { (void)screen; return frame; }
+- (id)accessibilityHitTest:(NSPoint)point { (void)point; return nil; }
+@end
+
+// AppKit/layer state belongs to the main queue; hide requests can also arrive from the input thread.
+static PIOSCursorPanel *cursorPanel;
+static CALayer *cursorLayer;
+static CGDirectDisplayID cursorDisplay;
+static dispatch_block_t cursorIdle;
+static uint_fast64_t cursorGeneration, shownAfterHides;
+static atomic_uint_fast64_t cursorHideRequests;
+
+static NSColor *cursorColor(uint32_t rgb) {
+    return [NSColor colorWithSRGBRed:(rgb >> 16) / 255.0 green:((rgb >> 8) & 255) / 255.0
+        blue:(rgb & 255) / 255.0 alpha:1];
+}
+
+static NSScreen *screenAtPoint(CGPoint point, CGDirectDisplayID *display) {
+    CGDirectDisplayID matches[128]; uint32_t count = 0;
+    if (CGGetDisplaysWithPoint(point, 128, matches, &count) != kCGErrorSuccess || !count) return nil;
+    for (NSScreen *screen in NSScreen.screens) {
+        CGDirectDisplayID idValue = [screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue];
+        for (uint32_t i = 0; i < count; i++) {
+            if (idValue == matches[i]) { *display = idValue; return screen; }
+        }
+    }
+    return nil;
+}
+
+static void buildCursorPanel(NSRect frame) {
+    cursorPanel = [[PIOSCursorPanel alloc] initWithContentRect:frame
+        styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+        backing:NSBackingStoreBuffered defer:NO];
+    cursorPanel.level = NSScreenSaverWindowLevel;
+    cursorPanel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces |
+        NSWindowCollectionBehaviorFullScreenAuxiliary | NSWindowCollectionBehaviorIgnoresCycle |
+        NSWindowCollectionBehaviorStationary;
+    cursorPanel.hidesOnDeactivate = NO; cursorPanel.ignoresMouseEvents = YES;
+    cursorPanel.sharingType = NSWindowSharingNone;
+    cursorPanel.opaque = NO; cursorPanel.hasShadow = NO;
+    cursorPanel.backgroundColor = NSColor.clearColor; cursorPanel.animationBehavior = NSWindowAnimationBehaviorNone; cursorPanel.releasedWhenClosed = NO;
+    NSView *canvas = [[NSView alloc] initWithFrame:(NSRect){NSZeroPoint, frame.size}];
+    canvas.accessibilityElement = NO; canvas.wantsLayer = YES;
+    cursorPanel.contentView = canvas;
+}
+
+static CALayer *makeCursor(CGFloat scale) {
+    CALayer *marker = [CALayer layer];
+    marker.bounds = CGRectMake(0, 0, 43, 30);
+    marker.anchorPoint = CGPointMake(0, 1); marker.contentsScale = scale;
+    CAShapeLayer *arrow = [CAShapeLayer layer];
+    const CGPoint outline[] = {{0, 30}, {2, 10}, {7, 16}, {12, 8}, {15, 10}, {10, 18}, {17, 19}};
+    CGMutablePathRef path = CGPathCreateMutable();
+    CGPathAddLines(path, NULL, outline, sizeof(outline) / sizeof(*outline));
+    CGPathCloseSubpath(path);
+    arrow.path = path; CGPathRelease(path);
+    arrow.frame = marker.bounds; arrow.contentsScale = scale;
+    arrow.fillColor = cursorColor(0x38BDF8).CGColor;
+    arrow.strokeColor = NSColor.whiteColor.CGColor;
+    arrow.lineWidth = 1.4; arrow.lineJoin = kCALineJoinRound;
+    [marker addSublayer:arrow];
+    CALayer *badge = [CALayer layer];
+    badge.frame = CGRectMake(19, 2, 22, 14);
+    badge.cornerRadius = 7; badge.contentsScale = scale;
+    badge.backgroundColor = cursorColor(0x4F46E5).CGColor;
+    CATextLayer *label = [CATextLayer layer];
+    label.frame = CGRectInset(badge.bounds, 0, 1);
+    label.string = @"AI"; label.font = (__bridge CFTypeRef)[NSFont boldSystemFontOfSize:10].fontName;
+    label.fontSize = 10; label.foregroundColor = NSColor.whiteColor.CGColor;
+    label.alignmentMode = kCAAlignmentCenter; label.contentsScale = scale;
+    [badge addSublayer:label]; [marker addSublayer:badge];
+    return marker;
+}
+
+static CABasicAnimation *easeOut(NSString *key, id from, id to, CFTimeInterval seconds) {
+    CABasicAnimation *animation = [CABasicAnimation animationWithKeyPath:key];
+    animation.fromValue = from; animation.toValue = to;
+    animation.duration = seconds;
+    animation.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+    return animation;
+}
+
+static void addRipple(CALayer *canvas, CGPoint point, CGFloat scale) {
+    CAShapeLayer *ring = [CAShapeLayer layer];
+    ring.bounds = CGRectMake(0, 0, 32, 32);
+    ring.position = point; ring.contentsScale = scale;
+    ring.fillColor = nil; ring.strokeColor = cursorColor(0x22D3EE).CGColor;
+    ring.lineWidth = 2.2; ring.opacity = 0;
+    CGPathRef circle = CGPathCreateWithEllipseInRect(ring.bounds, NULL);
+    ring.path = circle; CGPathRelease(circle);
+    [canvas addSublayer:ring];
+    CAAnimationGroup *pulse = [CAAnimationGroup animation];
+    pulse.duration = .48;
+    pulse.animations = @[easeOut(@"transform.scale", @.35, @1.65, .48), easeOut(@"opacity", @.9, @0, .48)];
+    [CATransaction begin];
+    [CATransaction setCompletionBlock:^{ [ring removeFromSuperlayer]; }];
+    [ring addAnimation:pulse forKey:@"pulse"];
+    [CATransaction commit];
+}
+static void cancelCursorIdle(void) {
+    if (cursorIdle) { dispatch_block_cancel(cursorIdle); cursorIdle = nil; }
+}
+
+static void hideCursor(void) {
+    cancelCursorIdle();
+    CALayer *canvas = cursorPanel.contentView.layer;
+    if (!cursorPanel.isVisible || canvas.opacity == 0) return;
+    const uint64_t generation = ++cursorGeneration;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    [CATransaction setCompletionBlock:^{
+        if (generation != cursorGeneration) return;
+        [cursorPanel orderOut:nil];
+        canvas.sublayers = nil; cursorLayer = nil;
+    }];
+    CALayer *shown = canvas.presentationLayer ?: canvas;
+    [canvas addAnimation:easeOut(@"opacity", @(shown.opacity), @0, .18) forKey:@"fade"];
+    canvas.opacity = 0;
+    [CATransaction commit];
+}
+
+void pios_overlay_cursor_hide(void) {
+    const uint_fast64_t request = atomic_fetch_add(&cursorHideRequests, 1) + 1;
+    dispatch_async(dispatch_get_main_queue(), ^{ if (shownAfterHides < request) hideCursor(); });
+}
+void pios_overlay_cursor(double global_x, double global_y, bool ripple) {
+    const uint_fast64_t hideRequests = atomic_load(&cursorHideRequests);
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (NSApp == nil || hideRequests != atomic_load(&cursorHideRequests) || !isfinite(global_x) || !isfinite(global_y)) return;
+        CGDirectDisplayID display = 0; CGPoint global = CGPointMake(global_x, global_y);
+        NSScreen *screen = screenAtPoint(global, &display);
+        if (!screen) return;
+        CGRect quartz = CGDisplayBounds(display); NSRect frame = screen.frame;
+        CGPoint target = CGPointMake(global.x - quartz.origin.x, CGRectGetMaxY(quartz) - global.y);
+        CGFloat scale = screen.backingScaleFactor;
+        if (!cursorPanel) buildCursorPanel(frame);
+        CALayer *canvas = cursorPanel.contentView.layer;
+        cancelCursorIdle(); const uint64_t generation = ++cursorGeneration; shownAfterHides = hideRequests;
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        BOOL resized = !NSEqualRects(cursorPanel.frame, frame);
+        if (display != cursorDisplay || resized || cursorLayer.contentsScale != scale) {
+            if (resized) [cursorPanel setFrame:frame display:NO];
+            cursorDisplay = display;
+            canvas.sublayers = nil; cursorLayer = nil;
+        }
+        [canvas removeAnimationForKey:@"fade"]; canvas.opacity = 1;
+        if (cursorLayer) {
+            CALayer *shown = cursorLayer.presentationLayer ?: cursorLayer;
+            [cursorLayer addAnimation:easeOut(@"position", [NSValue valueWithPoint:shown.position],
+                [NSValue valueWithPoint:target], .14) forKey:@"glide"];
+            cursorLayer.position = target;
+        } else {
+            cursorLayer = makeCursor(scale); cursorLayer.position = target;
+            [canvas addSublayer:cursorLayer];
+        }
+        if (ripple) addRipple(canvas, target, scale);
+        [CATransaction commit];
+        if (!cursorPanel.isVisible) [cursorPanel orderFrontRegardless];
+        cursorIdle = dispatch_block_create(0, ^{ if (generation == cursorGeneration) hideCursor(); });
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3400 * NSEC_PER_MSEC), dispatch_get_main_queue(), cursorIdle);
+    });
+}
 
 uint32_t pios_overlay_window(void) { return atomic_load(&number); }
 
@@ -74,6 +242,7 @@ void pios_overlay_apply(uint64_t version, int state, const char *utf8) {
     NSString *label = utf8 ? [NSString stringWithUTF8String:utf8] : @"";
     dispatch_async(dispatch_get_main_queue(), ^{
         if (version != atomic_load(&revision) || NSApp == nil) return;
+        if (!state || state == 4) hideCursor();
         if (!state) { [panel orderOut:nil]; return; }
         if (!panel) build();
         atomic_store(&number, (uint32_t)panel.windowNumber);

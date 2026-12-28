@@ -1,0 +1,324 @@
+/* Unified Apple-grade Motion Primitives (Compositor-Only, Zero Layout Reflow) */
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* 1. Single Canonical Keyframes Family */
+@keyframes pios-motion-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes pios-motion-fade-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@keyframes pios-motion-pop {
+  from { opacity: 0; transform: translate3d(0, 4px, 0) scale(0.965); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+
+@keyframes pios-motion-pop-out {
+  from { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+  to { opacity: 0; transform: translate3d(0, 6px, 0) scale(0.96); }
+}
+
+@keyframes pios-motion-rise {
+  from { opacity: 0; transform: translate3d(0, 6px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes pios-motion-slide-from-left {
+  from { opacity: 0; transform: translate3d(-10px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes pios-motion-slide-from-right {
+  from { opacity: 0; transform: translate3d(10px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes pios-motion-spin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes pios-motion-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.36; }
+}
+
+@keyframes pios-motion-ring {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.86); }
+}
+
+@keyframes pios-motion-check {
+  from { opacity: 0; transform: scale(0.65); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+@keyframes pios-motion-num-pop {
+  0% { transform: scale(1); }
+  45% { transform: scale(1.14); }
+  100% { transform: scale(1); }
+}
+
+@keyframes pios-motion-shake {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  25% { transform: translate3d(-3px, 0, 0); }
+  75% { transform: translate3d(3px, 0, 0); }
+}
+
+/* 2. Sliding Active Indicator (GPU clip-path, scroll-safe & zero corner distortion) */
+.pios-slide-host {
+  position: relative;
+}
+
+.pios-slide-host > :not(.pios-seg-indicator) {
+  position: relative;
+  z-index: 1;
+}
+
+.pios-seg-indicator {
+  position: absolute;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: var(--ind-track-w, 100%);
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0;
+  border-radius: inherit;
+  background: var(--ind-bg, var(--bg-active));
+  box-shadow: var(--ind-shadow, none);
+  clip-path: inset(
+    var(--ind-t, 2px)
+    var(--ind-r, 100%)
+    var(--ind-b, 2px)
+    var(--ind-l, 0px)
+    round var(--ind-rad, var(--r-xs))
+  );
+}
+
+.pios-seg-indicator[data-ready="true"] {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .pios-seg-indicator[data-ready="true"] {
+    transition:
+      clip-path var(--dur-base) var(--ease-apple),
+      opacity var(--dur-fast) var(--ease-snappy);
+  }
+}
+
+.pios-slide-host[data-sliding-ready="true"] > .is-active,
+.pios-slide-host[data-sliding-ready="true"] > [aria-selected="true"],
+.pios-slide-host[data-sliding-ready="true"] > [aria-pressed="true"] {
+  background: transparent;
+  box-shadow: none;
+}
+
+/* 3. Icon Cross-Swap Slot & Rotating Chevrons */
+.icon-swap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1em;
+  height: 1em;
+  flex-shrink: 0;
+}
+
+.icon-swap-layer {
+  position: absolute;
+  inset: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition:
+    opacity var(--dur-fast) var(--ease-snappy),
+    transform var(--dur-fast) var(--ease-spring);
+}
+
+.icon-swap-layer.is-hidden {
+  opacity: 0;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .icon-swap-layer.is-hidden {
+    transform: scale(0.68);
+  }
+  .icon-swap.is-spin-swap .icon-swap-layer.is-hidden {
+    transform: scale(0.72) rotate(-42deg);
+  }
+}
+
+.pios-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: transform var(--dur-fast) var(--ease-apple);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [aria-expanded="true"] > .pios-chevron:not(.is-side),
+  [aria-expanded="true"] .pios-chevron.is-caret {
+    transform: rotate(180deg);
+  }
+  [aria-expanded="true"] > .pios-chevron.is-side,
+  .pios-chevron.is-side.is-open {
+    transform: rotate(90deg);
+  }
+}
+
+/* 4. Consistent Hover & Press Tactility (fills previously static controls) */
+.orca-foot-btn,
+.composer-perm-btn,
+.mp-fpill,
+.mp-effort-row,
+.orca-tab,
+.orca-side-add,
+.orca-subtask-btn,
+.custom-picker-btn,
+.dept-mission-chip,
+.mp-foot-link,
+.global-mission-act-btn,
+.att-lightbox-nav,
+.att-lightbox-close,
+.pios-icon-close {
+  transition:
+    background-color var(--dur-fast) var(--ease-snappy),
+    border-color var(--dur-fast) var(--ease-snappy),
+    color var(--dur-fast) var(--ease-snappy),
+    box-shadow var(--dur-fast) var(--ease-apple),
+    opacity var(--dur-fast) var(--ease-snappy),
+    transform var(--dur-instant) var(--ease-snappy);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .orca-foot-btn:active:not(:disabled),
+  .composer-perm-btn:active:not(:disabled),
+  .mp-fpill:active:not(:disabled),
+  .mp-effort-row:active:not(:disabled),
+  .orca-tab:active:not(:disabled),
+  .orca-side-add:active:not(:disabled),
+  .custom-picker-btn:active:not(:disabled),
+  .dept-mission-chip:active:not(:disabled),
+  .global-mission-act-btn:active:not(:disabled),
+  .att-lightbox-close:active:not(:disabled),
+  .pios-icon-close:active:not(:disabled) {
+    transform: scale(0.96);
+  }
+}
+
+/* 5. Shared Icon Close Button (macOS-style) */
+.pios-icon-close {
+  min-inline-size: 28px;
+  min-block-size: 28px;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--r-xs);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+
+.pios-icon-close:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.pios-icon-close svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* 6. Presence Entry / Exit States (Lightbox, Drawers, Overlays, Badges) */
+.pios-presence-fade {
+  opacity: 1;
+  transition: opacity var(--dur-fast) var(--ease-apple);
+}
+.pios-presence-fade[data-state="exiting"] {
+  opacity: 0;
+  transition-timing-function: var(--ease-exit);
+}
+
+.pios-presence-pop {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+  transition:
+    opacity var(--dur-base) var(--ease-apple),
+    transform var(--dur-base) var(--ease-apple);
+}
+.pios-presence-pop[data-state="exiting"] {
+  opacity: 0;
+  transition-duration: var(--dur-fast);
+  transition-timing-function: var(--ease-exit);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .pios-presence-pop[data-state="exiting"] {
+    transform: translate3d(0, 4px, 0) scale(0.965);
+  }
+  .pios-num-pop {
+    animation: pios-motion-num-pop var(--dur-fast) var(--ease-spring);
+  }
+  .pios-error-shake {
+    animation: pios-motion-shake var(--dur-base) var(--ease-snappy);
+  }
+  .pios-pane-from-left {
+    animation: pios-motion-slide-from-left var(--dur-base) var(--ease-apple) both;
+  }
+  .pios-pane-from-right {
+    animation: pios-motion-slide-from-right var(--dur-base) var(--ease-apple) both;
+  }
+  .pios-slide-next {
+    animation: pios-motion-slide-from-right var(--dur-fast) var(--ease-apple) both;
+  }
+  .pios-slide-prev {
+    animation: pios-motion-slide-from-left var(--dur-fast) var(--ease-apple) both;
+  }
+  .pios-enter-rise {
+    animation: pios-motion-rise var(--dur-fast) var(--ease-apple) both;
+  }
+  .pios-enter-pop {
+    animation: pios-motion-pop var(--dur-fast) var(--ease-apple) both;
+  }
+}
+
+/* 7. Precise Reduced Motion: keep subtle color/opacity fades, remove spatial motion & loops */
+@media (prefers-reduced-motion: reduce) {
+  .pios-presence-fade,
+  .pios-presence-pop {
+    transition-property: opacity;
+    transition-duration: var(--dur-reduced);
+    transform: none;
+  }
+  .pios-enter-rise,
+  .pios-enter-pop,
+  .pios-pane-from-left,
+  .pios-pane-from-right,
+  .pios-slide-next,
+  .pios-slide-prev {
+    animation: pios-motion-fade var(--dur-reduced) linear both;
+  }
+  .pios-num-pop,
+  .pios-error-shake {
+    animation: none;
+  }
+}

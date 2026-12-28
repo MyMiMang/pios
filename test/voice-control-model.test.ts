@@ -48,7 +48,7 @@ test("voice configuration persists independently; default and override stream th
     assert.equal(io.tools.length, 0);
     const pick = ctx.modelRoute.sent;
     calls.push(pick);
-    io.delta(io.system.includes("NDJSON") ? action : '{"kind":"done"}');
+    io.delta(JSON.parse(io.prompt).mode === "fast" ? action : '{"kind":"done"}');
   } } });
   await configure(runtime, api(openAI, "openai", [model(front.model), model(chosen.model), model(brain.model),
     model(other.model, { exactThinkingLevels: ["off", "high"] })]));
@@ -67,7 +67,7 @@ test("voice configuration persists independently; default and override stream th
   const routes = store.setChatRoutes(store.chatRoutes().rev, { front, brain });
   assert.deepEqual((await svc().getConfig()).controlModelStatus, {
     usable: true, source: "front", effective: ref(front), issue: null, message: null, candidates: [],
-    effectiveFast: { ...front, thinking: null }, effectiveSlow: { ...front, thinking: null },
+    effectiveFast: { ...front, thinking: "off" }, effectiveSlow: { ...front, thinking: "low" },
   });
 
   for (const modelRef of [null, ref(chosen), ref(other), null]) {
@@ -79,7 +79,7 @@ test("voice configuration persists independently; default and override stream th
       assert.deepEqual(saved.controlModel, modelRef);
       assert.deepEqual(saved.controlModelStatus, {
         usable: true, source: modelRef ? "override" : "front", effective: ref(pick), issue: null, message: null, candidates: [],
-        effectiveFast: { ...pick, thinking: pick === other ? "off" : null }, effectiveSlow: { ...pick, thinking: pick === other ? "high" : null },
+        effectiveFast: { ...pick, thinking: "off" }, effectiveSlow: { ...pick, thinking: pick === other ? "high" : "low" },
       });
       assert(!readdirSync(writer.root).some(name => /^voice-config\..*\.tmp$/.test(name)));
       assert.deepEqual(JSON.parse(readFileSync(path, "utf8")).controlModel, modelRef);
@@ -94,7 +94,7 @@ test("voice configuration persists independently; default and override stream th
     assert.deepEqual(await runVoiceMode(instruction, runtime, currentFront, signal(), host, undefined,
       { controlModel: restarted.getControlModel(), allowedModels: allowed }), { completed: 1, effect: "confirmed" });
     assert.equal(host.clicks(), 1);
-    assert.deepEqual(calls.splice(0), [{ ...pick, thinking: pick === other ? "off" : null }, { ...pick, thinking: pick === other ? "high" : null }]);
+    assert.deepEqual(calls.splice(0), [{ ...pick, thinking: "off" }, { ...pick, thinking: pick === other ? "high" : "low" }]);
     assert.deepEqual(store.chatRoutes(), routes);
     for (const chatLane of ["front", "brain"] as const) {
       const message = store.submitMessage({ clientId: randomUUID(), content: "普通对话", chatLane });
@@ -183,7 +183,7 @@ test("voice execution reports a route lost after preflight; stopping remains dis
   const parent = new AbortController();
   const { runtime } = environment(t, { runtime: { async directPerform(_ctx, active, io) {
     if (stop) { parent.abort(); active.throwIfAborted(); }
-    if (io.system.includes("NDJSON")) io.delta(action);
+    if (JSON.parse(io.prompt).mode === "fast") io.delta(action);
     else throw new RuntimeError("stale_account", "conflict");
   } } });
   await configure(runtime, api(openAI, "openai", [model(front.model)]));

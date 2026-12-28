@@ -14,6 +14,8 @@ bool pios_host_window_may_be_dialog(NSDictionary *window, PIOSWindowOwnerLookup 
 bool pios_host_dialog_in_front(NSArray<NSDictionary *> *list, pid_t pid, PIOSWindowOwnerLookup findOwner);
 // nil means visibility metadata is invalid, @NO means it can be ignored.
 NSNumber *pios_host_visible_normal(NSDictionary *window);
+void pios_overlay_cursor(double global_x, double global_y, bool ripple);
+void pios_overlay_cursor_hide(void);
 int pios_host_element_safety(AXUIElementRef element);
 NSDictionary *pios_host_input_action(NSDictionary *action, pid_t pid, uint32_t window,
     uint64_t operation, bool approved, uint64_t budget);

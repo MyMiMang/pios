@@ -11,6 +11,8 @@ import { DEFAULT_FULL_ROLE_TOOL_CAPS } from "../api/tools-admin-format.ts";
 import type { ActiveModal } from "../state/useConsoleApp.ts";
 import type { ActionResult } from "../state/usePiSettingsActions.ts";
 import type { ToolsAdminActions } from "../state/useToolsAdminActions.ts";
+import { closeDialogSmoothly, isDialogClosing, openDialogSmoothly } from "../utils/motion-exit.ts";
+import { CloseIcon } from "./Icons.tsx";
 import { pickDefaultModelRoute, RoleProfileFormFields } from "./RoleProfileFormFields.tsx";
 import { TeamProvisioningForm } from "./TeamProvisioningForm.tsx";
 
@@ -41,6 +43,8 @@ export function DepartmentManageDialogs({
 }: DepartmentManageDialogsProps) {
   const dlgRef = useRef<HTMLDialogElement | null>(null);
   const isOrgModal = Boolean(modal && ORG_MODAL_KINDS.has(modal.kind));
+  const [snapshotModal, setSnapshotModal] = useState<ActiveModal>(isOrgModal ? modal : null);
+  const viewModal = isOrgModal && modal ? modal : snapshotModal;
 
   const fallbackModel = pickDefaultModelRoute(channels) ?? data.snapshot.executive.profile.modelRoute;
   const [provisionDraft, setProvisionDraft] = useState<TeamProvisionDraft>(() =>
@@ -75,17 +79,18 @@ export function DepartmentManageDialogs({
     return null;
   };
 
-  const targetDept = modal?.kind === "editDept" || modal?.kind === "hire" || modal?.kind === "archiveDept"
-    ? data.snapshot.departments.find(d => d.id === modal.departmentId) ?? null
+  const targetDept = viewModal?.kind === "editDept" || viewModal?.kind === "hire" || viewModal?.kind === "archiveDept"
+    ? data.snapshot.departments.find(d => d.id === viewModal.departmentId) ?? null
     : null;
-  const targetRoleEntry = modal?.kind === "editRole" || modal?.kind === "retireRole"
-    ? findRole(modal.roleId)
+  const targetRoleEntry = viewModal?.kind === "editRole" || viewModal?.kind === "retireRole"
+    ? findRole(viewModal.roleId)
     : null;
 
   useEffect(() => {
     const dlg = dlgRef.current;
     if (!dlg) return;
     if (isOrgModal && modal) {
+      setSnapshotModal(modal);
       setFormErr(null);
       const fallbackModel = pickDefaultModelRoute(channels) ?? data.snapshot.executive.profile.modelRoute;
       if (modal.kind === "createDept") {
@@ -118,9 +123,9 @@ export function DepartmentManageDialogs({
           setToolCaps([...entry.role.profile.toolCaps]);
         }
       }
-      if (!dlg.open) dlg.showModal();
+      openDialogSmoothly(dlg);
     } else if (dlg.open) {
-      dlg.close();
+      void closeDialogSmoothly(dlg);
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
@@ -134,8 +139,15 @@ export function DepartmentManageDialogs({
     const dlg = dlgRef.current;
     if (!dlg) return;
     const onClose = () => {
+      dlg.removeAttribute("data-closing");
+      dlg.inert = false;
       dlg.returnValue = "";
+      setSnapshotModal(null);
       onCloseModal();
+    };
+    const onCancel = (e: Event) => {
+      e.preventDefault();
+      void closeDialogSmoothly(dlg);
     };
     let downOut = false;
     const isOutside = (e: PointerEvent) => {
@@ -144,12 +156,14 @@ export function DepartmentManageDialogs({
       return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
     };
     const onDown = (e: PointerEvent) => { downOut = isOutside(e); };
-    const onUp = (e: PointerEvent) => { if (downOut && isOutside(e)) dlg.close(); };
+    const onUp = (e: PointerEvent) => { if (downOut && isOutside(e)) void closeDialogSmoothly(dlg); };
     dlg.addEventListener("close", onClose);
+    dlg.addEventListener("cancel", onCancel);
     dlg.addEventListener("pointerdown", onDown);
     dlg.addEventListener("pointerup", onUp);
     return () => {
       dlg.removeEventListener("close", onClose);
+      dlg.removeEventListener("cancel", onCancel);
       dlg.removeEventListener("pointerdown", onDown);
       dlg.removeEventListener("pointerup", onUp);
     };
@@ -186,6 +200,7 @@ export function DepartmentManageDialogs({
   };
 
   const handleSubmitCreateDept = async () => {
+    if (isDialogClosing(dlgRef.current)) return;
     const err = validateTeamProvisionDraft(provisionDraft, !noAllowedModels);
     if (err) {
       setFormErr(err);
@@ -238,7 +253,7 @@ export function DepartmentManageDialogs({
   };
 
   const handleSubmitHire = async () => {
-    if (!targetDept) return;
+    if (isDialogClosing(dlgRef.current) || !targetDept) return;
     if (!title.trim() || !responsibilities.trim() || !persona.trim()) {
       setFormErr("请把成员名称、职责和风格人设填写完整。");
       return;
@@ -254,7 +269,7 @@ export function DepartmentManageDialogs({
   };
 
   const handleSubmitEditRole = async () => {
-    if (!targetRoleEntry) return;
+    if (isDialogClosing(dlgRef.current) || !targetRoleEntry) return;
     if (!title.trim() || !responsibilities.trim() || !persona.trim()) {
       setFormErr("请把成员名称、职责和风格人设填写完整。");
       return;
@@ -275,7 +290,7 @@ export function DepartmentManageDialogs({
   };
 
   const handleSubmitEditDept = async () => {
-    if (!targetDept) return;
+    if (isDialogClosing(dlgRef.current) || !targetDept) return;
     if (!editDeptName.trim() || !editDeptCharter.trim()) {
       setFormErr("请把小组名称和核心职责填写完整。");
       return;
@@ -288,7 +303,7 @@ export function DepartmentManageDialogs({
   };
 
   const handleConfirmRetire = async () => {
-    if (!targetRoleEntry) return;
+    if (isDialogClosing(dlgRef.current) || !targetRoleEntry) return;
     const ok = await toolsAdmin.retireRole(targetRoleEntry.role.id, targetRoleEntry.role.rev);
     if (ok) {
       onAfterRetireRole?.(targetRoleEntry.role.id);
@@ -297,7 +312,7 @@ export function DepartmentManageDialogs({
   };
 
   const handleConfirmArchive = async () => {
-    if (!targetDept) return;
+    if (isDialogClosing(dlgRef.current) || !targetDept) return;
     const ok = await toolsAdmin.archiveDepartment(targetDept.id, targetDept.rev);
     if (ok) {
       onAfterArchiveDept?.(targetDept);
@@ -305,17 +320,17 @@ export function DepartmentManageDialogs({
     }
   };
 
-  const dialogTitle = modal?.kind === "createDept"
+  const dialogTitle = viewModal?.kind === "createDept"
     ? "新建专长小组"
-    : modal?.kind === "editDept"
+    : viewModal?.kind === "editDept"
       ? `编辑小组「${targetDept?.name ?? ""}」`
-      : modal?.kind === "hire"
+      : viewModal?.kind === "hire"
         ? `给「${targetDept?.name ?? "小组"}」添加一位成员`
-        : modal?.kind === "editRole"
+        : viewModal?.kind === "editRole"
           ? `调整「${targetRoleEntry?.role.profile.title ?? "成员"}」配置与模型`
-          : modal?.kind === "retireRole"
+          : viewModal?.kind === "retireRole"
             ? `删除成员「${targetRoleEntry?.role.profile.title ?? ""}」？`
-            : modal?.kind === "archiveDept"
+            : viewModal?.kind === "archiveDept"
               ? `删除小组「${targetDept?.name ?? ""}」？`
               : "";
 
@@ -324,20 +339,22 @@ export function DepartmentManageDialogs({
       ref={dlgRef}
       id="dlg-org-manage"
       className={
-        modal?.kind === "createDept"
+        viewModal?.kind === "createDept"
           ? "dlg-wide dlg-provision"
-          : (modal?.kind === "retireRole" || modal?.kind === "archiveDept" || modal?.kind === "editDept" ? "" : "dlg-wide")
+          : (viewModal?.kind === "retireRole" || viewModal?.kind === "archiveDept" || viewModal?.kind === "editDept" ? "" : "dlg-wide")
       }
       aria-labelledby="dlg-org-title"
     >
-      {isOrgModal && modal && (
+      {viewModal && (
         <>
           <div className="dlg-head">
             <h1 id="dlg-org-title">{dialogTitle}</h1>
-            <button type="button" className="btn btn-sm btn-ghost" disabled={submitting} onClick={onCloseModal}>关闭</button>
+            <button type="button" className="pios-icon-close" aria-label="关闭" title="关闭" disabled={submitting} onClick={onCloseModal}>
+              <CloseIcon />
+            </button>
           </div>
 
-          {modal.kind === "createDept" && (
+          {viewModal.kind === "createDept" && (
             <>
               <div className="dlg-body scroller">
                 <TeamProvisioningForm
@@ -381,10 +398,10 @@ export function DepartmentManageDialogs({
             </>
           )}
 
-          {(modal.kind === "hire" || modal.kind === "editRole") && (
+          {(viewModal.kind === "hire" || viewModal.kind === "editRole") && (
             <>
               <div className="dlg-body scroller">
-                {modal.kind === "editRole" && (
+                {viewModal.kind === "editRole" && (
                   <div className="notice-box">
                     修改成员职责、模型、技能或工具只影响后面的新步骤，之前已经做完和正在跑的步骤记录不会被篡改。
                   </div>
@@ -439,15 +456,15 @@ export function DepartmentManageDialogs({
                   id="btn-confirm-role-save"
                   className="btn btn-primary"
                   disabled={submitting || noAllowedModels}
-                  onClick={() => void (modal.kind === "hire" ? handleSubmitHire() : handleSubmitEditRole())}
+                  onClick={() => void (viewModal.kind === "hire" ? handleSubmitHire() : handleSubmitEditRole())}
                 >
-                  {submitting ? "保存中…" : (modal.kind === "hire" ? "确认添加成员" : "保存成员配置")}
+                  {submitting ? "保存中…" : (viewModal.kind === "hire" ? "确认添加成员" : "保存成员配置")}
                 </button>
               </div>
             </>
           )}
 
-          {modal.kind === "editDept" && targetDept && (
+          {viewModal.kind === "editDept" && targetDept && (
             <>
               <div className="dlg-body scroller">
                 <label className="field-label">
@@ -493,7 +510,7 @@ export function DepartmentManageDialogs({
             </>
           )}
 
-          {modal.kind === "retireRole" && targetRoleEntry && (
+          {viewModal.kind === "retireRole" && targetRoleEntry && (
             <>
               <div className="dlg-body">
                 <p style={{ margin: 0, lineHeight: 1.65 }}>
@@ -515,7 +532,7 @@ export function DepartmentManageDialogs({
             </>
           )}
 
-          {modal.kind === "archiveDept" && targetDept && (
+          {viewModal.kind === "archiveDept" && targetDept && (
             <>
               <div className="dlg-body">
                 <p style={{ margin: 0, lineHeight: 1.65 }}>

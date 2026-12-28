@@ -70,9 +70,9 @@
 
 ---
 
-## 六、零布局重排 GPU 动效边界
+## 六、零布局重排 GPU 动效边界与统一苹果动效语言
 
-为保证 macOS WKWebView 与窄屏下恒定流畅，所有 CSS 过渡与关键帧动画均受 `scripts/check-static.mjs`（`scripts/css-motion-guard.mjs`）静态强制校验：
+为保证 macOS WKWebView 与窄屏下恒定满帧流畅，所有 CSS 过渡与关键帧动画均受 `scripts/check-static.mjs`（`scripts/css-motion-guard.mjs`）静态强制校验，并统一按「状态变化」收口于 `apps/console/src/styles/motion-primitives.css`、`apps/console/src/hooks/useSlidingIndicator.ts` 与 `apps/console/src/utils/motion-exit.ts`：
 
 1. **允许的合成/绘制属性**：
    - `opacity`
@@ -83,12 +83,12 @@
    - 尺寸与几何：`width`、`height`、`max-height`、`min-height`、`max-width`、`min-width`、`inline-size`、`block-size`、`max-inline-size`、`min-inline-size`、`max-block-size`、`min-block-size`
    - 定位与间距：`top`、`left`、`right`、`bottom`、`inset`、`margin`（含 `margin-*`）、`padding`（含 `padding-*`）
    - 排版与通配：`font-size`、`border-width`、`all`（严禁 `transition: all`）
-3. **统一动效曲线、节奏与无障碍降级**：
+3. **统一动效曲线、节奏、打断与无障碍降级**：
    - 主缓动统一使用 `--ease-apple: cubic-bezier(0.22, 1, 0.36, 1)`，微交互使用 `--ease-snappy: cubic-bezier(0.2, 0, 0, 1)`，统一时长阶梯 `--dur-instant: 110ms` / `--dur-fast: 160ms` / `--dur-base: 220ms` / `--dur-panel: 260ms`；
-   - 右栏切标签入场动效仅用纯 GPU `opacity + translateY(4px)`（`.stage-panel-enter`）；
-   - 进度条与滑块开关一律用 `transform: scaleX(...)` / `transform: translateX(...)` 实现；
-   - 旋转刷新图标仅对 `transform: rotate(...)` 做关键帧动画；
-   - 所有循环与入场动效必须配套 `@media (prefers-reduced-motion: reduce)` 降级。
+   - **图标自解释优先（去冗词）**：底部输入栏、消息操作栏、顶栏、侧栏主题与弹窗关闭键统一用 `ActionIconButton` 与 `ComposerToolbar` 收敛为高识别图标 + `tooltip`（权限键保留安全非对称：标准态纯图标，完全权限态琥珀实心盾牌 + 2 字警示「全权」，窄屏收敛为盾牌+微点）；
+   - **统一原语与可打断退场**：分段器/标签栏使用 `useSlidingIndicator`（同步监听容器与子项尺寸防错位）；原生 `<dialog>`、弹层、抽屉与 Toast 使用 `motion-exit.ts` 独立关闭令牌（支持快速重开不误杀、退场期禁用交互防 `Esc → Enter` 误提、保留展示内容直至动画完成）；
+   - **1:1 跟手拖拽零卡顿**：工作台分隔条 `.orca-stage-resizer` 采用 `requestAnimationFrame` 合帧更新，拖拽期间 `0` 次 `localStorage.setItem`（仅正常 `pointerup` 落盘，`pointercancel`/`lostpointercapture` 立即回滚宽度与 `aria-valuenow`）；
+   - **规则级减少动态效果**：所有循环与入场/退场动效必须配套 `@media (prefers-reduced-motion: reduce)` 规则级降级，并确保退场与终态不残留 `opacity: 0` 或不可交互锁定。
 
 ---
 

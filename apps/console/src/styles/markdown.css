@@ -24,7 +24,7 @@
 
 .pixel-cat.is-thinking {
   @media (prefers-reduced-motion: no-preference) {
-    animation: pios-cat-breathe 2.2s ease-in-out infinite;
+    animation: pios-cat-breathe calc(var(--dur-ambient) * 1.2) var(--ease-apple) infinite;
   }
 }
 
@@ -62,7 +62,7 @@
   background: var(--accent);
   opacity: 0.45;
   @media (prefers-reduced-motion: no-preference) {
-    animation: pios-dot-hop 1.25s ease-in-out infinite;
+    animation: pios-dot-hop calc(var(--dur-ambient) * 0.7) var(--ease-apple) infinite;
   }
 }
 .thinking-dots i:nth-child(2) { animation-delay: 0.16s; }
@@ -75,7 +75,7 @@
   background-clip: text;
   color: transparent;
   @media (prefers-reduced-motion: no-preference) {
-    animation: pios-shimmer 2.4s linear infinite;
+    animation: pios-shimmer calc(var(--dur-ambient) * 1.35) linear infinite;
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -184,10 +184,20 @@
   border-radius: 6px;
   font-size: 11.5px;
   font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 24px;
+  min-block-size: 24px;
   color: var(--text-secondary);
-  transition: background 120ms ease, color 120ms ease;
+  transition: background-color var(--dur-fast) var(--ease-snappy), color var(--dur-fast) var(--ease-snappy), transform var(--dur-instant) var(--ease-snappy);
 }
 .md-copy-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
+.md-copy-btn.is-copied { color: var(--ok); }
+.md-copy-btn.is-failed { color: var(--danger); }
+@media (prefers-reduced-motion: no-preference) {
+  .md-copy-btn:active { transform: scale(0.94); }
+}
 .md-code-pre {
   margin: 0;
   padding: 10px 12px;

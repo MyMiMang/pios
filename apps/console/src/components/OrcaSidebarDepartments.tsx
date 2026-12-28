@@ -5,6 +5,7 @@ import type { ContextMenuPoint } from "../api/context-menu.ts";
 import type { AggregatedSupervision } from "../api/supervision-format.ts";
 import type { ConsoleProjection } from "../api/types.ts";
 import type { WorkbenchTab } from "../api/workbench-tabs.ts";
+import { ChevronRightIcon } from "./Icons.tsx";
 import { PixelCatAvatar } from "./PixelCatAvatar.tsx";
 
 const IDLE_STATUS_LABELS = new Set(["待命中", "空闲", "已就绪"]);
@@ -93,7 +94,9 @@ export function OrcaSidebarDepartments({
                 onClick={toggleThisDept}
               >
                 <span className="orca-dept-toggle-left">
-                  <span className="orca-dept-chevron" aria-hidden="true">{collapsed ? "▸" : "▾"}</span>
+                  <span className={`orca-dept-chevron pios-chevron is-side${!collapsed ? " is-open" : ""}`} aria-hidden="true">
+                    <ChevronRightIcon />
+                  </span>
                   <span className="orca-dept-name">{dept.name}</span>
                   {deptWs && (
                     <span className="orca-dept-ws-tag" title={deptWs} data-dept-workspace={dept.id}>

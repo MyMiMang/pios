@@ -29,6 +29,7 @@ import { HEAD_TOOL_DEFINITIONS, HEAD_TOOL_NAMES, invokeHeadTool } from "./head-t
 import { executeGuardedHost, type GuardedHostCall, type GuardedHostContext, type GuardedHostOverlay } from "./host-action-executor.ts";
 import { createSpecialistHostAppTool, hostAppDefinition, type HostAppGuard } from "./host-app-tools.ts";
 import type { NativeMacHostBackend } from "./host-native-backend.ts";
+import { createHostScreenHistory, HOST_HISTORY_TOOL_DEFINITION, invokeHostHistoryTool, type HostScreenHistory } from "./host-screen-history.ts";
 import type { createLearning } from "./learning.ts";
 import { invokeMemoryTool, MEMORY_FORGET, memoryForgetApproval, memoryToolDefinitions, memoryToolNames } from "./memory-tools.ts";
 import { createProjectMcpTools, MCP_CHAT_DEFINITIONS, MCP_CHAT_NAMES, invokeMcpBridge } from "./mcp-bridge-tools.ts";
@@ -47,6 +48,7 @@ type ChatDefinitionOptions = Readonly<{ hasAttachments?: boolean; roleKind?: Run
   mission?: boolean; ephemeral?: boolean; targetKind?: Run["target"]["kind"] }>;
 export interface ChatToolsService {
   readonly specialistHostTools: readonly HostTool[];
+  readonly screenHistory: HostScreenHistory;
   chatDefinitionsFor(policy: Readonly<{ builtinBrowser: boolean; assistantDesktop: boolean; hostControl: boolean }>,
     options?: ChatDefinitionOptions): readonly ToolDefinition[];
   hasChatTool(name: string): boolean;
@@ -85,7 +87,7 @@ export function createChatTools(
   legacyHostFixture = false,
   nativeBackend?: NativeMacHostBackend,
 ): ChatToolsService {
-  const wsTools = createPiWorkspaceTools();
+  const wsTools = createPiWorkspaceTools(), screenHistory = createHostScreenHistory(writerRoot);
   const wsMap = new Map<string, PiWorkspaceToolSpec>(wsTools.map(t => [t.name, t]));
   const browsers = new Map<RunId, { port: BrowserPort; revision: string | null; dir: string }>();
   const desktops = new Map<RunId, DesktopHandle>();
@@ -140,9 +142,8 @@ export function createChatTools(
       description: '向本机前台窗口发送受分级风控和安全底线约束的单次动作：click/double_click/right_click/drag/scroll 传坐标，可选 coordSpace（"image" 或 "logical"）和 display（默认主屏 "primary"）；type 仅传 kind 与 text，hotkey 仅传 kind 与 keys。',
       inputSchema: schema(inputSchema, ["kind"]),
     },
-    hostAppDefinition,
+    hostAppDefinition, HOST_HISTORY_TOOL_DEFINITION,
   ];
-
   const allChatDefinitions: readonly ToolDefinition[] = Object.freeze([
     ...wsTools.map(t => ({ name: t.name, description: t.description, inputSchema: t.inputSchema })),
     ...extraChatDefs,
@@ -226,7 +227,7 @@ export function createChatTools(
   function executeFastHost(run: Run, signal: AbortSignal, name: "pi.host.screen" | "pi.host.input" | "pi.host.app", args: Obj,
     generation?: string, options?: Readonly<{ userIntent?: string; onOverlay?: GuardedHostOverlay }>) {
     return executeGuardedHost({ name, args }, {
-      run, signal, driver: engines.host, nativeBackend, hostGuard, approvals, source: "fast",
+      run, signal, driver: engines.host, nativeBackend, hostGuard, approvals, screenHistory, source: "fast",
       enabled: () => store.toolsPolicy().hostControl,
       ...(generation === undefined ? {} : { expectedGeneration: generation }),
       ...(options?.userIntent === undefined ? {} : { userIntent: options.userIntent }),
@@ -507,9 +508,9 @@ export function createChatTools(
         return { value: { ok: false, error: safeErrorText(error) } };
       }
     }
-
+    if (name === HOST_HISTORY_TOOL_DEFINITION.name) return invokeHostHistoryTool(screenHistory, args, store.toolsPolicy().hostControl);
     if (name === "pi.host.app" || name === "pi.host.screen" || name === "pi.host.input") return executeGuardedHost({ name, args }, {
-      run, signal: ctx.abortSignal, enabled: () => store.toolsPolicy().hostControl, approvals, driver: engines.host, nativeBackend,
+      run, signal: ctx.abortSignal, enabled: () => store.toolsPolicy().hostControl, approvals, screenHistory, driver: engines.host, nativeBackend,
       hostGuard, legacyHostFixture, assertLive: () => { checkAttempt(store, run); assertLive?.(); },
     });
     if (vault && VAULT_TOOL_NAMES.has(name)) {
@@ -567,10 +568,10 @@ export function createChatTools(
 
   return Object.freeze({
     guardedAgentHost: (call: GuardedHostCall, context: Parameters<ChatToolsService["guardedAgentHost"]>[1]) => executeGuardedHost(call, {
-      ...context, driver: engines.host, nativeBackend, hostGuard, source: "agent",
+      ...context, driver: engines.host, nativeBackend, hostGuard, screenHistory, source: "agent",
       enabled: () => store.toolsPolicy().hostControl,
     }),
-    guardedHost: executeFastHost, chatDefinitionsFor, get specialistHostTools() {
+    screenHistory, guardedHost: executeFastHost, chatDefinitionsFor, get specialistHostTools() {
       return piMcp && enabledMcp() ? [...specialistHostTools, ...createProjectMcpTools(piMcp, workspaceOptions)] : specialistHostTools;
     }, hasChatTool: (name: string) => chatToolNames.has(name),
     invokeChatTool, reconcilePolicy, finishRun, close,

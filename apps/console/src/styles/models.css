@@ -21,7 +21,7 @@
   font-size: 14px;
   font-weight: 550;
   color: var(--text-secondary);
-  transition: color 120ms ease, background 120ms ease;
+  transition: color var(--dur-fast) var(--ease-snappy), background var(--dur-fast) var(--ease-snappy);
 }
 .models-subtab:hover {
   color: var(--text-primary);
@@ -114,7 +114,7 @@
   background: var(--bg-surface);
   text-align: left;
   min-width: 0;
-  transition: border-color 120ms ease, background 120ms ease;
+  transition: border-color var(--dur-fast) var(--ease-snappy), background var(--dur-fast) var(--ease-snappy);
 }
 .preset-chip:hover {
   border-color: var(--border-strong);

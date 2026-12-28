@@ -1,5 +1,6 @@
 import { useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { DynamicStageTab, StageTabId } from "../api/stage-tabs.ts";
+import { useSlidingIndicator } from "../hooks/useSlidingIndicator.ts";
 
 const STATIC_TABS: readonly {
   readonly id: "scene" | "files" | "browser" | "desktop" | "config";
@@ -34,6 +35,13 @@ export function OrcaStageBar({
   onCloseStageTab,
 }: OrcaStageBarProps) {
   const tabListRef = useRef<HTMLDivElement | null>(null);
+  const fixedRowRef = useRef<HTMLDivElement | null>(null);
+  const isFixedActive = STATIC_TABS.some(t => t.id === activeTab);
+  const fixedInd = useSlidingIndicator(fixedRowRef, {
+    activeSelector: '.orca-insp-tab[aria-selected="true"]',
+    activeKey: isFixedActive ? activeTab : null,
+    radius: "var(--r-xs)",
+  });
   const allTabIds: readonly StageTabId[] = [
     ...STATIC_TABS.map(t => t.id),
     ...dynamicTabs.map(t => t.id),
@@ -79,7 +87,18 @@ export function OrcaStageBar({
       aria-label="工作台标签分类"
       onKeyDown={handleTabListKeyDown}
     >
-      <div className="orca-stage-fixed-row" data-stage-fixed-row="true">
+      <div
+        ref={fixedRowRef}
+        className="orca-stage-fixed-row pios-slide-host"
+        data-stage-fixed-row="true"
+        data-sliding-ready={fixedInd.ready ? "true" : undefined}
+      >
+        <span
+          ref={fixedInd.indicatorRef}
+          className="pios-seg-indicator"
+          data-ready={fixedInd.ready ? "true" : "false"}
+          aria-hidden="true"
+        />
         {STATIC_TABS.map(tab => {
           const selected = activeTab === tab.id;
           return (

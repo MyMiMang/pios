@@ -144,6 +144,33 @@
   min-width: 0;
 }
 
+.stage-panel.is-title-in-tab > .stage-panel-head {
+  padding: var(--space-2) var(--stage-pad-x);
+  align-items: center;
+}
+.stage-panel.is-title-in-tab > .stage-panel-head .stage-panel-title {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+.stage-panel.is-head-empty > .stage-panel-head {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 /* Unified Empty State (Single-Layer, Zero Box Nesting) */
 .stage-empty {
   padding: var(--space-6) var(--space-4);
@@ -199,6 +226,7 @@
 
 /* Standalone Right-Stage Files Panel */
 .stage-files-seg {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 2px;
@@ -209,6 +237,9 @@
   overflow-x: auto;
   scrollbar-width: none;
   min-width: 0;
+  --ind-bg: var(--bg-surface);
+  --ind-shadow: var(--shadow-xs);
+  --ind-rad: var(--r-xs);
 }
 .stage-files-seg::-webkit-scrollbar {
   display: none;
@@ -512,13 +543,13 @@
 
 @media (prefers-reduced-motion: reduce) {
   .stage-panel-enter {
-    animation: none;
+    animation: pios-motion-fade var(--dur-reduced) linear both;
   }
   .stage-files-seg-btn,
   .stage-files-search,
   .stage-files-search-clear,
   .stage-files-drop,
   .stage-file-btn {
-    transition: none;
+    transition-duration: var(--dur-reduced);
   }
 }

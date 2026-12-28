@@ -93,11 +93,7 @@
 }
 .uql-spin-icon.is-spinning,
 .is-spinning .uql-spin-icon {
-  animation: uql-spin 0.85s linear infinite;
-}
-@keyframes uql-spin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
+  animation: pios-motion-spin calc(var(--dur-panel) * 3) linear infinite;
 }
 @media (prefers-reduced-motion: reduce) {
   .uql-spin-icon.is-spinning,

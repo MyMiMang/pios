@@ -343,26 +343,24 @@ export function GlobalMissionsBoard({
                     onGoFiles && (
                       <button
                         type="button"
-                        className="global-mission-act-btn"
+                        className="global-mission-act-btn is-icon-only"
                         data-global-mission-files={m.id}
                         title="查看交付文件"
                         aria-label={`查看「${m.title}」交付文件`}
                         onClick={() => onGoFiles(m.id, m.resultArtifactId)}
                       >
                         <MiniFileIcon />
-                        <span>文件</span>
                       </button>
                     )
                   ) : m.controlState === "active" ? (
                     <button
                       type="button"
-                      className="global-mission-act-btn"
+                      className="global-mission-act-btn is-icon-only"
                       title="暂停项目"
                       aria-label={`暂停「${m.title}」`}
                       onClick={() => onPauseMission(m.id)}
                     >
                       <MiniPauseIcon />
-                      <span>暂停</span>
                     </button>
                   ) : m.controlState === "pausing" ? (
                     <button type="button" className="global-mission-act-btn" disabled>
@@ -372,14 +370,13 @@ export function GlobalMissionsBoard({
                     <>
                       <button
                         type="button"
-                        className="global-mission-act-btn"
+                        className="global-mission-act-btn is-icon-only"
                         disabled={hasUnresolved}
                         title={queueEntry ? "同仓排队中：前序项目完成后会自动启动" : "恢复项目"}
                         aria-label={`恢复「${m.title}」`}
                         onClick={() => onResumeMission(m.id)}
                       >
                         <MiniPlayIcon />
-                        <span>恢复</span>
                       </button>
                       {!isDemo && onCancelMission && (
                         <button
@@ -398,7 +395,7 @@ export function GlobalMissionsBoard({
                     onRestoreMission && (
                       <button
                         type="button"
-                        className="global-mission-act-btn"
+                        className="global-mission-act-btn is-icon-only"
                         data-global-mission-restore={m.id}
                         disabled={hasUnresolved}
                         title={hasUnresolved ? "请先核实未确认的外部操作结果" : "恢复已取消的项目"}
@@ -406,7 +403,6 @@ export function GlobalMissionsBoard({
                         onClick={() => onRestoreMission(m.id)}
                       >
                         <MiniPlayIcon />
-                        <span>恢复</span>
                       </button>
                     )
                   ) : null}

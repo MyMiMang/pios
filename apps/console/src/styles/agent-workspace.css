@@ -552,35 +552,14 @@
 
 /* Responsive adjustments for 390px narrow mobile & tablet */
 @media (max-width: 820px) {
-  .work-tray-shell {
-    padding: 0 12px 6px;
-  }
-  .agent-ws-header {
-    padding: 11px 14px;
-    flex-wrap: wrap;
-  }
-  .agent-chat-feed {
-    padding: 14px 14px 12px;
-  }
-  .agent-chat-composer-wrap {
-    padding: 8px 12px 12px;
-  }
-  .agent-detail-pane {
-    padding: 14px 14px 20px;
-  }
-  .chat-route-popover-host .composer-popover {
-    left: 0;
-    right: auto;
-    width: min(520px, calc(100vw - 48px));
-  }
+  .work-tray-shell { padding: 0 12px 6px; }
+  .agent-ws-header { padding: 11px 14px; flex-wrap: wrap; }
+  .agent-chat-feed { padding: 14px 14px 12px; }
+  .agent-chat-composer-wrap { padding: 8px 12px 12px; }
+  .agent-detail-pane { padding: 14px 14px 20px; }
+  .chat-route-popover-host .composer-popover { left: 0; right: auto; width: min(520px, calc(100vw - 48px)); }
 }
 
-/* Reduced motion accessibility guarantee */
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
-  }
+  .custom-picker-btn, .dept-mission-chip { transition-duration: var(--dur-reduced); transform: none; }
 }

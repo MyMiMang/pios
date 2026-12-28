@@ -12,7 +12,7 @@ import type { createVoiceMode } from "./voice-mode.ts";
 import { classifyDeterministicVoiceIntent, runVoiceMode, VoiceModeFailure, voicePicks, type DeterministicVoiceIntent } from "./voice-mode-runner.ts";
 
 const piosTools = new Set(["pi.missions.list", "pi.mission.inspect", "pi.reminder.manage", "pi.standing.route",
-  "department.view", "pi.company.status", "pi.memory_recall", "pi.async_task.list"]);
+  "department.view", "pi.company.status", "pi.memory_recall", "pi.async_task.list", "pi.host.history"]);
 export const voiceDescendantTool = (name: string) => !/^(?:pi\.(?:host|desktop|browser|mcp|mail|vault|runtime)|host\.|desktop\.|browser\.|mcp\.|(?:pi\.)?bash$)/u.test(name);
 
 export function checkVoiceRoute(text: string, runtime: Runtime, getRoute: () => ModelPick | ChatRoutesView,
@@ -99,6 +99,7 @@ export async function executeVoiceRun(store: CompanyStore, runtime: Runtime, liv
   try {
     const result = await runVoiceMode(message.content, runtime, run.modelSnapshot, signal, {
       report,
+      recentHistory: () => store.toolsPolicy().hostControl ? chatTools.screenHistory.recentSummary(5) : [],
       ...(hooks.overlay ? { overlay: hooks.overlay } : {}),
       ...(emergencyStopState ? { emergencyStopState } : {}),
       host: (name, args, active, generation, userIntent) => gateway.voiceHost(name, args, active, generation, {
@@ -121,7 +122,7 @@ export async function executeVoiceRun(store: CompanyStore, runtime: Runtime, liv
           session = runtime.createRunSession({ run, companyId: store.getCompany().id, role, tools: specs.map(s => s.name),
             oneShot: false, ephemeral: false, freshSession: true, abortSignal: active, assertLive: () => checkAttempt(store, run) });
           const result = await session.execute({
-            system: "你是派司前台。只处理本阶段给你的原话，不操作本机，不外发；未获工具成功回执不得声称创建、修改或确认成功。不能借任务派遣执行本机动作；不明确则询问。",
+            system: "你是派司前台。只处理本阶段给你的原话，不操作本机，不外发；仅在用户要求回看时使用 pi.host.history，只参考历史证据。未获工具回执不得声称操作成功；不能借任务派遣操控本机。不明确则询问。",
             prompt: priorConfirmed ? `固定前步结果：本机操作已确认并经复核。用户本阶段原话：\n${text}` : text, tools: specs, onDelta() {},
             async invoke(ctx, name, args) {
               if (!piosTools.has(name) || (name === "pi.reminder.manage" && Object.hasOwn(args, "notifyChannelId")))

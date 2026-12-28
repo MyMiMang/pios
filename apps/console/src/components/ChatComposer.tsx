@@ -4,9 +4,7 @@ import {
   type ArtifactId, type ArtifactSummary, type ImportedFileRef, type ImportedFileSummary, type Mission,
   type ModelPick, type PiSkillView, type PromptTemplateView, type RunId, type SegmentId,
 } from "@pios/contracts";
-import {
-  findCatalogModel, formatChannelShortBadge, formatThinkingLabel, type ChannelOption,
-} from "../api/catalog.ts";
+import { findCatalogModel, formatThinkingLabel, type ChannelOption } from "../api/catalog.ts";
 import {
   applySlashSelection, buildSlashCandidates, detectSlashQuery, filterSlashCandidates,
   resolveAttachmentFallbackPrompt, type SlashCommandItem,
@@ -25,14 +23,12 @@ import {
 } from "./ChatImageBar.tsx";
 import { useChatMedia } from "./ChatMediaContext.tsx";
 import { ChatQuoteBanner } from "./ChatMessageQuote.tsx";
-import { ChatPermissionToggle } from "./ChatPermissionToggle.tsx";
-import { ChatVoiceInputBtn, useVoiceControlController, type LatestAssistantReply } from "./ChatVoiceInputBtn.tsx";
-import { ChevronDownIcon, ClipIcon, SplitIcon, StopIcon } from "./Icons.tsx";
+import { useVoiceControlController, type LatestAssistantReply } from "./ChatVoiceInputBtn.tsx";
+import { ComposerToolbar } from "./ComposerToolbar.tsx";
 import { VoiceControlBar } from "./VoiceControlBar.tsx";
 
 const ChatImportPicker = lazy(() => import("./ChatImportPicker.tsx").then(m => ({ default: m.ChatImportPicker })));
 const ChatSlashMenu = lazy(() => import("./ChatSlashMenu.tsx").then(m => ({ default: m.ChatSlashMenu })));
-const ModelPickerPopover = lazy(() => import("./ModelPickerPopover.tsx").then(m => ({ default: m.ModelPickerPopover })));
 
 export interface ChatComposerDraftBridge {
   readonly isEmpty: () => boolean;
@@ -353,7 +349,6 @@ export function ChatComposer({
     onTurnTopic();
   };
 
-  const channelBadge = formatChannelShortBadge(gmModelInfo.channel);
   const thinkLabel = gmRoute.thinking ? `${formatThinkingLabel(gmRoute.thinking)}思考` : null;
 
   return (
@@ -482,95 +477,36 @@ export function ChatComposer({
           }
         />
 
-        <div className="composer-foot">
-          <div className="composer-left">
-            <button
-              type="button" id="btn-chat-attach" className="icon-action"
-              aria-expanded={fileMenuOpen} disabled={imgUpload.uploading}
-              onClick={() => { setFileMenuOpen(prev => !prev); setModelPopOpen(false); setPermMenuOpen(false); }}
-            >
-              <ClipIcon /> 附件{attachmentCount > 0 ? ` (${attachmentCount})` : ""}
-            </button>
-
-            {permissions && (
-              <ChatPermissionToggle
-                permissions={permissions} open={permMenuOpen}
-                onToggleOpen={() => { setPermMenuOpen(v => !v); setModelPopOpen(false); setFileMenuOpen(false); }}
-                onClose={() => setPermMenuOpen(false)}
-              />
-            )}
-
-            <button type="button" className="icon-action" onClick={handleTurnTopic}>
-              <SplitIcon /> 翻篇
-            </button>
-          </div>
-
-          <div className="composer-right-actions">
-            <ChatVoiceInputBtn {...voice.buttonProps} />
-
-            <div className="mp-trigger-wrap">
-              <button
-                type="button" id="btn-composer-model" className="mp-trigger is-subtle"
-                aria-expanded={modelPopOpen} aria-haspopup="dialog"
-                onClick={() => { setModelPopOpen(prev => !prev); setFileMenuOpen(false); setPermMenuOpen(false); }}
-              >
-                <span className="mp-ch-badge">{channelBadge}</span>
-                <span className="mp-trigger-label">{gmModelInfo.model.shortName}</span>
-                {thinkLabel && <span className="mp-trigger-effort">· {thinkLabel}</span>}
-                {gmRoute.fast && gmModelInfo.model.supportsFast && <span className="mp-fast-bolt" title="响应加速已开">⚡</span>}
-                <ChevronDownIcon />
-              </button>
-
-              {modelPopOpen && (
-                <Suspense fallback={null}>
-                  <ModelPickerPopover
-                    channels={channels} current={gmRoute} placement="above-right"
-                    onSelect={onSelectExecutiveModel} onClose={() => setModelPopOpen(false)}
-                    onOpenSettings={() => { setModelPopOpen(false); onOpenModelSettings(); }}
-                  />
-                </Suspense>
-              )}
-            </div>
-
-            {activeChatRunId ? (
-              <>
-                {canSend && (
-                  <>
-                    <button
-                      type="button" id="btn-run-follow-up" className="btn btn-sm btn-soft"
-                      title={runHint.followUpTitle} disabled={controlBusy}
-                      onClick={() => handleSubmit({ runId: activeChatRunId, mode: "followUp" })}
-                    >
-                      排队
-                    </button>
-                    <button
-                      type="button" id="btn-run-steer" className="btn btn-sm btn-primary"
-                      title={runHint.steerTitle} disabled={controlBusy}
-                      onClick={() => handleSubmit({ runId: activeChatRunId, mode: "steer" })}
-                    >
-                      插话
-                    </button>
-                  </>
-                )}
-                <button
-                  type="button" id="btn-run-abort" className="send-circle is-stop"
-                  aria-label="停止生成" title="停止生成" disabled={piSession.runControlBusy}
-                  onClick={() => void piSession.abortActiveRun(activeChatRunId)}
-                >
-                  <StopIcon />
-                </button>
-              </>
-            ) : (
-              <button
-                type="button" id="btn-send" className="send-circle"
-                aria-label="发送" title="发送" disabled={!canSend}
-                onClick={() => handleSubmit()}
-              >
-                ↑
-              </button>
-            )}
-          </div>
-        </div>
+        <ComposerToolbar
+          attachmentCount={attachmentCount}
+          uploading={imgUpload.uploading}
+          fileMenuOpen={fileMenuOpen}
+          permMenuOpen={permMenuOpen}
+          modelPopOpen={modelPopOpen}
+          permissions={permissions}
+          voiceButtonProps={voice.buttonProps}
+          channels={channels}
+          gmRoute={gmRoute}
+          modelShortName={gmModelInfo.model.shortName}
+          thinkLabel={thinkLabel}
+          supportsFast={gmModelInfo.model.supportsFast}
+          activeChatRunId={activeChatRunId}
+          canSend={canSend}
+          controlBusy={controlBusy}
+          runControlBusy={piSession.runControlBusy}
+          followUpTitle={runHint.followUpTitle}
+          steerTitle={runHint.steerTitle}
+          onToggleFileMenu={() => { setFileMenuOpen(prev => !prev); setModelPopOpen(false); setPermMenuOpen(false); }}
+          onTogglePermMenu={() => { setPermMenuOpen(v => !v); setModelPopOpen(false); setFileMenuOpen(false); }}
+          onClosePermMenu={() => setPermMenuOpen(false)}
+          onToggleModelPop={() => { setModelPopOpen(prev => !prev); setFileMenuOpen(false); setPermMenuOpen(false); }}
+          onCloseModelPop={() => setModelPopOpen(false)}
+          onTurnTopic={handleTurnTopic}
+          onSelectExecutiveModel={onSelectExecutiveModel}
+          onOpenModelSettings={onOpenModelSettings}
+          onSubmit={target => handleSubmit(target)}
+          onAbortRun={runId => void piSession.abortActiveRun(runId)}
+        />
       </div>
 
       <div className="composer-footline tabular">

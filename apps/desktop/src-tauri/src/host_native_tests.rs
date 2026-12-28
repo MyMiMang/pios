@@ -86,6 +86,27 @@ fn one_operator_and_stop_survive_attempted_reacquisition() {
 }
 
 #[test]
+fn voice_resume_clears_only_human_takeover_after_dispatch_ends() {
+    let now = Instant::now();
+    let deadline = now + Duration::from_secs(1);
+    let mut state = State::default();
+    state.acquire("voice", 5000, now).unwrap();
+    state.active = Some((42, deadline));
+    state.interrupt(Stop::Human);
+    assert_eq!(state.reset_human_takeover(now), Err("lease_busy"));
+    assert_eq!(state.acquire("voice", 5000, now), Err("human_takeover"));
+    assert_eq!(state.reset_human_takeover(deadline), Ok(()));
+    assert!(state.stop.is_none());
+    assert!(state.acquire("voice", 5000, deadline).is_ok());
+
+    for stop in [Stop::Escape, Stop::Overlay, Stop::Requested, Stop::Monitor] {
+        let mut state = State { stop: Some(stop), ..State::default() };
+        assert_eq!(state.reset_human_takeover(now), Ok(()));
+        assert!(state.stop == Some(stop), "cleared {}", stop.name());
+    }
+}
+
+#[test]
 fn human_input_while_waiting_for_approval_is_not_a_takeover() {
     let now = Instant::now();
     let mut state = State { listening: true, ..State::default() };

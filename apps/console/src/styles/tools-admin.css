@@ -297,7 +297,7 @@
   text-align: left;
   width: 100%;
   cursor: pointer;
-  transition: border-color 120ms ease, background 120ms ease;
+  transition: border-color var(--dur-fast) var(--ease-snappy), background var(--dur-fast) var(--ease-snappy);
 }
 .dept-head-row:hover {
   border-color: var(--border-strong);

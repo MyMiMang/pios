@@ -109,6 +109,28 @@ fn registered_stream_stays_live_without_a_foreground_window_check() {
 }
 
 #[test]
+fn voice_resume_requires_the_same_live_window_and_scope() {
+    let now = Instant::now();
+    let command = json!({"kind":"voice.mode.submit","modeId":MODE,"generation":1});
+    let mut mirror = running(now);
+    assert!(mirror.matches_live(WINDOW, &command, now));
+    assert!(!mirror.matches_live("other", &command, now));
+    for (field, value) in [("generation", json!(2)), ("generation", Value::Null),
+                           ("modeId", json!("87654321-abcd-43ff-a422-123456789abc")), ("modeId", json!("invalid"))] {
+        let mut wrong = command.clone();
+        wrong[field] = value;
+        assert!(!mirror.matches_live(WINDOW, &wrong, now), "accepted {wrong}");
+    }
+    assert!(mirror.matches_live(WINDOW, &command, now + LEASE - Duration::from_millis(1)));
+    assert!(!mirror.matches_live(WINDOW, &command, now + LEASE));
+    assert!(mirror.next_expiry().is_none());
+
+    let mut stopped = running(now);
+    stopped.stop(WINDOW, &command);
+    assert!(!stopped.matches_live(WINDOW, &command, now));
+}
+
+#[test]
 fn stop_close_and_disconnect_drop_the_task_synchronously() {
     let now = Instant::now();
     let drops = Rc::new(Cell::new(0));

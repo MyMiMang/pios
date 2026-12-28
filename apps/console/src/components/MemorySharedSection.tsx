@@ -4,6 +4,7 @@ import {
   formatMemoryLayerLabel, formatShortDateTime, type PrivateScopeOption,
 } from "../api/learning-format.ts";
 import { isImeEvent } from "../utils/ime.ts";
+import { CloseIcon } from "./Icons.tsx";
 
 export interface MemorySharedSectionProps {
   readonly isDemo: boolean;
@@ -287,7 +288,9 @@ export function MemorySharedSection({
           <>
             <div className="dlg-head">
               <h1 id="dlg-promote-title">整理成脱敏共享经验</h1>
-              <button type="button" className="btn btn-sm btn-ghost" onClick={() => setPromoteEntry(null)}>关闭</button>
+              <button type="button" className="pios-icon-close" aria-label="关闭" title="关闭" onClick={() => setPromoteEntry(null)}>
+                <CloseIcon />
+              </button>
             </div>
             <div className="dlg-body scroller">
               <div className="notice-box warn">

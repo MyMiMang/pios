@@ -75,12 +75,7 @@
   border-radius: 50%;
   background: var(--accent);
   flex-shrink: 0;
-  animation: cockpit-dot-pulse 1.8s ease-in-out infinite;
-}
-
-@keyframes cockpit-dot-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.38; }
+  animation: pios-motion-pulse var(--dur-ambient) var(--ease-apple) infinite;
 }
 
 .cockpit-sep {

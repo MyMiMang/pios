@@ -64,7 +64,7 @@
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  animation: pios-pop-in var(--dur-fast) var(--ease-apple) both;
+  animation: pios-motion-pop var(--dur-fast) var(--ease-apple) both;
 }
 .mp-popover.is-above-right { bottom: calc(100% + 8px); right: 0; transform-origin: bottom right; }
 .mp-popover.is-above-left { bottom: calc(100% + 8px); left: 0; transform-origin: bottom left; }
@@ -117,10 +117,13 @@
 .mp-search input::placeholder { color: var(--text-tertiary); }
 
 .mp-filter-pills {
+  position: relative;
   display: flex;
   gap: 4px;
   overflow-x: auto;
   scrollbar-width: none;
+  --ind-bg: var(--send-bg);
+  --ind-rad: var(--r-pill);
 }
 .mp-filter-pills::-webkit-scrollbar { display: none; }
 .mp-fpill {
@@ -296,5 +299,5 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .mp-popover { animation: none; }
+  .mp-popover { animation: pios-motion-fade var(--dur-reduced) linear both; }
 }

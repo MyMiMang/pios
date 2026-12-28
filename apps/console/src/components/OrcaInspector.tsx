@@ -1,4 +1,7 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import {
+  lazy, Suspense, useEffect, useMemo, useRef, useState,
+  type CSSProperties, type PointerEvent as ReactPointerEvent,
+} from "react";
 import type {
   ApprovalId, ArtifactId, ArtifactSummary, BrowserLiveFrame, BrowserTarget, DepartmentId,
   DepartmentWorkspaceEntry, ImportedFileSummary, IncidentId, MissionId, ModelPick, ProxyProfile,
@@ -142,10 +145,23 @@ export function OrcaInspector({
 }: OrcaInspectorProps) {
   const [preferredBrowserRoleId, setPreferredBrowserRoleId] = useState<RoleId | null>(null);
   const [resizing, setResizing] = useState(false);
+  const asideRef = useRef<HTMLElement | null>(null);
+  const resizerRef = useRef<HTMLDivElement | null>(null);
   const inspBodyRef = useRef<HTMLDivElement | null>(null);
   const pendingPanelRef = useRef<HTMLElement | null>(null);
   const dragPointerIdRef = useRef<number | null>(null);
+  const dragStartWidthRef = useRef<number>(DEFAULT_STAGE_WIDTH);
+  const dragWidthRef = useRef<number | null>(null);
+  const dragRafRef = useRef<number | null>(null);
   const refreshWorktrees = worktrees?.refreshWorktrees;
+
+  useEffect(() => () => {
+    dragPointerIdRef.current = null;
+    if (dragRafRef.current !== null && typeof window !== "undefined") {
+      window.cancelAnimationFrame(dragRafRef.current);
+      dragRafRef.current = null;
+    }
+  }, []);
 
   useEffect(() => { setPreferredBrowserRoleId(null); }, [workbenchTab.id]);
 
@@ -215,41 +231,84 @@ export function OrcaInspector({
 
   const maxStageWidth = resolveStageMaxWidth(viewportWidth, sidebarOpen);
   const effectiveWidth = clampStageWidth(stageWidthPx, viewportWidth, sidebarOpen);
-  const panelStyle = open && !isNarrow ? { width: effectiveWidth } : undefined;
+  const panelStyle: (CSSProperties & { readonly "--stage-drag-w"?: string }) | undefined = open && !isNarrow
+    ? { "--stage-drag-w": `${effectiveWidth}px` }
+    : undefined;
+
+  const flushDragWidthToDom = () => {
+    dragRafRef.current = null;
+    const next = dragWidthRef.current;
+    if (next === null) return;
+    asideRef.current?.style.setProperty("--stage-drag-w", `${next}px`);
+    resizerRef.current?.setAttribute("aria-valuenow", String(next));
+  };
 
   const handleResizerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (isNarrow || !onResizeStageWidth) return;
     e.preventDefault();
     dragPointerIdRef.current = e.pointerId;
+    dragStartWidthRef.current = effectiveWidth;
+    dragWidthRef.current = effectiveWidth;
     e.currentTarget.setPointerCapture(e.pointerId);
     setResizing(true);
   };
   const handleResizerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (dragPointerIdRef.current !== e.pointerId || !onResizeStageWidth || typeof window === "undefined") return;
-    onResizeStageWidth(clampStageWidth(window.innerWidth - e.clientX, window.innerWidth, sidebarOpen));
+    dragWidthRef.current = clampStageWidth(window.innerWidth - e.clientX, window.innerWidth, sidebarOpen);
+    if (dragRafRef.current === null) {
+      dragRafRef.current = window.requestAnimationFrame(flushDragWidthToDom);
+    }
   };
   const handleResizerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (dragPointerIdRef.current !== e.pointerId) return;
     dragPointerIdRef.current = null;
     if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
+    if (dragRafRef.current !== null && typeof window !== "undefined") {
+      window.cancelAnimationFrame(dragRafRef.current);
+      dragRafRef.current = null;
+    }
+    const committed = dragWidthRef.current;
+    dragWidthRef.current = null;
+    setResizing(false);
+    if (committed !== null && onResizeStageWidth) {
+      asideRef.current?.style.setProperty("--stage-drag-w", `${committed}px`);
+      resizerRef.current?.setAttribute("aria-valuenow", String(committed));
+      onResizeStageWidth(committed);
+    }
+  };
+  const handleResizerCancel = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (dragPointerIdRef.current !== e.pointerId) return;
+    dragPointerIdRef.current = null;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
+    if (dragRafRef.current !== null && typeof window !== "undefined") {
+      window.cancelAnimationFrame(dragRafRef.current);
+      dragRafRef.current = null;
+    }
+    dragWidthRef.current = null;
+    const rollback = dragStartWidthRef.current;
+    asideRef.current?.style.setProperty("--stage-drag-w", `${rollback}px`);
+    resizerRef.current?.setAttribute("aria-valuenow", String(rollback));
     setResizing(false);
   };
 
   return (
     <aside
-      className={`orca-inspector${open ? "" : " is-hidden"}${resizing ? " is-resizing" : ""}`}
+      ref={asideRef}
+      className={`orca-inspector${open ? (isNarrow ? "" : " pios-pane-from-right") : " is-hidden"}${resizing ? " is-resizing" : ""}`}
       style={panelStyle}
       aria-label="右侧多功能工作台"
       data-orca-inspector="true"
     >
       {!isNarrow && (
         <div
+          ref={resizerRef}
           className={`orca-stage-resizer${resizing ? " is-dragging" : ""}`}
           role="separator" aria-orientation="vertical" aria-label="拖拽调整右侧工作台宽度"
           aria-valuemin={MIN_STAGE_WIDTH} aria-valuemax={maxStageWidth} aria-valuenow={effectiveWidth}
           tabIndex={0} data-stage-resizer="true" title="拖拽调整宽度（双击复位）"
           onPointerDown={handleResizerDown} onPointerMove={handleResizerMove}
-          onPointerUp={handleResizerUp} onPointerCancel={handleResizerUp}
+          onPointerUp={handleResizerUp} onPointerCancel={handleResizerCancel}
+          onLostPointerCapture={handleResizerCancel}
           onDoubleClick={() => onResetStageWidth?.()}
           onKeyDown={e => {
             if (!onResizeStageWidth) return;

@@ -2,21 +2,17 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import type { ArtifactId, MissionId, ModelPick, RoleId } from "@pios/contracts";
 import { formatFullModelDisplay } from "./api/catalog.ts";
 import { resolveMissionArtifactId } from "./api/mission-artifacts.ts";
-import {
-  makeArtifactStageTab, makeCustomStageTab, makeGalleryStageTab, makeImportStageTab, makeVideoStageTab,
-  type StageMediaOpenRequest,
-} from "./api/stage-tabs.ts";
+import { makeArtifactStageTab, makeCustomStageTab, makeGalleryStageTab, makeImportStageTab, makeVideoStageTab, type StageMediaOpenRequest } from "./api/stage-tabs.ts";
 import { countOwnerEscalatedIncidents } from "./api/supervision-types.ts";
 import { scrollToSettingsAnchor } from "./api/voice-control.ts";
-import {
-  collectDepartmentRoleIds, findDefaultActiveDepartmentRole, findRoleInDepartments, MAIN_CHAT_TAB,
-} from "./api/workbench-tab-state.ts";
+import { collectDepartmentRoleIds, findDefaultActiveDepartmentRole, findRoleInDepartments, MAIN_CHAT_TAB } from "./api/workbench-tab-state.ts";
 import { ChannelDirectory } from "./components/ChannelDirectory.ts";
 import { ChatMediaProvider } from "./components/ChatMediaContext.tsx";
 import type { ModelsTopSegment } from "./components/SettingsModelsPanel.tsx";
 import { useConsoleApp } from "./state/useConsoleApp.ts";
 import { useOrcaWorkbenchLayout } from "./state/useOrcaWorkbenchLayout.ts";
 import { useWorkbenchContextMenu } from "./state/useWorkbenchContextMenu.ts";
+import { usePresence } from "./utils/motion-exit.ts";
 
 const ActionDialogs = lazy(() => import("./components/ActionDialogs.tsx").then(m => ({ default: m.ActionDialogs })));
 const AgentTabPane = lazy(() => import("./components/AgentTabPane.tsx").then(m => ({ default: m.AgentTabPane })));
@@ -148,9 +144,15 @@ export function App() {
     onSetModal: app.setModal, onShowToast: app.showToast,
   });
 
-  const toastNode = app.toastMsg ? (
+  const lastToastRef = useRef<string>("");
+  if (app.toastMsg) lastToastRef.current = app.toastMsg;
+  const toastPresence = usePresence(Boolean(app.toastMsg), 155);
+  const isOrgModal = Boolean(app.modal && ORG_MODAL_KINDS.has(app.modal.kind));
+  const actionDialogsPresence = usePresence(app.drawerOpen || Boolean(app.modal && !isOrgModal), 260);
+  const orgDialogsPresence = usePresence(isOrgModal, 260);
+  const toastNode = toastPresence.rendered && lastToastRef.current ? (
     <div className="toast-host" aria-live="polite" aria-atomic="true">
-      <div className="toast-pill" onClick={app.dismissToast}>{app.toastMsg}</div>
+      <div className="toast-pill" data-state={toastPresence.state} onClick={app.dismissToast}>{lastToastRef.current}</div>
     </div>
   ) : null;
 
@@ -199,7 +201,6 @@ export function App() {
     : (data.evolution?.proposals.filter(p => p.status === "proposed" || p.status === "verified").length ?? 0)
   ) + app.coordination.pendingDesignCount;
   const fullAccessEnabled = Boolean(!app.permissions.unconfirmed && app.permissions.full?.enabled);
-  const isOrgModal = Boolean(app.modal && ORG_MODAL_KINDS.has(app.modal.kind));
   const globalMemoryCount = isDemo ? data.rules.length : (data.ruleBook?.rules.length ?? 0);
 
   const activeTab = ws.activeTab;
@@ -533,7 +534,7 @@ export function App() {
 
             <div className={`orca-backdrop${showMobileBackdrop ? " is-open" : ""}`} aria-hidden="true" onClick={ws.closeMobileDrawers} />
 
-            {(app.drawerOpen || (app.modal && !isOrgModal)) && (
+            {actionDialogsPresence.rendered && (
               <Suspense fallback={null}>
                 <ActionDialogs
                   isDemo={isDemo} data={data} modal={app.modal} drawerOpen={app.drawerOpen}
@@ -551,7 +552,7 @@ export function App() {
               </Suspense>
             )}
 
-            {isOrgModal && (
+            {orgDialogsPresence.rendered && (
               <Suspense fallback={null}>
                 <DepartmentManageDialogs
                   data={data} channels={app.executiveChannels} modal={app.modal}

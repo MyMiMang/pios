@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { VoiceConfigView, VoiceModeSend } from "@pios/contracts";
 import {
   describeVoicePhaseHeading,
@@ -8,7 +9,7 @@ import {
   type VoiceSendMode,
 } from "../api/voice-control.ts";
 import type { ContinuousVoiceState } from "../state/voice-mode-engine-types.ts";
-import { MicIcon, StopIcon } from "./Icons.tsx";
+import { CloseIcon, HelpCircleIcon, MicIcon, StopIcon } from "./Icons.tsx";
 import { ContinuousVoiceControlBar } from "./voice-mode-bar.tsx";
 
 export interface VoiceControlBarProps {
@@ -84,34 +85,21 @@ function resolveDetailText(
 ): string | null {
   switch (phase) {
     case "setup_needed":
-      return `${opts.readinessDetail} 音频仅在内存转写并发送至你开启的语音接口，不会落盘留存。`;
+      return `${opts.readinessDetail} 音频仅内存转写，不会落盘留存。`;
     case "mic_error":
-      return opts.micErrorDetail ?? "请检查麦克风设备与系统权限后再试。";
+      return opts.micErrorDetail ?? "请检查麦克风权限后重试。";
     case "listening":
-      if (opts.stopSubRound) return "说出「停止」或「取消」即可终止当前执行，其他语句不会发送。";
+      if (opts.stopSubRound) return "说「停止」或「取消」可终止";
       if (opts.isLocalStt) {
-        if (opts.firstUseNotice) return "仅使用 macOS 本机离线识别，音频不上传云端；说完稍停会自动结束。";
-        return "本机离线收音中，说完稍作停顿会自动识别，也可点击「说完了」立即结束。";
+        return opts.firstUseNotice ? "本机离线识别，不上传云端" : "本机离线";
       }
-      if (opts.firstUseNotice) return "音频将发往你在「设置 › 通用 › 语音」中配置的接口转写；说完稍停会自动结束。";
-      return "说完稍作停顿会自动识别，也可点击「说完了」立即结束。";
+      return opts.firstUseNotice ? "音频将发往已配置的语音接口转写" : null;
     case "transcribing":
-      if (opts.stopSubRound) return "识别到停止口令后将立即中止当前任务。";
-      return opts.isLocalStt
-        ? "正在本机离线整理刚才说的话，音频不上传云端。"
-        : "正在把刚才说的话转成文字，仅用于本轮指令。";
-    case "countdown":
-      return null;
+      return opts.isLocalStt ? "本机离线" : null;
     case "thinking":
-      if (opts.stopping) return "正在通知派司安全停下，已发出的外部操作结果待核实。";
-      if (opts.hasPendingApproval) return "请在上方审批卡片中亲自确认或拒绝，语音不会代为批准。";
-      return "已发给派司处理，可随时点击停止。";
-    case "acting":
-      return opts.stopping
-        ? "正在停止本机操作，已发出的动作不会自动重放。"
-        : "受外置安全护栏实时保护，遇锁屏、密码框或你动键鼠会立即让权。";
-    case "speaking":
-      return opts.stopping ? "正在停止朗读…" : "正在朗读本轮回复，点停止可立即静音。";
+      return opts.hasPendingApproval ? "请在上方亲自确认，语音不会代为批准" : null;
+    default:
+      return null;
   }
 }
 
@@ -158,6 +146,7 @@ export function VoiceControlBar({
   onOpenVoiceSettings,
   onOpenPermissionsSettings,
 }: VoiceControlBarProps) {
+  const [helpOpen, setHelpOpen] = useState(false);
   if (continuousState && continuousState.phase !== "ended") {
     return (
       <ContinuousVoiceControlBar
@@ -245,7 +234,9 @@ export function VoiceControlBar({
                   {readiness.actionLabel}
                 </button>
               )}
-              <button type="button" className="btn btn-sm btn-soft" onClick={onDismiss}>关闭</button>
+              <button type="button" className="pios-icon-close" aria-label="关闭" title="关闭" onClick={onDismiss}>
+                <CloseIcon />
+              </button>
             </>
           )}
 
@@ -266,7 +257,9 @@ export function VoiceControlBar({
                   重试
                 </button>
               )}
-              <button type="button" className="btn btn-sm btn-soft" onClick={onDismiss}>关闭</button>
+              <button type="button" className="pios-icon-close" aria-label="关闭" title="关闭" onClick={onDismiss}>
+                <CloseIcon />
+              </button>
             </>
           )}
 
@@ -314,8 +307,28 @@ export function VoiceControlBar({
               </button>
             </>
           )}
+          {(phase === "listening" || phase === "transcribing" || isRunningPhase) && (
+            <button
+              type="button"
+              className="vc-icon-btn"
+              aria-label="语音操控说明"
+              aria-expanded={helpOpen}
+              title="查看说明"
+              onClick={() => setHelpOpen(v => !v)}
+            >
+              <HelpCircleIcon />
+            </button>
+          )}
         </div>
       </div>
+
+      {helpOpen && (
+        <div className="vc-help-tip" role="note">
+          {isLocalStt
+            ? "仅使用 macOS 本机离线识别，音频不上传云端；说完稍停自动结束，高危本机操作仍强制手动确认。"
+            : "音频仅在内存转写，不会落盘留存；说完稍停自动结束，高危本机操作仍强制手动确认。"}
+        </div>
+      )}
 
       {showPartial && (
         <div className="vc-partial-text" data-voice-partial-text="true">{partialText}</div>

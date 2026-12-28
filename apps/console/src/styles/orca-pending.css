@@ -10,11 +10,11 @@
 }
 
 .owner-pending-panel.is-pulse-a {
-  animation: owner-pending-pulse-a 480ms var(--ease-apple);
+  animation: owner-pending-pulse-a calc(var(--dur-panel) * 1.8) var(--ease-apple);
 }
 
 .owner-pending-panel.is-pulse-b {
-  animation: owner-pending-pulse-b 480ms var(--ease-apple);
+  animation: owner-pending-pulse-b calc(var(--dur-panel) * 1.8) var(--ease-apple);
 }
 
 @keyframes owner-pending-pulse-a {

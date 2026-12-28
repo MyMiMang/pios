@@ -571,7 +571,7 @@ test("A3: run_control errors stay plain Chinese (with or without userDetail) and
 });
 
 test("composer & session guards: zero fake pre-flight toast, attachments allowed, IME & double-click guarded", () => {
-  const composerSrc = readFileSync(join(consoleRoot, "src/components/ChatComposer.tsx"), "utf8");
+  const composerSrc = readFileSync(join(consoleRoot, "src/components/ChatComposer.tsx"), "utf8") + readFileSync(join(consoleRoot, "src/components/ComposerToolbar.tsx"), "utf8");
   assert.doesNotMatch(composerSrc, /已发送文字指令；下方待发图片与文件仍保留/);
   assert.doesNotMatch(composerSrc, /插话或排队仅发文字/);
   assert.match(composerSrc, /resolveRunControlHint/);

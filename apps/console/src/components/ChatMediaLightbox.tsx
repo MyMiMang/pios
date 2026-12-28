@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { ImportedFileRef } from "@pios/contracts";
 import { loadImportedMediaObjectUrl } from "../api/attachment-media.ts";
 import { formatFileSize } from "../api/tools-admin-format.ts";
 import { useChatMedia } from "./ChatMediaContext.tsx";
+import { CloseIcon } from "./Icons.tsx";
 
 export interface LightboxMediaItem {
   readonly ref: ImportedFileRef;
@@ -39,6 +40,36 @@ export function ChatMediaLightbox({
   const [loading, setLoading] = useState<boolean>(Boolean(current && !current.url && mediaTransport));
   const [failed, setFailed] = useState(false);
   const [reloadTick, setReloadTick] = useState(0);
+  const [exiting, setExiting] = useState(false);
+  const [slideDir, setSlideDir] = useState<"none" | "next" | "prev">("none");
+  const closeTimerRef = useRef<number | null>(null);
+
+  useEffect(() => () => {
+    if (closeTimerRef.current !== null && typeof window !== "undefined") {
+      window.clearTimeout(closeTimerRef.current);
+    }
+  }, []);
+
+  const requestClose = useCallback(() => {
+    if (exiting) return;
+    if (typeof window === "undefined") {
+      onClose();
+      return;
+    }
+    setExiting(true);
+    const reduced = typeof window.matchMedia === "function"
+      && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    closeTimerRef.current = window.setTimeout(() => {
+      closeTimerRef.current = null;
+      onClose();
+    }, reduced ? 110 : 155);
+  }, [exiting, onClose]);
+
+  const stepTo = useCallback((delta: number) => {
+    if (total <= 1) return;
+    setSlideDir(delta >= 0 ? "next" : "prev");
+    onChangeIndex(stepLightboxIndex(safeIndex, delta, total));
+  }, [onChangeIndex, safeIndex, total]);
 
   useEffect(() => {
     if (!current) return;
@@ -79,18 +110,18 @@ export function ChatMediaLightbox({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
-        onClose();
+        requestClose();
       } else if (e.key === "ArrowLeft" && total > 1) {
         e.preventDefault();
-        onChangeIndex(stepLightboxIndex(safeIndex, -1, total));
+        stepTo(-1);
       } else if (e.key === "ArrowRight" && total > 1) {
         e.preventDefault();
-        onChangeIndex(stepLightboxIndex(safeIndex, 1, total));
+        stepTo(1);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose, onChangeIndex, safeIndex, total]);
+  }, [requestClose, stepTo, total]);
 
   if (!current) return null;
 
@@ -98,16 +129,19 @@ export function ChatMediaLightbox({
   const counterLabel = `第 ${safeIndex + 1} / ${total} ${allImages ? "张" : "项"}`;
   const mediaUrl = current.url || loadedUrl;
 
+  const slideCls = slideDir === "next" ? " pios-slide-next" : slideDir === "prev" ? " pios-slide-prev" : "";
+
   const dialog = (
     <div
       className="att-lightbox-backdrop"
       data-media-lightbox="true"
       data-lightbox-index={safeIndex}
+      data-state={exiting ? "exiting" : "open"}
       role="dialog"
       aria-modal="true"
       aria-label={`预览 ${current.ref.name}`}
       onClick={e => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget) requestClose();
       }}
     >
       <div className="att-lightbox-panel">
@@ -120,12 +154,13 @@ export function ChatMediaLightbox({
           </div>
           <button
             type="button"
-            className="att-lightbox-close"
+            className="att-lightbox-close pios-icon-close"
             data-lightbox-close="true"
             aria-label="关闭预览"
-            onClick={onClose}
+            title="关闭预览 (Esc)"
+            onClick={requestClose}
           >
-            ×
+            <CloseIcon />
           </button>
         </div>
 
@@ -136,7 +171,7 @@ export function ChatMediaLightbox({
               className="att-lightbox-nav is-prev"
               data-lightbox-prev="true"
               aria-label="上一张"
-              onClick={() => onChangeIndex(stepLightboxIndex(safeIndex, -1, total))}
+              onClick={() => stepTo(-1)}
             >
               ‹
             </button>
@@ -158,7 +193,7 @@ export function ChatMediaLightbox({
           ) : current.category === "video" ? (
             <video
               key={current.ref.id}
-              className="att-lightbox-video"
+              className={`att-lightbox-video${slideCls}`}
               src={mediaUrl ?? undefined}
               controls
               autoPlay
@@ -168,7 +203,7 @@ export function ChatMediaLightbox({
           ) : mediaUrl ? (
             <img
               key={current.ref.id}
-              className="att-lightbox-img"
+              className={`att-lightbox-img${slideCls}`}
               src={mediaUrl}
               alt={current.ref.name}
               onError={() => setFailed(true)}
@@ -183,7 +218,7 @@ export function ChatMediaLightbox({
               className="att-lightbox-nav is-next"
               data-lightbox-next="true"
               aria-label="下一张"
-              onClick={() => onChangeIndex(stepLightboxIndex(safeIndex, 1, total))}
+              onClick={() => stepTo(1)}
             >
               ›
             </button>

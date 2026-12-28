@@ -55,7 +55,7 @@ fn build_macos_shims() {
     // availability before calling it so the rest of the desktop can still load.
     println!("cargo:rustc-link-arg=-Wl,-weak_framework,Speech");
     for framework in ["AVFoundation", "Foundation", "AppKit", "ApplicationServices", "CoreGraphics",
-        "CoreVideo", "Carbon", "ImageIO"] {
+        "CoreVideo", "Carbon", "ImageIO", "QuartzCore"] {
         println!("cargo:rustc-link-lib=framework={framework}");
     }
 }

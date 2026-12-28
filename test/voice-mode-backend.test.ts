@@ -82,8 +82,10 @@ test("wire maps documented off to none, not minimal; priority is explicit", () =
 });
 
 const pick: ModelPick = { provider: "fixture", model: "fixture", fast: false, thinking: "medium" };
-function runtime(replies: string[]) {
-  const perform: Runtime["streamModelText"] = Object.assign(async (...args: Parameters<Runtime["streamModelText"]>) => {
+type TextCall = Parameters<Runtime["streamModelText"]>;
+function runtime(replies: string[], onRequest?: (kind: TextCall[1], system: string, prompt: string, images: TextCall[7], options: TextCall[8]) => void) {
+  const perform: Runtime["streamModelText"] = Object.assign(async (...args: TextCall) => {
+    onRequest?.(args[1], args[2], args[3], args[7], args[8]);
     const reply = replies.shift(); assert.notEqual(reply, undefined);
     args[6](reply!); return reply!;
   }, { available() {}, diagnose: () => ({ ok: true } as const) });
@@ -168,6 +170,63 @@ test("unchanged evidence and max rounds prevent an endless fast/slow loop", asyn
     }), { reason: unchanged ? "need_user" : "budget" });
     assert.equal(events.length, unchanged ? 1 : 8);
   }
+});
+
+test("Fast remembers only the last eight confirmed actions; Slow sees this round without typed text", async () => {
+  const typed = "虹🪶稿";
+  const propose = (op: "app" | "input", args: Record<string, unknown>, detail: string) => ({ op, args, detail });
+  const input = (args: Record<string, unknown>, detail: string) => propose("input", args, detail);
+  const batches = [
+    [input({ kind: "type", text: typed }, "type(3chars)"), input({ kind: "hotkey", keys: ["cmd", "a"] }, "hotkey(cmd+a)")],
+    [propose("app", { action: "activate", appName: "Notes" }, "activate:Notes")],
+    [input({ kind: "click", x: 2, y: 3, coordSpace: "image" }, "click(2,3,image)"),
+      input({ kind: "double_click", x: 3, y: 4 }, "double_click(3,4)")],
+    [input({ kind: "right_click", x: 4, y: 5 }, "right_click(4,5)"),
+      input({ kind: "drag", x: 5, y: 6, toX: 7, toY: 8 }, "drag(5,6->7,8)")],
+    [input({ kind: "scroll", x: 7, y: 8, direction: "down", amount: 2 }, "scroll(down,2)"),
+      input({ kind: "hotkey", keys: ["tab"] }, "hotkey(tab)")],
+    [input({ kind: "click", x: 9, y: 10 }, "click(9,10)")],
+  ];
+  const replies = batches.flatMap((batch, i) => [batch.map(({ op, args }, j) => JSON.stringify({ n: j + 1, op, args }) + "\n").join("") + end(batch.length + 1),
+    i === batches.length - 1 ? '{"kind":"done"}' : '{"kind":"continue","correction":"继续"}']);
+  const summaries = batches.map(batch => batch.map(({ op, detail }) => ({ op, detail })));
+  const events: string[] = [];
+  let round = 0, firstPrompt = "", cacheKey: string | undefined;
+  const sentFrames: string[] = [];
+  const runner = runtime(replies, (kind, system, prompt, images, options) => {
+    assert(!prompt.includes(typed));
+    const prior = options?.priorTurns ?? [];
+    assert.equal(prior.length, round * 4 + (kind === "slow" ? 2 : 0));
+    assert(!JSON.stringify(prior).includes(typed));
+    if (prior.length) assert.equal(prior[0]?.text, firstPrompt);
+    else { firstPrompt = prompt; cacheKey = options?.cacheKey; assert(cacheKey); }
+    assert.equal(options?.cacheKey, cacheKey);
+    sentFrames.push(...(images ?? []).map(image => image.base64));
+    assert.deepEqual([...prior.flatMap(turn => turn.images ?? []), ...images ?? []].map(image => image.base64), sentFrames.slice(-4));
+    const payload = obj(JSON.parse(prompt));
+    if (kind === "fast") {
+      assert.match(system, /只输出 NDJSON.*history/u);
+      const prior = summaries.slice(0, round).flatMap((batch, i) => batch.map(summary => ({ round: i + 1, ...summary })));
+      if (prior.length) assert.deepEqual(payload.history, prior.slice(-8));
+      else assert.equal(Object.hasOwn(payload, "history"), false);
+    } else {
+      assert.match(system, /只输出 JSON，不展示思考.*executedActions/u);
+      assert.deepEqual(payload.executedActions, summaries[round++]);
+    }
+  });
+  let capture = 0;
+  const host: Parameters<typeof runVoiceMode>[4]["host"] = async name => {
+    if (name !== "pi.host.screen") { events.push("host"); return { value: { confirmed: true } }; }
+    return { value: { application: "Notes", title: "Work", display: "primary", generation: "test", elements: [],
+      captureGeneration: `capture-${capture}`, image: { mediaType: "image/png", base64: Buffer.from([capture++]).toString("base64") } } };
+  };
+  assert.deepEqual(await runVoiceMode("在备忘录输入文字并滚动", runner, pick, sig(), {
+    report() {}, host, async pios() { return assert.fail("unexpected PiOS step"); },
+  }), { completed: 1, effect: "confirmed" });
+  assert.equal(round, batches.length);
+  assert.equal(new Set(sentFrames).size, batches.length + 1);
+  assert.equal(replies.length, 0);
+  assert.equal(events.length, summaries.flat().length);
 });
 
 test("continuous mode lease ends on missed keepalive; stopping an old scope cannot stop the next mode", async () => {

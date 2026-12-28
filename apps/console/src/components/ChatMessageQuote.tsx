@@ -3,27 +3,12 @@ import type { ImportedFileRef, InTurnMessageReceipt } from "@pios/contracts";
 import type { QuotedMessageDraft } from "../api/context-menu.ts";
 import type { OptimisticSendStatus } from "../api/types.ts";
 import { formatInTurnModeLabel } from "../state/run-control-feedback.ts";
+import { dedupeVoiceOverMessage, IconSwapSlot } from "./ActionIconButton.tsx";
+import { CheckMiniIcon, CloseIcon, CopyMiniIcon } from "./Icons.tsx";
 
 const ChatAttachmentGallery = lazy(() =>
   import("./ChatAttachmentGallery.tsx").then(m => ({ default: m.ChatAttachmentGallery })),
 );
-
-function CopyMiniIcon() {
-  return (
-    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <rect x="5.5" y="5.5" width="8" height="8" rx="1.6" stroke="currentColor" strokeWidth="1.35" />
-      <path d="M10.5 5.5V3.6A1.6 1.6 0 0 0 8.9 2H3.6A1.6 1.6 0 0 0 2 3.6v5.3a1.6 1.6 0 0 0 1.6 1.6h1.9" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
-    </svg>
-  );
-}
-
-function CheckMiniIcon() {
-  return (
-    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <path d="M3.2 8.4L6.4 11.6L12.8 4.8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
 
 function QuoteMiniIcon() {
   return (
@@ -40,9 +25,11 @@ interface MessageFooterBarProps {
   readonly fullTimeTitle?: string | undefined;
   readonly copyText?: string | undefined;
   readonly canQuote?: boolean | undefined;
+  readonly pinned?: boolean | undefined;
   readonly onCopy?: (() => Promise<boolean> | boolean | void) | undefined;
   readonly onQuote?: (() => void) | undefined;
   readonly extra?: ReactNode | undefined;
+  readonly trailing?: ReactNode | undefined;
 }
 
 export function MessageFooterBar({
@@ -51,11 +38,14 @@ export function MessageFooterBar({
   fullTimeTitle,
   copyText = "",
   canQuote = true,
+  pinned = false,
   onCopy,
   onQuote,
   extra,
+  trailing,
 }: MessageFooterBarProps) {
   const [copied, setCopied] = useState(false);
+  const [liveStatus, setLiveStatus] = useState("");
   const timerRef = useRef<ReturnType<typeof globalThis.setTimeout> | null>(null);
 
   useEffect(() => () => {
@@ -63,19 +53,26 @@ export function MessageFooterBar({
   }, []);
 
   const hasText = copyText.trim().length > 0;
-  if (!timeLabel && !hasText && !extra) return null;
+  if (!timeLabel && !hasText && !extra && !trailing) return null;
 
   const handleCopyClick = async () => {
     if (!onCopy || !hasText) return;
     const res = await onCopy();
-    if (res === false) return;
+    if (res === false) {
+      setLiveStatus(dedupeVoiceOverMessage("复制失败"));
+      return;
+    }
     setCopied(true);
+    setLiveStatus(dedupeVoiceOverMessage("已复制到剪贴板"));
     if (timerRef.current !== null) globalThis.clearTimeout(timerRef.current);
     timerRef.current = globalThis.setTimeout(() => {
       setCopied(false);
+      setLiveStatus("");
       timerRef.current = null;
-    }, 1500);
+    }, 1600);
   };
+
+  const hasActions = Boolean((hasText && onCopy) || (hasText && canQuote && onQuote) || extra);
 
   return (
     <div className={`msg-footer-bar is-${align}`} data-msg-footer="true">
@@ -84,37 +81,43 @@ export function MessageFooterBar({
           {timeLabel}
         </time>
       )}
-      {hasText && onCopy && (
-        <button
-          type="button"
-          className={`msg-footer-btn${copied ? " is-copied" : ""}`}
-          data-msg-action="copy"
-          title={copied ? "已复制到剪贴板" : "复制全文"}
-          onClick={e => {
-            e.stopPropagation();
-            void handleCopyClick();
-          }}
-        >
-          {copied ? <CheckMiniIcon /> : <CopyMiniIcon />}
-          <span>{copied ? "已复制" : "复制"}</span>
-        </button>
+      {hasActions && (
+        <span className={`msg-footer-actions${copied || pinned ? " is-pinned" : ""}`}>
+          {hasText && onCopy && (
+            <button
+              type="button"
+              className={`msg-footer-btn is-icon-only${copied ? " is-copied" : ""}`}
+              data-msg-action="copy"
+              aria-label={copied ? "已复制全文" : "复制全文"}
+              title={copied ? "已复制到剪贴板" : "复制全文"}
+              onClick={e => {
+                e.stopPropagation();
+                void handleCopyClick();
+              }}
+            >
+              <IconSwapSlot icon={<CopyMiniIcon />} activeIcon={<CheckMiniIcon />} active={copied} />
+            </button>
+          )}
+          {hasText && canQuote && onQuote && (
+            <button
+              type="button"
+              className="msg-footer-btn is-icon-only"
+              data-msg-action="quote"
+              aria-label="引用这条消息"
+              title="引用这条消息回复"
+              onClick={e => {
+                e.stopPropagation();
+                onQuote();
+              }}
+            >
+              <QuoteMiniIcon />
+            </button>
+          )}
+          {extra}
+        </span>
       )}
-      {hasText && canQuote && onQuote && (
-        <button
-          type="button"
-          className="msg-footer-btn"
-          data-msg-action="quote"
-          title="引用这条消息回复"
-          onClick={e => {
-            e.stopPropagation();
-            onQuote();
-          }}
-        >
-          <QuoteMiniIcon />
-          <span>引用</span>
-        </button>
-      )}
-      {extra}
+      {trailing}
+      <span className="sr-only" role="status">{liveStatus}</span>
     </div>
   );
 }
@@ -134,13 +137,13 @@ export function ChatQuoteBanner({ quote, onClear }: ChatQuoteBannerProps) {
       </div>
       <button
         type="button"
-        className="chat-quote-banner-close"
+        className="chat-quote-banner-close pios-icon-close"
         data-chat-quote-clear="true"
         aria-label="取消引用"
         title="取消引用"
         onClick={onClear}
       >
-        ×
+        <CloseIcon />
       </button>
     </div>
   );
@@ -305,7 +308,7 @@ export const UserMessageBubble = memo(function UserMessageBubble({
           canQuote={canQuote && !isFailed}
           onCopy={onCopy}
           onQuote={onQuote}
-          extra={statusExtra}
+          trailing={statusExtra}
         />
       </div>
     </div>

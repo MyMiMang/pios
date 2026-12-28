@@ -155,6 +155,12 @@ impl State {
         self.stop = None;
         Ok(())
     }
+    fn reset_human_takeover(&mut self, now: Instant) -> Result<()> {
+        self.expire(now);
+        if self.active.is_some() { return Err("lease_busy"); }
+        if self.stop == Some(Stop::Human) { self.stop = None; }
+        Ok(())
+    }
     fn authorize(&mut self, action: &Action, generation: &str, auth: &Authorization) -> Result<bool> {
         let Authorization::Approved { approval_id, action_digest } = auth else { return Ok(false); };
         if !policy::token(approval_id) { return Err("invalid_approval"); }
@@ -186,6 +192,10 @@ pub(crate) fn reset_bridge() {
 
 pub(crate) fn reset_emergency() -> Result<()> {
     with_state(|state| state.reset_stop(Instant::now()))
+}
+
+pub(crate) fn reset_human_takeover() -> Result<()> {
+    with_state(|state| state.reset_human_takeover(Instant::now()))
 }
 
 #[no_mangle]

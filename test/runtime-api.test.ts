@@ -459,11 +459,11 @@ test("明确 length 截断时最多续写两次，只追加已确认正文且续
 
 test("API/中转渠道未声明 exactThinkingLevels 时按协议回退标准思考档；显式列表与 CLI 渠道保持严格校验", async t => {
   const standards = [
-    ["openai-compatible", ["low", "medium", "high", "xhigh"]],
-    ["openai", ["low", "medium", "high", "xhigh"]],
-    ["openai-responses", ["low", "medium", "high", "xhigh"]],
-    ["anthropic", ["low", "medium", "high", "max"]],
-    ["gemini", ["minimal", "low", "medium", "high"]],
+    ["openai-compatible", ["off", "low", "medium", "high", "xhigh"]],
+    ["openai", ["off", "low", "medium", "high", "xhigh"]],
+    ["openai-responses", ["off", "low", "medium", "high", "xhigh"]],
+    ["anthropic", ["off", "low", "medium", "high", "max"]],
+    ["gemini", ["off", "minimal", "low", "medium", "high"]],
   ] as const;
   for (const [kind, levels] of standards) {
     assert.deepEqual(effectiveThinkingLevels(kind, []), levels);
@@ -489,18 +489,19 @@ test("API/中转渠道未声明 exactThinkingLevels 时按协议回退标准思�
     bodies.push(body);
     chatReply(res, "ok");
   });
-  for (const thinking of ["xhigh", null] as const) {
+  for (const thinking of ["xhigh", "off", null] as const) {
     const h = environment(t);
     await configure(h.runtime, api(mock.url, "openai-compatible", [model("chat")]));
     assert.deepEqual(h.runtime.view().channels[0]!.models[0]!.capabilities.exactThinkingLevels, []);
     assert.deepEqual(h.runtime.staffingOptions([{ provider: "loop", model: "chat" }])[0]!.exactThinkingLevels,
-      ["low", "medium", "high", "xhigh"]);
+      ["off", "low", "medium", "high", "xhigh"]);
     const { session, input } = turn(h, selection({ thinking }));
     assert.equal((await session.execute(input)).text, "ok");
   }
-  assert.equal(bodies.length, 2);
+  assert.equal(bodies.length, 3);
   assert.equal(bodies[0]!.reasoning_effort, "xhigh");
-  assert.equal(Object.hasOwn(bodies[1]!, "reasoning_effort"), false);
+  assert.equal(bodies[1]!.reasoning_effort, "none");
+  assert.equal(Object.hasOwn(bodies[2]!, "reasoning_effort"), false);
 
   assert.deepEqual(effectiveThinkingLevels("openai-compatible", ["high"]), ["high"]);
   const explicit = environment(t);
@@ -512,7 +513,8 @@ test("API/中转渠道未声明 exactThinkingLevels 时按协议回退标准思�
   for (const kind of ["antigravity", "codex", "claude-code", "opencode"] as const) {
     assert.deepEqual(effectiveThinkingLevels(kind, []), []);
     const cliChannel = { id: "loop", kind, models: [model("chat", { requiresIsolatedHome: true, nativeExecution: true })] };
-    assert.throws(() => createCatalog([cliChannel]).solve(selection({ thinking: "high" })), /stale_thinking/);
+    const cliCatalog = createCatalog([cliChannel]);
+    for (const thinking of ["off", "high"]) assert.throws(() => cliCatalog.solve(selection({ thinking })), /stale_thinking/);
     const cliEnv = environment(t);
     await configure(cliEnv.runtime, cliChannel);
     assert.deepEqual(cliEnv.runtime.staffingOptions([{ provider: "loop", model: "chat" }])[0]!.exactThinkingLevels, []);

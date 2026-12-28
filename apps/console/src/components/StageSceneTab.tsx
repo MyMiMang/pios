@@ -86,6 +86,7 @@ export function StageSceneTab({
     <StagePanel
       panelId="scene"
       title="现场"
+      titleInTab
       badge={totalPending > 0 ? <span className="orca-side-badge tabular">{totalPending} 待确认</span> : undefined}
       dataAttrs={{ "data-stage-scene-tab": "true" }}
     >

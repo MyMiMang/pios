@@ -1,14 +1,16 @@
 import { requestBody, startDialog } from "./api-request.ts";
 import { readTurn } from "./api-response.ts";
+import { effectiveThinkingLevels } from "./catalog.ts";
 import { receive } from "./transport.ts";
 import { randomUUID } from "node:crypto";
 import type { ChannelKind, ModelPick, VoiceControlModelIssue } from "../../contracts/src/index.ts";
 import { ensure, RuntimeError, text } from "./guard.ts";
-import type { AdapterIO, Perform } from "./protocol.ts";
+import type { AdapterIO, ModelImage, Perform, PriorDialogTurn } from "./protocol.ts";
 import { hash, type createAccounts, type RuntimeFiles } from "./settings.ts";
 
 export type ModelTextBudget = Readonly<{ firstMs: number; idleMs: number; totalMs: number; maxBytes: number }>;
-export type ModelTextImage = Readonly<{ mediaType: string; base64: string }>;
+export type ModelTextImage = ModelImage;
+type ModelTextOptions = Readonly<{ priorTurns?: readonly PriorDialogTurn[]; cacheKey?: string }>;
 const unavailable = () => new RuntimeError("route_unavailable", "unavailable");
 const apiKinds = new Set<ChannelKind>(["openai", "openai-responses", "openai-compatible", "anthropic", "gemini"]);
 type VoiceKind = "fast" | "slow";
@@ -24,7 +26,7 @@ export function resolveVoiceThinkingLevel(capabilities: Readonly<{ exactThinking
   const levels = capabilities.exactThinkingLevels;
   if (preferred && levels.includes(preferred)) return preferred;
   if (kind === "fast") return firstLevel(levels, ["off", "minimal", "none", "low"]);
-  return firstLevel(levels, ["medium", "low", "high"]);
+  return firstLevel(levels, ["low", "medium", "high"]);
 }
 
 export function streamModelText(accounts: ReturnType<typeof createAccounts>, files: RuntimeFiles, instanceId: string,
@@ -40,7 +42,8 @@ export function streamModelText(accounts: ReturnType<typeof createAccounts>, fil
       if (!capability.supportsAbort) return { issue: "no_abort" };
       if (!capability.supportsStreaming) return { issue: "no_streaming" };
       const fixed = Object.entries(model.family?.variants ?? {}).find(([, id]) => id === selection.model)?.[0];
-      const thinking = fixed ?? resolveVoiceThinkingLevel(capability, kind, selection.thinking);
+      const levels = channel ? effectiveThinkingLevels(channel.kind, capability.exactThinkingLevels) : capability.exactThinkingLevels;
+      const thinking = fixed ?? resolveVoiceThinkingLevel({ exactThinkingLevels: levels }, kind, selection.thinking);
       const account = accounts.acquire({ ...selection, thinking, fast: kind === "fast" && selection.fast && capability.supportsFast });
       return { account };
     } catch (error) {
@@ -61,11 +64,17 @@ export function streamModelText(accounts: ReturnType<typeof createAccounts>, fil
     finally { result.account.release(); }
   }
   const run = async (pick: ModelPick, kind: VoiceKind, system: string, prompt: string, parent: AbortSignal,
-    budget: ModelTextBudget, onDelta: (chunk: string) => void, images: readonly ModelTextImage[] = []) => {
+    budget: ModelTextBudget, onDelta: (chunk: string) => void, images: readonly ModelTextImage[] = [], options?: ModelTextOptions) => {
     parent.throwIfAborted();
-    ensure(images.length <= 4 && images.every(image => /^image\/(png|jpeg|webp|gif)$/u.test(image.mediaType) &&
-      image.base64.length <= Math.ceil(4_194_304 / 3) * 4 && /^[A-Za-z0-9+/]+=*$/u.test(image.base64)), "invalid_images");
-    const account = acquire(pick, kind, images.length > 0);
+    const priorTurns = options?.priorTurns;
+    const allImages = [...(priorTurns ?? []).flatMap(turn => turn.images ?? []), ...images];
+    ensure(images.length <= 4 && allImages.length <= 6 &&
+      (priorTurns ?? []).every(turn => turn.role === "user" || !turn.images?.length) && allImages.every(image =>
+        /^image\/(png|jpeg|webp|gif)$/u.test(image.mediaType) && typeof image.base64 === "string" &&
+        image.base64.length <= Math.ceil(4_194_304 / 3) * 4 && /^[A-Za-z0-9+/]+={0,2}$/u.test(image.base64) &&
+        (image.base64.endsWith("=") ? image.base64.length % 4 === 0 : image.base64.length % 4 !== 1) &&
+        Buffer.byteLength(image.base64, "base64") <= 4_194_304), "invalid_images");
+    const account = acquire(pick, kind, allImages.length > 0);
     try {
       const attempt = files.attempt(hash([instanceId, "model-text-stream", randomUUID()]));
       const stop = new AbortController(), timeout = () => stop.abort(new RuntimeError("model_text_deadline", "unavailable"));
@@ -74,9 +83,18 @@ export function streamModelText(accounts: ReturnType<typeof createAccounts>, fil
       const total = setTimeout(timeout, budget.totalMs);
       const check = () => { signal.throwIfAborted(); account.assertCurrent(); };
       try {
+        const transport = account.channel.kind;
+        // One-shot CLIs have no dialog replay field on their wire. Keep their tool-denied invocation,
+        // carrying the bounded transcript and its ordered images in that one user message instead.
+        const cliReplay = !apiKinds.has(transport) && priorTurns?.length ?
+          `历史按时间顺序排列，图片依各条 imageCount 与 currentImageCount 顺序对应；只响应 currentPrompt。\n${JSON.stringify({
+            priorTurns: priorTurns.map(turn => ({ role: turn.role, text: turn.text, imageCount: turn.images?.length ?? 0 })),
+            currentPrompt: prompt, currentImageCount: images.length,
+          })}` : null;
         const io: AdapterIO = {
-          account, files, attempt, tools: [], images, timeoutMs: budget.totalMs,
-          system: text(system), prompt: text(prompt), assertLive: check, terminal: () => false, toolWaitMs: () => 0,
+          account, files, attempt, tools: [], images: cliReplay ? allImages : images, timeoutMs: budget.totalMs,
+          ...(priorTurns === undefined ? {} : { priorTurns }),
+          system: text(system), prompt: text(cliReplay ?? prompt), assertLive: check, terminal: () => false, toolWaitMs: () => 0,
           disconnect() {}, dispatched: check, observed: check,
           async tool() { throw new RuntimeError("tool_denied", "denied"); },
           delta(chunk) {
@@ -88,13 +106,13 @@ export function streamModelText(accounts: ReturnType<typeof createAccounts>, fil
             onDelta(chunk);
           },
         };
-        const transport = account.channel.kind;
-        const ctx = { modelRoute: { sent: account.sent, transport }, oneShot: true, workspaceRoot: attempt.cwd, abortSignal: signal };
+        const ctx = { modelRoute: { sent: account.sent, transport }, oneShot: true, workspaceRoot: attempt.cwd, abortSignal: signal,
+          ...(options?.cacheKey ? { threadKey: options.cacheKey, ephemeral: false } : {}) };
         const perform = fixturePerform ?? (apiKinds.has(transport) ? undefined : implementations?.[transport]);
         if (perform) await perform(ctx, signal, io);
         else {
           ensure(apiKinds.has(transport), "unsupported_transport", "unavailable");
-          const { url, headers, body } = requestBody(ctx, io, startDialog(io));
+          const { url, headers, body } = requestBody(ctx, io, startDialog(io, priorTurns !== undefined));
           const reader = readTurn(io, 0);
           for await (const frame of receive(url, account.proxy, headers, body, signal, budget.totalMs)) {
             check(); reader.push(frame.event, frame.data);

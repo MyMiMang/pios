@@ -21,7 +21,7 @@ export type ToolDefinition = Readonly<{ name: string; description: string; input
 export type ModelImage = Readonly<{ mediaType: string; base64: string }>;
 export type ToolReply = Readonly<{ value: unknown; terminal?: boolean; images?: readonly ModelImage[] }>;
 export type ToolDialogResult = Readonly<{ text: string; images?: readonly ModelImage[] }>;
-export type PriorDialogTurn = Readonly<{ role: "user" | "assistant"; text: string }>;
+export type PriorDialogTurn = Readonly<{ role: "user" | "assistant"; text: string; images?: readonly ModelImage[] }>;
 export type DialogPromptLayout = Readonly<{
   priorTurns?: readonly PriorDialogTurn[];
   contextBaseline?: string;

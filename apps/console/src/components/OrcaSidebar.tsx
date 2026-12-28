@@ -16,8 +16,10 @@ import {
 } from "../api/workbench-tabs.ts";
 import type { PiSessionActions } from "../state/usePiSessionActions.ts";
 import { SidebarTopicList } from "./ChatTopicPicker.tsx";
+import { IconSwapSlot } from "./ActionIconButton.tsx";
 import {
-  BrainIcon, ClockIcon, FilesIcon, GrowthIcon, InboxIcon, MoonIcon, SearchIcon, SettingsIcon, SunIcon,
+  BrainIcon, ClockIcon, FilesIcon, GrowthIcon, InboxIcon, MoonIcon, RefreshIcon, SearchIcon,
+  SettingsIcon, SunIcon,
 } from "./Icons.tsx";
 import { OrcaSidebarDepartments } from "./OrcaSidebarDepartments.tsx";
 import { computeSidebarSearchHits, OrcaSidebarSearchResults } from "./OrcaSidebarSearchResults.tsx";
@@ -521,12 +523,17 @@ export function OrcaSidebar({
           <button
             type="button"
             id="btn-theme-toggle"
-            className="orca-foot-btn"
-            aria-label="切换浅色或深色外观"
+            className="orca-icon-btn"
+            aria-label={resolvedTheme === "dark" ? "切换到浅色外观" : "切换到深色外观"}
+            title={resolvedTheme === "dark" ? "切换到浅色外观" : "切换到深色外观"}
             onClick={onToggleTheme}
           >
-            {resolvedTheme === "dark" ? <SunIcon /> : <MoonIcon />}
-            <span>{resolvedTheme === "dark" ? "浅色" : "深色"}</span>
+            <IconSwapSlot
+              icon={<SunIcon />}
+              activeIcon={<MoonIcon />}
+              active={resolvedTheme === "light"}
+              spin
+            />
           </button>
         </div>
 
@@ -548,7 +555,7 @@ export function OrcaSidebar({
             disabled={quotaRefreshing}
             onClick={onRefreshQuota}
           >
-            <span className="orca-quota-refresh-icon" aria-hidden="true">↻</span>
+            <span className="orca-quota-refresh-icon" aria-hidden="true"><RefreshIcon /></span>
           </button>
         </div>
       </footer>

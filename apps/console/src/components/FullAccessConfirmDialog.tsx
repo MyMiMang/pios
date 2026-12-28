@@ -2,6 +2,8 @@ import { useId, useLayoutEffect, useRef, type RefObject } from "react";
 import type { FullAccessState } from "@pios/contracts";
 import { ASK_TEXT, COVER_TEXT, GUARD_TEXT } from "../api/permissions-format.ts";
 import type { PermissionsActions } from "../state/usePermissionsActions.ts";
+import { closeDialogSmoothly, isDialogClosing, openDialogSmoothly } from "../utils/motion-exit.ts";
+import { CloseIcon } from "./Icons.tsx";
 
 interface FullAccessConfirmDialogProps {
   readonly open: boolean;
@@ -45,22 +47,40 @@ export function FullAccessConfirmDialog({ open, state, actions, onClose }: FullA
   useLayoutEffect(() => {
     const dlg = ref.current;
     if (!dlg) return;
-    if (open && !dlg.open) {
-      if (cancel.current) cancel.current.autofocus = true;
-      dlg.showModal();
+    if (open) {
+      if (!dlg.open && cancel.current) cancel.current.autofocus = true;
+      openDialogSmoothly(dlg);
+    } else if (dlg.open) {
+      void closeDialogSmoothly(dlg);
     }
-    if (!open && dlg.open) dlg.close();
   }, [open]);
+
+  const requestDismiss = () => {
+    if (ref.current?.open) void closeDialogSmoothly(ref.current);
+    else onClose();
+  };
 
   return (
     <dialog
       ref={ref} id="dlg-full-access" className="dlg-wide" aria-labelledby={title} aria-describedby={summary}
-      onCancel={onClose}
-      onClose={event => { if (!event.currentTarget.open) onClose(); }}
+      onCancel={event => {
+        event.preventDefault();
+        requestDismiss();
+      }}
+      onClose={event => {
+        event.currentTarget.removeAttribute("data-closing");
+        event.currentTarget.inert = false;
+        if (!event.currentTarget.open) onClose();
+      }}
     >
       <div className="dlg-head">
         <h1 id={title}>要打开「完全权限」吗？</h1>
-        <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>关闭</button>
+        <button
+          type="button" className="pios-icon-close" aria-label="关闭" title="关闭"
+          onClick={requestDismiss}
+        >
+          <CloseIcon />
+        </button>
       </div>
       <div className="dlg-body scroller" tabIndex={0} role="region" aria-label="权限范围与限制">
         <div id={summary} className="notice-box warn">
@@ -94,14 +114,18 @@ export function FullAccessConfirmDialog({ open, state, actions, onClose }: FullA
       {open && <PermissionFeedback actions={actions} focusTarget={cancel} />}
       {open && busy && <div className="fa-progress" role="status">正在打开，关闭窗口不会取消这次操作。</div>}
       <div className="dlg-foot">
-        <button ref={cancel} type="button" className="btn" id="btn-full-access-cancel" onClick={onClose}>
+        <button ref={cancel} type="button" className="btn" id="btn-full-access-cancel" onClick={requestDismiss}>
           {busy || unconfirmed ? "关闭窗口" : "先不打开"}
         </button>
         <button
           type="button" className="btn btn-primary" id="btn-full-access-confirm"
           disabled={!open}
           aria-disabled={busy || unconfirmed}
-          onClick={() => { if (open && ref.current?.open && !busy && !unconfirmed) void setFull(true); }}
+          onClick={() => {
+            if (open && ref.current?.open && !isDialogClosing(ref.current) && !busy && !unconfirmed) {
+              void setFull(true);
+            }
+          }}
         >
           {busy ? "正在打开…" : "我清楚了，打开"}
         </button>

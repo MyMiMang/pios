@@ -1,9 +1,10 @@
+import { useState } from "react";
 import type { VoiceModePhase, VoiceModeSend } from "@pios/contracts";
 import {
   describeContinuousPhaseHeading, describeVoiceModeSendPolicy, VOICE_VAD_CONFIG,
 } from "../api/voice-control.ts";
 import type { ContinuousVoiceState } from "../state/voice-mode-engine-types.ts";
-import { StopIcon } from "./Icons.tsx";
+import { CloseIcon, HelpCircleIcon, StopIcon } from "./Icons.tsx";
 
 export interface ContinuousVoiceBarProps {
   readonly state: ContinuousVoiceState;
@@ -57,35 +58,24 @@ function resolveToneClass(phase: VoiceModePhase): string {
 
 function resolveDetailText(state: ContinuousVoiceState): string | null {
   switch (state.phase) {
-    case "arming":
-      return "正在打开麦克风并建立本地连接，请稍候。";
     case "listening":
       if (state.notice) return state.notice;
-      if (state.backgrounded) {
-        return "已切到后台持续收音，按 Esc 或点悬浮条可秒停。";
-      }
-      return state.stt === "local_streaming"
-        ? "本机离线连续收音中，说完稍停自动识别；随时可说「停」或按 Esc 退出。"
-        : "连续收音中，说完稍停自动识别；随时可说「停」或按 Esc 退出。";
-    case "recognizing":
-      return "正在把刚才说的话转成文字。";
-    case "preview":
-      return null;
-    case "thinking":
-      return "已发给派司处理，本句完成后会自动继续听下一句。";
+      if (state.backgrounded) return "已切到后台持续收音，按 Esc 或点悬浮条可秒停。";
+      return state.stt === "local_streaming" ? "本机离线" : null;
     case "awaiting_approval":
-      return "请在上方审批卡片中亲自确认或拒绝，口头「确认」不会代为批准。";
-    case "acting":
-      return "受外置安全护栏实时保护，遇锁屏、密码框或你动键鼠会立即让权。";
-    case "speaking":
-      return "正在朗读本句回复，朗读完后自动继续听下一句。";
-    case "stopping":
-      return "正在释放麦克风并通知派司安全停下…";
+      return "请在上方确认；口头「确认」不会代为批准。";
     case "error":
-      return state.micError?.detail || state.reasonSummary || "连续语音操控已安全停止，麦克风已释放。";
-    case "ended":
+      return state.micError?.detail || state.reasonSummary || "已安全停止。";
+    default:
       return null;
   }
+}
+
+function resolveHelpText(state: ContinuousVoiceState): string {
+  if (state.stt === "local_streaming") {
+    return "本机离线连续收音（不上传云端），说完稍停自动识别；随时可说「停」或按 Esc 退出。高危操作仍强制人工确认。";
+  }
+  return "连续收音中，说完稍停自动识别；随时可说「停」或按 Esc 退出。常规操作连贯执行，高危操作仍强制人工确认。";
 }
 
 function resolveLiveText(state: ContinuousVoiceState, sendPolicy: VoiceModeSend): string {
@@ -122,6 +112,7 @@ export function ContinuousVoiceControlBar({
   onOpenVoiceSettings,
   onOpenPermissionsSettings,
 }: ContinuousVoiceBarProps) {
+  const [helpOpen, setHelpOpen] = useState(false);
   if (state.phase === "ended") return null;
 
   const heading = state.phase === "error" && state.micError?.title
@@ -244,11 +235,35 @@ export function ContinuousVoiceControlBar({
                   {state.reason === "route_unavailable" ? "去配置操控模型" : "去设置语音"}
                 </button>
               )}
-              <button type="button" className="btn btn-sm btn-soft" onClick={onDismiss}>关闭</button>
+              <button
+                type="button"
+                className="pios-icon-close"
+                aria-label="关闭"
+                title="关闭"
+                onClick={onDismiss}
+              >
+                <CloseIcon />
+              </button>
             </>
+          )}
+          {state.active && state.phase !== "stopping" && (
+            <button
+              type="button"
+              className="vc-icon-btn"
+              aria-label="语音操控安全说明"
+              aria-expanded={helpOpen}
+              title="查看说明"
+              onClick={() => setHelpOpen(v => !v)}
+            >
+              <HelpCircleIcon />
+            </button>
           )}
         </div>
       </div>
+
+      {helpOpen && state.active && (
+        <div className="vc-help-tip" role="note">{resolveHelpText(state)}</div>
+      )}
 
       {showPartial && (
         <div className="vc-partial-text" data-voice-partial-text="true">{state.partialText}</div>

@@ -9,6 +9,7 @@ import {
   type StageCard,
 } from "@pios/contracts";
 import type { ContextMenuPoint } from "../api/context-menu.ts";
+import { useSlidingIndicator } from "../hooks/useSlidingIndicator.ts";
 import { FilesIcon, SearchIcon } from "./Icons.tsx";
 import {
   STAGE_CARD_KIND_LABEL,
@@ -59,6 +60,7 @@ export function StageFilesList({
   const [query, setQuery] = useState("");
   const [dragOver, setDragOver] = useState(false);
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
+  const segHostRef = useRef<HTMLDivElement | null>(null);
 
   const worktreeCount = worktrees?.worktrees.length ?? 0;
   const hasViews = stageCards.length > 0;
@@ -67,6 +69,11 @@ export function StageFilesList({
     || (filter === "worktrees" && !hasWorktrees)
     ? "all"
     : filter;
+  const segInd = useSlidingIndicator(segHostRef, {
+    activeSelector: '.stage-files-seg-btn[aria-selected="true"]',
+    activeKey: `${effectiveFilter}:${hasViews ? 1 : 0}:${hasWorktrees ? 1 : 0}`,
+    radius: "var(--r-xs)",
+  });
 
   const q = query.trim().toLowerCase();
   const filteredCards = q
@@ -142,7 +149,20 @@ export function StageFilesList({
 
   const toolbar = (
     <>
-      <div className="stage-files-seg" role="tablist" aria-label="文件分类筛选" data-stage-files-filter="true">
+      <div
+        ref={segHostRef}
+        className="stage-files-seg pios-slide-host"
+        role="tablist"
+        aria-label="文件分类筛选"
+        data-stage-files-filter="true"
+        data-sliding-ready={segInd.ready ? "true" : undefined}
+      >
+        <span
+          ref={segInd.indicatorRef}
+          className="pios-seg-indicator"
+          data-ready={segInd.ready ? "true" : "false"}
+          aria-hidden="true"
+        />
         {segments.map(seg => (
           <button
             key={seg.id}
@@ -209,6 +229,7 @@ export function StageFilesList({
     <StagePanel
       panelId="files"
       title="文件"
+      titleInTab
       badge={totalCount > 0 ? <span className="orca-side-badge is-muted tabular">{totalCount}</span> : undefined}
       actions={actions}
       toolbar={toolbar}

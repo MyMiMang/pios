@@ -1,0 +1,271 @@
+/* Icon-First Composer Toolbar, Security-Asymmetric Permission Button & Accessible Tooltips */
+
+.composer-icon-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-inline-size: 28px;
+  min-block-size: 28px;
+  height: 28px;
+  padding: 0 6px;
+  border-radius: var(--r-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition:
+    background-color var(--dur-fast) var(--ease-snappy),
+    border-color var(--dur-fast) var(--ease-snappy),
+    color var(--dur-fast) var(--ease-snappy),
+    transform var(--dur-instant) var(--ease-snappy);
+}
+
+.composer-icon-btn:hover:not(:disabled),
+.composer-icon-btn[aria-expanded="true"] {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.composer-icon-btn.is-active {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+
+.composer-icon-btn svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .composer-icon-btn:active:not(:disabled) {
+    transform: scale(0.95);
+  }
+}
+
+.composer-icon-badge {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: var(--r-pill);
+  background: var(--accent);
+  color: #111113;
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 14px;
+  text-align: center;
+  pointer-events: none;
+}
+
+/* Security-Asymmetric Permission Button: Standard = quiet icon, Full Access = amber shield + 2-char alert */
+.composer-perm-wrap {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.composer-perm-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-inline-size: 32px;
+  min-block-size: 28px;
+  height: 28px;
+  padding: 0 6px;
+  border-radius: var(--r-sm);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+
+.composer-perm-btn:hover:not(:disabled),
+.composer-perm-btn[aria-expanded="true"] {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.composer-perm-btn.is-full {
+  padding: 0 8px 0 7px;
+  gap: 4px;
+  color: var(--warn);
+  background: var(--warn-soft);
+  border-color: var(--warn-border);
+}
+
+.composer-perm-btn.is-full:hover:not(:disabled) {
+  background: var(--warn-soft);
+  border-color: var(--warn);
+  color: var(--warn);
+}
+
+.composer-perm-btn svg:first-child {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.composer-perm-caret {
+  width: 11px;
+  height: 11px;
+  opacity: 0.72;
+}
+
+.composer-perm-dot {
+  display: none;
+  width: 5px;
+  height: 5px;
+  border-radius: var(--r-pill);
+  background: var(--warn);
+  flex-shrink: 0;
+}
+
+/* Compact Voice Trigger Group */
+.vc-trigger-wrap.is-compact {
+  display: inline-flex;
+  align-items: center;
+  gap: 0;
+  border-radius: var(--r-sm);
+  flex-shrink: 0;
+}
+
+.vc-icon-trigger {
+  min-inline-size: 28px;
+  min-block-size: 28px;
+  height: 28px;
+  padding: 0 6px;
+  border-radius: var(--r-sm) 0 0 var(--r-sm);
+}
+
+.vc-icon-trigger.is-solo {
+  border-radius: var(--r-sm);
+}
+
+.vc-icon-trigger.is-voice-active {
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-color: var(--danger-border);
+}
+
+.vc-cont-dot {
+  position: absolute;
+  bottom: 4px;
+  right: 4px;
+  width: 4.5px;
+  height: 4.5px;
+  border-radius: var(--r-pill);
+  background: var(--accent);
+  pointer-events: none;
+}
+
+.vc-trigger-wrap.is-compact .vc-trigger-caret {
+  width: 18px;
+  height: 28px;
+  margin-left: 0;
+  border-radius: 0 var(--r-sm) var(--r-sm) 0;
+}
+
+/* TopBar Inspector Corner Alert Dot */
+.orca-icon-btn {
+  position: relative;
+}
+
+.orca-icon-corner-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--r-pill);
+  background: var(--warn);
+  box-shadow: 0 0 0 1.5px var(--bg-rail);
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .orca-icon-corner-dot.is-pulse {
+    animation: pios-motion-pulse var(--dur-ambient) var(--ease-apple) infinite;
+  }
+}
+
+/* Single-Row Icon-First Composer Responsive Rules (Never Hide Icons!) */
+.orca-main-pane .composer-foot {
+  flex-wrap: nowrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.orca-main-pane .composer-left {
+  flex-wrap: nowrap;
+  gap: 3px;
+  min-width: 0;
+  flex: 0 0 auto;
+}
+
+.orca-main-pane .composer-right-actions {
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+  gap: 5px;
+  min-width: 36px;
+  flex: 1 1 0%;
+}
+
+.orca-main-pane .mp-trigger-wrap {
+  min-width: 0;
+  flex: 0 1 auto;
+  max-width: 100%;
+}
+
+.orca-main-pane .mp-trigger {
+  min-width: 0;
+  max-width: min(210px, 100%);
+  overflow: hidden;
+  height: 28px;
+  padding: 0 7px;
+  gap: 4px;
+}
+
+.orca-main-pane .mp-trigger-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@container (max-width: 620px) {
+  .orca-main-pane .composer-shell { padding: 8px 14px 12px; }
+  .orca-main-pane .mp-trigger { max-width: min(176px, 100%); font-size: 11.5px; }
+  .orca-main-pane .mp-trigger-effort { display: none; }
+}
+
+@container (max-width: 420px) {
+  .orca-main-pane .composer-shell { padding: 8px 12px 10px; }
+  .orca-main-pane .composer-foot { gap: 4px; }
+  .orca-main-pane .composer-perm-btn.is-full { padding: 0 6px; gap: 3px; }
+  .orca-main-pane .composer-perm-btn.is-full .composer-perm-label { display: none; }
+  .orca-main-pane .composer-perm-btn.is-full .composer-perm-dot { display: inline-block; }
+  .orca-main-pane .mp-trigger { max-width: min(132px, 100%); gap: 3px; }
+}
+
+@container (max-width: 340px) {
+  .orca-main-pane .composer-foot { flex-wrap: wrap; row-gap: 6px; }
+  .orca-main-pane .composer-right-actions { flex: 1 0 auto; }
+}
+
+@media (hover: none) {
+  .composer-icon-btn,
+  .composer-perm-btn,
+  .vc-icon-trigger {
+    min-inline-size: 32px;
+    min-block-size: 32px;
+  }
+}

@@ -22,19 +22,24 @@ export function userDialogMessage(kind: AdapterIO["account"]["channel"]["kind"],
   })] };
 }
 
-export function startDialog(io: RequestIO) {
+export function startDialog(io: RequestIO, preserveUserShape = false) {
   const { prompt, system, images } = io;
   const kind = io.account.channel.kind;
   const dialog: Obj[] = [];
   if (kind === "openai" || kind === "openai-compatible") dialog.push({ role: "system", content: system });
-  for (const prior of io.priorTurns ?? []) dialog.push(textMessage(kind, prior.role, prior.text));
+  // A cached voice turn must replay in the same shape it had as the latest user message.
+  for (const prior of io.priorTurns ?? []) dialog.push(prior.role === "user" && (preserveUserShape || prior.images?.length)
+    ? userDialogMessage(kind, prior.text, prior.images ?? []) : textMessage(kind, prior.role, prior.text));
   dialog.push(userDialogMessage(kind, prompt, images));
   return dialog;
 }
 
 function promptCacheKey(ctx: ModelContext, io: RequestIO, model: string): string | undefined {
+  if (ctx.ephemeral) return undefined;
+  if (!ctx.companyId || !ctx.roleId) return ctx.threadKey
+    ? sha256Hex(JSON.stringify(["voice", ctx.threadKey, io.account.channel.id, model])) : undefined;
   const session = ctx.threadKey ?? ctx.missionId ?? ctx.execSessionId;
-  if (!ctx.companyId || !ctx.roleId || !session || ctx.ephemeral) return undefined;
+  if (!session) return undefined;
   return "pios-" + sha256Hex(JSON.stringify([ctx.companyId, ctx.roleId, session, io.account.channel.id, model])).slice(0, 48);
 }
 
@@ -49,6 +54,24 @@ function standardOpenAiChat(kind: string, endpoint: string): boolean {
   // Unspecified third-party compatibility does not imply support for stream_options.
   try { return new URL(endpoint).origin === "https://api.openai.com"; }
   catch { return false; }
+}
+
+const isThinkingOff = (thinking: string | null) => thinking === "off" || thinking === "none";
+
+function chatThinkingFields(kind: string, endpoint: string, model: string, thinking: string | null): Obj {
+  if (!thinking) return {};
+  const off = isThinkingOff(thinking);
+  if (standardOpenAiChat(kind, endpoint)) return { reasoning_effort: off ? "none" : thinking };
+  let hostname = "";
+  try { hostname = new URL(endpoint).hostname.toLowerCase(); } catch { /* An invalid endpoint is not a known vendor. */ }
+  if (!off) return { reasoning_effort: thinking,
+    ...(kind === "openai-compatible" && hostname === "api.deepseek.com" ? { thinking: { type: "enabled" } } : {}) };
+  const baseModel = model.toLowerCase().split("/").at(-1) ?? "";
+  if (/(?:^|\.)(?:deepseek\.com|bigmodel\.cn|z\.ai|volces\.com|moonshot\.(?:cn|ai))$/i.test(hostname) ||
+      /^(?:deepseek|glm|doubao|kimi)(?:[-_.]|$)/i.test(baseModel)) return { thinking: { type: "disabled" } };
+  if (/(?:^|\.)dashscope(?:-intl)?\.aliyuncs\.com$/i.test(hostname) ||
+      /^(?:qwen|qwq)(?:[-_.]|$)/i.test(baseModel)) return { enable_thinking: false };
+  return { reasoning_effort: "none" };
 }
 
 function anthropicMessages(dialog: readonly Obj[]): Obj[] {
@@ -86,6 +109,7 @@ export function requestBody(ctx: ModelContext, io: RequestIO, dialog: readonly O
   const headers: Record<string, string> = {};
   const tools = canonicalToolParameters(io.tools);
   const priority = fast ? { service_tier: "priority" } : {};
+  const off = isThinkingOff(thinking);
   ensure(channel.endpoint, "missing_endpoint");
   let url = channel.endpoint;
   let body: Obj;
@@ -97,14 +121,15 @@ export function requestBody(ctx: ModelContext, io: RequestIO, dialog: readonly O
       ...anthropicTools[anthropicTools.length - 1]!, cache_control: { type: "ephemeral" },
     };
     body = { model, system: [{ type: "text", text: io.system, cache_control: { type: "ephemeral" } }],
-      stream, max_tokens: thinking ? 32_768 : 16_384, messages: anthropicMessages(dialog),
-      ...(thinking ? { thinking: { type: "adaptive" }, output_config: { effort: thinking } } : {}),
+      stream, max_tokens: thinking && !off ? 32_768 : 16_384, messages: anthropicMessages(dialog),
+      ...(off ? { thinking: { type: "disabled" } }
+        : thinking ? { thinking: { type: "adaptive" }, output_config: { effort: thinking } } : {}),
       ...(anthropicTools.length ? { tools: anthropicTools } : {}) };
   } else if (kind === "gemini") {
     headers["x-goog-api-key"] = entry.secret!;
     url = url.replace("{model}", encodeURIComponent(model)) + (stream ? "?alt=sse" : "");
     body = { systemInstruction: { parts: [{ text: io.system }] }, contents: dialog,
-      ...(thinking ? { generationConfig: { thinkingConfig: { thinkingLevel: thinking.toUpperCase() } } } : {}),
+      ...(thinking ? { generationConfig: { thinkingConfig: off ? { thinkingBudget: 0 } : { thinkingLevel: thinking.toUpperCase() } } } : {}),
       ...(tools.length ? { tools: [{ functionDeclarations: tools.map(t => ({
         name: t.name, description: t.description, parametersJsonSchema: t.parameters,
       })) }] } : {}) };
@@ -115,13 +140,14 @@ export function requestBody(ctx: ModelContext, io: RequestIO, dialog: readonly O
     body = kind === "openai-responses" ? {
       model, instructions: io.system, store: false, input: dialog, stream, ...priority,
       ...(cacheKey ? { prompt_cache_key: cacheKey } : {}),
-      ...(thinking ? { reasoning: { effort: thinking === "off" ? "none" : thinking }, ...(thinking === "off" ? {} : { include: ["reasoning.encrypted_content"] }) } : {}),
+      ...(off ? { reasoning: { effort: "none" } }
+        : thinking ? { reasoning: { effort: thinking }, include: ["reasoning.encrypted_content"] } : {}),
       ...(tools.length ? { tools: tools.map(t => ({ type: "function", ...t })) } : {}),
     } : {
       model, messages: dialog, stream, ...priority,
       ...(cacheKey ? { prompt_cache_key: cacheKey } : {}),
       ...(stream && standardChat ? { stream_options: { include_usage: true } } : {}),
-      ...(thinking ? { reasoning_effort: thinking === "off" ? "none" : thinking } : {}),
+      ...chatThinkingFields(kind, channel.endpoint, model, thinking),
       ...(tools.length ? { tools: tools.map(t => ({ type: "function", function: t })) } : {}),
     };
   }

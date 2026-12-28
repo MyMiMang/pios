@@ -54,7 +54,7 @@
   font-size: 14px;
   font-weight: 500;
   text-align: left;
-  transition: background 120ms ease, color 120ms ease;
+  transition: background var(--dur-fast) var(--ease-snappy), color var(--dur-fast) var(--ease-snappy);
 }
 .nav-item:hover { background: var(--bg-hover); color: var(--text-primary); }
 .nav-item[aria-current="page"] {
@@ -144,7 +144,7 @@
   font-size: 12.5px;
   font-weight: 600;
   white-space: nowrap;
-  transition: background 120ms ease;
+  transition: background var(--dur-fast) var(--ease-snappy);
 }
 .pending-pill:hover { background: rgba(217, 119, 6, 0.16); }
 
@@ -158,7 +158,7 @@
   color: var(--text-secondary);
   font-size: 12.5px;
   font-weight: 500;
-  transition: background 120ms ease, color 120ms ease;
+  transition: background var(--dur-fast) var(--ease-snappy), color var(--dur-fast) var(--ease-snappy);
 }
 .subtle-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
 .mobile-theme-btn { display: none; }
@@ -194,7 +194,7 @@
   border-radius: var(--r-sm);
   text-align: left;
   width: 100%;
-  transition: background 120ms ease;
+  transition: background var(--dur-fast) var(--ease-snappy);
 }
 .ex-item:hover { background: var(--bg-soft); }
 .ex-item strong { font-size: 13px; font-weight: 600; color: var(--text-primary); }

@@ -562,5 +562,5 @@ test("10. 错误反吞没（a2）与本地流式文案/实时出字同步（a3�
   assert.match(localUnavailHtml, /id="btn-voice-open-settings"/);
   assert.match(localUnavailHtml, /去设置语音/);
   assert.match(localUnavailHtml, /id="btn-voice-retry-mic"/);
-  assert.match(localUnavailHtml, />关闭<\/button>/);
+  assert.match(localUnavailHtml, /aria-label="关闭"/);
 });

@@ -80,7 +80,7 @@
   border-radius: 50%;
   background: var(--accent);
   flex-shrink: 0;
-  animation: pios-soft-pulse 1.5s var(--ease-apple) infinite;
+  animation: pios-motion-pulse var(--dur-ambient) var(--ease-apple) infinite;
 }
 .rw-live-strip.tone-warn .rw-live-dot { background: var(--warn); }
 .rw-live-strip.tone-muted .rw-live-dot { background: var(--text-tertiary); }

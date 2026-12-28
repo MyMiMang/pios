@@ -135,6 +135,12 @@ impl<T> Mirror<T> {
         }
     }
 
+    pub fn matches_live(&mut self, window: &str, command: &Value, now: Instant) -> bool {
+        self.expire(now);
+        let Some(scope) = Scope::read(command) else { return false; };
+        self.active.as_ref().is_some_and(|mode| mode.matches(window, &scope))
+    }
+
     pub fn expire(&mut self, now: Instant) {
         if let Some(mode) = self.active.as_mut() {
             if now >= mode.deadline() {

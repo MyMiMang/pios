@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ModelPick, VoiceModelCandidateDiagnosis } from "@pios/contracts";
 import {
   channelSupportsFast, findCatalogModel, formatThinkingLabel, getThinkingMeta, resolveChannelFilterGroup,
   type ChannelOption,
 } from "../api/catalog.ts";
+import { useSlidingIndicator } from "../hooks/useSlidingIndicator.ts";
 import { SearchIcon } from "./Icons.tsx";
 
 export function sanitizeModelPick(
@@ -84,6 +85,12 @@ export function ModelPickerPopover({
   const [searchText, setSearchText] = useState("");
   const [channelFilter, setChannelFilter] = useState<ChannelFilterId>("all");
   const [draft, setDraft] = useState<ModelPick | null>(current);
+  const filterHostRef = useRef<HTMLDivElement | null>(null);
+  const filterInd = useSlidingIndicator(filterHostRef, {
+    activeSelector: ".mp-fpill.is-active",
+    activeKey: channelFilter,
+    radius: "var(--r-pill)",
+  });
 
   useEffect(() => {
     setDraft(current);
@@ -211,7 +218,19 @@ export function ModelPickerPopover({
           </button>
         </div>
 
-        <div className="mp-filter-pills" role="tablist" aria-label="按渠道筛选模型">
+        <div
+          ref={filterHostRef}
+          className="mp-filter-pills pios-slide-host"
+          role="tablist"
+          aria-label="按渠道筛选模型"
+          data-sliding-ready={filterInd.ready ? "true" : undefined}
+        >
+          <span
+            ref={filterInd.indicatorRef}
+            className="pios-seg-indicator"
+            data-ready={filterInd.ready ? "true" : "false"}
+            aria-hidden="true"
+          />
           {CHANNEL_FILTERS.map(f => (
             <button
               key={f.id}

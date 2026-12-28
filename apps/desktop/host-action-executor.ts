@@ -16,6 +16,7 @@ import { summarizeArgs } from "./chat-tools-format.ts";
 import type { ChatApprovals } from "./chat-approvals.ts";
 import { guardedHostApp, hostErrorGuide, type HostAppGuard } from "./host-app-tools.ts";
 import type { NativeMacHostBackend } from "./host-native-backend.ts";
+import type { HostScreenHistory } from "./host-screen-history.ts";
 import {
   classifyHostRisk, isHardBlockedSensitiveText, type HostRiskAction, type HostRiskDecision,
 } from "./host-risk-policy.ts";
@@ -40,6 +41,7 @@ export type GuardedHostContext = Readonly<{
   expectedGeneration?: string;
   userIntent?: string;
   onOverlay?: GuardedHostOverlay;
+  screenHistory?: HostScreenHistory;
   authorize?: (options?: Readonly<{ forceConfirm?: boolean }>) => Promise<HostApproval | false>;
   begin?: () => void;
 }>;
@@ -218,6 +220,12 @@ export async function executeGuardedHost({ name, args }: GuardedHostCall, ctx: G
     throw new HostGuardrailError("disallowed_tool");
   }
   if (!enabled()) return { value: { ok: false, denied: true, reason: "host_disabled" } };
+  const archive = (save: (history: HostScreenHistory) => void) => {
+    try { if (ctx.screenHistory && enabled()) save(ctx.screenHistory); } catch { /* history cannot change a confirmed outcome */ }
+  };
+  const recordInput = (action: InputAction, app?: string, title?: string) => archive(history => history.recordAction({
+    app, title, op: action.kind, summary: "text" in action ? `${action.kind}(${[...action.text].length}chars)` : inputSummary(action),
+  }));
 
   const pushOverlay = async (req: HostNativeOverlayRequest) => {
     if (!ctx.onOverlay) return;
@@ -365,6 +373,9 @@ export async function executeGuardedHost({ name, args }: GuardedHostCall, ctx: G
             const captured = await nativeBackend.capture(undefined, signal);
             live();
             begin?.();
+            const image = { mediaType: captured.mimeType, base64: captured.imageBase64, width: captured.width, height: captured.height };
+            archive(history => history.recordScreen({ app: captured.frontmostApp, title: captured.frontmostTitle,
+              display: String(captured.displayId), image, captureGeneration: captured.captureGeneration }));
             const safeElements = captured.ax
               .filter(el => !isHardBlockedSensitiveText(el.role, el.title) &&
                 !/secure\s*text/i.test(el.role.normalize("NFKC")))
@@ -385,12 +396,7 @@ export async function executeGuardedHost({ name, args }: GuardedHostCall, ctx: G
                 scale: captured.scale,
                 logicalBounds: captured.logicalBounds,
                 imageSize: { width: captured.width, height: captured.height },
-                image: {
-                  mediaType: captured.mimeType,
-                  base64: captured.imageBase64,
-                  width: captured.width,
-                  height: captured.height,
-                },
+                image,
                 axTruncated: captured.axTruncated,
                 elements: safeElements,
               },
@@ -423,9 +429,11 @@ export async function executeGuardedHost({ name, args }: GuardedHostCall, ctx: G
         const resolved = nativeBackend.resolveApp(parsed.appName);
         const nativeAction: HostNativeAction = { kind, appNameOrBundleId: resolved };
         const overlayText = `${parsed.action === "activate" ? "切换" : "打开"} ${parsed.appName}`;
-        return await dispatchNativeAction(nativeBackend, riskAction, nativeAction, baseline, risk, overlayText, res => ({
-          value: { ok: true, appName: parsed.appName, ...(res.appBundleId ? { appBundleId: res.appBundleId } : {}) },
-        }));
+        return await dispatchNativeAction(nativeBackend, riskAction, nativeAction, baseline, risk, overlayText, res => {
+          if (res.confirmed && !isHardBlockedSensitiveText(baseline.frontmostApp, baseline.frontmostTitle))
+            archive(history => history.recordAction({ app: parsed.appName, op: kind, summary: overlayText }));
+          return { value: { ok: true, appName: parsed.appName, ...(res.appBundleId ? { appBundleId: res.appBundleId } : {}) } };
+        });
       }
 
       if (name === "pi.host.input") {
@@ -445,8 +453,10 @@ export async function executeGuardedHost({ name, args }: GuardedHostCall, ctx: G
         if ("display" in action) await nativeBackend.displays(signal);
         const nativeAction = nativeBackend.toNativeAction(action);
         const risk = classifyWithCapture(action, baseline, stopState, ctx.userIntent);
-        return await dispatchNativeAction(nativeBackend, action, nativeAction, baseline, risk, inputSummary(action),
-          res => ({ value: res }));
+        return await dispatchNativeAction(nativeBackend, action, nativeAction, baseline, risk, inputSummary(action), res => {
+          if (res.confirmed) recordInput(action, baseline.frontmostApp, baseline.frontmostTitle);
+          return { value: res };
+        });
       }
     }
 
@@ -461,8 +471,14 @@ export async function executeGuardedHost({ name, args }: GuardedHostCall, ctx: G
         if (bounded && driver?.inspect().generation !== expectedGeneration) throw new HostGuardrailError("focus_changed");
       };
       check();
-      return await guardedHostApp(args, run, signal, enabled, live, hostGuard, approveForLegacy, begin, check,
+      const reply = await guardedHostApp(args, run, signal, enabled, live, hostGuard, approveForLegacy, begin, check,
         refresh ? (active, lease) => refresh(active, true, lease) : undefined);
+      if ((args.action === "open" || args.action === "activate") && typeof args.appName === "string" &&
+          reply.value && typeof reply.value === "object" && "ok" in reply.value && reply.value.ok === true) {
+        const app = args.appName, op = args.action === "open" ? "open_app" : "activate_app";
+        archive(history => history.recordAction({ app, op, summary: `${op}:${app}` }));
+      }
+      return reply;
     }
 
     const execute = await hostGuard?.guard.prepare(run, signal, live, name === "pi.host.input" ? hostGuard.onFrame : undefined);
@@ -509,11 +525,15 @@ export async function executeGuardedHost({ name, args }: GuardedHostCall, ctx: G
       if (action) {
         const result = await backend.input(action, focus.generation, active, lease);
         if (result?.confirmed !== true) throw new ToolError("unavailable", "input_unconfirmed");
+        recordInput(action, focus.application, focus.title);
         return { value: result };
       }
       const screen = await backend.screen(focus.generation, active, lease);
       live();
       const view = summarizeScreen(driver.inspect(), screen);
+      const image = screen.image;
+      if (image) archive(history => history.recordScreen({ app: focus.application, title: focus.title,
+        display: screen.display, image: { mediaType: image.mimeType, base64: image.base64 }, captureGeneration: screen.captureGeneration }));
       if (source === "agent") return { value: view };
       return {
         value: {

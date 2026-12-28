@@ -73,7 +73,7 @@ const acpProgram = String.raw`
   }
 `;
 
-test("8 款原始元数据：7 款可用视觉，无 off 降级 low/medium；仅指定中转站模型不可看图", async t => {
+test("8 款原始元数据：7 款可用视觉，无 off 降级 low；仅指定中转站模型不可看图", async t => {
   assert.equal(process.env.PIOS_OFFLINE, "1");
   const seen: Record<string, unknown>[] = [];
   const loop = await server(t, async (body, res) => {
@@ -96,15 +96,15 @@ test("8 款原始元数据：7 款可用视觉，无 off 降级 low/medium；仅
     effectiveFastThinking, effectiveSlowThinking, issue }) => [provider, model, supportsImageInput, ready, canUseAsVoiceFast,
     canUseAsVoiceSlow, effectiveFastThinking, effectiveSlowThinking, issue]), refs.map((ref, i) => i === 0
     ? [ref.provider, ref.model, false, false, false, false, null, null, "no_image_input"]
-    : [ref.provider, ref.model, true, true, true, true, "low", "medium", null]));
+    : [ref.provider, ref.model, true, true, true, true, "low", "low", null]));
   const legacy = resolveVoiceControlCandidate(runtime, front, deepseek, refs, {});
   assert.equal(legacy.status.source, "override");
-  assert.deepEqual(legacy.models, { fast: selection({ ...deepseek, thinking: "low" }), slow: selection({ ...deepseek, thinking: "medium" }) });
+  assert.deepEqual(legacy.models, { fast: selection({ ...deepseek, thinking: "low" }), slow: selection({ ...deepseek, thinking: "low" }) });
   const configured = resolveVoiceControlCandidate(runtime, front, deepseek, refs, {
     voiceFast: selection({ ...refs[4], thinking: "high", fast: true }), voiceSlow: selection({ ...refs[1], thinking: "off" }),
   });
   assert.equal(configured.status.source, "chat_routes");
-  assert.deepEqual(configured.models, { fast: selection({ ...refs[4], thinking: "high" }), slow: selection({ ...refs[1], thinking: "medium" }) });
+  assert.deepEqual(configured.models, { fast: selection({ ...refs[4], thinking: "high" }), slow: selection({ ...refs[1], thinking: "low" }) });
   for (const [i, ref] of refs.entries()) {
     if (i === 0) {
       await assert.rejects(runtime.streamModelText(selection(ref), "fast", "vision", "看图", signal(), budget, () => {}, [image]),
@@ -113,7 +113,7 @@ test("8 款原始元数据：7 款可用视觉，无 off 降级 low/medium；仅
     }
     for (const kind of ["fast", "slow"] as const) {
       const deltas: string[] = [];
-      const effort = kind === "fast" ? "low" : "medium";
+      const effort = "low";
       const text = await runtime.streamModelText(selection(ref), kind, "vision", "看图", signal(), budget, c => deltas.push(c), [image]);
       assert.equal(deltas.join(""), text);
       if (ref.provider === "antigravity") assert.equal(text, `${ref.model}-${effort}`);
@@ -131,9 +131,9 @@ test("8 款原始元数据：7 款可用视觉，无 off 降级 low/medium；仅
     }
   }
   assert.equal(seen.length, 8);
-  const omitted = selection({ provider: deepseek.provider, model: "omit-effort" });
-  assert.equal(await runtime.streamModelText(omitted, "fast", "vision", "看图", signal(), budget, () => {}, [image]), "看图回执");
-  assert.equal(seen.at(-1)?.reasoning_effort, undefined);
+  const defaultPick = selection({ provider: deepseek.provider, model: "omit-effort" });
+  assert.equal(await runtime.streamModelText(defaultPick, "fast", "vision", "看图", signal(), budget, () => {}, [image]), "看图回执");
+  assert.equal(seen.at(-1)?.reasoning_effort, "none");
   for (const instruction of ["fixture-permission", "fixture-notification", "fixture-callback"]) {
     await assert.rejects(runtime.streamModelText(selection(refs[4]), "fast", instruction, "看图", signal(), budget,
       () => assert.fail("tool attempt must abort before delta"), [image]), { reason: "tool_denied", code: "denied" });
@@ -141,14 +141,16 @@ test("8 款原始元数据：7 款可用视觉，无 off 降级 low/medium；仅
 });
 
 test("语音只转发已见证的图片，快模型看当前图，慢模型复核前后图", async t => {
-  const seen: { model: string; images: readonly typeof image[] }[] = [];
+  const seen: { model: string; images: readonly typeof image[]; prior: number; key?: string | null | undefined }[] = [];
+  const systems = new Set<string>();
   const { runtime } = environment(t, { runtime: { async directPerform(ctx, _signal, io) {
     assert.deepEqual(io.tools, []);
     assert.doesNotMatch(io.prompt, /native-view|data:image|iVBORw/);
-    seen.push({ model: ctx.modelRoute.sent.model, images: io.images });
-    io.delta(io.system.includes("NDJSON")
-      ? '{"n":1,"op":"input","args":{"kind":"scroll","display":"primary","x":2,"y":4,"direction":"down","amount":1}}\n{"n":2,"op":"end"}\n'
-      : '{"kind":"done"}');
+    systems.add(io.system);
+    seen.push({ model: ctx.modelRoute.sent.model, images: io.images, prior: io.priorTurns?.length ?? 0, key: ctx.threadKey });
+    if (obj(JSON.parse(io.prompt)).mode === "fast") {
+      io.delta('{"n":1,"op":"input","args":{"kind":"scroll","display":"primary","x":2,"y":4,"direction":"down","amount":1}}\n{"n":2,"op":"end"}\n');
+    } else io.delta(seen.length === 2 ? '{"kind":"continue","correction":"再滚一屏"}' : '{"kind":"done"}');
   } } });
   const vision = { supportsImageInput: true, exactThinkingLevels: levels };
   const loop = await server(t, () => assert.fail("unexpected transport"));
@@ -159,23 +161,29 @@ test("语音只转发已见证的图片，快模型看当前图，慢模型复�
     report() {},
     async host(name: string, _args: unknown, _signal: AbortSignal, generation?: string) {
       if (name === "pi.host.input") {
-        assert.equal(generation, "native-view-0"); actions++;
+        assert.equal(generation, `native-view-${actions}`); actions++;
         return { value: { confirmed: true } };
       }
       assert.equal(name, "pi.host.screen");
       return { value: { application, title: "Desk", generation: `native-view-${actions}`, display: "primary", image,
-        elements: [{ role: "AXScrollArea", label: "Document", enabled: true, frame: { x: 0, y: 0, width: 10, height: 10 } }] } };
+        elements: [{ role: "AXScrollArea", label: `Document ${actions}`, enabled: true, frame: { x: 0, y: 0, width: 10, height: 10 } }] } };
     },
     async pios() { return assert.fail("unexpected PiOS step"); },
   };
   const options = { controlModel: null, chatRoutes: { voiceFast: fast, voiceSlow: slow }, allowedModels: [fast, slow] };
   assert.deepEqual(await runVoiceMode("当前页往下滚一屏", runtime, fast, signal(), deps, undefined, options),
     { completed: 1, effect: "confirmed" });
-  assert.deepEqual(seen, [{ model: "actor", images: [image] }, { model: "verifier", images: [image, image] }]);
+  assert.equal(systems.size, 1);
+  assert.deepEqual(seen.map(({ model, images, prior }) => [model, images.length, prior]),
+    [["actor", 1, 0], ["verifier", 2, 0], ["actor", 1, 2], ["verifier", 2, 2]]);
+  assert.ok(seen[0]?.key && seen[1]?.key);
+  assert.notEqual(seen[0]?.key, seen[1]?.key);
+  assert.equal(seen[0]?.key, seen[2]?.key);
+  assert.equal(seen[1]?.key, seen[3]?.key);
   application = "Keychain"; seen.length = 0;
   await assert.rejects(runVoiceMode("当前页往下滚一屏", runtime, fast, signal(), deps, undefined, options), { reason: "sensitive_window" });
   assert.deepEqual(seen, []);
-  assert.equal(actions, 1);
+  assert.equal(actions, 2);
 });
 
 test("快慢思考档允许偏好、off / minimal / none / low 降级和不传参数", () => {

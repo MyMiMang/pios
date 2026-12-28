@@ -11,9 +11,9 @@ const flags = ["supportsTools", "supportsStreaming", "supportsFast", "nativeExec
   "supportsAbort", "supportsImageInput"] as const;
 const agyOrder = ["medium", "high", "low", "xhigh", "max"];
 const apiThinkingDefaults = Object.freeze({
-  anthropic: Object.freeze(["low", "medium", "high", "max"]),
-  gemini: Object.freeze(["minimal", "low", "medium", "high"]),
-  openai: Object.freeze(["low", "medium", "high", "xhigh"]),
+  anthropic: Object.freeze(["off", "low", "medium", "high", "max"]),
+  gemini: Object.freeze(["off", "minimal", "low", "medium", "high"]),
+  openai: Object.freeze(["off", "low", "medium", "high", "xhigh"]),
 });
 
 export function effectiveThinkingLevels(kind: ChannelKind, declared: readonly string[]): readonly string[] {

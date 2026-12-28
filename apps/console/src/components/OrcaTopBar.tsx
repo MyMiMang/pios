@@ -218,15 +218,15 @@ export function OrcaTopBar({
         <button
           type="button"
           id="btn-toggle-inspector"
-          className={`orca-top-toggle${inspectorOpen ? " is-active" : ""}`}
+          className={`orca-icon-btn${inspectorOpen ? " is-active" : ""}`}
           aria-pressed={inspectorOpen}
-          title="展开或收起右侧工作台"
+          aria-label={inspectorOpen ? "收起工作台" : "展开工作台"}
+          title={inspectorOpen ? "收起右侧工作台" : "展开右侧工作台"}
           onClick={onToggleInspector}
         >
           <InspectorPanelIcon />
-          <span className="orca-top-toggle-label">工作台</span>
           {!inspectorOpen && (pendingCount > 0 || awaitingTakeoverCount > 0) && (
-            <span className="dot warn" aria-hidden="true" />
+            <span className="orca-icon-corner-dot is-pulse" aria-hidden="true" />
           )}
         </button>
       </div>

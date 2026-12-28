@@ -133,12 +133,12 @@ function makeRuntimeView(channels: readonly ChannelDefinition[]): RuntimeView {
   };
 }
 
-test("apiStandardThinkingLevels aligns with backend per protocol and returns empty for CLI kinds", () => {
-  assert.deepEqual(apiStandardThinkingLevels("anthropic"), ["low", "medium", "high", "max"]);
-  assert.deepEqual(apiStandardThinkingLevels("gemini"), ["minimal", "low", "medium", "high"]);
-  assert.deepEqual(apiStandardThinkingLevels("openai"), ["low", "medium", "high", "xhigh"]);
-  assert.deepEqual(apiStandardThinkingLevels("openai-compatible"), ["low", "medium", "high", "xhigh"]);
-  assert.deepEqual(apiStandardThinkingLevels("openai-responses"), ["low", "medium", "high", "xhigh"]);
+test("apiStandardThinkingLevels aligns with backend per protocol (including off) and returns empty for CLI kinds", () => {
+  assert.deepEqual(apiStandardThinkingLevels("anthropic"), ["off", "low", "medium", "high", "max"]);
+  assert.deepEqual(apiStandardThinkingLevels("gemini"), ["off", "minimal", "low", "medium", "high"]);
+  assert.deepEqual(apiStandardThinkingLevels("openai"), ["off", "low", "medium", "high", "xhigh"]);
+  assert.deepEqual(apiStandardThinkingLevels("openai-compatible"), ["off", "low", "medium", "high", "xhigh"]);
+  assert.deepEqual(apiStandardThinkingLevels("openai-responses"), ["off", "low", "medium", "high", "xhigh"]);
   for (const cliKind of ["antigravity", "codex", "claude-code", "opencode"] as const) {
     assert.deepEqual(apiStandardThinkingLevels(cliKind), []);
   }
@@ -186,7 +186,7 @@ test("deriveExecutiveModelCatalog falls back to standard thinking levels for sav
 
   const relay = catalog.find(c => c.id === "dengdengyun")!;
   const relayGpt = relay.models.find(m => m.id === "gpt-5.4")!;
-  assert.deepEqual(relayGpt.thinkingLevels, ["low", "medium", "high", "xhigh"]);
+  assert.deepEqual(relayGpt.thinkingLevels, ["off", "low", "medium", "high", "xhigh"]);
   assert.equal(relayGpt.defaultThinking, null);
   assert.equal(relayGpt.allowDefaultThinking, true);
 
@@ -196,12 +196,12 @@ test("deriveExecutiveModelCatalog falls back to standard thinking levels for sav
   assert.equal(relayCustom.allowDefaultThinking, true);
 
   const anth = catalog.find(c => c.id === "anthropic-direct")!.models[0]!;
-  assert.deepEqual(anth.thinkingLevels, ["low", "medium", "high", "max"]);
+  assert.deepEqual(anth.thinkingLevels, ["off", "low", "medium", "high", "max"]);
   assert.equal(anth.defaultThinking, null);
   assert.equal(anth.allowDefaultThinking, true);
 
   const gem = catalog.find(c => c.id === "gemini-direct")!.models[0]!;
-  assert.deepEqual(gem.thinkingLevels, ["minimal", "low", "medium", "high"]);
+  assert.deepEqual(gem.thinkingLevels, ["off", "minimal", "low", "medium", "high"]);
   assert.equal(gem.defaultThinking, null);
   assert.equal(gem.allowDefaultThinking, true);
 
@@ -230,7 +230,7 @@ test("sanitizeModelPick preserves null default on API models, falls back safely 
         name: "gpt-5.4",
         shortName: "gpt-5.4",
         desc: "",
-        thinkingLevels: ["low", "medium", "high", "xhigh"],
+        thinkingLevels: ["off", "low", "medium", "high", "xhigh"],
         defaultThinking: null,
         allowDefaultThinking: true,
         supportsFast: true,
@@ -266,30 +266,38 @@ test("sanitizeModelPick preserves null default on API models, falls back safely 
     api.sanitizeModelPick(catalog, { provider: "dengdengyun", model: "gpt-5.4", thinking: "xhigh", fast: true }),
     { provider: "dengdengyun", model: "gpt-5.4", thinking: "xhigh", fast: true },
   );
+  // API model keeps explicit "off" thinking level
+  assert.deepEqual(
+    api.sanitizeModelPick(catalog, { provider: "dengdengyun", model: "gpt-5.4", thinking: "off", fast: false }),
+    { provider: "dengdengyun", model: "gpt-5.4", thinking: "off", fast: false },
+  );
   // Incompatible level from another protocol (e.g. Anthropic "max") falls back safely to null
   assert.deepEqual(
     api.sanitizeModelPick(catalog, { provider: "dengdengyun", model: "gpt-5.4", thinking: "max", fast: false }),
     { provider: "dengdengyun", model: "gpt-5.4", thinking: null, fast: false },
   );
-  // CLI model preserves strict fallback to defaultThinking
+  // CLI model preserves strict fallback to defaultThinking and never fabricates "off"
   assert.deepEqual(
-    api.sanitizeModelPick(catalog, { provider: "codex-cli", model: "o3-codex", thinking: null, fast: true }),
+    api.sanitizeModelPick(catalog, { provider: "codex-cli", model: "o3-codex", thinking: "off", fast: true }),
     { provider: "codex-cli", model: "o3-codex", thinking: "medium", fast: false },
   );
 
-  // SSR: API model renders "默认 · 不额外传参" + low/medium/high/xhigh
+  // SSR: API model renders "默认 · 不额外传参" + "关闭 · 直出不思考" + low/medium/high/xhigh
   const apiHtml = api.renderPicker(catalog, { provider: "dengdengyun", model: "gpt-5.4", thinking: null, fast: false });
   assert.match(apiHtml, /data-mp-effort="default"/);
   assert.match(apiHtml, /默认/);
   assert.match(apiHtml, /不额外传参/);
+  assert.match(apiHtml, /data-mp-effort="off"/);
+  assert.match(apiHtml, /直出不思考/);
   assert.match(apiHtml, /aria-checked="true"[^>]*data-mp-effort="default"/);
-  for (const lvl of ["low", "medium", "high", "xhigh"]) {
+  for (const lvl of ["off", "low", "medium", "high", "xhigh"]) {
     assert.match(apiHtml, new RegExp(`data-mp-effort="${lvl}"`));
   }
 
-  // SSR: CLI model omits the "默认" row
+  // SSR: CLI model omits both "默认" and fabricated "off" row
   const cliHtml = api.renderPicker(catalog, { provider: "codex-cli", model: "o3-codex", thinking: "medium", fast: false });
   assert.doesNotMatch(cliHtml, /data-mp-effort="default"/);
+  assert.doesNotMatch(cliHtml, /data-mp-effort="off"/);
   assert.doesNotMatch(cliHtml, /不额外传参/);
   assert.match(cliHtml, /data-mp-effort="medium"/);
 });
@@ -353,9 +361,9 @@ test("ApiChannelEditor renders protocol-appropriate thinking controls without na
     assert.doesNotMatch(html, /<select\b/i);
   };
 
-  checkKind("openai-compatible", "https://relay.example.com/v1/chat/completions", ["minimal", "low", "medium", "high", "xhigh"]);
-  checkKind("anthropic", "https://api.anthropic.com/v1/messages", ["low", "medium", "high", "max"]);
-  checkKind("gemini", "https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent", ["minimal", "low", "medium", "high"]);
+  checkKind("openai-compatible", "https://relay.example.com/v1/chat/completions", ["off", "minimal", "low", "medium", "high", "xhigh"]);
+  checkKind("anthropic", "https://api.anthropic.com/v1/messages", ["off", "low", "medium", "high", "max"]);
+  checkKind("gemini", "https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent", ["off", "minimal", "low", "medium", "high"]);
 });
 
 test("SettingsChatRoutesCard renders unified 4 slots (front/brain/voiceFast/voiceSlow) and routes selections cleanly", () => {

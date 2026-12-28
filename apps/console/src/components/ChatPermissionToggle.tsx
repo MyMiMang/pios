@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import type { PermissionsActions } from "../state/usePermissionsActions.ts";
-import { ChevronDownIcon, ShieldIcon } from "./Icons.tsx";
+import { ChevronDownIcon, ShieldIcon, ShieldSolidIcon } from "./Icons.tsx";
 
 const FullAccessConfirmDialog = lazy(() =>
   import("./FullAccessConfirmDialog.tsx").then(m => ({ default: m.FullAccessConfirmDialog })),
@@ -36,6 +36,14 @@ export function ChatPermissionToggle({
     else if (!wantFull && fullOn) void permissions.setFull(false);
   };
 
+  const permAriaLabel = permissions.unconfirmed
+    ? "权限模式：待确认"
+    : permissions.busy
+      ? "权限模式：切换中"
+      : fullOn
+        ? "权限模式：完全权限（常规操作自动放行）"
+        : "权限模式：标准确认";
+
   return (
     <div className="composer-perm-wrap">
       <button
@@ -44,22 +52,27 @@ export function ChatPermissionToggle({
         className={`composer-perm-btn${fullOn ? " is-full" : ""}`}
         data-composer-perm-toggle="true"
         data-perm-mode={fullOn ? "full" : "standard"}
+        aria-label={permAriaLabel}
+        title={permAriaLabel}
         aria-expanded={open}
         aria-haspopup="menu"
         disabled={permissions.busy}
         onClick={onToggleOpen}
       >
-        <ShieldIcon />
-        <span>
-          {permissions.unconfirmed
-            ? "权限待确认"
-            : permissions.busy
-              ? "切换中…"
-              : fullOn
-                ? "完全权限"
-                : "标准确认"}
+        {fullOn ? <ShieldSolidIcon /> : <ShieldIcon />}
+        {permissions.unconfirmed ? (
+          <span className="composer-perm-label">待定</span>
+        ) : permissions.busy ? (
+          <span className="composer-perm-label">切换</span>
+        ) : fullOn ? (
+          <>
+            <span className="composer-perm-label">全权</span>
+            <span className="composer-perm-dot" aria-hidden="true" />
+          </>
+        ) : null}
+        <span className="pios-chevron is-caret composer-perm-caret" aria-hidden="true">
+          <ChevronDownIcon />
         </span>
-        <ChevronDownIcon />
       </button>
 
       {open && (

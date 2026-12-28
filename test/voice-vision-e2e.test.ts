@@ -23,7 +23,7 @@ import { createFastDecoder, parseLine } from "../apps/desktop/voice-mode-ndjson.
 import { runVoiceMode } from "../apps/desktop/voice-mode-runner.ts";
 import { createPiWorkspaceConfig } from "../packages/pi-adapter/src/index.ts";
 import { binding } from "./company-support.ts";
-import { api, array, model, obj, ok, server } from "./runtime-support.ts";
+import { api, array, chatReply, model, obj, ok, server } from "./runtime-support.ts";
 import { setup } from "./scenario.ts";
 import { fixture } from "./support.ts";
 import { lab, poll } from "./tools-support.ts";
@@ -391,56 +391,38 @@ test("2. 三入口统一汇流、全动作集、三级风控与全权下强确�
 });
 
 test("3. 三类意图端到端串联（纯问答/跨应用无AX视觉闭环/混合指令）+ 悬浮胶囊阶段 + 急停/让权秒停", async t => {
-  const seenImages: number[] = [];
+  const seen: { mode: unknown; images: number; messages: ReturnType<typeof obj>[] }[] = [];
   const provider = await server(t, (body, res) => {
-    const msgs = array(body.messages).map(obj);
-    const sys = String(msgs.find(m => m.role === "system")?.content ?? "");
-    const content = msgs.findLast(m => m.role === "user")?.content;
-    const text = Array.isArray(content)
-      ? content.map(part => obj(part)).filter(p => p.type === "text").map(p => String(p.text)).join("\n")
-      : String(content ?? "");
-    const imgCount = Array.isArray(content) ? content.filter(part => obj(part).type === "image_url").length : 0;
-    if (imgCount > 0) seenImages.push(imgCount);
-
+    const messages = array(body.messages).map(obj), sys = String(messages.find(m => m.role === "system")?.content ?? "");
+    const content = messages.findLast(m => m.role === "user")?.content;
+    const parts = Array.isArray(content) ? content.map(obj) : [];
+    const text = String(parts.length ? parts.find(p => p.type === "text")?.text : content ?? "");
     let reply = '{"kind":"need_user"}';
     if (sys.includes("只输出一个 JSON 对象")) {
-      const raw = JSON.parse(text) as string;
-      if (raw.includes("什么是互斥租约")) reply = `{"kind":"pios","span":[0,${raw.length}]}`;
-      else if (raw.includes("打开谷歌浏览器")) reply = `{"kind":"host","span":[0,${raw.length}]}`;
-      else if (raw.includes("打开备忘录") && raw.includes("提醒我整理笔记")) {
-        const split = raw.indexOf("，然后再");
-        reply = JSON.stringify({ kind: "mixed", steps: [{ kind: "host", span: [0, split] }, { kind: "pios", span: [split + 4, raw.length] }] });
-      }
-    } else if (sys.includes("只输出 NDJSON")) {
-      const payload = JSON.parse(text) as { instruction: string; observation: { application: string; elements: unknown[] } };
-      if (payload.instruction.includes("打开谷歌浏览器")) {
-        if (payload.observation.application !== "Google Chrome") {
-          reply = '{"n":1,"op":"app","args":{"action":"open","appName":"谷歌浏览器"}}\n{"n":2,"op":"end"}\n';
-        } else {
-          assert.deepEqual(payload.observation.elements, []);
+      const raw = JSON.parse(text) as string, split = raw.indexOf("，然后再");
+      reply = split < 0 ? '{"kind":"pios"}' : JSON.stringify({ kind: "mixed", steps: [
+        { kind: "host", text: raw.slice(0, split) }, { kind: "pios", text: raw.slice(split + 4) },
+      ] });
+    } else if (sys.includes("mode=fast")) {
+      const p = obj(JSON.parse(text));
+      seen.push({ mode: p.mode, images: parts.filter(part => part.type === "image_url").length, messages });
+      if (p.mode === "fast") {
+        const view = obj(p.observation), notes = String(p.instruction).includes("打开备忘录");
+        if (!notes && view.application === "Google Chrome") {
+          assert.deepEqual(view.elements, []);
           reply = '{"n":1,"op":"input","args":{"kind":"click","coordSpace":"image","x":640,"y":120}}\n{"n":2,"op":"end"}';
-        }
-      } else if (payload.instruction.includes("打开备忘录")) {
-        reply = '{"n":1,"op":"app","args":{"action":"open","appName":"备忘录"}}\n{"n":2,"op":"end"}\n';
+        } else reply = `${JSON.stringify({ n: 1, op: "app", args: { action: "open", appName: notes ? "备忘录" : "谷歌浏览器" } })}\n{"n":2,"op":"end"}\n`;
+      } else {
+        assert.equal(p.mode, "verify");
+        const openedBrowser = obj(p.before).application !== "Google Chrome" && obj(p.after).application === "Google Chrome";
+        reply = p.nextPios ? '{"kind":"delegate_pios","step":2}'
+          : openedBrowser ? '{"kind":"continue","correction":"点击浏览器搜索区"}' : '{"kind":"done"}';
       }
-    } else if (sys.includes("只输出 JSON，不展示思考")) {
-      const payload = JSON.parse(text) as { before: { application: string }; after: { application: string }; nextPios: boolean };
-      if (payload.nextPios) reply = '{"kind":"delegate_pios","step":2}';
-      else if (payload.before.application !== "Google Chrome" && payload.after.application === "Google Chrome") {
-        reply = '{"kind":"continue","correction":"点击浏览器搜索区"}';
-      } else reply = '{"kind":"done"}';
-    } else if (sys.includes("你是派司前台")) {
-      reply = "互斥租约保证同一时刻只有一个操作者控制键鼠。";
-    }
-    if (body.stream === true) {
-      res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store" });
-      res.end(`data: ${JSON.stringify({ choices: [{ delta: { content: reply }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`);
-    } else {
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ choices: [{ message: { role: "assistant", content: reply }, finish_reason: "stop" }] }));
-    }
+    } else if (sys.includes("你是派司前台")) reply = "互斥租约保证同一时刻只有一个操作者控制键鼠。";
+    if (body.stream === true) return chatReply(res, reply);
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ choices: [{ message: { role: "assistant", content: reply }, finish_reason: "stop" }] }));
   });
-
   const host = await startHost(fixture(t), undefined, undefined, undefined, undefined, undefined, undefined, { nativeWitness: true });
   t.after(host.close);
   const dual = await startDualNativeBridge(t, () => host.bootstrap);
@@ -465,7 +447,6 @@ test("3. 三类意图端到端串联（纯问答/跨应用无AX视觉闭环/混�
       voiceSlow: { provider: "loop", model: "chat", thinking: "medium", fast: false },
     },
   }));
-
   const snap = async () => ok(await call({ kind: "console.snapshot" }));
   const { segmentId } = (await snap()).company;
   const started = ok(await call({ kind: "voice.mode.start", segmentId, stt: "local_streaming", send: "direct" }));
@@ -495,7 +476,12 @@ test("3. 三类意图端到端串联（纯问答/跨应用无AX视觉闭环/混�
     assert.equal(dual.state.actions[1]?.action.kind, "click");
     assert.equal(obj(dual.state.actions[1]?.action).displayId, 1);
     assert.equal(dual.state.actions[1]?.expectedGeneration.startsWith("cap-"), true);
-    assert.deepEqual(seenImages.slice(0, 4), [1, 2, 1, 2]);
+    assert.deepEqual(seen.map(({ mode, images, messages }) => [mode, images, messages.length]),
+      [["fast", 1, 2], ["verify", 1, 4], ["fast", 0, 6], ["verify", 1, 8]]);
+    for (let i = 1; i < seen.length; i++) {
+      const previous = seen[i - 1]!.messages;
+      assert.deepEqual(seen[i]!.messages.slice(0, previous.length), previous);
+    }
     assert.ok(dual.state.overlays.some(o => o.phase === "listening"));
     assert.ok(dual.state.overlays.some(o => o.phase === "looking" && typeof o.leaseId === "string"));
     assert.ok(dual.state.overlays.some(o => o.phase === "acting" && typeof o.leaseId === "string"));

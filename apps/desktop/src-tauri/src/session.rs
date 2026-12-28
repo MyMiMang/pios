@@ -103,6 +103,10 @@ impl Session {
         result
     }
 
+    pub fn matches_live_voice_scope(&self, window: &str, command: &Value) -> bool {
+        self.with_voice(|voice| Ok(voice.matches_live(window, command, Instant::now()))).unwrap_or(false)
+    }
+
     // Stop at IPC ingress even if the blocking pool or sidecar is unavailable.
     pub fn voice_ingress(&self, window: &str, command: &Value) -> Result<Option<StartTicket>> {
         match command["kind"].as_str() {

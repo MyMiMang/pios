@@ -94,9 +94,10 @@ export function ClipIcon() {
 export function SplitIcon() {
   return (
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M3 12h18" />
-      <path d="m7 8-4 4 4 4" />
-      <path d="m17 8 4 4-4 4" />
+      <path d="M4 12h16" strokeDasharray="2.5 2.5" />
+      <path d="M7 6h10" />
+      <path d="M7 18h6" />
+      <path d="M17 15.5v5M14.5 18h5" />
     </svg>
   );
 }
@@ -289,6 +290,86 @@ export function BrainIcon() {
   return (
     <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.25" aria-hidden="true">
       <path d="M6.2 3.2A2.3 2.3 0 0 0 3.5 5.4c0 .4.1.8.3 1.1A2.4 2.4 0 0 0 3 8.4c0 1.2.9 2.2 2.1 2.3A2.1 2.1 0 0 0 7.4 13V3.4a1.4 1.4 0 0 0-1.2-.2zM9.8 3.2a2.3 2.3 0 0 1 2.7 2.2c0 .4-.1.8-.3 1.1.5.5.8 1.2.8 1.9 0 1.2-.9 2.2-2.1 2.3A2.1 2.1 0 0 1 8.6 13V3.4c.3-.2.8-.3 1.2-.2z" />
+    </svg>
+  );
+}
+
+export function ShieldSolidIcon() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+      <path d="M8 1.6l5.4 2.1v4.2c0 3.3-2.2 5.7-5.4 6.7-3.2-1-5.4-3.4-5.4-6.7V3.7L8 1.6z" />
+    </svg>
+  );
+}
+
+export function RefreshIcon() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+      <path d="M21 3v6h-6" />
+    </svg>
+  );
+}
+
+export function ChevronRightIcon() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="m9 6 6 6-6 6" />
+    </svg>
+  );
+}
+
+export function CloseIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true">
+      <path d="M4 4l8 8M12 4l-8 8" />
+    </svg>
+  );
+}
+
+export function AlertTriangleIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M7.15 2.45a1 1 0 0 1 1.7 0l5.3 9.1A1 1 0 0 1 13.3 13H2.7a1 1 0 0 1-.85-1.45l5.3-9.1Z" />
+      <path d="M8 6v3.1" />
+      <circle cx="8" cy="11.1" r="0.65" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+export function CopyMiniIcon() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <rect x="5.5" y="5.5" width="8" height="8" rx="1.6" stroke="currentColor" strokeWidth="1.35" />
+      <path d="M10.5 5.5V3.6A1.6 1.6 0 0 0 8.9 2H3.6A1.6 1.6 0 0 0 2 3.6v5.3a1.6 1.6 0 0 0 1.6 1.6h1.9" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+export function CheckMiniIcon() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path d="M3.2 8.4L6.4 11.6L12.8 4.8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+export function HelpCircleIcon() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="8" cy="8" r="6" />
+      <path d="M6.3 6.2a1.8 1.8 0 0 1 3.3.9c0 1.1-1.6 1.4-1.6 2.3" />
+      <circle cx="8" cy="11.6" r="0.6" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+export function ExternalLinkIcon() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M6 3h7v7" />
+      <path d="M13 3L6.5 9.5" />
+      <path d="M11 9.5V12a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 12V6.5A1.5 1.5 0 0 1 4 5h2.5" />
     </svg>
   );
 }

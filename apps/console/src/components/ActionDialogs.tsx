@@ -1,9 +1,11 @@
 import { isImeEvent } from "../utils/ime.ts";
+import { closeDialogSmoothly, isDialogClosing, openDialogSmoothly, usePresence } from "../utils/motion-exit.ts";
 import { useEffect, useRef, useState } from "react";
 import type { ApprovalId, ArtifactId, MissionId, SegmentId } from "@pios/contracts";
 import type { ConsoleProjection } from "../api/types.ts";
 import type { ActiveModal } from "../state/useConsoleApp.ts";
 import { InlineConfirmCard } from "./ChatCards.tsx";
+import { CloseIcon } from "./Icons.tsx";
 
 interface ActionDialogsProps {
   readonly isDemo: boolean;
@@ -46,19 +48,22 @@ export function ActionDialogs({
     || modal?.kind === "cancelMission"
     || modal?.kind === "renameTopic"
     || modal?.kind === "deleteTopic";
+  const [snapshotModal, setSnapshotModal] = useState<ActiveModal>(isGeneralModal ? modal : null);
+  const viewModal = isGeneralModal && modal ? modal : snapshotModal;
 
   useEffect(() => {
     const dlg = dlgRef.current;
     if (!dlg) return;
     if (isGeneralModal && modal) {
+      setSnapshotModal(modal);
       if (modal.kind === "revise") {
         setReviseText(isDemo ? "在开场前多加一个 15 分钟嘉宾自由寒暄环节，整体往后微调顺一下" : "");
       } else if (modal.kind === "renameTopic") {
         setTopicTitle(modal.currentTitle);
       }
-      if (!dlg.open) dlg.showModal();
+      openDialogSmoothly(dlg);
     } else if (dlg.open) {
-      dlg.close();
+      void closeDialogSmoothly(dlg);
     }
   }, [isGeneralModal, modal, isDemo]);
 
@@ -66,8 +71,15 @@ export function ActionDialogs({
     const dlg = dlgRef.current;
     if (!dlg) return;
     const onClose = () => {
+      dlg.removeAttribute("data-closing");
+      dlg.inert = false;
       dlg.returnValue = "";
+      setSnapshotModal(null);
       onCloseModal();
+    };
+    const onCancel = (e: Event) => {
+      e.preventDefault();
+      void closeDialogSmoothly(dlg);
     };
     let downOut = false;
     const isOutside = (e: PointerEvent) => {
@@ -75,59 +87,89 @@ export function ActionDialogs({
       return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
     };
     const onDown = (e: PointerEvent) => { downOut = isOutside(e); };
-    const onUp = (e: PointerEvent) => { if (downOut && isOutside(e)) dlg.close(); };
+    const onUp = (e: PointerEvent) => { if (downOut && isOutside(e)) void closeDialogSmoothly(dlg); };
     dlg.addEventListener("close", onClose);
+    dlg.addEventListener("cancel", onCancel);
     dlg.addEventListener("pointerdown", onDown);
     dlg.addEventListener("pointerup", onUp);
     return () => {
       dlg.removeEventListener("close", onClose);
+      dlg.removeEventListener("cancel", onCancel);
       dlg.removeEventListener("pointerdown", onDown);
       dlg.removeEventListener("pointerup", onUp);
     };
   }, [onCloseModal]);
 
-  const reviseArtifact = modal?.kind === "revise"
-    ? (data.artifacts.find(a => a.id === modal.artifactId)
-      ?? data.snapshot.recent.find(a => a.id === modal.artifactId)
+  const drawerPresence = usePresence(drawerOpen, 170);
+
+  const reviseArtifact = viewModal?.kind === "revise"
+    ? (data.artifacts.find(a => a.id === viewModal.artifactId)
+      ?? data.snapshot.recent.find(a => a.id === viewModal.artifactId)
       ?? null)
     : null;
 
-  const dialogTitle = modal?.kind === "revise"
+  const dialogTitle = viewModal?.kind === "revise"
     ? `让小组接着改 ${reviseArtifact?.title ?? "文件"}`
-    : modal?.kind === "pauseAll"
+    : viewModal?.kind === "pauseAll"
       ? "暂停所有正在做的事？"
-      : modal?.kind === "cancelMission"
-        ? `取消整个项目「${modal.title}」？`
-        : modal?.kind === "renameTopic"
+      : viewModal?.kind === "cancelMission"
+        ? `取消整个项目「${viewModal.title}」？`
+        : viewModal?.kind === "renameTopic"
           ? "重命名当前话题"
-          : modal?.kind === "deleteTopic"
-            ? `删除话题「${modal.title}」？`
+          : viewModal?.kind === "deleteTopic"
+            ? `删除话题「${viewModal.title}」？`
             : "";
 
+  const isClosing = () => isDialogClosing(dlgRef.current);
+
+  const submitRevise = () => {
+    if (isClosing() || viewModal?.kind !== "revise" || !reviseArtifact || revisingBusy || !reviseText.trim()) return;
+    onRevise(reviseArtifact.id, reviseText);
+  };
+
+  const submitPauseAll = () => {
+    if (isClosing() || viewModal?.kind !== "pauseAll") return;
+    onPauseAll();
+  };
+
+  const submitCancelMission = (missionId: MissionId) => {
+    if (isClosing() || viewModal?.kind !== "cancelMission") return;
+    onConfirmCancelMission?.(missionId);
+  };
+
   const submitRenameTopic = async () => {
-    if (modal?.kind !== "renameTopic" || !onRenameTopic || topicBusy || !topicTitle.trim()) return;
-    const ok = await onRenameTopic(modal.segmentId, topicTitle.trim());
+    if (isClosing() || viewModal?.kind !== "renameTopic" || !onRenameTopic || topicBusy || !topicTitle.trim()) return;
+    const ok = await onRenameTopic(viewModal.segmentId, topicTitle.trim());
     if (ok) onCloseModal();
   };
 
   const submitDeleteTopic = async () => {
-    if (modal?.kind !== "deleteTopic" || !onDeleteTopic || topicBusy) return;
-    const ok = await onDeleteTopic(modal.segmentId);
+    if (isClosing() || viewModal?.kind !== "deleteTopic" || !onDeleteTopic || topicBusy) return;
+    const ok = await onDeleteTopic(viewModal.segmentId);
     if (ok) onCloseModal();
   };
 
   return (
     <>
-      {drawerOpen && (
+      {drawerPresence.rendered && (
         <div
-          className="drawer-mask"
+          className="drawer-mask pios-presence-fade"
           id="confirm-drawer"
+          data-state={drawerPresence.state}
           onClick={e => { if (e.target === e.currentTarget) onCloseDrawer(); }}
         >
-          <aside className="drawer-panel" aria-label="等你确认">
+          <aside className="drawer-panel pios-presence-pop" data-state={drawerPresence.state} aria-label="等你确认">
             <div className="drawer-head">
               <strong style={{ fontSize: 15 }}>等你确认</strong>
-              <button type="button" className="btn btn-sm btn-ghost" onClick={onCloseDrawer}>关闭</button>
+              <button
+                type="button"
+                className="pios-icon-close"
+                aria-label="关闭"
+                title="关闭 (Esc)"
+                onClick={onCloseDrawer}
+              >
+                <CloseIcon />
+              </button>
             </div>
             <div className="drawer-body scroller">
               {(() => {
@@ -146,14 +188,22 @@ export function ActionDialogs({
       )}
 
       <dialog ref={dlgRef} id="dlg-modal" aria-labelledby="dlg-modal-title">
-        {isGeneralModal && modal && (
+        {viewModal && (
           <>
             <div className="dlg-head">
               <h1 id="dlg-modal-title">{dialogTitle}</h1>
-              <button type="button" className="btn btn-sm btn-ghost" onClick={onCloseModal}>关闭</button>
+              <button
+                type="button"
+                className="pios-icon-close"
+                aria-label="关闭"
+                title="关闭 (Esc)"
+                onClick={() => void closeDialogSmoothly(dlgRef.current)}
+              >
+                <CloseIcon />
+              </button>
             </div>
 
-            {modal.kind === "revise" && reviseArtifact && (
+            {viewModal.kind === "revise" && reviseArtifact && (
               <>
                 <div className="dlg-body scroller">
                   <div className="notice-box">
@@ -174,7 +224,7 @@ export function ActionDialogs({
                       onKeyDown={e => {
                         if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !isImeEvent(e)) {
                           e.preventDefault();
-                          if (!revisingBusy && reviseText.trim()) onRevise(reviseArtifact.id, reviseText);
+                          submitRevise();
                         }
                       }}
                     />
@@ -187,7 +237,7 @@ export function ActionDialogs({
                     id="btn-confirm-revise"
                     className="btn btn-primary"
                     disabled={revisingBusy || !reviseText.trim()}
-                    onClick={() => onRevise(reviseArtifact.id, reviseText)}
+                    onClick={submitRevise}
                   >
                     {revisingBusy ? "提交中…" : "发给小组改新版"}
                   </button>
@@ -195,23 +245,23 @@ export function ActionDialogs({
               </>
             )}
 
-            {modal.kind === "pauseAll" && (
+            {viewModal.kind === "pauseAll" && (
               <>
                 <div className="dlg-body">
                   <p style={{ margin: 0 }}>所有小组会立刻停下手里的活，未处理的确认卡片也会暂时失效。之后随时可以点恢复继续。</p>
                 </div>
                 <div className="dlg-foot">
                   <button type="button" className="btn" autoFocus onClick={onCloseModal}>取消</button>
-                  <button type="button" className="btn btn-danger" onClick={onPauseAll}>确认全部暂停</button>
+                  <button type="button" className="btn btn-danger" onClick={submitPauseAll}>确认全部暂停</button>
                 </div>
               </>
             )}
 
-            {modal.kind === "cancelMission" && (
-              <CancelMissionDialogBody modal={modal} onDismiss={onCloseModal} onConfirm={onConfirmCancelMission} />
+            {viewModal.kind === "cancelMission" && (
+              <CancelMissionDialogBody modal={viewModal} onDismiss={onCloseModal} onConfirm={submitCancelMission} />
             )}
 
-            {modal.kind === "renameTopic" && (
+            {viewModal.kind === "renameTopic" && (
               <>
                 <div className="dlg-body">
                   <label className="field-label">
@@ -250,11 +300,11 @@ export function ActionDialogs({
               </>
             )}
 
-            {modal.kind === "deleteTopic" && (
+            {viewModal.kind === "deleteTopic" && (
               <>
                 <div className="dlg-body">
                   <p style={{ margin: 0, lineHeight: 1.65 }}>
-                    删除「{modal.title}」后会移除该话题的对话视图并自动切回其他话题，已交付的成品文件不会丢失。
+                    删除「{viewModal.title}」后会移除该话题的对话视图并自动切回其他话题，已交付的成品文件不会丢失。
                   </p>
                 </div>
                 <div className="dlg-foot">

@@ -122,9 +122,9 @@ export function createDefaultDemoRuntime(): { readonly runtimeView: RuntimeView;
         kind: "openai",
         endpoint: "https://api.openai.com/v1/chat/completions",
         models: [
-          makeModel("claude-opus-4-6", { thinking: ["low", "medium", "high", "xhigh"], fast: true, image: true }),
-          makeModel("gpt-5-4", { thinking: ["low", "medium", "high", "xhigh"], fast: true, image: true }),
-          makeModel("gemini-2-5-pro", { thinking: ["low", "medium", "high"], image: true }),
+          makeModel("claude-opus-4-6", { thinking: ["off", "low", "medium", "high", "xhigh"], fast: true, image: true }),
+          makeModel("gpt-5-4", { thinking: ["off", "low", "medium", "high", "xhigh"], fast: true, image: true }),
+          makeModel("gemini-2-5-pro", { thinking: ["off", "low", "medium", "high"], image: true }),
         ],
       },
       {

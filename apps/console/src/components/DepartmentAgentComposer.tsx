@@ -268,11 +268,18 @@ export function DepartmentAgentComposer({
                 {hasFileImport && (
                   <button
                     type="button"
-                    className="icon-action"
+                    className={`composer-icon-btn${attachCount > 0 ? " is-active" : ""}`}
+                    aria-label={attachCount > 0 ? `添加附件（已选 ${attachCount} 项）` : "添加附件"}
+                    title="添加图片、视频或文件"
                     disabled={imgUpload.uploading}
                     onClick={() => fileInputRef.current?.click()}
                   >
-                    <ClipIcon /> 附件{attachCount > 0 ? ` (${attachCount})` : ""}
+                    <ClipIcon />
+                    {attachCount > 0 && (
+                      <span className="composer-icon-badge tabular pios-num-pop" key={attachCount} aria-hidden="true">
+                        {attachCount}
+                      </span>
+                    )}
                   </button>
                 )}
                 {permissions && (

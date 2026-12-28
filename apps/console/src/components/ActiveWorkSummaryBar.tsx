@@ -8,6 +8,7 @@ import {
   ASYNC_ACTIVE_PHASES, formatAsyncKindTitle, formatAsyncPhaseLabel, formatDeptPhaseLabel,
   formatElapsedClock, isWorkItemTicking, selectVisibleWorkItems, workItemKey,
 } from "../api/work-tray-format.ts";
+import { ChevronRightIcon, ExternalLinkIcon } from "./Icons.tsx";
 
 export interface ActiveWorkMemberChip {
   readonly key: string;
@@ -307,8 +308,9 @@ export function ActiveWorkSummaryBar({
             {hasElapsed && (
               <span className="active-work-time tabular">{formatElapsedClock(summaryElapsed)}</span>
             )}
-            <span className="active-work-toggle-label">{expanded ? "收起" : "展开"}</span>
-            <span className={`tt-chevron${expanded ? " is-open" : ""}`} aria-hidden="true">▸</span>
+            <span className={`tt-chevron pios-chevron is-side${expanded ? " is-open" : ""}`} aria-hidden="true">
+              <ChevronRightIcon />
+            </span>
           </span>
         </button>
         {onOpenScene && (
@@ -316,9 +318,12 @@ export function ActiveWorkSummaryBar({
             type="button"
             className="active-work-action-btn"
             data-active-work-open-scene="true"
+            title={sceneActionLabel}
+            aria-label={sceneActionLabel}
             onClick={onOpenScene}
           >
-            {sceneActionLabel}
+            <ExternalLinkIcon />
+            <span>现场</span>
           </button>
         )}
       </div>

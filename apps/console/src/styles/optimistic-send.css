@@ -23,12 +23,7 @@
   height: 5px;
   border-radius: 999px;
   background: var(--text-tertiary);
-  animation: optimistic-send-pulse 1.2s var(--ease-apple) infinite;
-}
-
-@keyframes optimistic-send-pulse {
-  0%, 100% { opacity: 0.35; }
-  50% { opacity: 0.92; }
+  animation: pios-motion-pulse var(--dur-ambient) var(--ease-apple) infinite;
 }
 
 .msg-send-failed-bar {

@@ -30,7 +30,7 @@
   border: 1px dashed var(--border-strong);
   border-radius: var(--r-md);
   background: var(--bg-subtle);
-  transition: border-color 0.14s ease, background 0.14s ease;
+  transition: border-color var(--dur-fast) var(--ease-snappy), background var(--dur-fast) var(--ease-snappy);
 }
 
 .ds-exchange-drop.is-dragging {

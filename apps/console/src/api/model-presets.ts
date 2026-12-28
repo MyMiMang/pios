@@ -247,13 +247,13 @@ export function normalizeEndpointPreview(kind: ApiChannelKind, rawInput: string)
 export function apiConfigurableThinkingLevels(kind: ApiChannelKind): readonly string[] {
   switch (kind) {
     case "anthropic":
-      return ["low", "medium", "high", "max"];
+      return ["off", "low", "medium", "high", "max"];
     case "gemini":
-      return ["minimal", "low", "medium", "high"];
+      return ["off", "minimal", "low", "medium", "high"];
     case "openai":
     case "openai-compatible":
     case "openai-responses":
-      return ["minimal", "low", "medium", "high", "xhigh"];
+      return ["off", "minimal", "low", "medium", "high", "xhigh"];
   }
 }
 

@@ -5,7 +5,8 @@ import type {
 } from "@pios/contracts";
 import { formatModelWithThinking, type ChannelOption } from "./catalog.ts";
 import {
-  buildRunDiagnosticSummary, formatRunFailureText, isCancelledRun, isDirectDepartmentMessage,
+  buildRunDiagnosticSummary, classifyProactiveAckTone, formatRunFailureText, isCancelledRun,
+  isDirectDepartmentMessage,
 } from "./chat-format.ts";
 import { formatMessageClock } from "./context-menu.ts";
 import {
@@ -279,6 +280,7 @@ export function buildHostChatTimeline(params: {
     const lanePatch = msg.chatLane ? { chatLane: msg.chatLane } : {};
     if (msg.clientId.startsWith(PROACTIVE_ACK_PREFIX) || msg.clientId.startsWith(PROACTIVE_REMINDER_PREFIX)) {
       const proactiveKind = msg.clientId.startsWith(PROACTIVE_REMINDER_PREFIX) ? "reminder" : "ack";
+      const proactiveTone = proactiveKind === "ack" ? classifyProactiveAckTone(msg.content) : undefined;
       chat.push({
         id: msg.id,
         messageId: msg.id,
@@ -288,6 +290,7 @@ export function buildHostChatTimeline(params: {
         text: msg.content,
         isSystemNotice: true,
         proactiveKind,
+        ...(proactiveTone ? { proactiveTone } : {}),
         ...lanePatch,
       });
       continue;

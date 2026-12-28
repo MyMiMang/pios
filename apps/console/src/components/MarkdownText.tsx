@@ -6,6 +6,8 @@ import { openExternalUrl } from "../api/native-bridge.ts";
 import { copyTextWithFallback } from "../api/skill-bundle-helpers.ts";
 import { findCreatedDepartmentForTeamPlan, parseTeamPlanBlock } from "../api/team-plan-card.ts";
 import type { TeamProvisionDraft } from "../api/team-templates.ts";
+import { dedupeVoiceOverMessage, IconSwapSlot } from "./ActionIconButton.tsx";
+import { AlertTriangleIcon, CheckMiniIcon, CopyMiniIcon } from "./Icons.tsx";
 import { TeamPlanInlineCard } from "./TeamPlanInlineCard.tsx";
 
 const EMPTY_MODEL_PICK: ModelPick = { provider: "", model: "", thinking: null, fast: false };
@@ -78,6 +80,7 @@ function renderInline(text: string, depth = 0): ReactNode {
 
 function CodeFence({ lang, code }: { readonly lang: string; readonly code: string }) {
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
+  const [liveStatus, setLiveStatus] = useState("");
   const timerRef = useRef<number | null>(null);
 
   useEffect(() => () => {
@@ -87,21 +90,36 @@ function CodeFence({ lang, code }: { readonly lang: string; readonly code: strin
   const handleCopy = () => {
     void copyTextWithFallback(code).then(ok => {
       setCopyState(ok ? "copied" : "failed");
+      setLiveStatus(dedupeVoiceOverMessage(ok ? "已复制代码" : "复制失败"));
       if (timerRef.current !== null) window.clearTimeout(timerRef.current);
       timerRef.current = window.setTimeout(() => {
         setCopyState("idle");
+        setLiveStatus("");
         timerRef.current = null;
       }, ok ? 1800 : 2400);
     });
   };
 
+  const label = copyState === "copied" ? "已复制代码" : copyState === "failed" ? "复制失败，请手动选中" : "复制代码";
+
   return (
     <div className="md-code-block">
       <div className="md-code-head">
         <span className="md-code-lang">{lang || "text"}</span>
-        <button type="button" className="md-copy-btn" onClick={handleCopy}>
-          {copyState === "copied" ? "已复制" : copyState === "failed" ? "复制失败，请手动选中" : "复制"}
+        <button
+          type="button"
+          className={`md-copy-btn${copyState === "copied" ? " is-copied" : copyState === "failed" ? " is-failed" : ""}`}
+          aria-label={label}
+          title={label}
+          onClick={handleCopy}
+        >
+          <IconSwapSlot
+            icon={<CopyMiniIcon />}
+            activeIcon={copyState === "failed" ? <AlertTriangleIcon /> : <CheckMiniIcon />}
+            active={copyState !== "idle"}
+          />
         </button>
+        <span className="sr-only" role="status">{liveStatus}</span>
       </div>
       <pre className="md-code-pre scroller"><code>{code}</code></pre>
     </div>

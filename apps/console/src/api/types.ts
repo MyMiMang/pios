@@ -44,6 +44,7 @@ export interface ChatItem {
   readonly approvalId?: ApprovalId;
   readonly isSystemNotice?: boolean;
   readonly proactiveKind?: "reminder" | "ack";
+  readonly proactiveTone?: "ok" | "warn";
   readonly isCompletionReceipt?: boolean;
   readonly receiptStatusHint?: string;
   readonly supplementMissionId?: MissionId;

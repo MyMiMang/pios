@@ -29,6 +29,7 @@ import type { SubmitChatOptions } from "../state/useOptimisticChat.ts";
 import type { PermissionsActions } from "../state/usePermissionsActions.ts";
 import type { Phase3Actions } from "../state/usePhase3Actions.ts";
 import type { PiSessionActions } from "../state/usePiSessionActions.ts";
+import { usePresence } from "../utils/motion-exit.ts";
 import { ActiveWorkSummaryBar, collectMainActiveWorkItems } from "./ActiveWorkSummaryBar.tsx";
 import { BrowserTakeoverBanner, collectBrowserTakeoverAlerts } from "./BrowserTakeoverBanner.tsx";
 import { ChatApprovalInline } from "./ChatApprovalInline.tsx";
@@ -386,6 +387,7 @@ export function ChatView({
   }, [onRestoreOptimistic]);
   const handleClearQuote = useCallback(() => setQuotedDraft(null), []);
   const handleRestoreQuote = useCallback((draft: QuotedMessageDraft | null) => setQuotedDraft(draft), []);
+  const dragOverlayPresence = usePresence(viewDragOver, 150);
 
   return (
     <div
@@ -396,7 +398,7 @@ export function ChatView({
       onDragLeave={handleViewDragLeave}
       onDrop={handleViewDrop}
     >
-      {viewDragOver && <ChatDragOverlay />}
+      {dragOverlayPresence.rendered && <ChatDragOverlay exiting={dragOverlayPresence.state === "exiting"} />}
       {!hideMobileDesktopBtn && (
         <button className="ds-mobile-link btn btn-sm btn-soft" type="button" onClick={onOpenDesktop}>
           助理电脑 · 实时画面

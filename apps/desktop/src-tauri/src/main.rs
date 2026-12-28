@@ -69,6 +69,8 @@ async fn company_command(app: tauri::AppHandle, window: tauri::WebviewWindow, co
     if (ticket.is_some() || can_reset_emergency(&command)) && window.is_focused().unwrap_or(false) {
         // The user's command still goes through when an older dispatch is quarantined.
         let _ = host_native::reset_emergency();
+    } else if command["kind"] == "voice.mode.submit" && app.state::<Session>().matches_live_voice_scope(window.label(), &command) {
+        let _ = host_native::reset_human_takeover();
     }
     // Never hold the lifecycle mutex while waiting for model/sidecar I/O.
     tauri::async_runtime::spawn_blocking(move || {
@@ -215,6 +217,7 @@ mod tests {
             json!({"kind": "decision.respond", "response": {"decision": "reject"}}),
             json!({"kind": "decision.respond", "decision": "approve"}),
             json!({"kind": "runtime.view"}),
+            json!({"kind": "voice.mode.submit"}),
             json!({"op": "emergency_stop_state", "stop": false}),
         ] {
             assert!(!can_reset_emergency(&denied), "{denied}");

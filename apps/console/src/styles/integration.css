@@ -215,18 +215,14 @@
   vertical-align: -0.15em;
   margin-left: 3px;
   background: var(--accent);
-  animation: pios-blink 900ms steps(2, start) infinite;
+  animation: pios-blink calc(var(--dur-ambient) * 0.5) steps(2, start) infinite;
 }
 .stream-dot {
-  animation: pios-pulse 1200ms ease-in-out infinite;
+  animation: pios-motion-ring var(--dur-ambient) var(--ease-apple) infinite;
 }
 @keyframes pios-blink {
   0%, 49% { opacity: 1; }
   50%, 100% { opacity: 0; }
-}
-@keyframes pios-pulse {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.45; transform: scale(0.85); }
 }
 
 .effect-card {
@@ -273,7 +269,10 @@
   align-items: center;
   justify-content: center;
   pointer-events: none;
-  animation: pios-fade-up var(--dur-fast) var(--ease-apple) both;
+  animation: pios-motion-rise var(--dur-fast) var(--ease-apple) both;
+}
+.chat-drag-overlay[data-state="exiting"] {
+  animation: pios-motion-fade-out var(--dur-fast) var(--ease-exit) both;
 }
 .chat-drag-label {
   font-size: 14px;

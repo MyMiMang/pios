@@ -129,7 +129,7 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  animation: pios-pop-in var(--dur-fast) var(--ease-apple) both;
+  animation: pios-motion-pop var(--dur-fast) var(--ease-apple) both;
 }
 .orca-menu-pop.is-right { left: auto; right: 0; }
 .orca-menu-pop.is-above { top: auto; bottom: calc(100% + 8px); }
@@ -326,10 +326,10 @@
   display: inline-block;
   border: 1.6px solid var(--warn-border);
   border-top-color: var(--warn);
-  animation: pios-spin 820ms linear infinite;
+  animation: pios-motion-spin calc(var(--dur-panel) * 3) linear infinite;
 }
 .orca-dot-pulse {
-  animation: pios-soft-pulse 1.5s var(--ease-apple) infinite;
+  animation: pios-motion-pulse var(--dur-ambient) var(--ease-apple) infinite;
 }
 .orca-dept-group-title {
   display: flex;
@@ -389,11 +389,17 @@
 }
 .orca-quota-refresh:hover { background: var(--bg-hover); color: var(--text-primary); }
 .orca-quota-refresh-icon {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   line-height: 1;
 }
+.orca-quota-refresh-icon svg {
+  width: 13px;
+  height: 13px;
+}
 .orca-quota-refresh.is-spinning .orca-quota-refresh-icon {
-  animation: pios-spin 760ms linear infinite;
+  animation: pios-motion-spin calc(var(--dur-panel) * 3) linear infinite;
 }
 @media (prefers-reduced-motion: reduce) {
   .orca-ring-spin,
@@ -473,21 +479,6 @@
   color: var(--text-tertiary);
 }
 .composer-footline-dir { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.composer-perm-wrap { position: relative; }
-.composer-perm-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 27px;
-  padding: 0 9px;
-  border-radius: 7px;
-  font-size: 12px;
-  color: var(--text-secondary);
-  border: 1px solid transparent;
-  white-space: nowrap;
-}
-.composer-perm-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
-.composer-perm-btn.is-full { color: var(--warn); background: var(--warn-soft); border-color: var(--warn-border); }
 .send-circle {
   width: 28px;
   height: 28px;
@@ -506,71 +497,4 @@
 .send-circle:active:not(:disabled) { transform: scale(0.94); }
 .send-circle:disabled { opacity: 0.28; cursor: not-allowed; }
 .send-circle.is-stop { background: var(--danger-soft); color: var(--danger); border: 1px solid var(--danger-border); }
-
-/* Single-Row Composer Footer Guarantee (1440 / ~550 Split / 390 Narrow) */
-.orca-main-pane .composer-foot {
-  flex-wrap: nowrap;
-  gap: 6px;
-  min-width: 0;
-}
-.orca-main-pane .composer-left {
-  flex-wrap: nowrap;
-  gap: 4px;
-  min-width: 0;
-  flex: 0 1 auto;
-}
-.orca-main-pane .composer-left .icon-action {
-  height: 27px;
-  padding: 0 7px;
-  font-size: 12px;
-  gap: 4px;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-.orca-main-pane .composer-left .field-help {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.orca-main-pane .composer-perm-wrap { flex-shrink: 0; }
-.orca-main-pane .composer-right-actions {
-  flex-wrap: nowrap;
-  justify-content: flex-end;
-  gap: 6px;
-  min-width: 36px;
-  flex: 1 1 0%;
-}
-.orca-main-pane .composer-right-actions .send-circle { flex-shrink: 0; }
-.orca-main-pane .mp-trigger-wrap { min-width: 0; flex: 0 1 auto; max-width: 100%; }
-.orca-main-pane .mp-trigger {
-  min-width: 0;
-  max-width: min(210px, 100%);
-  overflow: hidden;
-  height: 27px;
-  padding: 0 7px;
-  gap: 5px;
-}
-.orca-main-pane .mp-trigger-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 1080px) { .orca-center { min-width: 300px; } }
-@container (max-width: 620px) {
-  .orca-main-pane .composer-shell { padding: 8px 14px 12px; }
-  .orca-main-pane .composer-left { gap: 3px; }
-  .orca-main-pane .composer-left .icon-action { height: 26px; padding: 0 6px; font-size: 11.5px; gap: 3px; }
-  .orca-main-pane .composer-perm-btn { height: 26px; padding: 0 6px; font-size: 11.5px; gap: 3px; }
-  .orca-main-pane .composer-right-actions { gap: 4px; }
-  .orca-main-pane .mp-trigger { height: 26px; padding: 0 6px; font-size: 11.5px; gap: 4px; max-width: min(164px, 100%); }
-  .orca-main-pane .mp-trigger-effort { display: none; }
-}
-@container (max-width: 480px) {
-  .orca-main-pane .composer-shell { padding: 8px 12px 10px; }
-  .orca-main-pane .composer-foot { gap: 4px; }
-  .orca-main-pane .composer-left .icon-action svg { display: none; }
-  .orca-main-pane .composer-perm-btn svg:last-child { display: none; }
-  .orca-main-pane .mp-ch-badge { display: none; }
-  .orca-main-pane .mp-trigger { max-width: min(126px, 100%); gap: 3px; }
-}
-@container (max-width: 355px) {
-  .orca-main-pane .composer-foot { flex-wrap: wrap; row-gap: 6px; }
-  .orca-main-pane .composer-right-actions { flex: 1 0 auto; }
-}

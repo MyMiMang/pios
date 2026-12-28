@@ -49,10 +49,28 @@
   color: var(--text-secondary);
 }
 
+.proactive-ack-row.is-warn {
+  border-left-color: var(--warn-border);
+  background: var(--warn-soft);
+}
+
 .proactive-ack-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   color: var(--ok);
   font-weight: 700;
   flex-shrink: 0;
+}
+
+.proactive-ack-row.is-warn .proactive-ack-mark {
+  color: var(--warn);
+}
+
+.proactive-ack-mark svg {
+  width: 13px;
+  height: 13px;
+  transform: translateY(1.5px);
 }
 
 .proactive-ack-text {

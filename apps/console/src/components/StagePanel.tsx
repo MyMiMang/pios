@@ -11,6 +11,7 @@ export interface StagePanelProps {
   readonly actions?: ReactNode | undefined;
   readonly toolbar?: ReactNode | undefined;
   readonly footer?: ReactNode | undefined;
+  readonly titleInTab?: boolean | undefined;
   readonly padding?: "default" | "flush" | undefined;
   readonly className?: string | undefined;
   readonly bodyClassName?: string | undefined;
@@ -31,6 +32,7 @@ export function StagePanel({
   actions,
   toolbar,
   footer,
+  titleInTab = false,
   padding = "default",
   className,
   bodyClassName,
@@ -42,10 +44,13 @@ export function StagePanel({
   children,
 }: StagePanelProps) {
   const isFlush = padding === "flush";
+  const headEmpty = Boolean(titleInTab && !badge && !subtitle && !meta && !actions);
   const classes = [
     "stage-panel",
     "stage-panel-enter",
     isFlush ? "is-flush" : "",
+    titleInTab ? "is-title-in-tab" : "",
+    headEmpty ? "is-head-empty" : "",
     className ?? "",
   ].filter(Boolean).join(" ");
 

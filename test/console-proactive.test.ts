@@ -419,7 +419,7 @@ test("2. createDemoPhase3 supports proactive CRUD, natural-language parsing, fil
 test("3. ChatMessageList and ProactiveRemindersSection render proactive badges, controls, disclosure panels and preserve RoutinesSection", async () => {
   assert.ok(renderApi, "SSR harness must be ready");
 
-  // Chat stream presentation: reminder badge + ack row
+  // Chat stream presentation: reminder badge + ok ack + warn abort ack (and false-positive guard)
   const chatHtml = renderApi.renderChatList([
     {
       id: "ack-1",
@@ -428,6 +428,46 @@ test("3. ChatMessageList and ProactiveRemindersSection render proactive badges, 
       time: "14:00",
       createdAt: 1_760_000_000_000,
       text: "记下了，明天 15:00 提醒你交房租。",
+      isSystemNotice: true,
+      proactiveKind: "ack",
+    },
+    {
+      id: "ack-ok-with-keyword",
+      messageId: "msg-ack-2" as MessageId,
+      role: "gm",
+      time: "14:05",
+      createdAt: 1_760_000_300_000,
+      text: "已设提醒：明天 09:00 提醒你排查登录失败问题",
+      isSystemNotice: true,
+      proactiveKind: "ack",
+    },
+    {
+      id: "ack-ok-with-exec-fail-text",
+      messageId: "msg-ack-2b" as MessageId,
+      role: "gm",
+      time: "14:06",
+      createdAt: 1_760_000_360_000,
+      text: "记下了，明天 09:00 提醒你：复盘昨晚执行失败。",
+      isSystemNotice: true,
+      proactiveKind: "ack",
+    },
+    {
+      id: "ack-voice-abort",
+      messageId: "msg-ack-3" as MessageId,
+      role: "gm",
+      time: "14:10",
+      createdAt: 1_760_000_600_000,
+      text: "剩余步骤未继续。无法监听真人键鼠让权信号，请检查辅助功能权限后重试。",
+      isSystemNotice: true,
+      proactiveKind: "ack",
+    },
+    {
+      id: "ack-mixed-not-executed",
+      messageId: "msg-ack-4" as MessageId,
+      role: "gm",
+      time: "14:11",
+      createdAt: 1_760_000_660_000,
+      text: "记下了，明天 09:00 提醒你：复盘。；本机动作未执行。",
       isSystemNotice: true,
       proactiveKind: "ack",
     },
@@ -444,6 +484,24 @@ test("3. ChatMessageList and ProactiveRemindersSection render proactive badges, 
   ]);
   assert.match(chatHtml, /data-proactive-kind="ack"/);
   assert.match(chatHtml, /记下了，明天 15:00 提醒你交房租/);
+  assert.match(
+    chatHtml,
+    /class="proactive-ack-row"[^>]*data-proactive-kind="ack"[^>]*data-proactive-tone="ok"[^>]*data-proactive-msg="msg-ack-2"[^>]*>.*?✓.*?排查登录失败问题/,
+  );
+  assert.match(
+    chatHtml,
+    /class="proactive-ack-row"[^>]*data-proactive-kind="ack"[^>]*data-proactive-tone="ok"[^>]*data-proactive-msg="msg-ack-2b"[^>]*>.*?✓.*?复盘昨晚执行失败/,
+  );
+  assert.match(
+    chatHtml,
+    /class="proactive-ack-row is-warn"[^>]*data-proactive-kind="ack"[^>]*data-proactive-tone="warn"[^>]*data-proactive-msg="msg-ack-3"/,
+  );
+  assert.match(
+    chatHtml,
+    /class="proactive-ack-row is-warn"[^>]*data-proactive-kind="ack"[^>]*data-proactive-tone="warn"[^>]*data-proactive-msg="msg-ack-4"/,
+  );
+  const abortSlice = chatHtml.slice(chatHtml.indexOf('data-proactive-msg="msg-ack-3"'), chatHtml.indexOf("剩余步骤未继续"));
+  assert.ok(!abortSlice.includes("✓"), "语音中止回执绝不能渲染绿色对勾");
   assert.match(chatHtml, /data-proactive-kind="reminder"/);
   assert.match(chatHtml, /data-proactive-badge="reminder"/);
   assert.match(chatHtml, /主动提醒/);

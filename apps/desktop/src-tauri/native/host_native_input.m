@@ -67,6 +67,7 @@ static CGEventRef inputEvent(CGEventTapProxy proxy, CGEventType type, CGEventRef
     inEventCallback = true;
     pios_host_tap_stop(stop, ticket);
     inEventCallback = false;
+    pios_overlay_cursor_hide();
     return event;
 }
 static void removeTap(void) {
@@ -340,12 +341,15 @@ static NSDictionary *pointer(NSDictionary *a, NSString *kind, pid_t pid, uint32_
         int32_t dx = a[@"deltaX"] == NSNull.null ? 0 : [a[@"deltaX"] intValue];
         CGEventRef scroll = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 2, dy, dx);
         if (!scroll) return pios_host_failure(@"input_dispatch_failed");
-        CGEventSetLocation(scroll, p); post(scroll); CFRelease(scroll);
+        CGEventSetLocation(scroll, p);
+        pios_overlay_cursor(p.x, p.y, false);
+        post(scroll); CFRelease(scroll);
     } else if (drag) {
         CGPoint previous = p;
         CGEventRef down = CGEventCreateMouseEvent(NULL, kCGEventLeftMouseDown, p, kCGMouseButtonLeft);
         CGEventRef up = CGEventCreateMouseEvent(NULL, kCGEventLeftMouseUp, p, kCGMouseButtonLeft);
         if (!down || !up) { if (down) CFRelease(down); if (up) CFRelease(up); return pios_host_failure(@"input_dispatch_failed"); }
+        pios_overlay_cursor(p.x, p.y, true);
         post(down); CFRelease(down);
         for (unsigned i = 1; i <= 12; i++) {
             CGPoint next = CGPointMake(p.x + (to.x - p.x) * i / 12.0, p.y + (to.y - p.y) * i / 12.0);
@@ -355,7 +359,9 @@ static NSDictionary *pointer(NSDictionary *a, NSString *kind, pid_t pid, uint32_
             if (!move) { blocked = @"input_dispatch_failed"; break; }
             post(move); CFRelease(move); previous = next;
         }
-        CGEventSetLocation(up, previous); post(up); CFRelease(up);
+        CGEventSetLocation(up, previous);
+        if (!blocked) pios_overlay_cursor(to.x, to.y, false);
+        post(up); CFRelease(up);
         if (blocked) return pios_host_failure(blocked);
     } else {
         bool right = [kind isEqualToString:@"right_click"];
@@ -369,6 +375,7 @@ static NSDictionary *pointer(NSDictionary *a, NSString *kind, pid_t pid, uint32_
             if (down && up) {
                 CGEventSetIntegerValueField(down, kCGMouseEventClickState, i);
                 CGEventSetIntegerValueField(up, kCGMouseEventClickState, i);
+                if (i == 1) pios_overlay_cursor(p.x, p.y, true);
             }
             if (!pair(down, up)) return pios_host_failure(@"input_dispatch_failed");
         }

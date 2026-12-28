@@ -335,7 +335,8 @@ test("3. 右侧多标签工作台 SSR：文档对比+意见栏、视频播放、
   const proj = makeProjectionWithMissions();
   const topHtml = api.renderTopBar();
   assert.match(topHtml, /id="btn-toggle-inspector"/);
-  assert.match(topHtml, /工作台/);
+  assert.match(topHtml, /aria-label="(?:展开|收起)工作台"/);
+  assert.doesNotMatch(topHtml, /orca-top-toggle-label/);
   assert.doesNotMatch(topHtml, /id="btn-toggle-split"|并排对照/);
 
   const docTab = makeArtifactStageTab("art-1" as ArtifactId, "交付方案.md");
@@ -488,9 +489,11 @@ test("5. Wave 1 工程守卫：单文件 <= 580 行、彻底清除死文件与�
   }
 
   const shellCss = readFileSync(join(consoleRoot, "src/styles/orca-shell.css"), "utf8");
-  assert.match(shellCss, /@container \(max-width: 480px\)/);
-  assert.match(shellCss, /@container \(max-width: 355px\)/);
-  assert.match(shellCss, /\.orca-main-pane \.composer-left \.icon-action svg\s*\{\s*display:\s*none;/);
+  const toolbarCss = readFileSync(join(consoleRoot, "src/styles/composer-toolbar.css"), "utf8");
+  assert.match(toolbarCss, /@container \(max-width: 620px\)/);
+  assert.match(toolbarCss, /@container \(max-width: 420px\)/);
+  assert.doesNotMatch(shellCss, /\.icon-action svg\s*\{\s*display:\s*none;/);
+  assert.doesNotMatch(toolbarCss, /svg\s*\{\s*display:\s*none;/);
   const stageBarSrc = readFileSync(join(consoleRoot, "src/components/OrcaStageBar.tsx"), "utf8");
   assert.match(stageBarSrc, /closest<HTMLElement>\("\.orca-stage-dyn-tab"\)/);
   assert.match(stageBarSrc, /scrollIntoView\(\{\s*inline:\s*"nearest",\s*block:\s*"nearest"\s*\}\)/);

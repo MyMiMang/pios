@@ -555,3 +555,11 @@ export function applySlashSelection(
   const nextText = `${before}${insert}${after}`;
   return { nextText, nextCaret: before.length + insert.length };
 }
+
+const PROACTIVE_ACK_WARN_RE = /^(?:无法确认电脑|提醒时间已经过去|前台模型暂不可用|未取得创建任务的成功回执|权限不足，无法|操作已中止|操作已取消|执行失败)|(?:^|[；;\n])(?:前面的步骤已有结果；)?(?:剩余步骤未继续|本机动作未执行|未设置提醒|未创建任务)/u;
+
+export function classifyProactiveAckTone(text: string): "ok" | "warn" {
+  const trimmed = text.trim();
+  if (!trimmed) return "ok";
+  return PROACTIVE_ACK_WARN_RE.test(trimmed) ? "warn" : "ok";
+}

@@ -62,7 +62,7 @@
 .fa-unavail li span { min-width: 0; flex: 1 1 260px; }
 .fa-fold-body { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--text-secondary); line-height: 1.6; }
 .fa-fold-body strong { color: var(--text-primary); }
-.fa-card.is-flash { animation: proxy-card-flash 2s ease-out 1; }
+.fa-card.is-flash { animation: proxy-card-flash var(--dur-ambient) var(--ease-apple) 1; }
 
 .fa-group h2 { margin: 0 0 6px; font-size: 13.5px; font-weight: 650; }
 .fa-group ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }

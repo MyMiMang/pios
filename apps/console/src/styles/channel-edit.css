@@ -156,7 +156,7 @@
 .net-retry-copy strong { color: var(--text-primary); font-size: 13px; }
 .net-retry-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
 
-.set-card.is-flash { animation: proxy-card-flash 2s ease-out 1; }
+.set-card.is-flash { animation: proxy-card-flash var(--dur-ambient) var(--ease-apple) 1; }
 @keyframes proxy-card-flash {
   0% { box-shadow: 0 0 0 3px var(--accent-soft, rgba(80, 120, 255, 0.25)); border-color: var(--accent); }
   100% { box-shadow: none; }

@@ -5,6 +5,7 @@ import type {
 import {
   describeWorktreeMergeResult, formatWorktreeStatus, parseUnifiedDiffLines, shortCommit,
 } from "../api/worktree-format.ts";
+import { CloseIcon } from "./Icons.tsx";
 
 export interface WorktreeGitPanelProps {
   readonly worktrees: readonly WorktreeSummary[];
@@ -306,7 +307,9 @@ export function WorktreeGitPanel({
           <>
             <div className="dlg-head">
               <h1 id="dlg-wt-diff-title">{dialogEntry?.taskTitle ?? "代码分支差异"}</h1>
-              <button type="button" className="btn btn-sm btn-ghost" onClick={() => setDialogTaskId(null)}>关闭</button>
+              <button type="button" className="pios-icon-close" aria-label="关闭" title="关闭" onClick={() => setDialogTaskId(null)}>
+                <CloseIcon />
+              </button>
             </div>
             <div className="dlg-body scroller">{renderDiffBody(dialogDiff, dialogTaskId, true)}</div>
           </>

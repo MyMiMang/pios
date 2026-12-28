@@ -302,7 +302,7 @@ export const renderPicker = (props) => renderToStaticMarkup(createElement(ChatIm
     onShowToast: () => {},
   });
   assert.match(composerHtml, /id="btn-chat-attach"/);
-  assert.match(composerHtml, />[^<]*附件<\/button>/);
+  assert.match(composerHtml, /aria-label="添加附件"/);
   assert.doesNotMatch(composerHtml, /id="btn-chat-image"/);
   assert.doesNotMatch(composerHtml, /id="input-chat-images"/);
 

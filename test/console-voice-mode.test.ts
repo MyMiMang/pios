@@ -180,7 +180,7 @@ test("1. 统一入口、零第二常驻按钮、空闲 0px、双主题与 390px 
   }
   assert.doesNotMatch(menuBtn, /逐次确认/);
   const activeBtn = ui.renderTrigger({ entryMode: "continuous", continuousPhase: "acting" });
-  for (const pat of [/id="btn-chat-voice-input"/, />.*停止</]) assert.match(activeBtn, pat);
+  for (const pat of [/id="btn-chat-voice-input"/, /aria-pressed="true"/, /aria-label="停止语音操控"/]) assert.match(activeBtn, pat);
 
   const settingsHtml = ui.renderSettings(LOCAL_CFG);
   for (const pat of [/本地流式/, /中文（zh-CN）/, /English（en-US）/, /只改变识别后发句方式，不影响常规连贯执行与高危操作手动确认的安全边界/]) assert.match(settingsHtml, pat);
@@ -565,7 +565,7 @@ test("8. 结构化错误码判类 busy（非文案匹配）、非 busy 保持 st
   assert.equal(busyState.technicalReason?.includes("stream_lost"), false);
 
   const busyHtml = ui.renderBar(busyState);
-  for (const pat of [/当前有其他对话或本机操作正在进行，请稍后再试/, /id="btn-voice-retry-mic"[^>]*>\s*重试\s*</, />\s*关闭\s*</]) {
+  for (const pat of [/当前有其他对话或本机操作正在进行，请稍后再试/, /id="btn-voice-retry-mic"[^>]*>\s*重试\s*</, /aria-label="关闭"/]) {
     assert.match(busyHtml, pat);
   }
   assert.doesNotMatch(busyHtml, /与本地主台连接中断|btn-voice-open-settings|btn-voice-switch-cloud/);

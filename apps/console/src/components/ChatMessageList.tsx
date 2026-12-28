@@ -3,6 +3,7 @@ import type {
   ApprovalId, ArtifactId, DepartmentView, MessageId, MissionId, ModelPick, RoleId, RunId,
 } from "@pios/contracts";
 import type { ChannelOption } from "../api/catalog.ts";
+import { classifyProactiveAckTone } from "../api/chat-format.ts";
 import { formatMessageClock, formatMessageFullTime } from "../api/context-menu.ts";
 import { findMissionInProjection } from "../api/mission-artifacts.ts";
 import type { RoleNameLookup } from "../api/supervision-format.ts";
@@ -15,8 +16,9 @@ import {
   ChatCompletionReceiptCard, ChatErrorBubble, ChatSupplementNotice, InlineConfirmCard,
   ModelReceiptBar, ThinkingIndicator, UnresolvedEffectCard,
 } from "./ChatCards.tsx";
+import { IconSwapSlot } from "./ActionIconButton.tsx";
 import { MessageFooterBar, UserMessageBubble } from "./ChatMessageQuote.tsx";
-import { VolumeIcon } from "./Icons.tsx";
+import { AlertTriangleIcon, StopIcon, VolumeIcon } from "./Icons.tsx";
 import { MarkdownText } from "./MarkdownText.tsx";
 import { PixelCatAvatar } from "./PixelCatAvatar.tsx";
 import { ToolTraceBlock } from "./ToolTraceBlock.tsx";
@@ -209,27 +211,25 @@ const ChatGmRow = memo(function ChatGmRow({
             fullTimeTitle={fullTimeTitle}
             copyText={item.isError ? "" : item.text}
             canQuote={!item.isError}
+            pinned={isSpeaking}
             onCopy={() => onCopyText(item.text)}
             onQuote={() => onQuoteText(authorLabel, item.text)}
-            extra={(
-              <>
-                {voiceTtsEnabled && !item.isError && item.text.trim() && (
-                  <button
-                    type="button"
-                    className={`msg-speak-btn${isSpeaking ? " is-speaking" : ""}`}
-                    data-speak-msg={item.id}
-                    disabled={!isSpeaking && speakBusy}
-                    onClick={() => onSpeakText(item.text, item.id)}
-                  >
-                    <VolumeIcon />
-                    <span>{isSpeaking ? "停止" : "朗读"}</span>
-                  </button>
-                )}
-                {!item.receipt && item.gmModelLabel && (
-                  <span className="msg-footer-model-tag">{item.gmModelLabel}</span>
-                )}
-              </>
-            )}
+            extra={voiceTtsEnabled && !item.isError && item.text.trim() ? (
+              <button
+                type="button"
+                className={`msg-footer-btn is-icon-only${isSpeaking ? " is-speaking" : ""}`}
+                data-speak-msg={item.id}
+                aria-label={isSpeaking ? "停止朗读" : "朗读这条回复"}
+                title={isSpeaking ? "停止朗读" : "朗读这条回复"}
+                disabled={!isSpeaking && speakBusy}
+                onClick={() => onSpeakText(item.text, item.id)}
+              >
+                <IconSwapSlot icon={<VolumeIcon />} activeIcon={<StopIcon />} active={isSpeaking} />
+              </button>
+            ) : undefined}
+            trailing={!item.receipt && item.gmModelLabel ? (
+              <span className="msg-footer-model-tag">{item.gmModelLabel}</span>
+            ) : undefined}
           />
         )}
         {item.receipt && <ModelReceiptBar receipt={item.receipt} time="" />}
@@ -374,15 +374,20 @@ export const ChatMessageList = memo(function ChatMessageList({
           const timeLabel = item.createdAt ? formatMessageClock(item.createdAt) : item.time;
           const fullTimeTitle = item.createdAt ? formatMessageFullTime(item.createdAt) : item.time;
           if (item.proactiveKind === "ack") {
+            const ackTone = item.proactiveTone ?? classifyProactiveAckTone(item.text);
+            const isWarn = ackTone === "warn";
             return (
               <div
                 key={stableKey}
-                className="proactive-ack-row"
+                className={`proactive-ack-row${isWarn ? " is-warn" : ""}`}
                 data-proactive-kind="ack"
+                data-proactive-tone={ackTone}
                 data-proactive-msg={item.messageId ?? item.id}
                 role="status"
               >
-                <span className="proactive-ack-mark" aria-hidden="true">✓</span>
+                <span className="proactive-ack-mark" aria-hidden="true">
+                  {isWarn ? <AlertTriangleIcon /> : "✓"}
+                </span>
                 <span className="proactive-ack-text">{item.text}</span>
                 {timeLabel && (
                   <span className="proactive-ack-time tabular" title={fullTimeTitle}>

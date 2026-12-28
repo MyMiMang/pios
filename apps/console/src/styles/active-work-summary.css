@@ -57,7 +57,7 @@
 
 .active-work-dot.is-live {
   background: var(--accent);
-  animation: orca-pulse 1.8s ease-in-out infinite;
+  animation: pios-motion-pulse var(--dur-ambient) var(--ease-apple) infinite;
 }
 
 .active-work-dot.is-warn {

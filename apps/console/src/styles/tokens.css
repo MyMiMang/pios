@@ -86,14 +86,28 @@
   --stage-pad-y: 14px;
   --focus-ring: 0 0 0 2px var(--border-strong);
 
-  /* Unified Apple-grade motion tokens (Gemini-calibrated brisk cadence) */
+  /* Unified Apple-grade motion tokens (calibrated brisk cadence + WKWebView fallback) */
   --ease-apple: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-snappy: cubic-bezier(0.2, 0, 0, 1);
-  --ease-spring: cubic-bezier(0.34, 1.45, 0.64, 1);
-  --dur-instant: 110ms;
-  --dur-fast: 160ms;
-  --dur-base: 220ms;
-  --dur-panel: 260ms;
+  --ease-exit: cubic-bezier(0.4, 0, 1, 1);
+  --ease-spring: cubic-bezier(0.34, 1.28, 0.64, 1);
+  --dur-instant: 90ms;
+  --dur-fast: 150ms;
+  --dur-base: 210ms;
+  --dur-panel: 270ms;
+  --dur-ambient: 1800ms;
+  --dur-reduced: 110ms;
+}
+
+@supports (transition-timing-function: linear(0, 1)) {
+  :root,
+  :root[data-theme="dark"],
+  :root[data-theme="light"] {
+    --ease-spring: linear(
+      0, 0.009, 0.035 2.1%, 0.141, 0.281 6.7%, 0.723 12.9%, 0.938 16.7%,
+      1.017, 1.044 24.7%, 1.009 33.4%, 0.996 42%, 1.001 58%, 1
+    );
+  }
 }
 
 :root[data-theme="light"] {
@@ -364,18 +378,68 @@ dialog {
   width: min(460px, calc(100vw - 32px));
   max-height: calc(100dvh - 48px);
   overflow: hidden;
+  opacity: 0;
+  transition:
+    opacity var(--dur-fast) var(--ease-exit),
+    transform var(--dur-fast) var(--ease-exit),
+    display var(--dur-fast) var(--ease-exit),
+    overlay var(--dur-fast) var(--ease-exit);
+  transition-behavior: allow-discrete;
 }
-dialog[open] {
+@media (prefers-reduced-motion: no-preference) {
+  dialog {
+    transform: translate3d(0, 6px, 0) scale(0.965);
+  }
+}
+dialog[open]:not([data-closing]) {
   display: flex;
   flex-direction: column;
-  animation: pios-modal-in var(--dur-base) var(--ease-apple) backwards;
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+  transition-duration: var(--dur-base);
+  transition-timing-function: var(--ease-apple);
+}
+@starting-style {
+  dialog[open]:not([data-closing]) {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  @starting-style {
+    dialog[open]:not([data-closing]) {
+      transform: translate3d(0, 6px, 0) scale(0.965);
+    }
+  }
+}
+dialog[open][data-closing] {
+  display: flex;
+  flex-direction: column;
+  opacity: 0;
 }
 dialog:modal { overscroll-behavior: contain; }
 dialog::backdrop {
-  background: var(--backdrop-dim);
-  backdrop-filter: blur(2px);
+  background: rgba(0, 0, 0, 0);
+  backdrop-filter: blur(0px);
   overflow: hidden;
   overscroll-behavior: contain;
+  transition:
+    background-color var(--dur-fast) var(--ease-exit),
+    backdrop-filter var(--dur-fast) var(--ease-exit),
+    display var(--dur-fast) var(--ease-exit),
+    overlay var(--dur-fast) var(--ease-exit);
+  transition-behavior: allow-discrete;
+}
+dialog[open]:not([data-closing])::backdrop {
+  background: var(--backdrop-dim);
+  backdrop-filter: blur(2px);
+  transition-duration: var(--dur-base);
+  transition-timing-function: var(--ease-apple);
+}
+@starting-style {
+  dialog[open]:not([data-closing])::backdrop {
+    background: rgba(0, 0, 0, 0);
+    backdrop-filter: blur(0px);
+  }
 }
 .dlg-head {
   padding: 15px 18px 12px;
@@ -428,30 +492,35 @@ dialog::backdrop {
   font-weight: 550;
   box-shadow: var(--shadow-lg);
   max-width: min(380px, calc(100vw - 32px));
-  animation: pios-toast-in var(--dur-base) var(--ease-apple) both;
+}
+.toast-pill[data-state="exiting"] {
+  pointer-events: none;
 }
 
-@keyframes pios-modal-in {
-  from { opacity: 0; transform: translateY(6px) scale(0.975); }
-  to { opacity: 1; transform: translateY(0) scale(1); }
-}
-
-@keyframes pios-toast-in {
-  from { opacity: 0; transform: translateY(6px) scale(0.96); }
-  to { opacity: 1; transform: translateY(0) scale(1); }
+@media (prefers-reduced-motion: no-preference) {
+  .toast-pill {
+    animation: pios-motion-pop var(--dur-base) var(--ease-apple) both;
+  }
+  .toast-pill[data-state="exiting"] {
+    animation: pios-motion-pop-out var(--dur-fast) var(--ease-exit) both;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  :root,
-  :root[data-theme="dark"],
-  :root[data-theme="light"] {
-    --dur-instant: 0.01ms;
-    --dur-fast: 0.01ms;
-    --dur-base: 0.01ms;
-    --dur-panel: 0.01ms;
+  dialog,
+  dialog[open]:not([data-closing]),
+  dialog::backdrop,
+  dialog[open]:not([data-closing])::backdrop {
+    transition-property: opacity, background-color, display, overlay;
+    transition-duration: var(--dur-reduced);
+    transform: none;
   }
-  dialog[open],
   .toast-pill {
-    animation: none;
+    animation: pios-motion-fade var(--dur-reduced) linear both;
+    transform: none;
+  }
+  .toast-pill[data-state="exiting"] {
+    animation: pios-motion-fade-out var(--dur-reduced) linear both;
+    transform: none;
   }
 }
