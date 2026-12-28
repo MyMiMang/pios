@@ -30,7 +30,7 @@ export { applyFastOverrides, FAST_CAPABLE_KINDS, isFastCapableKind, isUnsupporte
 export { createAccounts, fixedEgress, type RuntimeFiles } from "./settings.ts";
 export { accountIdentity, RuntimeError, runtimeToolFeedback, type Obj } from "./guard.ts";
 export { continueDialog, continueTruncatedText, executeDirectTurn, startDialog, textMessage, type ApiTurn } from "./direct.ts";
-export { appendAssistantTurn, canonicalToolParameters, userDialogMessage } from "./api-request.ts";
+export { appendAssistantTurn, canonicalToolParameters, projectToolImages, userDialogMessage, type ToolImageHistory } from "./api-request.ts";
 export * from "./dialog-cache.ts";
 export { parseAntigravityQuota, parseClaudeQuota, parseCodexQuota } from "./cli-quota.ts";
 export { parseOpenCodeAuthOutput } from "./cli-process.ts";

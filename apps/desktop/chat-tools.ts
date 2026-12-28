@@ -132,12 +132,12 @@ export function createChatTools(
     },
     {
       name: "pi.host.screen",
-      description: "只读获取本机当前前台窗口摘要（受本机操控开关与隐私窗口守卫约束）。",
+      description: "只读返回本机前台窗口摘要、实时截图与视觉坐标（受本机操控开关与隐私窗口守卫约束）。",
       inputSchema: schema({}),
     },
     {
       name: "pi.host.input",
-      description: "向本机前台窗口发送单次受控键鼠动作（受本机操控开关、确认门禁与安全底线约束）。",
+      description: '向本机前台窗口发送受分级风控和安全底线约束的单次动作：click/double_click/right_click/drag/scroll 传坐标，可选 coordSpace（"image" 或 "logical"）和 display（默认主屏 "primary"）；type 仅传 kind 与 text，hotkey 仅传 kind 与 keys。',
       inputSchema: schema(inputSchema, ["kind"]),
     },
     hostAppDefinition,

@@ -105,6 +105,42 @@ test("hard_block: 锁屏/密码框/真人接管/急停/整个系统设置/钥匙
   assert.equal(clipDecision.allowAuto, false);
 });
 
+test("微信复合指令只确认发送关口；无标签的转账和不可逆删除仍从严", () => {
+  const context = { frontmostApp: "微信", frontmostTitle: "聊天", userIntent: "打开微信给张三发消息说晚上到" };
+  const click = { kind: "click", display: "1", x: 300, y: 400 } as const;
+  for (const action of [
+    { kind: "open_app", appNameOrBundleId: "微信" },
+    { kind: "activate_app", appNameOrBundleId: "微信" },
+    { ...click, kind: "scroll", direction: "down", amount: 2 },
+    { kind: "type", text: "张三" },
+    click,
+  ] as const) assert.equal(classifyHostRisk({ action, context }).tier, "direct_safe", action.kind);
+
+  const decideClick = (patch: Partial<Parameters<typeof classifyHostRisk>[0]["context"]>) =>
+    classifyHostRisk({ action: click, context: { ...context, ...patch } });
+  for (const targetRole of ["AXTextField", "AXSearchField", "AXComboBox", "AXScrollArea", "AXTab", "AXOutline"]) {
+    assert.equal(decideClick({ targetRole, targetLabel: "搜索", userIntent: "给张三发消息" }).tier, "direct_safe");
+  }
+  for (const [patch, reason] of [
+    [{ targetRole: "AXButton", targetLabel: "发送" }, "outbound_communication"],
+    [{ frontmostTitle: "撰写邮件" }, "outbound_communication"],
+    [{ userIntent: "给张三发消息" }, "outbound_communication"],
+    [{ userIntent: "打开微信并转账" }, "payment_or_transfer"],
+    [{ userIntent: "打开 Finder 并清空废纸篓" }, "irreversible_delete"],
+  ] as const) {
+    const result = decideClick(patch);
+    assert.equal(result.tier, "force_confirm", reason);
+    assert.equal(result.reason, reason);
+  }
+  const submit = { kind: "hotkey", keys: ["return"] } as const;
+  assert.equal(classifyHostRisk({ action: submit, context }).tier, "force_confirm");
+  assert.equal(classifyHostRisk({ action: submit }).reason, "submit_hotkey");
+  for (const frontmostTitle of ["确认付款", "永久删除"]) {
+    assert.equal(classifyHostRisk({ action: { kind: "type", text: "张三" }, context: { ...context, frontmostTitle } }).tier,
+      "force_confirm");
+  }
+});
+
 test("force_confirm: 方案一回车强确认/cmd+delete/非白名单快捷键/支付外发删除/非白名单多行输入/高敏终端", () => {
   const safeCtx = { frontmostApp: "Google Chrome", frontmostBundleId: "com.google.Chrome", frontmostTitle: "搜索" };
 

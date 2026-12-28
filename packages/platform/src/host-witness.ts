@@ -7,7 +7,7 @@ export function hostPlatform(platform: string = process.platform): HostPlatform 
 }
 export function hostPermissionsGuide(platform = hostPlatform()) {
   switch (platform) {
-    case "darwin": return "安装后如需操作本机窗口，请在「系统设置 › 隐私与安全性」的「辅助功能」和「屏幕录制」中分别允许 PiOS 独立的 CuaDriver。";
+    case "darwin": return "安装后如需操作本机窗口，请在「系统设置 › 隐私与安全性」的「辅助功能」和「屏幕录制」中分别允许 PiOS。";
     case "win32": return "仅支持已解锁的当前用户桌面；请在本机确认系统授权。安全桌面、密码框和提权窗口不可操作。";
     default: return "需要可核验的本地图形会话与辅助功能服务。锁屏、无法确认焦点或权限时不可操作。";
   }

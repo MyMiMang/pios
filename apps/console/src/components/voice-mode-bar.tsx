@@ -303,7 +303,7 @@ export function ContinuousVoiceControlBar({
           <div className="vc-actions">
             {showDirectNotice && (
               <span className="vc-notice is-warn" data-voice-direct-notice="true">
-                这次会直接发送；电脑操作仍需逐次确认
+                识别后直接发送；支付、发信、删除、回车等高危操作仍需你手动确认
               </span>
             )}
             {showHostNotice && (

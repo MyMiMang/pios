@@ -60,6 +60,8 @@ type DualBridgeState = {
   actions: { leaseId: string; expectedGeneration: string; authorization: Record<string, unknown>; action: HostNativeAction }[];
   consumedApprovals: Set<string>;
   captureError?: string | undefined;
+  approvalIdle?: number[];
+  restoredTitle?: string;
 };
 
 async function startDualNativeBridge(t: TestContext, getBoot: () => PrivateBootstrap) {
@@ -125,6 +127,7 @@ async function startDualNativeBridge(t: TestContext, getBoot: () => PrivateBoots
       }
       case "lease_acquire":
         if (state.emergencyStop) reply = { ok: false, code: "emergency_stopped" };
+        else if (state.approvalIdle?.length) reply = { ok: false, code: "human_takeover" };
         else if (state.activeLease) reply = { ok: false, code: "lease_busy" };
         else {
           const leaseId = `lease-${++leaseSeq}`;
@@ -151,7 +154,8 @@ async function startDualNativeBridge(t: TestContext, getBoot: () => PrivateBoots
       }
       case "emergency_stop_state":
         if (payload.stop === true) { state.stopTriggers++; state.emergencyStop = true; state.stopReason = "requested"; state.activeLease = null; }
-        reply = { ok: true, emergencyStop: state.emergencyStop, humanTakeover: state.humanTakeover, reason: state.stopReason, humanIdleMs: state.humanTakeover ? 5 : 5000 };
+        const humanIdleMs = state.approvalIdle?.shift() ?? (state.humanTakeover ? 5 : 5000);
+        reply = { ok: true, emergencyStop: state.emergencyStop, humanTakeover: state.humanTakeover, reason: state.stopReason, humanIdleMs };
         break;
       case "action": {
         if (!state.activeLease || state.activeLease.id !== payload.leaseId) { reply = { ok: false, code: "lease_expired" }; break; }
@@ -172,6 +176,10 @@ async function startDualNativeBridge(t: TestContext, getBoot: () => PrivateBoots
           if (act.appNameOrBundleId === "com.google.Chrome") {
             state.frontmostApp = "Google Chrome"; state.frontmostTitle = "New Tab";
             state.focusGeneration = `fg-chrome-${state.actions.length}`; state.ax = [];
+          } else if (act.kind === "activate_app" && act.appNameOrBundleId === "com.apple.Notes" && state.restoredTitle) {
+            const same = state.restoredTitle === "Meeting Notes";
+            Object.assign(state, { frontmostApp: "Notes", frontmostTitle: state.restoredTitle, frontmostPid: 500,
+              frontmostWindowId: same ? 101 : 102, focusGeneration: same ? "fg-1" : "fg-other-note" });
           } else if (act.appNameOrBundleId === "com.apple.Notes") {
             state.frontmostApp = "Notes"; state.frontmostTitle = "Quick Note"; state.focusGeneration = `fg-notes-${state.actions.length}`;
           }
@@ -259,7 +267,7 @@ test("2. 三入口统一汇流、全动作集、三级风控与全权下强确�
   t.after(() => { bridge.close(); nativeClient.close(); });
 
   const witness = createHostWitness({ platform: "darwin", probe: bridge.probe });
-  const nativeBackend = createNativeMacHostBackend({ client: nativeClient, witness, platform: "darwin" });
+  const nativeBackend = createNativeMacHostBackend({ client: nativeClient, platform: "darwin" });
   const guard = createHostActionGuard(witness, bridge.signal);
   const pendingChatCards: string[] = [];
   const approvals = createChatApprovals(h.s, card => { if (card.state === "pending") pendingChatCards.push(card.id); });
@@ -317,26 +325,39 @@ test("2. 三入口统一汇流、全动作集、三级风控与全权下强确�
   assert.equal(dual.state.actions.length, actionsBeforeBlock);
   assert.equal(pendingChatCards.length, 0);
 
-  // Force-confirm under full access: no lease held while pending; drift -> focus_changed; stable -> approved + digest.
-  const driftOp = chatTools.invokeChatTool(chatCtx, chatRun, "pi.host.input", { kind: "hotkey", keys: ["return"] }, null);
-  const driftCardId = await poll(async () => pendingChatCards.shift());
-  assert.equal(dual.state.activeLease, null);
-  dual.state.frontmostTitle = "Drifted Window"; dual.state.focusGeneration = "fg-drifted";
-  approvals.respond(driftCardId, "approved");
-  assert.equal(obj((await driftOp).value).reason, "focus_changed");
-  assert.equal(dual.state.actions.length, actionsBeforeBlock);
-  assert.equal(dual.state.activeLease, null);
-
-  const payOp = chatTools.invokeChatTool(chatCtx, chatRun, "pi.host.input", { kind: "click", display: "1", x: 350, y: 135 }, null);
-  const payCardId = await poll(async () => pendingChatCards.shift());
-  assert.equal(dual.state.activeLease, null);
-  approvals.respond(payCardId, "approved");
-  assert.equal(obj((await payOp).value).confirmed, true);
-  const lastApproved = dual.state.actions.at(-1)!;
-  assert.equal(lastApproved.authorization.mode, "approved");
-  assert.equal(lastApproved.authorization.approvalId, payCardId);
-  assert.equal(lastApproved.authorization.actionDigest, computeHostNativeActionDigest(lastApproved.action, lastApproved.expectedGeneration));
-  assert.equal(dual.state.activeLease, null);
+  // A local approval may focus PiOS; another app or a different restored window is never authorized.
+  const original = { frontmostApp: "Notes", frontmostTitle: "Meeting Notes", frontmostPid: 500,
+    frontmostWindowId: 101, focusGeneration: "fg-1" };
+  for (const scenario of ["third-party", "wrong-window", "restored"] as const) {
+    Object.assign(dual.state, original);
+    const before = dual.state.actions.length;
+    const payOp = chatTools.invokeChatTool(chatCtx, chatRun, "pi.host.input", { kind: "click", display: "1", x: 350, y: 135 }, null);
+    const card = await poll(async () => pendingChatCards.shift());
+    assert.equal(dual.state.activeLease, null);
+    const ownWindow = scenario !== "third-party";
+    Object.assign(dual.state, { frontmostApp: ownWindow ? "PiOS" : "TextEdit", frontmostTitle: "Another Window",
+      frontmostPid: 501, frontmostWindowId: 111, focusGeneration: "fg-intervening",
+      restoredTitle: scenario === "wrong-window" ? "Other Note" : original.frontmostTitle, approvalIdle: [300, 380] });
+    approvals.respond(card, "approved");
+    const result = obj((await payOp).value);
+    const dispatched = dual.state.actions.slice(before);
+    assert.deepEqual(dual.state.approvalIdle, []);
+    assert.deepEqual(dispatched.map(a => a.action.kind), scenario === "restored" ? ["activate_app", "click"] : ownWindow ? ["activate_app"] : []);
+    if (ownWindow) {
+      assert.deepEqual(dispatched[0]?.authorization, { mode: "direct_safe" });
+      assert.equal(dispatched[0]?.expectedGeneration, "fg-intervening");
+    }
+    if (scenario === "restored") {
+      const approved = dispatched[1]!;
+      assert.equal(result.confirmed, true);
+      assert.equal(approved.leaseId, dispatched[0]?.leaseId);
+      assert.equal(approved.expectedGeneration, original.focusGeneration);
+      assert.deepEqual(approved.authorization, { mode: "approved", approvalId: card,
+        actionDigest: computeHostNativeActionDigest(approved.action, original.focusGeneration) });
+    } else assert.equal(result.reason, "focus_changed");
+    assert.equal(dual.state.consumedApprovals.has(card), scenario === "restored");
+    assert.equal(dual.state.activeLease, null);
+  }
 
   // Entry B: Specialist Agent via real toolDispatcher + SQLite store
   const task = h.open("视觉专员", ["host.screen", "host.input", "pi.host.app"]);
@@ -397,7 +418,7 @@ test("3. 三类意图端到端串联（纯问答/跨应用无AX视觉闭环/混�
           reply = '{"n":1,"op":"app","args":{"action":"open","appName":"谷歌浏览器"}}\n{"n":2,"op":"end"}\n';
         } else {
           assert.deepEqual(payload.observation.elements, []);
-          reply = '{"n":1,"op":"input","args":{"kind":"click","display":"1","coordSpace":"image","x":640,"y":120}}\n{"n":2,"op":"end"}\n';
+          reply = '{"n":1,"op":"input","args":{"kind":"click","coordSpace":"image","x":640,"y":120}}\n{"n":2,"op":"end"}';
         }
       } else if (payload.instruction.includes("打开备忘录")) {
         reply = '{"n":1,"op":"app","args":{"action":"open","appName":"备忘录"}}\n{"n":2,"op":"end"}\n';
@@ -472,6 +493,7 @@ test("3. 三类意图端到端串联（纯问答/跨应用无AX视觉闭环/混�
     assert.equal(dual.state.actions.length, 2);
     assert.equal(dual.state.actions[0]?.action.kind, "open_app");
     assert.equal(dual.state.actions[1]?.action.kind, "click");
+    assert.equal(obj(dual.state.actions[1]?.action).displayId, 1);
     assert.equal(dual.state.actions[1]?.expectedGeneration.startsWith("cap-"), true);
     assert.deepEqual(seenImages.slice(0, 4), [1, 2, 1, 2]);
     assert.ok(dual.state.overlays.some(o => o.phase === "listening"));
@@ -489,6 +511,10 @@ test("3. 三类意图端到端串联（纯问答/跨应用无AX视觉闭环/混�
     const capErrReply = await say("打开谷歌浏览器然后点击页面搜索框");
     assert.match(capErrReply, /屏幕录制/u);
     assert.notEqual(dual.state.overlays.at(-1)?.phase, "hidden");
+    dual.state.captureError = "system_dialog_active";
+    const beforeDialog = dual.state.actions.length;
+    assert.match(await say("打开谷歌浏览器然后点击页面搜索框"), /请先手动处理该系统弹窗/u);
+    assert.equal(dual.state.actions.length, beforeDialog);
     dual.state.captureError = undefined;
 
     dual.state.humanTakeover = true; dual.state.stopReason = "human_takeover";
@@ -496,9 +522,10 @@ test("3. 三类意图端到端串联（纯问答/跨应用无AX视觉闭环/混�
     assert.ok(dual.state.overlays.some(o => o.phase === "stopped"));
     dual.state.humanTakeover = false; dual.state.stopReason = null;
 
+    const stopTriggers = dual.state.stopTriggers;
     ok(await call({ kind: "voice.mode.stop", ...scope, why: "button" }));
-    await poll(async () => dual.state.stopTriggers >= 1 ? true : undefined, 2000);
     await poll(async () => dual.state.overlays.at(-1)?.phase === "hidden" ? true : undefined, 2000);
+    assert.equal(dual.state.stopTriggers, stopTriggers);
   }
 });
 

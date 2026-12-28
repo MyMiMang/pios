@@ -1,6 +1,6 @@
 export type HostPlatform = "darwin" | "win32" | "linux" | "unknown";
 export const HOST_GUARDRAIL_REASONS = Object.freeze([
-  "screen_locked", "secure_input", "sensitive_window", "focus_changed", "human_takeover", "lease_busy",
+  "screen_locked", "secure_input", "system_dialog_active", "sensitive_window", "focus_changed", "human_takeover", "lease_busy",
   "unsupported_platform", "witness_unavailable", "permission_missing", "disallowed_tool", "unsafe_path", "disallowed_protocol",
 ] as const);
 export type HostGuardrailReason = (typeof HOST_GUARDRAIL_REASONS)[number];

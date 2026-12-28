@@ -2,9 +2,9 @@ import { readApiQuota } from "./api-quota.ts";
 import type { IncomingHttpHeaders } from "node:http";
 import timers from "node:timers/promises";
 import { ensure, RuntimeError, type Obj } from "./guard.ts";
-import { continueDialog, requestBody, startDialog, textMessage } from "./api-request.ts";
+import { continueDialog, projectToolImages, requestBody, startDialog, textMessage, type ToolImageHistory } from "./api-request.ts";
 import { readTurn, type ApiTurn } from "./api-response.ts";
-import { MAX_MODEL_CALLS, type AdapterIO, type ModelContext, type Perform } from "./protocol.ts";
+import { MAX_MODEL_CALLS, type AdapterIO, type ModelContext, type Perform, type ToolDialogResult } from "./protocol.ts";
 import { receive } from "./transport.ts";
 import { validateArguments } from "./policy.ts";
 
@@ -139,12 +139,14 @@ export async function continueTruncatedText(ctx: ModelContext, signal: AbortSign
 
 export const directApi: Perform = async (ctx, signal, io) => {
   const dialog = startDialog(io);
+  const toolImages: ToolImageHistory = new Map();
   for (let turn = 0; turn < MAX_MODEL_CALLS; turn++) {
     // Bare Direct has no transferable checkpoint after dispatching any tool. It may reconnect
     // the same dialog on transient transport errors, but never resubmit a rate-limited tool follow-up.
-    const result = await executeDirectTurn(ctx, signal, io, dialog, turn, { rateLimit: turn === 0, markBoundary: turn === 0 });
+    const wireDialog = projectToolImages(io.account.channel.kind, dialog, toolImages);
+    const result = await executeDirectTurn(ctx, signal, io, wireDialog, turn, { rateLimit: turn === 0, markBoundary: turn === 0 });
     if (!result.calls.length) {
-      const continued = await continueTruncatedText(ctx, signal, io, dialog, result, turn);
+      const continued = await continueTruncatedText(ctx, signal, io, wireDialog, result, turn);
       turn += continued.extraCalls;
       if (turn + 1 >= MAX_MODEL_CALLS) return;
       const nudge = await io.beforeFinish?.();
@@ -155,13 +157,13 @@ export const directApi: Perform = async (ctx, signal, io) => {
     }
     ensure(!ctx.oneShot && result.calls.every(c => io.tools.some(t => t.name === c.name)), "tool_denied", "denied");
     for (const call of result.calls) validateArguments(call.args);
-    const results: string[] = [];
+    const results: ToolDialogResult[] = [];
     for (const call of result.calls) {
       const reply = await io.tool(call.id, call.name, call.args);
       if (reply.terminal) return;
-      results.push(JSON.stringify(reply.value));
+      results.push({ text: JSON.stringify(reply.value) ?? "null", ...(reply.images?.length ? { images: reply.images } : {}) });
     }
-    continueDialog(io, dialog, result, results);
+    continueDialog(io, dialog, result, results, toolImages);
   }
   throw new RuntimeError("turn_limit", "circuit_open");
 };

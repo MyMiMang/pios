@@ -73,9 +73,41 @@ fn one_operator_and_stop_survive_attempted_reacquisition() {
     assert_eq!(state.acquire("voice", 5000, now), Err("lease_busy"));
     state.interrupt(Stop::Human);
     assert_eq!(state.lease(id, now).err(), Some("human_takeover"));
+    assert_eq!(state.acquire("voice", 5000, now), Err("human_takeover"));
+    assert_eq!(state.reset_stop(now), Ok(()));
     assert!(state.acquire("voice", 5000, now).is_ok());
     state.interrupt(Stop::Escape);
     assert_eq!(state.acquire("agent", 5000, now), Err("emergency_stopped"));
+    state.active = Some((42, now + Duration::from_secs(1)));
+    assert_eq!(state.reset_stop(now), Err("lease_busy"));
+    assert_eq!(state.acquire("agent", 5000, now), Err("emergency_stopped"));
+    assert_eq!(state.reset_stop(now + Duration::from_secs(1)), Ok(()));
+    assert!(state.acquire("agent", 5000, now + Duration::from_secs(1)).is_ok());
+}
+
+#[test]
+fn human_input_while_waiting_for_approval_is_not_a_takeover() {
+    let now = Instant::now();
+    let mut state = State { listening: true, ..State::default() };
+    assert!(state.reconcile_tap());
+    assert!(!state.interrupt(Stop::Human));
+    assert!(state.stop.is_none());
+    assert!(state.acquire("agent", 5000, now).is_ok());
+    assert!(!state.reconcile_tap());
+    assert!(!state.interrupt(Stop::Human));
+    assert!(state.stop == Some(Stop::Human));
+    state.listening = false;
+    assert!(state.reconcile_tap());
+    assert_eq!(state.tap_ticket & 1, 0);
+    assert_eq!(state.acquire("agent", 5000, now), Err("human_takeover"));
+    assert_eq!(state.reset_stop(now), Ok(()));
+    assert!(state.stop.is_none());
+}
+
+#[test]
+fn tap_event_decisions_use_the_production_native_classifier() {
+    extern "C" { fn pios_host_input_fixture() -> bool; }
+    assert!(unsafe { pios_host_input_fixture() });
 }
 
 #[test]

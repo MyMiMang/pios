@@ -1,5 +1,5 @@
 import { canonicalizeJson, sha256Hex } from "./dialog-cache.ts";
-import type { AdapterIO, ModelContext } from "./protocol.ts";
+import type { AdapterIO, ModelContext, ModelImage, ToolDialogResult } from "./protocol.ts";
 import { ensure, type Obj } from "./guard.ts";
 import type { ApiTurn } from "./api-response.ts";
 
@@ -144,18 +144,47 @@ export function appendAssistantTurn(kind: AdapterIO["account"]["channel"]["kind"
     ...((kind === "openai" || kind === "openai-compatible") && turn.reasoning ? { reasoning_content: turn.reasoning } : {}) });
 }
 
+type ToolImageRound = readonly (readonly ModelImage[] | undefined)[];
+export type ToolImageHistory = Map<number, ToolImageRound>;
+const TOOL_SCREENSHOT_PROMPT = "以上工具已附带屏幕截图，请结合工具结果继续判断。";
+
+function attachToolImages(kind: AdapterIO["account"]["channel"]["kind"], message: Obj, round: ToolImageRound): Obj[] {
+  if (kind === "anthropic" && Array.isArray(message.content)) {
+    const content = message.content.map((block: Obj, i) => {
+      const images = round[i];
+      return images?.length ? { ...block, content: [
+        { type: "text", text: block.content }, ...images.map(({ mediaType, base64 }) =>
+          ({ type: "image", source: { type: "base64", media_type: mediaType, data: base64 } })),
+      ] } : block;
+    });
+    return [{ ...message, content }];
+  }
+  const images = round.flatMap(items => items ?? []).slice(0, 4);
+  return [message, userDialogMessage(kind, TOOL_SCREENSHOT_PROMPT, images)];
+}
+
+/** Inject screenshots into the request only, after any text-only history folding. */
+export function projectToolImages(kind: AdapterIO["account"]["channel"]["kind"], dialog: Obj[], history: ToolImageHistory): Obj[] {
+  if (!history.size) return dialog;
+  return dialog.flatMap((message, i) => {
+    const round = history.get(i);
+    return round?.some(items => items?.length) ? attachToolImages(kind, message, round) : [message];
+  });
+}
+
 /** Preserve vendor item ids and opaque thought signatures alongside their tool results. */
-export function continueDialog(io: AdapterIO, dialog: Obj[], turn: ApiTurn, results: string[]) {
+export function continueDialog(io: AdapterIO, dialog: Obj[], turn: ApiTurn, results: readonly ToolDialogResult[],
+  toolImages: ToolImageHistory): boolean {
   const kind = io.account.channel.kind;
   const calls = turn.calls;
   if (kind === "openai-responses") {
-    dialog.push(...turn.blocks, ...calls.map((c, i) => ({ type: "function_call_output", call_id: c.id, output: results[i] })));
+    dialog.push(...turn.blocks, ...calls.map((c, i) => ({ type: "function_call_output", call_id: c.id, output: results[i]?.text })));
   } else if (kind === "anthropic") {
     dialog.push({ role: "assistant", content: turn.blocks }, { role: "user", content: calls.map((c, i) =>
-      ({ type: "tool_result", tool_use_id: c.id, content: results[i] })) });
+      ({ type: "tool_result", tool_use_id: c.id, content: results[i]?.text })) });
   } else if (kind === "gemini") {
     dialog.push({ role: "model", parts: turn.blocks }, { role: "user", parts: calls.map((c, i) =>
-      ({ functionResponse: { name: c.name, ...(c.remoteId ? { id: c.remoteId } : {}), response: { result: results[i] } } })) });
+      ({ functionResponse: { name: c.name, ...(c.remoteId ? { id: c.remoteId } : {}), response: { result: results[i]?.text } } })) });
   } else {
     dialog.push({
       role: "assistant",
@@ -164,6 +193,15 @@ export function continueDialog(io: AdapterIO, dialog: Obj[], turn: ApiTurn, resu
       tool_calls: calls.map(c => ({
         type: "function", id: c.id, function: { name: c.name, arguments: JSON.stringify(c.args) },
       })),
-    }, ...calls.map((c, i) => ({ role: "tool", tool_call_id: c.id, content: results[i] })));
+    }, ...calls.map((c, i) => ({ role: "tool", tool_call_id: c.id, content: results[i]?.text })));
   }
+  if (!io.account.capabilities.supportsImageInput) return false;
+  const images = results.map(result => result.images);
+  const hasImages = images.some(items => items?.length);
+  if (hasImages || toolImages.size) {
+    // Count tool rounds, including text-only rounds, without retaining old screenshot payloads here.
+    toolImages.set(dialog.length - 1, images);
+    if (toolImages.size > 2) toolImages.delete(toolImages.keys().next().value!);
+  }
+  return hasImages;
 }

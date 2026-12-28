@@ -9,6 +9,7 @@ import { hash, type AccountLease, type AttemptFiles, type RuntimeFiles } from ".
 import { createSpinGuard, type SpinWarning } from "./spin-guard.ts";
 import { isCli } from "./catalog.ts";
 import type { createCliSessionPool } from "./cli-session-pool.ts";
+import { modelToolReply } from "./tool-images.ts";
 
 type Resources = Readonly<{
   account: AccountLease; files: RuntimeFiles; attempt: AttemptFiles; adapter: ExecutionAdapter; timeoutMs: number;
@@ -332,14 +333,16 @@ function sessionIO(ctx: RunContext, r: Resources, input: RunInput, options: Cont
         checkLease();
         if (reply.terminal) {
           terminal = true;
-          tracker.track(JSON.stringify(reply.value) ?? "null");
+          const modelReply = modelToolReply(reply, r.account.capabilities.supportsImageInput);
+          tracker.track(JSON.stringify(modelReply.value) ?? "null");
           notify();
-          return reply;
+          return modelReply;
         }
         assertLive();
         let warning: SpinWarning | null = null;
         try { warning = spinGuard.after(signature, reply); } catch (error) { tripSpin(error); }
         if (warning) input.onSpinWarning?.(warning);
+        reply = modelToolReply(reply, r.account.capabilities.supportsImageInput);
         const value = reply.value;
         const plain = value !== null && typeof value === "object" &&
           (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);

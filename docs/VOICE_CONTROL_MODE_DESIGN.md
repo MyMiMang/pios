@@ -81,3 +81,24 @@
    - `capture` 为支持 Chrome/Electron/微信/Finder 无聚焦文本框窗口看图保留 `allow_missing_ax = true`，但写操作 `action` 仍全量 fail-closed；
    - 多行 `type` 不走剪贴板且不拆裸 Return，不支持 `AXSelectedTextAttribute` 的自定义编辑框会明确返回 `multiline_insert_unsupported` 交由视觉点击/分段处理；
    - 同窗口内毫秒级动态网页 DOM 跳变、普通非敏感窗口内可见业务内容、极短暂弹窗与 `12pt` 纯鼠标防手抖死区（点击/按键/滚轮/拖拽仍为 `0pt` 即刻让权）属于有界残余风险，由操作者随时按全局 `Esc` 或物理点击瞬间接管兜底。
+
+## 7. 真机加固、全通道截图透传与 7 款视觉模型摸底（2026-12-28）
+
+在 `832b47f` 基础上，通过 macOS 真机实测完成了两轮定向加固与打磨：
+
+1. **6 项真机底层加固**：
+   - 拆分 `host_native.m` / `host_native_input.m` / `host_native_private.h`（全部 `<= 600` 行，0 警告），解除非文本框窗口 AX 缺失/超时连坐，保留锁屏/安全输入/敏感窗/`AXSecureTextField` 100% 硬拦并收窄 `fallbackAllowed` 仅检可见普通层窗口；
+   - `pios_host_tap` 改为带超时同步安装、优先 `kCGEventTapOptionDefault` 回退 `ListenOnly`、剔除 `MouseUp`/`KeyUp`/`FlagsChanged` 防误杀，并修复 `openApp` 后台可靠激活前台窗口；
+   - `host-action-executor.ts` 在高危强确认批准后若 PiOS 自身抢焦，自动冷却并调用 `activate_app` 还原原目标窗口，再执行 `assertNotDrifted` 严格复验；
+   - `host-risk-policy.ts` 精确区分动作语义，复合口令不再误伤 `open_app`/`scroll`/单行 `type`；
+   - `main.rs` 允许本地聚焦主窗口发消息或批准卡片时显式恢复 `emergency_stop`（严禁模型或侧车自清）；
+   - 新增 `packages/runtime/src/tool-images.ts`，打通 MCP + Pi SDK + 直连 API 四协议对 `pi.host.screen`/`host.screen` 的真实多模态 Image 透传，并自动清理超过 2 轮的旧工具截图。
+2. **5 项真机体验打磨**：
+   - `voice-mode-runner.ts` / `voice-mode-ndjson.ts` 增加安全代码围栏剥离、单步 `host`/`pios` 免手算 UTF-16 `span`、`mixed` 原文精确子串校验、`isPureHostVoiceIntent` 确定性直通、`createFastDecoder` 容错缺尾随换行与空行；
+   - `parseInput` 允许指针类动作省略 `display` 默认 `"primary"`，配合 `pi.host.screen` 返回 `isPrimary`；
+   - `voice-mode.ts` 空闲态点击停止按钮不误锁硬件 `emergencyStop`；
+   - `host_native.m` / `macos_witness.rs` / `host_witness.rs` 识别 `UserNotificationCenter` / `CoreServicesUIAgent` 系统弹窗挡前台并硬拒返回 `system_dialog_active` 明确中文引导；清理 2 处「独立 CuaDriver」及前端 3 处「逐次确认」旧文案。
+3. **macOS 真机实测与 7 款视觉模型定位摸底**（逻辑屏 `1680×1050` @2x，截图 `1280×800`，计算器窗口图像框 `x=297..472, y=376..686`）：
+   - 真机已实测通过：主对话 SCK 截屏多模态透传 + 打开计算器视觉点击 `7 + 8 = 15`（92.7% 缓存命中）、TextEdit 零剪贴板中文输入、PiOS 抢焦态批准 `return` 确认卡自动切回换行并输入 `OK`、置顶不抢焦 `NSPanel` 胶囊（`layer=3`, `sharing=0`）。
+   - 本机 7/7 款可用看图模型在统一计算器单步看图定位中 **100% 通过且 4 键图像坐标互相一致在 ±1px 内**（`7:[323,536..537]`、`+:[446..447,619]`、`8:[364..365,536..537]`、`=:[446..447,660..661]`）：`gpt-6.2-sol`（**13.51s**，55 tok，推荐快模型）、`gemini-4-hydrogen:low`（**15.24s**）、`gemini-helium:low`（**16.69s**）、`gpt-6.3-astra`（**17.63s**，55 tok，推荐慢复核）、`gpt-6.1-terra`（18.34s）、`deepseek-flash`（30.41s，内置长思考 2.7k–3.9k tok）、`gemini-4-neon:low`（30.41s）。
+   - **未验证边界**：含 5 项打磨的新离线包（`131.67 MiB`，SHA-256 `1d841d61...`）待换装后现场复测新版连续语音 `voice.mode.submit` 端到端、`system_dialog_active` 弹窗引导、真实 OS 锁屏、真实 GUI `AXSecureTextField`、执行中物理让权与真实麦克风本地转写。

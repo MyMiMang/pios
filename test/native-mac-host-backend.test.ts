@@ -322,9 +322,9 @@ test("真实环回 HMAC 模拟原生桥全 7 个 op、单操作者互斥租约�
   assert.equal(client.bind(boot, bridge.port), "bound");
   assert.equal(client.bind(boot, bridge.port), "conflict");
 
-  let snap = makeWitnessSnapshot();
-  const witness = createHostWitness({ platform: "darwin", probe: () => ({ ...snap, sampledAtMs: Date.now() }) });
-  const backend = createNativeMacHostBackend({ client, witness, platform: "darwin" });
+  // A native request must not require the old AX-dependent witness. The loopback server only implements /v1/host-native.
+  bridge.state.captureOverride = { ax: [] };
+  const backend = createNativeMacHostBackend({ client, platform: "darwin" });
   assert.equal(backend.kind, "native_macos");
   assert.equal(isHostExecutionBackend(backend), true);
   assert.equal(backend.available?.(), true);
@@ -338,15 +338,16 @@ test("真实环回 HMAC 模拟原生桥全 7 个 op、单操作者互斥租约�
   assert.equal(focus.generation, "fg-native-1");
   assert.equal(focus.displays.length, 2);
   assert.equal(focus.displays[1]?.x, -1920);
+  assert.equal(backend.lastCapture()?.captureGeneration, "cap-1");
 
-  // 2) capture via Screen contract + same-generation metadata verification
+  // 2) Screen captures a fresh frame, with the same focus generation as refresh.
   const screen = await backend.screen("fg-native-1", sig());
   assert.equal(screen.display, "1");
   assert.equal(screen.scale, 2);
-  assert.equal(screen.captureGeneration, "cap-1");
+  assert.equal(screen.captureGeneration, "cap-2");
   assert.equal(screen.image?.mimeType, "image/jpeg");
   assert.equal(screen.axTruncated, false);
-  assert.equal(screen.elements[0]?.label, "搜索");
+  assert.deepEqual(screen.elements, []);
 
   // Fail-closed when capture focusGeneration drifts from expectedGeneration
   bridge.state.captureOverride = { focusGeneration: "fg-drifted" };
@@ -357,12 +358,15 @@ test("真实环回 HMAC 模拟原生桥全 7 个 op、单操作者互斥租约�
 
   // 3) All input actions: click (image coordSpace -> uses captureGeneration), double_click, right_click, drag (secondary negative origin), scroll, long Chinese+English & multiline type, approved hotkey
   await backend.input({ kind: "click", display: "1", coordSpace: "image", x: 320, y: 240 }, "fg-native-1", sig());
-  assert.equal(bridge.state.actions.at(-1)?.expectedGeneration, "cap-1");
+  assert.equal(bridge.state.actions.at(-1)?.expectedGeneration, screen.captureGeneration);
 
   await backend.input({ kind: "double_click", display: "1", x: 100, y: 120 }, "fg-native-1", sig());
   await backend.input({ kind: "right_click", display: "1", x: 100, y: 120 }, "fg-native-1", sig());
   await backend.input({ kind: "drag", display: "7", x: -1200, y: 100, toX: -800, toY: 300 }, "fg-native-1", sig());
   await backend.input({ kind: "scroll", display: "1", x: 200, y: 300, direction: "down", amount: 4 }, "fg-native-1", sig());
+  bridge.state.actionError = "secure_input_active";
+  await assert.rejects(backend.input({ kind: "type", text: "普通文字" }, "fg-native-1", sig()), /secure_input/);
+  delete bridge.state.actionError;
 
   const longChinese = "这是一段超过48字符的中英文多行输入验证文本 Hello PiOS Native Engine!\n第二行继续输入 🌱".repeat(2);
   await backend.input({ kind: "type", text: longChinese }, "fg-native-1", sig());
@@ -438,8 +442,6 @@ test("真实环回 HMAC 模拟原生桥全 7 个 op、单操作者互斥租约�
   await assert.rejects(backend.displays(sig()), /witness_unavailable/);
   client.close();
   assert.equal(backend.available?.(), false);
-  snap = makeWitnessSnapshot({ focusGeneration: "fg-2" });
-  assert.equal(snap.focusGeneration, "fg-2");
 });
 
 test("工具层解死锁: parseInput/checkFocus/inputSummary + miniskydive Retina 多屏 + cua-observation 可选截图", async () => {

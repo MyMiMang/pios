@@ -19,7 +19,8 @@ type Result<T> = std::result::Result<T, &'static str>;
 extern "C" {
     fn pios_host_call(command: i32, json: *const u8, len: usize, budget: u64) -> *mut c_char;
     fn pios_host_idle() -> i64;
-    fn pios_host_tap(enabled: bool, seed_idle: i64);
+    fn pios_host_tap_publish(ticket: u64);
+    fn pios_host_tap(ticket: u64, seed_idle: i64, wait_ms: u64) -> bool;
     fn free(ptr: *mut c_void);
 }
 
@@ -59,7 +60,7 @@ impl Stop {
 struct State {
     lease: Option<Lease>,
     stop: Option<Stop>,
-    tap: bool,
+    tap_ticket: u64,
     overlay: Overlay,
     listening: bool,
     frames: HashMap<String, Frame>,
@@ -74,25 +75,47 @@ static ON_EMERGENCY: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
 pub(crate) fn on_emergency(callback: impl Fn() + Send + Sync + 'static) {
     let _ = ON_EMERGENCY.set(Box::new(callback));
 }
+fn state_with_tap<T>(f: impl FnOnce(&mut State) -> Result<T>) -> Result<(T, u64)> {
+    let (result, ticket, changed) = {
+        let mut value = STATE.lock().map_err(|_| "witness_unavailable")?;
+        let state = value.get_or_insert_with(State::default);
+        let result = f(state);
+        let changed = state.reconcile_tap();
+        // Only an atomic publication under STATE. Never call AppKit or wait for main here.
+        if changed { unsafe { pios_host_tap_publish(state.tap_ticket); } }
+        (result, state.tap_ticket, changed)
+    };
+    // Disable is immediate for idle/event checks; main-thread resource teardown is asynchronous.
+    if changed && ticket & 1 == 0 { unsafe { pios_host_tap(ticket, -1, 0); } }
+    result.map(|value| (value, ticket))
+}
+
 fn with_state<T>(f: impl FnOnce(&mut State) -> Result<T>) -> Result<T> {
-    let mut value = STATE.lock().map_err(|_| "witness_unavailable")?;
-    f(value.get_or_insert_with(State::default))
+    state_with_tap(f).map(|(value, _)| value)
+}
+
+fn require_tap(ticket: u64, end: Instant) -> Result<()> {
+    let wait_ms = end.saturating_duration_since(Instant::now()).as_millis().min(300) as u64;
+    let seed = crate::macos_witness::sample_idle().and_then(|idle| i64::try_from(idle).ok()).unwrap_or(-1);
+    if ticket & 1 != 0 && unsafe { pios_host_tap(ticket, seed, wait_ms) } { return Ok(()); }
+    let _ = with_state(|state| {
+        if state.tap_ticket == ticket && ticket & 1 != 0 { state.interrupt(Stop::Monitor); }
+        Ok(())
+    });
+    Err("human_input_monitor_unavailable")
 }
 
 impl State {
-    fn sync_tap(&mut self) {
+    fn reconcile_tap(&mut self) -> bool {
         let wanted = self.lease.is_some() || self.listening;
-        if self.tap != wanted {
-            let seed = crate::macos_witness::sample_idle().and_then(|idle| i64::try_from(idle).ok()).unwrap_or(-1);
-            unsafe { pios_host_tap(wanted, seed); }
-            self.tap = wanted;
-        }
+        if self.tap_ticket & 1 == u64::from(wanted) { return false; }
+        self.tap_ticket = self.tap_ticket.checked_add(1).expect("tap revision");
+        true
     }
     fn expire(&mut self, now: Instant) {
         if self.active.is_some_and(|(_, deadline)| now >= deadline) { self.active = None; }
         if self.lease.as_ref().is_some_and(|lease| now >= lease.expires) {
             self.lease = None;
-            self.sync_tap();
         }
     }
     fn interrupt(&mut self, stop: Stop) -> bool {
@@ -103,18 +126,17 @@ impl State {
         self.stop = Some(stop);
         if stop.emergency() || stop == Stop::Monitor { self.listening = false; }
         self.overlay.stop();
-        self.sync_tap();
         stop.emergency()
     }
     fn acquire(&mut self, owner: &str, ttl: u64, now: Instant) -> Result<Value> {
         if !policy::token(owner) || !(1..=MAX_TTL).contains(&ttl) { return Err("bad_request"); }
         self.expire(now);
         if self.stop.is_some_and(Stop::emergency) { return Err("emergency_stopped"); }
+        if self.stop == Some(Stop::Human) { return Err("human_takeover"); }
         if self.lease.is_some() || self.active.is_some() { return Err("lease_busy"); }
         let id = random_id()?;
         self.lease = Some(Lease { id: id.clone(), expires: now + Duration::from_millis(ttl) });
         self.stop = None;
-        self.sync_tap();
         Ok(json!({"ok":true,"leaseId":id,"ownerId":owner,"ttlMs":ttl}))
     }
     fn lease(&mut self, id: &str, now: Instant) -> Result<&Lease> {
@@ -126,6 +148,12 @@ impl State {
             _ => (),
         }
         self.lease.as_ref().filter(|lease| lease.id == id).ok_or("lease_expired")
+    }
+    fn reset_stop(&mut self, now: Instant) -> Result<()> {
+        self.expire(now);
+        if self.active.is_some() { return Err("lease_busy"); }
+        self.stop = None;
+        Ok(())
     }
     fn authorize(&mut self, action: &Action, generation: &str, auth: &Authorization) -> Result<bool> {
         let Authorization::Approved { approval_id, action_digest } = auth else { return Ok(false); };
@@ -152,27 +180,31 @@ pub(crate) fn reset_bridge() {
         state.listening = false;
         state.frames.clear();
         state.overlay.update(Phase::Hidden, "", false);
-        state.sync_tap();
         Ok(())
     });
 }
 
 pub(crate) fn reset_emergency() -> Result<()> {
-    with_state(|state| {
-        if state.active.is_some() { return Err("lease_busy"); }
-        state.stop = None;
-        Ok(())
-    })
+    with_state(|state| state.reset_stop(Instant::now()))
 }
 
 #[no_mangle]
 extern "C" fn pios_host_stop(source: i32) {
     let stop = match source { 0 => Stop::Human, 1 => Stop::Escape, 2 => Stop::Overlay, _ => Stop::Monitor };
-    interrupt(stop);
+    interrupt(stop, None);
 }
 
-fn interrupt(stop: Stop) {
-    if with_state(|state| Ok(state.interrupt(stop))).unwrap_or(false) {
+#[no_mangle]
+extern "C" fn pios_host_tap_stop(source: i32, ticket: u64) {
+    let stop = match source { 0 => Stop::Human, 1 => Stop::Escape, _ => Stop::Monitor };
+    interrupt(stop, Some(ticket));
+}
+
+fn interrupt(stop: Stop, tap_ticket: Option<u64>) {
+    if with_state(|state| {
+        state.expire(Instant::now());
+        Ok(tap_ticket.is_none_or(|ticket| state.tap_ticket == ticket) && state.interrupt(stop))
+    }).unwrap_or(false) {
         if let Some(notify) = ON_EMERGENCY.get() { notify(); }
     }
 }
@@ -227,9 +259,13 @@ fn displays() -> Result<Vec<Display>> {
 }
 
 fn witness(capture: bool) -> Result<HostWitnessSnapshot> {
-    let snapshot = crate::macos_witness::probe_native(if capture { 0 } else { 350 }, capture);
+    validate_witness(crate::macos_witness::probe_native(if capture { 0 } else { 350 }, true), capture)
+}
+
+fn validate_witness(snapshot: HostWitnessSnapshot, capture: bool) -> Result<HostWitnessSnapshot> {
     for (reason, code) in [
         (Reason::ScreenLocked, "screen_locked"), (Reason::SecureInput, "secure_input_active"),
+        (Reason::SystemDialogActive, "system_dialog_active"),
         (Reason::SensitiveWindow, "blocked_target_window"), (Reason::FocusChanged, "focus_changed"),
         (Reason::HumanTakeover, "human_takeover"),
     ] {
@@ -297,11 +333,13 @@ fn action(lease: &str, expected: &str, authorization: Authorization, mut action:
     with_state(|state| state.lease(lease, Instant::now()).map(|_| ()))?;
     let permissions = crate::macos_perms::probe_permissions();
     if !permissions.accessibility { return Err("accessibility_permission_missing"); }
+    if !permissions.screen_recording { return Err("screen_recording_permission_missing"); }
     if idle().is_none() { return Err("human_input_monitor_unavailable"); }
     let snap = witness(false)?;
     let pid = snap.frontmost_pid.ok_or("witness_unavailable")?;
+    let window = snap.frontmost_window_id.and_then(|id| u32::try_from(id).ok()).ok_or("witness_unavailable")?;
     let current_displays = if action.x.is_some() { displays()? } else { Vec::new() };
-    let (op, approved, ending) = with_state(|state| {
+    let (op, approved, ending, lease_end) = with_state(|state| {
         let now = Instant::now();
         let lease_end = state.lease(lease, now)?.expires;
         let ending = end.min(lease_end);
@@ -330,15 +368,20 @@ fn action(lease: &str, expected: &str, authorization: Authorization, mut action:
         }
         state.serial = state.serial.checked_add(1).ok_or("witness_unavailable")?;
         state.active = Some((state.serial, ending));
-        Ok((state.serial, approved, ending))
+        Ok((state.serial, approved, ending, lease_end))
     })?;
     let reply = (|| {
         let current = witness(false)?;
         if snap.focus_generation != current.focus_generation { return Err("focus_changed"); }
-        native(2, &json!({"action":action,"pid":pid,"operation":op,"approved":approved}), millis(ending)?)
+        native(2, &json!({"action":action,"pid":pid,"window":window,"operation":op,"approved":approved}), millis(ending)?)
     })();
     let unconfirmed = matches!(&reply, Ok(value) if value["code"] == "dispatch_unconfirmed");
-    with_state(|state| { if !unconfirmed { state.active = None; } Ok(()) })?;
+    with_state(|state| {
+        if state.active.is_some_and(|(id, _)| id == op) {
+            state.active = unconfirmed.then_some((op, lease_end));
+        }
+        Ok(())
+    })?;
     reply
 }
 
@@ -352,26 +395,33 @@ pub(crate) fn dispatch(bytes: &[u8], end: Instant) -> Value {
             Request::Action { lease_id, expected_generation, authorization, action: input } => action(&lease_id, &expected_generation, authorization, *input, end),
             Request::EmergencyStopState { stop } => {
                 if stop == Some(false) { return Err("requires_local_resume"); }
-                if stop == Some(true) { interrupt(Stop::Requested); }
+                if stop == Some(true) { interrupt(Stop::Requested, None); }
+                let human_idle = crate::macos_witness::sample_idle();
                 with_state(|state| Ok(json!({"ok":true,"emergencyStop":state.stop.is_some_and(Stop::emergency),
-                    "humanTakeover":state.stop == Some(Stop::Human),"reason":state.stop.map(Stop::name),"humanIdleMs":idle()})))
+                    "humanTakeover":state.stop == Some(Stop::Human),"reason":state.stop.map(Stop::name),"humanIdleMs":human_idle})))
+            }
+            Request::LeaseAcquire { owner_id, ttl_ms } => {
+                let (reply, ticket) = state_with_tap(|state| state.acquire(&owner_id, ttl_ms, Instant::now()))?;
+                require_tap(ticket, end)?;
+                with_state(|state| state.lease(reply["leaseId"].as_str().ok_or("witness_unavailable")?, Instant::now()).map(|_| reply))
+            }
+            Request::Overlay { lease_id, phase, text } => {
+                let ((), ticket) = state_with_tap(|state| {
+                    let now = Instant::now();
+                    if matches!(phase, Phase::Looking | Phase::Acting) { state.lease(lease_id.as_deref().ok_or("lease_expired")?, now)?; }
+                    state.listening = !state.stop.is_some_and(Stop::emergency) && !matches!(phase, Phase::Hidden | Phase::Stopped);
+                    state.overlay.update(phase, text.as_deref().unwrap_or(""), state.stop.is_some());
+                    Ok(())
+                })?;
+                if !matches!(phase, Phase::Hidden | Phase::Stopped) && ticket & 1 != 0 { require_tap(ticket, end)?; }
+                Ok(json!({"ok":true}))
             }
             other => with_state(|state| {
-                let now = Instant::now();
-                state.expire(now);
+                state.expire(Instant::now());
                 match other {
-                    Request::LeaseAcquire { owner_id, ttl_ms } => state.acquire(&owner_id, ttl_ms, now),
                     Request::LeaseRelease { lease_id } => {
                         if state.lease.as_ref().is_none_or(|l| l.id != lease_id) { return Err("lease_expired"); }
                         state.lease = None;
-                        state.sync_tap();
-                        Ok(json!({"ok":true}))
-                    }
-                    Request::Overlay { lease_id, phase, text } => {
-                        if matches!(phase, Phase::Looking | Phase::Acting) { state.lease(lease_id.as_deref().ok_or("lease_expired")?, now)?; }
-                        state.listening = phase != Phase::Hidden;
-                        state.sync_tap();
-                        state.overlay.update(phase, text.as_deref().unwrap_or(""), state.stop.is_some());
                         Ok(json!({"ok":true}))
                     }
                     _ => Err("bad_request"),

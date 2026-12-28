@@ -246,8 +246,8 @@ export function VoiceSettingsCard({
           <div className="set-row-name">连续模式发句策略</div>
           <div className="set-row-desc">
             {voiceModePrefs.sendPolicy === "direct"
-              ? "这次会直接发送；电脑操作仍需逐次确认。"
-              : "只改变识别后发句方式，不改变电脑操作的逐次确认审批边界。"}
+              ? "识别后直接发送；支付、发信、删除、回车等高危操作仍需你手动确认。"
+              : "只改变识别后发句方式，不影响常规连贯执行与高危操作手动确认的安全边界。"}
           </div>
         </div>
         <div className="seg-group" role="group" aria-label="连续模式发句策略">

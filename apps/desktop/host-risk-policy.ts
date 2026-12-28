@@ -285,24 +285,32 @@ const DELETE_BUTTON_CUE = /^(?:删除|刪除|永久删除|清空废纸篓|移到
 const WINDOW_PAYMENT_CUE = /(?:收银台|确认支付|确认付款|转账确认|付款确认|checkout|confirm\s*payment|payment\s*confirmation|wire\s*transfer)/i;
 const WINDOW_OUTBOUND_CUE = /(?:写邮件|撰写邮件|新建邮件|发送邮件|compose\s*mail|new\s*message|publish\s*article)/i;
 const WINDOW_DELETE_CUE = /(?:清空废纸篓|永久删除|删除账号|注销账号|empty\s*trash|delete\s*account|erase\s*disk|permanently\s*delete)/i;
+const SAFE_BROWSE_ROLES = new Set(["AXTextField", "AXSearchField", "AXComboBox", "AXScrollArea", "AXTab", "AXOutline"]);
+const PREPARATORY_CUE = /(?:打开|打開|切换|切換|搜索|搜尋|输入|輸入|查|看|\b(?:open|switch|search|type|enter|look|view|find|check)\b)/i;
+const SUBMIT_LABEL_CUE = /(?:发送|發送|提交|发布|發佈|\b(?:send|submit|publish)\b)/i;
 
-function classifySemanticHighRisk(ctx: HostRiskContext): HostRiskDecision | null {
+function classifySemanticHighRisk(action: HostRiskAction, ctx: HostRiskContext): HostRiskDecision | null {
+  if (action.kind === "open_app" || action.kind === "activate_app" || action.kind === "scroll") return null;
   const intent = ctx.userIntent?.normalize("NFKC").trim() ?? "";
   const label = ctx.targetLabel?.normalize("NFKC").trim() ?? "";
   const title = (ctx.frontmostTitle ?? ctx.witness?.frontmostTitle ?? "").normalize("NFKC").trim();
-  const activeCue = `${intent} ${label}`.trim();
+  const pointer = action.kind === "click" || action.kind === "double_click" || action.kind === "right_click" || action.kind === "drag";
+  const singleLine = action.kind === "type" && !/[\r\n]/.test(action.text);
+  const payment = () => decision("force_confirm", "payment_or_transfer", "涉及支付、转账或下单操作，必须经真人手动确认。");
+  const outbound = () => decision("force_confirm", "outbound_communication", "涉及对外发信、发消息或公开发布，必须经真人手动确认。");
+  const deletion = () => decision("force_confirm", "irreversible_delete", "涉及不可逆删除或清空操作，必须经真人手动确认。");
 
-  if ((activeCue && PAYMENT_CUE.test(activeCue)) || (title && WINDOW_PAYMENT_CUE.test(title))) {
-    return decision("force_confirm", "payment_or_transfer", "涉及支付、转账或下单操作，必须经真人手动确认。");
-  }
-  if ((activeCue && OUTBOUND_CUE.test(activeCue)) || (label && OUTBOUND_BUTTON_CUE.test(label)) ||
-    (title && WINDOW_OUTBOUND_CUE.test(title))) {
-    return decision("force_confirm", "outbound_communication", "涉及对外发信、发消息或公开发布，必须经真人手动确认。");
-  }
-  if ((activeCue && DELETE_CUE.test(activeCue)) || (label && DELETE_BUTTON_CUE.test(label)) ||
-    (title && WINDOW_DELETE_CUE.test(title))) {
-    return decision("force_confirm", "irreversible_delete", "涉及不可逆删除或清空操作，必须经真人手动确认。");
-  }
+  // Concrete target evidence wins over the intent for the entire multi-step request.
+  if (PAYMENT_CUE.test(label) || WINDOW_PAYMENT_CUE.test(title)) return payment();
+  if (DELETE_CUE.test(label) || DELETE_BUTTON_CUE.test(label) || WINDOW_DELETE_CUE.test(title)) return deletion();
+  if (OUTBOUND_CUE.test(label) || OUTBOUND_BUTTON_CUE.test(label) || SUBMIT_LABEL_CUE.test(label) ||
+    (!singleLine && WINDOW_OUTBOUND_CUE.test(title))) return outbound();
+  if (pointer && SAFE_BROWSE_ROLES.has(ctx.targetRole?.normalize("NFKC").trim() ?? "")) return null;
+
+  if (PAYMENT_CUE.test(intent)) return payment();
+  if (DELETE_CUE.test(intent)) return deletion();
+  const send = intent.search(OUTBOUND_CUE);
+  if (!singleLine && send !== -1 && (!pointer || !PREPARATORY_CUE.test(intent.slice(0, send)))) return outbound();
   return null;
 }
 
@@ -368,7 +376,7 @@ export function classifyHostRisk(input: HostRiskInput): HostRiskDecision {
     return decision("force_confirm", "high_risk_terminal", "打开或切换至终端/脚本类高敏应用，必须经真人手动确认。");
   }
 
-  const semantic = classifySemanticHighRisk(ctx);
+  const semantic = classifySemanticHighRisk(action, ctx);
   if (semantic) return semantic;
 
   if (action.kind === "hotkey") {

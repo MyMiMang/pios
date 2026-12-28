@@ -116,22 +116,22 @@ export function parseInput(args: Fields, options: { allowScroll?: boolean; allow
   const { allowScroll = true, allowClipboard = true } = options;
   const kind = args.kind;
   if (kind === "click" || kind === "double_click" || kind === "right_click") {
-    fields(args, ["kind", "x", "y", "display"], ["coordSpace"]);
+    fields(args, ["kind", "x", "y"], ["display", "coordSpace"]);
     const coordSpace = parseCoordSpace(args.coordSpace);
     return {
       kind,
-      display: string(args.display, 80),
+      display: args.display === undefined ? "primary" : string(args.display, 80),
       x: parseCoord(args.x, coordSpace),
       y: parseCoord(args.y, coordSpace),
       ...(coordSpace ? { coordSpace } : {}),
     };
   }
   if (kind === "drag") {
-    fields(args, ["kind", "x", "y", "toX", "toY", "display"], ["coordSpace"]);
+    fields(args, ["kind", "x", "y", "toX", "toY"], ["display", "coordSpace"]);
     const coordSpace = parseCoordSpace(args.coordSpace);
     return {
       kind,
-      display: string(args.display, 80),
+      display: args.display === undefined ? "primary" : string(args.display, 80),
       x: parseCoord(args.x, coordSpace),
       y: parseCoord(args.y, coordSpace),
       toX: parseCoord(args.toX, coordSpace),
@@ -141,7 +141,7 @@ export function parseInput(args: Fields, options: { allowScroll?: boolean; allow
   }
   if (kind === "scroll") {
     guard(allowScroll, "invalid_input", "bad_request");
-    fields(args, ["kind", "x", "y", "display", "direction"], ["amount", "coordSpace"]);
+    fields(args, ["kind", "x", "y", "direction"], ["display", "amount", "coordSpace"]);
     const coordSpace = parseCoordSpace(args.coordSpace);
     const direction = args.direction;
     guard(direction === "up" || direction === "down" || direction === "left" || direction === "right",
@@ -149,7 +149,7 @@ export function parseInput(args: Fields, options: { allowScroll?: boolean; allow
     const amount = args.amount === undefined ? 3 : integer(args.amount, 1, 50);
     return {
       kind,
-      display: string(args.display, 80),
+      display: args.display === undefined ? "primary" : string(args.display, 80),
       x: parseCoord(args.x, coordSpace),
       y: parseCoord(args.y, coordSpace),
       direction,
@@ -234,7 +234,7 @@ export function hostTools(driver: CuaDriver | HostExecutionBackend | undefined,
     return backend;
   };
   return [
-    spec("host.screen", "只读当前经授权的本机画面与显示器信息。锁屏、敏感窗口时不可用。", {}, [], a => {
+    spec("host.screen", "只读当前经授权的本机画面与显示器信息；模型支持看图时可附截图。锁屏、敏感窗口时不可用。", {}, [], a => {
       guard(a.policy().hostControl, "host_disabled");
       const d = requireDriver();
       const focus = d.inspect();

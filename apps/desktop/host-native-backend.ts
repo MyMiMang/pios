@@ -2,8 +2,7 @@ import type {
   Focus, FocusDisplay, HostExecutionBackend, HostInputLeaseGrant, HostNativeAction,
   HostNativeActionResult, HostNativeAuthorization, HostNativeCaptureOptions,
   HostNativeCaptureResult, HostNativeDisplay, HostNativeEmergencyStopState,
-  HostNativeLease, HostNativeOverlayRequest, HostPlatform, HostWitness,
-  HostWitnessSnapshot, InputAction, Screen,
+  HostNativeLease, HostNativeOverlayRequest, HostPlatform, InputAction, Screen,
 } from "../../packages/contracts/src/host-execution.ts";
 import {
   HostNativeError, normalizeHostNativeAction, type HostNativeClient,
@@ -14,9 +13,7 @@ import {
   quarantineHostInputLease, runUnderHostInputLease, withHostInputLease,
 } from "../../packages/tools/src/host-backend.ts";
 import { UnconfirmedHostTeardown } from "../../packages/tools/src/host-cua.ts";
-import {
-  checkHostWitness, HostGuardrailError, sampleGuardedHost, type GuardedFocus,
-} from "../../packages/tools/src/host-guardrail.ts";
+import { HostGuardrailError } from "../../packages/tools/src/host-guardrail.ts";
 import {
   isHardBlockedSensitiveText, MAC_APP_ALIASES, resolveMacAppAlias,
 } from "./host-risk-policy.ts";
@@ -32,7 +29,6 @@ const MAX_SCROLL_DELTA = 1_920;
 
 export type NativeMacHostBackendOptions = Readonly<{
   client: HostNativeClient;
-  witness: HostWitness;
   platform?: HostPlatform;
   yieldThresholdMs?: number;
   defaultLeaseTtlMs?: number;
@@ -95,6 +91,7 @@ function mapNativeError(error: unknown, lease?: HostInputLeaseGrant): never {
     switch (error.code) {
       case "screen_locked": throw new HostGuardrailError("screen_locked");
       case "secure_input_active": throw new HostGuardrailError("secure_input");
+      case "system_dialog_active": throw new HostGuardrailError("system_dialog_active");
       case "blocked_target_window": throw new HostGuardrailError("sensitive_window");
       case "focus_changed": throw new HostGuardrailError("focus_changed");
       case "human_takeover": throw new HostGuardrailError("human_takeover");
@@ -159,7 +156,6 @@ function validateCaptureMetadata(result: HostNativeCaptureResult, expectedGenera
 export function createNativeMacHostBackend(options: NativeMacHostBackendOptions): NativeMacHostBackend {
   const {
     client,
-    witness,
     platform = hostPlatform(),
     yieldThresholdMs = DEFAULT_YIELD_THRESHOLD_MS,
     defaultLeaseTtlMs = DEFAULT_LEASE_TTL_MS,
@@ -168,9 +164,8 @@ export function createNativeMacHostBackend(options: NativeMacHostBackendOptions)
     scrollPixelsPerStep = DEFAULT_SCROLL_PIXELS_PER_STEP,
   } = options;
 
-  let cachedWitness: HostWitnessSnapshot | undefined;
+  let inspected: Readonly<{ capture: HostNativeCaptureResult; sampledAt: number; layout: string }> | undefined;
   let cachedDisplays: readonly HostNativeDisplay[] = [];
-  let cachedLayoutKey = "";
   let cachedCapture: HostNativeCaptureResult | null = null;
   const captureByGeneration = new Map<string, HostNativeCaptureResult>();
   let shotIndex = 0;
@@ -293,17 +288,18 @@ export function createNativeMacHostBackend(options: NativeMacHostBackendOptions)
     return lease ? wrapped(lease) : withHostInputLease(ownerId, wrapped);
   }
 
-  async function displays(signal: AbortSignal): Promise<readonly HostNativeDisplay[]> {
+  async function readDisplays(signal: AbortSignal): Promise<readonly HostNativeDisplay[]> {
     ensureAvailable();
     try {
-      const list = await client.displays(signal);
-      cachedDisplays = list;
-      cachedLayoutKey = layoutKey(list);
-      return list;
+      return await client.displays(signal);
     } catch (error) {
       signal.throwIfAborted();
       mapNativeError(error);
     }
+  }
+
+  async function displays(signal: AbortSignal): Promise<readonly HostNativeDisplay[]> {
+    return cachedDisplays = await readDisplays(signal);
   }
 
   async function acquireLease(ownerId: string, ttlMs: number, signal: AbortSignal): Promise<HostNativeLease> {
@@ -329,11 +325,12 @@ export function createNativeMacHostBackend(options: NativeMacHostBackendOptions)
   async function capture(
     opts: HostNativeCaptureOptions | undefined,
     signal: AbortSignal,
+    expectedGeneration?: string,
   ): Promise<HostNativeCaptureResult> {
     ensureAvailable();
     try {
       const result = await client.capture(opts, signal);
-      validateCaptureMetadata(result);
+      validateCaptureMetadata(result, expectedGeneration);
       rememberCapture(result);
       return result;
     } catch (error) {
@@ -385,6 +382,13 @@ export function createNativeMacHostBackend(options: NativeMacHostBackendOptions)
       signal.throwIfAborted();
       mapNativeError(error);
     }
+  }
+
+  async function checkIdle(signal: AbortSignal): Promise<void> {
+    const state = await emergencyStopState(signal);
+    if (state.emergencyStop) throw new ToolError("denied", "emergency_stopped");
+    if (state.humanIdleMs === null) throw new HostGuardrailError("witness_unavailable");
+    if (state.humanTakeover || state.humanIdleMs < yieldThresholdMs) throw new HostGuardrailError("human_takeover");
   }
 
   async function openApp(
@@ -443,23 +447,27 @@ export function createNativeMacHostBackend(options: NativeMacHostBackendOptions)
     available: () => platform === "darwin" && client.bound() && !client.signal.aborted,
     async refresh(signal: AbortSignal, recheck: boolean) {
       ensureAvailable();
-      const expected: GuardedFocus | undefined = recheck ? cachedWitness : undefined;
-      if (recheck && !expected) throw new HostGuardrailError("witness_unavailable");
-      const snap = await sampleGuardedHost(witness, platform, signal, expected, yieldThresholdMs);
-      const list = await displays(signal);
-      const nextKey = layoutKey(list);
-      if (recheck && nextKey !== cachedLayoutKey) throw new HostGuardrailError("focus_changed");
-      cachedWitness = snap;
+      const previous = recheck ? inspected : undefined;
+      if (recheck && !previous) throw new HostGuardrailError("witness_unavailable");
+      // Use native evidence throughout; the legacy AX witness rejects visual-only windows.
+      await checkIdle(signal);
+      const list = await readDisplays(signal);
+      const layout = layoutKey(list);
+      if (previous && previous.layout !== layout) throw new HostGuardrailError("focus_changed");
+      const sampled = await capture(undefined, signal, previous?.capture.focusGeneration);
+      if (previous && (sampled.frontmostPid !== previous.capture.frontmostPid ||
+        sampled.frontmostWindowId !== previous.capture.frontmostWindowId || sampled.frontmostApp !== previous.capture.frontmostApp ||
+        sampled.frontmostTitle !== previous.capture.frontmostTitle)) throw new HostGuardrailError("focus_changed");
+      inspected = { capture: sampled, sampledAt: Date.now(), layout };
       cachedDisplays = list;
-      cachedLayoutKey = nextKey;
     },
     inspect(): Focus {
       ensureAvailable();
-      const snapshot = witness.inspect?.() ?? cachedWitness;
-      if (!snapshot || !cachedWitness || !cachedDisplays.length) {
+      const age = inspected ? Date.now() - inspected.sampledAt : Infinity;
+      if (!inspected || age < -50 || age > 1500 || !cachedDisplays.length) {
         throw new HostGuardrailError("witness_unavailable");
       }
-      const checked = checkHostWitness(snapshot, cachedWitness, yieldThresholdMs);
+      const checked = inspected.capture;
       return Object.freeze({
         locked: false,
         secureInput: false,
@@ -476,16 +484,8 @@ export function createNativeMacHostBackend(options: NativeMacHostBackendOptions)
     async screen(expectedGeneration: string, signal: AbortSignal, lease?: HostInputLeaseGrant): Promise<Screen> {
       ensureAvailable();
       return runUnderLease("native-macos", lease, async () => {
-        await sampleGuardedHost(witness, platform, signal, expectedGeneration, yieldThresholdMs);
-        let result: HostNativeCaptureResult;
-        try {
-          result = await client.capture({ maxEdge: defaultMaxEdge, quality: defaultQuality }, signal);
-        } catch (error) {
-          signal.throwIfAborted();
-          mapNativeError(error);
-        }
-        validateCaptureMetadata(result, expectedGeneration);
-        rememberCapture(result);
+        await checkIdle(signal);
+        const result = await capture({ maxEdge: defaultMaxEdge, quality: defaultQuality }, signal, expectedGeneration);
         const elements = Object.freeze(result.ax.map(el => Object.freeze({
           role: el.role,
           label: el.title,
@@ -521,7 +521,8 @@ export function createNativeMacHostBackend(options: NativeMacHostBackendOptions)
       const nativeAction = toNativeAction(action);
       const wireGeneration = resolveWireGeneration(nativeAction, expectedGeneration);
       return runUnderLease("native-macos", lease, async grant => {
-        await sampleGuardedHost(witness, platform, signal, cachedWitness ?? expectedGeneration, yieldThresholdMs);
+        await checkIdle(signal);
+        // The native action checks the live Quartz generation (or the bound image frame) and safety again.
         let nativeLease: HostNativeLease | undefined;
         try {
           nativeLease = await client.leaseAcquire(grant.ownerId, defaultLeaseTtlMs, signal);

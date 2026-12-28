@@ -6,8 +6,9 @@ import type { CompanyStore } from "../packages/company/src/index.ts";
 import type { ModelContext, Runtime } from "../packages/runtime/src/index.ts";
 import type { ModelPick, SegmentId } from "../packages/contracts/src/index.ts";
 import { requestBody } from "../packages/runtime/src/api-request.ts";
+import { parseInput } from "../packages/tools/src/host-cua.ts";
 import { createFastDecoder } from "../apps/desktop/voice-mode-ndjson.ts";
-import { classifyDeterministicVoiceIntent, parseVoicePlan, parseVerify, runFastRound, runVoiceMode } from "../apps/desktop/voice-mode-runner.ts";
+import { classifyDeterministicVoiceIntent, isPureHostVoiceIntent, parseVoicePlan, parseVerify, runFastRound, runVoiceMode } from "../apps/desktop/voice-mode-runner.ts";
 import { createVoiceMode } from "../apps/desktop/voice-mode.ts";
 import { createStream } from "../apps/desktop/stream.ts";
 import type { VoiceService } from "../apps/desktop/voice.ts";
@@ -24,13 +25,20 @@ const sig = () => new AbortController().signal;
 const line = (n: number, display = "primary", x = n) => JSON.stringify({ n, op: "input", args: { kind: "click", display, x, y: 1 } }) + "\n";
 const end = (n: number) => JSON.stringify({ n, op: "end" }) + "\n";
 
-test("Fast NDJSON handles split UTF-8 and rejects missing/extra framing and duplicate members", () => {
-  const accepted: string[] = [];
-  const decoder = createFastDecoder(item => accepted.push(item.op));
-  for (const byte of Buffer.from(line(1, "主屏") + end(2))) decoder.push(Uint8Array.of(byte));
-  decoder.finish();
-  assert.deepEqual(accepted, ["input", "end"]);
-  for (const bad of [line(2), end(1).trim(), line(1), end(1) + "\n", "```json\n", '{"n":1,"\\u006e":1,"op":"end"}\n',
+test("Fast NDJSON accepts split UTF-8, blank lines, symmetric fences and end without newline", () => {
+  for (const output of [line(1, "主屏") + end(2), line(1) + end(2).trimEnd(),
+    "\n```ndjson\n\n" + line(1) + " \n" + end(2) + "```" ]) {
+    const accepted: string[] = [];
+    const decoder = createFastDecoder(item => accepted.push(item.op));
+    for (const byte of Buffer.from(output)) decoder.push(Uint8Array.of(byte));
+    decoder.finish();
+    assert.deepEqual(accepted, ["input", "end"]);
+  }
+});
+
+test("Fast NDJSON still rejects invalid framing, invalid UTF-8 and duplicate members", () => {
+  for (const bad of [line(2), line(1), end(1) + end(2), "```json\n", "```json\n" + end(1),
+    '{"n":1,"\\u006e":1,"op":"end"}\n',
     '{"n":1,"op":"input","args":{"kind":"type","text":"x","text":"y"}}\n',
     '{"n":1,"op":"unsafe","value":1e999}\n', '{"n":1,"op":"end","new":true}\n', ' '.repeat(4097)]) {
     const malformed = createFastDecoder(() => {});
@@ -112,6 +120,44 @@ test("mixed routes run in original order, never repeat a rejected earlier step, 
   assert.deepEqual(parseVerify('{"kind":"need_user","reason":"unclear"}'), { kind: "need_user", reason: "unclear" });
 });
 
+test("voice routes use the full original single step and reject rewritten or ambiguous mixed text", () => {
+  const host = "打开计算器并点按钮算出 6 加 9 等于多少，不要按回车。";
+  const pios = "十分钟后提醒我整理笔记";
+  assert.deepEqual(parseVoicePlan('```json\n{"kind":"host"}\n```', host), { kind: "host", span: [0, host.length] });
+  assert.deepEqual(parseVoicePlan('{"kind":"pios"}', pios), { kind: "pios", span: [0, pios.length] });
+  assert.deepEqual(parseVoicePlan(JSON.stringify({ kind: "host", span: [0, host.length - 2] }), host),
+    { kind: "host", span: [0, host.length] });
+  assert.deepEqual(parseVerify('```json\n{"kind":"done"}\n```'), { kind: "done" });
+  const source = `打开备忘录，然后再${pios}。`;
+  const mixed = (first: string, second = pios) => JSON.stringify({ kind: "mixed", steps: [
+    { kind: "host", text: first }, { kind: "pios", text: second },
+  ] });
+  assert.deepEqual(parseVoicePlan(mixed("打开备忘录"), source), { kind: "mixed", steps: [
+    { kind: "host", span: [0, "打开备忘录".length] }, { kind: "pios", span: [source.indexOf(pios), source.length - 1] },
+  ] });
+  for (const [plan, text] of [[mixed("打开计算器"), source], [mixed("打开备忘录"), "打开备忘录并关闭，" + pios],
+    [mixed("打开备忘录"), "打开备忘录，然后再打开备忘录，然后再" + pios], [mixed(pios, "打开备忘录"), source],
+    ['```json\n{"kind":"host","kind":"pios"}\n```', host], ['```json\n{"kind":"host"}', host]]) {
+    assert.deepEqual(parseVoicePlan(plan!, text!), { kind: "need_user" });
+  }
+  assert.equal(isPureHostVoiceIntent(host), true);
+  assert.equal(isPureHostVoiceIntent("把当前网页向下滚一屏"), true);
+  for (const text of [source, "查一下项目进度再打开文件", "为什么打开计算器会卡住？", "告诉我如何截屏", pios]) {
+    assert.equal(isPureHostVoiceIntent(text), false, text);
+  }
+});
+
+test("pointer actions default to primary without loosening explicit display or keyboard arguments", () => {
+  for (const action of [{ kind: "click", x: 1, y: 2 }, { kind: "double_click", x: 1, y: 2 },
+    { kind: "right_click", x: 1, y: 2 }, { kind: "drag", x: 1, y: 2, toX: 3, toY: 4 },
+    { kind: "scroll", x: 1, y: 2, direction: "down" }]) {
+    assert.match(JSON.stringify(parseInput(action)), /"display":"primary"/u);
+    for (const display of [null, 1, "x".repeat(81)]) assert.throws(() => parseInput({ ...action, display }));
+  }
+  assert.throws(() => parseInput({ kind: "type", text: "你好", display: "primary" }));
+  assert.throws(() => parseInput({ kind: "hotkey", keys: ["a"], display: "primary" }));
+});
+
 test("unchanged evidence and max rounds prevent an endless fast/slow loop", async () => {
   const go = '{"kind":"continue","correction":"more"}';
   for (const unchanged of [true, false]) {
@@ -142,6 +188,32 @@ test("continuous mode lease ends on missed keepalive; stopping an old scope cann
   const active = await mode.command({ modeId: second.modeId, generation: second.generation, kind: "voice.mode.status" }, sig());
   assert.ok(active && "phase" in active); assert.equal(active.phase, "arming");
   mode.close();
+});
+
+test("only a bound button stop or an explicit stop triggers the hardware latch", async t => {
+  const store = openCompany(fixture(t));
+  store.initializeCompany(setup);
+  const { segmentId } = store.getCompany();
+  const voice = { async getConfig() { return { enabled: true, sttMode: "local_streaming" }; } } as VoiceService;
+  let triggers = 0;
+  const mode = createVoiceMode(store, voice, { emit: createStream(store.bootId).voiceMode, busy: () => false,
+    enqueue() {}, cancel: b => store.cancelQueuedVoice(b.runId, b.attempt, b.messageId), abort() {}, checkRoute: () => null,
+    triggerEmergencyStop() { triggers += 1; } });
+  t.after(() => { mode.close(); store.close(); });
+  for (const [why, bound, delta] of [["button", false, 0], ["button", true, 1], ["escape", false, 1], ["spoken", false, 1]] as const) {
+    const started = await mode.command({ kind: "voice.mode.start", segmentId, stt: "local_streaming", send: "direct" }, sig());
+    assert.ok(started && "modeId" in started);
+    const scope = { modeId: started.modeId, generation: started.generation };
+    const utteranceId = randomUUID();
+    if (bound) {
+      await mode.command({ ...scope, kind: "voice.mode.capture", phase: "recognizing", utteranceId }, sig());
+      const accepted = await mode.command({ ...scope, kind: "voice.mode.submit", utteranceId, text: "打开计算器" }, sig());
+      assert.ok(accepted && "runId" in accepted && accepted.runId);
+    }
+    const before = triggers;
+    await mode.command({ ...scope, kind: "voice.mode.stop", why }, sig());
+    assert.equal(triggers - before, delta, `${why}, bound=${bound}`);
+  }
 });
 
 test("reserved voice IDs cannot be forged, stop cancels the exact queued run, and restart drops orphan entries", async t => {

@@ -64,7 +64,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
   const bridge = createHostWitnessBridge();
   const witness = createHostWitness({ probe: bridge.probe });
   const nativeClient = createHostNativeClient();
-  const nativeBackend = engines.host ? undefined : createNativeMacHostBackend({ client: nativeClient, witness });
+  const nativeBackend = engines.host ? undefined : createNativeMacHostBackend({ client: nativeClient });
   const legacyFixture = !!(fixture && (engines.host || driverFixture) && !internal && process.env[product.envPrefix + "OFFLINE"] === "1");
   const guard = createHostActionGuard(witness, bridge.signal);
   try {

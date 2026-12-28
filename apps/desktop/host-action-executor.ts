@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import type {
   HostNativeAction, HostNativeActionResult, HostNativeAxElement, HostNativeCaptureResult,
   HostNativeEmergencyStopState, HostNativeLease, HostNativeOverlayRequest, InputAction, Run,
@@ -122,14 +123,69 @@ function assertNotDrifted(
     recheck.frontmostApp !== baseline.frontmostApp ||
     recheck.frontmostTitle !== baseline.frontmostTitle ||
     recheck.focusGeneration !== baseline.focusGeneration ||
-    (baseline.frontmostWindowId !== null && recheck.frontmostWindowId !== baseline.frontmostWindowId) ||
-    (baseline.frontmostPid !== null && recheck.frontmostPid !== baseline.frontmostPid);
+    recheck.frontmostWindowId !== baseline.frontmostWindowId || recheck.frontmostPid !== baseline.frontmostPid;
   if (drifted) throw new HostGuardrailError("focus_changed");
 }
 
 function assertEmergencyClear(stopState: HostNativeEmergencyStopState): void {
   if (stopState.emergencyStop) throw new ToolError("denied", "emergency_stopped");
   if (stopState.humanTakeover) throw new HostGuardrailError("human_takeover");
+}
+
+const APPROVAL_IDLE_MS = 380;
+
+async function waitForApprovalIdle(backend: NativeMacHostBackend, signal: AbortSignal): Promise<HostNativeEmergencyStopState> {
+  const deadline = AbortSignal.timeout(500);
+  const active = AbortSignal.any([signal, deadline]);
+  try {
+    while (true) {
+      const state = await backend.emergencyStopState(active);
+      active.throwIfAborted();
+      assertEmergencyClear(state);
+      if (state.humanIdleMs === null) throw new HostGuardrailError("witness_unavailable");
+      if (state.humanIdleMs >= APPROVAL_IDLE_MS) return state;
+      await delay(APPROVAL_IDLE_MS - state.humanIdleMs, undefined, { signal: active });
+    }
+  } catch (error) {
+    signal.throwIfAborted();
+    if (deadline.aborted) throw new HostGuardrailError("human_takeover");
+    throw error;
+  }
+}
+
+function isPiosForeground(capture: HostNativeCaptureResult): boolean {
+  const app = capture.frontmostApp.normalize("NFKC").trim().toLowerCase().replace(/\.app$/u, "");
+  return (process.ppid > 1 && capture.frontmostPid === process.ppid) || app === "pios" || app === "pios-desktop";
+}
+
+async function captureAfterApproval(backend: NativeMacHostBackend, lease: HostNativeLease,
+  baseline: HostNativeCaptureResult, signal: AbortSignal, live: () => void): Promise<HostNativeCaptureResult> {
+  const opts = { displayId: baseline.displayId };
+  const recheck = await backend.capture(opts, signal);
+  if (!isPiosForeground(recheck) || isPiosForeground(baseline) || baseline.frontmostPid === null ||
+    isHardBlockedSensitiveText(baseline.frontmostApp, baseline.frontmostTitle)) return recheck;
+
+  // Only our own confirmation window can yield focus back; never switch away from another app.
+  live();
+  await backend.executeAction({
+    leaseId: lease.leaseId, expectedGeneration: recheck.focusGeneration, authorization: { mode: "direct_safe" },
+    action: { kind: "activate_app", appNameOrBundleId: baseline.frontmostApp },
+  }, signal);
+  const deadline = AbortSignal.timeout(700);
+  const active = AbortSignal.any([signal, deadline]);
+  try {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      await delay(50, undefined, { signal: active });
+      live();
+      const current = await backend.capture(opts, active);
+      active.throwIfAborted();
+      if (current.frontmostPid === baseline.frontmostPid || !isPiosForeground(current)) return current;
+    }
+  } catch (error) {
+    signal.throwIfAborted();
+    if (!deadline.aborted) throw error;
+  }
+  throw new HostGuardrailError("focus_changed");
 }
 
 function parseNativeAppArgs(args: Obj): Readonly<{ action: "open" | "activate"; appName: string }> {
@@ -221,24 +277,33 @@ export async function executeGuardedHost({ name, args }: GuardedHostCall, ctx: G
       }
       approval = outcome;
     }
-    if (approval?.expiresAt !== undefined && Date.now() >= approval.expiresAt) {
-      throw new HostGuardrailError("witness_unavailable");
-    }
+    const assertApprovalFresh = () => {
+      if (approval?.expiresAt !== undefined && Date.now() >= approval.expiresAt) {
+        throw new HostGuardrailError("witness_unavailable");
+      }
+    };
+    assertApprovalFresh();
+    const manual = forceConfirm || approval?.manual;
 
     return withHostInputLease(run.id, async grant => {
       live();
-      const stopState = await backend.emergencyStopState(signal);
+      const stopState = manual ? await waitForApprovalIdle(backend, signal) : await backend.emergencyStopState(signal);
       assertEmergencyClear(stopState);
+      live();
+      assertApprovalFresh();
       let nativeLease: HostNativeLease | undefined;
       const callId = randomBytes(16).toString("hex");
       let frameStarted = false;
       try {
         nativeLease = await backend.acquireLease(run.id, NATIVE_LEASE_TTL_MS, signal);
         let wireGeneration: string;
-        if (forceConfirm || approval?.manual) {
-          const recheck = await backend.capture({ displayId: baseline.displayId }, signal);
+        if (manual) {
+          const recheck = await captureAfterApproval(backend, nativeLease, baseline, signal, () => {
+            live(); assertApprovalFresh();
+          });
           assertNotDrifted(baseline, recheck, nativeAction);
-          const recheckRisk = classifyWithCapture(riskAction, recheck, stopState, ctx.userIntent);
+          const currentStop = await backend.emergencyStopState(signal);
+          const recheckRisk = classifyWithCapture(riskAction, recheck, currentStop, ctx.userIntent);
           if (recheckRisk.tier === "hard_block") throwHardBlock(recheckRisk);
           wireGeneration = "coordSpace" in nativeAction && nativeAction.coordSpace === "image"
             ? recheck.captureGeneration
@@ -255,6 +320,7 @@ export async function executeGuardedHost({ name, args }: GuardedHostCall, ctx: G
           : { mode: "direct_safe" as const };
         await pushOverlay({ phase: "acting", leaseId: nativeLease.leaseId, text: overlayText });
         live();
+        assertApprovalFresh();
         hostGuard?.onFrame?.(run, callId, "started");
         frameStarted = true;
         begin?.();
@@ -313,6 +379,7 @@ export async function executeGuardedHost({ name, args }: GuardedHostCall, ctx: G
                 application: captured.frontmostApp,
                 title: captured.frontmostTitle,
                 display: String(captured.displayId),
+                isPrimary: captured.logicalBounds.x === 0 && captured.logicalBounds.y === 0,
                 generation: captured.focusGeneration,
                 captureGeneration: captured.captureGeneration,
                 scale: captured.scale,

@@ -5,13 +5,13 @@ import {
 } from "@earendil-works/pi-ai";
 import {
   appendAssistantTurn, continueDialog, continueTruncatedText, executeDirectTurn, isReadOnlyBashCommand, MAX_MODEL_CALLS,
-  RuntimeError, textMessage, userDialogMessage, validateArguments,
-  type AdapterIO, type ApiTurn, type DirectDialogCache, type ModelContext, type Obj, type ToolDefinition,
+  projectToolImages, RuntimeError, textMessage, userDialogMessage, validateArguments,
+  type AdapterIO, type ApiTurn, type DirectDialogCache, type ModelContext, type Obj, type ToolDefinition, type ToolImageHistory,
 } from "../../runtime/src/index.ts";
 import { beginDialogPrefix, dialogLayoutHash, type DialogPrefix } from "./dialog-prefix.ts";
 
 import {
-  emptyAssistant, exhaustCompaction, rebuildDialogFromContext, requestOverflowRecovery, runCompactionSummaryTurn,
+  emptyAssistant, exhaustCompaction, readPiToolResult, rebuildDialogFromContext, requestOverflowRecovery, runCompactionSummaryTurn,
   toPiUsage, type CompactionState,
 } from "./compaction-bridge.ts";
 export { toPiUsage };
@@ -31,6 +31,7 @@ export type BridgeState = CompactionState & {
   layoutHash?: string | undefined;
   layoutChanged?: boolean;
   imageSeen?: boolean;
+  toolImages: ToolImageHistory;
   foldedUntilIndex: number;
   turn: number;
   lastTurn: ApiTurn | null;
@@ -50,7 +51,7 @@ export function createBridgeState(): BridgeState {
   return {
     compactionEnabled: false, compacting: false, compacted: false, compactionFailed: false,
     pendingOverflow: undefined, overflowRetryCount: 0, vendorTurns: new WeakMap(),
-    dialog: null, foldedUntilIndex: 0, turn: 0, lastTurn: null, processedResults: 0, seenMessages: 0,
+    dialog: null, toolImages: new Map(), foldedUntilIndex: 0, turn: 0, lastTurn: null, processedResults: 0, seenMessages: 0,
     pseudoToolRetried: false, fatalError: undefined, terminated: false,
     readOnlySteps: 0, lastReadOnlySignature: null, repeatedReadOnly: 0, reminderPending: false, reminderCount: 0,
   };
@@ -76,11 +77,6 @@ function clampToolResult(raw: string): string {
   const headBytes = Math.min(TOOL_RESULT_HEAD_BYTES, Math.floor(budget * 0.6));
   const tailBytes = Math.min(TOOL_RESULT_TAIL_BYTES, budget - headBytes);
   return sliceUtf8Head(buf, headBytes) + notice + sliceUtf8Tail(buf, tailBytes);
-}
-
-function toolResultText(message: ToolResultMessage): string {
-  const text = message.content.map(part => part.type === "text" ? part.text : "").join("");
-  return text || "null";
 }
 
 const OLD_TOOL_RESULT_LIMIT = 4_096;
@@ -247,7 +243,9 @@ function projectDialog(state: BridgeState, kind: AdapterIO["account"]["channel"]
   }
   // A sliding cutoff rewrites the cached prefix every turn. Only advance it in batches.
   if (bytes > checkpoint) state.foldedUntilIndex = boundary;
-  return state.lastWireDialog = foldToolHistory(dialog, kind, state.foldedUntilIndex, prefixLength);
+  const folded = foldToolHistory(dialog, kind, state.foldedUntilIndex, prefixLength);
+  state.lastWireDialog = folded;
+  return projectToolImages(kind, folded, state.toolImages);
 }
 
 function textOfMessage(message: Message): string {
@@ -345,8 +343,7 @@ export function deferAcceptedDialog(state: BridgeState, io: AdapterIO): void {
   if (!prefix?.publish || !lastTurn || lastTurn.calls.length || state.terminated || state.fatalError !== undefined ||
       !io.deferDialogCommit || io.terminal() || io.contextFingerprint === undefined) return;
   const publish = prefix.publish, contextFingerprint = io.contextFingerprint;
-  // Save the precise projection the provider just saw, including its completed assistant reply.
-  // A successful image or incomplete-prefix turn ends the old epoch rather than skipping a turn.
+  // Image turns end the old prefix epoch: never cache live screenshots as a conversation prefix.
   if (!lastWireDialog || state.layoutChanged || state.imageSeen || lastTurn.truncated) {
     io.deferDialogCommit(() => publish(null));
     return;
@@ -413,14 +410,15 @@ export function createPiStreamSimple(ctx: ModelContext, signal: AbortSignal, io:
             const allResults = context.messages.filter((m): m is ToolResultMessage => m.role === "toolResult");
             const fresh = allResults.slice(state.processedResults);
             state.processedResults = allResults.length;
-            const byId = new Map(fresh.map(item => [item.toolCallId, toolResultText(item)]));
-            const ordered = state.lastTurn.calls.map(call => byId.get(call.id) ?? "null");
-            if (state.reminderPending && ordered.length > 0) {
-              ordered[ordered.length - 1] = remindToolResult(ordered[ordered.length - 1]!);
+            const byId = new Map(fresh.map(item => [item.toolCallId, readPiToolResult(item)]));
+            const ordered = state.lastTurn.calls.map(call => byId.get(call.id) ?? { text: "null" });
+            const last = ordered.at(-1);
+            if (state.reminderPending && last) {
+              ordered[ordered.length - 1] = { ...last, text: remindToolResult(last.text) };
               state.reminderPending = false;
               state.reminderCount++;
             }
-            continueDialog(io, state.dialog, state.lastTurn, ordered);
+            if (continueDialog(io, state.dialog, state.lastTurn, ordered, state.toolImages)) state.imageSeen = true;
           } else if (state.lastTurn !== null) {
             appendAssistantTurn(kind, state.dialog, state.lastTurn);
           }

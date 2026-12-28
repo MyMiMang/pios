@@ -158,7 +158,10 @@ export function createPiDirectPerform(options: PiDirectPerformOptions = {}): Per
             void activeSession?.abort();
             return { content: [{ type: "text", text: serialized }], details: undefined, terminate: true };
           }
-          return { content: [{ type: "text", text: serialized }], details: undefined };
+          const images: ImageContent[] = (reply.images ?? []).map(({ mediaType, base64 }) => ({
+            type: "image", mimeType: mediaType, data: base64,
+          }));
+          return { content: [{ type: "text", text: serialized }, ...images], details: undefined };
         } catch (error) {
           let failure = error;
           try {

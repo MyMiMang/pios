@@ -14,9 +14,10 @@ fn main() {
     assert_eq!(config["bundle"]["createUpdaterArtifacts"], false);
     assert!(config["plugins"]["updater"].is_null());
     println!("cargo:rerun-if-changed=native/voice_local.m");
-    for name in ["host_native", "host_overlay"] {
+    for name in ["host_native", "host_native_input", "host_overlay"] {
         println!("cargo:rerun-if-changed=native/{name}.m");
     }
+    println!("cargo:rerun-if-changed=native/host_native_private.h");
     println!("cargo:rerun-if-changed=Info.plist");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         build_macos_shims();
@@ -37,7 +38,7 @@ fn build_macos_shims() {
         assert!(cmd.status().expect("run Apple toolchain").success(), "Apple toolchain: {cmd:?}");
     };
     let minimum = if arch == "arm64" { "11.0" } else { "10.13" };
-    let names = ["voice_local", "host_native", "host_overlay"];
+    let names = ["voice_local", "host_native", "host_native_input", "host_overlay"];
     let objects = names.map(|name| out.join(format!("{name}.o")));
     for (name, object) in names.iter().zip(&objects) {
         run(Command::new("xcrun").args(["--sdk", "macosx", "clang", "-arch", arch])

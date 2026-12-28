@@ -8,6 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub enum GuardrailBlockReason {
     ScreenLocked,
     SecureInput,
+    SystemDialogActive,
     SensitiveWindow,
     FocusChanged,
     HumanTakeover,
@@ -129,6 +130,7 @@ pub fn evaluate_guardrails(
 ) -> GuardrailEvaluation {
     use GuardrailBlockReason::*;
     let mut reasons = std::mem::take(&mut snapshot.blocked_reasons);
+    let system_dialog = reasons.contains(&SystemDialogActive);
     let mut add = |reason| {
         if !reasons.contains(&reason) {
             reasons.push(reason);
@@ -136,7 +138,9 @@ pub fn evaluate_guardrails(
     };
     if !snapshot.supported {
         add(UnsupportedPlatform);
-    } else {
+    } else if !system_dialog {
+        // A detected dialog already denies the sample. Its missing focus and
+        // conservative defaults are not additional observed block reasons.
         if snapshot.locked {
             add(ScreenLocked);
         }
@@ -404,6 +408,14 @@ mod tests {
     }
 
     #[test]
+    fn blocks_system_dialog_without_converting_it_to_missing_focus() {
+        let mut snapshot = HostWitnessSnapshot::fail_closed("macos", true);
+        snapshot.locked = false;
+        snapshot.blocked_reasons.push(SystemDialogActive);
+        assert_blocked(snapshot, Some("stale"), SystemDialogActive);
+    }
+
+    #[test]
     fn blocks_focus_mismatch_and_missing_identity() {
         assert_blocked(normal(), Some("stale"), FocusChanged);
         let mut missing_pid = normal();
@@ -472,10 +484,10 @@ mod tests {
             }
         }));
         assert_eq!(
-            to_value([ScreenLocked, SecureInput, SensitiveWindow, FocusChanged, HumanTakeover,
-                UnsupportedPlatform, WitnessUnavailable]).unwrap(),
-            json!(["screen_locked", "secure_input", "sensitive_window", "focus_changed",
-                "human_takeover", "unsupported_platform", "witness_unavailable"])
+            to_value([ScreenLocked, SecureInput, SystemDialogActive, SensitiveWindow, FocusChanged,
+                HumanTakeover, UnsupportedPlatform, WitnessUnavailable]).unwrap(),
+            json!(["screen_locked", "secure_input", "system_dialog_active", "sensitive_window",
+                "focus_changed", "human_takeover", "unsupported_platform", "witness_unavailable"])
         );
         let unsupported = to_value(HostWitnessSnapshot::fail_closed("linux", false)).unwrap();
         assert!(unsupported["frontmostPid"].is_null());

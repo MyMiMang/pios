@@ -28,6 +28,8 @@ export function checkHostWitness(snapshot: HostWitnessSnapshot, expected?: Guard
   if (!snapshot.supported || snapshot.platform === "unknown") refuse("unsupported_platform");
   const elapsed = Date.now() - snapshot.sampledAtMs;
   if (elapsed < -50 || elapsed > 1500) refuse("witness_unavailable");
+  // A dialog sample deliberately omits focus and keeps conservative security defaults.
+  if (snapshot.blockedReasons.includes("system_dialog_active")) refuse("system_dialog_active");
   if (snapshot.locked) refuse("screen_locked");
   if (snapshot.secureInput === true) refuse("secure_input");
   if (snapshot.sensitive || protectedText.test(`${snapshot.frontmostApp} ${snapshot.frontmostTitle}`.normalize("NFKC"))) refuse("sensitive_window");

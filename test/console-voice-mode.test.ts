@@ -175,15 +175,21 @@ test("1. 统一入口、零第二常驻按钮、空闲 0px、双主题与 390px 
   assert.equal(ui.renderBar(INITIAL_CONTINUOUS_VOICE_STATE), "", "ended 连续态条必须返回空串");
 
   const menuBtn = ui.renderTrigger({ entryMode: "continuous", menuOpen: true });
-  for (const pat of [/开始连续操控/, /单句发送/, /2 秒可撤回/, /先确认再发/, /这次会直接发送；电脑操作仍需逐次确认/]) {
+  for (const pat of [/开始连续操控/, /单句发送/, /2 秒可撤回/, /先确认再发/, /识别后直接发送；支付、发信、删除、回车等高危操作仍需你手动确认/]) {
     assert.match(menuBtn, pat);
   }
+  assert.doesNotMatch(menuBtn, /逐次确认/);
   const activeBtn = ui.renderTrigger({ entryMode: "continuous", continuousPhase: "acting" });
   for (const pat of [/id="btn-chat-voice-input"/, />.*停止</]) assert.match(activeBtn, pat);
 
   const settingsHtml = ui.renderSettings(LOCAL_CFG);
-  for (const pat of [/本地流式/, /中文（zh-CN）/, /English（en-US）/]) assert.match(settingsHtml, pat);
+  for (const pat of [/本地流式/, /中文（zh-CN）/, /English（en-US）/, /只改变识别后发句方式，不影响常规连贯执行与高危操作手动确认的安全边界/]) assert.match(settingsHtml, pat);
+  assert.doesNotMatch(settingsHtml, /逐次确认/);
   assert.equal(/<select[\s>]/i.test(settingsHtml), false, "禁止原生 <select>");
+
+  const directBarHtml = ui.renderBar({ ...INITIAL_CONTINUOUS_VOICE_STATE, phase: "listening", active: true }, "direct");
+  assert.match(directBarHtml, /识别后直接发送；支付、发信、删除、回车等高危操作仍需你手动确认/);
+  assert.doesNotMatch(directBarHtml, /逐次确认/);
 
   const actingHtml = ui.renderBar({ ...INITIAL_CONTINUOUS_VOICE_STATE, phase: "acting", active: true, canSayStop: true, round: 2, action: 3 });
   for (const pat of [/在做 · 第 2 轮第 3 步/, /可说停/]) assert.match(actingHtml, pat);

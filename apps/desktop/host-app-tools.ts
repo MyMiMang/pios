@@ -23,6 +23,7 @@ export function hostErrorGuide(reason: string): Readonly<Record<string, string>>
   switch (reason) {
     case "screen_locked": return { hint: "电脑已锁屏，请本人解锁后再试。" };
     case "secure_input": return { hint: "当前是密码框或安全输入区域，请本人操作。" };
+    case "system_dialog_active": return { hint: "检测到 macOS 系统弹窗（如录屏或权限确认框）正显示在最前面，请先手动处理该系统弹窗后再继续。" };
     case "sensitive_window": return { hint: "当前窗口涉及系统授权或敏感内容，派司不会操作。" };
     case "human_takeover": return { hint: "检测到你正在使用键鼠，派司已停止并让出控制。" };
     case "focus_changed": return { hint: "前台窗口已变化，本次操作没有继续；请核对目标窗口。" };
@@ -40,10 +41,10 @@ export function hostErrorGuide(reason: string): Readonly<Record<string, string>>
     case "permission_missing": return { permissionsGuide: hostPermissionsGuide };
   }
   if (reason === "accessibility_permission_missing") {
-    return { permissionsGuide: "请在 macOS 的「系统设置 › 隐私与安全性 › 辅助功能」中，给 PiOS（及独立 CuaDriver）开启授权后重试。" };
+    return { permissionsGuide: "请在 macOS 的「系统设置 › 隐私与安全性 › 辅助功能」中，给 PiOS 开启授权后重试。" };
   }
   if (reason === "screen_recording_permission_missing") {
-    return { permissionsGuide: "请在 macOS 的「系统设置 › 隐私与安全性 › 屏幕录制」中，给 PiOS（及独立 CuaDriver）开启授权并重启应用后重试。" };
+    return { permissionsGuide: "请在 macOS 的「系统设置 › 隐私与安全性 › 屏幕录制」中，给 PiOS 开启授权并重启应用后重试。" };
   }
   if (reason === "incomplete_accessibility") {
     return { hint: "系统权限已正常，但当前前台窗口的辅助功能元素树不完整或超过读取上限，暂无法安全检查敏感控件；请切换到其他普通窗口后再试。" };

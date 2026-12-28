@@ -18,7 +18,9 @@ export interface CliSessionStore {
   delete(key: string): void;
 }
 export type ToolDefinition = Readonly<{ name: string; description: string; inputSchema: Obj }>;
-export type ToolReply = Readonly<{ value: unknown; terminal?: boolean }>;
+export type ModelImage = Readonly<{ mediaType: string; base64: string }>;
+export type ToolReply = Readonly<{ value: unknown; terminal?: boolean; images?: readonly ModelImage[] }>;
+export type ToolDialogResult = Readonly<{ text: string; images?: readonly ModelImage[] }>;
 export type PriorDialogTurn = Readonly<{ role: "user" | "assistant"; text: string }>;
 export type DialogPromptLayout = Readonly<{
   priorTurns?: readonly PriorDialogTurn[];
@@ -34,7 +36,7 @@ export type ContextBudgetOptions = Readonly<{
   shouldInvalidateCliSession?(): boolean;
 }>;
 export type RunInput = ContextBudgetOptions & DialogPromptLayout & Readonly<{
-  system: string; prompt: string; resumePrompt?: string; images?: readonly Readonly<{ mediaType: string; base64: string }>[];
+  system: string; prompt: string; resumePrompt?: string; images?: readonly ModelImage[];
   tools: readonly ToolDefinition[];
   invoke(context: RunContext, tool: string, args: Obj): Promise<ToolReply>;
   onDelta(text: string): void;

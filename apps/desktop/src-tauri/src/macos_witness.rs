@@ -40,7 +40,9 @@ mod native {
     const ANY_INPUT_EVENT: u32 = u32::MAX;
     const AX_NO_VALUE: i32 = -25212;
     const AX_ATTRIBUTE_UNSUPPORTED: i32 = -25205;
-    const AX_TIMEOUT_SECONDS: f32 = 0.05;
+    const AX_TIMEOUT_SECONDS: f32 = 0.12;
+
+    extern "C" { fn pios_host_frontmost_pid(windows: CfRef) -> i32; }
     // Serializes only observation. The execution lease belongs to the action adapter.
     static SAMPLING: Mutex<()> = Mutex::new(());
 
@@ -242,37 +244,52 @@ mod native {
         title: String,
     }
 
-    fn foreground_window() -> Option<Foreground> {
-        // SAFETY: retain the array through every lookup; dict entries borrow the array,
+    fn first_frontmost(windows: impl Iterator<Item = Result<Option<Foreground>, ()>>, expected_pid: u32) -> Option<Foreground> {
+        // A menu bar is never a target. Never skip a normal window whose metadata
+        // is missing or belongs to another process (e.g. when Finder has no window).
+        for window in windows {
+            if let Some(window) = window.ok()? {
+                return (window.pid == expected_pid).then_some(window);
+            }
+        }
+        None
+    }
+
+    fn sample_foreground() -> Result<Foreground, GuardrailBlockReason> {
+        use GuardrailBlockReason::{SensitiveWindow, SystemDialogActive, WitnessUnavailable};
+        // Check blockers and parse the normal window from one Quartz observation.
+        // SAFETY: the owned CFArray stays live across the native call and parsing.
+        let list = unsafe { OwnedCf::from_owned(CGWindowListCopyWindowInfo(ON_SCREEN_EXCLUDING_DESKTOP, 0)) };
+        let list = list.as_ref().map(OwnedCf::borrow).filter(|list| list.is_type(unsafe { CFArrayGetTypeID() }));
+        let pid = match unsafe { pios_host_frontmost_pid(list.map_or(ptr::null(), |list| list.0)) } {
+            -2 => return Err(SystemDialogActive),
+            -1 => return Err(SensitiveWindow),
+            pid if pid > 0 => pid as u32,
+            _ => return Err(WitnessUnavailable),
+        };
+        list.and_then(|list| foreground_window(list, pid)).ok_or(WitnessUnavailable)
+    }
+
+    fn foreground_window(list: BorrowedCf<'_>, expected_pid: u32) -> Option<Foreground> {
+        // SAFETY: caller has checked the array's type; entries borrow that array,
         // static CG keys have process lifetime, returned strings are owned Rust copies.
         unsafe {
-            let list = OwnedCf::from_owned(CGWindowListCopyWindowInfo(ON_SCREEN_EXCLUDING_DESKTOP, 0))?;
-            let list = list.borrow();
-            if !list.is_type(CFArrayGetTypeID()) {
-                return None;
-            }
-            for i in 0..CFArrayGetCount(list.0) {
-                let window = list.at(i)?;
-                if !window.is_type(CFDictionaryGetTypeID()) {
-                    return None;
-                }
-                let layer = window.value(kCGWindowLayer)?.integer()?;
-                let alpha = window.value(kCGWindowAlpha)?.double()?;
-                if !visible_normal_window(layer, alpha)? {
-                    continue;
-                }
-                // Never fall through to a background window when the first candidate
-                // has incomplete metadata (e.g. titles withheld by TCC).
-                let pid = window.value(kCGWindowOwnerPID)?.integer()?.try_into().ok()?;
-                let id = window.value(kCGWindowNumber)?.integer()?.try_into().ok()?;
-                let app = window.value(kCGWindowOwnerName)?.string()?;
-                let title = window.value(kCGWindowName).and_then(BorrowedCf::string).unwrap_or_default();
-                if pid == 0 || id == 0 || app.trim().is_empty() {
-                    return None;
-                }
-                return Some(Foreground { pid, window: id, app, title });
-            }
-            None
+            let windows = (0..CFArrayGetCount(list.0)).map(|i| {
+                let window = list.at(i).ok_or(())?;
+                if !window.is_type(CFDictionaryGetTypeID()) { return Err(()); }
+                if window.value(kCGWindowLayer).and_then(BorrowedCf::integer).ok_or(())? != 0 { return Ok(None); }
+                let alpha = window.value(kCGWindowAlpha).and_then(BorrowedCf::double).ok_or(())?;
+                if !visible_normal_window(0, alpha).ok_or(())? { return Ok(None); }
+                let read = || {
+                    let pid = window.value(kCGWindowOwnerPID)?.integer()?.try_into().ok()?;
+                    let id = window.value(kCGWindowNumber)?.integer()?.try_into().ok()?;
+                    let app = window.value(kCGWindowOwnerName)?.string()?;
+                    let title = window.value(kCGWindowName).map(BorrowedCf::string).unwrap_or_else(|| Some(String::new()))?;
+                    (id != 0 && !app.trim().is_empty()).then_some(Foreground { pid, window: id, app, title })
+                };
+                read().map(Some).ok_or(())
+            });
+            first_frontmost(windows, expected_pid)
         }
     }
 
@@ -307,7 +324,7 @@ mod native {
         }
     }
 
-    fn focused_secure_field(window: &Foreground) -> Option<bool> {
+    fn focused_secure_field(window: &Foreground, allow_missing_ax: bool) -> Option<bool> {
         // Quartz z-order alone does not establish keyboard focus. Bind the AX
         // foreground app/window to the Quartz candidate, then read role metadata only.
         // Never query AXValue, text contents, selection, or clipboard.
@@ -315,6 +332,21 @@ mod native {
         let pid = i32::try_from(window.pid).ok()?;
         let app = unsafe { OwnedCf::from_owned(AXUIElementCreateApplication(pid)) }?;
         bound_ax_element(&app, window.pid)?;
+        if allow_missing_ax {
+            let bound = |name| ax_attribute(&app, name).ok().flatten()
+                .filter(|element| bound_ax_element(element, window.pid).is_some());
+            fn ax_text(element: &OwnedCf, name: &str) -> Option<String> {
+                ax_attribute(element, name).ok().flatten().and_then(|value| value.borrow().string())
+            }
+            if let Some(element) = bound("AXFocusedUIElement") {
+                let role = ax_text(&element, "AXRole").unwrap_or_default();
+                if is_secure_ax_role(&role, None) || ["AXSubrole", "AXTitle", "AXIdentifier"].into_iter().any(|name| {
+                    ax_text(&element, name).is_some_and(|value| is_secure_ax_role(&value, None) || is_sensitive("", &value))
+                }) { return Some(true); }
+            }
+            return bound("AXFocusedWindow").and_then(|element| ax_text(&element, "AXTitle"))
+                .filter(|title| is_sensitive("", title)).map(|_| true);
+        }
         if !ax_attribute(&app, "AXFrontmost").ok()??.borrow().bool()? {
             return None;
         }
@@ -407,36 +439,41 @@ mod native {
             snapshot.blocked_reasons.push(GuardrailBlockReason::SecureInput);
             return snapshot;
         }
+        let foreground = match sample_foreground() {
+            Ok(window) => window,
+            Err(reason) => {
+                snapshot.blocked_reasons.push(reason);
+                return snapshot;
+            }
+        };
         let permissions = crate::macos_perms::probe_permissions();
         if !permissions.screen_recording || (!allow_missing_ax && !permissions.accessibility) {
             mark_unavailable(&mut snapshot);
             return snapshot;
         }
-        let Some(foreground) = foreground_window() else {
-            mark_unavailable(&mut snapshot);
-            return snapshot;
-        };
         if is_sensitive(&foreground.app, &foreground.title) {
             snapshot.blocked_reasons.push(GuardrailBlockReason::SensitiveWindow);
             return snapshot;
         }
-        match focused_secure_field(&foreground) {
-            Some(true) => {
-                snapshot.blocked_reasons.push(GuardrailBlockReason::SecureInput);
-                return snapshot;
-            }
-            None if !allow_missing_ax => {
-                mark_unavailable(&mut snapshot);
-                return snapshot;
-            }
-            _ => (),
-        }
-        let Some(confirmed) = foreground_window() else {
-            mark_unavailable(&mut snapshot);
+        let secure_field = focused_secure_field(&foreground, allow_missing_ax);
+        if secure_field == Some(true) {
+            snapshot.blocked_reasons.push(GuardrailBlockReason::SecureInput);
             return snapshot;
-        };
-        if confirmed != foreground {
-            snapshot.blocked_reasons.push(GuardrailBlockReason::FocusChanged);
+        }
+        match sample_foreground() {
+            Ok(confirmed) if confirmed == foreground => (),
+            result => {
+                use GuardrailBlockReason::{FocusChanged, SensitiveWindow, SystemDialogActive};
+                let reason = match result {
+                    Err(reason @ (SystemDialogActive | SensitiveWindow)) => reason,
+                    _ => FocusChanged,
+                };
+                snapshot.blocked_reasons.push(reason);
+                return snapshot;
+            }
+        }
+        if secure_field.is_none() && !allow_missing_ax {
+            mark_unavailable(&mut snapshot);
             return snapshot;
         }
         match sample_lock() {
@@ -478,6 +515,15 @@ mod native {
             assert_eq!(value.borrow().integer(), None);
             let oversized = cf_string(&"a".repeat(8193)).unwrap();
             assert_eq!(oversized.borrow().string(), None);
+        }
+
+        #[test]
+        fn windowless_finder_never_uses_menu_bar_or_background_window() {
+            let window = |pid| Ok(Some(Foreground { pid, window: 77, app: "Example".into(), title: String::new() }));
+            assert!(first_frontmost([Ok(None), window(99)].into_iter(), 42).is_none());
+            assert!(first_frontmost([Ok(None)].into_iter(), 42).is_none());
+            assert!(first_frontmost([Err(()), window(42)].into_iter(), 42).is_none());
+            assert_eq!(first_frontmost([Ok(None), window(42), window(99)].into_iter(), 42).unwrap().window, 77);
         }
 
         #[test]

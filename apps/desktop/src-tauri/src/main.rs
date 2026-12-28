@@ -41,6 +41,18 @@ fn reject_internal_webview_command(command: &Value) -> Result<(), &'static str> 
     Ok(())
 }
 
+#[cfg(any(target_os = "macos", test))]
+fn can_reset_emergency(command: &Value) -> bool {
+    match command["kind"].as_str() {
+        Some("chat.send" | "chat.steer" | "chat.follow_up" | "message.submit" | "run.steer" | "run.follow_up") => true,
+        Some("decision.respond") => command["response"]["decision"] == "approve",
+        Some("chat.approval.respond") => command["decision"] == "approved",
+        Some("chat.approvals.respond" | "approval.decide") =>
+            matches!(command.get("response").unwrap_or(command)["decision"].as_str(), Some("approve" | "approved")),
+        _ => false,
+    }
+}
+
 #[tauri::command]
 async fn company_command(app: tauri::AppHandle, window: tauri::WebviewWindow, command: Value)
     -> Result<Value, &'static str>
@@ -51,10 +63,13 @@ async fn company_command(app: tauri::AppHandle, window: tauri::WebviewWindow, co
     let ticket = if voice {
         let ticket = app.state::<Session>().voice_ingress(window.label(), &command)?;
         if ticket.is_some() && !window.is_focused().unwrap_or(false) { return Err("invalid_scope"); }
-        #[cfg(target_os = "macos")]
-        if ticket.is_some() { host_native::reset_emergency()?; }
         ticket
     } else { None };
+    #[cfg(target_os = "macos")]
+    if (ticket.is_some() || can_reset_emergency(&command)) && window.is_focused().unwrap_or(false) {
+        // The user's command still goes through when an older dispatch is quarantined.
+        let _ = host_native::reset_emergency();
+    }
     // Never hold the lifecycle mutex while waiting for model/sidecar I/O.
     tauri::async_runtime::spawn_blocking(move || {
         let session = app.state::<Session>();
@@ -180,6 +195,31 @@ fn main() {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn explicit_chat_input_and_real_approved_commands_can_resume() {
+        for kind in ["chat.send", "chat.steer", "chat.follow_up", "message.submit", "run.steer", "run.follow_up"] {
+            assert!(can_reset_emergency(&json!({"kind": kind})));
+        }
+        for approval in [
+            json!({"kind": "chat.approval.respond", "id": "a1", "decision": "approved"}),
+            json!({"kind": "decision.respond", "response": {"decision": "approve"}}),
+            json!({"kind": "chat.approvals.respond", "decision": "approve"}),
+            json!({"kind": "approval.decide", "response": {"decision": "approved"}}),
+        ] {
+            assert!(can_reset_emergency(&approval), "{approval}");
+        }
+        for denied in [
+            json!({"kind": "chat.approval.respond", "id": "a1", "decision": "denied"}),
+            json!({"kind": "chat.approval.respond", "decision": "approve"}),
+            json!({"kind": "decision.respond", "response": {"decision": "reject"}}),
+            json!({"kind": "decision.respond", "decision": "approve"}),
+            json!({"kind": "runtime.view"}),
+            json!({"op": "emergency_stop_state", "stop": false}),
+        ] {
+            assert!(!can_reset_emergency(&denied), "{denied}");
+        }
+    }
 
     #[test]
     fn webview_cannot_forward_internal_commands() {

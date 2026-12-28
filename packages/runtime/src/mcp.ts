@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { PRODUCT_MANIFEST as product, validPort } from "../../contracts/src/index.ts";
 import { ensure, object, parse, text, type Obj } from "./guard.ts";
-import type { AdapterIO } from "./protocol.ts";
+import type { AdapterIO, ToolReply } from "./protocol.ts";
 
 export type McpAccess = Readonly<{ url: string; authorization: string }>;
 
@@ -75,20 +75,22 @@ export async function withBridge(io: AdapterIO, execute: (access: McpAccess | nu
         const toolName = text(p.name);
         const toolArgs = p.arguments ?? {};
         const callId = "mcp:" + typeof id + ":" + String(id);
-        const outcome = await enqueueTool(async () => {
+        const outcome = await enqueueTool(async (): Promise<{ ok: true; reply: ToolReply } | { ok: false; text: string }> => {
           ensure(open, "inactive_bridge");
           io.assertLive();
           if (typeof io.terminal === "function" && io.terminal()) {
-            return { ok: true as const, value: { skipped: true, reason: "turn_completed" } };
+            return { ok: true, reply: { value: { skipped: true, reason: "turn_completed" } } };
           }
           try {
-            const reply = await io.tool(callId, toolName, toolArgs);
-            return { ok: true as const, value: reply.value };
+            return { ok: true, reply: await io.tool(callId, toolName, toolArgs) };
           } catch (error) {
-            return { ok: false as const, text: safeToolError(error) };
+            return { ok: false, text: safeToolError(error) };
           }
         });
-        if (outcome.ok) return result({ content: [{ type: "text", text: JSON.stringify(outcome.value) }] });
+        if (outcome.ok) return result({ content: [
+          { type: "text", text: JSON.stringify(outcome.reply.value) ?? "null" },
+          ...(outcome.reply.images ?? []).map(({ mediaType, base64 }) => ({ type: "image", mimeType: mediaType, data: base64 })),
+        ] });
         return result({ isError: true, content: [{ type: "text", text: outcome.text }] });
       }
       default: return send(res, 200, { jsonrpc: "2.0", id, error: { code: -32601, message: "Unavailable" } });

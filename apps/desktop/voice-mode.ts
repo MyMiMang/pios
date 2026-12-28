@@ -120,7 +120,7 @@ export function createVoiceMode(store: CompanyStore, voice: VoiceService, host: 
     if (c.kind === "voice.mode.stop") {
       if (!["button", "escape", "spoken", "blur", "unmount", "stream_lost", "capture_error"].includes(c.why)) throw bad();
       if (!candidate && final?.generation !== c.generation) throw stale();
-      if (c.why === "button" || c.why === "escape" || c.why === "spoken") triggerStop();
+      if (c.why === "escape" || c.why === "spoken" || (c.why === "button" && candidate?.bound)) triggerStop();
       if (candidate && !candidate.stop.signal.aborted) finish(candidate,
         c.why === "blur" || c.why === "unmount" ? "focus_lost" : c.why === "stream_lost" ? "stream_lost" : "user_stopped");
       else syncOverlay("hidden");

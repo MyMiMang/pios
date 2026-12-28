@@ -1,13 +1,13 @@
 import {
   contentText, createAssistantMessageEventStream, getCurrentSystemMessage, getSystemMessageText,
   type Api, type AssistantMessage, type AssistantMessageEventStream, type Message, type Model,
-  type TranscriptContext, type Usage,
+  type ToolResultMessage, type TranscriptContext, type Usage,
 } from "@earendil-works/pi-ai";
 import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import { observedContextTokens, type ChannelKind } from "../../contracts/src/index.ts";
 import {
   appendAssistantTurn, continueDialog, executeDirectTurn, RuntimeError, startDialog, textMessage, userDialogMessage,
-  type AdapterIO, type ApiTurn, type ModelContext, type Obj,
+  type AdapterIO, type ApiTurn, type ModelContext, type Obj, type ToolDialogResult,
 } from "../../runtime/src/index.ts";
 import type { BridgeState } from "./stream-bridge.ts";
 
@@ -153,10 +153,17 @@ function projectedTurn(message: AssistantMessage, kind: ChannelKind): ApiTurn {
   return { text, calls, blocks, model: null, tier: null, usage: { inputTokens: null, outputTokens: null } };
 }
 
+export function readPiToolResult(message: ToolResultMessage): ToolDialogResult {
+  const text = message.content.map(part => part.type === "text" ? part.text : "").join("") || "null";
+  const images = message.content.flatMap(part => part.type === "image" ? [{ mediaType: part.mimeType, base64: part.data }] : []);
+  return { text, ...(images.length ? { images } : {}) };
+}
+
 /** The SDK has converted compactionSummary to a user message by the time the provider sees it. */
 export function rebuildDialogFromContext(state: BridgeState, io: AdapterIO, messages: readonly Message[]): void {
   const kind = io.account.channel.kind;
   const dialog: Obj[] = [];
+  state.toolImages.clear();
   if (kind === "openai" || kind === "openai-compatible") dialog.push({ role: "system", content: io.system });
   let processed = 0;
   for (let i = 0; i < messages.length; i++) {
@@ -173,17 +180,17 @@ export function rebuildDialogFromContext(state: BridgeState, io: AdapterIO, mess
         continue;
       }
       // Scope ids to a single assistant turn: compatible providers sometimes reuse them across turns.
-      const results = new Map<string, string>();
+      const results = new Map<string, ToolDialogResult>();
       while (i + 1 < messages.length) {
         const result = messages[i + 1]!;
         if (result.role === "system") { i++; continue; }
         if (result.role !== "toolResult") break;
-        results.set(result.toolCallId, contentText(result.content, "") || "null");
+        results.set(result.toolCallId, readPiToolResult(result));
         processed++;
         i++;
       }
       if (turn.calls.some(c => !results.has(c.id))) throw new RuntimeError("context_too_long");
-      continueDialog(io, dialog, turn, turn.calls.map(c => results.get(c.id)!));
+      if (continueDialog(io, dialog, turn, turn.calls.map(c => results.get(c.id)!), state.toolImages)) state.imageSeen = true;
     } else if (message.role === "toolResult") {
       // Orphan results cannot be wired as fresh tool responses or executed again.
       processed++;

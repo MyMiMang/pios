@@ -12,6 +12,16 @@ export function exact(value: unknown, ...keys: string[]): value is Record<string
     Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
 }
 
+const fenceTag = /^```[A-Za-z0-9_-]*$/u;
+const fenceLine = (source: string) => source.replace(/^[\t ]+|[\t\r ]+$/gu, "");
+
+export function stripCodeFence(source: string): string {
+  const frame = source.replace(/^[\t\r\n ]+|[\t\r\n ]+$/gu, "");
+  const first = frame.indexOf("\n"), last = frame.lastIndexOf("\n");
+  return first >= 0 && last > first && fenceTag.test(fenceLine(frame.slice(0, first))) &&
+    fenceLine(frame.slice(last + 1)) === "```" ? frame.slice(first + 1, last) : source;
+}
+
 /** JSON grammar with duplicate-member detection, including escaped aliases and nested objects. */
 export function strictJson(input: string): unknown {
   const tokens = /[\t\n\r ]*("(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"|[{}\[\]:,]|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null)/y;
@@ -74,24 +84,42 @@ export function parseLine(source: string, n: number): FastLine {
 export function createFastDecoder(accept: (line: FastLine) => void) {
   const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   let line = "", n = 0, bytes = 0, ended = false, finished = false, broken = false;
+  let fence: "bare" | "open" | "closed" = "bare";
+  function consume(source: string) {
+    if (Buffer.byteLength(source) > 4096) invalid();
+    const framing = fenceLine(source);
+    if (!framing) return;
+    if (n === 0 && fence === "bare" && fenceTag.test(framing)) { fence = "open"; return; }
+    if (ended) {
+      if (fence === "open" && framing === "```") { fence = "closed"; return; }
+      return invalid();
+    }
+    const action = parseLine(source, ++n);
+    ended = action.op === "end";
+    accept(action);
+  }
   return Object.freeze({
     push(chunk: Uint8Array) {
       if (broken || finished || (bytes += chunk.byteLength) > 16 * 1024) return invalid();
       try {
         line += decoder.decode(chunk, { stream: true });
         for (let at = line.indexOf("\n"); at !== -1; at = line.indexOf("\n")) {
-          if (ended || Buffer.byteLength(line.slice(0, at)) > 4096) invalid();
-          const action = parseLine(line.slice(0, at), ++n);
+          const source = line.slice(0, at);
           line = line.slice(at + 1);
-          ended = action.op === "end";
-          accept(action);
+          consume(source);
         }
-        if ((ended && line.length) || Buffer.byteLength(line) > 4096) invalid();
+        if (Buffer.byteLength(line) > 4096) invalid();
       } catch (error) { broken = true; throw error; }
     },
     finish() {
-      if (broken || finished || !ended || line || decoder.decode()) invalid();
-      finished = true;
+      if (broken || finished) invalid();
+      try {
+        line += decoder.decode();
+        if (line) consume(line);
+        line = "";
+        if (!ended || fence === "open") invalid();
+        finished = true;
+      } catch (error) { broken = true; throw error; }
     },
   });
 }
