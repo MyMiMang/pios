@@ -19,7 +19,7 @@ import {
   buildMissionSupervisionSummary, buildRoleNameMap, type FormattedIncident,
 } from "../api/supervision-format.ts";
 import type { TeamProvisionDraft } from "../api/team-templates.ts";
-import type { ConsoleProjection, StreamDraft, ToolTraceEntry } from "../api/types.ts";
+import type { ChatItem, ConsoleProjection, StreamDraft, ToolTraceEntry } from "../api/types.ts";
 import type { ActiveHostActionsByRun } from "../api/voice-control.ts";
 import {
   mergeChatTimelineWithOptimistic, type ComposerDraftSnapshot, type OptimisticChatEntry,
@@ -119,6 +119,25 @@ interface ChatViewProps {
   readonly onOwnerRetryTask?: ((taskId: TaskId, opts?: { readonly incidentId?: IncidentId; readonly selection?: ModelPick; readonly note?: string }) => Promise<boolean>) | undefined;
   readonly onOwnerResolveIncident?: ((incidentId: IncidentId, note?: string) => Promise<boolean>) | undefined;
   readonly onMessageContextMenu?: ((pos: ContextMenuPoint, req: MessageContextMenuRequest) => void) | undefined;
+}
+
+export function pickLatestAssistantReply(chat: readonly ChatItem[]): { readonly id: string; readonly text: string } | null {
+  for (let i = chat.length - 1; i >= 0; i -= 1) {
+    const item = chat[i];
+    if (
+      item
+      && item.role === "gm"
+      && !item.approvalId
+      && !item.isSystemNotice
+      && !item.isPending
+      && !item.isError
+      && item.chatLane !== "brain"
+      && item.text.trim().length > 0
+    ) {
+      return { id: item.messageId ?? item.id, text: item.text };
+    }
+  }
+  return null;
 }
 
 export function ChatView({
@@ -334,24 +353,7 @@ export function ChatView({
     () => mainChatApprovals.some(a => a.state === "pending") || orphanPendingApprovals.length > 0,
     [mainChatApprovals, orphanPendingApprovals],
   );
-  const latestAssistantReply = useMemo(() => {
-    for (let i = data.chat.length - 1; i >= 0; i -= 1) {
-      const item = data.chat[i];
-      if (
-        item
-        && item.role === "gm"
-        && !item.approvalId
-        && !item.isSystemNotice
-        && !item.isPending
-        && !item.isError
-        && item.chatLane !== "brain"
-        && item.text.trim().length > 0
-      ) {
-        return { id: item.messageId ?? item.id, text: item.text };
-      }
-    }
-    return null;
-  }, [data.chat]);
+  const latestAssistantReply = useMemo(() => pickLatestAssistantReply(data.chat), [data.chat]);
 
   const handleCopyMessage = useCallback(
     (text: string): Promise<boolean> =>

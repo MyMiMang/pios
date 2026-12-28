@@ -59,7 +59,7 @@ const noopAsync = async () => false;
 const piStub = { segments: [], segmentsLoading: false, segmentBusy: false, runControlBusy: false, chatApprovals: [], approvalBusyId: null, refreshSegments: async () => [], selectSegment: noopAsync, createSegment: noopAsync, renameSegment: noopAsync, removeSegment: noopAsync, steerActiveRun: noopAsync, followUpActiveRun: noopAsync, abortActiveRun: noopAsync, refreshChatApprovals: async () => [], respondChatApproval: noopAsync, diffArtifact: async () => null };
 const makePhase3 = (voiceConfig) => ({ routines: [], routineBusyKey: null, refreshRoutines: async () => [], saveRoutine: async () => ({ ok: false, message: "" }), toggleRoutine: noopAsync, removeRoutine: noopAsync, runRoutineNow: noopAsync, voiceConfig, voiceBusyKey: null, speakingId: null, refreshVoiceConfig: async () => voiceConfig, saveVoiceConfig: async () => ({ ok: true, message: "" }), speakText: noopAsync, stopAudio: noop, transcribeAudio: async () => null, extChannels: [], channelBusyKey: null, refreshExtChannels: async () => [], saveExtChannel: async () => ({ ok: false, message: "" }), removeExtChannel: noopAsync, testExtChannel: async () => null, sendExtChannelMessage: noopAsync, vaultEntries: [], vaultBusyKey: null, refreshVaultEntries: async () => [], saveVaultEntry: async () => ({ ok: false, message: "" }), removeVaultEntry: noopAsync, testVaultEntry: async () => null, evolutionEffects: [], refreshEvolutionEffects: async () => [], reflectBusy: false, reflectMemory: async () => null, directTurns: [], directBusyRoleId: null, sendDirectToRole: noopAsync, proactive: { triggers: [], recentEvents: [], busyKey: null, refresh: async () => [], saveTrigger: async () => ({ ok: false, message: "" }), toggleTrigger: noopAsync, removeTrigger: noopAsync, triggerNow: noopAsync } });
 export const renderTrigger = ({ entryMode, continuousPhase, sendPolicy = "preview_2s", menuOpen = false }) => renderToStaticMarkup(createElement(ChatVoiceInputBtn, { phase: "idle", entryMode, continuousPhase, sendPolicy, menuOpen, onClick: noop, onToggleMenu: noop, onCloseMenu: noop, onSelectEntryMode: noop, onSelectSendPolicy: noop, onOpenVoiceSettings: noop }));
-export const renderBar = (state, sendPolicy = "preview_2s") => renderToStaticMarkup(createElement(VoiceControlBar, { phase: "idle", readiness: { state: "ready", title: "", detail: "", actionLabel: null }, continuousState: state, continuousSendPolicy: sendPolicy, sendMode: "auto", countdownRemainingMs: 2000, ttsAvailable: true, autoSpeak: true, hostControlDisabled: false, onFinishRecording: noop, onStop: noop, onSendNow: noop, onEditDraft: noop, onToggleSendMode: noop, onToggleAutoSpeak: noop, onStartStopVoice: noop, onRetryMic: noop, onDismiss: noop, onContinuousFinish: noop, onContinuousStop: noop, onContinuousSendNow: noop, onContinuousCancelPreview: noop, onContinuousEditDraft: noop, onContinuousSelectSendPolicy: noop, onContinuousSwitchToCloud: noop, onContinuousRetry: noop, onContinuousDismiss: noop, onOpenVoiceSettings: noop, onOpenPermissionsSettings: noop }));
+export const renderBar = (state, sendPolicy = "direct") => renderToStaticMarkup(createElement(VoiceControlBar, { phase: "idle", readiness: { state: "ready", title: "", detail: "", actionLabel: null }, continuousState: state, continuousSendPolicy: sendPolicy, sendMode: "auto", countdownRemainingMs: 2000, ttsAvailable: true, autoSpeak: true, hostControlDisabled: false, onFinishRecording: noop, onStop: noop, onSendNow: noop, onEditDraft: noop, onToggleSendMode: noop, onToggleAutoSpeak: noop, onStartStopVoice: noop, onRetryMic: noop, onDismiss: noop, onContinuousFinish: noop, onContinuousStop: noop, onContinuousInterruptSpeaking: noop, onContinuousSendNow: noop, onContinuousCancelPreview: noop, onContinuousEditDraft: noop, onContinuousSelectSendPolicy: noop, onContinuousSwitchToCloud: noop, onContinuousRetry: noop, onContinuousDismiss: noop, onOpenVoiceSettings: noop, onOpenPermissionsSettings: noop }));
 export const renderSettings = (cfg) => renderToStaticMarkup(createElement(VoiceSettingsCard, { phase3: makePhase3(cfg), proxies: [], onShowToast: noop }));
 export const renderChatViewIdle = (data, cfg) => renderToStaticMarkup(createElement(ChatView, { isDemo: false, data, onOpenDesktop: noop, activeStreams: [], activeHostActions: {}, workProgress: [], onCancelAsyncTask: async () => {}, onGoDepartments: noop, piSession: piStub, phase3: makePhase3(cfg), channels: CHANNEL_CATALOG, prompts: [], replyMissionId: null, importBusyKey: null, onSelectExecutiveModel: noop, onSend: noopAsync, onImportLocalFile: async () => null, onRemoveImport: noopAsync, onPreviewImport: noop, onTurnTopic: noop, onPauseMission: noop, onResumeMission: noop, onCancelMission: noop, onRestoreMission: noop, onConfirmEffects: noop, onRespondApproval: noop, onPeekSpecialist: noop, onGoFiles: noop, onSetReplyMission: noop, onOpenModelSettings: noop, onOpenVoiceSettings: noop, onOpenPermissionsSettings: noop, onOpenBrain: noop, onShowToast: noop }));
 `;
@@ -175,15 +175,15 @@ test("1. 统一入口、零第二常驻按钮、空闲 0px、双主题与 390px 
   assert.equal(ui.renderBar(INITIAL_CONTINUOUS_VOICE_STATE), "", "ended 连续态条必须返回空串");
 
   const menuBtn = ui.renderTrigger({ entryMode: "continuous", menuOpen: true });
-  for (const pat of [/开始连续操控/, /单句发送/, /2 秒可撤回/, /先确认再发/, /识别后直接发送；支付、发信、删除、回车等高危操作仍需你手动确认/]) {
+  for (const pat of [/开始语音通话（连续操控）/, /单句发送/, /2 秒可撤回/, /先确认再发/, /识别后直接发送；支付、发信、删除、回车等高危操作仍需你手动确认/]) {
     assert.match(menuBtn, pat);
   }
   assert.doesNotMatch(menuBtn, /逐次确认/);
   const activeBtn = ui.renderTrigger({ entryMode: "continuous", continuousPhase: "acting" });
-  for (const pat of [/id="btn-chat-voice-input"/, /aria-pressed="true"/, /aria-label="停止语音操控"/]) assert.match(activeBtn, pat);
+  for (const pat of [/id="btn-chat-voice-input"/, /aria-pressed="true"/, /aria-label="挂断语音通话"/]) assert.match(activeBtn, pat);
 
   const settingsHtml = ui.renderSettings(LOCAL_CFG);
-  for (const pat of [/本地流式/, /中文（zh-CN）/, /English（en-US）/, /只改变识别后发句方式，不影响常规连贯执行与高危操作手动确认的安全边界/]) assert.match(settingsHtml, pat);
+  for (const pat of [/本地流式/, /中文（zh-CN）/, /English（en-US）/, /识别后直接发送；支付、发信、删除、回车等高危操作仍需你手动确认/]) assert.match(settingsHtml, pat);
   assert.doesNotMatch(settingsHtml, /逐次确认/);
   assert.equal(/<select[\s>]/i.test(settingsHtml), false, "禁止原生 <select>");
 
@@ -192,10 +192,10 @@ test("1. 统一入口、零第二常驻按钮、空闲 0px、双主题与 390px 
   assert.doesNotMatch(directBarHtml, /逐次确认/);
 
   const actingHtml = ui.renderBar({ ...INITIAL_CONTINUOUS_VOICE_STATE, phase: "acting", active: true, canSayStop: true, round: 2, action: 3 });
-  for (const pat of [/在做 · 第 2 轮第 3 步/, /可说停/]) assert.match(actingHtml, pat);
+  for (const pat of [/正在操作电脑 · 第 2 轮第 3 步/, /可说停/]) assert.match(actingHtml, pat);
 
   const approvalHtml = ui.renderBar({ ...INITIAL_CONTINUOUS_VOICE_STATE, phase: "awaiting_approval", active: true, canSayStop: true, approvalId: "apr-1" });
-  for (const pat of [/在想 · 等你确认/, /口头「确认」不会代为批准/]) assert.match(approvalHtml, pat);
+  for (const pat of [/等你确认/, /口头「确认」不会代为批准/]) assert.match(approvalHtml, pat);
 
   const errHtml = ui.renderBar({
     ...INITIAL_CONTINUOUS_VOICE_STATE, phase: "error", reason: "local_unavailable",
@@ -259,7 +259,7 @@ test("2. 一键进入连续模式 → 连续三句自动回听无需重按（派
   h.emitStream({ kind: "frame", bootId: BOOT_A, frame: makeFrame({ seq: 3, phase: "awaiting_approval", utteranceId: uid2, runId: "run-2" as RunId, attempt: 1, approvalId: "apr-2", step: "fast" }) });
   assert.equal(h.engine.getState().phase, "awaiting_approval");
   h.emitStream({ kind: "frame", bootId: BOOT_A, frame: makeFrame({ seq: 4, phase: "acting", utteranceId: uid2, runId: "run-2" as RunId, attempt: 1, round: 2, action: 3, step: "fast" }) });
-  assert.equal(describeContinuousPhaseHeading(h.engine.getState().phase, { round: h.engine.getState().round, action: h.engine.getState().action }), "在做 · 第 2 轮第 3 步");
+  assert.equal(describeContinuousPhaseHeading(h.engine.getState().phase, { round: h.engine.getState().round, action: h.engine.getState().action }), "正在操作电脑 · 第 2 轮第 3 步");
   h.emitStream({ kind: "frame", bootId: BOOT_A, frame: makeFrame({ seq: 5, phase: "listening", utteranceId: uid2, reason: "completed", step: "cleanup" }) });
   assert.equal(h.engine.getState().phase, "listening");
 

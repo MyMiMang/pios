@@ -219,7 +219,7 @@ export function VoiceSettingsCard({
       <div className="set-row">
         <div>
           <div className="set-row-name">语音操控方式</div>
-          <div className="set-row-desc">默认单句发送；切为连续操控后，聊天栏同一按钮点一次即可连续收音，退出即释放麦克风。</div>
+          <div className="set-row-desc">默认连续语音通话，点一次即可持续对话并自动播报回复，退出即释放麦克风；也可切回单句发送。</div>
         </div>
         <div className="seg-group" role="group" aria-label="语音操控入口模式">
           <button

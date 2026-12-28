@@ -15,7 +15,7 @@ import type { Phase3Actions } from "../state/usePhase3Actions.ts";
 import type { PiSessionActions } from "../state/usePiSessionActions.ts";
 import { useContinuousVoiceMode } from "../state/useContinuousVoiceMode.ts";
 import { useVoiceModeTransport } from "../state/useVoiceModeFrames.ts";
-import type { VoiceEntryMode } from "../state/voice-mode-prefs.ts";
+import { useVoiceModePrefs, type VoiceEntryMode } from "../state/voice-mode-prefs.ts";
 import type { VoiceControlBarProps } from "./VoiceControlBar.tsx";
 import { ChatVoiceInputBtn, type ChatVoiceInputBtnProps } from "./voice-mode-trigger.tsx";
 
@@ -83,7 +83,8 @@ export function useVoiceControlController({
   const [submitting, setSubmitting] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [boundRunId, setBoundRunId] = useState<RunId | null>(null);
-  const [autoSpeak, setAutoSpeak] = useState(false);
+  const [voicePrefs, updateVoicePrefs] = useVoiceModePrefs();
+  const autoSpeak = voicePrefs.autoSpeak;
   const [hasUsedVoice, setHasUsedVoice] = useState(false);
   const [partialText, setPartialText] = useState("");
   const voiceTransport = useVoiceModeTransport();
@@ -514,6 +515,15 @@ export function useVoiceControlController({
     handleStop();
   }, [continuous, phase, readiness.state, ensureReadyForCapture, startCapture, handleStop]);
 
+  const handleToggleAutoSpeak = useCallback(() => {
+    const next = !autoSpeak;
+    updateVoicePrefs({ autoSpeak: next });
+    if (!next) {
+      if (continuous.state.phase === "speaking") continuous.interruptSpeaking();
+      else stopAudioSafely(true);
+    }
+  }, [autoSpeak, updateVoicePrefs, continuous, stopAudioSafely]);
+
   const barProps: VoiceControlBarProps = {
     phase, readiness, micError, sttMode, partialText, previewText: preview?.text ?? "", sendMode, countdownRemainingMs,
     continuousState: isContinuousVisible ? continuous.state : null,
@@ -525,11 +535,12 @@ export function useVoiceControlController({
       && (boundRunId !== null || speaking),
     onFinishRecording: () => stopRecorderNow(false), onStop: handleStop,
     onSendNow: () => { if (preview) commitVoiceSend(preview); }, onEditDraft: handleEditDraft,
-    onToggleSendMode: handleToggleSendMode, onToggleAutoSpeak: () => setAutoSpeak(prev => !prev),
+    onToggleSendMode: handleToggleSendMode, onToggleAutoSpeak: handleToggleAutoSpeak,
     onStartStopVoice: () => { void startCapture({ stopSubRound: true }); },
     onRetryMic: () => { setMicError(null); void startCapture({ stopSubRound: false }); },
     onDismiss: () => { setSetupNeeded(false); setMicError(null); },
     onContinuousFinish: continuous.finishCurrentUtterance, onContinuousStop: continuous.stop,
+    onContinuousInterruptSpeaking: continuous.interruptSpeaking,
     onContinuousSendNow: continuous.sendPreviewNow, onContinuousCancelPreview: continuous.cancelPreviewToListening,
     onContinuousEditDraft: continuous.editPreviewDraft, onContinuousSelectSendPolicy: continuous.setSendPolicy,
     onContinuousSwitchToCloud: continuous.switchToCloudStt, onContinuousDismiss: continuous.dismissError,

@@ -286,7 +286,7 @@ test("7. SSR 渲染：唯一入口、空闲 0px、原审批卡保留、状态条
   });
   assert.equal((disabledChatHtml.match(/id="btn-chat-voice-input"/g) ?? []).length, 1);
   assert.match(disabledChatHtml, /data-voice-control-trigger="true"/);
-  assert.match(disabledChatHtml, /aria-label="语音操控"/);
+  assert.match(disabledChatHtml, /aria-label="开始语音通话（连续操控）"/);
   assert.doesNotMatch(disabledChatHtml, /data-voice-control-bar="true"/);
   assert.match(disabledChatHtml, /确认点击目标窗口按钮/);
 

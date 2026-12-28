@@ -231,9 +231,11 @@ export function buildHostChatTimeline(params: {
 
   const eligibleMsgs = new Map<MessageId, InboxMessage>();
   const receiptMissionIdsInSegment = new Set<MissionId>();
+  const voiceSourceIds = new Set<MessageId>();
   for (const msg of snapshot.messages) {
     if (isDirectDepartmentMessage(msg, snapshot)) continue;
     eligibleMsgs.set(msg.id, msg);
+    if (msg.clientId.startsWith("voice-mode:")) voiceSourceIds.add(msg.id);
     const rMid = parseMissionReceiptClientId(msg.clientId);
     if (rMid) receiptMissionIdsInSegment.add(rMid);
   }
@@ -279,6 +281,25 @@ export function buildHostChatTimeline(params: {
     if (isDirectDepartmentMessage(msg, snapshot) || absorbedMsgIds.has(msg.id)) continue;
     const lanePatch = msg.chatLane ? { chatLane: msg.chatLane } : {};
     if (msg.clientId.startsWith(PROACTIVE_ACK_PREFIX) || msg.clientId.startsWith(PROACTIVE_REMINDER_PREFIX)) {
+      const isVoiceReply = msg.clientId.startsWith(PROACTIVE_ACK_PREFIX) && (
+        (msg.replyToId !== null && voiceSourceIds.has(msg.replyToId))
+        || msg.clientId.endsWith("-voice-result")
+      );
+      if (isVoiceReply) {
+        const tone = classifyProactiveAckTone(msg.content);
+        chat.push({
+          id: msg.id,
+          messageId: msg.id,
+          role: "gm",
+          time: formatMessageClock(msg.createdAt),
+          createdAt: msg.createdAt,
+          text: msg.content,
+          isVoiceReply: true,
+          ...(tone === "warn" ? { proactiveTone: "warn" } : {}),
+          ...lanePatch,
+        });
+        continue;
+      }
       const proactiveKind = msg.clientId.startsWith(PROACTIVE_REMINDER_PREFIX) ? "reminder" : "ack";
       const proactiveTone = proactiveKind === "ack" ? classifyProactiveAckTone(msg.content) : undefined;
       chat.push({

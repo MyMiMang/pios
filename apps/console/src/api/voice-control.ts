@@ -534,30 +534,31 @@ export function describeContinuousPhaseHeading(
     readonly countdownRemainingMs?: number;
     readonly autoSendPaused?: boolean;
     readonly hasPendingApproval?: boolean;
+    readonly hasSpeech?: boolean;
   } = {},
 ): string {
   switch (phase) {
-    case "arming": return "准备麦克风…";
-    case "listening": return "在听…";
+    case "arming": return "正在接通麦克风…";
+    case "listening": return opts.hasSpeech ? "正在听…" : "通话中 · 请说话";
     case "recognizing": return "正在识别…";
     case "preview":
       return opts.sendPolicy === "manual" || opts.autoSendPaused
-        ? "在想 · 等发送（先确认）"
-        : `在想 · 等发送（${formatVoiceCountdownLabel(opts.countdownRemainingMs ?? VOICE_VAD_CONFIG.countdownMs)}）`;
+        ? "确认后发送"
+        : `即将发送（${formatVoiceCountdownLabel(opts.countdownRemainingMs ?? VOICE_VAD_CONFIG.countdownMs)}）`;
     case "thinking":
-      return opts.hasPendingApproval ? "在想 · 等你确认" : "在想…";
+      return opts.hasPendingApproval ? "等你确认" : "思考中…";
     case "awaiting_approval":
-      return "在想 · 等你确认";
+      return "等你确认";
     case "acting":
       return opts.round && opts.round > 0 && opts.action && opts.action > 0
-        ? `在做 · 第 ${opts.round} 轮第 ${opts.action} 步`
-        : "在做…";
+        ? `正在操作电脑 · 第 ${opts.round} 轮第 ${opts.action} 步`
+        : "正在操作电脑…";
     case "speaking":
-      return "正在朗读…";
+      return "正在说话…";
     case "stopping":
-      return "正在停止…";
+      return "正在挂断…";
     case "error":
-      return "语音操控已暂停";
+      return "语音通话已暂停";
     case "ended":
       return "";
   }

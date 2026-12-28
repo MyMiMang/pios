@@ -391,18 +391,49 @@ static bool terminalApp(NSString *bundle, NSString *name) {
         @"wezterm", @"hyper", @"script editor", @"脚本编辑器", @"automator", @"自动操作"] containsObject:name.lowercaseString ?: @""];
 }
 
-static bool isFrontmost(NSWorkspace *workspace, NSRunningApplication *app, NSString *bundle) {
-    NSRunningApplication *front = workspace.frontmostApplication;
+static NSRunningApplication *pickRunningApp(NSString *bundleId) {
+    NSMutableArray<NSRunningApplication *> *apps = [NSMutableArray array];
+    for (NSRunningApplication *app in [NSRunningApplication runningApplicationsWithBundleIdentifier:bundleId])
+        if (!app.terminated) [apps addObject:app];
+    if (apps.count <= 1) return apps.firstObject;
+    for (NSDictionary *window in pios_host_windows()) {
+        if (!pios_host_visible_normal(window).boolValue) continue;
+        for (NSRunningApplication *app in apps)
+            if ([window[(id)kCGWindowOwnerPID] isEqual:@(app.processIdentifier)]) return app;
+    }
+    for (NSRunningApplication *app in apps)
+        if (app.activationPolicy == NSApplicationActivationPolicyRegular) return app;
+    return apps.firstObject;
+}
+
+static bool hasVisibleWindow(pid_t pid) {
+    for (NSDictionary *window in pios_host_windows())
+        if ([window[(id)kCGWindowOwnerPID] isEqual:@(pid)] && pios_host_visible_normal(window).boolValue) return true;
+    return false;
+}
+
+static bool isFrontmost(NSRunningApplication *front, NSRunningApplication *app, NSString *bundle) {
     return app && !app.terminated && !app.hidden && front.processIdentifier == app.processIdentifier &&
         [front.bundleIdentifier isEqualToString:bundle];
 }
+
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+static bool activateRunningApp(NSRunningApplication *app) {
+    [app unhide];
+    return [app activateWithOptions:NSApplicationActivateIgnoringOtherApps];
+}
+#pragma clang diagnostic pop
 
 static NSDictionary *openApp(NSString *name, bool activateOnly, bool approved, pid_t pid, uint64_t op, uint64_t budget) {
     uint64_t deadline = pios_host_uptime_ms() + budget;
     NSDictionary *aliases = @{@"wechat": @"com.tencent.xinWeChat", @"微信": @"com.tencent.xinWeChat",
         @"notes": @"com.apple.Notes", @"备忘录": @"com.apple.Notes", @"備忘錄": @"com.apple.Notes",
         @"finder": @"com.apple.finder", @"访达": @"com.apple.finder", @"訪達": @"com.apple.finder",
-        @"chrome": @"com.google.Chrome", @"google chrome": @"com.google.Chrome", @"谷歌浏览器": @"com.google.Chrome",
+        @"chrome": @"com.google.Chrome", @"google chrome": @"com.google.Chrome", @"谷歌": @"com.google.Chrome",
+        @"谷歌浏览器": @"com.google.Chrome", @"谷歌瀏覽器": @"com.google.Chrome",
+        @"safari": @"com.apple.Safari", @"safari浏览器": @"com.apple.Safari", @"safari 浏览器": @"com.apple.Safari",
+        @"calculator": @"com.apple.calculator", @"计算器": @"com.apple.calculator", @"計算機": @"com.apple.calculator",
         @"textedit": @"com.apple.TextEdit", @"文本编辑": @"com.apple.TextEdit", @"pages": @"com.apple.iWork.Pages"};
     NSString *idValue = aliases[name.lowercaseString] ?: name;
     NSWorkspace *workspace = NSWorkspace.sharedWorkspace;
@@ -422,54 +453,54 @@ static NSDictionary *openApp(NSString *name, bool activateOnly, bool approved, p
     if (!bundle.bundleIdentifier.length || ![url.pathExtension.lowercaseString isEqualToString:@"app"]) return pios_host_failure(@"app_not_found");
     NSString *label = pios_host_safe_string(bundle.localizedInfoDictionary[@"CFBundleDisplayName"] ?: bundle.infoDictionary[@"CFBundleName"]);
     if (pios_host_is_sensitive(bundle.bundleIdentifier, label) || pios_host_is_sensitive(url.lastPathComponent, name)) return pios_host_failure(@"blocked_target_window");
-    NSRunningApplication *running = [NSRunningApplication runningApplicationsWithBundleIdentifier:bundle.bundleIdentifier].firstObject;
+    NSRunningApplication *running = pickRunningApp(bundle.bundleIdentifier);
     if (activateOnly && !running) return pios_host_failure(@"app_not_running");
     NSRunningApplication *front = workspace.frontmostApplication;
     if (!approved && (terminalApp(bundle.bundleIdentifier, label) || terminalApp(bundle.bundleIdentifier, name) ||
         terminalApp(front.bundleIdentifier, front.localizedName))) return pios_host_failure(@"approval_required");
+    const bool direct = running && !isFrontmost(front, running, bundle.bundleIdentifier) &&
+        (activateOnly || hasVisibleWindow(running.processIdentifier));
     NSString *guard = liveCheck(op, pid);
     if (guard) return pios_host_failure(guard);
     if (pios_host_uptime_ms() >= deadline || NSThread.isMainThread) return pios_host_failure(@"dispatch_timeout");
-    if (running.hidden) [running unhide];
-    bool dispatched = false;
-    if (!isFrontmost(workspace, running, bundle.bundleIdentifier)) {
-        if (@available(macOS 10.15, *)) {
-            guard = liveCheck(op, pid);
-            if (guard) return pios_host_failure(guard);
-            uint64_t now = pios_host_uptime_ms();
-            if (now >= deadline) return pios_host_failure(@"dispatch_timeout");
-            NSWorkspaceOpenConfiguration *config = NSWorkspaceOpenConfiguration.configuration;
-            config.activates = YES; config.addsToRecentItems = NO; config.createsNewApplicationInstance = NO;
-            dispatch_semaphore_t done = dispatch_semaphore_create(0);
-            __block NSRunningApplication *launched = nil;
-            [workspace openApplicationAtURL:url configuration:config completionHandler:^(NSRunningApplication *app, NSError *error) {
-                if (!error) launched = app;
-                dispatch_semaphore_signal(done);
-            }];
-            dispatched = true;
-            if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(deadline - now) * NSEC_PER_MSEC)))
-                return pios_host_failure(@"dispatch_unconfirmed");
-            if (launched && [launched.bundleIdentifier isEqualToString:bundle.bundleIdentifier]) running = launched;
-        }
-        if (!running) return pios_host_failure(@"input_dispatch_failed");
-        if (!isFrontmost(workspace, running, bundle.bundleIdentifier)) {
-            guard = liveCheck(op, pid);
-            if (guard) return pios_host_failure(guard);
-            if (pios_host_uptime_ms() >= deadline) return pios_host_failure(@"dispatch_unconfirmed");
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-            bool requested = [running activateWithOptions:NSApplicationActivateIgnoringOtherApps];
-#pragma clang diagnostic pop
-            dispatched = dispatched || requested;
-        }
-    }
+    bool dispatched = direct && activateRunningApp(running), opened = false;
+    const uint64_t fallbackAt = dispatched ? pios_host_uptime_ms() + 150 : 0;
     while (pios_host_uptime_ms() < deadline) {
         guard = liveCheck(op, 0);
         if (guard) return pios_host_failure(guard);
-        if (isFrontmost(workspace, running, bundle.bundleIdentifier))
+        front = workspace.frontmostApplication;
+        if (isFrontmost(front, running, bundle.bundleIdentifier))
             return @{@"ok": @YES, @"confirmed": @YES, @"appBundleId": bundle.bundleIdentifier};
+        if (front.processIdentifier != pid) return pios_host_failure(@"focus_changed");
+        const uint64_t now = pios_host_uptime_ms();
+        if (now >= deadline) break;
+        if (!opened && now >= fallbackAt) {
+            opened = true;
+            if (@available(macOS 10.15, *)) {
+                NSWorkspaceOpenConfiguration *config = NSWorkspaceOpenConfiguration.configuration;
+                config.activates = YES; config.addsToRecentItems = NO; config.createsNewApplicationInstance = NO;
+                dispatch_semaphore_t done = dispatch_semaphore_create(0);
+                __block NSRunningApplication *launched = nil;
+                [workspace openApplicationAtURL:url configuration:config completionHandler:^(NSRunningApplication *app, NSError *error) {
+                    if (!error) launched = app;
+                    dispatch_semaphore_signal(done);
+                }];
+                const bool activateAfterOpen = !dispatched;
+                dispatched = true;
+                if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(deadline - now) * NSEC_PER_MSEC)))
+                    return pios_host_failure(@"dispatch_unconfirmed");
+                if (!running && [launched.bundleIdentifier isEqualToString:bundle.bundleIdentifier]) running = launched;
+                if (!running) return pios_host_failure(@"input_dispatch_failed");
+                if (activateAfterOpen && !isFrontmost(workspace.frontmostApplication, running, bundle.bundleIdentifier)) {
+                    guard = liveCheck(op, pid);
+                    if (guard) return pios_host_failure(guard);
+                    if (pios_host_uptime_ms() >= deadline) return pios_host_failure(@"dispatch_unconfirmed");
+                    activateRunningApp(running);
+                }
+                continue;
+            }
+        }
         if (!dispatched) break;
-        if (workspace.frontmostApplication.processIdentifier != pid) return pios_host_failure(@"focus_changed");
         [NSThread sleepForTimeInterval:.005];
     }
     return pios_host_failure(dispatched ? @"dispatch_unconfirmed" : @"input_dispatch_failed");

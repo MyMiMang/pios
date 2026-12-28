@@ -77,24 +77,43 @@ export function parseLine(source: string, n: number): FastLine {
     return invalid();
   }
   const appName = value.args.appName.normalize("NFKC").trim();
-  if (!appName || appName.length > 120 || /[\u0000-\u001f\u007f/\\|:]/.test(appName)) return invalid();
+  if (!/^[\p{L}\p{N}][\p{L}\p{M}\p{N} ._+&()’-]{0,119}$/u.test(appName)) return invalid();
   return { n, op: "app", args: { action: value.args.action, appName } };
 }
 
 export function createFastDecoder(accept: (line: FastLine) => void) {
   const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-  let line = "", n = 0, bytes = 0, ended = false, finished = false, broken = false;
+  let line = "", frame = "", n = 0, bytes = 0, ended = false, finished = false, broken = false;
+  const closing: string[] = [];
   let fence: "bare" | "open" | "closed" = "bare";
   function consume(source: string) {
     if (Buffer.byteLength(source) > 4096) invalid();
-    const framing = fenceLine(source);
-    if (!framing) return;
-    if (n === 0 && fence === "bare" && fenceTag.test(framing)) { fence = "open"; return; }
-    if (ended) {
-      if (fence === "open" && framing === "```") { fence = "closed"; return; }
-      return invalid();
+    if (!frame) {
+      const framing = fenceLine(source);
+      if (!framing) return;
+      if (n === 0 && fence === "bare" && fenceTag.test(framing)) { fence = "open"; return; }
+      if (ended && fence === "open" && framing === "```") { fence = "closed"; return; }
+      if (ended || !framing.startsWith("{")) return invalid();
     }
-    const action = parseLine(source, ++n);
+    frame += (frame ? "\n" : "") + source;
+    if (Buffer.byteLength(frame) > 4096) return invalid();
+    let quoted = false, escaped = false;
+    for (const ch of source) {
+      if (quoted) {
+        if (escaped) escaped = false;
+        else if (ch === "\\") escaped = true;
+        else if (ch === '"') quoted = false;
+      } else if (ch === '"') quoted = true;
+      else if (ch === "{" || ch === "[") closing.push(ch === "{" ? "}" : "]");
+      else if (ch === "}" || ch === "]") {
+        if (closing.pop() !== ch) return invalid();
+        if (!closing.length) break; // strictJson still validates everything after the close.
+      }
+    }
+    if (quoted) return invalid(); // A JSON string may contain an escaped newline, not a physical one.
+    if (closing.length) return;
+    const action = parseLine(frame, ++n);
+    frame = "";
     ended = action.op === "end";
     accept(action);
   }
@@ -117,7 +136,7 @@ export function createFastDecoder(accept: (line: FastLine) => void) {
         line += decoder.decode();
         if (line) consume(line);
         line = "";
-        if (!ended || fence === "open") invalid();
+        if (frame || !ended || fence === "open") invalid();
         finished = true;
       } catch (error) { broken = true; throw error; }
     },

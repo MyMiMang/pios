@@ -4,7 +4,9 @@ import type {
 } from "@pios/contracts";
 import type { VoiceMicErrorInfo } from "../api/voice-control.ts";
 import { VOICE_MODE_TIMING, type ContinuousMicCallbacks, type ContinuousMicController } from "../api/voice-mode-capture.ts";
-import type { VoiceLocalBridge, VoiceModeClient } from "../api/voice-mode-client.ts";
+import {
+  extractVoiceLocalErrorReason, type VoiceLocalBridge, type VoiceModeClient,
+} from "../api/voice-mode-client.ts";
 import type { VoiceModeStreamSubscriber } from "./useVoiceModeFrames.ts";
 
 export interface ContinuousReplySnapshot {
@@ -86,6 +88,7 @@ export interface ContinuousVoiceEngine {
   readonly getState: () => ContinuousVoiceState;
   readonly start: () => Promise<boolean>;
   readonly stop: (why: VoiceModeStopWhy) => void;
+  readonly interruptSpeaking: () => void;
   readonly finishCurrentUtterance: () => void;
   readonly sendPreviewNow: () => void;
   readonly cancelPreviewToListening: () => void;
@@ -94,6 +97,23 @@ export interface ContinuousVoiceEngine {
   readonly dismissError: () => void;
   readonly syncEnv: () => void;
   readonly dispose: () => void;
+}
+
+export interface VoiceEngineStopOpts {
+  readonly targetPhase?: "ended" | "error";
+  readonly reasonOverride?: VoiceModeReason | null;
+  readonly extraDetail?: string | null;
+  readonly micError?: VoiceMicErrorInfo | null;
+  readonly canSwitchToCloud?: boolean;
+}
+
+export function extractVoiceRouteDetail(err: unknown): string {
+  if (typeof err === "object" && err !== null) {
+    const rec = err as { readonly userDetail?: unknown; readonly detail?: unknown };
+    if (typeof rec.userDetail === "string" && rec.userDetail.trim()) return rec.userDetail.trim();
+    if (typeof rec.detail === "string" && rec.detail.trim()) return rec.detail.trim();
+  }
+  return extractVoiceLocalErrorReason(err);
 }
 
 export const INITIAL_CONTINUOUS_VOICE_STATE: ContinuousVoiceState = {

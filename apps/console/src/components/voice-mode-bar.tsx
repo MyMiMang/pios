@@ -4,7 +4,7 @@ import {
   describeContinuousPhaseHeading, describeVoiceModeSendPolicy, VOICE_VAD_CONFIG,
 } from "../api/voice-control.ts";
 import type { ContinuousVoiceState } from "../state/voice-mode-engine-types.ts";
-import { CloseIcon, HelpCircleIcon, StopIcon } from "./Icons.tsx";
+import { CloseIcon, HelpCircleIcon, StopIcon, VolumeIcon, VolumeMuteIcon } from "./Icons.tsx";
 
 export interface ContinuousVoiceBarProps {
   readonly state: ContinuousVoiceState;
@@ -14,6 +14,7 @@ export interface ContinuousVoiceBarProps {
   readonly autoSpeak?: boolean | undefined;
   readonly onFinishUtterance: () => void;
   readonly onStop: () => void;
+  readonly onInterruptSpeaking?: (() => void) | undefined;
   readonly onSendNow: () => void;
   readonly onCancelPreview: () => void;
   readonly onEditDraft: () => void;
@@ -26,11 +27,11 @@ export interface ContinuousVoiceBarProps {
   readonly onOpenPermissionsSettings?: (() => void) | undefined;
 }
 
-const SEND_POLICY_CYCLE: readonly VoiceModeSend[] = ["preview_2s", "manual", "direct"];
+const SEND_POLICY_CYCLE: readonly VoiceModeSend[] = ["direct", "preview_2s", "manual"];
 
 function nextSendPolicy(cur: VoiceModeSend): VoiceModeSend {
   const idx = SEND_POLICY_CYCLE.indexOf(cur);
-  return SEND_POLICY_CYCLE[(idx + 1) % SEND_POLICY_CYCLE.length] ?? "preview_2s";
+  return SEND_POLICY_CYCLE[(idx + 1) % SEND_POLICY_CYCLE.length] ?? "direct";
 }
 
 function resolveDotClass(phase: VoiceModePhase): string {
@@ -51,6 +52,7 @@ function resolveDotClass(phase: VoiceModePhase): string {
 
 function resolveToneClass(phase: VoiceModePhase): string {
   if (phase === "listening") return " is-listening";
+  if (phase === "speaking") return " is-speaking";
   if (phase === "acting") return " is-acting";
   if (phase === "awaiting_approval" || phase === "error" || phase === "stopping") return " is-warn";
   return "";
@@ -73,9 +75,9 @@ function resolveDetailText(state: ContinuousVoiceState): string | null {
 
 function resolveHelpText(state: ContinuousVoiceState): string {
   if (state.stt === "local_streaming") {
-    return "本机离线连续收音（不上传云端），说完稍停自动识别；随时可说「停」或按 Esc 退出。高危操作仍强制人工确认。";
+    return "本机离线语音通话（不上传云端），说完稍停自动发送并播报回复；派司说话时可点「打断」接着说，随时说「停」或按 Esc 挂断。高危操作仍强制人工确认。";
   }
-  return "连续收音中，说完稍停自动识别；随时可说「停」或按 Esc 退出。常规操作连贯执行，高危操作仍强制人工确认。";
+  return "连续语音通话中，说完稍停自动发送并播报回复；派司说话时可点「打断」接着说，随时说「停」或按 Esc 挂断。高危操作仍强制人工确认。";
 }
 
 function resolveLiveText(state: ContinuousVoiceState, sendPolicy: VoiceModeSend): string {
@@ -84,12 +86,13 @@ function resolveLiveText(state: ContinuousVoiceState, sendPolicy: VoiceModeSend)
       ? "语音已识别，请确认后发送"
       : "语音已识别，两秒后自动发送，可撤回继续听或改成编辑";
   }
-  if (state.phase === "error") return state.reasonSummary || "连续语音操控已停止";
+  if (state.phase === "error") return state.reasonSummary || "语音通话已暂停";
   return describeContinuousPhaseHeading(state.phase, {
     round: state.round,
     action: state.action,
     sendPolicy,
     autoSendPaused: state.preview?.autoDisarmed ?? false,
+    hasSpeech: Boolean(state.utteranceId || state.partialText.trim()),
   });
 }
 
@@ -98,9 +101,10 @@ export function ContinuousVoiceControlBar({
   sendPolicy,
   hostControlDisabled = false,
   ttsAvailable = false,
-  autoSpeak = false,
+  autoSpeak = true,
   onFinishUtterance,
   onStop,
+  onInterruptSpeaking,
   onSendNow,
   onCancelPreview,
   onEditDraft,
@@ -115,6 +119,7 @@ export function ContinuousVoiceControlBar({
   const [helpOpen, setHelpOpen] = useState(false);
   if (state.phase === "ended") return null;
 
+  const hasSpeech = Boolean(state.utteranceId || state.partialText.trim());
   const heading = state.phase === "error" && state.micError?.title
     ? state.micError.title
     : describeContinuousPhaseHeading(state.phase, {
@@ -123,6 +128,7 @@ export function ContinuousVoiceControlBar({
       sendPolicy,
       countdownRemainingMs: state.countdownRemainingMs,
       autoSendPaused: state.preview?.autoDisarmed ?? false,
+      hasSpeech,
     });
   const detailText = resolveDetailText(state);
   const liveText = resolveLiveText(state, sendPolicy);
@@ -142,7 +148,7 @@ export function ContinuousVoiceControlBar({
       data-voice-mode="continuous"
       data-voice-phase={state.phase}
       role="region"
-      aria-label="连续语音操控状态"
+      aria-label="语音通话状态"
     >
       <span className="vc-sr-only" aria-live="polite" aria-atomic="true">{liveText}</span>
 
@@ -150,7 +156,7 @@ export function ContinuousVoiceControlBar({
         <div className="vc-status-group">
           <span className={resolveDotClass(state.phase)} aria-hidden="true" />
           <span className="vc-heading tabular" data-voice-heading="true">{heading}</span>
-          {state.canSayStop && (
+          {state.canSayStop && state.phase !== "speaking" && (
             <span className="vc-say-stop-tag" data-voice-can-say-stop="true">可说停</span>
           )}
           {state.backgrounded && state.active && state.phase !== "stopping" && (
@@ -161,19 +167,27 @@ export function ContinuousVoiceControlBar({
 
         <div className="vc-actions">
           {state.phase === "listening" && (
-            <>
-              <button
-                type="button"
-                id="btn-voice-finish-recording"
-                className="btn btn-sm btn-primary"
-                onClick={onFinishUtterance}
-              >
-                说完了
-              </button>
-              <button type="button" id="btn-voice-control-stop" className="vc-stop-btn" onClick={onStop}>
-                <StopIcon /> 停止
-              </button>
-            </>
+            <button
+              type="button"
+              id="btn-voice-finish-recording"
+              className="btn btn-sm btn-soft"
+              onClick={onFinishUtterance}
+            >
+              说完了
+            </button>
+          )}
+
+          {state.phase === "speaking" && onInterruptSpeaking && (
+            <button
+              type="button"
+              id="btn-voice-interrupt"
+              data-voice-interrupt="true"
+              className="btn btn-sm btn-primary"
+              title="打断播报并直接继续说话"
+              onClick={onInterruptSpeaking}
+            >
+              打断
+            </button>
           )}
 
           {state.phase === "preview" && (
@@ -193,15 +207,25 @@ export function ContinuousVoiceControlBar({
               <button type="button" id="btn-voice-cancel-preview" className="btn btn-sm btn-soft" onClick={onCancelPreview}>
                 撤回继续听
               </button>
-              <button type="button" id="btn-voice-control-stop" className="vc-stop-btn" onClick={onStop}>
-                <StopIcon /> 停止
-              </button>
             </>
           )}
 
-          {(state.phase === "arming" || state.phase === "recognizing" || state.phase === "thinking"
-            || state.phase === "awaiting_approval" || state.phase === "acting"
-            || state.phase === "speaking" || state.phase === "stopping") && (
+          {state.active && state.phase !== "stopping" && ttsAvailable && (
+            <button
+              type="button"
+              id="btn-voice-auto-speak"
+              className={`vc-mute-btn${autoSpeak ? "" : " is-muted"}`}
+              aria-pressed={!autoSpeak}
+              aria-label={autoSpeak ? "静音播报" : "开启播报"}
+              title={autoSpeak ? "点击静音回复播报" : "已静音，点击开启回复播报"}
+              onClick={onToggleAutoSpeak}
+            >
+              {autoSpeak ? <VolumeIcon /> : <VolumeMuteIcon />}
+              <span>{autoSpeak ? "开声" : "静音"}</span>
+            </button>
+          )}
+
+          {state.active && (
             <button
               type="button"
               id="btn-voice-control-stop"
@@ -209,7 +233,7 @@ export function ContinuousVoiceControlBar({
               disabled={state.phase === "stopping"}
               onClick={onStop}
             >
-              <StopIcon /> {state.phase === "stopping" ? "正在停止…" : "停止"}
+              <StopIcon /> {state.phase === "stopping" ? "正在挂断…" : "挂断"}
             </button>
           )}
 
@@ -297,27 +321,16 @@ export function ContinuousVoiceControlBar({
               type="button"
               id="btn-voice-send-mode"
               className="vc-chip-toggle"
-              aria-pressed={sendPolicy !== "preview_2s"}
+              aria-pressed={sendPolicy !== "direct"}
               onClick={() => onSelectSendPolicy(nextSendPolicy(sendPolicy))}
             >
               发句：{describeVoiceModeSendPolicy(sendPolicy)}
             </button>
-            {ttsAvailable && (
-              <button
-                type="button"
-                id="btn-voice-auto-speak"
-                className="vc-chip-toggle"
-                aria-pressed={autoSpeak}
-                onClick={onToggleAutoSpeak}
-              >
-                {autoSpeak ? "朗读回复：开" : "朗读回复：关"}
-              </button>
-            )}
           </div>
 
           <div className="vc-actions">
             {showDirectNotice && (
-              <span className="vc-notice is-warn" data-voice-direct-notice="true">
+              <span className="vc-notice" data-voice-direct-notice="true">
                 识别后直接发送；支付、发信、删除、回车等高危操作仍需你手动确认
               </span>
             )}

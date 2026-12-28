@@ -84,7 +84,7 @@ export function useContinuousVoiceMode({
       getEnv: () => envRef.current,
       subscribeStream: subscribeVoiceModeStream,
       speakText: (text, id) => callbacksRef.current.phase3.speakText(text, id),
-      stopAudio: () => callbacksRef.current.phase3.stopAudio(),
+      stopAudio: () => callbacksRef.current.phase3.stopAudio(true),
       onAppendDraft: text => callbacksRef.current.onAppendDraft(text),
       onShowToast: msg => callbacksRef.current.onShowToast(msg),
       onSwitchToCloudStt: async () => {
@@ -106,7 +106,10 @@ export function useContinuousVoiceMode({
 
   useEffect(() => {
     engineRef.current?.syncEnv();
-  }, [currentSegmentId, pageInactive, latestAssistantReply?.id, hasUnsentDraft, hasAttachments, hasPendingApproval, activeChatRunId]);
+  }, [
+    currentSegmentId, pageInactive, latestAssistantReply?.id, latestAssistantReply?.text,
+    autoSpeak, ttsAvailable, hasUnsentDraft, hasAttachments, hasPendingApproval, activeChatRunId,
+  ]);
 
   useEffect(() => {
     if (typeof window === "undefined" || typeof document === "undefined") return;
@@ -133,6 +136,7 @@ export function useContinuousVoiceMode({
 
   const start = useCallback(() => engineRef.current?.start() ?? Promise.resolve(false), []);
   const stop = useCallback(() => engineRef.current?.stop("button"), []);
+  const interruptSpeaking = useCallback(() => engineRef.current?.interruptSpeaking(), []);
   const finishCurrentUtterance = useCallback(() => engineRef.current?.finishCurrentUtterance(), []);
   const sendPreviewNow = useCallback(() => engineRef.current?.sendPreviewNow(), []);
   const cancelPreviewToListening = useCallback(() => engineRef.current?.cancelPreviewToListening(), []);
@@ -148,6 +152,7 @@ export function useContinuousVoiceMode({
     setSendPolicy,
     start,
     stop,
+    interruptSpeaking,
     finishCurrentUtterance,
     sendPreviewNow,
     cancelPreviewToListening,
@@ -155,7 +160,7 @@ export function useContinuousVoiceMode({
     switchToCloudStt,
     dismissError,
   }), [
-    state, prefs, updatePrefs, setSendPolicy, start, stop, finishCurrentUtterance,
+    state, prefs, updatePrefs, setSendPolicy, start, stop, interruptSpeaking, finishCurrentUtterance,
     sendPreviewNow, cancelPreviewToListening, editPreviewDraft, switchToCloudStt, dismissError,
   ]);
 }

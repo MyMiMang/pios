@@ -45,6 +45,7 @@ export interface VoiceControlBarProps {
   readonly onDismiss: () => void;
   readonly onContinuousFinish?: (() => void) | undefined;
   readonly onContinuousStop?: (() => void) | undefined;
+  readonly onContinuousInterruptSpeaking?: (() => void) | undefined;
   readonly onContinuousSendNow?: (() => void) | undefined;
   readonly onContinuousCancelPreview?: (() => void) | undefined;
   readonly onContinuousEditDraft?: (() => void) | undefined;
@@ -107,7 +108,7 @@ export function VoiceControlBar({
   phase,
   readiness,
   continuousState = null,
-  continuousSendPolicy = "preview_2s",
+  continuousSendPolicy = "direct",
   micError = null,
   sttMode = "off",
   partialText = "",
@@ -136,6 +137,7 @@ export function VoiceControlBar({
   onDismiss,
   onContinuousFinish,
   onContinuousStop,
+  onContinuousInterruptSpeaking,
   onContinuousSendNow,
   onContinuousCancelPreview,
   onContinuousEditDraft,
@@ -157,6 +159,7 @@ export function VoiceControlBar({
         autoSpeak={autoSpeak}
         onFinishUtterance={onContinuousFinish ?? onFinishRecording}
         onStop={onContinuousStop ?? onStop}
+        onInterruptSpeaking={onContinuousInterruptSpeaking}
         onSendNow={onContinuousSendNow ?? onSendNow}
         onCancelPreview={onContinuousCancelPreview ?? onStop}
         onEditDraft={onContinuousEditDraft ?? onEditDraft}

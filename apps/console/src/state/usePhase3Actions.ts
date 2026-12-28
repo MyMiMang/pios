@@ -28,6 +28,52 @@ interface UsePhase3ActionsParams {
 const SAFE_AUDIO_MIME_RE = /^audio\/(?:mpeg|mp3|wav|x-wav|webm|ogg|mp4|m4a|aac|flac)$/i;
 const VALID_BASE64_RE = /^[A-Za-z0-9+/=\s]+$/;
 
+export type PlayableAudioLike = Pick<HTMLAudioElement, "onended" | "onerror" | "play" | "pause">;
+
+export function playAudioElementUntilDone(
+  audio: PlayableAudioLike,
+  onRegisterCancel: (cancel: (() => void) | null) => void,
+  onFinally?: () => void,
+): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      onRegisterCancel(null);
+      audio.onended = null;
+      audio.onerror = null;
+      onFinally?.();
+      resolve();
+    };
+    onRegisterCancel(finish);
+    audio.onended = finish;
+    audio.onerror = finish;
+    try {
+      const playRes = audio.play();
+      if (playRes && typeof playRes.catch === "function") {
+        playRes.catch(err => {
+          if (settled) return;
+          settled = true;
+          onRegisterCancel(null);
+          audio.onended = null;
+          audio.onerror = null;
+          onFinally?.();
+          reject(err);
+        });
+      }
+    } catch (err) {
+      if (settled) return;
+      settled = true;
+      onRegisterCancel(null);
+      audio.onended = null;
+      audio.onerror = null;
+      onFinally?.();
+      reject(err);
+    }
+  });
+}
+
 export function usePhase3Actions({
   transport,
   initialized,
@@ -63,6 +109,7 @@ export function usePhase3Actions({
   });
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const audioDoneRef = useRef<(() => void) | null>(null);
   const speakTokenRef = useRef(0);
   const p3 = transport?.phase3 ?? null;
   const proactive = useProactiveActions({ p3, showToast, handleApiError });
@@ -70,9 +117,15 @@ export function usePhase3Actions({
   const stopAudio = useCallback((notifyHost = true) => {
     speakTokenRef.current += 1;
     if (audioRef.current) {
-      audioRef.current.pause();
+      const cur = audioRef.current;
       audioRef.current = null;
+      cur.onended = null;
+      cur.onerror = null;
+      cur.pause();
     }
+    const finish = audioDoneRef.current;
+    audioDoneRef.current = null;
+    finish?.();
     setSpeakingId(null);
     setVoiceBusyKey(prev => (prev?.startsWith("speak:") ? null : prev));
     if (notifyHost && p3) {
@@ -297,9 +350,16 @@ export function usePhase3Actions({
       if (res.audioBase64 && res.mediaType && SAFE_AUDIO_MIME_RE.test(res.mediaType) && VALID_BASE64_RE.test(res.audioBase64)) {
         const audio = new Audio(`data:${res.mediaType};base64,${res.audioBase64.replace(/\s+/g, "")}`);
         audioRef.current = audio;
-        audio.onended = () => { if (audioRef.current === audio) stopAudio(false); };
-        audio.onerror = () => { if (audioRef.current === audio) stopAudio(false); };
-        await audio.play();
+        await playAudioElementUntilDone(
+          audio,
+          cancel => { audioDoneRef.current = cancel; },
+          () => {
+            if (audioRef.current === audio) {
+              audioRef.current = null;
+              setSpeakingId(null);
+            }
+          },
+        );
       } else {
         setSpeakingId(null);
         if (transport?.mode === "demo") {

@@ -322,13 +322,13 @@ export function SettingsChatRoutesCard({
         <span className="tag">{busy ? "保存中…" : "自动智能分流"}</span>
       </div>
       <div className="set-row-desc" style={{ marginTop: -4 }}>
-        统一配置主对话前台/总控大脑分流，以及语音与视觉电脑操控共用的快/慢视觉模型。
+        统一配置主对话前台/总控大脑分流，以及语音通话操控电脑专用的快/慢视觉模型（主对话与小组打字操电脑仍使用各自配置的模型）。
       </div>
 
       <div className="chat-routes-list">
         {ROUTE_ROWS.filter(r => r.group === "chat").map(renderRow)}
         <div className="chat-routes-subhead" data-voice-routes-divider="true">
-          电脑操控视觉模型（语音与视觉操控共用）
+          语音通话操控视觉模型（连续语音操控专用）
         </div>
         {ROUTE_ROWS.filter(r => r.group === "voice").map(renderRow)}
       </div>

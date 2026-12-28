@@ -13,6 +13,7 @@
 }
 
 .vc-bar.is-listening { border-bottom-color: var(--danger-border); }
+.vc-bar.is-speaking { border-bottom-color: var(--ok-border, var(--accent-border)); }
 .vc-bar.is-acting { border-bottom-color: var(--accent-border); }
 .vc-bar.is-warn { border-bottom-color: var(--warn-border); }
 
@@ -51,7 +52,7 @@
 .vc-dot.is-thinking,
 .vc-dot.is-transcribing { background: var(--accent); animation: pios-motion-ring var(--dur-ambient) var(--ease-apple) infinite; }
 .vc-dot.is-acting { background: var(--ok); animation: pios-motion-ring var(--dur-ambient) var(--ease-apple) infinite; }
-.vc-dot.is-speaking { background: var(--ok); }
+.vc-dot.is-speaking { background: var(--ok); animation: pios-motion-ring var(--dur-ambient) var(--ease-apple) infinite; }
 .vc-dot.is-warn { background: var(--warn); }
 
 .vc-heading {
@@ -227,6 +228,30 @@
 .vc-chip-toggle:hover { background-color: var(--bg-hover); color: var(--text-primary); }
 .vc-chip-toggle[aria-pressed="true"] { border-color: var(--accent-border); background-color: var(--accent-soft); color: var(--text-primary); }
 
+.vc-mute-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border-default);
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: var(--text-meta);
+  font-weight: 550;
+  white-space: nowrap;
+  transition:
+    background-color var(--dur-fast) var(--ease-snappy),
+    border-color var(--dur-fast) var(--ease-snappy),
+    color var(--dur-fast) var(--ease-snappy),
+    transform var(--dur-instant) var(--ease-snappy);
+}
+.vc-mute-btn:hover { background-color: var(--bg-hover); border-color: var(--border-strong); }
+.vc-mute-btn:active { transform: scale(0.97); }
+.vc-mute-btn.is-muted { border-color: var(--warn-border); background-color: var(--warn-soft); color: var(--warn); }
+
 .vc-stop-btn {
   display: inline-flex;
   align-items: center;
@@ -334,6 +359,6 @@
 
 @media (prefers-reduced-motion: reduce) {
   .vc-bar, .vc-help-tip { animation: pios-motion-fade var(--dur-reduced) linear both; }
-  .vc-dot.is-listening, .vc-dot.is-thinking, .vc-dot.is-transcribing, .vc-dot.is-acting { animation: none; }
-  .vc-progress-fill, .vc-link-btn, .vc-chip-toggle, .vc-stop-btn, .vc-trigger-caret, .vc-icon-btn { transition-duration: var(--dur-reduced); }
+  .vc-dot.is-listening, .vc-dot.is-thinking, .vc-dot.is-transcribing, .vc-dot.is-acting, .vc-dot.is-speaking { animation: none; }
+  .vc-progress-fill, .vc-link-btn, .vc-chip-toggle, .vc-mute-btn, .vc-stop-btn, .vc-trigger-caret, .vc-icon-btn { transition-duration: var(--dur-reduced); }
 }

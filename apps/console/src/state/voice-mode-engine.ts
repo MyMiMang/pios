@@ -18,8 +18,8 @@ import {
   type VoiceModeStreamEvent,
 } from "./useVoiceModeFrames.ts";
 import {
-  INITIAL_CONTINUOUS_VOICE_STATE, isActiveVoiceModePhase, isVoiceModeStoppablePhase,
-  type ContinuousVoiceEngine, type ContinuousVoiceEngineDeps, type ContinuousVoiceState,
+  extractVoiceRouteDetail, INITIAL_CONTINUOUS_VOICE_STATE, isActiveVoiceModePhase, isVoiceModeStoppablePhase,
+  type ContinuousVoiceEngine, type ContinuousVoiceEngineDeps, type ContinuousVoiceState, type VoiceEngineStopOpts,
 } from "./voice-mode-engine-types.ts";
 
 export type {
@@ -27,23 +27,6 @@ export type {
   ContinuousVoiceEngineDeps, ContinuousVoicePreview, ContinuousVoiceState,
 } from "./voice-mode-engine-types.ts";
 export { INITIAL_CONTINUOUS_VOICE_STATE } from "./voice-mode-engine-types.ts";
-
-interface StopOpts {
-  readonly targetPhase?: "ended" | "error";
-  readonly reasonOverride?: VoiceModeReason | null;
-  readonly extraDetail?: string | null;
-  readonly micError?: VoiceMicErrorInfo | null;
-  readonly canSwitchToCloud?: boolean;
-}
-
-function extractRouteDetail(err: unknown): string {
-  if (typeof err === "object" && err !== null) {
-    const rec = err as { readonly userDetail?: unknown; readonly detail?: unknown };
-    if (typeof rec.userDetail === "string" && rec.userDetail.trim()) return rec.userDetail.trim();
-    if (typeof rec.detail === "string" && rec.detail.trim()) return rec.detail.trim();
-  }
-  return extractVoiceLocalErrorReason(err);
-}
 
 export function createContinuousVoiceEngine(deps: ContinuousVoiceEngineDeps): ContinuousVoiceEngine {
   const nowMono = deps.nowMono ?? (() => (typeof performance !== "undefined" ? performance.now() : Date.now()));
@@ -141,7 +124,7 @@ export function createContinuousVoiceEngine(deps: ContinuousVoiceEngineDeps): Co
       .catch(() => {});
   };
 
-  const stopInternal = (why: VoiceModeStopWhy, opts: StopOpts = {}) => {
+  const stopInternal = (why: VoiceModeStopWhy, opts: VoiceEngineStopOpts = {}) => {
     const priorScope = state.scope;
     const wasActive = state.active || mic !== null || priorScope !== null;
     localGen += 1;
@@ -195,7 +178,7 @@ export function createContinuousVoiceEngine(deps: ContinuousVoiceEngineDeps): Co
   };
 
   const maybeSpeakReply = (gen: number, utteranceId: string | null): boolean => {
-    if (disposed || gen !== localGen || !state.scope || !utteranceId) return false;
+    if (disposed || gen !== localGen || !state.scope) return false;
     const env = deps.getEnv();
     const reply = env.latestAssistantReply;
     if (!env.autoSpeak || !env.ttsAvailable || !reply || !reply.text.trim()) return false;
@@ -205,7 +188,7 @@ export function createContinuousVoiceEngine(deps: ContinuousVoiceEngineDeps): Co
     spokenReplyIds.add(reply.id);
     pendingSpeakUtteranceId = null;
     patch({ phase: "speaking", utteranceId, boundRun: null, round: 0, action: 0, approvalId: null, notice: null });
-    mic?.setListenMode("stop_only");
+    mic?.setListenMode("paused");
     void deps.getClient().capture({ ...state.scope, phase: "speaking", utteranceId }).catch(() => {});
     void deps.speakText(reply.text, `vm-reply:${reply.id}`)
       .catch(() => {})
@@ -241,7 +224,7 @@ export function createContinuousVoiceEngine(deps: ContinuousVoiceEngineDeps): Co
       });
     } catch (err) {
       if (disposed || gen !== localGen) return;
-      const reasonText = extractRouteDetail(err);
+      const reasonText = extractVoiceRouteDetail(err);
       if (isVoiceModeBusyError(err)) { resumeListening(gen, "当前有其他对话正在处理，本句未发送"); return; }
       if (hasVoiceErrorCode(err, "route_unavailable") || reasonText.includes("route_unavailable")) {
         stopInternal("capture_error", { targetPhase: "error", reasonOverride: "route_unavailable", extraDetail: reasonText });
@@ -327,18 +310,20 @@ export function createContinuousVoiceEngine(deps: ContinuousVoiceEngineDeps): Co
     }
     if (frame.phase === "listening" && (state.boundRun !== null || isVoiceModeStoppablePhase(state.phase))) {
       const doneUtterance = frame.utteranceId ?? state.utteranceId;
-      if (frame.reason === "completed") {
-        if (!maybeSpeakReply(gen, doneUtterance)) {
-          pendingSpeakUtteranceId = doneUtterance;
-          patch({
-            phase: "listening", utteranceId: null, boundRun: null, round: 0, action: 0,
-            approvalId: null, reason: "completed", notice: null,
-          });
-          mic?.setListenMode("command");
-        }
+      const doneNotice = frame.reason && frame.reason !== "completed"
+        ? formatVoiceModeReason(frame.reason, frame.text.trim() || null).summary
+        : null;
+      if (frame.reason !== "user_stopped") {
+        if (maybeSpeakReply(gen, doneUtterance)) return;
+        pendingSpeakUtteranceId = doneUtterance ?? state.boundRun?.runId ?? "reply";
+        patch({
+          phase: "listening", utteranceId: null, boundRun: null, round: 0, action: 0,
+          approvalId: null, reason: frame.reason ?? "completed", notice: doneNotice,
+        });
+        mic?.setListenMode("command");
         return;
       }
-      resumeListening(gen, frame.reason ? formatVoiceModeReason(frame.reason, frame.text.trim() || null).summary : null);
+      resumeListening(gen, doneNotice);
     }
   };
 
@@ -416,7 +401,7 @@ export function createContinuousVoiceEngine(deps: ContinuousVoiceEngineDeps): Co
         const reason: VoiceModeReason = isVoiceModeBusyError(err)
           ? "busy"
           : (routeUnavailable ? "route_unavailable" : "stream_lost");
-        const msg = routeUnavailable ? extractRouteDetail(err) : extractVoiceLocalErrorReason(err);
+        const msg = routeUnavailable ? extractVoiceRouteDetail(err) : extractVoiceLocalErrorReason(err);
         enterTerminal({ phase: "error", reason, extraDetail: msg });
         return false;
       }
@@ -555,6 +540,11 @@ export function createContinuousVoiceEngine(deps: ContinuousVoiceEngineDeps): Co
     },
 
     stop(why: VoiceModeStopWhy) { stopInternal(why); },
+    interruptSpeaking() {
+      if (disposed || state.phase !== "speaking" || !state.scope) return;
+      deps.stopAudio();
+      resumeListening(localGen);
+    },
     finishCurrentUtterance() { if (state.phase === "listening") mic?.finishCurrentUtterance(); },
     sendPreviewNow() { if (state.preview && state.active) void submitUtterance(localGen, state.preview.utteranceId, state.preview.text); },
     cancelPreviewToListening() { if (state.phase === "preview" && state.active) resumeListening(localGen, "已撤回本句，可继续说下一句"); },
@@ -580,7 +570,9 @@ export function createContinuousVoiceEngine(deps: ContinuousVoiceEngineDeps): Co
       if (Boolean(state.backgrounded) !== env.pageInactive) {
         patch({ backgrounded: env.pageInactive });
       }
-      if (pendingSpeakUtteranceId && state.phase === "listening") maybeSpeakReply(localGen, pendingSpeakUtteranceId);
+      if (pendingSpeakUtteranceId && state.phase === "listening") {
+        maybeSpeakReply(localGen, pendingSpeakUtteranceId === "reply" ? null : pendingSpeakUtteranceId);
+      }
     },
     dispose() { disposed = true; stopInternal("unmount"); },
   };
