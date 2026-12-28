@@ -1,7 +1,7 @@
 import { isCliKind, type ChannelDefinition, type RuntimeView, type SettingsChange } from "@pios/contracts";
 import { channelTitleProblem } from "./catalog.ts";
 import { ConsoleApiError } from "./ipc-errors.ts";
-import { normalizeEndpointPreview } from "./model-presets.ts";
+import { channelSupportsPromptCacheKey, normalizeEndpointPreview } from "./model-presets.ts";
 
 type ChannelUpdate = Extract<SettingsChange, { kind: "channel.update" }>;
 
@@ -27,6 +27,14 @@ export function applyDemoChannelUpdate(
     throw new ConsoleApiError("bad_request", "channel_update");
   }
   if (next.models.length === 0) throw new ConsoleApiError("bad_request", "channel_update");
+  if (next.promptCacheKeyMode !== undefined) {
+    const validMode = next.promptCacheKeyMode === "auto"
+      || next.promptCacheKeyMode === "enabled"
+      || next.promptCacheKeyMode === "disabled";
+    if (!channelSupportsPromptCacheKey(next.kind) || !validMode) {
+      throw new ConsoleApiError("bad_request", "channel_update");
+    }
+  }
 
   const own = rv.accounts.filter(a => a.channel === change.channelId);
   const patches = change.accountUpdates ?? [];

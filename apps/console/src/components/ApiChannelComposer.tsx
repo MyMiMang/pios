@@ -1,15 +1,18 @@
 import { isImeEvent } from "../utils/ime.ts";
 import { useMemo, useState } from "react";
 import type {
-  ApiChannelKind, DiscoveredModel, DiscoveryResult, ModelRef, RuntimeView,
+  ApiChannelKind, DiscoveredModel, DiscoveryResult, ModelRef, PromptCacheKeyMode, RuntimeView,
 } from "@pios/contracts";
 import { ChannelTitleField } from "./ChannelTitleField.tsx";
 import { channelName, channelSupportsFast, channelTitleProblem, detectHostPlatform } from "../api/catalog.ts";
+import { stripEndpointSuffix } from "../api/channel-edit.ts";
 import {
   API_PROTOCOL_OPTIONS, API_PROVIDER_PRESETS, apiConfigurableThinkingLevels, buildFastOverridesMap,
-  buildModelsFromSelection, normalizeEndpointPreview, suggestUniqueChannelId, type ApiProviderPreset,
+  buildModelsFromSelection, channelSupportsPromptCacheKey, normalizeEndpointPreview, suggestUniqueChannelId,
+  type ApiProviderPreset,
 } from "../api/model-presets.ts";
 import type { ModelWorkbenchActions } from "../state/useModelWorkbenchActions.ts";
+import { ApiProtocolSelector, OPENAI_PROTOCOL_OPTIONS, PromptCacheKeyField } from "./ApiChannelEditParts.tsx";
 import { ApiModelCapabilitiesPanel } from "./ApiModelCapabilitiesPanel.tsx";
 import { CustomProxyPicker } from "./CustomProxyPicker.tsx";
 import { DiscoveredModelsPicker } from "./DiscoveredModelsPicker.tsx";
@@ -42,6 +45,7 @@ export function ApiChannelComposer({
   const [showSecret, setShowSecret] = useState(false);
   const [anonymous, setAnonymous] = useState(initialPreset.anonymousDefault);
   const [proxyId, setProxyId] = useState<string | null>(null);
+  const [promptCacheKeyMode, setPromptCacheKeyMode] = useState<PromptCacheKeyMode>("auto");
   const [enableAfterSave, setEnableAfterSave] = useState(showEnableToggle);
 
   const [testing, setTesting] = useState(false);
@@ -75,6 +79,7 @@ export function ApiChannelComposer({
     setChannelId(suggestUniqueChannelId(preset.defaultChannelId, existingIds));
     setEndpoint(preset.defaultEndpoint);
     setAnonymous(preset.anonymousDefault);
+    setPromptCacheKeyMode("auto");
     setTestBanner(null);
     setDiscovery(null);
     setSelectedIds([]);
@@ -86,6 +91,22 @@ export function ApiChannelComposer({
   };
 
   const protocolThinkingOptions = apiConfigurableThinkingLevels(apiKind);
+
+  const changeApiKind = (nextKind: ApiChannelKind) => {
+    setApiKind(nextKind);
+    setEndpoint(prev => stripEndpointSuffix(prev));
+    if (nextKind !== "openai-compatible") setAnonymous(false);
+    if (!channelSupportsFast(nextKind)) setFastOverrides({});
+    if (!channelSupportsPromptCacheKey(nextKind)) setPromptCacheKeyMode("auto");
+    const allowed = new Set(apiConfigurableThinkingLevels(nextKind));
+    setThinkingOverrides(prev => {
+      const pruned: Record<string, readonly string[]> = {};
+      for (const [id, levels] of Object.entries(prev)) pruned[id] = levels.filter(l => allowed.has(l));
+      return pruned;
+    });
+    setDiscovery(null);
+    setTestBanner(null);
+  };
 
   const toggleModelThinking = (modelId: string, level: string) => {
     const cur = Object.prototype.hasOwnProperty.call(thinkingOverrides, modelId)
@@ -250,6 +271,9 @@ export function ApiChannelComposer({
         fastOverrides: nextFastOverrides,
         platform: detectHostPlatform(),
       });
+      const explicitCacheKeyMode = channelSupportsPromptCacheKey(apiKind) && promptCacheKeyMode !== "auto"
+        ? promptCacheKeyMode
+        : undefined;
       const afterCh = await actions.changeSettings({
         kind: "channel.put",
         expectedRevision: runtimeView.revision,
@@ -260,6 +284,7 @@ export function ApiChannelComposer({
           endpoint: finalEndpoint,
           models,
           ...(nextFastOverrides ? { fastOverrides: nextFastOverrides } : {}),
+          ...(explicitCacheKeyMode ? { promptCacheKeyMode: explicitCacheKeyMode } : {}),
         },
       });
       if (!afterCh) return;
@@ -293,6 +318,11 @@ export function ApiChannelComposer({
     [selectedIds, manualIds],
   );
   const totalChosen = chosenPreviewIds.length;
+  const protocolOptions = presetId === "custom"
+    ? API_PROTOCOL_OPTIONS
+    : presetId === "openai"
+      ? OPENAI_PROTOCOL_OPTIONS
+      : null;
 
   return (
     <div className="api-composer" id="api-channel-composer">
@@ -316,37 +346,8 @@ export function ApiChannelComposer({
         <div className="api-helper-note">{activePreset.note}</div>
       </div>
 
-      {presetId === "custom" && (
-        <div className="field-label">
-          <span>接口协议类型</span>
-          <div className="seg-group" style={{ flexWrap: "wrap" }} role="radiogroup" aria-label="接口协议类型">
-            {API_PROTOCOL_OPTIONS.map(opt => (
-              <button
-                key={opt.kind}
-                type="button"
-                className="seg-btn"
-                aria-pressed={apiKind === opt.kind}
-                onClick={() => {
-                  setApiKind(opt.kind);
-                  if (opt.kind !== "openai-compatible") setAnonymous(false);
-                  if (!channelSupportsFast(opt.kind)) setFastOverrides({});
-                  const allowed = new Set(apiConfigurableThinkingLevels(opt.kind));
-                  setThinkingOverrides(prev => {
-                    const pruned: Record<string, readonly string[]> = {};
-                    for (const [id, levels] of Object.entries(prev)) {
-                      pruned[id] = levels.filter(l => allowed.has(l));
-                    }
-                    return pruned;
-                  });
-                  setDiscovery(null);
-                  setTestBanner(null);
-                }}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-        </div>
+      {protocolOptions && (
+        <ApiProtocolSelector value={apiKind} options={protocolOptions} disabled={saving} onChange={changeApiKind} />
       )}
 
       <ChannelTitleField value={title ?? channelId} disabled={saving} onChange={setTitle} />
@@ -457,6 +458,8 @@ export function ApiChannelComposer({
           />
         </div>
       </div>
+
+      <PromptCacheKeyField kind={apiKind} value={promptCacheKeyMode} disabled={saving} onChange={setPromptCacheKeyMode} />
 
       <div className="api-probe-bar">
         <button

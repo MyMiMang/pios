@@ -1,5 +1,6 @@
 import { RuntimeError, type Obj } from "../../packages/runtime/src/index.ts";
 import { sanitizeBrowserFrame as sharedBrowserFrame, sanitizeBrowserUrl, ToolError, type BrowserFrame } from "../../packages/tools/src/index.ts";
+import { patchPathSummary } from "./tool-trace.ts";
 
 export { cleanBrowserText, sanitizeBrowserUrl } from "../../packages/tools/src/index.ts";
 
@@ -23,6 +24,11 @@ export function schema(properties: Obj, required = Object.keys(properties)): Obj
 }
 
 export function summarizeArgs(tool: string, args: Obj): { summary: string; parameters: Record<string, string> } {
+  if (tool === "pi.patch") {
+    const { paths, fileCount } = patchPathSummary(args);
+    return { summary: `批量应用补丁（共 ${fileCount} 个文件）${paths ? `：${paths}` : ""}`,
+      parameters: { paths, fileCount: String(fileCount) } };
+  }
   const params: Record<string, string> = {};
   for (const [k, v] of Object.entries(args)) {
     if (k === "content" || k === "newText" || k === "text") {

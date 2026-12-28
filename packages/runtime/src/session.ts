@@ -1,4 +1,4 @@
-import { resolveContextBudget, type CallObservation, type FastState, type Id, type ModelPick, type ModelRouteSnapshot, type Usage } from "../../contracts/src/index.ts";
+import { isParallelReadOnlyCall, resolveContextBudget, type CallObservation, type FastState, type Id, type ModelPick, type ModelRouteSnapshot, type Usage } from "../../contracts/src/index.ts";
 import { CONTEXT_HANDOFF_NUDGE, createContextBudgetTracker } from "./context-budget.ts";
 import { ensure, frozen, object, RuntimeError, runtimeToolFeedback, text } from "./guard.ts";
 import { allowedTools, assertTool, depthOf, validateArguments } from "./policy.ts";
@@ -184,8 +184,9 @@ function sessionIO(ctx: RunContext, r: Resources, input: RunInput, options: Cont
     }
     throw error;
   }
-  let output = "", calls = 0, terminal = false, busy = false;
-  let hostMs = 0, entered = 0;
+  let output = "", calls = 0, terminal = false;
+  let hostMs = 0, busySince = 0, inFlightReads = 0, inFlightWrite = false;
+  const isBusy = () => inFlightWrite || inFlightReads > 0;
   let fast: FastState = ctx.modelRoute.fast, reported: string | null = null;
   let usage: Usage = { inputTokens: null, outputTokens: null };
   const checkLease = () => {
@@ -227,8 +228,8 @@ function sessionIO(ctx: RunContext, r: Resources, input: RunInput, options: Cont
   const { priorTurns, contextBaseline, contextFingerprint, turnPrompt } = input;
   const direct = !options.freshSession && !ctx.oneShot && !ctx.ephemeral && !isCli(r.account.channel.kind);
   let dialogCommit: (() => void) | undefined;
-  const io: AdapterIO = {
-    account: r.account, files: r.files, attempt: r.attempt, tools: frozen(schemas), timeoutMs: r.timeoutMs,
+  const io: AdapterIO & { readonly parallelReadCalls: true } = {
+    account: r.account, files: r.files, attempt: r.attempt, tools: frozen(schemas), timeoutMs: r.timeoutMs, parallelReadCalls: true,
     images: frozen(structuredClone(images)), system: text(input.system), prompt: text(input.prompt),
     ...(direct && priorTurns !== undefined ? { priorTurns: frozen(structuredClone(priorTurns)) } : {}),
     ...(direct && contextBaseline !== undefined ? { contextBaseline } : {}),
@@ -237,11 +238,11 @@ function sessionIO(ctx: RunContext, r: Resources, input: RunInput, options: Cont
     ...(direct ? { deferDialogCommit(commit: () => void) { if (!terminal) dialogCommit = commit; } } : {}),
     ...(!options.freshSession && isCli(r.account.channel.kind) && input.resumePrompt !== undefined ? { resumePrompt: text(input.resumePrompt) } : {}),
     assertLive, terminal: () => terminal, beforeFinish,
-    toolWaitMs: () => hostMs + (busy ? performance.now() - entered : 0),
-    disconnect() { if (busy) r.stop.abort(); },
+    toolWaitMs: () => hostMs + (isBusy() ? performance.now() - busySince : 0),
+    disconnect() { if (isBusy()) r.stop.abort(); },
     activity() { if (!ctx.abortSignal.aborted && !terminal) input.onActivity?.(); },
     hasBackupAccount() { assertLive(); return input.hasBackupAccount?.() ?? false; },
-    markRetryBoundary() { assertLive(); if (!busy) input.onRetryBoundary?.(); },
+    markRetryBoundary() { assertLive(); if (!isBusy()) input.onRetryBoundary?.(); },
     onTransportRetry(reason) { assertLive(); input.onTransportRetry?.(reason); },
     delta(chunk) {
       assertLive();
@@ -295,7 +296,8 @@ function sessionIO(ctx: RunContext, r: Resources, input: RunInput, options: Cont
     async tool(id, wire, args) {
       assertLive();
       const tool = tools.get(wire);
-      ensure(tool && !busy, "tool_denied", "denied");
+      const parallelRead = tool !== undefined && isParallelReadOnlyCall(tool, args);
+      ensure(tool && !inFlightWrite && (parallelRead || inFlightReads === 0), "tool_denied", "denied");
       assertTool(ctx, tool);
       ensure(!seen.has(text(id, 512)) && seen.size < MAX_SESSION_TOOL_CALLS, "duplicate_or_excess_call", "conflict");
       seen.add(id);
@@ -310,8 +312,9 @@ function sessionIO(ctx: RunContext, r: Resources, input: RunInput, options: Cont
       accountPrompt(wire + serialized, closeout);
       const frameLimit = agyTurnLimit + (closeout ? closeoutAllowance : 0);
       if (agy) ensure(frameLimit - framedChars >= 2, "context_too_long");
-      entered = performance.now();
-      busy = true;
+      if (!isBusy()) busySince = performance.now();
+      if (parallelRead) inFlightReads++;
+      else inFlightWrite = true;
       try {
         let reply: ToolReply;
         try {
@@ -388,15 +391,16 @@ function sessionIO(ctx: RunContext, r: Resources, input: RunInput, options: Cont
         notify();
         return fitted === value ? reply : { ...reply, value: fitted };
       } finally {
-        hostMs += performance.now() - entered;
-        busy = false;
+        if (parallelRead) inFlightReads--;
+        else inFlightWrite = false;
+        if (!isBusy()) hostMs += performance.now() - busySince;
       }
     },
   };
   const result = (): SessionResult => {
     checkLease();
     ensure(!tracker.handoffRequired() || terminal, "context_too_long");
-    ensure(!busy && calls && observations.length === calls, "missing_completion");
+    ensure(!isBusy() && calls && observations.length === calls, "missing_completion");
     if (observations.some(o => o.fast.observed !== fast.observed)) fast = { ...fast, observed: "unconfirmed" };
     if (observations.some(o => o.reportedModel !== reported)) reported = null;
     return frozen({ text: output, contextBudget: tracker.snapshot(), receipt: {

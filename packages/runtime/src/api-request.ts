@@ -1,3 +1,4 @@
+import type { PromptCacheKeyMode } from "../../contracts/src/index.ts";
 import { canonicalizeJson, sha256Hex } from "./dialog-cache.ts";
 import type { AdapterIO, ModelContext, ModelImage, ToolDialogResult } from "./protocol.ts";
 import { ensure, type Obj } from "./guard.ts";
@@ -54,6 +55,28 @@ function standardOpenAiChat(kind: string, endpoint: string): boolean {
   // Unspecified third-party compatibility does not imply support for stream_options.
   try { return new URL(endpoint).origin === "https://api.openai.com"; }
   catch { return false; }
+}
+
+const nonOpenAiGateways = new Set([
+  "api.deepseek.com", "openrouter.ai", "api.siliconflow.cn", "dashscope.aliyuncs.com", "dashscope-intl.aliyuncs.com",
+  "api.moonshot.cn", "api.moonshot.ai", "open.bigmodel.cn", "api.z.ai", "api.x.ai",
+  "generativelanguage.googleapis.com", "api.anthropic.com",
+]);
+const localCacheHosts = /^(?:localhost|0\.0\.0\.0|::1|(?:127|10|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.(?:\d{1,3}\.){0,2}\d{1,3})$/;
+
+export function shouldSendPromptCacheKey(kind: string, endpoint: string, model: string,
+  mode: PromptCacheKeyMode = "auto"): boolean {
+  if (mode === "disabled") return false;
+  if (kind === "openai" || kind === "openai-responses") return true;
+  if (kind !== "openai-compatible") return false;
+  if (mode === "enabled" || standardOpenAiChat(kind, endpoint)) return true;
+  try {
+    const url = new URL(endpoint);
+    const host = url.hostname.toLowerCase().replace(/\.$/, "").replace(/^\[|\]$/g, "");
+    if (url.protocol !== "https:" || localCacheHosts.test(host) || host.endsWith(".local") ||
+        host === "volces.com" || host.endsWith(".volces.com") || nonOpenAiGateways.has(host)) return false;
+    return /^(?:gpt-(?:4|5|6)|o[134](?:$|[-_.])|codex(?:$|[-_.]))/i.test(model.split("/").at(-1) ?? "");
+  } catch { return false; }
 }
 
 const isThinkingOff = (thinking: string | null) => thinking === "off" || thinking === "none";
@@ -137,7 +160,8 @@ export function requestBody(ctx: ModelContext, io: RequestIO, dialog: readonly O
   } else {
     if (entry.secret) headers.Authorization = "Bearer " + entry.secret;
     const standardChat = standardOpenAiChat(kind, channel.endpoint);
-    const cacheKey = standardChat || kind === "openai-responses" ? promptCacheKey(ctx, io, model) : undefined;
+    const cacheKey = shouldSendPromptCacheKey(kind, channel.endpoint, model, channel.promptCacheKeyMode)
+      ? promptCacheKey(ctx, io, model) : undefined;
     body = kind === "openai-responses" ? {
       model, instructions: io.system, store: false, input: dialog, stream, ...priority,
       ...(cacheKey ? { prompt_cache_key: cacheKey } : {}),

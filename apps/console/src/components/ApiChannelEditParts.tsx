@@ -1,7 +1,106 @@
-import type { ApiChannelKind, ProxyProfile } from "@pios/contracts";
+import type { ApiChannelKind, PromptCacheKeyMode, ProxyProfile } from "@pios/contracts";
 import { CHANNEL_KIND_LABELS } from "../api/catalog.ts";
 import type { EditAccountDraft, EditAuth, EndpointChangeInfo } from "../api/channel-edit.ts";
+import { API_PROTOCOL_OPTIONS, apiProtocolHelpText, channelSupportsPromptCacheKey } from "../api/model-presets.ts";
 import { CustomProxyPicker } from "./CustomProxyPicker.tsx";
+
+export const OPENAI_PROTOCOL_OPTIONS = API_PROTOCOL_OPTIONS.filter(
+  o => o.kind === "openai" || o.kind === "openai-responses",
+);
+
+interface ApiProtocolSelectorProps {
+  readonly value: ApiChannelKind;
+  readonly options: readonly { readonly kind: ApiChannelKind; readonly label: string }[];
+  readonly disabled?: boolean | undefined;
+  readonly editMode?: boolean | undefined;
+  readonly extraHelp?: string | undefined;
+  readonly onChange: (next: ApiChannelKind) => void;
+}
+
+export function ApiProtocolSelector({
+  value, options, disabled = false, editMode = false, extraHelp, onChange,
+}: ApiProtocolSelectorProps) {
+  return (
+    <div className="field-label">
+      <span>接口协议类型</span>
+      <div className="seg-group" style={{ flexWrap: "wrap" }} role="group" aria-label="接口协议类型">
+        {options.map(opt => (
+          <button
+            key={opt.kind}
+            type="button"
+            className="seg-btn"
+            {...(editMode ? { "data-edit-protocol": opt.kind } : { "data-composer-protocol": opt.kind })}
+            aria-pressed={value === opt.kind}
+            disabled={disabled}
+            onClick={() => onChange(opt.kind)}
+          >
+            {opt.label}
+          </button>
+        ))}
+      </div>
+      <span className="field-help">{apiProtocolHelpText(value)}</span>
+      {extraHelp && <span className="field-help">{extraHelp}</span>}
+    </div>
+  );
+}
+
+const PROMPT_CACHE_KEY_OPTIONS: readonly {
+  readonly mode: PromptCacheKeyMode;
+  readonly label: string;
+  readonly help: string;
+}[] = [
+  {
+    mode: "auto",
+    label: "自动（推荐）",
+    help: "自动：按接口与模型安全启用会话前缀缓存粘性键，并自动避开不兼容网关。",
+  },
+  {
+    mode: "enabled",
+    label: "强制开启",
+    help: "强制开启：所有请求均附带会话缓存键，适合确认支持该字段的自定义中转站。",
+  },
+  {
+    mode: "disabled",
+    label: "关闭",
+    help: "关闭：不附带会话缓存键，用于兼容会拒绝未知字段的特殊网关。",
+  },
+];
+
+interface PromptCacheKeyFieldProps {
+  readonly kind: ApiChannelKind;
+  readonly value: PromptCacheKeyMode;
+  readonly disabled?: boolean | undefined;
+  readonly onChange: (next: PromptCacheKeyMode) => void;
+}
+
+export function PromptCacheKeyField({
+  kind, value, disabled = false, onChange,
+}: PromptCacheKeyFieldProps) {
+  if (!channelSupportsPromptCacheKey(kind)) return null;
+  const activeHelp = PROMPT_CACHE_KEY_OPTIONS.find(o => o.mode === value)?.help
+    ?? PROMPT_CACHE_KEY_OPTIONS[0]!.help;
+  return (
+    <div className="field-label" data-prompt-cache-key-field="true">
+      <span>会话前缀缓存粘性键</span>
+      <div className="seg-group" style={{ flexWrap: "wrap" }} role="group" aria-label="会话前缀缓存粘性键">
+        {PROMPT_CACHE_KEY_OPTIONS.map(opt => (
+          <button
+            key={opt.mode}
+            type="button"
+            className="seg-btn"
+            data-cache-key-mode={opt.mode}
+            aria-pressed={value === opt.mode}
+            disabled={disabled}
+            onClick={() => onChange(opt.mode)}
+          >
+            {opt.label}
+          </button>
+        ))}
+      </div>
+      <span className="field-help">{activeHelp}</span>
+    </div>
+  );
+}
 
 interface EditAccountRowsProps {
   readonly kind: ApiChannelKind;

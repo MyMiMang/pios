@@ -14,7 +14,7 @@ import {
 } from "../../packages/platform/src/index.ts";
 
 const CODE_TOOL_CAPS = new Set([
-  "pi.ls", "pi.find", "pi.grep", "pi.read", "pi.edit", "pi.write", "pi.bash",
+  "pi.ls", "pi.find", "pi.grep", "pi.read", "pi.edit", "pi.write", "pi.patch", "pi.bash",
 ]);
 
 export type WorktreeEntry = Readonly<{

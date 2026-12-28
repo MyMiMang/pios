@@ -1,6 +1,23 @@
 import type { ApprovalId, ArtifactId, MissionId, ModelPick, RoleId, RunId, TaskId, UtcMillis } from "./organization.ts";
 import type { InboxMessage, Run } from "./work.ts";
 
+/** These local reads may share the tool lane; unknown tools are exclusive by default. */
+export const PARALLEL_READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
+  "pi.read", "pi.ls", "pi.find", "pi.grep", "workspace.list", "workspace.read", "workspace.diff", "text.count",
+  "pi.attachment.read", "skill.read", "artifact.read", "department.view", "mission.view", "task.view",
+  "pi.missions.list", "pi.mission.inspect", "pi.team.status", "pi.team.inspect", "pi.runtime.status", "pi.diagnostics.recent",
+  "pi.memory_recall", "pi.memory_reflect", "pi.vault.list", "pi.async_task.list",
+]);
+export function isParallelReadOnlyTool(name: string): boolean {
+  return PARALLEL_READ_ONLY_TOOLS.has(name.replaceAll("__", "."));
+}
+
+export function isParallelReadOnlyCall(name: string, args: unknown): boolean {
+  // A file-picker import spends a one-use selection and may require approval, unlike a local path read.
+  return isParallelReadOnlyTool(name) && !(name.replaceAll("__", ".") === "workspace.read" &&
+    args !== null && typeof args === "object" && Object.hasOwn(args, "selection"));
+}
+
 /** Opt-in switches do not grant a role a capability or replace single-use authorization. */
 export type ToolSwitches = Readonly<{
   builtinBrowser: boolean; assistantDesktop: boolean; hostControl: boolean;

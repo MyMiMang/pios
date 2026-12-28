@@ -96,7 +96,7 @@ export function createChatTools(
     ...memoryToolDefinitions,
     ...(imports ? [{
       name: "pi.attachment.read",
-      description: "只读分段读取当前对话话题中用户上传的文本附件完整内容（支持大文档按字符偏移分页读取，无需绑定工作目录）。",
+      description: "按字符分页读取当前话题的文本附件，无需绑定目录。",
       inputSchema: schema({
         id: { type: "string" },
         offsetChars: { type: "integer", minimum: 0 },
@@ -105,17 +105,17 @@ export function createChatTools(
     }] : []),
     {
       name: "pi.browser.open",
-      description: "在独立内置浏览器中打开指定网页（受内置浏览器开关与确认门禁约束）。",
+      description: "按浏览器开关及确认门禁打开指定网页。",
       inputSchema: schema({ url: { type: "string" } }),
     },
     {
       name: "pi.browser.snapshot",
-      description: "只读获取当前聊天内置浏览器页面的安全摘要与可交互元素。",
+      description: "读取当前聊天网页的安全摘要与可交互元素。",
       inputSchema: schema({}),
     },
     {
       name: "pi.browser.act",
-      description: "在已打开的聊天内置浏览器中点击或输入（受确认门禁与防验证码/密码框守卫约束）。",
+      description: "经确认点击网页或输入，禁止操作验证码或密码框。",
       inputSchema: schema({
         kind: { type: "string", enum: ["click", "type"] },
         ref: { type: "string" },
@@ -124,17 +124,17 @@ export function createChatTools(
     },
     {
       name: "pi.desktop.screen",
-      description: "查看独立助理电脑屏幕状态（受助理电脑开关约束，停机时可经确认按需启动）。",
+      description: "按开关查看独立助理电脑屏幕；停机可经确认启动。",
       inputSchema: schema({}),
     },
     {
       name: "pi.desktop.input",
-      description: "向独立助理电脑发送点击、输入、快捷键或滚动动作（受确认门禁与安全窗口守卫约束）。",
+      description: "经确认向助理电脑发送点击、输入、快捷键或滚动，受安全窗口守卫约束。",
       inputSchema: schema(desktopInputSchema, ["kind"]),
     },
     {
       name: "pi.host.screen",
-      description: "只读返回本机前台窗口摘要、实时截图与视觉坐标（受本机操控开关与隐私窗口守卫约束）。",
+      description: "按操控开关和隐私守卫读取本机前台截图、摘要与视觉坐标。",
       inputSchema: schema({}),
     },
     {
@@ -201,7 +201,7 @@ export function createChatTools(
         try {
           return await spec.execute(resolveSpecialistRoot?.(ctx) ?? ctx.workspaceRoot, args, ctx.abortSignal, tmp, workspaceOptions());
         } catch (error) {
-          if (ctx.abortSignal.aborted) throw error;
+          if (ctx.abortSignal.aborted || (spec.name === "pi.patch" && error instanceof RuntimeError && error.reason === "patch_commit_unconfirmed")) throw error;
           return formatCaughtToolError(error);
         }
       },
@@ -303,10 +303,10 @@ export function createChatTools(
       const tmp = join(writerRoot, "pi-tmp", ctx.execSessionId);
       try {
         const value = await wsSpec.execute(boundRoot, args, ctx.abortSignal, tmp,
-          store.fullAccessState().enabled ? { fullAccess: true, writerRoot } : undefined);
+          name === "pi.patch" || store.fullAccessState().enabled ? workspaceOptions() : undefined);
         return { value };
       } catch (error) {
-        if (ctx.abortSignal.aborted) throw error;
+        if (ctx.abortSignal.aborted || (name === "pi.patch" && error instanceof RuntimeError && error.reason === "patch_commit_unconfirmed")) throw error;
         return { value: formatCaughtToolError(error) };
       }
     }

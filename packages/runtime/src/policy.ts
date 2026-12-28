@@ -18,7 +18,7 @@ const stageTools = new Set(["pi.stage.present"]);
 const executiveManagement = new Set(["pi.org.manage", "pi.routine.manage", "pi.reminder.manage", "pi.app.manage"]);
 export const isExecutiveManagementTool = (name: string): boolean => executiveManagement.has(name);
 const directChatPiTools = new Set([
-  "pi.read", "pi.write", "pi.edit", "pi.grep", "pi.find", "pi.ls", "pi.bash",
+  "pi.read", "pi.write", "pi.edit", "pi.patch", "pi.grep", "pi.find", "pi.ls", "pi.bash",
   ...memoryTools, "pi.attachment.read", "pi.vault.list", ...stageTools,
 ]);
 export const HEAD_SELF_SERVICE_TOOLS = ["pi.team.inspect", "pi.team.resolve_incident", "pi.team.retry_task",

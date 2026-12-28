@@ -1,8 +1,9 @@
 import { collectMissionDeliveryFacts } from "./mission-delivery-facts.ts";
 import { toolDispatcher } from "./tool-dispatch.ts";
 import { CompanyError, type CompanyStore, type Disposition } from "../../packages/company/src/index.ts";
-import type {
-  ApprovalCard, ApprovalId, ArtifactId, ContextBudgetSnapshot, IncidentEscalationTarget, IncidentId, MissionId, ModelPick, RoleCommand, RoleId, Run, RunPhase, TaskId,
+import {
+  isParallelReadOnlyCall, type ApprovalCard, type ApprovalId, type ArtifactId, type ContextBudgetSnapshot, type IncidentEscalationTarget,
+  type IncidentId, type MissionId, type ModelPick, type RoleCommand, type RoleId, type Run, type RunPhase, type TaskId,
 } from "../../packages/contracts/src/index.ts";
 import { assertTool, isExecutiveManagementTool, RuntimeError, validateArguments, type RunContext, type Runtime,
   type ToolDefinition, type ToolReply } from "../../packages/runtime/src/index.ts";
@@ -143,19 +144,21 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
       catch { return [{ ...info, reason: "branch_inspection_failed" }]; }
     });
   }
-  // One action at a time per attempt, including reads. Owner takeover/stop use a separate control lane.
-  // A reentrant or parallel adapter must not interleave a second call with a still-open audit record.
-  let invoking = false;
+  // Owner takeover/stop use a separate control lane. Only approved-as-local reads may overlap here.
+  let activeReads = 0, activeWrite = false;
   async function invoke(ctx: RunContext, name: string, args: Record<string, unknown>): Promise<ToolReply> {
-    if (invoking) throw new CompanyError("busy", "Action in progress");
-    invoking = true;
+    const parallelRead = isParallelReadOnlyCall(name, args);
+    if (activeWrite || (!parallelRead && activeReads > 0)) throw new CompanyError("busy", "Action in progress");
+    if (parallelRead) activeReads++;
+    else activeWrite = true;
     try {
       check(ctx);
       heartbeat?.("tool");
       return await perform(ctx, name, args);
     } finally {
-      invoking = false;
-      if (!ctx.abortSignal.aborted && store.getRun(actor).state === "running") heartbeat?.("thinking");
+      if (parallelRead) activeReads--;
+      else activeWrite = false;
+      if (!activeWrite && activeReads === 0 && !ctx.abortSignal.aborted && store.getRun(actor).state === "running") heartbeat?.("thinking");
     }
   }
   async function perform(ctx: RunContext, name: string, args: Record<string, unknown>): Promise<ToolReply> {
@@ -492,17 +495,17 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
     signal: AbortSignal, generation?: string, options?: Readonly<{ userIntent?: string; onOverlay?: GuardedHostOverlay }>): Promise<ToolReply> {
     signal.throwIfAborted(); active.controller.signal.throwIfAborted();
     checkAttempt(store, run);
-    if (invoking || active.pending.size) throw new CompanyError("busy", "Action in progress");
+    if (activeWrite || activeReads > 0 || active.pending.size) throw new CompanyError("busy", "Action in progress");
     if (disposition || !chatTools || run.target.kind !== "chat" ||
         !store.getMessage(run.target.messageId).clientId.startsWith("voice-mode:") ||
         (name !== "pi.host.screen" && !generation)) throw new CompanyError("denied", "Wrong voice step");
-    invoking = true;
+    activeWrite = true;
     try { return await chatTools.guardedHost(run, signal, name, args, generation, options); }
-    finally { invoking = false; }
+    finally { activeWrite = false; }
   }
 
   function conclude(hasSupplement = false): Disposition {
-    if (invoking || active.pending.size) throw new CompanyError("conflict", "Unconfirmed action");
+    if (activeWrite || activeReads > 0 || active.pending.size) throw new CompanyError("conflict", "Unconfirmed action");
     if (disposition) return disposition;
     if (run.target.kind === "chat") {
       if (store.revisionSource(run.target.messageId)) throw new RuntimeError("revision_not_assigned", "conflict");

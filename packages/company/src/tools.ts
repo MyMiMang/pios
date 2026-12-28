@@ -1,6 +1,7 @@
-import type {
-  ApprovalAction, ApprovalId, ApprovalKind, BrowserSessionView, BrowserState, BrowserTarget,
-  MissionId, RunId, SceneList, ToolAuditEntry, ToolOutcome, ToolPolicy, ToolSwitches, WorkerScene,
+import {
+  isParallelReadOnlyTool, type ApprovalAction, type ApprovalId, type ApprovalKind, type BrowserSessionView,
+  type BrowserState, type BrowserTarget, type MissionId, type RunId, type SceneList, type ToolAuditEntry,
+  type ToolOutcome, type ToolPolicy, type ToolSwitches, type WorkerScene,
 } from "../../contracts/src/index.ts";
 import { controlConflictWarning } from "../../platform/src/index.ts";
 import { currentRun } from "./access.ts";
@@ -45,9 +46,27 @@ function auditRow(r: Row): ToolAuditEntry {
   return { seq: num(r, "seq"), runId: str(r, "run_id"), toolName: str(r, "tool_name"),
     outcome: str(r, "outcome"), approvalId: optional(r, "approval_id"), createdAt: num(r, "created_at") };
 }
-function latest(l: Ledger, runId: RunId) {
-  const row = find(l, "SELECT * FROM tool_audit_log WHERE run_id=? ORDER BY seq DESC LIMIT 1", runId);
-  return row ? auditRow(row) : null;
+function openAuditState(l: Ledger, runId: RunId) {
+  const openReads = new Map<string, number>();
+  let openExclusive: ToolAuditEntry | null = null, last: ToolAuditEntry | null = null, totalOpenReads = 0;
+  for (const row of all(l, "SELECT * FROM tool_audit_log WHERE run_id=? ORDER BY seq", runId)) {
+    const entry = last = auditRow(row);
+    const { toolName, approvalId, outcome } = entry;
+    const read = !approvalId && isParallelReadOnlyTool(toolName);
+    if (outcome === "waiting" || outcome === "unknown" || (outcome === "started" && !read)) openExclusive = entry;
+    else if (outcome === "started") {
+      openReads.set(toolName, (openReads.get(toolName) ?? 0) + 1);
+      totalOpenReads++;
+    } else if (openExclusive?.toolName === toolName && openExclusive.approvalId === approvalId &&
+      openExclusive.outcome === (outcome === "denied" ? "waiting" : "started")) openExclusive = null;
+    else if (read && outcome !== "denied") {
+      const count = openReads.get(toolName) ?? 0;
+      if (count > 1) openReads.set(toolName, count - 1);
+      else openReads.delete(toolName);
+      if (count) totalOpenReads--;
+    }
+  }
+  return { openExclusive, openReads, totalOpenReads, last };
 }
 function audit(l: Ledger, runId: RunId, name: string, approval: ApprovalId | null, outcome: ToolOutcome) {
   const record = run(l, runId);
@@ -75,9 +94,8 @@ function liveTool(l: Ledger, runId: RunId, name: string, rev: number) {
   if (name.startsWith("browser.")) denyUnless(policy.builtinBrowser);
   return actor;
 }
-function idleLane(prior: ToolAuditEntry | null) {
-  requireThat(prior?.outcome !== "started" && prior?.outcome !== "waiting" && prior?.outcome !== "unknown",
-    "Previous tool call is still unresolved");
+function idleLane(state: ReturnType<typeof openAuditState>, parallelRead = false) {
+  requireThat(!state.openExclusive && (parallelRead || state.totalOpenReads === 0), "Previous tool call is still unresolved");
 }
 function confirmPolicy(rules: readonly string[], name: string, detail: Permission) {
   if (name.startsWith("workspace.") || ["desktop.start", "desktop.stop", "desktop.attach", "desktop.detach"].includes(name))
@@ -96,7 +114,7 @@ export function askTool(l: Ledger, runId: RunId, name: string, rev: number, deta
     input(options.forceConfirm === undefined || typeof options.forceConfirm === "boolean");
   }
   const actor = liveTool(l, runId, name, rev);
-  idleLane(latest(l, runId));
+  idleLane(openAuditState(l, runId));
   confirmPolicy(actor.root!.hardConstraints, name, details);
   const sandboxEgress = name === "sandbox.exec" && details.action.parameters.egress !== "offline";
   const allowAuto = !sandboxEgress && !options?.forceConfirm;
@@ -108,14 +126,15 @@ export function askTool(l: Ledger, runId: RunId, name: string, rev: number, deta
 /** Authorization and the durable start record commit together, before the first OS call. */
 export function beginTool(l: Ledger, runId: RunId, name: string, rev: number, ticket: (Permission & { id: ApprovalId }) | null) {
   const actor = liveTool(l, runId, name, rev);
-  const prior = latest(l, runId);
+  const state = openAuditState(l, runId), prior = state.openExclusive;
   requireThat(prior?.outcome !== "started", "Action already in flight");
   if (ticket) {
-    requireThat(prior?.outcome === "waiting" && prior.toolName === name && prior.approvalId === ticket.id, "Wrong action");
+    requireThat(state.totalOpenReads === 0 && prior?.outcome === "waiting" && prior.toolName === name &&
+      prior.approvalId === ticket.id, "Wrong action");
     confirmPolicy(actor.root!.hardConstraints, name, ticket);
     consumeApproval(l, ticket.id, runId, ticket.kind, ticket.action);
   } else {
-    idleLane(prior);
+    idleLane(state, isParallelReadOnlyTool(name));
     denyUnless(!["host.input", "desktop.input", "desktop.start", "desktop.stop", "desktop.attach", "desktop.detach",
       "workspace.write", "browser.open", "browser.type", "browser.click", "pi.memory_remember", "pi.memory_forget"].includes(name));
   }
@@ -123,9 +142,11 @@ export function beginTool(l: Ledger, runId: RunId, name: string, rev: number, ti
 }
 export function endTool(l: Ledger, runId: RunId, name: string, approval: ApprovalId | null,
   outcome: Exclude<ToolOutcome, "waiting" | "started">) {
-  const prior = latest(l, runId);
+  const state = openAuditState(l, runId), prior = state.openExclusive;
   if (outcome === "succeeded") currentRun(l, runId);
-  if (outcome === "denied" && !approval) idleLane(prior);
+  if (outcome === "denied" && !approval) idleLane(state);
+  else if (!approval && isParallelReadOnlyTool(name) && (outcome === "succeeded" || outcome === "failed"))
+    requireThat(!prior && (state.openReads.get(name) ?? 0) > 0, "Not the live action");
   else
     requireThat(prior?.toolName === name && prior.approvalId === approval &&
       (outcome === "denied" ? prior.outcome === "waiting" : prior.outcome === "started"), "Not the live action");
@@ -136,9 +157,11 @@ export function endTool(l: Ledger, runId: RunId, name: string, approval: Approva
 
 /** On loss of the host, a durable start without a terminal result is not proof of failure. */
 export function settleInterruptedTool(l: Ledger, runId: RunId) {
-  const last = latest(l, runId);
-  if (!last) return null;
-  const { outcome, approvalId, toolName } = last;
+  const { openExclusive, openReads } = openAuditState(l, runId);
+  for (const [name, count] of openReads)
+    for (let i = 0; i < count; i++) audit(l, runId, name, null, "failed");
+  if (!openExclusive) return null;
+  const { outcome, approvalId, toolName } = openExclusive;
   if (outcome === "waiting") audit(l, runId, toolName, approvalId, "denied");
   if (outcome === "started") audit(l, runId, toolName, approvalId, approvalId ? "unknown" : "failed");
   return (outcome === "unknown" || outcome === "started") && approvalId ? toolName + ":" + approvalId : null;
@@ -195,11 +218,12 @@ export function scenes(l: Ledger): SceneList {
     const r = runRow(row);
     requireThat(r.target.kind === "task" && r.missionId && r.missionEpoch !== null, "Invalid scene");
     const browser = browserView(l, r.id);
-    const recent = latest(l, r.id);
-    const step = r.state !== "running" ? r.state : recent?.outcome === "started" ? recent.toolName : "model";
+    const { last, openExclusive, openReads } = openAuditState(l, r.id);
+    const step = r.state !== "running" ? r.state : openExclusive?.outcome === "started" ? openExclusive.toolName
+      : openReads.keys().next().value ?? "model";
     return { runId: r.id, missionId: r.missionId, missionEpoch: r.missionEpoch, taskId: r.target.taskId,
       roleId: r.roleId, roleTitle: version(l, r.roleVersionId).title, model: r.modelSnapshot, state: r.state,
-      step, lastTool: recent, browser, awaitingTakeover: browser?.state === "takeover_requested", screenshotIndex: null };
+      step, lastTool: last, browser, awaitingTakeover: browser?.state === "takeover_requested", screenshotIndex: null };
   });
   return { cursor: watermark(l), policy: toolsPolicy(l), scenes };
 }

@@ -61,6 +61,19 @@ function clampText(raw: string, maxLen: number): string {
 
 type TraceArgs = Readonly<Record<string, unknown>>;
 
+export function patchPathSummary(args: TraceArgs) {
+  const paths = new Set<string>();
+  if (Array.isArray(args.operations)) for (const raw of args.operations.slice(0, 20) as unknown[]) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+    const op = raw as TraceArgs;
+    for (const path of [op.path, ...(op.action === "rename" ? [op.toPath] : [])]) {
+      if (typeof path === "string" && path.trim()) paths.add(path.trim());
+    }
+  }
+  const labels = [...paths].slice(0, 3).map(path => /[\p{Cc}\p{Cf}]/u.test(path) ? "[路径已隐藏]" : clampText(path, 44));
+  return { paths: labels.join("、"), fileCount: paths.size };
+}
+
 function traceValue(value: unknown, depth = 0): unknown {
   if (typeof value === "string") return clampText(value, OUTPUT_PREVIEW_LIMIT);
   if (typeof value === "number" || typeof value === "boolean" || value === null) return value;
@@ -99,6 +112,10 @@ function privateArgKeys(tool: string | undefined, args: TraceArgs): readonly str
 
 export function summarizeToolArgs(args: TraceArgs, tool?: string): string {
   if (!args || typeof args !== "object") return "";
+  if (tool === "pi.patch") {
+    const { paths, fileCount } = patchPathSummary(args);
+    return `${paths ? `${paths} · ` : ""}共 ${fileCount} 个文件`;
+  }
   if (tool && isExecutiveManagementTool(tool)) return typeof args.action === "string" && /^[a-z]{2,14}(?:_[a-z]{2,14}){0,3}$/.test(args.action)
     ? `action: ${args.action}` : "管理操作";
   const safeKeys = privateArgKeys(tool, args);
@@ -131,6 +148,8 @@ function privatePreview(tool: string | undefined, args: TraceArgs | undefined, v
     }
     case "pi.write": return "已写入文件";
     case "pi.edit": return "已更新文件";
+    case "pi.patch": return typeof obj?.applied === "number" && Number.isSafeInteger(obj.applied)
+      ? `已批量应用补丁（${obj.applied} 个文件）` : "已批量应用补丁";
     case "pi.memory_recall": case "pi.memory_reflect": return "已查询记忆（轨迹中已隐藏正文）";
     case "pi.memory_forget": return obj?.mode === "revoked" ? "已永久撤销记忆" : "已停用记忆，可恢复";
     default: return tool?.startsWith("pi.vault.") ? "已获取密码箱条目摘要（敏感信息已隐藏）" : undefined;
@@ -196,7 +215,8 @@ export async function traceToolInvoke(
       tool,
       argsSummary,
       status: "error",
-      outputPreview: isExecutiveManagementTool(tool) ? "管理操作未完成" : clampText(msg || "工具调用异常", ERROR_PREVIEW_LIMIT),
+      outputPreview: isExecutiveManagementTool(tool) ? "管理操作未完成" : tool === "pi.patch" ? "补丁未确认完成" :
+        clampText(msg || "工具调用异常", ERROR_PREVIEW_LIMIT),
       durationMs: Math.max(0, Date.now() - startedAt),
       ...scope,
     });

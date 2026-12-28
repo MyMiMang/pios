@@ -11,6 +11,7 @@ export const CODE_REPO_TOOL_IDS: readonly string[] = [
   "pi.grep",
   "pi.read",
   "pi.edit",
+  "pi.patch",
   "pi.write",
   "pi.bash",
 ];

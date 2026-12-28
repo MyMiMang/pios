@@ -40,7 +40,7 @@ export const ORG_MANAGE_DEFINITION: ToolDefinition = {
 // Keep in sync with the console's DEFAULT_FULL_ROLE_TOOL_CAPS; do not load frontend code in the host.
 const DEFAULT_TOOL_CAPS = Object.freeze([
   "workspace.list", "workspace.read", "workspace.diff", "workspace.write", "artifact.read",
-  "pi.ls", "pi.find", "pi.grep", "pi.read", "pi.edit", "pi.write", "text.count",
+  "pi.ls", "pi.find", "pi.grep", "pi.read", "pi.edit", "pi.write", "pi.patch", "text.count",
   "browser.open", "browser.snapshot", "browser.click", "browser.type", "pi.bash", "sandbox.exec",
   "desktop.attach", "desktop.detach", "desktop.screen", "desktop.input", "host.screen", "host.input",
   "pi.host.app", "pi.vault.list", "pi.mail.list", "pi.mail.read", "pi.mail.send",

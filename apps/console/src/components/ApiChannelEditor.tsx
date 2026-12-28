@@ -1,6 +1,8 @@
 import { isImeEvent } from "../utils/ime.ts";
 import { useMemo, useState } from "react";
-import type { ApiChannelKind, ChannelDefinition, DiscoveredModel, DiscoveryResult, RuntimeView } from "@pios/contracts";
+import type {
+  ApiChannelKind, ChannelDefinition, DiscoveredModel, DiscoveryResult, PromptCacheKeyMode, RuntimeView,
+} from "@pios/contracts";
 import { ChannelTitleField } from "./ChannelTitleField.tsx";
 import { channelName, channelSupportsFast, channelTitleProblem, detectHostPlatform } from "../api/catalog.ts";
 import {
@@ -9,11 +11,14 @@ import {
 } from "../api/channel-edit.ts";
 import {
   API_PROTOCOL_OPTIONS, apiConfigurableThinkingLevels, buildFastOverridesMap, buildModelsFromSelection,
+  channelSupportsPromptCacheKey,
 } from "../api/model-presets.ts";
 import type { ModelWorkbenchActions } from "../state/useModelWorkbenchActions.ts";
 import { ApiModelCapabilitiesPanel } from "./ApiModelCapabilitiesPanel.tsx";
 import { DiscoveredModelsPicker } from "./DiscoveredModelsPicker.tsx";
-import { EditAccountRows, EndpointChangeConfirm } from "./ApiChannelEditParts.tsx";
+import {
+  ApiProtocolSelector, EditAccountRows, EndpointChangeConfirm, PromptCacheKeyField,
+} from "./ApiChannelEditParts.tsx";
 
 interface ApiChannelEditorProps {
   readonly channel: ChannelDefinition;
@@ -31,6 +36,7 @@ type Banner = { readonly ok: boolean; readonly text: string } | null;
  */
 export function ApiChannelEditor({ channel, runtimeView, actions, onClose }: ApiChannelEditorProps) {
   const [kind, setKind] = useState<ApiChannelKind>(channel.kind as ApiChannelKind);
+  const [promptCacheKeyMode, setPromptCacheKeyMode] = useState<PromptCacheKeyMode>(channel.promptCacheKeyMode ?? "auto");
   const [rawEndpoint, setRawEndpoint] = useState(channel.endpoint ?? "");
   const [draftEdits, setDraftEdits] = useState<readonly EditAccountDraft[]>([]);
   const [selectedIds, setSelectedIds] = useState<readonly string[]>(() => channel.models.map(m => m.id));
@@ -120,6 +126,7 @@ export function ApiChannelEditor({ channel, runtimeView, actions, onClose }: Api
       return pruned;
     });
     if (!channelSupportsFast(next)) setFastOverrides({});
+    if (!channelSupportsPromptCacheKey(next)) setPromptCacheKeyMode("auto");
     setBanner(null);
     setFormError(null);
   };
@@ -241,6 +248,7 @@ export function ApiChannelEditor({ channel, runtimeView, actions, onClose }: Api
         endpoint,
         models,
         fastOverrides: nextFastOverrides,
+        promptCacheKeyMode,
         drafts,
         sendConfirm: info.needsConfirm && confirmed,
       }));
@@ -259,25 +267,21 @@ export function ApiChannelEditor({ channel, runtimeView, actions, onClose }: Api
       </div>
       <ChannelTitleField value={title} disabled={working} onChange={setTitle} />
 
-      <div className="field-label">
-        <span>接口协议类型</span>
-        <div className="seg-group" role="group" aria-label="接口协议类型" style={{ flexWrap: "wrap" }}>
-          {API_PROTOCOL_OPTIONS.map(opt => (
-            <button
-              key={opt.kind}
-              type="button"
-              className="seg-btn"
-              data-edit-protocol={opt.kind}
-              aria-pressed={kind === opt.kind}
-              disabled={working}
-              onClick={() => changeKind(opt.kind)}
-            >
-              {opt.label}
-            </button>
-          ))}
-        </div>
-        <span className="field-help">换协议后，系统会按「{protocolLabel}」重新核对模型能力，并重新规范化地址。</span>
-      </div>
+      <ApiProtocolSelector
+        value={kind}
+        options={API_PROTOCOL_OPTIONS}
+        disabled={working}
+        editMode
+        extraHelp={`换协议后，系统会按「${protocolLabel}」重新核对模型能力，并重新规范化地址。`}
+        onChange={changeKind}
+      />
+
+      <PromptCacheKeyField
+        kind={kind}
+        value={promptCacheKeyMode}
+        disabled={working}
+        onChange={setPromptCacheKeyMode}
+      />
 
       <label className="field-label">
         <span>服务地址（基础地址或完整接口地址均可）</span>

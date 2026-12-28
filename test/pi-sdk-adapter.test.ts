@@ -23,11 +23,12 @@ function writeSkill(root: string, dirName: string, content: string) {
   writeFileSync(join(dir, "SKILL.md"), content);
 }
 
-test("Pi SDK 适配器版本固定 1.10.0；直连会话支持流式吐字、多工具串行执行、终态即停且不暴露原生工具", async t => {
+test("Pi SDK 适配器版本固定 1.10.0；直连会话支持流式吐字、纯读并发与混合串行、终态即停且不暴露原生工具", async t => {
   assert.equal(PI_SDK_VERSION, "1.10.0");
   const received: Record<string, unknown>[] = [];
   let mode: "qa" | "multi" | "terminal" | "forbidden" = "qa";
   let turnIndex = 0;
+  let secondTool = "skill.read";
 
   const mock = await server(t, (body, res) => {
     received.push(body);
@@ -44,12 +45,12 @@ test("Pi SDK 适配器版本固定 1.10.0；直连会话支持流式吐字、多
         res.writeHead(200, { "Content-Type": "text/event-stream" });
         event(res, { model: "echo", choices: [{ delta: { tool_calls: [
           { index: 0, id: "c1", function: { name: "department__view", arguments: "{}" } },
-          { index: 1, id: "c2", function: { name: "skill__read", arguments: "{\"name\":\"alpha\"}" } },
+          { index: 1, id: "c2", function: { name: secondTool.replaceAll(".", "__"), arguments: secondTool === "skill.read" ? '{"name":"alpha"}' : '{"path":"note.txt","content":"ok"}' } },
         ] }, finish_reason: "tool_calls" }] });
         res.end("data: [DONE]\n\n");
         return;
       }
-      chatReply(res, "两步工具已串行汇总");
+      chatReply(res, "两步工具已按序汇总");
       return;
     }
     if (mode === "terminal") {
@@ -98,39 +99,43 @@ test("Pi SDK 适配器版本固定 1.10.0；直连会话支持流式吐字、多
   assert.deepEqual(deltas, ["你好，", "派司已就绪。"]);
   assert.equal(qaOut.receipt.calls, 1);
 
-  // 2) Multi-tool batch executes strictly sequentially; no Pi built-in tools leaked.
-  mode = "multi"; turnIndex = 0; received.length = 0;
-  let inFlight = 0, maxInFlight = 0;
-  const order: string[] = [];
-  const multiOut = await runSession(["department.view", "skill.read"]).execute({
-    system: "系统", prompt: "顺序调用两个工具",
-    tools: [
-      { name: "department.view", description: "view", inputSchema: { type: "object" } },
-      { name: "skill.read", description: "read", inputSchema: { type: "object" } },
-    ],
-    async invoke(_ctx, name) {
-      inFlight++;
-      maxInFlight = Math.max(maxInFlight, inFlight);
-      order.push(name);
-      await delay(25);
-      inFlight--;
-      return { value: { tool: name, ok: true } };
-    },
-    onDelta() {},
-  });
-  assert.equal(multiOut.text, "两步工具已串行汇总");
-  assert.equal(multiOut.receipt.calls, 2);
-  assert.equal(maxInFlight, 1);
-  assert.deepEqual(order, ["department.view", "skill.read"]);
-  const advertisedNames = array(received[0]?.tools).map(item => String(obj(obj(item).function).name));
-  assert.deepEqual(advertisedNames.sort(), ["department__view", "skill__read"]);
-  for (const builtin of ["read", "bash", "edit", "write", "grep", "find", "ls"]) {
-    assert(!advertisedNames.includes(builtin), "Pi built-in tool leaked: " + builtin);
+  // 2) Pure reads overlap; a write serializes the entire batch. Both preserve provider order.
+  mode = "multi";
+  async function checkBatch(second: "skill.read" | "pi.write") {
+    secondTool = second; turnIndex = 0; received.length = 0;
+    let inFlight = 0, maxInFlight = 0;
+    const order: string[] = [], finished: string[] = [];
+    const names = ["department.view", second];
+    const multiOut = await runSession(names).execute({
+      system: "系统", prompt: "调用两个工具",
+      tools: names.map(name => ({ name, description: name, inputSchema: { type: "object" } })),
+      async invoke(_ctx, name) {
+        maxInFlight = Math.max(maxInFlight, ++inFlight);
+        order.push(name);
+        await delay(name === second ? 1 : 40);
+        finished.push(name);
+        inFlight--;
+        return { value: { tool: name, ok: true } };
+      },
+      onDelta() {},
+    });
+    assert.equal(multiOut.text, "两步工具已按序汇总");
+    assert.equal(multiOut.receipt.calls, 2);
+    assert.deepEqual(order, names);
+    if (second === "skill.read") {
+      assert(maxInFlight >= 2);
+      assert.deepEqual(finished, [second, "department.view"]);
+    } else {
+      assert.equal(maxInFlight, 1);
+      assert.deepEqual(finished, names);
+    }
+    const advertised = array(received[0]?.tools).map(item => String(obj(obj(item).function).name));
+    assert.deepEqual(advertised.sort(), names.map(name => name.replaceAll(".", "__")).sort());
+    const replies = array(received[1]?.messages).map(obj).filter(m => m.role === "tool");
+    assert.deepEqual(replies.map(m => m.tool_call_id), ["c1", "c2"]);
   }
-  const secondMsgs = array(received[1]?.messages).map(obj).filter(m => m.role === "tool");
-  assert.equal(secondMsgs.length, 2);
-  assert.equal(secondMsgs[0]?.tool_call_id, "c1");
-  assert.equal(secondMsgs[1]?.tool_call_id, "c2");
+  await checkBatch("skill.read");
+  await checkBatch("pi.write");
 
   // 3) Terminal tool immediately stops remaining calls and prevents extra model turns.
   mode = "terminal"; turnIndex = 0;

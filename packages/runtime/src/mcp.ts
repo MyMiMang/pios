@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { PRODUCT_MANIFEST as product, validPort } from "../../contracts/src/index.ts";
+import { isParallelReadOnlyCall, PRODUCT_MANIFEST as product, validPort } from "../../contracts/src/index.ts";
 import { ensure, object, parse, text, type Obj } from "./guard.ts";
 import type { AdapterIO, ToolReply } from "./protocol.ts";
 
@@ -25,19 +25,35 @@ function safeToolError(error: unknown) {
   return raw.slice(0, 240);
 }
 
+/** FIFO barriers: later reads can join one another, but cannot pass an enqueued exclusive call. */
+export function createToolLane() {
+  let writer = Promise.resolve();
+  const readers = new Set<Promise<void>>();
+  return function enqueueTool<T>(name: string, args: unknown, work: () => Promise<T>): Promise<T> {
+    const read = isParallelReadOnlyCall(name, args);
+    const gate = read ? writer : Promise.all([writer, ...readers]);
+    const next = gate.then(work);
+    const settled = next.then(() => {}, () => {});
+    if (read) {
+      readers.add(settled);
+      void settled.then(() => readers.delete(settled));
+    } else {
+      writer = settled;
+      readers.clear();
+    }
+    return next;
+  };
+}
+
 /** A short-lived Streamable HTTP MCP endpoint. A fresh capability, port and whitelisted schema for each attempt. */
-export async function withBridge(io: AdapterIO, execute: (access: McpAccess | null, activate: () => void) => Promise<void>) {
+export async function withBridge(io: AdapterIO & { readonly parallelReadCalls?: true },
+  execute: (access: McpAccess | null, activate: () => void) => Promise<void>) {
   if (!io.tools.length) return execute(null, () => {});
   const authorization = "Bearer " + randomBytes(32).toString("hex");
   const expected = Buffer.from(authorization);
   const pending = new Set<Promise<void>>();
   let port = 0, open = false, closing = false;
-  let toolQueue: Promise<void> = Promise.resolve();
-  function enqueueTool<T>(work: () => Promise<T>): Promise<T> {
-    const next = toolQueue.then(work, work);
-    toolQueue = next.then(() => {}, () => {});
-    return next;
-  }
+  const enqueueTool = createToolLane();
   async function handle(req: IncomingMessage, res: ServerResponse) {
     const actual = Buffer.from(req.headers.authorization ?? "");
     if (req.url !== "/mcp" || req.socket.remoteAddress !== product.host ||
@@ -75,7 +91,9 @@ export async function withBridge(io: AdapterIO, execute: (access: McpAccess | nu
         const toolName = text(p.name);
         const toolArgs = p.arguments ?? {};
         const callId = "mcp:" + typeof id + ":" + String(id);
-        const outcome = await enqueueTool(async (): Promise<{ ok: true; reply: ToolReply } | { ok: false; text: string }> => {
+        // Older hosts did not support overlapping calls; only a read-aware host can open the shared lane.
+        const outcome = await enqueueTool(io.parallelReadCalls ? toolName : "", toolArgs, async (): Promise<
+          { ok: true; reply: ToolReply } | { ok: false; text: string }> => {
           ensure(open, "inactive_bridge");
           io.assertLive();
           if (typeof io.terminal === "function" && io.terminal()) {

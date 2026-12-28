@@ -205,10 +205,29 @@ export const CLI_TOOL_LIST: readonly CliToolMeta[] = [
 export const API_PROTOCOL_OPTIONS: readonly { readonly kind: ApiChannelKind; readonly label: string }[] = [
   { kind: "openai-compatible", label: "OpenAI 兼容" },
   { kind: "openai", label: "OpenAI 标准" },
-  { kind: "openai-responses", label: "Responses" },
+  { kind: "openai-responses", label: "Responses（新版）" },
   { kind: "anthropic", label: "Anthropic" },
   { kind: "gemini", label: "Gemini" },
 ];
+
+export function channelSupportsPromptCacheKey(kind: ChannelKind): boolean {
+  return kind === "openai" || kind === "openai-compatible" || kind === "openai-responses";
+}
+
+export function apiProtocolHelpText(kind: ApiChannelKind): string {
+  switch (kind) {
+    case "openai-responses":
+      return "原生支持会话前缀缓存粘性键、加密思考态与多工具调用，推荐用于 OpenAI 官方及支持 Responses 的新版中转站。";
+    case "openai-compatible":
+      return "通用兼容接口；GPT / o 系列中转站默认自动开启前缀缓存粘性键，并自动避开 DeepSeek、国内接口与本机服务。";
+    case "openai":
+      return "OpenAI 标准接口，默认自动启用前缀缓存粘性键，适合标准 Chat Completions 服务。";
+    case "anthropic":
+      return "Anthropic 官方 Messages 协议，原生支持提示词缓存与扩展思考，适合 Claude 系列模型。";
+    case "gemini":
+      return "Google Gemini 官方流式接口，系统会自动补齐模型路径，支持多模态与思考档位。";
+  }
+}
 
 export function suggestUniqueChannelId(base: string, existingIds: readonly string[]): string {
   const taken = new Set(existingIds);

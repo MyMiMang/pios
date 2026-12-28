@@ -4,6 +4,7 @@ const TOOL_LABELS: Readonly<Record<string, string>> = {
   "pi.read": "读取文件",
   "pi.write": "写入文件",
   "pi.edit": "修改文件",
+  "pi.patch": "批量修改文件",
   "pi.grep": "检索内容",
   "pi.find": "查找文件",
   "pi.ls": "查看目录",

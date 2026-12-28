@@ -227,15 +227,16 @@ test("1. formatRunFailureText & buildRunDiagnosticSummary distinguish chat vs ta
   assert.doesNotMatch(brainTurns[0]!.errorText ?? "", /直属上级/);
 });
 
-test("2. DEFAULT_FULL_ROLE_TOOL_CAPS equips all 29 valid tools and parseTeamPlanBlock passes workspaceDir + fromPlan", () => {
-  assert.equal(BUILTIN_ROLE_TOOLS.length, 29);
-  assert.equal(DEFAULT_FULL_ROLE_TOOL_CAPS.length, 29);
+test("2. DEFAULT_FULL_ROLE_TOOL_CAPS equips all 30 valid tools and parseTeamPlanBlock passes workspaceDir + fromPlan", () => {
+  assert.equal(BUILTIN_ROLE_TOOLS.length, 30);
+  assert.equal(DEFAULT_FULL_ROLE_TOOL_CAPS.length, 30);
   assert.ok(!DEFAULT_FULL_ROLE_TOOL_CAPS.includes("desktop.start"), "stale desktop.start must be removed");
   assert.ok(DEFAULT_FULL_ROLE_TOOL_CAPS.includes("desktop.attach"));
   assert.ok(DEFAULT_FULL_ROLE_TOOL_CAPS.includes("desktop.detach"));
   assert.ok(DEFAULT_FULL_ROLE_TOOL_CAPS.includes("artifact.read"));
+  assert.ok(DEFAULT_FULL_ROLE_TOOL_CAPS.includes("pi.patch"));
 
-  // Every template & empty member draft gets full 29 tools
+  // Every template & empty member draft gets full 30 tools
   for (const tpl of TEAM_TEMPLATES) {
     assert.deepEqual(tpl.headToolCaps, DEFAULT_FULL_ROLE_TOOL_CAPS);
     for (const m of tpl.members) {
@@ -264,7 +265,7 @@ test("2. DEFAULT_FULL_ROLE_TOOL_CAPS equips all 29 valid tools and parseTeamPlan
   assert.equal(draft.workspaceDir, "/Users/boss/projects/acme-web");
   assert.equal(draft.fromPlan, true);
   assert.deepEqual(draft.headToolCaps, DEFAULT_FULL_ROLE_TOOL_CAPS);
-  assert.ok(draft.members.every(m => m.toolCaps.length === 29 && !m.toolCaps.includes("desktop.start")));
+  assert.ok(draft.members.every(m => m.toolCaps.length === 30 && m.toolCaps.includes("pi.patch") && !m.toolCaps.includes("desktop.start")));
 
   const cardHtml = harness.renderPlanCard(parsed, CHANNEL_CATALOG, FALLBACK_MODEL);
   assert.match(cardHtml, /data-team-plan-workspace="true"/);
@@ -315,7 +316,7 @@ test("3. Simplified TeamProvisioningForm & RoleProfileFormFields keep advanced/t
   assert.match(roleFieldsHtml, /data-role-model-picker="true"/);
   assert.match(roleFieldsHtml, /<details class="role-caps-fold" data-role-caps-fold="true">/);
   assert.doesNotMatch(roleFieldsHtml, /<details[^>]*data-role-caps-fold="true"[^>]*open/);
-  assert.match(roleFieldsHtml, /已配齐 29 项/);
+  assert.match(roleFieldsHtml, /已配齐 30 项/);
   assert.doesNotMatch(roleFieldsHtml, /<select\b|dangerouslySetInnerHTML/);
 
   // Hire dialog renders cleanly without <select>
@@ -358,7 +359,7 @@ test("3. Simplified TeamProvisioningForm & RoleProfileFormFields keep advanced/t
   });
   const hireHtml = harness.renderHireDialog({ data: proj, channels: CHANNEL_CATALOG, departmentId: deptId });
   assert.match(hireHtml, /data-role-caps-fold="true"/);
-  assert.match(hireHtml, /已配齐 29 项/);
+  assert.match(hireHtml, /已配齐 30 项/);
   assert.doesNotMatch(hireHtml, /<details[^>]*data-role-caps-fold="true"[^>]*open/);
   assert.doesNotMatch(hireHtml, /<select\b|dangerouslySetInnerHTML/);
 });

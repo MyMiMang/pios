@@ -40,12 +40,14 @@ export type ModelDefinition = Readonly<{
   /** Only catalog-confirmed Antigravity family members. No suffix parsing. */
   family?: Readonly<{ base: string | null; variants: Readonly<Record<string, string>> }>;
 }>;
+export type PromptCacheKeyMode = "auto" | "enabled" | "disabled";
 export type ChannelDefinition = Readonly<{
   id: string; title?: string; kind: ChannelKind; models: readonly ModelDefinition[];
   /** Complete POST resource. For Gemini use the literal {model} in the path. */
   endpoint?: string;
   /** User-declared per-model fast/priority support overrides (only valid on fast-capable channel kinds). */
   readonly fastOverrides?: Readonly<Record<string, boolean>>;
+  readonly promptCacheKeyMode?: PromptCacheKeyMode;
 }>;
 export type AccountProfile = Readonly<{
   channel: string; id: string; auth: "google_official" | "managed" | "api_key" | "anonymous";

@@ -7,7 +7,8 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { InMemoryCredentialStore, type ImageContent } from "@earendil-works/pi-ai";
 import { RuntimeError, runtimeToolFeedback, type DirectDialogCache, type ModelContext, type Perform } from "../../runtime/src/index.ts";
-import { resolveContextBudget } from "../../contracts/src/index.ts";
+import { isParallelReadOnlyTool, resolveContextBudget } from "../../contracts/src/index.ts";
+import { createToolLane } from "../../runtime/src/mcp.ts";
 import { emptyAssistant, exhaustCompaction, trackCompaction } from "./compaction-bridge.ts";
 import type { SessionFileTarget } from "./session-store.ts";
 import { createBridgeState, createPiStreamSimple, deferAcceptedDialog } from "./stream-bridge.ts";
@@ -140,13 +141,14 @@ export function createPiDirectPerform(options: PiDirectPerformOptions = {}): Per
     if (!model) throw new RuntimeError("model_unavailable", "unavailable");
 
     let activeSession: AgentSession | undefined;
+    const enqueueTool = createToolLane();
     const customTools: ToolDefinition[] = io.tools.map(tool => ({
       name: tool.name,
       label: tool.name,
       description: tool.description,
       parameters: passthroughParams,
-      executionMode: "sequential",
-      async execute(toolCallId, params) {
+      executionMode: isParallelReadOnlyTool(tool.name) ? "parallel" : "sequential",
+      execute(toolCallId, params) { return enqueueTool(tool.name, params, async () => {
         if (state.terminated || state.fatalError !== undefined) {
           return { content: [{ type: "text", text: "" }], details: undefined, terminate: true };
         }
@@ -178,7 +180,7 @@ export function createPiDirectPerform(options: PiDirectPerformOptions = {}): Per
           void activeSession?.abort();
           return { content: [{ type: "text", text: "" }], details: undefined, isError: true, terminate: true };
         }
-      },
+      }); },
     }));
 
     const skills = ctx.oneShot ? [] : (options.getSkills?.() ?? []);

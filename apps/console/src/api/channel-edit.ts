@@ -1,9 +1,9 @@
 import type {
   AccountProfile, ApiChannelKind, ApiDiscoveryInput, ChannelDefinition, ModelDefinition,
-  RuntimeView,
+  PromptCacheKeyMode, RuntimeView,
 } from "@pios/contracts";
 import { channelSupportsFast } from "./catalog.ts";
-import { normalizeEndpointPreview } from "./model-presets.ts";
+import { channelSupportsPromptCacheKey, normalizeEndpointPreview } from "./model-presets.ts";
 import type { ChannelUpdateChange } from "./types.ts";
 
 /** Pure rules for editing an existing API channel in place (M11a `channel.update`). */
@@ -136,6 +136,7 @@ export function buildUpdateChange(params: {
   readonly endpoint: string;
   readonly models: readonly ModelDefinition[];
   readonly fastOverrides?: Readonly<Record<string, boolean>> | undefined;
+  readonly promptCacheKeyMode?: PromptCacheKeyMode | undefined;
   readonly drafts: readonly EditAccountDraft[];
   readonly sendConfirm: boolean;
 }): ChannelUpdateChange {
@@ -144,6 +145,10 @@ export function buildUpdateChange(params: {
     && params.fastOverrides
     && Object.keys(params.fastOverrides).length > 0
     ? params.fastOverrides
+    : undefined;
+  const effectivePromptCacheKeyMode = channelSupportsPromptCacheKey(params.kind)
+    && (params.promptCacheKeyMode === "enabled" || params.promptCacheKeyMode === "disabled")
+    ? params.promptCacheKeyMode
     : undefined;
   return {
     kind: "channel.update",
@@ -156,6 +161,7 @@ export function buildUpdateChange(params: {
       endpoint: params.endpoint,
       models: params.models === params.original.models ? params.models : sanitizeModelsForKind(params.models, params.kind),
       ...(effectiveFastOverrides ? { fastOverrides: effectiveFastOverrides } : {}),
+      ...(effectivePromptCacheKeyMode ? { promptCacheKeyMode: effectivePromptCacheKeyMode } : {}),
     },
     ...(params.sendConfirm ? { confirmEndpointChange: true } : {}),
     ...(updates.length > 0 ? { accountUpdates: updates } : {}),

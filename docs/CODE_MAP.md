@@ -2,8 +2,8 @@
 
 | 校验字段 | 值 |
 | --- | --- |
-| `lastVerifiedCommit` | `b0b18c8` + 2026-12-28 语音打电话体验重构（默认连续通话与播报打断闭环、前台直通总控大脑与质疑机制、多进程 Chrome 激活与口语/多行 JSON 容错） |
-| `lastVerifiedDate` | `2026-12-28` |
+| `lastVerifiedCommit` | `c8cad3a` + 2026-12-29 PiOS Harness 架构优化第一期（只读工具真并行与写串行 RW 门禁、`pi.patch` 多文件原子结构化补丁、系统提示与工具目录瘦身、自定义中转站 `promptCacheKeyMode` 与 Responses 协议体验） |
+| `lastVerifiedDate` | `2026-12-29` |
 | 维护责任人 | PiOS 架构总管／对应波次组长；专员按图定位并报告失效 |
 
 ## 1. 先读、派单与维护
@@ -51,7 +51,8 @@
 | 右侧工作台、现场、历史与操控 | `apps/console/src/components/OrcaInspector.tsx`、`apps/console/src/components/StageSceneTab.tsx` | `apps/console/src/components/OrcaStageBar.tsx`、`apps/console/src/components/ClosedCardsHistoryDisclosure.tsx`、`apps/console/src/components/StagePanel.tsx` | `test/console-unified-three-column-stage.test.ts` |
 | 同岗 CLI 并行、续聊或交棒 | `apps/desktop/orchestrator.ts`、`apps/desktop/prompt-layout.ts` | `packages/runtime/src/cli-session-pool.ts`、`packages/runtime/src/session.ts`、`apps/desktop/context-handoff.ts` | `test/same-role-parallel-and-cache-key.test.ts`、`test/phase2c-cli-session-reuse.test.ts`、`test/context-handoff.test.ts` |
 | Antigravity ACP 回包容错与任务自愈 | `packages/runtime/src/acp.ts`、`packages/runtime/src/cli-child.ts` | `apps/desktop/{dispatch,self-heal}.ts`、`packages/company/src/incidents.ts`；仅上游 ACP 畸形必选回包归专用软故障，不放宽裸 `invalid_payload`；审批或未知副作用仍不重放 | `test/acp-invalid-payload-recovery.test.ts`（本地假 CLI 与回环 MCP，同一尝试续跑交付）、`test/antigravity-failover-and-self-heal.test.ts` |
-| 直连请求前缀缓存和回放界限 | `apps/desktop/prompt-layout.ts`、`packages/runtime/src/api-request.ts` | `packages/pi-adapter/src/dialog-prefix.ts`（对话回放与项目路由域不是一件事） | `test/same-role-parallel-and-cache-key.test.ts`、`test/phase2b-prompt-cache-and-efficiency.test.ts` |
+| 直连请求前缀缓存、粘性键与回放界限 | `apps/desktop/prompt-layout.ts`、`packages/runtime/src/{api-request,api-response,catalog}.ts` | `packages/pi-adapter/src/dialog-prefix.ts`、`packages/contracts/src/runtime.ts`、`apps/console/src/components/{ApiChannelEditParts,ApiChannelComposer,ApiChannelEditor}.tsx`；`shouldSendPromptCacheKey` 在 `auto` 模式下为 OpenAI 兼容 HTTPS 中转站的 GPT/o/codex 模型自动启用 `prompt_cache_key`（自动排除 DeepSeek/非 OpenAI 网关/内网），支持三态 `auto`/`enabled`/`disabled` | `test/same-role-parallel-and-cache-key.test.ts`、`test/phase2b-prompt-cache-and-efficiency.test.ts`、`test/harness-phase1-backend.test.ts`、`test/console-harness-phase1.test.ts` |
+| Harness 只读工具并行、写串行与多文件补丁 `pi.patch` | `packages/contracts/src/tools.ts`、`packages/runtime/src/{mcp,direct,session}.ts`、`packages/pi-adapter/src/{pi-patch,pi-tools,session-runner}.ts`、`packages/company/src/{tools,control}.ts`、`apps/desktop/{gateway,tool-dispatch,tool-trace,chat-tools-format}.ts` | `PARALLEL_READ_ONLY_TOOLS` + FIFO 读写闸 `createToolLane()`（纯只读批次并发且按原序回报，任何写/审批/焦点敏感/导入票据工具严格串行）；`pi.patch` 两阶段原子多文件 `edit`/`create`/`delete`/`rename`（`O_NOFOLLOW` + 禁硬链/路径穿越/敏感文件，前端 30 项默认全工具对齐） | `test/harness-phase1-backend.test.ts`、`test/pi-sdk-adapter.test.ts`、`test/console-harness-phase1.test.ts`、`test/console-team-simple-and-chat-errors.test.ts` |
 | 简报、常设岗、派单、三层思维质疑与工具声明 | `apps/desktop/brief.ts`、`apps/desktop/brief-policies.ts`、`apps/desktop/coordination-tools.ts`、`apps/desktop/tool-definitions.ts` | `apps/desktop/gateway.ts`、`apps/desktop/head-tools.ts`、`packages/runtime/src/policy.ts`、`packages/company/src/tasks.ts`；前台复杂/设计/新功能/疑难事项（含常设组负责范围）走 `pi.brain.escalate(complex_analysis)` 唤总控大脑并透传常设组上下文，组长（`depth=1`）与专员（`depth=2`）均可调用 `task.report_blocker` 质疑前提 | `test/same-role-parallel-and-cache-key.test.ts`、`test/routing-guard-and-dsh-cache.test.ts`、`test/owner-socket-and-challenge-flow.test.ts` |
 | 本机账号独占私有控台通道与 CLI | `apps/desktop/owner-socket.ts`、`scripts/pios-ctl.mjs` | `apps/desktop/host.ts`、`scripts/stage-desktop.mjs`、`packages/pi-adapter/src/pi-tools-guard.ts`；仅 POSIX 本机 `<dataDir>/ctl/`（`0700` 目录、`ctl.sock`/`ctl.json` `0600` + 每启动 256-bit 令牌、`timingSafeEqual`、禁 `internal.*`），同经宿主 `commandHandler` 与 `writer.lock`，不破网/浏览器隔离且对内部 Agent 读写双禁 | `test/owner-socket-and-challenge-flow.test.ts` |
 | Worktree 文件隔离、终态清理与依赖刷新 | `apps/desktop/worker-worktree.ts` | `packages/platform/src/git-collab.ts`、`apps/desktop/mission-workspaces.ts`、`apps/desktop/repo-queue.ts` | `test/step1-git-workspace.test.ts`、`test/phase3-blocker-spin-and-git-merge.test.ts` |
@@ -96,7 +97,7 @@
 | CLI 原生续聊与租约 | `packages/runtime/src/cli-session-pool.ts`、`apps/desktop/prompt-layout.ts` | 任务按任务目标隔离，mission 级 run 用 mission 域；版本、代次、账号、模型、工具或系统前缀变化只作废相应旧续聊。 |
 | 直连序列化、流式增量、多模态与用量 | `packages/runtime/src/api-request.ts`、`packages/runtime/src/api-response.ts`、`packages/runtime/src/direct.ts`、`packages/runtime/src/model-text-stream.ts`、`packages/runtime/src/tool-images.ts`、`packages/runtime/src/mcp.ts`、`packages/runtime/src/acp.ts` | `prompt_cache_key` 是上游路由，不是本地存储命名或尝试身份；已废除 `offOnWire()` 硬锁，`streamModelText` 与 `acp.ts` 支持全渠道（中转站/DeepSeek/Antigravity ACP 零工具看图）流式文本增量、思考档位优雅降级与能力诊断；`tool-images.ts` 打通 MCP + Pi SDK + 直连四协议对 `pi.host.screen`/`host.screen` 的多模态 Image 透传并自动清理 >2 轮旧截图；见 `test/voice-model-routing-multimodal.test.ts`、`test/tool-screenshot-{direct,mcp}.test.ts`。 |
 | 对话前缀快照与 SDK | `packages/runtime/src/dialog-cache.ts`、`packages/pi-adapter/src/dialog-prefix.ts` | 只有实际聊天才回放已验收的本地前缀；项目任务读取各自账本简报，不跨任务回放。 |
-| SDK 工具、技能与工作区配置 | `packages/pi-adapter/src/pi-tools.ts`、`packages/pi-adapter/src/skills.ts`、`packages/pi-adapter/src/workspace-config.ts` | SDK 依赖收口在适配器；工作区权限和技能资料不等于批准。 |
+| SDK 工具、多文件补丁、技能与工作区配置 | `packages/pi-adapter/src/{pi-tools,pi-patch,skills,workspace-config}.ts` | SDK 依赖收口在适配器；`pi.patch` 已登记 `scripts/stage-desktop.mjs`；工作区权限和技能资料不等于批准。 |
 | 压缩与流式事件 | `packages/pi-adapter/src/compaction-bridge.ts`、`packages/pi-adapter/src/stream-bridge.ts` | 流事件是观测；尝试结论、回执和状态仍走宿主与账本。 |
 
 排查顺序：先分清**尝试执行身份**、**CLI 续聊/作废域**、**上游提示缓存域**。

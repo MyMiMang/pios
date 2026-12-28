@@ -387,6 +387,7 @@ export const BUILTIN_ROLE_TOOLS: readonly RoleToolOption[] = [
   { id: "pi.grep", label: "搜索代码内容", group: "工作区文件" },
   { id: "pi.read", label: "读取代码文件", group: "工作区文件" },
   { id: "pi.edit", label: "修改代码片段", group: "工作区文件" },
+  { id: "pi.patch", label: "批量修改多文件", group: "工作区文件" },
   { id: "pi.write", label: "写入代码文件", group: "工作区文件" },
   { id: "text.count", label: "精确统计字数", group: "工作区文件" },
   { id: "browser.open", label: "打开独立网页", group: "独立网页" },

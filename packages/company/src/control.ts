@@ -1,5 +1,5 @@
 import { closeStaleMissionIncidents } from "./incidents.ts";
-import type { DrainHandle, MissionId, PauseResult, Run, RunId, TaskId } from "../../contracts/src/index.ts";
+import { isParallelReadOnlyTool, type DrainHandle, type MissionId, type PauseResult, type Run, type RunId, type TaskId } from "../../contracts/src/index.ts";
 import { currentRun } from "./access.ts";
 import { cancelRootCards, cancelRunCards } from "./approvals.ts";
 import { clearHeartbeat, closeRunIncidents, openIncident, recordHeartbeat } from "./incidents.ts";
@@ -174,7 +174,7 @@ const replayGuard = "run.restart_effect_guarded";
 const extraEffects = new Set(["task.git_diff", "task.git_merge", "task.git_rollback"]);
 const readOnly = new Set(["text.count", "workspace.list", "workspace.read", "workspace.diff", "browser.snapshot",
   "host.screen", "desktop.screen", "sandbox.exec", "pi.read", "pi.grep", "pi.find", "pi.ls", "pi.vault.list",
-  "pi.mail.list", "pi.mail.read"]);
+  "pi.mail.list", "pi.mail.read", "pi.memory_recall", "pi.memory_reflect"]);
 
 /** Recovered attempts must not repeat a settled effect even if the adapter lost its conversation. */
 export function assertRecoveryReplaySafe(l: Ledger, runId: RunId, name: string) {
@@ -223,12 +223,12 @@ function recoveryEvidence(l: Ledger, r: Run, reported: readonly string[], requir
     if (row.outcome !== "started") continue;
     const tool = str(row, "tool_name"), approval = optional(row, "approval_id");
     if (approval) referenced.add(approval);
-    if (!approval && readOnly.has(tool)) continue;
+    if (!approval && (readOnly.has(tool) || isParallelReadOnlyTool(tool))) continue;
     const next = audits[index + 1];
     const outcome = next?.approval_id === approval && next?.tool_name === tool ? next.outcome : null;
     // Pi file edits under standard permissions are retained workspace progress. Shell, exports and custom
     // tools are not presumed local, and a no-ticket `failed` record is not proof no external action ran.
-    const local = !full && (tool === "pi.write" || tool === "pi.edit");
+    const local = !full && (tool === "pi.write" || tool === "pi.edit" || tool === "pi.patch");
     if (outcome === "succeeded") { if (!local) confirmed.add(tool); }
     else if (outcome !== "failed" || !local) effects.add(approval ? tool + ":" + approval : tool);
   }

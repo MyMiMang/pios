@@ -1,10 +1,11 @@
 import { readApiQuota } from "./api-quota.ts";
 import type { IncomingHttpHeaders } from "node:http";
 import timers from "node:timers/promises";
+import { isParallelReadOnlyCall } from "../../contracts/src/index.ts";
 import { ensure, RuntimeError, type Obj } from "./guard.ts";
 import { continueDialog, projectToolImages, requestBody, startDialog, textMessage, type ToolImageHistory } from "./api-request.ts";
 import { readTurn, type ApiTurn } from "./api-response.ts";
-import { MAX_MODEL_CALLS, type AdapterIO, type ModelContext, type Perform, type ToolDialogResult } from "./protocol.ts";
+import { MAX_MODEL_CALLS, type AdapterIO, type ModelContext, type Perform, type ToolDialogResult, type ToolReply } from "./protocol.ts";
 import { receive } from "./transport.ts";
 import { validateArguments } from "./policy.ts";
 
@@ -137,6 +138,10 @@ export async function continueTruncatedText(ctx: ModelContext, signal: AbortSign
   return { result, extraCalls };
 }
 
+function dialogResult(reply: ToolReply): ToolDialogResult {
+  return { text: JSON.stringify(reply.value) ?? "null", ...(reply.images?.length ? { images: reply.images } : {}) };
+}
+
 export const directApi: Perform = async (ctx, signal, io) => {
   const dialog = startDialog(io);
   const toolImages: ToolImageHistory = new Map();
@@ -158,10 +163,21 @@ export const directApi: Perform = async (ctx, signal, io) => {
     ensure(!ctx.oneShot && result.calls.every(c => io.tools.some(t => t.name === c.name)), "tool_denied", "denied");
     for (const call of result.calls) validateArguments(call.args);
     const results: ToolDialogResult[] = [];
-    for (const call of result.calls) {
+    if (result.calls.length > 1 && result.calls.every(c => isParallelReadOnlyCall(c.name, c.args))) {
+      // Drain sibling reads before releasing the attempt, including when one read fails.
+      const outcomes = await Promise.all(result.calls.map(async call => {
+        try { return { ok: true as const, reply: await io.tool(call.id, call.name, call.args) }; }
+        catch (error) { return { ok: false as const, error }; }
+      }));
+      if (outcomes.some(outcome => outcome.ok && outcome.reply.terminal)) return;
+      for (const outcome of outcomes) {
+        if (!outcome.ok) throw outcome.error;
+        results.push(dialogResult(outcome.reply));
+      }
+    } else for (const call of result.calls) {
       const reply = await io.tool(call.id, call.name, call.args);
       if (reply.terminal) return;
-      results.push({ text: JSON.stringify(reply.value) ?? "null", ...(reply.images?.length ? { images: reply.images } : {}) });
+      results.push(dialogResult(reply));
     }
     continueDialog(io, dialog, result, results, toolImages);
   }

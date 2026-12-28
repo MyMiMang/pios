@@ -12,6 +12,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { RuntimeError, type Obj } from "../../runtime/src/index.ts";
 import { guardBashCommand, guardFullPath, guardWorkspacePath, type WorkspaceOptions } from "./pi-tools-guard.ts";
+import { createPiPatchTool } from "./pi-patch.ts";
 
 const MAX_READ_BYTES = 2 * 1024 * 1024;
 const MAX_WRITE_BYTES = 1 * 1024 * 1024;
@@ -19,7 +20,7 @@ const MAX_BASH_OUTPUT_BYTES = 262_144;
 const DEFAULT_BASH_TIMEOUT_SEC = 60;
 const MAX_BASH_TIMEOUT_SEC = 600;
 
-export type PiWorkspaceToolName = "pi.read" | "pi.write" | "pi.edit" | "pi.grep" | "pi.find" | "pi.ls" | "pi.bash";
+export type PiWorkspaceToolName = "pi.read" | "pi.write" | "pi.edit" | "pi.patch" | "pi.grep" | "pi.find" | "pi.ls" | "pi.bash";
 
 export type PiWorkspaceToolSpec = Readonly<{
   name: PiWorkspaceToolName;
@@ -207,10 +208,11 @@ export function createPiWorkspaceTools(): readonly PiWorkspaceToolSpec[] {
   const bashSample = createBashToolDefinition(sampleRoot, { exposeSessionEnvironment: false });
 
   const tools: PiWorkspaceToolSpec[] = [
+    createPiPatchTool(),
     {
       name: "pi.read",
       sideEffect: false,
-      description: "读取工作区文件，支持行号 offset/limit。完全权限下也可读取本机其他软件的普通配置、会话记录及数据库文件；禁止读取明文密钥、凭据和 PiOS 核心运行数据。查询活跃数据库请用只读模式。",
+      description: "按路径读取文件，可用 offset/limit 指定行号和行数。",
       inputSchema: schemaOf(readSample),
       async execute(boundRoot, args, signal, _tmp, options) {
         const ops: ReadOperations = {
@@ -234,7 +236,7 @@ export function createPiWorkspaceTools(): readonly PiWorkspaceToolSpec[] {
     {
       name: "pi.write",
       sideEffect: true,
-      description: "在工作区内创建或覆盖文本文件；完全权限下可写本机非受保护目录。",
+      description: "在允许的路径新建或覆盖单个文本文件。",
       inputSchema: schemaOf(writeSample),
       async execute(boundRoot, args, signal, _tmp, options) {
         const ops: WriteOperations = {
@@ -258,7 +260,7 @@ export function createPiWorkspaceTools(): readonly PiWorkspaceToolSpec[] {
     {
       name: "pi.edit",
       sideEffect: true,
-      description: "在工作区内按精确片段替换文本；完全权限下可编辑本机非受保护文件。",
+      description: "在单个文件内按唯一精确片段替换文本。",
       inputSchema: schemaOf(editSample),
       async execute(boundRoot, args, signal, _tmp, options) {
         const ops: EditOperations = {
@@ -287,7 +289,7 @@ export function createPiWorkspaceTools(): readonly PiWorkspaceToolSpec[] {
     {
       name: "pi.ls",
       sideEffect: false,
-      description: "列出工作区目录；完全权限下也可查看本机其他软件的数据目录与工作区，隐藏密钥、凭据和 PiOS 核心运行数据。",
+      description: "列出指定目录下可访问的文件和子目录。",
       inputSchema: schemaOf(lsSample),
       async execute(boundRoot, args, signal, _tmp, options) {
         const ops: LsOperations = {
@@ -314,7 +316,7 @@ export function createPiWorkspaceTools(): readonly PiWorkspaceToolSpec[] {
     {
       name: "pi.find",
       sideEffect: false,
-      description: "按通配查找工作区文件；完全权限下也可查找本机其他软件的普通配置、会话和数据库文件，跳过密钥、凭据及 PiOS 核心运行数据。",
+      description: "按通配模式查找可访问的文件路径。",
       inputSchema: schemaOf(findSample),
       async execute(boundRoot, args, signal, _tmp, options) {
         const ops: FindOperations = {
@@ -344,7 +346,7 @@ export function createPiWorkspaceTools(): readonly PiWorkspaceToolSpec[] {
     {
       name: "pi.grep",
       sideEffect: false,
-      description: "按关键词或正则搜索工作区文本；完全权限下也可搜索本机其他软件的普通配置与会话记录，不读取密钥、凭据或 PiOS 核心运行数据。",
+      description: "按关键词或正则搜索可访问的文本。",
       inputSchema: schemaOf(grepSample),
       async execute(boundRoot, args, signal, _tmp, options) {
         const pattern = typeof args.pattern === "string" ? args.pattern : "";
@@ -409,7 +411,7 @@ export function createPiWorkspaceTools(): readonly PiWorkspaceToolSpec[] {
     {
       name: "pi.bash",
       sideEffect: true,
-      description: "从工作区运行 Shell 命令。标准模式隔离环境；完全权限下可查看本机其他软件的目录、配置和数据库，并复用 Git/SSH 登录配置。查询活跃数据库须用 sqlite3 -readonly 或 file: 路径的 mode=ro，禁止写改；密钥、凭据和 PiOS 核心运行数据禁止读写。",
+      description: "从工作区运行受限 Shell 命令；活跃数据库只允许 sqlite3 -readonly 或 file: 路径的 mode=ro。",
       inputSchema: schemaOf(bashSample),
       async execute(boundRoot, args, signal, isolatedTmp, options) {
         const def = createBashToolDefinition(boundRoot, {
@@ -424,7 +426,7 @@ export function createPiWorkspaceTools(): readonly PiWorkspaceToolSpec[] {
   return Object.freeze(tools.map(tool => ({
     ...tool,
     execute(root, args, signal, tmp, options) {
-      if (options?.fullAccess && tool.name !== "pi.bash" && typeof args.path === "string" && args.path.trim()) {
+      if (options?.fullAccess && tool.name !== "pi.bash" && tool.name !== "pi.patch" && typeof args.path === "string" && args.path.trim()) {
         const directoryAllowed = tool.name === "pi.ls" || tool.name === "pi.find" || tool.name === "pi.grep";
         const path = guardFullPath(root, args.path, directoryAllowed, tool.sideEffect, options.writerRoot);
         return tool.execute(root, { ...args, path }, signal, tmp, options);

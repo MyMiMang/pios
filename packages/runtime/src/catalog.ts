@@ -72,7 +72,7 @@ function checkModel(kind: ChannelKind, model: ModelDefinition) {
 
 export function channelDefinition(source: ChannelDefinition): ChannelDefinition {
   const data = structuredClone(source);
-  shape(data, ["id", "title", "kind", "models", "endpoint", "fastOverrides"]);
+  shape(data, ["id", "title", "kind", "models", "endpoint", "fastOverrides", "promptCacheKeyMode"]);
   name(data.id);
   if (data.title !== undefined) ensure(typeof data.title === "string" && data.title.length <= 96 &&
     data.title.trim().length > 0 && !/[\p{Cc}\p{Zl}\p{Zp}\u202a-\u202e\u2066-\u2069]/u.test(data.title), "invalid_channel_title");
@@ -84,6 +84,9 @@ export function channelDefinition(source: ChannelDefinition): ChannelDefinition 
       data.endpoint.split("{model}").length === 2, "missing_model_template");
     else ensure(!data.endpoint.includes("{"), "unexpected_template");
   }
+  if (data.promptCacheKeyMode !== undefined) ensure(
+    ["openai", "openai-compatible", "openai-responses"].includes(data.kind) &&
+    ["auto", "enabled", "disabled"].includes(data.promptCacheKeyMode), "invalid_prompt_cache_key_mode", "bad_request");
   validateFastOverrides(data.kind, data.fastOverrides);
   ensure(Array.isArray(data.models) && (isCli(data.kind) || data.models.length > 0) && data.models.length <= 1024, "invalid_catalog");
   const ids = new Set<string>();
