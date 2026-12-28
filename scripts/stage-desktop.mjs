@@ -12,7 +12,7 @@ const files = [
   ...["sidecar", "host", "owner-socket", "hindsight", "commands", "coordination-commands", "coordination-tools", "learning", "evolution-reflect", "orchestrator", "run-control", "dispatch", "supervisor", "stream", "tool-trace",
     "subscription", "gateway", "tool-dispatch", "tool-definitions", "context-handoff", "brief", "brief-policies", "prompt-layout", "standing-guard", "chat-approvals", "chat-tools", "chat-tools-format", "context-memory", "mcp-bridge-tools", "executive-tools", "host-app-tools", "diff",
     "routines", "proactive-nlp", "proactive-engine", "proactive-tools", "voice", "voice-mode", "voice-mode-ndjson", "voice-mode-runner", "voice-mode-orchestrator", "host-action-executor", "ext-channels", "worker-worktree", "mission-workspaces", "repo-queue", "mission-patrol", "mission-delivery-facts", "mission-completion-receipt", "desktop-prefs", "assistant-mail", "assistant-vault", "vault-tools", "app-restart", "async-work",
-    "async-followup", "brain-supplement", "auto-memory", "auto-distill", "memory-tools", "self-heal", "head-tools", "runtime-ops-tools", "stage-cards", "stage-sandbox", "org-manage-tools", "self-manage-tools", "archived-department-purge", "host-witness-bridge"]
+    "async-followup", "brain-supplement", "auto-memory", "auto-distill", "memory-tools", "self-heal", "head-tools", "runtime-ops-tools", "stage-cards", "stage-sandbox", "org-manage-tools", "self-manage-tools", "archived-department-purge", "host-witness-bridge", "host-native-backend", "host-risk-policy"]
     .map(x => "apps/desktop/" + x + ".ts"),
   ...["index", "catalog", "protocol", "guard", "memory-model", "model-text-stream", "failover", "policy", "read-only-bash", "settings", "session", "context-budget", "spin-guard", "transport", "api-request", "dialog-cache",
     "api-response", "discovery", "fast-overrides", "direct", "cli-session-pool", "cli-child", "cli-egress", "cli-lifecycle", "cli-models", "cli-probe",
@@ -40,7 +40,7 @@ const files = [
     "managed-releases.json", "managed-archive.ts", "managed-install.ts", "business.ts", "runtime-files.ts", "tool-files.ts",
     "attachment-transform.ts", "import-upload.ts", "video-frames.ts",
     "cua-releases.json", "cua-install.ts", "managed-zip.ts", "cua-focus.ts", "cua-channel.ts", "cua-session.ts",
-    "host-witness.ts", "miniskydive-releases.json", "miniskydive-install.ts", "miniskydive-dmg.ts", "miniskydive-mcp.ts",
+    "host-witness.ts", "host-native-client.ts", "miniskydive-releases.json", "miniskydive-install.ts", "miniskydive-dmg.ts", "miniskydive-mcp.ts",
     "containers.ts", "git-collab.ts", "desktop-releases.json", "desktop-cli.ts", "desktop-image.ts", "desktop-owner.ts",
     "desktop-boot.ts", "desktop-kasm.ts", "desktop-viewer.ts", "desktop-guest.ts", "desktop-exchange.ts", "desktop-lifecycle.ts",
     "process-group.ts", "hindsight-releases.json", "hindsight-store.ts", "hindsight-daemon.ts",

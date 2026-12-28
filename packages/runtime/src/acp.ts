@@ -346,7 +346,7 @@ export async function runAcp(ctx: ModelContext, io: AdapterIO, launch: Launch, a
           final = acpResult(await client.request("session/prompt", { sessionId, prompt: currentPrompt }, async row => {
             if (row.id != null) {
               const p = row.params;
-              if (noTools && (row.method === "session/request_permission" ||
+              if (noTools && ((row.method === "session/request_permission" && isObj(p) && isObj(p.toolCall)) ||
                   (typeof row.method === "string" && /^(?:fs|terminal)\//u.test(row.method)))) {
                 client.deny(row.id);
                 throw new RuntimeError("tool_denied", "denied");

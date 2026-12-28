@@ -2,7 +2,7 @@
 
 | 校验字段 | 值 |
 | --- | --- |
-| `lastVerifiedCommit` | `78215f0` + 2026-12-28 通用思维质疑架构重构与本机账号独占私有控台通道（`ctl/ctl.sock` + `scripts/pios-ctl.mjs`） |
+| `lastVerifiedCommit` | `ad337b7e` + 2026-12-28 语音+视觉电脑操控路线 C 架构重做（原生视觉桥 + 三级风控 + 多模态松绑 + 设置归口） |
 | `lastVerifiedDate` | `2026-12-28` |
 | 维护责任人 | PiOS 架构总管／对应波次组长；专员按图定位并报告失效 |
 
@@ -84,7 +84,7 @@
 | 成品、验收和完成事实 | `packages/company/src/artifacts.ts`、`packages/company/src/reviews.ts`、`packages/company/src/completion-receipt.ts` | 成品、评审与完成判定分别验证；回执与项目绑定且可恢复。 |
 | 审批、待办与投影 | `packages/company/src/approvals.ts`、`packages/company/src/owner-supervision.ts`、`packages/company/src/views.ts` | 审批绑定动作和版本；右侧操控读投影而不越过账本。 |
 | 工作邮箱式收件与记忆 | `packages/company/src/inbox.ts`、`packages/company/src/memory.ts`、`packages/company/src/department-memory.ts` | 对话收件与语义记忆分开；记忆生命周期不作为会话状态。 |
-| 主动提醒账本与投递 | `packages/company/src/schema-v14.ts`、`packages/company/src/proactive.ts` | v14 增量迁移不可改旧校验和；事务认领防重、去重唯一索引、原话题免切投递与不可变投递审计。 |
+| 主动提醒账本与语音路由持久化 | `packages/company/src/schema-v14.ts`、`packages/company/src/schema-v15.ts`、`packages/company/src/proactive.ts`、`packages/company/src/tools.ts` | v14 主动提醒与 v15 语音快慢路由（`voice_fast_json`/`voice_slow_json`）均为增量追加迁移，严禁改动 `v1–v14` 旧校验和；`tools.ts` 的 `askTool(..., { forceConfirm: true })` 在完全权限下亦强制置 `allowAuto: false`。 |
 
 ### `@pios/runtime` 与 `@pios/pi-adapter`：三类身份不混用
 
@@ -93,7 +93,7 @@
 | 模型路由、账号清单和响应加速 | `packages/runtime/src/settings.ts`、`packages/runtime/src/catalog.ts`、`packages/runtime/src/fast-overrides.ts` | 路由快照与实际发出参数分开；能力声明不能默认为真。 |
 | 实际执行、取消、资源收尾 | `packages/runtime/src/session.ts`、`packages/pi-adapter/src/session-runner.ts` | 执行会话对应尝试；失败、交棒及账户变更清理有对称路径。 |
 | CLI 原生续聊与租约 | `packages/runtime/src/cli-session-pool.ts`、`apps/desktop/prompt-layout.ts` | 任务按任务目标隔离，mission 级 run 用 mission 域；版本、代次、账号、模型、工具或系统前缀变化只作废相应旧续聊。 |
-| 直连序列化、流式增量与用量 | `packages/runtime/src/api-request.ts`、`packages/runtime/src/api-response.ts`、`packages/runtime/src/direct.ts`、`packages/runtime/src/model-text-stream.ts` | `prompt_cache_key` 是上游路由，不是本地存储命名或尝试身份；`streamModelText` 提供无工具流式文本增量、显式 `thinking:'off'`/`fast` 线缆校验与 `diagnose` 能力诊断。 |
+| 直连序列化、流式增量、多模态与用量 | `packages/runtime/src/api-request.ts`、`packages/runtime/src/api-response.ts`、`packages/runtime/src/direct.ts`、`packages/runtime/src/model-text-stream.ts`、`packages/runtime/src/acp.ts` | `prompt_cache_key` 是上游路由，不是本地存储命名或尝试身份；已废除 `offOnWire()` 硬锁，`streamModelText` 与 `acp.ts` 支持全渠道（中转站/DeepSeek/Antigravity ACP 零工具看图）流式文本增量、思考档位优雅降级与能力诊断；`test/voice-model-routing-multimodal.test.ts`。 |
 | 对话前缀快照与 SDK | `packages/runtime/src/dialog-cache.ts`、`packages/pi-adapter/src/dialog-prefix.ts` | 只有实际聊天才回放已验收的本地前缀；项目任务读取各自账本简报，不跨任务回放。 |
 | SDK 工具、技能与工作区配置 | `packages/pi-adapter/src/pi-tools.ts`、`packages/pi-adapter/src/skills.ts`、`packages/pi-adapter/src/workspace-config.ts` | SDK 依赖收口在适配器；工作区权限和技能资料不等于批准。 |
 | 压缩与流式事件 | `packages/pi-adapter/src/compaction-bridge.ts`、`packages/pi-adapter/src/stream-bridge.ts` | 流事件是观测；尝试结论、回执和状态仍走宿主与账本。 |
@@ -108,7 +108,7 @@
 | --- | --- | --- |
 | 工具工作区文件读写 | `packages/tools/src/workspace.ts`、`packages/platform/src/tool-files.ts` | `test/tools-workspace.test.ts` |
 | 浏览器及宿主工具执行 | `packages/tools/src/browser.ts`、`packages/tools/src/cdp-browser.ts`、`packages/tools/src/host-guardrail.ts` | `test/tools-browser.test.ts`、`test/tools-host-driver.test.ts`、`test/tools-gates.test.ts` |
-| MiniSkydive 钉版制品、原生见证桥与受控护栏 | `packages/platform/src/{miniskydive-releases.json,miniskydive-install.ts,miniskydive-dmg.ts,miniskydive-mcp.ts,host-witness.ts}`、`packages/tools/src/{miniskydive-adapter.ts,host-guardrail.ts,host-backend.ts,cua-host.ts,host-cua.ts}`、`apps/desktop/host-witness-bridge.ts`、`apps/desktop/src-tauri/src/{host_witness.rs,macos_witness.rs,win32_witness.rs,witness_bridge.rs}` | `test/miniskydive-install.test.ts`、`test/miniskydive-adapter.test.ts`、`test/host-guardrail.test.ts`、`test/host-witness-bridge.test.ts`；生产 `pi.host.*` 已接入原生见证桥，MiniSkydive 生产入口默认仍未接通，`packages/tools/src/` 严禁 macOS 专属 API |
+| macOS 原生视觉桥、受控护栏与 MiniSkydive 隔离 | `packages/platform/src/{host-native-client,host-witness,miniskydive-install,miniskydive-dmg,miniskydive-mcp}.ts`、`packages/tools/src/{miniskydive-adapter,host-guardrail,host-backend,cua-host,host-cua,cua-observation,toolkit}.ts`、`apps/desktop/{host-witness-bridge,host-native-backend,host-risk-policy}.ts`、`apps/desktop/src-tauri/src/{host_witness,macos_witness,win32_witness,witness_bridge,host_native,host_native_policy,host_overlay}.rs`、`apps/desktop/src-tauri/native/{host_native,host_overlay}.m` | `test/native-mac-host-backend.test.ts`、`test/host-risk-policy.test.ts`、`test/voice-vision-e2e.test.ts`、`test/host-witness-bridge.test.ts`、`test/host-guardrail.test.ts`；macOS 生产主路径已切至自建原生视觉操控引擎（Per-Boot HMAC `POST /v1/host-native` + SCK/JPEG + Retina/负坐标映射 + 非抢焦悬浮胶囊 + 三级风控），继续硬拒 `computer_delegate`，`packages/tools/src/` 严禁 macOS 专属 API。 |
 | 连接、根目录与生命周期 | `packages/platform/src/ipc.ts`、`packages/platform/src/root.ts`、`packages/platform/src/ownership.ts`、`packages/platform/src/process-group.ts` | `test/storage.test.ts`；桌面 Rust/sidecar 端到端门禁 |
 | Git 单任务隔离 | `packages/platform/src/git-collab.ts` | `test/step1-git-workspace.test.ts`、`test/same-role-parallel-and-cache-key.test.ts` |
 | 学习事实与语义适配 | `packages/learning/src/sanitize.ts`、`packages/learning/src/replay.ts`、`packages/learning/src/hindsight-adapter.ts` | `test/learning-storage.test.ts` |
@@ -128,7 +128,7 @@
 | 结项回执与验收事实 | `apps/desktop/mission-completion-receipt.ts`、`apps/desktop/mission-delivery-facts.ts` | 账本完成事实 → 幂等回执 → 消息流；不能用缺失/失败的换装记录冒充成功。 |
 | 右侧结构化卡片与离线原型 | `apps/desktop/stage-cards.ts`、`apps/desktop/stage-sandbox.ts` | 结构化事件进工作台；原型离线、无外链和宿主访问。 |
 | 前台主动提醒与记忆排除 | `apps/desktop/proactive-engine.ts`、`apps/desktop/proactive-nlp.ts`、`apps/desktop/proactive-tools.ts`、`apps/desktop/auto-memory.ts` | 确定性骨架零 token 等候，到点/事件/条件命中后经单次轻量思考决定说/静默/改期，开机补发不漏不重；`isReminderUtterance` 拦截提醒误写长期记忆。 |
-| 语音操控模式与统一受护栏本机执行 | `apps/desktop/voice.ts`、`apps/desktop/voice-mode.ts`、`apps/desktop/voice-mode-runner.ts`、`apps/desktop/voice-mode-ndjson.ts`、`apps/desktop/voice-mode-orchestrator.ts`、`apps/desktop/host-action-executor.ts` | 方案 C（见 `docs/VOICE_CONTROL_MODE_DESIGN.md`）：`voice.ts` 持久化可选 `controlModel`（默认 `null` 跟随前台快模型），`diagnoseVoiceControlModel` 与 `voicePicks` 独立诊断并覆盖快慢回路而不改动普通对话/大脑路由；模式租约与 `Scope` 绑定、`Fast` NDJSON 边吐边排真审批、`Slow` 复核与熔断、派司/混合两步有序路由；确定性纯派司整句免 Fast；本机、混合与模糊路由仍守生产快慢准入（不可用返 `route_unavailable` + 中文 `userDetail`）；主台/岗位/语音经 `executeGuardedHost` 汇合同一护栏与全局租约。 |
+| 语音视觉操控模式与统一受护栏本机执行 | `apps/desktop/{voice,voice-mode,voice-mode-runner,voice-mode-ndjson,voice-mode-orchestrator,host-action-executor,host-native-backend,host-risk-policy}.ts` | 路线 C（见 `docs/VOICE_CONTROL_MODE_DESIGN.md`）：`chat_routes` v15 持久化 `voiceFast`/`voiceSlow` 视觉路由（自动择优/单视觉兼任）；多轮真实 JPEG 视觉闭环（最多 8 轮）、悬浮胶囊阶段推送、全局 `Esc`/物理键鼠毫秒让权；语音/主对话 `pi.host.*`/全员专员 `host.screen`/`host.input`/`pi.host.app` 全部经 `executeGuardedHost` + `classifyHostRisk`（`hard_block`/`force_confirm`/`direct_safe`）汇合同一原生视觉引擎与全局互斥租约；强确认严格遵循「等待不持租约→批准后重获租约→复采防漂移→一次核销」铁律。 |
 
 关键回归入口：`test/orchestration-takeover-and-queue.test.ts`（队列和代次），
 `test/self-heal-orchestrator-e2e.test.ts`（真实编排链路、假模型、Git 依赖），
@@ -147,7 +147,7 @@
 | 工作台标签、卡片状态 | `apps/console/src/components/OrcaStageBar.tsx`、`apps/console/src/api/stage-tabs.ts`、`apps/console/src/state/useStageCards.ts` | 固定入口与新开的工作台视图分开；订阅投影不代替持久状态。 |
 | 风格与布局 | `apps/console/src/styles/tokens.css`、`apps/console/src/styles/orca-shell.css`、`apps/console/src/styles/orca-stage.css`、`apps/console/src/styles/stage-panel.css`、`apps/console/src/styles/active-work-summary.css` | 设计规范见 `docs/DESIGN_LANGUAGE.md`：单层容器、零布局重排动画、主包预算和渐进披露。 |
 | 主动提醒管理与聊天标识 | `apps/console/src/components/ProactiveRemindersSection.tsx`、`apps/console/src/state/useProactiveActions.ts`、`apps/console/src/styles/proactive.css` | 挂在设置通用面板（维持 6 个一级入口），支持新建、改期、取消、静默时段/频控与投递记录；聊天时间线对提醒消息显式标明提醒来源。 |
-| 语音操控电脑统一入口、单句本地流式、连续模式与独立模型设置 | `apps/console/src/components/{ChatVoiceInputBtn,VoiceControlBar,VoiceSettingsCard,VoiceControlModelPicker,voice-mode-trigger,voice-mode-bar}.tsx`、`apps/console/src/state/{useContinuousVoiceMode,useVoiceModeFrames,voice-mode-engine,voice-mode-engine-types,voice-mode-prefs,useHostLiveSync,usePhase3Actions}.ts`、`apps/console/src/api/{voice-control,voice-single-local,voice-mode-audio,voice-mode-capture,voice-mode-client,voice-mode-demo,ipc-errors}.ts`、`apps/console/src/styles/voice-control.css` | 保留唯一主对话输入栏按钮（设计见 `docs/VOICE_CONTROL_DESIGN.md` 与 `docs/VOICE_CONTROL_MODE_DESIGN.md`）：设置卡提供非原生「语音操控模型」选择器（默认跟随前台、可选 `allowedModels`，不可用时即时展示中文原因及一键恢复，运行期无损透传 `route_unavailable` 中文详情不误报 `stream_lost`）；单句与连续操控均原生支持 macOS 本地流式离线识别（不可用不回退云端）及云端转写；空闲 `0px` 零占位；回归见 `test/console-voice-control.test.ts`、`test/console-voice-control-model.test.ts` 与 `test/console-voice-mode.test.ts`。 |
+| 语音视觉操控统一入口、设置路由归口与原生引擎展示 | `apps/console/src/components/{ChatVoiceInputBtn,VoiceControlBar,VoiceSettingsCard,SettingsChatRoutesCard,ModelPickerPopover,SettingsHostDriverCard,voice-mode-trigger,voice-mode-bar}.tsx`、`apps/console/src/state/{useContinuousVoiceMode,useVoiceModeFrames,voice-mode-engine,voice-mode-engine-types,voice-mode-prefs,useHostLiveSync,usePhase3Actions}.ts`、`apps/console/src/api/{voice-control,voice-single-local,voice-mode-audio,voice-mode-capture,voice-mode-client,voice-mode-demo,ipc-errors}.ts`、`apps/console/src/styles/voice-control.css` | 保留唯一主对话输入栏按钮与 6 个一级设置分组（设计见 `docs/VOICE_CONTROL_MODE_DESIGN.md`）：已删除重复组件 `VoiceControlModelPicker.tsx`，操控快/慢模型统一归口「设置 → 模型与连接 → 对话模型与智能分流」（`SettingsChatRoutesCard` + `ModelPickerPopover`「看图」/「仅文本」标签），「设置 → 常规 → 语音」仅保留精简摘要与一键跳转；「设置 → 工具与电脑 → 本机操控」在 macOS 展示「macOS 原生视觉操控引擎 · 内置就绪」；移除前端失焦断麦监听支持跨应用连续听；回归见 `test/console-voice-control.test.ts`、`test/console-voice-control-model.test.ts` 与 `test/console-voice-mode.test.ts`。 |
 
 验收不要只截一张静态图：分别验证进行中、完成/取消/失败、恢复和历史打开，覆盖回执去重与审批仍可操作。
 已有回归见 `test/console-phase4-sync-and-workbench.test.ts`、`test/console-supervision-workspace-ux.test.ts`；回执与三栏专测见速查表。
@@ -158,7 +158,7 @@
 | --- | --- | --- |
 | App 壳命令和启动 | `apps/desktop/src-tauri/src/main.rs`、`apps/desktop/src-tauri/src/business.rs` | 本机窗口、命令验证、业务结果返回；不要用公开发现或任意代理。 |
 | Sidecar 监管、协议与原生见证桥 | `apps/desktop/src-tauri/src/session.rs`、`apps/desktop/src-tauri/src/sidecar.rs`、`apps/desktop/src-tauri/src/protocol.rs`、`apps/desktop/src-tauri/src/witness_bridge.rs` | 验证后连接；首次启动 18.5s 阶梯退避与 `Slot::Failed` 后保留旧身份真重启、8s 优雅退出收口；仅回环一次性绑定的原生见证 HTTP 桥，双端 HMAC-SHA256 + 256 条防重放窗；`session.rs` 同时托管连续语音模式 `Scope` 与本地识别窗口失焦/断链同步收尾。 |
-| 本地流式语音识别（macOS Speech） | `apps/desktop/src-tauri/src/voice_local.rs`、`apps/desktop/src-tauri/src/voice_local_native.rs`、`apps/desktop/src-tauri/src/voice_local_tests.rs`、`apps/desktop/src-tauri/native/voice_local.m`、`apps/desktop/src-tauri/{build.rs,Info.plist}` | 默认关闭且零 Cargo/NPM 新依赖；经系统 `Speech`/`AVFoundation`/`Foundation` Obj-C shim 提供有界 PCM 本地流式识别（非 macOS stub），严守 `Scope` 租约与窗口聚焦，停止/失焦/断链同步释放原生资源。 |
+| 本地流式语音识别与 macOS 原生视觉操控桥 | `apps/desktop/src-tauri/src/{voice_local,voice_local_native,voice_local_tests,host_native,host_native_policy,host_native_tests,host_overlay,host_overlay_tests}.rs`、`apps/desktop/src-tauri/native/{voice_local,host_native,host_overlay}.m`、`apps/desktop/src-tauri/{build.rs,Info.plist}` | 零 Cargo/NPM 新依赖，Obj-C `-fobjc-arc -Wall -Wextra -Werror` arm64/x86_64 零警告：`voice_local` 经系统 `Speech`/`AVFoundation` 提供本地流式识别且已解除活跃录音期前台窗口锁支持跨应用不断麦（首次注册仍验本机聚焦与票据）；`host_native`/`host_overlay` 提供 `POST /v1/host-native` 原生截屏缩放压缩、全动作执行、非抢焦置顶 `NSPanel` 胶囊、全局 `Esc` 秒停与 `CGEventTap` 物理键鼠毫秒让权。 |
 | App 身份与打包输入 | `apps/desktop/src-tauri/tauri.conf.json`、`apps/desktop/src-tauri/Cargo.toml`、`apps/desktop/src-tauri/Info.plist` | 身份对照契约；运行资源从本波源码暂存，禁止提交生成的运行目录。 |
 | 运行资源暂存 | `scripts/stage-desktop.mjs`、`apps/desktop/src-tauri/runtime/README.md` | `npm run stage:desktop` 后重查静态门禁；没有暂存证据不能宣称桌面资源通过。 |
 | 静态质量、隔离与 CSS | `scripts/check-static.mjs`、`scripts/check-isolation.mjs`、`scripts/css-motion-guard.mjs` | `npm run check:static`、`npm run check:isolation`；手写文件与生成物的边界见 `scripts/files.mjs`。 |

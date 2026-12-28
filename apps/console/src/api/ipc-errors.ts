@@ -560,7 +560,7 @@ export function mapErrorCodeToChinese(
     case "identity_mismatch":
       return "本机安全连接需要重新核验，请回到桌面应用重试。";
     case "route_unavailable":
-      return "当前语音操控模型暂不可用于快慢回路，请在「设置 → 常规 → 语音」更换模型或恢复「跟随前台对话模型」。";
+      return "当前语音操控模型暂不可用于快慢回路，请在「设置 → 模型与连接 → 对话模型与智能分流」更换模型或恢复「跟随前台对话模型」。";
     case "transport_error":
     default:
       return "暂时连不上本机服务或所选模型渠道，请检查网络、代理或桌面服务状态后再试。";
