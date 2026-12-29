@@ -14,6 +14,7 @@ import {
 import { emptyHostSnapshot, projectHostSnapshot } from "../apps/console/src/api/host-projection.ts";
 import { resolveMissionArtifactId } from "../apps/console/src/api/mission-artifacts.ts";
 import type { ConsoleProjection } from "../apps/console/src/api/types.ts";
+import { deriveWorkbenchMetrics } from "../apps/console/src/api/workbench-metrics.ts";
 
 interface Stage1HarnessApi {
   readonly renderChatView: (opts: {
@@ -572,9 +573,18 @@ test("阶段1-孤儿外部操作待核查兜底、移除空壳确认开关与启
   assert.doesNotMatch(settingsHtml, /往外发邮件或消息前必须问我/);
   assert.doesNotMatch(settingsHtml, /修改原文件前必须问我/);
 
-  // Verify App.tsx totalPending includes unresolvedEffects & usePiSettingsActions boots workspaceDir + piMcp
+  // Verify App.tsx delegates totalPending to deriveWorkbenchMetrics, which includes unresolvedEffects
   const appSrc = readFileSync(fileURLToPath(new URL("../apps/console/src/App.tsx", import.meta.url)), "utf8");
-  assert.match(appSrc, /data\.unresolvedEffects\.length/);
+  assert.match(appSrc, /const\s*\{[^}]*\btotalPending\b[^}]*\}\s*=\s*deriveWorkbenchMetrics\(/);
+  const metricsSrc = readFileSync(fileURLToPath(new URL("../apps/console/src/api/workbench-metrics.ts", import.meta.url)), "utf8");
+  assert.match(metricsSrc, /const totalPending =[\s\S]*?data\.unresolvedEffects\.length/);
+  const baseMetrics = deriveWorkbenchMetrics({
+    data: baseProj, isDemo: false, rawWorkProgress: [], chatApprovals: [], pendingDesignCount: 0,
+  });
+  const orphanMetrics = deriveWorkbenchMetrics({
+    data: projWithOrphan, isDemo: false, rawWorkProgress: [], chatApprovals: [], pendingDesignCount: 0,
+  });
+  assert.equal(orphanMetrics.totalPending - baseMetrics.totalPending, 1, "孤儿待核查外部操作必须计入 totalPending");
   const settingsHookSrc = readFileSync(fileURLToPath(new URL("../apps/console/src/state/usePiSettingsActions.ts", import.meta.url)), "utf8");
   assert.match(settingsHookSrc, /void refreshWorkspaceDir\(\);[\s\S]*void refreshPiMcp\(\);/);
 });
