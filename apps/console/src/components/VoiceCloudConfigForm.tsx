@@ -247,11 +247,11 @@ export function VoiceCloudConfigForm({
             {showCloudTts && (ttsProvider === "volcengine" || ttsProvider === "minimax") && (
               <label className="field-label">
                 <span className="set-title-inline">
-                  <span>{ttsProvider === "volcengine" ? "App ID（可选）" : "GroupId（可选）"}</span>
+                  <span>{ttsProvider === "volcengine" ? "旧版 APP ID（仅旧版填写，新版单密钥请留空）" : "GroupId（可选）"}</span>
                   {ttsProvider === "volcengine" && (
                     <SettingHelpTip
                       label="火山 App ID 说明"
-                      text="留空则使用新版单密钥 X-Api-Key；填写后走 X-Api-App-Id + Access Key。"
+                      text="请使用「豆包语音控制台」密钥（非火山方舟大模型 Key），且与已开通服务在同一项目下；新版单密钥此框必须留空，填写后将走旧版 APP ID + Access Token 鉴权。"
                     />
                   )}
                 </span>
@@ -261,7 +261,7 @@ export function VoiceCloudConfigForm({
                   data-voice-tts-appid="true"
                   value={ttsAppId}
                   placeholder={ttsProvider === "volcengine"
-                    ? "留空走新版单密钥 X-Api-Key"
+                    ? "新版单密钥请留空；仅旧版纯数字 APP ID 填写"
                     : "可选 MiniMax GroupId"}
                   onChange={e => onChangeTtsAppId(e.target.value)}
                 />

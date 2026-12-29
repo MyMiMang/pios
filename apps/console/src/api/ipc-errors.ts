@@ -2,7 +2,7 @@ import { ATTACHMENT_LIBRARY_MAX_ITEMS, ATTACHMENT_MAX_FILE_BYTES, formatAttachme
 import type { ErrorCode, IpcErrorReason, IpcResult } from "@pios/contracts";
 import {
   isKnownIpcErrorReason, ownerActionFallbackErrorText, resolveSpecificIpcErrorMessage,
-  runControlFallbackErrorText, sanitizeIpcErrorDetail, shouldRefreshForIpcErrorReason,
+  runControlFallbackErrorText, sanitizeIpcErrorDetail, shouldRefreshForIpcErrorReason, voiceFallbackErrorText,
 } from "./ipc-error-reasons.ts";
 import { permissionErrorText } from "./permissions-format.ts";
 
@@ -41,12 +41,7 @@ const KNOWN_CODES: ReadonlySet<string> = new Set<ErrorCode>([
   "cancelled",
 ]);
 
-const REFRESH_CODES: ReadonlySet<string> = new Set<ErrorCode>([
-  "conflict",
-  "stale_version",
-  "cursor_expired",
-  "busy",
-]);
+const REFRESH_CODES: ReadonlySet<string> = new Set<ErrorCode>(["conflict", "stale_version", "cursor_expired", "busy"]);
 
 export type CommandErrorContext =
   | "general"
@@ -81,7 +76,7 @@ export type CommandErrorContext =
   | "pi_prompts"
   | "owner_retry"
   | "owner_resolve"
-  | "run_control";
+  | "run_control" | "voice";
 
 export class ConsoleApiError extends Error {
   readonly code: ErrorCode | "transport_error";
@@ -256,6 +251,10 @@ export function mapErrorCodeToChinese(
 ): string {
   const specific = resolveSpecificIpcErrorMessage(reason, detail, context);
   if (specific) return specific;
+  if (context === "voice") {
+    const voiceMsg = voiceFallbackErrorText(code);
+    if (voiceMsg) return voiceMsg;
+  }
   if (context === "run_control") return runControlFallbackErrorText(code);
   if (context === "owner_retry" || context === "owner_resolve") {
     const ownerText = ownerActionFallbackErrorText(code, context);

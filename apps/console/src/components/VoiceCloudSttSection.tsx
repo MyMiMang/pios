@@ -168,10 +168,10 @@ export function VoiceCloudSttSection({
       {sttProvider === "volcengine" && (
         <label className="field-label">
           <span className="set-title-inline">
-            <span>识别 App Key（可选）</span>
+            <span>旧版 APP ID（仅旧版填写，新版单密钥请留空）</span>
             <SettingHelpTip
-              label="火山识别 App Key 说明"
-              text="留空走新版 X-Api-Key 或同服务商复用上方 App ID。"
+              label="火山识别 APP ID 说明"
+              text="请使用「豆包语音控制台」密钥（非火山方舟大模型 Key），且与已开通服务在同一项目下；新版单密钥此框必须留空。"
             />
           </span>
           <input
@@ -179,7 +179,7 @@ export function VoiceCloudSttSection({
             className="text-input"
             data-voice-stt-appid="true"
             value={sttAppId}
-            placeholder="留空走新版 X-Api-Key 或同服务商复用"
+            placeholder="新版单密钥请留空；仅旧版纯数字 APP ID 填写"
             onChange={e => onChangeSttAppId(e.target.value)}
           />
         </label>

@@ -32,6 +32,7 @@ interface VoiceSettingsCardProps {
 const PREVIEW_TEXT = "你好，我是派司，语音朗读已经准备好了。";
 const AZURE_TTS_HOST_RE = /^https:\/\/[a-z0-9-]+\.tts\.speech\.microsoft\.com\/?$/i;
 const AZURE_STT_HOST_RE = /^https:\/\/[a-z0-9-]+\.stt\.speech\.microsoft\.com\/?$/i;
+const VOLC_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function VoiceSettingsCard({
   phase3,
@@ -267,6 +268,13 @@ export function VoiceSettingsCard({
     }
     if (sttMode === "openai_compat" && sttProvider === "azure" && cleanSttRegion && !AZURE_REGION_RE.test(cleanSttRegion)) {
       setFormErr("Azure 识别区域仅支持小写字母、数字和短横线（如 eastasia）。");
+      return;
+    }
+    if (
+      (ttsMode === "openai_compat" && ttsProvider === "volcengine" && VOLC_UUID_RE.test(ttsAppId.trim()))
+      || (sttMode === "openai_compat" && sttProvider === "volcengine" && VOLC_UUID_RE.test(sttAppId.trim()))
+    ) {
+      setFormErr("检测到你在火山「旧版 APP ID」框填入了 UUID 格式密钥；新版单密钥请填进「API 密钥」框，并将 APP ID 框留空。");
       return;
     }
     const res = await phase3.saveVoiceConfig(

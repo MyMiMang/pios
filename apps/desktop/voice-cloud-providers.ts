@@ -22,10 +22,19 @@ type Headers = Record<string, string>;
 type Json = Record<string, unknown>;
 type Audio = { bytes: Buffer; baseMime: string; ext: string };
 function rejected(reason = "provider_rejected"): never { throw new RuntimeError(reason, "provider_rejected"); }
-function unauthorized(): never { throw new RuntimeError("unauthorized", "unauthorized"); }
+function providerError(code: "unauthorized" | "rate_limited" | "provider_rejected", detail: string): never {
+  throw new CompanyError(code, detail, { userDetail: detail });
+}
+function unauthorized(): never {
+  providerError("unauthorized", "云端语音认证未通过，请核对对应语音控制台的 API 密钥、APP ID 及服务开通状态。");
+}
 function volcError(code: number): never {
-  if ([45000000, 401, 403].includes(code)) unauthorized();
-  rejected();
+  if (code === 45000000) providerError("unauthorized",
+    "火山语音鉴权或资源权限未通过（错误码 45000000）：请确认使用的是「豆包语音控制台」密钥（非火山方舟 Key）、所选语音模型已在同项目下开通，且新版单密钥时 APP ID 须留空。");
+  if (code === 401 || code === 403) providerError("unauthorized",
+    `火山语音认证未通过（状态码 ${code}）：请确认使用的是「豆包语音控制台」密钥（非火山方舟 Key）；旧版 Access Token 须配填纯数字 APP ID，新版单密钥请留空 APP ID。`);
+  const label = Number.isSafeInteger(code) ? `（错误码 ${code}）` : "";
+  providerError("provider_rejected", `火山语音服务拒绝了请求${label}，请核对音色 ID、Resource ID 与服务开通状态。`);
 }
 function object(value: unknown): Json {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Json : {};
@@ -53,14 +62,19 @@ function volcHeaders(model: string, id: string | null, key: string | null, stt =
     ...(stt ? { "X-Api-Sequence": "-1" } : {}),
     ...(id ? { [stt ? "X-Api-App-Key" : "X-Api-App-Id"]: id, "X-Api-Access-Key": key ?? "" } : auth(key, "X-Api-Key", "")) };
 }
-async function request<T>(url: URL, proxy: URL | null, headers: Headers, body: Buffer | null, signal: AbortSignal,
+async function request<T>(provider: VoiceCloudTtsProvider | VoiceCloudSttProvider, url: URL, proxy: URL | null, headers: Headers, body: Buffer | null, signal: AbortSignal,
   consume: (res: IncomingMessage) => Promise<T>): Promise<T> {
   const res = await resourceRequest(url, proxy, headers, body, signal, body ? "POST" : "GET");
   try {
     const status = res.statusCode ?? 0;
     if (status === 407) throw new RuntimeError("proxy_unavailable", "proxy_unavailable");
-    if (status === 401 || status === 403) unauthorized();
-    if (status < 200 || status >= 300) rejected();
+    if (status === 401 || status === 403) {
+      if (provider === "volcengine") volcError(status);
+      unauthorized();
+    }
+    if (status === 429) providerError("rate_limited", "云端语音请求受限或额度不足（HTTP 429），请检查余额或稍后再试。");
+    if (status < 200 || status >= 300) providerError("provider_rejected",
+      `云端语音服务拒绝了请求（HTTP ${status}），请检查接口地址、模型/音色名与服务开通状态。`);
     return await consume(res);
   } finally { res.destroy(); }
 }
@@ -98,7 +112,8 @@ async function volcStream(res: IncomingMessage) {
   function line(raw: string) {
     const text = raw.trim().replace(/^data:\s*/, "");
     if (!text || text === "[DONE]") return false;
-    const { code, data } = parse(text);
+    const { code: rawCode, data } = parse(text);
+    const code = typeof rawCode === "string" && /^\d+$/.test(rawCode) ? Number(rawCode) : rawCode;
     if (typeof code === "number" && code !== 0 && code !== 20000000) volcError(code);
     if (typeof data === "string" && data) {
       const bytes = decode(data);
@@ -167,7 +182,7 @@ async function dashAudio(res: IncomingMessage, base: URL, proxy: URL | null, sig
   const { data, url } = object(object(parsed.output).audio);
   if (typeof data === "string" && data) return dashInline(decode(data));
   if (typeof url !== "string" || !url) rejected();
-  return request(downloadTarget(url, base), proxy, { Accept: "audio/*, application/octet-stream" }, null, signal, rawAudio);
+  return request("dashscope", downloadTarget(url, base), proxy, { Accept: "audio/*, application/octet-stream" }, null, signal, rawAudio);
 }
 function xml(text: string) {
   return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&apos;");
@@ -178,7 +193,7 @@ export async function speakCloudTts(cfg: StoredVoiceConfig, text: string, key: s
   const [fallbackModel, fallbackVoice] = ttsDefaults[cfg.ttsProvider];
   const model = cfg.ttsModel || fallbackModel, voice = cfg.ttsVoice || fallbackVoice;
   const post = (url: URL, headers: Headers, body: Buffer, consume = rawAudio) =>
-    request(url, proxy, { "Content-Type": "application/json", Accept: "application/json", ...headers }, body, signal, consume);
+    request(cfg.ttsProvider, url, proxy, { "Content-Type": "application/json", Accept: "application/json", ...headers }, body, signal, consume);
   switch (cfg.ttsProvider) {
     case "openai_compat":
       return post(target(base, "/audio/speech"), { ...auth(key), Accept: "audio/mpeg, audio/*, application/octet-stream" },
@@ -253,7 +268,7 @@ export async function transcribeCloudStt(cfg: StoredVoiceConfig, base: URL, audi
   const model = cfg.sttModel || sttDefaults[provider];
   const { bytes, baseMime, ext } = audio;
   if (!bytes.length || bytes.length > MAX_AUDIO_BYTES) rejected("response_too_large");
-  const post = (url: URL, headers: Headers, body: Buffer) => request(url, proxy,
+  const post = (url: URL, headers: Headers, body: Buffer) => request(provider, url, proxy,
     { "Content-Type": "application/json", Accept: "application/json", ...headers }, body, signal, async res => {
       const status = res.headers["x-api-status-code"];
       if (provider === "volcengine" && status === "20000003") return Object.freeze({ text: "", model });

@@ -9,7 +9,8 @@ import type {
 } from "@pios/contracts";
 import { createDefaultDemoProjection } from "../apps/console/src/api/demo-data.ts";
 import { createDemoPhase3 } from "../apps/console/src/api/demo-phase3.ts";
-import { ConsoleApiError } from "../apps/console/src/api/ipc-errors.ts";
+import { createHostPhase3 } from "../apps/console/src/api/host-phase3.ts";
+import { ConsoleApiError, type CommandErrorContext } from "../apps/console/src/api/ipc-errors.ts";
 import type { ConsolePlatform } from "../apps/console/src/api/platform.ts";
 import { formatVoiceModeReason, hasConfiguredCloudStt, resolveVoiceReadiness } from "../apps/console/src/api/voice-control.ts";
 import { createContinuousMicController } from "../apps/console/src/api/voice-mode-capture.ts";
@@ -23,6 +24,7 @@ import { classifyTranscribeStopOpts, classifyVoiceStartError } from "../apps/con
 interface MountedSettings {
   readonly html: string;
   readonly hasAttr: (attr: string, val?: string) => boolean;
+  readonly alertText: () => string;
   readonly click: (attr: string, val: string) => Promise<boolean>;
   readonly change: (attr: string, value: string) => boolean;
   readonly saveCalls: readonly { readonly patch: VoiceConfigPatch; readonly toast?: string }[];
@@ -121,6 +123,10 @@ export const mountSettings = (cfg, platform = "macos") => {
   return {
     html, saveCalls,
     hasAttr: (attr, val) => Boolean(findNode(tree, matchAttr(attr, val))),
+    alertText: () => {
+      const el = findNode(tree, matchAttr("role", "alert"));
+      return typeof el?.props?.children === "string" ? el.props.children : "";
+    },
     click: async (attr, val) => {
       const el = findNode(tree, matchAttr(attr, val));
       if (!el || typeof el.props.onClick !== "function") return false;
@@ -497,4 +503,61 @@ test("5. demo-phase3 setVoiceConfig 持久化云端多协议字段与独立识�
 
   const cleared = await demo.setVoiceConfig({ clearSttApiKey: true });
   assert.equal(cleared.hasSttApiKey, false);
+});
+
+test("6. 语音错误上下文（voice）中文映射优先级、host-phase3 透传与火山 APP ID 防填错 UUID 拦截", async () => {
+  const unauthMsg = new ConsoleApiError("unauthorized", "voice").userMessage;
+  assert.equal(unauthMsg, "云端语音认证未通过，请核对对应语音控制台的 API 密钥、APP ID 及服务开通状态。");
+  assert.doesNotMatch(unauthMsg, /本机安全连接需要重新核验/);
+  assert.equal(
+    new ConsoleApiError("unauthorized", "voice", undefined, "豆包语音返回 401：密钥与当前项目不匹配").userMessage,
+    "豆包语音返回 401：密钥与当前项目不匹配",
+  );
+  assert.equal(new ConsoleApiError("unauthorized", "voice", undefined, "HTTP 401 Unauthorized").userMessage, unauthMsg);
+  assert.match(new ConsoleApiError("provider_rejected", "voice").userMessage, /云端语音服务拒绝了本次请求/);
+  assert.match(new ConsoleApiError("proxy_unavailable", "voice").userMessage, /指定的固定代理暂时连不上/);
+  assert.match(new ConsoleApiError("request_timeout", "voice").userMessage, /云端语音请求超时/);
+  assert.match(new ConsoleApiError("transport_failed", "voice").userMessage, /暂时连不上云端语音服务/);
+  assert.match(new ConsoleApiError("rate_limited", "voice").userMessage, /请求受限或额度不足/);
+  assert.match(new ConsoleApiError("quota_exhausted", "voice").userMessage, /请求受限或额度不足/);
+  assert.match(new ConsoleApiError("stale_version", "voice").userMessage, /配置或模型选项刚刚更新过/);
+
+  const capturedContexts: CommandErrorContext[] = [];
+  const hostPhase3 = createHostPhase3({
+    callBusiness: (async (_cmd: unknown, ctx?: CommandErrorContext) => {
+      if (ctx) capturedContexts.push(ctx);
+      return { ok: true };
+    }) as Parameters<typeof createHostPhase3>[0]["callBusiness"],
+    syncAll: async () => createDefaultDemoProjection(),
+    isInitialized: () => false,
+  });
+  await hostPhase3.speakVoice("试听");
+  await hostPhase3.transcribeVoice("YQ==", "audio/wav");
+  assert.deepEqual(capturedContexts, ["voice", "voice"]);
+
+  const volcView = ui.mountSettings(makeCfg({
+    ttsMode: "openai_compat", ttsProvider: "volcengine", endpoint: "https://openspeech.bytedance.com",
+    sttMode: "openai_compat", sttProvider: "volcengine", sttEndpoint: "https://openspeech.bytedance.com",
+  }), "macos");
+  assert.match(volcView.html, /旧版 APP ID（仅旧版填写，新版单密钥请留空）/);
+  assert.doesNotMatch(volcView.html, /识别 App Key（可选）/);
+
+  const uuidVal = "11111111-2222-4333-8444-555555555555";
+  assert.equal(volcView.change("data-voice-tts-appid", uuidVal), true);
+  assert.equal(await volcView.click("id", "btn-voice-save-adv"), true);
+  assert.equal(volcView.saveCalls.length, 0);
+  assert.match(volcView.alertText(), /UUID 格式密钥/);
+
+  assert.equal(volcView.change("data-voice-tts-appid", ""), true);
+  assert.equal(volcView.change("data-voice-stt-appid", uuidVal), true);
+  assert.equal(await volcView.click("id", "btn-voice-save-adv"), true);
+  assert.equal(volcView.saveCalls.length, 0);
+  assert.match(volcView.alertText(), /UUID 格式密钥/);
+
+  assert.equal(volcView.change("data-voice-stt-appid", ""), true);
+  assert.equal(await volcView.click("id", "btn-voice-save-adv"), true);
+  assert.equal(volcView.saveCalls.length, 1);
+  assert.equal(volcView.saveCalls[0]?.patch.ttsAppId, null);
+  assert.equal(volcView.saveCalls[0]?.patch.sttAppId, null);
+  assert.equal(volcView.alertText(), "");
 });

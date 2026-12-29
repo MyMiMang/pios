@@ -58,13 +58,13 @@ export function createHostPhase3(deps: {
       return callBusiness({ kind: "voice.config.set", patch }, "general");
     },
     async speakVoice(text: string) {
-      return callBusiness({ kind: "voice.speak", text }, "general");
+      return callBusiness({ kind: "voice.speak", text }, "voice");
     },
     async stopVoice() {
       return callBusiness({ kind: "voice.stop" }, "general");
     },
     async transcribeVoice(audioBase64: string, mediaType: string) {
-      return callBusiness({ kind: "voice.transcribe", audioBase64, mediaType }, "general");
+      return callBusiness({ kind: "voice.transcribe", audioBase64, mediaType }, "voice");
     },
     async getLocalAsrStatus() {
       return callBusiness({ kind: "voice.asr.status" }, "general");

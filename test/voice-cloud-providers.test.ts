@@ -4,6 +4,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingHttpHeaders, type ServerResponse } from "node:http";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { CompanyError } from "../packages/company/src/index.ts";
 import { createVoiceService } from "../apps/desktop/voice.ts";
 import { validPort, type VoiceConfigPatch } from "@pios/contracts";
 import { environment } from "./runtime-support.ts";
@@ -257,4 +258,48 @@ test("DashScope shared root, versioned and complete recognition endpoints avoid 
     a.json({ choices: [{ message: { content: "你好" } }] }); await a.transcribe();
     assert.equal(a.last().path, path === "/v1" ? "/v1/chat/completions" : full);
   }
+});
+
+test("voice errors expose actionable Chinese details without echoing credentials or upstream bodies", async t => {
+  const a = await setup(t, { ttsProvider: "volcengine", sttProvider: "volcengine", sttApiKey: separate });
+  const sensitive = `https://example.invalid/?token=${key}&secret=${separate}`;
+  function expected(code: string, pattern: RegExp) {
+    return (error: unknown) => {
+      assert.ok(error instanceof CompanyError);
+      assert.equal(error.code, code);
+      const detail = error.presentation?.userDetail;
+      assert.ok(detail && detail === error.message);
+      assert.match(detail, pattern);
+      for (const value of [key, separate, "example.invalid", "token="]) assert.ok(!detail.includes(value));
+      return true;
+    };
+  }
+  for (const [code, check] of [
+    [45000000, expected("unauthorized", /火山语音鉴权或资源权限.*45000000.*豆包语音控制台.*同项目.*APP ID 须留空/)],
+    [403, expected("unauthorized", /火山语音认证未通过.*403.*纯数字 APP ID/)],
+    [123, expected("provider_rejected", /火山语音服务拒绝.*123.*音色 ID、Resource ID/)],
+  ] as const) {
+    a.json({ code, message: sensitive });
+    await assert.rejects(a.voice.speak("试听一句"), check);
+    a.replies.push(r => r.writeHead(200, { "x-api-status-code": String(code) }).end(sensitive));
+    await assert.rejects(a.transcribe(), check);
+  }
+  for (const [status, check] of [
+    [401, expected("unauthorized", /火山语音认证未通过.*401.*豆包语音控制台.*非火山方舟.*新版单密钥请留空 APP ID/)],
+    [429, expected("rate_limited", /云端语音请求受限或额度不足.*HTTP 429.*余额/)],
+    [503, expected("provider_rejected", /云端语音服务拒绝.*HTTP 503.*接口地址/)],
+  ] as const) {
+    a.replies.push(r => r.writeHead(status).end(sensitive));
+    await assert.rejects(a.voice.speak("试听一句"), check);
+  }
+  const generic = expected("unauthorized", /^云端语音认证未通过.*API 密钥、APP ID 及服务开通状态。$/);
+  await a.voice.setConfig({ ttsProvider: "minimax", sttProvider: "dashscope" });
+  a.json({ base_resp: { status_code: 1004, status_msg: sensitive } });
+  await assert.rejects(a.voice.speak("试听一句"), generic);
+  for (const code of ["InvalidApiKey", "Unauthorized"]) {
+    a.json({ code, message: sensitive });
+    await assert.rejects(a.transcribe(), generic);
+  }
+  a.replies.push(r => r.writeHead(403).end(sensitive));
+  await assert.rejects(a.transcribe(), generic);
 });

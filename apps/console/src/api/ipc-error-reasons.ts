@@ -175,3 +175,25 @@ export function ownerActionFallbackErrorText(
       return null;
   }
 }
+
+export function voiceFallbackErrorText(
+  code: ErrorCode | "transport_error",
+): string | null {
+  switch (code) {
+    case "unauthorized":
+      return "云端语音认证未通过，请核对对应语音控制台的 API 密钥、APP ID 及服务开通状态。";
+    case "provider_rejected":
+      return "云端语音服务拒绝了本次请求，请检查接口地址、模型/音色名、APP ID 与服务开通状态。";
+    case "proxy_unavailable":
+      return "指定的固定代理暂时连不上，请检查代理服务或在语音设置中改选不设代理。";
+    case "request_timeout":
+      return "云端语音请求超时，请检查网络或代理设置后重试。";
+    case "transport_failed":
+      return "暂时连不上云端语音服务，请检查网络或代理设置后再试。";
+    case "rate_limited":
+    case "quota_exhausted":
+      return "当前云端语音服务请求受限或额度不足，请检查余额或稍后再试。";
+    default:
+      return null;
+  }
+}
