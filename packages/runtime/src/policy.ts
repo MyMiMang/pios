@@ -26,7 +26,8 @@ export const HEAD_SELF_SERVICE_TOOLS = ["pi.team.inspect", "pi.team.resolve_inci
 const headSelfServiceSet: ReadonlySet<string> = new Set(HEAD_SELF_SERVICE_TOOLS);
 const teamChatTools = new Set(["pi.team.dispatch", "pi.team.status", ...HEAD_SELF_SERVICE_TOOLS]);
 const reserved = new Set([...employee, ...department, ...project, ...executive, ...teamChatTools]);
-const runtimeOpsTools = new Set(["pi.runtime.status", "pi.runtime.probe", "pi.runtime.account_ops", "pi.diagnostics.recent"]);
+const runtimeOpsTools = new Set(["pi.runtime.status", "pi.runtime.probe", "pi.runtime.account_ops", "pi.diagnostics.recent",
+  "pi.peer.list", "pi.peer.ping", "pi.peer.ask"]);
 const isExecutionTool = (name: string) => !reserved.has(name) && !isExecutiveManagementTool(name) &&
   !runtimeOpsTools.has(name) && !isHostDriverCommandName(name) &&
   name !== "pi.app.restart" && !/^pi\.(?:missions?|runtime)\./.test(name) &&

@@ -1,3 +1,5 @@
+import { createRemoteGateway, type RemoteGateway } from "./remote-gateway.ts";
+import { createPeerTools } from "./peer-tools.ts";
 import { join } from "node:path";
 import { openCompanyWithWriter } from "../../packages/company/src/index.ts";
 import { acquireWriter, createDesktopLifecycle, runtimeFiles, toolFiles, startIpc, createHostNativeClient, createHostWitness, routeInternalCommands, type CuaFixture,
@@ -48,11 +50,12 @@ import { createWorkerWorktrees } from "./worker-worktree.ts";
 /** The only production composition root. No raw company handle or model credential crosses the pipe. */
 export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, semantic?: SemanticAdapter,
   cliFixtures?: { mirrors?: MirrorFixtures; terminal?: TerminalAuth } & Pick<RuntimeOptions, "probeTimeouts">, driverFixture?: CuaFixture,
-  hindsightFixture?: HindsightFixture, desktopCli?: DesktopCli | DesktopLifecycleFixture, internal?: { nativeWitness: true }) {
-  if ((cliFixtures || driverFixture || hindsightFixture || desktopCli !== undefined) &&
+  hindsightFixture?: HindsightFixture, desktopCli?: DesktopCli | DesktopLifecycleFixture, internal?: { nativeWitness: true }, consoleDist?: string) {
+  if ((consoleDist !== undefined || cliFixtures || driverFixture || hindsightFixture || desktopCli !== undefined) &&
     (!fixture || process.env[product.envPrefix + "OFFLINE"] !== "1")) throw Error("Not a fixture");
   const writer = acquireWriter(fixture);
   const store = openCompanyWithWriter(writer);
+  let gateway: RemoteGateway | undefined;
   let memory: ManagedHindsight | undefined;
   let asrService: LocalAsrService | undefined;
   let ttsService: LocalTtsService | undefined;
@@ -232,6 +235,10 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
       },
       execute: (command, signal) => handle?.(command, signal) ?? Promise.resolve({ ok: false, code: "unavailable" }),
     });
+    const remoteGateway: RemoteGateway = gateway = createRemoteGateway({ writer, store, runtime, approvals, dispatchCommand,
+      orchestrator: () => { if (!controller) throw Error("Host not ready"); return controller; },
+      ...(consoleDist ? { consoleDist } : {}),
+    });
     const chatTools = createChatTools(writer.root, store, piWorkspace, approvals, learning, resolvedEngines, kit.imports,
       provider => runtime.view().channels.find(c => c.id === provider)?.kind,
       ctx => resolveSpecialistDir(ctx), assistantVault, appRestart,
@@ -247,7 +254,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
         onHeadResumed: controller.onHeadResumed,
       } : undefined, missionWorkspaces, workerWorktrees, coordination, piMcp, runtimeOps, repoQueue, stageCards, selfManage, legacyFixture ? undefined : {
         guard, onFrame: (run, callId, phase) => controller?.hostAction(run, callId, phase),
-      }, legacyFixture, nativeBackend);
+      }, legacyFixture, nativeBackend, { peerTools: createPeerTools(store, approvals, remoteGateway) });
 
     const localAsr = asrService = createLocalAsrService(writer, runtime);
     const localTts = ttsService = createLocalTtsService(writer, runtime, localAsr.installer);
@@ -278,7 +285,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     hindsight.onChange(orchestrator.hindsightChanged);
     desktop.onChange(orchestrator.desktopChanged);
     const commandHandler = handle = companyCommands(store, runtime, orchestrator, kit, hindsight, desktop, {
-      skills: piSkills, sessions: piSessions, workspace: piWorkspace, missionWorkspaces, desktopPrefs,
+      remoteGateway, skills: piSkills, sessions: piSessions, workspace: piWorkspace, missionWorkspaces, desktopPrefs,
       mcp: piMcp, prompts: piPrompts, approvals, routines, proactiveEngine, voice, localAsr, localTts, localKws,
       ...(orchestrator.voiceMode ? { voiceMode: orchestrator.voiceMode } : {}), extChannels, vault: assistantVault, asyncWork,
       worktrees: workerWorktrees, repoQueue, stageCards, stageSandbox, dialogCache,
@@ -307,6 +314,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     const service = ipc = await startIpc(store.instanceId, store.bootId,
       routeInternalCommands(dispatchCommand, bindNativeBridge));
     const localControl = ownerSocket = await startOwnerSocket(writer, dispatchCommand);
+    await remoteGateway.start();
     void proactiveEngine.start();
     extChannels.start();
     stopArchivedPurge = createArchivedDepartmentPurgeObserver(store, {
@@ -330,7 +338,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
       routines.close();
       voice.stop();
       approvals.clearAll();
-      const results = await Promise.allSettled([service.close(), localControl.close(), asyncWork.close(), hindsight.close(),
+      const results = await Promise.allSettled([remoteGateway.close(), service.close(), localControl.close(), asyncWork.close(), hindsight.close(),
         localTts.close(), localKws.close(), localAsr.close(), extChannels.close(),
         orchestrator.close(), proactiveEngine.close(), stageSandbox.close()]);
       await Promise.allSettled([...pending]);
@@ -356,7 +364,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     appRestartService?.close();
     routinesService?.close();
     try {
-      await Promise.allSettled([ipc?.close(), ownerSocket?.close(), ttsService?.close(), kwsService?.close(),
+      await Promise.allSettled([gateway?.close(), ipc?.close(), ownerSocket?.close(), ttsService?.close(), kwsService?.close(),
         asrService?.close(), extChannelsService?.close(), controller?.close(), memory?.close(), proactive?.close(), stageSandbox.close()]);
       await lifecycle?.close();
     } finally { store.close(); }

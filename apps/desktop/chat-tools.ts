@@ -42,11 +42,10 @@ import { RUNTIME_OPS_DEFINITIONS, RUNTIME_OPS_NAMES, type RuntimeOpsService } fr
 import type { WorkerWorktreesService } from "./worker-worktree.ts";
 import { STAGE_PRESENT_TOOL_DEFINITION, STAGE_PRESENT_TOOL_NAME, type StageCardsService } from "./stage-cards.ts";
 import type { SelfManageService } from "./self-manage-tools.ts";
-
+import { PEER_TOOL_NAMES, peerToolSpecs, type createPeerTools } from "./peer-tools.ts";
 type LearningService = ReturnType<typeof createLearning>;
-
 type ChatDefinitionOptions = Readonly<{ hasAttachments?: boolean; roleKind?: RunContext["role"]["kind"]; chatLane?: ChatLane;
-  mission?: boolean; ephemeral?: boolean; targetKind?: Run["target"]["kind"] }>;
+  mission?: boolean; ephemeral?: boolean; targetKind?: Run["target"]["kind"]; clientId?: string | undefined }>;
 export interface ChatToolsService {
   readonly specialistHostTools: readonly HostTool[];
   readonly screenHistory: HostScreenHistory;
@@ -86,14 +85,13 @@ export function createChatTools(
   selfManage?: SelfManageService,
   hostGuard?: HostAppGuard,
   legacyHostFixture = false,
-  nativeBackend?: NativeMacHostBackend,
+  nativeBackend?: NativeMacHostBackend, deps?: Readonly<{ peerTools?: ReturnType<typeof createPeerTools> }>,
 ): ChatToolsService {
   const terminals = createPiTerminalPool();
   const wsTools = createPiWorkspaceTools(), screenHistory = createHostScreenHistory(writerRoot);
   const wsMap = new Map<string, PiWorkspaceToolSpec>(wsTools.map(t => [t.name, t]));
   const browsers = new Map<RunId, { port: BrowserPort; revision: string | null; dir: string }>();
   const desktops = new Map<RunId, DesktopHandle>();
-
   const extraChatDefs: ToolDefinition[] = [
     ...memoryToolDefinitions,
     ...(imports ? [{
@@ -151,7 +149,7 @@ export function createChatTools(
     ...extraChatDefs, PI_TERMINAL_TOOL_DEFINITION,
     ...EXECUTIVE_TOOL_DEFINITIONS,
     ...HEAD_TOOL_DEFINITIONS,
-    ...(runtimeOps ? RUNTIME_OPS_DEFINITIONS : []),
+    ...(runtimeOps ? RUNTIME_OPS_DEFINITIONS : []), ...(deps?.peerTools ? peerToolSpecs : []),
     ...(coordination?.definitions ?? []),
     ...(piMcp ? MCP_CHAT_DEFINITIONS : []),
     ...(vault ? VAULT_TOOL_DEFINITIONS : []),
@@ -162,7 +160,6 @@ export function createChatTools(
   const chatToolNames = new Set(allChatDefinitions.map(d => d.name));
   const enabledMcp = () => piMcp?.list().some(server => server.enabled) ?? false;
   const workspaceOptions = () => ({ fullAccess: store.fullAccessState().enabled, writerRoot });
-
   function chatDefinitionsFor(policy: Readonly<{ builtinBrowser: boolean; assistantDesktop: boolean; hostControl: boolean }>,
     options?: ChatDefinitionOptions): readonly ToolDefinition[] {
     const browser = policy.builtinBrowser && (engines.browser?.available?.() ?? true);
@@ -174,6 +171,7 @@ export function createChatTools(
       if (isExecutiveManagementTool(d.name)) return roleKind === "executive" && options?.targetKind === "chat" && !options.ephemeral && !options.mission;
       if (d.name === STAGE_PRESENT_TOOL_NAME) return options?.targetKind !== "task";
       if (options?.targetKind === "task") return roleKind === "head" && HEAD_TOOL_NAMES.has(d.name);
+      if (PEER_TOOL_NAMES.has(d.name)) return roleKind === "executive" && !(d.name === "pi.peer.ask" && options?.clientId?.startsWith("peer-inbound-"));
       if (RUNTIME_OPS_NAMES.has(d.name)) return roleKind === "executive";
       if (options?.mission || options?.targetKind === "mission") return false;
       if (HEAD_TOOL_NAMES.has(d.name)) return roleKind === "head";
@@ -276,6 +274,10 @@ export function createChatTools(
     if (name === STAGE_PRESENT_TOOL_NAME && stageCards && (ctx.target.kind === "chat" ||
       (ctx.role.kind === "executive" ? ctx.target.kind === "mission" : ctx.target.kind === "task")))
       return { value: stageCards.present(ctx, args) };
+    if (PEER_TOOL_NAMES.has(name)) {
+      if (!deps?.peerTools) throw new CompanyError("denied", "Peer tools unavailable");
+      return deps.peerTools.invoke(ctx, run, name, args, assertLive);
+    }
     if (RUNTIME_OPS_NAMES.has(name)) {
       if (ctx.role.kind !== "executive" || !runtimeOps || (ctx.target.kind !== "chat" && ctx.target.kind !== "mission"))
         throw new CompanyError("denied", "Runtime tools require executive scope");

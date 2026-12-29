@@ -1,8 +1,10 @@
+export type * from "./remote.ts";
 import type { ApprovalId, ArtifactId, MissionId, ModelPick, RoleId, RunId, TaskId, UtcMillis } from "./organization.ts";
 import type { InboxMessage, Run } from "./work.ts";
 
 /** These local reads may share the tool lane; unknown tools are exclusive by default. */
 export const PARALLEL_READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
+  "pi.peer.list", "pi.peer.ping",
   "pi.read", "pi.ls", "pi.find", "pi.grep", "workspace.list", "workspace.read", "workspace.diff", "text.count",
   "pi.attachment.read", "skill.read", "artifact.read", "department.view", "mission.view", "task.view",
   "pi.missions.list", "pi.mission.inspect", "pi.team.status", "pi.team.inspect", "pi.runtime.status", "pi.diagnostics.recent",

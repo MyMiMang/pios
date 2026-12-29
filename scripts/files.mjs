@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 export const root = fileURLToPath(new URL("../", import.meta.url));
 const outputs = new Set([
   ".git", ".local", "apps/console/dist", "apps/desktop/src-tauri/target",
-  "apps/desktop/src-tauri/gen/schemas",
+  "apps/desktop/src-tauri/gen/schemas", "apps/desktop/src-tauri/runtime/console-dist",
 ]);
 const runtime = "apps/desktop/src-tauri/runtime/";
 export function* files(relative = "") {

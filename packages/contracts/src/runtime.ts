@@ -1,3 +1,4 @@
+import type { RemoteAndPeerCommand, RemoteAndPeerReplies } from "./remote.ts";
 import type { VoiceModeFrame } from "./voice-control-mode.ts";
 import type { CoordinationCommand, CoordinationReplies, WorkFrame } from "./coordination.ts";
 import { PRODUCT_MANIFEST } from "./product.ts";
@@ -174,7 +175,7 @@ export type RuntimeCommand = SettingsChange | DiscoveryCommand | CliCommand | Re
 >;
 export type BusinessCommand = CompanyCommand | RuntimeCommand | ToolsCommand | LearningCommand | HindsightCommand | PermissionsCommand
   | ToolsAdminCommand | DesktopCommand | DesktopFilesCommand | DesktopPrefsCommand | PiFeaturesCommand | Phase3Command
-  | AssistantVaultCommand | CoordinationCommand | StageCardCommand;
+  | AssistantVaultCommand | CoordinationCommand | StageCardCommand | RemoteAndPeerCommand;
 export const BUSINESS_PATH = PRODUCT_MANIFEST.commandPath;
 export type FastState = Readonly<{
   requested: boolean; dispatched: boolean; observed: "fast" | "standard" | "unconfirmed";
@@ -274,5 +275,5 @@ export type BusinessReplies = {
   "stream.after": StreamPage;
 } & Record<SettingsChange["kind"], LiveRuntimeView> & Record<Exclude<CliCommand["kind"], "cli.probe">, CliStatus>
   & ToolsReplies & LearningReplies & HindsightReplies & PermissionsReplies & ToolsAdminReplies & DesktopReplies & DesktopFilesReplies
-  & DesktopPrefsReplies & PiFeaturesReplies & Phase3Replies & AssistantVaultReplies & CoordinationReplies & StageCardReplies;
+  & DesktopPrefsReplies & PiFeaturesReplies & Phase3Replies & AssistantVaultReplies & CoordinationReplies & StageCardReplies & RemoteAndPeerReplies;
 export type BusinessReply<T extends BusinessCommand> = BusinessReplies[T["kind"]];

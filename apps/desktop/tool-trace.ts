@@ -111,7 +111,13 @@ function privateArgKeys(tool: string | undefined, args: TraceArgs): readonly str
   }
 }
 
+const peerActions = new Map([
+  ["pi.peer.list", "列出互联电脑"], ["pi.peer.ping", "检查互联电脑连接"], ["pi.peer.ask", "发送跨机协作请求"],
+]);
+
 export function summarizeToolArgs(args: TraceArgs, tool?: string): string {
+  const peerAction = tool && peerActions.get(tool);
+  if (peerAction) return peerAction;
   if (!args || typeof args !== "object") return "";
   if (tool === "pi.patch") {
     const { paths, fileCount } = patchPathSummary(args);
@@ -167,6 +173,7 @@ function firstPreview(obj: TraceArgs | undefined, keys: readonly string[], maxLe
 export function summarizeToolOutput(value: unknown, tool?: string, args?: TraceArgs): Readonly<{ failed: boolean; preview: string }> {
   const obj = value && typeof value === "object" && !Array.isArray(value) ? value as TraceArgs : undefined;
   const failed = obj?.ok === false || obj?.denied === true || (typeof obj?.error === "string" && obj.error.trim().length > 0);
+  if (tool && peerActions.has(tool)) return { failed, preview: failed ? "互联电脑操作未完成" : "互联电脑操作已完成（内容已隐藏）" };
   if (tool && isExecutiveManagementTool(tool)) return { failed, preview: failed ? "管理操作未完成" : "管理操作已完成" };
   if (tool === "pi.terminal") {
     const text = failed ? obj?.reason ?? obj?.error : args?.action === "write" ? undefined : obj?.output;
@@ -221,7 +228,7 @@ export async function traceToolInvoke(
       tool,
       argsSummary,
       status: "error",
-      outputPreview: isExecutiveManagementTool(tool) ? "管理操作未完成" : tool === "pi.patch" ? "补丁未确认完成" :
+      outputPreview: peerActions.has(tool) ? "互联电脑操作未完成" : isExecutiveManagementTool(tool) ? "管理操作未完成" : tool === "pi.patch" ? "补丁未确认完成" :
         clampText(msg || "工具调用异常", ERROR_PREVIEW_LIMIT),
       durationMs: Math.max(0, Date.now() - startedAt),
       ...scope,

@@ -10,7 +10,7 @@ export { distillExperienceFromEvidence } from "./auto-distill.ts";
 import { saveCompanyMemory } from "./memory-tools.ts";
 
 const markers = /^(?:(?:请|麻烦你?|帮我|给我)\s*)?(记住|切记|从现在起|以后|今后|统一按|不要再|务必遵循|长期偏好|我习惯|我偏好|请默认|默认按|一律按)[\s，、：,:]*/u;
-const internal = /^(?:brain-escalate-|routine-|restart_resume_|proactive-reminder-|proactive-ack-)/;
+const internal = /^(?:peer-inbound-|brain-escalate-|routine-|restart_resume_|proactive-reminder-|proactive-ack-)/;
 const candidates = (value: string) => value.split(/[\n。！？；]+/u, 24).map(line => line.trim());
 
 export function captureChatMemory(store: CompanyStore, chat: InboxMessage, role: RoleVersion,

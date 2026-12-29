@@ -153,7 +153,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
   function tryProactiveChat(data: MessageInput) {
     if (typeof data.clientId !== "string" || typeof data.content !== "string" || data.ephemeral || data.targetMissionId ||
       data.targetRoleId || data.chatLane === "brain" || data.attachments?.length || data.importedFiles?.length ||
-      /^(?:routine-|restart_resume_|brain-|async-followup-|mission-receipt-|proactive-)/u.test(data.clientId)) return null;
+      /^(?:peer-inbound-|routine-|restart_resume_|brain-|async-followup-|mission-receipt-|proactive-)/u.test(data.clientId)) return null;
     const intent = parseProactiveChatIntent(data.content, Date.now());
     if (!intent) return null;
     if (intent.kind === "create_once") return store.acceptProactiveChat(data, {
@@ -293,11 +293,13 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
       } else if (projectOperator && store.fullAccessState().enabled) role = { ...role, toolCaps: [...new Set([...role.toolCaps, ...tools.keys()])] };
       const hasAttachments = Boolean(chat?.importedFiles?.length) || (!ephemeral && !!chat &&
         store.listSegmentMessages(chat.segmentId, 100).some(m => !m.ephemeral && Boolean(m.importedFiles?.length)));
+      const clientId = chat?.clientId ?? (r.missionId ? store.getMessage(store.getMission(r.missionId).sourceMessageId).clientId : undefined);
       const chatDefs = !oneShot && chatTools && (chat || r.target.kind === "mission" || (r.target.kind === "task" && role.kind === "head"))
-        ? chatTools.chatDefinitionsFor(store.toolsPolicy(), { hasAttachments, roleKind: role.kind,
+        ? chatTools.chatDefinitionsFor(store.toolsPolicy(), { hasAttachments, roleKind: role.kind, clientId,
           ...(chatLane !== undefined ? { chatLane } : {}), targetKind: r.target.kind }) : [];
       const restricted = r.missionId && isVoiceClient(store.getMessage(store.getMission(r.missionId).sourceMessageId).clientId);
       const names = oneShot ? [] : allowedTools(role, r.target, [...tools.keys(), ...chatDefs.map(d => d.name), ...(projectOperator ? ["task.handoff"] : [])])
+        .filter(n => !(clientId?.startsWith("peer-inbound-") && ["pi.peer.ask", "pi.memory_remember", "pi.memory_forget"].includes(n)))
         .filter(n => (!restricted || voiceDescendantTool(n)) && (n !== "mission.open" || role.kind !== "executive" || !chat || chatLane !== "front"));
       if (names.includes("pi.attachment.read")) attachmentReaders.add(r.id);
       const specs = [...definitions(names.filter(n => !chatDefs.some(d => d.name === n)), tools), ...chatDefs.filter(d => names.includes(d.name))];

@@ -1,3 +1,4 @@
+import { createRemotePeerHandlers, REMOTE_PEER_FIELDS, isRemotePeerCommand } from "./remote-commands.ts";
 import { parseChineseTimeExpression } from "./proactive-nlp.ts";
 import { randomUUID } from "node:crypto";
 import { CompanyError, type CompanyStore } from "../../packages/company/src/index.ts";
@@ -54,6 +55,7 @@ export type PiCommandServices = Readonly<{
   localTts?: import("./local-tts.ts").LocalTtsService;
   localKws?: import("./local-kws.ts").LocalKwsService;
   voiceMode?: ReturnType<typeof import("./voice-mode.ts").createVoiceMode>;
+  remoteGateway?: import("./remote-gateway.ts").RemoteGateway;
   extChannels: ExtChannelsService;
   vault: AssistantVaultService;
   asyncWork?: AsyncWorkService;
@@ -150,7 +152,7 @@ const fields: Readonly<Record<BusinessCommand["kind"], string>> = {
   "channel.put": "channel expectedRevision", "account.put": "account expectedRevision secret?",
   "account.select": "channel accountId drain expectedRevision", "account.remove": "channel accountId expectedRevision",
   "proxy.put": "proxy expectedRevision", "proxy.remove": "proxyId expectedRevision",
-  ...COORDINATION_FIELDS,
+  ...COORDINATION_FIELDS, ...REMOTE_PEER_FIELDS,
 };
 
 const OMIT_IF_NULL = new Set([
@@ -221,6 +223,7 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
   const asyncWork = pi.asyncWork ?? createAsyncWork(readOnlyWork(kit), task => {
     host.workProgress({ kind: "async", task }, task.segmentId, { messageId: task.messageId });
   });
+  const handleRemote = createRemotePeerHandlers(pi.remoteGateway);
   const handleCoordination = createCoordinationHandlers(store, runtime, host, asyncWork, pi.missionWorkspaces, pi.worktrees);
   function currentCompanySegment(): SegmentId | null {
     try { return store.getCompany().segmentId; }
@@ -255,6 +258,7 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
     return time.fireAt;
   }
   async function execute(c: BusinessCommand, signal?: AbortSignal): Promise<BusinessReplies[BusinessCommand["kind"]]> {
+    if (isRemotePeerCommand(c)) return handleRemote(c, signal);
     if (isCoordinationCommand(c)) return handleCoordination(c);
     switch (c.kind) {
       case "tools.capabilities": return kit.capabilities(desktop.capability);
