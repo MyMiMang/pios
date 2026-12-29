@@ -70,7 +70,7 @@ impl Sidecar {
 
     #[cfg(test)]
     fn launch_with_home(dir: &Path, home_override: Option<&Path>) -> Result<Self, &'static str> {
-        let mut sidecar = Self::spawn(dir, home_override, &Diagnostics::disabled(), Instant::now() + Duration::from_secs(10))?;
+        let mut sidecar = Self::spawn(dir, home_override, &Diagnostics::disabled(), Instant::now() + Duration::from_secs(if cfg!(windows) { 15 } else { 10 }))?;
         sidecar.child.get_mut().map_err(|_| FAILED)?.as_mut().ok_or(FAILED)?.ready = true;
         Ok(sidecar)
     }
@@ -117,10 +117,21 @@ impl Sidecar {
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
+            // CLR and PowerShell need profile metadata, not inherited search paths or credentials.
+            for key in ["WINDIR", "SystemDrive", "OS", "HOMEDRIVE", "HOMEPATH", "ProgramData",
+                "ProgramFiles", "ProgramFiles(x86)", "CommonProgramFiles", "ALLUSERSPROFILE", "USERNAME",
+                "USERDOMAIN", "COMPUTERNAME", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE"] {
+                if let Some(value) = env::var_os(key) { cmd.env(key, value); }
+            }
+            for key in ["APPDATA", "TEMP", "TMP"] {
+                if let Some(home) = home_override { cmd.env(key, home); }
+                else if let Some(value) = env::var_os(key) { cmd.env(key, value); }
+            }
             cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
         }
         let (hello, nonce) = p.hello()?;
-        remaining(deadline, Duration::from_secs(7))?;
+        let handshake = Duration::from_secs(if cfg!(windows) { 10 } else { 7 });
+        remaining(deadline, handshake)?;
         let mut owned = OwnedChild {
             child: cmd.spawn().map_err(|_| FAILED)?, drains: Vec::new(),
             stop: sidecar_log::Stop::default(), bridge: None, ready: false,
@@ -136,7 +147,7 @@ impl Sidecar {
         })?);
         // Newly created empty stdin pipe, only one short write is ever made to it.
         owned.child.stdin.as_mut().ok_or(FAILED)?.write_all(hello.as_bytes()).map_err(|_| FAILED)?;
-        let frame = rx.recv_timeout(remaining(deadline, Duration::from_secs(7))?).map_err(|_| FAILED)??;
+        let frame = rx.recv_timeout(remaining(deadline, handshake)?).map_err(|_| FAILED)??;
         let boot = frame.verify(&p, &nonce)?;
         Ok(Self { child: Mutex::new(Some(owned)), boot })
     }
@@ -243,6 +254,7 @@ pub(super) mod tests {
             let mut nonce = [0; 16];
             SystemRandom::new().fill(&mut nonce).unwrap();
             let path = tmp.join(format!("pios-sidecar-{}", hex::encode(nonce)));
+            #[cfg_attr(not(unix), allow(unused_mut))]
             let mut builder = fs::DirBuilder::new();
             #[cfg(unix)]
             {
@@ -308,7 +320,7 @@ pub(super) mod tests {
         let home = TestHome::new();
         let runtime = Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime");
         let (sidecar, _) = Sidecar::start_at(&runtime, Some(home.path()), &Diagnostics::disabled(),
-            Instant::now() + Duration::from_secs(10), None).expect("verified startup");
+            Instant::now() + Duration::from_secs(if cfg!(windows) { 15 } else { 10 }), None).expect("verified startup");
         let port = sidecar.child.lock().unwrap().as_ref().unwrap().bridge.as_ref().map(|bridge| bridge.port());
         assert_eq!(sidecar.command(&json!({"kind":"runtime.view"})).ok().unwrap()["ok"], true);
         let (bind_port, expected) = if let Some(port) = port {

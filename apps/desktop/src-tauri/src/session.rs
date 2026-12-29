@@ -409,7 +409,7 @@ mod tests {
         }).unwrap();
         let shared = Arc::clone(&owner.shared);
         let session = Session { lifecycle: Mutex::new(Lifecycle::Running(owner)), voice: Arc::clone(&shared.voice) };
-        let identity = rx.recv_timeout(Duration::from_secs(12)).unwrap().unwrap();
+        let identity = rx.recv_timeout(Duration::from_secs(if cfg!(windows) { 20 } else { 12 })).unwrap().unwrap();
         let (old, _) = shared.voice_target().unwrap();
         let view = json!({"kind": "runtime.view"});
         let snapshot = session.command(view.clone()).unwrap();

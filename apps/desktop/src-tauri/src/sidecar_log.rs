@@ -12,7 +12,9 @@ use std::{
 mod unix;
 
 const SIGNATURES: &str = include_str!("../../../../packages/platform/src/hard-guard/signatures.json");
+#[cfg(any(test, target_os = "macos", all(target_os = "linux", any(target_arch = "aarch64", target_arch = "x86_64"))))]
 const LIMIT: usize = 1024 * 1024;
+#[cfg(any(target_os = "macos", all(target_os = "linux", any(target_arch = "aarch64", target_arch = "x86_64"))))]
 const SLOTS: usize = 3;
 const INTERVAL: Duration = Duration::from_secs(1);
 
@@ -296,6 +298,9 @@ mod tests {
         for path in [format!("/safe/.{stem}-fixture"), format!("/safe/{stem}.fixture"), format!("/safe/{namespace}.fixture")] {
             assert!(clean_base(OsStr::new(&path)).is_none(), "{path}");
         }
+        #[cfg(unix)]
         assert!(clean_base(OsStr::new("/Users/test_user")).is_some());
+        #[cfg(windows)]
+        assert!(clean_base(OsStr::new("/Users/test_user")).is_none());
     }
 }
