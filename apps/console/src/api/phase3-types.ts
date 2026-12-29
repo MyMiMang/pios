@@ -1,10 +1,11 @@
 import type {
   AssistantVaultEntryInput, AssistantVaultEntryView, EvolutionEffectView, EvolutionReflectResult,
-  ExtChannelInput, ExtChannelSendResult, ExtChannelView, ProactiveCreateInput, ProactiveDeliveryView,
-  ProactiveItemView, ProactiveListFilter, ProactivePolicyPatch, ProactivePolicyView,
-  ProactiveRescheduleInput, RoutineInput, RoutineRunResult, RoutineView, SegmentId, VoiceConfigPatch,
-  VoiceConfigView, VoiceModeCapturePhase, VoiceModeReplies, VoiceModeScope, VoiceModeSend,
-  VoiceModeStopWhy, VoiceModeStt, VoiceSpeakResult, VoiceTranscribeResult,
+  ExtChannelInput, ExtChannelSendResult, ExtChannelView, LocalAsrModelId, LocalAsrStatusView,
+  ProactiveCreateInput, ProactiveDeliveryView, ProactiveItemView, ProactiveListFilter,
+  ProactivePolicyPatch, ProactivePolicyView, ProactiveRescheduleInput, RoutineInput,
+  RoutineRunResult, RoutineView, SegmentId, VoiceConfigPatch, VoiceConfigView,
+  VoiceModeCapturePhase, VoiceModeReplies, VoiceModeScope, VoiceModeSend, VoiceModeStopWhy,
+  VoiceModeStt, VoiceSpeakResult, VoiceTranscribeResult,
 } from "@pios/contracts";
 import type { ConsoleProjection } from "./types.ts";
 
@@ -26,6 +27,13 @@ export interface Phase3Transport {
   speakVoice(text: string): Promise<VoiceSpeakResult>;
   stopVoice(): Promise<Readonly<{ stopped: boolean }>>;
   transcribeVoice(audioBase64: string, mediaType: string): Promise<VoiceTranscribeResult>;
+  getLocalAsrStatus?(): Promise<LocalAsrStatusView>;
+  installLocalAsr?(
+    model: LocalAsrModelId,
+    opts?: { readonly proxyId?: string | null; readonly mirror?: string | null },
+  ): Promise<LocalAsrStatusView>;
+  cancelLocalAsr?(): Promise<LocalAsrStatusView>;
+  uninstallLocalAsr?(model?: LocalAsrModelId): Promise<LocalAsrStatusView>;
 
   voiceModeStart?(input: {
     readonly segmentId: SegmentId;

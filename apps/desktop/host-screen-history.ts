@@ -22,7 +22,7 @@ type ActionEvent = { kind: "action"; op: string; summary: string };
 type Event = { app: string; timestampMs: number } & (ScreenEvent | ActionEvent);
 type Frame = { bytes: number; timestampMs: number };
 const frameName = /^seq_([1-9]\d*)\.jpg$/u;
-const operations = /^(?:click|double_click|right_click|drag|scroll|hotkey|type|clipboard|open_app|activate_app)$/u;
+const operations = /^(?:click|double_click|right_click|drag|scroll|hotkey|type|clipboard|open_app|activate_app|open_url)$/u;
 const folded = (text: string) => text.normalize("NFKC").toLowerCase();
 const clean = (text: string, size: number) => Array.from(text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ").trim()).slice(0, size).join("");
 const sensitive = (app?: string, title?: string) => isHardBlockedSensitiveText(app, title) ||

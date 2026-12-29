@@ -2,7 +2,7 @@ import type { HostGuardrailReason } from "./host-execution.ts";
 import type { MessageId, RunId, SegmentId } from "./organization.ts";
 
 export type VoiceModeScope = Readonly<{ modeId: string; generation: number }>;
-export type VoiceModeStt = "openai_compat" | "local_streaming";
+export type VoiceModeStt = "local_onnx" | "openai_compat" | "local_streaming";
 export type VoiceModeSend = "preview_2s" | "manual" | "direct";
 export type VoiceModeCapturePhase = "listening" | "recognizing" | "preview" | "speaking";
 export type VoiceModeStopWhy = "button" | "escape" | "spoken" | "blur" | "unmount" | "stream_lost" | "capture_error";

@@ -140,7 +140,7 @@ test("8 款原始元数据：7 款可用视觉，无 off 降级 low；仅指定�
   }
 });
 
-test("语音只转发已见证的图片，快模型看当前图，慢模型复核前后图", async t => {
+test("语音只转发已见证的图片，快模型连续看图并口语收尾，不逐步调用慢模型", async t => {
   const seen: { model: string; images: readonly typeof image[]; prior: number; key?: string | null | undefined }[] = [];
   const systems = new Set<string>();
   const { runtime } = environment(t, { runtime: { async directPerform(ctx, _signal, io) {
@@ -148,9 +148,10 @@ test("语音只转发已见证的图片，快模型看当前图，慢模型复�
     assert.doesNotMatch(io.prompt, /native-view|data:image|iVBORw/);
     systems.add(io.system);
     seen.push({ model: ctx.modelRoute.sent.model, images: io.images, prior: io.priorTurns?.length ?? 0, key: ctx.threadKey });
-    if (obj(JSON.parse(io.prompt)).mode === "fast") {
-      io.delta('{"n":1,"op":"input","args":{"kind":"scroll","display":"primary","x":2,"y":4,"direction":"down","amount":1}}\n{"n":2,"op":"end"}\n');
-    } else io.delta(seen.length === 2 ? '{"kind":"continue","correction":"再滚一屏"}' : '{"kind":"done"}');
+    assert.equal(obj(JSON.parse(io.prompt)).mode, "fast");
+    if (seen.length === 3) io.delta('{"status":"done","reply":"已经滚好了。"}');
+    else io.delta(JSON.stringify({ status: "act", actions: [{ op: "input", args: { kind: "scroll", display: "primary",
+      x: 2, y: 4, direction: "down", amount: seen.length } }] }));
   } } });
   const vision = { supportsImageInput: true, exactThinkingLevels: levels };
   const loop = await server(t, () => assert.fail("unexpected transport"));
@@ -175,11 +176,10 @@ test("语音只转发已见证的图片，快模型看当前图，慢模型复�
     { completed: 1, effect: "confirmed" });
   assert.equal(systems.size, 1);
   assert.deepEqual(seen.map(({ model, images, prior }) => [model, images.length, prior]),
-    [["actor", 1, 0], ["verifier", 2, 0], ["actor", 1, 2], ["verifier", 2, 2]]);
+    [["actor", 1, 0], ["actor", 1, 2], ["actor", 1, 4]]);
   assert.ok(seen[0]?.key && seen[1]?.key);
-  assert.notEqual(seen[0]?.key, seen[1]?.key);
+  assert.equal(seen[0]?.key, seen[1]?.key);
   assert.equal(seen[0]?.key, seen[2]?.key);
-  assert.equal(seen[1]?.key, seen[3]?.key);
   application = "Keychain"; seen.length = 0;
   await assert.rejects(runVoiceMode("当前页往下滚一屏", runtime, fast, signal(), deps, undefined, options), { reason: "sensitive_window" });
   assert.deepEqual(seen, []);

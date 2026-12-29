@@ -63,9 +63,10 @@ function resolveDetailText(state: ContinuousVoiceState): string | null {
     case "listening":
       if (state.notice) return state.notice;
       if (state.backgrounded) return "已切到后台持续收音，按 Esc 或点悬浮条可秒停。";
+      if (state.stt === "local_onnx") return "本地高精度离线";
       return state.stt === "local_streaming" ? "本机离线" : null;
     case "awaiting_approval":
-      return "请在上方确认；口头「确认」不会代为批准。";
+      return "请在上方确认，或点顶部悬浮条「去确认」；口头「确认」不会代为批准。";
     case "error":
       return state.micError?.detail || state.reasonSummary || "已安全停止。";
     default:
@@ -74,6 +75,9 @@ function resolveDetailText(state: ContinuousVoiceState): string | null {
 }
 
 function resolveHelpText(state: ContinuousVoiceState): string {
+  if (state.stt === "local_onnx") {
+    return "本地高精度离线语音通话（全程本机识别，录音不上传云端），说完稍停自动发送并播报回复；派司说话时可点「打断」接着说，随时说「停」或按 Esc 挂断。高危操作仍强制人工确认。";
+  }
   if (state.stt === "local_streaming") {
     return "本机离线语音通话（不上传云端），说完稍停自动发送并播报回复；派司说话时可点「打断」接着说，随时说「停」或按 Esc 挂断。高危操作仍强制人工确认。";
   }
@@ -331,7 +335,7 @@ export function ContinuousVoiceControlBar({
           <div className="vc-actions">
             {showDirectNotice && (
               <span className="vc-notice" data-voice-direct-notice="true">
-                识别后直接发送；支付、发信、删除、回车等高危操作仍需你手动确认
+                识别后直接发送；支付、发信、删除、终端等高危操作仍需你手动确认
               </span>
             )}
             {showHostNotice && (

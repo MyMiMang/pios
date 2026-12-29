@@ -30,7 +30,7 @@ pub(crate) fn map_point(bounds: Bounds, frame: [u32; 2], point: [f64; 2], to: Sp
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum Kind { Click, DoubleClick, RightClick, Drag, Scroll, Type, Hotkey, OpenApp, ActivateApp }
+pub(crate) enum Kind { Click, DoubleClick, RightClick, Drag, Scroll, Type, Hotkey, OpenApp, ActivateApp, OpenUrl }
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -47,6 +47,7 @@ pub(crate) struct Action {
     #[serde(default)] pub keys: Vec<String>,
     pub app_name_or_bundle_id: Option<String>,
     pub text: Option<String>,
+    pub url: Option<String>,
     pub expected_app_bundle_id: Option<String>,
     pub expected_window_id: Option<u32>,
 }
@@ -67,6 +68,14 @@ fn number(value: Option<f64>) -> String {
         let digits = format!("{remainder:06}");
         format!("{sign}{whole}.{}", digits.trim_end_matches('0'))
     }
+}
+
+fn valid_url_input(raw: &str) -> bool {
+    if raw.len() > 2048 || raw.chars().any(|c| c.is_whitespace() || c.is_control() || c == '\\') { return false; }
+    let Some((scheme, rest)) = raw.split_once("://") else { return false; };
+    if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") { return false; }
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    !authority.is_empty() && !authority.contains('@')
 }
 
 impl Action {
@@ -96,6 +105,15 @@ impl Action {
             || self.app_name_or_bundle_id.as_ref().is_some_and(|app| !token(app) || app.contains(['/', '\\', ':'])) {
             return Err("invalid_action");
         }
+        if (self.kind == Kind::OpenUrl) != self.url.is_some() { return Err("invalid_action"); }
+        if let Some(raw) = &mut self.url {
+            if !valid_url_input(raw) { return Err("invalid_action"); }
+            let url = tauri::Url::parse(raw).map_err(|_| "invalid_action")?;
+            if url.host().is_none() || !url.username().is_empty() || url.password().is_some() || url.as_str().len() > 2048 {
+                return Err("invalid_action");
+            }
+            *raw = url.to_string();
+        }
         if (self.kind == Kind::Type) != self.text.is_some() { return Err("invalid_action"); }
         if let Some(text) = &mut self.text {
             if text.is_empty() || text.chars().any(|c| c.is_control() && !matches!(c, '\r' | '\n' | '\t')) {
@@ -110,7 +128,7 @@ impl Action {
         let kind = match self.kind {
             Kind::Click => "click", Kind::DoubleClick => "double_click", Kind::RightClick => "right_click",
             Kind::Drag => "drag", Kind::Scroll => "scroll", Kind::Type => "type", Kind::Hotkey => "hotkey",
-            Kind::OpenApp => "open_app", Kind::ActivateApp => "activate_app",
+            Kind::OpenApp => "open_app", Kind::ActivateApp => "activate_app", Kind::OpenUrl => "open_url",
         };
         let space = match self.coord_space { Space::Logical => "logical", Space::Image => "image" };
         let display = self.display_id.unwrap_or_default();
@@ -121,8 +139,12 @@ impl Action {
         let dx = self.delta_x.map(|n| n.to_string()).unwrap_or_default();
         let dy = self.delta_y.map(|n| n.to_string()).unwrap_or_default();
         let keys = self.keys.join(",");
-        let wire = format!("v1|gen={generation}|kind={kind}|coordSpace={space}|displayId={display}|x={}|y={}|toX={}|toY={}|dx={dx}|dy={dy}|keys={keys}|app={app}|textLen={text_len}|textSha256={sha}",
+        let mut wire = format!("v1|gen={generation}|kind={kind}|coordSpace={space}|displayId={display}|x={}|y={}|toX={}|toY={}|dx={dx}|dy={dy}|keys={keys}|app={app}|textLen={text_len}|textSha256={sha}",
             number(self.x), number(self.y), number(self.to_x), number(self.to_y));
+        if self.kind == Kind::OpenUrl {
+            wire.push_str("|url=");
+            wire.push_str(self.url.as_deref().unwrap_or_default());
+        }
         hex::encode(digest(&SHA256, wire.as_bytes()).as_ref())
     }
 }
@@ -144,15 +166,36 @@ fn valid_keys(keys: &[String]) -> bool {
     })
 }
 
-pub(crate) fn hotkey_policy(keys: &[String], approved: bool) -> Result<(), &'static str> {
+fn submit_context(app: &str, title: &str) -> bool {
+    if matches!(app.trim().to_ascii_lowercase().as_str(),
+        "com.apple.terminal" | "com.googlecode.iterm2" | "dev.warp.warp-stable" | "org.alacritty"
+        | "net.kovidgoyal.kitty" | "com.mitchellh.ghostty" | "com.github.wez.wezterm" | "co.zeit.hyper"
+        | "com.apple.scripteditor2" | "com.apple.automator" | "terminal" | "终端" | "終端機" | "iterm" | "iterm2"
+        | "warp" | "alacritty" | "kitty" | "ghostty" | "wezterm" | "hyper" | "script editor" | "脚本编辑器" | "automator" | "自动操作"
+        | "com.tencent.xinwechat" | "微信" | "wechat" | "com.electron.lark" | "飞书" | "lark" | "feishu"
+        | "com.alibaba.dingtalkmac" | "钉钉" | "dingtalk" | "com.tencent.weworkmac" | "企业微信" | "wecom"
+        | "com.tencent.qq" | "qq" | "com.apple.mail" | "邮件" | "mail" | "com.apple.mobilesms" | "信息" | "messages"
+        | "com.tinyspeck.slackmacgap" | "slack" | "ru.keepcoder.telegram" | "org.telegram.desktop" | "telegram"
+        | "com.hnc.discord" | "discord" | "net.whatsapp.whatsapp" | "whatsapp") { return true; }
+    let title = title.to_ascii_lowercase();
+    ["支付", "付款", "转账", "汇款", "下单", "提交订单", "确认订单", "发信", "发送", "发布", "不可逆", "删除",
+        "匯款", "打款", "结算", "結算", "下單", "确认购买", "立即购买", "充值", "提现", "收银台", "扣款",
+        "發送", "發佈", "群发", "发帖", "发邮件", "发消息", "发微信", "回复邮件", "写邮件", "撰写邮件", "新建邮件", "提交", "刪除", "清空废纸篓", "清空回收站", "格式化", "销毁", "注销账号",
+        "submit", "purchase", "alipay", "reply all", "compose mail", "new message", "erase disk", "wipe data", "format disk", "empty trash", "rm -rf", "payment", "pay now", "checkout", "transfer", "place order", "send", "publish", "irreversible", "delete"]
+        .iter().any(|word| title.contains(*word))
+}
+
+pub(crate) fn hotkey_policy_with_context(keys: &[String], approved: bool, frontmost_app: &str, frontmost_title: &str) -> Result<(), &'static str> {
     let (base, modifiers) = keys.split_last().ok_or("invalid_hotkey")?;
     let mask = modifiers.iter().filter_map(|key| modifier(key)).fold(0, |a, b| a | b);
     let base = match base.as_str() { "enter" => "return", "backspace" => "delete", "esc" => "escape", key => key };
     match (mask, base) {
         (1 | 3 | 9, "q") | (5, "escape" | "power") | (9, "delete") => Err("blocked_hotkey"),
+        (0, "return") if !submit_context(frontmost_app, frontmost_title) => Ok(()),
         (_, "return") | (1, "delete") if !approved => Err("approval_required_submit"),
         (_, "return") | (1, "delete") => Ok(()),
-        (1, "c" | "v" | "a" | "z" | "t" | "w" | "l" | "r" | "f" | "n") | (9, "z") | (8, "tab")
+        (1, "c" | "v" | "a" | "z" | "t" | "w" | "l" | "r" | "f" | "n"
+          | "s" | "x" | "m" | "h" | "tab" | "b" | "i" | "u" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9") | (9, "z" | "t" | "n") | (8, "tab")
         | (0, "tab" | "space" | "delete" | "pageup" | "pagedown" | "home" | "end" | "up" | "down" | "left" | "right" | "escape") => Ok(()),
         _ if approved => Ok(()),
         _ => Err("approval_required_hotkey"),

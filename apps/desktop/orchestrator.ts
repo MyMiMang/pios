@@ -584,7 +584,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     reflectEvolution: learning.reflect, evolutionEffects: learning.effects, scenes, setToolsPolicy, getFullAccess, setFullAccess,
     takeover: (target: BrowserTarget) => controlled(target).takeover(target),
     release: (target: BrowserTarget) => controlled(target).release(target),
-    voiceMode, browserFrame, hostAction: (run: Run, callId: string, phase: "started" | "ended") => {
+    voiceMode, voiceAsrChanged: events.voiceAsrChanged, browserFrame, hostAction: (run: Run, callId: string, phase: "started" | "ended") => {
       events.hostAction(run, callId, phase);
       if (phase === "started") voiceMode?.project(run, { phase: "acting", callId });
     }, streamAfter: events.after, onFrame: events.onFrame, workProgress: events.workProgress, stageCard: events.stageCard,

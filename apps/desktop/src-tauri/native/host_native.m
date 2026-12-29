@@ -164,10 +164,11 @@ static NSDictionary *axSummary(void) {
     if (pid <= 0) return @{@"ax": items, @"axTruncated": @YES};
     AXUIElementRef app = AXUIElementCreateApplication(pid);
     AXUIElementSetMessagingTimeout(app, 0.025f);
-    id root = ax(app, kAXFocusedWindowAttribute);
+    id root = ax(app, kAXFocusedWindowAttribute), focus = ax(app, kAXFocusedUIElementAttribute);
     CFRelease(app);
     if (!root) return @{@"ax": items, @"axTruncated": @YES};
     NSMutableArray *queue = [NSMutableArray arrayWithObject:root];
+    if (focus && ![focus isEqual:root]) [queue insertObject:focus atIndex:0];
     BOOL truncated = NO;
     for (NSUInteger i = 0; i < queue.count; i++) {
         if (i >= 80 || pios_host_uptime_ms() >= deadline) { truncated = YES; break; }
@@ -186,7 +187,7 @@ static NSDictionary *axSummary(void) {
             isfinite(p.x) && isfinite(p.y) && isfinite(s.width) && isfinite(s.height) && s.width > 0 && s.height > 0) {
             NSString *title = pios_host_safe_string(ax(el, kAXTitleAttribute));
             if (title.length > 120) title = @"";
-            if (!pios_host_is_sensitive(@"", title)) [items addObject:@{@"role": role, @"title": title,
+            if (!pios_host_is_sensitive(@"", title)) [items addObject:@{@"focused": @([entry isEqual:focus]), @"role": role, @"title": title,
                 @"x": @(p.x), @"y": @(p.y), @"width": @(s.width), @"height": @(s.height)}];
         }
         CFArrayRef children = NULL;

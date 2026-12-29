@@ -59,28 +59,25 @@ export function resolveVoiceReadiness(
       actionLabel: "去设置语音",
     };
   }
+  if (voiceConfig.sttMode === "local_onnx") {
+    const st = voiceConfig.localAsrStatus;
+    const target = voiceConfig.localAsrModel ?? st?.activeModel ?? "sensevoice-small";
+    if (st?.state === "installing") {
+      return { state: "stt_off", title: "本地高精度语音模型正在下载", detail: "请稍等下载并校验完成后再开始语音操控，可在「设置 › 常规 › 语音」查看进度。", actionLabel: "去设置语音" };
+    }
+    const installed = Boolean(st?.runtimeInstalled && st.models.some(m => m.id === target && m.installed));
+    if (!installed) {
+      return { state: "stt_off", title: "本地高精度语音模型尚未下载", detail: "请先到「设置 › 常规 › 语音」下载并启用离线模型（识别全程在本机运行，不上传云端）。", actionLabel: "去设置语音" };
+    }
+    return { state: "ready", title: "本地高精度语音已就绪", detail: "单句发送与连续操控均可使用，全程在本机离线识别，录音绝不上传云端。", actionLabel: null };
+  }
   if (voiceConfig.sttMode === "local_streaming") {
-    return {
-      state: "ready",
-      title: "本地流式语音已就绪",
-      detail: "单句发送与连续操控均可使用，仅使用 macOS 本机离线识别，音频不上传云端。",
-      actionLabel: null,
-    };
+    return { state: "ready", title: "本地流式语音已就绪", detail: "单句发送与连续操控均可使用，仅使用 macOS 本机离线识别，音频不上传云端。", actionLabel: null };
   }
   if (voiceConfig.sttMode !== "openai_compat" || !/^https?:\/\//i.test(voiceConfig.endpoint.trim())) {
-    return {
-      state: "stt_off",
-      title: "还没有配置语音识别",
-      detail: "请到「设置 › 通用 › 语音」开启语音识别接口或本地流式识别。",
-      actionLabel: "去设置语音",
-    };
+    return { state: "stt_off", title: "还没有配置语音识别", detail: "请到「设置 › 常规 › 语音」开启本地高精度、系统离线或自定义语音接口。", actionLabel: "去设置语音" };
   }
-  return {
-    state: "ready",
-    title: "语音操控已就绪",
-    detail: "点击后开始收音，音频只发往你在「设置 › 通用 › 语音」中开启的语音接口转写。",
-    actionLabel: null,
-  };
+  return { state: "ready", title: "语音操控已就绪", detail: "点击后开始收音，音频只发往你在「设置 › 常规 › 语音」中开启的语音接口转写。", actionLabel: null };
 }
 
 export function normalizeVoiceCancelPhrase(text: string): string {
@@ -145,6 +142,9 @@ function mapVoiceTranscribeErrorCode(raw: string): string | null {
   }
   if (lower === "provider_rejected" || lower.includes("provider_rejected")) {
     return "语音识别服务拒绝了本次请求，请检查语音接口地址、模型名与密钥设置。";
+  }
+  if (lower === "not_installed" || lower.includes("not_installed")) {
+    return "本地高精度语音模型尚未下载或文件不完整，请到「设置 › 常规 › 语音」下载并启用。";
   }
   if (lower === "local_unavailable" || lower.includes("local_unavailable") || lower.includes("unsupported")) {
     return "本机离线语音识别当前不可用，音频未上传云端；请在「设置 › 通用 › 语音」检查或改用云端识别。";
@@ -475,12 +475,17 @@ export function formatVoiceModeReason(
       return { summary: "与本地主台连接中断，已停止收音", technical: tech, isLocalFallbackCandidate: false };
     case "mic_unavailable":
       return { summary: "麦克风已断开或不可用，已停止收音", technical: tech, isLocalFallbackCandidate: false };
-    case "local_unavailable":
+    case "local_unavailable": {
+      const clean = extraDetail?.trim() ?? "";
+      const summary = clean && HAS_CJK_RE.test(clean)
+        ? clean
+        : "本地流式识别当前不可用，音频未上传云端；可改用已配置云端后下次再开启";
       return {
-        summary: "本地流式识别当前不可用，音频未上传云端；可改用已配置云端后下次再开启",
+        summary,
         technical: tech,
         isLocalFallbackCandidate: true,
       };
+    }
     case "stt_failed":
       return { summary: "语音识别暂时失败，请稍后重试", technical: tech, isLocalFallbackCandidate: false };
     case "route_unavailable": {

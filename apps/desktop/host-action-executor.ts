@@ -15,7 +15,7 @@ import { HostGuardrailError } from "../../packages/tools/src/host-guardrail.ts";
 import { summarizeArgs } from "./chat-tools-format.ts";
 import type { ChatApprovals } from "./chat-approvals.ts";
 import { guardedHostApp, hostErrorGuide, type HostAppGuard } from "./host-app-tools.ts";
-import type { NativeMacHostBackend } from "./host-native-backend.ts";
+import { validateSafeUrl, type NativeMacHostBackend } from "./host-native-backend.ts";
 import type { HostScreenHistory } from "./host-screen-history.ts";
 import {
   classifyHostRisk, isHardBlockedSensitiveText, type HostRiskAction, type HostRiskDecision,
@@ -65,6 +65,7 @@ function pointInElement(el: HostNativeAxElement, x: number, y: number): boolean 
 }
 
 function overlappingAxElements(action: HostRiskAction, capture: HostNativeCaptureResult): HostNativeAxElement[] {
+  if (action.kind === "hotkey" || action.kind === "type") return capture.ax.filter(el => el.focused);
   if (action.kind !== "click" && action.kind !== "double_click" && action.kind !== "right_click" &&
     action.kind !== "drag" && action.kind !== "scroll") {
     return [];
@@ -243,7 +244,7 @@ export async function executeGuardedHost({ name, args }: GuardedHostCall, ctx: G
       return decision;
     }
     if (!approvals) throw new HostGuardrailError("permission_missing");
-    const approvalSignal = bounded ? AbortSignal.any([signal, AbortSignal.timeout(30_000)]) : signal;
+    const approvalSignal = bounded ? AbortSignal.any([signal, AbortSignal.timeout(90_000)]) : signal;
     const details = summarizeArgs(name, args);
     const receipt = await approvals.gate({ run, tool: name, ...details, signal: approvalSignal, forceConfirm });
     if (bounded && approvalSignal.aborted && !signal.aborted) return "expired";
@@ -382,7 +383,7 @@ export async function executeGuardedHost({ name, args }: GuardedHostCall, ctx: G
               .map(el => ({
                 role: el.role,
                 label: el.title,
-                enabled: true,
+                enabled: true, ...(el.focused ? { focused: true } : {}),
                 frame: { x: el.x, y: el.y, width: el.width, height: el.height },
               }));
             return {
@@ -410,9 +411,11 @@ export async function executeGuardedHost({ name, args }: GuardedHostCall, ctx: G
         });
       }
 
-      if (name === "pi.host.app" && (args.action === "open" || args.action === "activate")) {
-        const parsed = parseNativeAppArgs(args);
-        const kind = parsed.action === "activate" ? "activate_app" as const : "open_app" as const;
+      if (name === "pi.host.app" && (args.action === "open" || args.action === "activate" || args.action === "open_url")) {
+        if (args.action === "open_url" && (typeof args.url !== "string" || Object.keys(args).some(k => k !== "action" && k !== "url")))
+          throw new ToolError("bad_request", "invalid_url");
+        const parsed = args.action === "open_url" && typeof args.url === "string"
+          ? validateSafeUrl({ kind: "open_url", url: args.url }) : parseNativeAppArgs(args);
         const stopState = await nativeBackend.emergencyStopState(signal);
         assertEmergencyClear(stopState);
         const cached = nativeBackend.lastCapture();
@@ -424,6 +427,15 @@ export async function executeGuardedHost({ name, args }: GuardedHostCall, ctx: G
           baseline.focusGeneration !== expectedGeneration && baseline.captureGeneration !== expectedGeneration) {
           throw new HostGuardrailError("focus_changed");
         }
+        if ("url" in parsed) {
+          const risk = classifyWithCapture(parsed, baseline, stopState, ctx.userIntent);
+          const summary = `打开网页 ${new URL(parsed.url).hostname}`;
+          return await dispatchNativeAction(nativeBackend, parsed, parsed, baseline, risk, summary, res => {
+            if (res.confirmed) archive(history => history.recordAction({ op: parsed.kind, summary }));
+            return { value: { ok: true } };
+          });
+        }
+        const kind = parsed.action === "activate" ? "activate_app" as const : "open_app" as const;
         const riskAction: HostRiskAction = { kind, appNameOrBundleId: parsed.appName };
         const risk = classifyWithCapture(riskAction, baseline, stopState, ctx.userIntent);
         const resolved = nativeBackend.resolveApp(parsed.appName);

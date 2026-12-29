@@ -141,6 +141,7 @@ static NSRunningApplication *windowOwner(pid_t pid) {
 }
 static NSString *pointWindowGuard(NSArray<NSDictionary *> *list, CGPoint p, NSDictionary *action,
     pid_t pid, uint32_t expectedWindow, WindowOwnerLookup findOwner) {
+    (void)expectedWindow; // Only an explicit window pin restricts same-process siblings.
     if (!list) return @"witness_unavailable";
     for (NSDictionary *window in list) {
         if (pios_host_window_may_be_dialog(window, findOwner)) {
@@ -161,7 +162,7 @@ static NSString *pointWindowGuard(NSArray<NSDictionary *> *list, CGPoint p, NSDi
         if (pios_host_is_sensitive(ownerName, pios_host_safe_string(window[(id)kCGWindowName])) ||
             pios_host_is_sensitive(owner.bundleIdentifier, owner.localizedName ?: @"")) return @"blocked_target_window";
         id expectedId = action[@"expectedWindowId"], expectedBundle = action[@"expectedAppBundleId"];
-        if (ownerPID != pid || idValue != expectedWindow ||
+        if (ownerPID != pid ||
             (expectedId && expectedId != NSNull.null && [expectedId unsignedIntValue] != idValue) ||
             (expectedBundle && expectedBundle != NSNull.null && ![owner.bundleIdentifier isEqual:expectedBundle])) return @"focus_changed";
         return nil;
@@ -233,7 +234,11 @@ bool pios_host_input_fixture(void) {
         }
         return [pointWindowGuard(@[statusBar, hidden], p, action, 4242, 77, fixtureOwner) isEqual:@"target_window_unavailable"] &&
             pointWindowGuard(@[statusBar, hidden, finder], p, action, 4242, 77, fixtureOwner) == nil &&
-            [pointWindowGuard(@[finder], p, action, 4242, 78, fixtureOwner) isEqual:@"focus_changed"] &&
+            pointWindowGuard(@[finder], p, @{}, 4242, 78, fixtureOwner) == nil &&
+            pointWindowGuard(@[finder], p, @{@"expectedWindowId": NSNull.null}, 4242, 78, fixtureOwner) == nil &&
+            pointWindowGuard(@[finder], p, action, 4242, 78, fixtureOwner) == nil &&
+            [pointWindowGuard(@[finder], p, @{@"expectedWindowId": @78}, 4242, 77, fixtureOwner) isEqual:@"focus_changed"] &&
+            [pointWindowGuard(@[finder], p, @{}, 4243, 77, fixtureOwner) isEqual:@"focus_changed"] &&
             [pointWindowGuard(@[finder], p, @{@"expectedAppBundleId": @"example.other"}, 4242, 77, fixtureOwner) isEqual:@"focus_changed"] &&
             [pointWindowGuard(@[sensitive, finder], p, action, 4242, 77, fixtureOwner) isEqual:@"blocked_target_window"];
     }
@@ -284,7 +289,6 @@ static NSDictionary *insertText(NSString *text, pid_t pid, uint64_t op, bool app
     for (NSUInteger i = 0; i < text.length;) {
         AXUIElementRef current = focused(pid);
         if (current && pios_host_element_safety(current) == 1) blocked = @"secure_input_active";
-        else if (element && (!current || !CFEqual(current, element))) blocked = @"focus_changed";
         else blocked = liveCheck(op, pid);
         if (current) CFRelease(current);
         if (blocked) { if (element) CFRelease(element); return pios_host_failure(blocked); }
@@ -425,6 +429,23 @@ static bool activateRunningApp(NSRunningApplication *app) {
 }
 #pragma clang diagnostic pop
 
+static NSDictionary *openUrl(NSString *rawUrl, pid_t pid, uint64_t op, uint64_t budget) {
+    uint64_t deadline = pios_host_uptime_ms() + budget;
+    if (![rawUrl isKindOfClass:NSString.class] || [rawUrl lengthOfBytesUsingEncoding:NSUTF8StringEncoding] > 2048 ||
+        [rawUrl containsString:@"\\"] || [rawUrl rangeOfCharacterFromSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].location != NSNotFound ||
+        [rawUrl rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location != NSNotFound) return pios_host_failure(@"invalid_action");
+    NSURL *url = [NSURL URLWithString:rawUrl];
+    NSString *scheme = url.scheme.lowercaseString;
+    if (!([scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"]) || !url.host.length || url.user || url.password)
+        return pios_host_failure(@"invalid_action");
+    if (pios_host_is_sensitive(url.host, rawUrl) || pios_host_is_sensitive(url.host, rawUrl.stringByRemovingPercentEncoding ?: rawUrl))
+        return pios_host_failure(@"blocked_target_window");
+    NSString *guard = liveCheck(op, pid);
+    if (guard) return pios_host_failure(guard);
+    if (pios_host_uptime_ms() >= deadline) return pios_host_failure(@"input_dispatch_failed");
+    return [NSWorkspace.sharedWorkspace openURL:url] ? @{@"ok": @YES, @"confirmed": @YES} : pios_host_failure(@"input_dispatch_failed");
+}
+
 static NSDictionary *openApp(NSString *name, bool activateOnly, bool approved, pid_t pid, uint64_t op, uint64_t budget) {
     uint64_t deadline = pios_host_uptime_ms() + budget;
     NSDictionary *aliases = @{@"wechat": @"com.tencent.xinWeChat", @"微信": @"com.tencent.xinWeChat",
@@ -449,6 +470,27 @@ static NSDictionary *openApp(NSString *name, bool activateOnly, bool approved, p
             if ([NSFileManager.defaultManager fileExistsAtPath:file]) { url = [NSURL fileURLWithPath:file]; break; }
         }
     }
+    if (!url) {
+        NSFileManager *fm = NSFileManager.defaultManager;
+        for (NSString *dir in @[@"/Applications", @"/System/Applications", [NSHomeDirectory() stringByAppendingPathComponent:@"Applications"]]) {
+            for (NSString *entry in [fm contentsOfDirectoryAtPath:dir error:nil]) {
+                if (pios_host_uptime_ms() >= deadline) return pios_host_failure(@"dispatch_timeout");
+                if ([entry.pathExtension caseInsensitiveCompare:@"app"] != NSOrderedSame) continue;
+                NSString *file = [dir stringByAppendingPathComponent:entry];
+                NSBundle *candidate = [NSBundle bundleWithPath:file];
+                if (!candidate.bundleIdentifier.length) continue;
+                NSDictionary *localized = candidate.localizedInfoDictionary, *info = candidate.infoDictionary;
+                for (id value in @[localized[@"CFBundleDisplayName"] ?: @"", localized[@"CFBundleName"] ?: @"",
+                    info[@"CFBundleDisplayName"] ?: @"", info[@"CFBundleName"] ?: @"", [fm displayNameAtPath:file] ?: @""]) {
+                    NSString *label = pios_host_safe_string(value);
+                    if ([label.pathExtension.lowercaseString isEqualToString:@"app"]) label = label.stringByDeletingPathExtension;
+                    if (label.length && [label caseInsensitiveCompare:name] == NSOrderedSame) { url = candidate.bundleURL; break; }
+                }
+                if (url) break;
+            }
+            if (url) break;
+        }
+    }
     NSBundle *bundle = url ? [NSBundle bundleWithURL:url] : nil;
     if (!bundle.bundleIdentifier.length || ![url.pathExtension.lowercaseString isEqualToString:@"app"]) return pios_host_failure(@"app_not_found");
     NSString *label = pios_host_safe_string(bundle.localizedInfoDictionary[@"CFBundleDisplayName"] ?: bundle.infoDictionary[@"CFBundleName"]);
@@ -465,14 +507,31 @@ static NSDictionary *openApp(NSString *name, bool activateOnly, bool approved, p
     if (pios_host_uptime_ms() >= deadline || NSThread.isMainThread) return pios_host_failure(@"dispatch_timeout");
     bool dispatched = direct && activateRunningApp(running), opened = false;
     const uint64_t fallbackAt = dispatched ? pios_host_uptime_ms() + 150 : 0;
+    uint64_t matchedAt = 0;
     while (pios_host_uptime_ms() < deadline) {
         guard = liveCheck(op, 0);
+        if ([guard isEqualToString:@"witness_unavailable"]) {
+            [NSThread sleepForTimeInterval:.010];
+            continue;
+        }
         if (guard) return pios_host_failure(guard);
         front = workspace.frontmostApplication;
-        if (isFrontmost(front, running, bundle.bundleIdentifier))
-            return @{@"ok": @YES, @"confirmed": @YES, @"appBundleId": bundle.bundleIdentifier};
-        if (front.processIdentifier != pid) return pios_host_failure(@"focus_changed");
         const uint64_t now = pios_host_uptime_ms();
+        if (!front || front.processIdentifier <= 0 || !front.bundleIdentifier.length) {
+            guard = @"witness_unavailable";
+            [NSThread sleepForTimeInterval:.010];
+            continue;
+        }
+        if (!front.terminated && !front.hidden && [front.bundleIdentifier isEqualToString:bundle.bundleIdentifier]) {
+            running = front;
+            if (activateOnly || hasVisibleWindow(front.processIdentifier) ||
+                (matchedAt && now >= MIN(deadline, matchedAt + 1200)))
+                return @{@"ok": @YES, @"confirmed": @YES, @"appBundleId": bundle.bundleIdentifier};
+            if (opened && !matchedAt) matchedAt = now;
+        } else {
+            matchedAt = 0;
+            if (front && front.processIdentifier > 0 && front.processIdentifier != pid) return pios_host_failure(@"focus_changed");
+        }
         if (now >= deadline) break;
         if (!opened && now >= fallbackAt) {
             opened = true;
@@ -489,13 +548,14 @@ static NSDictionary *openApp(NSString *name, bool activateOnly, bool approved, p
                 dispatched = true;
                 if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(deadline - now) * NSEC_PER_MSEC)))
                     return pios_host_failure(@"dispatch_unconfirmed");
-                if (!running && [launched.bundleIdentifier isEqualToString:bundle.bundleIdentifier]) running = launched;
+                if ([launched.bundleIdentifier isEqualToString:bundle.bundleIdentifier]) running = launched;
                 if (!running) return pios_host_failure(@"input_dispatch_failed");
                 if (activateAfterOpen && !isFrontmost(workspace.frontmostApplication, running, bundle.bundleIdentifier)) {
-                    guard = liveCheck(op, pid);
+                    guard = liveCheck(op, 0);
+                    if ([guard isEqualToString:@"witness_unavailable"]) { [NSThread sleepForTimeInterval:.010]; continue; }
                     if (guard) return pios_host_failure(guard);
                     if (pios_host_uptime_ms() >= deadline) return pios_host_failure(@"dispatch_unconfirmed");
-                    activateRunningApp(running);
+                    if (workspace.frontmostApplication.processIdentifier == pid) activateRunningApp(running);
                 }
                 continue;
             }
@@ -503,12 +563,19 @@ static NSDictionary *openApp(NSString *name, bool activateOnly, bool approved, p
         if (!dispatched) break;
         [NSThread sleepForTimeInterval:.005];
     }
+    if (guard) return pios_host_failure(guard);
+    if (matchedAt) {
+        guard = liveCheck(op, running.processIdentifier);
+        if (guard) return pios_host_failure(guard);
+        return @{@"ok": @YES, @"confirmed": @YES, @"appBundleId": bundle.bundleIdentifier};
+    }
     return pios_host_failure(dispatched ? @"dispatch_unconfirmed" : @"input_dispatch_failed");
 }
 NSDictionary *pios_host_input_action(NSDictionary *a, pid_t pid, uint32_t window, uint64_t operation, bool approved, uint64_t budget) {
     NSString *kind = a[@"kind"];
     NSString *guard = liveCheck(operation, pid);
     if (guard) return pios_host_failure(guard);
+    if ([kind isEqualToString:@"open_url"]) return openUrl(a[@"url"], pid, operation, budget);
     if ([kind isEqualToString:@"type"]) return insertText(a[@"text"], pid, operation, approved);
     if ([kind isEqualToString:@"hotkey"]) return hotkey(a[@"keys"], pid, operation);
     if ([kind isEqualToString:@"open_app"] || [kind isEqualToString:@"activate_app"])

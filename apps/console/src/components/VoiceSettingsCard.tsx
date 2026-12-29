@@ -1,6 +1,6 @@
 import { useContext, useEffect, useState } from "react";
 import type {
-  ChatRoutesView, ModelPick, ModelRef, ProxyProfile, VoiceLocalLocale, VoiceModeSend,
+  ChatRoutesView, LocalAsrModelId, ModelPick, ModelRef, ProxyProfile, VoiceLocalLocale, VoiceModeSend,
   VoiceSttMode, VoiceTtsMode,
 } from "@pios/contracts";
 import { channelName } from "../api/catalog.ts";
@@ -8,6 +8,7 @@ import type { Phase3Actions } from "../state/usePhase3Actions.ts";
 import { useVoiceModePrefs } from "../state/voice-mode-prefs.ts";
 import { ChannelDirectory } from "./ChannelDirectory.ts";
 import { CustomProxyPicker } from "./CustomProxyPicker.tsx";
+import { VoiceLocalAsrSection } from "./VoiceLocalAsrSection.tsx";
 
 interface VoiceSettingsCardProps {
   readonly phase3: Phase3Actions;
@@ -28,9 +29,9 @@ export function VoiceSettingsCard({
 }: VoiceSettingsCardProps) {
   const directory = useContext(ChannelDirectory);
   const { voiceConfig, refreshVoiceConfig } = phase3;
+  const refreshLocalAsrStatus = phase3.refreshLocalAsrStatus;
   const [voiceModePrefs, updateVoiceModePrefs] = useVoiceModePrefs();
   const [ttsVoice, setTtsVoice] = useState(() => voiceConfig?.ttsVoice ?? "Ting-Ting");
-  const [sttMode, setSttMode] = useState<VoiceSttMode>(() => voiceConfig?.sttMode ?? "off");
   const [localLocale, setLocalLocale] = useState<VoiceLocalLocale>(() =>
     voiceConfig?.localLocale === "en-US" ? "en-US" : "zh-CN",
   );
@@ -43,12 +44,12 @@ export function VoiceSettingsCard({
 
   useEffect(() => {
     void refreshVoiceConfig();
-  }, [refreshVoiceConfig]);
+    if (typeof refreshLocalAsrStatus === "function") void refreshLocalAsrStatus();
+  }, [refreshVoiceConfig, refreshLocalAsrStatus]);
 
   useEffect(() => {
     if (!voiceConfig) return;
     setTtsVoice(voiceConfig.ttsVoice);
-    setSttMode(voiceConfig.sttMode);
     setLocalLocale(voiceConfig.localLocale === "en-US" ? "en-US" : "zh-CN");
     setEndpoint(voiceConfig.endpoint);
     setTtsModel(voiceConfig.ttsModel);
@@ -60,6 +61,11 @@ export function VoiceSettingsCard({
   const isPreviewSpeaking = phase3.speakingId === "settings-preview";
   const enabled = voiceConfig?.enabled === true;
   const ttsMode: VoiceTtsMode = voiceConfig?.ttsMode ?? "macos_say";
+  const sttMode: VoiceSttMode = voiceConfig?.sttMode ?? "off";
+  const localAsrStatus = phase3.localAsrStatus ?? voiceConfig?.localAsrStatus ?? null;
+  const selectedAsrModel: LocalAsrModelId = voiceConfig?.localAsrModel ?? localAsrStatus?.activeModel ?? "sensevoice-small";
+  const hasInstalledAsrModel = Boolean(localAsrStatus?.runtimeInstalled && localAsrStatus.models.some(m => m.installed));
+  const showLocalAsrSection = sttMode === "local_onnx" || hasInstalledAsrModel || localAsrStatus?.state === "installing";
   const canPreview = isPreviewSpeaking || (enabled && ttsMode !== "off" && !busy);
   const controlStatus = voiceConfig?.controlModelStatus ?? null;
   const effectiveFast: ModelPick | null = controlStatus?.effectiveFast
@@ -106,6 +112,26 @@ export function VoiceSettingsCard({
     const label = nextMode === "macos_say" ? "macOS 系统语音" : nextMode === "openai_compat" ? "自定义语音接口" : "关闭朗读";
     void phase3.saveVoiceConfig({ ttsMode: nextMode }, `朗读方式已切换为「${label}」`);
   };
+
+  const handleSetSttMode = (nextMode: VoiceSttMode) => {
+    if (!voiceConfig || busy || voiceConfig.sttMode === nextMode) return;
+    const toastText = nextMode === "local_onnx"
+      ? (hasInstalledAsrModel ? "语音识别已切换为「本地高精度」" : "已切到本地高精度，请在下方一键下载离线模型")
+      : nextMode === "local_streaming"
+        ? "语音识别已切换为「系统离线」"
+        : nextMode === "openai_compat"
+          ? "语音识别已切换为「自定义接口」"
+          : "已关闭语音识别";
+    void phase3.saveVoiceConfig({ sttMode: nextMode }, toastText);
+  };
+
+  const sttModeDesc = sttMode === "local_onnx"
+    ? "内置高精度离线语音识别，全程本机运行、录音不上传云端；中英混合与中文口令更准确。"
+    : sttMode === "local_streaming"
+      ? "系统离线（本地流式）仅使用 macOS 本机离线识别，音频不上传云端；单句发送与连续操控均支持，不可用时不会自动回退上传。"
+      : sttMode === "openai_compat"
+        ? "使用下方高级配置里的 OpenAI 兼容语音转写接口，音频仅在内存转写不落盘。"
+        : "关闭语音输入识别；开启本地高精度或系统离线即可直接语音通话。";
 
   const handleSaveAdvanced = async () => {
     setFormErr(null);
@@ -216,6 +242,48 @@ export function VoiceSettingsCard({
         </div>
       </div>
 
+      <div className="set-row" data-voice-stt-row="true">
+        <div>
+          <div className="set-row-name">语音识别方式（STT）</div>
+          <div className="set-row-desc">{sttModeDesc}</div>
+        </div>
+        <div className="seg-group" role="group" aria-label="语音识别方式" style={{ flexWrap: "wrap" }}>
+          {([
+            ["local_onnx", "本地高精度（推荐）"],
+            ["local_streaming", "系统离线"],
+            ["openai_compat", "自定义接口"],
+            ["off", "关闭"],
+          ] as readonly (readonly [VoiceSttMode, string])[]).map(([mode, label]) => (
+            <button
+              key={mode}
+              type="button"
+              className="seg-btn"
+              data-voice-stt-mode={mode}
+              aria-pressed={sttMode === mode}
+              disabled={!voiceConfig || busy}
+              onClick={() => handleSetSttMode(mode)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {showLocalAsrSection && (
+        <VoiceLocalAsrSection
+          sttMode={sttMode}
+          selectedModel={selectedAsrModel}
+          status={localAsrStatus}
+          busyKey={phase3.localAsrBusy ?? null}
+          defaultProxyId={voiceConfig?.proxyId ?? null}
+          proxies={proxies}
+          onInstall={phase3.installLocalAsr}
+          onCancel={phase3.cancelLocalAsr}
+          onUninstall={phase3.uninstallLocalAsr}
+          onSelectModel={phase3.selectLocalAsrModel}
+        />
+      )}
+
       <div className="set-row">
         <div>
           <div className="set-row-name">语音操控方式</div>
@@ -246,7 +314,7 @@ export function VoiceSettingsCard({
           <div className="set-row-name">连续模式发句策略</div>
           <div className="set-row-desc">
             {voiceModePrefs.sendPolicy === "direct"
-              ? "识别后直接发送；支付、发信、删除、回车等高危操作仍需你手动确认。"
+              ? "识别后直接发送；支付、发信、删除、终端等高危操作仍需你手动确认。"
               : "只改变识别后发句方式，不影响常规连贯执行与高危操作手动确认的安全边界。"}
           </div>
         </div>
@@ -309,40 +377,21 @@ export function VoiceSettingsCard({
       <details className="fold-steps" data-voice-advanced="true">
         <summary>语音接口高级配置</summary>
         <div className="p3-fold-form">
-          <div className="p3-form-row">
-            <label className="field-label" style={{ flex: 1 }}>
-              <span>朗读音色名</span>
-              <input
-                type="text"
-                className="text-input"
-                value={ttsVoice}
-                placeholder="例如：Ting-Ting 或 alloy"
-                onChange={e => setTtsVoice(e.target.value)}
-              />
-            </label>
-            <div className="field-label" style={{ flex: 1 }}>
-              <span>语音输入转文字（STT）</span>
-              <div className="seg-group" role="group" aria-label="语音识别方式">
-                <button type="button" className="seg-btn" aria-pressed={sttMode === "off"} onClick={() => setSttMode("off")}>
-                  关闭
-                </button>
-                <button type="button" className="seg-btn" aria-pressed={sttMode === "openai_compat"} onClick={() => setSttMode("openai_compat")}>
-                  自定义接口
-                </button>
-                <button type="button" className="seg-btn" aria-pressed={sttMode === "local_streaming"} onClick={() => setSttMode("local_streaming")}>
-                  本地流式
-                </button>
-              </div>
-              <span className="set-row-desc">
-                本地流式默认关闭，仅使用 macOS 本机离线识别，音频不上传云端；单句发送与连续操控均支持，不可用时不会自动回退上传。
-              </span>
-            </div>
-          </div>
+          <label className="field-label">
+            <span>朗读音色名</span>
+            <input
+              type="text"
+              className="text-input"
+              value={ttsVoice}
+              placeholder="例如：Ting-Ting 或 alloy"
+              onChange={e => setTtsVoice(e.target.value)}
+            />
+          </label>
 
           {sttMode === "local_streaming" && (
             <div className="field-label">
-              <span>本地流式识别语言</span>
-              <div className="seg-group" role="group" aria-label="本地流式识别语言">
+              <span>系统离线识别语言</span>
+              <div className="seg-group" role="group" aria-label="系统离线识别语言">
                 <button
                   type="button"
                   className="seg-btn"

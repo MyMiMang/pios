@@ -1,0 +1,25 @@
+{
+  "version": "2.0.4",
+  "runtimes": {
+    "darwin-arm64": {
+      "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-osx-arm64-shared-no-tts.tar.bz2",
+      "sha256": "3cc8adbcccd438e6246c830ad27dff1bae7606fe83353a0af513b4c920dda824", "sizeMb": 29
+    },
+    "darwin-x64": {
+      "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-osx-universal2-shared-no-tts.tar.bz2",
+      "sha256": "45b7e718e7cc33421b1f19351578b8fbe74badc7672e58eb1f61314254c93a0d", "sizeMb": 61
+    }
+  },
+  "models": {
+    "sensevoice-small": {
+      "name": "SenseVoice Small", "description": "中英粤多语 · 快准 · 推荐", "sizeMb": 158,
+      "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09.tar.bz2",
+      "sha256": "7305f7905bfcf77fa0b39388a313f3da35c68d971661a65475b56fb2162c8e63"
+    },
+    "paraformer-zh": {
+      "name": "Paraformer 中文高精度", "description": "专注中文普通话与专有名词", "sizeMb": 218,
+      "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-paraformer-zh-int8-2025-10-07.tar.bz2",
+      "sha256": "a071ee5419e14adb34d7f970ab98105a45e6608018b168f023ca2e4810744abe"
+    }
+  }
+}

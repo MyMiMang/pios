@@ -47,3 +47,5 @@ export { createMiniSkydiveMcpClient, type MiniSkydiveMcpClient, type MiniSkydive
 export { localAttachmentAdapters, normalizeAttachmentBatch, transformOversizedAttachment,
   type AttachmentBytes, type AttachmentTransformAdapters } from "./attachment-transform.ts";
 export { createImportUpload } from "./import-upload.ts";
+
+export { createLocalAsrInstaller, type LocalAsrFixture } from "./local-asr-install.ts";

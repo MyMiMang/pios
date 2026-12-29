@@ -18,7 +18,7 @@ const MAX_TTL_MS = 60_000;
 const MAX_SCROLL_DELTA = 1_920;
 
 const MODIFIER_BITS = new Map<string, number>([["cmd", 1], ["ctrl", 2], ["opt", 4], ["shift", 8]]);
-const OVERLAY_PHASES = new Set<HostNativeOverlayPhase>(["hidden", "listening", "looking", "acting", "stopped"]);
+const OVERLAY_PHASES = new Set<HostNativeOverlayPhase>(["hidden", "listening", "looking", "acting", "awaiting_approval", "stopped"]);
 const STOP_REASONS = new Set<HostNativeStopReason>(["escape", "overlay_stop", "requested", "human_takeover", "input_monitor_lost"]);
 const COORDINATE_KINDS = new Set<HostNativeAction["kind"]>(["click", "double_click", "right_click", "drag", "scroll"]);
 
@@ -114,6 +114,17 @@ export function normalizeHostNativeAction(input: HostNativeAction): HostNativeAc
   if (!input || typeof input !== "object") fail("invalid_action");
   const raw = input as Record<string, unknown>;
   const kind = raw.kind as HostNativeAction["kind"];
+  if (kind === "open_url") {
+    const url = raw.url;
+    if (Object.keys(raw).some(key => key !== "kind" && key !== "url") || typeof url !== "string" ||
+      Buffer.byteLength(url) > 2048 || !/^https?:\/\/[^/?#]+/i.test(url) || /[\s\p{Cc}\\]/u.test(url) ||
+      /^https?:\/\/[^/?#]*@/i.test(url)) fail("invalid_action");
+    let parsed: URL;
+    try { parsed = new URL(url); } catch { fail("invalid_action"); }
+    if (!parsed.hostname || parsed.username || parsed.password || Buffer.byteLength(parsed.href) > 2048) fail("invalid_action");
+    return Object.freeze({ kind, url: parsed.href });
+  }
+  if (raw.url !== undefined) fail("invalid_action");
 
   if (COORDINATE_KINDS.has(kind)) {
     const coordSpace: HostCoordSpace = raw.coordSpace === undefined ? "logical"
@@ -195,7 +206,7 @@ export function computeHostNativeActionDigest(action: HostNativeAction, expected
   const wire = `v1|gen=${expectedGeneration}|kind=${norm.kind}|coordSpace=${coordSpace}|displayId=${displayId}` +
     `|x=${x}|y=${y}|toX=${toX}|toY=${toY}|dx=${dx}|dy=${dy}|keys=${keys}|app=${app}` +
     `|textLen=${textBytes.length}|textSha256=${textSha}`;
-  return createHash("sha256").update(wire, "utf8").digest("hex");
+  return createHash("sha256").update(norm.kind === "open_url" ? `${wire}|url=${norm.url}` : wire, "utf8").digest("hex");
 }
 
 export function hostNativeProof(
@@ -248,7 +259,7 @@ function parseAxElement(value: unknown): HostNativeAxElement {
     typeof x !== "number" || !Number.isFinite(x) || typeof y !== "number" || !Number.isFinite(y) ||
     typeof width !== "number" || !Number.isFinite(width) || width <= 0 ||
     typeof height !== "number" || !Number.isFinite(height) || height <= 0) fail("capture_failed");
-  return Object.freeze({ role, title, x, y, width, height });
+  return Object.freeze({ role, title, x, y, width, height, ...(value.focused === true ? { focused: true } : {}) });
 }
 
 function parseCapture(row: Record<string, unknown>): HostNativeCaptureResult {

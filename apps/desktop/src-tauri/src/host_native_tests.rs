@@ -38,11 +38,48 @@ fn selected_text_and_hotkeys_are_separate() {
         (vec!["cmd", "backspace"], Err("approval_required_submit"), Ok(())),
         (vec!["cmd", "v"], Ok(()), Ok(())),
         (vec!["shift", "tab"], Ok(()), Ok(())),
-        (vec!["cmd", "s"], Err("approval_required_hotkey"), Ok(())),
+        (vec!["cmd", "s"], Ok(()), Ok(())),
     ] {
         let a = parse(json!({"kind":"hotkey","keys":keys}));
-        assert_eq!(policy::hotkey_policy(&a.keys, false), direct);
-        assert_eq!(policy::hotkey_policy(&a.keys, true), approved);
+        assert_eq!(policy::hotkey_policy_with_context(&a.keys, false, "Safari", "Search"), direct);
+        assert_eq!(policy::hotkey_policy_with_context(&a.keys, true, "Safari", "Search"), approved);
+    }
+}
+
+#[test]
+fn open_url_validation_and_digest() {
+    let action = parse(json!({"kind":"open_url", "url":"https://example.org/a"}));
+    assert_eq!(action.action_digest("gen-7"), "4c578979033bccddb4542cdeb60526bf6d2ef42bb790ff5c599cd4d5afedcf35");
+    let search = parse(json!({"kind":"open_url", "url":"https://www.google.com/search?q=刘青云"}));
+    assert_eq!(search.url.as_deref(), Some("https://www.google.com/search?q=%E5%88%98%E9%9D%92%E4%BA%91"));
+    assert_eq!(search.action_digest("gen-7"), "9714b25f5b84ec466b61caa9d86d07902fb3e8759546001f6c67d00ec0c70c2b");
+    parse(json!({"kind":"open_url", "url":"http://localhost:8080/a?x=@"}));
+    for url in ["file:///tmp/x", "https:///evil", "http:evil", "https://a:b@x", "https://@x", "https://x\\@y",
+        &format!("https://x/{}", "界".repeat(230)), "https://x:65536", "https://x/ a", "https://x/\n", "https://x/\0", &format!("https://x/{}", "界".repeat(680))] {
+        let mut action: Action = serde_json::from_value(json!({"kind":"open_url", "url":url})).unwrap();
+        assert_eq!(action.normalize(), Err("invalid_action"));
+    }
+    for value in [json!({"kind":"open_url"}), json!({"kind":"type", "text":"x", "url":"https://example.org"})] {
+        assert_eq!(serde_json::from_value::<Action>(value).unwrap().normalize(), Err("invalid_action"));
+    }
+}
+
+#[test]
+fn return_depends_on_frontmost_context() {
+    for key in ["return", "enter"] {
+        let keys = [key.to_owned()];
+        for (app, title) in [("Terminal", ""), ("com.apple.ScriptEditor2", ""), ("微信", ""), ("com.tencent.xinWeChat", ""),
+            ("Mail", ""), ("飞书", ""), ("Slack", ""), ("Safari", "确认支付"), ("Chrome", "Delete permanently")] {
+            assert_eq!(policy::hotkey_policy_with_context(&keys, false, app, title), Err("approval_required_submit"));
+            assert_eq!(policy::hotkey_policy_with_context(&keys, true, app, title), Ok(()));
+        }
+        for app in ["Google Chrome", "Safari", "com.microsoft.VSCode"] {
+            assert_eq!(policy::hotkey_policy_with_context(&keys, false, app, "Search"), Ok(()));
+            for modifier in ["ctrl", "cmd", "shift", "opt"] {
+                let chord = [modifier.to_owned(), key.to_owned()];
+                assert_eq!(policy::hotkey_policy_with_context(&chord, false, app, "Search"), Err("approval_required_submit"));
+            }
+        }
     }
 }
 
@@ -186,4 +223,15 @@ fn capture_reply_includes_same_generation_foreground_metadata() {
     assert_eq!(reply["frontmostTitle"], "Search");
     assert_eq!(reply["frontmostPid"], 4242);
     assert_eq!(reply["frontmostWindowId"], 9001);
+}
+
+#[test]
+fn desktop_shortcuts_pass_without_submit_approval() {
+    for base in ["s", "x", "m", "h", "tab", "b", "i", "u", "1", "2", "3", "4", "5", "6", "7", "8", "9"] {
+        assert_eq!(policy::hotkey_policy_with_context(&["cmd".into(), base.into()], false, "Finder", ""), Ok(()));
+    }
+    for base in ["n", "t"] {
+        let keys = ["cmd".into(), "shift".into(), base.into()];
+        assert_eq!(policy::hotkey_policy_with_context(&keys, false, "Finder", ""), Ok(()));
+    }
 }

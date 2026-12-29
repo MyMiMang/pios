@@ -35,6 +35,7 @@ interface HostLiveSyncParams {
   readonly onDriverChanged?: () => Promise<void>;
   readonly onRuntimeChanged?: () => Promise<void>;
   readonly onHindsightChanged?: () => Promise<void>;
+  readonly onVoiceAsrChanged?: () => Promise<void>;
   readonly onDesktopChanged?: (bootChanged?: boolean) => Promise<void>;
   readonly onPermissionsChanged?: (bootChanged?: boolean) => Promise<void>;
   readonly onChatApproval?: () => Promise<void>;
@@ -161,6 +162,7 @@ export function useHostLiveSync({
   onDriverChanged,
   onRuntimeChanged,
   onHindsightChanged,
+  onVoiceAsrChanged,
   onDesktopChanged,
   onPermissionsChanged,
   onChatApproval,
@@ -183,6 +185,8 @@ export function useHostLiveSync({
   runtimeChangedRef.current = onRuntimeChanged;
   const hindsightChangedRef = useRef(onHindsightChanged);
   hindsightChangedRef.current = onHindsightChanged;
+  const voiceAsrChangedRef = useRef(onVoiceAsrChanged);
+  voiceAsrChangedRef.current = onVoiceAsrChanged;
   const chatApprovalRef = useRef(onChatApproval);
   chatApprovalRef.current = onChatApproval;
   const toolTraceRef = useRef(onToolTrace);
@@ -320,6 +324,7 @@ export function useHostLiveSync({
               driverChangedRef.current?.(),
               runtimeChangedRef.current?.(),
               hindsightChangedRef.current?.(),
+              voiceAsrChangedRef.current?.(),
               (async () => {
                 if (!initializedRef.current) return;
                 const nextCursor = fullResyncRef.current
@@ -341,6 +346,7 @@ export function useHostLiveSync({
           let sawDriverChanged = false;
           let sawRuntimeChanged = false;
           let sawHindsightChanged = false;
+          let sawVoiceAsrChanged = false;
           let sawDesktopChanged = false;
           let sawPermissionsChanged = false;
           let sawChatApproval = false;
@@ -362,6 +368,10 @@ export function useHostLiveSync({
             // Engine status changes never become chat drafts or bubbles.
             if (frame.kind === "hindsight.changed") {
               sawHindsightChanged = true;
+              continue;
+            }
+            if (frame.kind === "voice.asr.changed") {
+              sawVoiceAsrChanged = true;
               continue;
             }
             if (frame.kind === "desktop.changed") {
@@ -436,6 +446,13 @@ export function useHostLiveSync({
           if (sawHindsightChanged && !cancelled) {
             try {
               await hindsightChangedRef.current?.();
+            } catch {
+              // Follow-up poll will recover.
+            }
+          }
+          if (sawVoiceAsrChanged && !cancelled) {
+            try {
+              await voiceAsrChangedRef.current?.();
             } catch {
               // Follow-up poll will recover.
             }

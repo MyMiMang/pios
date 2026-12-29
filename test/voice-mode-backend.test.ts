@@ -47,7 +47,7 @@ test("Fast NDJSON still rejects invalid framing, invalid UTF-8 and duplicate mem
   assert.throws(() => createFastDecoder(() => {}).push(Uint8Array.of(0xff)));
 });
 
-test("Fast proposes before EOF; only one line may queue during an action, and stop aborts it", async () => {
+test("Fast proposes before EOF; three actions drain FIFO without overlap, and stop aborts it", async () => {
   const next = Promise.withResolvers<void>(), entered = Promise.withResolvers<void>(), dispatched = Promise.withResolvers<void>();
   const approved = Promise.withResolvers<void>();
   const shortBudget = { firstMs: 75, idleMs: 75, totalMs: 150, maxBytes: 16_384 };
@@ -62,8 +62,10 @@ test("Fast proposes before EOF; only one line may queue during an action, and st
     feed(Buffer.from(line(1) + end(2))); await new Promise(() => {});
   }, async () => {}, sig(), shortBudget), /deadline/);
   const abort = new AbortController();
-  await assert.rejects(runFastRound(async (_signal, feed) => feed(Buffer.from(line(1) + line(2) + line(3) + end(4))),
-    (_line, signal) => delay(1000, undefined, { signal }), sig()), /budget/);
+  const order: number[] = [];
+  assert.equal(await runFastRound(async (_signal, feed) => feed(Buffer.from(line(1) + line(2) + line(3) + end(4))),
+    async action => { order.push(action.n); await delay(5); order.push(-action.n); }, sig()), 3);
+  assert.deepEqual(order, [1, -1, 2, -2, 3, -3]);
   await assert.rejects(runFastRound(async (_signal, feed) => feed(Buffer.from(line(1) + end(2))),
     async () => abort.abort(new Error("person stopped")), abort.signal), /person stopped/);
   await assert.rejects(runFastRound(() => new Promise(() => {}), async () => assert.fail("unexpected action"), sig(), shortBudget), /deadline/);
@@ -81,6 +83,7 @@ test("wire maps documented off to none, not minimal; priority is explicit", () =
   assert.equal(wire("openai-responses", "medium", false).service_tier, undefined);
 });
 
+const done = '{"status":"done","reply":"已经完成了。"}';
 const pick: ModelPick = { provider: "fixture", model: "fixture", fast: false, thinking: "medium" };
 type TextCall = Parameters<Runtime["streamModelText"]>;
 function runtime(replies: string[], onRequest?: (kind: TextCall[1], system: string, prompt: string, images: TextCall[7], options: TextCall[8]) => void) {
@@ -107,14 +110,14 @@ test("mixed routes run in original order, never repeat a rejected earlier step, 
     const second = first === "host" ? "pios" : "host";
     const text = "第一个，然后第二个";
     const route = JSON.stringify({ kind: "mixed", steps: [{ kind: first, span: [0, 3] }, { kind: second, span: [6, 9] }] });
-    await runVoiceMode(text, runtime([route, line(1) + end(2), first === "host" ? '{"kind":"delegate_pios","step":2}' : '{"kind":"done"}']), pick, sig(), {
+    await runVoiceMode(text, runtime([route, line(1) + end(2), done]), pick, sig(), {
       report() {}, host: observations(events), async pios() { events.push("pios"); return true; },
     });
     assert.deepEqual(events, [first, second]);
   }
   const events: string[] = [];
   const route = '{"kind":"mixed","steps":[{"kind":"host","span":[0,3]},{"kind":"pios","span":[6,9]}]}';
-  await assert.rejects(runVoiceMode("第一个，然后第二个", runtime([route, line(1) + end(2), '{"kind":"done"}']), pick, sig(), {
+  await assert.rejects(runVoiceMode("第一个，然后第二个", runtime([route, line(1) + end(2), done]), pick, sig(), {
     report() {}, host: observations(events), async pios() { events.push("denied"); return false; },
   }), { completed: 1, effect: "confirmed" });
   assert.deepEqual(events, ["host", "denied"]);
@@ -160,19 +163,31 @@ test("pointer actions default to primary without loosening explicit display or k
   assert.throws(() => parseInput({ kind: "hotkey", keys: ["a"], display: "primary" }));
 });
 
-test("unchanged evidence and max rounds prevent an endless fast/slow loop", async () => {
-  const go = '{"kind":"continue","correction":"more"}';
-  for (const unchanged of [true, false]) {
-    const events: string[] = [];
-    const rounds = Array.from({ length: 8 }, (_, idx) => [line(1, "primary", idx + 1) + end(2), go]).flat();
-    await assert.rejects(runVoiceMode("当前页往下滚一屏", runtime(rounds), pick, sig(), {
-      report() {}, host: observations(events, unchanged), async pios() { return false; },
-    }), { reason: unchanged ? "need_user" : "budget" });
-    assert.equal(events.length, unchanged ? 1 : 8);
+test("repetition on an unchanged screen consults Slow once and stops on need_user", async () => {
+  for (const pattern of [[1, 1], [1, 2, 1, 2]]) {
+    const events: string[] = [], calls: string[] = [];
+    const replies = pattern.map(x => line(1, "primary", x) + end(2));
+    replies.push('{"kind":"continue","correction":"请用户澄清"}', '{"status":"need_user","reply":"请问是哪一项？"}');
+    await assert.rejects(runVoiceMode("当前页往下滚一屏", runtime(replies, kind => calls.push(kind)), pick, sig(), {
+      report() {}, host: observations(events, true), async pios() { return false; },
+    }), { reason: "need_user" });
+    assert.deepEqual(calls, [...pattern.map(() => "fast"), "slow", "fast"]);
+    assert.ok(events.length > 0 && events.length <= pattern.length);
   }
 });
 
-test("Fast remembers only the last eight confirmed actions; Slow sees this round without typed text", async () => {
+test("one slow correction after six unfinished rounds cannot extend the twelve-round budget", async () => {
+  const events: string[] = [], calls: string[] = [];
+  const rounds = Array.from({ length: 12 }, (_, idx) => line(1, "primary", idx + 1) + end(2));
+  rounds.splice(6, 0, '{"kind":"continue","correction":"more"}');
+  await assert.rejects(runVoiceMode("当前页往下滚一屏", runtime(rounds, kind => calls.push(kind)), pick, sig(), {
+    report() {}, host: observations(events), async pios() { return false; },
+  }), { reason: "budget" });
+  assert.deepEqual(calls, [...Array(6).fill("fast"), "slow", ...Array(6).fill("fast")]);
+  assert.equal(events.length, 12);
+});
+
+test("Fast remembers only the last eight confirmed actions without leaking typed text or invoking Slow", async () => {
   const typed = "虹🪶稿";
   const propose = (op: "app" | "input", args: Record<string, unknown>, detail: string) => ({ op, args, detail });
   const input = (args: Record<string, unknown>, detail: string) => propose("input", args, detail);
@@ -184,11 +199,11 @@ test("Fast remembers only the last eight confirmed actions; Slow sees this round
     [input({ kind: "right_click", x: 4, y: 5 }, "right_click(4,5)"),
       input({ kind: "drag", x: 5, y: 6, toX: 7, toY: 8 }, "drag(5,6->7,8)")],
     [input({ kind: "scroll", x: 7, y: 8, direction: "down", amount: 2 }, "scroll(down,2)"),
-      input({ kind: "hotkey", keys: ["tab"] }, "hotkey(tab)")],
-    [input({ kind: "click", x: 9, y: 10 }, "click(9,10)")],
+      input({ kind: "hotkey", keys: ["tab"] }, "hotkey(tab)"),
+      input({ kind: "click", x: 9, y: 10 }, "click(9,10)")],
   ];
-  const replies = batches.flatMap((batch, i) => [batch.map(({ op, args }, j) => JSON.stringify({ n: j + 1, op, args }) + "\n").join("") + end(batch.length + 1),
-    i === batches.length - 1 ? '{"kind":"done"}' : '{"kind":"continue","correction":"继续"}']);
+  const replies = batches.map(batch => JSON.stringify({ status: "act", actions: batch.map(({ op, args }) => ({ op, args })) }));
+  replies.push(done);
   const summaries = batches.map(batch => batch.map(({ op, detail }) => ({ op, detail })));
   const events: string[] = [];
   let round = 0, firstPrompt = "", cacheKey: string | undefined;
@@ -196,7 +211,8 @@ test("Fast remembers only the last eight confirmed actions; Slow sees this round
   const runner = runtime(replies, (kind, system, prompt, images, options) => {
     assert(!prompt.includes(typed));
     const prior = options?.priorTurns ?? [];
-    assert.equal(prior.length, round * 4 + (kind === "slow" ? 2 : 0));
+    assert.equal(kind, "fast");
+    assert.equal(prior.length, round * 2);
     assert(!JSON.stringify(prior).includes(typed));
     if (prior.length) assert.equal(prior[0]?.text, firstPrompt);
     else { firstPrompt = prompt; cacheKey = options?.cacheKey; assert(cacheKey); }
@@ -204,15 +220,10 @@ test("Fast remembers only the last eight confirmed actions; Slow sees this round
     sentFrames.push(...(images ?? []).map(image => image.base64));
     assert.deepEqual([...prior.flatMap(turn => turn.images ?? []), ...images ?? []].map(image => image.base64), sentFrames.slice(-6));
     const payload = obj(JSON.parse(prompt));
-    if (kind === "fast") {
-      assert.match(system, /只输出 NDJSON.*history/u);
-      const prior = summaries.slice(0, round).flatMap((batch, i) => batch.map(summary => ({ round: i + 1, ...summary })));
-      if (prior.length) assert.deepEqual(payload.history, prior.slice(-8));
-      else assert.equal(Object.hasOwn(payload, "history"), false);
-    } else {
-      assert.match(system, /只输出 JSON，不展示思考.*executedActions/u);
-      assert.deepEqual(payload.executedActions, summaries[round++]);
-    }
+    assert.match(system, /status/u);
+    const previous = summaries.slice(0, round++).flatMap((batch, i) => batch.map(summary => ({ round: i + 1, ...summary })));
+    if (previous.length) assert.deepEqual(payload.history, previous.slice(-8));
+    else assert.equal(Object.hasOwn(payload, "history"), false);
   });
   let capture = 0;
   const host: Parameters<typeof runVoiceMode>[4]["host"] = async name => {
@@ -223,7 +234,7 @@ test("Fast remembers only the last eight confirmed actions; Slow sees this round
   assert.deepEqual(await runVoiceMode("在备忘录输入文字并滚动", runner, pick, sig(), {
     report() {}, host, async pios() { return assert.fail("unexpected PiOS step"); },
   }), { completed: 1, effect: "confirmed" });
-  assert.equal(round, batches.length);
+  assert.equal(round, batches.length + 1);
   assert.equal(new Set(sentFrames).size, batches.length + 1);
   assert.equal(replies.length, 0);
   assert.equal(events.length, summaries.flat().length);

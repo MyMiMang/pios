@@ -39,6 +39,7 @@ import { createOrgManagement } from "./org-manage-tools.ts";
 import { createSelfManagement } from "./self-manage-tools.ts";
 import { createStageCards } from "./stage-cards.ts";
 import { createStageSandbox } from "./stage-sandbox.ts";
+import { createLocalAsrService, type LocalAsrService } from "./local-asr.ts";
 import { createVoiceService } from "./voice.ts";
 import { createWorkerWorktrees } from "./worker-worktree.ts";
 
@@ -51,6 +52,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
   const writer = acquireWriter(fixture);
   const store = openCompanyWithWriter(writer);
   let memory: ManagedHindsight | undefined;
+  let asrService: LocalAsrService | undefined;
   let stopExpiry: (() => void) | undefined;
   let stopArchivedPurge: (() => void) | undefined;
   let lifecycle: DesktopLifecycle | undefined;
@@ -241,7 +243,9 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
         guard, onFrame: (run, callId, phase) => controller?.hostAction(run, callId, phase),
       }, legacyFixture, nativeBackend);
 
+    const localAsr = asrService = createLocalAsrService(writer, runtime);
     const voice = createVoiceService(writer, runtime, {
+      localAsr,
       allowedModels: () => store.getCompany().allowedModels,
       chatRoutes: () => store.chatRoutes(),
     });
@@ -249,6 +253,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
       prompts: piPrompts, sessions: piSessions, workspace: piWorkspace, chatTools, approvals, worktrees: workerWorktrees,
       missionWorkspaces, vault: assistantVault, repoQueue, voice, ...(nativeBackend ? { nativeBackend } : {}),
     });
+    localAsr.onChange(orchestrator.voiceAsrChanged);
     const extChannels = createExtChannelsService(writer, runtime);
     const proactiveEngine = proactive = createProactiveEngine({ store, runtime, notifyChannel: extChannels.send });
     const routines = routinesService = createRoutines(writer, store, input => orchestrator.submitMessage(input), {
@@ -259,7 +264,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     desktop.onChange(orchestrator.desktopChanged);
     const commandHandler = handle = companyCommands(store, runtime, orchestrator, kit, hindsight, desktop, {
       skills: piSkills, sessions: piSessions, workspace: piWorkspace, missionWorkspaces, desktopPrefs,
-      mcp: piMcp, prompts: piPrompts, approvals, routines, proactiveEngine, voice, ...(orchestrator.voiceMode ? { voiceMode: orchestrator.voiceMode } : {}), extChannels, vault: assistantVault, asyncWork,
+      mcp: piMcp, prompts: piPrompts, approvals, routines, proactiveEngine, voice, localAsr, ...(orchestrator.voiceMode ? { voiceMode: orchestrator.voiceMode } : {}), extChannels, vault: assistantVault, asyncWork,
       worktrees: workerWorktrees, repoQueue, stageCards, stageSandbox, dialogCache,
     });
     const pending = new Set<Promise<unknown>>();
@@ -308,7 +313,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
       routines.close();
       voice.stop();
       approvals.clearAll();
-      const results = await Promise.allSettled([service.close(), localControl.close(), asyncWork.close(), hindsight.close(),
+      const results = await Promise.allSettled([service.close(), localControl.close(), asyncWork.close(), hindsight.close(), localAsr.close(),
         orchestrator.close(), proactiveEngine.close(), stageSandbox.close()]);
       await Promise.allSettled([...pending]);
       return results;
@@ -333,7 +338,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     appRestartService?.close();
     routinesService?.close();
     try {
-      await Promise.allSettled([ipc?.close(), ownerSocket?.close(), controller?.close(), memory?.close(), proactive?.close(), stageSandbox.close()]);
+      await Promise.allSettled([ipc?.close(), ownerSocket?.close(), asrService?.close(), controller?.close(), memory?.close(), proactive?.close(), stageSandbox.close()]);
       await lifecycle?.close();
     } finally { store.close(); }
     throw error;

@@ -183,7 +183,7 @@ export function ChatVoiceInputBtn({
               >
                 <span>
                   连续直达（默认）
-                  <span className="orca-menu-sub">识别后直接发送；支付、发信、删除、回车等高危操作仍需你手动确认</span>
+                  <span className="orca-menu-sub">识别后直接发送；支付、发信、删除、终端等高危操作仍需你手动确认</span>
                 </span>
                 <span>{sendPolicy === "direct" ? "✓" : ""}</span>
               </button>

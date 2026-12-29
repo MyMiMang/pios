@@ -77,6 +77,7 @@ function resolveDetailText(
   opts: {
     readonly readinessDetail: string;
     readonly micErrorDetail?: string | undefined;
+    readonly isLocalOnnx: boolean;
     readonly isLocalStt: boolean;
     readonly stopSubRound: boolean;
     readonly firstUseNotice: boolean;
@@ -91,12 +92,15 @@ function resolveDetailText(
       return opts.micErrorDetail ?? "请检查麦克风权限后重试。";
     case "listening":
       if (opts.stopSubRound) return "说「停止」或「取消」可终止";
+      if (opts.isLocalOnnx) {
+        return opts.firstUseNotice ? "本地高精度离线识别，录音不上传云端" : "本地高精度离线";
+      }
       if (opts.isLocalStt) {
         return opts.firstUseNotice ? "本机离线识别，不上传云端" : "本机离线";
       }
       return opts.firstUseNotice ? "音频将发往已配置的语音接口转写" : null;
     case "transcribing":
-      return opts.isLocalStt ? "本机离线" : null;
+      return opts.isLocalOnnx ? "本地高精度离线" : (opts.isLocalStt ? "本机离线" : null);
     case "thinking":
       return opts.hasPendingApproval ? "请在上方亲自确认，语音不会代为批准" : null;
     default:
@@ -200,11 +204,13 @@ export function VoiceControlBar({
   const showHostNotice = hostControlDisabled && !stopSubRound
     && (phase === "listening" || phase === "countdown" || isRunningPhase);
   const showMetaRow = phase === "countdown" || showHostNotice || (isRunningPhase && ttsAvailable);
+  const isLocalOnnx = sttMode === "local_onnx";
   const isLocalStt = sttMode === "local_streaming";
   const showPartial = Boolean(partialText.trim() && (phase === "listening" || phase === "transcribing"));
   const detailText = resolveDetailText(phase, {
     readinessDetail: readiness.detail,
     micErrorDetail: micError?.detail,
+    isLocalOnnx,
     isLocalStt,
     stopSubRound,
     firstUseNotice,
@@ -327,9 +333,11 @@ export function VoiceControlBar({
 
       {helpOpen && (
         <div className="vc-help-tip" role="note">
-          {isLocalStt
-            ? "仅使用 macOS 本机离线识别，音频不上传云端；说完稍停自动结束，高危本机操作仍强制手动确认。"
-            : "音频仅在内存转写，不会落盘留存；说完稍停自动结束，高危本机操作仍强制手动确认。"}
+          {isLocalOnnx
+            ? "全程在本机离线高精度识别，录音绝不上传云端；说完稍停自动结束，高危本机操作仍强制手动确认。"
+            : isLocalStt
+              ? "仅使用 macOS 本机离线识别，音频不上传云端；说完稍停自动结束，高危本机操作仍强制手动确认。"
+              : "音频仅在内存转写，不会落盘留存；说完稍停自动结束，高危本机操作仍强制手动确认。"}
         </div>
       )}
 

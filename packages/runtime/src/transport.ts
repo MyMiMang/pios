@@ -238,6 +238,12 @@ export function driverTarget(initial: URL, location: string, mirrorOrigin?: stri
 
 /** Only the pinned driver installer receives this factory. It cannot be used for API/CLI redirects. */
 export function driverDownloader(proxy: string | null, mirror?: string | null): (parent: AbortSignal) => ManagedDownload {
+  return releaseDownloader(proxy, mirror, false);
+}
+export function localAsrDownloader(proxy: string | null, mirror?: string | null): (parent: AbortSignal) => ManagedDownload {
+  return releaseDownloader(proxy, mirror, true);
+}
+function releaseDownloader(proxy: string | null, mirror: string | null | undefined, asr: boolean): (parent: AbortSignal) => ManagedDownload {
   const bound = proxy ? endpoint(proxy, true) : null;
   const prefix = mirror == null ? null : endpoint(mirror);
   ensure(!prefix || prefix.protocol === "https:", "invalid_mirror");
@@ -247,8 +253,8 @@ export function driverDownloader(proxy: string | null, mirror?: string | null): 
       let target = new URL(url);
       const fixture = target.protocol === "http:" && target.hostname === product.host &&
         process.env[product.envPrefix + "OFFLINE"] === "1";
-      ensure(fixture || (target.origin === "https://github.com" &&
-        target.pathname.startsWith("/trycua/cua/releases/download/cua-driver-rs-v")), "invalid_release", "denied");
+      ensure(fixture || (target.origin === "https://github.com" && (!asr || url.startsWith("https://github.com/k2-fsa/sherpa-onnx/releases/download/")) &&
+        target.pathname.startsWith(asr ? "/k2-fsa/sherpa-onnx/releases/download/" : "/trycua/cua/releases/download/cua-driver-rs-v")), "invalid_release", "denied");
       target = driverTarget(target, url);
       // A retry after a broken mirror stream must go through downloadAsset's fresh file + hash.
       const mirrorOrigin = tryMirror ? prefix?.origin : undefined;
@@ -257,7 +263,7 @@ export function driverDownloader(proxy: string | null, mirror?: string | null): 
         target = new URL(path, fixture ? target.origin : prefix.origin);
         ensure(target.origin === (fixture ? new URL(url).origin : prefix.origin), "invalid_mirror", "denied");
       }
-      const active = AbortSignal.any([parent, AbortSignal.timeout(600_000)]);
+      const active = AbortSignal.any([parent, AbortSignal.timeout(asr ? 900_000 : 600_000)]);
       try {
         for (let hops = 0;; hops++) {
           const res = await resourceRequest(target, bound, {}, null, active);

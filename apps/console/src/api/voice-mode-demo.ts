@@ -43,6 +43,12 @@ export function createDemoVoiceModeHandlers(opts: {
       if (!cfg.enabled || cfg.sttMode === "off" || cfg.sttMode !== input.stt) {
         throw new ConsoleApiError("conflict");
       }
+      if (input.stt === "local_onnx") {
+        const st = cfg.localAsrStatus;
+        const target = cfg.localAsrModel ?? st?.activeModel ?? "sensevoice-small";
+        const ok = Boolean(st?.runtimeInstalled && st.models.some(m => m.id === target && m.installed));
+        if (!ok) throw new ConsoleApiError("not_installed");
+      }
       if (active && !active.ended) throw new ConsoleApiError("busy");
       generation += 1;
       const modeId = opts.nextId("vm");
@@ -87,7 +93,7 @@ export function createDemoVoiceModeHandlers(opts: {
       },
     ): Promise<VoiceModeReplies["voice.mode.transcribe"]> {
       const s = requireScope(input);
-      if (s.stt !== "openai_compat") throw new ConsoleApiError("bad_request");
+      if (s.stt !== "openai_compat" && s.stt !== "local_onnx") throw new ConsoleApiError("bad_request");
       if (input.purpose === "stop_only") return { text: "" };
       return { text: "帮我看一下今天待办并整理摘要" };
     },

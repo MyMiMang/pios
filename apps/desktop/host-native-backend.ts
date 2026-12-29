@@ -15,7 +15,7 @@ import {
 import { UnconfirmedHostTeardown } from "../../packages/tools/src/host-cua.ts";
 import { HostGuardrailError } from "../../packages/tools/src/host-guardrail.ts";
 import {
-  isHardBlockedSensitiveText, MAC_APP_ALIASES, resolveMacAppAlias,
+  isHardBlockedSensitiveText, isSensitiveUrl, MAC_APP_ALIASES, resolveMacAppAlias,
 } from "./host-risk-policy.ts";
 
 export { MAC_APP_ALIASES, resolveMacAppAlias };
@@ -24,7 +24,7 @@ const DEFAULT_YIELD_THRESHOLD_MS = 350;
 const DEFAULT_LEASE_TTL_MS = 15_000;
 const DEFAULT_MAX_EDGE = 1_280;
 const DEFAULT_QUALITY = 0.75;
-const DEFAULT_SCROLL_PIXELS_PER_STEP = 36;
+const DEFAULT_SCROLL_PIXELS_PER_STEP = 120;
 const MAX_SCROLL_DELTA = 1_920;
 
 export type NativeMacHostBackendOptions = Readonly<{
@@ -67,6 +67,8 @@ export interface NativeMacHostBackend extends HostExecutionBackend {
     }>,
     signal: AbortSignal,
   ): Promise<HostNativeActionResult>;
+  openUrl(url: string, opts: Omit<Parameters<NativeMacHostBackend["openApp"]>[1], "activateOnly">,
+    signal: AbortSignal): Promise<HostNativeActionResult>;
   resolveApp(nameOrBundleId: string): string;
   toNativeAction(action: InputAction): HostNativeAction;
   resolveWireGeneration(action: HostNativeAction, expectedGeneration: string): string;
@@ -83,6 +85,14 @@ function toFocusDisplay(d: HostNativeDisplay): FocusDisplay {
     y: d.logicalBounds.y,
     isPrimary: d.isPrimary,
   });
+}
+
+export function validateSafeUrl(input: Readonly<{ kind: "open_url"; url: string }>) {
+  let action: HostNativeAction;
+  try { action = normalizeHostNativeAction(input); } catch { throw new ToolError("bad_request", "invalid_url"); }
+  if (action.kind !== "open_url") throw new ToolError("bad_request", "invalid_url");
+  if (isSensitiveUrl(input.url)) throw new HostGuardrailError("sensitive_window");
+  return action;
 }
 
 function mapNativeError(error: unknown, lease?: HostInputLeaseGrant): never {
@@ -346,10 +356,11 @@ export function createNativeMacHostBackend(options: NativeMacHostBackendOptions)
       authorization: HostNativeAuthorization;
       action: HostNativeAction;
     }>,
-    signal: AbortSignal,
+    signal: AbortSignal, grant?: HostInputLeaseGrant,
   ): Promise<HostNativeActionResult> {
     ensureAvailable();
     let action = params.action;
+    if (action.kind === "open_url") action = validateSafeUrl(action);
     if (action.kind === "open_app" || action.kind === "activate_app") {
       action = Object.freeze({ kind: action.kind, appNameOrBundleId: validateSafeAppTarget(action.appNameOrBundleId) });
     }
@@ -357,7 +368,7 @@ export function createNativeMacHostBackend(options: NativeMacHostBackendOptions)
       return await client.action({ ...params, action }, signal);
     } catch (error) {
       signal.throwIfAborted();
-      mapNativeError(error);
+      mapNativeError(error, grant);
     }
   }
 
@@ -391,29 +402,23 @@ export function createNativeMacHostBackend(options: NativeMacHostBackendOptions)
     if (state.humanTakeover || state.humanIdleMs < yieldThresholdMs) throw new HostGuardrailError("human_takeover");
   }
 
-  async function openApp(
-    appNameOrBundleId: string,
-    opts: Readonly<{
-      activateOnly?: boolean;
-      expectedGeneration: string;
-      authorization?: HostNativeAuthorization;
-      lease?: HostInputLeaseGrant;
-      leaseId?: string;
-      ownerId?: string;
-      ttlMs?: number;
-    }>,
-    signal: AbortSignal,
-  ): Promise<HostNativeActionResult> {
+  const openApp: NativeMacHostBackend["openApp"] = async (name, opts, signal) => {
     ensureAvailable();
-    const resolved = validateSafeAppTarget(appNameOrBundleId);
-    const kind = opts.activateOnly ? "activate_app" as const : "open_app" as const;
+    return openTarget({ kind: opts.activateOnly ? "activate_app" : "open_app",
+      appNameOrBundleId: validateSafeAppTarget(name) }, opts, signal);
+  };
+  const openUrl: NativeMacHostBackend["openUrl"] = async (url, opts, signal) => {
+    ensureAvailable();
+    return openTarget(validateSafeUrl({ kind: "open_url", url }), opts, signal);
+  };
+  async function openTarget(action: HostNativeAction, opts: Parameters<typeof openUrl>[1], signal: AbortSignal) {
     const authorization: HostNativeAuthorization = opts.authorization ?? { mode: "direct_safe" };
     if (opts.leaseId) {
       return executeAction({
         leaseId: opts.leaseId,
         expectedGeneration: opts.expectedGeneration,
         authorization,
-        action: { kind, appNameOrBundleId: resolved },
+        action,
       }, signal);
     }
     const ownerId = opts.ownerId ?? "native-macos";
@@ -422,12 +427,12 @@ export function createNativeMacHostBackend(options: NativeMacHostBackendOptions)
       let nativeLease: HostNativeLease | undefined;
       try {
         nativeLease = await client.leaseAcquire(ownerId, ttlMs, signal);
-        return await client.action({
+        return await executeAction({
           leaseId: nativeLease.leaseId,
           expectedGeneration: opts.expectedGeneration,
           authorization,
-          action: { kind, appNameOrBundleId: resolved },
-        }, signal);
+          action,
+        }, signal, grant);
       } catch (error) {
         signal.throwIfAborted();
         mapNativeError(error, grant);
@@ -550,7 +555,7 @@ export function createNativeMacHostBackend(options: NativeMacHostBackendOptions)
     executeAction,
     setOverlay,
     emergencyStopState,
-    openApp,
+    openApp, openUrl,
     resolveApp: resolveMacAppAlias,
     toNativeAction,
     resolveWireGeneration,

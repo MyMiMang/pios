@@ -7,7 +7,8 @@ import {
 } from "../api/voice-control.ts";
 import { VOICE_MODE_TIMING, type ContinuousMicCallbacks, type ContinuousMicController } from "../api/voice-mode-capture.ts";
 import {
-  extractVoiceLocalErrorReason, hasVoiceErrorCode, type VoiceLocalBridge, type VoiceModeClient,
+  extractVoiceLocalErrorReason, hasVoiceErrorCode, isVoiceModeBusyError,
+  type VoiceLocalBridge, type VoiceModeClient,
 } from "../api/voice-mode-client.ts";
 import type { VoiceModeStreamSubscriber } from "./useVoiceModeFrames.ts";
 
@@ -111,6 +112,49 @@ export interface VoiceEngineStopOpts {
 
 export const VOICE_MODE_PENDING_SPEAK_TIMEOUT_MS = 1500;
 export const VOICE_MODE_KEEPALIVE_MAX_TRANSIENT_FAILURES = 2;
+
+export function resolveVoiceModeStt(sttMode: VoiceConfigView["sttMode"]): VoiceModeStt {
+  if (sttMode === "local_onnx") return "local_onnx";
+  if (sttMode === "local_streaming") return "local_streaming";
+  return "openai_compat";
+}
+
+export function classifyVoiceStartError(
+  stt: VoiceModeStt,
+  err: unknown,
+  voiceConfig: VoiceConfigView | null,
+): { readonly reason: VoiceModeReason; readonly extraDetail: string; readonly canSwitchToCloud: boolean } {
+  if (isVoiceModeBusyError(err)) {
+    return { reason: "busy", extraDetail: extractVoiceLocalErrorReason(err), canSwitchToCloud: false };
+  }
+  if (hasVoiceErrorCode(err, "route_unavailable")) {
+    return { reason: "route_unavailable", extraDetail: extractVoiceRouteDetail(err), canSwitchToCloud: false };
+  }
+  if (hasVoiceErrorCode(err, "not_installed") || (stt === "local_onnx" && hasVoiceErrorCode(err, "local_unavailable"))) {
+    return {
+      reason: "local_unavailable",
+      extraDetail: "本地高精度语音模型尚未下载或未就绪，请点「去设置语音」一键下载并启用。",
+      canSwitchToCloud: hasConfiguredCloudStt(voiceConfig),
+    };
+  }
+  return { reason: "stream_lost", extraDetail: extractVoiceLocalErrorReason(err), canSwitchToCloud: false };
+}
+
+export function classifyTranscribeStopOpts(
+  stt: VoiceModeStt,
+  err: unknown,
+  voiceConfig: VoiceConfigView | null,
+): VoiceEngineStopOpts {
+  if (stt === "local_onnx" && hasVoiceErrorCode(err, "not_installed")) {
+    return {
+      targetPhase: "error",
+      reasonOverride: "local_unavailable",
+      extraDetail: "本地高精度语音模型未就绪或文件缺失，请点「去设置语音」重新下载。",
+      canSwitchToCloud: hasConfiguredCloudStt(voiceConfig),
+    };
+  }
+  return { targetPhase: "error", reasonOverride: "stt_failed", extraDetail: extractVoiceLocalErrorReason(err) };
+}
 
 export function isTerminalKeepaliveError(err: unknown): boolean {
   return (

@@ -7,7 +7,7 @@ import { CompanyError } from "../../packages/company/src/index.ts";
 import type { ChatRoutesView } from "../../packages/contracts/src/coordination.ts";
 import type { ModelPick, ModelRef } from "../../packages/contracts/src/organization.ts";
 import type {
-  VoiceConfigPatch, VoiceConfigView, VoiceSpeakResult, VoiceSttMode, VoiceTranscribeResult, VoiceTtsMode,
+  LocalAsrModelId, VoiceConfigPatch, VoiceConfigView, VoiceSpeakResult, VoiceSttMode, VoiceTranscribeResult, VoiceTtsMode,
 } from "../../packages/contracts/src/phase3.ts";
 import { assertWriter, createSecretBox, verifyChain, type Writer } from "../../packages/platform/src/index.ts";
 import { endpoint, resourceRequest, RuntimeError, type Runtime } from "../../packages/runtime/src/index.ts";
@@ -40,6 +40,7 @@ type StoredVoiceConfig = {
   ttsMode: VoiceTtsMode;
   ttsVoice: string;
   sttMode: VoiceSttMode;
+  localAsrModel: LocalAsrModelId;
   localLocale: "zh-CN" | "en-US";
   endpoint: string;
   ttsModel: string;
@@ -54,6 +55,7 @@ function defaultConfig(): StoredVoiceConfig {
     ttsMode: process.platform === "darwin" ? "macos_say" : "off",
     ttsVoice: "Tingting",
     sttMode: "off",
+    localAsrModel: "sensevoice-small",
     localLocale: "zh-CN",
     endpoint: "https://api.openai.com/v1",
     ttsModel: "tts-1",
@@ -161,6 +163,7 @@ export type VoiceMacosDeps = Readonly<{
 }>;
 
 type VoiceServiceOptions = VoiceMacosDeps & Readonly<{
+  localAsr?: import("./local-asr.ts").LocalAsrService;
   allowedModels?: () => readonly ModelRef[];
   frontPick?: () => ModelPick;
   chatRoutes?: () => ChatRoutesView;
@@ -236,7 +239,8 @@ export function createVoiceService(writer: Writer, runtime: Runtime, deps: Voice
       enabled: typeof raw.enabled === "boolean" ? raw.enabled : base.enabled,
       ttsMode: raw.ttsMode === "off" || raw.ttsMode === "macos_say" || raw.ttsMode === "openai_compat" ? raw.ttsMode : base.ttsMode,
       ttsVoice: typeof raw.ttsVoice === "string" && VOICE_NAME_RE.test(raw.ttsVoice) ? raw.ttsVoice : base.ttsVoice,
-      sttMode: raw.sttMode === "off" || raw.sttMode === "openai_compat" || raw.sttMode === "local_streaming" ? raw.sttMode : base.sttMode,
+      sttMode: raw.sttMode === "off" || raw.sttMode === "openai_compat" || raw.sttMode === "local_streaming" || raw.sttMode === "local_onnx" ? raw.sttMode : base.sttMode,
+      localAsrModel: raw.localAsrModel === "paraformer-zh" || raw.localAsrModel === "sensevoice-small" ? raw.localAsrModel : base.localAsrModel,
       localLocale: raw.localLocale === "en-US" ? "en-US" : base.localLocale,
       endpoint: typeof raw.endpoint === "string" && raw.endpoint.trim() ? raw.endpoint.trim() : base.endpoint,
       ttsModel: typeof raw.ttsModel === "string" && raw.ttsModel.trim() ? raw.ttsModel.trim() : base.ttsModel,
@@ -278,7 +282,8 @@ export function createVoiceService(writer: Writer, runtime: Runtime, deps: Voice
     }
     const normalized = deps.chatRoutes ? { voiceFast: routes?.voiceFast ?? null, voiceSlow: routes?.voiceSlow ?? null } : undefined;
     const { status } = diagnoseVoiceControlModel(runtime, frontPick, cfg.controlModel, allowed, normalized);
-    return Object.freeze({ ...cfg, hasApiKey, controlModelStatus: Object.freeze(status) });
+    return Object.freeze({ ...cfg, hasApiKey, controlModelStatus: Object.freeze(status),
+      ...(deps.localAsr ? { localAsrStatus: deps.localAsr.status() } : {}) });
   }
 
   async function setConfig(patch: VoiceConfigPatch, signal?: AbortSignal): Promise<VoiceConfigView> {
@@ -320,8 +325,12 @@ export function createVoiceService(writer: Writer, runtime: Runtime, deps: Voice
       }
       next.ttsVoice = patch.ttsVoice.trim();
     }
+    if (patch.localAsrModel !== undefined) {
+      if (patch.localAsrModel !== "sensevoice-small" && patch.localAsrModel !== "paraformer-zh") throw new CompanyError("bad_request", "Invalid localAsrModel");
+      next.localAsrModel = patch.localAsrModel;
+    }
     if (patch.sttMode !== undefined) {
-      if (patch.sttMode !== "off" && patch.sttMode !== "openai_compat" && patch.sttMode !== "local_streaming") {
+      if (patch.sttMode !== "off" && patch.sttMode !== "openai_compat" && patch.sttMode !== "local_streaming" && patch.sttMode !== "local_onnx") {
         throw new CompanyError("bad_request", "Invalid sttMode");
       }
       next.sttMode = patch.sttMode;
@@ -363,14 +372,14 @@ export function createVoiceService(writer: Writer, runtime: Runtime, deps: Voice
     return raw ? endpoint(raw, true) : null;
   }
 
-  async function speak(rawText: string, parentSignal?: AbortSignal): Promise<VoiceSpeakResult> {
+  async function speak(rawText: string, parentSignal?: AbortSignal, localNotice = false): Promise<VoiceSpeakResult> {
     if (typeof rawText !== "string") throw new CompanyError("bad_request", "Invalid text");
     const text = rawText.replace(CONTROL_RE, " ").trim();
     if (!text || text.length > MAX_SPEAK_CHARS) throw new CompanyError("bad_request", "Text length out of range");
     const cfg = loadConfig();
     if (!cfg.enabled || cfg.ttsMode === "off") throw new CompanyError("conflict", "Voice TTS is disabled");
 
-    if (cfg.ttsMode === "macos_say") {
+    if (cfg.ttsMode === "macos_say" || localNotice) {
       if (platform !== "darwin") throw new CompanyError("unsupported_platform", "macos_say requires macOS");
       if (!VOICE_NAME_RE.test(cfg.ttsVoice)) throw new CompanyError("bad_request", "Invalid ttsVoice");
       if (parentSignal?.aborted) throw new RuntimeError("cancelled", "cancelled");
@@ -424,7 +433,7 @@ export function createVoiceService(writer: Writer, runtime: Runtime, deps: Voice
       } finally {
         releasePending();
       }
-      const chosen = pickMacosVoice(cfg.ttsVoice, voices);
+      const chosen = pickMacosVoice(localNotice ? "Tingting" : cfg.ttsVoice, voices);
       const args = chosen ? ["-v", chosen, "--", text] : ["--", text];
       const timeoutMs = macosSayTimeoutMs(text.length);
       const spawnSay: (argv: readonly string[]) => SayProcess = deps.spawnSay ?? (argv => {
@@ -513,7 +522,7 @@ export function createVoiceService(writer: Writer, runtime: Runtime, deps: Voice
     }
   }
 
-  async function transcribe(audioBase64: string, mediaType: string, parentSignal?: AbortSignal): Promise<VoiceTranscribeResult> {
+  async function transcribe(audioBase64: string, mediaType: string, parentSignal?: AbortSignal, expectedStt?: string): Promise<VoiceTranscribeResult> {
     if (typeof audioBase64 !== "string" || typeof mediaType !== "string") {
       throw new CompanyError("bad_request", "Invalid transcribe arguments");
     }
@@ -531,11 +540,12 @@ export function createVoiceService(writer: Writer, runtime: Runtime, deps: Voice
       const detail = "语音总开关未开启，请先在语音设置中开启。";
       throw new CompanyError("conflict", detail, { userDetail: detail });
     }
+    if (expectedStt && cfg.sttMode !== expectedStt) throw new CompanyError("conflict", "识别方式已改变，请重新开始通话。");
     if (cfg.sttMode === "local_streaming") {
       const detail = "当前已设为本地流式识别，不走云端转写接口；请直接使用本机流式语音或在语音设置中改回自定义接口。";
       throw new CompanyError("conflict", detail, { userDetail: detail });
     }
-    if (cfg.sttMode !== "openai_compat") {
+    if (cfg.sttMode !== "openai_compat" && cfg.sttMode !== "local_onnx") {
       const detail = "语音识别未开启，请在语音设置中开启并配置识别服务。";
       throw new CompanyError("conflict", detail, { userDetail: detail });
     }
@@ -543,6 +553,10 @@ export function createVoiceService(writer: Writer, runtime: Runtime, deps: Voice
     const stop = parentSignal
       ? AbortSignal.any([parentSignal, AbortSignal.timeout(25_000)])
       : AbortSignal.timeout(25_000);
+    if (cfg.sttMode === "local_onnx") {
+      if (!deps.localAsr) throw new CompanyError("not_installed", "本地高精度语音模型尚未下载，请先在语音设置中一键下载。");
+      return deps.localAsr.transcribeWav(bytes, baseMime, cfg.localAsrModel, stop);
+    }
     const url = endpoint(cfg.endpoint.replace(/\/+$/, "") + "/audio/transcriptions");
     const proxy = resolveProxy(cfg.proxyId);
     const apiKey = await secrets.get("apiKey", stop);

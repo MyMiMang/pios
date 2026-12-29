@@ -215,7 +215,7 @@ export type StreamFrame = VoiceModeFrame | HostActionFrame | RunFrame | ToolTrac
   seq: number; kind: "runtime.changed"; channel: string;
   runId: null; attempt: 0; missionId: null; messageId: null; text: "";
 }> | Readonly<{
-  seq: number; kind: "hindsight.changed" | "desktop.changed";
+  seq: number; kind: "hindsight.changed" | "desktop.changed" | "voice.asr.changed";
   runId: null; attempt: 0; missionId: null; messageId: null; text: "";
 }> | Readonly<{
   seq: number; kind: "permissions.changed";

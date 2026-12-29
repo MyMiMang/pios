@@ -8,6 +8,7 @@ import type {
   VoiceSpeakResult, VoiceTranscribeResult,
 } from "@pios/contracts";
 import { getDemoVoiceRoutes } from "./coordination-demo.ts";
+import { createDemoLocalAsrHandlers } from "./demo-local-asr.ts";
 import { ConsoleApiError } from "./ipc-errors.ts";
 import type { Phase3Transport } from "./phase3-types.ts";
 import type { ConsoleProjection } from "./types.ts";
@@ -107,10 +108,8 @@ export function createDemoPhase3(deps: {
   let effects: EvolutionEffectView[] = [];
   let proactiveItems: ProactiveItemView[] = [];
   let proactiveDeliveries: ProactiveDeliveryView[] = [];
-  const demoVoiceMode = createDemoVoiceModeHandlers({
-    getVoiceConfig: () => voiceConfig,
-    nextId: deps.nextId,
-  });
+  const demoLocalAsr = createDemoLocalAsrHandlers();
+  const demoVoiceMode = createDemoVoiceModeHandlers({ getVoiceConfig: () => voiceConfig, nextId: deps.nextId });
   let proactivePolicy!: ProactivePolicyView;
   let reflectedOnce = false;
 
@@ -174,8 +173,10 @@ export function createDemoPhase3(deps: {
         messageId: "msg-demo-rt-1" as MessageId, detail: "已派发给派司处理（演示记录）",
       }],
     }];
+    demoLocalAsr.reset();
     voiceConfig = {
-      enabled: false, ttsMode: "macos_say", ttsVoice: "Ting-Ting", sttMode: "off", localLocale: "zh-CN",
+      enabled: false, ttsMode: "macos_say", ttsVoice: "Ting-Ting", sttMode: "off",
+      localAsrModel: "sensevoice-small", localAsrStatus: demoLocalAsr.getStatus(), localLocale: "zh-CN",
       endpoint: "https://api.openai.com/v1", ttsModel: "tts-1", sttModel: "whisper-1",
       proxyId: null, hasApiKey: false, controlModel: null,
       controlModelStatus: evaluateDemoControlModelStatus(null),
@@ -344,28 +345,23 @@ export function createDemoPhase3(deps: {
 
     async getVoiceConfig() {
       const controlModel = voiceConfig.controlModel ?? null;
-      voiceConfig = { ...voiceConfig, controlModel, controlModelStatus: evaluateDemoControlModelStatus(controlModel) };
+      voiceConfig = { ...voiceConfig, controlModel, localAsrStatus: demoLocalAsr.getStatus(), controlModelStatus: evaluateDemoControlModelStatus(controlModel) };
       return voiceConfig;
     },
 
     async setVoiceConfig(patch: VoiceConfigPatch) {
-      const hasApiKey = patch.clearApiKey
-        ? false
-        : (patch.apiKey !== undefined && patch.apiKey.trim() !== "" ? true : voiceConfig.hasApiKey);
+      const hasApiKey = patch.clearApiKey ? false : (patch.apiKey !== undefined && patch.apiKey.trim() !== "" ? true : voiceConfig.hasApiKey);
       const controlModel = patch.controlModel !== undefined ? patch.controlModel : (voiceConfig.controlModel ?? null);
+      const localAsrModel = patch.localAsrModel ?? voiceConfig.localAsrModel ?? "sensevoice-small";
+      demoLocalAsr.selectModel(localAsrModel);
       voiceConfig = {
-        enabled: patch.enabled ?? voiceConfig.enabled,
-        ttsMode: patch.ttsMode ?? voiceConfig.ttsMode,
-        ttsVoice: patch.ttsVoice ?? voiceConfig.ttsVoice,
-        sttMode: patch.sttMode ?? voiceConfig.sttMode,
+        enabled: patch.enabled ?? voiceConfig.enabled, ttsMode: patch.ttsMode ?? voiceConfig.ttsMode,
+        ttsVoice: patch.ttsVoice ?? voiceConfig.ttsVoice, sttMode: patch.sttMode ?? voiceConfig.sttMode,
+        localAsrModel, localAsrStatus: demoLocalAsr.getStatus(),
         localLocale: patch.localLocale ?? voiceConfig.localLocale ?? "zh-CN",
-        endpoint: patch.endpoint ?? voiceConfig.endpoint,
-        ttsModel: patch.ttsModel ?? voiceConfig.ttsModel,
-        sttModel: patch.sttModel ?? voiceConfig.sttModel,
-        proxyId: patch.proxyId !== undefined ? patch.proxyId : voiceConfig.proxyId,
-        hasApiKey,
-        controlModel,
-        controlModelStatus: evaluateDemoControlModelStatus(controlModel),
+        endpoint: patch.endpoint ?? voiceConfig.endpoint, ttsModel: patch.ttsModel ?? voiceConfig.ttsModel,
+        sttModel: patch.sttModel ?? voiceConfig.sttModel, proxyId: patch.proxyId !== undefined ? patch.proxyId : voiceConfig.proxyId,
+        hasApiKey, controlModel, controlModelStatus: evaluateDemoControlModelStatus(controlModel),
       };
       return voiceConfig;
     },
@@ -375,15 +371,17 @@ export function createDemoPhase3(deps: {
       if (!voiceConfig.enabled || voiceConfig.ttsMode === "off") throw new ConsoleApiError("conflict");
       return { mode: voiceConfig.ttsMode, ok: true };
     },
-
-    async stopVoice(): Promise<Readonly<{ stopped: boolean }>> {
-      return { stopped: true };
-    },
-
+    async stopVoice(): Promise<Readonly<{ stopped: boolean }>> { return { stopped: true }; },
     async transcribeVoice(_audioBase64: string, _mediaType: string): Promise<VoiceTranscribeResult> {
       if (!voiceConfig.enabled || voiceConfig.sttMode === "off") throw new ConsoleApiError("conflict");
-      return { text: "帮我总结一下当前活跃小组的最新进展。", model: voiceConfig.sttModel };
+      const asrModel = voiceConfig.localAsrModel ?? "sensevoice-small";
+      if (voiceConfig.sttMode === "local_onnx" && !demoLocalAsr.isModelInstalled(asrModel)) throw new ConsoleApiError("not_installed");
+      return { text: "帮我总结一下当前活跃小组的最新进展。", model: voiceConfig.sttMode === "local_onnx" ? asrModel : voiceConfig.sttModel };
     },
+    getLocalAsrStatus: () => demoLocalAsr.getLocalAsrStatus(),
+    installLocalAsr: (model, opts) => demoLocalAsr.installLocalAsr(model, opts),
+    cancelLocalAsr: () => demoLocalAsr.cancelLocalAsr(),
+    uninstallLocalAsr: model => demoLocalAsr.uninstallLocalAsr(model),
 
     voiceModeStart: input => demoVoiceMode.voiceModeStart(input),
     voiceModeKeepalive: scope => demoVoiceMode.voiceModeKeepalive(scope),
@@ -393,19 +391,12 @@ export function createDemoPhase3(deps: {
     voiceModeStop: input => demoVoiceMode.voiceModeStop(input),
     voiceModeStatus: scope => demoVoiceMode.voiceModeStatus(scope),
 
-    async listExtChannels() {
-      return [...extChannels];
-    },
-
+    async listExtChannels() { return [...extChannels]; },
     async putExtChannel(channel: ExtChannelInput) {
       const cleanName = channel.name.trim();
       if (!cleanName) throw new ConsoleApiError("bad_request");
-      if ((channel.kind === "feishu" || channel.kind === "webhook") && !channel.endpoint?.trim()) {
-        throw new ConsoleApiError("bad_request");
-      }
-      if (channel.kind === "telegram" && !channel.chatId?.trim()) {
-        throw new ConsoleApiError("bad_request");
-      }
+      if ((channel.kind === "feishu" || channel.kind === "webhook") && !channel.endpoint?.trim()) throw new ConsoleApiError("bad_request");
+      if (channel.kind === "telegram" && !channel.chatId?.trim()) throw new ConsoleApiError("bad_request");
       const id = channel.id?.trim() || deps.nextId("ch");
       const existing = extChannels.find(c => c.id === id);
       const hasSecret = channel.clearSecret

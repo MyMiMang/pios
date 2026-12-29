@@ -18,10 +18,10 @@ import {
   type VoiceModeStreamEvent,
 } from "./useVoiceModeFrames.ts";
 import {
-  buildTerminalVoiceState, classifyCaptureStopOpts, extractVoiceRouteDetail,
-  INITIAL_CONTINUOUS_VOICE_STATE, isActiveVoiceModePhase, isTerminalKeepaliveError,
-  isVoiceModeStoppablePhase, mapVoiceStopReason, VOICE_MODE_KEEPALIVE_MAX_TRANSIENT_FAILURES,
-  VOICE_MODE_PENDING_SPEAK_TIMEOUT_MS,
+  buildTerminalVoiceState, classifyCaptureStopOpts, classifyTranscribeStopOpts, classifyVoiceStartError,
+  extractVoiceRouteDetail, INITIAL_CONTINUOUS_VOICE_STATE, isActiveVoiceModePhase, isTerminalKeepaliveError,
+  isVoiceModeStoppablePhase, mapVoiceStopReason, resolveVoiceModeStt,
+  VOICE_MODE_KEEPALIVE_MAX_TRANSIENT_FAILURES, VOICE_MODE_PENDING_SPEAK_TIMEOUT_MS,
   type ContinuousVoiceEngine, type ContinuousVoiceEngineDeps, type ContinuousVoiceState, type VoiceEngineStopOpts,
 } from "./voice-mode-engine-types.ts";
 
@@ -385,7 +385,7 @@ export function createContinuousVoiceEngine(deps: ContinuousVoiceEngineDeps): Co
         enterTerminal({ phase: "error", reason: "stream_lost", extraDetail: "voice_mode_transport_missing" });
         return false;
       }
-      const stt: VoiceModeStt = env.voiceConfig.sttMode === "local_streaming" ? "local_streaming" : "openai_compat";
+      const stt: VoiceModeStt = resolveVoiceModeStt(env.voiceConfig.sttMode);
       const locale: VoiceLocalLocale = env.voiceConfig.localLocale === "en-US" ? "en-US" : "zh-CN";
       const gen = (localGen += 1);
       const sGen = (streamGen += 1);
@@ -405,12 +405,7 @@ export function createContinuousVoiceEngine(deps: ContinuousVoiceEngineDeps): Co
         started = await client.start({ segmentId: env.currentSegmentId, stt, send: env.sendPolicy });
       } catch (err) {
         if (disposed || gen !== localGen) return false;
-        const routeUnavailable = hasVoiceErrorCode(err, "route_unavailable");
-        const reason: VoiceModeReason = isVoiceModeBusyError(err)
-          ? "busy"
-          : (routeUnavailable ? "route_unavailable" : "stream_lost");
-        const msg = routeUnavailable ? extractVoiceRouteDetail(err) : extractVoiceLocalErrorReason(err);
-        enterTerminal({ phase: "error", reason, extraDetail: msg });
+        enterTerminal({ phase: "error", ...classifyVoiceStartError(stt, err, env.voiceConfig) });
         return false;
       }
 
@@ -482,7 +477,7 @@ export function createContinuousVoiceEngine(deps: ContinuousVoiceEngineDeps): Co
               res = await deps.getClient().transcribe({ ...activeScope, utteranceId, purpose: "command", audioBase64, mediaType });
             } catch (err) {
               if (!disposed && gen === localGen) {
-                stopInternal("capture_error", { targetPhase: "error", reasonOverride: "stt_failed", extraDetail: extractVoiceLocalErrorReason(err) });
+                stopInternal("capture_error", classifyTranscribeStopOpts(stt, err, deps.getEnv().voiceConfig));
               }
               return;
             } finally {

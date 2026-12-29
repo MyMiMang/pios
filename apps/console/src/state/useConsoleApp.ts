@@ -171,6 +171,7 @@ export function useConsoleApp() {
   const driverChangedHandlerRef = useRef<() => Promise<void>>(async () => {});
   const runtimeChangedHandlerRef = useRef<() => Promise<void>>(async () => {});
   const hindsightChangedHandlerRef = useRef<() => Promise<void>>(async () => {});
+  const voiceAsrChangedHandlerRef = useRef<() => Promise<void>>(async () => {});
   const chatApprovalHandlerRef = useRef<() => Promise<void>>(async () => {});
   const refreshSegmentsRef = useRef<() => Promise<unknown>>(async () => {});
   const fullResyncHandlerRef = useRef<(reason: LiveResyncReason) => Promise<number>>(async () => 0);
@@ -213,6 +214,7 @@ export function useConsoleApp() {
     onDriverChanged: () => driverChangedHandlerRef.current(),
     onRuntimeChanged: () => runtimeChangedHandlerRef.current(),
     onHindsightChanged: () => hindsightChangedHandlerRef.current(),
+    onVoiceAsrChanged: () => voiceAsrChangedHandlerRef.current(),
     onDesktopChanged: desktop.handleChanged,
     onPermissionsChanged: permissions.handleChanged,
     onChatApproval: () => chatApprovalHandlerRef.current(),
@@ -500,6 +502,9 @@ export function useConsoleApp() {
   const phase3 = usePhase3Actions({
     transport, initialized: Boolean(data?.initialized), data, activeStreams, setData, syncSelectionDefaults, showToast, handleApiError,
   });
+  voiceAsrChangedHandlerRef.current = async () => {
+    await Promise.allSettled([phase3.refreshLocalAsrStatus(), phase3.refreshVoiceConfig()]);
+  };
 
   fullResyncHandlerRef.current = async (reason: LiveResyncReason): Promise<number> => {
     transport?.invalidateToolsCache?.();
@@ -517,6 +522,7 @@ export function useConsoleApp() {
       phase3.refreshRoutines(),
       phase3.refreshExtChannels(),
       phase3.refreshVoiceConfig(),
+      phase3.refreshLocalAsrStatus(),
       stageCards.refreshCards(),
     ]);
     if (reason === "boot" || reason === "reconnect") {

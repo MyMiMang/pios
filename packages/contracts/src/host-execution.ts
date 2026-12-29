@@ -95,6 +95,7 @@ export type HostNativeDisplay = Readonly<{
   scale: number;
 }>;
 export type HostNativeAxElement = Readonly<{
+  focused?: boolean;
   role: string;
   title: string;
   x: number;
@@ -142,7 +143,8 @@ export type HostNativeActionKind =
   | "type"
   | "hotkey"
   | "open_app"
-  | "activate_app";
+  | "activate_app"
+  | "open_url";
 export type HostNativeAction = Readonly<
   | {
     kind: "click";
@@ -197,13 +199,14 @@ export type HostNativeAction = Readonly<
   | { kind: "hotkey"; keys: readonly string[] }
   | { kind: "open_app"; appNameOrBundleId: string }
   | { kind: "activate_app"; appNameOrBundleId: string }
+  | { kind: "open_url"; url: string }
 >;
 export type HostNativeActionResult = Readonly<{
   confirmed: true;
   insertMethod?: "ax_selected_text" | "cgevent_unicode";
   appBundleId?: string;
 }>;
-export type HostNativeOverlayPhase = "hidden" | "listening" | "looking" | "acting" | "stopped";
+export type HostNativeOverlayPhase = "hidden" | "listening" | "looking" | "acting" | "awaiting_approval" | "stopped";
 export type HostNativeOverlayRequest = Readonly<{
   phase: HostNativeOverlayPhase;
   text?: string;

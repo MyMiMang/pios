@@ -6,7 +6,7 @@ import { quota } from "./quota-cache.ts";
 import { createCliLifecycle } from "./cli-lifecycle.ts";
 import { resolveProbeTimeouts, type ProbeTimeouts } from "./cli-probe.ts";
 import { createCliSessionPool } from "./cli-session-pool.ts";
-import { driverDownloader } from "./transport.ts";
+import { driverDownloader, localAsrDownloader } from "./transport.ts";
 import { memoryModel } from "./memory-model.ts";
 export { resourceRequest, isApiContextOverflowText } from "./transport.ts";
 export * from "./context-budget.ts";
@@ -182,6 +182,7 @@ export function createRuntime(instanceId: string, files: RuntimeFiles, timeoutMs
     },
     markCooldown: accounts.markCooldown, markAccountFailure: accounts.markAccountFailure, clearCooldown: accounts.clearCooldown, promoteAccount: accounts.promoteAccount,
     hasCandidate: accounts.hasCandidate, autoFailover: accounts.autoFailover, accountCount: accounts.accountCount,
+    localAsrDownload: (proxyId?: string | null, mirror?: string | null) => localAsrDownloader(accounts.proxyUrl(proxyId), mirror),
     driverDownload: (proxyId?: string | null, mirror?: string | null) => driverDownloader(accounts.proxyUrl(proxyId), mirror),
     proxyUrl: accounts.proxyUrl, memoryModel: memoryModel(accounts, files, instanceId, implementations),
     streamModelText: streamModelText(accounts, files, instanceId, options?.directPerform, implementations),

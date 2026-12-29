@@ -2,7 +2,7 @@ import type { VoiceLocalLocale, VoiceModeScope, VoiceModeStt } from "@pios/contr
 import { normalizeAudioMime } from "./chat-format.ts";
 import {
   arrayBufferToBase64, bytesToBase64, computeFloatPcmRms, createContinuousVadState,
-  downsampleTo16kPcm16Le, int16ToPcmLeBytes, resetUtteranceVadState, splitPcmChunks,
+  downsampleTo16kPcm16Le, encodePcm16WavBase64, int16ToPcmLeBytes, resetUtteranceVadState, splitPcmChunks,
   stepContinuousVad, stopStreamTracks, VOICE_MODE_TIMING,
 } from "./voice-mode-audio.ts";
 import {
@@ -12,9 +12,9 @@ import {
 
 export {
   arrayBufferToBase64, bytesToBase64, computeFloatPcmRms, createContinuousVadState,
-  downsampleTo16kPcm16Le, int16ToPcmLeBytes, isVoiceModeStopCommand, normalizeVoiceModeStopPhrase,
-  resetUtteranceVadState, splitPcmChunks, stepContinuousVad, stopStreamTracks,
-  VOICE_MODE_STOP_WORDS, VOICE_MODE_TIMING,
+  downsampleTo16kPcm16Le, encodePcm16WavBase64, int16ToPcmLeBytes, isVoiceModeStopCommand,
+  normalizeVoiceModeStopPhrase, resetUtteranceVadState, splitPcmChunks, stepContinuousVad,
+  stopStreamTracks, VOICE_MODE_STOP_WORDS, VOICE_MODE_TIMING,
   type ContinuousVadDecision, type ContinuousVadState,
 } from "./voice-mode-audio.ts";
 
@@ -189,11 +189,20 @@ export function createContinuousMicController(opts: {
   let recorderStartedAt = 0;
   let localSession: LocalStreamingSession | null = null;
   let localPcmBacklog: Uint8Array[] = [];
+  let onnxChunks: Uint8Array[] = [];
+  let onnxCollecting = false;
   let activePurpose: "command" | "stop_only" = "command";
   let lastStopOnlyAt = 0;
   let vadState = createContinuousVadState(0);
 
   const nowMono = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
+  const prebufferMaxFrames = opts.stt === "local_onnx" ? 6 : 4;
+
+  const clearOnnxBuffers = () => {
+    onnxCollecting = false;
+    onnxChunks = [];
+    localPcmBacklog = [];
+  };
 
   const abortLocalSession = () => {
     const cur = localSession;
@@ -254,6 +263,7 @@ export function createContinuousMicController(opts: {
       const now = nowMono();
       if (now - lastStopOnlyAt < VOICE_MODE_TIMING.stopOnlyMinIntervalMs) {
         if (opts.stt === "openai_compat") startFreshCloudRecorder();
+        else if (opts.stt === "local_onnx") clearOnnxBuffers();
         else abortLocalSession();
         return;
       }
@@ -262,6 +272,25 @@ export function createContinuousMicController(opts: {
     if (opts.stt === "openai_compat") {
       stopRecorder(false);
       startFreshCloudRecorder();
+      return;
+    }
+    if (opts.stt === "local_onnx") {
+      const chunks = onnxChunks.splice(0);
+      const purpose = activePurpose;
+      onnxCollecting = false;
+      localPcmBacklog = [];
+      let pcmBytesLen = 0;
+      for (const c of chunks) pcmBytesLen += c.byteLength;
+      if (pcmBytesLen <= 0) return;
+      const maxBytes = purpose === "stop_only"
+        ? VOICE_MODE_STOP_ONLY_MAX_AUDIO_BYTES
+        : VOICE_MODE_COMMAND_MAX_AUDIO_BYTES;
+      if (44 + pcmBytesLen > maxBytes) return;
+      opts.callbacks.onCloudUtterance({
+        purpose,
+        audioBase64: encodePcm16WavBase64(chunks, 16_000),
+        mediaType: "audio/wav",
+      });
       return;
     }
     const cur = localSession;
@@ -281,6 +310,7 @@ export function createContinuousMicController(opts: {
       vadTimer = null;
     }
     stopRecorder(true);
+    clearOnnxBuffers();
     abortLocalSession();
     if (processorNode) {
       processorNode.onaudioprocess = null;
@@ -342,7 +372,13 @@ export function createContinuousMicController(opts: {
         analyser.fftSize = 1024;
         src.connect(analyser);
 
-        if (opts.stt === "local_streaming" && typeof ctx.createScriptProcessor === "function") {
+        const needsPcmCapture = opts.stt === "local_streaming" || opts.stt === "local_onnx";
+        if (needsPcmCapture && typeof ctx.createScriptProcessor !== "function") {
+          cleanup();
+          opts.callbacks.onError({ name: "NotSupportedError" });
+          return false;
+        }
+        if (needsPcmCapture && typeof ctx.createScriptProcessor === "function") {
           const proc = ctx.createScriptProcessor(2048, 1, 1);
           const gain = ctx.createGain();
           gain.gain.value = 0;
@@ -352,11 +388,21 @@ export function createContinuousMicController(opts: {
             if (disposed || listenMode === "paused") return;
             const input = ev.inputBuffer.getChannelData(0);
             const pcmBytes = int16ToPcmLeBytes(downsampleTo16kPcm16Le(input, ctx.sampleRate));
+            if (pcmBytes.byteLength === 0) return;
+            if (opts.stt === "local_onnx") {
+              if (onnxCollecting) {
+                onnxChunks.push(pcmBytes);
+              } else {
+                localPcmBacklog.push(pcmBytes);
+                if (localPcmBacklog.length > prebufferMaxFrames) localPcmBacklog.shift();
+              }
+              return;
+            }
             if (localSession) {
               void localSession.pushPcm(pcmBytes);
             } else {
               localPcmBacklog.push(pcmBytes);
-              if (localPcmBacklog.length > 4) localPcmBacklog.shift();
+              if (localPcmBacklog.length > prebufferMaxFrames) localPcmBacklog.shift();
             }
           };
           src.connect(proc);
@@ -383,7 +429,9 @@ export function createContinuousMicController(opts: {
           const step = stepContinuousVad(vadState, computeFloatPcmRms(samples), dt, {
             silenceFinishMs: opts.stt === "local_streaming"
               ? VOICE_MODE_TIMING.localSilenceFinishMs
-              : VOICE_MODE_TIMING.cloudSilenceFinishMs,
+              : opts.stt === "local_onnx"
+                ? VOICE_MODE_TIMING.onnxSilenceFinishMs
+                : VOICE_MODE_TIMING.cloudSilenceFinishMs,
             maxUtteranceMs: isStop ? VOICE_MODE_TIMING.stopOnlyMaxUtteranceMs : VOICE_MODE_TIMING.maxUtteranceMs,
             checkIdleTimeout: !isStop,
           });
@@ -392,13 +440,17 @@ export function createContinuousMicController(opts: {
           if (step.decision === "idle_timeout") { opts.callbacks.onIdleTimeout(); return; }
           if (step.decision === "utterance_too_long") {
             if (opts.stt === "openai_compat") startFreshCloudRecorder();
+            else if (opts.stt === "local_onnx") clearOnnxBuffers();
             else abortLocalSession();
             opts.callbacks.onUtteranceTooLong();
             return;
           }
           if (step.decision === "speech_started") {
             activePurpose = isStop ? "stop_only" : "command";
-            if (opts.stt === "local_streaming" && !localSession) {
+            if (opts.stt === "local_onnx") {
+              onnxCollecting = true;
+              onnxChunks = localPcmBacklog.splice(0);
+            } else if (opts.stt === "local_streaming" && !localSession) {
               const sess = createLocalStreamingSession({
                 bridge: opts.localBridge,
                 scope: opts.scope,
@@ -435,9 +487,12 @@ export function createContinuousMicController(opts: {
       vadState = resetUtteranceVadState(vadState);
       if (mode === "paused") {
         stopRecorder(true);
+        clearOnnxBuffers();
         abortLocalSession();
       } else if (opts.stt === "openai_compat") {
         startFreshCloudRecorder();
+      } else if (opts.stt === "local_onnx") {
+        clearOnnxBuffers();
       } else {
         abortLocalSession();
       }

@@ -8,6 +8,7 @@ import { isConsoleApiError } from "../api/ipc-errors.ts";
 import type { ConsoleProjection, ConsoleTransport, StreamDraft } from "../api/types.ts";
 import type { DirectChatTurn, DirectComposerDraftSnapshot } from "./optimistic-chat.ts";
 import { useDirectChatOptimistic } from "./useDirectChatOptimistic.ts";
+import { useLocalAsrActions } from "./useLocalAsrActions.ts";
 import { useProactiveActions } from "./useProactiveActions.ts";
 import type { ActionResult } from "./usePiSettingsActions.ts";
 
@@ -282,10 +283,29 @@ export function usePhase3Actions({
     }
   }, [p3, initialized]);
 
-  // Hydrate voice config, effects, routines & external channels once transport is ready.
+  const saveVoiceConfig = useCallback(async (patch: VoiceConfigPatch, toastText?: string): Promise<ActionResult<VoiceConfigView>> => {
+    if (!p3) return { ok: false, message: "当前环境暂不支持语音设置。" };
+    setVoiceBusyKey("save");
+    try {
+      const next = await p3.setVoiceConfig(patch);
+      setVoiceConfig(next);
+      if (toastText) showToast(toastText);
+      return { ok: true, value: next };
+    } catch (err) {
+      await handleApiError(err);
+      return { ok: false, message: isConsoleApiError(err) ? err.userMessage : "保存语音设置失败，请检查接口地址与参数。" };
+    } finally {
+      setVoiceBusyKey(null);
+    }
+  }, [p3, showToast, handleApiError]);
+
+  const localAsr = useLocalAsrActions({ p3, voiceConfig, saveVoiceConfig, refreshVoiceConfig, showToast, handleApiError });
+
+  // Hydrate voice config, local ASR, effects, routines & external channels once transport is ready.
   useEffect(() => {
     if (!p3) return;
     void refreshVoiceConfig();
+    void localAsr.refreshLocalAsrStatus();
     if (initialized) {
       void Promise.allSettled([
         refreshEvolutionEffects(),
@@ -293,7 +313,7 @@ export function usePhase3Actions({
         refreshExtChannels(),
       ]);
     }
-  }, [p3, initialized, refreshVoiceConfig, refreshEvolutionEffects, refreshRoutines, refreshExtChannels]);
+  }, [p3, initialized, refreshVoiceConfig, localAsr.refreshLocalAsrStatus, refreshEvolutionEffects, refreshRoutines, refreshExtChannels]);
 
   useEffect(() => () => {
     stopAudio(false);
@@ -361,22 +381,6 @@ export function usePhase3Actions({
       return false;
     } finally {
       setRoutineBusyKey(null);
-    }
-  }, [p3, showToast, handleApiError]);
-
-  const saveVoiceConfig = useCallback(async (patch: VoiceConfigPatch, toastText?: string): Promise<ActionResult<VoiceConfigView>> => {
-    if (!p3) return { ok: false, message: "当前环境暂不支持语音设置。" };
-    setVoiceBusyKey("save");
-    try {
-      const next = await p3.setVoiceConfig(patch);
-      setVoiceConfig(next);
-      if (toastText) showToast(toastText);
-      return { ok: true, value: next };
-    } catch (err) {
-      await handleApiError(err);
-      return { ok: false, message: isConsoleApiError(err) ? err.userMessage : "保存语音设置失败，请检查接口地址与参数。" };
-    } finally {
-      setVoiceBusyKey(null);
     }
   }, [p3, showToast, handleApiError]);
 
@@ -530,6 +534,7 @@ export function usePhase3Actions({
     extChannels, channelBusyKey, refreshExtChannels, saveExtChannel, removeExtChannel, testExtChannel, sendExtChannelMessage,
     vaultEntries, vaultBusyKey, refreshVaultEntries, saveVaultEntry, removeVaultEntry, testVaultEntry,
     evolutionEffects, reflectBusy, refreshEvolutionEffects, runEvolutionReflect,
+    ...localAsr,
     ...proactive,
     ...directChat,
   };

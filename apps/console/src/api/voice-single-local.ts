@@ -59,7 +59,7 @@ const HAS_CJK_RE = /[\u4e00-\u9fff]/;
 const defaultNowMs = (): number =>
   typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now();
 
-function resolveAudioContextCtor(): (typeof AudioContext) | null {
+export function resolveAudioContextCtor(): (typeof AudioContext) | null {
   if (typeof window === "undefined") return null;
   const Ctor = window.AudioContext
     ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
@@ -98,7 +98,7 @@ export function startLocalVad(
   }
 }
 
-function createBrowserAudioPipeline(stream: MediaStream): SingleLocalAudioPipeline {
+export function createBrowserAudioPipeline(stream: MediaStream): SingleLocalAudioPipeline {
   const Ctor = resolveAudioContextCtor();
   if (!Ctor) throw { name: "NotSupportedError", message: "AudioContext unavailable" };
   const ctx = new Ctor();

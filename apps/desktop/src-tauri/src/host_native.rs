@@ -338,8 +338,6 @@ fn capture(display: Option<u32>, edge: Option<u32>, quality: Option<f64>, end: I
 fn action(lease: &str, expected: &str, authorization: Authorization, mut action: Action, end: Instant) -> Result<Value> {
     if !policy::token(expected) { return Err("invalid_action"); }
     action.normalize()?;
-    let approved = matches!(authorization, Authorization::Approved { .. });
-    if action.kind == Kind::Hotkey { policy::hotkey_policy(&action.keys, approved)?; }
     with_state(|state| state.lease(lease, Instant::now()).map(|_| ()))?;
     let permissions = crate::macos_perms::probe_permissions();
     if !permissions.accessibility { return Err("accessibility_permission_missing"); }
@@ -383,6 +381,9 @@ fn action(lease: &str, expected: &str, authorization: Authorization, mut action:
     let reply = (|| {
         let current = witness(false)?;
         if snap.focus_generation != current.focus_generation { return Err("focus_changed"); }
+        if action.kind == Kind::Hotkey {
+            policy::hotkey_policy_with_context(&action.keys, approved, &current.frontmost_app, &current.frontmost_title)?;
+        }
         native(2, &json!({"action":action,"pid":pid,"window":window,"operation":op,"approved":approved}), millis(ending)?)
     })();
     let unconfirmed = matches!(&reply, Ok(value) if value["code"] == "dispatch_unconfirmed");

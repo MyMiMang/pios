@@ -11,6 +11,7 @@ import {
 import {
   startLocalVad, startSingleLocalVoiceCapture, type SingleLocalVoiceCaptureHandle,
 } from "../api/voice-single-local.ts";
+import { startSingleOnnxVoiceCapture } from "../api/voice-single-onnx.ts";
 import type { Phase3Actions } from "../state/usePhase3Actions.ts";
 import type { PiSessionActions } from "../state/usePiSessionActions.ts";
 import { useContinuousVoiceMode } from "../state/useContinuousVoiceMode.ts";
@@ -256,9 +257,8 @@ export function useVoiceControlController({
     const capturedRunId = s.boundRunId ?? s.activeRunId;
     s.stopSubRound = opts.stopSubRound; s.discardOnStop = false;
 
-    if (phase3.voiceConfig?.sttMode === "local_streaming") {
+    if (phase3.voiceConfig?.sttMode === "local_onnx" || phase3.voiceConfig?.sttMode === "local_streaming") {
       setStopSubRound(opts.stopSubRound); setPartialText("");
-      const locale = phase3.voiceConfig.localLocale === "en-US" ? "en-US" : "zh-CN";
       let handle: SingleLocalVoiceCaptureHandle | null = null;
       let cleaned = false;
       const finishLocal = (fn: () => void) => {
@@ -266,19 +266,24 @@ export function useVoiceControlController({
         if (handle && s.localCapture === handle) s.localCapture = null;
         resetCaptureState(); fn();
       };
-      handle = startSingleLocalVoiceCapture({
-        client: localClientRef.current, segmentId: capturedSegment, locale,
+      const shared = {
         isCurrent: () => !s.unmounted && s.gen === gen && s.segmentId === capturedSegment && !isDocumentInactive(),
         onListening: () => { if (!s.unmounted && s.gen === gen) setCapturePhase("listening"); },
-        onPartial: text => { if (!s.unmounted && s.gen === gen) setPartialText(text); },
         onTranscribing: () => { if (!s.unmounted && s.gen === gen) setCapturePhase("transcribing"); },
-        onResult: text => finishLocal(() => { if (isTxValid(gen, capturedSegment)) handleSpokenText(text, gen, capturedSegment, capturedRunId, opts.stopSubRound); }),
+        onResult: (text: string) => finishLocal(() => { if (isTxValid(gen, capturedSegment)) handleSpokenText(text, gen, capturedSegment, capturedRunId, opts.stopSubRound); }),
         onEmpty: () => finishLocal(() => onShowToast("没有识别到清晰语音，请再试一次")),
         onSilentTimeout: () => finishLocal(() => onShowToast("未检测到清晰说话声，已自动结束")),
-        onMicError: info => finishLocal(() => setMicError(info)),
-        onToast: msg => finishLocal(() => onShowToast(msg)),
+        onMicError: (info: VoiceMicErrorInfo) => finishLocal(() => setMicError(info)),
+        onToast: (msg: string) => finishLocal(() => onShowToast(msg)),
         onCleanup: () => { cleaned = true; if (handle && s.localCapture === handle) s.localCapture = null; },
-      });
+      };
+      handle = phase3.voiceConfig.sttMode === "local_onnx"
+        ? startSingleOnnxVoiceCapture({ ...shared, transcribeAudio: (b64, mime) => phase3.transcribeAudio(b64, mime) })
+        : startSingleLocalVoiceCapture({
+          ...shared, client: localClientRef.current, segmentId: capturedSegment,
+          locale: phase3.voiceConfig.localLocale === "en-US" ? "en-US" : "zh-CN",
+          onPartial: text => { if (!s.unmounted && s.gen === gen) setPartialText(text); },
+        });
       if (!cleaned) s.localCapture = handle;
       return;
     }

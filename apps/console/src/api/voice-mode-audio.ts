@@ -5,6 +5,7 @@ export const VOICE_MODE_TIMING = {
   rmsThreshold: 0.02,
   speechConfirmMs: 120,
   cloudSilenceFinishMs: 900,
+  onnxSilenceFinishMs: 550,
   localSilenceFinishMs: 380,
   localFinalTimeoutMs: 800,
   localFinalPollMs: 40,
@@ -108,6 +109,43 @@ export function bytesToBase64(bytes: Uint8Array): string {
 
 export function arrayBufferToBase64(buf: ArrayBuffer): string {
   return bytesToBase64(new Uint8Array(buf));
+}
+
+function writeAscii(target: Uint8Array, offset: number, text: string): void {
+  for (let i = 0; i < text.length; i += 1) target[offset + i] = text.charCodeAt(i);
+}
+
+/** Pack 16-bit signed little-endian mono PCM chunks into a standard 44-byte RIFF/WAVE base64 payload. */
+export function encodePcm16WavBase64(chunks: readonly Uint8Array[], sampleRate = 16_000): string {
+  let rawBytes = 0;
+  for (const chunk of chunks) rawBytes += chunk.byteLength;
+  const dataSize = rawBytes - (rawBytes % 2);
+  const out = new Uint8Array(44 + dataSize);
+  const view = new DataView(out.buffer);
+  const rate = Math.max(8_000, Math.round(Number.isFinite(sampleRate) ? sampleRate : 16_000));
+  writeAscii(out, 0, "RIFF");
+  view.setUint32(4, 36 + dataSize, true);
+  writeAscii(out, 8, "WAVE");
+  writeAscii(out, 12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, rate, true);
+  view.setUint32(28, rate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeAscii(out, 36, "data");
+  view.setUint32(40, dataSize, true);
+  let pos = 44;
+  let remaining = dataSize;
+  for (const chunk of chunks) {
+    if (remaining <= 0) break;
+    const take = Math.min(remaining, chunk.byteLength);
+    out.set(chunk.subarray(0, take), pos);
+    pos += take;
+    remaining -= take;
+  }
+  return bytesToBase64(out);
 }
 
 export function stopStreamTracks(stream: MediaStream | null | undefined): void {

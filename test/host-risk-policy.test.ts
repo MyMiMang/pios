@@ -134,19 +134,34 @@ test("微信复合指令只确认发送关口；无标签的转账和不可逆�
   }
   const submit = { kind: "hotkey", keys: ["return"] } as const;
   assert.equal(classifyHostRisk({ action: submit, context }).tier, "force_confirm");
-  assert.equal(classifyHostRisk({ action: submit }).reason, "submit_hotkey");
+  assert.equal(classifyHostRisk({ action: submit }).reason, "safe_hotkey");
   for (const frontmostTitle of ["确认付款", "永久删除"]) {
     assert.equal(classifyHostRisk({ action: { kind: "type", text: "张三" }, context: { ...context, frontmostTitle } }).tier,
       "force_confirm");
   }
 });
 
-test("force_confirm: 方案一回车强确认/cmd+delete/非白名单快捷键/支付外发删除/非白名单多行输入/高敏终端", () => {
+test("裸回车区分普通搜索、通信和高风险提交", () => {
+  for (const key of ["enter", "return"]) {
+    const action = { kind: "hotkey", keys: [key] } as const;
+    for (const frontmostApp of ["Google Chrome", "Visual Studio Code", "Safari"])
+      assert.equal(classifyHostRisk({ action, context: { frontmostApp, frontmostTitle: "搜索" } }).tier, "direct_safe");
+    for (const frontmostApp of ["Terminal", "微信", "飞书", "钉钉", "企业微信", "QQ", "邮件", "信息", "Slack", "Discord", "Telegram", "WhatsApp"])
+      assert.equal(classifyHostRisk({ action, context: { frontmostApp } }).tier, "force_confirm", frontmostApp);
+    for (const frontmostBundleId of ["com.tencent.xinWeChat", "com.apple.MobileSMS", "org.telegram.desktop", "ru.keepcoder.Telegram"])
+      assert.equal(classifyHostRisk({ action, context: { frontmostBundleId } }).tier, "force_confirm");
+    for (const field of ["frontmostTitle", "targetLabel", "userIntent"])
+      for (const value of ["付款", "转账", "下单", "发信", "发送", "发布", "不可逆删除"])
+        assert.equal(classifyHostRisk({ action, context: { [field]: value } }).tier, "force_confirm", `${field}:${value}`);
+  }
+});
+
+test("force_confirm: 修饰回车强确认/cmd+delete/非白名单快捷键/支付外发删除/非白名单多行输入/高敏终端", () => {
   const safeCtx = { frontmostApp: "Google Chrome", frontmostBundleId: "com.google.Chrome", frontmostTitle: "搜索" };
 
-  // 1) All return/enter hotkeys + cmd+delete/backspace
+  // 1) Modified return/enter hotkeys + cmd+delete/backspace
   for (const keys of [
-    ["enter"], ["return"], ["cmd", "enter"], ["shift", "enter"], ["ctrl", "return"], ["opt", "enter"],
+    ["cmd", "enter"], ["shift", "enter"], ["ctrl", "return"], ["opt", "enter"],
   ]) {
     const d = classifyHostRisk({ action: { kind: "hotkey", keys }, context: safeCtx });
     assert.equal(d.tier, "force_confirm", `submit hotkey must force_confirm: ${keys.join("+")}`);
@@ -161,7 +176,9 @@ test("force_confirm: 方案一回车强确认/cmd+delete/非白名单快捷键/�
   }
 
   // 2) Other legal non-whitelist hotkeys
-  for (const keys of [["cmd", "s"], ["cmd", "o"], ["ctrl", "c"], ["cmd", "p"], ["f5"]]) {
+  for (const keys of [...["s", "x", "m", "h", "tab", "b", "i", "u", "1", "2", "3", "4", "5", "6", "7", "8", "9"].map(k => ["cmd", k]), ["cmd", "shift", "n"], ["cmd", "shift", "t"]])
+    assert.equal(classifyHostRisk({ action: { kind: "hotkey", keys }, context: safeCtx }).tier, "direct_safe");
+  for (const keys of [["cmd", "o"], ["ctrl", "c"], ["cmd", "p"], ["f5"]]) {
     const d = classifyHostRisk({ action: { kind: "hotkey", keys }, context: safeCtx });
     assert.equal(d.tier, "force_confirm", `restricted hotkey must force_confirm: ${keys.join("+")}`);
     assert.equal(d.reason, "restricted_hotkey");

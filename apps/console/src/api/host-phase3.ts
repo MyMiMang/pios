@@ -1,5 +1,5 @@
 import type {
-  AssistantVaultEntryInput, ExtChannelInput, ProactiveCreateInput, ProactiveListFilter,
+  AssistantVaultEntryInput, ExtChannelInput, LocalAsrModelId, ProactiveCreateInput, ProactiveListFilter,
   ProactivePolicyPatch, ProactiveRescheduleInput, RoutineInput, VoiceConfigPatch,
 } from "@pios/contracts";
 import type { CallBusinessFn } from "./host-tools-admin.ts";
@@ -65,6 +65,32 @@ export function createHostPhase3(deps: {
     },
     async transcribeVoice(audioBase64: string, mediaType: string) {
       return callBusiness({ kind: "voice.transcribe", audioBase64, mediaType }, "general");
+    },
+    async getLocalAsrStatus() {
+      return callBusiness({ kind: "voice.asr.status" }, "general");
+    },
+    async installLocalAsr(
+      model: LocalAsrModelId,
+      opts?: { readonly proxyId?: string | null; readonly mirror?: string | null },
+    ) {
+      return callBusiness(
+        {
+          kind: "voice.asr.install",
+          model,
+          ...(opts?.proxyId !== undefined ? { proxyId: opts.proxyId } : {}),
+          ...(opts?.mirror !== undefined ? { mirror: opts.mirror } : {}),
+        },
+        "general",
+      );
+    },
+    async cancelLocalAsr() {
+      return callBusiness({ kind: "voice.asr.cancel" }, "general");
+    },
+    async uninstallLocalAsr(model?: LocalAsrModelId) {
+      return callBusiness(
+        { kind: "voice.asr.uninstall", ...(model !== undefined ? { model } : {}) },
+        "general",
+      );
     },
 
     async voiceModeStart(input) {

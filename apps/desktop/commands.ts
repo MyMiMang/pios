@@ -44,6 +44,7 @@ export type PiCommandServices = Readonly<{
   routines: RoutinesService;
   proactiveEngine?: Pick<ProactiveEngine, "nudge">;
   voice: VoiceService;
+  localAsr?: import("./local-asr.ts").LocalAsrService;
   voiceMode?: ReturnType<typeof import("./voice-mode.ts").createVoiceMode>;
   extChannels: ExtChannelsService;
   vault: AssistantVaultService;
@@ -108,6 +109,7 @@ const fields: Readonly<Record<BusinessCommand["kind"], string>> = {
   "voice.mode.capture": "modeId generation phase utteranceId", "voice.mode.transcribe": "modeId generation purpose utteranceId audioBase64 mediaType",
   "voice.mode.submit": "modeId generation utteranceId text", "voice.mode.stop": "modeId generation why", "voice.mode.status": "modeId generation",
   "voice.config.get": "", "voice.config.set": "patch",
+  "voice.asr.status": "", "voice.asr.install": "model proxyId? mirror?", "voice.asr.cancel": "", "voice.asr.uninstall": "model?",
   "voice.speak": "text", "voice.stop": "", "voice.transcribe": "audioBase64 mediaType",
   "ext.channels.list": "", "ext.channels.put": "channel",
   "ext.channels.remove": "id", "ext.channels.test": "id", "ext.channels.send": "id text",
@@ -397,6 +399,21 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
       case "voice.mode.submit": case "voice.mode.stop": case "voice.mode.status": {
         if (!pi.voiceMode) throw new CompanyError("unavailable", "连续语音操控暂不可用");
         return pi.voiceMode.command(c, signal ?? new AbortController().signal);
+      }
+      case "voice.asr.status": case "voice.asr.install": case "voice.asr.cancel": case "voice.asr.uninstall": {
+        if ("model" in c && c.model !== "sensevoice-small" && c.model !== "paraformer-zh")
+          throw new CompanyError("bad_request", "无效的离线识别模型");
+        if (pi.localAsr) {
+          if (c.kind === "voice.asr.install") return pi.localAsr.install(c.model, { proxyId: c.proxyId ?? null, mirror: c.mirror ?? null });
+          if (c.kind === "voice.asr.cancel") return pi.localAsr.cancel();
+          if (c.kind === "voice.asr.uninstall") return pi.localAsr.uninstall(c.model);
+          return pi.localAsr.status();
+        }
+        return { supported: false, state: "not_installed", runtimeInstalled: false, activeModel: null,
+          installingModel: null, progress: null, error: null, models: [
+          { id: "sensevoice-small", name: "SenseVoice Small", description: "本地识别不可用", sizeMb: 0, installed: false },
+          { id: "paraformer-zh", name: "Paraformer 中文", description: "本地识别不可用", sizeMb: 0, installed: false },
+        ] };
       }
       case "voice.config.get": return pi.voice.getConfig(signal);
       case "voice.config.set": return pi.voice.setConfig(c.patch, signal);

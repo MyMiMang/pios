@@ -1,3 +1,4 @@
+import { voiceQaLead } from "./voice-mode-routing.ts";
 import { CompanyError, type CompanyStore } from "../../packages/company/src/index.ts";
 import type {
   ChatRoutesView, HostNativeOverlayRequest, ModelPick, ModelRef, VoiceModeReason,
@@ -88,7 +89,30 @@ function voiceFrontContext(store: CompanyStore, message: ReturnType<CompanyStore
   return `近期同话题通话：${JSON.stringify(turns)}\n在岗常设小组：${JSON.stringify(groups)}`;
 }
 
-const spokenStops: Partial<Record<VoiceModeReason, string>> = {
+export const spokenStops: Readonly<Record<VoiceModeReason, string>> = {
+  budget: "试了好几步还没完成，我先停下来，免得重复操作。",
+  deadline: "等了太久还没有结果，我先停在这里。",
+  focus_changed: "当前窗口变了。我先停手，请你核对一下目标窗口。",
+  witness_unavailable: "我现在看不清前台窗口，等画面稳定后再继续吧。",
+  sensitive_window: "当前窗口涉及敏感信息，请你亲自操作。",
+  screen_locked: "电脑锁屏了，请先解锁。",
+  secure_input: "现在是安全输入状态，请你自己填写。",
+  disallowed_tool: "这一步不在允许的电脑操作范围内。",
+  lease_busy: "电脑正被另一个操作占用，请稍后再试。",
+  permission_missing: "电脑操作权限不足，请检查屏幕录制和辅助功能权限。",
+  unknown_effect: "无法确认电脑是否收到最后一个动作。请先核对，不要重试。",
+  need_user: "你想让我接下来做什么？",
+  unsafe_path: "这个文件位置受保护，我不能操作。",
+  disallowed_protocol: "这个地址不能直接打开，请提供普通网页链接。",
+  unsupported_platform: "这台设备暂时不支持该电脑操作。",
+  mic_unavailable: "麦克风现在不可用，请检查设备和权限。",
+  local_unavailable: "本地语音识别现在不可用。",
+  stt_failed: "刚才那句话没听清，请再说一次。",
+  focus_lost: "语音窗口已离开前台，这次通话已暂停。",
+  user_stopped: "好的，我停手了。",
+  stream_lost: "语音连接断开了，请重新开启通话。",
+  busy: "上一步还没结束，稍等一下。",
+  completed: "已经处理好了。",
   malformed_action: "这次没能读懂下一步的电脑操作，先停在这里。",
   human_takeover: "你正在操作电脑，我先停手。",
   route_unavailable: "语音操控模型现在用不了，你可以先到设置里检查模型和账号。",
@@ -117,7 +141,7 @@ export async function executeVoiceRun(store: CompanyStore, runtime: Runtime, liv
   const run = live.run;
   if (run.target.kind !== "chat") throw new RuntimeError("voice_run_mismatch");
   const message = store.getMessage(run.target.messageId), role = { ...store.getRoleVersion(run.roleVersionId), modelRoute: run.modelSnapshot };
-  const { signal: modeSignal, report, intent: acceptedIntent } = mode.bind(run);
+  const { signal: modeSignal, report, memory, remind, intent: acceptedIntent } = mode.bind(run);
   const signal = AbortSignal.any([modeSignal, live.controller.signal]);
   let answer = "", confirmedPios = false, writing = false;
   const specs = chatTools.chatDefinitionsFor(store.toolsPolicy(), { roleKind: role.kind, chatLane: "front", targetKind: "chat" })
@@ -133,8 +157,25 @@ export async function executeVoiceRun(store: CompanyStore, runtime: Runtime, liv
       : Promise.resolve({ emergencyStop: false, humanTakeover: false, reason: null, humanIdleMs: null })
     : undefined;
   try {
+    const recent = store.chatHistory({ kind: "front" }, message.segmentId, 20)
+      .filter(row => row.message.id !== message.id).slice(-6).map(({ message: row, result }) => ({
+        speaker: row.clientId.startsWith("proactive-") ? "派司" : "老板", text: contextLine(row.content, 240),
+        reply: contextLine(result.outputs.at(-1)?.text ?? "", 240),
+      }));
+    let foreground;
+    const enabled = store.toolsPolicy().hostControl;
+    if (enabled && !acceptedIntent && !voiceQaLead.test(message.content.trim()) && nativeBackend?.available?.()) {
+      try {
+        await nativeBackend.refresh?.(AbortSignal.any([signal, AbortSignal.timeout(900)]), false);
+        const focus = nativeBackend.inspect();
+        if (!focus.sensitive && !focus.locked && !focus.secureInput)
+          foreground = { app: contextLine(focus.application, 100), title: contextLine(focus.title, 180) };
+      } catch { signal.throwIfAborted(); } // Optional hint only; actions require fresh guarded observations.
+    }
+    if (!enabled) { memory.turns = []; memory.summary = ""; }
     const result = await runVoiceMode(message.content, runtime, run.modelSnapshot, signal, {
-      report,
+      report(patch) { report(patch); if (patch.phase === "awaiting_approval") remind(); },
+      context: JSON.stringify({ recent, foreground }), ...(enabled ? { memory } : {}),
       recentHistory: () => store.toolsPolicy().hostControl ? chatTools.screenHistory.recentSummary(5) : [],
       ...(hooks.overlay ? { overlay: hooks.overlay } : {}),
       ...(emergencyStopState ? { emergencyStopState } : {}),
@@ -206,9 +247,9 @@ export async function executeVoiceRun(store: CompanyStore, runtime: Runtime, liv
   } catch (error) {
     const why: VoiceModeReason = error instanceof VoiceModeFailure ? error.reason : signal.aborted ? "user_stopped" : "need_user";
     const hadEffect = confirmedPios || (error instanceof VoiceModeFailure && (error.completed > 0 || error.effect !== "none"));
-    const detail = (error instanceof VoiceModeFailure && error.detail) || spokenStops[why] || (why === "need_user" ? "你想让我接下来做什么？" : "");
-    const status = why === "unknown_effect" ? "无法确认电脑是否收到最后一个动作。请先核对，不要重试。"
-      : `${hadEffect ? "前面的步骤已有结果；" : ""}剩余步骤未继续。${detail}`;
+    const detail = (error instanceof VoiceModeFailure && error.detail) || spokenStops[why];
+    const status = why === "unknown_effect" ? spokenStops.unknown_effect
+      : `${hadEffect ? "前面的步骤已有结果；剩余步骤未继续。" : ""}${detail}`;
     if (signal.aborted) { if (hadEffect) publish(status); throw error; }
     checkAttempt(store, run);
     const response = answer && acceptedIntent && !hadEffect ? answer : answer ? `${answer}\n${status}` : status;

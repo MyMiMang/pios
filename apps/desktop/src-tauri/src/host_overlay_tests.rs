@@ -2,6 +2,11 @@ use super::*;
 
 #[test]
 fn capsule_labels_are_capped_and_stop_wins() {
+    let pending: Phase = serde_json::from_str(r#""awaiting_approval""#).unwrap();
+    assert_eq!(pending as i32, 5);
+    assert_eq!(presentation(pending, "", false).1, "等待你确认");
+    assert_eq!(presentation(pending, "请确认高危操作", false).1, "请确认高危操作");
+    assert!(presentation(pending, "", true).0 == Phase::Stopped);
     let long = format!("\0\n{}", "观察🙂".repeat(30));
     let (phase, label) = presentation(Phase::Looking, &long, false);
     assert!(phase == Phase::Looking);

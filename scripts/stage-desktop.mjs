@@ -11,7 +11,7 @@ const desktopRuntime = join(root, "apps/desktop/src-tauri/runtime");
 const files = [
   ...["sidecar", "host", "owner-socket", "hindsight", "commands", "coordination-commands", "coordination-tools", "learning", "evolution-reflect", "orchestrator", "run-control", "dispatch", "supervisor", "stream", "tool-trace",
     "subscription", "gateway", "tool-dispatch", "tool-definitions", "context-handoff", "brief", "brief-policies", "prompt-layout", "standing-guard", "chat-approvals", "chat-tools", "chat-tools-format", "context-memory", "mcp-bridge-tools", "executive-tools", "host-app-tools", "diff",
-    "routines", "proactive-nlp", "proactive-engine", "proactive-tools", "voice", "voice-mode", "voice-mode-ndjson", "voice-mode-runner", "voice-mode-orchestrator", "host-action-executor", "ext-channels", "worker-worktree", "mission-workspaces", "repo-queue", "mission-patrol", "mission-delivery-facts", "mission-completion-receipt", "desktop-prefs", "assistant-mail", "assistant-vault", "vault-tools", "app-restart", "async-work",
+    "routines", "proactive-nlp", "proactive-engine", "proactive-tools", "voice", "local-asr", "voice-mode", "voice-mode-ndjson", "voice-mode-routing", "voice-mode-runner", "voice-mode-orchestrator", "host-action-executor", "ext-channels", "worker-worktree", "mission-workspaces", "repo-queue", "mission-patrol", "mission-delivery-facts", "mission-completion-receipt", "desktop-prefs", "assistant-mail", "assistant-vault", "vault-tools", "app-restart", "async-work",
     "async-followup", "brain-supplement", "auto-memory", "auto-distill", "memory-tools", "self-heal", "head-tools", "runtime-ops-tools", "stage-cards", "stage-sandbox", "org-manage-tools", "self-manage-tools", "archived-department-purge", "host-witness-bridge", "host-native-backend", "host-risk-policy", "host-screen-history"]
     .map(x => "apps/desktop/" + x + ".ts"),
   ...["index", "catalog", "protocol", "guard", "memory-model", "model-text-stream", "failover", "policy", "read-only-bash", "settings", "session", "tool-images", "context-budget", "spin-guard", "transport", "api-request", "dialog-cache",
@@ -37,7 +37,7 @@ const files = [
     "attachments.ts", "tools.ts", "tools-admin.ts", "host-execution.ts", "stage-cards.ts", "hard-guard/ports.json"].map(x => "packages/contracts/src/" + x),
   ...["desktop-viewer.html", "desktop-viewer.js", "desktop-rfb.js"].map(x => "packages/platform/assets/" + x),
   ...["index.ts", "client.ts", "proof.ts", "ipc.ts", "root.ts", "ownership.ts", "writer.ts", "housekeeping.ts", "artifact-storage.ts",
-    "managed-releases.json", "managed-archive.ts", "managed-install.ts", "business.ts", "runtime-files.ts", "tool-files.ts",
+    "local-asr-install.ts", "local-asr-releases.json", "managed-releases.json", "managed-archive.ts", "managed-install.ts", "business.ts", "runtime-files.ts", "tool-files.ts",
     "attachment-transform.ts", "import-upload.ts", "video-frames.ts",
     "cua-releases.json", "cua-install.ts", "managed-zip.ts", "cua-focus.ts", "cua-channel.ts", "cua-session.ts",
     "host-witness.ts", "host-native-client.ts", "miniskydive-releases.json", "miniskydive-install.ts", "miniskydive-dmg.ts", "miniskydive-mcp.ts",

@@ -9,11 +9,12 @@ import type { HostTool } from "./tool-definitions.ts";
 
 export const hostAppDefinition: ToolDefinition = {
   name: "pi.host.app",
-  description: "在 macOS 列出可见应用、打开或切换到普通应用，或读取过滤后的剪贴板纯文本。受本机操控开关和安全守卫约束。",
+  description: "在 macOS 列出可见应用、打开或切换到普通应用、用 open_url 在默认浏览器打开无凭据的 HTTP(S) 网页，或读取过滤后的剪贴板纯文本。受本机操控开关和安全守卫约束。",
   inputSchema: {
     type: "object", additionalProperties: false, required: ["action"], properties: {
-      action: { type: "string", enum: ["list", "open", "activate", "clipboard_read"] },
+      action: { type: "string", enum: ["list", "open", "activate", "open_url", "clipboard_read"] },
       appName: { type: "string", maxLength: 120 },
+      url: { type: "string", minLength: 1, maxLength: 2048 },
     },
   },
 };

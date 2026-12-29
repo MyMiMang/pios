@@ -35,6 +35,7 @@ export type HostRiskDecision = Readonly<{
 export type HostRiskAction =
   | InputAction
   | HostNativeAction
+  | Readonly<{ kind: "open_url"; url: string }>
   | Readonly<{ kind: "open_app" | "activate_app"; appNameOrBundleId: string }>;
 
 export type HostRiskContext = Readonly<{
@@ -164,6 +165,15 @@ const NATIVE_SENSITIVE_TERMS: readonly string[] = Object.freeze([
   "使用者帳戶控制", "隐私与安全", "隱私與安全性",
 ]);
 
+export function isSensitiveUrl(raw: string): boolean {
+  let href: string;
+  try { href = new URL(raw).href; } catch { return true; }
+  return [raw, href].some(text => {
+    if (isHardBlockedSensitiveText(text)) return true;
+    try { return isHardBlockedSensitiveText(decodeURIComponent(text)); } catch { return true; }
+  });
+}
+
 export function isHardBlockedSensitiveText(...parts: readonly (string | undefined)[]): boolean {
   for (const part of parts) {
     if (!part) continue;
@@ -224,7 +234,7 @@ function isMultilineDirectSafeApp(frontmostApp?: string, frontmostBundleId?: str
 const MODIFIER_BITS = new Map<string, number>([
   ["cmd", 1], ["ctrl", 2], ["opt", 4], ["alt", 4], ["shift", 8],
 ]);
-const DIRECT_SAFE_CMD_KEYS = new Set(["c", "v", "a", "z", "t", "w", "l", "r", "f", "n"]);
+const DIRECT_SAFE_CMD_KEYS = new Set(["c", "v", "a", "z", "t", "w", "l", "r", "f", "n", "s", "x", "m", "h", "tab", "b", "i", "u", "1", "2", "3", "4", "5", "6", "7", "8", "9"]);
 const DIRECT_SAFE_BARE_KEYS = new Set([
   "tab", "space", "delete", "pageup", "pagedown", "home", "end", "up", "down", "left", "right", "escape",
 ]);
@@ -233,7 +243,15 @@ function decision(tier: HostRiskTier, reason: HostRiskReason, detail: string): H
   return Object.freeze({ tier, reason, allowAuto: tier === "direct_safe", detail });
 }
 
-function classifyHotkey(rawKeys: readonly string[]): HostRiskDecision {
+const COMMUNICATION_APPS = new Set([
+  "com.tencent.xinwechat", "微信", "wechat", "com.electron.lark", "飞书", "lark", "feishu",
+  "com.alibaba.dingtalkmac", "钉钉", "dingtalk", "com.tencent.weworkmac", "企业微信", "wecom",
+  "com.tencent.qq", "qq", "com.apple.mail", "邮件", "mail", "com.apple.mobilesms", "信息", "messages",
+  "com.tinyspeck.slackmacgap", "slack", "ru.keepcoder.telegram", "org.telegram.desktop", "telegram",
+  "com.hnc.discord", "discord", "net.whatsapp.whatsapp", "whatsapp",
+]);
+
+function classifyHotkey(rawKeys: readonly string[], communication = false): HostRiskDecision {
   if (!Array.isArray(rawKeys) || rawKeys.length < 1 || rawKeys.length > 5) {
     return decision("hard_block", "blocked_hotkey", "快捷键格式不合法，已硬拦截。");
   }
@@ -263,13 +281,14 @@ function classifyHotkey(rawKeys: readonly string[]): HostRiskDecision {
     return decision("hard_block", "blocked_hotkey", "系统级退出/强退/清空废纸篓快捷键禁止执行。");
   }
   if (base === "return") {
+    if (!mask && !communication) return decision("direct_safe", "safe_hotkey", "普通回车可直接执行。");
     return decision("force_confirm", "submit_hotkey", "回车提交快捷键需真人手动确认后执行。");
   }
   if (mask === 1 && base === "delete") {
     return decision("force_confirm", "destructive_hotkey", "删除快捷键需真人手动确认后执行。");
   }
   if ((mask === 1 && DIRECT_SAFE_CMD_KEYS.has(base)) ||
-    (mask === 9 && base === "z") ||
+    (mask === 9 && ["z", "t", "n"].includes(base)) ||
     (mask === 8 && base === "tab") ||
     (mask === 0 && DIRECT_SAFE_BARE_KEYS.has(base))) {
     return decision("direct_safe", "safe_hotkey", "常用非提交安全快捷键可直接执行。");
@@ -300,6 +319,13 @@ function classifySemanticHighRisk(action: HostRiskAction, ctx: HostRiskContext):
   const outbound = () => decision("force_confirm", "outbound_communication", "涉及对外发信、发消息或公开发布，必须经真人手动确认。");
   const deletion = () => decision("force_confirm", "irreversible_delete", "涉及不可逆删除或清空操作，必须经真人手动确认。");
 
+  if (action.kind === "hotkey" && action.keys.length === 1 && /^(enter|return)$/i.test(action.keys[0]!.trim())) {
+    for (const text of [title, label, intent]) {
+      if (/提交订单|确认订单/.test(text) || PAYMENT_CUE.test(text) || /\b(?:payment|pay|transfer)\b/i.test(text)) return payment();
+      if (DELETE_CUE.test(text) || /删除|刪除|\bdelete\b/i.test(text)) return deletion();
+      if (OUTBOUND_CUE.test(text) || SUBMIT_LABEL_CUE.test(text)) return outbound();
+    }
+  }
   // Concrete target evidence wins over the intent for the entire multi-step request.
   if (PAYMENT_CUE.test(label) || WINDOW_PAYMENT_CUE.test(title)) return payment();
   if (DELETE_CUE.test(label) || DELETE_BUTTON_CUE.test(label) || WINDOW_DELETE_CUE.test(title)) return deletion();
@@ -368,6 +394,10 @@ export function classifyHostRisk(input: HostRiskInput): HostRiskDecision {
   }
 
   // 4. High-risk force-confirm checks (allowAuto = false).
+  if (action.kind === "open_url") {
+    if (isSensitiveUrl(action.url)) return decision("hard_block", "sensitive_app", "禁止打开敏感网址。");
+    return decision("direct_safe", "safe_app_switch", "普通网页可直接打开。");
+  }
   if (isHighRiskTerminalApp(frontmostApp, frontmostBundleId)) {
     return decision("force_confirm", "high_risk_terminal", "前台为终端/脚本类高敏应用，必须经真人手动确认。");
   }
@@ -380,7 +410,8 @@ export function classifyHostRisk(input: HostRiskInput): HostRiskDecision {
   if (semantic) return semantic;
 
   if (action.kind === "hotkey") {
-    return classifyHotkey(action.keys);
+    return classifyHotkey(action.keys, [frontmostApp, frontmostBundleId].some(value =>
+      COMMUNICATION_APPS.has(value.normalize("NFKC").trim().toLowerCase().replace(/\.app$/, ""))));
   }
   if (action.kind === "type") {
     const isMultiline = /[\r\n]/.test(action.text);

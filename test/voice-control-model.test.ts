@@ -41,14 +41,14 @@ function fakeHost() {
   };
 }
 
-test("voice configuration persists independently; default and override stream the exact selected fast/slow picks", async t => {
+test("voice configuration persists independently; default and override use Fast for action and confirmation", async t => {
   const calls: ModelPick[] = [];
   const { runtime, store, writer } = environment(t, { runtime: { async directPerform(ctx, active, io) {
     active.throwIfAborted();
     assert.equal(io.tools.length, 0);
     const pick = ctx.modelRoute.sent;
     calls.push(pick);
-    io.delta(JSON.parse(io.prompt).mode === "fast" ? action : '{"kind":"done"}');
+    io.delta(!JSON.parse(io.prompt).history ? action : '{"status":"done","reply":"好了"}');
   } } });
   await configure(runtime, api(openAI, "openai", [model(front.model), model(chosen.model), model(brain.model),
     model(other.model, { exactThinkingLevels: ["off", "high"] })]));
@@ -94,7 +94,7 @@ test("voice configuration persists independently; default and override stream th
     assert.deepEqual(await runVoiceMode(instruction, runtime, currentFront, signal(), host, undefined,
       { controlModel: restarted.getControlModel(), allowedModels: allowed }), { completed: 1, effect: "confirmed" });
     assert.equal(host.clicks(), 1);
-    assert.deepEqual(calls.splice(0), [{ ...pick, thinking: "off" }, { ...pick, thinking: pick === other ? "high" : "low" }]);
+    assert.deepEqual(calls.splice(0), [{ ...pick, thinking: "off" }, { ...pick, thinking: "off" }]);
     assert.deepEqual(store.chatRoutes(), routes);
     for (const chatLane of ["front", "brain"] as const) {
       const message = store.submitMessage({ clientId: randomUUID(), content: "普通对话", chatLane });
@@ -183,7 +183,7 @@ test("voice execution reports a route lost after preflight; stopping remains dis
   const parent = new AbortController();
   const { runtime } = environment(t, { runtime: { async directPerform(_ctx, active, io) {
     if (stop) { parent.abort(); active.throwIfAborted(); }
-    if (JSON.parse(io.prompt).mode === "fast") io.delta(action);
+    if (!JSON.parse(io.prompt).history) io.delta(action);
     else throw new RuntimeError("stale_account", "conflict");
   } } });
   await configure(runtime, api(openAI, "openai", [model(front.model)]));

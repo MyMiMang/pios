@@ -62,7 +62,15 @@ export type RoutineRunResult = Readonly<{
 }>;
 
 export type VoiceTtsMode = "off" | "macos_say" | "openai_compat";
-export type VoiceSttMode = "off" | "openai_compat" | "local_streaming";
+export type LocalAsrModelId = "sensevoice-small" | "paraformer-zh";
+export type LocalAsrModelInfo = Readonly<{ id: LocalAsrModelId; name: string; description: string; sizeMb: number; installed: boolean }>;
+export type LocalAsrStatusView = Readonly<{
+  supported: boolean; state: "not_installed" | "installing" | "ready" | "failed";
+  runtimeInstalled: boolean; activeModel: LocalAsrModelId | null; installingModel: LocalAsrModelId | null;
+  progress: import("./runtime.ts").InstallProgress | null; error: import("./ipc.ts").ErrorCode | null;
+  models: readonly LocalAsrModelInfo[]; model?: LocalAsrModelId;
+}>;
+export type VoiceSttMode = "local_onnx" | "off" | "openai_compat" | "local_streaming";
 export type VoiceLocalLocale = "zh-CN" | "en-US";
 export type VoiceControlModelIssue = "not_in_allowed_models" | "channel_unavailable" | "unsupported_transport" |
   "no_streaming" | "no_abort" | "no_thinking_off" | "no_slow_thinking" | "no_image_input";
@@ -86,6 +94,8 @@ export type VoiceConfigView = Readonly<{
   ttsMode: VoiceTtsMode;
   ttsVoice: string;
   sttMode: VoiceSttMode;
+  localAsrModel?: LocalAsrModelId;
+  localAsrStatus?: LocalAsrStatusView;
   localLocale?: VoiceLocalLocale;
   endpoint: string;
   ttsModel: string;
@@ -96,7 +106,7 @@ export type VoiceConfigView = Readonly<{
   controlModelStatus?: VoiceControlModelStatus;
 }>;
 export type VoiceConfigPatch = Readonly<
-  Partial<Omit<VoiceConfigView, "hasApiKey" | "controlModelStatus">> & {
+  Partial<Omit<VoiceConfigView, "hasApiKey" | "controlModelStatus" | "localAsrStatus">> & {
     apiKey?: string;
     clearApiKey?: boolean;
   }
@@ -154,6 +164,10 @@ export type Phase3Command = ProactiveCommand | VoiceModeCommand | Readonly<
   | { kind: "routine.run_now"; id: string }
   | { kind: "voice.config.get" }
   | { kind: "voice.config.set"; patch: VoiceConfigPatch }
+  | { kind: "voice.asr.status" }
+  | { kind: "voice.asr.install"; model: LocalAsrModelId; proxyId?: string | null; mirror?: string | null }
+  | { kind: "voice.asr.cancel" }
+  | { kind: "voice.asr.uninstall"; model?: LocalAsrModelId }
   | { kind: "voice.speak"; text: string }
   | { kind: "voice.stop" }
   | { kind: "voice.transcribe"; audioBase64: string; mediaType: string }
@@ -174,6 +188,10 @@ export type Phase3Replies = ProactiveReplies & VoiceModeReplies & {
   "routine.run_now": RoutineRunResult;
   "voice.config.get": VoiceConfigView;
   "voice.config.set": VoiceConfigView;
+  "voice.asr.status": LocalAsrStatusView;
+  "voice.asr.install": LocalAsrStatusView;
+  "voice.asr.cancel": LocalAsrStatusView;
+  "voice.asr.uninstall": LocalAsrStatusView;
   "voice.speak": VoiceSpeakResult;
   "voice.stop": Readonly<{ stopped: boolean }>;
   "voice.transcribe": VoiceTranscribeResult;

@@ -56,8 +56,11 @@ test("phone call accepts a polite question as completion and carries colloquial 
   const relay = await server(t, (body, res) => {
     const { sys, utterance, messages } = providerTurn(body);
     if (sys.includes("只输出一个 JSON 对象")) {
-      routed.push(JSON.parse(utterance));
-      return chatReply(res, utterance === JSON.stringify(correction)
+      const payload: unknown = JSON.parse(utterance);
+      const text = typeof payload === "string" ? payload : obj(payload).text;
+      assert.ok(typeof text === "string");
+      routed.push(text);
+      return chatReply(res, text === correction
         ? '{"kind":"need_user","reason":"unclear"}' : '{"kind":"need_user"}');
     }
     assert.match(sys, /你是派司前台/u);
@@ -114,6 +117,7 @@ test("voice front delegates complex analysis to the brain without advertising lo
   assert.equal(escalated, true);
 });
 
+const chromeDone = '{"status":"done","reply":"已经打开 Google Chrome 了。"}';
 const chromeAction = { action: "open", appName: "Google Chrome" };
 const chromeFrames = `${JSON.stringify({ n: 1, op: "app", args: chromeAction }, null, 2)}\n{\n  "n": 2,\n  "op": "end"\n}\n`;
 
@@ -125,11 +129,10 @@ test("a malformed first frame can be retried once on the same capture and a mult
     const stream: (...args: Parameters<ModelStream>) => Promise<string> =
       async (_pick, _kind, system, prompt, _signal, _budget, feed) => {
         const payload = obj(JSON.parse(prompt));
-        if (payload.mode === "verify") { verifies++; return '{"kind":"done"}'; }
+        assert.equal(_kind, "fast");
         assert.equal(payload.mode, "fast");
-        assert.match(system, /\{"n":1,"op":"app","args":\{"action":"open","appName":"Google Chrome"\}\}/u);
-        assert.match(system, /\{"n":1,"op":"input","args":\{[^\n]+\}\}/u);
-        assert.match(system, /\{"n":2,"op":"end"\}/u);
+        if (actions) { verifies++; feed(chromeDone); return chromeDone; }
+        for (const token of ["status", "act", "actions", "app", "input", "done", "reply"]) assert.ok(system.includes(token), token);
         fast.push(payload);
         const output = fast.length === 2 && retryWorks ? chromeFrames : '{"n":1,"n":1,"op":"end"}\n';
         for (let i = 0; i < output.length; i += 7) feed(output.slice(i, i + 7));
@@ -164,7 +167,8 @@ test("a malformed first frame can be retried once on the same capture and a mult
       await assert.rejects(run, { reason: "malformed_action", effect: "none" });
       assert.deepEqual([captures, actions, verifies], [1, 0, 0]);
     }
-    assert.equal(fast.length, 2);
+    assert.equal(fast.length, retryWorks ? 2 : 3);
+    if (!retryWorks) assert.equal(typeof fast[2]?.formatCorrection, "string");
     assert.equal(fast[0]?.formatCorrection, undefined);
     assert.equal(typeof fast[1]?.formatCorrection, "string");
     assert.deepEqual(fast[0]?.observation, fast[1]?.observation);
@@ -174,7 +178,7 @@ test("a malformed first frame can be retried once on the same capture and a mult
 test("after an app switch, verification retries only transient captures and never replays the action", async () => {
   for (const [reason, failures, app, expected] of [
     ["witness_unavailable", 1, true, null], ["focus_changed", 3, true, null],
-    ["witness_unavailable", 4, true, "witness_unavailable"], ["focus_changed", 1, false, "focus_changed"],
+    ["witness_unavailable", 6, true, "witness_unavailable"], ["focus_changed", 1, false, "focus_changed"],
     ["human_takeover", 1, true, "human_takeover"], ["screen_locked", 1, true, "screen_locked"],
     ["secure_input", 1, true, "secure_input"], ["sensitive_window", 1, true, "sensitive_window"],
     ["system_dialog_active", 1, true, "system_dialog_active"], ["stop", 1, true, "user_stopped"],
@@ -183,8 +187,12 @@ test("after an app switch, verification retries only transient captures and neve
     let captures = 0, actions = 0, verifies = 0;
     const stream: (...args: Parameters<Parameters<typeof runVoiceMode>[1]["streamModelText"]>) => Promise<string> =
       async (_pick, _kind, _system, prompt, _signal, _budget, feed) => {
-        if (obj(JSON.parse(prompt)).mode === "verify") { verifies++; return '{"kind":"done"}'; }
-        const frames = app ? chromeFrames : '{"n":1,"op":"input","args":{"kind":"click","x":25,"y":25}}\n{"n":2,"op":"end"}\n';
+        assert.equal(_kind, "fast");
+        assert.equal(obj(JSON.parse(prompt)).mode, "fast");
+        if (actions) { verifies++; feed(chromeDone); return chromeDone; }
+        const frames = app ? JSON.stringify({ status: "act", actions: [
+          { op: "app", args: chromeAction }, { op: "input", args: { kind: "click", x: 25, y: 25 } },
+        ] }) : '{"n":1,"op":"input","args":{"kind":"click","x":25,"y":25}}\n{"n":2,"op":"end"}\n';
         feed(frames);
         return frames;
       };
@@ -211,6 +219,6 @@ test("after an app switch, verification retries only transient captures and neve
     else assert.equal((await run).spokenSummary, "已经打开 Google Chrome 了。");
     assert.equal(actions, 1, reason);
     assert.equal(verifies, expected ? 0 : 1, reason);
-    assert.equal(captures, expected === "witness_unavailable" ? 5 : expected ? 2 : failures + 2, reason);
+    assert.equal(captures, expected === "witness_unavailable" ? 7 : expected ? 2 : failures + 2, reason);
   }
 });

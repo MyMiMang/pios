@@ -379,8 +379,8 @@ test("2. 三入口统一汇流、全动作集、三级风控与全权下强确�
   assert.equal(dual.state.actions.at(-1)!.authorization.mode, "direct_safe");
   assert.equal(pendingAgentCards.length, 0);
 
-  // High-risk agent hotkey (return) under full access: MUST force manual approval, no lease while waiting, approved + digest on wire.
-  const agentReturnOp = dispatch(agentCtx, specialistTools.get("host.input")!, { kind: "hotkey", keys: ["return"] });
+  // High-risk agent hotkey (cmd+return) under full access: MUST force manual approval, no lease while waiting, approved + digest on wire.
+  const agentReturnOp = dispatch(agentCtx, specialistTools.get("host.input")!, { kind: "hotkey", keys: ["cmd", "return"] });
   const pendingAgent = await poll(async () => pendingAgentCards.shift());
   assert.equal(dual.state.activeLease, null);
   pendingAgent.resolve();
@@ -398,25 +398,24 @@ test("3. 三类意图端到端串联（纯问答/跨应用无AX视觉闭环/混�
     const parts = Array.isArray(content) ? content.map(obj) : [];
     const text = String(parts.length ? parts.find(p => p.type === "text")?.text : content ?? "");
     let reply = '{"kind":"need_user"}';
-    if (sys.includes("只输出一个 JSON 对象")) {
-      const raw = JSON.parse(text) as string, split = raw.indexOf("，然后再");
+    const payload: unknown = sys.includes("只输出一个 JSON 对象") || text.startsWith("{") ? JSON.parse(text) : null;
+    if (sys.includes("只输出一个 JSON 对象") && (typeof payload === "string" || typeof obj(payload).text === "string")) {
+      const raw = typeof payload === "string" ? payload : String(obj(payload).text), split = raw.indexOf("，然后再");
       reply = split < 0 ? '{"kind":"pios"}' : JSON.stringify({ kind: "mixed", steps: [
         { kind: "host", text: raw.slice(0, split) }, { kind: "pios", text: raw.slice(split + 4) },
       ] });
-    } else if (sys.includes("mode=fast")) {
-      const p = obj(JSON.parse(text));
+    } else if (payload && typeof payload === "object" && obj(payload).mode === "fast") {
+      const p = obj(payload);
       seen.push({ mode: p.mode, images: parts.filter(part => part.type === "image_url").length, messages });
-      if (p.mode === "fast") {
+      assert.equal(p.mode, "fast");
+      if (array(p.history ?? []).length >= (String(p.instruction).includes("打开备忘录") ? 1 : 2)) {
+        reply = '{"status":"done","reply":"电脑操作已完成并复核。"}';
+      } else {
         const view = obj(p.observation), notes = String(p.instruction).includes("打开备忘录");
         if (!notes && view.application === "Google Chrome") {
           assert.deepEqual(view.elements, []);
           reply = '{"n":1,"op":"input","args":{"kind":"click","coordSpace":"image","x":640,"y":120}}\n{"n":2,"op":"end"}';
         } else reply = `${JSON.stringify({ n: 1, op: "app", args: { action: "open", appName: notes ? "备忘录" : "谷歌浏览器" } })}\n{"n":2,"op":"end"}\n`;
-      } else {
-        assert.equal(p.mode, "verify");
-        const openedBrowser = obj(p.before).application !== "Google Chrome" && obj(p.after).application === "Google Chrome";
-        reply = p.nextPios ? '{"kind":"delegate_pios","step":2}'
-          : openedBrowser ? '{"kind":"continue","correction":"点击浏览器搜索区"}' : '{"kind":"done"}';
       }
     } else if (sys.includes("你是派司前台")) reply = "互斥租约保证同一时刻只有一个操作者控制键鼠。";
     if (body.stream === true) return chatReply(res, reply);
@@ -477,7 +476,7 @@ test("3. 三类意图端到端串联（纯问答/跨应用无AX视觉闭环/混�
     assert.equal(obj(dual.state.actions[1]?.action).displayId, 1);
     assert.equal(dual.state.actions[1]?.expectedGeneration.startsWith("cap-"), true);
     assert.deepEqual(seen.map(({ mode, images, messages }) => [mode, images, messages.length]),
-      [["fast", 1, 2], ["verify", 1, 4], ["fast", 0, 6], ["verify", 1, 8]]);
+      [["fast", 1, 2], ["fast", 1, 4], ["fast", 1, 6]]);
     for (let i = 1; i < seen.length; i++) {
       const previous = seen[i - 1]!.messages;
       assert.deepEqual(seen[i]!.messages.slice(0, previous.length), previous);
@@ -504,7 +503,7 @@ test("3. 三类意图端到端串联（纯问答/跨应用无AX视觉闭环/混�
     dual.state.captureError = undefined;
 
     dual.state.humanTakeover = true; dual.state.stopReason = "human_takeover";
-    assert.match(await say("打开谷歌浏览器然后点击页面搜索框"), /剩余步骤未继续/u);
+    assert.match(await say("打开谷歌浏览器然后点击页面搜索框"), /你正在操作电脑，我先停手/u);
     assert.ok(dual.state.overlays.some(o => o.phase === "stopped"));
     dual.state.humanTakeover = false; dual.state.stopReason = null;
 

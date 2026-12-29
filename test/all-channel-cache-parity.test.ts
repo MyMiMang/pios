@@ -116,18 +116,25 @@ test("voice vision keeps the first five and six frames, then drops only the olde
   const requestImages: string[][] = [];
   const rounds = 7;
   const frame = (index: number) => Buffer.from(`vision-frame-${index}`).toString("base64");
-  const action = '{"n":1,"op":"input","args":{"kind":"scroll","display":"primary","x":2,"y":4,"direction":"down","amount":1}}\n{"n":2,"op":"end"}\n';
+  const action = (x: number) => JSON.stringify({ status: "act", actions: [{ op: "input",
+    args: { kind: "scroll", display: "primary", x, y: 4, direction: "down", amount: 1 } }] });
   let verified = 0, captures = 0, acted = 0;
   const relay = await server(t, (body, res) => {
     const users = array(body.messages).map(obj).filter(message => message.role === "user");
     const blocks = users.flatMap(user => Array.isArray(user.content) ? user.content.map(obj) : []);
-    requestImages.push(blocks.filter(block => block.type === "image_url").map(block => String(obj(block.image_url).url)));
+    const images = blocks.filter(block => block.type === "image_url").map(block => String(obj(block.image_url).url));
     const content = users.at(-1)?.content;
     const prompt = typeof content === "string" ? content : String(obj(array(content)[0]).text);
     const mode = obj(JSON.parse(prompt)).mode;
-    if (mode === "fast") return chatReply(res, action);
-    assert.equal(mode, "verify");
-    return chatReply(res, ++verified < rounds ? '{"kind":"continue","correction":"再滚一屏"}' : '{"kind":"done"}');
+    if (mode === "fast") {
+      requestImages.push(images);
+      return chatReply(res, acted < rounds ? action(acted + 1) : '{"status":"done","reply":"滚好了。"}');
+    }
+    assert.equal(acted, 6);
+    assert.equal(++verified, 1);
+    assert.ok(images.length <= 6);
+    assert.equal(images.at(-1), `data:${image.mediaType};base64,${frame(acted)}`);
+    return chatReply(res, '{"kind":"continue","correction":"再滚一屏"}');
   });
   const { runtime } = environment(t);
   try {
@@ -146,8 +153,8 @@ test("voice vision keeps the first five and six frames, then drops only the olde
       },
     });
     assert.equal(result.effect, "confirmed");
-    assert.deepEqual([acted, verified, captures], [rounds, rounds, rounds + 1]);
+    assert.deepEqual([acted, verified, captures], [rounds, 1, rounds + 1]);
     const lastFrames = (count: number) => Array.from({ length: count }, (_, i) => `data:${image.mediaType};base64,${frame(i)}`).slice(-6);
-    assert.deepEqual(requestImages, Array.from({ length: rounds }, (_, i) => [lastFrames(i + 1), lastFrames(i + 2)]).flat());
+    assert.deepEqual(requestImages, Array.from({ length: rounds + 1 }, (_, i) => lastFrames(i + 1)));
   } finally { await runtime.close(); }
 });

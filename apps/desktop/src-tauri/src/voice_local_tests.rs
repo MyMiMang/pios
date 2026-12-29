@@ -60,6 +60,9 @@ fn registration_requires_verified_boot_focused_window_and_current_ticket() {
     assert!(matches!(mirror.local_mode(WINDOW, &wrong, now), Err(INVALID)));
     assert!(matches!(mirror.local_mode("elsewhere", &scope(), now), Err(INVALID)));
     let mut cloud = start();
+    cloud["stt"] = json!("local_onnx");
+    assert_eq!(mirror.register(mirror.ticket(), WINDOW, true, &cloud, &receipt(), now), Ok(()));
+    assert!(matches!(mirror.local_mode(WINDOW, &scope(), now), Err(INVALID)));
     cloud["stt"] = json!("openai_compat");
     assert_eq!(mirror.register(mirror.ticket(), WINDOW, true, &cloud, &receipt(), now), Ok(()));
     assert!(matches!(mirror.local_mode(WINDOW, &scope(), now), Err(INVALID)));

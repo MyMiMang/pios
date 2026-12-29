@@ -30,6 +30,7 @@ fn requires_verification(kind: &str) -> bool {
             | "workspace.dir.set" | "department.workspace.set" | "department.update" | "mcp.stdio.put" | "mcp.stdio.remove"
             | "task.owner.retry" | "incident.owner.resolve"
             | "routine.put" | "routine.remove" | "routine.run_now"
+            | "voice.asr.status" | "voice.asr.install" | "voice.asr.cancel" | "voice.asr.uninstall"
             | "voice.config.set" | "voice.speak" | "voice.stop" | "voice.transcribe"
             | "ext.channels.put" | "ext.channels.remove" | "ext.channels.test" | "ext.channels.send"
             | "evolution.reflect"
@@ -53,7 +54,7 @@ fn input_limit(kind: &str) -> usize {
 
 fn command_timeout(kind: &str) -> Duration {
     if is_voice_mode(kind) {
-        return if kind == "voice.mode.transcribe" { Duration::from_secs(10) }
+        return if kind == "voice.mode.transcribe" { Duration::from_secs(15) }
             else { Duration::from_millis(2_000) };
     }
     let limit = match kind {
@@ -69,6 +70,7 @@ fn command_timeout(kind: &str) -> Duration {
         "runtime.quota.refresh" => 90,
         "channel.models.discover" | "channel.test" | "cli.probe" | "cli.logout" => 40,
         "mcp.test" | "host.driver.cancel" | "host.driver.uninstall" => 20,
+        "voice.asr.install" | "voice.asr.uninstall" => 30,
         "voice.speak" => 185,
         "skills.import.bundle" | "skills.import.zip" | "mcp.stdio.test"
         | "routine.put" | "routine.remove" | "routine.run_now"
@@ -233,12 +235,16 @@ mod tests {
     #[test]
     fn only_mode_transcribe_gets_the_larger_bounded_envelope_and_deadline() {
         let boot = super::super::tests::sample();
+        for kind in ["voice.asr.install", "voice.asr.uninstall", "voice.asr.status", "voice.asr.cancel"] {
+            assert!(requires_verification(kind));
+            if kind.ends_with("install") { assert_eq!(command_timeout(kind).as_secs(), 30); }
+        }
         for kind in ["voice.mode.start", "voice.mode.keepalive", "voice.mode.capture",
                      "voice.mode.transcribe", "voice.mode.submit", "voice.mode.stop", "voice.mode.status"] {
             let transcribe = kind == "voice.mode.transcribe";
             let size = if transcribe { 6 * 1024 * 1024 } else { DEFAULT_INPUT_LIMIT };
             assert_eq!(input_limit(kind), size);
-            assert_eq!(command_timeout(kind).as_millis(), if transcribe { 10_000 } else { 2_000 });
+            assert_eq!(command_timeout(kind).as_millis(), if transcribe { 15_000 } else { 2_000 });
             assert!(requires_verification(kind));
             let mut command = serde_json::json!({"kind":kind,"padding":""});
             let overhead = serde_json::to_vec(&command).unwrap().len();

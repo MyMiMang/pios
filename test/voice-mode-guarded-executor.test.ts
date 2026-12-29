@@ -15,7 +15,7 @@ const signal = () => new AbortController().signal;
 const run = { id: randomUUID() as RunId, attempt: 1, target: { kind: "chat", messageId: randomUUID() } } as Run;
 const read = { name: "pi.host.screen", args: {} } as const;
 const click = { name: "pi.host.input", args: { kind: "click", display: "primary", x: 2, y: 4 } } as const;
-const submitKey = { name: "pi.host.input", args: { kind: "hotkey", keys: ["return"] } } as const;
+const submitKey = { name: "pi.host.input", args: { kind: "hotkey", keys: ["cmd", "return"] } } as const;
 const focus: Focus = { locked: false, sensitive: false, secureInput: false, application: "Notes", title: "Work", generation: "focus",
   displays: [{ id: "primary", width: 512, height: 512, scale: 1 }] };
 function fixture() {
@@ -55,7 +55,7 @@ test("guarded fast dispatch runs direct_safe immediately before EOF and still fo
   safeEof.resolve(); await safeOp;
   assert.deepEqual(safe.frames, ["started", "ended"]);
 
-  // 2) force_confirm hotkey (return) still forces a real manual confirmation card even under full access, before EOF.
+  // 2) force_confirm hotkey (cmd+return) still forces a real manual confirmation card even under full access, before EOF.
   const f = fixture(), eof = Promise.withResolvers<void>();
   let streamEnded = false;
   const operation = runFastRound(async (_abort, feed) => {
@@ -124,7 +124,15 @@ test("fast risk classifier allows visual-only Electron screens and safe hotkeys 
   // Safe hotkeys and multiline text in Notes are direct_safe.
   assert.equal(classifyFastAction({ n: 1, op: "input", args: { kind: "hotkey", keys: ["cmd", "c"] } }, { ...base, elements: [] }).tier, "direct_safe");
   assert.equal(classifyFastAction({ n: 1, op: "input", args: { kind: "type", text: "第一行\n第二行" } }, { ...base, elements: [] }).tier, "direct_safe");
-  // Payment/outbound/delete/return require force_confirm.
+  const enter = { n: 1, op: "input", args: { kind: "hotkey", keys: ["return"] } } as const;
+  assert.equal(classifyFastAction(enter, { ...base, elements: [] }).tier, "direct_safe");
+  for (const application of ["微信", "Terminal"]) {
+    assert.equal(classifyFastAction(enter, { ...base, application, elements: [] }).tier, "force_confirm", application);
+  }
+  for (const intent of ["确认付款", "发送消息", "删除文件"]) {
+    assert.equal(classifyFastAction(enter, { ...base, elements: [] }, intent).tier, "force_confirm", intent);
+  }
+  // Payment/outbound/delete/modified Return require force_confirm.
   for (const label of ["Send", "确认付款", "删除"]) {
     assert.equal(classifyFastAction(action, { ...base, elements: [{ ...element, label }] }).tier, "force_confirm", label);
   }

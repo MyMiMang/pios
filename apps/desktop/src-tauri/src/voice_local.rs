@@ -107,7 +107,7 @@ impl<T> Mirror<T> {
         let segment_id = command["segmentId"].as_str().filter(|id| !id.is_empty()).ok_or(INVALID)?;
         let local_stt = match command["stt"].as_str() {
             Some("local_streaming") => true,
-            Some("openai_compat") => false,
+            Some("openai_compat" | "local_onnx") => false,
             _ => return Err(INVALID),
         };
         self.invalidate();

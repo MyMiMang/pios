@@ -4,6 +4,7 @@ import type {
   HostNativeOverlayRequest, Run, VoiceModeBinding, VoiceModeCommand, VoiceModeFrame, VoiceModeReason,
   VoiceModeReplies, VoiceModeScope,
 } from "../../packages/contracts/src/index.ts";
+import type { PriorDialogTurn } from "../../packages/runtime/src/index.ts";
 import type { VoiceService } from "./voice.ts";
 import type { DeterministicVoiceIntent } from "./voice-mode-runner.ts";
 
@@ -26,6 +27,8 @@ type Host = {
   triggerEmergencyStop?: () => Promise<void> | void;
 };
 type Mode = {
+  memory: { turns: PriorDialogTurn[]; summary: string }; forget?: ReturnType<typeof setTimeout>;
+  notice?: AbortController;
   scope: VoiceModeScope; segmentId: Snapshot["segmentId"]; stt: string; expires: number; deadline: number;
   stop: AbortController; timer?: ReturnType<typeof setTimeout>; frame?: VoiceModeFrame;
   transcribing: Set<string>; accepted: Map<string, { text: string; binding: VoiceModeBinding }>;
@@ -53,8 +56,14 @@ export function createVoiceMode(store: CompanyStore, voice: VoiceService, host: 
       messageId: mode.bound?.messageId ?? null, attempt: mode.bound?.attempt ?? 0,
     });
   }
+  function forgetVision(mode: Mode) {
+    clearTimeout(mode.forget);
+    mode.memory.turns = [];
+    mode.memory.summary = "";
+  }
   function terminal(mode: Mode, reason: VoiceModeReason) {
     if (active !== mode) return;
+    forgetVision(mode); mode.notice?.abort();
     active = undefined;
     if (!mode.frame) return;
     ended.set(mode.scope.modeId, publish(mode, { phase: "ended", step: "cleanup", reason }));
@@ -63,7 +72,7 @@ export function createVoiceMode(store: CompanyStore, voice: VoiceService, host: 
   }
   function finish(mode: Mode, reason: VoiceModeReason) {
     if (active !== mode) return;
-    clearTimeout(mode.timer);
+    clearTimeout(mode.timer); forgetVision(mode);
     mode.stop.abort(stale());
     if (!mode.bound || host.cancel(mode.bound)) terminal(mode, reason);
     else {
@@ -93,18 +102,22 @@ export function createVoiceMode(store: CompanyStore, voice: VoiceService, host: 
   async function command(c: VoiceModeCommand, signal: AbortSignal): Promise<VoiceModeReplies[keyof VoiceModeReplies]> {
     signal.throwIfAborted();
     if (c.kind === "voice.mode.start") {
-      if (!uuid(c.segmentId) || !["openai_compat", "local_streaming"].includes(c.stt) || !["preview_2s", "manual", "direct"].includes(c.send)) throw bad();
+      if (!uuid(c.segmentId) || !["openai_compat", "local_streaming", "local_onnx"].includes(c.stt) || !["preview_2s", "manual", "direct"].includes(c.send)) throw bad();
       if (closed || store.getCompany().segmentId !== c.segmentId) throw stale();
       if (active || host.busy()) throw busy();
       const mode: Mode = active = { scope: { modeId: randomUUID(), generation: ++generation }, segmentId: c.segmentId,
         stt: c.stt, expires: Date.now() + leaseMs, deadline: Date.now() + 600_000,
-        stop: new AbortController(), transcribing: new Set(), accepted: new Map() };
+        memory: { turns: [], summary: "" }, stop: new AbortController(), transcribing: new Set(), accepted: new Map() };
       arm(mode);
       try {
         const deadline = AbortSignal.any([signal, mode.stop.signal, AbortSignal.timeout(450)]);
         const config = await voice.getConfig(deadline);
         deadline.throwIfAborted(); check(mode);
         if (!config.enabled || config.sttMode !== c.stt || (c.stt === "openai_compat" && !config.hasApiKey)) throw stale();
+        if (c.stt === "local_onnx" && (config.localAsrStatus?.state !== "ready" ||
+          !config.localAsrStatus.models.some(m => m.id === config.localAsrModel && m.installed))) {
+          throw new CompanyError("not_installed", "本地高精度语音模型尚未下载，请先在语音设置中一键下载。");
+        }
         if (host.busy()) throw busy();
         publish(mode);
         syncOverlay("listening", "语音操控已开启");
@@ -142,14 +155,14 @@ export function createVoiceMode(store: CompanyStore, voice: VoiceService, host: 
     }
     if (!("utteranceId" in c) || !uuid(c.utteranceId)) throw bad();
     if (c.kind === "voice.mode.transcribe") {
-      if (mode.stt !== "openai_compat" || (c.purpose !== "command" && c.purpose !== "stop_only") ||
+      if ((mode.stt !== "openai_compat" && mode.stt !== "local_onnx") || (c.purpose !== "command" && c.purpose !== "stop_only") ||
           typeof c.audioBase64 !== "string" || typeof c.mediaType !== "string" || c.mediaType.length > 80 ||
           Buffer.byteLength(c.audioBase64, "base64") > (c.purpose === "command" ? 4 : 1) * 1024 * 1024) throw bad();
       if (mode.transcribing.has(c.purpose) || (c.purpose === "command" && (mode.bound || mode.frame?.utteranceId !== c.utteranceId))) throw busy();
       mode.transcribing.add(c.purpose);
       try {
-        const deadline = AbortSignal.any([signal, mode.stop.signal, AbortSignal.timeout(4000)]);
-        const result = await voice.transcribe(c.audioBase64, c.mediaType, deadline);
+        const deadline = AbortSignal.any([signal, mode.stop.signal, AbortSignal.timeout(15_000)]);
+        const result = await voice.transcribe(c.audioBase64, c.mediaType, deadline, mode.stt);
         deadline.throwIfAborted(); check(mode);
         if (c.purpose === "command" && mode.frame?.utteranceId !== c.utteranceId) throw stale();
         return { text: c.purpose === "stop_only" && !stopWord(result.text) ? "" : result.text };
@@ -178,8 +191,20 @@ export function createVoiceMode(store: CompanyStore, voice: VoiceService, host: 
       const mode = binding(run);
       if (!mode?.bound) throw stale();
       check(mode);
-      return { signal: mode.stop.signal, intent: mode.bound.intent, report: (patch: VoiceModeProgress) => {
-        if (active === mode && !mode.stop.signal.aborted) { check(mode); publish(mode, patch); }
+      clearTimeout(mode.forget);
+      const remind = () => {
+        if (mode.notice || mode.stop.signal.aborted || binding(run) !== mode) return;
+        mode.notice = new AbortController();
+        const signal = AbortSignal.any([mode.stop.signal, mode.notice.signal, AbortSignal.timeout(12_000)]);
+        // Cloud TTS only returns bytes to the UI. Play this fixed, non-sensitive cue locally.
+        void Promise.resolve().then(() => voice.speak("这一步需要你确认一下，点上方悬浮条就能打开确认卡。", signal, true)).catch(() => {});
+      };
+      return { memory: mode.memory, remind, signal: mode.stop.signal, intent: mode.bound.intent, report: (patch: VoiceModeProgress) => {
+        if (active === mode && !mode.stop.signal.aborted) {
+          check(mode);
+          if (patch.phase && patch.phase !== "awaiting_approval") { mode.notice?.abort(); delete mode.notice; }
+          publish(mode, patch);
+        }
       } };
     },
     project(run: Run, patch: VoiceModeProgress) {
@@ -193,6 +218,9 @@ export function createVoiceMode(store: CompanyStore, voice: VoiceService, host: 
       else {
         publish(mode, { phase: "listening", step: "capture", reason });
         syncOverlay("listening", reason === "human_takeover" ? "真人接管，请继续说话" : "正在聆听");
+        mode.notice?.abort(); delete mode.notice;
+        mode.forget = setTimeout(() => forgetVision(mode), 300_000);
+        mode.forget.unref();
         delete mode.bound;
       }
     },
