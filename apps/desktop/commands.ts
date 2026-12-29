@@ -31,6 +31,12 @@ import type { VoiceService } from "./voice.ts";
 import type { ProactiveEngine } from "./proactive-engine.ts";
 import type { WorkerWorktreesService } from "./worker-worktree.ts";
 
+export function decorateDriverStatus(status: HostDriverStatus, platform: NodeJS.Platform = process.platform): HostDriverStatus {
+  if (platform === "win32") return { ...status, engineKind: "native_windows", nativeReady: true,
+    permissionsGuide: "Windows 原生操控仅支持已解锁的当前用户桌面；UAC、安全桌面、锁屏、密码框和提权窗口不可操作。" };
+  return platform === "darwin" ? { ...status, engineKind: "native_macos", nativeReady: true } : status;
+}
+
 export type PiCommandServices = Readonly<{
   skills: PiSkillsAdapter;
   sessions: PiSessionStore;
@@ -216,9 +222,6 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
   function driver() {
     if (!kit.driverManager) throw new ToolError("unavailable", "missing_driver_manager");
     return kit.driverManager;
-  }
-  function decorateDriverStatus(status: HostDriverStatus): HostDriverStatus {
-    return process.platform === "darwin" ? { ...status, engineKind: "native_macos", nativeReady: true } : status;
   }
   function requireAbort(route: RoleProfile["modelRoute"]) {
     if (!runtime.roleCapabilities(route).supportsAbort) throw new RuntimeError("cancellation_unavailable", "denied");

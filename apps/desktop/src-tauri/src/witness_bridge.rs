@@ -62,7 +62,7 @@ impl WitnessBridge {
                 let mut jobs: Vec<JoinHandle<()>> = Vec::new();
                 while !quitting.load(Ordering::Acquire) {
                     jobs.retain(|job| !job.is_finished());
-                    #[cfg(target_os = "macos")]
+                    #[cfg(any(target_os = "macos", target_os = "windows"))]
                     crate::host_native::expire();
                     match listener.accept() {
                         Ok((stream, _)) if jobs.len() < 8 && stream.set_nonblocking(true).is_ok() => {
@@ -79,7 +79,7 @@ impl WitnessBridge {
                         Err(_) => break,
                     }
                 }
-                #[cfg(target_os = "macos")]
+                #[cfg(any(target_os = "macos", target_os = "windows"))]
                 crate::host_native::reset_bridge();
                 for job in jobs { let _ = job.join(); }
             }).map_err(|_| "unavailable")?;
@@ -249,9 +249,9 @@ fn serve(mut stream: TcpStream, mut io: RequestIo<'_>, auth: &WitnessAuth, host:
         }
         let output = match witness_threshold {
             Some(threshold) => serde_json::to_vec(&probe(threshold)),
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
             None => serde_json::to_vec(&crate::host_native::dispatch(&body, io.deadline)),
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(not(any(target_os = "macos", target_os = "windows")))]
             None => serde_json::to_vec(&serde_json::json!({"ok":false,"code":"unsupported_platform"})),
         }.map_err(|_| DENIED)?;
         io.check()?;
@@ -387,7 +387,7 @@ mod tests {
         assert_eq!(threshold.load(Ordering::Relaxed), MIN_THRESHOLD);
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     #[test]
     fn native_displays_use_signed_path_and_shared_nonce_store() {
         let bridge = bridge(sample);

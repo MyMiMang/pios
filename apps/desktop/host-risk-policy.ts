@@ -1,4 +1,7 @@
-import type { HostNativeAction, HostWitnessSnapshot, InputAction } from "../../packages/contracts/src/host-execution.ts";
+import type { HostNativeAction, HostPlatform, HostWitnessSnapshot, InputAction } from "../../packages/contracts/src/host-execution.ts";
+import { hostPlatform } from "../../packages/platform/src/host-witness.ts";
+import { resolveHostAppAlias, resolveMacAppAlias } from "./host-app-aliases.ts";
+export { MAC_APP_ALIASES, WIN_APP_ALIASES, resolveHostAppAlias, resolveMacAppAlias } from "./host-app-aliases.ts";
 import { protectedText } from "../../packages/tools/src/host-guardrail.ts";
 
 export type HostRiskTier = "hard_block" | "force_confirm" | "direct_safe";
@@ -39,6 +42,7 @@ export type HostRiskAction =
   | Readonly<{ kind: "open_app" | "activate_app"; appNameOrBundleId: string }>;
 
 export type HostRiskContext = Readonly<{
+  platform?: HostPlatform;
   frontmostApp?: string;
   frontmostBundleId?: string;
   frontmostTitle?: string;
@@ -50,7 +54,7 @@ export type HostRiskContext = Readonly<{
   sensitive?: boolean;
   humanTakeover?: boolean;
   emergencyStop?: boolean;
-  witness?: Pick<
+  witness?: { readonly platform?: HostPlatform } & Pick<
     HostWitnessSnapshot,
     "locked" | "secureInput" | "sensitive" | "frontmostApp" | "frontmostTitle" | "humanInputActive" | "blockedReasons"
   >;
@@ -61,100 +65,7 @@ export type HostRiskInput = Readonly<{
   context?: HostRiskContext;
 }>;
 
-/** Common macOS Chinese/English app name to bundle ID alias table. */
-export const MAC_APP_ALIASES: Readonly<Record<string, string>> = Object.freeze({
-  "微信": "com.tencent.xinWeChat",
-  "wechat": "com.tencent.xinWeChat",
-  "谷歌浏览器": "com.google.Chrome",
-  "浏览器": "com.google.Chrome",
-  "chrome": "com.google.Chrome",
-  "google chrome": "com.google.Chrome",
-  "safari": "com.apple.Safari",
-  "safari浏览器": "com.apple.Safari",
-  "safari 浏览器": "com.apple.Safari",
-  "备忘录": "com.apple.Notes",
-  "備忘錄": "com.apple.Notes",
-  "notes": "com.apple.Notes",
-  "访达": "com.apple.finder",
-  "訪達": "com.apple.finder",
-  "finder": "com.apple.finder",
-  "邮件": "com.apple.mail",
-  "郵件": "com.apple.mail",
-  "mail": "com.apple.mail",
-  "日历": "com.apple.iCal",
-  "日曆": "com.apple.iCal",
-  "calendar": "com.apple.iCal",
-  "文本编辑": "com.apple.TextEdit",
-  "文字編輯": "com.apple.TextEdit",
-  "textedit": "com.apple.TextEdit",
-  "飞书": "com.electron.lark",
-  "飛書": "com.electron.lark",
-  "lark": "com.electron.lark",
-  "feishu": "com.electron.lark",
-  "钉钉": "com.alibaba.DingTalkMac",
-  "釘釘": "com.alibaba.DingTalkMac",
-  "dingtalk": "com.alibaba.DingTalkMac",
-  "预览": "com.apple.Preview",
-  "預覽程式": "com.apple.Preview",
-  "preview": "com.apple.Preview",
-  "提醒事项": "com.apple.reminders",
-  "提醒事項": "com.apple.reminders",
-  "reminders": "com.apple.reminders",
-  "信息": "com.apple.MobileSMS",
-  "訊息": "com.apple.MobileSMS",
-  "messages": "com.apple.MobileSMS",
-  "音乐": "com.apple.Music",
-  "音樂": "com.apple.Music",
-  "music": "com.apple.Music",
-  "pages": "com.apple.iWork.Pages",
-  "pages文稿": "com.apple.iWork.Pages",
-  "pages 文稿": "com.apple.iWork.Pages",
-  "numbers": "com.apple.iWork.Numbers",
-  "numbers表格": "com.apple.iWork.Numbers",
-  "numbers 表格": "com.apple.iWork.Numbers",
-  "keynote": "com.apple.iWork.Keynote",
-  "keynote讲演": "com.apple.iWork.Keynote",
-  "keynote 讲演": "com.apple.iWork.Keynote",
-  "计算器": "com.apple.calculator",
-  "計算機": "com.apple.calculator",
-  "calculator": "com.apple.calculator",
-  "照片": "com.apple.Photos",
-  "photos": "com.apple.Photos",
-  "地图": "com.apple.Maps",
-  "地圖": "com.apple.Maps",
-  "maps": "com.apple.Maps",
-  "企业微信": "com.tencent.WeWorkMac",
-  "wecom": "com.tencent.WeWorkMac",
-  "qq": "com.tencent.qq",
-  "vscode": "com.microsoft.VSCode",
-  "vs code": "com.microsoft.VSCode",
-  "visual studio code": "com.microsoft.VSCode",
-  "cursor": "com.todesktop.230313mzl4w4u92",
-  "slack": "com.tinyspeck.slackmacgap",
-  "notion": "notion.id",
-  "firefox": "org.mozilla.firefox",
-  "火狐": "org.mozilla.firefox",
-  "火狐浏览器": "org.mozilla.firefox",
-  "edge": "com.microsoft.edgemac",
-  "microsoft edge": "com.microsoft.edgemac",
-  "arc": "company.thebrowser.Browser",
-  "终端": "com.apple.Terminal",
-  "終端機": "com.apple.Terminal",
-  "terminal": "com.apple.Terminal",
-  "iterm": "com.googlecode.iterm2",
-  "iterm2": "com.googlecode.iterm2",
-  "warp": "dev.warp.Warp-Stable",
-  "alacritty": "org.alacritty",
-  "kitty": "net.kovidgoyal.kitty",
-});
-
-export function resolveMacAppAlias(nameOrBundleId: string): string {
-  const cleaned = nameOrBundleId.normalize("NFKC").trim();
-  if (!cleaned) return "";
-  return MAC_APP_ALIASES[cleaned.toLowerCase()] ?? cleaned;
-}
-
-/** Exact union of `host_witness.rs:107-122` and `host-guardrail.ts:7` sensitive terms. */
+/** Native witness and guardrail sensitive terms plus Windows security surfaces. */
 const NATIVE_SENSITIVE_TERMS: readonly string[] = Object.freeze([
   "keychain", "keyring", "1password", "lastpass", "bitwarden", "keepass", "password",
   "passcode", "passkey", "credential", "securityagent", "authorizationhost", "loginwindow",
@@ -163,6 +74,9 @@ const NATIVE_SENSITIVE_TERMS: readonly string[] = Object.freeze([
   "user account control", "consent.exe", "锁屏", "鑰匙圈", "钥匙串", "密码", "密碼", "凭据",
   "憑證", "验证码", "驗證碼", "系统授权", "系統授權", "系统设置", "系統設定", "用户账户控制",
   "使用者帳戶控制", "隐私与安全", "隱私與安全性",
+  "taskmgr.exe", "regedit.exe", "systemsettings.exe", "control.exe", "mmc.exe", "secpol.msc", "gpedit.msc",
+  "windows security", "credential manager", "windows defender", "凭据管理器", "注册表编辑器", "任务管理器",
+  "安全中心", "windows 设置", "控制面板",
 ]);
 
 export function isSensitiveUrl(raw: string): boolean {
@@ -178,7 +92,7 @@ export function isHardBlockedSensitiveText(...parts: readonly (string | undefine
   for (const part of parts) {
     if (!part) continue;
     const normalized = part.normalize("NFKC");
-    if (protectedText.test(normalized)) return true;
+    if (/\buac\b/i.test(normalized) || protectedText.test(normalized)) return true;
     const lower = normalized.toLowerCase();
     if (NATIVE_SENSITIVE_TERMS.some(term => lower.includes(term))) return true;
   }
@@ -201,6 +115,9 @@ const HIGH_RISK_TERMINAL_BUNDLES = new Set<string>([
 const HIGH_RISK_TERMINAL_NAMES = new Set<string>([
   "terminal", "终端", "終端機", "iterm", "iterm2", "warp", "alacritty", "kitty",
   "ghostty", "wezterm", "hyper", "script editor", "脚本编辑器", "automator", "自动操作",
+  "cmd", "cmd.exe", "powershell", "powershell.exe", "pwsh", "pwsh.exe", "wt", "wt.exe",
+  "windowsterminal", "windowsterminal.exe", "windows terminal", "conhost.exe", "wscript.exe", "cscript.exe",
+  "命令提示符", "命令行",
 ]);
 
 export function isHighRiskTerminalApp(app?: string, bundleId?: string): boolean {
@@ -220,21 +137,23 @@ const MULTILINE_DIRECT_SAFE_BUNDLES = new Set<string>([
   "com.apple.textedit",
   "com.apple.notes",
   "com.apple.iwork.pages",
+  "notepad.exe", "notepad", "wordpad.exe", "winword.exe", "obsidian.exe", "记事本",
 ]);
 
-function isMultilineDirectSafeApp(frontmostApp?: string, frontmostBundleId?: string): boolean {
+function isMultilineDirectSafeApp(platform: HostPlatform, frontmostApp?: string, frontmostBundleId?: string): boolean {
   if (frontmostBundleId) {
     return MULTILINE_DIRECT_SAFE_BUNDLES.has(frontmostBundleId.normalize("NFKC").trim().toLowerCase());
   }
   if (!frontmostApp) return false;
-  const resolved = resolveMacAppAlias(frontmostApp).toLowerCase();
+  const resolved = resolveHostAppAlias(frontmostApp, platform).toLowerCase();
   return MULTILINE_DIRECT_SAFE_BUNDLES.has(resolved);
 }
 
 const MODIFIER_BITS = new Map<string, number>([
   ["cmd", 1], ["ctrl", 2], ["opt", 4], ["alt", 4], ["shift", 8],
 ]);
-const DIRECT_SAFE_CMD_KEYS = new Set(["c", "v", "a", "z", "t", "w", "l", "r", "f", "n", "s", "x", "m", "h", "tab", "b", "i", "u", "1", "2", "3", "4", "5", "6", "7", "8", "9"]);
+const DIRECT_SAFE_CTRL_KEYS = new Set(["c", "v", "a", "z", "t", "w", "l", "r", "f", "n", "s", "x", "b", "i", "u", "1", "2", "3", "4", "5", "6", "7", "8", "9"]);
+const DIRECT_SAFE_CMD_KEYS = new Set([...DIRECT_SAFE_CTRL_KEYS, "m", "h", "tab"]);
 const DIRECT_SAFE_BARE_KEYS = new Set([
   "tab", "space", "delete", "pageup", "pagedown", "home", "end", "up", "down", "left", "right", "escape",
 ]);
@@ -249,9 +168,11 @@ const COMMUNICATION_APPS = new Set([
   "com.tencent.qq", "qq", "com.apple.mail", "邮件", "mail", "com.apple.mobilesms", "信息", "messages",
   "com.tinyspeck.slackmacgap", "slack", "ru.keepcoder.telegram", "org.telegram.desktop", "telegram",
   "com.hnc.discord", "discord", "net.whatsapp.whatsapp", "whatsapp",
+  "wechat.exe", "weixin.exe", "qq.exe", "feishu.exe", "lark.exe", "dingtalk.exe", "wxwork.exe",
+  "outlook.exe", "olk.exe", "thunderbird.exe", "slack.exe", "telegram.exe", "discord.exe", "whatsapp.exe",
 ]);
 
-function classifyHotkey(rawKeys: readonly string[], communication = false): HostRiskDecision {
+function classifyHotkey(rawKeys: readonly string[], platform: HostPlatform, communication = false): HostRiskDecision {
   if (!Array.isArray(rawKeys) || rawKeys.length < 1 || rawKeys.length > 5) {
     return decision("hard_block", "blocked_hotkey", "快捷键格式不合法，已硬拦截。");
   }
@@ -274,21 +195,26 @@ function classifyHotkey(rawKeys: readonly string[], communication = false): Host
       : rawBase === "esc" ? "escape"
         : rawBase;
 
-  // Exact match with `apps/desktop/src-tauri/src/host_native_policy.rs::hotkey_policy`
+  const windows = platform === "win32";
   if (((mask === 1 || mask === 3 || mask === 9) && base === "q") ||
     (mask === 5 && (base === "escape" || base === "power")) ||
-    (mask === 9 && base === "delete")) {
-    return decision("hard_block", "blocked_hotkey", "系统级退出/强退/清空废纸篓快捷键禁止执行。");
+    (mask === 9 && base === "delete") || (mask === 4 && base === "f4") ||
+    (mask === 6 && base === "delete") || (mask === 10 && base === "escape") ||
+    (windows && mask === 1 && base === "l")) {
+    return decision("hard_block", "blocked_hotkey", "系统级退出、锁屏、任务管理或清空废纸篓快捷键禁止执行。");
   }
   if (base === "return") {
     if (!mask && !communication) return decision("direct_safe", "safe_hotkey", "普通回车可直接执行。");
     return decision("force_confirm", "submit_hotkey", "回车提交快捷键需真人手动确认后执行。");
   }
-  if (mask === 1 && base === "delete") {
+  if (base === "delete" && (mask === 1 || (windows && (mask === 8 || mask === 2)))) {
     return decision("force_confirm", "destructive_hotkey", "删除快捷键需真人手动确认后执行。");
   }
-  if ((mask === 1 && DIRECT_SAFE_CMD_KEYS.has(base)) ||
-    (mask === 9 && ["z", "t", "n"].includes(base)) ||
+  const primary = windows ? 2 : 1;
+  const safeKeys = windows ? DIRECT_SAFE_CTRL_KEYS : DIRECT_SAFE_CMD_KEYS;
+  if ((mask === primary && safeKeys.has(base)) ||
+    (mask === (primary | 8) && ["z", "t", "n"].includes(base)) ||
+    (windows && mask === 4 && base === "tab") ||
     (mask === 8 && base === "tab") ||
     (mask === 0 && DIRECT_SAFE_BARE_KEYS.has(base))) {
     return decision("direct_safe", "safe_hotkey", "常用非提交安全快捷键可直接执行。");
@@ -304,7 +230,10 @@ const DELETE_BUTTON_CUE = /^(?:删除|刪除|永久删除|清空废纸篓|移到
 const WINDOW_PAYMENT_CUE = /(?:收银台|确认支付|确认付款|转账确认|付款确认|checkout|confirm\s*payment|payment\s*confirmation|wire\s*transfer)/i;
 const WINDOW_OUTBOUND_CUE = /(?:写邮件|撰写邮件|新建邮件|发送邮件|compose\s*mail|new\s*message|publish\s*article)/i;
 const WINDOW_DELETE_CUE = /(?:清空废纸篓|永久删除|删除账号|注销账号|empty\s*trash|delete\s*account|erase\s*disk|permanently\s*delete)/i;
-const SAFE_BROWSE_ROLES = new Set(["AXTextField", "AXSearchField", "AXComboBox", "AXScrollArea", "AXTab", "AXOutline"]);
+const SAFE_BROWSE_ROLES = new Set([
+  "AXTextField", "AXSearchField", "AXComboBox", "AXScrollArea", "AXTab", "AXOutline",
+  "Edit", "ComboBox", "Document", "TabItem", "TreeItem", "Pane", "List",
+]);
 const PREPARATORY_CUE = /(?:打开|打開|切换|切換|搜索|搜尋|输入|輸入|查|看|\b(?:open|switch|search|type|enter|look|view|find|check)\b)/i;
 const SUBMIT_LABEL_CUE = /(?:发送|發送|提交|发布|發佈|\b(?:send|submit|publish)\b)/i;
 
@@ -345,6 +274,7 @@ export function classifyHostRisk(input: HostRiskInput): HostRiskDecision {
   const { action } = input;
   const ctx = input.context ?? {};
   const witness = ctx.witness;
+  const effectivePlatform = ctx.platform ?? witness?.platform ?? (ctx.frontmostBundleId ? "darwin" : hostPlatform());
   const blockedReasons = witness?.blockedReasons ?? [];
 
   // 1. Environment hard blocks (never override, even with manual approval).
@@ -378,7 +308,7 @@ export function classifyHostRisk(input: HostRiskInput): HostRiskDecision {
     return decision("hard_block", "sensitive_window", "目标控件涉及敏感凭据或系统安全设置，已硬拦截。");
   }
   if (action.kind === "open_app" || action.kind === "activate_app") {
-    const resolvedTarget = resolveMacAppAlias(action.appNameOrBundleId);
+    const resolvedTarget = resolveHostAppAlias(action.appNameOrBundleId, effectivePlatform);
     if (isHardBlockedSensitiveText(action.appNameOrBundleId, resolvedTarget)) {
       return decision("hard_block", "sensitive_app", "禁止打开或切换到系统设置、钥匙串或敏感安全应用。");
     }
@@ -389,7 +319,7 @@ export function classifyHostRisk(input: HostRiskInput): HostRiskDecision {
     return decision("hard_block", "clipboard_disallowed", "原生操控层禁止直接写入系统剪贴板。");
   }
   if (action.kind === "hotkey") {
-    const hotkeyDecision = classifyHotkey(action.keys);
+    const hotkeyDecision = classifyHotkey(action.keys, effectivePlatform);
     if (hotkeyDecision.tier === "hard_block") return hotkeyDecision;
   }
 
@@ -402,7 +332,7 @@ export function classifyHostRisk(input: HostRiskInput): HostRiskDecision {
     return decision("force_confirm", "high_risk_terminal", "前台为终端/脚本类高敏应用，必须经真人手动确认。");
   }
   if ((action.kind === "open_app" || action.kind === "activate_app") &&
-    isHighRiskTerminalApp(action.appNameOrBundleId, resolveMacAppAlias(action.appNameOrBundleId))) {
+    isHighRiskTerminalApp(action.appNameOrBundleId, resolveHostAppAlias(action.appNameOrBundleId, effectivePlatform))) {
     return decision("force_confirm", "high_risk_terminal", "打开或切换至终端/脚本类高敏应用，必须经真人手动确认。");
   }
 
@@ -410,13 +340,13 @@ export function classifyHostRisk(input: HostRiskInput): HostRiskDecision {
   if (semantic) return semantic;
 
   if (action.kind === "hotkey") {
-    return classifyHotkey(action.keys, [frontmostApp, frontmostBundleId].some(value =>
+    return classifyHotkey(action.keys, effectivePlatform, [frontmostApp, frontmostBundleId].some(value =>
       COMMUNICATION_APPS.has(value.normalize("NFKC").trim().toLowerCase().replace(/\.app$/, ""))));
   }
   if (action.kind === "type") {
     const isMultiline = /[\r\n]/.test(action.text);
-    if (isMultiline && !isMultilineDirectSafeApp(frontmostApp, frontmostBundleId)) {
-      return decision("force_confirm", "multiline_type_restricted", "非文本编辑/备忘录/Pages 应用的多行输入需真人手动确认。");
+    if (isMultiline && !isMultilineDirectSafeApp(effectivePlatform, frontmostApp, frontmostBundleId)) {
+      return decision("force_confirm", "multiline_type_restricted", "非白名单编辑器的多行输入需真人手动确认。");
     }
     return decision("direct_safe", "safe_text_input", "普通文本输入可直接执行。");
   }

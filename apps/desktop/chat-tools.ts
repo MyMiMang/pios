@@ -182,7 +182,7 @@ export function createChatTools(
       if (d.name.startsWith("pi.mail.") && !hasMailbox) return false;
       if (d.name.startsWith("pi.browser.")) return browser;
       if (d.name.startsWith("pi.desktop.")) return desktop;
-      if (d.name === hostAppDefinition.name) return host && process.platform === "darwin";
+      if (d.name === hostAppDefinition.name) return host && (process.platform === "darwin" || process.platform === "win32");
       if (d.name.startsWith("pi.host.")) return host;
       return true;
     }));
@@ -213,7 +213,7 @@ export function createChatTools(
         authorization: (args: Obj) => ({ kind: "computer" as const, action: summarizeArgs("host.input", args) }),
         async execute() { throw new ToolError("denied", "guard_required"); } },
     ] : []),
-    ...(process.platform === "darwin" ? [createSpecialistHostAppTool(() => store.toolsPolicy().hostControl, hostGuard)] : []),
+    ...((process.platform === "darwin" || process.platform === "win32") ? [createSpecialistHostAppTool(() => store.toolsPolicy().hostControl, hostGuard)] : []),
     ...(vault ? createSpecialistVaultTools(vault) : []),
     ...(stageCards ? [{ ...STAGE_PRESENT_TOOL_DEFINITION, authorization: "read" as const,
       async execute(ctx: RunContext, args: Readonly<Obj>) { return stageCards.present(ctx, args); } }] : []),

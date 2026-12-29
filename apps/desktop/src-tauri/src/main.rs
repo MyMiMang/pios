@@ -1,10 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 mod host_native;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 mod host_native_policy;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 mod host_overlay;
 mod host_witness;
 mod macos_perms;
@@ -18,6 +18,16 @@ mod sidecar_log;
 mod voice_local;
 #[cfg(any(target_os = "windows", test))]
 mod win32_witness;
+#[cfg(target_os = "windows")]
+mod win32_ffi;
+#[cfg(target_os = "windows")]
+mod win32_capture;
+#[cfg(target_os = "windows")]
+mod win32_input;
+#[cfg(target_os = "windows")]
+mod win32_overlay;
+#[cfg(target_os = "windows")]
+mod win32_ui;
 mod witness_bridge;
 
 use serde_json::Value;
@@ -41,7 +51,7 @@ fn reject_internal_webview_command(command: &Value) -> Result<(), &'static str> 
     Ok(())
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 fn can_reset_emergency(command: &Value) -> bool {
     match command["kind"].as_str() {
         Some("chat.send" | "chat.steer" | "chat.follow_up" | "message.submit" | "run.steer" | "run.follow_up") => true,
@@ -65,7 +75,7 @@ async fn company_command(app: tauri::AppHandle, window: tauri::WebviewWindow, co
         if ticket.is_some() && !window.is_focused().unwrap_or(false) { return Err("invalid_scope"); }
         ticket
     } else { None };
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     if (ticket.is_some() || can_reset_emergency(&command)) && window.is_focused().unwrap_or(false) {
         // The user's command still goes through when an older dispatch is quarantined.
         let _ = host_native::reset_emergency();
@@ -157,18 +167,24 @@ async fn save_base64_file(window: tauri::WebviewWindow, default_name: String, ba
 }
 
 fn main() {
+    #[cfg(target_os = "windows")]
+    win32_ffi::configure_dpi();
     tauri::Builder::default()
         .manage(Session::default())
         .setup(|app| {
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
             {
+                #[cfg(target_os = "windows")]
+                if let Some(window) = app.get_webview_window("main") {
+                    win32_overlay::register_main_hwnd(window.hwnd()?.0 as isize);
+                }
                 let handle = app.handle().clone();
                 host_native::on_emergency(move || {
                     let handle = handle.clone();
                     tauri::async_runtime::spawn_blocking(move || handle.state::<Session>().invalidate_voice_window());
                 });
             }
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(not(any(target_os = "macos", target_os = "windows")))]
             let _ = app;
             Ok(())
         })

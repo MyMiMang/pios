@@ -8,6 +8,7 @@ import {
 } from "@pios/contracts";
 import type { PrivateScopeOption } from "../api/learning-format.ts";
 import type { JumpTarget } from "../api/permissions-format.ts";
+import { detectConsolePlatform } from "../api/platform.ts";
 import type { ConsoleSettings, SettingsTab, ThemePref } from "../api/types.ts";
 import { searchSettingsIndex, type SettingsSearchEntry } from "../api/settings-search.ts";
 import { scrollToSettingsAnchor } from "../api/voice-control.ts";
@@ -265,6 +266,9 @@ export function SettingsWorkbench({
   };
 
   const trimmedQuery = navQuery.trim();
+  const consolePlatform = detectConsolePlatform({
+    driverEngineKind: (toolsAdmin.hostDriverStatus ?? hostDriverStatus)?.engineKind,
+  });
 
   return (
     <section className="settings-shell" id="settings-shell" aria-label="PiOS 设置">
@@ -376,6 +380,7 @@ export function SettingsWorkbench({
               onNavigateTools={handleNavigateTools}
               onOpenExtChannels={() => { setModelsSubTab("channels"); onSelectTab("models"); }}
               onOpenModelRoutes={handleOpenModelRoutes}
+              platform={consolePlatform}
             />
           )}
 

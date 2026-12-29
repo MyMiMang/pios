@@ -203,7 +203,7 @@ export type HostNativeAction = Readonly<
 >;
 export type HostNativeActionResult = Readonly<{
   confirmed: true;
-  insertMethod?: "ax_selected_text" | "cgevent_unicode";
+  insertMethod?: "ax_selected_text" | "cgevent_unicode" | "win32_unicode" | "uia_value";
   appBundleId?: string;
 }>;
 export type HostNativeOverlayPhase = "hidden" | "listening" | "looking" | "acting" | "awaiting_approval" | "stopped";
@@ -225,7 +225,7 @@ export type HostNativeEmergencyStopState = Readonly<{
   humanIdleMs: number | null;
 }>;
 
-export type HostExecutionBackendKind = "native_macos" | "miniskydive" | "cua_driver" | "cua" | "win32" | "custom";
+export type HostExecutionBackendKind = "native_macos" | "native_windows" | "miniskydive" | "cua_driver" | "cua" | "win32" | "custom";
 export interface HostExecutionBackend {
   readonly id: string;
   readonly kind: HostExecutionBackendKind;

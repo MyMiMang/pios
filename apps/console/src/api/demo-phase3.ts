@@ -350,6 +350,9 @@ export function createDemoPhase3(deps: {
     },
 
     async setVoiceConfig(patch: VoiceConfigPatch) {
+      if (patch.ttsMode !== undefined && patch.ttsMode !== "off" && patch.ttsMode !== "macos_say" && patch.ttsMode !== "win_sapi" && patch.ttsMode !== "openai_compat") {
+        throw new ConsoleApiError("bad_request");
+      }
       const hasApiKey = patch.clearApiKey ? false : (patch.apiKey !== undefined && patch.apiKey.trim() !== "" ? true : voiceConfig.hasApiKey);
       const controlModel = patch.controlModel !== undefined ? patch.controlModel : (voiceConfig.controlModel ?? null);
       const localAsrModel = patch.localAsrModel ?? voiceConfig.localAsrModel ?? "sensevoice-small";

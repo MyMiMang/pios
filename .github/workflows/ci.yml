@@ -51,12 +51,13 @@ jobs:
       - run: cargo clippy --locked --all-targets -- -D warnings
         working-directory: apps/desktop/src-tauri
 
-  windows-preview:
+  windows-gate:
     runs-on: windows-latest
-    continue-on-error: true
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       RUSTUP_TOOLCHAIN: stable
+      PIOS_OFFLINE: '1'
+      RUST_TEST_THREADS: '1'
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
@@ -65,9 +66,39 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
-      - run: rustup toolchain install stable --profile minimal --no-self-update
+      - run: rustup toolchain install stable --profile minimal --component clippy --no-self-update
       - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run stage:desktop
       - run: npm run check:static
+      - run: npm run check:isolation
       - run: npm run typecheck
+      - run: npm run build
+      - name: Windows Node targeted regression
+        shell: bash
+        run: >
+          node --import ./scripts/test-workspaces.mjs --test --test-concurrency=1 --test-timeout=15000
+          test/windows-host-and-voice.test.ts
+          test/host-risk-policy.test.ts
+          test/host-open-url.test.ts
+          test/voice-mode-v2-closed-loop.test.ts
+          test/console-windows-adaptation.test.ts
+          test/console-voice-v2-and-local-asr.test.ts
+          test/product.test.ts
+          test/company-lifecycle.test.ts
+          test/company-storage.test.ts
       - run: cargo check --locked
         working-directory: apps/desktop/src-tauri
+      - run: cargo test --locked
+        working-directory: apps/desktop/src-tauri
+      - run: cargo clippy --locked --all-targets -- -D warnings
+        working-directory: apps/desktop/src-tauri
+      - name: Build Windows NSIS installer
+        run: npx --yes @tauri-apps/cli@2 build --ci --bundles nsis -- --locked
+        working-directory: apps/desktop/src-tauri
+      - name: Upload Windows NSIS installer
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: pios-windows-x64-nsis
+          path: apps/desktop/src-tauri/target/release/bundle/nsis/*.exe
+          if-no-files-found: error
+          retention-days: 14

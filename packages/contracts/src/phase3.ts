@@ -61,7 +61,7 @@ export type RoutineRunResult = Readonly<{
   messageId: MessageId | null;
 }>;
 
-export type VoiceTtsMode = "off" | "macos_say" | "openai_compat";
+export type VoiceTtsMode = "off" | "macos_say" | "win_sapi" | "openai_compat";
 export type LocalAsrModelId = "sensevoice-small" | "paraformer-zh";
 export type LocalAsrModelInfo = Readonly<{ id: LocalAsrModelId; name: string; description: string; sizeMb: number; installed: boolean }>;
 export type LocalAsrStatusView = Readonly<{

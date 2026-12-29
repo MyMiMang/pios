@@ -2,13 +2,20 @@ import { useCallback, useEffect, useState } from "react";
 import {
   openMacosPrivacyPane, probeMacosPermissions, type MacosPermissionsStatus, type MacosPrivacyPane,
 } from "../api/macos-perms.ts";
+import { detectConsolePlatform, type ConsolePlatform } from "../api/platform.ts";
 
 interface MacosPermissionsCardProps {
   readonly isDemo: boolean;
+  readonly platformOverride?: ConsolePlatform | undefined;
+  readonly initialStatus?: MacosPermissionsStatus | null | undefined;
 }
 
-export function MacosPermissionsCard({ isDemo }: MacosPermissionsCardProps) {
-  const [status, setStatus] = useState<MacosPermissionsStatus | null>(null);
+export function MacosPermissionsCard({
+  isDemo,
+  platformOverride,
+  initialStatus = null,
+}: MacosPermissionsCardProps) {
+  const [status, setStatus] = useState<MacosPermissionsStatus | null>(initialStatus);
   const [checking, setChecking] = useState(false);
   const [openingPane, setOpeningPane] = useState<MacosPrivacyPane | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -50,6 +57,40 @@ export function MacosPermissionsCard({ isDemo }: MacosPermissionsCardProps) {
   };
 
   const allGranted = Boolean(status?.supported && status.accessibility && status.screenRecording);
+  const detectedPlatform: ConsolePlatform | null = platformOverride
+    ?? (status ? detectConsolePlatform({ permsPlatform: status.platform }) : null);
+  const isWindowsMode = !status?.supported && (
+    platformOverride === "windows"
+    || (status !== null && (status.platform === "windows" || status.platform === "win32" || detectedPlatform === "windows"))
+  );
+
+  if (isWindowsMode) {
+    return (
+      <section className="set-card" id="macos-permissions-card" data-win-perms="true">
+        <div className="set-card-title">
+          <span>Windows 系统安全与权限说明</span>
+          <div className="skill-toolbar-actions">
+            <span className="tag tag-ok">无需额外授权</span>
+            <button type="button" className="btn btn-sm" disabled={checking} onClick={() => void refresh()}>
+              {checking ? "检测中…" : "重新检测"}
+            </button>
+          </div>
+        </div>
+        <div className="set-row" data-win-perm="desktop">
+          <div>
+            <div className="set-row-name">普通桌面窗口 · 开箱可用</div>
+            <div className="set-row-desc">Windows 无需手动勾选辅助功能或屏幕录制授权，开启下方本机操控总开关后即可使用。</div>
+          </div>
+        </div>
+        <div className="set-row" data-win-perm="guardrail">
+          <div>
+            <div className="set-row-name">高危与系统界面 · 自动护栏保护</div>
+            <div className="set-row-desc">锁屏、UAC 授权框、管理员提权窗口、密码输入框、任务管理器与注册表编辑器一律自动硬拦截；随时按 Esc 或移动键鼠即可秒停让权。</div>
+          </div>
+        </div>
+      </section>
+    );
+  }
 
   return (
     <section className="set-card" id="macos-permissions-card" data-macos-perms="true">

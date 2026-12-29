@@ -1,34 +1,43 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join, win32 } from "node:path";
 import { promisify } from "node:util";
 import { CompanyError } from "../../packages/company/src/index.ts";
 import type { ErrorCode, InstallProgress, LocalAsrModelId, LocalAsrStatusView, VoiceTranscribeResult } from "../../packages/contracts/src/index.ts";
 import { assertWriter, createLocalAsrInstaller, type LocalAsrFixture, type Writer } from "../../packages/platform/src/index.ts";
+import { windowsSystemRoot } from "../../packages/platform/src/local-asr-install.ts";
 import { privateDirectory } from "../../packages/platform/src/root.ts";
 import type { Runtime } from "../../packages/runtime/src/index.ts";
 
 type Options = {
   fixture?: LocalAsrFixture;
-  execBinary?: (path: string, args: string[], options: { env: Record<string, string>; shell: false; timeout: number;
+  execBinary?: (path: string, args: string[], options: { env: Record<string, string>; shell: false; windowsHide: true; timeout: number;
     maxBuffer: number; signal: AbortSignal }) => Promise<{ stdout: string; stderr: string }>;
 };
 const codes: ErrorCode[] = ["proxy_unavailable", "denied", "integrity_mismatch", "unsafe_archive", "integrity_error",
   "request_timeout", "transport_failed", "unsupported_platform", "bad_request", "cancelled"];
-function resultText(log: string, path: string) {
+function binaryEnv(rt: { binPath: string; libDir: string }): Record<string, string> {
+  if (process.platform !== "win32" && !rt.binPath.endsWith(".exe")) return { PATH: "/usr/bin:/bin", DYLD_LIBRARY_PATH: rt.libDir };
+  const root = windowsSystemRoot();
+  return { PATH: [dirname(rt.binPath), rt.libDir, win32.join(root, "System32")].join(";"), SystemRoot: root, WINDIR: root };
+}
+export function resultText(log: string, path: string) {
   const lines = log.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
   const clean = (s: string) => s.replace(/<\|[^|>]+\|>/g, "").trim();
+  const windows = /^[a-z]:[\\/]/i.test(path);
+  const matches = (line: string) => windows ? win32.normalize(line).toLowerCase() === win32.normalize(path).toLowerCase() : line === path;
   for (const line of lines) {
     const start = line.indexOf("{");
-    if (start < 0) continue;
+    if (start < 0 || (start > 0 && !matches(line.slice(0, start).trim()))) continue;
     try {
-      const row: unknown = JSON.parse(line.slice(start, line.lastIndexOf("}") + 1));
+      const row: unknown = JSON.parse(line.slice(start));
       if (row && typeof row === "object" && "text" in row && typeof row.text === "string") return clean(row.text);
     } catch { /* diagnostic line */ }
   }
-  const i = lines.indexOf(path), next = lines[i + 1];
-  if (i >= 0 && next && !/^(?:[\[{/]|\w+[:=]|sherpa-onnx|real time factor)/i.test(next)) return clean(next);
+  const i = lines.findIndex(matches), next = lines[i + 1];
+  const diagnostic = /^(?:[\[{/\\]|[\w.-]+\s*[:=]|--|sherpa-onnx|real time factor|(?:error|warning|warn|info|debug|fatal|trace|loading|elapsed|duration|rtf)\b)/i;
+  if (i >= 0 && next && !diagnostic.test(next)) return clean(next);
   throw new CompanyError("unavailable", "本地识别没有返回有效结果");
 }
 export type LocalAsrService = ReturnType<typeof createLocalAsrService>;
@@ -99,8 +108,8 @@ export function createLocalAsrService(writer: Writer, runtime: Runtime, opts: Op
     try {
       writeFileSync(wav, bytes, { flag: "wx", mode: 0o600 });
       const execute: NonNullable<Options["execBinary"]> = opts.execBinary ?? promisify(execFile);
-      const { stdout, stderr } = await execute(rt.binPath, args, { env: { PATH: "/usr/bin:/bin", DYLD_LIBRARY_PATH: rt.libDir },
-        shell: false, timeout: 14_000, maxBuffer: 1_048_576, signal });
+      const { stdout, stderr } = await execute(rt.binPath, args, { env: binaryEnv(rt),
+        shell: false, windowsHide: true, timeout: 14_000, maxBuffer: 1_048_576, signal });
       signal.throwIfAborted();
       return { text: resultText(`${stdout}\n${stderr}`, wav), model };
     } catch (err) {

@@ -113,12 +113,15 @@ pub(crate) fn is_sensitive(app: &str, title: &str) -> bool {
         "com.apple.systempreferences", "com.apple.systemsettings", "com.apple.security.",
         "user account control", "consent.exe", "锁屏", "鑰匙圈", "钥匙串", "密码", "密碼", "凭据",
         "憑證", "验证码", "驗證碼", "系统授权", "系統授權", "系统设置", "系統設定", "用户账户控制",
-        "使用者帳戶控制",
+        "使用者帳戶控制", "隐私与安全", "隱私與安全性", "taskmgr.exe", "regedit.exe", "systemsettings.exe",
+        "control.exe", "mmc.exe", "secpol.msc", "gpedit.msc", "windows security", "credential manager",
+        "windows defender", "凭据管理器", "注册表编辑器", "任务管理器", "安全中心", "windows 设置", "控制面板",
     ];
     [app, title]
         .iter()
         .any(|value| {
             let lower = value.to_lowercase();
+            lower.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').any(|word| word == "uac") ||
             TERMS.iter().any(|term| lower.contains(term))
         })
 }

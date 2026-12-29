@@ -174,7 +174,7 @@ export function createToolKit(files: ToolFiles, ledger: ToolLedger, drivers: Too
       builtinBrowser: describe(browser, "独立浏览器可用", "browser_not_found", "未找到支持的浏览器"),
       assistantDesktop,
       hostControl: nativeHost
-        ? { available: true, detail: "macOS 原生视觉操控引擎内置就绪", reason: null }
+        ? { available: true, detail: `${process.platform === "win32" ? "Windows" : "macOS"} 原生视觉操控引擎内置就绪`, reason: null }
         : describe(!!drivers.host && (drivers.host.available?.() ?? true),
           "已安装独立本机驱动 v0.76.3（默认关闭，每次动作前需单次确认）",
           "host_driver_not_installed", "尚未安装独立本机驱动，可按需一键安装"),

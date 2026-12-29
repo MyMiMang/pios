@@ -39,7 +39,7 @@ export function formatLocalAsrError(code: ErrorCode | null | undefined): string 
     case "unsafe_archive":
       return "安装包校验未通过，为保障安全已自动清理临时文件，请重新下载。";
     case "unsupported_platform":
-      return "当前系统架构暂不支持内置本地高精度离线识别，可改用系统离线或自定义接口。";
+      return "当前系统架构暂不支持内置本地高精度离线识别，可改用其他可用识别方式或自定义接口。";
     case "denied":
       return "没有写入本地模型目录的权限，请检查系统权限设置后重试。";
     case "busy":

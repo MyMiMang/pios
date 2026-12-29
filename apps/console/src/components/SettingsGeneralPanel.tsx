@@ -1,6 +1,7 @@
 import type { ChatRoutesView, ModelRef, ProxyProfile, ToolPolicy, ToolSwitches } from "@pios/contracts";
 import type { ConsoleSettings, ThemePref } from "../api/types.ts";
 import type { JumpTarget } from "../api/permissions-format.ts";
+import type { ConsolePlatform } from "../api/platform.ts";
 import type { PermissionsActions } from "../state/usePermissionsActions.ts";
 import type { Phase3Actions } from "../state/usePhase3Actions.ts";
 import type { PiSettingsActions } from "../state/usePiSettingsActions.ts";
@@ -29,6 +30,7 @@ interface SettingsGeneralPanelProps {
   readonly onNavigateTools: (target: JumpTarget) => void;
   readonly onOpenExtChannels?: (() => void) | undefined;
   readonly onOpenModelRoutes?: (() => void) | undefined;
+  readonly platform?: ConsolePlatform | undefined;
 }
 
 export function SettingsGeneralPanel({
@@ -50,6 +52,7 @@ export function SettingsGeneralPanel({
   onNavigateTools,
   onOpenExtChannels,
   onOpenModelRoutes,
+  platform,
 }: SettingsGeneralPanelProps) {
   const toolSwitchDisabled = (!isDemo && !toolPolicy) || policySavingKey !== null;
 
@@ -161,6 +164,7 @@ export function SettingsGeneralPanel({
         allowedModels={allowedModels}
         frontModel={frontModel}
         onOpenModelRoutes={onOpenModelRoutes}
+        platform={platform}
       />
     </>
   );

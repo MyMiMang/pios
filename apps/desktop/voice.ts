@@ -14,6 +14,8 @@ import { endpoint, resourceRequest, RuntimeError, type Runtime } from "../../pac
 
 import { modelId, name } from "../../packages/runtime/src/guard.ts";
 import { diagnoseVoiceControlModel } from "./voice-mode-runner.ts";
+import { sayProcess, sayTimeoutMs, spawnWinSapi, type SayProcess } from "./voice-win32-tts.ts";
+export { sayTimeoutMs as macosSayTimeoutMs, type SayProcess };
 
 const VOICE_NAME_RE = /^[A-Za-z0-9 _()-]{1,48}$/;
 const CONTROL_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
@@ -49,11 +51,11 @@ type StoredVoiceConfig = {
   controlModel: ModelRef | null;
 };
 
-function defaultConfig(): StoredVoiceConfig {
+function defaultConfig(platform: NodeJS.Platform): StoredVoiceConfig {
   return {
     enabled: false,
-    ttsMode: process.platform === "darwin" ? "macos_say" : "off",
-    ttsVoice: "Tingting",
+    ttsMode: platform === "win32" ? "win_sapi" : platform === "darwin" ? "macos_say" : "off",
+    ttsVoice: platform === "win32" ? "Huihui" : "Tingting",
     sttMode: "off",
     localAsrModel: "sensevoice-small",
     localLocale: "zh-CN",
@@ -107,10 +109,6 @@ export function pickMacosVoice(requested: string, voices: readonly MacosVoice[])
   return null;
 }
 
-export function macosSayTimeoutMs(textLength: number): number {
-  return Math.min(180_000, Math.max(30_000, textLength * 400));
-}
-
 async function readBounded(res: IncomingMessage, maxBytes: number): Promise<Buffer> {
   const chunks: Buffer[] = [];
   let total = 0;
@@ -148,18 +146,11 @@ function validateModelName(value: unknown): string {
   return clean;
 }
 
-export type SayProcess = Readonly<{
-  readonly exitCode: number | null;
-  readonly signalCode: NodeJS.Signals | null;
-  kill(signal?: NodeJS.Signals | number): boolean;
-  onError(listener: (err: Error) => void): void;
-  onClose(listener: (code: number | null, signal: NodeJS.Signals | null) => void): void;
-}>;
-
 export type VoiceMacosDeps = Readonly<{
   platform?: NodeJS.Platform;
   loadVoices?: () => Promise<readonly MacosVoice[]>;
   spawnSay?: (args: readonly string[]) => SayProcess;
+  spawnWinSapi?: (text: string, voice: string) => SayProcess;
 }>;
 
 type VoiceServiceOptions = VoiceMacosDeps & Readonly<{
@@ -225,19 +216,19 @@ export function createVoiceService(writer: Writer, runtime: Runtime, deps: Voice
 
   function loadConfig(): StoredVoiceConfig {
     const path = configPath();
-    if (!existsSync(path)) return defaultConfig();
+    const base = defaultConfig(platform);
+    if (!existsSync(path)) return base;
     verifyChain(path);
     const st = lstatSync(path);
     if (st.isSymbolicLink() || !st.isFile() || st.size > 65_536) {
       throw new CompanyError("integrity_error", "Invalid voice config");
     }
     const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return defaultConfig();
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return base;
     const raw = parsed as Partial<StoredVoiceConfig>;
-    const base = defaultConfig();
     return {
       enabled: typeof raw.enabled === "boolean" ? raw.enabled : base.enabled,
-      ttsMode: raw.ttsMode === "off" || raw.ttsMode === "macos_say" || raw.ttsMode === "openai_compat" ? raw.ttsMode : base.ttsMode,
+      ttsMode: raw.ttsMode === "off" || raw.ttsMode === "macos_say" || raw.ttsMode === "win_sapi" || raw.ttsMode === "openai_compat" ? raw.ttsMode : base.ttsMode,
       ttsVoice: typeof raw.ttsVoice === "string" && VOICE_NAME_RE.test(raw.ttsVoice) ? raw.ttsVoice : base.ttsVoice,
       sttMode: raw.sttMode === "off" || raw.sttMode === "openai_compat" || raw.sttMode === "local_streaming" || raw.sttMode === "local_onnx" ? raw.sttMode : base.sttMode,
       localAsrModel: raw.localAsrModel === "paraformer-zh" || raw.localAsrModel === "sensevoice-small" ? raw.localAsrModel : base.localAsrModel,
@@ -314,7 +305,7 @@ export function createVoiceService(writer: Writer, runtime: Runtime, deps: Voice
       next.enabled = patch.enabled;
     }
     if (patch.ttsMode !== undefined) {
-      if (patch.ttsMode !== "off" && patch.ttsMode !== "macos_say" && patch.ttsMode !== "openai_compat") {
+      if (patch.ttsMode !== "off" && patch.ttsMode !== "macos_say" && patch.ttsMode !== "win_sapi" && patch.ttsMode !== "openai_compat") {
         throw new CompanyError("bad_request", "Invalid ttsMode");
       }
       next.ttsMode = patch.ttsMode;
@@ -379,12 +370,29 @@ export function createVoiceService(writer: Writer, runtime: Runtime, deps: Voice
     const cfg = loadConfig();
     if (!cfg.enabled || cfg.ttsMode === "off") throw new CompanyError("conflict", "Voice TTS is disabled");
 
-    if (cfg.ttsMode === "macos_say" || localNotice) {
-      if (platform !== "darwin") throw new CompanyError("unsupported_platform", "macos_say requires macOS");
+    const windows = cfg.ttsMode === "win_sapi" || (localNotice && platform === "win32");
+    if (windows || cfg.ttsMode === "macos_say" || localNotice) {
+      if (windows && platform !== "win32") throw new CompanyError("unsupported_platform", "win_sapi requires Windows");
+      if (!windows && platform !== "darwin") throw new CompanyError("unsupported_platform", "macos_say requires macOS");
       if (!VOICE_NAME_RE.test(cfg.ttsVoice)) throw new CompanyError("bad_request", "Invalid ttsVoice");
       if (parentSignal?.aborted) throw new RuntimeError("cancelled", "cancelled");
       stop();
+      if (windows) {
+        await play(() => (deps.spawnWinSapi ?? spawnWinSapi)(text, localNotice ? "Huihui" : cfg.ttsVoice));
+        return Object.freeze({ mode: "win_sapi", ok: true });
+      }
       const myGen = speakGen;
+      const voices = await pendingVoices(myGen);
+      if (parentSignal?.aborted || myGen !== speakGen) throw new RuntimeError("cancelled", "cancelled");
+      const chosen = pickMacosVoice(localNotice ? "Tingting" : cfg.ttsVoice, voices);
+      const args = chosen ? ["-v", chosen, "--", text] : ["--", text];
+      const spawnSay = deps.spawnSay ?? ((argv: readonly string[]) =>
+        sayProcess(spawn("/usr/bin/say", argv, { shell: false, windowsHide: true, stdio: "ignore" })));
+      await play(() => spawnSay(args));
+      return Object.freeze({ mode: "macos_say", ok: true });
+    }
+
+    async function pendingVoices(myGen: number) {
       let counted = true;
       pendingMacosSpeaks += 1;
       const releasePending = () => {
@@ -392,9 +400,8 @@ export function createVoiceService(writer: Writer, runtime: Runtime, deps: Voice
         counted = false;
         pendingMacosSpeaks -= 1;
       };
-      let voices: readonly MacosVoice[];
       try {
-        voices = await new Promise<readonly MacosVoice[]>((resolve, reject) => {
+        return await new Promise<readonly MacosVoice[]>((resolve, reject) => {
           let done = false;
           const cancel = () => {
             if (done) return;
@@ -427,31 +434,19 @@ export function createVoiceService(writer: Writer, runtime: Runtime, deps: Voice
             },
           );
         });
-        if (parentSignal?.aborted || myGen !== speakGen) {
-          throw new RuntimeError("cancelled", "cancelled");
-        }
       } finally {
         releasePending();
       }
-      const chosen = pickMacosVoice(localNotice ? "Tingting" : cfg.ttsVoice, voices);
-      const args = chosen ? ["-v", chosen, "--", text] : ["--", text];
-      const timeoutMs = macosSayTimeoutMs(text.length);
-      const spawnSay: (argv: readonly string[]) => SayProcess = deps.spawnSay ?? (argv => {
-        const proc = spawn("/usr/bin/say", argv, { shell: false, windowsHide: true, stdio: "ignore" });
-        return {
-          get exitCode() { return proc.exitCode; },
-          get signalCode() { return proc.signalCode; },
-          kill: sig => proc.kill(sig),
-          onError: fn => { proc.once("error", fn); },
-          onClose: fn => { proc.once("close", fn); },
-        };
-      });
-      await new Promise<void>((resolve, reject) => {
+    }
+
+    function play(start: () => SayProcess) {
+      const timeoutMs = sayTimeoutMs(text.length);
+      return new Promise<void>((resolve, reject) => {
         let settled = false;
         let stoppedByUser = false;
         let timedOut = false;
         let killTimer: ReturnType<typeof setTimeout> | null = null;
-        const child = spawnSay(args);
+        const child = start();
         const terminate = () => {
           try { if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM"); } catch { /* ignore */ }
           if (!killTimer) {
@@ -485,7 +480,6 @@ export function createVoiceService(writer: Writer, runtime: Runtime, deps: Voice
           else finish();
         });
       });
-      return Object.freeze({ mode: "macos_say", ok: true });
     }
 
     const reqStop = parentSignal

@@ -1,6 +1,7 @@
 import type {
   RunId, SegmentId, VoiceConfigView, VoiceModePhase, VoiceModeReason, VoiceModeSend,
 } from "@pios/contracts";
+import { detectConsolePlatform, type ConsolePlatform } from "./platform.ts";
 
 export type VoiceControlPhase =
   | "idle"
@@ -47,6 +48,7 @@ export const VOICE_CANCEL_COMMANDS: ReadonlySet<string> = new Set([
 export function resolveVoiceReadiness(
   voiceConfig: VoiceConfigView | null | undefined,
   loading = false,
+  platform?: ConsolePlatform,
 ): VoiceReadinessInfo {
   if (loading || !voiceConfig) {
     return { state: "loading", title: "正在读取语音设置", detail: "请稍等片刻再开始语音操控。", actionLabel: null };
@@ -72,6 +74,15 @@ export function resolveVoiceReadiness(
     return { state: "ready", title: "本地高精度语音已就绪", detail: "单句发送与连续操控均可使用，全程在本机离线识别，录音绝不上传云端。", actionLabel: null };
   }
   if (voiceConfig.sttMode === "local_streaming") {
+    const effectivePlatform = platform ?? (typeof window !== "undefined" ? detectConsolePlatform() : "macos");
+    if (effectivePlatform === "windows") {
+      return {
+        state: "stt_off",
+        title: "当前系统不支持 macOS 系统离线识别",
+        detail: "Windows 请改用「本地高精度（推荐）」离线模型或自定义语音接口。",
+        actionLabel: "去设置语音",
+      };
+    }
     return { state: "ready", title: "本地流式语音已就绪", detail: "单句发送与连续操控均可使用，仅使用 macOS 本机离线识别，音频不上传云端。", actionLabel: null };
   }
   if (voiceConfig.sttMode !== "openai_compat" || !/^https?:\/\//i.test(voiceConfig.endpoint.trim())) {
@@ -91,7 +102,7 @@ export function isVoiceCancelCommand(text: string): boolean {
   return normalized.length > 0 && VOICE_CANCEL_COMMANDS.has(normalized);
 }
 
-export function formatMicError(err: unknown): VoiceMicErrorInfo {
+export function formatMicError(err: unknown, platform?: ConsolePlatform): VoiceMicErrorInfo {
   const name = typeof err === "object" && err !== null && "name" in err && typeof err.name === "string" ? err.name : "";
   const message = typeof err === "string"
     ? err
@@ -102,7 +113,11 @@ export function formatMicError(err: unknown): VoiceMicErrorInfo {
     name === "NotAllowedError" || name === "PermissionDeniedError" || name === "SecurityError"
     || combined.includes("permission") || combined.includes("denied") || combined.includes("notallowed")
   ) {
-    return { kind: "denied", title: "没有麦克风权限", detail: "请在系统设置 › 隐私与安全性 › 麦克风允许 PiOS" };
+    const effectivePlatform = platform ?? (typeof window !== "undefined" ? detectConsolePlatform() : "macos");
+    const detail = effectivePlatform === "windows"
+      ? "请在 Windows「设置 › 隐私和安全性 › 麦克风」允许桌面应用与 PiOS 使用麦克风"
+      : "请在系统设置 › 隐私与安全性 › 麦克风允许 PiOS";
+    return { kind: "denied", title: "没有麦克风权限", detail };
   }
   if (
     name === "NotFoundError" || name === "DevicesNotFoundError" || name === "OverconstrainedError"

@@ -18,6 +18,7 @@ import {
   isHardBlockedSensitiveText, isSensitiveUrl, MAC_APP_ALIASES, resolveMacAppAlias,
 } from "./host-risk-policy.ts";
 
+import { resolveHostAppAlias } from "./host-app-aliases.ts";
 export { MAC_APP_ALIASES, resolveMacAppAlias };
 
 const DEFAULT_YIELD_THRESHOLD_MS = 350;
@@ -38,7 +39,7 @@ export type NativeMacHostBackendOptions = Readonly<{
 }>;
 
 export interface NativeMacHostBackend extends HostExecutionBackend {
-  readonly kind: "native_macos";
+  readonly kind: "native_macos" | "native_windows";
   displays(signal: AbortSignal): Promise<readonly HostNativeDisplay[]>;
   acquireLease(ownerId: string, ttlMs: number, signal: AbortSignal): Promise<HostNativeLease>;
   releaseLease(leaseId: string, signal: AbortSignal): Promise<void>;
@@ -133,12 +134,12 @@ function mapNativeError(error: unknown, lease?: HostInputLeaseGrant): never {
   throw new HostGuardrailError("witness_unavailable");
 }
 
-function validateSafeAppTarget(raw: string): string {
+function validateSafeAppTarget(raw: string, platform: HostPlatform): string {
   const trimmed = raw.normalize("NFKC").trim();
   if (!trimmed || trimmed.length > 255 || /[|/\\:\r\n\0]/.test(trimmed)) {
     throw new ToolError("bad_request", "invalid_action");
   }
-  const resolved = resolveMacAppAlias(trimmed);
+  const resolved = resolveHostAppAlias(trimmed, platform);
   if (!resolved || resolved.length > 255 || /[|/\\:\r\n\0]/.test(resolved)) {
     throw new ToolError("bad_request", "invalid_action");
   }
@@ -162,7 +163,7 @@ function validateCaptureMetadata(result: HostNativeCaptureResult, expectedGenera
   }
 }
 
-/** Route-C macOS native visual + input backend backed by the Per-Boot HMAC `/v1/host-native` bridge. */
+/** Route-C macOS/Windows native visual + input backend backed by the Per-Boot HMAC `/v1/host-native` bridge. */
 export function createNativeMacHostBackend(options: NativeMacHostBackendOptions): NativeMacHostBackend {
   const {
     client,
@@ -174,6 +175,8 @@ export function createNativeMacHostBackend(options: NativeMacHostBackendOptions)
     scrollPixelsPerStep = DEFAULT_SCROLL_PIXELS_PER_STEP,
   } = options;
 
+  const windows = platform === "win32", supported = windows || platform === "darwin";
+  const id = windows ? "native-windows" : "native-macos";
   let inspected: Readonly<{ capture: HostNativeCaptureResult; sampledAt: number; layout: string }> | undefined;
   let cachedDisplays: readonly HostNativeDisplay[] = [];
   let cachedCapture: HostNativeCaptureResult | null = null;
@@ -181,7 +184,7 @@ export function createNativeMacHostBackend(options: NativeMacHostBackendOptions)
   let shotIndex = 0;
 
   function ensureAvailable() {
-    if (platform !== "darwin") throw new HostGuardrailError("unsupported_platform");
+    if (!supported) throw new HostGuardrailError("unsupported_platform");
     if (!client.bound() || client.signal.aborted) throw new HostGuardrailError("witness_unavailable");
   }
 
@@ -362,7 +365,7 @@ export function createNativeMacHostBackend(options: NativeMacHostBackendOptions)
     let action = params.action;
     if (action.kind === "open_url") action = validateSafeUrl(action);
     if (action.kind === "open_app" || action.kind === "activate_app") {
-      action = Object.freeze({ kind: action.kind, appNameOrBundleId: validateSafeAppTarget(action.appNameOrBundleId) });
+      action = Object.freeze({ kind: action.kind, appNameOrBundleId: validateSafeAppTarget(action.appNameOrBundleId, platform) });
     }
     try {
       return await client.action({ ...params, action }, signal);
@@ -405,7 +408,7 @@ export function createNativeMacHostBackend(options: NativeMacHostBackendOptions)
   const openApp: NativeMacHostBackend["openApp"] = async (name, opts, signal) => {
     ensureAvailable();
     return openTarget({ kind: opts.activateOnly ? "activate_app" : "open_app",
-      appNameOrBundleId: validateSafeAppTarget(name) }, opts, signal);
+      appNameOrBundleId: validateSafeAppTarget(name, platform) }, opts, signal);
   };
   const openUrl: NativeMacHostBackend["openUrl"] = async (url, opts, signal) => {
     ensureAvailable();
@@ -421,7 +424,7 @@ export function createNativeMacHostBackend(options: NativeMacHostBackendOptions)
         action,
       }, signal);
     }
-    const ownerId = opts.ownerId ?? "native-macos";
+    const ownerId = opts.ownerId ?? id;
     const ttlMs = opts.ttlMs ?? defaultLeaseTtlMs;
     return runUnderLease(ownerId, opts.lease, async grant => {
       let nativeLease: HostNativeLease | undefined;
@@ -445,11 +448,11 @@ export function createNativeMacHostBackend(options: NativeMacHostBackendOptions)
   }
 
   const backend: NativeMacHostBackend = Object.freeze({
-    id: "native-macos",
-    kind: "native_macos" as const,
+    id,
+    kind: windows ? "native_windows" as const : "native_macos" as const,
     version: "1.0.0",
-    supportedPlatforms: Object.freeze(["darwin"] as const),
-    available: () => platform === "darwin" && client.bound() && !client.signal.aborted,
+    supportedPlatforms: Object.freeze(["darwin", "win32"] as const),
+    available: () => supported && client.bound() && !client.signal.aborted,
     async refresh(signal: AbortSignal, recheck: boolean) {
       ensureAvailable();
       const previous = recheck ? inspected : undefined;
@@ -488,7 +491,7 @@ export function createNativeMacHostBackend(options: NativeMacHostBackendOptions)
     },
     async screen(expectedGeneration: string, signal: AbortSignal, lease?: HostInputLeaseGrant): Promise<Screen> {
       ensureAvailable();
-      return runUnderLease("native-macos", lease, async () => {
+      return runUnderLease(id, lease, async () => {
         await checkIdle(signal);
         const result = await capture({ maxEdge: defaultMaxEdge, quality: defaultQuality }, signal, expectedGeneration);
         const elements = Object.freeze(result.ax.map(el => Object.freeze({
@@ -525,7 +528,7 @@ export function createNativeMacHostBackend(options: NativeMacHostBackendOptions)
       if (action.kind === "clipboard") throw new HostGuardrailError("disallowed_tool");
       const nativeAction = toNativeAction(action);
       const wireGeneration = resolveWireGeneration(nativeAction, expectedGeneration);
-      return runUnderLease("native-macos", lease, async grant => {
+      return runUnderLease(id, lease, async grant => {
         await checkIdle(signal);
         // The native action checks the live Quartz generation (or the bound image frame) and safety again.
         let nativeLease: HostNativeLease | undefined;
@@ -556,7 +559,7 @@ export function createNativeMacHostBackend(options: NativeMacHostBackendOptions)
     setOverlay,
     emergencyStopState,
     openApp, openUrl,
-    resolveApp: resolveMacAppAlias,
+    resolveApp: (name: string) => resolveHostAppAlias(name, platform),
     toNativeAction,
     resolveWireGeneration,
     lastCapture: () => cachedCapture,
@@ -564,3 +567,6 @@ export function createNativeMacHostBackend(options: NativeMacHostBackendOptions)
 
   return backend;
 }
+
+export type NativeHostBackend = NativeMacHostBackend;
+export const createNativeHostBackend = createNativeMacHostBackend;

@@ -7,6 +7,14 @@ fn parse(value: Value) -> Action {
 }
 
 #[test]
+fn window_pin_retains_high_bits() {
+    let id = u64::from(u32::MAX) + 123;
+    let action = parse(json!({"kind":"click", "x":20, "y":10, "expectedWindowId":id}));
+    assert_eq!(action.expected_window_id, Some(id));
+    assert_eq!(serde_json::to_value(action).unwrap()["expectedWindowId"], id);
+}
+
+#[test]
 fn retina_mapping_uses_actual_frame_and_negative_global_origin() {
     for _scale in [2, 3] {
         let bounds = Bounds { x: -1920.0, y: -80.0, width: 1920.0, height: 1080.0 };
@@ -41,8 +49,8 @@ fn selected_text_and_hotkeys_are_separate() {
         (vec!["cmd", "s"], Ok(()), Ok(())),
     ] {
         let a = parse(json!({"kind":"hotkey","keys":keys}));
-        assert_eq!(policy::hotkey_policy_with_context(&a.keys, false, "Safari", "Search"), direct);
-        assert_eq!(policy::hotkey_policy_with_context(&a.keys, true, "Safari", "Search"), approved);
+        assert_eq!(policy::hotkey_policy_for_platform(&a.keys, false, "Safari", "Search", false), direct);
+        assert_eq!(policy::hotkey_policy_for_platform(&a.keys, true, "Safari", "Search", false), approved);
     }
 }
 
@@ -162,6 +170,7 @@ fn human_input_while_waiting_for_approval_is_not_a_takeover() {
     assert!(state.stop.is_none());
 }
 
+#[cfg(target_os = "macos")]
 #[test]
 fn tap_event_decisions_use_the_production_native_classifier() {
     extern "C" { fn pios_host_input_fixture() -> bool; }
@@ -177,8 +186,9 @@ fn only_included_owners_are_screen_capture_exceptions() {
     assert_eq!(policy::window_exception(false, false, Some(42), true), Ok(false));
 }
 
+#[cfg(target_os = "macos")]
 #[test]
-fn macos_display_and_offscreen_production_jpeg() {
+fn macos_display_geometry() {
     let monitors = displays().unwrap();
     assert!(monitors.iter().any(|d| d.is_primary));
     for d in &monitors {
@@ -186,6 +196,10 @@ fn macos_display_and_offscreen_production_jpeg() {
             d.pixel_width, d.pixel_height, f64::from(d.pixel_width) / d.logical_bounds.width);
     }
     assert!(monitors.iter().all(|d| d.pixel_width > 0 && d.pixel_height > 0));
+}
+
+#[test]
+fn offscreen_production_jpeg() {
     let jpeg = native(3, &Value::Null, 0).unwrap();
     assert_eq!(jpeg["ok"], true);
     assert_eq!(jpeg["width"], 1280);
@@ -194,6 +208,7 @@ fn macos_display_and_offscreen_production_jpeg() {
     assert!(jpeg["imageBase64"].as_str().unwrap().starts_with("/9j/"));
 }
 
+#[cfg(target_os = "macos")]
 #[test]
 fn missing_recording_permission_denies_capture_before_pixels() {
     let granted = crate::macos_perms::probe_permissions().screen_recording;
@@ -228,10 +243,47 @@ fn capture_reply_includes_same_generation_foreground_metadata() {
 #[test]
 fn desktop_shortcuts_pass_without_submit_approval() {
     for base in ["s", "x", "m", "h", "tab", "b", "i", "u", "1", "2", "3", "4", "5", "6", "7", "8", "9"] {
-        assert_eq!(policy::hotkey_policy_with_context(&["cmd".into(), base.into()], false, "Finder", ""), Ok(()));
+        assert_eq!(policy::hotkey_policy_for_platform(&["cmd".into(), base.into()], false, "Finder", "", false), Ok(()));
     }
     for base in ["n", "t"] {
         let keys = ["cmd".into(), "shift".into(), base.into()];
-        assert_eq!(policy::hotkey_policy_with_context(&keys, false, "Finder", ""), Ok(()));
+        assert_eq!(policy::hotkey_policy_for_platform(&keys, false, "Finder", "", false), Ok(()));
+    }
+}
+
+#[test]
+fn windows_risk_parity() {
+    let check = |keys: &str, approved, app| policy::hotkey_policy_for_platform(
+        &keys.split('+').map(String::from).collect::<Vec<_>>(), approved, app, "Search", true);
+    for k in ["cmd+l", "alt+f4", "ctrl+opt+delete", "ctrl+shift+esc", "cmd+q"] {
+        assert_eq!(check(k, true, "chrome.exe"), Err("blocked_hotkey"));
+    }
+    for k in ["ctrl+c", "ctrl+shift+n", "opt+tab", "return"] {
+        assert!(check(k, false, "chrome.exe").is_ok());
+        assert!(check(k, false, "powershell.exe").is_err());
+    }
+    for k in ["ctrl+delete", "shift+delete", "return", "ctrl+return"] {
+        assert!(check(k, false, "WECHAT.exe").is_err());
+        assert!(check(k, true, "WECHAT.exe").is_ok());
+    }
+    assert!(policy::multiline_allowed("Edit", true, "NOTEPAD.EXE", false));
+    assert!(!policy::multiline_allowed("Document", true, "cmd.exe", false));
+    assert!(crate::host_witness::is_sensitive("UAC", ""));
+    assert!(!crate::host_witness::is_sensitive("quack", "https://example.org/guacamole"));
+}
+
+#[test]
+fn virtual_screen_axis_preserves_endpoints_and_negative_origins() {
+    use policy::axis;
+    assert_eq!(axis(0, 0, 1), Ok(0));
+    for (origin, size) in [(0, 1920), (-2560, 4480), (-1080, 2160), (-1, 2)] {
+        assert_eq!(axis(origin, origin, size), Ok(0));
+        assert_eq!(axis(origin + size - 1, origin, size), Ok(65535));
+        assert!(axis(origin - 1, origin, size).is_err());
+        assert!(axis(origin + size, origin, size).is_err());
+        for i in 0..size {
+            let unit = axis(origin + i, origin, size).unwrap();
+            assert_eq!((unit * (size - 1) + 32767) / 65535, i);
+        }
     }
 }

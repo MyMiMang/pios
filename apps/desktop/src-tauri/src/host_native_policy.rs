@@ -49,7 +49,7 @@ pub(crate) struct Action {
     pub text: Option<String>,
     pub url: Option<String>,
     pub expected_app_bundle_id: Option<String>,
-    pub expected_window_id: Option<u32>,
+    pub expected_window_id: Option<u64>,
 }
 
 pub(crate) fn token(value: &str) -> bool {
@@ -150,7 +150,7 @@ impl Action {
 }
 
 fn modifier(name: &str) -> Option<u8> {
-    match name { "cmd" => Some(1), "ctrl" => Some(2), "opt" => Some(4), "shift" => Some(8), _ => None }
+    match name { "cmd" => Some(1), "ctrl" => Some(2), "opt" | "alt" => Some(4), "shift" => Some(8), _ => None }
 }
 
 fn valid_keys(keys: &[String]) -> bool {
@@ -166,12 +166,21 @@ fn valid_keys(keys: &[String]) -> bool {
     })
 }
 
-fn submit_context(app: &str, title: &str) -> bool {
-    if matches!(app.trim().to_ascii_lowercase().as_str(),
+pub(crate) fn terminal(app: &str) -> bool {
+    matches!(app.trim().to_ascii_lowercase().as_str(),
         "com.apple.terminal" | "com.googlecode.iterm2" | "dev.warp.warp-stable" | "org.alacritty"
         | "net.kovidgoyal.kitty" | "com.mitchellh.ghostty" | "com.github.wez.wezterm" | "co.zeit.hyper"
         | "com.apple.scripteditor2" | "com.apple.automator" | "terminal" | "终端" | "終端機" | "iterm" | "iterm2"
         | "warp" | "alacritty" | "kitty" | "ghostty" | "wezterm" | "hyper" | "script editor" | "脚本编辑器" | "automator" | "自动操作"
+        | "cmd" | "cmd.exe" | "powershell" | "powershell.exe" | "pwsh" | "pwsh.exe" | "wt" | "wt.exe"
+        | "windowsterminal" | "windowsterminal.exe" | "windows terminal" | "conhost.exe" | "wscript.exe" | "cscript.exe"
+        | "命令提示符" | "命令行")
+}
+
+fn submit_context(app: &str, title: &str) -> bool {
+    if terminal(app) || matches!(app.trim().to_ascii_lowercase().as_str(),
+        "wechat.exe" | "weixin.exe" | "qq.exe" | "feishu.exe" | "lark.exe" | "dingtalk.exe" | "wxwork.exe"
+        | "outlook.exe" | "olk.exe" | "thunderbird.exe" | "slack.exe" | "telegram.exe" | "discord.exe" | "whatsapp.exe"
         | "com.tencent.xinwechat" | "微信" | "wechat" | "com.electron.lark" | "飞书" | "lark" | "feishu"
         | "com.alibaba.dingtalkmac" | "钉钉" | "dingtalk" | "com.tencent.weworkmac" | "企业微信" | "wecom"
         | "com.tencent.qq" | "qq" | "com.apple.mail" | "邮件" | "mail" | "com.apple.mobilesms" | "信息" | "messages"
@@ -186,27 +195,56 @@ fn submit_context(app: &str, title: &str) -> bool {
 }
 
 pub(crate) fn hotkey_policy_with_context(keys: &[String], approved: bool, frontmost_app: &str, frontmost_title: &str) -> Result<(), &'static str> {
+    hotkey_policy_for_platform(keys, approved, frontmost_app, frontmost_title, cfg!(target_os = "windows"))
+}
+
+pub(crate) fn hotkey_policy_for_platform(keys: &[String], approved: bool, app: &str, title: &str, windows: bool) -> Result<(), &'static str> {
+    if !valid_keys(keys) { return Err("invalid_hotkey"); }
     let (base, modifiers) = keys.split_last().ok_or("invalid_hotkey")?;
     let mask = modifiers.iter().filter_map(|key| modifier(key)).fold(0, |a, b| a | b);
     let base = match base.as_str() { "enter" => "return", "backspace" => "delete", "esc" => "escape", key => key };
-    match (mask, base) {
-        (1 | 3 | 9, "q") | (5, "escape" | "power") | (9, "delete") => Err("blocked_hotkey"),
-        (0, "return") if !submit_context(frontmost_app, frontmost_title) => Ok(()),
-        (_, "return") | (1, "delete") if !approved => Err("approval_required_submit"),
-        (_, "return") | (1, "delete") => Ok(()),
-        (1, "c" | "v" | "a" | "z" | "t" | "w" | "l" | "r" | "f" | "n"
-          | "s" | "x" | "m" | "h" | "tab" | "b" | "i" | "u" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9") | (9, "z" | "t" | "n") | (8, "tab")
-        | (0, "tab" | "space" | "delete" | "pageup" | "pagedown" | "home" | "end" | "up" | "down" | "left" | "right" | "escape") => Ok(()),
-        _ if approved => Ok(()),
-        _ => Err("approval_required_hotkey"),
+    if matches!((mask, base), (1 | 3 | 9, "q") | (5, "escape" | "power") | (9, "delete") | (4, "f4")
+        | (6, "delete" | "forwarddelete") | (10, "escape")) || (windows && mask == 1 && base == "l") {
+        return Err("blocked_hotkey");
     }
+    if approved { return Ok(()); }
+    if base == "return" {
+        return if mask == 0 && !submit_context(app, title) { Ok(()) } else { Err("approval_required_submit") };
+    }
+    if base == "delete" && (mask == 1 || (windows && matches!(mask, 2 | 8))) { return Err("approval_required_submit"); }
+    if terminal(app) { return Err("approval_required_hotkey"); }
+    let primary = if windows { 2 } else { 1 };
+    let common = matches!(base, "c" | "v" | "a" | "z" | "t" | "w" | "l" | "r" | "f" | "n" | "s" | "x" | "b" | "i" | "u"
+        | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9");
+    if (mask == primary && (common || (!windows && matches!(base, "m" | "h" | "tab"))))
+        || (mask == primary | 8 && matches!(base, "z" | "t" | "n"))
+        || (base == "tab" && (mask == 8 || (windows && mask == 4)))
+        || (mask == 0 && matches!(base, "tab" | "space" | "delete" | "pageup" | "pagedown" | "home" | "end" | "up" | "down" | "left" | "right" | "escape")) {
+        return Ok(());
+    }
+    Err("approval_required_hotkey")
 }
 
 pub(crate) fn multiline_allowed(role: &str, settable: bool, bundle: &str, approved: bool) -> bool {
-    role == "AXTextArea" && settable && (approved || matches!(bundle, "com.apple.TextEdit" | "com.apple.Notes" | "com.apple.iWork.Pages"))
+    if !settable { return false; }
+    match role {
+        "AXTextArea" => approved || matches!(bundle, "com.apple.TextEdit" | "com.apple.Notes" | "com.apple.iWork.Pages"),
+        "Edit" | "Document" => approved || matches!(bundle.to_ascii_lowercase().as_str(), "notepad.exe" | "wordpad.exe" | "winword.exe" | "obsidian.exe"),
+        _ => false,
+    }
 }
 
+#[cfg(any(target_os = "macos", test))]
 pub(crate) fn window_exception(sensitive: bool, overlay: bool, owner: Option<u32>, included: bool) -> Result<bool, &'static str> {
     if sensitive && owner.is_none() { return Err("sensitive_window_unowned"); }
     Ok((sensitive || overlay) && included && owner.is_some())
+}
+
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn axis(value: i32, origin: i32, size: i32) -> Result<i32, &'static str> {
+    if size <= 1 { return Ok(0); }
+    let offset = i64::from(value) - i64::from(origin);
+    let denom = i64::from(size - 1);
+    if !(0..=denom).contains(&offset) { return Err("display_unavailable"); }
+    Ok(((offset * 65535 + denom / 2) / denom).clamp(0, 65535) as i32)
 }

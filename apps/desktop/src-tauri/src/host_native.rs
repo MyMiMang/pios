@@ -1,12 +1,12 @@
 use crate::{
     host_native_policy::{self as policy, Action, Bounds, Kind, Space},
     host_overlay::{Overlay, Phase},
-    host_witness::{is_sensitive, GuardrailBlockReason as Reason, HostWitnessSnapshot},
+    host_witness::{GuardrailBlockReason as Reason, HostWitnessSnapshot},
 };
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::{collections::{HashMap, HashSet}, ffi::{c_char, c_void, CStr}, sync::{Mutex, OnceLock}, time::{Duration, Instant}};
+use std::{collections::{HashMap, HashSet}, sync::{Mutex, OnceLock}, time::{Duration, Instant}};
 
 #[cfg(test)]
 #[path = "host_native_tests.rs"]
@@ -15,14 +15,6 @@ mod tests;
 const MAX_TTL: u64 = 60_000;
 const MAX_APPROVALS: usize = 65_536;
 type Result<T> = std::result::Result<T, &'static str>;
-
-extern "C" {
-    fn pios_host_call(command: i32, json: *const u8, len: usize, budget: u64) -> *mut c_char;
-    fn pios_host_idle() -> i64;
-    fn pios_host_tap_publish(ticket: u64);
-    fn pios_host_tap(ticket: u64, seed_idle: i64, wait_ms: u64) -> bool;
-    fn free(ptr: *mut c_void);
-}
 
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", rename_all_fields = "camelCase", deny_unknown_fields)]
@@ -82,11 +74,11 @@ fn state_with_tap<T>(f: impl FnOnce(&mut State) -> Result<T>) -> Result<(T, u64)
         let result = f(state);
         let changed = state.reconcile_tap();
         // Only an atomic publication under STATE. Never call AppKit or wait for main here.
-        if changed { unsafe { pios_host_tap_publish(state.tap_ticket); } }
+        if changed { platform::tap_publish(state.tap_ticket); }
         (result, state.tap_ticket, changed)
     };
     // Disable is immediate for idle/event checks; main-thread resource teardown is asynchronous.
-    if changed && ticket & 1 == 0 { unsafe { pios_host_tap(ticket, -1, 0); } }
+    if changed && ticket & 1 == 0 { platform::tap(ticket, -1, 0); }
     result.map(|value| (value, ticket))
 }
 
@@ -96,8 +88,8 @@ fn with_state<T>(f: impl FnOnce(&mut State) -> Result<T>) -> Result<T> {
 
 fn require_tap(ticket: u64, end: Instant) -> Result<()> {
     let wait_ms = end.saturating_duration_since(Instant::now()).as_millis().min(300) as u64;
-    let seed = crate::macos_witness::sample_idle().and_then(|idle| i64::try_from(idle).ok()).unwrap_or(-1);
-    if ticket & 1 != 0 && unsafe { pios_host_tap(ticket, seed, wait_ms) } { return Ok(()); }
+    let seed = platform::sample_idle().and_then(|idle| i64::try_from(idle).ok()).unwrap_or(-1);
+    if ticket & 1 != 0 && platform::tap(ticket, seed, wait_ms) { return Ok(()); }
     let _ = with_state(|state| {
         if state.tap_ticket == ticket && ticket & 1 != 0 { state.interrupt(Stop::Monitor); }
         Ok(())
@@ -178,7 +170,8 @@ fn random_id() -> Result<String> {
     Ok(hex::encode(bytes))
 }
 
-pub(crate) fn idle() -> Option<u64> { u64::try_from(unsafe { pios_host_idle() }).ok() }
+pub(crate) use platform::idle;
+use platform::call as native;
 pub(crate) fn expire() { let _ = with_state(|state| { state.expire(Instant::now()); Ok(()) }); }
 pub(crate) fn reset_bridge() {
     let _ = with_state(|state| {
@@ -198,14 +191,12 @@ pub(crate) fn reset_human_takeover() -> Result<()> {
     with_state(|state| state.reset_human_takeover(Instant::now()))
 }
 
-#[no_mangle]
-extern "C" fn pios_host_stop(source: i32) {
+pub(crate) fn stop_from_native(source: i32) {
     let stop = match source { 0 => Stop::Human, 1 => Stop::Escape, 2 => Stop::Overlay, _ => Stop::Monitor };
     interrupt(stop, None);
 }
 
-#[no_mangle]
-extern "C" fn pios_host_tap_stop(source: i32, ticket: u64) {
+pub(crate) fn tap_stop_from_native(source: i32, ticket: u64) {
     let stop = match source { 0 => Stop::Human, 1 => Stop::Escape, _ => Stop::Monitor };
     interrupt(stop, Some(ticket));
 }
@@ -219,8 +210,7 @@ fn interrupt(stop: Stop, tap_ticket: Option<u64>) {
     }
 }
 
-#[no_mangle]
-extern "C" fn pios_host_action_check(operation: u64) -> i32 {
+pub(crate) fn action_check(operation: u64) -> i32 {
     with_state(|state| {
         let now = Instant::now();
         state.expire(now);
@@ -233,43 +223,13 @@ extern "C" fn pios_host_action_check(operation: u64) -> i32 {
     }).unwrap_or(1)
 }
 
-unsafe fn string<'a>(ptr: *const c_char) -> Option<&'a str> {
-    if ptr.is_null() { None } else { unsafe { CStr::from_ptr(ptr).to_str().ok() } }
-}
-
-#[no_mangle]
-extern "C" fn pios_host_sensitive(app: *const c_char, title: *const c_char) -> bool {
-    match unsafe { (string(app), string(title)) } { (Some(a), Some(t)) => is_sensitive(a, t), _ => true }
-}
-
-#[no_mangle]
-extern "C" fn pios_host_multiline_allowed(role: *const c_char, settable: bool, bundle: *const c_char, approved: bool) -> bool {
-    match unsafe { (string(role), string(bundle)) } {
-        (Some(r), Some(b)) => policy::multiline_allowed(r, settable, b, approved), _ => false,
-    }
-}
-
-#[no_mangle]
-extern "C" fn pios_host_capture_exception(sensitive: bool, overlay: bool, owner: u32, included: bool) -> i32 {
-    policy::window_exception(sensitive, overlay, (owner != 0).then_some(owner), included).map(i32::from).unwrap_or(-1)
-}
-
-fn native(command: i32, request: &Value, budget: u64) -> Result<Value> {
-    let json = serde_json::to_vec(request).map_err(|_| "bad_request")?;
-    let ptr = unsafe { pios_host_call(command, json.as_ptr(), json.len(), budget) };
-    if ptr.is_null() { return Err("native_unavailable"); }
-    let result = serde_json::from_slice(unsafe { CStr::from_ptr(ptr) }.to_bytes());
-    unsafe { free(ptr.cast()); }
-    result.map_err(|_| "native_unavailable")
-}
-
 fn displays() -> Result<Vec<Display>> {
     let reply = native(0, &Value::Null, 0)?;
     serde_json::from_value(reply["displays"].clone()).map_err(|_| "display_unavailable")
 }
 
 fn witness(capture: bool) -> Result<HostWitnessSnapshot> {
-    validate_witness(crate::macos_witness::probe_native(if capture { 0 } else { 350 }, true), capture)
+    validate_witness(platform::probe_witness(capture), capture)
 }
 
 fn validate_witness(snapshot: HostWitnessSnapshot, capture: bool) -> Result<HostWitnessSnapshot> {
@@ -298,7 +258,7 @@ fn attach_capture_metadata(reply: &mut Value, display: &Display, snap: &HostWitn
         f64::from(display.pixel_width) / display.logical_bounds.width
     } else { 1.0 };
     reply["displayId"] = json!(display.display_id);
-    reply["scale"] = json!(scale);
+    if !cfg!(target_os = "windows") || reply["scale"].is_null() { reply["scale"] = json!(scale); }
     reply["focusGeneration"] = json!(snap.focus_generation);
     reply["captureGeneration"] = json!(capture_id);
     reply["logicalBounds"] = json!(display.logical_bounds);
@@ -312,7 +272,7 @@ fn capture(display: Option<u32>, edge: Option<u32>, quality: Option<f64>, end: I
     let edge = edge.unwrap_or(1280);
     let quality = quality.unwrap_or(0.75);
     if !(320..=1920).contains(&edge) || !(0.1..=0.95).contains(&quality) { return Err("bad_request"); }
-    if !crate::macos_perms::probe_permissions().screen_recording { return Err("screen_recording_permission_missing"); }
+    platform::check_permissions(false)?;
     let snap = witness(true)?;
     let before = displays()?.into_iter().find(|d| display.map_or(d.is_primary, |id| id == d.display_id)).ok_or("display_unavailable")?;
     let budget = millis(end)?.checked_sub(850).filter(|ms| *ms > 100).ok_or("deadline_exceeded")?;
@@ -339,12 +299,13 @@ fn action(lease: &str, expected: &str, authorization: Authorization, mut action:
     if !policy::token(expected) { return Err("invalid_action"); }
     action.normalize()?;
     with_state(|state| state.lease(lease, Instant::now()).map(|_| ()))?;
-    let permissions = crate::macos_perms::probe_permissions();
-    if !permissions.accessibility { return Err("accessibility_permission_missing"); }
-    if !permissions.screen_recording { return Err("screen_recording_permission_missing"); }
+    platform::check_permissions(true)?;
     if idle().is_none() { return Err("human_input_monitor_unavailable"); }
     let snap = witness(false)?;
     let pid = snap.frontmost_pid.ok_or("witness_unavailable")?;
+    #[cfg(target_os = "windows")]
+    let window = snap.frontmost_window_id.filter(|id| *id != 0).ok_or("witness_unavailable")?;
+    #[cfg(target_os = "macos")]
     let window = snap.frontmost_window_id.and_then(|id| u32::try_from(id).ok()).ok_or("witness_unavailable")?;
     let current_displays = if action.x.is_some() { displays()? } else { Vec::new() };
     let (op, approved, ending, lease_end) = with_state(|state| {
@@ -407,7 +368,7 @@ pub(crate) fn dispatch(bytes: &[u8], end: Instant) -> Value {
             Request::EmergencyStopState { stop } => {
                 if stop == Some(false) { return Err("requires_local_resume"); }
                 if stop == Some(true) { interrupt(Stop::Requested, None); }
-                let human_idle = crate::macos_witness::sample_idle();
+                let human_idle = platform::sample_idle();
                 with_state(|state| Ok(json!({"ok":true,"emergencyStop":state.stop.is_some_and(Stop::emergency),
                     "humanTakeover":state.stop == Some(Stop::Human),"reason":state.stop.map(Stop::name),"humanIdleMs":human_idle})))
             }
@@ -441,4 +402,94 @@ pub(crate) fn dispatch(bytes: &[u8], end: Instant) -> Value {
         }
     })();
     result.unwrap_or_else(|code| json!({"ok":false,"code":code}))
+}
+
+#[cfg(target_os = "macos")]
+mod platform {
+    use super::*;
+    use std::ffi::{c_char, c_void, CStr};
+    pub(super) use crate::macos_witness::sample_idle;
+    pub fn idle() -> Option<u64> { u64::try_from(unsafe { pios_host_idle() }).ok() }
+    pub fn tap_publish(ticket: u64) { unsafe { pios_host_tap_publish(ticket); } }
+    pub fn tap(ticket: u64, seed: i64, ms: u64) -> bool { unsafe { pios_host_tap(ticket, seed, ms) } }
+    pub fn probe_witness(capture: bool) -> HostWitnessSnapshot {
+        crate::macos_witness::probe_native(if capture { 0 } else { 350 }, true)
+    }
+    pub fn check_permissions(input: bool) -> Result<()> {
+        let permissions = crate::macos_perms::probe_permissions();
+        if input && !permissions.accessibility { return Err("accessibility_permission_missing"); }
+        if !permissions.screen_recording { return Err("screen_recording_permission_missing"); }
+        Ok(())
+    }
+    extern "C" {
+        fn pios_host_call(command: i32, json: *const u8, len: usize, budget: u64) -> *mut c_char;
+        fn pios_host_idle() -> i64;
+        fn pios_host_tap_publish(ticket: u64);
+        fn pios_host_tap(ticket: u64, seed_idle: i64, wait_ms: u64) -> bool;
+        fn free(ptr: *mut c_void);
+    }
+
+    unsafe fn string<'a>(ptr: *const c_char) -> Option<&'a str> {
+        if ptr.is_null() { None } else { unsafe { CStr::from_ptr(ptr).to_str().ok() } }
+    }
+
+    #[no_mangle]
+    extern "C" fn pios_host_sensitive(app: *const c_char, title: *const c_char) -> bool {
+        match unsafe { (string(app), string(title)) } { (Some(a), Some(t)) => crate::host_witness::is_sensitive(a, t), _ => true }
+    }
+
+    #[no_mangle]
+    extern "C" fn pios_host_multiline_allowed(role: *const c_char, settable: bool, bundle: *const c_char, approved: bool) -> bool {
+        match unsafe { (string(role), string(bundle)) } {
+            (Some(r), Some(b)) => policy::multiline_allowed(r, settable, b, approved), _ => false,
+        }
+    }
+
+    #[no_mangle]
+    extern "C" fn pios_host_capture_exception(sensitive: bool, overlay: bool, owner: u32, included: bool) -> i32 {
+        policy::window_exception(sensitive, overlay, (owner != 0).then_some(owner), included).map(i32::from).unwrap_or(-1)
+    }
+
+    pub(super) fn call(command: i32, request: &Value, budget: u64) -> Result<Value> {
+        let json = serde_json::to_vec(request).map_err(|_| "bad_request")?;
+        let ptr = unsafe { pios_host_call(command, json.as_ptr(), json.len(), budget) };
+        if ptr.is_null() { return Err("native_unavailable"); }
+        let result = serde_json::from_slice(unsafe { CStr::from_ptr(ptr) }.to_bytes());
+        unsafe { free(ptr.cast()); }
+        result.map_err(|_| "native_unavailable")
+    }
+
+    #[no_mangle]
+    extern "C" fn pios_host_stop(source: i32) { super::stop_from_native(source) }
+    #[no_mangle]
+    extern "C" fn pios_host_tap_stop(source: i32, ticket: u64) { super::tap_stop_from_native(source, ticket) }
+    #[no_mangle]
+    extern "C" fn pios_host_action_check(operation: u64) -> i32 { super::action_check(operation) }
+}
+
+#[cfg(target_os = "windows")]
+mod platform {
+    use super::*;
+    use crate::{win32_capture, win32_input, win32_witness};
+    pub(crate) use win32_input::{idle, tap_publish, tap};
+    pub(super) use win32_witness::sample_idle;
+    pub fn probe_witness(capture: bool) -> HostWitnessSnapshot {
+        win32_witness::probe_native(if capture { 0 } else { 350 }, capture)
+    }
+    pub fn check_permissions(_: bool) -> Result<()> {
+        if sample_idle().is_none() { return Err("human_input_monitor_unavailable"); }
+        Ok(())
+    }
+    pub fn call(command: i32, r: &Value, budget: u64) -> Result<Value> {
+        let number = |key: &str| r[key].as_u64().ok_or("bad_request");
+        match command {
+            0 => win32_capture::displays(),
+            1 => win32_capture::capture(number("displayId")? as u32, number("maxEdge")? as u32,
+                r["quality"].as_f64().ok_or("bad_request")?, budget),
+            2 => win32_input::execute(&serde_json::from_value(r["action"].clone()).map_err(|_| "invalid_action")?,
+                number("pid")? as u32, number("window")?, number("operation")?, r["approved"] == true, budget),
+            3 => win32_capture::sample_jpeg(),
+            _ => Err("bad_request"),
+        }
+    }
 }

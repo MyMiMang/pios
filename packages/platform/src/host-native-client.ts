@@ -135,7 +135,7 @@ export function normalizeHostNativeAction(input: HostNativeAction): HostNativeAc
       : validUint32(raw.displayId) ? raw.displayId : fail("invalid_action");
     if (coordSpace === "image" && displayId === undefined) fail("invalid_action");
     const expectedWindowId = raw.expectedWindowId === undefined ? undefined
-      : validUint32(raw.expectedWindowId) ? raw.expectedWindowId : fail("invalid_action");
+      : validPositiveInt(raw.expectedWindowId) ? raw.expectedWindowId : fail("invalid_action");
     const expectedAppBundleId = raw.expectedAppBundleId === undefined ? undefined
       : validToken(raw.expectedAppBundleId) ? raw.expectedAppBundleId : fail("invalid_action");
     const common = {
@@ -428,7 +428,8 @@ export function createHostNativeClient(options: HostNativeClientOptions = {}) {
       op: "action", leaseId: params.leaseId, expectedGeneration: params.expectedGeneration, authorization, action: normalized,
     }, signal);
     if (reply.confirmed !== true) fail("dispatch_unconfirmed");
-    const insertMethod = reply.insertMethod === "ax_selected_text" || reply.insertMethod === "cgevent_unicode"
+    const insertMethod = reply.insertMethod === "ax_selected_text" || reply.insertMethod === "cgevent_unicode" ||
+      reply.insertMethod === "win32_unicode" || reply.insertMethod === "uia_value"
       ? reply.insertMethod : undefined;
     const appBundleId = typeof reply.appBundleId === "string" && reply.appBundleId.length > 0 ? reply.appBundleId : undefined;
     return Object.freeze({ confirmed: true as const, ...(insertMethod ? { insertMethod } : {}), ...(appBundleId ? { appBundleId } : {}) });

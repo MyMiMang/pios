@@ -117,11 +117,15 @@ fn is_osascript_cancel(stderr: &str) -> bool {
     lower.contains("-128") || lower.contains("user canceled") || lower.contains("user cancelled")
 }
 
-#[cfg(any(target_os = "macos", test))]
-fn normalize_picked_path(raw: &str) -> Result<String, &'static str> {
+#[cfg(any(target_os = "macos", windows, test))]
+pub(crate) fn normalize_picked_path(raw: &str) -> Result<String, &'static str> {
     let line = raw.trim_end_matches(['\r', '\n']);
     if line.is_empty() {
         return Err("unavailable");
+    }
+    if matches!(line.as_bytes(), [drive, b':', b'\\' | b'/', ..] if drive.is_ascii_alphabetic()) {
+        let trimmed = line.trim_end_matches(['/', '\\']);
+        return Ok(line[..trimmed.len().max(3)].to_owned());
     }
     let trimmed = line.trim_end_matches('/');
     if trimmed.is_empty() && line.starts_with('/') {
@@ -148,7 +152,10 @@ pub fn open_external_url(url: &str) -> Result<(), &'static str> {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+pub use crate::win32_ui::{open_external_url, pick_directory, save_base64_file};
+
+#[cfg(not(any(target_os = "macos", windows)))]
 pub fn open_external_url(url: &str) -> Result<(), &'static str> {
     let _ = validate_external_url(url)?;
     Err("unsupported_platform")
@@ -173,7 +180,7 @@ pub fn pick_directory() -> Result<Option<String>, &'static str> {
     normalize_picked_path(&stdout).map(Some)
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 pub fn pick_directory() -> Result<Option<String>, &'static str> {
     Err("unsupported_platform")
 }
@@ -217,7 +224,7 @@ pub fn save_base64_file(default_name: &str, base64: &str) -> Result<SaveFileResu
     })
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 pub fn save_base64_file(default_name: &str, base64: &str) -> Result<SaveFileResult, &'static str> {
     let _ = decode_base64(base64, MAX_SAVE_BYTES)?;
     let _ = sanitize_file_name(default_name);
@@ -291,6 +298,13 @@ mod tests {
         assert_eq!(normalize_picked_path("/\n"), Ok("/".to_owned()));
         assert_eq!(normalize_picked_path("///\r\n"), Ok("/".to_owned()));
         assert_eq!(normalize_picked_path("\n"), Err("unavailable"));
+    }
+
+    #[test]
+    fn windows_drive_roots_keep_their_separator() {
+        assert_eq!(normalize_picked_path(r"C:\\"), Ok(r"C:\".to_owned()));
+        assert_eq!(normalize_picked_path("d:/"), Ok("d:/".to_owned()));
+        assert_eq!(normalize_picked_path(r"D:\项目\"), Ok(r"D:\项目".to_owned()));
     }
 
     #[test]

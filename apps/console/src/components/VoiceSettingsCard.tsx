@@ -4,6 +4,7 @@ import type {
   VoiceSttMode, VoiceTtsMode,
 } from "@pios/contracts";
 import { channelName } from "../api/catalog.ts";
+import { detectConsolePlatform, type ConsolePlatform } from "../api/platform.ts";
 import type { Phase3Actions } from "../state/usePhase3Actions.ts";
 import { useVoiceModePrefs } from "../state/voice-mode-prefs.ts";
 import { ChannelDirectory } from "./ChannelDirectory.ts";
@@ -17,6 +18,7 @@ interface VoiceSettingsCardProps {
   readonly allowedModels?: readonly ModelRef[] | undefined;
   readonly frontModel?: ModelRef | null | undefined;
   readonly onOpenModelRoutes?: (() => void) | undefined;
+  readonly platform?: ConsolePlatform | undefined;
 }
 
 const PREVIEW_TEXT = "你好，我是派司，语音朗读已经准备好了。";
@@ -26,12 +28,17 @@ export function VoiceSettingsCard({
   proxies,
   chatRoutes = null,
   onOpenModelRoutes,
+  platform,
 }: VoiceSettingsCardProps) {
+  const resolvedPlatform = platform ?? detectConsolePlatform();
+  const isWindows = resolvedPlatform === "windows";
+  const systemTtsMode: VoiceTtsMode = isWindows ? "win_sapi" : "macos_say";
+  const systemTtsLabel = isWindows ? "Windows 系统语音" : "macOS 系统语音";
   const directory = useContext(ChannelDirectory);
   const { voiceConfig, refreshVoiceConfig } = phase3;
   const refreshLocalAsrStatus = phase3.refreshLocalAsrStatus;
   const [voiceModePrefs, updateVoiceModePrefs] = useVoiceModePrefs();
-  const [ttsVoice, setTtsVoice] = useState(() => voiceConfig?.ttsVoice ?? "Ting-Ting");
+  const [ttsVoice, setTtsVoice] = useState(() => voiceConfig?.ttsVoice ?? (isWindows ? "Huihui" : "Ting-Ting"));
   const [localLocale, setLocalLocale] = useState<VoiceLocalLocale>(() =>
     voiceConfig?.localLocale === "en-US" ? "en-US" : "zh-CN",
   );
@@ -60,7 +67,7 @@ export function VoiceSettingsCard({
   const busy = phase3.voiceBusyKey !== null;
   const isPreviewSpeaking = phase3.speakingId === "settings-preview";
   const enabled = voiceConfig?.enabled === true;
-  const ttsMode: VoiceTtsMode = voiceConfig?.ttsMode ?? "macos_say";
+  const ttsMode: VoiceTtsMode = voiceConfig?.ttsMode ?? systemTtsMode;
   const sttMode: VoiceSttMode = voiceConfig?.sttMode ?? "off";
   const localAsrStatus = phase3.localAsrStatus ?? voiceConfig?.localAsrStatus ?? null;
   const selectedAsrModel: LocalAsrModelId = voiceConfig?.localAsrModel ?? localAsrStatus?.activeModel ?? "sensevoice-small";
@@ -109,7 +116,13 @@ export function VoiceSettingsCard({
 
   const handleSetTtsMode = (nextMode: VoiceTtsMode) => {
     if (!voiceConfig || busy || voiceConfig.ttsMode === nextMode) return;
-    const label = nextMode === "macos_say" ? "macOS 系统语音" : nextMode === "openai_compat" ? "自定义语音接口" : "关闭朗读";
+    const label = nextMode === "win_sapi"
+      ? "Windows 系统语音"
+      : nextMode === "macos_say"
+        ? "macOS 系统语音"
+        : nextMode === "openai_compat"
+          ? "自定义语音接口"
+          : "关闭朗读";
     void phase3.saveVoiceConfig({ ttsMode: nextMode }, `朗读方式已切换为「${label}」`);
   };
 
@@ -128,17 +141,37 @@ export function VoiceSettingsCard({
   const sttModeDesc = sttMode === "local_onnx"
     ? "内置高精度离线语音识别，全程本机运行、录音不上传云端；中英混合与中文口令更准确。"
     : sttMode === "local_streaming"
-      ? "系统离线（本地流式）仅使用 macOS 本机离线识别，音频不上传云端；单句发送与连续操控均支持，不可用时不会自动回退上传。"
+      ? (isWindows
+        ? "当前配置为仅支持 macOS 的系统离线识别，Windows 请改用「本地高精度（推荐）」离线模型或自定义接口。"
+        : "系统离线（本地流式）仅使用 macOS 本机离线识别，音频不上传云端；单句发送与连续操控均支持，不可用时不会自动回退上传。")
       : sttMode === "openai_compat"
         ? "使用下方高级配置里的 OpenAI 兼容语音转写接口，音频仅在内存转写不落盘。"
-        : "关闭语音输入识别；开启本地高精度或系统离线即可直接语音通话。";
+        : (isWindows
+          ? "关闭语音输入识别；开启本地高精度或自定义接口即可直接语音通话。"
+          : "关闭语音输入识别；开启本地高精度或系统离线即可直接语音通话。");
+  const sttOptions: readonly (readonly [VoiceSttMode, string])[] = isWindows
+    ? [
+        ["local_onnx", "本地高精度（推荐）"],
+        ["openai_compat", "自定义接口"],
+        ["off", "关闭"],
+      ]
+    : [
+        ["local_onnx", "本地高精度（推荐）"],
+        ["local_streaming", "系统离线"],
+        ["openai_compat", "自定义接口"],
+        ["off", "关闭"],
+      ];
 
   const handleSaveAdvanced = async () => {
     setFormErr(null);
     const cleanVoice = ttsVoice.trim();
     const cleanEndpoint = endpoint.trim();
     if (!cleanVoice || !/^[A-Za-z0-9 _()-]{1,48}$/.test(cleanVoice)) {
-      setFormErr("音色名仅支持英文字母、数字、空格或短横线（如 Ting-Ting、alloy）。");
+      setFormErr(
+        isWindows
+          ? "音色名仅支持英文字母、数字、空格或短横线（如 Huihui、alloy）。"
+          : "音色名仅支持英文字母、数字、空格或短横线（如 Ting-Ting、alloy）。",
+      );
       return;
     }
     if ((ttsMode === "openai_compat" || sttMode === "openai_compat") && !/^https?:\/\//i.test(cleanEndpoint)) {
@@ -198,22 +231,28 @@ export function VoiceSettingsCard({
       <div className="set-row">
         <div>
           <div className="set-row-name">朗读方式</div>
-          <div className="set-row-desc">默认使用本机 macOS 系统语音，免费无延迟；也可切换到兼容接口。</div>
+          <div className="set-row-desc">
+            {isWindows
+              ? "默认使用本机 Windows 系统语音，免费无延迟；也可切换到兼容接口。"
+              : "默认使用本机 macOS 系统语音，免费无延迟；也可切换到兼容接口。"}
+          </div>
         </div>
         <div className="p3-voice-controls">
           <div className="seg-group" role="group" aria-label="朗读方式">
             <button
               type="button"
               className="seg-btn"
-              aria-pressed={ttsMode === "macos_say"}
+              data-voice-tts-mode={systemTtsMode}
+              aria-pressed={ttsMode === systemTtsMode}
               disabled={!voiceConfig || busy}
-              onClick={() => handleSetTtsMode("macos_say")}
+              onClick={() => handleSetTtsMode(systemTtsMode)}
             >
-              macOS 系统语音
+              {systemTtsLabel}
             </button>
             <button
               type="button"
               className="seg-btn"
+              data-voice-tts-mode="openai_compat"
               aria-pressed={ttsMode === "openai_compat"}
               disabled={!voiceConfig || busy}
               onClick={() => handleSetTtsMode("openai_compat")}
@@ -223,6 +262,7 @@ export function VoiceSettingsCard({
             <button
               type="button"
               className="seg-btn"
+              data-voice-tts-mode="off"
               aria-pressed={ttsMode === "off"}
               disabled={!voiceConfig || busy}
               onClick={() => handleSetTtsMode("off")}
@@ -248,12 +288,7 @@ export function VoiceSettingsCard({
           <div className="set-row-desc">{sttModeDesc}</div>
         </div>
         <div className="seg-group" role="group" aria-label="语音识别方式" style={{ flexWrap: "wrap" }}>
-          {([
-            ["local_onnx", "本地高精度（推荐）"],
-            ["local_streaming", "系统离线"],
-            ["openai_compat", "自定义接口"],
-            ["off", "关闭"],
-          ] as readonly (readonly [VoiceSttMode, string])[]).map(([mode, label]) => (
+          {sttOptions.map(([mode, label]) => (
             <button
               key={mode}
               type="button"
@@ -268,6 +303,12 @@ export function VoiceSettingsCard({
           ))}
         </div>
       </div>
+
+      {isWindows && sttMode === "local_streaming" && (
+        <div className="notice-box" role="status" data-voice-win-legacy-stt="true">
+          当前配置为仅支持 macOS 的系统离线识别，Windows 请切换到「本地高精度（推荐）」离线模型或自定义接口。
+        </div>
+      )}
 
       {showLocalAsrSection && (
         <VoiceLocalAsrSection
@@ -383,12 +424,12 @@ export function VoiceSettingsCard({
               type="text"
               className="text-input"
               value={ttsVoice}
-              placeholder="例如：Ting-Ting 或 alloy"
+              placeholder={isWindows ? "例如：Huihui 或 alloy" : "例如：Ting-Ting 或 alloy"}
               onChange={e => setTtsVoice(e.target.value)}
             />
           </label>
 
-          {sttMode === "local_streaming" && (
+          {!isWindows && sttMode === "local_streaming" && (
             <div className="field-label">
               <span>系统离线识别语言</span>
               <div className="seg-group" role="group" aria-label="系统离线识别语言">

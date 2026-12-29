@@ -63,7 +63,7 @@ export function strictJson(input: string): unknown {
 
 type Point = Readonly<{ x: number; y: number; coordSpace: "image" | "logical" }>;
 const aliases = new Map(Object.entries({
-  command: "cmd", super: "cmd", meta: "cmd", "⌘": "cmd", control: "ctrl", "⌃": "ctrl", option: "opt", "⌥": "opt",
+  win: "cmd", windows: "cmd", command: "cmd", super: "cmd", meta: "cmd", "⌘": "cmd", control: "ctrl", "⌃": "ctrl", option: "opt", "⌥": "opt",
   "⇧": "shift", esc: "escape", enter: "return", del: "delete", back: "backspace", arrowup: "up", arrow_up: "up",
   arrowdown: "down", arrow_down: "down", arrowleft: "left", arrow_left: "left", arrowright: "right", arrow_right: "right",
   page_up: "pageup", pgup: "pageup", page_down: "pagedown", pgdn: "pagedown",

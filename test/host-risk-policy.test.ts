@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { HostWitnessSnapshot } from "@pios/contracts";
 import {
-  classifyHostRisk, isHardBlockedSensitiveText, isHighRiskTerminalApp, resolveMacAppAlias,
+  classifyHostRisk, isHardBlockedSensitiveText, isHighRiskTerminalApp, resolveHostAppAlias, resolveMacAppAlias,
 } from "../apps/desktop/host-risk-policy.ts";
 import { binding, designer, first, harness, instruction, profile, project, rejects, start } from "./company-support.ts";
 
@@ -157,7 +157,7 @@ test("裸回车区分普通搜索、通信和高风险提交", () => {
 });
 
 test("force_confirm: 修饰回车强确认/cmd+delete/非白名单快捷键/支付外发删除/非白名单多行输入/高敏终端", () => {
-  const safeCtx = { frontmostApp: "Google Chrome", frontmostBundleId: "com.google.Chrome", frontmostTitle: "搜索" };
+  const safeCtx = { platform: "darwin" as const, frontmostApp: "Google Chrome", frontmostBundleId: "com.google.Chrome", frontmostTitle: "搜索" };
 
   // 1) Modified return/enter hotkeys + cmd+delete/backspace
   for (const keys of [
@@ -255,6 +255,7 @@ test("force_confirm: 修饰回车强确认/cmd+delete/非白名单快捷键/支�
 
 test("direct_safe: 非提交安全快捷键/普通应用切换/普通指针/超长中英文单行输入与白名单多行输入直通", () => {
   const safeCtx = {
+    platform: "darwin" as const,
     witness: cleanWitness(),
     frontmostBundleId: "com.google.Chrome",
   };
@@ -340,9 +341,80 @@ test("direct_safe: 非提交安全快捷键/普通应用切换/普通指针/超�
     { frontmostApp: "备忘录", frontmostTitle: "待办" },
     { frontmostApp: "文本编辑", frontmostTitle: "草稿" },
   ]) {
-    const d = classifyHostRisk({ action: { kind: "type", text: "第一行\n第二行\n第三行" }, context: ctx });
+    const d = classifyHostRisk({ action: { kind: "type", text: "第一行\n第二行\n第三行" }, context: { platform: "darwin", ...ctx } });
     assert.equal(d.tier, "direct_safe");
     assert.equal(d.allowAuto, true);
+  }
+});
+
+test("Windows 应用别名按平台解析，保留未知 ID", () => {
+  for (const [expected, ...aliases] of [
+    ["WeChat.exe", "微信", "WeChat"], ["chrome.exe", "谷歌浏览器", "Chrome", "Google Chrome"],
+    ["msedge.exe", "Edge", "Microsoft Edge", "浏览器"], ["firefox.exe", "火狐", "Firefox"],
+    ["notepad.exe", "记事本", "备忘录", "Notepad"], ["calc.exe", "计算器", "Calculator"],
+    ["explorer.exe", "资源管理器", "文件资源管理器", "访达", "Explorer"], ["Feishu.exe", "飞书", "Lark", "Feishu"],
+    ["DingTalk.exe", "钉钉", "DingTalk"], ["WXWork.exe", "企业微信", "WeCom"], ["QQ.exe", "QQ"],
+    ["Code.exe", "VSCode", "VS Code", "Visual Studio Code"], ["Cursor.exe", "Cursor"], ["WINWORD.EXE", "Word"],
+    ["EXCEL.EXE", "Excel"], ["POWERPNT.EXE", "PowerPoint", "PPT"], ["wps.exe", "WPS"],
+    ["olk.exe", "邮件", "Outlook"], ["slack.exe", "Slack"], ["Notion.exe", "Notion"],
+    ["wt.exe", "终端", "Windows Terminal"], ["powershell.exe", "PowerShell"], ["cmd.exe", "命令行", "命令提示符", "CMD"],
+  ] as const) {
+    for (const alias of aliases) assert.equal(resolveHostAppAlias(` ${alias} `, "win32"), expected);
+  }
+  assert.equal(resolveHostAppAlias("浏览器", "darwin"), "com.google.Chrome");
+  assert.equal(resolveHostAppAlias("Custom.exe", "win32"), "Custom.exe");
+  assert.equal(resolveHostAppAlias("constructor", "win32"), "constructor");
+});
+
+test("平台优先级与 Windows 快捷键分级", () => {
+  const action = { kind: "hotkey", keys: ["cmd", "l"] } as const;
+  const witness = cleanWitness({ platform: "win32" });
+  const frontmostBundleId = "com.google.Chrome";
+  assert.equal(classifyHostRisk({ action, context: { frontmostBundleId } }).tier, "direct_safe");
+  assert.equal(classifyHostRisk({ action, context: { frontmostBundleId, witness } }).tier, "hard_block");
+  assert.equal(classifyHostRisk({ action, context: { platform: "darwin", witness } }).tier, "direct_safe");
+  const hotkey = (keys: string[], platform: "win32" | "darwin" = "win32") =>
+    classifyHostRisk({ action: { kind: "hotkey", keys }, context: { platform } });
+  for (const keys of [["opt", "f4"], ["alt", "f4"], ["ctrl", "opt", "delete"], ["alt", "ctrl", "delete"],
+    ["ctrl", "shift", "escape"], ["shift", "ctrl", "esc"], ["cmd", "q"], ["cmd", "shift", "delete"]]) {
+    for (const platform of ["darwin", "win32"] as const) assert.equal(hotkey(keys, platform).tier, "hard_block");
+  }
+  for (const mod of ["cmd", "shift", "ctrl"]) assert.equal(hotkey([mod, "delete"]).reason, "destructive_hotkey");
+  for (const key of "cvaztwlrfnsxbiu123456789") assert.equal(hotkey(["ctrl", key]).tier, "direct_safe", key);
+  for (const key of ["z", "t", "n"]) assert.equal(hotkey(["ctrl", "shift", key]).tier, "direct_safe");
+  for (const key of ["tab", "space", "delete", "pageup", "pagedown", "home", "end", "up", "down", "left", "right", "escape", "enter"])
+    assert.equal(hotkey([key]).tier, "direct_safe");
+  for (const mod of ["opt", "alt", "shift"]) assert.equal(hotkey([mod, "tab"]).tier, "direct_safe");
+  for (const keys of [["ctrl", "enter"], ["cmd", "c"], ["ctrl", "m"], ["ctrl", "h"], ["ctrl", "tab"]])
+    assert.equal(hotkey(keys).tier, "force_confirm");
+});
+
+test("Windows 敏感应用、终端、通信提交、多行编辑与 UIA 浏览", () => {
+  const context = { platform: "win32" } as const;
+  const action = { kind: "hotkey", keys: ["enter"] } as const;
+  for (const frontmostApp of ["Taskmgr.exe", "regedit.exe", "SystemSettings.exe", "control.exe", "mmc.exe", "secpol.msc",
+    "gpedit.msc", "Windows Security", "Credential Manager", "Windows Defender", "凭据管理器", "注册表编辑器", "任务管理器",
+    "安全中心", "Windows 设置", "控制面板", "UAC"]) {
+    assert.equal(classifyHostRisk({ action, context: { ...context, frontmostApp } }).tier, "hard_block");
+    for (const kind of ["open_app", "activate_app"] as const)
+      assert.equal(classifyHostRisk({ action: { kind, appNameOrBundleId: frontmostApp }, context }).reason, "sensitive_app");
+  }
+  for (const frontmostApp of ["cmd", "cmd.exe", "powershell", "PowerShell.exe", "pwsh", "pwsh.exe", "wt", "wt.exe",
+    "WindowsTerminal", "WindowsTerminal.exe", "Windows Terminal", "conhost.exe", "wscript.exe", "cscript.exe", "命令提示符", "命令行"]) {
+    assert.equal(classifyHostRisk({ action, context: { ...context, frontmostApp } }).reason, "high_risk_terminal");
+    assert.equal(classifyHostRisk({ action: { kind: "activate_app", appNameOrBundleId: frontmostApp }, context }).reason, "high_risk_terminal");
+  }
+  for (const frontmostApp of ["WeChat.exe", "Weixin.exe", "QQ.exe", "Feishu.exe", "Lark.exe", "DingTalk.exe", "WXWork.exe",
+    "Outlook.exe", "olk.exe", "thunderbird.exe", "slack.exe", "telegram.exe", "discord.exe", "whatsapp.exe"])
+    assert.equal(classifyHostRisk({ action, context: { ...context, frontmostApp } }).reason, "submit_hotkey");
+  for (const frontmostApp of ["notepad.exe", "notepad", "wordpad.exe", "WINWORD.EXE", "Obsidian.exe", "记事本"])
+    assert.equal(classifyHostRisk({ action: { kind: "type", text: "a\nb" }, context: { ...context, frontmostApp } }).tier, "direct_safe");
+  assert.equal(classifyHostRisk({ action, context: { ...context, targetLabel: "确认付款" } }).reason, "payment_or_transfer");
+  for (const targetRole of ["Edit", "ComboBox", "Document", "TabItem", "TreeItem", "Pane", "List"]) {
+    const click = { kind: "click", display: "1", x: 1, y: 1 } as const;
+    const browse = { ...context, targetRole, userIntent: "给张三发消息" };
+    assert.equal(classifyHostRisk({ action: click, context: browse }).tier, "direct_safe");
+    assert.equal(classifyHostRisk({ action: click, context: { ...browse, targetLabel: "发送" } }).tier, "force_confirm");
   }
 });
 

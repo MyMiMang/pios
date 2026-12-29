@@ -25,7 +25,7 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
   { id: "proxies", title: "固定代理与出口节点", pathLabel: "模型与连接 › 固定代理", keywords: "代理 固定代理 proxy http socks5 出口 节点 翻墙", tab: "models", modelsSubTab: "proxies" },
   { id: "ext-channels", title: "外部消息通知渠道", pathLabel: "模型与连接 › 外部渠道", keywords: "外部渠道 飞书 telegram webhook 通知 推送 机器人", tab: "models", modelsSubTab: "channels" },
   { id: "desktop", title: "助理电脑与安全文件互传", pathLabel: "工具与电脑 › 助理电脑", keywords: "助理电脑 桌面 镜像 开机 实时画面 接管 互传 docker orbstack", tab: "tools", toolsSubTab: "computer" },
-  { id: "host-control", title: "本机操控与 macOS 权限", pathLabel: "工具与电脑 › 本机操控", keywords: "本机操控 驱动 macos 辅助功能 屏幕录制 鼠标 键盘 冲突 浏览器", tab: "tools", toolsSubTab: "host" },
+  { id: "host-control", title: "本机操控与系统权限", pathLabel: "工具与电脑 › 本机操控", keywords: "本机操控 驱动 macos 辅助功能 屏幕录制 鼠标 键盘 冲突 浏览器 windows uac 提权", tab: "tools", toolsSubTab: "host" },
   { id: "mcp", title: "外部扩展（MCP）", pathLabel: "工具与电脑 › 外部扩展", keywords: "mcp 扩展 插件 stdio http 工具", tab: "tools", toolsSubTab: "mcp" },
   { id: "vault", title: "专属加密密码箱与独立邮箱", pathLabel: "工具与电脑 › 专属密码箱", keywords: "密码箱 保险箱 独立邮箱 邮箱 账号 密钥 加密 vault mail", tab: "tools", toolsSubTab: "vault" },
   { id: "skills", title: "技能库（SKILL.md 导入与发布）", pathLabel: "技能与模板 › 技能库", keywords: "技能 skill skill.md zip 导入 文件夹 目录", tab: "skills", skillsSubTab: "skills" },

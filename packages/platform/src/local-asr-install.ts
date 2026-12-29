@@ -2,7 +2,7 @@ import { execFile, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { chmodSync, closeSync, copyFileSync, createWriteStream, mkdtempSync, openSync, readFileSync, readSync,
   readdirSync, renameSync, rmSync } from "node:fs";
-import { dirname, join, posix } from "node:path";
+import { dirname, join, posix, win32 } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import type { InstallProgress, LocalAsrModelId } from "../../contracts/src/index.ts";
@@ -15,15 +15,30 @@ type Asset = { url: string; sha256: string };
 export type LocalAsrFixture = { runtime: Asset; models: Partial<Record<LocalAsrModelId, Asset>> };
 type Progress = (p: InstallProgress) => void;
 const max = 512 * 1024 * 1024;
-const binary = "bin/sherpa-onnx-offline";
+const binaryFor = (platform: NodeJS.Platform) => platform === "win32" ? "bin/sherpa-onnx-offline.exe" : "bin/sherpa-onnx-offline";
 const lib = /^lib\/lib(?:onnxruntime|sherpa-onnx-)[\w.-]*\.dylib$/;
-const tarEnv = { PATH: "/usr/bin:/bin", LC_ALL: "C", COPYFILE_DISABLE: "1" };
+const dll = /^(?:bin|lib)\/(?:onnxruntime(?:_providers_shared)?|sherpa-onnx-[\w.-]+)\.dll$/;
+function allowed(path: string, runtime: boolean, platform: NodeJS.Platform) {
+  if (!runtime) return path === "tokens.txt" || path === "model.int8.onnx";
+  return path === binaryFor(platform) || (platform === "win32" ? dll : lib).test(path);
+}
+export function windowsSystemRoot(root = process.env.SystemRoot) {
+  if (!root || !/^[a-z]:\\[^.;:\/\x00-\x1f]+$/i.test(root)) throw Error("Missing system root");
+  return root;
+}
+function tarCommand(): { path: string; env: Record<string, string> } {
+  if (process.platform !== "win32") return { path: "/usr/bin/tar", env: { PATH: "/usr/bin:/bin", LC_ALL: "C", COPYFILE_DISABLE: "1" } };
+  const root = windowsSystemRoot();
+  return { path: win32.join(root, "System32", "tar.exe"), env: { SystemRoot: root, WINDIR: root, LC_ALL: "C" } };
+}
 const unsafe = (): never => { throw Error("unsafe_archive"); };
 const modelIds: LocalAsrModelId[] = ["sensevoice-small", "paraformer-zh"];
 
 // Never let tar create paths, links, devices or permissions on disk. Only pipe named regular members.
 async function extract(source: string, member: string, dest: string, size: number, signal: AbortSignal) {
-  const child = spawn("/usr/bin/tar", ["-xOjf", source, "--", member], { env: tarEnv, signal, shell: false, stdio: ["ignore", "pipe", "ignore"] });
+  const tar = tarCommand();
+  const child = spawn(tar.path, ["-xOjf", source, "--", member], {
+    env: tar.env, signal, windowsHide: true, shell: false, stdio: ["ignore", "pipe", "ignore"] });
   const exited = new Promise<void>((resolve, reject) => {
     child.once("error", reject); child.once("close", code => code === 0 ? resolve() : reject(Error("unsafe_archive")));
   });
@@ -38,30 +53,32 @@ async function extract(source: string, member: string, dest: string, size: numbe
   finally { if (child.exitCode === null) child.kill(); await Promise.allSettled([flow, exited]); }
 }
 
-async function unpack(source: string, out: string, runtime: boolean, signal: AbortSignal) {
-  const { stdout, stderr } = await promisify(execFile)("/usr/bin/tar", ["-tvjf", source],
-    { env: tarEnv, shell: false, maxBuffer: 4_194_304, signal });
-  if (stderr.trim()) unsafe();
+export function parseLocalAsrTarList(stdout: string, runtime: boolean, platform: NodeJS.Platform) {
+  const windows = platform === "win32", binary = binaryFor(platform);
+  if (Buffer.byteLength(stdout) > 4_194_304) unsafe();
   const files = new Map<string, { member: string; size: number }>(), aliases = new Map<string, string>();
   const seen = new Set<string>();
-  let total = 0;
-  for (const line of stdout.replace(/\n$/, "").split("\n")) {
+  let total = 0, count = 0;
+  for (const line of stdout.replace(/\r?\n$/, "").split(/\r?\n/)) {
+    if (++count > 4096) unsafe();
     // BSD tar and GNU tar verbose listings, in C locale. Reject unrecognised entry types/escaping.
-    const m = /^([-dl])\S+ +(?:\d+ +\S+ +\S+|\S+\/\S+) +(\d+) +(?:[A-Za-z]{3} +\d+ +[\d:]+|\d{4}-\d\d-\d\d +\d\d:\d\d) +(.+)$/.exec(line);
+    const m = /^([-dl])\S+ +(?:\d+ +\S+ +\S+|\S+\/\S+) +(\d+) +(?:(?:\d{1,2}月|[A-Za-z]{3,4}\.?) +\d{1,2} +(?:\d{4}|\d{1,2}:\d{2})|\d{4}-\d\d-\d\d +\d\d:\d\d) +(.+)$/.exec(line);
     if (!m) return unsafe();
     const [, type, length, raw] = m;
     const parts = raw!.split(" -> "), member = parts[0]!, size = Number(length);
     if (type === "l" ? parts.length !== 2 : parts.length !== 1) unsafe();
+    if (windows && (type === "l" || (type === "-" && member.endsWith("/")))) unsafe();
     const name = member.replace(/^\.\//, "").replace(/\/$/, "");
     if (type === "d" && member === "./") continue;
-    if (name.split("/").some(p => !/^[\w.+-]+$/.test(p) || p === "." || p === "..") || seen.has(name) ||
-      (total += size) > max || seen.size >= 4096) unsafe();
-    seen.add(name);
+    const key = windows ? name.toLowerCase() : name;
+    if (name.split("/").some(p => !/^[\w.+-]+$/.test(p) || p === "." || p === ".." || (windows && p.endsWith("."))) ||
+        seen.has(key) || (total += size) > max) unsafe();
+    seen.add(key);
     if (type === "d") continue;
     const target = parts[1];
     if (type === "l" && (!target || !/^[\w.+-]+$/.test(target) || target.includes("..") || target === ".")) unsafe();
     const path = runtime ? name.split("/").slice(-2).join("/") : posix.basename(name);
-    if (runtime ? path !== binary && !lib.test(path) : !["tokens.txt", "model.int8.onnx"].includes(path)) continue;
+    if (!allowed(path, runtime, platform)) continue;
     if (files.has(path) || aliases.has(path)) unsafe();
     if (target) {
       if (!lib.test(path) || !lib.test(`lib/${target}`)) unsafe();
@@ -71,13 +88,9 @@ async function unpack(source: string, out: string, runtime: boolean, signal: Abo
       files.set(path, { member, size });
     }
   }
-  if (runtime ? !files.has(binary) || ![...files.keys()].some(p => p.startsWith("lib/libonnxruntime")) : files.size !== 2) unsafe();
-  for (const [path, { member, size }] of files) {
-    const dest = join(out, path);
-    privateDirectory(dirname(dest));
-    await extract(source, member, dest, size, signal);
-    if (path === binary) chmodSync(dest, 0o755);
-  }
+  const hasOrt = windows ? files.has("bin/onnxruntime.dll") || files.has("lib/onnxruntime.dll")
+    : [...files.keys()].some(p => p.startsWith("lib/libonnxruntime"));
+  if (runtime ? !files.has(binary) || !hasOrt : files.size !== 2) unsafe();
   for (const [alias, target] of aliases) {
     let real = target;
     const chain = new Set<string>();
@@ -87,11 +100,29 @@ async function unpack(source: string, out: string, runtime: boolean, signal: Abo
     }
     const file = files.get(real);
     if (!file || (total += file.size) > max) unsafe();
+    aliases.set(alias, real);
+  }
+  return { files, aliases };
+}
+
+async function unpack(source: string, out: string, runtime: boolean, signal: AbortSignal, platform: NodeJS.Platform) {
+  const tar = tarCommand();
+  const { stdout, stderr } = await promisify(execFile)(tar.path, ["-tvjf", source],
+    { env: tar.env, windowsHide: true, shell: false, maxBuffer: 4_194_304, signal });
+  if (stderr.trim()) unsafe();
+  const { files, aliases } = parseLocalAsrTarList(stdout, runtime, platform);
+  for (const [path, { member, size }] of files) {
+    const dest = join(out, path);
+    privateDirectory(dirname(dest));
+    await extract(source, member, dest, size, signal);
+    if (platform !== "win32" && path === binaryFor(platform)) chmodSync(dest, 0o755);
+  }
+  for (const [alias, real] of aliases) {
     copyFileSync(join(out, real), join(out, alias));
   }
 }
 
-function fingerprint(writer: Writer, root: string, runtime: boolean) {
+function fingerprint(writer: Writer, root: string, runtime: boolean, platform: NodeJS.Platform) {
   const hash = createHash("sha256"), buffer = Buffer.allocUnsafe(256 * 1024);
   let total = 0;
   function visit(dir: string, prefix: string) {
@@ -100,7 +131,7 @@ function fingerprint(writer: Writer, root: string, runtime: boolean) {
       const path = join(dir, name), st = owned(writer, path), key = prefix + name;
       if (st?.isDirectory() && runtime && (key === "lib" || key === "bin")) { visit(path, key + "/"); continue; }
       if (!st?.isFile() || !st.size || st.nlink !== 1 || (total += st.size) > max ||
-          (runtime ? key !== binary && !lib.test(key) : !["tokens.txt", "model.int8.onnx"].includes(key))) unsafe();
+          !allowed(key, runtime, platform)) unsafe();
       hash.update(JSON.stringify([key, st!.size]));
       const fd = openSync(path, "r");
       try {
@@ -112,10 +143,12 @@ function fingerprint(writer: Writer, root: string, runtime: boolean) {
   return hash.digest("hex");
 }
 
-export function createLocalAsrInstaller(writer: Writer, fixture?: LocalAsrFixture) {
+export function createLocalAsrInstaller(writer: Writer, fixture?: LocalAsrFixture,
+  platformOverride?: { platform?: NodeJS.Platform; arch?: string }) {
   assertWriter(writer);
-  if (fixture && !(writerFixtureBase(writer) && process.env.PIOS_OFFLINE === "1")) throw Error("denied");
-  const arch = `${process.platform}-${process.arch}`;
+  if ((fixture || platformOverride) && !(fixture && writerFixtureBase(writer) && process.env.PIOS_OFFLINE === "1")) throw Error("denied");
+  const platform = platformOverride?.platform ?? process.platform, binary = binaryFor(platform);
+  const arch = `${platform}-${platformOverride?.arch ?? process.arch}`;
   const runtime = fixture?.runtime ?? pins.runtimes[arch as keyof typeof pins.runtimes];
   const base = join(writer.root, "managed", "local-asr");
   function slot(id?: LocalAsrModelId) {
@@ -133,9 +166,9 @@ export function createLocalAsrInstaller(writer: Writer, fixture?: LocalAsrFixtur
       if (info.version !== pins.version || info.sha256 !== asset.sha256 || !/^[a-f0-9]{64}$/.test(info.tree)) return null;
       for (const name of id ? ["model.int8.onnx", "tokens.txt"] : [binary]) {
         const file = owned(writer, join(root, name));
-        if (!file?.isFile() || !file.size || file.nlink !== 1 || (!id && !(file.mode & 0o100))) return null;
+        if (!file?.isFile() || !file.size || file.nlink !== 1 || (!id && platform !== "win32" && !(file.mode & 0o100))) return null;
       }
-      if (verify && fingerprint(writer, root, !id) !== info.tree) return null;
+      if (verify && fingerprint(writer, root, !id, platform) !== info.tree) return null;
       return root;
     } catch { return null; }
   }
@@ -151,8 +184,8 @@ export function createLocalAsrInstaller(writer: Writer, fixture?: LocalAsrFixtur
       const source = join(stage, "download"), next = join(stage, "slot"), out = id ? next : join(next, pins.version);
       privateDirectory(out);
       await downloadAsset({ url: asset.url, integrity: `sha256-${Buffer.from(asset.sha256, "hex").toString("base64")}` }, source, download, signal, progress);
-      try { await unpack(source, out, !id, signal); } catch { signal.throwIfAborted(); unsafe(); }
-      syncPointer(join(next, "current.json"), { version: pins.version, sha256: asset.sha256, tree: fingerprint(writer, out, !id) });
+      try { await unpack(source, out, !id, signal, platform); } catch { signal.throwIfAborted(); unsafe(); }
+      syncPointer(join(next, "current.json"), { version: pins.version, sha256: asset.sha256, tree: fingerprint(writer, out, !id, platform) });
       signal.throwIfAborted();
       const prior = owned(writer, dir), backup = join(stage, randomUUID());
       if (prior) renameSync(dir, backup);

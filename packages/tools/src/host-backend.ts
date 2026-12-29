@@ -45,7 +45,7 @@ export const hostInputLease: HostInputLease = Object.freeze({
 export function isHostExecutionBackend(value: unknown): value is HostExecutionBackend {
   if (value === null || typeof value !== "object") return false;
   const b = value as Record<string, unknown>;
-  return ["native_macos", "miniskydive", "cua_driver", "cua", "win32", "custom"].some(k => k === b.kind) &&
+  return ["native_macos", "native_windows", "miniskydive", "cua_driver", "cua", "win32", "custom"].some(k => k === b.kind) &&
     typeof b.id === "string" && !!b.id.trim() && typeof b.version === "string" && !!b.version.trim() &&
     Array.isArray(b.supportedPlatforms) && b.supportedPlatforms.every(p => typeof p === "string" &&
       (p === "unknown" || hostPlatform(p) !== "unknown")) &&
