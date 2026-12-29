@@ -111,8 +111,16 @@ test("V2 navigation clips batch, waits then finishes fast; corrections keep cont
   assert.ok(scene.memory.turns.length && scene.memory.summary.includes(done.reply));
   await scene.run("不对，我说的是刘青云不是流星雨");
   assert.match(scene.prompts.at(-1)!, /已经完成搜索/);
-  for (const text of ["打开谷歌浏览器", "搜索刘青云", "点第一个"])
-    assert.equal((await routeVoice(text, null, "", "", async () => assert.fail())).kind, "host");
+  for (const text of [
+    "打开谷歌浏览器", "搜索刘青云", "点第一个",
+    "帮我点这个聪明 AI", "帮我点聪明 AI", "点那个按钮", "点开它", "点进去", "点下确定",
+    "帮我看下屏幕", "看看当前页面是什么", "屏幕上有什么",
+  ])
+    assert.equal((await routeVoice(text, null, "", "", async () => assert.fail(text))).kind, "host", text);
+  const { classifyDeterministicVoiceIntent, isPureHostVoiceIntent } = await import("../apps/desktop/voice-mode-routing.ts");
+  assert.equal(classifyDeterministicVoiceIntent("明天下午3点提醒我交稿")?.kind, "reminder");
+  for (const nonHost of ["帮我点个外卖", "帮我看看怎么处理", "回看操控历史", "你看看他说还看不到我的屏幕"])
+    assert.equal(isPureHostVoiceIntent(nonHost), false, nonHost);
 });
 
 test("V2 transient focus drift clips tail; local wait recaptures without a host action", async () => {
