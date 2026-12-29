@@ -34,6 +34,7 @@ export function createDemoPhase3(deps: {
   const demoLocalTts = createDemoLocalTtsHandlers();
   const demoLocalKws = createDemoLocalKwsHandlers();
   const demoVoiceMode = createDemoVoiceModeHandlers({ getVoiceConfig: () => voiceConfig, nextId: deps.nextId });
+  const demoWxPolls = new Map<string, number>();
   let proactivePolicy!: ProactivePolicyView;
   let reflectedOnce = false;
 
@@ -345,19 +346,29 @@ export function createDemoPhase3(deps: {
     async putExtChannel(channel: ExtChannelInput) {
       const cleanName = channel.name.trim();
       if (!cleanName) throw new ConsoleApiError("bad_request");
-      if ((channel.kind === "feishu" || channel.kind === "webhook") && !channel.endpoint?.trim()) throw new ConsoleApiError("bad_request");
-      if (channel.kind === "telegram" && !channel.chatId?.trim()) throw new ConsoleApiError("bad_request");
+      if (channel.kind === "webhook" && !channel.endpoint?.trim()) throw new ConsoleApiError("bad_request");
+      if (channel.kind === "feishu" && !channel.appId?.trim() && !channel.endpoint?.trim()) throw new ConsoleApiError("bad_request");
+      if (channel.kind === "telegram" && !channel.chatId?.trim() && !channel.ownerPeerId?.trim()) throw new ConsoleApiError("bad_request");
       const id = channel.id?.trim() || deps.nextId("ch");
       const existing = extChannels.find(c => c.id === id);
       const hasSecret = channel.clearSecret
         ? false
         : (channel.secret && channel.secret.trim() ? true : (existing?.hasSecret ?? false));
+      const bidirectional = channel.bidirectional ?? existing?.bidirectional ?? (channel.kind === "weixin");
       const next: ExtChannelView = {
         id, name: cleanName, kind: channel.kind, enabled: channel.enabled ?? existing?.enabled ?? true,
         endpoint: channel.endpoint?.trim() ? channel.endpoint.trim() : null,
-        chatId: channel.chatId?.trim() ? channel.chatId.trim() : null,
+        chatId: channel.chatId?.trim() || (channel.kind === "telegram" ? channel.ownerPeerId?.trim() || null : null),
+        appId: channel.appId !== undefined ? (channel.appId?.trim() || null) : (existing?.appId ?? null),
+        accountId: channel.accountId !== undefined ? (channel.accountId?.trim() || null) : (existing?.accountId ?? null),
         proxyId: channel.proxyId !== undefined ? channel.proxyId : (existing?.proxyId ?? null),
-        hasSecret, lastTestAt: existing?.lastTestAt ?? null,
+        hasSecret,
+        bidirectional: channel.kind === "webhook" ? false : bidirectional,
+        ownerPeerId: channel.ownerPeerId !== undefined ? (channel.ownerPeerId?.trim() || null) : (existing?.ownerPeerId ?? null),
+        voiceReplyMode: channel.voiceReplyMode ?? existing?.voiceReplyMode ?? "on_request",
+        connectionState: (channel.enabled ?? existing?.enabled ?? true) && bidirectional ? "connected" : "off",
+        lastInboundAt: existing?.lastInboundAt ?? null,
+        lastTestAt: existing?.lastTestAt ?? null,
         lastTestOk: existing?.lastTestOk ?? null, lastError: existing?.lastError ?? null,
       };
       extChannels = existing ? extChannels.map(c => (c.id === id ? next : c)) : [next, ...extChannels];
@@ -382,6 +393,41 @@ export function createDemoPhase3(deps: {
       if (!extChannels.some(c => c.id === id)) throw new ConsoleApiError("not_found");
       if (!text.trim()) throw new ConsoleApiError("bad_request");
       return { id, ok: true, statusCode: 200, detail: "演示模式已模拟推送" };
+    },
+
+    async startWeixinQr() {
+      const qrcode = deps.nextId("wxqr");
+      demoWxPolls.set(qrcode, 0);
+      return { qrcode, qrcodeUrl: `https://liteapp.weixin.qq.com/q/demo-${qrcode}` };
+    },
+
+    async pollWeixinQr(opts) {
+      const count = (demoWxPolls.get(opts.qrcode) ?? 0) + 1;
+      demoWxPolls.set(opts.qrcode, count);
+      if (count === 1) return { status: "scanned" };
+      const id = opts.channelId?.trim() || deps.nextId("ch");
+      const saved: ExtChannelView = {
+        id,
+        name: opts.name?.trim() || "微信 ClawBot（演示）",
+        kind: "weixin",
+        enabled: true,
+        endpoint: opts.endpoint?.trim() || null,
+        chatId: null,
+        accountId: "demo-bot@im.bot",
+        proxyId: opts.proxyId ?? null,
+        hasSecret: true,
+        bidirectional: true,
+        ownerPeerId: "demo-owner@im.wechat",
+        voiceReplyMode: opts.voiceReplyMode ?? "on_request",
+        connectionState: "connected",
+        lastInboundAt: Date.now(),
+        lastTestAt: null,
+        lastTestOk: null,
+        lastError: null,
+      };
+      const exists = extChannels.some(c => c.id === id);
+      extChannels = exists ? extChannels.map(c => (c.id === id ? saved : c)) : [saved, ...extChannels];
+      return { status: "confirmed", channel: saved, botId: saved.accountId ?? null, ownerPeerId: saved.ownerPeerId ?? null };
     },
 
     async listVault() {

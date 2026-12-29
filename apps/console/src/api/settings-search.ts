@@ -23,7 +23,7 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
   { id: "api-channels", title: "直连 API 渠道与服务商预设", pathLabel: "模型与连接 › 模型与分流", keywords: "api 渠道 密钥 key openai anthropic claude gemini deepseek openrouter siliconflow qwen 通义千问 kimi 月之暗面 glm 智谱 grok xai ollama lmstudio 中转", tab: "models", modelsSubTab: "models" },
   { id: "cli-accounts", title: "官方订阅工具账号与额度（反重力 / Codex / Claude / OpenCode）", pathLabel: "模型与连接 › 账号与额度", keywords: "官方 订阅 账号 额度 反重力 antigravity codex claude code opencode 切号 冷却 登录 安装", tab: "models", modelsSubTab: "accounts" },
   { id: "proxies", title: "固定代理与出口节点", pathLabel: "模型与连接 › 固定代理", keywords: "代理 固定代理 proxy http socks5 出口 节点 翻墙", tab: "models", modelsSubTab: "proxies" },
-  { id: "ext-channels", title: "外部消息通知渠道", pathLabel: "模型与连接 › 外部渠道", keywords: "外部渠道 飞书 telegram webhook 通知 推送 机器人", tab: "models", modelsSubTab: "channels" },
+  { id: "ext-channels", title: "外部渠道与远程聊天（微信 / 飞书 / Telegram）", pathLabel: "模型与连接 › 外部渠道", keywords: "外部渠道 微信 weixin clawbot 扫码 飞书 telegram webhook 双向 远程聊天 手机 语音回复 通知 推送 机器人", tab: "models", modelsSubTab: "channels" },
   { id: "desktop", title: "助理电脑与安全文件互传", pathLabel: "工具与电脑 › 助理电脑", keywords: "助理电脑 桌面 镜像 开机 实时画面 接管 互传 docker orbstack", tab: "tools", toolsSubTab: "computer" },
   { id: "host-control", title: "本机操控与系统权限", pathLabel: "工具与电脑 › 本机操控", keywords: "本机操控 驱动 macos 辅助功能 屏幕录制 鼠标 键盘 冲突 浏览器 windows uac 提权", tab: "tools", toolsSubTab: "host" },
   { id: "mcp", title: "外部扩展（MCP）", pathLabel: "工具与电脑 › 外部扩展", keywords: "mcp 扩展 插件 stdio http 工具", tab: "tools", toolsSubTab: "mcp" },

@@ -12,6 +12,7 @@ import { DesktopExchangeCard } from "./DesktopExchangeCard.tsx";
 import { MacosPermissionsCard } from "./MacosPermissionsCard.tsx";
 import { SettingsDesktopPanel } from "./SettingsDesktopPanel.tsx";
 import { SettingsHostDriverCard } from "./SettingsHostDriverCard.tsx";
+import { SettingHelpTip } from "./SettingHelpTip.tsx";
 import { SettingsMcpSection } from "./SettingsMcpSection.tsx";
 
 export type ToolsSubTab = "computer" | "host" | "mcp" | "vault";
@@ -86,11 +87,15 @@ export function SettingsToolsPanel({
 
   return (
     <>
-      <div>
-        <h1>工具与电脑</h1>
-        <p className="settings-sub">
-          管理助理电脑、本机操控环境与外部扩展（MCP）；在「常规」开启完全权限后，派司可直接读写本机任意项目与目录、只读查看本机其他软件目录与数据库、复用本机 Git/SSH 登录态并操作本机应用，仍严守锁屏/密码框、明文密钥、软件自身核心数据与运行中数据库防写红线。
-        </p>
+      <div className="settings-page-head">
+        <div className="settings-head-row">
+          <h1>工具与电脑</h1>
+          <SettingHelpTip
+            label="工具与电脑安全说明"
+            text="管理助理电脑、本机操控环境与外部扩展（MCP）；在「常规」开启完全权限后，派司可直接读写本机任意项目与目录、只读查看本机其他软件目录与数据库、复用本机 Git/SSH 登录态并操作本机应用，仍严守锁屏/密码框、明文密钥、软件自身核心数据与运行中数据库防写红线。"
+          />
+        </div>
+        <p className="settings-sub">管理助理电脑、本机操控与外部扩展</p>
       </div>
 
       <div className="seg-group settings-top-seg" role="tablist" aria-label="工具与电脑分类">

@@ -154,7 +154,9 @@ export type VoiceTranscribeResult = Readonly<{
   model: string;
 }>;
 
-export type ExtChannelKind = "webhook" | "feishu" | "telegram";
+export type ExtChannelKind = "webhook" | "feishu" | "telegram" | "weixin";
+export type ExtVoiceReplyMode = "on_request" | "always" | "off";
+export type ExtChannelConnectionState = "off" | "connecting" | "connected" | "error" | "session_expired";
 export type ExtChannelView = Readonly<{
   id: string;
   name: string;
@@ -162,8 +164,15 @@ export type ExtChannelView = Readonly<{
   enabled: boolean;
   endpoint: string | null;
   chatId: string | null;
+  appId?: string | null;
+  accountId?: string | null;
   proxyId: string | null;
   hasSecret: boolean;
+  bidirectional?: boolean;
+  ownerPeerId?: string | null;
+  voiceReplyMode?: ExtVoiceReplyMode;
+  connectionState?: ExtChannelConnectionState;
+  lastInboundAt?: UtcMillis | null;
   lastTestAt: UtcMillis | null;
   lastTestOk: boolean | null;
   lastError: string | null;
@@ -175,9 +184,24 @@ export type ExtChannelInput = Readonly<{
   enabled?: boolean;
   endpoint?: string | null;
   chatId?: string | null;
+  appId?: string | null;
+  accountId?: string | null;
   proxyId?: string | null;
   secret?: string;
   clearSecret?: boolean;
+  bidirectional?: boolean;
+  ownerPeerId?: string | null;
+  voiceReplyMode?: ExtVoiceReplyMode;
+}>;
+export type ExtWeixinQrStartResult = Readonly<{
+  qrcode: string;
+  qrcodeUrl: string;
+}>;
+export type ExtWeixinQrPollResult = Readonly<{
+  status: "wait" | "scanned" | "confirmed" | "expired";
+  channel?: ExtChannelView;
+  botId?: string | null;
+  ownerPeerId?: string | null;
 }>;
 export type ExtChannelSendResult = Readonly<{
   id: string;
@@ -216,6 +240,16 @@ export type Phase3Command = ProactiveCommand | VoiceModeCommand | Readonly<
   | { kind: "ext.channels.remove"; id: string }
   | { kind: "ext.channels.test"; id: string }
   | { kind: "ext.channels.send"; id: string; text: string }
+  | { kind: "ext.channels.weixin.qr_start"; endpoint?: string | null; proxyId?: string | null }
+  | {
+    kind: "ext.channels.weixin.qr_poll";
+    qrcode: string;
+    channelId?: string | null;
+    name?: string | null;
+    endpoint?: string | null;
+    proxyId?: string | null;
+    voiceReplyMode?: ExtVoiceReplyMode | null;
+  }
 >;
 
 export type Phase3Replies = ProactiveReplies & VoiceModeReplies & {
@@ -248,6 +282,8 @@ export type Phase3Replies = ProactiveReplies & VoiceModeReplies & {
   "ext.channels.remove": Readonly<{ id: string; removed: true }>;
   "ext.channels.test": ExtChannelView;
   "ext.channels.send": ExtChannelSendResult;
+  "ext.channels.weixin.qr_start": ExtWeixinQrStartResult;
+  "ext.channels.weixin.qr_poll": ExtWeixinQrPollResult;
 };
 
 export function isPhase3CommandName(name: string): boolean {

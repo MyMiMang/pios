@@ -59,6 +59,7 @@ export function useRef(init) {
   return ctx.states.get(key);
 }
 export function useEffect() { if (!ctx) return RealReact.useEffect(...arguments); }
+export function useId() { return ctx ? "id-" + slot() : RealReact.useId(); }
 export function useCallback(fn) { return ctx ? fn : RealReact.useCallback(fn, arguments[1]); }
 export function useMemo(fn) { return ctx ? fn() : RealReact.useMemo(fn, arguments[1]); }
 export function useContext(c) { return ctx ? c._currentValue : RealReact.useContext(c); }

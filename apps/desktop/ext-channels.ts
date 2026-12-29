@@ -2,19 +2,30 @@ import { createHmac, randomBytes } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { join } from "node:path";
-import { CompanyError } from "../../packages/company/src/index.ts";
-import { validPort } from "../../packages/contracts/src/index.ts";
+import { CompanyError, type CompanyStore } from "../../packages/company/src/index.ts";
+import { validPort, type ChatApprovalCard, type MessageId } from "../../packages/contracts/src/index.ts";
 import type {
   ExtChannelInput, ExtChannelKind, ExtChannelSendResult, ExtChannelView,
+  ExtVoiceReplyMode, ExtWeixinQrPollResult, ExtWeixinQrStartResult,
 } from "../../packages/contracts/src/phase3.ts";
 import { assertWriter, createSecretBox, verifyChain, type Writer } from "../../packages/platform/src/index.ts";
 import { endpoint, resourceRequest, RuntimeError, type Runtime } from "../../packages/runtime/src/index.ts";
+import type { ChatApprovals } from "./chat-approvals.ts";
+import { fetchFeishuWsEndpoint, getFeishuTenantToken, sendFeishuAppText } from "./ext-channel-feishu-ws.ts";
+import { createExtChannelBridge } from "./ext-channel-inbound.ts";
+import { TELEGRAM_DEFAULT_BASE } from "./ext-channel-telegram.ts";
+import {
+  getWeixinUpdates, pollWeixinQrStatus, sendWeixinText, startWeixinQrLogin,
+} from "./ext-channel-weixin.ts";
+import type { CompanyOrchestrator } from "./orchestrator.ts";
+import type { VoiceService } from "./voice.ts";
 
 const MAX_CHANNELS = 32;
 const MAX_SEND_CHARS = 4000;
 const MAX_REPLY_BYTES = 262_144;
 const ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{1,63}$/;
-const TELEGRAM_DEFAULT_BASE = "https://api.telegram.org";
+const VALID_KINDS = new Set<ExtChannelKind>(["webhook", "feishu", "telegram", "weixin"]);
+const VALID_VOICE_MODES = new Set<ExtVoiceReplyMode>(["on_request", "always", "off"]);
 
 type StoredChannel = {
   id: string;
@@ -23,11 +34,23 @@ type StoredChannel = {
   enabled: boolean;
   endpoint: string | null;
   chatId: string | null;
+  appId?: string | null;
+  accountId?: string | null;
   proxyId: string | null;
+  bidirectional?: boolean;
+  ownerPeerId?: string | null;
+  voiceReplyMode?: ExtVoiceReplyMode;
   lastTestAt: number | null;
   lastTestOk: boolean | null;
   lastError: string | null;
 };
+
+export type ExtChannelsDeps = Readonly<{
+  store?: CompanyStore;
+  orchestrator?: Pick<CompanyOrchestrator, "submitMessage" | "onChatSettled" | "respondApproval">;
+  approvals?: Pick<ChatApprovals, "list" | "respond">;
+  voice?: Pick<VoiceService, "getConfig" | "transcribe" | "speak">;
+}>;
 
 async function drainBounded(res: IncomingMessage, maxBytes: number): Promise<string> {
   const chunks: Buffer[] = [];
@@ -45,6 +68,17 @@ function safeErrorLabel(error: unknown): string {
   if (error instanceof RuntimeError) return error.code;
   if (error instanceof CompanyError) return error.code;
   return "unavailable";
+}
+
+function cleanOptionalField(value: unknown, maxLen: number, label: string): string | null {
+  if (value === undefined || value === null || value === "") return null;
+  if (typeof value !== "string") throw new CompanyError("bad_request", `Invalid ${label}`);
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (trimmed.length > maxLen || /[\u0000-\u001f\u007f]/.test(trimmed)) {
+    throw new CompanyError("bad_request", `Invalid ${label}`);
+  }
+  return trimmed;
 }
 
 export function validateWebhookUrl(raw: string): URL {
@@ -75,8 +109,9 @@ export function validateWebhookUrl(raw: string): URL {
   return url;
 }
 
-export function createExtChannelsService(writer: Writer, runtime: Runtime) {
+export function createExtChannelsService(writer: Writer, runtime: Runtime, deps: ExtChannelsDeps = {}) {
   const secrets = createSecretBox(writer, "ext-channels");
+  let started = false;
 
   function filePath(): string {
     assertWriter(writer);
@@ -112,7 +147,7 @@ export function createExtChannelsService(writer: Writer, runtime: Runtime) {
     }
   }
 
-  function toView(item: StoredChannel, secretKeys: ReadonlySet<string>): ExtChannelView {
+  function toBridgeRecord(item: StoredChannel) {
     return Object.freeze({
       id: item.id,
       name: item.name,
@@ -120,11 +155,54 @@ export function createExtChannelsService(writer: Writer, runtime: Runtime) {
       enabled: item.enabled,
       endpoint: item.endpoint,
       chatId: item.chatId,
+      appId: item.appId ?? null,
+      accountId: item.accountId ?? null,
+      proxyId: item.proxyId,
+      bidirectional: Boolean(item.bidirectional),
+      ownerPeerId: item.ownerPeerId ?? null,
+      voiceReplyMode: item.voiceReplyMode && VALID_VOICE_MODES.has(item.voiceReplyMode) ? item.voiceReplyMode : "on_request",
+    });
+  }
+
+  const bridge = createExtChannelBridge({
+    writerRoot: writer.root,
+    runtime,
+    ...(deps.store ? { store: deps.store } : {}),
+    ...(deps.orchestrator ? { orchestrator: deps.orchestrator } : {}),
+    ...(deps.approvals ? { approvals: deps.approvals } : {}),
+    ...(deps.voice ? { voice: deps.voice } : {}),
+    loadChannels: () => loadAll().map(toBridgeRecord),
+    getSecret: (channelId, signal) => secrets.get(channelId, signal),
+  });
+
+  function reconcileIfStarted(): void {
+    if (started) bridge.reconcile();
+  }
+
+  function toView(item: StoredChannel, secretKeys: ReadonlySet<string>): ExtChannelView {
+    const rt = bridge.getStatus(item.id);
+    const voiceReplyMode = item.voiceReplyMode && VALID_VOICE_MODES.has(item.voiceReplyMode)
+      ? item.voiceReplyMode
+      : "on_request";
+    return Object.freeze({
+      id: item.id,
+      name: item.name,
+      kind: item.kind,
+      enabled: item.enabled,
+      endpoint: item.endpoint,
+      chatId: item.chatId,
+      appId: item.appId ?? null,
+      accountId: item.accountId ?? null,
       proxyId: item.proxyId,
       hasSecret: secretKeys.has(item.id),
+      bidirectional: Boolean(item.bidirectional),
+      ownerPeerId: item.ownerPeerId ?? null,
+      voiceReplyMode,
+      connectionState: rt.connectionState,
+      lastInboundAt: rt.lastInboundAt,
       lastTestAt: item.lastTestAt,
       lastTestOk: item.lastTestOk,
-      lastError: item.lastError,
+      lastError: rt.lastError ?? item.lastError,
     });
   }
 
@@ -138,11 +216,14 @@ export function createExtChannelsService(writer: Writer, runtime: Runtime) {
     if (typeof input.name !== "string" || !input.name.trim() || input.name.trim().length > 120) {
       throw new CompanyError("bad_request", "Invalid channel name");
     }
-    if (input.kind !== "webhook" && input.kind !== "feishu" && input.kind !== "telegram") {
+    if (!VALID_KINDS.has(input.kind)) {
       throw new CompanyError("bad_request", "Invalid channel kind");
     }
     if (input.enabled !== undefined && typeof input.enabled !== "boolean") {
       throw new CompanyError("bad_request", "Invalid channel enabled flag");
+    }
+    if (input.bidirectional !== undefined && typeof input.bidirectional !== "boolean") {
+      throw new CompanyError("bad_request", "Invalid bidirectional flag");
     }
     const items = loadAll();
     let id = input.id !== undefined ? input.id.trim() : "";
@@ -155,24 +236,35 @@ export function createExtChannelsService(writer: Writer, runtime: Runtime) {
     if (idx < 0 && items.length >= MAX_CHANNELS) throw new CompanyError("conflict", "External channel limit reached");
     const existing = idx >= 0 ? items[idx]! : null;
 
+    const appId = input.appId !== undefined
+      ? cleanOptionalField(input.appId, 128, "appId")
+      : (existing?.kind === input.kind ? (existing.appId ?? null) : null);
+    const accountId = input.accountId !== undefined
+      ? cleanOptionalField(input.accountId, 128, "accountId")
+      : (existing?.kind === input.kind ? (existing.accountId ?? null) : null);
+    const ownerPeerId = input.ownerPeerId !== undefined
+      ? cleanOptionalField(input.ownerPeerId, 128, "ownerPeerId")
+      : (existing?.kind === input.kind ? (existing.ownerPeerId ?? null) : null);
+    const bidirectional = input.bidirectional ?? (existing?.kind === input.kind ? Boolean(existing.bidirectional) : input.kind === "weixin");
+    const voiceReplyMode: ExtVoiceReplyMode = input.voiceReplyMode !== undefined
+      ? (VALID_VOICE_MODES.has(input.voiceReplyMode) ? input.voiceReplyMode : (() => { throw new CompanyError("bad_request", "Invalid voiceReplyMode"); })())
+      : (existing?.voiceReplyMode && VALID_VOICE_MODES.has(existing.voiceReplyMode) ? existing.voiceReplyMode : "on_request");
+
     let normalizedEndpoint: string | null = null;
     if (input.endpoint !== undefined && input.endpoint !== null && input.endpoint.trim() !== "") {
       if (typeof input.endpoint !== "string") throw new CompanyError("bad_request", "Invalid endpoint");
-      normalizedEndpoint = input.kind === "telegram"
-        ? endpoint(input.endpoint.trim()).href
-        : validateWebhookUrl(input.endpoint.trim()).href;
-    } else if (input.kind === "webhook" || input.kind === "feishu") {
+      const trimmedEp = input.endpoint.trim();
+      normalizedEndpoint = (input.kind === "telegram" || input.kind === "weixin" || (input.kind === "feishu" && Boolean(appId)))
+        ? endpoint(trimmedEp).href
+        : validateWebhookUrl(trimmedEp).href;
+    } else if (input.kind === "webhook" || (input.kind === "feishu" && !appId)) {
       throw new CompanyError("bad_request", "Endpoint is required for webhook/feishu");
     }
 
-    let chatId: string | null = null;
-    if (input.chatId !== undefined && input.chatId !== null && input.chatId.trim() !== "") {
-      if (typeof input.chatId !== "string" || input.chatId.trim().length > 64 || /[\u0000-\u001f\u007f]/.test(input.chatId)) {
-        throw new CompanyError("bad_request", "Invalid chatId");
-      }
-      chatId = input.chatId.trim();
-    } else if (input.kind === "telegram") {
-      throw new CompanyError("bad_request", "chatId is required for telegram");
+    let chatId = cleanOptionalField(input.chatId, 128, "chatId");
+    if (input.kind === "telegram" && !chatId) {
+      if (bidirectional && ownerPeerId) chatId = ownerPeerId;
+      else throw new CompanyError("bad_request", "chatId is required for telegram");
     }
 
     let proxyId: string | null = null;
@@ -199,7 +291,12 @@ export function createExtChannelsService(writer: Writer, runtime: Runtime) {
       enabled: input.enabled ?? existing?.enabled ?? true,
       endpoint: normalizedEndpoint,
       chatId,
+      appId,
+      accountId,
       proxyId,
+      bidirectional: input.kind === "webhook" ? false : bidirectional,
+      ownerPeerId,
+      voiceReplyMode,
       lastTestAt: existing?.lastTestAt ?? null,
       lastTestOk: existing?.lastTestOk ?? null,
       lastError: existing?.lastError ?? null,
@@ -207,6 +304,7 @@ export function createExtChannelsService(writer: Writer, runtime: Runtime) {
     if (idx >= 0) items[idx] = next;
     else items.unshift(next);
     saveAll(items);
+    reconcileIfStarted();
     return toView(next, await secrets.keys(signal));
   }
 
@@ -217,16 +315,45 @@ export function createExtChannelsService(writer: Writer, runtime: Runtime) {
     if (next.length === items.length) throw new CompanyError("not_found", "Unknown external channel");
     saveAll(next);
     await secrets.remove(id, signal);
+    reconcileIfStarted();
     return Object.freeze({ id, removed: true });
   }
 
-  async function deliver(channel: StoredChannel, text: string, parentSignal?: AbortSignal): Promise<ExtChannelSendResult> {
+  async function deliver(channel: StoredChannel, text: string, parentSignal?: AbortSignal, isTest = false): Promise<ExtChannelSendResult> {
     const stop = parentSignal
       ? AbortSignal.any([parentSignal, AbortSignal.timeout(25_000)])
       : AbortSignal.timeout(25_000);
     const rawProxy = runtime.proxyUrl(channel.proxyId);
     const proxy = rawProxy ? endpoint(rawProxy, true) : null;
     const secret = await secrets.get(channel.id, stop);
+
+    if (channel.kind === "weixin") {
+      if (!secret) throw new CompanyError("conflict", "Missing weixin bot token");
+      const peer = channel.ownerPeerId?.trim() || channel.chatId?.trim() || "";
+      const ctx = peer ? bridge.getWeixinContextToken(channel.id, peer) : "";
+      if (isTest && (!peer || !ctx)) {
+        const res = await getWeixinUpdates(channel.endpoint, secret, "", proxy, stop, channel.accountId);
+        if (res.sessionExpired) throw new RuntimeError("unauthorized", "unauthorized");
+        return Object.freeze({ id: channel.id, ok: true, statusCode: 200, detail: "WeChat iLink OK" });
+      }
+      if (!peer) throw new CompanyError("bad_request", "Missing weixin ownerPeerId");
+      await sendWeixinText(channel.endpoint, secret, peer, text, ctx, proxy, stop);
+      return Object.freeze({ id: channel.id, ok: true, statusCode: 200, detail: "HTTP 200" });
+    }
+
+    if (channel.kind === "feishu" && channel.appId) {
+      if (!secret) throw new CompanyError("conflict", "Missing feishu app secret");
+      const peer = channel.ownerPeerId?.trim() || channel.chatId?.trim() || "";
+      if (isTest && !peer) {
+        await getFeishuTenantToken(channel.endpoint, channel.appId, secret, proxy, stop);
+        await fetchFeishuWsEndpoint(channel.endpoint, channel.appId, secret, proxy, stop);
+        return Object.freeze({ id: channel.id, ok: true, statusCode: 200, detail: "Feishu App WS OK" });
+      }
+      if (!peer) throw new CompanyError("bad_request", "Missing feishu ownerPeerId or chatId");
+      const tok = await getFeishuTenantToken(channel.endpoint, channel.appId, secret, proxy, stop);
+      await sendFeishuAppText(channel.endpoint, tok.token, peer, text, proxy, stop);
+      return Object.freeze({ id: channel.id, ok: true, statusCode: 200, detail: "HTTP 200" });
+    }
 
     let targetUrl: URL;
     let payload: Record<string, unknown>;
@@ -247,11 +374,12 @@ export function createExtChannelsService(writer: Writer, runtime: Runtime) {
         payload = { msg_type: "text", content: { text } };
       }
     } else {
-      if (!channel.chatId) throw new CompanyError("bad_request", "Missing telegram chatId");
+      const targetChat = channel.chatId?.trim() || channel.ownerPeerId?.trim() || "";
+      if (!targetChat) throw new CompanyError("bad_request", "Missing telegram chatId");
       if (!secret) throw new CompanyError("conflict", "Missing telegram bot token");
       const base = (channel.endpoint ?? TELEGRAM_DEFAULT_BASE).replace(/\/+$/, "");
       targetUrl = endpoint(`${base}/bot${encodeURIComponent(secret)}/sendMessage`);
-      payload = { chat_id: channel.chatId, text };
+      payload = { chat_id: targetChat, text };
     }
 
     const body = Buffer.from(JSON.stringify(payload), "utf8");
@@ -295,7 +423,7 @@ export function createExtChannelsService(writer: Writer, runtime: Runtime) {
     if (!item) throw new CompanyError("not_found", "Unknown external channel");
     const at = Date.now();
     try {
-      await deliver(item, "PiOS 外部渠道连通性测试", signal);
+      await deliver(item, "PiOS 外部渠道连通性测试", signal, true);
       item.lastTestAt = at;
       item.lastTestOk = true;
       item.lastError = null;
@@ -319,9 +447,88 @@ export function createExtChannelsService(writer: Writer, runtime: Runtime) {
     const item = items.find(c => c.id === id);
     if (!item) throw new CompanyError("not_found", "Unknown external channel");
     if (!item.enabled) throw new CompanyError("conflict", "External channel is disabled");
-    return deliver(item, rawText.trim(), signal);
+    return deliver(item, rawText.trim(), signal, false);
   }
 
-  return Object.freeze({ list, put, remove, test: testChannel, send });
+  async function weixinQrStart(
+    opts: Readonly<{ endpoint?: string | null; proxyId?: string | null }>,
+    signal?: AbortSignal,
+  ): Promise<ExtWeixinQrStartResult> {
+    const rawProxy = opts.proxyId ? runtime.proxyUrl(opts.proxyId) : null;
+    const proxy = rawProxy ? endpoint(rawProxy, true) : null;
+    const stop = signal ? AbortSignal.any([signal, AbortSignal.timeout(25_000)]) : AbortSignal.timeout(25_000);
+    return startWeixinQrLogin(opts.endpoint ?? null, proxy, stop);
+  }
+
+  async function weixinQrPoll(
+    opts: Readonly<{
+      qrcode: string;
+      channelId?: string | null;
+      name?: string | null;
+      endpoint?: string | null;
+      proxyId?: string | null;
+      voiceReplyMode?: ExtVoiceReplyMode | null;
+    }>,
+    signal?: AbortSignal,
+  ): Promise<ExtWeixinQrPollResult> {
+    if (typeof opts.qrcode !== "string" || !opts.qrcode.trim() || opts.qrcode.length > 512) {
+      throw new CompanyError("bad_request", "Invalid qrcode");
+    }
+    const rawProxy = opts.proxyId ? runtime.proxyUrl(opts.proxyId) : null;
+    const proxy = rawProxy ? endpoint(rawProxy, true) : null;
+    const stop = signal ? AbortSignal.any([signal, AbortSignal.timeout(40_000)]) : AbortSignal.timeout(40_000);
+    const res = await pollWeixinQrStatus(opts.endpoint ?? null, opts.qrcode.trim(), proxy, stop);
+    if (res.status !== "confirmed" || !res.botToken) {
+      return Object.freeze({ status: res.status });
+    }
+    const items = loadAll();
+    const existing = opts.channelId ? items.find(c => c.id === opts.channelId) : undefined;
+    const saved = await put({
+      ...(existing ? { id: existing.id } : {}),
+      name: (opts.name?.trim() || existing?.name || "微信 ClawBot").slice(0, 120),
+      kind: "weixin",
+      enabled: true,
+      endpoint: res.baseUrl ?? opts.endpoint ?? existing?.endpoint ?? null,
+      accountId: res.botId ?? existing?.accountId ?? null,
+      ownerPeerId: res.userId ?? existing?.ownerPeerId ?? null,
+      proxyId: opts.proxyId ?? existing?.proxyId ?? null,
+      secret: res.botToken,
+      bidirectional: true,
+      voiceReplyMode: opts.voiceReplyMode ?? existing?.voiceReplyMode ?? "on_request",
+    }, signal);
+    return Object.freeze({
+      status: "confirmed",
+      channel: saved,
+      botId: res.botId ?? null,
+      ownerPeerId: res.userId ?? null,
+    });
+  }
+
+  function start(): void {
+    started = true;
+    bridge.reconcile();
+  }
+
+  function notifyChatApproval(card: ChatApprovalCard, messageId: MessageId | null): void {
+    bridge.notifyChatApproval(card, messageId);
+  }
+
+  async function close(): Promise<void> {
+    started = false;
+    await bridge.close();
+  }
+
+  return Object.freeze({
+    list,
+    put,
+    remove,
+    test: testChannel,
+    send,
+    weixinQrStart,
+    weixinQrPoll,
+    start,
+    notifyChatApproval,
+    close,
+  });
 }
 export type ExtChannelsService = ReturnType<typeof createExtChannelsService>;

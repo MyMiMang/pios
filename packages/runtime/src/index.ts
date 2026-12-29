@@ -8,7 +8,7 @@ import { resolveProbeTimeouts, type ProbeTimeouts } from "./cli-probe.ts";
 import { createCliSessionPool } from "./cli-session-pool.ts";
 import { driverDownloader, localAsrDownloader } from "./transport.ts";
 import { memoryModel } from "./memory-model.ts";
-export { resourceRequest, isApiContextOverflowText } from "./transport.ts";
+export { checkOffline, resourceRequest, tunnel, isApiContextOverflowText } from "./transport.ts";
 export * from "./context-budget.ts";
 import type { TerminalAuth } from "./terminal-auth.ts";
 import { antigravity } from "./antigravity.ts";

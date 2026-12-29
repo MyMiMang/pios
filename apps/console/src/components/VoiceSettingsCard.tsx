@@ -13,6 +13,7 @@ import {
 import type { Phase3Actions } from "../state/usePhase3Actions.ts";
 import { useVoiceModePrefs } from "../state/voice-mode-prefs.ts";
 import { ChannelDirectory } from "./ChannelDirectory.ts";
+import { SettingHelpTip } from "./SettingHelpTip.tsx";
 import { VoiceCloudConfigForm } from "./VoiceCloudConfigForm.tsx";
 import { VoiceLocalAsrSection } from "./VoiceLocalAsrSection.tsx";
 import { VoiceLocalTtsSection } from "./VoiceLocalTtsSection.tsx";
@@ -310,7 +311,7 @@ export function VoiceSettingsCard({
     if (!res.ok) setFormErr(res.message);
   };
 
-  const sttModeDesc = sttMode === "local_onnx"
+  const sttModeHelp = sttMode === "local_onnx"
     ? "内置高精度离线语音识别，全程本机运行、录音不上传云端；中英混合与中文口令更准确。"
     : sttMode === "local_streaming"
       ? (isWindows
@@ -321,17 +322,41 @@ export function VoiceSettingsCard({
         : (isWindows
           ? "关闭语音输入识别；开启本地高精度或云端接口即可直接语音通话。"
           : "关闭语音输入识别；开启本地高精度或系统离线即可直接语音通话。");
+  const sttModeShort = sttMode === "local_onnx"
+    ? "本机离线识别，录音不上传云端"
+    : sttMode === "local_streaming"
+      ? (isWindows ? "仅支持 macOS，请切至其他模式" : "macOS 本机流式离线识别")
+      : sttMode === "openai_compat"
+        ? "支持多协议云端识别，可独立混搭"
+        : "已关闭语音输入识别";
   const sttOptions: readonly (readonly [VoiceSttMode, string])[] = isWindows
     ? [["local_onnx", "本地高精度（推荐）"], ["openai_compat", "云端 / 自定义接口"], ["off", "关闭"]]
     : [["local_onnx", "本地高精度（推荐）"], ["local_streaming", "系统离线"], ["openai_compat", "云端 / 自定义接口"], ["off", "关闭"]];
 
-  const ttsModeDesc = ttsMode === "local_onnx"
+  const ttsModeHelp = ttsMode === "local_onnx"
     ? "本机离线神经网络合成，免费自然不上传云端；支持边算边播与多音色语速调节。"
     : ttsMode === "openai_compat"
       ? "支持火山豆包、MiniMax、百炼 Qwen3-TTS、Fish Audio、ElevenLabs、Azure 与 OpenAI 兼容接口，支持一键预设与分句流式播放。"
       : isWindows
         ? "默认使用本机 Windows 系统语音，免费无延迟；也可切换到兼容接口。"
         : "默认使用本机 macOS 系统语音，免费无延迟；也可切换到兼容接口。";
+  const ttsModeShort = ttsMode === "local_onnx"
+    ? "本机离线神经合成，免费不上传"
+    : ttsMode === "openai_compat"
+      ? "多协议云端朗读，支持分句流式"
+      : ttsMode === "off"
+        ? "已关闭语音朗读"
+        : isWindows
+          ? "本机 Windows 系统语音，零延迟"
+          : "本机 macOS 系统语音，零延迟";
+  const sendPolicyHelp = voiceModePrefs.sendPolicy === "direct"
+    ? "识别后直接发送；支付、发信、删除、终端等高危操作仍需你手动确认。"
+    : "只改变识别后发句方式，不影响常规连贯执行与高危操作手动确认的安全边界。";
+  const sendPolicyShort = voiceModePrefs.sendPolicy === "direct"
+    ? "识别即发，高危操作仍需确认"
+    : voiceModePrefs.sendPolicy === "manual"
+      ? "识别后等你手动确认再发"
+      : "识别后留 2 秒可随时撤回";
 
   return (
     <section className="set-card" id="settings-voice-card" data-settings-voice="true">
@@ -342,8 +367,14 @@ export function VoiceSettingsCard({
 
       <div className="set-row">
         <div>
-          <div className="set-row-name">启用语音朗读与识别</div>
-          <div className="set-row-desc">聊天框始终保留「语音操控」入口；关闭后点击会引导回到这里开启，开启后按需提供朗读与语音识别。</div>
+          <div className="set-row-name">
+            <span>启用语音朗读与识别</span>
+            <SettingHelpTip
+              label="语音总开关说明"
+              text="聊天框始终保留「语音操控」入口；关闭后点击会引导回到这里开启，开启后按需提供朗读与语音识别。"
+            />
+          </div>
+          <div className="set-row-desc">开启后按需提供朗读与语音识别</div>
         </div>
         <button
           type="button" id="switch-voice-enabled" className="switch-btn" role="switch"
@@ -354,8 +385,11 @@ export function VoiceSettingsCard({
 
       <div className="set-row" data-voice-tts-row="true">
         <div>
-          <div className="set-row-name">朗读方式</div>
-          <div className="set-row-desc">{ttsModeDesc}</div>
+          <div className="set-row-name">
+            <span>朗读方式</span>
+            <SettingHelpTip label="朗读方式说明" text={ttsModeHelp} />
+          </div>
+          <div className="set-row-desc">{ttsModeShort}</div>
           {ttsReadiness.detail && (
             <div className="set-row-desc vc-model-summary-hint" role="status" data-voice-tts-hint="true">{ttsReadiness.detail}</div>
           )}
@@ -387,8 +421,11 @@ export function VoiceSettingsCard({
 
       <div className="set-row" data-voice-stt-row="true">
         <div>
-          <div className="set-row-name">语音识别方式（STT）</div>
-          <div className="set-row-desc">{sttModeDesc}</div>
+          <div className="set-row-name">
+            <span>语音识别方式（STT）</span>
+            <SettingHelpTip label="语音识别方式说明" text={sttModeHelp} />
+          </div>
+          <div className="set-row-desc">{sttModeShort}</div>
         </div>
         <div className="seg-group" role="group" aria-label="语音识别方式" style={{ flexWrap: "wrap" }}>
           {sttOptions.map(([mode, label]) => (
@@ -414,8 +451,14 @@ export function VoiceSettingsCard({
 
       <div className="set-row">
         <div>
-          <div className="set-row-name">语音操控方式</div>
-          <div className="set-row-desc">默认连续语音通话，点一次即可持续对话并自动播报回复，退出即释放麦克风；也可切回单句发送。</div>
+          <div className="set-row-name">
+            <span>语音操控方式</span>
+            <SettingHelpTip
+              label="语音操控方式说明"
+              text="默认连续语音通话，点一次即可持续对话并自动播报回复，退出即释放麦克风；也可切回单句发送。"
+            />
+          </div>
+          <div className="set-row-desc">默认连续通话，退出即释放麦克风</div>
         </div>
         <div className="seg-group" role="group" aria-label="语音操控入口模式">
           <button type="button" className="seg-btn" aria-pressed={voiceModePrefs.entryMode === "single"} onClick={() => updateVoiceModePrefs({ entryMode: "single" })}>单句发送</button>
@@ -425,12 +468,11 @@ export function VoiceSettingsCard({
 
       <div className="set-row">
         <div>
-          <div className="set-row-name">连续模式发句策略</div>
-          <div className="set-row-desc">
-            {voiceModePrefs.sendPolicy === "direct"
-              ? "识别后直接发送；支付、发信、删除、终端等高危操作仍需你手动确认。"
-              : "只改变识别后发句方式，不影响常规连贯执行与高危操作手动确认的安全边界。"}
+          <div className="set-row-name">
+            <span>连续模式发句策略</span>
+            <SettingHelpTip label="发句策略说明" text={sendPolicyHelp} />
           </div>
+          <div className="set-row-desc">{sendPolicyShort}</div>
         </div>
         <div className="seg-group" role="group" aria-label="连续模式发句策略">
           {([["preview_2s", "2 秒可撤回"], ["manual", "先确认再发"], ["direct", "连续直达"]] as readonly (readonly [VoiceModeSend, string])[]).map(([key, label]) => (

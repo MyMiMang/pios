@@ -9,6 +9,7 @@ import {
 } from "../state/useProactiveActions.ts";
 import { isImeEvent } from "../utils/ime.ts";
 import { ControlledStepList } from "./ControlledStepList.tsx";
+import { SettingHelpTip } from "./SettingHelpTip.tsx";
 
 interface ProactiveRemindersSectionProps {
   readonly phase3: Phase3Actions;
@@ -225,7 +226,13 @@ export function ProactiveRemindersSection({
   return (
     <section className="set-card" id="settings-proactive-card" data-settings-proactive="true">
       <div className="set-card-title">
-        <span>主动提醒（{items.length}）</span>
+        <span className="set-title-inline">
+          <span>主动提醒（{items.length}）</span>
+          <SettingHelpTip
+            label="主动提醒说明"
+            text="到点或项目有变化时先判断是否值得打扰，再主动来找你；平时零消耗，不会写入长期记忆。"
+          />
+        </span>
         <div className="proactive-head-actions">
           <div className="seg-group" role="tablist" aria-label="提醒筛选">
             <button
@@ -248,10 +255,6 @@ export function ProactiveRemindersSection({
             {formOpen ? "收起表单" : "+ 新建提醒"}
           </button>
         </div>
-      </div>
-
-      <div className="set-row-desc proactive-lead-desc">
-        到点或项目有变化时先判断是否值得打扰，再主动来找你；平时零消耗，不会写入长期记忆。
       </div>
 
       {formOpen && (

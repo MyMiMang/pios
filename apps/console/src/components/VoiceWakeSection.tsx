@@ -3,6 +3,7 @@ import type { LocalKwsStatusView, ProxyProfile, WakeWordPhrase } from "@pios/con
 import { formatBytesMB } from "../api/model-presets.ts";
 import type { ConsolePlatform } from "../api/platform.ts";
 import { CustomProxyPicker } from "./CustomProxyPicker.tsx";
+import { SettingHelpTip } from "./SettingHelpTip.tsx";
 import { formatLocalAsrError, formatLocalAsrPhaseLabel } from "./VoiceLocalAsrSection.tsx";
 
 const WAKE_PHRASES: readonly (readonly [WakeWordPhrase, string])[] = [
@@ -93,11 +94,13 @@ export function VoiceWakeSection({
         <div>
           <div className="voice-asr-title-row">
             <span className="set-row-name">全局快捷键一键唤麦</span>
+            <SettingHelpTip
+              label="全局快捷键说明"
+              text={`在任意窗口按下 ${shortcutLabel} 即可快速开启或结束连续语音操控（桌面应用生效）。`}
+            />
             <span className="tag" data-voice-hotkey-label="true">{shortcutLabel}</span>
           </div>
-          <div className="set-row-desc">
-            在任意窗口按下 {shortcutLabel} 即可快速开启或结束连续语音操控（桌面应用生效）。
-          </div>
+          <div className="set-row-desc">桌面端全局快速开关连续语音</div>
         </div>
         <button
           type="button"
@@ -116,10 +119,14 @@ export function VoiceWakeSection({
         <div>
           <div className="voice-asr-title-row">
             <span className="set-row-name">离线语音唤醒词</span>
+            <SettingHelpTip
+              label="离线语音唤醒词隐私说明"
+              text="默认关闭；仅在你主动下载离线唤醒模型并开启本开关后，才在空闲待命时于本机内存实时监听唤醒词，绝不录音落盘、绝不上传云端，进入通话或关闭开关立即释放麦克风。"
+            />
             <span className={badge.cls} data-local-kws-badge="true">{badge.label}</span>
           </div>
           <div className="set-row-desc" data-voice-wake-privacy="true">
-            默认关闭；仅在你主动下载离线唤醒模型并开启本开关后，才在空闲待命时于本机内存实时监听唤醒词，绝不录音落盘、绝不上传云端，进入通话或关闭开关立即释放麦克风。
+            默认关闭 · 纯本机内存待命，不录音不上传
           </div>
         </div>
         <button
@@ -153,9 +160,7 @@ export function VoiceWakeSection({
             <span className="voice-asr-model-name">离线唤醒词模型</span>
             <span className="tag">约 {sizeMb} MB</span>
           </div>
-          <div className="set-row-desc">
-            轻量中文/英文关键词检测模型，仅用于本地触发「你好派司 / 嗨派司」唤醒。
-          </div>
+          <div className="set-row-desc">本地触发「你好派司 / 嗨派司」</div>
           {isInstalling && progress && (
             <div className="voice-asr-progress" data-local-kws-progress="true">
               <div className="vc-progress-track" aria-hidden="true">

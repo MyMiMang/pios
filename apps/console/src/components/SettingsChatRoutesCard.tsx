@@ -8,6 +8,7 @@ import {
 } from "../api/catalog.ts";
 import { ChevronDownIcon } from "./Icons.tsx";
 import { ModelPickerPopover } from "./ModelPickerPopover.tsx";
+import { SettingHelpTip } from "./SettingHelpTip.tsx";
 
 type RoutePatch = Partial<Pick<ChatRouteSettings, ChatRouteSlot>>;
 
@@ -26,6 +27,7 @@ interface RouteRowMeta {
   readonly group: "chat" | "voice";
   readonly title: string;
   readonly desc: string;
+  readonly help: string;
   readonly popoverTitle: string;
   readonly popoverSubtitle: string;
 }
@@ -35,7 +37,8 @@ const ROUTE_ROWS: readonly RouteRowMeta[] = [
     key: "front",
     group: "chat",
     title: "前台快模型",
-    desc: "负责主对话日常聊天、快速判断与默认兜底；与主对话底部的模型选择器实时同步。",
+    desc: "主对话日常聊天与快速判断",
+    help: "负责主对话日常聊天、快速判断与默认兜底；与主对话底部的模型选择器实时同步。",
     popoverTitle: "选择前台快模型",
     popoverSubtitle: "选择后会立即保存，并与主对话底部的模型选择器保持同步。",
   },
@@ -43,7 +46,8 @@ const ROUTE_ROWS: readonly RouteRowMeta[] = [
     key: "brain",
     group: "chat",
     title: "总控大脑强模型",
-    desc: "负责复杂目标拆解、深度推演与多小组统筹；建议配置更强模型。",
+    desc: "复杂目标拆解与多小组统筹",
+    help: "负责复杂目标拆解、深度推演与多小组统筹；建议配置更强模型。",
     popoverTitle: "选择总控大脑强模型",
     popoverSubtitle: "选择后会立即保存；总控大脑可随时单独指定或与前台保持一致。",
   },
@@ -51,7 +55,8 @@ const ROUTE_ROWS: readonly RouteRowMeta[] = [
     key: "voiceFast",
     group: "voice",
     title: "电脑操控快模型（视觉执行）",
-    desc: "负责实时看屏幕并快速执行键鼠操作；未手动指定时自动选择可用视觉模型。",
+    desc: "实时看屏并执行键鼠操作",
+    help: "负责实时看屏幕并快速执行键鼠操作；未手动指定时自动选择可用视觉模型。",
     popoverTitle: "选择电脑操控快模型（视觉执行）",
     popoverSubtitle: "仅可选择支持看图的就绪模型；清空后自动择优选择可用视觉模型。",
   },
@@ -59,7 +64,8 @@ const ROUTE_ROWS: readonly RouteRowMeta[] = [
     key: "voiceSlow",
     group: "voice",
     title: "电脑操控慢模型（复核与规划）",
-    desc: "负责复杂步骤规划与关键结果复核；未手动指定时默认同快模型（单视觉兼任）。",
+    desc: "复杂步骤规划与结果复核",
+    help: "负责复杂步骤规划与关键结果复核；未手动指定时默认同快模型（单视觉兼任）。",
     popoverTitle: "选择电脑操控慢模型（复核与规划）",
     popoverSubtitle: "仅可选择支持看图的就绪模型；未单独指定时由快模型兼任复核。",
   },
@@ -248,6 +254,7 @@ export function SettingsChatRoutesCard({
         <div className="chat-route-info">
           <div style={{ display: "flex", alignItems: "center", gap: 7, flexWrap: "wrap" }}>
             <strong style={{ fontSize: 13 }}>{meta.title}</strong>
+            <SettingHelpTip label={`${meta.title}说明`} text={meta.help} />
             <span className={badgeCls} data-route-badge={meta.key}>{badgeText}</span>
           </div>
           <div className="set-row-desc">{meta.desc}</div>
@@ -318,11 +325,14 @@ export function SettingsChatRoutesCard({
       ref={hostRef}
     >
       <div className="set-card-title">
-        <span>对话模型与智能分流</span>
+        <span className="set-title-inline">
+          <span>对话模型与智能分流</span>
+          <SettingHelpTip
+            label="对话模型分流说明"
+            text="统一配置主对话前台/总控大脑分流，以及语音通话操控电脑专用的快/慢视觉模型（主对话与小组打字操电脑仍使用各自配置的模型）。"
+          />
+        </span>
         <span className="tag">{busy ? "保存中…" : "自动智能分流"}</span>
-      </div>
-      <div className="set-row-desc" style={{ marginTop: -4 }}>
-        统一配置主对话前台/总控大脑分流，以及语音通话操控电脑专用的快/慢视觉模型（主对话与小组打字操电脑仍使用各自配置的模型）。
       </div>
 
       <div className="chat-routes-list">

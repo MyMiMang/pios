@@ -6,6 +6,7 @@ import {
 import { consumeFullAccessFocus, subscribeFullAccessFocus } from "../state/full-access-focus.ts";
 import type { PermissionsActions } from "../state/usePermissionsActions.ts";
 import { FullAccessConfirmDialog, PermissionFeedback } from "./FullAccessConfirmDialog.tsx";
+import { SettingHelpTip } from "./SettingHelpTip.tsx";
 
 interface SettingsFullAccessCardProps {
   readonly actions: PermissionsActions;
@@ -82,11 +83,13 @@ export function SettingsFullAccessCard({ actions, onNavigateTools }: SettingsFul
         <div className="fa-head-copy">
           <div className="fa-title">
             <h2 id={label}>完整访问权限（一键完全权限）</h2>
+            <SettingHelpTip
+              label="完整访问权限详细说明"
+              text="打开后，派司与成员可直接读写本机任意项目与目录、只读查看本机其他软件目录与数据库、复用本机 Git/SSH 登录态并操作本机应用，浏览器、助理电脑与常规确认均自动放行，随时可以一键关回。锁屏与密码框、明文密钥、软件自身核心数据与运行中数据库防写以及网站登录/验证码四条红线始终拦住。"
+            />
             {full && <span className={`tag${on ? " tag-warn" : ""}`} data-fa-badge="true">{unconfirmed ? "未确认" : on ? "已开" : "未开"}</span>}
           </div>
-          <p className="fa-desc">
-            打开后，派司与成员可直接读写本机任意项目与目录、只读查看本机其他软件目录与数据库、复用本机 Git/SSH 登录态并操作本机应用，浏览器、助理电脑与常规确认均自动放行，随时可以一键关回。
-          </p>
+          <p className="fa-desc">读写本机项目、操作本机应用并放行常规确认</p>
         </div>
         {full && (
           <button
@@ -112,7 +115,7 @@ export function SettingsFullAccessCard({ actions, onNavigateTools }: SettingsFul
       {full && on && !unconfirmed && (
         <>
           <div className="notice-box ok" data-fa-still-asks="true">
-            已开启。派司与成员现可直接读写本机任意项目与目录、只读查看本机其他软件目录与数据库、复用本机 Git/SSH 登录态并操作本机应用；{full.stillAsks.map(a => ASK_TEXT[a].name).join("、")}仍会先问你，锁屏与密码框、明文密钥、软件自身核心数据与运行中数据库防写以及网站登录/验证码红线照旧拦着。
+            已开启：{full.stillAsks.map(a => ASK_TEXT[a].name).join("、")}仍会先问你；锁屏与密码框、明文密钥、软件自身核心数据与运行中数据库防写及登录/验证码红线照旧拦着。
           </div>
           {full.unavailable.length > 0 && (
             <div className="fa-unavail" data-fa-unavailable="true">
@@ -143,7 +146,7 @@ export function SettingsFullAccessCard({ actions, onNavigateTools }: SettingsFul
 
       {full && !on && !unconfirmed && (
         <div className="set-row-desc" data-fa-off-hint="true">
-          没打开时，每一步仍按你原来的各项开关和确认规则走。关回后也会恢复成开启前的样子。
+          未开启，按各项独立开关与确认规则执行。
         </div>
       )}
 

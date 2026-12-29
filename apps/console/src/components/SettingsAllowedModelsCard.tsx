@@ -3,6 +3,7 @@ import type { Company, ModelRef, RoleView, RuntimeView } from "@pios/contracts";
 import { channelName, CHANNEL_KIND_LABELS } from "../api/catalog.ts";
 import { formatCapabilityBadges } from "../api/model-presets.ts";
 import type { ModelWorkbenchActions } from "../state/useModelWorkbenchActions.ts";
+import { SettingHelpTip } from "./SettingHelpTip.tsx";
 
 interface SettingsAllowedModelsCardProps {
   readonly runtimeView: RuntimeView;
@@ -54,11 +55,14 @@ export function SettingsAllowedModelsCard({
   return (
     <section className="set-card" id="settings-allowed-models-card">
       <div className="set-card-title">
-        <span>已启用的模型</span>
+        <span className="set-title-inline">
+          <span>已启用的模型</span>
+          <SettingHelpTip
+            label="已启用模型说明"
+            text="开启后，派司和各小组成员才能在聊天和工作中选用对应模型；派司当前正在使用的模型受保护，需先换模型才能停用。"
+          />
+        </span>
         <span className="tag tag-ok tabular">{company.allowedModels.length} 个已启用</span>
-      </div>
-      <div className="notice-box">
-        开启后，派司和各小组成员才能在聊天和工作中选用对应模型；派司当前正在使用的模型受保护，需先换模型才能停用。
       </div>
 
       {runtimeView.channels.reduce((n, c) => n + c.models.length, 0) > 6 && (

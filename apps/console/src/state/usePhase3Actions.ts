@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import type {
   AssistantVaultEntryInput, AssistantVaultEntryView, EvolutionEffectView, ExtChannelInput, ExtChannelView,
+  ExtVoiceReplyMode, ExtWeixinQrPollResult, ExtWeixinQrStartResult,
   RoutineInput, RoutineView, VoiceConfigPatch, VoiceConfigView,
 } from "@pios/contracts";
 import { makeDirectSendKey } from "../api/chat-approvals-filter.ts";
@@ -434,6 +435,43 @@ export function usePhase3Actions({
     }
   }, [p3, showToast, handleApiError]);
 
+  const startWeixinQr = useCallback(async (opts?: {
+    readonly endpoint?: string | null;
+    readonly proxyId?: string | null;
+  }): Promise<ActionResult<ExtWeixinQrStartResult>> => {
+    if (!p3?.startWeixinQr) return { ok: false, message: "当前环境暂不支持微信扫码绑定。" };
+    try {
+      const value = await p3.startWeixinQr(opts);
+      return { ok: true, value };
+    } catch (err) {
+      await handleApiError(err);
+      return { ok: false, message: isConsoleApiError(err) ? err.userMessage : "获取微信登录二维码失败，请检查网络或代理。" };
+    }
+  }, [p3, handleApiError]);
+
+  const pollWeixinQr = useCallback(async (opts: {
+    readonly qrcode: string;
+    readonly channelId?: string | null;
+    readonly name?: string | null;
+    readonly endpoint?: string | null;
+    readonly proxyId?: string | null;
+    readonly voiceReplyMode?: ExtVoiceReplyMode | null;
+  }): Promise<ActionResult<ExtWeixinQrPollResult>> => {
+    if (!p3?.pollWeixinQr) return { ok: false, message: "当前环境暂不支持微信扫码轮询。" };
+    try {
+      const value = await p3.pollWeixinQr(opts);
+      if (value.status === "confirmed") {
+        const list = await p3.listExtChannels();
+        setExtChannels(list);
+        showToast(`已绑定微信 ClawBot「${value.channel?.name ?? "微信"}」`);
+      }
+      return { ok: true, value };
+    } catch (err) {
+      await handleApiError(err);
+      return { ok: false, message: isConsoleApiError(err) ? err.userMessage : "轮询微信扫码状态失败。" };
+    }
+  }, [p3, showToast, handleApiError]);
+
   const runEvolutionReflect = useCallback(async (): Promise<void> => {
     if (!p3 || reflectBusy) return;
     setReflectBusy(true);
@@ -462,6 +500,7 @@ export function usePhase3Actions({
     routines, routineBusyKey, refreshRoutines, saveRoutine, toggleRoutine, removeRoutine, runRoutineNow,
     voiceConfig, voiceBusyKey, speakingId, refreshVoiceConfig, saveVoiceConfig, speakText, stopAudio, transcribeAudio,
     extChannels, channelBusyKey, refreshExtChannels, saveExtChannel, removeExtChannel, testExtChannel, sendExtChannelMessage,
+    startWeixinQr, pollWeixinQr,
     vaultEntries, vaultBusyKey, refreshVaultEntries, saveVaultEntry, removeVaultEntry, testVaultEntry,
     evolutionEffects, reflectBusy, refreshEvolutionEffects, runEvolutionReflect,
     ...localAsr,

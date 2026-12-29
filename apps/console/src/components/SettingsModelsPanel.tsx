@@ -13,6 +13,7 @@ import { CliToolsSection } from "./CliToolsSection.tsx";
 import { ExtChannelsSection } from "./ExtChannelsSection.tsx";
 import { SettingsAllowedModelsCard } from "./SettingsAllowedModelsCard.tsx";
 import { SettingsChatRoutesCard } from "./SettingsChatRoutesCard.tsx";
+import { SettingHelpTip } from "./SettingHelpTip.tsx";
 import { SettingsProxiesCard } from "./SettingsProxiesCard.tsx";
 import { UnifiedAccountQuotaList } from "./UnifiedAccountQuotaList.tsx";
 
@@ -75,12 +76,16 @@ export function SettingsModelsPanel({
 
   const topHeader = (
     <>
-      <div className="models-header-row">
+      <div className="models-header-row settings-page-head">
         <div>
-          <h1>模型与连接</h1>
-          <p className="settings-sub">
-            一站管理主模型分流、API 渠道、官方订阅账号与额度、固定代理与外部通知渠道；所有密钥写入后永不回显。
-          </p>
+          <div className="settings-head-row">
+            <h1>模型与连接</h1>
+            <SettingHelpTip
+              label="模型与连接说明"
+              text="一站管理主模型分流、API 渠道、官方订阅账号与额度、固定代理与外部通知渠道；所有密钥写入后永不回显。"
+            />
+          </div>
+          <p className="settings-sub">管理模型分流、API 渠道、订阅额度与代理</p>
         </div>
       </div>
 

@@ -386,6 +386,9 @@ export function describeVoicePhaseHeading(
 }
 
 export function scrollToSettingsAnchor(selector: string): void {
+  if (typeof window !== "undefined" && typeof CustomEvent === "function") {
+    window.dispatchEvent(new CustomEvent("pios-settings-anchor", { detail: selector }));
+  }
   let tries = 0;
   const locate = () => {
     const el = document.querySelector(selector);

@@ -2,6 +2,7 @@ import type { VoiceCloudSttProvider, VoiceLocalLocale, VoiceSttMode } from "@pio
 import {
   VOICE_CLOUD_STT_PROVIDERS, VOICE_STT_PRESETS, type VoiceSttPreset,
 } from "../api/voice-tts-presets.ts";
+import { SettingHelpTip } from "./SettingHelpTip.tsx";
 
 export interface VoiceCloudSttSectionProps {
   readonly sttMode: VoiceSttMode;
@@ -92,7 +93,10 @@ export function VoiceCloudSttSection({
       <div className="voice-preset-strip" data-voice-stt-presets="true">
         <div className="voice-asr-title-row">
           <span className="set-row-name">云端语音识别（ASR）一键预设</span>
-          <span className="set-row-desc">支持与朗读独立混搭，例如本地神经语音 + 火山/Groq 云端识别</span>
+          <SettingHelpTip
+            label="云端识别预设说明"
+            text="支持与朗读独立混搭，例如本地神经语音 + 火山/Groq 云端识别。"
+          />
         </div>
         <div className="voice-preset-list" role="group" aria-label="云端语音识别一键预设">
           {VOICE_STT_PRESETS.map(preset => (
@@ -132,13 +136,19 @@ export function VoiceCloudSttSection({
       </div>
 
       <label className="field-label">
-        <span>独立识别接口地址（留空则自动复用上方 TTS 接口地址）</span>
+        <span className="set-title-inline">
+          <span>独立识别接口地址</span>
+          <SettingHelpTip
+            label="独立识别接口地址说明"
+            text="留空则自动复用上方 TTS 接口地址；跨服务商混搭时单独填写。"
+          />
+        </span>
         <input
           type="url"
           className="text-input"
           data-voice-stt-endpoint="true"
           value={sttEndpoint}
-          placeholder="例如：https://openspeech.bytedance.com 或 https://api.groq.com/openai/v1"
+          placeholder="留空复用上方地址，例如 https://api.groq.com/openai/v1"
           onChange={e => onChangeSttEndpoint(e.target.value)}
         />
       </label>
@@ -157,22 +167,33 @@ export function VoiceCloudSttSection({
 
       {sttProvider === "volcengine" && (
         <label className="field-label">
-          <span>识别 App Key（可选）</span>
+          <span className="set-title-inline">
+            <span>识别 App Key（可选）</span>
+            <SettingHelpTip
+              label="火山识别 App Key 说明"
+              text="留空走新版 X-Api-Key 或同服务商复用上方 App ID。"
+            />
+          </span>
           <input
             type="text"
             className="text-input"
             data-voice-stt-appid="true"
             value={sttAppId}
-            placeholder="留空走新版 X-Api-Key 或同服务商复用上方 App ID"
+            placeholder="留空走新版 X-Api-Key 或同服务商复用"
             onChange={e => onChangeSttAppId(e.target.value)}
           />
-          <span className="set-row-desc">留空走新版 X-Api-Key 或同服务商复用上方 App ID。</span>
         </label>
       )}
 
       {sttProvider === "azure" && (
         <label className="field-label">
-          <span>识别区域 Region（如 eastasia）</span>
+          <span className="set-title-inline">
+            <span>识别区域 Region（如 eastasia）</span>
+            <SettingHelpTip
+              label="Azure 识别区域说明"
+              text="填写有效区域后将自动同步为 https://区域.stt.speech.microsoft.com。"
+            />
+          </span>
           <input
             type="text"
             className="text-input"
@@ -181,7 +202,6 @@ export function VoiceCloudSttSection({
             placeholder="例如：eastasia"
             onChange={e => onChangeSttRegion(e.target.value)}
           />
-          <span className="set-row-desc">填写有效区域后将自动同步为 https://区域.stt.speech.microsoft.com。</span>
         </label>
       )}
 
@@ -203,7 +223,13 @@ export function VoiceCloudSttSection({
 
       <div className="field-label">
         <div className="p3-key-label-row">
-          <span>独立识别 API 密钥（写入后绝不回显）</span>
+          <span className="set-title-inline">
+            <span>独立识别 API 密钥（写入后不回显）</span>
+            <SettingHelpTip
+              label="独立识别 API 密钥复用规则"
+              text="与上方同域名时留空可自动复用主密钥；跨不同域名时请单独填写，绝不跨站转发密钥。"
+            />
+          </span>
           {hasSttApiKey && (
             <div className="p3-key-badge-row">
               <span className="tag tag-ok">已保存识别密钥</span>
@@ -228,9 +254,6 @@ export function VoiceCloudSttSection({
           placeholder={hasSttApiKey ? "留空保持现有识别密钥；填写新密钥将替换" : "填写云端识别接口 API 密钥（同域名留空可复用主密钥）"}
           onChange={e => onChangeSttApiKeyDraft(e.target.value)}
         />
-        <span className="set-row-desc">
-          与上方同域名时留空可自动复用主密钥；跨不同域名时请单独填写，绝不跨站转发密钥。
-        </span>
       </div>
     </div>
   );

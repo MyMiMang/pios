@@ -9,6 +9,7 @@ import type { HindsightActions } from "../state/useHindsightActions.ts";
 import { HindsightConfigFields } from "./HindsightConfigFields.tsx";
 import { HindsightInstallPanel } from "./HindsightInstallPanel.tsx";
 import { GoToProxyButton } from "./NetworkRetryHint.tsx";
+import { SettingHelpTip } from "./SettingHelpTip.tsx";
 
 interface SettingsHindsightCardProps {
   readonly status: HindsightStatus | null;
@@ -21,12 +22,11 @@ const TONE_CLASS: Readonly<Record<string, string>> = {
   ok: " tag-ok", accent: " tag-accent", warn: " tag-warn", danger: " tag-danger", muted: "",
 };
 
+const HINDSIGHT_DESC_TEXT = "让派司和各小组按「意思」联想找回记忆，而不只是碰关键词；现已支持全局与各小组记忆的语义联想、自动整理最新结论和综合反思。各层记忆依然互相隔离，删除或停用后立即生效，不会再次复活。";
+
 function Description() {
   return (
-    <div className="set-row-desc hs-desc">
-      让派司和各小组按「意思」联想找回记忆，而不只是碰关键词；现已支持全局与各小组记忆的语义联想、
-      自动整理最新结论和综合反思。各层记忆依然互相隔离，删除或停用后立即生效，不会再次复活。
-    </div>
+    <div className="set-row-desc hs-desc">按意思联想找回记忆，各层仍互相隔离</div>
   );
 }
 
@@ -39,7 +39,12 @@ export function SettingsHindsightCard({ status, actions, proxies, allowedModels 
   if (!status) {
     return (
       <section className="set-card hs-card" id="settings-hindsight-card" data-hs-state="loading">
-        <div className="set-card-title"><span>语义记忆引擎</span></div>
+        <div className="set-card-title">
+          <span className="set-title-inline">
+            <span>语义记忆引擎</span>
+            <SettingHelpTip label="语义记忆引擎说明" text={HINDSIGHT_DESC_TEXT} />
+          </span>
+        </div>
         <Description />
         <div className="notice-box">
           {actions.loadFailed ? "暂时读不到引擎状态，记忆照常用本机检索。" : "正在读取引擎状态…"}
@@ -82,7 +87,10 @@ export function SettingsHindsightCard({ status, actions, proxies, allowedModels 
   return (
     <section className="set-card hs-card" id="settings-hindsight-card" data-hs-state={status.state}>
       <div className="set-card-title">
-        <span>语义记忆引擎</span>
+        <span className="set-title-inline">
+          <span>语义记忆引擎</span>
+          <SettingHelpTip label="语义记忆引擎说明" text={HINDSIGHT_DESC_TEXT} />
+        </span>
         <span className={`tag${TONE_CLASS[info.tone] ?? ""}`} data-hs-badge="true">{info.label}</span>
       </div>
       <Description />

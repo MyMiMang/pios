@@ -35,6 +35,7 @@ fn requires_verification(kind: &str) -> bool {
             | "voice.asr.status" | "voice.asr.install" | "voice.asr.cancel" | "voice.asr.uninstall"
             | "voice.config.set" | "voice.speak" | "voice.stop" | "voice.transcribe"
             | "ext.channels.put" | "ext.channels.remove" | "ext.channels.test" | "ext.channels.send"
+            | "ext.channels.weixin.qr_start" | "ext.channels.weixin.qr_poll"
             | "evolution.reflect"
             | "host.driver.status" | "host.driver.install" | "host.driver.cancel"
             | "host.driver.uninstall" | WITNESS_BIND)
@@ -75,10 +76,12 @@ fn command_timeout(kind: &str) -> Duration {
         "voice.asr.install" | "voice.asr.uninstall" | "voice.tts.install" | "voice.tts.uninstall"
         | "voice.kws.install" | "voice.kws.uninstall" => 30,
         "voice.speak" => 185,
+        "ext.channels.weixin.qr_poll" => 45,
         "skills.import.bundle" | "skills.import.zip" | "mcp.stdio.test"
         | "routine.put" | "routine.remove" | "routine.run_now"
         | "voice.config.set" | "voice.transcribe"
         | "ext.channels.put" | "ext.channels.remove" | "ext.channels.test" | "ext.channels.send"
+        | "ext.channels.weixin.qr_start"
         | "evolution.reflect" => 30,
         // Takeover can drain a 30s page operation before the 30s handoff. Neither waits on the user.
         "browser.takeover" => 65,

@@ -3,6 +3,7 @@ import type { RoleId, RoutineInput, RoutineSchedule, RoutineView } from "@pios/c
 import type { Phase3Actions } from "../state/usePhase3Actions.ts";
 import { ControlledStepList } from "./ControlledStepList.tsx";
 import { ChevronDownIcon } from "./Icons.tsx";
+import { SettingHelpTip } from "./SettingHelpTip.tsx";
 
 export interface RoutineRoleOption {
   readonly id: RoleId;
@@ -242,7 +243,13 @@ export function RoutinesSection({
   return (
     <section className="set-card" id="settings-routines-card" data-settings-routines="true">
       <div className="set-card-title">
-        <span>定时任务（{phase3.routines.length}）</span>
+        <span className="set-title-inline">
+          <span>定时任务（{phase3.routines.length}）</span>
+          <SettingHelpTip
+            label="定时任务说明"
+            text="到点自动安排派司或指定小组成员处理例行事项，需要时可自动推送到外部渠道。"
+          />
+        </span>
         <button
           type="button"
           id="btn-routine-new"
@@ -251,9 +258,6 @@ export function RoutinesSection({
         >
           {formOpen ? "收起表单" : "+ 新建定时任务"}
         </button>
-      </div>
-      <div className="set-row-desc" style={{ marginTop: -4 }}>
-        到点自动安排派司或指定小组成员处理例行事项，需要时可自动推送到外部渠道。
       </div>
 
       {!formOpen && phase3.extChannels.length === 0 && (

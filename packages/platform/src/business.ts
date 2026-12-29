@@ -153,7 +153,7 @@ export function commandClient(boot: PrivateBootstrap, origin = product.desktopOr
       "skills.import.bundle", "skills.import.zip", "skills.remove", "workspace.dir.set",
       "mcp.stdio.put", "mcp.stdio.remove", "routine.put", "routine.remove", "routine.run_now",
       "voice.config.set", "voice.speak", "voice.stop", "voice.transcribe", "ext.channels.put", "ext.channels.remove",
-      "ext.channels.test", "ext.channels.send", "evolution.reflect"].includes(command.kind)) {
+      "ext.channels.test", "ext.channels.send", "ext.channels.weixin.qr_start", "ext.channels.weixin.qr_poll", "evolution.reflect"].includes(command.kind)) {
       await verifySidecar(boot, origin);
       verified = true;
     }

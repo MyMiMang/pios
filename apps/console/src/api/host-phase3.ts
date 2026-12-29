@@ -216,6 +216,30 @@ export function createHostPhase3(deps: {
     async sendExtChannel(id: string, text: string) {
       return callBusiness({ kind: "ext.channels.send", id, text }, "general");
     },
+    async startWeixinQr(opts) {
+      return callBusiness(
+        {
+          kind: "ext.channels.weixin.qr_start",
+          ...(opts?.endpoint !== undefined ? { endpoint: opts.endpoint } : {}),
+          ...(opts?.proxyId !== undefined ? { proxyId: opts.proxyId } : {}),
+        },
+        "general",
+      );
+    },
+    async pollWeixinQr(opts) {
+      return callBusiness(
+        {
+          kind: "ext.channels.weixin.qr_poll",
+          qrcode: opts.qrcode,
+          ...(opts.channelId !== undefined ? { channelId: opts.channelId } : {}),
+          ...(opts.name !== undefined ? { name: opts.name } : {}),
+          ...(opts.endpoint !== undefined ? { endpoint: opts.endpoint } : {}),
+          ...(opts.proxyId !== undefined ? { proxyId: opts.proxyId } : {}),
+          ...(opts.voiceReplyMode !== undefined ? { voiceReplyMode: opts.voiceReplyMode } : {}),
+        },
+        "general",
+      );
+    },
 
     async listVault() {
       return callBusiness({ kind: "vault.list" }, "general");

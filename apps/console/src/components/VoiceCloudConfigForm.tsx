@@ -6,6 +6,7 @@ import {
   VOICE_CLOUD_TTS_PROVIDERS, VOICE_TTS_PRESETS, type VoiceSttPreset, type VoiceTtsPreset,
 } from "../api/voice-tts-presets.ts";
 import { CustomProxyPicker } from "./CustomProxyPicker.tsx";
+import { SettingHelpTip } from "./SettingHelpTip.tsx";
 import { VoiceCloudSttSection } from "./VoiceCloudSttSection.tsx";
 
 export interface VoiceCloudConfigFormProps {
@@ -73,7 +74,10 @@ export function VoiceCloudPresetStrip({
     <div className="voice-preset-strip" data-voice-tts-presets="true">
       <div className="voice-asr-title-row">
         <span className="set-row-name">云端朗读（TTS）一键预设</span>
-        <span className="set-row-desc">点选自动填入协议、官方接口地址、模型与默认音色，仍可自由修改</span>
+        <SettingHelpTip
+          label="云端朗读预设说明"
+          text="点选自动填入协议、官方接口地址、模型与默认音色，仍可自由修改。"
+        />
       </div>
       <div className="voice-preset-list" role="group" aria-label="云端语音一键预设">
         {VOICE_TTS_PRESETS.map(preset => (
@@ -237,26 +241,37 @@ export function VoiceCloudConfigForm({
 
           {ttsMode === "openai_compat" && (ttsProvider === "volcengine" || ttsProvider === "minimax") && (
             <label className="field-label">
-              <span>{ttsProvider === "volcengine" ? "App ID（可选）" : "GroupId（可选）"}</span>
+              <span className="set-title-inline">
+                <span>{ttsProvider === "volcengine" ? "App ID（可选）" : "GroupId（可选）"}</span>
+                {ttsProvider === "volcengine" && (
+                  <SettingHelpTip
+                    label="火山 App ID 说明"
+                    text="留空则使用新版单密钥 X-Api-Key；填写后走 X-Api-App-Id + Access Key。"
+                  />
+                )}
+              </span>
               <input
                 type="text"
                 className="text-input"
                 data-voice-tts-appid="true"
                 value={ttsAppId}
                 placeholder={ttsProvider === "volcengine"
-                  ? "留空走新版单密钥 X-Api-Key；填写后走 X-Api-App-Id + Access Key"
+                  ? "留空走新版单密钥 X-Api-Key"
                   : "可选 MiniMax GroupId"}
                 onChange={e => onChangeTtsAppId(e.target.value)}
               />
-              {ttsProvider === "volcengine" && (
-                <span className="set-row-desc">留空则使用新版单密钥 X-Api-Key；填写后走 X-Api-App-Id + Access Key。</span>
-              )}
             </label>
           )}
 
           {ttsMode === "openai_compat" && ttsProvider === "azure" && (
             <label className="field-label">
-              <span>区域 Region（如 eastasia）</span>
+              <span className="set-title-inline">
+                <span>区域 Region（如 eastasia）</span>
+                <SettingHelpTip
+                  label="Azure 区域说明"
+                  text="填写有效区域后将自动同步为 https://区域.tts.speech.microsoft.com。"
+                />
+              </span>
               <input
                 type="text"
                 className="text-input"
@@ -265,12 +280,17 @@ export function VoiceCloudConfigForm({
                 placeholder="例如：eastasia"
                 onChange={e => onChangeTtsRegion(e.target.value)}
               />
-              <span className="set-row-desc">填写有效区域后将自动同步为 https://区域.tts.speech.microsoft.com。</span>
             </label>
           )}
 
           <label className="field-label">
-            <span>自定义语音接口地址（OpenAI 兼容或所选服务商官方地址）</span>
+            <span className="set-title-inline">
+              <span>自定义语音接口地址</span>
+              <SettingHelpTip
+                label="语音接口地址与隐私说明"
+                text="填写 OpenAI 兼容或所选服务商官方地址。音频仅在内存转写/合成并发送至你开启的服务接口，PiOS 不落盘留存；该服务商的数据保留政策由对应服务方控制。"
+              />
+            </span>
             <input
               type="url"
               className="text-input"
@@ -278,9 +298,6 @@ export function VoiceCloudConfigForm({
               placeholder="https://api.openai.com/v1"
               onChange={e => onChangeEndpoint(e.target.value)}
             />
-            <span className="set-row-desc">
-              音频仅在内存转写/合成并发送至你开启的服务接口，PiOS 不落盘留存；该服务商的数据保留政策由对应服务方控制。
-            </span>
           </label>
 
           <label className="field-label">

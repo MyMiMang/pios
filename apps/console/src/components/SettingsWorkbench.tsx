@@ -28,7 +28,8 @@ import {
   SearchIcon, SlidersIcon, WrenchIcon,
 } from "./Icons.tsx";
 import { PromptTemplatesSection } from "./PromptTemplatesSection.tsx";
-import { SettingsGeneralPanel } from "./SettingsGeneralPanel.tsx";
+import { SettingHelpTip } from "./SettingHelpTip.tsx";
+import { SettingsGeneralPanel, type GeneralSubTab } from "./SettingsGeneralPanel.tsx";
 import { SettingsMemoryPanel } from "./SettingsMemoryPanel.tsx";
 import { SettingsModelsPanel, type ModelsTopSegment } from "./SettingsModelsPanel.tsx";
 import { SettingsSkillsSection } from "./SettingsSkillsSection.tsx";
@@ -183,6 +184,7 @@ export function SettingsWorkbench({
   onOpenMemoryHub,
 }: SettingsWorkbenchProps) {
   const [navQuery, setNavQuery] = useState("");
+  const [generalSubTab, setGeneralSubTab] = useState<GeneralSubTab>("all");
   const [modelsSubTab, setModelsSubTab] = useState<ModelsTopSegment>(
     activeTab === "proxies" ? "proxies" : (initialModelsSubTab ?? "models"),
   );
@@ -217,12 +219,14 @@ export function SettingsWorkbench({
   }), [activeTab, onSelectTab]);
 
   useEffect(() => subscribeFullAccessFocus(() => {
+    setGeneralSubTab("all");
     if (activeTab !== "general") onSelectTab("general");
   }), [activeTab, onSelectTab]);
 
   const searchHits = useMemo(() => searchSettingsIndex(navQuery), [navQuery]);
 
   const handleSelectSearchHit = (hit: SettingsSearchEntry) => {
+    if (hit.tab === "general") setGeneralSubTab("all");
     if (hit.modelsSubTab) setModelsSubTab(hit.modelsSubTab);
     if (hit.toolsSubTab) setToolsSubTab(hit.toolsSubTab);
     if (hit.skillsSubTab) setSkillsSubTab(hit.skillsSubTab);
@@ -375,6 +379,8 @@ export function SettingsWorkbench({
               allowedModels={company.allowedModels}
               frontModel={coordination?.chatRoutes?.effective.front ?? executive.profile.modelRoute}
               themePref={themePref}
+              activeSubTab={generalSubTab}
+              onChangeSubTab={setGeneralSubTab}
               onSetTheme={onSetTheme}
               onToggleToolSwitch={onToggleToolSwitch}
               onNavigateTools={handleNavigateTools}
@@ -420,9 +426,15 @@ export function SettingsWorkbench({
 
           {effectiveTab === "skills" && (
             <>
-              <div>
-                <h1>技能与模板</h1>
-                <p className="settings-sub">导入标准 SKILL.md 技能包或整理常用 /快捷模板，派司与小组会自动按需选用。</p>
+              <div className="settings-page-head">
+                <div className="settings-head-row">
+                  <h1>技能与模板</h1>
+                  <SettingHelpTip
+                    label="技能与模板说明"
+                    text="导入标准 SKILL.md 技能包或整理常用 /快捷模板，派司与小组会自动按需选用。"
+                  />
+                </div>
+                <p className="settings-sub">管理 SKILL.md 技能包与 / 快捷模板</p>
               </div>
               <div className="seg-group settings-top-seg" role="tablist" aria-label="技能与模板分类">
                 <button
@@ -500,9 +512,9 @@ export function SettingsWorkbench({
 
           {effectiveTab === "about" && (
             <>
-              <div>
+              <div className="settings-page-head">
                 <h1>关于 {product.productName} · {product.zhName}</h1>
-                <p className="settings-sub">属于你个人的 AI 桌面协作空间，独立安装、互不干扰。</p>
+                <p className="settings-sub">个人 AI 桌面协作空间，独立安装、互不干扰</p>
               </div>
               <section className="set-card">
                 <div className="set-card-title"><span>独立物理隔离与版本说明</span><span className="tag tag-ok">独立版</span></div>
@@ -515,22 +527,40 @@ export function SettingsWorkbench({
                 </div>
                 <div className="set-row">
                   <div>
-                    <div className="set-row-name">独立存储边界</div>
-                    <div className="set-row-desc">拥有独立安装包、数据目录、账号空间与私有通道，不触碰、不覆盖电脑上其它助理软件。</div>
+                    <div className="set-row-name">
+                      <span>独立存储边界</span>
+                      <SettingHelpTip
+                        label="独立存储边界说明"
+                        text="拥有独立安装包、数据目录、账号空间与私有通道，不触碰、不覆盖电脑上其它助理软件。"
+                      />
+                    </div>
+                    <div className="set-row-desc">独立目录与账号空间，互不干扰</div>
                   </div>
                   <span className="tag tag-ok">已隔离</span>
                 </div>
                 <div className="set-row">
                   <div>
-                    <div className="set-row-name">自动更新</div>
-                    <div className="set-row-desc">默认不启用后台静默自动更新，版本变更完全由你本人决定。</div>
+                    <div className="set-row-name">
+                      <span>自动更新</span>
+                      <SettingHelpTip
+                        label="自动更新说明"
+                        text="默认不启用后台静默自动更新，版本变更完全由你本人决定。"
+                      />
+                    </div>
+                    <div className="set-row-desc">不静默升级，版本变更由你决定</div>
                   </div>
                   <span className="tag">已禁用</span>
                 </div>
                 <div className="set-row">
                   <div>
-                    <div className="set-row-name">开源组件</div>
-                    <div className="set-row-desc">Agent 底座基于开源 Pi SDK（@earendil-works/pi-coding-agent），语义记忆引擎基于开源 Hindsight 1.3.0。</div>
+                    <div className="set-row-name">
+                      <span>开源组件</span>
+                      <SettingHelpTip
+                        label="开源组件说明"
+                        text="Agent 底座基于开源 Pi SDK（@earendil-works/pi-coding-agent），语义记忆引擎基于开源 Hindsight 1.3.0。"
+                      />
+                    </div>
+                    <div className="set-row-desc">Pi SDK + Hindsight 1.3.0</div>
                   </div>
                   <span className="tag">开源</span>
                 </div>

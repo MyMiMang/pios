@@ -1,6 +1,7 @@
 import type {
   AssistantVaultEntryInput, AssistantVaultEntryView, EvolutionEffectView, EvolutionReflectResult,
-  ExtChannelInput, ExtChannelSendResult, ExtChannelView, LocalAsrModelId, LocalAsrStatusView,
+  ExtChannelInput, ExtChannelSendResult, ExtChannelView, ExtVoiceReplyMode, ExtWeixinQrPollResult,
+  ExtWeixinQrStartResult, LocalAsrModelId, LocalAsrStatusView,
   LocalKwsStatusView, LocalTtsModelId, LocalTtsStatusView,
   ProactiveCreateInput, ProactiveDeliveryView, ProactiveItemView, ProactiveListFilter,
   ProactivePolicyPatch, ProactivePolicyView, ProactiveRescheduleInput, RoutineInput,
@@ -79,6 +80,15 @@ export interface Phase3Transport {
   removeExtChannel(id: string): Promise<Readonly<{ id: string; removed: true }>>;
   testExtChannel(id: string): Promise<ExtChannelView>;
   sendExtChannel(id: string, text: string): Promise<ExtChannelSendResult>;
+  startWeixinQr?(opts?: { readonly endpoint?: string | null; readonly proxyId?: string | null }): Promise<ExtWeixinQrStartResult>;
+  pollWeixinQr?(opts: {
+    readonly qrcode: string;
+    readonly channelId?: string | null;
+    readonly name?: string | null;
+    readonly endpoint?: string | null;
+    readonly proxyId?: string | null;
+    readonly voiceReplyMode?: ExtVoiceReplyMode | null;
+  }): Promise<ExtWeixinQrPollResult>;
 
   listVault(): Promise<readonly AssistantVaultEntryView[]>;
   putVaultEntry(entry: AssistantVaultEntryInput): Promise<AssistantVaultEntryView>;

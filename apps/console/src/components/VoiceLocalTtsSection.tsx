@@ -5,6 +5,7 @@ import type {
 import { formatBytesMB } from "../api/model-presets.ts";
 import { KOKORO_ZH_SPEAKERS, LOCAL_TTS_SPEED_OPTIONS } from "../api/voice-tts-presets.ts";
 import { CustomProxyPicker } from "./CustomProxyPicker.tsx";
+import { SettingHelpTip } from "./SettingHelpTip.tsx";
 import { formatLocalAsrError, formatLocalAsrPhaseLabel } from "./VoiceLocalAsrSection.tsx";
 
 interface LocalTtsModelDisplay {
@@ -110,6 +111,10 @@ export function VoiceLocalTtsSection({
       <div className="voice-asr-head">
         <div className="voice-asr-title-row">
           <span className="set-row-name">本地离线神经语音模型</span>
+          <SettingHelpTip
+            label="本地神经语音隐私说明"
+            text="模型从官方发布页下载并核验完整校验值，合成全程在本机离线运行，朗读内容不上传第三方。"
+          />
           <span className={summaryBadge.cls} data-local-tts-badge="true">{summaryBadge.label}</span>
         </div>
         {proxies.length > 0 && (
@@ -239,10 +244,6 @@ export function VoiceLocalTtsSection({
             >{rate.toFixed(rate === 1 ? 1 : 2).replace(/\.00$/, ".0")}x</button>
           ))}
         </div>
-      </div>
-
-      <div className="set-row-desc voice-asr-privacy">
-        模型从官方发布页下载并核验完整校验值，合成全程在本机离线运行，朗读内容不上传第三方。
       </div>
     </div>
   );

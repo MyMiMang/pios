@@ -123,6 +123,8 @@ const fields: Readonly<Record<BusinessCommand["kind"], string>> = {
   "voice.speak": "text", "voice.stop": "", "voice.transcribe": "audioBase64 mediaType",
   "ext.channels.list": "", "ext.channels.put": "channel",
   "ext.channels.remove": "id", "ext.channels.test": "id", "ext.channels.send": "id text",
+  "ext.channels.weixin.qr_start": "endpoint? proxyId?",
+  "ext.channels.weixin.qr_poll": "qrcode channelId? name? endpoint? proxyId? voiceReplyMode?",
   "vault.list": "", "vault.put": "entry", "vault.remove": "id", "vault.test": "id",
   "console.snapshot": "", "department.view": "", "segment.turn": "", "runtime.view": "", "runtime.quota.refresh": "channel? accountId?",
   "company.initialize": "setup", "message.submit": "message", "message.result": "messageId",
@@ -172,7 +174,8 @@ function decode(value: unknown): BusinessCommand {
     if (optional && !Object.hasOwn(raw, k)) continue;
     const v = raw[k];
     if (optional && (v === undefined || (v === null && (OMIT_IF_NULL.has(k) ||
-      (raw.kind === "chat.history" && k === "segmentId") || raw.kind === "tool.traces")))) {
+      (raw.kind === "chat.history" && k === "segmentId") || raw.kind === "tool.traces" ||
+      String(raw.kind).startsWith("ext.channels.weixin."))))) {
       if (!normalized) normalized = { ...raw };
       delete normalized[k];
       continue;
@@ -185,7 +188,7 @@ function decode(value: unknown): BusinessCommand {
     if (raw.kind === "voice.mode.capture" && k === "utteranceId" && v === null) continue;
     if (v == null || (k === "confirm" && v !== true) || (k === "mirror" && typeof v !== "string") ||
       ((k === "check" || k === "takenOver" || k === "enabled" || k === "overwrite" || k === "autoTransform" || k === "includeDisabled") && typeof v !== "boolean") ||
-      (/^(id|.*Id|channel|name|note|content|text|prompt|dataBase64|audioBase64|mediaType|decision|title)$/.test(k) &&
+      (/^(id|.*Id|channel|name|note|content|text|prompt|dataBase64|audioBase64|mediaType|decision|title|qrcode|endpoint|voiceReplyMode)$/.test(k) &&
         !channelObject && typeof v !== "string") ||
       (k === "path" && typeof v !== "string") || (k === "cardId" && (typeof v !== "string" || !STAGE_CARD_ID.test(v))) ||
       (k === "theme" && v !== "dark" && v !== "light") ||
@@ -448,6 +451,8 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
       case "ext.channels.remove": return pi.extChannels.remove(c.id, signal);
       case "ext.channels.test": return pi.extChannels.test(c.id, signal);
       case "ext.channels.send": return pi.extChannels.send(c.id, c.text, signal);
+      case "ext.channels.weixin.qr_start": return pi.extChannels.weixinQrStart(c, signal);
+      case "ext.channels.weixin.qr_poll": return pi.extChannels.weixinQrPoll(c, signal);
       case "vault.list": return pi.vault.list(signal);
       case "vault.put": return pi.vault.put(c.entry, signal);
       case "vault.remove": return pi.vault.remove(c.id, signal);

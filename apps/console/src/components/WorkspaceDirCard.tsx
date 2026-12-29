@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import type { WorkspaceDirView } from "@pios/contracts";
 import { hasNativeShell, pickNativeDirectory } from "../api/native-bridge.ts";
 import type { ActionResult } from "../state/usePiSettingsActions.ts";
+import { SettingHelpTip } from "./SettingHelpTip.tsx";
 
 interface WorkspaceDirCardProps {
   readonly workspaceDir: WorkspaceDirView | null;
@@ -71,7 +72,13 @@ export function WorkspaceDirCard({
   return (
     <section className="set-card" id="settings-workspace-dir" data-workspace-dir-card="true">
       <div className="set-card-title">
-        <span>默认总文件夹（按项目自动建子文件夹）</span>
+        <span className="set-title-inline">
+          <span>默认总文件夹</span>
+          <SettingHelpTip
+            label="默认总文件夹说明"
+            text="新项目会自动在下方总文件夹里各建独立子文件夹，不用每次来设置切目录；若直接绑定某个 Git 代码仓，小组成员会自动开独立分支并行协作。开启「完全权限」后，也可直接指定本机任意已有项目文件夹开工。"
+          />
+        </span>
         {workspaceDir && (
           <span className={`tag${workspaceDir.isCustom ? " tag-accent" : " tag-ok"}`}>
             {isGitRepo ? "单项目代码仓" : workspaceDir.isCustom ? "自定义总目录" : "默认总目录"}
@@ -79,8 +86,8 @@ export function WorkspaceDirCard({
         )}
       </div>
 
-      <div className="set-row-desc" style={{ marginTop: -4 }}>
-        新项目会自动在下方总文件夹里各建独立子文件夹，不用每次来设置切目录；若直接绑定某个 Git 代码仓，小组成员会自动开独立分支并行协作。开启「完全权限」后，也可直接指定本机任意已有项目文件夹开工。
+      <div className="set-row-desc" style={{ marginTop: -2 }}>
+        新项目自动在此目录下建独立子文件夹
       </div>
 
       {workspaceDir ? (

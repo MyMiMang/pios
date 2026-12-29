@@ -4,6 +4,7 @@ import type {
 } from "@pios/contracts";
 import { formatBytesMB } from "../api/model-presets.ts";
 import { CustomProxyPicker } from "./CustomProxyPicker.tsx";
+import { SettingHelpTip } from "./SettingHelpTip.tsx";
 
 interface LocalAsrModelDisplay {
   readonly id: LocalAsrModelId;
@@ -132,6 +133,10 @@ export function VoiceLocalAsrSection({
       <div className="voice-asr-head">
         <div className="voice-asr-title-row">
           <span className="set-row-name">本地高精度离线模型</span>
+          <SettingHelpTip
+            label="本地高精度离线模型隐私说明"
+            text="模型从官方发布页下载并核验完整校验值，识别全程在本机离线运行，录音绝不上传云端。"
+          />
           <span className={summaryBadge.cls} data-local-asr-badge="true">{summaryBadge.label}</span>
         </div>
         {proxies.length > 0 && (
@@ -252,10 +257,6 @@ export function VoiceLocalAsrSection({
             </div>
           );
         })}
-      </div>
-
-      <div className="set-row-desc voice-asr-privacy">
-        模型从官方发布页下载并核验完整校验值，识别全程在本机离线运行，录音绝不上传云端。
       </div>
     </div>
   );

@@ -20,7 +20,7 @@ import { createNativeMacHostBackend } from "./host-native-backend.ts";
 import { createChatTools } from "./chat-tools.ts";
 import { createRuntimeOps } from "./runtime-ops-tools.ts";
 import { createCoordinationTools } from "./coordination-tools.ts";
-import { createExtChannelsService } from "./ext-channels.ts";
+import { createExtChannelsService, type ExtChannelsService } from "./ext-channels.ts";
 import { createDesktopPrefs } from "./desktop-prefs.ts";
 import { createLearning } from "./learning.ts";
 import { createArchivedDepartmentPurgeObserver } from "./archived-department-purge.ts";
@@ -62,6 +62,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
   let lifecycle: DesktopLifecycle | undefined;
   let controller: ReturnType<typeof createCompanyOrchestrator> | undefined;
   let routinesService: RoutinesService | undefined;
+  let extChannelsService: ExtChannelsService | undefined;
   let proactive: ProactiveEngine | undefined;
   let ipc: Awaited<ReturnType<typeof startIpc>> | undefined;
   let ownerSocket: Awaited<ReturnType<typeof startOwnerSocket>> | undefined;
@@ -127,6 +128,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
 
     const approvals = createChatApprovals(store, (card, attempt, messageId) => {
       controller?.chatApproval(card, attempt, messageId);
+      extChannelsService?.notifyChatApproval(card, messageId);
     }, (run, phase) => controller?.runHeartbeat(run, phase));
 
     const runtime = createRuntime(store.instanceId, runtimeFiles(writer, cliFixtures?.mirrors), undefined, cliFixtures?.terminal, {
@@ -262,7 +264,12 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     localAsr.onChange(orchestrator.voiceAsrChanged);
     localTts.onChange(orchestrator.voiceTtsChanged);
     localKws.onChange(orchestrator.voiceKwsChanged);
-    const extChannels = createExtChannelsService(writer, runtime);
+    const extChannels = extChannelsService = createExtChannelsService(writer, runtime, {
+      store,
+      orchestrator,
+      approvals,
+      voice,
+    });
     const proactiveEngine = proactive = createProactiveEngine({ store, runtime, notifyChannel: extChannels.send });
     const routines = routinesService = createRoutines(writer, store, input => orchestrator.submitMessage(input), {
       notifyChannel: (channelId, text, signal) => extChannels.send(channelId, text, signal),
@@ -301,6 +308,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
       routeInternalCommands(dispatchCommand, bindNativeBridge));
     const localControl = ownerSocket = await startOwnerSocket(writer, dispatchCommand);
     void proactiveEngine.start();
+    extChannels.start();
     stopArchivedPurge = createArchivedDepartmentPurgeObserver(store, {
       onPurged: id => { missionWorkspaces.clearDepartmentWorkspace(id); },
     }).start();
@@ -323,7 +331,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
       voice.stop();
       approvals.clearAll();
       const results = await Promise.allSettled([service.close(), localControl.close(), asyncWork.close(), hindsight.close(),
-        localTts.close(), localKws.close(), localAsr.close(),
+        localTts.close(), localKws.close(), localAsr.close(), extChannels.close(),
         orchestrator.close(), proactiveEngine.close(), stageSandbox.close()]);
       await Promise.allSettled([...pending]);
       return results;
@@ -349,7 +357,7 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     routinesService?.close();
     try {
       await Promise.allSettled([ipc?.close(), ownerSocket?.close(), ttsService?.close(), kwsService?.close(),
-        asrService?.close(), controller?.close(), memory?.close(), proactive?.close(), stageSandbox.close()]);
+        asrService?.close(), extChannelsService?.close(), controller?.close(), memory?.close(), proactive?.close(), stageSandbox.close()]);
       await lifecycle?.close();
     } finally { store.close(); }
     throw error;
