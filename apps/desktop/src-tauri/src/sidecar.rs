@@ -70,7 +70,7 @@ impl Sidecar {
 
     #[cfg(test)]
     fn launch_with_home(dir: &Path, home_override: Option<&Path>) -> Result<Self, &'static str> {
-        let mut sidecar = Self::spawn(dir, home_override, &Diagnostics::disabled(), Instant::now() + Duration::from_secs(if cfg!(windows) { 15 } else { 10 }))?;
+        let mut sidecar = Self::spawn(dir, home_override, &Diagnostics::disabled(), Instant::now() + Duration::from_secs(if cfg!(windows) { 25 } else { 10 }))?;
         sidecar.child.get_mut().map_err(|_| FAILED)?.as_mut().ok_or(FAILED)?.ready = true;
         Ok(sidecar)
     }
@@ -130,7 +130,7 @@ impl Sidecar {
             cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
         }
         let (hello, nonce) = p.hello()?;
-        let handshake = Duration::from_secs(if cfg!(windows) { 10 } else { 7 });
+        let handshake = Duration::from_secs(if cfg!(windows) { 20 } else { 7 });
         remaining(deadline, handshake)?;
         let mut owned = OwnedChild {
             child: cmd.spawn().map_err(|_| FAILED)?, drains: Vec::new(),
@@ -320,7 +320,7 @@ pub(super) mod tests {
         let home = TestHome::new();
         let runtime = Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime");
         let (sidecar, _) = Sidecar::start_at(&runtime, Some(home.path()), &Diagnostics::disabled(),
-            Instant::now() + Duration::from_secs(if cfg!(windows) { 15 } else { 10 }), None).expect("verified startup");
+            Instant::now() + Duration::from_secs(if cfg!(windows) { 25 } else { 10 }), None).expect("verified startup");
         let port = sidecar.child.lock().unwrap().as_ref().unwrap().bridge.as_ref().map(|bridge| bridge.port());
         assert_eq!(sidecar.command(&json!({"kind":"runtime.view"})).ok().unwrap()["ok"], true);
         let (bind_port, expected) = if let Some(port) = port {

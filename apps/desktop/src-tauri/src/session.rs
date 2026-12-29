@@ -11,7 +11,13 @@ const UNAVAILABLE: &str = "unavailable";
 const WINDOW: Duration = Duration::from_secs(30);
 const RETRIES: usize = 3;
 const POLL: Duration = Duration::from_millis(100);
+#[cfg(windows)]
+const START_LIMIT: Duration = Duration::from_secs(60);
+#[cfg(windows)]
+const START_ATTEMPT: Duration = Duration::from_secs(20);
+#[cfg(not(windows))]
 const START_LIMIT: Duration = Duration::from_secs(30);
+#[cfg(not(windows))]
 const START_ATTEMPT: Duration = Duration::from_secs(10);
 const START_BACKOFF: [Duration; 6] = [
     Duration::from_millis(500), Duration::from_secs(1), Duration::from_secs(2),
@@ -409,7 +415,7 @@ mod tests {
         }).unwrap();
         let shared = Arc::clone(&owner.shared);
         let session = Session { lifecycle: Mutex::new(Lifecycle::Running(owner)), voice: Arc::clone(&shared.voice) };
-        let identity = rx.recv_timeout(Duration::from_secs(if cfg!(windows) { 20 } else { 12 })).unwrap().unwrap();
+        let identity = rx.recv_timeout(Duration::from_secs(if cfg!(windows) { 35 } else { 12 })).unwrap().unwrap();
         let (old, _) = shared.voice_target().unwrap();
         let view = json!({"kind": "runtime.view"});
         let snapshot = session.command(view.clone()).unwrap();
@@ -477,7 +483,7 @@ mod tests {
             let mut waits = Vec::new();
             let mut attempts = 0;
             let result = launch_initial(|deadline| {
-                assert_eq!(deadline, time.get() + Duration::from_secs(10));
+                assert_eq!(deadline, time.get() + START_ATTEMPT);
                 attempts += 1;
                 if attempts == 7 && succeeds { Ok(()) } else { Err(UNAVAILABLE) }
             }, || time.get(), |delay| {
@@ -494,10 +500,10 @@ mod tests {
     #[test]
     fn startup_caps_attempt_and_wait_at_the_original_deadline() {
         let time = Cell::new(Instant::now());
-        let end = time.get() + Duration::from_secs(30);
+        let end = time.get() + START_LIMIT;
         let mut waits = Vec::new();
         let result = launch_initial::<()>(|deadline| {
-            assert_eq!(deadline, (time.get() + Duration::from_secs(10)).min(end));
+            assert_eq!(deadline, (time.get() + START_ATTEMPT).min(end));
             time.set(if deadline == end { end - Duration::from_millis(20) } else { deadline });
             Err(UNAVAILABLE)
         }, || time.get(), |delay| {
