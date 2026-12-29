@@ -1,3 +1,4 @@
+import { windowsSystemEnv } from "../../packages/platform/src/ownership.ts";
 import { windowsSystemRoot } from "../../packages/platform/src/local-asr-install.ts";
 import { spawn, type ChildProcess } from "node:child_process";
 import { win32 } from "node:path";
@@ -56,11 +57,10 @@ export function spawnWinSapi(text: string, voice: string): SayProcess {
   try { root = windowsSystemRoot(); } catch { throw new RuntimeError("voice_failed", "unavailable"); }
   const executable = win32.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
   const payload = Buffer.from(JSON.stringify({ text, voice }), "utf8").toString("base64");
-  const { SystemDrive, TEMP, TMP } = process.env;
   const proc = spawn(executable, ["-NoLogo", "-NoProfile", "-NonInteractive", "-InputFormat", "None",
     "-WindowStyle", "Hidden", "-EncodedCommand", Buffer.from(SAPI_SCRIPT, "utf16le").toString("base64")], {
     shell: false, windowsHide: true, stdio: ["ignore", "ignore", "ignore"],
-    env: { SystemRoot: root, WINDIR: root, SystemDrive, TEMP, TMP, PIOS_SAPI_PAYLOAD: payload },
+    env: windowsSystemEnv(root, { PIOS_SAPI_PAYLOAD: payload }),
   });
   return sayProcess(proc);
 }

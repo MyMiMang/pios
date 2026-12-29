@@ -1,3 +1,4 @@
+export { windowsSystemEnv } from "./ownership.ts";
 export { resolveDataRoot, type Fixture } from "./root.ts";
 export { acquireWriter, assertWriter, companyFile, writerFixtureBase, type Writer, type WriterInfo } from "./writer.ts";
 export {
