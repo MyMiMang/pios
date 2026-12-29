@@ -422,6 +422,7 @@ test("4. local_onnx 实时流式 partial 出字、不抢跑执行与异常无感
     onStateChange: st => { if (st.partialText) partials.push(st.partialText); },
   });
 
+  t.after(() => engine.dispose());
   assert.equal(await engine.start(), true);
   const pushAudio = () => procCb!({ inputBuffer: { getChannelData: () => new Float32Array(160).fill(0.15) } });
   const tick = (dt: number) => { now += dt; vadCb!(); };
@@ -432,7 +433,7 @@ test("4. local_onnx 实时流式 partial 出字、不抢跑执行与异常无感
   assert.ok(partials.includes("帮我打开"), "流式推帧应实时渲染 partial 字幕");
   assert.equal(submitted.length, 0, "说话未停顿前不得抢跑提交执行");
 
-  level = 0; tick(300); tick(260);
+  level = 0; tick(550); tick(550);
   await new Promise(resolve => setTimeout(resolve, 30));
   assert.deepEqual(submitted, ["帮我打开备忘录"]);
   assert.equal(cloudTranscribed.length, 0);
@@ -453,7 +454,7 @@ test("4. local_onnx 实时流式 partial 出字、不抢跑执行与异常无感
   assert.equal(await mic.start(), true);
   pushAudio();
   level = 0.15; tick(60); tick(70); pushAudio();
-  level = 0; tick(300); tick(260);
+  level = 0; tick(550); tick(550);
   await new Promise(resolve => setTimeout(resolve, 30));
   assert.deepEqual(fallbackWaves, ["audio/wav"]);
   mic.stop();

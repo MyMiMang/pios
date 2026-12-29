@@ -101,6 +101,18 @@ function defaultConfig(platform: NodeJS.Platform): StoredVoiceConfig {
   };
 }
 
+export function cloudSttRoute(cfg: Pick<VoiceConfigView, "sttEndpoint" | "endpoint" | "ttsMode" | "sttProvider">) {
+  const url = endpoint(cfg.sttEndpoint ?? cfg.endpoint);
+  const shared = cfg.sttEndpoint === null || url.origin === endpoint(cfg.endpoint).origin ||
+    (cfg.ttsMode !== "openai_compat" && cfg.sttProvider === "openai_compat");
+  return { url, shared };
+}
+
+export function hasCloudSttCredential(cfg: VoiceConfigView): boolean {
+  const { url, shared } = cloudSttRoute(cfg);
+  return !!cfg.hasSttApiKey || (shared && cfg.hasApiKey) || ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
+}
+
 function cloudFields(next: StoredVoiceConfig, patch: VoiceConfigPatch) {
   if (patch.ttsProvider !== undefined) {
     if (!ttsProviders.includes(patch.ttsProvider)) throw new CompanyError("bad_request", "Invalid ttsProvider");

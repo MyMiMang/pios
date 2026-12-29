@@ -5,7 +5,7 @@ import type { VoiceSpeakResult, VoiceTranscribeResult } from "../../packages/con
 import type { Writer } from "../../packages/platform/src/index.ts";
 import { endpoint, RuntimeError, type Runtime } from "../../packages/runtime/src/index.ts";
 
-import { createVoiceConfig, VOICE_NAME_RE, type VoiceConfigDeps } from "./voice-config.ts";
+import { cloudSttRoute, createVoiceConfig, VOICE_NAME_RE, type VoiceConfigDeps } from "./voice-config.ts";
 import { sayProcess, sayTimeoutMs, spawnWinSapi, type SayProcess } from "./voice-win32-tts.ts";
 export { sayTimeoutMs as macosSayTimeoutMs, type SayProcess };
 
@@ -309,9 +309,7 @@ export function createVoiceService(writer: Writer, runtime: Runtime, deps: Voice
       if (!deps.localAsr) throw new CompanyError("not_installed", "本地高精度语音模型尚未下载，请先在语音设置中一键下载。");
       return deps.localAsr.transcribeWav(bytes, baseMime, cfg.localAsrModel, stop);
     }
-    const url = endpoint(cfg.sttEndpoint ?? cfg.endpoint);
-    const shared = cfg.sttEndpoint === null || url.origin === endpoint(cfg.endpoint).origin ||
-      (cfg.ttsMode !== "openai_compat" && cfg.sttProvider === "openai_compat");
+    const { url, shared } = cloudSttRoute(cfg);
     const key = await secrets.get("sttApiKey", stop) || (shared ? await secrets.get("apiKey", stop) : null);
     const same = cfg.sttProvider === cfg.ttsProvider;
     return transcribeCloudStt({ ...cfg, sttAppId: cfg.sttAppId ?? (same ? cfg.ttsAppId : null),

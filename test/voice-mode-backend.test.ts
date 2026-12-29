@@ -508,3 +508,27 @@ test("voice.mode.submit uses ordinary front tools without Fast, keeps project qu
   assert.ok(created);
   assert.ok(snap.tasks.some(task => task.missionId === created.id && task.spec.title === "整理材料任务"));
 });
+
+test("cloud voice mode accepts independent STT credentials, never assumes a cross-origin TTS key", async () => {
+  const segmentId = randomUUID() as SegmentId;
+  const store = { bootId: "fixture", getCompany: () => ({ segmentId }) } as CompanyStore;
+  const endpoint = "https://speech.example.org/v1", remote = "https://recognition.example.org";
+  const detail = "云端语音识别尚未填写 API 密钥，请先在「设置 › 常规 › 语音」保存识别密钥。";
+  for (const [sttProvider, sttEndpoint, hasSttApiKey, hasApiKey, allowed] of [
+    ["volcengine", remote, true, false, true], ["dashscope", remote, true, false, true],
+    ["volcengine", remote, false, true, false], ["dashscope", remote, false, false, false],
+    ["dashscope", endpoint + "/recognition", false, true, true], ["volcengine", null, false, true, true],
+    ["openai_compat", remote, false, true, true], ["volcengine", "http://127.0.0.1:8811", false, false, true],
+    ["dashscope", "https://localhost", false, false, true], ["dashscope", "https://[::1]", false, false, true],
+  ] as const) {
+    const voice = { async getConfig() { return { enabled: true, sttMode: "openai_compat", ttsMode: "macos_say",
+      endpoint, sttEndpoint, sttProvider, hasSttApiKey, hasApiKey }; } } as VoiceService;
+    const mode = createVoiceMode(store, voice, { emit: createStream(store.bootId).voiceMode, busy: () => false,
+      enqueue() {}, cancel: () => false, abort() {}, checkRoute: () => null });
+    try {
+      const start = mode.command({ kind: "voice.mode.start", segmentId, stt: "openai_compat", send: "direct" }, sig());
+      if (allowed) { const result = await start; assert.ok(result && "modeId" in result); }
+      else await assert.rejects(start, { code: "conflict", message: detail, presentation: { userDetail: detail } });
+    } finally { mode.close(); }
+  }
+});

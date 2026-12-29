@@ -100,6 +100,8 @@ test("Volcengine v3 split SSE/NDJSON, terminal code, independent authentication 
   await a.voice.setConfig({ ttsAppId: null, clearSttApiKey: true });
   a.json({ data: b64 }); await a.voice.speak("测试"); assert.equal(a.last().headers["x-api-key"], key);
   a.json({ result: { text: "ok" } }); await a.transcribe(); assert.equal(a.last().headers["x-api-key"], key);
+  a.replies.push(res => res.writeHead(200, { "x-api-status-code": "20000003" }).end(""));
+  assert.deepEqual(await a.transcribe(), { text: "", model: "transcription" });
   for (const code of [401, 403, 45000000, 123]) {
     const expected = { code: code === 123 ? "provider_rejected" : "unauthorized" };
     a.json({ code }); await assert.rejects(a.voice.speak("测试"), expected);
@@ -168,6 +170,7 @@ test("DashScope PCM wrapping, compressed audio, signed GET without authorization
   for (const content of ["你好", [{ type: "text", text: "你" }, { type: "text", text: "好" }]]) {
     a.json({ choices: [{ message: { content } }] }); assert.equal((await a.transcribe()).text, "你好");
     assert.equal(a.last().path, "/compatible-mode/v1/chat/completions");
+    assert.equal(JSON.parse(a.last().body.toString()).stream, false);
     assert.equal(JSON.parse(a.last().body.toString()).messages[0].content[0].input_audio.data, `data:audio/wav;base64,${b64}`);
   }
 });
@@ -216,7 +219,7 @@ test("switching away from inherited OpenAI defaults selects the provider model, 
     ttsProvider: "volcengine", sttProvider: "volcengine" });
   h.json({ data: b64 }); await voice.speak("你好");
   assert.equal(h.last().headers["x-api-resource-id"], "seed-tts-2.0");
-  assert.equal(JSON.parse(h.last().body.toString()).req_params.speaker, "zh_female_cancan_mars_bigtts");
+  assert.equal(JSON.parse(h.last().body.toString()).req_params.speaker, "zh_female_vv_uranus_bigtts");
   h.json({ result: { text: "你好" } }); await voice.transcribe(b64, "audio/wav");
   assert.equal(h.last().headers["x-api-resource-id"], "volc.bigasr.auc_turbo");
   assert.partialDeepStrictEqual(await voice.setConfig({ ttsProvider: "minimax", ttsModel: "custom", ttsVoice: "custom" }),

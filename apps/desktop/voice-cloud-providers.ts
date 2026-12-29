@@ -8,7 +8,7 @@ import type { StoredVoiceConfig } from "./voice-config.ts";
 
 export const MAX_AUDIO_BYTES = 12 * 1024 * 1024;
 export const ttsDefaults: Record<VoiceCloudTtsProvider, readonly [string, string]> = {
-  openai_compat: ["tts-1", "alloy"], volcengine: ["seed-tts-2.0", "zh_female_cancan_mars_bigtts"],
+  openai_compat: ["tts-1", "alloy"], volcengine: ["seed-tts-2.0", "zh_female_vv_uranus_bigtts"],
   minimax: ["speech-2.6-hd", "male-qn-qingse"], dashscope: ["qwen3-tts-flash", "Cherry"],
   fish_audio: ["s1", "default"], elevenlabs: ["eleven_multilingual_v2", "JBFqnCBsd6RMkjVDRZzb"], azure: ["azure-neural", "zh-CN-XiaoxiaoNeural"],
 };
@@ -256,6 +256,7 @@ export async function transcribeCloudStt(cfg: StoredVoiceConfig, base: URL, audi
   const post = (url: URL, headers: Headers, body: Buffer) => request(url, proxy,
     { "Content-Type": "application/json", Accept: "application/json", ...headers }, body, signal, async res => {
       const status = res.headers["x-api-status-code"];
+      if (provider === "volcengine" && status === "20000003") return Object.freeze({ text: "", model });
       if (provider === "volcengine" && status !== undefined && status !== "20000000") volcError(Number(status));
       const text = transcript(parse((await read(res)).toString()), provider);
       if (typeof text !== "string") rejected("invalid_transcription");
@@ -274,7 +275,7 @@ export async function transcribeCloudStt(cfg: StoredVoiceConfig, base: URL, audi
         json({ user: { uid: "pios" }, audio: { data: bytes.toString("base64"), format: ext,
           ...(ext === "wav" ? { rate: 16000, bits: 16, channel: 1 } : {}) }, request: { model_name: "bigmodel" } }));
     case "dashscope":
-      return post(v1Target(base, "/chat/completions", "/compatible-mode/v1"), auth(key), json({ model,
+      return post(v1Target(base, "/chat/completions", "/compatible-mode/v1"), auth(key), json({ model, stream: false,
         messages: [{ role: "user", content: [{ type: "input_audio", input_audio: { data: `data:${baseMime};base64,${bytes.toString("base64")}` } }] }] }));
     case "deepgram": {
       const url = v1Target(base, "/listen");

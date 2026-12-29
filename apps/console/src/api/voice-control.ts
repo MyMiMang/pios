@@ -475,8 +475,14 @@ export function formatVoiceModeReason(
         isLocalFallbackCandidate: true,
       };
     }
-    case "stt_failed":
-      return { summary: "语音识别暂时失败，请稍后重试", technical: tech, isLocalFallbackCandidate: false };
+    case "stt_failed": {
+      const detail = extraDetail?.trim() ?? "";
+      return {
+        summary: detail ? formatVoiceTranscribeError(detail) : "语音识别暂时失败，请稍后重试",
+        technical: tech,
+        isLocalFallbackCandidate: false,
+      };
+    }
     case "route_unavailable": {
       const clean = extraDetail?.trim() ?? "";
       const summary = clean && /[\u4e00-\u9fff]/.test(clean)

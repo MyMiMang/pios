@@ -233,7 +233,8 @@ export function VoiceSettingsCard({
     const cleanSttEndpoint = sttEndpoint.trim();
     const cleanTtsRegion = ttsRegion.trim().toLowerCase();
     const cleanSttRegion = sttRegion.trim().toLowerCase();
-    if (!cleanVoice || !isValidTtsVoiceName(cleanVoice, ttsMode)) {
+    const needsVoiceField = ttsMode === "openai_compat" || ttsMode === "macos_say" || ttsMode === "win_sapi";
+    if (needsVoiceField && (!cleanVoice || !isValidTtsVoiceName(cleanVoice, ttsMode))) {
       setFormErr(
         ttsMode === "openai_compat"
           ? "云端音色名支持字母、数字、空格与 : / . @ - _ ()，长度不超过 128 字。"
@@ -272,7 +273,7 @@ export function VoiceSettingsCard({
       {
         ttsProvider,
         ttsPresetId,
-        ttsVoice: cleanVoice,
+        ...(needsVoiceField ? { ttsVoice: cleanVoice } : {}),
         ttsAppId: ttsAppId.trim() || null,
         ttsRegion: cleanTtsRegion || null,
         sttMode,

@@ -5,6 +5,7 @@ import type {
   VoiceModeReplies, VoiceModeScope,
 } from "../../packages/contracts/src/index.ts";
 import type { PriorDialogTurn } from "../../packages/runtime/src/index.ts";
+import { hasCloudSttCredential } from "./voice-config.ts";
 import type { VoiceService } from "./voice.ts";
 import type { DeterministicVoiceIntent } from "./voice-mode-runner.ts";
 
@@ -113,7 +114,11 @@ export function createVoiceMode(store: CompanyStore, voice: VoiceService, host: 
         const deadline = AbortSignal.any([signal, mode.stop.signal, AbortSignal.timeout(450)]);
         const config = await voice.getConfig(deadline);
         deadline.throwIfAborted(); check(mode);
-        if (!config.enabled || config.sttMode !== c.stt || (c.stt === "openai_compat" && !config.hasApiKey)) throw stale();
+        if (!config.enabled || config.sttMode !== c.stt) throw stale();
+        if (c.stt === "openai_compat" && !hasCloudSttCredential(config)) {
+          const userDetail = "云端语音识别尚未填写 API 密钥，请先在「设置 › 常规 › 语音」保存识别密钥。";
+          throw new CompanyError("conflict", userDetail, { userDetail });
+        }
         if (c.stt === "local_onnx" && (config.localAsrStatus?.state !== "ready" ||
           !config.localAsrStatus.models.some(m => m.id === config.localAsrModel && m.installed))) {
           throw new CompanyError("not_installed", "本地高精度语音模型尚未下载，请先在语音设置中一键下载。");

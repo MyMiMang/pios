@@ -132,7 +132,9 @@ function makeVoiceConfig(overrides: Partial<VoiceConfigView> = {}): VoiceConfigV
 }
 
 test("1. encodePcm16WavBase64 生成标准 44 字节 RIFF/WAVE 头与无损 PCM16LE 负载", () => {
-  assert.equal(VOICE_MODE_TIMING.onnxSilenceFinishMs, 550);
+  assert.equal(VOICE_MODE_TIMING.onnxSilenceFinishMs, 1050);
+  assert.equal(VOICE_MODE_TIMING.cloudSilenceFinishMs, 1150);
+  assert.equal(VOICE_MODE_TIMING.localSilenceFinishMs, 650);
   const samplesA = new Int16Array([0, 1234, -5678]);
   const samplesB = new Int16Array([32767, -32768]);
   const b64 = encodePcm16WavBase64([int16ToPcmLeBytes(samplesA), int16ToPcmLeBytes(samplesB)], 16_000);
@@ -159,7 +161,7 @@ test("1. encodePcm16WavBase64 生成标准 44 字节 RIFF/WAVE 头与无损 PCM1
   assert.equal(buf.readInt16LE(52), -32768);
 });
 
-test("2. local_onnx 连续捕获保留 6 帧话前缓冲并按 550ms 停顿产出 audio/wav，不依赖 MediaRecorder", async t => {
+test("2. local_onnx 连续捕获保留 6 帧话前缓冲并按 1050ms 停顿产出 audio/wav，不依赖 MediaRecorder", async t => {
   const prevNav = globalThis.navigator;
   const prevWin = (globalThis as { window?: unknown }).window;
   const prevPerf = globalThis.performance;
@@ -255,9 +257,11 @@ test("2. local_onnx 连续捕获保留 6 帧话前缓冲并按 550ms 停顿产�
   currentLevel = 0.1;
   tick(60); tick(70);
   pushFrame(0.2); pushFrame(0.25);
-  // 静音停顿 >= 550ms 触发收句
+  // 静音停顿未达 1050ms 不提前抢断，达到 >= 1050ms 触发收句
   currentLevel = 0;
-  tick(300); tick(260);
+  tick(600);
+  assert.equal(utterances.length, 0);
+  tick(500);
 
   assert.equal(utterances.length, 1);
   assert.equal(utterances[0]!.purpose, "command");
@@ -414,7 +418,7 @@ test("4. 单句 local_onnx 捕获编码 WAV、支持静默超时与 abort 清理
   now += 60; vadCb!(); now += 70; vadCb!();
   audioHandler!(new Float32Array(160).fill(0.15));
   rmsVal = 0;
-  now += 300; vadCb!(); now += 260; vadCb!();
+  now += 550; vadCb!(); now += 550; vadCb!();
   await cap.done;
 
   assert.deepEqual(results, ["整理今日会议纪要"]);

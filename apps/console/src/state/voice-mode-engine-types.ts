@@ -7,7 +7,7 @@ import {
 } from "../api/voice-control.ts";
 import { VOICE_MODE_TIMING, type ContinuousMicCallbacks, type ContinuousMicController } from "../api/voice-mode-capture.ts";
 import {
-  extractVoiceLocalErrorReason, hasVoiceErrorCode, isVoiceModeBusyError,
+  extractVoiceErrorCode, extractVoiceLocalErrorReason, hasVoiceErrorCode, isVoiceModeBusyError,
   type VoiceLocalBridge, type VoiceModeClient,
 } from "../api/voice-mode-client.ts";
 import type { VoiceModeStreamSubscriber } from "./useVoiceModeFrames.ts";
@@ -122,6 +122,26 @@ export function resolveVoiceModeStt(sttMode: VoiceConfigView["sttMode"]): VoiceM
   return "openai_compat";
 }
 
+const HAS_CJK_RE = /[\u4e00-\u9fff]/;
+
+function hasChineseStartDetail(err: unknown): boolean {
+  if (typeof err !== "object" || err === null) return false;
+  const rec = err as { readonly userDetail?: unknown; readonly detail?: unknown };
+  return (typeof rec.userDetail === "string" && HAS_CJK_RE.test(rec.userDetail))
+    || (typeof rec.detail === "string" && HAS_CJK_RE.test(rec.detail));
+}
+
+function extractVoiceSttDetail(err: unknown): string {
+  if (typeof err === "object" && err !== null) {
+    const rec = err as { readonly userDetail?: unknown; readonly detail?: unknown };
+    if (typeof rec.userDetail === "string" && rec.userDetail.trim()) return rec.userDetail.trim();
+    if (typeof rec.detail === "string" && rec.detail.trim()) return rec.detail.trim();
+  }
+  const code = extractVoiceErrorCode(err);
+  if (code) return code;
+  return extractVoiceLocalErrorReason(err);
+}
+
 export function classifyVoiceStartError(
   stt: VoiceModeStt,
   err: unknown,
@@ -140,6 +160,9 @@ export function classifyVoiceStartError(
       canSwitchToCloud: hasConfiguredCloudStt(voiceConfig),
     };
   }
+  if (stt === "openai_compat" && (hasVoiceErrorCode(err, "conflict") || hasChineseStartDetail(err))) {
+    return { reason: "stt_failed", extraDetail: extractVoiceSttDetail(err), canSwitchToCloud: false };
+  }
   return { reason: "stream_lost", extraDetail: extractVoiceLocalErrorReason(err), canSwitchToCloud: false };
 }
 
@@ -156,7 +179,7 @@ export function classifyTranscribeStopOpts(
       canSwitchToCloud: hasConfiguredCloudStt(voiceConfig),
     };
   }
-  return { targetPhase: "error", reasonOverride: "stt_failed", extraDetail: extractVoiceLocalErrorReason(err) };
+  return { targetPhase: "error", reasonOverride: "stt_failed", extraDetail: extractVoiceSttDetail(err) };
 }
 
 export function isTerminalKeepaliveError(err: unknown): boolean {

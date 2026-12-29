@@ -119,7 +119,11 @@ test("V2 navigation clips batch, waits then finishes fast; corrections keep cont
     assert.equal((await routeVoice(text, null, "", "", async () => assert.fail(text))).kind, "host", text);
   const { classifyDeterministicVoiceIntent, isPureHostVoiceIntent } = await import("../apps/desktop/voice-mode-routing.ts");
   assert.equal(classifyDeterministicVoiceIntent("明天下午3点提醒我交稿")?.kind, "reminder");
-  for (const nonHost of ["帮我点个外卖", "帮我看看怎么处理", "回看操控历史", "你看看他说还看不到我的屏幕"])
+  for (const text of ["给邓邓发微信", "发微信给张三", "跟邓邓发个消息", "跟邓邓发条消息", "在微信里查找联系人张三", "向李四留言"]) {
+    assert.equal(isPureHostVoiceIntent(text), true, text);
+    assert.equal((await routeVoice(text, null, "", "", async () => assert.fail(text))).kind, "host", text);
+  }
+  for (const nonHost of ["能不能发微信", "为什么不能发微信", "给派司发个提醒", "发个提醒", "发通知", "发微信可以吗", "帮我点个外卖", "帮我看看怎么处理", "回看操控历史", "你看看他说还看不到我的屏幕"])
     assert.equal(isPureHostVoiceIntent(nonHost), false, nonHost);
 });
 

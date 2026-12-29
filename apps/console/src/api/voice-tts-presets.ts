@@ -67,10 +67,10 @@ export const VOICE_CLOUD_STT_PROVIDERS: readonly (readonly [VoiceCloudSttProvide
 export const VOICE_TTS_PRESETS: readonly VoiceTtsPreset[] = [
   {
     id: "volcengine_v2", label: "火山引擎·豆包 2.0（推荐）", provider: "volcengine",
-    endpoint: "https://openspeech.bytedance.com", ttsModel: "seed-tts-2.0", ttsVoice: "zh_female_cancan_mars_bigtts",
+    endpoint: "https://openspeech.bytedance.com", ttsModel: "seed-tts-2.0", ttsVoice: "zh_female_vv_uranus_bigtts",
     note: "火山豆包语音合成 2.0，自然度与情感表达强",
     modelLabel: "火山 Resource ID（如 seed-tts-2.0 / seed-tts-1.0）",
-    voiceHint: "火山音色 ID（speaker），如 zh_female_cancan_mars_bigtts",
+    voiceHint: "火山 2.0 音色 ID（如 zh_female_vv_uranus_bigtts）",
     appIdHint: "留空走新版单密钥 X-Api-Key；填写后走 X-Api-App-Id + Access Key",
   },
   {
@@ -185,7 +185,7 @@ export function buildAzureSpeechEndpoint(region: string, kind: "tts" | "stt"): s
 }
 
 export function needsWavCloudStt(cfg: VoiceConfigView | null | undefined): boolean {
-  return cfg?.sttMode === "openai_compat" && Boolean(cfg.sttProvider && cfg.sttProvider !== "openai_compat");
+  return cfg?.sttMode === "openai_compat";
 }
 
 export const KOKORO_ZH_SPEAKERS: readonly KokoroSpeakerOption[] = [

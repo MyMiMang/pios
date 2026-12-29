@@ -9,14 +9,16 @@ import type {
 } from "@pios/contracts";
 import { createDefaultDemoProjection } from "../apps/console/src/api/demo-data.ts";
 import { createDemoPhase3 } from "../apps/console/src/api/demo-phase3.ts";
+import { ConsoleApiError } from "../apps/console/src/api/ipc-errors.ts";
 import type { ConsolePlatform } from "../apps/console/src/api/platform.ts";
-import { hasConfiguredCloudStt, resolveVoiceReadiness } from "../apps/console/src/api/voice-control.ts";
+import { formatVoiceModeReason, hasConfiguredCloudStt, resolveVoiceReadiness } from "../apps/console/src/api/voice-control.ts";
 import { createContinuousMicController } from "../apps/console/src/api/voice-mode-capture.ts";
 import type { VoiceLocalBridge } from "../apps/console/src/api/voice-mode-client.ts";
 import {
   buildAzureSpeechEndpoint, needsWavCloudStt, VOICE_CLOUD_STT_PROVIDERS,
   VOICE_CLOUD_TTS_PROVIDERS, VOICE_STT_PRESETS, VOICE_TTS_PRESETS,
 } from "../apps/console/src/api/voice-tts-presets.ts";
+import { classifyTranscribeStopOpts, classifyVoiceStartError } from "../apps/console/src/state/voice-mode-engine-types.ts";
 
 interface MountedSettings {
   readonly html: string;
@@ -189,7 +191,9 @@ test("1. 10 个 TTS 预设覆盖 7 种协议、9 个 STT 预设覆盖 6 种协�
 
   const ttsById = new Map(VOICE_TTS_PRESETS.map(p => [p.id, p]));
   assert.equal(ttsById.get("volcengine_v2")?.ttsModel, "seed-tts-2.0");
+  assert.equal(ttsById.get("volcengine_v2")?.ttsVoice, "zh_female_vv_uranus_bigtts");
   assert.equal(ttsById.get("volcengine_v1")?.ttsModel, "seed-tts-1.0");
+  assert.equal(ttsById.get("volcengine_v1")?.ttsVoice, "zh_female_cancan_mars_bigtts");
   assert.equal(ttsById.get("minimax_cn")?.endpoint, "https://api.minimaxi.com/v1");
   assert.equal(ttsById.get("minimax_global")?.endpoint, "https://api.minimax.io/v1");
   assert.equal(ttsById.get("dashscope")?.provider, "dashscope");
@@ -248,7 +252,7 @@ test("2. VoiceSettingsCard 多协议预设点选、Region 联动、独立 STT �
   assert.equal(p0?.ttsAppId, "volc-app-01");
   assert.equal(p0?.endpoint, "https://openspeech.bytedance.com");
   assert.equal(p0?.ttsModel, "seed-tts-2.0");
-  assert.equal(p0?.ttsVoice, "zh_female_cancan_mars_bigtts");
+  assert.equal(p0?.ttsVoice, "zh_female_vv_uranus_bigtts");
   assert.equal(p0?.sttProvider, "volcengine");
   assert.equal(p0?.sttPresetId, "volc_asr_flash");
   assert.equal(p0?.sttEndpoint, "https://openspeech.bytedance.com");
@@ -287,6 +291,30 @@ test("2. VoiceSettingsCard 多协议预设点选、Region 联动、独立 STT �
   assert.equal(await view.click("data-voice-clear-stt-key", "true"), true);
   assert.deepEqual(view.saveCalls[4]?.patch, { clearSttApiKey: true });
 
+  // 仅开云端识别（系统语音 / 本地神经语音朗读）隐藏未用云端 TTS 地址与主密钥框，防止把识别密钥填错框
+  const sysSttOnly = ui.mountSettings(makeCfg({ ttsMode: "macos_say", ttsVoice: "Ting-Ting", sttMode: "openai_compat", endpoint: "" }), "macos");
+  assert.equal(sysSttOnly.hasAttr("data-voice-tts-voice"), true);
+  assert.equal(sysSttOnly.hasAttr("data-voice-tts-endpoint"), false);
+  assert.equal(sysSttOnly.hasAttr("data-voice-tts-model"), false);
+  assert.equal(sysSttOnly.hasAttr("data-voice-tts-apikey"), false);
+  assert.equal(sysSttOnly.hasAttr("data-voice-stt-endpoint"), true);
+  assert.equal(sysSttOnly.hasAttr("data-voice-stt-apikey"), true);
+
+  const localSttOnly = ui.mountSettings(makeCfg({
+    ttsMode: "local_onnx", ttsVoice: "FunAudioLLM/CosyVoice2-0.5B:alex", sttMode: "openai_compat", endpoint: "",
+  }), "macos");
+  assert.equal(localSttOnly.hasAttr("data-voice-tts-cloud-section"), false);
+  assert.equal(localSttOnly.hasAttr("data-voice-tts-endpoint"), false);
+  assert.equal(localSttOnly.hasAttr("data-voice-tts-apikey"), false);
+  assert.equal(localSttOnly.hasAttr("data-voice-stt-endpoint"), true);
+  assert.equal(localSttOnly.hasAttr("data-voice-stt-apikey"), true);
+  assert.equal(await localSttOnly.click("data-voice-stt-preset", "groq_whisper"), true);
+  assert.equal(localSttOnly.change("data-voice-stt-apikey", "stt-only-1"), true);
+  assert.equal(await localSttOnly.click("id", "btn-voice-save-adv"), true);
+  assert.equal(localSttOnly.saveCalls[0]?.patch.sttEndpoint, "https://api.groq.com/openai/v1");
+  assert.equal(localSttOnly.saveCalls[0]?.patch.sttApiKey, "stt-only-1");
+  assert.equal(localSttOnly.saveCalls[0]?.patch.ttsVoice, undefined);
+
   for (const rel of [
     "src/api/voice-tts-presets.ts", "src/components/VoiceCloudConfigForm.tsx",
     "src/components/VoiceCloudSttSection.tsx", "src/components/VoiceSettingsCard.tsx",
@@ -297,7 +325,7 @@ test("2. VoiceSettingsCard 多协议预设点选、Region 联动、独立 STT �
   }
 });
 
-test("3. resolveVoiceReadiness 与 hasConfiguredCloudStt 支持本地 TTS + 独立 sttEndpoint 混搭", () => {
+test("3. resolveVoiceReadiness 混搭就绪 + stt_failed 与 classifyVoiceStartError 透出真实中文报错", () => {
   const mixCfg = makeCfg({
     enabled: true, ttsMode: "local_onnx", endpoint: "",
     sttMode: "openai_compat", sttProvider: "volcengine", sttEndpoint: "https://openspeech.bytedance.com",
@@ -308,14 +336,41 @@ test("3. resolveVoiceReadiness 与 hasConfiguredCloudStt 支持本地 TTS + 独�
   const emptySttCfg = makeCfg({ enabled: true, ttsMode: "local_onnx", endpoint: "", sttMode: "openai_compat", sttEndpoint: null });
   assert.equal(hasConfiguredCloudStt(emptySttCfg), false);
   assert.equal(resolveVoiceReadiness(emptySttCfg).state, "stt_off");
+
+  assert.match(formatVoiceModeReason("stt_failed", "unauthorized").summary, /认证未通过.*API 密钥/);
+  assert.match(formatVoiceModeReason("stt_failed", "provider_rejected").summary, /拒绝了本次请求/);
+  assert.equal(formatVoiceModeReason("stt_failed", "请先填写云端识别 API 密钥").summary, "请先填写云端识别 API 密钥");
+  assert.equal(formatVoiceModeReason("stt_failed").summary, "语音识别暂时失败，请稍后重试");
+
+  const startMissingKey = classifyVoiceStartError(
+    "openai_compat",
+    new ConsoleApiError("conflict", "general", undefined, "尚未配置云端语音识别 API 密钥"),
+    mixCfg,
+  );
+  assert.deepEqual(startMissingKey, { reason: "stt_failed", extraDetail: "尚未配置云端语音识别 API 密钥", canSwitchToCloud: false });
+  assert.equal(formatVoiceModeReason(startMissingKey.reason, startMissingKey.extraDetail).summary, "尚未配置云端语音识别 API 密钥");
+
+  const startConflict = classifyVoiceStartError("openai_compat", new ConsoleApiError("conflict"), mixCfg);
+  assert.deepEqual(startConflict, { reason: "stt_failed", extraDetail: "conflict", canSwitchToCloud: false });
+  assert.match(formatVoiceModeReason(startConflict.reason, startConflict.extraDetail).summary, /未开启或接口配置已变化/);
+
+  const startUserDetail = classifyVoiceStartError("openai_compat", { code: "bad_request", userDetail: "火山识别参数缺失" }, mixCfg);
+  assert.deepEqual(startUserDetail, { reason: "stt_failed", extraDetail: "火山识别参数缺失", canSwitchToCloud: false });
+
+  const startTransport = classifyVoiceStartError("openai_compat", new ConsoleApiError("unavailable"), mixCfg);
+  assert.equal(startTransport.reason, "stream_lost");
+
+  const transUnauth = classifyTranscribeStopOpts("openai_compat", new ConsoleApiError("unauthorized"), mixCfg);
+  assert.equal(transUnauth.reasonOverride, "stt_failed");
+  assert.equal(transUnauth.extraDetail, "unauthorized");
 });
 
-test("4. needsWavCloudStt 与 createContinuousMicController：非 OpenAI 协议输出通用 WAV 且不依赖 MediaRecorder", async () => {
-  for (const provider of ["volcengine", "dashscope", "deepgram", "azure", "elevenlabs"] as const) {
+test("4. needsWavCloudStt 全云端 6 协议统一 16kHz WAV 采集且不依赖 MediaRecorder", async () => {
+  for (const provider of ["openai_compat", "volcengine", "dashscope", "deepgram", "azure", "elevenlabs"] as const) {
     assert.equal(needsWavCloudStt(makeCfg({ sttMode: "openai_compat", sttProvider: provider })), true);
   }
-  assert.equal(needsWavCloudStt(makeCfg({ sttMode: "openai_compat", sttProvider: "openai_compat" })), false);
   assert.equal(needsWavCloudStt(makeCfg({ sttMode: "local_onnx", sttProvider: "volcengine" })), false);
+  assert.equal(needsWavCloudStt(makeCfg({ sttMode: "off", sttProvider: "openai_compat" })), false);
 
   const g = globalThis as Record<string, unknown>;
   const origWin = Object.getOwnPropertyDescriptor(g, "window");
