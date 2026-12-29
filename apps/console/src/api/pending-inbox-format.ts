@@ -206,6 +206,7 @@ export function formatPendingChatActionLabel(tool: string): string {
   if (normalized.startsWith("pi.desktop.")) return "操作助理电脑";
   if (normalized.startsWith("pi.host.")) return "操作本机桌面";
   if (normalized === "pi.mail.send") return "对外发送工作邮件";
+  if (normalized === "pi.peer.ask") return "向互联电脑发送跨机协作请求";
   if (normalized === "pi.app.restart") return "重启并续跑 PiOS 应用";
   if (normalized === "pi.app.manage" || normalized === "pi.app_manage") return "管理 PiOS 配置";
   if (normalized === "pi.memory_remember" || normalized === "pi.memory.remember") return "记录长期规矩或偏好";

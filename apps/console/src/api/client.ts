@@ -15,9 +15,11 @@ import { createHostLearning } from "./host-learning.ts";
 import { createHostPermissions } from "./host-permissions.ts";
 import { createHostPhase3 } from "./host-phase3.ts";
 import { createHostPiExtras } from "./host-pi-extras.ts";
+import { createHostRemote } from "./host-remote.ts";
 import { createSyncCoalescer, selectMessagesNeedingResult, type SyncOptions } from "./host-sync-coalescer.ts";
 import { createHostToolsAdmin } from "./host-tools-admin.ts";
 import { ConsoleApiError, parseIpcEnvelope, type CommandErrorContext } from "./ipc-errors.ts";
+import { bootstrapRemoteWebHost, type RemoteWebInfo } from "./remote-web-client.ts";
 import { collectMissionLifecycleUpdates, collectMissionSelfHealSignals, type SelfHealSignal } from "./self-heal-format.ts";
 import { createHostStageCards } from "./stage-cards-client.ts";
 import type {
@@ -91,11 +93,8 @@ export function createHostTransport(
     context: CommandErrorContext = "general",
   ): Promise<BusinessReply<C>> {
     let raw: unknown;
-    try {
-      raw = await invokeRaw("company_command", { command });
-    } catch {
-      throw new ConsoleApiError("transport_error", context);
-    }
+    try { raw = await invokeRaw("company_command", { command }); }
+    catch (err) { if (err instanceof ConsoleApiError) throw err; throw new ConsoleApiError("transport_error", context); }
     const envelope = parseIpcEnvelope<BusinessReply<C>>(raw);
     if (!envelope) {
       throw new ConsoleApiError("identity_mismatch", context);
@@ -273,6 +272,7 @@ export function createHostTransport(
     phase3: createHostPhase3({ callBusiness, syncAll, isInitialized: () => initialized }),
     coordination: createHostCoordination(callBusiness),
     stageCards: createHostStageCards(callBusiness),
+    remote: createHostRemote(callBusiness),
     async load(opts?: SyncOptions) {
       return syncAll(opts);
     },
@@ -571,7 +571,7 @@ export function isDevDemoRequested(): boolean {
   }
 }
 
-export async function bootstrapConsoleHost(): Promise<HostGateStatus> {
+export async function bootstrapConsoleHost(opts?: { readonly onRemoteUnauthorized?: (info: RemoteWebInfo) => void }): Promise<HostGateStatus> {
   if (import.meta.env.DEV && isDevDemoRequested()) {
     const mod = await import("./demo-transport.ts");
     const scenario = new URLSearchParams(window.location.search).get("scenario");
@@ -579,13 +579,10 @@ export async function bootstrapConsoleHost(): Promise<HostGateStatus> {
     return { state: "ready", identity: null, transport: mod.createDemoTransport(initial) };
   }
   const invoke = resolveHostInvoke();
-  if (!invoke) return { state: "external" };
+  if (!invoke) return bootstrapRemoteWebHost(createHostTransport, opts?.onRemoteUnauthorized);
   try {
-    const identity: Identity = await connect(
-      ((cmd: "verify_sidecar") => invoke(cmd)) as Parameters<typeof connect>[0],
-    );
-    const transport = createHostTransport(invoke);
-    return { state: "ready", identity, transport };
+    const identity: Identity = await connect(((cmd: "verify_sidecar") => invoke(cmd)) as Parameters<typeof connect>[0]);
+    return { state: "ready", identity, transport: createHostTransport(invoke) };
   } catch {
     return { state: "blocked" };
   }

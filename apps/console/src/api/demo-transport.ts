@@ -28,6 +28,7 @@ import { ConsoleApiError } from "./ipc-errors.ts";
 import { refreshDemoRuntimeQuota } from "./demo-quota.ts";
 import { createDemoStageCardsTransport } from "./demo-stage-cards.ts";
 import { createDemoToolsAdmin } from "./demo-tools-admin.ts";
+import { createDemoRemote } from "./host-remote.ts";
 import type {
   ChannelUpdateChange, ConsoleProjection, ConsoleTransport, GrowthLearning, HireInput, SpecialistScene, TakeoverState,
 } from "./types.ts";
@@ -75,6 +76,7 @@ export function createDemoTransport(
   });
   const coordinationSim = createDemoCoordination({ get: () => state });
   const stageCardsSim = createDemoStageCardsTransport();
+  const remoteSim = createDemoRemote();
 
   function collectInUseChannels(): Set<string> {
     const used = new Set<string>();
@@ -124,6 +126,7 @@ export function createDemoTransport(
     phase3: phase3Sim,
     coordination: coordinationSim,
     stageCards: stageCardsSim,
+    remote: remoteSim,
     async load() { return state; },
     async approvalAuditPage(cursor) {
       const watermark = state.snapshot.cursor;

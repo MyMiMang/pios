@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import {
   CLI_KINDS, type ChatRoutesView, type CliStatus, type Company,
   type ModelPick, type ModelRef, type RoleView, type RuntimeView,
 } from "@pios/contracts";
 import { deriveExecutiveModelCatalog, isCliChannelKind } from "../api/catalog.ts";
+import type { RemotePeerTransport } from "../api/host-remote.ts";
 import type { ChatRoutePatch } from "../state/useCoordinationState.ts";
 import type { ModelWorkbenchActions } from "../state/useModelWorkbenchActions.ts";
 import type { Phase3Actions } from "../state/usePhase3Actions.ts";
@@ -17,7 +18,11 @@ import { SettingHelpTip } from "./SettingHelpTip.tsx";
 import { SettingsProxiesCard } from "./SettingsProxiesCard.tsx";
 import { UnifiedAccountQuotaList } from "./UnifiedAccountQuotaList.tsx";
 
-export type ModelsTopSegment = "models" | "accounts" | "proxies" | "channels";
+const RemoteAndPeersSection = lazy(() =>
+  import("./RemoteAndPeersSection.tsx").then(m => ({ default: m.RemoteAndPeersSection })),
+);
+
+export type ModelsTopSegment = "models" | "accounts" | "proxies" | "channels" | "remote";
 
 interface SettingsModelsPanelProps {
   readonly subTab: ModelsTopSegment;
@@ -32,6 +37,9 @@ interface SettingsModelsPanelProps {
   readonly routesBusy?: boolean | undefined;
   readonly onSelectMainModel?: ((pick: ModelPick) => void) | undefined;
   readonly onSaveChatRoutes?: ((next: ChatRoutePatch) => Promise<boolean>) | undefined;
+  readonly remoteTransport?: RemotePeerTransport | null | undefined;
+  readonly isRemoteSession?: boolean | undefined;
+  readonly onShowToast?: ((msg: string) => void) | undefined;
 }
 
 export function SettingsModelsPanel({
@@ -47,6 +55,9 @@ export function SettingsModelsPanel({
   routesBusy = false,
   onSelectMainModel,
   onSaveChatRoutes,
+  remoteTransport = null,
+  isRemoteSession = false,
+  onShowToast,
 }: SettingsModelsPanelProps) {
   const [showAddApi, setShowAddApi] = useState(false);
 
@@ -134,6 +145,17 @@ export function SettingsModelsPanel({
         >
           外部渠道{phase3.extChannels.length > 0 ? ` (${phase3.extChannels.length})` : ""}
         </button>
+        <button
+          type="button"
+          role="tab"
+          className="seg-btn"
+          aria-selected={subTab === "remote"}
+          aria-pressed={subTab === "remote"}
+          data-models-top-tab="remote"
+          onClick={() => onChangeSubTab("remote")}
+        >
+          远程与互联
+        </button>
       </div>
     </>
   );
@@ -143,6 +165,21 @@ export function SettingsModelsPanel({
       <>
         {topHeader}
         <ExtChannelsSection phase3={phase3} proxies={runtimeView?.proxies ?? []} />
+      </>
+    );
+  }
+
+  if (subTab === "remote") {
+    return (
+      <>
+        {topHeader}
+        <Suspense fallback={<div className="notice-box" role="status">正在加载远程与互联设置…</div>}>
+          <RemoteAndPeersSection
+            remoteTransport={remoteTransport}
+            isRemoteSession={isRemoteSession}
+            onShowToast={onShowToast}
+          />
+        </Suspense>
       </>
     );
   }

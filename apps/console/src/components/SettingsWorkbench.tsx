@@ -7,8 +7,10 @@ import {
   type ToolPolicy, type ToolSwitches,
 } from "@pios/contracts";
 import type { PrivateScopeOption } from "../api/learning-format.ts";
+import type { RemotePeerTransport } from "../api/host-remote.ts";
 import type { JumpTarget } from "../api/permissions-format.ts";
 import { detectConsolePlatform } from "../api/platform.ts";
+import type { RemoteWebSession } from "../api/remote-web-client.ts";
 import type { ConsoleSettings, SettingsTab, ThemePref } from "../api/types.ts";
 import { searchSettingsIndex, type SettingsSearchEntry } from "../api/settings-search.ts";
 import { scrollToSettingsAnchor } from "../api/voice-control.ts";
@@ -98,6 +100,9 @@ interface SettingsWorkbenchProps {
   readonly onOpenArchivedRole?: ((roleId: RoleId) => void) | undefined;
   readonly globalMemoryCount?: number | undefined;
   readonly onOpenMemoryHub?: (() => void) | undefined;
+  readonly remoteSession?: RemoteWebSession | null | undefined;
+  readonly remoteTransport?: RemotePeerTransport | null | undefined;
+  readonly onShowToast?: ((msg: string) => void) | undefined;
 }
 
 type PrimarySettingsTab = "general" | "models" | "tools" | "skills" | "memory" | "about";
@@ -182,6 +187,9 @@ export function SettingsWorkbench({
   onOpenArchivedRole,
   globalMemoryCount,
   onOpenMemoryHub,
+  remoteSession = null,
+  remoteTransport = null,
+  onShowToast,
 }: SettingsWorkbenchProps) {
   const [navQuery, setNavQuery] = useState("");
   const [generalSubTab, setGeneralSubTab] = useState<GeneralSubTab>("all");
@@ -355,6 +363,11 @@ export function SettingsWorkbench({
 
       <div className="settings-body scroller" key={effectiveTab}>
         <div className="settings-inner">
+          {remoteSession && (
+            <div className="remote-settings-banner" role="status" data-remote-settings-banner="true">
+              当前为手机/远程网页连接，完全权限、密码箱、远程配对与模型密钥仅限在电脑桌面端修改。
+            </div>
+          )}
           {effectiveTab !== "general" && (
             <div className="fa-strip">
               <FullAccessBadge
@@ -404,6 +417,9 @@ export function SettingsWorkbench({
               routesBusy={Boolean(coordination?.routesBusy)}
               onSelectMainModel={onSelectExecutiveModel}
               onSaveChatRoutes={coordination?.saveChatRoutes}
+              remoteTransport={remoteTransport}
+              isRemoteSession={Boolean(remoteSession)}
+              onShowToast={onShowToast}
             />
           )}
 

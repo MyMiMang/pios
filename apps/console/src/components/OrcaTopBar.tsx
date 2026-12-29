@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { PRODUCT_MANIFEST as product } from "@pios/contracts";
 import type { ContextMenuPoint } from "../api/context-menu.ts";
+import type { RemoteWebSession } from "../api/remote-web-client.ts";
 import type { WorkbenchTab } from "../api/workbench-tabs.ts";
 import {
   ArrowLeftIcon, ArrowRightIcon, BrandIcon, InspectorPanelIcon, SidebarPanelIcon,
@@ -28,6 +29,7 @@ interface OrcaTopBarProps {
   readonly onOpenGrowth: () => void;
   readonly onOpenFiles: () => void;
   readonly onToggleInspector: () => void;
+  readonly remoteSession?: RemoteWebSession | null | undefined;
   readonly onRunDemoScenario?: ((scenario: "onboarding" | "empty" | "pause" | "dept" | "growth" | "reset") => void) | undefined;
 }
 
@@ -53,6 +55,7 @@ export function OrcaTopBar({
   onOpenGrowth,
   onOpenFiles,
   onToggleInspector,
+  remoteSession = null,
   onRunDemoScenario,
 }: OrcaTopBarProps) {
   const [addMenuOpen, setAddMenuOpen] = useState(false);
@@ -215,6 +218,22 @@ export function OrcaTopBar({
       </div>
 
       <div className="orca-top-right">
+        {remoteSession && (
+          <>
+            <span className="orca-remote-chip" data-remote-session-badge="true" title={`远程连接到 ${remoteSession.nodeName}`}>
+              <span className="dot accent" aria-hidden="true" />
+              <span className="orca-remote-chip-label">远程 · {remoteSession.nodeName}</span>
+            </span>
+            <button
+              type="button"
+              className="orca-remote-exit-btn"
+              data-remote-session-logout="true"
+              onClick={() => void remoteSession.logout()}
+            >
+              退出
+            </button>
+          </>
+        )}
         <button
           type="button"
           id="btn-toggle-inspector"

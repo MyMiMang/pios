@@ -11,9 +11,11 @@ import type {
   ToolPolicy, ToolSwitches, VideoFramesResult, WorkerScene,
 } from "@pios/contracts";
 import type { CoordinationTransport } from "./coordination-client.ts";
+import type { RemotePeerTransport } from "./host-remote.ts";
 import type { PrivateScopeOption } from "./learning-format.ts";
 import type { Phase3Transport } from "./phase3-types.ts";
 import type { PiExtrasTransport } from "./pi-extras-types.ts";
+import type { RemoteWebInfo, RemoteWebSession } from "./remote-web-client.ts";
 import type { ExecutionHealthBadge, SelfHealSignal } from "./self-heal-format.ts";
 import type { StageCardsTransport } from "./stage-cards-client.ts";
 
@@ -280,6 +282,7 @@ export interface ConsoleTransport {
   readonly phase3?: Phase3Transport;
   readonly coordination?: CoordinationTransport;
   readonly stageCards?: StageCardsTransport;
+  readonly remote?: RemotePeerTransport;
   load(opts?: { readonly full?: boolean }): Promise<ConsoleProjection>;
   forceFullSync?(): Promise<ConsoleProjection>;
   invalidateToolsCache?(): void;
@@ -482,4 +485,10 @@ export type HostGateStatus =
   | { readonly state: "checking" }
   | { readonly state: "external" }
   | { readonly state: "blocked" }
-  | { readonly state: "ready"; readonly identity: Identity | null; readonly transport: ConsoleTransport };
+  | { readonly state: "remote_pair"; readonly remoteInfo: RemoteWebInfo; readonly reason?: string }
+  | {
+    readonly state: "ready";
+    readonly identity: Identity | null;
+    readonly transport: ConsoleTransport;
+    readonly remoteSession?: RemoteWebSession;
+  };

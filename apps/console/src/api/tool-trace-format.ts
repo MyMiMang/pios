@@ -94,6 +94,9 @@ const TOOL_LABELS: Readonly<Record<string, string>> = {
   "pi.mail.list": "查收工作邮件",
   "pi.mail.read": "阅读工作邮件",
   "pi.mail.send": "发送工作邮件",
+  "pi.peer.list": "查看互联电脑",
+  "pi.peer.ping": "检测互联电脑",
+  "pi.peer.ask": "向互联电脑请求协作",
 };
 
 const PEM_PRIVATE_KEY_RE = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----(?:[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----|[\s\S]*)/gi;

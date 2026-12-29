@@ -6,7 +6,7 @@ export interface SettingsSearchEntry {
   readonly pathLabel: string;
   readonly keywords: string;
   readonly tab: Exclude<SettingsTab, "proxies" | "computer">;
-  readonly modelsSubTab?: "models" | "accounts" | "proxies" | "channels";
+  readonly modelsSubTab?: "models" | "accounts" | "proxies" | "channels" | "remote";
   readonly toolsSubTab?: "computer" | "host" | "mcp" | "vault";
   readonly skillsSubTab?: "skills" | "prompts";
   readonly focusFullAccess?: boolean;
@@ -23,6 +23,8 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
   { id: "api-channels", title: "直连 API 渠道与服务商预设", pathLabel: "模型与连接 › 模型与分流", keywords: "api 渠道 密钥 key openai anthropic claude gemini deepseek openrouter siliconflow qwen 通义千问 kimi 月之暗面 glm 智谱 grok xai ollama lmstudio 中转", tab: "models", modelsSubTab: "models" },
   { id: "cli-accounts", title: "官方订阅工具账号与额度（反重力 / Codex / Claude / OpenCode）", pathLabel: "模型与连接 › 账号与额度", keywords: "官方 订阅 账号 额度 反重力 antigravity codex claude code opencode 切号 冷却 登录 安装", tab: "models", modelsSubTab: "accounts" },
   { id: "proxies", title: "固定代理与出口节点", pathLabel: "模型与连接 › 固定代理", keywords: "代理 固定代理 proxy http socks5 出口 节点 翻墙", tab: "models", modelsSubTab: "proxies" },
+  { id: "remote-mobile", title: "远程访问与手机端（扫码配对）", pathLabel: "模型与连接 › 远程与互联", keywords: "远程 手机 网页 二维码 扫码 配对 tailscale 局域网 pwa 移动 remote mobile", tab: "models", modelsSubTab: "remote" },
+  { id: "peer-connect", title: "双机 PiOS 互联（跨机协作）", pathLabel: "模型与连接 › 远程与互联", keywords: "双机 互联 两台电脑 跨机协作 邀请串 配对 节点 peer 互联电脑", tab: "models", modelsSubTab: "remote" },
   { id: "ext-channels", title: "外部渠道与远程聊天（微信 / 飞书 / Telegram）", pathLabel: "模型与连接 › 外部渠道", keywords: "外部渠道 微信 weixin clawbot 扫码 飞书 telegram webhook 双向 远程聊天 手机 语音回复 通知 推送 机器人", tab: "models", modelsSubTab: "channels" },
   { id: "desktop", title: "助理电脑与安全文件互传", pathLabel: "工具与电脑 › 助理电脑", keywords: "助理电脑 桌面 镜像 开机 实时画面 接管 互传 docker orbstack", tab: "tools", toolsSubTab: "computer" },
   { id: "host-control", title: "本机操控与系统权限", pathLabel: "工具与电脑 › 本机操控", keywords: "本机操控 驱动 macos 辅助功能 屏幕录制 鼠标 键盘 冲突 浏览器 windows uac 提权", tab: "tools", toolsSubTab: "host" },

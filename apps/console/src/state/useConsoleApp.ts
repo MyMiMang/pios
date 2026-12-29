@@ -7,6 +7,7 @@ import { CHANNEL_CATALOG, deriveExecutiveModelCatalog, findCatalogModel, formatT
 import { bootstrapConsoleHost } from "../api/client.ts";
 import { isConsoleApiError } from "../api/ipc-errors.ts";
 import { saveBase64File } from "../api/native-bridge.ts";
+import type { RemoteWebInfo } from "../api/remote-web-client.ts";
 import type { TeamProvisionDraft } from "../api/team-templates.ts";
 import type { ConsoleProjection, HostGateStatus, NavView, SettingsTab, ThemePref } from "../api/types.ts";
 import { scrollToSettingsAnchor, type ActiveHostActionsByRun } from "../api/voice-control.ts";
@@ -156,15 +157,29 @@ export function useConsoleApp() {
     showToast("操作未能完成，请稍后重试。");
   }, [transport, showToast, syncSelectionDefaults]);
 
+  const handleRemoteAuthLost = useCallback((info: RemoteWebInfo) => {
+    setData(null);
+    setSettingsOpen(false);
+    setGate({
+      state: "remote_pair",
+      remoteInfo: { ...info, authenticated: false, deviceName: null },
+      reason: "当前远程会话已退出或已失效，请重新输入配对码连接。",
+    });
+  }, []);
+
   const verifyHost = useCallback(async () => {
     setGate({ state: "checking" });
-    const status = await bootstrapConsoleHost();
+    const status = await bootstrapConsoleHost({ onRemoteUnauthorized: handleRemoteAuthLost });
     setGate(status);
     if (status.state === "ready") {
       try { const proj = await status.transport.load(); setData(proj); syncSelectionDefaults(proj); }
-      catch (err) { setGate({ state: "blocked" }); if (isConsoleApiError(err)) showToast(err.userMessage); }
+      catch (err) {
+        if (status.remoteSession && isConsoleApiError(err) && err.code === "unauthorized") return;
+        setGate({ state: "blocked" });
+        if (isConsoleApiError(err)) showToast(err.userMessage);
+      }
     }
-  }, [syncSelectionDefaults, showToast]);
+  }, [handleRemoteAuthLost, syncSelectionDefaults, showToast]);
 
   useEffect(() => { void verifyHost(); }, [verifyHost]);
 

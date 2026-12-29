@@ -21,6 +21,7 @@ const DesktopContextMenu = lazy(() => import("./components/DesktopContextMenu.ts
 const OrcaInspector = lazy(() => import("./components/OrcaInspector.tsx").then(m => ({ default: m.OrcaInspector })));
 const OrcaSidebar = lazy(() => import("./components/OrcaSidebar.tsx").then(m => ({ default: m.OrcaSidebar })));
 const OrcaTopBar = lazy(() => import("./components/OrcaTopBar.tsx").then(m => ({ default: m.OrcaTopBar })));
+const RemotePairingGate = lazy(() => import("./components/RemotePairingGate.tsx").then(m => ({ default: m.RemotePairingGate })));
 const StartupGate = lazy(() => import("./components/StartupGate.tsx").then(m => ({ default: m.StartupGate })));
 const SettingsWorkbench = lazy(() => import("./components/SettingsWorkbench.tsx").then(m => ({ default: m.SettingsWorkbench })));
 const DepartmentManageDialogs = lazy(() => import("./components/DepartmentManageDialogs.tsx").then(m => ({ default: m.DepartmentManageDialogs })));
@@ -156,6 +157,17 @@ export function App() {
     </div>
   ) : null;
 
+  if (app.gate.state === "remote_pair") {
+    return (
+      <>
+        <Suspense fallback={<section className="gate-shell" data-state="checking" aria-busy="true" />}>
+          <RemotePairingGate info={app.gate.remoteInfo} reason={app.gate.reason} onPaired={() => void app.verifyHost()} />
+        </Suspense>
+        {toastNode}
+      </>
+    );
+  }
+
   if (app.gate.state !== "ready" || !app.data) {
     const gateState = app.gate.state === "ready" ? "checking" : app.gate.state;
     return (
@@ -170,6 +182,7 @@ export function App() {
 
   const data = app.data;
   const isDemo = app.gate.transport.mode === "demo";
+  const remoteSession = app.gate.remoteSession ?? null;
   const cancelledTasks = new Set(data.snapshot.tasks.filter(t => t.state === "cancelled").map(t => t.id));
   const openMissions = new Set(data.snapshot.missions.map(m => m.id));
   const workProgress = app.coordination.workProgress.filter(item => item.kind === "async"
@@ -273,6 +286,7 @@ export function App() {
           <Suspense fallback={VIEW_FALLBACK}>
             <SettingsWorkbench
               isDemo={isDemo} activeTab={app.settingsTab} initialModelsSubTab={modelsSubTabPref}
+              remoteSession={remoteSession} remoteTransport={app.gate.transport.remote ?? null} onShowToast={app.showToast}
               settings={data.settings} runtimeView={data.runtimeView} cliStatus={app.modelWorkbench.cliStatus}
               modelActions={app.modelWorkbench} toolPolicy={data.toolPolicy} toolCapabilities={data.toolCapabilities}
               hostDriverStatus={data.hostDriverStatus} skills={data.skills} skillCatalog={data.skillCatalog}
@@ -306,7 +320,7 @@ export function App() {
                 onSelectTab={ws.selectTab} onCloseTab={ws.closeTab} onTabContextMenu={ctx.openTabMenu}
                 onOpenBrain={openBrainTab} onOpenCreateDept={() => app.setModal({ kind: "createDept" })}
                 onOpenAutomation={openAutomationTab} onOpenGrowth={openGrowthTab} onOpenFiles={openFilesTab}
-                onToggleInspector={ws.toggleInspector}
+                onToggleInspector={ws.toggleInspector} remoteSession={remoteSession}
                 onRunDemoScenario={isDemo ? sc => {
                   void app.runDemoScenario(sc).then(() => {
                     if (sc === "growth") ws.openTab({ id: "view:growth", kind: "growth", title: "记忆与成长" });
