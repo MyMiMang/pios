@@ -10,6 +10,7 @@ import { driverDownloader, localAsrDownloader } from "./transport.ts";
 import { memoryModel } from "./memory-model.ts";
 export { checkOffline, resourceRequest, tunnel, isApiContextOverflowText } from "./transport.ts";
 export * from "./context-budget.ts";
+export { createToolConclusionLedger, redactToolText, type ToolConclusionLedger } from "./tool-conclusions.ts";
 import type { TerminalAuth } from "./terminal-auth.ts";
 import { antigravity } from "./antigravity.ts";
 import { effectiveThinkingLevels } from "./catalog.ts";

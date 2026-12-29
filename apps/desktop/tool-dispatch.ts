@@ -112,7 +112,7 @@ export function toolDispatcher(store: CompanyStore, active: ActiveAttempt, check
       return { value };
     } catch (error) {
       // A patch commit interrupted after a write is not a proven failure without effects.
-      const localWorkspaceTool = name === "pi.write" || name === "pi.edit" || name === "pi.patch" || name === "pi.bash";
+      const localWorkspaceTool = name === "pi.write" || name === "pi.edit" || name === "pi.patch" || name === "pi.bash" || name === "pi.terminal";
       const safeLocalFailure = localWorkspaceTool && !ctx.abortSignal.aborted &&
         !(name === "pi.patch" && error instanceof Error && error.message === "patch_commit_unconfirmed");
       if (safeLocalFailure && token) active.pending.delete(token);

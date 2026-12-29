@@ -306,7 +306,8 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
       const staffToolNames = [...new Set([...tools.keys(), ...roleTools.map(t => t.name)])];
       const supplements = !chat && role.kind !== "specialist" ? store.missionSupplementsForRun(r.id) : null;
       const continuation = resolveContinuationContext(store, r, piServices.worktrees), gateway = createGateway(store, runtime, live, waiters, specs, tools, piSkills, chatTools,
-        () => currentProxy, phase => supervisor.toolHeartbeat(r, phase), piServices.worktrees, piServices.missionWorkspaces, scheduleRoot, () => session?.budget());
+        () => currentProxy, phase => supervisor.toolHeartbeat(r, phase), piServices.worktrees, piServices.missionWorkspaces, scheduleRoot, () => session?.budget(),
+        () => session?.diagnostics().toolConclusions ?? []);
       const brief = briefing(store, r, role, names, runtime, staffToolNames, kit, learning, piSkills, {
         ...(piServices.prompts ? { piPrompts: piServices.prompts } : {}),
         ...(piServices.sessions ? { piSessions: piServices.sessions } : {}),
@@ -385,7 +386,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
                 const cwd = piServices.workspace?.resolvedDir();
                 const isDirectRole = role.kind !== "executive";
                 piServices.sessions.recordTurn(threadKey as SegmentId, chat.content, handoff.text(result.text), {
-                  appendJsonl: true,
+                  appendJsonl: true, ...(result.toolConclusions?.length ? { toolConclusions: result.toolConclusions } : {}),
                   assistantLabel: chatLane === "brain" ? "派司总控大脑" : isDirectRole ? role.title : "派司",
                   indexEntry: !isDirectRole && chatLane !== "brain",
                   ...(cwd ? { cwd } : {}),

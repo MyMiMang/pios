@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { ChatLane, Run, SegmentId } from "../../packages/contracts/src/index.ts";
-import { isExecutiveManagementTool, type ToolReply } from "../../packages/runtime/src/index.ts";
+import { redactToolText, isExecutiveManagementTool, type ToolReply } from "../../packages/runtime/src/index.ts";
 
 export interface ToolTraceEmitter {
   toolTrace(
@@ -97,6 +97,7 @@ function compactVal(value: unknown, maxLen: number): string {
 
 function privateArgKeys(tool: string | undefined, args: TraceArgs): readonly string[] | undefined {
   switch (tool) {
+    case "pi.terminal": return ["action", "terminalId", "name", "command", "cwd"];
     case "pi.read": case "pi.write": case "pi.edit": return ["path", "offset", "limit"];
     case "pi.attachment.read": return ["id", "offsetChars", "maxChars"];
     case "pi.memory_forget": return ["id"];
@@ -125,7 +126,7 @@ export function summarizeToolArgs(args: TraceArgs, tool?: string): string {
       if (!Object.hasOwn(args, key) || protectedField(key) || (safeKeys && !safeKeys.includes(key))) continue;
       const raw = args[key];
       if (safeKeys && typeof raw !== "string" && typeof raw !== "number") continue;
-      const val = compactVal(raw, maxLen);
+      const val = compactVal(tool === "pi.terminal" && typeof raw === "string" ? redactToolText(raw) : raw, maxLen);
       if (val) entries.push(`${key}: ${val}`);
       if (entries.length >= 2) break;
     }
@@ -167,6 +168,11 @@ export function summarizeToolOutput(value: unknown, tool?: string, args?: TraceA
   const obj = value && typeof value === "object" && !Array.isArray(value) ? value as TraceArgs : undefined;
   const failed = obj?.ok === false || obj?.denied === true || (typeof obj?.error === "string" && obj.error.trim().length > 0);
   if (tool && isExecutiveManagementTool(tool)) return { failed, preview: failed ? "管理操作未完成" : "管理操作已完成" };
+  if (tool === "pi.terminal") {
+    const text = failed ? obj?.reason ?? obj?.error : args?.action === "write" ? undefined : obj?.output;
+    const fallback = failed ? "终端操作失败" : obj?.state === "exited" ? "终端已退出" : "终端操作完成";
+    return { failed, preview: typeof text === "string" && text.trim() ? clampText(redactToolText(text), OUTPUT_PREVIEW_LIMIT) : fallback };
+  }
   if (failed) {
     return { failed, preview: firstPreview(obj, ["error", "reason"], ERROR_PREVIEW_LIMIT) ?? "工具执行返回异常" };
   }

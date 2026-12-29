@@ -74,7 +74,7 @@ function extractTextResult(result: { content: readonly { type: string; text?: st
   return { text, ...(result.details !== undefined ? { details: result.details } : {}) };
 }
 
-function safeBashEnv(boundRoot: string, isolatedTmp: string, fullAccess = false): NodeJS.ProcessEnv {
+export function safeBashEnv(boundRoot: string, isolatedTmp: string, fullAccess = false): NodeJS.ProcessEnv {
   mkdirSync(isolatedTmp, { recursive: true, mode: 0o700 });
   const sep = process.platform === "win32" ? ";" : ":";
   const defaults = process.platform === "win32"

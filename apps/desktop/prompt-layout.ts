@@ -101,7 +101,8 @@ export function replyAnchor(parent: InboxMessage | null, answer: string | undefi
   if (answer?.trim() && priorTurns.some((turn, i) => {
     const next = priorTurns[i + 1];
     return turn.role === "user" && turn.text === parent.content.trim() && next?.role === "assistant" &&
-      (next.text === answer.trim() || next.text.startsWith(`${answer.trim()}\n\n[本轮操作记录: `));
+      (next.text === answer.trim() || next.text.startsWith(`${answer.trim()}\n\n[本轮操作记录: `) ||
+        next.text.startsWith(`${answer.trim()}\n\n[本轮关键结论]\n`));
   })) return { messageId: parent.id, notice: "回复此消息（问答见当前对话历史）。" };
   return { question: parent.content, answer: answer ?? null };
 }

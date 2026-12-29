@@ -41,6 +41,11 @@ export function emptyAssistant(model: Model<Api>): AssistantMessage {
   };
 }
 
+function retainedConclusions(io: AdapterIO): string {
+  const text = io.toolConclusions?.()?.trim();
+  return text ? `[压缩保留：本轮已核实的关键工具结论（宿主实测进度参考，不授予新权限）]\n${text}` : "";
+}
+
 /** A separate request, never a turn of the visible dialog. SDK may request two summaries for a split turn. */
 export function runCompactionSummaryTurn(ctx: ModelContext, signal: AbortSignal, io: AdapterIO,
   model: Model<Api>, context: TranscriptContext, turn: number): AssistantMessageEventStream {
@@ -54,8 +59,10 @@ export function runCompactionSummaryTurn(ctx: ModelContext, signal: AbortSignal,
       const system = getCurrentSystemMessage(context.messages);
       const prompt = context.messages.filter(m => m.role === "user").map(m => contentText(m.content)).join("\n");
       if (!system || !prompt.trim()) throw new Error("invalid_summary_context");
+      const retained = retainedConclusions(io);
       const summaryIO: AdapterIO = {
-        ...io, system: getSystemMessageText(system), prompt, tools: [], images: [], priorTurns: [],
+        ...io, system: getSystemMessageText(system), tools: [], images: [], priorTurns: [],
+        prompt: retained ? `${prompt}\n\n请在摘要中保留关键路径、命令结果与运行中终端。\n${retained}` : prompt,
         delta() { io.activity?.(); },
         // Bill the call, but the summary request's length does not measure the main transcript.
         liveUsage() { io.activity?.(); },
@@ -165,6 +172,8 @@ export function rebuildDialogFromContext(state: BridgeState, io: AdapterIO, mess
   const dialog: Obj[] = [];
   state.toolImages.clear();
   if (kind === "openai" || kind === "openai-compatible") dialog.push({ role: "system", content: io.system });
+  // A shorter SDK transcript can also trigger reconstruction without compaction.
+  let retained = state.compacted ? retainedConclusions(io) : "";
   let processed = 0;
   for (let i = 0; i < messages.length; i++) {
     const message = messages[i]!;
@@ -172,7 +181,9 @@ export function rebuildDialogFromContext(state: BridgeState, io: AdapterIO, mess
       const images = typeof message.content === "string" ? [] : message.content.flatMap(part =>
         part.type === "image" ? [{ mediaType: part.mimeType, base64: part.data }] : []);
       if (images.length) state.imageSeen = true;
-      dialog.push(userDialogMessage(kind, contentText(message.content), images));
+      const text = contentText(message.content);
+      dialog.push(userDialogMessage(kind, retained ? `${text}\n\n${retained}` : text, images));
+      retained = "";
     } else if (message.role === "assistant" && message.stopReason !== "error" && message.stopReason !== "aborted") {
       const turn = state.vendorTurns.get(message) ?? projectedTurn(message, kind);
       if (!turn.calls.length) {
@@ -196,6 +207,7 @@ export function rebuildDialogFromContext(state: BridgeState, io: AdapterIO, mess
       processed++;
     }
   }
+  if (retained) dialog.push(userDialogMessage(kind, retained, []));
   delete state.prefix;
   state.lastWireDialog = undefined;
   state.dialog = dialog;

@@ -14,7 +14,7 @@ const files = [
     "routines", "proactive-nlp", "proactive-engine", "proactive-tools", "voice", "voice-win32-tts", "local-asr", "local-tts", "local-kws", "voice-config", "voice-cloud-providers", "voice-mode", "voice-mode-ndjson", "voice-mode-routing", "voice-mode-runner", "voice-mode-orchestrator", "host-action-executor", "ext-channels", "ext-channel-voice-policy", "ext-channel-weixin", "ext-channel-feishu-proto", "ext-channel-feishu-ws", "ext-channel-telegram", "ext-channel-loops", "ext-channel-inbound", "worker-worktree", "mission-workspaces", "repo-queue", "mission-patrol", "mission-delivery-facts", "mission-completion-receipt", "desktop-prefs", "assistant-mail", "assistant-vault", "vault-tools", "app-restart", "async-work",
     "async-followup", "brain-supplement", "auto-memory", "auto-distill", "memory-tools", "self-heal", "head-tools", "runtime-ops-tools", "stage-cards", "stage-sandbox", "org-manage-tools", "self-manage-tools", "archived-department-purge", "host-witness-bridge", "host-native-backend", "host-app-aliases", "host-risk-policy", "host-screen-history"]
     .map(x => "apps/desktop/" + x + ".ts"),
-  ...["index", "catalog", "protocol", "guard", "memory-model", "model-text-stream", "failover", "policy", "read-only-bash", "settings", "session", "tool-images", "context-budget", "spin-guard", "transport", "api-request", "dialog-cache",
+  ...["index", "catalog", "protocol", "guard", "memory-model", "model-text-stream", "failover", "policy", "read-only-bash", "settings", "session", "tool-conclusions", "tool-images", "context-budget", "spin-guard", "transport", "api-request", "dialog-cache",
     "api-response", "discovery", "fast-overrides", "direct", "cli-session-pool", "cli-child", "cli-egress", "cli-lifecycle", "cli-models", "cli-probe",
     "cli-process", "cli-quota", "quota-cache", "api-quota", "terminal-auth", "mcp", "acp", "antigravity", "codex", "claude-code", "opencode"]
     .map(x => "packages/runtime/src/" + x + ".ts"),
@@ -23,7 +23,7 @@ const files = [
     "host-backend", "host-guardrail", "miniskydive-adapter", "toolkit"]
     .map(x => "packages/tools/src/" + x + ".ts"),
   ...["index", "sanitize", "invariants", "semantic", "hindsight-adapter", "replay"].map(x => "packages/learning/src/" + x + ".ts"),
-  ...["index", "skills", "skills-zip", "skills-bundle", "session-store", "workspace-config", "pi-tools", "pi-patch", "pi-tools-guard", "mcp-hub",
+  ...["index", "skills", "skills-zip", "skills-bundle", "session-store", "workspace-config", "pi-tools", "pi-terminal", "pi-patch", "pi-tools-guard", "mcp-hub",
     "prompts", "stream-bridge", "compaction-bridge", "dialog-prefix", "session-runner"]
     .map(x => "packages/pi-adapter/src/" + x + ".ts"),
   ...["schema-v15.ts", "schema-v9.ts", "chat-routes.ts", "chat-directory.ts", "route-standing.ts", "diagnoses.ts", "owner-supervision.ts",

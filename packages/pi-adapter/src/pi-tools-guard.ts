@@ -362,6 +362,38 @@ function fullBashPaths(command: string, cwd: string, temp: string, roots: readon
   }
 }
 
+/** Stdin can itself be a shell. Apply both policies, even for full-access runs. */
+export function guardTerminalInput(input: string, cwd: string, temp: string, options?: WorkspaceOptions): void {
+  try {
+    const roots = options?.writerRoot ? protectedWriterRoots(options.writerRoot) : [];
+    const patterns = [...STANDARD_CMD_PATTERNS, ...BLOCKED_CMD_PATTERNS];
+    const text = input.normalize("NFKC").replace(/\r\n/g, "\n");
+    if (/[\x00-\x02\x04-\x08\x0b-\x1f\x7f]/.test(text)) throw new Error("Control sequence");
+    const commands: string[] = [];
+    for (const line of text.split("\n")) {
+      if (!line.trim() || line === "\x03") continue;
+      // Reject computed words, continuations and glob expansion rather than guessing what a shell will resolve.
+      const literal = line.replace(/\$(?:HOME|PWD|TMPDIR|TMP|TEMP)(?=\/)/g, "~");
+      if (/[\x03`$*?{}\[\]^%]|\\$/.test(literal)) throw new Error("Computed input");
+      const plain = line.replace(/["'\\]/g, "");
+      for (const value of [line, plain]) {
+        if (patterns.some(pattern => pattern.test(value)) ||
+          /\.(?:ssh|env|aws|gnupg|kube|docker|secrets|netrc|npmrc|git-credentials)\b|\.(?:pem|pfx|p12|key)\b/i.test(value) ||
+          /\b(?:auth|credentials|tokens)\.json\b|\b(?:id_rsa|id_ed25519|id_ecdsa|authorized_keys|known_hosts)\b/i.test(value))
+          throw new Error("Protected terminal input");
+        guardStandardBashPaths(value, roots);
+      }
+      // A contraction in a plain-text reply is not an unterminated shell string.
+      const command = line.replace(/(?<=\p{L})'(?=\p{L})/gu, "’");
+      commands.push(command);
+      if (plain !== line) fullBashPaths(plain, cwd, temp, roots);
+    }
+    fullBashPaths(commands.join("\n"), cwd, temp, roots);
+  } catch {
+    throw new RuntimeError("protected_path", "denied");
+  }
+}
+
 export function guardBashCommand(command: string, cwd: string, temp: string, options?: WorkspaceOptions) {
   if (typeof command !== "string" || !command.trim() || command.length > 8192 || command.includes("\0")) {
     throw new RuntimeError("invalid_command", "bad_request");

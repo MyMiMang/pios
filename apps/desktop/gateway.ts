@@ -88,7 +88,8 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
   advertised: readonly ToolDefinition[], installed: ReadonlyMap<string, HostTool>, piSkills?: PiSkillsAdapter,
   chatTools?: ChatToolsService, fixedProxy?: () => string | null, heartbeat?: (phase: RunPhase) => void,
   worktrees?: WorkerWorktreesService, missionWorkspaces?: MissionWorkspacesService,
-  scheduleMission?: (id: MissionId) => void, budget?: () => ContextBudgetSnapshot | undefined) {
+  scheduleMission?: (id: MissionId) => void, budget?: () => ContextBudgetSnapshot | undefined,
+  toolConclusions?: () => readonly string[]) {
   const { run } = active;
   const actor = run.id;
   let disposition: Disposition | undefined;
@@ -193,7 +194,7 @@ export function createGateway(store: CompanyStore, runtime: Runtime, active: Act
       if (ctx.role.kind !== "executive" || !tool || !("execute" in tool)) throw new CompanyError("denied", "Memory tool unavailable");
       return { value: await tool.execute(ctx, args) };
     }
-    if (name === "task.handoff") return end(executeTaskHandoff(store, run, args, worktrees, budget?.()));
+    if (name === "task.handoff") return end(executeTaskHandoff(store, run, args, worktrees, budget?.(), toolConclusions?.()));
     if (name === "task.report_blocker") {
       if (run.target.kind !== "task") throw new CompanyError("denied", "Blockers require a task run");
       const blockerKind = args.blockerKind;

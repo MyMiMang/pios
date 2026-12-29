@@ -172,7 +172,7 @@ export function restoreMission(l: Ledger, missionId: MissionId, expectedEpoch: n
 const tracked = "run.recovery_tracked", started = "run.recovery_effect_started", finished = "run.recovery_effect_finished";
 const replayGuard = "run.restart_effect_guarded";
 const extraEffects = new Set(["task.git_diff", "task.git_merge", "task.git_rollback"]);
-const readOnly = new Set(["text.count", "workspace.list", "workspace.read", "workspace.diff", "browser.snapshot",
+const readOnly = new Set(["pi.terminal", "text.count", "workspace.list", "workspace.read", "workspace.diff", "browser.snapshot",
   "host.screen", "desktop.screen", "sandbox.exec", "pi.read", "pi.grep", "pi.find", "pi.ls", "pi.vault.list",
   "pi.mail.list", "pi.mail.read", "pi.memory_recall", "pi.memory_reflect"]);
 

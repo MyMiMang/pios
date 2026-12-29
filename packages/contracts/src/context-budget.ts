@@ -11,13 +11,14 @@ export type ContextBudgetSnapshot = Readonly<{
   watermark: ContextWatermark; source: ContextUsageSource; observedCalls: number; estimatedDeltaTokens: number; framedChars: number;
 }>;
 export type ContextHandoffNote = Readonly<{
+  toolConclusions?: readonly string[];
   version: 1; summary: string; done: readonly string[]; tested: readonly string[]; remaining: readonly string[];
   nextStep: string; branch?: string | null; commit?: string | null; changedFiles?: readonly string[]; budget?: ContextBudgetSnapshot;
 }>;
 export type ContextDiagnosticSummary = Readonly<{
   channelKind: ChannelKind; model: string; usedTokens: number | null; budgetTokens: number; ratio: number | null;
   watermark: ContextWatermark; source: ContextUsageSource; framedChars: number; calls: number;
-  lastToolName: string | null; handoffTriggered: boolean;
+  lastToolName: string | null; handoffTriggered: boolean; toolConclusions?: readonly string[];
 }>;
 export type ContextBudgetInput = Readonly<{
   usage?: Usage | null; postObservationBytes?: number; totalTrackedBytes?: number; observedCalls?: number; framedChars?: number;

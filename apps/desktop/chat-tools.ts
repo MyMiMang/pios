@@ -7,6 +7,7 @@ import {
 } from "../../packages/contracts/src/index.ts";
 import { ImportError } from "../../packages/platform/src/index.ts";
 import {
+  createPiTerminalPool, PI_TERMINAL_TOOL_DEFINITION, PI_TERMINAL_TOOL_NAME, isTerminalReadOnlyAction,
   createPiWorkspaceTools, type PiWorkspaceConfig, type PiWorkspaceToolSpec,
 } from "../../packages/pi-adapter/src/index.ts";
 import { isExecutiveManagementTool, isRoleChatTool, RuntimeError, runtimeToolFeedback,
@@ -87,6 +88,7 @@ export function createChatTools(
   legacyHostFixture = false,
   nativeBackend?: NativeMacHostBackend,
 ): ChatToolsService {
+  const terminals = createPiTerminalPool();
   const wsTools = createPiWorkspaceTools(), screenHistory = createHostScreenHistory(writerRoot);
   const wsMap = new Map<string, PiWorkspaceToolSpec>(wsTools.map(t => [t.name, t]));
   const browsers = new Map<RunId, { port: BrowserPort; revision: string | null; dir: string }>();
@@ -146,7 +148,7 @@ export function createChatTools(
   ];
   const allChatDefinitions: readonly ToolDefinition[] = Object.freeze([
     ...wsTools.map(t => ({ name: t.name, description: t.description, inputSchema: t.inputSchema })),
-    ...extraChatDefs,
+    ...extraChatDefs, PI_TERMINAL_TOOL_DEFINITION,
     ...EXECUTIVE_TOOL_DEFINITIONS,
     ...HEAD_TOOL_DEFINITIONS,
     ...(runtimeOps ? RUNTIME_OPS_DEFINITIONS : []),
@@ -189,6 +191,14 @@ export function createChatTools(
   }
 
   const specialistHostTools: readonly HostTool[] = Object.freeze([
+    { ...PI_TERMINAL_TOOL_DEFINITION,
+      authorization: (args: Obj) => isTerminalReadOnlyAction(args) ? "read" as const
+        : { kind: "tool" as const, action: summarizeArgs(PI_TERMINAL_TOOL_NAME, args) },
+      async execute(ctx: RunContext, args: Obj) {
+        try { return await terminals.execute(ctx.runId, resolveSpecialistRoot?.(ctx) ?? ctx.workspaceRoot, args,
+          ctx.abortSignal, join(writerRoot, "pi-tmp", ctx.execSessionId), workspaceOptions()); }
+        catch (error) { ctx.abortSignal.throwIfAborted(); return formatCaughtToolError(error); }
+      } },
     ...wsTools.map(spec => ({
       name: spec.name,
       description: spec.description,
@@ -291,8 +301,8 @@ export function createChatTools(
     }
 
     const wsSpec = wsMap.get(name);
-    if (wsSpec) {
-      if (wsSpec.sideEffect) {
+    if (wsSpec || name === PI_TERMINAL_TOOL_NAME) {
+      if (wsSpec ? wsSpec.sideEffect : !isTerminalReadOnlyAction(args)) {
         const ok = await requireApproval(run, name, args, ctx.abortSignal);
         if (!ok) return { value: { denied: true, reason: "owner_denied" } };
       }
@@ -302,6 +312,8 @@ export function createChatTools(
       const boundRoot = deptDir ?? workspaceConfig.resolvedDir();
       const tmp = join(writerRoot, "pi-tmp", ctx.execSessionId);
       try {
+        assertLive();
+        if (!wsSpec) return { value: await terminals.execute(run.id, boundRoot, args, ctx.abortSignal, tmp, workspaceOptions()) };
         const value = await wsSpec.execute(boundRoot, args, ctx.abortSignal, tmp,
           name === "pi.patch" || store.fullAccessState().enabled ? workspaceOptions() : undefined);
         return { value };
@@ -547,6 +559,7 @@ export function createChatTools(
   }
   async function finishRun(runId: RunId) {
     coordination?.finishRun(runId);
+    await terminals.finishRun(runId);
     hostGuard?.guard.finishRun(runId);
     const b = browsers.get(runId);
     if (b) {
@@ -562,6 +575,7 @@ export function createChatTools(
   }
   async function close() {
     approvals.clearAll();
+    await terminals.close();
     const ids = new Set<RunId>([...browsers.keys(), ...desktops.keys()]);
     await Promise.allSettled([...ids].map(id => finishRun(id)));
   }

@@ -54,7 +54,7 @@ export type RunInput = ContextBudgetOptions & DialogPromptLayout & Readonly<{
   /** The account lease lasts until all attempt-local resources have stopped. */
   drain?(): Promise<void>;
 }>;
-export type SessionResult = Readonly<{ text: string; receipt: ModelReceipt; contextBudget?: ContextBudgetSnapshot }>;
+export type SessionResult = Readonly<{ text: string; receipt: ModelReceipt; contextBudget?: ContextBudgetSnapshot; toolConclusions?: readonly string[] }>;
 export type RunBinding = ContextBudgetOptions & Readonly<{
   companyId: CompanyId; run: Run; role: RoleVersion; tools: readonly string[];
   abortSignal: AbortSignal; oneShot: boolean; ephemeral: boolean; threadKey?: string | null; assertLive(): void;
@@ -94,6 +94,7 @@ export interface AdapterIO extends DialogPromptLayout {
   observed(model: unknown, tier: unknown, usage?: Usage, contextUsage?: Usage): void;
   liveUsage?(usage: Usage): void;
   contextBudget?(): ContextBudgetSnapshot;
+  toolConclusions?(): string | null;
   markCompactionExhausted?(): void;
 }
 export interface ExecutionAdapter {

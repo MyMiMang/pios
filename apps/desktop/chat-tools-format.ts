@@ -1,4 +1,4 @@
-import { RuntimeError, type Obj } from "../../packages/runtime/src/index.ts";
+import { redactToolText, RuntimeError, type Obj } from "../../packages/runtime/src/index.ts";
 import { sanitizeBrowserFrame as sharedBrowserFrame, sanitizeBrowserUrl, ToolError, type BrowserFrame } from "../../packages/tools/src/index.ts";
 import { patchPathSummary } from "./tool-trace.ts";
 
@@ -24,6 +24,21 @@ export function schema(properties: Obj, required = Object.keys(properties)): Obj
 }
 
 export function summarizeArgs(tool: string, args: Obj): { summary: string; parameters: Record<string, string> } {
+  if (tool === "pi.terminal") {
+    const params: Record<string, string> = {};
+    for (const key of ["action", "terminalId", "name", "command", "cwd", "appendNewline", "eof"]) {
+      const v = args[key];
+      if (typeof v === "string" || typeof v === "boolean") {
+        const clean = redactToolText(String(v)).trim().slice(0, 220);
+        if (clean) params[key] = clean;
+      }
+    }
+    if (typeof args.input === "string") params.input = `（${args.input.length} 字符）`;
+    const id = params.terminalId ?? "";
+    const summary = args.action === "start" ? `启动交互终端：${params.command ?? ""}` : args.action === "stop" ? `停止终端及子进程：${id}`
+      : args.action === "write" ? `向终端 ${id} 输入${params.input ?? ""}${args.appendNewline ? "并换行" : ""}${args.eof ? "，关闭输入" : ""}` : "查看终端";
+    return { summary, parameters: params };
+  }
   if (tool === "pi.patch") {
     const { paths, fileCount } = patchPathSummary(args);
     return { summary: `批量应用补丁（共 ${fileCount} 个文件）${paths ? `：${paths}` : ""}`,

@@ -395,6 +395,7 @@ export const BUILTIN_ROLE_TOOLS: readonly RoleToolOption[] = [
   { id: "browser.click", label: "点击网页按钮", group: "独立网页" },
   { id: "browser.type", label: "填写网页表单", group: "独立网页" },
   { id: "pi.bash", label: "运行构建与测试", group: "运行与电脑" },
+  { id: "pi.terminal", label: "常驻交互终端", group: "运行与电脑" },
   { id: "sandbox.exec", label: "隔离沙箱核验", group: "运行与电脑" },
   { id: "desktop.attach", label: "连接/启动助理电脑", group: "运行与电脑" },
   { id: "desktop.detach", label: "断开助理电脑连接", group: "运行与电脑" },

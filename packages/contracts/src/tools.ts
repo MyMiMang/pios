@@ -13,6 +13,8 @@ export function isParallelReadOnlyTool(name: string): boolean {
 }
 
 export function isParallelReadOnlyCall(name: string, args: unknown): boolean {
+  if (name.replaceAll("__", ".") === "pi.terminal")
+    return !!args && typeof args === "object" && "action" in args && args.action === "list";
   // A file-picker import spends a one-use selection and may require approval, unlike a local path read.
   return isParallelReadOnlyTool(name) && !(name.replaceAll("__", ".") === "workspace.read" &&
     args !== null && typeof args === "object" && Object.hasOwn(args, "selection"));

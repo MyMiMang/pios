@@ -201,6 +201,7 @@ export function formatPendingChatActionLabel(tool: string): string {
   if (normalized === "pi.edit") return "修改工作区文件";
   if (normalized === "pi.patch") return "批量修改工作区文件";
   if (normalized === "pi.bash") return "执行终端命令";
+  if (normalized === "pi.terminal") return "操作常驻终端";
   if (normalized.startsWith("pi.browser.")) return "操作内置浏览器";
   if (normalized.startsWith("pi.desktop.")) return "操作助理电脑";
   if (normalized.startsWith("pi.host.")) return "操作本机桌面";

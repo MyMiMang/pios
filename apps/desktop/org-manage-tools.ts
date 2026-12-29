@@ -41,7 +41,7 @@ export const ORG_MANAGE_DEFINITION: ToolDefinition = {
 const DEFAULT_TOOL_CAPS = Object.freeze([
   "workspace.list", "workspace.read", "workspace.diff", "workspace.write", "artifact.read",
   "pi.ls", "pi.find", "pi.grep", "pi.read", "pi.edit", "pi.write", "pi.patch", "text.count",
-  "browser.open", "browser.snapshot", "browser.click", "browser.type", "pi.bash", "sandbox.exec",
+  "browser.open", "browser.snapshot", "browser.click", "browser.type", "pi.bash", "pi.terminal", "sandbox.exec",
   "desktop.attach", "desktop.detach", "desktop.screen", "desktop.input", "host.screen", "host.input",
   "pi.host.app", "pi.vault.list", "pi.mail.list", "pi.mail.read", "pi.mail.send",
 ]);

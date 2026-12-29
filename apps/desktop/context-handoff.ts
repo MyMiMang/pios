@@ -1,6 +1,6 @@
 import { CompanyError, type CompanyStore, type Disposition } from "../../packages/company/src/index.ts";
 import type { ContextBudgetSnapshot, ContextDiagnosticSummary, ContextHandoffNote, MissionTree, Run, TaskId } from "../../packages/contracts/src/index.ts";
-import { RuntimeError } from "../../packages/runtime/src/index.ts";
+import { redactToolText, RuntimeError } from "../../packages/runtime/src/index.ts";
 import { redactTraceText } from "./tool-trace.ts";
 import type { WorkerWorktreesService, WorktreeWip } from "./worker-worktree.ts";
 
@@ -18,15 +18,19 @@ function noteList(value: unknown): readonly string[] {
   return Array.from(value, item => noteText(item, 240));
 }
 export function parseContextHandoffNote(fields: Readonly<Record<string, unknown>>): ContextHandoffNote {
-  return { version: 1, summary: noteText(fields.summary, 500), done: noteList(fields.done), tested: noteList(fields.tested),
+  const lines = fields.toolConclusions;
+  if (lines !== undefined && (!Array.isArray(lines) || lines.length > 16))
+    throw new CompanyError("bad_request", "交接单工具结论最多十六条");
+  return { ...(Array.isArray(lines) && lines.length ? { toolConclusions: Array.from(lines, item => redactToolText(noteText(item, 220)).slice(0, 220)) } : {}),
+    version: 1, summary: noteText(fields.summary, 500), done: noteList(fields.done), tested: noteList(fields.tested),
     remaining: noteList(fields.remaining), nextStep: noteText(fields.nextStep, 500) };
 }
 
 export function executeTaskHandoff(store: CompanyStore, run: Run, args: Readonly<Record<string, unknown>>,
-  worktrees?: WorkerWorktreesService, budget?: ContextBudgetSnapshot): Extract<Disposition, { type: "handoff" }> {
+  worktrees?: WorkerWorktreesService, budget?: ContextBudgetSnapshot, toolConclusions?: readonly string[]): Extract<Disposition, { type: "handoff" }> {
   if (run.target.kind !== "task" || !run.missionId || !["head", "specialist"].includes(store.getRoleVersion(run.roleVersionId).kind))
     throw new CompanyError("denied", "仅运行中的组长和专员任务可交接");
-  const note = parseContextHandoffNote(args);
+  const note = parseContextHandoffNote({ ...args, toolConclusions });
   const entry = worktrees?.forRun(run.id);
   const synced = entry ? worktrees?.syncTaskBranch(run.target.taskId, `pios(handoff): ${run.target.taskId}`) : undefined;
   if (entry && !synced) throw new CompanyError("conflict", "无法保存当前尝试的工作树");
@@ -85,9 +89,12 @@ export function buildContextDiagnosticsDetail(diagnostics: ContextDiagnosticSumm
     `最后调用：${lastToolName ?? "无"}；草稿 ${draftCount} 份${worktreeWip ? `，已有 ${worktreeWip.aheadCommits} 个提交、${worktreeWip.dirtyFiles.length} 处未提交改动` : ""}；` +
     `${handoffArtifactId ? "已有交接单" : "未找到交接单"}。`;
   // The existing checkpoint column accepts only flat, non-empty strings.
+  const conclusions = diagnostics?.toolConclusions?.slice(0, 16).map(line => redactToolText(line).slice(0, 220))
+    .filter(Boolean).join("\n").slice(0, 1800).replace(/[\uD800-\uDBFF]$/, "").trim();
   return { detail: { reason, contextDiagnostics }, fallbackCheckpoint: { kind: "context_overflow", ...budgetFields(diagnostics),
     summary: reason, nextStep: nextFromWip, lastToolName: lastToolName ?? "none", draftCount: String(draftCount),
     aheadCommits: String(contextDiagnostics.aheadCommits ?? "unknown"), dirtyCount: String(contextDiagnostics.dirtyCount ?? "unknown"),
+    ...(conclusions ? { toolConclusions: conclusions } : {}),
     ...(handoffArtifactId ? { artifactId: handoffArtifactId } : {}),
   } };
 }
@@ -146,7 +153,12 @@ export function resolveContinuationContext(store: CompanyStore, run: Run,
   const worktreeWip = wip ? { branch: wip.branch, aheadCommits: wip.aheadCommits,
     dirtyFiles: wip.dirtyFiles.slice(0, 20).filter(path => !controls.test(path)).map(path => path.slice(0, 240)) } : null;
   const saved = handoff || checkpoint?.kind === "context_overflow" ? checkpoint : null;
+  const progress = saved?.toolConclusions?.slice(0, 1800).split("\n").slice(0, 16)
+    .map(line => redactToolText(line).slice(0, 220)).filter(Boolean);
+  if (handoffNote && progress?.length) handoffNote = { ...handoffNote,
+    toolConclusions: [...new Set([...progress, ...handoffNote.toolConclusions ?? []])].slice(0, 16) };
   const fallbackCheckpoint = { kind: handoff ? "handoff" : "context_overflow", artifactId: artifact?.id,
+    ...(progress?.length ? { toolConclusions: progress.join("\n").slice(0, 1800) } : {}),
     summary: saved?.summary ?? (handoff ? "上次已交棒，但交接单正文不可读。" : "上次尝试上下文已满，未找到结构化交接单。"),
     nextStep: saved?.nextStep ?? nextFromWip, usedTokens: saved?.usedTokens, budgetTokens: saved?.budgetTokens,
     ratio: saved?.ratio, watermark: saved?.watermark, source: saved?.source, lastToolName: saved?.lastToolName,

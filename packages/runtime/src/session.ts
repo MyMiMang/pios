@@ -10,6 +10,7 @@ import { createSpinGuard, type SpinWarning } from "./spin-guard.ts";
 import { isCli } from "./catalog.ts";
 import type { createCliSessionPool } from "./cli-session-pool.ts";
 import { modelToolReply } from "./tool-images.ts";
+import { createToolConclusionLedger, type ToolConclusionLedger } from "./tool-conclusions.ts";
 
 type Resources = Readonly<{
   account: AccountLease; files: RuntimeFiles; attempt: AttemptFiles; adapter: ExecutionAdapter; timeoutMs: number;
@@ -131,7 +132,7 @@ function truncateAgyValue(value: unknown, maxBytes: number): unknown {
 }
 
 function sessionIO(ctx: RunContext, r: Resources, input: RunInput, options: ContextBudgetOptions,
-  tracker: ReturnType<typeof createContextBudgetTracker>) {
+  tracker: ReturnType<typeof createContextBudgetTracker>, ledger: ToolConclusionLedger) {
   const tools = new Map<string, string>(), seen = new Set<string>();
   const schemas = input.tools.map(t => {
     assertTool(ctx, t.name);
@@ -259,6 +260,7 @@ function sessionIO(ctx: RunContext, r: Resources, input: RunInput, options: Cont
       reported = null;
     },
     contextBudget: tracker.snapshot,
+    toolConclusions: () => ledger.formatForCompaction() || null,
     liveUsage(counts) { checkLease(); liveContextUsage = counts; tracker.observe(counts); notify(); },
     markCompactionExhausted() { checkLease(); compactionExhausted = true; notify(); },
     observed(model, tier, counts, contextUsage = counts) {
@@ -323,6 +325,7 @@ function sessionIO(ctx: RunContext, r: Resources, input: RunInput, options: Cont
           assertLive();
           const feedback = ctx.target.kind === "chat" ? runtimeToolFeedback(error) : undefined;
           if (!feedback) {
+            ledger.record(tool, values, { value: { ok: false, reason: error instanceof RuntimeError ? error.reason : "工具调用未完成" } });
             if (!(error instanceof RuntimeError && (error.reason === "tool_spin" || error.reason === "tool_error_loop"))) {
               let warning: SpinWarning | null = null;
               try { warning = spinGuard.recordFailure(signature); } catch (spinErr) { tripSpin(spinErr); }
@@ -334,6 +337,7 @@ function sessionIO(ctx: RunContext, r: Resources, input: RunInput, options: Cont
           reply = { value: feedback };
         }
         checkLease();
+        ledger.record(tool, values, reply);
         if (reply.terminal) {
           terminal = true;
           const modelReply = modelToolReply(reply, r.account.capabilities.supportsImageInput);
@@ -403,7 +407,7 @@ function sessionIO(ctx: RunContext, r: Resources, input: RunInput, options: Cont
     ensure(!isBusy() && calls && observations.length === calls, "missing_completion");
     if (observations.some(o => o.fast.observed !== fast.observed)) fast = { ...fast, observed: "unconfirmed" };
     if (observations.some(o => o.reportedModel !== reported)) reported = null;
-    return frozen({ text: output, contextBudget: tracker.snapshot(), receipt: {
+    return frozen({ text: output, contextBudget: tracker.snapshot(), toolConclusions: ledger.lines(), receipt: {
       calls, observations, route: { ...ctx.modelRoute, providerReportedModel: reported, fast }, usage,
     } });
   };
@@ -419,6 +423,7 @@ export function createRunSession(ctx: RunContext) {
   const { resources, budgetOptions } = minted;
   const makeTracker = (windowTokens?: number) => createContextBudgetTracker(resolveContextBudget(
     resources.account.channel.kind, ctx.modelRoute.sent.model, windowTokens));
+  const ledger = createToolConclusionLedger();
   let tracker = makeTracker(budgetOptions.contextWindowTokens);
   let started = false, disposed = false;
   const dispose = () => {
@@ -446,7 +451,7 @@ export function createRunSession(ctx: RunContext) {
     const cli = isCli(resources.account.channel.kind);
     try {
       tracker = makeTracker(options.contextWindowTokens);
-      const { io, result, fatal, finishChecks, beforeFinish, commitDialog } = sessionIO(ctx, resources, input, options, tracker);
+      const { io, result, fatal, finishChecks, beforeFinish, commitDialog } = sessionIO(ctx, resources, input, options, tracker, ledger);
       fatalError = fatal;
       io.assertLive();
       if (options.freshSession || !cli) invalidate();
@@ -500,5 +505,5 @@ export function createRunSession(ctx: RunContext) {
     return resources.account.proxy;
   }
   return Object.freeze({ context: ctx, execute, abort, fixedEgress,
-    budget: () => tracker.snapshot(), diagnostics: () => tracker.diagnostics() });
+    budget: () => tracker.snapshot(), diagnostics: () => Object.freeze({ ...tracker.diagnostics(), toolConclusions: ledger.lines() }) });
 }

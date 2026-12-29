@@ -9,6 +9,7 @@ const TOOL_LABELS: Readonly<Record<string, string>> = {
   "pi.find": "查找文件",
   "pi.ls": "查看目录",
   "pi.bash": "运行命令",
+  "pi.terminal": "操作常驻终端",
   "pi.attachment.read": "读取附件",
   "pi.memory_recall": "检索记忆",
   "pi.memory_remember": "记住偏好",

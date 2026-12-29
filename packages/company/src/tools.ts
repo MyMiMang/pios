@@ -46,13 +46,15 @@ function auditRow(r: Row): ToolAuditEntry {
   return { seq: num(r, "seq"), runId: str(r, "run_id"), toolName: str(r, "tool_name"),
     outcome: str(r, "outcome"), approvalId: optional(r, "approval_id"), createdAt: num(r, "created_at") };
 }
+// Only list/read enter the terminal lane without a ticket. Cursor serialization lives in the gateway.
+const auditRead = (name: string) => name === "pi.terminal" || isParallelReadOnlyTool(name);
 function openAuditState(l: Ledger, runId: RunId) {
   const openReads = new Map<string, number>();
   let openExclusive: ToolAuditEntry | null = null, last: ToolAuditEntry | null = null, totalOpenReads = 0;
   for (const row of all(l, "SELECT * FROM tool_audit_log WHERE run_id=? ORDER BY seq", runId)) {
     const entry = last = auditRow(row);
     const { toolName, approvalId, outcome } = entry;
-    const read = !approvalId && isParallelReadOnlyTool(toolName);
+    const read = !approvalId && auditRead(toolName);
     if (outcome === "waiting" || outcome === "unknown" || (outcome === "started" && !read)) openExclusive = entry;
     else if (outcome === "started") {
       openReads.set(toolName, (openReads.get(toolName) ?? 0) + 1);
@@ -134,7 +136,7 @@ export function beginTool(l: Ledger, runId: RunId, name: string, rev: number, ti
     confirmPolicy(actor.root!.hardConstraints, name, ticket);
     consumeApproval(l, ticket.id, runId, ticket.kind, ticket.action);
   } else {
-    idleLane(state, isParallelReadOnlyTool(name));
+    idleLane(state, auditRead(name));
     denyUnless(!["host.input", "desktop.input", "desktop.start", "desktop.stop", "desktop.attach", "desktop.detach",
       "workspace.write", "browser.open", "browser.type", "browser.click", "pi.memory_remember", "pi.memory_forget"].includes(name));
   }
@@ -145,7 +147,7 @@ export function endTool(l: Ledger, runId: RunId, name: string, approval: Approva
   const state = openAuditState(l, runId), prior = state.openExclusive;
   if (outcome === "succeeded") currentRun(l, runId);
   if (outcome === "denied" && !approval) idleLane(state);
-  else if (!approval && isParallelReadOnlyTool(name) && (outcome === "succeeded" || outcome === "failed"))
+  else if (!approval && auditRead(name) && (outcome === "succeeded" || outcome === "failed"))
     requireThat(!prior && (state.openReads.get(name) ?? 0) > 0, "Not the live action");
   else
     requireThat(prior?.toolName === name && prior.approvalId === approval &&

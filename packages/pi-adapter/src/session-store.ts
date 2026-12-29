@@ -33,6 +33,11 @@ type SessionIndex = {
 
 export type SessionFileTarget = Readonly<{ filePath: string; sessionsDir: string }>;
 
+type RecordTurnOptions = {
+  appendJsonl?: boolean; cwd?: string; assistantLabel?: string; indexEntry?: boolean;
+  toolConclusions?: readonly string[];
+};
+
 export interface PiSessionStore {
   readonly sessionsDir: string;
   list(activeId?: SegmentId | null): readonly SegmentSummary[];
@@ -44,7 +49,7 @@ export interface PiSessionStore {
   activeId(fallback?: SegmentId | null): SegmentId | null;
   sessionTarget(segmentId: SegmentId): SessionFileTarget;
   recordTurn(segmentId: SegmentId, userText: string, assistantText: string,
-    options?: { appendJsonl?: boolean; cwd?: string; assistantLabel?: string; indexEntry?: boolean }): void;
+    options?: RecordTurnOptions): void;
   historyTurns(segmentId: SegmentId, maxBytes?: number): readonly PriorDialogTurn[];
   historySummary(segmentId: SegmentId, maxBytes?: number): string;
 }
@@ -55,6 +60,17 @@ function validSegmentId(id: unknown): id is SegmentId {
 
 function cleanText(raw: string, maxLen: number): string {
   return raw.replace(/[\p{Cc}\p{Cf}\u202a-\u202e\u2066-\u2069]/gu, " ").replace(/\s+/g, " ").trim().slice(0, maxLen);
+}
+
+function conclusionSuffix(conclusions: readonly string[] = []): string {
+  const lines = ["[本轮关键结论]"];
+  for (const conclusion of conclusions) {
+    const line = cleanText(conclusion, 900);
+    if (line) lines.push(line);
+    if (lines.length === 8) break;
+  }
+  if (lines.length === 1) return "";
+  return `\n\n${lines.join("\n").slice(0, 900).replace(/[\uD800-\uDBFF]$/, "").trimEnd()}`;
 }
 
 function extractMessageText(content: unknown): string {
@@ -274,7 +290,7 @@ export function createPiSessionStore(writer: Pick<Writer, "root">): PiSessionSto
   }
 
   function recordTurn(segmentId: SegmentId, userText: string, assistantText: string,
-    options?: { appendJsonl?: boolean; cwd?: string; assistantLabel?: string; indexEntry?: boolean }): void {
+    options?: RecordTurnOptions): void {
     if (!validSegmentId(segmentId)) return;
     const now = Date.now();
     const cleanUser = cleanText(userText, MAX_PREVIEW_LEN);
@@ -308,11 +324,13 @@ export function createPiSessionStore(writer: Pick<Writer, "root">): PiSessionSto
         sm.appendMessage({ role: "user", content: clippedUser, timestamp: now });
       }
       if (assistantText.trim()) {
-        const clippedAssistant = Buffer.byteLength(assistantText, "utf8") <= MAX_SUMMARY_BYTES
-          ? assistantText : Buffer.from(assistantText, "utf8").subarray(0, MAX_SUMMARY_BYTES).toString("utf8");
+        const suffix = conclusionSuffix(options?.toolConclusions);
+        const budget = MAX_SUMMARY_BYTES - Buffer.byteLength(suffix, "utf8");
+        const clippedAssistant = Buffer.byteLength(assistantText, "utf8") <= budget
+          ? assistantText : Buffer.from(assistantText, "utf8").subarray(0, budget).toString("utf8");
         sm.appendMessage({
           role: "assistant",
-          content: [{ type: "text", text: clippedAssistant }],
+          content: [{ type: "text", text: suffix ? clippedAssistant.trimEnd() + suffix : clippedAssistant }],
           api: "openai-completions",
           provider: "pios-turn",
           model: speaker,

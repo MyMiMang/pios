@@ -14,6 +14,7 @@ export const CODE_REPO_TOOL_IDS: readonly string[] = [
   "pi.patch",
   "pi.write",
   "pi.bash",
+  "pi.terminal",
 ];
 
 export const MEMBER_BASIC_TOOL_IDS: readonly string[] = [
