@@ -76,37 +76,46 @@ mod platform {
 
     pub fn probe(_: &CStr) -> Result<(), &'static str> { Err("unsupported_platform") }
 
-    pub struct NativeTask;
+}
 
-    impl NativeTask {
-        pub fn begin(_: &CStr) -> Result<Self, &'static str> { Err("unsupported_platform") }
-        pub fn push(&mut self, _: &[u8], _: bool) -> Result<super::SpeechText, &'static str> {
-            Err("unsupported_platform")
+pub enum SpeechText { None, Partial(String), Final(String) }
+pub use platform::probe;
+use crate::sherpa_voice::{SherpaStreamTask, FinalWait};
+
+pub enum NativeTask {
+    #[cfg(target_os = "macos")]
+    AppleSpeech(platform::NativeTask),
+    SherpaOnnx(SherpaStreamTask),
+}
+impl NativeTask {
+    pub fn begin(language: &std::ffi::CStr, model: Option<&str>) -> Result<Self, &'static str> {
+        if let Some(id) = model { return SherpaStreamTask::begin(id).map(Self::SherpaOnnx); }
+        #[cfg(target_os = "macos")]
+        { platform::NativeTask::begin(language).map(Self::AppleSpeech) }
+        #[cfg(not(target_os = "macos"))]
+        { let _ = language; Err("unsupported_platform") }
+    }
+    pub fn push(&mut self, pcm: &[u8], finalize: bool) -> Result<SpeechText, &'static str> {
+        match self {
+            #[cfg(target_os = "macos")]
+            Self::AppleSpeech(t) => t.push(pcm, finalize),
+            Self::SherpaOnnx(t) => t.push(pcm, finalize),
+        }
+    }
+    pub fn final_wait(&mut self) -> Option<FinalWait> {
+        match self {
+            #[cfg(target_os = "macos")]
+            Self::AppleSpeech(_) => None,
+            Self::SherpaOnnx(t) => Some(t.take_final()),
         }
     }
 }
 
-#[cfg(any(target_os = "macos", test))]
-pub enum SpeechText {
-    None,
-    Partial(String),
-    Final(String),
-}
-
-#[cfg(not(any(target_os = "macos", test)))]
-pub enum SpeechText {}
-
-pub use platform::{probe, NativeTask};
-
 pub fn parts(text: SpeechText) -> Result<(Option<String>, Option<String>), &'static str> {
     match text {
-        #[cfg(any(target_os = "macos", test))]
         SpeechText::None => Ok((None, None)),
-        #[cfg(any(target_os = "macos", test))]
         SpeechText::Partial(text) if text.len() <= 8192 => Ok((Some(text), None)),
-        #[cfg(any(target_os = "macos", test))]
         SpeechText::Final(text) if text.len() <= 8192 => Ok((None, Some(text))),
-        #[cfg(any(target_os = "macos", test))]
         _ => Err("stt_failed"),
     }
 }

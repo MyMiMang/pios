@@ -7,7 +7,7 @@ use std::{ffi::CStr, time::{Duration, Instant}};
 use tauri::{Manager, WebviewWindow};
 
 #[path = "voice_local_native.rs"]
-mod native;
+pub(crate) mod native;
 #[cfg(test)]
 #[path = "voice_local_tests.rs"]
 mod tests;
@@ -43,7 +43,7 @@ struct Mode<T> {
     boot_id: String,
     segment_id: String,
     window_label: String,
-    local_stt: bool,
+    local_stt: Option<&'static str>,
     started_at: Instant,
     last_keepalive_at: Instant,
     capture: Option<Capture<T>>,
@@ -106,8 +106,9 @@ impl<T> Mirror<T> {
         }
         let segment_id = command["segmentId"].as_str().filter(|id| !id.is_empty()).ok_or(INVALID)?;
         let local_stt = match command["stt"].as_str() {
-            Some("local_streaming") => true,
-            Some("openai_compat" | "local_onnx") => false,
+            Some("local_streaming") => Some("local_streaming"),
+            Some("local_onnx") => Some("local_onnx"),
+            Some("openai_compat") => None,
             _ => return Err(INVALID),
         };
         self.invalidate();
@@ -146,7 +147,7 @@ impl<T> Mirror<T> {
             if now >= mode.deadline() {
                 self.invalidate();
             } else if mode.capture.as_ref().and_then(|capture| capture.finalized_at)
-                .is_some_and(|at| now >= at + FINAL_LIMIT) {
+                .is_some_and(|at| now >= at + mode.final_limit()) {
                 mode.end_capture();
             }
         }
@@ -155,13 +156,13 @@ impl<T> Mirror<T> {
     pub fn next_expiry(&self) -> Option<Instant> {
         let mode = self.active.as_ref()?;
         Some(mode.capture.as_ref().and_then(|capture| capture.finalized_at)
-            .map_or(mode.deadline(), |at| mode.deadline().min(at + FINAL_LIMIT)))
+            .map_or(mode.deadline(), |at| mode.deadline().min(at + mode.final_limit())))
     }
 
     fn local_mode(&mut self, window: &str, scope: &Scope, now: Instant) -> Result<&mut Mode<T>> {
         self.expire(now);
         self.active.as_mut().filter(|mode| {
-            mode.matches(window, scope) && mode.local_stt && !mode.segment_id.is_empty()
+            mode.matches(window, scope) && mode.local_stt.is_some() && !mode.segment_id.is_empty()
                 && self.boot_id.as_deref() == Some(mode.boot_id.as_str())
         }).ok_or(INVALID)
     }
@@ -174,6 +175,21 @@ fn success(reply: &Value) -> Option<&Value> {
 impl<T> Mode<T> {
     fn matches(&self, window: &str, scope: &Scope) -> bool {
         self.window_label == window && &self.scope == scope
+    }
+
+    fn final_limit(&self) -> Duration {
+        if self.local_stt == Some("local_onnx") { Duration::from_secs(6) } else { FINAL_LIMIT }
+    }
+
+    fn engine(&self, engine: Option<&str>, model: Option<&str>) -> Result<Option<&'static str>> {
+        let id = match model.unwrap_or("sensevoice-small") {
+            "sensevoice-small" => "sensevoice-small",
+            "paraformer-zh" => "paraformer-zh",
+            _ => return Err("bad_request"),
+        };
+        let name = engine.unwrap_or("local_streaming");
+        if self.local_stt != Some(name) { return Err(INVALID); }
+        Ok((name == "local_onnx").then_some(id))
     }
 
     fn deadline(&self) -> Instant {
@@ -293,20 +309,44 @@ fn with_mode<R>(window: &WebviewWindow, scope: &Scope,
 }
 
 #[tauri::command]
-pub fn voice_local_probe(window: WebviewWindow, scope: Scope, locale: String) -> Result<ProbeReply> {
-    with_mode(&window, &scope, |_, _| Ok(probe(self::locale(&locale)?)))
+pub fn voice_local_probe(window: WebviewWindow, scope: Scope, locale: String,
+                         engine: Option<String>, model: Option<String>) -> Result<ProbeReply> {
+    with_mode(&window, &scope, |mode, _| {
+        let lang = self::locale(&locale)?;
+        let Some(id) = mode.engine(engine.as_deref(), model.as_deref())? else { return Ok(probe(lang)); };
+        let reason = crate::sherpa_voice::probe(id).err();
+        Ok(ProbeReply { available: reason.is_none(), reason })
+    })
 }
 
 #[tauri::command]
-pub fn voice_local_begin(window: WebviewWindow, scope: Scope, locale: String) -> Result<CaptureReply> {
-    with_mode(&window, &scope, |mode, _| mode.begin(|| native::NativeTask::begin(self::locale(&locale)?)))
+pub fn voice_local_begin(window: WebviewWindow, scope: Scope, locale: String,
+                         engine: Option<String>, model: Option<String>) -> Result<CaptureReply> {
+    with_mode(&window, &scope, |mode, _| {
+        let id = mode.engine(engine.as_deref(), model.as_deref())?;
+        mode.begin(|| native::NativeTask::begin(self::locale(&locale)?, id))
+    })
 }
 
 #[tauri::command]
-pub fn voice_local_push(window: WebviewWindow, scope: Scope, capture_id: String,
+pub async fn voice_local_push(window: WebviewWindow, scope: Scope, capture_id: String,
                        seq: u64, pcm_base64: String, finalize: bool) -> Result<PushReply> {
-    with_mode(&window, &scope, |mode, now| {
-        mode.push(&capture_id, seq, &pcm_base64, finalize, now, native::NativeTask::push)
+    let (reply, wait) = with_mode(&window, &scope, |mode, now| {
+        if mode.local_stt == Some("local_onnx") && mode.capture.as_ref().is_some_and(|c| c.finalized_at.is_some()) {
+            return Err("capture_busy");
+        }
+        let reply = mode.push(&capture_id, seq, &pcm_base64, finalize, now, native::NativeTask::push)?;
+        let wait = if finalize { mode.capture.as_mut().and_then(|c| c.task.final_wait()) } else { None };
+        Ok((reply, wait))
+    })?;
+    let Some(wait) = wait else { return Ok(reply); };
+    // Never hold the session/mirror locks while waiting for native inference.
+    let result = tauri::async_runtime::spawn_blocking(move || wait.finish()).await.unwrap_or(Err("stt_failed"));
+    with_mode(&window, &scope, |mode, _| {
+        if !mode.capture.as_ref().is_some_and(|c| c.id == capture_id && c.last_seq == seq) { return Err("invalid_capture"); }
+        mode.end_capture();
+        let (_, final_text) = native::parts(result?)?;
+        Ok(PushReply { acked_seq: seq, partial: None, final_text, done: true })
     })
 }
 

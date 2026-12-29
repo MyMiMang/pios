@@ -9,7 +9,7 @@ import { isConsoleApiError } from "../api/ipc-errors.ts";
 import { saveBase64File } from "../api/native-bridge.ts";
 import type { TeamProvisionDraft } from "../api/team-templates.ts";
 import type { ConsoleProjection, HostGateStatus, NavView, SettingsTab, ThemePref } from "../api/types.ts";
-import type { ActiveHostActionsByRun } from "../api/voice-control.ts";
+import { scrollToSettingsAnchor, type ActiveHostActionsByRun } from "../api/voice-control.ts";
 import { makeClientId, readThemePref, resolveTheme, writeThemeToDom } from "./console-helpers.ts";
 import { useCoordinationState } from "./useCoordinationState.ts";
 import { useDemoActions } from "./useDemoActions.ts";
@@ -25,6 +25,7 @@ import { useHindsightActions } from "./useHindsightActions.ts";
 import { useModelWorkbenchActions } from "./useModelWorkbenchActions.ts";
 import { useStageCards } from "./useStageCards.ts";
 import { useToolsAdminActions } from "./useToolsAdminActions.ts";
+import { useVoiceWakeAndHotkey } from "./useVoiceWakeAndHotkey.ts";
 
 export type ActiveModal =
   | null
@@ -172,6 +173,8 @@ export function useConsoleApp() {
   const runtimeChangedHandlerRef = useRef<() => Promise<void>>(async () => {});
   const hindsightChangedHandlerRef = useRef<() => Promise<void>>(async () => {});
   const voiceAsrChangedHandlerRef = useRef<() => Promise<void>>(async () => {});
+  const voiceTtsChangedHandlerRef = useRef<() => Promise<void>>(async () => {});
+  const voiceKwsChangedHandlerRef = useRef<() => Promise<void>>(async () => {});
   const chatApprovalHandlerRef = useRef<() => Promise<void>>(async () => {});
   const refreshSegmentsRef = useRef<() => Promise<unknown>>(async () => {});
   const fullResyncHandlerRef = useRef<(reason: LiveResyncReason) => Promise<number>>(async () => 0);
@@ -215,6 +218,8 @@ export function useConsoleApp() {
     onRuntimeChanged: () => runtimeChangedHandlerRef.current(),
     onHindsightChanged: () => hindsightChangedHandlerRef.current(),
     onVoiceAsrChanged: () => voiceAsrChangedHandlerRef.current(),
+    onVoiceTtsChanged: () => voiceTtsChangedHandlerRef.current(),
+    onVoiceKwsChanged: () => voiceKwsChangedHandlerRef.current(),
     onDesktopChanged: desktop.handleChanged,
     onPermissionsChanged: permissions.handleChanged,
     onChatApproval: () => chatApprovalHandlerRef.current(),
@@ -502,9 +507,16 @@ export function useConsoleApp() {
   const phase3 = usePhase3Actions({
     transport, initialized: Boolean(data?.initialized), data, activeStreams, setData, syncSelectionDefaults, showToast, handleApiError,
   });
-  voiceAsrChangedHandlerRef.current = async () => {
-    await Promise.allSettled([phase3.refreshLocalAsrStatus(), phase3.refreshVoiceConfig()]);
-  };
+  voiceAsrChangedHandlerRef.current = async () => { await Promise.allSettled([phase3.refreshLocalAsrStatus(), phase3.refreshVoiceConfig()]); };
+  voiceTtsChangedHandlerRef.current = async () => { await Promise.allSettled([phase3.refreshLocalTtsStatus(), phase3.refreshVoiceConfig()]); };
+  voiceKwsChangedHandlerRef.current = async () => { await Promise.allSettled([phase3.refreshLocalKwsStatus(), phase3.refreshVoiceConfig()]); };
+
+  useVoiceWakeAndHotkey({
+    voiceConfig: phase3.voiceConfig, localKwsStatus: phase3.localKwsStatus, isSpeaking: phase3.speakingId !== null,
+    onPrepareChatView: () => { setSettingsOpen(false); setView("chat"); },
+    onOpenVoiceSettings: () => { setSettingsTab("general"); setSettingsOpen(true); setDrawerOpen(false); scrollToSettingsAnchor("#settings-voice-card"); },
+    onShowToast: showToast,
+  });
 
   fullResyncHandlerRef.current = async (reason: LiveResyncReason): Promise<number> => {
     transport?.invalidateToolsCache?.();
@@ -523,6 +535,8 @@ export function useConsoleApp() {
       phase3.refreshExtChannels(),
       phase3.refreshVoiceConfig(),
       phase3.refreshLocalAsrStatus(),
+      phase3.refreshLocalTtsStatus(),
+      phase3.refreshLocalKwsStatus(),
       stageCards.refreshCards(),
     ]);
     if (reason === "boot" || reason === "reconnect") {

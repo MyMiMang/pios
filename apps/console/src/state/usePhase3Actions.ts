@@ -6,14 +6,18 @@ import type {
 import { makeDirectSendKey } from "../api/chat-approvals-filter.ts";
 import { isConsoleApiError } from "../api/ipc-errors.ts";
 import type { ConsoleProjection, ConsoleTransport, StreamDraft } from "../api/types.ts";
+import {
+  createAudioPlaybackSrc, playAudioElementUntilDone, runSpeakVoiceRequest,
+  type PlayableAudioLike,
+} from "../api/voice-tts-queue.ts";
 import type { DirectChatTurn, DirectComposerDraftSnapshot } from "./optimistic-chat.ts";
 import { useDirectChatOptimistic } from "./useDirectChatOptimistic.ts";
 import { useLocalAsrActions } from "./useLocalAsrActions.ts";
 import { useProactiveActions } from "./useProactiveActions.ts";
 import type { ActionResult } from "./usePiSettingsActions.ts";
 
-export { makeDirectSendKey };
-export type { DirectChatTurn, DirectComposerDraftSnapshot };
+export { makeDirectSendKey, playAudioElementUntilDone, runSpeakVoiceRequest };
+export type { DirectChatTurn, DirectComposerDraftSnapshot, PlayableAudioLike };
 
 interface UsePhase3ActionsParams {
   readonly transport: ConsoleTransport | null;
@@ -24,103 +28,6 @@ interface UsePhase3ActionsParams {
   readonly syncSelectionDefaults: (proj: ConsoleProjection) => void;
   readonly showToast: (msg: string) => void;
   readonly handleApiError: (err: unknown) => Promise<void>;
-}
-
-const SAFE_AUDIO_MIME_RE = /^audio\/(?:mpeg|mp3|wav|x-wav|webm|ogg|mp4|m4a|aac|flac)$/i;
-const VALID_BASE64_RE = /^[A-Za-z0-9+/=\s]+$/;
-
-export type PlayableAudioLike = Pick<HTMLAudioElement, "onended" | "onerror" | "play" | "pause">;
-
-export function playAudioElementUntilDone(
-  audio: PlayableAudioLike,
-  onRegisterCancel: (cancel: (() => void) | null) => void,
-  onFinally?: () => void,
-): Promise<void> {
-  return new Promise<void>((resolve, reject) => {
-    let settled = false;
-    const finish = () => {
-      if (settled) return;
-      settled = true;
-      onRegisterCancel(null);
-      audio.onended = null;
-      audio.onerror = null;
-      onFinally?.();
-      resolve();
-    };
-    onRegisterCancel(finish);
-    audio.onended = finish;
-    audio.onerror = finish;
-    try {
-      const playRes = audio.play();
-      if (playRes && typeof playRes.catch === "function") {
-        playRes.catch(err => {
-          if (settled) return;
-          settled = true;
-          onRegisterCancel(null);
-          audio.onended = null;
-          audio.onerror = null;
-          onFinally?.();
-          reject(err);
-        });
-      }
-    } catch (err) {
-      if (settled) return;
-      settled = true;
-      onRegisterCancel(null);
-      audio.onended = null;
-      audio.onerror = null;
-      onFinally?.();
-      reject(err);
-    }
-  });
-}
-
-export async function runSpeakVoiceRequest(opts: {
-  readonly cleanText: string;
-  readonly isSameItemSpeaking: boolean;
-  readonly stopAudio: (notifyHost?: boolean) => void;
-  readonly getToken: () => number;
-  readonly speakVoice: (text: string) => Promise<{
-    readonly audioBase64?: string | null;
-    readonly mediaType?: string | null;
-  }>;
-  readonly onStartSpeaking: () => void;
-  readonly onClearSpeaking: () => void;
-  readonly onPlayAudio: (audioBase64: string, mediaType: string) => Promise<void>;
-  readonly onDemoFallback?: (() => void) | undefined;
-  readonly onError: (err: unknown) => Promise<void>;
-  readonly onFinally?: (() => void) | undefined;
-}): Promise<boolean> {
-  if (opts.isSameItemSpeaking) {
-    opts.stopAudio(true);
-    return true;
-  }
-  opts.stopAudio(false);
-  const token = opts.getToken();
-  opts.onStartSpeaking();
-  try {
-    const res = await opts.speakVoice(opts.cleanText);
-    if (opts.getToken() !== token) return true;
-    if (
-      res.audioBase64 && res.mediaType
-      && SAFE_AUDIO_MIME_RE.test(res.mediaType)
-      && VALID_BASE64_RE.test(res.audioBase64)
-    ) {
-      await opts.onPlayAudio(res.audioBase64, res.mediaType);
-    } else {
-      opts.onClearSpeaking();
-      opts.onDemoFallback?.();
-    }
-    return true;
-  } catch (err) {
-    if (opts.getToken() !== token) return true;
-    opts.stopAudio(false);
-    if (isConsoleApiError(err) && err.code === "cancelled") return false;
-    await opts.onError(err);
-    return false;
-  } finally {
-    if (opts.getToken() === token) opts.onFinally?.();
-  }
 }
 
 export function usePhase3Actions({
@@ -159,9 +66,16 @@ export function usePhase3Actions({
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const audioDoneRef = useRef<(() => void) | null>(null);
+  const activeBlobReleasesRef = useRef<Map<string, () => void>>(new Map());
   const speakTokenRef = useRef(0);
   const p3 = transport?.phase3 ?? null;
   const proactive = useProactiveActions({ p3, showToast, handleApiError });
+
+  const revokeAllBlobUrls = useCallback(() => {
+    if (activeBlobReleasesRef.current.size === 0) return;
+    for (const release of activeBlobReleasesRef.current.values()) release();
+    activeBlobReleasesRef.current.clear();
+  }, []);
 
   const stopAudio = useCallback((notifyHost = true) => {
     speakTokenRef.current += 1;
@@ -175,12 +89,13 @@ export function usePhase3Actions({
     const finish = audioDoneRef.current;
     audioDoneRef.current = null;
     finish?.();
+    revokeAllBlobUrls();
     setSpeakingId(null);
     setVoiceBusyKey(prev => (prev?.startsWith("speak:") ? null : prev));
     if (notifyHost && p3) {
       void p3.stopVoice().catch(() => {});
     }
-  }, [p3]);
+  }, [p3, revokeAllBlobUrls]);
 
   const refreshVoiceConfig = useCallback(async (): Promise<VoiceConfigView | null> => {
     if (!p3) return null;
@@ -306,6 +221,8 @@ export function usePhase3Actions({
     if (!p3) return;
     void refreshVoiceConfig();
     void localAsr.refreshLocalAsrStatus();
+    void localAsr.refreshLocalTtsStatus();
+    void localAsr.refreshLocalKwsStatus();
     if (initialized) {
       void Promise.allSettled([
         refreshEvolutionEffects(),
@@ -313,7 +230,11 @@ export function usePhase3Actions({
         refreshExtChannels(),
       ]);
     }
-  }, [p3, initialized, refreshVoiceConfig, localAsr.refreshLocalAsrStatus, refreshEvolutionEffects, refreshRoutines, refreshExtChannels]);
+  }, [
+    p3, initialized, refreshVoiceConfig, localAsr.refreshLocalAsrStatus,
+    localAsr.refreshLocalTtsStatus, localAsr.refreshLocalKwsStatus,
+    refreshEvolutionEffects, refreshRoutines, refreshExtChannels,
+  ]);
 
   useEffect(() => () => {
     stopAudio(false);
@@ -388,38 +309,47 @@ export function usePhase3Actions({
     if (!p3) return false;
     const clean = text.trim().slice(0, 1900);
     if (!clean) return false;
+    const streamClauses = voiceConfig?.ttsMode === "local_onnx" || voiceConfig?.ttsMode === "openai_compat";
     return runSpeakVoiceRequest({
       cleanText: clean,
       isSameItemSpeaking: speakingId === itemId,
       stopAudio,
       getToken: () => speakTokenRef.current,
       speakVoice: input => p3.speakVoice(input),
+      streamClauses,
       onStartSpeaking: () => {
         setSpeakingId(itemId);
         setVoiceBusyKey(`speak:${itemId}`);
       },
       onClearSpeaking: () => setSpeakingId(null),
       onPlayAudio: async (audioBase64, mediaType) => {
-        const audio = new Audio(`data:${mediaType};base64,${audioBase64.replace(/\s+/g, "")}`);
+        const handle = createAudioPlaybackSrc(audioBase64, mediaType);
+        activeBlobReleasesRef.current.set(handle.src, handle.release);
+        const audio = new Audio(handle.src);
         audioRef.current = audio;
-        await playAudioElementUntilDone(
-          audio,
-          cancel => { audioDoneRef.current = cancel; },
-          () => {
-            if (audioRef.current === audio) {
-              audioRef.current = null;
-              setSpeakingId(null);
-            }
-          },
-        );
+        try {
+          await playAudioElementUntilDone(
+            audio,
+            cancel => { audioDoneRef.current = cancel; },
+            () => {
+              if (audioRef.current === audio) audioRef.current = null;
+              activeBlobReleasesRef.current.delete(handle.src);
+              handle.release();
+            },
+          );
+        } catch (err) {
+          activeBlobReleasesRef.current.delete(handle.src);
+          handle.release();
+          throw err;
+        }
       },
       onDemoFallback: transport?.mode === "demo"
-        ? () => showToast("演示模式已模拟语音朗读；桌面端将使用系统语音或你配置的语音接口朗读")
+        ? () => showToast("演示模式已模拟语音朗读；桌面端将使用系统语音、本地离线神经语音或你配置的接口朗读")
         : undefined,
       onError: handleApiError,
       onFinally: () => setVoiceBusyKey(prev => (prev === `speak:${itemId}` ? null : prev)),
     });
-  }, [p3, speakingId, stopAudio, transport?.mode, showToast, handleApiError]);
+  }, [p3, voiceConfig?.ttsMode, speakingId, stopAudio, transport?.mode, showToast, handleApiError]);
 
   const transcribeAudio = useCallback(async (audioBase64: string, mediaType: string): Promise<string | null> => {
     if (!p3) {

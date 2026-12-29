@@ -29,9 +29,49 @@ export interface VoiceModeProjectionResult {
 
 export type VoiceModeStreamSubscriber = (listener: (event: VoiceModeStreamEvent) => void) => () => void;
 
+export type VoiceModeTriggerAction = "toggle" | "start";
+
 let activeTransport: Phase3Transport | null = null;
+let voiceModeActive = false;
+let pendingTrigger: { readonly action: VoiceModeTriggerAction; readonly expiresAt: number } | null = null;
 const transportListeners = new Set<(transport: Phase3Transport | null) => void>();
 const streamListeners = new Set<(event: VoiceModeStreamEvent) => void>();
+const activeListeners = new Set<(active: boolean) => void>();
+const triggerListeners = new Set<(action: VoiceModeTriggerAction) => void>();
+
+export function publishVoiceModeActive(active: boolean): void {
+  if (voiceModeActive === active) return;
+  voiceModeActive = active;
+  for (const fn of activeListeners) fn(active);
+}
+
+export function isVoiceModeCurrentlyActive(): boolean {
+  return voiceModeActive;
+}
+
+export function subscribeVoiceModeActive(listener: (active: boolean) => void): () => void {
+  activeListeners.add(listener);
+  return () => { activeListeners.delete(listener); };
+}
+
+export function requestVoiceModeTrigger(action: VoiceModeTriggerAction): boolean {
+  if (triggerListeners.size > 0) {
+    for (const fn of triggerListeners) fn(action);
+    return true;
+  }
+  pendingTrigger = { action, expiresAt: Date.now() + 3000 };
+  return false;
+}
+
+export function subscribeVoiceModeTrigger(listener: (action: VoiceModeTriggerAction) => void): () => void {
+  triggerListeners.add(listener);
+  if (pendingTrigger && pendingTrigger.expiresAt >= Date.now()) {
+    const { action } = pendingTrigger;
+    pendingTrigger = null;
+    listener(action);
+  }
+  return () => { triggerListeners.delete(listener); };
+}
 
 export function registerVoiceModeTransport(transport: Phase3Transport | null): () => void {
   activeTransport = transport;
@@ -74,8 +114,12 @@ export function subscribeVoiceModeStream(
 
 export function resetVoiceModeBridgeForTests(): void {
   activeTransport = null;
+  voiceModeActive = false;
+  pendingTrigger = null;
   transportListeners.clear();
   streamListeners.clear();
+  activeListeners.clear();
+  triggerListeners.clear();
 }
 
 export function createVoiceModeProjectionState(bootId: string | null = null): VoiceModeProjectionState {

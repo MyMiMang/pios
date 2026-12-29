@@ -1,5 +1,6 @@
-import type { VoiceLocalLocale, VoiceModeScope, VoiceModeStt } from "@pios/contracts";
+import type { LocalAsrModelId, VoiceLocalLocale, VoiceModeScope, VoiceModeStt } from "@pios/contracts";
 import { normalizeAudioMime } from "./chat-format.ts";
+import type { VoiceLocalEngine } from "./native-bridge.ts";
 import {
   arrayBufferToBase64, bytesToBase64, computeFloatPcmRms, createContinuousVadState,
   downsampleTo16kPcm16Le, encodePcm16WavBase64, int16ToPcmLeBytes, resetUtteranceVadState, splitPcmChunks,
@@ -28,6 +29,8 @@ export function createLocalStreamingSession(opts: {
   readonly bridge: VoiceLocalBridge;
   readonly scope: VoiceModeScope;
   readonly locale: VoiceLocalLocale;
+  readonly engine?: VoiceLocalEngine | undefined;
+  readonly model?: LocalAsrModelId | undefined;
   readonly onPartial?: ((text: string) => void) | undefined;
   readonly finalTimeoutMs?: number | undefined;
   readonly pollIntervalMs?: number | undefined;
@@ -50,7 +53,9 @@ export function createLocalStreamingSession(opts: {
   const ensureBegin = async (): Promise<string | null> => {
     if (aborted || closed) return null;
     if (captureId) return captureId;
-    const res = await opts.bridge.begin(opts.scope, opts.locale);
+    const res = opts.engine !== undefined || opts.model !== undefined
+      ? await opts.bridge.begin(opts.scope, opts.locale, opts.engine, opts.model)
+      : await opts.bridge.begin(opts.scope, opts.locale);
     if (aborted || closed) {
       void opts.bridge.end(opts.scope, res.captureId).catch(() => {});
       return null;
@@ -174,6 +179,9 @@ export function createContinuousMicController(opts: {
   readonly stt: VoiceModeStt;
   readonly scope: VoiceModeScope;
   readonly locale: VoiceLocalLocale;
+  readonly localAsrModel?: LocalAsrModelId | undefined;
+  readonly useOnnxStreaming?: boolean | undefined;
+  readonly preferWavCapture?: boolean | undefined;
   readonly localBridge: VoiceLocalBridge;
   readonly callbacks: ContinuousMicCallbacks;
 }): ContinuousMicController {
@@ -191,12 +199,30 @@ export function createContinuousMicController(opts: {
   let localPcmBacklog: Uint8Array[] = [];
   let onnxChunks: Uint8Array[] = [];
   let onnxCollecting = false;
+  const usePcmWavCloud = opts.stt === "openai_compat" && opts.preferWavCapture === true;
+  const usesMediaRecorder = opts.stt === "openai_compat" && !usePcmWavCloud;
+  const usesPcmWavUtterance = opts.stt === "local_onnx" || usePcmWavCloud;
+  let onnxStreamingActive = opts.stt === "local_onnx" && opts.useOnnxStreaming === true;
   let activePurpose: "command" | "stop_only" = "command";
   let lastStopOnlyAt = 0;
   let vadState = createContinuousVadState(0);
 
   const nowMono = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
-  const prebufferMaxFrames = opts.stt === "local_onnx" ? 6 : 4;
+  const prebufferMaxFrames = usesPcmWavUtterance ? 6 : 4;
+  const emitOnnxWav = (chunks: Uint8Array[], purpose: "command" | "stop_only") => {
+    let pcmBytesLen = 0;
+    for (const c of chunks) pcmBytesLen += c.byteLength;
+    if (pcmBytesLen <= 0) return;
+    const maxBytes = purpose === "stop_only"
+      ? VOICE_MODE_STOP_ONLY_MAX_AUDIO_BYTES
+      : VOICE_MODE_COMMAND_MAX_AUDIO_BYTES;
+    if (44 + pcmBytesLen > maxBytes) return;
+    opts.callbacks.onCloudUtterance({
+      purpose,
+      audioBase64: encodePcm16WavBase64(chunks, 16_000),
+      mediaType: "audio/wav",
+    });
+  };
 
   const clearOnnxBuffers = () => {
     onnxCollecting = false;
@@ -222,7 +248,7 @@ export function createContinuousMicController(opts: {
   };
 
   const startFreshCloudRecorder = () => {
-    if (disposed || !stream || opts.stt !== "openai_compat" || listenMode === "paused") return;
+    if (disposed || !stream || !usesMediaRecorder || listenMode === "paused") return;
     if (typeof MediaRecorder === "undefined") return;
     stopRecorder(true);
     try {
@@ -262,35 +288,32 @@ export function createContinuousMicController(opts: {
     if (listenMode === "stop_only") {
       const now = nowMono();
       if (now - lastStopOnlyAt < VOICE_MODE_TIMING.stopOnlyMinIntervalMs) {
-        if (opts.stt === "openai_compat") startFreshCloudRecorder();
-        else if (opts.stt === "local_onnx") clearOnnxBuffers();
+        if (usesMediaRecorder) startFreshCloudRecorder();
+        else if (usesPcmWavUtterance) clearOnnxBuffers();
         else abortLocalSession();
         return;
       }
       lastStopOnlyAt = now;
     }
-    if (opts.stt === "openai_compat") {
+    if (usesMediaRecorder) {
       stopRecorder(false);
       startFreshCloudRecorder();
       return;
     }
-    if (opts.stt === "local_onnx") {
+    if (usesPcmWavUtterance) {
       const chunks = onnxChunks.splice(0);
       const purpose = activePurpose;
       onnxCollecting = false;
       localPcmBacklog = [];
-      let pcmBytesLen = 0;
-      for (const c of chunks) pcmBytesLen += c.byteLength;
-      if (pcmBytesLen <= 0) return;
-      const maxBytes = purpose === "stop_only"
-        ? VOICE_MODE_STOP_ONLY_MAX_AUDIO_BYTES
-        : VOICE_MODE_COMMAND_MAX_AUDIO_BYTES;
-      if (44 + pcmBytesLen > maxBytes) return;
-      opts.callbacks.onCloudUtterance({
-        purpose,
-        audioBase64: encodePcm16WavBase64(chunks, 16_000),
-        mediaType: "audio/wav",
-      });
+      if (onnxStreamingActive && localSession) {
+        const cur = localSession;
+        localSession = null;
+        void cur.finalize()
+          .then(text => { if (!disposed) opts.callbacks.onLocalFinal({ purpose, text }); })
+          .catch(() => { if (!disposed) { onnxStreamingActive = false; emitOnnxWav(chunks, purpose); } });
+        return;
+      }
+      emitOnnxWav(chunks, purpose);
       return;
     }
     const cur = localSession;
@@ -331,7 +354,7 @@ export function createContinuousMicController(opts: {
         opts.callbacks.onError({ name: "NotSupportedError" });
         return false;
       }
-      if (opts.stt === "openai_compat" && typeof MediaRecorder === "undefined") {
+      if (usesMediaRecorder && typeof MediaRecorder === "undefined") {
         opts.callbacks.onError({ name: "NotSupportedError" });
         return false;
       }
@@ -372,7 +395,7 @@ export function createContinuousMicController(opts: {
         analyser.fftSize = 1024;
         src.connect(analyser);
 
-        const needsPcmCapture = opts.stt === "local_streaming" || opts.stt === "local_onnx";
+        const needsPcmCapture = opts.stt === "local_streaming" || opts.stt === "local_onnx" || usePcmWavCloud;
         if (needsPcmCapture && typeof ctx.createScriptProcessor !== "function") {
           cleanup();
           opts.callbacks.onError({ name: "NotSupportedError" });
@@ -389,9 +412,10 @@ export function createContinuousMicController(opts: {
             const input = ev.inputBuffer.getChannelData(0);
             const pcmBytes = int16ToPcmLeBytes(downsampleTo16kPcm16Le(input, ctx.sampleRate));
             if (pcmBytes.byteLength === 0) return;
-            if (opts.stt === "local_onnx") {
+            if (usesPcmWavUtterance) {
               if (onnxCollecting) {
                 onnxChunks.push(pcmBytes);
+                if (onnxStreamingActive && localSession) void localSession.pushPcm(pcmBytes);
               } else {
                 localPcmBacklog.push(pcmBytes);
                 if (localPcmBacklog.length > prebufferMaxFrames) localPcmBacklog.shift();
@@ -410,7 +434,7 @@ export function createContinuousMicController(opts: {
           gain.connect(ctx.destination);
         }
 
-        if (opts.stt === "openai_compat") startFreshCloudRecorder();
+        if (usesMediaRecorder) startFreshCloudRecorder();
 
         const samples = new Float32Array(analyser.fftSize);
         let lastTick = nowMono();
@@ -439,17 +463,30 @@ export function createContinuousMicController(opts: {
           if (step.decision === "session_timeout") { opts.callbacks.onSessionTimeout(); return; }
           if (step.decision === "idle_timeout") { opts.callbacks.onIdleTimeout(); return; }
           if (step.decision === "utterance_too_long") {
-            if (opts.stt === "openai_compat") startFreshCloudRecorder();
-            else if (opts.stt === "local_onnx") clearOnnxBuffers();
+            if (usesMediaRecorder) startFreshCloudRecorder();
+            else if (usesPcmWavUtterance) { clearOnnxBuffers(); abortLocalSession(); }
             else abortLocalSession();
             opts.callbacks.onUtteranceTooLong();
             return;
           }
           if (step.decision === "speech_started") {
             activePurpose = isStop ? "stop_only" : "command";
-            if (opts.stt === "local_onnx") {
+            if (usesPcmWavUtterance) {
               onnxCollecting = true;
-              onnxChunks = localPcmBacklog.splice(0);
+              const backlog = localPcmBacklog.splice(0);
+              onnxChunks = [...backlog];
+              if (onnxStreamingActive && !localSession) {
+                const sess = createLocalStreamingSession({
+                  bridge: opts.localBridge,
+                  scope: opts.scope,
+                  locale: opts.locale,
+                  engine: "local_onnx",
+                  model: opts.localAsrModel,
+                  onPartial: text => opts.callbacks.onLocalPartial?.(text),
+                });
+                localSession = sess;
+                for (const b of backlog) void sess.pushPcm(b);
+              }
             } else if (opts.stt === "local_streaming" && !localSession) {
               const sess = createLocalStreamingSession({
                 bridge: opts.localBridge,
@@ -465,7 +502,7 @@ export function createContinuousMicController(opts: {
           }
           if (step.decision === "utterance_end") { finalizeUtterance(); return; }
           if (
-            opts.stt === "openai_compat" && !vadState.heardSpeech && activeRecorder
+            usesMediaRecorder && !vadState.heardSpeech && activeRecorder
             && now - recorderStartedAt >= VOICE_MODE_TIMING.silentRollMs
           ) {
             startFreshCloudRecorder();
@@ -489,10 +526,11 @@ export function createContinuousMicController(opts: {
         stopRecorder(true);
         clearOnnxBuffers();
         abortLocalSession();
-      } else if (opts.stt === "openai_compat") {
+      } else if (usesMediaRecorder) {
         startFreshCloudRecorder();
-      } else if (opts.stt === "local_onnx") {
+      } else if (usesPcmWavUtterance) {
         clearOnnxBuffers();
+        abortLocalSession();
       } else {
         abortLocalSession();
       }

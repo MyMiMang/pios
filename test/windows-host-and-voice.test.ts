@@ -168,11 +168,11 @@ test("SAPI defaults, persisted voice, interrupt, explicit stop, approval notice 
 });
 
 const members = ["bin/sherpa-onnx-offline.exe", "bin/onnxruntime.dll", "bin/onnxruntime_providers_shared.dll",
-  "lib/sherpa-onnx-c-api.dll", "lib/sherpa-onnx-cxx-api.dll", "lib/onnxruntime.dll"];
+  "lib/sherpa-onnx-c-api.dll", "lib/sherpa-onnx-cxx-api.dll", "lib/onnxruntime.dll", "bin/sherpa-onnx-offline-tts.exe"];
 test("Windows ASR release, CRLF tar entries, strict paths, log diagnostics", () => {
-  assert.deepEqual(pins.runtimes["win32-x64"], { sizeMb: 31,
-    url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-win-x64-shared-MT-Release-no-tts.tar.bz2",
-    sha256: "156c0bc9d11c2e487988af145b1884e52b407930e4fbe5f0ff16fb65c7a639a8" });
+  assert.deepEqual(pins.runtimes["win32-x64"], { sizeMb: 32,
+    url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-win-x64-shared-MT-Release.tar.bz2",
+    sha256: "111d4a471e049b65137bef589837f4fdcab4d4732cc4e4a7f2412f16063d41bc" });
   const line = (name: string) => `-rw-r--r--  0 user group 12 Jan  1 12:00 release/${name}\r\n`;
   const listing = members.map(line).join("");
   const parse = (raw: string) => parseLocalAsrTarList(raw, true, "win32");
@@ -206,6 +206,8 @@ test("Windows offline fixture extracts only whitelisted exe and DLLs, verifies t
   await installer.installRuntime((_, consume) => consume(Readable.from([bytes]), bytes.length, signal), signal, () => {});
   const rt = installer.locateRuntime(true); assert.ok(rt);
   assert.equal(readFileSync(rt.binPath, "utf8"), members[0]);
+  assert.equal(rt.ttsBinPath, join(dirname(rt.binPath), "sherpa-onnx-offline-tts.exe"));
+  assert.equal(rt.cApiLibPath, join(rt.libDir, "sherpa-onnx-c-api.dll"));
   assert.equal(readFileSync(join(rt.libDir, "sherpa-onnx-c-api.dll"), "utf8"), members[3]);
   assert(!existsSync(join(dirname(rt.binPath), "extra.exe"))); assert(!existsSync(join(rt.libDir, "unlisted.dll")));
   writeFileSync(join(rt.libDir, "onnxruntime.dll"), "tampered"); assert.equal(installer.locateRuntime(true), null);

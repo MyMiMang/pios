@@ -31,7 +31,7 @@ export function routeInternalCommands(handler: CommandHandler, bind?: BindWitnes
 const maxInput = 2_097_152, maxOutput = 32 * 1024 * 1024;
 const skillImportLimit = 16 * 1024 * 1024;
 const voiceModeTranscribeLimit = 6 * 1024 * 1024;
-const asrTransfer = (kind: string) => kind === "voice.asr.install" || kind === "voice.asr.uninstall";
+const voiceTransfer = (kind: string) => /^voice\.(asr|tts|kws)\.(install|uninstall)$/.test(kind);
 const voiceModeTranscribeTimeout = 15_000, voiceModeTimeout = 2_000, voiceModeLimit = 32 * 1024;
 const voiceTranscribeLimit = 18 * 1024 * 1024;
 const desktopPushLimit = 18 * 1024 * 1024;
@@ -119,7 +119,7 @@ export function commandRouter(handler: CommandHandler) {
           || (kind === "desktop.files.push" && size <= desktopPushLimit);
         if (!allowedLarge) throw new Error("bad_request");
       }
-      const signal = asrTransfer(kind) ? AbortSignal.any([connection.signal, AbortSignal.timeout(30_000)])
+      const signal = voiceTransfer(kind) ? AbortSignal.any([connection.signal, AbortSignal.timeout(30_000)])
         : kind.startsWith("voice.mode.") ? AbortSignal.any([connection.signal,
         AbortSignal.timeout(kind === "voice.mode.transcribe" ? voiceModeTranscribeTimeout : voiceModeTimeout)]) : connection.signal;
       reply = await handler(command, signal, boot);
@@ -145,7 +145,7 @@ export function commandClient(boot: PrivateBootstrap, origin = product.desktopOr
   return async function call<C extends BusinessCommand>(command: C, signal?: AbortSignal): Promise<IpcResult<BusinessReply<C>>> {
     signal?.throwIfAborted();
     const body = Buffer.from(JSON.stringify(command));
-    if (!verified || command.kind.startsWith("voice.asr.") || command.kind.startsWith("memory.hindsight.") || command.kind.startsWith("desktop.") ||
+    if (!verified || /^voice\.(asr|tts|kws)\./.test(command.kind) || command.kind.startsWith("memory.hindsight.") || command.kind.startsWith("desktop.") ||
       command.kind === "host.driver.install" ||
       ["account.put", "channel.update", "channel.failover.set", "account.cooldown.clear",
       "channel.models.discover", "channel.test", "mcp.put", "mcp.test", "import.put",
@@ -168,7 +168,7 @@ export function commandClient(boot: PrivateBootstrap, origin = product.desktopOr
     if (!body.length || body.length > limit) throw new Error("bad_request");
     const nonce = randomBytes(32).toString("hex"), time = String(Date.now());
     const auth = commandProof(boot, "command", origin, nonce, time, body);
-    const deadline = AbortSignal.timeout(asrTransfer(command.kind) ? 30_000 : command.kind === "voice.mode.transcribe" ? voiceModeTranscribeTimeout
+    const deadline = AbortSignal.timeout(voiceTransfer(command.kind) ? 30_000 : command.kind === "voice.mode.transcribe" ? voiceModeTranscribeTimeout
       : command.kind.startsWith("voice.mode.") ? voiceModeTimeout : timeout);
     return new Promise((resolve, reject) => {
       const req = request({

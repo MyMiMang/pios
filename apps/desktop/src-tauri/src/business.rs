@@ -30,6 +30,8 @@ fn requires_verification(kind: &str) -> bool {
             | "workspace.dir.set" | "department.workspace.set" | "department.update" | "mcp.stdio.put" | "mcp.stdio.remove"
             | "task.owner.retry" | "incident.owner.resolve"
             | "routine.put" | "routine.remove" | "routine.run_now"
+            | "voice.tts.status" | "voice.tts.install" | "voice.tts.cancel" | "voice.tts.uninstall"
+            | "voice.kws.status" | "voice.kws.install" | "voice.kws.cancel" | "voice.kws.uninstall"
             | "voice.asr.status" | "voice.asr.install" | "voice.asr.cancel" | "voice.asr.uninstall"
             | "voice.config.set" | "voice.speak" | "voice.stop" | "voice.transcribe"
             | "ext.channels.put" | "ext.channels.remove" | "ext.channels.test" | "ext.channels.send"
@@ -70,7 +72,8 @@ fn command_timeout(kind: &str) -> Duration {
         "runtime.quota.refresh" => 90,
         "channel.models.discover" | "channel.test" | "cli.probe" | "cli.logout" => 40,
         "mcp.test" | "host.driver.cancel" | "host.driver.uninstall" => 20,
-        "voice.asr.install" | "voice.asr.uninstall" => 30,
+        "voice.asr.install" | "voice.asr.uninstall" | "voice.tts.install" | "voice.tts.uninstall"
+        | "voice.kws.install" | "voice.kws.uninstall" => 30,
         "voice.speak" => 185,
         "skills.import.bundle" | "skills.import.zip" | "mcp.stdio.test"
         | "routine.put" | "routine.remove" | "routine.run_now"
@@ -235,7 +238,10 @@ mod tests {
     #[test]
     fn only_mode_transcribe_gets_the_larger_bounded_envelope_and_deadline() {
         let boot = super::super::tests::sample();
-        for kind in ["voice.asr.install", "voice.asr.uninstall", "voice.asr.status", "voice.asr.cancel"] {
+        assert!(command_timeout("voice.speak").as_secs() >= 45);
+        for kind in ["voice.tts.install", "voice.tts.uninstall", "voice.tts.status", "voice.tts.cancel",
+                     "voice.kws.install", "voice.kws.uninstall", "voice.kws.status", "voice.kws.cancel",
+                     "voice.asr.install", "voice.asr.uninstall", "voice.asr.status", "voice.asr.cancel"] {
             assert!(requires_verification(kind));
             if kind.ends_with("install") { assert_eq!(command_timeout(kind).as_secs(), 30); }
         }

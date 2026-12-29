@@ -2,16 +2,16 @@
   "version": "2.0.4",
   "runtimes": {
     "win32-x64": {
-      "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-win-x64-shared-MT-Release-no-tts.tar.bz2",
-      "sha256": "156c0bc9d11c2e487988af145b1884e52b407930e4fbe5f0ff16fb65c7a639a8", "sizeMb": 31
+      "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-win-x64-shared-MT-Release.tar.bz2",
+      "sha256": "111d4a471e049b65137bef589837f4fdcab4d4732cc4e4a7f2412f16063d41bc", "sizeMb": 32
     },
     "darwin-arm64": {
-      "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-osx-arm64-shared-no-tts.tar.bz2",
-      "sha256": "3cc8adbcccd438e6246c830ad27dff1bae7606fe83353a0af513b4c920dda824", "sizeMb": 29
+      "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-osx-arm64-shared.tar.bz2",
+      "sha256": "c90764fa60b1a9df34e67e2770a41d1f55e7e412c0f8a38cf43415b5ab8e028e", "sizeMb": 31
     },
     "darwin-x64": {
-      "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-osx-universal2-shared-no-tts.tar.bz2",
-      "sha256": "45b7e718e7cc33421b1f19351578b8fbe74badc7672e58eb1f61314254c93a0d", "sizeMb": 61
+      "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-osx-universal2-shared.tar.bz2",
+      "sha256": "b1bc569a86bedb086561a3545eade4516387938b76c5ad28bbff092e61812e2a", "sizeMb": 65
     }
   },
   "models": {

@@ -13,6 +13,7 @@ import {
   extractVoiceLocalErrorReason, generateVoiceUuid, hasVoiceErrorCode, isValidVoiceSubmitText,
   isVoiceModeBusyError, VOICE_MODE_STOP_ONLY_MAX_AUDIO_BYTES,
 } from "../api/voice-mode-client.ts";
+import { needsWavCloudStt } from "../api/voice-tts-presets.ts";
 import {
   applyVoiceModeFrame, createVoiceModeProjectionState, type VoiceModeProjectionState,
   type VoiceModeStreamEvent,
@@ -63,13 +64,8 @@ export function createContinuousVoiceEngine(deps: ContinuousVoiceEngineDeps): Co
     emit({ ...state, ...partial, phase: nextPhase, active: isActiveVoiceModePhase(nextPhase), canSayStop: isVoiceModeStoppablePhase(nextPhase) });
   };
 
-  const clearCountdown = () => {
-    if (countdownTimer !== null) { clearIntervalFn(countdownTimer); countdownTimer = null; }
-  };
-
-  const clearPendingSpeakTimer = () => {
-    if (pendingSpeakTimer !== null) { clearIntervalFn(pendingSpeakTimer); pendingSpeakTimer = null; }
-  };
+  const clearCountdown = () => { if (countdownTimer !== null) { clearIntervalFn(countdownTimer); countdownTimer = null; } };
+  const clearPendingSpeakTimer = () => { if (pendingSpeakTimer !== null) { clearIntervalFn(pendingSpeakTimer); pendingSpeakTimer = null; } };
 
   const startKeepalive = (gen: number) => {
     if (keepaliveTimer !== null) return;
@@ -92,28 +88,17 @@ export function createContinuousVoiceEngine(deps: ContinuousVoiceEngineDeps): Co
 
   const releaseCaptureLocal = () => {
     if (keepaliveTimer !== null) { clearIntervalFn(keepaliveTimer); keepaliveTimer = null; }
-    keepaliveInFlight = false;
-    keepaliveFailures = 0;
-    clearCountdown();
-    clearPendingSpeakTimer();
+    keepaliveInFlight = false; keepaliveFailures = 0;
+    clearCountdown(); clearPendingSpeakTimer();
     if (mic) { const m = mic; mic = null; m.stop(); }
-    commandTranscribing = false;
-    stopOnlyTranscribing = false;
-    pendingSpeakUtteranceId = null;
+    commandTranscribing = false; stopOnlyTranscribing = false; pendingSpeakUtteranceId = null;
     deps.stopAudio();
   };
-
-  const releaseLocal = () => {
-    releaseCaptureLocal();
-    if (unsubStream) { unsubStream(); unsubStream = null; }
-  };
+  const releaseLocal = () => { releaseCaptureLocal(); if (unsubStream) { unsubStream(); unsubStream = null; } };
 
   const enterTerminal = (opts: {
-    readonly phase: "ended" | "error";
-    readonly reason: VoiceModeReason | null;
-    readonly extraDetail?: string | null;
-    readonly micError?: VoiceMicErrorInfo | null;
-    readonly canSwitchToCloud?: boolean;
+    readonly phase: "ended" | "error"; readonly reason: VoiceModeReason | null;
+    readonly extraDetail?: string | null; readonly micError?: VoiceMicErrorInfo | null; readonly canSwitchToCloud?: boolean;
   }) => { emit(buildTerminalVoiceState(opts)); };
 
   const sendStopToHost = (scope: VoiceModeScope, why: VoiceModeStopWhy, checkStatusAfter: boolean) => {
@@ -134,19 +119,15 @@ export function createContinuousVoiceEngine(deps: ContinuousVoiceEngineDeps): Co
   const stopInternal = (why: VoiceModeStopWhy, opts: VoiceEngineStopOpts = {}) => {
     const priorScope = state.scope;
     const wasActive = state.active || mic !== null || priorScope !== null;
-    localGen += 1;
-    streamGen += 1;
+    localGen += 1; streamGen += 1;
     releaseLocal();
     const mappedReason = mapVoiceStopReason(why, opts.reasonOverride);
     if (priorScope) sendStopToHost(priorScope, why, why === "stream_lost");
     if (!wasActive && opts.targetPhase !== "error") { emit(INITIAL_CONTINUOUS_VOICE_STATE); return; }
     const showError = opts.targetPhase === "error" || why === "stream_lost" || why === "capture_error" || Boolean(opts.micError);
     enterTerminal({
-      phase: showError ? "error" : "ended",
-      reason: mappedReason,
-      extraDetail: opts.extraDetail ?? null,
-      micError: opts.micError ?? null,
-      canSwitchToCloud: opts.canSwitchToCloud ?? false,
+      phase: showError ? "error" : "ended", reason: mappedReason, extraDetail: opts.extraDetail ?? null,
+      micError: opts.micError ?? null, canSwitchToCloud: opts.canSwitchToCloud ?? false,
     });
     if (!showError && why === "blur") deps.onShowToast("话题已切换，连续语音操控已自动停止并释放麦克风");
   };
@@ -154,13 +135,9 @@ export function createContinuousVoiceEngine(deps: ContinuousVoiceEngineDeps): Co
   const currentGate = () => {
     const env = deps.getEnv();
     return evaluateContinuousSendGate({
-      sendPolicy: env.sendPolicy,
-      hasUnsentDraft: env.hasUnsentDraft,
-      hasAttachments: env.hasAttachments,
-      hasOtherActiveRun: env.activeChatRunId !== null,
-      hasPendingApproval: env.hasPendingApproval,
-      routeChanged: env.currentSegmentId !== state.segmentId,
-      pageInactive: env.pageInactive,
+      sendPolicy: env.sendPolicy, hasUnsentDraft: env.hasUnsentDraft, hasAttachments: env.hasAttachments,
+      hasOtherActiveRun: env.activeChatRunId !== null, hasPendingApproval: env.hasPendingApproval,
+      routeChanged: env.currentSegmentId !== state.segmentId, pageInactive: env.pageInactive,
     });
   };
 
@@ -392,12 +369,8 @@ export function createContinuousVoiceEngine(deps: ContinuousVoiceEngineDeps): Co
       submittedUtterances = new Set();
       pendingSpeakUtteranceId = null;
       emit({
-        ...INITIAL_CONTINUOUS_VOICE_STATE,
-        phase: "arming",
-        active: true,
-        stt,
-        segmentId: env.currentSegmentId,
-        backgrounded: env.pageInactive,
+        ...INITIAL_CONTINUOUS_VOICE_STATE, phase: "arming", active: true, stt,
+        segmentId: env.currentSegmentId, backgrounded: env.pageInactive,
       });
 
       let started: { readonly modeId: string; readonly generation: number; readonly bootId: string; readonly leaseMs: number };
@@ -418,6 +391,8 @@ export function createContinuousVoiceEngine(deps: ContinuousVoiceEngineDeps): Co
       patch({ scope, bootId: started.bootId });
       startKeepalive(gen);
 
+      let useOnnxStreaming = false;
+      const localAsrModel = env.voiceConfig.localAsrModel ?? "sensevoice-small";
       if (stt === "local_streaming") {
         let probe: { readonly available: boolean; readonly reason: string | null };
         try { probe = await client.local.probe(scope, locale); }
@@ -430,6 +405,15 @@ export function createContinuousVoiceEngine(deps: ContinuousVoiceEngineDeps): Co
             canSwitchToCloud: hasConfiguredCloudStt(deps.getEnv().voiceConfig),
           });
           return false;
+        }
+      } else if (stt === "local_onnx") {
+        try {
+          const probe = await client.local.probe(scope, locale, "local_onnx", localAsrModel);
+          if (disposed || gen !== localGen) { sendStopToHost(scope, "button", false); return false; }
+          useOnnxStreaming = probe.available === true;
+        } catch {
+          if (disposed || gen !== localGen) { sendStopToHost(scope, "button", false); return false; }
+          useOnnxStreaming = false;
         }
       }
 
@@ -513,7 +497,7 @@ export function createContinuousVoiceEngine(deps: ContinuousVoiceEngineDeps): Co
             patch({ utteranceId: null, partialText: "", notice: "单句超过 15 秒已忽略，请简短再说" });
           }
         },
-        onIdleTimeout: () => {
+    onIdleTimeout: () => {
           if (disposed || gen !== localGen) return;
           stopInternal("button", { reasonOverride: "deadline" });
           deps.onShowToast("60 秒未检测到说话，已自动退出连续语音操控并释放麦克风");
@@ -526,22 +510,16 @@ export function createContinuousVoiceEngine(deps: ContinuousVoiceEngineDeps): Co
         onError: err => handleCaptureError(gen, stt, err),
       };
 
-      const controller = micFactory({ stt, scope, locale, localBridge: client.local, callbacks });
+      const preferWavCapture = needsWavCloudStt(env.voiceConfig);
+      const controller = micFactory({ stt, scope, locale, localAsrModel, useOnnxStreaming, preferWavCapture, localBridge: client.local, callbacks });
       mic = controller;
       const ok = await controller.start();
-      if (!ok || disposed || gen !== localGen) {
-        if (mic === controller) { mic = null; controller.stop(); }
-        return false;
-      }
+      if (!ok || disposed || gen !== localGen) { if (mic === controller) { mic = null; controller.stop(); } return false; }
       return true;
     },
 
     stop(why: VoiceModeStopWhy) { stopInternal(why); },
-    interruptSpeaking() {
-      if (disposed || state.phase !== "speaking" || !state.scope) return;
-      deps.stopAudio();
-      resumeListening(localGen);
-    },
+    interruptSpeaking() { if (!disposed && state.phase === "speaking" && state.scope) { deps.stopAudio(); resumeListening(localGen); } },
     finishCurrentUtterance() { if (state.phase === "listening") mic?.finishCurrentUtterance(); },
     sendPreviewNow() { if (state.preview && state.active) void submitUtterance(localGen, state.preview.utteranceId, state.preview.text); },
     cancelPreviewToListening() { if (state.phase === "preview" && state.active) resumeListening(localGen, "已撤回本句，可继续说下一句"); },
@@ -560,20 +538,10 @@ export function createContinuousVoiceEngine(deps: ContinuousVoiceEngineDeps): Co
     syncEnv() {
       if (disposed || !state.active) return;
       const env = deps.getEnv();
-      if (state.segmentId !== null && env.currentSegmentId !== state.segmentId) {
-        stopInternal("blur");
-        return;
-      }
-      if (Boolean(state.backgrounded) !== env.pageInactive) {
-        patch({ backgrounded: env.pageInactive });
-      }
+      if (state.segmentId !== null && env.currentSegmentId !== state.segmentId) { stopInternal("blur"); return; }
+      if (Boolean(state.backgrounded) !== env.pageInactive) patch({ backgrounded: env.pageInactive });
       if (pendingSpeakUtteranceId && state.phase === "listening") {
-        if (!env.autoSpeak || !env.ttsAvailable) {
-          clearPendingSpeakTimer();
-          pendingSpeakUtteranceId = null;
-          mic?.setListenMode("command");
-          return;
-        }
+        if (!env.autoSpeak || !env.ttsAvailable) { clearPendingSpeakTimer(); pendingSpeakUtteranceId = null; mic?.setListenMode("command"); return; }
         maybeSpeakReply(localGen, pendingSpeakUtteranceId === "reply" ? null : pendingSpeakUtteranceId);
       }
     },

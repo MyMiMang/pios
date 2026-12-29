@@ -42,8 +42,8 @@ export function createStream(bootId: string) {
   function runtimeChanged(channel: string) {
     append({ seq: ++seq, kind: "runtime.changed", channel, runId: null, attempt: 0, missionId: null, messageId: null, text: "" });
   }
-  function voiceAsrChanged() {
-    append({ seq: ++seq, kind: "voice.asr.changed", runId: null, attempt: 0, missionId: null, messageId: null, text: "" });
+  function voiceChanged(kind: "voice.asr.changed" | "voice.tts.changed" | "voice.kws.changed") {
+    append({ seq: ++seq, kind, runId: null, attempt: 0, missionId: null, messageId: null, text: "" });
   }
   function hindsightChanged() {
     append({ seq: ++seq, kind: "hindsight.changed", runId: null, attempt: 0, missionId: null, messageId: null, text: "" });
@@ -161,7 +161,10 @@ export function createStream(bootId: string) {
     return { bootId, frames: page, nextCursor: page.at(-1)?.seq ?? seq, watermark: seq, gap };
   }
   return Object.freeze({
-    publish, hostAction, voiceMode, voiceAsrChanged, after, onFrame, cliChanged, driverChanged, runtimeChanged, hindsightChanged,
+    publish, hostAction, voiceMode, after, onFrame, cliChanged, driverChanged, runtimeChanged, hindsightChanged,
+    voiceAsrChanged: () => voiceChanged("voice.asr.changed"),
+    voiceTtsChanged: () => voiceChanged("voice.tts.changed"),
+    voiceKwsChanged: () => voiceChanged("voice.kws.changed"),
     desktopChanged, permissionsChanged, chatApproval, stageCard, workProgress, toolTrace, recentToolTraces,
   });
 }

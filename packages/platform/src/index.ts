@@ -50,3 +50,4 @@ export { localAttachmentAdapters, normalizeAttachmentBatch, transformOversizedAt
 export { createImportUpload } from "./import-upload.ts";
 
 export { createLocalAsrInstaller, type LocalAsrFixture } from "./local-asr-install.ts";
+export { createLocalTtsInstaller, createLocalKwsInstaller, localSpeakerIds, type LocalVoiceFixture } from "./local-voice-assets.ts";

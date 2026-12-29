@@ -40,6 +40,8 @@ import { createSelfManagement } from "./self-manage-tools.ts";
 import { createStageCards } from "./stage-cards.ts";
 import { createStageSandbox } from "./stage-sandbox.ts";
 import { createLocalAsrService, type LocalAsrService } from "./local-asr.ts";
+import { createLocalTtsService, type LocalTtsService } from "./local-tts.ts";
+import { createLocalKwsService, type LocalKwsService } from "./local-kws.ts";
 import { createVoiceService } from "./voice.ts";
 import { createWorkerWorktrees } from "./worker-worktree.ts";
 
@@ -53,6 +55,8 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
   const store = openCompanyWithWriter(writer);
   let memory: ManagedHindsight | undefined;
   let asrService: LocalAsrService | undefined;
+  let ttsService: LocalTtsService | undefined;
+  let kwsService: LocalKwsService | undefined;
   let stopExpiry: (() => void) | undefined;
   let stopArchivedPurge: (() => void) | undefined;
   let lifecycle: DesktopLifecycle | undefined;
@@ -244,8 +248,10 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
       }, legacyFixture, nativeBackend);
 
     const localAsr = asrService = createLocalAsrService(writer, runtime);
+    const localTts = ttsService = createLocalTtsService(writer, runtime, localAsr.installer);
+    const localKws = kwsService = createLocalKwsService(writer, runtime, localAsr.installer);
     const voice = createVoiceService(writer, runtime, {
-      localAsr,
+      localAsr, localTts, localKws,
       allowedModels: () => store.getCompany().allowedModels,
       chatRoutes: () => store.chatRoutes(),
     });
@@ -254,6 +260,8 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
       missionWorkspaces, vault: assistantVault, repoQueue, voice, ...(nativeBackend ? { nativeBackend } : {}),
     });
     localAsr.onChange(orchestrator.voiceAsrChanged);
+    localTts.onChange(orchestrator.voiceTtsChanged);
+    localKws.onChange(orchestrator.voiceKwsChanged);
     const extChannels = createExtChannelsService(writer, runtime);
     const proactiveEngine = proactive = createProactiveEngine({ store, runtime, notifyChannel: extChannels.send });
     const routines = routinesService = createRoutines(writer, store, input => orchestrator.submitMessage(input), {
@@ -264,7 +272,8 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     desktop.onChange(orchestrator.desktopChanged);
     const commandHandler = handle = companyCommands(store, runtime, orchestrator, kit, hindsight, desktop, {
       skills: piSkills, sessions: piSessions, workspace: piWorkspace, missionWorkspaces, desktopPrefs,
-      mcp: piMcp, prompts: piPrompts, approvals, routines, proactiveEngine, voice, localAsr, ...(orchestrator.voiceMode ? { voiceMode: orchestrator.voiceMode } : {}), extChannels, vault: assistantVault, asyncWork,
+      mcp: piMcp, prompts: piPrompts, approvals, routines, proactiveEngine, voice, localAsr, localTts, localKws,
+      ...(orchestrator.voiceMode ? { voiceMode: orchestrator.voiceMode } : {}), extChannels, vault: assistantVault, asyncWork,
       worktrees: workerWorktrees, repoQueue, stageCards, stageSandbox, dialogCache,
     });
     const pending = new Set<Promise<unknown>>();
@@ -313,7 +322,8 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
       routines.close();
       voice.stop();
       approvals.clearAll();
-      const results = await Promise.allSettled([service.close(), localControl.close(), asyncWork.close(), hindsight.close(), localAsr.close(),
+      const results = await Promise.allSettled([service.close(), localControl.close(), asyncWork.close(), hindsight.close(),
+        localTts.close(), localKws.close(), localAsr.close(),
         orchestrator.close(), proactiveEngine.close(), stageSandbox.close()]);
       await Promise.allSettled([...pending]);
       return results;
@@ -338,7 +348,8 @@ export async function startHost(fixture?: Fixture, engines: ToolEngines = {}, se
     appRestartService?.close();
     routinesService?.close();
     try {
-      await Promise.allSettled([ipc?.close(), ownerSocket?.close(), asrService?.close(), controller?.close(), memory?.close(), proactive?.close(), stageSandbox.close()]);
+      await Promise.allSettled([ipc?.close(), ownerSocket?.close(), ttsService?.close(), kwsService?.close(),
+        asrService?.close(), controller?.close(), memory?.close(), proactive?.close(), stageSandbox.close()]);
       await lifecycle?.close();
     } finally { store.close(); }
     throw error;

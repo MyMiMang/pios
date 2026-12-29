@@ -272,7 +272,7 @@ test("2. local_onnx 连续捕获保留 6 帧话前缓冲并按 550ms 停顿产�
   assert.equal(tracksStopped, 1);
 });
 
-test("3. 引擎 local_onnx 不调 local.probe、正常提交 WAV，未安装时映射为 local_unavailable 中文引导", async () => {
+test("3. 引擎 local_onnx 先探测原生流式并在不可用时无感回退 WAV，未安装时映射为 local_unavailable 中文引导", async () => {
   const readyAsr = makeAsrStatus({
     state: "ready", runtimeInstalled: true, activeModel: "sensevoice-small",
     models: makeAsrStatus().models.map(m => (m.id === "sensevoice-small" ? { ...m, installed: true } : m)),
@@ -284,7 +284,7 @@ test("3. 引擎 local_onnx 不调 local.probe、正常提交 WAV，未安装时�
   assert.equal(resolveVoiceReadiness(makeVoiceConfig({ localAsrModel: "paraformer-zh", localAsrStatus: readyAsr })).state, "stt_off");
   assert.match(formatVoiceTranscribeError({ code: "not_installed" }), /本地高精度语音模型尚未下载/);
 
-  let probeCount = 0;
+  const probeCalls: readonly (readonly [string | undefined, string | undefined])[] = [];
   const startedStts: string[] = [];
   const transcribedMimes: string[] = [];
   const submittedTexts: string[] = [];
@@ -310,7 +310,10 @@ test("3. 引擎 local_onnx 不调 local.probe、正常提交 WAV，未安装时�
     async stop() { return { ok: true, state: "ended" }; },
     async status() { return null; },
     local: {
-      probe: async () => { probeCount += 1; return { available: false, reason: "should_not_probe" }; },
+      probe: async (_scope, _locale, engine, model) => {
+        (probeCalls as (readonly [string | undefined, string | undefined])[]).push([engine, model]);
+        return { available: false, reason: "unavailable" };
+      },
       begin: async () => ({ captureId: "c-1" }),
       push: async () => ({ ackedSeq: 0, partial: "", final: null, done: false }),
       end: async () => ({ ok: true }),
@@ -318,6 +321,7 @@ test("3. 引擎 local_onnx 不调 local.probe、正常提交 WAV，未安装时�
   };
 
   let micCallbacks: Parameters<NonNullable<Parameters<typeof createContinuousVoiceEngine>[0]["micFactory"]>>[0]["callbacks"] | null = null;
+  let lastUseOnnxStreaming: boolean | undefined;
   const engine = createContinuousVoiceEngine({
     getClient: () => client,
     getEnv: () => ({
@@ -333,8 +337,9 @@ test("3. 引擎 local_onnx 不调 local.probe、正常提交 WAV，未安装时�
     onShowToast: () => {},
     onSwitchToCloudStt: async () => true,
     onStateChange: () => {},
-    micFactory: ({ callbacks }) => {
+    micFactory: ({ callbacks, useOnnxStreaming }) => {
       micCallbacks = callbacks;
+      lastUseOnnxStreaming = useOnnxStreaming;
       return {
         async start() { callbacks.onReady(); return true; },
         setListenMode() {},
@@ -346,7 +351,8 @@ test("3. 引擎 local_onnx 不调 local.probe、正常提交 WAV，未安装时�
 
   assert.equal(await engine.start(), true);
   assert.deepEqual(startedStts, ["local_onnx"]);
-  assert.equal(probeCount, 0);
+  assert.deepEqual(probeCalls, [["local_onnx", "sensevoice-small"]]);
+  assert.equal(lastUseOnnxStreaming, false);
   const sampleWav = encodePcm16WavBase64([int16ToPcmLeBytes(new Int16Array([100, -100]))], 16_000);
   micCallbacks!.onCloudUtterance({ purpose: "command", audioBase64: sampleWav, mediaType: "audio/wav" });
   await new Promise(resolve => setTimeout(resolve, 20));

@@ -16,6 +16,10 @@ mod session;
 mod sidecar;
 mod sidecar_log;
 mod voice_local;
+mod sherpa_ffi;
+mod sherpa_voice;
+mod sherpa_assets;
+mod voice_hotkey;
 #[cfg(any(target_os = "windows", test))]
 mod win32_witness;
 #[cfg(target_os = "windows")]
@@ -71,12 +75,13 @@ async fn company_command(app: tauri::AppHandle, window: tauri::WebviewWindow, co
     reject_internal_webview_command(&command)?;
     let voice = command["kind"].as_str().is_some_and(protocol::is_voice_mode);
     let ticket = if voice {
-        let ticket = app.state::<Session>().voice_ingress(window.label(), &command)?;
-        if ticket.is_some() && !window.is_focused().unwrap_or(false) { return Err("invalid_scope"); }
-        ticket
+        app.state::<Session>().voice_ingress(window.label(), &command)?
     } else { None };
+    let focused = window.is_focused().unwrap_or(false);
+    let native_trigger = ticket.is_some() && app.state::<voice_hotkey::HotkeyState>().has_trigger();
+    if ticket.is_some() && !focused && !native_trigger { return Err("invalid_scope"); }
     #[cfg(any(target_os = "macos", target_os = "windows"))]
-    if (ticket.is_some() || can_reset_emergency(&command)) && window.is_focused().unwrap_or(false) {
+    if (ticket.is_some() || can_reset_emergency(&command)) && (focused || native_trigger) {
         // The user's command still goes through when an older dispatch is quarantined.
         let _ = host_native::reset_emergency();
     } else if command["kind"] == "voice.mode.submit" && app.state::<Session>().matches_live_voice_scope(window.label(), &command) {
@@ -87,7 +92,11 @@ async fn company_command(app: tauri::AppHandle, window: tauri::WebviewWindow, co
         let session = app.state::<Session>();
         if voice {
             session.voice_command(window.label(), command, ticket, || {
-                require_local(&window).is_ok() && window.is_focused().unwrap_or(false)
+                require_local(&window).is_ok() && {
+                    let focused = window.is_focused().unwrap_or(false);
+                    // A hotkey may already have restored focus. Retire its grant either way.
+                    app.state::<voice_hotkey::HotkeyState>().consume_trigger() || focused
+                }
             })
         } else {
             session.command(command)
@@ -171,6 +180,8 @@ fn main() {
     win32_ffi::configure_dpi();
     tauri::Builder::default()
         .manage(Session::default())
+        .manage(sherpa_voice::WakeState::default())
+        .manage(voice_hotkey::HotkeyState::default())
         .setup(|app| {
             #[cfg(any(target_os = "macos", target_os = "windows"))]
             {
@@ -190,12 +201,16 @@ fn main() {
         })
         .on_window_event(|window, event| {
             if window.label() == "main" && matches!(event, tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed) {
+                window.state::<sherpa_voice::WakeState>().stop();
+                window.state::<voice_hotkey::HotkeyState>().shutdown();
                 window.state::<Session>().invalidate_voice_window();
             }
         })
         .invoke_handler(tauri::generate_handler![
             verify_sidecar, company_command, host_macos_permissions, open_macos_privacy_pane,
             host_witness_snapshot,
+            voice_hotkey::voice_hotkey_set, voice_hotkey::voice_hotkey_wait, sherpa_voice::voice_wake_probe, sherpa_voice::voice_wake_start,
+            sherpa_voice::voice_wake_push, sherpa_voice::voice_wake_stop,
             voice_local::voice_local_probe, voice_local::voice_local_begin,
             voice_local::voice_local_push, voice_local::voice_local_end,
             open_external_url, pick_directory, save_base64_file
@@ -204,6 +219,8 @@ fn main() {
         .expect("desktop initialization failed")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
+                app.state::<sherpa_voice::WakeState>().stop();
+                app.state::<voice_hotkey::HotkeyState>().shutdown();
                 app.state::<Session>().shutdown();
             }
         });

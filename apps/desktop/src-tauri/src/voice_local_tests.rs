@@ -62,7 +62,11 @@ fn registration_requires_verified_boot_focused_window_and_current_ticket() {
     let mut cloud = start();
     cloud["stt"] = json!("local_onnx");
     assert_eq!(mirror.register(mirror.ticket(), WINDOW, true, &cloud, &receipt(), now), Ok(()));
-    assert!(matches!(mirror.local_mode(WINDOW, &scope(), now), Err(INVALID)));
+    let mode = mirror.local_mode(WINDOW, &scope(), now).unwrap();
+    assert_eq!(mode.engine(None, None), Err(INVALID));
+    assert_eq!(mode.engine(Some("local_onnx"), None), Ok(Some("sensevoice-small")));
+    assert_eq!(mode.engine(Some("local_onnx"), Some("../model")), Err("bad_request"));
+    assert_eq!(mode.final_limit(), Duration::from_secs(6));
     cloud["stt"] = json!("openai_compat");
     assert_eq!(mirror.register(mirror.ticket(), WINDOW, true, &cloud, &receipt(), now), Ok(()));
     assert!(matches!(mirror.local_mode(WINDOW, &scope(), now), Err(INVALID)));

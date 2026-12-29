@@ -2,6 +2,7 @@ import type {
   RunId, SegmentId, VoiceConfigView, VoiceModePhase, VoiceModeReason, VoiceModeSend,
 } from "@pios/contracts";
 import { detectConsolePlatform, type ConsolePlatform } from "./platform.ts";
+export { isLocalTtsModelReady, isTtsAvailable, resolveTtsReadiness } from "./voice-tts-presets.ts";
 
 export type VoiceControlPhase =
   | "idle"
@@ -76,16 +77,12 @@ export function resolveVoiceReadiness(
   if (voiceConfig.sttMode === "local_streaming") {
     const effectivePlatform = platform ?? (typeof window !== "undefined" ? detectConsolePlatform() : "macos");
     if (effectivePlatform === "windows") {
-      return {
-        state: "stt_off",
-        title: "当前系统不支持 macOS 系统离线识别",
-        detail: "Windows 请改用「本地高精度（推荐）」离线模型或自定义语音接口。",
-        actionLabel: "去设置语音",
-      };
+      return { state: "stt_off", title: "当前系统不支持 macOS 系统离线识别", detail: "Windows 请改用「本地高精度（推荐）」离线模型或自定义语音接口。", actionLabel: "去设置语音" };
     }
     return { state: "ready", title: "本地流式语音已就绪", detail: "单句发送与连续操控均可使用，仅使用 macOS 本机离线识别，音频不上传云端。", actionLabel: null };
   }
-  if (voiceConfig.sttMode !== "openai_compat" || !/^https?:\/\//i.test(voiceConfig.endpoint.trim())) {
+  const cloudSttUrl = voiceConfig.sttEndpoint?.trim() || voiceConfig.endpoint.trim();
+  if (voiceConfig.sttMode !== "openai_compat" || !/^https?:\/\//i.test(cloudSttUrl)) {
     return { state: "stt_off", title: "还没有配置语音识别", detail: "请到「设置 › 常规 › 语音」开启本地高精度、系统离线或自定义语音接口。", actionLabel: "去设置语音" };
   }
   return { state: "ready", title: "语音操控已就绪", detail: "点击后开始收音，音频只发往你在「设置 › 常规 › 语音」中开启的语音接口转写。", actionLabel: null };
@@ -417,45 +414,19 @@ export interface ContinuousSendGateResult {
 }
 
 export function evaluateContinuousSendGate(input: ContinuousSendGateInput): ContinuousSendGateResult {
-  if (input.routeChanged) {
-    return { allowAutoSend: false, allowDirect: false, reason: "对话目标已变化，已暂停自动发送" };
-  }
-  if (input.hasPendingApproval) {
-    return { allowAutoSend: false, allowDirect: false, reason: "当前有待你确认的事项，暂不自动发送" };
-  }
-  if (input.hasOtherActiveRun) {
-    return { allowAutoSend: false, allowDirect: false, reason: "当前对话还在处理中，暂不自动发送" };
-  }
-  if (input.hasAttachments) {
-    return {
-      allowAutoSend: false,
-      allowDirect: false,
-      reason: "当前有未发送附件，已暂停自动发送；不会覆盖或附带草稿",
-    };
-  }
-  if (input.hasUnsentDraft) {
-    return {
-      allowAutoSend: false,
-      allowDirect: false,
-      reason: "输入框有未发送内容，已暂停自动发送；可点「改成编辑」合并或点「立即发送」只发这句",
-    };
-  }
-  if (input.sendPolicy === "manual") {
-    return {
-      allowAutoSend: false,
-      allowDirect: false,
-      reason: "已设为先确认再发，确认无误后点击「立即发送」",
-    };
-  }
-  if (input.sendPolicy === "direct") {
-    return { allowAutoSend: true, allowDirect: true, reason: null };
-  }
+  if (input.routeChanged) return { allowAutoSend: false, allowDirect: false, reason: "对话目标已变化，已暂停自动发送" };
+  if (input.hasPendingApproval) return { allowAutoSend: false, allowDirect: false, reason: "当前有待你确认的事项，暂不自动发送" };
+  if (input.hasOtherActiveRun) return { allowAutoSend: false, allowDirect: false, reason: "当前对话还在处理中，暂不自动发送" };
+  if (input.hasAttachments) return { allowAutoSend: false, allowDirect: false, reason: "当前有未发送附件，已暂停自动发送；不会覆盖或附带草稿" };
+  if (input.hasUnsentDraft) return { allowAutoSend: false, allowDirect: false, reason: "输入框有未发送内容，已暂停自动发送；可点「改成编辑」合并或点「立即发送」只发这句" };
+  if (input.sendPolicy === "manual") return { allowAutoSend: false, allowDirect: false, reason: "已设为先确认再发，确认无误后点击「立即发送」" };
+  if (input.sendPolicy === "direct") return { allowAutoSend: true, allowDirect: true, reason: null };
   return { allowAutoSend: true, allowDirect: false, reason: null };
 }
 
 export function hasConfiguredCloudStt(voiceConfig: VoiceConfigView | null | undefined): boolean {
   if (!voiceConfig || !voiceConfig.enabled) return false;
-  return /^https?:\/\//i.test(voiceConfig.endpoint.trim());
+  return /^https?:\/\//i.test(voiceConfig.sttEndpoint?.trim() || voiceConfig.endpoint.trim());
 }
 
 export function describeVoiceModeSendPolicy(policy: VoiceModeSend): string {

@@ -1,6 +1,7 @@
 import type {
   AssistantVaultEntryInput, AssistantVaultEntryView, EvolutionEffectView, EvolutionReflectResult,
   ExtChannelInput, ExtChannelSendResult, ExtChannelView, LocalAsrModelId, LocalAsrStatusView,
+  LocalKwsStatusView, LocalTtsModelId, LocalTtsStatusView,
   ProactiveCreateInput, ProactiveDeliveryView, ProactiveItemView, ProactiveListFilter,
   ProactivePolicyPatch, ProactivePolicyView, ProactiveRescheduleInput, RoutineInput,
   RoutineRunResult, RoutineView, SegmentId, VoiceConfigPatch, VoiceConfigView,
@@ -34,6 +35,19 @@ export interface Phase3Transport {
   ): Promise<LocalAsrStatusView>;
   cancelLocalAsr?(): Promise<LocalAsrStatusView>;
   uninstallLocalAsr?(model?: LocalAsrModelId): Promise<LocalAsrStatusView>;
+  getLocalTtsStatus?(): Promise<LocalTtsStatusView>;
+  installLocalTts?(
+    model: LocalTtsModelId,
+    opts?: { readonly proxyId?: string | null; readonly mirror?: string | null },
+  ): Promise<LocalTtsStatusView>;
+  cancelLocalTts?(): Promise<LocalTtsStatusView>;
+  uninstallLocalTts?(model?: LocalTtsModelId): Promise<LocalTtsStatusView>;
+  getLocalKwsStatus?(): Promise<LocalKwsStatusView>;
+  installLocalKws?(
+    opts?: { readonly proxyId?: string | null; readonly mirror?: string | null },
+  ): Promise<LocalKwsStatusView>;
+  cancelLocalKws?(): Promise<LocalKwsStatusView>;
+  uninstallLocalKws?(): Promise<LocalKwsStatusView>;
 
   voiceModeStart?(input: {
     readonly segmentId: SegmentId;

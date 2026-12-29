@@ -61,7 +61,9 @@ export type RoutineRunResult = Readonly<{
   messageId: MessageId | null;
 }>;
 
-export type VoiceTtsMode = "off" | "macos_say" | "win_sapi" | "openai_compat";
+export type VoiceCloudTtsProvider = "openai_compat" | "volcengine" | "minimax" | "dashscope" | "fish_audio" | "elevenlabs" | "azure";
+export type VoiceCloudSttProvider = "openai_compat" | "volcengine" | "dashscope" | "deepgram" | "azure" | "elevenlabs";
+export type VoiceTtsMode = "off" | "macos_say" | "win_sapi" | "local_onnx" | "openai_compat";
 export type LocalAsrModelId = "sensevoice-small" | "paraformer-zh";
 export type LocalAsrModelInfo = Readonly<{ id: LocalAsrModelId; name: string; description: string; sizeMb: number; installed: boolean }>;
 export type LocalAsrStatusView = Readonly<{
@@ -70,6 +72,16 @@ export type LocalAsrStatusView = Readonly<{
   progress: import("./runtime.ts").InstallProgress | null; error: import("./ipc.ts").ErrorCode | null;
   models: readonly LocalAsrModelInfo[]; model?: LocalAsrModelId;
 }>;
+export type LocalTtsModelId = "melo-zh-en" | "kokoro-zh-v1_1";
+export type LocalTtsSpeakerId = "zf_001" | "zf_002" | "zf_078" | "zm_009" | "zm_052";
+export type LocalKwsModelId = "kws-zh-en-3m";
+export type WakeWordPhrase = "nihao_paisi" | "hai_paisi";
+export type LocalTtsModelInfo = Readonly<Omit<LocalAsrModelInfo, "id"> & { id: LocalTtsModelId }>;
+type VoiceInstallStatus = Pick<LocalAsrStatusView, "supported" | "state" | "runtimeInstalled" | "progress" | "error">;
+export type LocalTtsStatusView = Readonly<VoiceInstallStatus & {
+  activeModel: LocalTtsModelId | null; installingModel: LocalTtsModelId | null; models: readonly LocalTtsModelInfo[];
+}>;
+export type LocalKwsStatusView = Readonly<VoiceInstallStatus & { installed: boolean; sizeMb: number }>;
 export type VoiceSttMode = "local_onnx" | "off" | "openai_compat" | "local_streaming";
 export type VoiceLocalLocale = "zh-CN" | "en-US";
 export type VoiceControlModelIssue = "not_in_allowed_models" | "channel_unavailable" | "unsupported_transport" |
@@ -96,19 +108,39 @@ export type VoiceConfigView = Readonly<{
   sttMode: VoiceSttMode;
   localAsrModel?: LocalAsrModelId;
   localAsrStatus?: LocalAsrStatusView;
+  localTtsModel?: LocalTtsModelId;
+  localTtsSpeaker?: LocalTtsSpeakerId;
+  localTtsSpeed?: number;
+  localTtsStatus?: LocalTtsStatusView;
+  ttsPresetId?: string | null;
+  wakeWordEnabled?: boolean;
+  wakeWordPhrase?: WakeWordPhrase;
+  hotkeyEnabled?: boolean;
+  localKwsStatus?: LocalKwsStatusView;
   localLocale?: VoiceLocalLocale;
   endpoint: string;
   ttsModel: string;
   sttModel: string;
   proxyId: string | null;
   hasApiKey: boolean;
+  ttsProvider?: VoiceCloudTtsProvider;
+  ttsAppId?: string | null;
+  ttsRegion?: string | null;
+  sttProvider?: VoiceCloudSttProvider;
+  sttPresetId?: string | null;
+  sttEndpoint?: string | null;
+  sttAppId?: string | null;
+  sttRegion?: string | null;
+  hasSttApiKey?: boolean;
   controlModel?: ModelRef | null;
   controlModelStatus?: VoiceControlModelStatus;
 }>;
 export type VoiceConfigPatch = Readonly<
-  Partial<Omit<VoiceConfigView, "hasApiKey" | "controlModelStatus" | "localAsrStatus">> & {
+  Partial<Omit<VoiceConfigView, "hasApiKey" | "hasSttApiKey" | "controlModelStatus" | "localAsrStatus" | "localTtsStatus" | "localKwsStatus">> & {
     apiKey?: string;
     clearApiKey?: boolean;
+    sttApiKey?: string;
+    clearSttApiKey?: boolean;
   }
 >;
 export type VoiceSpeakResult = Readonly<{
@@ -168,6 +200,14 @@ export type Phase3Command = ProactiveCommand | VoiceModeCommand | Readonly<
   | { kind: "voice.asr.install"; model: LocalAsrModelId; proxyId?: string | null; mirror?: string | null }
   | { kind: "voice.asr.cancel" }
   | { kind: "voice.asr.uninstall"; model?: LocalAsrModelId }
+  | { kind: "voice.tts.status" }
+  | { kind: "voice.tts.install"; model: LocalTtsModelId; proxyId?: string | null; mirror?: string | null }
+  | { kind: "voice.tts.cancel" }
+  | { kind: "voice.tts.uninstall"; model?: LocalTtsModelId }
+  | { kind: "voice.kws.status" }
+  | { kind: "voice.kws.install"; proxyId?: string | null; mirror?: string | null }
+  | { kind: "voice.kws.cancel" }
+  | { kind: "voice.kws.uninstall" }
   | { kind: "voice.speak"; text: string }
   | { kind: "voice.stop" }
   | { kind: "voice.transcribe"; audioBase64: string; mediaType: string }
@@ -192,6 +232,14 @@ export type Phase3Replies = ProactiveReplies & VoiceModeReplies & {
   "voice.asr.install": LocalAsrStatusView;
   "voice.asr.cancel": LocalAsrStatusView;
   "voice.asr.uninstall": LocalAsrStatusView;
+  "voice.tts.status": LocalTtsStatusView;
+  "voice.tts.install": LocalTtsStatusView;
+  "voice.tts.cancel": LocalTtsStatusView;
+  "voice.tts.uninstall": LocalTtsStatusView;
+  "voice.kws.status": LocalKwsStatusView;
+  "voice.kws.install": LocalKwsStatusView;
+  "voice.kws.cancel": LocalKwsStatusView;
+  "voice.kws.uninstall": LocalKwsStatusView;
   "voice.speak": VoiceSpeakResult;
   "voice.stop": Readonly<{ stopped: boolean }>;
   "voice.transcribe": VoiceTranscribeResult;

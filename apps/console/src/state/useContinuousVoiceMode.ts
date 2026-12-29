@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { RunId, SegmentId, VoiceModeSend } from "@pios/contracts";
 import { createVoiceModeClient } from "../api/voice-mode-client.ts";
 import type { Phase3Actions } from "./usePhase3Actions.ts";
-import { subscribeVoiceModeStream, useVoiceModeTransport } from "./useVoiceModeFrames.ts";
+import { publishVoiceModeActive, subscribeVoiceModeStream, useVoiceModeTransport } from "./useVoiceModeFrames.ts";
 import { useVoiceModePrefs } from "./voice-mode-prefs.ts";
 import {
   createContinuousVoiceEngine, type ContinuousEnvSnapshot, type ContinuousReplySnapshot,
@@ -100,7 +100,12 @@ export function useContinuousVoiceMode({
     return engine.getState();
   });
 
+  useEffect(() => {
+    publishVoiceModeActive(state.active);
+  }, [state.active]);
+
   useEffect(() => () => {
+    publishVoiceModeActive(false);
     engineRef.current?.dispose();
   }, []);
 

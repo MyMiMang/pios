@@ -14,9 +14,7 @@ import {
 } from "../../packages/contracts/src/index.ts";
 import { allowedTools, RuntimeError, type Runtime } from "../../packages/runtime/src/index.ts";
 import { enabled, ToolError, type ToolKit } from "../../packages/tools/src/index.ts";
-import type {
-  ActiveSessionControl, PiPromptsStore, PiSessionStore, PiSkillsAdapter, PiWorkspaceConfig,
-} from "../../packages/pi-adapter/src/index.ts";
+import type { ActiveSessionControl, PiPromptsStore, PiSessionStore, PiSkillsAdapter, PiWorkspaceConfig } from "../../packages/pi-adapter/src/index.ts";
 import { createLearning } from "./learning.ts";
 import { isAsyncFollowup, submitAsyncFollowup } from "./async-followup.ts";
 import { captureChatMemory, captureMissionMemory, deferMemory, distillExperienceFromEvidence } from "./auto-memory.ts";
@@ -55,19 +53,17 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
   if (extra.some(t => /^(host|desktop|browser|workspace|sandbox|mcp)\./.test(t.name)))
     throw new ToolError("denied", "reserved_tool_namespace");
   installedTools(extra);
-  const active = new Map<string, ActiveAttempt>();
-  const controls = new Map<RunId, ActiveSessionControl>();
+  const active = new Map<string, ActiveAttempt>(), controls = new Map<RunId, ActiveSessionControl>();
   const userAborted = new Set<RunId>();
   const settledWaiters = new Map<MessageId, Set<(event: ChatSettledEvent) => void>>();
   const waiters = new Map<ApprovalId, (card: ApprovalCard) => void>();
   const invalidate = (card: ApprovalCard) => waiters.get(card.id)?.(card);
   const memorySearch = createRunMemorySearch(store, learning);
   const projectMemory = createProjectMemoryTools(store, learning, invalidate);
-  const queue = new Set<RunId>(), barriers = new Set<Promise<void>>();
+  const queue = new Set<RunId>(), barriers = new Set<Promise<void>>(), idle = new Set<() => void>();
   const events = createStream(store.bootId);
   const stopWatchingRuntime = runtime.onChange(events.runtimeChanged), stopWatchingCli = runtime.cli.onChange(events.cliChanged);
   const stopWatchingDriver = kit?.driverManager?.onChange(events.driverChanged);
-  const idle = new Set<() => void>();
   let scheduled = false, closing = false, fault: unknown;
   const { repoQueue, worktrees } = piServices;
   const progress = (id: MissionId) => publishMissionProgress(store, id, events.workProgress, worktrees);
@@ -95,8 +91,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
   const runControl = createRunControl(store, runtime, kit?.imports, {
     active: findActive, control: id => controls.get(id), abort: abortRun, closing: () => closing, queue, wake, canReadAttachments: id => attachmentReaders.has(id),
   });
-  const attachmentReaders = new Set<RunId>();
-  const lastControl = new Map<RunId, ActiveSessionControl>();
+  const attachmentReaders = new Set<RunId>(), lastControl = new Map<RunId, ActiveSessionControl>();
   const brainSupplements = createBrainSupplements(store, {
     *runs() { for (const { run } of active.values()) if (!userAborted.has(run.id)) yield run.id; yield* queue; },
     control: id => controls.get(id), abort: abortRun, closing: () => closing,
@@ -546,8 +541,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     if (fault) throw fault;
   }
   async function close() {
-    closing = true; voiceMode?.close();
-    selfHeal.dispose(); clearInterval(watchdog);
+    closing = true; voiceMode?.close(); selfHeal.dispose(); clearInterval(watchdog);
     stopWatchingRuntime(); stopWatchingCli(); stopWatchingDriver?.(); const attempts = [...active.values()];
     queue.clear(); brainSupplements.clear(); userAborted.clear(); settledWaiters.clear();
     for (const control of controls.values()) void control.abort();
@@ -568,8 +562,7 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     ...voiceNativeHooks(piServices.nativeBackend),
   });
   recoverPendingCompletionReceipts(store, enqueueReceipt, piServices.missionWorkspaces, warnReceipt);
-  repoQueue?.reconcile();
-  runControl.recover();
+  repoQueue?.reconcile(); runControl.recover();
   const recovered = store.schedulingWork(); for (const id of recovered.queued) queue.add(id);
   for (const id of recovered.missions) scheduleRoot(id); if (queue.size) wake();
   void whenIdle().then(() => deferMemory(() => closing, () => distillExperienceFromEvidence(store, invalidate))).catch(() => {});
@@ -582,9 +575,9 @@ export function createCompanyOrchestrator(store: CompanyStore, runtime: Runtime,
     steerRun: runControl.steerRun, followUpRun: runControl.followUpRun,
     onChatSettled, supplementBrain: brainSupplements.supplementBrain, learn: (command: LearningCommand, signal?: AbortSignal) => learning.execute(command, invalidate, signal),
     reflectEvolution: learning.reflect, evolutionEffects: learning.effects, scenes, setToolsPolicy, getFullAccess, setFullAccess,
-    takeover: (target: BrowserTarget) => controlled(target).takeover(target),
-    release: (target: BrowserTarget) => controlled(target).release(target),
-    voiceMode, voiceAsrChanged: events.voiceAsrChanged, browserFrame, hostAction: (run: Run, callId: string, phase: "started" | "ended") => {
+    takeover: (target: BrowserTarget) => controlled(target).takeover(target), release: (target: BrowserTarget) => controlled(target).release(target),
+    voiceAsrChanged: events.voiceAsrChanged, voiceTtsChanged: events.voiceTtsChanged, voiceKwsChanged: events.voiceKwsChanged,
+    voiceMode, browserFrame, hostAction: (run: Run, callId: string, phase: "started" | "ended") => {
       events.hostAction(run, callId, phase);
       if (phase === "started") voiceMode?.project(run, { phase: "acting", callId });
     }, streamAfter: events.after, onFrame: events.onFrame, workProgress: events.workProgress, stageCard: events.stageCard,

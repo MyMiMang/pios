@@ -1,0 +1,26 @@
+{
+  "version": "2.0.4",
+  "models": {
+    "melo-zh-en": {
+      "name": "MeloTTS 中英", "description": "中英混读 · 极速推荐", "sizeMb": 159,
+      "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-melo-tts-zh_en.tar.bz2",
+      "sha256": "826530766943389dad1512371db97997f51676922039268178105d79b5db8217",
+      "files": ["model.onnx", "lexicon.txt", "tokens.txt", "number.fst", "phone.fst", "date.fst", "new_heteronym.fst"]
+    },
+    "kokoro-zh-v1_1": {
+      "name": "Kokoro v1.1 多音色", "description": "多款中英男女声 · 自然柔和", "sizeMb": 140,
+      "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_1.tar.bz2",
+      "sha256": "6ea79a9e7384721688b715d0fd4075a057559ca98e82b17760ead993918c777c",
+      "speakers": { "zf_001": 3, "zf_002": 4, "zf_078": 45, "zm_009": 58, "zm_052": 78 },
+      "files": ["model.int8.onnx", "voices.bin", "tokens.txt", "lexicon-us-en.txt", "lexicon-zh.txt", "number-zh.fst", "phone-zh.fst", "date-zh.fst"]
+    }
+  },
+  "kwsModels": {
+    "kws-zh-en-3m": {
+      "name": "中英轻量唤醒引擎", "description": "3M 轻量离线唤醒 · 仅本机检测", "sizeMb": 31,
+      "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20.tar.bz2",
+      "sha256": "68447f4fbc67e70eee3a93961f36e81e98f47aef73ce7e7ca00885c6cd3616a6",
+      "files": ["encoder-epoch-13-avg-2-chunk-16-left-64.int8.onnx", "decoder-epoch-13-avg-2-chunk-16-left-64.onnx", "joiner-epoch-13-avg-2-chunk-16-left-64.int8.onnx", "tokens.txt"]
+    }
+  }
+}

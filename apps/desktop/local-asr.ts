@@ -17,7 +17,7 @@ type Options = {
 };
 const codes: ErrorCode[] = ["proxy_unavailable", "denied", "integrity_mismatch", "unsafe_archive", "integrity_error",
   "request_timeout", "transport_failed", "unsupported_platform", "bad_request", "cancelled"];
-function binaryEnv(rt: { binPath: string; libDir: string }): Record<string, string> {
+export function binaryEnv(rt: { binPath: string; libDir: string }): Record<string, string> {
   if (process.platform !== "win32" && !rt.binPath.endsWith(".exe")) return { PATH: "/usr/bin:/bin", DYLD_LIBRARY_PATH: rt.libDir };
   const root = windowsSystemRoot();
   return { PATH: [dirname(rt.binPath), rt.libDir, win32.join(root, "System32")].join(";"), SystemRoot: root, WINDIR: root };
@@ -78,9 +78,10 @@ export function createLocalAsrService(writer: Writer, runtime: Runtime, opts: Op
       }
       signal.throwIfAborted();
       const needModel = !installer.locateModel(model, true);
-      if (!installer.locateRuntime(true)) {
+      const needCap = opts.fixture ? "binPath" : "cApiLibPath";
+      if (!installer.locateRuntime(true)?.[needCap]) {
         const extra = needModel ? installer.describe().find(m => m.id === model)!.sizeMb * 1024 * 1024 : 0;
-        await installer.installRuntime(download, signal, p => update(p, extra));
+        await installer.ensureRuntime(needCap, download, signal, p => update(p, extra));
         offset = progress?.downloadedBytes ?? 0;
       }
       if (needModel) await installer.installModel(model, download, signal, p => update(p));
@@ -118,7 +119,7 @@ export function createLocalAsrService(writer: Writer, runtime: Runtime, opts: Op
     } finally { rmSync(wav, { force: true }); }
   }
   return {
-    status, install,
+    installer, status, install,
     cancel() { controller?.abort(); return status(); },
     uninstall(model?: LocalAsrModelId) { idle(); installer.uninstall(model); error = null; emit(); return status(); },
     onChange(fn: () => void) { listeners.add(fn); return () => listeners.delete(fn); },

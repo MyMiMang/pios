@@ -36,6 +36,8 @@ interface HostLiveSyncParams {
   readonly onRuntimeChanged?: () => Promise<void>;
   readonly onHindsightChanged?: () => Promise<void>;
   readonly onVoiceAsrChanged?: () => Promise<void>;
+  readonly onVoiceTtsChanged?: () => Promise<void>;
+  readonly onVoiceKwsChanged?: () => Promise<void>;
   readonly onDesktopChanged?: (bootChanged?: boolean) => Promise<void>;
   readonly onPermissionsChanged?: (bootChanged?: boolean) => Promise<void>;
   readonly onChatApproval?: () => Promise<void>;
@@ -163,6 +165,8 @@ export function useHostLiveSync({
   onRuntimeChanged,
   onHindsightChanged,
   onVoiceAsrChanged,
+  onVoiceTtsChanged,
+  onVoiceKwsChanged,
   onDesktopChanged,
   onPermissionsChanged,
   onChatApproval,
@@ -187,6 +191,10 @@ export function useHostLiveSync({
   hindsightChangedRef.current = onHindsightChanged;
   const voiceAsrChangedRef = useRef(onVoiceAsrChanged);
   voiceAsrChangedRef.current = onVoiceAsrChanged;
+  const voiceTtsChangedRef = useRef(onVoiceTtsChanged);
+  voiceTtsChangedRef.current = onVoiceTtsChanged;
+  const voiceKwsChangedRef = useRef(onVoiceKwsChanged);
+  voiceKwsChangedRef.current = onVoiceKwsChanged;
   const chatApprovalRef = useRef(onChatApproval);
   chatApprovalRef.current = onChatApproval;
   const toolTraceRef = useRef(onToolTrace);
@@ -325,6 +333,8 @@ export function useHostLiveSync({
               runtimeChangedRef.current?.(),
               hindsightChangedRef.current?.(),
               voiceAsrChangedRef.current?.(),
+              voiceTtsChangedRef.current?.(),
+              voiceKwsChangedRef.current?.(),
               (async () => {
                 if (!initializedRef.current) return;
                 const nextCursor = fullResyncRef.current
@@ -347,6 +357,8 @@ export function useHostLiveSync({
           let sawRuntimeChanged = false;
           let sawHindsightChanged = false;
           let sawVoiceAsrChanged = false;
+          let sawVoiceTtsChanged = false;
+          let sawVoiceKwsChanged = false;
           let sawDesktopChanged = false;
           let sawPermissionsChanged = false;
           let sawChatApproval = false;
@@ -372,6 +384,14 @@ export function useHostLiveSync({
             }
             if (frame.kind === "voice.asr.changed") {
               sawVoiceAsrChanged = true;
+              continue;
+            }
+            if (frame.kind === "voice.tts.changed") {
+              sawVoiceTtsChanged = true;
+              continue;
+            }
+            if (frame.kind === "voice.kws.changed") {
+              sawVoiceKwsChanged = true;
               continue;
             }
             if (frame.kind === "desktop.changed") {
@@ -453,6 +473,20 @@ export function useHostLiveSync({
           if (sawVoiceAsrChanged && !cancelled) {
             try {
               await voiceAsrChangedRef.current?.();
+            } catch {
+              // Follow-up poll will recover.
+            }
+          }
+          if (sawVoiceTtsChanged && !cancelled) {
+            try {
+              await voiceTtsChangedRef.current?.();
+            } catch {
+              // Follow-up poll will recover.
+            }
+          }
+          if (sawVoiceKwsChanged && !cancelled) {
+            try {
+              await voiceKwsChangedRef.current?.();
             } catch {
               // Follow-up poll will recover.
             }

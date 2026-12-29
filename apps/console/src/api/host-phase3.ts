@@ -1,6 +1,6 @@
 import type {
-  AssistantVaultEntryInput, ExtChannelInput, LocalAsrModelId, ProactiveCreateInput, ProactiveListFilter,
-  ProactivePolicyPatch, ProactiveRescheduleInput, RoutineInput, VoiceConfigPatch,
+  AssistantVaultEntryInput, ExtChannelInput, LocalAsrModelId, LocalTtsModelId, ProactiveCreateInput,
+  ProactiveListFilter, ProactivePolicyPatch, ProactiveRescheduleInput, RoutineInput, VoiceConfigPatch,
 } from "@pios/contracts";
 import type { CallBusinessFn } from "./host-tools-admin.ts";
 import type { Phase3Transport } from "./phase3-types.ts";
@@ -91,6 +91,51 @@ export function createHostPhase3(deps: {
         { kind: "voice.asr.uninstall", ...(model !== undefined ? { model } : {}) },
         "general",
       );
+    },
+    async getLocalTtsStatus() {
+      return callBusiness({ kind: "voice.tts.status" }, "general");
+    },
+    async installLocalTts(
+      model: LocalTtsModelId,
+      opts?: { readonly proxyId?: string | null; readonly mirror?: string | null },
+    ) {
+      return callBusiness(
+        {
+          kind: "voice.tts.install",
+          model,
+          ...(opts?.proxyId !== undefined ? { proxyId: opts.proxyId } : {}),
+          ...(opts?.mirror !== undefined ? { mirror: opts.mirror } : {}),
+        },
+        "general",
+      );
+    },
+    async cancelLocalTts() {
+      return callBusiness({ kind: "voice.tts.cancel" }, "general");
+    },
+    async uninstallLocalTts(model?: LocalTtsModelId) {
+      return callBusiness(
+        { kind: "voice.tts.uninstall", ...(model !== undefined ? { model } : {}) },
+        "general",
+      );
+    },
+    async getLocalKwsStatus() {
+      return callBusiness({ kind: "voice.kws.status" }, "general");
+    },
+    async installLocalKws(opts?: { readonly proxyId?: string | null; readonly mirror?: string | null }) {
+      return callBusiness(
+        {
+          kind: "voice.kws.install",
+          ...(opts?.proxyId !== undefined ? { proxyId: opts.proxyId } : {}),
+          ...(opts?.mirror !== undefined ? { mirror: opts.mirror } : {}),
+        },
+        "general",
+      );
+    },
+    async cancelLocalKws() {
+      return callBusiness({ kind: "voice.kws.cancel" }, "general");
+    },
+    async uninstallLocalKws() {
+      return callBusiness({ kind: "voice.kws.uninstall" }, "general");
     },
 
     async voiceModeStart(input) {

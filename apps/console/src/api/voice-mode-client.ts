@@ -1,11 +1,12 @@
 import type {
-  SegmentId, VoiceLocalLocale, VoiceModeCapturePhase, VoiceModeReplies, VoiceModeScope,
+  LocalAsrModelId, SegmentId, VoiceLocalLocale, VoiceModeCapturePhase, VoiceModeReplies, VoiceModeScope,
   VoiceModeSend, VoiceModeStopWhy, VoiceModeStt,
 } from "@pios/contracts";
 import { ConsoleApiError } from "./ipc-errors.ts";
 import {
   voiceLocalBegin, voiceLocalEnd, voiceLocalProbe, voiceLocalPush,
-  type VoiceLocalAck, type VoiceLocalCaptureReply, type VoiceLocalProbeReply, type VoiceLocalPushReply,
+  type VoiceLocalAck, type VoiceLocalCaptureReply, type VoiceLocalEngine,
+  type VoiceLocalProbeReply, type VoiceLocalPushReply,
 } from "./native-bridge.ts";
 import type { Phase3Transport } from "./phase3-types.ts";
 
@@ -16,8 +17,18 @@ export const VOICE_MODE_COMMAND_MAX_AUDIO_BYTES = 4 * 1024 * 1024;
 export const VOICE_MODE_STOP_ONLY_MAX_AUDIO_BYTES = 1024 * 1024;
 
 export interface VoiceLocalBridge {
-  probe(scope: VoiceModeScope, locale: VoiceLocalLocale): Promise<VoiceLocalProbeReply>;
-  begin(scope: VoiceModeScope, locale: VoiceLocalLocale): Promise<VoiceLocalCaptureReply>;
+  probe(
+    scope: VoiceModeScope,
+    locale: VoiceLocalLocale,
+    engine?: VoiceLocalEngine,
+    model?: LocalAsrModelId,
+  ): Promise<VoiceLocalProbeReply>;
+  begin(
+    scope: VoiceModeScope,
+    locale: VoiceLocalLocale,
+    engine?: VoiceLocalEngine,
+    model?: LocalAsrModelId,
+  ): Promise<VoiceLocalCaptureReply>;
   push(input: {
     readonly scope: VoiceModeScope;
     readonly captureId: string;

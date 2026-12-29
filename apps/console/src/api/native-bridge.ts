@@ -1,6 +1,28 @@
-import type { VoiceLocalLocale, VoiceModeScope } from "@pios/contracts";
+import type { LocalAsrModelId, VoiceLocalLocale, VoiceModeScope, WakeWordPhrase } from "@pios/contracts";
 
 type TauriInvokeFn = (command: string, args?: Readonly<Record<string, unknown>>) => Promise<unknown>;
+type TauriEventUnlisten = () => void;
+type TauriEventListenFn = (
+  event: string,
+  handler: (event: { readonly payload: unknown }) => void,
+) => Promise<TauriEventUnlisten>;
+
+export type VoiceLocalEngine = "local_streaming" | "local_onnx";
+
+export interface VoiceWakeProbeReply {
+  readonly available: boolean;
+  readonly reason: string | null;
+}
+
+export interface VoiceWakePushReply {
+  readonly detected: boolean;
+  readonly phrase: string | null;
+}
+
+export interface VoiceHotkeyReply {
+  readonly enabled: boolean;
+  readonly shortcut: string;
+}
 
 export interface VoiceLocalProbeReply {
   readonly available: boolean;
@@ -35,7 +57,10 @@ interface BridgeDocument {
 }
 
 interface BridgeWindow {
-  readonly __TAURI__?: { readonly core?: { readonly invoke?: TauriInvokeFn } };
+  readonly __TAURI__?: {
+    readonly core?: { readonly invoke?: TauriInvokeFn };
+    readonly event?: { readonly listen?: TauriEventListenFn };
+  };
   readonly __TAURI_INTERNALS__?: { readonly invoke?: TauriInvokeFn };
   readonly open?: (url?: string, target?: string, features?: string) => unknown;
   readonly setTimeout: (fn: () => void, ms: number) => unknown;
@@ -219,11 +244,18 @@ function makeScopeArg(scope: VoiceModeScope): { readonly modeId: string; readonl
 export async function voiceLocalProbe(
   scope: VoiceModeScope,
   locale: VoiceLocalLocale,
+  engine?: VoiceLocalEngine,
+  model?: LocalAsrModelId,
 ): Promise<VoiceLocalProbeReply> {
   const invoke = getTauriInvoke();
   if (!invoke) return { available: false, reason: "unavailable" };
   try {
-    const raw = await invoke("voice_local_probe", { scope: makeScopeArg(scope), locale });
+    const raw = await invoke("voice_local_probe", {
+      scope: makeScopeArg(scope),
+      locale,
+      ...(engine !== undefined ? { engine } : {}),
+      ...(model !== undefined ? { model } : {}),
+    });
     const rec = asRecord(raw);
     if (!rec || typeof rec.available !== "boolean") return { available: false, reason: "unavailable" };
     return {
@@ -239,10 +271,17 @@ export async function voiceLocalProbe(
 export async function voiceLocalBegin(
   scope: VoiceModeScope,
   locale: VoiceLocalLocale,
+  engine?: VoiceLocalEngine,
+  model?: LocalAsrModelId,
 ): Promise<VoiceLocalCaptureReply> {
   const invoke = getTauriInvoke();
   if (!invoke) throw new Error("unavailable");
-  const raw = await invoke("voice_local_begin", { scope: makeScopeArg(scope), locale });
+  const raw = await invoke("voice_local_begin", {
+    scope: makeScopeArg(scope),
+    locale,
+    ...(engine !== undefined ? { engine } : {}),
+    ...(model !== undefined ? { model } : {}),
+  });
   const rec = asRecord(raw);
   if (!rec || typeof rec.captureId !== "string" || !rec.captureId) throw new Error("stt_failed");
   return { captureId: rec.captureId };
@@ -286,4 +325,169 @@ export async function voiceLocalEnd(
   const rec = asRecord(raw);
   if (!rec || rec.ok !== true) throw new Error("invalid_capture");
   return { ok: true };
+}
+
+export async function voiceWakeProbe(): Promise<VoiceWakeProbeReply> {
+  const invoke = getTauriInvoke();
+  if (!invoke) return { available: false, reason: "unavailable" };
+  try {
+    const raw = await invoke("voice_wake_probe");
+    const rec = asRecord(raw);
+    if (!rec || typeof rec.available !== "boolean") return { available: false, reason: "unavailable" };
+    return { available: rec.available, reason: typeof rec.reason === "string" ? rec.reason : null };
+  } catch (err) {
+    const reason = typeof err === "string" ? err : err instanceof Error && err.message ? err.message : "unavailable";
+    return { available: false, reason };
+  }
+}
+
+export async function voiceWakeStart(phrase: WakeWordPhrase): Promise<{ readonly ok: boolean }> {
+  const invoke = getTauriInvoke();
+  if (!invoke) return { ok: false };
+  try {
+    const raw = await invoke("voice_wake_start", { phrase });
+    const rec = asRecord(raw);
+    return { ok: rec?.ok === true };
+  } catch {
+    return { ok: false };
+  }
+}
+
+export async function voiceWakePush(pcmBase64: string): Promise<VoiceWakePushReply> {
+  const invoke = getTauriInvoke();
+  if (!invoke) return { detected: false, phrase: null };
+  try {
+    const raw = await invoke("voice_wake_push", { pcmBase64 });
+    const rec = asRecord(raw);
+    return {
+      detected: rec?.detected === true,
+      phrase: typeof rec?.phrase === "string" ? rec.phrase : null,
+    };
+  } catch {
+    return { detected: false, phrase: null };
+  }
+}
+
+export async function voiceWakeStop(): Promise<{ readonly ok: boolean }> {
+  const invoke = getTauriInvoke();
+  if (!invoke) return { ok: true };
+  try {
+    const raw = await invoke("voice_wake_stop");
+    const rec = asRecord(raw);
+    return { ok: rec?.ok !== false };
+  } catch {
+    return { ok: true };
+  }
+}
+
+export async function voiceHotkeySet(enabled: boolean): Promise<VoiceHotkeyReply> {
+  const invoke = getTauriInvoke();
+  if (!invoke) return { enabled: false, shortcut: "" };
+  try {
+    const raw = await invoke("voice_hotkey_set", { enabled });
+    const rec = asRecord(raw);
+    return {
+      enabled: rec?.enabled === true,
+      shortcut: typeof rec?.shortcut === "string" ? rec.shortcut : "",
+    };
+  } catch {
+    return { enabled: false, shortcut: "" };
+  }
+}
+
+function isFatalVoiceHotkeyError(err: unknown): boolean {
+  const raw = typeof err === "string"
+    ? err
+    : err instanceof Error
+      ? err.message
+      : typeof err === "object" && err !== null && "message" in err && typeof err.message === "string"
+        ? err.message
+        : "";
+  const lower = raw.toLowerCase();
+  return lower.includes("unsupported") || lower.includes("origin_denied") || lower.includes("not found");
+}
+
+export function listenVoiceHotkey(handler: () => void): () => void {
+  const invoke = getTauriInvoke();
+  if (invoke) {
+    let disposed = false;
+    let afterSeq: number | null = null;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let retryResolve: (() => void) | null = null;
+    let consecutiveErrors = 0;
+
+    const waitRetry = (ms: number) => new Promise<void>(resolve => {
+      if (disposed) { resolve(); return; }
+      retryResolve = resolve;
+      retryTimer = globalThis.setTimeout(() => {
+        retryTimer = null;
+        retryResolve = null;
+        resolve();
+      }, ms);
+    });
+
+    void (async () => {
+      while (!disposed) {
+        try {
+          const raw = await invoke("voice_hotkey_wait", afterSeq === null ? {} : { afterSeq });
+          if (disposed) return;
+          const rec = asRecord(raw);
+          if (!rec) {
+            consecutiveErrors += 1;
+            if (consecutiveErrors > 5) return;
+            await waitRetry(1000);
+            continue;
+          }
+          if (typeof rec.seq === "number" && Number.isSafeInteger(rec.seq) && rec.seq >= 0) {
+            afterSeq = rec.seq;
+            consecutiveErrors = 0;
+          }
+          if (rec.fired === true && !disposed) {
+            try { handler(); } catch { /* isolate handler failure */ }
+          }
+          if (rec.closed === true) return;
+        } catch (err) {
+          if (disposed || isFatalVoiceHotkeyError(err)) return;
+          consecutiveErrors += 1;
+          if (consecutiveErrors > 5) return;
+          await waitRetry(1000);
+        }
+      }
+    })();
+
+    return () => {
+      disposed = true;
+      if (retryTimer !== null) {
+        globalThis.clearTimeout(retryTimer);
+        retryTimer = null;
+      }
+      const finish = retryResolve;
+      retryResolve = null;
+      finish?.();
+    };
+  }
+
+  const listen = getGlobal().window?.__TAURI__?.event?.listen;
+  if (typeof listen !== "function") return () => {};
+  let disposed = false;
+  let unlisten: TauriEventUnlisten | null = null;
+  void listen("pios-voice-hotkey", () => {
+    if (!disposed) {
+      try { handler(); } catch { /* isolate handler failure */ }
+    }
+  }).then(fn => {
+    if (disposed) {
+      try { fn(); } catch { /* ignore */ }
+    } else {
+      unlisten = fn;
+    }
+  }).catch(() => {});
+  return () => {
+    disposed = true;
+    const fn = unlisten;
+    unlisten = null;
+    if (fn) {
+      try { fn(); } catch { /* ignore */ }
+    }
+  };
 }

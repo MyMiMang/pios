@@ -1,5 +1,5 @@
 import type {
-  RunId, SegmentId, VoiceConfigView, VoiceLocalLocale, VoiceModePhase,
+  LocalAsrModelId, RunId, SegmentId, VoiceConfigView, VoiceLocalLocale, VoiceModePhase,
   VoiceModeReason, VoiceModeScope, VoiceModeSend, VoiceModeStopWhy, VoiceModeStt,
 } from "@pios/contracts";
 import {
@@ -67,6 +67,9 @@ export type ContinuousMicFactory = (opts: {
   readonly stt: VoiceModeStt;
   readonly scope: VoiceModeScope;
   readonly locale: VoiceLocalLocale;
+  readonly localAsrModel?: LocalAsrModelId | undefined;
+  readonly useOnnxStreaming?: boolean | undefined;
+  readonly preferWavCapture?: boolean | undefined;
   readonly localBridge: VoiceLocalBridge;
   readonly callbacks: ContinuousMicCallbacks;
 }) => ContinuousMicController;

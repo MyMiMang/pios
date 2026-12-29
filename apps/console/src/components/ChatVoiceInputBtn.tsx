@@ -5,17 +5,18 @@ import { arrayBufferToBase64 } from "../api/voice-mode-audio.ts";
 import { createVoiceModeClient } from "../api/voice-mode-client.ts";
 import {
   deriveVoiceControlPhase, evaluateVoiceAutoSendGate, formatMicError, formatVoiceTranscribeError,
-  isVoiceCancelCommand, resolveVoiceReadiness, shouldAcceptVoiceTransaction, VOICE_VAD_CONFIG,
+  isTtsAvailable, isVoiceCancelCommand, resolveVoiceReadiness, shouldAcceptVoiceTransaction, VOICE_VAD_CONFIG,
   type ActiveHostActionsByRun, type VoiceMicErrorInfo, type VoiceSendMode,
 } from "../api/voice-control.ts";
 import {
   startLocalVad, startSingleLocalVoiceCapture, type SingleLocalVoiceCaptureHandle,
 } from "../api/voice-single-local.ts";
 import { startSingleOnnxVoiceCapture } from "../api/voice-single-onnx.ts";
+import { needsWavCloudStt } from "../api/voice-tts-presets.ts";
 import type { Phase3Actions } from "../state/usePhase3Actions.ts";
 import type { PiSessionActions } from "../state/usePiSessionActions.ts";
 import { useContinuousVoiceMode } from "../state/useContinuousVoiceMode.ts";
-import { useVoiceModeTransport } from "../state/useVoiceModeFrames.ts";
+import { subscribeVoiceModeTrigger, useVoiceModeTransport } from "../state/useVoiceModeFrames.ts";
 import { useVoiceModePrefs, type VoiceEntryMode } from "../state/voice-mode-prefs.ts";
 import type { VoiceControlBarProps } from "./VoiceControlBar.tsx";
 import { ChatVoiceInputBtn, type ChatVoiceInputBtnProps } from "./voice-mode-trigger.tsx";
@@ -111,7 +112,7 @@ export function useVoiceControlController({
   const sttMode = phase3.voiceConfig?.sttMode ?? "off";
   const isLocalStt = sttMode === "local_streaming";
   const readiness = useMemo(() => resolveVoiceReadiness(phase3.voiceConfig, false), [phase3.voiceConfig]);
-  const ttsAvailable = Boolean(phase3.voiceConfig?.enabled && phase3.voiceConfig.ttsMode !== "off");
+  const ttsAvailable = isTtsAvailable(phase3.voiceConfig);
   const speaking = Boolean(
     phase3.speakingId && r.current.lastSpokenReplyId && phase3.speakingId === r.current.lastSpokenReplyId,
   );
@@ -257,7 +258,8 @@ export function useVoiceControlController({
     const capturedRunId = s.boundRunId ?? s.activeRunId;
     s.stopSubRound = opts.stopSubRound; s.discardOnStop = false;
 
-    if (phase3.voiceConfig?.sttMode === "local_onnx" || phase3.voiceConfig?.sttMode === "local_streaming") {
+    const usesOnnxOrWavSingle = phase3.voiceConfig?.sttMode === "local_onnx" || needsWavCloudStt(phase3.voiceConfig);
+    if (usesOnnxOrWavSingle || phase3.voiceConfig?.sttMode === "local_streaming") {
       setStopSubRound(opts.stopSubRound); setPartialText("");
       let handle: SingleLocalVoiceCaptureHandle | null = null;
       let cleaned = false;
@@ -277,11 +279,11 @@ export function useVoiceControlController({
         onToast: (msg: string) => finishLocal(() => onShowToast(msg)),
         onCleanup: () => { cleaned = true; if (handle && s.localCapture === handle) s.localCapture = null; },
       };
-      handle = phase3.voiceConfig.sttMode === "local_onnx"
+      handle = usesOnnxOrWavSingle
         ? startSingleOnnxVoiceCapture({ ...shared, transcribeAudio: (b64, mime) => phase3.transcribeAudio(b64, mime) })
         : startSingleLocalVoiceCapture({
           ...shared, client: localClientRef.current, segmentId: capturedSegment,
-          locale: phase3.voiceConfig.localLocale === "en-US" ? "en-US" : "zh-CN",
+          locale: phase3.voiceConfig?.localLocale === "en-US" ? "en-US" : "zh-CN",
           onPartial: text => { if (!s.unmounted && s.gen === gen) setPartialText(text); },
         });
       if (!cleaned) s.localCapture = handle;
@@ -445,18 +447,12 @@ export function useVoiceControlController({
     ? "当前预览需手动点击「立即发送」，下一轮恢复自动发送"
     : gate.reason;
 
-  // Monotonic 2000ms countdown timer for auto-send preview.
   useEffect(() => {
     if (!preview || autoSendPaused || typeof window === "undefined") return;
     const deadline = nowMono() + VOICE_VAD_CONFIG.countdownMs;
     setCountdownRemainingMs(VOICE_VAD_CONFIG.countdownMs);
     const id = window.setInterval(() => {
-      if (isDocumentInactive()) {
-        window.clearInterval(id);
-        setPageInactive(true);
-        setPreview(cur => (cur ? { ...cur, autoDisarmed: true } : cur));
-        return;
-      }
+      if (isDocumentInactive()) { window.clearInterval(id); setPageInactive(true); setPreview(cur => (cur ? { ...cur, autoDisarmed: true } : cur)); return; }
       const rem = Math.max(0, deadline - nowMono());
       setCountdownRemainingMs(rem);
       if (rem <= 0) { window.clearInterval(id); commitVoiceSend(preview); }
@@ -470,17 +466,11 @@ export function useVoiceControlController({
   }), [setupNeeded, micError, capturePhase, preview, submitting, boundRunId, hasPendingApproval, activeHostActions, speaking]);
 
   const handleToggleSendMode = useCallback(() => {
-    setSendMode(prev => {
-      setPreview(cur => (cur ? { ...cur, autoDisarmed: true } : cur));
-      return prev === "auto" ? "confirm" : "auto";
-    });
+    setSendMode(prev => { setPreview(cur => (cur ? { ...cur, autoDisarmed: true } : cur)); return prev === "auto" ? "confirm" : "auto"; });
   }, []);
-
   const handleEditDraft = useCallback(() => {
     if (!preview) return;
-    const spoken = preview.text;
-    invalidatePendingInput(true);
-    onAppendDraft(spoken);
+    const spoken = preview.text; invalidatePendingInput(true); onAppendDraft(spoken);
   }, [preview, invalidatePendingInput, onAppendDraft]);
 
   const continuous = useContinuousVoiceMode({
@@ -493,8 +483,7 @@ export function useVoiceControlController({
     continuous.updatePrefs({ entryMode: mode });
     if (mode === "single" && continuous.state.active) continuous.stop();
     if (mode === "continuous" && phase !== "idle") handleStop();
-    setSetupNeeded(false);
-    setMicError(null);
+    setSetupNeeded(false); setMicError(null);
   }, [continuous, phase, handleStop]);
 
   const handleMainButtonClick = useCallback(() => {
@@ -503,30 +492,31 @@ export function useVoiceControlController({
     if (continuous.state.phase === "error") { continuous.dismissError(); return; }
     if (phase === "idle" && continuous.prefs.entryMode === "continuous") {
       if (!ensureReadyForCapture()) return;
-      setSetupNeeded(false); setMicError(null); void continuous.start();
-      return;
+      setSetupNeeded(false); setMicError(null); void continuous.start(); return;
     }
     if (r.current.localCapture !== null) { handleStop(); return; }
     if (phase === "idle") { void startCapture({ stopSubRound: false }); return; }
     if (phase === "setup_needed") {
       setSetupNeeded(false);
-      if (readiness.state === "ready") {
-        if (continuous.prefs.entryMode === "continuous") void continuous.start();
-        else void startCapture({ stopSubRound: false });
-      }
+      if (readiness.state === "ready") { if (continuous.prefs.entryMode === "continuous") void continuous.start(); else void startCapture({ stopSubRound: false }); }
       return;
     }
     if (phase === "mic_error") { setMicError(null); return; }
     handleStop();
   }, [continuous, phase, readiness.state, ensureReadyForCapture, startCapture, handleStop]);
 
+  useEffect(() => subscribeVoiceModeTrigger(action => {
+    if (action === "toggle" && continuous.state.active) { continuous.stop(); return; }
+    if (continuous.state.active) return;
+    if (continuous.state.phase === "error") continuous.dismissError();
+    if (phase !== "idle") handleStop();
+    if (!ensureReadyForCapture()) return;
+    setSetupNeeded(false); setMicError(null); void continuous.start();
+  }), [continuous, phase, handleStop, ensureReadyForCapture]);
+
   const handleToggleAutoSpeak = useCallback(() => {
-    const next = !autoSpeak;
-    updateVoicePrefs({ autoSpeak: next });
-    if (!next) {
-      if (continuous.state.phase === "speaking") continuous.interruptSpeaking();
-      else stopAudioSafely(true);
-    }
+    const next = !autoSpeak; updateVoicePrefs({ autoSpeak: next });
+    if (!next) { if (continuous.state.phase === "speaking") continuous.interruptSpeaking(); else stopAudioSafely(true); }
   }, [autoSpeak, updateVoicePrefs, continuous, stopAudioSafely]);
 
   const barProps: VoiceControlBarProps = {

@@ -51,6 +51,8 @@ export type PiCommandServices = Readonly<{
   proactiveEngine?: Pick<ProactiveEngine, "nudge">;
   voice: VoiceService;
   localAsr?: import("./local-asr.ts").LocalAsrService;
+  localTts?: import("./local-tts.ts").LocalTtsService;
+  localKws?: import("./local-kws.ts").LocalKwsService;
   voiceMode?: ReturnType<typeof import("./voice-mode.ts").createVoiceMode>;
   extChannels: ExtChannelsService;
   vault: AssistantVaultService;
@@ -116,6 +118,8 @@ const fields: Readonly<Record<BusinessCommand["kind"], string>> = {
   "voice.mode.submit": "modeId generation utteranceId text", "voice.mode.stop": "modeId generation why", "voice.mode.status": "modeId generation",
   "voice.config.get": "", "voice.config.set": "patch",
   "voice.asr.status": "", "voice.asr.install": "model proxyId? mirror?", "voice.asr.cancel": "", "voice.asr.uninstall": "model?",
+  "voice.tts.status": "", "voice.tts.install": "model proxyId? mirror?", "voice.tts.cancel": "", "voice.tts.uninstall": "model?",
+  "voice.kws.status": "", "voice.kws.install": "proxyId? mirror?", "voice.kws.cancel": "", "voice.kws.uninstall": "",
   "voice.speak": "text", "voice.stop": "", "voice.transcribe": "audioBase64 mediaType",
   "ext.channels.list": "", "ext.channels.put": "channel",
   "ext.channels.remove": "id", "ext.channels.test": "id", "ext.channels.send": "id text",
@@ -417,6 +421,22 @@ export function companyCommands(store: CompanyStore, runtime: Runtime, host: Com
           { id: "sensevoice-small", name: "SenseVoice Small", description: "本地识别不可用", sizeMb: 0, installed: false },
           { id: "paraformer-zh", name: "Paraformer 中文", description: "本地识别不可用", sizeMb: 0, installed: false },
         ] };
+      }
+      case "voice.tts.status": case "voice.tts.install": case "voice.tts.cancel": case "voice.tts.uninstall": {
+        if ("model" in c && c.model !== "melo-zh-en" && c.model !== "kokoro-zh-v1_1")
+          throw new CompanyError("bad_request", "无效的离线语音合成模型");
+        if (!pi.localTts) throw new CompanyError("unavailable", "离线语音合成暂不可用");
+        if (c.kind === "voice.tts.install") return pi.localTts.install(c.model, { proxyId: c.proxyId ?? null, mirror: c.mirror ?? null });
+        if (c.kind === "voice.tts.cancel") return pi.localTts.cancel();
+        if (c.kind === "voice.tts.uninstall") return pi.localTts.uninstall(c.model);
+        return pi.localTts.status();
+      }
+      case "voice.kws.status": case "voice.kws.install": case "voice.kws.cancel": case "voice.kws.uninstall": {
+        if (!pi.localKws) throw new CompanyError("unavailable", "离线唤醒暂不可用");
+        if (c.kind === "voice.kws.install") return pi.localKws.install({ proxyId: c.proxyId ?? null, mirror: c.mirror ?? null });
+        if (c.kind === "voice.kws.cancel") return pi.localKws.cancel();
+        if (c.kind === "voice.kws.uninstall") return pi.localKws.uninstall();
+        return pi.localKws.status();
       }
       case "voice.config.get": return pi.voice.getConfig(signal);
       case "voice.config.set": return pi.voice.setConfig(c.patch, signal);

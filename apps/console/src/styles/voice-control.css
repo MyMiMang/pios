@@ -423,6 +423,75 @@
   margin-top: 2px;
 }
 
+.voice-tts-option-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 4px;
+}
+
+.voice-preset-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.voice-cloud-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.voice-cloud-section + .voice-cloud-section {
+  padding-top: 12px;
+  border-top: 1px solid var(--border-hairline);
+}
+
+.voice-preset-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.voice-preset-btn {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--border-default);
+  background-color: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: var(--text-meta);
+  font-weight: 500;
+  white-space: nowrap;
+  transition:
+    background-color var(--dur-fast) var(--ease-snappy),
+    border-color var(--dur-fast) var(--ease-snappy),
+    color var(--dur-fast) var(--ease-snappy),
+    transform var(--dur-instant) var(--ease-snappy);
+}
+
+.voice-preset-btn:hover:not(:disabled) {
+  background-color: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.voice-preset-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.voice-preset-btn.is-active,
+.voice-preset-btn[aria-pressed="true"] {
+  border-color: var(--accent-border);
+  background-color: var(--accent-soft);
+  color: var(--text-primary);
+}
+
 @media (max-width: 480px) {
   .voice-asr-proxy {
     width: 100%;
@@ -451,5 +520,5 @@
 @media (prefers-reduced-motion: reduce) {
   .vc-bar, .vc-help-tip { animation: pios-motion-fade var(--dur-reduced) linear both; }
   .vc-dot.is-listening, .vc-dot.is-thinking, .vc-dot.is-transcribing, .vc-dot.is-acting, .vc-dot.is-speaking { animation: none; }
-  .vc-progress-fill, .vc-link-btn, .vc-chip-toggle, .vc-mute-btn, .vc-stop-btn, .vc-trigger-caret, .vc-icon-btn { transition-duration: var(--dur-reduced); }
+  .vc-progress-fill, .vc-link-btn, .vc-chip-toggle, .vc-mute-btn, .vc-stop-btn, .vc-trigger-caret, .vc-icon-btn, .voice-preset-btn { transition-duration: var(--dur-reduced); }
 }
