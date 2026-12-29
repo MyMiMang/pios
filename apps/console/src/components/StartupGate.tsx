@@ -1,12 +1,20 @@
 import { PRODUCT_MANIFEST as product } from "@pios/contracts";
+import type { RemoteWebInfo } from "../api/remote-web-client.ts";
 import { BrandIcon } from "./Icons.tsx";
+import { RemotePairingGate } from "./RemotePairingGate.tsx";
 
 interface StartupGateProps {
-  readonly state: "checking" | "external" | "blocked";
+  readonly state: "checking" | "external" | "blocked" | "remote_pair";
+  readonly remoteInfo?: RemoteWebInfo | undefined;
+  readonly reason?: string | undefined;
   readonly onRetry: () => void;
 }
 
-export function StartupGate({ state, onRetry }: StartupGateProps) {
+export function StartupGate({ state, remoteInfo, reason, onRetry }: StartupGateProps) {
+  if (state === "remote_pair" && remoteInfo) {
+    return <RemotePairingGate info={remoteInfo} reason={reason} onPaired={onRetry} />;
+  }
+  const safeState = state === "remote_pair" ? "checking" : state;
   const titles = {
     checking: "正在核验本机服务",
     external: "请从桌面应用打开",
@@ -19,7 +27,7 @@ export function StartupGate({ state, onRetry }: StartupGateProps) {
   };
 
   return (
-    <section className="gate-shell" data-state={state}>
+    <section className="gate-shell" data-state={safeState}>
       <header className="brand" style={{ padding: 0 }}>
         <span className="brand-mark"><BrandIcon /></span>
         <strong className="brand-name">{product.productName}</strong>
@@ -27,15 +35,15 @@ export function StartupGate({ state, onRetry }: StartupGateProps) {
       </header>
       <div className="gate-card" role="status" aria-live="polite">
         <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12.5, color: "var(--text-secondary)" }}>
-          <span className={state === "blocked" ? "dot warn" : "dot accent"} />
+          <span className={safeState === "blocked" ? "dot warn" : "dot accent"} />
           <span>安全启动检查</span>
         </div>
-        <h1>{titles[state]}</h1>
-        <p>{hints[state]}</p>
-        {state !== "external" && (
+        <h1>{titles[safeState]}</h1>
+        <p>{hints[safeState]}</p>
+        {safeState !== "external" && (
           <div>
-            <button type="button" className="btn btn-primary" onClick={onRetry} disabled={state === "checking"}>
-              {state === "checking" ? "核验中…" : "重试连接"}
+            <button type="button" className="btn btn-primary" onClick={onRetry} disabled={safeState === "checking"}>
+              {safeState === "checking" ? "核验中…" : "重试连接"}
             </button>
           </div>
         )}

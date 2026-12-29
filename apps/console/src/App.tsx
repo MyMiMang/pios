@@ -3,8 +3,8 @@ import type { ArtifactId, MissionId, ModelPick, RoleId } from "@pios/contracts";
 import { formatFullModelDisplay } from "./api/catalog.ts";
 import { resolveMissionArtifactId } from "./api/mission-artifacts.ts";
 import { makeArtifactStageTab, makeCustomStageTab, makeGalleryStageTab, makeImportStageTab, makeVideoStageTab, type StageMediaOpenRequest } from "./api/stage-tabs.ts";
-import { countOwnerEscalatedIncidents } from "./api/supervision-types.ts";
 import { scrollToSettingsAnchor } from "./api/voice-control.ts";
+import { collectActiveRoleOptions, deriveWorkbenchMetrics } from "./api/workbench-metrics.ts";
 import { collectDepartmentRoleIds, findDefaultActiveDepartmentRole, findRoleInDepartments, MAIN_CHAT_TAB } from "./api/workbench-tab-state.ts";
 import { ChannelDirectory } from "./components/ChannelDirectory.ts";
 import { ChatMediaProvider } from "./components/ChatMediaContext.tsx";
@@ -21,7 +21,6 @@ const DesktopContextMenu = lazy(() => import("./components/DesktopContextMenu.ts
 const OrcaInspector = lazy(() => import("./components/OrcaInspector.tsx").then(m => ({ default: m.OrcaInspector })));
 const OrcaSidebar = lazy(() => import("./components/OrcaSidebar.tsx").then(m => ({ default: m.OrcaSidebar })));
 const OrcaTopBar = lazy(() => import("./components/OrcaTopBar.tsx").then(m => ({ default: m.OrcaTopBar })));
-const RemotePairingGate = lazy(() => import("./components/RemotePairingGate.tsx").then(m => ({ default: m.RemotePairingGate })));
 const StartupGate = lazy(() => import("./components/StartupGate.tsx").then(m => ({ default: m.StartupGate })));
 const SettingsWorkbench = lazy(() => import("./components/SettingsWorkbench.tsx").then(m => ({ default: m.SettingsWorkbench })));
 const DepartmentManageDialogs = lazy(() => import("./components/DepartmentManageDialogs.tsx").then(m => ({ default: m.DepartmentManageDialogs })));
@@ -44,17 +43,7 @@ export function App() {
   const importedFiles = app.data?.importedFiles ?? [];
   const isDemoMode = app.gate.state === "ready" && app.gate.transport.mode === "demo";
 
-  const roleOptions = useMemo(
-    () => departments
-      .filter(d => d.lifecycle !== "archived")
-      .flatMap(d => [d.head, ...d.specialists])
-      .filter(r => r.status === "active")
-      .map(r => {
-        const dept = departments.find(d => d.id === r.departmentId);
-        return { id: r.id, label: dept ? `${dept.name} · ${r.profile.title}` : r.profile.title };
-      }),
-    [departments],
-  );
+  const roleOptions = useMemo(() => collectActiveRoleOptions(departments), [departments]);
 
   useEffect(() => {
     if (!app.data) return;
@@ -157,23 +146,17 @@ export function App() {
     </div>
   ) : null;
 
-  if (app.gate.state === "remote_pair") {
-    return (
-      <>
-        <Suspense fallback={<section className="gate-shell" data-state="checking" aria-busy="true" />}>
-          <RemotePairingGate info={app.gate.remoteInfo} reason={app.gate.reason} onPaired={() => void app.verifyHost()} />
-        </Suspense>
-        {toastNode}
-      </>
-    );
-  }
-
   if (app.gate.state !== "ready" || !app.data) {
     const gateState = app.gate.state === "ready" ? "checking" : app.gate.state;
     return (
       <>
-        <Suspense fallback={<section className="gate-shell" data-state={gateState} aria-busy="true" />}>
-          <StartupGate state={gateState} onRetry={() => void app.verifyHost()} />
+        <Suspense fallback={<section className="gate-shell" data-state={gateState === "remote_pair" ? "checking" : gateState} aria-busy="true" />}>
+          <StartupGate
+            state={gateState}
+            remoteInfo={app.gate.state === "remote_pair" ? app.gate.remoteInfo : undefined}
+            reason={app.gate.state === "remote_pair" ? app.gate.reason : undefined}
+            onRetry={() => void app.verifyHost()}
+          />
         </Suspense>
         {toastNode}
       </>
@@ -183,11 +166,6 @@ export function App() {
   const data = app.data;
   const isDemo = app.gate.transport.mode === "demo";
   const remoteSession = app.gate.remoteSession ?? null;
-  const cancelledTasks = new Set(data.snapshot.tasks.filter(t => t.state === "cancelled").map(t => t.id));
-  const openMissions = new Set(data.snapshot.missions.map(m => m.id));
-  const workProgress = app.coordination.workProgress.filter(item => item.kind === "async"
-    || (openMissions.has(item.task.missionId) && !cancelledTasks.has(item.task.taskId)));
-
   if (!data.initialized && data.runtimeView) {
     return (
       <>
@@ -203,18 +181,11 @@ export function App() {
     );
   }
 
-  const pendingApprovals = data.approvals.filter(a => a.state === "pending").length;
-  const pendingChatApprovals = app.piSession.chatApprovals.filter(a => a.state === "pending").length;
-  const awaitingTakeoverCount = Object.values(data.scenes).filter(s => s?.awaitingTakeover).length;
-  const ownerEscalatedCount = countOwnerEscalatedIncidents(data.missionTrees);
-  const totalPending = pendingApprovals + pendingChatApprovals + awaitingTakeoverCount
-    + ownerEscalatedCount + data.unresolvedEffects.length;
-  const pendingLearnCount = (isDemo
-    ? data.learnings.filter(l => l.status === "pending").length
-    : (data.evolution?.proposals.filter(p => p.status === "proposed" || p.status === "verified").length ?? 0)
-  ) + app.coordination.pendingDesignCount;
+  const { workProgress, awaitingTakeoverCount, totalPending, pendingLearnCount, globalMemoryCount } = deriveWorkbenchMetrics({
+    data, isDemo, rawWorkProgress: app.coordination.workProgress,
+    chatApprovals: app.piSession.chatApprovals, pendingDesignCount: app.coordination.pendingDesignCount,
+  });
   const fullAccessEnabled = Boolean(!app.permissions.unconfirmed && app.permissions.full?.enabled);
-  const globalMemoryCount = isDemo ? data.rules.length : (data.ruleBook?.rules.length ?? 0);
 
   const activeTab = ws.activeTab;
   const effectiveFrontRoute = app.coordination.chatRoutes?.front ?? data.snapshot.executive.profile.modelRoute;
