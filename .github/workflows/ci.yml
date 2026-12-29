@@ -32,7 +32,6 @@ jobs:
     timeout-minutes: 60
     env:
       RUSTUP_TOOLCHAIN: stable
-      npm_config_cache: ${{ runner.temp }}/npm-cache
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
@@ -41,6 +40,9 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
+      - name: Configure npm cache
+        shell: bash
+        run: node -e 'const fs=require("node:fs"),p=require("node:path");fs.appendFileSync(process.env.GITHUB_ENV,"npm_config_cache="+p.join(process.env.RUNNER_TEMP,"npm-cache")+"\n")'
       - run: rustup toolchain install stable --profile minimal --component clippy --no-self-update
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run stage:desktop
@@ -59,7 +61,6 @@ jobs:
       RUSTUP_TOOLCHAIN: stable
       PIOS_OFFLINE: '1'
       RUST_TEST_THREADS: '1'
-      npm_config_cache: ${{ runner.temp }}/npm-cache
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
@@ -68,6 +69,9 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
+      - name: Configure npm cache
+        shell: bash
+        run: node -e 'const fs=require("node:fs"),p=require("node:path");fs.appendFileSync(process.env.GITHUB_ENV,"npm_config_cache="+p.join(process.env.RUNNER_TEMP,"npm-cache")+"\n")'
       - run: rustup toolchain install stable --profile minimal --component clippy --no-self-update
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run stage:desktop
