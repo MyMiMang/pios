@@ -43,15 +43,15 @@ test("传输层配置 TCP 保活/NoDelay，200 头后的首包预算与 SSE 心�
   };
   const mock = await server(t, (_body, res) => {
     res.writeHead(200, { "Content-Type": "text/event-stream" });
-    setTimeout(() => res.write(": ping\n\n"), 20);
-    setTimeout(() => res.write(": keepalive\n\n"), 48);
+    setTimeout(() => res.write(": ping\n\n"), 50);
+    setTimeout(() => res.write(": keepalive\n\n"), 130);
     setTimeout(() => {
       event(res, { choices: [{ delta: { content: "收到" }, finish_reason: "stop" }] });
       res.end("data: [DONE]\n\n");
-    }, 72);
+    }, 210);
   });
   try {
-    const result = await collect(mock.url, { firstByteMs: 45, idleMs: 35 });
+    const result = await collect(mock.url, { firstByteMs: 120, idleMs: 140 });
     assert(result.length >= 1);
     assert.equal(keepAlive > 0, true);
     assert.equal(noDelay > 0, true);

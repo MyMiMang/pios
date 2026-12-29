@@ -11,6 +11,7 @@ import { createDefaultDemoProjection } from "../apps/console/src/api/demo-data.t
 import { createDemoLocalAsrHandlers } from "../apps/console/src/api/demo-local-asr.ts";
 import { createDemoPhase3 } from "../apps/console/src/api/demo-phase3.ts";
 import { ConsoleApiError } from "../apps/console/src/api/ipc-errors.ts";
+import type { ConsolePlatform } from "../apps/console/src/api/platform.ts";
 import {
   formatVoiceTranscribeError, resolveVoiceReadiness,
 } from "../apps/console/src/api/voice-control.ts";
@@ -32,6 +33,7 @@ interface VoiceV2UiHarness {
     cfg: VoiceConfigView,
     asrStatus: LocalAsrStatusView | null,
     proxies?: readonly ProxyProfile[],
+    platform?: ConsolePlatform,
   ) => string;
   readonly renderContinuousBar: (state: ContinuousVoiceState, sendPolicy?: "direct" | "preview_2s" | "manual") => string;
   readonly renderSingleBar: (opts: {
@@ -65,8 +67,8 @@ const makePhase3 = (cfg, asrStatus) => ({
 });
 
 export const formatAsrError = formatLocalAsrError;
-export const renderSettings = (cfg, asrStatus, proxies = []) =>
-  renderToStaticMarkup(createElement(VoiceSettingsCard, { phase3: makePhase3(cfg, asrStatus), proxies }));
+export const renderSettings = (cfg, asrStatus, proxies = [], platform = "macos") =>
+  renderToStaticMarkup(createElement(VoiceSettingsCard, { phase3: makePhase3(cfg, asrStatus), proxies, platform }));
 export const renderContinuousBar = (state, sendPolicy = "direct") =>
   renderToStaticMarkup(createElement(ContinuousVoiceControlBar, {
     state, sendPolicy, ttsAvailable: true, autoSpeak: true,
@@ -486,6 +488,10 @@ test("6. VoiceSettingsCard + VoiceLocalAsrSection + 通话条 SSR 渲染、零 <
     /支付、发信、删除、终端等高危操作仍需你手动确认/,
   ]) assert.match(notInstalledHtml, pat);
   assert.doesNotMatch(notInstalledHtml, /<select[\s>]|dangerouslySetInnerHTML|回车等高危操作/i);
+
+  const winHtml = ui.renderSettings(makeVoiceConfig(), makeAsrStatus(), proxies, "windows");
+  assert.match(winHtml, /Windows 系统语音/);
+  assert.doesNotMatch(winHtml, /macOS 系统语音|data-voice-stt-mode="local_streaming"/);
 
   const installingStatus = makeAsrStatus({
     state: "installing", installingModel: "sensevoice-small",

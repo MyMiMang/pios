@@ -1,8 +1,8 @@
 import { randomBytes } from "node:crypto";
-import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, readdirSync, writeFileSync, type Stats } from "node:fs";
+import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, writeFileSync, type Stats } from "node:fs";
 import { dirname, isAbsolute, join, posix, relative, resolve, win32 } from "node:path";
 import { homedir } from "node:os";
-import { checkOwner } from "./ownership.ts";
+import { checkOwner, verifyWindowsPath } from "./ownership.ts";
 import { isHex32, PRODUCT_MANIFEST as product } from "../../contracts/src/index.ts";
 import { assertCleanSyntax, assertNamesAllowed, below, entry, verifyChain } from "./hard-guard/index.ts";
 
@@ -20,8 +20,19 @@ export function resolveDataRoot(options: Location = {}): string {
   const absolute = (raw: string | undefined) => {
     if (!raw || !paths.isAbsolute(raw) || (windows && !/^[a-z]:[\\/]/i.test(raw)))
       throw new Error("Missing absolute data base");
-    assertCleanSyntax(raw, windows);
-    return paths.normalize(raw);
+    let canonical = raw;
+    if (windows && platform === process.platform && /~\d+(?:\.|[\\/]|$)/.test(raw)) {
+      // Only existing local 8.3 directories can be expanded. Reject unsafe syntax before any I/O.
+      assertCleanSyntax(raw.replace(/~(?=\d+(?:\.|[\\/]|$))/g, "_"), true);
+      assertNamesAllowed(raw, true);
+      const local = win32.normalize(raw);
+      verifyWindowsPath(local, "chain");
+      canonical = realpathSync.native(local);
+      assertNamesAllowed(canonical, true);
+      verifyChain(canonical);
+    }
+    assertCleanSyntax(canonical, windows);
+    return paths.normalize(canonical);
   };
   if (options.testBase !== undefined) {
     if (platform !== process.platform) throw new Error("Non-native fixture");
