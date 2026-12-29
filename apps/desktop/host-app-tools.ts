@@ -82,11 +82,14 @@ export type HostAppCommand = (file: string, args: string[], signal: AbortSignal,
 const hostCommand: HostAppCommand = (file, args, signal, stdin) => new Promise((resolve, reject) => {
   if (signal.aborted) { reject(signal.reason); return; }
   let result: { error: Error | null; output: string } | undefined;
-  const child = execFile(file, args, { encoding: "utf8", shell: false, windowsHide: true, timeout: 5000, killSignal: "SIGKILL", maxBuffer: 32_768 },
+  const windows = process.platform === "win32";
+  const env = windows ? { ...process.env, ...(stdin !== undefined ? { PIOS_HOST_INPUT: stdin } : {}) } : process.env;
+  const child = execFile(file, args, { env, encoding: "utf8", shell: false, windowsHide: true, timeout: 5000, killSignal: "SIGKILL", maxBuffer: 32_768 },
     (error, output) => { result = { error, output }; });
   const stop = () => { child.kill("SIGKILL"); };
   signal.addEventListener("abort", stop, { once: true });
-  if (stdin !== undefined) {
+  if (windows) child.stdin?.end();
+  else if (stdin !== undefined) {
     child.stdin?.on("error", stop);
     child.stdin?.end(stdin, "utf8");
   }
@@ -100,7 +103,7 @@ const hostCommand: HostAppCommand = (file, args, signal, stdin) => new Promise((
 
 // Match running processes by exact name, never by a user-supplied wildcard or command line.
 const WINDOWS_OPEN = String.raw`
-$name = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd()))
+$name = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:PIOS_HOST_INPUT))
 $base = $name -replace '\.exe$', ''
 $running = Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.ProcessName -eq $base } | Select-Object -First 1
 if ($running) {
@@ -148,7 +151,8 @@ function windowsCommand(command: HostAppCommand, script: string, signal: AbortSi
   if (command === hostCommand && process.platform !== "win32") throw new Error("Windows desktop required");
   const root = windowsSystemRoot(process.env.SystemRoot ?? (process.platform === "win32" ? undefined : "C:\\Windows"));
   const file = win32.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-  return command(file, ["-NoLogo", "-NoProfile", "-NonInteractive", "-STA", "-WindowStyle", "Hidden", "-Command", WINDOWS_INIT + script],
+  return command(file, ["-NoLogo", "-NoProfile", "-NonInteractive", "-InputFormat", "None", "-STA", "-WindowStyle", "Hidden",
+    "-EncodedCommand", Buffer.from(WINDOWS_INIT + script, "utf16le").toString("base64")],
     signal, Buffer.from(name, "utf8").toString("base64"));
 }
 

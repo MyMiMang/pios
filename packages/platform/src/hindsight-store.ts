@@ -42,14 +42,15 @@ export function hindsightStore(writer: Writer) {
     const label = PRODUCT_MANIFEST.productId + ".hindsight." + instance;
     valid(/^[a-zA-Z0-9.-]+$/.test(label));
     // The keychain may prompt or be locked. Never block IPC bootstrap or hold the SQL writer in a transaction.
-    const run = (program: string, args: string[], input = "") => new Promise<string>((resolve, reject) => {
+    const run = (program: string, args: string[], input = "", env?: NodeJS.ProcessEnv) => new Promise<string>((resolve, reject) => {
       const child = execFile(program, args, { encoding: "utf8", windowsHide: true, timeout: 8000, signal,
-        maxBuffer: 8192, killSignal: "SIGKILL", shell: false }, (err, out) => {
+        env, maxBuffer: 8192, killSignal: "SIGKILL", shell: false }, (err, out) => {
         if (err) reject(Error("unavailable"));
         else resolve(out.trim());
       });
       child.stdin?.on("error", () => reject(Error("unavailable")));
-      child.stdin?.end(input);
+      if (env) child.stdin?.end();
+      else child.stdin?.end(input);
     });
     const value = randomBytes(32).toString("hex");
     const localWrap = (file: string) => {
@@ -75,10 +76,14 @@ export function hindsightStore(writer: Writer) {
       if (!/^[a-f0-9]{64}$/.test(key)) key = localWrap(".wrap");
     } else if (process.platform === "win32") {
       const ps = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
-      const apply = (protect: boolean, data: string) => run(ps, ["-NoProfile", "-NonInteractive", "-Command",
-        "Add-Type -AssemblyName System.Security; $b=[Convert]::FromBase64String([Console]::ReadToEnd());" +
-        "[Convert]::ToBase64String([Security.Cryptography.ProtectedData]::" + (protect ? "Protect" : "Unprotect") +
-        "($b,$null,[Security.Cryptography.DataProtectionScope]::CurrentUser))"], data);
+      const apply = (protect: boolean, data: string) => {
+        const script = "$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Security;" +
+          "$b=[Convert]::FromBase64String($env:PIOS_DPAPI_PAYLOAD);" +
+          "[Convert]::ToBase64String([Security.Cryptography.ProtectedData]::" + (protect ? "Protect" : "Unprotect") +
+          "($b,$null,[Security.Cryptography.DataProtectionScope]::CurrentUser))";
+        return run(ps, ["-NoLogo", "-NoProfile", "-NonInteractive", "-InputFormat", "None", "-EncodedCommand",
+          Buffer.from(script, "utf16le").toString("base64")], "", { ...process.env, PIOS_DPAPI_PAYLOAD: data });
+      };
       if (create && !load("wrap.json")) save("wrap.json", { box: await apply(true, Buffer.from(value, "hex").toString("base64")) });
       const data = load("wrap.json");
       valid(data && typeof data === "object" && "box" in data && typeof data.box === "string");

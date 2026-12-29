@@ -6,9 +6,9 @@ import { win32 } from "node:path";
 // console, user command or interpolated pathname. Unavailable inspection fails closed.
 const aclQuery = String.raw`
 $ErrorActionPreference = "Stop"
-$inputPath = [Console]::In.ReadLine()
+$inputPath = $env:PIOS_ACL_PATH_B64
 $path = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($inputPath))
-$mode = [Console]::In.ReadLine()
+$mode = $env:PIOS_ACL_MODE
 if ($mode -eq "chain") {
   $current = [IO.Path]::GetPathRoot($path)
   foreach ($part in $path.Substring($current.Length).Split('\')) {
@@ -52,10 +52,13 @@ export function verifyWindowsPath(path: string, mode: "chain" | "1" | "0") {
   const root = process.env.SystemRoot;
   if (!root || !/^[a-z]:\\[^.]+$/i.test(root)) throw new Error("Missing system root");
   const executable = win32.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-  const result = execFileSync(executable, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", aclQuery], {
-    encoding: "utf8", input: Buffer.from(path, "utf8").toString("base64") + "\n" + mode + "\n",
-    env: { SystemRoot: root, WINDIR: root }, windowsHide: true, timeout: 10_000, maxBuffer: 1024,
-    stdio: ["pipe", "pipe", "pipe"],
+  const { SystemDrive, TEMP, TMP } = process.env;
+  const result = execFileSync(executable, ["-NoLogo", "-NoProfile", "-NonInteractive", "-InputFormat", "None",
+    "-EncodedCommand", Buffer.from(aclQuery, "utf16le").toString("base64")], {
+    encoding: "utf8", windowsHide: true, timeout: 10_000, maxBuffer: 1024,
+    env: { SystemRoot: root, WINDIR: root, SystemDrive, TEMP, TMP,
+      PIOS_ACL_PATH_B64: Buffer.from(path, "utf8").toString("base64"), PIOS_ACL_MODE: mode },
+    stdio: ["ignore", "pipe", "pipe"],
   });
   if (result !== "valid") throw new Error("Unverified owner or ACL");
 }

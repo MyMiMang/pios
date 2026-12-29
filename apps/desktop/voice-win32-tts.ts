@@ -27,7 +27,7 @@ export function sayTimeoutMs(textLength: number): number {
 
 const SAPI_SCRIPT = `
 $ErrorActionPreference = 'Stop'
-$bytes = [Convert]::FromBase64String([Console]::In.ReadToEnd())
+$bytes = [Convert]::FromBase64String($env:PIOS_SAPI_PAYLOAD)
 $payload = [Text.Encoding]::UTF8.GetString($bytes) | ConvertFrom-Json
 Add-Type -AssemblyName System.Speech
 $synth = New-Object System.Speech.Synthesis.SpeechSynthesizer
@@ -56,11 +56,11 @@ export function spawnWinSapi(text: string, voice: string): SayProcess {
   try { root = windowsSystemRoot(); } catch { throw new RuntimeError("voice_failed", "unavailable"); }
   const executable = win32.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
   const payload = Buffer.from(JSON.stringify({ text, voice }), "utf8").toString("base64");
-  const proc = spawn(executable, ["-NoLogo", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", SAPI_SCRIPT], {
-    shell: false, windowsHide: true, stdio: ["pipe", "ignore", "ignore"], env: { SystemRoot: root, WINDIR: root },
+  const { SystemDrive, TEMP, TMP } = process.env;
+  const proc = spawn(executable, ["-NoLogo", "-NoProfile", "-NonInteractive", "-InputFormat", "None",
+    "-WindowStyle", "Hidden", "-EncodedCommand", Buffer.from(SAPI_SCRIPT, "utf16le").toString("base64")], {
+    shell: false, windowsHide: true, stdio: ["ignore", "ignore", "ignore"],
+    env: { SystemRoot: root, WINDIR: root, SystemDrive, TEMP, TMP, PIOS_SAPI_PAYLOAD: payload },
   });
-  // A stop or an early PowerShell failure can close the pipe before the write completes.
-  proc.stdin.once("error", () => { if (proc.exitCode === null && !proc.killed) proc.kill(); });
-  proc.stdin.end(payload);
   return sayProcess(proc);
 }
