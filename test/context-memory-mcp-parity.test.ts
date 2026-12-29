@@ -110,7 +110,7 @@ test("memory recall is bounded and best effort, changes only the user payload, a
   assert.match(enriched.prompt, /相关记忆/);
   assert.doesNotMatch(enriched.prompt, /recall-fixture-secret/);
   assert.deepEqual(await autoRecallMemory({ search: async () => { throw Error("not ready"); } }, run, message, signal), []);
-  const keepAlive = setTimeout(() => {}, 2_000);
+  const keepAlive = setTimeout(() => {}, 4_000);
   try {
     let timed: AbortSignal | undefined;
     const started = performance.now();
@@ -119,7 +119,8 @@ test("memory recall is bounded and best effort, changes only the user payload, a
       return new Promise(() => {});
     } }, run, message, signal), []);
     assert(timed?.aborted);
-    assert(performance.now() - started < 2_000);
+    const elapsed = performance.now() - started;
+    assert(elapsed >= 2_600 && elapsed < 3_600);
     const controller = new AbortController();
     const cancelled = autoRecallMemory({ search: () => new Promise(() => {}) }, run, message, controller.signal);
     controller.abort();
@@ -223,7 +224,7 @@ test("autoRecallMemory skips remote semantic adapters, uses ready local adapters
   assert.deepEqual(autoLongLocal.map(note => note.content), [semanticRule.content, longRule.content.slice(0, 260)]);
   const autoLongRemote = await autoRecallMemory(remoteLearning, run, { ...msg, content: longMessage }, signal);
   assert.equal(remoteCalls.length, 2);
-  assert.deepEqual(autoLongRemote.map(note => note.content), [longRule.content.slice(0, 260)]);
+  assert.deepEqual(autoLongRemote.map(note => note.content), [longRule.content.slice(0, 260), semanticRule.content]);
   const autoNul = await autoRecallMemory(remoteLearning, run, { ...msg, content: "检查\0回滚脚本" }, signal);
   assert.equal(remoteCalls.length, 2);
   assert.deepEqual(autoNul.map(note => note.content), [lexicalRule.content]);

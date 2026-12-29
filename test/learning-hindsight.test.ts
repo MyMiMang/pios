@@ -90,7 +90,6 @@ async function local(t: TestContext, wheel = false, corrupt = false) {
   stamp(root, "rank.zip", zip({ name: rank + "/model.onnx" }, { name: rank + "/tokenizer.json" }));
   return { call, root, open, close: () => handle!.close(), seen, file };
 }
-
 test("五个平台双渠道固定摘要；首次宿主不拉包、不创建运行目录、不启动", async t => {
   assert.equal(pins.version, version);
   assert.deepEqual(Object.keys(pins.assets).sort(), ["darwin-arm64","darwin-x64","linux-arm64","linux-x64","win32-x64"]);
@@ -107,7 +106,6 @@ test("五个平台双渠道固定摘要；首次宿主不拉包、不创建运�
   assert.equal((await status(call)).installed, false);
   assert.deepEqual(seen, []);
 });
-
 test("GitHub 三次断线后走简单索引和 wheel；隔离 Python、自动切源、平铺模型与重排器", async t => {
   const { call, root, seen, file } = await local(t, true);
   stamp(root,"fallback");
@@ -150,7 +148,6 @@ for (const wheel of [false,true]) test((wheel ? "wheel" : "GitHub") + " 替换�
   assert.equal(seen.length, wheel ? 5 : 1);
   checkNoStage(root);
 });
-
 test("取消真实子进程，安装操作互斥，回收暂存与进程组", async t => {
   const { call, root } = await local(t);
   stamp(root, "stall");
@@ -165,7 +162,6 @@ test("取消真实子进程，安装操作互斥，回收暂存与进程组", as
   assert(!result.installed && gone(pid));
   checkNoStage(root);
 });
-
 test("本机随机回环端口、正反鉴权、无模型 503、宿主重开自启、停机后换向量模型", async t => {
   const { call, root, close, open, seen } = await local(t);
   await patch(call, { enabled: true, reranker: "off" });
@@ -199,7 +195,6 @@ test("本机随机回环端口、正反鉴权、无模型 503、宿主重开自�
   assert.equal((await stop(again)).state, "off");
   assert(trace(root).filter(r => r.serving).every(r => gone(Number(r.serving))));
 });
-
 test("无鉴权服务不能冒充本地实例，握手失败后立即停服务与桥接", async t => {
   const { call, root } = await local(t);
   stamp(root, "public");
@@ -212,7 +207,6 @@ test("无鉴权服务不能冒充本地实例，握手失败后立即停服务�
   assert(trace(root).some(row => row.stopped));
   assert(gone(Number(trace(root).find(row => row.serving)?.serving)));
 });
-
 test("受限模型桥接只用宿主租约；供应商密钥不进入 uv、配置或回执，不注册工具", async t => {
   const { call, root } = await local(t);
   const key = "FORBIDDEN_FIXTURE_VALUE";
@@ -337,7 +331,6 @@ async function seeded(t: TestContext, privateData = false) {
 }
 const synced = (call: Client, count: number) => wait(call, s =>
   s.state === "ready" && s.syncedCount === count && !s.pendingSync);
-
 test("远端未证明 1.3.0 已禁用原文轨迹时，主台说明拒绝原因且不发任何记忆或查询", async t => {
   const { call, remote } = await seeded(t);
   await patch(call, remote.patch);
@@ -422,7 +415,9 @@ test("三层库名与项目范围固定，晋升仅同步脱敏经验；远程�
   assert.deepEqual(remote.calls.slice(n).filter(c => c.method === "POST").map(c => c.path),
     [base + inner + "/memories/recall"]);
   remote.behavior.stale = true;
-  assert.deepEqual(ok(await call(query)), []);
+  const priorRecalls = remote.calls.filter(c => c.path.endsWith("/recall")).length;
+  assert.deepEqual(ok(await call({ ...query, query: "另一次无字面关联" })), []);
+  assert.equal(remote.calls.filter(c => c.path.endsWith("/recall")).length, priorRecalls + 1);
   remote.behavior.stale = false;
   ok(await call({ kind: "rule.revoke", id: first(priv).id, expectedRev: first(priv).rev,
     expectedRulesEpoch: ok(await call({ kind: "rule.list" })).rulesEpoch }));

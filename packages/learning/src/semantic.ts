@@ -55,7 +55,8 @@ export async function recall(adapter: SemanticAdapter | undefined, instanceId: s
   if (!adapter || !plan.query || !plan.layers.length || parent?.aborted) return [];
   const controller = new AbortController();
   const abort = () => controller.abort();
-  const duration = Math.min(800, Math.max(1, Math.trunc(adapter.timeoutMs ?? 800) || 800));
+  const local = adapter.isLocal?.() === true, fallback = local ? 2400 : 800;
+  const duration = Math.min(local ? 4000 : 800, Math.max(1, Math.trunc(adapter.timeoutMs ?? fallback) || fallback));
   const timer = setTimeout(abort, duration);
   const stop = new Promise<never[]>(resolve => controller.signal.addEventListener("abort", () => resolve([]), { once: true }));
   parent?.addEventListener("abort", abort, { once: true });

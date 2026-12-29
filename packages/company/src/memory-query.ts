@@ -5,7 +5,7 @@ import {
 import { currentRun } from "./access.ts";
 import { all, denyUnless, digest, find, input, now, num, one, requireThat, str, type Ledger, type Row } from "./ledger.ts";
 import { findMergeCandidate, hasPolarityConflict } from "./memory-merge.ts";
-import { company, department, message, mission, run } from "./records.ts";
+import { company, department, message, mission } from "./records.ts";
 import { key, shape } from "./validate.ts";
 
 export const normalizedDigest = (value: string) => digest(normalizeMemoryText(value));
@@ -145,17 +145,22 @@ export function ruleBook(l: Ledger): RuleBook {
   return { rulesEpoch: company(l).rulesEpoch, rules };
 }
 
-/** Task descriptions are not literal search phrases. Rank bounded, meaningful words from them. */
+const stopWords = new Set(("怎么 如何 什么 为什么 可以 能否 一下 帮我 给我 请问 现在 目前 这个 那个 这些 那些 关于 问题 有没有 " +
+  "是不是 还是 或者 以及 已经 应该 就是 其实 the and for with how what why can please this that").split(" "));
+/** Rank distinct words, but keep literal matches even for stop-word-only searches. */
 export function memoryRelevance(query: string, at = Date.now()) {
   const phrase = normalizeMemoryText(query);
   const segments = new Intl.Segmenter("zh", { granularity: "word" }).segment(query);
-  const terms = [...new Set([...segments].filter(part => part.isWordLike).map(part => normalizeMemoryText(part.segment))
-    .filter(word => word.length >= 2))].slice(0, 48);
+  const words = [...new Set([...segments].filter(part => part.isWordLike).map(part => normalizeMemoryText(part.segment))
+    .filter(word => word.length >= 2))];
+  const meaningful = words.filter(word => !stopWords.has(word));
+  const terms = (meaningful.length ? meaningful : words).slice(0, 48);
   return (entry: { title: string; content: string; updatedAt?: number }): number => {
     if (!query.trim()) return 1;
     const title = normalizeMemoryText(entry.title), content = normalizeMemoryText(entry.content);
     const score = phrase && title.includes(phrase) ? 200 : phrase && content.includes(phrase) ? 150 :
       terms.reduce((value, word) => value + (title.includes(word) ? 2 : content.includes(word) ? 1 : 0), 0);
+    if (score < (terms.length >= 3 ? 2 : 1)) return 0;
     // A weak tie breaker, never enough to outrank one additional lexical match or recall an irrelevant item.
     const age = Math.max(0, at - (entry.updatedAt ?? 0));
     return score && score + 0.2 / (1 + age / (30 * 24 * 60 * 60 * 1000));
@@ -167,7 +172,7 @@ export function localSearch(l: Ledger, request: MemorySearch, hits: readonly Rec
   const query = normalizeMemoryText(plan.query);
   input(!plan.query || query.length > 0);
   const results: MemoryView[] = [];
-  const taskScore = request.runId !== undefined && run(l, request.runId).target.kind !== "chat" ? memoryRelevance(plan.query, now(l)) : null;
+  const relevance = plan.query ? memoryRelevance(plan.query, now(l)) : null;
   for (const layer of plan.layers) {
     // Only the position of a fully verified hit matters. Never rank a different layer above this one.
     const candidates = query ? hits.filter(hit => hit.layer === layer) : [];
@@ -180,14 +185,14 @@ export function localSearch(l: Ledger, request: MemorySearch, hits: readonly Rec
         hit.normalizedDigest === row.normalized_digest);
       if (rank >= 0) ranked[rank] = entry;
       else {
-        const score = taskScore ? taskScore(entry) : Number(!query || normalizeMemoryText(entry.title + " " + entry.content).includes(query));
+        const score = relevance ? relevance(entry) : 1;
         if (score && (lexical.length < remaining || score > lexical.at(-1)!.score)) {
           const index = lexical.findIndex(item => item.score < score);
           lexical.splice(index < 0 ? lexical.length : index, 0, { entry, score });
           if (lexical.length > remaining) lexical.pop();
         }
       }
-      if (!taskScore && !candidates.length && lexical.length === remaining) break;
+      if (!relevance && !candidates.length && lexical.length === remaining) break;
     }
     results.push(...ranked.filter(Boolean).concat(lexical.map(item => item.entry)).slice(0, remaining));
     if (results.length === plan.limit) break;

@@ -56,7 +56,17 @@ export function hindsightIndex(instance: string, signature: string, storage: Sto
   let queue = restore(storage.read());
   let request: BankRequest | undefined;
   const pending = () => queue.drop.length + new Set([...queue.retain, ...queue.remove, ...queue.flights].map(d => d.document)).size;
+  type Rows = readonly Readonly<Record<string, unknown>>[];
+  type Page = { controller: AbortController; ready: Promise<Rows>; expires: number; readers: number };
+  const pages = new Map<string, Page>();
+  let generation = 0;
+  function invalidate() {
+    generation++;
+    for (const page of pages.values()) page.controller.abort();
+    pages.clear();
+  }
   function commit(next: Queue) {
+    invalidate();
     storage.write(next);
     queue = next;
     changed();
@@ -83,7 +93,7 @@ export function hindsightIndex(instance: string, signature: string, storage: Sto
       drop: [...new Set([...queue.drop, ...archived])], retain: live.filter(d => !done.has(d.document)) };
     if (JSON.stringify(next) !== JSON.stringify(queue)) commit(next);
   }
-  function connect(client?: BankRequest) { request = client; }
+  function connect(client?: BankRequest) { invalidate(); request = client; }
   function current(doc: Doc) {
     if (queue.drop.includes(doc.bank) || !queue.retain.some(d => d.document === doc.document)) return;
     return entries().find(item => item.id === doc.sourceMemoryId && describe(instance, item).document === doc.document);
@@ -101,6 +111,7 @@ export function hindsightIndex(instance: string, signature: string, storage: Sto
     }
     async function send(path: string, method: Parameters<BankRequest>[1], body?: unknown, beforePost?: () => void) {
       active();
+      if (method === "DELETE") invalidate();
       const value = await call!(path, method, body, signal, beforePost);
       active();
       if (object(value) && value.success === false) throw Error("provider_rejected");
@@ -227,6 +238,65 @@ export function hindsightIndex(instance: string, signature: string, storage: Sto
   const recallBody = (query: string, limit: number) => ({ query, types: ["world", "experience", "observation"],
     prefer_observations: true, budget: "low", max_tokens: Math.min(4096, limit * 160) });
 
+  function relevant(row: unknown): row is Record<string, unknown> {
+    if (!object(row)) return false;
+    const scores = row.scores;
+    return !object(scores) || typeof scores.final !== "number" || !(scores.final < 0.15) ||
+      (typeof scores.text === "number" && scores.text >= 0.2) ||
+      (typeof scores.semantic === "number" && scores.semantic >= 0.2);
+  }
+  // Share transport, not deadlines. A cancelled reader cannot interrupt a still-live sibling.
+  async function recallRows(bank: string, query: string, limit: number, signal: AbortSignal): Promise<Rows> {
+    const call = request, key = bank + "\0" + normalizeMemoryText(query);
+    if (!call || signal.aborted || !currentBank(bank)) return [];
+    let page = pages.get(key);
+    if (!page || page.expires <= Date.now()) {
+      pages.delete(key);
+      if (pages.size >= 16) {
+        const oldest = pages.keys().next().value!;
+        pages.get(oldest)!.controller.abort();
+        pages.delete(oldest);
+      }
+      const controller = new AbortController();
+      const fresh: Page = { controller, ready: Promise.resolve([]), readers: 0, expires: Infinity };
+      pages.set(key, fresh);
+      fresh.ready = (async (): Promise<Rows> => {
+        try {
+          const result = await call(bankPath(bank) + "/memories/recall", "POST",
+            recallBody(query, Math.max(limit, 12)), controller.signal);
+          if (controller.signal.aborted || !object(result) || result.success === false || !Array.isArray(result.results)) return [];
+          const rows = (result.results as unknown[]).filter(relevant).map(row => Object.freeze({
+            type: row.type, document_id: row.document_id, text: row.type === "observation" ? row.text : undefined,
+            metadata: object(row.metadata) ? Object.freeze({ ...row.metadata }) : null,
+          }));
+          fresh.expires = Date.now() + 3000;
+          const timer = setTimeout(() => { if (pages.get(key) === fresh) pages.delete(key); }, 3000);
+          timer.unref();
+          controller.signal.addEventListener("abort", () => clearTimeout(timer), { once: true });
+          return Object.freeze(rows);
+        } catch { return []; }
+        finally { if (fresh.expires === Infinity && pages.get(key) === fresh) pages.delete(key); }
+      })();
+      page = fresh;
+    }
+    const selected = page;
+    selected.readers++;
+    const ended = Promise.withResolvers<Rows>();
+    const cancel = () => ended.resolve([]);
+    const stop = AbortSignal.any([signal, selected.controller.signal]);
+    stop.addEventListener("abort", cancel, { once: true });
+    try {
+      const rows = stop.aborted ? [] : await Promise.race([selected.ready, ended.promise]);
+      return stop.aborted ? [] : rows;
+    } finally {
+      stop.removeEventListener("abort", cancel);
+      if (--selected.readers === 0 && selected.expires === Infinity && pages.get(key) === selected) {
+        pages.delete(key);
+        selected.controller.abort();
+      }
+    }
+  }
+
   async function derived(bank: string, route: string, body: unknown, signal: AbortSignal,
     hasModel = () => true): Promise<{ value: unknown; docs: readonly Doc[] } | null> {
     const call = request, docs = queue.synced.filter(d => d.bank === bank);
@@ -258,16 +328,15 @@ export function hindsightIndex(instance: string, signature: string, storage: Sto
   }
   const adapter = {
     async recall({ namespace, query, limit, signal }) {
-      const call = request;
-      if (!call || !currentBank(namespace) || signal.aborted) return [];
+      const epoch = generation;
       try {
-        const result = await call(bankPath(namespace) + "/memories/recall", "POST", recallBody(query, limit), signal);
-        if (signal.aborted || request !== call || !currentBank(namespace) || !object(result) || !Array.isArray(result.results)) return [];
+        const rows = await recallRows(namespace, query, limit, signal);
+        if (signal.aborted || generation !== epoch || !currentBank(namespace)) return [];
         const hits: SemanticCandidate[] = [];
         const seen = new Set<string>();
         // Retained facts can repeat one document. Filter stale or foreign rows before counting distinct hits.
-        for (const row of result.results as unknown[]) {
-          if (!object(row) || row.type === "observation") continue;
+        for (const row of rows) {
+          if (row.type === "observation") continue;
           const meta = object(row.metadata) ? row.metadata : null;
           const doc = queue.synced.find(d => d.bank === namespace &&
             (typeof row.document_id === "string" ? d.document === row.document_id :
@@ -288,21 +357,23 @@ export function hindsightIndex(instance: string, signature: string, storage: Sto
       if (!(max > 0)) return [];
       const byDepartment = new Map(entries().flatMap(item => item.scope.layer === "department" ?
         [[departmentSemanticNamespace(instance, item.scope.companyId, item.scope.departmentId), item.scope.departmentId] as const] : []));
-      const pages = await Promise.all([...new Set(namespaces)].slice(0, 4).map(async bank => {
-        const result = await derived(bank, "/memories/recall", recallBody(query, Math.max(max, 12)), signal);
-        if (!result || !object(result.value) || !Array.isArray(result.value.results)) return [];
-        const layer = result.docs[0]!.layer, departmentId = byDepartment.get(bank);
+      const epoch = generation;
+      const notesByBank = await Promise.all([...new Set(namespaces)].slice(0, 4).map(async bank => {
+        if (!cleanBank(bank)) return [];
+        const rows = await recallRows(bank, query, limit, signal);
+        if (signal.aborted || epoch !== generation || !cleanBank(bank)) return [];
+        const layer = queue.synced.find(d => d.bank === bank)!.layer, departmentId = byDepartment.get(bank);
         if (layer === "department" && !departmentId) return [];
         const notes: SemanticObservation[] = [];
-        for (const row of result.value.results as unknown[]) {
-          if (!object(row) || row.type !== "observation" || typeof row.text !== "string" ||
+        for (const row of rows) {
+          if (row.type !== "observation" || typeof row.text !== "string" ||
               !row.text.trim() || row.text.length > 260) continue;
           notes.push({ layer, text: row.text.trim(), ...(departmentId ? { departmentId } : {}) });
           if (notes.length === max) break;
         }
         return notes;
       }));
-      return pages.flat().slice(0, max);
+      return signal.aborted || epoch !== generation ? [] : notesByBank.flat().slice(0, max);
     },
     async reflect({ namespaces, query, budget, maxTokens, signal }): Promise<SemanticReflection | null> {
       const pages = await Promise.all([...new Set(namespaces)].slice(0, 3).map(async bank => {

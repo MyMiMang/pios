@@ -91,7 +91,7 @@ export function createLearning(store: CompanyStore, semantic?: SemanticAdapter, 
     const group = departmentFor(request.runId, requested);
     if (!group || request.layer !== undefined) return [];
     const plan = local.plan(request), { query, limit } = plan;
-    const hits = semantic && canQuery(query, options) ? await bounded(signal, 800, [], signal =>
+    const hits = semantic && canQuery(query, options) ? await bounded(signal, semantic.isLocal?.() === true ? 2400 : 800, [], signal =>
       semantic.recall({ namespace: groupBank(plan, group), query, limit, signal })) : [];
     signal?.throwIfAborted();
     if (departmentFor(request.runId, requested) !== group) return [];
@@ -116,7 +116,7 @@ export function createLearning(store: CompanyStore, semantic?: SemanticAdapter, 
   async function recallObservations(request: RunSearch, signal?: AbortSignal, options?: SemanticOptions): Promise<readonly SemanticObservation[]> {
     const group = departmentFor(request.runId), plan = local.plan(request);
     if (!semantic?.recallObservations || !canQuery(plan.query, options)) return [];
-    const hits = await bounded(signal, 1100, [], signal => semantic.recallObservations!({
+    const hits = await bounded(signal, semantic.isLocal?.() === true ? 2400 : 1100, [], signal => semantic.recallObservations!({
       query: plan.query, namespaces: namespaces(plan, group), limit: 3, signal,
     }));
     if (signal?.aborted || departmentFor(request.runId) !== group) return [];

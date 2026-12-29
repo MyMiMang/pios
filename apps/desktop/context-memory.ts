@@ -45,7 +45,7 @@ function recallQuery(run: Run, message: InboxMessage | null, store?: Pick<Compan
 export async function recallMemoryCandidates(learning: MemorySearchService, run: Run, message: InboxMessage | null,
   signal: AbortSignal, store?: Pick<CompanyStore, "getTask" | "getMission">, limit = recallLimit): Promise<readonly RecalledEntry[]> {
   if (message?.ephemeral || signal.aborted) return [];
-  const recallSignal = AbortSignal.any([signal, AbortSignal.timeout(1200)]);
+  const recallSignal = AbortSignal.any([signal, AbortSignal.timeout(2800)]);
   let abort = () => {};
   try {
     const query = recallQuery(run, message, store).replace(/\0/g, " ").trim().slice(0, 240);
