@@ -198,11 +198,13 @@ export function cliDownloader(proxy: string | null, parent: AbortSignal): Manage
       ensure(url === first, "invalid_release", "denied");
     }
     ensure(++attempts <= 3, "retry_budget", "denied");
-    const active = AbortSignal.any([parent, AbortSignal.timeout(600_000)]);
+    const active = AbortSignal.any([parent, AbortSignal.timeout(muse ? 1_200_000 : 600_000)]);
     let next = target;
     try {
       for (;;) {
-        const reply = await resourceRequest(next, bound, { Accept: "application/octet-stream" }, null, active);
+        const reply = await resourceRequest(next, bound, {
+          Accept: "application/octet-stream", "User-Agent": `${product.productId}/${product.buildId}`,
+        }, null, active);
         try {
           if (redirects.has(reply.statusCode ?? 0)) {
             const locations = reply.headersDistinct.location;

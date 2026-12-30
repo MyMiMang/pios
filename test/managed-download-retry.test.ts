@@ -9,7 +9,7 @@ import { RuntimeError } from "@pios/runtime";
 import { startHost } from "../apps/desktop/host.ts";
 import { downloadAsset, pinnedRelease } from "../packages/platform/src/managed-install.ts";
 import { unpackZip } from "../packages/platform/src/managed-zip.ts";
-import { driverTarget } from "../packages/runtime/src/transport.ts";
+import { cliDownloader, driverTarget } from "../packages/runtime/src/transport.ts";
 import { archive, asset, entry, finished, installed } from "./runtime-cli-fixtures.ts";
 import { ok, server } from "./runtime-support.ts";
 import { fixture } from "./support.ts";
@@ -17,6 +17,22 @@ import { noStages, release, settled, signed, signal } from "./tools-driver-suppo
 
 const bytes = archive({ name: "cua-driver", content: "offline fixture" });
 const admin = { kind: "host.driver.install", mirror: "https://mirror.example/fast/" } as const;
+
+test("Muse 下载携带产品标识，避免无 User-Agent 时被重定向到不支持的浏览器页面", async t => {
+  const expected = `${PRODUCT_MANIFEST.productId}/${PRODUCT_MANIFEST.buildId}`;
+  const seen: (string | undefined)[] = [];
+  const { url } = await server(t, (_body, res, req) => {
+    const agent = req.headers["user-agent"];
+    seen.push(agent);
+    if (!agent) { res.writeHead(302, { Location: "https://www.facebook.com/unsupportedbrowser" }).end(); return; }
+    if (agent !== expected || req.headers.accept !== "application/octet-stream") { res.writeHead(403).end(); return; }
+    res.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Length": bytes.length }).end(bytes);
+  });
+  const dest = join(fixture(t).testBase, "muse"), active = signal();
+  await downloadAsset(asset(bytes, url + "/muse"), dest, cliDownloader(null, active), active, () => {});
+  assert.deepEqual(seen, [expected]);
+  assert.deepEqual(readFileSync(dest), bytes);
+});
 
 test("半包写盘后超时和断线：每次独占重建，摘要、计数清零；总上限三次", async t => {
   const dest = join(fixture(t).testBase, "asset"), release = asset(bytes, "fixture");

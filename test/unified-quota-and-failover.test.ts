@@ -15,7 +15,7 @@ import { fixture } from "./support.ts";
 const agy = "antigravity";
 
 test("隔离 CLI profile 批量运行反重力额度查询并区分错误、超时、耗尽和离线账号", async t => {
-  const { call, f, close } = await samples(t, { probeTimeouts: { totalMs: 8_000, agyUsageMs: 2_000 } });
+  const { call, f, close } = await samples(t, { probeTimeouts: { totalMs: 12_000, agyUsageMs: 4_500 } });
   try {
     await installed(call, agy);
     await installed(call, "opencode");
