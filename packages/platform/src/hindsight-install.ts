@@ -7,7 +7,7 @@ import { unpack } from "./managed-archive.ts";
 import { unpackZip } from "./managed-zip.ts";
 import { privateDirectory, removePrivateTempDir } from "./root.ts";
 import { valid, type HindsightStore } from "./hindsight-store.ts";
-import { sources, type HindsightHttp } from "./hindsight-http.ts";
+import { indices, sources, type HindsightHttp } from "./hindsight-http.ts";
 import { modelPath, privateEnv, runArgs, runUv } from "./hindsight-process.ts";
 import pins from "./hindsight-releases.json" with { type: "json" };
 
@@ -210,7 +210,7 @@ export function hindsightInstaller(store: HindsightStore, fixture?: HindsightFix
       // Never expose an unfinished snapshot at the runtime path (even if model.onnx was the first file).
       const snapshot = join(stage, "snapshot");
       privateDirectory(snapshot);
-      const measureEnv = () => measureTrees([join(project, ".venv"), join(root, "python")]);
+      const measureEnv = () => measureTrees([join(project, ".venv"), join(root, "python"), join(root, "uv-cache")]);
       const measureModels = () => measureTrees([snapshot, join(stage, ".cache"), join(root, "models", "hf")], stage);
       const envBase = measureEnv();
       const envProgress = { best: 0 }, modelProgress = { best: 0 };
@@ -218,18 +218,37 @@ export function hindsightInstaller(store: HindsightStore, fixture?: HindsightFix
       const modes = c.mirror === "auto" ? [false, true] : [c.mirror === "china"];
       let envSynced = false;
       for (const china of modes) {
-        const env = privateEnv(store, c, proxy, china);
+        let syncedEnv: ReturnType<typeof privateEnv> | undefined;
         try {
           if (!envSynced) {
-            await watch("正在安装隔离 Python 环境", measureEnv, envBase, envProgress,
-              () => runUv(store, runner, env, ["sync", "--directory", project, "--no-progress"], signal, 1800000));
+            const syncMirrors = china ? indices.slice(1) : [indices[0]];
+            for (const [i, index] of syncMirrors.entries()) {
+              signal.throwIfAborted();
+              const lock = join(project, "uv.lock"), lockStat = owned(writer, lock, true);
+              if (lockStat) {
+                valid(lockStat.isFile());
+                rmSync(lock, { force: true, maxRetries: 5, retryDelay: 50 });
+              }
+              const env = privateEnv(store, c, proxy, china, index);
+              try {
+                await watch("正在安装隔离 Python 环境", measureEnv, envBase, envProgress,
+                  () => runUv(store, runner, env, ["sync", "--directory", project, "--no-progress"], signal, 1800000, undefined, "sync"));
+                syncedEnv = env;
+                break;
+              } catch (error) {
+                signal.throwIfAborted();
+                if (i + 1 >= syncMirrors.length || !(error instanceof Error) ||
+                  !["unavailable", "request_timeout"].includes(error.message)) throw error;
+              }
+            }
             write(".pios-installed", fingerprint);
             envSynced = true;
           }
+          const env = syncedEnv ?? privateEnv(store, c, proxy, china);
           modelsBase ??= measureModels();
           await watch("正在下载本地向量模型和重排器", measureModels, modelsBase, modelProgress,
             () => runUv(store, runner, { ...env, PIOS_ARCHIVE: stage, PIOS_ONNX: snapshot },
-              runArgs(project, "python", "-I", "-c", fetchModels), signal, 3600000));
+              runArgs(project, "python", "-I", "-c", fetchModels), signal, 3600000, undefined, "models"));
           break;
         } catch (err) {
           signal.throwIfAborted();

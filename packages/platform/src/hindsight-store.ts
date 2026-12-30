@@ -5,11 +5,16 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { PRODUCT_MANIFEST } from "../../contracts/src/index.ts";
 import { owned, syncPointer } from "./managed-install.ts";
+import { windowsSystemEnv } from "./ownership.ts";
 import { privateDirectory } from "./root.ts";
 import { assertWriter, writerFixtureBase, type Writer } from "./writer.ts";
 
 export function valid(value: unknown, code = "integrity_error"): asserts value {
   if (!value) throw Error(code);
+}
+
+export function windowsSystemRoot(root = process.env.SystemRoot) {
+  return root && /^[a-z]:\\[^:*?"<>|/;\x00-\x1f]+$/i.test(root) && !root.includes("..") ? root : "C:\\Windows";
 }
 
 export function hindsightStore(writer: Writer) {
@@ -43,7 +48,7 @@ export function hindsightStore(writer: Writer) {
     valid(/^[a-zA-Z0-9.-]+$/.test(label));
     // The keychain may prompt or be locked. Never block IPC bootstrap or hold the SQL writer in a transaction.
     const run = (program: string, args: string[], input = "", env?: NodeJS.ProcessEnv) => new Promise<string>((resolve, reject) => {
-      const child = execFile(program, args, { encoding: "utf8", windowsHide: true, timeout: 8000, signal,
+      const child = execFile(program, args, { encoding: "utf8", windowsHide: true, timeout: process.platform === "win32" ? 15000 : 8000, signal,
         env, maxBuffer: 8192, killSignal: "SIGKILL", shell: false }, (err, out) => {
         if (err) reject(Error("unavailable"));
         else resolve(out.trim());
@@ -75,14 +80,15 @@ export function hindsightStore(writer: Writer) {
       }
       if (!/^[a-f0-9]{64}$/.test(key)) key = localWrap(".wrap");
     } else if (process.platform === "win32") {
-      const ps = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
+      const sysRoot = windowsSystemRoot();
+      const ps = join(sysRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
       const apply = (protect: boolean, data: string) => {
-        const script = "$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Security;" +
+        const script = "$ErrorActionPreference='Stop'; [void][Reflection.Assembly]::LoadWithPartialName('System.Security');" +
           "$b=[Convert]::FromBase64String($env:PIOS_DPAPI_PAYLOAD);" +
           "[Convert]::ToBase64String([Security.Cryptography.ProtectedData]::" + (protect ? "Protect" : "Unprotect") +
           "($b,$null,[Security.Cryptography.DataProtectionScope]::CurrentUser))";
         return run(ps, ["-NoLogo", "-NoProfile", "-NonInteractive", "-InputFormat", "None", "-EncodedCommand",
-          Buffer.from(script, "utf16le").toString("base64")], "", { ...process.env, PIOS_DPAPI_PAYLOAD: data });
+          Buffer.from(script, "utf16le").toString("base64")], "", windowsSystemEnv(sysRoot, { PIOS_DPAPI_PAYLOAD: data }));
       };
       if (create && !load("wrap.json")) save("wrap.json", { box: await apply(true, Buffer.from(value, "hex").toString("base64")) });
       const data = load("wrap.json");

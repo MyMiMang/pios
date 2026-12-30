@@ -7,6 +7,7 @@ import { hindsightIndex } from "../../packages/learning/src/hindsight-adapter.ts
 import { daemon } from "../../packages/platform/src/hindsight-daemon.ts";
 import { hindsightHttp, HindsightPrivacyError } from "../../packages/platform/src/hindsight-http.ts";
 import { hindsightInstaller, type HindsightFixture } from "../../packages/platform/src/hindsight-install.ts";
+import { HindsightCommandError } from "../../packages/platform/src/hindsight-process.ts";
 import { hindsightStore } from "../../packages/platform/src/hindsight-store.ts";
 import type { Writer } from "../../packages/platform/src/index.ts";
 import { endpoint, resourceRequest, RuntimeError, type Runtime } from "../../packages/runtime/src/index.ts";
@@ -270,13 +271,14 @@ export function createManagedHindsight(writer: Writer, store: CompanyStore, runt
     const run = Promise.resolve().then(fn).catch(async error => {
       const code = controller.signal.aborted && op === "install" ? "cancelled" : reason(error);
       if (op === "install" && progress) progress = { ...progress, phase: "error" };
+      const diagnostic = error instanceof HindsightCommandError ? error.userDetail : null;
       if (op === "start" || state === "starting") {
         await halt().catch(() => {});
         if (error instanceof HindsightPrivacyError) { privacyFailure(error); return; }
-        set("down", "语义服务启动或身份核验失败", code);
+        set("down", diagnostic || "语义服务启动或身份核验失败", code);
         if (["transport_failed","request_timeout","proxy_unavailable","unavailable","provider_rejected"].includes(code))
           reconnect(privacyRetries > 0);
-      } else set(code === "cancelled" ? "off" : "error", code === "cancelled" ? "已取消" : "操作未完成", code);
+      } else set(code === "cancelled" ? "off" : "error", code === "cancelled" ? "已取消" : diagnostic || "操作未完成", code);
     }).finally(() => { operation = null; task = undefined; notify(); });
     task = run;
     notify();

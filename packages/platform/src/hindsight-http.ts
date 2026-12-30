@@ -5,13 +5,15 @@ import type { Download } from "./managed-install.ts";
 
 export type OpenHttp = (url: URL, proxy: URL | null, headers: Record<string, string>, body: Buffer | null,
   signal: AbortSignal, method: string) => Promise<IncomingMessage>;
-export const indices = ["https://pypi.org/simple", "https://pypi.tuna.tsinghua.edu.cn/simple",
-  "https://mirrors.aliyun.com/pypi/simple"] as const;
+export const indices = ["https://pypi.org/simple", "https://mirror.sjtu.edu.cn/pypi/web/simple",
+  "https://mirrors.lzu.edu.cn/pypi/web/simple"] as const;
 export function sources(mode: HindsightMirror) {
-  return mode === "official" ? indices.slice(0, 1) : mode === "china" ? indices.slice(1) : [...indices];
+  // Aliyun is a fallback for the pinned uv wheel only, not for dependency resolution.
+  if (mode === "official") return [indices[0]];
+  return [...(mode === "china" ? indices.slice(1) : indices), "https://mirrors.aliyun.com/pypi/simple"];
 }
 const hosts = new Set(["github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com",
-  "pypi.org", "files.pythonhosted.org", "pypi.tuna.tsinghua.edu.cn", "mirrors.aliyun.com"]);
+  "pypi.org", "files.pythonhosted.org", "mirror.sjtu.edu.cn", "ftp.sjtu.edu.cn", "mirrors.lzu.edu.cn", "mirrors.aliyun.com"]);
 function safe(url: URL, fixture?: string) {
   valid(!url.username && !url.password && !url.hash && validPort(Number(url.port || 443)) &&
     (fixture ? url.origin === fixture && url.hostname === product.host && url.protocol === "http:" :
