@@ -8,7 +8,7 @@ import { isCliKind, PRODUCT_MANIFEST as product, type CliChannelKind, type Insta
 import { below, entry, verifyChain } from "./hard-guard/index.ts";
 import { assetPath, unpack } from "./managed-archive.ts";
 import { checkOwner } from "./ownership.ts";
-import { privateDirectory } from "./root.ts";
+import { privateDirectory, removePrivateTempDir } from "./root.ts";
 import { assertWriter, writerFixtureBase, type Writer } from "./writer.ts";
 import pins from "./managed-releases.json" with { type: "json" };
 
@@ -255,8 +255,7 @@ export function managedPrograms(writer: Writer, mirrors?: MirrorFixtures) {
       activate(kind, release, stage, payload, legacy);
     } finally {
       pending.delete(kind);
-      const left = owned(writer, stage, true);
-      if (left?.ino === stamp.ino && left.dev === stamp.dev) rmSync(stage, { recursive: true, force: true });
+      removePrivateTempDir(stage, stamp, () => { owned(writer, stage, true); });
     }
   }
   return Object.freeze({ install, describe, program });

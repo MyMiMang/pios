@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { isCliKind, isHex32, validPort, type ChannelKind, type CliChannelKind } from "../../contracts/src/index.ts";
 import { entry, verifyChain } from "./hard-guard/index.ts";
 import { checkOwner } from "./ownership.ts";
-import { privateDirectory } from "./root.ts";
+import { privateDirectory, removePrivateTempDir } from "./root.ts";
 import { assertWriter, type Writer } from "./writer.ts";
 import { managedPrograms, type MirrorFixtures } from "./managed-install.ts";
 
@@ -183,10 +183,7 @@ export function runtimeFiles(writer: Writer, mirrors?: MirrorFixtures) {
       const cwd = join(tmp, "work");
       privateDirectory(cwd);
       return { cwd, tmp, dispose() {
-        assertWriter(writer);
-        verifyChain(tmp);
-        const st = entry(tmp);
-        if (st?.dev === stamp.dev && st.ino === stamp.ino) rmSync(tmp, { recursive: true, force: true });
+        removePrivateTempDir(tmp, stamp, () => { assertWriter(writer); verifyChain(tmp); });
       } };
     },
     clear(kind: CliChannelKind, scope: string) {
@@ -207,7 +204,7 @@ export function runtimeFiles(writer: Writer, mirrors?: MirrorFixtures) {
       inspect(dir, 0);
       const now = entry(profileRoot(kind, scope));
       if (now?.ino !== root.ino || now.dev !== root.dev) throw Error("Replaced profile");
-      rmSync(dir, { recursive: true });
+      rmSync(dir, { recursive: true, maxRetries: 10, retryDelay: 100 });
     },
   });
   function jsonFile(name: "runtime-v1.json" | "quota-cache-v1.json") {

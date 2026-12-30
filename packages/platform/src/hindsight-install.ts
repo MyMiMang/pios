@@ -5,7 +5,7 @@ import { PRODUCT_MANIFEST as product, type HindsightConfig, type InstallProgress
 import { downloadAsset, executable, owned } from "./managed-install.ts";
 import { unpack } from "./managed-archive.ts";
 import { unpackZip } from "./managed-zip.ts";
-import { privateDirectory } from "./root.ts";
+import { privateDirectory, removePrivateTempDir } from "./root.ts";
 import { valid, type HindsightStore } from "./hindsight-store.ts";
 import { sources, type HindsightHttp } from "./hindsight-http.ts";
 import { modelPath, privateEnv, runArgs, runUv } from "./hindsight-process.ts";
@@ -270,9 +270,10 @@ export function hindsightInstaller(store: HindsightStore, fixture?: HindsightFix
       }
       report("安装完成", { phase: "ready", downloadedBytes: 0, totalBytes: null });
     } finally {
-      const current = owned(writer, stage, true);
-      valid(current?.isDirectory() && current.dev === stamp.dev && current.ino === stamp.ino);
-      rmSync(stage, { recursive: true });
+      removePrivateTempDir(stage, stamp, () => {
+        const current = owned(writer, stage, true);
+        valid(current?.isDirectory() && current.dev === stamp.dev && current.ino === stamp.ino);
+      });
     }
   }
   return { ready, binary, install, project };

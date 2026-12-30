@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { delimiter, dirname, isAbsolute, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { CliChannelKind } from "../../contracts/src/index.ts";
-import { requiresLogin, rpcClient, type CliClient, type Launch } from "./cli-child.ts";
+import { requiresLogin, rpcClient, windowsCliEnv, type CliClient, type Launch } from "./cli-child.ts";
 import { withCliEgress } from "./cli-egress.ts";
 import { isAccountIneligibleSignal } from "./failover.ts";
 import { accountIdentity, ensure, RuntimeError } from "./guard.ts";
@@ -20,16 +20,15 @@ function privateProfile(files: RuntimeFiles, profile: Profile, area: LoginArea, 
   const { vendor, ...paths } = files.profile(kind, scope);
   const program = files.program(kind);
   ensure(isAbsolute(program.file), "unmanaged_program", "denied");
-  const win = process.platform === "win32";
-  const system = win ? [join(process.env.SystemRoot ?? "C:\\Windows", "System32")] : ["/usr/bin", "/bin"];
+  const win = process.platform === "win32" ? windowsCliEnv(paths) : null;
+  const system = win ? [win.systemDir] : ["/usr/bin", "/bin"];
   // No shell profile, ambient proxy, credential source, NODE_OPTIONS or global tool installation.
   const env: Record<string, string> = {
-    ...paths, LANG: "en_US.UTF-8", PATH: [dirname(program.file), ...system].join(delimiter),
+    ...paths, ...win?.vars, LANG: "en_US.UTF-8", PATH: [dirname(program.file), ...system].join(delimiter),
     TEMP: area.tmp, TMP: area.tmp, TMPDIR: area.tmp, XDG_RUNTIME_DIR: area.tmp, NO_COLOR: "1",
     GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never",
     ...(login ? { TERM: "xterm-256color" } : { TERM: "dumb", CI: "1" }),
   };
-  if (win) env.SystemRoot = process.env.SystemRoot ?? "C:\\Windows";
   if (kind === "antigravity") env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE = "1";
   if (kind === "codex") env.CODEX_HOME = vendor;
   if (kind === "muse") {
@@ -77,9 +76,10 @@ function group(child: ChildProcess, detached: boolean, signal: NodeJS.Signals | 
     if (child.exitCode !== null || child.signalCode !== null) return false;
     if (signal === 0) return true;
     if (unix) return child.kill(signal); // Never signal the helper's shared foreground group.
-    const tool = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe");
+    const { systemDir } = windowsCliEnv({});
+    const root = dirname(systemDir), tool = join(systemDir, "taskkill.exe");
     const r = spawnSync(tool, ["/pid", String(pid), "/T", "/F"], { shell: false, windowsHide: true,
-      env: { SystemRoot: process.env.SystemRoot ?? "C:\\Windows" }, stdio: "ignore", timeout: 3000 });
+      env: { SystemRoot: root, WINDIR: root }, stdio: "ignore", timeout: 3000 });
     if (r.status !== 0) child.kill("SIGKILL");
     return true;
   } catch { return false; }
@@ -165,7 +165,7 @@ export function probeText(spec: ProcessSpec, signal: AbortSignal, detectUsageEli
       ensure(Buffer.isBuffer(part) && (bytes += part.length) <= 4_194_304, "cli_output_limit");
       parts.push(part);
     }
-    const value = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(parts));
+    const value = new TextDecoder("utf-8").decode(Buffer.concat(parts));
     if ((await exit) !== 0) {
       if (detectUsageEligibility && isAccountIneligibleSignal(value)) throw new RuntimeError(AGY_USAGE_INELIGIBLE, "probe_failed");
       if (requiresLogin(value) || /"(?:loggedIn|authenticated|isLoggedIn)"\s*:\s*false/.test(value)) throw new RuntimeError("login_required", "login_required");

@@ -1,6 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { once } from "node:events";
-import { delimiter, dirname, isAbsolute } from "node:path";
+import { delimiter, dirname, isAbsolute, win32 } from "node:path";
 import { classifyCliError, MAX_CLI_DIAGNOSTIC } from "./failover.ts";
 import { isUnsupportedFastError } from "./fast-overrides.ts";
 import { ensure, isObj, parse, RuntimeError, type Obj } from "./guard.ts";
@@ -10,6 +10,28 @@ import { withCliEgress } from "./cli-egress.ts";
 import { drainTransport, type McpAccess } from "./mcp.ts";
 
 type Env = Record<string, string>;
+export function windowsCliEnv(paths: Readonly<Record<string, string>>, baseEnv: NodeJS.ProcessEnv = process.env) {
+  const candidate = baseEnv.SystemRoot;
+  const root = candidate && /^[a-z]:\\[^:*?"<>|/;\x00-\x1f]+$/i.test(candidate) && !candidate.includes("..")
+    ? candidate : "C:\\Windows";
+  const systemDir = win32.join(root, "System32");
+  const vars: Env = {
+    SystemRoot: root, WINDIR: root, SystemDrive: root.slice(0, 2), OS: "Windows_NT",
+    COMSPEC: win32.join(systemDir, "cmd.exe"), PATHEXT: ".COM;.EXE;.BAT;.CMD",
+  };
+  const home = paths.USERPROFILE;
+  if (home && /^[a-z]:\\/i.test(home)) {
+    vars.HOMEDRIVE = home.slice(0, 2);
+    vars.HOMEPATH = home.slice(2);
+  }
+  for (const key of ["ProgramData", "ALLUSERSPROFILE", "ProgramFiles", "ProgramFiles(x86)", "CommonProgramFiles",
+    "USERNAME", "USERDOMAIN", "COMPUTERNAME", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE"]) {
+    const value = baseEnv[key];
+    if (value) vars[key] = value;
+  }
+  return { vars, systemDir };
+}
+
 export function privateLaunch(io: AdapterIO) {
   const { account, files, attempt } = io;
   const kind = account.channel.kind;
@@ -17,12 +39,12 @@ export function privateLaunch(io: AdapterIO) {
   const program = files.program(kind);
   ensure(isAbsolute(program.file), "unmanaged_program", "denied");
   const { tmp } = attempt;
+  const win = process.platform === "win32" ? windowsCliEnv(paths) : null;
   const env: Env = {
-    ...paths, PATH: [dirname(program.file), dirname(process.execPath)].join(delimiter),
+    ...paths, ...win?.vars, PATH: [dirname(program.file), dirname(process.execPath), ...(win ? [win.systemDir] : [])].join(delimiter),
     LANG: "en_US.UTF-8", TMPDIR: tmp, TEMP: tmp, TMP: tmp, XDG_RUNTIME_DIR: tmp,
     NO_COLOR: "1", TERM: "dumb", CI: "1", GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never",
   };
-  if (process.platform === "win32" && process.env.SystemRoot) env.SystemRoot = process.env.SystemRoot;
   return { env, vendor, program };
 }
 export type Launch = ReturnType<typeof privateLaunch>;

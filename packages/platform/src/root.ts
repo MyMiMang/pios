@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, writeFileSync, type Stats } from "node:fs";
+import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync, type Stats } from "node:fs";
 import { dirname, isAbsolute, join, posix, relative, resolve, win32 } from "node:path";
 import { homedir } from "node:os";
 import { checkOwner, hardenWindowsPrivateDirectory, verifyWindowsPath } from "./ownership.ts";
@@ -76,6 +76,32 @@ export function privateDirectory(path: string): Stats {
   if (!st?.isDirectory()) throw new Error("Expected directory");
   checkOwner(path, st, true);
   return st;
+}
+
+/** Only transient Windows removal failures may outlive the operation, never validation failures. */
+export function removePrivateTempDir(path: string, stamp: Pick<Stats, "dev" | "ino">, verify: () => void,
+  options: { platform?: NodeJS.Platform; remove?: typeof rmSync; schedule?: (retry: () => void) => void } = {}) {
+  function present() {
+    verify();
+    const current = entry(path);
+    if (!current) return false;
+    if (!current.isDirectory() || current.dev !== stamp.dev || current.ino !== stamp.ino)
+      throw Error("Replaced private directory");
+    return true;
+  }
+  const remove = options.remove ?? rmSync;
+  const clean = (maxRetries: number) => remove(path, { recursive: true, force: true, maxRetries, retryDelay: 100 });
+  if (!present()) return;
+  try { clean(10); }
+  catch (error) {
+    if ((options.platform ?? process.platform) !== "win32" || !(error instanceof Error) || !("code" in error) ||
+        (error.code !== "EBUSY" && error.code !== "EPERM" && error.code !== "ENOTEMPTY")) throw error;
+    const retry = () => {
+      try { if (present()) clean(5); } catch { /* Never remove an unverified replacement or retry indefinitely. */ }
+    };
+    if (options.schedule) options.schedule(retry);
+    else setTimeout(retry, 1500).unref();
+  }
 }
 
 function writeNew(path: string, content: string) {

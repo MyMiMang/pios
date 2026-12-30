@@ -186,14 +186,23 @@ function value<T>(job: PromiseSettledResult<T>) {
   return job.value;
 }
 
-async function probeAntigravity(command: Command, signal: AbortSignal, options: ProbeOptions, usageTimeoutMs: number): Promise<Result> {
+export async function probeAntigravity(command: Command, signal: AbortSignal, options: ProbeOptions, usageTimeoutMs: number,
+  platform: NodeJS.Platform = process.platform): Promise<Result> {
   const { active, watch, loggedOut } = probeGroup(signal);
+  // Let ACP initialize and release the Windows profile before opening the three readers.
+  const handshake = () => watch(() => readAcp(command, active), value => value === null);
+  const first = platform === "win32" && !options.quotaOnly ? await handshake().catch((error: unknown) => {
+    if (loggedOut()) return null;
+    throw error;
+  }) : undefined;
+  signal.throwIfAborted();
+  if (loggedOut()) return absent;
   const jobs = await Promise.allSettled([
     options.quotaOnly ? "" : watch(() => probeText(command(["models"]), active).catch((error: unknown) => {
       if (active.aborted || !(error instanceof RuntimeError) || error.reason !== "probe_failed") throw error;
       return "";
     })),
-    options.quotaOnly ? null : watch(() => readAcp(command, active), value => value === null),
+    options.quotaOnly ? null : first ?? handshake(),
     watch(() => probeText(command(["login", "--status"]), active).catch((error: unknown) => {
       if (active.aborted || (error instanceof RuntimeError && error.code === "login_required")) throw error;
       return null;
@@ -208,7 +217,7 @@ async function probeAntigravity(command: Command, signal: AbortSignal, options: 
   const tierName = agyMeta && isObj(agyMeta.tier) ? agyMeta.tier.name : undefined;
   const quota = parseAntigravityQuota(usage.output, tierName ?? options.fallbackTier);
   if (options.quotaOnly && status === null && !quota && !usage.ineligible) return absent;
-  const match = /\bSigned in as\s+([^\s()]+)/i.exec(status ?? "");
+  const match = /\bSigned in as:?\s+([^\s()]+)/i.exec(status ?? "");
   if (!created && !match && !quota) {
     throw new RuntimeError(usage.ineligible ? AGY_USAGE_INELIGIBLE : "unknown_auth_state", "probe_failed");
   }
