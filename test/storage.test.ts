@@ -173,6 +173,14 @@ test("拒绝未知版本、校验和漂移、身份漂移与缺失初始表，�
   }
 });
 
+test("Windows ACL 脚本仅使用语言结构与 .NET，禁止管道或 cmdlet 触发模块自动加载", () => {
+  const source = readFileSync(new URL("../packages/platform/src/ownership.ts", import.meta.url), "utf8");
+  const query = /const aclQuery = String\.raw`([^`]+)`;/.exec(source)?.[1];
+  assert(query && query.includes('if ($mode -eq "harden")'), "未提取完整 ACL 脚本");
+  assert.doesNotMatch(query, /\|/);
+  assert.doesNotMatch(query, /\b[a-z]+-[a-z][a-z0-9]*\b/i);
+});
+
 test("Windows 验权缓存按路径、私有模式和全部身份元数据区分；失败不缓存，十秒过期且最多 256 项", () => {
   let calls = 0, now = 0, fail = false;
   const cache = createWindowsOwnerCache(() => { calls++; if (fail) throw Error("rejected"); }, () => now);

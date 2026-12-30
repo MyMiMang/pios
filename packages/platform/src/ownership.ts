@@ -24,6 +24,7 @@ export function windowsSystemEnv(root: string, extra?: Record<string, string>): 
 
 // Windows Stats.uid is not an owner check. Use a fixed OS ACL query, no profile,
 // console, user command or interpolated pathname. Unavailable inspection fails closed.
+// Use only PowerShell language constructs and .NET BCL calls: cmdlet autoload can time out under restricted PSModulePath.
 const aclQuery = String.raw`
 $ErrorActionPreference = "Stop"
 $inputPath = $env:PIOS_ACL_PATH_B64
@@ -55,21 +56,27 @@ if ($private) {
 } elseif ($owner -notin @($sid,"S-1-5-18","S-1-5-32-544")) { exit 2 }
 if ($mode -eq "harden") {
   if (!($attrs -band [IO.FileAttributes]::Directory) -or ($attrs -band [IO.FileAttributes]::ReparsePoint)) { exit 4 }
-  $trusted = @($sid, "S-1-5-18", "S-1-5-32-544") | Select-Object -Unique
+  $trusted = @($sid)
+  foreach ($builtin in @("S-1-5-18", "S-1-5-32-544")) {
+    if ($builtin -notin $trusted) { $trusted += $builtin }
+  }
   $security = [Security.AccessControl.DirectorySecurity]::new()
   $security.SetAccessRuleProtection($true, $false)
-  $inherit = [Security.AccessControl.InheritanceFlags]"ContainerInherit, ObjectInherit"
+  $inherit = [Security.AccessControl.InheritanceFlags]([Security.AccessControl.InheritanceFlags]::ContainerInherit -bor [Security.AccessControl.InheritanceFlags]::ObjectInherit)
+  $full = [Security.AccessControl.FileSystemRights]::FullControl
+  $none = [Security.AccessControl.PropagationFlags]::None
+  $allow = [Security.AccessControl.AccessControlType]::Allow
   foreach ($principal in $trusted) {
     $identity = [Security.Principal.SecurityIdentifier]::new($principal)
-    $security.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($identity, "FullControl", $inherit, "None", "Allow"))
+    $security.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($identity, $full, $inherit, $none, $allow))
   }
   [IO.Directory]::SetAccessControl($path, $security)
   $acl = [IO.Directory]::GetAccessControl($path)
   if (!$acl.AreAccessRulesProtected -or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $owner) { exit 3 }
   $granted = @()
   foreach ($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])) {
-    if ($rule.IsInherited -or $rule.AccessControlType -ne "Allow" -or $rule.IdentityReference.Value -notin $trusted -or
-        $rule.FileSystemRights -ne "FullControl" -or $rule.InheritanceFlags -ne $inherit -or $rule.PropagationFlags -ne "None") { exit 3 }
+    if ($rule.IsInherited -or $rule.AccessControlType -ne $allow -or $rule.IdentityReference.Value -notin $trusted -or
+        $rule.FileSystemRights -ne $full -or $rule.InheritanceFlags -ne $inherit -or $rule.PropagationFlags -ne $none) { exit 3 }
     $granted += $rule.IdentityReference.Value
   }
   foreach ($principal in $trusted) { if ($principal -notin $granted) { exit 3 } }
@@ -77,7 +84,7 @@ if ($mode -eq "harden") {
 $mask = 0xD0156
 if ($private) { $mask = $mask -bor 1 }
 foreach ($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])) {
-  if ($rule.AccessControlType -ne "Allow" -or ($rule.PropagationFlags -band 2)) { continue }
+  if ($rule.AccessControlType -ne [Security.AccessControl.AccessControlType]::Allow -or ($rule.PropagationFlags -band 2)) { continue }
   if ($rule.IdentityReference.Value -in @($sid,"S-1-5-18","S-1-5-32-544")) { continue }
   if (([int]$rule.FileSystemRights -band $mask) -ne 0) { exit 3 }
 }
