@@ -12,9 +12,9 @@ const WINDOW: Duration = Duration::from_secs(30);
 const RETRIES: usize = 3;
 const POLL: Duration = Duration::from_millis(100);
 #[cfg(windows)]
-const START_LIMIT: Duration = Duration::from_secs(60);
+const START_LIMIT: Duration = Duration::from_secs(90);
 #[cfg(windows)]
-const START_ATTEMPT: Duration = Duration::from_secs(20);
+const START_ATTEMPT: Duration = Duration::from_secs(35);
 #[cfg(not(windows))]
 const START_LIMIT: Duration = Duration::from_secs(30);
 #[cfg(not(windows))]

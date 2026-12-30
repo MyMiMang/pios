@@ -88,7 +88,8 @@ impl Assets {
         if !base.is_absolute() || base.components().any(|c| c == std::path::Component::ParentDir) { return Err(MISSING); }
         #[cfg(windows)]
         if !matches!(base.components().next(), Some(std::path::Component::Prefix(p)) if matches!(p.kind(), std::path::Prefix::Disk(_))) { return Err(MISSING); }
-        let root = base.join(crate::protocol::product().product_name).join("managed");
+        let name = crate::protocol::product().product_name;
+        let root = base.join(if cfg!(windows) { format!("{name}-Data") } else { name }).join("managed");
         Self::resolve(&root, arch, id)
     }
 

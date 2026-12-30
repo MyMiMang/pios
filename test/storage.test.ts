@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { checkOwner, createWindowsOwnerCache, resetWindowsOwnerCache } from "../packages/platform/src/ownership.ts";
+import { privateDirectory } from "../packages/platform/src/root.ts";
 import { test } from "node:test";
 import { chmodSync, existsSync, linkSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, sep } from "node:path";
@@ -58,7 +61,7 @@ test("硬闸拒绝凭据、双产品、路径穿越、硬链接、目录链接�
   assert.equal(guardPath("draft.md", ctx), join(workspace, "draft.md"));
   for (const path of [
     ...legacy.paths, ".ssh/key", ".aws/config", ".env.local", "id_ed25519", "credentials/data",
-    "private.pem", ".profile", ".git/config", product.desktopPrefix + "a", product.sandboxPrefix + "b", "auth.json", "Keychains/login", "PiOS.app/app", "pios/secret", product.dbFileName,
+    "private.pem", ".profile", ".git/config", product.desktopPrefix + "a", product.sandboxPrefix + "b", "auth.json", "Keychains/login", "PiOS.app/app", "pios/secret", "PiOS-Data/secret", product.dbFileName,
     product.dbFileName + "-shm", "external", "external/store/private", "x/../ok", "../sibling",
     "nested/．．/test", "dir\0name", f.root, workspace,
   ]) assert.throws(() => guardPath(path, ctx), path);
@@ -168,4 +171,45 @@ test("拒绝未知版本、校验和漂移、身份漂移与缺失初始表，�
     assert.throws(() => openCompany(f), /Unsupported|drift|Foreign/);
     acquireWriter(f).close();
   }
+});
+
+test("Windows 验权缓存按路径、私有模式和全部身份元数据区分；失败不缓存，十秒过期且最多 256 项", () => {
+  let calls = 0, now = 0, fail = false;
+  const cache = createWindowsOwnerCache(() => { calls++; if (fail) throw Error("rejected"); }, () => now);
+  const stamp = { dev: 1, ino: 2, ctimeMs: 3, mtimeMs: 4, size: 5 };
+  const check = (path = "a", mode = true) => cache.check(path, stamp, mode);
+  check(); check(); check("a", false); check("b");
+  assert.equal(calls, 3);
+  now = 9999; check(); assert.equal(calls, 3);
+  now++; check(); assert.equal(calls, 4);
+  for (const key of Object.keys(stamp) as (keyof typeof stamp)[]) {
+    const before: number = calls;
+    stamp[key]++; check(); check();
+    assert.equal(calls, before + 1, key);
+  }
+  fail = true; stamp.ino++;
+  assert.throws(() => check(), /rejected/);
+  assert.throws(() => check(), /rejected/);
+  fail = false; cache.reset(); calls = 0;
+  for (let i = 0; i <= 256; i++) check(String(i));
+  check("256"); assert.equal(calls, 257);
+  check("0"); assert.equal(calls, 258);
+  cache.reset(); check("0"); assert.equal(calls, 259);
+});
+
+test("Windows 新建私有目录移除继承，已有非私有目录只拒绝不改写", { skip: process.platform !== "win32" }, t => {
+  const { testBase, root } = fixture(t);
+  const acl = (...args: string[]) => execFileSync(join(process.env.SystemRoot!, "System32", "icacls.exe"), args, { windowsHide: true });
+  const parent = join(testBase, "local");
+  mkdirSync(parent);
+  acl(parent, "/grant", "*S-1-5-32-545:(OI)(CI)R");
+  const fresh = join(parent, "PiOS-Data");
+  const st = privateDirectory(fresh);
+  resetWindowsOwnerCache();
+  checkOwner(fresh, st, true);
+  mkdirSync(root);
+  acl(root, "/grant", "*S-1-5-32-545:R");
+  const before = acl(root);
+  assert.throws(() => privateDirectory(root));
+  assert.deepEqual(acl(root), before);
 });

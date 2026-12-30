@@ -15,7 +15,7 @@ const sensitive = new Set([
 ]);
 const ownNames = new Set([
   product.productId, product.desktopBin, product.bundleId, product.dbFileName, product.lockFile,
-  product.vmName, product.wslName, product.productName + ".app",
+  product.vmName, product.wslName, product.productName + ".app", product.productName + "-data",
 ].map(fold));
 
 export function assertCleanSyntax(raw: string, windows = process.platform === "win32") {

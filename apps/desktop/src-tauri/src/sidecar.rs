@@ -6,7 +6,7 @@ use crate::{
 use std::{
     env,
     io::{BufRead, BufReader, Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{mpsc, Mutex},
     thread::{self, JoinHandle},
@@ -16,6 +16,13 @@ use std::{
 const FAILED: &str = "unavailable";
 const GRACEFUL: Duration = Duration::from_secs(8);
 
+fn normalize_runtime_dir(dir: &Path) -> PathBuf {
+    #[cfg(windows)]
+    if let Some(drive) = dir.to_str().and_then(|s| s.strip_prefix(r"\\?\"))
+        .filter(|s| matches!(s.as_bytes(), [b'A'..=b'Z' | b'a'..=b'z', b':', b'\\', ..]))
+    { return drive.into(); }
+    dir.to_owned()
+}
 pub struct Sidecar {
     child: Mutex<Option<OwnedChild>>,
     boot: Bootstrap,
@@ -70,15 +77,16 @@ impl Sidecar {
 
     #[cfg(test)]
     fn launch_with_home(dir: &Path, home_override: Option<&Path>) -> Result<Self, &'static str> {
-        let mut sidecar = Self::spawn(dir, home_override, &Diagnostics::disabled(), Instant::now() + Duration::from_secs(if cfg!(windows) { 25 } else { 10 }))?;
+        let mut sidecar = Self::spawn(dir, home_override, &Diagnostics::disabled(), Instant::now() + Duration::from_secs(if cfg!(windows) { 35 } else { 10 }))?;
         sidecar.child.get_mut().map_err(|_| FAILED)?.as_mut().ok_or(FAILED)?.ready = true;
         Ok(sidecar)
     }
 
     fn spawn(dir: &Path, home_override: Option<&Path>, diagnostics: &Diagnostics, deadline: Instant) -> Result<Self, &'static str> {
+        let dir = normalize_runtime_dir(dir);
         let node = dir.join(if cfg!(windows) { "node.exe" } else { "node" });
         let mut cmd = Command::new(node);
-        cmd.arg(dir.join("apps/desktop/sidecar.ts"))
+        cmd.arg(dir.join("apps").join("desktop").join("sidecar.ts"))
             .current_dir(dir).env_clear()
             .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         // A host may only restrict the transport; it cannot supply mirrors, CLIs or credentials.
@@ -130,7 +138,7 @@ impl Sidecar {
             cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
         }
         let (hello, nonce) = p.hello()?;
-        let handshake = Duration::from_secs(if cfg!(windows) { 20 } else { 7 });
+        let handshake = Duration::from_secs(if cfg!(windows) { 35 } else { 7 });
         remaining(deadline, handshake)?;
         let mut owned = OwnedChild {
             child: cmd.spawn().map_err(|_| FAILED)?, drains: Vec::new(),
@@ -241,6 +249,12 @@ pub(super) mod tests {
         path::{Path, PathBuf},
     };
 
+    #[test]
+    fn runtime_drive_prefix_only() {
+        let plain = Path::new(r"C:\PiOS\runtime"); let verbatim = Path::new(r"\\?\C:\PiOS\runtime");
+        for path in [plain, Path::new(r"\\?\UNC\server\share")] { assert_eq!(super::normalize_runtime_dir(path), path); }
+        assert_eq!(super::normalize_runtime_dir(verbatim), if cfg!(windows) { plain } else { verbatim });
+    }
     pub(crate) struct TestHome(PathBuf);
 
     impl TestHome {
@@ -295,7 +309,7 @@ pub(super) mod tests {
     }
 
     fn launch(home: &TestHome) -> Result<Sidecar, &'static str> {
-        let runtime = Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime");
+        let runtime = Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime").canonicalize().unwrap();
         Sidecar::launch_with_home(&runtime, Some(home.path()))
     }
 
@@ -318,9 +332,9 @@ pub(super) mod tests {
         use std::{net::{Ipv4Addr, TcpListener, TcpStream}, time::Duration};
 
         let home = TestHome::new();
-        let runtime = Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime");
+        let runtime = Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime").canonicalize().unwrap();
         let (sidecar, _) = Sidecar::start_at(&runtime, Some(home.path()), &Diagnostics::disabled(),
-            Instant::now() + Duration::from_secs(if cfg!(windows) { 25 } else { 10 }), None).expect("verified startup");
+            Instant::now() + Duration::from_secs(if cfg!(windows) { 35 } else { 10 }), None).expect("verified startup");
         let port = sidecar.child.lock().unwrap().as_ref().unwrap().bridge.as_ref().map(|bridge| bridge.port());
         assert_eq!(sidecar.command(&json!({"kind":"runtime.view"})).ok().unwrap()["ok"], true);
         let (bind_port, expected) = if let Some(port) = port {
@@ -556,7 +570,7 @@ pub(super) mod tests {
         let name = manifest["productName"].as_str().unwrap();
         let data = match std::env::consts::OS {
             "macos" => home.path().join("Library/Application Support").join(name),
-            "windows" => home.path().join(name),
+            "windows" => home.path().join(format!("{name}-Data")),
             _ => home.path().join(manifest["productId"].as_str().unwrap()),
         };
         let db = data.join(manifest["dbFileName"].as_str().unwrap());

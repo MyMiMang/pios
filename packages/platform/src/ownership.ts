@@ -29,7 +29,7 @@ $ErrorActionPreference = "Stop"
 $inputPath = $env:PIOS_ACL_PATH_B64
 $path = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($inputPath))
 $mode = $env:PIOS_ACL_MODE
-if ($mode -eq "chain") {
+if ($mode -in @("chain", "harden")) {
   $current = [IO.Path]::GetPathRoot($path)
   foreach ($part in $path.Substring($current.Length).Split('\')) {
     if (!$part) { continue }
@@ -37,10 +37,9 @@ if ($mode -eq "chain") {
     $attrs = [IO.File]::GetAttributes($current)
     if (($attrs -band [IO.FileAttributes]::ReparsePoint) -or !($attrs -band [IO.FileAttributes]::Directory)) { exit 4 }
   }
-  [Console]::Out.Write("valid")
-  exit 0
+  if ($mode -eq "chain") { [Console]::Out.Write("valid"); exit 0 }
 }
-$private = $mode -eq "1"
+$private = $mode -in @("1", "harden")
 $id = [Security.Principal.WindowsIdentity]::GetCurrent()
 $sid = $id.User.Value
 $isAdmin = [Security.Principal.WindowsPrincipal]::new($id).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -54,6 +53,27 @@ $owner = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
 if ($private) {
   if ($owner -ne $sid -and !($isAdmin -and $owner -eq "S-1-5-32-544")) { exit 2 }
 } elseif ($owner -notin @($sid,"S-1-5-18","S-1-5-32-544")) { exit 2 }
+if ($mode -eq "harden") {
+  if (!($attrs -band [IO.FileAttributes]::Directory) -or ($attrs -band [IO.FileAttributes]::ReparsePoint)) { exit 4 }
+  $trusted = @($sid, "S-1-5-18", "S-1-5-32-544") | Select-Object -Unique
+  $security = [Security.AccessControl.DirectorySecurity]::new()
+  $security.SetAccessRuleProtection($true, $false)
+  $inherit = [Security.AccessControl.InheritanceFlags]"ContainerInherit, ObjectInherit"
+  foreach ($principal in $trusted) {
+    $identity = [Security.Principal.SecurityIdentifier]::new($principal)
+    $security.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($identity, "FullControl", $inherit, "None", "Allow"))
+  }
+  [IO.Directory]::SetAccessControl($path, $security)
+  $acl = [IO.Directory]::GetAccessControl($path)
+  if (!$acl.AreAccessRulesProtected -or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $owner) { exit 3 }
+  $granted = @()
+  foreach ($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])) {
+    if ($rule.IsInherited -or $rule.AccessControlType -ne "Allow" -or $rule.IdentityReference.Value -notin $trusted -or
+        $rule.FileSystemRights -ne "FullControl" -or $rule.InheritanceFlags -ne $inherit -or $rule.PropagationFlags -ne "None") { exit 3 }
+    $granted += $rule.IdentityReference.Value
+  }
+  foreach ($principal in $trusted) { if ($principal -notin $granted) { exit 3 } }
+}
 $mask = 0xD0156
 if ($private) { $mask = $mask -bor 1 }
 foreach ($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])) {
@@ -70,10 +90,45 @@ export function checkOwner(path: string, st: Stats, privateMode: boolean) {
       throw new Error("Unsafe owner or permissions");
     return;
   }
-  verifyWindowsPath(path, privateMode ? "1" : "0");
+  windowsOwners.check(path, st, privateMode);
+}
+
+type OwnerStamp = Pick<Stats, "dev" | "ino" | "ctimeMs" | "mtimeMs" | "size">;
+// Only positive owner checks are reusable. Chain and reparse-point checks never enter this cache.
+export function createWindowsOwnerCache(verify: typeof verifyWindowsPath, now = () => performance.now()) {
+  const entries = new Map<string, OwnerStamp & { expiresAt: number }>();
+  function check(path: string, st: OwnerStamp, privateMode: boolean) {
+    const key = `${path}\0${privateMode ? "1" : "0"}`;
+    const hit = entries.get(key), at = now();
+    if (hit && hit.dev === st.dev && hit.ino === st.ino && hit.ctimeMs === st.ctimeMs &&
+        hit.mtimeMs === st.mtimeMs && hit.size === st.size && at < hit.expiresAt) return;
+    entries.delete(key);
+    verify(path, privateMode ? "1" : "0");
+    if (entries.size >= 256) entries.delete(entries.keys().next().value!);
+    const { dev, ino, ctimeMs, mtimeMs, size } = st;
+    entries.set(key, { dev, ino, ctimeMs, mtimeMs, size, expiresAt: at + 10_000 });
+  }
+  function reset(path?: string) {
+    if (path === undefined) return entries.clear();
+    for (const mode of ["0", "1"]) entries.delete(`${path}\0${mode}`);
+  }
+  return { check, reset };
+}
+
+const windowsOwners = createWindowsOwnerCache(verifyWindowsPath);
+export function resetWindowsOwnerCache() { windowsOwners.reset(); }
+
+export function hardenWindowsPrivateDirectory(path: string) {
+  if (process.platform !== "win32") throw new Error("Windows only");
+  try { runAcl(path, "harden"); }
+  finally { windowsOwners.reset(path); }
 }
 
 export function verifyWindowsPath(path: string, mode: "chain" | "1" | "0") {
+  runAcl(path, mode);
+}
+
+function runAcl(path: string, mode: "chain" | "1" | "0" | "harden") {
   const root = process.env.SystemRoot;
   if (!root || !/^[a-z]:\\[^.]+$/i.test(root)) throw new Error("Missing system root");
   const executable = win32.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");

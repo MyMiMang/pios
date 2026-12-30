@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, writeFileSync, type Stats } from "node:fs";
 import { dirname, isAbsolute, join, posix, relative, resolve, win32 } from "node:path";
 import { homedir } from "node:os";
-import { checkOwner, verifyWindowsPath } from "./ownership.ts";
+import { checkOwner, hardenWindowsPrivateDirectory, verifyWindowsPath } from "./ownership.ts";
 import { isHex32, PRODUCT_MANIFEST as product } from "../../contracts/src/index.ts";
 import { assertCleanSyntax, assertNamesAllowed, below, entry, verifyChain } from "./hard-guard/index.ts";
 
@@ -45,7 +45,7 @@ export function resolveDataRoot(options: Location = {}): string {
   let result: string;
   switch (platform) {
     case "darwin": result = posix.join(absolute(home), "Library", "Application Support", product.productName); break;
-    case "win32": result = win32.join(absolute(env.LOCALAPPDATA), product.productName); break;
+    case "win32": result = win32.join(absolute(env.LOCALAPPDATA), product.productName + "-Data"); break;
     case "linux": {
       const base = env.XDG_DATA_HOME ? absolute(env.XDG_DATA_HOME) : posix.join(absolute(home), ".local", "share");
       result = posix.join(base, product.productId);
@@ -66,7 +66,10 @@ export function privateDirectory(path: string): Stats {
     const enclosing = entry(parent);
     if (!enclosing?.isDirectory()) throw new Error("Invalid container");
     checkOwner(parent, enclosing, false);
-    try { mkdirSync(path, { mode: 0o700 }); } catch (err) { if (!entry(path)) throw err; }
+    let created = false;
+    try { mkdirSync(path, { mode: 0o700 }); created = true; }
+    catch (err) { if (!(err instanceof Error && "code" in err && err.code === "EEXIST")) throw err; }
+    if (created && process.platform === "win32") hardenWindowsPrivateDirectory(path);
   }
   verifyChain(path);
   const st = entry(path);

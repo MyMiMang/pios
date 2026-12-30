@@ -49,7 +49,10 @@ test("污染的旧变量不能接管三平台目录；生产忽略测试覆盖",
   assert.equal(resolveDataRoot({ platform: "linux", home, env }), home + "/.local/share/pios");
   assert.equal(resolveDataRoot({ platform: "linux", home, env: { ...legacy.env, XDG_DATA_HOME: "/appdata" } }), "/appdata/pios");
   assert.equal(resolveDataRoot({ platform: "darwin", home, env }), home + "/Library/Application Support/PiOS");
-  assert.equal(resolveDataRoot({ platform: "win32", env }), "C:\\Local\\PiOS");
+  const windowsRoot = resolveDataRoot({ platform: "win32", env });
+  assert.equal(windowsRoot, "C:\\Local\\PiOS-Data");
+  assert.notEqual(windowsRoot, "C:\\Local\\PiOS");
+  assert.notEqual(windowsRoot, "C:\\Local\\com.pios.app");
   assert.throws(() => resolveDataRoot({ platform: "win32", env: { LOCALAPPDATA: "\\\\share\\public" } }));
   assert.throws(() => resolveDataRoot({ platform: "linux", env: { XDG_DATA_HOME: "rel" } }));
   assert.throws(() => resolveDataRoot({ platform: "linux", env: { XDG_DATA_HOME: "/app/../tmp" } }));
