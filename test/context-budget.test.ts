@@ -20,6 +20,8 @@ test("ctx-1: channel budgets, model families, and validated window override", ()
     ["openai", "gpt-4o", 128_000, true], ["openai-compatible", "unknown", 128_000, true],
     ["antigravity", "gemini-3-pro", 1_000_000, false], ["antigravity", "claude-sonnet-4.6", 200_000, false],
     ["antigravity", "unknown", 160_000, false], ["codex", "unknown", 200_000, false],
+    ["muse", "meta/muse-spark", 1_000_000, false], ["muse", "muse-wonder-2", 1_000_000, false],
+    ["muse", "muse-sparkling", 200_000, false], ["muse", "unknown", 200_000, false],
     ["claude-code", "unknown", 200_000, false], ["opencode", "claude-test", 128_000, false],
   ];
   for (const [channel, model, window, compacts] of cases) {
@@ -89,7 +91,7 @@ function setup(kind: ChannelKind, perform: (io: AdapterIO, ctx: Parameters<Execu
   const role = { id: "version", roleId: "role", kind: "head", modelRoute: model, toolCaps: [] };
   const run = { id: "run", roleId: role.roleId, roleVersionId: role.id, target: { kind: "task", taskId: "task" },
     targetRev: 1, execSessionId: "session", attempt: 1, missionId: "mission", missionEpoch: 1, modelSnapshot: model, state: "running" };
-  const account = { channel: { kind, id: "fixture" }, capabilities: { supportsAbort: true, supportsTools: true },
+  const account = { channel: { kind, id: "fixture", models: [] }, capabilities: { supportsAbort: true, supportsTools: true },
     sent: model, entry: { scope: "test", profile: { id: "test" } }, generation: 1, signal: abortSignal,
     assertCurrent() {}, release() {} } as unknown as AdapterIO["account"];
   const binding = { ...options, run, role, companyId: "company", tools: tools.map(x => x.name), threadKey: "thread",
@@ -107,7 +109,7 @@ function setup(kind: ChannelKind, perform: (io: AdapterIO, ctx: Parameters<Execu
 const input: RunInput = { system: "rules", prompt: "task", tools, onDelta() {},
   async invoke(_ctx, tool) { return { value: { ok: true }, terminal: tool === "task.handoff" }; } };
 
-for (const kind of ["antigravity", "codex", "claude-code", "opencode", "openai"] as const) {
+for (const kind of ["antigravity", "codex", "claude-code", "opencode", "muse", "openai"] as const) {
   test(`ctx-1: ${kind} live critical watermarks negotiate a bounded handoff`, async () => {
     const seen: ContextBudgetSnapshot[] = [];
     const budgetNudge = "当前上下文水位 92%，请立即调用 task.handoff 保存进度。";
@@ -177,7 +179,7 @@ test("ctx-1: a missed handoff is not accepted as success and retains diagnostics
 });
 
 test("CLI native reuse is dropped on overflow, deliberate handoff invalidation, or a fresh attempt", async () => {
-  for (const kind of ["antigravity", "codex", "claude-code", "opencode"] as const) {
+  for (const kind of ["antigravity", "codex", "claude-code", "opencode", "muse"] as const) {
     let mode: "seed" | "overflow" | "invalidate" | "fresh" = "seed";
     const fixture = setup(kind, async (io, ctx) => {
       const key = cliSessionKey(ctx, io);

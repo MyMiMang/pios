@@ -35,10 +35,10 @@ const expectedIdentity: Readonly<Record<CliChannelKind, string | null>> = {
   antigravity: "agy-user@example.invalid",
   codex: "private@example.invalid",
   "claude-code": "private@example.invalid",
-  opencode: null,
+  opencode: null, muse: null,
 };
 
-for (const kind of ["antigravity", "codex", "claude-code", "opencode"] as const) {
+for (const kind of ["antigravity", "codex", "claude-code", "opencode", "muse"] as const) {
   test(kind + "：登录后提取并持久化真实登录身份，syncChannel=false 不抬版本，退出彻底清空且重启不复活", async t => {
     const { f, call, mirrors, close } = await samples(t);
     const expected = expectedIdentity[kind];

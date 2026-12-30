@@ -184,14 +184,16 @@ export function cliDownloader(proxy: string | null, parent: AbortSignal): Manage
   const bound = proxy ? endpoint(proxy, true) : null;
   let first: string | undefined, attempts = 0;
   return async (url, consume) => {
-    const target = endpoint(url);
+    // The installer verifies this exact pinned asset and digest; never relax the generic endpoint guard.
+    const muse = /^https:\/\/lookaside\.facebook\.com\/lookaside\/muse\/download\/\?channel=muse&version=1\.5\.5-R11585\.1&file=muse-(?:aarch64|x86)-(?:macos|linux|windows\.exe)$/.test(url);
+    const target = muse ? new URL(url) : endpoint(url);
     const fixture = target.protocol === "http:" && target.hostname === product.host && process.env[product.envPrefix + "OFFLINE"] === "1";
     const mirrored = target.origin === npmMirror;
     if (mirrored) {
       ensure(attempts === 1 && first === npmRegistry + target.pathname && url === npmMirror + target.pathname,
         "invalid_release", "denied");
     } else {
-      ensure(fixture || target.origin === npmRegistry || target.origin === "https://storage.googleapis.com", "invalid_release", "denied");
+      ensure(fixture || muse || target.origin === npmRegistry || target.origin === "https://storage.googleapis.com", "invalid_release", "denied");
       first ??= url;
       ensure(url === first, "invalid_release", "denied");
     }

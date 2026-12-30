@@ -134,13 +134,13 @@ test("API_PROTOCOL_OPTIONS、channelSupportsPromptCacheKey 与 apiProtocolHelpTe
   assert.equal(respOpt?.label, "Responses（新版）");
   assert.deepEqual(
     API_PROVIDER_PRESETS.map(p => p.id),
-    ["openai", "anthropic", "gemini", "deepseek", "openrouter", "siliconflow", "qwen", "kimi", "glm", "grok", "ollama", "lmstudio", "custom"],
+    ["openai", "anthropic", "gemini", "deepseek", "openrouter", "siliconflow", "qwen", "kimi", "glm", "grok", "meta-muse", "ollama", "lmstudio", "custom"],
   );
 
   for (const kind of ["openai", "openai-compatible", "openai-responses"] as const) {
     assert.equal(channelSupportsPromptCacheKey(kind), true);
   }
-  for (const kind of ["anthropic", "gemini", "antigravity", "codex", "claude-code", "opencode"] as const) {
+  for (const kind of ["anthropic", "gemini", "antigravity", "codex", "claude-code", "opencode", "muse"] as const) {
     assert.equal(channelSupportsPromptCacheKey(kind), false);
   }
 

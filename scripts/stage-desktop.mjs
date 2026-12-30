@@ -16,7 +16,7 @@ const files = [
     .map(x => "apps/desktop/" + x + ".ts"),
   ...["index", "catalog", "protocol", "guard", "memory-model", "model-text-stream", "failover", "policy", "read-only-bash", "settings", "session", "tool-conclusions", "tool-images", "context-budget", "spin-guard", "transport", "api-request", "dialog-cache",
     "api-response", "discovery", "fast-overrides", "direct", "cli-session-pool", "cli-child", "cli-egress", "cli-lifecycle", "cli-models", "cli-probe",
-    "cli-process", "cli-quota", "quota-cache", "api-quota", "terminal-auth", "mcp", "acp", "antigravity", "codex", "claude-code", "opencode"]
+    "cli-process", "cli-quota", "quota-cache", "api-quota", "terminal-auth", "mcp", "acp", "antigravity", "codex", "claude-code", "opencode", "muse"]
     .map(x => "packages/runtime/src/" + x + ".ts"),
   ...["index", "core", "workspace", "sandbox", "sandbox-runner", "skills", "mcp-client", "browser",
     "cdp-browser", "cdp-client", "cdp-dom", "desktop", "desktop-driver", "host-cua", "cua-observation", "cua-host",

@@ -15,7 +15,7 @@ import { ensure, RuntimeError } from "./guard.ts";
  * Tests can replace the display step with a call to the very same isolated executable.
  */
 export type TerminalAuth = (request: {
-  kind: "antigravity" | "opencode"; signal: AbortSignal; run(): Promise<boolean>;
+  kind: "antigravity" | "opencode" | "muse"; signal: AbortSignal; run(): Promise<boolean>;
 }) => Promise<boolean>;
 
 const helper = fileURLToPath(import.meta.url);

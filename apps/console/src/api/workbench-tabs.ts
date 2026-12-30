@@ -69,6 +69,7 @@ const CLI_SHORT_NAMES: Readonly<Record<CliChannelKind, string>> = {
   codex: "Codex",
   "claude-code": "Claude",
   opencode: "OpenCode",
+  muse: "Muse Code",
 };
 
 /** Strictly reads real CLI + API account quota snapshots. Never fabricates numbers. */

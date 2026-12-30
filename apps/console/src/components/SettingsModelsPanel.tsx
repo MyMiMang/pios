@@ -121,7 +121,7 @@ export function SettingsModelsPanel({
           data-models-top-tab="accounts"
           onClick={() => onChangeSubTab("accounts")}
         >
-          账号与额度{readyCliCount > 0 ? ` (${readyCliCount}/4)` : ""}
+          账号与额度{readyCliCount > 0 ? ` (${readyCliCount}/${CLI_KINDS.length})` : ""}
         </button>
         <button
           type="button"

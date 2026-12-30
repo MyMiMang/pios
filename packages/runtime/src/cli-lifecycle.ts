@@ -266,7 +266,7 @@ export function createCliLifecycle(accounts: Accounts, files: RuntimeFiles, term
               signal.throwIfAborted();
               const account = targets[next++]!;
               const target = accounts.cliAccount({ channel: account.channel, accountId: account.id });
-              try { await refresh(target, lease, signal, false, kind === "antigravity", account.quota.tier); }
+              try { await refresh(target, lease, signal, false, kind === "antigravity" || kind === "muse", account.quota.tier); }
               catch {
                 signal.throwIfAborted();
                 accounts.observeQuota(target.scope, quota("probe_failed", "无法更新 CLI 账号探测状态"));

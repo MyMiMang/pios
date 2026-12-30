@@ -11,7 +11,7 @@ const env = process.env;
 const send = row => process.stdout.write(JSON.stringify(row) + "\n");
 const rpc = (id, result) => send({ jsonrpc: "2.0", id, result });
 const value = flag => { assert(args.includes(flag)); return args[args.indexOf(flag) + 1]; };
-const sessionId = randomUUID();
+let sessionId = randomUUID();
 const snapshot = {
   sessionId, home: env.HOME, cwd: process.cwd(), config: env.XDG_CONFIG_HOME, tmp: env.TMPDIR,
   state: env.XDG_STATE_HOME, cache: env.XDG_CACHE_HOME, vendor: env.CODEX_HOME || env.CLAUDE_CONFIG_DIR,
@@ -59,10 +59,83 @@ async function call(access) {
 }
 
 let bridge, started, turnId;
+const museLevels = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
+const museOptions = () => [
+  { id: "model", category: "model", type: "select", currentValue: "muse-spark", options: [{ value: "muse-spark" }] },
+  { id: "effort", category: "thought_level", type: "select", currentValue: snapshot.effort ?? "medium",
+    options: museLevels.map(value => ({ value })) },
+];
+if (kind === "muse") {
+  assert.equal(env.MUSE_NO_AUTO_UPDATE, "1");
+  assert.equal(env.MUSE_LOGIN, "0");
+  assert.deepEqual(args, ["acp", "--provider", "meta", "--disable-sandbox", "--disable-write", "--disable-shell", "--disable-request-user-input"]);
+}
 const line = createInterface({ input: process.stdin });
 for await (const raw of line) {
   const row = JSON.parse(raw);
   const { method, id, params: p } = row;
+  if (kind === "muse") {
+    if (method === "initialize") {
+      assert.equal(p.protocolVersion, 1);
+      rpc(id, { protocolVersion: 1, agentCapabilities: { loadSession: true, promptCapabilities: { image: true },
+        mcpCapabilities: { http: true } } });
+    } else if (method === "session/new" || method === "session/load") {
+      assert.equal(p.cwd, process.cwd());
+      assert.equal(p.mcpServers.length, 1);
+      [bridge] = p.mcpServers;
+      assert.equal(bridge.type, "http");
+      assert.equal(new URL(bridge.url).hostname, "127.0.0.1");
+      assert.equal(bridge.headers[0].name, "Authorization");
+      snapshot.open = method;
+      if (method === "session/load") {
+        assert(p.sessionId);
+        snapshot.sessionId = sessionId = p.sessionId;
+      }
+      rpc(id, { sessionId, configOptions: museOptions() });
+    } else if (method === "session/set_config_option") {
+      assert.equal(p.sessionId, sessionId);
+      assert.equal(p.configId, "effort");
+      assert(museLevels.includes(p.value));
+      snapshot.effort = p.value;
+      rpc(id, { configOptions: museOptions() });
+    } else if (method === "session/prompt") {
+      assert.equal(p.sessionId, sessionId);
+      if (scenario.startsWith("failover:")) {
+        if (env.HOME === scenario.slice("failover:".length)) {
+          send({ jsonrpc: "2.0", id, error: { code: -32000, message: "Usage limit exceeded. Resets in 1h" } });
+        } else {
+          send({ method: "session/update", params: { sessionId, update: { sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "备号成功" } } } });
+          rpc(id, { stopReason: "end_turn", modelId: "muse-spark" });
+        }
+        continue;
+      }
+      started = id;
+      snapshot.prompt = p.prompt;
+      send({ id: 102, method: "session/request_permission", params: { sessionId,
+        toolCall: { toolCallId: "builtin", title: "run_command", kind: "execute" },
+        options: [{ kind: "allow_once", optionId: "yes" }, { kind: "reject_once", optionId: "no" }] } });
+    } else if (id === 102) {
+      assert.deepEqual(row.result.outcome, { outcome: "selected", optionId: "no" });
+      snapshot.denied = true;
+      send({ id: 103, method: "session/request_permission", params: { sessionId,
+        toolCall: { toolCallId: "approved", title: "mcp_pios_department__view", kind: "other" },
+        options: [{ kind: "allow_once", optionId: "yes" }, { kind: "reject_once", optionId: "no" }] } });
+    } else if (id === 103) {
+      assert.deepEqual(row.result.outcome, { outcome: "selected", optionId: "yes" });
+      await call(bridge);
+      const update = update => send({ method: "session/update", params: { sessionId, update } });
+      update({ sessionUpdate: "session_info_update" });
+      update({ sessionUpdate: "available_commands_update", availableCommands: [] });
+      update({ sessionUpdate: "usage_update", inputTokens: 18, cachedInputTokens: 9, outputTokens: 3 });
+      const json = JSON.stringify(snapshot);
+      for (const text of [json.slice(0, 32), json.slice(32)]) {
+        update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
+      }
+      rpc(started, { stopReason: "end_turn", modelId: "muse-spark" });
+    } else assert.fail("unexpected Muse request: " + method);
+    continue;
+  }
   if (kind === "claude-code") {
     assert.equal(row.type, "user");
     assert(args.includes("--strict-mcp-config") && args.includes("--no-session-persistence"));

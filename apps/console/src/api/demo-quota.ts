@@ -45,6 +45,21 @@ export function demoQuotaForCli(kind: CliChannelKind): CliAccountQuota | null {
       ],
     };
   }
+  if (kind === "muse") {
+    return {
+      tier: "Meta Muse Pro",
+      fetchedAt: now,
+      groups: [
+        {
+          name: "Muse",
+          buckets: [
+            { id: "muse-window", window: "5h", label: "5h", remainingPercent: 86, resetAt: in3h },
+            { id: "muse-weekly", window: "weekly", label: "Weekly", remainingPercent: 74, resetAt: in5d },
+          ],
+        },
+      ],
+    };
+  }
   return null;
 }
 
@@ -189,6 +204,28 @@ export function buildDemoAccountQuotas(now: number): Readonly<Record<string, Dem
         fetchedAt: now - 120_000,
         balance: null,
         groups: [],
+      },
+    },
+    "muse:main": {
+      priority: 1,
+      health: "healthy",
+      identity: null,
+      quota: {
+        state: "available",
+        reason: null,
+        source: "active_probe",
+        tier: "Meta Muse Pro",
+        fetchedAt: now - 40_000,
+        balance: null,
+        groups: [
+          {
+            name: "Muse",
+            buckets: [
+              { id: "muse-window", window: "5h", label: "5h", remainingPercent: 86, resetAt: in3h },
+              { id: "muse-weekly", window: "weekly", label: "Weekly", remainingPercent: 74, resetAt: in5d },
+            ],
+          },
+        ],
       },
     },
     "deepseek:main": {
@@ -339,6 +376,7 @@ export function refreshDemoRuntimeQuota(
     codex: { ...cli.codex, accounts: { ...cli.codex.accounts } },
     "claude-code": { ...cli["claude-code"], accounts: { ...cli["claude-code"].accounts } },
     opencode: { ...cli.opencode, accounts: { ...cli.opencode.accounts } },
+    muse: { ...cli.muse, accounts: { ...cli.muse.accounts } },
   };
 
   const accounts = normalized.accounts.map(acc => {

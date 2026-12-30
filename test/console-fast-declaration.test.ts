@@ -394,7 +394,7 @@ test("A3/A4: CliToolCard + CliModelsGrid show per-model fast toggle only on Code
   assert.match(codexHtml, /支持加速/);
 
   // Non-Codex CLI tools must NEVER expose fast declaration toggles (A4)
-  for (const kind of ["antigravity", "claude-code", "opencode"] as const) {
+  for (const kind of ["antigravity", "claude-code", "opencode", "muse"] as const) {
     assert.ok(CLI_TOOL_LIST.some(m => m.kind === kind));
     const ch: ChannelDefinition = {
       id: kind,

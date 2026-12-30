@@ -18,6 +18,7 @@ import { claudeCode } from "./claude-code.ts";
 import { codex } from "./codex.ts";
 import { directApi } from "./direct.ts";
 import { ensure, RuntimeError } from "./guard.ts";
+import { muse } from "./muse.ts";
 import { opencode } from "./opencode.ts";
 import { createAdapterRegistry, type Perform, type RunBinding } from "./protocol.ts";
 import { createRunSession, issue } from "./session.ts";
@@ -50,7 +51,7 @@ export function createRuntime(instanceId: string, files: RuntimeFiles, timeoutMs
   const direct = options?.directPerform ?? directApi;
   const implementations: Readonly<Record<ChannelKind, Perform>> = {
     openai: direct, "openai-compatible": direct, "openai-responses": direct, anthropic: direct,
-    gemini: direct, antigravity, codex, "claude-code": claudeCode, opencode,
+    gemini: direct, antigravity, codex, "claude-code": claudeCode, opencode, muse,
   };
   const accounts = createAccounts(instanceId, files);
   const cliSessions = createCliSessionPool();

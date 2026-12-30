@@ -18,6 +18,8 @@ function makeModel(
     readonly fast?: boolean;
     readonly image?: boolean;
     readonly isolated?: boolean;
+    readonly contextLimit?: number;
+    readonly defaultReasoningEffort?: string;
     readonly family?: ModelDefinition["family"];
   } = {},
 ): ModelDefinition {
@@ -35,8 +37,23 @@ function makeModel(
       supportsImageInput: opts.image ?? false,
       history: "ephemeral",
     },
+    ...(opts.contextLimit !== undefined ? { contextLimit: opts.contextLimit } : {}),
+    ...(opts.defaultReasoningEffort !== undefined ? { defaultReasoningEffort: opts.defaultReasoningEffort } : {}),
+    ...(opts.family ? { family: opts.family } : {}),
   };
-  return opts.family ? { ...base, family: opts.family } : base;
+  return base;
+}
+
+function makeCliEntry(
+  installed: boolean,
+  version: string | null,
+  availableVersion: string,
+  accounts: CliChannelStatus["accounts"] = {},
+): CliChannelStatus {
+  return {
+    installed, version, availableVersion, operation: null, channel: null, accountId: null,
+    progress: null, error: null, accounts,
+  };
 }
 
 export function demoModelsForCliKind(kind: CliChannelKind): readonly ModelDefinition[] {
@@ -86,6 +103,18 @@ export function demoModelsForCliKind(kind: CliChannelKind): readonly ModelDefini
       makeModel("haiku", { thinking: [], image: true, isolated: true }),
     ];
   }
+  if (kind === "muse") {
+    return [
+      makeModel("muse-wonder-1.0", {
+        thinking: ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"],
+        image: true, isolated: true, contextLimit: 1_000_000, defaultReasoningEffort: "medium",
+      }),
+      makeModel("muse-spark-1.2", {
+        thinking: ["none", "minimal", "low", "medium", "high", "xhigh", "max"],
+        image: true, isolated: true, contextLimit: 1_000_000, defaultReasoningEffort: "medium",
+      }),
+    ];
+  }
   return [
     makeModel("deepseek-r2", { thinking: ["medium", "high"], isolated: true }),
     makeModel("qwen-3-coder", { thinking: [], isolated: true }),
@@ -98,29 +127,21 @@ export function createDefaultDemoRuntime(): { readonly runtimeView: RuntimeView;
   const codexModels = demoModelsForCliKind("codex");
   const claudeModels = demoModelsForCliKind("claude-code");
   const opencodeModels = demoModelsForCliKind("opencode");
+  const museModels = demoModelsForCliKind("muse");
 
   const nowMs = Date.now();
   const seeds = buildDemoAccountQuotas(nowMs);
   const seed = (key: string) => seeds[key]!;
   const runtimeView: RuntimeView = {
     revision: 8,
-    failover: {
-      api: true,
-      deepseek: true,
-      antigravity: true,
-      codex: true,
-      claude: true,
-      opencode: false,
-    },
+    failover: { api: true, deepseek: true, antigravity: true, codex: true, claude: true, opencode: false, muse: true },
     proxies: [
       { id: "sg-node", url: "http://127.0.0.1:7890" },
       { id: "jp-node", url: "http://127.0.0.1:7891" },
     ],
     channels: [
       {
-        id: "api",
-        kind: "openai",
-        endpoint: "https://api.openai.com/v1/chat/completions",
+        id: "api", kind: "openai", endpoint: "https://api.openai.com/v1/chat/completions",
         models: [
           makeModel("claude-opus-4-6", { thinking: ["off", "low", "medium", "high", "xhigh"], fast: true, image: true }),
           makeModel("gpt-5-4", { thinking: ["off", "low", "medium", "high", "xhigh"], fast: true, image: true }),
@@ -128,9 +149,7 @@ export function createDefaultDemoRuntime(): { readonly runtimeView: RuntimeView;
         ],
       },
       {
-        id: "deepseek",
-        kind: "openai-compatible",
-        endpoint: "https://api.deepseek.com/v1/chat/completions",
+        id: "deepseek", kind: "openai-compatible", endpoint: "https://api.deepseek.com/v1/chat/completions",
         models: [
           makeModel("deepseek-chat", { thinking: [], fast: false }),
           makeModel("deepseek-reasoner", { thinking: ["medium", "high"], fast: false }),
@@ -140,6 +159,7 @@ export function createDefaultDemoRuntime(): { readonly runtimeView: RuntimeView;
       { id: "codex", kind: "codex", models: codexModels },
       { id: "claude", kind: "claude-code", models: claudeModels },
       { id: "opencode", kind: "opencode", models: opencodeModels },
+      { id: "muse", kind: "muse", models: museModels },
     ],
     accounts: [
       {
@@ -192,79 +212,76 @@ export function createDefaultDemoRuntime(): { readonly runtimeView: RuntimeView;
         active: true, generation: 1, configured: true, profileRef: "demo-opencode-1",
         cooldownUntil: null, cooldownReason: null, ...seed("opencode:main"),
       },
+      {
+        channel: "muse", id: "main", auth: "managed", proxyId: null,
+        active: true, generation: 1, configured: true, profileRef: "demo-muse-1",
+        cooldownUntil: null, cooldownReason: null, ...seed("muse:main"),
+      },
     ],
   };
 
   const cliStatus: CliStatus = {
-    antigravity: {
-      installed: true, version: "1.5.4", availableVersion: "1.5.4",
-      operation: null, channel: null, accountId: null, progress: null, error: null,
-      accounts: {
-        "antigravity:work-main": {
-          loggedIn: true, state: "logged_in", lastCheckedAt: now,
-          modelCount: agyModels.length, error: null, models: agyModels,
-          identity: "demo-google@example.com", quota: demoQuotaForCli("antigravity"),
-          quotaState: "available", quotaSource: "active_probe", unifiedQuota: seed("antigravity:work-main").quota,
-        },
-        "antigravity:backup-sg": {
-          loggedIn: true, state: "logged_in", lastCheckedAt: now - 300_000,
-          modelCount: agyModels.length, error: null, models: agyModels,
-          identity: "demo-backup@example.com", quota: null,
-          quotaState: "exhausted", quotaReason: seed("antigravity:backup-sg").quota.reason,
-          quotaSource: "active_probe", unifiedQuota: seed("antigravity:backup-sg").quota,
-        },
+    antigravity: makeCliEntry(true, "1.5.4", "1.5.4", {
+      "antigravity:work-main": {
+        loggedIn: true, state: "logged_in", lastCheckedAt: now,
+        modelCount: agyModels.length, error: null, models: agyModels,
+        identity: "demo-google@example.com", quota: demoQuotaForCli("antigravity"),
+        quotaState: "available", quotaSource: "active_probe", unifiedQuota: seed("antigravity:work-main").quota,
       },
-    },
-    codex: {
-      installed: true, version: "0.167.0", availableVersion: "0.167.0",
-      operation: null, channel: null, accountId: null, progress: null, error: null,
-      accounts: {
-        "codex:main": {
-          loggedIn: true, state: "logged_in", lastCheckedAt: now,
-          modelCount: codexModels.length, error: null, credentialsPresent: true, models: codexModels,
-          identity: "demo-openai@example.com", quota: null,
-          quotaState: "probe_failed", quotaReason: seed("codex:main").quota.reason,
-          quotaSource: "active_probe", unifiedQuota: seed("codex:main").quota,
-        },
-        "codex:backup-pro": {
-          loggedIn: true, state: "logged_in", lastCheckedAt: now - 180_000,
-          modelCount: codexModels.length, error: null, credentialsPresent: true, models: codexModels,
-          identity: "demo-pro@example.com", quota: demoQuotaForCli("codex"),
-          quotaState: "available", quotaSource: "cache", unifiedQuota: seed("codex:backup-pro").quota,
-        },
+      "antigravity:backup-sg": {
+        loggedIn: true, state: "logged_in", lastCheckedAt: now - 300_000,
+        modelCount: agyModels.length, error: null, models: agyModels,
+        identity: "demo-backup@example.com", quota: null,
+        quotaState: "exhausted", quotaReason: seed("antigravity:backup-sg").quota.reason,
+        quotaSource: "active_probe", unifiedQuota: seed("antigravity:backup-sg").quota,
       },
-    },
-    "claude-code": {
-      installed: true, version: "2.1.322", availableVersion: "2.1.322",
-      operation: null, channel: null, accountId: null, progress: null, error: null,
-      accounts: {
-        "claude:main": {
-          loggedIn: true, state: "logged_in", lastCheckedAt: now,
-          modelCount: claudeModels.length, error: null, models: claudeModels,
-          identity: "demo-claude@example.com", quotaState: "unchecked",
-          quotaReason: seed("claude:main").quota.reason, quotaSource: "cache", unifiedQuota: seed("claude:main").quota,
-        },
-        "claude:backup": {
-          loggedIn: false, state: "logged_out", lastCheckedAt: null,
-          modelCount: 0, error: null, models: [],
-          quotaState: "logged_out", quotaReason: seed("claude:backup").quota.reason,
-          quotaSource: "cache", unifiedQuota: seed("claude:backup").quota,
-        },
+    }),
+    codex: makeCliEntry(true, "0.167.0", "0.167.0", {
+      "codex:main": {
+        loggedIn: true, state: "logged_in", lastCheckedAt: now,
+        modelCount: codexModels.length, error: null, credentialsPresent: true, models: codexModels,
+        identity: "demo-openai@example.com", quota: null,
+        quotaState: "probe_failed", quotaReason: seed("codex:main").quota.reason,
+        quotaSource: "active_probe", unifiedQuota: seed("codex:main").quota,
       },
-    },
-    opencode: {
-      installed: true, version: "1.19.5", availableVersion: "1.19.5",
-      operation: null, channel: null, accountId: null, progress: null, error: null,
-      accounts: {
-        "opencode:main": {
-          loggedIn: true, state: "logged_in", lastCheckedAt: now,
-          modelCount: opencodeModels.length, error: null, models: opencodeModels,
-          identity: "demo-opencode@example.com", quotaState: "unsupported",
-          quotaReason: seed("opencode:main").quota.reason, quotaSource: "active_probe",
-          unifiedQuota: seed("opencode:main").quota,
-        },
+      "codex:backup-pro": {
+        loggedIn: true, state: "logged_in", lastCheckedAt: now - 180_000,
+        modelCount: codexModels.length, error: null, credentialsPresent: true, models: codexModels,
+        identity: "demo-pro@example.com", quota: demoQuotaForCli("codex"),
+        quotaState: "available", quotaSource: "cache", unifiedQuota: seed("codex:backup-pro").quota,
       },
-    },
+    }),
+    "claude-code": makeCliEntry(true, "2.1.322", "2.1.322", {
+      "claude:main": {
+        loggedIn: true, state: "logged_in", lastCheckedAt: now,
+        modelCount: claudeModels.length, error: null, models: claudeModels,
+        identity: "demo-claude@example.com", quotaState: "unchecked",
+        quotaReason: seed("claude:main").quota.reason, quotaSource: "cache", unifiedQuota: seed("claude:main").quota,
+      },
+      "claude:backup": {
+        loggedIn: false, state: "logged_out", lastCheckedAt: null,
+        modelCount: 0, error: null, models: [],
+        quotaState: "logged_out", quotaReason: seed("claude:backup").quota.reason,
+        quotaSource: "cache", unifiedQuota: seed("claude:backup").quota,
+      },
+    }),
+    opencode: makeCliEntry(true, "1.19.5", "1.19.5", {
+      "opencode:main": {
+        loggedIn: true, state: "logged_in", lastCheckedAt: now,
+        modelCount: opencodeModels.length, error: null, models: opencodeModels,
+        identity: "demo-opencode@example.com", quotaState: "unsupported",
+        quotaReason: seed("opencode:main").quota.reason, quotaSource: "active_probe",
+        unifiedQuota: seed("opencode:main").quota,
+      },
+    }),
+    muse: makeCliEntry(true, "1.5.5-R11585.1", "1.5.5-R11585.1", {
+      "muse:main": {
+        loggedIn: true, state: "logged_in", lastCheckedAt: now,
+        modelCount: museModels.length, error: null, models: museModels,
+        identity: null, quota: demoQuotaForCli("muse"),
+        quotaState: "available", quotaSource: "active_probe", unifiedQuota: seed("muse:main").quota,
+      },
+    }),
   };
 
   return { runtimeView, cliStatus };
@@ -272,29 +289,14 @@ export function createDefaultDemoRuntime(): { readonly runtimeView: RuntimeView;
 
 export function createOnboardingDemoRuntime(): { readonly runtimeView: RuntimeView; readonly cliStatus: CliStatus } {
   const runtimeView: RuntimeView = {
-    revision: 1,
-    failover: {},
-    proxies: [{ id: "sg-node", url: "http://127.0.0.1:7890" }],
-    channels: [],
-    accounts: [],
+    revision: 1, failover: {}, proxies: [{ id: "sg-node", url: "http://127.0.0.1:7890" }], channels: [], accounts: [],
   };
   const cliStatus: CliStatus = {
-    antigravity: {
-      installed: true, version: "1.5.4", availableVersion: "1.5.4",
-      operation: null, channel: null, accountId: null, progress: null, error: null, accounts: {},
-    },
-    codex: {
-      installed: true, version: "0.167.0", availableVersion: "0.167.0",
-      operation: null, channel: null, accountId: null, progress: null, error: null, accounts: {},
-    },
-    "claude-code": {
-      installed: false, version: null, availableVersion: "2.1.322",
-      operation: null, channel: null, accountId: null, progress: null, error: null, accounts: {},
-    },
-    opencode: {
-      installed: false, version: null, availableVersion: "1.19.5",
-      operation: null, channel: null, accountId: null, progress: null, error: null, accounts: {},
-    },
+    antigravity: makeCliEntry(true, "1.5.4", "1.5.4"),
+    codex: makeCliEntry(true, "0.167.0", "0.167.0"),
+    "claude-code": makeCliEntry(false, null, "2.1.322"),
+    opencode: makeCliEntry(false, null, "1.19.5"),
+    muse: makeCliEntry(false, null, "1.5.5-R11585.1"),
   };
   return { runtimeView, cliStatus };
 }
@@ -332,6 +334,12 @@ function demoDiscoveredCatalog(input: ApiDiscoveryInput): readonly DiscoveredMod
       { id: "deepseek-ai/DeepSeek-V3", displayName: "DeepSeek V3" },
       { id: "deepseek-ai/DeepSeek-R1", displayName: "DeepSeek R1", exactThinkingLevels: ["medium", "high"] },
       { id: "Qwen/Qwen2.5-VL-72B-Instruct", displayName: "Qwen 2.5 VL 72B", supportsImageInput: true },
+    ];
+  }
+  if (lower.includes("api.meta.ai")) {
+    return [
+      { id: "muse-wonder-1.0", displayName: "Muse Wonder 1.0", supportsImageInput: true, exactThinkingLevels: ["low", "medium", "high", "xhigh"] },
+      { id: "muse-spark-1.2", displayName: "Muse Spark 1.2", supportsImageInput: true, exactThinkingLevels: ["low", "medium", "high"] },
     ];
   }
   if (lower.includes("openrouter")) {

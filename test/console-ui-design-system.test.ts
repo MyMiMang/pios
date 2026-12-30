@@ -256,7 +256,7 @@ test("UnifiedAccountQuotaList shows GPU spinning state on targeted refresh and S
   assert.match(settingsHtml, /data-quota-balance="deepseek:main"/);
   assert.match(settingsHtml, /CNY 48\.50/);
   assert.match(settingsHtml, /data-quota-account="api:main"/);
-  assert.doesNotMatch(settingsHtml, /data-quota-account="(antigravity|codex|claude|opencode):/);
+  assert.doesNotMatch(settingsHtml, /data-quota-account="(antigravity|codex|claude|opencode|muse):/);
 
   // Each CLI account renders quota bar exactly once (under its card), never duplicated on top
   const cliChannelIds = new Set(runtimeView.channels.filter(c => c.id !== "api" && c.id !== "deepseek").map(c => c.id));

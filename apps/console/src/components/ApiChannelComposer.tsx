@@ -55,9 +55,9 @@ export function ApiChannelComposer({
   const preview = normalizeEndpointPreview(apiKind, endpoint);
   const [discovery, setDiscovery] = useState<DiscoveryResult | null>(null);
   const [searchText, setSearchText] = useState("");
-  const [selectedIds, setSelectedIds] = useState<readonly string[]>([]);
+  const [selectedIds, setSelectedIds] = useState<readonly string[]>(() => [...(initialPreset.defaultModels ?? [])]);
   const [manualInput, setManualInput] = useState("");
-  const [manualIds, setManualIds] = useState<readonly string[]>([]);
+  const [manualIds, setManualIds] = useState<readonly string[]>(() => [...(initialPreset.defaultModels ?? [])]);
   const [thinkingOverrides, setThinkingOverrides] = useState<Readonly<Record<string, readonly string[]>>>({});
   const [fastOverrides, setFastOverrides] = useState<Readonly<Record<string, boolean>>>({});
   const [formError, setFormError] = useState<string | null>(null);
@@ -82,8 +82,9 @@ export function ApiChannelComposer({
     setPromptCacheKeyMode("auto");
     setTestBanner(null);
     setDiscovery(null);
-    setSelectedIds([]);
-    setManualIds([]);
+    const initialModels = preset.defaultModels?.length ? [...preset.defaultModels] : [];
+    setSelectedIds(initialModels);
+    setManualIds(initialModels);
     setThinkingOverrides({});
     setFastOverrides({});
     setSearchText("");
@@ -178,10 +179,12 @@ export function ApiChannelComposer({
         setSearchText("");
         const prevSet = new Set(selectedIds);
         const kept = res.value.models.filter(m => prevSet.has(m.id)).map(m => m.id);
+        const discIds = new Set(res.value.models.map(m => m.id));
         const defaults = kept.length > 0
           ? kept
           : res.value.models.slice(0, Math.min(3, res.value.models.length)).map(m => m.id);
         setSelectedIds(defaults);
+        setManualIds(prev => (prev.some(id => discIds.has(id)) ? prev.filter(id => !discIds.has(id)) : prev));
         if (res.value.models.length === 0) {
           setTestBanner({ ok: false, text: "已连通服务，但对方未返回公开模型列表，你可以在下方手动补充模型型号。" });
         } else {

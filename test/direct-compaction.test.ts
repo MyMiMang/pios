@@ -88,7 +88,7 @@ test("ctx-4: session model and compaction settings are resolved from the attempt
   assert.match(runner, /resolveContextBudget\(io.account.channel.kind, modelId,/);
   assert.match(runner, /contextWindow:\s*budget.contextWindowTokens/);
   assert.match(runner, /retry:\s*\{\s*enabled:\s*false/);
-  for (const channel of ["antigravity", "claude-code", "codex", "opencode"] as const)
+  for (const channel of ["antigravity", "claude-code", "codex", "opencode", "muse"] as const)
     assert.equal(resolveContextBudget(channel, "fixture", WINDOW).supportsInPlaceCompaction, false);
   const usage = { inputTokens: 700, outputTokens: 3, cachedInputTokens: 400, cacheWriteTokens: 100 };
   assert.equal(toPiUsage(usage, "anthropic").totalTokens, 1_203);

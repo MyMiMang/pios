@@ -36,13 +36,19 @@ if (kind === "claude-code") {
   assert.equal(env.DISABLE_AUTOUPDATER, "1");
 }
 if (kind === "opencode") assert.equal(env.OPENCODE_DISABLE_AUTOUPDATE, "1");
+const museLevels = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
+if (kind === "muse") {
+  assert.equal(env.MUSE_NO_AUTO_UPDATE, "1");
+  if (args[0] === "login") assert.notEqual(env.MUSE_LOGIN, "0");
+  else assert.equal(env.MUSE_LOGIN, "0");
+}
 const fake = join(vendor, kind === "codex" ? "auth.json" : "test-signin");
 const mode = file => existsSync(join(base, file));
 const loggedIn = existsSync(fake);
 const note = value => appendFileSync(join(base, "observed"), value + "\n", { mode: 0o600 });
 note(args.join(" "));
 const starts = {
-  antigravity: "acp --login", codex: "login", "claude-code": "auth login", opencode: "auth login",
+  antigravity: "acp --login", codex: "login", "claude-code": "auth login", opencode: "auth login", muse: "login",
 };
 if (mode("proxy")) {
   const relay = new URL(env.HTTPS_PROXY);
@@ -64,6 +70,16 @@ if (starts[kind] === args.join(" ")) {
   }
   if (mode("reject")) process.exit(3);
   writeFileSync(fake, "simulated-credential-never-echo", { mode: 0o600 });
+  process.exit(0);
+}
+if (kind === "muse" && args.join(" ") === "usage --json") {
+  if (mode("usage-logout")) { console.error("not logged in"); process.exit(1); }
+  if (!loggedIn || mode("usage-fail")) process.exit(1);
+  const now = Math.floor(Date.now() / 1000);
+  console.log(JSON.stringify({ tier: "Pro",
+    window: { used_percent: mode("usage-exhausted") ? 100 : 25, window_duration_mins: 300, resets_at: now + 3600 },
+    weekly: { used_percent: 40, window_duration_mins: 10080, resets_at: now + 86400 },
+  }));
   process.exit(0);
 }
 if (kind === "antigravity" && args[0] === "models") {
@@ -129,6 +145,9 @@ if (kind === "codex") {
 } else if (kind === "claude-code") {
   assert.deepEqual(args, ["-p", "--input-format", "stream-json", "--output-format", "stream-json",
     "--verbose", "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--no-session-persistence"]);
+} else if (kind === "muse") {
+  if (args[0] === "serve") assert(loggedIn && mode("empty"));
+  else assert.deepEqual(args, ["acp", "--provider", "meta", "--disable-sandbox", "--disable-write", "--disable-shell", "--disable-request-user-input"]);
 } else assert.deepEqual(args, ["acp"]);
 
 const send = obj => console.log(JSON.stringify(obj));
@@ -138,7 +157,19 @@ for await (const line of createInterface({ input: process.stdin })) {
   const { method, params, id } = req;
   note(method ?? req.type);
   const ok = result => send({ jsonrpc: "2.0", id, result });
-  if (kind === "claude-code") {
+  if (kind === "muse" && args[0] === "serve") {
+    if (method === "initialize") ok({});
+    else if (method === "initialized") ready = true;
+    else {
+      assert(ready);
+      assert.equal(method, "model/list");
+      ok({ models: [{ modelId: "muse-spark", variants: museLevels, defaultReasoningEffort: "medium", contextLimit: 262144 }] });
+    }
+  } else if (kind === "muse" && method === "initialize") {
+    assert.equal(params.protocolVersion, 1);
+    ok({ protocolVersion: 1, agentCapabilities: { loadSession: true, promptCapabilities: { image: true },
+      mcpCapabilities: { http: true } } });
+  } else if (kind === "claude-code") {
     assert.equal(req.request?.subtype, "initialize");
     assert.equal(req.type, "control_request");
     assert.equal(req.request_id, "probe-1");
@@ -183,7 +214,13 @@ for await (const line of createInterface({ input: process.stdin })) {
     assert.equal(method, "session/new");
     assert.deepEqual(params.mcpServers, []);
     assert.equal(params.cwd, process.cwd());
-    if (kind === "antigravity") {
+    if (kind === "muse") {
+      if (!loggedIn) send({ jsonrpc: "2.0", id, error: { code: -32000, message: "log in to Muse before opening a session" } });
+      else ok({ sessionId: "muse-probe", configOptions: mode("empty") ? [] : [
+        { id: "model", category: "model", type: "select", currentValue: "muse-spark", options: [{ value: "muse-spark" }] },
+        { id: "effort", category: "thought_level", type: "select", currentValue: "medium", options: museLevels.map(value => ({ value })) },
+      ] });
+    } else if (kind === "antigravity") {
       if (loggedIn) ok({ sessionId: "test", _meta: { antigravity: { tier: { name: "Google AI Ultra" } } } });
       else send({ jsonrpc: "2.0", id, error: { code: -32000, message: "Authentication required" } });
     } else ok({ sessionId: "local", configOptions: [

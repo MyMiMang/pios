@@ -18,14 +18,19 @@ export type ManagedRelease = Readonly<{
 export type MirrorFixtures = Partial<Record<CliChannelKind, ManagedRelease>>;
 export type Download = (url: string,
   consume: (stream: AsyncIterable<unknown>, total: number | null, signal: AbortSignal) => Promise<void>) => Promise<void>;
-const maxDownload = 384 * 1024 * 1024;
-const legacyNames = { antigravity: "agy", "claude-code": "claude", codex: "codex", opencode: "opencode" };
+const maxDownload = 768 * 1024 * 1024;
+const legacyNames = { antigravity: "agy", "claude-code": "claude", codex: "codex", opencode: "opencode", muse: "muse" };
 
-function checked(release: ManagedRelease, test: boolean) {
+export function checked(release: ManagedRelease, test: boolean) {
   const target = new URL(release.url);
+  const muse = !test && release.version === pins.muse.version && release.archive === "binary" &&
+    Object.values(pins.muse.assets).some(a => a.url === release.url && a.entry === release.entry && a.integrity === release.integrity) &&
+    release.url.startsWith(`https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=${release.version}&file=`) &&
+    /^muse-(?:aarch64|x86)-(?:macos|linux|windows\.exe)$/.test(target.searchParams.get("file") ?? "");
   const host = test ? target.protocol === "http:" && target.hostname === product.host :
     target.protocol === "https:" && ["storage.googleapis.com", "registry.npmjs.org"].includes(target.hostname);
-  if (!host || target.username || target.password || target.search || target.hash ||
+  if ((!muse && (!host || release.url.includes("?"))) || /[@#\s\\]/.test(release.url.split("/")[2]!) || release.url.includes("#") ||
+    target.username || target.password ||
     !/^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(release.version) ||
     !/^sha(?:256|512)-[a-zA-Z0-9+/]+={0,2}$/.test(release.integrity) ||
     !["tar.gz", "binary"].includes(release.archive)) throw Error("Invalid managed release");
@@ -99,18 +104,20 @@ export async function downloadAsset(release: Pick<ManagedRelease, "url" | "integ
 
 async function downloadOnce(release: Pick<ManagedRelease, "url" | "integrity">, dest: string, download: Download,
   signal: AbortSignal, progress: (p: InstallProgress) => void, created: (stamp: Stats) => void) {
+  const limit = Object.values(pins.muse.assets).some(a => a.url === release.url && a.integrity === release.integrity)
+    ? maxDownload : 384 * 1024 * 1024;
   const [algorithm, base64] = release.integrity.split("-");
   const h = createHash(algorithm!);
   let downloadedBytes = 0, totalBytes: number | null = null;
   await download(release.url, async (stream, size, active) => {
-    if (size !== null && (!Number.isSafeInteger(size) || size <= 0 || size > maxDownload)) throw Error("integrity_mismatch");
+    if (size !== null && (!Number.isSafeInteger(size) || size <= 0 || size > limit)) throw Error("integrity_mismatch");
     totalBytes = size;
     const out = await open(dest, "wx", 0o600);
     try {
       created(await out.stat());
       for await (const chunk of stream) {
         active.throwIfAborted();
-        if (!Buffer.isBuffer(chunk) || (downloadedBytes += chunk.length) > maxDownload) throw Error("integrity_mismatch");
+        if (!Buffer.isBuffer(chunk) || (downloadedBytes += chunk.length) > limit) throw Error("integrity_mismatch");
         h.update(chunk);
         await out.writeFile(chunk);
         progress({ phase: "downloading", downloadedBytes, totalBytes });

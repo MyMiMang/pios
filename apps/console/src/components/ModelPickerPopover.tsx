@@ -34,7 +34,7 @@ export function sanitizeModelPick(
   };
 }
 
-type ChannelFilterId = "all" | "api" | "antigravity" | "claude-code" | "codex" | "opencode";
+type ChannelFilterId = "all" | "api" | "antigravity" | "claude-code" | "codex" | "opencode" | "muse";
 
 const CHANNEL_FILTERS: readonly { readonly id: ChannelFilterId; readonly label: string }[] = [
   { id: "all", label: "全部" },
@@ -43,6 +43,7 @@ const CHANNEL_FILTERS: readonly { readonly id: ChannelFilterId; readonly label: 
   { id: "claude-code", label: "Claude Code" },
   { id: "codex", label: "Codex" },
   { id: "opencode", label: "OpenCode" },
+  { id: "muse", label: "Muse" },
 ];
 
 const BAR_HEIGHTS = [3, 5, 7, 9, 10] as const;

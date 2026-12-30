@@ -11,7 +11,7 @@ import { modelMetadata } from "../packages/runtime/src/discovery.ts";
 import { api, chatReply, configure, environment, model, selection, server, signedInCli, turn, type Json } from "./runtime-support.ts";
 import { fixture } from "./support.ts";
 
-const NON_FAST_KINDS: readonly ChannelKind[] = ["anthropic", "gemini", "antigravity", "claude-code", "opencode"];
+const NON_FAST_KINDS: readonly ChannelKind[] = ["anthropic", "gemini", "antigravity", "claude-code", "opencode", "muse"];
 
 function codexFixture(root: string): string {
   const script = join(root, "mock-codex-fast.mjs");
@@ -85,7 +85,7 @@ test("modelMetadata 精确区分未上报/空数组与显式否认，catalog 严
   assert.throws(() => createCatalog([{ ...base, fastOverrides: tooMany }]), /invalid_fast_overrides/);
 
   for (const kind of NON_FAST_KINDS) {
-    const cli = kind === "antigravity" || kind === "claude-code" || kind === "opencode";
+    const cli = kind === "antigravity" || kind === "claude-code" || kind === "opencode" || kind === "muse";
     const endpoint = cli ? undefined : kind === "gemini"
       ? "http://127.0.0.1:3000/v1beta/models/{model}:streamGenerateContent" : "http://127.0.0.1:3000/v1/messages";
     const item = model("m1", cli ? { nativeExecution: true, requiresIsolatedHome: true, history: "unknown" } : {});

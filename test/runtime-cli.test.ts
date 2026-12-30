@@ -226,15 +226,15 @@ test("闲置会话在切号或父级撤销时释放；移除后同名重建不�
 });
 
 test("工具已交活也等本次 CLI 终帧，真实回显计量；不再接纳后续普通输出", async t => {
-  for (const kind of ["antigravity", "claude-code", "codex", "opencode"] as const) {
+  for (const kind of ["antigravity", "claude-code", "codex", "opencode", "muse"] as const) {
     const h = cli(t);
-    await configure(h.runtime, channel(kind));
-    const pick = kind === "antigravity" ? chooseAgy : selection(kind === "codex"
+    await configure(h.runtime, kind === "muse" ? { ...channel(kind), models: [model("muse-spark", { requiresIsolatedHome: true, nativeExecution: true, exactThinkingLevels: ["high"] })] } : channel(kind));
+    const pick = kind === "muse" ? selection({ model: "muse-spark", thinking: "high" }) : kind === "antigravity" ? chooseAgy : selection(kind === "codex"
       ? { thinking: "ultra", fast: true } : { thinking: "high" });
     const { session, input } = turn(h, pick, ["department.view"]);
     const result = await session.execute({ ...input, async invoke() { return { terminal: true, value: { ok: true } }; } });
     assert.equal(result.text, "");
-    assert.deepEqual(result.receipt.usage, { inputTokens: 5, outputTokens: 3 });
+    assert.deepEqual(result.receipt.usage, kind === "muse" ? { inputTokens: 18, outputTokens: 3, cachedInputTokens: 9 } : { inputTokens: 5, outputTokens: 3 });
   }
 });
 

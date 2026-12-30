@@ -13,17 +13,22 @@ function definition(kind: CliChannelKind, id: string, row: Obj, family?: ModelDe
   // Explicit capability denial wins over all advertised effort menus, including stale aliases.
   const advertised = row.supportsEffort === false ? [] : details.exactThinkingLevels ?? [];
   const levels = family ? order.filter(level => Object.hasOwn(family.variants, level))
-    : advertised.filter(s => kind === "codex" || (s !== "ultra" && s !== "persistent"));
-  const inferredImage = inferImageInput(id);
+    : advertised.filter(s => kind === "codex" || (s !== "persistent" && (kind === "muse" || s !== "ultra")));
+  const inferredImage = kind === "muse" && /^muse-/i.test(id) ? true : inferImageInput(id);
   const supportsImageInput = details.supportsImageInput !== undefined
     ? details.supportsImageInput
     : (kind === "antigravity" || kind === "claude-code")
       ? inferredImage !== false
       : inferredImage === true;
-  return { id, platform, ...(family ? { family } : {}), capabilities: {
+  const { contextLimit, defaultReasoningEffort } = row;
+  return { id, platform,
+    ...(kind === "muse" && typeof contextLimit === "number" && Number.isSafeInteger(contextLimit) && contextLimit > 0 ? { contextLimit } : {}),
+    ...(kind === "muse" && typeof defaultReasoningEffort === "string" && levels.includes(defaultReasoningEffort) ? { defaultReasoningEffort } : {}),
+    ...(family ? { family } : {}), capabilities: {
     supportsTools: row.supportsTools !== false, supportsStreaming: true, supportsAbort: true,
     nativeExecution: true, requiresIsolatedHome: true, history: "unknown", exactThinkingLevels: levels,
-    supportsFast: kind === "codex" && details.supportsFast === true, supportsImageInput,
+    supportsFast: kind === "codex" && details.supportsFast === true,
+    supportsImageInput: kind === "muse" && row.supportsImageInput === false ? false : supportsImageInput,
   } };
 }
 
@@ -33,7 +38,7 @@ function catalog(kind: CliChannelKind, candidates: Iterable<ModelDefinition>) {
   return channelDefinition({ id: kind, kind, models }).models;
 }
 
-export function cliModels(kind: "codex" | "claude-code" | "opencode", rows: readonly unknown[]) {
+export function cliModels(kind: "codex" | "claude-code" | "opencode" | "muse", rows: readonly unknown[]) {
   const selected = new Map<string, ModelDefinition>();
   for (const row of rows) {
     const item = typeof row === "string" ? { id: row } : row;
@@ -81,19 +86,37 @@ export function googleModels(tsv: string) {
 function options(group?: Obj): Obj[] {
   return objects(group?.options).flatMap(o => o.value !== undefined ? [o] : objects(o.options));
 }
-export function openCodeModels(created: Obj) {
+function acpModels(kind: "opencode" | "muse", created: Obj) {
   const config = objects(created.configOptions);
   const picker = config.find(o => o.category === "model" || o.id === "model");
-  const effort = config.find(o => o.category === "thought_level" || o.id === "effort" || o.id === "thought_level");
+  const effort = config.find(o => o.category === "thought_level" || o.id === "effort" || o.id === "thought_level" ||
+    (kind === "muse" && (o.id === "reasoning_effort" || o.category === "reasoning_effort")));
   const selected = isObj(created.models) ? created.models : {};
   const active = picker?.currentValue ?? selected.currentModelId;
   const choices = options(picker);
   const rows = choices.length ? choices : objects(selected.availableModels);
-  return cliModels("opencode", rows.map(item => {
+  return cliModels(kind, rows.map(item => {
     const id = item.value ?? item.modelId ?? item.id;
     const match = item.thoughtLevels ?? item.exactThinkingLevels;
     // ACP thought_level describes the current model. Never attribute a sibling's menu to another model.
     const levels = match ?? (id === active || rows.length === 1 ? options(effort).map(o => o.value) : []);
     return { ...item, id, exactThinkingLevels: levels };
+  }));
+}
+
+export function openCodeModels(created: Obj) {
+  return acpModels("opencode", created);
+}
+
+export function museModels(created: Obj, serveModels: readonly unknown[] = []) {
+  const models = acpModels("muse", created);
+  if (models.length || !serveModels.length) return models;
+  return cliModels("muse", serveModels.filter(isObj).map(row => {
+    const variants: unknown[] = Array.isArray(row.variants) ? row.variants : isObj(row.variants) ? Object.keys(row.variants) : [];
+    const levels = variants.map(v => isObj(v) ? v.reasoningEffort ?? v.reasoning_effort ?? v.value ?? v.id : v);
+    const defaultReasoningEffort = row.defaultReasoningEffort ?? row.default_reasoning_effort;
+    if (defaultReasoningEffort) levels.push(defaultReasoningEffort);
+    return { ...row, id: row.modelId ?? row.id ?? row.model, contextLimit: row.contextLimit ?? row.context_limit,
+      defaultReasoningEffort, exactThinkingLevels: levels };
   }));
 }

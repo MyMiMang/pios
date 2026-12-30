@@ -25,7 +25,7 @@ export type ContextBudgetInput = Readonly<{
 }>;
 
 const cliWindows: Readonly<Record<CliChannelKind, number>> = Object.freeze({
-  antigravity: 160_000, "claude-code": 200_000, codex: 200_000, opencode: 128_000,
+  antigravity: 160_000, "claude-code": 200_000, codex: 200_000, opencode: 128_000, muse: 200_000,
 });
 const nonNegative = (value: number | null | undefined): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
@@ -34,7 +34,8 @@ const tokenCount = (value: number | null | undefined) => nonNegative(value) ? va
 export function resolveContextBudget(channelKind: ChannelKind, model: string, overrideWindowTokens?: number): ContextBudgetSpec {
   const cli = isCliKind(channelKind);
   const family = model.split("/").at(-1)?.toLowerCase() ?? "";
-  const defaultWindow = cli && channelKind !== "antigravity" ? cliWindows[channelKind]
+  const defaultWindow = channelKind === "muse" && /^muse-(?:spark|wonder)(?:[-.]|$)/.test(family) ? 1_000_000
+    : cli && channelKind !== "antigravity" ? cliWindows[channelKind]
     : /^gemini(?:-|$)/.test(family) ? 1_000_000
     : /^(?:claude|gpt-[56]|o[134])(?:[-.]|$)/.test(family) ? 200_000
     : channelKind === "antigravity" ? cliWindows.antigravity : 128_000;
@@ -50,7 +51,7 @@ export function resolveContextBudget(channelKind: ChannelKind, model: string, ov
 export function observedContextTokens(channelKind: ChannelKind, usage?: Usage | null): number | null {
   if (!nonNegative(usage?.inputTokens)) return null;
   const cached = tokenCount(usage.cachedInputTokens), output = tokenCount(usage.outputTokens);
-  const used = channelKind === "anthropic" || channelKind === "claude-code" || channelKind === "antigravity" || channelKind === "opencode"
+  const used = channelKind === "anthropic" || channelKind === "claude-code" || channelKind === "antigravity" || channelKind === "opencode" || channelKind === "muse"
     ? usage.inputTokens + cached + tokenCount(usage.cacheWriteTokens) + output
     : Math.max(usage.inputTokens, cached) + output;
   return Math.min(Number.MAX_SAFE_INTEGER, used);

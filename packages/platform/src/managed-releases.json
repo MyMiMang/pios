@@ -162,5 +162,46 @@
         "entry": "package/bin/opencode.exe"
       }
     }
+  },
+  "muse": {
+    "version": "1.5.5-R11585.1",
+    "assets": {
+      "darwin-arm64": {
+        "url": "https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=1.5.5-R11585.1&file=muse-aarch64-macos",
+        "integrity": "sha256-WRInfDcPWIIWsYLS35t0fPDP4BnLaNSz6ltKRkK94nI=",
+        "archive": "binary",
+        "entry": "muse"
+      },
+      "darwin-x64": {
+        "url": "https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=1.5.5-R11585.1&file=muse-x86-macos",
+        "integrity": "sha256-CQiH7qfd10ytZQ+0l001SS4h/LLaq/2lf5NXDc3+xB4=",
+        "archive": "binary",
+        "entry": "muse"
+      },
+      "linux-arm64": {
+        "url": "https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=1.5.5-R11585.1&file=muse-aarch64-linux",
+        "integrity": "sha256-yh9xA0Vj0VQtig06eM8fLswaqTQvopdt5m3j8E4QKhM=",
+        "archive": "binary",
+        "entry": "muse"
+      },
+      "linux-x64": {
+        "url": "https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=1.5.5-R11585.1&file=muse-x86-linux",
+        "integrity": "sha256-zTQhHKPiKhhHEIwOomMaVPXmgrXEzNojEkQ2hc3kCa8=",
+        "archive": "binary",
+        "entry": "muse"
+      },
+      "win32-arm64": {
+        "url": "https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=1.5.5-R11585.1&file=muse-aarch64-windows.exe",
+        "integrity": "sha256-a7YHqzlFMoMlJYIDT1BHdtvZEW2jVjlUt85o8a7fgBk=",
+        "archive": "binary",
+        "entry": "muse.exe"
+      },
+      "win32-x64": {
+        "url": "https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=1.5.5-R11585.1&file=muse-x86-windows.exe",
+        "integrity": "sha256-mTEvhZLJzJT/SH4om4G0goSHo4MsvJJsyyFOPeyURaQ=",
+        "archive": "binary",
+        "entry": "muse.exe"
+      }
+    }
   }
 }

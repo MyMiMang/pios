@@ -38,6 +38,7 @@ export const CHANNEL_KIND_LABELS: Readonly<Record<ChannelKind, string>> = {
   codex: "Codex · 独立环境",
   "claude-code": "Claude · 独立环境",
   opencode: "OpenCode · 独立环境",
+  muse: "Muse Code · 独立环境",
 };
 
 export const CHANNEL_KIND_NOTES: Readonly<Record<ChannelKind, string>> = {
@@ -50,6 +51,7 @@ export const CHANNEL_KIND_NOTES: Readonly<Record<ChannelKind, string>> = {
   codex: "独立运行目录与隔离配置，不读取宿主机个人登录",
   "claude-code": "独立隔离目录运行，按需读取项目获准材料",
   opencode: "独立隔离目录运行，受统一安全规则约束",
+  muse: "Meta 官方编程代理，已关闭自带高危命令，支持浏览器扫码登录、1M 长上下文与多档思考深度",
 };
 
 export const CLI_CHANNEL_KINDS: readonly ChannelKind[] = [
@@ -57,6 +59,7 @@ export const CLI_CHANNEL_KINDS: readonly ChannelKind[] = [
   "codex",
   "claude-code",
   "opencode",
+  "muse",
 ];
 
 export const API_CHANNEL_KINDS: readonly ChannelKind[] = [
@@ -167,8 +170,8 @@ const THINKING_META_MAP: Readonly<Record<string, ThinkingLevelMeta>> = {
   max: { label: "最大", hint: "极限难题", bars: 5 },
   "最大": { label: "最大", hint: "极限难题", bars: 5 },
   "最高": { label: "最大", hint: "极限难题", bars: 5 },
-  ultra: { label: "深度", hint: "深度推演", bars: 5 },
-  "深度": { label: "深度", hint: "深度推演", bars: 5 },
+  ultra: { label: "深度", hint: "超深度推演", bars: 5 },
+  "深度": { label: "深度", hint: "超深度推演", bars: 5 },
   persistent: { label: "持久", hint: "持续推演", bars: 5 },
   "持久": { label: "持久", hint: "持续推演", bars: 5 },
 };
@@ -185,11 +188,12 @@ export function getThinkingMeta(level: string): ThinkingLevelMeta {
   return { label: formatThinkingLabel(level), hint: "推理档位", bars: 3 };
 }
 
-export function resolveChannelFilterGroup(channel: Pick<ChannelOption, "id" | "kind" | "name">): "api" | "antigravity" | "claude-code" | "codex" | "opencode" {
+export function resolveChannelFilterGroup(channel: Pick<ChannelOption, "id" | "kind" | "name">): "api" | "antigravity" | "claude-code" | "codex" | "opencode" | "muse" {
   if (channel.kind === "antigravity" || channel.id === "antigravity") return "antigravity";
   if (channel.kind === "claude-code" || channel.id === "claude-code" || channel.id === "claude") return "claude-code";
   if (channel.kind === "codex" || channel.id === "codex") return "codex";
   if (channel.kind === "opencode" || channel.id === "opencode") return "opencode";
+  if (channel.kind === "muse" || channel.id === "muse") return "muse";
   return "api";
 }
 
@@ -199,6 +203,7 @@ export function formatChannelShortBadge(channel: Pick<ChannelOption, "id" | "kin
   if (group === "claude-code") return "CC";
   if (group === "codex") return "Codex";
   if (group === "opencode") return "OC";
+  if (group === "muse") return "MU";
   return "API";
 }
 
@@ -236,6 +241,13 @@ export const CHANNEL_CATALOG: readonly ChannelOption[] = [
       { id: "deepseek-r2", name: "OpenCode · DeepSeek R2", shortName: "DeepSeek R2", desc: "清爽好用的中文分析与资料整理", thinkingLevels: ["中", "高"], defaultThinking: "高", supportsFast: false, supportsImageInput: false },
     ],
   },
+  {
+    id: "muse", name: "Muse Code", note: "Meta 官方编程代理，已关闭自带高危命令，支持浏览器扫码登录、1M 长上下文与多档思考深度", kind: "muse",
+    models: [
+      { id: "muse-wonder-1.0", name: "Muse Wonder 1.0", shortName: "Muse Wonder 1.0", desc: "Meta 官方 1M 长上下文深度推理与代码分析", thinkingLevels: ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"], defaultThinking: "medium", supportsFast: false, supportsImageInput: true },
+      { id: "muse-spark-1.2", name: "Muse Spark 1.2", shortName: "Muse Spark 1.2", desc: "反应快、兼顾看图与日常高效推进", thinkingLevels: ["none", "minimal", "low", "medium", "high", "xhigh", "max"], defaultThinking: "medium", supportsFast: false, supportsImageInput: true },
+    ],
+  },
 ];
 
 export function deriveExecutiveModelCatalog(
@@ -266,7 +278,9 @@ export function deriveExecutiveModelCatalog(
             ? `${CHANNEL_KIND_LABELS[ch.kind]} · 账号已就绪`
             : `${CHANNEL_KIND_LABELS[ch.kind]} · 需先在设置里启用账号`,
           thinkingLevels,
-          defaultThinking: cli ? (explicit[0] ?? null) : null,
+          defaultThinking: cli
+            ? (m.defaultReasoningEffort && explicit.includes(m.defaultReasoningEffort) ? m.defaultReasoningEffort : (explicit[0] ?? null))
+            : null,
           allowDefaultThinking: !cli,
           supportsFast: m.capabilities.supportsFast,
           supportsImageInput: Boolean(m.capabilities.supportsImageInput),

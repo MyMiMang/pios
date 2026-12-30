@@ -19,8 +19,8 @@ import type { ModelRouteSnapshot, Run } from "./work.ts";
 import type { MessageId, MissionId, RoleId, RunId, SegmentId, UtcMillis } from "./organization.ts";
 
 export type ChannelKind = "openai" | "openai-compatible" | "openai-responses" | "anthropic" | "gemini"
-  | "antigravity" | "codex" | "claude-code" | "opencode";
-export const CLI_KINDS = Object.freeze(["antigravity", "codex", "claude-code", "opencode"] as const);
+  | "antigravity" | "codex" | "claude-code" | "opencode" | "muse";
+export const CLI_KINDS = Object.freeze(["antigravity", "codex", "claude-code", "opencode", "muse"] as const);
 export type CliChannelKind = typeof CLI_KINDS[number];
 export type ApiChannelKind = Exclude<ChannelKind, CliChannelKind>;
 export function isCliKind(kind: unknown): kind is CliChannelKind {
@@ -39,6 +39,7 @@ export type ChannelCapabilities = Readonly<{
 }>;
 export type ModelDefinition = Readonly<{
   id: string; platform: RuntimePlatform; capabilities: ChannelCapabilities;
+  contextLimit?: number; defaultReasoningEffort?: string;
   /** Only catalog-confirmed Antigravity family members. No suffix parsing. */
   family?: Readonly<{ base: string | null; variants: Readonly<Record<string, string>> }>;
 }>;

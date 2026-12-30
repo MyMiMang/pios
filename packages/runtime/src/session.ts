@@ -421,7 +421,9 @@ export function createRunSession(ctx: RunContext) {
   ensure(minted, "unissued_context", "denied");
   issued.delete(ctx);
   const { resources, budgetOptions } = minted;
-  const makeTracker = (windowTokens?: number) => createContextBudgetTracker(resolveContextBudget(
+  const museLimit = resources.account.channel.kind === "muse" ? resources.account.channel.models.find(m =>
+    m.platform === process.platform && m.id === ctx.modelRoute.sent.model)?.contextLimit : undefined;
+  const makeTracker = (windowTokens = museLimit) => createContextBudgetTracker(resolveContextBudget(
     resources.account.channel.kind, ctx.modelRoute.sent.model, windowTokens));
   const ledger = createToolConclusionLedger();
   let tracker = makeTracker(budgetOptions.contextWindowTokens);

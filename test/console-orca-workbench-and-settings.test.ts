@@ -377,6 +377,7 @@ test("summarizeCliQuotaForSidebar extracts real CLI buckets honestly and never f
     },
     "claude-code": { installed: false, version: null, availableVersion: "1.0", operation: null, channel: null, accountId: null, progress: null, error: null, accounts: {} },
     opencode: { installed: false, version: null, availableVersion: "1.0", operation: null, channel: null, accountId: null, progress: null, error: null, accounts: {} },
+    muse: { installed: false, version: null, availableVersion: "1.5.5-R11585.1", operation: null, channel: null, accountId: null, progress: null, error: null, accounts: {} },
   };
   const sum = summarizeCliQuotaForSidebar(realCli);
   assert.equal(sum.connected, true);

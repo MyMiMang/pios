@@ -15,41 +15,39 @@ import { startHost } from "../apps/desktop/host.ts";
 import { fixture } from "./support.ts";
 import { configure, environment, model, ok, selection, server, turn, until } from "./runtime-support.ts";
 import { add, archive, asset, checkForegroundLogin, entry, finished, installed, program, samples } from "./runtime-cli-fixtures.ts";
-
 const platforms = ["darwin", "linux", "win32"].flatMap(os => ["x64", "arm64"].map(arch => os + "-" + arch));
 const sub = (kind: CliChannelKind) => kind === "antigravity" ? "agy-acp" : "profiles";
 const profilePath = (root: string, channel: CliChannelKind, ref: string) => join(root, sub(channel), ref);
 const pending = (path: string) => readdirSync(path).filter(s => s.startsWith(".staging-") || s.startsWith(".auth-"));
-
-test("24 份发布针脚：版本、官方来源、哈希长度、Windows 原始文件与平台入口", () => {
-  const versions = { antigravity: "1.5.4-5037094733742080", codex: "0.167.0", "claude-code": "2.1.322", opencode: "1.19.5" };
+test("30 份发布针脚：版本、官方来源、哈希长度、Windows 原始文件与平台入口", () => {
+  const versions = { antigravity: "1.5.4-5037094733742080", codex: "0.167.0", "claude-code": "2.1.322", opencode: "1.19.5", muse: "1.5.5-R11585.1" };
   const seen = new Set<string>();
   for (const kind of CLI_KINDS) {
     for (const platform of platforms) {
       const r = pinnedRelease(kind, platform)!;
       const google = kind === "antigravity", windows = platform.startsWith("win32");
       assert.equal(r.version, versions[kind]);
-      const url = endpoint(r.url);
+      const meta = kind === "muse";
+      const url = meta ? new URL(r.url) : endpoint(r.url);
       assert.equal(url.href, r.url);
-      assert.equal(url.origin, google ? "https://storage.googleapis.com" : "https://registry.npmjs.org");
-      assert(url.pathname.includes(r.version));
-      assert.equal(r.archive, google && windows ? "binary" : "tar.gz");
+      assert.equal(url.origin, meta ? "https://lookaside.facebook.com" : google ? "https://storage.googleapis.com" : "https://registry.npmjs.org");
+      assert(meta ? url.searchParams.get("version") === r.version : url.pathname.includes(r.version));
+      assert.equal(r.archive, meta || google && windows ? "binary" : "tar.gz");
       assert.equal(r.entry.endsWith(".exe"), windows);
       if (kind === "codex") assert.match(r.entry, /^package\/vendor\/[^/]+\/bin\/codex(\.exe)?$/);
       const [alg, data] = r.integrity.split("-");
-      assert.equal(alg, google ? "sha256" : "sha512");
-      assert.equal(Buffer.from(data!, "base64").length, google ? 32 : 64);
+      assert.equal(alg, google || meta ? "sha256" : "sha512");
+      assert.equal(Buffer.from(data!, "base64").length, google || meta ? 32 : 64);
       assert(!seen.has(r.integrity));
       seen.add(r.integrity);
     }
     assert.equal(pinnedRelease(kind, "other"), null);
   }
-  assert.equal(seen.size, 24);
+  assert.equal(seen.size, 30);
   for (const bad of ["https://user@registry.npmjs.org/@openai/codex", "https://user:pass@example.com/v1",
     "https://@example.com/v1", "http://user@127.0.0.1:8080/"]) assert.throws(() => endpoint(bad), /invalid_endpoint/);
   assert.throws(() => endpoint("http://user@127.0.0.1:8080/", true), /invalid_endpoint/);
 });
-
 test("Codex 作用域路径安装：先验摘要再检查全包；篡改一字节不覆盖旧版，后置穿越、硬链接、软链接及重复名全部拒绝", async t => {
   const f = fixture(t);
   const good = archive({ name: entry, content: "mock" });
@@ -94,7 +92,6 @@ test("Codex 作用域路径安装：先验摘要再检查全包；篡改一字�
     } finally { await host.close(); }
   }
 });
-
 test("GNU 长文件名只忽略已验全名的 100 字节截断别名；恶意长名或无关越界别名仍拒绝", async t => {
   const path = "package/vendor/x86_64-unknown-linux-musl/codex-resources/voice/lib/gstreamer-1.0/libgstaudioconvert.so";
   const alias = path.slice(0, 100);
@@ -120,7 +117,6 @@ test("GNU 长文件名只忽略已验全名的 100 字节截断别名；恶意�
     } finally { await host.close(); }
   }
 });
-
 test("旧位置升级、独立 SHA-256 二进制、程序解析与指针校验；一旦遇到替换链接绝不退回旧路径", async t => {
   const f = fixture(t);
   const files = acquireWriter(f);
@@ -165,7 +161,6 @@ test("旧位置升级、独立 SHA-256 二进制、程序解析与指针校验�
     assert.throws(() => runtimeFiles(writer, { codex: asset(codex, "https://other.invalid") }));
   } finally { writer.close(); }
 });
-
 test("模型目录的解压兼容不扩展到受管下载：即使归档摘要匹配也拒绝 HTTP 压缩包装", async t => {
   const f = fixture(t);
   const payload = archive({ name: entry, content: "test" });
@@ -252,7 +247,7 @@ for (const channel of CLI_KINDS) test(channel + "：空目录开户、独立登�
     const signed = final[channel].accounts[key]!;
     assert.equal(signed.loggedIn, true, JSON.stringify(final[channel]));
     assert.equal(signed.error, null);
-    assert(signed.lastCheckedAt && signed.modelCount >= 2);
+    assert(signed.lastCheckedAt && signed.modelCount >= (channel === "muse" ? 1 : 2));
     const view = ok(await call({ kind: "runtime.view" }));
     assert(view.accounts[0]?.configured);
     assert.equal(view.revision, first.runtimeView.revision + 1);
@@ -276,6 +271,8 @@ for (const channel of CLI_KINDS) test(channel + "：空目录开户、独立登�
       assert.deepEqual(models[0]!.capabilities.exactThinkingLevels, ["low", "medium", "high", "xhigh", "ultra", "persistent"]);
     } else if (channel === "claude-code") {
       assert.deepEqual(models[0]!.capabilities.exactThinkingLevels, ["low", "medium", "high"]);
+    } else if (channel === "muse") {
+      assert(models.some(m => m.capabilities.exactThinkingLevels.includes("ultra")));
     } else {
       assert.deepEqual(models[0]!.capabilities.exactThinkingLevels, ["low", "high"]);
       assert.deepEqual(models[1]!.capabilities.exactThinkingLevels, []);
@@ -287,7 +284,7 @@ for (const channel of CLI_KINDS) test(channel + "：空目录开户、独立登�
     const stream = ok(await call({ kind: "stream.after", cursor: 0 }));
     assert([final, view, stream].every(item => !/simulated-credential|auth\.json|private-relay/.test(JSON.stringify(item))));
     assert(!/example\.invalid/.test(JSON.stringify(stream)));
-    assert.deepEqual(terminals, ["opencode", "antigravity"].includes(channel) ? [channel] : []);
+    assert.deepEqual(terminals, ["opencode", "antigravity", "muse"].includes(channel) ? [channel] : []);
     const peek = ok(await call({ kind: "cli.probe", ...target, syncChannel: false }));
     assert.equal(peek.runtimeView.revision, view.revision);
     assert.equal(peek.status[channel].accounts[key]!.loggedIn, true);

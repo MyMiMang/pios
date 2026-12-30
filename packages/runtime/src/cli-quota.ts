@@ -97,6 +97,34 @@ export function parseAntigravityQuota(rawJson: string, tierName?: unknown, now =
   return frozen({ tier: cleanText(tierName), fetchedAt: now, groups });
 }
 
+/** Muse CLI usage and serve usage/read expose the same subscription windows. */
+export function parseMuseQuota(rawJsonOrObj: unknown, now = Date.now()): CliAccountQuota | null {
+  let raw = rawJsonOrObj;
+  if (typeof raw === "string") {
+    try { raw = JSON.parse(raw); } catch { return null; }
+  }
+  if (!isObj(raw)) return null;
+  const result = isObj(raw.result) ? raw.result : raw;
+  const usage = isObj(result.usage) ? result.usage : result;
+  const subscription = usage.subscriptionUsage ?? usage.subscription_usage ?? usage.subscription ?? usage;
+  if (!isObj(subscription)) return null;
+  const buckets: CliQuotaBucket[] = [];
+  for (const slot of ["window", "weekly"] as const) {
+    const item = subscription[slot];
+    if (!isObj(item)) continue;
+    const remainingPercent = percentFromUsed(item.used_percent ?? item.usedPercent);
+    if (remainingPercent === null) continue;
+    const mins = item.window_duration_mins ?? item.windowDurationMins;
+    const window = mins == null ? (slot === "weekly" ? "weekly" : "5h") : windowFromMinutes(mins);
+    const resetAt = parseResetAt(item.resetsAtMs ?? item.resets_at ?? item.resetsAt);
+    const label = defaultLabel(window, slot === "weekly" ? "secondary" : "primary");
+    buckets.push({ id: `muse-${slot}`, window, label, remainingPercent, resetAt });
+  }
+  if (!buckets.length) return null;
+  const tier = cleanText(subscription.tier);
+  return frozen({ tier: tier && !/[@/\\]/.test(tier) ? tier : null, fetchedAt: now, groups: [{ name: "Muse", buckets }] });
+}
+
 function codexBuckets(entry: Obj, prefix: string): CliQuotaBucket[] {
   const buckets: CliQuotaBucket[] = [];
   for (const slot of ["primary", "secondary"] as const) {

@@ -42,7 +42,8 @@ export function endpoint(raw: string, proxy = false) {
 }
 
 function checkModel(kind: ChannelKind, model: ModelDefinition) {
-  shape(model, ["id", "platform", "capabilities", "family"]);
+  shape(model, ["id", "platform", "capabilities", "family", ...(kind === "muse" ? ["contextLimit", "defaultReasoningEffort"] : [])]);
+  if (model.contextLimit !== undefined) ensure(Number.isSafeInteger(model.contextLimit) && model.contextLimit > 0, "invalid_context_limit");
   modelId(model.id);
   ensure(platforms.includes(model.platform), "unsupported_platform");
   const c = model.capabilities;
@@ -52,9 +53,10 @@ function checkModel(kind: ChannelKind, model: ModelDefinition) {
   ensure(!c.supportsFast || isFastCapableKind(kind), "unsupported_fast");
   const levels = c.exactThinkingLevels;
   ensure(Array.isArray(levels) && levels.length <= 32 && new Set(levels).size === levels.length, "invalid_levels");
+  if (model.defaultReasoningEffort !== undefined) ensure(levels.includes(model.defaultReasoningEffort), "unsupported_level");
   for (const level of levels) {
     name(level);
-    ensure(kind === "codex" || !["ultra", "persistent"].includes(level), "unsupported_level");
+    ensure(kind === "codex" || (kind === "muse" && level === "ultra") || !["ultra", "persistent"].includes(level), "unsupported_level");
     if (kind === "antigravity") ensure(agyOrder.includes(level), "unsupported_level");
   }
   if (kind !== "antigravity") ensure(!model.family, "unexpected_family");

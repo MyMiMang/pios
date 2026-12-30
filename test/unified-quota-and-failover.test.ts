@@ -19,6 +19,8 @@ test("隔离 CLI profile 批量运行反重力额度查询并区分错误、超�
   try {
     await installed(call, agy);
     await installed(call, "opencode");
+    await installed(call, "muse");
+    await add(call, "muse", "sub");
     for (const id of ["one", "two", "failed", "slow", "out"]) await add(call, agy, id);
     await add(call, "opencode", "ready");
     const before = ok(await call({ kind: "runtime.view" }));
@@ -31,7 +33,7 @@ test("隔离 CLI profile 批量运行反重力额度查询并区分错误、超�
       if (a.id === "slow") writeFileSync(join(profile, "usage-stall"), "");
     }
     const out = ok(await call({ kind: "runtime.quota.refresh" }));
-    assert.equal(out.refreshedCount, 6);
+    assert.equal(out.refreshedCount, 7);
     assert.equal(out.failedCount, 2);
     const recent = ok(await call({ kind: "stream.after", cursor: 0 }));
     assert(recent.frames.some(f => f.kind === "runtime.changed" && f.channel === agy));
@@ -46,6 +48,7 @@ test("隔离 CLI profile 批量运行反重力额度查询并区分错误、超�
     assert.equal(statuses[agy + ":slow"]?.error, "request_timeout");
     assert.match(statuses[agy + ":slow"]?.quotaReason ?? "", /超时/);
     assert.equal(statuses[agy + ":out"]?.quotaState, "logged_out");
+    assert.equal(out.cliStatus.muse.accounts["muse:sub"]?.quotaState, "available");
     assert.equal(out.cliStatus.opencode.accounts["opencode:ready"]?.quotaState, "unsupported");
     for (const a of out.runtimeView.accounts.filter(a => a.channel === agy && a.id !== "out")) {
       assert.match(readFileSync(join(f.root, "agy-acp", a.profileRef, "observed"), "utf8"), /^usage --json$/m);

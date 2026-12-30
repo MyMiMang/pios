@@ -205,7 +205,7 @@ async function childProcess(ctx: ModelContext, io: AdapterIO, launch: Launch, ar
   try {
     await once(child, "spawn");
     io.assertLive();
-    const acp = ctx.modelRoute.transport === "antigravity" || ctx.modelRoute.transport === "opencode";
+    const acp = ctx.modelRoute.transport === "antigravity" || ctx.modelRoute.transport === "opencode" || ctx.modelRoute.transport === "muse";
     await operate(rpcClient(child, io, ctx.abortSignal, ctx.modelRoute.sent.thinking, acp));
   } catch (err) {
     ctx.abortSignal.throwIfAborted();

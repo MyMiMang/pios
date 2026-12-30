@@ -28,7 +28,7 @@ createInterface({ input: process.stdin }).on('line', line => {
 });
 `;
 
-for (const kind of ["antigravity", "opencode"] as const) {
+for (const kind of ["antigravity", "opencode", "muse"] as const) {
   test(`${kind} records ACP read/write/thought tokens and computes the occupied context`, async t => {
     const updates = [
       { inputTokens: 31, outputTokens: 7, thoughtTokens: 5, cachedReadTokens: 80, cachedWriteTokens: 3 },

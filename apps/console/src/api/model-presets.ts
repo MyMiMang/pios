@@ -12,6 +12,7 @@ export interface ApiProviderPreset {
   readonly defaultChannelId: string;
   readonly defaultEndpoint: string;
   readonly anonymousDefault: boolean;
+  readonly defaultModels?: readonly string[] | undefined;
   readonly note: string;
 }
 
@@ -117,6 +118,17 @@ export const API_PROVIDER_PRESETS: readonly ApiProviderPreset[] = [
     note: "xAI 官方兼容接口，填好密钥后自动同步可用 Grok 模型。",
   },
   {
+    id: "meta-muse",
+    name: "Meta Muse API",
+    badge: "官方直连",
+    kind: "openai-compatible",
+    defaultChannelId: "meta-muse",
+    defaultEndpoint: "https://api.meta.ai/v1",
+    anonymousDefault: false,
+    defaultModels: ["muse-wonder-1.0", "muse-spark-1.2"],
+    note: "Meta 官方 Model API，支持 Muse Spark / Wonder，填写 Meta API Key 即可使用。",
+  },
+  {
     id: "ollama",
     name: "本地 Ollama",
     badge: "本机免密",
@@ -199,6 +211,16 @@ export const CLI_TOOL_LIST: readonly CliToolMeta[] = [
     loginMode: "terminal",
     desc: "在独立安全目录里登录使用，关闭高危系统命令，全程受统一安全规则约束。",
     loginGuide: "已为你打开独立终端窗口，请在终端里按提示完成登录，完成后这里会自动同步模型。",
+  },
+  {
+    kind: "muse",
+    name: "Muse Code",
+    shortName: "Muse",
+    defaultChannelId: "muse",
+    authType: "managed",
+    loginMode: "terminal",
+    desc: "Meta 官方编程代理，已关闭自带高危命令，支持浏览器扫码登录、1M 长上下文与多档思考深度。",
+    loginGuide: "已为你打开独立终端窗口，请按提示通过浏览器确认码完成登录，完成后这里会自动同步模型与额度。",
   },
 ];
 

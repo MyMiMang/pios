@@ -510,7 +510,7 @@ test("API/中转渠道未声明 exactThinkingLevels 时按协议回退标准思�
   assert.deepEqual(explicit.runtime.capabilities(selection({ thinking: "high" })).exactThinkingLevels, ["high"]);
   assert.throws(() => explicit.runtime.capabilities(selection({ thinking: "low" })), /stale_thinking/);
 
-  for (const kind of ["antigravity", "codex", "claude-code", "opencode"] as const) {
+  for (const kind of ["antigravity", "codex", "claude-code", "opencode", "muse"] as const) {
     assert.deepEqual(effectiveThinkingLevels(kind, []), []);
     const cliChannel = { id: "loop", kind, models: [model("chat", { requiresIsolatedHome: true, nativeExecution: true })] };
     const cliCatalog = createCatalog([cliChannel]);

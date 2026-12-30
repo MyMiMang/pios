@@ -231,11 +231,11 @@ test("Claude Code 只在隔离档案内续聊；早期失败回全量、吐字�
   await h.runtime.close();
 });
 
-for (const kind of ["antigravity", "opencode"] as const) {
+for (const kind of ["antigravity", "opencode", "muse"] as const) {
   test(`${kind} 按能力恢复 ACP 会话；回退仍发全量，工具/账号变化不续聊`, async t => {
     const h = await setup(t, kind);
     await h.addAccount("two");
-    const initial = kind === "antigravity" ? /完整历史/ : full;
+    const initial = kind !== "opencode" ? /完整历史/ : full;
     const checkFull = (data: Record<string, unknown>) => {
       if (typeof initial === "string") assert.equal(data.prompt, initial);
       else assert.match(String(data.prompt), initial);

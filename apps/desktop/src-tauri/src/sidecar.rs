@@ -342,7 +342,7 @@ pub(super) mod tests {
     fn staged_node_reports_all_managed_releases_without_an_account() {
         let home = TestHome::new();
         let mut sidecar = launch(&home).expect("stage the desktop runtime first");
-        let kinds = ["antigravity", "codex", "claude-code", "opencode"];
+        let kinds = ["antigravity", "codex", "claude-code", "opencode", "muse"];
         let status = command(&mut sidecar, json!({"kind": "cli.status"}));
         assert_eq!(status.as_object().unwrap().len(), kinds.len());
         for kind in kinds {

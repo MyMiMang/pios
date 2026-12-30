@@ -7,7 +7,7 @@ import { PRODUCT_MANIFEST } from "@pios/contracts";
 import { commandClient } from "@pios/platform";
 import { RuntimeError } from "@pios/runtime";
 import { startHost } from "../apps/desktop/host.ts";
-import { downloadAsset } from "../packages/platform/src/managed-install.ts";
+import { downloadAsset, pinnedRelease } from "../packages/platform/src/managed-install.ts";
 import { unpackZip } from "../packages/platform/src/managed-zip.ts";
 import { driverTarget } from "../packages/runtime/src/transport.ts";
 import { archive, asset, entry, finished, installed } from "./runtime-cli-fixtures.ts";
@@ -219,4 +219,17 @@ test("unpackZip 兼容 macOS FlashRank data descriptor（local crc=0, comp=0, si
   mkdirSync(badCrcDest, { mode: 0o700 });
   writeFileSync(badCrcZip, buildDataDescriptorZip(entryName, payload, 1, 0, payload.length), { mode: 0o600 });
   await assert.rejects(unpackZip(badCrcZip, badCrcDest, match, signal()), /unsafe_archive/);
+});
+
+test("603 MiB 下载仅允许 Muse 固定 URL 和摘要；768 MiB 上限仍有效", async t => {
+  const dest = join(fixture(t).testBase, "muse"), release = pinnedRelease("muse", "darwin-x64")!;
+  for (const [pin, size, allowed] of [[release, 603, true], [release, 769, false],
+    [{ ...release, url: release.url + "&extra=1" }, 603, false], [{ ...release, integrity: asset(bytes, "fixture").integrity }, 603, false]] as const) {
+    let read = false;
+    await assert.rejects(downloadAsset(pin, dest, async (_, consume) => {
+      await consume((async function* () { read = true; yield bytes; })(), size * 1024 * 1024, signal());
+    }, signal(), () => {}), /integrity_mismatch/);
+    assert.equal(read, allowed);
+    assert(!existsSync(dest));
+  }
 });

@@ -26,7 +26,7 @@ function values(option: Obj) {
 
 async function select(client: CliClient, created: Obj, sessionId: string, ctx: ModelContext, channel: ChannelDefinition) {
   const { model, thinking } = ctx.modelRoute.sent;
-  const native = ctx.modelRoute.transport === "antigravity";
+  const isAntigravity = ctx.modelRoute.transport === "antigravity";
   let choices = options(created.configOptions);
   async function set(o: Obj, value: string) {
     ensure(values(o).includes(value), "unsupported_option", "stale_version");
@@ -44,7 +44,7 @@ async function select(client: CliClient, created: Obj, sessionId: string, ctx: M
   if (modelOption) {
     const allowed = values(modelOption);
     if (allowed.includes(model)) await set(modelOption, model);
-    else if (native && thinking) {
+    else if (isAntigravity && thinking) {
       const def = channel.models.find(m => m.platform === process.platform &&
         m.family && Object.hasOwn(m.family.variants, thinking) && m.family.variants[thinking] === model);
       ensure(def && allowed.includes(def.id), "unsupported_option", "stale_version");
@@ -60,9 +60,9 @@ async function select(client: CliClient, created: Obj, sessionId: string, ctx: M
       ensure(res.modelId == null || res.modelId === model, "option_not_applied", "stale_version");
     }
   }
-  const effort = choices.find(o => o.category === "thought_level" || o.id === "effort" || o.id === "thought_level");
+  const effort = choices.find(o => o.category === "thought_level" || o.id === "effort" || o.id === "thought_level" || o.id === "reasoning_effort");
   // A confirmed full variant id carries its own level; a split family id requires an explicit thought_level option.
-  if (thinking && (usedFamilyId || effort || !native)) {
+  if (thinking && (usedFamilyId || effort || !isAntigravity)) {
     ensure(effort, "stale_thinking", "stale_version");
     await set(effort, thinking);
   }
@@ -286,10 +286,11 @@ export async function runAcp(ctx: ModelContext, io: AdapterIO, launch: Launch, a
       }
       const systemText = noTools ? `${io.system}\n本轮只返回推理结果；没有可用工具，不要调用内置工具或 MCP。`
         : native && io.tools.length > 0 ? `${io.system}\n\n${nativeToolRoutingRule(io.tools)}` : io.system;
-      const appendSystem = native && supportsAppendSystemPrompt(init);
+      const antigravity = native && ctx.modelRoute.transport === "antigravity";
+      const appendSystem = antigravity && supportsAppendSystemPrompt(init);
       const agyMeta: Obj = {};
       if (appendSystem) agyMeta.systemPrompt = { append: systemText };
-      if (native && access && hasAntigravityMeta(init)) agyMeta.eagerMcpServers = [product.productId];
+      if (antigravity && access && hasAntigravityMeta(init)) agyMeta.eagerMcpServers = [product.productId];
       const params = { cwd: ctx.workspaceRoot, mcpServers: access ? [mcp(access)] : [],
         ...(Object.keys(agyMeta).length > 0 ? { _meta: { antigravity: agyMeta } } : {}) };
       resumed = false;
@@ -366,10 +367,11 @@ export async function runAcp(ctx: ModelContext, io: AdapterIO, launch: Launch, a
               } else client.deny(row.id); // no fs, terminal, login or arbitrary callbacks
               return;
             }
-            if (row.method !== "session/update" || io.terminal()) return;
+            if (row.method !== "session/update") return;
             const p = row.params;
             if (!isObj(p) || p.sessionId !== sessionId || !isObj(p.update)) return;
             const u = p.update;
+            if (io.terminal() && u.sessionUpdate !== "usage_update") return;
             io.activity?.();
             if (u.sessionUpdate === "tool_call" || u.sessionUpdate === "tool_call_update") {
               if (noTools) throw new RuntimeError("tool_denied", "denied");

@@ -156,7 +156,7 @@ export function runtimeFiles(writer: Writer, mirrors?: MirrorFixtures) {
     credentials(scope: string, kind: CliChannelKind = "codex") {
       // Check only known private leaves, never read the file or infer login from an empty profile directory.
       // Antigravity's managed login is attested by its probe/catalog, not generic Gemini configuration.
-      if (kind === "antigravity") return false;
+      if (kind === "antigravity" || kind === "muse") return false;
       const leaf = { codex: "vendor/auth.json", "claude-code": "vendor/.credentials.json", opencode: "data/opencode/auth.json" }[kind];
       const path = join(profileRoot(kind, scope), leaf);
       verifyChain(path);
@@ -257,6 +257,7 @@ export function runtimeFiles(writer: Writer, mirrors?: MirrorFixtures) {
         codex: ["vendor/auth.json", "vendor/config.toml"],
         "claude-code": ["vendor/.credentials.json", "vendor/.claude.json", "vendor/settings.json"],
         antigravity: ["home/.gemini", "home/.config/agy", "home/.config/antigravity"],
+        muse: ["home/.config/muse", "data/muse", "cache/muse", "state/muse"],
         opencode: ["data/opencode/auth.json", "home/.config/opencode/opencode.json", "home/.config/opencode/opencode.jsonc"],
       };
       if (isCliKind(kind)) for (const leaf of leaves[kind]) {
